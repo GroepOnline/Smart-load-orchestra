@@ -98,14 +98,14 @@ func seedAttemptPolicyEntities(t *testing.T, env *nodeTestEnv, poolID, tenantID,
 	jobID = env.id(t, domain.KindJob)
 
 	env.saveEntity(t, domain.KindSecretRef, domain.SecretRef{
-		Envelope:        domain.Envelope{ID: secID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: secID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		Provider:        domain.SecretEnv,
 		ExternalURI:     "GH_APP_SECRET",
 		RotationVersion: 1,
 		AllowedBindings: bindings,
 	})
 	env.saveEntity(t, domain.KindSource, domain.Source{
-		Envelope:        domain.Envelope{ID: srcID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: srcID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		TrustTier:       trustTier,
 		SecretRef:       secID,
 		CronPriorityCap: 1,
@@ -116,7 +116,7 @@ func seedAttemptPolicyEntities(t *testing.T, env *nodeTestEnv, poolID, tenantID,
 		allowedRefs = []string{secID}
 	}
 	env.saveEntity(t, domain.KindExecutionProfile, domain.ExecutionProfile{
-		Envelope:                domain.Envelope{ID: prfID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: prfID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		PreferredIsolationOrder: []string{"process"},
 		SpecsByIsolation:        map[string]map[string]any{"process": {}},
 		DefaultResources:        domain.Resources{CPUMillis: 100, MemoryBytes: 1024},
@@ -125,7 +125,7 @@ func seedAttemptPolicyEntities(t *testing.T, env *nodeTestEnv, poolID, tenantID,
 		AllowedSecretRefs:       allowedRefs,
 	})
 	env.saveEntity(t, domain.KindJob, domain.Job{
-		Envelope:       domain.Envelope{ID: jobID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: jobID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		TenantID:       tenantID,
 		PoolID:         poolID,
 		SourceID:       srcID,
@@ -323,9 +323,9 @@ func TestReapExpiredLeasesRevokesCredentialsWithoutBlockingFailover(t *testing.T
 	poolID, sysID := env.createSystem(t, domain.SystemOnline)
 	now := env.clock.Now().UTC()
 	env.saveEntity(t, domain.KindPool, domain.Pool{
-		Envelope: domain.Envelope{ID: poolID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-		Name:     "reaper-creds",
-		Tiers:    []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},
+		ID: poolID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		Name:  "reaper-creds",
+		Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},
 	})
 	jobID, _ := seedAttemptPolicyEntities(t, env, poolID, "tenant-a", "untrusted", true, []string{"attempt_git"})
 	attemptID := env.id(t, domain.KindAttempt)
@@ -1179,7 +1179,7 @@ func TestIssueCredentialsCompensatingRevokeScopesToFailedHandleOnly(t *testing.T
 	var minted2 IssuedCredential
 	var cancelNext atomic.Bool
 	env.svc.deps.Credentials = &interceptIssueBroker{
-		testGitHubBrokerAdapter: testGitHubBrokerAdapter{broker: ghBroker},
+		broker: ghBroker,
 		onIssue: func(issued IssuedCredential) {
 			if cancelNext.Load() {
 				minted2 = issued

@@ -101,8 +101,8 @@ func TestAttemptRunnerSlowPrepareExceedingLeaseTTLRenewsAndCompletes(t *testing.
 		NodeMaxResponseBytes:  65536,
 	}
 	node := &leaseTTLNodePlane{
-		fakeNodePlane: fakeNodePlane{attempt: Attempt{FenceToken: 7}},
-		leaseTTL:      time.Duration(policy.RunningLeaseTTLMs) * time.Millisecond,
+		attempt:  Attempt{FenceToken: 7},
+		leaseTTL: time.Duration(policy.RunningLeaseTTLMs) * time.Millisecond,
 	}
 	var fenced atomic.Bool
 	var renewsAtPrepareEnd int64
@@ -166,8 +166,8 @@ func TestAttemptRunnerPrepareNearFenceWindowHandsOffWithoutRenewalGap(t *testing
 		NodeMaxResponseBytes:  65536,
 	}
 	node := &leaseTTLNodePlane{
-		fakeNodePlane: fakeNodePlane{attempt: Attempt{FenceToken: 9}},
-		leaseTTL:      time.Duration(policy.RunningLeaseTTLMs) * time.Millisecond,
+		attempt:  Attempt{FenceToken: 9},
+		leaseTTL: time.Duration(policy.RunningLeaseTTLMs) * time.Millisecond,
 	}
 	var fenced atomic.Bool
 	prepare := func(ctx context.Context, _ Attempt) (PreparedCommand, error) {
@@ -224,11 +224,9 @@ func TestAttemptRunnerCancelRequestedDuringPrepareAbortsPromptly(t *testing.T) {
 		NodeMaxResponseBytes:  65536,
 	}
 	node := &leaseTTLNodePlane{
-		fakeNodePlane: fakeNodePlane{
-			attempt:          Attempt{FenceToken: 11},
-			cancelAfterRenew: 1,
-		},
-		leaseTTL: time.Duration(policy.RunningLeaseTTLMs) * time.Millisecond,
+		attempt:          Attempt{FenceToken: 11},
+		cancelAfterRenew: 1,
+		leaseTTL:         time.Duration(policy.RunningLeaseTTLMs) * time.Millisecond,
 	}
 	marker := filepath.Join(t.TempDir(), "should-not-start")
 	var cleanupCalled atomic.Bool
@@ -291,11 +289,9 @@ func TestAttemptRunnerUnreachableControlPlaneDuringPrepareSelfFences(t *testing.
 		NodeMaxResponseBytes:  65536,
 	}
 	node := &leaseTTLNodePlane{
-		fakeNodePlane: fakeNodePlane{
-			attempt:      Attempt{FenceToken: 13},
-			disableRenew: true,
-		},
-		leaseTTL: time.Duration(policy.RunningLeaseTTLMs) * time.Millisecond,
+		attempt:      Attempt{FenceToken: 13},
+		disableRenew: true,
+		leaseTTL:     time.Duration(policy.RunningLeaseTTLMs) * time.Millisecond,
 	}
 	marker := filepath.Join(t.TempDir(), "should-not-start")
 	var fenced atomic.Bool
@@ -337,10 +333,8 @@ func TestAttemptRunnerUnreachableControlPlaneDuringPrepareSelfFences(t *testing.
 func TestAttemptRunnerLeaseConflictDuringPrepareAbortsWithoutComplete(t *testing.T) {
 	policy := runnerTestPolicy()
 	node := &leaseTTLNodePlane{
-		fakeNodePlane: fakeNodePlane{
-			attempt:  Attempt{FenceToken: 15},
-			renewErr: &APIError{Status: http.StatusConflict},
-		},
+		attempt:  Attempt{FenceToken: 15},
+		renewErr: &APIError{Status: http.StatusConflict},
 		leaseTTL: time.Hour,
 	}
 	var mu sync.Mutex
@@ -426,9 +420,7 @@ func TestAttemptRunnerCancelRequestedDuringGitPrepareKillsProcessGroupAndComplet
 		NodeMaxResponseBytes:  65536,
 	}
 	node := &leaseTTLNodePlane{
-		fakeNodePlane: fakeNodePlane{
-			attempt: Attempt{ID: "att-cancel-git-prepare", JobID: "job_git_cancel", FenceToken: 17},
-		},
+		attempt:  Attempt{ID: "att-cancel-git-prepare", JobID: "job_git_cancel", FenceToken: 17},
 		leaseTTL: time.Duration(policy.RunningLeaseTTLMs) * time.Millisecond,
 	}
 
@@ -501,10 +493,8 @@ func TestCompleteStartFailureRetriesTransientAndIdempotencyConflictUntilSuccess(
 		NodeMaxResponseBytes:  65536,
 	}
 	node := &scriptedCompleteNodePlane{
-		leaseTTLNodePlane: leaseTTLNodePlane{
-			fakeNodePlane: fakeNodePlane{attempt: Attempt{FenceToken: 21}},
-			leaseTTL:      time.Duration(policy.RunningLeaseTTLMs) * time.Millisecond,
-		},
+		attempt:  Attempt{FenceToken: 21},
+		leaseTTL: time.Duration(policy.RunningLeaseTTLMs) * time.Millisecond,
 		completeErrs: []error{
 			errors.New("temporary transport failure"),
 			&APIError{Status: http.StatusConflict, Problem: Problem{Code: "ERR_IDEMPOTENCY_CONFLICT"}},
@@ -547,10 +537,8 @@ func TestCompleteStartFailureStopsOnFenceExpiryAndLeaseConflict(t *testing.T) {
 			NodeMaxResponseBytes:  65536,
 		}
 		node := &scriptedCompleteNodePlane{
-			leaseTTLNodePlane: leaseTTLNodePlane{
-				fakeNodePlane: fakeNodePlane{attempt: Attempt{FenceToken: 22}},
-				leaseTTL:      time.Duration(policy.RunningLeaseTTLMs) * time.Millisecond,
-			},
+			attempt:  Attempt{FenceToken: 22},
+			leaseTTL: time.Duration(policy.RunningLeaseTTLMs) * time.Millisecond,
 			completeErrs: []error{
 				errors.New("transport err 1"),
 				errors.New("transport err 2"),
@@ -599,10 +587,8 @@ func TestCompleteStartFailureStopsOnFenceExpiryAndLeaseConflict(t *testing.T) {
 		policy := runnerTestPolicy()
 		leaseErr := &APIError{Status: http.StatusConflict, Problem: Problem{Code: "ERR_FENCE_MISMATCH"}}
 		node := &scriptedCompleteNodePlane{
-			leaseTTLNodePlane: leaseTTLNodePlane{
-				fakeNodePlane: fakeNodePlane{attempt: Attempt{FenceToken: 23}},
-				leaseTTL:      time.Hour,
-			},
+			attempt:      Attempt{FenceToken: 23},
+			leaseTTL:     time.Hour,
 			completeErrs: []error{leaseErr},
 		}
 		prepare := func(context.Context, Attempt) (PreparedCommand, error) {
@@ -790,10 +776,8 @@ func TestAttemptRunnerWaitForCommandHandlesExitWhileRenewLeaseHangs(t *testing.T
 		NodeMaxResponseBytes:  65536,
 	}
 	node := &hangingRenewNodePlane{
-		leaseTTLNodePlane: leaseTTLNodePlane{
-			fakeNodePlane: fakeNodePlane{attempt: Attempt{FenceToken: 21}},
-			leaseTTL:      time.Duration(policy.RunningLeaseTTLMs) * time.Millisecond,
-		},
+		attempt:      Attempt{FenceToken: 21},
+		leaseTTL:     time.Duration(policy.RunningLeaseTTLMs) * time.Millisecond,
 		renewStarted: make(chan struct{}),
 	}
 	// Run a command long enough for the first lease renewal tick to enter and
@@ -859,10 +843,8 @@ func TestAttemptRunnerWaitForCommandHandlesTimeoutWhileRenewLeaseHangs(t *testin
 		NodeMaxResponseBytes:  65536,
 	}
 	node := &hangingRenewNodePlane{
-		leaseTTLNodePlane: leaseTTLNodePlane{
-			fakeNodePlane: fakeNodePlane{attempt: Attempt{FenceToken: 22}},
-			leaseTTL:      time.Duration(policy.RunningLeaseTTLMs) * time.Millisecond,
-		},
+		attempt:      Attempt{FenceToken: 22},
+		leaseTTL:     time.Duration(policy.RunningLeaseTTLMs) * time.Millisecond,
 		renewStarted: make(chan struct{}),
 	}
 	prepare := func(_ context.Context, _ Attempt) (PreparedCommand, error) {

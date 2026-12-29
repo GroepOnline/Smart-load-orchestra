@@ -321,13 +321,7 @@ func signGitHubAppJWT(secret githubAppSecretMaterial, now time.Time, leaseTTL ti
 	if err != nil {
 		return "", fmt.Errorf("%w: invalid github app private key", ErrInvalidSecretRef)
 	}
-	ttl := leaseTTL
-	if ttl > maxGitHubAppJWTDuration {
-		ttl = maxGitHubAppJWTDuration
-	}
-	if ttl < time.Second {
-		ttl = time.Second
-	}
+	ttl := max(min(leaseTTL, maxGitHubAppJWTDuration), time.Second)
 	claims := jwt.RegisteredClaims{
 		Issuer:    secret.AppID,
 		IssuedAt:  jwt.NewNumericDate(now.Add(-30 * time.Second)),

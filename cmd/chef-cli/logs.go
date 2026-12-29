@@ -248,8 +248,7 @@ func isTransientFollowError(err error) bool {
 	if err == nil {
 		return false
 	}
-	var statusErr *httpStatusError
-	if errors.As(err, &statusErr) {
+	if statusErr, ok := errors.AsType[*httpStatusError](err); ok {
 		return isRetryableHTTPStatus(statusErr.statusCode)
 	}
 	var transErr *transportError

@@ -137,10 +137,7 @@ func percentileNearestRank(samples []int64, p int) int64 {
 		return 0
 	}
 	slices.Sort(samples)
-	idx := (p*len(samples)+99)/100 - 1
-	if idx < 0 {
-		idx = 0
-	}
+	idx := max((p*len(samples)+99)/100-1, 0)
 	if idx >= len(samples) {
 		idx = len(samples) - 1
 	}

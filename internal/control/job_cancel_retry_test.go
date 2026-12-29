@@ -86,7 +86,7 @@ func persistTerminalJobFixture(t *testing.T, h *testControlHarness, poolID, sour
 	}
 	now := h.clock.Now().UTC()
 	job := domain.Job{
-		Envelope: domain.Envelope{ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		TenantID: tenantID, PoolID: poolID, SourceID: sourceID, ProfileID: profileID,
 		Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral,
 		EstimatedUnits: 1, IdempotencyKey: key, State: state,
@@ -225,7 +225,7 @@ func TestRetryJobRejectsActiveStatesAndEnforcesQuotasAndCDFreshness(t *testing.T
 	}
 	now := h.clock.Now().UTC()
 	staleCD := domain.Job{
-		Envelope:       domain.Envelope{ID: staleCDID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: staleCDID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		TenantID:       "t-cd",
 		PoolID:         poolID,
 		SourceID:       sourceID,

@@ -18,7 +18,7 @@ func TestJobDependenciesIdleTickZeroBatchLoads(t *testing.T) {
 	seedWaitingDepFanout(t, h, poolID, sourceID, profileID, "idle-reg", 50)
 
 	auxSpy.reset(entSpy)
-	for tick := 0; tick < 3; tick++ {
+	for tick := range 3 {
 		n, err := h.svc.ReconcileJobDependencies(ctx, 100)
 		if err != nil || n != 0 {
 			t.Fatalf("tick %d: ReconcileJobDependencies = (%d, %v), want (0, nil)", tick, n, err)
@@ -211,7 +211,7 @@ func TestJobDependenciesSafetySweepConvergesConcurrencyUnblockAndLegacyWaiting(t
 		t.Fatalf("create legacyUp: %v", err)
 	}
 	var legacyChildren []string
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		k := fmt.Sprintf("leg-c-%d", i)
 		c, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "k-" + k, TenantID: "t1"},
 			makeDepJob(poolID, sourceID, profileID, "t1", k, []domain.JobDependency{{JobID: legacyUp.ID}}))

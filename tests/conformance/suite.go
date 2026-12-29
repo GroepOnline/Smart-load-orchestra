@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -366,13 +367,7 @@ func checkEntityBase(t TB, obj map[string]any, allowed ...string) {
 		}
 	}
 	for k := range obj {
-		found := false
-		for _, a := range allowed {
-			if k == a {
-				found = true
-				break
-			}
-		}
+		found := slices.Contains(allowed, k)
 		if !found {
 			t.Fatalf("entity has unexpected field %q (additionalProperties: false)", k)
 		}

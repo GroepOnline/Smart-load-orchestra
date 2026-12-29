@@ -72,7 +72,7 @@ func canaryPolicyPath(t *testing.T, mode string, percent int) string {
 // below (wantIn) or at/above the given percent.
 func deliveryWithBucket(t *testing.T, percent int, wantIn bool) string {
 	t.Helper()
-	for i := 0; i < 100000; i++ {
+	for i := range 100000 {
 		id := fmt.Sprintf("delivery-%d", i)
 		if (bridgepolicy.BucketFor(testRepo, id) < percent) == wantIn {
 			return id
@@ -328,13 +328,13 @@ func TestWorkflowJobScopedSelector(t *testing.T) {
 
 func TestBucketFor(t *testing.T) {
 	first := bridgepolicy.BucketFor(testRepo, "delivery-1")
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		if got := bridgepolicy.BucketFor(testRepo, "delivery-1"); got != first {
 			t.Fatalf("bucket not deterministic: %d vs %d", got, first)
 		}
 	}
 	seen := map[int]bool{}
-	for i := 0; i < 2000; i++ {
+	for i := range 2000 {
 		b := bridgepolicy.BucketFor(testRepo, fmt.Sprintf("delivery-%d", i))
 		if b < 0 || b >= 100 {
 			t.Fatalf("bucket %d outside [0,100)", b)

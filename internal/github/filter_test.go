@@ -7,9 +7,6 @@ import (
 	"testing"
 )
 
-func strPtr(s string) *string { return &s }
-func i64Ptr(v int64) *int64   { return &v }
-
 func makeWorkflowJob(t *testing.T, action string, id int64, labels []string, conclusion *string, runnerID *int64) []byte {
 	t.Helper()
 	var p workflowJobPayload
@@ -121,7 +118,7 @@ func TestJobFilterQueuedCompletedLifecycle(t *testing.T) {
 		t.Fatalf("queued = %+v, %v; want keep", d, err)
 	}
 
-	completed := makeWorkflowJob(t, ActionCompleted, 42, []string{"self-hosted"}, strPtr(CheckRunConclusionSuccess), i64Ptr(7))
+	completed := makeWorkflowJob(t, ActionCompleted, 42, []string{"self-hosted"}, new(CheckRunConclusionSuccess), new(int64(7)))
 	d, err = f.Evaluate(EventWorkflowJob, completed)
 	if err != nil || !d.Keep {
 		t.Fatalf("completed after queued = %+v, %v; want keep", d, err)
@@ -139,7 +136,7 @@ func TestJobFilterQueuedCompletedLifecycle(t *testing.T) {
 
 func TestJobFilterCompletedWithoutQueued(t *testing.T) {
 	f := newTestFilter(t, JobFilterConfig{LabelSelectors: [][]string{{"self-hosted"}}})
-	payload := makeWorkflowJob(t, ActionCompleted, 99, []string{"self-hosted"}, strPtr(CheckRunConclusionFailure), i64Ptr(3))
+	payload := makeWorkflowJob(t, ActionCompleted, 99, []string{"self-hosted"}, new(CheckRunConclusionFailure), new(int64(3)))
 	d, err := f.Evaluate(EventWorkflowJob, payload)
 	if err != nil || d.Keep {
 		t.Fatalf("orphaned completed = %+v, %v; want drop", d, err)
@@ -156,13 +153,13 @@ func TestJobFilterARC2118Noise(t *testing.T) {
 		t.Fatalf("queued = %+v, %v; want keep", d, err)
 	}
 
-	skipped := makeWorkflowJob(t, ActionCompleted, 5, []string{"self-hosted"}, strPtr(CheckRunConclusionSkipped), nil)
+	skipped := makeWorkflowJob(t, ActionCompleted, 5, []string{"self-hosted"}, new(CheckRunConclusionSkipped), nil)
 	d, err := f.Evaluate(EventWorkflowJob, skipped)
 	if err != nil || d.Keep {
 		t.Fatalf("skipped completion = %+v, %v; want drop", d, err)
 	}
 
-	noRunner := makeWorkflowJob(t, ActionCompleted, 5, []string{"self-hosted"}, strPtr(CheckRunConclusionSuccess), nil)
+	noRunner := makeWorkflowJob(t, ActionCompleted, 5, []string{"self-hosted"}, new(CheckRunConclusionSuccess), nil)
 	d, err = f.Evaluate(EventWorkflowJob, noRunner)
 	if err != nil || d.Keep {
 		t.Fatalf("success without runner = %+v, %v; want drop", d, err)
@@ -180,7 +177,7 @@ func TestJobFilterSuccessfulCompletionRequiresPositiveRunnerID(t *testing.T) {
 	if d, err := f.Evaluate(EventWorkflowJob, queued); err != nil || !d.Keep {
 		t.Fatalf("queued = %+v, %v; want keep", d, err)
 	}
-	completed := makeWorkflowJob(t, ActionCompleted, 8, []string{"self-hosted"}, strPtr(CheckRunConclusionSuccess), i64Ptr(0))
+	completed := makeWorkflowJob(t, ActionCompleted, 8, []string{"self-hosted"}, new(CheckRunConclusionSuccess), new(int64(0)))
 	d, err := f.Evaluate(EventWorkflowJob, completed)
 	if err != nil || d.Keep {
 		t.Fatalf("runner_id=0 completion = %+v, %v; want drop", d, err)
@@ -192,7 +189,7 @@ func TestJobFilterAcceptedActionsAndPendingBound(t *testing.T) {
 		LabelSelectors:  [][]string{{"self-hosted"}},
 		AcceptedActions: []string{ActionQueued},
 	})
-	completed := makeWorkflowJob(t, ActionCompleted, 1, []string{"self-hosted"}, strPtr(CheckRunConclusionSuccess), i64Ptr(1))
+	completed := makeWorkflowJob(t, ActionCompleted, 1, []string{"self-hosted"}, new(CheckRunConclusionSuccess), new(int64(1)))
 	d, err := f.Evaluate(EventWorkflowJob, completed)
 	if err != nil || d.Keep {
 		t.Fatalf("completed not in accepted actions = %+v, %v; want drop", d, err)
@@ -210,11 +207,11 @@ func TestJobFilterAcceptedActionsAndPendingBound(t *testing.T) {
 			t.Fatalf("queued %d = %+v, %v; want keep", id, d, err)
 		}
 	}
-	orphan := makeWorkflowJob(t, ActionCompleted, 1, []string{"self-hosted"}, strPtr(CheckRunConclusionFailure), i64Ptr(1))
+	orphan := makeWorkflowJob(t, ActionCompleted, 1, []string{"self-hosted"}, new(CheckRunConclusionFailure), new(int64(1)))
 	if d, err := bounded.Evaluate(EventWorkflowJob, orphan); err != nil || d.Keep {
 		t.Fatalf("evicted pending completion = %+v, %v; want drop", d, err)
 	}
-	kept := makeWorkflowJob(t, ActionCompleted, 2, []string{"self-hosted"}, strPtr(CheckRunConclusionFailure), i64Ptr(1))
+	kept := makeWorkflowJob(t, ActionCompleted, 2, []string{"self-hosted"}, new(CheckRunConclusionFailure), new(int64(1)))
 	if d, err := bounded.Evaluate(EventWorkflowJob, kept); err != nil || !d.Keep {
 		t.Fatalf("tracked completion = %+v, %v; want keep", d, err)
 	}
@@ -224,7 +221,7 @@ func TestJobFilterDuplicatePreservesFIFO(t *testing.T) {
 	f := newTestFilter(t, JobFilterConfig{MaxTrackedJobs: 2, LabelSelectors: [][]string{{"linux"}}})
 	evaluate := func(action string, id int64) Decision {
 		t.Helper()
-		d, err := f.Evaluate(EventWorkflowJob, makeWorkflowJob(t, action, id, []string{"linux"}, strPtr("cancelled"), nil))
+		d, err := f.Evaluate(EventWorkflowJob, makeWorkflowJob(t, action, id, []string{"linux"}, new("cancelled"), nil))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -253,7 +250,7 @@ func TestJobFilterConcurrent(t *testing.T) {
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	kept, dropped := 0, 0
-	for w := 0; w < workers; w++ {
+	for w := range workers {
 		wg.Add(1)
 		go func(id int64) {
 			defer wg.Done()
@@ -275,7 +272,7 @@ func TestJobFilterConcurrent(t *testing.T) {
 			if _, err := f.Evaluate(EventWorkflowJob, queued); err != nil {
 				t.Errorf("duplicate queued %d: %v", id, err)
 			}
-			completed := makeWorkflowJob(t, ActionCompleted, id, []string{"self-hosted"}, strPtr(CheckRunConclusionFailure), i64Ptr(1))
+			completed := makeWorkflowJob(t, ActionCompleted, id, []string{"self-hosted"}, new(CheckRunConclusionFailure), new(int64(1)))
 			if _, err := f.Evaluate(EventWorkflowJob, completed); err != nil {
 				t.Errorf("completed %d: %v", id, err)
 			}

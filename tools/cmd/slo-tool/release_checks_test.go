@@ -538,11 +538,11 @@ func TestInstallToolingLintersVerifiesCachedArchives(t *testing.T) {
 			t.Errorf("install-tooling-linters missing %q", want)
 		}
 	}
-	idx := strings.Index(runScript, "fetch_verified_archive \\")
-	if idx < 0 {
+	before, _, ok := strings.Cut(runScript, "fetch_verified_archive \\")
+	if !ok {
 		t.Fatal("could not locate fetch_verified_archive invocation")
 	}
-	helpers := runScript[:idx]
+	helpers := before
 
 	tmp := t.TempDir()
 	runnerTemp := filepath.Join(tmp, "runner-temp")

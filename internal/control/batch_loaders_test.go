@@ -25,7 +25,7 @@ func TestPrepareWorkflowConcurrencySupersededBatchesJobLoads(t *testing.T) {
 			t.Fatal(err)
 		}
 		j := domain.Job{
-			Envelope: domain.Envelope{ID: jid, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+			ID: jid, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 			TenantID: tenant, PoolID: poolID, SourceID: srcID, ProfileID: prfID,
 			Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral,
 			EstimatedUnits: 1, IdempotencyKey: key, State: state,
@@ -39,7 +39,7 @@ func TestPrepareWorkflowConcurrencySupersededBatchesJobLoads(t *testing.T) {
 	holder := mkJob("t1", domain.JobRunning, "holder")
 	admittedID, _ := ids.NewEntityID(domain.KindJob)
 	admitted := domain.Job{
-		Envelope: domain.Envelope{ID: admittedID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: admittedID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		TenantID: "t1", PoolID: poolID, Impact: controlConcurrencyImpact(now, "grp", true),
 	}
 
@@ -129,8 +129,8 @@ func TestOfferDispatchCandidatesBatchesSystemLoads(t *testing.T) {
 			t.Fatal(err)
 		}
 		seedBatchEntity(t, spy, domain.KindSystem, domain.System{
-			Envelope: domain.Envelope{ID: sid, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-			PoolID:   poolID, Tier: 1, Status: domain.SystemOnline,
+			ID: sid, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+			PoolID: poolID, Tier: 1, Status: domain.SystemOnline,
 			Resources: domain.Resources{CPUMillis: 4000, MemoryBytes: 4 << 30}, MaxConcurrency: 4,
 			SupportedIsolation: []string{"container"}, HandoffModes: []domain.HandoffMode{domain.HandoffJITEphemeral},
 		})
@@ -138,8 +138,8 @@ func TestOfferDispatchCandidatesBatchesSystemLoads(t *testing.T) {
 	}
 	s1, s2, s3 := mkSys(), mkSys(), mkSys()
 	job := domain.Job{
-		Envelope: domain.Envelope{ID: jobID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-		PoolID:   poolID, HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1,
+		ID: jobID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		PoolID: poolID, HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1,
 	}
 	mkPlan := func(sysIDs ...string) dispatchPlan {
 		cands := make([]domain.TraceCandidate, len(sysIDs))
@@ -216,7 +216,7 @@ func TestValidateRuleOrderIDsBatchesRuleLoads(t *testing.T) {
 		}
 		ruleIDs[i] = rid
 		seedBatchEntity(t, spy, domain.KindRule, domain.Rule{
-			Envelope:         domain.Envelope{ID: rid, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+			ID: rid, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 			PoolID:           poolID,
 			AllowedIsolation: []string{"container"},
 		})
@@ -275,7 +275,7 @@ func TestScanJobDedupeBatchesJobLoads(t *testing.T) {
 
 	seedDedupeJob := func(id string, state domain.JobState) domain.Job {
 		j := domain.Job{
-			Envelope:       domain.Envelope{ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+			ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 			TenantID:       tenantID,
 			PoolID:         poolID,
 			SourceID:       srcID,
@@ -303,7 +303,7 @@ func TestScanJobDedupeBatchesJobLoads(t *testing.T) {
 	spy.mu.Unlock()
 	j3 := seedDedupeJob("job_01000000000000000000000005", domain.JobQueued)
 	admitted := domain.Job{
-		Envelope:       domain.Envelope{ID: "job_01000000000000000000000006", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: "job_01000000000000000000000006", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		TenantID:       tenantID,
 		PoolID:         poolID,
 		SourceID:       srcID,
@@ -416,7 +416,7 @@ func TestScanJobDedupeDropIfQueuedEarlyExitAndPageLocalPrune(t *testing.T) {
 
 	seedQueued := func(key, id string) domain.Job {
 		j := domain.Job{
-			Envelope:       domain.Envelope{ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+			ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 			TenantID:       tenantID,
 			PoolID:         poolID,
 			SourceID:       srcID,
@@ -450,7 +450,7 @@ func TestScanJobDedupeDropIfQueuedEarlyExitAndPageLocalPrune(t *testing.T) {
 	}
 	spy.mu.Unlock()
 	admitted1 := domain.Job{
-		Envelope:       domain.Envelope{ID: "job_01000000000000000000000099", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: "job_01000000000000000000000099", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		TenantID:       tenantID,
 		PoolID:         poolID,
 		SourceID:       srcID,
@@ -542,18 +542,18 @@ func TestCompleteCreateJobAdmissionDedupeRetryReuse(t *testing.T) {
 		prfID, _ := ids.NewEntityID(domain.KindExecutionProfile)
 		polID, _ := ids.NewEntityID(domain.KindPlatformPolicy)
 		seedBatchEntity(t, spy, domain.KindPlatformPolicy, domain.PlatformPolicy{
-			Envelope:     domain.Envelope{ID: polID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+			ID: polID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 			DispatchMode: domain.DispatchShadow,
 			DedupePolicy: domain.DedupeSupersedeQueue,
 		})
 		seedBatchEntity(t, spy, domain.KindPool, domain.Pool{
-			Envelope: domain.Envelope{ID: poolID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-			Name:     "pool-retry",
-			Tiers:    []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},
+			ID: poolID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+			Name:  "pool-retry",
+			Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},
 		})
 		adtID, _ := ids.NewEntityID(domain.KindAdapterType)
 		seedBatchEntity(t, spy, domain.KindAdapterType, domain.AdapterType{
-			Envelope:     domain.Envelope{ID: adtID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+			ID: adtID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 			Name:         domain.AdapterNodeDaemon,
 			ConfigSchema: map[string]any{},
 		})
@@ -573,10 +573,10 @@ func TestCompleteCreateJobAdmissionDedupeRetryReuse(t *testing.T) {
 			t.Fatalf("seed system: %v", err)
 		}
 		seedBatchEntity(t, spy, domain.KindSource, domain.Source{
-			Envelope: domain.Envelope{ID: srcID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+			ID: srcID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		})
 		seedBatchEntity(t, spy, domain.KindExecutionProfile, domain.ExecutionProfile{
-			Envelope:                domain.Envelope{ID: prfID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+			ID: prfID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 			PreferredIsolationOrder: []string{"moby-rootless"},
 			SpecsByIsolation:        map[string]map[string]any{"moby-rootless": {}},
 			DefaultResources:        domain.Resources{CPUMillis: 500, MemoryBytes: 512},

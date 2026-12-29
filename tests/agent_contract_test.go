@@ -85,7 +85,7 @@ func TestAgentSkillIndexAndMetadata(t *testing.T) {
 				if strings.Contains(link, "://") {
 					continue
 				}
-				target := strings.SplitN(link, "#", 2)[0]
+				target, _, _ := strings.Cut(link, "#")
 				if _, err := os.Stat(filepath.Join(filepath.Dir(path), filepath.FromSlash(target))); err != nil {
 					t.Errorf("%s broken relative link %q", rel, link)
 				}

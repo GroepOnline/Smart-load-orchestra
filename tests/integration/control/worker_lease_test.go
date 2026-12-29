@@ -49,7 +49,7 @@ func TestWorkerLeaseControlPlaneConcurrentAcquireEndToEnd(t *testing.T) {
 	const contenders = 8
 	results := make(chan int, contenders)
 	var wg sync.WaitGroup
-	for i := 0; i < contenders; i++ {
+	for i := range contenders {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()

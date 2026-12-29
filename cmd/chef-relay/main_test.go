@@ -381,10 +381,10 @@ func TestServeRelayAwaitsWorkerDrainBeforeValkeyClose(t *testing.T) {
 
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	rawEv, err := json.Marshal(domain.Event{
-		Envelope: domain.Envelope{ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FE9", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-		Type:     "job.completed",
-		Shard:    0,
-		Data:     map[string]any{},
+		ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FE9", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		Type:  "job.completed",
+		Shard: 0,
+		Data:  map[string]any{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -497,10 +497,10 @@ func TestServeRelayBoundsWedgedWorkerShutdown(t *testing.T) {
 
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	rawEv, err := json.Marshal(domain.Event{
-		Envelope: domain.Envelope{ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FEA", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-		Type:     "job.completed",
-		Shard:    0,
-		Data:     map[string]any{},
+		ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FEA", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		Type:  "job.completed",
+		Shard: 0,
+		Data:  map[string]any{},
 	})
 	if err != nil {
 		t.Fatal(err)

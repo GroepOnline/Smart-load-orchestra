@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"slices"
@@ -89,10 +90,7 @@ func (m *memEntities) Scan(ctx context.Context, kind domain.EntityKind, cursor s
 			}
 		}
 	}
-	end := start + limit
-	if end > len(ids) {
-		end = len(ids)
-	}
+	end := min(start+limit, len(ids))
 	out := make([]json.RawMessage, 0, end-start)
 	for _, id := range ids[start:end] {
 		out = append(out, m.items[kind][id])
@@ -383,9 +381,7 @@ func TestGetAttemptUpdatedAtIncludesLifecycle(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			fields := runtimeAttemptFields()
-			for name, value := range tc.fields {
-				fields[name] = value
-			}
+			maps.Copy(fields, tc.fields)
 			svc := attemptRuntimeService(t, fields)
 			att, err := svc.GetAttempt(context.Background(), "att_1")
 			if err != nil {
@@ -1190,9 +1186,9 @@ func TestReplayDeadLetterToleratesExistingAuditEventOnRetry(t *testing.T) {
 	raw := []byte(`{"event_id":"evt_9"}`)
 	// Simulate a previous partial attempt where the audit event was created before Commit failed.
 	existingAudit := domain.Event{
-		Envelope: domain.Envelope{ID: dlqReplayAuditEventID("sub_1", "evt_9", "partial-retry"), SchemaVersion: domain.SchemaV1, Revision: 1},
-		Type:     "webhook.deadletter.replayed",
-		Data:     map[string]any{"event_id": "evt_9", "subscription_id": "sub_1", "actor": "telemetry"},
+		ID: dlqReplayAuditEventID("sub_1", "evt_9", "partial-retry"), SchemaVersion: domain.SchemaV1, Revision: 1,
+		Type: "webhook.deadletter.replayed",
+		Data: map[string]any{"event_id": "evt_9", "subscription_id": "sub_1", "actor": "telemetry"},
 	}
 	auditBytes, err := json.Marshal(existingAudit)
 	if err != nil {
@@ -2087,9 +2083,6 @@ func BenchmarkOverview_1000HistoricalJobs(b *testing.B) {
 	})
 }
 
-func strPtr(v string) *string { return &v }
-func intPtr(v int) *int       { return &v }
-
 func TestListEventsFilteringPaginationAndValidation(t *testing.T) {
 	svc, entities := env(t) // PageLimit = 2
 	ctx := context.Background()
@@ -2102,7 +2095,7 @@ func TestListEventsFilteringPaginationAndValidation(t *testing.T) {
 	entities.put(t, domain.KindEvent, domain.Event{Envelope: envelope("evt_06"), Type: "job.queued", Shard: 1, Data: map[string]any{"job_id": "job_A"}})
 
 	// Filter by type only; limit > PageLimit is clamped to PageLimit (2).
-	p1, err := svc.ListEvents(ctx, nil, EventFilter{Type: strPtr("job.queued"), Limit: intPtr(10)})
+	p1, err := svc.ListEvents(ctx, nil, EventFilter{Type: new("job.queued"), Limit: new(10)})
 	if err != nil {
 		t.Fatalf("filter by type: %v", err)
 	}
@@ -2114,7 +2107,7 @@ func TestListEventsFilteringPaginationAndValidation(t *testing.T) {
 	}
 
 	// Next page with type filter continues from evt_04.
-	p2, err := svc.ListEvents(ctx, p1.Next, EventFilter{Type: strPtr("job.queued")})
+	p2, err := svc.ListEvents(ctx, p1.Next, EventFilter{Type: new("job.queued")})
 	if err != nil {
 		t.Fatalf("filter by type page 2: %v", err)
 	}
@@ -2123,7 +2116,7 @@ func TestListEventsFilteringPaginationAndValidation(t *testing.T) {
 	}
 
 	// Filter by job_id only with limit=1 (mid-batch cutoff sets Next to evt_02).
-	j1, err := svc.ListEvents(ctx, nil, EventFilter{JobID: strPtr("job_A"), Limit: intPtr(1)})
+	j1, err := svc.ListEvents(ctx, nil, EventFilter{JobID: new("job_A"), Limit: new(1)})
 	if err != nil {
 		t.Fatalf("filter by job_id: %v", err)
 	}
@@ -2132,7 +2125,7 @@ func TestListEventsFilteringPaginationAndValidation(t *testing.T) {
 	}
 
 	// Combined type + job_id filter across non-matching batches.
-	c1, err := svc.ListEvents(ctx, nil, EventFilter{Type: strPtr("job.queued"), JobID: strPtr("job_A")})
+	c1, err := svc.ListEvents(ctx, nil, EventFilter{Type: new("job.queued"), JobID: new("job_A")})
 	if err != nil {
 		t.Fatalf("combined filter: %v", err)
 	}
@@ -2142,7 +2135,7 @@ func TestListEventsFilteringPaginationAndValidation(t *testing.T) {
 	if c1.Next == nil || *c1.Next != "evt_05" {
 		t.Fatalf("c1.Next = %v; want evt_05", c1.Next)
 	}
-	c2, err := svc.ListEvents(ctx, c1.Next, EventFilter{Type: strPtr("job.queued"), JobID: strPtr("job_A")})
+	c2, err := svc.ListEvents(ctx, c1.Next, EventFilter{Type: new("job.queued"), JobID: new("job_A")})
 	if err != nil {
 		t.Fatalf("combined filter page 2: %v", err)
 	}
@@ -2151,7 +2144,7 @@ func TestListEventsFilteringPaginationAndValidation(t *testing.T) {
 	}
 
 	// Unfiltered limit=1 respects limit and sets Next.
-	u1, err := svc.ListEvents(ctx, nil, EventFilter{Limit: intPtr(1)})
+	u1, err := svc.ListEvents(ctx, nil, EventFilter{Limit: new(1)})
 	if err != nil {
 		t.Fatalf("unfiltered limit=1: %v", err)
 	}
@@ -2161,10 +2154,10 @@ func TestListEventsFilteringPaginationAndValidation(t *testing.T) {
 
 	// Invalid filters return ErrBadRequest.
 	for _, bad := range []EventFilter{
-		{Limit: intPtr(0)},
-		{Limit: intPtr(-5)},
-		{Type: strPtr("")},
-		{JobID: strPtr("")},
+		{Limit: new(0)},
+		{Limit: new(-5)},
+		{Type: new("")},
+		{JobID: new("")},
 	} {
 		if _, err := svc.ListEvents(ctx, nil, bad); !errors.Is(err, ErrBadRequest) {
 			t.Fatalf("ListEvents(%+v) err = %v; want ErrBadRequest", bad, err)
@@ -2197,7 +2190,7 @@ func TestListEventsSparseFilterAdvancesWatermarkAcrossScanBudget(t *testing.T) {
 	})
 
 	// First call hits scan batch budget and returns empty items with a non-empty watermark cursor.
-	p1, err := svc.ListEvents(ctx, nil, EventFilter{Type: strPtr("job.completed"), JobID: strPtr("job_target")})
+	p1, err := svc.ListEvents(ctx, nil, EventFilter{Type: new("job.completed"), JobID: new("job_target")})
 	if err != nil {
 		t.Fatalf("sparse filter page 1: %v", err)
 	}
@@ -2209,7 +2202,7 @@ func TestListEventsSparseFilterAdvancesWatermarkAcrossScanBudget(t *testing.T) {
 	}
 
 	// Second call resumes from watermark and finds evt_140.
-	p2, err := svc.ListEvents(ctx, p1.Next, EventFilter{Type: strPtr("job.completed"), JobID: strPtr("job_target")})
+	p2, err := svc.ListEvents(ctx, p1.Next, EventFilter{Type: new("job.completed"), JobID: new("job_target")})
 	if err != nil {
 		t.Fatalf("sparse filter page 2: %v", err)
 	}
@@ -2237,7 +2230,7 @@ func TestListEventsSparseFilterAdvancesWatermarkAcrossScanBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	smallPage, err := smallSvc.ListEvents(ctx, nil, EventFilter{Type: strPtr("job.completed"), JobID: strPtr("job_target")})
+	smallPage, err := smallSvc.ListEvents(ctx, nil, EventFilter{Type: new("job.completed"), JobID: new("job_target")})
 	if err != nil {
 		t.Fatalf("small scan budget page 1: %v", err)
 	}

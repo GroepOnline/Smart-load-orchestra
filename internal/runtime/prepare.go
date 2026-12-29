@@ -287,8 +287,7 @@ func (e *measuredPreparationError) Error() string { return e.err.Error() }
 func (e *measuredPreparationError) Unwrap() error { return e.err }
 
 func wallClockUsageStartedAtFromError(err error) time.Time {
-	var measured *measuredPreparationError
-	if errors.As(err, &measured) {
+	if measured, ok := errors.AsType[*measuredPreparationError](err); ok {
 		return measured.startedAt
 	}
 	return time.Time{}

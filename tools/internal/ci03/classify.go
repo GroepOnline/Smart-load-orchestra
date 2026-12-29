@@ -221,7 +221,7 @@ func readRepoFile(repoPath, ref, relPath string) (string, bool) {
 	if repoPath == "" || relPath == "" || strings.HasPrefix(relPath, "/") || strings.Contains(relPath, "${{") {
 		return "", false
 	}
-	for _, part := range strings.Split(filepath.ToSlash(relPath), "/") {
+	for part := range strings.SplitSeq(filepath.ToSlash(relPath), "/") {
 		if part == "" || part == "." || part == ".." {
 			return "", false
 		}

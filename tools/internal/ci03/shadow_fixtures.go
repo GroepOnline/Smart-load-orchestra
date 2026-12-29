@@ -334,7 +334,7 @@ func validateGeneratedFixtures(cohort fixtureCohort, files map[string][]byte) []
 
 func parseJSONLBytes(raw []byte) []map[string]any {
 	var out []map[string]any
-	for _, line := range bytes.Split(bytes.TrimSpace(raw), []byte("\n")) {
+	for line := range bytes.SplitSeq(bytes.TrimSpace(raw), []byte("\n")) {
 		if len(line) == 0 {
 			continue
 		}

@@ -108,7 +108,7 @@ func validateVaultURI(uri string) (string, error) {
 	if trimmed == "" || strings.ContainsAny(trimmed, "\r\n\x00?#") {
 		return "", fmt.Errorf("%w: invalid vault secret path", ErrInvalidSecretRef)
 	}
-	for _, seg := range strings.Split(trimmed, "/") {
+	for seg := range strings.SplitSeq(trimmed, "/") {
 		if seg == "" || seg == "." || seg == ".." {
 			return "", fmt.Errorf("%w: vault secret path contains invalid segment", ErrInvalidSecretRef)
 		}

@@ -264,7 +264,7 @@ func validateSafeArtifactPath(artifactPath string) error {
 	if strings.HasPrefix(artifactPath, "/") || filepath.IsAbs(artifactPath) {
 		return fmt.Errorf("artifact path must be relative: %q", artifactPath)
 	}
-	for _, seg := range strings.Split(artifactPath, "/") {
+	for seg := range strings.SplitSeq(artifactPath, "/") {
 		if seg == "" || seg == "." || seg == ".." {
 			return fmt.Errorf("artifact path contains unsafe segment %q", seg)
 		}
@@ -274,7 +274,7 @@ func validateSafeArtifactPath(artifactPath string) error {
 
 func rejectSymlinkComponents(baseDir, artifactPath string) error {
 	cur := baseDir
-	for _, seg := range strings.Split(artifactPath, "/") {
+	for seg := range strings.SplitSeq(artifactPath, "/") {
 		cur = filepath.Join(cur, seg)
 		info, err := os.Lstat(cur)
 		if errors.Is(err, os.ErrNotExist) {

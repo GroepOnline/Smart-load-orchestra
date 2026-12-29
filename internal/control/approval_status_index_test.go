@@ -42,16 +42,14 @@ func TestListApprovalsStatusIndexBackfillTransitionsDeleteAndParity(t *testing.T
 			t.Fatal(err)
 		}
 		apr := domain.Approval{
-			Envelope: domain.Envelope{
-				ID:            id,
-				SchemaVersion: domain.SchemaV1,
-				Revision:      1,
-				CreatedAt:     now,
-				UpdatedAt:     now,
-			},
-			Action:     domain.ApprovalDeployProd,
-			ResourceID: "deploy:prod:" + suffix,
-			Status:     status,
+			ID:            id,
+			SchemaVersion: domain.SchemaV1,
+			Revision:      1,
+			CreatedAt:     now,
+			UpdatedAt:     now,
+			Action:        domain.ApprovalDeployProd,
+			ResourceID:    "deploy:prod:" + suffix,
+			Status:        status,
 		}
 		if status != domain.ApprovalPending {
 			apr.Reviewer = &reviewer
@@ -121,7 +119,7 @@ func TestListApprovalsStatusIndexBackfillTransitionsDeleteAndParity(t *testing.T
 
 	// DeleteApproval removes preRejected from the rejected status index.
 	if err := h.svc.DeleteApproval(ctx, preRejected.ID, MutateOptions{
-		Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)},
+		Precondition: Precondition{IfMatch: new(`"rev-1"`)},
 	}); err != nil {
 		t.Fatalf("DeleteApproval: %v", err)
 	}

@@ -57,7 +57,7 @@ func makeTestTenantQuotaPayload(t *testing.T, id, tenantID string, maxQueued, ma
 	t.Helper()
 	now := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
 	q := domain.TenantQuota{
-		Envelope:            domain.Envelope{ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		TenantID:            tenantID,
 		MaxConcurrentJobs:   maxConcurrent,
 		MaxQueuedJobs:       maxQueued,

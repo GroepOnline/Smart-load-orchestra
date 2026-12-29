@@ -165,10 +165,7 @@ func (s *Service) scanFilteredRawEventsIndexed(ctx context.Context, reader event
 }
 
 func (s *Service) scanFilteredRawEventsScan(ctx context.Context, cursor string, f validatedEventFilter) (rawEventPage, error) {
-	limit := s.cfg.PageLimit
-	if limit < 1 {
-		limit = 1
-	}
+	limit := max(s.cfg.PageLimit, 1)
 	items := make([]rawEvent, 0, limit)
 	cur := cursor
 	watermark := cursor

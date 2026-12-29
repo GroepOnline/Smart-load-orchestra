@@ -44,7 +44,7 @@ func TestScheduleBufferedWaitIndexSameSlotParkWakeAndClear(t *testing.T) {
 	nextAt := now.Add(57 * time.Minute)
 
 	sched := domain.Schedule{
-		Envelope:            domain.Envelope{ID: schedID, Revision: 1, SchemaVersion: domain.SchemaV1},
+		ID: schedID, Revision: 1, SchemaVersion: domain.SchemaV1,
 		OverlapPolicy:       domain.OverlapBufferOne,
 		LastJobID:           &jobID,
 		BufferedScheduledAt: &bufAt,
@@ -136,7 +136,7 @@ func TestScheduleBufferedWaitEdgeCasesAndPagination(t *testing.T) {
 
 	// Create sched1 waiting on jobID2, and park it first on jobID1 then re-park on jobID2.
 	s1 := domain.Schedule{
-		Envelope:            domain.Envelope{ID: schedID1, Revision: 1, SchemaVersion: domain.SchemaV1},
+		ID: schedID1, Revision: 1, SchemaVersion: domain.SchemaV1,
 		OverlapPolicy:       domain.OverlapBufferOne,
 		LastJobID:           &jobID2,
 		BufferedScheduledAt: &bufAt,
@@ -162,7 +162,7 @@ func TestScheduleBufferedWaitEdgeCasesAndPagination(t *testing.T) {
 
 	// Create sched2 paused and park it + missing schedule on jobID1.
 	s2 := domain.Schedule{
-		Envelope:      domain.Envelope{ID: schedID2, Revision: 1, SchemaVersion: domain.SchemaV1},
+		ID: schedID2, Revision: 1, SchemaVersion: domain.SchemaV1,
 		OverlapPolicy: domain.OverlapBufferOne,
 		Paused:        true,
 	}
@@ -210,7 +210,7 @@ func TestWakeOneBufferedScheduleNilDueAtRemainsInWaitIndex(t *testing.T) {
 	jobID := "job_01ARZ3NDEKTSV4RRFFQ69G5FE1"
 
 	sched := domain.Schedule{
-		Envelope:      domain.Envelope{ID: schedID, Revision: 1, SchemaVersion: domain.SchemaV1},
+		ID: schedID, Revision: 1, SchemaVersion: domain.SchemaV1,
 		OverlapPolicy: domain.OverlapBufferOne,
 		LastJobID:     &jobID,
 		Paused:        false,

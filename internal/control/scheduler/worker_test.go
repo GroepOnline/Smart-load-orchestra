@@ -44,7 +44,7 @@ func (r *stubRunner) AcquireWorkerLease(_ context.Context, key, holderID string,
 	r.leaseID = "exl_01ARZ3NDEKTSV4RRFFQ69G5FAV"
 	r.leaseExp = now.Add(time.Duration(ttlMS) * time.Millisecond)
 	return domain.ExclusiveLease{
-		Envelope:  domain.Envelope{ID: r.leaseID, Revision: r.leaseRev},
+		ID: r.leaseID, Revision: r.leaseRev,
 		Key:       key,
 		HolderID:  holderID,
 		ExpiresAt: r.leaseExp,
@@ -65,7 +65,7 @@ func (r *stubRunner) RenewWorkerLease(_ context.Context, id string, opts control
 	r.leaseRev++
 	r.leaseExp = now.Add(time.Duration(ttlMS) * time.Millisecond)
 	return domain.ExclusiveLease{
-		Envelope:  domain.Envelope{ID: r.leaseID, Revision: r.leaseRev},
+		ID: r.leaseID, Revision: r.leaseRev,
 		Key:       scheduler.LeaseKey,
 		HolderID:  r.leaseHolder,
 		ExpiresAt: r.leaseExp,

@@ -205,7 +205,7 @@ func TestValidateSourceDiscoveryReportRejectsDuplicatePullRequestIdentity(t *tes
 	}
 	duplicate := report.Repositories[0].Candidates[1]
 	duplicate.HeadSHA = testDirectBeforeSHA
-	duplicate.Draft = reconciliationBool(true)
+	duplicate.Draft = new(true)
 	report.Repositories[0].Candidates = append(report.Repositories[0].Candidates, duplicate)
 	*report.SourceCandidates++
 	if err := validateSourceDiscoveryReport(report); err == nil {

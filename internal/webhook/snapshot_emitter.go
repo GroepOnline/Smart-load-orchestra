@@ -366,10 +366,7 @@ func (e *SnapshotEmitter) allocateSequenceID(ctx context.Context, now time.Time)
 }
 
 func (e *SnapshotEmitter) nextSequenceID(now time.Time) int64 {
-	candidate := now.UnixMilli()
-	if candidate < 1 {
-		candidate = 1
-	}
+	candidate := max(now.UnixMilli(), 1)
 	for {
 		prev := e.lastSeq.Load()
 		next := candidate

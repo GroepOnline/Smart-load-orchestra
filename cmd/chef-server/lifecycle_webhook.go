@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,10 +23,8 @@ func readSecretFileChecked(envName, rawPath string) ([]byte, error) {
 	if strings.ContainsRune(trimmed, 0) {
 		return nil, fmt.Errorf("%s contains invalid NUL byte", envName)
 	}
-	for _, seg := range strings.FieldsFunc(trimmed, func(r rune) bool { return r == '/' || r == '\\' }) {
-		if seg == ".." {
-			return nil, fmt.Errorf("%s must not contain path traversal segments", envName)
-		}
+	if slices.Contains(strings.FieldsFunc(trimmed, func(r rune) bool { return r == '/' || r == '\\' }), "..") {
+		return nil, fmt.Errorf("%s must not contain path traversal segments", envName)
 	}
 	clean := filepath.Clean(trimmed)
 	info, err := os.Stat(clean)
@@ -116,7 +115,7 @@ func readSecretsFile(path string) ([]string, error) {
 		return nil, err
 	}
 	var out []string
-	for _, line := range strings.Split(string(raw), "\n") {
+	for line := range strings.SplitSeq(string(raw), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue

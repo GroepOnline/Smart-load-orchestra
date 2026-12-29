@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -55,10 +56,8 @@ func (p ApprovalPolicy) GuardsDeployKey(key string) bool {
 // configured approval-reviewer scope.
 func (p ApprovalPolicy) AllowsReviewer(granted []string) bool {
 	for _, want := range p.ReviewerScopes {
-		for _, got := range granted {
-			if got == want {
-				return true
-			}
+		if slices.Contains(granted, want) {
+			return true
 		}
 	}
 	return false
@@ -70,10 +69,8 @@ func (p ApprovalPolicy) validate() error {
 	if len(p.ReviewerScopes) == 0 {
 		return errors.New("control: ApprovalPolicy.ReviewerScopes must not be empty")
 	}
-	for _, scope := range p.ReviewerScopes {
-		if scope == "" {
-			return errors.New("control: ApprovalPolicy.ReviewerScopes must not contain empty scopes")
-		}
+	if slices.Contains(p.ReviewerScopes, "") {
+		return errors.New("control: ApprovalPolicy.ReviewerScopes must not contain empty scopes")
 	}
 	if p.ConsumeMaxRetries < 0 {
 		return errors.New("control: ApprovalPolicy.ConsumeMaxRetries must not be negative")

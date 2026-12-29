@@ -113,13 +113,11 @@ func seedFilteredJobsFast(tb testing.TB, env *jobIndexE2EEnv, startSeq, count in
 				tb.Fatal(err)
 			}
 			job := domain.Job{
-				Envelope: domain.Envelope{
-					ID:            id,
-					SchemaVersion: domain.SchemaV1,
-					Revision:      2,
-					CreatedAt:     now,
-					UpdatedAt:     now,
-				},
+				ID:             id,
+				SchemaVersion:  domain.SchemaV1,
+				Revision:       2,
+				CreatedAt:      now,
+				UpdatedAt:      now,
 				TenantID:       tenantID,
 				SourceID:       env.source.ID,
 				PoolID:         poolID,

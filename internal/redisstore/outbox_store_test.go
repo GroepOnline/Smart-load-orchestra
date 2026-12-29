@@ -29,22 +29,22 @@ func TestOutboxStoreLifecycle(t *testing.T) {
 
 	now := env.clock.Now().UTC()
 	ev1 := domain.Event{
-		Envelope: domain.Envelope{ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FA1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-		Type:     "job.queued",
-		Shard:    3,
-		Data:     map[string]any{"job_id": "job_1"},
+		ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FA1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		Type:  "job.queued",
+		Shard: 3,
+		Data:  map[string]any{"job_id": "job_1"},
 	}
 	ev2 := domain.Event{
-		Envelope: domain.Envelope{ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FA2", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-		Type:     "job.queued",
-		Shard:    3,
-		Data:     map[string]any{"job_id": "job_2"},
+		ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FA2", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		Type:  "job.queued",
+		Shard: 3,
+		Data:  map[string]any{"job_id": "job_2"},
 	}
 	ev3 := domain.Event{
-		Envelope: domain.Envelope{ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FA3", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-		Type:     "system.paused",
-		Shard:    7,
-		Data:     map[string]any{"system_id": "sys_1"},
+		ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FA3", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		Type:  "system.paused",
+		Shard: 7,
+		Data:  map[string]any{"system_id": "sys_1"},
 	}
 
 	for _, ev := range []domain.Event{ev1, ev2, ev3} {
@@ -133,10 +133,10 @@ func TestOutboxBridgeRejectsInconsistentHalfStateBeforeWrites(t *testing.T) {
 	}
 	now := env.clock.Now().UTC()
 	ev := domain.Event{
-		Envelope: domain.Envelope{ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FC1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-		Type:     "job.queued",
-		Shard:    3,
-		Data:     map[string]any{"job_id": "job_inconsistent"},
+		ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FC1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		Type:  "job.queued",
+		Shard: 3,
+		Data:  map[string]any{"job_id": "job_inconsistent"},
 	}
 	if err := outbox.Append(ctx, ev); err != nil {
 		t.Fatal(err)
@@ -189,16 +189,16 @@ func TestOutboxBridgeToStreamAtomicAndPinned(t *testing.T) {
 
 	now := env.clock.Now().UTC()
 	ev1 := domain.Event{
-		Envelope: domain.Envelope{ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FB1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-		Type:     "job.queued",
-		Shard:    3,
-		Data:     map[string]any{"job_id": "job_bridge_1", "big": int64(9007199254740993)},
+		ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FB1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		Type:  "job.queued",
+		Shard: 3,
+		Data:  map[string]any{"job_id": "job_bridge_1", "big": int64(9007199254740993)},
 	}
 	ev2 := domain.Event{
-		Envelope: domain.Envelope{ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FB2", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-		Type:     "job.queued",
-		Shard:    3,
-		Data:     map[string]any{"job_id": "job_bridge_2"},
+		ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FB2", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		Type:  "job.queued",
+		Shard: 3,
+		Data:  map[string]any{"job_id": "job_bridge_2"},
 	}
 	for _, ev := range []domain.Event{ev1, ev2} {
 		if err := outbox.Append(ctx, ev); err != nil {
@@ -308,10 +308,10 @@ func (p fixedReplySlotProvider) ScanSlot(context.Context, string, string, int64)
 func TestOutboxBridgeRejectsOutOfRangeScriptCount(t *testing.T) {
 	now := time.UnixMilli(1_700_000_000_000).UTC()
 	ev := domain.Event{
-		Envelope: domain.Envelope{ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FD1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-		Type:     "job.queued",
-		Shard:    3,
-		Data:     map[string]any{"job_id": "job_bounded_bridge_count"},
+		ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FD1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		Type:  "job.queued",
+		Shard: 3,
+		Data:  map[string]any{"job_id": "job_bounded_bridge_count"},
 	}
 	for _, tc := range []struct {
 		name  string
@@ -372,19 +372,17 @@ func TestOutboxBridgeLuaMaxLenAndSustainedWrites(t *testing.T) {
 	const crockford = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 	now := env.clock.Now().UTC()
 	var lastID string
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		lastID = "evt_01ARZ3NDEKTSV4RRFFQ69G5FA" + string(crockford[i])
 		ev := domain.Event{
-			Envelope: domain.Envelope{
-				ID:            lastID,
-				SchemaVersion: domain.SchemaV1,
-				Revision:      1,
-				CreatedAt:     now,
-				UpdatedAt:     now,
-			},
-			Type:  "job.queued",
-			Shard: 3,
-			Data:  map[string]any{"seq": i},
+			ID:            lastID,
+			SchemaVersion: domain.SchemaV1,
+			Revision:      1,
+			CreatedAt:     now,
+			UpdatedAt:     now,
+			Type:          "job.queued",
+			Shard:         3,
+			Data:          map[string]any{"seq": i},
 		}
 		if err := outbox.Append(ctx, ev); err != nil {
 			t.Fatalf("append %d: %v", i, err)

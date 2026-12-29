@@ -162,7 +162,7 @@ func TestPoolTelemetryCommandsCoveredByCanonicalACLs(t *testing.T) {
 	roleCmds := map[string]map[string]bool{}
 	for _, r := range doc.Roles {
 		cmds := map[string]bool{}
-		for _, tok := range strings.Fields(r.Commands) {
+		for tok := range strings.FieldsSeq(r.Commands) {
 			cmds[strings.Trim(tok, `"`)] = true
 		}
 		roleCmds[r.Name] = cmds
