@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbopt"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbsim"
 )
 
@@ -484,5 +485,72 @@ func TestLedgerRecordIncludesOutcomeTelemetryAndObjectiveScore(t *testing.T) {
 		if sr.MeanLatencyMs <= 0 || sr.P95LatencyMs <= 0 || sr.TotalCost <= 0 || sr.ObjectiveScore <= 0 {
 			t.Fatalf("seed %d missing telemetry/score: %+v", sr.Seed, sr)
 		}
+	}
+}
+
+func TestCommittedBaselineMatchesDefaultAndPassesControlPlane(t *testing.T) {
+	basePath := filepath.Join("..", "..", "configs", "ilb-autoresearch-baseline.jsonl")
+	cpPath := filepath.Join("..", "..", "configs", "control-plane.json")
+
+	suite, err := ilbsim.RunAll(ilbsim.DefaultPolicy())
+	if err != nil {
+		t.Fatalf("RunAll(DefaultPolicy) failed: %v", err)
+	}
+	scenarios, err := ilbsim.RunScenarios(ilbsim.DefaultPolicy())
+	if err != nil {
+		t.Fatalf("RunScenarios(DefaultPolicy) failed: %v", err)
+	}
+	wantSim := buildSimulationReport(suite, scenarios, ilbopt.DefaultConfig().Objective)
+
+	for _, arch := range []string{"amd64", "arm64"} {
+		base, err := loadBaselineForPlatform(basePath, "linux", arch)
+		if err != nil {
+			t.Fatalf("loadBaselineForPlatform(linux/%s) failed: %v", arch, err)
+		}
+		if base.Simulation.P95LatencyMs != wantSim.P95LatencyMs {
+			t.Errorf("linux/%s baseline p95_latency_ms = %v, want %v", arch, base.Simulation.P95LatencyMs, wantSim.P95LatencyMs)
+		}
+		if base.Simulation.ObjectiveScore != wantSim.ObjectiveScore {
+			t.Errorf("linux/%s baseline objective_score = %v, want %v", arch, base.Simulation.ObjectiveScore, wantSim.ObjectiveScore)
+		}
+		if base.Simulation.Objective == nil {
+			t.Errorf("linux/%s baseline missing simulation.objective", arch)
+		}
+		for i, sr := range base.Simulation.Seeds {
+			if sr.ObjectiveScore != wantSim.Seeds[i].ObjectiveScore {
+				t.Errorf("linux/%s seed %d objective_score = %v, want %v", arch, sr.Seed, sr.ObjectiveScore, wantSim.Seeds[i].ObjectiveScore)
+			}
+		}
+	}
+
+	var stdout, stderr bytes.Buffer
+	cfg, err := parseFlags([]string{"--policy", cpPath, "--baseline", basePath, "--deterministic-only"}, &stderr)
+	if err != nil {
+		t.Fatalf("parseFlags failed: %v", err)
+	}
+	deps := runtimeDeps{
+		runBench: func(_ ilb.PolicyConfig, _ string) ([]BenchmarkMetric, error) {
+			return []BenchmarkMetric{
+				{Name: "Schedule128", Iterations: 1000, NsPerOp: 100000, BytesPerOp: 21760, AllocsPerOp: 2},
+				{Name: "Schedule128ToolchainPSI", Iterations: 1000, NsPerOp: 200000, BytesPerOp: 24512, AllocsPerOp: 5},
+			}, nil
+		},
+		gitSHA: func() string { return "deadbeef" },
+		now:    func() time.Time { return time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC) },
+		goos:   "linux",
+		goarch: "amd64",
+	}
+	if err := runWithDeps(cfg, &stdout, &stderr, deps); err != nil {
+		t.Fatalf("control-plane.json failed against committed baseline: %v", err)
+	}
+	var rec LedgerRecord
+	if err := json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), &rec); err != nil {
+		t.Fatalf("unmarshal stdout record failed: %v", err)
+	}
+	if !rec.Simulation.AllGoldenMatch {
+		t.Fatalf("expected control-plane.json AllGoldenMatch=true, got false")
+	}
+	if rec.Simulation.P95LatencyMs != wantSim.P95LatencyMs {
+		t.Fatalf("control-plane.json p95_latency_ms = %v, want %v", rec.Simulation.P95LatencyMs, wantSim.P95LatencyMs)
 	}
 }

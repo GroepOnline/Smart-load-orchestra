@@ -30,11 +30,13 @@ func (s *Service) IssueTicket(ctx context.Context, subject, idemKey string) (tel
 	}
 	stored, err := s.deps.Tickets.Issue(ctx, subject, s.cfg.TicketTTL)
 	if err != nil {
+		s.abortIdem(ctx, "ws-ticket", idemKey, reqHash)
 		return telemetryhttp.Ticket{}, 0, nil, translateError(err)
 	}
 	out := telemetryhttp.Ticket{Ticket: stored.Token, ExpiresAt: stored.ExpiresAt}
 	body, err := json.Marshal(out)
 	if err != nil {
+		s.abortIdem(ctx, "ws-ticket", idemKey, reqHash)
 		return telemetryhttp.Ticket{}, 0, nil, err
 	}
 	if err := s.commitIdem(ctx, "ws-ticket", idemKey, reqHash, 200, body); err != nil {
