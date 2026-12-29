@@ -5,21 +5,11 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "cdc5fd521b9c93ab48f14cb8e7ef8e932838d683",
-  "base_tree_sha": "3426b6cc1492694435bd91a502a73b19a1a140ab",
-  "diff_digest_sha256": "b832ef30476bb7d6b33bc8c0fa3ef5915857f906c757a856366b341523aa43ab",
+  "base_sha": "6ed466f0aee445f1ca64abf65fec977bbe02acca",
+  "base_tree_sha": "3b479e33e7ce194209a005227fe8267e6249f663",
+  "diff_digest_sha256": "8564f039f45789b866781f7ca676051630a83d89df984e7c86ea6c0fe9ae0207",
   "checks": [
-    "domain-exports",
-    "file-budgets",
-    "go-build",
-    "go-vet",
-    "gofmt",
-    "golangci-lint",
-    "hygiene",
-    "race-touched",
-    "revive",
-    "test-only-prod-funcs",
-    "verify-unit-pbt-cov"
+    "verify-gate"
   ],
   "changed_files": [
     {
@@ -35,7 +25,7 @@
     {
       "path": "cmd/chef-server/control_plane.go",
       "status": "M",
-      "sha256": "1f81c6dbf8374a439531e069a3da22f7dd1cdfe56cd386bccf3479a4d2537668"
+      "sha256": "41ccf20b58c87c42d9ca687e9dd365ccd9f0fe6489897d7b93ec5464b77c7f4e"
     },
     {
       "path": "cmd/chef-server/main.go",
