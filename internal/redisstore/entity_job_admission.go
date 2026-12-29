@@ -75,7 +75,7 @@ type jobSupersedeScriptMutation struct {
 	ConcGroupMember string `json:"conc_group_member,omitempty"`
 }
 
-func (s *EntityStore) jobAdmissionScriptInputs(ctx context.Context, id string, payload json.RawMessage, superseded []JobSupersedeMutation) ([]string, bool, string, []jobSupersedeScriptMutation, error) {
+func (s *jobAdmissionStore) jobAdmissionScriptInputs(ctx context.Context, id string, payload json.RawMessage, superseded []JobSupersedeMutation) ([]string, bool, string, []jobSupersedeScriptMutation, error) {
 	entKey, err := EntitySlotKey(domain.KindJob, id)
 	if err != nil {
 		return nil, false, "", nil, err
@@ -111,7 +111,7 @@ func (s *EntityStore) jobAdmissionScriptInputs(ctx context.Context, id string, p
 		if err != nil {
 			return nil, false, "", nil, err
 		}
-		mutationConcurrencyKey, _, supIdxKeys, err := s.jobExistingConcurrencyAndIndexes(ctx, mutationEntKey)
+		mutationConcurrencyKey, _, supIdxKeys, err := s.store.jobExistingConcurrencyAndIndexes(ctx, mutationEntKey)
 		if err != nil {
 			return nil, false, "", nil, err
 		}
@@ -134,7 +134,7 @@ func (s *EntityStore) jobAdmissionScriptInputs(ctx context.Context, id string, p
 
 // CreateJobAdmission atomically admits a Job under tenant quota counters,
 // creates its entity and cancels every non-terminal superseded job in one transition.
-func (s *EntityStore) CreateJobAdmission(ctx context.Context, payload json.RawMessage, tenantID, admissionClass string, maxQueued, maxActive int64, superseded []JobSupersedeMutation) error {
+func (s *jobAdmissionStore) CreateJobAdmission(ctx context.Context, payload json.RawMessage, tenantID, admissionClass string, maxQueued, maxActive int64, superseded []JobSupersedeMutation) error {
 	if tenantID == "" || admissionClass == "" || maxQueued < 0 || maxActive < 0 {
 		return ErrBadInput
 	}
@@ -145,7 +145,7 @@ func (s *EntityStore) CreateJobAdmission(ctx context.Context, payload json.RawMe
 	if err := validateJobSupersedeMutations(tenantID, id, superseded); err != nil {
 		return err
 	}
-	keys, concurrencyEnabled, concGroupMember, scriptSuperseded, err := s.jobAdmissionScriptInputs(ctx, id, payload, superseded)
+	keys, concurrencyEnabled, concGroupMember, scriptSuperseded, err := s.store.jobAdmissionScriptInputs(ctx, id, payload, superseded)
 	if err != nil {
 		return err
 	}
@@ -153,15 +153,15 @@ func (s *EntityStore) CreateJobAdmission(ctx context.Context, payload json.RawMe
 	if err != nil {
 		return fmt.Errorf("%w: encode supersede mutations: %v", ErrBadInput, err)
 	}
-	_, err = s.pin.Run(ctx, ControlJobAdmissionCreate,
+	_, err = s.store.pin.Run(ctx, ControlJobAdmissionCreate,
 		keys,
-		[]any{s.nowMs(), id, string(payload), tenantID, admissionClass, maxQueued, maxActive, string(supersededJSON), concurrencyScriptFlag(concurrencyEnabled), concGroupMember},
-		s.writePin)
+		[]any{s.store.nowMs(), id, string(payload), tenantID, admissionClass, maxQueued, maxActive, string(supersededJSON), concurrencyScriptFlag(concurrencyEnabled), concGroupMember},
+		s.store.writePin)
 	return translateControl(err)
 }
 
 // SaveJobAdmission atomically saves a Job and moves its tenant admission counters.
-func (s *EntityStore) SaveJobAdmission(ctx context.Context, payload json.RawMessage, ifMatch int64, tenantID, oldClass, newClass string) (int64, error) {
+func (s *jobAdmissionStore) SaveJobAdmission(ctx context.Context, payload json.RawMessage, ifMatch int64, tenantID, oldClass, newClass string) (int64, error) {
 	if ifMatch < 1 {
 		return 0, ErrPreconditionRequired
 	}
@@ -180,7 +180,7 @@ func (s *EntityStore) SaveJobAdmission(ctx context.Context, payload json.RawMess
 	if err != nil {
 		return 0, err
 	}
-	concurrencyKey, concurrencyEnabled, oldIdxKeys, err := s.jobExistingConcurrencyAndIndexes(ctx, entKey)
+	concurrencyKey, concurrencyEnabled, oldIdxKeys, err := s.store.jobExistingConcurrencyAndIndexes(ctx, entKey)
 	if err != nil {
 		return 0, err
 	}
@@ -196,7 +196,7 @@ func (s *EntityStore) SaveJobAdmission(ctx context.Context, payload json.RawMess
 	if concMember == "" {
 		concMember = newIdxKeys.concGroupMember
 	}
-	reply, err := s.pin.Run(ctx, ControlJobSave,
+	reply, err := s.store.pin.Run(ctx, ControlJobSave,
 		[]string{
 			entKey, idxKey, JobAdmissionCountersKey(), JobAdmissionMembersKey(),
 			concurrencyKey, JobConcurrencyQueuedIndexKey(),
@@ -205,8 +205,8 @@ func (s *EntityStore) SaveJobAdmission(ctx context.Context, payload json.RawMess
 			oldIdxKeys.repoKey, newIdxKeys.repoKey, oldIdxKeys.poolKey, newIdxKeys.poolKey,
 			downKey, JobDepsDirtyIndexKey(),
 		},
-		[]any{s.nowMs(), id, ifMatch, string(payload), tenantID, oldClass, newClass, concurrencyScriptFlag(concurrencyEnabled), concMember},
-		s.writePin)
+		[]any{s.store.nowMs(), id, ifMatch, string(payload), tenantID, oldClass, newClass, concurrencyScriptFlag(concurrencyEnabled), concMember},
+		s.store.writePin)
 	if err != nil {
 		return 0, translateControl(err)
 	}
@@ -255,7 +255,7 @@ func validateSaveJobAdmissionWithJournalInput(ifMatch int64, tenantID, oldClass,
 }
 
 // SaveJobAdmissionWithJournal atomically saves a Job, moves tenant admission counters, and writes its mutation journal.
-func (s *EntityStore) SaveJobAdmissionWithJournal(ctx context.Context, payload json.RawMessage, ifMatch int64, tenantID, oldClass, newClass, mutationID string, journal json.RawMessage, journalTTL time.Duration, lifecycle string) (int64, error) {
+func (s *jobAdmissionStore) SaveJobAdmissionWithJournal(ctx context.Context, payload json.RawMessage, ifMatch int64, tenantID, oldClass, newClass, mutationID string, journal json.RawMessage, journalTTL time.Duration, lifecycle string) (int64, error) {
 	if err := validateSaveJobAdmissionWithJournalInput(ifMatch, tenantID, oldClass, newClass, mutationID, journal, journalTTL); err != nil {
 		return 0, err
 	}
@@ -267,7 +267,7 @@ func (s *EntityStore) SaveJobAdmissionWithJournal(ctx context.Context, payload j
 	if err != nil {
 		return 0, err
 	}
-	concurrencyKey, concurrencyEnabled, oldIdxKeys, err := s.jobExistingConcurrencyAndIndexes(ctx, keys[0])
+	concurrencyKey, concurrencyEnabled, oldIdxKeys, err := s.store.jobExistingConcurrencyAndIndexes(ctx, keys[0])
 	if err != nil {
 		return 0, err
 	}
@@ -290,10 +290,10 @@ func (s *EntityStore) SaveJobAdmissionWithJournal(ctx context.Context, payload j
 		oldIdxKeys.repoKey, newIdxKeys.repoKey, oldIdxKeys.poolKey, newIdxKeys.poolKey,
 		downKey, JobDepsDirtyIndexKey(),
 	)
-	reply, err := s.pin.Run(ctx, ControlJobSaveJournal,
+	reply, err := s.store.pin.Run(ctx, ControlJobSaveJournal,
 		keys,
-		[]any{s.nowMs(), id, ifMatch, string(payload), tenantID, oldClass, newClass, mutationID, string(journal), journalTTL.Milliseconds(), lifecycle, concurrencyScriptFlag(concurrencyEnabled), concMember},
-		s.writePin)
+		[]any{s.store.nowMs(), id, ifMatch, string(payload), tenantID, oldClass, newClass, mutationID, string(journal), journalTTL.Milliseconds(), lifecycle, concurrencyScriptFlag(concurrencyEnabled), concMember},
+		s.store.writePin)
 	if err != nil {
 		return 0, translateControl(err)
 	}
@@ -301,7 +301,7 @@ func (s *EntityStore) SaveJobAdmissionWithJournal(ctx context.Context, payload j
 }
 
 // RemoveJobAdmissionWithJournal atomically deletes a Job, releases admission, and writes its mutation journal.
-func (s *EntityStore) RemoveJobAdmissionWithJournal(ctx context.Context, id string, ifMatch int64, tenantID, oldClass, mutationID string, journal json.RawMessage, journalTTL time.Duration, lifecycle string) error {
+func (s *jobAdmissionStore) RemoveJobAdmissionWithJournal(ctx context.Context, id string, ifMatch int64, tenantID, oldClass, mutationID string, journal json.RawMessage, journalTTL time.Duration, lifecycle string) error {
 	if ifMatch < 1 {
 		return ErrPreconditionRequired
 	}
@@ -312,7 +312,7 @@ func (s *EntityStore) RemoveJobAdmissionWithJournal(ctx context.Context, id stri
 	if err != nil {
 		return err
 	}
-	concurrencyKey, concurrencyEnabled, oldIdxKeys, err := s.jobExistingConcurrencyAndIndexes(ctx, keys[0])
+	concurrencyKey, concurrencyEnabled, oldIdxKeys, err := s.store.jobExistingConcurrencyAndIndexes(ctx, keys[0])
 	if err != nil {
 		return err
 	}
@@ -325,15 +325,15 @@ func (s *EntityStore) RemoveJobAdmissionWithJournal(ctx context.Context, id stri
 		oldIdxKeys.stateKey, oldIdxKeys.tenantKey, oldIdxKeys.repoKey, oldIdxKeys.poolKey,
 		downKey, JobDepsDirtyIndexKey(),
 	)
-	_, err = s.pin.Run(ctx, ControlJobRemoveJournal,
+	_, err = s.store.pin.Run(ctx, ControlJobRemoveJournal,
 		keys,
-		[]any{id, ifMatch, tenantID, oldClass, s.nowMs(), mutationID, string(journal), journalTTL.Milliseconds(), lifecycle, concurrencyScriptFlag(concurrencyEnabled), oldIdxKeys.concGroupMember},
-		s.writePin)
+		[]any{id, ifMatch, tenantID, oldClass, s.store.nowMs(), mutationID, string(journal), journalTTL.Milliseconds(), lifecycle, concurrencyScriptFlag(concurrencyEnabled), oldIdxKeys.concGroupMember},
+		s.store.writePin)
 	return translateControl(err)
 }
 
 // RemoveJobAdmission atomically deletes a Job and releases its tenant admission counter.
-func (s *EntityStore) RemoveJobAdmission(ctx context.Context, id string, ifMatch int64, tenantID, oldClass string) error {
+func (s *jobAdmissionStore) RemoveJobAdmission(ctx context.Context, id string, ifMatch int64, tenantID, oldClass string) error {
 	if ifMatch < 1 {
 		return ErrPreconditionRequired
 	}
@@ -348,7 +348,7 @@ func (s *EntityStore) RemoveJobAdmission(ctx context.Context, id string, ifMatch
 	if err != nil {
 		return err
 	}
-	concurrencyKey, concurrencyEnabled, oldIdxKeys, err := s.jobExistingConcurrencyAndIndexes(ctx, entKey)
+	concurrencyKey, concurrencyEnabled, oldIdxKeys, err := s.store.jobExistingConcurrencyAndIndexes(ctx, entKey)
 	if err != nil {
 		return err
 	}
@@ -356,7 +356,7 @@ func (s *EntityStore) RemoveJobAdmission(ctx context.Context, id string, ifMatch
 	if err != nil {
 		return err
 	}
-	_, err = s.pin.Run(ctx, ControlJobRemove,
+	_, err = s.store.pin.Run(ctx, ControlJobRemove,
 		[]string{
 			entKey, idxKey, JobAdmissionCountersKey(), JobAdmissionMembersKey(),
 			concurrencyKey, JobConcurrencyQueuedIndexKey(), oldIdxKeys.prKey, oldIdxKeys.dedupeKey,
@@ -364,6 +364,6 @@ func (s *EntityStore) RemoveJobAdmission(ctx context.Context, id string, ifMatch
 			downKey, JobDepsDirtyIndexKey(),
 		},
 		[]any{id, ifMatch, tenantID, oldClass, concurrencyScriptFlag(concurrencyEnabled), oldIdxKeys.concGroupMember},
-		s.writePin)
+		s.store.writePin)
 	return translateControl(err)
 }

@@ -21,6 +21,16 @@ type EntityStore struct {
 	clock           domain.Clock
 	writePin        Pin
 	ledgerRetention atomicLedgerRetention
+
+	approvalIndexStore
+	attemptIndexStore
+	eventIndexStore
+	jobIndexStore
+	jobAdmissionStore
+	controlAuxStore
+	journalProjectionStore
+	poolScheduleIndexStore
+	tenantQuotaIndexStore
 }
 
 // NewEntityStore constructs a Control Plane EntityStore backed by pin and clock.
@@ -34,7 +44,9 @@ func NewEntityStore(pin SlotClientProvider, clock domain.Clock, writePin Pin) (*
 	if err := writePin.Validate(); err != nil {
 		return nil, err
 	}
-	return &EntityStore{pin: pin, clock: clock, writePin: writePin}, nil
+	s := &EntityStore{pin: pin, clock: clock, writePin: writePin}
+	s.initCollaborators()
+	return s, nil
 }
 
 func (s *EntityStore) nowMs() int64 { return s.clock.Now().UnixMilli() }

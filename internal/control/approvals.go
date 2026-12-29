@@ -11,27 +11,27 @@ import (
 // CreateApproval creates a new approval request. Terminal decision states and
 // reviewer identity cannot be minted by the caller: every user-created record
 // starts as an unreviewed pending request.
-func (s *Service) CreateApproval(ctx context.Context, opts MutateOptions, a domain.Approval) (domain.Approval, int64, error) {
+func (s *approvalService) CreateApproval(ctx context.Context, opts MutateOptions, a domain.Approval) (domain.Approval, int64, error) {
 	a.Status = domain.ApprovalPending
 	a.Reviewer = nil
 	a.Consumption = nil
-	return createEntity(ctx, s, domain.KindApproval, opts, a, func(v *domain.Approval) *domain.Envelope { return &v.Envelope }, func(ctx context.Context, created domain.Approval) error {
-		return s.syncApprovalStatusIndex(ctx, created.ID, created.Status)
+	return createEntity(ctx, s.svc, domain.KindApproval, opts, a, func(v *domain.Approval) *domain.Envelope { return &v.Envelope }, func(ctx context.Context, created domain.Approval) error {
+		return s.svc.syncApprovalStatusIndex(ctx, created.ID, created.Status)
 	})
 }
 
 // GetApproval loads an Approval record by ID.
-func (s *Service) GetApproval(ctx context.Context, id string) (domain.Approval, int64, error) {
-	return getEntity[domain.Approval](ctx, s, domain.KindApproval, id)
+func (s *approvalService) GetApproval(ctx context.Context, id string) (domain.Approval, int64, error) {
+	return getEntity[domain.Approval](ctx, s.svc, domain.KindApproval, id)
 }
 
 // PutApproval updates an Approval record while enforcing DecisionFSM transitions
 // and rejecting unchanged status or consumed-gate writes with 409 Conflict.
-func (s *Service) PutApproval(ctx context.Context, id string, opts MutateOptions, a domain.Approval) (domain.Approval, int64, error) {
+func (s *approvalService) PutApproval(ctx context.Context, id string, opts MutateOptions, a domain.Approval) (domain.Approval, int64, error) {
 	if err := domain.ValidateEntityID(domain.KindApproval, id); err != nil {
 		return domain.Approval{}, 0, badRequest(err.Error(), err)
 	}
-	prev, _, err := getEntity[domain.Approval](ctx, s, domain.KindApproval, id)
+	prev, _, err := getEntity[domain.Approval](ctx, s.svc, domain.KindApproval, id)
 	if err != nil {
 		return domain.Approval{}, 0, err
 	}
@@ -57,22 +57,22 @@ func (s *Service) PutApproval(ctx context.Context, id string, opts MutateOptions
 	if err := check.Apply(ev); err != nil {
 		return domain.Approval{}, 0, translateError(err)
 	}
-	if err := s.requireApprovalReviewer(opts); err != nil {
+	if err := s.svc.requireApprovalReviewer(opts); err != nil {
 		return domain.Approval{}, 0, err
 	}
 	a.Reviewer = &opts.Reviewer
 	// Consumption is service-owned. A caller can no more unspend an approval
 	// than it can mint a reviewer identity.
 	a.Consumption = prev.Consumption
-	return putEntity(ctx, s, domain.KindApproval, id, opts, a, func(v *domain.Approval) *domain.Envelope { return &v.Envelope }, func(ctx context.Context, _, next domain.Approval) error {
-		return s.syncApprovalStatusIndex(ctx, next.ID, next.Status)
+	return putEntity(ctx, s.svc, domain.KindApproval, id, opts, a, func(v *domain.Approval) *domain.Envelope { return &v.Envelope }, func(ctx context.Context, _, next domain.Approval) error {
+		return s.svc.syncApprovalStatusIndex(ctx, next.ID, next.Status)
 	})
 }
 
 // DeleteApproval deletes an Approval record with If-Match CAS.
-func (s *Service) DeleteApproval(ctx context.Context, id string, opts MutateOptions) error {
-	return deleteEntity(ctx, s, domain.KindApproval, id, opts, func(ctx context.Context, _ json.RawMessage) error {
-		return s.removeApprovalStatusIndex(ctx, id)
+func (s *approvalService) DeleteApproval(ctx context.Context, id string, opts MutateOptions) error {
+	return deleteEntity(ctx, s.svc, domain.KindApproval, id, opts, func(ctx context.Context, _ json.RawMessage) error {
+		return s.svc.removeApprovalStatusIndex(ctx, id)
 	})
 }
 
@@ -95,8 +95,8 @@ func approvalConsumptionToken(opts MutateOptions, operation string, action domai
 // the deterministic token lets exactly the same mutation retry and finish after
 // a crash. Entity deletes bind that token to the store incarnation, while any
 // different mutation must obtain a fresh approval.
-func (s *Service) requireApproval(ctx context.Context, action domain.ApprovalAction, resourceID string, opts MutateOptions, operation string, incarnation ...string) error {
-	return s.requireApprovalMode(ctx, action, resourceID, opts, operation, true, incarnation...)
+func (s *approvalService) requireApproval(ctx context.Context, action domain.ApprovalAction, resourceID string, opts MutateOptions, operation string, incarnation ...string) error {
+	return s.svc.requireApprovalMode(ctx, action, resourceID, opts, operation, true, incarnation...)
 }
 
 // retryableConsumeError reports a lost consume CAS, so the caller can re-scan
@@ -107,13 +107,13 @@ func retryableConsumeError(err error) bool {
 	return ok && (ce.Code == ErrCodePreconditionFailed || ce.Code == ErrCodeStateConflict)
 }
 
-func (s *Service) requireApprovalMode(ctx context.Context, action domain.ApprovalAction, resourceID string, opts MutateOptions, operation string, consume bool, incarnation ...string) error {
-	if !s.cfg.ApprovalPolicy.Requires(action) {
+func (s *approvalService) requireApprovalMode(ctx context.Context, action domain.ApprovalAction, resourceID string, opts MutateOptions, operation string, consume bool, incarnation ...string) error {
+	if !s.svc.cfg.ApprovalPolicy.Requires(action) {
 		return nil
 	}
 	token := approvalConsumptionToken(opts, operation, action, resourceID, incarnation...)
-	for attempt, maxAttempts := 0, 1+s.cfg.ApprovalPolicy.ConsumeMaxRetries; attempt < maxAttempts; attempt++ {
-		active, consumed, err := s.findApprovalForConsumption(ctx, action, resourceID, token)
+	for attempt, maxAttempts := 0, 1+s.svc.cfg.ApprovalPolicy.ConsumeMaxRetries; attempt < maxAttempts; attempt++ {
+		active, consumed, err := s.svc.findApprovalForConsumption(ctx, action, resourceID, token)
 		if err != nil {
 			return err
 		}
@@ -126,7 +126,7 @@ func (s *Service) requireApprovalMode(ctx context.Context, action domain.Approva
 				if opts.DryRun || !consume {
 					return nil
 				}
-				if err := s.consumeApproval(ctx, *active, token); err != nil {
+				if err := s.svc.consumeApproval(ctx, *active, token); err != nil {
 					if retryableConsumeError(err) {
 						continue
 					}
@@ -137,26 +137,26 @@ func (s *Service) requireApprovalMode(ctx context.Context, action domain.Approva
 				return &ApprovalRequiredError{Approval: *active}
 			}
 		}
-		return s.requireFreshApproval(ctx, action, resourceID, opts)
+		return s.svc.requireFreshApproval(ctx, action, resourceID, opts)
 	}
 	// Every candidate approval was spent by concurrent mutations. Ask for a
 	// fresh approval instead of letting this mutation reuse either foreign spend.
-	return s.requireFreshApproval(ctx, action, resourceID, opts)
+	return s.svc.requireFreshApproval(ctx, action, resourceID, opts)
 }
 
-func (s *Service) requireFreshApproval(ctx context.Context, action domain.ApprovalAction, resourceID string, opts MutateOptions) error {
-	pending, err := s.newPendingApproval(action, resourceID)
+func (s *approvalService) requireFreshApproval(ctx context.Context, action domain.ApprovalAction, resourceID string, opts MutateOptions) error {
+	pending, err := s.svc.newPendingApproval(action, resourceID)
 	if err != nil {
 		return err
 	}
-	if err := s.createPendingApproval(ctx, pending, opts.DryRun); err != nil {
+	if err := s.svc.createPendingApproval(ctx, pending, opts.DryRun); err != nil {
 		return err
 	}
 	return &ApprovalRequiredError{Approval: pending}
 }
 
-func (s *Service) consumeApproval(ctx context.Context, approval domain.Approval, token string) error {
-	prevRaw, storeRev, lifecycle, err := s.deps.Entities.LoadWithLifecycle(ctx, domain.KindApproval, approval.ID)
+func (s *approvalService) consumeApproval(ctx context.Context, approval domain.Approval, token string) error {
+	prevRaw, storeRev, lifecycle, err := s.svc.deps.Entities.LoadWithLifecycle(ctx, domain.KindApproval, approval.ID)
 	if err != nil {
 		return translateError(err)
 	}
@@ -174,35 +174,35 @@ func (s *Service) consumeApproval(ctx context.Context, approval domain.Approval,
 		return conflict(ErrCodeStateConflict, "approval is not approved", nil)
 	}
 	prev := current
-	now := s.nowUTC()
+	now := s.svc.nowUTC()
 	current.Consumption = &domain.ApprovalConsumption{Token: token, ConsumedAt: now}
 	current.UpdatedAt = now
 	raw, err := json.Marshal(current)
 	if err != nil {
 		return err
 	}
-	if err := s.validateRawAndDomain(ctx, domain.KindApproval, raw, current.Validate); err != nil {
+	if err := s.svc.validateRawAndDomain(ctx, domain.KindApproval, raw, current.Validate); err != nil {
 		return err
 	}
-	_, _, err = executePutMutation(ctx, s, domain.KindApproval, current.ID, storeRev, storeRev, prevRaw, raw, token, lifecycle, prev, current, func(ctx context.Context, _, next domain.Approval) error {
-		return s.syncApprovalStatusIndex(ctx, next.ID, next.Status)
+	_, _, err = executePutMutation(ctx, s.svc, domain.KindApproval, current.ID, storeRev, storeRev, prevRaw, raw, token, lifecycle, prev, current, func(ctx context.Context, _, next domain.Approval) error {
+		return s.svc.syncApprovalStatusIndex(ctx, next.ID, next.Status)
 	})
 	return err
 }
 
-func (s *Service) ensureApprovalIndexesReady(ctx context.Context) error {
+func (s *approvalService) ensureApprovalIndexesReady(ctx context.Context) error {
 	if s.approvalIndexBackfilled.Load() {
 		return nil
 	}
-	if _, err := s.deps.Aux.BackfillApprovalSecondaryIndexes(ctx, s.cfg.MaxPageLimit); err != nil {
+	if _, err := s.svc.deps.Aux.BackfillApprovalSecondaryIndexes(ctx, s.svc.cfg.MaxPageLimit); err != nil {
 		return translateError(err)
 	}
 	s.approvalIndexBackfilled.Store(true)
 	return nil
 }
 
-func (s *Service) lookupConsumedApproval(ctx context.Context, action domain.ApprovalAction, resourceID, token string) (*domain.Approval, error) {
-	id, found, err := s.deps.Aux.LookupConsumedApprovalID(ctx, token)
+func (s *approvalService) lookupConsumedApproval(ctx context.Context, action domain.ApprovalAction, resourceID, token string) (*domain.Approval, error) {
+	id, found, err := s.svc.deps.Aux.LookupConsumedApprovalID(ctx, token)
 	if err != nil {
 		return nil, translateError(err)
 	}
@@ -212,7 +212,7 @@ func (s *Service) lookupConsumedApproval(ctx context.Context, action domain.Appr
 	if err := domain.ValidateEntityID(domain.KindApproval, id); err != nil {
 		return nil, nil
 	}
-	raw, _, err := s.deps.Entities.Load(ctx, domain.KindApproval, id)
+	raw, _, err := s.svc.deps.Entities.Load(ctx, domain.KindApproval, id)
 	if err != nil {
 		if ce, ok := AsControlError(translateError(err)); ok && ce.Code == ErrCodeNotFound {
 			return nil, nil
@@ -229,13 +229,13 @@ func (s *Service) lookupConsumedApproval(ctx context.Context, action domain.Appr
 	return nil, nil
 }
 
-func (s *Service) findApprovalForConsumption(ctx context.Context, action domain.ApprovalAction, resourceID, token string) (*domain.Approval, *domain.Approval, error) {
-	if err := s.ensureApprovalIndexesReady(ctx); err != nil {
+func (s *approvalService) findApprovalForConsumption(ctx context.Context, action domain.ApprovalAction, resourceID, token string) (*domain.Approval, *domain.Approval, error) {
+	if err := s.svc.ensureApprovalIndexesReady(ctx); err != nil {
 		return nil, nil, err
 	}
 	// Check the consumption token secondary index first so crash-recovery
 	// replays resolve in O(1) without touching active or historical records.
-	if consumed, err := s.lookupConsumedApproval(ctx, action, resourceID, token); err != nil {
+	if consumed, err := s.svc.lookupConsumedApproval(ctx, action, resourceID, token); err != nil {
 		return nil, nil, err
 	} else if consumed != nil {
 		return nil, consumed, nil
@@ -246,19 +246,19 @@ func (s *Service) findApprovalForConsumption(ctx context.Context, action domain.
 	cursor := ""
 	seenCursors := map[string]bool{cursor: true}
 	for {
-		ids, nextCursor, err := s.deps.Aux.ListActiveApprovalIDs(ctx, action, resourceID, cursor, s.cfg.MaxPageLimit)
+		ids, nextCursor, err := s.svc.deps.Aux.ListActiveApprovalIDs(ctx, action, resourceID, cursor, s.svc.cfg.MaxPageLimit)
 		if err != nil {
 			return nil, nil, translateError(err)
 		}
 		if len(ids) > 0 {
-			approved, batchPending, batchStale, err := s.selectActiveApprovalFromBatch(ctx, action, resourceID, ids)
+			approved, batchPending, batchStale, err := s.svc.selectActiveApprovalFromBatch(ctx, action, resourceID, ids)
 			if err != nil {
 				return nil, nil, err
 			}
 			staleIDs = append(staleIDs, batchStale...)
 			if approved != nil {
 				if len(staleIDs) > 0 {
-					_ = s.deps.Aux.PruneActiveApprovalIDs(ctx, action, resourceID, staleIDs...)
+					_ = s.svc.deps.Aux.PruneActiveApprovalIDs(ctx, action, resourceID, staleIDs...)
 				}
 				return approved, nil, nil
 			}
@@ -277,18 +277,18 @@ func (s *Service) findApprovalForConsumption(ctx context.Context, action domain.
 	}
 	if len(staleIDs) > 0 {
 		// Best-effort lazy pruning: stale members are already excluded from selection.
-		_ = s.deps.Aux.PruneActiveApprovalIDs(ctx, action, resourceID, staleIDs...)
+		_ = s.svc.deps.Aux.PruneActiveApprovalIDs(ctx, action, resourceID, staleIDs...)
 	}
 	return pending, nil, nil
 }
 
-func (s *Service) selectActiveApprovalFromBatch(
+func (s *approvalService) selectActiveApprovalFromBatch(
 	ctx context.Context,
 	action domain.ApprovalAction,
 	resourceID string,
 	ids []string,
 ) (approved, pending *domain.Approval, stale []string, err error) {
-	loaded, err := s.deps.Aux.LoadApprovalsBatch(ctx, ids)
+	loaded, err := s.svc.deps.Aux.LoadApprovalsBatch(ctx, ids)
 	if err != nil {
 		return nil, nil, nil, translateError(err)
 	}
@@ -325,12 +325,12 @@ func (s *Service) selectActiveApprovalFromBatch(
 	return nil, pending, stale, nil
 }
 
-func (s *Service) newPendingApproval(action domain.ApprovalAction, resourceID string) (domain.Approval, error) {
-	id, err := s.deps.IDs.NewEntityID(domain.KindApproval)
+func (s *approvalService) newPendingApproval(action domain.ApprovalAction, resourceID string) (domain.Approval, error) {
+	id, err := s.svc.deps.IDs.NewEntityID(domain.KindApproval)
 	if err != nil {
 		return domain.Approval{}, err
 	}
-	now := s.nowUTC()
+	now := s.svc.nowUTC()
 	return domain.Approval{
 		ID:            id,
 		SchemaVersion: domain.SchemaV1,
@@ -343,24 +343,24 @@ func (s *Service) newPendingApproval(action domain.ApprovalAction, resourceID st
 	}, nil
 }
 
-func (s *Service) createPendingApproval(ctx context.Context, pending domain.Approval, dryRun bool) error {
+func (s *approvalService) createPendingApproval(ctx context.Context, pending domain.Approval, dryRun bool) error {
 	raw, err := json.Marshal(pending)
 	if err != nil {
 		return err
 	}
-	if err := s.validateRawAndDomain(ctx, domain.KindApproval, raw, pending.Validate); err != nil {
+	if err := s.svc.validateRawAndDomain(ctx, domain.KindApproval, raw, pending.Validate); err != nil {
 		return err
 	}
 	if dryRun {
 		return nil
 	}
-	if err := s.deps.Entities.Create(ctx, domain.KindApproval, raw); err != nil {
+	if err := s.svc.deps.Entities.Create(ctx, domain.KindApproval, raw); err != nil {
 		return translateError(err)
 	}
-	if err := s.syncApprovalStatusIndex(ctx, pending.ID, pending.Status); err != nil {
+	if err := s.svc.syncApprovalStatusIndex(ctx, pending.ID, pending.Status); err != nil {
 		return err
 	}
-	return s.emitEventWithID(ctx, deterministicEventID("approval-requested-v1", pending.ID), "approval.requested", pending.ID, nil, nil, map[string]any{
+	return s.svc.emitEventWithID(ctx, deterministicEventID("approval-requested-v1", pending.ID), "approval.requested", pending.ID, nil, nil, map[string]any{
 		"approval_id": pending.ID,
 		"action":      string(pending.Action),
 		"resource_id": pending.ResourceID,
@@ -368,22 +368,22 @@ func (s *Service) createPendingApproval(ctx context.Context, pending domain.Appr
 }
 
 // ReplayDLQ exercises the dlq:replay ApprovalPolicy gate and emits a replay event.
-func (s *Service) ReplayDLQ(ctx context.Context, opts MutateOptions, jobID string) (AcceptedResult, error) {
+func (s *approvalService) ReplayDLQ(ctx context.Context, opts MutateOptions, jobID string) (AcceptedResult, error) {
 	var zero AcceptedResult
 	if err := domain.ValidateEntityID(domain.KindJob, jobID); err != nil {
 		return zero, badRequest(err.Error(), err)
 	}
-	res, err := runIdempotent(ctx, s, opts, "dlq_replay", jobID, map[string]string{"job_id": jobID}, jobID, "",
+	res, err := runIdempotent(ctx, s.svc, opts, "dlq_replay", jobID, map[string]string{"job_id": jobID}, jobID, "",
 		func(ctx context.Context, _ string, _ bool) (idemOutcome[AcceptedResult], error) {
 			var out idemOutcome[AcceptedResult]
-			if _, _, err := getEntity[domain.Job](ctx, s, domain.KindJob, jobID); err != nil {
+			if _, _, err := getEntity[domain.Job](ctx, s.svc, domain.KindJob, jobID); err != nil {
 				return out, err
 			}
-			if err := s.requireApproval(ctx, domain.ApprovalDLQReplay, jobID, opts, "dlq_replay"); err != nil {
+			if err := s.svc.requireApproval(ctx, domain.ApprovalDLQReplay, jobID, opts, "dlq_replay"); err != nil {
 				return out, err
 			}
 			if !opts.DryRun {
-				if err := s.emitEventWithID(ctx, sagaEventID(opts, "dlq_replay", jobID), "dlq.replayed", jobID, nil, nil, map[string]any{"job_id": jobID}); err != nil {
+				if err := s.svc.emitEventWithID(ctx, sagaEventID(opts, "dlq_replay", jobID), "dlq.replayed", jobID, nil, nil, map[string]any{"job_id": jobID}); err != nil {
 					return out, err
 				}
 			}

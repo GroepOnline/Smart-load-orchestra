@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -208,15 +206,14 @@ func (d Dependencies) validate() error {
 
 // Service is the transport-neutral plane-2 application service.
 type Service struct {
-	budgetActionMu     sync.Mutex
-	budgetActionCursor string
-	cfg                Config
-	deps               Dependencies
+	cfg  Config
+	deps Dependencies
 
-	settlementOK     atomic.Uint64
-	settlementErrors atomic.Uint64
-	credRevokeOK     atomic.Uint64
-	credRevokeErrors atomic.Uint64
+	enrollmentService
+	credentialService
+	attemptLifecycleService
+	attemptQueryService
+	reconciliationService
 }
 
 func NewService(cfg Config, deps Dependencies) (*Service, error) {
@@ -229,7 +226,9 @@ func NewService(cfg Config, deps Dependencies) (*Service, error) {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
-	return &Service{cfg: cfg, deps: deps}, nil
+	s := &Service{cfg: cfg, deps: deps}
+	s.initCollaborators()
+	return s, nil
 }
 
 var (

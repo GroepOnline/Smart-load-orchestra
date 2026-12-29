@@ -36,7 +36,7 @@ func entityJournalKeys(kind domain.EntityKind, id string) (entKey, idxKey, items
 }
 
 // SaveWithJournal atomically updates an entity and writes its same-slot mutation journal.
-func (s *EntityStore) SaveWithJournal(ctx context.Context, kind domain.EntityKind, payload json.RawMessage, ifMatch int64, mutationID string, journal json.RawMessage, journalTTL time.Duration, lifecycle string) (int64, error) {
+func (s *journalProjectionStore) SaveWithJournal(ctx context.Context, kind domain.EntityKind, payload json.RawMessage, ifMatch int64, mutationID string, journal json.RawMessage, journalTTL time.Duration, lifecycle string) (int64, error) {
 	if ifMatch < 1 {
 		return 0, ErrPreconditionRequired
 	}
@@ -59,18 +59,18 @@ func (s *EntityStore) SaveWithJournal(ctx context.Context, kind domain.EntityKin
 		return 0, err
 	}
 	if kind == domain.KindApproval {
-		return s.saveApprovalDocWithJournal(ctx, entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, id, ifMatch, stamped, mutationID, journal, journalTTL, lifecycle)
+		return s.store.saveApprovalDocWithJournal(ctx, entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, id, ifMatch, stamped, mutationID, journal, journalTTL, lifecycle)
 	}
 	if kind == domain.KindEvent {
-		return s.saveEventDocWithJournal(ctx, entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, id, ifMatch, stamped, mutationID, journal, journalTTL, lifecycle)
+		return s.store.saveEventDocWithJournal(ctx, entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, id, ifMatch, stamped, mutationID, journal, journalTTL, lifecycle)
 	}
 	if kind == domain.KindAttempt {
-		return s.saveAttemptDocWithJournal(ctx, entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, id, ifMatch, stamped, mutationID, journal, journalTTL, lifecycle)
+		return s.store.saveAttemptDocWithJournal(ctx, entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, id, ifMatch, stamped, mutationID, journal, journalTTL, lifecycle)
 	}
-	reply, err := s.pin.Run(ctx, ControlEntitySaveJournal,
+	reply, err := s.store.pin.Run(ctx, ControlEntitySaveJournal,
 		[]string{entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey},
-		[]any{s.nowMs(), id, ifMatch, string(stamped), mutationID, string(journal), journalTTL.Milliseconds(), lifecycle},
-		s.writePin)
+		[]any{s.store.nowMs(), id, ifMatch, string(stamped), mutationID, string(journal), journalTTL.Milliseconds(), lifecycle},
+		s.store.writePin)
 	if err != nil {
 		return 0, translateControl(err)
 	}
@@ -78,7 +78,7 @@ func (s *EntityStore) SaveWithJournal(ctx context.Context, kind domain.EntityKin
 }
 
 // RemoveWithJournal atomically deletes an entity and writes its same-slot mutation journal.
-func (s *EntityStore) RemoveWithJournal(ctx context.Context, kind domain.EntityKind, id string, ifMatch int64, mutationID string, journal json.RawMessage, journalTTL time.Duration, lifecycle string) error {
+func (s *journalProjectionStore) RemoveWithJournal(ctx context.Context, kind domain.EntityKind, id string, ifMatch int64, mutationID string, journal json.RawMessage, journalTTL time.Duration, lifecycle string) error {
 	if ifMatch < 1 {
 		return ErrPreconditionRequired
 	}
@@ -110,23 +110,23 @@ func (s *EntityStore) RemoveWithJournal(ctx context.Context, kind domain.EntityK
 		return err
 	}
 	if kind == domain.KindApproval {
-		return s.removeApprovalDocWithJournal(ctx, entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, id, ifMatch, mutationID, journal, journalTTL, lifecycle)
+		return s.store.removeApprovalDocWithJournal(ctx, entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, id, ifMatch, mutationID, journal, journalTTL, lifecycle)
 	}
 	if kind == domain.KindEvent {
-		return s.removeEventDocWithJournal(ctx, entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, id, ifMatch, mutationID, journal, journalTTL, lifecycle)
+		return s.store.removeEventDocWithJournal(ctx, entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, id, ifMatch, mutationID, journal, journalTTL, lifecycle)
 	}
 	if kind == domain.KindAttempt {
-		return s.removeAttemptDocWithJournal(ctx, entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, id, ifMatch, mutationID, journal, journalTTL, lifecycle)
+		return s.store.removeAttemptDocWithJournal(ctx, entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, id, ifMatch, mutationID, journal, journalTTL, lifecycle)
 	}
-	_, err = s.pin.Run(ctx, ControlEntityRemoveJournal,
+	_, err = s.store.pin.Run(ctx, ControlEntityRemoveJournal,
 		[]string{entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey},
-		[]any{id, ifMatch, s.nowMs(), mutationID, string(journal), journalTTL.Milliseconds(), lifecycle},
-		s.writePin)
+		[]any{id, ifMatch, s.store.nowMs(), mutationID, string(journal), journalTTL.Milliseconds(), lifecycle},
+		s.store.writePin)
 	return translateControl(err)
 }
 
 // LoadEntityJournal loads a same-kind-slot mutation journal by deterministic mutation id.
-func (s *EntityStore) LoadEntityJournal(ctx context.Context, kind domain.EntityKind, mutationID string) (json.RawMessage, error) {
+func (s *journalProjectionStore) LoadEntityJournal(ctx context.Context, kind domain.EntityKind, mutationID string) (json.RawMessage, error) {
 	if mutationID == "" {
 		return nil, ErrBadInput
 	}
@@ -134,7 +134,7 @@ func (s *EntityStore) LoadEntityJournal(ctx context.Context, kind domain.EntityK
 	if err != nil {
 		return nil, err
 	}
-	c, err := s.pin.Cmdable(ctx, itemsKey)
+	c, err := s.store.pin.Cmdable(ctx, itemsKey)
 	if err != nil {
 		return nil, err
 	}
@@ -149,7 +149,7 @@ func (s *EntityStore) LoadEntityJournal(ctx context.Context, kind domain.EntityK
 }
 
 // EntityJournalPending reports whether a mutation journal still needs outbox publication.
-func (s *EntityStore) EntityJournalPending(ctx context.Context, kind domain.EntityKind, mutationID string) (bool, error) {
+func (s *journalProjectionStore) EntityJournalPending(ctx context.Context, kind domain.EntityKind, mutationID string) (bool, error) {
 	if mutationID == "" {
 		return false, ErrBadInput
 	}
@@ -157,7 +157,7 @@ func (s *EntityStore) EntityJournalPending(ctx context.Context, kind domain.Enti
 	if err != nil {
 		return false, err
 	}
-	c, err := s.pin.Cmdable(ctx, pendingKey)
+	c, err := s.store.pin.Cmdable(ctx, pendingKey)
 	if err != nil {
 		return false, err
 	}
@@ -178,7 +178,7 @@ type EntityJournalEntry struct {
 }
 
 // PendingEntityJournals returns unpublished same-kind-slot mutation journals in mutation order.
-func (s *EntityStore) PendingEntityJournals(ctx context.Context, kind domain.EntityKind, limit int) ([]EntityJournalEntry, error) {
+func (s *journalProjectionStore) PendingEntityJournals(ctx context.Context, kind domain.EntityKind, limit int) ([]EntityJournalEntry, error) {
 	if limit < 1 {
 		return nil, ErrBadInput
 	}
@@ -190,7 +190,7 @@ func (s *EntityStore) PendingEntityJournals(ctx context.Context, kind domain.Ent
 	if err != nil {
 		return nil, err
 	}
-	c, err := s.pin.Cmdable(ctx, pendingKey)
+	c, err := s.store.pin.Cmdable(ctx, pendingKey)
 	if err != nil {
 		return nil, err
 	}
@@ -213,7 +213,7 @@ func (s *EntityStore) PendingEntityJournals(ctx context.Context, kind domain.Ent
 }
 
 // QuarantineEntityJournal removes a malformed journal from the pending prefix while retaining its payload for operator inspection.
-func (s *EntityStore) QuarantineEntityJournal(ctx context.Context, kind domain.EntityKind, mutationID string) error {
+func (s *journalProjectionStore) QuarantineEntityJournal(ctx context.Context, kind domain.EntityKind, mutationID string) error {
 	if mutationID == "" {
 		return ErrBadInput
 	}
@@ -233,15 +233,15 @@ func (s *EntityStore) QuarantineEntityJournal(ctx context.Context, kind domain.E
 	if err != nil {
 		return err
 	}
-	_, err = s.pin.Run(ctx, EntityJournalQuarantine,
+	_, err = s.store.pin.Run(ctx, EntityJournalQuarantine,
 		[]string{itemsKey, pendingKey, expiresKey, quarantineKey},
-		[]any{mutationID, s.nowMs()},
-		s.writePin)
+		[]any{mutationID, s.store.nowMs()},
+		s.store.writePin)
 	return translateControl(err)
 }
 
 // CompleteEntityJournal marks a mutation journal published while retaining it for recovery.
-func (s *EntityStore) CompleteEntityJournal(ctx context.Context, kind domain.EntityKind, mutationID string) error {
+func (s *journalProjectionStore) CompleteEntityJournal(ctx context.Context, kind domain.EntityKind, mutationID string) error {
 	if mutationID == "" {
 		return ErrBadInput
 	}
@@ -257,15 +257,15 @@ func (s *EntityStore) CompleteEntityJournal(ctx context.Context, kind domain.Ent
 	if err != nil {
 		return err
 	}
-	_, err = s.pin.Run(ctx, EntityJournalComplete,
+	_, err = s.store.pin.Run(ctx, EntityJournalComplete,
 		[]string{itemsKey, pendingKey, expiresKey},
 		[]any{mutationID},
-		s.writePin)
+		s.store.writePin)
 	return translateControl(err)
 }
 
 // ReapEntityJournals deletes expired mutation journals for one entity kind.
-func (s *EntityStore) ReapEntityJournals(ctx context.Context, kind domain.EntityKind, limit int) (int64, error) {
+func (s *journalProjectionStore) ReapEntityJournals(ctx context.Context, kind domain.EntityKind, limit int) (int64, error) {
 	if limit < 1 {
 		return 0, ErrBadInput
 	}
@@ -281,10 +281,10 @@ func (s *EntityStore) ReapEntityJournals(ctx context.Context, kind domain.Entity
 	if err != nil {
 		return 0, err
 	}
-	reply, err := s.pin.Run(ctx, EntityJournalReap,
+	reply, err := s.store.pin.Run(ctx, EntityJournalReap,
 		[]string{itemsKey, pendingKey, expiresKey},
-		[]any{s.nowMs(), limit},
-		s.writePin)
+		[]any{s.store.nowMs(), limit},
+		s.store.writePin)
 	if err != nil {
 		return 0, translateControl(err)
 	}

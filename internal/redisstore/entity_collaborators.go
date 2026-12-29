@@ -1,0 +1,23 @@
+package redisstore
+
+type approvalIndexStore struct{ store *EntityStore }
+type attemptIndexStore struct{ store *EntityStore }
+type eventIndexStore struct{ store *EntityStore }
+type jobIndexStore struct{ store *EntityStore }
+type jobAdmissionStore struct{ store *EntityStore }
+type controlAuxStore struct{ store *EntityStore }
+type journalProjectionStore struct{ store *EntityStore }
+type poolScheduleIndexStore struct{ store *EntityStore }
+type tenantQuotaIndexStore struct{ store *EntityStore }
+
+func (s *EntityStore) initCollaborators() {
+	s.approvalIndexStore = approvalIndexStore{store: s}
+	s.attemptIndexStore = attemptIndexStore{store: s}
+	s.eventIndexStore = eventIndexStore{store: s}
+	s.jobIndexStore = jobIndexStore{store: s}
+	s.jobAdmissionStore = jobAdmissionStore{store: s}
+	s.controlAuxStore = controlAuxStore{store: s}
+	s.journalProjectionStore = journalProjectionStore{store: s}
+	s.poolScheduleIndexStore = poolScheduleIndexStore{store: s}
+	s.tenantQuotaIndexStore = tenantQuotaIndexStore{store: s}
+}
