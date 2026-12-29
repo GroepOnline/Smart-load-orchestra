@@ -1729,7 +1729,7 @@ func TestJobConcurrencyKeyForExistingSelectsStoredOccupancyNamespace(t *testing.
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, enabled, err := env.entities.jobConcurrencyKeyForExisting(ctx, entKey)
+			got, enabled, _, err := env.entities.jobExistingConcurrencyAndIndexes(ctx, entKey)
 			if tc.wantErr != nil {
 				if !errors.Is(err, tc.wantErr) {
 					t.Fatalf("err=%v, want %v", err, tc.wantErr)
@@ -1760,7 +1760,7 @@ func TestJobAdmissionScriptKeysExactShape(t *testing.T) {
 	if err := env.entities.Create(ctx, domain.KindJob, json.RawMessage(mutationPayload)); err != nil {
 		t.Fatal(err)
 	}
-	keys, enabled, err := env.entities.jobAdmissionScriptKeys(ctx, id, payload, []JobSupersedeMutation{{ID: supersededID, IfMatch: 1, TenantID: "t1", Payload: mutationPayload}})
+	keys, enabled, _, _, err := env.entities.jobAdmissionScriptInputs(ctx, id, payload, []JobSupersedeMutation{{ID: supersededID, IfMatch: 1, TenantID: "t1", Payload: mutationPayload}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1773,10 +1773,10 @@ func TestJobAdmissionScriptKeysExactShape(t *testing.T) {
 	if keys[0] == keys[14] {
 		t.Fatalf("distinct job entity keys unexpectedly equal: %q", keys[0])
 	}
-	if _, _, err := env.entities.jobAdmissionScriptKeys(ctx, "", payload, nil); err == nil {
+	if _, _, _, _, err := env.entities.jobAdmissionScriptInputs(ctx, "", payload, nil); err == nil {
 		t.Fatal("invalid admitted entity id accepted")
 	}
-	if _, _, err := env.entities.jobAdmissionScriptKeys(ctx, id, payload, []JobSupersedeMutation{{ID: "", Payload: mutationPayload}}); err == nil {
+	if _, _, _, _, err := env.entities.jobAdmissionScriptInputs(ctx, id, payload, []JobSupersedeMutation{{ID: "", Payload: mutationPayload}}); err == nil {
 		t.Fatal("invalid superseded entity id accepted")
 	}
 }
