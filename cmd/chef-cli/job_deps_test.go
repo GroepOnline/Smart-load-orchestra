@@ -3,12 +3,14 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -281,5 +283,187 @@ func TestJobCreateFileIdempotencyKeyAndNullJSON(t *testing.T) {
 	badDepsPayload := `{"tenant_id":"t1","pool_id":"polp_01J00000000000000000000001","source_id":"src_01J00000000000000000000001","profile_id":"prf_01J00000000000000000000001","depends_on":[{"job_id":"bad-id"}]}`
 	if err := run([]string{"job", "create", "--endpoint", srv.URL, "-f", "-"}, strings.NewReader(badDepsPayload), &stdout, &stderr); err == nil || !strings.Contains(err.Error(), "invalid depends_on") {
 		t.Fatalf("job create -f - with invalid depends_on err=%v, want invalid error", err)
+	}
+}
+
+func TestJobCreateReplayHintsAndProvenance(t *testing.T) {
+	var (
+		mu         sync.Mutex
+		statusCode int
+		lastKey    string
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		code := statusCode
+		lastKey = r.Header.Get("Idempotency-Key")
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(code)
+		_, _ = w.Write([]byte(`{"id":"job_01J00000000000000000000009","state":"queued"}`))
+	}))
+	defer srv.Close()
+
+	closed := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	closedURL := closed.URL
+	closed.Close()
+
+	baseArgs := func(ep string) []string {
+		return []string{
+			"job", "create",
+			"--endpoint", ep,
+			"--tenant-id", "t1",
+			"--pool-id", "polp_01J00000000000000000000001",
+			"--source-id", "src_01J00000000000000000000001",
+			"--profile-id", "prf_01J00000000000000000000001",
+		}
+	}
+
+	// 503 with CLI-generated key includes replay hint.
+	mu.Lock()
+	statusCode = http.StatusServiceUnavailable
+	mu.Unlock()
+	var stdout, stderr bytes.Buffer
+	err := run(baseArgs(srv.URL), strings.NewReader(""), &stdout, &stderr)
+	mu.Lock()
+	gotKey := lastKey
+	mu.Unlock()
+	wantHint := "retry safely with --idempotency-key " + gotKey
+	if err == nil || !strings.Contains(err.Error(), "503") || !strings.Contains(err.Error(), wantHint) {
+		t.Fatalf("generated-key 503 err = %v; want 503 with %q", err, wantHint)
+	}
+
+	// Transport failure with CLI-generated key includes replay hint.
+	err = run(baseArgs(closedURL), strings.NewReader(""), &stdout, &stderr)
+	if err == nil || !strings.Contains(err.Error(), "retry safely with --idempotency-key cli-create-") {
+		t.Fatalf("generated-key transport err = %v; want replay hint", err)
+	}
+
+	// Stdout write failure on 201 with CLI-generated key includes replay hint.
+	mu.Lock()
+	statusCode = http.StatusCreated
+	mu.Unlock()
+	errWrite := errors.New("stdout broken pipe")
+	err = run(baseArgs(srv.URL), strings.NewReader(""), failingWriter{err: errWrite}, &stderr)
+	mu.Lock()
+	gotKey = lastKey
+	mu.Unlock()
+	wantHint = "retry safely with --idempotency-key " + gotKey
+	if !errors.Is(err, errWrite) || !strings.Contains(err.Error(), wantHint) {
+		t.Fatalf("generated-key stdout write err = %v; want wrapped %v with %q", err, errWrite, wantHint)
+	}
+
+	// 503 with --dry-run omits replay hint.
+	mu.Lock()
+	statusCode = http.StatusServiceUnavailable
+	mu.Unlock()
+	err = run(append(baseArgs(srv.URL), "--dry-run"), strings.NewReader(""), &stdout, &stderr)
+	if err == nil || !strings.Contains(err.Error(), "503") || strings.Contains(err.Error(), "retry safely") {
+		t.Fatalf("dry-run 503 err = %v; want 503 without replay hint", err)
+	}
+
+	// 503 with explicit --idempotency-key omits replay hint.
+	err = run(append(baseArgs(srv.URL), "--idempotency-key", "explicit-job-key"), strings.NewReader(""), &stdout, &stderr)
+	if err == nil || !strings.Contains(err.Error(), "503") || strings.Contains(err.Error(), "retry safely") {
+		t.Fatalf("explicit-key 503 err = %v; want 503 without replay hint", err)
+	}
+
+	// 503 when idempotency_key comes from --file omits replay hint.
+	fileWithKey := `{"tenant_id":"t1","pool_id":"polp_01J00000000000000000000001","source_id":"src_01J00000000000000000000001","profile_id":"prf_01J00000000000000000000001","idempotency_key":"file-key-1"}`
+	err = run([]string{"job", "create", "--endpoint", srv.URL, "--file", "-"}, strings.NewReader(fileWithKey), &stdout, &stderr)
+	if err == nil || !strings.Contains(err.Error(), "503") || strings.Contains(err.Error(), "retry safely") {
+		t.Fatalf("file-key 503 err = %v; want 503 without replay hint", err)
+	}
+
+	// 503 when --file omits idempotency_key uses CLI-generated key and includes replay hint.
+	fileWithoutKey := `{"tenant_id":"t1","pool_id":"polp_01J00000000000000000000001","source_id":"src_01J00000000000000000000001","profile_id":"prf_01J00000000000000000000001"}`
+	err = run([]string{"job", "create", "--endpoint", srv.URL, "--file", "-"}, strings.NewReader(fileWithoutKey), &stdout, &stderr)
+	mu.Lock()
+	gotKey = lastKey
+	mu.Unlock()
+	wantHint = "retry safely with --idempotency-key " + gotKey
+	if err == nil || !strings.Contains(err.Error(), "503") || !strings.Contains(err.Error(), wantHint) {
+		t.Fatalf("file-without-key 503 err = %v; want 503 with %q", err, wantHint)
+	}
+}
+
+func TestJobCreateFileInlineFlagOverrides(t *testing.T) {
+	var gotBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		gotBody = nil
+		_ = json.Unmarshal(raw, &gotBody)
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"id":"job_01J00000000000000000000010","state":"queued"}`))
+	}))
+	defer srv.Close()
+
+	baseFile := `{
+		"tenant_id": "t-orig",
+		"pool_id": "polp_01J00000000000000000000001",
+		"source_id": "src_01J00000000000000000000001",
+		"profile_id": "prf_01J00000000000000000000001",
+		"priority": 3,
+		"trust_tier": "standard",
+		"handoff_mode": "jit_ephemeral",
+		"estimated_units": 4,
+		"budget_id": "bud_01J00000000000000000000001",
+		"custom_extra": "keep-me"
+	}`
+
+	// Override all nine inline flags over the base file payload.
+	var stdout, stderr bytes.Buffer
+	err := run([]string{
+		"job", "create",
+		"--endpoint", srv.URL,
+		"--file", "-",
+		"--tenant-id", "t-override",
+		"--pool-id", "polp_01J00000000000000000000099",
+		"--source-id", "src_01J00000000000000000000099",
+		"--profile-id", "prf_01J00000000000000000000099",
+		"--priority", "10",
+		"--trust-tier", "high",
+		"--handoff-mode", "external-ci",
+		"--estimated-units", "12",
+		"--budget-id", "bud_01J00000000000000000000099",
+	}, strings.NewReader(baseFile), &stdout, &stderr)
+	if err != nil {
+		t.Fatalf("job create --file with overrides err=%v stderr=%s", err, stderr.String())
+	}
+	wantFields := map[string]any{
+		"tenant_id":       "t-override",
+		"pool_id":         "polp_01J00000000000000000000099",
+		"source_id":       "src_01J00000000000000000000099",
+		"profile_id":      "prf_01J00000000000000000000099",
+		"priority":        float64(10),
+		"trust_tier":      "high",
+		"handoff_mode":    "external-ci",
+		"estimated_units": float64(12),
+		"budget_id":       "bud_01J00000000000000000000099",
+		"custom_extra":    "keep-me",
+	}
+	for k, want := range wantFields {
+		if gotBody[k] != want {
+			t.Errorf("body[%q] = %#v, want %#v", k, gotBody[k], want)
+		}
+	}
+
+	// Partial override preserves untouched file values (and --budget-id "" clears budget_id).
+	stdout.Reset()
+	stderr.Reset()
+	err = run([]string{
+		"job", "create",
+		"--endpoint", srv.URL,
+		"--file", "-",
+		"--priority", "0",
+		"--budget-id", "",
+	}, strings.NewReader(baseFile), &stdout, &stderr)
+	if err != nil {
+		t.Fatalf("job create --file partial override err=%v", err)
+	}
+	if gotBody["tenant_id"] != "t-orig" || gotBody["priority"] != float64(0) || gotBody["estimated_units"] != float64(4) {
+		t.Fatalf("partial override body = %#v", gotBody)
+	}
+	if _, exists := gotBody["budget_id"]; exists {
+		t.Fatalf("expected --budget-id '' to clear budget_id, got %#v", gotBody["budget_id"])
 	}
 }

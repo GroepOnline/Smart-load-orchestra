@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -31,6 +31,8 @@ func scheduleFlagTakesValue(flag string) bool {
 	switch flag {
 	case "--endpoint", "--cursor", "--file", "-f", "--idempotency-key", "--if-match", "--start", "--end", "--overlap-policy":
 		return true
+	case "--table", "--yes", "--dry-run":
+		return false
 	default:
 		return false
 	}
@@ -69,7 +71,7 @@ func scheduleUsage(w io.Writer) {
   chef-cli schedule resume <scheduleId> [--if-match <rev>] [--idempotency-key <key>] [--dry-run] [--endpoint <url>]
   chef-cli schedule trigger <scheduleId> [--if-match <rev>] [--idempotency-key <key>] [--dry-run] [--endpoint <url>]
   chef-cli schedule backfill <scheduleId> --start <rfc3339> --end <rfc3339> [--overlap-policy <SKIP|ALLOW|CANCEL_OTHER|BUFFER_ONE>] [--if-match <rev>] [--idempotency-key <key>] [--dry-run] [--endpoint <url>]
-  chef-cli schedule delete <scheduleId> [--if-match <rev>] [--endpoint <url>]
+  chef-cli schedule delete <scheduleId> [--if-match <rev>] [--yes] [--dry-run] [--endpoint <url>]
 `)
 }
 
@@ -91,7 +93,7 @@ func scheduleCmd(ctx context.Context, args []string, stdin io.Reader, stdout, st
 		case "backfill":
 			return scheduleBackfillCmd(ctx, remaining, stdout, stderr)
 		case "delete":
-			return scheduleDeleteCmd(ctx, remaining, stdout, stderr)
+			return scheduleDeleteCmd(ctx, remaining, stdin, stdout, stderr)
 		}
 	}
 	if hasCommandHelpArg(args, scheduleFlagTakesValue) {
@@ -210,35 +212,20 @@ func scheduleCreateCmd(ctx context.Context, args []string, stdin io.Reader, stdo
 		"Content-Type":    []string{"application/json"},
 		"Idempotency-Key": []string{key},
 	}
-	res, err := apiDo(ctx, http.MethodPost, rawurl, payload, headers, true)
-	if err != nil {
-		return err
-	}
-	body, err := readBody(res)
-	if err != nil {
-		return err
-	}
-	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
-		return responseError(http.MethodPost, "/v1/control/schedules", res, body)
-	}
-	return writeBody(stdout, body)
+	return doMutatingRequest(ctx, mutatingRequest{
+		method:         http.MethodPost,
+		rawURL:         rawurl,
+		apiPath:        "/v1/control/schedules",
+		payload:        payload,
+		headers:        headers,
+		idempotencyKey: key,
+		generatedKey:   !explicitKey,
+		dryRun:         *dryRun,
+	}, stdout)
 }
 
 func readSchedulePayload(path string, stdin io.Reader) ([]byte, error) {
-	var raw []byte
-	var err error
-	if path == "-" {
-		raw, err = io.ReadAll(io.LimitReader(stdin, maxResponseBytes+1))
-	} else {
-		raw, err = os.ReadFile(path)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("read schedule payload %s: %w", path, err)
-	}
-	if !json.Valid(raw) {
-		return nil, fmt.Errorf("schedule payload %s is not valid JSON", path)
-	}
-	return raw, nil
+	return readBoundedJSONInput("schedule payload", path, stdin)
 }
 
 func resolveScheduleETag(ctx context.Context, ep, id, rawIfMatch string, hasIfMatch bool) (string, error) {
@@ -283,7 +270,8 @@ func scheduleActionCmd(ctx context.Context, verb string, args []string, stdout, 
 	if err != nil {
 		return err
 	}
-	key, err := resolveIdempotencyKey("schedule-"+verb, id, *dryRun, *idempotencyKey, fs.Changed("idempotency-key"))
+	explicitKey := fs.Changed("idempotency-key")
+	key, err := resolveIdempotencyKey("schedule-"+verb, id, *dryRun, *idempotencyKey, explicitKey)
 	if err != nil {
 		return err
 	}
@@ -296,18 +284,15 @@ func scheduleActionCmd(ctx context.Context, verb string, args []string, stdout, 
 		"If-Match":        []string{etag},
 		"Idempotency-Key": []string{key},
 	}
-	res, err := apiDo(ctx, http.MethodPost, rawurl, nil, headers, true)
-	if err != nil {
-		return err
-	}
-	body, err := readBody(res)
-	if err != nil {
-		return err
-	}
-	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
-		return responseError(http.MethodPost, apiPath, res, body)
-	}
-	return writeBody(stdout, body)
+	return doMutatingRequest(ctx, mutatingRequest{
+		method:         http.MethodPost,
+		rawURL:         rawurl,
+		apiPath:        apiPath,
+		headers:        headers,
+		idempotencyKey: key,
+		generatedKey:   !explicitKey,
+		dryRun:         *dryRun,
+	}, stdout)
 }
 
 func scheduleBackfillCmd(ctx context.Context, args []string, stdout, stderr io.Writer) error {
@@ -345,7 +330,8 @@ func scheduleBackfillCmd(ctx context.Context, args []string, stdout, stderr io.W
 	if err != nil {
 		return err
 	}
-	key, err := resolveIdempotencyKey("schedule-backfill", id, *dryRun, *idempotencyKey, fs.Changed("idempotency-key"))
+	explicitKey := fs.Changed("idempotency-key")
+	key, err := resolveIdempotencyKey("schedule-backfill", id, *dryRun, *idempotencyKey, explicitKey)
 	if err != nil {
 		return err
 	}
@@ -359,18 +345,16 @@ func scheduleBackfillCmd(ctx context.Context, args []string, stdout, stderr io.W
 		"If-Match":        []string{etag},
 		"Idempotency-Key": []string{key},
 	}
-	res, err := apiDo(ctx, http.MethodPost, rawurl, payload, headers, true)
-	if err != nil {
-		return err
-	}
-	body, err := readBody(res)
-	if err != nil {
-		return err
-	}
-	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
-		return responseError(http.MethodPost, apiPath, res, body)
-	}
-	return writeBody(stdout, body)
+	return doMutatingRequest(ctx, mutatingRequest{
+		method:         http.MethodPost,
+		rawURL:         rawurl,
+		apiPath:        apiPath,
+		payload:        payload,
+		headers:        headers,
+		idempotencyKey: key,
+		generatedKey:   !explicitKey,
+		dryRun:         *dryRun,
+	}, stdout)
 }
 
 func buildScheduleBackfillPayload(startRaw, endRaw, overlapRaw string, overlapSet bool) ([]byte, error) {
@@ -399,11 +383,13 @@ func buildScheduleBackfillPayload(startRaw, endRaw, overlapRaw string, overlapSe
 	return json.Marshal(payloadMap)
 }
 
-func scheduleDeleteCmd(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+func scheduleDeleteCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	fs := pflag.NewFlagSet("schedule delete", pflag.ContinueOnError)
 	fs.SetOutput(stderr)
 	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
 	ifMatch := fs.String("if-match", "", "expected revision ETag (auto-fetched when omitted)")
+	yes := fs.Bool("yes", false, "confirm schedule deletion non-interactively")
+	dryRun := fs.Bool("dry-run", false, "fetch schedule and print delete preview without deleting")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
 			return nil
@@ -421,12 +407,20 @@ func scheduleDeleteCmd(ctx context.Context, args []string, stdout, stderr io.Wri
 	if err != nil {
 		return err
 	}
+	if *dryRun {
+		return runScheduleDeleteDryRun(ctx, ep, id, *ifMatch, fs.Changed("if-match"), stdout)
+	}
 	etag, err := resolveScheduleETag(ctx, ep, id, *ifMatch, fs.Changed("if-match"))
 	if err != nil {
 		return err
 	}
+	if !*yes {
+		if err := confirmScheduleDelete(stdin, stderr, id, etag); err != nil {
+			return err
+		}
+	}
 	apiPath := "/v1/control/schedules/" + id
-	res, err := apiDo(ctx, http.MethodDelete, ep+apiPath, nil, http.Header{"If-Match": []string{etag}}, true)
+	res, err := apiDo(ctx, http.MethodDelete, ep+apiPath, nil, http.Header{"If-Match": []string{etag}}, false)
 	if err != nil {
 		return err
 	}
@@ -442,4 +436,57 @@ func scheduleDeleteCmd(ctx context.Context, args []string, stdout, stderr io.Wri
 		return err
 	}
 	return writeBody(stdout, body)
+}
+
+func runScheduleDeleteDryRun(ctx context.Context, ep, id, rawIfMatch string, hasIfMatch bool, stdout io.Writer) error {
+	var etag string
+	if hasIfMatch {
+		var err error
+		etag, err = normalizeIfMatch(rawIfMatch)
+		if err != nil {
+			return err
+		}
+	}
+	var current domain.Schedule
+	if err := getJSON(ctx, ep, "/v1/control/schedules/"+id, &current); err != nil {
+		return err
+	}
+	if !hasIfMatch {
+		if current.Revision < 1 {
+			return fmt.Errorf("schedule %s response is missing a positive revision (%d)", id, current.Revision)
+		}
+		etag = fmt.Sprintf(`"rev-%d"`, current.Revision)
+	}
+	_, err := fmt.Fprintf(stdout,
+		"Dry-run: would delete schedule %s\n"+
+			"  id:             %s\n"+
+			"  if_match:       %s\n"+
+			"  cron:           %s\n"+
+			"  timezone:       %s\n"+
+			"  paused:         %t\n"+
+			"  overlap_policy: %s\n",
+		id, id, etag, current.CronExpression, current.Timezone, current.Paused, current.OverlapPolicy,
+	)
+	return err
+}
+
+func confirmScheduleDelete(stdin io.Reader, stderr io.Writer, id, etag string) error {
+	if _, err := fmt.Fprintf(stderr, "Delete schedule %s (If-Match: %s)? [y/N]: ", id, etag); err != nil {
+		return err
+	}
+	if stdin == nil {
+		stdin = strings.NewReader("")
+	}
+	line, err := bufio.NewReader(stdin).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return fmt.Errorf("read confirmation: %w", err)
+	}
+	if errors.Is(err, io.EOF) && line == "" {
+		return fmt.Errorf("schedule delete requires interactive confirmation on stdin (non-interactive EOF); pass --yes to delete non-interactively or --dry-run to preview")
+	}
+	answer := strings.ToLower(strings.TrimSpace(line))
+	if answer != "y" && answer != "yes" {
+		return fmt.Errorf("schedule delete aborted by operator")
+	}
+	return nil
 }
