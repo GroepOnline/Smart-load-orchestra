@@ -57,6 +57,9 @@ jobs:
       - name: Go file line budgets
         run: go run ./tools/check-file-budgets
 
+      - name: Go test complexity budgets
+        run: go run ./tools/check-test-complexity
+
       - name: Tech-debt markers
         run: tools/check-todo-debt.sh
 

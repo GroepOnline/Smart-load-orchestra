@@ -46,6 +46,30 @@ func TestIsCheckedBudgetFile(t *testing.T) {
 	}
 }
 
+func TestIsCheckedTestBudgetFile(t *testing.T) {
+	for _, tc := range []struct {
+		path string
+		want bool
+	}{
+		{"cmd/chef-bridge/direct_test.go", true},
+		{"internal/domain/validate_test.go", true},
+		{"tools/check-file-budgets/main_test.go", true},
+		{"tests/architecture_test.go", true},
+		{"tests/conformance/checks_test.go", true},
+		{"./internal/redisstore/entity_store_test.go", true},
+		{"internal/httpapi/control/adapter_crud_gen_test.go", false},
+		{"internal/httpapi/control/transport.gen_test.go", false},
+		{"internal/domain/validate.go", false},
+		{"scripts/foo_test.go", false},
+		{"top_test.go", false},
+		{"internal/domain/README.md", false},
+	} {
+		if got := isCheckedTestBudgetFile(tc.path); got != tc.want {
+			t.Errorf("isCheckedTestBudgetFile(%q) = %v, want %v", tc.path, got, tc.want)
+		}
+	}
+}
+
 func TestCountLines(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -151,9 +175,11 @@ func TestRunEndToEnd(t *testing.T) {
 	writeLines(t, filepath.Join(dir, "internal/ok/small_test.go"), 600)
 	writeLines(t, filepath.Join(dir, "internal/ok/server.gen.go"), 600)
 	writeLines(t, filepath.Join(dir, "internal/ok/types_gen.go"), 600)
+	writeLines(t, filepath.Join(dir, "internal/ok/transport_gen_test.go"), 1200)
+	writeLines(t, filepath.Join(dir, "internal/ok/server.gen_test.go"), 1200)
 	writeLines(t, filepath.Join(dir, "cmd/legacy/big.go"), 520)
 	writeLines(t, filepath.Join(dir, "tests/conformance/harness.go"), 540)
-	writeLines(t, filepath.Join(dir, "tests/conformance/harness_test.go"), 600)
+	writeLines(t, filepath.Join(dir, "tests/conformance/harness_test.go"), 920)
 	writeLines(t, filepath.Join(dir, "scripts/legacy.sh"), 530)
 	writeLines(t, filepath.Join(dir, ".agents/skills/demo/scripts/check.sh"), 25)
 
@@ -164,6 +190,10 @@ func TestRunEndToEnd(t *testing.T) {
 	if err := os.WriteFile(baselinePath, []byte(`{"default_max_lines":500,"files":{"cmd/legacy/big.go":520,"scripts/legacy.sh":530,"tests/conformance/harness.go":540}}`+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	testBaselinePath := filepath.Join(dir, "tools/check-file-budgets/test-baseline.json")
+	if err := os.WriteFile(testBaselinePath, []byte(`{"default_max_lines":800,"files":{"tests/conformance/harness_test.go":920}}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	runGit(t, dir, "add", ".")
 
@@ -172,6 +202,27 @@ func TestRunEndToEnd(t *testing.T) {
 	if !strings.Contains(out.String(), "OK: 5 tracked files (3 Go, 2 shell) within 500-line budget (3 ratcheted)") {
 		t.Fatalf("unexpected output: %q", out.String())
 	}
+	if !strings.Contains(out.String(), "OK: 2 tracked test files within 800-line budget (1 ratcheted)") {
+		t.Fatalf("unexpected test output: %q", out.String())
+	}
+
+	// Grow unratcheted test file past 800-line default budget -> fails.
+	writeLines(t, filepath.Join(dir, "internal/ok/small_test.go"), 801)
+	out.Reset()
+	checkError(t, run([]string{"--root", dir}, &out), "1 violation(s)")
+	if !strings.Contains(out.String(), "internal/ok/small_test.go: 801 lines exceeds default budget of 800 lines") {
+		t.Fatalf("expected test default budget failure, got %q", out.String())
+	}
+	writeLines(t, filepath.Join(dir, "internal/ok/small_test.go"), 600)
+
+	// Shrink ratcheted test file above 800 -> fails with tighten reminder.
+	writeLines(t, filepath.Join(dir, "tests/conformance/harness_test.go"), 850)
+	out.Reset()
+	checkError(t, run([]string{"--root", dir}, &out), "1 violation(s)")
+	if !strings.Contains(out.String(), "tests/conformance/harness_test.go: 850 lines is below ratchet cap 920; lower ratchet cap to 850 in baseline") {
+		t.Fatalf("expected test ratchet tighten reminder, got %q", out.String())
+	}
+	writeLines(t, filepath.Join(dir, "tests/conformance/harness_test.go"), 920)
 
 	// Grow legacy file by 1 line -> fails.
 	writeLines(t, filepath.Join(dir, "cmd/legacy/big.go"), 521)
@@ -394,6 +445,10 @@ func (o *Overloaded) M() {}
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(baselinePath, []byte(`{"default_max_lines":500,"max_func_lines":100,"max_struct_fields":25,"max_struct_sync":2,"max_type_methods":30,"files":{},"functions":{},"structs":{}}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	testBaselinePath := filepath.Join(dir, "tools/check-file-budgets/test-baseline.json")
+	if err := os.WriteFile(testBaselinePath, []byte(`{"default_max_lines":800,"files":{}}`+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	runGit(t, dir, "add", ".")
