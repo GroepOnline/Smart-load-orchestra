@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "866b232bfc8cc374d210b5c91baa9b346ff37b44",
   "base_tree_sha": "ec7e09d460e16c8597f55c7238a6944609a3d71d",
-  "diff_digest_sha256": "a332caa1f032ec59aaba84efdf1e1cee745d3e4ae8aeb4921285fb25c8df51a1",
+  "diff_digest_sha256": "bb1209c155363348c7edfc5b215dbc7b8312afd6f16d5676e6bd373d269c0d4d",
   "checks": [
     "domain-proof",
     "go-build",
@@ -69,12 +69,12 @@
     {
       "path": "tools/internal/hygiene/curl_hygiene.go",
       "status": "A",
-      "sha256": "c6d73e88dec63c472ec4d5aec7fc146e336f1e570693045609fc80faaae8c59d"
+      "sha256": "440c0fd4cb4f5e7335670ae5064fd90af358aab800dfa9db6ff9dfb73e793f44"
     },
     {
       "path": "tools/internal/hygiene/curl_hygiene_test.go",
       "status": "A",
-      "sha256": "9d560633fa3bf674656f63c3dbd0ad2d072023f646e8d9001b5fdc5b6b878956"
+      "sha256": "00d13ac20e436f8810634b6ada030804fef934d3663c0781b3c71184838ccfad"
     }
   ],
   "proof_artifacts": [
