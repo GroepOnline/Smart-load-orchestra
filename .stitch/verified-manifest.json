@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "bd6af219c6a3ae3d35d52d26c1ca64e269e32545",
-  "base_tree_sha": "d17131d00ca1538e3dc1ebcc26ccdba57b1afa46",
-  "diff_digest_sha256": "41ff7444953e2546715a7fae746ef0d8def2964dcbeb73add2cdc326d0725dd0",
+  "base_sha": "14a5a5050337c4289670b0b3807f73a6d35badd5",
+  "base_tree_sha": "ee962a547acdaaed97c8ec6e385ee99526368d55",
+  "diff_digest_sha256": "282d3c4d6fc92974d279a587c4fc3c55edbc778175566282d11932f9bbeefe87",
   "checks": [
     "domain-proof",
     "go-build",
@@ -29,7 +29,7 @@
     {
       "path": "GNUmakefile",
       "status": "M",
-      "sha256": "7b3fbe34c17db66a61aeed8ab21f835443b82cf3f5a02f1b9ffa8c34d60fc528"
+      "sha256": "bcee9e4039a0f81baafad9f400e45632ea7c3cddee4756c4c27763b473a09032"
     },
     {
       "path": "tools/check-hygiene.sh",
