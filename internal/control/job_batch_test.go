@@ -193,7 +193,7 @@ func TestRetryJobDependsOnRemapAndRetryJobSubgraph(t *testing.T) {
 	}
 }
 
-func TestMultiHopDAGDirectAndPropagatedCancelThenSubgraphRetry(t *testing.T) {
+func TestMultiHopDAGPropagatedCancelThenSubgraphRetry(t *testing.T) {
 	ctx := context.Background()
 	h, poolID, sourceID, profileID := setupJobDepsHarness(t)
 
@@ -266,6 +266,15 @@ func TestMultiHopDAGDirectAndPropagatedCancelThenSubgraphRetry(t *testing.T) {
 		if err != nil || got.State != domain.JobCancelled {
 			t.Fatalf("old job %s state=(%q, %v), want cancelled (no duplicate execution)", oldID, got.State, err)
 		}
+	}
+}
+
+func TestMultiHopDAGDirectCancelThenSubgraphRetry(t *testing.T) {
+	ctx := context.Background()
+	h, poolID, sourceID, profileID := setupJobDepsHarness(t)
+
+	makeJob := func(idem string) domain.Job {
+		return makeDepJob(poolID, sourceID, profileID, "tenant-a", idem, nil)
 	}
 
 	// Case 2: Direct cancellation of intermediate node B (A -> B -> C), then

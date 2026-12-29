@@ -159,15 +159,7 @@ func TestJobDependencyRegisterScanListPrune(t *testing.T) {
 	if err != nil || len(up1Down) != 0 {
 		t.Fatalf("up1 downstream after all prunes = (%v, %v), want empty", up1Down, err)
 	}
-	// Retry lineage survives active-waiter pruning so subgraph retry remains recoverable.
-	up1Lineage, _, err := env.entities.ListJobDependencyLineage(ctx, up1, "", 10)
-	if err != nil || len(up1Lineage) != 2 || up1Lineage[0] != child1 || up1Lineage[1] != child2 {
-		t.Fatalf("up1 lineage after all prunes = (%v, %v), want [%s %s]", up1Lineage, err, child1, child2)
-	}
-	up2Lineage, _, err := env.entities.ListJobDependencyLineage(ctx, up2, "", 10)
-	if err != nil || len(up2Lineage) != 1 || up2Lineage[0] != child1 {
-		t.Fatalf("up2 lineage after all prunes = (%v, %v), want [%s]", up2Lineage, err, child1)
-	}
+	assertJobDepLineage(t, env.entities, up1, up2, child1, child2)
 
 	// Input validation checks.
 	if err := env.entities.RegisterJobDependencies(ctx, child1, []string{child1}); !errors.Is(err, ErrBadInput) {
@@ -178,6 +170,20 @@ func TestJobDependencyRegisterScanListPrune(t *testing.T) {
 	}
 	if err := env.entities.RegisterJobDependencies(ctx, "job_01J00000000000000000000099", []string{up1}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("missing job err=%v, want ErrNotFound", err)
+	}
+}
+
+func assertJobDepLineage(t *testing.T, entities *EntityStore, up1, up2, child1, child2 string) {
+	t.Helper()
+	ctx := t.Context()
+	// Retry lineage survives active-waiter pruning so subgraph retry remains recoverable.
+	up1Lineage, _, err := entities.ListJobDependencyLineage(ctx, up1, "", 10)
+	if err != nil || len(up1Lineage) != 2 || up1Lineage[0] != child1 || up1Lineage[1] != child2 {
+		t.Fatalf("up1 lineage after all prunes = (%v, %v), want [%s %s]", up1Lineage, err, child1, child2)
+	}
+	up2Lineage, _, err := entities.ListJobDependencyLineage(ctx, up2, "", 10)
+	if err != nil || len(up2Lineage) != 1 || up2Lineage[0] != child1 {
+		t.Fatalf("up2 lineage after all prunes = (%v, %v), want [%s]", up2Lineage, err, child1)
 	}
 }
 

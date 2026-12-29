@@ -235,16 +235,22 @@ func TestValkeyClusterJobDependenciesLuaAndReconcile(t *testing.T) {
 	if err != nil || gotDep.State != domain.JobCancelled {
 		t.Fatalf("dependent state after upstream cancel = (%q, %v), want cancelled", gotDep.State, err)
 	}
-	waitingAfter, _, err := entities.ScanWaitingDependentJobIDs(ctx, "", 10)
-	if err != nil || len(waitingAfter) != 0 {
-		t.Fatalf("waiting index after reconcile cancel = (%v, %v), want empty", waitingAfter, err)
-	}
 	downAfter, _, err := entities.ListDependentJobIDs(ctx, upstream.ID, "", 10)
 	if err != nil || len(downAfter) != 0 {
 		t.Fatalf("reverse index after reconcile cancel = (%v, %v), want empty", downAfter, err)
 	}
-	lineageAfter, _, err := entities.ListJobDependencyLineage(ctx, upstream.ID, "", 10)
-	if err != nil || len(lineageAfter) != 1 || lineageAfter[0] != dependent.ID {
-		t.Fatalf("lineage index after reconcile cancel = (%v, %v), want [%s]", lineageAfter, err, dependent.ID)
+	assertClusterWaitingAndLineageAfterReconcile(t, entities, upstream.ID, dependent.ID)
+}
+
+func assertClusterWaitingAndLineageAfterReconcile(t *testing.T, entities *redisstore.EntityStore, upstreamID, dependentID string) {
+	t.Helper()
+	ctx := t.Context()
+	waitingAfter, _, err := entities.ScanWaitingDependentJobIDs(ctx, "", 10)
+	if err != nil || len(waitingAfter) != 0 {
+		t.Fatalf("waiting index after reconcile cancel = (%v, %v), want empty", waitingAfter, err)
+	}
+	lineageAfter, _, err := entities.ListJobDependencyLineage(ctx, upstreamID, "", 10)
+	if err != nil || len(lineageAfter) != 1 || lineageAfter[0] != dependentID {
+		t.Fatalf("lineage index after reconcile cancel = (%v, %v), want [%s]", lineageAfter, err, dependentID)
 	}
 }

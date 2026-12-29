@@ -51,6 +51,36 @@ jobs:
 		t.Fatalf("ArtifactInputs=%+v, want [{*.bin in/prev true}]", binding.ArtifactInputs)
 	}
 
+	// Classification capability check admits when mappedArtifactSteps >= ActionsArtifactStepCount.
+	caps := &WorkflowClassificationCapabilities{
+		PermissionResolution:      "JOB_EXPLICIT",
+		WritePermissions:          []string{},
+		SecretReferences:          []string{},
+		ActionsArtifactDependency: true,
+		ActionsArtifactStepCount:  2,
+	}
+	job := &WorkflowClassificationJob{
+		Workflow:      ".github/workflows/ci.yml",
+		Job:           "build",
+		Shape:         "JOB",
+		SelectorState: "STATIC",
+		FindingCodes:  []string{"GITHUB_HOSTED", "ACTIONS_ARTIFACT_DEPENDENCY"},
+		Capabilities:  caps,
+	}
+	if _, reason := classifiedJobCapabilityDecision(job, 0); reason != "workflow_capability_blocked" {
+		t.Fatalf("unmapped artifact steps should be blocked, got %q", reason)
+	}
+	if _, reason := classifiedJobCapabilityDecision(job, 1); reason != "workflow_capability_blocked" {
+		t.Fatalf("partially mapped artifact steps should be blocked, got %q", reason)
+	}
+	if _, reason := classifiedJobCapabilityDecision(job, binding.MappedArtifactStepCount); reason != "" {
+		t.Fatalf("fully mapped artifact steps should be admitted, got %q", reason)
+	}
+}
+
+func TestWorkflowArtifactNamedDownloadResolution(t *testing.T) {
+	sha := strings.Repeat("a", 40)
+
 	// Named download without pattern must NOT widen to "**"; it must preserve
 	// name and resolve strictly to the matching upstream upload's paths.
 	namedOnlyYAML := []byte(`name: ci
@@ -143,32 +173,10 @@ jobs:
 	if err != nil || len(deduped) != 3 || deduped[0].Path != "dist/app.bin" || deduped[1].Path != "dist/manifest.json" || deduped[2].Path != "dist/extra.txt" {
 		t.Fatalf("ResolveNamedWorkflowArtifactInputs(named no-pattern dedup) = (%+v, %v), want 3 unique paths", deduped, err)
 	}
+}
 
-	// Classification capability check admits when mappedArtifactSteps >= ActionsArtifactStepCount.
-	caps := &WorkflowClassificationCapabilities{
-		PermissionResolution:      "JOB_EXPLICIT",
-		WritePermissions:          []string{},
-		SecretReferences:          []string{},
-		ActionsArtifactDependency: true,
-		ActionsArtifactStepCount:  2,
-	}
-	job := &WorkflowClassificationJob{
-		Workflow:      ".github/workflows/ci.yml",
-		Job:           "build",
-		Shape:         "JOB",
-		SelectorState: "STATIC",
-		FindingCodes:  []string{"GITHUB_HOSTED", "ACTIONS_ARTIFACT_DEPENDENCY"},
-		Capabilities:  caps,
-	}
-	if _, reason := classifiedJobCapabilityDecision(job, 0); reason != "workflow_capability_blocked" {
-		t.Fatalf("unmapped artifact steps should be blocked, got %q", reason)
-	}
-	if _, reason := classifiedJobCapabilityDecision(job, 1); reason != "workflow_capability_blocked" {
-		t.Fatalf("partially mapped artifact steps should be blocked, got %q", reason)
-	}
-	if _, reason := classifiedJobCapabilityDecision(job, binding.MappedArtifactStepCount); reason != "" {
-		t.Fatalf("fully mapped artifact steps should be admitted, got %q", reason)
-	}
+func TestWorkflowArtifactActionFailClosed(t *testing.T) {
+	sha := strings.Repeat("a", 40)
 
 	// External download-artifact (run-id / repository / github-token) must fail closed.
 	externalYAML := []byte(`name: ci
