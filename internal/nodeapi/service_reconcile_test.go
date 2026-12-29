@@ -18,7 +18,7 @@ func TestCompletionReconcilesCanonicalEntitiesAndEvent(t *testing.T) {
 	attemptID, jobID := env.id(t, domain.KindAttempt), env.id(t, domain.KindJob)
 	now := env.clock.Now().UTC()
 	job := domain.Job{
-		Envelope:       domain.Envelope{ID: jobID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: jobID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		TenantID:       "tenant-a",
 		PoolID:         poolID,
 		SourceID:       env.id(t, domain.KindSource),
@@ -38,7 +38,7 @@ func TestCompletionReconcilesCanonicalEntitiesAndEvent(t *testing.T) {
 		t.Fatal(err)
 	}
 	canonicalAttempt := domain.Attempt{
-		Envelope:         domain.Envelope{ID: attemptID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: attemptID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		JobID:            jobID,
 		SystemID:         sysID,
 		FenceToken:       1,
@@ -239,7 +239,7 @@ func TestExpiredOfferedAttemptReconcilesTerminalOutcome(t *testing.T) {
 	ctx := context.Background()
 	poolID, sysID := env.createSystem(t, domain.SystemOnline)
 	now := env.clock.Now().UTC()
-	pool := domain.Pool{Envelope: domain.Envelope{ID: poolID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}, Name: "offer-reaper", Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}}}
+	pool := domain.Pool{ID: poolID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now, Name: "offer-reaper", Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}}}
 	rawPool, err := json.Marshal(pool)
 	if err != nil {
 		t.Fatal(err)
@@ -249,7 +249,7 @@ func TestExpiredOfferedAttemptReconcilesTerminalOutcome(t *testing.T) {
 	}
 	attemptID, jobID := env.id(t, domain.KindAttempt), env.id(t, domain.KindJob)
 	job := domain.Job{
-		Envelope: domain.Envelope{ID: jobID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}, TenantID: "tenant-a", PoolID: poolID,
+		ID: jobID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now, TenantID: "tenant-a", PoolID: poolID,
 		SourceID: env.id(t, domain.KindSource), ProfileID: env.id(t, domain.KindExecutionProfile), Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral,
 		EstimatedUnits: 1, IdempotencyKey: "expired-offer-job", State: domain.JobRunning,
 	}
@@ -261,7 +261,7 @@ func TestExpiredOfferedAttemptReconcilesTerminalOutcome(t *testing.T) {
 		t.Fatal(err)
 	}
 	canonicalAttempt := domain.Attempt{
-		Envelope: domain.Envelope{ID: attemptID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}, JobID: jobID, SystemID: sysID,
+		ID: attemptID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now, JobID: jobID, SystemID: sysID,
 		FenceToken: 1, LeaseExpiresAtMs: now.Add(time.Second).UnixMilli(), HandoffMode: domain.HandoffJITEphemeral, IsolationClass: "moby-rootless", EstimatedUnits: 1, State: domain.AttemptOffered,
 	}
 	rawAttempt, err := json.Marshal(canonicalAttempt)

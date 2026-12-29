@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -199,20 +200,8 @@ func (m *memStore) OfferAttempt(_ context.Context, in redisstore.OfferAttemptInp
 		if sys.MaxConcurrency < 1 || m.poolReserved[key] >= sys.MaxConcurrency {
 			return zero, redisstore.ErrSystemAtCapacity
 		}
-		foundIsolation := false
-		for _, iso := range sys.SupportedIsolation {
-			if iso == in.Isolation {
-				foundIsolation = true
-				break
-			}
-		}
-		foundMode := false
-		for _, mode := range sys.HandoffModes {
-			if mode == in.HandoffMode {
-				foundMode = true
-				break
-			}
-		}
+		foundIsolation := slices.Contains(sys.SupportedIsolation, in.Isolation)
+		foundMode := slices.Contains(sys.HandoffModes, in.HandoffMode)
 		if !foundIsolation || !foundMode || sys.Resources.CPUMillis < in.Resources.CPUMillis || sys.Resources.MemoryBytes < in.Resources.MemoryBytes {
 			return zero, redisstore.ErrSystemNotEligible
 		}
@@ -647,7 +636,7 @@ func persistJobFixtureForTenant(t *testing.T, h *testControlHarness, poolID, sou
 	}
 	now := h.clock.Now().UTC()
 	job := domain.Job{
-		Envelope: domain.Envelope{ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		TenantID: tenantID, PoolID: poolID, SourceID: sourceID, ProfileID: profileID,
 		Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral,
 		EstimatedUnits: 1, IdempotencyKey: key, State: state,
@@ -670,13 +659,11 @@ func seedPolicy(t testing.TB, h *testControlHarness, dispatch domain.DispatchMod
 	}
 	now := h.clock.Now().UTC()
 	pol := domain.PlatformPolicy{
-		Envelope: domain.Envelope{
-			ID:            id,
-			SchemaVersion: domain.SchemaV1,
-			Revision:      1,
-			CreatedAt:     now,
-			UpdatedAt:     now,
-		},
+		ID:                    id,
+		SchemaVersion:         domain.SchemaV1,
+		Revision:              1,
+		CreatedAt:             now,
+		UpdatedAt:             now,
 		HeartbeatIntervalMs:   5000,
 		AcceptTTLMs:           20000,
 		RunningLeaseTTLMs:     45000,
@@ -703,11 +690,9 @@ func seedPolicy(t testing.TB, h *testControlHarness, dispatch domain.DispatchMod
 	return pol
 }
 
-func ptrStr(s string) *string { return &s }
-
 func approvalDecisionOptions(rev string) MutateOptions {
 	return MutateOptions{
-		Precondition: Precondition{IfMatch: ptrStr(rev)},
+		Precondition: Precondition{IfMatch: new(rev)},
 		Reviewer:     "reviewer-1",
 		Scopes:       []string{"control:approve"},
 	}

@@ -542,9 +542,9 @@ func TestReplayDeadLetterToleratesExistingAuditEventOnRetry(t *testing.T) {
 	raw := []byte(`{"event_id":"evt_9"}`)
 	// Simulate a previous partial attempt where the audit event was created before Commit failed.
 	existingAudit := domain.Event{
-		Envelope: domain.Envelope{ID: dlqReplayAuditEventID("sub_1", "evt_9", "partial-retry"), SchemaVersion: domain.SchemaV1, Revision: 1},
-		Type:     "webhook.deadletter.replayed",
-		Data:     map[string]any{"event_id": "evt_9", "subscription_id": "sub_1", "actor": "telemetry"},
+		ID: dlqReplayAuditEventID("sub_1", "evt_9", "partial-retry"), SchemaVersion: domain.SchemaV1, Revision: 1,
+		Type: "webhook.deadletter.replayed",
+		Data: map[string]any{"event_id": "evt_9", "subscription_id": "sub_1", "actor": "telemetry"},
 	}
 	auditBytes, err := json.Marshal(existingAudit)
 	if err != nil {

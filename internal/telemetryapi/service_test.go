@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -82,10 +83,7 @@ func (m *memEntities) Scan(ctx context.Context, kind domain.EntityKind, cursor s
 			}
 		}
 	}
-	end := start + limit
-	if end > len(ids) {
-		end = len(ids)
-	}
+	end := min(start+limit, len(ids))
 	out := make([]json.RawMessage, 0, end-start)
 	for _, id := range ids[start:end] {
 		out = append(out, m.items[kind][id])
@@ -376,9 +374,7 @@ func TestGetAttemptUpdatedAtIncludesLifecycle(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			fields := runtimeAttemptFields()
-			for name, value := range tc.fields {
-				fields[name] = value
-			}
+			maps.Copy(fields, tc.fields)
 			svc := attemptRuntimeService(t, fields)
 			att, err := svc.GetAttempt(context.Background(), "att_1")
 			if err != nil {

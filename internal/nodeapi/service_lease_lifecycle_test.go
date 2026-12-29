@@ -238,7 +238,7 @@ func TestCompletionSettlementRecoversFromDurableIntent(t *testing.T) {
 	ctx := context.Background()
 	poolID, sysID := env.createSystem(t, domain.SystemOnline)
 	now := env.clock.Now().UTC()
-	pool := domain.Pool{Envelope: domain.Envelope{ID: poolID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}, Name: "settlement", Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}}}
+	pool := domain.Pool{ID: poolID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now, Name: "settlement", Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}}}
 	poolRaw, err := json.Marshal(pool)
 	if err != nil {
 		t.Fatal(err)
@@ -283,7 +283,7 @@ func TestSettlementFailureDoesNotBlockLaterIntents(t *testing.T) {
 	ctx := context.Background()
 	poolID, sysID := env.createSystem(t, domain.SystemOnline)
 	now := env.clock.Now().UTC()
-	pool := domain.Pool{Envelope: domain.Envelope{ID: poolID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}, Name: "settlement-order", Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}}}
+	pool := domain.Pool{ID: poolID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now, Name: "settlement-order", Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}}}
 	poolRaw, err := json.Marshal(pool)
 	if err != nil {
 		t.Fatal(err)
@@ -366,7 +366,7 @@ func TestReapExpiredLeasesFencesAcrossPoolEntities(t *testing.T) {
 	ctx := context.Background()
 	poolID, sysID := env.createSystem(t, domain.SystemOnline)
 	now := env.clock.Now().UTC()
-	pool := domain.Pool{Envelope: domain.Envelope{ID: poolID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}, Name: "reaper", Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}}}
+	pool := domain.Pool{ID: poolID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now, Name: "reaper", Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}}}
 	rawPool, err := json.Marshal(pool)
 	if err != nil {
 		t.Fatal(err)
@@ -562,7 +562,7 @@ func TestAttemptReadAndLogStateBranches(t *testing.T) {
 
 	otherID := env.id(t, domain.KindSystem)
 	now := env.clock.Now().UTC()
-	other := domain.System{Envelope: domain.Envelope{ID: otherID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}, AdapterTypeID: env.id(t, domain.KindAdapterType), PoolID: poolID, Tier: 1, Resources: domain.Resources{CPUMillis: 1, MemoryBytes: 1}, SupportedIsolation: []string{"moby-rootless"}, HandoffModes: []domain.HandoffMode{domain.HandoffJITEphemeral}, Capabilities: []string{"linux"}, Labels: []string{"amd64"}, TrustPolicy: "trusted", MaxConcurrency: 1, Status: domain.SystemOnline}
+	other := domain.System{ID: otherID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now, AdapterTypeID: env.id(t, domain.KindAdapterType), PoolID: poolID, Tier: 1, Resources: domain.Resources{CPUMillis: 1, MemoryBytes: 1}, SupportedIsolation: []string{"moby-rootless"}, HandoffModes: []domain.HandoffMode{domain.HandoffJITEphemeral}, Capabilities: []string{"linux"}, Labels: []string{"amd64"}, TrustPolicy: "trusted", MaxConcurrency: 1, Status: domain.SystemOnline}
 	oraw, _ := json.Marshal(other)
 	if err := env.entities.Create(ctx, domain.KindSystem, oraw); err != nil {
 		t.Fatal(err)

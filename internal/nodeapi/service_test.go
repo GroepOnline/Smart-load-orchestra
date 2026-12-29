@@ -129,7 +129,7 @@ func (e *nodeTestEnv) createSystemInPool(t testing.TB, status domain.SystemStatu
 	sysID := e.id(t, domain.KindSystem)
 	now := e.clock.Now().UTC()
 	sys := domain.System{
-		Envelope:      domain.Envelope{ID: sysID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: sysID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		AdapterTypeID: e.id(t, domain.KindAdapterType), PoolID: poolID, Tier: 1,
 		Resources:          domain.Resources{CPUMillis: 4000, MemoryBytes: 4096},
 		SupportedIsolation: []string{"moby-rootless"},
@@ -173,7 +173,7 @@ func createNodeTestJob(t *testing.T, env *nodeTestEnv, poolID, jobID string, imp
 	t.Helper()
 	now := env.clock.Now().UTC()
 	job := domain.Job{
-		Envelope:       domain.Envelope{ID: jobID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: jobID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		TenantID:       "tenant-a",
 		PoolID:         poolID,
 		SourceID:       env.id(t, domain.KindSource),

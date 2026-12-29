@@ -20,7 +20,7 @@ func assertCRUDAdapterPoolSecret(ctx context.Context, t *testing.T, h *testContr
 	t.Helper()
 	adtID, _ := h.ids.NewEntityID(domain.KindAdapterType)
 	adt := domain.AdapterType{
-		Envelope:     domain.Envelope{ID: adtID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: adtID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		Name:         domain.AdapterNodeDaemon,
 		ConfigSchema: map[string]any{"type": "object"},
 	}
@@ -46,7 +46,7 @@ func assertCRUDAdapterPoolSecret(ctx context.Context, t *testing.T, h *testContr
 		t.Fatalf("GetPool=%+v err=%v", got, err)
 	}
 	pool.Name = "ci-amd64-v2"
-	if pool, rev, err = h.svc.PutPool(ctx, pool.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, pool); err != nil || rev != 2 {
+	if pool, rev, err = h.svc.PutPool(ctx, pool.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, pool); err != nil || rev != 2 {
 		t.Fatalf("PutPool rev=%d err=%v", rev, err)
 	}
 	if page, err := h.svc.ListPools(ctx, "", 10); err != nil || len(page.Items) != 1 {
@@ -61,7 +61,7 @@ func assertCRUDAdapterPoolSecret(ctx context.Context, t *testing.T, h *testContr
 		t.Fatal(err)
 	}
 	sec.RotationVersion = 2
-	if sec, _, err = h.svc.PutSecretRef(ctx, sec.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, sec); err != nil {
+	if sec, _, err = h.svc.PutSecretRef(ctx, sec.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, sec); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := h.svc.GetSecretRef(ctx, sec.ID); err != nil {
@@ -84,7 +84,7 @@ func assertCRUDCacheProfileSource(ctx context.Context, t *testing.T, h *testCont
 		t.Fatal(err)
 	}
 	csh.Bucket = "b2"
-	if csh, _, err = h.svc.PutCacheStore(ctx, csh.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, csh); err != nil {
+	if csh, _, err = h.svc.PutCacheStore(ctx, csh.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, csh); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := h.svc.GetCacheStore(ctx, csh.ID); err != nil {
@@ -107,7 +107,7 @@ func assertCRUDCacheProfileSource(ctx context.Context, t *testing.T, h *testCont
 		t.Fatal(err)
 	}
 	prf.TimeoutSec = 600
-	if prf, _, err = h.svc.PutExecutionProfile(ctx, prf.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, prf); err != nil {
+	if prf, _, err = h.svc.PutExecutionProfile(ctx, prf.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, prf); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := h.svc.GetExecutionProfile(ctx, prf.ID); err != nil {
@@ -125,7 +125,7 @@ func assertCRUDCacheProfileSource(ctx context.Context, t *testing.T, h *testCont
 		t.Fatal(err)
 	}
 	src.CronPriorityCap = 10
-	if src, _, err = h.svc.PutSource(ctx, src.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, src); err != nil {
+	if src, _, err = h.svc.PutSource(ctx, src.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, src); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := h.svc.GetSource(ctx, src.ID); err != nil {
@@ -150,7 +150,7 @@ func assertCRUDBudgetQuotaSystemRule(ctx context.Context, t *testing.T, h *testC
 		t.Fatalf("budget limit not projected: %d", h.store.budLimits[bud.ID])
 	}
 	bud.Limit = 200
-	if bud, _, err = h.svc.PutBudget(ctx, bud.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, bud); err != nil {
+	if bud, _, err = h.svc.PutBudget(ctx, bud.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, bud); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := h.svc.GetBudget(ctx, bud.ID); err != nil {
@@ -168,7 +168,7 @@ func assertCRUDBudgetQuotaSystemRule(ctx context.Context, t *testing.T, h *testC
 		t.Fatal(err)
 	}
 	qta.MaxQueuedJobs = 20
-	if qta, _, err = h.svc.PutTenantQuota(ctx, qta.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, qta); err != nil {
+	if qta, _, err = h.svc.PutTenantQuota(ctx, qta.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, qta); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := h.svc.GetTenantQuota(ctx, qta.ID); err != nil {
@@ -197,7 +197,7 @@ func assertCRUDBudgetQuotaSystemRule(ctx context.Context, t *testing.T, h *testC
 		t.Fatalf("pool system status not synced")
 	}
 	sys.MaxConcurrency = 8
-	if sys, _, err = h.svc.PutSystem(ctx, sys.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, sys); err != nil {
+	if sys, _, err = h.svc.PutSystem(ctx, sys.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, sys); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := h.svc.GetSystem(ctx, sys.ID); err != nil {
@@ -217,7 +217,7 @@ func assertCRUDBudgetQuotaSystemRule(ctx context.Context, t *testing.T, h *testC
 		t.Fatal(err)
 	}
 	rul.Preemption = true
-	if rul, _, err = h.svc.PutRule(ctx, rul.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, rul); err != nil {
+	if rul, _, err = h.svc.PutRule(ctx, rul.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, rul); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := h.svc.GetRule(ctx, rul.ID); err != nil {
@@ -241,7 +241,7 @@ func assertCRUDJobLeaseApprovalWebhook(ctx context.Context, t *testing.T, h *tes
 	}
 	job.Priority = 2
 	putJobInput := job
-	putJobOpts := MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}
+	putJobOpts := MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}
 	if job, _, err = h.svc.PutJob(ctx, job.ID, putJobOpts, job); err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +254,7 @@ func assertCRUDJobLeaseApprovalWebhook(ctx context.Context, t *testing.T, h *tes
 	if page, err := h.svc.ListJobs(ctx, JobListFilter{}, "", 10); err != nil || len(page.Items) != 1 {
 		t.Fatalf("ListJobs err=%v", err)
 	}
-	deleteJobOpts := MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}}
+	deleteJobOpts := MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-2"`)}}
 	if err := h.svc.DeleteJob(ctx, job.ID, deleteJobOpts); err != nil {
 		t.Fatal(err)
 	}
@@ -270,7 +270,7 @@ func assertCRUDJobLeaseApprovalWebhook(ctx context.Context, t *testing.T, h *tes
 		t.Fatal(err)
 	}
 	exl.ExpiresAt = now.Add(2 * time.Minute)
-	if exl, _, err = h.svc.PutExclusiveLease(ctx, exl.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, exl); err != nil {
+	if exl, _, err = h.svc.PutExclusiveLease(ctx, exl.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, exl); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := h.svc.GetExclusiveLease(ctx, exl.ID); err != nil {
@@ -288,14 +288,14 @@ func assertCRUDJobLeaseApprovalWebhook(ctx context.Context, t *testing.T, h *tes
 		t.Fatal(err)
 	}
 	apr.Status = domain.ApprovalApproved
-	apr.Reviewer = ptrStr("joep")
+	apr.Reviewer = new("joep")
 	if apr, _, err = h.svc.PutApproval(ctx, apr.ID, approvalDecisionOptions(`"rev-1"`), apr); err != nil {
 		t.Fatal(err)
 	}
 	// Illegal terminal -> terminal transition rejected with 409
 	aprBad := apr
 	aprBad.Status = domain.ApprovalRejected
-	if _, _, err := h.svc.PutApproval(ctx, apr.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}}, aprBad); err == nil {
+	if _, _, err := h.svc.PutApproval(ctx, apr.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-2"`)}}, aprBad); err == nil {
 		t.Fatal("expected 409 on illegal approval transition")
 	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 409 {
 		t.Fatalf("err=%v, want 409", err)
@@ -315,7 +315,7 @@ func assertCRUDJobLeaseApprovalWebhook(ctx context.Context, t *testing.T, h *tes
 		t.Fatal(err)
 	}
 	wh.EventTypes = []string{"job.queued", "system.paused"}
-	if wh, _, err = h.svc.PutWebhookDestination(ctx, wh.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, wh); err != nil {
+	if wh, _, err = h.svc.PutWebhookDestination(ctx, wh.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, wh); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := h.svc.GetWebhookDestination(ctx, wh.ID); err != nil {
@@ -335,7 +335,7 @@ func assertCRUDDeletesAllThirteen(ctx context.Context, t *testing.T, h *testCont
 	if err != nil {
 		t.Fatal(err)
 	}
-	rev2 := Precondition{IfMatch: ptrStr(`"rev-2"`)}
+	rev2 := Precondition{IfMatch: new(`"rev-2"`)}
 	for _, fn := range []func() error{
 		func() error { return h.svc.DeleteWebhookDestination(ctx, wh.ID, MutateOptions{Precondition: rev2}) },
 		func() error { return h.svc.DeleteApproval(ctx, apr.ID, MutateOptions{Precondition: rev2}) },
@@ -350,7 +350,7 @@ func assertCRUDDeletesAllThirteen(ctx context.Context, t *testing.T, h *testCont
 		func() error { return h.svc.DeleteCacheStore(ctx, csh.ID, MutateOptions{Precondition: rev2}) },
 		func() error { return h.svc.DeleteSecretRef(ctx, sec.ID, MutateOptions{Precondition: rev2}) },
 		func() error {
-			return h.svc.DeletePool(ctx, deletablePool.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}})
+			return h.svc.DeletePool(ctx, deletablePool.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}})
 		},
 	} {
 		if err := fn(); err != nil {
