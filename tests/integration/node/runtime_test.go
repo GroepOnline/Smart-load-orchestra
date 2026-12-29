@@ -953,9 +953,13 @@ func waitRedisAttemptState(t *testing.T, client *redis.Client, key string, state
 }
 
 // TestM7DeterministicPlacementTieBreak proves the end-to-end control-plane
-// placement contract with two indistinguishable online systems: repeated live
-// dispatches choose the same lexicographically first system and store the same
-// ranked candidate order in their durable decision traces.
+// placement contract with two indistinguishable online systems:
+//   - dispatch 0 (both idle: in_flight=0, assignments=0) ties at equal score and
+//     deterministically chooses the lexicographically first system;
+//   - dispatch 1 (first system holds 1 live reservation, second is idle) spreads
+//     onto the second system via live telemetry hydration;
+//   - dispatch 2 (both at in_flight=1, assignments=1) ties again at equal score
+//     and deterministically chooses the lexicographically first system.
 func TestM7DeterministicPlacementTieBreak(t *testing.T) {
 	valkeyAddr := startValkey(t)
 	jwks, key, _ := harness.StartJWKS(t)
@@ -964,38 +968,69 @@ func TestM7DeterministicPlacementTieBreak(t *testing.T) {
 	base := harness.StartControlPlanesWithEnv(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control,telemetry", nil)
 	operator := harness.ControlToken(t, key, jwks.URL, "control:read control:write")
 
-	for i := 0; i < 3; i++ {
-		createRuntimeJob(t, base, operator, poolID, sourceID, profileID, fmt.Sprintf("m7-deterministic-job-%d", i), fmt.Sprintf("create-m7-deterministic-job-%d", i))
+	jobIDs := make([]string, 3)
+	for i := range jobIDs {
+		jobIDs[i] = createRuntimeJob(t, base, operator, poolID, sourceID, profileID, fmt.Sprintf("m7-deterministic-job-%d", i), fmt.Sprintf("create-m7-deterministic-job-%d", i))
 	}
 	status, body, _ := harness.Request(t, http.MethodGet, base+"/v1/telemetry/ilb/insights", operator, "", nil)
 	if status != http.StatusOK {
 		t.Fatalf("ilb insights status=%d body=%s", status, body)
 	}
+	type traceItem struct {
+		JobID      string  `json:"job_id"`
+		ToSystemID *string `json:"to_system_id"`
+		Candidates []struct {
+			SystemID   string `json:"system_id"`
+			ScoreMicro int    `json:"score_micro"`
+		} `json:"candidates"`
+	}
 	var traces struct {
-		Items []struct {
-			ToSystemID *string `json:"to_system_id"`
-			Candidates []struct {
-				SystemID   string `json:"system_id"`
-				ScoreMicro int    `json:"score_micro"`
-			} `json:"candidates"`
-		} `json:"items"`
+		Items []traceItem `json:"items"`
 	}
 	if err := json.Unmarshal(body, &traces); err != nil {
 		t.Fatal(err)
 	}
-	if len(traces.Items) != 3 {
+	if len(traces.Items) != len(jobIDs) {
 		t.Fatalf("trace count=%d body=%s", len(traces.Items), body)
 	}
-	expected := systemID
-	if secondSystemID < expected {
-		expected = secondSystemID
+	byJob := make(map[string]traceItem, len(traces.Items))
+	for _, item := range traces.Items {
+		byJob[item.JobID] = item
 	}
-	for _, trace := range traces.Items {
-		if trace.ToSystemID == nil || *trace.ToSystemID != expected {
-			t.Fatalf("trace target=%v, want deterministic tie-break winner %q: %s", trace.ToSystemID, expected, body)
+	first, second := systemID, secondSystemID
+	if second < first {
+		first, second = second, first
+	}
+	steps := []struct {
+		jobID       string
+		wantWinner  string
+		wantOther   string
+		expectEqual bool
+	}{
+		{jobID: jobIDs[0], wantWinner: first, wantOther: second, expectEqual: true},
+		{jobID: jobIDs[1], wantWinner: second, wantOther: first, expectEqual: false},
+		{jobID: jobIDs[2], wantWinner: first, wantOther: second, expectEqual: true},
+	}
+	for i, step := range steps {
+		trace, ok := byJob[step.jobID]
+		if !ok {
+			t.Fatalf("missing trace for dispatch %d job %q: %s", i, step.jobID, body)
 		}
-		if len(trace.Candidates) != 2 || trace.Candidates[0].SystemID != expected || trace.Candidates[0].ScoreMicro != trace.Candidates[1].ScoreMicro {
-			t.Fatalf("trace candidates do not prove equal-score deterministic ordering: %+v", trace.Candidates)
+		if trace.ToSystemID == nil || *trace.ToSystemID != step.wantWinner {
+			got := "<nil>"
+			if trace.ToSystemID != nil {
+				got = *trace.ToSystemID
+			}
+			t.Fatalf("dispatch %d trace target=%q, want %q: %s", i, got, step.wantWinner, body)
+		}
+		if len(trace.Candidates) != 2 || trace.Candidates[0].SystemID != step.wantWinner || trace.Candidates[1].SystemID != step.wantOther {
+			t.Fatalf("dispatch %d candidate order=%+v, want [%q, %q]", i, trace.Candidates, step.wantWinner, step.wantOther)
+		}
+		if step.expectEqual && trace.Candidates[0].ScoreMicro != trace.Candidates[1].ScoreMicro {
+			t.Fatalf("dispatch %d expected equal-score tie-break, got candidates=%+v", i, trace.Candidates)
+		}
+		if !step.expectEqual && trace.Candidates[0].ScoreMicro <= trace.Candidates[1].ScoreMicro {
+			t.Fatalf("dispatch %d expected idle system to outscore loaded system, got candidates=%+v", i, trace.Candidates)
 		}
 	}
 }
