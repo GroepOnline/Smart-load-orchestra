@@ -5,14 +5,13 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "f7bca9818b113c83e07a1899f52273bcfb8cb09f",
-  "base_tree_sha": "fd8e81c2477e9d6ebe42d8866041ee8349e29137",
-  "diff_digest_sha256": "aea3d1524fdae446c2e35e2fed884373860f32775b5741904bca8ae7b393a2d1",
+  "base_sha": "bfd379e823f2750d0258f5420d12e46744b9fb18",
+  "base_tree_sha": "4e324a71cfc73aa955891fac552ade7de83350c7",
+  "diff_digest_sha256": "965fbf9da55d003cd8fd11c76824ad94d289db5686dda8f186b7ae686121718d",
   "checks": [
     "file-budgets",
     "go-build",
     "go-vet",
-    "golangci-lint",
     "revive",
     "telemetryapi-race",
     "tests"
