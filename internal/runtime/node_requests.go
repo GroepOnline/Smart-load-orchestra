@@ -104,20 +104,27 @@ func (c *NodeClient) PresignArtifact(ctx context.Context, attemptID string, fenc
 	return out, nil
 }
 
-// UploadArtifact requests an STS-scoped presigned PUT URL from Plane 2 and
+// UploadArtifact requests an STS-scoped presigned PUT URL from Plane 2 (carrying
+// the computed SHA-256 digest and byte size for downstream verification) and
 // streams body directly to object storage without attaching the node bearer
 // JWT.
 func (c *NodeClient) UploadArtifact(ctx context.Context, attemptID string, fenceToken int64, artifactPath string, body io.Reader) error {
+	uploadBody, sha256Hex, sizeBytes, err := measureArtifactUploadBody(body)
+	if err != nil {
+		return err
+	}
 	presigned, err := c.PresignArtifact(ctx, attemptID, fenceToken, PresignRequest{
 		ArtifactPath: artifactPath,
 		Method:       http.MethodPut,
+		SHA256:       sha256Hex,
+		SizeBytes:    sizeBytes,
 	})
 	if err != nil {
 		return err
 	}
 	reqCtx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodPut, presigned.URL, body)
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPut, presigned.URL, uploadBody)
 	if err != nil {
 		return fmt.Errorf("runtime: build presigned artifact PUT: %w", err)
 	}
@@ -131,6 +138,79 @@ func (c *NodeClient) UploadArtifact(ctx context.Context, attemptID string, fence
 		return fmt.Errorf("runtime: upload presigned artifact returned HTTP %d", res.StatusCode)
 	}
 	return nil
+}
+
+func measureArtifactUploadBody(body io.Reader) (io.Reader, string, int64, error) {
+	if body == nil {
+		sum := sha256.Sum256(nil)
+		return bytes.NewReader(nil), hex.EncodeToString(sum[:]), 0, nil
+	}
+	if rs, ok := body.(io.ReadSeeker); ok {
+		pos, err := rs.Seek(0, io.SeekCurrent)
+		if err == nil {
+			h := sha256.New()
+			n, copyErr := io.Copy(h, rs)
+			if copyErr != nil {
+				return nil, "", 0, fmt.Errorf("runtime: hash artifact body: %w", copyErr)
+			}
+			if _, seekErr := rs.Seek(pos, io.SeekStart); seekErr != nil {
+				return nil, "", 0, fmt.Errorf("runtime: rewind artifact body: %w", seekErr)
+			}
+			return rs, hex.EncodeToString(h.Sum(nil)), n, nil
+		}
+	}
+	var buf bytes.Buffer
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(&buf, h), body)
+	if err != nil {
+		return nil, "", 0, fmt.Errorf("runtime: buffer artifact body: %w", err)
+	}
+	return bytes.NewReader(buf.Bytes()), hex.EncodeToString(h.Sum(nil)), n, nil
+}
+
+// PresignUpstreamArtifacts requests lease-fenced read-only presigned GET URLs
+// and stored SHA-256 digests for artifacts produced by a direct upstream
+// dependency job.
+func (c *NodeClient) PresignUpstreamArtifacts(ctx context.Context, attemptID string, fenceToken int64, req UpstreamArtifactRequest) ([]UpstreamArtifactDownload, error) {
+	if err := validatePathID("attempt id", attemptID); err != nil {
+		return nil, err
+	}
+	if err := validateFenceToken(fenceToken); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(req.UpstreamJobID) == "" || strings.TrimSpace(req.ArtifactPath) == "" {
+		return nil, errors.New("runtime: upstream artifact presign requires upstream_job_id and artifact_path")
+	}
+	var out UpstreamArtifactDownloadsResponse
+	if err := c.do(ctx, http.MethodPost, "/v1/node/attempts/"+attemptID+"/artifacts/upstream", req, &out, http.StatusOK, &fenceToken); err != nil {
+		return nil, err
+	}
+	return out.Items, nil
+}
+
+// FetchPresignedArtifact streams a presigned read-only artifact URL directly
+// into dst without attaching the node bearer JWT.
+func (c *NodeClient) FetchPresignedArtifact(ctx context.Context, rawURL string, dst io.Writer) (int64, error) {
+	reqCtx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return 0, fmt.Errorf("runtime: build presigned upstream artifact GET: %w", err)
+	}
+	res, err := c.client.Do(req)
+	if err != nil {
+		return 0, fmt.Errorf("runtime: fetch presigned upstream artifact: %w", err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, c.maxResponse))
+		return 0, fmt.Errorf("runtime: fetch presigned upstream artifact returned HTTP %d", res.StatusCode)
+	}
+	n, err := io.Copy(dst, res.Body)
+	if err != nil {
+		return n, fmt.Errorf("runtime: stream presigned upstream artifact: %w", err)
+	}
+	return n, nil
 }
 
 // DownloadArtifact requests an STS-scoped presigned GET URL from Plane 2 and

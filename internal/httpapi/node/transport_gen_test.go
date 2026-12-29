@@ -42,6 +42,9 @@ func (f strictFixture) IssueAttemptCredentials(_ context.Context, _ IssueAttempt
 func (f strictFixture) PresignArtifact(_ context.Context, _ PresignArtifactRequestObject) (PresignArtifactResponseObject, error) {
 	return nil, f.err
 }
+func (f strictFixture) PresignUpstreamArtifacts(_ context.Context, _ PresignUpstreamArtifactsRequestObject) (PresignUpstreamArtifactsResponseObject, error) {
+	return nil, f.err
+}
 func (f strictFixture) AppendAttemptLogs(_ context.Context, _ AppendAttemptLogsRequestObject) (AppendAttemptLogsResponseObject, error) {
 	return nil, f.err
 }
@@ -93,6 +96,46 @@ func TestStrictTransportResponses(t *testing.T) {
 		{"POST", "/v1/node/attempts/m0/artifacts/presign", "PresignArtifact", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return PresignArtifactdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/artifacts/upstream", "PresignUpstreamArtifacts", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PresignUpstreamArtifacts200JSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/artifacts/upstream", "PresignUpstreamArtifacts", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PresignUpstreamArtifacts400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/artifacts/upstream", "PresignUpstreamArtifacts", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PresignUpstreamArtifacts401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/artifacts/upstream", "PresignUpstreamArtifacts", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PresignUpstreamArtifacts403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/artifacts/upstream", "PresignUpstreamArtifacts", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PresignUpstreamArtifacts404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/artifacts/upstream", "PresignUpstreamArtifacts", 409, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PresignUpstreamArtifacts409ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/artifacts/upstream", "PresignUpstreamArtifacts", 422, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PresignUpstreamArtifacts422ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/artifacts/upstream", "PresignUpstreamArtifacts", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PresignUpstreamArtifactsdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
 			}
 		}},
 		{"POST", "/v1/node/attempts/m0/complete", "CompleteAttempt", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
@@ -599,6 +642,11 @@ func TestStrictTransportRejectsInvalidRequests(t *testing.T) {
 		{"PresignArtifact/missing_Idempotency-Key", "POST", "/v1/node/attempts/m0/artifacts/presign", "{}", "", "Idempotency-Key"},
 		{"PresignArtifact/duplicate_X-Fence-Token", "POST", "/v1/node/attempts/m0/artifacts/presign", "{}", "X-Fence-Token", ""},
 		{"PresignArtifact/missing_X-Fence-Token", "POST", "/v1/node/attempts/m0/artifacts/presign", "{}", "", "X-Fence-Token"},
+		{"PresignUpstreamArtifacts/malformed_json", "POST", "/v1/node/attempts/m0/artifacts/upstream", "{", "", ""},
+		{"PresignUpstreamArtifacts/duplicate_Idempotency-Key", "POST", "/v1/node/attempts/m0/artifacts/upstream", "{}", "Idempotency-Key", ""},
+		{"PresignUpstreamArtifacts/missing_Idempotency-Key", "POST", "/v1/node/attempts/m0/artifacts/upstream", "{}", "", "Idempotency-Key"},
+		{"PresignUpstreamArtifacts/duplicate_X-Fence-Token", "POST", "/v1/node/attempts/m0/artifacts/upstream", "{}", "X-Fence-Token", ""},
+		{"PresignUpstreamArtifacts/missing_X-Fence-Token", "POST", "/v1/node/attempts/m0/artifacts/upstream", "{}", "", "X-Fence-Token"},
 		{"AppendAttemptLogs/malformed_json", "POST", "/v1/node/attempts/m0/logs", "{", "", ""},
 		{"AppendAttemptLogs/duplicate_Idempotency-Key", "POST", "/v1/node/attempts/m0/logs", "{}", "Idempotency-Key", ""},
 		{"AppendAttemptLogs/missing_Idempotency-Key", "POST", "/v1/node/attempts/m0/logs", "{}", "", "Idempotency-Key"},

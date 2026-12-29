@@ -1,0 +1,178 @@
+package nodeapi
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetryapi"
+)
+
+type stubDownloadPresigner struct {
+	fn func(ctx context.Context, req telemetryapi.ArtifactDownloadRequest) (telemetryapi.PresignedArtifactDownload, error)
+}
+
+func (s *stubDownloadPresigner) PresignArtifactDownload(ctx context.Context, req telemetryapi.ArtifactDownloadRequest) (telemetryapi.PresignedArtifactDownload, error) {
+	return s.fn(ctx, req)
+}
+
+func TestPresignUpstreamArtifactsLeaseFencedAndTenantScoped(t *testing.T) {
+	ctx := context.Background()
+	env := newNodeTestEnv(t)
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+	upJobID, _ := seedAttemptPolicyEntities(t, env, poolID, "tenant-art", "trusted", true, []string{"github-app"})
+	otherTenantJobID, _ := seedAttemptPolicyEntities(t, env, poolID, "tenant-other", "trusted", true, []string{"github-app"})
+	unrelatedJobID, _ := seedAttemptPolicyEntities(t, env, poolID, "tenant-art", "trusted", true, []string{"github-app"})
+
+	// Upstream attempt uploads an artifact with SHA-256 and SizeBytes.
+	upAttID := env.id(t, domain.KindAttempt)
+	offerTestAttempt(t, env.store, poolID, sysID, upAttID, upJobID)
+	h := testHandler(t, env, sysID)
+	upClaim := doJSON(t, h, http.MethodPost, "/v1/node/"+sysID+"/leases/claim", map[string]any{"attempt_id": upAttID}, map[string]string{"Idempotency-Key": "claim-up"})
+	if upClaim.Code != http.StatusOK {
+		t.Fatalf("claim upstream status=%d body=%s", upClaim.Code, upClaim.Body.String())
+	}
+	var upAtt Attempt
+	if err := json.Unmarshal(upClaim.Body.Bytes(), &upAtt); err != nil {
+		t.Fatal(err)
+	}
+	env.svc.deps.Presigner = &stubArtifactPresigner{
+		fn: func(_ context.Context, req ArtifactPresignRequest) (PresignedArtifact, error) {
+			return PresignedArtifact{
+				URL:        "https://s3.local/put/" + req.ArtifactPath,
+				ExpiresAt:  env.clock.Now().UTC().Add(5 * time.Minute),
+				StorageKey: "trusted/" + req.TenantID + "/" + req.ArtifactPath,
+			}, nil
+		},
+	}
+	env.svc.deps.DownloadPresigner = &stubDownloadPresigner{
+		fn: func(_ context.Context, req telemetryapi.ArtifactDownloadRequest) (telemetryapi.PresignedArtifactDownload, error) {
+			return telemetryapi.PresignedArtifactDownload{
+				URL:       "https://s3.local/get/" + req.AttemptID + "/" + req.ArtifactPath,
+				ExpiresAt: env.clock.Now().UTC().Add(5 * time.Minute),
+			}, nil
+		},
+	}
+	digestBytes := sha256.Sum256([]byte("hello-artifact"))
+	digestHex := hex.EncodeToString(digestBytes[:])
+	putBody, _ := json.Marshal(map[string]any{
+		"artifact_path": "dist/app.tar.gz",
+		"method":        "PUT",
+		"sha256":        digestHex,
+		"size_bytes":    14,
+	})
+	if _, status, _, err := env.svc.PresignArtifact(ctx, sysID, upAttID, upAtt.FenceToken, "dist/app.tar.gz", http.MethodPut, "idem-put-up", putBody); err != nil || status != http.StatusOK {
+		t.Fatalf("PresignArtifact PUT=(%d,%v), want 200", status, err)
+	}
+
+	// Persist LatestAttemptID on upJob so PresignUpstreamArtifacts resolves it.
+	rawUp, revUp, err := env.entities.Load(ctx, domain.KindJob, upJobID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var upJob domain.Job
+	if err := json.Unmarshal(rawUp, &upJob); err != nil {
+		t.Fatal(err)
+	}
+	upJob.LatestAttemptID = &upAttID
+	upJob.Revision = revUp + 1
+	updatedUp, _ := json.Marshal(upJob)
+	if _, err := env.entities.Save(ctx, domain.KindJob, updatedUp, revUp); err != nil {
+		t.Fatal(err)
+	}
+
+	// Downstream job depends directly on upJobID (and declared cross-tenant job for negative test).
+	downJobID, _ := seedAttemptPolicyEntities(t, env, poolID, "tenant-art", "trusted", true, []string{"github-app"})
+	rawDown, revDown, err := env.entities.Load(ctx, domain.KindJob, downJobID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var downJob domain.Job
+	if err := json.Unmarshal(rawDown, &downJob); err != nil {
+		t.Fatal(err)
+	}
+	downJob.DependsOn = []domain.JobDependency{
+		{
+			JobID:          upJobID,
+			ArtifactInputs: []domain.ArtifactInput{{Path: "dist/*.tar.gz", Dest: "in/", Required: true}},
+		},
+		{
+			JobID: otherTenantJobID,
+		},
+	}
+	downJob.Revision = revDown + 1
+	updatedDown, _ := json.Marshal(downJob)
+	if _, err := env.entities.Save(ctx, domain.KindJob, updatedDown, revDown); err != nil {
+		t.Fatal(err)
+	}
+
+	downAttID := env.id(t, domain.KindAttempt)
+	offerTestAttempt(t, env.store, poolID, sysID, downAttID, downJobID)
+	downClaim := doJSON(t, h, http.MethodPost, "/v1/node/"+sysID+"/leases/claim", map[string]any{"attempt_id": downAttID}, map[string]string{"Idempotency-Key": "claim-down"})
+	if downClaim.Code != http.StatusOK {
+		t.Fatalf("claim downstream status=%d body=%s", downClaim.Code, downClaim.Body.String())
+	}
+	var downAtt Attempt
+	if err := json.Unmarshal(downClaim.Body.Bytes(), &downAtt); err != nil {
+		t.Fatal(err)
+	}
+
+	// GetAttemptJob must expose DependsOn with ArtifactInputs.
+	attJob, err := env.svc.GetAttemptJob(ctx, sysID, downAttID)
+	if err != nil {
+		t.Fatalf("GetAttemptJob: %v", err)
+	}
+	if len(attJob.DependsOn) != 2 || len(attJob.DependsOn[0].ArtifactInputs) != 1 {
+		t.Fatalf("GetAttemptJob DependsOn=%+v, want 2 deps with artifact_inputs", attJob.DependsOn)
+	}
+
+	// Valid HTTP POST /v1/node/attempts/{attId}/artifacts/upstream with glob matches dist/app.tar.gz + sha256.
+	rec := doJSON(t, h, http.MethodPost, "/v1/node/attempts/"+downAttID+"/artifacts/upstream", map[string]any{
+		"upstream_job_id": upJobID,
+		"artifact_path":   "dist/*.tar.gz",
+	}, map[string]string{
+		"Idempotency-Key": "idem-upstream-1",
+		"X-Fence-Token":   strconv.FormatInt(downAtt.FenceToken, 10),
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("upstream artifacts HTTP status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var resp UpstreamArtifactDownloadsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Items) != 1 || resp.Items[0].ArtifactPath != "dist/app.tar.gz" || resp.Items[0].SHA256 != digestHex || resp.Items[0].SizeBytes != 14 {
+		t.Fatalf("unexpected upstream response: %+v", resp.Items)
+	}
+
+	// Non-direct upstream job must fail closed with ErrForbidden.
+	if _, err := env.svc.PresignUpstreamArtifacts(ctx, sysID, downAttID, downAtt.FenceToken, UpstreamArtifactRequest{
+		UpstreamJobID: unrelatedJobID,
+		ArtifactPath:  "dist/*.tar.gz",
+	}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("expected ErrForbidden for unrelated upstream, got %v", err)
+	}
+
+	// Cross-tenant upstream job must fail closed with ErrForbidden.
+	if _, err := env.svc.PresignUpstreamArtifacts(ctx, sysID, downAttID, downAtt.FenceToken, UpstreamArtifactRequest{
+		UpstreamJobID: otherTenantJobID,
+		ArtifactPath:  "dist/*.tar.gz",
+	}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("expected ErrForbidden for cross-tenant upstream, got %v", err)
+	}
+
+	// Wrong fence token must fail closed with ErrConflict.
+	if _, err := env.svc.PresignUpstreamArtifacts(ctx, sysID, downAttID, downAtt.FenceToken+99, UpstreamArtifactRequest{
+		UpstreamJobID: upJobID,
+		ArtifactPath:  "dist/*.tar.gz",
+	}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("expected ErrConflict for stale fence, got %v", err)
+	}
+}

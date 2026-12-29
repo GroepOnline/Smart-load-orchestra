@@ -11,6 +11,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetryapi"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
 )
 
@@ -177,8 +178,9 @@ type Dependencies struct {
 	Slots       redisstore.SlotClientProvider
 	Idempotency *redisstore.IdempotencyStore
 	Tickets     wsticket.Store
-	Presigner   ArtifactPresigner
-	Credentials DynamicCredentialBroker
+	Presigner         ArtifactPresigner
+	DownloadPresigner telemetryapi.ArtifactDownloadPresigner
+	Credentials       DynamicCredentialBroker
 	Clock       domain.Clock
 	IDs         *domain.ULIDGenerator
 }
@@ -266,6 +268,7 @@ type AttemptJob struct {
 	CancelRequested   bool                      `json:"cancel_requested,omitempty"`
 	Resources         *domain.Resources         `json:"resources,omitempty"`
 	CachePolicy       string                    `json:"cache_policy,omitempty"`
+	DependsOn         []domain.JobDependency    `json:"depends_on,omitempty"`
 	Impact            domain.JobImpact          `json:"impact"`
 	ToolchainBindings []domain.ToolchainBinding `json:"toolchain_bindings,omitempty"`
 }

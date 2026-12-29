@@ -651,6 +651,18 @@ type Accepted struct {
 	State string `json:"state"`
 }
 
+// ArtifactInput Declares one upstream artifact path or glob to stage into the workspace before job launch.
+type ArtifactInput struct {
+	// Dest Optional workspace-relative destination path or directory.
+	Dest *string `json:"dest,omitempty"`
+
+	// Path Upstream relative artifact path or glob pattern.
+	Path string `json:"path"`
+
+	// Required Whether missing matching upstream artifacts fail the attempt per artifact_failure_policy.
+	Required *bool `json:"required,omitempty"`
+}
+
 // Attempt Single execution attempt of a job on an assigned runner system.
 type Attempt struct {
 	// CancelRequested Canonical control-plane cancellation request visible to the current lease holder when this claim or renewal response was assembled. It is asynchronous propagation evidence, not proof that runner work has already stopped.
@@ -701,9 +713,18 @@ type AttemptJob struct {
 	CachePolicy *string `json:"cache_policy,omitempty"`
 
 	// CancelRequested Canonical control-plane cancellation request visible to the current lease holder when this read-only job response was assembled.
-	CancelRequested *bool                 `json:"cancel_requested,omitempty"`
-	HandoffMode     AttemptJobHandoffMode `json:"handoff_mode"`
-	Impact          struct {
+	CancelRequested *bool `json:"cancel_requested,omitempty"`
+
+	// DependsOn Optional direct upstream job dependencies and declared artifact inputs for this job.
+	DependsOn *[]struct {
+		AllowFailure *bool `json:"allow_failure,omitempty"`
+
+		// ArtifactInputs Optional upstream artifact inputs to stage into the workspace before launching the workload.
+		ArtifactInputs *[]ArtifactInput `json:"artifact_inputs,omitempty"`
+		JobId          string           `json:"job_id"`
+	} `json:"depends_on,omitempty"`
+	HandoffMode AttemptJobHandoffMode `json:"handoff_mode"`
+	Impact      struct {
 		// ArtifactFailurePolicy Policy applied when artifact collection or upload fails (defaults to warn).
 		ArtifactFailurePolicy *AttemptJobImpactArtifactFailurePolicy `json:"artifact_failure_policy,omitempty"`
 
@@ -928,6 +949,12 @@ type Presign struct {
 type PresignRequest struct {
 	ArtifactPath string               `json:"artifact_path"`
 	Method       PresignRequestMethod `json:"method"`
+
+	// Sha256 Optional lowercase hex SHA-256 digest of the artifact being uploaded (stored in the attempt artifact index for downstream verification).
+	Sha256 *string `json:"sha256,omitempty"`
+
+	// SizeBytes Optional byte size of the artifact being uploaded.
+	SizeBytes *int64 `json:"size_bytes,omitempty"`
 }
 
 // PresignRequestMethod defines model for PresignRequest.Method.
@@ -976,6 +1003,31 @@ type Ticket struct {
 	Ticket    string    `json:"ticket"`
 }
 
+// UpstreamArtifactDownload One matched upstream artifact with a short-lived read-only presigned GET URL and optional stored SHA-256 digest.
+type UpstreamArtifactDownload struct {
+	ArtifactPath      string    `json:"artifact_path"`
+	ExpiresAt         time.Time `json:"expires_at"`
+	Sha256            *string   `json:"sha256,omitempty"`
+	SizeBytes         *int64    `json:"size_bytes,omitempty"`
+	UpstreamAttemptId string    `json:"upstream_attempt_id"`
+	UpstreamJobId     string    `json:"upstream_job_id"`
+	Url               string    `json:"url"`
+}
+
+// UpstreamArtifactDownloadsResponse List of presigned read-only upstream artifacts matching the request.
+type UpstreamArtifactDownloadsResponse struct {
+	Items []UpstreamArtifactDownload `json:"items"`
+}
+
+// UpstreamArtifactRequest Requests lease-fenced read-only download URLs for artifacts produced by a direct upstream dependency job.
+type UpstreamArtifactRequest struct {
+	// ArtifactPath Relative upstream artifact path or glob pattern.
+	ArtifactPath string `json:"artifact_path"`
+
+	// UpstreamJobId Direct upstream job identifier declared in the claimed job's depends_on.
+	UpstreamJobId string `json:"upstream_job_id"`
+}
+
 // BadRequest RFC 9457 Problem Details error payload.
 type BadRequest = Problem
 
@@ -1000,6 +1052,15 @@ type Unprocessable = Problem
 // PresignArtifactParams defines parameters for PresignArtifact.
 type PresignArtifactParams struct {
 	// IdempotencyKey Replay-safe mutation key.
+	IdempotencyKey string `json:"Idempotency-Key"`
+
+	// XFenceToken Must equal the current attempt fence.
+	XFenceToken int64 `json:"X-Fence-Token"`
+}
+
+// PresignUpstreamArtifactsParams defines parameters for PresignUpstreamArtifacts.
+type PresignUpstreamArtifactsParams struct {
+	// IdempotencyKey Replay-safe request key.
 	IdempotencyKey string `json:"Idempotency-Key"`
 
 	// XFenceToken Must equal the current attempt fence.
@@ -1074,6 +1135,9 @@ type IssueNodeTicketParams struct {
 // PresignArtifactJSONRequestBody defines body for PresignArtifact for application/json ContentType.
 type PresignArtifactJSONRequestBody = PresignRequest
 
+// PresignUpstreamArtifactsJSONRequestBody defines body for PresignUpstreamArtifacts for application/json ContentType.
+type PresignUpstreamArtifactsJSONRequestBody = UpstreamArtifactRequest
+
 // CompleteAttemptJSONRequestBody defines body for CompleteAttempt for application/json ContentType.
 type CompleteAttemptJSONRequestBody = Completion
 
@@ -1094,6 +1158,9 @@ type ServerInterface interface {
 	// PresignArtifact Presign Artifact
 	// (POST /v1/node/attempts/{attId}/artifacts/presign)
 	PresignArtifact(w http.ResponseWriter, r *http.Request, attId string, params PresignArtifactParams)
+	// PresignUpstreamArtifacts Presign Upstream Artifacts
+	// (POST /v1/node/attempts/{attId}/artifacts/upstream)
+	PresignUpstreamArtifacts(w http.ResponseWriter, r *http.Request, attId string, params PresignUpstreamArtifactsParams)
 	// CompleteAttempt Complete Attempt
 	// (POST /v1/node/attempts/{attId}/complete)
 	CompleteAttempt(w http.ResponseWriter, r *http.Request, attId string, params CompleteAttemptParams)
@@ -1206,6 +1273,83 @@ func (siw *ServerInterfaceWrapper) PresignArtifact(w http.ResponseWriter, r *htt
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PresignArtifact(w, r, attId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PresignUpstreamArtifacts operation middleware
+func (siw *ServerInterfaceWrapper) PresignUpstreamArtifacts(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "attId" -------------
+	var attId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "attId", r.PathValue("attId"), &attId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "attId", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PresignUpstreamArtifactsParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-Fence-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Fence-Token")]; found {
+		var XFenceToken int64
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Fence-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Fence-Token", valueList[0], &XFenceToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "integer", Format: "int64"})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Fence-Token", Err: err})
+			return
+		}
+
+		params.XFenceToken = XFenceToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-Fence-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Fence-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PresignUpstreamArtifacts(w, r, attId, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1938,6 +2082,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/attempts/{attId}/lease/renew", wrapper.RenewLease)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/attempts/{attId}/credentials", wrapper.IssueAttemptCredentials)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/attempts/{attId}/artifacts/presign", wrapper.PresignArtifact)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/attempts/{attId}/artifacts/upstream", wrapper.PresignUpstreamArtifacts)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/attempts/{attId}/logs", wrapper.AppendAttemptLogs)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/attempts/{attId}/complete", wrapper.CompleteAttempt)
 
@@ -2084,6 +2229,143 @@ type PresignArtifactdefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response PresignArtifactdefaultApplicationProblemPlusJSONResponse) VisitPresignArtifactResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PresignUpstreamArtifactsRequestObject struct {
+	AttId  string `json:"attId"`
+	Params PresignUpstreamArtifactsParams
+	Body   *PresignUpstreamArtifactsJSONRequestBody
+}
+
+type PresignUpstreamArtifactsResponseObject interface {
+	VisitPresignUpstreamArtifactsResponse(w http.ResponseWriter) error
+}
+
+type PresignUpstreamArtifacts200JSONResponse UpstreamArtifactDownloadsResponse
+
+func (response PresignUpstreamArtifacts200JSONResponse) VisitPresignUpstreamArtifactsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PresignUpstreamArtifacts400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response PresignUpstreamArtifacts400ApplicationProblemPlusJSONResponse) VisitPresignUpstreamArtifactsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PresignUpstreamArtifacts401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response PresignUpstreamArtifacts401ApplicationProblemPlusJSONResponse) VisitPresignUpstreamArtifactsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PresignUpstreamArtifacts403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response PresignUpstreamArtifacts403ApplicationProblemPlusJSONResponse) VisitPresignUpstreamArtifactsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PresignUpstreamArtifacts404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response PresignUpstreamArtifacts404ApplicationProblemPlusJSONResponse) VisitPresignUpstreamArtifactsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PresignUpstreamArtifacts409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response PresignUpstreamArtifacts409ApplicationProblemPlusJSONResponse) VisitPresignUpstreamArtifactsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PresignUpstreamArtifacts422ApplicationProblemPlusJSONResponse struct {
+	UnprocessableApplicationProblemPlusJSONResponse
+}
+
+func (response PresignUpstreamArtifacts422ApplicationProblemPlusJSONResponse) VisitPresignUpstreamArtifactsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PresignUpstreamArtifactsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response PresignUpstreamArtifactsdefaultApplicationProblemPlusJSONResponse) VisitPresignUpstreamArtifactsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -3527,6 +3809,9 @@ type StrictServerInterface interface {
 	// PresignArtifact Presign Artifact
 	// (POST /v1/node/attempts/{attId}/artifacts/presign)
 	PresignArtifact(ctx context.Context, request PresignArtifactRequestObject) (PresignArtifactResponseObject, error)
+	// PresignUpstreamArtifacts Presign Upstream Artifacts
+	// (POST /v1/node/attempts/{attId}/artifacts/upstream)
+	PresignUpstreamArtifacts(ctx context.Context, request PresignUpstreamArtifactsRequestObject) (PresignUpstreamArtifactsResponseObject, error)
 	// CompleteAttempt Complete Attempt
 	// (POST /v1/node/attempts/{attId}/complete)
 	CompleteAttempt(ctx context.Context, request CompleteAttemptRequestObject) (CompleteAttemptResponseObject, error)
@@ -3631,6 +3916,40 @@ func (sh *strictHandler) PresignArtifact(w http.ResponseWriter, r *http.Request,
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PresignArtifactResponseObject); ok {
 		if err := validResponse.VisitPresignArtifactResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PresignUpstreamArtifacts operation middleware
+func (sh *strictHandler) PresignUpstreamArtifacts(w http.ResponseWriter, r *http.Request, attId string, params PresignUpstreamArtifactsParams) {
+	var request PresignUpstreamArtifactsRequestObject
+
+	request.AttId = attId
+	request.Params = params
+
+	var body PresignUpstreamArtifactsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PresignUpstreamArtifacts(ctx, request.(PresignUpstreamArtifactsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PresignUpstreamArtifacts")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PresignUpstreamArtifactsResponseObject); ok {
+		if err := validResponse.VisitPresignUpstreamArtifactsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

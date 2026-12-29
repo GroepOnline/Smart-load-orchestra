@@ -31,6 +31,7 @@ type PreparedCommand struct {
 	ArtifactDir             string
 	ArtifactPaths           []string
 	ArtifactFailurePolicy   domain.ArtifactFailurePolicy
+	StagedArtifacts         []StagedUpstreamArtifact
 	Sandbox                 *SandboxSpec
 	Cleanup                 func() error
 }
@@ -74,8 +75,9 @@ type AttemptCredentialPlane interface {
 }
 
 type jobImpactPreparer struct {
-	plane           AttemptJobPlane
-	materializer    *ExactRepoMaterializer
+	plane              AttemptJobPlane
+	artifactDownloader ArtifactDownloader
+	materializer       *ExactRepoMaterializer
 	envAllow        []string
 	probeTimeout    time.Duration
 	sandbox         *SandboxRegistry
@@ -158,8 +160,8 @@ func NewJobImpactPrepareCommand(plane AttemptJobPlane, materializer *ExactRepoMa
 	return p.prepare, nil
 }
 
-func validateImpactForLocalExecution(impact domain.JobImpact) error {
-	if err := domain.ValidateJobImpact(&impact); err != nil {
+func validateImpactForLocalExecution(impact domain.JobImpact, deps []domain.JobDependency) error {
+	if err := domain.ValidateJobImpactWithDependencies(&impact, deps); err != nil {
 		return fmt.Errorf("runtime: invalid job impact: %w", err)
 	}
 	if strings.ContainsRune(impact.Command, '\x00') {
@@ -305,7 +307,7 @@ func (p *jobImpactPreparer) validatedExecutionJob(ctx context.Context, attempt A
 	if job.CancelRequested {
 		return AttemptJob{}, 0, errCancellationRequested
 	}
-	if err := validateImpactForLocalExecution(job.Impact); err != nil {
+	if err := validateImpactForLocalExecution(job.Impact, job.DependsOn); err != nil {
 		return AttemptJob{}, 0, err
 	}
 	if err := domain.ToolchainBindingsMatchRequirements(job.Impact.ToolchainRequirements, job.ToolchainBindings); err != nil {
@@ -425,6 +427,11 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 		cleanupPartial()
 		return PreparedCommand{}, err
 	}
+	stagedArtifacts, err := p.stageUpstreamArtifacts(executionCtx, attempt, job, checkout.Dir)
+	if err != nil {
+		cleanupPartial()
+		return PreparedCommand{}, err
+	}
 	remaining, err := remainingExecutionTime(timeout, deadline)
 	if err != nil {
 		cleanupPartial()
@@ -450,6 +457,7 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 		ArtifactDir:             filepath.Join(checkout.Workspace, "artifacts"),
 		ArtifactPaths:           append([]string(nil), job.Impact.ArtifactPaths...),
 		ArtifactFailurePolicy:   job.Impact.ArtifactFailurePolicy,
+		StagedArtifacts:         stagedArtifacts,
 		Sandbox:                 sandboxSpec,
 		Cleanup:                 composePreparedCleanup(sandboxSpec, lease, checkout),
 	}, nil

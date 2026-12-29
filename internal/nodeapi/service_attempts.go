@@ -208,6 +208,7 @@ func (s *Service) GetAttemptJob(ctx context.Context, sysID, attemptID string) (A
 		CancelRequested:   att.cancelRequested,
 		Resources:         resources,
 		CachePolicy:       cachePolicy,
+		DependsOn:         job.DependsOn,
 		Impact:            *job.Impact,
 		ToolchainBindings: bindings,
 	}, nil

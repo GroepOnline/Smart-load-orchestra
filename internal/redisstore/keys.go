@@ -103,6 +103,8 @@ type AttemptArtifactRecord struct {
 	JobID        string    `json:"job_id"`
 	TenantID     string    `json:"tenant_id"`
 	TrustTier    string    `json:"trust_tier"`
+	SHA256       string    `json:"sha256,omitempty"`
+	SizeBytes    int64     `json:"size_bytes,omitempty"`
 	RecordedAt   time.Time `json:"recorded_at"`
 }
 

@@ -58,10 +58,18 @@ func NewStrictHTTPHandler(ssi StrictServerInterface) http.Handler {
 
 func isJobRetryPath(path string) bool {
 	rest, ok := strings.CutPrefix(path, "/v1/control/jobs/")
-	if !ok || !strings.HasSuffix(rest, "/retry") {
+	if !ok {
 		return false
 	}
-	id := strings.TrimSuffix(rest, "/retry")
+	var id string
+	switch {
+	case strings.HasSuffix(rest, "/retry"):
+		id = strings.TrimSuffix(rest, "/retry")
+	case strings.HasSuffix(rest, "/retry-subgraph"):
+		id = strings.TrimSuffix(rest, "/retry-subgraph")
+	default:
+		return false
+	}
 	return id != "" && !strings.Contains(id, "/")
 }
 
@@ -72,7 +80,7 @@ func isJobRetryPath(path string) bool {
 // the WAF.
 func requireSingleJobAdmissionJSONBody(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		isCreate := r.Method == http.MethodPost && r.URL.Path == "/v1/control/jobs"
+		isCreate := r.Method == http.MethodPost && (r.URL.Path == "/v1/control/jobs" || r.URL.Path == "/v1/control/jobs/batch")
 		isRetry := r.Method == http.MethodPost && isJobRetryPath(r.URL.Path)
 		if (!isCreate && !isRetry) || r.Body == nil {
 			next.ServeHTTP(w, r)

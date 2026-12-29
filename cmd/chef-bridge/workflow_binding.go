@@ -86,12 +86,15 @@ func validatePortableWorkflowCommand(content []byte, blobSHA, jobID, command str
 }
 
 type portableWorkflowExecutionBinding struct {
-	Command               string
-	ExecutionTimeoutSec   *int64
-	ToolchainRequirements []domain.ImpactToolchainRequirement
-	CheckoutFetchDepth    int64
-	SecondaryCheckouts    []domain.ImpactSecondaryCheckout
-	Concurrency           *domain.ImpactWorkflowConcurrency
+	Command                 string
+	ExecutionTimeoutSec     *int64
+	ToolchainRequirements   []domain.ImpactToolchainRequirement
+	CheckoutFetchDepth      int64
+	SecondaryCheckouts      []domain.ImpactSecondaryCheckout
+	Concurrency             *domain.ImpactWorkflowConcurrency
+	ArtifactPaths           []string
+	ArtifactInputs          []domain.ArtifactInput
+	MappedArtifactStepCount int64
 }
 
 type portableWorkflowSecondaryResolver func(owner, repo, headSHA string) (repositoryID int64, visibility, treeSHA string, err error)
@@ -144,11 +147,20 @@ func derivePortableWorkflowExecutionBindingWithSecondaryResolver(content []byte,
 	if err != nil {
 		return nil, err
 	}
-	scripts, requirements, checkoutFetchDepth, secondaryCheckouts, err := portableWorkflowRunScripts(steps, command, inheritedEnv, fileResolver, secondaryResolver)
+	derivation, err := portableWorkflowRunScripts(steps, command, inheritedEnv, fileResolver, secondaryResolver)
 	if err != nil {
 		return nil, err
 	}
-	return &portableWorkflowExecutionBinding{Command: portableWorkflowShellSequence(scripts), ExecutionTimeoutSec: timeoutSec, ToolchainRequirements: requirements, CheckoutFetchDepth: checkoutFetchDepth, SecondaryCheckouts: secondaryCheckouts}, nil
+	return &portableWorkflowExecutionBinding{
+		Command:                 portableWorkflowShellSequence(derivation.scripts),
+		ExecutionTimeoutSec:     timeoutSec,
+		ToolchainRequirements:   derivation.requirements,
+		CheckoutFetchDepth:      derivation.checkoutFetchDepth,
+		SecondaryCheckouts:      derivation.secondaryCheckouts,
+		ArtifactPaths:           derivation.artifactPaths,
+		ArtifactInputs:          derivation.artifactInputs,
+		MappedArtifactStepCount: derivation.mappedArtifactSteps,
+	}, nil
 }
 
 func parsePortableWorkflowJob(content []byte, jobID string) (*yaml.Node, *yaml.Node, map[string]string, *int64, error) {
@@ -239,24 +251,24 @@ type portableWorkflowRunScript struct {
 	explicitBash     bool
 }
 
-func portableWorkflowRunScripts(steps *yaml.Node, command string, inheritedEnv map[string]string, fileResolver portableWorkflowFileResolver, secondaryResolver portableWorkflowSecondaryResolver) ([]portableWorkflowRunScript, []domain.ImpactToolchainRequirement, int64, []domain.ImpactSecondaryCheckout, error) {
-	scripts, requirements, checkoutFetchDepth, secondaryCheckouts, err := derivePortableWorkflowRunScripts(steps, inheritedEnv, fileResolver, secondaryResolver)
+func portableWorkflowRunScripts(steps *yaml.Node, command string, inheritedEnv map[string]string, fileResolver portableWorkflowFileResolver, secondaryResolver portableWorkflowSecondaryResolver) (*portableWorkflowDerivation, error) {
+	derivation, err := derivePortableWorkflowRunScripts(steps, inheritedEnv, fileResolver, secondaryResolver)
 	if err != nil {
-		return nil, nil, 0, nil, err
+		return nil, err
 	}
 	matches := 0
-	for _, script := range scripts {
+	for _, script := range derivation.scripts {
 		if script.script == command {
 			matches++
 		}
 	}
 	if matches == 0 {
-		return nil, nil, 0, nil, errors.New("workflow job does not contain the exact portable selector command")
+		return nil, errors.New("workflow job does not contain the exact portable selector command")
 	}
 	if matches != 1 {
-		return nil, nil, 0, nil, errors.New("workflow job contains the exact portable selector command more than once")
+		return nil, errors.New("workflow job contains the exact portable selector command more than once")
 	}
-	return scripts, requirements, checkoutFetchDepth, secondaryCheckouts, nil
+	return derivation, nil
 }
 
 type portableWorkflowDerivation struct {
@@ -268,6 +280,11 @@ type portableWorkflowDerivation struct {
 	pendingVersionFiles map[int]string
 	pendingSecondary    []portableWorkflowPendingSecondaryCheckout
 	secondaryPaths      map[string]bool
+	secondaryCheckouts  []domain.ImpactSecondaryCheckout
+	artifactPaths       []string
+	artifactPathSeen    map[string]bool
+	artifactInputs      []domain.ArtifactInput
+	mappedArtifactSteps int64
 }
 
 func newPortableWorkflowDerivation(stepCount int) *portableWorkflowDerivation {
@@ -279,6 +296,7 @@ func newPortableWorkflowDerivation(stepCount int) *portableWorkflowDerivation {
 		pendingVersionFiles: map[int]string{},
 		pendingSecondary:    make([]portableWorkflowPendingSecondaryCheckout, 0, 1),
 		secondaryPaths:      map[string]bool{},
+		artifactPathSeen:    map[string]bool{},
 	}
 }
 
@@ -291,6 +309,9 @@ func (d *portableWorkflowDerivation) addStep(result portableWorkflowStepResult, 
 	}
 	if result.toolchain != nil {
 		return d.addToolchain(result, index)
+	}
+	if result.artifact != nil {
+		return d.addArtifactStep(result.artifact, index)
 	}
 	if !d.checkoutSeen {
 		return fmt.Errorf("workflow run step %d precedes pinned checkout materialization", index)
@@ -342,31 +363,29 @@ func (d *portableWorkflowDerivation) addToolchain(result portableWorkflowStepRes
 	return nil
 }
 
-func derivePortableWorkflowRunScripts(steps *yaml.Node, inheritedEnv map[string]string, fileResolver portableWorkflowFileResolver, secondaryResolver portableWorkflowSecondaryResolver) ([]portableWorkflowRunScript, []domain.ImpactToolchainRequirement, int64, []domain.ImpactSecondaryCheckout, error) {
+func derivePortableWorkflowRunScripts(steps *yaml.Node, inheritedEnv map[string]string, fileResolver portableWorkflowFileResolver, secondaryResolver portableWorkflowSecondaryResolver) (*portableWorkflowDerivation, error) {
 	derivation := newPortableWorkflowDerivation(len(steps.Content))
-	fail := func(err error) ([]portableWorkflowRunScript, []domain.ImpactToolchainRequirement, int64, []domain.ImpactSecondaryCheckout, error) {
-		return nil, nil, 0, nil, err
-	}
 	for index, step := range steps.Content {
 		result, err := portableWorkflowStep(index, step, inheritedEnv)
 		if err != nil {
-			return fail(err)
+			return nil, err
 		}
 		if err := derivation.addStep(result, index); err != nil {
-			return fail(err)
+			return nil, err
 		}
 	}
 	if !derivation.checkoutSeen {
-		return fail(errors.New("workflow job does not contain pinned checkout materialization"))
+		return nil, errors.New("workflow job does not contain pinned checkout materialization")
 	}
 	if err := resolvePortableWorkflowVersionFiles(derivation.requirements, derivation.pendingVersionFiles, fileResolver); err != nil {
-		return fail(err)
+		return nil, err
 	}
 	secondaryCheckouts, err := resolvePortableWorkflowSecondaryCheckouts(derivation.pendingSecondary, secondaryResolver)
 	if err != nil {
-		return fail(err)
+		return nil, err
 	}
-	return derivation.scripts, derivation.requirements, derivation.checkoutFetchDepth, secondaryCheckouts, nil
+	derivation.secondaryCheckouts = secondaryCheckouts
+	return derivation, nil
 }
 
 func resolvePortableWorkflowVersionFiles(requirements []domain.ImpactToolchainRequirement, pending map[int]string, fileResolver portableWorkflowFileResolver) error {

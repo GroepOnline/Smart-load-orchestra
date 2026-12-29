@@ -6,14 +6,14 @@ import (
 	"unicode"
 )
 
-func validateImpactSourceEvent(kind EntityKind, field string, source *ImpactSourceEvent) error {
+func validateImpactSourceEvent(kind EntityKind, field string, source *ImpactSourceEvent, mappedArtifactSteps int64) error {
 	if source == nil {
 		return nil
 	}
 	if err := validateImpactSourceEventShape(kind, field, source); err != nil {
 		return err
 	}
-	if err := validateImpactSourceEventSemantics(kind, field, source); err != nil {
+	if err := validateImpactSourceEventSemantics(kind, field, source, mappedArtifactSteps); err != nil {
 		return err
 	}
 	return validateImpactSourceEventClassification(kind, field, source)
@@ -152,7 +152,7 @@ func validateImpactMergeGroupSourceEvent(kind EntityKind, field string, source *
 	return nil
 }
 
-func validateImpactSourceEventSemantics(kind EntityKind, field string, source *ImpactSourceEvent) error {
+func validateImpactSourceEventSemantics(kind EntityKind, field string, source *ImpactSourceEvent, mappedArtifactSteps int64) error {
 	requiredSemantics, err := impactSourceEventRequiredSemantics(kind, field, source)
 	if err != nil {
 		return err
@@ -166,12 +166,24 @@ func validateImpactSourceEventSemantics(kind EntityKind, field string, source *I
 	if source.SelectorState != "STATIC" {
 		return invalid(kind, field+".selector_state", "must be STATIC for direct local admission")
 	}
+	artifactsMapped := impactArtifactStepsMapped(source.Capabilities, mappedArtifactSteps)
 	for _, code := range source.FindingCodes {
-		if code != "GITHUB_HOSTED" && code != "MISSING_SCALE_SET_GROUP" {
-			return invalid(kind, field+".finding_codes", "must contain only informational original-lane markers for artifact/cache-free local admission")
+		if code == "GITHUB_HOSTED" || code == "MISSING_SCALE_SET_GROUP" {
+			continue
 		}
+		if code == "ACTIONS_ARTIFACT_DEPENDENCY" && artifactsMapped {
+			continue
+		}
+		return invalid(kind, field+".finding_codes", "must contain only informational original-lane markers for artifact/cache-free local admission")
 	}
-	return validateImpactCapabilitiesClean(kind, field+".capabilities", source.Capabilities)
+	return validateImpactCapabilitiesClean(kind, field+".capabilities", source.Capabilities, mappedArtifactSteps)
+}
+
+func impactArtifactStepsMapped(capabilities *ImpactWorkflowCapabilities, mappedArtifactSteps int64) bool {
+	if capabilities == nil || !capabilities.ActionsArtifactDependency || capabilities.ActionsArtifactStepCount <= 0 {
+		return false
+	}
+	return mappedArtifactSteps >= capabilities.ActionsArtifactStepCount
 }
 
 func validateImpactCapabilitiesShape(kind EntityKind, field string, capabilities *ImpactWorkflowCapabilities) error {
@@ -218,7 +230,7 @@ func validateImpactStringSet(kind EntityKind, field string, values []string) err
 	return nil
 }
 
-func validateImpactCapabilitiesClean(kind EntityKind, field string, capabilities *ImpactWorkflowCapabilities) error {
+func validateImpactCapabilitiesClean(kind EntityKind, field string, capabilities *ImpactWorkflowCapabilities, mappedArtifactSteps int64) error {
 	if len(capabilities.WritePermissions) != 0 {
 		return invalid(kind, field+".write_permissions", "must be empty for artifact/cache-free local admission")
 	}
@@ -234,8 +246,8 @@ func validateImpactCapabilitiesClean(kind EntityKind, field string, capabilities
 	if capabilities.DeployOrHostControlLanguage || capabilities.SudoOrDockerLanguage {
 		return invalid(kind, field+".deploy_or_host_control_language", "must not contain deploy, host-control, sudo or docker language for artifact/cache-free local admission")
 	}
-	if capabilities.ActionsArtifactDependency || capabilities.ActionsArtifactStepCount != 0 {
-		return invalid(kind, field+".actions_artifact_dependency", "must be false with zero artifact steps for artifact/cache-free local admission")
+	if (capabilities.ActionsArtifactDependency || capabilities.ActionsArtifactStepCount != 0) && !impactArtifactStepsMapped(capabilities, mappedArtifactSteps) {
+		return invalid(kind, field+".actions_artifact_dependency", "must be false with zero artifact steps unless every artifact step maps to declared artifact_paths or artifact_inputs")
 	}
 	if capabilities.ProvenanceAttestation {
 		return invalid(kind, field+".provenance_attestation", "must be false for artifact/cache-free local admission")

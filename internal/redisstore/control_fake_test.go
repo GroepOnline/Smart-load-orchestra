@@ -100,6 +100,7 @@ var controlScriptImpls = map[string]scriptImpl{
 	"control_attempt_active_index_prune":           mirrorControlAttemptActiveIndexPrune,
 	"control_job_deps_register":                    mirrorControlJobDepsRegister,
 	"control_job_deps_prune":                       mirrorControlJobDepsPrune,
+	"control_job_batch_admission":                  mirrorControlJobBatchAdmission,
 }
 
 func mirrorControlEntityCreate(f *fakeServer, keys, args []string) (any, *replyError) {

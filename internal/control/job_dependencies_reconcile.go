@@ -424,16 +424,20 @@ func (t *depReconcileTick) reconcileCancelledWaitingDependentJob(ctx context.Con
 		return false, false, err
 	}
 	if eval.state == depEvalFailed {
+		pruned, err := t.svc.deps.Aux.PruneWaitingDependentJob(ctx, job.ID, nil, true)
+		if err != nil {
+			return false, false, translateError(err)
+		}
+		if !pruned {
+			return false, true, nil
+		}
 		if err := t.svc.emitDependencyFailedEvent(ctx, job, eval); err != nil {
 			return false, false, err
-		}
-		if _, err := t.svc.deps.Aux.PruneWaitingDependentJob(ctx, job.ID, jobDependencyUpstreamIDs(job.DependsOn), true); err != nil {
-			return false, false, translateError(err)
 		}
 		t.enqueueFrontier(job.ID)
 		return true, true, nil
 	}
-	if _, err := t.svc.deps.Aux.PruneWaitingDependentJob(ctx, job.ID, jobDependencyUpstreamIDs(job.DependsOn), false); err != nil {
+	if _, err := t.svc.deps.Aux.PruneWaitingDependentJob(ctx, job.ID, nil, false); err != nil {
 		return false, false, translateError(err)
 	}
 	return false, true, nil

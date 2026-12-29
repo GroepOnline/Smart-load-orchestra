@@ -257,6 +257,7 @@ type AttemptJob struct {
 	CancelRequested   bool                      `json:"cancel_requested,omitempty"`
 	Resources         *domain.Resources         `json:"resources,omitempty"`
 	CachePolicy       string                    `json:"cache_policy,omitempty"`
+	DependsOn         []domain.JobDependency    `json:"depends_on,omitempty"`
 	Impact            domain.JobImpact          `json:"impact"`
 	ToolchainBindings []domain.ToolchainBinding `json:"toolchain_bindings,omitempty"`
 }
@@ -273,6 +274,30 @@ type Credentials struct {
 type PresignRequest struct {
 	ArtifactPath string `json:"artifact_path"`
 	Method       string `json:"method"`
+	SHA256       string `json:"sha256,omitempty"`
+	SizeBytes    int64  `json:"size_bytes,omitempty"`
+}
+
+// UpstreamArtifactRequest mirrors POST /v1/node/attempts/{attId}/artifacts/upstream.
+type UpstreamArtifactRequest struct {
+	UpstreamJobID string `json:"upstream_job_id"`
+	ArtifactPath  string `json:"artifact_path"`
+}
+
+// UpstreamArtifactDownload mirrors one matched upstream artifact download entry.
+type UpstreamArtifactDownload struct {
+	UpstreamJobID     string    `json:"upstream_job_id"`
+	UpstreamAttemptID string    `json:"upstream_attempt_id"`
+	ArtifactPath      string    `json:"artifact_path"`
+	URL               string    `json:"url"`
+	ExpiresAt         time.Time `json:"expires_at"`
+	SHA256            string    `json:"sha256,omitempty"`
+	SizeBytes         int64     `json:"size_bytes,omitempty"`
+}
+
+// UpstreamArtifactDownloadsResponse mirrors the response of PresignUpstreamArtifacts.
+type UpstreamArtifactDownloadsResponse struct {
+	Items []UpstreamArtifactDownload `json:"items"`
 }
 
 // Presign mirrors the node Presign schema returned by

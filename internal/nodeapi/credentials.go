@@ -318,7 +318,7 @@ func (s *Service) PresignArtifact(ctx context.Context, sysID, attemptID string, 
 		s.abortIdem(ctx, m.scope, m.key, m.raw)
 		return PresignedArtifact{}, 0, nil, translatePresignErr(err)
 	}
-	if err := s.recordAttemptArtifactIfPut(ctx, method, m.poolID, attemptID, artifactPath, presigned.StorageKey, job); err != nil {
+	if err := s.recordAttemptArtifactIfPut(ctx, method, m.poolID, attemptID, artifactPath, presigned.StorageKey, job, rawBody); err != nil {
 		s.abortIdem(ctx, m.scope, m.key, m.raw)
 		return PresignedArtifact{}, 0, nil, err
 	}
@@ -353,9 +353,13 @@ func (s *Service) commitPresignedArtifact(ctx context.Context, m attemptMutation
 	return presigned, http.StatusOK, body, nil
 }
 
-func (s *Service) recordAttemptArtifactIfPut(ctx context.Context, method, poolID, attemptID, artifactPath, storageKey string, job domain.Job) error {
+func (s *Service) recordAttemptArtifactIfPut(ctx context.Context, method, poolID, attemptID, artifactPath, storageKey string, job domain.Job, rawBody []byte) error {
 	if method != http.MethodPut {
 		return nil
+	}
+	sha256Hex, sizeBytes, err := parseArtifactUploadMeta(rawBody)
+	if err != nil {
+		return err
 	}
 	artKey, err := redisstore.PoolAttemptArtifactsKey(poolID, attemptID)
 	if err != nil {
@@ -371,6 +375,8 @@ func (s *Service) recordAttemptArtifactIfPut(ctx context.Context, method, poolID
 		JobID:        job.ID,
 		TenantID:     job.TenantID,
 		TrustTier:    job.TrustTier,
+		SHA256:       sha256Hex,
+		SizeBytes:    sizeBytes,
 		RecordedAt:   s.deps.Clock.Now().UTC(),
 	})
 	if err != nil {

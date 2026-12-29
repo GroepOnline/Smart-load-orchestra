@@ -112,10 +112,14 @@ func auditPortableWorkflowJobWithSecondaryResolver(content []byte, jobID string,
 	if err != nil {
 		return portableWorkflowJobAudit{}, err
 	}
-	scripts, requirements, checkoutFetchDepth, secondaryCheckouts, err := derivePortableWorkflowRunScripts(steps, inheritedEnv, fileResolver, secondaryResolver)
+	derivation, err := derivePortableWorkflowRunScripts(steps, inheritedEnv, fileResolver, secondaryResolver)
 	if err != nil {
 		return portableWorkflowJobAudit{}, err
 	}
+	scripts := derivation.scripts
+	requirements := derivation.requirements
+	checkoutFetchDepth := derivation.checkoutFetchDepth
+	secondaryCheckouts := derivation.secondaryCheckouts
 	occurrences := map[string]int{}
 	for _, script := range scripts {
 		if exactPortableCommandString(script.script) {

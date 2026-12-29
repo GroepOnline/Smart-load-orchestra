@@ -207,6 +207,13 @@ func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider,
 	if err != nil {
 		return nodePlaneRuntime{}, err
 	}
+	downloadPresigner, err := buildTelemetryArtifactPresigner(cfg)
+	if err != nil {
+		if closer != nil {
+			_ = closer.Close()
+		}
+		return nodePlaneRuntime{}, err
+	}
 	svc, err := nodeapi.NewService(nodeapi.Config{
 		AcceptLeaseTTL:          time.Duration(contract.AcceptTTLMS) * time.Millisecond,
 		RunningLeaseTTL:         time.Duration(contract.RunningLeaseTTLMS) * time.Millisecond,
@@ -228,16 +235,17 @@ func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider,
 		WritePin:                writePin,
 		Logger:                  logger,
 	}, nodeapi.Dependencies{
-		Entities:    entities,
-		Outbox:      outbox,
-		Store:       store,
-		Slots:       pin,
-		Idempotency: idem,
-		Tickets:     tickets,
-		Presigner:   artifactPresigner,
-		Credentials: credBroker,
-		Clock:       clock,
-		IDs:         ids,
+		Entities:          entities,
+		Outbox:            outbox,
+		Store:             store,
+		Slots:             pin,
+		Idempotency:       idem,
+		Tickets:           tickets,
+		Presigner:         artifactPresigner,
+		DownloadPresigner: downloadPresigner,
+		Credentials:       credBroker,
+		Clock:             clock,
+		IDs:               ids,
 	})
 	if err != nil {
 		if closer != nil {

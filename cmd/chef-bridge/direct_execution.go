@@ -290,17 +290,33 @@ func executeDirectAdmissionSelector(execution directAdmissionExecution, route *d
 		return report, false
 	}
 	classifiedJob, classifiedWorkflow, classificationReason := directJobClassificationDecision(execution.classification, trigger, event.Event)
-	if classificationReason != "" {
+	artifactCandidate := classificationReason == "workflow_capability_blocked" &&
+		classifiedJob != nil && classifiedWorkflow != nil &&
+		classifiedJob.Capabilities != nil && classifiedJob.Capabilities.ActionsArtifactDependency
+	if classificationReason != "" && !artifactCandidate {
 		report.AdmissionReason = classificationReason
 		warn(execution.stderr, "chef-bridge %s: direct workflow classification blocked %q: %s\n", execution.component, trigger.JobID, classificationReason)
 		return report, false
 	}
 	executionBinding, err := validateDirectWorkflowCommandBinding(execution.ctx, execution.resolver, event, trigger, classifiedWorkflow)
 	if err != nil {
+		if artifactCandidate {
+			report.AdmissionReason = classificationReason
+			warn(execution.stderr, "chef-bridge %s: direct workflow classification blocked %q: %s (%v)\n", execution.component, trigger.JobID, classificationReason, err)
+			return report, false
+		}
 		reason, unverified := directWorkflowBindingFailure(err)
 		report.AdmissionReason = reason
 		warn(execution.stderr, "chef-bridge %s: direct workflow binding blocked %q: %v\n", execution.component, trigger.JobID, err)
 		return report, unverified
+	}
+	if artifactCandidate {
+		classifiedJob, classifiedWorkflow, classificationReason = directJobClassificationDecisionWithMappedArtifacts(execution.classification, trigger, event.Event, executionBinding.MappedArtifactStepCount)
+		if classificationReason != "" {
+			report.AdmissionReason = classificationReason
+			warn(execution.stderr, "chef-bridge %s: direct workflow classification blocked %q: %s\n", execution.component, trigger.JobID, classificationReason)
+			return report, false
+		}
 	}
 	if policy.DispatchMode == modeShadow && selector.Admission.HandoffMode != "jit_ephemeral" {
 		report.AdmissionReason = "shadow_handoff_blocked"
@@ -311,6 +327,9 @@ func executeDirectAdmissionSelector(execution directAdmissionExecution, route *d
 	report.IdempotencyKey = key
 	body := admissionJobBody(selector.Admission, key)
 	body.Impact = directJobImpact(event, trigger, selector.Admission, execution.classification, classifiedJob, classifiedWorkflow, executionBinding)
+	if len(executionBinding.ArtifactPaths) > 0 {
+		body.Impact.ArtifactPaths = append(body.Impact.ArtifactPaths, executionBinding.ArtifactPaths...)
+	}
 	if err := domain.ValidateJobImpact(body.Impact); err != nil {
 		report.AdmissionReason = "workflow_manifest_invalid"
 		warn(execution.stderr, "chef-bridge %s: canonical workflow manifest invalid for %q: %v\n", execution.component, trigger.JobID, err)
