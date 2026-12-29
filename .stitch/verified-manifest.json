@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "701b64b7707188ad3f765c9a5911bbc49a1e6507",
-  "base_tree_sha": "d965a0cf4ed11a45ac7dc097a06c14285dd08ec2",
-  "diff_digest_sha256": "3dd9248950e0c1be30b5039539416e67ae84fbaac569b8001141a99a8c0d8bc6",
+  "base_sha": "cc3803eb59be4dc3f13345d3fe696062775a803d",
+  "base_tree_sha": "7f12ea2969f261a865cdfb51e917eae2ea6f6bd8",
+  "diff_digest_sha256": "79f43c50a91e89eb9602ea098b1d45afd6cddb6bb9447c4215b8b181f95a08bc",
   "checks": [
     "domain-proof",
     "go-build",
@@ -29,7 +29,12 @@
     {
       "path": "GNUmakefile",
       "status": "M",
-      "sha256": "98c7e7a016486f183964585ab2d2bff6de72957b77e4cd7b134c96ab82a110d1"
+      "sha256": "a8b283ec087707f4a106d0dee7d114d99f8fa2cbb034dde618018fce035122ae"
+    },
+    {
+      "path": "tools/check-file-budgets/test-baseline.json",
+      "status": "M",
+      "sha256": "15248fdb39bb473139c08e1ec53777319bda5161328eb118b566069b33fb50f0"
     },
     {
       "path": "tools/check-hygiene.sh",
@@ -47,6 +52,11 @@
       "sha256": "0250258ddf8019a1310eb867c4ea4a19e127df0c73af4d3a7bb343c0fe11e50e"
     },
     {
+      "path": "tools/cmd/slo-tool/install_tooling_linters_test.go",
+      "status": "A",
+      "sha256": "f34dddc5a3e773125a56b1d178684d7d071344784a556cc7d0dc68c4263ac163"
+    },
+    {
       "path": "tools/cmd/slo-tool/main.go",
       "status": "M",
       "sha256": "4a3176103d2ab8409d96f698f938362a3fb716404d239c8f33b575348f619a0e"
@@ -59,7 +69,7 @@
     {
       "path": "tools/cmd/slo-tool/release_checks_test.go",
       "status": "M",
-      "sha256": "5e82e269e29a10ebeda822787043b88ea56b92c1c9670ced35db29184dccb338"
+      "sha256": "b5627b463171b6a20c6d66d642cec7ff0c6a48b5a47c42472cafdc4363154912"
     },
     {
       "path": "tools/ensure-gh.sh",
