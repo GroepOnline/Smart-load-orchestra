@@ -21,6 +21,7 @@ type ScheduleTriggerResult struct {
 	Outcome     string    `json:"outcome"`
 	ScheduledAt time.Time `json:"scheduled_at"`
 	JobID       *string   `json:"job_id,omitempty"`
+	JobIDs      []string  `json:"job_ids,omitempty"`
 }
 
 // ScheduleBackfillRequest defines a bounded historical replay window for a Schedule.
@@ -69,8 +70,7 @@ func scheduleHasBufferedWaitTarget(sched domain.Schedule) bool {
 	return !sched.Paused &&
 		sched.OverlapPolicy == domain.OverlapBufferOne &&
 		sched.BufferedScheduledAt != nil &&
-		sched.LastJobID != nil &&
-		*sched.LastJobID != ""
+		len(scheduleLastRunJobIDs(sched)) > 0
 }
 
 func (s *Service) syncScheduleProjectionWithPrefetch(ctx context.Context, prev *domain.Schedule, next domain.Schedule, prefetch *scheduleTickPrefetch) error {
@@ -89,12 +89,12 @@ func (s *Service) syncScheduleProjectionWithPrefetch(ctx context.Context, prev *
 }
 
 func (s *Service) syncBufferedWaitScheduleProjection(ctx context.Context, next domain.Schedule, prefetch *scheduleTickPrefetch) error {
-	_, isActive, err := s.loadActiveScheduleJobWithPrefetch(ctx, next.LastJobID, prefetch)
+	activeJobs, err := s.loadActiveScheduleJobsWithPrefetch(ctx, next, prefetch)
 	if err != nil {
 		return err
 	}
-	if isActive {
-		return translateError(s.deps.Aux.ParkScheduleBufferedWait(ctx, next.ID, *next.LastJobID))
+	if len(activeJobs) > 0 {
+		return translateError(s.deps.Aux.ParkScheduleBufferedWait(ctx, next.ID, activeJobs[0].ID))
 	}
 	if err := s.deps.Aux.ClearScheduleBufferedWait(ctx, next.ID); err != nil {
 		return translateError(err)
@@ -153,7 +153,7 @@ func (s *Service) CreateSchedule(ctx context.Context, opts MutateOptions, sched 
 		return domain.Schedule{}, 0, err
 	}
 	guard := func(ctx context.Context) error {
-		return s.enforceSourceCronPriorityCap(ctx, sched.JobTemplate.SourceID, sched.JobTemplate.Priority)
+		return s.enforceTemplateConstraintsWithPrefetch(ctx, sched.JobTemplate, sched.WorkflowTemplate, nil)
 	}
 	return createEntity(ctx, s, domain.KindSchedule, opts, sched,
 		func(v *domain.Schedule) *domain.Envelope { return &v.Envelope },
@@ -195,7 +195,7 @@ func (s *Service) putScheduleInternal(
 		return domain.Schedule{}, 0, err
 	}
 	guard := func(ctx context.Context) error {
-		return s.enforceSourceCronPriorityCapWithPrefetch(ctx, sched.JobTemplate.SourceID, sched.JobTemplate.Priority, prefetch)
+		return s.enforceTemplateConstraintsWithPrefetch(ctx, sched.JobTemplate, sched.WorkflowTemplate, prefetch)
 	}
 	return putEntity(ctx, s, domain.KindSchedule, id, opts, sched,
 		func(v *domain.Schedule) *domain.Envelope { return &v.Envelope },
@@ -322,7 +322,7 @@ func (s *Service) TriggerSchedule(ctx context.Context, id string, opts MutateOpt
 			if curRev != pre.revision {
 				return out, beforeSideEffects(preconditionFailed(fmt.Sprintf("revision mismatch: expected %d, got %d", curRev, pre.revision), nil))
 			}
-			if err := s.enforceSourceCronPriorityCap(ctx, cur.JobTemplate.SourceID, cur.JobTemplate.Priority); err != nil {
+			if err := s.enforceTemplateConstraintsWithPrefetch(ctx, cur.JobTemplate, cur.WorkflowTemplate, nil); err != nil {
 				return out, beforeSideEffects(err)
 			}
 			now := s.nowUTC()
@@ -335,6 +335,9 @@ func (s *Service) TriggerSchedule(ctx context.Context, id string, opts MutateOpt
 				Outcome:     fireRes.outcome,
 				ScheduledAt: now,
 				JobID:       fireRes.jobID,
+			}
+			if cur.WorkflowTemplate != nil && len(fireRes.jobIDs) > 0 {
+				result.JobIDs = fireRes.jobIDs
 			}
 			return idemOutcome[ScheduleTriggerResult]{Value: result, Revision: curRev, Status: 201}, nil
 		})
@@ -401,11 +404,11 @@ func (s *Service) BackfillSchedule(ctx context.Context, id string, opts MutateOp
 
 func (s *Service) executeScheduleBackfill(ctx context.Context, cur domain.Schedule, req ScheduleBackfillRequest, dryRun bool) (ScheduleBackfillResult, int64, error) {
 	var zero ScheduleBackfillResult
-	prefetch, err := s.prefetchSingleScheduleSource(ctx, cur.JobTemplate.SourceID)
+	prefetch, err := s.prefetchScheduleSources(ctx, cur)
 	if err != nil {
 		return zero, 0, beforeSideEffects(err)
 	}
-	if err := s.enforceSourceCronPriorityCapWithPrefetch(ctx, cur.JobTemplate.SourceID, cur.JobTemplate.Priority, prefetch); err != nil {
+	if err := s.enforceTemplateConstraintsWithPrefetch(ctx, cur.JobTemplate, cur.WorkflowTemplate, prefetch); err != nil {
 		return zero, 0, beforeSideEffects(err)
 	}
 	spec, err := domain.ParseCron(cur.CronExpression)
@@ -439,9 +442,9 @@ func (s *Service) executeScheduleBackfill(ctx context.Context, cur domain.Schedu
 		if fireRes.updated != nil {
 			working = *fireRes.updated
 		}
-		if fireRes.jobID != nil {
+		if len(fireRes.jobIDs) > 0 {
 			result.FiredCount++
-			result.JobIDs = append(result.JobIDs, *fireRes.jobID)
+			result.JobIDs = append(result.JobIDs, fireRes.jobIDs...)
 		} else {
 			result.SkippedCount++
 		}

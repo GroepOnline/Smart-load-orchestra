@@ -171,6 +171,21 @@ func (f strictFixture) GetSource(_ context.Context, _ GetSourceRequestObject) (G
 func (f strictFixture) PutSource(_ context.Context, _ PutSourceRequestObject) (PutSourceResponseObject, error) {
 	return nil, f.err
 }
+func (f strictFixture) ListEventTrigger(_ context.Context, _ ListEventTriggerRequestObject) (ListEventTriggerResponseObject, error) {
+	return nil, f.err
+}
+func (f strictFixture) CreateEventTrigger(_ context.Context, _ CreateEventTriggerRequestObject) (CreateEventTriggerResponseObject, error) {
+	return nil, f.err
+}
+func (f strictFixture) DeleteEventTrigger(_ context.Context, _ DeleteEventTriggerRequestObject) (DeleteEventTriggerResponseObject, error) {
+	return nil, f.err
+}
+func (f strictFixture) GetEventTrigger(_ context.Context, _ GetEventTriggerRequestObject) (GetEventTriggerResponseObject, error) {
+	return nil, f.err
+}
+func (f strictFixture) PutEventTrigger(_ context.Context, _ PutEventTriggerRequestObject) (PutEventTriggerResponseObject, error) {
+	return nil, f.err
+}
 func (f strictFixture) ListSchedule(_ context.Context, _ ListScheduleRequestObject) (ListScheduleResponseObject, error) {
 	return nil, f.err
 }
@@ -1167,6 +1182,206 @@ func TestStrictTransportResponses(t *testing.T) {
 		{"PUT", "/v1/control/config/import", "ImportConfig", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return ImportConfigdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"GET", "/v1/control/event-triggers", "ListEventTrigger", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListEventTrigger200JSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/event-triggers", "ListEventTrigger", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListEventTrigger400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/event-triggers", "ListEventTrigger", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListEventTrigger401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/event-triggers", "ListEventTrigger", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListEventTrigger403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/event-triggers", "ListEventTrigger", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListEventTrigger404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/event-triggers", "ListEventTrigger", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ListEventTriggerdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"POST", "/v1/control/event-triggers", "CreateEventTrigger", 201, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CreateEventTrigger201JSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/event-triggers", "CreateEventTrigger", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CreateEventTrigger400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/event-triggers", "CreateEventTrigger", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CreateEventTrigger401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/event-triggers", "CreateEventTrigger", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CreateEventTrigger403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/event-triggers", "CreateEventTrigger", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CreateEventTrigger404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/event-triggers", "CreateEventTrigger", 409, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CreateEventTrigger409ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/event-triggers", "CreateEventTrigger", 422, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CreateEventTrigger422ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/event-triggers", "CreateEventTrigger", 503, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CreateEventTrigger503ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/event-triggers", "CreateEventTrigger", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CreateEventTriggerdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"DELETE", "/v1/control/event-triggers/m0", "DeleteEventTrigger", 204, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return DeleteEventTrigger204Response{}, nil
+			}
+		}},
+		{"DELETE", "/v1/control/event-triggers/m0", "DeleteEventTrigger", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return DeleteEventTrigger400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"DELETE", "/v1/control/event-triggers/m0", "DeleteEventTrigger", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return DeleteEventTrigger401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"DELETE", "/v1/control/event-triggers/m0", "DeleteEventTrigger", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return DeleteEventTrigger403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"DELETE", "/v1/control/event-triggers/m0", "DeleteEventTrigger", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return DeleteEventTrigger404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"DELETE", "/v1/control/event-triggers/m0", "DeleteEventTrigger", 412, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return DeleteEventTrigger412ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"DELETE", "/v1/control/event-triggers/m0", "DeleteEventTrigger", 428, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return DeleteEventTrigger428ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"DELETE", "/v1/control/event-triggers/m0", "DeleteEventTrigger", 503, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return DeleteEventTrigger503ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"DELETE", "/v1/control/event-triggers/m0", "DeleteEventTrigger", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return DeleteEventTriggerdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"GET", "/v1/control/event-triggers/m0", "GetEventTrigger", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetEventTrigger200JSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/event-triggers/m0", "GetEventTrigger", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetEventTrigger400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/event-triggers/m0", "GetEventTrigger", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetEventTrigger401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/event-triggers/m0", "GetEventTrigger", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetEventTrigger403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/event-triggers/m0", "GetEventTrigger", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetEventTrigger404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/event-triggers/m0", "GetEventTrigger", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetEventTriggerdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"PUT", "/v1/control/event-triggers/m0", "PutEventTrigger", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PutEventTrigger200JSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/event-triggers/m0", "PutEventTrigger", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PutEventTrigger400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/event-triggers/m0", "PutEventTrigger", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PutEventTrigger401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/event-triggers/m0", "PutEventTrigger", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PutEventTrigger403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/event-triggers/m0", "PutEventTrigger", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PutEventTrigger404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/event-triggers/m0", "PutEventTrigger", 412, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PutEventTrigger412ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/event-triggers/m0", "PutEventTrigger", 422, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PutEventTrigger422ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/event-triggers/m0", "PutEventTrigger", 428, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PutEventTrigger428ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/event-triggers/m0", "PutEventTrigger", 503, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PutEventTrigger503ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/event-triggers/m0", "PutEventTrigger", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PutEventTriggerdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
 			}
 		}},
 		{"GET", "/v1/control/exclusive-leases", "ListExclusiveLease", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
@@ -5200,6 +5415,14 @@ func TestStrictTransportRejectsInvalidRequests(t *testing.T) {
 		{"PutSource/malformed_json", "PUT", "/v1/control/sources/m0", "{", "", ""},
 		{"PutSource/duplicate_If-Match", "PUT", "/v1/control/sources/m0", "{}", "If-Match", ""},
 		{"PutSource/missing_If-Match", "PUT", "/v1/control/sources/m0", "{}", "", "If-Match"},
+		{"CreateEventTrigger/malformed_json", "POST", "/v1/control/event-triggers", "{", "", ""},
+		{"CreateEventTrigger/duplicate_Idempotency-Key", "POST", "/v1/control/event-triggers", "{}", "Idempotency-Key", ""},
+		{"CreateEventTrigger/missing_Idempotency-Key", "POST", "/v1/control/event-triggers", "{}", "", "Idempotency-Key"},
+		{"DeleteEventTrigger/duplicate_If-Match", "DELETE", "/v1/control/event-triggers/m0", "{}", "If-Match", ""},
+		{"DeleteEventTrigger/missing_If-Match", "DELETE", "/v1/control/event-triggers/m0", "{}", "", "If-Match"},
+		{"PutEventTrigger/malformed_json", "PUT", "/v1/control/event-triggers/m0", "{", "", ""},
+		{"PutEventTrigger/duplicate_If-Match", "PUT", "/v1/control/event-triggers/m0", "{}", "If-Match", ""},
+		{"PutEventTrigger/missing_If-Match", "PUT", "/v1/control/event-triggers/m0", "{}", "", "If-Match"},
 		{"CreateSchedule/malformed_json", "POST", "/v1/control/schedules", "{", "", ""},
 		{"CreateSchedule/duplicate_Idempotency-Key", "POST", "/v1/control/schedules", "{}", "Idempotency-Key", ""},
 		{"CreateSchedule/missing_Idempotency-Key", "POST", "/v1/control/schedules", "{}", "", "Idempotency-Key"},
@@ -5641,6 +5864,51 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if !DecisionTraceSchemaVersionN10.Valid() {
 		t.Errorf("DecisionTraceSchemaVersionN10 should be valid")
+	}
+	if EventTriggerEventSource("m0-invalid").Valid() {
+		t.Errorf("invalid EventTriggerEventSource should be rejected")
+	}
+	if !InternalEvent.Valid() {
+		t.Errorf("InternalEvent should be valid")
+	}
+	if !Webhook.Valid() {
+		t.Errorf("Webhook should be valid")
+	}
+	if EventTriggerJobTemplateHandoffMode("m0-invalid").Valid() {
+		t.Errorf("invalid EventTriggerJobTemplateHandoffMode should be rejected")
+	}
+	if !EventTriggerJobTemplateHandoffModeCd.Valid() {
+		t.Errorf("EventTriggerJobTemplateHandoffModeCd should be valid")
+	}
+	if !EventTriggerJobTemplateHandoffModeExternalCi.Valid() {
+		t.Errorf("EventTriggerJobTemplateHandoffModeExternalCi should be valid")
+	}
+	if !EventTriggerJobTemplateHandoffModeHttpBurst.Valid() {
+		t.Errorf("EventTriggerJobTemplateHandoffModeHttpBurst should be valid")
+	}
+	if !EventTriggerJobTemplateHandoffModeJitEphemeral.Valid() {
+		t.Errorf("EventTriggerJobTemplateHandoffModeJitEphemeral should be valid")
+	}
+	if EventTriggerSchemaVersion("m0-invalid").Valid() {
+		t.Errorf("invalid EventTriggerSchemaVersion should be rejected")
+	}
+	if !EventTriggerSchemaVersionN10.Valid() {
+		t.Errorf("EventTriggerSchemaVersionN10 should be valid")
+	}
+	if EventTriggerWorkflowTemplateStepsHandoffMode("m0-invalid").Valid() {
+		t.Errorf("invalid EventTriggerWorkflowTemplateStepsHandoffMode should be rejected")
+	}
+	if !EventTriggerWorkflowTemplateStepsHandoffModeCd.Valid() {
+		t.Errorf("EventTriggerWorkflowTemplateStepsHandoffModeCd should be valid")
+	}
+	if !EventTriggerWorkflowTemplateStepsHandoffModeExternalCi.Valid() {
+		t.Errorf("EventTriggerWorkflowTemplateStepsHandoffModeExternalCi should be valid")
+	}
+	if !EventTriggerWorkflowTemplateStepsHandoffModeHttpBurst.Valid() {
+		t.Errorf("EventTriggerWorkflowTemplateStepsHandoffModeHttpBurst should be valid")
+	}
+	if !EventTriggerWorkflowTemplateStepsHandoffModeJitEphemeral.Valid() {
+		t.Errorf("EventTriggerWorkflowTemplateStepsHandoffModeJitEphemeral should be valid")
 	}
 	if ExclusiveLeaseSchemaVersion("m0-invalid").Valid() {
 		t.Errorf("invalid ExclusiveLeaseSchemaVersion should be rejected")
@@ -6256,6 +6524,21 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if !ScheduleSchemaVersionN10.Valid() {
 		t.Errorf("ScheduleSchemaVersionN10 should be valid")
+	}
+	if ScheduleWorkflowTemplateStepsHandoffMode("m0-invalid").Valid() {
+		t.Errorf("invalid ScheduleWorkflowTemplateStepsHandoffMode should be rejected")
+	}
+	if !ScheduleWorkflowTemplateStepsHandoffModeCd.Valid() {
+		t.Errorf("ScheduleWorkflowTemplateStepsHandoffModeCd should be valid")
+	}
+	if !ScheduleWorkflowTemplateStepsHandoffModeExternalCi.Valid() {
+		t.Errorf("ScheduleWorkflowTemplateStepsHandoffModeExternalCi should be valid")
+	}
+	if !ScheduleWorkflowTemplateStepsHandoffModeHttpBurst.Valid() {
+		t.Errorf("ScheduleWorkflowTemplateStepsHandoffModeHttpBurst should be valid")
+	}
+	if !ScheduleWorkflowTemplateStepsHandoffModeJitEphemeral.Valid() {
+		t.Errorf("ScheduleWorkflowTemplateStepsHandoffModeJitEphemeral should be valid")
 	}
 	if ScheduleBackfillRequestOverlapPolicy("m0-invalid").Valid() {
 		t.Errorf("invalid ScheduleBackfillRequestOverlapPolicy should be rejected")

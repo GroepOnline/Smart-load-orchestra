@@ -1,0 +1,268 @@
+package control
+
+import (
+	"context"
+	"testing"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+)
+
+func TestEventTriggerCRUDAndWebhookEvaluation(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	poolID, sourceID, profileID := seedSchedulePrereqs(t, h, 50)
+
+	// Priority cap violation rejected.
+	badTrg := domain.EventTrigger{
+		Name:        "over-cap",
+		TenantID:    "tenant-a",
+		Enabled:     true,
+		EventSource: domain.EventTriggerSourceWebhook,
+		EventTypes:  []string{"spoor.alert.fired"},
+		JobTemplate: domain.ScheduleJobTemplate{
+			TenantID:       "tenant-a",
+			PoolID:         poolID,
+			SourceID:       sourceID,
+			ProfileID:      profileID,
+			Priority:       80,
+			TrustTier:      "trusted",
+			HandoffMode:    domain.HandoffJITEphemeral,
+			EstimatedUnits: 1,
+		},
+	}
+	if _, _, err := h.svc.CreateEventTrigger(ctx, MutateOptions{IdempotencyKey: "trg-bad"}, badTrg); err == nil {
+		t.Fatal("expected cron_priority_cap rejection")
+	}
+
+	// Create tenant-a webhook trigger with workflow_template and subject filter.
+	wfTrg := domain.EventTrigger{
+		Name:        "on-spoor-alert",
+		TenantID:    "tenant-a",
+		Enabled:     true,
+		EventSource: domain.EventTriggerSourceWebhook,
+		EventTypes:  []string{"spoor.alert.*"},
+		Filter:      &domain.EventTriggerFilter{Subject: "prod-api"},
+		WorkflowTemplate: &domain.WorkflowTemplate{
+			Steps: []domain.WorkflowStepTemplate{
+				{
+					StepID:         "diagnose",
+					TenantID:       "tenant-a",
+					PoolID:         poolID,
+					SourceID:       sourceID,
+					ProfileID:      profileID,
+					Priority:       20,
+					TrustTier:      "trusted",
+					HandoffMode:    domain.HandoffJITEphemeral,
+					EstimatedUnits: 1,
+				},
+				{
+					StepID:         "remediate",
+					TenantID:       "tenant-a",
+					PoolID:         poolID,
+					SourceID:       sourceID,
+					ProfileID:      profileID,
+					Priority:       20,
+					TrustTier:      "trusted",
+					HandoffMode:    domain.HandoffJITEphemeral,
+					EstimatedUnits: 1,
+					DependsOn:      []domain.WorkflowStepDependency{{StepID: "diagnose"}},
+				},
+			},
+		},
+	}
+	created, rev, err := h.svc.CreateEventTrigger(ctx, MutateOptions{IdempotencyKey: "trg-a"}, wfTrg)
+	if err != nil || rev != 1 {
+		t.Fatalf("CreateEventTrigger: rev=%d err=%v", rev, err)
+	}
+
+	// Create tenant-b trigger with same event_type to verify strict tenant isolation.
+	otherTenant := domain.EventTrigger{
+		Name:        "tenant-b-trigger",
+		TenantID:    "tenant-b",
+		Enabled:     true,
+		EventSource: domain.EventTriggerSourceWebhook,
+		EventTypes:  []string{"spoor.alert.*"},
+		JobTemplate: domain.ScheduleJobTemplate{
+			TenantID:       "tenant-b",
+			PoolID:         poolID,
+			SourceID:       sourceID,
+			ProfileID:      profileID,
+			Priority:       10,
+			TrustTier:      "trusted",
+			HandoffMode:    domain.HandoffJITEphemeral,
+			EstimatedUnits: 1,
+		},
+	}
+	if _, _, err := h.svc.CreateEventTrigger(ctx, MutateOptions{IdempotencyKey: "trg-b"}, otherTenant); err != nil {
+		t.Fatalf("CreateEventTrigger(b): %v", err)
+	}
+
+	// Non-matching subject does not fire.
+	noMatch, err := h.svc.EvaluateEventTriggers(ctx, TriggerEventInput{
+		EventID:   "msg_nomatch",
+		Source:    domain.EventTriggerSourceWebhook,
+		TenantID:  "tenant-a",
+		EventType: "spoor.alert.fired",
+		RawSource: "spoor",
+		Subject:   "staging-api",
+	})
+	if err != nil || noMatch.MatchedTriggers != 0 || len(noMatch.AdmittedJobIDs) != 0 {
+		t.Fatalf("expected no match, got %+v err=%v", noMatch, err)
+	}
+
+	// Matching tenant-a event fires ONLY tenant-a workflow (2 jobs), not tenant-b.
+	in := TriggerEventInput{
+		EventID:   "msg_001",
+		Source:    domain.EventTriggerSourceWebhook,
+		TenantID:  "tenant-a",
+		EventType: "spoor.alert.fired",
+		RawSource: "spoor",
+		Subject:   "prod-api",
+	}
+	res1, err := h.svc.EvaluateEventTriggers(ctx, in)
+	if err != nil {
+		t.Fatalf("EvaluateEventTriggers: %v", err)
+	}
+	if res1.MatchedTriggers != 1 || len(res1.AdmittedJobIDs) != 2 {
+		t.Fatalf("res1 = %+v, want MatchedTriggers=1 len(AdmittedJobIDs)=2", res1)
+	}
+
+	// Verify deterministic idempotency keys & replay idempotency.
+	j0, _, _ := h.svc.GetJob(ctx, res1.AdmittedJobIDs[0])
+	j1, _, _ := h.svc.GetJob(ctx, res1.AdmittedJobIDs[1])
+	if j0.IdempotencyKey != "trg:"+created.ID+":msg_001:step:diagnose" {
+		t.Fatalf("j0 idemKey = %q", j0.IdempotencyKey)
+	}
+	if j1.IdempotencyKey != "trg:"+created.ID+":msg_001:step:remediate" {
+		t.Fatalf("j1 idemKey = %q", j1.IdempotencyKey)
+	}
+	if len(j1.DependsOn) != 1 || j1.DependsOn[0].JobID != j0.ID {
+		t.Fatalf("j1 DependsOn = %+v, want [%s]", j1.DependsOn, j0.ID)
+	}
+
+	res2, err := h.svc.EvaluateEventTriggers(ctx, in)
+	if err != nil {
+		t.Fatalf("replay EvaluateEventTriggers: %v", err)
+	}
+	if len(res2.AdmittedJobIDs) != 2 || res2.AdmittedJobIDs[0] != res1.AdmittedJobIDs[0] || res2.AdmittedJobIDs[1] != res1.AdmittedJobIDs[1] {
+		t.Fatalf("replay admitted different IDs: %v vs %v", res2.AdmittedJobIDs, res1.AdmittedJobIDs)
+	}
+
+	// List, Put (disable), and Delete lifecycle.
+	page, err := h.svc.ListEventTriggers(ctx, "", 10)
+	if err != nil || len(page.Items) != 2 {
+		t.Fatalf("ListEventTriggers: len=%d err=%v", len(page.Items), err)
+	}
+	etag := domain.ETag(rev)
+	created.Enabled = false
+	updated, newRev, err := h.svc.PutEventTrigger(ctx, created.ID, MutateOptions{
+		IdempotencyKey: "trg-put",
+		Precondition:   Precondition{IfMatch: &etag},
+	}, created)
+	if err != nil || updated.Enabled {
+		t.Fatalf("PutEventTrigger: enabled=%v err=%v", updated.Enabled, err)
+	}
+	delETag := domain.ETag(newRev)
+	if err := h.svc.DeleteEventTrigger(ctx, created.ID, MutateOptions{
+		IdempotencyKey: "trg-del",
+		Precondition:   Precondition{IfMatch: &delETag},
+	}); err != nil {
+		t.Fatalf("DeleteEventTrigger: %v", err)
+	}
+}
+
+func TestInternalEventTriggerDispatchAndLoopGuard(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	poolID, sourceID, profileID := seedSchedulePrereqs(t, h, 50)
+
+	// Trigger fires on job.dependency_failed and job.failed with default max_trigger_depth=1.
+	trg, _, err := h.svc.CreateEventTrigger(ctx, MutateOptions{IdempotencyKey: "int-trg"}, domain.EventTrigger{
+		Name:        "on-failure-notify",
+		TenantID:    "tenant-a",
+		Enabled:     true,
+		EventSource: domain.EventTriggerSourceInternalEvent,
+		EventTypes:  []string{"job.dependency_failed", "job.failed"},
+		JobTemplate: domain.ScheduleJobTemplate{
+			TenantID:       "tenant-a",
+			PoolID:         poolID,
+			SourceID:       sourceID,
+			ProfileID:      profileID,
+			Priority:       15,
+			TrustTier:      "trusted",
+			HandoffMode:    domain.HandoffJITEphemeral,
+			EstimatedUnits: 1,
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateEventTrigger: %v", err)
+	}
+
+	// Create a normal (non-triggered) root job and emit a job.dependency_failed event for it.
+	rootJob, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "root-job", TenantID: "tenant-a"}, domain.Job{
+		TenantID:       "tenant-a",
+		PoolID:         poolID,
+		SourceID:       sourceID,
+		ProfileID:      profileID,
+		Priority:       10,
+		TrustTier:      "trusted",
+		HandoffMode:    domain.HandoffJITEphemeral,
+		EstimatedUnits: 1,
+		IdempotencyKey: "root-job",
+		State:          domain.JobQueued,
+	})
+	if err != nil {
+		t.Fatalf("CreateJob(root): %v", err)
+	}
+	transitionJobState(t, h, rootJob.ID, domain.JobFailed)
+
+	ev1 := domain.Event{
+		Envelope: domain.Envelope{ID: "evt_01J00000000000000000000001"},
+		Type:     "job.dependency_failed",
+		Shard:    0,
+		Data:     map[string]any{"job_id": rootJob.ID, "tenant_id": "tenant-a"},
+	}
+	if err := h.store.Append(ctx, ev1); err != nil {
+		t.Fatalf("Append(ev1): %v", err)
+	}
+	admittedCount, err := h.svc.DispatchInternalEventTriggers(ctx, 20)
+	if err != nil {
+		t.Fatalf("DispatchInternalEventTriggers(1): %v", err)
+	}
+	if admittedCount != 1 {
+		t.Fatalf("admittedCount = %d, want 1", admittedCount)
+	}
+	// Find the triggered job by its deterministic idempotency key.
+	jobsPage, err := h.svc.ListJobs(ctx, JobListFilter{}, "", 50)
+	if err != nil {
+		t.Fatalf("ListJobs: %v", err)
+	}
+	wantKey := "trg:" + trg.ID + ":" + ev1.ID
+	triggeredJobID := ""
+	for _, j := range jobsPage.Items {
+		if j.IdempotencyKey == wantKey {
+			triggeredJobID = j.ID
+			break
+		}
+	}
+	if triggeredJobID == "" {
+		t.Fatalf("triggered job with idempotency_key %q not found", wantKey)
+	}
+
+	// Now suppose that triggered job itself fails and emits attempt.completed -> job.failed.
+	// Because hopDepth == 1 >= DefaultMaxEventTriggerDepth (1), loop guard MUST skip it.
+	transitionJobState(t, h, triggeredJobID, domain.JobFailed)
+	ev2 := domain.Event{
+		Envelope: domain.Envelope{ID: "evt_01J00000000000000000000002"},
+		Type:     "attempt.completed",
+		Shard:    0,
+		Data:     map[string]any{"job_id": triggeredJobID, "tenant_id": "tenant-a"},
+	}
+	res2, err := h.svc.EvaluateInternalEvent(ctx, ev2)
+	if err != nil {
+		t.Fatalf("EvaluateInternalEvent(loop): %v", err)
+	}
+	if res2.SkippedLoop != 1 || len(res2.AdmittedJobIDs) != 0 {
+		t.Fatalf("expected loop guard to skip hop 1, got %+v", res2)
+	}
+}

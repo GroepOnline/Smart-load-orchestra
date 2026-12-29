@@ -79,10 +79,17 @@ func (s *EntitySubscriptionSource) ListWebhookDestinations(ctx context.Context) 
 	}
 }
 
+// EventTriggerEvaluator evaluates matching EventTrigger rules for a verified
+// inbound webhook event and returns the number of jobs admitted.
+type EventTriggerEvaluator interface {
+	EvaluateWebhookEvent(ctx context.Context, eventID, canonicalType string, ev IngestEvent, tenantID string) (int, error)
+}
+
 // IngestEvent is the versioned external alert event payload accepted by
 // IngestHandler (compatible with Spoor alert webhook payloads).
 type IngestEvent struct {
 	SchemaVersion string         `json:"schema_version,omitempty"`
+	TenantID      string         `json:"tenant_id,omitempty"`
 	Source        string         `json:"source"`
 	Type          string         `json:"type"`
 	Subject       string         `json:"subject,omitempty"`
@@ -101,6 +108,7 @@ type IngestResult struct {
 	Delivered            int    `json:"delivered"`
 	DeadLettered         int    `json:"dead_lettered"`
 	Failed               int    `json:"failed"`
+	TriggeredJobs        int    `json:"triggered_jobs,omitempty"`
 }
 
 // IngestConfig configures an authenticated IngestHandler. At least one
@@ -109,6 +117,8 @@ type IngestResult struct {
 type IngestConfig struct {
 	Deliverer               EventDeliverer
 	Subscriptions           SubscriptionSource
+	TriggerEvaluator        EventTriggerEvaluator
+	DefaultTenantID         string
 	Verifier                *Signer
 	SecretResolver          SecretResolver
 	SecretRefs              []string
@@ -207,7 +217,34 @@ func (h *IngestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeIngestError(w, http.StatusServiceUnavailable, "dead-letter persistence failed")
 		return
 	}
+	if h.cfg.TriggerEvaluator != nil {
+		if tenantID := h.resolveIngestTenantID(ev, r.Header); tenantID != "" {
+			triggered, err := h.cfg.TriggerEvaluator.EvaluateWebhookEvent(r.Context(), eventID, canonicalType, ev, tenantID)
+			if err != nil {
+				writeIngestError(w, http.StatusServiceUnavailable, "event trigger evaluation failed")
+				return
+			}
+			res.TriggeredJobs = triggered
+		}
+	}
 	writeIngestJSON(w, http.StatusAccepted, res)
+}
+
+func (h *IngestHandler) resolveIngestTenantID(ev IngestEvent, header http.Header) string {
+	if tid := strings.TrimSpace(ev.TenantID); tid != "" {
+		return tid
+	}
+	if ev.Detail != nil {
+		if raw, ok := ev.Detail["tenant_id"].(string); ok {
+			if tid := strings.TrimSpace(raw); tid != "" {
+				return tid
+			}
+		}
+	}
+	if tid := strings.TrimSpace(header.Get("X-Chef-Tenant-ID")); tid != "" {
+		return tid
+	}
+	return strings.TrimSpace(h.cfg.DefaultTenantID)
 }
 
 func (h *IngestHandler) readBody(w http.ResponseWriter, r *http.Request) ([]byte, int, string) {

@@ -104,10 +104,11 @@ func (s *Service) collectWaitingBufferedSchedules(ctx context.Context, ids []str
 			continue
 		}
 		waiting = append(waiting, sched)
-		jid := *sched.LastJobID
-		if _, seen := seenJobs[jid]; !seen {
-			seenJobs[jid] = struct{}{}
-			jobIDs = append(jobIDs, jid)
+		for _, jid := range scheduleLastRunJobIDs(sched) {
+			if _, seen := seenJobs[jid]; !seen {
+				seenJobs[jid] = struct{}{}
+				jobIDs = append(jobIDs, jid)
+			}
 		}
 	}
 	return waiting, jobIDs
@@ -116,8 +117,15 @@ func (s *Service) collectWaitingBufferedSchedules(ctx context.Context, ids []str
 func (s *Service) wakeTerminalWaitingSchedules(ctx context.Context, waiting []domain.Schedule, jobs map[string]prefetchedJob) (int, error) {
 	woken := 0
 	for _, sched := range waiting {
-		pj := jobs[*sched.LastJobID]
-		if pj.found && jobCancellableActive(pj.job.State) {
+		stillActive := false
+		for _, jid := range scheduleLastRunJobIDs(sched) {
+			pj := jobs[jid]
+			if pj.found && jobCancellableActive(pj.job.State) {
+				stillActive = true
+				break
+			}
+		}
+		if stillActive {
 			continue
 		}
 		dueAt := sched.DueAt()

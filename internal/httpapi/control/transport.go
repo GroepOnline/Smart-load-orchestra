@@ -9,6 +9,7 @@ type Transport struct {
 	*ApprovalTransport
 	*BudgetTransport
 	*CacheStoreTransport
+	*EventTriggerTransport
 	*ExclusiveLeaseTransport
 	*ExecutionProfileTransport
 	*JobTransport
@@ -30,6 +31,7 @@ func NewTransport(svc *controlsvc.Service, defaultLimit int) *Transport {
 		ApprovalTransport:           NewApprovalTransport(svc, defaultLimit),
 		BudgetTransport:             NewBudgetTransport(svc, defaultLimit),
 		CacheStoreTransport:         NewCacheStoreTransport(svc, defaultLimit),
+		EventTriggerTransport:       NewEventTriggerTransport(svc, defaultLimit),
 		ExclusiveLeaseTransport:     NewExclusiveLeaseTransport(svc, defaultLimit),
 		ExecutionProfileTransport:   NewExecutionProfileTransport(svc, defaultLimit),
 		JobTransport:                NewJobTransport(svc, defaultLimit),

@@ -1801,8 +1801,21 @@ func (m *memStore) WakeSchedulesForJob(_ context.Context, jobID string) (int, er
 			}
 			continue
 		}
-		if !sched.Paused && sched.OverlapPolicy == domain.OverlapBufferOne && sched.BufferedScheduledAt != nil && sched.LastJobID != nil && *sched.LastJobID != "" && *sched.LastJobID != jobID {
-			continue
+		if !sched.Paused && sched.OverlapPolicy == domain.OverlapBufferOne && sched.BufferedScheduledAt != nil {
+			if len(sched.LastRunJobIDs) > 0 {
+				matched := false
+				for _, id := range sched.LastRunJobIDs {
+					if id == jobID {
+						matched = true
+						break
+					}
+				}
+				if !matched {
+					continue
+				}
+			} else if sched.LastJobID != nil && *sched.LastJobID != "" && *sched.LastJobID != jobID {
+				continue
+			}
 		}
 		delete(m.scheduleWaitJobBySched, sid)
 		if !sched.Paused {
@@ -3057,7 +3070,7 @@ func (p stubProber) Probe(_ context.Context, _ domain.System) error { return p.e
 func defaultTestConfig() Config {
 	return Config{
 		Planes:                     []string{domain.Control},
-		SchemaCount:                21,
+		SchemaCount:                22,
 		IdemInflightTTL:            30 * time.Second,
 		IdemDoneTTL:                24 * time.Hour,
 		MutationJournalTTL:         48 * time.Hour,

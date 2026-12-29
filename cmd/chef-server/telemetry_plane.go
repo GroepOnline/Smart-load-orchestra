@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
@@ -36,6 +38,10 @@ func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProv
 }
 
 func buildTelemetryPlaneRuntimeWithService(configPath string, pin redisstore.SlotClientProvider, denylist *auth.RevocationDenylist, replayOpts ...dpopReplayOptions) (telemetryPlaneRuntime, error) {
+	return buildTelemetryPlaneRuntimeWithControl(configPath, pin, denylist, nil, replayOpts...)
+}
+
+func buildTelemetryPlaneRuntimeWithControl(configPath string, pin redisstore.SlotClientProvider, denylist *auth.RevocationDenylist, controlSvc *controlsvc.Service, replayOpts ...dpopReplayOptions) (telemetryPlaneRuntime, error) {
 	cfg, err := loadControlPlaneFile(configPath)
 	if err != nil {
 		return telemetryPlaneRuntime{}, err
@@ -100,7 +106,11 @@ func buildTelemetryPlaneRuntimeWithService(configPath string, pin redisstore.Slo
 		_ = authResolver.Close()
 		return telemetryPlaneRuntime{}, err
 	}
-	handler, closer, err := wrapTelemetryPlaneHandler(svc, authenticator, cfg, entities, dispatcher, authResolver)
+	var triggerEval webhook.EventTriggerEvaluator
+	if controlSvc != nil {
+		triggerEval = controlEventTriggerAdapter{svc: controlSvc}
+	}
+	handler, closer, err := wrapTelemetryPlaneHandler(svc, authenticator, cfg, entities, dispatcher, authResolver, triggerEval)
 	if err != nil {
 		return telemetryPlaneRuntime{}, err
 	}
@@ -161,9 +171,34 @@ func buildTelemetryWebhookDispatcher(
 	return dispatcher, authResolver, nil
 }
 
-func wrapTelemetryPlaneHandler(svc *telemetryapi.Service, authenticator auth.Authenticator, cfg controlPlaneFile, entities *redisstore.EntityStore, dispatcher *webhook.SubscriptionDispatcher, authResolver io.Closer) (http.Handler, io.Closer, error) {
+type controlEventTriggerAdapter struct {
+	svc *controlsvc.Service
+}
+
+func (a controlEventTriggerAdapter) EvaluateWebhookEvent(ctx context.Context, eventID, canonicalType string, ev webhook.IngestEvent, tenantID string) (int, error) {
+	var extra []string
+	if ev.Type != "" && ev.Type != canonicalType {
+		extra = []string{ev.Type}
+	}
+	res, err := a.svc.EvaluateEventTriggers(ctx, controlsvc.TriggerEventInput{
+		EventID:         eventID,
+		Source:          domain.EventTriggerSourceWebhook,
+		TenantID:        tenantID,
+		EventType:       canonicalType,
+		AdditionalTypes: extra,
+		RawSource:       ev.Source,
+		Subject:         ev.Subject,
+		Label:           ev.Label,
+	})
+	if err != nil {
+		return 0, err
+	}
+	return len(res.AdmittedJobIDs), nil
+}
+
+func wrapTelemetryPlaneHandler(svc *telemetryapi.Service, authenticator auth.Authenticator, cfg controlPlaneFile, entities *redisstore.EntityStore, dispatcher *webhook.SubscriptionDispatcher, authResolver io.Closer, triggerEval webhook.EventTriggerEvaluator) (http.Handler, io.Closer, error) {
 	var handlerOpts []telemetryapi.HandlerOption
-	ingestHandler, err := buildSpoorEventIngest(cfg, entities, dispatcher)
+	ingestHandler, err := buildSpoorEventIngest(cfg, entities, dispatcher, triggerEval)
 	if err != nil {
 		_ = authResolver.Close()
 		return nil, nil, err
@@ -188,7 +223,7 @@ func wrapTelemetryPlaneHandler(svc *telemetryapi.Service, authenticator auth.Aut
 	return handler, multiCloser{hubCloser, authResolver}, nil
 }
 
-func buildSpoorEventIngest(cfg controlPlaneFile, entities *redisstore.EntityStore, dispatcher *webhook.SubscriptionDispatcher) (http.Handler, error) {
+func buildSpoorEventIngest(cfg controlPlaneFile, entities *redisstore.EntityStore, dispatcher *webhook.SubscriptionDispatcher, triggerEval webhook.EventTriggerEvaluator) (http.Handler, error) {
 	secrets, err := readIngestSecretsFromEnv()
 	if err != nil || len(secrets) == 0 {
 		return nil, err
@@ -204,6 +239,7 @@ func buildSpoorEventIngest(cfg controlPlaneFile, entities *redisstore.EntityStor
 	return webhook.NewIngestHandler(webhook.IngestConfig{
 		Deliverer:               dispatcher,
 		Subscriptions:           subs,
+		TriggerEvaluator:        triggerEval,
 		Verifier:                verifier,
 		MaxBodyBytes:            cfg.WAF.MaxBodyBytes,
 		MaxDeliveryAttempts:     cfg.jobCancellationMaxAttempts(),
