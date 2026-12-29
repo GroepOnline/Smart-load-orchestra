@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
 
 	"github.com/spf13/pflag"
 )
@@ -20,50 +19,10 @@ func webhookFlagTakesValue(flag string) bool {
 	}
 }
 
-func extractWebhookAction(args []string) (string, []string, bool) {
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "--" {
-			return "", nil, false
-		}
-		if strings.HasPrefix(arg, "-") {
-			if !strings.Contains(arg, "=") && webhookFlagTakesValue(arg) && i+1 < len(args) {
-				i++
-			}
-			continue
-		}
-		remaining := make([]string, 0, len(args)-1)
-		remaining = append(remaining, args[:i]...)
-		remaining = append(remaining, args[i+1:]...)
-		return arg, remaining, true
-	}
-	return "", nil, false
-}
-
 func webhookUsage(w io.Writer) {
 	_, _ = fmt.Fprint(w, `Usage:
   chef-cli webhook test <id> [--endpoint URL] [--idempotency-key KEY]
 `)
-}
-
-func hasLeadingHelpFlag(args []string) bool {
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "--" {
-			return false
-		}
-		if arg == "-h" || arg == "--help" {
-			return true
-		}
-		if strings.HasPrefix(arg, "-") {
-			if !strings.Contains(arg, "=") && webhookFlagTakesValue(arg) && i+1 < len(args) {
-				i++
-			}
-			continue
-		}
-		return arg == "help"
-	}
-	return false
 }
 
 func webhookCmd(ctx context.Context, args []string, _ io.Reader, stdout, stderr io.Writer) error {
@@ -71,11 +30,11 @@ func webhookCmd(ctx context.Context, args []string, _ io.Reader, stdout, stderr 
 		webhookUsage(stderr)
 		return fmt.Errorf("webhook requires a subcommand (test)")
 	}
-	if hasLeadingHelpFlag(args) {
+	if hasCommandHelpArg(args, webhookFlagTakesValue) {
 		webhookUsage(stdout)
 		return nil
 	}
-	action, remaining, ok := extractWebhookAction(args)
+	action, remaining, ok := extractCommandAction(args, webhookFlagTakesValue, nil)
 	if !ok {
 		webhookUsage(stderr)
 		return fmt.Errorf("webhook requires a subcommand (test)")
