@@ -18,7 +18,7 @@
       "methods": 1
     },
     "cmd/chef-server:planeHandlers": {
-      "fields": 31,
+      "fields": 37,
       "sync_primitives": 0,
       "methods": 1
     },
