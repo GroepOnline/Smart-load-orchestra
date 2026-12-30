@@ -310,8 +310,28 @@ func (s *attemptLifecycleService) CompleteAttemptWithOutcomeClass(ctx context.Co
 	if err != nil {
 		return Attempt{}, 0, nil, err
 	}
+	s.svc.publishAttemptTerminalLogSignal(ctx, m.poolID, committed)
 	s.svc.recordAttemptOutcomeLearning(ctx, m.poolID, sysID, committed)
 	return committed, status, body, nil
+}
+
+func (s *attemptLifecycleService) publishAttemptTerminalLogSignal(ctx context.Context, poolID string, att Attempt) {
+	if s.svc.deps.Push == nil || poolID == "" || att.ID == "" {
+		return
+	}
+	channel, err := redisstore.PoolAttemptLogChannel(poolID, att.ID)
+	if err != nil {
+		return
+	}
+	payload, err := redisstore.EncodeAttemptLogPushSignal(redisstore.AttemptLogPushSignal{
+		Type:      "terminal",
+		AttemptID: att.ID,
+		State:     string(att.State),
+	})
+	if err != nil {
+		return
+	}
+	_ = s.svc.deps.Push.Publish(ctx, channel, payload)
 }
 
 func (s *attemptLifecycleService) recordAttemptOutcomeLearning(ctx context.Context, poolID, sysID string, att Attempt) {

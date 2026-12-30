@@ -393,7 +393,7 @@ func (c *NodeClient) OpenOfferChannel(ctx context.Context) (*websocket.Conn, err
 	}
 	failures := make([]error, 0, len(c.endpoints))
 	for i, endpoint := range c.endpoints {
-		wsURL, err := websocketEndpoint(endpoint, "/v1/node/"+c.sysID+"/channel")
+		wsURL, err := websocketEndpoint(endpoint, "/v1/node/"+c.sysID+"/channel?protocol=2")
 		if err != nil {
 			return nil, err
 		}

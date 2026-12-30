@@ -85,6 +85,58 @@ func PoolAttemptKey(poolID, attemptID string) (string, error) {
 	return base + ":att:" + attemptID, nil
 }
 
+// PoolAttemptLogStreamKey is the {pool:<pid>}:att:<aid>:log_stream bounded
+// Valkey Stream in the same pool hash slot as {pool:<pid>}:att:<aid>:logs.
+func PoolAttemptLogStreamKey(poolID, attemptID string) (string, error) {
+	attKey, err := PoolAttemptKey(poolID, attemptID)
+	if err != nil {
+		return "", err
+	}
+	return attKey + ":log_stream", nil
+}
+
+// PoolNotifyChannel returns the slot-tagged Valkey Pub/Sub channel
+// "{pool:<pid>}:ch:node" shared by all runners connected to poolID.
+func PoolNotifyChannel(poolID string) (string, error) {
+	base, err := PoolBase(poolID)
+	if err != nil {
+		return "", err
+	}
+	return base + ":ch:node", nil
+}
+
+// PoolSystemNotifyChannel returns the slot-tagged Valkey Pub/Sub channel
+// "{pool:<pid>}:ch:sys:<sid>" for targeted system notifications.
+func PoolSystemNotifyChannel(poolID, sysID string) (string, error) {
+	base, err := PoolBase(poolID)
+	if err != nil {
+		return "", err
+	}
+	if err := checkID("system", sysID); err != nil {
+		return "", err
+	}
+	return base + ":ch:sys:" + sysID, nil
+}
+
+// PoolAttemptLogChannel returns the slot-tagged Valkey Pub/Sub channel
+// "{pool:<pid>}:ch:att:<aid>:logs" for live attempt log notifications.
+func PoolAttemptLogChannel(poolID, attemptID string) (string, error) {
+	base, err := PoolBase(poolID)
+	if err != nil {
+		return "", err
+	}
+	if err := checkID("attempt", attemptID); err != nil {
+		return "", err
+	}
+	return base + ":ch:att:" + attemptID + ":logs", nil
+}
+
+// EventNotifyChannel returns the slot-tagged Valkey Pub/Sub channel
+// "{tenant:ctl-event}:ch:arrivals" used to wake telemetry event hubs.
+func EventNotifyChannel() string {
+	return "{tenant:ctl-event}:ch:arrivals"
+}
+
 // PoolAttemptArtifactsKey is the {pool:<pid>}:att:<aid>:artifacts hash
 // indexing committed build artifacts for an attempt in the same pool slot.
 func PoolAttemptArtifactsKey(poolID, attemptID string) (string, error) {

@@ -28,6 +28,7 @@ type Store struct {
 	pin             DurabilityPin
 	clock           domain.Clock
 	ledgerRetention atomicLedgerRetention
+	push            atomicPushPublisher
 
 	budgetActionStore
 }
@@ -41,8 +42,15 @@ func NewStore(pin DurabilityPin, clock domain.Clock) (*Store, error) {
 		return nil, errors.New("redisstore: nil Clock")
 	}
 	s := &Store{pin: pin, clock: clock}
+	s.push.Set(NewPushFabric(pin))
 	s.budgetActionStore = budgetActionStore{store: s}
 	return s, nil
+}
+
+// SetPushPublisher overrides the best-effort Valkey push publisher used by
+// Store mutations (primarily for tests using MemoryPushFabric).
+func (s *Store) SetPushPublisher(pub PushPublisher) {
+	s.push.Set(pub)
 }
 
 func (s *Store) nowMs() int64 { return s.clock.Now().UnixMilli() }
@@ -186,7 +194,18 @@ func (s *Store) OfferAttempt(ctx context.Context, in OfferAttemptInput, pin Pin)
 	if err != nil {
 		return zero, translate(err)
 	}
-	return parseOfferedAttempt(reply)
+	offered, err := parseOfferedAttempt(reply)
+	if err != nil {
+		return zero, err
+	}
+	publishNodeSignalBestEffort(ctx, s.push.Get(), NodePushSignal{
+		Type:      "offer",
+		PoolID:    in.PoolID,
+		SystemID:  offered.SystemID,
+		AttemptID: in.AttemptID,
+		JobID:     in.JobID,
+	})
+	return offered, nil
 }
 
 // LeaseExpiryMs converts a policy TTL to the store clock deadline that a
@@ -342,5 +361,14 @@ func (s *Store) AppendAttemptLogs(ctx context.Context, poolID, sysID, attemptID 
 		args = append(args, msg)
 	}
 	_, err = s.pin.Run(ctx, AppendAttemptLogs, []string{sys, att, att + ":logs"}, args, pin)
-	return translate(err)
+	if err != nil {
+		return translate(err)
+	}
+	appendAttemptLogStreamBestEffort(ctx, s.pin, poolID, attemptID, offset, messages, maxTotal, retention)
+	publishAttemptLogSignalBestEffort(ctx, s.push.Get(), poolID, AttemptLogPushSignal{
+		Type:      "logs",
+		AttemptID: attemptID,
+		MaxOffset: offset + int64(len(messages)) - 1,
+	})
+	return nil
 }

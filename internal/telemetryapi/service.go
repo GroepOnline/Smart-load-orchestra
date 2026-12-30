@@ -27,6 +27,7 @@ type Dependencies struct {
 	Idempotency       IdempotencyStore
 	Replayer          DeadLetterReplayer
 	ArtifactPresigner ArtifactDownloadPresigner
+	Push              redisstore.PushSubscriber
 	Clock             domain.Clock
 }
 

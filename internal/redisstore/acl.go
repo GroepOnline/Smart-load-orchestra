@@ -58,9 +58,9 @@ func ACLSetUserRule(role ACLRole, password string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		rule.WriteString(" " + channelPatterns)
+		fmt.Fprintf(&rule, ` resetchannels %s`, channelPatterns)
 	}
-	rule.WriteString(" " + commands)
+	fmt.Fprintf(&rule, ` %s`, commands)
 	for _, selector := range role.Selectors {
 		rendered, err := renderACLSelector(selector)
 		if err != nil {
@@ -227,10 +227,10 @@ func validateACLChannelToken(token string) error {
 		return fmt.Errorf("universal channel pattern is not a least-privilege lane")
 	}
 	if strings.ContainsAny(pattern, "\"'\\()") || strings.ContainsFunc(pattern, unicode.IsControl) {
-		return fmt.Errorf("pattern contains unsafe characters")
+		return fmt.Errorf("channel pattern contains unsafe characters")
 	}
-	if !strings.HasPrefix(pattern, "{") || !strings.ContainsAny(pattern, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") {
-		return fmt.Errorf("channel pattern must name a tagged orchestrator keyspace")
+	if !strings.HasPrefix(pattern, "{") || !strings.Contains(pattern, "}:") || !strings.ContainsAny(pattern, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") {
+		return fmt.Errorf("channel pattern must name a tagged orchestrator namespace")
 	}
 	return nil
 }

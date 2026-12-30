@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
 func (s *systemService) syncDecommissionedPoolProjection(ctx context.Context, prev domain.System, entityRev int64) error {
@@ -183,6 +184,7 @@ func (s *systemService) executeSystemTransition(ctx context.Context, opts Mutate
 		if err := s.svc.deps.Aux.SyncPoolSystem(ctx, sys, sys.Revision); err != nil {
 			return out, translateError(err)
 		}
+		s.notifySystemDraining(ctx, sys)
 		if err := s.svc.emitEventWithID(ctx, sagaEventID(opts, "system:"+string(event), id), "system."+string(event), id, &sys.ID, nil, systemTransitionEventData(event, sys, opts, requiredRev)); err != nil {
 			return out, err
 		}
@@ -257,6 +259,7 @@ func (s *systemService) recoverSystemTransition(ctx context.Context, opts Mutate
 		if err := s.svc.deps.Aux.SyncPoolSystem(ctx, sys, sys.Revision); err != nil {
 			return out, false, translateError(err)
 		}
+		s.notifySystemDraining(ctx, sys)
 		if err := s.svc.emitEventWithID(ctx, sagaEventID(opts, "system:"+string(transitionEvent), id), "system."+string(transitionEvent), id, &sys.ID, nil, systemTransitionEventData(transitionEvent, sys, opts, requiredRev)); err != nil {
 			return out, false, err
 		}
@@ -287,6 +290,26 @@ func (s *systemService) ResumeSystem(ctx context.Context, opts MutateOptions, id
 // DrainSystem transitions a System to draining.
 func (s *systemService) DrainSystem(ctx context.Context, opts MutateOptions, id string) (AcceptedResult, error) {
 	return s.svc.transitionSystem(ctx, opts, id, domain.SystemDrain)
+}
+
+func (s *systemService) notifySystemDraining(ctx context.Context, sys domain.System) {
+	if sys.Status != domain.SystemDraining || s.svc.deps.Push == nil || sys.PoolID == "" || sys.ID == "" {
+		return
+	}
+	channel, err := redisstore.PoolNotifyChannel(sys.PoolID)
+	if err != nil {
+		return
+	}
+	payload, err := redisstore.EncodeNodePushSignal(redisstore.NodePushSignal{
+		Type:     "drain",
+		PoolID:   sys.PoolID,
+		SystemID: sys.ID,
+		Reason:   "system_draining",
+	})
+	if err != nil {
+		return
+	}
+	_ = s.svc.deps.Push.Publish(ctx, channel, payload)
 }
 
 // TestSystem triggers a non-destructive probe against a registered System.

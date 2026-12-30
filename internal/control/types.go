@@ -328,6 +328,7 @@ type Dependencies struct {
 	WebhookProber WebhookProber
 	Attempts      AttemptOfferStore
 	AttemptPin    redisstore.Pin
+	Push          redisstore.PushPublisher
 }
 
 func (d Dependencies) validate() error {
