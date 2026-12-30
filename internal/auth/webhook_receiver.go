@@ -41,7 +41,7 @@ type LifecycleWebhookConfig struct {
 	ReplayCacheMaxEntries int
 	// Store optionally persists revocations and webhook-id replay markers in Valkey.
 	// When set, Valkey persistence failures return HTTP 503 so callers retry.
-	Store *ValkeyRevocationStore
+	Store RevocationStore
 	// Metrics optionally records webhook Valkey store errors and mirror size.
 	Metrics *RevocationMetrics
 	// Logger optionally receives structured telemetry for verified lifecycle events.

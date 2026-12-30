@@ -12,7 +12,7 @@ import (
 	"net/http"
 	"strings"
 
-	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/authz"
 )
 
 const (
@@ -65,7 +65,7 @@ type CallAuth struct {
 // ServerConfig configures a stateless MCP adapter server.
 type ServerConfig struct {
 	Version          string
-	Scopes           controlhttp.ScopePolicy
+	Scopes           authz.ScopePolicy
 	DefaultRequestFn RequestFunc
 }
 
@@ -73,7 +73,7 @@ type ServerConfig struct {
 // over a shared registry of Orchestra control and telemetry tools.
 type Server struct {
 	version          string
-	scopes           controlhttp.ScopePolicy
+	scopes           authz.ScopePolicy
 	tools            []ToolDef
 	byName           map[string]ToolDef
 	defaultRequestFn RequestFunc
@@ -103,8 +103,8 @@ func NewServer(cfg ServerConfig) *Server {
 	return s
 }
 
-func defaultScopePolicy() controlhttp.ScopePolicy {
-	return controlhttp.ScopePolicy{
+func defaultScopePolicy() authz.ScopePolicy {
+	return authz.ScopePolicy{
 		Read:        []string{"control:read"},
 		Write:       []string{"control:write"},
 		Approve:     []string{"control:approve"},

@@ -21,7 +21,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
-	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/authz"
 	telemetryhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/telemetry"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
@@ -38,7 +38,7 @@ func authedHandler(t *testing.T, svc *Service) http.Handler {
 		}
 		return &auth.Principal{Subject: "tester", Scopes: []string{"control:read", "control:write", "control:approve"}, Method: auth.MethodIntrospection}, nil
 	})
-	h, err := NewHandler(svc, a, telemetry.Config{}, controlhttp.ScopePolicy{Read: []string{"control:read"}, Write: []string{"control:write"}, Approve: []string{"control:approve"}})
+	h, err := NewHandler(svc, a, telemetry.Config{}, authz.ScopePolicy{Read: []string{"control:read"}, Write: []string{"control:write"}, Approve: []string{"control:approve"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -544,7 +544,7 @@ func TestTelemetryScopeAuthorizationFailClosed(t *testing.T) {
 			return &auth.Principal{Subject: "tester", Scopes: scopes, Method: auth.MethodIntrospection}, nil
 		})
 	}
-	policy := controlhttp.ScopePolicy{Read: []string{"control:read"}, Write: []string{"control:write"}, Approve: []string{"control:approve"}}
+	policy := authz.ScopePolicy{Read: []string{"control:read"}, Write: []string{"control:write"}, Approve: []string{"control:approve"}}
 
 	readOnly, err := NewHandler(svc, scopedPrincipal("control:read"), telemetry.Config{}, policy)
 	if err != nil {
@@ -582,7 +582,7 @@ func TestTelemetryScopeAuthorizationFailClosed(t *testing.T) {
 
 func TestReplayRequiresConfiguredApprovalScope(t *testing.T) {
 	svc, _ := env(t)
-	policy := controlhttp.ScopePolicy{Read: []string{"read"}, Write: []string{"write"}, Approve: []string{"incident:approve"}}
+	policy := authz.ScopePolicy{Read: []string{"read"}, Write: []string{"write"}, Approve: []string{"incident:approve"}}
 	for _, tc := range []struct {
 		name   string
 		scopes []string
@@ -633,7 +633,7 @@ func TestListDeadLettersHTTPScopeAndRedaction(t *testing.T) {
 			},
 		},
 	}
-	policy := controlhttp.ScopePolicy{Read: []string{"control:read"}, Write: []string{"control:write"}, Approve: []string{"control:approve"}}
+	policy := authz.ScopePolicy{Read: []string{"control:read"}, Write: []string{"control:write"}, Approve: []string{"control:approve"}}
 
 	// Unauthenticated -> 401.
 	hAuth := authedHandler(t, svc)
@@ -688,7 +688,7 @@ func TestListDeadLettersHTTPScopeAndRedaction(t *testing.T) {
 }
 
 func TestTelemetryHandlerConstructorValidation(t *testing.T) {
-	scopes := controlhttp.ScopePolicy{Read: []string{"control:read"}, Write: []string{"control:write"}, Approve: []string{"control:approve"}}
+	scopes := authz.ScopePolicy{Read: []string{"control:read"}, Write: []string{"control:write"}, Approve: []string{"control:approve"}}
 	if _, err := NewHandler(nil, nil, telemetry.Config{}, scopes); err == nil {
 		t.Fatal("nil service accepted")
 	}
@@ -696,7 +696,7 @@ func TestTelemetryHandlerConstructorValidation(t *testing.T) {
 	if _, err := NewHandler(svc, nil, telemetry.Config{}, scopes); err == nil {
 		t.Fatal("nil authenticator accepted")
 	}
-	if _, err := NewHandler(svc, auth.AuthenticatorFunc(func(context.Context, *http.Request, string) (*auth.Principal, error) { return &auth.Principal{}, nil }), telemetry.Config{}, controlhttp.ScopePolicy{}); err == nil {
+	if _, err := NewHandler(svc, auth.AuthenticatorFunc(func(context.Context, *http.Request, string) (*auth.Principal, error) { return &auth.Principal{}, nil }), telemetry.Config{}, authz.ScopePolicy{}); err == nil {
 		t.Fatal("empty scopes accepted")
 	}
 }
@@ -1056,7 +1056,7 @@ func TestStreamEventsObservabilityMiddlewareAndWriteTimeout(t *testing.T) {
 		svc,
 		authenticator,
 		telemetry.Config{RetryDelay: 250 * time.Millisecond},
-		controlhttp.ScopePolicy{Read: []string{"control:read"}, Write: []string{"control:write"}, Approve: []string{"control:approve"}},
+		authz.ScopePolicy{Read: []string{"control:read"}, Write: []string{"control:write"}, Approve: []string{"control:approve"}},
 	)
 	if err != nil {
 		t.Fatal(err)

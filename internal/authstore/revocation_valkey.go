@@ -1,4 +1,6 @@
-package auth
+// Package authstore implements server-only Valkey persistence adapters for
+// authentication revocation mirrors and distributed DPoP replay protection.
+package authstore
 
 import (
 	"context"
@@ -12,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/redis/go-redis/v9"
 )
@@ -35,9 +38,6 @@ const (
 	RevocationChangesKey = "{auth}:revocation:changes"
 	// RevocationWebhookKeyPrefix prefixes SHA-256 webhook-id replay markers in the {auth} slot.
 	RevocationWebhookKeyPrefix = "{auth}:revocation:webhook:"
-
-	// DefaultRevocationChangesMaxLen bounds the approximate length of the {auth}:revocation:changes stream.
-	DefaultRevocationChangesMaxLen = 4096
 )
 
 //go:embed lua/auth_revocation_revoke_subject.lua
@@ -64,18 +64,6 @@ func newAuthRedisScript(name, src string) *redisstore.Script {
 	}
 }
 
-// WebhookReplayOutcome classifies the result of checking a webhook-id in Valkey.
-type WebhookReplayOutcome int
-
-const (
-	// WebhookReplayUnavailable indicates Valkey could not be reached or errored.
-	WebhookReplayUnavailable WebhookReplayOutcome = iota
-	// WebhookReplayFresh indicates webhook-id was not seen before and is now recorded.
-	WebhookReplayFresh
-	// WebhookReplayDuplicate indicates webhook-id was already recorded within TTL.
-	WebhookReplayDuplicate
-)
-
 // ValkeyRevocationConfig configures a Valkey-backed revocation store operating
 // within the single {auth}:revocation:* hash-tag slot.
 type ValkeyRevocationConfig struct {
@@ -98,6 +86,8 @@ type ValkeyRevocationStore struct {
 	now           func() time.Time
 }
 
+var _ auth.RevocationStore = (*ValkeyRevocationStore)(nil)
+
 // NewValkeyRevocationStore validates cfg and returns a ValkeyRevocationStore.
 func NewValkeyRevocationStore(cfg ValkeyRevocationConfig) (*ValkeyRevocationStore, error) {
 	if cfg.Slots == nil {
@@ -111,11 +101,11 @@ func NewValkeyRevocationStore(cfg ValkeyRevocationConfig) (*ValkeyRevocationStor
 	}
 	maxEntries := cfg.MaxEntries
 	if maxEntries <= 0 {
-		maxEntries = DefaultDenylistMaxEntries
+		maxEntries = auth.DefaultDenylistMaxEntries
 	}
 	changesMaxLen := cfg.ChangesMaxLen
 	if changesMaxLen <= 0 {
-		changesMaxLen = DefaultRevocationChangesMaxLen
+		changesMaxLen = auth.DefaultRevocationChangesMaxLen
 	}
 	nowFn := cfg.Now
 	if nowFn == nil {
@@ -282,16 +272,16 @@ func (s *ValkeyRevocationStore) Epoch(ctx context.Context) (int64, error) {
 
 // Snapshot reads the current epoch and all unexpired subject revocations, resume
 // watermarks, and jti revocations from the {auth} slot in a single pipeline.
-func (s *ValkeyRevocationStore) Snapshot(ctx context.Context) (RevocationSnapshot, error) {
+func (s *ValkeyRevocationStore) Snapshot(ctx context.Context) (auth.RevocationSnapshot, error) {
 	if s == nil || s.slots == nil {
-		return RevocationSnapshot{}, errors.New("auth: revocation store is not initialized")
+		return auth.RevocationSnapshot{}, errors.New("auth: revocation store is not initialized")
 	}
 	opCtx, cancel := s.withTimeout(ctx)
 	defer cancel()
 
 	client, err := s.slots.Cmdable(opCtx, RevocationEpochKey)
 	if err != nil {
-		return RevocationSnapshot{}, fmt.Errorf("auth: resolve revocation snapshot slot: %w", err)
+		return auth.RevocationSnapshot{}, fmt.Errorf("auth: resolve revocation snapshot slot: %w", err)
 	}
 	pipe := client.Pipeline()
 	epochCmd := pipe.Get(opCtx, RevocationEpochKey)
@@ -303,27 +293,27 @@ func (s *ValkeyRevocationStore) Snapshot(ctx context.Context) (RevocationSnapsho
 
 	epoch, err := parseEpochCmd(epochCmd)
 	if err != nil {
-		return RevocationSnapshot{}, err
+		return auth.RevocationSnapshot{}, err
 	}
 	rawSubjects, err := subjectsCmd.Result()
 	if err != nil {
-		return RevocationSnapshot{}, fmt.Errorf("auth: read revocation subjects: %w", err)
+		return auth.RevocationSnapshot{}, fmt.Errorf("auth: read revocation subjects: %w", err)
 	}
 	rawResumed, err := resumedCmd.Result()
 	if err != nil {
-		return RevocationSnapshot{}, fmt.Errorf("auth: read revocation resumed watermarks: %w", err)
+		return auth.RevocationSnapshot{}, fmt.Errorf("auth: read revocation resumed watermarks: %w", err)
 	}
 	rawJTIs, err := jtisCmd.Result()
 	if err != nil {
-		return RevocationSnapshot{}, fmt.Errorf("auth: read revocation jtis: %w", err)
+		return auth.RevocationSnapshot{}, fmt.Errorf("auth: read revocation jtis: %w", err)
 	}
 	streamID, err := parseStreamHeadID(streamHeadCmd)
 	if err != nil {
-		return RevocationSnapshot{}, err
+		return auth.RevocationSnapshot{}, err
 	}
 
 	now := s.now()
-	return RevocationSnapshot{
+	return auth.RevocationSnapshot{
 		Epoch:     epoch,
 		StreamID:  streamID,
 		Subjects:  decodeSubjectMap(rawSubjects, now),
@@ -333,13 +323,13 @@ func (s *ValkeyRevocationStore) Snapshot(ctx context.Context) (RevocationSnapsho
 }
 
 // CheckAndRecordWebhookID atomically deduplicates webhookID in Valkey with ttl.
-func (s *ValkeyRevocationStore) CheckAndRecordWebhookID(ctx context.Context, webhookID string, ttl time.Duration) (WebhookReplayOutcome, error) {
+func (s *ValkeyRevocationStore) CheckAndRecordWebhookID(ctx context.Context, webhookID string, ttl time.Duration) (auth.WebhookReplayOutcome, error) {
 	if s == nil || s.slots == nil {
-		return WebhookReplayUnavailable, errors.New("auth: revocation store is not initialized")
+		return auth.WebhookReplayUnavailable, errors.New("auth: revocation store is not initialized")
 	}
 	webhookID = strings.TrimSpace(webhookID)
 	if webhookID == "" || ttl <= 0 {
-		return WebhookReplayUnavailable, errors.New("auth: invalid webhook replay arguments")
+		return auth.WebhookReplayUnavailable, errors.New("auth: invalid webhook replay arguments")
 	}
 	opCtx, cancel := s.withTimeout(ctx)
 	defer cancel()
@@ -347,16 +337,16 @@ func (s *ValkeyRevocationStore) CheckAndRecordWebhookID(ctx context.Context, web
 	key := WebhookReplayKey(webhookID)
 	client, err := s.slots.Cmdable(opCtx, key)
 	if err != nil {
-		return WebhookReplayUnavailable, fmt.Errorf("auth: resolve webhook replay slot: %w", err)
+		return auth.WebhookReplayUnavailable, fmt.Errorf("auth: resolve webhook replay slot: %w", err)
 	}
 	set, err := client.SetNX(opCtx, key, "1", ttl).Result()
 	if err != nil {
-		return WebhookReplayUnavailable, fmt.Errorf("auth: write webhook replay marker: %w", err)
+		return auth.WebhookReplayUnavailable, fmt.Errorf("auth: write webhook replay marker: %w", err)
 	}
 	if !set {
-		return WebhookReplayDuplicate, nil
+		return auth.WebhookReplayDuplicate, nil
 	}
-	return WebhookReplayFresh, nil
+	return auth.WebhookReplayFresh, nil
 }
 
 // ForgetWebhookID removes a previously recorded webhook-id marker after a failed
@@ -410,11 +400,11 @@ func parseEpochCmd(cmd *redis.StringCmd) (int64, error) {
 	return epoch, nil
 }
 
-func decodeSubjectMap(raw map[string]string, now time.Time) map[string]subjectRevocationEntry {
-	out := make(map[string]subjectRevocationEntry, len(raw))
+func decodeSubjectMap(raw map[string]string, now time.Time) map[string]auth.SubjectRevocationEntry {
+	out := make(map[string]auth.SubjectRevocationEntry, len(raw))
 	for sub, encoded := range raw {
 		entry, ok := parseSubjectEntry(encoded)
-		if !ok || !now.Before(entry.expiresAt) {
+		if !ok || !now.Before(entry.ExpiresAt) {
 			continue
 		}
 		out[sub] = entry
@@ -422,30 +412,30 @@ func decodeSubjectMap(raw map[string]string, now time.Time) map[string]subjectRe
 	return out
 }
 
-func parseSubjectEntry(encoded string) (subjectRevocationEntry, bool) {
+func parseSubjectEntry(encoded string) (auth.SubjectRevocationEntry, bool) {
 	parts := strings.Split(encoded, ":")
 	if len(parts) != 3 {
-		return subjectRevocationEntry{}, false
+		return auth.SubjectRevocationEntry{}, false
 	}
 	expMs, err := strconv.ParseInt(parts[0], 10, 64)
 	if err != nil {
-		return subjectRevocationEntry{}, false
+		return auth.SubjectRevocationEntry{}, false
 	}
 	evSec, err := strconv.ParseInt(parts[1], 10, 64)
 	if err != nil {
-		return subjectRevocationEntry{}, false
+		return auth.SubjectRevocationEntry{}, false
 	}
 	evNsec, err := strconv.ParseInt(parts[2], 10, 64)
 	if err != nil {
-		return subjectRevocationEntry{}, false
+		return auth.SubjectRevocationEntry{}, false
 	}
 	var eventAt time.Time
 	if evSec != 0 || evNsec != 0 {
 		eventAt = time.Unix(evSec, evNsec).UTC()
 	}
-	return subjectRevocationEntry{
-		expiresAt: time.UnixMilli(expMs).UTC(),
-		eventAt:   eventAt,
+	return auth.SubjectRevocationEntry{
+		ExpiresAt: time.UnixMilli(expMs).UTC(),
+		EventAt:   eventAt,
 	}, true
 }
 

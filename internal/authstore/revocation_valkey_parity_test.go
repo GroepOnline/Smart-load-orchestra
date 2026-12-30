@@ -1,4 +1,4 @@
-package auth
+package authstore
 
 import (
 	"context"
@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/redis/go-redis/v9"
 )
@@ -139,7 +140,7 @@ func assertValkeyLuaParity(t *testing.T, client *redis.Client, slots redisstore.
 	if err != nil {
 		t.Fatal(err)
 	}
-	ref := NewRevocationDenylist(2, nowFn)
+	ref := auth.NewRevocationDenylist(2, nowFn)
 	t100 := now.Add(-10 * time.Second)
 	t200 := now.Add(-5 * time.Second)
 
@@ -317,10 +318,10 @@ func assertValkeyExpiredResumePruneEarlyReturn(t *testing.T, client *redis.Clien
 	if err != nil || !ok {
 		t.Fatalf("seed res_long_2: ok=%v err=%v", ok, err)
 	}
-	denylist := NewRevocationDenylist(4, nowFn)
-	syncer, err := NewRevocationSyncer(RevocationSyncConfig{
+	denylist := auth.NewRevocationDenylist(4, nowFn)
+	syncer, err := auth.NewRevocationSyncer(auth.RevocationSyncConfig{
 		Store: seedStore, Denylist: denylist, SyncInterval: time.Second, StaleThreshold: 5 * time.Second,
-		Metrics: NewRevocationMetrics(), Now: nowFn,
+		Metrics: auth.NewRevocationMetrics(), Now: nowFn,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -347,10 +348,7 @@ func assertValkeyExpiredResumePruneEarlyReturn(t *testing.T, client *redis.Clien
 	if err := syncer.SyncOnce(ctx); err != nil {
 		t.Fatalf("SyncOnce after expired resume prune: %v", err)
 	}
-	denylist.mu.RLock()
-	_, stillPresent := denylist.resumedAt["res_short"]
-	denylist.mu.RUnlock()
-	if stillPresent {
+	if !denylist.RevokeSubjectAt("res_short", 5*time.Minute, curNow.Add(-time.Minute)) {
 		t.Fatal("expected delta consumer to prune expired res_short on cleanup event")
 	}
 }
@@ -363,8 +361,8 @@ func assertValkeyZeroHGetAllAndDeltaAt4096(t *testing.T, client *redis.Client, s
 	capStore, err := NewValkeyRevocationStore(ValkeyRevocationConfig{
 		Slots:         slots,
 		WritePin:      redisstore.Pin{Local: 1, Timeout: time.Second},
-		MaxEntries:    DefaultDenylistMaxEntries,
-		ChangesMaxLen: DefaultRevocationChangesMaxLen,
+		MaxEntries:    auth.DefaultDenylistMaxEntries,
+		ChangesMaxLen: auth.DefaultRevocationChangesMaxLen,
 		Timeout:       5 * time.Second,
 		Now:           nowFn,
 	})
@@ -387,13 +385,13 @@ func assertValkeyZeroHGetAllAndDeltaAt4096(t *testing.T, client *redis.Client, s
 	}
 	assertNoHGetAllStat(t, client, "writes at 4096")
 
-	mirror := NewRevocationDenylist(DefaultDenylistMaxEntries, nowFn)
-	syncer, err := NewRevocationSyncer(RevocationSyncConfig{
+	mirror := auth.NewRevocationDenylist(auth.DefaultDenylistMaxEntries, nowFn)
+	syncer, err := auth.NewRevocationSyncer(auth.RevocationSyncConfig{
 		Store:          capStore,
 		Denylist:       mirror,
 		SyncInterval:   time.Second,
 		StaleThreshold: 5 * time.Second,
-		Metrics:        NewRevocationMetrics(),
+		Metrics:        auth.NewRevocationMetrics(),
 		Now:            nowFn,
 	})
 	if err != nil {
@@ -429,7 +427,7 @@ func seedValkeyCapacity4096(t *testing.T, client *redis.Client, now time.Time) {
 		pipe.HSet(ctx, RevocationJTIsKey, fmt.Sprintf("jti_%d", i), strconv.FormatInt(exp, 10))
 		pipe.ZAdd(ctx, RevocationJTIsExpKey, redis.Z{Score: float64(exp), Member: fmt.Sprintf("jti_%d", i)})
 	}
-	for i := range DefaultDenylistMaxEntries {
+	for i := range auth.DefaultDenylistMaxEntries {
 		exp := now.Add(time.Duration(60+i) * time.Second).UnixMilli()
 		pipe.HSet(ctx, RevocationResumedKey, fmt.Sprintf("res_%d", i), fmt.Sprintf("%d:%d:0", exp, t100))
 		pipe.ZAdd(ctx, RevocationResumedExpKey, redis.Z{Score: float64(exp), Member: fmt.Sprintf("res_%d", i)})

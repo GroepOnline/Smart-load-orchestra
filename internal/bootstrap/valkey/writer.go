@@ -1,4 +1,4 @@
-package bootstrap
+package valkey
 
 import (
 	"bytes"
@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
@@ -64,7 +65,7 @@ type tenantQuotaIndexSyncStore interface {
 // cross-slot atomic; because bootstrap IDs and bytes are deterministic, a
 // crashed writer can safely resume exact partial state. Foreign or differing
 // pre-existing entity state fails closed instead of being overwritten.
-func WriteInitialConfig(ctx context.Context, store InitialConfigStore, records []EntityRecord, scanLimit int) error {
+func WriteInitialConfig(ctx context.Context, store InitialConfigStore, records []bootstrap.EntityRecord, scanLimit int) error {
 	if store == nil {
 		return errors.New("bootstrap: nil initial config store")
 	}
@@ -102,7 +103,7 @@ func WriteInitialConfig(ctx context.Context, store InitialConfigStore, records [
 	return nil
 }
 
-func validateInitialConfigRecords(records []EntityRecord) ([]initialConfigItem, error) {
+func validateInitialConfigRecords(records []bootstrap.EntityRecord) ([]initialConfigItem, error) {
 	if len(records) == 0 {
 		return nil, errors.New("bootstrap: no initial config records")
 	}
@@ -142,7 +143,7 @@ func validateInitialConfigRecords(records []EntityRecord) ([]initialConfigItem, 
 	return items, nil
 }
 
-func parseInitialConfigRecord(record EntityRecord) (initialConfigItem, error) {
+func parseInitialConfigRecord(record bootstrap.EntityRecord) (initialConfigItem, error) {
 	var env domain.Envelope
 	if err := json.Unmarshal(record.Raw, &env); err != nil || env.ID == "" {
 		return initialConfigItem{}, fmt.Errorf("bootstrap: %s.json has no valid entity id: %w", record.Stem, err)

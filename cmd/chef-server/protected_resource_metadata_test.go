@@ -9,7 +9,7 @@ import (
 	"reflect"
 	"testing"
 
-	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/authz"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/mcpadapter"
 )
 
@@ -216,14 +216,14 @@ func TestProtectedResourceMetadataHandler(t *testing.T) {
 }
 
 func TestProtectedResourceMetadataNilWhenIncomplete(t *testing.T) {
-	scopes := controlhttp.ScopePolicy{Read: []string{"control:read"}}
+	scopes := authz.ScopePolicy{Read: []string{"control:read"}}
 	if h := mcpadapter.NewProtectedResourceMetadata("", "https://auth.chefgroep.online", scopes); h != nil {
 		t.Fatal("expected nil handler when resource is empty")
 	}
 	if h := mcpadapter.NewProtectedResourceMetadata("https://orchestra.chefgroep.online", "", scopes); h != nil {
 		t.Fatal("expected nil handler when issuer is empty")
 	}
-	if h := mcpadapter.NewProtectedResourceMetadata("https://orchestra.chefgroep.online", "https://auth.chefgroep.online", controlhttp.ScopePolicy{}); h != nil {
+	if h := mcpadapter.NewProtectedResourceMetadata("https://orchestra.chefgroep.online", "https://auth.chefgroep.online", authz.ScopePolicy{}); h != nil {
 		t.Fatal("expected nil handler when scopes are empty")
 	}
 }

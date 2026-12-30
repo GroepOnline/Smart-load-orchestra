@@ -20,7 +20,7 @@
     "internal/auth/dpop_verify_test.go:TestDPoPReplayCache": 33,
     "internal/auth/revocation_test.go:TestLifecycleWebhookGoldenFixturesAllEightEvents": 39,
     "internal/auth/tokensource_test.go:TestOAuthTokenSourcePrivateKeyJWT_ES256AndEdDSA": 35,
-    "internal/bootstrap/acl_test.go:TestCanonicalTelemetryACLCoversWSTickets": 31,
+    "internal/bootstrap/valkey/acl_test.go:TestCanonicalTelemetryACLCoversWSTickets": 31,
     "internal/bootstrap/import_test.go:TestImportLosslessMapping": 47,
     "internal/bridge/control/publish_evidence_test.go:TestPublishLocalEvidenceCLIProjectsExactTerminalEvent": 34,
     "internal/bridge/direct/direct_cancel_test.go:newCancellationControlServer": 35,

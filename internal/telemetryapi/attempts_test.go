@@ -11,7 +11,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
-	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/authz"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/problem"
 	telemetryhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/telemetry"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
@@ -176,7 +176,7 @@ func TestHTTPListAttemptsEndpoint(t *testing.T) {
 	noReadAuth := auth.AuthenticatorFunc(func(ctx context.Context, r *http.Request, token string) (*auth.Principal, error) {
 		return &auth.Principal{Subject: "writer", Scopes: []string{"control:write"}, Method: auth.MethodIntrospection}, nil
 	})
-	restrictedHandler, err := NewHandler(svc, noReadAuth, telemetry.Config{}, controlhttp.ScopePolicy{
+	restrictedHandler, err := NewHandler(svc, noReadAuth, telemetry.Config{}, authz.ScopePolicy{
 		Read: []string{"control:read"}, Write: []string{"control:write"}, Approve: []string{"control:approve"},
 	})
 	if err != nil {

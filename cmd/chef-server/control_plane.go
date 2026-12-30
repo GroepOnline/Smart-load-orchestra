@@ -13,8 +13,10 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap"
+	bootstrapvalkey "github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap/valkey"
 	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/authz"
 	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
@@ -86,16 +88,16 @@ type controlPlaneFile struct {
 	TelemetryRingCapacity                     int    `json:"telemetry_ring_capacity"`
 	TelemetrySubscriberQueueSize              int    `json:"telemetry_subscriber_queue_size"`
 	controlPlaneWebhookConfig
-	SecretMaxBytes            int64                   `json:"secret_max_bytes"`
-	MaxPageLimit              int                     `json:"max_page_limit"`
-	EventShardCount           int                     `json:"event_shard_count"`
-	DefaultDispatchMode       string                  `json:"default_dispatch_mode"`
-	DefaultDedupePolicy       string                  `json:"default_dedupe_policy"`
-	ApprovalRequiredActions   []string                `json:"approval_required_actions"`
-	ApprovalReviewerScopes    []string                `json:"approval_reviewer_scopes"`
-	ApprovalDeployKeyPrefixes []string                `json:"approval_deploy_key_prefixes"`
-	ApprovalConsumeMaxRetries int                     `json:"approval_consume_max_retries"`
-	Scopes                    controlhttp.ScopePolicy `json:"scopes"`
+	SecretMaxBytes            int64             `json:"secret_max_bytes"`
+	MaxPageLimit              int               `json:"max_page_limit"`
+	EventShardCount           int               `json:"event_shard_count"`
+	DefaultDispatchMode       string            `json:"default_dispatch_mode"`
+	DefaultDedupePolicy       string            `json:"default_dedupe_policy"`
+	ApprovalRequiredActions   []string          `json:"approval_required_actions"`
+	ApprovalReviewerScopes    []string          `json:"approval_reviewer_scopes"`
+	ApprovalDeployKeyPrefixes []string          `json:"approval_deploy_key_prefixes"`
+	ApprovalConsumeMaxRetries int               `json:"approval_consume_max_retries"`
+	Scopes                    authz.ScopePolicy `json:"scopes"`
 	WAF                       struct {
 		MaxBodyBytes      int64 `json:"max_body_bytes"`
 		RateLimitRequests int   `json:"rate_limit_requests"`
@@ -283,7 +285,7 @@ type controlPlaneRuntime struct {
 	handler              http.Handler
 	scopedHandler        http.Handler
 	mcpAuthenticator     auth.Authenticator
-	scopes               controlhttp.ScopePolicy
+	scopes               authz.ScopePolicy
 	audience             string
 	service              *controlsvc.Service
 	closer               io.Closer
@@ -314,7 +316,7 @@ func writeInitialBootstrapConfig(ctx context.Context, entities *redisstore.Entit
 	if err != nil {
 		return fmt.Errorf("bootstrap first boot: %w", err)
 	}
-	if err := bootstrap.WriteInitialConfig(ctx, entities, records, scanLimit); err != nil {
+	if err := bootstrapvalkey.WriteInitialConfig(ctx, entities, records, scanLimit); err != nil {
 		return fmt.Errorf("bootstrap first boot: %w", err)
 	}
 	return nil

@@ -12,9 +12,11 @@ import (
 // not specify a smaller cap.
 const DefaultDenylistMaxEntries = 4096
 
-type subjectRevocationEntry struct {
-	expiresAt time.Time
-	eventAt   time.Time
+// SubjectRevocationEntry stores the expiry and event timestamp for a subject
+// revocation or resume watermark.
+type SubjectRevocationEntry struct {
+	ExpiresAt time.Time
+	EventAt   time.Time
 }
 
 // RevocationSnapshot captures a point-in-time view of Valkey revocation state
@@ -22,8 +24,8 @@ type subjectRevocationEntry struct {
 type RevocationSnapshot struct {
 	Epoch     int64
 	StreamID  string
-	Subjects  map[string]subjectRevocationEntry
-	ResumedAt map[string]subjectRevocationEntry
+	Subjects  map[string]SubjectRevocationEntry
+	ResumedAt map[string]SubjectRevocationEntry
 	JTIs      map[string]time.Time
 }
 
@@ -34,8 +36,8 @@ type RevocationDenylist struct {
 	mu         sync.RWMutex
 	maxEntries int
 	now        func() time.Time
-	subjects   map[string]subjectRevocationEntry
-	resumedAt  map[string]subjectRevocationEntry
+	subjects   map[string]SubjectRevocationEntry
+	resumedAt  map[string]SubjectRevocationEntry
 	jtis       map[string]time.Time
 }
 
@@ -51,8 +53,8 @@ func NewRevocationDenylist(maxEntries int, now func() time.Time) *RevocationDeny
 	return &RevocationDenylist{
 		maxEntries: maxEntries,
 		now:        now,
-		subjects:   make(map[string]subjectRevocationEntry, min(maxEntries, 64)),
-		resumedAt:  make(map[string]subjectRevocationEntry, min(maxEntries, 64)),
+		subjects:   make(map[string]SubjectRevocationEntry, min(maxEntries, 64)),
+		resumedAt:  make(map[string]SubjectRevocationEntry, min(maxEntries, 64)),
 		jtis:       make(map[string]time.Time, min(maxEntries, 64)),
 	}
 }
@@ -82,15 +84,15 @@ func (d *RevocationDenylist) revokeSubjectAt(sub string, ttl time.Duration, even
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.pruneLocked(now)
-	if resumed, exists := d.resumedAt[sub]; exists && !eventAt.IsZero() && !resumed.eventAt.IsZero() && eventAt.Before(resumed.eventAt) {
+	if resumed, exists := d.resumedAt[sub]; exists && !eventAt.IsZero() && !resumed.EventAt.IsZero() && eventAt.Before(resumed.EventAt) {
 		return false, true
 	}
 	if prev, exists := d.subjects[sub]; exists {
-		if exp.After(prev.expiresAt) {
-			prev.expiresAt = exp
+		if exp.After(prev.ExpiresAt) {
+			prev.ExpiresAt = exp
 		}
-		if eventAt.After(prev.eventAt) {
-			prev.eventAt = eventAt
+		if eventAt.After(prev.EventAt) {
+			prev.EventAt = eventAt
 		}
 		d.subjects[sub] = prev
 		delete(d.resumedAt, sub)
@@ -99,7 +101,7 @@ func (d *RevocationDenylist) revokeSubjectAt(sub string, ttl time.Duration, even
 	if !d.evictForIncomingSubjectLocked(exp) {
 		return false, false
 	}
-	d.subjects[sub] = subjectRevocationEntry{expiresAt: exp, eventAt: eventAt}
+	d.subjects[sub] = SubjectRevocationEntry{ExpiresAt: exp, EventAt: eventAt}
 	delete(d.resumedAt, sub)
 	return true, true
 }
@@ -157,11 +159,11 @@ func (d *RevocationDenylist) unrevokeSubjectAt(sub string, ttl time.Duration, ev
 	defer d.mu.Unlock()
 	d.pruneLocked(now)
 	entry, exists := d.subjects[sub]
-	if exists && !eventAt.IsZero() && !entry.eventAt.IsZero() && eventAt.Before(entry.eventAt) {
+	if exists && !eventAt.IsZero() && !entry.EventAt.IsZero() && eventAt.Before(entry.EventAt) {
 		return false, true
 	}
 	if !eventAt.IsZero() {
-		watermarkExp := entry.expiresAt
+		watermarkExp := entry.ExpiresAt
 		if ttl > 0 {
 			if candidate := now.Add(ttl); candidate.After(watermarkExp) {
 				watermarkExp = candidate
@@ -179,14 +181,14 @@ func (d *RevocationDenylist) unrevokeSubjectAt(sub string, ttl time.Duration, ev
 
 func (d *RevocationDenylist) recordResumeWatermarkLocked(sub string, exp, eventAt time.Time) bool {
 	if prev, exists := d.resumedAt[sub]; exists {
-		if eventAt.Before(prev.eventAt) {
+		if eventAt.Before(prev.EventAt) {
 			return true
 		}
-		if exp.After(prev.expiresAt) {
-			prev.expiresAt = exp
+		if exp.After(prev.ExpiresAt) {
+			prev.ExpiresAt = exp
 		}
-		if eventAt.After(prev.eventAt) {
-			prev.eventAt = eventAt
+		if eventAt.After(prev.EventAt) {
+			prev.EventAt = eventAt
 		}
 		d.resumedAt[sub] = prev
 		return true
@@ -198,7 +200,7 @@ func (d *RevocationDenylist) recordResumeWatermarkLocked(sub string, exp, eventA
 		}
 		delete(d.resumedAt, minKey)
 	}
-	d.resumedAt[sub] = subjectRevocationEntry{expiresAt: exp, eventAt: eventAt}
+	d.resumedAt[sub] = SubjectRevocationEntry{ExpiresAt: exp, EventAt: eventAt}
 	return true
 }
 
@@ -217,7 +219,7 @@ func (d *RevocationDenylist) IsRevoked(sub, jti string) bool {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	if sub != "" {
-		if entry, ok := d.subjects[sub]; ok && now.Before(entry.expiresAt) {
+		if entry, ok := d.subjects[sub]; ok && now.Before(entry.ExpiresAt) {
 			return true
 		}
 	}
@@ -274,15 +276,15 @@ func (d *RevocationDenylist) ReplaceSnapshot(snap RevocationSnapshot) {
 		return
 	}
 	now := d.now()
-	subjects := make(map[string]subjectRevocationEntry, len(snap.Subjects))
+	subjects := make(map[string]SubjectRevocationEntry, len(snap.Subjects))
 	for sub, entry := range snap.Subjects {
-		if now.Before(entry.expiresAt) {
+		if now.Before(entry.ExpiresAt) {
 			subjects[sub] = entry
 		}
 	}
-	resumedAt := make(map[string]subjectRevocationEntry, len(snap.ResumedAt))
+	resumedAt := make(map[string]SubjectRevocationEntry, len(snap.ResumedAt))
 	for sub, entry := range snap.ResumedAt {
-		if now.Before(entry.expiresAt) {
+		if now.Before(entry.ExpiresAt) {
 			resumedAt[sub] = entry
 		}
 	}
@@ -301,12 +303,12 @@ func (d *RevocationDenylist) ReplaceSnapshot(snap RevocationSnapshot) {
 
 func (d *RevocationDenylist) pruneLocked(now time.Time) {
 	for k, entry := range d.subjects {
-		if !now.Before(entry.expiresAt) {
+		if !now.Before(entry.ExpiresAt) {
 			delete(d.subjects, k)
 		}
 	}
 	for k, entry := range d.resumedAt {
-		if !now.Before(entry.expiresAt) {
+		if !now.Before(entry.ExpiresAt) {
 			delete(d.resumedAt, k)
 		}
 	}
@@ -363,15 +365,15 @@ func (d *RevocationDenylist) earliestExpiryLocked() (bool, string, time.Time, bo
 	return true, subKey, subExp, true
 }
 
-func earliestSubjectLocked(m map[string]subjectRevocationEntry) (string, time.Time, bool) {
+func earliestSubjectLocked(m map[string]SubjectRevocationEntry) (string, time.Time, bool) {
 	var (
 		found bool
 		key   string
 		minT  time.Time
 	)
 	for k, entry := range m {
-		if !found || entry.expiresAt.Before(minT) {
-			found, key, minT = true, k, entry.expiresAt
+		if !found || entry.ExpiresAt.Before(minT) {
+			found, key, minT = true, k, entry.ExpiresAt
 		}
 	}
 	return key, minT, found

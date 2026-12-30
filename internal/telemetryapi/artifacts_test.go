@@ -12,7 +12,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
-	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/authz"
 	telemetryhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/telemetry"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/storage"
@@ -299,7 +299,7 @@ func TestHTTPArtifactEndpointsAuthAndStatuses(t *testing.T) {
 			return nil, errors.New("bad token")
 		}
 	})
-	h, err := NewHandler(svc, authenticator, telemetry.Config{}, controlhttp.ScopePolicy{
+	h, err := NewHandler(svc, authenticator, telemetry.Config{}, authz.ScopePolicy{
 		Read:    []string{"control:read"},
 		Write:   []string{"control:write"},
 		Approve: []string{"control:approve"},
