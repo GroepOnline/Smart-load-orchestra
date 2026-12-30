@@ -1,5 +1,16 @@
 export type DPoPAlgorithm = "ES256" | "EdDSA";
 
+export interface OrchestraDPoPProofInput {
+  method: string;
+  url: string;
+  accessToken: string;
+  nonce?: string;
+}
+
+export interface OrchestraDPoPConfig {
+  signProof: (input: OrchestraDPoPProofInput) => Promise<string> | string;
+}
+
 export interface DPoPKeyPair {
   readonly algorithm: DPoPAlgorithm;
   readonly privateKey: CryptoKey;
