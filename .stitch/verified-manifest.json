@@ -5,102 +5,103 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "14c5a943edb2beefafb5d6a0aba539ffecf8af71",
-  "base_tree_sha": "8f843c68cd6c290462be19ccd7bf62c4b2fd2652",
-  "diff_digest_sha256": "c88916dbd3e1290669b177e6d0d2dbe6aca354b75bf5069d7c85638ad9a75328",
+  "base_sha": "f15d7c231375ff7fa8fd2d105466f8971496d38e",
+  "base_tree_sha": "6b0954d8fbca3ec35c000fa9bab836b59705d6ea",
+  "diff_digest_sha256": "c7223088ee1d157a0ba0829fa725fd36a1d430aeb68626807e858f8ae962746c",
   "checks": [
-    "verify-gate"
+    "check-file-budgets",
+    "check-test-complexity",
+    "go-test-race-sdk-cli-arch",
+    "go-vet",
+    "make-build",
+    "npm-test-orchestra-sdk",
+    "revive"
   ],
   "changed_files": [
     {
-      "path": "cmd/chef-server/revocation_mirror_test.go",
-      "status": "M",
-      "sha256": "4865ed292898dae996042d55f1a8c1ffd5c900ec308cfe854da34028306f3e46"
-    },
-    {
-      "path": "configs/valkey-acl.json",
-      "status": "M",
-      "sha256": "dd213b9703f19710a8f7462a1acb6a7902e35463c22f081e1d298c7eb9a22f9f"
-    },
-    {
-      "path": "internal/auth/denylist.go",
-      "status": "M",
-      "sha256": "66a3481c76829bb04921c20fa9a5299ea34c4ef623105c0d171f2e1a4ae41a44"
-    },
-    {
-      "path": "internal/auth/lua/auth_revocation_revoke_jti.lua",
-      "status": "M",
-      "sha256": "db56e65c6f699642df3fc5a9452e67e94358227fb0caa2db660a71d4b9b1dd8c"
-    },
-    {
-      "path": "internal/auth/lua/auth_revocation_revoke_subject.lua",
-      "status": "M",
-      "sha256": "49af20e434c72219354683dcbd6fcf690ff913a4a94ac2ee99a5753cf9b4885c"
-    },
-    {
-      "path": "internal/auth/lua/auth_revocation_unrevoke_subject.lua",
-      "status": "M",
-      "sha256": "75ce744363a55c8fa3407c67614d2afd6af7e3b6a41585078fe0eadfff98f394"
-    },
-    {
-      "path": "internal/auth/revocation_bench_test.go",
+      "path": "cmd/chef-cli/dpop_help_test.go",
       "status": "A",
-      "sha256": "d89d291731275c196f2fb714d87c636b16b4752af3c51e3e58b81fd8fbf4d691"
+      "sha256": "5afde180deb255e978ae20bf2384fbe9b7b0e06f10b5b9ad353e558e9f9d663d"
     },
     {
-      "path": "internal/auth/revocation_delta.go",
+      "path": "cmd/chef-cli/main.go",
+      "status": "M",
+      "sha256": "5e232939d85378a391bc3f7da8338e448b38c92382416088f74345509a1c82c7"
+    },
+    {
+      "path": "cmd/chef-runner/attempt.go",
+      "status": "M",
+      "sha256": "ddbee54149238a66003258dfe0413c7ea937e5675ca9170983e3e4dc793e405f"
+    },
+    {
+      "path": "cmd/chef-runner/dpop_flag_test.go",
       "status": "A",
-      "sha256": "f39b324731added74da69f62f14a839921fced62bf5e77612cfae1cf02a9f4d9"
+      "sha256": "ceea02b77489edbd258df8bb105e5582f00db7abafbddc7ae028081eb2e042ac"
     },
     {
-      "path": "internal/auth/revocation_delta_test.go",
+      "path": "cmd/chef-runner/enroll.go",
+      "status": "M",
+      "sha256": "f338a102ef4ba370082d7c84e4bb208a029d7e2243a353f8d79bc0475722943f"
+    },
+    {
+      "path": "cmd/chef-runner/flags.go",
+      "status": "M",
+      "sha256": "6978ad01a22cca52f9dc354bccecd2db38974f5d71f6ed7b8ae59822393fed52"
+    },
+    {
+      "path": "cmd/chef-runner/usage.go",
+      "status": "M",
+      "sha256": "734cc82f5090fcf12d69c780c4c30c33ffc0b22be1e53e8ff82805c5b4712804"
+    },
+    {
+      "path": "configs/systemd/chef-runner.env.example",
+      "status": "M",
+      "sha256": "04a2cfff94ce2e72767328cd1ea70be1008635f7b27d0ba659ff57498514e6b4"
+    },
+    {
+      "path": "packages/orchestra-sdk/README.md",
+      "status": "M",
+      "sha256": "db842e6ceebac1b069ac2040c2897fe4fe57e0236204cc522d33a4f49ccb7f8b"
+    },
+    {
+      "path": "packages/orchestra-sdk/src/dpop.ts",
       "status": "A",
-      "sha256": "8c8248efc8f825caade207723f72fc35654028aaa49d54fae5319351b7bc426e"
+      "sha256": "fd4a80ba383a6b52564c32c7475085e7c70b58f228c8bb7099a9576b009c31b9"
     },
     {
-      "path": "internal/auth/revocation_metrics.go",
-      "status": "M",
-      "sha256": "80fea169a0f830fdaa50cd2f6e49cb0c7514652071ea4f87dea1531319004047"
-    },
-    {
-      "path": "internal/auth/revocation_sync.go",
-      "status": "M",
-      "sha256": "91e5e81b8244a6ecc7ff83360148721f6d0b5ed9d0f24ffe30499c7db195ca05"
-    },
-    {
-      "path": "internal/auth/revocation_sync_edge_test.go",
+      "path": "packages/orchestra-sdk/src/errors.ts",
       "status": "A",
-      "sha256": "cea5ec6afc5c2443a84edcad8b5753ad03c9119f000f83cd2893e81658a6b544"
+      "sha256": "ebce43c805d52f4e828909e2383e192b5dbdb8f8dc3b8c7170636317abaaccd8"
     },
     {
-      "path": "internal/auth/revocation_valkey.go",
+      "path": "packages/orchestra-sdk/src/index.ts",
       "status": "M",
-      "sha256": "0bf962b54d6919771cae86966017f5139e2bb49f610463eef702607af985760c"
+      "sha256": "b5e65235684b633950c5f3333ce6664c808318c15588f239167bad9ad70a6e79"
     },
     {
-      "path": "internal/auth/revocation_valkey_fake_stream_test.go",
+      "path": "packages/orchestra-sdk/tests/orchestra-sdk.test.mjs",
+      "status": "M",
+      "sha256": "8244a6f7d776842d970e80b79285d034af563632cd05815dd1a353b56baddfad"
+    },
+    {
+      "path": "pkg/sdk/auth_transport.go",
       "status": "A",
-      "sha256": "57b7c5135d5a485e6c606478e3f35c16df61841eb61bd2e0e1a675fcc9016804"
+      "sha256": "14c7a228107a073291e8c0028e1367275a4f27678b994d5e3eaa58450e613df5"
     },
     {
-      "path": "internal/auth/revocation_valkey_fake_test.go",
-      "status": "M",
-      "sha256": "29e7ed241f39ed2813c9f54070b1f44865eb5206fa547eba4aad0d2cdba73e89"
-    },
-    {
-      "path": "internal/auth/revocation_valkey_parity_test.go",
+      "path": "pkg/sdk/dpop_test.go",
       "status": "A",
-      "sha256": "14afc69f7d1b383cb847192539b61fa38042469880a4ebfaf1851de86abfa02e"
+      "sha256": "2ed280901974360880e7b488a3197895fed0ac28ea940c34319168a858e2f3aa"
     },
     {
-      "path": "internal/auth/revocation_valkey_test.go",
+      "path": "pkg/sdk/sdk.go",
       "status": "M",
-      "sha256": "7283e2dc4af5c77abca5df9887877340e7b9306e9b5934c113566c113495b3cb"
+      "sha256": "1bc2ab01e6e787c93f901c0104e78b1ad521cc5e3aaa811f39d876776c18b038"
     },
     {
-      "path": "internal/bootstrap/acl_test.go",
+      "path": "tools/check-file-budgets/baseline.json",
       "status": "M",
-      "sha256": "e34326cfdd55f00f5a9c9cfbfd20df7364853f90dd09a1ebef349a3ca5974073"
+      "sha256": "c9d3909d44361a555d6e7d3090e3475ac94d81d26de2df98f50a05ab6e34e082"
     }
   ],
   "proof_artifacts": [

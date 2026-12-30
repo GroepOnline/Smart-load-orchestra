@@ -8,7 +8,7 @@
   "functions": {},
   "structs": {
     "cmd/chef-runner:runnerFlags": {
-      "fields": 50,
+      "fields": 43,
       "sync_primitives": 0,
       "methods": 2
     },

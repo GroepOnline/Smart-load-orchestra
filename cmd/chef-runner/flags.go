@@ -5,6 +5,46 @@ import (
 	"io"
 )
 
+type oauthFlags struct {
+	tokenURL         *string
+	clientID         *string
+	clientSecretFile *string
+	privateKeyFile   *string
+	privateKeyID     *string
+	dpopKeyFile      *string
+	authMethod       *string
+	resource         *string
+	scope            *string
+}
+
+func registerOAuthFlags(fs *flag.FlagSet) oauthFlags {
+	return oauthFlags{
+		tokenURL:         fs.String("oauth-token-url", "", "OAuth 2.0 POST /oauth/token endpoint (env: CHEF_AUTH_TOKEN_URL)"),
+		clientID:         fs.String("oauth-client-id", "", "OAuth client ID (env: CHEF_AUTH_CLIENT_ID)"),
+		clientSecretFile: fs.String("oauth-client-secret-file", "", "OAuth client secret file for client_credentials (env: CHEF_AUTH_CLIENT_SECRET_FILE)"),
+		privateKeyFile:   fs.String("oauth-private-key-file", "", "PEM signing key file for private_key_jwt (env: CHEF_AUTH_PRIVATE_KEY_FILE)"),
+		privateKeyID:     fs.String("oauth-private-key-id", "", "optional JWS kid for private_key_jwt (env: CHEF_AUTH_PRIVATE_KEY_ID)"),
+		dpopKeyFile:      fs.String("oauth-dpop-key-file", "", "PEM signing key file for RFC 9449 DPoP proofs (env: CHEF_AUTH_DPOP_KEY_FILE)"),
+		authMethod:       fs.String("oauth-auth-method", "", "OAuth token auth method: private_key_jwt or client_credentials (env: CHEF_AUTH_METHOD)"),
+		resource:         fs.String("oauth-resource", "", "optional OAuth RFC 8707 resource parameter (env: CHEF_AUTH_RESOURCE)"),
+		scope:            fs.String("oauth-scope", "", "optional OAuth scope parameter (env: CHEF_AUTH_SCOPE)"),
+	}
+}
+
+func (f oauthFlags) input() oauthCLIInput {
+	return oauthCLIInput{
+		tokenURL:         *f.tokenURL,
+		clientID:         *f.clientID,
+		clientSecretFile: *f.clientSecretFile,
+		privateKeyFile:   *f.privateKeyFile,
+		privateKeyID:     *f.privateKeyID,
+		dpopKeyFile:      *f.dpopKeyFile,
+		authMethod:       *f.authMethod,
+		resource:         *f.resource,
+		scope:            *f.scope,
+	}
+}
+
 type runnerFlags struct {
 	showVersion            *bool
 	checkPSI               *bool
@@ -14,6 +54,7 @@ type runnerFlags struct {
 	daemonMode             *bool
 	enroll                 enrollFlags
 	artifacts              artifactFlags
+	oauth                  oauthFlags
 	deriveJobCommand       *bool
 	workspaceRoot          *string
 	gitBaseURL             *string
@@ -44,14 +85,6 @@ type runnerFlags struct {
 	nodeEndpoints          *string
 	systemID               *string
 	tokenFile              *string
-	oauthTokenURL          *string
-	oauthClientID          *string
-	oauthClientSecretFile  *string
-	oauthPrivateKeyFile    *string
-	oauthPrivateKeyID      *string
-	oauthAuthMethod        *string
-	oauthResource          *string
-	oauthScope             *string
 	cpuMillis              *int64
 	memoryBytes            *int64
 	diskBytes              *int64
@@ -59,16 +92,7 @@ type runnerFlags struct {
 }
 
 func (f runnerFlags) oauthInput() oauthCLIInput {
-	return oauthCLIInput{
-		tokenURL:         *f.oauthTokenURL,
-		clientID:         *f.oauthClientID,
-		clientSecretFile: *f.oauthClientSecretFile,
-		privateKeyFile:   *f.oauthPrivateKeyFile,
-		privateKeyID:     *f.oauthPrivateKeyID,
-		authMethod:       *f.oauthAuthMethod,
-		resource:         *f.oauthResource,
-		scope:            *f.oauthScope,
-	}
+	return f.oauth.input()
 }
 
 func (f runnerFlags) derivationInput() derivationCLIInput {
@@ -134,14 +158,7 @@ func newRunnerFlagSet(stderr io.Writer) (*flag.FlagSet, runnerFlags) {
 		nodeEndpoints:          fs.String("node-endpoints", "", "ordered comma-separated control endpoints"),
 		systemID:               fs.String("system-id", "", "bound System identifier"),
 		tokenFile:              fs.String("token-file", "", "file containing the static node bearer JWT (fallback when OAuth is unset)"),
-		oauthTokenURL:          fs.String("oauth-token-url", "", "OAuth 2.0 POST /oauth/token endpoint (env: CHEF_AUTH_TOKEN_URL)"),
-		oauthClientID:          fs.String("oauth-client-id", "", "OAuth client ID (env: CHEF_AUTH_CLIENT_ID)"),
-		oauthClientSecretFile:  fs.String("oauth-client-secret-file", "", "OAuth client secret file for client_credentials (env: CHEF_AUTH_CLIENT_SECRET_FILE)"),
-		oauthPrivateKeyFile:    fs.String("oauth-private-key-file", "", "PEM signing key file for private_key_jwt (env: CHEF_AUTH_PRIVATE_KEY_FILE)"),
-		oauthPrivateKeyID:      fs.String("oauth-private-key-id", "", "optional JWS kid for private_key_jwt (env: CHEF_AUTH_PRIVATE_KEY_ID)"),
-		oauthAuthMethod:        fs.String("oauth-auth-method", "", "OAuth token auth method: private_key_jwt or client_credentials (env: CHEF_AUTH_METHOD)"),
-		oauthResource:          fs.String("oauth-resource", "", "optional OAuth RFC 8707 resource parameter (env: CHEF_AUTH_RESOURCE)"),
-		oauthScope:             fs.String("oauth-scope", "", "optional OAuth scope parameter (env: CHEF_AUTH_SCOPE)"),
+		oauth:                  registerOAuthFlags(fs),
 		cpuMillis:              fs.Int64("cpu-millis", 0, "runner CPU capacity in millicores"),
 		memoryBytes:            fs.Int64("memory-bytes", 0, "runner memory capacity in bytes"),
 		diskBytes:              fs.Int64("disk-bytes", 0, "runner disk capacity in bytes"),
