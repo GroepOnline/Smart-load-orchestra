@@ -349,7 +349,17 @@ func LogRequests(logger *slog.Logger) func(http.Handler) http.Handler {
 					slog.Duration("duration", time.Since(start)),
 				}
 				if span := SpanFromContext(r.Context()); span != nil {
-					attrs = append(attrs, slog.String("trace_id", span.TraceID()))
+					traceID := span.TraceID()
+					spanID := span.Context().SpanIDHex()
+					attrs = append(attrs,
+						slog.String("trace_id", traceID),
+						slog.String("span_id", spanID),
+						slog.String("dd.trace_id", traceID),
+						slog.String("dd.span_id", spanID),
+					)
+				}
+				if reqID := RequestIDFromContext(r.Context()); reqID != "" {
+					attrs = append(attrs, slog.String("request_id", reqID))
 				}
 				logger.LogAttrs(r.Context(), levelForStatus(recorder.status), "http request", attrs...)
 				if recovered != nil {

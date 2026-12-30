@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/pkg/httpclient"
 )
 
 // W3C Trace Context propagation and a minimal OTLP/HTTP JSON exporter. The
@@ -41,6 +43,77 @@ const (
 var defaultExportBuffer = 64
 
 type spanContextKey struct{}
+type requestIDContextKey struct{}
+
+func init() {
+	httpclient.RegisterContextHeaderInjector(InjectTraceHeaders)
+}
+
+// WithSpanContext attaches a Span carrying sc to ctx so downstream HTTP
+// clients and async dispatchers can continue the W3C trace.
+func WithSpanContext(ctx context.Context, sc SpanContext) context.Context {
+	return context.WithValue(ctx, spanContextKey{}, &Span{ctx: sc})
+}
+
+// WithRequestID stores a validated request identifier in ctx.
+func WithRequestID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, requestIDContextKey{}, id)
+}
+
+// RequestIDFromContext returns the request identifier stored in ctx, if any.
+func RequestIDFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	id, _ := ctx.Value(requestIDContextKey{}).(string)
+	return id
+}
+
+func isValidRequestID(s string) bool {
+	if len(s) == 0 || len(s) > 64 {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		if !isAlphaNum && c != '-' && c != '_' {
+			return false
+		}
+	}
+	return true
+}
+
+// ResolveRequestID validates an incoming X-Request-Id header or generates a
+// fresh 128-bit lowercase hex identifier when absent or invalid.
+func ResolveRequestID(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if isValidRequestID(trimmed) {
+		return trimmed
+	}
+	var b [16]byte
+	randomBytes(b[:])
+	return hex.EncodeToString(b[:])
+}
+
+// InjectTraceHeaders writes W3C traceparent, tracestate, and X-Request-Id from
+// ctx into h without overwriting headers already set by the caller.
+func InjectTraceHeaders(ctx context.Context, h http.Header) {
+	if ctx == nil || h == nil {
+		return
+	}
+	if span := SpanFromContext(ctx); span != nil {
+		sc := span.Context()
+		if h.Get("traceparent") == "" {
+			h.Set("traceparent", sc.Traceparent())
+		}
+		if sc.Tracestate != "" && h.Get("tracestate") == "" {
+			h.Set("tracestate", sc.Tracestate)
+		}
+	}
+	if reqID := RequestIDFromContext(ctx); reqID != "" && h.Get("X-Request-Id") == "" {
+		h.Set("X-Request-Id", reqID)
+	}
+}
 
 // SpanContext carries the W3C trace identifiers for one server span.
 type SpanContext struct {
@@ -318,8 +391,11 @@ func Trace(exporter *Exporter) func(http.Handler) http.Handler {
 				name:  r.Method + " " + r.URL.Path,
 				start: time.Now(),
 			}
+			reqID := ResolveRequestID(r.Header.Get("X-Request-Id"))
 			ctx := context.WithValue(r.Context(), spanContextKey{}, span)
+			ctx = WithRequestID(ctx, reqID)
 			w.Header().Set("traceparent", spanCtx.Traceparent())
+			w.Header().Set("X-Request-Id", reqID)
 			recorder := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 			next.ServeHTTP(recorder, r.WithContext(ctx))
 			span.end = time.Now()

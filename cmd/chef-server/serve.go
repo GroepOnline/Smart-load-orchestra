@@ -189,11 +189,19 @@ func newOTLPExporter(cfg serverConfig) (*observability.Exporter, error) {
 	if err != nil {
 		return nil, err
 	}
+	envName := strings.TrimSpace(os.Getenv("DD_ENV"))
+	if envName == "" {
+		envName = strings.TrimSpace(os.Getenv("SENTRY_ENVIRONMENT"))
+	}
+	if envName == "" {
+		envName = strings.TrimSpace(os.Getenv("OTEL_DEPLOYMENT_ENVIRONMENT"))
+	}
 	return observability.NewExporter(observability.ExporterConfig{
 		Endpoint:       cfg.otlp,
 		Client:         client,
 		ServiceName:    "chef-server",
 		ServiceVersion: version,
+		Environment:    envName,
 		ExportTimeout:  cfg.otlpTimeout,
 	})
 }

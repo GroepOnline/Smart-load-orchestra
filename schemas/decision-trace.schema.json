@@ -628,6 +628,17 @@
         "reason"
       ],
       "additionalProperties": false
+    },
+    "traceparent": {
+      "type": "string",
+      "minLength": 55,
+      "maxLength": 128,
+      "description": "Originating W3C Trace Context traceparent header for async distributed trace continuity."
+    },
+    "tracestate": {
+      "type": "string",
+      "maxLength": 512,
+      "description": "Originating sanitized W3C Trace Context tracestate header."
     }
   },
   "required": [

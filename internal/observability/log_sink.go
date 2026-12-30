@@ -28,12 +28,13 @@ var allowedDatadogSites = map[string]struct{}{
 
 // LogRecord is a structured log event queued for asynchronous external export.
 type LogRecord struct {
-	Time    time.Time
-	Level   slog.Level
-	Message string
-	TraceID string
-	SpanID  string
-	Attrs   map[string]any
+	Time      time.Time
+	Level     slog.Level
+	Message   string
+	TraceID   string
+	SpanID    string
+	RequestID string
+	Attrs     map[string]any
 }
 
 // LogSink is the asynchronous structured log delivery contract implemented by
@@ -68,6 +69,7 @@ type OTLPLogsConfig struct {
 	Headers        map[string]string
 	ServiceName    string
 	ServiceVersion string
+	Environment    string
 	Client         Doer
 	Buffer         int
 	ExportTimeout  time.Duration
@@ -153,8 +155,9 @@ func NewOTLPLogExporter(cfg OTLPLogsConfig) (*LogExporter, error) {
 		service = defaultLogServiceName
 	}
 	version := strings.TrimSpace(cfg.ServiceVersion)
+	environment := strings.TrimSpace(cfg.Environment)
 	marshal := func(rec LogRecord) ([]byte, error) {
-		return marshalOTLPLog(rec, service, version)
+		return marshalOTLPLog(rec, service, version, environment)
 	}
 	return newLogExporter(cfg.Client, endpoint, headers, cfg.Buffer, cfg.ExportTimeout, marshal), nil
 }
@@ -210,11 +213,12 @@ func (e *LogExporter) Emit(record LogRecord) {
 		return
 	}
 	scrubbed := LogRecord{
-		Time:    record.Time,
-		Level:   record.Level,
-		Message: ScrubString(record.Message),
-		TraceID: record.TraceID,
-		SpanID:  record.SpanID,
+		Time:      record.Time,
+		Level:     record.Level,
+		Message:   ScrubString(record.Message),
+		TraceID:   record.TraceID,
+		SpanID:    record.SpanID,
+		RequestID: record.RequestID,
 	}
 	if len(record.Attrs) > 0 {
 		scrubbed.Attrs = scrubAnyMap(record.Attrs)
@@ -339,6 +343,9 @@ func (h *teeLogHandler) Handle(ctx context.Context, r slog.Record) error {
 	if span := SpanFromContext(ctx); span != nil {
 		rec.TraceID = span.TraceID()
 		rec.SpanID = span.Context().SpanIDHex()
+	}
+	if reqID := RequestIDFromContext(ctx); reqID != "" {
+		rec.RequestID = reqID
 	}
 	for _, sink := range h.sinks {
 		sink.Emit(rec)
