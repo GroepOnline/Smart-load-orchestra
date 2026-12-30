@@ -160,7 +160,9 @@ jobs:
 	}); err == nil {
 		t.Fatal("expected ResolveNamedWorkflowArtifactInputs to fail closed when pattern matches no path in named upload")
 	}
+}
 
+func TestWorkflowArtifactNamedDownloadGlobOverlap(t *testing.T) {
 	// Named download without pattern must deduplicate repeated paths across
 	// multiple upstream uploads sharing the same artifact name.
 	deduped, err := ResolveNamedWorkflowArtifactInputs([]PortableWorkflowArtifactDownload{{
@@ -175,15 +177,20 @@ jobs:
 	}
 
 	// Named download glob partially overlapping an upload glob (e.g. a/*.js vs a/b*)
-	// must be accepted, while disjoint globs (e.g. a/*.js vs a/*.ts) must fail closed.
+	// must be narrowed to the exact overlap (a/b*.js) rather than widening to a/b*,
+	// while disjoint globs (e.g. a/*.js vs a/*.ts) must fail closed.
 	partialOverlap, err := ResolveNamedWorkflowArtifactInputs([]PortableWorkflowArtifactDownload{{
 		Name:  "js-bundle",
 		Input: domain.ArtifactInput{Path: "a/b*", Dest: "in/js", Required: true},
 	}}, []PortableWorkflowArtifactUpload{
 		{Name: "js-bundle", Paths: []string{"a/*.js"}},
+		{Name: "other-bundle", Paths: []string{"a/bar.txt"}},
 	})
-	if err != nil || len(partialOverlap) != 1 || partialOverlap[0].Path != "a/b*" || partialOverlap[0].Dest != "in/js" {
-		t.Fatalf("ResolveNamedWorkflowArtifactInputs(partial glob overlap) = (%+v, %v), want [a/b* -> in/js]", partialOverlap, err)
+	if err != nil || len(partialOverlap) != 1 || partialOverlap[0].Path != "a/b*.js" || partialOverlap[0].Dest != "in/js" {
+		t.Fatalf("ResolveNamedWorkflowArtifactInputs(partial glob overlap) = (%+v, %v), want [a/b*.js -> in/js]", partialOverlap, err)
+	}
+	if matchWorkflowArtifactPattern(partialOverlap[0].Path, "a/bar.txt") || !matchWorkflowArtifactPattern(partialOverlap[0].Path, "a/bar.js") {
+		t.Fatalf("narrowed overlap %q must match a/bar.js and reject a/bar.txt", partialOverlap[0].Path)
 	}
 	if _, err := ResolveNamedWorkflowArtifactInputs([]PortableWorkflowArtifactDownload{{
 		Name:  "js-bundle",
@@ -192,6 +199,42 @@ jobs:
 		{Name: "js-bundle", Paths: []string{"a/*.js"}},
 	}); err == nil {
 		t.Fatal("expected disjoint globs (a/*.ts vs a/*.js) to fail closed")
+	}
+}
+
+func TestGlobAtomsIntersectUnicodeRanges(t *testing.T) {
+	if got, ok := intersectGlobAtoms("[α-ω]", "[μ-ώ]"); !ok || got != "[μ-ω]" {
+		t.Fatalf("intersectGlobAtoms([α-ω], [μ-ώ]) = (%q, %v), want ([μ-ω], true)", got, ok)
+	}
+	if _, ok := intersectGlobAtoms("[α-γ]", "[δ-ζ]"); ok {
+		t.Fatal("expected disjoint Greek Unicode ranges [α-γ] and [δ-ζ] not to intersect")
+	}
+	if got, ok := intersectGlobAtoms("[^a-z]", "[α-ω]"); !ok || got != "[α-ω]" {
+		t.Fatalf("intersectGlobAtoms([^a-z], [α-ω]) = (%q, %v), want ([α-ω], true)", got, ok)
+	}
+	if _, ok := intersectGlobAtoms("[^α-ω]", "[α-ω]"); ok {
+		t.Fatal("expected [^α-ω] and [α-ω] not to intersect")
+	}
+	if got, ok := intersectGlobAtoms("é", "[à-ÿ]"); !ok || got != "é" {
+		t.Fatalf("intersectGlobAtoms(é, [à-ÿ]) = (%q, %v), want (é, true)", got, ok)
+	}
+
+	resolved, err := ResolveNamedWorkflowArtifactInputs([]PortableWorkflowArtifactDownload{{
+		Name:  "i18n",
+		Input: domain.ArtifactInput{Path: "a/[β-δ]*.js", Dest: "in/i18n", Required: true},
+	}}, []PortableWorkflowArtifactUpload{
+		{Name: "i18n", Paths: []string{"a/[α-γ]*.js"}},
+	})
+	if err != nil || len(resolved) != 1 || resolved[0].Path != "a/[β-γ]*.js" {
+		t.Fatalf("ResolveNamedWorkflowArtifactInputs(unicode range overlap) = (%+v, %v), want [a/[β-γ]*.js]", resolved, err)
+	}
+	if _, err := ResolveNamedWorkflowArtifactInputs([]PortableWorkflowArtifactDownload{{
+		Name:  "i18n",
+		Input: domain.ArtifactInput{Path: "a/[δ-ζ]*.js", Dest: "in/i18n", Required: true},
+	}}, []PortableWorkflowArtifactUpload{
+		{Name: "i18n", Paths: []string{"a/[α-γ]*.js"}},
+	}); err == nil {
+		t.Fatal("expected disjoint Unicode glob ranges to fail closed")
 	}
 }
 

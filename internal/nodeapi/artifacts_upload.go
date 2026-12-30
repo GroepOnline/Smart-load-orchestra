@@ -132,7 +132,10 @@ func (s *credentialService) CommitArtifact(ctx context.Context, sysID, attemptID
 		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
 		return CommittedArtifact{}, 0, nil, err
 	}
-	_ = c.HDel(ctx, pendingKey, uploadID).Err()
+	if err := c.HDel(ctx, pendingKey, uploadID).Err(); err != nil {
+		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
+		return CommittedArtifact{}, 0, nil, fmt.Errorf("nodeapi: delete pending artifact: %w", err)
+	}
 	committed := CommittedArtifact{
 		ArtifactPath: pending.ArtifactPath,
 		SHA256:       verifiedSHA,
@@ -283,6 +286,10 @@ func (s *credentialService) verifyAndResolveArtifactMetadata(ctx context.Context
 			return "", 0, fmt.Errorf("%w: artifact %q size_bytes was neither bound in presigned PUT conditions nor verified against storage", ErrUnprocessable, pending.ArtifactPath)
 		}
 		verifiedSize = pending.SizeBytes
+		hasSize = true
+	}
+	if !hasSize {
+		return "", 0, fmt.Errorf("%w: artifact %q size_bytes could not be verified", ErrUnprocessable, pending.ArtifactPath)
 	}
 	return verifiedSHA, verifiedSize, nil
 }

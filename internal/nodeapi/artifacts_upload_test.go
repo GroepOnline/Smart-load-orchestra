@@ -16,6 +16,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/storage"
+	"github.com/redis/go-redis/v9"
 )
 
 type stubArtifactVerifier struct {
@@ -252,6 +253,14 @@ func TestPresignArtifactIndexesPutWithRetentionAndSkipsGet(t *testing.T) {
 			}, nil
 		},
 	}
+	env.svc.deps.ArtifactVerifier = &stubArtifactVerifier{
+		fn: func(_ context.Context, _ ArtifactVerifyRequest) (VerifiedArtifact, error) {
+			return VerifiedArtifact{
+				ContentLength:    128,
+				HasContentLength: true,
+			}, nil
+		},
+	}
 
 	artKey, err := redisstore.PoolAttemptArtifactsKey(poolID, attemptID)
 	if err != nil {
@@ -316,7 +325,178 @@ func TestPresignArtifactIndexesPutWithRetentionAndSkipsGet(t *testing.T) {
 		rec.JobID != jobID ||
 		rec.TenantID != "tenant-art" ||
 		rec.TrustTier != "trusted" ||
+		rec.SizeBytes != 128 ||
 		!rec.RecordedAt.Equal(env.clock.Now().UTC()) {
 		t.Fatalf("unexpected artifact record: %+v", rec)
 	}
+}
+
+func TestCommitArtifactRejectsUnknownSize(t *testing.T) {
+	ctx := context.Background()
+	env := newNodeTestEnv(t)
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+	jobID, _ := seedAttemptPolicyEntities(t, env, poolID, "tenant-art", "trusted", true, []string{"github-app"})
+	attID := env.id(t, domain.KindAttempt)
+	offerTestAttempt(t, env.store, poolID, sysID, attID, jobID)
+	h := testHandler(t, env, sysID)
+	claim := doJSON(t, h, http.MethodPost, "/v1/node/"+sysID+"/leases/claim", map[string]any{"attempt_id": attID}, map[string]string{"Idempotency-Key": "claim-nosize"})
+	if claim.Code != http.StatusOK {
+		t.Fatalf("claim status=%d body=%s", claim.Code, claim.Body.String())
+	}
+	var att Attempt
+	if err := json.Unmarshal(claim.Body.Bytes(), &att); err != nil {
+		t.Fatal(err)
+	}
+	env.svc.deps.Presigner = &stubArtifactPresigner{
+		fn: func(_ context.Context, req ArtifactPresignRequest) (PresignedArtifact, error) {
+			headers := map[string]string{}
+			if req.HasSizeBytes {
+				headers["Content-Length"] = strconv.FormatInt(req.SizeBytes, 10)
+			}
+			return PresignedArtifact{
+				URL:        "https://s3.local/put/" + req.ArtifactPath,
+				ExpiresAt:  env.clock.Now().UTC().Add(5 * time.Minute),
+				Headers:    headers,
+				StorageKey: "trusted/" + req.TenantID + "/" + req.ArtifactPath,
+			}, nil
+		},
+	}
+
+	// Case 1: no verifier and no client size_bytes must fail closed instead of committing 0.
+	putNoSize := []byte(`{"artifact_path":"dist/unknown.bin","method":"PUT"}`)
+	p1, status, _, err := env.svc.PresignArtifact(ctx, sysID, attID, att.FenceToken, "dist/unknown.bin", http.MethodPut, "presign-nosize-1", putNoSize)
+	if err != nil || status != http.StatusOK {
+		t.Fatalf("presign=(%d,%v), want 200", status, err)
+	}
+	c1Body, _ := json.Marshal(map[string]any{"artifact_path": "dist/unknown.bin", "upload_id": p1.UploadID})
+	if _, _, _, err := env.svc.CommitArtifact(ctx, sysID, attID, att.FenceToken, "dist/unknown.bin", p1.UploadID, "commit-nosize-1", c1Body); !errors.Is(err, ErrUnprocessable) {
+		t.Fatalf("expected ErrUnprocessable when neither storage nor client supplies size_bytes, got %v", err)
+	}
+
+	// Case 2: verifier omits ContentLength and client omits size_bytes must also fail closed.
+	env.svc.deps.ArtifactVerifier = &stubArtifactVerifier{
+		fn: func(_ context.Context, _ ArtifactVerifyRequest) (VerifiedArtifact, error) {
+			return VerifiedArtifact{HasContentLength: false}, nil
+		},
+	}
+	if _, _, _, err := env.svc.CommitArtifact(ctx, sysID, attID, att.FenceToken, "dist/unknown.bin", p1.UploadID, "commit-nosize-2", c1Body); !errors.Is(err, ErrUnprocessable) {
+		t.Fatalf("expected ErrUnprocessable when verifier omits ContentLength, got %v", err)
+	}
+
+	artKey, err := redisstore.PoolAttemptArtifactsKey(poolID, attID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.fake.mu.Lock()
+	count := len(env.fake.db[artKey])
+	env.fake.mu.Unlock()
+	if count != 0 {
+		t.Fatalf("unknown-size commits must not write artifact index, got %d entries", count)
+	}
+
+	// Case 3: explicit bound 0-byte artifact is still allowed.
+	env.svc.deps.ArtifactVerifier = nil
+	putZero := []byte(`{"artifact_path":"dist/empty.bin","method":"PUT","size_bytes":0}`)
+	pZero, status, _, err := env.svc.PresignArtifact(ctx, sysID, attID, att.FenceToken, "dist/empty.bin", http.MethodPut, "presign-zero", putZero)
+	if err != nil || status != http.StatusOK {
+		t.Fatalf("presign zero=(%d,%v), want 200", status, err)
+	}
+	cZeroBody, _ := json.Marshal(map[string]any{"artifact_path": "dist/empty.bin", "upload_id": pZero.UploadID})
+	committed, status, _, err := env.svc.CommitArtifact(ctx, sysID, attID, att.FenceToken, "dist/empty.bin", pZero.UploadID, "commit-zero", cZeroBody)
+	if err != nil || status != http.StatusOK || committed.SizeBytes != 0 {
+		t.Fatalf("commit explicit zero-byte artifact=(%d,%+v,%v), want 200 size=0", status, committed, err)
+	}
+}
+
+func TestCommitArtifactSurfacesHDelErrorAndAllowsRetry(t *testing.T) {
+	ctx := context.Background()
+	env := newNodeTestEnv(t)
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+	jobID, _ := seedAttemptPolicyEntities(t, env, poolID, "tenant-art", "trusted", true, []string{"github-app"})
+	attID := env.id(t, domain.KindAttempt)
+	offerTestAttempt(t, env.store, poolID, sysID, attID, jobID)
+	h := testHandler(t, env, sysID)
+	claim := doJSON(t, h, http.MethodPost, "/v1/node/"+sysID+"/leases/claim", map[string]any{"attempt_id": attID}, map[string]string{"Idempotency-Key": "claim-hdel"})
+	if claim.Code != http.StatusOK {
+		t.Fatalf("claim status=%d body=%s", claim.Code, claim.Body.String())
+	}
+	var att Attempt
+	if err := json.Unmarshal(claim.Body.Bytes(), &att); err != nil {
+		t.Fatal(err)
+	}
+	env.svc.deps.Presigner = &stubArtifactPresigner{
+		fn: func(_ context.Context, req ArtifactPresignRequest) (PresignedArtifact, error) {
+			return PresignedArtifact{
+				URL:        "https://s3.local/put/" + req.ArtifactPath,
+				ExpiresAt:  env.clock.Now().UTC().Add(5 * time.Minute),
+				Headers:    map[string]string{"Content-Length": "42"},
+				StorageKey: "trusted/" + req.TenantID + "/" + req.ArtifactPath,
+			}, nil
+		},
+	}
+
+	putBody := []byte(`{"artifact_path":"dist/app.bin","method":"PUT","size_bytes":42}`)
+	p, status, _, err := env.svc.PresignArtifact(ctx, sysID, attID, att.FenceToken, "dist/app.bin", http.MethodPut, "presign-hdel", putBody)
+	if err != nil || status != http.StatusOK {
+		t.Fatalf("presign=(%d,%v), want 200", status, err)
+	}
+	pendingKey, err := redisstore.PoolAttemptPendingArtifactsKey(poolID, attID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failHDel := true
+	origSlots := env.svc.deps.Slots
+	env.svc.deps.Slots = &hdelFailSlots{
+		SlotClientProvider: origSlots,
+		targetKey:          pendingKey,
+		fail:               &failHDel,
+	}
+	defer func() { env.svc.deps.Slots = origSlots }()
+
+	commitBody, _ := json.Marshal(map[string]any{"artifact_path": "dist/app.bin", "upload_id": p.UploadID})
+	if _, _, _, err := env.svc.CommitArtifact(ctx, sysID, attID, att.FenceToken, "dist/app.bin", p.UploadID, "commit-hdel", commitBody); err == nil || !strings.Contains(err.Error(), "delete pending artifact") {
+		t.Fatalf("expected HDel error to be surfaced, got %v", err)
+	}
+
+	// Once HDel recovers, retrying with the same Idempotency-Key succeeds and cleans up pending state.
+	failHDel = false
+	committed, status, _, err := env.svc.CommitArtifact(ctx, sysID, attID, att.FenceToken, "dist/app.bin", p.UploadID, "commit-hdel", commitBody)
+	if err != nil || status != http.StatusOK || committed.SizeBytes != 42 {
+		t.Fatalf("retry CommitArtifact=(%d,%+v,%v), want 200 size=42", status, committed, err)
+	}
+	env.fake.mu.Lock()
+	_, stillPending := env.fake.db[pendingKey][p.UploadID]
+	env.fake.mu.Unlock()
+	if stillPending {
+		t.Fatalf("pending upload %q should be deleted after successful retry", p.UploadID)
+	}
+}
+
+type hdelFailSlots struct {
+	redisstore.SlotClientProvider
+	targetKey string
+	fail      *bool
+}
+
+func (w *hdelFailSlots) Cmdable(ctx context.Context, key string) (redis.Cmdable, error) {
+	c, err := w.SlotClientProvider.Cmdable(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	return &hdelFailCmdable{Cmdable: c, targetKey: w.targetKey, fail: w.fail}, nil
+}
+
+type hdelFailCmdable struct {
+	redis.Cmdable
+	targetKey string
+	fail      *bool
+}
+
+func (c *hdelFailCmdable) HDel(ctx context.Context, key string, fields ...string) *redis.IntCmd {
+	if *c.fail && key == c.targetKey {
+		cmd := redis.NewIntCmd(ctx)
+		cmd.SetErr(errors.New("simulated hdel failure"))
+		return cmd
+	}
+	return c.Cmdable.HDel(ctx, key, fields...)
 }

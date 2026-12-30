@@ -4,7 +4,6 @@ import (
 	"net/http"
 
 	nodehttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/node"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/problem"
 )
 
 func (t *transport) PresignArtifact(w http.ResponseWriter, r *http.Request, attId string, params nodehttp.PresignArtifactParams) {
@@ -71,13 +70,13 @@ func (t *transport) PresignUpstreamArtifacts(w http.ResponseWriter, r *http.Requ
 		writeProblem(w, err)
 		return
 	}
-	resp, err := t.svc.PresignUpstreamArtifacts(r.Context(), sub, attId, params.XFenceToken, UpstreamArtifactRequest{
+	_, status, out, err := t.svc.PresignUpstreamArtifacts(r.Context(), sub, attId, params.XFenceToken, UpstreamArtifactRequest{
 		UpstreamJobID: body.UpstreamJobId,
 		ArtifactPath:  body.ArtifactPath,
-	})
+	}, params.IdempotencyKey, raw)
 	if err != nil {
 		writeProblem(w, err)
 		return
 	}
-	problem.WriteJSON(w, http.StatusOK, resp)
+	writeRaw(w, status, out)
 }

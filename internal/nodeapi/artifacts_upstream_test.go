@@ -63,10 +63,12 @@ func TestPresignUpstreamArtifactsLeaseFencedAndTenantScoped(t *testing.T) {
 			}, nil
 		},
 	}
+	var downloadPresignCalls int
 	env.svc.deps.DownloadPresigner = &stubDownloadPresigner{
 		fn: func(_ context.Context, req telemetryapi.ArtifactDownloadRequest) (telemetryapi.PresignedArtifactDownload, error) {
+			downloadPresignCalls++
 			return telemetryapi.PresignedArtifactDownload{
-				URL:       "https://s3.local/get/" + req.AttemptID + "/" + req.ArtifactPath,
+				URL:       "https://s3.local/get/" + req.AttemptID + "/" + req.ArtifactPath + "?n=" + strconv.Itoa(downloadPresignCalls),
 				ExpiresAt: env.clock.Now().UTC().Add(5 * time.Minute),
 			}, nil
 		},
@@ -170,29 +172,63 @@ func TestPresignUpstreamArtifactsLeaseFencedAndTenantScoped(t *testing.T) {
 	if len(resp.Items) != 1 || resp.Items[0].ArtifactPath != "dist/app.tar.gz" || resp.Items[0].SHA256 != digestHex || resp.Items[0].SizeBytes != 14 {
 		t.Fatalf("unexpected upstream response: %+v", resp.Items)
 	}
+	assertUpstreamArtifactIdempotencyReplay(t, h, downAttID, upJobID, downAtt.FenceToken, rec.Body.String(), &downloadPresignCalls)
 
 	// Non-direct upstream job must fail closed with ErrForbidden.
-	if _, err := env.svc.PresignUpstreamArtifacts(ctx, sysID, downAttID, downAtt.FenceToken, UpstreamArtifactRequest{
+	if _, _, _, err := env.svc.PresignUpstreamArtifacts(ctx, sysID, downAttID, downAtt.FenceToken, UpstreamArtifactRequest{
 		UpstreamJobID: unrelatedJobID,
 		ArtifactPath:  "dist/*.tar.gz",
-	}); !errors.Is(err, ErrForbidden) {
+	}, "idem-upstream-unrelated", nil); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("expected ErrForbidden for unrelated upstream, got %v", err)
 	}
 
 	// Cross-tenant upstream job must fail closed with ErrForbidden.
-	if _, err := env.svc.PresignUpstreamArtifacts(ctx, sysID, downAttID, downAtt.FenceToken, UpstreamArtifactRequest{
+	if _, _, _, err := env.svc.PresignUpstreamArtifacts(ctx, sysID, downAttID, downAtt.FenceToken, UpstreamArtifactRequest{
 		UpstreamJobID: otherTenantJobID,
 		ArtifactPath:  "dist/*.tar.gz",
-	}); !errors.Is(err, ErrForbidden) {
+	}, "idem-upstream-cross-tenant", nil); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("expected ErrForbidden for cross-tenant upstream, got %v", err)
 	}
 
 	// Wrong fence token must fail closed with ErrConflict.
-	if _, err := env.svc.PresignUpstreamArtifacts(ctx, sysID, downAttID, downAtt.FenceToken+99, UpstreamArtifactRequest{
+	if _, _, _, err := env.svc.PresignUpstreamArtifacts(ctx, sysID, downAttID, downAtt.FenceToken+99, UpstreamArtifactRequest{
 		UpstreamJobID: upJobID,
 		ArtifactPath:  "dist/*.tar.gz",
-	}); !errors.Is(err, ErrConflict) {
+	}, "idem-upstream-stale-fence", nil); !errors.Is(err, ErrConflict) {
 		t.Fatalf("expected ErrConflict for stale fence, got %v", err)
+	}
+}
+
+func assertUpstreamArtifactIdempotencyReplay(t *testing.T, h http.Handler, downAttID, upJobID string, fence int64, wantBody string, presignCalls *int) {
+	t.Helper()
+	if *presignCalls != 1 {
+		t.Fatalf("downloadPresignCalls=%d, want 1", *presignCalls)
+	}
+	replayRec := doJSON(t, h, http.MethodPost, "/v1/node/attempts/"+downAttID+"/artifacts/upstream", map[string]any{
+		"upstream_job_id": upJobID,
+		"artifact_path":   "dist/*.tar.gz",
+	}, map[string]string{
+		"Idempotency-Key": "idem-upstream-1",
+		"X-Fence-Token":   strconv.FormatInt(fence, 10),
+	})
+	if replayRec.Code != http.StatusOK {
+		t.Fatalf("upstream replay status=%d body=%s", replayRec.Code, replayRec.Body.String())
+	}
+	if replayRec.Body.String() != wantBody {
+		t.Fatalf("replayed body=%s, want %s", replayRec.Body.String(), wantBody)
+	}
+	if *presignCalls != 1 {
+		t.Fatalf("replay re-invoked DownloadPresigner: calls=%d, want 1", *presignCalls)
+	}
+	conflictRec := doJSON(t, h, http.MethodPost, "/v1/node/attempts/"+downAttID+"/artifacts/upstream", map[string]any{
+		"upstream_job_id": upJobID,
+		"artifact_path":   "dist/*.bin",
+	}, map[string]string{
+		"Idempotency-Key": "idem-upstream-1",
+		"X-Fence-Token":   strconv.FormatInt(fence, 10),
+	})
+	if conflictRec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("idempotency mismatch status=%d body=%s, want 422", conflictRec.Code, conflictRec.Body.String())
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"path"
 	"slices"
 	"strings"
@@ -83,25 +84,45 @@ func isLowerHex64(s string) bool {
 
 // PresignUpstreamArtifacts returns lease-fenced read-only presigned GET URLs
 // and stored SHA-256 digests for artifacts uploaded by a direct upstream
-// dependency job's latest attempt within the same tenant.
-func (s *Service) PresignUpstreamArtifacts(ctx context.Context, sysID, attemptID string, fence int64, req UpstreamArtifactRequest) (UpstreamArtifactDownloadsResponse, error) {
+// dependency job's latest attempt within the same tenant, deduplicated by
+// Idempotency-Key.
+func (s *Service) PresignUpstreamArtifacts(ctx context.Context, sysID, attemptID string, fence int64, req UpstreamArtifactRequest, idemKey string, rawBody []byte) (UpstreamArtifactDownloadsResponse, int, []byte, error) {
 	if s.deps.DownloadPresigner == nil {
-		return UpstreamArtifactDownloadsResponse{}, ErrNotImplemented
+		return UpstreamArtifactDownloadsResponse{}, 0, nil, ErrNotImplemented
 	}
 	if err := validateUpstreamArtifactRequest(req); err != nil {
-		return UpstreamArtifactDownloadsResponse{}, err
+		return UpstreamArtifactDownloadsResponse{}, 0, nil, err
 	}
-	sys, err := s.systemAndPool(ctx, sysID)
+	if len(rawBody) == 0 {
+		encoded, err := json.Marshal(req)
+		if err != nil {
+			return UpstreamArtifactDownloadsResponse{}, 0, nil, fmt.Errorf("nodeapi: encode upstream artifact request: %w", err)
+		}
+		rawBody = encoded
+	}
+	m := attemptMutation{scope: "upstream-artifacts/" + attemptID, key: idemKey, raw: rawBody}
+	rec, err := s.beginAttemptMutation(ctx, &m, sysID, attemptID, false)
 	if err != nil {
-		return UpstreamArtifactDownloadsResponse{}, err
+		return UpstreamArtifactDownloadsResponse{}, rec.StatusCode, rec.Body, err
 	}
-	att, err := s.readAttempt(ctx, sys.PoolID, attemptID)
+	if err := s.validateLiveAttemptLease(m.before, sysID, fence); err != nil {
+		if rec.Outcome != redisstore.IdemReplay {
+			s.abortIdem(ctx, m.scope, m.key, m.raw)
+		}
+		return UpstreamArtifactDownloadsResponse{}, 0, nil, err
+	}
+	if rec.Outcome == redisstore.IdemReplay {
+		return replayUpstreamArtifacts(rec)
+	}
+	resp, err := s.presignUpstreamArtifactsFresh(ctx, m.before, req)
 	if err != nil {
-		return UpstreamArtifactDownloadsResponse{}, err
+		s.abortIdem(ctx, m.scope, m.key, m.raw)
+		return UpstreamArtifactDownloadsResponse{}, 0, nil, err
 	}
-	if err := s.validateLiveAttemptLease(att, sysID, fence); err != nil {
-		return UpstreamArtifactDownloadsResponse{}, err
-	}
+	return s.commitUpstreamArtifacts(ctx, m, resp)
+}
+
+func (s *Service) presignUpstreamArtifactsFresh(ctx context.Context, att Attempt, req UpstreamArtifactRequest) (UpstreamArtifactDownloadsResponse, error) {
 	job, err := s.loadJobForUpstreamAccess(ctx, att.JobID)
 	if err != nil {
 		return UpstreamArtifactDownloadsResponse{}, err
@@ -150,6 +171,27 @@ func (s *Service) PresignUpstreamArtifacts(ctx context.Context, sysID, attemptID
 		})
 	}
 	return UpstreamArtifactDownloadsResponse{Items: items}, nil
+}
+
+func replayUpstreamArtifacts(rec redisstore.IdempotencyRecord) (UpstreamArtifactDownloadsResponse, int, []byte, error) {
+	var replayed UpstreamArtifactDownloadsResponse
+	if err := json.Unmarshal(rec.Body, &replayed); err != nil {
+		return UpstreamArtifactDownloadsResponse{}, 0, nil, ErrConflict
+	}
+	return replayed, rec.StatusCode, rec.Body, nil
+}
+
+func (s *Service) commitUpstreamArtifacts(ctx context.Context, m attemptMutation, resp UpstreamArtifactDownloadsResponse) (UpstreamArtifactDownloadsResponse, int, []byte, error) {
+	body, err := json.Marshal(resp)
+	if err != nil {
+		s.abortIdem(ctx, m.scope, m.key, m.raw)
+		return UpstreamArtifactDownloadsResponse{}, 0, nil, err
+	}
+	if err := s.commitIdem(ctx, m.scope, m.key, m.raw, http.StatusOK, body); err != nil {
+		s.abortIdem(ctx, m.scope, m.key, m.raw)
+		return UpstreamArtifactDownloadsResponse{}, 0, nil, err
+	}
+	return resp, http.StatusOK, body, nil
 }
 
 func validateUpstreamArtifactRequest(req UpstreamArtifactRequest) error {
