@@ -25,8 +25,19 @@ const (
 	RevocationResumedKey = "{auth}:revocation:resumed"
 	// RevocationJTIsKey stores active jti/sid revocations in the {auth} slot.
 	RevocationJTIsKey = "{auth}:revocation:jtis"
+	// RevocationSubjectsExpKey stores expiry-scored subject revocations in the {auth} slot.
+	RevocationSubjectsExpKey = "{auth}:revocation:subjects:exp"
+	// RevocationResumedExpKey stores expiry-scored resume watermarks in the {auth} slot.
+	RevocationResumedExpKey = "{auth}:revocation:resumed:exp"
+	// RevocationJTIsExpKey stores expiry-scored jti/sid revocations in the {auth} slot.
+	RevocationJTIsExpKey = "{auth}:revocation:jtis:exp"
+	// RevocationChangesKey stores the bounded incremental revocation delta stream in the {auth} slot.
+	RevocationChangesKey = "{auth}:revocation:changes"
 	// RevocationWebhookKeyPrefix prefixes SHA-256 webhook-id replay markers in the {auth} slot.
 	RevocationWebhookKeyPrefix = "{auth}:revocation:webhook:"
+
+	// DefaultRevocationChangesMaxLen bounds the approximate length of the {auth}:revocation:changes stream.
+	DefaultRevocationChangesMaxLen = 4096
 )
 
 //go:embed lua/auth_revocation_revoke_subject.lua
@@ -68,21 +79,23 @@ const (
 // ValkeyRevocationConfig configures a Valkey-backed revocation store operating
 // within the single {auth}:revocation:* hash-tag slot.
 type ValkeyRevocationConfig struct {
-	Slots      redisstore.SlotClientProvider
-	WritePin   redisstore.Pin
-	MaxEntries int
-	Timeout    time.Duration
-	Now        func() time.Time
+	Slots         redisstore.SlotClientProvider
+	WritePin      redisstore.Pin
+	MaxEntries    int
+	ChangesMaxLen int
+	Timeout       time.Duration
+	Now           func() time.Time
 }
 
 // ValkeyRevocationStore persists subject revocations, resume watermarks,
 // jti/sid revocations, and webhook-id replay markers in Valkey under {auth}:revocation:*.
 type ValkeyRevocationStore struct {
-	slots      redisstore.SlotClientProvider
-	writePin   redisstore.Pin
-	maxEntries int
-	timeout    time.Duration
-	now        func() time.Time
+	slots         redisstore.SlotClientProvider
+	writePin      redisstore.Pin
+	maxEntries    int
+	changesMaxLen int
+	timeout       time.Duration
+	now           func() time.Time
 }
 
 // NewValkeyRevocationStore validates cfg and returns a ValkeyRevocationStore.
@@ -100,16 +113,21 @@ func NewValkeyRevocationStore(cfg ValkeyRevocationConfig) (*ValkeyRevocationStor
 	if maxEntries <= 0 {
 		maxEntries = DefaultDenylistMaxEntries
 	}
+	changesMaxLen := cfg.ChangesMaxLen
+	if changesMaxLen <= 0 {
+		changesMaxLen = DefaultRevocationChangesMaxLen
+	}
 	nowFn := cfg.Now
 	if nowFn == nil {
 		nowFn = time.Now
 	}
 	return &ValkeyRevocationStore{
-		slots:      cfg.Slots,
-		writePin:   cfg.WritePin,
-		maxEntries: maxEntries,
-		timeout:    cfg.Timeout,
-		now:        nowFn,
+		slots:         cfg.Slots,
+		writePin:      cfg.WritePin,
+		maxEntries:    maxEntries,
+		changesMaxLen: changesMaxLen,
+		timeout:       cfg.Timeout,
+		now:           nowFn,
 	}, nil
 }
 
@@ -137,8 +155,17 @@ func (s *ValkeyRevocationStore) RevokeSubjectAt(ctx context.Context, sub string,
 	expMs := now.Add(ttl).UnixMilli()
 	evSec, evNsec := encodeEventTimestamp(eventAt)
 
-	keys := []string{RevocationEpochKey, RevocationSubjectsKey, RevocationResumedKey, RevocationJTIsKey}
-	args := []any{nowMs, expMs, evSec, evNsec, s.maxEntries, sub}
+	keys := []string{
+		RevocationEpochKey,
+		RevocationSubjectsKey,
+		RevocationResumedKey,
+		RevocationJTIsKey,
+		RevocationSubjectsExpKey,
+		RevocationResumedExpKey,
+		RevocationJTIsExpKey,
+		RevocationChangesKey,
+	}
+	args := []any{nowMs, expMs, evSec, evNsec, s.maxEntries, sub, s.changesMaxLen}
 	raw, err := s.slots.Run(opCtx, scriptRevokeSubject, keys, args, s.writePin)
 	if err != nil {
 		return false, false, 0, fmt.Errorf("auth: revoke subject in valkey: %w", err)
@@ -170,8 +197,15 @@ func (s *ValkeyRevocationStore) UnrevokeSubjectAt(ctx context.Context, sub strin
 	}
 	evSec, evNsec := encodeEventTimestamp(eventAt)
 
-	keys := []string{RevocationEpochKey, RevocationSubjectsKey, RevocationResumedKey}
-	args := []any{nowMs, ttlMs, evSec, evNsec, s.maxEntries, sub}
+	keys := []string{
+		RevocationEpochKey,
+		RevocationSubjectsKey,
+		RevocationResumedKey,
+		RevocationSubjectsExpKey,
+		RevocationResumedExpKey,
+		RevocationChangesKey,
+	}
+	args := []any{nowMs, ttlMs, evSec, evNsec, s.maxEntries, sub, s.changesMaxLen}
 	raw, err := s.slots.Run(opCtx, scriptUnrevokeSubject, keys, args, s.writePin)
 	if err != nil {
 		return false, false, 0, fmt.Errorf("auth: unrevoke subject in valkey: %w", err)
@@ -199,8 +233,15 @@ func (s *ValkeyRevocationStore) RevokeJTI(ctx context.Context, jti string, ttl t
 	nowMs := now.UnixMilli()
 	expMs := now.Add(ttl).UnixMilli()
 
-	keys := []string{RevocationEpochKey, RevocationSubjectsKey, RevocationJTIsKey}
-	args := []any{nowMs, expMs, s.maxEntries, jti}
+	keys := []string{
+		RevocationEpochKey,
+		RevocationSubjectsKey,
+		RevocationJTIsKey,
+		RevocationSubjectsExpKey,
+		RevocationJTIsExpKey,
+		RevocationChangesKey,
+	}
+	args := []any{nowMs, expMs, s.maxEntries, jti, s.changesMaxLen}
 	raw, err := s.slots.Run(opCtx, scriptRevokeJTI, keys, args, s.writePin)
 	if err != nil {
 		return false, 0, fmt.Errorf("auth: revoke jti in valkey: %w", err)
@@ -257,6 +298,7 @@ func (s *ValkeyRevocationStore) Snapshot(ctx context.Context) (RevocationSnapsho
 	subjectsCmd := pipe.HGetAll(opCtx, RevocationSubjectsKey)
 	resumedCmd := pipe.HGetAll(opCtx, RevocationResumedKey)
 	jtisCmd := pipe.HGetAll(opCtx, RevocationJTIsKey)
+	streamHeadCmd := pipe.XRevRangeN(opCtx, RevocationChangesKey, "+", "-", 1)
 	_, _ = pipe.Exec(opCtx)
 
 	epoch, err := parseEpochCmd(epochCmd)
@@ -275,10 +317,15 @@ func (s *ValkeyRevocationStore) Snapshot(ctx context.Context) (RevocationSnapsho
 	if err != nil {
 		return RevocationSnapshot{}, fmt.Errorf("auth: read revocation jtis: %w", err)
 	}
+	streamID, err := parseStreamHeadID(streamHeadCmd)
+	if err != nil {
+		return RevocationSnapshot{}, err
+	}
 
 	now := s.now()
 	return RevocationSnapshot{
 		Epoch:     epoch,
+		StreamID:  streamID,
 		Subjects:  decodeSubjectMap(rawSubjects, now),
 		ResumedAt: decodeSubjectMap(rawResumed, now),
 		JTIs:      decodeJTIMap(rawJTIs, now),

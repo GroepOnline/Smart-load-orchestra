@@ -22,20 +22,32 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
+type fakeStreamEntry struct {
+	id     string
+	fields []string
+}
+
 type fakeRevocationValkey struct {
-	mu       sync.Mutex
-	epoch    int64
-	subjects map[string]string
-	resumed  map[string]string
-	jtis     map[string]string
-	webhooks map[string]time.Time
-	now      func() time.Time
-	failRun  error
-	failRead error
-	failSet  error
-	lastPin  redisstore.Pin
-	ln       net.Listener
-	client   *redis.Client
+	mu             sync.Mutex
+	epoch          int64
+	streamSeq      int64
+	changes        []fakeStreamEntry
+	disableStream  bool
+	subjects       map[string]string
+	resumed        map[string]string
+	jtis           map[string]string
+	webhooks       map[string]time.Time
+	now            func() time.Time
+	failRun        error
+	failRead       error
+	failSet        error
+	lastPin        redisstore.Pin
+	hgetallCount   int
+	xrangeCount    int
+	xrevrangeCount int
+	bytesSent      int64
+	ln             net.Listener
+	client         *redis.Client
 }
 
 func newFakeRevocationValkey(t *testing.T, now func() time.Time) *fakeRevocationValkey {
@@ -108,6 +120,7 @@ func (f *fakeRevocationValkey) dispatchRESP(conn net.Conn, cmd []string) {
 	case "HGETALL":
 		f.mu.Lock()
 		failErr := f.failRead
+		f.hgetallCount++
 		var src map[string]string
 		switch cmd[1] {
 		case RevocationSubjectsKey:
@@ -131,7 +144,15 @@ func (f *fakeRevocationValkey) dispatchRESP(conn net.Conn, cmd []string) {
 		for _, item := range pairs {
 			fmt.Fprintf(&b, "$%d\r\n%s\r\n", len(item), item)
 		}
-		_, _ = conn.Write([]byte(b.String()))
+		resp := b.String()
+		f.mu.Lock()
+		f.bytesSent += int64(len(resp))
+		f.mu.Unlock()
+		_, _ = conn.Write([]byte(resp))
+	case "XREVRANGE":
+		f.handleXRevRange(conn, cmd)
+	case "XRANGE":
+		f.handleXRange(conn, cmd)
 	case "SET":
 		f.mu.Lock()
 		failErr := f.failSet
@@ -226,8 +247,11 @@ func (f *fakeRevocationValkey) runRevokeSubjectLocked(args []any) (any, error) {
 	if evSec != 0 || evNsec != 0 {
 		ev = time.Unix(evSec, evNsec).UTC()
 	}
+	prevSubs := cloneStringMap(f.subjects)
+	prevJTIs := cloneStringMap(f.jtis)
 	tmp := f.snapshotDenylistLocked(args[4].(int), now)
-	revoked, ok := tmp.revokeSubjectAt(args[5].(string), exp.Sub(now), ev)
+	sub := args[5].(string)
+	revoked, ok := tmp.revokeSubjectAt(sub, exp.Sub(now), ev)
 	if !ok {
 		return []any{int64(0), int64(0), f.epoch}, nil
 	}
@@ -236,6 +260,22 @@ func (f *fakeRevocationValkey) runRevokeSubjectLocked(args []any) (any, error) {
 	}
 	f.syncFromDenylistLocked(tmp)
 	f.epoch++
+	if !f.disableStream {
+		entry := tmp.subjects[sub]
+		s, n := encodeEventTimestamp(entry.eventAt)
+		fields := []string{
+			"ep", strconv.FormatInt(f.epoch, 10),
+			"op", string(RevocationOpSubjectSet),
+			"k", sub,
+			"exp", strconv.FormatInt(entry.expiresAt.UnixMilli(), 10),
+			"es", strconv.FormatInt(s, 10),
+			"en", strconv.FormatInt(n, 10),
+		}
+		if ek, et := diffEvicted(prevSubs, f.subjects, prevJTIs, f.jtis, now); ek != "" {
+			fields = append(fields, "ek", ek, "et", et)
+		}
+		f.appendChangeLocked(fields, intArg(args, 6, DefaultRevocationChangesMaxLen))
+	}
 	return []any{int64(1), int64(1), f.epoch}, nil
 }
 
@@ -247,13 +287,44 @@ func (f *fakeRevocationValkey) runUnrevokeSubjectLocked(args []any) (any, error)
 	if evSec != 0 || evNsec != 0 {
 		ev = time.Unix(evSec, evNsec).UTC()
 	}
+	prevRes := cloneStringMap(f.resumed)
 	tmp := f.snapshotDenylistLocked(args[4].(int), now)
-	cleared, ok := tmp.unrevokeSubjectAt(args[5].(string), ttl, ev)
+	sub := args[5].(string)
+	cleared, ok := tmp.unrevokeSubjectAt(sub, ttl, ev)
 	if !ok {
 		return []any{int64(0), int64(0), f.epoch}, nil
 	}
 	f.syncFromDenylistLocked(tmp)
 	f.epoch++
+	if !f.disableStream {
+		clStr := "0"
+		if cleared {
+			clStr = "1"
+		}
+		fields := []string{
+			"ep", strconv.FormatInt(f.epoch, 10),
+			"op", string(RevocationOpSubjectDel),
+			"k", sub,
+			"cl", clStr,
+			"es", strconv.FormatInt(evSec, 10),
+			"en", strconv.FormatInt(evNsec, 10),
+		}
+		if resEntry, exists := tmp.resumedAt[sub]; exists {
+			rs, rn := encodeEventTimestamp(resEntry.eventAt)
+			fields = append(fields,
+				"rexp", strconv.FormatInt(resEntry.expiresAt.UnixMilli(), 10),
+				"res", strconv.FormatInt(rs, 10),
+				"ren", strconv.FormatInt(rn, 10),
+			)
+		}
+		for k := range prevRes {
+			if _, still := f.resumed[k]; !still && k != sub {
+				fields = append(fields, "ek", k, "et", "res")
+				break
+			}
+		}
+		f.appendChangeLocked(fields, intArg(args, 6, DefaultRevocationChangesMaxLen))
+	}
 	clearedInt := int64(0)
 	if cleared {
 		clearedInt = 1
@@ -264,12 +335,29 @@ func (f *fakeRevocationValkey) runUnrevokeSubjectLocked(args []any) (any, error)
 func (f *fakeRevocationValkey) runRevokeJTILocked(args []any) (any, error) {
 	now := time.UnixMilli(args[0].(int64)).UTC()
 	exp := time.UnixMilli(args[1].(int64)).UTC()
+	prevJTIs := cloneStringMap(f.jtis)
 	tmp := f.snapshotDenylistLocked(args[2].(int), now)
-	if !tmp.RevokeJTI(args[3].(string), exp.Sub(now)) {
+	jti := args[3].(string)
+	if !tmp.RevokeJTI(jti, exp.Sub(now)) {
 		return []any{int64(0), f.epoch}, nil
 	}
 	f.syncFromDenylistLocked(tmp)
 	f.epoch++
+	if !f.disableStream {
+		fields := []string{
+			"ep", strconv.FormatInt(f.epoch, 10),
+			"op", string(RevocationOpJTISet),
+			"k", jti,
+			"exp", strconv.FormatInt(tmp.jtis[jti].UnixMilli(), 10),
+		}
+		for k := range prevJTIs {
+			if _, still := f.jtis[k]; !still && k != jti {
+				fields = append(fields, "ek", k, "et", "jti")
+				break
+			}
+		}
+		f.appendChangeLocked(fields, intArg(args, 4, DefaultRevocationChangesMaxLen))
+	}
 	return []any{int64(1), f.epoch}, nil
 }
 

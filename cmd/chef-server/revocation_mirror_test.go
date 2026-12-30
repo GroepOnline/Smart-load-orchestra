@@ -150,6 +150,15 @@ func (f *fakeServerRevocationPin) dispatch(conn net.Conn, cmd []string) {
 		f.webhooks[cmd[1]] = now.Add(ttl)
 		f.mu.Unlock()
 		_, _ = conn.Write([]byte("+OK\r\n"))
+	case "XREVRANGE", "XRANGE":
+		f.mu.Lock()
+		failRead := f.failRead
+		f.mu.Unlock()
+		if failRead != nil {
+			_, _ = fmt.Fprintf(conn, "-ERR %s\r\n", failRead.Error())
+			return
+		}
+		_, _ = conn.Write([]byte("*0\r\n"))
 	case "DEL":
 		f.mu.Lock()
 		deleted := 0

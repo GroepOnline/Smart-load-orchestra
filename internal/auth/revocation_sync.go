@@ -35,6 +35,7 @@ type RevocationSyncer struct {
 	mu            sync.Mutex
 	hydrated      bool
 	lastEpoch     int64
+	lastStreamID  string
 	lastSuccessAt time.Time
 	staleAlerted  bool
 	started       bool
@@ -83,12 +84,13 @@ func (s *RevocationSyncer) Hydrate(ctx context.Context) error {
 		s.recordError(ctx, err)
 		return err
 	}
-	s.applySnapshot(snap)
+	s.applySnapshot(snap, false)
 	return nil
 }
 
-// SyncOnce checks the Valkey revocation epoch and refreshes the local mirror
-// whenever the epoch has changed or initial hydration has not yet completed.
+// SyncOnce checks the Valkey revocation epoch and applies incremental stream
+// deltas when the epoch advances, falling back to a full Snapshot only on cold
+// start, epoch reset, stream gap, or pre-stream rolling-upgrade writes.
 func (s *RevocationSyncer) SyncOnce(ctx context.Context) error {
 	if s == nil {
 		return errors.New("auth: nil revocation syncer")
@@ -99,25 +101,76 @@ func (s *RevocationSyncer) SyncOnce(ctx context.Context) error {
 		return err
 	}
 	s.mu.Lock()
-	needsRefresh := !s.hydrated || epoch != s.lastEpoch
+	hydrated := s.hydrated
+	lastEpoch := s.lastEpoch
+	lastStreamID := s.lastStreamID
 	s.mu.Unlock()
 
-	if needsRefresh {
-		snap, snapErr := s.store.Snapshot(ctx)
-		if snapErr != nil {
-			s.recordError(ctx, snapErr)
-			return snapErr
-		}
-		s.applySnapshot(snap)
+	if !hydrated {
+		return s.refreshSnapshot(ctx, false)
+	}
+	if epoch == lastEpoch {
+		now := s.now()
+		s.mu.Lock()
+		s.lastSuccessAt = now
+		s.staleAlerted = false
+		s.mu.Unlock()
+		s.metrics.RecordSyncSuccess(epoch, s.denylist.Len(), false, now)
 		return nil
+	}
+	if epoch < lastEpoch || lastStreamID == "" {
+		return s.refreshSnapshot(ctx, true)
+	}
+	return s.syncDeltaOrFallback(ctx, lastEpoch, lastStreamID, epoch)
+}
+
+func (s *RevocationSyncer) syncDeltaOrFallback(ctx context.Context, lastEpoch int64, lastStreamID string, targetEpoch int64) error {
+	const maxDeltaPages = 32
+	cursor := lastStreamID
+	appliedEpoch := lastEpoch
+
+	for range maxDeltaPages {
+		events, nextID, gap, err := s.store.ReadChanges(ctx, cursor, defaultRevocationDeltaBatch)
+		if err != nil {
+			s.recordError(ctx, err)
+			return err
+		}
+		if gap || len(events) == 0 {
+			break
+		}
+		if events[0].Epoch != appliedEpoch+1 {
+			break
+		}
+		s.denylist.ApplyDelta(events)
+		cursor = nextID
+		appliedEpoch = events[len(events)-1].Epoch
+		if appliedEpoch >= targetEpoch || len(events) < defaultRevocationDeltaBatch {
+			break
+		}
+	}
+
+	if appliedEpoch < targetEpoch {
+		return s.refreshSnapshot(ctx, true)
 	}
 
 	now := s.now()
 	s.mu.Lock()
+	s.lastEpoch = appliedEpoch
+	s.lastStreamID = cursor
 	s.lastSuccessAt = now
 	s.staleAlerted = false
 	s.mu.Unlock()
-	s.metrics.RecordSyncSuccess(epoch, s.denylist.Len(), false, now)
+	s.metrics.RecordDeltaSyncSuccess(appliedEpoch, s.denylist.Len(), now)
+	return nil
+}
+
+func (s *RevocationSyncer) refreshSnapshot(ctx context.Context, fallback bool) error {
+	snap, err := s.store.Snapshot(ctx)
+	if err != nil {
+		s.recordError(ctx, err)
+		return err
+	}
+	s.applySnapshot(snap, fallback)
 	return nil
 }
 
@@ -197,15 +250,23 @@ func (s *RevocationSyncer) runLoop(ctx context.Context) {
 	}
 }
 
-func (s *RevocationSyncer) applySnapshot(snap RevocationSnapshot) {
+func (s *RevocationSyncer) applySnapshot(snap RevocationSnapshot, fallback bool) {
 	s.denylist.ReplaceSnapshot(snap)
+	streamID := snap.StreamID
+	if streamID == "" {
+		streamID = revocationStreamZeroID
+	}
 	now := s.now()
 	s.mu.Lock()
 	s.hydrated = true
 	s.lastEpoch = snap.Epoch
+	s.lastStreamID = streamID
 	s.lastSuccessAt = now
 	s.staleAlerted = false
 	s.mu.Unlock()
+	if fallback {
+		s.metrics.RecordSnapshotFallback()
+	}
 	s.metrics.RecordSyncSuccess(snap.Epoch, s.denylist.Len(), true, now)
 }
 
