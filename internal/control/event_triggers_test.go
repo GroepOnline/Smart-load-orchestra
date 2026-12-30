@@ -2,9 +2,11 @@ package control
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
 func TestEventTriggerCRUDAndWebhookEvaluation(t *testing.T) {
@@ -360,5 +362,93 @@ func TestDispatchInternalEventTriggersAdvancesPastPermanentFailure(t *testing.T)
 	admitted2, dispatchErr2 := h.svc.DispatchInternalEventTriggers(ctx, 20)
 	if dispatchErr2 != nil || admitted2 != 0 {
 		t.Fatalf("expected clean second pass after cursor advance, got admitted=%d err=%v", admitted2, dispatchErr2)
+	}
+}
+
+func TestDispatchInternalEventTriggersBoundedTransientRetryAndNoDoubleCount(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	poolID, sourceID, profileID := seedSchedulePrereqs(t, h, 50)
+
+	// Trigger 1 (single-job) succeeds on job.dependency_failed.
+	if _, _, err := h.svc.CreateEventTrigger(ctx, MutateOptions{IdempotencyKey: "ok-sibling"}, domain.EventTrigger{
+		Name:        "ok-sibling",
+		TenantID:    "tenant-a",
+		Enabled:     true,
+		EventSource: domain.EventTriggerSourceInternalEvent,
+		EventTypes:  []string{"job.dependency_failed"},
+		JobTemplate: domain.ScheduleJobTemplate{
+			TenantID: "tenant-a", PoolID: poolID, SourceID: sourceID, ProfileID: profileID,
+			Priority: 10, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1,
+		},
+	}); err != nil {
+		t.Fatalf("CreateEventTrigger(sibling): %v", err)
+	}
+	// Trigger 2 (workflow) hits beforeBatchAdmission transient failure on job.dependency_failed.
+	if _, _, err := h.svc.CreateEventTrigger(ctx, MutateOptions{IdempotencyKey: "transient-wf"}, domain.EventTrigger{
+		Name:        "transient-wf",
+		TenantID:    "tenant-a",
+		Enabled:     true,
+		EventSource: domain.EventTriggerSourceInternalEvent,
+		EventTypes:  []string{"job.dependency_failed"},
+		WorkflowTemplate: &domain.WorkflowTemplate{
+			Steps: []domain.WorkflowStepTemplate{{
+				StepID: "s1", TenantID: "tenant-a", PoolID: poolID, SourceID: sourceID, ProfileID: profileID,
+				Priority: 10, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1,
+			}},
+		},
+	}); err != nil {
+		t.Fatalf("CreateEventTrigger(wf): %v", err)
+	}
+	// Trigger 3 handles a subsequent event on the same shard.
+	if _, _, err := h.svc.CreateEventTrigger(ctx, MutateOptions{IdempotencyKey: "next-ev"}, domain.EventTrigger{
+		Name:        "next-ev",
+		TenantID:    "tenant-a",
+		Enabled:     true,
+		EventSource: domain.EventTriggerSourceInternalEvent,
+		EventTypes:  []string{"job.failed"},
+		JobTemplate: domain.ScheduleJobTemplate{
+			TenantID: "tenant-a", PoolID: poolID, SourceID: sourceID, ProfileID: profileID,
+			Priority: 10, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1,
+		},
+	}); err != nil {
+		t.Fatalf("CreateEventTrigger(next): %v", err)
+	}
+
+	h.store.beforeBatchAdmission = func(_ string, _ []redisstore.JobBatchAdmissionEntry) error {
+		return errors.New("injected transient batch error")
+	}
+
+	for _, ev := range []domain.Event{
+		{ID: "evt_01J00000000000000000000021", Type: "job.dependency_failed", Shard: 0, Data: map[string]any{"tenant_id": "tenant-a"}},
+		{ID: "evt_01J00000000000000000000022", Type: "job.failed", Shard: 0, Data: map[string]any{"tenant_id": "tenant-a"}},
+	} {
+		if err := h.store.Append(ctx, ev); err != nil {
+			t.Fatalf("Append(%s): %v", ev.ID, err)
+		}
+	}
+
+	// Passes 1..2 hold the cursor for retry and MUST NOT double-count already-admitted sibling jobs.
+	for pass := 1; pass < defaultMaxEventTriggerTransientRetries; pass++ {
+		admitted, err := h.svc.DispatchInternalEventTriggers(ctx, 20)
+		if err == nil {
+			t.Fatalf("pass %d: expected transient error", pass)
+		}
+		if admitted != 0 {
+			t.Fatalf("pass %d: admitted = %d, want 0 while event is held for retry", pass, admitted)
+		}
+	}
+	// Pass 3 reaches the retry bound, advances past ev1 (counting its 1 admitted sibling job once), and processes ev2 (+1).
+	admittedFinal, err := h.svc.DispatchInternalEventTriggers(ctx, 20)
+	if err == nil {
+		t.Fatal("final retry pass: expected transient error from ev1")
+	}
+	if admittedFinal != 2 {
+		t.Fatalf("final retry pass: admitted = %d, want 2 (1 sibling from ev1 + 1 from ev2)", admittedFinal)
+	}
+	// Subsequent pass is clean because the shard is no longer stalled on ev1.
+	admittedAfter, err := h.svc.DispatchInternalEventTriggers(ctx, 20)
+	if err != nil || admittedAfter != 0 {
+		t.Fatalf("after unblocking shard: admitted=%d err=%v, want 0, nil", admittedAfter, err)
 	}
 }

@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -325,5 +326,18 @@ func TestWorkflowConcurrentDispatchCannotRunRootBeforeBatchCommit(t *testing.T) 
 	requireDispatchTraceExists(t, h, res.ids[0])
 	for _, childID := range res.ids[1:] {
 		requireDispatchTraceMissing(t, h, childID)
+	}
+}
+
+func TestValidateBatchItemKeyCountsUnicodeRunes(t *testing.T) {
+	// 65 two-byte UTF-8 runes = 130 bytes, but well within the 128-character limit.
+	if err := validateBatchItemKey(strings.Repeat("é", 65)); err != nil {
+		t.Fatalf("validateBatchItemKey(65 runes / 130 bytes) unexpected error: %v", err)
+	}
+	if err := validateBatchItemKey(strings.Repeat("é", 128)); err != nil {
+		t.Fatalf("validateBatchItemKey(128 runes / 256 bytes) unexpected error: %v", err)
+	}
+	if err := validateBatchItemKey(strings.Repeat("é", 129)); err == nil {
+		t.Fatal("validateBatchItemKey(129 runes) expected error, got nil")
 	}
 }

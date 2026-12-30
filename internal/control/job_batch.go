@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
@@ -187,7 +188,7 @@ func validateAndSortJobBatch(req JobBatchRequest, expectedTenant string) ([]JobB
 }
 
 func validateBatchItemKey(key string) error {
-	if key == "" || len(key) > 128 {
+	if key == "" || utf8.RuneCountInString(key) > 128 {
 		return unprocessable(ErrCodeUnprocessable, "batch item key must be 1..128 characters", nil)
 	}
 	for _, r := range key {

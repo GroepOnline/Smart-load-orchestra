@@ -37,9 +37,13 @@ type TriggerEvalResult struct {
 	SkippedLoop     int      `json:"skipped_loop,omitempty"`
 }
 
+const defaultMaxEventTriggerTransientRetries = 3
+
 type eventTriggerOutboxCursors struct {
-	mu      sync.Mutex
-	afterID map[int64]string
+	mu            sync.Mutex
+	afterID       map[int64]string
+	retryEventID  map[int64]string
+	retryAttempts map[int64]int
 }
 
 func (c *eventTriggerOutboxCursors) get(shard int64) string {
@@ -58,6 +62,24 @@ func (c *eventTriggerOutboxCursors) set(shard int64, id string) {
 		c.afterID = make(map[int64]string)
 	}
 	c.afterID[shard] = id
+	delete(c.retryEventID, shard)
+	delete(c.retryAttempts, shard)
+}
+
+func (c *eventTriggerOutboxCursors) shouldRetryTransient(shard int64, id string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.retryEventID == nil {
+		c.retryEventID = make(map[int64]string)
+		c.retryAttempts = make(map[int64]int)
+	}
+	if c.retryEventID[shard] != id {
+		c.retryEventID[shard] = id
+		c.retryAttempts[shard] = 1
+	} else {
+		c.retryAttempts[shard]++
+	}
+	return c.retryAttempts[shard] < defaultMaxEventTriggerTransientRetries
 }
 
 func eventTriggerIdempotencyKey(triggerID, eventID string) string {
@@ -164,13 +186,13 @@ func (s *eventTriggerService) DispatchInternalEventTriggers(ctx context.Context,
 				continue
 			}
 			res, err := s.EvaluateInternalEvent(ctx, ev)
-			admitted += len(res.AdmittedJobIDs)
 			if err != nil {
 				errs = append(errs, err)
-				if !isPermanentTriggerError(err) {
+				if !isPermanentTriggerError(err) && s.eventTriggerCursors.shouldRetryTransient(shard, ev.ID) {
 					break
 				}
 			}
+			admitted += len(res.AdmittedJobIDs)
 			s.eventTriggerCursors.set(shard, ev.ID)
 		}
 	}

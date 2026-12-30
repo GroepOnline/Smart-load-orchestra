@@ -114,7 +114,7 @@ func TestIngestHandlerEventTriggerAfterSignatureVerification(t *testing.T) {
 	}
 }
 
-func TestIngestHandlerBearerTenantBindingAndTriggerBeforeOutbox(t *testing.T) {
+func TestIngestHandlerBearerTenantBindingAndOutboxBeforeTrigger(t *testing.T) {
 	fixedNow := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
 	outbox := &recordingOutbox{}
 	failingSpy := &spyTriggerEvaluator{returnErr: errors.New("valkey unavailable")}
@@ -132,12 +132,39 @@ func TestIngestHandlerBearerTenantBindingAndTriggerBeforeOutbox(t *testing.T) {
 		t.Fatal("expected NewIngestHandler to reject plain BearerTokens without DefaultTenantID when TriggerEvaluator is set")
 	}
 
-	// Trigger failure returns 503 BEFORE outbox persistence runs.
+	// Outbox failure returns 503 BEFORE TriggerEvaluator runs (zero jobs admitted for unstored events).
+	failingOutbox := &recordingOutbox{err: errors.New("outbox unavailable")}
+	spyBeforeOutbox := &spyTriggerEvaluator{returnJobs: 2}
+	outboxFailHandler, err := NewIngestHandler(IngestConfig{
+		Outbox:             failingOutbox,
+		EventShardCount:    16,
+		TriggerEvaluator:   spyBeforeOutbox,
+		BearerTokenTenants: map[string]string{"  tok-a  ": "tenant-a"},
+		MaxBodyBytes:       64 << 10,
+		Now:                func() time.Time { return fixedNow },
+	})
+	if err != nil {
+		t.Fatalf("NewIngestHandler(outboxFail): %v", err)
+	}
+	body := []byte(`{"schema_version":"1","source":"spoor","type":"alert.fired"}`)
+	outboxFailReq := newSignedSpoorRequest(t, "/v1/telemetry/events/ingest", body, "", "tok-a", "msg_outbox_fail", fixedNow)
+	outboxFailRec := httptest.NewRecorder()
+	outboxFailHandler.ServeHTTP(outboxFailRec, outboxFailReq)
+	if outboxFailRec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("outbox fail status = %d, want 503", outboxFailRec.Code)
+	}
+	if spyBeforeOutbox.calls.Load() != 0 {
+		t.Fatalf("TriggerEvaluator must not be called when outbox persistence fails, calls=%d", spyBeforeOutbox.calls.Load())
+	}
+
+	// Trigger failure returns 503 AFTER outbox persistence succeeds; padded bearer tokens authenticate cleanly.
 	handler, err := NewIngestHandler(IngestConfig{
 		Outbox:             outbox,
 		EventShardCount:    16,
 		TriggerEvaluator:   failingSpy,
-		BearerTokenTenants: map[string]string{"tok-a": "tenant-a"},
+		DefaultTenantID:    "tenant-default",
+		BearerTokens:       []string{"  plain-tok  "},
+		BearerTokenTenants: map[string]string{"  tok-a  ": "tenant-a"},
 		MaxBodyBytes:       64 << 10,
 		Now:                func() time.Time { return fixedNow },
 	})
@@ -145,8 +172,7 @@ func TestIngestHandlerBearerTenantBindingAndTriggerBeforeOutbox(t *testing.T) {
 		t.Fatalf("NewIngestHandler: %v", err)
 	}
 
-	body := []byte(`{"schema_version":"1","source":"spoor","type":"alert.fired"}`)
-	req := newSignedSpoorRequest(t, "/v1/telemetry/events/ingest", body, "", "tok-a", "msg_fail_before_outbox", fixedNow)
+	req := newSignedSpoorRequest(t, "/v1/telemetry/events/ingest", body, "", "tok-a", "msg_fail_after_outbox", fixedNow)
 	req.Header.Set("X-Chef-Tenant-ID", "tenant-b")
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -156,7 +182,18 @@ func TestIngestHandlerBearerTenantBindingAndTriggerBeforeOutbox(t *testing.T) {
 	if failingSpy.lastTenantID != "tenant-a" {
 		t.Fatalf("expected bearer-bound tenant-a, got %q", failingSpy.lastTenantID)
 	}
-	if events := outbox.snapshot(); len(events) != 0 {
-		t.Fatalf("expected 0 outbox events when trigger evaluation fails, got %d", len(events))
+	if events := outbox.snapshot(); len(events) != 1 {
+		t.Fatalf("expected 1 durably persisted outbox event before trigger evaluation, got %d", len(events))
+	}
+
+	// Padded plain BearerTokens entry also authenticates cleanly and binds to DefaultTenantID.
+	plainReq := newSignedSpoorRequest(t, "/v1/telemetry/events/ingest", body, "", "plain-tok", "msg_plain_tok", fixedNow)
+	plainRec := httptest.NewRecorder()
+	handler.ServeHTTP(plainRec, plainReq)
+	if plainRec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("plain padded token status = %d, want 503 (authenticated past bearer check)", plainRec.Code)
+	}
+	if failingSpy.lastTenantID != "tenant-default" {
+		t.Fatalf("expected default tenant for plain bearer token, got %q", failingSpy.lastTenantID)
 	}
 }

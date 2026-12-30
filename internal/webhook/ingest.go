@@ -176,22 +176,26 @@ func (h *IngestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	triggeredJobs := 0
+	triggerTenantID := ""
 	if h.cfg.TriggerEvaluator != nil {
 		tenantID, errStatus, errMsg := h.resolveAuthorizedTriggerTenant(ev, bearerTenant)
 		if errMsg != "" {
 			writeIngestError(w, errStatus, errMsg)
 			return
 		}
-		triggered, evalErr := h.cfg.TriggerEvaluator.EvaluateWebhookEvent(r.Context(), event.ID, event.Type, ev, tenantID)
+		triggerTenantID = tenantID
+	}
+	if err := h.cfg.Outbox.Append(r.Context(), event); err != nil {
+		writeIngestError(w, http.StatusServiceUnavailable, "event outbox persistence failed")
+		return
+	}
+	if h.cfg.TriggerEvaluator != nil {
+		triggered, evalErr := h.cfg.TriggerEvaluator.EvaluateWebhookEvent(r.Context(), event.ID, event.Type, ev, triggerTenantID)
 		if evalErr != nil {
 			writeIngestError(w, http.StatusServiceUnavailable, "event trigger evaluation failed")
 			return
 		}
 		triggeredJobs = triggered
-	}
-	if err := h.cfg.Outbox.Append(r.Context(), event); err != nil {
-		writeIngestError(w, http.StatusServiceUnavailable, "event outbox persistence failed")
-		return
 	}
 	writeIngestJSON(w, http.StatusAccepted, IngestResult{
 		Accepted:      true,
@@ -252,12 +256,12 @@ func (h *IngestHandler) checkBearerAuth(r *http.Request) (bool, string) {
 		return false, ""
 	}
 	for want, tenantID := range h.cfg.BearerTokenTenants {
-		if subtle.ConstantTimeCompare([]byte(token), []byte(want)) == 1 {
+		if subtle.ConstantTimeCompare([]byte(token), []byte(strings.TrimSpace(want))) == 1 {
 			return true, strings.TrimSpace(tenantID)
 		}
 	}
 	for _, want := range h.cfg.BearerTokens {
-		if subtle.ConstantTimeCompare([]byte(token), []byte(want)) == 1 {
+		if subtle.ConstantTimeCompare([]byte(token), []byte(strings.TrimSpace(want))) == 1 {
 			return true, ""
 		}
 	}
