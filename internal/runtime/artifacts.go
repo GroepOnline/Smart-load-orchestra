@@ -330,7 +330,7 @@ func (r *AttemptRunner) uploadOneArtifact(ctx context.Context, uploader Artifact
 	}
 	var reader io.Reader = f
 	if size >= 0 {
-		reader = io.LimitReader(f, size)
+		reader = io.NewSectionReader(f, 0, size)
 	}
 	if err := uploader.UploadArtifact(ctx, attemptID, fenceToken, cand.relPath, reader); err != nil {
 		return 0, err

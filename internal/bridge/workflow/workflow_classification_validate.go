@@ -260,6 +260,10 @@ func workflowTriggerEventPresent(workflow *WorkflowClassificationWorkflow, sourc
 }
 
 func DirectJobClassificationDecision(report *WorkflowClassificationReport, trigger *policy.DirectTrigger, sourceEvent string) (*WorkflowClassificationJob, *WorkflowClassificationWorkflow, string) {
+	return DirectJobClassificationDecisionWithMappedArtifacts(report, trigger, sourceEvent, 0)
+}
+
+func DirectJobClassificationDecisionWithMappedArtifacts(report *WorkflowClassificationReport, trigger *policy.DirectTrigger, sourceEvent string, mappedArtifactSteps int64) (*WorkflowClassificationJob, *WorkflowClassificationWorkflow, string) {
 	job, reason := classifiedJobForTrigger(report, trigger)
 	if reason != "" {
 		return job, nil, reason
@@ -271,11 +275,20 @@ func DirectJobClassificationDecision(report *WorkflowClassificationReport, trigg
 	if reason := classifiedWorkflowEventDecision(workflow, sourceEvent); reason != "" {
 		return job, workflow, reason
 	}
-	job, reason = classifiedJobCapabilityDecision(job)
+	job, reason = classifiedJobCapabilityDecision(job, mappedArtifactSteps)
 	return job, workflow, reason
 }
 
-func classificationCapabilitiesClean(capabilities *WorkflowClassificationCapabilities) bool {
+func classificationArtifactStepsMapped(capabilities *WorkflowClassificationCapabilities, mappedArtifactSteps int64) bool {
+	if !capabilities.ActionsArtifactDependency && capabilities.ActionsArtifactStepCount == 0 {
+		return true
+	}
+	return capabilities.ActionsArtifactDependency &&
+		capabilities.ActionsArtifactStepCount > 0 &&
+		mappedArtifactSteps >= capabilities.ActionsArtifactStepCount
+}
+
+func classificationCapabilitiesClean(capabilities *WorkflowClassificationCapabilities, mappedArtifactSteps int64) bool {
 	return len(capabilities.WritePermissions) == 0 &&
 		!capabilities.PermissionScopeUnknown &&
 		!capabilities.Environment &&
@@ -283,8 +296,7 @@ func classificationCapabilitiesClean(capabilities *WorkflowClassificationCapabil
 		!capabilities.SecretsInherit &&
 		!capabilities.DeployOrHostControlLanguage &&
 		!capabilities.SudoOrDockerLanguage &&
-		!capabilities.ActionsArtifactDependency &&
-		capabilities.ActionsArtifactStepCount == 0 &&
+		classificationArtifactStepsMapped(capabilities, mappedArtifactSteps) &&
 		!capabilities.ProvenanceAttestation
 }
 
@@ -343,7 +355,7 @@ func informationalOriginalLaneFinding(code string) bool {
 	return code == "GITHUB_HOSTED" || code == "MISSING_SCALE_SET_GROUP"
 }
 
-func classifiedJobCapabilityDecision(job *WorkflowClassificationJob) (*WorkflowClassificationJob, string) {
+func classifiedJobCapabilityDecision(job *WorkflowClassificationJob, mappedArtifactSteps int64) (*WorkflowClassificationJob, string) {
 	if job.Shape != "JOB" {
 		return job, "workflow_classification_shape_blocked"
 	}
@@ -355,18 +367,26 @@ func classifiedJobCapabilityDecision(job *WorkflowClassificationJob) (*WorkflowC
 	// candidate when its lane-independent capability profile is complete and
 	// clean. GITHUB_HOSTED and MISSING_SCALE_SET_GROUP describe that original
 	// lane rather than a runtime capability; both are preserved in the canonical
-	// manifest. Every other finding is either already represented by capability
-	// evidence or unknown future contract surface, so it remains fail-closed.
+	// manifest. ACTIONS_ARTIFACT_DEPENDENCY is admitted only when every
+	// artifact step maps to declared Orchestra ArtifactPaths / ArtifactInputs.
+	// Every other finding remains fail-closed.
 	if job.Capabilities == nil {
 		return job, "workflow_capability_coverage_missing"
 	}
-	if !classificationCapabilitiesClean(job.Capabilities) {
+	if !classificationCapabilitiesClean(job.Capabilities, mappedArtifactSteps) {
 		return job, "workflow_capability_blocked"
 	}
+	artifactMapped := job.Capabilities.ActionsArtifactDependency &&
+		job.Capabilities.ActionsArtifactStepCount > 0 &&
+		mappedArtifactSteps >= job.Capabilities.ActionsArtifactStepCount
 	for _, code := range job.FindingCodes {
-		if !informationalOriginalLaneFinding(code) {
-			return job, "workflow_capability_blocked"
+		if informationalOriginalLaneFinding(code) {
+			continue
 		}
+		if code == "ACTIONS_ARTIFACT_DEPENDENCY" && artifactMapped {
+			continue
+		}
+		return job, "workflow_capability_blocked"
 	}
 	return job, ""
 }

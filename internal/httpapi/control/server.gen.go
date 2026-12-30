@@ -1964,6 +1964,27 @@ func (e CreateJobParamsExpectedDispatchMode) Valid() bool {
 	}
 }
 
+// Defines values for CreateJobBatchParamsExpectedDispatchMode.
+const (
+	CreateJobBatchExpectedDispatchModeCanary CreateJobBatchParamsExpectedDispatchMode = "canary"
+	CreateJobBatchExpectedDispatchModeLive   CreateJobBatchParamsExpectedDispatchMode = "live"
+	CreateJobBatchExpectedDispatchModeShadow CreateJobBatchParamsExpectedDispatchMode = "shadow"
+)
+
+// Valid indicates whether the value is a known member of the CreateJobBatchParamsExpectedDispatchMode enum.
+func (e CreateJobBatchParamsExpectedDispatchMode) Valid() bool {
+	switch e {
+	case CreateJobBatchExpectedDispatchModeCanary:
+		return true
+	case CreateJobBatchExpectedDispatchModeLive:
+		return true
+	case CreateJobBatchExpectedDispatchModeShadow:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for BulkRetryJobsParamsExpectedDispatchMode.
 const (
 	BulkRetryJobsExpectedDispatchModeCanary BulkRetryJobsParamsExpectedDispatchMode = "canary"
@@ -2000,6 +2021,27 @@ func (e RetryJobParamsExpectedDispatchMode) Valid() bool {
 	case RetryJobExpectedDispatchModeLive:
 		return true
 	case RetryJobExpectedDispatchModeShadow:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RetryJobSubgraphParamsExpectedDispatchMode.
+const (
+	RetryJobSubgraphExpectedDispatchModeCanary RetryJobSubgraphParamsExpectedDispatchMode = "canary"
+	RetryJobSubgraphExpectedDispatchModeLive   RetryJobSubgraphParamsExpectedDispatchMode = "live"
+	RetryJobSubgraphExpectedDispatchModeShadow RetryJobSubgraphParamsExpectedDispatchMode = "shadow"
+)
+
+// Valid indicates whether the value is a known member of the RetryJobSubgraphParamsExpectedDispatchMode enum.
+func (e RetryJobSubgraphParamsExpectedDispatchMode) Valid() bool {
+	switch e {
+	case RetryJobSubgraphExpectedDispatchModeCanary:
+		return true
+	case RetryJobSubgraphExpectedDispatchModeLive:
+		return true
+	case RetryJobSubgraphExpectedDispatchModeShadow:
 		return true
 	default:
 		return false
@@ -2090,6 +2132,18 @@ type ApprovalSchemaVersion string
 
 // ApprovalStatus defines model for Approval.Status.
 type ApprovalStatus string
+
+// ArtifactInput Declares one upstream artifact path or glob to stage into the workspace before job launch.
+type ArtifactInput struct {
+	// Dest Optional workspace-relative destination path or directory.
+	Dest *string `json:"dest,omitempty"`
+
+	// Path Upstream relative artifact path or glob pattern.
+	Path string `json:"path"`
+
+	// Required Whether missing matching upstream artifacts fail the attempt per artifact_failure_policy.
+	Required *bool `json:"required,omitempty"`
+}
 
 // Budget Resource or cost budget enforcing spend and reservation limits.
 type Budget struct {
@@ -2488,8 +2542,15 @@ type Job struct {
 
 	// DependsOn Optional upstream job dependencies that must reach terminal satisfaction before this job is dispatched.
 	DependsOn *[]struct {
-		AllowFailure *bool  `json:"allow_failure,omitempty"`
-		JobId        string `json:"job_id"`
+		AllowFailure *bool `json:"allow_failure,omitempty"`
+
+		// ArtifactInputs Optional upstream artifact paths or globs to stage into the workspace before execution.
+		ArtifactInputs *[]struct {
+			Dest     *string `json:"dest,omitempty"`
+			Path     string  `json:"path"`
+			Required *bool   `json:"required,omitempty"`
+		} `json:"artifact_inputs,omitempty"`
+		JobId string `json:"job_id"`
 	} `json:"depends_on,omitempty"`
 	EstimatedUnits int            `json:"estimated_units"`
 	HandoffMode    JobHandoffMode `json:"handoff_mode"`
@@ -2647,8 +2708,15 @@ type JobAdmission struct {
 
 	// DependsOn Optional upstream job dependencies that must reach terminal satisfaction before this job is dispatched.
 	DependsOn *[]struct {
-		AllowFailure *bool  `json:"allow_failure,omitempty"`
-		JobId        string `json:"job_id"`
+		AllowFailure *bool `json:"allow_failure,omitempty"`
+
+		// ArtifactInputs Optional upstream artifact paths or globs to stage into the workspace before execution.
+		ArtifactInputs *[]struct {
+			Dest     *string `json:"dest,omitempty"`
+			Path     string  `json:"path"`
+			Required *bool   `json:"required,omitempty"`
+		} `json:"artifact_inputs,omitempty"`
+		JobId string `json:"job_id"`
 	} `json:"depends_on,omitempty"`
 	EstimatedUnits int                     `json:"estimated_units"`
 	HandoffMode    JobAdmissionHandoffMode `json:"handoff_mode"`
@@ -2788,6 +2856,54 @@ type JobAdmissionImpactToolchainRequirementsToolchain string
 
 // JobAdmissionState Optional redundant initial lifecycle input. Create accepts only queued or omission; all lifecycle transitions remain control-plane owned.
 type JobAdmissionState string
+
+// JobBatchDependency Declares an upstream dependency for a batch job item referencing either another symbolic batch_key in the same batch or an existing job_id.
+type JobBatchDependency struct {
+	// AllowFailure Whether this dependency is satisfied even if the upstream job fails or is cancelled.
+	AllowFailure *bool `json:"allow_failure,omitempty"`
+
+	// ArtifactInputs Optional upstream artifact inputs to stage into the workspace before launching the workload.
+	ArtifactInputs *[]ArtifactInput `json:"artifact_inputs,omitempty"`
+
+	// BatchKey Symbolic key of another job item in the same batch.
+	BatchKey *string `json:"batch_key,omitempty"`
+
+	// JobId Existing admitted upstream job identifier.
+	JobId *string `json:"job_id,omitempty"`
+}
+
+// JobBatchItem One symbolic job node in a CreateJobBatch request.
+type JobBatchItem struct {
+	// DependsOn Optional upstream dependencies referencing symbolic batch keys or existing job IDs.
+	DependsOn *[]JobBatchDependency `json:"depends_on,omitempty"`
+
+	// Job Queued or dispatched workload request targeting a pool and execution profile.
+	Job Job `json:"job"`
+
+	// Key Unique symbolic key within the batch used by downstream batch_key references.
+	Key string `json:"key"`
+}
+
+// JobBatchItemResult Maps one submitted symbolic batch key to its admitted Job.
+type JobBatchItemResult struct {
+	// Job Queued or dispatched workload request targeting a pool and execution profile.
+	Job Job `json:"job"`
+
+	// Key Submitted symbolic key.
+	Key string `json:"key"`
+}
+
+// JobBatchRequest Request payload for atomic single-tenant DAG job batch admission.
+type JobBatchRequest struct {
+	// Items DAG job nodes to validate and admit atomically.
+	Items []JobBatchItem `json:"items"`
+}
+
+// JobBatchResult Result of atomic DAG job batch admission in topological order.
+type JobBatchResult struct {
+	// Items Admitted jobs in topological order.
+	Items []JobBatchItemResult `json:"items"`
+}
 
 // PlatformPolicy Global platform lease, fencing, retention, and payload limit policy.
 type PlatformPolicy struct {
@@ -2938,10 +3054,13 @@ type RegistrationApproval struct {
 
 // RetryJobRequest Optional scheduling, resource, and budget overrides applied when retrying a terminal job while preserving immutable security, concurrency, and retry lineage fields.
 type RetryJobRequest struct {
-	BudgetId  *string `json:"budget_id,omitempty"`
-	PoolId    *string `json:"pool_id,omitempty"`
-	Priority  *int64  `json:"priority,omitempty"`
-	ProfileId *string `json:"profile_id,omitempty"`
+	BudgetId *string `json:"budget_id,omitempty"`
+
+	// DependsOnRemap Optional mapping from original upstream job_id to replacement upstream job_id applied when cloning depends_on edges.
+	DependsOnRemap *map[string]string `json:"depends_on_remap,omitempty"`
+	PoolId         *string            `json:"pool_id,omitempty"`
+	Priority       *int64             `json:"priority,omitempty"`
+	ProfileId      *string            `json:"profile_id,omitempty"`
 
 	// ResourcesOverride Optional resource overrides applied when retrying a terminal job. Partial updates merge with the source job's existing resources_override and must yield positive cpu_millis and memory_bytes.
 	ResourcesOverride *RetryJobResourcesOverride `json:"resources_override,omitempty"`
@@ -2952,6 +3071,27 @@ type RetryJobResourcesOverride struct {
 	CpuMillis   *int64 `json:"cpu_millis,omitempty"`
 	DiskBytes   *int64 `json:"disk_bytes,omitempty"`
 	MemoryBytes *int64 `json:"memory_bytes,omitempty"`
+}
+
+// RetrySubgraphItem Maps one original job ID in a retried DAG subgraph to its replacement Job.
+type RetrySubgraphItem struct {
+	// Job Queued or dispatched workload request targeting a pool and execution profile.
+	Job Job `json:"job"`
+
+	// SourceJobId Original terminal or cancelled job identifier.
+	SourceJobId string `json:"source_job_id"`
+}
+
+// RetrySubgraphResult Result of atomic DAG subgraph retry in topological order.
+type RetrySubgraphResult struct {
+	// Items Replacement jobs in topological order starting with the root.
+	Items []RetrySubgraphItem `json:"items"`
+
+	// RootJobId Newly admitted replacement root job identifier.
+	RootJobId string `json:"root_job_id"`
+
+	// RootSourceJobId Original root job identifier passed to RetryJobSubgraph.
+	RootSourceJobId string `json:"root_source_job_id"`
 }
 
 // Rule Ordered routing and scoring rule evaluated against incoming jobs.
@@ -3535,6 +3675,21 @@ type CreateJobParams struct {
 // CreateJobParamsExpectedDispatchMode defines parameters for CreateJob.
 type CreateJobParamsExpectedDispatchMode string
 
+// CreateJobBatchParams defines parameters for CreateJobBatch.
+type CreateJobBatchParams struct {
+	// DryRun Validate without persisting the batch.
+	DryRun *bool `form:"dry_run,omitempty" json:"dry_run,omitempty"`
+
+	// ExpectedDispatchMode Optional rollout-mode consistency evidence. When present, batch admission fails closed if the active platform policy uses a different dispatch mode.
+	ExpectedDispatchMode *CreateJobBatchParamsExpectedDispatchMode `form:"expected_dispatch_mode,omitempty" json:"expected_dispatch_mode,omitempty"`
+
+	// IdempotencyKey Replay-safe mutation key.
+	IdempotencyKey string `json:"Idempotency-Key"`
+}
+
+// CreateJobBatchParamsExpectedDispatchMode defines parameters for CreateJobBatch.
+type CreateJobBatchParamsExpectedDispatchMode string
+
 // BulkCancelJobsParams defines parameters for BulkCancelJobs.
 type BulkCancelJobsParams struct {
 	// DryRun Validate and preview matched targets without persisting mutations or releasing counters.
@@ -3597,6 +3752,21 @@ type RetryJobParams struct {
 
 // RetryJobParamsExpectedDispatchMode defines parameters for RetryJob.
 type RetryJobParamsExpectedDispatchMode string
+
+// RetryJobSubgraphParams defines parameters for RetryJobSubgraph.
+type RetryJobSubgraphParams struct {
+	// DryRun Validate without persisting the subgraph retry.
+	DryRun *bool `form:"dry_run,omitempty" json:"dry_run,omitempty"`
+
+	// ExpectedDispatchMode Optional rollout-mode consistency evidence. When present, subgraph retry admission fails closed if the active platform policy uses a different dispatch mode.
+	ExpectedDispatchMode *RetryJobSubgraphParamsExpectedDispatchMode `form:"expected_dispatch_mode,omitempty" json:"expected_dispatch_mode,omitempty"`
+
+	// IdempotencyKey Replay-safe mutation key.
+	IdempotencyKey string `json:"Idempotency-Key"`
+}
+
+// RetryJobSubgraphParamsExpectedDispatchMode defines parameters for RetryJobSubgraph.
+type RetryJobSubgraphParamsExpectedDispatchMode string
 
 // PutPlatformPolicyParams defines parameters for PutPlatformPolicy.
 type PutPlatformPolicyParams struct {
@@ -4134,6 +4304,9 @@ type RenewExclusiveLeaseJSONRequestBody = ExclusiveLeaseRenewal
 // CreateJobJSONRequestBody defines body for CreateJob for application/json ContentType.
 type CreateJobJSONRequestBody = JobAdmission
 
+// CreateJobBatchJSONRequestBody defines body for CreateJobBatch for application/json ContentType.
+type CreateJobBatchJSONRequestBody = JobBatchRequest
+
 // BulkCancelJobsJSONRequestBody defines body for BulkCancelJobs for application/json ContentType.
 type BulkCancelJobsJSONRequestBody = BulkJobActionRequest
 
@@ -4145,6 +4318,9 @@ type PutJobJSONRequestBody = Job
 
 // RetryJobJSONRequestBody defines body for RetryJob for application/json ContentType.
 type RetryJobJSONRequestBody = RetryJobRequest
+
+// RetryJobSubgraphJSONRequestBody defines body for RetryJobSubgraph for application/json ContentType.
+type RetryJobSubgraphJSONRequestBody = RetryJobRequest
 
 // PutPlatformPolicyJSONRequestBody defines body for PutPlatformPolicy for application/json ContentType.
 type PutPlatformPolicyJSONRequestBody = PlatformPolicy
@@ -4334,6 +4510,9 @@ type ServerInterface interface {
 	// CreateJob Create Job
 	// (POST /v1/control/jobs)
 	CreateJob(w http.ResponseWriter, r *http.Request, params CreateJobParams)
+	// CreateJobBatch Create Job Batch
+	// (POST /v1/control/jobs/batch)
+	CreateJobBatch(w http.ResponseWriter, r *http.Request, params CreateJobBatchParams)
 	// BulkCancelJobs Bulk Cancel Jobs
 	// (POST /v1/control/jobs/bulk/cancel)
 	BulkCancelJobs(w http.ResponseWriter, r *http.Request, params BulkCancelJobsParams)
@@ -4355,6 +4534,9 @@ type ServerInterface interface {
 	// RetryJob Retry Job
 	// (POST /v1/control/jobs/{id}/retry)
 	RetryJob(w http.ResponseWriter, r *http.Request, id string, params RetryJobParams)
+	// RetryJobSubgraph Retry Job Subgraph
+	// (POST /v1/control/jobs/{id}/retry-subgraph)
+	RetryJobSubgraph(w http.ResponseWriter, r *http.Request, id string, params RetryJobSubgraphParams)
 	// GetCapabilities Get Capabilities
 	// (GET /v1/control/meta/capabilities)
 	GetCapabilities(w http.ResponseWriter, r *http.Request)
@@ -6385,6 +6567,77 @@ func (siw *ServerInterfaceWrapper) CreateJob(w http.ResponseWriter, r *http.Requ
 	handler.ServeHTTP(w, r)
 }
 
+// CreateJobBatch operation middleware
+func (siw *ServerInterfaceWrapper) CreateJobBatch(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateJobBatchParams
+
+	// ------------- Optional query parameter "dry_run" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "dry_run", r.URL.Query(), &params.DryRun, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "dry_run"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "dry_run", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "expected_dispatch_mode" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "expected_dispatch_mode", r.URL.Query(), &params.ExpectedDispatchMode, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "expected_dispatch_mode"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "expected_dispatch_mode", Err: err})
+		}
+		return
+	}
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateJobBatch(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // BulkCancelJobs operation middleware
 func (siw *ServerInterfaceWrapper) BulkCancelJobs(w http.ResponseWriter, r *http.Request) {
 
@@ -6799,6 +7052,86 @@ func (siw *ServerInterfaceWrapper) RetryJob(w http.ResponseWriter, r *http.Reque
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RetryJob(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RetryJobSubgraph operation middleware
+func (siw *ServerInterfaceWrapper) RetryJobSubgraph(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RetryJobSubgraphParams
+
+	// ------------- Optional query parameter "dry_run" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "dry_run", r.URL.Query(), &params.DryRun, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "dry_run"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "dry_run", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "expected_dispatch_mode" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "expected_dispatch_mode", r.URL.Query(), &params.ExpectedDispatchMode, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "expected_dispatch_mode"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "expected_dispatch_mode", Err: err})
+		}
+		return
+	}
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RetryJobSubgraph(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -10893,6 +11226,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/jobs/bulk/retry", wrapper.BulkRetryJobs)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/jobs/{id}/cancel", wrapper.CancelJob)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/jobs/{id}/retry", wrapper.RetryJob)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/jobs/batch", wrapper.CreateJobBatch)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/jobs/{id}/retry-subgraph", wrapper.RetryJobSubgraph)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/control/sources", wrapper.ListSource)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/sources", wrapper.CreateSource)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/control/sources/{id}", wrapper.DeleteSource)
@@ -16138,6 +16473,158 @@ func (response CreateJobdefaultApplicationProblemPlusJSONResponse) VisitCreateJo
 	return err
 }
 
+type CreateJobBatchRequestObject struct {
+	Params CreateJobBatchParams
+	Body   *CreateJobBatchJSONRequestBody
+}
+
+type CreateJobBatchResponseObject interface {
+	VisitCreateJobBatchResponse(w http.ResponseWriter) error
+}
+
+type CreateJobBatch201JSONResponse JobBatchResult
+
+func (response CreateJobBatch201JSONResponse) VisitCreateJobBatchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateJobBatch400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response CreateJobBatch400ApplicationProblemPlusJSONResponse) VisitCreateJobBatchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateJobBatch401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response CreateJobBatch401ApplicationProblemPlusJSONResponse) VisitCreateJobBatchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateJobBatch403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response CreateJobBatch403ApplicationProblemPlusJSONResponse) VisitCreateJobBatchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateJobBatch404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response CreateJobBatch404ApplicationProblemPlusJSONResponse) VisitCreateJobBatchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateJobBatch409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response CreateJobBatch409ApplicationProblemPlusJSONResponse) VisitCreateJobBatchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateJobBatch422ApplicationProblemPlusJSONResponse struct {
+	UnprocessableApplicationProblemPlusJSONResponse
+}
+
+func (response CreateJobBatch422ApplicationProblemPlusJSONResponse) VisitCreateJobBatchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateJobBatch503ApplicationProblemPlusJSONResponse struct {
+	IntrospectionUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response CreateJobBatch503ApplicationProblemPlusJSONResponse) VisitCreateJobBatchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.IntrospectionUnavailableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateJobBatchdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response CreateJobBatchdefaultApplicationProblemPlusJSONResponse) VisitCreateJobBatchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type BulkCancelJobsRequestObject struct {
 	Params BulkCancelJobsParams
 	Body   *BulkCancelJobsJSONRequestBody
@@ -17154,6 +17641,159 @@ type RetryJobdefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response RetryJobdefaultApplicationProblemPlusJSONResponse) VisitRetryJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RetryJobSubgraphRequestObject struct {
+	Id     string `json:"id"`
+	Params RetryJobSubgraphParams
+	Body   *RetryJobSubgraphJSONRequestBody
+}
+
+type RetryJobSubgraphResponseObject interface {
+	VisitRetryJobSubgraphResponse(w http.ResponseWriter) error
+}
+
+type RetryJobSubgraph201JSONResponse RetrySubgraphResult
+
+func (response RetryJobSubgraph201JSONResponse) VisitRetryJobSubgraphResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RetryJobSubgraph400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response RetryJobSubgraph400ApplicationProblemPlusJSONResponse) VisitRetryJobSubgraphResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RetryJobSubgraph401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response RetryJobSubgraph401ApplicationProblemPlusJSONResponse) VisitRetryJobSubgraphResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RetryJobSubgraph403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response RetryJobSubgraph403ApplicationProblemPlusJSONResponse) VisitRetryJobSubgraphResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RetryJobSubgraph404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response RetryJobSubgraph404ApplicationProblemPlusJSONResponse) VisitRetryJobSubgraphResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RetryJobSubgraph409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response RetryJobSubgraph409ApplicationProblemPlusJSONResponse) VisitRetryJobSubgraphResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RetryJobSubgraph422ApplicationProblemPlusJSONResponse struct {
+	UnprocessableApplicationProblemPlusJSONResponse
+}
+
+func (response RetryJobSubgraph422ApplicationProblemPlusJSONResponse) VisitRetryJobSubgraphResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RetryJobSubgraph503ApplicationProblemPlusJSONResponse struct {
+	IntrospectionUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response RetryJobSubgraph503ApplicationProblemPlusJSONResponse) VisitRetryJobSubgraphResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.IntrospectionUnavailableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RetryJobSubgraphdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response RetryJobSubgraphdefaultApplicationProblemPlusJSONResponse) VisitRetryJobSubgraphResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -28603,6 +29243,9 @@ type StrictServerInterface interface {
 	// CreateJob Create Job
 	// (POST /v1/control/jobs)
 	CreateJob(ctx context.Context, request CreateJobRequestObject) (CreateJobResponseObject, error)
+	// CreateJobBatch Create Job Batch
+	// (POST /v1/control/jobs/batch)
+	CreateJobBatch(ctx context.Context, request CreateJobBatchRequestObject) (CreateJobBatchResponseObject, error)
 	// BulkCancelJobs Bulk Cancel Jobs
 	// (POST /v1/control/jobs/bulk/cancel)
 	BulkCancelJobs(ctx context.Context, request BulkCancelJobsRequestObject) (BulkCancelJobsResponseObject, error)
@@ -28624,6 +29267,9 @@ type StrictServerInterface interface {
 	// RetryJob Retry Job
 	// (POST /v1/control/jobs/{id}/retry)
 	RetryJob(ctx context.Context, request RetryJobRequestObject) (RetryJobResponseObject, error)
+	// RetryJobSubgraph Retry Job Subgraph
+	// (POST /v1/control/jobs/{id}/retry-subgraph)
+	RetryJobSubgraph(ctx context.Context, request RetryJobSubgraphRequestObject) (RetryJobSubgraphResponseObject, error)
 	// GetCapabilities Get Capabilities
 	// (GET /v1/control/meta/capabilities)
 	GetCapabilities(ctx context.Context, request GetCapabilitiesRequestObject) (GetCapabilitiesResponseObject, error)
@@ -29920,6 +30566,39 @@ func (sh *strictHandler) CreateJob(w http.ResponseWriter, r *http.Request, param
 	}
 }
 
+// CreateJobBatch operation middleware
+func (sh *strictHandler) CreateJobBatch(w http.ResponseWriter, r *http.Request, params CreateJobBatchParams) {
+	var request CreateJobBatchRequestObject
+
+	request.Params = params
+
+	var body CreateJobBatchJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CreateJobBatch(ctx, request.(CreateJobBatchRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateJobBatch")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateJobBatchResponseObject); ok {
+		if err := validResponse.VisitCreateJobBatchResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // BulkCancelJobs operation middleware
 func (sh *strictHandler) BulkCancelJobs(w http.ResponseWriter, r *http.Request, params BulkCancelJobsParams) {
 	var request BulkCancelJobsRequestObject
@@ -30130,6 +30809,43 @@ func (sh *strictHandler) RetryJob(w http.ResponseWriter, r *http.Request, id str
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(RetryJobResponseObject); ok {
 		if err := validResponse.VisitRetryJobResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RetryJobSubgraph operation middleware
+func (sh *strictHandler) RetryJobSubgraph(w http.ResponseWriter, r *http.Request, id string, params RetryJobSubgraphParams) {
+	var request RetryJobSubgraphRequestObject
+
+	request.Id = id
+	request.Params = params
+
+	var body RetryJobSubgraphJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+			return
+		}
+	} else {
+		request.Body = &body
+	}
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RetryJobSubgraph(ctx, request.(RetryJobSubgraphRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RetryJobSubgraph")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RetryJobSubgraphResponseObject); ok {
+		if err := validResponse.VisitRetryJobSubgraphResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

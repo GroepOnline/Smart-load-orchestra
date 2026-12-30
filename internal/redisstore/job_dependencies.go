@@ -63,6 +63,7 @@ func (s *jobIndexStore) RegisterJobDependencies(ctx context.Context, jobID strin
 		return fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
 	keys := []string{idxKey, entKey, JobDepsWaitingIndexKey()}
+	lineageKeys := make([]string, 0, len(upstreamJobIDs))
 	seen := make(map[string]struct{}, len(upstreamJobIDs))
 	for _, upstreamID := range upstreamJobIDs {
 		if upstreamID == "" || upstreamID == jobID {
@@ -76,8 +77,14 @@ func (s *jobIndexStore) RegisterJobDependencies(ctx context.Context, jobID strin
 		if err != nil {
 			return fmt.Errorf("%w: %w", ErrBadInput, err)
 		}
+		lineageKey, err := JobDepsLineageKey(upstreamID)
+		if err != nil {
+			return fmt.Errorf("%w: %w", ErrBadInput, err)
+		}
 		keys = append(keys, downKey)
+		lineageKeys = append(lineageKeys, lineageKey)
 	}
+	keys = append(keys, lineageKeys...)
 	_, err = s.store.pin.Run(ctx, ControlJobDepsRegister, keys, []any{jobID}, s.store.writePin)
 	return translateControl(err)
 }
@@ -140,8 +147,8 @@ func (s *jobIndexStore) ScanWaitingDependentJobIDs(ctx context.Context, cursor s
 	return s.store.scanLexMembers(ctx, JobDepsWaitingIndexKey(), cursor, limit)
 }
 
-// ListDependentJobIDs returns up to limit downstream job IDs that depend on
-// upstreamJobID from {tenant:ctl-job}:dep:down:<upstreamJobID>.
+// ListDependentJobIDs returns up to limit active waiting downstream job IDs
+// that depend on upstreamJobID from {tenant:ctl-job}:dep:down:<upstreamJobID>.
 func (s *jobIndexStore) ListDependentJobIDs(ctx context.Context, upstreamJobID, cursor string, limit int) ([]string, string, error) {
 	if cursor != "" {
 		if err := checkID("cursor", cursor); err != nil {
@@ -157,7 +164,7 @@ func (s *jobIndexStore) ListDependentJobIDs(ctx context.Context, upstreamJobID, 
 
 // ListJobDependencyLineage returns up to limit downstream job IDs recorded in
 // {tenant:ctl-job}:dep:lineage:<upstreamJobID> for subgraph retry discovery.
-func (s *EntityStore) ListJobDependencyLineage(ctx context.Context, upstreamJobID, cursor string, limit int) ([]string, string, error) {
+func (s *jobIndexStore) ListJobDependencyLineage(ctx context.Context, upstreamJobID, cursor string, limit int) ([]string, string, error) {
 	if cursor != "" {
 		if err := checkID("cursor", cursor); err != nil {
 			return nil, "", fmt.Errorf("%w: %w", ErrBadInput, err)
@@ -167,7 +174,7 @@ func (s *EntityStore) ListJobDependencyLineage(ctx context.Context, upstreamJobI
 	if err != nil {
 		return nil, "", fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
-	return s.scanLexMembers(ctx, lineageKey, cursor, limit)
+	return s.store.scanLexMembers(ctx, lineageKey, cursor, limit)
 }
 
 // ScanDirtyDependencyUpstreamIDs returns up to limit dirty upstream job IDs

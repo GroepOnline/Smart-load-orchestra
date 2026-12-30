@@ -156,6 +156,12 @@ func (f strictFixture) CancelJob(_ context.Context, _ CancelJobRequestObject) (C
 func (f strictFixture) RetryJob(_ context.Context, _ RetryJobRequestObject) (RetryJobResponseObject, error) {
 	return nil, f.err
 }
+func (f strictFixture) CreateJobBatch(_ context.Context, _ CreateJobBatchRequestObject) (CreateJobBatchResponseObject, error) {
+	return nil, f.err
+}
+func (f strictFixture) RetryJobSubgraph(_ context.Context, _ RetryJobSubgraphRequestObject) (RetryJobSubgraphResponseObject, error) {
+	return nil, f.err
+}
 func (f strictFixture) ListSource(_ context.Context, _ ListSourceRequestObject) (ListSourceResponseObject, error) {
 	return nil, f.err
 }
@@ -1804,6 +1810,51 @@ func TestStrictTransportResponses(t *testing.T) {
 				return CreateJobdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
 			}
 		}},
+		{"POST", "/v1/control/jobs/batch", "CreateJobBatch", 201, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CreateJobBatch201JSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/jobs/batch", "CreateJobBatch", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CreateJobBatch400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/jobs/batch", "CreateJobBatch", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CreateJobBatch401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/jobs/batch", "CreateJobBatch", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CreateJobBatch403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/jobs/batch", "CreateJobBatch", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CreateJobBatch404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/jobs/batch", "CreateJobBatch", 409, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CreateJobBatch409ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/jobs/batch", "CreateJobBatch", 422, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CreateJobBatch422ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/jobs/batch", "CreateJobBatch", 503, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CreateJobBatch503ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/jobs/batch", "CreateJobBatch", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CreateJobBatchdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
 		{"POST", "/v1/control/jobs/bulk/cancel", "BulkCancelJobs", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return BulkCancelJobs200JSONResponse{}, nil
@@ -2087,6 +2138,51 @@ func TestStrictTransportResponses(t *testing.T) {
 		{"POST", "/v1/control/jobs/m0/retry", "RetryJob", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return RetryJobdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"POST", "/v1/control/jobs/m0/retry-subgraph", "RetryJobSubgraph", 201, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RetryJobSubgraph201JSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/jobs/m0/retry-subgraph", "RetryJobSubgraph", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RetryJobSubgraph400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/jobs/m0/retry-subgraph", "RetryJobSubgraph", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RetryJobSubgraph401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/jobs/m0/retry-subgraph", "RetryJobSubgraph", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RetryJobSubgraph403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/jobs/m0/retry-subgraph", "RetryJobSubgraph", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RetryJobSubgraph404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/jobs/m0/retry-subgraph", "RetryJobSubgraph", 409, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RetryJobSubgraph409ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/jobs/m0/retry-subgraph", "RetryJobSubgraph", 422, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RetryJobSubgraph422ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/jobs/m0/retry-subgraph", "RetryJobSubgraph", 503, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RetryJobSubgraph503ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/jobs/m0/retry-subgraph", "RetryJobSubgraph", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RetryJobSubgraphdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
 			}
 		}},
 		{"GET", "/v1/control/meta/capabilities", "GetCapabilities", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
@@ -5407,6 +5503,12 @@ func TestStrictTransportRejectsInvalidRequests(t *testing.T) {
 		{"RetryJob/malformed_json", "POST", "/v1/control/jobs/m0/retry", "{", "", ""},
 		{"RetryJob/duplicate_Idempotency-Key", "POST", "/v1/control/jobs/m0/retry", "{}", "Idempotency-Key", ""},
 		{"RetryJob/missing_Idempotency-Key", "POST", "/v1/control/jobs/m0/retry", "{}", "", "Idempotency-Key"},
+		{"CreateJobBatch/malformed_json", "POST", "/v1/control/jobs/batch", "{", "", ""},
+		{"CreateJobBatch/duplicate_Idempotency-Key", "POST", "/v1/control/jobs/batch", "{}", "Idempotency-Key", ""},
+		{"CreateJobBatch/missing_Idempotency-Key", "POST", "/v1/control/jobs/batch", "{}", "", "Idempotency-Key"},
+		{"RetryJobSubgraph/malformed_json", "POST", "/v1/control/jobs/m0/retry-subgraph", "{", "", ""},
+		{"RetryJobSubgraph/duplicate_Idempotency-Key", "POST", "/v1/control/jobs/m0/retry-subgraph", "{}", "Idempotency-Key", ""},
+		{"RetryJobSubgraph/missing_Idempotency-Key", "POST", "/v1/control/jobs/m0/retry-subgraph", "{}", "", "Idempotency-Key"},
 		{"CreateSource/malformed_json", "POST", "/v1/control/sources", "{", "", ""},
 		{"CreateSource/duplicate_Idempotency-Key", "POST", "/v1/control/sources", "{}", "Idempotency-Key", ""},
 		{"CreateSource/missing_Idempotency-Key", "POST", "/v1/control/sources", "{}", "", "Idempotency-Key"},
@@ -6753,6 +6855,18 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !ExpectedDispatchModeShadow.Valid() {
 		t.Errorf("ExpectedDispatchModeShadow should be valid")
 	}
+	if CreateJobBatchParamsExpectedDispatchMode("m0-invalid").Valid() {
+		t.Errorf("invalid CreateJobBatchParamsExpectedDispatchMode should be rejected")
+	}
+	if !CreateJobBatchExpectedDispatchModeCanary.Valid() {
+		t.Errorf("CreateJobBatchExpectedDispatchModeCanary should be valid")
+	}
+	if !CreateJobBatchExpectedDispatchModeLive.Valid() {
+		t.Errorf("CreateJobBatchExpectedDispatchModeLive should be valid")
+	}
+	if !CreateJobBatchExpectedDispatchModeShadow.Valid() {
+		t.Errorf("CreateJobBatchExpectedDispatchModeShadow should be valid")
+	}
 	if BulkRetryJobsParamsExpectedDispatchMode("m0-invalid").Valid() {
 		t.Errorf("invalid BulkRetryJobsParamsExpectedDispatchMode should be rejected")
 	}
@@ -6776,6 +6890,18 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if !RetryJobExpectedDispatchModeShadow.Valid() {
 		t.Errorf("RetryJobExpectedDispatchModeShadow should be valid")
+	}
+	if RetryJobSubgraphParamsExpectedDispatchMode("m0-invalid").Valid() {
+		t.Errorf("invalid RetryJobSubgraphParamsExpectedDispatchMode should be rejected")
+	}
+	if !RetryJobSubgraphExpectedDispatchModeCanary.Valid() {
+		t.Errorf("RetryJobSubgraphExpectedDispatchModeCanary should be valid")
+	}
+	if !RetryJobSubgraphExpectedDispatchModeLive.Valid() {
+		t.Errorf("RetryJobSubgraphExpectedDispatchModeLive should be valid")
+	}
+	if !RetryJobSubgraphExpectedDispatchModeShadow.Valid() {
+		t.Errorf("RetryJobSubgraphExpectedDispatchModeShadow should be valid")
 	}
 	if ListRegistrationsParamsStatus("m0-invalid").Valid() {
 		t.Errorf("invalid ListRegistrationsParamsStatus should be rejected")

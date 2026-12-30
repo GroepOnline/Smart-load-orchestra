@@ -86,7 +86,7 @@ func PoolAttemptKey(poolID, attemptID string) (string, error) {
 }
 
 // PoolAttemptArtifactsKey is the {pool:<pid>}:att:<aid>:artifacts hash
-// indexing PUT-presigned build artifacts for an attempt in the same pool slot.
+// indexing committed build artifacts for an attempt in the same pool slot.
 func PoolAttemptArtifactsKey(poolID, attemptID string) (string, error) {
 	attKey, err := PoolAttemptKey(poolID, attemptID)
 	if err != nil {
@@ -95,15 +95,45 @@ func PoolAttemptArtifactsKey(poolID, attemptID string) (string, error) {
 	return attKey + ":artifacts", nil
 }
 
+// PoolAttemptPendingArtifactsKey is the {pool:<pid>}:att:<aid>:artifacts:pending
+// hash staging PUT-presigned build artifacts until upload completion and
+// server-side verification commit them to PoolAttemptArtifactsKey.
+func PoolAttemptPendingArtifactsKey(poolID, attemptID string) (string, error) {
+	attKey, err := PoolAttemptKey(poolID, attemptID)
+	if err != nil {
+		return "", err
+	}
+	return attKey + ":artifacts:pending", nil
+}
+
 // AttemptArtifactRecord is the JSON metadata stored per artifact_path field in
-// {pool:<pid>}:att:<aid>:artifacts when a worker presigns a PUT upload.
+// {pool:<pid>}:att:<aid>:artifacts once a PUT upload has succeeded and been
+// committed.
 type AttemptArtifactRecord struct {
 	ArtifactPath string    `json:"artifact_path"`
 	StorageKey   string    `json:"storage_key"`
 	JobID        string    `json:"job_id"`
 	TenantID     string    `json:"tenant_id"`
 	TrustTier    string    `json:"trust_tier"`
+	SHA256       string    `json:"sha256,omitempty"`
+	SizeBytes    int64     `json:"size_bytes,omitempty"`
 	RecordedAt   time.Time `json:"recorded_at"`
+}
+
+// AttemptPendingArtifactRecord is the JSON metadata staged per upload_id in
+// {pool:<pid>}:att:<aid>:artifacts:pending when a worker presigns a PUT upload.
+type AttemptPendingArtifactRecord struct {
+	UploadID     string            `json:"upload_id"`
+	ArtifactPath string            `json:"artifact_path"`
+	StorageKey   string            `json:"storage_key"`
+	JobID        string            `json:"job_id"`
+	TenantID     string            `json:"tenant_id"`
+	TrustTier    string            `json:"trust_tier"`
+	SHA256       string            `json:"sha256,omitempty"`
+	SizeBytes    int64             `json:"size_bytes,omitempty"`
+	HasSizeBytes bool              `json:"has_size_bytes,omitempty"`
+	BoundHeaders map[string]string `json:"bound_headers,omitempty"`
+	RecordedAt   time.Time         `json:"recorded_at"`
 }
 
 // PoolLeasesKey is the {pool:<pid>}:leases zset (attempt_id -> lease expiry).

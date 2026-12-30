@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -18,9 +19,10 @@ const MaxJobBatchSize = 64
 // referencing either another item in the same batch (BatchKey) or an already
 // admitted job (JobID).
 type JobBatchDependency struct {
-	BatchKey     string `json:"batch_key,omitempty"`
-	JobID        string `json:"job_id,omitempty"`
-	AllowFailure bool   `json:"allow_failure,omitempty"`
+	BatchKey       string                 `json:"batch_key,omitempty"`
+	JobID          string                 `json:"job_id,omitempty"`
+	AllowFailure   bool                   `json:"allow_failure,omitempty"`
+	ArtifactInputs []domain.ArtifactInput `json:"artifact_inputs,omitempty"`
 }
 
 // JobBatchItem describes a single job node in a CreateJobBatch request.
@@ -337,7 +339,7 @@ func resolveBatchItemDependencies(item JobBatchItem, idByKey map[string]string) 
 	}
 	deps := make([]domain.JobDependency, 0, total)
 	if len(item.Job.DependsOn) > 0 {
-		deps = append(deps, item.Job.DependsOn...)
+		deps = append(deps, cloneJobDependencies(item.Job.DependsOn)...)
 	}
 	for _, dep := range item.DependsOn {
 		resolvedID := dep.JobID
@@ -345,8 +347,9 @@ func resolveBatchItemDependencies(item JobBatchItem, idByKey map[string]string) 
 			resolvedID = idByKey[dep.BatchKey]
 		}
 		deps = append(deps, domain.JobDependency{
-			JobID:        resolvedID,
-			AllowFailure: dep.AllowFailure,
+			JobID:          resolvedID,
+			AllowFailure:   dep.AllowFailure,
+			ArtifactInputs: slices.Clone(dep.ArtifactInputs),
 		})
 	}
 	return deps

@@ -22,6 +22,7 @@ type Transport struct {
 	*TenantQuotaTransport
 	*WebhookDestinationTransport
 	*BulkJobTransport
+	*JobBatchTransport
 	*WebhookTestTransport
 	*CustomTransport
 }
@@ -44,6 +45,7 @@ func NewTransport(svc *controlsvc.Service, defaultLimit int) *Transport {
 		TenantQuotaTransport:        NewTenantQuotaTransport(svc, defaultLimit),
 		WebhookDestinationTransport: NewWebhookDestinationTransport(svc, defaultLimit),
 		BulkJobTransport:            NewBulkJobTransport(svc),
+		JobBatchTransport:           NewJobBatchTransport(svc),
 		WebhookTestTransport:        NewWebhookTestTransport(svc),
 		CustomTransport:             NewCustomTransport(svc, defaultLimit),
 	}

@@ -31,6 +31,7 @@ type PreparedCommand struct {
 	ArtifactDir             string
 	ArtifactPaths           []string
 	ArtifactFailurePolicy   domain.ArtifactFailurePolicy
+	StagedArtifacts         []StagedUpstreamArtifact
 	Sandbox                 *SandboxSpec
 	Cleanup                 func() error
 }
@@ -74,16 +75,17 @@ type AttemptCredentialPlane interface {
 }
 
 type jobImpactPreparer struct {
-	plane           AttemptJobPlane
-	materializer    *ExactRepoMaterializer
-	envAllow        []string
-	probeTimeout    time.Duration
-	sandbox         *SandboxRegistry
-	requireSandbox  bool
-	cache           *LocalCacheManager
-	hiddenHostPaths []string
-	toolchainRoots  []string
-	networkIsolated bool
+	plane              AttemptJobPlane
+	artifactDownloader ArtifactDownloader
+	materializer       *ExactRepoMaterializer
+	envAllow           []string
+	probeTimeout       time.Duration
+	sandbox            *SandboxRegistry
+	requireSandbox     bool
+	cache              *LocalCacheManager
+	hiddenHostPaths    []string
+	toolchainRoots     []string
+	networkIsolated    bool
 }
 
 func validateEnvAllowlist(allow []string) error {
@@ -158,8 +160,8 @@ func NewJobImpactPrepareCommand(plane AttemptJobPlane, materializer *ExactRepoMa
 	return p.prepare, nil
 }
 
-func validateImpactForLocalExecution(impact domain.JobImpact) error {
-	if err := domain.ValidateJobImpact(&impact); err != nil {
+func validateImpactForLocalExecution(impact domain.JobImpact, deps []domain.JobDependency) error {
+	if err := domain.ValidateJobImpactWithDependencies(&impact, deps); err != nil {
 		return fmt.Errorf("runtime: invalid job impact: %w", err)
 	}
 	if strings.ContainsRune(impact.Command, '\x00') {
@@ -304,7 +306,7 @@ func (p *jobImpactPreparer) validatedExecutionJob(ctx context.Context, attempt A
 	if job.CancelRequested {
 		return AttemptJob{}, 0, errCancellationRequested
 	}
-	if err := validateImpactForLocalExecution(job.Impact); err != nil {
+	if err := validateImpactForLocalExecution(job.Impact, job.DependsOn); err != nil {
 		return AttemptJob{}, 0, err
 	}
 	if err := domain.ToolchainBindingsMatchRequirements(job.Impact.ToolchainRequirements, job.ToolchainBindings); err != nil {
@@ -372,6 +374,26 @@ func (p *jobImpactPreparer) resolveAttemptGitToken(ctx context.Context, attempt 
 	return creds.Token, nil
 }
 
+func (p *jobImpactPreparer) materializeAttemptCheckout(ctx context.Context, attempt Attempt, impact domain.JobImpact) (*ExactRepoCheckout, error) {
+	gitToken, err := p.resolveAttemptGitToken(ctx, attempt)
+	if err != nil {
+		return nil, err
+	}
+	var checkout *ExactRepoCheckout
+	if gitToken != "" {
+		checkout, err = p.materializer.MaterializeWithToken(ctx, attempt.ID, impact, gitToken)
+	} else {
+		checkout, err = p.materializer.Materialize(ctx, attempt.ID, impact)
+	}
+	if err != nil {
+		if errors.Is(context.Cause(ctx), errImpactExecutionTimeout) {
+			return nil, fmt.Errorf("%w during repository materialization", errImpactExecutionTimeout)
+		}
+		return nil, err
+	}
+	return checkout, nil
+}
+
 func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepared PreparedCommand, err error) {
 	prepareStarted := time.Now()
 	defer func() {
@@ -388,20 +410,8 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 	}
 	executionCtx, cancel, deadline := executionTimeoutContext(ctx, prepareStarted, timeout)
 	defer cancel()
-	gitToken, err := p.resolveAttemptGitToken(executionCtx, attempt)
+	checkout, err := p.materializeAttemptCheckout(executionCtx, attempt, job.Impact)
 	if err != nil {
-		return PreparedCommand{}, err
-	}
-	var checkout *ExactRepoCheckout
-	if gitToken != "" {
-		checkout, err = p.materializer.MaterializeWithToken(executionCtx, attempt.ID, job.Impact, gitToken)
-	} else {
-		checkout, err = p.materializer.Materialize(executionCtx, attempt.ID, job.Impact)
-	}
-	if err != nil {
-		if errors.Is(context.Cause(executionCtx), errImpactExecutionTimeout) {
-			return PreparedCommand{}, fmt.Errorf("%w during repository materialization", errImpactExecutionTimeout)
-		}
 		return PreparedCommand{}, err
 	}
 	lease, err := p.acquireAttemptCache(job, checkout.Workspace)
@@ -421,6 +431,11 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 		return PreparedCommand{}, fmt.Errorf("runtime: prepare execution environment: %w", err)
 	}
 	if err := p.probeToolchains(executionCtx, job.ToolchainBindings, env); err != nil {
+		cleanupPartial()
+		return PreparedCommand{}, err
+	}
+	stagedArtifacts, err := p.stageUpstreamArtifacts(executionCtx, attempt, job, checkout.Dir)
+	if err != nil {
 		cleanupPartial()
 		return PreparedCommand{}, err
 	}
@@ -449,6 +464,7 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 		ArtifactDir:             filepath.Join(checkout.Workspace, "artifacts"),
 		ArtifactPaths:           append([]string(nil), job.Impact.ArtifactPaths...),
 		ArtifactFailurePolicy:   job.Impact.ArtifactFailurePolicy,
+		StagedArtifacts:         stagedArtifacts,
 		Sandbox:                 sandboxSpec,
 		Cleanup:                 composePreparedCleanup(sandboxSpec, lease, checkout),
 	}, nil

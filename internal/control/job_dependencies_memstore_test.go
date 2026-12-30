@@ -111,6 +111,9 @@ func (m *memStore) RegisterJobDependencies(_ context.Context, jobID string, upst
 	if m.jobDepsDownstream == nil {
 		m.jobDepsDownstream = make(map[string]map[string]struct{})
 	}
+	if m.jobDepsLineage == nil {
+		m.jobDepsLineage = make(map[string]map[string]struct{})
+	}
 	if job.State != domain.JobQueued {
 		return nil
 	}
@@ -119,6 +122,10 @@ func (m *memStore) RegisterJobDependencies(_ context.Context, jobID string, upst
 			m.jobDepsDownstream[upID] = make(map[string]struct{})
 		}
 		m.jobDepsDownstream[upID][jobID] = struct{}{}
+		if m.jobDepsLineage[upID] == nil {
+			m.jobDepsLineage[upID] = make(map[string]struct{})
+		}
+		m.jobDepsLineage[upID][jobID] = struct{}{}
 	}
 	m.jobDepsWaiting[jobID] = struct{}{}
 	return nil
@@ -169,6 +176,16 @@ func (m *memStore) ListDependentJobIDs(_ context.Context, upstreamJobID, cursor 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	set := m.jobDepsDownstream[upstreamJobID]
+	return memSortedSetPage(set, cursor, limit), memSortedSetNextCursor(set, cursor, limit), nil
+}
+
+func (m *memStore) ListJobDependencyLineage(_ context.Context, upstreamJobID, cursor string, limit int) ([]string, string, error) {
+	if limit < 1 {
+		return nil, "", redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	set := m.jobDepsLineage[upstreamJobID]
 	return memSortedSetPage(set, cursor, limit), memSortedSetNextCursor(set, cursor, limit), nil
 }
 

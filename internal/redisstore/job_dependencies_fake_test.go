@@ -6,7 +6,7 @@ import (
 )
 
 func mirrorControlJobDepsRegister(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) < 4 || len(keys) > 35 || len(args) != 1 {
+	if len(keys) < 5 || len(keys) > 67 || (len(keys)-3)%2 != 0 || len(args) != 1 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	jobID := args[0]
@@ -15,8 +15,16 @@ func mirrorControlJobDepsRegister(f *fakeServer, keys, args []string) (any, *rep
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	downPrefix := base + ":dep:down:"
-	for i := 3; i < len(keys); i++ {
-		if !strings.HasPrefix(keys[i], downPrefix) || len(keys[i]) <= len(downPrefix) {
+	lineagePrefix := base + ":dep:lineage:"
+	depCount := (len(keys) - 3) / 2
+	for i := range depCount {
+		downKey := keys[3+i]
+		lineageKey := keys[3+depCount+i]
+		if !strings.HasPrefix(downKey, downPrefix) || len(downKey) <= len(downPrefix) {
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+		upID := downKey[len(downPrefix):]
+		if lineageKey != lineagePrefix+upID {
 			return nil, errReply("ERR_BAD_INPUT")
 		}
 	}

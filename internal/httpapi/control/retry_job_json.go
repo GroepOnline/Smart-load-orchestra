@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 
 	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
 )
@@ -48,6 +49,11 @@ func retryJobOverridesFromRequest(body *RetryJobRequest) controlsvc.RetryJobOver
 			MemoryBytes: body.ResourcesOverride.MemoryBytes,
 			DiskBytes:   body.ResourcesOverride.DiskBytes,
 		}
+	}
+	if body.DependsOnRemap != nil && len(*body.DependsOnRemap) > 0 {
+		remap := make(map[string]string, len(*body.DependsOnRemap))
+		maps.Copy(remap, *body.DependsOnRemap)
+		overrides.DependsOnRemap = remap
 	}
 	return overrides
 }

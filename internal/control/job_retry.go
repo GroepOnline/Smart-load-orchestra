@@ -15,14 +15,15 @@ type RetryJobResourcesOverride struct {
 	DiskBytes   *int64 `json:"disk_bytes,omitempty"`
 }
 
-// RetryJobOverrides holds optional scheduling, resource, and budget overrides
-// applied when cloning a terminal job for retry.
+// RetryJobOverrides holds optional scheduling, resource, dependency-remap, and
+// budget overrides applied when cloning a terminal job for retry.
 type RetryJobOverrides struct {
 	PoolID            *string                    `json:"pool_id,omitempty"`
 	ProfileID         *string                    `json:"profile_id,omitempty"`
 	Priority          *int64                     `json:"priority,omitempty"`
 	ResourcesOverride *RetryJobResourcesOverride `json:"resources_override,omitempty"`
 	BudgetID          *string                    `json:"budget_id,omitempty"`
+	DependsOnRemap    map[string]string          `json:"depends_on_remap,omitempty"`
 }
 
 func (o RetryJobOverrides) isEmpty() bool {
@@ -30,7 +31,8 @@ func (o RetryJobOverrides) isEmpty() bool {
 		o.ProfileID == nil &&
 		o.Priority == nil &&
 		o.ResourcesOverride == nil &&
-		o.BudgetID == nil
+		o.BudgetID == nil &&
+		len(o.DependsOnRemap) == 0
 }
 
 func nonEmptyRetryJobOverrides(o RetryJobOverrides) *RetryJobOverrides {
@@ -93,6 +95,18 @@ func validateRetryJobOverrides(overrides RetryJobOverrides) error {
 			return unprocessable(ErrCodeUnprocessable, "resources_override.disk_bytes: must be non-negative", nil)
 		}
 	}
+	return validateRetryDependsOnRemap(overrides.DependsOnRemap)
+}
+
+func validateRetryDependsOnRemap(remap map[string]string) error {
+	for oldID, newID := range remap {
+		if err := domain.ValidateEntityID(domain.KindJob, oldID); err != nil {
+			return unprocessable(ErrCodeUnprocessable, fmt.Sprintf("depends_on_remap[%q]: %s", oldID, err.Error()), err)
+		}
+		if err := domain.ValidateEntityID(domain.KindJob, newID); err != nil {
+			return unprocessable(ErrCodeUnprocessable, fmt.Sprintf("depends_on_remap[%q]: %s", oldID, err.Error()), err)
+		}
+	}
 	return nil
 }
 
@@ -113,7 +127,7 @@ func cloneJobForRetry(source domain.Job, idempotencyKey string) domain.Job {
 		Impact:         source.Impact,
 	}
 	if len(source.DependsOn) > 0 {
-		cloned.DependsOn = append([]domain.JobDependency(nil), source.DependsOn...)
+		cloned.DependsOn = cloneJobDependencies(source.DependsOn)
 	}
 	if source.ResourcesOverride != nil {
 		override := *source.ResourcesOverride
@@ -130,9 +144,8 @@ func cloneJobForRetry(source domain.Job, idempotencyKey string) domain.Job {
 	return cloned
 }
 
-func applyRetryJobOverrides(source domain.Job, idempotencyKey string, overrides RetryJobOverrides) (domain.Job, []string, error) {
-	cloned := cloneJobForRetry(source, idempotencyKey)
-	changed := make([]string, 0, 5)
+func applyScalarRetryOverrides(source domain.Job, cloned *domain.Job, overrides RetryJobOverrides) []string {
+	changed := make([]string, 0, 6)
 	if overrides.BudgetID != nil {
 		budgetID := *overrides.BudgetID
 		cloned.BudgetID = &budgetID
@@ -158,6 +171,12 @@ func applyRetryJobOverrides(source domain.Job, idempotencyKey string, overrides 
 			changed = append(changed, "profile_id")
 		}
 	}
+	return changed
+}
+
+func applyRetryJobOverrides(source domain.Job, idempotencyKey string, overrides RetryJobOverrides) (domain.Job, []string, error) {
+	cloned := cloneJobForRetry(source, idempotencyKey)
+	changed := applyScalarRetryOverrides(source, &cloned, overrides)
 	if overrides.ResourcesOverride != nil {
 		merged, err := mergeRetryResourcesOverride(source.ResourcesOverride, overrides.ResourcesOverride)
 		if err != nil {
@@ -168,7 +187,47 @@ func applyRetryJobOverrides(source domain.Job, idempotencyKey string, overrides 
 			changed = append(changed, "resources_override")
 		}
 	}
+	if len(overrides.DependsOnRemap) > 0 && len(cloned.DependsOn) > 0 {
+		remapped, didChange, err := remapJobDependencies(cloned.DependsOn, overrides.DependsOnRemap)
+		if err != nil {
+			return domain.Job{}, nil, err
+		}
+		cloned.DependsOn = remapped
+		if didChange {
+			changed = append(changed, "depends_on")
+		}
+	}
 	return cloned, changed, nil
+}
+
+func cloneJobDependencies(deps []domain.JobDependency) []domain.JobDependency {
+	out := make([]domain.JobDependency, len(deps))
+	for i, dep := range deps {
+		out[i] = dep
+		if len(dep.ArtifactInputs) > 0 {
+			out[i].ArtifactInputs = append([]domain.ArtifactInput(nil), dep.ArtifactInputs...)
+		}
+	}
+	return out
+}
+
+func remapJobDependencies(deps []domain.JobDependency, remap map[string]string) ([]domain.JobDependency, bool, error) {
+	out := cloneJobDependencies(deps)
+	seen := make(map[string]struct{}, len(out))
+	changed := false
+	for i := range out {
+		if replacement, ok := remap[out[i].JobID]; ok {
+			if replacement != out[i].JobID {
+				changed = true
+			}
+			out[i].JobID = replacement
+		}
+		if _, dup := seen[out[i].JobID]; dup {
+			return nil, false, unprocessable(ErrCodeUnprocessable, fmt.Sprintf("depends_on_remap produces duplicate dependency %q", out[i].JobID), nil)
+		}
+		seen[out[i].JobID] = struct{}{}
+	}
+	return out, changed, nil
 }
 
 // suppliedRetryOverrideFieldNames returns the sorted field names present in a
@@ -183,9 +242,12 @@ func applyRetryJobOverrides(source domain.Job, idempotencyKey string, overrides 
 // require expanding the public domain.Job wire schema or adding extra Valkey
 // state.
 func suppliedRetryOverrideFieldNames(overrides RetryJobOverrides) []string {
-	fields := make([]string, 0, 5)
+	fields := make([]string, 0, 6)
 	if overrides.BudgetID != nil {
 		fields = append(fields, "budget_id")
+	}
+	if len(overrides.DependsOnRemap) > 0 {
+		fields = append(fields, "depends_on")
 	}
 	if overrides.PoolID != nil {
 		fields = append(fields, "pool_id")
