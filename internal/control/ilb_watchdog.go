@@ -19,20 +19,25 @@ func (s *ilbPolicyService) EvaluateILBSLOWatchdog(ctx context.Context) (bool, st
 	}
 
 	if st.shadow != nil && st.canaryWeightPct > 0 {
-		counts := s.loadILBCounters(ctx, st.shadowDigest)
+		counts, err := s.loadILBCounters(ctx, st.shadowDigest)
+		if err != nil {
+			return false, "", err
+		}
 		if reason := evaluateSLOBreach("canary", counts, st.sloGuardrails); reason != "" {
 			if err := s.triggerAutoRollback(ctx, true, reason); err != nil {
 				return false, "", err
 			}
 			return true, reason, nil
 		}
-		return false, "", nil
 	}
 
 	if st.previous != nil && !st.promotedAt.IsZero() && st.sloGuardrails.SoakWindowSec > 0 {
 		soakWindow := time.Duration(st.sloGuardrails.SoakWindowSec) * time.Second
 		if s.svc.nowUTC().Sub(st.promotedAt) <= soakWindow {
-			counts := s.loadILBCounters(ctx, st.activeDigest)
+			counts, err := s.loadILBCounters(ctx, st.activeDigest)
+			if err != nil {
+				return false, "", err
+			}
 			if reason := evaluateSLOBreach("active", counts, st.sloGuardrails); reason != "" {
 				if err := s.triggerAutoRollback(ctx, false, reason); err != nil {
 					return false, "", err

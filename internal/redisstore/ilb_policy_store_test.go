@@ -13,7 +13,13 @@ func TestILBPolicyKeysSameSlotAndValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ILBPolicyCountersKey: %v", err)
 	}
-	if err := AssertSameSlot([]string{ILBPolicyStateKey(), ILBPolicyIndexKey(), cKey, ILBPolicyUpdatesChannel()}); err != nil {
+	if cKey != "{tenant:ctl-ilb-policy}:shadow:"+digest {
+		t.Fatalf("ILBPolicyCountersKey = %q, want canonical :shadow:<digest>", cKey)
+	}
+	if ILBPolicyRevisionChannel() != "{tenant:ctl-ilb-policy}:rev" {
+		t.Fatalf("ILBPolicyRevisionChannel = %q, want canonical :rev", ILBPolicyRevisionChannel())
+	}
+	if err := AssertSameSlot([]string{ILBPolicyStateKey(), ILBPolicyIndexKey(), cKey, ILBPolicyRevisionChannel()}); err != nil {
 		t.Fatalf("ILB policy keys must share one hash slot: %v", err)
 	}
 	for _, bad := range []string{"", "bad:digest", "bad{tag}", "space digest"} {

@@ -81,16 +81,19 @@ func (s *ilbPolicyService) snapshotILBStatus(ctx context.Context, policyRev int6
 	if st.shadow != nil {
 		pol := st.shadow.Policy()
 		out.ShadowPolicy = &pol
-		counts := s.loadILBCounters(ctx, st.shadowDigest)
-		obs := counts["shadow_observations"]
-		divs := counts["shadow_divergences"]
-		errs := counts["shadow_errors"]
-		panics := counts["shadow_panics"]
-		offline := counts["shadow_offline_assigns"]
-		psi := counts["shadow_psi_assigns"]
+		counts, err := s.loadILBCounters(ctx, st.shadowDigest)
+		if err != nil {
+			counts = map[string]int64{}
+		}
+		obs := counts["observations"]
+		divs := counts["divergences"]
+		errs := counts["errors"]
+		panics := counts["panics"]
+		offline := counts["offline_assigns"]
+		psi := counts["psi_assigns"]
 		safety := offline + psi
 		elapsed := s.svc.nowUTC().Sub(st.shadowStagedAt)
-		ready := safety == 0 && errs == 0 && panics == 0 && obs >= st.shadowMinObs && elapsed >= st.shadowMinWin
+		ready := err == nil && safety == 0 && errs == 0 && panics == 0 && obs >= st.shadowMinObs && elapsed >= st.shadowMinWin
 		out.ShadowStats = &ILBShadowStats{
 			Observations:          obs,
 			Divergences:           divs,
@@ -109,8 +112,8 @@ func (s *ilbPolicyService) snapshotILBStatus(ctx context.Context, policyRev int6
 		}
 	}
 	if st.previous != nil || st.sloGuardrails.SoakWindowSec > 0 {
-		activeCounts := s.loadILBCounters(ctx, st.activeDigest)
-		if activeCounts["active_observations"] > 0 || !st.promotedAt.IsZero() {
+		activeCounts, err := s.loadILBCounters(ctx, st.activeDigest)
+		if err == nil && (activeCounts["active_observations"] > 0 || !st.promotedAt.IsZero()) {
 			out.ActiveStats = buildCanaryStats(activeCounts, "active_", st.promotedAt)
 		}
 	}
@@ -173,7 +176,9 @@ func (s *ilbPolicyService) StageShadowILBPolicy(ctx context.Context, opts Mutate
 
 	s.ilbMu.Lock()
 	defer s.ilbMu.Unlock()
-	_ = s.syncILBStateLocked(ctx, "mutation")
+	if err := s.syncILBStateLocked(ctx, "mutation"); err != nil {
+		return ILBPolicyStatus{}, 0, translateError(err)
+	}
 
 	pol, newRev, err := s.bumpPlatformPolicyRevision(ctx, opts)
 	if err != nil {
@@ -224,7 +229,9 @@ func (s *ilbPolicyService) ConfigureILBCanary(ctx context.Context, opts MutateOp
 
 	s.ilbMu.Lock()
 	defer s.ilbMu.Unlock()
-	_ = s.syncILBStateLocked(ctx, "mutation")
+	if err := s.syncILBStateLocked(ctx, "mutation"); err != nil {
+		return ILBPolicyStatus{}, 0, translateError(err)
+	}
 
 	cur := s.ilbState.Load()
 	if req.CanaryWeightPct > 0 && cur.shadow == nil {
@@ -272,7 +279,9 @@ func (s *ilbPolicyService) UpdateILBSLOGuardrails(ctx context.Context, opts Muta
 
 	s.ilbMu.Lock()
 	defer s.ilbMu.Unlock()
-	_ = s.syncILBStateLocked(ctx, "mutation")
+	if err := s.syncILBStateLocked(ctx, "mutation"); err != nil {
+		return ILBPolicyStatus{}, 0, translateError(err)
+	}
 
 	pol, newRev, err := s.bumpPlatformPolicyRevision(ctx, opts)
 	if err != nil {
@@ -310,7 +319,9 @@ func (s *ilbPolicyService) PromoteShadowILBPolicy(ctx context.Context, opts Muta
 
 	s.ilbMu.Lock()
 	defer s.ilbMu.Unlock()
-	_ = s.syncILBStateLocked(ctx, "mutation")
+	if err := s.syncILBStateLocked(ctx, "mutation"); err != nil {
+		return ILBPolicyStatus{}, 0, translateError(err)
+	}
 
 	cur := s.ilbState.Load()
 	if cur.shadow == nil {
@@ -326,16 +337,18 @@ func (s *ilbPolicyService) PromoteShadowILBPolicy(ctx context.Context, opts Muta
 	}
 	prev := cur.active
 	next := ilbSchedulerState{
-		policyRevision: newRev,
-		stateRevision:  cur.stateRevision,
-		active:         *cur.shadow,
-		activeRevision: newRev,
-		activeDigest:   cur.shadowDigest,
-		promotedAt:     s.svc.nowUTC(),
-		previous:       &prev,
-		previousRev:    cur.activeRevision,
-		previousDigest: cur.activeDigest,
-		sloGuardrails:  cur.sloGuardrails,
+		policyRevision:     newRev,
+		stateRevision:      cur.stateRevision,
+		active:             *cur.shadow,
+		activeRevision:     newRev,
+		activeDigest:       cur.shadowDigest,
+		promotedAt:         s.svc.nowUTC(),
+		previous:           &prev,
+		previousRev:        cur.activeRevision,
+		previousDigest:     cur.activeDigest,
+		sloGuardrails:      cur.sloGuardrails,
+		lastRollbackReason: cur.lastRollbackReason,
+		lastRollbackAt:     cur.lastRollbackAt,
 	}
 	if opts.DryRun {
 		return s.snapshotILBStatus(ctx, newRev, &next), newRev, nil
@@ -357,18 +370,21 @@ func (s *ilbPolicyService) PromoteShadowILBPolicy(ctx context.Context, opts Muta
 }
 
 func (s *ilbPolicyService) verifyShadowPromotionGates(ctx context.Context, st *ilbSchedulerState, req PromoteShadowILBPolicyRequest) error {
-	counts := s.loadILBCounters(ctx, st.shadowDigest)
-	offline := counts["shadow_offline_assigns"] + counts["canary_offline_assigns"]
-	psi := counts["shadow_psi_assigns"] + counts["canary_psi_assigns"]
+	counts, err := s.loadILBCounters(ctx, st.shadowDigest)
+	if err != nil {
+		return translateError(err)
+	}
+	offline := counts["offline_assigns"] + counts["canary_offline_assigns"]
+	psi := counts["psi_assigns"] + counts["canary_psi_assigns"]
 	if offline > 0 || psi > 0 {
 		return conflict(ErrCodeStateConflict, fmt.Sprintf("shadow policy has safety violations (offline=%d psi=%d)", offline, psi), nil)
 	}
-	errs := counts["shadow_errors"] + counts["canary_errors"]
-	panics := counts["shadow_panics"] + counts["canary_panics"]
+	errs := counts["errors"] + counts["canary_errors"]
+	panics := counts["panics"] + counts["canary_panics"]
 	if errs > 0 || panics > 0 {
 		return conflict(ErrCodeStateConflict, fmt.Sprintf("shadow policy has runtime failures (errors=%d panics=%d)", errs, panics), nil)
 	}
-	obs := counts["shadow_observations"] + counts["canary_observations"]
+	obs := counts["observations"] + counts["canary_observations"]
 	minObs := max(st.shadowMinObs, req.MinObservations)
 	if obs < minObs {
 		return conflict(ErrCodeStateConflict, fmt.Sprintf("shadow policy observations %d below required minimum %d", obs, minObs), nil)
@@ -389,7 +405,9 @@ func (s *ilbPolicyService) RollbackILBPolicy(ctx context.Context, opts MutateOpt
 func (s *ilbPolicyService) rollbackILBPolicyInternal(ctx context.Context, opts MutateOptions, autoRollback, canaryOnly bool, reason string) (ILBPolicyStatus, int64, error) {
 	s.ilbMu.Lock()
 	defer s.ilbMu.Unlock()
-	_ = s.syncILBStateLocked(ctx, "mutation")
+	if err := s.syncILBStateLocked(ctx, "mutation"); err != nil {
+		return ILBPolicyStatus{}, 0, translateError(err)
+	}
 
 	cur := s.ilbState.Load()
 	if cur.previous == nil && cur.shadow == nil {

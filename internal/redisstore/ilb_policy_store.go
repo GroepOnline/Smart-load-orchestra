@@ -15,8 +15,8 @@ import (
 const (
 	ilbPolicyStateKey      = "{tenant:ctl-ilb-policy}:ent:state"
 	ilbPolicyIndexKey      = "{tenant:ctl-ilb-policy}:idx"
-	ilbPolicyUpdatesChan   = "{tenant:ctl-ilb-policy}:updates"
-	ilbPolicyCountersPref  = "{tenant:ctl-ilb-policy}:counters:"
+	ilbPolicyRevChan       = "{tenant:ctl-ilb-policy}:rev"
+	ilbPolicyCountersPref  = "{tenant:ctl-ilb-policy}:shadow:"
 	defaultILBCounterTTL   = 7 * 24 * time.Hour
 	ilbPubSubBufferSize    = 32
 	ilbCounterMaxDigestLen = 128
@@ -28,8 +28,8 @@ func ILBPolicyStateKey() string { return ilbPolicyStateKey }
 // ILBPolicyIndexKey returns the single-slot index key for durable ILB policy state.
 func ILBPolicyIndexKey() string { return ilbPolicyIndexKey }
 
-// ILBPolicyUpdatesChannel returns the Valkey Pub/Sub channel for ILB policy revisions.
-func ILBPolicyUpdatesChannel() string { return ilbPolicyUpdatesChan }
+// ILBPolicyRevisionChannel returns the canonical Valkey Pub/Sub channel for ILB policy revisions.
+func ILBPolicyRevisionChannel() string { return ilbPolicyRevChan }
 
 // ILBPolicyCountersKey returns the single-slot Valkey hash key partitioning
 // shadow/canary/active telemetry counters by policy digest.
@@ -69,8 +69,10 @@ func (s *controlAuxStore) SaveILBPolicyState(ctx context.Context, payload json.R
 	return s.store.saveDoc(ctx, ILBPolicyStateKey(), ILBPolicyIndexKey(), "state", ifMatch, payload)
 }
 
-// IncrILBCounters atomically increments digest-partitioned ILB telemetry counters
-// in a single hash key within the {tenant:ctl-ilb-policy} slot.
+// IncrILBCounters increments digest-partitioned ILB telemetry counters in a
+// single best-effort pipeline within the {tenant:ctl-ilb-policy} slot.
+// It intentionally avoids MULTI/EXEC so acl_control stays least-privilege
+// without +multi/+exec; callers treat counter writes as best-effort and never retry.
 func (s *controlAuxStore) IncrILBCounters(ctx context.Context, digest string, deltas map[string]int64) error {
 	if len(deltas) == 0 {
 		return nil
@@ -136,7 +138,7 @@ func (s *controlAuxStore) PublishILBPolicyUpdate(ctx context.Context, payload st
 	if err != nil {
 		return err
 	}
-	if err := c.Publish(ctx, ILBPolicyUpdatesChannel(), payload).Err(); err != nil {
+	if err := c.Publish(ctx, ILBPolicyRevisionChannel(), payload).Err(); err != nil {
 		return fmt.Errorf("redisstore: publish ILB policy update: %w", err)
 	}
 	return nil
@@ -153,7 +155,7 @@ func (s *controlAuxStore) SubscribeILBPolicyUpdates(ctx context.Context) (<-chan
 	if !ok {
 		return nil, nil, fmt.Errorf("redisstore: client does not support Pub/Sub subscriptions")
 	}
-	sub := psClient.Subscribe(ctx, ILBPolicyUpdatesChannel())
+	sub := psClient.Subscribe(ctx, ILBPolicyRevisionChannel())
 	if _, err := sub.Receive(ctx); err != nil {
 		_ = sub.Close()
 		return nil, nil, fmt.Errorf("redisstore: subscribe ILB policy updates: %w", err)

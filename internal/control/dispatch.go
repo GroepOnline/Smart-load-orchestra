@@ -233,7 +233,6 @@ func (s *dispatchService) persistDispatch(ctx context.Context, job domain.Job, p
 		if retryableDispatchOffer(err) && job.BudgetID != nil && *job.BudgetID != "" {
 			_, _ = s.svc.deps.Aux.ReleaseBudget(ctx, *job.BudgetID, plan.attempt.ID)
 		}
-		s.svc.recordDispatchFailoverMetric(ctx, plan.trace.PolicyRole, plan.trace.PolicyDigest)
 		return err
 	}
 	if plan.trace.ToSystemID != nil && *plan.trace.ToSystemID != offer.SystemID {

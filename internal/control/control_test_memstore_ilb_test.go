@@ -13,6 +13,9 @@ import (
 func (m *memStore) LoadILBPolicyState(_ context.Context) (json.RawMessage, int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.ilbLoadStateErr != nil {
+		return nil, 0, m.ilbLoadStateErr
+	}
 	if m.ilbState == nil {
 		return nil, 0, redisstore.ErrNotFound
 	}
@@ -78,6 +81,9 @@ func (m *memStore) LoadILBCounters(_ context.Context, digest string) (map[string
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.ilbLoadCountersErr != nil {
+		return nil, m.ilbLoadCountersErr
+	}
 	out := make(map[string]int64)
 	if m.ilbCounters != nil {
 		maps.Copy(out, m.ilbCounters[digest])
@@ -95,6 +101,7 @@ func (m *memStore) PublishILBPolicyUpdate(_ context.Context, payload string) err
 		select {
 		case ch <- payload:
 		default:
+			m.ilbPubSubDropped++
 		}
 	}
 	return nil

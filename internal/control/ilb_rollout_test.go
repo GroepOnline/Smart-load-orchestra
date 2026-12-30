@@ -423,17 +423,15 @@ func TestILBCanaryAndGuardrailsPreconditionsAndDryRun(t *testing.T) {
 		t.Fatalf("NewEntityID job: %v", err)
 	}
 	trace := domain.DecisionTrace{
-		Envelope: domain.Envelope{
-			ID:            traceID,
-			SchemaVersion: domain.SchemaV1,
-			Revision:      1,
-			CreatedAt:     h.clock.Now(),
-			UpdatedAt:     h.clock.Now(),
-		},
-		JobID:        jobID,
-		Candidates:   []domain.TraceCandidate{},
-		PolicyRole:   ilbPolicyRoleCanary,
-		PolicyDigest: ilbPolicyDigest(h.svc.cfg.ILBPolicy),
+		ID:            traceID,
+		SchemaVersion: domain.SchemaV1,
+		Revision:      1,
+		CreatedAt:     h.clock.Now(),
+		UpdatedAt:     h.clock.Now(),
+		JobID:         jobID,
+		Candidates:    []domain.TraceCandidate{},
+		PolicyRole:    ilbPolicyRoleCanary,
+		PolicyDigest:  ilbPolicyDigest(h.svc.cfg.ILBPolicy),
 	}
 	raw, err := json.Marshal(trace)
 	if err != nil {

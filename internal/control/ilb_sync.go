@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
@@ -69,11 +71,11 @@ func (t *ilbSyncTracker) snapshot(stateRev int64) ILBSyncStatus {
 func (s *ilbPolicyService) hydrateILBStateOnStartup(ctx context.Context) {
 	hydrateCtx, cancel := context.WithTimeout(ctx, ilbStartupHydrateTimeout)
 	defer cancel()
-	if err := s.ReconcileILBPolicy(hydrateCtx); err != nil {
+	s.ilbMu.Lock()
+	defer s.ilbMu.Unlock()
+	if err := s.syncILBStateLocked(hydrateCtx, "startup"); err != nil {
 		slog.WarnContext(ctx, "control: startup ILB policy hydration failed; using static fallback", "error", err)
-		return
 	}
-	s.ilbSync.record(s.svc.nowUTC(), "startup")
 }
 
 // ReconcileILBPolicy loads the durable ILB policy state from Valkey and updates
@@ -225,14 +227,10 @@ func (s *ilbPolicyService) persistILBStateLocked(ctx context.Context, next *ilbS
 			s.publishILBUpdateBestEffort(ctx, next)
 			return nil
 		}
-		if !errors.Is(err, redisstore.ErrAlreadyExists) {
-			return translateError(err)
+		if errors.Is(err, redisstore.ErrAlreadyExists) {
+			_ = s.syncILBStateLocked(ctx, "conflict")
 		}
-		_, existingRev, loadErr := s.svc.deps.Aux.LoadILBPolicyState(ctx)
-		if loadErr != nil {
-			return translateError(loadErr)
-		}
-		next.stateRevision = existingRev
+		return translateError(err)
 	}
 	newStateRev, err := s.svc.deps.Aux.SaveILBPolicyState(ctx, raw, next.stateRevision)
 	if err != nil {
@@ -244,18 +242,12 @@ func (s *ilbPolicyService) persistILBStateLocked(ctx context.Context, next *ilbS
 }
 
 func (s *ilbPolicyService) publishILBUpdateBestEffort(ctx context.Context, st *ilbSchedulerState) {
-	payload, err := json.Marshal(ilbPolicyUpdateNotification{
-		PolicyRevision: st.policyRevision,
-		StateRevision:  st.stateRevision,
-		ActiveDigest:   st.activeDigest,
-		ShadowDigest:   st.shadowDigest,
-	})
-	if err != nil {
+	if st.stateRevision < 1 {
 		return
 	}
 	pubCtx, cancel := context.WithTimeout(ctx, ilbTelemetryWriteTimeout)
 	defer cancel()
-	if err := s.svc.deps.Aux.PublishILBPolicyUpdate(pubCtx, string(payload)); err != nil {
+	if err := s.svc.deps.Aux.PublishILBPolicyUpdate(pubCtx, strconv.FormatInt(st.stateRevision, 10)); err != nil {
 		slog.WarnContext(ctx, "control: publish ILB policy update failed (periodic reconcile will converge)", "error", err)
 	}
 }
@@ -301,10 +293,18 @@ func (s *ilbPolicyService) RunILBPolicySync(ctx context.Context) {
 }
 
 func (s *ilbPolicyService) handleILBPubSubMessage(ctx context.Context, payload string) {
-	var note ilbPolicyUpdateNotification
-	if err := json.Unmarshal([]byte(payload), &note); err == nil {
+	var notifiedRev int64
+	if rev, err := strconv.ParseInt(strings.TrimSpace(payload), 10, 64); err == nil && rev > 0 {
+		notifiedRev = rev
+	} else {
+		var note ilbPolicyUpdateNotification
+		if err := json.Unmarshal([]byte(payload), &note); err == nil && note.StateRevision > 0 {
+			notifiedRev = note.StateRevision
+		}
+	}
+	if notifiedRev > 0 {
 		cur := s.ilbState.Load()
-		if cur != nil && note.StateRevision > 0 && cur.stateRevision >= note.StateRevision {
+		if cur != nil && cur.stateRevision >= notifiedRev {
 			return
 		}
 	}

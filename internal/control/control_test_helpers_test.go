@@ -230,6 +230,9 @@ type memStore struct {
 	ilbPubSubSubs           map[int]chan string
 	ilbPubSubNextID         int
 	ilbPubSubDisabled       bool
+	ilbPubSubDropped        int
+	ilbLoadStateErr         error
+	ilbLoadCountersErr      error
 }
 
 func newMemStore(clock domain.Clock) *memStore {

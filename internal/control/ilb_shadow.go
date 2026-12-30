@@ -201,18 +201,18 @@ func (s *ilbPolicyService) recordILBCounters(ctx context.Context, digest string,
 	}
 }
 
-func (s *ilbPolicyService) loadILBCounters(ctx context.Context, digest string) map[string]int64 {
+func (s *ilbPolicyService) loadILBCounters(ctx context.Context, digest string) (map[string]int64, error) {
 	if digest == "" {
-		return map[string]int64{}
+		return map[string]int64{}, nil
 	}
 	readCtx, cancel := context.WithTimeout(ctx, ilbTelemetryWriteTimeout)
 	defer cancel()
 	counts, err := s.svc.deps.Aux.LoadILBCounters(readCtx, digest)
 	if err != nil {
 		slog.WarnContext(ctx, "control: load ILB Valkey counters failed", "digest", digest, "error", err)
-		return map[string]int64{}
+		return nil, err
 	}
-	return counts
+	return counts, nil
 }
 
 func cloneScheduleInputForShadow(in ilb.ScheduleInput) ilb.ScheduleInput {
@@ -266,7 +266,7 @@ func (s *ilbPolicyService) evaluateShadow(ctx context.Context, state *ilbSchedul
 	}
 	shadowSched := *state.shadow
 	shadowIn := cloneScheduleInputForShadow(in)
-	deltas := map[string]int64{"shadow_observations": 1}
+	deltas := map[string]int64{"observations": 1}
 
 	var (
 		shadowDec ilb.Decision
@@ -277,7 +277,7 @@ func (s *ilbPolicyService) evaluateShadow(ctx context.Context, state *ilbSchedul
 		defer func() {
 			if rec := recover(); rec != nil {
 				panicked = true
-				deltas["shadow_panics"] = 1
+				deltas["panics"] = 1
 				slog.WarnContext(ctx, "control: shadow scheduler panicked (isolated from live placement)", "panic", rec)
 			}
 		}()
@@ -292,16 +292,16 @@ func (s *ilbPolicyService) evaluateShadow(ctx context.Context, state *ilbSchedul
 	diverged := (liveErr == nil) != (shadowErr == nil) || (liveErr == nil && shadowErr == nil && shadowDec.Chosen.SystemID != liveDec.Chosen.SystemID)
 	offlineBreach, psiBreach := checkShadowSafety(shadowSched.Policy().PSILimits, shadowIn.Systems, shadowDec, shadowErr)
 	if shadowErr != nil {
-		deltas["shadow_errors"] = 1
+		deltas["errors"] = 1
 	}
 	if diverged {
-		deltas["shadow_divergences"] = 1
+		deltas["divergences"] = 1
 	}
 	if offlineBreach {
-		deltas["shadow_offline_assigns"] = 1
+		deltas["offline_assigns"] = 1
 	}
 	if psiBreach {
-		deltas["shadow_psi_assigns"] = 1
+		deltas["psi_assigns"] = 1
 	}
 	s.recordILBCounters(ctx, state.shadowDigest, deltas)
 
