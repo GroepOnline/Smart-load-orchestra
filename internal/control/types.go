@@ -260,6 +260,7 @@ type AuxStore interface {
 	ListActiveBacklogPools(ctx context.Context, limit int) ([]string, error)
 	RecordAttemptPreemption(ctx context.Context, poolID, attemptID string, rec redisstore.PreemptionRecord) (bool, error)
 	LoadAttemptPreemption(ctx context.Context, poolID, attemptID string) (redisstore.PreemptionRecord, bool, error)
+	ClearAttemptPreemption(ctx context.Context, poolID, attemptID string) error
 	CompleteAttemptPreemption(ctx context.Context, poolID, attemptID, jobID string, nextGen, preemptCount int64) error
 	LoadJobBacklogState(ctx context.Context, poolID, jobID string) (redisstore.JobBacklogState, error)
 	ListActiveAttempts(ctx context.Context, cursor string, limit int) ([]json.RawMessage, string, error)

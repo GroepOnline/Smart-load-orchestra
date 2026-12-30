@@ -147,7 +147,7 @@ func consumeAttemptLogStream(
 		if (ev.Event != "" && ev.Event != "log") || len(ev.Data) == 0 {
 			continue
 		}
-		updated, emitErr := handleAttemptLogEvent(path, ev, opts.OnRecord)
+		updated, emitErr := handleAttemptLogEvent(path, cursor, ev, opts.OnRecord)
 		if emitErr != nil {
 			return false, false, progressed, cursor, reader.LastRetry(), emitErr
 		}
@@ -156,16 +156,48 @@ func consumeAttemptLogStream(
 	}
 }
 
-func handleAttemptLogEvent(path string, ev SSEEvent, onRecord func(AttemptLogRecord) error) (string, error) {
-	var rec AttemptLogRecord
-	if err := json.Unmarshal(ev.Data, &rec); err != nil {
+type rawAttemptLogRecord struct {
+	Offset  *int64 `json:"offset"`
+	Message string `json:"message"`
+}
+
+func nextMonotonicLogCursor(current, eventID string, explicitOffset *int64) string {
+	var (
+		candidate int64
+		hasCand   bool
+	)
+	if trimmedID := strings.TrimSpace(eventID); trimmedID != "" {
+		if parsed, err := strconv.ParseInt(trimmedID, 10, 64); err == nil && parsed >= 0 {
+			candidate = parsed
+			hasCand = true
+		}
+	}
+	if !hasCand && explicitOffset != nil && *explicitOffset >= 0 {
+		candidate = *explicitOffset
+		hasCand = true
+	}
+	if !hasCand {
+		return current
+	}
+	if trimmedCur := strings.TrimSpace(current); trimmedCur != "" {
+		if curVal, err := strconv.ParseInt(trimmedCur, 10, 64); err == nil && candidate < curVal {
+			return current
+		}
+	}
+	return strconv.FormatInt(candidate, 10)
+}
+
+func handleAttemptLogEvent(path, currentCursor string, ev SSEEvent, onRecord func(AttemptLogRecord) error) (string, error) {
+	var raw rawAttemptLogRecord
+	if err := json.Unmarshal(ev.Data, &raw); err != nil {
 		return "", fmt.Errorf("decode %s log event: %w", path, err)
+	}
+	rec := AttemptLogRecord{Message: raw.Message}
+	if raw.Offset != nil {
+		rec.Offset = *raw.Offset
 	}
 	if err := onRecord(rec); err != nil {
 		return "", err
 	}
-	if ev.ID != "" {
-		return ev.ID, nil
-	}
-	return strconv.FormatInt(rec.Offset, 10), nil
+	return nextMonotonicLogCursor(currentCursor, ev.ID, raw.Offset), nil
 }

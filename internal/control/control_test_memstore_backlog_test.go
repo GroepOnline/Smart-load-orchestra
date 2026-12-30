@@ -204,6 +204,14 @@ func (m *memStore) LoadAttemptPreemption(_ context.Context, poolID, attemptID st
 	return rec, ok, nil
 }
 
+func (m *memStore) ClearAttemptPreemption(_ context.Context, poolID, attemptID string) error {
+	b := m.backlog()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.preemptAtt, poolID+":"+attemptID)
+	return nil
+}
+
 func (m *memStore) CompleteAttemptPreemption(_ context.Context, poolID, attemptID, jobID string, nextGen, preemptCount int64) error {
 	b := m.backlog()
 	b.mu.Lock()

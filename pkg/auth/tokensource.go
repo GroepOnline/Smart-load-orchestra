@@ -256,7 +256,7 @@ func validateTokenEndpointURL(raw string) error {
 		return errors.New("auth: oauth token URL is required")
 	}
 	parsed, err := url.Parse(raw)
-	if err != nil || parsed.Host == "" || parsed.User != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+	if err != nil || raw != strings.TrimSpace(raw) || parsed.Host == "" || parsed.User != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
 		return errors.New("auth: oauth token URL must be a valid http(s) URL without userinfo")
 	}
 	return nil

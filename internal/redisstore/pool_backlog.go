@@ -217,7 +217,8 @@ func (s *poolBacklogStore) collectTenantBacklogPairs(
 	if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
 		return nil, fmt.Errorf("redisstore: load tenant backlog slices for %q: %w", poolID, err)
 	}
-	pairs := make([]backlogJobTenantPair, 0, min(totalLimit, len(tenants)*perTenantLimit))
+	perTenant := make([][]string, len(tenants))
+	maxDepth := 0
 	for i, cmd := range zCmds {
 		ids, err := cmd.Result()
 		if err != nil && !errors.Is(err, redis.Nil) {
@@ -226,8 +227,18 @@ func (s *poolBacklogStore) collectTenantBacklogPairs(
 		if len(ids) > perTenantLimit {
 			ids = ids[:perTenantLimit]
 		}
-		for _, jid := range ids {
-			pairs = append(pairs, backlogJobTenantPair{jobID: jid, tenantID: tenants[i]})
+		perTenant[i] = ids
+		if len(ids) > maxDepth {
+			maxDepth = len(ids)
+		}
+	}
+	pairs := make([]backlogJobTenantPair, 0, min(totalLimit, len(tenants)*perTenantLimit))
+	for depth := 0; depth < maxDepth; depth++ {
+		for i, ids := range perTenant {
+			if depth >= len(ids) {
+				continue
+			}
+			pairs = append(pairs, backlogJobTenantPair{jobID: ids[depth], tenantID: tenants[i]})
 			if len(pairs) >= totalLimit {
 				return pairs, nil
 			}

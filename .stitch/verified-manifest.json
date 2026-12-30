@@ -7,16 +7,9 @@
   "base_ref": "origin/main",
   "base_sha": "ccf43677c771a6324763c9eed11058ec29dde597",
   "base_tree_sha": "9efdd029b5b27bca0dc45bccaab03e7e254bb870",
-  "diff_digest_sha256": "0836f53b4efa63ca9465272dea5e5fe37113bd51b4b68708ce6fb59efff9a4f4",
+  "diff_digest_sha256": "3212432e2de6a684d10cdf83abdf9d73e2e76475a54c4a380bfef05faaad054d",
   "checks": [
-    "go-build",
-    "go-vet",
-    "gofmt",
-    "orchestra-sdk",
-    "verify-lint",
-    "verify-openapi",
-    "verify-security",
-    "verify-unit-pbt-cov"
+    "verify-gate"
   ],
   "changed_files": [
     {
@@ -395,6 +388,11 @@
       "sha256": "cc074b7dc5c59edb0b6ac525e76077b3369b69beb2f23dd524ae7ad51ed5ab08"
     },
     {
+      "path": "internal/auth/tokensource.go",
+      "status": "M",
+      "sha256": "fc5d48ad7eaffb9695eb1539a933a1191af38fa8e560035bba6d5cdbb67d7054"
+    },
+    {
       "path": "internal/auth/webhook_receiver.go",
       "status": "M",
       "sha256": "b7f89784f47ece4828d5916e44e2f1947e5dde3e4bff0c13d650e32f52073b2c"
@@ -720,6 +718,11 @@
       "sha256": "a7d945ae341a0cd5adc77150c1e04f9162022ad04a12d3f76a177dfce2388902"
     },
     {
+      "path": "internal/control/backlog_preemption_test.go",
+      "status": "M",
+      "sha256": "6c4f530679280d91ffdb53e9c4570503d7bc312ded590eb19b4ea0ee44c9dfb7"
+    },
+    {
       "path": "internal/control/collaborators.go",
       "status": "M",
       "sha256": "c036508bdb33728ee4e4dada8dde212b599f53ba84d145a94351cb42fc76bb81"
@@ -728,6 +731,11 @@
       "path": "internal/control/control_test_helpers_test.go",
       "status": "M",
       "sha256": "3b94ef46d670fffe106a93a25d3b5807f7be56aab8a9bbaa470b3dc6b215c367"
+    },
+    {
+      "path": "internal/control/control_test_memstore_backlog_test.go",
+      "status": "M",
+      "sha256": "5197c6c7291fe29b33c512227a516d6b5cfdd85465765214c9d8bc84bd19321a"
     },
     {
       "path": "internal/control/control_test_memstore_ilb_test.go",
@@ -805,6 +813,11 @@
       "sha256": "5a8de115dfcfdb56b911626ad97d75ff865012bca0519b4f8824ea87f4ad9702"
     },
     {
+      "path": "internal/control/preemption.go",
+      "status": "M",
+      "sha256": "b0b08086ba793c985c67c9ecb2a8f7b8f5be357f15bc71f4d36f70374c2ec9d4"
+    },
+    {
       "path": "internal/control/registrations.go",
       "status": "M",
       "sha256": "4072a22a39391fee6c8a8a8f6c7236db33cc76fcc3fd75900eac1857ed2be49e"
@@ -832,7 +845,7 @@
     {
       "path": "internal/control/types.go",
       "status": "M",
-      "sha256": "127d0db525b3c99ba01f1ca13f912f093049f62cab62ba7f0316630be0bc76e0"
+      "sha256": "983357058fb2b3f731f5dff0dbb746a0087627812393b28cff3969365cb5feb0"
     },
     {
       "path": "internal/domain/artifacts.go",
@@ -1045,6 +1058,16 @@
       "sha256": "064cb72179e5a8fe224b4a86dff8e1fe3f5545e25d3584ef3aa75fb842145474"
     },
     {
+      "path": "internal/nodeapi/channel_hub.go",
+      "status": "M",
+      "sha256": "7062f71ebde61e14ec51e67d282fca6e2322e9aed8ca675da8a050f738cefbc5"
+    },
+    {
+      "path": "internal/nodeapi/channel_hub_test.go",
+      "status": "M",
+      "sha256": "0f746cadb09af5b885bf3dc592aeeae8e8f99418990a4245ba3095cd3841f8b6"
+    },
+    {
       "path": "internal/nodeapi/credentials.go",
       "status": "M",
       "sha256": "02c98fd827010b1e69b978f4e020e27b309ec68423a21cab5668e11ceb1c7252"
@@ -1057,7 +1080,12 @@
     {
       "path": "internal/nodeapi/reconciliation.go",
       "status": "M",
-      "sha256": "d00d36c073fd0e099cd926f021c8077910de688b3b4fd8b8e873e1c7773b4216"
+      "sha256": "b78810334e280d640e9ab5fc0d6ae20a6e3f14a75455aabb0ada93cfb0d73fbf"
+    },
+    {
+      "path": "internal/nodeapi/reconciliation_backlog_test.go",
+      "status": "M",
+      "sha256": "30fe4f464006f415d9d6089de132d250bebedbdbd027687236527cdfe0e205c4"
     },
     {
       "path": "internal/nodeapi/service_attempts.go",
@@ -1205,6 +1233,21 @@
       "sha256": "def7ebd4c74d8ec5b55568e38e9b62b803ca8241070540feb8d291f38408ce5e"
     },
     {
+      "path": "internal/redisstore/pool_backlog.go",
+      "status": "M",
+      "sha256": "c29f32bd3df4a383b23e80969b0e6327cb93a409750a8b0174580e326543c342"
+    },
+    {
+      "path": "internal/redisstore/pool_backlog_preempt.go",
+      "status": "M",
+      "sha256": "97b62d16d801dd1ff4a156a8aca5ca232d41b6150e462f3aa9538afd5c1bf053"
+    },
+    {
+      "path": "internal/redisstore/pool_backlog_test.go",
+      "status": "M",
+      "sha256": "82858047e8b3fec9833775ad9b26970f6278cf90f86cefcd4abdcf9c88f84fac"
+    },
+    {
       "path": "internal/redisstore/store_lifecycle.go",
       "status": "M",
       "sha256": "2a416811db868ea372b25c7686fe464b5dc53cff995c6044d32036d24504c41b"
@@ -1322,7 +1365,12 @@
     {
       "path": "internal/telemetry/log_stream_client.go",
       "status": "M",
-      "sha256": "edb6334e3b3701ab2ffa4cc7c79664c1a2fbea597903c8d476929ef17be9ffc7"
+      "sha256": "e0912cbc4cdfc90574bc75ae08834d61bf1e0f17a4a9a078beb62a4124ea0384"
+    },
+    {
+      "path": "internal/telemetry/sse_client_test.go",
+      "status": "M",
+      "sha256": "2a49c3a73c58e755c9a6cce9ea429848117f1946ba51f1b3500090449e83c6a0"
     },
     {
       "path": "internal/telemetryapi/artifacts.go",
@@ -1380,9 +1428,14 @@
       "sha256": "81c932dcbf5f9c8790ba43094a4b473def97a6775b12a04b8a80a440d8c8c3ad"
     },
     {
+      "path": "internal/telemetryapi/log_stream.go",
+      "status": "M",
+      "sha256": "a9b0736e840a981eed3f86e0158bce058a0d5a8398895078a62e1c16bfe7d11e"
+    },
+    {
       "path": "internal/telemetryapi/log_stream_test.go",
       "status": "M",
-      "sha256": "9bfa451e9c00c8bc6a1a0d2a13d1726772214621e669da227a086f78fac4d1d2"
+      "sha256": "1c613b7b28eeedf6373a1d1c4cd9cf06f0238c390d608da86fd4c18f850e76b9"
     },
     {
       "path": "internal/telemetryapi/read_model.go",
@@ -1482,12 +1535,17 @@
     {
       "path": "pkg/auth/tokensource.go",
       "status": "M",
-      "sha256": "50a02f9fa02f7aab6ad414550574d9c60633a392fe2ea0eb8b0e1c4c7d311cd8"
+      "sha256": "24b6773a6ccfacfe90c22e51efdf6aa4e7e6d66b5524376587860b75449b5f3a"
     },
     {
       "path": "pkg/auth/tokensource_env.go",
       "status": "M",
       "sha256": "a526ec7912b491d94a7c15e7af1e27a383ef3fa11d5d65387e79192379ca33fd"
+    },
+    {
+      "path": "pkg/auth/tokensource_test.go",
+      "status": "M",
+      "sha256": "893a867a19b1ecf2f2c00ae1bd9bb610059aa03801017db59147fde2cae24f29"
     },
     {
       "path": "pkg/httpclient/breaker.go",

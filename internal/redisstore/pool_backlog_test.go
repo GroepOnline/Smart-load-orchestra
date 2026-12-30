@@ -55,7 +55,8 @@ func TestPoolBacklogEnqueueListRemoveAndWake(t *testing.T) {
 	// Quiet tenant B has a single queued job.
 	mustEnqueuePoolBacklog(t, es, "pool-1", "job-b1", "tenant-b", 20, false, true)
 
-	// Per-tenant limit=2 guarantees tenant-b is represented alongside tenant-a.
+	// Per-tenant limit=2 guarantees tenant-b is represented alongside tenant-a
+	// in round-robin order: round 0 (tenant-a[0], tenant-b[0]), round 1 (tenant-a[1]).
 	cands, err := es.ListPoolBacklogCandidates(ctx, "pool-1", 2, 10)
 	if err != nil {
 		t.Fatalf("ListPoolBacklogCandidates: %v", err)
@@ -66,11 +67,11 @@ func TestPoolBacklogEnqueueListRemoveAndWake(t *testing.T) {
 	if cands[0].JobID != "job-victim" || !cands[0].FrontOfTier {
 		t.Fatalf("first tenant-a candidate = %+v, want front-of-tier job-victim", cands[0])
 	}
-	if cands[1].JobID != "job-high" {
-		t.Fatalf("second tenant-a candidate = %+v, want job-high", cands[1])
+	if cands[1].JobID != "job-b1" || cands[1].TenantID != "tenant-b" {
+		t.Fatalf("second round-robin candidate = %+v, want tenant-b job-b1", cands[1])
 	}
-	if cands[2].JobID != "job-b1" || cands[2].TenantID != "tenant-b" {
-		t.Fatalf("tenant-b candidate = %+v, want job-b1", cands[2])
+	if cands[2].JobID != "job-high" {
+		t.Fatalf("second tenant-a candidate = %+v, want job-high", cands[2])
 	}
 
 	activePools, err := es.ListActiveBacklogPools(ctx, 10)
@@ -151,5 +152,51 @@ func TestPoolBacklogPreemptionMetadataLifecycle(t *testing.T) {
 	}
 	if st.AttemptGeneration != 1 || st.PreemptionCount != 1 || !st.FrontOfTier {
 		t.Fatalf("LoadJobBacklogState = %+v, want gen=1 count=1 front=true", st)
+	}
+
+	// Verify ClearAttemptPreemption removes an in-flight marker without altering job state.
+	rec2 := rec
+	rec2.AttemptID = "att-2"
+	created2, err := es.RecordAttemptPreemption(ctx, "pool-1", "att-2", rec2)
+	if err != nil || !created2 {
+		t.Fatalf("RecordAttemptPreemption(att-2): created=%v err=%v", created2, err)
+	}
+	if err := es.ClearAttemptPreemption(ctx, "pool-1", "att-2"); err != nil {
+		t.Fatalf("ClearAttemptPreemption: %v", err)
+	}
+	_, found, err = es.LoadAttemptPreemption(ctx, "pool-1", "att-2")
+	if err != nil || found {
+		t.Fatalf("LoadAttemptPreemption after clear: found=%v err=%v", found, err)
+	}
+}
+
+func TestPoolBacklogCandidatesRoundRobinIncludesLaterTenants(t *testing.T) {
+	env := newControlTestEnv(t, 4)
+	es := env.entities
+	ctx := context.Background()
+
+	mustEnqueuePoolBacklog(t, es, "pool-rr", "job-a1", "tenant-a", 50, false, true)
+	mustEnqueuePoolBacklog(t, es, "pool-rr", "job-a2", "tenant-a", 40, false, true)
+	mustEnqueuePoolBacklog(t, es, "pool-rr", "job-a3", "tenant-a", 30, false, true)
+	mustEnqueuePoolBacklog(t, es, "pool-rr", "job-b1", "tenant-b", 50, false, true)
+	mustEnqueuePoolBacklog(t, es, "pool-rr", "job-b2", "tenant-b", 40, false, true)
+	mustEnqueuePoolBacklog(t, es, "pool-rr", "job-c1", "tenant-c", 50, false, true)
+
+	// totalLimit=4 < len(tenants)*perTenantLimit (3*3=9) must still include tenant-c.
+	cands, err := es.ListPoolBacklogCandidates(ctx, "pool-rr", 3, 4)
+	if err != nil {
+		t.Fatalf("ListPoolBacklogCandidates: %v", err)
+	}
+	if len(cands) != 4 {
+		t.Fatalf("len(cands) = %d, want 4", len(cands))
+	}
+	seen := map[string]bool{}
+	for _, c := range cands {
+		seen[c.TenantID] = true
+	}
+	for _, tid := range []string{"tenant-a", "tenant-b", "tenant-c"} {
+		if !seen[tid] {
+			t.Fatalf("tenant %q starved out of candidate window: %+v", tid, cands)
+		}
 	}
 }
