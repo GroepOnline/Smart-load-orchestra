@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "db545b4cd91c3aed15db2d268ff1c3fe98511527",
   "base_tree_sha": "8bd9a1026abe42d5a7193794e4008cdd3e6b2910",
-  "diff_digest_sha256": "5a0208394dc5940bcabf32be517546ee854aec8c8d75df2e7bb46ba165a0e3cc",
+  "diff_digest_sha256": "1e12170bc18944e89b07e2121087f29ee1bda80819e6a52ef8ab2d6a58ab4233",
   "checks": [
     "verify-gate"
   ],
@@ -95,7 +95,7 @@
     {
       "path": "internal/control/event_trigger_eval.go",
       "status": "A",
-      "sha256": "16a9c8706aaa89116fb841424f9a3fa5ef02d1bfaa21fcd8e8e90ea0d3250255"
+      "sha256": "3d3907217f0e850c330e34e24714a4de1522b80a7ce289cb4c8c7fe1a2ac0690"
     },
     {
       "path": "internal/control/event_triggers.go",
@@ -105,12 +105,12 @@
     {
       "path": "internal/control/event_triggers_test.go",
       "status": "A",
-      "sha256": "744737e92b11f4c112b916a97543a94a55c52e4ef5cbedec5331cd2e5c85f447"
+      "sha256": "c7c8a2ddb4705572657cb163da6b871f6250e409d4bbfe1f5bf7f49f735867c0"
     },
     {
       "path": "internal/control/job_batch.go",
       "status": "A",
-      "sha256": "b2c81cbbfa674762089bea3ea02523e7ea7dfd962be58146d894ba3f151926e2"
+      "sha256": "aa7c60403fdb89a9c000d61b8af7ed02b8680bf6868121db274af642b439bdca"
     },
     {
       "path": "internal/control/job_dependencies_memstore_test.go",
@@ -145,7 +145,7 @@
     {
       "path": "internal/control/workflow_batch_admission_test.go",
       "status": "A",
-      "sha256": "313d156db2f2c6ff0dcd9c37a6d4019a4a2c653ec0843f352b647fbfa5672e2b"
+      "sha256": "18e5204428bd179ff81b2398523219163f13059f4cbbc3186cec1c8fbd5113cb"
     },
     {
       "path": "internal/control/workflow_expand.go",
@@ -275,12 +275,12 @@
     {
       "path": "internal/webhook/ingest.go",
       "status": "M",
-      "sha256": "dcab853b4e5ce3b45006f65671bdf91b6149f1905295b27351cd3834c59001ae"
+      "sha256": "8766ed0ddcffc378f3b9343b8180eb05dfcaa0dd75fa870d5180cb8a373fbf9d"
     },
     {
       "path": "internal/webhook/ingest_trigger_test.go",
       "status": "A",
-      "sha256": "32acc8fe11098f71a872a3c5ebd7e8886704e4c89712d371619ae782760633d2"
+      "sha256": "243616b1b77bbb251e124a4ce1ed7f76a074983bb1b745739e43765703b5b844"
     },
     {
       "path": "internal/webhook/secret_resolver.go",
