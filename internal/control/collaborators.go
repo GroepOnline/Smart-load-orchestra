@@ -1,6 +1,7 @@
 package control
 
 import (
+	"context"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -46,15 +47,17 @@ func NewService(cfg Config, deps Dependencies) (*Service, error) {
 	}
 	s := &Service{cfg: cfg, deps: deps}
 	s.initCollaborators()
-	s.ilbState.Store(&ilbSchedulerState{active: sched, activeDigest: ilbPolicyDigest(sched.Policy())})
+	if err := s.hydrateILBPolicy(context.Background(), sched); err != nil {
+		return nil, err
+	}
 	return s, nil
 }
 
 type ilbPolicyService struct {
-	svc       *Service
-	ilbState  atomic.Pointer[ilbSchedulerState]
-	ilbMu     sync.Mutex
-	ilbShadow shadowCounters
+	svc            *Service
+	ilbState       atomic.Pointer[ilbSchedulerState]
+	ilbMu          sync.Mutex
+	lastSyncedNano atomic.Int64
 }
 
 type approvalService struct {

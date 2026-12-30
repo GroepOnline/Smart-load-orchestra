@@ -120,9 +120,23 @@ type ApprovalListFilter struct {
 	Status *domain.ApprovalStatus
 }
 
+// ILBPolicyStore captures durable ILB policy persistence, shared cluster-wide
+// shadow counters, and cross-replica revision Pub/Sub operations.
+type ILBPolicyStore interface {
+	LoadILBPolicyState(ctx context.Context) (json.RawMessage, int64, error)
+	CreateILBPolicyState(ctx context.Context, payload json.RawMessage) error
+	SaveILBPolicyState(ctx context.Context, payload json.RawMessage, ifMatch int64) (int64, error)
+	IncrILBShadowCounters(ctx context.Context, shadowDigest string, delta redisstore.ILBShadowCounterDelta) error
+	LoadILBShadowCounters(ctx context.Context, shadowDigest string) (redisstore.ILBShadowCounters, error)
+	ResetILBShadowCounters(ctx context.Context, shadowDigest string) error
+	PublishILBPolicyRevision(ctx context.Context, revision int64) error
+	SubscribeILBPolicyRevisions(ctx context.Context) (<-chan int64, func() error, error)
+}
+
 // AuxStore captures Control Plane persistence operations outside the 5-method
 // domain.EntityStore interface; *redisstore.EntityStore implements it directly.
 type AuxStore interface {
+	ILBPolicyStore
 	LoadRuleOrder(ctx context.Context) (json.RawMessage, int64, error)
 	CreateRuleOrder(ctx context.Context, payload json.RawMessage) error
 	SaveRuleOrder(ctx context.Context, payload json.RawMessage, ifMatch int64) (int64, error)

@@ -58,9 +58,9 @@ func ACLSetUserRule(role ACLRole, password string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		fmt.Fprintf(&rule, ` resetchannels %s`, channelPatterns)
+		rule.WriteString(" " + channelPatterns)
 	}
-	fmt.Fprintf(&rule, ` %s`, commands)
+	rule.WriteString(" " + commands)
 	for _, selector := range role.Selectors {
 		rendered, err := renderACLSelector(selector)
 		if err != nil {

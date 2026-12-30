@@ -160,6 +160,7 @@ type memStore struct {
 	writes       int
 	entities     map[domain.EntityKind]map[string]memEntry
 	ruleOrder    *memEntry
+	ilbPolicy    *memILBPolicyStore
 	ruleVersions map[string]map[int64]json.RawMessage
 	schemas      map[domain.EntityKind]memEntry
 	proposals    map[string]struct {
