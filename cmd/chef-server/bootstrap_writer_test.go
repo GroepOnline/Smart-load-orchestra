@@ -7,12 +7,15 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap"
+	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
@@ -242,4 +245,72 @@ func TestEnvExampleHasNoDuplicateKeysAndDocumentsBootstrap(t *testing.T) {
 	if got := seen["CHEF_BOOTSTRAP_CONFIG_DIR"]; got != "configs/bootstrap" {
 		t.Errorf("CHEF_BOOTSTRAP_CONFIG_DIR=%q, want \"configs/bootstrap\"", got)
 	}
+}
+
+func TestServeHealthControlBootstrapReadinessTransitions(t *testing.T) {
+	store := &fakeBootstrapInitialStore{}
+	bootstrapCheck := func(ctx context.Context) error {
+		return bootstrap.CheckInitialConfigSeeded(ctx, store)
+	}
+
+	t.Run("omitted when controlService is nil", func(t *testing.T) {
+		health, err := newServeHealth(serverConfig{
+			planes:   []string{"control"},
+			contract: validTestContract(),
+			handlers: planeHandlers{controlBootstrapCheck: bootstrapCheck},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		health.Ready(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status=%d body=%s, want 200", rec.Code, rec.Body.String())
+		}
+		if strings.Contains(rec.Body.String(), "control_bootstrap") {
+			t.Fatalf("unexpected control_bootstrap check when controlService is nil: %s", rec.Body.String())
+		}
+	})
+
+	t.Run("503 unseeded transitions to 200 once PlatformPolicy or ConfigRevision exists", func(t *testing.T) {
+		health, err := newServeHealth(serverConfig{
+			planes:   []string{"control"},
+			contract: validTestContract(),
+			handlers: planeHandlers{
+				controlService:        &controlsvc.Service{},
+				controlBootstrapCheck: bootstrapCheck,
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		checkReady := func() (int, map[string]any) {
+			rec := httptest.NewRecorder()
+			health.Ready(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+			return rec.Code, decodeBody(t, rec.Result())
+		}
+
+		code, body := checkReady()
+		checks, _ := body["checks"].(map[string]any)
+		detail, _ := checks["control_bootstrap"].(string)
+		if code != http.StatusServiceUnavailable || !strings.Contains(detail, "--bootstrap-write") || !strings.Contains(detail, "CHEF_BOOTSTRAP_WRITE=true") {
+			t.Fatalf("unseeded /readyz = %d %v, want 503 with actionable control_bootstrap detail", code, body)
+		}
+
+		store.policies = []json.RawMessage{json.RawMessage(`{"id":"pol_1"}`)}
+		code, body = checkReady()
+		checks, _ = body["checks"].(map[string]any)
+		if code != http.StatusOK || checks["control_bootstrap"] != "ok" {
+			t.Fatalf("policy-seeded /readyz = %d %v, want 200 ok", code, body)
+		}
+
+		store.policies = nil
+		store.rev = 1
+		code, body = checkReady()
+		checks, _ = body["checks"].(map[string]any)
+		if code != http.StatusOK || checks["control_bootstrap"] != "ok" {
+			t.Fatalf("revision-seeded /readyz = %d %v, want 200 ok", code, body)
+		}
+	})
 }

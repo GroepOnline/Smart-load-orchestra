@@ -307,6 +307,15 @@ type nodePlaneRuntime struct {
 	reaperBatchSize int
 }
 
+func runInitialBootstrapConfig(ctx context.Context, entities bootstrap.InitialConfigStore, validator *bootstrap.Validator, options controlPlaneBootstrapOptions, scanLimit int, probeTimeout time.Duration, logger *slog.Logger) error {
+	if !options.write && logger != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, probeTimeout)
+		defer cancel()
+	}
+	return writeInitialBootstrapConfig(ctx, entities, validator, options, scanLimit, logger)
+}
+
 func writeInitialBootstrapConfig(ctx context.Context, entities bootstrap.InitialConfigStore, validator *bootstrap.Validator, options controlPlaneBootstrapOptions, scanLimit int, logger *slog.Logger) error {
 	if options.dir == "" {
 		options.dir = "configs/bootstrap"
@@ -409,13 +418,7 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 	if err != nil {
 		return nil, err
 	}
-	bootstrapCtx := ctx
-	if !bootstrapWrite.write && logger != nil {
-		var cancelProbe context.CancelFunc
-		bootstrapCtx, cancelProbe = context.WithTimeout(ctx, writePin.Timeout)
-		defer cancelProbe()
-	}
-	if err := writeInitialBootstrapConfig(bootstrapCtx, stores.entities, validator, bootstrapWrite, cfg.MaxPageLimit, logger); err != nil {
+	if err := runInitialBootstrapConfig(ctx, stores.entities, validator, bootstrapWrite, cfg.MaxPageLimit, writePin.Timeout, logger); err != nil {
 		return nil, err
 	}
 	ids, err := domain.NewULIDGenerator(clock, rand.Reader)
