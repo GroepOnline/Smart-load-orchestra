@@ -1475,6 +1475,15 @@ components:
           - superseded_job_ids
           - reason
           additionalProperties: false
+        traceparent:
+          description: Originating W3C Trace Context traceparent header for async distributed trace continuity.
+          type: string
+          minLength: 55
+          maxLength: 128
+        tracestate:
+          description: Originating sanitized W3C Trace Context tracestate header.
+          type: string
+          maxLength: 512
       required:
         - id
         - schema_version

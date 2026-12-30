@@ -692,7 +692,13 @@ type Attempt struct {
 	SchemaVersion AttemptSchemaVersion `json:"schema_version"`
 	State         AttemptState         `json:"state"`
 	SystemId      string               `json:"system_id"`
-	UpdatedAt     time.Time            `json:"updated_at"`
+
+	// Traceparent Originating W3C Trace Context traceparent header for async distributed trace continuity.
+	Traceparent *string `json:"traceparent,omitempty"`
+
+	// Tracestate Originating sanitized W3C Trace Context tracestate header.
+	Tracestate *string   `json:"tracestate,omitempty"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }
 
 // AttemptHandoffMode defines model for Attempt.HandoffMode.
