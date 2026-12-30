@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"io"
 	"log/slog"
 	"net/http"
@@ -41,7 +42,7 @@ type LifecycleWebhookConfig struct {
 	ReplayCacheMaxEntries int
 	// Store optionally persists revocations and webhook-id replay markers in Valkey.
 	// When set, Valkey persistence failures return HTTP 503 so callers retry.
-	Store *ValkeyRevocationStore
+	Store RevocationStore
 	// Metrics optionally records webhook Valkey store errors and mirror size.
 	Metrics *RevocationMetrics
 	// Logger optionally receives structured telemetry for verified lifecycle events.
@@ -259,7 +260,7 @@ func NewLifecycleWebhookHandler(cfg LifecycleWebhookConfig) (http.Handler, error
 	}
 	nowFn := cfg.Now
 	if nowFn == nil {
-		nowFn = time.Now
+		nowFn = clock.Now
 	}
 	replayTTL := max(2*maxSkew, defaultWebhookReplayTTL)
 	var localReplay *webhookReplayStore

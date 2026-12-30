@@ -37,7 +37,7 @@ type DirectRouteEntry struct {
 }
 
 func LoadDirectRouteInventory(path string) (*DirectRouteInventory, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) //nolint:gosec // reads validated or operator-configured file path
 	if err != nil {
 		return nil, fmt.Errorf("read ci-runners route inventory: %w", err)
 	}
@@ -53,7 +53,7 @@ func LoadDirectRouteInventory(path string) (*DirectRouteInventory, error) {
 		return nil, fmt.Errorf("parse ci-runners route inventory %s: %w", path, err)
 	}
 	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
 		if err == nil {
 			return nil, fmt.Errorf("ci-runners route inventory %s: trailing data after JSON document", path)
 		}

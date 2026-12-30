@@ -263,7 +263,7 @@ func loadPolicy(path string) (ilb.PolicyConfig, string, error) {
 	if strings.TrimSpace(path) == "" {
 		return ilbsim.DefaultPolicy(), "default", nil
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) //nolint:gosec // internal tool reads workspace file path
 	if err != nil {
 		return ilb.PolicyConfig{}, "", fmt.Errorf("read policy %s: %w", path, err)
 	}
@@ -294,11 +294,11 @@ func writePolicyJSON(path string, pol ilb.PolicyConfig) error {
 	}
 	encoded = append(encoded, '\n')
 	if dir := filepath.Dir(path); dir != "" && dir != "." {
-		if mkErr := os.MkdirAll(dir, 0o755); mkErr != nil {
+		if mkErr := os.MkdirAll(dir, 0o750); mkErr != nil {
 			return fmt.Errorf("create policy directory %s: %w", dir, mkErr)
 		}
 	}
-	if err := os.WriteFile(path, encoded, 0o644); err != nil {
+	if err := os.WriteFile(path, encoded, 0o600); err != nil {
 		return fmt.Errorf("write policy %s: %w", path, err)
 	}
 	return nil

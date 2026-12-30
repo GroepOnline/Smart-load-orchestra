@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
-	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/authz"
 )
 
 func TestNewRemoteRequestFunc(t *testing.T) {
@@ -124,7 +124,7 @@ func TestProtectedResourceMetadata(t *testing.T) {
 		t.Fatalf("MCPResourceMetadataURL invalid = %q", got)
 	}
 
-	scopes := controlhttp.ScopePolicy{
+	scopes := authz.ScopePolicy{
 		Read:        []string{"control:read", "control:read"},
 		Write:       []string{"control:write"},
 		Approve:     []string{"control:approve"},
@@ -137,7 +137,7 @@ func TestProtectedResourceMetadata(t *testing.T) {
 	if NewProtectedResourceMetadata("https://orchestra.chefgroep.online", "", scopes) != nil {
 		t.Fatal("expected nil for empty issuer")
 	}
-	if NewProtectedResourceMetadata("https://orchestra.chefgroep.online", "https://auth.chefgroep.online", controlhttp.ScopePolicy{}) != nil {
+	if NewProtectedResourceMetadata("https://orchestra.chefgroep.online", "https://auth.chefgroep.online", authz.ScopePolicy{}) != nil {
 		t.Fatal("expected nil for empty scopes")
 	}
 

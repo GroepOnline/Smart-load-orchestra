@@ -75,7 +75,7 @@ func translate(err error) error {
 	}
 	for _, candidate := range scriptErrorSentinels {
 		if redis.HasErrorPrefix(err, candidate.prefix) {
-			return fmt.Errorf("%w: %s", candidate.sentinel, err)
+			return fmt.Errorf("%w: %w", candidate.sentinel, err)
 		}
 	}
 	return err

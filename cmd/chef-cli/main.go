@@ -32,7 +32,7 @@ var version = "dev"
 const (
 	envControlEndpoint   = "CHEF_CONTROL_ENDPOINT"
 	envTelemetryEndpoint = "CHEF_TELEMETRY_ENDPOINT"
-	envAuthToken         = "CHEF_AUTH_TOKEN"
+	envAuthToken         = "CHEF_AUTH_TOKEN" //nolint:gosec // constant names an environment variable or OAuth URN, not a secret
 	whoamiPath           = "/v1/control/whoami"
 	componentName        = "chef-cli"
 	maxResponseBytes     = 8 << 20
@@ -305,6 +305,7 @@ func apiDo(ctx context.Context, method, rawurl string, body []byte, hdr http.Hea
 		if len(body) > 0 {
 			rdr = bytes.NewReader(body)
 		}
+		// #nosec G704 -- CLI targets operator-configured Orchestra API endpoint
 		req, reqErr := http.NewRequestWithContext(ctx, method, rawurl, rdr)
 		if reqErr != nil {
 			return nil, fmt.Errorf("build %s %s request: %w", method, rawurl, reqErr)
@@ -374,6 +375,24 @@ func readBody(res *http.Response) ([]byte, error) {
 	return []byte(redactCredential(string(body))), nil
 }
 
+// apiDoRead executes an API call, drains and closes the body, and turns non-2xx
+// responses into a diagnostic error.
+func apiDoRead(ctx context.Context, method, rawurl, path string, payload []byte, hdr http.Header, dryRun bool) ([]byte, error) {
+	res, err := apiDo(ctx, method, rawurl, payload, hdr, dryRun)
+	if err != nil {
+		return nil, err
+	}
+	body, err := readBody(res)
+	_ = res.Body.Close()
+	if err != nil {
+		return nil, err
+	}
+	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
+		return nil, responseError(method, path, res, body)
+	}
+	return body, nil
+}
+
 // responseError builds the diagnostic returned for a non-2xx control-plane
 // response: status line plus a bounded snippet of the problem body.
 func responseError(method, path string, res *http.Response, body []byte) error {
@@ -392,7 +411,7 @@ func readInput(path string, stdin io.Reader) ([]byte, error) {
 	if path == "-" {
 		return io.ReadAll(stdin)
 	}
-	return os.ReadFile(path)
+	return os.ReadFile(path) //nolint:gosec // CLI/server reads operator-specified file path
 }
 
 // writeBody copies a response body to stdout, ensuring a trailing newline.

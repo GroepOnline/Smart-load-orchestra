@@ -196,10 +196,10 @@ func (s *Service) commitUpstreamArtifacts(ctx context.Context, m attemptMutation
 
 func validateUpstreamArtifactRequest(req UpstreamArtifactRequest) error {
 	if err := domain.ValidateEntityID(domain.KindJob, req.UpstreamJobID); err != nil {
-		return fmt.Errorf("%w: upstream_job_id: %v", ErrUnprocessable, err)
+		return fmt.Errorf("%w: upstream_job_id: %w", ErrUnprocessable, err)
 	}
 	if err := domain.ValidateArtifactPathPattern(req.ArtifactPath); err != nil {
-		return fmt.Errorf("%w: artifact_path: %v", ErrUnprocessable, err)
+		return fmt.Errorf("%w: artifact_path: %w", ErrUnprocessable, err)
 	}
 	return nil
 }

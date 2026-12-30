@@ -48,7 +48,7 @@ func ValidateDirectWorkflowCommandBinding(ctx context.Context, resolver policy.C
 	}
 	content, blobSHA, err := resolver.GetFileContent(ctx, owner, repo, trigger.WorkflowPath, event.ExecutionHeadSHA())
 	if err != nil {
-		return nil, fmt.Errorf("%w: resolve exact workflow file content: %v", ErrWorkflowCommandBindingUnverified, err)
+		return nil, fmt.Errorf("%w: resolve exact workflow file content: %w", ErrWorkflowCommandBindingUnverified, err)
 	}
 	if gitBlobSHA1(content) != blobSHA {
 		return nil, fmt.Errorf("%w: workflow blob content does not match returned blob identity %s", ErrWorkflowCommandBindingUnverified, blobSHA)
@@ -407,7 +407,7 @@ func resolvePortableWorkflowSecondaryCheckout(pending portableWorkflowPendingSec
 	}
 	repositoryID, visibility, treeSHA, err := resolver(owner, repo, pending.ref)
 	if err != nil {
-		return domain.ImpactSecondaryCheckout{}, fmt.Errorf("%w: resolve exact secondary checkout repository %s commit %s: %v", ErrWorkflowCommandBindingUnverified, pending.repository, pending.ref, err)
+		return domain.ImpactSecondaryCheckout{}, fmt.Errorf("%w: resolve exact secondary checkout repository %s commit %s: %w", ErrWorkflowCommandBindingUnverified, pending.repository, pending.ref, err)
 	}
 	if repositoryID <= 0 {
 		return domain.ImpactSecondaryCheckout{}, fmt.Errorf("%w: secondary checkout repository %s did not resolve to a positive immutable repository id", ErrWorkflowCommandBindingUnverified, pending.repository)
@@ -427,14 +427,14 @@ func resolvePortableWorkflowGoVersionFile(path string, fileResolver portableWork
 	}
 	content, blobSHA, err := fileResolver(path)
 	if err != nil {
-		return "", fmt.Errorf("%w: resolve exact go version file %s: %v", ErrWorkflowCommandBindingUnverified, path, err)
+		return "", fmt.Errorf("%w: resolve exact go version file %s: %w", ErrWorkflowCommandBindingUnverified, path, err)
 	}
 	if !validSHA1Hex(blobSHA) || gitBlobSHA1(content) != blobSHA {
 		return "", fmt.Errorf("%w: go version file %s content does not match its exact blob identity", ErrWorkflowCommandBindingUnverified, path)
 	}
 	parsed, err := modfile.Parse(path, content, nil)
 	if err != nil {
-		return "", fmt.Errorf("workflow go version file %s is not parseable go.mod evidence: %v", path, err)
+		return "", fmt.Errorf("workflow go version file %s is not parseable go.mod evidence: %w", path, err)
 	}
 	if parsed.Toolchain != nil {
 		return "", fmt.Errorf("workflow go version file %s carries a mutable toolchain directive", path)

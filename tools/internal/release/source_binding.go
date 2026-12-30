@@ -83,7 +83,7 @@ func WriteTargetSourceReceipt(outputPath string, receipt TargetSourceReceipt) er
 	}
 	raw = append(raw, '\n')
 	if dir := filepath.Dir(outputPath); dir != "" && dir != "." {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
+		if err := os.MkdirAll(dir, 0o750); err != nil {
 			return fmt.Errorf("create receipt directory %q: %w", dir, err)
 		}
 	}
@@ -344,7 +344,7 @@ func collectRawLegacyReceipts(files []string, releaseReceiptBytes [][]byte, stde
 		if trimmed == "" {
 			continue
 		}
-		raw, err := os.ReadFile(trimmed)
+		raw, err := os.ReadFile(trimmed) //nolint:gosec // internal tool reads workspace file path
 		if err != nil {
 			_, _ = fmt.Fprintf(stderr, "failed to read legacy receipt %q: %v\n", trimmed, err)
 			return nil, 2

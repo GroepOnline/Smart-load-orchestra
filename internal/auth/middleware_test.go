@@ -261,3 +261,25 @@ func TestProblemCodeDeterministic(t *testing.T) {
 		}
 	}
 }
+
+func TestSetUserContextHook(t *testing.T) {
+	var gotUser, gotMethod string
+	prev := SetUserContextHook(func(_ context.Context, userID, authMethod string) {
+		gotUser = userID
+		gotMethod = authMethod
+	})
+	t.Cleanup(func() { SetUserContextHook(prev) })
+
+	a := AuthenticatorFunc(func(context.Context, *http.Request, string) (*Principal, error) {
+		return &Principal{Subject: "usr_hook", Method: MethodIntrospection}, nil
+	})
+	req := httptest.NewRequest(http.MethodGet, "/v1/control/jobs", nil)
+	req.Header.Set("Authorization", "Bearer tok_123")
+	rec := serveAuthed(t, a, req, func(*Principal) {})
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d; want 204", rec.Code)
+	}
+	if gotUser != "usr_hook" || gotMethod != string(MethodIntrospection) {
+		t.Fatalf("hook got (%q, %q); want (%q, %q)", gotUser, gotMethod, "usr_hook", MethodIntrospection)
+	}
+}

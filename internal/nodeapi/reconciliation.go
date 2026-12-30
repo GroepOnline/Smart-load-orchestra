@@ -353,11 +353,11 @@ func (s *reconciliationService) maybeRequeuePreemptedVictim(ctx context.Context,
 			return true, fmt.Errorf("nodeapi: save requeued victim job %q: %w", job.ID, err)
 		}
 	}
-	if err := ps.CompleteAttemptPreemption(ctx, poolID, att.ID, job.ID, rec.NextGeneration, rec.PreemptCount); err != nil {
-		return true, fmt.Errorf("nodeapi: complete attempt preemption %q: %w", att.ID, err)
-	}
 	if _, err := ps.EnqueuePoolBacklog(ctx, poolID, job.ID, job.TenantID, job.Priority, true); err != nil {
 		return true, fmt.Errorf("nodeapi: re-enqueue preempted victim %q: %w", job.ID, err)
+	}
+	if err := ps.CompleteAttemptPreemption(ctx, poolID, att.ID, job.ID, rec.NextGeneration, rec.PreemptCount); err != nil {
+		return true, fmt.Errorf("nodeapi: complete attempt preemption %q: %w", att.ID, err)
 	}
 	s.svc.emitPreemptionRequeued(ctx, job, att, poolID, rec)
 	return true, nil
@@ -415,7 +415,7 @@ func nodeJobAdmissionClass(state domain.JobState) string {
 func (s *reconciliationService) shardFor(key string) int64 {
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(key))
-	return int64(h.Sum32() % uint32(s.svc.cfg.EventShardCount))
+	return int64(h.Sum32() % uint32(s.svc.cfg.EventShardCount)) //nolint:gosec // bounded integer conversion
 }
 
 func (s *reconciliationService) emitAttemptCompleted(ctx context.Context, att Attempt) error {

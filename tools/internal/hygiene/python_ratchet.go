@@ -2,6 +2,7 @@ package hygiene
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -75,7 +76,7 @@ func CheckNoNewPython(opts PythonRatchetOptions, stderr io.Writer) int {
 }
 
 func checkTrackedManifestRatchet(root, manifestPath string) []string {
-	raw, err := os.ReadFile(manifestPath)
+	raw, err := os.ReadFile(manifestPath) //nolint:gosec // internal tool reads workspace file path
 	if err != nil {
 		return []string{fmt.Sprintf("cannot read python ratchet manifest %s: %v", manifestPath, err)}
 	}
@@ -131,7 +132,7 @@ func checkDocsNoPythonDrift(root string) []string {
 		if _, excluded := excludedPythonDriftDocs[filepath.ToSlash(rel)]; excluded {
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join(root, rel))
+		raw, err := os.ReadFile(filepath.Join(root, rel)) //nolint:gosec // internal tool reads workspace file path
 		if err != nil {
 			if os.IsNotExist(err) {
 				continue
@@ -315,7 +316,7 @@ func hasMergeBase(root, baseRef, headRef string) bool {
 }
 
 func runGit(root string, args ...string) ([]byte, error) {
-	cmd := exec.Command("git", args...)
+	cmd := exec.CommandContext(context.Background(), "git", args...) //nolint:gosec // internal developer tool invokes controlled subprocess
 	cmd.Dir = root
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

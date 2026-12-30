@@ -159,9 +159,9 @@ func startLegacyMigrationWorker(ctx context.Context, cfg controlPlaneFile, pin r
 func startServeMaintenanceWorkers(ctx context.Context, logger *slog.Logger, handlers planeHandlers) *backgroundWorkerGroup {
 	workers := newBackgroundWorkerGroup(ctx)
 	startMutationJournalMaintenance(workers, logger, handlers)
-	startILBPolicySyncWorker(workers, handlers)
 	startControlBacklogDispatcher(workers, logger, handlers)
 	startScheduleTickerMaintenance(workers, logger, handlers)
+	startILBPolicyWorkers(workers, logger, handlers)
 	startNodeReaperMaintenance(workers, logger, handlers)
 	startSnapshotPushMaintenance(workers, logger, handlers)
 	if s := handlers.retentionSweeper; s != nil && s.Ready(logger) {
@@ -173,16 +173,6 @@ func startServeMaintenanceWorkers(ctx context.Context, logger *slog.Logger, hand
 		runLeasedPeriodicWorker(workers, "retention_maintenance", workerlease.KeyControlRetention, s.Interval(), handlers.workerLeaseWindow, handlers.workerLeaseStore, logger, s.RunPass)
 	}
 	return workers
-}
-
-func startILBPolicySyncWorker(workers *backgroundWorkerGroup, handlers planeHandlers) {
-	if workers == nil || handlers.controlService == nil {
-		return
-	}
-	interval := handlers.controlMaintenanceInterval
-	workers.Go("ilb_policy_sync", func(workerCtx context.Context) {
-		handlers.controlService.RunILBPolicySync(workerCtx, interval)
-	})
 }
 
 func initSharedPlaneStores(handlers *planeHandlers, controlConfig string, pin redisstore.SlotClientProvider) error {
@@ -241,17 +231,12 @@ func runLeasedPeriodicWorker(
 		return
 	}
 	if leaseStore == nil {
-		workers.Go(name, func(ctx context.Context) {
-			runPeriodicWorker(ctx, interval, pass)
-		})
+		workers.Go(name, func(ctx context.Context) { runPeriodicWorker(ctx, interval, pass) })
 		return
 	}
 	coord, err := workerlease.New(leaseStore, workerlease.Config{
-		Key:         leaseKey,
-		HolderID:    workerlease.NewHolderID("chef-server"),
-		LeaseWindow: resolveWorkerLeaseWindow(interval, leaseWindow),
-		Clock:       systemClock{},
-		Logger:      logger,
+		Key: leaseKey, HolderID: workerlease.NewHolderID("chef-server"),
+		LeaseWindow: resolveWorkerLeaseWindow(interval, leaseWindow), Clock: systemClock{}, Logger: logger,
 	})
 	if err != nil {
 		if logger != nil {
@@ -259,38 +244,11 @@ func runLeasedPeriodicWorker(
 		}
 		return
 	}
-	workers.Go(name, func(ctx context.Context) {
-		defer func() {
-			releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-			defer cancel()
-			if err := coord.Release(releaseCtx); err != nil && logger != nil {
-				logger.Warn("worker lease release failed", "worker", name, "lease_key", leaseKey, "error", err)
-			}
-		}()
-		runPeriodicWorker(ctx, interval, func(callCtx context.Context) {
-			coord.RunIfLeader(callCtx, pass)
-		})
-	})
+	workers.Go(name, func(ctx context.Context) { coord.RunEventLoop(ctx, interval, nil, pass) })
 }
 
 func runPeriodicWorker(ctx context.Context, interval time.Duration, pass func(context.Context)) {
-	if ctx.Err() != nil {
-		return
-	}
-	pass(ctx)
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			if ctx.Err() != nil {
-				return
-			}
-			pass(ctx)
-		}
-	}
+	workerlease.RunEventLoop(ctx, interval, nil, pass)
 }
 
 func startMutationJournalMaintenance(workers *backgroundWorkerGroup, logger *slog.Logger, handlers planeHandlers) {
@@ -414,4 +372,40 @@ func runLeasedEventWorker(workers *backgroundWorkerGroup, name, leaseKey string,
 		return
 	}
 	workers.Go(name, func(ctx context.Context) { coord.RunEventLoop(ctx, fallbackInterval, wakeCh, pass) })
+}
+
+func startILBPolicyWorkers(workers *backgroundWorkerGroup, logger *slog.Logger, handlers planeHandlers) {
+	svc := handlers.controlService
+	if svc == nil || workers == nil {
+		return
+	}
+	workers.Go("ilb_policy_sync", func(ctx context.Context) {
+		svc.RunILBPolicySync(ctx)
+	})
+	runWatchdog := func(ctx context.Context) {
+		if handlers.controlMigration != nil {
+			if err := handlers.controlMigration.incompleteErr(); err != nil {
+				logger.Warn("ilb slo watchdog deferred until legacy workflow concurrency migration completes", "error", err)
+				return
+			}
+		}
+		rolledBack, reason, err := svc.EvaluateILBSLOWatchdog(ctx)
+		if err != nil {
+			logger.Warn("ilb slo watchdog pass failed", "error", err)
+			return
+		}
+		if rolledBack {
+			logger.Warn("ilb slo watchdog executed automatic rollback", "reason", reason)
+		}
+	}
+	runLeasedPeriodicWorker(
+		workers,
+		"ilb_slo_watchdog",
+		workerlease.KeyControlILBWatchdog,
+		svc.ILBWatchdogInterval(),
+		handlers.workerLeaseWindow,
+		handlers.workerLeaseStore,
+		logger,
+		runWatchdog,
+	)
 }

@@ -157,7 +157,7 @@ func marshalImportConfigBundle(result bootstrap.Result) ([]byte, error) {
 // overwriting or following an existing path. A partial file is removed so a
 // failed write cannot be mistaken for a complete ConfigBundle.
 func writeNewImportEvidenceFile(path string, data []byte) (err error) {
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // CLI/server reads operator-specified file path
 	if err != nil {
 		return fmt.Errorf("create config bundle output %s: %w", path, err)
 	}

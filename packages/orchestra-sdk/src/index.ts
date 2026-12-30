@@ -8,8 +8,17 @@ import {
   signDPoPProof,
   type DPoPAlgorithm,
   type DPoPKeyPair,
+  type OrchestraDPoPConfig,
+  type OrchestraDPoPProofInput,
   type SignDPoPProofOptions,
 } from "./dpop.js";
+import {
+  normalizeMutationMethod,
+  resolveMutationIdempotencyKey,
+  resolveMutationPath,
+  type OrchestraMutationMethod,
+  type OrchestraMutationOptions,
+} from "./mutate.js";
 import {
   OrchestraClientError,
   parseErrorResponse,
@@ -75,10 +84,14 @@ export {
   type OrchestraClientErrorOptions,
   type OrchestraCollectionResponse,
   type OrchestraControlOperations,
+  type OrchestraDPoPConfig,
+  type OrchestraDPoPProofInput,
   type OrchestraErrorCode,
   type OrchestraGeneratedOperations,
   type OrchestraHttpMethod,
   type OrchestraJsonResult,
+  type OrchestraMutationMethod,
+  type OrchestraMutationOptions,
   type OrchestraNodeOperations,
   type OrchestraOAuthTokenProvider,
   type OrchestraOperationDescriptor,
@@ -115,6 +128,7 @@ export interface OrchestraClientOptions {
   baseUrl?: string;
   getAccessToken?: OrchestraAccessTokenProvider;
   dpopKey?: DPoPKeyPair;
+  dpop?: OrchestraDPoPConfig;
   fetchImpl?: typeof globalThis.fetch;
   timeoutMs?: number;
   maxTimeoutMs?: number;
@@ -129,6 +143,11 @@ export interface OrchestraClient extends OrchestraGeneratedOperations {
     method: string,
     path: string,
     options?: OrchestraWriteOptions,
+  ): Promise<OrchestraJsonResult<T>>;
+  mutateJson<T = unknown>(
+    method: OrchestraMutationMethod,
+    path: string,
+    options?: OrchestraMutationOptions,
   ): Promise<OrchestraJsonResult<T>>;
   callOperation<T = unknown>(
     operationId: OrchestraOperationId,
@@ -208,6 +227,7 @@ export function createOrchestraClient(options: OrchestraClientOptions = {}): Orc
     baseUrl,
     getAccessToken,
     dpopKey,
+    dpop,
     fetchImpl = globalThis.fetch,
     timeoutMs = DEFAULT_ORCHESTRA_TIMEOUT_MS,
     maxTimeoutMs = 30000,
@@ -218,6 +238,9 @@ export function createOrchestraClient(options: OrchestraClientOptions = {}): Orc
 
   const base = parseBaseOrigin(baseUrl, allowLoopbackHttp);
   if (typeof getAccessToken !== "function") {
+    throw new OrchestraClientError("orchestra_credential_unavailable", 503);
+  }
+  if (dpop !== undefined && typeof dpop.signProof !== "function") {
     throw new OrchestraClientError("orchestra_credential_unavailable", 503);
   }
   if (
@@ -240,6 +263,25 @@ export function createOrchestraClient(options: OrchestraClientOptions = {}): Orc
     const nonce = explicitNonce ?? resourceDPoPNonce;
     if (dpopKey) {
       const proof = await signDPoPProof({ keyPair: dpopKey, method, url: fullUrl, accessToken: token, nonce });
+      return { authorization: `DPoP ${token}`, dpopProof: proof };
+    }
+    if (dpop) {
+      let proof: unknown;
+      try {
+        proof = await dpop.signProof({
+          method: method.toUpperCase(),
+          url: normalizeDPoPHTU(fullUrl),
+          accessToken: token,
+          nonce,
+        });
+      } catch (error) {
+        if (error instanceof OrchestraClientError) throw error;
+        const msg = error instanceof Error ? redactAllValues(error.message, getAccessToken?.redact, token) : "orchestra_credential_unavailable";
+        throw new OrchestraClientError("orchestra_credential_unavailable", 503, msg);
+      }
+      if (typeof proof !== "string" || !TOKEN_PATTERN.test(proof)) {
+        throw new OrchestraClientError("orchestra_credential_unavailable", 503);
+      }
       return { authorization: `DPoP ${token}`, dpopProof: proof };
     }
     const tokenType = getAccessToken!.getTokenType?.();
@@ -411,9 +453,24 @@ export function createOrchestraClient(options: OrchestraClientOptions = {}): Orc
 
   const generatedOps = createGeneratedOperations(executeOperation);
 
+  async function mutateJson<T = unknown>(
+    method: OrchestraMutationMethod,
+    path: string,
+    reqOptions?: OrchestraMutationOptions,
+  ): Promise<OrchestraJsonResult<T>> {
+    const normalizedMethod = normalizeMutationMethod(method);
+    const resolvedPath = resolveMutationPath(path, reqOptions?.pathParams);
+    const idemKey = resolveMutationIdempotencyKey(reqOptions?.idempotencyKey, reqOptions?.headers);
+    return requestJson<T>(normalizedMethod, resolvedPath, {
+      ...reqOptions,
+      idempotencyKey: idemKey ?? reqOptions?.idempotencyKey,
+    });
+  }
+
   return Object.freeze({
     origin: base.origin,
     requestJson,
+    mutateJson,
     callOperation<T = unknown>(
       operationId: OrchestraOperationId,
       params?: Record<string, string>,

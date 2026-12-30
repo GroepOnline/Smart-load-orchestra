@@ -2,6 +2,7 @@ package control
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 
@@ -293,5 +294,32 @@ func TestListApprovalsStatusFilterAndPagination(t *testing.T) {
 		t.Fatal("expected 400 on negative limit")
 	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 400 {
 		t.Fatalf("negative limit err=%v, want 400", err)
+	}
+}
+
+func TestRequireApprovalModeHandlesRejectedApproval(t *testing.T) {
+	h := newTestControlHarness(t, func(c *Config, _ *Dependencies) {
+		c.ApprovalPolicy.Required = map[domain.ApprovalAction]bool{domain.ApprovalDeployProd: true}
+		c.ApprovalPolicy.DeployKeyPrefixes = []string{"deploy:prod:"}
+	})
+	ctx := context.Background()
+
+	apr, _, err := h.svc.CreateApproval(ctx, MutateOptions{IdempotencyKey: "k-apr-rej-mode"}, domain.Approval{
+		Action: domain.ApprovalDeployProd, ResourceID: "deploy:prod:rej", Status: domain.ApprovalPending,
+	})
+	if err != nil {
+		t.Fatalf("CreateApproval: %v", err)
+	}
+	if _, _, err := h.svc.RejectApproval(ctx, apr.ID, approvalPostDecisionOptions(`"rev-1"`, "k-apr-rej-decide")); err != nil {
+		t.Fatalf("RejectApproval: %v", err)
+	}
+	// After rejection, requiring approval must not grant the mutation and must request a fresh pending approval.
+	err = h.svc.requireApprovalMode(ctx, domain.ApprovalDeployProd, "deploy:prod:rej", MutateOptions{IdempotencyKey: "k-apr-rej-use"}, "deploy", true)
+	var reqErr *ApprovalRequiredError
+	if !errors.As(err, &reqErr) {
+		t.Fatalf("expected ApprovalRequiredError after rejected approval, got %v", err)
+	}
+	if reqErr.Approval.ID == apr.ID || reqErr.Approval.Status != domain.ApprovalPending {
+		t.Fatalf("expected fresh pending approval distinct from %s, got %+v", apr.ID, reqErr.Approval)
 	}
 }

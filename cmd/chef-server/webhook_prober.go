@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"io"
 	"os"
 	"strings"
@@ -19,7 +20,7 @@ type dispatcherWebhookProber struct {
 }
 
 func (p *dispatcherWebhookProber) ProbeWebhook(ctx context.Context, sub domain.WebhookDestination, deliveryID string, payload []byte) (controlsvc.WebhookProbeResult, error) {
-	start := time.Now()
+	start := clock.Now()
 	res := p.dispatcher.Probe(ctx, webhook.Delivery{
 		ID:            deliveryID,
 		Revision:      sub.Revision,

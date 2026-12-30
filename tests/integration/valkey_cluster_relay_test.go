@@ -22,7 +22,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
-	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/authz"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/relay"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetry"
@@ -384,7 +384,7 @@ func TestWebhookRelayClusterACLStreamsAndDLQReplay(t *testing.T) {
 		telemetrySvc,
 		staticAuthenticator{principal: auth.Principal{Subject: "op-1", Scopes: []string{"control:read", "control:write", "control:approve"}}},
 		telemetry.Config{},
-		controlhttp.ScopePolicy{Read: []string{"control:read"}, Write: []string{"control:write"}, Approve: []string{"control:approve"}},
+		authz.ScopePolicy{Read: []string{"control:read"}, Write: []string{"control:write"}, Approve: []string{"control:approve"}},
 	)
 	if err != nil {
 		t.Fatal(err)

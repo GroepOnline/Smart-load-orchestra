@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/authz"
 )
 
 const (
@@ -59,7 +59,7 @@ func MCPResourceMetadataURL(baseResource string) string {
 // NewProtectedResourceMetadata constructs an immutable RFC 9728 protected
 // resource metadata handler from the configured resource audience, OIDC issuer,
 // and Control Plane scope policy. Returns nil if any required input is absent.
-func NewProtectedResourceMetadata(resource string, issuer string, scopes controlhttp.ScopePolicy) *ProtectedResourceMetadataHandler {
+func NewProtectedResourceMetadata(resource string, issuer string, scopes authz.ScopePolicy) *ProtectedResourceMetadataHandler {
 	normalizedResource := normalizeMetadataURL(resource)
 	normalizedIssuer := normalizeMetadataURL(issuer)
 	supportedScopes := collectSupportedScopes(scopes)
@@ -187,7 +187,7 @@ func protectedResourceMetadataPaths(resource string) []string {
 	return paths
 }
 
-func collectSupportedScopes(policy controlhttp.ScopePolicy) []string {
+func collectSupportedScopes(policy authz.ScopePolicy) []string {
 	groups := [][]string{
 		policy.Read,
 		policy.Write,

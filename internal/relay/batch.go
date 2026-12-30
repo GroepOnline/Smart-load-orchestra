@@ -26,7 +26,7 @@ func (w *Worker) processBatch(
 	}
 	if len(msgs) == 1 {
 		if pollCtx.Err() != nil {
-			return 0, true, nil
+			return 0, true, nil //nolint:nilerr // stop batch poll cleanly on context cancellation
 		}
 		if err := w.processMessage(drainCtx, c, streamKey, msgs[0]); err != nil {
 			return 0, false, drainError{err: err}

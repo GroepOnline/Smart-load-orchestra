@@ -142,7 +142,7 @@ func AuditPortableWorkflowJobWithSecondaryResolver(content []byte, jobID string,
 
 func readWorkloadCatalogInput(catalogPath string) (workloadCatalogInput, error) {
 	var input workloadCatalogInput
-	raw, err := os.ReadFile(catalogPath)
+	raw, err := os.ReadFile(catalogPath) //nolint:gosec // reads validated or operator-configured file path
 	if err != nil {
 		return input, fmt.Errorf("read workload catalog: %w", err)
 	}
@@ -164,7 +164,7 @@ func readWorkloadCatalogInput(catalogPath string) (workloadCatalogInput, error) 
 		if cleanPath == ".." || strings.HasPrefix(cleanPath, "../") {
 			return input, fmt.Errorf("workload shard %d path escapes the catalog directory", index)
 		}
-		payload, err := os.ReadFile(filepath.Join(filepath.Dir(catalogPath), cleanPath))
+		payload, err := os.ReadFile(filepath.Join(filepath.Dir(catalogPath), cleanPath)) //nolint:gosec // reads validated or operator-configured file path
 		if err != nil {
 			return input, fmt.Errorf("read workload shard %q: %w", shard.Path, err)
 		}

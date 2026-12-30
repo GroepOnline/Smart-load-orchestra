@@ -24,7 +24,7 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 
-	"github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap"
+	bootstrapvalkey "github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap/valkey"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
@@ -56,11 +56,11 @@ func newACLPassword(t *testing.T, name string) string {
 func newACLUsers(t *testing.T) []aclUser {
 	t.Helper()
 	aclPath := filepath.Join(repoRoot(t), "configs", "valkey-acl.json")
-	raw, err := os.ReadFile(aclPath)
+	raw, err := os.ReadFile(aclPath) //nolint:gosec // test harness reads test fixture or log file
 	if err != nil {
 		t.Fatal(err)
 	}
-	roles, err := bootstrap.ParseACLRoles(raw)
+	roles, err := bootstrapvalkey.ParseACLRoles(raw)
 	if err != nil {
 		t.Fatal(err)
 	}

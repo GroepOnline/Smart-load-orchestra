@@ -341,7 +341,7 @@ func loadSourceDiscoveryReportForAudit(path string, stdin io.Reader) (*sourceDis
 	if path == "-" {
 		reader = stdin
 	} else {
-		file, err := os.Open(path)
+		file, err := os.Open(path) //nolint:gosec // reads validated or operator-configured file path
 		if err != nil {
 			return nil, err
 		}

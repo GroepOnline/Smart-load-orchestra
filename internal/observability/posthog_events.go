@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"regexp"
 	"strings"
 	"sync"
@@ -179,7 +180,7 @@ func (e *PostHogExporter) Capture(event string, properties map[string]any) {
 
 	item := postHogEvent{
 		name:       event,
-		timestamp:  time.Now().UTC(),
+		timestamp:  clock.NowUTC(),
 		properties: props,
 	}
 	e.mu.RLock()
@@ -254,7 +255,7 @@ type postHogCapturePayload struct {
 }
 
 func (e *PostHogExporter) marshalEvent(ev postHogEvent) ([]byte, error) {
-	return json.Marshal(postHogCapturePayload{
+	return json.Marshal(postHogCapturePayload{ //nolint:gosec // PostHog capture API requires api_key in request body
 		APIKey:     e.apiKey,
 		Event:      ev.name,
 		DistinctID: e.distinctID,

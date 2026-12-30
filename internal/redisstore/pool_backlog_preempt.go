@@ -63,6 +63,27 @@ func (s *poolBacklogStore) LoadAttemptPreemption(ctx context.Context, poolID, at
 	return rec, true, nil
 }
 
+// ClearAttemptPreemption removes an in-flight preemption marker for attemptID
+// without modifying the victim job's backlog generation/preemption counters,
+// allowing future preemption attempts to retry if cancellation failed.
+func (s *poolBacklogStore) ClearAttemptPreemption(ctx context.Context, poolID, attemptID string) error {
+	if err := checkID("attempt", attemptID); err != nil {
+		return fmt.Errorf("%w: %w", ErrBadInput, err)
+	}
+	key, err := PoolBacklogPreemptKey(poolID)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrBadInput, err)
+	}
+	c, err := s.store.pin.Cmdable(ctx, key)
+	if err != nil {
+		return err
+	}
+	if err := c.HDel(ctx, key, "att:"+attemptID).Err(); err != nil && !errors.Is(err, redis.Nil) {
+		return fmt.Errorf("redisstore: clear attempt preemption %q: %w", attemptID, err)
+	}
+	return nil
+}
+
 // CompleteAttemptPreemption clears the in-flight preemption marker for
 // attemptID and persists the victim job's incremented attempt generation and
 // preemption count inside {pool:<pid>}:backlog:preempt.

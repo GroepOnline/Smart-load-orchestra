@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/authstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/lestrrat-go/jwx/v4/jwt"
 	"github.com/redis/go-redis/v9"
@@ -93,7 +94,7 @@ func (f *fakeServerRevocationPin) dispatch(conn net.Conn, cmd []string) {
 			_, _ = fmt.Fprintf(conn, "-ERR %s\r\n", failRead.Error())
 			return
 		}
-		if cmd[1] == auth.RevocationEpochKey && epoch > 0 {
+		if cmd[1] == authstore.RevocationEpochKey && epoch > 0 {
 			s := strconv.FormatInt(epoch, 10)
 			_, _ = fmt.Fprintf(conn, "$%d\r\n%s\r\n", len(s), s)
 			return
@@ -109,11 +110,11 @@ func (f *fakeServerRevocationPin) dispatch(conn net.Conn, cmd []string) {
 		}
 		var src map[string]string
 		switch cmd[1] {
-		case auth.RevocationSubjectsKey:
+		case authstore.RevocationSubjectsKey:
 			src = f.subjects
-		case auth.RevocationResumedKey:
+		case authstore.RevocationResumedKey:
 			src = f.resumed
-		case auth.RevocationJTIsKey:
+		case authstore.RevocationJTIsKey:
 			src = f.jtis
 		}
 		pairs := make([]string, 0, len(src)*2)

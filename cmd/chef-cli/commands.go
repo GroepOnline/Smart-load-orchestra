@@ -106,16 +106,9 @@ func whoamiCmd(ctx context.Context, args []string, _ io.Reader, stdout, stderr i
 	if err != nil {
 		return err
 	}
-	res, err := apiDo(ctx, http.MethodGet, ep+whoamiPath, nil, nil, false)
+	body, err := apiDoRead(ctx, http.MethodGet, ep+whoamiPath, whoamiPath, nil, nil, false)
 	if err != nil {
 		return err
-	}
-	body, err := readBody(res)
-	if err != nil {
-		return err
-	}
-	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
-		return responseError(http.MethodGet, whoamiPath, res, body)
 	}
 	return writeBody(stdout, body)
 }
@@ -178,16 +171,9 @@ func applyCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 	if err != nil {
 		return err
 	}
-	res, err := apiDo(ctx, http.MethodPut, rawurl, raw, req.hdr, req.dryRun)
+	body, err := apiDoRead(ctx, http.MethodPut, rawurl, req.path, raw, req.hdr, req.dryRun)
 	if err != nil {
 		return err
-	}
-	body, err := readBody(res)
-	if err != nil {
-		return err
-	}
-	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
-		return responseError(http.MethodPut, req.path, res, body)
 	}
 	return writeBody(stdout, body)
 }

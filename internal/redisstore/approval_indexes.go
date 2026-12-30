@@ -83,7 +83,7 @@ func approvalIndexSpecFromApproval(a domain.Approval) (approvalIndexSpec, error)
 func approvalIndexSpecFromPayload(payload json.RawMessage) (approvalIndexSpec, error) {
 	var a domain.Approval
 	if err := json.Unmarshal(payload, &a); err != nil {
-		return approvalIndexSpec{}, fmt.Errorf("%w: decode approval secondary index payload: %v", ErrBadInput, err)
+		return approvalIndexSpec{}, fmt.Errorf("%w: decode approval secondary index payload: %w", ErrBadInput, err)
 	}
 	return approvalIndexSpecFromApproval(a)
 }
@@ -95,7 +95,7 @@ func (s *approvalIndexStore) approvalExistingActiveKey(ctx context.Context, entK
 	}
 	spec, err := approvalIndexSpecFromPayload(payload)
 	if err != nil {
-		return ApprovalActiveNoopIndexKey(), nil
+		return ApprovalActiveNoopIndexKey(), nil //nolint:nilerr // fallback to no-op index key for invalid payload
 	}
 	return spec.activeKey, nil
 }

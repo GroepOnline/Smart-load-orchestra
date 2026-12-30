@@ -400,6 +400,9 @@ func (c *NodeClient) OpenOfferChannel(ctx context.Context) (*websocket.Conn, err
 		dialCtx, cancelDial := endpointAttemptContext(callCtx, c.timeout, len(c.endpoints)-i)
 		conn, res, err := httpclient.Dial(dialCtx, wsURL, "runner", c.version, "ticket."+ticket.Ticket)
 		cancelDial()
+		if res != nil && res.Body != nil {
+			_ = res.Body.Close()
+		}
 		if err == nil {
 			return conn, nil
 		}

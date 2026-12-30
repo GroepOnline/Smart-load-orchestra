@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"cmp"
+	"context"
 	"fmt"
 	"io"
 	"math"
@@ -25,6 +26,8 @@ type PlaneSpec struct {
 func DefaultPlanes() []PlaneSpec {
 	return []PlaneSpec{
 		{Plane: "auth", Package: "./internal/auth"},
+		{Plane: "auth", Package: "./internal/authstore"},
+		{Plane: "auth", Package: "./pkg/auth"},
 		{Plane: "control", Package: "./internal/control"},
 		{Plane: "ilb", Package: "./internal/ilb"},
 		{Plane: "ilbsim", Package: "./internal/ilbsim"},
@@ -85,7 +88,7 @@ func Run(opts RunOptions) ([]Metric, error) {
 		pkgToPlane[strings.TrimPrefix(p.Package, "./")] = p.Plane
 	}
 
-	cmd := exec.Command("go", args...)
+	cmd := exec.CommandContext(context.Background(), "go", args...) //nolint:gosec // internal developer tool invokes controlled subprocess
 	if opts.Dir != "" {
 		cmd.Dir = opts.Dir
 	}

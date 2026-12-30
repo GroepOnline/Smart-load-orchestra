@@ -250,7 +250,7 @@ type ClassifyConfig struct {
 }
 
 func writeSentinelOutput(path string, value bool) error {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600) //nolint:gosec // internal tool reads workspace file path
 	if err != nil {
 		return err
 	}

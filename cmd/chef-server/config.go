@@ -80,7 +80,7 @@ func loadOfflineContract(dir string) (offlineContract, error) {
 	foundPolicy := false
 	for _, name := range jsonFiles {
 		path := filepath.Join(dir, name)
-		raw, err := os.ReadFile(path)
+		raw, err := os.ReadFile(path) //nolint:gosec // CLI/server reads operator-specified file path
 		if err != nil {
 			return zero, fmt.Errorf("read %s: %w", path, err)
 		}

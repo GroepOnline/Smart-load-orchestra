@@ -258,7 +258,7 @@ func (d *Daemon) pumpOfferConn(
 	receivedFrame := false
 	for {
 		if waitCtx.Err() != nil || d.fatalError() != nil || d.draining.Load() {
-			return receivedFrame, nil
+			return receivedFrame, nil //nolint:nilerr // clean shutdown on wait context cancellation, drain, or fatal error
 		}
 		frame, err := ReadNodeFrame(waitCtx, conn)
 		if err != nil {

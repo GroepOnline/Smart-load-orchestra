@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"log/slog"
 	"os"
 	"strings"
@@ -29,6 +30,8 @@ const (
 	KeyControlRetention = "worker:control:retention"
 	// KeyControlBacklog coordinates singleton leadership for the event-driven pool backlog dispatcher.
 	KeyControlBacklog = "worker:control:backlog"
+	// KeyControlILBWatchdog coordinates singleton leadership for ILB SLO auto-rollback evaluation.
+	KeyControlILBWatchdog = "worker:control:ilb_watchdog"
 )
 
 // LeaseStore is the minimal Valkey exclusive-lease surface needed for worker
@@ -50,7 +53,7 @@ type Config struct {
 
 type utcClock struct{}
 
-func (utcClock) Now() time.Time { return time.Now().UTC() }
+func (utcClock) Now() time.Time { return clock.NowUTC() }
 
 // NewHolderID generates a process-unique holder identifier prefixed with prefix.
 func NewHolderID(prefix string) string {

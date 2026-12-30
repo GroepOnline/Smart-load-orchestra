@@ -62,9 +62,9 @@ func selectBenchPlanes(raw string) ([]benchsuite.PlaneSpec, error) {
 		return benchsuite.DefaultPlanes(), nil
 	}
 	defaults := benchsuite.DefaultPlanes()
-	byName := make(map[string]benchsuite.PlaneSpec, len(defaults))
+	byName := make(map[string][]benchsuite.PlaneSpec, len(defaults))
 	for _, p := range defaults {
-		byName[p.Plane] = p
+		byName[p.Plane] = append(byName[p.Plane], p)
 	}
 	var selected []benchsuite.PlaneSpec
 	for part := range strings.SplitSeq(trimmed, ",") {
@@ -72,8 +72,8 @@ func selectBenchPlanes(raw string) ([]benchsuite.PlaneSpec, error) {
 		if item == "" {
 			continue
 		}
-		if spec, ok := byName[item]; ok {
-			selected = append(selected, spec)
+		if specs, ok := byName[item]; ok {
+			selected = append(selected, specs...)
 			continue
 		}
 		if after, ok := strings.CutPrefix(item, "./"); ok {

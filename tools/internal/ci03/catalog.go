@@ -63,7 +63,7 @@ func asStrictInt(v any) (int, bool) {
 
 // LoadCatalog reads a standalone or sharded CI-03 catalog JSON file and expands shards.
 func LoadCatalog(path string) (map[string]any, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) //nolint:gosec // internal tool reads workspace file path
 	if err != nil {
 		return nil, err
 	}
@@ -106,7 +106,7 @@ func loadShards(baseDir string, shards []any) ([]any, error) {
 		if filepath.IsAbs(shardName) || slices.Contains(strings.Split(filepath.ToSlash(shardName), "/"), "..") {
 			return nil, fmt.Errorf("workload_shards[%d] path must stay inside the catalog directory", i)
 		}
-		payload, err := os.ReadFile(filepath.Join(baseDir, shardName))
+		payload, err := os.ReadFile(filepath.Join(baseDir, shardName)) //nolint:gosec // internal tool reads workspace file path
 		if err != nil {
 			return nil, err
 		}
@@ -175,7 +175,7 @@ func ValidateCatalog(path, schemaPath string) (map[string]any, []string, error) 
 }
 
 func validateCatalogSchema(catalog map[string]any, schemaPath string) ([]string, error) {
-	schemaRaw, err := os.ReadFile(schemaPath)
+	schemaRaw, err := os.ReadFile(schemaPath) //nolint:gosec // internal tool reads workspace file path
 	if err != nil {
 		return nil, err
 	}
@@ -201,7 +201,7 @@ func validateCatalogSchema(catalog map[string]any, schemaPath string) ([]string,
 		return nil, err
 	}
 	if err := compiled.Validate(catDoc); err != nil {
-		return []string{"schema: " + err.Error()}, nil
+		return []string{"schema: " + err.Error()}, nil //nolint:nilerr // schema validation errors are returned as structured findings
 	}
 	return nil, nil
 }

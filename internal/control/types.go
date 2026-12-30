@@ -13,6 +13,14 @@ import (
 	authgo "github.com/GroepOnline/chefgroep-auth/packages/auth-go"
 )
 
+// ILBPolicySyncConfig groups periodic ILB policy sync and canary watchdog intervals.
+type ILBPolicySyncConfig struct {
+	// ILBPolicySyncInterval sets the background Valkey ILB policy sync cadence (0 = 5s).
+	ILBPolicySyncInterval time.Duration
+	// ILBWatchdogInterval sets the background ILB canary SLO watchdog cadence (0 = 15s).
+	ILBWatchdogInterval time.Duration
+}
+
 // Config carries all non-hardcoded Control Plane tunables and defaults.
 type Config struct {
 	Planes              []string
@@ -53,6 +61,7 @@ type Config struct {
 	PreemptionMinRuntimeGrace time.Duration
 	// PreemptionMaxPerJob caps how many times one job may be preempted (0 = 3).
 	PreemptionMaxPerJob int64
+	ILBPolicySyncConfig
 }
 
 func (c Config) validateDurableTunables() error {
@@ -79,6 +88,9 @@ func (c Config) validateDurableTunables() error {
 	}
 	if c.MaxWorkflowSteps < 0 || c.MaxWorkflowSteps > domain.MaxWorkflowSteps {
 		return fmt.Errorf("control: MaxWorkflowSteps must be between 0 and %d", domain.MaxWorkflowSteps)
+	}
+	if c.ILBPolicySyncInterval < 0 || c.ILBWatchdogInterval < 0 {
+		return errors.New("control: ILBPolicySyncInterval and ILBWatchdogInterval must be >= 0")
 	}
 	return c.validateBacklogPreemptionTunables()
 }
@@ -139,23 +151,9 @@ type ApprovalListFilter struct {
 	Status *domain.ApprovalStatus
 }
 
-// ILBPolicyStore captures durable ILB policy persistence, shared cluster-wide
-// shadow counters, and cross-replica revision Pub/Sub operations.
-type ILBPolicyStore interface {
-	LoadILBPolicyState(ctx context.Context) (json.RawMessage, int64, error)
-	CreateILBPolicyState(ctx context.Context, payload json.RawMessage) error
-	SaveILBPolicyState(ctx context.Context, payload json.RawMessage, ifMatch int64) (int64, error)
-	IncrILBShadowCounters(ctx context.Context, shadowDigest string, delta redisstore.ILBShadowCounterDelta) error
-	LoadILBShadowCounters(ctx context.Context, shadowDigest string) (redisstore.ILBShadowCounters, error)
-	ResetILBShadowCounters(ctx context.Context, shadowDigest string) error
-	PublishILBPolicyRevision(ctx context.Context, revision int64) error
-	SubscribeILBPolicyRevisions(ctx context.Context) (<-chan int64, func() error, error)
-}
-
 // AuxStore captures Control Plane persistence operations outside the 5-method
 // domain.EntityStore interface; *redisstore.EntityStore implements it directly.
 type AuxStore interface {
-	ILBPolicyStore
 	LoadRuleOrder(ctx context.Context) (json.RawMessage, int64, error)
 	CreateRuleOrder(ctx context.Context, payload json.RawMessage) error
 	SaveRuleOrder(ctx context.Context, payload json.RawMessage, ifMatch int64) (int64, error)
@@ -262,9 +260,18 @@ type AuxStore interface {
 	ListActiveBacklogPools(ctx context.Context, limit int) ([]string, error)
 	RecordAttemptPreemption(ctx context.Context, poolID, attemptID string, rec redisstore.PreemptionRecord) (bool, error)
 	LoadAttemptPreemption(ctx context.Context, poolID, attemptID string) (redisstore.PreemptionRecord, bool, error)
+	ClearAttemptPreemption(ctx context.Context, poolID, attemptID string) error
 	CompleteAttemptPreemption(ctx context.Context, poolID, attemptID, jobID string, nextGen, preemptCount int64) error
 	LoadJobBacklogState(ctx context.Context, poolID, jobID string) (redisstore.JobBacklogState, error)
 	ListActiveAttempts(ctx context.Context, cursor string, limit int) ([]json.RawMessage, string, error)
+
+	LoadILBPolicyState(ctx context.Context) (json.RawMessage, int64, error)
+	CreateILBPolicyState(ctx context.Context, payload json.RawMessage) error
+	SaveILBPolicyState(ctx context.Context, payload json.RawMessage, ifMatch int64) (int64, error)
+	IncrILBCounters(ctx context.Context, digest string, deltas map[string]int64) error
+	LoadILBCounters(ctx context.Context, digest string) (map[string]int64, error)
+	PublishILBPolicyUpdate(ctx context.Context, payload string) error
+	SubscribeILBPolicyUpdates(ctx context.Context) (<-chan string, func() error, error)
 }
 
 // IdempotencyStore captures the 2-phase Idempotency-Key persistence operations;

@@ -21,7 +21,7 @@ import (
 const (
 	// TokenAuthMethodPrivateKeyJWT authenticates at POST /oauth/token using an
 	// RFC 7523 client assertion signed with ES256 or EdDSA.
-	TokenAuthMethodPrivateKeyJWT = "private_key_jwt"
+	TokenAuthMethodPrivateKeyJWT = "private_key_jwt" //nolint:gosec // constant names an OAuth auth method, not a secret
 	// TokenAuthMethodClientCredentials authenticates at POST /oauth/token using
 	// RFC 6749 client_id and client_secret.
 	TokenAuthMethodClientCredentials = "client_credentials"
@@ -30,7 +30,7 @@ const (
 	// ClientSecretAuthMethodPost sends client_id and client_secret in the form body.
 	ClientSecretAuthMethodPost = "client_secret_post"
 
-	jwtBearerAssertionType         = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
+	jwtBearerAssertionType         = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer" //nolint:gosec // constant names an OAuth URN, not a secret
 	maxClientAssertionLifetime     = 300 * time.Second
 	defaultClientAssertionLifetime = 60 * time.Second
 	defaultTokenRequestTimeout     = 10 * time.Second
@@ -218,7 +218,9 @@ func NewOAuthTokenSource(cfg OAuthTokenSourceConfig) (*OAuthTokenSource, error) 
 	}
 	clock := cfg.Clock
 	if clock == nil {
-		clock = time.Now
+		clock = func() time.Time {
+			return time.Now() //nolint:forbidigo // default wall clock for public pkg/auth OAuth token source
+		}
 	}
 	rng := syncRandReader(cfg.Rand)
 	aud := strings.TrimSpace(cfg.Audience)
@@ -254,7 +256,7 @@ func validateTokenEndpointURL(raw string) error {
 		return errors.New("auth: oauth token URL is required")
 	}
 	parsed, err := url.Parse(raw)
-	if err != nil || parsed.Host == "" || parsed.User != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+	if err != nil || raw != strings.TrimSpace(raw) || parsed.Host == "" || parsed.User != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
 		return errors.New("auth: oauth token URL must be a valid http(s) URL without userinfo")
 	}
 	return nil

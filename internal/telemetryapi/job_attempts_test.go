@@ -11,7 +11,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
-	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/authz"
 	telemetryhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/telemetry"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetry"
@@ -197,7 +197,7 @@ func TestListJobAttemptsHTTPAndPagination(t *testing.T) {
 	noScopeAuth := auth.AuthenticatorFunc(func(context.Context, *http.Request, string) (*auth.Principal, error) {
 		return &auth.Principal{Subject: "limited", Scopes: []string{"control:write"}, Method: auth.MethodIntrospection}, nil
 	})
-	scopedH, err := NewHandler(svc, noScopeAuth, telemetry.Config{}, controlhttp.ScopePolicy{
+	scopedH, err := NewHandler(svc, noScopeAuth, telemetry.Config{}, authz.ScopePolicy{
 		Read: []string{"control:read"}, Write: []string{"control:write"}, Approve: []string{"control:approve"},
 	})
 	if err != nil {

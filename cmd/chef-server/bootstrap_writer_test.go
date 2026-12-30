@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap"
+	bootstrapvalkey "github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap/valkey"
 	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
@@ -250,7 +251,7 @@ func TestEnvExampleHasNoDuplicateKeysAndDocumentsBootstrap(t *testing.T) {
 func TestServeHealthControlBootstrapReadinessTransitions(t *testing.T) {
 	store := &fakeBootstrapInitialStore{}
 	bootstrapCheck := func(ctx context.Context) error {
-		return bootstrap.CheckInitialConfigSeeded(ctx, store)
+		return bootstrapvalkey.CheckInitialConfigSeeded(ctx, store)
 	}
 
 	t.Run("omitted when controlService is nil", func(t *testing.T) {

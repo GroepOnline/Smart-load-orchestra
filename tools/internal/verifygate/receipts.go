@@ -49,7 +49,7 @@ func receiptDir(workdir string) (string, error) {
 
 // readField reads a key=value field from a receipt file.
 func readField(path, key string) (string, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // internal tool reads workspace file path
 	if err != nil {
 		return "", err
 	}
@@ -66,7 +66,7 @@ func readField(path, key string) (string, error) {
 }
 
 func writeReceiptAtomic(dir, filename, content string) error {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return fmt.Errorf("create receipt dir: %w", err)
 	}
 	tmp, err := os.CreateTemp(dir, filename+".*")

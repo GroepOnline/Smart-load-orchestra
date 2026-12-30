@@ -3,6 +3,7 @@
 package harness
 
 import (
+	"context"
 	"io"
 	"net"
 	"sync"
@@ -26,7 +27,8 @@ type TCPProxy struct {
 }
 
 func newTCPProxy(target string) (*TCPProxy, error) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	var lc net.ListenConfig
+	ln, err := lc.Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
 	}
@@ -35,7 +37,8 @@ func newTCPProxy(target string) (*TCPProxy, error) {
 		target:   target,
 		conns:    map[net.Conn]struct{}{},
 		dial: func(addr string) (net.Conn, error) {
-			return net.DialTimeout("tcp", addr, 2*time.Second)
+			d := net.Dialer{Timeout: 2 * time.Second}
+			return d.DialContext(context.Background(), "tcp", addr)
 		},
 	}
 	go proxy.acceptLoop()

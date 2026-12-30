@@ -309,7 +309,7 @@ func TestRunnerArtifactUploadAndTelemetryDownloadE2E(t *testing.T) {
 		if err != nil {
 			t.Fatalf("DownloadAttemptArtifact(%q): %v", path, err)
 		}
-		resp, err := http.Get(dl.Url) //nolint:gosec // test server URL
+		resp, err := http.Get(dl.Url)
 		if err != nil {
 			t.Fatalf("GET %s: %v", path, err)
 		}

@@ -491,6 +491,24 @@ func (e DecisionTraceImpactReuseDecision) Valid() bool {
 	}
 }
 
+// Defines values for DecisionTracePolicyRole.
+const (
+	DecisionTracePolicyRoleActive DecisionTracePolicyRole = "active"
+	DecisionTracePolicyRoleCanary DecisionTracePolicyRole = "canary"
+)
+
+// Valid indicates whether the value is a known member of the DecisionTracePolicyRole enum.
+func (e DecisionTracePolicyRole) Valid() bool {
+	switch e {
+	case DecisionTracePolicyRoleActive:
+		return true
+	case DecisionTracePolicyRoleCanary:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DecisionTraceSchemaVersion.
 const (
 	DecisionTraceSchemaVersionN10 DecisionTraceSchemaVersion = "1.0"
@@ -1159,19 +1177,19 @@ func (e PlatformPolicyDedupePolicy) Valid() bool {
 
 // Defines values for PlatformPolicyDispatchMode.
 const (
-	Canary PlatformPolicyDispatchMode = "canary"
-	Live   PlatformPolicyDispatchMode = "live"
-	Shadow PlatformPolicyDispatchMode = "shadow"
+	PlatformPolicyDispatchModeCanary PlatformPolicyDispatchMode = "canary"
+	PlatformPolicyDispatchModeLive   PlatformPolicyDispatchMode = "live"
+	PlatformPolicyDispatchModeShadow PlatformPolicyDispatchMode = "shadow"
 )
 
 // Valid indicates whether the value is a known member of the PlatformPolicyDispatchMode enum.
 func (e PlatformPolicyDispatchMode) Valid() bool {
 	switch e {
-	case Canary:
+	case PlatformPolicyDispatchModeCanary:
 		return true
-	case Live:
+	case PlatformPolicyDispatchModeLive:
 		return true
-	case Shadow:
+	case PlatformPolicyDispatchModeShadow:
 		return true
 	default:
 		return false
@@ -2362,8 +2380,14 @@ type DecisionTrace struct {
 		ScanFresh        bool                             `json:"scan_fresh"`
 		SupersededJobIds []string                         `json:"superseded_job_ids"`
 	} `json:"impact,omitempty"`
-	JobId      string `json:"job_id"`
-	Revision   int    `json:"revision"`
+	JobId string `json:"job_id"`
+
+	// PolicyDigest SHA-256 digest of the ILB policy that produced this placement decision.
+	PolicyDigest *string `json:"policy_digest,omitempty"`
+
+	// PolicyRole ILB policy role that produced this placement decision.
+	PolicyRole *DecisionTracePolicyRole `json:"policy_role,omitempty"`
+	Revision   int                      `json:"revision"`
 	Scheduling *struct {
 		AttemptGeneration   *int    `json:"attempt_generation,omitempty"`
 		BacklogEnqueued     *bool   `json:"backlog_enqueued,omitempty"`
@@ -2418,6 +2442,9 @@ type DecisionTraceImpactInputsToolchainRequirementsToolchain string
 
 // DecisionTraceImpactReuseDecision defines model for DecisionTrace.Impact.ReuseDecision.
 type DecisionTraceImpactReuseDecision string
+
+// DecisionTracePolicyRole ILB policy role that produced this placement decision.
+type DecisionTracePolicyRole string
 
 // DecisionTraceSchemaVersion defines model for DecisionTrace.SchemaVersion.
 type DecisionTraceSchemaVersion string

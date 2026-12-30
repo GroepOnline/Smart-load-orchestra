@@ -13,7 +13,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
-	"github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap"
+	bootstrapvalkey "github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap/valkey"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/tests/integration/harness"
 )
@@ -54,7 +54,7 @@ func seedControlBootstrapRevisionIfMissing(t *testing.T, valkeyAddr string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := bootstrap.CheckInitialConfigSeeded(t.Context(), entities); errors.Is(err, bootstrap.ErrControlBootstrapUnseeded) {
+	if err := bootstrapvalkey.CheckInitialConfigSeeded(t.Context(), entities); errors.Is(err, bootstrapvalkey.ErrControlBootstrapUnseeded) {
 		if initErr := entities.InitConfigRevision(t.Context()); initErr != nil && !errors.Is(initErr, redisstore.ErrAlreadyExists) {
 			t.Fatalf("seed control bootstrap revision: %v", initErr)
 		}

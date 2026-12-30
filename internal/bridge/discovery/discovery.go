@@ -100,7 +100,7 @@ func loadSourceDiscoveryReport(path string, stdin io.Reader) (*sourceDiscoveryRe
 	if path == "-" {
 		reader = stdin
 	} else {
-		file, err := os.Open(path)
+		file, err := os.Open(path) //nolint:gosec // reads validated or operator-configured file path
 		if err != nil {
 			return nil, err
 		}
@@ -124,7 +124,7 @@ func parseSourceDiscoveryReport(data []byte) (*sourceDiscoveryReport, error) {
 		return nil, fmt.Errorf("decode discovery report: %w", err)
 	}
 	var trailing struct{}
-	if err := dec.Decode(&trailing); err != io.EOF {
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
 		if err == nil {
 			return nil, errors.New("discovery report has trailing data")
 		}

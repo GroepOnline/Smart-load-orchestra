@@ -35,7 +35,7 @@ func CheckCurlHygiene(opts CurlHygieneOptions, stderr io.Writer) int {
 
 	var problems []string
 	for _, rel := range targets {
-		raw, readErr := os.ReadFile(filepath.Join(root, rel))
+		raw, readErr := os.ReadFile(filepath.Join(root, rel)) //nolint:gosec // internal tool reads workspace file path
 		if readErr != nil {
 			problems = append(problems, fmt.Sprintf("cannot read %s: %v", rel, readErr))
 			continue
@@ -80,7 +80,7 @@ func walkYAMLAndShellFiles(root, relDir string, add func(string)) error {
 	absDir := filepath.Join(root, relDir)
 	info, err := os.Stat(absDir)
 	if err != nil || !info.IsDir() {
-		return nil
+		return nil //nolint:nilerr // skip missing or non-directory target paths
 	}
 	return filepath.WalkDir(absDir, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil || d.IsDir() {

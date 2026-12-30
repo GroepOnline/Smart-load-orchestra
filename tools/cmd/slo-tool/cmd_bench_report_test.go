@@ -59,3 +59,23 @@ func TestBenchReportRejectsInvalidArgs(t *testing.T) {
 		t.Fatalf("expected rc=2 for --count=0, got %d", rc)
 	}
 }
+
+func TestSelectBenchPlanesReturnsAllPackagesForMultiPackagePlane(t *testing.T) {
+	t.Parallel()
+	specs, err := selectBenchPlanes("auth")
+	if err != nil {
+		t.Fatalf("selectBenchPlanes(auth): %v", err)
+	}
+	pkgs := make(map[string]bool, len(specs))
+	for _, s := range specs {
+		if s.Plane != "auth" {
+			t.Fatalf("expected plane=auth, got %+v", s)
+		}
+		pkgs[s.Package] = true
+	}
+	for _, want := range []string{"./internal/auth", "./internal/authstore", "./pkg/auth"} {
+		if !pkgs[want] {
+			t.Fatalf("selectBenchPlanes(auth) missing %q: %+v", want, specs)
+		}
+	}
+}

@@ -3,6 +3,7 @@ package nodeapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ type preemptionTestEntityStore struct {
 	enqueued   []string
 	frontFlags map[string]bool
 	wakes      []string
+	enqueueErr error
 }
 
 func (p *preemptionTestEntityStore) SaveJobAdmission(ctx context.Context, payload json.RawMessage, ifMatch int64, _, _, _ string) (int64, error) {
@@ -39,6 +41,9 @@ func (p *preemptionTestEntityStore) CompleteAttemptPreemption(_ context.Context,
 }
 
 func (p *preemptionTestEntityStore) EnqueuePoolBacklog(_ context.Context, _ string, jobID, _ string, _ int64, frontOfTier bool) (bool, error) {
+	if p.enqueueErr != nil {
+		return false, p.enqueueErr
+	}
 	p.enqueued = append(p.enqueued, jobID)
 	p.frontFlags[jobID] = frontOfTier
 	return true, nil
@@ -239,5 +244,106 @@ func TestReconcilePreemptedVictimRequeuesJobAtFrontOfTierAndWakesPool(t *testing
 	}
 	if !foundRequeuedEvent {
 		t.Fatalf("expected job.preemption.requeued event in outbox, got %+v", outbox.events)
+	}
+}
+
+func TestReconcilePreemptedVictimFailedRequeuePreservesPreemptionForRetry(t *testing.T) {
+	ctx := context.Background()
+	now := time.Unix(1_700_000_000, 0).UTC()
+	base := &mapEntityStore{items: map[string]struct {
+		raw json.RawMessage
+		rev int64
+	}{}}
+	store := &preemptionTestEntityStore{
+		EntityStore: base,
+		preempts:    map[string]redisstore.PreemptionRecord{},
+		completed:   map[string]redisstore.JobBacklogState{},
+		frontFlags:  map[string]bool{},
+		enqueueErr:  errors.New("valkey backlog write failed"),
+	}
+	outbox := &noopOutbox{}
+	svc := &Service{
+		cfg: Config{EventShardCount: 4},
+		deps: Dependencies{
+			Entities: store,
+			Outbox:   outbox,
+			Clock:    fixedNodeClock{now: now},
+		},
+	}
+	svc.reconciliationService = reconciliationService{svc: svc}
+
+	jobID := domain.DeterministicEntityID(domain.KindJob, "test-victim-retry-job")
+	attID := domain.DeterministicEntityID(domain.KindAttempt, "test-victim-retry-att")
+	poolID := domain.DeterministicEntityID(domain.KindPool, "test-pool")
+	sysID := domain.DeterministicEntityID(domain.KindSystem, "test-sys")
+	srcID := domain.DeterministicEntityID(domain.KindSource, "test-src")
+	prfID := domain.DeterministicEntityID(domain.KindExecutionProfile, "test-prf")
+
+	job := domain.Job{
+		ID:             jobID,
+		SchemaVersion:  domain.SchemaV1,
+		Revision:       1,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+		TenantID:       "tenant-low",
+		PoolID:         poolID,
+		SourceID:       srcID,
+		ProfileID:      prfID,
+		Priority:       10,
+		TrustTier:      "trusted",
+		HandoffMode:    domain.HandoffJITEphemeral,
+		EstimatedUnits: 1,
+		IdempotencyKey: "victim-retry-idem",
+		State:          domain.JobRunning,
+	}
+	jobRaw, _ := json.Marshal(job)
+	if err := base.Create(ctx, domain.KindJob, jobRaw); err != nil {
+		t.Fatalf("create job: %v", err)
+	}
+	store.preempts[poolID+":"+attID] = redisstore.PreemptionRecord{
+		AttemptID:      attID,
+		JobID:          jobID,
+		PreemptorJobID: domain.DeterministicEntityID(domain.KindJob, "test-high-retry-job"),
+		NextGeneration: 1,
+		PreemptCount:   1,
+		RequestedAtMs:  now.UnixMilli(),
+	}
+
+	outcome := domain.OutcomeClassCancelled
+	measured := int64(0)
+	att := Attempt{
+		ID:            attID,
+		PoolID:        poolID,
+		JobID:         jobID,
+		SystemID:      sysID,
+		State:         domain.AttemptCancelled,
+		OutcomeClass:  &outcome,
+		MeasuredUsage: &measured,
+	}
+
+	// First reconciliation fails on EnqueuePoolBacklog -> preemption marker must remain intact.
+	if err := svc.reconcileTerminalAttempt(ctx, att); err == nil {
+		t.Fatal("expected reconcileTerminalAttempt error when EnqueuePoolBacklog fails")
+	}
+	if _, ok := store.preempts[poolID+":"+attID]; !ok {
+		t.Fatal("preemption record was cleared before EnqueuePoolBacklog succeeded")
+	}
+
+	// Storage recovers -> retry re-enqueues victim and completes preemption without cancelling job.
+	store.enqueueErr = nil
+	if err := svc.reconcileTerminalAttempt(ctx, att); err != nil {
+		t.Fatalf("retry reconcileTerminalAttempt: %v", err)
+	}
+	if _, ok := store.preempts[poolID+":"+attID]; ok {
+		t.Fatal("preemption record should be cleared after successful retry")
+	}
+	if len(store.enqueued) != 1 || store.enqueued[0] != jobID {
+		t.Fatalf("enqueued = %v, want [%s]", store.enqueued, jobID)
+	}
+	rawAfter, _, _ := base.Load(ctx, domain.KindJob, jobID)
+	var after domain.Job
+	_ = json.Unmarshal(rawAfter, &after)
+	if after.State != domain.JobQueued {
+		t.Fatalf("job state after retry = %q, want queued", after.State)
 	}
 }

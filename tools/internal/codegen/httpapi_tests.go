@@ -79,7 +79,7 @@ func GenerateHTTPAPITestsSource(source string) ([]byte, error) {
 // WriteHTTPAPITests reads server.gen.go in dir and writes transport_gen_test.go.
 func WriteHTTPAPITests(dir string) error {
 	srcPath := filepath.Join(dir, "server.gen.go")
-	raw, err := os.ReadFile(srcPath)
+	raw, err := os.ReadFile(srcPath) //nolint:gosec // internal tool reads workspace file path
 	if err != nil {
 		return fmt.Errorf("read %s: %w", srcPath, err)
 	}
@@ -88,7 +88,7 @@ func WriteHTTPAPITests(dir string) error {
 		return err
 	}
 	dstPath := filepath.Join(dir, "transport_gen_test.go")
-	if err := os.WriteFile(dstPath, formatted, 0o644); err != nil {
+	if err := os.WriteFile(dstPath, formatted, 0o600); err != nil { //nolint:gosec // internal tool operates on caller-specified workspace path
 		return fmt.Errorf("write %s: %w", dstPath, err)
 	}
 	return nil

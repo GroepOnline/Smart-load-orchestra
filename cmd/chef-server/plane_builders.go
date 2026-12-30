@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/authstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/mcpadapter"
@@ -107,7 +108,7 @@ func dpopReplayStoreFromConfig(cfg controlPlaneFile, opts ...dpopReplayOptions) 
 		return opt.store, nil
 	}
 	if opt.pin != nil {
-		return auth.NewRedisDPoPReplayStore(auth.RedisDPoPReplayConfig{
+		return authstore.NewRedisDPoPReplayStore(authstore.RedisDPoPReplayConfig{
 			Slots:   opt.pin,
 			Plane:   opt.plane,
 			TTL:     time.Duration(cfg.Auth.DPoPReplayTTLMS) * time.Millisecond,
@@ -309,7 +310,7 @@ func initValkeyRevocationMirror(
 	denylist *auth.RevocationDenylist,
 	metrics *auth.RevocationMetrics,
 	logger *slog.Logger,
-) (*auth.ValkeyRevocationStore, *auth.RevocationSyncer, error) {
+) (auth.RevocationStore, *auth.RevocationSyncer, error) {
 	if pin == nil {
 		return nil, nil, nil
 	}
@@ -322,7 +323,7 @@ func initValkeyRevocationMirror(
 		Replicas: cfg.WaitAOF.Replicas,
 		Timeout:  time.Duration(cfg.WaitAOF.TimeoutMS) * time.Millisecond,
 	}
-	store, err := auth.NewValkeyRevocationStore(auth.ValkeyRevocationConfig{
+	store, err := authstore.NewValkeyRevocationStore(authstore.ValkeyRevocationConfig{
 		Slots:      pin,
 		WritePin:   writePin,
 		MaxEntries: auth.DefaultDenylistMaxEntries,

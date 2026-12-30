@@ -197,9 +197,11 @@ func (h *nodeChannelHub) runPoolSubscriber(ctx context.Context, poolID string, d
 		return
 	}
 	backoff := nodeHubReconnectInitial
+	needsReconcile := false
 	for ctx.Err() == nil {
 		sub, err := h.push.Subscribe(ctx, channel)
 		if err != nil {
+			needsReconcile = true
 			if !sleepHubBackoff(ctx, backoff) {
 				return
 			}
@@ -207,13 +209,19 @@ func (h *nodeChannelHub) runPoolSubscriber(ctx context.Context, poolID string, d
 			continue
 		}
 		backoff = nodeHubReconnectInitial
+		if needsReconcile {
+			// Wake every runner in the pool to reconcile only after the renewed
+			// Pub/Sub subscription is active so updates published during the
+			// disconnect/backoff window are never missed.
+			h.deliver(poolID, redisstore.NodePushSignal{Type: "reconcile", PoolID: poolID})
+			needsReconcile = false
+		}
 		h.pumpPoolSubscription(ctx, poolID, sub)
 		_ = sub.Close()
 		if ctx.Err() != nil {
 			return
 		}
-		// Wake every runner in the pool to reconcile after a Pub/Sub disconnect.
-		h.deliver(poolID, redisstore.NodePushSignal{Type: "reconcile", PoolID: poolID})
+		needsReconcile = true
 		if !sleepHubBackoff(ctx, backoff) {
 			return
 		}

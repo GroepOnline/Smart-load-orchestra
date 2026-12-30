@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	sysclock "github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"net/http"
 	"net/url"
 	"slices"
@@ -167,7 +168,7 @@ func NewGitHubAppBroker(cfg GitHubAppBrokerConfig) (*GitHubAppBroker, error) {
 	}
 	clock := cfg.Clock
 	if clock == nil {
-		clock = time.Now
+		clock = sysclock.Now
 	}
 	handleStore := cfg.HandleStore
 	var ephemeralKey []byte

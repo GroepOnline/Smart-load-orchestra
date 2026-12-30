@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/authstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/tests/integration/harness"
@@ -48,7 +49,7 @@ func TestValkeyClusterDPoPReplayACLsAndCrossReplica(t *testing.T) {
 	}
 	for _, tc := range planeCases {
 		t.Run(tc.name, func(t *testing.T) {
-			replicaA, err := auth.NewRedisDPoPReplayStore(auth.RedisDPoPReplayConfig{
+			replicaA, err := authstore.NewRedisDPoPReplayStore(authstore.RedisDPoPReplayConfig{
 				Slots:   tc.pin,
 				Plane:   tc.plane,
 				TTL:     ttl,
@@ -57,7 +58,7 @@ func TestValkeyClusterDPoPReplayACLsAndCrossReplica(t *testing.T) {
 			if err != nil {
 				t.Fatalf("replicaA store: %v", err)
 			}
-			replicaB, err := auth.NewRedisDPoPReplayStore(auth.RedisDPoPReplayConfig{
+			replicaB, err := authstore.NewRedisDPoPReplayStore(authstore.RedisDPoPReplayConfig{
 				Slots:   tc.pin,
 				Plane:   tc.plane,
 				TTL:     ttl,
@@ -88,7 +89,7 @@ func TestValkeyClusterDPoPReplayACLsAndCrossReplica(t *testing.T) {
 	}
 	for _, tc := range deniedCases {
 		t.Run(tc.name, func(t *testing.T) {
-			store, err := auth.NewRedisDPoPReplayStore(auth.RedisDPoPReplayConfig{
+			store, err := authstore.NewRedisDPoPReplayStore(authstore.RedisDPoPReplayConfig{
 				Slots:   tc.pin,
 				Plane:   tc.plane,
 				TTL:     ttl,

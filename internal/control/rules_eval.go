@@ -95,7 +95,14 @@ func (s *ruleService) persistDecisionTrace(ctx context.Context, opts MutateOptio
 }
 
 func (s *ruleService) emitDecisionTraceEvent(ctx context.Context, opts MutateOptions, traceID string, trace domain.DecisionTrace, jobID string) error {
-	return s.svc.emitEventWithID(ctx, deterministicEventID("control-rule-evaluated-v1", traceID), "rule.evaluated", traceID, trace.FromSystemID, trace.ToSystemID, map[string]any{"trace_id": traceID, "job_id": jobID})
+	data := map[string]any{"trace_id": traceID, "job_id": jobID}
+	if trace.PolicyRole != "" {
+		data["policy_role"] = trace.PolicyRole
+	}
+	if trace.PolicyDigest != "" {
+		data["policy_digest"] = trace.PolicyDigest
+	}
+	return s.svc.emitEventWithID(ctx, deterministicEventID("control-rule-evaluated-v1", traceID), "rule.evaluated", traceID, trace.FromSystemID, trace.ToSystemID, data)
 }
 
 func (s *ruleService) prepareEvalJob(ctx context.Context, job domain.Job) (domain.Job, error) {

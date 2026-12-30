@@ -23,7 +23,7 @@ func validateNoHardcodedSecrets(path string, raw []byte) error {
 	var doc any
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	if err := dec.Decode(&doc); err != nil {
-		return nil
+		return nil //nolint:nilerr // non-JSON inputs are reported by the JSON parser
 	}
 	return scanJSONSecretValue(path, "$", doc)
 }

@@ -705,3 +705,16 @@ func BenchmarkOAuthTokenSourceSingleFlight(b *testing.B) {
 		}
 	})
 }
+
+func TestValidateTokenEndpointURLRejectsSurroundingWhitespace(t *testing.T) {
+	t.Parallel()
+	for _, raw := range []string{
+		" https://auth.example.com/oauth/token",
+		"https://auth.example.com/oauth/token ",
+		"\thttps://auth.example.com/oauth/token\n",
+	} {
+		if err := validateTokenEndpointURL(raw); err == nil {
+			t.Fatalf("validateTokenEndpointURL(%q) = nil, want error", raw)
+		}
+	}
+}

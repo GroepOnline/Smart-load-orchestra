@@ -48,17 +48,18 @@ func NewService(cfg Config, deps Dependencies) (*Service, error) {
 	}
 	s := &Service{cfg: cfg, deps: deps}
 	s.initCollaborators()
-	if err := s.hydrateILBPolicy(context.Background(), sched); err != nil {
-		return nil, err
-	}
+	fallback := &ilbSchedulerState{active: sched, activeDigest: ilbPolicyDigest(sched.Policy())}
+	s.ilbState.Store(fallback)
+	s.hydrateILBStateOnStartup(context.Background())
 	return s, nil
 }
 
 type ilbPolicyService struct {
-	svc            *Service
-	ilbState       atomic.Pointer[ilbSchedulerState]
-	ilbMu          sync.Mutex
-	lastSyncedNano atomic.Int64
+	svc       *Service
+	ilbState  atomic.Pointer[ilbSchedulerState]
+	ilbMu     sync.Mutex
+	ilbSync   ilbSyncTracker
+	ilbMetric ilbTelemetryLimiter
 }
 
 type approvalService struct {

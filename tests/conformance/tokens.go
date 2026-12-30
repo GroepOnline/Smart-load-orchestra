@@ -70,6 +70,8 @@ func mockClaims(kind TokenKind, sysID string) map[string]any {
 		iat, exp = iat-400, iat-100
 	case TokenOversizedTTL:
 		exp = iat + int64(mockMaxTokenTTL) + 1
+	default:
+		// Valid, wrong-subject, wrong-audience, missing-subject, and bad-signature use default TTL.
 	}
 	claims := map[string]any{
 		"iss": mockIssuer,
@@ -213,7 +215,7 @@ type EnvTokenProvider struct {
 	cmd        string
 }
 
-var envTokenNames = map[TokenKind]string{
+var envTokenNames = map[TokenKind]string{ //nolint:gosec // conformance test mock token helper
 	TokenValid:          "CHEF_CONFORMANCE_TOKEN",
 	TokenWrongSubject:   "CHEF_CONFORMANCE_TOKEN_WRONG_SUBJECT",
 	TokenExpired:        "CHEF_CONFORMANCE_TOKEN_EXPIRED",
@@ -256,7 +258,7 @@ func (p *EnvTokenProvider) mint(sysID string, kind TokenKind) (string, error) {
 	defer cancel()
 	// Positional params for the script: $0=chef-conformance-token,
 	// $1=sysID, $2=kind.
-	out, err := exec.CommandContext(ctx, "sh", "-c", p.cmd, "chef-conformance-token", sysID, string(kind)).Output()
+	out, err := exec.CommandContext(ctx, "sh", "-c", p.cmd, "chef-conformance-token", sysID, string(kind)).Output() //nolint:gosec // integration test harness launches test binary
 	if err != nil {
 		return "", fmt.Errorf("conformance: token command failed: %w", err)
 	}

@@ -76,10 +76,10 @@ func GenerateControlCRUDAdapters() (string, string) {
 func WriteControlCRUDAdapters(repoRoot string) error {
 	impl, tests := GenerateControlCRUDAdapters()
 	controlDir := filepath.Join(repoRoot, "internal", "httpapi", "control")
-	if err := os.WriteFile(filepath.Join(controlDir, "adapter_crud.gen.go"), []byte(impl), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(controlDir, "adapter_crud.gen.go"), []byte(impl), 0o600); err != nil {
 		return fmt.Errorf("write adapter_crud.gen.go: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(controlDir, "adapter_crud_gen_test.go"), []byte(tests), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(controlDir, "adapter_crud_gen_test.go"), []byte(tests), 0o600); err != nil {
 		return fmt.Errorf("write adapter_crud_gen_test.go: %w", err)
 	}
 	return nil

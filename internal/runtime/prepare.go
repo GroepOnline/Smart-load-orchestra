@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"math"
 	"os"
 	"os/exec"
@@ -242,7 +243,7 @@ var errCancellationRequested = errors.New("canonical cancellation requested")
 func runProbeCommand(ctx context.Context, timeout time.Duration, argv, env []string) ([]byte, error) {
 	probeCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd := exec.CommandContext(probeCtx, argv[0], argv[1:]...)
+	cmd := exec.CommandContext(probeCtx, argv[0], argv[1:]...) //nolint:gosec // executes configured toolchain probe command
 	cmd.Env = append([]string(nil), env...)
 	configureProcessGroup(cmd)
 	cmd.Cancel = func() error { return killProcessGroup(cmd) }
@@ -395,7 +396,7 @@ func (p *jobImpactPreparer) materializeAttemptCheckout(ctx context.Context, atte
 }
 
 func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepared PreparedCommand, err error) {
-	prepareStarted := time.Now()
+	prepareStarted := clock.Now()
 	defer func() {
 		if err != nil {
 			err = &measuredPreparationError{startedAt: prepareStarted, err: err}

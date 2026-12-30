@@ -145,7 +145,7 @@ type milestoneEvidenceRaw struct {
 // ValidateEvidence validates a milestone-evidence.json file against targetSHA,
 // runID, and optional expectedProfile. Prints the validated profile on stdout.
 func ValidateEvidence(path, targetSHA string, runID int64, expectedProfile string, stdout, stderr io.Writer) int {
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) //nolint:gosec // internal tool reads workspace file path
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "failed to read evidence %s: %v\n", path, err)
 		return 1
@@ -252,7 +252,7 @@ type workflowRunJob struct {
 }
 
 func readWorkflowRunByID(path string, runID int64) (workflowRunMetadata, bool, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // internal tool reads workspace file path
 	if err != nil {
 		return workflowRunMetadata{}, false, err
 	}
@@ -280,7 +280,7 @@ func readWorkflowRunByID(path string, runID int64) (workflowRunMetadata, bool, e
 }
 
 func readLatestRunJobsByName(path string, runID int64) (map[string]workflowRunJob, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // internal tool reads workspace file path
 	if err != nil {
 		return nil, err
 	}
@@ -428,11 +428,11 @@ func WriteMilestoneEvidence(outputPath, profile, sha string, runID, runAttempt i
 	}
 	data = append(data, '\n')
 	if dir := filepath.Dir(outputPath); dir != "" && dir != "." {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
+		if err := os.MkdirAll(dir, 0o750); err != nil {
 			return err
 		}
 	}
-	return os.WriteFile(outputPath, data, 0o644)
+	return os.WriteFile(outputPath, data, 0o600)
 }
 
 type workflowRun struct {
@@ -474,7 +474,7 @@ func SortWorkflowRuns(r io.Reader, w io.Writer) error {
 // ExtractImageDigest reads a docker buildx metadata JSON file and writes the
 // validated sha256 containerimage.digest to w.
 func ExtractImageDigest(metadataPath string, w io.Writer) error {
-	raw, err := os.ReadFile(metadataPath)
+	raw, err := os.ReadFile(metadataPath) //nolint:gosec // internal tool reads workspace file path
 	if err != nil {
 		return err
 	}

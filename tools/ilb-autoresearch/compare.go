@@ -30,7 +30,7 @@ type CompareThresholds struct {
 }
 
 func loadBaselineForPlatform(path, targetGOOS, targetGOARCH string) (LedgerRecord, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) //nolint:gosec // internal tool reads workspace file path
 	if err != nil {
 		return LedgerRecord{}, fmt.Errorf("read baseline %s: %w", path, err)
 	}

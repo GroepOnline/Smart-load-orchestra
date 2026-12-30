@@ -47,7 +47,7 @@ func attemptActiveFlagFromPayload(payload json.RawMessage) (string, error) {
 		State domain.AttemptState `json:"state"`
 	}
 	if err := json.Unmarshal(payload, &att); err != nil {
-		return "", fmt.Errorf("%w: decode attempt active state: %v", ErrBadInput, err)
+		return "", fmt.Errorf("%w: decode attempt active state: %w", ErrBadInput, err)
 	}
 	if att.State.IsActive() {
 		return "1", nil
@@ -325,10 +325,10 @@ func (s *attemptIndexStore) BackfillAttemptActiveIndex(ctx context.Context, scan
 				State domain.AttemptState `json:"state"`
 			}
 			if err := json.Unmarshal(raw, &att); err != nil {
-				return report, fmt.Errorf("%w: decode attempt during active index backfill: %v", ErrBadInput, err)
+				return report, fmt.Errorf("%w: decode attempt during active index backfill: %w", ErrBadInput, err)
 			}
 			if err := checkID("attempt", att.ID); err != nil {
-				return report, fmt.Errorf("%w: invalid attempt id during active index backfill: %v", ErrBadInput, err)
+				return report, fmt.Errorf("%w: invalid attempt id during active index backfill: %w", ErrBadInput, err)
 			}
 			if !att.State.IsActive() {
 				report.SkippedAttempts++

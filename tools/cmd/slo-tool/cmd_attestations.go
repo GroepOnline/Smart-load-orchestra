@@ -157,7 +157,7 @@ func parseReceiptSubjectFlag(spec string) (release.TargetSourceReceiptSubject, e
 	switch {
 	case strings.HasPrefix(val, "file:"):
 		path := strings.TrimPrefix(val, "file:")
-		data, err := os.ReadFile(path)
+		data, err := os.ReadFile(path) //nolint:gosec // internal tool reads workspace file path
 		if err != nil {
 			return release.TargetSourceReceiptSubject{}, fmt.Errorf("read subject file %q: %w", path, err)
 		}

@@ -68,7 +68,7 @@ func Warn(w io.Writer, format string, a ...any) {
 
 // ReadSecretFile reads a non-empty secret or token file with trailing newlines stripped.
 func ReadSecretFile(path string) ([]byte, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) //nolint:gosec // reads validated or operator-configured file path
 	if err != nil {
 		return nil, fmt.Errorf("read webhook secret file: %w", err)
 	}

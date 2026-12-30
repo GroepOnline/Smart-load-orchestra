@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime"
 	"io"
 	"os"
@@ -17,7 +18,7 @@ import (
 
 type runnerClock struct{}
 
-func (runnerClock) Now() time.Time { return time.Now().UTC() }
+func (runnerClock) Now() time.Time { return clock.NowUTC() }
 
 type derivationCLIInput struct {
 	enabled                              bool

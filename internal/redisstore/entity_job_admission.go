@@ -18,7 +18,7 @@ func pullRequestAdmissionBarrierScriptKey(payload json.RawMessage) (string, bool
 	noop := base + ":pr-cancel:none"
 	var job domain.Job
 	if err := json.Unmarshal(payload, &job); err != nil {
-		return "", false, fmt.Errorf("%w: decode pull-request admission payload: %v", ErrBadInput, err)
+		return "", false, fmt.Errorf("%w: decode pull-request admission payload: %w", ErrBadInput, err)
 	}
 	if job.Impact == nil || job.Impact.SourceEvent == nil || job.Impact.SourceEvent.EventType != "pull_request" {
 		return noop, false, nil
@@ -151,7 +151,7 @@ func (s *jobAdmissionStore) CreateJobAdmission(ctx context.Context, payload json
 	}
 	supersededJSON, err := json.Marshal(scriptSuperseded)
 	if err != nil {
-		return fmt.Errorf("%w: encode supersede mutations: %v", ErrBadInput, err)
+		return fmt.Errorf("%w: encode supersede mutations: %w", ErrBadInput, err)
 	}
 	_, err = s.store.pin.Run(ctx, ControlJobAdmissionCreate,
 		keys,

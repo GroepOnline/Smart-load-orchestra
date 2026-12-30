@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -64,7 +65,7 @@ func run(args []string) error {
 	if err := runOAPICodegen(cfg.specPath, cfg.pkgName, inputPath); err != nil {
 		return err
 	}
-	src, err := os.ReadFile(inputPath)
+	src, err := os.ReadFile(inputPath) //nolint:gosec // internal tool reads workspace file path
 	if err != nil {
 		return fmt.Errorf("read generated input: %w", err)
 	}
@@ -99,7 +100,7 @@ func parseFlags(args []string) (config, error) {
 }
 
 func runOAPICodegen(specPath, pkgName, outputPath string) error {
-	cmd := exec.Command(
+	cmd := exec.CommandContext(context.Background(), //nolint:gosec // internal developer tool invokes controlled subprocess
 		"go", "tool", "oapi-codegen",
 		"-generate", "types,client",
 		"-package", pkgName,
@@ -337,7 +338,7 @@ func isOwnedShardFile(name string) bool {
 }
 
 func writeShardsToEmptyStaging(stagingDir string, shards [][]byte) error {
-	if err := os.MkdirAll(stagingDir, 0o755); err != nil {
+	if err := os.MkdirAll(stagingDir, 0o750); err != nil {
 		return fmt.Errorf("create staging dir: %w", err)
 	}
 	entries, err := os.ReadDir(stagingDir)
@@ -349,7 +350,7 @@ func writeShardsToEmptyStaging(stagingDir string, shards [][]byte) error {
 	}
 	for i, content := range shards {
 		name := shardFilename(i)
-		if err := os.WriteFile(filepath.Join(stagingDir, name), content, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(stagingDir, name), content, 0o600); err != nil { //nolint:gosec // internal tool operates on caller-specified workspace path
 			return fmt.Errorf("write staged shard %s: %w", name, err)
 		}
 	}
@@ -357,7 +358,7 @@ func writeShardsToEmptyStaging(stagingDir string, shards [][]byte) error {
 }
 
 func syncOwnedFiles(stagingDir, outDir string) error {
-	if err := os.MkdirAll(outDir, 0o755); err != nil {
+	if err := os.MkdirAll(outDir, 0o750); err != nil {
 		return fmt.Errorf("create output dir: %w", err)
 	}
 	stagedEntries, err := os.ReadDir(stagingDir)
@@ -370,11 +371,11 @@ func syncOwnedFiles(stagingDir, outDir string) error {
 		if entry.IsDir() || !isOwnedShardFile(name) {
 			return fmt.Errorf("unexpected file in staging dir: %s", name)
 		}
-		data, err := os.ReadFile(filepath.Join(stagingDir, name))
+		data, err := os.ReadFile(filepath.Join(stagingDir, name)) //nolint:gosec // internal tool reads workspace file path
 		if err != nil {
 			return fmt.Errorf("read staged shard %s: %w", name, err)
 		}
-		if err := os.WriteFile(filepath.Join(outDir, name), data, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(outDir, name), data, 0o600); err != nil { //nolint:gosec // internal tool operates on caller-specified workspace path
 			return fmt.Errorf("write output shard %s: %w", name, err)
 		}
 		stagedNames[name] = true

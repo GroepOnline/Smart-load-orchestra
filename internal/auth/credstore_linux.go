@@ -100,7 +100,7 @@ func classifyLinuxSecretErr(stderr []byte, err error) error {
 func runKeychainCommand(ctx context.Context, bin string, args []string, stdin []byte) ([]byte, []byte, int, error) {
 	cmdCtx, cancel := context.WithTimeout(ctx, defaultKeychainTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(cmdCtx, bin, args...)
+	cmd := exec.CommandContext(cmdCtx, bin, args...) //nolint:gosec // invokes fixed secret-tool binary with controlled keyring args
 	if len(stdin) > 0 {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}

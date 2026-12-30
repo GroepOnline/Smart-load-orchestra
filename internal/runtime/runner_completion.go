@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"net/http"
 	"os/exec"
 	"time"
@@ -174,7 +175,7 @@ func (r *AttemptRunner) completeCancellationBeforeStart(ctx context.Context, att
 	if fenceFired(fenceEpoch) {
 		return 125, nil
 	}
-	finishedAt := time.Now()
+	finishedAt := clock.Now()
 	measuredUsage := ptrZeroInt64()
 	measuredDurationMS := ptrZeroInt64()
 	if measured := measuredWallClockUsage(usageStartedAt, finishedAt); measured != nil {
@@ -204,7 +205,7 @@ func (r *AttemptRunner) completeStartFailure(ctx context.Context, attemptID stri
 	}
 	measuredUsage := ptrZeroInt64()
 	var measuredDurationMS *int64
-	finishedAt := time.Now()
+	finishedAt := clock.Now()
 	if measured := measuredWallClockUsage(usageStartedAt, finishedAt); measured != nil {
 		measuredUsage = measured
 		measuredDurationMS = measuredWallClockDurationMS(usageStartedAt, finishedAt)

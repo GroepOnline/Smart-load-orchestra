@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	sysclock "github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"io"
 	"os"
 	"os/exec"
@@ -20,7 +21,7 @@ import (
 const (
 	// EnvAuthCredentialHelper points to an absolute executable path that returns
 	// short-lived bearer tokens over JSON stdin/stdout.
-	EnvAuthCredentialHelper = "CHEF_AUTH_CREDENTIAL_HELPER"
+	EnvAuthCredentialHelper = "CHEF_AUTH_CREDENTIAL_HELPER" //nolint:gosec // constant names an environment variable or OAuth URN, not a secret
 
 	defaultExecHelperTimeout  = 10 * time.Second
 	defaultExecMaxOutputBytes = 64 << 10
@@ -46,7 +47,7 @@ type ExecTokenSourceConfig struct {
 	MaxOutputBytes int64
 	// RefreshSkew controls how early before expires_at a cached token is refreshed.
 	RefreshSkew time.Duration
-	// Clock returns the current time; nil uses time.Now.
+	// Clock returns the current time; nil uses clock.Now.
 	Clock func() time.Time
 }
 
@@ -99,7 +100,7 @@ func NewExecTokenSource(cfg ExecTokenSourceConfig) (*ExecTokenSource, error) {
 	}
 	clock := cfg.Clock
 	if clock == nil {
-		clock = time.Now
+		clock = sysclock.Now
 	}
 	return &ExecTokenSource{
 		executable:     execPath,
@@ -248,7 +249,7 @@ func (s *ExecTokenSource) invokeHelper(ctx context.Context) (string, time.Time, 
 	reqPayload = append(reqPayload, '\n')
 
 	// Execute the helper binary directly without a shell to prevent command injection.
-	cmd := exec.CommandContext(ctx, s.executable)
+	cmd := exec.CommandContext(ctx, s.executable) //nolint:gosec // executes operator-configured credential helper command
 	cmd.Stdin = bytes.NewReader(reqPayload)
 	var stdoutBuf, stderrBuf cappedBuffer
 	stdoutBuf.limit = s.maxOutputBytes
@@ -295,7 +296,7 @@ func (s *ExecTokenSource) parseHelperOutput(raw []byte) (string, time.Time, erro
 	if err := dec.Decode(&parsed); err != nil {
 		return "", time.Time{}, errors.New("auth: credential helper returned malformed JSON")
 	}
-	if err := dec.Decode(&struct{}{}); err != io.EOF {
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 		return "", time.Time{}, errors.New("auth: credential helper returned trailing data")
 	}
 	tok := strings.TrimSpace(parsed.AccessToken)

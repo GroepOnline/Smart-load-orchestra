@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"io"
 	"net/http"
 	"os"
@@ -239,7 +240,7 @@ func killCommandProcess(cmd *exec.Cmd) error {
 // after the direct workload process has exited.
 func (r *AttemptRunner) waitForProcessAndCopies(runCtx context.Context, processDone <-chan error, cmd *exec.Cmd, pipes *commandOutputPipes) commandWaitResult {
 	waitErr := <-processDone
-	processFinishedAt := time.Now()
+	processFinishedAt := clock.Now()
 	if runCtx.Err() != nil {
 		_ = killCommandProcess(cmd)
 	}
@@ -286,7 +287,7 @@ func newExecutionTimeoutTimer(prepared PreparedCommand) (<-chan time.Time, *time
 		return nil, nil, time.Time{}, false
 	}
 	if timeoutDeadline.IsZero() {
-		timerStarted := time.Now()
+		timerStarted := clock.Now()
 		timer := time.NewTimer(timeoutDuration)
 		return timer.C, timer, timerStarted.Add(timeoutDuration), false
 	}

@@ -178,6 +178,7 @@ func (s *backlogService) activatePreemptionVictim(
 		return false, nil
 	}
 	if _, err := s.svc.deps.Attempts.ActivateAttemptCancellation(ctx, incoming.PoolID, victim.AttemptID, victim.JobID, s.svc.deps.AttemptPin); err != nil {
+		_ = s.svc.deps.Aux.ClearAttemptPreemption(ctx, incoming.PoolID, victim.AttemptID)
 		return false, translateError(err)
 	}
 	if err := s.svc.emitEventWithID(

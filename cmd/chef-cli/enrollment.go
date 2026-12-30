@@ -278,16 +278,9 @@ func resolveEnrollmentApprovalProof(ctx context.Context, opts enrollmentApproveO
 }
 
 func getJSON(ctx context.Context, endpoint, path string, dst any) error {
-	res, err := apiDo(ctx, http.MethodGet, endpoint+path, nil, nil, false)
+	body, err := apiDoRead(ctx, http.MethodGet, endpoint+path, path, nil, nil, false)
 	if err != nil {
 		return err
-	}
-	body, err := readBody(res)
-	if err != nil {
-		return err
-	}
-	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
-		return responseError(http.MethodGet, path, res, body)
 	}
 	if err := json.Unmarshal(body, dst); err != nil {
 		return fmt.Errorf("decode %s response: %w", path, err)
@@ -300,16 +293,9 @@ func postEnrollmentMutation(ctx context.Context, endpoint, path string, payload 
 		"Idempotency-Key": {key},
 		"If-Match":        {etag},
 	}
-	res, err := apiDo(ctx, http.MethodPost, endpoint+path, payload, hdr, false)
+	body, err := apiDoRead(ctx, http.MethodPost, endpoint+path, path, payload, hdr, false)
 	if err != nil {
 		return withGeneratedKeyHint(err, key, generated, false)
-	}
-	body, err := readBody(res)
-	if err != nil {
-		return withGeneratedKeyHint(err, key, generated, false)
-	}
-	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
-		return withGeneratedKeyHint(responseError(http.MethodPost, path, res, body), key, generated, false)
 	}
 	return withCommittedWriteKeyHint(writeBody(stdout, body), key, generated, false)
 }

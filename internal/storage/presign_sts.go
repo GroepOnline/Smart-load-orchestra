@@ -9,6 +9,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	sysclock "github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"io"
 	"net/http"
 	"net/url"
@@ -47,7 +48,7 @@ func (p *Presigner) PresignWithConditions(ctx context.Context, scope Scope, tena
 	}
 	resolvedKey, err := p.guard.Resolve(scope, tenant, artifactPath)
 	if err != nil {
-		return PresignedURL{}, fmt.Errorf("%w: %v", ErrInvalidPresignInput, err)
+		return PresignedURL{}, fmt.Errorf("%w: %w", ErrInvalidPresignInput, err)
 	}
 	key := stsCacheKey{scope: scope, tenant: tenant, action: action}
 	session, err := p.getOrAssumeSession(ctx, key)
@@ -63,7 +64,7 @@ func (p *Presigner) PresignWithConditions(ctx context.Context, scope Scope, tena
 func (p *Presigner) HeadObject(ctx context.Context, scope Scope, tenant, artifactPath string) (ObjectMetadata, error) {
 	resolvedKey, err := p.guard.Resolve(scope, tenant, artifactPath)
 	if err != nil {
-		return ObjectMetadata{}, fmt.Errorf("%w: %v", ErrInvalidPresignInput, err)
+		return ObjectMetadata{}, fmt.Errorf("%w: %w", ErrInvalidPresignInput, err)
 	}
 	session, err := p.getOrAssumeSession(ctx, stsCacheKey{
 		scope:  scope,
@@ -176,7 +177,7 @@ func (p *Presigner) getOrAssumeSession(ctx context.Context, key stsCacheKey) (ca
 	prefix, err := p.guard.Prefix(key.scope, key.tenant)
 	if err != nil {
 		p.cacheMu.Unlock()
-		return cachedSTSSession{}, fmt.Errorf("%w: %v", ErrInvalidPresignInput, err)
+		return cachedSTSSession{}, fmt.Errorf("%w: %w", ErrInvalidPresignInput, err)
 	}
 	policy, err := BuildPrefixSessionPolicy(p.bucket, prefix, key.action)
 	if err != nil {
@@ -336,7 +337,7 @@ func (a *HTTPSTSAssumer) AssumeRole(ctx context.Context, input STSAssumeRoleInpu
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
 	clock := a.Clock
 	if clock == nil {
-		clock = time.Now
+		clock = sysclock.Now
 	}
 	signer := v4.NewSigner()
 	if err := signer.SignHTTP(reqCtx, baseCreds, req, payloadHash, "sts", a.Region, clock().UTC()); err != nil {

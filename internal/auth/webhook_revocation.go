@@ -9,7 +9,7 @@ import (
 
 func checkWebhookReplay(
 	ctx context.Context,
-	store *ValkeyRevocationStore,
+	store RevocationStore,
 	local *webhookReplayStore,
 	metrics *RevocationMetrics,
 	webhookID string,
@@ -33,7 +33,7 @@ func checkWebhookReplay(
 	return 0
 }
 
-func forgetWebhookReplay(ctx context.Context, store *ValkeyRevocationStore, local *webhookReplayStore, webhookID string) {
+func forgetWebhookReplay(ctx context.Context, store RevocationStore, local *webhookReplayStore, webhookID string) {
 	if store != nil {
 		_ = store.ForgetWebhookID(ctx, webhookID)
 		return
@@ -43,7 +43,7 @@ func forgetWebhookReplay(ctx context.Context, store *ValkeyRevocationStore, loca
 
 func applyLifecycleRevocation(
 	ctx context.Context,
-	store *ValkeyRevocationStore,
+	store RevocationStore,
 	denylist *RevocationDenylist,
 	ttl time.Duration,
 	payload lifecycleWebhookPayload,
@@ -67,7 +67,7 @@ func applyLifecycleRevocation(
 
 func unrevokeSubject(
 	ctx context.Context,
-	store *ValkeyRevocationStore,
+	store RevocationStore,
 	denylist *RevocationDenylist,
 	ttl time.Duration,
 	subjectID string,
@@ -93,7 +93,7 @@ func unrevokeSubject(
 
 func revokeIdentifiers(
 	ctx context.Context,
-	store *ValkeyRevocationStore,
+	store RevocationStore,
 	denylist *RevocationDenylist,
 	ttl time.Duration,
 	subjectID, tokenID string,
@@ -133,7 +133,7 @@ func revokeIdentifiers(
 
 func revokeSubjectBacked(
 	ctx context.Context,
-	store *ValkeyRevocationStore,
+	store RevocationStore,
 	denylist *RevocationDenylist,
 	sub string,
 	ttl time.Duration,
@@ -153,7 +153,7 @@ func revokeSubjectBacked(
 
 func revokeJTIBacked(
 	ctx context.Context,
-	store *ValkeyRevocationStore,
+	store RevocationStore,
 	denylist *RevocationDenylist,
 	jti string,
 	ttl time.Duration,

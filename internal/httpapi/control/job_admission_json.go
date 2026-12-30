@@ -18,7 +18,7 @@ func (j *JobAdmission) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	var trailing json.RawMessage
-	if err := decoder.Decode(&trailing); err != io.EOF {
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
 		if err == nil {
 			return errors.New("unexpected trailing JSON content")
 		}

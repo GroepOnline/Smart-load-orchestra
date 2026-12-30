@@ -109,7 +109,7 @@ type RouteDecision struct {
 }
 
 func LoadCanaryPolicy(path string) (*CanaryPolicy, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) //nolint:gosec // reads validated or operator-configured file path
 	if err != nil {
 		return nil, fmt.Errorf("read canary policy: %w", err)
 	}
@@ -120,7 +120,7 @@ func LoadCanaryPolicy(path string) (*CanaryPolicy, error) {
 		return nil, fmt.Errorf("parse canary policy %s: %w", path, err)
 	}
 	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
 		if err == nil {
 			return nil, fmt.Errorf("canary policy %s: trailing data after JSON document", path)
 		}
@@ -361,7 +361,7 @@ func validateAdmissionMapping(i int, a *AdmissionMapping) error {
 		{"profile_id", a.ProfileID, domain.KindExecutionProfile},
 	} {
 		if err := domain.ValidateEntityID(ref.kind, ref.value); err != nil {
-			return fmt.Errorf("selectors[%d].admission.%s: %v", i, ref.field, err)
+			return fmt.Errorf("selectors[%d].admission.%s: %w", i, ref.field, err)
 		}
 	}
 	if !domain.HandoffMode(a.HandoffMode).Valid() {
@@ -372,7 +372,7 @@ func validateAdmissionMapping(i int, a *AdmissionMapping) error {
 	}
 	if a.BudgetID != "" {
 		if err := domain.ValidateEntityID(domain.KindBudget, a.BudgetID); err != nil {
-			return fmt.Errorf("selectors[%d].admission.budget_id: %v", i, err)
+			return fmt.Errorf("selectors[%d].admission.budget_id: %w", i, err)
 		}
 	}
 	if a.Priority < 0 {

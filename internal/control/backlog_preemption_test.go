@@ -3,11 +3,13 @@ package control
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
@@ -292,5 +294,59 @@ func TestSystemOnlineTransitionSignalsBacklogWake(t *testing.T) {
 	woken, err := h.store.PopPoolCapacityWakes(ctx, 10)
 	if err != nil || len(woken) != 1 || woken[0] != pool.ID {
 		t.Fatalf("PopPoolCapacityWakes = %v err=%v, want [%s]", woken, err, pool.ID)
+	}
+}
+
+type failCancelOnceAttemptStore struct {
+	AttemptOfferStore
+	failErr error
+}
+
+func (f *failCancelOnceAttemptStore) ActivateAttemptCancellation(ctx context.Context, poolID, attemptID, jobID string, pin redisstore.Pin) (string, error) {
+	if f.failErr != nil {
+		err := f.failErr
+		f.failErr = nil
+		return "", err
+	}
+	return f.AttemptOfferStore.ActivateAttemptCancellation(ctx, poolID, attemptID, jobID, pin)
+}
+
+func TestPreemptionFailedCancellationClearsRecordForRetry(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	pool, sys, src, prf, _ := seedBasicInfra(t, h)
+	setTestSystemLoad(h, pool.ID, sys.ID, 1)
+
+	h.svc.deps.Attempts = &failCancelOnceAttemptStore{
+		AttemptOfferStore: h.svc.deps.Attempts,
+		failErr:           errors.New("transient cancel failure"),
+	}
+
+	incoming := makeTestJob(pool.ID, src.ID, prf.ID, "t-high", 90, "high-retry")
+	incoming.ID = domain.DeterministicEntityID(domain.KindJob, "high-retry")
+	victim := ilb.PreemptionVictim{
+		AttemptID:       domain.DeterministicEntityID(domain.KindAttempt, "victim-retry"),
+		JobID:           domain.DeterministicEntityID(domain.KindJob, "victim-job-retry"),
+		SystemID:        sys.ID,
+		Priority:        10,
+		PreemptionCount: 0,
+	}
+
+	// First attempt fails at ActivateAttemptCancellation -> preemption record must be rolled back.
+	ok, err := h.svc.activatePreemptionVictim(ctx, incoming, victim, 1, h.clock.Now().UnixMilli())
+	if err == nil || ok {
+		t.Fatalf("first activatePreemptionVictim: ok=%v err=%v, want false and error", ok, err)
+	}
+	if _, found, loadErr := h.store.LoadAttemptPreemption(ctx, pool.ID, victim.AttemptID); loadErr != nil || found {
+		t.Fatalf("preemption record should be cleared after cancel failure: found=%v err=%v", found, loadErr)
+	}
+
+	// Retry succeeds once cancellation error clears.
+	ok, err = h.svc.activatePreemptionVictim(ctx, incoming, victim, 1, h.clock.Now().UnixMilli())
+	if err != nil || !ok {
+		t.Fatalf("retry activatePreemptionVictim: ok=%v err=%v, want true and nil", ok, err)
+	}
+	if _, found, loadErr := h.store.LoadAttemptPreemption(ctx, pool.ID, victim.AttemptID); loadErr != nil || !found {
+		t.Fatalf("expected preemption record after successful retry: found=%v err=%v", found, loadErr)
 	}
 }

@@ -206,7 +206,7 @@ func decodeControlledRepeatJob(body string) (domain.Job, error) {
 		return domain.Job{}, err
 	}
 	var trailing json.RawMessage
-	if err := decoder.Decode(&trailing); err != io.EOF {
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
 		return domain.Job{}, errors.New("control job response has trailing data")
 	}
 	return job, nil
@@ -239,7 +239,7 @@ func verifyControlledRepeatControlPolicy(ctx context.Context, jobsEndpoint strin
 		return "control_policy_invalid"
 	}
 	var trailing json.RawMessage
-	if err := decoder.Decode(&trailing); err != io.EOF {
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
 		return "control_policy_invalid"
 	}
 	if err := policy.Validate(); err != nil {

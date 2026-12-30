@@ -119,7 +119,7 @@ func (d *LinuxSandboxDriver) Probe(ctx context.Context) error {
 			return fmt.Errorf("runtime: probe cgroup v2: %w", err)
 		}
 	}
-	cmd := exec.CommandContext(ctx, d.initExecutable)
+	cmd := exec.CommandContext(ctx, d.initExecutable) //nolint:gosec // re-executes current runner binary for sandbox init probe
 	cmd.Env = []string{sandboxInitEnvKey + "=probe"}
 	cmd.SysProcAttr = d.sysProcAttr(d.networkIsolated)
 	out, err := cmd.CombinedOutput()

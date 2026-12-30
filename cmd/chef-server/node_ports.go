@@ -167,7 +167,7 @@ func readVaultTokenFromEnv() (string, error) {
 		return token, nil
 	}
 	if file := strings.TrimSpace(os.Getenv("CHEF_VAULT_TOKEN_FILE")); file != "" {
-		raw, err := os.ReadFile(file)
+		raw, err := os.ReadFile(file) //nolint:gosec // CLI/server reads operator-specified file path
 		if err != nil {
 			return "", fmt.Errorf("node plane: read CHEF_VAULT_TOKEN_FILE: %w", err)
 		}

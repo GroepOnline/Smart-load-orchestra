@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
-	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/authz"
 )
 
 func TestHTTPHandlerSecurityAndDPoP(t *testing.T) {
@@ -252,7 +252,7 @@ func TestNewHTTPHandlerValidation(t *testing.T) {
 	if _, err := NewHTTPHandler(HTTPConfig{Server: srv, Authenticator: authFn}); err == nil {
 		t.Fatal("expected error for missing control handler")
 	}
-	if _, err := NewHTTPHandler(HTTPConfig{Server: srv, Authenticator: authFn, ControlHandler: ctrl, Scopes: controlhttp.ScopePolicy{Read: []string{"control:read"}}}); err != nil {
+	if _, err := NewHTTPHandler(HTTPConfig{Server: srv, Authenticator: authFn, ControlHandler: ctrl, Scopes: authz.ScopePolicy{Read: []string{"control:read"}}}); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }

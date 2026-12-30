@@ -67,7 +67,7 @@ func ChromeRunningIn(procRoot, dir string) (bool, error) {
 }
 
 func extractChromeDir(cmdlinePath string) (string, bool) {
-	raw, err := os.ReadFile(cmdlinePath)
+	raw, err := os.ReadFile(cmdlinePath) //nolint:gosec // internal tool reads workspace file path
 	if err != nil || len(raw) == 0 {
 		return "", false
 	}

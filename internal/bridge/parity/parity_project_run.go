@@ -53,7 +53,7 @@ func projectCompletionCandidate(ctx context.Context, control evidencepublish.Con
 	}
 	outcome, err := parityProjectionOutcome(ev.OutcomeClass)
 	if err != nil {
-		return nil, "outcome_mapping_invalid", nil
+		return nil, "outcome_mapping_invalid", nil //nolint:nilerr // invalid outcome class reported as structured skip reason
 	}
 	if ev.MeasuredUsage > math.MaxInt64/1000000 {
 		return nil, "cost_evidence_overflow", nil
@@ -294,7 +294,7 @@ func validateProjectedCohortCoverage(records []parityRecord, cohort parityCohort
 }
 
 func syncParityOutputDir(dir string) error {
-	handle, err := os.Open(dir)
+	handle, err := os.Open(dir) //nolint:gosec // reads validated or operator-configured file path
 	if err != nil {
 		return err
 	}

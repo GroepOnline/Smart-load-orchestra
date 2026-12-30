@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -68,7 +69,7 @@ func RunReport(eventsPath string, goTestRC int, stdout, stderr io.Writer) int {
 }
 
 func parseEventsFile(path string) (map[string]*pkgStats, map[testKey]*testStats, error) {
-	fh, err := os.Open(path)
+	fh, err := os.Open(path) //nolint:gosec // internal tool reads workspace file path
 	if err != nil {
 		return nil, nil, err
 	}
@@ -211,7 +212,7 @@ func writeSummary(stdout io.Writer, packages map[string]*pkgStats, tests map[tes
 }
 
 func replayDiagnostics(path string, stderr io.Writer) error {
-	fh, err := os.Open(path)
+	fh, err := os.Open(path) //nolint:gosec // internal tool reads workspace file path
 	if err != nil {
 		return err
 	}
@@ -228,7 +229,7 @@ func replayDiagnostics(path string, stderr io.Writer) error {
 				_, _ = io.WriteString(stderr, ev.Output)
 			}
 		}
-		if readErr == io.EOF {
+		if errors.Is(readErr, io.EOF) {
 			return nil
 		}
 		if readErr != nil {

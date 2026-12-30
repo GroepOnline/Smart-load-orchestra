@@ -205,7 +205,7 @@ func followAttemptLogsPolling(ctx context.Context, req logsRequest, cursor strin
 		})
 		if err != nil {
 			if ctx.Err() != nil {
-				return nil
+				return nil //nolint:nilerr // graceful log follow stop on context cancellation
 			}
 			return err
 		}
@@ -216,7 +216,7 @@ func followAttemptLogsPolling(ctx context.Context, req logsRequest, cursor strin
 		}
 		if page.NextCursor != "" {
 			if ctx.Err() != nil {
-				return nil
+				return nil //nolint:nilerr // graceful log follow stop on context cancellation
 			}
 			continue
 		}
@@ -225,7 +225,7 @@ func followAttemptLogsPolling(ctx context.Context, req logsRequest, cursor strin
 		})
 		if err != nil {
 			if ctx.Err() != nil {
-				return nil
+				return nil //nolint:nilerr // graceful log follow stop on context cancellation
 			}
 			return err
 		}
@@ -245,7 +245,7 @@ func drainAttemptLogs(ctx context.Context, req logsRequest, cursor string, stdou
 		})
 		if err != nil {
 			if ctx.Err() != nil {
-				return nil
+				return nil //nolint:nilerr // graceful log follow stop on context cancellation
 			}
 			return err
 		}
@@ -254,7 +254,7 @@ func drainAttemptLogs(ctx context.Context, req logsRequest, cursor string, stdou
 			return err
 		}
 		if page.NextCursor == "" || ctx.Err() != nil {
-			return nil
+			return nil //nolint:nilerr // graceful log follow stop on context cancellation
 		}
 	}
 }
@@ -368,6 +368,7 @@ func getJSONBody(ctx context.Context, endpoint, path string) ([]byte, error) {
 		return nil, err
 	}
 	body, err := readBody(res)
+	_ = res.Body.Close()
 	if err != nil {
 		return nil, err
 	}

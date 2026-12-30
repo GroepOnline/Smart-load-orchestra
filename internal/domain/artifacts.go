@@ -92,7 +92,7 @@ func validateArtifactPathPattern(pattern string) error {
 			return fmt.Errorf("contains traversal segment %q", segment)
 		}
 		if _, err := path.Match(segment, "x"); err != nil {
-			return fmt.Errorf("invalid glob segment %q: %v", segment, err)
+			return fmt.Errorf("invalid glob segment %q: %w", segment, err)
 		}
 	}
 	return nil

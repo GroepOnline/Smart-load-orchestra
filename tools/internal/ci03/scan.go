@@ -1,6 +1,7 @@
 package ci03
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"os"
@@ -46,7 +47,7 @@ var DefaultRepos = map[string]RepoSource{
 
 func gitOutput(repoPath string, args ...string) (string, error) {
 	fullArgs := append([]string{"-C", repoPath}, args...)
-	cmd := exec.Command("git", fullArgs...)
+	cmd := exec.CommandContext(context.Background(), "git", fullArgs...) //nolint:gosec // internal developer tool invokes controlled subprocess
 	out, err := cmd.Output()
 	if err != nil {
 		return "", err
