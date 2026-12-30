@@ -228,22 +228,18 @@ func TestRevocationSyncerConcurrentSyncOnceSerialized(t *testing.T) {
 
 	var wg sync.WaitGroup
 	errCh := make(chan error, 2)
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		errCh <- syncer.SyncOnce(ctx)
-	}()
+	})
 
 	<-inFirstXRange
 	// Advance epoch while first SyncOnce is in flight, then launch overlapping SyncOnce.
 	if _, ok, _, err := store.RevokeSubjectAt(ctx, "sub_c2", 10*time.Minute, now); err != nil || !ok {
 		t.Fatalf("revoke sub_c2: ok=%v err=%v", ok, err)
 	}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		errCh <- syncer.SyncOnce(ctx)
-	}()
+	})
 
 	close(releaseFirstXRange)
 	wg.Wait()

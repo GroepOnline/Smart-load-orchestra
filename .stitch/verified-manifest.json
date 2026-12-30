@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "14c5a943edb2beefafb5d6a0aba539ffecf8af71",
   "base_tree_sha": "8f843c68cd6c290462be19ccd7bf62c4b2fd2652",
-  "diff_digest_sha256": "d6bd90813f5e23d74dd035d4390b30a363a8b5129f32eace17ba1b3337ce624f",
+  "diff_digest_sha256": "c88916dbd3e1290669b177e6d0d2dbe6aca354b75bf5069d7c85638ad9a75328",
   "checks": [
     "verify-gate"
   ],
@@ -70,7 +70,7 @@
     {
       "path": "internal/auth/revocation_sync_edge_test.go",
       "status": "A",
-      "sha256": "e9822f777cdcd35c3d7ac2311ac0b082a91f4f7ed61770cf4ba1b85fb5d50aba"
+      "sha256": "cea5ec6afc5c2443a84edcad8b5753ad03c9119f000f83cd2893e81658a6b544"
     },
     {
       "path": "internal/auth/revocation_valkey.go",
