@@ -46,6 +46,7 @@ type RunnerConfig struct {
 	PSI               *PSIReader
 	Clock             domain.Clock
 	DisableHeartbeats bool
+	ExternalCancel    <-chan struct{}
 }
 
 func (c RunnerConfig) validate() error {

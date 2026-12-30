@@ -21,6 +21,7 @@ type EntityStore struct {
 	clock           domain.Clock
 	writePin        Pin
 	ledgerRetention atomicLedgerRetention
+	push            atomicPushPublisher
 
 	approvalIndexStore
 	attemptIndexStore
@@ -45,8 +46,15 @@ func NewEntityStore(pin SlotClientProvider, clock domain.Clock, writePin Pin) (*
 		return nil, err
 	}
 	s := &EntityStore{pin: pin, clock: clock, writePin: writePin}
+	s.push.Set(NewPushFabric(pin))
 	s.initCollaborators()
 	return s, nil
+}
+
+// SetPushPublisher overrides the best-effort Valkey push publisher used by
+// EntityStore event writes (primarily for tests using MemoryPushFabric).
+func (s *EntityStore) SetPushPublisher(pub PushPublisher) {
+	s.push.Set(pub)
 }
 
 func (s *EntityStore) nowMs() int64 { return s.clock.Now().UnixMilli() }

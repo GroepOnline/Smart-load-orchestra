@@ -436,7 +436,7 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 	}, controlsvc.Dependencies{
 		Entities: stores.entities, Aux: stores.entities, Leases: stores.leases, Outbox: stores.outbox,
 		Idempotency: stores.idem, Validator: validator, Clock: clock, IDs: ids,
-		WebhookProber: webhookProber, Attempts: stores.attempts, AttemptPin: writePin,
+		WebhookProber: webhookProber, Attempts: stores.attempts, AttemptPin: writePin, Push: redisstore.NewPushFabric(pin),
 	})
 	if err != nil {
 		closeQuietly(proberCloser)

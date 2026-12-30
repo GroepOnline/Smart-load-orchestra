@@ -890,6 +890,15 @@ type GetAttemptLogsParams struct {
 	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
 }
 
+// StreamAttemptLogsParams defines parameters for StreamAttemptLogs.
+type StreamAttemptLogsParams struct {
+	// Cursor Exclusive log offset cursor to resume after.
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// LastEventID Standard SSE resume header carrying the last received log offset.
+	LastEventID *string `json:"Last-Event-ID,omitempty"`
+}
+
 // ListAuditParams defines parameters for ListAudit.
 type ListAuditParams struct {
 	// Cursor Exclusive cursor from the previous page.
@@ -1094,6 +1103,13 @@ type ClientInterface interface {
 	// Corresponds with GET /v1/telemetry/attempts/{attId}/logs (the `GetAttemptLogs` operationId).
 	GetAttemptLogs(ctx context.Context, attId string, params *GetAttemptLogsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// StreamAttemptLogs Stream Attempt Logs
+	//
+	// Stream live attempt log lines over Server-Sent Events with Last-Event-ID or cursor resume and a terminal completion event.
+	//
+	// Corresponds with GET /v1/telemetry/attempts/{attId}/logs/stream (the `StreamAttemptLogs` operationId).
+	StreamAttemptLogs(ctx context.Context, attId string, params *StreamAttemptLogsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListAudit List Audit
 	//
 	// List Audit.
@@ -1258,6 +1274,23 @@ func (c *Client) DownloadAttemptArtifact(ctx context.Context, attId string, para
 // Corresponds with GET /v1/telemetry/attempts/{attId}/logs (the `GetAttemptLogs` operationId).
 func (c *Client) GetAttemptLogs(ctx context.Context, attId string, params *GetAttemptLogsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetAttemptLogsRequest(c.Server, attId, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// StreamAttemptLogs Stream Attempt Logs
+//
+// Stream live attempt log lines over Server-Sent Events with Last-Event-ID or cursor resume and a terminal completion event.
+//
+// Corresponds with GET /v1/telemetry/attempts/{attId}/logs/stream (the `StreamAttemptLogs` operationId).
+func (c *Client) StreamAttemptLogs(ctx context.Context, attId string, params *StreamAttemptLogsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewStreamAttemptLogsRequest(c.Server, attId, params)
 	if err != nil {
 		return nil, err
 	}
@@ -1738,6 +1771,82 @@ func NewGetAttemptLogsRequest(server string, attId string, params *GetAttemptLog
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewStreamAttemptLogsRequest constructs an http.Request for the StreamAttemptLogs method
+func NewStreamAttemptLogsRequest(server string, attId string, params *StreamAttemptLogsParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "attId", attId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/telemetry/attempts/" + pathParam0 + "/logs/stream"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Cursor != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.LastEventID != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Last-Event-ID", *params.LastEventID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Last-Event-ID", headerParam0)
+		}
+
 	}
 
 	return req, nil
@@ -2501,6 +2610,15 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /v1/telemetry/attempts/{attId}/logs (the `GetAttemptLogs` operationId).
 	GetAttemptLogsWithResponse(ctx context.Context, attId string, params *GetAttemptLogsParams, reqEditors ...RequestEditorFn) (*GetAttemptLogsResponse, error)
 
+	// StreamAttemptLogsWithResponse Stream Attempt Logs
+	//
+	// Stream live attempt log lines over Server-Sent Events with Last-Event-ID or cursor resume and a terminal completion event.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/telemetry/attempts/{attId}/logs/stream (the `StreamAttemptLogs` operationId).
+	StreamAttemptLogsWithResponse(ctx context.Context, attId string, params *StreamAttemptLogsParams, reqEditors ...RequestEditorFn) (*StreamAttemptLogsResponse, error)
+
 	// ListAuditWithResponse List Audit
 	//
 	// List Audit.
@@ -3009,6 +3127,75 @@ func (r GetAttemptLogsResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetAttemptLogsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type StreamAttemptLogsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
+	ApplicationproblemJSON400 *BadRequest
+	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
+	ApplicationproblemJSON401 *Unauthorized
+	// ApplicationproblemJSON403 the response for an HTTP 403 `application/problem+json` response
+	ApplicationproblemJSON403 *Forbidden
+	// ApplicationproblemJSON404 the response for an HTTP 404 `application/problem+json` response
+	ApplicationproblemJSON404 *NotFound
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *UnexpectedError
+}
+
+// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
+func (r StreamAttemptLogsResponse) GetApplicationproblemJSON400() *BadRequest {
+	return r.ApplicationproblemJSON400
+}
+
+// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
+func (r StreamAttemptLogsResponse) GetApplicationproblemJSON401() *Unauthorized {
+	return r.ApplicationproblemJSON401
+}
+
+// GetApplicationproblemJSON403 returns the response for an HTTP 403 `application/problem+json` response
+func (r StreamAttemptLogsResponse) GetApplicationproblemJSON403() *Forbidden {
+	return r.ApplicationproblemJSON403
+}
+
+// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
+func (r StreamAttemptLogsResponse) GetApplicationproblemJSON404() *NotFound {
+	return r.ApplicationproblemJSON404
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r StreamAttemptLogsResponse) GetApplicationproblemJSONDefault() *UnexpectedError {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r StreamAttemptLogsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r StreamAttemptLogsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r StreamAttemptLogsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r StreamAttemptLogsResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -3994,6 +4181,21 @@ func (c *ClientWithResponses) GetAttemptLogsWithResponse(ctx context.Context, at
 	return ParseGetAttemptLogsResponse(rsp)
 }
 
+// StreamAttemptLogsWithResponse Stream Attempt Logs
+//
+// Stream live attempt log lines over Server-Sent Events with Last-Event-ID or cursor resume and a terminal completion event.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/telemetry/attempts/{attId}/logs/stream (the `StreamAttemptLogs` operationId).
+func (c *ClientWithResponses) StreamAttemptLogsWithResponse(ctx context.Context, attId string, params *StreamAttemptLogsParams, reqEditors ...RequestEditorFn) (*StreamAttemptLogsResponse, error) {
+	rsp, err := c.StreamAttemptLogs(ctx, attId, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseStreamAttemptLogsResponse(rsp)
+}
+
 // ListAuditWithResponse List Audit
 //
 // List Audit.
@@ -4455,6 +4657,60 @@ func ParseGetAttemptLogsResponse(rsp *http.Response) (*GetAttemptLogsResponse, e
 		}
 		response.JSON200 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest UnexpectedError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseStreamAttemptLogsResponse parses an HTTP response from a StreamAttemptLogsWithResponse call
+func ParseStreamAttemptLogsResponse(rsp *http.Response) (*StreamAttemptLogsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &StreamAttemptLogsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
 		var dest BadRequest
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {

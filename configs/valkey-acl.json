@@ -4,7 +4,8 @@
     {
       "name": "acl_control",
       "key_patterns": "\"%RW~{cfg}:*\" \"%RW~{tenant:*\" \"%RW~{pool:*\" \"%RW~{bud:*\" \"%RW~{ev:*\"",
-      "commands": "\"+ping\" \"+cluster|slots\" \"+cluster|shards\" \"+asking\" \"+command\" \"+set\" \"+get\" \"+getdel\" \"+del\" \"+exists\" \"+pexpire\" \"+evalsha\" \"+script|load\" \"+waitaof\" \"+hget\" \"+hgetall\" \"+hset\" \"+hmget\" \"+hincrby\" \"+hdel\" \"+hexists\" \"+hkeys\" \"+hlen\" \"+zadd\" \"+zrem\" \"+zscore\" \"+zrange\" \"+zrangebyscore\" \"+zcard\" \"+scan\"",
+      "channel_patterns": "\"&{pool:*}:ch:*\" \"&{tenant:ctl-event}:ch:*\"",
+      "commands": "\"+ping\" \"+cluster|slots\" \"+cluster|shards\" \"+asking\" \"+command\" \"+set\" \"+get\" \"+getdel\" \"+del\" \"+exists\" \"+pexpire\" \"+evalsha\" \"+script|load\" \"+waitaof\" \"+hget\" \"+hgetall\" \"+hset\" \"+hmget\" \"+hincrby\" \"+hdel\" \"+hexists\" \"+hkeys\" \"+hlen\" \"+zadd\" \"+zrem\" \"+zscore\" \"+zrange\" \"+zrangebyscore\" \"+zcard\" \"+scan\" \"+publish\" \"+spublish\"",
       "selectors": [
         {
           "key_patterns": "\"%RW~{dpop:control:*}:*\"",
@@ -19,7 +20,8 @@
     {
       "name": "acl_exec",
       "key_patterns": "\"%R~{cfg}:*\" \"%RW~{pool:*\"",
-      "commands": "\"+ping\" \"+cluster|slots\" \"+cluster|shards\" \"+asking\" \"+command\" \"+evalsha\" \"+script|load\" \"+waitaof\" \"+hget\" \"+hset\" \"+hmget\" \"+hincrby\" \"+hdel\" \"+hexists\" \"+zadd\" \"+zrem\" \"+zscore\" \"+zrange\" \"+zrangebyscore\"",
+      "channel_patterns": "\"&{pool:*}:ch:*\" \"&{tenant:ctl-event}:ch:*\"",
+      "commands": "\"+ping\" \"+cluster|slots\" \"+cluster|shards\" \"+asking\" \"+command\" \"+evalsha\" \"+script|load\" \"+waitaof\" \"+hget\" \"+hset\" \"+hmget\" \"+hincrby\" \"+hdel\" \"+hexists\" \"+zadd\" \"+zrem\" \"+zscore\" \"+zrange\" \"+zrangebyscore\" \"+pexpire\" \"+xadd\" \"+publish\" \"+subscribe\" \"+unsubscribe\" \"+spublish\" \"+ssubscribe\" \"+sunsubscribe\"",
       "selectors": [
         {
           "key_patterns": "\"%RW~{dpop:node:*}:*\"",
@@ -38,7 +40,8 @@
     {
       "name": "acl_telemetry",
       "key_patterns": "\"%R~{cfg}:*\" \"%R~{pool:*\" \"%R~{bud:*\" \"%R~{log:*\" \"%RW~{ev:*\" \"%RW~{dlq:*\"",
-      "commands": "\"+ping\" \"+cluster|slots\" \"+cluster|shards\" \"+asking\" \"+command\" \"+hget\" \"+hmget\" \"+zrange\" \"+zscore\" \"+exists\" \"+xadd\" \"+xack\" \"+xread\" \"+xreadgroup\" \"+xgroup\" \"+xrange\" \"+xlen\"",
+      "channel_patterns": "\"&{tenant:ctl-event}:ch:*\" \"&{pool:*}:ch:*\"",
+      "commands": "\"+ping\" \"+cluster|slots\" \"+cluster|shards\" \"+asking\" \"+command\" \"+hget\" \"+hmget\" \"+zrange\" \"+zscore\" \"+exists\" \"+xadd\" \"+xack\" \"+xread\" \"+xreadgroup\" \"+xgroup\" \"+xrange\" \"+xlen\" \"+subscribe\" \"+unsubscribe\" \"+ssubscribe\" \"+sunsubscribe\"",
       "selectors": [
         {
           "key_patterns": "\"%RW~{tenant:*}:ws-ticket:*\"",

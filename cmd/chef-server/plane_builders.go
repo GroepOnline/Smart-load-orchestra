@@ -256,7 +256,7 @@ func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider,
 		}
 		return nodePlaneRuntime{}, err
 	}
-	handler, err := wrapNodePlaneHandler(svc, authenticator, cfg)
+	handler, hubCloser, err := wrapNodePlaneHandler(svc, authenticator, cfg)
 	if err != nil {
 		if closer != nil {
 			_ = closer.Close()
@@ -266,7 +266,7 @@ func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider,
 	return nodePlaneRuntime{
 		handler:         handler,
 		service:         svc,
-		closer:          closer,
+		closer:          multiCloser{hubCloser, closer},
 		reaperInterval:  time.Duration(contract.ReaperIntervalMS) * time.Millisecond,
 		reaperBatchSize: cfg.NodeReaperBatchSize,
 	}, nil
