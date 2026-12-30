@@ -8,6 +8,7 @@ WORKDIR /src
 # release-metadata ARGs so BuildKit executes these layers once on
 # $BUILDPLATFORM and shares them across linux/amd64 and linux/arm64.
 COPY go.mod go.sum ./
+COPY third_party/auth-go/ ./third_party/auth-go/
 RUN go mod download
 
 COPY . .

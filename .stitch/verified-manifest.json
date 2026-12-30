@@ -5,142 +5,31 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "10d865aa463936b90b2277bd67afbe5ddd787928",
-  "base_tree_sha": "eebbf84b5ff014c3283eb7b418fe9df091119e30",
-  "diff_digest_sha256": "b14957bcae199ef4e542254a55e957893bc2302f38b88b889c733668b03ec164",
+  "base_sha": "07629eebd925003e7aad0de196cb1b220999fdb1",
+  "base_tree_sha": "092460d33e199529471254c577b053b30391e72a",
+  "diff_digest_sha256": "c05877f26fecfc86bc49ae2adcd86c00437cd8de274031d884ab3bc23b2aacb2",
   "checks": [
-    "verify-gate"
+    "domain-proof",
+    "go-build",
+    "go-vet",
+    "gofmt",
+    "govulncheck",
+    "secret-hygiene",
+    "verify-cluster",
+    "verify-lint",
+    "verify-openapi",
+    "verify-unit-pbt-cov"
   ],
   "changed_files": [
     {
-      "path": ".gitleaks.toml",
+      "path": "Dockerfile.chef-relay",
       "status": "M",
-      "sha256": "545dd18193517605e276c027e187aadf4d3d3e328223145b4c18a155974a9126"
+      "sha256": "74263624af04eeb85fc2f796c35c1eb092dfab1fc7ffdb169de3802643dec510"
     },
     {
-      "path": "GNUmakefile",
-      "status": "M",
-      "sha256": "187e14a5b73dc4e7f2ee4f4b8e5375dcf264e723778e6657d21ecf82c6efe6a8"
-    },
-    {
-      "path": "go.mod",
-      "status": "M",
-      "sha256": "eabb189466de3a4f5d98ae5c41b59f5720c3abda05cd2d9600655ea97271f606"
-    },
-    {
-      "path": "internal/auth/conformance_test.go",
+      "path": "tests/dockerfile_gomod_hygiene_test.go",
       "status": "A",
-      "sha256": "8bcc3f3b0d1817ed985522751a9d9c1da1f0c2efab5626dcf691201c0c6bc012"
-    },
-    {
-      "path": "internal/auth/introspect.go",
-      "status": "M",
-      "sha256": "cdadf3141ac8b35b8f249a584466bc0aeb893c4c7ca347e82c6d54067b71038a"
-    },
-    {
-      "path": "internal/auth/jwt_claims.go",
-      "status": "M",
-      "sha256": "a16fa841110e6a4aab9c76f66dfbd50e19349f93f146bc3ec57f5685c6ae2346"
-    },
-    {
-      "path": "internal/auth/jwt_verify.go",
-      "status": "M",
-      "sha256": "3fc9aaaeedbbcdd09b93185c2e681bf316904561501e403f34bd02753bb09e30"
-    },
-    {
-      "path": "internal/auth/principal.go",
-      "status": "M",
-      "sha256": "f802015360fab2e05c1f58b080def1a56b898eb8a7a45528457347868fad9fd4"
-    },
-    {
-      "path": "internal/auth/testdata/auth-dpop-delegation-conformance.v1.json",
-      "status": "A",
-      "sha256": "4c9e4c189a63003784aaf787bbcde88cbf7308ed291a004202b197905b3ffbf9"
-    },
-    {
-      "path": "internal/control/actor_audit_test.go",
-      "status": "A",
-      "sha256": "5d8892c53297a1c0f2117f41d08211b316c98f9191de756cca75c42d84179857"
-    },
-    {
-      "path": "internal/control/approval_policy.go",
-      "status": "A",
-      "sha256": "67b030fcc49d7ea81bc79a617280b48006f0c0795780d4315e9d0a1450e31ab8"
-    },
-    {
-      "path": "internal/control/approvals_decision.go",
-      "status": "M",
-      "sha256": "80ec22aa27c67ac1186f8ed372fb859b5ce12cfe7380002c4df9a3b4f4ab6b42"
-    },
-    {
-      "path": "internal/control/registrations.go",
-      "status": "M",
-      "sha256": "b95c64e8665201e42014e5f04e8e16a59c64302e27c85f79f541816f39a39787"
-    },
-    {
-      "path": "internal/control/systems.go",
-      "status": "M",
-      "sha256": "ce4772bd39675ae822e05c88c54dbedf0169e262182f75c642433ab3a4451e59"
-    },
-    {
-      "path": "internal/control/types.go",
-      "status": "M",
-      "sha256": "28e2eaf228eb62b3936339a985de05863b3cc38b66d3138071e74230d4bd9734"
-    },
-    {
-      "path": "internal/httpapi/control/request.go",
-      "status": "M",
-      "sha256": "258e808d224aa808ca5115b655b20f3a828bc48c6d17cd479657db152099459d"
-    },
-    {
-      "path": "third_party/auth-go/authgo_contract_test.go",
-      "status": "A",
-      "sha256": "8fe7baf140259669066b214d0cfaba95acaaa1a2115fad2ba7cebc19c0e573fb"
-    },
-    {
-      "path": "third_party/auth-go/claims.go",
-      "status": "A",
-      "sha256": "329a89c39acf932756ed50c37d117f3c215cfdce8cace1638d7ba9f7bd88fc03"
-    },
-    {
-      "path": "third_party/auth-go/conformance_test.go",
-      "status": "A",
-      "sha256": "34be0087620f7a85f0c5db57906d8b006bc94520324f35ada093f49e4444fc0c"
-    },
-    {
-      "path": "third_party/auth-go/dpop.go",
-      "status": "A",
-      "sha256": "49a111a782acd51c4cccdd9333138ddb0af1baf5e3205c1df4cf14a6bd855244"
-    },
-    {
-      "path": "third_party/auth-go/dpop_verify.go",
-      "status": "A",
-      "sha256": "ca8af8aa53e70bd0822e0f94f311a2efef281f405e7dce3ed6d50d76d2eb046e"
-    },
-    {
-      "path": "third_party/auth-go/exchange.go",
-      "status": "A",
-      "sha256": "703caa8f1bd8b779891cdc3d16ca6476902d0be7cd2580e92a2bbf9588c2eb30"
-    },
-    {
-      "path": "third_party/auth-go/go.mod",
-      "status": "A",
-      "sha256": "0c8c42aa8d768fa7d5b1b53799c51455465dd050fc2ba6715085b094fdc0f6be"
-    },
-    {
-      "path": "third_party/auth-go/replay.go",
-      "status": "A",
-      "sha256": "0a364f4b37e293a9b95fe391b5445b1f514d0470791b6240520ec9f7e4881087"
-    },
-    {
-      "path": "tools/check-coverage/main.go",
-      "status": "M",
-      "sha256": "fbe36e37b3e147eab7e7ec5d5286239b52cde8b4aaa24a96bd2a87d840f936cc"
-    },
-    {
-      "path": "tools/check-coverage/main_test.go",
-      "status": "M",
-      "sha256": "59908e6860f863513cc503525ae01c7bb891d56d81aaf6971d146d48bbc16092"
+      "sha256": "18374e97454d5ea918bc02db8755c8722c7b5471cc21e2bc537cf76352848e5b"
     }
   ],
   "proof_artifacts": [
