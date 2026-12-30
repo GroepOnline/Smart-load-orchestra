@@ -28,10 +28,12 @@ func resolveAssertionSigner(explicit crypto.Signer, pemBytes []byte) (crypto.Sig
 	if len(pemBytes) == 0 {
 		return nil, errors.New("auth: private_key_jwt requires a signing key")
 	}
-	return parsePrivateKeyPEM(pemBytes)
+	return ParsePrivateKeyPEM(pemBytes)
 }
 
-func parsePrivateKeyPEM(pemBytes []byte) (crypto.Signer, error) {
+// ParsePrivateKeyPEM parses an ES256 (P-256) or EdDSA (Ed25519) private key
+// from PKCS#8 or SEC 1 EC PEM bytes.
+func ParsePrivateKeyPEM(pemBytes []byte) (crypto.Signer, error) {
 	var (
 		foundBlock bool
 		firstErr   error

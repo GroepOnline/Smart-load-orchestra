@@ -226,17 +226,21 @@ func TestOAuthTokenSourcePrivateKeyJWT_ES256AndEdDSA(t *testing.T) {
 	}
 
 	// Verify SEC1 EC PRIVATE KEY PEM parses cleanly as ES256.
-	if _, err := parsePrivateKeyPEM(ecSEC1PEM); err != nil {
-		t.Fatalf("parsePrivateKeyPEM(SEC1): %v", err)
+	if _, err := ParsePrivateKeyPEM(ecSEC1PEM); err != nil {
+		t.Fatalf("ParsePrivateKeyPEM(SEC1): %v", err)
 	}
 }
+
+type doerFunc func(*http.Request) (*http.Response, error)
+
+func (f doerFunc) Do(req *http.Request) (*http.Response, error) { return f(req) }
 
 func TestOAuthTokenSourceClientCredentials(t *testing.T) {
 	const (
 		clientID     = "svc+bridge:1"
 		clientSecret = "sec%ret+val:2"
 	)
-	for _, method := range []string{IntrospectAuthMethodBasic, IntrospectAuthMethodPost} {
+	for _, method := range []string{ClientSecretAuthMethodBasic, ClientSecretAuthMethodPost} {
 		t.Run(method, func(t *testing.T) {
 			var gotAuth, gotFormID, gotFormSecret string
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -264,7 +268,7 @@ func TestOAuthTokenSourceClientCredentials(t *testing.T) {
 			if err != nil || tok != "cc-tok-1" {
 				t.Fatalf("Token = (%q, %v); want cc-tok-1", tok, err)
 			}
-			if method == IntrospectAuthMethodBasic {
+			if method == ClientSecretAuthMethodBasic {
 				if gotFormID != "" || gotFormSecret != "" {
 					t.Fatalf("basic auth sent form credentials")
 				}
@@ -516,7 +520,7 @@ func TestNewTokenSourceFromEnvClientSecretFileFlagBeatsEnvSecret(t *testing.T) {
 	t.Setenv(EnvAuthClientSecret, "env-inline-secret")
 	t.Setenv(EnvAuthClientSecretFile, "")
 	t.Setenv(EnvAuthPrivateKeyFile, "")
-	t.Setenv(EnvAuthMethod, IntrospectAuthMethodPost)
+	t.Setenv(EnvAuthMethod, ClientSecretAuthMethodPost)
 
 	ts, err := NewTokenSourceFromEnv(TokenSourceEnvOptions{
 		ClientSecretFile: secretFile,
@@ -599,9 +603,9 @@ func TestParsePrivateKeyPEMWithLeadingECParameters(t *testing.T) {
 	})
 	combined := append(paramsBlock, ecPEM...)
 
-	signer, err := parsePrivateKeyPEM(combined)
+	signer, err := ParsePrivateKeyPEM(combined)
 	if err != nil {
-		t.Fatalf("parsePrivateKeyPEM with leading EC PARAMETERS failed: %v", err)
+		t.Fatalf("ParsePrivateKeyPEM with leading EC PARAMETERS failed: %v", err)
 	}
 	if _, ok := signer.(*ecdsa.PrivateKey); !ok {
 		t.Fatalf("signer type = %T; want *ecdsa.PrivateKey", signer)

@@ -109,7 +109,7 @@ func (s *OAuthTokenSource) Invalidate(staleToken string) bool {
 }
 
 // Redact replaces configured secrets, private key material, and recently minted
-// bearer tokens in text with [redacted].
+// access tokens in text with [redacted].
 func (s *OAuthTokenSource) Redact(text string) string {
 	s.mu.Lock()
 	tokens := append([]string(nil), s.recentTokens...)
@@ -126,12 +126,12 @@ type oauthTokenResponse struct {
 	ErrorDescription string `json:"error_description"`
 }
 
-func (s *OAuthTokenSource) parseTokenResponseWithType(statusCode int, raw []byte, assertion string) (string, string, time.Duration, error) {
+func (s *OAuthTokenSource) parseTokenResponseWithType(statusCode int, raw []byte, assertion, dpopProof string) (string, string, time.Duration, error) {
 	var parsed oauthTokenResponse
 	decodeErr := json.Unmarshal(raw, &parsed)
 	if statusCode < 200 || statusCode >= 300 {
 		if decodeErr == nil && parsed.Error != "" {
-			return "", "", 0, fmt.Errorf("auth: oauth token endpoint returned HTTP %d (%s)", statusCode, s.redactExchange(parsed.Error, assertion, strings.TrimSpace(parsed.AccessToken)))
+			return "", "", 0, fmt.Errorf("auth: oauth token endpoint returned HTTP %d (%s)", statusCode, s.redactExchange(parsed.Error, assertion, strings.TrimSpace(parsed.AccessToken), dpopProof))
 		}
 		return "", "", 0, fmt.Errorf("auth: oauth token endpoint returned HTTP %d", statusCode)
 	}
@@ -159,9 +159,9 @@ func (s *OAuthTokenSource) parseTokenResponseWithType(statusCode int, raw []byte
 	return tok, tokenType, time.Duration(parsed.ExpiresIn) * time.Second, nil
 }
 
-func (s *OAuthTokenSource) redactExchange(text, assertion, accessToken string) string {
+func (s *OAuthTokenSource) redactExchange(text, assertion, accessToken, dpopProof string) string {
 	out := s.Redact(text)
-	return redactValues(out, assertion, accessToken)
+	return redactValues(out, assertion, accessToken, dpopProof)
 }
 
 func redactValues(text string, secrets ...string) string {
@@ -186,22 +186,32 @@ func redactValues(text string, secrets ...string) string {
 // RedactTokenSource redacts secrets known to ts plus the given token from text
 // in a single pass so replacement markers are never re-scanned.
 func RedactTokenSource(ts TokenSource, text, usedToken string) string {
+	return redactTokenSourceWithExtra(ts, text, usedToken)
+}
+
+func redactTokenSourceWithExtra(ts TokenSource, text, usedToken string, extra ...string) string {
 	var secrets []string
 	switch v := ts.(type) {
 	case *OAuthTokenSource:
 		v.mu.Lock()
-		secrets = make([]string, 0, len(v.staticSecrets)+len(v.recentTokens)+1)
+		secrets = make([]string, 0, len(v.staticSecrets)+len(v.recentTokens)+1+len(extra))
 		secrets = append(secrets, v.staticSecrets...)
 		secrets = append(secrets, v.recentTokens...)
 		v.mu.Unlock()
 	case *StaticTokenSource:
 		secrets = append(secrets, v.token)
 	case SecretRedactor:
-		return redactValues(v.Redact(text), usedToken)
+		allExtra := make([]string, 0, 1+len(extra))
+		if usedToken != "" {
+			allExtra = append(allExtra, usedToken)
+		}
+		allExtra = append(allExtra, extra...)
+		return redactValues(v.Redact(text), allExtra...)
 	}
 	if usedToken != "" {
 		secrets = append(secrets, usedToken)
 	}
+	secrets = append(secrets, extra...)
 	return redactValues(text, secrets...)
 }
 
@@ -216,10 +226,14 @@ func (e *redactedError) Unwrap() error { return e.cause }
 // RedactError wraps err with a redacted message while preserving errors.Is and
 // errors.As unwrapping for callers that inspect transport errors (e.g. timeouts).
 func RedactError(ts TokenSource, err error, usedToken string) error {
+	return redactErrorWithExtra(ts, err, usedToken)
+}
+
+func redactErrorWithExtra(ts TokenSource, err error, usedToken string, extra ...string) error {
 	if err == nil {
 		return nil
 	}
-	msg := RedactTokenSource(ts, err.Error(), usedToken)
+	msg := redactTokenSourceWithExtra(ts, err.Error(), usedToken, extra...)
 	if msg == err.Error() {
 		return err
 	}

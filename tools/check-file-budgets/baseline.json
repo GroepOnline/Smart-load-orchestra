@@ -8,7 +8,7 @@
   "functions": {},
   "structs": {
     "cmd/chef-runner:runnerFlags": {
-      "fields": 50,
+      "fields": 43,
       "sync_primitives": 0,
       "methods": 2
     },
@@ -21,11 +21,6 @@
       "fields": 37,
       "sync_primitives": 0,
       "methods": 1
-    },
-    "internal/auth:OAuthTokenSource": {
-      "fields": 28,
-      "sync_primitives": 1,
-      "methods": 26
     },
     "internal/httpapi/control:CustomTransport": {
       "fields": 2,

@@ -196,6 +196,14 @@ reads `CHEF_RELAY_CONFIG` (default `configs/relay.json`), `CHEF_LISTEN_ADDR`,
 `configs/bootstrap/` (and `configs/relay.json` for the relay worker) and stored
 in Valkey.
 
+## SDKs
+
+Public SDKs support OAuth 2.1 (`private_key_jwt` / `client_credentials`) with RFC 9449 DPoP proof signing and automatic `DPoP-Nonce` retries, alongside backward-compatible Bearer authentication for non-DPoP clusters:
+
+- **Go SDK**: [`pkg/auth`](pkg/auth/) + [`pkg/sdk`](pkg/sdk/) + [`pkg/httpclient`](pkg/httpclient/) — typed Control, Node, and Telemetry clients with `auth.NewOAuthTokenSource` / `auth.NewTokenSourceFromEnv` and `sdk.Config.TokenSource`.
+- **TypeScript SDK**: [`packages/orchestra-sdk`](packages/orchestra-sdk/README.md) (`@groeponline/orchestra-sdk`) — zero-dependency Node 22 Web Crypto ES256/Ed25519 DPoP signer, OAuth 2.1 token provider, typed read/write methods for all OpenAPI operations with `Idempotency-Key` support, and RFC 9457 Problem Details error fidelity.
+- **Full quickstart**: see [`docs/SDK-QUICKSTART.md`](docs/SDK-QUICKSTART.md) for complete Go, TypeScript, and `chef-runner`/`chef-cli` DPoP examples (`--oauth-dpop-key-file` / `CHEF_AUTH_DPOP_KEY_FILE`).
+
 ## Governance
 
 - `AGENTS.md` — binding engineering rules: scope, zero-hardcode classes, the
