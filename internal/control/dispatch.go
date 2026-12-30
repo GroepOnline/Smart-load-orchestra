@@ -10,6 +10,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
@@ -97,7 +98,7 @@ func (s *dispatchService) prepareDispatch(ctx context.Context, job domain.Job, p
 	}
 	plan.trace, plan.traceRaw = trace, raw
 	plan.acceptTTL = time.Duration(policy.AcceptTTLMs) * time.Millisecond
-	plan.attempt, err = s.svc.prepareDispatchAttempt(ctx, job, systemID, profile.PreferredIsolationOrder[0], trace.CreatedAt.Add(plan.acceptTTL).UnixMilli())
+	plan.attempt, err = s.svc.prepareDispatchAttempt(ctx, job, systemID, profile.PreferredIsolationOrder[0], trace.CreatedAt.Add(plan.acceptTTL).UnixMilli(), trace.Traceparent, trace.Tracestate)
 	return plan, err
 }
 
@@ -152,6 +153,11 @@ func (s *dispatchService) prepareDispatchTrace(ctx context.Context, job domain.J
 	}
 	trace := toDomainTrace(traceID, job.ID, dec.Trace, s.svc.nowUTC())
 	trace.Impact = impactDecision.traceImpact(job)
+	if span := observability.SpanFromContext(ctx); span != nil {
+		sc := span.Context()
+		trace.Traceparent = sc.Traceparent()
+		trace.Tracestate = sc.Tracestate
+	}
 	traceRaw, err := json.Marshal(trace)
 	if err != nil {
 		return domain.DecisionTrace{}, nil, "", err
@@ -162,8 +168,15 @@ func (s *dispatchService) prepareDispatchTrace(ctx context.Context, job domain.J
 	return trace, traceRaw, dec.Chosen.SystemID, nil
 }
 
-func (s *dispatchService) prepareDispatchAttempt(ctx context.Context, job domain.Job, systemID, isolation string, deadline int64) (domain.Attempt, error) {
+func (s *dispatchService) prepareDispatchAttempt(ctx context.Context, job domain.Job, systemID, isolation string, deadline int64, traceparent, tracestate string) (domain.Attempt, error) {
 	now := s.svc.nowUTC()
+	if traceparent == "" {
+		if span := observability.SpanFromContext(ctx); span != nil {
+			sc := span.Context()
+			traceparent = sc.Traceparent()
+			tracestate = sc.Tracestate
+		}
+	}
 	attempt := domain.Attempt{
 		ID:               dispatchAttemptID(job.ID),
 		SchemaVersion:    domain.SchemaV1,
@@ -178,6 +191,8 @@ func (s *dispatchService) prepareDispatchAttempt(ctx context.Context, job domain
 		IsolationClass:   isolation,
 		EstimatedUnits:   job.EstimatedUnits,
 		State:            domain.AttemptOffered,
+		Traceparent:      traceparent,
+		Tracestate:       tracestate,
 	}
 	attemptRaw, err := json.Marshal(attempt)
 	if err != nil {
@@ -314,12 +329,32 @@ func (s *dispatchService) enqueueDispatchLifecycle(ctx context.Context, job doma
 }
 
 func (s *dispatchService) emitAttemptOffered(ctx context.Context, jobID string, plan dispatchPlan) error {
-	return s.svc.emitEventWithID(ctx, deterministicEventID("control-attempt-offered-v1", plan.attempt.ID), "attempt.offered", plan.attempt.ID, nil, &plan.attempt.SystemID, map[string]any{
+	payload := map[string]any{
 		"attempt_id": plan.attempt.ID,
 		"job_id":     jobID,
 		"system_id":  plan.attempt.SystemID,
 		"trace_id":   plan.trace.ID,
-	})
+	}
+	traceparent := plan.attempt.Traceparent
+	tracestate := plan.attempt.Tracestate
+	if traceparent == "" {
+		traceparent = plan.trace.Traceparent
+		tracestate = plan.trace.Tracestate
+	}
+	if traceparent == "" {
+		if span := observability.SpanFromContext(ctx); span != nil {
+			sc := span.Context()
+			traceparent = sc.Traceparent()
+			tracestate = sc.Tracestate
+		}
+	}
+	if traceparent != "" {
+		payload["traceparent"] = traceparent
+	}
+	if tracestate != "" {
+		payload["tracestate"] = tracestate
+	}
+	return s.svc.emitEventWithID(ctx, deterministicEventID("control-attempt-offered-v1", plan.attempt.ID), "attempt.offered", plan.attempt.ID, nil, &plan.attempt.SystemID, payload)
 }
 
 func dispatchCandidateIDs(trace domain.DecisionTrace) []string {
