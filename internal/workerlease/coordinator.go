@@ -30,6 +30,8 @@ const (
 	KeyControlRetention = "worker:control:retention"
 	// KeyControlBacklog coordinates singleton leadership for the event-driven pool backlog dispatcher.
 	KeyControlBacklog = "worker:control:backlog"
+	// KeyControlILBWatchdog coordinates singleton leadership for ILB SLO auto-rollback evaluation.
+	KeyControlILBWatchdog = "worker:control:ilb_watchdog"
 )
 
 // LeaseStore is the minimal Valkey exclusive-lease surface needed for worker

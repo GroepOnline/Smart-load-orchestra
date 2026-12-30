@@ -160,7 +160,6 @@ type memStore struct {
 	writes       int
 	entities     map[domain.EntityKind]map[string]memEntry
 	ruleOrder    *memEntry
-	ilbPolicy    *memILBPolicyStore
 	ruleVersions map[string]map[int64]json.RawMessage
 	schemas      map[domain.EntityKind]memEntry
 	proposals    map[string]struct {
@@ -226,6 +225,14 @@ type memStore struct {
 	journals                map[domain.EntityKind]map[string]json.RawMessage
 	journalPend             map[domain.EntityKind]map[string]bool
 	journalExpiry           map[domain.EntityKind]map[string]time.Time
+	ilbState                *memEntry
+	ilbCounters             map[string]map[string]int64
+	ilbPubSubSubs           map[int]chan string
+	ilbPubSubNextID         int
+	ilbPubSubDisabled       bool
+	ilbPubSubDropped        int
+	ilbLoadStateErr         error
+	ilbLoadCountersErr      error
 }
 
 func newMemStore(clock domain.Clock) *memStore {

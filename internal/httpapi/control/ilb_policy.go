@@ -33,6 +33,34 @@ func mountILBPolicyRoutes(svc *controlsvc.Service, next http.Handler) http.Handl
 		}
 		writeILBPolicyJSON(w, rev, status)
 	})
+	mux.HandleFunc("PUT /v1/control/policy/ilb/canary", func(w http.ResponseWriter, r *http.Request) {
+		var req controlsvc.ConfigureILBCanaryRequest
+		if err := decodeSingleJSONBody(r, &req, false); err != nil {
+			requestProblemErrorHandler(w, r, err)
+			return
+		}
+		opts := ilbPolicyMutateOptions(r)
+		status, rev, err := svc.ConfigureILBCanary(r.Context(), opts, req)
+		if err != nil {
+			ProblemErrorHandler(w, r, err)
+			return
+		}
+		writeILBPolicyJSON(w, rev, status)
+	})
+	mux.HandleFunc("PUT /v1/control/policy/ilb/guardrails", func(w http.ResponseWriter, r *http.Request) {
+		var req controlsvc.UpdateILBSLOGuardrailsRequest
+		if err := decodeSingleJSONBody(r, &req, false); err != nil {
+			requestProblemErrorHandler(w, r, err)
+			return
+		}
+		opts := ilbPolicyMutateOptions(r)
+		status, rev, err := svc.UpdateILBSLOGuardrails(r.Context(), opts, req)
+		if err != nil {
+			ProblemErrorHandler(w, r, err)
+			return
+		}
+		writeILBPolicyJSON(w, rev, status)
+	})
 	mux.HandleFunc("POST /v1/control/policy/ilb/promote", func(w http.ResponseWriter, r *http.Request) {
 		var req controlsvc.PromoteShadowILBPolicyRequest
 		if err := decodeSingleJSONBody(r, &req, true); err != nil {

@@ -42,6 +42,24 @@ func TestILBPolicyHTTPStagePromoteRollback(t *testing.T) {
 	if !authz.HasAnyScope([]string{"control:write"}, authz.RequiredScopes(policy, putReq)) {
 		t.Fatalf("expected PUT /v1/control/policy/ilb/shadow to require write scope")
 	}
+	canaryReq := httptest.NewRequest(http.MethodPut, "/v1/control/policy/ilb/canary", nil)
+	if !authz.HasAnyScope([]string{"control:write"}, authz.RequiredScopes(policy, canaryReq)) {
+		t.Fatalf("expected PUT /v1/control/policy/ilb/canary to require write scope")
+	}
+	guardrailsReq := httptest.NewRequest(http.MethodPut, "/v1/control/policy/ilb/guardrails", nil)
+	if !authz.HasAnyScope([]string{"control:write"}, authz.RequiredScopes(policy, guardrailsReq)) {
+		t.Fatalf("expected PUT /v1/control/policy/ilb/guardrails to require write scope")
+	}
+
+	// Verify decodeSingleJSONBody parses canary and guardrails requests.
+	var canaryBody controlsvc.ConfigureILBCanaryRequest
+	if err := decodeSingleJSONBody(httptest.NewRequest(http.MethodPut, "/v1/control/policy/ilb/canary", bytes.NewBufferString(`{"canary_weight_pct":25}`)), &canaryBody, false); err != nil || canaryBody.CanaryWeightPct != 25 {
+		t.Fatalf("decode canary request failed: body=%+v err=%v", canaryBody, err)
+	}
+	var guardrailsBody controlsvc.UpdateILBSLOGuardrailsRequest
+	if err := decodeSingleJSONBody(httptest.NewRequest(http.MethodPut, "/v1/control/policy/ilb/guardrails", bytes.NewBufferString(`{"slo_guardrails":{"enabled":true,"max_error_rate_pct":5}}`)), &guardrailsBody, false); err != nil || !guardrailsBody.SLOGuardrails.Enabled {
+		t.Fatalf("decode guardrails request failed: body=%+v err=%v", guardrailsBody, err)
+	}
 
 	// Verify decodeSingleJSONBody handles empty body when allowed and rejects when disallowed.
 	var emptyPromote controlsvc.PromoteShadowILBPolicyRequest
@@ -57,9 +75,12 @@ func TestILBPolicyHTTPStagePromoteRollback(t *testing.T) {
 	syncedAt := now
 	writeILBPolicyJSON(rec, 7, controlsvc.ILBPolicyStatus{
 		PolicyRevision: 7,
-		SyncedRevision: 7,
-		LastSyncedAt:   &syncedAt,
-		ActivePolicy:   ilbsim.DefaultPolicy(),
+		SyncStatus: controlsvc.ILBSyncStatus{
+			StateRevision: 7,
+			LastSyncedAt:  &syncedAt,
+			SyncSource:    "pubsub",
+		},
+		ActivePolicy: ilbsim.DefaultPolicy(),
 	})
 	if rec.Code != http.StatusOK || rec.Header().Get("ETag") != `"rev-7"` {
 		t.Fatalf("unexpected response code=%d etag=%q", rec.Code, rec.Header().Get("ETag"))
@@ -68,8 +89,8 @@ func TestILBPolicyHTTPStagePromoteRollback(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &decoded); err != nil {
 		t.Fatalf("unmarshal response: %v", err)
 	}
-	if decoded.PolicyRevision != 7 || decoded.SyncedRevision != 7 || decoded.LastSyncedAt == nil || !decoded.LastSyncedAt.Equal(now) {
-		t.Fatalf("decoded status=%+v, want PolicyRevision=7 SyncedRevision=7 LastSyncedAt=%s", decoded, now)
+	if decoded.PolicyRevision != 7 || decoded.SyncStatus.StateRevision != 7 || decoded.SyncStatus.LastSyncedAt == nil || !decoded.SyncStatus.LastSyncedAt.Equal(now) {
+		t.Fatalf("decoded status=%+v, want PolicyRevision=7 SyncStatus.StateRevision=7 SyncStatus.LastSyncedAt=%s", decoded, now)
 	}
 
 	// Verify auth middleware + mountILBPolicyRoutes rejects unauthenticated requests.

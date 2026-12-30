@@ -165,11 +165,13 @@ func (s *dispatchService) prepareDispatchTraceForGeneration(ctx context.Context,
 	} else if ce, ok := AsControlError(err); !ok || ce.Code != ErrCodeNotFound {
 		return domain.DecisionTrace{}, nil, 0, "", err
 	}
-	dec, err := s.svc.placeJob(ctx, job, profile)
+	placed, err := s.svc.placeJob(ctx, job, profile)
 	if err != nil {
 		return domain.DecisionTrace{}, nil, 0, "", err
 	}
-	trace := toDomainTrace(traceID, job.ID, dec.Trace, s.svc.nowUTC())
+	trace := toDomainTrace(traceID, job.ID, placed.decision.Trace, s.svc.nowUTC())
+	trace.PolicyRole = placed.policyRole
+	trace.PolicyDigest = placed.policyDigest
 	trace.Impact = impactDecision.traceImpact(job)
 	if span := observability.SpanFromContext(ctx); span != nil {
 		sc := span.Context()
@@ -187,7 +189,7 @@ func (s *dispatchService) prepareDispatchTraceForGeneration(ctx context.Context,
 	if err := s.svc.validateRawAndDomain(ctx, domain.KindDecisionTrace, traceRaw, trace.Validate); err != nil {
 		return domain.DecisionTrace{}, nil, 0, "", err
 	}
-	return trace, traceRaw, updateRev, dec.Chosen.SystemID, nil
+	return trace, traceRaw, updateRev, placed.decision.Chosen.SystemID, nil
 }
 
 func (s *dispatchService) prepareDispatchAttemptForGeneration(ctx context.Context, job domain.Job, attemptID, systemID, isolation string, deadline int64, traceparent, tracestate string) (domain.Attempt, error) {
@@ -226,23 +228,12 @@ func (s *dispatchService) prepareDispatchAttemptForGeneration(ctx context.Contex
 	return attempt, nil
 }
 
-func (s *dispatchService) placeJob(ctx context.Context, job domain.Job, profile domain.ExecutionProfile) (ilb.Decision, error) {
+func (s *dispatchService) placeJob(ctx context.Context, job domain.Job, profile domain.ExecutionProfile) (ilbPlacementResult, error) {
 	in, err := s.svc.buildScheduleInput(ctx, job, profile)
 	if err != nil {
-		return ilb.Decision{}, err
+		return ilbPlacementResult{}, err
 	}
-	state := s.svc.ilbState.Load()
-	dec, schedErr := state.active.Schedule(in)
-	if state.shadow != nil {
-		s.svc.evaluateShadow(ctx, state, in, dec, schedErr)
-	}
-	if schedErr != nil {
-		return ilb.Decision{}, translateError(schedErr)
-	}
-	if dec.Chosen.SystemID == "" {
-		return ilb.Decision{}, conflict(ErrCodeStateConflict, "live dispatch selected no system", nil)
-	}
-	return dec, nil
+	return s.svc.placeJobWithILB(ctx, job.ID, in)
 }
 
 // A concurrent retry may have won the create after placement. Only the
@@ -286,6 +277,9 @@ func (s *dispatchService) persistDispatch(ctx context.Context, job domain.Job, p
 			_, _ = s.svc.deps.Aux.ReleaseBudget(ctx, *job.BudgetID, plan.attempt.ID)
 		}
 		return err
+	}
+	if plan.trace.ToSystemID != nil && *plan.trace.ToSystemID != offer.SystemID {
+		s.svc.recordDispatchFailoverMetric(ctx, plan.trace.PolicyRole, plan.trace.PolicyDigest)
 	}
 
 	if err := s.svc.retargetDispatchTrace(ctx, &plan, offer.SystemID); err != nil {
@@ -381,6 +375,12 @@ func (s *dispatchService) emitAttemptOffered(ctx context.Context, jobID string, 
 	}
 	if tracestate != "" {
 		payload["tracestate"] = tracestate
+	}
+	if plan.trace.PolicyRole != "" {
+		payload["policy_role"] = plan.trace.PolicyRole
+	}
+	if plan.trace.PolicyDigest != "" {
+		payload["policy_digest"] = plan.trace.PolicyDigest
 	}
 	return s.svc.emitEventWithID(ctx, deterministicEventID("control-attempt-offered-v1", plan.attempt.ID), "attempt.offered", plan.attempt.ID, nil, &plan.attempt.SystemID, payload)
 }
