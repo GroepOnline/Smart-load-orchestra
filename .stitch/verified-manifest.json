@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "07629eebd925003e7aad0de196cb1b220999fdb1",
-  "base_tree_sha": "092460d33e199529471254c577b053b30391e72a",
-  "diff_digest_sha256": "c05877f26fecfc86bc49ae2adcd86c00437cd8de274031d884ab3bc23b2aacb2",
+  "base_sha": "db545b4cd91c3aed15db2d268ff1c3fe98511527",
+  "base_tree_sha": "8bd9a1026abe42d5a7193794e4008cdd3e6b2910",
+  "diff_digest_sha256": "20a7766a368796265917ce2232cb0a5c18c7ff7d8a92a85d6065292766253898",
   "checks": [
     "domain-proof",
     "go-build",
@@ -22,14 +22,19 @@
   ],
   "changed_files": [
     {
-      "path": "Dockerfile.chef-relay",
+      "path": "internal/runtime/runner.go",
       "status": "M",
-      "sha256": "74263624af04eeb85fc2f796c35c1eb092dfab1fc7ffdb169de3802643dec510"
+      "sha256": "13b157cfa24c4c766769a09a1d8be03fd35b216efbaa9f23c24ad988fc80caa7"
     },
     {
-      "path": "tests/dockerfile_gomod_hygiene_test.go",
+      "path": "internal/runtime/runner_pipes.go",
+      "status": "M",
+      "sha256": "468c8200adb153749771d564b3e77c150b4a7d9af3b5a7ffdf6138b71e980f69"
+    },
+    {
+      "path": "internal/runtime/runner_pipes_test.go",
       "status": "A",
-      "sha256": "18374e97454d5ea918bc02db8755c8722c7b5471cc21e2bc537cf76352848e5b"
+      "sha256": "883bb859210c2dc85dcfeb83a8c76d216c67688a22f262df7c3722f55c50d242"
     }
   ],
   "proof_artifacts": [
