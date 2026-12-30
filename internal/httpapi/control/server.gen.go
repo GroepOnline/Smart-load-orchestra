@@ -2370,7 +2370,13 @@ type DecisionTrace struct {
 	SchemaVersion  DecisionTraceSchemaVersion `json:"schema_version"`
 	TierEscalation bool                       `json:"tier_escalation"`
 	ToSystemId     *string                    `json:"to_system_id"`
-	UpdatedAt      time.Time                  `json:"updated_at"`
+
+	// Traceparent Originating W3C Trace Context traceparent header for async distributed trace continuity.
+	Traceparent *string `json:"traceparent,omitempty"`
+
+	// Tracestate Originating sanitized W3C Trace Context tracestate header.
+	Tracestate *string   `json:"tracestate,omitempty"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }
 
 // DecisionTraceImpactInputsArtifactFailurePolicy Policy applied when artifact collection or upload fails (defaults to warn).
