@@ -311,6 +311,9 @@ func startMutationJournalMaintenance(workers *backgroundWorkerGroup, logger *slo
 		if _, err := svc.ReconcileJobDependencies(ctx, batch); err != nil {
 			logger.Warn("job dependency reconciliation pass failed", "error", err)
 		}
+		if _, err := svc.DispatchInternalEventTriggers(ctx, batch); err != nil {
+			logger.Warn("internal event trigger dispatch pass failed", "error", err)
+		}
 	}
 	runLeasedPeriodicWorker(
 		workers,

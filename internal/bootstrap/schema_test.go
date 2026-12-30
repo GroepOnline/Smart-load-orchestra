@@ -18,8 +18,8 @@ func compileSchemas(t *testing.T) *bootstrap.Validator {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(v.Names()) != 21 {
-		t.Fatalf("compiled %d schemas, want 21", len(v.Names()))
+	if len(v.Names()) != 22 {
+		t.Fatalf("compiled %d schemas, want 22", len(v.Names()))
 	}
 	return v
 }

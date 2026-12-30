@@ -22,6 +22,7 @@ type ScheduleTickReport struct {
 type scheduleFireOutcome struct {
 	outcome   string
 	jobID     *string
+	jobIDs    []string
 	cancelled bool
 	updated   *domain.Schedule
 }
@@ -119,17 +120,13 @@ func (s *schedulerService) prefetchScheduleTickEntities(ctx context.Context, sch
 		if !ok || isDueScheduleStale(sched, scheduledAt, now, isBuffered) {
 			continue
 		}
-		if sid := sched.JobTemplate.SourceID; sid != "" {
-			if _, seen := seenSources[sid]; !seen {
-				seenSources[sid] = struct{}{}
-				sourceIDs = append(sourceIDs, sid)
-			}
-		}
-		if sched.OverlapPolicy != domain.OverlapAllow && sched.LastJobID != nil && *sched.LastJobID != "" {
-			jid := *sched.LastJobID
-			if _, seen := seenJobs[jid]; !seen {
-				seenJobs[jid] = struct{}{}
-				jobIDs = append(jobIDs, jid)
+		sourceIDs = collectTemplateSourceIDs(sched.JobTemplate, sched.WorkflowTemplate, sourceIDs, seenSources)
+		if sched.OverlapPolicy != domain.OverlapAllow {
+			for _, jid := range scheduleLastRunJobIDs(sched) {
+				if _, seen := seenJobs[jid]; !seen {
+					seenJobs[jid] = struct{}{}
+					jobIDs = append(jobIDs, jid)
+				}
 			}
 		}
 	}
@@ -207,7 +204,7 @@ func (s *schedulerService) processDueSchedule(ctx context.Context, sched domain.
 		report.Skipped++
 		return
 	}
-	if err := s.svc.enforceSourceCronPriorityCapWithPrefetch(ctx, sched.JobTemplate.SourceID, sched.JobTemplate.Priority, prefetch); err != nil {
+	if err := s.svc.enforceTemplateConstraintsWithPrefetch(ctx, sched.JobTemplate, sched.WorkflowTemplate, prefetch); err != nil {
 		_, _ = s.svc.advanceScheduleCursor(ctx, sched, now, nil, nil, isBuffered, true, prefetch)
 		report.Errors++
 		return
@@ -263,53 +260,45 @@ func (s *schedulerService) fireScheduleInstance(
 	prefetch *scheduleTickPrefetch,
 ) (scheduleFireOutcome, error) {
 	var (
-		activeJob domain.Job
-		isActive  bool
-		err       error
+		activeJobs []domain.Job
+		err        error
 	)
 	if policy != domain.OverlapAllow {
-		activeJob, isActive, err = s.svc.loadActiveScheduleJobWithPrefetch(ctx, sched.LastJobID, prefetch)
+		activeJobs, err = s.svc.loadActiveScheduleJobsWithPrefetch(ctx, sched, prefetch)
 		if err != nil {
 			return scheduleFireOutcome{}, err
 		}
 	}
+	isActive := len(activeJobs) > 0
 	if isActive {
-		res, handled, err := s.svc.handleActiveScheduleOverlap(ctx, sched, scheduledAt, policy, dryRun, advanceNext, prefetch)
+		res, handled, err := s.svc.handleActiveScheduleOverlap(ctx, sched, activeJobs, scheduledAt, policy, dryRun, advanceNext, prefetch)
 		if err != nil || handled {
 			return res, err
 		}
 	}
 
-	job := buildScheduledJob(sched, idemKey)
-	created, _, err := s.svc.CreateJob(ctx, MutateOptions{
-		IdempotencyKey: idemKey,
-		TenantID:       sched.JobTemplate.TenantID,
-		DryRun:         dryRun,
-	}, job)
+	singleJobID, jobIDs, err := s.svc.admitWorkflowOrJob(ctx, sched.JobTemplate, sched.WorkflowTemplate, idemKey, dryRun)
 	if err != nil {
 		return scheduleFireOutcome{}, err
 	}
 	cancelled := false
 	if isActive && policy == domain.OverlapCancelOther && !dryRun {
-		if _, _, err := s.svc.CancelJob(ctx, MutateOptions{
-			IdempotencyKey: idemKey + ":cancel",
-			TenantID:       activeJob.TenantID,
-		}, activeJob.ID); err != nil {
+		cancelled, err = s.svc.cancelActiveScheduleJobs(ctx, sched, activeJobs, idemKey)
+		if err != nil {
 			return scheduleFireOutcome{}, err
 		}
-		cancelled = true
 	}
-	jobID := created.ID
 	if dryRun {
-		return scheduleFireOutcome{outcome: "admitted", jobID: &jobID, cancelled: cancelled}, nil
+		return scheduleFireOutcome{outcome: "admitted", jobID: singleJobID, jobIDs: jobIDs, cancelled: cancelled}, nil
 	}
-	updated, err := s.svc.updateScheduleAfterFire(ctx, sched, scheduledAt, jobID, advanceNext, prefetch)
+	updated, err := s.svc.updateScheduleAfterFire(ctx, sched, scheduledAt, singleJobID, jobIDs, advanceNext, prefetch)
 	if err != nil {
 		return scheduleFireOutcome{}, err
 	}
 	return scheduleFireOutcome{
 		outcome:   "admitted",
-		jobID:     &jobID,
+		jobID:     singleJobID,
+		jobIDs:    jobIDs,
 		cancelled: cancelled,
 		updated:   &updated,
 	}, nil
@@ -318,6 +307,7 @@ func (s *schedulerService) fireScheduleInstance(
 func (s *schedulerService) handleActiveScheduleOverlap(
 	ctx context.Context,
 	sched domain.Schedule,
+	activeJobs []domain.Job,
 	scheduledAt time.Time,
 	policy domain.ScheduleOverlapPolicy,
 	dryRun bool,
@@ -337,14 +327,14 @@ func (s *schedulerService) handleActiveScheduleOverlap(
 		return scheduleFireOutcome{outcome: "skipped"}, true, nil
 
 	case domain.OverlapBufferOne:
-		return s.svc.handleBufferOneOverlap(ctx, sched, scheduledAt, now, dryRun, advanceNext, prefetch)
+		return s.svc.handleBufferOneOverlap(ctx, sched, activeJobs, scheduledAt, now, dryRun, advanceNext, prefetch)
 
 	default:
 		return scheduleFireOutcome{}, false, nil
 	}
 }
 
-func (s *schedulerService) handleBufferOneOverlap(ctx context.Context, sched domain.Schedule, scheduledAt, now time.Time, dryRun, advanceNext bool, prefetch *scheduleTickPrefetch) (scheduleFireOutcome, bool, error) {
+func (s *schedulerService) handleBufferOneOverlap(ctx context.Context, sched domain.Schedule, activeJobs []domain.Job, scheduledAt, now time.Time, dryRun, advanceNext bool, prefetch *scheduleTickPrefetch) (scheduleFireOutcome, bool, error) {
 	if dryRun {
 		return scheduleFireOutcome{outcome: "buffered"}, true, nil
 	}
@@ -355,8 +345,14 @@ func (s *schedulerService) handleBufferOneOverlap(ctx context.Context, sched dom
 	needSetBuffered := sched.BufferedScheduledAt == nil
 	needAdvanceNext := advanceNext && !sched.Paused && (sched.NextRunAt == nil || !sched.NextRunAt.After(now))
 	if !needSetBuffered && !needAdvanceNext {
-		if sched.LastJobID != nil && *sched.LastJobID != "" {
-			if err := s.svc.deps.Aux.ParkScheduleBufferedWait(ctx, sched.ID, *sched.LastJobID); err != nil {
+		parkJobID := ""
+		if len(activeJobs) > 0 {
+			parkJobID = activeJobs[0].ID
+		} else if ids := scheduleLastRunJobIDs(sched); len(ids) > 0 {
+			parkJobID = ids[0]
+		}
+		if parkJobID != "" {
+			if err := s.svc.deps.Aux.ParkScheduleBufferedWait(ctx, sched.ID, parkJobID); err != nil {
 				return scheduleFireOutcome{}, true, translateError(err)
 			}
 		}
@@ -369,11 +365,12 @@ func (s *schedulerService) handleBufferOneOverlap(ctx context.Context, sched dom
 	return scheduleFireOutcome{outcome: "buffered", updated: &updated}, true, nil
 }
 
-func (s *schedulerService) updateScheduleAfterFire(ctx context.Context, sched domain.Schedule, scheduledAt time.Time, jobID string, advanceNext bool, prefetch *scheduleTickPrefetch) (domain.Schedule, error) {
+func (s *schedulerService) updateScheduleAfterFire(ctx context.Context, sched domain.Schedule, scheduledAt time.Time, singleJobID *string, jobIDs []string, advanceNext bool, prefetch *scheduleTickPrefetch) (domain.Schedule, error) {
 	now := s.svc.nowUTC()
 	nextSched := sched
 	nextSched.LastRunAt = &now
-	nextSched.LastJobID = &jobID
+	nextSched.LastJobID = singleJobID
+	nextSched.LastRunJobIDs = append([]string(nil), jobIDs...)
 	if sched.BufferedScheduledAt != nil && sched.BufferedScheduledAt.UTC().Equal(scheduledAt.UTC()) {
 		nextSched.BufferedScheduledAt = nil
 	}
@@ -424,63 +421,66 @@ func (s *schedulerService) advanceScheduleCursor(ctx context.Context, sched doma
 	return updated, err
 }
 
-func (s *schedulerService) loadActiveScheduleJobWithPrefetch(ctx context.Context, lastJobID *string, prefetch *scheduleTickPrefetch) (domain.Job, bool, error) {
-	if lastJobID == nil || *lastJobID == "" {
-		return domain.Job{}, false, nil
+func (s *schedulerService) loadActiveScheduleJobsWithPrefetch(ctx context.Context, sched domain.Schedule, prefetch *scheduleTickPrefetch) ([]domain.Job, error) {
+	ids := scheduleLastRunJobIDs(sched)
+	if len(ids) == 0 {
+		return nil, nil
 	}
-	if prefetch != nil {
-		if pj, ok := prefetch.jobs[*lastJobID]; ok {
-			if !pj.found {
-				return domain.Job{}, false, nil
-			}
-			return pj.job, jobCancellableActive(pj.job.State), nil
-		}
-	}
-	return s.svc.loadActiveScheduleJob(ctx, lastJobID)
-}
-
-func (s *schedulerService) loadActiveScheduleJob(ctx context.Context, lastJobID *string) (domain.Job, bool, error) {
-	if lastJobID == nil || *lastJobID == "" {
-		return domain.Job{}, false, nil
-	}
-	job, _, err := s.svc.GetJob(ctx, *lastJobID)
+	missing := missingPrefetchedJobIDs(ids, prefetch)
+	loaded, err := s.svc.loadMissingPrefetchedJobs(ctx, missing)
 	if err != nil {
-		if ce, ok := AsControlError(err); ok && ce.Code == ErrCodeNotFound {
-			return domain.Job{}, false, nil
-		}
-		return domain.Job{}, false, err
+		return nil, err
 	}
-	return job, jobCancellableActive(job.State), nil
+	active := make([]domain.Job, 0, len(ids))
+	for _, id := range ids {
+		pj, ok := lookupPrefetchedJob(id, prefetch, loaded)
+		if ok && pj.found && jobCancellableActive(pj.job.State) {
+			active = append(active, pj.job)
+		}
+	}
+	return active, nil
 }
 
-func buildScheduledJob(sched domain.Schedule, idemKey string) domain.Job {
-	tpl := sched.JobTemplate
-	var resOverride *domain.Resources
-	if tpl.ResourcesOverride != nil {
-		copied := *tpl.ResourcesOverride
-		if copied.DiskBytes != nil {
-			d := *copied.DiskBytes
-			copied.DiskBytes = &d
+func missingPrefetchedJobIDs(ids []string, prefetch *scheduleTickPrefetch) []string {
+	if prefetch == nil {
+		return ids
+	}
+	missing := make([]string, 0)
+	for _, id := range ids {
+		if _, ok := prefetch.jobs[id]; !ok {
+			missing = append(missing, id)
 		}
-		resOverride = &copied
 	}
-	var budgetID *string
-	if tpl.BudgetID != nil {
-		b := *tpl.BudgetID
-		budgetID = &b
+	return missing
+}
+
+func (s *schedulerService) loadMissingPrefetchedJobs(ctx context.Context, missing []string) (map[string]prefetchedJob, error) {
+	loaded := make(map[string]prefetchedJob, len(missing))
+	if len(missing) == 1 {
+		job, _, err := s.svc.GetJob(ctx, missing[0])
+		if err != nil {
+			if ce, ok := AsControlError(err); !ok || ce.Code != ErrCodeNotFound {
+				return nil, err
+			}
+			return loaded, nil
+		}
+		loaded[missing[0]] = prefetchedJob{found: true, job: job}
+		return loaded, nil
 	}
-	return domain.Job{
-		TenantID:          tpl.TenantID,
-		PoolID:            tpl.PoolID,
-		SourceID:          tpl.SourceID,
-		ProfileID:         tpl.ProfileID,
-		Priority:          tpl.Priority,
-		TrustTier:         tpl.TrustTier,
-		HandoffMode:       tpl.HandoffMode,
-		EstimatedUnits:    tpl.EstimatedUnits,
-		ResourcesOverride: resOverride,
-		IdempotencyKey:    idemKey,
-		BudgetID:          budgetID,
-		State:             domain.JobQueued,
+	if len(missing) > 1 {
+		if err := s.svc.populatePrefetchedJobs(ctx, missing, loaded); err != nil {
+			return nil, translateError(err)
+		}
 	}
+	return loaded, nil
+}
+
+func lookupPrefetchedJob(id string, prefetch *scheduleTickPrefetch, loaded map[string]prefetchedJob) (prefetchedJob, bool) {
+	if prefetch != nil {
+		if pj, ok := prefetch.jobs[id]; ok {
+			return pj, true
+		}
+	}
+	pj, ok := loaded[id]
+	return pj, ok
 }

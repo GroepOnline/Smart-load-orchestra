@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "db545b4cd91c3aed15db2d268ff1c3fe98511527",
-  "base_tree_sha": "8bd9a1026abe42d5a7193794e4008cdd3e6b2910",
-  "diff_digest_sha256": "20a7766a368796265917ce2232cb0a5c18c7ff7d8a92a85d6065292766253898",
+  "base_sha": "d2fd3da1146e4b4043ac13d2274877227c9bc23d",
+  "base_tree_sha": "a65d788dfc948b474adf2d3bfa5e40f32ec4f3f3",
+  "diff_digest_sha256": "d350a0ae630453a9ef591a31b707ebd04f5f2ecc44767e1943f5a21cce8cde5b",
   "checks": [
     "domain-proof",
     "go-build",

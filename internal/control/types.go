@@ -31,20 +31,16 @@ type Config struct {
 	// Zero uses IdemInflightTTL so the barrier cannot outlive the configured
 	// mutation inflight contract unless an operator deliberately configures it.
 	PullRequestCancellationBarrierTTL time.Duration
-	// JobCancellationMaxAttempts bounds revision-CAS retry attempts for job
-	// cancellation when not overridden by the active PlatformPolicy limits.
+	// JobCancellationMaxAttempts bounds revision-CAS retry attempts for job cancellation.
 	JobCancellationMaxAttempts int
-	// ScheduleBackfillMaxFires bounds the maximum number of scheduled fires a
-	// single BackfillSchedule request may enqueue. Zero uses defaultScheduleBackfillMaxFires.
+	// ScheduleBackfillMaxFires caps scheduled fires per BackfillSchedule (0 = default).
 	ScheduleBackfillMaxFires int
-	// ScheduleBufferedWaitSweepInterval bounds how frequently RunScheduleTick
-	// runs a bounded reconciliation sweep over parked BUFFER_ONE schedules.
-	// Zero uses defaultScheduleBufferedWaitSweepInterval.
+	// ScheduleBufferedWaitSweepInterval sets RunScheduleTick BUFFER_ONE recovery sweep cadence.
 	ScheduleBufferedWaitSweepInterval time.Duration
-	// JobDepsSafetySweepInterval bounds how frequently ReconcileJobDependencies
-	// scans one bounded cursor page of idx:deps_waiting as a safety sweep.
-	// Zero uses defaultJobDepsSafetySweepInterval.
+	// JobDepsSafetySweepInterval sets ReconcileJobDependencies safety sweep cadence.
 	JobDepsSafetySweepInterval time.Duration
+	// MaxWorkflowSteps caps steps per workflow_template (0 = defaultMaxWorkflowSteps).
+	MaxWorkflowSteps int
 }
 
 func (c Config) validateDurableTunables() error {
@@ -68,6 +64,9 @@ func (c Config) validateDurableTunables() error {
 	}
 	if c.JobDepsSafetySweepInterval < 0 {
 		return errors.New("control: JobDepsSafetySweepInterval must be >= 0")
+	}
+	if c.MaxWorkflowSteps < 0 || c.MaxWorkflowSteps > domain.MaxWorkflowSteps {
+		return fmt.Errorf("control: MaxWorkflowSteps must be between 0 and %d", domain.MaxWorkflowSteps)
 	}
 	return nil
 }
@@ -153,6 +152,7 @@ type AuxStore interface {
 	MarkPoolJobMeta(ctx context.Context, poolID, jobID string) error
 	HasPoolJobMeta(ctx context.Context, poolID, jobID string) (bool, error)
 	CreateJobAdmission(ctx context.Context, payload json.RawMessage, tenantID, admissionClass string, maxQueued, maxActive int64, superseded []redisstore.JobSupersedeMutation) error
+	CreateJobBatchAdmission(ctx context.Context, tenantID string, maxQueued, maxActive int64, entries []redisstore.JobBatchAdmissionEntry) error
 	AcquirePullRequestAdmissionBarrier(ctx context.Context, repositoryID, pullNumber int64, holderID string, ttl time.Duration) (int64, error)
 	PullRequestAdmissionBarrierActive(ctx context.Context, repositoryID, pullNumber int64) (bool, error)
 	ReleasePullRequestAdmissionBarrier(ctx context.Context, repositoryID, pullNumber int64, holderID string) (bool, error)

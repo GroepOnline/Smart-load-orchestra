@@ -453,7 +453,7 @@ func attachPlaneHandler(ctx context.Context, handlers *planeHandlers, plane, con
 		}
 		applyNodePlaneRuntime(handlers, runtime)
 	case domain.Telemetry:
-		runtime, err := buildTelemetryPlaneRuntimeWithService(controlConfig, pin, handlers.denylist, dpopOpts)
+		runtime, err := buildTelemetryPlaneRuntimeWithControl(controlConfig, pin, handlers.denylist, handlers.controlService, dpopOpts)
 		if err != nil {
 			return err
 		}

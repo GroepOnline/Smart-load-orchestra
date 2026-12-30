@@ -412,8 +412,15 @@ func (m *memStore) WakeSchedulesForJob(_ context.Context, jobID string) (int, er
 			}
 			continue
 		}
-		if !sched.Paused && sched.OverlapPolicy == domain.OverlapBufferOne && sched.BufferedScheduledAt != nil && sched.LastJobID != nil && *sched.LastJobID != "" && *sched.LastJobID != jobID {
-			continue
+		if !sched.Paused && sched.OverlapPolicy == domain.OverlapBufferOne && sched.BufferedScheduledAt != nil {
+			if len(sched.LastRunJobIDs) > 0 {
+				matched := slices.Contains(sched.LastRunJobIDs, jobID)
+				if !matched {
+					continue
+				}
+			} else if sched.LastJobID != nil && *sched.LastJobID != "" && *sched.LastJobID != jobID {
+				continue
+			}
 		}
 		delete(m.scheduleWaitJobBySched, sid)
 		if !sched.Paused {

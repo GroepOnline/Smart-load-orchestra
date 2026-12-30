@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/redis/go-redis/v9"
 
@@ -184,12 +185,13 @@ func wakeOneBufferedSchedule(
 }
 
 func scheduleWaitingOnDifferentJob(sched domain.Schedule, wokeJobID string) bool {
-	return !sched.Paused &&
-		sched.OverlapPolicy == domain.OverlapBufferOne &&
-		sched.BufferedScheduledAt != nil &&
-		sched.LastJobID != nil &&
-		*sched.LastJobID != "" &&
-		*sched.LastJobID != wokeJobID
+	if sched.Paused || sched.OverlapPolicy != domain.OverlapBufferOne || sched.BufferedScheduledAt == nil {
+		return false
+	}
+	if len(sched.LastRunJobIDs) > 0 {
+		return !slices.Contains(sched.LastRunJobIDs, wokeJobID)
+	}
+	return sched.LastJobID != nil && *sched.LastJobID != "" && *sched.LastJobID != wokeJobID
 }
 
 // ScanBufferedWaitScheduleIDs returns up to limit parked schedule IDs from

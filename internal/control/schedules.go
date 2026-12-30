@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"time"
@@ -21,6 +22,7 @@ type ScheduleTriggerResult struct {
 	Outcome     string    `json:"outcome"`
 	ScheduledAt time.Time `json:"scheduled_at"`
 	JobID       *string   `json:"job_id,omitempty"`
+	JobIDs      []string  `json:"job_ids,omitempty"`
 }
 
 // ScheduleBackfillRequest defines a bounded historical replay window for a Schedule.
@@ -69,8 +71,7 @@ func scheduleHasBufferedWaitTarget(sched domain.Schedule) bool {
 	return !sched.Paused &&
 		sched.OverlapPolicy == domain.OverlapBufferOne &&
 		sched.BufferedScheduledAt != nil &&
-		sched.LastJobID != nil &&
-		*sched.LastJobID != ""
+		len(scheduleLastRunJobIDs(sched)) > 0
 }
 
 func (s *scheduleService) syncScheduleProjectionWithPrefetch(ctx context.Context, prev *domain.Schedule, next domain.Schedule, prefetch *scheduleTickPrefetch) error {
@@ -89,21 +90,17 @@ func (s *scheduleService) syncScheduleProjectionWithPrefetch(ctx context.Context
 }
 
 func (s *scheduleService) syncBufferedWaitScheduleProjection(ctx context.Context, next domain.Schedule, prefetch *scheduleTickPrefetch) error {
-	_, isActive, err := s.svc.loadActiveScheduleJobWithPrefetch(ctx, next.LastJobID, prefetch)
+	activeJobs, err := s.svc.loadActiveScheduleJobsWithPrefetch(ctx, next, prefetch)
 	if err != nil {
 		return err
 	}
-	if isActive {
-		return translateError(s.svc.deps.Aux.ParkScheduleBufferedWait(ctx, next.ID, *next.LastJobID))
+	if len(activeJobs) > 0 {
+		return translateError(s.svc.deps.Aux.ParkScheduleBufferedWait(ctx, next.ID, activeJobs[0].ID))
 	}
 	if err := s.svc.deps.Aux.ClearScheduleBufferedWait(ctx, next.ID); err != nil {
 		return translateError(err)
 	}
 	return translateError(s.svc.deps.Aux.SyncScheduleDueIndex(ctx, next.ID, next.DueAt(), false))
-}
-
-func (s *scheduleService) enforceSourceCronPriorityCap(ctx context.Context, sourceID string, priority int64) error {
-	return s.svc.enforceSourceCronPriorityCapWithPrefetch(ctx, sourceID, priority, nil)
 }
 
 func (s *scheduleService) enforceSourceCronPriorityCapWithPrefetch(ctx context.Context, sourceID string, priority int64, prefetch *scheduleTickPrefetch) error {
@@ -153,7 +150,7 @@ func (s *scheduleService) CreateSchedule(ctx context.Context, opts MutateOptions
 		return domain.Schedule{}, 0, err
 	}
 	guard := func(ctx context.Context) error {
-		return s.svc.enforceSourceCronPriorityCap(ctx, sched.JobTemplate.SourceID, sched.JobTemplate.Priority)
+		return s.svc.enforceTemplateConstraintsWithPrefetch(ctx, sched.JobTemplate, sched.WorkflowTemplate, nil)
 	}
 	return createEntity(ctx, s.svc, domain.KindSchedule, opts, sched,
 		func(v *domain.Schedule) *domain.Envelope { return &v.Envelope },
@@ -195,7 +192,7 @@ func (s *scheduleService) putScheduleInternal(
 		return domain.Schedule{}, 0, err
 	}
 	guard := func(ctx context.Context) error {
-		return s.svc.enforceSourceCronPriorityCapWithPrefetch(ctx, sched.JobTemplate.SourceID, sched.JobTemplate.Priority, prefetch)
+		return s.svc.enforceTemplateConstraintsWithPrefetch(ctx, sched.JobTemplate, sched.WorkflowTemplate, prefetch)
 	}
 	return putEntity(ctx, s.svc, domain.KindSchedule, id, opts, sched,
 		func(v *domain.Schedule) *domain.Envelope { return &v.Envelope },
@@ -322,7 +319,7 @@ func (s *scheduleService) TriggerSchedule(ctx context.Context, id string, opts M
 			if curRev != pre.revision {
 				return out, beforeSideEffects(preconditionFailed(fmt.Sprintf("revision mismatch: expected %d, got %d", curRev, pre.revision), nil))
 			}
-			if err := s.svc.enforceSourceCronPriorityCap(ctx, cur.JobTemplate.SourceID, cur.JobTemplate.Priority); err != nil {
+			if err := s.svc.enforceTemplateConstraintsWithPrefetch(ctx, cur.JobTemplate, cur.WorkflowTemplate, nil); err != nil {
 				return out, beforeSideEffects(err)
 			}
 			now := s.svc.nowUTC()
@@ -335,6 +332,9 @@ func (s *scheduleService) TriggerSchedule(ctx context.Context, id string, opts M
 				Outcome:     fireRes.outcome,
 				ScheduledAt: now,
 				JobID:       fireRes.jobID,
+			}
+			if cur.WorkflowTemplate != nil && len(fireRes.jobIDs) > 0 {
+				result.JobIDs = fireRes.jobIDs
 			}
 			return idemOutcome[ScheduleTriggerResult]{Value: result, Revision: curRev, Status: 201}, nil
 		})
@@ -401,11 +401,11 @@ func (s *scheduleService) BackfillSchedule(ctx context.Context, id string, opts 
 
 func (s *scheduleService) executeScheduleBackfill(ctx context.Context, cur domain.Schedule, req ScheduleBackfillRequest, dryRun bool) (ScheduleBackfillResult, int64, error) {
 	var zero ScheduleBackfillResult
-	prefetch, err := s.svc.prefetchSingleScheduleSource(ctx, cur.JobTemplate.SourceID)
+	prefetch, err := s.svc.prefetchScheduleSources(ctx, cur)
 	if err != nil {
 		return zero, 0, beforeSideEffects(err)
 	}
-	if err := s.svc.enforceSourceCronPriorityCapWithPrefetch(ctx, cur.JobTemplate.SourceID, cur.JobTemplate.Priority, prefetch); err != nil {
+	if err := s.svc.enforceTemplateConstraintsWithPrefetch(ctx, cur.JobTemplate, cur.WorkflowTemplate, prefetch); err != nil {
 		return zero, 0, beforeSideEffects(err)
 	}
 	spec, err := domain.ParseCron(cur.CronExpression)
@@ -439,12 +439,33 @@ func (s *scheduleService) executeScheduleBackfill(ctx context.Context, cur domai
 		if fireRes.updated != nil {
 			working = *fireRes.updated
 		}
-		if fireRes.jobID != nil {
+		if len(fireRes.jobIDs) > 0 {
 			result.FiredCount++
-			result.JobIDs = append(result.JobIDs, *fireRes.jobID)
+			result.JobIDs = append(result.JobIDs, fireRes.jobIDs...)
 		} else {
 			result.SkippedCount++
 		}
 	}
 	return result, working.Revision, nil
+}
+
+func (s *scheduleService) cancelActiveScheduleJobs(ctx context.Context, sched domain.Schedule, activeJobs []domain.Job, idemKey string) (bool, error) {
+	singleLegacyCancel := len(activeJobs) == 1 && sched.WorkflowTemplate == nil && len(sched.LastRunJobIDs) <= 1
+	cancelled := false
+	var errs []error
+	for _, activeJob := range activeJobs {
+		cancelKey := idemKey + ":cancel:" + activeJob.ID
+		if singleLegacyCancel {
+			cancelKey = idemKey + ":cancel"
+		}
+		if _, _, err := s.svc.CancelJob(ctx, MutateOptions{
+			IdempotencyKey: cancelKey,
+			TenantID:       activeJob.TenantID,
+		}, activeJob.ID); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		cancelled = true
+	}
+	return cancelled, errors.Join(errs...)
 }

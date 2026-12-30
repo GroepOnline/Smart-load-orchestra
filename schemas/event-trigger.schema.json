@@ -1,0 +1,355 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.chefgroep.online/build-exec/v1/event-trigger.schema.json",
+  "title": "EventTrigger",
+  "description": "Declarative trigger rule mapping verified inbound webhooks or internal outbox events to a single job or multi-step DAG workflow.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^trg_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+    },
+    "schema_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "created_at": {
+      "type": "string",
+      "minLength": 1,
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "updated_at": {
+      "type": "string",
+      "minLength": 1,
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "tenant_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "enabled": {
+      "type": "boolean"
+    },
+    "event_source": {
+      "type": "string",
+      "enum": [
+        "webhook",
+        "internal_event"
+      ]
+    },
+    "event_types": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "filter": {
+      "type": "object",
+      "properties": {
+        "subject": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "labels": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "max_trigger_depth": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 8
+    },
+    "job_template": {
+      "type": "object",
+      "properties": {
+        "tenant_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "pool_id": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^polp_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+        },
+        "source_id": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^src_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+        },
+        "profile_id": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^prf_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+        },
+        "priority": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "trust_tier": {
+          "type": "string",
+          "minLength": 1
+        },
+        "handoff_mode": {
+          "type": "string",
+          "enum": [
+            "jit_ephemeral",
+            "external-ci",
+            "http-burst",
+            "cd"
+          ]
+        },
+        "estimated_units": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "resources_override": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "cpu_millis": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "memory_bytes": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "disk_bytes": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "cpu_millis",
+                "memory_bytes"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "budget_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^bdg_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "impact": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "tenant_id",
+        "pool_id",
+        "source_id",
+        "profile_id",
+        "priority",
+        "trust_tier",
+        "handoff_mode",
+        "estimated_units"
+      ],
+      "additionalProperties": false
+    },
+    "workflow_template": {
+      "type": "object",
+      "properties": {
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "properties": {
+              "step_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+              },
+              "tenant_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "pool_id": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^polp_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+              },
+              "source_id": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^src_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+              },
+              "profile_id": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^prf_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+              },
+              "priority": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "trust_tier": {
+                "type": "string",
+                "minLength": 1
+              },
+              "handoff_mode": {
+                "type": "string",
+                "enum": [
+                  "jit_ephemeral",
+                  "external-ci",
+                  "http-burst",
+                  "cd"
+                ]
+              },
+              "estimated_units": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "resources_override": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "cpu_millis": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "memory_bytes": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "disk_bytes": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "cpu_millis",
+                      "memory_bytes"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "budget_id": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^bdg_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "impact": {
+                "type": "object"
+              },
+              "depends_on": {
+                "type": "array",
+                "maxItems": 32,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "step_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+                    },
+                    "allow_failure": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "step_id"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "step_id",
+              "tenant_id",
+              "pool_id",
+              "source_id",
+              "profile_id",
+              "priority",
+              "trust_tier",
+              "handoff_mode",
+              "estimated_units"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "steps"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "id",
+    "schema_version",
+    "revision",
+    "created_at",
+    "updated_at",
+    "tenant_id",
+    "enabled",
+    "event_source",
+    "event_types"
+  ],
+  "additionalProperties": false
+}

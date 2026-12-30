@@ -16,6 +16,7 @@ var crudEntities = []crudEntity{
 	{"Approval", "Approvals"},
 	{"Budget", "Budgets"},
 	{"CacheStore", "CacheStores"},
+	{"EventTrigger", "EventTriggers"},
 	{"ExclusiveLease", "ExclusiveLeases"},
 	{"ExecutionProfile", "ExecutionProfiles"},
 	{"Job", "Jobs"},
