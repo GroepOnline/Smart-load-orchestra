@@ -265,8 +265,14 @@ func (t *transport) OpenNodeChannel(w http.ResponseWriter, r *http.Request, sysI
 		return
 	}
 	v2 := supportsControlFrames(r)
+	poolID, poolErr := t.svc.ResolveSystemPool(r.Context(), sysId)
+	var sub *nodeChannelSub
+	if poolErr == nil {
+		sub = t.hub.Subscribe(poolID, sysId)
+	}
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{protocol}})
 	if err != nil {
+		sub.Close()
 		return
 	}
 	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "node channel closed") }()
@@ -280,15 +286,14 @@ func (t *transport) OpenNodeChannel(w http.ResponseWriter, r *http.Request, sysI
 		ctx = conn.CloseRead(r.Context())
 	}
 
-	poolID, err := t.svc.ResolveSystemPool(ctx, sysId)
-	if err != nil {
+	if poolErr != nil {
 		if ctx.Err() == nil {
 			_ = conn.Close(websocket.StatusInternalError, "offer projection failed")
 		}
 		return
 	}
 
-	t.runNodeChannelLoop(ctx, conn, sysId, poolID, v2)
+	t.runNodeChannelLoop(ctx, conn, sysId, poolID, sub, v2)
 }
 
 func nodeReconcileInterval(hasPush bool, pollInterval time.Duration) time.Duration {
@@ -298,8 +303,7 @@ func nodeReconcileInterval(hasPush bool, pollInterval time.Duration) time.Durati
 	return pollInterval
 }
 
-func (t *transport) runNodeChannelLoop(ctx context.Context, conn *websocket.Conn, sysId, poolID string, v2 bool) {
-	sub := t.hub.Subscribe(poolID, sysId)
+func (t *transport) runNodeChannelLoop(ctx context.Context, conn *websocket.Conn, sysId, poolID string, sub *nodeChannelSub, v2 bool) {
 	defer func() { sub.Close() }()
 	subPoolID := poolID
 
