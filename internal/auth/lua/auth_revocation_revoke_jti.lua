@@ -46,30 +46,40 @@ local function current_epoch()
 end
 
 local function ensure_subject_index()
-  if tonumber(redis.call('HLEN', KEYS[2])) > 0 and #redis.call('ZRANGE', KEYS[4], 0, 0) == 0 then
-    local all = redis.call('HGETALL', KEYS[2])
-    for i = 1, #all, 2 do
-      local k, v = all[i], all[i + 1]
-      local e = parse_subject_exp(v)
-      if not e or e <= now_ms then
-        redis.call('HDEL', KEYS[2], k)
-      else
-        redis.call('ZADD', KEYS[4], e, k)
+  local hlen = tonumber(redis.call('HLEN', KEYS[2]))
+  local zlen = tonumber(redis.call('ZCOUNT', KEYS[4], '-inf', '+inf'))
+  if hlen ~= zlen then
+    redis.call('DEL', KEYS[4])
+    if hlen > 0 then
+      local all = redis.call('HGETALL', KEYS[2])
+      for i = 1, #all, 2 do
+        local k, v = all[i], all[i + 1]
+        local e = parse_subject_exp(v)
+        if not e or e <= now_ms then
+          redis.call('HDEL', KEYS[2], k)
+        else
+          redis.call('ZADD', KEYS[4], e, k)
+        end
       end
     end
   end
 end
 
 local function ensure_jti_index()
-  if tonumber(redis.call('HLEN', KEYS[3])) > 0 and #redis.call('ZRANGE', KEYS[5], 0, 0) == 0 then
-    local all = redis.call('HGETALL', KEYS[3])
-    for i = 1, #all, 2 do
-      local k, v = all[i], all[i + 1]
-      local e = tonumber(v)
-      if not e or e <= now_ms then
-        redis.call('HDEL', KEYS[3], k)
-      else
-        redis.call('ZADD', KEYS[5], e, k)
+  local hlen = tonumber(redis.call('HLEN', KEYS[3]))
+  local zlen = tonumber(redis.call('ZCOUNT', KEYS[5], '-inf', '+inf'))
+  if hlen ~= zlen then
+    redis.call('DEL', KEYS[5])
+    if hlen > 0 then
+      local all = redis.call('HGETALL', KEYS[3])
+      for i = 1, #all, 2 do
+        local k, v = all[i], all[i + 1]
+        local e = tonumber(v)
+        if not e or e <= now_ms then
+          redis.call('HDEL', KEYS[3], k)
+        else
+          redis.call('ZADD', KEYS[5], e, k)
+        end
       end
     end
   end
@@ -112,19 +122,28 @@ end
 local evicted_key = nil
 local total = tonumber(redis.call('HLEN', KEYS[2])) + tonumber(redis.call('HLEN', KEYS[3]))
 if total >= max_entries then
-  local exp_subs = redis.call('ZRANGEBYSCORE', KEYS[4], '-inf', now_ms, 'LIMIT', 0, PRUNE_LIMIT)
-  if #exp_subs > 0 then
-    redis.call('HDEL', KEYS[2], unpack(exp_subs))
-    redis.call('ZREM', KEYS[4], unpack(exp_subs))
+  while total >= max_entries do
+    local pruned = 0
+    local exp_subs = redis.call('ZRANGEBYSCORE', KEYS[4], '-inf', now_ms, 'LIMIT', 0, PRUNE_LIMIT)
+    if #exp_subs > 0 then
+      redis.call('HDEL', KEYS[2], unpack(exp_subs))
+      redis.call('ZREM', KEYS[4], unpack(exp_subs))
+      pruned = pruned + #exp_subs
+    end
+
+    local exp_jtis = redis.call('ZRANGEBYSCORE', KEYS[5], '-inf', now_ms, 'LIMIT', 0, PRUNE_LIMIT)
+    if #exp_jtis > 0 then
+      redis.call('HDEL', KEYS[3], unpack(exp_jtis))
+      redis.call('ZREM', KEYS[5], unpack(exp_jtis))
+      pruned = pruned + #exp_jtis
+    end
+
+    total = tonumber(redis.call('HLEN', KEYS[2])) + tonumber(redis.call('HLEN', KEYS[3]))
+    if pruned == 0 then
+      break
+    end
   end
 
-  local exp_jtis = redis.call('ZRANGEBYSCORE', KEYS[5], '-inf', now_ms, 'LIMIT', 0, PRUNE_LIMIT)
-  if #exp_jtis > 0 then
-    redis.call('HDEL', KEYS[3], unpack(exp_jtis))
-    redis.call('ZREM', KEYS[5], unpack(exp_jtis))
-  end
-
-  total = tonumber(redis.call('HLEN', KEYS[2])) + tonumber(redis.call('HLEN', KEYS[3]))
   if total >= max_entries then
     local jti_top = redis.call('ZRANGE', KEYS[5], 0, 0, 'WITHSCORES')
     local min_jti_key, min_jti_exp = nil, nil

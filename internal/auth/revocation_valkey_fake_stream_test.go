@@ -32,6 +32,15 @@ func (f *fakeRevocationValkey) handleXRange(conn net.Conn, cmd []string) {
 	f.mu.Lock()
 	failErr := f.failRead
 	f.xrangeCount++
+	callNum := f.xrangeCount
+	hook := f.onXRange
+	f.mu.Unlock()
+
+	if failErr == nil && hook != nil {
+		failErr = hook(callNum)
+	}
+
+	f.mu.Lock()
 	startID := "-"
 	if len(cmd) >= 3 {
 		startID = cmd[2]

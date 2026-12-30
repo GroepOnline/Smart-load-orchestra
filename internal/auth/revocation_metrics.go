@@ -65,7 +65,6 @@ func (m *RevocationMetrics) RecordDeltaSyncSuccess(epoch int64, entries int, at 
 	defer m.mu.Unlock()
 	m.epoch = epoch
 	m.mirrorEntries = entries
-	m.syncRefreshes++
 	m.syncDeltas++
 	m.lastSuccessUnix = at.UTC().Unix()
 	m.stale = false
@@ -140,7 +139,7 @@ func (m *RevocationMetrics) WritePrometheus(_ context.Context, out *strings.Buil
 	out.WriteString("# TYPE " + metricRevocationSyncErrors + " counter\n")
 	fmt.Fprintf(out, "%s %d\n", metricRevocationSyncErrors, syncErrors)
 
-	out.WriteString("# HELP " + metricRevocationSyncRefreshes + " Total revocation mirror refreshes triggered by epoch changes.\n")
+	out.WriteString("# HELP " + metricRevocationSyncRefreshes + " Total full revocation mirror refreshes triggered by epoch changes.\n")
 	out.WriteString("# TYPE " + metricRevocationSyncRefreshes + " counter\n")
 	fmt.Fprintf(out, "%s %d\n", metricRevocationSyncRefreshes, syncRefreshes)
 

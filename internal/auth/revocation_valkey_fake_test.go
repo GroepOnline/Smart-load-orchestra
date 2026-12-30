@@ -41,6 +41,7 @@ type fakeRevocationValkey struct {
 	failRun        error
 	failRead       error
 	failSet        error
+	onXRange       func(call int) error
 	lastPin        redisstore.Pin
 	hgetallCount   int
 	xrangeCount    int

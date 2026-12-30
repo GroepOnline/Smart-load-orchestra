@@ -21,6 +21,10 @@ type RevocationSyncConfig struct {
 	Now            func() time.Time
 }
 
+type revocationSyncGate struct {
+	mu sync.Mutex
+}
+
 // RevocationSyncer keeps a local RevocationDenylist synchronized with Valkey
 // by polling the single-slot epoch key and refreshing on epoch advances.
 type RevocationSyncer struct {
@@ -32,6 +36,7 @@ type RevocationSyncer struct {
 	logger         *slog.Logger
 	now            func() time.Time
 
+	syncGate      revocationSyncGate
 	mu            sync.Mutex
 	hydrated      bool
 	lastEpoch     int64
@@ -79,6 +84,8 @@ func (s *RevocationSyncer) Hydrate(ctx context.Context) error {
 	if s == nil {
 		return errors.New("auth: nil revocation syncer")
 	}
+	s.syncGate.mu.Lock()
+	defer s.syncGate.mu.Unlock()
 	snap, err := s.store.Snapshot(ctx)
 	if err != nil {
 		s.recordError(ctx, err)
@@ -95,6 +102,8 @@ func (s *RevocationSyncer) SyncOnce(ctx context.Context) error {
 	if s == nil {
 		return errors.New("auth: nil revocation syncer")
 	}
+	s.syncGate.mu.Lock()
+	defer s.syncGate.mu.Unlock()
 	epoch, err := s.store.Epoch(ctx)
 	if err != nil {
 		s.recordError(ctx, err)
@@ -132,6 +141,14 @@ func (s *RevocationSyncer) syncDeltaOrFallback(ctx context.Context, lastEpoch in
 	for range maxDeltaPages {
 		events, nextID, gap, err := s.store.ReadChanges(ctx, cursor, defaultRevocationDeltaBatch)
 		if err != nil {
+			if appliedEpoch > lastEpoch {
+				s.mu.Lock()
+				if appliedEpoch > s.lastEpoch {
+					s.lastEpoch = appliedEpoch
+					s.lastStreamID = cursor
+				}
+				s.mu.Unlock()
+			}
 			s.recordError(ctx, err)
 			return err
 		}
@@ -155,8 +172,10 @@ func (s *RevocationSyncer) syncDeltaOrFallback(ctx context.Context, lastEpoch in
 
 	now := s.now()
 	s.mu.Lock()
-	s.lastEpoch = appliedEpoch
-	s.lastStreamID = cursor
+	if appliedEpoch >= s.lastEpoch {
+		s.lastEpoch = appliedEpoch
+		s.lastStreamID = cursor
+	}
 	s.lastSuccessAt = now
 	s.staleAlerted = false
 	s.mu.Unlock()

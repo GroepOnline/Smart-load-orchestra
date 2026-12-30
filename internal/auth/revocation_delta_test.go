@@ -97,6 +97,9 @@ func TestRevocationSyncerDeltaSyncAvoidsSnapshotAndTracksMetrics(t *testing.T) {
 	var prom strings.Builder
 	metrics.WritePrometheus(ctx, &prom)
 	out := prom.String()
+	if !strings.Contains(out, "chef_orchestrator_revocation_sync_refreshes_total 1") {
+		t.Fatalf("expected refreshes_total 1 (hydrate only, not delta syncs), got:\n%s", out)
+	}
 	if !strings.Contains(out, "chef_orchestrator_revocation_sync_deltas_total 2") {
 		t.Fatalf("expected deltas_total 2, got:\n%s", out)
 	}

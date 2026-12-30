@@ -66,15 +66,20 @@ local function current_epoch()
 end
 
 local function ensure_resumed_index()
-  if tonumber(redis.call('HLEN', KEYS[3])) > 0 and #redis.call('ZRANGE', KEYS[5], 0, 0) == 0 then
-    local all = redis.call('HGETALL', KEYS[3])
-    for i = 1, #all, 2 do
-      local k, v = all[i], all[i + 1]
-      local e = parse_subject_val(v)
-      if not e or e <= now_ms then
-        redis.call('HDEL', KEYS[3], k)
-      else
-        redis.call('ZADD', KEYS[5], e, k)
+  local hlen = tonumber(redis.call('HLEN', KEYS[3]))
+  local zlen = tonumber(redis.call('ZCOUNT', KEYS[5], '-inf', '+inf'))
+  if hlen ~= zlen then
+    redis.call('DEL', KEYS[5])
+    if hlen > 0 then
+      local all = redis.call('HGETALL', KEYS[3])
+      for i = 1, #all, 2 do
+        local k, v = all[i], all[i + 1]
+        local e = parse_subject_val(v)
+        if not e or e <= now_ms then
+          redis.call('HDEL', KEYS[3], k)
+        else
+          redis.call('ZADD', KEYS[5], e, k)
+        end
       end
     end
   end
@@ -144,19 +149,37 @@ if not ts_is_zero(event_sec, event_nsec) then
         res_exp_out, res_sec_out, res_nsec_out = new_exp, new_sec, new_nsec
       end
     else
-      if tonumber(redis.call('HLEN', KEYS[3])) >= max_entries then
-        local exp_res = redis.call('ZRANGEBYSCORE', KEYS[5], '-inf', now_ms, 'LIMIT', 0, PRUNE_LIMIT)
-        if #exp_res > 0 then
+      local res_len = tonumber(redis.call('HLEN', KEYS[3]))
+      if res_len >= max_entries then
+        local pruned_res = false
+        while res_len >= max_entries do
+          local exp_res = redis.call('ZRANGEBYSCORE', KEYS[5], '-inf', now_ms, 'LIMIT', 0, PRUNE_LIMIT)
+          if #exp_res == 0 then
+            break
+          end
           redis.call('HDEL', KEYS[3], unpack(exp_res))
           redis.call('ZREM', KEYS[5], unpack(exp_res))
+          pruned_res = true
+          res_len = tonumber(redis.call('HLEN', KEYS[3]))
         end
-        if tonumber(redis.call('HLEN', KEYS[3])) >= max_entries then
+        if res_len >= max_entries then
           local res_top = redis.call('ZRANGE', KEYS[5], 0, 0, 'WITHSCORES')
           local min_key, min_exp = nil, nil
           if #res_top >= 2 then
             min_key, min_exp = res_top[1], tonumber(res_top[2])
           end
           if not min_exp or watermark_exp <= min_exp then
+            if pruned_res then
+              local epoch = tonumber(redis.call('INCR', KEYS[1]))
+              redis.call('XADD', KEYS[6], 'MAXLEN', '~', changes_maxlen, '*',
+                'ep', string.format('%.0f', epoch),
+                'op', 'sub_del',
+                'k', sub,
+                'cl', '0',
+                'es', string.format('%.0f', event_sec),
+                'en', string.format('%.0f', event_nsec))
+              return { 0, 0, epoch }
+            end
             return { 0, 0, current_epoch() }
           end
           redis.call('HDEL', KEYS[3], min_key)

@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -12,6 +13,55 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/redis/go-redis/v9"
 )
+
+var valkeyRevocationTestKeys = []string{
+	RevocationEpochKey,
+	RevocationSubjectsKey,
+	RevocationResumedKey,
+	RevocationJTIsKey,
+	RevocationSubjectsExpKey,
+	RevocationResumedExpKey,
+	RevocationJTIsExpKey,
+	RevocationChangesKey,
+}
+
+func validateValkeyTestAddr(addr string, allowRemote bool) error {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("invalid VALKEY_TEST_ADDR %q: %w", addr, err)
+	}
+	if allowRemote {
+		return nil
+	}
+	if strings.EqualFold(host, "localhost") {
+		return nil
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return nil
+	}
+	return fmt.Errorf("refusing non-loopback VALKEY_TEST_ADDR %q without VALKEY_TEST_ALLOW_REMOTE=1", addr)
+}
+
+func resetValkeyRevocationKeys(tb testing.TB, client *redis.Client) {
+	tb.Helper()
+	if err := client.Del(context.Background(), valkeyRevocationTestKeys...).Err(); err != nil {
+		tb.Fatalf("DEL revocation keys: %v", err)
+	}
+}
+
+func TestValidateValkeyTestAddr(t *testing.T) {
+	for _, okAddr := range []string{"127.0.0.1:6379", "[::1]:6379", "localhost:6379"} {
+		if err := validateValkeyTestAddr(okAddr, false); err != nil {
+			t.Fatalf("expected loopback %q allowed, got %v", okAddr, err)
+		}
+	}
+	if err := validateValkeyTestAddr("10.0.0.5:6379", false); err == nil {
+		t.Fatal("expected non-loopback VALKEY_TEST_ADDR without opt-in to fail")
+	}
+	if err := validateValkeyTestAddr("10.0.0.5:6379", true); err != nil {
+		t.Fatalf("expected non-loopback with allowRemote=true to pass, got %v", err)
+	}
+}
 
 type directValkeySlots struct {
 	client *redis.Client
@@ -41,8 +91,14 @@ func TestValkeyLuaParityZeroHGetAllAndRollingUpgrade(t *testing.T) {
 	if addr == "" {
 		t.Skip("VALKEY_TEST_ADDR not set")
 	}
+	if err := validateValkeyTestAddr(addr, os.Getenv("VALKEY_TEST_ALLOW_REMOTE") == "1"); err != nil {
+		t.Fatal(err)
+	}
 	client := redis.NewClient(&redis.Options{Addr: addr})
-	t.Cleanup(func() { _ = client.Close() })
+	t.Cleanup(func() {
+		_ = client.Del(context.Background(), valkeyRevocationTestKeys...).Err()
+		_ = client.Close()
+	})
 
 	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
 	slots := &directValkeySlots{client: client}
@@ -53,6 +109,15 @@ func TestValkeyLuaParityZeroHGetAllAndRollingUpgrade(t *testing.T) {
 	t.Run("rolling_upgrade", func(t *testing.T) {
 		assertValkeyRollingUpgrade(t, client, slots, now)
 	})
+	t.Run("mixed_version_partial_index", func(t *testing.T) {
+		assertValkeyMixedVersionPartialIndex(t, client, slots, now)
+	})
+	t.Run("expired_subject_drain_over_prune_limit", func(t *testing.T) {
+		assertValkeyExpiredSubjectDrainOverPruneLimit(t, client, slots, now)
+	})
+	t.Run("expired_resume_prune_early_return", func(t *testing.T) {
+		assertValkeyExpiredResumePruneEarlyReturn(t, client, slots, now)
+	})
 	t.Run("zero_hgetall_and_delta_sync_4096", func(t *testing.T) {
 		assertValkeyZeroHGetAllAndDeltaAt4096(t, client, slots, now)
 	})
@@ -62,9 +127,7 @@ func assertValkeyLuaParity(t *testing.T, client *redis.Client, slots redisstore.
 	t.Helper()
 	ctx := context.Background()
 	nowFn := func() time.Time { return now }
-	if err := client.FlushDB(ctx).Err(); err != nil {
-		t.Fatalf("FlushDB: %v", err)
-	}
+	resetValkeyRevocationKeys(t, client)
 	store, err := NewValkeyRevocationStore(ValkeyRevocationConfig{
 		Slots:         slots,
 		WritePin:      redisstore.Pin{Local: 1, Timeout: time.Second},
@@ -100,8 +163,9 @@ func assertValkeyLuaParity(t *testing.T, client *redis.Client, slots redisstore.
 	if err != nil {
 		t.Fatalf("RevokeJTI jti_blocked: %v", err)
 	}
-	if jtiOK || ref.RevokeJTI("jti_blocked", 20*time.Minute) {
-		t.Fatalf("JTI eviction invariant violated: valkey=%v", jtiOK)
+	refOK := ref.RevokeJTI("jti_blocked", 20*time.Minute)
+	if jtiOK || refOK {
+		t.Fatalf("JTI eviction invariant violated: valkey=%v ref=%v", jtiOK, refOK)
 	}
 	snap, err := store.Snapshot(ctx)
 	if err != nil {
@@ -116,9 +180,7 @@ func assertValkeyRollingUpgrade(t *testing.T, client *redis.Client, slots rediss
 	t.Helper()
 	ctx := context.Background()
 	nowFn := func() time.Time { return now }
-	if err := client.FlushDB(ctx).Err(); err != nil {
-		t.Fatalf("FlushDB rolling: %v", err)
-	}
+	resetValkeyRevocationKeys(t, client)
 	store, err := NewValkeyRevocationStore(ValkeyRevocationConfig{
 		Slots:         slots,
 		WritePin:      redisstore.Pin{Local: 1, Timeout: time.Second},
@@ -152,13 +214,152 @@ func assertValkeyRollingUpgrade(t *testing.T, client *redis.Client, slots rediss
 	}
 }
 
+func assertValkeyExpiredSubjectDrainOverPruneLimit(t *testing.T, client *redis.Client, slots redisstore.SlotClientProvider, now time.Time) {
+	t.Helper()
+	ctx := context.Background()
+	nowFn := func() time.Time { return now }
+	resetValkeyRevocationKeys(t, client)
+
+	pipe := client.Pipeline()
+	expiredMs := now.Add(-time.Minute).UnixMilli()
+	for i := range 100 {
+		sub := fmt.Sprintf("sub_expired_%d", i)
+		pipe.HSet(ctx, RevocationSubjectsKey, sub, fmt.Sprintf("%d:0:0", expiredMs))
+		pipe.ZAdd(ctx, RevocationSubjectsExpKey, redis.Z{Score: float64(expiredMs), Member: sub})
+	}
+	if _, err := pipe.Exec(ctx); err != nil {
+		t.Fatalf("seed expired subjects: %v", err)
+	}
+	store, err := NewValkeyRevocationStore(ValkeyRevocationConfig{
+		Slots:         slots,
+		WritePin:      redisstore.Pin{Local: 1, Timeout: time.Second},
+		MaxEntries:    10,
+		ChangesMaxLen: 64,
+		Timeout:       2 * time.Second,
+		Now:           nowFn,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, _, err := store.RevokeJTI(ctx, "jti_after_expired_drain", 10*time.Minute); err != nil || !ok {
+		t.Fatalf("RevokeJTI with >64 expired subjects: ok=%v err=%v", ok, err)
+	}
+}
+
+func assertValkeyMixedVersionPartialIndex(t *testing.T, client *redis.Client, slots redisstore.SlotClientProvider, now time.Time) {
+	t.Helper()
+	ctx := context.Background()
+	nowFn := func() time.Time { return now }
+	resetValkeyRevocationKeys(t, client)
+	store, err := NewValkeyRevocationStore(ValkeyRevocationConfig{
+		Slots:         slots,
+		WritePin:      redisstore.Pin{Local: 1, Timeout: time.Second},
+		MaxEntries:    2,
+		ChangesMaxLen: 64,
+		Timeout:       2 * time.Second,
+		Now:           nowFn,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Seed one indexed subject and inject a legacy unindexed subject with earlier expiry.
+	if _, ok, _, err := store.RevokeSubjectAt(ctx, "sub_indexed", 10*time.Minute, now); err != nil || !ok {
+		t.Fatalf("seed indexed subject: ok=%v err=%v", ok, err)
+	}
+	if err := client.HSet(ctx, RevocationSubjectsKey, "sub_legacy_unindexed", fmt.Sprintf("%d:0:0", now.Add(2*time.Minute).UnixMilli())).Err(); err != nil {
+		t.Fatalf("seed legacy unindexed subject: %v", err)
+	}
+	// New subject with 5m TTL should rebuild index and evict sub_legacy_unindexed (2m), NOT reject against sub_indexed (10m).
+	if _, ok, _, err := store.RevokeSubjectAt(ctx, "sub_new_5m", 5*time.Minute, now); err != nil || !ok {
+		t.Fatalf("RevokeSubjectAt with partial subject index: ok=%v err=%v", ok, err)
+	}
+	if exists, err := client.HExists(ctx, RevocationSubjectsKey, "sub_legacy_unindexed").Result(); err != nil || exists {
+		t.Fatalf("expected sub_legacy_unindexed evicted after partial-index rebuild: exists=%v err=%v", exists, err)
+	}
+
+	// Repeat for JTIs: seed one indexed JTI and inject a legacy unindexed JTI with earlier expiry.
+	resetValkeyRevocationKeys(t, client)
+	if ok, _, err := store.RevokeJTI(ctx, "jti_indexed", 10*time.Minute); err != nil || !ok {
+		t.Fatalf("seed indexed jti: ok=%v err=%v", ok, err)
+	}
+	if err := client.HSet(ctx, RevocationJTIsKey, "jti_legacy_unindexed", fmt.Sprintf("%d", now.Add(2*time.Minute).UnixMilli())).Err(); err != nil {
+		t.Fatalf("seed legacy unindexed jti: %v", err)
+	}
+	if ok, _, err := store.RevokeJTI(ctx, "jti_new_5m", 5*time.Minute); err != nil || !ok {
+		t.Fatalf("RevokeJTI with partial jti index: ok=%v err=%v", ok, err)
+	}
+	if exists, err := client.HExists(ctx, RevocationJTIsKey, "jti_legacy_unindexed").Result(); err != nil || exists {
+		t.Fatalf("expected jti_legacy_unindexed evicted after partial-index rebuild: exists=%v err=%v", exists, err)
+	}
+}
+
+func assertValkeyExpiredResumePruneEarlyReturn(t *testing.T, client *redis.Client, slots redisstore.SlotClientProvider, now time.Time) {
+	t.Helper()
+	ctx := context.Background()
+	curNow := now
+	nowFn := func() time.Time { return curNow }
+	resetValkeyRevocationKeys(t, client)
+
+	seedStore, err := NewValkeyRevocationStore(ValkeyRevocationConfig{
+		Slots: slots, WritePin: redisstore.Pin{Local: 1, Timeout: time.Second},
+		MaxEntries: 4, ChangesMaxLen: 64, Timeout: 2 * time.Second, Now: nowFn,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _, err := seedStore.UnrevokeSubjectAt(ctx, "res_short", time.Minute, curNow); err != nil || !ok {
+		t.Fatalf("seed res_short: ok=%v err=%v", ok, err)
+	}
+	if _, ok, _, err := seedStore.UnrevokeSubjectAt(ctx, "res_long_1", 10*time.Minute, curNow); err != nil || !ok {
+		t.Fatalf("seed res_long_1: ok=%v err=%v", ok, err)
+	}
+	_, ok, prevEpoch, err := seedStore.UnrevokeSubjectAt(ctx, "res_long_2", 10*time.Minute, curNow)
+	if err != nil || !ok {
+		t.Fatalf("seed res_long_2: ok=%v err=%v", ok, err)
+	}
+	denylist := NewRevocationDenylist(4, nowFn)
+	syncer, err := NewRevocationSyncer(RevocationSyncConfig{
+		Store: seedStore, Denylist: denylist, SyncInterval: time.Second, StaleThreshold: 5 * time.Second,
+		Metrics: NewRevocationMetrics(), Now: nowFn,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syncer.Hydrate(ctx); err != nil {
+		t.Fatalf("Hydrate: %v", err)
+	}
+
+	curNow = curNow.Add(2 * time.Minute)
+	capStore, err := NewValkeyRevocationStore(ValkeyRevocationConfig{
+		Slots: slots, WritePin: redisstore.Pin{Local: 1, Timeout: time.Second},
+		MaxEntries: 2, ChangesMaxLen: 64, Timeout: 2 * time.Second, Now: nowFn,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, ok, newEpoch, err := capStore.UnrevokeSubjectAt(ctx, "res_rejected", 5*time.Minute, curNow)
+	if err != nil || ok {
+		t.Fatalf("expected capacity rejection after pruning expired resume: ok=%v err=%v", ok, err)
+	}
+	if newEpoch <= prevEpoch {
+		t.Fatalf("expected epoch bump when expired resume pruned before early return: prev=%d new=%d", prevEpoch, newEpoch)
+	}
+	if err := syncer.SyncOnce(ctx); err != nil {
+		t.Fatalf("SyncOnce after expired resume prune: %v", err)
+	}
+	denylist.mu.RLock()
+	_, stillPresent := denylist.resumedAt["res_short"]
+	denylist.mu.RUnlock()
+	if stillPresent {
+		t.Fatal("expected delta consumer to prune expired res_short on cleanup event")
+	}
+}
+
 func assertValkeyZeroHGetAllAndDeltaAt4096(t *testing.T, client *redis.Client, slots redisstore.SlotClientProvider, now time.Time) {
 	t.Helper()
 	ctx := context.Background()
 	nowFn := func() time.Time { return now }
-	if err := client.FlushDB(ctx).Err(); err != nil {
-		t.Fatalf("FlushDB cap4096: %v", err)
-	}
+	resetValkeyRevocationKeys(t, client)
 	capStore, err := NewValkeyRevocationStore(ValkeyRevocationConfig{
 		Slots:         slots,
 		WritePin:      redisstore.Pin{Local: 1, Timeout: time.Second},
@@ -246,53 +447,5 @@ func assertNoHGetAllStat(t *testing.T, client *redis.Client, phase string) {
 	}
 	if strings.Contains(stats, "cmdstat_hgetall:") {
 		t.Fatalf("expected ZERO HGETALL calls during %s, got commandstats:\n%s", phase, stats)
-	}
-}
-
-func BenchmarkValkeyRevokeSubjectAt4096(b *testing.B) {
-	addr := strings.TrimSpace(os.Getenv("VALKEY_TEST_ADDR"))
-	if addr == "" {
-		b.Skip("VALKEY_TEST_ADDR not set")
-	}
-	client := redis.NewClient(&redis.Options{Addr: addr})
-	b.Cleanup(func() { _ = client.Close() })
-	ctx := context.Background()
-	if err := client.FlushDB(ctx).Err(); err != nil {
-		b.Fatal(err)
-	}
-
-	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
-	nowFn := func() time.Time { return now }
-	slots := &directValkeySlots{client: client}
-	store, err := NewValkeyRevocationStore(ValkeyRevocationConfig{
-		Slots:         slots,
-		WritePin:      redisstore.Pin{Local: 1, Timeout: time.Second},
-		MaxEntries:    DefaultDenylistMaxEntries,
-		ChangesMaxLen: DefaultRevocationChangesMaxLen,
-		Timeout:       5 * time.Second,
-		Now:           nowFn,
-	})
-	if err != nil {
-		b.Fatal(err)
-	}
-	pipe := client.Pipeline()
-	for i := range 2048 {
-		exp := now.Add(time.Duration(60+i) * time.Second).UnixMilli()
-		pipe.HSet(ctx, RevocationSubjectsKey, fmt.Sprintf("sub_%d", i), fmt.Sprintf("%d:0:0", exp))
-		pipe.ZAdd(ctx, RevocationSubjectsExpKey, redis.Z{Score: float64(exp), Member: fmt.Sprintf("sub_%d", i)})
-		pipe.HSet(ctx, RevocationJTIsKey, fmt.Sprintf("jti_%d", i), strconv.FormatInt(exp, 10))
-		pipe.ZAdd(ctx, RevocationJTIsExpKey, redis.Z{Score: float64(exp), Member: fmt.Sprintf("jti_%d", i)})
-	}
-	if _, err := pipe.Exec(ctx); err != nil {
-		b.Fatal(err)
-	}
-
-	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; b.Loop(); i++ {
-		ttl := time.Duration(10000+i) * time.Second
-		if _, ok, _, err := store.RevokeSubjectAt(ctx, fmt.Sprintf("bench_sub_%d", i), ttl, now); err != nil || !ok {
-			b.Fatalf("RevokeSubjectAt %d: ok=%v err=%v", i, ok, err)
-		}
 	}
 }

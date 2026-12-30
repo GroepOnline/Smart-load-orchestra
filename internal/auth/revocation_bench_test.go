@@ -4,6 +4,9 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"os"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -223,4 +226,56 @@ func newBenchFakeRevocationValkey(b *testing.B, now func() time.Time, total int)
 		_ = ln.Close()
 	})
 	return f
+}
+
+func BenchmarkValkeyRevokeSubjectAt4096(b *testing.B) {
+	addr := strings.TrimSpace(os.Getenv("VALKEY_TEST_ADDR"))
+	if addr == "" {
+		b.Skip("VALKEY_TEST_ADDR not set")
+	}
+	if err := validateValkeyTestAddr(addr, os.Getenv("VALKEY_TEST_ALLOW_REMOTE") == "1"); err != nil {
+		b.Fatal(err)
+	}
+	client := redis.NewClient(&redis.Options{Addr: addr})
+	b.Cleanup(func() {
+		_ = client.Del(context.Background(), valkeyRevocationTestKeys...).Err()
+		_ = client.Close()
+	})
+	ctx := context.Background()
+	resetValkeyRevocationKeys(b, client)
+
+	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+	nowFn := func() time.Time { return now }
+	slots := &directValkeySlots{client: client}
+	store, err := NewValkeyRevocationStore(ValkeyRevocationConfig{
+		Slots:         slots,
+		WritePin:      redisstore.Pin{Local: 1, Timeout: time.Second},
+		MaxEntries:    DefaultDenylistMaxEntries,
+		ChangesMaxLen: DefaultRevocationChangesMaxLen,
+		Timeout:       5 * time.Second,
+		Now:           nowFn,
+	})
+	if err != nil {
+		b.Fatal(err)
+	}
+	pipe := client.Pipeline()
+	for i := range 2048 {
+		exp := now.Add(time.Duration(60+i) * time.Second).UnixMilli()
+		pipe.HSet(ctx, RevocationSubjectsKey, fmt.Sprintf("sub_%d", i), fmt.Sprintf("%d:0:0", exp))
+		pipe.ZAdd(ctx, RevocationSubjectsExpKey, redis.Z{Score: float64(exp), Member: fmt.Sprintf("sub_%d", i)})
+		pipe.HSet(ctx, RevocationJTIsKey, fmt.Sprintf("jti_%d", i), strconv.FormatInt(exp, 10))
+		pipe.ZAdd(ctx, RevocationJTIsExpKey, redis.Z{Score: float64(exp), Member: fmt.Sprintf("jti_%d", i)})
+	}
+	if _, err := pipe.Exec(ctx); err != nil {
+		b.Fatal(err)
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; b.Loop(); i++ {
+		ttl := time.Duration(10000+i) * time.Second
+		if _, ok, _, err := store.RevokeSubjectAt(ctx, fmt.Sprintf("bench_sub_%d", i), ttl, now); err != nil || !ok {
+			b.Fatalf("RevokeSubjectAt %d: ok=%v err=%v", i, ok, err)
+		}
+	}
 }
