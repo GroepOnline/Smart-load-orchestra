@@ -398,6 +398,7 @@ type DecisionTrace struct {
 	Candidates     []TraceCandidate `json:"candidates"`
 	TierEscalation bool             `json:"tier_escalation"`
 	Impact         *TraceImpact     `json:"impact,omitempty"`
+	Scheduling     *TraceScheduling `json:"scheduling,omitempty"`
 }
 
 // TraceImpact records why impact-based execution selected a full run or

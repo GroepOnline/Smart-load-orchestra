@@ -53,7 +53,13 @@ func (s *systemService) ListSystems(ctx context.Context, cursor string, limit in
 func (s *systemService) CreateSystem(ctx context.Context, opts MutateOptions, sys domain.System) (domain.System, int64, error) {
 	return createEntity(ctx, s.svc, domain.KindSystem, opts, sys, func(v *domain.System) *domain.Envelope { return &v.Envelope },
 		func(ctx context.Context, created domain.System) error {
-			return s.svc.syncSystemProjection(ctx, "", created)
+			if err := s.svc.syncSystemProjection(ctx, "", created); err != nil {
+				return err
+			}
+			if created.Status == domain.SystemOnline {
+				s.svc.NotifyPoolBacklogWake(ctx, created.PoolID)
+			}
+			return nil
 		})
 }
 
@@ -76,7 +82,13 @@ func (s *systemService) PutSystem(ctx context.Context, id string, opts MutateOpt
 	}
 	return putEntity(ctx, s.svc, domain.KindSystem, id, opts, sys, func(v *domain.System) *domain.Envelope { return &v.Envelope },
 		func(ctx context.Context, prev, next domain.System) error {
-			return s.svc.syncUpdatedSystemProjection(ctx, prev, next)
+			if err := s.svc.syncUpdatedSystemProjection(ctx, prev, next); err != nil {
+				return err
+			}
+			if next.Status == domain.SystemOnline && (prev.Status != domain.SystemOnline || next.MaxConcurrency > prev.MaxConcurrency || next.PoolID != prev.PoolID) {
+				s.svc.NotifyPoolBacklogWake(ctx, next.PoolID)
+			}
+			return nil
 		}, guard)
 }
 
@@ -173,6 +185,9 @@ func (s *systemService) executeSystemTransition(ctx context.Context, opts Mutate
 		}
 		if err := s.svc.emitEventWithID(ctx, sagaEventID(opts, "system:"+string(event), id), "system."+string(event), id, &sys.ID, nil, systemTransitionEventData(event, sys, opts, requiredRev)); err != nil {
 			return out, err
+		}
+		if sys.Status == domain.SystemOnline {
+			s.svc.NotifyPoolBacklogWake(ctx, sys.PoolID)
 		}
 	}
 	return idemOutcome[AcceptedResult]{Value: AcceptedResult{ID: id, State: string(sys.Status)}, Status: 202}, nil

@@ -70,7 +70,11 @@ func (s *reconciliationService) reconcileTerminalAttempt(ctx context.Context, at
 	if err := s.svc.reconcileCanonicalJob(ctx, att); err != nil {
 		return err
 	}
-	return s.svc.emitAttemptCompleted(ctx, att)
+	if err := s.svc.emitAttemptCompleted(ctx, att); err != nil {
+		return err
+	}
+	s.svc.wakePoolCapacity(ctx, att.PoolID)
+	return nil
 }
 
 func (s *reconciliationService) reconcileCanonicalAttempt(ctx context.Context, att Attempt) error {
@@ -214,6 +218,11 @@ func (s *reconciliationService) reconcileCanonicalJob(ctx context.Context, att A
 		}
 		return err
 	}
+	if att.State == domain.AttemptCancelled {
+		if handled, err := s.svc.maybeRequeuePreemptedVictim(ctx, job, revision, att); handled || err != nil {
+			return err
+		}
+	}
 	expected := domain.JobState(att.State)
 	oldAdmissionClass := nodeJobAdmissionClass(job.State)
 	if err := advanceJobTerminalLifecycle(&job, att); err != nil {
@@ -248,6 +257,134 @@ type jobAdmissionSaver interface {
 
 type scheduleBufferedWaitWaker interface {
 	WakeSchedulesForJob(ctx context.Context, jobID string) (int, error)
+}
+
+type poolCapacityWaker interface {
+	SignalPoolCapacityWake(ctx context.Context, poolID string) error
+}
+
+type poolPreemptionStore interface {
+	LoadAttemptPreemption(ctx context.Context, poolID, attemptID string) (redisstore.PreemptionRecord, bool, error)
+	CompleteAttemptPreemption(ctx context.Context, poolID, attemptID, jobID string, nextGen, preemptCount int64) error
+	EnqueuePoolBacklog(ctx context.Context, poolID, jobID, tenantID string, priority int64, frontOfTier bool) (bool, error)
+}
+
+func (s *reconciliationService) wakePoolCapacity(ctx context.Context, poolID string) {
+	if poolID == "" {
+		return
+	}
+	if s.svc.deps.OnPoolCapacityWake != nil {
+		s.svc.deps.OnPoolCapacityWake(ctx, poolID)
+		return
+	}
+	if waker, ok := s.svc.deps.Entities.(poolCapacityWaker); ok {
+		_ = waker.SignalPoolCapacityWake(ctx, poolID)
+	}
+}
+
+func (s *reconciliationService) attemptHasActivePreemption(ctx context.Context, poolID, attemptID string) (bool, error) {
+	ps, ok := s.svc.deps.Entities.(poolPreemptionStore)
+	if !ok {
+		return false, nil
+	}
+	_, found, err := ps.LoadAttemptPreemption(ctx, poolID, attemptID)
+	return found, err
+}
+
+func requeuePreemptedJob(job *domain.Job) error {
+	switch job.State {
+	case domain.JobQueued:
+		return nil
+	case domain.JobDispatching, domain.JobReconciling:
+		return job.Apply(domain.JobRequeue)
+	case domain.JobRunning:
+		if err := job.Apply(domain.JobLoseLease); err != nil {
+			return err
+		}
+		return job.Apply(domain.JobRequeue)
+	default:
+		return fmt.Errorf("nodeapi: cannot requeue preempted job %q from state %q", job.ID, job.State)
+	}
+}
+
+func (s *reconciliationService) maybeRequeuePreemptedVictim(ctx context.Context, job domain.Job, revision int64, att Attempt) (bool, error) {
+	ps, ok := s.svc.deps.Entities.(poolPreemptionStore)
+	if !ok {
+		return false, nil
+	}
+	poolID := att.PoolID
+	if poolID == "" {
+		poolID = job.PoolID
+	}
+	if poolID == "" {
+		return false, nil
+	}
+	rec, found, err := ps.LoadAttemptPreemption(ctx, poolID, att.ID)
+	if err != nil {
+		return false, fmt.Errorf("nodeapi: load preemption record for attempt %q: %w", att.ID, err)
+	}
+	if !found {
+		return false, nil
+	}
+	oldAdmissionClass := nodeJobAdmissionClass(job.State)
+	prevState := job.State
+	if err := requeuePreemptedJob(&job); err != nil {
+		return true, err
+	}
+	if job.State != prevState {
+		job.Revision = revision + 1
+		job.UpdatedAt = s.svc.deps.Clock.Now().UTC()
+		if err := job.Validate(); err != nil {
+			return true, fmt.Errorf("nodeapi: preempted job %q requeue is invalid: %w", job.ID, err)
+		}
+		updated, err := json.Marshal(job)
+		if err != nil {
+			return true, err
+		}
+		saver, ok := s.svc.deps.Entities.(jobAdmissionSaver)
+		if !ok {
+			return true, fmt.Errorf("nodeapi: entity store does not support atomic job admission reconciliation")
+		}
+		if _, err := saver.SaveJobAdmission(ctx, updated, revision, job.TenantID, oldAdmissionClass, nodeJobAdmissionClass(domain.JobQueued)); err != nil {
+			return true, fmt.Errorf("nodeapi: save requeued victim job %q: %w", job.ID, err)
+		}
+	}
+	if err := ps.CompleteAttemptPreemption(ctx, poolID, att.ID, job.ID, rec.NextGeneration, rec.PreemptCount); err != nil {
+		return true, fmt.Errorf("nodeapi: complete attempt preemption %q: %w", att.ID, err)
+	}
+	if _, err := ps.EnqueuePoolBacklog(ctx, poolID, job.ID, job.TenantID, job.Priority, true); err != nil {
+		return true, fmt.Errorf("nodeapi: re-enqueue preempted victim %q: %w", job.ID, err)
+	}
+	s.svc.emitPreemptionRequeued(ctx, job, att, poolID, rec)
+	return true, nil
+}
+
+func (s *reconciliationService) emitPreemptionRequeued(ctx context.Context, job domain.Job, att Attempt, poolID string, rec redisstore.PreemptionRecord) {
+	if s.svc.deps.Outbox == nil {
+		return
+	}
+	now := s.svc.deps.Clock.Now().UTC()
+	eventID := domain.DeterministicEntityID(domain.KindEvent, "nodeapi-preemption-requeued-v1", att.ID, fmt.Sprintf("%d", rec.NextGeneration))
+	ev := domain.Event{
+		ID:            eventID,
+		SchemaVersion: domain.SchemaV1,
+		Revision:      1,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+		Type:          "job.preemption.requeued",
+		Shard:         s.svc.shardFor(job.ID),
+		FromSystemID:  &att.SystemID,
+		Data: map[string]any{
+			"pool_id":          poolID,
+			"job_id":           job.ID,
+			"attempt_id":       att.ID,
+			"preemptor_job_id": rec.PreemptorJobID,
+			"next_generation":  rec.NextGeneration,
+			"preempt_count":    rec.PreemptCount,
+			"front_of_tier":    true,
+		},
+	}
+	_ = s.svc.deps.Outbox.Append(ctx, ev)
 }
 
 func (s *reconciliationService) wakeBufferedSchedulesForJob(ctx context.Context, jobID string) {

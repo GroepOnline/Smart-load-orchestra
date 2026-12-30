@@ -8,6 +8,7 @@ type jobAdmissionStore struct{ store *EntityStore }
 type controlAuxStore struct{ store *EntityStore }
 type journalProjectionStore struct{ store *EntityStore }
 type poolScheduleIndexStore struct{ store *EntityStore }
+type poolBacklogStore struct{ store *EntityStore }
 type tenantQuotaIndexStore struct{ store *EntityStore }
 
 func (s *EntityStore) initCollaborators() {
@@ -19,5 +20,6 @@ func (s *EntityStore) initCollaborators() {
 	s.controlAuxStore = controlAuxStore{store: s}
 	s.journalProjectionStore = journalProjectionStore{store: s}
 	s.poolScheduleIndexStore = poolScheduleIndexStore{store: s}
+	s.poolBacklogStore = poolBacklogStore{store: s}
 	s.tenantQuotaIndexStore = tenantQuotaIndexStore{store: s}
 }

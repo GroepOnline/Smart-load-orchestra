@@ -77,10 +77,11 @@ func introspectorFromEnv(cfg controlPlaneFile, client auth.Doer, denylist *auth.
 }
 
 type dpopReplayOptions struct {
-	plane   string
-	pin     redisstore.SlotClientProvider
-	store   auth.DPoPReplayStore
-	metrics *auth.DPoPReplayMetrics
+	plane      string
+	pin        redisstore.SlotClientProvider
+	store      auth.DPoPReplayStore
+	metrics    *auth.DPoPReplayMetrics
+	onPoolWake func(context.Context, string)
 }
 
 func mergeDPoPReplayOptions(plane string, pin redisstore.SlotClientProvider, opts ...dpopReplayOptions) dpopReplayOptions {
@@ -219,7 +220,8 @@ func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider,
 	if pin == nil {
 		return nodePlaneRuntime{}, fmt.Errorf("node plane requires a Valkey durability pin")
 	}
-	authenticator, err := nodePlaneAuthenticator(cfg, contract, denylist, mergeDPoPReplayOptions(domain.Node, pin, opts...))
+	mergedOpts := mergeDPoPReplayOptions(domain.Node, pin, opts...)
+	authenticator, err := nodePlaneAuthenticator(cfg, contract, denylist, mergedOpts)
 	if err != nil {
 		return nodePlaneRuntime{}, err
 	}
@@ -229,6 +231,7 @@ func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider,
 	if err != nil {
 		return nodePlaneRuntime{}, err
 	}
+	deps.OnPoolCapacityWake = mergedOpts.onPoolWake
 	svc, err := nodeapi.NewService(nodeapi.Config{
 		AcceptLeaseTTL:          time.Duration(contract.AcceptTTLMS) * time.Millisecond,
 		RunningLeaseTTL:         time.Duration(contract.RunningLeaseTTLMS) * time.Millisecond,
@@ -441,7 +444,11 @@ func attachPlaneHandler(ctx context.Context, handlers *planeHandlers, plane, con
 		if len(contracts) == 0 {
 			return fmt.Errorf("node plane requires the offline contract")
 		}
-		runtime, err := buildNodePlaneRuntime(controlConfig, pin, contracts[0], logger, handlers.denylist, dpopOpts)
+		nodeOpts := dpopOpts
+		if handlers.controlService != nil {
+			nodeOpts.onPoolWake = handlers.controlService.NotifyPoolBacklogWake
+		}
+		runtime, err := buildNodePlaneRuntime(controlConfig, pin, contracts[0], logger, handlers.denylist, nodeOpts)
 		if err != nil {
 			return err
 		}

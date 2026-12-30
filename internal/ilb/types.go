@@ -1,10 +1,8 @@
 package ilb
 
 import (
-	"errors"
 	"fmt"
 	"math"
-	"slices"
 	"strings"
 )
 
@@ -337,6 +335,8 @@ type SystemInput struct {
 type JobInput struct {
 	ID                   string
 	PoolID               string
+	TenantID             string
+	Priority             int64
 	SourceClass          string
 	SourceInflight       int64
 	RequiredIsolation    string
@@ -370,6 +370,8 @@ type RuleInput struct {
 	WeightOverrides *Weights
 	// TierHysteresis overrides the policy trace penalty per escalated tier.
 	TierHysteresis *float64
+	// Preemption enables graceful preemption of lower-priority attempts when saturated.
+	Preemption bool
 }
 
 // ScheduleInput bundles one placement request.
@@ -452,46 +454,3 @@ type Decision struct {
 	Winners []ScoredCandidate
 	Trace   DecisionTrace
 }
-
-// ErrAdmission marks job rejection at the admission gate, before scoring.
-var ErrAdmission = errors.New("admission gate rejected the job")
-
-// ErrDeadSelector marks a selector that matched zero eligible systems.
-var ErrDeadSelector = errors.New("dead selector: no eligible online systems")
-
-// AdmissionError is the typed admission-gate failure.
-type AdmissionError struct {
-	JobID   string
-	Reasons []string
-}
-
-func (e *AdmissionError) Error() string {
-	return fmt.Sprintf("job %s failed admission: %s", e.JobID, strings.Join(e.Reasons, ", "))
-}
-
-// Is reports whether the error is an admission rejection.
-func (e *AdmissionError) Is(target error) bool { return target == ErrAdmission }
-
-// DeadSelectorError is the typed dead-selector alarm carrying the aggregated
-// rejection reasons that emptied the candidate set.
-type DeadSelectorError struct {
-	JobID   string
-	PoolID  string
-	Reasons map[string]int
-}
-
-func (e *DeadSelectorError) Error() string {
-	keys := make([]string, 0, len(e.Reasons))
-	for reason := range e.Reasons {
-		keys = append(keys, reason)
-	}
-	slices.Sort(keys)
-	parts := make([]string, 0, len(keys))
-	for _, reason := range keys {
-		parts = append(parts, fmt.Sprintf("%s(x%d)", reason, e.Reasons[reason]))
-	}
-	return fmt.Sprintf("dead selector for job %s in pool %s: %s", e.JobID, e.PoolID, strings.Join(parts, ", "))
-}
-
-// Is reports whether the error is a dead-selector alarm.
-func (e *DeadSelectorError) Is(target error) bool { return target == ErrDeadSelector }

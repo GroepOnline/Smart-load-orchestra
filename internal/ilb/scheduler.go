@@ -358,7 +358,12 @@ func (s Scheduler) Schedule(in ScheduleInput) (Decision, error) {
 	dec.Trace.Candidates = evaluated
 
 	if !foundTier {
-		return dec, &DeadSelectorError{JobID: in.Job.ID, PoolID: in.Pool.ID, Reasons: aggregateRejections(evaluated)}
+		return dec, &DeadSelectorError{
+			JobID:               in.Job.ID,
+			PoolID:              in.Pool.ID,
+			Reasons:             aggregateRejections(evaluated),
+			TransientSaturation: hasTransientSaturationCandidate(evaluated),
+		}
 	}
 
 	dec.Chosen, dec.Winners = selectChosenAndWinners(evaluated, chosenTier, chosenCount, policy.TopKPerBudget)

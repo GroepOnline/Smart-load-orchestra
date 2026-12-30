@@ -41,6 +41,18 @@ type Config struct {
 	JobDepsSafetySweepInterval time.Duration
 	// MaxWorkflowSteps caps steps per workflow_template (0 = defaultMaxWorkflowSteps).
 	MaxWorkflowSteps int
+	// BacklogAgeStep is the wait duration per +1 anti-starvation priority boost (0 = 30s).
+	BacklogAgeStep time.Duration
+	// BacklogMaxAgeBoost caps the wait-age priority boost (0 = 100).
+	BacklogMaxAgeBoost int64
+	// BacklogPerTenantLimit caps candidates loaded per tenant per drain pass (0 = 16).
+	BacklogPerTenantLimit int
+	// BacklogBatchLimit caps total backlog candidates evaluated per pool drain pass (0 = 64).
+	BacklogBatchLimit int
+	// PreemptionMinRuntimeGrace protects recently started attempts from preemption (0 = 15s).
+	PreemptionMinRuntimeGrace time.Duration
+	// PreemptionMaxPerJob caps how many times one job may be preempted (0 = 3).
+	PreemptionMaxPerJob int64
 }
 
 func (c Config) validateDurableTunables() error {
@@ -67,6 +79,9 @@ func (c Config) validateDurableTunables() error {
 	}
 	if c.MaxWorkflowSteps < 0 || c.MaxWorkflowSteps > domain.MaxWorkflowSteps {
 		return fmt.Errorf("control: MaxWorkflowSteps must be between 0 and %d", domain.MaxWorkflowSteps)
+	}
+	if c.BacklogAgeStep < 0 || c.BacklogMaxAgeBoost < 0 || c.BacklogPerTenantLimit < 0 || c.BacklogBatchLimit < 0 || c.PreemptionMinRuntimeGrace < 0 || c.PreemptionMaxPerJob < 0 {
+		return errors.New("control: backlog and preemption tunables must be >= 0")
 	}
 	return nil
 }
@@ -220,6 +235,18 @@ type AuxStore interface {
 	ClearScheduleBufferedWait(ctx context.Context, scheduleID string) error
 	WakeSchedulesForJob(ctx context.Context, jobID string) (int, error)
 	ScanBufferedWaitScheduleIDs(ctx context.Context, cursor string, limit int) ([]string, string, error)
+	EnqueuePoolBacklog(ctx context.Context, poolID, jobID, tenantID string, priority int64, frontOfTier bool) (bool, error)
+	RemovePoolBacklog(ctx context.Context, poolID, jobID, tenantID string) (bool, error)
+	ListPoolBacklogCandidates(ctx context.Context, poolID string, perTenantLimit, totalLimit int) ([]redisstore.PoolBacklogEntry, error)
+	ClearActiveBacklogPoolIfEmpty(ctx context.Context, poolID string) error
+	SignalPoolCapacityWake(ctx context.Context, poolID string) error
+	PopPoolCapacityWakes(ctx context.Context, limit int) ([]string, error)
+	ListActiveBacklogPools(ctx context.Context, limit int) ([]string, error)
+	RecordAttemptPreemption(ctx context.Context, poolID, attemptID string, rec redisstore.PreemptionRecord) (bool, error)
+	LoadAttemptPreemption(ctx context.Context, poolID, attemptID string) (redisstore.PreemptionRecord, bool, error)
+	CompleteAttemptPreemption(ctx context.Context, poolID, attemptID, jobID string, nextGen, preemptCount int64) error
+	LoadJobBacklogState(ctx context.Context, poolID, jobID string) (redisstore.JobBacklogState, error)
+	ListActiveAttempts(ctx context.Context, cursor string, limit int) ([]json.RawMessage, string, error)
 }
 
 // IdempotencyStore captures the 2-phase Idempotency-Key persistence operations;

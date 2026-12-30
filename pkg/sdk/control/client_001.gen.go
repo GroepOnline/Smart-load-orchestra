@@ -11,6 +11,17 @@ import (
 	"strings"
 )
 
+// NewCancelPullRequestJobsRequest calls the generic CancelPullRequestJobs builder with application/json body
+func NewCancelPullRequestJobsRequest(server string, params *CancelPullRequestJobsParams, body CancelPullRequestJobsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCancelPullRequestJobsRequestWithBody(server, params, "application/json", bodyReader)
+}
+
 // NewCancelPullRequestJobsRequestWithBody constructs an http.Request for the CancelPullRequestJobs method, with any body, and a specified content type
 func NewCancelPullRequestJobsRequestWithBody(server string, params *CancelPullRequestJobsParams, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
@@ -11970,14 +11981,4 @@ func (r EvaluateRuleResponse) GetApplicationproblemJSON422() *Unprocessable {
 // GetApplicationproblemJSON503 returns the response for an HTTP 503 `application/problem+json` response
 func (r EvaluateRuleResponse) GetApplicationproblemJSON503() *IntrospectionUnavailable {
 	return r.ApplicationproblemJSON503
-}
-
-// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
-func (r EvaluateRuleResponse) GetApplicationproblemJSONDefault() *UnexpectedError {
-	return r.ApplicationproblemJSONDefault
-}
-
-// GetBody returns the raw response body bytes
-func (r EvaluateRuleResponse) GetBody() []byte {
-	return r.Body
 }

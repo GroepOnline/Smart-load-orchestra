@@ -219,9 +219,10 @@ type Dependencies struct {
 	Presigner         ArtifactPresigner
 	ArtifactVerifier  ArtifactVerifier
 	DownloadPresigner telemetryapi.ArtifactDownloadPresigner
-	Credentials       DynamicCredentialBroker
-	Clock             domain.Clock
-	IDs               *domain.ULIDGenerator
+	Credentials        DynamicCredentialBroker
+	Clock              domain.Clock
+	IDs                *domain.ULIDGenerator
+	OnPoolCapacityWake func(ctx context.Context, poolID string)
 }
 
 // PopulateCoreStores initializes any unset standard Valkey-backed Idempotency,

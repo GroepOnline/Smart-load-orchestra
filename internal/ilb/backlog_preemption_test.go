@@ -1,0 +1,183 @@
+package ilb
+
+import (
+	"errors"
+	"testing"
+)
+
+func TestDeadSelectorTransientSaturationClassification(t *testing.T) {
+	sched, err := NewScheduler(PolicyConfig{
+		EWMADecay:     0.2,
+		PeakDecay:     0.5,
+		DiscountGamma: 0.9,
+		Weights:       Weights{Fit: 1, Load: 1, Health: 1},
+		PSILimits:     PSILimits{CPUAvg10: 50_000_000},
+		FitSaturation: 2,
+	})
+	if err != nil {
+		t.Fatalf("NewScheduler: %v", err)
+	}
+	baseJob := JobInput{
+		ID:                "job_01J0000000000000000000001",
+		PoolID:            "polp_01J0000000000000000000001",
+		TenantID:          "tenant-a",
+		Priority:          50,
+		HandoffMode:       HandoffJITEphemeral,
+		RequiredIsolation: "container",
+		Resources:         Resources{CPUMillis: 1000, MemoryBytes: 1 << 30},
+		EstimatedUnits:    10,
+	}
+	pool := PoolInput{ID: baseJob.PoolID, Tiers: []PoolTier{{Tier: 0, Placement: PlacementSpread}}}
+
+	t.Run("empty pool is permanent", func(t *testing.T) {
+		_, err := sched.Schedule(ScheduleInput{Job: baseJob, Pool: pool, Systems: nil, NowMs: 1000})
+		var dse *DeadSelectorError
+		if !errors.As(err, &dse) || dse.TransientSaturation {
+			t.Fatalf("got err=%v, want DeadSelectorError with TransientSaturation=false", err)
+		}
+	})
+
+	t.Run("at_capacity system is transient", func(t *testing.T) {
+		sys := SystemInput{
+			ID:                 "sys_01J0000000000000000000001",
+			PoolID:             baseJob.PoolID,
+			Status:             StatusOnline,
+			Resources:          Resources{CPUMillis: 4000, MemoryBytes: 8 << 30},
+			MaxConcurrency:     2,
+			InFlight:           2,
+			SupportedIsolation: []string{"container"},
+			HandoffModes:       []string{HandoffJITEphemeral},
+		}
+		_, err := sched.Schedule(ScheduleInput{Job: baseJob, Pool: pool, Systems: []SystemInput{sys}, NowMs: 1000})
+		var dse *DeadSelectorError
+		if !errors.As(err, &dse) || !dse.TransientSaturation {
+			t.Fatalf("got err=%v, want DeadSelectorError with TransientSaturation=true", err)
+		}
+	})
+
+	t.Run("psi overloaded system is transient", func(t *testing.T) {
+		sys := SystemInput{
+			ID:                 "sys_01J0000000000000000000001",
+			PoolID:             baseJob.PoolID,
+			Status:             StatusOnline,
+			Resources:          Resources{CPUMillis: 4000, MemoryBytes: 8 << 30},
+			MaxConcurrency:     2,
+			InFlight:           0,
+			PSI:                PSI{CPUAvg10: 80_000_000, AsOfMs: 900},
+			SupportedIsolation: []string{"container"},
+			HandoffModes:       []string{HandoffJITEphemeral},
+		}
+		_, err := sched.Schedule(ScheduleInput{Job: baseJob, Pool: pool, Systems: []SystemInput{sys}, NowMs: 1000})
+		var dse *DeadSelectorError
+		if !errors.As(err, &dse) || !dse.TransientSaturation {
+			t.Fatalf("got err=%v, want DeadSelectorError with TransientSaturation=true", err)
+		}
+	})
+
+	t.Run("unsupported isolation even when at capacity is permanent", func(t *testing.T) {
+		sys := SystemInput{
+			ID:                 "sys_01J0000000000000000000001",
+			PoolID:             baseJob.PoolID,
+			Status:             StatusOnline,
+			Resources:          Resources{CPUMillis: 4000, MemoryBytes: 8 << 30},
+			MaxConcurrency:     2,
+			InFlight:           2,
+			SupportedIsolation: []string{"microvm"},
+			HandoffModes:       []string{HandoffJITEphemeral},
+		}
+		_, err := sched.Schedule(ScheduleInput{Job: baseJob, Pool: pool, Systems: []SystemInput{sys}, NowMs: 1000})
+		var dse *DeadSelectorError
+		if !errors.As(err, &dse) || dse.TransientSaturation {
+			t.Fatalf("got err=%v, want DeadSelectorError with TransientSaturation=false", err)
+		}
+	})
+}
+
+func TestOrderBacklogCandidatesFairShareAndAging(t *testing.T) {
+	cfg := BacklogOrderConfig{AgeStepMs: 10_000, MaxAgeBoost: 50}
+	nowMs := int64(200_000)
+
+	cands := []BacklogCandidate{
+		{JobID: "job_noisy", TenantID: "tenant-a", Priority: 10, EnqueuedAtMs: 190_000, TenantInFlight: 4},
+		{JobID: "job_quiet", TenantID: "tenant-b", Priority: 10, EnqueuedAtMs: 195_000, TenantInFlight: 0},
+		{JobID: "job_urgent", TenantID: "tenant-a", Priority: 100, EnqueuedAtMs: 199_000, TenantInFlight: 4},
+		{JobID: "job_aged", TenantID: "tenant-c", Priority: 1, EnqueuedAtMs: 0, TenantInFlight: 0},
+		{JobID: "job_aged_real", TenantID: "tenant-c", Priority: 1, EnqueuedAtMs: 1, TenantInFlight: 0},
+	}
+	ranked := OrderBacklogCandidates(cands, cfg, nowMs)
+	if len(ranked) != len(cands) {
+		t.Fatalf("len=%d, want %d", len(ranked), len(cands))
+	}
+	// Aged job (prio 1 + 50 boost = 51, inFlight 0 -> score 52_000_000) beats
+	// urgent job of noisy tenant (prio 100, inFlight 4 -> score 101_000_000/5 = 20_200_000)
+	// and quiet tenant (prio 10, inFlight 0 -> score 11_000_000) beats noisy tenant (prio 10, inFlight 4 -> 2_200_000).
+	if ranked[0].JobID != "job_aged_real" {
+		t.Fatalf("rank 0 = %+v, want job_aged_real", ranked[0])
+	}
+	if ranked[1].JobID != "job_urgent" {
+		t.Fatalf("rank 1 = %+v, want job_urgent", ranked[1])
+	}
+	if ranked[2].JobID != "job_quiet" {
+		t.Fatalf("rank 2 = %+v, want job_quiet", ranked[2])
+	}
+
+	// FrontOfTier breaks ties ahead of earlier non-preempted jobs at the same effective priority & share.
+	tied := []BacklogCandidate{
+		{JobID: "job_normal", TenantID: "tenant-a", Priority: 10, EnqueuedAtMs: 100_000, TenantInFlight: 0, FrontOfTier: false},
+		{JobID: "job_victim", TenantID: "tenant-a", Priority: 10, EnqueuedAtMs: 150_000, TenantInFlight: 0, FrontOfTier: true},
+	}
+	rankedTied := OrderBacklogCandidates(tied, BacklogOrderConfig{}, nowMs)
+	if rankedTied[0].JobID != "job_victim" {
+		t.Fatalf("front-of-tier victim should rank first, got %+v", rankedTied)
+	}
+}
+
+func TestSelectPreemptionVictimGuardrails(t *testing.T) {
+	incoming := JobInput{ID: "job_high", Priority: 100, TenantID: "tenant-a"}
+	nowMs := int64(50_000)
+
+	attempts := []ActiveAttemptCandidate{
+		{AttemptID: "att_cd", JobID: "job_cd", SystemID: "sys_1", Priority: 1, HandoffMode: HandoffCD, StartedAtMs: 10_000},
+		{AttemptID: "att_same", JobID: "job_same", SystemID: "sys_1", Priority: 100, HandoffMode: HandoffJITEphemeral, StartedAtMs: 10_000},
+		{AttemptID: "att_capped", JobID: "job_capped", SystemID: "sys_1", Priority: 1, HandoffMode: HandoffJITEphemeral, StartedAtMs: 10_000, PreemptionCount: 3},
+		{AttemptID: "att_grace", JobID: "job_grace", SystemID: "sys_1", Priority: 1, HandoffMode: HandoffJITEphemeral, StartedAtMs: 48_000},
+		{AttemptID: "att_cancelling", JobID: "job_cancelling", SystemID: "sys_1", Priority: 1, HandoffMode: HandoffJITEphemeral, StartedAtMs: 10_000, AlreadyCancelling: true},
+		{AttemptID: "att_older_low", JobID: "job_low1", SystemID: "sys_1", Priority: 10, HandoffMode: HandoffJITEphemeral, StartedAtMs: 10_000},
+		{AttemptID: "att_younger_low", JobID: "job_low2", SystemID: "sys_1", Priority: 10, HandoffMode: HandoffJITEphemeral, StartedAtMs: 30_000},
+		{AttemptID: "att_lowest", JobID: "job_lowest", SystemID: "sys_2", Priority: 5, HandoffMode: HandoffJITEphemeral, StartedAtMs: 20_000},
+	}
+
+	// Rule.Preemption=false never preempts.
+	if _, ok := SelectPreemptionVictim(PreemptionInput{
+		Incoming: incoming, Rule: RuleInput{Preemption: false}, ActiveAttempts: attempts, NowMs: nowMs,
+	}); ok {
+		t.Fatal("expected no victim when Rule.Preemption=false")
+	}
+
+	// Picks strictly lowest priority eligible attempt across all systems.
+	victim, ok := SelectPreemptionVictim(PreemptionInput{
+		Incoming:             incoming,
+		Rule:                 RuleInput{Preemption: true},
+		ActiveAttempts:       attempts,
+		MaxPreemptionsPerJob: 3,
+		MinRuntimeGraceMs:    5_000,
+		NowMs:                nowMs,
+	})
+	if !ok || victim.AttemptID != "att_lowest" {
+		t.Fatalf("got victim=%+v ok=%v, want att_lowest", victim, ok)
+	}
+
+	// Restricting EligibleSystemIDs to sys_1 picks youngest among priority 10 (att_younger_low).
+	victim, ok = SelectPreemptionVictim(PreemptionInput{
+		Incoming:             incoming,
+		Rule:                 RuleInput{Preemption: true},
+		ActiveAttempts:       attempts,
+		EligibleSystemIDs:    map[string]bool{"sys_1": true},
+		MaxPreemptionsPerJob: 3,
+		MinRuntimeGraceMs:    5_000,
+		NowMs:                nowMs,
+	})
+	if !ok || victim.AttemptID != "att_younger_low" {
+		t.Fatalf("got victim=%+v ok=%v, want att_younger_low", victim, ok)
+	}
+}

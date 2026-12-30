@@ -30,6 +30,7 @@ type EntityStore struct {
 	controlAuxStore
 	journalProjectionStore
 	poolScheduleIndexStore
+	poolBacklogStore
 	tenantQuotaIndexStore
 }
 
