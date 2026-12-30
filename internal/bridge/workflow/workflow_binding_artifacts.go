@@ -292,7 +292,7 @@ func filterNamedUploadPaths(name, pattern string, paths []string) ([]string, err
 			add(p)
 			continue
 		}
-		if strings.ContainsAny(p, "*?[") && matchWorkflowArtifactPattern(p, pattern) {
+		if strings.ContainsAny(p, "*?[") && (matchWorkflowArtifactPattern(p, pattern) || (strings.ContainsAny(pattern, "*?[") && workflowArtifactGlobsOverlap(p, pattern))) {
 			add(pattern)
 		}
 	}
@@ -300,6 +300,127 @@ func filterNamedUploadPaths(name, pattern string, paths []string) ([]string, err
 		return nil, fmt.Errorf("download-artifact %q pattern %q does not match any path in upstream upload-artifact", name, pattern)
 	}
 	return matched, nil
+}
+
+func workflowArtifactGlobsOverlap(a, b string) bool {
+	segsA, segsB := strings.Split(a, "/"), strings.Split(b, "/")
+	lenA, lenB := len(segsA), len(segsB)
+	dp := make([][]bool, lenA+1)
+	for i := range dp {
+		dp[i] = make([]bool, lenB+1)
+	}
+	dp[lenA][lenB] = true
+	for i := lenA; i >= 0; i-- {
+		for j := lenB; j >= 0; j-- {
+			if i == lenA && j == lenB {
+				continue
+			}
+			dp[i][j] = workflowGlobSegmentCellOverlap(segsA, segsB, i, j, dp)
+		}
+	}
+	return dp[0][0]
+}
+
+func workflowGlobSegmentCellOverlap(segsA, segsB []string, i, j int, dp [][]bool) bool {
+	lenA, lenB := len(segsA), len(segsB)
+	if i < lenA && segsA[i] == "**" {
+		return dp[i+1][j] || (j < lenB && dp[i][j+1])
+	}
+	if j < lenB && segsB[j] == "**" {
+		return dp[i][j+1] || (i < lenA && dp[i+1][j])
+	}
+	if i == lenA || j == lenB {
+		return false
+	}
+	return dp[i+1][j+1] && workflowGlobSingleSegmentOverlap(segsA[i], segsB[j])
+}
+
+func workflowGlobSingleSegmentOverlap(a, b string) bool {
+	if a == b {
+		return true
+	}
+	if ok, err := path.Match(a, b); err == nil && ok {
+		return true
+	}
+	if ok, err := path.Match(b, a); err == nil && ok {
+		return true
+	}
+	atomsA, okA := tokenizeGlobSegment(a)
+	atomsB, okB := tokenizeGlobSegment(b)
+	if !okA || !okB {
+		return false
+	}
+	lenA, lenB := len(atomsA), len(atomsB)
+	dp := make([][]bool, lenA+1)
+	for i := range dp {
+		dp[i] = make([]bool, lenB+1)
+	}
+	dp[lenA][lenB] = true
+	for i := lenA; i >= 0; i-- {
+		for j := lenB; j >= 0; j-- {
+			if i == lenA && j == lenB {
+				continue
+			}
+			dp[i][j] = workflowGlobAtomCellOverlap(atomsA, atomsB, i, j, dp)
+		}
+	}
+	return dp[0][0]
+}
+
+func workflowGlobAtomCellOverlap(atomsA, atomsB []string, i, j int, dp [][]bool) bool {
+	lenA, lenB := len(atomsA), len(atomsB)
+	if i < lenA && atomsA[i] == "*" {
+		return dp[i+1][j] || (j < lenB && dp[i][j+1])
+	}
+	if j < lenB && atomsB[j] == "*" {
+		return dp[i][j+1] || (i < lenA && dp[i+1][j])
+	}
+	if i == lenA || j == lenB || !dp[i+1][j+1] {
+		return false
+	}
+	return globAtomsIntersect(atomsA[i], atomsB[j])
+}
+
+func tokenizeGlobSegment(seg string) ([]string, bool) {
+	var atoms []string
+	for i := 0; i < len(seg); i++ {
+		switch seg[i] {
+		case '\\':
+			if i+1 >= len(seg) {
+				return nil, false
+			}
+			atoms = append(atoms, seg[i:i+2])
+			i++
+		case '[':
+			end := strings.IndexByte(seg[i+1:], ']')
+			if end < 0 {
+				return nil, false
+			}
+			atoms = append(atoms, seg[i:i+end+2])
+			i += end + 1
+		default:
+			atoms = append(atoms, seg[i:i+1])
+		}
+	}
+	return atoms, true
+}
+
+func globAtomsIntersect(a, b string) bool {
+	if a == "?" || b == "?" || a == b {
+		return true
+	}
+	for ch := byte(0x20); ch <= 0x7e; ch++ {
+		if ch == '/' {
+			continue
+		}
+		s := string(ch)
+		okA, errA := path.Match(a, s)
+		okB, errB := path.Match(b, s)
+		if errA == nil && okA && errB == nil && okB {
+			return true
+		}
+	}
+	return false
 }
 
 func matchWorkflowArtifactPattern(pattern, candidate string) bool {

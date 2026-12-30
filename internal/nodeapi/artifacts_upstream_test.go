@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetryapi"
 )
 
@@ -198,5 +199,29 @@ func TestMatchArtifactPatternDoublestarBounded(t *testing.T) {
 	cand := "a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/p/q/r/s/t/u/v/w/x/y/z/other.txt"
 	if matchArtifactPattern(pat, cand) {
 		t.Fatal("expected pathological non-matching pattern to return false")
+	}
+}
+
+func TestPopulateCoreStoresPreservesExistingPorts(t *testing.T) {
+	env := newNodeTestEnv(t)
+	customOutbox := env.svc.deps.Outbox
+	customTickets := env.svc.deps.Tickets
+	deps := Dependencies{
+		Slots:   env.svc.deps.Slots,
+		Clock:   env.clock,
+		Outbox:  customOutbox,
+		Tickets: customTickets,
+	}
+	if err := deps.PopulateCoreStores(redisstore.Pin{}, "t1", 1); err != nil {
+		t.Fatalf("PopulateCoreStores: %v", err)
+	}
+	if deps.Outbox != customOutbox {
+		t.Fatal("PopulateCoreStores overwrote caller-supplied Outbox")
+	}
+	if deps.Tickets != customTickets {
+		t.Fatal("PopulateCoreStores overwrote caller-supplied Tickets")
+	}
+	if deps.Idempotency == nil || deps.IDs == nil {
+		t.Fatal("PopulateCoreStores did not initialize nil Idempotency/IDs ports")
 	}
 }

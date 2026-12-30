@@ -173,6 +173,26 @@ jobs:
 	if err != nil || len(deduped) != 3 || deduped[0].Path != "dist/app.bin" || deduped[1].Path != "dist/manifest.json" || deduped[2].Path != "dist/extra.txt" {
 		t.Fatalf("ResolveNamedWorkflowArtifactInputs(named no-pattern dedup) = (%+v, %v), want 3 unique paths", deduped, err)
 	}
+
+	// Named download glob partially overlapping an upload glob (e.g. a/*.js vs a/b*)
+	// must be accepted, while disjoint globs (e.g. a/*.js vs a/*.ts) must fail closed.
+	partialOverlap, err := ResolveNamedWorkflowArtifactInputs([]PortableWorkflowArtifactDownload{{
+		Name:  "js-bundle",
+		Input: domain.ArtifactInput{Path: "a/b*", Dest: "in/js", Required: true},
+	}}, []PortableWorkflowArtifactUpload{
+		{Name: "js-bundle", Paths: []string{"a/*.js"}},
+	})
+	if err != nil || len(partialOverlap) != 1 || partialOverlap[0].Path != "a/b*" || partialOverlap[0].Dest != "in/js" {
+		t.Fatalf("ResolveNamedWorkflowArtifactInputs(partial glob overlap) = (%+v, %v), want [a/b* -> in/js]", partialOverlap, err)
+	}
+	if _, err := ResolveNamedWorkflowArtifactInputs([]PortableWorkflowArtifactDownload{{
+		Name:  "js-bundle",
+		Input: domain.ArtifactInput{Path: "a/*.ts", Dest: "in/js", Required: true},
+	}}, []PortableWorkflowArtifactUpload{
+		{Name: "js-bundle", Paths: []string{"a/*.js"}},
+	}); err == nil {
+		t.Fatal("expected disjoint globs (a/*.ts vs a/*.js) to fail closed")
+	}
 }
 
 func TestWorkflowArtifactActionFailClosed(t *testing.T) {

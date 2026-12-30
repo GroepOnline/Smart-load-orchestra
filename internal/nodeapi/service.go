@@ -184,30 +184,49 @@ type Dependencies struct {
 	IDs               *domain.ULIDGenerator
 }
 
-// PopulateCoreStores initializes the standard Valkey-backed Idempotency, IDs,
-// Tickets, and Outbox ports on d using Slots, Clock, writePin, ticketTenant,
-// and eventShardCount.
+// PopulateCoreStores initializes any unset standard Valkey-backed Idempotency,
+// IDs, Tickets, and Outbox ports on d using Slots, Clock, writePin,
+// ticketTenant, and eventShardCount without overwriting caller-supplied ports.
 func (d *Dependencies) PopulateCoreStores(writePin redisstore.Pin, ticketTenant string, eventShardCount int) error {
-	idem, err := redisstore.NewIdempotencyStore(d.Slots, d.Clock, writePin)
-	if err != nil {
-		return err
+	var (
+		idem    *redisstore.IdempotencyStore
+		ids     *domain.ULIDGenerator
+		tickets wsticket.Store
+		outbox  domain.EventOutbox
+		err     error
+	)
+	if d.Idempotency == nil {
+		if idem, err = redisstore.NewIdempotencyStore(d.Slots, d.Clock, writePin); err != nil {
+			return err
+		}
 	}
-	ids, err := domain.NewULIDGenerator(d.Clock, rand.Reader)
-	if err != nil {
-		return err
+	if d.IDs == nil {
+		if ids, err = domain.NewULIDGenerator(d.Clock, rand.Reader); err != nil {
+			return err
+		}
 	}
-	tickets, err := wsticket.NewRedisStore(d.Slots, ticketTenant, d.Clock)
-	if err != nil {
-		return err
+	if d.Tickets == nil {
+		if tickets, err = wsticket.NewRedisStore(d.Slots, ticketTenant, d.Clock); err != nil {
+			return err
+		}
 	}
-	outbox, err := redisstore.NewOutboxStore(d.Slots, d.Clock, eventShardCount, writePin)
-	if err != nil {
-		return err
+	if d.Outbox == nil {
+		if outbox, err = redisstore.NewOutboxStore(d.Slots, d.Clock, eventShardCount, writePin); err != nil {
+			return err
+		}
 	}
-	d.Idempotency = idem
-	d.IDs = ids
-	d.Tickets = tickets
-	d.Outbox = outbox
+	if d.Idempotency == nil {
+		d.Idempotency = idem
+	}
+	if d.IDs == nil {
+		d.IDs = ids
+	}
+	if d.Tickets == nil {
+		d.Tickets = tickets
+	}
+	if d.Outbox == nil {
+		d.Outbox = outbox
+	}
 	return nil
 }
 

@@ -13,7 +13,6 @@ import (
 	"io"
 	"math"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 )
@@ -113,7 +112,7 @@ func (c *NodeClient) UploadArtifact(ctx context.Context, attemptID string, fence
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("runtime: upload artifact: %w", err)
 	}
-	uploadBody, sha256Hex, sizeBytes, cleanup, err := measureArtifactUploadBody(ctx, body)
+	uploadBody, sha256Hex, sizeBytes, cleanup, err := measureArtifactUploadBody(ctx, body, c.maxArtifactUpload)
 	if err != nil {
 		return err
 	}
@@ -143,54 +142,6 @@ func (c *NodeClient) UploadArtifact(ctx context.Context, attemptID string, fence
 		return fmt.Errorf("runtime: upload presigned artifact returned HTTP %d", res.StatusCode)
 	}
 	return nil
-}
-
-type ctxReader struct {
-	ctx context.Context
-	r   io.Reader
-}
-
-func (c ctxReader) Read(p []byte) (int, error) {
-	if err := c.ctx.Err(); err != nil {
-		return 0, err
-	}
-	return c.r.Read(p)
-}
-
-func measureArtifactUploadBody(ctx context.Context, body io.Reader) (io.Reader, string, int64, func(), error) {
-	noop := func() {}
-	if err := ctx.Err(); err != nil {
-		return nil, "", 0, noop, fmt.Errorf("runtime: measure artifact body: %w", err)
-	}
-	if body == nil {
-		sum := sha256.Sum256(nil)
-		return bytes.NewReader(nil), hex.EncodeToString(sum[:]), 0, noop, nil
-	}
-	return spoolArtifactUploadBody(ctx, body)
-}
-
-func spoolArtifactUploadBody(ctx context.Context, body io.Reader) (io.Reader, string, int64, func(), error) {
-	noop := func() {}
-	tmp, err := os.CreateTemp("", "chef-artifact-upload-*")
-	if err != nil {
-		return nil, "", 0, noop, fmt.Errorf("runtime: create artifact upload spool: %w", err)
-	}
-	tmpPath := tmp.Name()
-	cleanup := func() {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-	}
-	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(tmp, h), ctxReader{ctx: ctx, r: body})
-	if err != nil {
-		cleanup()
-		return nil, "", 0, noop, fmt.Errorf("runtime: spool artifact body: %w", err)
-	}
-	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
-		cleanup()
-		return nil, "", 0, noop, fmt.Errorf("runtime: rewind artifact upload spool: %w", err)
-	}
-	return tmp, hex.EncodeToString(h.Sum(nil)), n, cleanup, nil
 }
 
 // PresignUpstreamArtifacts requests lease-fenced read-only presigned GET URLs

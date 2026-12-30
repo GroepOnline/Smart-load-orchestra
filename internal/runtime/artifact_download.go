@@ -1,12 +1,14 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
@@ -253,4 +255,60 @@ func downloadAndVerifyArtifact(ctx context.Context, dl ArtifactDownloader, rawUR
 	}
 	cleanupTmp = false
 	return actualSHA, n, nil
+}
+
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
+}
+
+func measureArtifactUploadBody(ctx context.Context, body io.Reader, maxBytes int64) (io.Reader, string, int64, func(), error) {
+	noop := func() {}
+	if err := ctx.Err(); err != nil {
+		return nil, "", 0, noop, fmt.Errorf("runtime: measure artifact body: %w", err)
+	}
+	if body == nil {
+		sum := sha256.Sum256(nil)
+		return bytes.NewReader(nil), hex.EncodeToString(sum[:]), 0, noop, nil
+	}
+	return spoolArtifactUploadBody(ctx, body, maxBytes)
+}
+
+func spoolArtifactUploadBody(ctx context.Context, body io.Reader, maxBytes int64) (io.Reader, string, int64, func(), error) {
+	noop := func() {}
+	tmp, err := os.CreateTemp("", "chef-artifact-upload-*")
+	if err != nil {
+		return nil, "", 0, noop, fmt.Errorf("runtime: create artifact upload spool: %w", err)
+	}
+	tmpPath := tmp.Name()
+	cleanup := func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+	}
+	var src io.Reader = ctxReader{ctx: ctx, r: body}
+	if maxBytes > 0 && maxBytes < math.MaxInt64 {
+		src = io.LimitReader(src, maxBytes+1)
+	}
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(tmp, h), src)
+	if err != nil {
+		cleanup()
+		return nil, "", 0, noop, fmt.Errorf("runtime: spool artifact body: %w", err)
+	}
+	if maxBytes > 0 && n > maxBytes {
+		cleanup()
+		return nil, "", 0, noop, fmt.Errorf("runtime: spool artifact body: %w (exceeds %d bytes)", errArtifactLimitExceeded, maxBytes)
+	}
+	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
+		cleanup()
+		return nil, "", 0, noop, fmt.Errorf("runtime: rewind artifact upload spool: %w", err)
+	}
+	return tmp, hex.EncodeToString(h.Sum(nil)), n, cleanup, nil
 }

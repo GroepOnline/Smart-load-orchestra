@@ -43,6 +43,9 @@ type NodeClientConfig struct {
 	// Class-C data (PlatformPolicy limits[] "node_response_body") and must be
 	// supplied by the caller.
 	MaxResponseBytes int64
+	// MaxArtifactUploadBytes optionally bounds artifact spooling before upload
+	// (0 disables the client-side spool cap; negative values are rejected).
+	MaxArtifactUploadBytes int64
 	// RequestTimeout bounds the whole node-plane call, including every
 	// endpoint attempt and reading the response body, so a stalled control
 	// plane cannot hang a heartbeat or lease renewal past the self-fence
@@ -58,15 +61,16 @@ type NodeClientConfig struct {
 // decoding. Redirects are never followed so the bearer token cannot leak to a
 // different origin.
 type NodeClient struct {
-	endpoints     []string
-	sysID         string
-	tokens        auth.TokenSource
-	maxResponse   int64
-	timeout       time.Duration
-	version       string
-	client        doer
-	idem          func() (string, error)
-	idemNamespace string
+	endpoints         []string
+	sysID             string
+	tokens            auth.TokenSource
+	maxResponse       int64
+	maxArtifactUpload int64
+	timeout           time.Duration
+	version           string
+	client            doer
+	idem              func() (string, error)
+	idemNamespace     string
 }
 
 // NewNodeClient validates cfg and builds the client.
@@ -88,6 +92,9 @@ func NewNodeClient(cfg NodeClientConfig) (*NodeClient, error) {
 	if cfg.MaxResponseBytes < 1 {
 		return nil, fmt.Errorf("runtime: node max response bytes must be >= 1 (got %d)", cfg.MaxResponseBytes)
 	}
+	if cfg.MaxArtifactUploadBytes < 0 {
+		return nil, fmt.Errorf("runtime: node max artifact upload bytes must be >= 0 (got %d)", cfg.MaxArtifactUploadBytes)
+	}
 	if cfg.RequestTimeout <= 0 {
 		return nil, fmt.Errorf("runtime: node request timeout must be positive (got %s)", cfg.RequestTimeout)
 	}
@@ -106,15 +113,16 @@ func NewNodeClient(cfg NodeClientConfig) (*NodeClient, error) {
 		return nil, fmt.Errorf("runtime: idempotency namespace: %w", err)
 	}
 	return &NodeClient{
-		endpoints:     endpoints,
-		sysID:         cfg.SystemID,
-		tokens:        tokens,
-		maxResponse:   cfg.MaxResponseBytes,
-		timeout:       cfg.RequestTimeout,
-		version:       cfg.Version,
-		client:        hc,
-		idem:          randomIdemKey,
-		idemNamespace: idemNamespace,
+		endpoints:         endpoints,
+		sysID:             cfg.SystemID,
+		tokens:            tokens,
+		maxResponse:       cfg.MaxResponseBytes,
+		maxArtifactUpload: cfg.MaxArtifactUploadBytes,
+		timeout:           cfg.RequestTimeout,
+		version:           cfg.Version,
+		client:            hc,
+		idem:              randomIdemKey,
+		idemNamespace:     idemNamespace,
 	}, nil
 }
 

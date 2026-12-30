@@ -281,10 +281,6 @@ func resolveDirectWorkflowBinding(
 	}
 	executionBinding, err := bridgeworkflow.ValidateDirectWorkflowCommandBinding(execution.ctx, execution.resolver, event, trigger, classifiedWorkflow)
 	if err != nil {
-		if artifactCandidate {
-			bridgecontrol.Warn(execution.stderr, "chef-bridge %s: direct workflow classification blocked %q: %s (%v)\n", execution.component, trigger.JobID, classificationReason, err)
-			return nil, nil, nil, classificationReason, false
-		}
 		reason, unverified := DirectWorkflowBindingFailure(err)
 		bridgecontrol.Warn(execution.stderr, "chef-bridge %s: direct workflow binding blocked %q: %v\n", execution.component, trigger.JobID, err)
 		return nil, nil, nil, reason, unverified

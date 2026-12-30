@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -141,7 +142,7 @@ func TestMeasureArtifactUploadBodyStreamsAndSpoolsWithoutResponseCap(t *testing.
 	// Non-seekable stream spools to a temporary file (O(1) RAM) instead of
 	// rejecting at MaxResponseBytes, and cleans up after use.
 	ctx := context.Background()
-	r, gotSHA, n, cleanup, err := measureArtifactUploadBody(ctx, nonSeekReader{strings.NewReader(payload)})
+	r, gotSHA, n, cleanup, err := measureArtifactUploadBody(ctx, nonSeekReader{strings.NewReader(payload)}, 0)
 	defer cleanup()
 	if err != nil || n != int64(len(payload)) || gotSHA != wantSHA {
 		t.Fatalf("measureArtifactUploadBody(non-seekable) = (%v, %q, %d, %v), want sha=%q len=%d", r, gotSHA, n, err, wantSHA, len(payload))
@@ -171,7 +172,7 @@ func TestMeasureArtifactUploadBodyStreamsAndSpoolsWithoutResponseCap(t *testing.
 		t.Fatalf("Open: %v", err)
 	}
 	defer func() { _ = srcFile.Close() }()
-	r2, gotSHA2, n2, cleanup2, err := measureArtifactUploadBody(ctx, srcFile)
+	r2, gotSHA2, n2, cleanup2, err := measureArtifactUploadBody(ctx, srcFile, 0)
 	defer cleanup2()
 	if err != nil || n2 != int64(len(payload)) || gotSHA2 != wantSHA {
 		t.Fatalf("measureArtifactUploadBody(seekable) = (%T, %q, %d, %v)", r2, gotSHA2, n2, err)
@@ -192,10 +193,17 @@ func TestMeasureArtifactUploadBodyStreamsAndSpoolsWithoutResponseCap(t *testing.
 		readCalled = true
 		return 0, io.EOF
 	})
-	_, _, _, cleanup3, err := measureArtifactUploadBody(canceledCtx, failReader)
+	_, _, _, cleanup3, err := measureArtifactUploadBody(canceledCtx, failReader, 0)
 	defer cleanup3()
 	if err == nil || readCalled {
 		t.Fatalf("expected canceled context to fail without reading body, err=%v readCalled=%v", err, readCalled)
+	}
+
+	// Configured maxBytes cap rejects oversized bodies before exhausting disk.
+	_, _, _, cleanup4, err := measureArtifactUploadBody(ctx, nonSeekReader{strings.NewReader(payload)}, 1024)
+	defer cleanup4()
+	if !errors.Is(err, errArtifactLimitExceeded) {
+		t.Fatalf("expected errArtifactLimitExceeded for oversized upload spool, got %v", err)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -18,6 +19,7 @@ type staticWorkflowSourceResolver struct {
 		content []byte
 		blobSHA string
 	}
+	fileErr error
 }
 
 func (r staticWorkflowSourceResolver) GetCommitTree(_ context.Context, _, _, _ string) (string, error) {
@@ -33,6 +35,9 @@ func (r staticWorkflowSourceResolver) GetRefHead(_ context.Context, _, _, _ stri
 }
 
 func (r staticWorkflowSourceResolver) GetFileContent(_ context.Context, _, _, filePath, _ string) ([]byte, string, error) {
+	if r.fileErr != nil {
+		return nil, "", r.fileErr
+	}
 	f := r.files[filePath]
 	return f.content, f.blobSHA, nil
 }
@@ -168,5 +173,16 @@ jobs:
 	})
 	if reason != "" || unverified || binding == nil || len(binding.ArtifactPaths) != 1 || binding.ArtifactPaths[0] != "dist/app" {
 		t.Fatalf("direct admission with upload-only = (binding=%+v, reason=%q, unverified=%v), want admitted with dist/app", binding, reason, unverified)
+	}
+	// Transient resolver failure on an artifact candidate must preserve unverified=true for retry.
+	transientExec := execution
+	transientExec.resolver = staticWorkflowSourceResolver{fileErr: errors.New("github 503")}
+	_, _, _, reason, unverified = resolveDirectWorkflowBinding(transientExec, &bridgepolicy.DirectTrigger{
+		WorkflowPath: ".github/workflows/upload.yml",
+		JobID:        "build",
+		Command:      "go build -o dist/app ./...",
+	})
+	if reason != "workflow_command_binding_unverified" || !unverified {
+		t.Fatalf("transient failure on artifact candidate = (%q, %v), want (workflow_command_binding_unverified, true)", reason, unverified)
 	}
 }
