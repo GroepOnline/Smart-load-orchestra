@@ -375,6 +375,24 @@ func readBody(res *http.Response) ([]byte, error) {
 	return []byte(redactCredential(string(body))), nil
 }
 
+// apiDoRead executes an API call, drains and closes the body, and turns non-2xx
+// responses into a diagnostic error.
+func apiDoRead(ctx context.Context, method, rawurl, path string, payload []byte, hdr http.Header, dryRun bool) ([]byte, error) {
+	res, err := apiDo(ctx, method, rawurl, payload, hdr, dryRun)
+	if err != nil {
+		return nil, err
+	}
+	body, err := readBody(res)
+	_ = res.Body.Close()
+	if err != nil {
+		return nil, err
+	}
+	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
+		return nil, responseError(method, path, res, body)
+	}
+	return body, nil
+}
+
 // responseError builds the diagnostic returned for a non-2xx control-plane
 // response: status line plus a bounded snippet of the problem body.
 func responseError(method, path string, res *http.Response, body []byte) error {

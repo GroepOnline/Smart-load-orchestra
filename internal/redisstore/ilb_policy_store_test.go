@@ -1,10 +1,19 @@
 package redisstore
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"net"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/redis/go-redis/v9"
 )
 
 func TestILBPolicyKeysSameSlotAndValidation(t *testing.T) {
@@ -112,4 +121,204 @@ func TestILBCountersIncrAndLoad(t *testing.T) {
 		_ = closer()
 		_ = ch
 	}
+}
+
+type failingILBPin struct {
+	SlotClientProvider
+	err error
+}
+
+func (f failingILBPin) Cmdable(context.Context, string) (redis.Cmdable, error) {
+	return nil, f.err
+}
+
+type nonPubSubCmdable struct {
+	redis.Cmdable
+}
+
+type nonPubSubILBPin struct {
+	SlotClientProvider
+}
+
+func (p nonPubSubILBPin) Cmdable(ctx context.Context, key string) (redis.Cmdable, error) {
+	c, err := p.SlotClientProvider.Cmdable(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	return nonPubSubCmdable{Cmdable: c}, nil
+}
+
+func TestILBPolicyStoreEdgeCases(t *testing.T) {
+	env := newControlTestEnv(t, 16)
+	es := env.entities
+	ctx := context.Background()
+	digest := "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+
+	if err := es.IncrILBCounters(ctx, digest, map[string]int64{"": 5, "zero": 0}); err != nil {
+		t.Fatalf("all-noop IncrILBCounters: %v", err)
+	}
+	key, err := ILBPolicyCountersKey(digest)
+	if err != nil {
+		t.Fatalf("ILBPolicyCountersKey: %v", err)
+	}
+	c, err := es.pin.Cmdable(ctx, key)
+	if err != nil {
+		t.Fatalf("Cmdable: %v", err)
+	}
+	if err := c.HSet(ctx, key, "valid", "7", "corrupt", "not-an-int").Err(); err != nil {
+		t.Fatalf("HSet: %v", err)
+	}
+	got, err := es.LoadILBCounters(ctx, digest)
+	if err != nil {
+		t.Fatalf("LoadILBCounters: %v", err)
+	}
+	if got["valid"] != 7 {
+		t.Fatalf("got[valid] = %d, want 7", got["valid"])
+	}
+	if _, exists := got["corrupt"]; exists {
+		t.Fatalf("expected non-integer field to be skipped, got %+v", got)
+	}
+
+	boom := errors.New("slot unavailable")
+	failStore, err := NewEntityStore(failingILBPin{SlotClientProvider: es.pin, err: boom}, env.clock, Pin{})
+	if err != nil {
+		t.Fatalf("NewEntityStore(fail): %v", err)
+	}
+	if err := failStore.IncrILBCounters(ctx, digest, map[string]int64{"a": 1}); !errors.Is(err, boom) {
+		t.Fatalf("IncrILBCounters err = %v, want %v", err, boom)
+	}
+	if _, err := failStore.LoadILBCounters(ctx, digest); !errors.Is(err, boom) {
+		t.Fatalf("LoadILBCounters err = %v, want %v", err, boom)
+	}
+	if err := failStore.PublishILBPolicyUpdate(ctx, "rev"); !errors.Is(err, boom) {
+		t.Fatalf("PublishILBPolicyUpdate err = %v, want %v", err, boom)
+	}
+	if _, _, err := failStore.SubscribeILBPolicyUpdates(ctx); !errors.Is(err, boom) {
+		t.Fatalf("SubscribeILBPolicyUpdates err = %v, want %v", err, boom)
+	}
+
+	noPSStore, err := NewEntityStore(nonPubSubILBPin{SlotClientProvider: es.pin}, env.clock, Pin{})
+	if err != nil {
+		t.Fatalf("NewEntityStore(noPS): %v", err)
+	}
+	if _, _, err := noPSStore.SubscribeILBPolicyUpdates(ctx); err == nil {
+		t.Fatal("expected error when client does not support Pub/Sub")
+	}
+}
+
+type staticCmdablePin struct {
+	SlotClientProvider
+	client *redis.Client
+}
+
+func (p staticCmdablePin) Cmdable(context.Context, string) (redis.Cmdable, error) {
+	return p.client, nil
+}
+
+func readRESPArgs(r *bufio.Reader) ([]string, error) {
+	hdr, err := r.ReadString('\n')
+	if err != nil {
+		return nil, err
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(hdr, "*")))
+	if err != nil || n <= 0 {
+		return nil, fmt.Errorf("bad resp array header %q", hdr)
+	}
+	args := make([]string, 0, n)
+	for range n {
+		lenLine, err := r.ReadString('\n')
+		if err != nil {
+			return nil, err
+		}
+		sz, err := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(lenLine, "$")))
+		if err != nil || sz < 0 {
+			return nil, fmt.Errorf("bad resp bulk header %q", lenLine)
+		}
+		buf := make([]byte, sz+2)
+		if _, err := io.ReadFull(r, buf); err != nil {
+			return nil, err
+		}
+		args = append(args, string(buf[:sz]))
+	}
+	return args, nil
+}
+
+func TestILBPolicyPubSubRoundTrip(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("net.Listen: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+
+	chName := ILBPolicyRevisionChannel()
+	go func() {
+		for {
+			conn, acceptErr := ln.Accept()
+			if acceptErr != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer func() { _ = c.Close() }()
+				r := bufio.NewReader(c)
+				for {
+					args, readErr := readRESPArgs(r)
+					if readErr != nil || len(args) == 0 {
+						return
+					}
+					switch strings.ToUpper(args[0]) {
+					case "HELLO":
+						_, _ = fmt.Fprint(c, "-ERR unknown command\r\n")
+					case "CLIENT":
+						_, _ = fmt.Fprint(c, "+OK\r\n")
+					case "PING":
+						_, _ = fmt.Fprint(c, "+PONG\r\n")
+					case "PUBLISH":
+						_, _ = fmt.Fprint(c, ":1\r\n")
+					case "SUBSCRIBE":
+						_, _ = fmt.Fprintf(c, "*3\r\n$9\r\nsubscribe\r\n$%d\r\n%s\r\n:1\r\n", len(chName), chName)
+						_, _ = fmt.Fprintf(c, "*3\r\n$7\r\nmessage\r\n$%d\r\n%s\r\n$4\r\nrev2\r\n", len(chName), chName)
+						time.Sleep(100 * time.Millisecond)
+						return
+					default:
+						_, _ = fmt.Fprint(c, "+OK\r\n")
+					}
+				}
+			}(conn)
+		}
+	}()
+
+	env := newControlTestEnv(t, 16)
+	rc := redis.NewClient(&redis.Options{
+		Addr:            ln.Addr().String(),
+		Protocol:        2,
+		DisableIdentity: true,
+		MaxRetries:      0,
+	})
+	t.Cleanup(func() { _ = rc.Close() })
+
+	psStore, err := NewEntityStore(staticCmdablePin{SlotClientProvider: env.entities.pin, client: rc}, env.clock, Pin{})
+	if err != nil {
+		t.Fatalf("NewEntityStore: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	if err := psStore.PublishILBPolicyUpdate(ctx, "rev2"); err != nil {
+		t.Fatalf("PublishILBPolicyUpdate: %v", err)
+	}
+	msgCh, closeFn, err := psStore.SubscribeILBPolicyUpdates(ctx)
+	if err != nil {
+		t.Fatalf("SubscribeILBPolicyUpdates: %v", err)
+	}
+	defer func() { _ = closeFn() }()
+
+	select {
+	case got := <-msgCh:
+		if got != "rev2" {
+			t.Fatalf("got Pub/Sub payload %q, want rev2", got)
+		}
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for Pub/Sub message")
+	}
+	cancel()
 }

@@ -252,17 +252,9 @@ func approvalCreateCmd(ctx context.Context, args []string, stdout, stderr io.Wri
 		return fmt.Errorf("encode approval payload: %w", err)
 	}
 	hdr := http.Header{"Idempotency-Key": {req.idempotencyKey}}
-	res, err := apiDo(ctx, http.MethodPost, req.rawurl, payload, hdr, req.dryRun)
+	body, err := apiDoRead(ctx, http.MethodPost, req.rawurl, "/v1/control/approvals", payload, hdr, req.dryRun)
 	if err != nil {
 		return withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey, req.dryRun)
-	}
-	body, err := readBody(res)
-	_ = res.Body.Close()
-	if err != nil {
-		return withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey, req.dryRun)
-	}
-	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
-		return withGeneratedKeyHint(responseError(http.MethodPost, "/v1/control/approvals", res, body), req.idempotencyKey, req.generatedKey, req.dryRun)
 	}
 	return withCommittedWriteKeyHint(writeBody(stdout, body), req.idempotencyKey, req.generatedKey, req.dryRun)
 }
@@ -422,17 +414,9 @@ func approvalDecisionCmd(ctx context.Context, verb string, args []string, stdin 
 		"If-Match":        {etag},
 	}
 	hintKey := approvalDecisionHintKey(req.idempotencyKey, etag)
-	res, err := apiDo(ctx, http.MethodPost, rawurl, nil, hdr, req.dryRun)
+	body, err := apiDoRead(ctx, http.MethodPost, rawurl, req.actionPath, nil, hdr, req.dryRun)
 	if err != nil {
 		return withGeneratedKeyHint(err, hintKey, req.generatedKey, req.dryRun)
-	}
-	body, err := readBody(res)
-	_ = res.Body.Close()
-	if err != nil {
-		return withGeneratedKeyHint(err, hintKey, req.generatedKey, req.dryRun)
-	}
-	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
-		return withGeneratedKeyHint(responseError(http.MethodPost, req.actionPath, res, body), hintKey, req.generatedKey, req.dryRun)
 	}
 	return withCommittedWriteKeyHint(writeBody(stdout, body), hintKey, req.generatedKey, req.dryRun)
 }

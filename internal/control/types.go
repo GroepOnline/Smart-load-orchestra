@@ -13,6 +13,14 @@ import (
 	authgo "github.com/GroepOnline/chefgroep-auth/packages/auth-go"
 )
 
+// ILBPolicySyncConfig groups periodic ILB policy sync and canary watchdog intervals.
+type ILBPolicySyncConfig struct {
+	// ILBPolicySyncInterval sets the background Valkey ILB policy sync cadence (0 = 5s).
+	ILBPolicySyncInterval time.Duration
+	// ILBWatchdogInterval sets the background ILB canary SLO watchdog cadence (0 = 15s).
+	ILBWatchdogInterval time.Duration
+}
+
 // Config carries all non-hardcoded Control Plane tunables and defaults.
 type Config struct {
 	Planes              []string
@@ -53,10 +61,7 @@ type Config struct {
 	PreemptionMinRuntimeGrace time.Duration
 	// PreemptionMaxPerJob caps how many times one job may be preempted (0 = 3).
 	PreemptionMaxPerJob int64
-	// ILBPolicySyncInterval sets periodic Valkey ILB policy reconciliation cadence (0 = default 5s).
-	ILBPolicySyncInterval time.Duration
-	// ILBWatchdogInterval sets leased ILB SLO watchdog evaluation cadence (0 = default 5s).
-	ILBWatchdogInterval time.Duration
+	ILBPolicySyncConfig
 }
 
 func (c Config) validateDurableTunables() error {
