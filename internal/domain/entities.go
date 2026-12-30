@@ -402,6 +402,7 @@ type DecisionTrace struct {
 	Impact         *TraceImpact     `json:"impact,omitempty"`
 	Traceparent    string           `json:"traceparent,omitempty"`
 	Tracestate     string           `json:"tracestate,omitempty"`
+	Scheduling     *TraceScheduling `json:"scheduling,omitempty"`
 }
 
 // TraceImpact records why impact-based execution selected a full run or

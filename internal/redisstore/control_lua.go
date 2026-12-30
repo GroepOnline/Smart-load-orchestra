@@ -454,6 +454,9 @@ var ControlScripts = []*Script{
 	ControlEventReap,
 	ControlDecisionTraceReap,
 	ControlWebhookDLQReap,
+	ControlPoolBacklogEnqueue,
+	ControlPoolBacklogRemove,
+	ControlPoolBacklogPreempt,
 }
 
 var controlScriptBySHA = func() map[string]*Script {

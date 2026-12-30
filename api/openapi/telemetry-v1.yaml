@@ -1484,6 +1484,45 @@ components:
           description: Originating sanitized W3C Trace Context tracestate header.
           type: string
           maxLength: 512
+        scheduling:
+          type: object
+          properties:
+            backlog_enqueued:
+              type: boolean
+            wait_ms:
+              type: integer
+              minimum: 0
+            effective_priority:
+              type: integer
+            tenant_in_flight:
+              type: integer
+              minimum: 0
+            fair_share_rank:
+              type: integer
+              minimum: 0
+            preemption_triggered:
+              type: boolean
+            preempted_attempt_id:
+              anyOf:
+                - type: string
+                  minLength: 1
+                  pattern: ^att_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+                - type: 'null'
+            preempted_job_id:
+              anyOf:
+                - type: string
+                  minLength: 1
+                  pattern: ^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+                - type: 'null'
+            victim_requeued:
+              type: boolean
+            attempt_generation:
+              type: integer
+              minimum: 0
+            reason:
+              type: string
+              minLength: 1
+          additionalProperties: false
       required:
         - id
         - schema_version

@@ -31,6 +31,7 @@ type Service struct {
 	pricingService
 	indexService
 	eventTriggerService
+	backlogService
 }
 
 // NewService validates cfg and deps and constructs a ready Control Plane Service.
@@ -99,6 +100,11 @@ type eventTriggerService struct {
 	eventTriggerCursors eventTriggerOutboxCursors
 }
 
+type backlogService struct {
+	svc    *Service
+	wakeCh chan struct{}
+}
+
 func (s *Service) initCollaborators() {
 	s.ilbPolicyService = ilbPolicyService{svc: s}
 	s.approvalService = approvalService{svc: s}
@@ -116,4 +122,5 @@ func (s *Service) initCollaborators() {
 	s.pricingService = pricingService{svc: s}
 	s.indexService = indexService{svc: s}
 	s.eventTriggerService = eventTriggerService{svc: s}
+	s.backlogService = backlogService{svc: s, wakeCh: make(chan struct{}, 1)}
 }

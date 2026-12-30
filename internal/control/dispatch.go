@@ -15,11 +15,12 @@ import (
 )
 
 type dispatchPlan struct {
-	trace     domain.DecisionTrace
-	traceRaw  json.RawMessage
-	attempt   domain.Attempt
-	resources domain.Resources
-	acceptTTL time.Duration
+	trace          domain.DecisionTrace
+	traceRaw       json.RawMessage
+	traceUpdateRev int64
+	attempt        domain.Attempt
+	resources      domain.Resources
+	acceptTTL      time.Duration
 }
 
 // dispatchAcceptedJob performs the control-side dispatch transition:
@@ -37,6 +38,10 @@ func (s *dispatchService) dispatchAcceptedJob(ctx context.Context, job domain.Jo
 // dispatch plan. Idempotent recovery still repairs evidence but is not new
 // workflow-concurrency dispatch work.
 func (s *dispatchService) dispatchAcceptedJobNewly(ctx context.Context, job domain.Job, policy domain.PlatformPolicy, impactDecision *impactDedupeDecision) (bool, error) {
+	return s.svc.dispatchAcceptedJobForGeneration(ctx, job, policy, impactDecision, 0, nil)
+}
+
+func (s *dispatchService) dispatchAcceptedJobForGeneration(ctx context.Context, job domain.Job, policy domain.PlatformPolicy, impactDecision *impactDedupeDecision, generation int64, schedMeta *domain.TraceScheduling) (bool, error) {
 	dispatchMode := policy.DispatchMode
 	allowed := dispatchMode == domain.DispatchLive || dispatchMode == domain.DispatchCanary ||
 		(dispatchMode == domain.DispatchShadow && job.HandoffMode == domain.HandoffJITEphemeral)
@@ -46,18 +51,25 @@ func (s *dispatchService) dispatchAcceptedJobNewly(ctx context.Context, job doma
 	if policy.ID == "" {
 		return false, notFound("platform policy not configured", redisstore.ErrNotFound)
 	}
-	attemptID := dispatchAttemptID(job.ID)
-	if recovered, ok, err := s.svc.recoverDispatchPlan(ctx, job.ID, attemptID); err != nil {
+	attemptID := dispatchAttemptIDForGeneration(job.ID, generation)
+	traceID := dispatchTraceIDForGeneration(job.ID, generation)
+	if recovered, ok, err := s.svc.recoverDispatchPlanForGeneration(ctx, job.ID, attemptID, traceID); err != nil {
 		return false, err
 	} else if ok {
-		// A durable attempt already owns an offer. Recovery republishes the
-		// deterministic evidence and restores the durable lifecycle obligation.
 		return false, s.svc.emitDispatchLifecycle(ctx, job, recovered)
 	}
 	if s.svc.deps.Attempts == nil {
 		return false, fmt.Errorf("control: dispatch requires an attempt offer store")
 	}
-	plan, err := s.svc.prepareDispatch(ctx, job, policy, impactDecision)
+	var (
+		plan dispatchPlan
+		err  error
+	)
+	if generation == 0 && schedMeta == nil {
+		plan, err = s.svc.prepareDispatch(ctx, job, policy, impactDecision)
+	} else {
+		plan, err = s.svc.prepareDispatchForGeneration(ctx, job, policy, impactDecision, generation, schedMeta)
+	}
 	if err != nil {
 		return false, err
 	}
@@ -79,8 +91,11 @@ func dispatchAttemptID(jobID string) string {
 }
 
 func (s *dispatchService) prepareDispatch(ctx context.Context, job domain.Job, policy domain.PlatformPolicy, impact *impactDedupeDecision) (dispatchPlan, error) {
+	return s.svc.prepareDispatchForGeneration(ctx, job, policy, impact, 0, nil)
+}
+
+func (s *dispatchService) prepareDispatchForGeneration(ctx context.Context, job domain.Job, policy domain.PlatformPolicy, impact *impactDedupeDecision, generation int64, schedMeta *domain.TraceScheduling) (dispatchPlan, error) {
 	var plan dispatchPlan
-	// Use one profile revision throughout placement and atomic admission.
 	profile, _, err := getEntity[domain.ExecutionProfile](ctx, s.svc, domain.KindExecutionProfile, job.ProfileID)
 	if err != nil {
 		return plan, err
@@ -92,17 +107,17 @@ func (s *dispatchService) prepareDispatch(ctx context.Context, job domain.Job, p
 	if plan.resources.CPUMillis < 1 || plan.resources.MemoryBytes < 1 {
 		return plan, unprocessable(ErrCodeUnprocessable, "execution profile resource shape is empty", nil)
 	}
-	trace, raw, systemID, err := s.svc.prepareDispatchTrace(ctx, job, profile, impact)
+	trace, raw, updateRev, systemID, err := s.svc.prepareDispatchTraceForGeneration(ctx, job, profile, impact, generation, schedMeta)
 	if err != nil {
 		return plan, err
 	}
-	plan.trace, plan.traceRaw = trace, raw
+	plan.trace, plan.traceRaw, plan.traceUpdateRev = trace, raw, updateRev
 	plan.acceptTTL = time.Duration(policy.AcceptTTLMs) * time.Millisecond
-	plan.attempt, err = s.svc.prepareDispatchAttempt(ctx, job, systemID, profile.PreferredIsolationOrder[0], trace.CreatedAt.Add(plan.acceptTTL).UnixMilli(), trace.Traceparent, trace.Tracestate)
+	plan.attempt, err = s.svc.prepareDispatchAttemptForGeneration(ctx, job, dispatchAttemptIDForGeneration(job.ID, generation), systemID, profile.PreferredIsolationOrder[0], trace.CreatedAt.Add(plan.acceptTTL).UnixMilli(), trace.Traceparent, trace.Tracestate)
 	return plan, err
 }
 
-func (s *dispatchService) recoverDispatchPlan(ctx context.Context, jobID, attemptID string) (dispatchPlan, bool, error) {
+func (s *dispatchService) recoverDispatchPlanForGeneration(ctx context.Context, jobID, attemptID, traceID string) (dispatchPlan, bool, error) {
 	var zero dispatchPlan
 	attemptRaw, _, err := s.svc.deps.Entities.Load(ctx, domain.KindAttempt, attemptID)
 	if err != nil {
@@ -118,7 +133,7 @@ func (s *dispatchService) recoverDispatchPlan(ctx context.Context, jobID, attemp
 	if attempt.ID != attemptID || attempt.JobID != jobID {
 		return zero, false, conflict(ErrCodeStateConflict, "deterministic dispatch attempt belongs to another job", nil)
 	}
-	trace, err := s.svc.loadDispatchTrace(ctx, jobID)
+	trace, err := s.svc.loadDispatchTraceByID(ctx, jobID, traceID)
 	if err != nil {
 		return zero, false, err
 	}
@@ -128,8 +143,7 @@ func (s *dispatchService) recoverDispatchPlan(ctx context.Context, jobID, attemp
 	return dispatchPlan{trace: trace, attempt: attempt}, true, nil
 }
 
-func (s *dispatchService) loadDispatchTrace(ctx context.Context, jobID string) (domain.DecisionTrace, error) {
-	id := dispatchTraceID(jobID)
+func (s *dispatchService) loadDispatchTraceByID(ctx context.Context, jobID, id string) (domain.DecisionTrace, error) {
 	trace, _, err := getEntity[domain.DecisionTrace](ctx, s.svc, domain.KindDecisionTrace, id)
 	if err != nil {
 		return domain.DecisionTrace{}, err
@@ -140,16 +154,20 @@ func (s *dispatchService) loadDispatchTrace(ctx context.Context, jobID string) (
 	return trace, nil
 }
 
-func (s *dispatchService) prepareDispatchTrace(ctx context.Context, job domain.Job, profile domain.ExecutionProfile, impactDecision *impactDedupeDecision) (domain.DecisionTrace, json.RawMessage, string, error) {
-	traceID := dispatchTraceID(job.ID)
-	if trace, err := s.svc.loadDispatchTrace(ctx, job.ID); err == nil {
-		return trace, nil, *trace.ToSystemID, nil
+func (s *dispatchService) prepareDispatchTraceForGeneration(ctx context.Context, job domain.Job, profile domain.ExecutionProfile, impactDecision *impactDedupeDecision, generation int64, schedMeta *domain.TraceScheduling) (domain.DecisionTrace, json.RawMessage, int64, string, error) {
+	traceID := dispatchTraceIDForGeneration(job.ID, generation)
+	var updateRev int64
+	if existing, err := s.svc.loadDispatchTraceByID(ctx, job.ID, traceID); err == nil {
+		if schedMeta == nil {
+			return existing, nil, 0, *existing.ToSystemID, nil
+		}
+		updateRev = existing.Revision
 	} else if ce, ok := AsControlError(err); !ok || ce.Code != ErrCodeNotFound {
-		return domain.DecisionTrace{}, nil, "", err
+		return domain.DecisionTrace{}, nil, 0, "", err
 	}
 	dec, err := s.svc.placeJob(ctx, job, profile)
 	if err != nil {
-		return domain.DecisionTrace{}, nil, "", err
+		return domain.DecisionTrace{}, nil, 0, "", err
 	}
 	trace := toDomainTrace(traceID, job.ID, dec.Trace, s.svc.nowUTC())
 	trace.Impact = impactDecision.traceImpact(job)
@@ -158,17 +176,21 @@ func (s *dispatchService) prepareDispatchTrace(ctx context.Context, job domain.J
 		trace.Traceparent = sc.Traceparent()
 		trace.Tracestate = sc.Tracestate
 	}
+	trace.Scheduling = schedMeta
+	if updateRev > 0 {
+		trace.Revision = updateRev + 1
+	}
 	traceRaw, err := json.Marshal(trace)
 	if err != nil {
-		return domain.DecisionTrace{}, nil, "", err
+		return domain.DecisionTrace{}, nil, 0, "", err
 	}
 	if err := s.svc.validateRawAndDomain(ctx, domain.KindDecisionTrace, traceRaw, trace.Validate); err != nil {
-		return domain.DecisionTrace{}, nil, "", err
+		return domain.DecisionTrace{}, nil, 0, "", err
 	}
-	return trace, traceRaw, dec.Chosen.SystemID, nil
+	return trace, traceRaw, updateRev, dec.Chosen.SystemID, nil
 }
 
-func (s *dispatchService) prepareDispatchAttempt(ctx context.Context, job domain.Job, systemID, isolation string, deadline int64, traceparent, tracestate string) (domain.Attempt, error) {
+func (s *dispatchService) prepareDispatchAttemptForGeneration(ctx context.Context, job domain.Job, attemptID, systemID, isolation string, deadline int64, traceparent, tracestate string) (domain.Attempt, error) {
 	now := s.svc.nowUTC()
 	if traceparent == "" {
 		if span := observability.SpanFromContext(ctx); span != nil {
@@ -178,7 +200,7 @@ func (s *dispatchService) prepareDispatchAttempt(ctx context.Context, job domain
 		}
 	}
 	attempt := domain.Attempt{
-		ID:               dispatchAttemptID(job.ID),
+		ID:               attemptID,
 		SchemaVersion:    domain.SchemaV1,
 		Revision:         1,
 		CreatedAt:        now,
@@ -229,11 +251,17 @@ func (s *dispatchService) persistDispatchTrace(ctx context.Context, plan *dispat
 	if plan.traceRaw == nil {
 		return nil
 	}
+	if plan.traceUpdateRev > 0 {
+		if _, err := s.svc.deps.Entities.Save(ctx, domain.KindDecisionTrace, plan.traceRaw, plan.traceUpdateRev); err != nil {
+			return translateError(err)
+		}
+		return nil
+	}
 	err := s.svc.deps.Entities.Create(ctx, domain.KindDecisionTrace, plan.traceRaw)
 	if !errors.Is(err, redisstore.ErrAlreadyExists) {
 		return translateError(err)
 	}
-	trace, err := s.svc.loadDispatchTrace(ctx, plan.attempt.JobID)
+	trace, err := s.svc.loadDispatchTraceByID(ctx, plan.attempt.JobID, plan.trace.ID)
 	if err != nil {
 		return err
 	}

@@ -217,7 +217,13 @@ func (s *jobAdmissionService) finalizeAcceptedJob(ctx context.Context, eventID s
 			return err
 		}
 		if err := s.svc.dispatchAcceptedJob(ctx, job, policy, impactDecision); err != nil {
-			return err
+			if isTransientCapacitySaturation(err) {
+				if deferErr := s.svc.handleSaturatedAdmission(ctx, job, policy, err); deferErr != nil {
+					return deferErr
+				}
+			} else {
+				return err
+			}
 		}
 		if len(job.DependsOn) > 0 && s.svc.dispatchAllowedByPolicy(job, policy) {
 			if _, err := s.svc.deps.Aux.PruneWaitingDependentJob(ctx, job.ID, jobDependencyUpstreamIDs(job.DependsOn), true); err != nil {

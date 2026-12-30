@@ -160,6 +160,7 @@ func startServeMaintenanceWorkers(ctx context.Context, logger *slog.Logger, hand
 	workers := newBackgroundWorkerGroup(ctx)
 	startMutationJournalMaintenance(workers, logger, handlers)
 	startILBPolicySyncWorker(workers, handlers)
+	startControlBacklogDispatcher(workers, logger, handlers)
 	startScheduleTickerMaintenance(workers, logger, handlers)
 	startNodeReaperMaintenance(workers, logger, handlers)
 	startSnapshotPushMaintenance(workers, logger, handlers)
@@ -373,4 +374,44 @@ func startNodeReaperMaintenance(workers *backgroundWorkerGroup, logger *slog.Log
 		logger,
 		runOnce,
 	)
+}
+
+func startControlBacklogDispatcher(workers *backgroundWorkerGroup, logger *slog.Logger, handlers planeHandlers) {
+	svc := handlers.controlService
+	if svc == nil || workers == nil {
+		return
+	}
+	interval := max(handlers.controlMaintenanceInterval, 5*time.Second)
+	if handlers.controlMaintenanceInterval >= time.Millisecond {
+		interval = handlers.controlMaintenanceInterval
+	}
+	runLeasedEventWorker(workers, "control_backlog_dispatcher", workerlease.KeyControlBacklog, interval, svc.BacklogWakeChan(), handlers.workerLeaseWindow, handlers.workerLeaseStore, logger, func(ctx context.Context) {
+		if handlers.controlMigration != nil && handlers.controlMigration.incompleteErr() != nil {
+			return
+		}
+		if _, err := svc.DrainBacklog(ctx); err != nil && logger != nil {
+			logger.Warn("control backlog drain pass failed", "error", err)
+		}
+	})
+}
+
+func runLeasedEventWorker(workers *backgroundWorkerGroup, name, leaseKey string, fallbackInterval time.Duration, wakeCh <-chan struct{}, leaseWindow time.Duration, leaseStore workerlease.LeaseStore, logger *slog.Logger, pass func(context.Context)) {
+	if workers == nil || pass == nil || fallbackInterval < time.Millisecond {
+		return
+	}
+	if leaseStore == nil {
+		workers.Go(name, func(ctx context.Context) { workerlease.RunEventLoop(ctx, fallbackInterval, wakeCh, pass) })
+		return
+	}
+	coord, err := workerlease.New(leaseStore, workerlease.Config{
+		Key: leaseKey, HolderID: workerlease.NewHolderID("chef-server"),
+		LeaseWindow: resolveWorkerLeaseWindow(fallbackInterval, leaseWindow), Clock: systemClock{}, Logger: logger,
+	})
+	if err != nil {
+		if logger != nil {
+			logger.Error("worker lease initialization failed", "worker", name, "lease_key", leaseKey, "error", err)
+		}
+		return
+	}
+	workers.Go(name, func(ctx context.Context) { coord.RunEventLoop(ctx, fallbackInterval, wakeCh, pass) })
 }

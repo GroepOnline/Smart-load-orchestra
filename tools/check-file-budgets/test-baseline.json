@@ -15,7 +15,7 @@
     "internal/bootstrap/import_test.go": 1005,
     "internal/bridge/direct/direct_test.go": 1815,
     "internal/bridge/workflow/workflow_binding_test.go": 1436,
-    "internal/control/control_edge_test.go": 1445,
+    "internal/control/control_edge_test.go": 1442,
     "internal/control/control_ordering_regression_test.go": 807,
     "internal/control/job_cancel_retry_test.go": 873,
     "internal/control/pull_request_cancellation_test.go": 885,
