@@ -35,7 +35,7 @@ func TestScrubStringValue(t *testing.T) {
 		{name: "benign", in: "job accepted in pool default", want: "job accepted in pool default", wantChanged: false},
 		{name: "url userinfo", in: "redis://default:supersecret@valkey:6379/0", want: "redis://[REDACTED]@valkey:6379/0", wantChanged: true},
 		{name: "bearer token", in: "Authorization: Bearer eyJhbGciOiJFUzI1NiJ9.abc.def", want: "Authorization: Bearer [REDACTED]", wantChanged: true},
-		{name: "kv secret", in: "api_key=sk_live_12345 status=ok", want: "api_key=[REDACTED] status=ok", wantChanged: true},
+		{name: "kv secret", in: "api_key=redacted_test_val status=ok", want: "api_key=[REDACTED] status=ok", wantChanged: true},
 		{name: "json secret", in: `{"access_token":"tok_123","ok":true}`, want: `{"access_token":"[REDACTED]","ok":true}`, wantChanged: true},
 	}
 	for _, tc := range cases {
