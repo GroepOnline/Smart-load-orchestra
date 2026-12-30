@@ -21,6 +21,7 @@ type subjectRevocationEntry struct {
 // used to atomically hydrate or refresh a process-local RevocationDenylist.
 type RevocationSnapshot struct {
 	Epoch     int64
+	StreamID  string
 	Subjects  map[string]subjectRevocationEntry
 	ResumedAt map[string]subjectRevocationEntry
 	JTIs      map[string]time.Time

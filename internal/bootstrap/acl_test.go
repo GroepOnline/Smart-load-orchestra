@@ -414,15 +414,15 @@ func TestCanonicalACLRolesCoverAuthRevocation(t *testing.T) {
 	expected := map[string]wantSelector{
 		"acl_control": {
 			keyPattern: "%RW~{auth}:revocation:*",
-			commands:   []string{"+evalsha", "+script|load", "+waitaof", "+get", "+set", "+del", "+incr", "+hget", "+hset", "+hdel", "+hgetall", "+hlen"},
+			commands:   []string{"+evalsha", "+script|load", "+waitaof", "+get", "+set", "+del", "+incr", "+hget", "+hset", "+hdel", "+hgetall", "+hlen", "+zadd", "+zrem", "+zrange", "+zrangebyscore", "+zcount", "+xadd", "+xrange", "+xrevrange"},
 		},
 		"acl_exec": {
 			keyPattern: "%R~{auth}:revocation:*",
-			commands:   []string{"+get", "+hgetall"},
+			commands:   []string{"+get", "+hgetall", "+xrange", "+xrevrange"},
 		},
 		"acl_telemetry": {
 			keyPattern: "%R~{auth}:revocation:*",
-			commands:   []string{"+get", "+hgetall"},
+			commands:   []string{"+get", "+hgetall", "+xrange", "+xrevrange"},
 		},
 	}
 

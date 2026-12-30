@@ -12,7 +12,7 @@
         },
         {
           "key_patterns": "\"%RW~{auth}:revocation:*\"",
-          "commands": "\"+evalsha\" \"+script|load\" \"+waitaof\" \"+get\" \"+set\" \"+del\" \"+incr\" \"+hget\" \"+hset\" \"+hdel\" \"+hgetall\" \"+hlen\""
+          "commands": "\"+evalsha\" \"+script|load\" \"+waitaof\" \"+get\" \"+set\" \"+del\" \"+incr\" \"+hget\" \"+hset\" \"+hdel\" \"+hgetall\" \"+hlen\" \"+zadd\" \"+zrem\" \"+zrange\" \"+zrangebyscore\" \"+zcount\" \"+xadd\" \"+xrange\" \"+xrevrange\""
         }
       ]
     },
@@ -27,7 +27,7 @@
         },
         {
           "key_patterns": "\"%R~{auth}:revocation:*\"",
-          "commands": "\"+get\" \"+hgetall\""
+          "commands": "\"+get\" \"+hgetall\" \"+xrange\" \"+xrevrange\""
         },
         {
           "key_patterns": "\"%RW~{tenant:exl}:lease:worker:node:*\" \"%RW~{tenant:exl}:exp\"",
@@ -66,7 +66,7 @@
         },
         {
           "key_patterns": "\"%R~{auth}:revocation:*\"",
-          "commands": "\"+get\" \"+hgetall\""
+          "commands": "\"+get\" \"+hgetall\" \"+xrange\" \"+xrevrange\""
         },
         {
           "key_patterns": "\"%RW~{tenant:exl}:lease:worker:snapshot:*\" \"%RW~{tenant:exl}:exp\"",

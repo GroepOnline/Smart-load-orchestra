@@ -9,26 +9,30 @@ import (
 )
 
 const (
-	metricRevocationSyncEpoch        = "chef_orchestrator_revocation_sync_epoch"
-	metricRevocationSyncErrors       = "chef_orchestrator_revocation_sync_errors_total"
-	metricRevocationSyncRefreshes    = "chef_orchestrator_revocation_sync_refreshes_total"
-	metricRevocationLastSuccessTS    = "chef_orchestrator_revocation_sync_last_success_timestamp_seconds"
-	metricRevocationSyncStale        = "chef_orchestrator_revocation_sync_stale"
-	metricRevocationMirrorEntries    = "chef_orchestrator_revocation_mirror_entries"
-	metricRevocationWebhookStoreErrs = "chef_orchestrator_revocation_webhook_store_errors_total"
+	metricRevocationSyncEpoch             = "chef_orchestrator_revocation_sync_epoch"
+	metricRevocationSyncErrors            = "chef_orchestrator_revocation_sync_errors_total"
+	metricRevocationSyncRefreshes         = "chef_orchestrator_revocation_sync_refreshes_total"
+	metricRevocationSyncDeltas            = "chef_orchestrator_revocation_sync_deltas_total"
+	metricRevocationSyncSnapshotFallbacks = "chef_orchestrator_revocation_sync_snapshot_fallbacks_total"
+	metricRevocationLastSuccessTS         = "chef_orchestrator_revocation_sync_last_success_timestamp_seconds"
+	metricRevocationSyncStale             = "chef_orchestrator_revocation_sync_stale"
+	metricRevocationMirrorEntries         = "chef_orchestrator_revocation_mirror_entries"
+	metricRevocationWebhookStoreErrs      = "chef_orchestrator_revocation_webhook_store_errors_total"
 )
 
 // RevocationMetrics tracks Valkey revocation mirror sync state, staleness, and
 // webhook store errors, rendering them in Prometheus 0.0.4 text format.
 type RevocationMetrics struct {
-	mu                 sync.Mutex
-	epoch              int64
-	syncErrors         uint64
-	syncRefreshes      uint64
-	webhookStoreErrors uint64
-	mirrorEntries      int
-	lastSuccessUnix    int64
-	stale              bool
+	mu                    sync.Mutex
+	epoch                 int64
+	syncErrors            uint64
+	syncRefreshes         uint64
+	syncDeltas            uint64
+	syncSnapshotFallbacks uint64
+	webhookStoreErrors    uint64
+	mirrorEntries         int
+	lastSuccessUnix       int64
+	stale                 bool
 }
 
 // NewRevocationMetrics constructs a zero-initialized RevocationMetrics registry.
@@ -50,6 +54,30 @@ func (m *RevocationMetrics) RecordSyncSuccess(epoch int64, entries int, refreshe
 	}
 	m.lastSuccessUnix = at.UTC().Unix()
 	m.stale = false
+}
+
+// RecordDeltaSyncSuccess records a successful incremental delta-stream sync.
+func (m *RevocationMetrics) RecordDeltaSyncSuccess(epoch int64, entries int, at time.Time) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.epoch = epoch
+	m.mirrorEntries = entries
+	m.syncDeltas++
+	m.lastSuccessUnix = at.UTC().Unix()
+	m.stale = false
+}
+
+// RecordSnapshotFallback records a fallback to full snapshot hydration (e.g. stream gap or epoch reset).
+func (m *RevocationMetrics) RecordSnapshotFallback() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.syncSnapshotFallbacks++
 }
 
 // RecordSyncError increments the background sync error counter and updates staleness.
@@ -92,6 +120,8 @@ func (m *RevocationMetrics) WritePrometheus(_ context.Context, out *strings.Buil
 	epoch := m.epoch
 	syncErrors := m.syncErrors
 	syncRefreshes := m.syncRefreshes
+	syncDeltas := m.syncDeltas
+	syncSnapshotFallbacks := m.syncSnapshotFallbacks
 	webhookStoreErrors := m.webhookStoreErrors
 	mirrorEntries := m.mirrorEntries
 	lastSuccessUnix := m.lastSuccessUnix
@@ -112,6 +142,14 @@ func (m *RevocationMetrics) WritePrometheus(_ context.Context, out *strings.Buil
 	out.WriteString("# HELP " + metricRevocationSyncRefreshes + " Total full revocation mirror refreshes triggered by epoch changes.\n")
 	out.WriteString("# TYPE " + metricRevocationSyncRefreshes + " counter\n")
 	fmt.Fprintf(out, "%s %d\n", metricRevocationSyncRefreshes, syncRefreshes)
+
+	out.WriteString("# HELP " + metricRevocationSyncDeltas + " Total incremental delta-stream revocation syncs applied in place.\n")
+	out.WriteString("# TYPE " + metricRevocationSyncDeltas + " counter\n")
+	fmt.Fprintf(out, "%s %d\n", metricRevocationSyncDeltas, syncDeltas)
+
+	out.WriteString("# HELP " + metricRevocationSyncSnapshotFallbacks + " Total full-snapshot fallbacks triggered by stream gaps, epoch resets, or pre-stream writes.\n")
+	out.WriteString("# TYPE " + metricRevocationSyncSnapshotFallbacks + " counter\n")
+	fmt.Fprintf(out, "%s %d\n", metricRevocationSyncSnapshotFallbacks, syncSnapshotFallbacks)
 
 	out.WriteString("# HELP " + metricRevocationLastSuccessTS + " Unix timestamp of the last successful revocation sync from Valkey.\n")
 	out.WriteString("# TYPE " + metricRevocationLastSuccessTS + " gauge\n")

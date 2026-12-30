@@ -64,6 +64,10 @@ func TestAuthRevocationLuaInvariants(t *testing.T) {
 		RevocationSubjectsKey,
 		RevocationResumedKey,
 		RevocationJTIsKey,
+		RevocationSubjectsExpKey,
+		RevocationResumedExpKey,
+		RevocationJTIsExpKey,
+		RevocationChangesKey,
 		WebhookReplayKey("msg_test_1"),
 		WebhookReplayKey("msg_test_2"),
 	}); err != nil {
