@@ -21,7 +21,7 @@
     "internal/control/pull_request_cancellation_test.go": 885,
     "internal/domain/entities_test.go": 1157,
     "internal/insight/workflow_contract_test.go": 1071,
-    "internal/nodeapi/credentials_test.go": 1384,
+    "internal/nodeapi/credentials_test.go": 1303,
     "internal/nodeapi/fake_control_redis_test.go": 2971,
     "internal/nodeapi/fake_redis_test.go": 1650,
     "internal/nodeapi/http_test.go": 801,

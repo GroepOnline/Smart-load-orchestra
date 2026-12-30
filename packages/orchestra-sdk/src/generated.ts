@@ -2,7 +2,7 @@
 
 export const ORCHESTRA_CONTRACT_DIGESTS = {
   "control-v1.yaml": "3a1625266dd222e7efeec53e997cf8399483108b066bedcc1a4c21dbfe2ee7be",
-  "node-v1.yaml": "4145a7dc6e88e2e88acc3d8f412f8338e1da49c80a99cc369d0b5184bb4a24e2",
+  "node-v1.yaml": "a1445f9b27860c2b8cb56ff6cb6c20e1493cc1e0ab620ce51242cc332be88281",
   "telemetry-v1.yaml": "fe7430a6625e2bf2a364c9ed6692ac68930bc5ade08b5dac80a0b3e464ae5be9",
 } as const;
 
@@ -19,6 +19,7 @@ export const ORCHESTRA_PATHS = {
   CancelJob: "/v1/control/jobs/{id}/cancel",
   CancelPullRequestJobs: "/v1/control/pull-request-cancellations",
   ClaimLease: "/v1/node/{sysId}/leases/claim",
+  CommitArtifact: "/v1/node/attempts/{attId}/artifacts/commit",
   CompleteAttempt: "/v1/node/attempts/{attId}/complete",
   CreateApproval: "/v1/control/approvals",
   CreateBudget: "/v1/control/budgets",

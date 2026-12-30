@@ -394,57 +394,6 @@ func (t *transport) AppendAttemptLogs(w http.ResponseWriter, r *http.Request, at
 	problem.WriteJSON(w, http.StatusAccepted, nodehttp.Accepted{Id: attId, State: "accepted"})
 }
 
-func (t *transport) PresignArtifact(w http.ResponseWriter, r *http.Request, attId string, params nodehttp.PresignArtifactParams) {
-	sub, err := principalSubject(r)
-	if err != nil {
-		writeProblem(w, err)
-		return
-	}
-	raw, err := readBody(r, t.svc.MaxBodyBytes())
-	if err != nil {
-		writeProblem(w, err)
-		return
-	}
-	var body nodehttp.PresignRequest
-	if err := decodeRaw(raw, &body); err != nil {
-		writeProblem(w, err)
-		return
-	}
-	_, status, out, err := t.svc.PresignArtifact(r.Context(), sub, attId, params.XFenceToken, body.ArtifactPath, string(body.Method), params.IdempotencyKey, raw)
-	if err != nil {
-		writeProblem(w, err)
-		return
-	}
-	writeRaw(w, status, out)
-}
-
-func (t *transport) PresignUpstreamArtifacts(w http.ResponseWriter, r *http.Request, attId string, params nodehttp.PresignUpstreamArtifactsParams) {
-	sub, err := principalSubject(r)
-	if err != nil {
-		writeProblem(w, err)
-		return
-	}
-	raw, err := readBody(r, t.svc.MaxBodyBytes())
-	if err != nil {
-		writeProblem(w, err)
-		return
-	}
-	var body nodehttp.UpstreamArtifactRequest
-	if err := decodeRaw(raw, &body); err != nil {
-		writeProblem(w, err)
-		return
-	}
-	resp, err := t.svc.PresignUpstreamArtifacts(r.Context(), sub, attId, params.XFenceToken, UpstreamArtifactRequest{
-		UpstreamJobID: body.UpstreamJobId,
-		ArtifactPath:  body.ArtifactPath,
-	})
-	if err != nil {
-		writeProblem(w, err)
-		return
-	}
-	problem.WriteJSON(w, http.StatusOK, resp)
-}
-
 func (t *transport) IssueAttemptCredentials(w http.ResponseWriter, r *http.Request, attId string, params nodehttp.IssueAttemptCredentialsParams) {
 	sub, err := principalSubject(r)
 	if err != nil {

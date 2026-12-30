@@ -43,24 +43,29 @@ type latestAttemptLookup interface {
 	LatestJobAttemptID(ctx context.Context, jobID string) (string, bool, error)
 }
 
-func parseArtifactUploadMeta(rawBody []byte) (string, int64, error) {
+func parseArtifactUploadMeta(rawBody []byte) (string, int64, bool, error) {
 	if len(rawBody) == 0 {
-		return "", 0, nil
+		return "", 0, false, nil
 	}
 	var meta struct {
 		SHA256    string `json:"sha256"`
-		SizeBytes int64  `json:"size_bytes"`
+		SizeBytes *int64 `json:"size_bytes"`
 	}
 	if err := json.Unmarshal(rawBody, &meta); err != nil {
-		return "", 0, fmt.Errorf("%w: invalid upload metadata", ErrUnprocessable)
+		return "", 0, false, fmt.Errorf("%w: invalid upload metadata", ErrUnprocessable)
 	}
-	if meta.SizeBytes < 0 {
-		return "", 0, fmt.Errorf("%w: size_bytes must be non-negative", ErrUnprocessable)
+	var sizeBytes int64
+	hasSizeBytes := meta.SizeBytes != nil
+	if hasSizeBytes {
+		sizeBytes = *meta.SizeBytes
+		if sizeBytes < 0 {
+			return "", 0, false, fmt.Errorf("%w: size_bytes must be non-negative", ErrUnprocessable)
+		}
 	}
 	if meta.SHA256 != "" && !isLowerHex64(meta.SHA256) {
-		return "", 0, fmt.Errorf("%w: sha256 must be 64 lowercase hex characters", ErrUnprocessable)
+		return "", 0, false, fmt.Errorf("%w: sha256 must be 64 lowercase hex characters", ErrUnprocessable)
 	}
-	return meta.SHA256, meta.SizeBytes, nil
+	return meta.SHA256, sizeBytes, hasSizeBytes, nil
 }
 
 func isLowerHex64(s string) bool {

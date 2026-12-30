@@ -871,6 +871,20 @@ type AttemptJobToolchainBindingsComponentProbesComponent string
 // AttemptJobToolchainBindingsToolchain defines model for AttemptJob.ToolchainBindings.Toolchain.
 type AttemptJobToolchainBindingsToolchain string
 
+// CommitArtifactRequest Request to verify and commit a completed presigned PUT artifact upload into the attempt artifact index.
+type CommitArtifactRequest struct {
+	ArtifactPath string `json:"artifact_path"`
+	UploadId     string `json:"upload_id"`
+}
+
+// CommittedArtifact Verified artifact metadata committed to the attempt artifact index.
+type CommittedArtifact struct {
+	ArtifactPath string    `json:"artifact_path"`
+	RecordedAt   time.Time `json:"recorded_at"`
+	Sha256       *string   `json:"sha256,omitempty"`
+	SizeBytes    *int64    `json:"size_bytes,omitempty"`
+}
+
 // Completion Attempt completion payload reporting process exit code, idempotency completion ID, measured consumed units, and optional exact wall-clock duration evidence. Omitted measured_usage settles estimated_units.
 type Completion struct {
 	CompletionId string `json:"completion_id"`
@@ -942,7 +956,13 @@ type LogBatch struct {
 // Presign Pre-signed object-storage URL and UTC expiration timestamp.
 type Presign struct {
 	ExpiresAt time.Time `json:"expires_at"`
-	Url       string    `json:"url"`
+
+	// Headers Optional signed HTTP headers the client must send with the presigned PUT request.
+	Headers *map[string]string `json:"headers,omitempty"`
+
+	// UploadId Server-issued pending upload identifier returned for PUT presigns and passed to CommitArtifact once the upload completes.
+	UploadId *string `json:"upload_id,omitempty"`
+	Url      string  `json:"url"`
 }
 
 // PresignRequest Request for a pre-signed artifact transfer URL.
@@ -1049,6 +1069,15 @@ type UnexpectedError = Problem
 // Unprocessable RFC 9457 Problem Details error payload.
 type Unprocessable = Problem
 
+// CommitArtifactParams defines parameters for CommitArtifact.
+type CommitArtifactParams struct {
+	// IdempotencyKey Replay-safe mutation key.
+	IdempotencyKey string `json:"Idempotency-Key"`
+
+	// XFenceToken Must equal the current attempt fence.
+	XFenceToken int64 `json:"X-Fence-Token"`
+}
+
 // PresignArtifactParams defines parameters for PresignArtifact.
 type PresignArtifactParams struct {
 	// IdempotencyKey Replay-safe mutation key.
@@ -1132,6 +1161,9 @@ type IssueNodeTicketParams struct {
 	IdempotencyKey string `json:"Idempotency-Key"`
 }
 
+// CommitArtifactJSONRequestBody defines body for CommitArtifact for application/json ContentType.
+type CommitArtifactJSONRequestBody = CommitArtifactRequest
+
 // PresignArtifactJSONRequestBody defines body for PresignArtifact for application/json ContentType.
 type PresignArtifactJSONRequestBody = PresignRequest
 
@@ -1155,6 +1187,9 @@ type ClaimLeaseJSONRequestBody ClaimLeaseJSONBody
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// CommitArtifact Commit Artifact Upload
+	// (POST /v1/node/attempts/{attId}/artifacts/commit)
+	CommitArtifact(w http.ResponseWriter, r *http.Request, attId string, params CommitArtifactParams)
 	// PresignArtifact Presign Artifact
 	// (POST /v1/node/attempts/{attId}/artifacts/presign)
 	PresignArtifact(w http.ResponseWriter, r *http.Request, attId string, params PresignArtifactParams)
@@ -1204,6 +1239,83 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// CommitArtifact operation middleware
+func (siw *ServerInterfaceWrapper) CommitArtifact(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "attId" -------------
+	var attId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "attId", r.PathValue("attId"), &attId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "attId", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CommitArtifactParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-Fence-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Fence-Token")]; found {
+		var XFenceToken int64
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Fence-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Fence-Token", valueList[0], &XFenceToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "integer", Format: "int64"})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Fence-Token", Err: err})
+			return
+		}
+
+		params.XFenceToken = XFenceToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-Fence-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Fence-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CommitArtifact(w, r, attId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // PresignArtifact operation middleware
 func (siw *ServerInterfaceWrapper) PresignArtifact(w http.ResponseWriter, r *http.Request) {
@@ -2082,6 +2194,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/attempts/{attId}/lease/renew", wrapper.RenewLease)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/attempts/{attId}/credentials", wrapper.IssueAttemptCredentials)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/attempts/{attId}/artifacts/presign", wrapper.PresignArtifact)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/attempts/{attId}/artifacts/commit", wrapper.CommitArtifact)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/attempts/{attId}/artifacts/upstream", wrapper.PresignUpstreamArtifacts)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/attempts/{attId}/logs", wrapper.AppendAttemptLogs)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/attempts/{attId}/complete", wrapper.CompleteAttempt)
@@ -2102,6 +2215,143 @@ type UnauthorizedApplicationProblemPlusJSONResponse Problem
 type UnexpectedErrorApplicationProblemPlusJSONResponse Problem
 
 type UnprocessableApplicationProblemPlusJSONResponse Problem
+
+type CommitArtifactRequestObject struct {
+	AttId  string `json:"attId"`
+	Params CommitArtifactParams
+	Body   *CommitArtifactJSONRequestBody
+}
+
+type CommitArtifactResponseObject interface {
+	VisitCommitArtifactResponse(w http.ResponseWriter) error
+}
+
+type CommitArtifact200JSONResponse CommittedArtifact
+
+func (response CommitArtifact200JSONResponse) VisitCommitArtifactResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CommitArtifact400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response CommitArtifact400ApplicationProblemPlusJSONResponse) VisitCommitArtifactResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CommitArtifact401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response CommitArtifact401ApplicationProblemPlusJSONResponse) VisitCommitArtifactResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CommitArtifact403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response CommitArtifact403ApplicationProblemPlusJSONResponse) VisitCommitArtifactResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CommitArtifact404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response CommitArtifact404ApplicationProblemPlusJSONResponse) VisitCommitArtifactResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CommitArtifact409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response CommitArtifact409ApplicationProblemPlusJSONResponse) VisitCommitArtifactResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CommitArtifact422ApplicationProblemPlusJSONResponse struct {
+	UnprocessableApplicationProblemPlusJSONResponse
+}
+
+func (response CommitArtifact422ApplicationProblemPlusJSONResponse) VisitCommitArtifactResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CommitArtifactdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response CommitArtifactdefaultApplicationProblemPlusJSONResponse) VisitCommitArtifactResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
 
 type PresignArtifactRequestObject struct {
 	AttId  string `json:"attId"`
@@ -3806,6 +4056,9 @@ func (response IssueNodeTicketdefaultApplicationProblemPlusJSONResponse) VisitIs
 
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
+	// CommitArtifact Commit Artifact Upload
+	// (POST /v1/node/attempts/{attId}/artifacts/commit)
+	CommitArtifact(ctx context.Context, request CommitArtifactRequestObject) (CommitArtifactResponseObject, error)
 	// PresignArtifact Presign Artifact
 	// (POST /v1/node/attempts/{attId}/artifacts/presign)
 	PresignArtifact(ctx context.Context, request PresignArtifactRequestObject) (PresignArtifactResponseObject, error)
@@ -3887,6 +4140,40 @@ type strictHandler struct {
 	ssi         StrictServerInterface
 	middlewares []StrictMiddlewareFunc
 	options     StrictHTTPServerOptions
+}
+
+// CommitArtifact operation middleware
+func (sh *strictHandler) CommitArtifact(w http.ResponseWriter, r *http.Request, attId string, params CommitArtifactParams) {
+	var request CommitArtifactRequestObject
+
+	request.AttId = attId
+	request.Params = params
+
+	var body CommitArtifactJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CommitArtifact(ctx, request.(CommitArtifactRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CommitArtifact")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CommitArtifactResponseObject); ok {
+		if err := validResponse.VisitCommitArtifactResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
 }
 
 // PresignArtifact operation middleware

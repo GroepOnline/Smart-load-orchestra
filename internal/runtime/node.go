@@ -283,7 +283,7 @@ type PresignRequest struct {
 	ArtifactPath string `json:"artifact_path"`
 	Method       string `json:"method"`
 	SHA256       string `json:"sha256,omitempty"`
-	SizeBytes    int64  `json:"size_bytes,omitempty"`
+	SizeBytes    *int64 `json:"size_bytes,omitempty"`
 }
 
 // UpstreamArtifactRequest mirrors POST /v1/node/attempts/{attId}/artifacts/upstream.
@@ -311,8 +311,10 @@ type UpstreamArtifactDownloadsResponse struct {
 // Presign mirrors the node Presign schema returned by
 // POST /v1/node/attempts/{attId}/artifacts/presign.
 type Presign struct {
-	URL       string    `json:"url"`
-	ExpiresAt time.Time `json:"expires_at"`
+	URL       string            `json:"url"`
+	ExpiresAt time.Time         `json:"expires_at"`
+	Headers   map[string]string `json:"headers,omitempty"`
+	UploadID  string            `json:"upload_id,omitempty"`
 }
 
 // Completion is the POST /v1/node/attempts/{attId}/complete request body.

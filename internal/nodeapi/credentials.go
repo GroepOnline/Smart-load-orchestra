@@ -13,7 +13,6 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/storage"
 )
 
 func (s *credentialService) validateLiveAttemptLease(att Attempt, sysID string, fence int64) error {
@@ -270,119 +269,6 @@ func (s *credentialService) IssueAttemptCredentials(ctx context.Context, sysID, 
 		"expires_at": issued.ExpiresAt.UTC().Format(time.RFC3339),
 	})
 	return issued, http.StatusOK, body, nil
-}
-
-// PresignArtifact validates the live attempt lease and generates an STS-scoped
-// presigned GET or PUT URL bound to the attempt job's tenant and trust tier.
-func (s *credentialService) PresignArtifact(ctx context.Context, sysID, attemptID string, fence int64, artifactPath, method, idemKey string, rawBody []byte) (PresignedArtifact, int, []byte, error) {
-	if s.svc.deps.Presigner == nil {
-		return PresignedArtifact{}, 0, nil, ErrNotImplemented
-	}
-	if strings.TrimSpace(artifactPath) == "" || (method != http.MethodGet && method != http.MethodPut) {
-		return PresignedArtifact{}, 0, nil, fmt.Errorf("%w: artifact_path and GET/PUT method are required", ErrUnprocessable)
-	}
-	m := attemptMutation{scope: "presign/" + attemptID, key: idemKey, raw: rawBody}
-	rec, err := s.svc.beginAttemptMutation(ctx, &m, sysID, attemptID, false)
-	if err != nil {
-		return PresignedArtifact{}, rec.StatusCode, rec.Body, err
-	}
-	if err := s.svc.validateLiveAttemptLease(m.before, sysID, fence); err != nil {
-		if rec.Outcome != redisstore.IdemReplay {
-			s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
-		}
-		return PresignedArtifact{}, 0, nil, err
-	}
-	if rec.Outcome == redisstore.IdemReplay {
-		return replayPresignedArtifact(rec)
-	}
-	var job domain.Job
-	if err := s.svc.loadEntityJSON(ctx, domain.KindJob, m.before.JobID, &job); err != nil {
-		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
-		return PresignedArtifact{}, 0, nil, err
-	}
-	presigned, err := s.svc.deps.Presigner.PresignArtifact(ctx, ArtifactPresignRequest{
-		AttemptID:    attemptID,
-		JobID:        job.ID,
-		TenantID:     job.TenantID,
-		TrustTier:    job.TrustTier,
-		ArtifactPath: artifactPath,
-		Method:       method,
-	})
-	if err != nil {
-		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
-		return PresignedArtifact{}, 0, nil, translatePresignErr(err)
-	}
-	if err := s.svc.recordAttemptArtifactIfPut(ctx, method, m.poolID, attemptID, artifactPath, presigned.StorageKey, job, rawBody); err != nil {
-		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
-		return PresignedArtifact{}, 0, nil, err
-	}
-	return s.svc.commitPresignedArtifact(ctx, m, presigned)
-}
-
-func replayPresignedArtifact(rec redisstore.IdempotencyRecord) (PresignedArtifact, int, []byte, error) {
-	var replayed PresignedArtifact
-	if err := json.Unmarshal(rec.Body, &replayed); err != nil {
-		return PresignedArtifact{}, 0, nil, ErrConflict
-	}
-	return replayed, rec.StatusCode, rec.Body, nil
-}
-
-func translatePresignErr(err error) error {
-	if errors.Is(err, storage.ErrInvalidPresignInput) {
-		return fmt.Errorf("%w: %v", ErrUnprocessable, err)
-	}
-	return err
-}
-
-func (s *credentialService) commitPresignedArtifact(ctx context.Context, m attemptMutation, presigned PresignedArtifact) (PresignedArtifact, int, []byte, error) {
-	body, err := json.Marshal(presigned)
-	if err != nil {
-		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
-		return PresignedArtifact{}, 0, nil, err
-	}
-	if err := s.svc.commitIdem(ctx, m.scope, m.key, m.raw, http.StatusOK, body); err != nil {
-		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
-		return PresignedArtifact{}, 0, nil, err
-	}
-	return presigned, http.StatusOK, body, nil
-}
-
-func (s *credentialService) recordAttemptArtifactIfPut(ctx context.Context, method, poolID, attemptID, artifactPath, storageKey string, job domain.Job, rawBody []byte) error {
-	if method != http.MethodPut {
-		return nil
-	}
-	sha256Hex, sizeBytes, err := parseArtifactUploadMeta(rawBody)
-	if err != nil {
-		return err
-	}
-	artKey, err := redisstore.PoolAttemptArtifactsKey(poolID, attemptID)
-	if err != nil {
-		return fmt.Errorf("nodeapi: artifact index key: %w", err)
-	}
-	c, err := s.svc.cmd(ctx, artKey)
-	if err != nil {
-		return fmt.Errorf("nodeapi: artifact index slot: %w", err)
-	}
-	raw, err := json.Marshal(redisstore.AttemptArtifactRecord{
-		ArtifactPath: artifactPath,
-		StorageKey:   storageKey,
-		JobID:        job.ID,
-		TenantID:     job.TenantID,
-		TrustTier:    job.TrustTier,
-		SHA256:       sha256Hex,
-		SizeBytes:    sizeBytes,
-		RecordedAt:   s.svc.deps.Clock.Now().UTC(),
-	})
-	if err != nil {
-		return fmt.Errorf("nodeapi: encode artifact index record: %w", err)
-	}
-	if err := c.HSet(ctx, artKey, artifactPath, string(raw)).Err(); err != nil {
-		return fmt.Errorf("nodeapi: write artifact index: %w", err)
-	}
-	if err := c.PExpire(ctx, artKey, s.svc.cfg.LogRetentionTTL).Err(); err != nil {
-		return fmt.Errorf("nodeapi: expire artifact index: %w", err)
-	}
-	return nil
 }
 
 // revokeAttemptCredentials performs best-effort token revocation on attempt

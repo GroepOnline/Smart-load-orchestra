@@ -105,9 +105,10 @@ func (c *NodeClient) PresignArtifact(ctx context.Context, attemptID string, fenc
 }
 
 // UploadArtifact requests an STS-scoped presigned PUT URL from Plane 2 (carrying
-// the computed SHA-256 digest and byte size for downstream verification) and
-// streams body directly to object storage without attaching the node bearer
-// JWT.
+// the computed SHA-256 digest and byte size bound into the presigned PUT
+// conditions), streams body directly to object storage without attaching the
+// node bearer JWT, and commits the verified artifact index entry only after
+// the PUT succeeds.
 func (c *NodeClient) UploadArtifact(ctx context.Context, attemptID string, fenceToken int64, artifactPath string, body io.Reader) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("runtime: upload artifact: %w", err)
@@ -121,7 +122,7 @@ func (c *NodeClient) UploadArtifact(ctx context.Context, attemptID string, fence
 		ArtifactPath: artifactPath,
 		Method:       http.MethodPut,
 		SHA256:       sha256Hex,
-		SizeBytes:    sizeBytes,
+		SizeBytes:    &sizeBytes,
 	})
 	if err != nil {
 		return err
@@ -132,6 +133,13 @@ func (c *NodeClient) UploadArtifact(ctx context.Context, attemptID string, fence
 	if err != nil {
 		return fmt.Errorf("runtime: build presigned artifact PUT: %w", err)
 	}
+	req.ContentLength = sizeBytes
+	for k, v := range presigned.Headers {
+		if strings.EqualFold(k, "Content-Length") {
+			continue
+		}
+		req.Header.Set(k, v)
+	}
 	res, err := c.client.Do(req)
 	if err != nil {
 		return fmt.Errorf("runtime: upload presigned artifact: %w", err)
@@ -141,7 +149,35 @@ func (c *NodeClient) UploadArtifact(ctx context.Context, attemptID string, fence
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		return fmt.Errorf("runtime: upload presigned artifact returned HTTP %d", res.StatusCode)
 	}
+	if presigned.UploadID != "" {
+		if _, err := c.CommitArtifact(ctx, attemptID, fenceToken, CommitArtifactRequest{
+			ArtifactPath: artifactPath,
+			UploadID:     presigned.UploadID,
+		}); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+// CommitArtifact notifies Plane 2 that a presigned PUT upload succeeded so the
+// server can verify the stored object and commit the attempt artifact index
+// entry.
+func (c *NodeClient) CommitArtifact(ctx context.Context, attemptID string, fenceToken int64, req CommitArtifactRequest) (CommittedArtifact, error) {
+	if err := validatePathID("attempt id", attemptID); err != nil {
+		return CommittedArtifact{}, err
+	}
+	if err := validateFenceToken(fenceToken); err != nil {
+		return CommittedArtifact{}, err
+	}
+	if strings.TrimSpace(req.ArtifactPath) == "" || strings.TrimSpace(req.UploadID) == "" {
+		return CommittedArtifact{}, errors.New("runtime: commit artifact requires artifact_path and upload_id")
+	}
+	var out CommittedArtifact
+	if err := c.do(ctx, http.MethodPost, "/v1/node/attempts/"+attemptID+"/artifacts/commit", req, &out, http.StatusOK, &fenceToken); err != nil {
+		return CommittedArtifact{}, err
+	}
+	return out, nil
 }
 
 // PresignUpstreamArtifacts requests lease-fenced read-only presigned GET URLs

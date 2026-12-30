@@ -80,15 +80,54 @@ type ArtifactPresignRequest struct {
 	TrustTier    string
 	ArtifactPath string
 	Method       string
+	SHA256       string
+	SizeBytes    int64
+	HasSizeBytes bool
 }
 
 // PresignedArtifact is a time-bounded presigned object storage URL.
 // StorageKey carries the resolved Guard object key internally for Valkey
 // artifact indexing and is never serialized into the HTTP response.
 type PresignedArtifact struct {
-	URL        string    `json:"url"`
-	ExpiresAt  time.Time `json:"expires_at"`
-	StorageKey string    `json:"-"`
+	URL        string            `json:"url"`
+	ExpiresAt  time.Time         `json:"expires_at"`
+	Headers    map[string]string `json:"headers,omitempty"`
+	UploadID   string            `json:"upload_id,omitempty"`
+	StorageKey string            `json:"-"`
+}
+
+// CommittedArtifact is the verified artifact metadata returned once a
+// presigned PUT upload has been committed to the attempt artifact index.
+type CommittedArtifact struct {
+	ArtifactPath string    `json:"artifact_path"`
+	SHA256       string    `json:"sha256,omitempty"`
+	SizeBytes    int64     `json:"size_bytes,omitempty"`
+	RecordedAt   time.Time `json:"recorded_at"`
+}
+
+// ArtifactVerifyRequest carries the server-side coordinates needed to verify a
+// completed upload against object storage before committing the artifact index.
+type ArtifactVerifyRequest struct {
+	AttemptID    string
+	JobID        string
+	TenantID     string
+	TrustTier    string
+	ArtifactPath string
+	StorageKey   string
+}
+
+// VerifiedArtifact carries server-observed object metadata returned by storage
+// verification (such as HeadObject).
+type VerifiedArtifact struct {
+	ContentLength    int64
+	HasContentLength bool
+	SHA256Hex        string
+}
+
+// ArtifactVerifier verifies that a staged artifact upload exists in object
+// storage and returns server-observed size and optional checksum metadata.
+type ArtifactVerifier interface {
+	VerifyArtifact(ctx context.Context, req ArtifactVerifyRequest) (VerifiedArtifact, error)
 }
 
 // ArtifactPresigner signs STS-scoped GET/PUT artifact URLs for an active
@@ -178,6 +217,7 @@ type Dependencies struct {
 	Idempotency       *redisstore.IdempotencyStore
 	Tickets           wsticket.Store
 	Presigner         ArtifactPresigner
+	ArtifactVerifier  ArtifactVerifier
 	DownloadPresigner telemetryapi.ArtifactDownloadPresigner
 	Credentials       DynamicCredentialBroker
 	Clock             domain.Clock

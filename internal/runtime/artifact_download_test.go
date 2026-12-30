@@ -287,11 +287,107 @@ func TestNodeClientUploadArtifactExceedsMaxResponseBytes(t *testing.T) {
 		t.Fatalf("got %d presignReqs, %d uploadedBodies; want 2 each", len(presignReqs), len(uploadedBodies))
 	}
 	for i := range 2 {
-		if presignReqs[i].SHA256 != wantSHA || presignReqs[i].SizeBytes != int64(len(payload)) {
-			t.Fatalf("presign[%d] = (sha=%q, size=%d), want (sha=%q, size=%d)", i, presignReqs[i].SHA256, presignReqs[i].SizeBytes, wantSHA, len(payload))
+		if presignReqs[i].SHA256 != wantSHA || presignReqs[i].SizeBytes == nil || *presignReqs[i].SizeBytes != int64(len(payload)) {
+			t.Fatalf("presign[%d] = (sha=%q, size=%v), want (sha=%q, size=%d)", i, presignReqs[i].SHA256, presignReqs[i].SizeBytes, wantSHA, len(payload))
 		}
 		if uploadedBodies[i] != payload {
 			t.Fatalf("uploadedBodies[%d] len=%d, want %d", i, len(uploadedBodies[i]), len(payload))
 		}
+	}
+}
+
+func TestNodeClientUploadArtifactSendsBoundHeadersAndCommitsOnlyOnSuccess(t *testing.T) {
+	payload := "bound-upload-payload"
+	wantSum := sha256.Sum256([]byte(payload))
+	wantSHA := hex.EncodeToString(wantSum[:])
+
+	var mu sync.Mutex
+	var putHeaders []http.Header
+	var commitReqs []CommitArtifactRequest
+	failPut := false
+
+	storageSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		putHeaders = append(putHeaders, r.Header.Clone())
+		shouldFail := failPut
+		mu.Unlock()
+		_, _ = io.Copy(io.Discard, r.Body)
+		if shouldFail {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer storageSrv.Close()
+
+	nodeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/artifacts/presign"):
+			_ = json.NewEncoder(w).Encode(Presign{
+				URL:       storageSrv.URL + "/put",
+				ExpiresAt: time.Now().Add(time.Minute),
+				UploadID:  "upl_test_1",
+				Headers: map[string]string{
+					"Content-Length":        "20",
+					"x-amz-checksum-sha256": "bound-checksum-b64",
+				},
+			})
+		case strings.HasSuffix(r.URL.Path, "/artifacts/commit"):
+			var req CommitArtifactRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			mu.Lock()
+			commitReqs = append(commitReqs, req)
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(CommittedArtifact{
+				ArtifactPath: req.ArtifactPath,
+				SHA256:       wantSHA,
+				SizeBytes:    int64(len(payload)),
+				RecordedAt:   time.Now().UTC(),
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer nodeSrv.Close()
+
+	client, err := NewNodeClient(NodeClientConfig{
+		Endpoints:        []string{nodeSrv.URL},
+		SystemID:         "sys_01J00000000000000000000001",
+		Token:            "test-token",
+		Version:          "1.0.0",
+		MaxResponseBytes: 4096,
+		RequestTimeout:   5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("NewNodeClient: %v", err)
+	}
+
+	ctx := context.Background()
+	attID := "att_01J00000000000000000000001"
+	if err := client.UploadArtifact(ctx, attID, 1, "dist/a.bin", strings.NewReader(payload)); err != nil {
+		t.Fatalf("UploadArtifact(success): %v", err)
+	}
+
+	mu.Lock()
+	failPut = true
+	mu.Unlock()
+	if err := client.UploadArtifact(ctx, attID, 1, "dist/a.bin", strings.NewReader(payload)); err == nil {
+		t.Fatal("expected failed PUT to return error")
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(putHeaders) != 2 {
+		t.Fatalf("putHeaders=%d, want 2", len(putHeaders))
+	}
+	if got := putHeaders[0].Get("x-amz-checksum-sha256"); got != "bound-checksum-b64" {
+		t.Fatalf("x-amz-checksum-sha256=%q, want bound-checksum-b64", got)
+	}
+	if len(commitReqs) != 1 || commitReqs[0].UploadID != "upl_test_1" || commitReqs[0].ArtifactPath != "dist/a.bin" {
+		t.Fatalf("commitReqs=%+v, want exactly 1 commit for successful PUT only", commitReqs)
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
@@ -255,6 +256,20 @@ func downloadAndVerifyArtifact(ctx context.Context, dl ArtifactDownloader, rawUR
 	}
 	cleanupTmp = false
 	return actualSHA, n, nil
+}
+
+// CommitArtifactRequest mirrors POST /v1/node/attempts/{attId}/artifacts/commit.
+type CommitArtifactRequest struct {
+	ArtifactPath string `json:"artifact_path"`
+	UploadID     string `json:"upload_id"`
+}
+
+// CommittedArtifact mirrors the response of POST /v1/node/attempts/{attId}/artifacts/commit.
+type CommittedArtifact struct {
+	ArtifactPath string    `json:"artifact_path"`
+	SHA256       string    `json:"sha256,omitempty"`
+	SizeBytes    int64     `json:"size_bytes,omitempty"`
+	RecordedAt   time.Time `json:"recorded_at"`
 }
 
 type ctxReader struct {

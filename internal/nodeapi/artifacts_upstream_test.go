@@ -3,6 +3,7 @@ package nodeapi
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -46,9 +47,18 @@ func TestPresignUpstreamArtifactsLeaseFencedAndTenantScoped(t *testing.T) {
 	}
 	env.svc.deps.Presigner = &stubArtifactPresigner{
 		fn: func(_ context.Context, req ArtifactPresignRequest) (PresignedArtifact, error) {
+			headers := map[string]string{}
+			if req.HasSizeBytes {
+				headers["Content-Length"] = strconv.FormatInt(req.SizeBytes, 10)
+			}
+			if req.SHA256 != "" {
+				rawSum, _ := hex.DecodeString(req.SHA256)
+				headers["x-amz-checksum-sha256"] = base64.StdEncoding.EncodeToString(rawSum)
+			}
 			return PresignedArtifact{
 				URL:        "https://s3.local/put/" + req.ArtifactPath,
 				ExpiresAt:  env.clock.Now().UTC().Add(5 * time.Minute),
+				Headers:    headers,
 				StorageKey: "trusted/" + req.TenantID + "/" + req.ArtifactPath,
 			}, nil
 		},
@@ -69,8 +79,16 @@ func TestPresignUpstreamArtifactsLeaseFencedAndTenantScoped(t *testing.T) {
 		"sha256":        digestHex,
 		"size_bytes":    14,
 	})
-	if _, status, _, err := env.svc.PresignArtifact(ctx, sysID, upAttID, upAtt.FenceToken, "dist/app.tar.gz", http.MethodPut, "idem-put-up", putBody); err != nil || status != http.StatusOK {
-		t.Fatalf("PresignArtifact PUT=(%d,%v), want 200", status, err)
+	presignedPut, status, _, err := env.svc.PresignArtifact(ctx, sysID, upAttID, upAtt.FenceToken, "dist/app.tar.gz", http.MethodPut, "idem-put-up", putBody)
+	if err != nil || status != http.StatusOK || presignedPut.UploadID == "" {
+		t.Fatalf("PresignArtifact PUT=(%d,%v,upload_id=%q), want 200 with upload_id", status, err, presignedPut.UploadID)
+	}
+	commitBody, _ := json.Marshal(map[string]any{
+		"artifact_path": "dist/app.tar.gz",
+		"upload_id":     presignedPut.UploadID,
+	})
+	if _, status, _, err := env.svc.CommitArtifact(ctx, sysID, upAttID, upAtt.FenceToken, "dist/app.tar.gz", presignedPut.UploadID, "idem-commit-up", commitBody); err != nil || status != http.StatusOK {
+		t.Fatalf("CommitArtifact=(%d,%v), want 200", status, err)
 	}
 
 	// Persist LatestAttemptID on upJob so PresignUpstreamArtifacts resolves it.
@@ -179,11 +197,14 @@ func TestPresignUpstreamArtifactsLeaseFencedAndTenantScoped(t *testing.T) {
 }
 
 func TestParseArtifactUploadMetaRejectsMalformedJSON(t *testing.T) {
-	if _, _, err := parseArtifactUploadMeta([]byte(`{"sha256":`)); !errors.Is(err, ErrUnprocessable) {
+	if _, _, _, err := parseArtifactUploadMeta([]byte(`{"sha256":`)); !errors.Is(err, ErrUnprocessable) {
 		t.Fatalf("malformed JSON error = %v, want ErrUnprocessable", err)
 	}
-	if sha, size, err := parseArtifactUploadMeta(nil); err != nil || sha != "" || size != 0 {
-		t.Fatalf("empty body = (%q, %d, %v), want empty nil", sha, size, err)
+	if sha, size, hasSize, err := parseArtifactUploadMeta(nil); err != nil || sha != "" || size != 0 || hasSize {
+		t.Fatalf("empty body = (%q, %d, %v, %v), want empty nil", sha, size, hasSize, err)
+	}
+	if sha, size, hasSize, err := parseArtifactUploadMeta([]byte(`{"size_bytes":0}`)); err != nil || sha != "" || size != 0 || !hasSize {
+		t.Fatalf("zero size_bytes = (%q, %d, %v, %v), want hasSize=true", sha, size, hasSize, err)
 	}
 }
 

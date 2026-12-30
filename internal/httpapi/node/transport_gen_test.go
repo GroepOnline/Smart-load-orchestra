@@ -42,6 +42,9 @@ func (f strictFixture) IssueAttemptCredentials(_ context.Context, _ IssueAttempt
 func (f strictFixture) PresignArtifact(_ context.Context, _ PresignArtifactRequestObject) (PresignArtifactResponseObject, error) {
 	return nil, f.err
 }
+func (f strictFixture) CommitArtifact(_ context.Context, _ CommitArtifactRequestObject) (CommitArtifactResponseObject, error) {
+	return nil, f.err
+}
 func (f strictFixture) PresignUpstreamArtifacts(_ context.Context, _ PresignUpstreamArtifactsRequestObject) (PresignUpstreamArtifactsResponseObject, error) {
 	return nil, f.err
 }
@@ -58,6 +61,46 @@ func TestStrictTransportResponses(t *testing.T) {
 		status                  int
 		middleware              StrictMiddlewareFunc
 	}{
+		{"POST", "/v1/node/attempts/m0/artifacts/commit", "CommitArtifact", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CommitArtifact200JSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/artifacts/commit", "CommitArtifact", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CommitArtifact400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/artifacts/commit", "CommitArtifact", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CommitArtifact401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/artifacts/commit", "CommitArtifact", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CommitArtifact403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/artifacts/commit", "CommitArtifact", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CommitArtifact404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/artifacts/commit", "CommitArtifact", 409, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CommitArtifact409ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/artifacts/commit", "CommitArtifact", 422, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CommitArtifact422ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/artifacts/commit", "CommitArtifact", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CommitArtifactdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
 		{"POST", "/v1/node/attempts/m0/artifacts/presign", "PresignArtifact", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return PresignArtifact200JSONResponse{}, nil
@@ -642,6 +685,11 @@ func TestStrictTransportRejectsInvalidRequests(t *testing.T) {
 		{"PresignArtifact/missing_Idempotency-Key", "POST", "/v1/node/attempts/m0/artifacts/presign", "{}", "", "Idempotency-Key"},
 		{"PresignArtifact/duplicate_X-Fence-Token", "POST", "/v1/node/attempts/m0/artifacts/presign", "{}", "X-Fence-Token", ""},
 		{"PresignArtifact/missing_X-Fence-Token", "POST", "/v1/node/attempts/m0/artifacts/presign", "{}", "", "X-Fence-Token"},
+		{"CommitArtifact/malformed_json", "POST", "/v1/node/attempts/m0/artifacts/commit", "{", "", ""},
+		{"CommitArtifact/duplicate_Idempotency-Key", "POST", "/v1/node/attempts/m0/artifacts/commit", "{}", "Idempotency-Key", ""},
+		{"CommitArtifact/missing_Idempotency-Key", "POST", "/v1/node/attempts/m0/artifacts/commit", "{}", "", "Idempotency-Key"},
+		{"CommitArtifact/duplicate_X-Fence-Token", "POST", "/v1/node/attempts/m0/artifacts/commit", "{}", "X-Fence-Token", ""},
+		{"CommitArtifact/missing_X-Fence-Token", "POST", "/v1/node/attempts/m0/artifacts/commit", "{}", "", "X-Fence-Token"},
 		{"PresignUpstreamArtifacts/malformed_json", "POST", "/v1/node/attempts/m0/artifacts/upstream", "{", "", ""},
 		{"PresignUpstreamArtifacts/duplicate_Idempotency-Key", "POST", "/v1/node/attempts/m0/artifacts/upstream", "{}", "Idempotency-Key", ""},
 		{"PresignUpstreamArtifacts/missing_Idempotency-Key", "POST", "/v1/node/attempts/m0/artifacts/upstream", "{}", "", "Idempotency-Key"},

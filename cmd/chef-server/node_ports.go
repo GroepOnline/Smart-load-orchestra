@@ -79,14 +79,35 @@ func (a storagePresignerAdapter) PresignArtifact(ctx context.Context, req nodeap
 	if err != nil {
 		return nodeapi.PresignedArtifact{}, err
 	}
-	res, err := a.presigner.Presign(ctx, scope, req.TenantID, req.AttemptID, req.ArtifactPath, req.Method)
+	res, err := a.presigner.PresignWithConditions(ctx, scope, req.TenantID, req.AttemptID, req.ArtifactPath, req.Method, storage.PutConditions{
+		SHA256Hex:        req.SHA256,
+		ContentLength:    req.SizeBytes,
+		HasContentLength: req.HasSizeBytes,
+	})
 	if err != nil {
 		return nodeapi.PresignedArtifact{}, err
 	}
 	return nodeapi.PresignedArtifact{
 		URL:        res.URL,
 		ExpiresAt:  res.ExpiresAt,
+		Headers:    res.Headers,
 		StorageKey: res.Key,
+	}, nil
+}
+
+func (a storagePresignerAdapter) VerifyArtifact(ctx context.Context, req nodeapi.ArtifactVerifyRequest) (nodeapi.VerifiedArtifact, error) {
+	scope, err := storage.ScopeForTrustTier(req.TrustTier)
+	if err != nil {
+		return nodeapi.VerifiedArtifact{}, err
+	}
+	meta, err := a.presigner.HeadObject(ctx, scope, req.TenantID, req.ArtifactPath)
+	if err != nil {
+		return nodeapi.VerifiedArtifact{}, err
+	}
+	return nodeapi.VerifiedArtifact{
+		ContentLength:    meta.ContentLength,
+		HasContentLength: meta.HasContentLength,
+		SHA256Hex:        meta.SHA256Hex,
 	}, nil
 }
 

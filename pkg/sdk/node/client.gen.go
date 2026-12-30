@@ -871,6 +871,20 @@ type AttemptJobToolchainBindingsComponentProbesComponent string
 // AttemptJobToolchainBindingsToolchain defines model for AttemptJob.ToolchainBindings.Toolchain.
 type AttemptJobToolchainBindingsToolchain string
 
+// CommitArtifactRequest Request to verify and commit a completed presigned PUT artifact upload into the attempt artifact index.
+type CommitArtifactRequest struct {
+	ArtifactPath string `json:"artifact_path"`
+	UploadId     string `json:"upload_id"`
+}
+
+// CommittedArtifact Verified artifact metadata committed to the attempt artifact index.
+type CommittedArtifact struct {
+	ArtifactPath string    `json:"artifact_path"`
+	RecordedAt   time.Time `json:"recorded_at"`
+	Sha256       *string   `json:"sha256,omitempty"`
+	SizeBytes    *int64    `json:"size_bytes,omitempty"`
+}
+
 // Completion Attempt completion payload reporting process exit code, idempotency completion ID, measured consumed units, and optional exact wall-clock duration evidence. Omitted measured_usage settles estimated_units.
 type Completion struct {
 	CompletionId string `json:"completion_id"`
@@ -942,7 +956,13 @@ type LogBatch struct {
 // Presign Pre-signed object-storage URL and UTC expiration timestamp.
 type Presign struct {
 	ExpiresAt time.Time `json:"expires_at"`
-	Url       string    `json:"url"`
+
+	// Headers Optional signed HTTP headers the client must send with the presigned PUT request.
+	Headers *map[string]string `json:"headers,omitempty"`
+
+	// UploadId Server-issued pending upload identifier returned for PUT presigns and passed to CommitArtifact once the upload completes.
+	UploadId *string `json:"upload_id,omitempty"`
+	Url      string  `json:"url"`
 }
 
 // PresignRequest Request for a pre-signed artifact transfer URL.
@@ -1049,6 +1069,15 @@ type UnexpectedError = Problem
 // Unprocessable RFC 9457 Problem Details error payload.
 type Unprocessable = Problem
 
+// CommitArtifactParams defines parameters for CommitArtifact.
+type CommitArtifactParams struct {
+	// IdempotencyKey Replay-safe mutation key.
+	IdempotencyKey string `json:"Idempotency-Key"`
+
+	// XFenceToken Must equal the current attempt fence.
+	XFenceToken int64 `json:"X-Fence-Token"`
+}
+
 // PresignArtifactParams defines parameters for PresignArtifact.
 type PresignArtifactParams struct {
 	// IdempotencyKey Replay-safe mutation key.
@@ -1131,6 +1160,9 @@ type IssueNodeTicketParams struct {
 	// IdempotencyKey Replay-safe mutation key.
 	IdempotencyKey string `json:"Idempotency-Key"`
 }
+
+// CommitArtifactJSONRequestBody defines body for CommitArtifact for application/json ContentType.
+type CommitArtifactJSONRequestBody = CommitArtifactRequest
 
 // PresignArtifactJSONRequestBody defines body for PresignArtifact for application/json ContentType.
 type PresignArtifactJSONRequestBody = PresignRequest
@@ -1226,6 +1258,24 @@ func WithRequestEditorFn(fn RequestEditorFn) ClientOption {
 
 // The interface specification for the client above.
 type ClientInterface interface {
+
+	// CommitArtifactWithBody Commit Artifact Upload
+	//
+	// Verifies a completed presigned PUT upload against object storage and commits its metadata into the attempt artifact index.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/node/attempts/{attId}/artifacts/commit (the `CommitArtifact` operationId).
+	CommitArtifactWithBody(ctx context.Context, attId string, params *CommitArtifactParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CommitArtifact Commit Artifact Upload
+	//
+	// Verifies a completed presigned PUT upload against object storage and commits its metadata into the attempt artifact index.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/node/attempts/{attId}/artifacts/commit (the `CommitArtifact` operationId).
+	CommitArtifact(ctx context.Context, attId string, params *CommitArtifactParams, body CommitArtifactJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// PresignArtifactWithBody Presign Artifact
 	//
@@ -1394,6 +1444,44 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /v1/node/{sysId}/ws-ticket (the `IssueNodeTicket` operationId).
 	IssueNodeTicket(ctx context.Context, sysId string, params *IssueNodeTicketParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+}
+
+// CommitArtifactWithBody Commit Artifact Upload
+//
+// Verifies a completed presigned PUT upload against object storage and commits its metadata into the attempt artifact index.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/node/attempts/{attId}/artifacts/commit (the `CommitArtifact` operationId).
+func (c *Client) CommitArtifactWithBody(ctx context.Context, attId string, params *CommitArtifactParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCommitArtifactRequestWithBody(c.Server, attId, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CommitArtifact Commit Artifact Upload
+//
+// Verifies a completed presigned PUT upload against object storage and commits its metadata into the attempt artifact index.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/node/attempts/{attId}/artifacts/commit (the `CommitArtifact` operationId).
+func (c *Client) CommitArtifact(ctx context.Context, attId string, params *CommitArtifactParams, body CommitArtifactJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCommitArtifactRequest(c.Server, attId, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
 }
 
 // PresignArtifactWithBody Presign Artifact
@@ -1762,6 +1850,75 @@ func (c *Client) IssueNodeTicket(ctx context.Context, sysId string, params *Issu
 		return nil, err
 	}
 	return c.Client.Do(req)
+}
+
+// NewCommitArtifactRequest calls the generic CommitArtifact builder with application/json body
+func NewCommitArtifactRequest(server string, attId string, params *CommitArtifactParams, body CommitArtifactJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCommitArtifactRequestWithBody(server, attId, params, "application/json", bodyReader)
+}
+
+// NewCommitArtifactRequestWithBody constructs an http.Request for the CommitArtifact method, with any body, and a specified content type
+func NewCommitArtifactRequestWithBody(server string, attId string, params *CommitArtifactParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "attId", attId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/node/attempts/" + pathParam0 + "/artifacts/commit"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("Idempotency-Key", headerParam0)
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-Fence-Token", params.XFenceToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: "int64"})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-Fence-Token", headerParam1)
+
+	}
+
+	return req, nil
 }
 
 // NewPresignArtifactRequest calls the generic PresignArtifact builder with application/json body
@@ -2518,6 +2675,24 @@ func WithBaseURL(baseURL string) ClientOption {
 // ClientWithResponsesInterface is the interface specification for the client with responses above.
 type ClientWithResponsesInterface interface {
 
+	// CommitArtifactWithBodyWithResponse Commit Artifact Upload
+	//
+	// Verifies a completed presigned PUT upload against object storage and commits its metadata into the attempt artifact index.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/node/attempts/{attId}/artifacts/commit (the `CommitArtifact` operationId).
+	CommitArtifactWithBodyWithResponse(ctx context.Context, attId string, params *CommitArtifactParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CommitArtifactResponse, error)
+
+	// CommitArtifactWithResponse Commit Artifact Upload
+	//
+	// Verifies a completed presigned PUT upload against object storage and commits its metadata into the attempt artifact index.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/node/attempts/{attId}/artifacts/commit (the `CommitArtifact` operationId).
+	CommitArtifactWithResponse(ctx context.Context, attId string, params *CommitArtifactParams, body CommitArtifactJSONRequestBody, reqEditors ...RequestEditorFn) (*CommitArtifactResponse, error)
+
 	// PresignArtifactWithBodyWithResponse Presign Artifact
 	//
 	// Presign Artifact.
@@ -2697,6 +2872,96 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /v1/node/{sysId}/ws-ticket (the `IssueNodeTicket` operationId).
 	IssueNodeTicketWithResponse(ctx context.Context, sysId string, params *IssueNodeTicketParams, reqEditors ...RequestEditorFn) (*IssueNodeTicketResponse, error)
+}
+
+type CommitArtifactResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *CommittedArtifact
+	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
+	ApplicationproblemJSON400 *BadRequest
+	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
+	ApplicationproblemJSON401 *Unauthorized
+	// ApplicationproblemJSON403 the response for an HTTP 403 `application/problem+json` response
+	ApplicationproblemJSON403 *Forbidden
+	// ApplicationproblemJSON404 the response for an HTTP 404 `application/problem+json` response
+	ApplicationproblemJSON404 *NotFound
+	// ApplicationproblemJSON409 the response for an HTTP 409 `application/problem+json` response
+	ApplicationproblemJSON409 *Conflict
+	// ApplicationproblemJSON422 the response for an HTTP 422 `application/problem+json` response
+	ApplicationproblemJSON422 *Unprocessable
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *UnexpectedError
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r CommitArtifactResponse) GetJSON200() *CommittedArtifact {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
+func (r CommitArtifactResponse) GetApplicationproblemJSON400() *BadRequest {
+	return r.ApplicationproblemJSON400
+}
+
+// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
+func (r CommitArtifactResponse) GetApplicationproblemJSON401() *Unauthorized {
+	return r.ApplicationproblemJSON401
+}
+
+// GetApplicationproblemJSON403 returns the response for an HTTP 403 `application/problem+json` response
+func (r CommitArtifactResponse) GetApplicationproblemJSON403() *Forbidden {
+	return r.ApplicationproblemJSON403
+}
+
+// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
+func (r CommitArtifactResponse) GetApplicationproblemJSON404() *NotFound {
+	return r.ApplicationproblemJSON404
+}
+
+// GetApplicationproblemJSON409 returns the response for an HTTP 409 `application/problem+json` response
+func (r CommitArtifactResponse) GetApplicationproblemJSON409() *Conflict {
+	return r.ApplicationproblemJSON409
+}
+
+// GetApplicationproblemJSON422 returns the response for an HTTP 422 `application/problem+json` response
+func (r CommitArtifactResponse) GetApplicationproblemJSON422() *Unprocessable {
+	return r.ApplicationproblemJSON422
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r CommitArtifactResponse) GetApplicationproblemJSONDefault() *UnexpectedError {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CommitArtifactResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CommitArtifactResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CommitArtifactResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CommitArtifactResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
 }
 
 type PresignArtifactResponse struct {
@@ -3834,6 +4099,36 @@ func (r IssueNodeTicketResponse) ContentType() string {
 	return ""
 }
 
+// CommitArtifactWithBodyWithResponse Commit Artifact Upload
+//
+// Verifies a completed presigned PUT upload against object storage and commits its metadata into the attempt artifact index.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/node/attempts/{attId}/artifacts/commit (the `CommitArtifact` operationId).
+func (c *ClientWithResponses) CommitArtifactWithBodyWithResponse(ctx context.Context, attId string, params *CommitArtifactParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CommitArtifactResponse, error) {
+	rsp, err := c.CommitArtifactWithBody(ctx, attId, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCommitArtifactResponse(rsp)
+}
+
+// CommitArtifactWithResponse Commit Artifact Upload
+//
+// Verifies a completed presigned PUT upload against object storage and commits its metadata into the attempt artifact index.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/node/attempts/{attId}/artifacts/commit (the `CommitArtifact` operationId).
+func (c *ClientWithResponses) CommitArtifactWithResponse(ctx context.Context, attId string, params *CommitArtifactParams, body CommitArtifactJSONRequestBody, reqEditors ...RequestEditorFn) (*CommitArtifactResponse, error) {
+	rsp, err := c.CommitArtifact(ctx, attId, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCommitArtifactResponse(rsp)
+}
+
 // PresignArtifactWithBodyWithResponse Presign Artifact
 //
 // Presign Artifact.
@@ -4132,6 +4427,81 @@ func (c *ClientWithResponses) IssueNodeTicketWithResponse(ctx context.Context, s
 		return nil, err
 	}
 	return ParseIssueNodeTicketResponse(rsp)
+}
+
+// ParseCommitArtifactResponse parses an HTTP response from a CommitArtifactWithResponse call
+func ParseCommitArtifactResponse(rsp *http.Response) (*CommitArtifactResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CommitArtifactResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest CommittedArtifact
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest Unprocessable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest UnexpectedError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
 }
 
 // ParsePresignArtifactResponse parses an HTTP response from a PresignArtifactWithResponse call

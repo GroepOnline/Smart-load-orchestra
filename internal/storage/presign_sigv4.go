@@ -3,8 +3,10 @@ package storage
 import (
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -69,9 +71,70 @@ func hmacSHA256(key []byte, data string) [32]byte {
 	return out
 }
 
-// presignS3URL signs an S3 GET or PUT URL using AWS Signature Version 4 query
-// parameters without constructing an AWS SDK middleware pipeline.
-func presignS3URL(
+func buildS3ObjectURL(cfg s3PresignConfig, resolvedKey string) string {
+	escapedPath := append([]byte(cfg.pathPrefix), '/')
+	escapedPath = appendEscapedS3URI(escapedPath, resolvedKey, false)
+	return cfg.scheme + "://" + cfg.host + string(escapedPath)
+}
+
+func validatePutConditions(method string, cond PutConditions) (contentLengthStr, checksumB64 string, headers map[string]string, err error) {
+	if method != http.MethodPut || (!cond.HasContentLength && cond.SHA256Hex == "") {
+		return "", "", nil, nil
+	}
+	headers = make(map[string]string, 2)
+	if cond.HasContentLength {
+		if cond.ContentLength < 0 {
+			return "", "", nil, fmt.Errorf("%w: content-length must be non-negative", ErrInvalidPresignInput)
+		}
+		contentLengthStr = strconv.FormatInt(cond.ContentLength, 10)
+		headers["Content-Length"] = contentLengthStr
+	}
+	if cond.SHA256Hex != "" {
+		rawSum, decErr := hex.DecodeString(cond.SHA256Hex)
+		if decErr != nil || len(rawSum) != sha256.Size {
+			return "", "", nil, fmt.Errorf("%w: sha256 must be 64 hex characters", ErrInvalidPresignInput)
+		}
+		checksumB64 = base64.StdEncoding.EncodeToString(rawSum)
+		headers["x-amz-checksum-sha256"] = checksumB64
+	}
+	return contentLengthStr, checksumB64, headers, nil
+}
+
+func s3SignedHeaders(contentLengthStr, checksumB64 string) string {
+	// Strict ASCII order: "content-length" < "host" < "x-amz-checksum-sha256".
+	switch {
+	case contentLengthStr != "" && checksumB64 != "":
+		return "content-length;host;x-amz-checksum-sha256"
+	case contentLengthStr != "":
+		return "content-length;host"
+	case checksumB64 != "":
+		return "host;x-amz-checksum-sha256"
+	default:
+		return "host"
+	}
+}
+
+func appendS3CanonicalHeaders(dst []byte, canonicalHost, contentLengthStr, checksumB64 string) []byte {
+	if contentLengthStr != "" {
+		dst = append(dst, "content-length:"...)
+		dst = append(dst, contentLengthStr...)
+		dst = append(dst, '\n')
+	}
+	dst = append(dst, "host:"...)
+	dst = append(dst, canonicalHost...)
+	dst = append(dst, '\n')
+	if checksumB64 != "" {
+		dst = append(dst, "x-amz-checksum-sha256:"...)
+		dst = append(dst, checksumB64...)
+		dst = append(dst, '\n')
+	}
+	return dst
+}
+
+// presignS3URLWithConditions signs an S3 GET or PUT URL using AWS Signature
+// Version 4 query parameters, optionally binding Content-Length and
+// x-amz-checksum-sha256 as signed headers for PUT uploads.
+func presignS3URLWithConditions(
 	cfg s3PresignConfig,
 	creds aws.Credentials,
 	cachedDate string,
@@ -79,11 +142,17 @@ func presignS3URL(
 	resolvedKey string,
 	method string,
 	signTime time.Time,
-) (string, error) {
+	cond PutConditions,
+) (string, map[string]string, error) {
 	xID, err := s3OperationXID(method)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
+	contentLengthStr, checksumB64, headers, err := validatePutConditions(method, cond)
+	if err != nil {
+		return "", nil, err
+	}
+	signedHeaders := s3SignedHeaders(contentLengthStr, checksumB64)
 
 	utcTime := signTime.UTC()
 	var timeBuf [len(sigV4TimeFormat)]byte
@@ -105,12 +174,14 @@ func presignS3URL(
 
 	canonical = append(canonical, '\n')
 	queryStart := len(canonical)
-	canonical = appendS3CanonicalQuery(canonical, cfg, creds, dateStamp, amzDate, xID)
+	canonical = appendS3CanonicalQuery(canonical, cfg, creds, dateStamp, amzDate, signedHeaders, xID)
 	queryEnd := len(canonical)
 
-	canonical = append(canonical, "\nhost:"...)
-	canonical = append(canonical, cfg.canonicalHost...)
-	canonical = append(canonical, "\n\nhost\n"+sigV4UnsignedPayload...)
+	canonical = append(canonical, '\n')
+	canonical = appendS3CanonicalHeaders(canonical, cfg.canonicalHost, contentLengthStr, checksumB64)
+	canonical = append(canonical, '\n')
+	canonical = append(canonical, signedHeaders...)
+	canonical = append(canonical, "\n"+sigV4UnsignedPayload...)
 
 	reqHash := sha256.Sum256(canonical)
 	var reqHashHex [sha256.Size * 2]byte
@@ -151,14 +222,14 @@ func presignS3URL(
 	out.Write(canonicalQuery)
 	out.WriteString("&X-Amz-Signature=")
 	out.Write(sigHex[:])
-	return out.String(), nil
+	return out.String(), headers, nil
 }
 
 // appendS3CanonicalQuery appends the SigV4 query parameters in strict ASCII
 // key order (X-Amz-Algorithm < X-Amz-Credential < X-Amz-Date < X-Amz-Expires <
 // X-Amz-Security-Token < X-Amz-SignedHeaders < x-id), avoiding map allocation
 // and sorting.
-func appendS3CanonicalQuery(dst []byte, cfg s3PresignConfig, creds aws.Credentials, dateStamp, amzDate []byte, xID string) []byte {
+func appendS3CanonicalQuery(dst []byte, cfg s3PresignConfig, creds aws.Credentials, dateStamp, amzDate []byte, signedHeaders, xID string) []byte {
 	dst = append(dst, "X-Amz-Algorithm="+sigV4Algorithm+"&X-Amz-Credential="...)
 	dst = appendEscapedS3URI(dst, creds.AccessKeyID, true)
 	dst = append(dst, "%2F"...)
@@ -173,7 +244,9 @@ func appendS3CanonicalQuery(dst []byte, cfg s3PresignConfig, creds aws.Credentia
 		dst = append(dst, "&X-Amz-Security-Token="...)
 		dst = appendEscapedS3URI(dst, creds.SessionToken, true)
 	}
-	dst = append(dst, "&X-Amz-SignedHeaders=host&x-id="...)
+	dst = append(dst, "&X-Amz-SignedHeaders="...)
+	dst = appendEscapedS3URI(dst, signedHeaders, true)
+	dst = append(dst, "&x-id="...)
 	dst = append(dst, xID...)
 	return dst
 }
