@@ -1,4 +1,4 @@
-package bootstrap_test
+package valkey_test
 
 import (
 	"os"
@@ -7,16 +7,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap"
+	bootstrapvalkey "github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap/valkey"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
 func TestParseCanonicalACLRoles(t *testing.T) {
-	raw, err := os.ReadFile("../../configs/valkey-acl.json")
+	raw, err := os.ReadFile("../../../configs/valkey-acl.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	roles, err := bootstrap.ParseACLRoles(raw)
+	roles, err := bootstrapvalkey.ParseACLRoles(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,24 +32,24 @@ func TestParseCanonicalACLRoles(t *testing.T) {
 }
 
 func TestParseACLRolesRejectsDuplicates(t *testing.T) {
-	_, err := bootstrap.ParseACLRoles([]byte(`{"schema_version":2,"roles":[{"name":"x","key_patterns":"\"%RW~{cfg}:*\"","commands":"\"+ping\""},{"name":"x","key_patterns":"\"%RW~{cfg}:*\"","commands":"\"+ping\""}]}`))
+	_, err := bootstrapvalkey.ParseACLRoles([]byte(`{"schema_version":2,"roles":[{"name":"x","key_patterns":"\"%RW~{cfg}:*\"","commands":"\"+ping\""},{"name":"x","key_patterns":"\"%RW~{cfg}:*\"","commands":"\"+ping\""}]}`))
 	if err == nil {
 		t.Fatal("expected duplicate role error")
 	}
 }
 
 func TestParseACLRolesRejectsSchemaVersionOne(t *testing.T) {
-	_, err := bootstrap.ParseACLRoles([]byte(`{"schema_version":1,"roles":[{"name":"x","key_patterns":"\"%RW~{cfg}:*\"","commands":"\"+ping\""}]}`))
+	_, err := bootstrapvalkey.ParseACLRoles([]byte(`{"schema_version":1,"roles":[{"name":"x","key_patterns":"\"%RW~{cfg}:*\"","commands":"\"+ping\""}]}`))
 	if err == nil || !strings.Contains(err.Error(), "schema_version must be 2") {
 		t.Fatalf("schema v1 error=%v", err)
 	}
 }
 
 func TestParseACLRolesRejectsUnsafeRoleNameAndMultilineRule(t *testing.T) {
-	if _, err := bootstrap.ParseACLRoles([]byte(`{"schema_version":2,"roles":[{"name":"bad\"role","key_patterns":"\"%RW~{cfg}:*\"","commands":"\"+ping\""}]}`)); err == nil {
+	if _, err := bootstrapvalkey.ParseACLRoles([]byte(`{"schema_version":2,"roles":[{"name":"bad\"role","key_patterns":"\"%RW~{cfg}:*\"","commands":"\"+ping\""}]}`)); err == nil {
 		t.Fatal("expected unsafe role name error")
 	}
-	if _, err := bootstrap.ParseACLRoles([]byte(`{"schema_version":2,"roles":[{"name":"x","key_patterns":"\"%RW~{cfg}:*\"\nINJECTION","commands":"\"+ping\""}]}`)); err == nil {
+	if _, err := bootstrapvalkey.ParseACLRoles([]byte(`{"schema_version":2,"roles":[{"name":"x","key_patterns":"\"%RW~{cfg}:*\"\nINJECTION","commands":"\"+ping\""}]}`)); err == nil {
 		t.Fatal("expected multiline key pattern error")
 	}
 }
@@ -69,7 +69,7 @@ func TestParseACLRolesRejectsPrivilegeEscalationFragments(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := bootstrap.ParseACLRoles([]byte(tc.raw))
+			_, err := bootstrapvalkey.ParseACLRoles([]byte(tc.raw))
 			if err == nil {
 				t.Fatal("expected ACL fragment validation error")
 			}
@@ -81,11 +81,11 @@ func TestParseACLRolesRejectsPrivilegeEscalationFragments(t *testing.T) {
 }
 
 func TestCanonicalControlACLCoversControlLuaCommands(t *testing.T) {
-	raw, err := os.ReadFile("../../configs/valkey-acl.json")
+	raw, err := os.ReadFile("../../../configs/valkey-acl.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	roles, err := bootstrap.ParseACLRoles(raw)
+	roles, err := bootstrapvalkey.ParseACLRoles(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestCanonicalControlACLCoversControlLuaCommands(t *testing.T) {
 			writable[match[1]] = true
 		}
 	}
-	scripts, err := filepath.Glob("../redisstore/lua/control_*.lua")
+	scripts, err := filepath.Glob("../../redisstore/lua/control_*.lua")
 	if err != nil || len(scripts) == 0 {
 		t.Fatalf("control scripts glob=%v err=%v", scripts, err)
 	}
@@ -147,11 +147,11 @@ func TestCanonicalControlACLCoversControlLuaCommands(t *testing.T) {
 }
 
 func TestCanonicalRelayACLCoversOutboxBridge(t *testing.T) {
-	raw, err := os.ReadFile("../../configs/valkey-acl.json")
+	raw, err := os.ReadFile("../../../configs/valkey-acl.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	roles, err := bootstrap.ParseACLRoles(raw)
+	roles, err := bootstrapvalkey.ParseACLRoles(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,11 +185,11 @@ func TestCanonicalRelayACLCoversOutboxBridge(t *testing.T) {
 }
 
 func TestCanonicalControlACLCoversWorkflowConcurrencyMigrationScan(t *testing.T) {
-	raw, err := os.ReadFile("../../configs/valkey-acl.json")
+	raw, err := os.ReadFile("../../../configs/valkey-acl.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	roles, err := bootstrap.ParseACLRoles(raw)
+	roles, err := bootstrapvalkey.ParseACLRoles(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,11 +213,11 @@ func TestCanonicalControlACLCoversWorkflowConcurrencyMigrationScan(t *testing.T)
 }
 
 func TestCanonicalTelemetryACLCoversWSTickets(t *testing.T) {
-	raw, err := os.ReadFile("../../configs/valkey-acl.json")
+	raw, err := os.ReadFile("../../../configs/valkey-acl.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	roles, err := bootstrap.ParseACLRoles(raw)
+	roles, err := bootstrapvalkey.ParseACLRoles(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,11 +309,11 @@ func aclTokenSet(raw string) map[string]bool {
 }
 
 func TestCanonicalACLRolesGrantAskingForClusterRoles(t *testing.T) {
-	raw, err := os.ReadFile("../../configs/valkey-acl.json")
+	raw, err := os.ReadFile("../../../configs/valkey-acl.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	roles, err := bootstrap.ParseACLRoles(raw)
+	roles, err := bootstrapvalkey.ParseACLRoles(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -329,11 +329,11 @@ func TestCanonicalACLRolesGrantAskingForClusterRoles(t *testing.T) {
 }
 
 func TestCanonicalACLRolesCoverDPoPReplay(t *testing.T) {
-	raw, err := os.ReadFile("../../configs/valkey-acl.json")
+	raw, err := os.ReadFile("../../../configs/valkey-acl.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	roles, err := bootstrap.ParseACLRoles(raw)
+	roles, err := bootstrapvalkey.ParseACLRoles(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -394,11 +394,11 @@ func TestCanonicalACLRolesCoverDPoPReplay(t *testing.T) {
 }
 
 func TestCanonicalACLRolesCoverAuthRevocation(t *testing.T) {
-	raw, err := os.ReadFile("../../configs/valkey-acl.json")
+	raw, err := os.ReadFile("../../../configs/valkey-acl.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	roles, err := bootstrap.ParseACLRoles(raw)
+	roles, err := bootstrapvalkey.ParseACLRoles(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -473,11 +473,11 @@ func TestCanonicalACLRolesCoverAuthRevocation(t *testing.T) {
 }
 
 func TestCanonicalControlACLCoversILBPolicyPubSub(t *testing.T) {
-	raw, err := os.ReadFile("../../configs/valkey-acl.json")
+	raw, err := os.ReadFile("../../../configs/valkey-acl.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	roles, err := bootstrap.ParseACLRoles(raw)
+	roles, err := bootstrapvalkey.ParseACLRoles(raw)
 	if err != nil {
 		t.Fatal(err)
 	}

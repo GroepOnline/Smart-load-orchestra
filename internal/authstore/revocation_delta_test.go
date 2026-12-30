@@ -1,4 +1,4 @@
-package auth
+package authstore
 
 import (
 	"context"
@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
@@ -34,9 +35,9 @@ func TestRevocationSyncerDeltaSyncAvoidsSnapshotAndTracksMetrics(t *testing.T) {
 		}
 	}
 
-	denylist := NewRevocationDenylist(64, nowFn)
-	metrics := NewRevocationMetrics()
-	syncer, err := NewRevocationSyncer(RevocationSyncConfig{
+	denylist := auth.NewRevocationDenylist(64, nowFn)
+	metrics := auth.NewRevocationMetrics()
+	syncer, err := auth.NewRevocationSyncer(auth.RevocationSyncConfig{
 		Store:          store,
 		Denylist:       denylist,
 		SyncInterval:   time.Second,
@@ -130,9 +131,9 @@ func TestRevocationSyncerStreamGapFallsBackToSnapshotAndResumesDelta(t *testing.
 		t.Fatalf("initial revoke: ok=%v err=%v", ok, err)
 	}
 
-	denylist := NewRevocationDenylist(64, nowFn)
-	metrics := NewRevocationMetrics()
-	syncer, err := NewRevocationSyncer(RevocationSyncConfig{
+	denylist := auth.NewRevocationDenylist(64, nowFn)
+	metrics := auth.NewRevocationMetrics()
+	syncer, err := auth.NewRevocationSyncer(auth.RevocationSyncConfig{
 		Store:          store,
 		Denylist:       denylist,
 		SyncInterval:   time.Second,
@@ -224,9 +225,9 @@ func TestRevocationSyncerRollingUpgradePreStreamFallback(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	denylist := NewRevocationDenylist(64, nowFn)
-	metrics := NewRevocationMetrics()
-	syncer, err := NewRevocationSyncer(RevocationSyncConfig{
+	denylist := auth.NewRevocationDenylist(64, nowFn)
+	metrics := auth.NewRevocationMetrics()
+	syncer, err := auth.NewRevocationSyncer(auth.RevocationSyncConfig{
 		Store:          store,
 		Denylist:       denylist,
 		SyncInterval:   time.Second,
@@ -281,30 +282,30 @@ func TestRevocationSyncerRollingUpgradePreStreamFallback(t *testing.T) {
 func TestRevocationDenylistApplyDeltaOrderingEvictionAndPruning(t *testing.T) {
 	now := time.Date(2026, 8, 1, 15, 0, 0, 0, time.UTC)
 	nowFn := func() time.Time { return now }
-	d := NewRevocationDenylist(16, nowFn)
+	d := auth.NewRevocationDenylist(16, nowFn)
 
 	t100 := now.Add(-10 * time.Second)
 	t200 := now.Add(-5 * time.Second)
 	t300 := now
 
-	d.ApplyDelta([]RevocationChange{
+	d.ApplyDelta([]auth.RevocationChange{
 		{
 			Epoch:     1,
-			Op:        RevocationOpSubjectSet,
+			Op:        auth.RevocationOpSubjectSet,
 			Key:       "sub_a",
 			ExpiresAt: now.Add(5 * time.Minute),
 			EventAt:   t200,
 		},
 		{
 			Epoch:     2,
-			Op:        RevocationOpJTISet,
+			Op:        auth.RevocationOpJTISet,
 			Key:       "jti_old",
 			ExpiresAt: now.Add(1 * time.Minute),
 		},
 		// Older unrevoke (t100 < t200) must NOT clear sub_a.
 		{
 			Epoch:   3,
-			Op:      RevocationOpSubjectDel,
+			Op:      auth.RevocationOpSubjectDel,
 			Key:     "sub_a",
 			Cleared: true,
 			EventAt: t100,
@@ -315,10 +316,10 @@ func TestRevocationDenylistApplyDeltaOrderingEvictionAndPruning(t *testing.T) {
 	}
 
 	// Eviction of jti_old + newer resume watermark for sub_a + stale suspension ignored.
-	d.ApplyDelta([]RevocationChange{
+	d.ApplyDelta([]auth.RevocationChange{
 		{
 			Epoch:       4,
-			Op:          RevocationOpJTISet,
+			Op:          auth.RevocationOpJTISet,
 			Key:         "jti_new",
 			ExpiresAt:   now.Add(10 * time.Minute),
 			EvictedKey:  "jti_old",
@@ -326,7 +327,7 @@ func TestRevocationDenylistApplyDeltaOrderingEvictionAndPruning(t *testing.T) {
 		},
 		{
 			Epoch:           5,
-			Op:              RevocationOpSubjectDel,
+			Op:              auth.RevocationOpSubjectDel,
 			Key:             "sub_a",
 			Cleared:         true,
 			EventAt:         t300,
@@ -336,7 +337,7 @@ func TestRevocationDenylistApplyDeltaOrderingEvictionAndPruning(t *testing.T) {
 		},
 		{
 			Epoch:     6,
-			Op:        RevocationOpSubjectSet,
+			Op:        auth.RevocationOpSubjectSet,
 			Key:       "sub_a",
 			ExpiresAt: now.Add(10 * time.Minute),
 			EventAt:   t200, // older than t300 resume watermark
@@ -354,10 +355,10 @@ func TestRevocationDenylistApplyDeltaOrderingEvictionAndPruning(t *testing.T) {
 
 	// Advancing clock past expiry causes ApplyDelta to prune expired entries.
 	now = now.Add(15 * time.Minute)
-	d.ApplyDelta([]RevocationChange{
+	d.ApplyDelta([]auth.RevocationChange{
 		{
 			Epoch:     7,
-			Op:        RevocationOpJTISet,
+			Op:        auth.RevocationOpJTISet,
 			Key:       "jti_fresh",
 			ExpiresAt: now.Add(5 * time.Minute),
 		},

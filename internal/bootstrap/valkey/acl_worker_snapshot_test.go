@@ -1,20 +1,20 @@
-package bootstrap_test
+package valkey_test
 
 import (
 	"os"
 	"strings"
 	"testing"
 
-	"github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap"
+	bootstrapvalkey "github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap/valkey"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
 func TestCanonicalACLRolesCoverPerPlaneWorkerLeasesAndSnapshotOwner(t *testing.T) {
-	raw, err := os.ReadFile("../../configs/valkey-acl.json")
+	raw, err := os.ReadFile("../../../configs/valkey-acl.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	roles, err := bootstrap.ParseACLRoles(raw)
+	roles, err := bootstrapvalkey.ParseACLRoles(raw)
 	if err != nil {
 		t.Fatal(err)
 	}

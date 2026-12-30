@@ -12,7 +12,7 @@ import (
 // RevocationSyncConfig configures startup hydration and background epoch sync
 // from Valkey into a process-local RevocationDenylist mirror.
 type RevocationSyncConfig struct {
-	Store          *ValkeyRevocationStore
+	Store          RevocationStore
 	Denylist       *RevocationDenylist
 	SyncInterval   time.Duration
 	StaleThreshold time.Duration
@@ -28,7 +28,7 @@ type revocationSyncGate struct {
 // RevocationSyncer keeps a local RevocationDenylist synchronized with Valkey
 // by polling the single-slot epoch key and refreshing on epoch advances.
 type RevocationSyncer struct {
-	store          *ValkeyRevocationStore
+	store          RevocationStore
 	denylist       *RevocationDenylist
 	syncInterval   time.Duration
 	staleThreshold time.Duration
@@ -139,7 +139,7 @@ func (s *RevocationSyncer) syncDeltaOrFallback(ctx context.Context, lastEpoch in
 	appliedEpoch := lastEpoch
 
 	for range maxDeltaPages {
-		events, nextID, gap, err := s.store.ReadChanges(ctx, cursor, defaultRevocationDeltaBatch)
+		events, nextID, gap, err := s.store.ReadChanges(ctx, cursor, DefaultRevocationDeltaBatch)
 		if err != nil {
 			if appliedEpoch > lastEpoch {
 				s.mu.Lock()
@@ -161,7 +161,7 @@ func (s *RevocationSyncer) syncDeltaOrFallback(ctx context.Context, lastEpoch in
 		s.denylist.ApplyDelta(events)
 		cursor = nextID
 		appliedEpoch = events[len(events)-1].Epoch
-		if appliedEpoch >= targetEpoch || len(events) < defaultRevocationDeltaBatch {
+		if appliedEpoch >= targetEpoch || len(events) < DefaultRevocationDeltaBatch {
 			break
 		}
 	}
@@ -273,7 +273,7 @@ func (s *RevocationSyncer) applySnapshot(snap RevocationSnapshot, fallback bool)
 	s.denylist.ReplaceSnapshot(snap)
 	streamID := snap.StreamID
 	if streamID == "" {
-		streamID = revocationStreamZeroID
+		streamID = RevocationStreamZeroID
 	}
 	now := s.now()
 	s.mu.Lock()

@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redact"
 )
 
 // Source identifies the system that produced an error signal.
@@ -195,18 +195,18 @@ func Build(events []Event) ([]Insight, error) {
 }
 
 func (e Event) normalized() Event {
-	e.Signal = observability.ScrubString(strings.TrimSpace(e.Signal))
-	e.Message = observability.ScrubString(strings.TrimSpace(e.Message))
-	e.Link = observability.ScrubString(strings.TrimSpace(e.Link))
-	e.TraceID = observability.ScrubString(strings.TrimSpace(e.TraceID))
+	e.Signal = redact.ScrubString(strings.TrimSpace(e.Signal))
+	e.Message = redact.ScrubString(strings.TrimSpace(e.Message))
+	e.Link = redact.ScrubString(strings.TrimSpace(e.Link))
+	e.TraceID = redact.ScrubString(strings.TrimSpace(e.TraceID))
 	if len(e.Fields) != 0 {
 		fields := make(map[string]string, len(e.Fields))
 		for key, value := range e.Fields {
-			if observability.IsSensitiveKey(key) {
-				fields[key] = "[REDACTED]"
+			if redact.IsSensitiveKey(key) {
+				fields[key] = redact.RedactedValue
 				continue
 			}
-			fields[key] = observability.ScrubString(strings.TrimSpace(value))
+			fields[key] = redact.ScrubString(strings.TrimSpace(value))
 		}
 		e.Fields = fields
 	}

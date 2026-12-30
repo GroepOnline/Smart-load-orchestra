@@ -1,4 +1,4 @@
-package bootstrap_test
+package valkey_test
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap"
+	bootstrapvalkey "github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap/valkey"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
@@ -122,6 +123,8 @@ func (f *fakeInitialConfigStore) SyncTenantQuotaTenantIndex(_ context.Context, i
 	return nil
 }
 
+var repoRoot = filepath.Join("..", "..", "..")
+
 func canonicalInitialRecords(t *testing.T) []bootstrap.EntityRecord {
 	t.Helper()
 	validator, err := bootstrap.CompileSchemas(filepath.Join(repoRoot, "schemas"))
@@ -140,7 +143,7 @@ func canonicalInitialRecords(t *testing.T) []bootstrap.EntityRecord {
 
 func TestWriteInitialConfigRejectsNonPositiveScanLimit(t *testing.T) {
 	store := newFakeInitialConfigStore()
-	if err := bootstrap.WriteInitialConfig(t.Context(), store, canonicalInitialRecords(t), 0); err == nil {
+	if err := bootstrapvalkey.WriteInitialConfig(t.Context(), store, canonicalInitialRecords(t), 0); err == nil {
 		t.Fatal("non-positive scan limit accepted")
 	}
 	if len(store.creates) != 0 || store.configRevision {
@@ -151,7 +154,7 @@ func TestWriteInitialConfigRejectsNonPositiveScanLimit(t *testing.T) {
 func TestWriteInitialConfigCreatesCanonicalBootstrap(t *testing.T) {
 	store := newFakeInitialConfigStore()
 	records := canonicalInitialRecords(t)
-	if err := bootstrap.WriteInitialConfig(t.Context(), store, records, 100); err != nil {
+	if err := bootstrapvalkey.WriteInitialConfig(t.Context(), store, records, 100); err != nil {
 		t.Fatal(err)
 	}
 	if len(store.creates) != len(records) {
@@ -189,7 +192,7 @@ func TestWriteInitialConfigRecoversByteEqualPartialState(t *testing.T) {
 		t.Fatal(err)
 	}
 	store.creates = nil
-	if err := bootstrap.WriteInitialConfig(t.Context(), store, records, 100); err != nil {
+	if err := bootstrapvalkey.WriteInitialConfig(t.Context(), store, records, 100); err != nil {
 		t.Fatal(err)
 	}
 	if len(store.creates) != len(records)-1 {
@@ -215,7 +218,7 @@ func TestWriteInitialConfigRejectsConflictingPartialState(t *testing.T) {
 	if err := store.Create(t.Context(), kind, conflicting); err != nil {
 		t.Fatal(err)
 	}
-	if err := bootstrap.WriteInitialConfig(t.Context(), store, records, 100); err == nil || !strings.Contains(err.Error(), "conflict") {
+	if err := bootstrapvalkey.WriteInitialConfig(t.Context(), store, records, 100); err == nil || !strings.Contains(err.Error(), "conflict") {
 		t.Fatalf("err=%v, want conflict", err)
 	}
 	if store.configRevision {
@@ -229,7 +232,7 @@ func TestWriteInitialConfigRejectsForeignState(t *testing.T) {
 	if err := store.Create(t.Context(), domain.KindPool, json.RawMessage(foreign)); err != nil {
 		t.Fatal(err)
 	}
-	if err := bootstrap.WriteInitialConfig(t.Context(), store, canonicalInitialRecords(t), 100); err == nil || !strings.Contains(err.Error(), "foreign") {
+	if err := bootstrapvalkey.WriteInitialConfig(t.Context(), store, canonicalInitialRecords(t), 100); err == nil || !strings.Contains(err.Error(), "foreign") {
 		t.Fatalf("err=%v, want foreign-state rejection", err)
 	}
 	if store.configRevision {
@@ -243,7 +246,7 @@ func TestWriteInitialConfigRejectsForeignOperationalState(t *testing.T) {
 	if err := store.Create(t.Context(), domain.KindJob, json.RawMessage(foreign)); err != nil {
 		t.Fatal(err)
 	}
-	if err := bootstrap.WriteInitialConfig(t.Context(), store, canonicalInitialRecords(t), 100); err == nil || !strings.Contains(err.Error(), "foreign") {
+	if err := bootstrapvalkey.WriteInitialConfig(t.Context(), store, canonicalInitialRecords(t), 100); err == nil || !strings.Contains(err.Error(), "foreign") {
 		t.Fatalf("err=%v, want foreign operational-state rejection", err)
 	}
 	if store.configRevision {
@@ -254,7 +257,7 @@ func TestWriteInitialConfigRejectsForeignOperationalState(t *testing.T) {
 func TestWriteInitialConfigNoopsAfterRevisionExists(t *testing.T) {
 	store := newFakeInitialConfigStore()
 	store.configRevision = true
-	if err := bootstrap.WriteInitialConfig(t.Context(), store, canonicalInitialRecords(t), 100); err != nil {
+	if err := bootstrapvalkey.WriteInitialConfig(t.Context(), store, canonicalInitialRecords(t), 100); err != nil {
 		t.Fatal(err)
 	}
 	if len(store.creates) != 0 || store.initCalls != 0 {
@@ -268,7 +271,7 @@ func TestWriteInitialConfigSyncsTenantQuotaIndex(t *testing.T) {
 	quotaRaw := json.RawMessage(`{"id":"qta_01KE5Q86002G7PT7N53C4F5A0Q","schema_version":"1.0","revision":1,"created_at":"2026-01-05T00:00:00Z","updated_at":"2026-01-05T00:00:00Z","tenant_id":"tenant-boot","max_concurrent_jobs":5,"max_queued_jobs":20,"max_burst_spend_usd_24h":50,"max_api_rps":25,"max_active_ws_streams":4}`)
 	records = append(records, bootstrap.EntityRecord{Stem: string(domain.KindTenantQuota), Raw: quotaRaw})
 
-	if err := bootstrap.WriteInitialConfig(t.Context(), store, records, 100); err != nil {
+	if err := bootstrapvalkey.WriteInitialConfig(t.Context(), store, records, 100); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"qta_01KE5Q86002G7PT7N53C4F5A0Q:->tenant-boot"}
@@ -310,7 +313,7 @@ func TestWriteInitialConfigFailsWhenStoreCannotSyncTenantQuotaIndex(t *testing.T
 	quotaRaw := json.RawMessage(`{"id":"qta_01KE5Q86002G7PT7N53C4F5A0Q","schema_version":"1.0","revision":1,"created_at":"2026-01-05T00:00:00Z","updated_at":"2026-01-05T00:00:00Z","tenant_id":"tenant-boot","max_concurrent_jobs":5,"max_queued_jobs":20,"max_burst_spend_usd_24h":50,"max_api_rps":25,"max_active_ws_streams":4}`)
 	records = append(records, bootstrap.EntityRecord{Stem: string(domain.KindTenantQuota), Raw: quotaRaw})
 
-	err := bootstrap.WriteInitialConfig(t.Context(), store, records, 100)
+	err := bootstrapvalkey.WriteInitialConfig(t.Context(), store, records, 100)
 	if err == nil || !strings.Contains(err.Error(), "tenant quota tenant index") {
 		t.Fatalf("WriteInitialConfig err=%v, want missing tenant quota index sync error", err)
 	}
@@ -319,5 +322,89 @@ func TestWriteInitialConfigFailsWhenStoreCannotSyncTenantQuotaIndex(t *testing.T
 	}
 	if len(base.creates) != 0 {
 		t.Fatalf("creates=%v, want no entities written when tenant quota index sync is unsupported", base.creates)
+	}
+}
+
+func TestWriteInitialConfigValidationAndSameKindOrdering(t *testing.T) {
+	store := newFakeInitialConfigStore()
+	valid := canonicalInitialRecords(t)
+	if err := bootstrapvalkey.WriteInitialConfig(t.Context(), nil, valid, 100); err == nil {
+		t.Fatal("expected error for nil store")
+	}
+	if err := bootstrapvalkey.WriteInitialConfig(t.Context(), store, nil, 100); err == nil {
+		t.Fatal("expected error for empty records")
+	}
+	if err := bootstrapvalkey.WriteInitialConfig(t.Context(), store, valid, 0); err == nil {
+		t.Fatal("expected error for non-positive scanLimit")
+	}
+
+	badCases := []struct {
+		name    string
+		records []bootstrap.EntityRecord
+	}{
+		{name: "invalid json", records: []bootstrap.EntityRecord{{Stem: "pool", Raw: json.RawMessage(`{`)}}},
+		{name: "unknown id prefix", records: []bootstrap.EntityRecord{{Stem: "pool", Raw: json.RawMessage(`{"id":"unk_01KE5Q86002G7PT7N53C4F5A0T"}`)}}},
+		{name: "stem mismatch", records: []bootstrap.EntityRecord{{Stem: "rule", Raw: json.RawMessage(`{"id":"polp_01KE5Q86002G7PT7N53C4F5A0T"}`)}}},
+		{name: "non-config entity", records: []bootstrap.EntityRecord{{Stem: "job", Raw: json.RawMessage(`{"id":"job_01KE5Q86002G7PT7N53C4F5A0S"}`)}}},
+		{name: "duplicate entity", records: []bootstrap.EntityRecord{valid[0], valid[0]}},
+	}
+	for _, tc := range badCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := bootstrapvalkey.WriteInitialConfig(t.Context(), newFakeInitialConfigStore(), tc.records, 100); err == nil {
+				t.Fatalf("expected error for %s", tc.name)
+			}
+		})
+	}
+
+	// Two pools in reverse ID order exercise same-kind ordering.
+	poolA := json.RawMessage(`{"id":"polp_01KE5Q86002G7PT7N53C4F5A0A","schema_version":"1.0","revision":1,"created_at":"2026-01-05T00:00:00Z","updated_at":"2026-01-05T00:00:00Z","name":"pool-a","tiers":[{"tier":1,"placement":"spread"}]}`)
+	poolB := json.RawMessage(`{"id":"polp_01KE5Q86002G7PT7N53C4F5A0B","schema_version":"1.0","revision":1,"created_at":"2026-01-05T00:00:00Z","updated_at":"2026-01-05T00:00:00Z","name":"pool-b","tiers":[{"tier":1,"placement":"spread"}]}`)
+	multiStore := newFakeInitialConfigStore()
+	multiRecords := append(slices.Clone(valid),
+		bootstrap.EntityRecord{Stem: "pool", Raw: poolB},
+		bootstrap.EntityRecord{Stem: "pool", Raw: poolA},
+	)
+	if err := bootstrapvalkey.WriteInitialConfig(t.Context(), multiStore, multiRecords, 100); err != nil {
+		t.Fatalf("WriteInitialConfig multi-pool failed: %v", err)
+	}
+	idxA := slices.Index(multiStore.creates, "pool/polp_01KE5Q86002G7PT7N53C4F5A0A")
+	idxB := slices.Index(multiStore.creates, "pool/polp_01KE5Q86002G7PT7N53C4F5A0B")
+	if idxA < 0 || idxB < 0 || idxA >= idxB {
+		t.Fatalf("pool creation order idxA=%d idxB=%d in %v, want pool-a before pool-b", idxA, idxB, multiStore.creates)
+	}
+}
+
+type racingInitialConfigStore struct {
+	*fakeInitialConfigStore
+	conflict bool
+	raced    bool
+}
+
+func (s *racingInitialConfigStore) Create(ctx context.Context, kind domain.EntityKind, payload json.RawMessage) error {
+	if !s.raced {
+		s.raced = true
+		stored := payload
+		if s.conflict {
+			stored = append(slices.Clone(payload), ' ')
+		}
+		if err := s.fakeInitialConfigStore.Create(ctx, kind, stored); err != nil {
+			return err
+		}
+		return redisstore.ErrAlreadyExists
+	}
+	return s.fakeInitialConfigStore.Create(ctx, kind, payload)
+}
+
+func TestWriteInitialConfigConcurrentCreateRace(t *testing.T) {
+	records := canonicalInitialRecords(t)
+
+	sameRace := &racingInitialConfigStore{fakeInitialConfigStore: newFakeInitialConfigStore()}
+	if err := bootstrapvalkey.WriteInitialConfig(t.Context(), sameRace, records, 100); err != nil {
+		t.Fatalf("identical concurrent create failed: %v", err)
+	}
+
+	conflictRace := &racingInitialConfigStore{fakeInitialConfigStore: newFakeInitialConfigStore(), conflict: true}
+	if err := bootstrapvalkey.WriteInitialConfig(t.Context(), conflictRace, records, 100); err == nil || !strings.Contains(err.Error(), "conflicting concurrent") {
+		t.Fatalf("conflicting concurrent create err=%v, want conflict", err)
 	}
 }

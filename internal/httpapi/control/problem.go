@@ -6,7 +6,6 @@ import (
 
 	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/problem"
-	chefRuntime "github.com/GroepOnline/Smart-load-orchestra/internal/runtime"
 )
 
 // ProblemErrorHandler is the central RFC 9457 mapper for Plane 1 strict-server
@@ -41,7 +40,7 @@ func ProblemErrorHandler(w http.ResponseWriter, r *http.Request, err error) {
 	}
 
 	problem.WriteForRequest(w, r, problem.Problem{
-		Type:   chefRuntime.ProblemTypeBlank,
+		Type:   problem.TypeBlank,
 		Title:  title,
 		Status: status,
 		Detail: detail,

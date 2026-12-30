@@ -1,4 +1,4 @@
-package bootstrap_test
+package valkey_test
 
 import (
 	"context"
@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap"
+	bootstrap "github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap/valkey"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )

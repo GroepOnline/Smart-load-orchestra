@@ -12,6 +12,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/authz"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbsim"
 )
 
@@ -25,7 +26,7 @@ func TestILBPolicyHTTPStagePromoteRollback(t *testing.T) {
 	}
 
 	// Verify scope policy permits write/read on GET /v1/control/policy/ilb.
-	policy := ScopePolicy{
+	policy := authz.ScopePolicy{
 		Read:        []string{"control:read"},
 		Write:       []string{"control:write"},
 		Approve:     []string{"control:approve"},
@@ -33,12 +34,12 @@ func TestILBPolicyHTTPStagePromoteRollback(t *testing.T) {
 		WorkerLease: []string{"control:worker"},
 	}
 	getReq := httptest.NewRequest(http.MethodGet, "/v1/control/policy/ilb", nil)
-	scopes := requiredScopes(policy, getReq)
-	if !hasAnyScope([]string{"control:write"}, scopes) || !hasAnyScope([]string{"control:read"}, scopes) {
+	scopes := authz.RequiredScopes(policy, getReq)
+	if !authz.HasAnyScope([]string{"control:write"}, scopes) || !authz.HasAnyScope([]string{"control:read"}, scopes) {
 		t.Fatalf("expected GET /v1/control/policy/ilb to allow read and write scopes, got %v", scopes)
 	}
 	putReq := httptest.NewRequest(http.MethodPut, "/v1/control/policy/ilb/shadow", nil)
-	if !hasAnyScope([]string{"control:write"}, requiredScopes(policy, putReq)) {
+	if !authz.HasAnyScope([]string{"control:write"}, authz.RequiredScopes(policy, putReq)) {
 		t.Fatalf("expected PUT /v1/control/policy/ilb/shadow to require write scope")
 	}
 

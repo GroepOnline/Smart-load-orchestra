@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/authstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/tests/integration/harness"
 )
@@ -28,7 +29,7 @@ func TestValkeyClusterRevocationMirrorAndACLs(t *testing.T) {
 	relayPin := redisstore.NewClusterPin(relayClient)
 
 	writePin := redisstore.Pin{Local: 1, Replicas: 0, Timeout: 2 * time.Second}
-	controlStore, err := auth.NewValkeyRevocationStore(auth.ValkeyRevocationConfig{
+	controlStore, err := authstore.NewValkeyRevocationStore(authstore.ValkeyRevocationConfig{
 		Slots:    controlPin,
 		WritePin: writePin,
 		Timeout:  2 * time.Second,
@@ -36,7 +37,7 @@ func TestValkeyClusterRevocationMirrorAndACLs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("controlStore: %v", err)
 	}
-	execStore, err := auth.NewValkeyRevocationStore(auth.ValkeyRevocationConfig{
+	execStore, err := authstore.NewValkeyRevocationStore(authstore.ValkeyRevocationConfig{
 		Slots:    execPin,
 		WritePin: writePin,
 		Timeout:  2 * time.Second,
@@ -44,7 +45,7 @@ func TestValkeyClusterRevocationMirrorAndACLs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("execStore: %v", err)
 	}
-	telemetryStore, err := auth.NewValkeyRevocationStore(auth.ValkeyRevocationConfig{
+	telemetryStore, err := authstore.NewValkeyRevocationStore(authstore.ValkeyRevocationConfig{
 		Slots:    telemetryPin,
 		WritePin: writePin,
 		Timeout:  2 * time.Second,
@@ -52,7 +53,7 @@ func TestValkeyClusterRevocationMirrorAndACLs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("telemetryStore: %v", err)
 	}
-	relayStore, err := auth.NewValkeyRevocationStore(auth.ValkeyRevocationConfig{
+	relayStore, err := authstore.NewValkeyRevocationStore(authstore.ValkeyRevocationConfig{
 		Slots:    relayPin,
 		WritePin: writePin,
 		Timeout:  2 * time.Second,

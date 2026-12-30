@@ -10,7 +10,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
-	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/authz"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/problem"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/mcpadapter"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
@@ -32,7 +32,7 @@ type planeHandlers struct {
 	control                     http.Handler
 	controlScoped               http.Handler
 	controlMCPAuth              auth.Authenticator
-	controlScopes               controlhttp.ScopePolicy
+	controlScopes               authz.ScopePolicy
 	controlAudience             string
 	mcp                         http.Handler
 	node                        http.Handler

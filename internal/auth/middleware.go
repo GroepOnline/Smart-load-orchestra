@@ -6,10 +6,40 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync/atomic"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/problem"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
 )
+
+// UserContextHook tags a request context (e.g. an error-tracking scope) with
+// the verified principal's non-secret subject and authentication method.
+type UserContextHook func(ctx context.Context, userID, authMethod string)
+
+var userContextHook atomic.Pointer[UserContextHook]
+
+// SetUserContextHook registers an optional process-wide callback invoked by
+// RequireAuthentication after attaching a verified Principal to the request
+// context. Passing nil disables tagging. It returns the previous hook.
+func SetUserContextHook(fn UserContextHook) UserContextHook {
+	var next *UserContextHook
+	if fn != nil {
+		hook := fn
+		next = &hook
+	}
+	prev := userContextHook.Swap(next)
+	if prev == nil {
+		return nil
+	}
+	return *prev
+}
+
+// TagUserContext invokes the registered UserContextHook (if any) with the
+// verified principal's non-secret subject and authentication method.
+func TagUserContext(ctx context.Context, userID, authMethod string) {
+	if hook := userContextHook.Load(); hook != nil && *hook != nil {
+		(*hook)(ctx, userID, authMethod)
+	}
+}
 
 // SubjectExtractor returns the non-empty subject a request must authenticate
 // as. Returning an empty string or an error fails closed.
@@ -244,9 +274,11 @@ func RequireAuthentication(a Authenticator, next http.Handler) http.Handler {
 			return
 		}
 		ctx := WithPrincipal(r.Context(), principal)
-		// Tag the request-scoped error tracker with the verified identity so
-		// production events can be grouped per caller without exposing tokens.
-		observability.SetUserContext(ctx, principal.Subject, string(principal.Method))
+		// Tag the request-scoped error tracker with the verified identity when
+		// a server hook is registered, without exposing tokens.
+		if hook := userContextHook.Load(); hook != nil && *hook != nil {
+			(*hook)(ctx, principal.Subject, string(principal.Method))
+		}
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }

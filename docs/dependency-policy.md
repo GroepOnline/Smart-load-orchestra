@@ -54,6 +54,28 @@ Een PR die een van deze modules introduceert of upgradet faalt op lint en
 wordt geblokkeerd. De lint-config en arch-tests zijn CODEOWNERS-beschermd;
 wijzigingen daaraan vallen onder `AGENTS.md` §5 (anti-gate-gaming).
 
+### 3.1 Interne plane- en binary-importgrenzen (`depguard` + `TestPackageLayeringBoundaries`)
+
+Naast externe module-bans dwingt `golangci-lint` (`depguard` in `.golangci.yml`)
+én de transitieve importgraaftest `TestPackageLayeringBoundaries` in
+`tests/architecture_test.go` strikte interne scheiding af tussen gedeelde
+packages, edge-binaries en de drie planes:
+
+| Scope / laag | Toegestane gedeelde packages | Verboden directe én transitieve imports |
+| --- | --- | --- |
+| Edge-binaries (`cmd/chef-cli`, `cmd/chef-runner`, `cmd/chef-bridge`) | `internal/auth` (client-safe), `internal/bootstrap` (schema/import), `internal/redact`, `internal/httpapi/problem`, `internal/runtime` (alleen `chef-runner`) | `internal/redisstore`, `internal/authstore`, `internal/bootstrap/valkey`, `internal/observability`, `github.com/redis/go-redis/v9`, `github.com/getsentry/sentry-go` |
+| Gedeeld `internal/auth` | Pure interfaces (`RevocationStore`), DPoP-signing, token sources, `UserContextHook` | `internal/redisstore`, `github.com/redis/go-redis/v9`, `internal/observability`, `github.com/getsentry/sentry-go` |
+| Gedeeld `internal/bootstrap` | Schema-validatie en config-import | `internal/redisstore`, `github.com/redis/go-redis/v9`, `internal/bootstrap/valkey` |
+| Plane 1 Control (`internal/httpapi/control`, `internal/control`) | `internal/httpapi/authz`, `internal/httpapi/problem`, `internal/auth`, `internal/redisstore` | `internal/runtime`, `internal/storage`, `github.com/aws/aws-sdk-go-v2/aws/signer/v4`, `internal/ilbsim`, `internal/telemetryapi` |
+| Plane 3 Telemetry (`internal/telemetryapi`) | `internal/httpapi/authz`, `internal/replayschema`, `internal/httpapi/problem`, `internal/auth`, `internal/redisstore` | `internal/httpapi/control`, `internal/control`, `internal/runtime`, `internal/ilbsim` |
+| Multi-plane server (`cmd/chef-server`) | Plane 1/2/3 HTTP-handlers, `internal/authstore`, `internal/bootstrap/valkey`, `internal/observability`, `internal/storage` (voor Plane 2/3 artifact-presigning) | `internal/runtime`, `internal/ilbsim` |
+
+Server-only adapters horen in expliciete server-packages (`internal/authstore`,
+`internal/bootstrap/valkey`), gedeelde HTTP-autorisatie in `internal/httpapi/authz`,
+gedeelde redactie-helpers in `internal/redact` en gedeelde replay-schema's in
+`internal/replayschema`. Nieuwe cross-plane of edge-naar-store imports falen
+automatisch in zowel `golangci-lint run` als `go test ./tests/...`.
+
 ## 4. Minimum version floors (AGENTS.md §2)
 
 | Component | Floor | Opmerking |

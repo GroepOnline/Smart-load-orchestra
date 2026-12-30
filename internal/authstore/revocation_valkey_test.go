@@ -1,10 +1,13 @@
-package auth
+package authstore
 
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -16,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
@@ -92,10 +96,10 @@ func TestValkeyRevocationCrossReplicaMirrorSyncAndRestartHydration(t *testing.T)
 		t.Fatal(err)
 	}
 
-	controlDenylist := NewRevocationDenylist(128, nowFn)
-	nodeDenylist := NewRevocationDenylist(128, nowFn)
-	nodeMetrics := NewRevocationMetrics()
-	nodeSyncer, err := NewRevocationSyncer(RevocationSyncConfig{
+	controlDenylist := auth.NewRevocationDenylist(128, nowFn)
+	nodeDenylist := auth.NewRevocationDenylist(128, nowFn)
+	nodeMetrics := auth.NewRevocationMetrics()
+	nodeSyncer, err := auth.NewRevocationSyncer(auth.RevocationSyncConfig{
 		Store:          store,
 		Denylist:       nodeDenylist,
 		SyncInterval:   15 * time.Millisecond,
@@ -120,7 +124,7 @@ func TestValkeyRevocationCrossReplicaMirrorSyncAndRestartHydration(t *testing.T)
 	}
 
 	secret := "whsec_" + base64.StdEncoding.EncodeToString([]byte("cross-replica-secret-32-bytes!!!"))
-	wh, err := NewLifecycleWebhookHandler(LifecycleWebhookConfig{
+	wh, err := auth.NewLifecycleWebhookHandler(auth.LifecycleWebhookConfig{
 		Secrets:       []string{secret},
 		Denylist:      controlDenylist,
 		Store:         store,
@@ -145,7 +149,7 @@ func TestValkeyRevocationCrossReplicaMirrorSyncAndRestartHydration(t *testing.T)
 	deadline := time.Now().Add(time.Second)
 	for {
 		_, verifyErr := nodeVerifier.Verify(context.Background(), tok, "acct_cross_replica")
-		if errors.Is(verifyErr, ErrTokenRevoked) {
+		if errors.Is(verifyErr, auth.ErrTokenRevoked) {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -158,7 +162,7 @@ func TestValkeyRevocationCrossReplicaMirrorSyncAndRestartHydration(t *testing.T)
 	fakeValkey.mu.Lock()
 	fakeValkey.failRead = errors.New("valkey down")
 	fakeValkey.mu.Unlock()
-	if _, err := nodeVerifier.Verify(context.Background(), tok, "acct_cross_replica"); !errors.Is(err, ErrTokenRevoked) {
+	if _, err := nodeVerifier.Verify(context.Background(), tok, "acct_cross_replica"); !errors.Is(err, auth.ErrTokenRevoked) {
 		t.Fatalf("expected offline JWT verify to use local mirror during Valkey outage, got %v", err)
 	}
 	fakeValkey.mu.Lock()
@@ -166,8 +170,8 @@ func TestValkeyRevocationCrossReplicaMirrorSyncAndRestartHydration(t *testing.T)
 	fakeValkey.mu.Unlock()
 
 	// Pod restart hydrates active revocations before accepting traffic.
-	restartedDenylist := NewRevocationDenylist(128, nowFn)
-	restartedSyncer, err := NewRevocationSyncer(RevocationSyncConfig{
+	restartedDenylist := auth.NewRevocationDenylist(128, nowFn)
+	restartedSyncer, err := auth.NewRevocationSyncer(auth.RevocationSyncConfig{
 		Store:          store,
 		Denylist:       restartedDenylist,
 		SyncInterval:   time.Second,
@@ -201,10 +205,10 @@ func TestValkeyWebhookReplayDeduplicationAndOutage503(t *testing.T) {
 	}
 
 	secret := "whsec_" + base64.StdEncoding.EncodeToString([]byte("replica-replay-secret-32-bytes!!"))
-	metricsA := NewRevocationMetrics()
-	replicaA, err := NewLifecycleWebhookHandler(LifecycleWebhookConfig{
+	metricsA := auth.NewRevocationMetrics()
+	replicaA, err := auth.NewLifecycleWebhookHandler(auth.LifecycleWebhookConfig{
 		Secrets:       []string{secret},
-		Denylist:      NewRevocationDenylist(128, nowFn),
+		Denylist:      auth.NewRevocationDenylist(128, nowFn),
 		Store:         store,
 		Metrics:       metricsA,
 		RevocationTTL: 10 * time.Minute,
@@ -213,9 +217,9 @@ func TestValkeyWebhookReplayDeduplicationAndOutage503(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	replicaB, err := NewLifecycleWebhookHandler(LifecycleWebhookConfig{
+	replicaB, err := auth.NewLifecycleWebhookHandler(auth.LifecycleWebhookConfig{
 		Secrets:       []string{secret},
-		Denylist:      NewRevocationDenylist(128, nowFn),
+		Denylist:      auth.NewRevocationDenylist(128, nowFn),
 		Store:         store,
 		RevocationTTL: 10 * time.Minute,
 		Now:           nowFn,
@@ -352,10 +356,10 @@ func TestRevocationSyncerStalenessMetricsAndCleanShutdown(t *testing.T) {
 
 	var logBuf bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
-	metrics := NewRevocationMetrics()
-	syncer, err := NewRevocationSyncer(RevocationSyncConfig{
+	metrics := auth.NewRevocationMetrics()
+	syncer, err := auth.NewRevocationSyncer(auth.RevocationSyncConfig{
 		Store:          store,
-		Denylist:       NewRevocationDenylist(64, nowFn),
+		Denylist:       auth.NewRevocationDenylist(64, nowFn),
 		SyncInterval:   20 * time.Millisecond,
 		StaleThreshold: 5 * time.Second,
 		Metrics:        metrics,
@@ -415,4 +419,26 @@ func TestRevocationSyncerStalenessMetricsAndCleanShutdown(t *testing.T) {
 	if after > before+1 {
 		t.Fatalf("possible goroutine leak: before=%d after=%d", before, after)
 	}
+}
+
+func signSLOStandardWebhook(t *testing.T, id string, ts int64, body []byte, secrets ...string) http.Header {
+	t.Helper()
+	tsStr := fmt.Sprintf("%d", ts)
+	payload := id + "." + tsStr + "." + string(body)
+	var sigs []string
+	for _, s := range secrets {
+		raw := strings.TrimPrefix(strings.TrimSpace(s), "whsec_")
+		key, err := base64.StdEncoding.DecodeString(raw)
+		if err != nil {
+			key = []byte(strings.TrimSpace(s))
+		}
+		mac := hmac.New(sha256.New, key)
+		_, _ = mac.Write([]byte(payload))
+		sigs = append(sigs, "v1,"+base64.StdEncoding.EncodeToString(mac.Sum(nil)))
+	}
+	h := http.Header{}
+	h.Set("webhook-id", id)
+	h.Set("webhook-timestamp", tsStr)
+	h.Set("webhook-signature", strings.Join(sigs, " "))
+	return h
 }

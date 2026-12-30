@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/authz"
 )
 
 func testWAFConfig(now func() time.Time) WAFConfig {
@@ -21,7 +22,7 @@ func testControlChain(t *testing.T, cfg WAFConfig) (http.Handler, *customStubSer
 	stub := &customStubService{}
 	strictTransport := &Transport{CustomTransport: NewCustomTransport(stub, 20)}
 	core := NewStrictHTTPHandler(strictTransport)
-	scoped := RequireScopeAuthorization(ScopePolicy{
+	scoped := authz.RequireScopeAuthorization(authz.ScopePolicy{
 		Read: []string{"control:read"}, Write: []string{"control:write"}, Approve: []string{"control:approve"},
 	}, core)
 	authed := auth.RequireAuthentication(auth.AuthenticatorFunc(func(context.Context, *http.Request, string) (*auth.Principal, error) {
@@ -150,45 +151,45 @@ func TestWAFMiddlewareRateLimitAndBodyLimit(t *testing.T) {
 }
 
 func TestControlPolicyReadAllowsAdmissionWriterPreflightOnly(t *testing.T) {
-	policy := ScopePolicy{Read: []string{"control:read"}, Write: []string{"control:write"}, Approve: []string{"control:approve"}}
+	policy := authz.ScopePolicy{Read: []string{"control:read"}, Write: []string{"control:write"}, Approve: []string{"control:approve"}}
 	policyReq := httptest.NewRequest(http.MethodGet, "/v1/control/policy", nil)
-	if !hasAnyScope([]string{"control:write"}, requiredScopes(policy, policyReq)) {
+	if !authz.HasAnyScope([]string{"control:write"}, authz.RequiredScopes(policy, policyReq)) {
 		t.Fatal("admission writer cannot read platform policy for dispatch-mode preflight")
 	}
 	jobReq := httptest.NewRequest(http.MethodGet, "/v1/control/jobs/job_1", nil)
-	if hasAnyScope([]string{"control:write"}, requiredScopes(policy, jobReq)) {
+	if authz.HasAnyScope([]string{"control:write"}, authz.RequiredScopes(policy, jobReq)) {
 		t.Fatal("admission writer unexpectedly gained a general control-plane read")
 	}
 }
 
 func TestSystemAdmissionUsesApprovalScopeOnly(t *testing.T) {
-	policy := ScopePolicy{Read: []string{"control:read"}, Write: []string{"control:write"}, Approve: []string{"control:approve"}}
+	policy := authz.ScopePolicy{Read: []string{"control:read"}, Write: []string{"control:write"}, Approve: []string{"control:approve"}}
 	for _, path := range []string{"/v1/control/systems/sys_1/approve", "/v1/control/systems/sys_1/reject"} {
 		req := httptest.NewRequest(http.MethodPost, path, nil)
-		if !hasAnyScope([]string{"control:approve"}, requiredScopes(policy, req)) {
+		if !authz.HasAnyScope([]string{"control:approve"}, authz.RequiredScopes(policy, req)) {
 			t.Fatalf("approval scope cannot call %s", path)
 		}
-		if hasAnyScope([]string{"control:write"}, requiredScopes(policy, req)) {
+		if authz.HasAnyScope([]string{"control:write"}, authz.RequiredScopes(policy, req)) {
 			t.Fatalf("write scope unexpectedly retains system admission on %s", path)
 		}
 	}
 }
 
 func TestRegistrationAdmissionUsesApprovalScopeOnly(t *testing.T) {
-	policy := ScopePolicy{Read: []string{"control:read"}, Write: []string{"control:write"}, Approve: []string{"control:approve"}}
+	policy := authz.ScopePolicy{Read: []string{"control:read"}, Write: []string{"control:write"}, Approve: []string{"control:approve"}}
 	for _, path := range []string{"/v1/control/registrations/reg_01JPHPZ5H3W2F8Y4Z5P0YJ7W8E/approve", "/v1/control/registrations/reg_01JPHPZ5H3W2F8Y4Z5P0YJ7W8E/reject"} {
 		req := httptest.NewRequest(http.MethodPost, path, nil)
-		if !hasAnyScope([]string{"control:approve"}, requiredScopes(policy, req)) {
+		if !authz.HasAnyScope([]string{"control:approve"}, authz.RequiredScopes(policy, req)) {
 			t.Fatalf("approval scope cannot call %s", path)
 		}
-		if hasAnyScope([]string{"control:write"}, requiredScopes(policy, req)) {
+		if authz.HasAnyScope([]string{"control:write"}, authz.RequiredScopes(policy, req)) {
 			t.Fatalf("write scope unexpectedly retains registration admission on %s", path)
 		}
 	}
 }
 
 func TestExclusiveLeaseMutationUsesDedicatedLeaseScopeOnly(t *testing.T) {
-	policy := ScopePolicy{
+	policy := authz.ScopePolicy{
 		Read: []string{"control:read"}, Write: []string{"control:write"}, Approve: []string{"control:approve"},
 		LeaseWrite: []string{"control:lease:deploy"}, WorkerLease: []string{"control:lease:worker"},
 	}
@@ -203,11 +204,11 @@ func TestExclusiveLeaseMutationUsesDedicatedLeaseScopeOnly(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(tc.method, tc.path, nil)
-			if !hasAnyScope([]string{"control:lease:deploy"}, requiredScopes(policy, req)) {
+			if !authz.HasAnyScope([]string{"control:lease:deploy"}, authz.RequiredScopes(policy, req)) {
 				t.Fatal("deploy lease credential cannot mutate exclusive lease")
 			}
 			for _, denied := range []string{"control:write", "control:lease:worker"} {
-				if hasAnyScope([]string{denied}, requiredScopes(policy, req)) {
+				if authz.HasAnyScope([]string{denied}, authz.RequiredScopes(policy, req)) {
 					t.Fatalf("%s unexpectedly retains exclusive-lease mutation", denied)
 				}
 			}
@@ -224,11 +225,11 @@ func TestExclusiveLeaseMutationUsesDedicatedLeaseScopeOnly(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(tc.method, tc.path, nil)
-			if !hasAnyScope([]string{"control:lease:worker"}, requiredScopes(policy, req)) {
+			if !authz.HasAnyScope([]string{"control:lease:worker"}, authz.RequiredScopes(policy, req)) {
 				t.Fatal("worker lease credential cannot mutate worker lease")
 			}
 			for _, denied := range []string{"control:write", "control:lease:deploy"} {
-				if hasAnyScope([]string{denied}, requiredScopes(policy, req)) {
+				if authz.HasAnyScope([]string{denied}, authz.RequiredScopes(policy, req)) {
 					t.Fatalf("%s unexpectedly retains worker-lease mutation", denied)
 				}
 			}
@@ -236,13 +237,13 @@ func TestExclusiveLeaseMutationUsesDedicatedLeaseScopeOnly(t *testing.T) {
 	}
 	jobReq := httptest.NewRequest(http.MethodPost, "/v1/control/jobs", nil)
 	for _, denied := range []string{"control:lease:deploy", "control:lease:worker"} {
-		if hasAnyScope([]string{denied}, requiredScopes(policy, jobReq)) {
+		if authz.HasAnyScope([]string{denied}, authz.RequiredScopes(policy, jobReq)) {
 			t.Fatalf("%s unexpectedly gained job mutation", denied)
 		}
 	}
 	leaseReadReq := httptest.NewRequest(http.MethodGet, "/v1/control/exclusive-leases/exl_1", nil)
 	for _, denied := range []string{"control:lease:deploy", "control:lease:worker"} {
-		if hasAnyScope([]string{denied}, requiredScopes(policy, leaseReadReq)) {
+		if authz.HasAnyScope([]string{denied}, authz.RequiredScopes(policy, leaseReadReq)) {
 			t.Fatalf("%s unexpectedly gained lease read without control read", denied)
 		}
 	}
@@ -272,7 +273,7 @@ func TestControlHTTPScopeAuthorization(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			stub := &customStubService{}
 			core := NewStrictHTTPHandler(&Transport{CustomTransport: NewCustomTransport(stub, 20)})
-			scoped := RequireScopeAuthorization(ScopePolicy{
+			scoped := authz.RequireScopeAuthorization(authz.ScopePolicy{
 				Read: []string{"control:read"}, Write: []string{"control:write"}, Approve: []string{"control:approve"},
 			}, core)
 			authed := auth.RequireAuthentication(auth.AuthenticatorFunc(func(context.Context, *http.Request, string) (*auth.Principal, error) {

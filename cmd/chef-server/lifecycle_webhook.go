@@ -141,7 +141,7 @@ func buildLifecycleWebhookHandlerFromPath(
 	controlConfig string,
 	contract offlineContract,
 	denylist *auth.RevocationDenylist,
-	store *auth.ValkeyRevocationStore,
+	store auth.RevocationStore,
 	metrics *auth.RevocationMetrics,
 	logger *slog.Logger,
 ) (http.Handler, error) {

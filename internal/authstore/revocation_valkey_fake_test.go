@@ -1,4 +1,4 @@
-package auth
+package authstore
 
 import (
 	"bufio"
@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/lestrrat-go/jwx/v4/jwa"
 	"github.com/lestrrat-go/jwx/v4/jwk"
@@ -250,7 +251,7 @@ func (f *fakeRevocationValkey) runRevokeSubjectLocked(args []any) (any, error) {
 	}
 	prevSubs := cloneStringMap(f.subjects)
 	prevJTIs := cloneStringMap(f.jtis)
-	tmp := f.snapshotDenylistLocked(args[4].(int), now)
+	tmp := f.snapshotFakeStateLocked(args[4].(int), now)
 	sub := args[5].(string)
 	revoked, ok := tmp.revokeSubjectAt(sub, exp.Sub(now), ev)
 	if !ok {
@@ -259,23 +260,23 @@ func (f *fakeRevocationValkey) runRevokeSubjectLocked(args []any) (any, error) {
 	if !revoked {
 		return []any{int64(0), int64(1), f.epoch}, nil
 	}
-	f.syncFromDenylistLocked(tmp)
+	f.syncFromFakeStateLocked(tmp)
 	f.epoch++
 	if !f.disableStream {
 		entry := tmp.subjects[sub]
-		s, n := encodeEventTimestamp(entry.eventAt)
+		s, n := encodeEventTimestamp(entry.EventAt)
 		fields := []string{
 			"ep", strconv.FormatInt(f.epoch, 10),
-			"op", string(RevocationOpSubjectSet),
+			"op", string(auth.RevocationOpSubjectSet),
 			"k", sub,
-			"exp", strconv.FormatInt(entry.expiresAt.UnixMilli(), 10),
+			"exp", strconv.FormatInt(entry.ExpiresAt.UnixMilli(), 10),
 			"es", strconv.FormatInt(s, 10),
 			"en", strconv.FormatInt(n, 10),
 		}
 		if ek, et := diffEvicted(prevSubs, f.subjects, prevJTIs, f.jtis, now); ek != "" {
 			fields = append(fields, "ek", ek, "et", et)
 		}
-		f.appendChangeLocked(fields, intArg(args, 6, DefaultRevocationChangesMaxLen))
+		f.appendChangeLocked(fields, intArg(args, 6, auth.DefaultRevocationChangesMaxLen))
 	}
 	return []any{int64(1), int64(1), f.epoch}, nil
 }
@@ -289,13 +290,13 @@ func (f *fakeRevocationValkey) runUnrevokeSubjectLocked(args []any) (any, error)
 		ev = time.Unix(evSec, evNsec).UTC()
 	}
 	prevRes := cloneStringMap(f.resumed)
-	tmp := f.snapshotDenylistLocked(args[4].(int), now)
+	tmp := f.snapshotFakeStateLocked(args[4].(int), now)
 	sub := args[5].(string)
 	cleared, ok := tmp.unrevokeSubjectAt(sub, ttl, ev)
 	if !ok {
 		return []any{int64(0), int64(0), f.epoch}, nil
 	}
-	f.syncFromDenylistLocked(tmp)
+	f.syncFromFakeStateLocked(tmp)
 	f.epoch++
 	if !f.disableStream {
 		clStr := "0"
@@ -304,16 +305,16 @@ func (f *fakeRevocationValkey) runUnrevokeSubjectLocked(args []any) (any, error)
 		}
 		fields := []string{
 			"ep", strconv.FormatInt(f.epoch, 10),
-			"op", string(RevocationOpSubjectDel),
+			"op", string(auth.RevocationOpSubjectDel),
 			"k", sub,
 			"cl", clStr,
 			"es", strconv.FormatInt(evSec, 10),
 			"en", strconv.FormatInt(evNsec, 10),
 		}
 		if resEntry, exists := tmp.resumedAt[sub]; exists {
-			rs, rn := encodeEventTimestamp(resEntry.eventAt)
+			rs, rn := encodeEventTimestamp(resEntry.EventAt)
 			fields = append(fields,
-				"rexp", strconv.FormatInt(resEntry.expiresAt.UnixMilli(), 10),
+				"rexp", strconv.FormatInt(resEntry.ExpiresAt.UnixMilli(), 10),
 				"res", strconv.FormatInt(rs, 10),
 				"ren", strconv.FormatInt(rn, 10),
 			)
@@ -324,7 +325,7 @@ func (f *fakeRevocationValkey) runUnrevokeSubjectLocked(args []any) (any, error)
 				break
 			}
 		}
-		f.appendChangeLocked(fields, intArg(args, 6, DefaultRevocationChangesMaxLen))
+		f.appendChangeLocked(fields, intArg(args, 6, auth.DefaultRevocationChangesMaxLen))
 	}
 	clearedInt := int64(0)
 	if cleared {
@@ -337,17 +338,17 @@ func (f *fakeRevocationValkey) runRevokeJTILocked(args []any) (any, error) {
 	now := time.UnixMilli(args[0].(int64)).UTC()
 	exp := time.UnixMilli(args[1].(int64)).UTC()
 	prevJTIs := cloneStringMap(f.jtis)
-	tmp := f.snapshotDenylistLocked(args[2].(int), now)
+	tmp := f.snapshotFakeStateLocked(args[2].(int), now)
 	jti := args[3].(string)
-	if !tmp.RevokeJTI(jti, exp.Sub(now)) {
+	if !tmp.revokeJTI(jti, exp.Sub(now)) {
 		return []any{int64(0), f.epoch}, nil
 	}
-	f.syncFromDenylistLocked(tmp)
+	f.syncFromFakeStateLocked(tmp)
 	f.epoch++
 	if !f.disableStream {
 		fields := []string{
 			"ep", strconv.FormatInt(f.epoch, 10),
-			"op", string(RevocationOpJTISet),
+			"op", string(auth.RevocationOpJTISet),
 			"k", jti,
 			"exp", strconv.FormatInt(tmp.jtis[jti].UnixMilli(), 10),
 		}
@@ -357,31 +358,210 @@ func (f *fakeRevocationValkey) runRevokeJTILocked(args []any) (any, error) {
 				break
 			}
 		}
-		f.appendChangeLocked(fields, intArg(args, 4, DefaultRevocationChangesMaxLen))
+		f.appendChangeLocked(fields, intArg(args, 4, auth.DefaultRevocationChangesMaxLen))
 	}
 	return []any{int64(1), f.epoch}, nil
 }
 
-func (f *fakeRevocationValkey) snapshotDenylistLocked(maxEntries int, now time.Time) *RevocationDenylist {
-	tmp := NewRevocationDenylist(maxEntries, func() time.Time { return now })
-	tmp.ReplaceSnapshot(RevocationSnapshot{
-		Subjects:  decodeSubjectMap(f.subjects, now),
-		ResumedAt: decodeSubjectMap(f.resumed, now),
-		JTIs:      decodeJTIMap(f.jtis, now),
-	})
-	return tmp
+type fakeDenylistState struct {
+	maxEntries int
+	now        time.Time
+	subjects   map[string]auth.SubjectRevocationEntry
+	resumedAt  map[string]auth.SubjectRevocationEntry
+	jtis       map[string]time.Time
 }
 
-func (f *fakeRevocationValkey) syncFromDenylistLocked(d *RevocationDenylist) {
+func (d *fakeDenylistState) prune() {
+	for k, e := range d.subjects {
+		if !d.now.Before(e.ExpiresAt) {
+			delete(d.subjects, k)
+		}
+	}
+	for k, e := range d.resumedAt {
+		if !d.now.Before(e.ExpiresAt) {
+			delete(d.resumedAt, k)
+		}
+	}
+	for k, exp := range d.jtis {
+		if !d.now.Before(exp) {
+			delete(d.jtis, k)
+		}
+	}
+}
+
+func (d *fakeDenylistState) revokeSubjectAt(sub string, ttl time.Duration, eventAt time.Time) (bool, bool) {
+	if sub == "" || ttl <= 0 {
+		return false, false
+	}
+	d.prune()
+	exp := d.now.Add(ttl)
+	if resumed, exists := d.resumedAt[sub]; exists && !eventAt.IsZero() && !resumed.EventAt.IsZero() && eventAt.Before(resumed.EventAt) {
+		return false, true
+	}
+	if prev, exists := d.subjects[sub]; exists {
+		if exp.After(prev.ExpiresAt) {
+			prev.ExpiresAt = exp
+		}
+		if eventAt.After(prev.EventAt) {
+			prev.EventAt = eventAt
+		}
+		d.subjects[sub] = prev
+		delete(d.resumedAt, sub)
+		return true, true
+	}
+	if len(d.subjects)+len(d.jtis) >= d.maxEntries {
+		isSub, minKey, minExp, ok := d.earliestExpiry()
+		if !ok || !exp.After(minExp) {
+			return false, false
+		}
+		if isSub {
+			delete(d.subjects, minKey)
+		} else {
+			delete(d.jtis, minKey)
+		}
+	}
+	d.subjects[sub] = auth.SubjectRevocationEntry{ExpiresAt: exp, EventAt: eventAt}
+	delete(d.resumedAt, sub)
+	return true, true
+}
+
+func (d *fakeDenylistState) unrevokeSubjectAt(sub string, ttl time.Duration, eventAt time.Time) (bool, bool) {
+	if sub == "" {
+		return false, false
+	}
+	d.prune()
+	entry, exists := d.subjects[sub]
+	if exists && !eventAt.IsZero() && !entry.EventAt.IsZero() && eventAt.Before(entry.EventAt) {
+		return false, true
+	}
+	if !eventAt.IsZero() {
+		watermarkExp := entry.ExpiresAt
+		if ttl > 0 {
+			if cand := d.now.Add(ttl); cand.After(watermarkExp) {
+				watermarkExp = cand
+			}
+		}
+		if watermarkExp.After(d.now) && !d.recordResume(sub, watermarkExp, eventAt) {
+			return false, false
+		}
+	}
+	if exists {
+		delete(d.subjects, sub)
+	}
+	return exists, true
+}
+
+func (d *fakeDenylistState) recordResume(sub string, exp, eventAt time.Time) bool {
+	if prev, exists := d.resumedAt[sub]; exists {
+		if eventAt.Before(prev.EventAt) {
+			return true
+		}
+		if exp.After(prev.ExpiresAt) {
+			prev.ExpiresAt = exp
+		}
+		if eventAt.After(prev.EventAt) {
+			prev.EventAt = eventAt
+		}
+		d.resumedAt[sub] = prev
+		return true
+	}
+	if len(d.resumedAt) >= d.maxEntries {
+		minKey, minExp, ok := earliestSubjectEntry(d.resumedAt)
+		if !ok || !exp.After(minExp) {
+			return false
+		}
+		delete(d.resumedAt, minKey)
+	}
+	d.resumedAt[sub] = auth.SubjectRevocationEntry{ExpiresAt: exp, EventAt: eventAt}
+	return true
+}
+
+func (d *fakeDenylistState) revokeJTI(jti string, ttl time.Duration) bool {
+	if jti == "" || ttl <= 0 {
+		return false
+	}
+	d.prune()
+	exp := d.now.Add(ttl)
+	if prev, ok := d.jtis[jti]; ok {
+		if exp.After(prev) {
+			d.jtis[jti] = exp
+		}
+		return true
+	}
+	if len(d.subjects)+len(d.jtis) >= d.maxEntries {
+		minKey, minExp, ok := earliestTimeMap(d.jtis)
+		if !ok || !exp.After(minExp) {
+			return false
+		}
+		delete(d.jtis, minKey)
+	}
+	d.jtis[jti] = exp
+	return true
+}
+
+func (d *fakeDenylistState) earliestExpiry() (bool, string, time.Time, bool) {
+	subKey, subExp, subOK := earliestSubjectEntry(d.subjects)
+	jtiKey, jtiExp, jtiOK := earliestTimeMap(d.jtis)
+	if !subOK && !jtiOK {
+		return false, "", time.Time{}, false
+	}
+	if !subOK || (jtiOK && !jtiExp.After(subExp)) {
+		return false, jtiKey, jtiExp, true
+	}
+	return true, subKey, subExp, true
+}
+
+func earliestSubjectEntry(m map[string]auth.SubjectRevocationEntry) (string, time.Time, bool) {
+	var (
+		found bool
+		key   string
+		minT  time.Time
+	)
+	for k, e := range m {
+		if !found || e.ExpiresAt.Before(minT) {
+			found, key, minT = true, k, e.ExpiresAt
+		}
+	}
+	return key, minT, found
+}
+
+func earliestTimeMap(m map[string]time.Time) (string, time.Time, bool) {
+	var (
+		found bool
+		key   string
+		minT  time.Time
+	)
+	for k, exp := range m {
+		if !found || exp.Before(minT) {
+			found, key, minT = true, k, exp
+		}
+	}
+	return key, minT, found
+}
+
+func (f *fakeRevocationValkey) snapshotFakeStateLocked(maxEntries int, now time.Time) *fakeDenylistState {
+	if maxEntries <= 0 {
+		maxEntries = auth.DefaultDenylistMaxEntries
+	}
+	return &fakeDenylistState{
+		maxEntries: maxEntries,
+		now:        now,
+		subjects:   decodeSubjectMap(f.subjects, now),
+		resumedAt:  decodeSubjectMap(f.resumed, now),
+		jtis:       decodeJTIMap(f.jtis, now),
+	}
+}
+
+func (f *fakeRevocationValkey) syncFromFakeStateLocked(d *fakeDenylistState) {
 	f.subjects = make(map[string]string, len(d.subjects))
 	for sub, entry := range d.subjects {
-		sec, nsec := encodeEventTimestamp(entry.eventAt)
-		f.subjects[sub] = fmt.Sprintf("%d:%d:%d", entry.expiresAt.UnixMilli(), sec, nsec)
+		sec, nsec := encodeEventTimestamp(entry.EventAt)
+		f.subjects[sub] = fmt.Sprintf("%d:%d:%d", entry.ExpiresAt.UnixMilli(), sec, nsec)
 	}
 	f.resumed = make(map[string]string, len(d.resumedAt))
 	for sub, entry := range d.resumedAt {
-		sec, nsec := encodeEventTimestamp(entry.eventAt)
-		f.resumed[sub] = fmt.Sprintf("%d:%d:%d", entry.expiresAt.UnixMilli(), sec, nsec)
+		sec, nsec := encodeEventTimestamp(entry.EventAt)
+		f.resumed[sub] = fmt.Sprintf("%d:%d:%d", entry.ExpiresAt.UnixMilli(), sec, nsec)
 	}
 	f.jtis = make(map[string]string, len(d.jtis))
 	for jti, exp := range d.jtis {
@@ -389,7 +569,7 @@ func (f *fakeRevocationValkey) syncFromDenylistLocked(d *RevocationDenylist) {
 	}
 }
 
-func newTestJWTKeyAndVerifier(t *testing.T, denylist *RevocationDenylist, now func() time.Time) (jwk.Key, *Verifier) {
+func newTestJWTKeyAndVerifier(t *testing.T, denylist *auth.RevocationDenylist, now func() time.Time) (jwk.Key, *auth.Verifier) {
 	t.Helper()
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -409,9 +589,9 @@ func newTestJWTKeyAndVerifier(t *testing.T, denylist *RevocationDenylist, now fu
 	if err := set.AddKey(pubKey); err != nil {
 		t.Fatal(err)
 	}
-	v, err := NewVerifier(
-		KeySetSourceFunc(func(context.Context) (jwk.Set, error) { return set, nil }),
-		VerifierConfig{
+	v, err := auth.NewVerifier(
+		auth.KeySetSourceFunc(func(context.Context) (jwk.Set, error) { return set, nil }),
+		auth.VerifierConfig{
 			Issuer:             "https://auth.chefgroep.online",
 			Audience:           "https://orchestra.chefgroep.online",
 			MaxTokenTTL:        10 * time.Minute,

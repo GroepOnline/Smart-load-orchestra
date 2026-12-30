@@ -15,8 +15,10 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap"
+	bootstrapvalkey "github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap/valkey"
 	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/authz"
 	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
@@ -89,16 +91,16 @@ type controlPlaneFile struct {
 	TelemetryRingCapacity                     int    `json:"telemetry_ring_capacity"`
 	TelemetrySubscriberQueueSize              int    `json:"telemetry_subscriber_queue_size"`
 	controlPlaneWebhookConfig
-	SecretMaxBytes            int64                   `json:"secret_max_bytes"`
-	MaxPageLimit              int                     `json:"max_page_limit"`
-	EventShardCount           int                     `json:"event_shard_count"`
-	DefaultDispatchMode       string                  `json:"default_dispatch_mode"`
-	DefaultDedupePolicy       string                  `json:"default_dedupe_policy"`
-	ApprovalRequiredActions   []string                `json:"approval_required_actions"`
-	ApprovalReviewerScopes    []string                `json:"approval_reviewer_scopes"`
-	ApprovalDeployKeyPrefixes []string                `json:"approval_deploy_key_prefixes"`
-	ApprovalConsumeMaxRetries int                     `json:"approval_consume_max_retries"`
-	Scopes                    controlhttp.ScopePolicy `json:"scopes"`
+	SecretMaxBytes            int64             `json:"secret_max_bytes"`
+	MaxPageLimit              int               `json:"max_page_limit"`
+	EventShardCount           int               `json:"event_shard_count"`
+	DefaultDispatchMode       string            `json:"default_dispatch_mode"`
+	DefaultDedupePolicy       string            `json:"default_dedupe_policy"`
+	ApprovalRequiredActions   []string          `json:"approval_required_actions"`
+	ApprovalReviewerScopes    []string          `json:"approval_reviewer_scopes"`
+	ApprovalDeployKeyPrefixes []string          `json:"approval_deploy_key_prefixes"`
+	ApprovalConsumeMaxRetries int               `json:"approval_consume_max_retries"`
+	Scopes                    authz.ScopePolicy `json:"scopes"`
 	WAF                       struct {
 		MaxBodyBytes      int64 `json:"max_body_bytes"`
 		RateLimitRequests int   `json:"rate_limit_requests"`
@@ -286,7 +288,7 @@ type controlPlaneRuntime struct {
 	handler              http.Handler
 	scopedHandler        http.Handler
 	mcpAuthenticator     auth.Authenticator
-	scopes               controlhttp.ScopePolicy
+	scopes               authz.ScopePolicy
 	audience             string
 	service              *controlsvc.Service
 	bootstrapCheck       observability.CheckFunc
@@ -307,7 +309,7 @@ type nodePlaneRuntime struct {
 	reaperBatchSize int
 }
 
-func runInitialBootstrapConfig(ctx context.Context, entities bootstrap.InitialConfigStore, validator *bootstrap.Validator, options controlPlaneBootstrapOptions, scanLimit int, probeTimeout time.Duration, logger *slog.Logger) error {
+func runInitialBootstrapConfig(ctx context.Context, entities bootstrapvalkey.InitialConfigStore, validator *bootstrap.Validator, options controlPlaneBootstrapOptions, scanLimit int, probeTimeout time.Duration, logger *slog.Logger) error {
 	if !options.write && logger != nil {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, probeTimeout)
@@ -316,7 +318,7 @@ func runInitialBootstrapConfig(ctx context.Context, entities bootstrap.InitialCo
 	return writeInitialBootstrapConfig(ctx, entities, validator, options, scanLimit, logger)
 }
 
-func writeInitialBootstrapConfig(ctx context.Context, entities bootstrap.InitialConfigStore, validator *bootstrap.Validator, options controlPlaneBootstrapOptions, scanLimit int, logger *slog.Logger) error {
+func writeInitialBootstrapConfig(ctx context.Context, entities bootstrapvalkey.InitialConfigStore, validator *bootstrap.Validator, options controlPlaneBootstrapOptions, scanLimit int, logger *slog.Logger) error {
 	if options.dir == "" {
 		options.dir = "configs/bootstrap"
 	}
@@ -324,7 +326,7 @@ func writeInitialBootstrapConfig(ctx context.Context, entities bootstrap.Initial
 		if logger == nil {
 			return nil
 		}
-		if err := bootstrap.CheckInitialConfigSeeded(ctx, entities); errors.Is(err, bootstrap.ErrControlBootstrapUnseeded) {
+		if err := bootstrapvalkey.CheckInitialConfigSeeded(ctx, entities); errors.Is(err, bootstrapvalkey.ErrControlBootstrapUnseeded) {
 			logger.LogAttrs(ctx, slog.LevelWarn,
 				"control plane bootstrap config is not seeded in Valkey; run chef-server with --bootstrap-write or CHEF_BOOTSTRAP_WRITE=true to initialize",
 				slog.String("bootstrap_config_dir", options.dir),
@@ -336,7 +338,7 @@ func writeInitialBootstrapConfig(ctx context.Context, entities bootstrap.Initial
 	if err != nil {
 		return fmt.Errorf("bootstrap first boot: %w", err)
 	}
-	if err := bootstrap.WriteInitialConfig(ctx, entities, records, scanLimit); err != nil {
+	if err := bootstrapvalkey.WriteInitialConfig(ctx, entities, records, scanLimit); err != nil {
 		return fmt.Errorf("bootstrap first boot: %w", err)
 	}
 	return nil
@@ -485,7 +487,7 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 		scopes:               cfg.Scopes,
 		audience:             cfg.Auth.Audience,
 		service:              svc,
-		bootstrapCheck:       func(ctx context.Context) error { return bootstrap.CheckInitialConfigSeeded(ctx, stores.entities) },
+		bootstrapCheck:       func(ctx context.Context) error { return bootstrapvalkey.CheckInitialConfigSeeded(ctx, stores.entities) },
 		closer:               proberCloser,
 		maintenanceInterval:  time.Duration(cfg.MutationJournalIntervalMS) * time.Millisecond,
 		maintenanceBatch:     cfg.MutationJournalBatchSize,

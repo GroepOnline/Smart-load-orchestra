@@ -6,42 +6,19 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"slices"
 	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/authz"
 )
-
-// ScopePolicy carries the Class-C authorization scopes for the Control Plane
-// boundary. Every list must be non-empty: omitting a scope family fails closed
-// instead of silently allowing every authenticated principal.
-type ScopePolicy struct {
-	Read        []string `json:"read"`
-	Write       []string `json:"write"`
-	Approve     []string `json:"approve"`
-	LeaseWrite  []string `json:"lease_write"`
-	WorkerLease []string `json:"worker_lease"`
-}
-
-func (p ScopePolicy) validate() error {
-	for name, scopes := range map[string][]string{"read": p.Read, "write": p.Write, "approve": p.Approve, "lease_write": p.LeaseWrite, "worker_lease": p.WorkerLease} {
-		if len(scopes) == 0 {
-			return errors.New("httpapi control: scope policy " + name + " scopes are required")
-		}
-		if slices.Contains(scopes, "") {
-			return errors.New("httpapi control: scope policy " + name + " contains an empty scope")
-		}
-	}
-	return nil
-}
 
 // HandlerConfig carries the externally configured Control Plane HTTP boundary.
 type HandlerConfig struct {
 	Service          *controlsvc.Service
 	Authenticator    auth.Authenticator
 	DefaultPageLimit int
-	Scopes           ScopePolicy
+	Scopes           authz.ScopePolicy
 	WAF              WAFConfig
 }
 
@@ -147,11 +124,11 @@ func NewScopedHandler(cfg HandlerConfig) (http.Handler, error) {
 	if cfg.DefaultPageLimit < 1 {
 		return nil, errors.New("httpapi control: default page limit must be positive")
 	}
-	if err := cfg.Scopes.validate(); err != nil {
+	if err := cfg.Scopes.Validate(); err != nil {
 		return nil, err
 	}
 	core := mountILBPolicyRoutes(cfg.Service, NewStrictHTTPHandler(NewTransport(cfg.Service, cfg.DefaultPageLimit)))
-	return RequireScopeAuthorization(cfg.Scopes, core), nil
+	return authz.RequireScopeAuthorization(cfg.Scopes, core), nil
 }
 
 // NewHandler composes the production Plane 1 chain: WAF outside, bearer
@@ -169,100 +146,4 @@ func NewHandler(cfg HandlerConfig) (http.Handler, error) {
 	}
 	authed := auth.RequireAuthentication(cfg.Authenticator, scoped)
 	return NewWAFMiddleware(cfg.WAF, authed)
-}
-
-func hasAnyScope(granted, required []string) bool {
-	for _, want := range required {
-		if slices.Contains(granted, want) {
-			return true
-		}
-	}
-	return false
-}
-
-func requiredScopes(policy ScopePolicy, r *http.Request) []string {
-	if r.Method == http.MethodGet || r.Method == http.MethodHead {
-		if r.URL.Path == "/v1/control/policy" || r.URL.Path == "/v1/control/policy/ilb" {
-			// Admission writers must verify rollout consistency before POSTing a
-			// job. Permit their write scope on this one policy read without
-			// turning it into a general control-plane read permission.
-			scopes := append([]string{}, policy.Read...)
-			return append(scopes, policy.Write...)
-		}
-		return policy.Read
-	}
-	if isApprovalDecision(r.Method, r.URL.Path) {
-		return policy.Approve
-	}
-	if isWorkerLeaseMutation(r.Method, r.URL.Path) {
-		return policy.WorkerLease
-	}
-	if isExclusiveLeaseMutation(r.Method, r.URL.Path) && len(policy.LeaseWrite) != 0 {
-		return policy.LeaseWrite
-	}
-	return policy.Write
-}
-
-func isWorkerLeaseMutation(method, path string) bool {
-	if method != http.MethodPost {
-		return false
-	}
-	if path == "/v1/control/exclusive-leases/acquire" {
-		return true
-	}
-	rest, ok := strings.CutPrefix(path, "/v1/control/exclusive-leases/")
-	if !ok {
-		return false
-	}
-	for _, suffix := range []string{"/renew", "/release"} {
-		if before, ok0 := strings.CutSuffix(rest, suffix); ok0 {
-			id := before
-			return id != "" && !strings.Contains(id, "/")
-		}
-	}
-	return false
-}
-
-func isExclusiveLeaseMutation(method, path string) bool {
-	if method == http.MethodPost && path == "/v1/control/exclusive-leases" {
-		return true
-	}
-	if method != http.MethodPut && method != http.MethodDelete {
-		return false
-	}
-	return strings.HasPrefix(path, "/v1/control/exclusive-leases/") && len(strings.TrimPrefix(path, "/v1/control/exclusive-leases/")) != 0
-}
-
-// isApprovalDecision reports whether the request is an approval decision that
-// applies a privileged outcome: deciding an approval, approving/rejecting a
-// sync proposal (which mutates PlatformPolicy), or admitting/rejecting a System or Registration.
-func isApprovalDecision(method, path string) bool {
-	if method == http.MethodPut && strings.HasPrefix(path, "/v1/control/approvals/") {
-		return true
-	}
-	if method != http.MethodPost {
-		return false
-	}
-	if !strings.HasSuffix(path, "/approve") && !strings.HasSuffix(path, "/reject") {
-		return false
-	}
-	return strings.HasPrefix(path, "/v1/control/approvals/") || strings.HasPrefix(path, "/v1/control/sync-proposals/") || strings.HasPrefix(path, "/v1/control/systems/") || strings.HasPrefix(path, "/v1/control/registrations/")
-}
-
-// RequireScopeAuthorization enforces the authenticated principal's scopes at
-// the transport boundary. Approval decisions require the privileged approval
-// scope family; ordinary reads and mutations use their own scope families.
-func RequireScopeAuthorization(policy ScopePolicy, next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		principal, ok := auth.PrincipalFromContext(r.Context())
-		if !ok || principal == nil {
-			ProblemErrorHandler(w, r, &controlsvc.ControlError{Code: controlsvc.ErrCodeForbidden, StatusHint: http.StatusForbidden, Title: "Forbidden", Detail: "missing authenticated principal"})
-			return
-		}
-		if !hasAnyScope(principal.Scopes, requiredScopes(policy, r)) {
-			ProblemErrorHandler(w, r, &controlsvc.ControlError{Code: controlsvc.ErrCodeForbidden, StatusHint: http.StatusForbidden, Title: "Forbidden", Detail: "principal lacks the required control scope"})
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
 }

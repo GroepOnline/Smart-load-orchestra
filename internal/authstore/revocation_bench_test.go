@@ -1,4 +1,4 @@
-package auth
+package authstore
 
 import (
 	"context"
@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/redis/go-redis/v9"
 )
@@ -17,8 +18,8 @@ import (
 func BenchmarkRevocationDenylistReplaceSnapshot4096(b *testing.B) {
 	now := time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC)
 	nowFn := func() time.Time { return now }
-	snap := buildBenchSnapshot(now, DefaultDenylistMaxEntries)
-	d := NewRevocationDenylist(DefaultDenylistMaxEntries, nowFn)
+	snap := buildBenchSnapshot(now, auth.DefaultDenylistMaxEntries)
+	d := auth.NewRevocationDenylist(auth.DefaultDenylistMaxEntries, nowFn)
 	d.ReplaceSnapshot(snap)
 
 	b.ReportAllocs()
@@ -31,15 +32,15 @@ func BenchmarkRevocationDenylistReplaceSnapshot4096(b *testing.B) {
 func BenchmarkRevocationDenylistApplyDelta4096(b *testing.B) {
 	now := time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC)
 	nowFn := func() time.Time { return now }
-	snap := buildBenchSnapshot(now, DefaultDenylistMaxEntries)
-	d := NewRevocationDenylist(DefaultDenylistMaxEntries, nowFn)
+	snap := buildBenchSnapshot(now, auth.DefaultDenylistMaxEntries)
+	d := auth.NewRevocationDenylist(auth.DefaultDenylistMaxEntries, nowFn)
 	d.ReplaceSnapshot(snap)
 
-	delta := []RevocationChange{
+	delta := []auth.RevocationChange{
 		{
 			ID:          "1700000000000-4097",
 			Epoch:       4097,
-			Op:          RevocationOpSubjectSet,
+			Op:          auth.RevocationOpSubjectSet,
 			Key:         "sub_0",
 			ExpiresAt:   now.Add(20 * time.Minute),
 			EventAt:     now,
@@ -58,19 +59,19 @@ func BenchmarkRevocationDenylistApplyDelta4096(b *testing.B) {
 func BenchmarkRevocationSyncerSnapshotTick4096(b *testing.B) {
 	now := time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC)
 	nowFn := func() time.Time { return now }
-	fake := newBenchFakeRevocationValkey(b, nowFn, DefaultDenylistMaxEntries)
+	fake := newBenchFakeRevocationValkey(b, nowFn, auth.DefaultDenylistMaxEntries)
 	store, err := NewValkeyRevocationStore(ValkeyRevocationConfig{
 		Slots:         fake,
 		WritePin:      redisstore.Pin{Local: 1, Timeout: time.Second},
-		MaxEntries:    DefaultDenylistMaxEntries,
-		ChangesMaxLen: DefaultRevocationChangesMaxLen,
+		MaxEntries:    auth.DefaultDenylistMaxEntries,
+		ChangesMaxLen: auth.DefaultRevocationChangesMaxLen,
 		Timeout:       time.Second,
 		Now:           nowFn,
 	})
 	if err != nil {
 		b.Fatal(err)
 	}
-	d := NewRevocationDenylist(DefaultDenylistMaxEntries, nowFn)
+	d := auth.NewRevocationDenylist(auth.DefaultDenylistMaxEntries, nowFn)
 	ctx := context.Background()
 
 	fake.mu.Lock()
@@ -96,20 +97,20 @@ func BenchmarkRevocationSyncerSnapshotTick4096(b *testing.B) {
 func BenchmarkRevocationSyncerDeltaTick4096(b *testing.B) {
 	now := time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC)
 	nowFn := func() time.Time { return now }
-	fake := newBenchFakeRevocationValkey(b, nowFn, DefaultDenylistMaxEntries)
+	fake := newBenchFakeRevocationValkey(b, nowFn, auth.DefaultDenylistMaxEntries)
 	store, err := NewValkeyRevocationStore(ValkeyRevocationConfig{
 		Slots:         fake,
 		WritePin:      redisstore.Pin{Local: 1, Timeout: time.Second},
-		MaxEntries:    DefaultDenylistMaxEntries,
-		ChangesMaxLen: DefaultRevocationChangesMaxLen,
+		MaxEntries:    auth.DefaultDenylistMaxEntries,
+		ChangesMaxLen: auth.DefaultRevocationChangesMaxLen,
 		Timeout:       time.Second,
 		Now:           nowFn,
 	})
 	if err != nil {
 		b.Fatal(err)
 	}
-	d := NewRevocationDenylist(DefaultDenylistMaxEntries, nowFn)
-	syncer, err := NewRevocationSyncer(RevocationSyncConfig{
+	d := auth.NewRevocationDenylist(auth.DefaultDenylistMaxEntries, nowFn)
+	syncer, err := auth.NewRevocationSyncer(auth.RevocationSyncConfig{
 		Store:          store,
 		Denylist:       d,
 		SyncInterval:   time.Second,
@@ -135,12 +136,12 @@ func BenchmarkRevocationSyncerDeltaTick4096(b *testing.B) {
 		fake.epoch++
 		fake.appendChangeLocked([]string{
 			"ep", fmt.Sprintf("%d", fake.epoch),
-			"op", string(RevocationOpSubjectSet),
+			"op", string(auth.RevocationOpSubjectSet),
 			"k", fmt.Sprintf("sub_%d", i%2048),
 			"exp", fmt.Sprintf("%d", now.Add(20*time.Minute).UnixMilli()),
 			"es", fmt.Sprintf("%d", now.Unix()),
 			"en", "0",
-		}, DefaultRevocationChangesMaxLen)
+		}, auth.DefaultRevocationChangesMaxLen)
 		fake.mu.Unlock()
 
 		if err := syncer.SyncOnce(ctx); err != nil {
@@ -154,27 +155,27 @@ func BenchmarkRevocationSyncerDeltaTick4096(b *testing.B) {
 	b.ReportMetric(bytesPerTick, "wire-B/tick")
 }
 
-func buildBenchSnapshot(now time.Time, total int) RevocationSnapshot {
+func buildBenchSnapshot(now time.Time, total int) auth.RevocationSnapshot {
 	half := total / 2
-	subs := make(map[string]subjectRevocationEntry, half)
-	resumed := make(map[string]subjectRevocationEntry, half/2)
+	subs := make(map[string]auth.SubjectRevocationEntry, half)
+	resumed := make(map[string]auth.SubjectRevocationEntry, half/2)
 	jtis := make(map[string]time.Time, total-half)
 	for i := range half {
-		subs[fmt.Sprintf("sub_%d", i)] = subjectRevocationEntry{
-			expiresAt: now.Add(time.Duration(10+i) * time.Second),
-			eventAt:   now,
+		subs[fmt.Sprintf("sub_%d", i)] = auth.SubjectRevocationEntry{
+			ExpiresAt: now.Add(time.Duration(10+i) * time.Second),
+			EventAt:   now,
 		}
 	}
 	for i := range half / 2 {
-		resumed[fmt.Sprintf("res_%d", i)] = subjectRevocationEntry{
-			expiresAt: now.Add(time.Duration(10+i) * time.Second),
-			eventAt:   now,
+		resumed[fmt.Sprintf("res_%d", i)] = auth.SubjectRevocationEntry{
+			ExpiresAt: now.Add(time.Duration(10+i) * time.Second),
+			EventAt:   now,
 		}
 	}
 	for i := range total - half {
 		jtis[fmt.Sprintf("jti_%d", i)] = now.Add(time.Duration(10+i) * time.Second)
 	}
-	return RevocationSnapshot{
+	return auth.RevocationSnapshot{
 		Epoch:     int64(total),
 		StreamID:  fmt.Sprintf("1700000000000-%d", total),
 		Subjects:  subs,
@@ -200,24 +201,24 @@ func newBenchFakeRevocationValkey(b *testing.B, now func() time.Time, total int)
 		ln:       ln,
 	}
 	for k, v := range snap.Subjects {
-		s, n := encodeEventTimestamp(v.eventAt)
-		f.subjects[k] = fmt.Sprintf("%d:%d:%d", v.expiresAt.UnixMilli(), s, n)
+		s, n := encodeEventTimestamp(v.EventAt)
+		f.subjects[k] = fmt.Sprintf("%d:%d:%d", v.ExpiresAt.UnixMilli(), s, n)
 	}
 	for k, v := range snap.ResumedAt {
-		s, n := encodeEventTimestamp(v.eventAt)
-		f.resumed[k] = fmt.Sprintf("%d:%d:%d", v.expiresAt.UnixMilli(), s, n)
+		s, n := encodeEventTimestamp(v.EventAt)
+		f.resumed[k] = fmt.Sprintf("%d:%d:%d", v.ExpiresAt.UnixMilli(), s, n)
 	}
 	for k, v := range snap.JTIs {
 		f.jtis[k] = fmt.Sprintf("%d", v.UnixMilli())
 	}
 	f.appendChangeLocked([]string{
 		"ep", fmt.Sprintf("%d", f.epoch),
-		"op", string(RevocationOpSubjectSet),
+		"op", string(auth.RevocationOpSubjectSet),
 		"k", "sub_0",
 		"exp", fmt.Sprintf("%d", now().Add(10*time.Minute).UnixMilli()),
 		"es", fmt.Sprintf("%d", now().Unix()),
 		"en", "0",
-	}, DefaultRevocationChangesMaxLen)
+	}, auth.DefaultRevocationChangesMaxLen)
 
 	go f.serve()
 	f.client = redis.NewClient(&redis.Options{Addr: ln.Addr().String(), MaxRetries: 0})
@@ -250,8 +251,8 @@ func BenchmarkValkeyRevokeSubjectAt4096(b *testing.B) {
 	store, err := NewValkeyRevocationStore(ValkeyRevocationConfig{
 		Slots:         slots,
 		WritePin:      redisstore.Pin{Local: 1, Timeout: time.Second},
-		MaxEntries:    DefaultDenylistMaxEntries,
-		ChangesMaxLen: DefaultRevocationChangesMaxLen,
+		MaxEntries:    auth.DefaultDenylistMaxEntries,
+		ChangesMaxLen: auth.DefaultRevocationChangesMaxLen,
 		Timeout:       5 * time.Second,
 		Now:           nowFn,
 	})

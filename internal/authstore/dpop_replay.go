@@ -1,4 +1,4 @@
-package auth
+package authstore
 
 import (
 	"context"
@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
@@ -31,7 +32,7 @@ type RedisDPoPReplayStore struct {
 	timeout time.Duration
 }
 
-var _ DPoPReplayStore = (*RedisDPoPReplayStore)(nil)
+var _ auth.DPoPReplayStore = (*RedisDPoPReplayStore)(nil)
 
 // NewRedisDPoPReplayStore validates cfg and returns a Valkey-backed DPoPReplayStore.
 func NewRedisDPoPReplayStore(cfg RedisDPoPReplayConfig) (*RedisDPoPReplayStore, error) {
@@ -76,17 +77,17 @@ func DPoPReplayKey(plane, jti, thumbprint string) string {
 // CheckAndRecord atomically records the SHA-256 digest of (jti, thumbprint)
 // in Valkey using SET ... NX PX without WAITAOF blocking. Any Valkey transport,
 // timeout, or ACL failure fails closed with DPoPReplayUnavailable.
-func (s *RedisDPoPReplayStore) CheckAndRecord(ctx context.Context, jti, thumbprint string) (DPoPReplayOutcome, error) {
+func (s *RedisDPoPReplayStore) CheckAndRecord(ctx context.Context, jti, thumbprint string) (auth.DPoPReplayOutcome, error) {
 	if s == nil || s.slots == nil {
-		return DPoPReplayUnavailable, errors.New("auth: DPoP replay store is not initialized")
+		return auth.DPoPReplayUnavailable, errors.New("auth: DPoP replay store is not initialized")
 	}
 	if ctx == nil {
-		return DPoPReplayUnavailable, errors.New("auth: nil context for DPoP replay check")
+		return auth.DPoPReplayUnavailable, errors.New("auth: nil context for DPoP replay check")
 	}
 	jti = strings.TrimSpace(jti)
 	thumbprint = strings.TrimSpace(thumbprint)
 	if jti == "" || thumbprint == "" {
-		return DPoPReplayUnavailable, fmt.Errorf("%w: empty jti or thumbprint", ErrInvalidDPoPProof)
+		return auth.DPoPReplayUnavailable, fmt.Errorf("%w: empty jti or thumbprint", auth.ErrInvalidDPoPProof)
 	}
 
 	opCtx, cancel := context.WithTimeout(ctx, s.timeout)
@@ -95,7 +96,7 @@ func (s *RedisDPoPReplayStore) CheckAndRecord(ctx context.Context, jti, thumbpri
 	key := DPoPReplayKey(s.plane, jti, thumbprint)
 	client, err := s.slots.Cmdable(opCtx, key)
 	if err != nil {
-		return DPoPReplayUnavailable, fmt.Errorf("auth: DPoP replay store resolve slot: %w", err)
+		return auth.DPoPReplayUnavailable, fmt.Errorf("auth: DPoP replay store resolve slot: %w", err)
 	}
 	type setResult struct {
 		set bool
@@ -108,14 +109,14 @@ func (s *RedisDPoPReplayStore) CheckAndRecord(ctx context.Context, jti, thumbpri
 	}()
 	select {
 	case <-opCtx.Done():
-		return DPoPReplayUnavailable, fmt.Errorf("auth: DPoP replay store timeout: %w", opCtx.Err())
+		return auth.DPoPReplayUnavailable, fmt.Errorf("auth: DPoP replay store timeout: %w", opCtx.Err())
 	case res := <-done:
 		if res.err != nil {
-			return DPoPReplayUnavailable, fmt.Errorf("auth: DPoP replay store write failed: %w", res.err)
+			return auth.DPoPReplayUnavailable, fmt.Errorf("auth: DPoP replay store write failed: %w", res.err)
 		}
 		if !res.set {
-			return DPoPReplayDuplicate, nil
+			return auth.DPoPReplayDuplicate, nil
 		}
-		return DPoPReplayFresh, nil
+		return auth.DPoPReplayFresh, nil
 	}
 }

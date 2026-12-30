@@ -2,13 +2,16 @@ package tests
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io"
 	"io/fs"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -459,4 +462,178 @@ func checkCmdPackageBudget(name string, files, lines int, baselines map[string]c
 		findings = append(findings, fmt.Sprintf("cmd/%s: %d production Go lines exceeds ratchet ceiling of %d; move reusable logic under internal/", name, lines, ceiling.maxLines))
 	}
 	return findings
+}
+
+const repoModulePath = "github.com/GroepOnline/Smart-load-orchestra"
+
+type layeringRule struct {
+	name      string
+	roots     []string
+	forbidden []string
+}
+
+var packageLayeringRules = []layeringRule{
+	{
+		name: "edge-binaries",
+		roots: []string{
+			repoModulePath + "/cmd/chef-cli",
+			repoModulePath + "/cmd/chef-runner",
+			repoModulePath + "/cmd/chef-bridge",
+		},
+		forbidden: []string{
+			repoModulePath + "/internal/redisstore",
+			repoModulePath + "/internal/authstore",
+			repoModulePath + "/internal/bootstrap/valkey",
+			repoModulePath + "/internal/observability",
+			"github.com/redis/go-redis/v9",
+			"github.com/getsentry/sentry-go",
+		},
+	},
+	{
+		name:  "control-plane",
+		roots: []string{repoModulePath + "/internal/httpapi/control"},
+		forbidden: []string{
+			repoModulePath + "/internal/runtime",
+			repoModulePath + "/internal/storage",
+			repoModulePath + "/internal/ilbsim",
+			repoModulePath + "/internal/telemetryapi",
+			"github.com/aws/aws-sdk-go-v2/aws/signer/v4",
+		},
+	},
+	{
+		name:  "server-binary",
+		roots: []string{repoModulePath + "/cmd/chef-server"},
+		forbidden: []string{
+			repoModulePath + "/internal/runtime",
+			repoModulePath + "/internal/ilbsim",
+		},
+	},
+	{
+		name:  "telemetry-plane",
+		roots: []string{repoModulePath + "/internal/telemetryapi"},
+		forbidden: []string{
+			repoModulePath + "/internal/httpapi/control",
+			repoModulePath + "/internal/control",
+			repoModulePath + "/internal/runtime",
+			repoModulePath + "/internal/ilbsim",
+		},
+	},
+}
+
+func TestPackageLayeringBoundaries(t *testing.T) {
+	graph := loadTransitiveImportGraph(t, packageLayeringRules)
+	for _, violation := range evaluateLayeringBoundaries(graph, packageLayeringRules) {
+		t.Error(violation)
+	}
+
+	cleanGraph := map[string][]string{
+		repoModulePath + "/cmd/chef-cli":             {repoModulePath + "/internal/auth", repoModulePath + "/internal/bootstrap", repoModulePath + "/internal/insight"},
+		repoModulePath + "/cmd/chef-runner":          {repoModulePath + "/internal/auth", repoModulePath + "/internal/runtime"},
+		repoModulePath + "/cmd/chef-bridge":          {repoModulePath + "/internal/auth"},
+		repoModulePath + "/internal/auth":            {repoModulePath + "/internal/httpapi/problem"},
+		repoModulePath + "/internal/bootstrap":       {},
+		repoModulePath + "/internal/insight":         {repoModulePath + "/internal/redact"},
+		repoModulePath + "/internal/httpapi/control": {repoModulePath + "/internal/httpapi/authz", repoModulePath + "/internal/httpapi/problem", repoModulePath + "/internal/control"},
+		repoModulePath + "/cmd/chef-server":          {repoModulePath + "/internal/httpapi/control", repoModulePath + "/internal/telemetryapi", repoModulePath + "/internal/authstore", repoModulePath + "/internal/storage"},
+		repoModulePath + "/internal/telemetryapi":    {repoModulePath + "/internal/httpapi/authz", repoModulePath + "/internal/replayschema", repoModulePath + "/internal/redisstore"},
+	}
+	if got := evaluateLayeringBoundaries(cleanGraph, packageLayeringRules); len(got) != 0 {
+		t.Errorf("clean synthetic graph reported unexpected violations: %v", got)
+	}
+
+	brokenGraph := map[string][]string{
+		repoModulePath + "/cmd/chef-cli":             {repoModulePath + "/internal/auth", repoModulePath + "/internal/bootstrap"},
+		repoModulePath + "/cmd/chef-runner":          {repoModulePath + "/internal/auth"},
+		repoModulePath + "/cmd/chef-bridge":          {repoModulePath + "/internal/auth"},
+		repoModulePath + "/internal/auth":            {repoModulePath + "/internal/redisstore", repoModulePath + "/internal/observability"},
+		repoModulePath + "/internal/redisstore":      {"github.com/redis/go-redis/v9"},
+		repoModulePath + "/internal/observability":   {"github.com/getsentry/sentry-go"},
+		repoModulePath + "/internal/bootstrap":       {repoModulePath + "/internal/bootstrap/valkey"},
+		repoModulePath + "/internal/httpapi/control": {repoModulePath + "/internal/runtime"},
+		repoModulePath + "/internal/runtime":         {repoModulePath + "/internal/storage"},
+		repoModulePath + "/internal/storage":         {"github.com/aws/aws-sdk-go-v2/aws/signer/v4"},
+		repoModulePath + "/cmd/chef-server":          {repoModulePath + "/internal/ilbsim"},
+		repoModulePath + "/internal/telemetryapi":    {repoModulePath + "/internal/httpapi/control", repoModulePath + "/internal/ilbsim"},
+	}
+	violations := evaluateLayeringBoundaries(brokenGraph, packageLayeringRules)
+	for _, wantSubstr := range []string{
+		"edge-binaries: " + repoModulePath + "/cmd/chef-cli -> " + repoModulePath + "/internal/redisstore",
+		"edge-binaries: " + repoModulePath + "/cmd/chef-cli -> github.com/redis/go-redis/v9",
+		"edge-binaries: " + repoModulePath + "/cmd/chef-cli -> github.com/getsentry/sentry-go",
+		"edge-binaries: " + repoModulePath + "/cmd/chef-cli -> " + repoModulePath + "/internal/bootstrap/valkey",
+		"control-plane: " + repoModulePath + "/internal/httpapi/control -> " + repoModulePath + "/internal/runtime",
+		"control-plane: " + repoModulePath + "/internal/httpapi/control -> github.com/aws/aws-sdk-go-v2/aws/signer/v4",
+		"server-binary: " + repoModulePath + "/cmd/chef-server -> " + repoModulePath + "/internal/ilbsim",
+		"telemetry-plane: " + repoModulePath + "/internal/telemetryapi -> " + repoModulePath + "/internal/httpapi/control",
+		"telemetry-plane: " + repoModulePath + "/internal/telemetryapi -> " + repoModulePath + "/internal/ilbsim",
+	} {
+		if !slices.ContainsFunc(violations, func(v string) bool { return strings.Contains(v, wantSubstr) }) {
+			t.Errorf("broken synthetic graph missing violation containing %q; got %v", wantSubstr, violations)
+		}
+	}
+}
+
+func loadTransitiveImportGraph(t *testing.T, rules []layeringRule) map[string][]string {
+	t.Helper()
+	args := []string{"list", "-json", "-deps"}
+	for _, rule := range rules {
+		for _, root := range rule.roots {
+			args = append(args, "./"+strings.TrimPrefix(root, repoModulePath+"/"))
+		}
+	}
+	cmd := exec.Command("go", args...)
+	cmd.Dir = ".."
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("go %s failed: %v\n%s", strings.Join(args, " "), err, string(out))
+	}
+	graph := map[string][]string{}
+	dec := json.NewDecoder(bytes.NewReader(out))
+	for {
+		var pkg struct {
+			ImportPath string
+			Imports    []string
+		}
+		if err := dec.Decode(&pkg); err == io.EOF {
+			break
+		} else if err != nil {
+			t.Fatalf("decode go list output: %v", err)
+		}
+		graph[pkg.ImportPath] = pkg.Imports
+	}
+	return graph
+}
+
+func evaluateLayeringBoundaries(graph map[string][]string, rules []layeringRule) []string {
+	var findings []string
+	for _, rule := range rules {
+		for _, root := range rule.roots {
+			paths := shortestImportPaths(graph, root)
+			for _, banned := range rule.forbidden {
+				if chain, ok := paths[banned]; ok {
+					findings = append(findings, fmt.Sprintf("%s: %s -> %s (via %s)", rule.name, root, banned, strings.Join(chain, " -> ")))
+				}
+			}
+		}
+	}
+	slices.Sort(findings)
+	return findings
+}
+
+func shortestImportPaths(graph map[string][]string, root string) map[string][]string {
+	visited := map[string][]string{root: {root}}
+	queue := []string{root}
+	for len(queue) > 0 {
+		curr := queue[0]
+		queue = queue[1:]
+		for _, next := range graph[curr] {
+			if _, seen := visited[next]; seen {
+				continue
+			}
+			chain := append(slices.Clone(visited[curr]), next)
+			visited[next] = chain
+			queue = append(queue, next)
+		}
+	}
+	return visited
 }

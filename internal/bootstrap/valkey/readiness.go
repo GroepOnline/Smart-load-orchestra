@@ -1,4 +1,4 @@
-package bootstrap
+package valkey
 
 import (
 	"context"

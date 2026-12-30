@@ -1,13 +1,15 @@
-package auth
+package authstore
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
@@ -32,9 +34,9 @@ func TestRevocationSyncerMalformedStreamEntryRecoversWithoutLoop(t *testing.T) {
 	if _, ok, _, err := store.RevokeSubjectAt(ctx, "sub_init", 10*time.Minute, now); err != nil || !ok {
 		t.Fatalf("initial revoke: ok=%v err=%v", ok, err)
 	}
-	denylist := NewRevocationDenylist(64, nowFn)
-	metrics := NewRevocationMetrics()
-	syncer, err := NewRevocationSyncer(RevocationSyncConfig{
+	denylist := auth.NewRevocationDenylist(64, nowFn)
+	metrics := auth.NewRevocationMetrics()
+	syncer, err := auth.NewRevocationSyncer(auth.RevocationSyncConfig{
 		Store:          store,
 		Denylist:       denylist,
 		SyncInterval:   time.Second,
@@ -110,13 +112,13 @@ func TestRevocationSyncerPartialPageFailurePersistsProgress(t *testing.T) {
 	if _, ok, _, err := store.RevokeSubjectAt(ctx, "sub_base", 10*time.Minute, now); err != nil || !ok {
 		t.Fatalf("base revoke: ok=%v err=%v", ok, err)
 	}
-	denylist := NewRevocationDenylist(512, nowFn)
-	syncer, err := NewRevocationSyncer(RevocationSyncConfig{
+	denylist := auth.NewRevocationDenylist(512, nowFn)
+	syncer, err := auth.NewRevocationSyncer(auth.RevocationSyncConfig{
 		Store:          store,
 		Denylist:       denylist,
 		SyncInterval:   time.Second,
 		StaleThreshold: 5 * time.Second,
-		Metrics:        NewRevocationMetrics(),
+		Metrics:        auth.NewRevocationMetrics(),
 		Now:            nowFn,
 	})
 	if err != nil {
@@ -126,8 +128,8 @@ func TestRevocationSyncerPartialPageFailurePersistsProgress(t *testing.T) {
 		t.Fatalf("Hydrate: %v", err)
 	}
 
-	// Write > 1 page (defaultRevocationDeltaBatch=256) so SyncOnce needs 2 XRANGE calls.
-	const totalWrites = defaultRevocationDeltaBatch + 10
+	// Write > 1 page (auth.DefaultRevocationDeltaBatch=256) so SyncOnce needs 2 XRANGE calls.
+	const totalWrites = auth.DefaultRevocationDeltaBatch + 10
 	for i := range totalWrites {
 		if _, ok, _, err := store.RevokeSubjectAt(ctx, fmt.Sprintf("sub_page_%d", i), 10*time.Minute, now); err != nil || !ok {
 			t.Fatalf("write %d: ok=%v err=%v", i, ok, err)
@@ -148,14 +150,8 @@ func TestRevocationSyncerPartialPageFailurePersistsProgress(t *testing.T) {
 		t.Fatal("expected SyncOnce to return page-2 error")
 	}
 
-	syncer.mu.Lock()
-	midEpoch := syncer.lastEpoch
-	syncer.mu.Unlock()
-	if midEpoch != int64(1+defaultRevocationDeltaBatch) {
-		t.Fatalf("lastEpoch after page-2 error = %d; want %d", midEpoch, 1+defaultRevocationDeltaBatch)
-	}
-
-	// Retry should only need 1 XRANGE call (page 2) and converge completely.
+	// Retry should only need 1 XRANGE call (page 2) and converge completely,
+	// proving page-1 cursor progress was preserved across the page-2 error.
 	fakeValkey.mu.Lock()
 	xrangeBeforeRetry := fakeValkey.xrangeCount
 	fakeValkey.mu.Unlock()
@@ -194,13 +190,14 @@ func TestRevocationSyncerConcurrentSyncOnceSerialized(t *testing.T) {
 	if _, ok, _, err := store.RevokeSubjectAt(ctx, "sub_c0", 10*time.Minute, now); err != nil || !ok {
 		t.Fatalf("seed revoke: ok=%v err=%v", ok, err)
 	}
-	denylist := NewRevocationDenylist(64, nowFn)
-	syncer, err := NewRevocationSyncer(RevocationSyncConfig{
+	denylist := auth.NewRevocationDenylist(64, nowFn)
+	metrics := auth.NewRevocationMetrics()
+	syncer, err := auth.NewRevocationSyncer(auth.RevocationSyncConfig{
 		Store:          store,
 		Denylist:       denylist,
 		SyncInterval:   time.Second,
 		StaleThreshold: 5 * time.Second,
-		Metrics:        NewRevocationMetrics(),
+		Metrics:        metrics,
 		Now:            nowFn,
 	})
 	if err != nil {
@@ -250,11 +247,10 @@ func TestRevocationSyncerConcurrentSyncOnceSerialized(t *testing.T) {
 		}
 	}
 
-	syncer.mu.Lock()
-	finalEpoch := syncer.lastEpoch
-	syncer.mu.Unlock()
-	if finalEpoch != 3 {
-		t.Fatalf("finalEpoch after concurrent SyncOnce = %d; want 3", finalEpoch)
+	var prom strings.Builder
+	metrics.WritePrometheus(ctx, &prom)
+	if !strings.Contains(prom.String(), "chef_orchestrator_revocation_sync_epoch 3\n") {
+		t.Fatalf("final epoch metric mismatch after concurrent SyncOnce:\n%s", prom.String())
 	}
 	if !denylist.IsRevoked("sub_c1", "") || !denylist.IsRevoked("sub_c2", "") {
 		t.Fatal("expected both sub_c1 and sub_c2 to be active after concurrent SyncOnce")

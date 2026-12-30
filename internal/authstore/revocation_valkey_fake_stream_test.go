@@ -1,4 +1,4 @@
-package auth
+package authstore
 
 import (
 	"fmt"
@@ -147,7 +147,7 @@ func diffEvicted(prevSubs, curSubs, prevJTIs, curJTIs map[string]string, now tim
 	}
 	for k, raw := range prevSubs {
 		if _, still := curSubs[k]; !still {
-			if entry, ok := parseSubjectEntry(raw); ok && now.Before(entry.expiresAt) {
+			if entry, ok := parseSubjectEntry(raw); ok && now.Before(entry.ExpiresAt) {
 				return k, "sub"
 			}
 		}
