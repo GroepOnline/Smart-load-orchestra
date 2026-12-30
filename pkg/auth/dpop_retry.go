@@ -220,9 +220,13 @@ func executeAuthRequest(
 	if err != nil {
 		return nil, err
 	}
+	dpopProof := req.Header.Get("DPoP")
 	res, err := do(req)
 	if err != nil {
-		return res, err
+		if dpopProof != "" {
+			return res, redactErrorWithExtra(ts, err, token, dpopProof)
+		}
+		return res, RedactError(ts, err, token)
 	}
 	recordResponseResourceDPoPNonce(ts, req, res)
 	return res, nil

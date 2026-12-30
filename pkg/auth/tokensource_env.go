@@ -9,7 +9,7 @@ import (
 )
 
 // Env variable names for Class-B OAuth machine credentials shared across
-// chef-runner, chef-bridge, and chef-cli.
+// chef-runner, chef-bridge, chef-cli, and public SDK consumers.
 const (
 	EnvAuthToken            = "CHEF_AUTH_TOKEN"
 	EnvAuthTokenURL         = "CHEF_AUTH_TOKEN_URL"

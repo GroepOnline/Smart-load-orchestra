@@ -76,6 +76,7 @@ func buildRunnerTokenSource(in attemptCLIInput) (auth.TokenSource, error) {
 		ClientSecretFile: in.oauth.clientSecretFile,
 		PrivateKeyFile:   in.oauth.privateKeyFile,
 		PrivateKeyID:     in.oauth.privateKeyID,
+		DPoPKeyFile:      in.oauth.dpopKeyFile,
 		AuthMethod:       in.oauth.authMethod,
 		Resource:         in.oauth.resource,
 		Scope:            in.oauth.scope,

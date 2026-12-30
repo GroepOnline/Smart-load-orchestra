@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/pkg/httpclient"
 	"github.com/GroepOnline/Smart-load-orchestra/pkg/sdk/control"
 	"github.com/GroepOnline/Smart-load-orchestra/pkg/sdk/node"
@@ -28,14 +29,52 @@ type Config struct {
 	Component     string
 	Version       string
 	Timeout       time.Duration
+	TokenSource   auth.TokenSource
 	TokenProvider TokenProvider
 	HTTPClient    *http.Client
 	ClientOptions []httpclient.Option
 }
 
+type authDoer struct {
+	client *http.Client
+	ts     auth.TokenSource
+}
+
+func (d *authDoer) Do(req *http.Request) (*http.Response, error) {
+	if req == nil {
+		return nil, errors.New("sdk: request is nil")
+	}
+	var attempt int
+	res, usedToken, err := auth.DoWithAuthRetry(req.Context(), d.ts, func(tok string) (*http.Request, error) {
+		cloned := req.Clone(req.Context())
+		if attempt > 0 && req.Body != nil {
+			if req.GetBody == nil {
+				return nil, errors.New("sdk: cannot replay request body on auth retry")
+			}
+			body, bodyErr := req.GetBody()
+			if bodyErr != nil {
+				return nil, fmt.Errorf("sdk: replay request body: %w", bodyErr)
+			}
+			cloned.Body = body
+		}
+		attempt++
+		if tok != "" {
+			cloned.Header.Set("Authorization", "Bearer "+tok)
+		}
+		return cloned, nil
+	}, d.client.Do)
+	if err != nil {
+		return nil, auth.RedactError(d.ts, err, usedToken)
+	}
+	return res, nil
+}
+
 func (c Config) buildHTTPClient() (*http.Client, error) {
 	if strings.TrimSpace(c.ServerURL) == "" {
 		return nil, errors.New("sdk: ServerURL is required")
+	}
+	if c.TokenSource != nil && c.TokenProvider != nil {
+		return nil, errors.New("sdk: TokenSource and TokenProvider are mutually exclusive")
 	}
 	if c.HTTPClient != nil {
 		return c.HTTPClient, nil
@@ -82,6 +121,12 @@ func NewControlClient(cfg Config) (*control.ClientWithResponses, error) {
 	if err != nil {
 		return nil, err
 	}
+	if cfg.TokenSource != nil {
+		return control.NewClientWithResponses(
+			cfg.ServerURL,
+			control.WithHTTPClient(&authDoer{client: hc, ts: cfg.TokenSource}),
+		)
+	}
 	return control.NewClientWithResponses(
 		cfg.ServerURL,
 		control.WithHTTPClient(hc),
@@ -95,6 +140,12 @@ func NewNodeClient(cfg Config) (*node.ClientWithResponses, error) {
 	if err != nil {
 		return nil, err
 	}
+	if cfg.TokenSource != nil {
+		return node.NewClientWithResponses(
+			cfg.ServerURL,
+			node.WithHTTPClient(&authDoer{client: hc, ts: cfg.TokenSource}),
+		)
+	}
 	return node.NewClientWithResponses(
 		cfg.ServerURL,
 		node.WithHTTPClient(hc),
@@ -107,6 +158,12 @@ func NewTelemetryClient(cfg Config) (*telemetry.ClientWithResponses, error) {
 	hc, err := cfg.buildHTTPClient()
 	if err != nil {
 		return nil, err
+	}
+	if cfg.TokenSource != nil {
+		return telemetry.NewClientWithResponses(
+			cfg.ServerURL,
+			telemetry.WithHTTPClient(&authDoer{client: hc, ts: cfg.TokenSource}),
+		)
 	}
 	return telemetry.NewClientWithResponses(
 		cfg.ServerURL,

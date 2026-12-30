@@ -181,6 +181,7 @@ Environment:
   CHEF_AUTH_METHOD       OAuth client auth method (private_key_jwt preferred for production, or client_credentials)
   CHEF_AUTH_PRIVATE_KEY_FILE  PEM signing key path for private_key_jwt
   CHEF_AUTH_PRIVATE_KEY_ID    Optional JWT kid header for private_key_jwt
+  CHEF_AUTH_DPOP_KEY_FILE     Optional PEM signing key path for RFC 9449 DPoP proof binding
   CHEF_AUTH_CLIENT_SECRET / CHEF_AUTH_CLIENT_SECRET_FILE  Secret for client_credentials
   CHEF_AUTH_RESOURCE / CHEF_AUTH_SCOPE  Optional dynamic OAuth resource and scope
 `)
