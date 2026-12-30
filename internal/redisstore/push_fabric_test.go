@@ -1,10 +1,14 @@
 package redisstore
 
 import (
+	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 )
 
 func TestPushKeyAndChannelHashSlotParity(t *testing.T) {
@@ -63,7 +67,7 @@ func TestACLSetUserRuleChannelPatterns(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ACLSetUserRule failed: %v", err)
 	}
-	for _, want := range []string{"resetchannels", "'&{pool:*}:ch:*'", "'+spublish'", "'+ssubscribe'"} {
+	for _, want := range []string{"reset on", "'&{pool:*}:ch:*'", "'+spublish'", "'+ssubscribe'"} {
 		if !strings.Contains(rule, want) {
 			t.Fatalf("rule %q missing %q", rule, want)
 		}
@@ -135,5 +139,50 @@ func TestMemoryPushFabricPubSubAndDisconnect(t *testing.T) {
 	}
 	if got := fabric.ActiveSubscriptions(); got != 0 {
 		t.Fatalf("ActiveSubscriptions after disconnect = %d, want 0", got)
+	}
+}
+
+type fakeUnsupportedShardedBackend struct {
+	spublishCalls atomic.Int64
+	publishCalls  atomic.Int64
+}
+
+func (b *fakeUnsupportedShardedBackend) SPublish(ctx context.Context, _ string, _ any) *redis.IntCmd {
+	b.spublishCalls.Add(1)
+	cmd := redis.NewIntCmd(ctx)
+	cmd.SetErr(errors.New("ERR unknown command 'SPUBLISH'"))
+	return cmd
+}
+
+func (b *fakeUnsupportedShardedBackend) Publish(ctx context.Context, _ string, _ any) *redis.IntCmd {
+	b.publishCalls.Add(1)
+	return redis.NewIntResult(1, nil)
+}
+
+func (b *fakeUnsupportedShardedBackend) Subscribe(_ context.Context, _ ...string) *redis.PubSub {
+	return nil
+}
+
+func (b *fakeUnsupportedShardedBackend) SSubscribe(_ context.Context, _ ...string) *redis.PubSub {
+	return nil
+}
+
+func TestRedisPushFabricStickyFallbackToStandardPubSub(t *testing.T) {
+	t.Parallel()
+
+	backend := &fakeUnsupportedShardedBackend{}
+	fabric := &RedisPushFabric{backend: backend, bufSize: 4}
+
+	if err := fabric.Publish(t.Context(), "{pool:p1}:ch:notify", "first"); err != nil {
+		t.Fatalf("first Publish failed: %v", err)
+	}
+	if err := fabric.Publish(t.Context(), "{pool:p1}:ch:notify", "second"); err != nil {
+		t.Fatalf("second Publish failed: %v", err)
+	}
+	if got := backend.spublishCalls.Load(); got != 1 {
+		t.Fatalf("SPublish calls = %d, want 1 (sticky fallback)", got)
+	}
+	if got := backend.publishCalls.Load(); got != 2 {
+		t.Fatalf("Publish calls = %d, want 2", got)
 	}
 }

@@ -3,6 +3,7 @@ package nodeapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -235,5 +236,80 @@ func TestNodeChannelProtocolNegotiationV2AndLegacyV1(t *testing.T) {
 	defer cancelV1()
 	if _, unexpected, err := v1Conn.Read(v1Ctx); err == nil {
 		t.Fatalf("legacy v1 client unexpectedly received control frame: %s", string(unexpected))
+	}
+}
+
+func TestNodeChannelHubCloseClosesSubscriberChannels(t *testing.T) {
+	t.Parallel()
+
+	hub := newNodeChannelHub(nil)
+	sub := hub.Subscribe("pool_1", "sys_1")
+	if err := hub.Close(); err != nil {
+		t.Fatalf("hub.Close(): %v", err)
+	}
+	select {
+	case _, open := <-sub.Signals():
+		if open {
+			t.Fatal("expected subscriber channel to close on hub shutdown")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for subscriber channel close")
+	}
+}
+
+type flakyPushSubscriber struct {
+	mu       sync.Mutex
+	failures int
+	fabric   *redisstore.MemoryPushFabric
+}
+
+func (f *flakyPushSubscriber) Subscribe(ctx context.Context, channels ...string) (redisstore.PushSubscription, error) {
+	f.mu.Lock()
+	if f.failures > 0 {
+		f.failures--
+		f.mu.Unlock()
+		return nil, errors.New("temporary subscribe failure")
+	}
+	f.mu.Unlock()
+	return f.fabric.Subscribe(ctx, channels...)
+}
+
+func TestNodeChannelHubReconcilesAfterInitialFailureAndReconnect(t *testing.T) {
+	t.Parallel()
+
+	fabric := redisstore.NewMemoryPushFabric(16)
+	flaky := &flakyPushSubscriber{failures: 1, fabric: fabric}
+	hub := newNodeChannelHub(flaky)
+	defer func() { _ = hub.Close() }()
+
+	sub := hub.Subscribe("pool_reconcile", "sys_1")
+	defer sub.Close()
+
+	// Initial subscribe fails once; once it connects, hub must emit reconcile.
+	select {
+	case sig := <-sub.Signals():
+		if sig.signal.Type != "reconcile" {
+			t.Fatalf("first signal after initial failure = %+v, want reconcile", sig)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for reconcile after initial subscribe failure")
+	}
+
+	// Disconnect active subscription and verify reconcile is emitted after reconnect.
+	ch, err := redisstore.PoolNotifyChannel("pool_reconcile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fabric.DisconnectAll(ch, errors.New("simulated disconnect"))
+	select {
+	case sig := <-sub.Signals():
+		if sig.signal.Type != "reconcile" {
+			t.Fatalf("signal after reconnect = %+v, want reconcile", sig)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for reconcile after reconnect")
+	}
+	if got := fabric.ActiveSubscriptions(); got != 1 {
+		t.Fatalf("ActiveSubscriptions after reconnect = %d, want 1", got)
 	}
 }

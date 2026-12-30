@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/redis/go-redis/v9"
 )
@@ -113,8 +114,9 @@ type pubSubBackend interface {
 // using Valkey Sharded Pub/Sub (SPUBLISH/SSUBSCRIBE) with automatic fallback to
 // standard PUBLISH/SUBSCRIBE when talking to a server that lacks sharded Pub/Sub.
 type RedisPushFabric struct {
-	backend pubSubBackend
-	bufSize int
+	backend         pubSubBackend
+	bufSize         int
+	shardedDisabled atomic.Bool
 }
 
 // NewPushFabric constructs a Valkey PushFabric when pin wraps a standalone or
@@ -153,8 +155,12 @@ func (f *RedisPushFabric) Publish(ctx context.Context, channel, payload string) 
 	if channel == "" {
 		return fmt.Errorf("%w: empty channel", ErrBadInput)
 	}
+	if f.shardedDisabled.Load() {
+		return f.backend.Publish(ctx, channel, payload).Err()
+	}
 	if err := f.backend.SPublish(ctx, channel, payload).Err(); err != nil {
 		if isUnsupportedShardedPubSubErr(err) {
+			f.shardedDisabled.Store(true)
 			return f.backend.Publish(ctx, channel, payload).Err()
 		}
 		return err
@@ -171,19 +177,14 @@ func (f *RedisPushFabric) Subscribe(ctx context.Context, channels ...string) (Pu
 	if len(channels) == 0 {
 		return nil, fmt.Errorf("%w: at least one channel is required", ErrBadInput)
 	}
-	ps := f.backend.SSubscribe(ctx, channels...)
-	if _, err := ps.Receive(ctx); err != nil {
-		_ = ps.Close()
-		if !isUnsupportedShardedPubSubErr(err) {
-			return nil, err
-		}
-		ps = f.backend.Subscribe(ctx, channels...)
-		if _, subErr := ps.Receive(ctx); subErr != nil {
-			_ = ps.Close()
-			return nil, subErr
-		}
+	ps, err := f.openPubSub(ctx, channels...)
+	if err != nil {
+		return nil, err
 	}
-	subCtx, cancel := context.WithCancel(context.Background())
+	subCtx, cancel := context.WithCancel(ctx)
+	stopAfter := context.AfterFunc(subCtx, func() {
+		_ = ps.Close()
+	})
 	sub := &redisPushSubscription{
 		ps:     ps,
 		cancel: cancel,
@@ -191,8 +192,36 @@ func (f *RedisPushFabric) Subscribe(ctx context.Context, channels ...string) (Pu
 		errCh:  make(chan error, 1),
 		done:   make(chan struct{}),
 	}
-	go sub.pump(subCtx)
+	go func() {
+		defer stopAfter()
+		sub.pump(subCtx)
+	}()
 	return sub, nil
+}
+
+func (f *RedisPushFabric) openPubSub(ctx context.Context, channels ...string) (*redis.PubSub, error) {
+	if f.shardedDisabled.Load() {
+		ps := f.backend.Subscribe(ctx, channels...)
+		if _, err := ps.Receive(ctx); err != nil {
+			_ = ps.Close()
+			return nil, err
+		}
+		return ps, nil
+	}
+	ps := f.backend.SSubscribe(ctx, channels...)
+	if _, err := ps.Receive(ctx); err != nil {
+		_ = ps.Close()
+		if !isUnsupportedShardedPubSubErr(err) {
+			return nil, err
+		}
+		f.shardedDisabled.Store(true)
+		ps = f.backend.Subscribe(ctx, channels...)
+		if _, subErr := ps.Receive(ctx); subErr != nil {
+			_ = ps.Close()
+			return nil, subErr
+		}
+	}
+	return ps, nil
 }
 
 type redisPushSubscription struct {

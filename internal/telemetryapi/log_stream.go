@@ -290,7 +290,10 @@ func (s *attemptLogStreamer) finishIfTerminal(
 	if err != nil || !done {
 		return false
 	}
-	_, _ = s.drainPages(ctx, w, rc, poolID, attId, after, ioTimeout)
+	if _, err := s.drainPages(ctx, w, rc, poolID, attId, after, ioTimeout); err != nil {
+		s.writeReadFailureComment(ctx, w, rc, ioTimeout)
+		return true
+	}
 	_ = writeTerminalLogSSE(w, rc, s.sse, attId, state, ioTimeout)
 	return true
 }

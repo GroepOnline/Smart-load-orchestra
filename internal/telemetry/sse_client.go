@@ -3,6 +3,7 @@ package telemetry
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"io"
 	"math"
 	"strconv"
@@ -13,7 +14,12 @@ import (
 const (
 	initialSSEClientBufBytes = 64 << 10
 	maxSSEClientLineBytes    = 1 << 20
+	maxSSEClientEventBytes   = 1 << 20
 )
+
+// ErrSSEEventTooLarge is returned when a single SSE event's accumulated data
+// payload exceeds maxSSEClientEventBytes.
+var ErrSSEEventTooLarge = errors.New("telemetry: sse event data exceeds maximum size")
 
 // SSEEvent represents one decoded Server-Sent Events dispatch block.
 type SSEEvent struct {
@@ -23,8 +29,8 @@ type SSEEvent struct {
 	Retry time.Duration
 }
 
-// SSEReader incrementally parses Server-Sent Events from an io.Reader with a
-// bounded per-line scanner buffer.
+// SSEReader incrementally parses Server-Sent Events from an io.Reader with
+// bounded per-line and per-event buffers.
 type SSEReader struct {
 	scanner   *bufio.Scanner
 	lastRetry time.Duration
@@ -34,7 +40,37 @@ type SSEReader struct {
 func NewSSEReader(r io.Reader) *SSEReader {
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 0, initialSSEClientBufBytes), maxSSEClientLineBytes)
+	scanner.Split(scanSSELines)
 	return &SSEReader{scanner: scanner}
+}
+
+// scanSSELines splits SSE streams on CRLF, LF, or bare CR per the WHATWG
+// EventSource specification.
+func scanSSELines(data []byte, atEOF bool) (advance int, token []byte, err error) {
+	if atEOF && len(data) == 0 {
+		return 0, nil, nil
+	}
+	for i, b := range data {
+		if b == '\n' {
+			return i + 1, data[:i], nil
+		}
+		if b == '\r' {
+			if i+1 < len(data) {
+				if data[i+1] == '\n' {
+					return i + 2, data[:i], nil
+				}
+				return i + 1, data[:i], nil
+			}
+			if atEOF {
+				return i + 1, data[:i], nil
+			}
+			return 0, nil, nil
+		}
+	}
+	if atEOF {
+		return len(data), data, nil
+	}
+	return 0, nil, nil
 }
 
 // LastRetry returns the most recent valid retry hint parsed from the stream.
@@ -55,7 +91,7 @@ func (r *SSEReader) Next() (SSEEvent, error) {
 		hasEvent  bool
 	)
 	for r.scanner.Scan() {
-		line := strings.TrimSuffix(r.scanner.Text(), "\r")
+		line := r.scanner.Text()
 		if line == "" {
 			if !hasEvent {
 				continue
@@ -65,7 +101,11 @@ func (r *SSEReader) Next() (SSEEvent, error) {
 		if strings.HasPrefix(line, ":") {
 			continue
 		}
-		if r.applyLine(line, &ev, &dataBuf, &dataLines) {
+		applied, err := r.applyLine(line, &ev, &dataBuf, &dataLines)
+		if err != nil {
+			return SSEEvent{}, err
+		}
+		if applied {
 			hasEvent = true
 		}
 	}
@@ -86,7 +126,7 @@ func (r *SSEReader) finalizeEvent(ev SSEEvent, dataBuf *bytes.Buffer, dataLines 
 	return ev
 }
 
-func (r *SSEReader) applyLine(line string, ev *SSEEvent, dataBuf *bytes.Buffer, dataLines *int) bool {
+func (r *SSEReader) applyLine(line string, ev *SSEEvent, dataBuf *bytes.Buffer, dataLines *int) (bool, error) {
 	field, value, hasColon := strings.Cut(line, ":")
 	if hasColon {
 		value = strings.TrimPrefix(value, " ")
@@ -94,26 +134,33 @@ func (r *SSEReader) applyLine(line string, ev *SSEEvent, dataBuf *bytes.Buffer, 
 	switch field {
 	case "id":
 		if strings.ContainsRune(value, '\x00') {
-			return false
+			return false, nil
 		}
 		ev.ID = value
-		return true
+		return true, nil
 	case "event":
 		ev.Event = value
-		return true
+		return true, nil
 	case "data":
+		extra := len(value)
+		if *dataLines > 0 {
+			extra++
+		}
+		if dataBuf.Len()+extra > maxSSEClientEventBytes {
+			return false, ErrSSEEventTooLarge
+		}
 		if *dataLines > 0 {
 			_ = dataBuf.WriteByte('\n')
 		}
 		_, _ = dataBuf.WriteString(value)
 		*dataLines++
-		return true
+		return true, nil
 	case "retry":
 		if ms, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64); err == nil && ms >= 0 && ms <= math.MaxInt64/int64(time.Millisecond) {
 			r.lastRetry = time.Duration(ms) * time.Millisecond
 		}
-		return false
+		return false, nil
 	default:
-		return false
+		return false, nil
 	}
 }

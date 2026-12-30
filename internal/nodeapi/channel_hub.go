@@ -133,6 +133,11 @@ func (h *nodeChannelHub) Close() error {
 	cancels := make([]context.CancelFunc, 0, len(h.pools))
 	dones := make([]chan struct{}, 0, len(h.pools))
 	for poolID, ps := range h.pools {
+		for _, set := range ps.conns {
+			for sub := range set {
+				close(sub.ch)
+			}
+		}
 		if ps.cancel != nil {
 			cancels = append(cancels, ps.cancel)
 		}
@@ -153,39 +158,37 @@ func (h *nodeChannelHub) Close() error {
 
 func (h *nodeChannelHub) deliver(poolID string, sig redisstore.NodePushSignal) {
 	h.mu.Lock()
+	defer h.mu.Unlock()
 	ps := h.pools[poolID]
 	if ps == nil {
-		h.mu.Unlock()
 		return
 	}
-	var targets []*nodeChannelSub
+	msg := nodeConnSignal{signal: sig}
 	if sig.SystemID != "" {
 		for sub := range ps.conns[sig.SystemID] {
-			targets = append(targets, sub)
+			deliverNodeSignal(sub, msg)
 		}
-	} else {
-		for _, set := range ps.conns {
-			for sub := range set {
-				targets = append(targets, sub)
-			}
+		return
+	}
+	for _, set := range ps.conns {
+		for sub := range set {
+			deliverNodeSignal(sub, msg)
 		}
 	}
-	h.mu.Unlock()
+}
 
-	msg := nodeConnSignal{signal: sig}
-	for _, sub := range targets {
+func deliverNodeSignal(sub *nodeChannelSub, msg nodeConnSignal) {
+	select {
+	case sub.ch <- msg:
+	default:
+		// Signal overflow on bounded queue so the connection reconciles or reconnects.
 		select {
-		case sub.ch <- msg:
+		case <-sub.ch:
 		default:
-			// Signal overflow on bounded queue so the connection reconciles or reconnects.
-			select {
-			case <-sub.ch:
-			default:
-			}
-			select {
-			case sub.ch <- nodeConnSignal{overflow: true}:
-			default:
-			}
+		}
+		select {
+		case sub.ch <- nodeConnSignal{overflow: true}:
+		default:
 		}
 	}
 }
@@ -197,23 +200,33 @@ func (h *nodeChannelHub) runPoolSubscriber(ctx context.Context, poolID string, d
 		return
 	}
 	backoff := nodeHubReconnectInitial
+	needsReconcile := false
 	for ctx.Err() == nil {
 		sub, err := h.push.Subscribe(ctx, channel)
 		if err != nil {
+			needsReconcile = true
 			if !sleepHubBackoff(ctx, backoff) {
 				return
 			}
 			backoff = nextHubBackoff(backoff)
 			continue
 		}
-		backoff = nodeHubReconnectInitial
-		h.pumpPoolSubscription(ctx, poolID, sub)
+		if needsReconcile {
+			// Wake every runner in the pool after subscription is active so state
+			// changes published while Pub/Sub was down or failed to connect are reconciled.
+			h.deliver(poolID, redisstore.NodePushSignal{Type: "reconcile", PoolID: poolID})
+			needsReconcile = false
+		}
+		connectedAt := time.Now()
+		receivedAny := h.pumpPoolSubscription(ctx, poolID, sub)
 		_ = sub.Close()
 		if ctx.Err() != nil {
 			return
 		}
-		// Wake every runner in the pool to reconcile after a Pub/Sub disconnect.
-		h.deliver(poolID, redisstore.NodePushSignal{Type: "reconcile", PoolID: poolID})
+		needsReconcile = true
+		if receivedAny || time.Since(connectedAt) >= backoff {
+			backoff = nodeHubReconnectInitial
+		}
 		if !sleepHubBackoff(ctx, backoff) {
 			return
 		}
@@ -221,15 +234,17 @@ func (h *nodeChannelHub) runPoolSubscriber(ctx context.Context, poolID string, d
 	}
 }
 
-func (h *nodeChannelHub) pumpPoolSubscription(ctx context.Context, poolID string, sub redisstore.PushSubscription) {
+func (h *nodeChannelHub) pumpPoolSubscription(ctx context.Context, poolID string, sub redisstore.PushSubscription) bool {
+	receivedAny := false
 	for {
 		select {
 		case <-ctx.Done():
-			return
+			return receivedAny
 		case msg, ok := <-sub.Channel():
 			if !ok {
-				return
+				return receivedAny
 			}
+			receivedAny = true
 			sig, err := redisstore.DecodeNodePushSignal(msg.Payload)
 			if err != nil {
 				h.deliver(poolID, redisstore.NodePushSignal{Type: "reconcile", PoolID: poolID})
@@ -241,9 +256,9 @@ func (h *nodeChannelHub) pumpPoolSubscription(ctx context.Context, poolID string
 			h.deliver(poolID, sig)
 		case err, ok := <-sub.Err():
 			if err != nil || !ok {
-				return
+				return receivedAny
 			}
-			return
+			return receivedAny
 		}
 	}
 }

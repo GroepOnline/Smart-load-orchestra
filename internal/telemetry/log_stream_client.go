@@ -151,15 +151,26 @@ func consumeAttemptLogStream(
 		if emitErr != nil {
 			return false, false, progressed, cursor, reader.LastRetry(), emitErr
 		}
-		cursor = updated
+		if updated != "" {
+			cursor = updated
+		}
 		progressed = true
 	}
 }
 
+type rawAttemptLogRecord struct {
+	Offset  *int64 `json:"offset"`
+	Message string `json:"message"`
+}
+
 func handleAttemptLogEvent(path string, ev SSEEvent, onRecord func(AttemptLogRecord) error) (string, error) {
-	var rec AttemptLogRecord
-	if err := json.Unmarshal(ev.Data, &rec); err != nil {
+	var raw rawAttemptLogRecord
+	if err := json.Unmarshal(ev.Data, &raw); err != nil {
 		return "", fmt.Errorf("decode %s log event: %w", path, err)
+	}
+	rec := AttemptLogRecord{Message: raw.Message}
+	if raw.Offset != nil {
+		rec.Offset = *raw.Offset
 	}
 	if err := onRecord(rec); err != nil {
 		return "", err
@@ -167,5 +178,8 @@ func handleAttemptLogEvent(path string, ev SSEEvent, onRecord func(AttemptLogRec
 	if ev.ID != "" {
 		return ev.ID, nil
 	}
-	return strconv.FormatInt(rec.Offset, 10), nil
+	if raw.Offset != nil {
+		return strconv.FormatInt(*raw.Offset, 10), nil
+	}
+	return "", nil
 }

@@ -3,6 +3,8 @@ package telemetryapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -20,8 +22,11 @@ import (
 )
 
 type syncMemLogs struct {
-	mu      sync.Mutex
-	records []telemetryhttp.LogRecord
+	mu           sync.Mutex
+	records      []telemetryhttp.LogRecord
+	runtimeState domain.AttemptState
+	failAfter    int
+	pageCalls    int
 }
 
 func (m *syncMemLogs) append(recs ...telemetryhttp.LogRecord) {
@@ -43,6 +48,10 @@ func (m *syncMemLogs) AttemptLogs(_ context.Context, _, _ string) (map[string]st
 func (m *syncMemLogs) AttemptLogsPage(_ context.Context, _, _ string, after int64, limit int) ([]telemetryhttp.LogRecord, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.pageCalls++
+	if m.failAfter > 0 && m.pageCalls >= m.failAfter {
+		return nil, false, errors.New("simulated log page read error")
+	}
 	out := make([]telemetryhttp.LogRecord, 0, limit)
 	for _, rec := range m.records {
 		if int64(rec.Offset) <= after {
@@ -57,6 +66,11 @@ func (m *syncMemLogs) AttemptLogsPage(_ context.Context, _, _ string, after int6
 }
 
 func (m *syncMemLogs) AttemptRuntime(_ context.Context, _, _ string) (map[string]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.runtimeState != "" {
+		return map[string]string{"state": string(m.runtimeState)}, nil
+	}
 	return map[string]string{}, nil
 }
 
@@ -195,5 +209,83 @@ func TestStreamAttemptLogsPushResumeAndTerminal(t *testing.T) {
 	}
 	if evTerm.Event != "terminal" || !strings.Contains(string(evTerm.Data), `"succeeded"`) {
 		t.Fatalf("unexpected terminal event: %+v", evTerm)
+	}
+}
+
+func TestStreamAttemptLogsTerminalDrainFailureOmitsTerminalEvent(t *testing.T) {
+	t.Parallel()
+
+	entities := newSyncMemEntities()
+	now := time.UnixMilli(1700000000000).UTC()
+	env := domain.Envelope{SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}
+	sysEnv, jobEnv, attEnv := env, env, env
+	sysEnv.ID, jobEnv.ID, attEnv.ID = "sys_1", "job_1", "att_term_err"
+	sysRaw, _ := json.Marshal(domain.System{Envelope: sysEnv, PoolID: "pool_1", Status: domain.SystemOnline})
+	jobRaw, _ := json.Marshal(domain.Job{Envelope: jobEnv, PoolID: "pool_1", State: domain.JobSucceeded})
+	attRaw, _ := json.Marshal(domain.Attempt{Envelope: attEnv, JobID: "job_1", SystemID: "sys_1", State: domain.AttemptSucceeded})
+	_ = entities.Create(context.Background(), domain.KindSystem, sysRaw)
+	_ = entities.Create(context.Background(), domain.KindJob, jobRaw)
+	_ = entities.Create(context.Background(), domain.KindAttempt, attRaw)
+
+	// First AttemptLogsPage call succeeds; second call (inside finishIfTerminal) fails.
+	logs := &syncMemLogs{
+		records:      []telemetryhttp.LogRecord{{Offset: 0, Message: "line-0"}},
+		runtimeState: domain.AttemptSucceeded,
+		failAfter:    2,
+	}
+
+	svc, err := NewService(Config{
+		PageLimit:                   10,
+		MaxFilteredEventScanBatches: 16,
+		TicketTTL:                   time.Minute,
+		TicketTenant:                "telemetry",
+		StreamPollInterval:          time.Second,
+		MutationIdempotencyTTL:      time.Minute,
+		MaxBodyBytes:                1 << 20,
+	}, Dependencies{
+		Entities:    entities,
+		Logs:        logs,
+		Ledger:      memLedger{},
+		Tickets:     &syncMemTickets{},
+		Idempotency: &memIdem{},
+		Clock:       fixedClock{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	authenticator := auth.AuthenticatorFunc(func(_ context.Context, _ *http.Request, _ string) (*auth.Principal, error) {
+		return &auth.Principal{Subject: "op_1", Method: auth.MethodIntrospection, Scopes: []string{"telemetry:read"}}, nil
+	})
+	handler, err := NewHandler(svc, authenticator, telemetry.Config{ShardCount: 1, SubscriberQueueSize: 4}, controlhttp.ScopePolicy{
+		Read:    []string{"telemetry:read"},
+		Write:   []string{"telemetry:write"},
+		Approve: []string{"telemetry:approve"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(handler)
+	defer srv.Close()
+
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL+"/v1/telemetry/attempts/att_term_err/logs/stream", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer ok")
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(raw)
+	if !strings.Contains(body, ": log read failed") {
+		t.Fatalf("expected log read failure comment in body: %q", body)
+	}
+	if strings.Contains(body, "event: terminal") {
+		t.Fatalf("terminal event must not be emitted after failed final log drain: %q", body)
 	}
 }
