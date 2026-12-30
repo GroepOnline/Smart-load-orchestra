@@ -231,7 +231,25 @@ func (t *DecisionTrace) Validate() error {
 			return err
 		}
 	}
+	if t.PolicyRole != "" && t.PolicyRole != "active" && t.PolicyRole != "canary" {
+		return invalid(kind, "policy_role", fmt.Sprintf("invalid value %q", t.PolicyRole))
+	}
+	if t.PolicyDigest != "" && !validTracePolicyDigest(t.PolicyDigest) {
+		return invalid(kind, "policy_digest", "must be a 64-character lowercase hex SHA-256 digest")
+	}
 	return validateTraceImpact(kind, "impact", t.Impact)
+}
+
+func validTracePolicyDigest(v string) bool {
+	if len(v) != 64 {
+		return false
+	}
+	for _, r := range v {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 func (b *Budget) Validate() error {

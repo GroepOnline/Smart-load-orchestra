@@ -41,6 +41,10 @@ type Config struct {
 	JobDepsSafetySweepInterval time.Duration
 	// MaxWorkflowSteps caps steps per workflow_template (0 = defaultMaxWorkflowSteps).
 	MaxWorkflowSteps int
+	// ILBPolicySyncInterval sets periodic Valkey ILB policy reconciliation cadence (0 = default 5s).
+	ILBPolicySyncInterval time.Duration
+	// ILBWatchdogInterval sets leased ILB SLO watchdog evaluation cadence (0 = default 5s).
+	ILBWatchdogInterval time.Duration
 }
 
 func (c Config) validateDurableTunables() error {
@@ -67,6 +71,9 @@ func (c Config) validateDurableTunables() error {
 	}
 	if c.MaxWorkflowSteps < 0 || c.MaxWorkflowSteps > domain.MaxWorkflowSteps {
 		return fmt.Errorf("control: MaxWorkflowSteps must be between 0 and %d", domain.MaxWorkflowSteps)
+	}
+	if c.ILBPolicySyncInterval < 0 || c.ILBWatchdogInterval < 0 {
+		return errors.New("control: ILBPolicySyncInterval and ILBWatchdogInterval must be >= 0")
 	}
 	return nil
 }
@@ -220,6 +227,14 @@ type AuxStore interface {
 	ClearScheduleBufferedWait(ctx context.Context, scheduleID string) error
 	WakeSchedulesForJob(ctx context.Context, jobID string) (int, error)
 	ScanBufferedWaitScheduleIDs(ctx context.Context, cursor string, limit int) ([]string, string, error)
+
+	LoadILBPolicyState(ctx context.Context) (json.RawMessage, int64, error)
+	CreateILBPolicyState(ctx context.Context, payload json.RawMessage) error
+	SaveILBPolicyState(ctx context.Context, payload json.RawMessage, ifMatch int64) (int64, error)
+	IncrILBCounters(ctx context.Context, digest string, deltas map[string]int64) error
+	LoadILBCounters(ctx context.Context, digest string) (map[string]int64, error)
+	PublishILBPolicyUpdate(ctx context.Context, payload string) error
+	SubscribeILBPolicyUpdates(ctx context.Context) (<-chan string, func() error, error)
 }
 
 // IdempotencyStore captures the 2-phase Idempotency-Key persistence operations;

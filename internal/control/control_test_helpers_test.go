@@ -225,6 +225,11 @@ type memStore struct {
 	journals                map[domain.EntityKind]map[string]json.RawMessage
 	journalPend             map[domain.EntityKind]map[string]bool
 	journalExpiry           map[domain.EntityKind]map[string]time.Time
+	ilbState                *memEntry
+	ilbCounters             map[string]map[string]int64
+	ilbPubSubSubs           map[int]chan string
+	ilbPubSubNextID         int
+	ilbPubSubDisabled       bool
 }
 
 func newMemStore(clock domain.Clock) *memStore {

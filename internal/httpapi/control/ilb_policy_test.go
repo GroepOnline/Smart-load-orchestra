@@ -41,6 +41,24 @@ func TestILBPolicyHTTPStagePromoteRollback(t *testing.T) {
 	if !hasAnyScope([]string{"control:write"}, requiredScopes(policy, putReq)) {
 		t.Fatalf("expected PUT /v1/control/policy/ilb/shadow to require write scope")
 	}
+	canaryReq := httptest.NewRequest(http.MethodPut, "/v1/control/policy/ilb/canary", nil)
+	if !hasAnyScope([]string{"control:write"}, requiredScopes(policy, canaryReq)) {
+		t.Fatalf("expected PUT /v1/control/policy/ilb/canary to require write scope")
+	}
+	guardrailsReq := httptest.NewRequest(http.MethodPut, "/v1/control/policy/ilb/guardrails", nil)
+	if !hasAnyScope([]string{"control:write"}, requiredScopes(policy, guardrailsReq)) {
+		t.Fatalf("expected PUT /v1/control/policy/ilb/guardrails to require write scope")
+	}
+
+	// Verify decodeSingleJSONBody parses canary and guardrails requests.
+	var canaryBody controlsvc.ConfigureILBCanaryRequest
+	if err := decodeSingleJSONBody(httptest.NewRequest(http.MethodPut, "/v1/control/policy/ilb/canary", bytes.NewBufferString(`{"canary_weight_pct":25}`)), &canaryBody, false); err != nil || canaryBody.CanaryWeightPct != 25 {
+		t.Fatalf("decode canary request failed: body=%+v err=%v", canaryBody, err)
+	}
+	var guardrailsBody controlsvc.UpdateILBSLOGuardrailsRequest
+	if err := decodeSingleJSONBody(httptest.NewRequest(http.MethodPut, "/v1/control/policy/ilb/guardrails", bytes.NewBufferString(`{"slo_guardrails":{"enabled":true,"max_error_rate_pct":5}}`)), &guardrailsBody, false); err != nil || !guardrailsBody.SLOGuardrails.Enabled {
+		t.Fatalf("decode guardrails request failed: body=%+v err=%v", guardrailsBody, err)
+	}
 
 	// Verify decodeSingleJSONBody handles empty body when allowed and rejects when disallowed.
 	var emptyPromote controlsvc.PromoteShadowILBPolicyRequest

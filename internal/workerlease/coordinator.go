@@ -27,6 +27,8 @@ const (
 	KeySnapshotPush = "worker:snapshot:push"
 	// KeyControlRetention coordinates singleton leadership for periodic Valkey retention sweeping.
 	KeyControlRetention = "worker:control:retention"
+	// KeyControlILBWatchdog coordinates singleton leadership for ILB SLO auto-rollback evaluation.
+	KeyControlILBWatchdog = "worker:control:ilb_watchdog"
 )
 
 // LeaseStore is the minimal Valkey exclusive-lease surface needed for worker

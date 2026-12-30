@@ -828,6 +828,15 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !SupersedeQueued.Valid() {
 		t.Errorf("SupersedeQueued should be valid")
 	}
+	if DecisionTracePolicyRole("m0-invalid").Valid() {
+		t.Errorf("invalid DecisionTracePolicyRole should be rejected")
+	}
+	if !Active.Valid() {
+		t.Errorf("Active should be valid")
+	}
+	if !Canary.Valid() {
+		t.Errorf("Canary should be valid")
+	}
 	if DecisionTraceSchemaVersion("m0-invalid").Valid() {
 		t.Errorf("invalid DecisionTraceSchemaVersion should be rejected")
 	}

@@ -491,6 +491,24 @@ func (e DecisionTraceImpactReuseDecision) Valid() bool {
 	}
 }
 
+// Defines values for DecisionTracePolicyRole.
+const (
+	DecisionTracePolicyRoleActive DecisionTracePolicyRole = "active"
+	DecisionTracePolicyRoleCanary DecisionTracePolicyRole = "canary"
+)
+
+// Valid indicates whether the value is a known member of the DecisionTracePolicyRole enum.
+func (e DecisionTracePolicyRole) Valid() bool {
+	switch e {
+	case DecisionTracePolicyRoleActive:
+		return true
+	case DecisionTracePolicyRoleCanary:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DecisionTraceSchemaVersion.
 const (
 	DecisionTraceSchemaVersionN10 DecisionTraceSchemaVersion = "1.0"
@@ -1159,19 +1177,19 @@ func (e PlatformPolicyDedupePolicy) Valid() bool {
 
 // Defines values for PlatformPolicyDispatchMode.
 const (
-	Canary PlatformPolicyDispatchMode = "canary"
-	Live   PlatformPolicyDispatchMode = "live"
-	Shadow PlatformPolicyDispatchMode = "shadow"
+	PlatformPolicyDispatchModeCanary PlatformPolicyDispatchMode = "canary"
+	PlatformPolicyDispatchModeLive   PlatformPolicyDispatchMode = "live"
+	PlatformPolicyDispatchModeShadow PlatformPolicyDispatchMode = "shadow"
 )
 
 // Valid indicates whether the value is a known member of the PlatformPolicyDispatchMode enum.
 func (e PlatformPolicyDispatchMode) Valid() bool {
 	switch e {
-	case Canary:
+	case PlatformPolicyDispatchModeCanary:
 		return true
-	case Live:
+	case PlatformPolicyDispatchModeLive:
 		return true
-	case Shadow:
+	case PlatformPolicyDispatchModeShadow:
 		return true
 	default:
 		return false
@@ -2362,7 +2380,13 @@ type DecisionTrace struct {
 		ScanFresh        bool                             `json:"scan_fresh"`
 		SupersededJobIds []string                         `json:"superseded_job_ids"`
 	} `json:"impact,omitempty"`
-	JobId          string                     `json:"job_id"`
+	JobId string `json:"job_id"`
+
+	// PolicyDigest SHA-256 digest of the ILB policy that produced this placement decision.
+	PolicyDigest *string `json:"policy_digest,omitempty"`
+
+	// PolicyRole ILB policy role that produced this placement decision.
+	PolicyRole     *DecisionTracePolicyRole   `json:"policy_role,omitempty"`
 	Revision       int                        `json:"revision"`
 	SchemaVersion  DecisionTraceSchemaVersion `json:"schema_version"`
 	TierEscalation bool                       `json:"tier_escalation"`
@@ -2399,6 +2423,9 @@ type DecisionTraceImpactInputsToolchainRequirementsToolchain string
 
 // DecisionTraceImpactReuseDecision defines model for DecisionTrace.Impact.ReuseDecision.
 type DecisionTraceImpactReuseDecision string
+
+// DecisionTracePolicyRole ILB policy role that produced this placement decision.
+type DecisionTracePolicyRole string
 
 // DecisionTraceSchemaVersion defines model for DecisionTrace.SchemaVersion.
 type DecisionTraceSchemaVersion string
@@ -12505,91 +12532,4 @@ func NewPutExecutionProfileRequest(server string, id string, params *PutExecutio
 	}
 	bodyReader = bytes.NewReader(buf)
 	return NewPutExecutionProfileRequestWithBody(server, id, params, "application/json", bodyReader)
-}
-
-// NewPutExecutionProfileRequestWithBody constructs an http.Request for the PutExecutionProfile method, with any body, and a specified content type
-func NewPutExecutionProfileRequestWithBody(server string, id string, params *PutExecutionProfileParams, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/profiles/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.DryRun != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "dry_run", *params.DryRun, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("If-Match", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewCancelPullRequestJobsRequest calls the generic CancelPullRequestJobs builder with application/json body
-func NewCancelPullRequestJobsRequest(server string, params *CancelPullRequestJobsParams, body CancelPullRequestJobsJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewCancelPullRequestJobsRequestWithBody(server, params, "application/json", bodyReader)
 }

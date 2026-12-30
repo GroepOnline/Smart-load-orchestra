@@ -264,6 +264,24 @@ func (e DecisionTraceImpactReuseDecision) Valid() bool {
 	}
 }
 
+// Defines values for DecisionTracePolicyRole.
+const (
+	Active DecisionTracePolicyRole = "active"
+	Canary DecisionTracePolicyRole = "canary"
+)
+
+// Valid indicates whether the value is a known member of the DecisionTracePolicyRole enum.
+func (e DecisionTracePolicyRole) Valid() bool {
+	switch e {
+	case Active:
+		return true
+	case Canary:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DecisionTraceSchemaVersion.
 const (
 	DecisionTraceSchemaVersionN10 DecisionTraceSchemaVersion = "1.0"
@@ -705,7 +723,13 @@ type DecisionTrace struct {
 		ScanFresh        bool                             `json:"scan_fresh"`
 		SupersededJobIds []string                         `json:"superseded_job_ids"`
 	} `json:"impact,omitempty"`
-	JobId          string                     `json:"job_id"`
+	JobId string `json:"job_id"`
+
+	// PolicyDigest SHA-256 digest of the ILB policy that produced this placement decision.
+	PolicyDigest *string `json:"policy_digest,omitempty"`
+
+	// PolicyRole ILB policy role that produced this placement decision.
+	PolicyRole     *DecisionTracePolicyRole   `json:"policy_role,omitempty"`
 	Revision       int                        `json:"revision"`
 	SchemaVersion  DecisionTraceSchemaVersion `json:"schema_version"`
 	TierEscalation bool                       `json:"tier_escalation"`
@@ -742,6 +766,9 @@ type DecisionTraceImpactInputsToolchainRequirementsToolchain string
 
 // DecisionTraceImpactReuseDecision defines model for DecisionTrace.Impact.ReuseDecision.
 type DecisionTraceImpactReuseDecision string
+
+// DecisionTracePolicyRole ILB policy role that produced this placement decision.
+type DecisionTracePolicyRole string
 
 // DecisionTraceSchemaVersion defines model for DecisionTrace.SchemaVersion.
 type DecisionTraceSchemaVersion string

@@ -1065,6 +1065,16 @@ components:
             additionalProperties: false
         tier_escalation:
           type: boolean
+        policy_role:
+          type: string
+          enum:
+            - active
+            - canary
+          description: ILB policy role that produced this placement decision.
+        policy_digest:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+          description: SHA-256 digest of the ILB policy that produced this placement decision.
         impact:
           type: object
           properties:

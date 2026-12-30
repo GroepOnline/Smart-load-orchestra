@@ -160,6 +160,7 @@ func startServeMaintenanceWorkers(ctx context.Context, logger *slog.Logger, hand
 	workers := newBackgroundWorkerGroup(ctx)
 	startMutationJournalMaintenance(workers, logger, handlers)
 	startScheduleTickerMaintenance(workers, logger, handlers)
+	startILBPolicyWorkers(workers, logger, handlers)
 	startNodeReaperMaintenance(workers, logger, handlers)
 	startSnapshotPushMaintenance(workers, logger, handlers)
 	if s := handlers.retentionSweeper; s != nil && s.Ready(logger) {
@@ -361,5 +362,41 @@ func startNodeReaperMaintenance(workers *backgroundWorkerGroup, logger *slog.Log
 		handlers.workerLeaseStore,
 		logger,
 		runOnce,
+	)
+}
+
+func startILBPolicyWorkers(workers *backgroundWorkerGroup, logger *slog.Logger, handlers planeHandlers) {
+	svc := handlers.controlService
+	if svc == nil || workers == nil {
+		return
+	}
+	workers.Go("ilb_policy_sync", func(ctx context.Context) {
+		svc.RunILBPolicySync(ctx)
+	})
+	runWatchdog := func(ctx context.Context) {
+		if handlers.controlMigration != nil {
+			if err := handlers.controlMigration.incompleteErr(); err != nil {
+				logger.Warn("ilb slo watchdog deferred until legacy workflow concurrency migration completes", "error", err)
+				return
+			}
+		}
+		rolledBack, reason, err := svc.EvaluateILBSLOWatchdog(ctx)
+		if err != nil {
+			logger.Warn("ilb slo watchdog pass failed", "error", err)
+			return
+		}
+		if rolledBack {
+			logger.Warn("ilb slo watchdog executed automatic rollback", "reason", reason)
+		}
+	}
+	runLeasedPeriodicWorker(
+		workers,
+		"ilb_slo_watchdog",
+		workerlease.KeyControlILBWatchdog,
+		svc.ILBWatchdogInterval(),
+		handlers.workerLeaseWindow,
+		handlers.workerLeaseStore,
+		logger,
+		runWatchdog,
 	)
 }

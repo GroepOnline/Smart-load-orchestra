@@ -397,6 +397,8 @@ type DecisionTrace struct {
 	ToSystemID     *string          `json:"to_system_id"`   // required, nullable
 	Candidates     []TraceCandidate `json:"candidates"`
 	TierEscalation bool             `json:"tier_escalation"`
+	PolicyRole     string           `json:"policy_role,omitempty"`
+	PolicyDigest   string           `json:"policy_digest,omitempty"`
 	Impact         *TraceImpact     `json:"impact,omitempty"`
 }
 
