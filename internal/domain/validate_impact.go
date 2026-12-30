@@ -14,7 +14,18 @@ func ValidateJobImpact(impact *JobImpact) error {
 	return validateJobImpact(KindJob, "impact", impact)
 }
 
+// ValidateJobImpactWithDependencies validates impact alongside the job's
+// upstream dependency bindings so declared artifact inputs count toward
+// workflow artifact step coverage.
+func ValidateJobImpactWithDependencies(impact *JobImpact, deps []JobDependency) error {
+	return validateJobImpactWithDependencies(KindJob, "impact", impact, deps)
+}
+
 func validateJobImpact(kind EntityKind, field string, impact *JobImpact) error {
+	return validateJobImpactWithDependencies(kind, field, impact, nil)
+}
+
+func validateJobImpactWithDependencies(kind EntityKind, field string, impact *JobImpact, deps []JobDependency) error {
 	if impact == nil {
 		return nil
 	}
@@ -24,7 +35,8 @@ func validateJobImpact(kind EntityKind, field string, impact *JobImpact) error {
 	if err := validateJobImpactDigests(kind, field, impact); err != nil {
 		return err
 	}
-	if err := validateImpactSourceEvent(kind, field+".source_event", impact.SourceEvent); err != nil {
+	mappedArtifactSteps := CountDeclaredArtifactHandoffs(impact, deps)
+	if err := validateImpactSourceEvent(kind, field+".source_event", impact.SourceEvent, mappedArtifactSteps); err != nil {
 		return err
 	}
 	if err := validateToolchainRequirements(kind, field+".toolchain_requirements", impact.ToolchainRequirements); err != nil {

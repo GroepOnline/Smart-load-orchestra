@@ -2,6 +2,7 @@ package nodeapi
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetryapi"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
 )
 
@@ -78,15 +80,54 @@ type ArtifactPresignRequest struct {
 	TrustTier    string
 	ArtifactPath string
 	Method       string
+	SHA256       string
+	SizeBytes    int64
+	HasSizeBytes bool
 }
 
 // PresignedArtifact is a time-bounded presigned object storage URL.
 // StorageKey carries the resolved Guard object key internally for Valkey
 // artifact indexing and is never serialized into the HTTP response.
 type PresignedArtifact struct {
-	URL        string    `json:"url"`
-	ExpiresAt  time.Time `json:"expires_at"`
-	StorageKey string    `json:"-"`
+	URL        string            `json:"url"`
+	ExpiresAt  time.Time         `json:"expires_at"`
+	Headers    map[string]string `json:"headers,omitempty"`
+	UploadID   string            `json:"upload_id,omitempty"`
+	StorageKey string            `json:"-"`
+}
+
+// CommittedArtifact is the verified artifact metadata returned once a
+// presigned PUT upload has been committed to the attempt artifact index.
+type CommittedArtifact struct {
+	ArtifactPath string    `json:"artifact_path"`
+	SHA256       string    `json:"sha256,omitempty"`
+	SizeBytes    int64     `json:"size_bytes,omitempty"`
+	RecordedAt   time.Time `json:"recorded_at"`
+}
+
+// ArtifactVerifyRequest carries the server-side coordinates needed to verify a
+// completed upload against object storage before committing the artifact index.
+type ArtifactVerifyRequest struct {
+	AttemptID    string
+	JobID        string
+	TenantID     string
+	TrustTier    string
+	ArtifactPath string
+	StorageKey   string
+}
+
+// VerifiedArtifact carries server-observed object metadata returned by storage
+// verification (such as HeadObject).
+type VerifiedArtifact struct {
+	ContentLength    int64
+	HasContentLength bool
+	SHA256Hex        string
+}
+
+// ArtifactVerifier verifies that a staged artifact upload exists in object
+// storage and returns server-observed size and optional checksum metadata.
+type ArtifactVerifier interface {
+	VerifyArtifact(ctx context.Context, req ArtifactVerifyRequest) (VerifiedArtifact, error)
 }
 
 // ArtifactPresigner signs STS-scoped GET/PUT artifact URLs for an active
@@ -169,16 +210,64 @@ type CredentialHandleRevoker interface {
 // the control-plane entity store. Presigner and Credentials are optional; when
 // nil, the corresponding Plane 2 routes fail closed with ErrNotImplemented.
 type Dependencies struct {
-	Entities    domain.EntityStore
-	Outbox      domain.EventOutbox
-	Store       *redisstore.Store
-	Slots       redisstore.SlotClientProvider
-	Idempotency *redisstore.IdempotencyStore
-	Tickets     wsticket.Store
-	Presigner   ArtifactPresigner
-	Credentials DynamicCredentialBroker
-	Clock       domain.Clock
-	IDs         *domain.ULIDGenerator
+	Entities          domain.EntityStore
+	Outbox            domain.EventOutbox
+	Store             *redisstore.Store
+	Slots             redisstore.SlotClientProvider
+	Idempotency       *redisstore.IdempotencyStore
+	Tickets           wsticket.Store
+	Presigner         ArtifactPresigner
+	ArtifactVerifier  ArtifactVerifier
+	DownloadPresigner telemetryapi.ArtifactDownloadPresigner
+	Credentials       DynamicCredentialBroker
+	Clock             domain.Clock
+	IDs               *domain.ULIDGenerator
+}
+
+// PopulateCoreStores initializes any unset standard Valkey-backed Idempotency,
+// IDs, Tickets, and Outbox ports on d using Slots, Clock, writePin,
+// ticketTenant, and eventShardCount without overwriting caller-supplied ports.
+func (d *Dependencies) PopulateCoreStores(writePin redisstore.Pin, ticketTenant string, eventShardCount int) error {
+	var (
+		idem    *redisstore.IdempotencyStore
+		ids     *domain.ULIDGenerator
+		tickets wsticket.Store
+		outbox  domain.EventOutbox
+		err     error
+	)
+	if d.Idempotency == nil {
+		if idem, err = redisstore.NewIdempotencyStore(d.Slots, d.Clock, writePin); err != nil {
+			return err
+		}
+	}
+	if d.IDs == nil {
+		if ids, err = domain.NewULIDGenerator(d.Clock, rand.Reader); err != nil {
+			return err
+		}
+	}
+	if d.Tickets == nil {
+		if tickets, err = wsticket.NewRedisStore(d.Slots, ticketTenant, d.Clock); err != nil {
+			return err
+		}
+	}
+	if d.Outbox == nil {
+		if outbox, err = redisstore.NewOutboxStore(d.Slots, d.Clock, eventShardCount, writePin); err != nil {
+			return err
+		}
+	}
+	if d.Idempotency == nil {
+		d.Idempotency = idem
+	}
+	if d.IDs == nil {
+		d.IDs = ids
+	}
+	if d.Tickets == nil {
+		d.Tickets = tickets
+	}
+	if d.Outbox == nil {
+		d.Outbox = outbox
+	}
+	return nil
 }
 
 func (d Dependencies) validate() error {
@@ -265,6 +354,7 @@ type AttemptJob struct {
 	CancelRequested   bool                      `json:"cancel_requested,omitempty"`
 	Resources         *domain.Resources         `json:"resources,omitempty"`
 	CachePolicy       string                    `json:"cache_policy,omitempty"`
+	DependsOn         []domain.JobDependency    `json:"depends_on,omitempty"`
 	Impact            domain.JobImpact          `json:"impact"`
 	ToolchainBindings []domain.ToolchainBinding `json:"toolchain_bindings,omitempty"`
 }

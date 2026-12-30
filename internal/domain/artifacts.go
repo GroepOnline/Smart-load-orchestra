@@ -35,6 +35,40 @@ func validateJobImpactArtifacts(kind EntityKind, field string, impact *JobImpact
 	return nil
 }
 
+// ValidateArtifactPathPattern validates a workspace-relative artifact path or
+// glob pattern against traversal, leading slashes, backslashes, and control
+// characters.
+func ValidateArtifactPathPattern(pattern string) error {
+	return validateArtifactPathPattern(pattern)
+}
+
+// ValidateArtifactDestPath validates a workspace-relative artifact destination
+// path against traversal, leading slashes, backslashes, control characters, and
+// glob metacharacters.
+func ValidateArtifactDestPath(dest string) error {
+	if err := validateArtifactPathPattern(dest); err != nil {
+		return err
+	}
+	if strings.ContainsAny(dest, "*?[]") {
+		return fmt.Errorf("destination path must not contain glob metacharacters")
+	}
+	return nil
+}
+
+// CountDeclaredArtifactHandoffs returns the total number of declared Orchestra
+// artifact outputs (impact.ArtifactPaths) and upstream artifact inputs
+// (depends_on[].ArtifactInputs).
+func CountDeclaredArtifactHandoffs(impact *JobImpact, deps []JobDependency) int64 {
+	var total int64
+	if impact != nil {
+		total += int64(len(impact.ArtifactPaths))
+	}
+	for _, dep := range deps {
+		total += int64(len(dep.ArtifactInputs))
+	}
+	return total
+}
+
 func validateArtifactPathPattern(pattern string) error {
 	if pattern == "" {
 		return fmt.Errorf("must be non-empty")

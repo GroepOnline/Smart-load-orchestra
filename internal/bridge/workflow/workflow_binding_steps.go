@@ -25,6 +25,7 @@ type portableWorkflowStepResult struct {
 	secondaryCheckout    *portableWorkflowPendingSecondaryCheckout
 	toolchain            *domain.ImpactToolchainRequirement
 	toolchainVersionFile string
+	artifact             *portableWorkflowArtifactStep
 }
 
 func portableWorkflowStep(index int, step *yaml.Node, inheritedEnv map[string]string) (portableWorkflowStepResult, error) {
@@ -134,6 +135,9 @@ func portableWorkflowUsesStep(index int, step *yaml.Node) (portableWorkflowStepR
 	}
 	if requirement, versionFile, toolchainMatched, err := portableWorkflowToolchainStep(index, step, uses.Value); toolchainMatched || err != nil {
 		return portableWorkflowStepResult{toolchain: requirement, toolchainVersionFile: versionFile}, err
+	}
+	if artifact, artifactMatched, err := portableWorkflowArtifactActionStep(index, step, uses.Value); artifactMatched || err != nil {
+		return portableWorkflowStepResult{artifact: artifact}, err
 	}
 	return portableWorkflowStepResult{}, fmt.Errorf("workflow uses step %d is not an exact pinned checkout or allowlisted toolchain setup step", index)
 }

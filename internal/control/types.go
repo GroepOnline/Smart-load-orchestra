@@ -180,6 +180,7 @@ type AuxStore interface {
 	PruneWaitingDependentJob(ctx context.Context, jobID string, upstreamJobIDs []string, force bool) (bool, error)
 	ScanWaitingDependentJobIDs(ctx context.Context, cursor string, limit int) ([]string, string, error)
 	ListDependentJobIDs(ctx context.Context, upstreamJobID, cursor string, limit int) ([]string, string, error)
+	ListJobDependencyLineage(ctx context.Context, upstreamJobID, cursor string, limit int) ([]string, string, error)
 	ScanDirtyDependencyUpstreamIDs(ctx context.Context, cursor string, limit int) ([]string, string, error)
 	ClearDirtyDependencyUpstreamIDs(ctx context.Context, upstreamJobIDs ...string) error
 	LoadTenantJobCounts(ctx context.Context, tenantID string) (queued, active int64, err error)

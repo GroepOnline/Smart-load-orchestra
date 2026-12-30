@@ -2336,6 +2336,142 @@ paths:
           $ref: '#/components/responses/IntrospectionUnavailable'
         default:
           $ref: '#/components/responses/UnexpectedError'
+  /v1/control/jobs/batch:
+    post:
+      operationId: CreateJobBatch
+      summary: Create Job Batch
+      description: Validates a single-tenant DAG of jobs (acyclicity, external upstream jobs, schemas, budgets, and tenant quotas) and admits all nodes atomically under a single idempotency key.
+      tags:
+        - control
+      parameters:
+        - name: dry_run
+          in: query
+          description: Validate without persisting the batch.
+          required: false
+          schema:
+            type: boolean
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
+        - name: expected_dispatch_mode
+          in: query
+          description: Optional rollout-mode consistency evidence. When present, batch admission fails closed if the active platform policy uses a different dispatch mode.
+          required: false
+          schema:
+            type: string
+            enum:
+              - shadow
+              - canary
+              - live
+            x-enum-varnames:
+              - CreateJobBatchExpectedDispatchModeShadow
+              - CreateJobBatchExpectedDispatchModeCanary
+              - CreateJobBatchExpectedDispatchModeLive
+      requestBody:
+        description: Single-tenant DAG batch of jobs with symbolic intra-batch dependencies and optional external upstream job references.
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JobBatchRequest'
+      responses:
+        '201':
+          description: Batch admitted atomically in topological order.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobBatchResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/jobs/{id}/retry-subgraph:
+    post:
+      operationId: RetryJobSubgraph
+      summary: Retry Job Subgraph
+      description: Walks reverse downstream dependency edges from a terminal job, clones the root and its cancelled same-tenant downstream closure, rewires internal depends_on edges while preserving artifact inputs, and admits the replacement DAG atomically.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: dry_run
+          in: query
+          description: Validate without persisting the subgraph retry.
+          required: false
+          schema:
+            type: boolean
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
+        - name: expected_dispatch_mode
+          in: query
+          description: Optional rollout-mode consistency evidence. When present, subgraph retry admission fails closed if the active platform policy uses a different dispatch mode.
+          required: false
+          schema:
+            type: string
+            enum:
+              - shadow
+              - canary
+              - live
+            x-enum-varnames:
+              - RetryJobSubgraphExpectedDispatchModeShadow
+              - RetryJobSubgraphExpectedDispatchModeCanary
+              - RetryJobSubgraphExpectedDispatchModeLive
+      requestBody:
+        description: Optional scheduling, resource, dependency-remap, and budget overrides applied to the retried root job.
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RetryJobRequest'
+      responses:
+        '201':
+          description: Replacement DAG subgraph admitted atomically in topological order.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RetrySubgraphResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
   /v1/control/sources:
     get:
       operationId: ListSource
@@ -7186,6 +7322,27 @@ components:
               allow_failure:
                 type: boolean
                 default: false
+              artifact_inputs:
+                description: Optional upstream artifact paths or globs to stage into the workspace before execution.
+                type: array
+                maxItems: 32
+                items:
+                  type: object
+                  properties:
+                    path:
+                      type: string
+                      minLength: 1
+                      maxLength: 1024
+                    dest:
+                      type: string
+                      minLength: 1
+                      maxLength: 1024
+                    required:
+                      type: boolean
+                      default: false
+                  required:
+                    - path
+                  additionalProperties: false
             required:
               - job_id
             additionalProperties: false
@@ -7656,6 +7813,27 @@ components:
               allow_failure:
                 type: boolean
                 default: false
+              artifact_inputs:
+                description: Optional upstream artifact paths or globs to stage into the workspace before execution.
+                type: array
+                maxItems: 32
+                items:
+                  type: object
+                  properties:
+                    path:
+                      type: string
+                      minLength: 1
+                      maxLength: 1024
+                    dest:
+                      type: string
+                      minLength: 1
+                      maxLength: 1024
+                    required:
+                      type: boolean
+                      default: false
+                  required:
+                    - path
+                  additionalProperties: false
             required:
               - job_id
             additionalProperties: false
@@ -9005,6 +9183,158 @@ components:
           type: string
           minLength: 1
           pattern: ^bud_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        depends_on_remap:
+          description: Optional mapping from original upstream job_id to replacement upstream job_id applied when cloning depends_on edges.
+          type: object
+          additionalProperties:
+            type: string
+            minLength: 1
+            pattern: ^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+      additionalProperties: false
+    ArtifactInput:
+      description: Declares one upstream artifact path or glob to stage into the workspace before job launch.
+      type: object
+      properties:
+        path:
+          description: Upstream relative artifact path or glob pattern.
+          type: string
+          minLength: 1
+          maxLength: 512
+        dest:
+          description: Optional workspace-relative destination path or directory.
+          type: string
+          maxLength: 512
+        required:
+          description: Whether missing matching upstream artifacts fail the attempt per artifact_failure_policy.
+          type: boolean
+          default: false
+      required:
+        - path
+      additionalProperties: false
+    JobBatchDependency:
+      description: Declares an upstream dependency for a batch job item referencing either another symbolic batch_key in the same batch or an existing job_id.
+      type: object
+      properties:
+        batch_key:
+          description: Symbolic key of another job item in the same batch.
+          type: string
+          minLength: 1
+          maxLength: 128
+        job_id:
+          description: Existing admitted upstream job identifier.
+          type: string
+          minLength: 1
+          pattern: ^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        allow_failure:
+          description: Whether this dependency is satisfied even if the upstream job fails or is cancelled.
+          type: boolean
+          default: false
+        artifact_inputs:
+          description: Optional upstream artifact inputs to stage into the workspace before launching the workload.
+          type: array
+          maxItems: 32
+          items:
+            $ref: '#/components/schemas/ArtifactInput'
+      additionalProperties: false
+    JobBatchItem:
+      description: One symbolic job node in a CreateJobBatch request.
+      type: object
+      properties:
+        key:
+          description: Unique symbolic key within the batch used by downstream batch_key references.
+          type: string
+          minLength: 1
+          maxLength: 128
+        job:
+          $ref: '#/components/schemas/Job'
+        depends_on:
+          description: Optional upstream dependencies referencing symbolic batch keys or existing job IDs.
+          type: array
+          maxItems: 32
+          items:
+            $ref: '#/components/schemas/JobBatchDependency'
+      required:
+        - key
+        - job
+      additionalProperties: false
+    JobBatchRequest:
+      description: Request payload for atomic single-tenant DAG job batch admission.
+      type: object
+      properties:
+        items:
+          description: DAG job nodes to validate and admit atomically.
+          type: array
+          minItems: 1
+          maxItems: 64
+          items:
+            $ref: '#/components/schemas/JobBatchItem'
+      required:
+        - items
+      additionalProperties: false
+    JobBatchItemResult:
+      description: Maps one submitted symbolic batch key to its admitted Job.
+      type: object
+      properties:
+        key:
+          description: Submitted symbolic key.
+          type: string
+          minLength: 1
+        job:
+          $ref: '#/components/schemas/Job'
+      required:
+        - key
+        - job
+      additionalProperties: false
+    JobBatchResult:
+      description: Result of atomic DAG job batch admission in topological order.
+      type: object
+      properties:
+        items:
+          description: Admitted jobs in topological order.
+          type: array
+          items:
+            $ref: '#/components/schemas/JobBatchItemResult'
+      required:
+        - items
+      additionalProperties: false
+    RetrySubgraphItem:
+      description: Maps one original job ID in a retried DAG subgraph to its replacement Job.
+      type: object
+      properties:
+        source_job_id:
+          description: Original terminal or cancelled job identifier.
+          type: string
+          minLength: 1
+          pattern: ^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        job:
+          $ref: '#/components/schemas/Job'
+      required:
+        - source_job_id
+        - job
+      additionalProperties: false
+    RetrySubgraphResult:
+      description: Result of atomic DAG subgraph retry in topological order.
+      type: object
+      properties:
+        root_source_job_id:
+          description: Original root job identifier passed to RetryJobSubgraph.
+          type: string
+          minLength: 1
+          pattern: ^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        root_job_id:
+          description: Newly admitted replacement root job identifier.
+          type: string
+          minLength: 1
+          pattern: ^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        items:
+          description: Replacement jobs in topological order starting with the root.
+          type: array
+          items:
+            $ref: '#/components/schemas/RetrySubgraphItem'
+      required:
+        - root_source_job_id
+        - root_job_id
+        - items
       additionalProperties: false
     WebhookTestResult:
       description: Outcome of a synchronous outbound webhook test ping delivery.

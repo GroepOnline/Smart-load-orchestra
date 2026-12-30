@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
 	"fmt"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -12,7 +11,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetryapi"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
+	"io"
 	"log/slog"
 	"os"
 	"strconv"
@@ -168,6 +167,36 @@ func controlAuthenticator(cfg controlPlaneFile, denylist *auth.RevocationDenylis
 	return auth.NewIntrospectingAuthenticator(introspector, verifier, auth.WithDPoPVerifier(dpopVerifier))
 }
 
+func buildNodePlaneDependencies(cfg controlPlaneFile, contract offlineContract, pin redisstore.SlotClientProvider, writePin redisstore.Pin, clock systemClock) (nodeapi.Dependencies, io.Closer, error) {
+	entities, err := newConfiguredEntityStore(pin, clock, writePin, cfg)
+	if err != nil {
+		return nodeapi.Dependencies{}, nil, err
+	}
+	store, err := newConfiguredStore(pin, clock, cfg)
+	if err != nil {
+		return nodeapi.Dependencies{}, nil, err
+	}
+	deps := nodeapi.Dependencies{Entities: entities, Store: store, Slots: pin, Clock: clock}
+	if err := deps.PopulateCoreStores(writePin, cfg.NodeWSTicketTenant, cfg.EventShardCount); err != nil {
+		return nodeapi.Dependencies{}, nil, err
+	}
+	credBroker, artifactPresigner, closer, err := buildNodeBrokerAndPresigner(cfg, contract, pin, writePin)
+	if err != nil {
+		return nodeapi.Dependencies{}, nil, err
+	}
+	downloadPresigner, err := buildTelemetryArtifactPresigner(cfg)
+	if err != nil {
+		if closer != nil {
+			_ = closer.Close()
+		}
+		return nodeapi.Dependencies{}, nil, err
+	}
+	deps.Presigner = artifactPresigner
+	deps.DownloadPresigner = downloadPresigner
+	deps.Credentials = credBroker
+	return deps, closer, nil
+}
+
 func controlMCPAuthenticator(cfg controlPlaneFile, denylist *auth.RevocationDenylist, opts ...dpopReplayOptions) (auth.Authenticator, error) {
 	mcpCfg := cfg
 	if mcpAud := mcpadapter.MCPResourceURL(cfg.Auth.Audience); mcpAud != "" {
@@ -196,31 +225,7 @@ func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider,
 	}
 	clock := systemClock{}
 	writePin := redisstore.Pin{Local: cfg.WaitAOF.Local, Replicas: cfg.WaitAOF.Replicas, Timeout: time.Duration(cfg.WaitAOF.TimeoutMS) * time.Millisecond}
-	entities, err := newConfiguredEntityStore(pin, clock, writePin, cfg)
-	if err != nil {
-		return nodePlaneRuntime{}, err
-	}
-	store, err := newConfiguredStore(pin, clock, cfg)
-	if err != nil {
-		return nodePlaneRuntime{}, err
-	}
-	idem, err := redisstore.NewIdempotencyStore(pin, clock, writePin)
-	if err != nil {
-		return nodePlaneRuntime{}, err
-	}
-	ids, err := domain.NewULIDGenerator(clock, rand.Reader)
-	if err != nil {
-		return nodePlaneRuntime{}, err
-	}
-	tickets, err := wsticket.NewRedisStore(pin, cfg.NodeWSTicketTenant, clock)
-	if err != nil {
-		return nodePlaneRuntime{}, err
-	}
-	outbox, err := redisstore.NewOutboxStore(pin, clock, cfg.EventShardCount, writePin)
-	if err != nil {
-		return nodePlaneRuntime{}, err
-	}
-	credBroker, artifactPresigner, closer, err := buildNodeBrokerAndPresigner(cfg, contract, pin, writePin)
+	deps, closer, err := buildNodePlaneDependencies(cfg, contract, pin, writePin, clock)
 	if err != nil {
 		return nodePlaneRuntime{}, err
 	}
@@ -244,18 +249,7 @@ func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider,
 		EventShardCount:         cfg.EventShardCount,
 		WritePin:                writePin,
 		Logger:                  logger,
-	}, nodeapi.Dependencies{
-		Entities:    entities,
-		Outbox:      outbox,
-		Store:       store,
-		Slots:       pin,
-		Idempotency: idem,
-		Tickets:     tickets,
-		Presigner:   artifactPresigner,
-		Credentials: credBroker,
-		Clock:       clock,
-		IDs:         ids,
-	})
+	}, deps)
 	if err != nil {
 		if closer != nil {
 			_ = closer.Close()

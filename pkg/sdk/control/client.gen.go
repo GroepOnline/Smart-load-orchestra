@@ -1961,6 +1961,27 @@ func (e CreateJobParamsExpectedDispatchMode) Valid() bool {
 	}
 }
 
+// Defines values for CreateJobBatchParamsExpectedDispatchMode.
+const (
+	CreateJobBatchExpectedDispatchModeCanary CreateJobBatchParamsExpectedDispatchMode = "canary"
+	CreateJobBatchExpectedDispatchModeLive   CreateJobBatchParamsExpectedDispatchMode = "live"
+	CreateJobBatchExpectedDispatchModeShadow CreateJobBatchParamsExpectedDispatchMode = "shadow"
+)
+
+// Valid indicates whether the value is a known member of the CreateJobBatchParamsExpectedDispatchMode enum.
+func (e CreateJobBatchParamsExpectedDispatchMode) Valid() bool {
+	switch e {
+	case CreateJobBatchExpectedDispatchModeCanary:
+		return true
+	case CreateJobBatchExpectedDispatchModeLive:
+		return true
+	case CreateJobBatchExpectedDispatchModeShadow:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for BulkRetryJobsParamsExpectedDispatchMode.
 const (
 	BulkRetryJobsExpectedDispatchModeCanary BulkRetryJobsParamsExpectedDispatchMode = "canary"
@@ -1997,6 +2018,27 @@ func (e RetryJobParamsExpectedDispatchMode) Valid() bool {
 	case RetryJobExpectedDispatchModeLive:
 		return true
 	case RetryJobExpectedDispatchModeShadow:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RetryJobSubgraphParamsExpectedDispatchMode.
+const (
+	RetryJobSubgraphExpectedDispatchModeCanary RetryJobSubgraphParamsExpectedDispatchMode = "canary"
+	RetryJobSubgraphExpectedDispatchModeLive   RetryJobSubgraphParamsExpectedDispatchMode = "live"
+	RetryJobSubgraphExpectedDispatchModeShadow RetryJobSubgraphParamsExpectedDispatchMode = "shadow"
+)
+
+// Valid indicates whether the value is a known member of the RetryJobSubgraphParamsExpectedDispatchMode enum.
+func (e RetryJobSubgraphParamsExpectedDispatchMode) Valid() bool {
+	switch e {
+	case RetryJobSubgraphExpectedDispatchModeCanary:
+		return true
+	case RetryJobSubgraphExpectedDispatchModeLive:
+		return true
+	case RetryJobSubgraphExpectedDispatchModeShadow:
 		return true
 	default:
 		return false
@@ -2087,6 +2129,18 @@ type ApprovalSchemaVersion string
 
 // ApprovalStatus defines model for Approval.Status.
 type ApprovalStatus string
+
+// ArtifactInput Declares one upstream artifact path or glob to stage into the workspace before job launch.
+type ArtifactInput struct {
+	// Dest Optional workspace-relative destination path or directory.
+	Dest *string `json:"dest,omitempty"`
+
+	// Path Upstream relative artifact path or glob pattern.
+	Path string `json:"path"`
+
+	// Required Whether missing matching upstream artifacts fail the attempt per artifact_failure_policy.
+	Required *bool `json:"required,omitempty"`
+}
 
 // Budget Resource or cost budget enforcing spend and reservation limits.
 type Budget struct {
@@ -2485,8 +2539,15 @@ type Job struct {
 
 	// DependsOn Optional upstream job dependencies that must reach terminal satisfaction before this job is dispatched.
 	DependsOn *[]struct {
-		AllowFailure *bool  `json:"allow_failure,omitempty"`
-		JobId        string `json:"job_id"`
+		AllowFailure *bool `json:"allow_failure,omitempty"`
+
+		// ArtifactInputs Optional upstream artifact paths or globs to stage into the workspace before execution.
+		ArtifactInputs *[]struct {
+			Dest     *string `json:"dest,omitempty"`
+			Path     string  `json:"path"`
+			Required *bool   `json:"required,omitempty"`
+		} `json:"artifact_inputs,omitempty"`
+		JobId string `json:"job_id"`
 	} `json:"depends_on,omitempty"`
 	EstimatedUnits int            `json:"estimated_units"`
 	HandoffMode    JobHandoffMode `json:"handoff_mode"`
@@ -2644,8 +2705,15 @@ type JobAdmission struct {
 
 	// DependsOn Optional upstream job dependencies that must reach terminal satisfaction before this job is dispatched.
 	DependsOn *[]struct {
-		AllowFailure *bool  `json:"allow_failure,omitempty"`
-		JobId        string `json:"job_id"`
+		AllowFailure *bool `json:"allow_failure,omitempty"`
+
+		// ArtifactInputs Optional upstream artifact paths or globs to stage into the workspace before execution.
+		ArtifactInputs *[]struct {
+			Dest     *string `json:"dest,omitempty"`
+			Path     string  `json:"path"`
+			Required *bool   `json:"required,omitempty"`
+		} `json:"artifact_inputs,omitempty"`
+		JobId string `json:"job_id"`
 	} `json:"depends_on,omitempty"`
 	EstimatedUnits int                     `json:"estimated_units"`
 	HandoffMode    JobAdmissionHandoffMode `json:"handoff_mode"`
@@ -2785,6 +2853,54 @@ type JobAdmissionImpactToolchainRequirementsToolchain string
 
 // JobAdmissionState Optional redundant initial lifecycle input. Create accepts only queued or omission; all lifecycle transitions remain control-plane owned.
 type JobAdmissionState string
+
+// JobBatchDependency Declares an upstream dependency for a batch job item referencing either another symbolic batch_key in the same batch or an existing job_id.
+type JobBatchDependency struct {
+	// AllowFailure Whether this dependency is satisfied even if the upstream job fails or is cancelled.
+	AllowFailure *bool `json:"allow_failure,omitempty"`
+
+	// ArtifactInputs Optional upstream artifact inputs to stage into the workspace before launching the workload.
+	ArtifactInputs *[]ArtifactInput `json:"artifact_inputs,omitempty"`
+
+	// BatchKey Symbolic key of another job item in the same batch.
+	BatchKey *string `json:"batch_key,omitempty"`
+
+	// JobId Existing admitted upstream job identifier.
+	JobId *string `json:"job_id,omitempty"`
+}
+
+// JobBatchItem One symbolic job node in a CreateJobBatch request.
+type JobBatchItem struct {
+	// DependsOn Optional upstream dependencies referencing symbolic batch keys or existing job IDs.
+	DependsOn *[]JobBatchDependency `json:"depends_on,omitempty"`
+
+	// Job Queued or dispatched workload request targeting a pool and execution profile.
+	Job Job `json:"job"`
+
+	// Key Unique symbolic key within the batch used by downstream batch_key references.
+	Key string `json:"key"`
+}
+
+// JobBatchItemResult Maps one submitted symbolic batch key to its admitted Job.
+type JobBatchItemResult struct {
+	// Job Queued or dispatched workload request targeting a pool and execution profile.
+	Job Job `json:"job"`
+
+	// Key Submitted symbolic key.
+	Key string `json:"key"`
+}
+
+// JobBatchRequest Request payload for atomic single-tenant DAG job batch admission.
+type JobBatchRequest struct {
+	// Items DAG job nodes to validate and admit atomically.
+	Items []JobBatchItem `json:"items"`
+}
+
+// JobBatchResult Result of atomic DAG job batch admission in topological order.
+type JobBatchResult struct {
+	// Items Admitted jobs in topological order.
+	Items []JobBatchItemResult `json:"items"`
+}
 
 // PlatformPolicy Global platform lease, fencing, retention, and payload limit policy.
 type PlatformPolicy struct {
@@ -2935,10 +3051,13 @@ type RegistrationApproval struct {
 
 // RetryJobRequest Optional scheduling, resource, and budget overrides applied when retrying a terminal job while preserving immutable security, concurrency, and retry lineage fields.
 type RetryJobRequest struct {
-	BudgetId  *string `json:"budget_id,omitempty"`
-	PoolId    *string `json:"pool_id,omitempty"`
-	Priority  *int64  `json:"priority,omitempty"`
-	ProfileId *string `json:"profile_id,omitempty"`
+	BudgetId *string `json:"budget_id,omitempty"`
+
+	// DependsOnRemap Optional mapping from original upstream job_id to replacement upstream job_id applied when cloning depends_on edges.
+	DependsOnRemap *map[string]string `json:"depends_on_remap,omitempty"`
+	PoolId         *string            `json:"pool_id,omitempty"`
+	Priority       *int64             `json:"priority,omitempty"`
+	ProfileId      *string            `json:"profile_id,omitempty"`
 
 	// ResourcesOverride Optional resource overrides applied when retrying a terminal job. Partial updates merge with the source job's existing resources_override and must yield positive cpu_millis and memory_bytes.
 	ResourcesOverride *RetryJobResourcesOverride `json:"resources_override,omitempty"`
@@ -2949,6 +3068,27 @@ type RetryJobResourcesOverride struct {
 	CpuMillis   *int64 `json:"cpu_millis,omitempty"`
 	DiskBytes   *int64 `json:"disk_bytes,omitempty"`
 	MemoryBytes *int64 `json:"memory_bytes,omitempty"`
+}
+
+// RetrySubgraphItem Maps one original job ID in a retried DAG subgraph to its replacement Job.
+type RetrySubgraphItem struct {
+	// Job Queued or dispatched workload request targeting a pool and execution profile.
+	Job Job `json:"job"`
+
+	// SourceJobId Original terminal or cancelled job identifier.
+	SourceJobId string `json:"source_job_id"`
+}
+
+// RetrySubgraphResult Result of atomic DAG subgraph retry in topological order.
+type RetrySubgraphResult struct {
+	// Items Replacement jobs in topological order starting with the root.
+	Items []RetrySubgraphItem `json:"items"`
+
+	// RootJobId Newly admitted replacement root job identifier.
+	RootJobId string `json:"root_job_id"`
+
+	// RootSourceJobId Original root job identifier passed to RetryJobSubgraph.
+	RootSourceJobId string `json:"root_source_job_id"`
 }
 
 // Rule Ordered routing and scoring rule evaluated against incoming jobs.
@@ -3532,6 +3672,21 @@ type CreateJobParams struct {
 // CreateJobParamsExpectedDispatchMode defines parameters for CreateJob.
 type CreateJobParamsExpectedDispatchMode string
 
+// CreateJobBatchParams defines parameters for CreateJobBatch.
+type CreateJobBatchParams struct {
+	// DryRun Validate without persisting the batch.
+	DryRun *bool `form:"dry_run,omitempty" json:"dry_run,omitempty"`
+
+	// ExpectedDispatchMode Optional rollout-mode consistency evidence. When present, batch admission fails closed if the active platform policy uses a different dispatch mode.
+	ExpectedDispatchMode *CreateJobBatchParamsExpectedDispatchMode `form:"expected_dispatch_mode,omitempty" json:"expected_dispatch_mode,omitempty"`
+
+	// IdempotencyKey Replay-safe mutation key.
+	IdempotencyKey string `json:"Idempotency-Key"`
+}
+
+// CreateJobBatchParamsExpectedDispatchMode defines parameters for CreateJobBatch.
+type CreateJobBatchParamsExpectedDispatchMode string
+
 // BulkCancelJobsParams defines parameters for BulkCancelJobs.
 type BulkCancelJobsParams struct {
 	// DryRun Validate and preview matched targets without persisting mutations or releasing counters.
@@ -3594,6 +3749,21 @@ type RetryJobParams struct {
 
 // RetryJobParamsExpectedDispatchMode defines parameters for RetryJob.
 type RetryJobParamsExpectedDispatchMode string
+
+// RetryJobSubgraphParams defines parameters for RetryJobSubgraph.
+type RetryJobSubgraphParams struct {
+	// DryRun Validate without persisting the subgraph retry.
+	DryRun *bool `form:"dry_run,omitempty" json:"dry_run,omitempty"`
+
+	// ExpectedDispatchMode Optional rollout-mode consistency evidence. When present, subgraph retry admission fails closed if the active platform policy uses a different dispatch mode.
+	ExpectedDispatchMode *RetryJobSubgraphParamsExpectedDispatchMode `form:"expected_dispatch_mode,omitempty" json:"expected_dispatch_mode,omitempty"`
+
+	// IdempotencyKey Replay-safe mutation key.
+	IdempotencyKey string `json:"Idempotency-Key"`
+}
+
+// RetryJobSubgraphParamsExpectedDispatchMode defines parameters for RetryJobSubgraph.
+type RetryJobSubgraphParamsExpectedDispatchMode string
 
 // PutPlatformPolicyParams defines parameters for PutPlatformPolicy.
 type PutPlatformPolicyParams struct {
@@ -4131,6 +4301,9 @@ type RenewExclusiveLeaseJSONRequestBody = ExclusiveLeaseRenewal
 // CreateJobJSONRequestBody defines body for CreateJob for application/json ContentType.
 type CreateJobJSONRequestBody = JobAdmission
 
+// CreateJobBatchJSONRequestBody defines body for CreateJobBatch for application/json ContentType.
+type CreateJobBatchJSONRequestBody = JobBatchRequest
+
 // BulkCancelJobsJSONRequestBody defines body for BulkCancelJobs for application/json ContentType.
 type BulkCancelJobsJSONRequestBody = BulkJobActionRequest
 
@@ -4142,6 +4315,9 @@ type PutJobJSONRequestBody = Job
 
 // RetryJobJSONRequestBody defines body for RetryJob for application/json ContentType.
 type RetryJobJSONRequestBody = RetryJobRequest
+
+// RetryJobSubgraphJSONRequestBody defines body for RetryJobSubgraph for application/json ContentType.
+type RetryJobSubgraphJSONRequestBody = RetryJobRequest
 
 // PutPlatformPolicyJSONRequestBody defines body for PutPlatformPolicy for application/json ContentType.
 type PutPlatformPolicyJSONRequestBody = PlatformPolicy
@@ -4697,6 +4873,24 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/control/jobs (the `CreateJob` operationId).
 	CreateJob(ctx context.Context, params *CreateJobParams, body CreateJobJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// CreateJobBatchWithBody Create Job Batch
+	//
+	// Validates a single-tenant DAG of jobs (acyclicity, external upstream jobs, schemas, budgets, and tenant quotas) and admits all nodes atomically under a single idempotency key.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/control/jobs/batch (the `CreateJobBatch` operationId).
+	CreateJobBatchWithBody(ctx context.Context, params *CreateJobBatchParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateJobBatch Create Job Batch
+	//
+	// Validates a single-tenant DAG of jobs (acyclicity, external upstream jobs, schemas, budgets, and tenant quotas) and admits all nodes atomically under a single idempotency key.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/control/jobs/batch (the `CreateJobBatch` operationId).
+	CreateJobBatch(ctx context.Context, params *CreateJobBatchParams, body CreateJobBatchJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// BulkCancelJobsWithBody Bulk Cancel Jobs
 	//
 	// Synchronously cancels a bounded batch of jobs selected by explicit job_ids or indexed filter predicates. Enforces single-job active-state CAS rules, supports dry_run preview without persistence, and replays identically under the same Idempotency-Key.
@@ -4789,6 +4983,24 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /v1/control/jobs/{id}/retry (the `RetryJob` operationId).
 	RetryJob(ctx context.Context, id string, params *RetryJobParams, body RetryJobJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RetryJobSubgraphWithBody Retry Job Subgraph
+	//
+	// Walks reverse downstream dependency edges from a terminal job, clones the root and its cancelled same-tenant downstream closure, rewires internal depends_on edges while preserving artifact inputs, and admits the replacement DAG atomically.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/control/jobs/{id}/retry-subgraph (the `RetryJobSubgraph` operationId).
+	RetryJobSubgraphWithBody(ctx context.Context, id string, params *RetryJobSubgraphParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RetryJobSubgraph Retry Job Subgraph
+	//
+	// Walks reverse downstream dependency edges from a terminal job, clones the root and its cancelled same-tenant downstream closure, rewires internal depends_on edges while preserving artifact inputs, and admits the replacement DAG atomically.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/control/jobs/{id}/retry-subgraph (the `RetryJobSubgraph` operationId).
+	RetryJobSubgraph(ctx context.Context, id string, params *RetryJobSubgraphParams, body RetryJobSubgraphJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetCapabilities Get Capabilities
 	//
@@ -6523,6 +6735,44 @@ func (c *Client) CreateJob(ctx context.Context, params *CreateJobParams, body Cr
 	return c.Client.Do(req)
 }
 
+// CreateJobBatchWithBody Create Job Batch
+//
+// Validates a single-tenant DAG of jobs (acyclicity, external upstream jobs, schemas, budgets, and tenant quotas) and admits all nodes atomically under a single idempotency key.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/control/jobs/batch (the `CreateJobBatch` operationId).
+func (c *Client) CreateJobBatchWithBody(ctx context.Context, params *CreateJobBatchParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateJobBatchRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateJobBatch Create Job Batch
+//
+// Validates a single-tenant DAG of jobs (acyclicity, external upstream jobs, schemas, budgets, and tenant quotas) and admits all nodes atomically under a single idempotency key.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/control/jobs/batch (the `CreateJobBatch` operationId).
+func (c *Client) CreateJobBatch(ctx context.Context, params *CreateJobBatchParams, body CreateJobBatchJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateJobBatchRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // BulkCancelJobsWithBody Bulk Cancel Jobs
 //
 // Synchronously cancels a bounded batch of jobs selected by explicit job_ids or indexed filter predicates. Enforces single-job active-state CAS rules, supports dry_run preview without persistence, and replays identically under the same Idempotency-Key.
@@ -6716,6 +6966,44 @@ func (c *Client) RetryJobWithBody(ctx context.Context, id string, params *RetryJ
 // Corresponds with POST /v1/control/jobs/{id}/retry (the `RetryJob` operationId).
 func (c *Client) RetryJob(ctx context.Context, id string, params *RetryJobParams, body RetryJobJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRetryJobRequest(c.Server, id, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RetryJobSubgraphWithBody Retry Job Subgraph
+//
+// Walks reverse downstream dependency edges from a terminal job, clones the root and its cancelled same-tenant downstream closure, rewires internal depends_on edges while preserving artifact inputs, and admits the replacement DAG atomically.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/control/jobs/{id}/retry-subgraph (the `RetryJobSubgraph` operationId).
+func (c *Client) RetryJobSubgraphWithBody(ctx context.Context, id string, params *RetryJobSubgraphParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRetryJobSubgraphRequestWithBody(c.Server, id, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RetryJobSubgraph Retry Job Subgraph
+//
+// Walks reverse downstream dependency edges from a terminal job, clones the root and its cancelled same-tenant downstream closure, rewires internal depends_on edges while preserving artifact inputs, and admits the replacement DAG atomically.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/control/jobs/{id}/retry-subgraph (the `RetryJobSubgraph` operationId).
+func (c *Client) RetryJobSubgraph(ctx context.Context, id string, params *RetryJobSubgraphParams, body RetryJobSubgraphJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRetryJobSubgraphRequest(c.Server, id, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -10813,6 +11101,98 @@ func NewCreateJobRequestWithBody(server string, params *CreateJobParams, content
 	return req, nil
 }
 
+// NewCreateJobBatchRequest calls the generic CreateJobBatch builder with application/json body
+func NewCreateJobBatchRequest(server string, params *CreateJobBatchParams, body CreateJobBatchJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateJobBatchRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewCreateJobBatchRequestWithBody constructs an http.Request for the CreateJobBatch method, with any body, and a specified content type
+func NewCreateJobBatchRequestWithBody(server string, params *CreateJobBatchParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/control/jobs/batch"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.DryRun != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "dry_run", *params.DryRun, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.ExpectedDispatchMode != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "expected_dispatch_mode", *params.ExpectedDispatchMode, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("Idempotency-Key", headerParam0)
+
+	}
+
+	return req, nil
+}
+
 // NewBulkCancelJobsRequest calls the generic BulkCancelJobs builder with application/json body
 func NewBulkCancelJobsRequest(server string, params *BulkCancelJobsParams, body BulkCancelJobsJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -11255,6 +11635,105 @@ func NewRetryJobRequestWithBody(server string, id string, params *RetryJobParams
 	}
 
 	operationPath := "/v1/control/jobs/" + pathParam0 + "/retry"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.DryRun != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "dry_run", *params.DryRun, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.ExpectedDispatchMode != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "expected_dispatch_mode", *params.ExpectedDispatchMode, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("Idempotency-Key", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewRetryJobSubgraphRequest calls the generic RetryJobSubgraph builder with application/json body
+func NewRetryJobSubgraphRequest(server string, id string, params *RetryJobSubgraphParams, body RetryJobSubgraphJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewRetryJobSubgraphRequestWithBody(server, id, params, "application/json", bodyReader)
+}
+
+// NewRetryJobSubgraphRequestWithBody constructs an http.Request for the RetryJobSubgraph method, with any body, and a specified content type
+func NewRetryJobSubgraphRequestWithBody(server string, id string, params *RetryJobSubgraphParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/control/jobs/" + pathParam0 + "/retry-subgraph"
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -12113,650 +12592,4 @@ func NewCancelPullRequestJobsRequest(server string, params *CancelPullRequestJob
 	}
 	bodyReader = bytes.NewReader(buf)
 	return NewCancelPullRequestJobsRequestWithBody(server, params, "application/json", bodyReader)
-}
-
-// NewCancelPullRequestJobsRequestWithBody constructs an http.Request for the CancelPullRequestJobs method, with any body, and a specified content type
-func NewCancelPullRequestJobsRequestWithBody(server string, params *CancelPullRequestJobsParams, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/pull-request-cancellations"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("Idempotency-Key", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewListTenantQuotaRequest constructs an http.Request for the ListTenantQuota method
-func NewListTenantQuotaRequest(server string, params *ListTenantQuotaParams) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/quotas"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.Cursor != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewCreateTenantQuotaRequest calls the generic CreateTenantQuota builder with application/json body
-func NewCreateTenantQuotaRequest(server string, params *CreateTenantQuotaParams, body CreateTenantQuotaJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewCreateTenantQuotaRequestWithBody(server, params, "application/json", bodyReader)
-}
-
-// NewCreateTenantQuotaRequestWithBody constructs an http.Request for the CreateTenantQuota method, with any body, and a specified content type
-func NewCreateTenantQuotaRequestWithBody(server string, params *CreateTenantQuotaParams, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/quotas"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.DryRun != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "dry_run", *params.DryRun, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("Idempotency-Key", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewDeleteTenantQuotaRequest constructs an http.Request for the DeleteTenantQuota method
-func NewDeleteTenantQuotaRequest(server string, id string, params *DeleteTenantQuotaParams) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/quotas/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("If-Match", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewGetTenantQuotaRequest constructs an http.Request for the GetTenantQuota method
-func NewGetTenantQuotaRequest(server string, id string) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/quotas/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewPutTenantQuotaRequest calls the generic PutTenantQuota builder with application/json body
-func NewPutTenantQuotaRequest(server string, id string, params *PutTenantQuotaParams, body PutTenantQuotaJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewPutTenantQuotaRequestWithBody(server, id, params, "application/json", bodyReader)
-}
-
-// NewPutTenantQuotaRequestWithBody constructs an http.Request for the PutTenantQuota method, with any body, and a specified content type
-func NewPutTenantQuotaRequestWithBody(server string, id string, params *PutTenantQuotaParams, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/quotas/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.DryRun != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "dry_run", *params.DryRun, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("If-Match", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewListRegistrationsRequest constructs an http.Request for the ListRegistrations method
-func NewListRegistrationsRequest(server string, params *ListRegistrationsParams) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/registrations"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.Status != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "status", *params.Status, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if params.Cursor != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if params.Limit != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewGetRegistrationRequest constructs an http.Request for the GetRegistration method
-func NewGetRegistrationRequest(server string, id string) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/registrations/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewApproveRegistrationRequest calls the generic ApproveRegistration builder with application/json body
-func NewApproveRegistrationRequest(server string, id string, params *ApproveRegistrationParams, body ApproveRegistrationJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewApproveRegistrationRequestWithBody(server, id, params, "application/json", bodyReader)
-}
-
-// NewApproveRegistrationRequestWithBody constructs an http.Request for the ApproveRegistration method, with any body, and a specified content type
-func NewApproveRegistrationRequestWithBody(server string, id string, params *ApproveRegistrationParams, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/registrations/" + pathParam0 + "/approve"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("Idempotency-Key", headerParam0)
-
-		var headerParam1 string
-
-		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("If-Match", headerParam1)
-
-	}
-
-	return req, nil
-}
-
-// NewRejectRegistrationRequest constructs an http.Request for the RejectRegistration method
-func NewRejectRegistrationRequest(server string, id string, params *RejectRegistrationParams) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/registrations/" + pathParam0 + "/reject"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("Idempotency-Key", headerParam0)
-
-		var headerParam1 string
-
-		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("If-Match", headerParam1)
-
-	}
-
-	return req, nil
-}
-
-// NewListRuleRequest constructs an http.Request for the ListRule method
-func NewListRuleRequest(server string, params *ListRuleParams) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/rules"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.Cursor != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewCreateRuleRequest calls the generic CreateRule builder with application/json body
-func NewCreateRuleRequest(server string, params *CreateRuleParams, body CreateRuleJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewCreateRuleRequestWithBody(server, params, "application/json", bodyReader)
 }

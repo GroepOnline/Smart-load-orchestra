@@ -4,18 +4,27 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/xml"
 	"errors"
 	"fmt"
-	"github.com/aws/aws-sdk-go-v2/aws"
-	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	"io"
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 )
+
+// Class A: SHA-256 hex digest of an empty HTTP payload used by AWS SigV4
+// signed HEAD requests.
+// source: https://docs.aws.amazon.com/AmazonS3/latest/API/sig-v4-header-based-auth.html
+// checked: 2026-12-29
+const emptyPayloadSHA256Hex = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
 // Presign resolves (scope, tenant, artifactPath) through storage.Guard,
 // assumes an STS session restricted to that tenant/tier prefix, and signs a
@@ -23,7 +32,15 @@ import (
 // The attemptID parameter is retained for caller compatibility; cached STS
 // sessions use a tenant/scope-level role session name to avoid misattributing
 // reused sessions to the first attempt in audit logs.
-func (p *Presigner) Presign(ctx context.Context, scope Scope, tenant, _ /* attemptID */, artifactPath, method string) (PresignedURL, error) {
+func (p *Presigner) Presign(ctx context.Context, scope Scope, tenant, attemptID, artifactPath, method string) (PresignedURL, error) {
+	return p.PresignWithConditions(ctx, scope, tenant, attemptID, artifactPath, method, PutConditions{})
+}
+
+// PresignWithConditions resolves (scope, tenant, artifactPath) through
+// storage.Guard, assumes an STS session restricted to that tenant/tier prefix,
+// and signs a GET or PUT S3 URL with optional bound PUT upload conditions
+// (Content-Length and x-amz-checksum-sha256).
+func (p *Presigner) PresignWithConditions(ctx context.Context, scope Scope, tenant, _ /* attemptID */, artifactPath, method string, cond PutConditions) (PresignedURL, error) {
 	action, err := iamActionForMethod(method)
 	if err != nil {
 		return PresignedURL{}, err
@@ -37,7 +54,75 @@ func (p *Presigner) Presign(ctx context.Context, scope Scope, tenant, _ /* attem
 	if err != nil {
 		return PresignedURL{}, err
 	}
-	return p.signWithCredentials(session, resolvedKey, method)
+	return p.signWithCredentials(session, resolvedKey, method, cond)
+}
+
+// HeadObject performs a SigV4-signed HEAD request against object storage using
+// the tenant/scope s3:GetObject STS session and returns the server-observed
+// Content-Length and optional x-amz-checksum-sha256 digest.
+func (p *Presigner) HeadObject(ctx context.Context, scope Scope, tenant, artifactPath string) (ObjectMetadata, error) {
+	resolvedKey, err := p.guard.Resolve(scope, tenant, artifactPath)
+	if err != nil {
+		return ObjectMetadata{}, fmt.Errorf("%w: %v", ErrInvalidPresignInput, err)
+	}
+	session, err := p.getOrAssumeSession(ctx, stsCacheKey{
+		scope:  scope,
+		tenant: tenant,
+		action: "s3:GetObject",
+	})
+	if err != nil {
+		return ObjectMetadata{}, err
+	}
+	objURL := buildS3ObjectURL(p.presignCfg, resolvedKey)
+	reqCtx, cancel := context.WithTimeout(ctx, p.stsTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodHead, objURL, nil)
+	if err != nil {
+		return ObjectMetadata{}, fmt.Errorf("storage: build head object request: %w", err)
+	}
+	req.Header.Set("x-amz-checksum-mode", "ENABLED")
+	signer := v4.NewSigner()
+	if err := signer.SignHTTP(reqCtx, session.creds, req, emptyPayloadSHA256Hex, sigV4ServiceS3, p.presignCfg.region, p.now().UTC()); err != nil {
+		return ObjectMetadata{}, fmt.Errorf("storage: sign head object request: %w", err)
+	}
+	resp, err := p.httpClient.Do(req)
+	if err != nil {
+		return ObjectMetadata{}, fmt.Errorf("storage: head object: %w", err)
+	}
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, p.maxResponseBytes))
+		_ = resp.Body.Close()
+	}()
+	if resp.StatusCode == http.StatusNotFound {
+		return ObjectMetadata{}, ErrObjectNotFound
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return ObjectMetadata{}, fmt.Errorf("storage: head object returned HTTP %d", resp.StatusCode)
+	}
+	return parseHeadObjectMetadata(resp)
+}
+
+func parseHeadObjectMetadata(resp *http.Response) (ObjectMetadata, error) {
+	var meta ObjectMetadata
+	if rawLen := strings.TrimSpace(resp.Header.Get("Content-Length")); rawLen != "" {
+		n, parseErr := strconv.ParseInt(rawLen, 10, 64)
+		if parseErr != nil || n < 0 {
+			return ObjectMetadata{}, fmt.Errorf("storage: head object invalid Content-Length %q", rawLen)
+		}
+		meta.ContentLength = n
+		meta.HasContentLength = true
+	} else if resp.ContentLength >= 0 {
+		meta.ContentLength = resp.ContentLength
+		meta.HasContentLength = true
+	}
+	if rawSum := strings.TrimSpace(resp.Header.Get("x-amz-checksum-sha256")); rawSum != "" {
+		decoded, decErr := base64.StdEncoding.DecodeString(rawSum)
+		if decErr != nil || len(decoded) != sha256.Size {
+			return ObjectMetadata{}, fmt.Errorf("storage: head object invalid x-amz-checksum-sha256")
+		}
+		meta.SHA256Hex = hex.EncodeToString(decoded)
+	}
+	return meta, nil
 }
 
 func (p *Presigner) refreshSafetyMargin() time.Duration {
@@ -182,17 +267,17 @@ func (p *Presigner) finishInFlight(
 	close(call.done)
 }
 
-func (p *Presigner) signWithCredentials(session cachedSTSSession, resolvedKey, method string) (PresignedURL, error) {
+func (p *Presigner) signWithCredentials(session cachedSTSSession, resolvedKey, method string, cond PutConditions) (PresignedURL, error) {
 	now := p.now().UTC()
 	expiresAt := now.Add(p.presignTTL)
 	if !session.creds.Expires.IsZero() && session.creds.Expires.UTC().Before(expiresAt) {
 		expiresAt = session.creds.Expires.UTC()
 	}
-	signedURL, err := presignS3URL(p.presignCfg, session.creds, session.signingDate, session.signingKey, resolvedKey, method, now)
+	signedURL, headers, err := presignS3URLWithConditions(p.presignCfg, session.creds, session.signingDate, session.signingKey, resolvedKey, method, now, cond)
 	if err != nil {
 		return PresignedURL{}, fmt.Errorf("storage: presign %s: %w", method, err)
 	}
-	return PresignedURL{URL: signedURL, Key: resolvedKey, ExpiresAt: expiresAt}, nil
+	return PresignedURL{URL: signedURL, Key: resolvedKey, ExpiresAt: expiresAt, Headers: headers}, nil
 }
 
 type staticCredentialsProvider struct {

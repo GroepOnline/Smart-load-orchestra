@@ -30,6 +30,26 @@ const MaxSTSSessionPolicyBytes = 2048
 // tenant, or trust tier failed storage isolation validation.
 var ErrInvalidPresignInput = errors.New("storage: invalid presign input")
 
+// ErrObjectNotFound indicates a HeadObject verification did not find the
+// expected object in storage.
+var ErrObjectNotFound = errors.New("storage: object not found")
+
+// PutConditions binds exact object upload invariants into a SigV4 presigned
+// PUT URL so object storage rejects mismatched payload sizes or SHA-256
+// checksums.
+type PutConditions struct {
+	SHA256Hex        string
+	ContentLength    int64
+	HasContentLength bool
+}
+
+// ObjectMetadata is the server-observed object metadata returned by HeadObject.
+type ObjectMetadata struct {
+	ContentLength    int64
+	HasContentLength bool
+	SHA256Hex        string
+}
+
 // STSAssumeRoleInput carries the parameters for one prefix-scoped STS
 // AssumeRole call.
 type STSAssumeRoleInput struct {
@@ -112,6 +132,7 @@ type PresignedURL struct {
 	URL       string
 	Key       string
 	ExpiresAt time.Time
+	Headers   map[string]string
 }
 
 type httpDoer interface {
@@ -172,14 +193,16 @@ func s3OperationXID(method string) (string, error) {
 // Presigner combines storage.Guard namespace isolation with per-tenant,
 // per-tier IAM session policies assumed via STS before signing GET/PUT URLs.
 type Presigner struct {
-	guard      *Guard
-	assumer    STSAssumer
-	presignCfg s3PresignConfig
-	bucket     string
-	roleARN    string
-	presignTTL time.Duration
-	stsTimeout time.Duration
-	now        func() time.Time
+	guard            *Guard
+	assumer          STSAssumer
+	httpClient       httpDoer
+	maxResponseBytes int64
+	presignCfg       s3PresignConfig
+	bucket           string
+	roleARN          string
+	presignTTL       time.Duration
+	stsTimeout       time.Duration
+	now              func() time.Time
 
 	cacheMu  sync.RWMutex
 	sessions map[stsCacheKey]cachedSTSSession
@@ -200,13 +223,13 @@ func NewPresigner(cfg PresignerConfig) (*Presigner, error) {
 	if err != nil {
 		return nil, err
 	}
+	client, err := httpclient.New("storage", cfg.Version)
+	if err != nil {
+		return nil, fmt.Errorf("storage: http client: %w", err)
+	}
+	client.Timeout = cfg.STSTimeout
 	assumer := cfg.Assumer
 	if assumer == nil {
-		client, err := httpclient.New("storage", cfg.Version)
-		if err != nil {
-			return nil, fmt.Errorf("storage: http client: %w", err)
-		}
-		client.Timeout = cfg.STSTimeout
 		assumer = &HTTPSTSAssumer{
 			Endpoint:    strings.TrimRight(strings.TrimSpace(cfg.STSEndpoint), "/"),
 			Region:      cfg.Region,
@@ -222,16 +245,18 @@ func NewPresigner(cfg PresignerConfig) (*Presigner, error) {
 		clock = time.Now
 	}
 	return &Presigner{
-		guard:      guard,
-		assumer:    assumer,
-		presignCfg: presignCfg,
-		bucket:     cfg.Bucket,
-		roleARN:    strings.TrimSpace(cfg.STSRoleARN),
-		presignTTL: cfg.PresignTTL,
-		stsTimeout: cfg.STSTimeout,
-		now:        clock,
-		sessions:   make(map[stsCacheKey]cachedSTSSession),
-		inFlight:   make(map[stsCacheKey]*stsInFlight),
+		guard:            guard,
+		assumer:          assumer,
+		httpClient:       client,
+		maxResponseBytes: cfg.MaxResponseBytes,
+		presignCfg:       presignCfg,
+		bucket:           cfg.Bucket,
+		roleARN:          strings.TrimSpace(cfg.STSRoleARN),
+		presignTTL:       cfg.PresignTTL,
+		stsTimeout:       cfg.STSTimeout,
+		now:              clock,
+		sessions:         make(map[stsCacheKey]cachedSTSSession),
+		inFlight:         make(map[stsCacheKey]*stsInFlight),
 	}, nil
 }
 

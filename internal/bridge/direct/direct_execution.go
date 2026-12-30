@@ -266,6 +266,39 @@ type directAdmissionExecution struct {
 	stderr         io.Writer
 }
 
+func resolveDirectWorkflowBinding(
+	execution directAdmissionExecution,
+	trigger *bridgepolicy.DirectTrigger,
+) (*bridgeworkflow.WorkflowClassificationJob, *bridgeworkflow.WorkflowClassificationWorkflow, *bridgeworkflow.PortableWorkflowExecutionBinding, string, bool) {
+	event := execution.event
+	classifiedJob, classifiedWorkflow, classificationReason := bridgeworkflow.DirectJobClassificationDecision(execution.classification, trigger, event.Event)
+	artifactCandidate := classificationReason == "workflow_capability_blocked" &&
+		classifiedJob != nil && classifiedWorkflow != nil &&
+		classifiedJob.Capabilities != nil && classifiedJob.Capabilities.ActionsArtifactDependency
+	if classificationReason != "" && !artifactCandidate {
+		bridgecontrol.Warn(execution.stderr, "chef-bridge %s: direct workflow classification blocked %q: %s\n", execution.component, trigger.JobID, classificationReason)
+		return nil, nil, nil, classificationReason, false
+	}
+	executionBinding, err := bridgeworkflow.ValidateDirectWorkflowCommandBinding(execution.ctx, execution.resolver, event, trigger, classifiedWorkflow)
+	if err != nil {
+		reason, unverified := DirectWorkflowBindingFailure(err)
+		bridgecontrol.Warn(execution.stderr, "chef-bridge %s: direct workflow binding blocked %q: %v\n", execution.component, trigger.JobID, err)
+		return nil, nil, nil, reason, unverified
+	}
+	if len(executionBinding.ArtifactDownloads) > 0 || len(executionBinding.ArtifactInputs) > 0 {
+		bridgecontrol.Warn(execution.stderr, "chef-bridge %s: direct single-job admission blocked %q: artifact downloads require DAG batch admission with upstream job IDs\n", execution.component, trigger.JobID)
+		return nil, nil, nil, "workflow_capability_blocked", false
+	}
+	if artifactCandidate {
+		classifiedJob, classifiedWorkflow, classificationReason = bridgeworkflow.DirectJobClassificationDecisionWithMappedArtifacts(execution.classification, trigger, event.Event, executionBinding.MappedArtifactStepCount)
+		if classificationReason != "" {
+			bridgecontrol.Warn(execution.stderr, "chef-bridge %s: direct workflow classification blocked %q: %s\n", execution.component, trigger.JobID, classificationReason)
+			return nil, nil, nil, classificationReason, false
+		}
+	}
+	return classifiedJob, classifiedWorkflow, executionBinding, "", false
+}
+
 func executeDirectAdmissionSelector(execution directAdmissionExecution, route *bridgepolicy.DirectRouteEntry, selector *bridgepolicy.CanarySelector) (DirectAdmissionReport, bool) {
 	trigger := selector.DirectTrigger
 	policy := execution.policy
@@ -292,17 +325,9 @@ func executeDirectAdmissionSelector(execution directAdmissionExecution, route *b
 		bridgecontrol.Warn(execution.stderr, "chef-bridge %s: route %q trust class %q does not match admission trust tier %q\n", execution.component, route.ID, route.TrustClass, selector.Admission.TrustTier)
 		return report, false
 	}
-	classifiedJob, classifiedWorkflow, classificationReason := bridgeworkflow.DirectJobClassificationDecision(execution.classification, trigger, event.Event)
-	if classificationReason != "" {
-		report.AdmissionReason = classificationReason
-		bridgecontrol.Warn(execution.stderr, "chef-bridge %s: direct workflow classification blocked %q: %s\n", execution.component, trigger.JobID, classificationReason)
-		return report, false
-	}
-	executionBinding, err := bridgeworkflow.ValidateDirectWorkflowCommandBinding(execution.ctx, execution.resolver, event, trigger, classifiedWorkflow)
-	if err != nil {
-		reason, unverified := DirectWorkflowBindingFailure(err)
-		report.AdmissionReason = reason
-		bridgecontrol.Warn(execution.stderr, "chef-bridge %s: direct workflow binding blocked %q: %v\n", execution.component, trigger.JobID, err)
+	classifiedJob, classifiedWorkflow, executionBinding, blockReason, unverified := resolveDirectWorkflowBinding(execution, trigger)
+	if blockReason != "" {
+		report.AdmissionReason = blockReason
 		return report, unverified
 	}
 	if policy.DispatchMode == bridgepolicy.ModeShadow && selector.Admission.HandoffMode != "jit_ephemeral" {
@@ -314,6 +339,9 @@ func executeDirectAdmissionSelector(execution directAdmissionExecution, route *b
 	report.IdempotencyKey = key
 	body := bridgecontrol.AdmissionJobBody(selector.Admission, key)
 	body.Impact = directJobImpact(event, trigger, selector.Admission, execution.classification, classifiedJob, classifiedWorkflow, executionBinding)
+	if len(executionBinding.ArtifactPaths) > 0 {
+		body.Impact.ArtifactPaths = append(body.Impact.ArtifactPaths, executionBinding.ArtifactPaths...)
+	}
 	if err := domain.ValidateJobImpact(body.Impact); err != nil {
 		report.AdmissionReason = "workflow_manifest_invalid"
 		bridgecontrol.Warn(execution.stderr, "chef-bridge %s: canonical workflow manifest invalid for %q: %v\n", execution.component, trigger.JobID, err)

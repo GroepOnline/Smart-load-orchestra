@@ -90,12 +90,13 @@ func buildRunnerTokenSource(in attemptCLIInput) (auth.TokenSource, error) {
 func buildNodeClient(in attemptCLIInput, tokens auth.TokenSource) (*runtime.NodeClient, error) {
 	endpoints := endpointsFromCSV(in.endpointsRaw)
 	client, err := runtime.NewNodeClient(runtime.NodeClientConfig{
-		Endpoints:        endpoints,
-		SystemID:         in.systemID,
-		TokenSource:      tokens,
-		Version:          version,
-		MaxResponseBytes: in.policy.NodeMaxResponseBytes,
-		RequestTimeout:   nodeClientRequestTimeout(in.policy, len(endpoints)),
+		Endpoints:              endpoints,
+		SystemID:               in.systemID,
+		TokenSource:            tokens,
+		Version:                version,
+		MaxResponseBytes:       in.policy.NodeMaxResponseBytes,
+		MaxArtifactUploadBytes: in.artifacts.config().MaxFileBytes,
+		RequestTimeout:         nodeClientRequestTimeout(in.policy, len(endpoints)),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("node client: %w", err)

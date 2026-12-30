@@ -235,4 +235,13 @@ func TestStandaloneValkeyJobDependenciesLuaAndReconcile(t *testing.T) {
 	if err != nil || len(downAfter) != 0 {
 		t.Fatalf("reverse index after reconcile = (%v, %v), want empty", downAfter, err)
 	}
+	assertStandaloneDepLineage(t, entities, upstream.ID, dependent.ID)
+}
+
+func assertStandaloneDepLineage(t *testing.T, entities *redisstore.EntityStore, upstreamID, dependentID string) {
+	t.Helper()
+	lineageAfter, _, err := entities.ListJobDependencyLineage(t.Context(), upstreamID, "", 10)
+	if err != nil || len(lineageAfter) != 1 || lineageAfter[0] != dependentID {
+		t.Fatalf("lineage index after reconcile = (%v, %v), want [%s]", lineageAfter, err, dependentID)
+	}
 }

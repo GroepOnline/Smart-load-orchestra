@@ -7,10 +7,11 @@
 -- KEYS[2] = {tenant:ctl-job}:ent:<job_id>
 -- KEYS[3] = {tenant:ctl-job}:idx:deps_waiting
 -- KEYS[4..3+N] = {tenant:ctl-job}:dep:down:<upstream_job_id>
+-- KEYS[4+N..3+2*N] = {tenant:ctl-job}:dep:lineage:<upstream_job_id>
 -- ARGV[1] = job_id
 -- Returns 1 when added to idx:deps_waiting, 0 otherwise, or redis.error_reply.
 
-if #KEYS < 4 or #KEYS > 35 or #ARGV ~= 1 then
+if #KEYS < 5 or #KEYS > 67 or (#KEYS - 3) % 2 ~= 0 or #ARGV ~= 1 then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 local job_id = ARGV[1]
@@ -19,13 +20,21 @@ if type(job_id) ~= 'string' or job_id == '' then
 end
 local base = strip_suffix(KEYS[1], ':idx')
 local down_prefix = base and (base .. ':dep:down:') or ''
+local lineage_prefix = base and (base .. ':dep:lineage:') or ''
 if not base or not base:match('^%{[^{}]+%}$') or
   KEYS[2] ~= base .. ':ent:' .. job_id or
   KEYS[3] ~= base .. ':idx:deps_waiting' then
   return redis.error_reply('ERR_BAD_INPUT')
 end
-for i = 4, #KEYS do
-  if string.sub(KEYS[i], 1, #down_prefix) ~= down_prefix or #KEYS[i] <= #down_prefix then
+local dep_count = (#KEYS - 3) / 2
+for i = 1, dep_count do
+  local down_key = KEYS[3 + i]
+  local lineage_key = KEYS[3 + dep_count + i]
+  if string.sub(down_key, 1, #down_prefix) ~= down_prefix or #down_key <= #down_prefix then
+    return redis.error_reply('ERR_BAD_INPUT')
+  end
+  local up_id = string.sub(down_key, #down_prefix + 1)
+  if lineage_key ~= lineage_prefix .. up_id then
     return redis.error_reply('ERR_BAD_INPUT')
   end
 end

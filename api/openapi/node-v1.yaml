@@ -463,6 +463,120 @@ paths:
           $ref: '#/components/responses/Unprocessable'
         default:
           $ref: '#/components/responses/UnexpectedError'
+  /v1/node/attempts/{attId}/artifacts/commit:
+    post:
+      operationId: CommitArtifact
+      summary: Commit Artifact Upload
+      description: Verifies a completed presigned PUT upload against object storage and commits its metadata into the attempt artifact index.
+      tags:
+        - node
+      parameters:
+        - name: attId
+          in: path
+          description: Identifier for attId.
+          required: true
+          schema:
+            type: string
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
+        - name: X-Fence-Token
+          in: header
+          description: Must equal the current attempt fence.
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+      requestBody:
+        description: Request payload for CommitArtifact.
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CommitArtifactRequest'
+      responses:
+        '200':
+          description: Verified and committed artifact index entry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommittedArtifact'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/node/attempts/{attId}/artifacts/upstream:
+    post:
+      operationId: PresignUpstreamArtifacts
+      summary: Presign Upstream Artifacts
+      description: Returns lease-fenced read-only presigned GET URLs and stored SHA-256 digests for artifacts uploaded by a direct upstream dependency job's latest attempt within the same tenant.
+      tags:
+        - node
+      parameters:
+        - name: attId
+          in: path
+          description: Identifier for attId.
+          required: true
+          schema:
+            type: string
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe request key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
+        - name: X-Fence-Token
+          in: header
+          description: Must equal the current attempt fence.
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+      requestBody:
+        description: Direct upstream job identifier and relative artifact path or glob pattern.
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpstreamArtifactRequest'
+      responses:
+        '200':
+          description: Matched presigned read-only upstream artifacts.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UpstreamArtifactDownloadsResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
   /v1/node/attempts/{attId}/logs:
     post:
       operationId: AppendAttemptLogs
@@ -901,6 +1015,29 @@ components:
           description: Execution profile cache policy governing local cache reuse for this attempt.
           type: string
           minLength: 1
+        depends_on:
+          description: Optional direct upstream job dependencies and declared artifact inputs for this job.
+          type: array
+          maxItems: 32
+          items:
+            type: object
+            properties:
+              job_id:
+                type: string
+                minLength: 1
+                pattern: ^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+              allow_failure:
+                type: boolean
+                default: false
+              artifact_inputs:
+                description: Optional upstream artifact inputs to stage into the workspace before launching the workload.
+                type: array
+                maxItems: 32
+                items:
+                  $ref: '#/components/schemas/ArtifactInput'
+            required:
+              - job_id
+            additionalProperties: false
         impact:
           type: object
           properties:
@@ -1519,9 +1656,103 @@ components:
           enum:
             - GET
             - PUT
+        sha256:
+          description: Optional lowercase hex SHA-256 digest of the artifact being uploaded (stored in the attempt artifact index for downstream verification).
+          type: string
+          pattern: ^[0-9a-f]{64}$
+        size_bytes:
+          description: Optional byte size of the artifact being uploaded.
+          type: integer
+          format: int64
+          minimum: 0
       required:
         - artifact_path
         - method
+      additionalProperties: false
+    ArtifactInput:
+      description: Declares one upstream artifact path or glob to stage into the workspace before job launch.
+      type: object
+      properties:
+        path:
+          description: Upstream relative artifact path or glob pattern.
+          type: string
+          minLength: 1
+          maxLength: 512
+        dest:
+          description: Optional workspace-relative destination path or directory.
+          type: string
+          maxLength: 512
+        required:
+          description: Whether missing matching upstream artifacts fail the attempt per artifact_failure_policy.
+          type: boolean
+          default: false
+      required:
+        - path
+      additionalProperties: false
+    UpstreamArtifactRequest:
+      description: Requests lease-fenced read-only download URLs for artifacts produced by a direct upstream dependency job.
+      type: object
+      properties:
+        upstream_job_id:
+          description: Direct upstream job identifier declared in the claimed job's depends_on.
+          type: string
+          minLength: 1
+          pattern: ^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        artifact_path:
+          description: Relative upstream artifact path or glob pattern.
+          type: string
+          minLength: 1
+          maxLength: 512
+      required:
+        - upstream_job_id
+        - artifact_path
+      additionalProperties: false
+    UpstreamArtifactDownload:
+      description: One matched upstream artifact with a short-lived read-only presigned GET URL and optional stored SHA-256 digest.
+      type: object
+      properties:
+        upstream_job_id:
+          type: string
+          minLength: 1
+          pattern: ^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        upstream_attempt_id:
+          type: string
+          minLength: 1
+          pattern: ^att_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        artifact_path:
+          type: string
+          minLength: 1
+        url:
+          type: string
+          format: uri
+        expires_at:
+          type: string
+          format: date-time
+          pattern: Z$
+        sha256:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+        size_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+      required:
+        - upstream_job_id
+        - upstream_attempt_id
+        - artifact_path
+        - url
+        - expires_at
+      additionalProperties: false
+    UpstreamArtifactDownloadsResponse:
+      description: List of presigned read-only upstream artifacts matching the request.
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/UpstreamArtifactDownload'
+      required:
+        - items
       additionalProperties: false
     Presign:
       description: Pre-signed object-storage URL and UTC expiration timestamp.
@@ -1534,9 +1765,53 @@ components:
           type: string
           format: date-time
           pattern: Z$
+        headers:
+          description: Optional signed HTTP headers the client must send with the presigned PUT request.
+          type: object
+          additionalProperties:
+            type: string
+        upload_id:
+          description: Server-issued pending upload identifier returned for PUT presigns and passed to CommitArtifact once the upload completes.
+          type: string
+          minLength: 1
       required:
         - url
         - expires_at
+      additionalProperties: false
+    CommitArtifactRequest:
+      description: Request to verify and commit a completed presigned PUT artifact upload into the attempt artifact index.
+      type: object
+      properties:
+        artifact_path:
+          type: string
+          minLength: 1
+        upload_id:
+          type: string
+          minLength: 1
+      required:
+        - artifact_path
+        - upload_id
+      additionalProperties: false
+    CommittedArtifact:
+      description: Verified artifact metadata committed to the attempt artifact index.
+      type: object
+      properties:
+        artifact_path:
+          type: string
+        sha256:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+        size_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+        recorded_at:
+          type: string
+          format: date-time
+          pattern: Z$
+      required:
+        - artifact_path
+        - recorded_at
       additionalProperties: false
     LogBatch:
       description: Ordered batch of runner log lines starting at a byte or line offset.
