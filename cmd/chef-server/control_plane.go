@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"io"
 	"log/slog"
 	"net/http"
@@ -28,7 +29,7 @@ import (
 
 type systemClock struct{}
 
-func (systemClock) Now() time.Time { return time.Now().UTC() }
+func (systemClock) Now() time.Time { return clock.NowUTC() }
 
 type controlWeights struct {
 	Fit      float64 `json:"fit"`
@@ -245,7 +246,7 @@ func validateControlPlaneSchedule(cfg controlPlaneFile) error {
 
 func loadControlPlaneFile(path string) (controlPlaneFile, error) {
 	var cfg controlPlaneFile
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) //nolint:gosec // CLI/server reads operator-specified file path
 	if err != nil {
 		return cfg, fmt.Errorf("read control plane config %s: %w", path, err)
 	}
@@ -254,7 +255,7 @@ func loadControlPlaneFile(path string) (controlPlaneFile, error) {
 	if err := dec.Decode(&cfg); err != nil {
 		return cfg, fmt.Errorf("parse control plane config %s: %w", path, err)
 	}
-	if err := dec.Decode(&struct{}{}); err != io.EOF {
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 		return cfg, fmt.Errorf("parse control plane config %s: trailing JSON data", path)
 	}
 	if err := validateControlPlaneFile(cfg); err != nil {

@@ -299,7 +299,7 @@ func (m *mockState) hCredentials(w http.ResponseWriter, r *http.Request, params 
 	m.attemptMutation(w, r, params, sub, "credentials", false, nil, func(a *mockAttempt, _ map[string]any) (int, func() any) {
 		return http.StatusOK, func() any {
 			return map[string]any{
-				"secret_ref": "sref_" + tail26(uint64(a.fence)),
+				"secret_ref": "sref_" + tail26(uint64(a.fence)), //nolint:gosec // non-negative fence token
 				"expires_at": MockEpoch.Add(10 * time.Minute).Format(time.RFC3339),
 			}
 		}

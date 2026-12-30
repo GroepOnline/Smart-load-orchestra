@@ -158,7 +158,7 @@ func parseRetryAfter(raw string, now time.Time) (time.Duration, bool) {
 }
 
 func defaultRandInt64N(n int64) int64 {
-	return rand.Int64N(n)
+	return rand.Int64N(n) //nolint:gosec // non-cryptographic jitter for retry backoff
 }
 
 func waitWithContext(ctx context.Context, d time.Duration) error {

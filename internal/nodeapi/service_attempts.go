@@ -193,7 +193,7 @@ func (s *attemptQueryService) GetAttemptJob(ctx context.Context, sysID, attemptI
 	}
 	bindings, err := domain.BindToolchainCapabilities(job.Impact.ToolchainRequirements, sys.ToolchainCapabilities)
 	if err != nil {
-		return AttemptJob{}, fmt.Errorf("%w: bind system toolchain capabilities: %v", ErrUnprocessable, err)
+		return AttemptJob{}, fmt.Errorf("%w: bind system toolchain capabilities: %w", ErrUnprocessable, err)
 	}
 	resources, cachePolicy, err := s.svc.resolveAttemptJobPolicy(ctx, job)
 	if err != nil {
@@ -339,7 +339,7 @@ func translateLeaseErr(err error) error {
 		errors.Is(err, redisstore.ErrCancellationRequired),
 		errors.Is(err, redisstore.ErrNoLease),
 		errors.Is(err, redisstore.ErrNoReservation):
-		return fmt.Errorf("%w: %v", ErrConflict, err)
+		return fmt.Errorf("%w: %w", ErrConflict, err)
 	default:
 		return err
 	}

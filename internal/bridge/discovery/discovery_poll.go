@@ -8,6 +8,7 @@ import (
 	bridgecontrol "github.com/GroepOnline/Smart-load-orchestra/internal/bridge/control"
 	bridgepolicy "github.com/GroepOnline/Smart-load-orchestra/internal/bridge/policy"
 	bridgeworkflow "github.com/GroepOnline/Smart-load-orchestra/internal/bridge/workflow"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"io"
 	"os"
 	"os/exec"
@@ -354,7 +355,7 @@ func CmdPollDiscovery(args []string, stdout, stderr io.Writer) int {
 				Items:               []discoveryAdmissionItem{},
 				Reconciliation:      &reconciliation,
 			}
-			return out, 1, nil
+			return out, 1, nil //nolint:nilerr // reconciliation failure is returned in structured report
 		}
 		out, admissionCode := executeDiscoveryAdmissions(admissionCtx, policy, report, resolver, classifier, inventory, opts.target, client, stderr)
 		admissionCancel()
@@ -367,7 +368,7 @@ func CmdPollDiscovery(args []string, stdout, stderr io.Writer) int {
 		interval:               opts.interval,
 		maxCycles:              opts.maxCycles,
 		maxConsecutiveFailures: opts.maxConsecutiveFailures,
-		now:                    time.Now,
+		now:                    clock.Now,
 		wait:                   waitDiscoveryPollInterval,
 	}, runner, stdout)
 }

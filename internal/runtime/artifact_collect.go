@@ -109,7 +109,7 @@ func verifyNoSymlinkEscape(rootResolved, relSlash, fullPath string) error {
 		cur = filepath.Join(cur, seg)
 		linfo, err := os.Lstat(cur)
 		if err != nil {
-			return fmt.Errorf("stat path component: %v", err)
+			return fmt.Errorf("stat path component: %w", err)
 		}
 		if linfo.Mode()&os.ModeSymlink != 0 {
 			return errors.New("symlink is not allowed")
@@ -117,7 +117,7 @@ func verifyNoSymlinkEscape(rootResolved, relSlash, fullPath string) error {
 	}
 	resolved, err := filepath.EvalSymlinks(fullPath)
 	if err != nil {
-		return fmt.Errorf("resolve path: %v", err)
+		return fmt.Errorf("resolve path: %w", err)
 	}
 	rel, err := filepath.Rel(rootResolved, resolved)
 	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
@@ -214,7 +214,7 @@ func validateDeclarativePattern(pattern string) error {
 			return fmt.Errorf("artifact path contains forbidden segment %q", seg)
 		}
 		if _, err := path.Match(seg, "x"); err != nil {
-			return fmt.Errorf("invalid glob segment %q: %v", seg, err)
+			return fmt.Errorf("invalid glob segment %q: %w", seg, err)
 		}
 	}
 	return nil
@@ -286,7 +286,7 @@ func (c *artifactCollector) walkDeclarativeEntry(ctx context.Context, root, walk
 	}
 	rel, err := filepath.Rel(root, walkPath)
 	if err != nil {
-		return nil
+		return nil //nolint:nilerr // skip paths that cannot be made relative to root
 	}
 	relSlash := filepath.ToSlash(rel)
 	if entry.Type()&os.ModeSymlink != 0 {

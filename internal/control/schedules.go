@@ -228,7 +228,7 @@ func (s *scheduleService) prepareScheduleNextRun(sched *domain.Schedule, isCreat
 	next, err := sched.NextFireAfter(s.svc.nowUTC())
 	if err != nil {
 		// Let domain validation surface structured validation errors.
-		return nil
+		return nil //nolint:nilerr // defer invalid cron reporting to domain validation
 	}
 	sched.NextRunAt = &next
 	return nil

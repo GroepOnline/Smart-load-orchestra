@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"io"
 	"net"
 	"net/http"
@@ -185,7 +186,7 @@ func (t *ssrfTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		NextProtos: []string{"http/1.1"},
 	})
 	if t.timeout > 0 {
-		_ = conn.SetDeadline(time.Now().Add(t.timeout))
+		_ = conn.SetDeadline(clock.Now().Add(t.timeout))
 	}
 	if err := tlsConn.HandshakeContext(ctx); err != nil {
 		cleanup()

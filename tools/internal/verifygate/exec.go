@@ -2,6 +2,7 @@ package verifygate
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -30,7 +31,7 @@ func dockerReachable(env []string) bool {
 	if _, err := exec.LookPath("docker"); err != nil {
 		return false
 	}
-	cmd := exec.Command("docker", "info")
+	cmd := exec.CommandContext(context.Background(), "docker", "info")
 	cmd.Env = env
 	return cmd.Run() == nil
 }
@@ -58,7 +59,7 @@ func gitOutput(dir string, args ...string) (string, error) {
 }
 
 func gitOutputRaw(dir string, args ...string) ([]byte, error) {
-	cmd := exec.Command("git", args...)
+	cmd := exec.CommandContext(context.Background(), "git", args...) //nolint:gosec // internal developer tool invokes controlled subprocess
 	if dir != "" {
 		cmd.Dir = dir
 	}
@@ -72,7 +73,7 @@ func gitOutputRaw(dir string, args ...string) ([]byte, error) {
 }
 
 func runStreaming(dir string, env []string, stdout, stderr io.Writer, name string, args ...string) error {
-	cmd := exec.Command(name, args...)
+	cmd := exec.CommandContext(context.Background(), name, args...) //nolint:gosec // internal developer tool invokes controlled subprocess
 	cmd.Dir = dir
 	cmd.Env = env
 	cmd.Stdout = stdout

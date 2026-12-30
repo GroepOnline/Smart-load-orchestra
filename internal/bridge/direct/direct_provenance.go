@@ -75,7 +75,7 @@ func resolvePullRequestMergeTree(ctx context.Context, event *bridgepolicy.Direct
 	}
 	mergeSHA, err := resolver.GetRefHead(ctx, owner, repo, mergeRef)
 	if err != nil {
-		return fmt.Errorf("%w: resolve %s: %v", errMergeRefMissing, mergeRef, err)
+		return fmt.Errorf("%w: resolve %s: %w", errMergeRefMissing, mergeRef, err)
 	}
 	parents, err := resolver.GetCommitParents(ctx, owner, repo, mergeSHA)
 	if err != nil {
@@ -111,7 +111,7 @@ func resolveMergeGroupTree(ctx context.Context, event *bridgepolicy.DirectTrigge
 	}
 	current, err := resolver.GetRefHead(ctx, owner, repo, event.FreshnessRef)
 	if err != nil {
-		return fmt.Errorf("%w: resolve %s: %v", errMergeGroupRefMissing, event.FreshnessRef, err)
+		return fmt.Errorf("%w: resolve %s: %w", errMergeGroupRefMissing, event.FreshnessRef, err)
 	}
 	if current != event.HeadSHA {
 		return fmt.Errorf("%w: %s points to %s, not event head %s", errStaleSourceHead, event.FreshnessRef, current, event.HeadSHA)

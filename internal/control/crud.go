@@ -34,7 +34,7 @@ func (s *Service) normalizeLimit(limit int) (int, error) {
 func (s *Service) shardFor(key string) int64 {
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(key))
-	return int64(h.Sum32() % uint32(s.cfg.EventShardCount))
+	return int64(h.Sum32() % uint32(s.cfg.EventShardCount)) //nolint:gosec // bounded integer conversion
 }
 
 func (s *Service) emitEvent(ctx context.Context, eventType, routingKey string, fromSys, toSys *string, data map[string]any) error {

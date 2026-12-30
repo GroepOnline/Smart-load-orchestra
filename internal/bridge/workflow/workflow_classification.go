@@ -148,7 +148,7 @@ func NewCommandWorkflowClassifier(command, token string) (*CommandWorkflowClassi
 }
 
 func (c *CommandWorkflowClassifier) ClassifyWorkflow(ctx context.Context, repo, headSHA, treeSHA string) (*WorkflowClassificationReport, error) {
-	cmd := exec.CommandContext(ctx, c.command, "--repository", repo, "--head-sha", headSHA, "--tree-sha", treeSHA)
+	cmd := exec.CommandContext(ctx, c.command, "--repository", repo, "--head-sha", headSHA, "--tree-sha", treeSHA) //nolint:gosec // internal developer tool invokes controlled subprocess
 	env := append([]string(nil), control.CredentialScrubbedEnv(os.Environ())...)
 	if c.token != "" {
 		env = append(env, "GH_TOKEN="+c.token)
@@ -195,7 +195,7 @@ func parseWorkflowClassificationReport(data []byte) (*WorkflowClassificationRepo
 		return nil, err
 	}
 	var trailing struct{}
-	if err := dec.Decode(&trailing); err != io.EOF {
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
 		if err == nil {
 			return nil, errors.New("classification report has trailing data")
 		}

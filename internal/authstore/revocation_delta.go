@@ -50,7 +50,7 @@ func readChangesFromZero(ctx context.Context, client redis.Cmdable, count int) (
 	}
 	parsed, parseErr := parseRevocationChanges(msgs)
 	if parseErr != nil {
-		return nil, auth.RevocationStreamZeroID, true, nil
+		return nil, auth.RevocationStreamZeroID, true, nil //nolint:nilerr // signal full resync on unparseable delta stream
 	}
 	return parsed, msgs[len(msgs)-1].ID, false, nil
 }
@@ -71,7 +71,7 @@ func readChangesAfterID(ctx context.Context, client redis.Cmdable, lastID string
 	}
 	parsed, parseErr := parseRevocationChanges(deltaMsgs)
 	if parseErr != nil {
-		return nil, lastID, true, nil
+		return nil, lastID, true, nil //nolint:nilerr // signal full resync on unparseable delta stream
 	}
 	return parsed, deltaMsgs[len(deltaMsgs)-1].ID, false, nil
 }

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"io"
 	"log/slog"
 	"net/http"
@@ -259,7 +260,7 @@ func NewLifecycleWebhookHandler(cfg LifecycleWebhookConfig) (http.Handler, error
 	}
 	nowFn := cfg.Now
 	if nowFn == nil {
-		nowFn = time.Now
+		nowFn = clock.Now
 	}
 	replayTTL := max(2*maxSkew, defaultWebhookReplayTTL)
 	var localReplay *webhookReplayStore

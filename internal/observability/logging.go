@@ -3,6 +3,7 @@ package observability
 import (
 	"context"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"io"
 	"log/slog"
 	"net/http"
@@ -79,6 +80,8 @@ func scrubValue(v slog.Value) slog.Value {
 		if scrubbed, ok := scrubAny(v.Any()); ok {
 			return slog.AnyValue(scrubbed)
 		}
+	default:
+		return v
 	}
 	return v
 }
@@ -256,6 +259,8 @@ func scrubReflected(v any) (any, bool) {
 			}
 		}
 		return out, true
+	default:
+		return nil, false
 	}
 	return nil, false
 }
@@ -294,7 +299,7 @@ func NewLogger(level slog.Level, w io.Writer) *slog.Logger {
 func LogRequests(logger *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			start := time.Now()
+			start := clock.Now()
 			recorder := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 			defer func() {
 				recovered := recover()

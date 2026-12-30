@@ -3,6 +3,7 @@ package cloudchrome
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"io"
 	"io/fs"
 	"os"
@@ -56,7 +57,7 @@ func ConfigFromEnv() Config {
 		Wrapper:       wrapper,
 		EnvFile:       envFile,
 		ChromeBin:     chromeBin,
-		Now:           time.Now,
+		Now:           clock.Now,
 	}
 }
 
@@ -79,7 +80,7 @@ func findChromeBin(candidates []string) string {
 // Run executes a cloud-chrome subcommand and returns an exit code.
 func Run(cfg Config, args []string, stdout, stderr io.Writer) int {
 	if cfg.Now == nil {
-		cfg.Now = time.Now
+		cfg.Now = clock.Now
 	}
 	if len(args) == 0 {
 		printUsage(stdout)
@@ -168,8 +169,8 @@ func cmdInit(cfg Config, stderr io.Writer) int {
 			return 1
 		}
 	}
-	_ = os.Chmod(cfg.Profile, 0o700)
-	_ = os.Chmod(cfg.DefaultChrome, 0o700)
+	_ = os.Chmod(cfg.Profile, 0o700)       //nolint:gosec // directory requires owner execute bit
+	_ = os.Chmod(cfg.DefaultChrome, 0o700) //nolint:gosec // directory requires owner execute bit
 	_ = os.WriteFile(filepath.Join(cfg.Profile, "First Run"), nil, 0o600)
 	_ = os.WriteFile(filepath.Join(cfg.DefaultChrome, "First Run"), nil, 0o600)
 
@@ -181,7 +182,7 @@ exec %s \
   --restore-last-session \
   "$@"
 `, shellQuote(chromeTarget), shellQuote(cfg.Profile))
-	if err := os.WriteFile(cfg.Wrapper, []byte(wrapperContent), 0o755); err != nil {
+	if err := os.WriteFile(cfg.Wrapper, []byte(wrapperContent), 0o700); err != nil { //nolint:gosec // executable wrapper script requires owner execute bit
 		logErr(stderr, fmt.Sprintf("write wrapper: %v", err))
 		return 1
 	}
@@ -389,7 +390,7 @@ func dirSizeBestEffort(root string) int64 {
 	var total int64
 	_ = filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return nil
+			return nil //nolint:nilerr // best-effort directory size calculation ignores walk errors
 		}
 		if info, infoErr := d.Info(); infoErr == nil {
 			total += info.Size()

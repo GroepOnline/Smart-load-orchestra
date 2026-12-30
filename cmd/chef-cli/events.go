@@ -287,7 +287,7 @@ func followEvents(ctx context.Context, req eventsRequest, stdout, stderr io.Writ
 			return nil
 		}
 		if ctx.Err() != nil {
-			return nil
+			return nil //nolint:nilerr // graceful stream stop on context cancellation
 		}
 		if progressed {
 			consecutive = 0
@@ -356,7 +356,7 @@ func consumeSSEStream(ctx context.Context, body io.Reader, req eventsRequest, st
 	)
 	for scanner.Scan() {
 		if ctx.Err() != nil {
-			return true, progressed, nil
+			return true, progressed, nil //nolint:nilerr // graceful SSE stop on context cancellation
 		}
 		line := scanner.Text()
 		if line == "" {
@@ -372,7 +372,7 @@ func consumeSSEStream(ctx context.Context, body io.Reader, req eventsRequest, st
 		parseSSELine(line, &frame, state)
 	}
 	if ctx.Err() != nil {
-		return true, progressed, nil
+		return true, progressed, nil //nolint:nilerr // graceful SSE stop on context cancellation
 	}
 	if err := scanner.Err(); err != nil {
 		return false, progressed, &transportError{

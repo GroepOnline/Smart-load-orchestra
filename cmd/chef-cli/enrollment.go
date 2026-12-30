@@ -283,6 +283,7 @@ func getJSON(ctx context.Context, endpoint, path string, dst any) error {
 		return err
 	}
 	body, err := readBody(res)
+	_ = res.Body.Close()
 	if err != nil {
 		return err
 	}
@@ -305,6 +306,7 @@ func postEnrollmentMutation(ctx context.Context, endpoint, path string, payload 
 		return withGeneratedKeyHint(err, key, generated, false)
 	}
 	body, err := readBody(res)
+	_ = res.Body.Close()
 	if err != nil {
 		return withGeneratedKeyHint(err, key, generated, false)
 	}

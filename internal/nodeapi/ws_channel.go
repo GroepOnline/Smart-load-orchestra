@@ -198,7 +198,7 @@ func startNodeAckReader(parent context.Context, conn *websocket.Conn) (context.C
 func (t *transport) checkInitialDrain(ctx context.Context, conn *websocket.Conn, sysID string, sequence *int64, ioTimeout time.Duration) (bool, error) {
 	sys, err := t.svc.systemAndPool(ctx, sysID)
 	if err != nil {
-		return false, nil
+		return false, nil //nolint:nilerr // best-effort initial drain check; live channel continues if lookup fails
 	}
 	if sys.Status != domain.SystemDraining {
 		return false, nil

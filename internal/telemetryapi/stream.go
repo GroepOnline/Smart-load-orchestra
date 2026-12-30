@@ -3,6 +3,7 @@ package telemetryapi
 import (
 	"context"
 	"errors"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"math"
 	"net/http"
 	"time"
@@ -26,13 +27,13 @@ func setStreamWriteDeadline(rc *http.ResponseController, deadline time.Time) err
 }
 
 func writeSSEWithDeadline(rc *http.ResponseController, timeout time.Duration, writeFn func() error) error {
-	if err := setStreamWriteDeadline(rc, time.Now().Add(timeout)); err != nil {
+	if err := setStreamWriteDeadline(rc, clock.Now().Add(timeout)); err != nil {
 		return err
 	}
 	if err := writeFn(); err != nil {
 		return err
 	}
-	if err := setStreamWriteDeadline(rc, time.Now().Add(timeout)); err != nil {
+	if err := setStreamWriteDeadline(rc, clock.Now().Add(timeout)); err != nil {
 		return err
 	}
 	if err := rc.Flush(); err != nil {

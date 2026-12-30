@@ -3,12 +3,12 @@ package learnlog
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
-	"time"
 )
 
 // Layers lists the supported learn-log layers.
@@ -24,7 +24,7 @@ func expandHome(p string) string {
 }
 
 func isDir(p string) bool {
-	info, err := os.Stat(p)
+	info, err := os.Stat(p) //nolint:gosec // internal tool operates on caller-specified workspace path
 	return err == nil && info.IsDir()
 }
 
@@ -161,10 +161,10 @@ func HookPlatform() string {
 
 // WithLockedDir acquires an exclusive flock on dir for the duration of fn.
 func WithLockedDir(dir string, fn func() error) error {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
 	}
-	f, err := os.Open(dir)
+	f, err := os.Open(dir) //nolint:gosec // internal tool reads workspace file path
 	if err != nil {
 		return err
 	}
@@ -178,7 +178,7 @@ func WithLockedDir(dir string, fn func() error) error {
 
 // AtomicWrite writes text to path via a temporary file in path's parent directory.
 func AtomicWrite(path, text string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return err
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".learn-tmp-*")
@@ -202,7 +202,7 @@ func AtomicWrite(path, text string) error {
 	if info, err := os.Stat(path); err == nil {
 		_ = os.Chmod(tmpName, info.Mode().Perm())
 	} else {
-		_ = os.Chmod(tmpName, 0o644)
+		_ = os.Chmod(tmpName, 0o600)
 	}
 	if err := os.Rename(tmpName, path); err != nil {
 		return err
@@ -212,11 +212,11 @@ func AtomicWrite(path, text string) error {
 }
 
 func todayISO() string {
-	return time.Now().Format("2006-01-02")
+	return clock.Now().Format("2006-01-02")
 }
 
 func nowISO() string {
-	return time.Now().UTC().Format("2006-01-02T15:04:05Z")
+	return clock.NowUTC().Format("2006-01-02T15:04:05Z")
 }
 
 // RunInit creates missing CHANGELOG.md / LEARNED.md skeletons for the given layer(s).
@@ -258,7 +258,7 @@ func RunInit(layer string, stdout, stderr io.Writer) int {
 			if opErr != nil {
 				return opErr
 			}
-			if mkErr := os.MkdirAll(filepath.Dir(op), 0o755); mkErr != nil {
+			if mkErr := os.MkdirAll(filepath.Dir(op), 0o750); mkErr != nil {
 				return mkErr
 			}
 			_, _ = fmt.Fprintf(stdout, "init %s: md=%s ops=%s\n", l, md, op)

@@ -200,6 +200,7 @@ func systemActionCmd(ctx context.Context, action string, args []string, stdout, 
 		return withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey, false)
 	}
 	body, err := readBody(res)
+	_ = res.Body.Close()
 	if err != nil {
 		return withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey, false)
 	}

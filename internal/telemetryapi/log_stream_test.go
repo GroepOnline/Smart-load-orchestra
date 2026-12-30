@@ -13,7 +13,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
-	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/authz"
 	telemetryhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/telemetry"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetry"
@@ -111,7 +111,7 @@ func TestStreamAttemptLogsPushResumeAndTerminal(t *testing.T) {
 	authenticator := auth.AuthenticatorFunc(func(_ context.Context, _ *http.Request, _ string) (*auth.Principal, error) {
 		return &auth.Principal{Subject: "op_1", Method: auth.MethodIntrospection, Scopes: []string{"telemetry:read"}}, nil
 	})
-	handler, err := NewHandler(svc, authenticator, telemetry.Config{ShardCount: 1, SubscriberQueueSize: 4}, controlhttp.ScopePolicy{
+	handler, err := NewHandler(svc, authenticator, telemetry.Config{ShardCount: 1, SubscriberQueueSize: 4}, authz.ScopePolicy{
 		Read:    []string{"telemetry:read"},
 		Write:   []string{"telemetry:write"},
 		Approve: []string{"telemetry:approve"},

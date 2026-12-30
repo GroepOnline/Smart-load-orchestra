@@ -73,7 +73,7 @@ func (s *approvalIndexStore) backfillOneApprovalSecondaryIndexes(ctx context.Con
 	for attempt := range maxAttempts {
 		var a domain.Approval
 		if err := json.Unmarshal(curRaw, &a); err != nil {
-			return fmt.Errorf("%w: decode approval during secondary index backfill: %v", ErrBadInput, err)
+			return fmt.Errorf("%w: decode approval during secondary index backfill: %w", ErrBadInput, err)
 		}
 		lastApprovalID = a.ID
 		spec, err := approvalIndexSpecFromApproval(a)

@@ -156,7 +156,7 @@ func validateTimersAction(fs *flag.FlagSet, stdin io.Reader, timersJSON, timersF
 		Violations []string `json:"violations,omitempty"`
 	}{Valid: verr == nil, Source: source}
 	if verr != nil {
-		if pe, ok := verr.(*runtime.PolicyError); ok {
+		if pe, ok := errors.AsType[*runtime.PolicyError](verr); ok {
 			result.Violations = pe.Violations
 		} else {
 			result.Violations = []string{verr.Error()}
@@ -207,7 +207,7 @@ func loadTimersPolicy(fs *flag.FlagSet, stdin io.Reader, timersJSON, timersFile 
 			if timersFile == "-" {
 				raw, err = io.ReadAll(stdin)
 			} else {
-				raw, err = os.ReadFile(timersFile)
+				raw, err = os.ReadFile(timersFile) //nolint:gosec // CLI/server reads operator-specified file path
 			}
 			if err != nil {
 				return policy, "", fmt.Errorf("read timers file: %w", err)

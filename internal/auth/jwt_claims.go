@@ -49,7 +49,7 @@ func tokenConfirmationJKT(tok jwt.Token) (string, error) {
 func parseConfirmationClaim(raw any) (string, error) {
 	jkt, err := authgo.ParseConfirmationClaim(raw)
 	if err != nil {
-		return "", fmt.Errorf("%w: %v", ErrToken, err)
+		return "", fmt.Errorf("%w: %w", ErrToken, err)
 	}
 	return jkt, nil
 }
@@ -67,7 +67,7 @@ func tokenActorClaim(tok jwt.Token) (*ActorClaim, error) {
 func parseActClaim(raw any) (*ActorClaim, error) {
 	act, err := authgo.ParseActClaim(raw)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrToken, err)
+		return nil, fmt.Errorf("%w: %w", ErrToken, err)
 	}
 	return act, nil
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -80,7 +81,7 @@ func countLines(data []byte) int {
 }
 
 func loadBaselineFile(path string) (baselineFile, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) //nolint:gosec // internal tool reads workspace file path
 	if err != nil {
 		return baselineFile{}, fmt.Errorf("read baseline %s: %w", path, err)
 	}
@@ -105,7 +106,7 @@ func loadBaselineFile(path string) (baselineFile, error) {
 func listTrackedFiles(root string) ([]string, []string, error) {
 	args := append([]string{"-C", root, "ls-files", "-z", "--"}, trackedGoRoots...)
 	args = append(args, "*.sh")
-	cmd := exec.Command("git", args...)
+	cmd := exec.CommandContext(context.Background(), "git", args...) //nolint:gosec // internal developer tool invokes controlled subprocess
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, nil, fmt.Errorf("git ls-files in %s: %w", root, err)
@@ -149,7 +150,7 @@ func countTrackedFiles(root string, files []string, match func(string) bool) (ma
 		if info.Mode()&os.ModeSymlink != 0 || info.IsDir() {
 			continue
 		}
-		data, err := os.ReadFile(fullPath)
+		data, err := os.ReadFile(fullPath) //nolint:gosec // internal tool reads workspace file path
 		if err != nil {
 			return nil, fmt.Errorf("read %s: %w", rel, err)
 		}

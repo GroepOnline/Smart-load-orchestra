@@ -65,7 +65,7 @@ func jobConcurrencyScriptKeyMode(payload json.RawMessage, admission bool) (strin
 	noop := base + ":conc:none"
 	var job domain.Job
 	if err := json.Unmarshal(payload, &job); err != nil {
-		return "", false, fmt.Errorf("%w: decode job concurrency payload: %v", ErrBadInput, err)
+		return "", false, fmt.Errorf("%w: decode job concurrency payload: %w", ErrBadInput, err)
 	}
 	if job.Impact == nil || job.Impact.SourceEvent == nil || job.Impact.SourceEvent.Concurrency == nil {
 		return noop, false, nil
@@ -279,7 +279,7 @@ func (s *jobAdmissionStore) jobConcurrencyKeyFromPayload(ctx context.Context, pa
 	}
 	var job domain.Job
 	if err := json.Unmarshal(payload, &job); err != nil {
-		return "", false, fmt.Errorf("%w: decode job concurrency payload: %v", ErrBadInput, err)
+		return "", false, fmt.Errorf("%w: decode job concurrency payload: %w", ErrBadInput, err)
 	}
 	if job.Impact.RepositoryID == 0 {
 		return canonicalKey, true, nil

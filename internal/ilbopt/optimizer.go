@@ -100,7 +100,7 @@ func newOptimizerRNG(seed uint64) *rand.Rand {
 	var key [32]byte
 	binary.LittleEndian.PutUint64(key[0:8], seed)
 	key[31] = 0x5d
-	return rand.New(rand.NewChaCha8(key))
+	return rand.New(rand.NewChaCha8(key)) //nolint:gosec // deterministic non-cryptographic simulation PRNG
 }
 
 func suiteSafetyViolations(suite ilbsim.SuiteResult) int {

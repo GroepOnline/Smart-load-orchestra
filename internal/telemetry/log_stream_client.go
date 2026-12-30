@@ -67,7 +67,7 @@ func FollowAttemptLogStream(ctx context.Context, opts LogStreamClientOptions) (b
 			return true, cursor, nil
 		}
 		if done || ctx.Err() != nil {
-			return false, cursor, nil
+			return false, cursor, nil //nolint:nilerr // clean stream termination on completion or caller cancellation
 		}
 		if progressed {
 			consecutive = 0
@@ -132,7 +132,7 @@ func consumeAttemptLogStream(
 	reader := NewSSEReader(body)
 	for {
 		if ctx.Err() != nil {
-			return true, false, progressed, cursor, reader.LastRetry(), nil
+			return true, false, progressed, cursor, reader.LastRetry(), nil //nolint:nilerr // clean stream stop on caller context cancellation
 		}
 		ev, readErr := reader.Next()
 		if readErr != nil {

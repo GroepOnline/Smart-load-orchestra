@@ -3,6 +3,7 @@ package webhook
 import (
 	"context"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"log/slog"
 	"time"
 
@@ -159,7 +160,7 @@ func ReapDeadLetterQueue(
 		return 0, err
 	}
 	if now.IsZero() {
-		now = time.Now().UTC()
+		now = clock.NowUTC()
 	}
 	reply, err := slots.Run(
 		ctx,

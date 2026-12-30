@@ -184,6 +184,8 @@ func parseInitialConfigRecord(record bootstrap.EntityRecord) (initialConfigItem,
 			return initialConfigItem{}, fmt.Errorf("bootstrap: decode tenant quota %s: %w", env.ID, err)
 		}
 		item.tenantQuota = &quota
+	default:
+		// Non-specialised initial config kinds only need raw JSON validation.
 	}
 	return item, nil
 }

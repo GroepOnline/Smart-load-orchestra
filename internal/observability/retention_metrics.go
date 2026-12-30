@@ -92,7 +92,7 @@ func (m *RetentionMetrics) RecordSweeperPass(d time.Duration, hadErr bool) {
 		m.passes.ok.Add(1)
 	}
 	if d > 0 {
-		nanos := uint64(d.Nanoseconds())
+		nanos := uint64(d.Nanoseconds()) //nolint:gosec // non-negative duration nanoseconds
 		m.duration.totalNanos.Add(nanos)
 		m.duration.lastNanos.Store(nanos)
 	} else {

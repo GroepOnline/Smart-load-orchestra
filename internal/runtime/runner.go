@@ -257,7 +257,7 @@ func (r *AttemptRunner) newPreparedProcess(ctx context.Context, prepared Prepare
 		env = prepared.Sandbox.Env
 		attach = prepared.Sandbox.AttachProcess
 	}
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...) //nolint:gosec // executes validated workload attempt command
 	cmd.Dir = dir
 	if env != nil {
 		cmd.Env = append([]string(nil), env...)

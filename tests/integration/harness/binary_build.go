@@ -72,7 +72,7 @@ func resolveOrBuildGoBinary(root, name, pkg string, makeTempDir func() string, c
 	}
 
 	bin := filepath.Join(makeTempDir(), name)
-	if err := os.WriteFile(bin, build.data, 0o755); err != nil {
+	if err := os.WriteFile(bin, build.data, 0o700); err != nil { //nolint:gosec // test binary requires execute bit
 		return "", fmt.Errorf("write cached %s: %w", pkg, err)
 	}
 	return bin, nil
@@ -84,7 +84,7 @@ func resolvePrebuiltBinary(binDir, name string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%s: resolve %q: %w", integrationBinDirEnv, candidate, err)
 	}
-	info, err := os.Stat(absPath)
+	info, err := os.Stat(absPath) //nolint:gosec // integration test harness stats built binary path
 	if err != nil {
 		return "", fmt.Errorf("%s: prebuilt binary %q unavailable: %w", integrationBinDirEnv, absPath, err)
 	}
@@ -137,7 +137,7 @@ func compileGoBinary(root, name, pkg string, timeout time.Duration) ([]byte, err
 	if err != nil {
 		return nil, fmt.Errorf("build %s: %w\n%s", pkg, err, output)
 	}
-	data, err := os.ReadFile(out)
+	data, err := os.ReadFile(out) //nolint:gosec // test harness reads test fixture or log file
 	if err != nil {
 		return nil, fmt.Errorf("read built %s: %w", pkg, err)
 	}
@@ -148,7 +148,7 @@ func runCommandWithGroupCleanup(timeout time.Duration, dir string, env []string,
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // integration test harness launches test binary
 	cmd.Dir = dir
 	if len(env) > 0 {
 		cmd.Env = env

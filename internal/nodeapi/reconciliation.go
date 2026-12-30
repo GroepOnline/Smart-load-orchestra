@@ -415,7 +415,7 @@ func nodeJobAdmissionClass(state domain.JobState) string {
 func (s *reconciliationService) shardFor(key string) int64 {
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(key))
-	return int64(h.Sum32() % uint32(s.svc.cfg.EventShardCount))
+	return int64(h.Sum32() % uint32(s.svc.cfg.EventShardCount)) //nolint:gosec // bounded integer conversion
 }
 
 func (s *reconciliationService) emitAttemptCompleted(ctx context.Context, att Attempt) error {

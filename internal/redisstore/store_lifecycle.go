@@ -78,6 +78,8 @@ func (s *Store) ActivateAttemptCancellation(ctx context.Context, poolID, attempt
 					JobID:     jobID,
 				})
 			}
+		default:
+			// Terminal or unknown attempt states do not require live cancel push delivery.
 		}
 	}
 	return state, nil

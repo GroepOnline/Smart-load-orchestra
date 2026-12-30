@@ -32,7 +32,7 @@ var version = "dev"
 const (
 	envControlEndpoint   = "CHEF_CONTROL_ENDPOINT"
 	envTelemetryEndpoint = "CHEF_TELEMETRY_ENDPOINT"
-	envAuthToken         = "CHEF_AUTH_TOKEN"
+	envAuthToken         = "CHEF_AUTH_TOKEN" //nolint:gosec // constant names an environment variable or OAuth URN, not a secret
 	whoamiPath           = "/v1/control/whoami"
 	componentName        = "chef-cli"
 	maxResponseBytes     = 8 << 20
@@ -305,6 +305,7 @@ func apiDo(ctx context.Context, method, rawurl string, body []byte, hdr http.Hea
 		if len(body) > 0 {
 			rdr = bytes.NewReader(body)
 		}
+		// #nosec G704 -- CLI targets operator-configured Orchestra API endpoint
 		req, reqErr := http.NewRequestWithContext(ctx, method, rawurl, rdr)
 		if reqErr != nil {
 			return nil, fmt.Errorf("build %s %s request: %w", method, rawurl, reqErr)
@@ -392,7 +393,7 @@ func readInput(path string, stdin io.Reader) ([]byte, error) {
 	if path == "-" {
 		return io.ReadAll(stdin)
 	}
-	return os.ReadFile(path)
+	return os.ReadFile(path) //nolint:gosec // CLI/server reads operator-specified file path
 }
 
 // writeBody copies a response body to stdout, ensuring a trailing newline.

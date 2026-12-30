@@ -135,6 +135,10 @@ func (s *approvalService) requireApprovalMode(ctx context.Context, action domain
 				return nil
 			case domain.ApprovalPending:
 				return &ApprovalRequiredError{Approval: *active}
+			case domain.ApprovalRejected:
+				return s.svc.requireFreshApproval(ctx, action, resourceID, opts)
+			default:
+				return conflict(ErrCodeStateConflict, fmt.Sprintf("unsupported approval status %q", active.Status), nil)
 			}
 		}
 		return s.svc.requireFreshApproval(ctx, action, resourceID, opts)
@@ -210,7 +214,7 @@ func (s *approvalService) lookupConsumedApproval(ctx context.Context, action dom
 		return nil, nil
 	}
 	if err := domain.ValidateEntityID(domain.KindApproval, id); err != nil {
-		return nil, nil
+		return nil, nil //nolint:nilerr // malformed index ID treated as cache miss
 	}
 	raw, _, err := s.svc.deps.Entities.Load(ctx, domain.KindApproval, id)
 	if err != nil {

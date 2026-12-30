@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"hash/fnv"
 	"io"
 	"maps"
@@ -132,7 +133,7 @@ func NewIngestHandler(cfg IngestConfig) (*IngestHandler, error) {
 	}
 	nowFn := cfg.Now
 	if nowFn == nil {
-		nowFn = time.Now
+		nowFn = clock.Now
 	}
 	ids, err := domain.NewULIDGenerator(funcClock(nowFn), rand.Reader)
 	if err != nil {
@@ -365,7 +366,7 @@ func (h *IngestHandler) resolveIngestEventID(rawWebhookID string) (string, error
 func ingestEventShard(routingKey string, shardCount int) int64 {
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(routingKey))
-	return int64(h.Sum32() % uint32(shardCount))
+	return int64(h.Sum32() % uint32(shardCount)) //nolint:gosec // bounded integer conversion
 }
 
 func writeIngestJSON(w http.ResponseWriter, status int, body any) {

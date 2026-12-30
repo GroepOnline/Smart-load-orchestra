@@ -17,9 +17,9 @@ const (
 	// EnvAuthCredentialStore selects the interactive credential storage backend:
 	// "auto" (default: OS keychain only), "keychain", or "file" (explicit opt-in
 	// for headless hosts without an OS keychain).
-	EnvAuthCredentialStore = "CHEF_AUTH_CREDENTIAL_STORE"
+	EnvAuthCredentialStore = "CHEF_AUTH_CREDENTIAL_STORE" //nolint:gosec // constant names an environment variable or OAuth URN, not a secret
 	// EnvAuthCredentialFile overrides the path used by the opt-in file store.
-	EnvAuthCredentialFile = "CHEF_AUTH_CREDENTIAL_FILE"
+	EnvAuthCredentialFile = "CHEF_AUTH_CREDENTIAL_FILE" //nolint:gosec // constant names an environment variable or OAuth URN, not a secret
 
 	// CredentialStoreModeAuto uses the OS keychain and does not silently fall
 	// back to plaintext disk storage.
@@ -284,7 +284,7 @@ func (f *FileCredentialStore) withLock(ctx context.Context, fn func() error) err
 			return errors.New("auth: credential lock file must be a regular non-symlink file")
 		}
 	}
-	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600) //nolint:gosec // reads operator-configured credential or token file path
 	if err != nil {
 		return fmt.Errorf("auth: open credential lock file: %w", err)
 	}
@@ -382,7 +382,7 @@ func encodeSessionPayload(creds *SessionCredentials) ([]byte, error) {
 	if err := creds.Validate(); err != nil {
 		return nil, err
 	}
-	return json.Marshal(creds)
+	return json.Marshal(creds) //nolint:gosec // persisting local session credentials to 0600 file
 }
 
 func decodeSessionPayload(raw []byte) (*SessionCredentials, error) {
@@ -415,7 +415,7 @@ func acquireExclusiveFileLock(ctx context.Context, lockPath string) (func(), err
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) //nolint:gosec // reads operator-configured credential or token file path
 		if err == nil {
 			_ = f.Close()
 			return func() {

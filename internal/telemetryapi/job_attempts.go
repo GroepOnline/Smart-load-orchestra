@@ -66,7 +66,7 @@ func (s *Service) loadJobAttemptsPage(ctx context.Context, jobID, cursor string)
 		raws, next, err := reader.ListJobAttempts(ctx, jobID, cursor, s.cfg.PageLimit)
 		if err != nil {
 			if errors.Is(err, redisstore.ErrBadInput) {
-				return nil, "", fmt.Errorf("%w: %v", ErrBadRequest, err)
+				return nil, "", fmt.Errorf("%w: %w", ErrBadRequest, err)
 			}
 			return nil, "", fmt.Errorf("telemetryapi: list job attempts: %w", err)
 		}

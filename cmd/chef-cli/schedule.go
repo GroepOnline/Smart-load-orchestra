@@ -193,6 +193,7 @@ func scheduleCreateCmd(ctx context.Context, args []string, stdin io.Reader, stdo
 		return withGeneratedKeyHint(err, key, generatedKey, *dryRun)
 	}
 	body, err := readBody(res)
+	_ = res.Body.Close()
 	if err != nil {
 		return withGeneratedKeyHint(err, key, generatedKey, *dryRun)
 	}
@@ -210,7 +211,7 @@ func readSchedulePayload(path string, stdin io.Reader) ([]byte, error) {
 		}
 		r = stdin
 	} else {
-		f, err := os.Open(path)
+		f, err := os.Open(path) //nolint:gosec // CLI/server reads operator-specified file path
 		if err != nil {
 			return nil, fmt.Errorf("read schedule payload %s: %w", path, err)
 		}
@@ -292,6 +293,7 @@ func scheduleActionCmd(ctx context.Context, verb string, args []string, stdout, 
 		return withGeneratedKeyHint(err, key, generatedKey, *dryRun)
 	}
 	body, err := readBody(res)
+	_ = res.Body.Close()
 	if err != nil {
 		return withGeneratedKeyHint(err, key, generatedKey, *dryRun)
 	}
@@ -357,6 +359,7 @@ func scheduleBackfillCmd(ctx context.Context, args []string, stdout, stderr io.W
 		return withGeneratedKeyHint(err, key, generatedKey, *dryRun)
 	}
 	body, err := readBody(res)
+	_ = res.Body.Close()
 	if err != nil {
 		return withGeneratedKeyHint(err, key, generatedKey, *dryRun)
 	}
@@ -452,6 +455,7 @@ func scheduleDeleteCmd(ctx context.Context, args []string, stdout, stderr io.Wri
 		return err
 	}
 	body, err := readBody(res)
+	_ = res.Body.Close()
 	if err != nil {
 		return err
 	}

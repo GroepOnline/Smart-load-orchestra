@@ -3,6 +3,7 @@ package valkey
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 
@@ -20,7 +21,7 @@ func ParseACLRoles(raw []byte) ([]redisstore.ACLRole, error) {
 	if err := dec.Decode(&doc); err != nil {
 		return nil, fmt.Errorf("bootstrap import: valkey-acl.json: invalid JSON: %w", err)
 	}
-	if err := dec.Decode(&struct{}{}); err != io.EOF {
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("bootstrap import: valkey-acl.json: invalid JSON: trailing data")
 	}
 	if doc.SchemaVersion != 2 {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -79,7 +80,7 @@ func NewSubscriptionDispatcher(version string, resolve SecretResolver, slots red
 		slots:          slots,
 		writePin:       writePin,
 		attemptTimeout: timeout,
-		now:            time.Now,
+		now:            clock.Now,
 		randInt64N:     defaultRandInt64N,
 		sleep:          waitWithContext,
 		tokenSources:   make(map[string]cachedTokenSource),
@@ -117,7 +118,7 @@ func NewSubscriptionDispatcherWithClient(client DeliveryClient, resolve SecretRe
 		return nil, fmt.Errorf("webhook: durable dead-letter writes require a non-zero WAITAOF pin")
 	}
 	if now == nil {
-		now = time.Now
+		now = clock.Now
 	}
 	d := &SubscriptionDispatcher{
 		client:        client,
@@ -429,10 +430,10 @@ func fetchBearerToken(ctx context.Context, prep *preparedDeliveryAuth) (string, 
 	tok, err := prep.tokenSource.Token(ctx)
 	if err != nil {
 		if errors.Is(err, ErrBlockedAddress) || strings.Contains(err.Error(), ErrBlockedAddress.Error()) {
-			return "", fmt.Errorf("%w: %v", ErrBlockedAddress, err)
+			return "", fmt.Errorf("%w: %w", ErrBlockedAddress, err)
 		}
 		if errors.Is(err, ErrInvalidEndpoint) || strings.Contains(err.Error(), ErrInvalidEndpoint.Error()) {
-			return "", fmt.Errorf("%w: %v", ErrInvalidEndpoint, err)
+			return "", fmt.Errorf("%w: %w", ErrInvalidEndpoint, err)
 		}
 		return "", fmt.Errorf("%w: %w", errTokenExchange, err)
 	}

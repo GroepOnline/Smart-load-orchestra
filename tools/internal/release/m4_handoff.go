@@ -299,7 +299,7 @@ func writeM4StagingHandoffFile(outputPath string, handoff M4StagingHandoff) erro
 	}
 	raw = append(raw, '\n')
 	if dir := filepath.Dir(outputPath); dir != "" && dir != "." {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
+		if err := os.MkdirAll(dir, 0o750); err != nil {
 			return fmt.Errorf("create handoff directory %q: %w", dir, err)
 		}
 	}

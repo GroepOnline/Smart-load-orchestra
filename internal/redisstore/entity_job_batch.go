@@ -34,7 +34,7 @@ func (s *EntityStore) CreateJobBatchAdmission(ctx context.Context, tenantID stri
 	}
 	itemsJSON, err := json.Marshal(items)
 	if err != nil {
-		return fmt.Errorf("%w: encode batch items: %v", ErrBadInput, err)
+		return fmt.Errorf("%w: encode batch items: %w", ErrBadInput, err)
 	}
 	_, err = s.pin.Run(ctx, ControlJobBatchAdmission, keys, []any{s.nowMs(), tenantID, maxQueued, maxActive, string(itemsJSON)}, s.writePin)
 	return translateControl(err)

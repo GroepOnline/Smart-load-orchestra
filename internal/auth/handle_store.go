@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	sysclock "github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"io"
 	"slices"
 	"strings"
@@ -66,16 +67,16 @@ type MemoryTokenHandleStore struct {
 }
 
 // NewMemoryTokenHandleStore constructs an empty MemoryTokenHandleStore using
-// time.Now as its clock.
+// clock.Now as its clock.
 func NewMemoryTokenHandleStore() *MemoryTokenHandleStore {
-	return NewMemoryTokenHandleStoreWithClock(time.Now)
+	return NewMemoryTokenHandleStoreWithClock(sysclock.Now)
 }
 
 // NewMemoryTokenHandleStoreWithClock constructs an empty MemoryTokenHandleStore
-// using clock (defaulting to time.Now when nil).
+// using clock (defaulting to clock.Now when nil).
 func NewMemoryTokenHandleStoreWithClock(clock func() time.Time) *MemoryTokenHandleStore {
 	if clock == nil {
-		clock = time.Now
+		clock = sysclock.Now
 	}
 	return &MemoryTokenHandleStore{
 		clock:   clock,
@@ -87,7 +88,7 @@ func (m *MemoryTokenHandleStore) now() time.Time {
 	if m.clock != nil {
 		return m.clock()
 	}
-	return time.Now()
+	return sysclock.Now()
 }
 
 // Put stores sealed bytes for (attemptID, handleID) with the given TTL.

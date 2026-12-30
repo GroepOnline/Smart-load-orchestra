@@ -1,4 +1,4 @@
-package bootstrap
+package valkey
 
 import (
 	"encoding/json"
@@ -14,7 +14,7 @@ import (
 func TestCanonicalValkeyACLPushFabricGrants(t *testing.T) {
 	t.Parallel()
 
-	raw, err := os.ReadFile(filepath.Join("..", "..", "configs", "valkey-acl.json"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "configs", "valkey-acl.json"))
 	if err != nil {
 		t.Fatalf("read configs/valkey-acl.json: %v", err)
 	}

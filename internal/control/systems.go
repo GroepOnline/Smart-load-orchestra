@@ -246,7 +246,7 @@ func (s *systemService) recoverSystemTransition(ctx context.Context, opts Mutate
 	}
 	preRev, err := strconv.ParseInt(parts[1], 10, 64)
 	if err != nil {
-		return out, false, nil
+		return out, false, nil //nolint:nilerr // unparseable replay token treated as not-found
 	}
 	sys, curRev, err := getEntity[domain.System](ctx, s.svc, domain.KindSystem, id)
 	if err != nil {

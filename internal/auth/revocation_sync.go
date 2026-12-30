@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"log/slog"
 	"sync"
 	"time"
@@ -65,7 +66,7 @@ func NewRevocationSyncer(cfg RevocationSyncConfig) (*RevocationSyncer, error) {
 	}
 	nowFn := cfg.Now
 	if nowFn == nil {
-		nowFn = time.Now
+		nowFn = clock.Now
 	}
 	return &RevocationSyncer{
 		store:          cfg.Store,

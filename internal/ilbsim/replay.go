@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -113,7 +114,7 @@ func LoadReplayBundle(r io.Reader) (ReplayBundle, error) {
 
 // LoadReplayBundleFile opens and parses a JSONL replay bundle from path.
 func LoadReplayBundleFile(path string) (ReplayBundle, error) {
-	fh, err := os.Open(path)
+	fh, err := os.Open(path) //nolint:gosec // reads validated or operator-configured file path
 	if err != nil {
 		return ReplayBundle{}, fmt.Errorf("open replay bundle %s: %w", path, err)
 	}
@@ -308,7 +309,7 @@ func replayJobStep(
 		NowMs:   rec.TimestampMs,
 	})
 	if schedErr != nil {
-		if ae, ok := schedErr.(*ilb.AdmissionError); ok {
+		if ae, ok := errors.AsType[*ilb.AdmissionError](schedErr); ok {
 			res.Admissions++
 			reason := "admission"
 			if len(ae.Reasons) > 0 {

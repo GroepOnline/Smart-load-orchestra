@@ -3,6 +3,7 @@ package ilbopt
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -46,7 +47,7 @@ func ParseConfig(raw []byte) (Config, error) {
 		return Config{}, fmt.Errorf("decode optimizer config: %w", err)
 	}
 	var trailing any
-	if err := dec.Decode(&trailing); err != io.EOF {
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
 		return Config{}, fmt.Errorf("decode optimizer config: unexpected trailing data")
 	}
 	if fc.SchemaVersion != 1 {
@@ -68,7 +69,7 @@ func ParseConfig(raw []byte) (Config, error) {
 
 // LoadConfig reads, decodes, and validates an optimizer configuration JSON file.
 func LoadConfig(path string) (Config, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) //nolint:gosec // reads validated or operator-configured file path
 	if err != nil {
 		return Config{}, fmt.Errorf("read optimizer config %s: %w", path, err)
 	}

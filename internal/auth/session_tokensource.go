@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	sysclock "github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"io"
 	"math"
 	"net/http"
@@ -72,7 +73,7 @@ func NewSessionTokenSource(cfg SessionTokenSourceConfig) (*SessionTokenSource, e
 	}
 	clock := cfg.Clock
 	if clock == nil {
-		clock = time.Now
+		clock = sysclock.Now
 	}
 	return &SessionTokenSource{
 		store:       cfg.Store,
