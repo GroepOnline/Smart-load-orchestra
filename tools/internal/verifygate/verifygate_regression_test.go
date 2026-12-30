@@ -133,3 +133,106 @@ func envWithPrependedPath(dir string) []string {
 	}
 	return env
 }
+
+func TestScanFilesForPatternsPEMPrivateKeyDetection(t *testing.T) {
+	begin := "-----BEGIN "
+	end := "-----END "
+	fakeBody := "MC4CAQAwBQYDK2VwBCIEINTuctv5E1hK1bbY8fdp+K06/nwoy/HU++CXqI9EdVhC"
+
+	rejected := []struct {
+		name    string
+		content string
+	}{
+		{
+			name:    "multiline-pkcs8",
+			content: begin + "PRIVATE KEY-----\n" + fakeBody + "\n" + end + "PRIVATE KEY-----\n",
+		},
+		{
+			name:    "multiline-encrypted-rsa",
+			content: begin + "RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0123456789ABCDEF\n\n" + fakeBody + "\n" + end + "RSA PRIVATE KEY-----\n",
+		},
+		{
+			name:    "multiline-openssh",
+			content: begin + "OPENSSH PRIVATE KEY-----\n" + fakeBody + "\n" + end + "OPENSSH PRIVATE KEY-----\n",
+		},
+		{
+			name:    "multiline-pgp-block",
+			content: begin + "PGP PRIVATE KEY BLOCK-----\nVersion: GnuPG v2\n\n" + fakeBody + "\n" + end + "PGP PRIVATE KEY BLOCK-----\n",
+		},
+		{
+			name:    "multiline-truncated-without-end",
+			content: begin + "EC PRIVATE KEY-----\n" + fakeBody + "\n",
+		},
+		{
+			name:    "multiline-concatenated-string",
+			content: "const k = \"" + begin + "PRIVATE KEY-----\\n\" +\n\t\"" + fakeBody + "\\n\" +\n\t\"" + end + "PRIVATE KEY-----\\n\";\n",
+		},
+		{
+			name:    "multiline-inline-end-on-body-line",
+			content: begin + "PRIVATE KEY-----\n" + fakeBody + end + "PRIVATE KEY-----\n",
+		},
+		{
+			name:    "singleline-escaped-newlines",
+			content: "KEY=\"" + begin + "PRIVATE KEY-----\\n" + fakeBody + "\\n" + end + "PRIVATE KEY-----\\n\"\n",
+		},
+		{
+			name:    "singleline-space-separated",
+			content: "KEY=\"" + begin + "EC PRIVATE KEY----- " + fakeBody + " " + end + "EC PRIVATE KEY-----\"\n",
+		},
+		{
+			name:    "singleline-encrypted-armor",
+			content: "KEY=\"" + begin + "RSA PRIVATE KEY-----\\nProc-Type: 4,ENCRYPTED\\n\\n" + fakeBody + "\\n" + end + "RSA PRIVATE KEY-----\"\n",
+		},
+	}
+
+	for _, tc := range rejected {
+		t.Run("reject_"+tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.WriteFile(filepath.Join(root, "fixture.txt"), []byte(tc.content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			err := scanFilesForPatterns(root, []string{"fixture.txt"})
+			if err == nil || !strings.Contains(err.Error(), "potential hardcoded secret") {
+				t.Fatalf("expected hardcoded secret failure for %s, got %v", tc.name, err)
+			}
+		})
+	}
+
+	allowed := []struct {
+		name    string
+		content string
+	}{
+		{
+			name:    "dpop-pem-regex-matcher",
+			content: "const match = pem.match(/" + begin + "PRIVATE KEY-----([\\s\\S]+?)" + end + "PRIVATE KEY-----/);\n",
+		},
+		{
+			name:    "dpop-ephemeral-test-template",
+			content: "const pem = `" + begin + "PRIVATE KEY-----\\n${Buffer.from(pkcs8).toString(\"base64\")}\\n" + end + "PRIVATE KEY-----\\n`;\n",
+		},
+		{
+			name:    "multiline-ephemeral-template",
+			content: "const pem = `" + begin + "PRIVATE KEY-----\n${Buffer.from(pkcs8).toString(\"base64\")}\n" + end + "PRIVATE KEY-----`;\n",
+		},
+		{
+			name:    "go-sprintf-template",
+			content: "pem := fmt.Sprintf(\"" + begin + "PRIVATE KEY-----\\n%s\\n" + end + "PRIVATE KEY-----\\n\", b64)\n",
+		},
+		{
+			name:    "empty-pem-markers",
+			content: begin + "PRIVATE KEY-----\n\n" + end + "PRIVATE KEY-----\n",
+		},
+	}
+
+	for _, tc := range allowed {
+		t.Run("allow_"+tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.WriteFile(filepath.Join(root, "fixture.txt"), []byte(tc.content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := scanFilesForPatterns(root, []string{"fixture.txt"}); err != nil {
+				t.Fatalf("unexpected false positive for %s: %v", tc.name, err)
+			}
+		})
+	}
+}
