@@ -4,6 +4,44 @@
 
 ## Configuration
 
+### Interactive OAuth login (recommended for human operators)
+
+Human operators can authenticate interactively via OAuth 2.1 PKCE (browser) or RFC 8628 device authorization (`--device`), inspect active credentials with `auth status`, and revoke/clear cached sessions with `logout`:
+
+```bash
+export CHEF_CONTROL_ENDPOINT=https://orchestra.chefgroep.online
+
+# Browser OAuth 2.1 PKCE login (stores session in the OS keychain by default)
+chef-cli login
+
+# Headless / SSH device-code flow (prints verification URI + user code)
+chef-cli login --device --allow-file-store
+
+# Inspect active authentication source and session metadata (never prints tokens)
+chef-cli auth status
+chef-cli auth status --json
+
+# Revoke tokens at /oauth/revoke and remove the stored session (--local-only skips revocation)
+chef-cli logout
+```
+
+Headless flags and environment variables:
+
+- `--no-browser`: print the authorization URL without attempting to open a system browser.
+- `--credential-store <auto|keychain|file>` (env `CHEF_AUTH_CREDENTIAL_STORE`, default `auto`): select the credential storage backend.
+- `--allow-file-store`: explicitly allow `0600` file fallback on headless hosts without an OS keychain (or set `CHEF_AUTH_CREDENTIAL_STORE=file`).
+- `--credential-file <path>` (env `CHEF_AUTH_CREDENTIAL_FILE`): override the credential file path when using the file store.
+- `CHEF_AUTH_ISSUER` (flag `--issuer`, default `https://auth.chefgroep.online`): OAuth 2.1 issuer origin for interactive `login`, `logout`, and `auth status`.
+
+`chef-cli` resolves credentials in strict precedence order:
+
+1. `CHEF_AUTH_TOKEN_URL` (M2M OAuth `private_key_jwt` or `client_credentials`)
+2. `CHEF_AUTH_CREDENTIAL_HELPER` (external exec JSON helper)
+3. `CHEF_AUTH_TOKEN` (static bearer token)
+4. Stored interactive OAuth session (OS keychain or `0600` file store)
+
+When `CHEF_AUTH_TOKEN_URL`, `CHEF_AUTH_CREDENTIAL_HELPER`, or `CHEF_AUTH_TOKEN` is set in the shell environment, it overrides any cached interactive session.
+
 ### OAuth `private_key_jwt` (preferred for production)
 
 Machine-to-machine authentication uses the shared OAuth `TokenSource` with automatic token refresh whenever `CHEF_AUTH_TOKEN_URL` is set (see [`docs/ci03/deployment-contract-and-recovery-drill.md`](../ci03/deployment-contract-and-recovery-drill.md)). `private_key_jwt` is preferred for production; `client_credentials` (`CHEF_AUTH_CLIENT_SECRET_FILE` or `CHEF_AUTH_CLIENT_SECRET`) is also supported:
@@ -60,9 +98,12 @@ chef-cli artifacts download <attempt-id> --path reports/junit.xml --output ./art
 chef-cli dlq list <subscription-id>
 chef-cli dlq replay <subscription-id> --event-id <event-id> --dry-run
 chef-cli approval list
+chef-cli approval list --status pending --limit 20 --table
 chef-cli approval <approval-id>
 chef-cli approval approve <approval-id> --if-match rev-<revision>
+chef-cli approval approve <approval-id> --if-match rev-<revision> --idempotency-key <key> --yes
 chef-cli approval reject <approval-id> --if-match rev-<revision>
+chef-cli approval reject <approval-id> --if-match rev-<revision> --idempotency-key <key> --yes
 chef-cli enrollment list --status pending
 chef-cli enrollment <enrollment-id>
 chef-cli enrollment approve <enrollment-id> --system-id <system-id> --preflight
