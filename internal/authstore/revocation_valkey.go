@@ -286,10 +286,10 @@ func (s *ValkeyRevocationStore) Snapshot(ctx context.Context) (auth.RevocationSn
 	}
 	pipe := client.Pipeline()
 	epochCmd := pipe.Get(opCtx, RevocationEpochKey)
+	streamHeadCmd := pipe.XRevRangeN(opCtx, RevocationChangesKey, "+", "-", 1)
 	subjectsCmd := pipe.HGetAll(opCtx, RevocationSubjectsKey)
 	resumedCmd := pipe.HGetAll(opCtx, RevocationResumedKey)
 	jtisCmd := pipe.HGetAll(opCtx, RevocationJTIsKey)
-	streamHeadCmd := pipe.XRevRangeN(opCtx, RevocationChangesKey, "+", "-", 1)
 	_, _ = pipe.Exec(opCtx)
 
 	epoch, err := parseEpochCmd(epochCmd)

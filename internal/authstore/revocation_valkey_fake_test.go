@@ -43,6 +43,7 @@ type fakeRevocationValkey struct {
 	failRead       error
 	failSet        error
 	onXRange       func(call int) error
+	onHGetAll      func(key string)
 	lastPin        redisstore.Pin
 	hgetallCount   int
 	xrangeCount    int
@@ -122,6 +123,7 @@ func (f *fakeRevocationValkey) dispatchRESP(conn net.Conn, cmd []string) {
 	case "HGETALL":
 		f.mu.Lock()
 		failErr := f.failRead
+		onHGetAll := f.onHGetAll
 		f.hgetallCount++
 		var src map[string]string
 		switch cmd[1] {
@@ -137,6 +139,9 @@ func (f *fakeRevocationValkey) dispatchRESP(conn net.Conn, cmd []string) {
 			pairs = append(pairs, k, v)
 		}
 		f.mu.Unlock()
+		if onHGetAll != nil {
+			onHGetAll(cmd[1])
+		}
 		if failErr != nil {
 			_, _ = conn.Write([]byte("-ERR " + failErr.Error() + "\r\n"))
 			return

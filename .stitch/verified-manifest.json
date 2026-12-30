@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "ccf43677c771a6324763c9eed11058ec29dde597",
   "base_tree_sha": "9efdd029b5b27bca0dc45bccaab03e7e254bb870",
-  "diff_digest_sha256": "6606bb801593279f26a212380a2234972948b288c1cf0074dbdc8cd5a8a6f79a",
+  "diff_digest_sha256": "466a57e5db5063ef6e44db046ca02444cc6a7a91cb0980b5531837ab56cc13e2",
   "checks": [
     "verify-gate"
   ],
@@ -440,7 +440,7 @@
     {
       "path": "internal/authstore/revocation_delta_test.go",
       "status": "A",
-      "sha256": "8d032ad4f1d428b4133f7bd7a3f86a605a58fa74bd855d5c441054dd4c7e7cfc"
+      "sha256": "be83bbdd9e07289218ed20ee752579183e6337a77d0a2ef85eb03315bfa43d3f"
     },
     {
       "path": "internal/authstore/revocation_sync_edge_test.go",
@@ -450,7 +450,7 @@
     {
       "path": "internal/authstore/revocation_valkey.go",
       "status": "A",
-      "sha256": "5ee931299bf565d5ca8400230be92c86cd223c82ebac28d67c8792807bd83da6"
+      "sha256": "9cad119f1be62aff8fc544c35979441803e0abfa2cdce52093410403867a2456"
     },
     {
       "path": "internal/authstore/revocation_valkey_fake_stream_test.go",
@@ -460,7 +460,7 @@
     {
       "path": "internal/authstore/revocation_valkey_fake_test.go",
       "status": "A",
-      "sha256": "f4439d6b5ef5bfb61e6ba837a1063a209db5d0f9e2893b3c0a3e12d7b19071a9"
+      "sha256": "94a47b3d9a67e3ecc1fdce53a5e79eb9336f06695f2d251273e701c583084f4c"
     },
     {
       "path": "internal/authstore/revocation_valkey_parity_test.go",

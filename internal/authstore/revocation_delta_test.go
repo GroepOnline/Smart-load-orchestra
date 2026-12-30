@@ -367,3 +367,69 @@ func TestRevocationDenylistApplyDeltaOrderingEvictionAndPruning(t *testing.T) {
 		t.Fatalf("expected expired entries pruned leaving len=1, got len=%d", d.Len())
 	}
 }
+
+func TestValkeySnapshotReadsStreamHeadBeforeHashes(t *testing.T) {
+	now := time.Date(2026, 8, 1, 14, 0, 0, 0, time.UTC)
+	nowFn := func() time.Time { return now }
+
+	fakeValkey := newFakeRevocationValkey(t, nowFn)
+	store, err := NewValkeyRevocationStore(ValkeyRevocationConfig{
+		Slots:         fakeValkey,
+		WritePin:      redisstore.Pin{Local: 1, Timeout: time.Second},
+		MaxEntries:    64,
+		ChangesMaxLen: 64,
+		Timeout:       time.Second,
+		Now:           nowFn,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	if _, ok, _, err := store.RevokeSubjectAt(ctx, "sub_before", 10*time.Minute, now); err != nil || !ok {
+		t.Fatalf("seed revoke: ok=%v err=%v", ok, err)
+	}
+
+	// Simulate a concurrent revocation landing immediately after HGETALL of subjects.
+	// Because Snapshot reads the stream head before HGETALL, StreamID must remain at
+	// or before the subjects snapshot so ReadChanges replays the concurrent revocation.
+	interleaved := false
+	fakeValkey.mu.Lock()
+	fakeValkey.onHGetAll = func(key string) {
+		if key != RevocationSubjectsKey || interleaved {
+			return
+		}
+		interleaved = true
+		_, _, _, _ = store.RevokeSubjectAt(ctx, "sub_concurrent", 10*time.Minute, now.Add(time.Second))
+	}
+	fakeValkey.mu.Unlock()
+
+	snap, err := store.Snapshot(ctx)
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	if !interleaved {
+		t.Fatal("expected concurrent revocation hook to run during Snapshot")
+	}
+	if _, present := snap.Subjects["sub_concurrent"]; present {
+		t.Fatal("expected sub_concurrent to be absent from subjects hash read before hook")
+	}
+
+	events, _, gap, err := store.ReadChanges(ctx, snap.StreamID, 10)
+	if err != nil {
+		t.Fatalf("ReadChanges after Snapshot: %v", err)
+	}
+	if gap {
+		t.Fatal("unexpected stream gap reading changes after Snapshot")
+	}
+	found := false
+	for _, ev := range events {
+		if ev.Op == auth.RevocationOpSubjectSet && ev.Key == "sub_concurrent" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("delta consumer missed concurrent revocation after Snapshot; streamID=%q events=%+v", snap.StreamID, events)
+	}
+}
