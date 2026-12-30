@@ -8,14 +8,14 @@ import (
 // ActiveAttemptCandidate describes one live attempt in the target pool that may
 // be considered for graceful preemption.
 type ActiveAttemptCandidate struct {
-	AttemptID       string
-	JobID           string
-	SystemID        string
-	TenantID        string
-	Priority        int64
-	HandoffMode     string
-	StartedAtMs     int64
-	PreemptionCount int64
+	AttemptID         string
+	JobID             string
+	SystemID          string
+	TenantID          string
+	Priority          int64
+	HandoffMode       string
+	StartedAtMs       int64
+	PreemptionCount   int64
 	AlreadyCancelling bool
 }
 

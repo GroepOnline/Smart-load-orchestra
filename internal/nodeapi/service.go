@@ -210,15 +210,15 @@ type CredentialHandleRevoker interface {
 // the control-plane entity store. Presigner and Credentials are optional; when
 // nil, the corresponding Plane 2 routes fail closed with ErrNotImplemented.
 type Dependencies struct {
-	Entities          domain.EntityStore
-	Outbox            domain.EventOutbox
-	Store             *redisstore.Store
-	Slots             redisstore.SlotClientProvider
-	Idempotency       *redisstore.IdempotencyStore
-	Tickets           wsticket.Store
-	Presigner         ArtifactPresigner
-	ArtifactVerifier  ArtifactVerifier
-	DownloadPresigner telemetryapi.ArtifactDownloadPresigner
+	Entities           domain.EntityStore
+	Outbox             domain.EventOutbox
+	Store              *redisstore.Store
+	Slots              redisstore.SlotClientProvider
+	Idempotency        *redisstore.IdempotencyStore
+	Tickets            wsticket.Store
+	Presigner          ArtifactPresigner
+	ArtifactVerifier   ArtifactVerifier
+	DownloadPresigner  telemetryapi.ArtifactDownloadPresigner
 	Credentials        DynamicCredentialBroker
 	Clock              domain.Clock
 	IDs                *domain.ULIDGenerator

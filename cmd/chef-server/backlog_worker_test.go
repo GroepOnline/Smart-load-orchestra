@@ -14,8 +14,7 @@ func TestControlBacklogLeaseKeyAndEventDrivenWake(t *testing.T) {
 		t.Fatalf("KeyControlBacklog %q is not a valid workerlease key", workerlease.KeyControlBacklog)
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	workers := newBackgroundWorkerGroup(ctx)
 	wakeCh := make(chan struct{}, 1)
 	var runs atomic.Int64

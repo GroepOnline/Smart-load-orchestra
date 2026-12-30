@@ -223,6 +223,10 @@ func (s *reconciliationService) reconcileCanonicalJob(ctx context.Context, att A
 			return err
 		}
 	}
+	return s.persistTerminalCanonicalJob(ctx, job, revision, att)
+}
+
+func (s *reconciliationService) persistTerminalCanonicalJob(ctx context.Context, job domain.Job, revision int64, att Attempt) error {
 	expected := domain.JobState(att.State)
 	oldAdmissionClass := nodeJobAdmissionClass(job.State)
 	if err := advanceJobTerminalLifecycle(&job, att); err != nil {
