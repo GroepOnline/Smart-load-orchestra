@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "ccf43677c771a6324763c9eed11058ec29dde597",
   "base_tree_sha": "9efdd029b5b27bca0dc45bccaab03e7e254bb870",
-  "diff_digest_sha256": "3212432e2de6a684d10cdf83abdf9d73e2e76475a54c4a380bfef05faaad054d",
+  "diff_digest_sha256": "936d5663077f6004d0e4398eb5fa8f6d85bc62852018c53ca20f6b886555c9b1",
   "checks": [
     "verify-gate"
   ],
@@ -1693,6 +1693,16 @@
       "sha256": "a73390b69680a86485219234c5a8c15baa96091b36ab0ed8da6278ce63230e70"
     },
     {
+      "path": "tools/cmd/slo-tool/cmd_bench_report.go",
+      "status": "M",
+      "sha256": "b248909b7c6a8d66d5404cf355615e0f601525c684926bc523f499d2a59c70bb"
+    },
+    {
+      "path": "tools/cmd/slo-tool/cmd_bench_report_test.go",
+      "status": "M",
+      "sha256": "5eac491f2c5bec0334cfd95349ee4f09e13dddfdb56e2f54a5f4b5e0ff81a0e7"
+    },
+    {
       "path": "tools/cmd/slo-tool/cmd_lua_scripts.go",
       "status": "M",
       "sha256": "0debb2eb09a33de7fdd143861551e197609f77765c6cfefec60dc27ad97d1ce1"
@@ -1725,7 +1735,12 @@
     {
       "path": "tools/internal/benchsuite/suite.go",
       "status": "M",
-      "sha256": "8bf8f6332bd7f12f25efe466caa95a08b2d7acd5fdd8834a4f2c897c451bcee8"
+      "sha256": "293a5e8351b12149ab41468624942d53168d0c29ca001d45a8ac51a98f2820a7"
+    },
+    {
+      "path": "tools/internal/benchsuite/suite_test.go",
+      "status": "M",
+      "sha256": "be0c96b41e64068d50ef6cbc11b14708e933609eb3d367fa1b38bead00bd7348"
     },
     {
       "path": "tools/internal/ci03/catalog.go",

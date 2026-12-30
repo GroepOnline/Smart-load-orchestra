@@ -49,6 +49,58 @@ func TestDefaultPlanesCoversAllPlanes(t *testing.T) {
 	if len(planes) < 10 {
 		t.Fatalf("expected >= 10 Orchestra planes, got %d", len(planes))
 	}
+	wantAuthPkgs := map[string]bool{
+		"./internal/auth":      false,
+		"./internal/authstore": false,
+		"./pkg/auth":           false,
+	}
+	for _, p := range planes {
+		if p.Plane == "auth" {
+			if _, ok := wantAuthPkgs[p.Package]; ok {
+				wantAuthPkgs[p.Package] = true
+			}
+		}
+	}
+	for pkg, seen := range wantAuthPkgs {
+		if !seen {
+			t.Fatalf("DefaultPlanes missing auth package %q", pkg)
+		}
+	}
+}
+
+func TestRunAuthPlaneCoversPkgAuthAndAuthStore(t *testing.T) {
+	var authPlanes []PlaneSpec
+	for _, p := range DefaultPlanes() {
+		if p.Plane == "auth" {
+			authPlanes = append(authPlanes, p)
+		}
+	}
+	metrics, err := Run(RunOptions{
+		Dir:       "../../..",
+		Planes:    authPlanes,
+		Filter:    "^(BenchmarkOAuthTokenSourceSingleFlight|BenchmarkRevocationDenylistReplaceSnapshot4096)$",
+		BenchTime: "1x",
+		Count:     1,
+	})
+	if err != nil {
+		t.Fatalf("Run(auth): %v", err)
+	}
+	seen := make(map[string]bool, len(metrics))
+	for _, m := range metrics {
+		if m.Plane != "auth" {
+			t.Fatalf("expected plane=auth, got %+v", m)
+		}
+		seen[m.Name] = true
+	}
+	for _, want := range []string{
+		"BenchmarkOAuthTokenSourceSingleFlight/cached_parallel",
+		"BenchmarkOAuthTokenSourceSingleFlight/singleflight_refresh_parallel",
+		"BenchmarkRevocationDenylistReplaceSnapshot4096",
+	} {
+		if !seen[want] {
+			t.Fatalf("missing expected auth benchmark %q; got %+v", want, metrics)
+		}
+	}
 }
 
 func TestRunSinglePlane(t *testing.T) {

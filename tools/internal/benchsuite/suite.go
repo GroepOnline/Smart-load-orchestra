@@ -26,6 +26,8 @@ type PlaneSpec struct {
 func DefaultPlanes() []PlaneSpec {
 	return []PlaneSpec{
 		{Plane: "auth", Package: "./internal/auth"},
+		{Plane: "auth", Package: "./internal/authstore"},
+		{Plane: "auth", Package: "./pkg/auth"},
 		{Plane: "control", Package: "./internal/control"},
 		{Plane: "ilb", Package: "./internal/ilb"},
 		{Plane: "ilbsim", Package: "./internal/ilbsim"},
