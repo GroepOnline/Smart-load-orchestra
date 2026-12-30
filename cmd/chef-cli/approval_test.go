@@ -630,10 +630,15 @@ func TestApprovalValidationAndHelp(t *testing.T) {
 		for _, want := range []string{
 			"chef-cli approval <approvalId>",
 			"chef-cli approval get",
-			"chef-cli approval list",
+			"chef-cli approval list [--status <pending|approved|rejected>] [--cursor <cursor>] [--limit <n>] [--table] [--endpoint <url>]",
 			"chef-cli approval create",
-			"chef-cli approval approve",
-			"chef-cli approval reject",
+			"chef-cli approval approve <approvalId> [--if-match <rev>] [--idempotency-key <key>] [--yes] [--dry-run] [--endpoint <url>]",
+			"chef-cli approval reject <approvalId> [--if-match <rev>] [--idempotency-key <key>] [--yes] [--dry-run] [--endpoint <url>]",
+			"--status",
+			"--limit",
+			"--table",
+			"--idempotency-key",
+			"--yes",
 		} {
 			if !strings.Contains(out, want) {
 				t.Errorf("run(%v) stdout missing %q:\n%s", args, want, out)

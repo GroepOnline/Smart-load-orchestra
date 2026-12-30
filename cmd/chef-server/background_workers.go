@@ -160,6 +160,7 @@ func startServeMaintenanceWorkers(ctx context.Context, logger *slog.Logger, hand
 	workers := newBackgroundWorkerGroup(ctx)
 	startMutationJournalMaintenance(workers, logger, handlers)
 	startControlBacklogDispatcher(workers, logger, handlers)
+	startILBPolicySyncWorker(workers, handlers)
 	startScheduleTickerMaintenance(workers, logger, handlers)
 	startNodeReaperMaintenance(workers, logger, handlers)
 	startSnapshotPushMaintenance(workers, logger, handlers)
@@ -172,6 +173,16 @@ func startServeMaintenanceWorkers(ctx context.Context, logger *slog.Logger, hand
 		runLeasedPeriodicWorker(workers, "retention_maintenance", workerlease.KeyControlRetention, s.Interval(), handlers.workerLeaseWindow, handlers.workerLeaseStore, logger, s.RunPass)
 	}
 	return workers
+}
+
+func startILBPolicySyncWorker(workers *backgroundWorkerGroup, handlers planeHandlers) {
+	if workers == nil || handlers.controlService == nil {
+		return
+	}
+	interval := handlers.controlMaintenanceInterval
+	workers.Go("ilb_policy_sync", func(workerCtx context.Context) {
+		handlers.controlService.RunILBPolicySync(workerCtx, interval)
+	})
 }
 
 func initSharedPlaneStores(handlers *planeHandlers, controlConfig string, pin redisstore.SlotClientProvider) error {
@@ -226,60 +237,11 @@ func runLeasedPeriodicWorker(
 	logger *slog.Logger,
 	pass func(context.Context),
 ) {
-	if workers == nil || pass == nil || interval < time.Millisecond {
-		return
-	}
-	if leaseStore == nil {
-		workers.Go(name, func(ctx context.Context) {
-			runPeriodicWorker(ctx, interval, pass)
-		})
-		return
-	}
-	coord, err := workerlease.New(leaseStore, workerlease.Config{
-		Key:         leaseKey,
-		HolderID:    workerlease.NewHolderID("chef-server"),
-		LeaseWindow: resolveWorkerLeaseWindow(interval, leaseWindow),
-		Clock:       systemClock{},
-		Logger:      logger,
-	})
-	if err != nil {
-		if logger != nil {
-			logger.Error("worker lease initialization failed", "worker", name, "lease_key", leaseKey, "error", err)
-		}
-		return
-	}
-	workers.Go(name, func(ctx context.Context) {
-		defer func() {
-			releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-			defer cancel()
-			if err := coord.Release(releaseCtx); err != nil && logger != nil {
-				logger.Warn("worker lease release failed", "worker", name, "lease_key", leaseKey, "error", err)
-			}
-		}()
-		runPeriodicWorker(ctx, interval, func(callCtx context.Context) {
-			coord.RunIfLeader(callCtx, pass)
-		})
-	})
+	runLeasedEventWorker(workers, name, leaseKey, interval, nil, leaseWindow, leaseStore, logger, pass)
 }
 
 func runPeriodicWorker(ctx context.Context, interval time.Duration, pass func(context.Context)) {
-	if ctx.Err() != nil {
-		return
-	}
-	pass(ctx)
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			if ctx.Err() != nil {
-				return
-			}
-			pass(ctx)
-		}
-	}
+	workerlease.RunEventLoop(ctx, interval, nil, pass)
 }
 
 func startMutationJournalMaintenance(workers *backgroundWorkerGroup, logger *slog.Logger, handlers planeHandlers) {
@@ -389,7 +351,13 @@ func runLeasedEventWorker(workers *backgroundWorkerGroup, name, leaseKey string,
 		return
 	}
 	if leaseStore == nil {
-		workers.Go(name, func(ctx context.Context) { workerlease.RunEventLoop(ctx, fallbackInterval, wakeCh, pass) })
+		workers.Go(name, func(ctx context.Context) {
+			if wakeCh == nil {
+				runPeriodicWorker(ctx, fallbackInterval, pass)
+				return
+			}
+			workerlease.RunEventLoop(ctx, fallbackInterval, wakeCh, pass)
+		})
 		return
 	}
 	coord, err := workerlease.New(leaseStore, workerlease.Config{

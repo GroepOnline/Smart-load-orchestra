@@ -51,10 +51,13 @@ func TestILBPolicyHTTPStagePromoteRollback(t *testing.T) {
 		t.Fatal("expected error for empty body when allowEmpty=false")
 	}
 
-	// Verify writeILBPolicyJSON sets ETag and JSON payload.
+	// Verify writeILBPolicyJSON sets ETag and JSON payload including cluster sync metadata.
 	rec := httptest.NewRecorder()
+	syncedAt := now
 	writeILBPolicyJSON(rec, 7, controlsvc.ILBPolicyStatus{
 		PolicyRevision: 7,
+		SyncedRevision: 7,
+		LastSyncedAt:   &syncedAt,
 		ActivePolicy:   ilbsim.DefaultPolicy(),
 	})
 	if rec.Code != http.StatusOK || rec.Header().Get("ETag") != `"rev-7"` {
@@ -64,8 +67,8 @@ func TestILBPolicyHTTPStagePromoteRollback(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &decoded); err != nil {
 		t.Fatalf("unmarshal response: %v", err)
 	}
-	if decoded.PolicyRevision != 7 {
-		t.Fatalf("decoded PolicyRevision=%d, want 7", decoded.PolicyRevision)
+	if decoded.PolicyRevision != 7 || decoded.SyncedRevision != 7 || decoded.LastSyncedAt == nil || !decoded.LastSyncedAt.Equal(now) {
+		t.Fatalf("decoded status=%+v, want PolicyRevision=7 SyncedRevision=7 LastSyncedAt=%s", decoded, now)
 	}
 
 	// Verify auth middleware + mountILBPolicyRoutes rejects unauthenticated requests.

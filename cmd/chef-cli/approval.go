@@ -40,10 +40,10 @@ func approvalUsage(w io.Writer) {
 	_, _ = fmt.Fprint(w, `Usage:
   chef-cli approval <approvalId> [--endpoint <url>]
   chef-cli approval get <approvalId> [--endpoint <url>]
-  chef-cli approval list [--cursor <cursor>] [--endpoint <url>]
+  chef-cli approval list [--status <pending|approved|rejected>] [--cursor <cursor>] [--limit <n>] [--table] [--endpoint <url>]
   chef-cli approval create --action <systems:delete|budgets:increase|deploy:prod|dlq:replay> --resource-id <id> [--idempotency-key <key>] [--dry-run] [--endpoint <url>]
-  chef-cli approval approve <approvalId> [--if-match <rev>] [--dry-run] [--endpoint <url>]
-  chef-cli approval reject <approvalId> [--if-match <rev>] [--dry-run] [--endpoint <url>]
+  chef-cli approval approve <approvalId> [--if-match <rev>] [--idempotency-key <key>] [--yes] [--dry-run] [--endpoint <url>]
+  chef-cli approval reject <approvalId> [--if-match <rev>] [--idempotency-key <key>] [--yes] [--dry-run] [--endpoint <url>]
 `)
 }
 

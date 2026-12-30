@@ -22,4 +22,5 @@ func (s *EntityStore) initCollaborators() {
 	s.poolScheduleIndexStore = poolScheduleIndexStore{store: s}
 	s.poolBacklogStore = poolBacklogStore{store: s}
 	s.tenantQuotaIndexStore = tenantQuotaIndexStore{store: s}
+	s.ilbPolicyStore = ilbPolicyStore{store: s}
 }

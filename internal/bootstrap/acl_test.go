@@ -471,3 +471,33 @@ func TestCanonicalACLRolesCoverAuthRevocation(t *testing.T) {
 		}
 	}
 }
+
+func TestCanonicalControlACLCoversILBPolicyPubSub(t *testing.T) {
+	raw, err := os.ReadFile("../../configs/valkey-acl.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	roles, err := bootstrap.ParseACLRoles(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var control *redisstore.ACLRole
+	for i := range roles {
+		if roles[i].Name == "acl_control" {
+			control = &roles[i]
+		}
+	}
+	if control == nil {
+		t.Fatal("acl_control missing")
+	}
+	cmds := aclTokenSet(control.Commands)
+	for _, req := range []string{"+publish", "+subscribe", "+unsubscribe"} {
+		if !cmds[req] {
+			t.Errorf("acl_control missing ILB Pub/Sub command %q", req)
+		}
+	}
+	channels := aclTokenSet(control.ChannelPatterns)
+	if !channels["&{tenant:ctl-ilb-policy}:*"] {
+		t.Errorf("acl_control channel_patterns=%q missing &{tenant:ctl-ilb-policy}:*", control.ChannelPatterns)
+	}
+}
