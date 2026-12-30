@@ -20,4 +20,5 @@ func (s *EntityStore) initCollaborators() {
 	s.journalProjectionStore = journalProjectionStore{store: s}
 	s.poolScheduleIndexStore = poolScheduleIndexStore{store: s}
 	s.tenantQuotaIndexStore = tenantQuotaIndexStore{store: s}
+	s.ilbPolicyStore = ilbPolicyStore{store: s}
 }

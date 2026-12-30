@@ -96,3 +96,24 @@ func TestBootstrapKey(t *testing.T) {
 		t.Fatal("expected bad key error")
 	}
 }
+
+func TestACLSetUserRuleChannelPatternsAndValidation(t *testing.T) {
+	role := ACLRole{
+		Name:            "acl_control",
+		KeyPatterns:     `"%RW~{tenant:*"`,
+		ChannelPatterns: `"&{tenant:ctl-ilb-policy}:*"`,
+		Commands:        `"+publish" "+subscribe"`,
+	}
+	rule, err := ACLSetUserRule(role, "secret")
+	want := `reset on '>secret' resetkeys '%RW~{tenant:*' '&{tenant:ctl-ilb-policy}:*' '+publish' '+subscribe'`
+	if err != nil || rule != want {
+		t.Fatalf("rule=%q want=%q err=%v", rule, want, err)
+	}
+	for _, bad := range []string{`"&*"`, `"{tenant:ctl-ilb-policy}:*"`, `"&untagged:*"`, `"&{}"`} {
+		badRole := role
+		badRole.ChannelPatterns = bad
+		if err := ValidateACLRole(badRole); err == nil {
+			t.Fatalf("expected channel pattern %q to be rejected", bad)
+		}
+	}
+}

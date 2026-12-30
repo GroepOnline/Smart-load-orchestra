@@ -31,6 +31,7 @@ type EntityStore struct {
 	journalProjectionStore
 	poolScheduleIndexStore
 	tenantQuotaIndexStore
+	ilbPolicyStore
 }
 
 // NewEntityStore constructs a Control Plane EntityStore backed by pin and clock.

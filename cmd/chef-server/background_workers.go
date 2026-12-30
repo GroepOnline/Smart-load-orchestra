@@ -159,6 +159,7 @@ func startLegacyMigrationWorker(ctx context.Context, cfg controlPlaneFile, pin r
 func startServeMaintenanceWorkers(ctx context.Context, logger *slog.Logger, handlers planeHandlers) *backgroundWorkerGroup {
 	workers := newBackgroundWorkerGroup(ctx)
 	startMutationJournalMaintenance(workers, logger, handlers)
+	startILBPolicySyncWorker(workers, handlers)
 	startScheduleTickerMaintenance(workers, logger, handlers)
 	startNodeReaperMaintenance(workers, logger, handlers)
 	startSnapshotPushMaintenance(workers, logger, handlers)
@@ -171,6 +172,16 @@ func startServeMaintenanceWorkers(ctx context.Context, logger *slog.Logger, hand
 		runLeasedPeriodicWorker(workers, "retention_maintenance", workerlease.KeyControlRetention, s.Interval(), handlers.workerLeaseWindow, handlers.workerLeaseStore, logger, s.RunPass)
 	}
 	return workers
+}
+
+func startILBPolicySyncWorker(workers *backgroundWorkerGroup, handlers planeHandlers) {
+	if workers == nil || handlers.controlService == nil {
+		return
+	}
+	interval := handlers.controlMaintenanceInterval
+	workers.Go("ilb_policy_sync", func(workerCtx context.Context) {
+		handlers.controlService.RunILBPolicySync(workerCtx, interval)
+	})
 }
 
 func initSharedPlaneStores(handlers *planeHandlers, controlConfig string, pin redisstore.SlotClientProvider) error {
