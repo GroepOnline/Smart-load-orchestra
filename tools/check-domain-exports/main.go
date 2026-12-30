@@ -36,7 +36,7 @@ func loadBaseline(filePath string) (map[string]bool, error) {
 	if filePath == "" {
 		return map[string]bool{}, nil
 	}
-	raw, err := os.ReadFile(filePath)
+	raw, err := os.ReadFile(filePath) //nolint:gosec // internal tool reads workspace file path
 	if err != nil {
 		return nil, fmt.Errorf("read baseline %s: %w", filePath, err)
 	}

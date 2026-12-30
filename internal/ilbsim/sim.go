@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"strconv"
@@ -158,7 +159,7 @@ func chacha(seed byte) *rand.Rand {
 	var key [32]byte
 	key[0] = seed
 	key[31] = 0xa3
-	return rand.New(rand.NewChaCha8(key))
+	return rand.New(rand.NewChaCha8(key)) //nolint:gosec // deterministic non-cryptographic simulation PRNG
 }
 
 // DefaultPolicy returns the standard simulation PolicyConfig used by the
@@ -227,14 +228,14 @@ func Phase(step int) string {
 
 func appendDigestRecord(buf []byte, tag byte, step int64, poolID, idPrefix, sysID string, scoreMicro int64, candidates int, escalated bool) []byte {
 	buf = binary.LittleEndian.AppendUint64(buf, uint64(tag))
-	buf = binary.LittleEndian.AppendUint64(buf, uint64(step))
-	buf = binary.LittleEndian.AppendUint16(buf, uint16(len(poolID)))
+	buf = binary.LittleEndian.AppendUint64(buf, uint64(step))        //nolint:gosec // bounded simulation digest encoding
+	buf = binary.LittleEndian.AppendUint16(buf, uint16(len(poolID))) //nolint:gosec // bounded simulation digest encoding
 	buf = append(buf, poolID...)
-	buf = binary.LittleEndian.AppendUint16(buf, uint16(len(idPrefix)+len(sysID)))
+	buf = binary.LittleEndian.AppendUint16(buf, uint16(len(idPrefix)+len(sysID))) //nolint:gosec // bounded simulation digest encoding
 	buf = append(buf, idPrefix...)
 	buf = append(buf, sysID...)
-	buf = binary.LittleEndian.AppendUint64(buf, uint64(scoreMicro))
-	buf = binary.LittleEndian.AppendUint64(buf, uint64(candidates))
+	buf = binary.LittleEndian.AppendUint64(buf, uint64(scoreMicro)) //nolint:gosec // bounded simulation digest encoding
+	buf = binary.LittleEndian.AppendUint64(buf, uint64(candidates)) //nolint:gosec // bounded simulation digest encoding
 	if escalated {
 		return append(buf, 1)
 	}
@@ -438,7 +439,7 @@ func runSeedWithScheduler(seed byte, sched ilb.Scheduler) (SeedResult, []int64, 
 			NowMs:   now,
 		})
 		if schedErr != nil {
-			if ae, ok := schedErr.(*ilb.AdmissionError); ok {
+			if ae, ok := errors.AsType[*ilb.AdmissionError](schedErr); ok {
 				stats.Admissions++
 				recBuf = appendDigestRecord(recBuf[:0], 1, step, pool.ID, "!admission:", ae.Reasons[0], 0, len(dec.Trace.Candidates), false)
 			} else {
@@ -448,7 +449,6 @@ func runSeedWithScheduler(seed byte, sched ilb.Scheduler) (SeedResult, []int64, 
 			_, _ = hasher.Write(recBuf)
 			continue
 		}
-
 		stats.Decisions++
 		if dec.Trace.TierEscalation {
 			stats.Escalations++
@@ -485,7 +485,7 @@ func RunAll(policy ilb.PolicyConfig) (SuiteResult, error) {
 	for seed := range SeedCount {
 		go func(idx int) {
 			defer wg.Done()
-			seeds[idx], seedSamples[idx], errs[idx] = runSeedWithScheduler(byte(idx), sched)
+			seeds[idx], seedSamples[idx], errs[idx] = runSeedWithScheduler(byte(idx), sched) //nolint:gosec // bounded simulation digest encoding
 		}(seed)
 	}
 	wg.Wait()

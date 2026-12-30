@@ -241,8 +241,15 @@ func (s *Suite) checkChannel(t *testing.T) {
 		conn, res, err := websocket.Dial(ctx, url, &websocket.DialOptions{
 			HTTPClient: s.hc, HTTPHeader: header,
 		})
+		if res != nil && res.Body != nil {
+			defer func() { _ = res.Body.Close() }()
+		}
 		if err != nil {
-			t.Fatalf("websocket dial: %v (status %d)", err, res.StatusCode)
+			status := 0
+			if res != nil {
+				status = res.StatusCode
+			}
+			t.Fatalf("websocket dial: %v (status %d)", err, status)
 		}
 		defer func() { _ = conn.CloseNow() }()
 		if res.StatusCode != http.StatusSwitchingProtocols {

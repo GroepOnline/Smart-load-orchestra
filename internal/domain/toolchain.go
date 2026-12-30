@@ -398,7 +398,7 @@ func ValidateToolchainBindings(bindings []ToolchainBinding) error {
 			return err
 		}
 		if err := checkUTC(binding.ProbedAt); err != nil {
-			return fmt.Errorf("%s.probed_at: %v", field, err)
+			return fmt.Errorf("%s.probed_at: %w", field, err)
 		}
 	}
 	return nil

@@ -111,6 +111,7 @@ func whoamiCmd(ctx context.Context, args []string, _ io.Reader, stdout, stderr i
 		return err
 	}
 	body, err := readBody(res)
+	_ = res.Body.Close()
 	if err != nil {
 		return err
 	}
@@ -183,6 +184,7 @@ func applyCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 		return err
 	}
 	body, err := readBody(res)
+	_ = res.Body.Close()
 	if err != nil {
 		return err
 	}

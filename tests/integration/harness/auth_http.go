@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"io"
 	"mime"
 	"net/http"
@@ -74,7 +75,7 @@ func ControlToken(t *testing.T, key ed25519.PrivateKey, issuer, scope string) st
 
 func ScopedToken(t *testing.T, key ed25519.PrivateKey, issuer, subject, scope string) string {
 	t.Helper()
-	now := time.Now()
+	now := clock.Now()
 	token, err := jwt.NewBuilder().
 		Subject(subject).
 		Issuer(issuer).

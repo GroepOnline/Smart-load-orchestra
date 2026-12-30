@@ -347,7 +347,7 @@ func replayCommittedArtifact(rec redisstore.IdempotencyRecord) (CommittedArtifac
 
 func translatePresignErr(err error) error {
 	if errors.Is(err, storage.ErrInvalidPresignInput) {
-		return fmt.Errorf("%w: %v", ErrUnprocessable, err)
+		return fmt.Errorf("%w: %w", ErrUnprocessable, err)
 	}
 	return err
 }

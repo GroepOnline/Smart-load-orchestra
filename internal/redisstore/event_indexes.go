@@ -93,7 +93,7 @@ func eventSecondaryIndexKeysFromPayload(payload json.RawMessage) (eventSecondary
 		Data map[string]any `json:"data"`
 	}
 	if err := json.Unmarshal(payload, &ev); err != nil {
-		return eventSecondaryIndexKeys{}, fmt.Errorf("%w: decode event secondary index payload: %v", ErrBadInput, err)
+		return eventSecondaryIndexKeys{}, fmt.Errorf("%w: decode event secondary index payload: %w", ErrBadInput, err)
 	}
 	keys := eventSecondaryIndexKeys{
 		typeKey: EventTypeNoopIndexKey(),

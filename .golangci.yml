@@ -3,13 +3,19 @@ version: "2"
 linters:
   default: none
   enable:
+    - bodyclose
     - cyclop
     - depguard
     - dupl
     - errcheck
+    - errorlint
+    - exhaustive
     - forbidigo
+    - gosec
     - govet
     - modernize
+    - nilerr
+    - noctx
     - nolintlint
     - revive
     - staticcheck
@@ -33,6 +39,8 @@ linters:
               desc: Use slices and cmp.
     dupl:
       threshold: 150
+    exhaustive:
+      default-signifies-exhaustive: true
     forbidigo:
       forbid:
         - pattern: '^time\.Now$'
@@ -60,16 +68,21 @@ linters:
   exclusions:
     generated: strict
     rules:
-      - path-except: '(^|/)internal/(domain|ilb|redisstore)/'
-        linters:
-          - forbidigo
-      # Production complexity is enforced by cyclop (max 15); hand-written
-      # _test.go files are governed by tools/check-file-budgets (800-line
-      # ratcheted budget) and tools/check-test-complexity (max complexity 30
-      # with downward-only ratchet).
+      # Production complexity, security, error, context, bodyclose, and clock
+      # rules apply across all non-test packages; hand-written _test.go files
+      # are governed by tools/check-file-budgets (800-line ratcheted budget)
+      # and tools/check-test-complexity (max complexity 30 with downward-only
+      # ratchet).
       - path: '_test\.go$'
         linters:
+          - bodyclose
           - cyclop
+          - errorlint
+          - exhaustive
+          - forbidigo
+          - gosec
+          - nilerr
+          - noctx
 
 formatters:
   enable:

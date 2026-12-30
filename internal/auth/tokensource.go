@@ -5,6 +5,7 @@ import (
 	"crypto"
 	"errors"
 	"fmt"
+	sysclock "github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"io"
 	"net/http"
 	"net/url"
@@ -18,12 +19,12 @@ import (
 const (
 	// TokenAuthMethodPrivateKeyJWT authenticates at POST /oauth/token using an
 	// RFC 7523 client assertion signed with ES256 or EdDSA.
-	TokenAuthMethodPrivateKeyJWT = "private_key_jwt"
+	TokenAuthMethodPrivateKeyJWT = "private_key_jwt" //nolint:gosec // constant names an environment variable or OAuth URN, not a secret
 	// TokenAuthMethodClientCredentials authenticates at POST /oauth/token using
 	// RFC 6749 client_id and client_secret.
 	TokenAuthMethodClientCredentials = "client_credentials"
 
-	jwtBearerAssertionType         = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
+	jwtBearerAssertionType         = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer" //nolint:gosec // constant names an environment variable or OAuth URN, not a secret
 	maxClientAssertionLifetime     = 300 * time.Second
 	defaultClientAssertionLifetime = 60 * time.Second
 	defaultTokenRequestTimeout     = 10 * time.Second
@@ -125,7 +126,7 @@ type OAuthTokenSourceConfig struct {
 	Version   string
 	// Client is an optional injected HTTP client (must not follow redirects).
 	Client Doer
-	// Clock returns the current time; nil uses time.Now.
+	// Clock returns the current time; nil uses clock.Now.
 	Clock func() time.Time
 	// Rand provides entropy for private_key_jwt jti values; nil uses
 	// crypto/rand.Reader.
@@ -206,7 +207,7 @@ func NewOAuthTokenSource(cfg OAuthTokenSourceConfig) (*OAuthTokenSource, error) 
 	}
 	clock := cfg.Clock
 	if clock == nil {
-		clock = time.Now
+		clock = sysclock.Now
 	}
 	rng := syncRandReader(cfg.Rand)
 	aud := strings.TrimSpace(cfg.Audience)

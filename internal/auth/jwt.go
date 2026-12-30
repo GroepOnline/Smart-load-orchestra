@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"io"
 	"net/http"
 	"slices"
@@ -232,7 +233,7 @@ func NewVerifier(source KeySetSource, cfg VerifierConfig) (*Verifier, error) {
 	cfg.AllowedAlgorithms = slices.Clone(cfg.AllowedAlgorithms)
 	cfg.CompatibilityAudiences = slices.Clone(cfg.CompatibilityAudiences)
 	if cfg.Now == nil {
-		cfg.Now = time.Now
+		cfg.Now = clock.Now
 	}
 	return &Verifier{cfg: cfg, source: source, allowedAlg: allowed, allowedAudiences: allowedAudiences}, nil
 }

@@ -16,9 +16,9 @@ import (
 
 const (
 	// TokenExchangeGrantType is the RFC 8693 OAuth 2.0 Token Exchange grant type.
-	TokenExchangeGrantType = "urn:ietf:params:oauth:grant-type:token-exchange"
+	TokenExchangeGrantType = "urn:ietf:params:oauth:grant-type:token-exchange" //nolint:gosec // constant names an environment variable or OAuth URN, not a secret
 	// AccessTokenType is the RFC 8693 token type identifier for access tokens.
-	AccessTokenType = "urn:ietf:params:oauth:token-type:access_token"
+	AccessTokenType = "urn:ietf:params:oauth:token-type:access_token" //nolint:gosec // constant names an environment variable or OAuth URN, not a secret
 )
 
 // TokenExchangeRequest describes an RFC 8693 delegated token exchange request.

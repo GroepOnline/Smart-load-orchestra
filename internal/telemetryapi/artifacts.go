@@ -236,7 +236,7 @@ func (s *Service) DownloadAttemptArtifact(ctx context.Context, attemptID, artifa
 	})
 	if err != nil {
 		if errors.Is(err, storage.ErrInvalidPresignInput) {
-			return telemetryhttp.ArtifactDownload{}, fmt.Errorf("%w: %v", ErrBadRequest, err)
+			return telemetryhttp.ArtifactDownload{}, fmt.Errorf("%w: %w", ErrBadRequest, err)
 		}
 		return telemetryhttp.ArtifactDownload{}, err
 	}

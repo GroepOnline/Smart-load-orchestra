@@ -287,7 +287,7 @@ func (s *registrationLeaseService) recoverRegistrationTransition(ctx context.Con
 	}
 	preRev, err := strconv.ParseInt(parts[1], 10, 64)
 	if err != nil {
-		return out, false, nil
+		return out, false, nil //nolint:nilerr // unparseable replay token treated as not-found
 	}
 	reg, curRev, err := getEntity[domain.Registration](ctx, s.svc, domain.KindRegistration, id)
 	if err != nil {

@@ -46,11 +46,11 @@ func NewULID(ms int64, entropy [ulidEntropyLen]byte) (ULID, error) {
 	}
 	var u ULID
 	u[0] = byte(ms >> 40)
-	u[1] = byte(ms >> 32)
-	u[2] = byte(ms >> 24)
-	u[3] = byte(ms >> 16)
-	u[4] = byte(ms >> 8)
-	u[5] = byte(ms)
+	u[1] = byte(ms >> 32) //nolint:gosec // ULID timestamp byte extraction via bit shift
+	u[2] = byte(ms >> 24) //nolint:gosec // ULID timestamp byte extraction via bit shift
+	u[3] = byte(ms >> 16) //nolint:gosec // ULID timestamp byte extraction via bit shift
+	u[4] = byte(ms >> 8)  //nolint:gosec // ULID timestamp byte extraction via bit shift
+	u[5] = byte(ms)       //nolint:gosec // ULID timestamp byte extraction via bit shift
 	copy(u[6:], entropy[:])
 	return u, nil
 }

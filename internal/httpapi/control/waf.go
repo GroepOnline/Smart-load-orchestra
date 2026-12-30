@@ -3,6 +3,7 @@ package control
 import (
 	"container/heap"
 	"errors"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"net"
 	"net/http"
 	"strconv"
@@ -100,7 +101,7 @@ type wafRateLimiter struct {
 func newWAFRateLimiter(cfg WAFConfig) *wafRateLimiter {
 	now := cfg.Now
 	if now == nil {
-		now = time.Now
+		now = clock.Now
 	}
 	start := now()
 	return &wafRateLimiter{

@@ -123,7 +123,7 @@ func baseTierWithPool(baseTier int, tiers []PoolTier) int {
 }
 
 func elapsedBeyond(now, then, limit int64) bool {
-	return now > then && uint64(now)-uint64(then) > uint64(limit)
+	return now > then && uint64(now)-uint64(then) > uint64(limit) //nolint:gosec // range-checked deterministic integer arithmetic
 }
 
 func contains(list []string, want string) bool {

@@ -353,7 +353,9 @@ func fetchArtifactDownloadURLOnce(ctx context.Context, endpoint string, controlF
 }
 
 func writeStreamAtomically(destPath string, src io.Reader) (int64, error) {
+	destPath = filepath.Clean(destPath)
 	dir := filepath.Dir(destPath)
+	// #nosec G703 -- CLI writes downloaded artifact to user-specified output path
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return 0, fmt.Errorf("create output directory %q: %w", dir, err)
 	}
@@ -364,7 +366,7 @@ func writeStreamAtomically(destPath string, src io.Reader) (int64, error) {
 	tmpName := tmp.Name()
 	cleanup := func() {
 		_ = tmp.Close()
-		_ = os.Remove(tmpName)
+		_ = os.Remove(tmpName) // #nosec G703 -- removes temporary file created by os.CreateTemp in dir
 	}
 	n, err := io.Copy(tmp, src)
 	if err != nil {
@@ -372,11 +374,12 @@ func writeStreamAtomically(destPath string, src io.Reader) (int64, error) {
 		return 0, fmt.Errorf("write artifact %q: %w", destPath, err)
 	}
 	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
+		_ = os.Remove(tmpName) // #nosec G703 -- removes temporary file created by os.CreateTemp in dir
 		return 0, fmt.Errorf("close artifact %q: %w", destPath, err)
 	}
+	// #nosec G703 -- atomically commits temp file to user-specified output path
 	if err := os.Rename(tmpName, destPath); err != nil {
-		_ = os.Remove(tmpName)
+		_ = os.Remove(tmpName) // #nosec G703 -- removes temporary file created by os.CreateTemp in dir
 		return 0, fmt.Errorf("commit artifact %q: %w", destPath, err)
 	}
 	return n, nil

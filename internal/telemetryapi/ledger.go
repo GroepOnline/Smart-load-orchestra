@@ -52,7 +52,7 @@ func decodeLedgerCursor(raw string) (ledgerCursor, error) {
 	if err := dec.Decode(&c); err != nil {
 		return ledgerCursor{}, fmt.Errorf("%w: invalid ledger cursor", ErrBadRequest)
 	}
-	if err := dec.Decode(&struct{}{}); err != io.EOF {
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 		return ledgerCursor{}, fmt.Errorf("%w: invalid ledger cursor", ErrBadRequest)
 	}
 	if _, err := redisstore.BudgetKey(c.BudgetID); err != nil {

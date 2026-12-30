@@ -114,8 +114,9 @@ func (s *EntityStore) Create(ctx context.Context, kind domain.EntityKind, payloa
 		return s.createEventDoc(ctx, entKey, idxKey, lifeKey, id, payload)
 	case domain.KindAttempt:
 		return s.createAttemptDoc(ctx, entKey, idxKey, lifeKey, id, payload)
+	default:
+		return s.createEntityDoc(ctx, entKey, idxKey, lifeKey, "", id, payload)
 	}
-	return s.createEntityDoc(ctx, entKey, idxKey, lifeKey, "", id, payload)
 }
 
 // Save updates an existing entity if its current revision equals ifMatch.
@@ -149,8 +150,9 @@ func (s *EntityStore) Save(ctx context.Context, kind domain.EntityKind, payload 
 		return s.saveEventDoc(ctx, entKey, idxKey, id, ifMatch, stamped)
 	case domain.KindAttempt:
 		return s.saveAttemptDoc(ctx, entKey, idxKey, id, ifMatch, stamped)
+	default:
+		return s.saveDoc(ctx, entKey, idxKey, id, ifMatch, stamped)
 	}
-	return s.saveDoc(ctx, entKey, idxKey, id, ifMatch, stamped)
 }
 
 // Remove deletes an entity if its current revision equals ifMatch.
@@ -173,8 +175,9 @@ func (s *EntityStore) Remove(ctx context.Context, kind domain.EntityKind, id str
 		return s.removeEventDoc(ctx, entKey, idxKey, id, ifMatch)
 	case domain.KindAttempt:
 		return s.removeAttemptDoc(ctx, entKey, idxKey, id, ifMatch)
+	default:
+		return s.removeDocWithAuxIndex(ctx, entKey, idxKey, "", id, ifMatch)
 	}
-	return s.removeDocWithAuxIndex(ctx, entKey, idxKey, "", id, ifMatch)
 }
 
 // Scan returns up to limit entities of kind ordered lexicographically after cursor.
@@ -396,7 +399,7 @@ func extractPayloadID(payload json.RawMessage) (string, error) {
 		ID string `json:"id"`
 	}
 	if err := json.Unmarshal(payload, &env); err != nil {
-		return "", fmt.Errorf("%w: invalid entity JSON: %v", ErrBadInput, err)
+		return "", fmt.Errorf("%w: invalid entity JSON: %w", ErrBadInput, err)
 	}
 	if err := checkID("entity", env.ID); err != nil {
 		return "", err

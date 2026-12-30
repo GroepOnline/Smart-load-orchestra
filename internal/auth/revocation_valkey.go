@@ -2,12 +2,13 @@ package auth
 
 import (
 	"context"
-	"crypto/sha1"
+	"crypto/sha1" //nolint:gosec // Redis EVALSHA protocol requires SHA-1 script digest
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"strconv"
 	"strings"
 	"time"
@@ -56,7 +57,7 @@ var (
 )
 
 func newAuthRedisScript(name, src string) *redisstore.Script {
-	sum := sha1.Sum([]byte(src))
+	sum := sha1.Sum([]byte(src)) //nolint:gosec // Redis EVALSHA protocol requires SHA-1 script digest
 	return &redisstore.Script{
 		Name: name,
 		Src:  src,
@@ -119,7 +120,7 @@ func NewValkeyRevocationStore(cfg ValkeyRevocationConfig) (*ValkeyRevocationStor
 	}
 	nowFn := cfg.Now
 	if nowFn == nil {
-		nowFn = time.Now
+		nowFn = clock.Now
 	}
 	return &ValkeyRevocationStore{
 		slots:         cfg.Slots,

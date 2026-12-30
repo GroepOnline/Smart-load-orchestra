@@ -132,7 +132,7 @@ func jobConcurrencyMigrationCompleted(ctx context.Context, s *EntityStore, key s
 func workflowConcurrencyMigrationJobIdentity(raw json.RawMessage) (legacyConcurrencyMigrationIdentity, bool, error) {
 	var job domain.Job
 	if err := json.Unmarshal(raw, &job); err != nil {
-		return legacyConcurrencyMigrationIdentity{}, false, fmt.Errorf("%w: decode job during workflow concurrency migration: %v", ErrBadInput, err)
+		return legacyConcurrencyMigrationIdentity{}, false, fmt.Errorf("%w: decode job during workflow concurrency migration: %w", ErrBadInput, err)
 	}
 	if job.Impact == nil || job.Impact.SourceEvent == nil || job.Impact.SourceEvent.Concurrency == nil {
 		return legacyConcurrencyMigrationIdentity{}, false, nil

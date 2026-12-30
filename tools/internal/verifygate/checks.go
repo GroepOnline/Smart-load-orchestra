@@ -3,6 +3,7 @@ package verifygate
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -116,7 +117,7 @@ func checkGofmt(root string, env []string, stdout io.Writer) error {
 	}
 	files := splitNullSeparated(raw)
 	if len(files) > 0 {
-		cmd := exec.Command("gofmt", append([]string{"-l"}, files...)...)
+		cmd := exec.CommandContext(context.Background(), "gofmt", append([]string{"-l"}, files...)...) //nolint:gosec // internal developer tool invokes controlled subprocess
 		cmd.Dir = root
 		cmd.Env = env
 		out, runErr := cmd.CombinedOutput()
@@ -187,7 +188,7 @@ func scanFilesForPatterns(root string, files []string) error {
 }
 
 func scanSingleFile(absPath, relPath string) ([]string, []string, error) {
-	data, err := os.ReadFile(absPath)
+	data, err := os.ReadFile(absPath) //nolint:gosec // internal tool reads workspace file path
 	if err != nil || bytes.IndexByte(data, 0) >= 0 {
 		return nil, nil, err
 	}
@@ -257,7 +258,7 @@ func validateRepoYAML(root string, stdout io.Writer) error {
 		return nil
 	}
 	for _, p := range paths {
-		raw, err := os.ReadFile(p)
+		raw, err := os.ReadFile(p) //nolint:gosec // internal tool reads workspace file path
 		if err != nil {
 			return fmt.Errorf("read yaml %s: %w", p, err)
 		}
@@ -272,7 +273,7 @@ func validateRepoYAML(root string, stdout io.Writer) error {
 
 func checkGovulncheck(root string, env []string, stdout, stderr io.Writer) error {
 	goModPath := filepath.Join(root, "go.mod")
-	if raw, err := os.ReadFile(goModPath); err == nil && strings.Contains(string(raw), "golang.org/x/vuln/cmd/govulncheck") {
+	if raw, err := os.ReadFile(goModPath); err == nil && strings.Contains(string(raw), "golang.org/x/vuln/cmd/govulncheck") { //nolint:gosec // internal tool reads workspace file path
 		if err := runStreaming(root, env, stdout, stderr, "go", "tool", "govulncheck", "./..."); err != nil {
 			return fmt.Errorf("govulncheck (go tool) failed: %w", err)
 		}
@@ -305,7 +306,7 @@ func checkDomainProof(root string, env []string, stdout, stderr io.Writer) error
 func runDomainProofSpecs(root string, env []string, specs []domainProofSpec, stdout, stderr io.Writer) error {
 	cgoEnv := append(append([]string{}, env...), "CGO_ENABLED=1")
 	for _, spec := range specs {
-		cmd := exec.Command("go", "test", "-v", "-race", "-count=1", spec.pkg, "-run", spec.pattern)
+		cmd := exec.CommandContext(context.Background(), "go", "test", "-v", "-race", "-count=1", spec.pkg, "-run", spec.pattern) //nolint:gosec // internal developer tool invokes controlled subprocess
 		cmd.Dir = root
 		cmd.Env = cgoEnv
 		out, err := cmd.CombinedOutput()

@@ -3,10 +3,10 @@ package observability
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"log/slog"
 	"slices"
 	"strconv"
-	"time"
 )
 
 type datadogLogEntry struct {
@@ -25,7 +25,7 @@ type datadogLogEntry struct {
 func marshalDatadogLog(rec LogRecord, service, source, tags, hostname string) ([]byte, error) {
 	ts := rec.Time
 	if ts.IsZero() {
-		ts = time.Now().UTC()
+		ts = clock.NowUTC()
 	}
 	entry := datadogLogEntry{
 		DDSource:   source,
@@ -84,7 +84,7 @@ type otlpLogsPayload struct {
 func marshalOTLPLog(rec LogRecord, serviceName, serviceVersion string) ([]byte, error) {
 	ts := rec.Time
 	if ts.IsZero() {
-		ts = time.Now().UTC()
+		ts = clock.NowUTC()
 	}
 	sevNum, sevText := otlpSeverityForLevel(rec.Level)
 	logRec := otlpLogRecord{

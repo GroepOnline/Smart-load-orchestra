@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"io"
 	"os"
 	"runtime"
@@ -86,7 +87,7 @@ func defaultDeps() runtimeDeps {
 		runBench:           runBenchmarks,
 		runMultiPlaneBench: runMultiPlaneBenchmarks,
 		gitSHA:             resolveGitSHA,
-		now:                func() time.Time { return time.Now().UTC() },
+		now:                func() time.Time { return clock.NowUTC() },
 		goos:               runtime.GOOS,
 		goarch:             runtime.GOARCH,
 	}

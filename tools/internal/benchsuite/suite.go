@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"cmp"
+	"context"
 	"fmt"
 	"io"
 	"math"
@@ -85,7 +86,7 @@ func Run(opts RunOptions) ([]Metric, error) {
 		pkgToPlane[strings.TrimPrefix(p.Package, "./")] = p.Plane
 	}
 
-	cmd := exec.Command("go", args...)
+	cmd := exec.CommandContext(context.Background(), "go", args...) //nolint:gosec // internal developer tool invokes controlled subprocess
 	if opts.Dir != "" {
 		cmd.Dir = opts.Dir
 	}

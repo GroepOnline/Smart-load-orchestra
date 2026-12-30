@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"log/slog"
 	"math"
 	"slices"
@@ -117,7 +118,7 @@ func newRedisDeadLetterQueue(slots redisstore.SlotClientProvider, subID string, 
 		idxKey:   idxKey,
 		readyKey: readyKey,
 		writePin: writePin,
-		now:      time.Now,
+		now:      clock.Now,
 	}
 	for _, opt := range opts {
 		if opt == nil {
@@ -189,7 +190,7 @@ func (q *redisDeadLetterQueue) Put(ctx context.Context, d DeadLetter) error {
 	member := formatDeadLetterIndexMember(d.FirstFailedAt, d.ID)
 	args := []any{d.ID, string(raw), member}
 	if q.retention.enabled() {
-		now := time.Now().UTC()
+		now := clock.NowUTC()
 		if q.now != nil {
 			now = q.now().UTC()
 		}
@@ -285,7 +286,7 @@ func (q *redisDeadLetterQueue) ListPage(ctx context.Context, cursor *DeadLetterC
 			return DeadLetterPage{Items: []DeadLetter{}}, nil
 		}
 		if err := q.backfillIndex(ctx, entries); err != nil {
-			return listLegacyPage(entries, cursor, limit), nil
+			return listLegacyPage(entries, cursor, limit), nil //nolint:nilerr // fallback to legacy DLQ listing when index backfill fails
 		}
 		return q.listIndexedPage(ctx, c, cursor, limit, int(totalDepth))
 	}

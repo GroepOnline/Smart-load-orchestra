@@ -77,11 +77,11 @@ func renderACLRuleTokens(raw string) (string, error) {
 func renderACLSelector(selector ACLSelector) (string, error) {
 	keyTokens, err := aclRuleTokens(selector.KeyPatterns)
 	if err != nil {
-		return "", fmt.Errorf("%w: invalid selector key patterns: %v", ErrBadInput, err)
+		return "", fmt.Errorf("%w: invalid selector key patterns: %w", ErrBadInput, err)
 	}
 	commandTokens, err := aclRuleTokens(selector.Commands)
 	if err != nil {
-		return "", fmt.Errorf("%w: invalid selector commands: %v", ErrBadInput, err)
+		return "", fmt.Errorf("%w: invalid selector commands: %w", ErrBadInput, err)
 	}
 	parts := append(keyTokens, commandTokens...)
 	return "'(" + strings.Join(parts, " ") + ")'", nil
@@ -97,25 +97,25 @@ func ValidateACLRole(role ACLRole) error {
 	}
 	keyTokens, err := aclRuleTokens(role.KeyPatterns)
 	if err != nil {
-		return fmt.Errorf("%w: invalid ACL key patterns: %v", ErrBadInput, err)
+		return fmt.Errorf("%w: invalid ACL key patterns: %w", ErrBadInput, err)
 	}
 	for _, token := range keyTokens {
 		if err := validateACLKeyToken(token); err != nil {
-			return fmt.Errorf("%w: invalid ACL key token %q: %v", ErrBadInput, token, err)
+			return fmt.Errorf("%w: invalid ACL key token %q: %w", ErrBadInput, token, err)
 		}
 	}
 	commandTokens, err := aclRuleTokens(role.Commands)
 	if err != nil {
-		return fmt.Errorf("%w: invalid ACL commands: %v", ErrBadInput, err)
+		return fmt.Errorf("%w: invalid ACL commands: %w", ErrBadInput, err)
 	}
 	for _, token := range commandTokens {
 		if err := validateACLCommandToken(token); err != nil {
-			return fmt.Errorf("%w: invalid ACL command token %q: %v", ErrBadInput, token, err)
+			return fmt.Errorf("%w: invalid ACL command token %q: %w", ErrBadInput, token, err)
 		}
 	}
 	for i, selector := range role.Selectors {
 		if err := validateACLSelector(selector); err != nil {
-			return fmt.Errorf("%w: invalid ACL selector %d: %v", ErrBadInput, i, err)
+			return fmt.Errorf("%w: invalid ACL selector %d: %w", ErrBadInput, i, err)
 		}
 	}
 	return nil
@@ -124,20 +124,20 @@ func ValidateACLRole(role ACLRole) error {
 func validateACLSelector(selector ACLSelector) error {
 	keyTokens, err := aclRuleTokens(selector.KeyPatterns)
 	if err != nil {
-		return fmt.Errorf("invalid key patterns: %v", err)
+		return fmt.Errorf("invalid key patterns: %w", err)
 	}
 	for _, token := range keyTokens {
 		if err := validateACLKeyToken(token); err != nil {
-			return fmt.Errorf("invalid key token %q: %v", token, err)
+			return fmt.Errorf("invalid key token %q: %w", token, err)
 		}
 	}
 	commandTokens, err := aclRuleTokens(selector.Commands)
 	if err != nil {
-		return fmt.Errorf("invalid commands: %v", err)
+		return fmt.Errorf("invalid commands: %w", err)
 	}
 	for _, token := range commandTokens {
 		if err := validateACLCommandToken(token); err != nil {
-			return fmt.Errorf("invalid command token %q: %v", token, err)
+			return fmt.Errorf("invalid command token %q: %w", token, err)
 		}
 	}
 	return nil

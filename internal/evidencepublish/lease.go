@@ -77,7 +77,7 @@ type SingletonLeaseGuard struct {
 }
 
 func leaseUnavailable(err error) error {
-	return fmt.Errorf("%w: %v", ErrSingletonLeaseUnavailable, err)
+	return fmt.Errorf("%w: %w", ErrSingletonLeaseUnavailable, err)
 }
 
 // AcquireSingletonLease atomically acquires the control-plane worker lease.
@@ -234,13 +234,13 @@ func (g *SingletonLeaseGuard) Run(ctx context.Context, fn func(context.Context) 
 	releaseErr := g.Release(context.Background())
 	if renewalErr != nil {
 		if releaseErr != nil {
-			return fmt.Errorf("%w; additionally release failed: %v", renewalErr, releaseErr)
+			return fmt.Errorf("%w; additionally release failed: %w", renewalErr, releaseErr)
 		}
 		return renewalErr
 	}
 	if releaseErr != nil {
 		if runResult != nil {
-			return fmt.Errorf("singleton lease workload failed: %w; additionally release failed: %v", runResult, releaseErr)
+			return fmt.Errorf("singleton lease workload failed: %w; additionally release failed: %w", runResult, releaseErr)
 		}
 		return releaseErr
 	}

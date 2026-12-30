@@ -131,12 +131,12 @@ func runLoadLuaScripts(args []string, stdout, stderr io.Writer) int {
 }
 
 func writeComposedLuaScripts(dir string, stdout io.Writer) error {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return fmt.Errorf("create output dir %s: %w", dir, err)
 	}
 	for _, s := range allComposedLuaScripts() {
 		dst := filepath.Join(dir, s.Name+".lua")
-		if err := os.WriteFile(dst, []byte(s.Src), 0o644); err != nil {
+		if err := os.WriteFile(dst, []byte(s.Src), 0o600); err != nil {
 			return fmt.Errorf("write %s: %w", dst, err)
 		}
 		if _, err := fmt.Fprintf(stdout, "%s  %s\n", s.SHA, s.Name); err != nil {

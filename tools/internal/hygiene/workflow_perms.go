@@ -27,7 +27,7 @@ func CheckWorkflowPermissions(paths []string, stderr io.Writer) int {
 }
 
 func checkSingleWorkflow(path string, stderr io.Writer) int {
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) //nolint:gosec // internal tool reads workspace file path
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "FAIL: cannot read %s: %v\n", path, err)
 		return 2

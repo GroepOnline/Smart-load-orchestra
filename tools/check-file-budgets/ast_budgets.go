@@ -98,7 +98,7 @@ func scanGoAST(root string, files []string) (astScanResult, error) {
 		if info.Mode()&os.ModeSymlink != 0 || info.IsDir() {
 			continue
 		}
-		raw, err := os.ReadFile(fullPath)
+		raw, err := os.ReadFile(fullPath) //nolint:gosec // internal tool reads workspace file path
 		if err != nil {
 			return astScanResult{}, fmt.Errorf("read %s: %w", rel, err)
 		}

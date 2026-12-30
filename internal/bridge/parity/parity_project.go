@@ -49,7 +49,7 @@ type parityCohort struct {
 }
 
 func loadParityCohort(path string) (parityCohort, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) //nolint:gosec // reads validated or operator-configured file path
 	if err != nil {
 		return parityCohort{}, fmt.Errorf("read cohort manifest: %w", err)
 	}
@@ -63,7 +63,7 @@ func loadParityCohort(path string) (parityCohort, error) {
 		return parityCohort{}, fmt.Errorf("decode cohort manifest: %w", err)
 	}
 	var trailing json.RawMessage
-	if err := decoder.Decode(&trailing); err != io.EOF {
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
 		return parityCohort{}, errors.New("cohort manifest has trailing data")
 	}
 	if err := validateParityCohort(cohort); err != nil {

@@ -38,7 +38,7 @@ func ExportProfile(profileDir, destPath string) (int64, error) {
 	if err := os.MkdirAll(filepath.Dir(destPath), 0o700); err != nil {
 		return 0, fmt.Errorf("create export dir: %w", err)
 	}
-	outFile, err := os.OpenFile(destPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	outFile, err := os.OpenFile(destPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600) //nolint:gosec // internal tool reads workspace file path
 	if err != nil {
 		return 0, fmt.Errorf("create tarball: %w", err)
 	}
@@ -56,7 +56,7 @@ func ExportProfile(profileDir, destPath string) (int64, error) {
 	}
 	info, err := os.Stat(destPath)
 	if err != nil {
-		return 0, nil
+		return 0, nil //nolint:nilerr // best-effort size stat after archive creation
 	}
 	return info.Size(), nil
 }
@@ -120,7 +120,7 @@ func addTarEntry(tw *tar.Writer, profileDir, baseName, path string, d fs.DirEntr
 	if info.IsDir() {
 		return nil
 	}
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // internal tool reads workspace file path
 	if err != nil {
 		return err
 	}
@@ -131,7 +131,7 @@ func addTarEntry(tw *tar.Writer, profileDir, baseName, path string, d fs.DirEntr
 
 // VerifyArchiveMembers validates a gzip tarball before extracting with --strip-components=1.
 func VerifyArchiveMembers(tarballPath, profileDir string) ([]string, error) {
-	f, err := os.Open(tarballPath)
+	f, err := os.Open(tarballPath) //nolint:gosec // internal tool reads workspace file path
 	if err != nil {
 		return nil, fmt.Errorf("cannot read archive: %w", err)
 	}
@@ -289,11 +289,11 @@ func ImportProfile(tarballPath, profileDir string) error {
 	if err := extractStrippedTarball(tarballPath, profileDir); err != nil {
 		return err
 	}
-	return os.Chmod(profileDir, 0o700)
+	return os.Chmod(profileDir, 0o700) //nolint:gosec // directory requires owner execute bit
 }
 
 func extractStrippedTarball(tarballPath, profileDir string) error {
-	f, err := os.Open(tarballPath)
+	f, err := os.Open(tarballPath) //nolint:gosec // internal tool reads workspace file path
 	if err != nil {
 		return err
 	}
@@ -352,7 +352,7 @@ func extractOneMember(tr *tar.Reader, hdr *tar.Header, profileDir string, remain
 }
 
 func writeExtractedFile(tr *tar.Reader, hdr *tar.Header, dest string, remaining *int64) error {
-	mode := fs.FileMode(hdr.Mode) & 0o777
+	mode := fs.FileMode(hdr.Mode & 0o777)
 	if mode == 0 {
 		mode = 0o600
 	}
@@ -369,7 +369,7 @@ func writeExtractedFile(tr *tar.Reader, hdr *tar.Header, dest string, remaining 
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	out, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
+	out, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode) //nolint:gosec // internal tool reads workspace file path
 	if err != nil {
 		return err
 	}

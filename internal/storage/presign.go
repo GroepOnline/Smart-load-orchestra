@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	sysclock "github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"net/http"
 	"net/url"
 	"strings"
@@ -242,7 +243,7 @@ func NewPresigner(cfg PresignerConfig) (*Presigner, error) {
 	}
 	clock := cfg.Clock
 	if clock == nil {
-		clock = time.Now
+		clock = sysclock.Now
 	}
 	return &Presigner{
 		guard:            guard,

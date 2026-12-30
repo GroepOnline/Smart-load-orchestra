@@ -4,6 +4,7 @@ import (
 	"container/heap"
 	"context"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"strings"
 	"sync"
 	"time"
@@ -92,7 +93,7 @@ func NewDPoPReplayCache(maxEntries int, ttl time.Duration, now func() time.Time)
 		return nil, fmt.Errorf("auth: DPoP replay cache TTL must be positive (Class-C policy)")
 	}
 	if now == nil {
-		now = time.Now
+		now = clock.Now
 	}
 	initCap := min(maxEntries, 64)
 	return &DPoPReplayCache{

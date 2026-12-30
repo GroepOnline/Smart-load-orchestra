@@ -11,11 +11,11 @@ import (
 // Env variable names for Class-B OAuth machine credentials shared across
 // chef-runner, chef-bridge, and chef-cli.
 const (
-	EnvAuthToken            = "CHEF_AUTH_TOKEN"
-	EnvAuthTokenURL         = "CHEF_AUTH_TOKEN_URL"
+	EnvAuthToken            = "CHEF_AUTH_TOKEN"     //nolint:gosec // constant names an environment variable or OAuth URN, not a secret
+	EnvAuthTokenURL         = "CHEF_AUTH_TOKEN_URL" //nolint:gosec // constant names an environment variable or OAuth URN, not a secret
 	EnvAuthClientID         = "CHEF_AUTH_CLIENT_ID"
-	EnvAuthClientSecret     = "CHEF_AUTH_CLIENT_SECRET"
-	EnvAuthClientSecretFile = "CHEF_AUTH_CLIENT_SECRET_FILE"
+	EnvAuthClientSecret     = "CHEF_AUTH_CLIENT_SECRET"      //nolint:gosec // constant names an environment variable or OAuth URN, not a secret
+	EnvAuthClientSecretFile = "CHEF_AUTH_CLIENT_SECRET_FILE" //nolint:gosec // constant names an environment variable or OAuth URN, not a secret
 	EnvAuthPrivateKeyFile   = "CHEF_AUTH_PRIVATE_KEY_FILE"
 	EnvAuthPrivateKeyID     = "CHEF_AUTH_PRIVATE_KEY_ID"
 	EnvAuthDPoPKeyFile      = "CHEF_AUTH_DPOP_KEY_FILE"
@@ -96,7 +96,7 @@ func resolveStaticTokenSource(opts TokenSourceEnvOptions) (TokenSource, error) {
 		return NewStaticTokenSource(tok), nil
 	}
 	if file := strings.TrimSpace(opts.StaticTokenFile); file != "" {
-		raw, err := os.ReadFile(file)
+		raw, err := os.ReadFile(file) //nolint:gosec // reads operator-configured credential or token file path
 		if err != nil {
 			return nil, fmt.Errorf("auth: read token file: %w", err)
 		}
@@ -132,7 +132,7 @@ func readOptionalSecret(flagVal, flagFile, envVal, envFile string) (string, erro
 }
 
 func readTrimmedSecretFile(path, source string) (string, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) //nolint:gosec // reads operator-configured credential or token file path
 	if err != nil {
 		return "", fmt.Errorf("auth: read %s: %w", source, err)
 	}
@@ -153,7 +153,7 @@ func readOptionalKeyFile(flagFile, envFile, flagSource string) ([]byte, error) {
 	if path == "" {
 		return nil, nil
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) //nolint:gosec // reads operator-configured credential or token file path
 	if err != nil {
 		return nil, fmt.Errorf("auth: read %s: %w", source, err)
 	}

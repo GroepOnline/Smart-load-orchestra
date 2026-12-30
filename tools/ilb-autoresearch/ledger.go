@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -165,7 +166,7 @@ func attachReplayReport(report *SimulationReport, replay *ilbsim.ReplayResult, o
 }
 
 func resolveGitSHA() string {
-	out, err := exec.Command("git", "rev-parse", "HEAD").Output()
+	out, err := exec.CommandContext(context.Background(), "git", "rev-parse", "HEAD").Output()
 	if err != nil {
 		return "unknown"
 	}
@@ -209,11 +210,11 @@ func writeLedgerRecord(ledgerPath string, stdout io.Writer, rec LedgerRecord) er
 		return err
 	}
 	if dir := filepath.Dir(ledgerPath); dir != "" && dir != "." {
-		if mkErr := os.MkdirAll(dir, 0o755); mkErr != nil {
+		if mkErr := os.MkdirAll(dir, 0o750); mkErr != nil {
 			return fmt.Errorf("create ledger directory %s: %w", dir, mkErr)
 		}
 	}
-	f, err := os.OpenFile(ledgerPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(ledgerPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644) //nolint:gosec // internal tool reads workspace file path
 	if err != nil {
 		return fmt.Errorf("open ledger %s: %w", ledgerPath, err)
 	}

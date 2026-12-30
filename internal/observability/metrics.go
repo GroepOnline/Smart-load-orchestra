@@ -2,6 +2,7 @@ package observability
 
 import (
 	"context"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"io"
 	"math"
 	"net/http"
@@ -145,7 +146,7 @@ func (m *Metrics) ObserveRequest(method, path string, code int, d time.Duration)
 func (m *Metrics) Instrument(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		recorder := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
-		start := time.Now()
+		start := clock.Now()
 		next.ServeHTTP(recorder, r)
 		m.ObserveRequest(r.Method, pathLabel(r), recorder.status, time.Since(start))
 	})

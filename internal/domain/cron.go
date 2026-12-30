@@ -29,30 +29,30 @@ func ParseCron(expr string) (CronSpec, error) {
 	}
 	mins, _, err := parseCronField(fields[0], 0, 59, false)
 	if err != nil {
-		return CronSpec{}, fmt.Errorf("%w: cron minute field %q: %v", ErrValidation, fields[0], err)
+		return CronSpec{}, fmt.Errorf("%w: cron minute field %q: %w", ErrValidation, fields[0], err)
 	}
 	hrs, _, err := parseCronField(fields[1], 0, 23, false)
 	if err != nil {
-		return CronSpec{}, fmt.Errorf("%w: cron hour field %q: %v", ErrValidation, fields[1], err)
+		return CronSpec{}, fmt.Errorf("%w: cron hour field %q: %w", ErrValidation, fields[1], err)
 	}
 	dom, domWild, err := parseCronField(fields[2], 1, 31, false)
 	if err != nil {
-		return CronSpec{}, fmt.Errorf("%w: cron day-of-month field %q: %v", ErrValidation, fields[2], err)
+		return CronSpec{}, fmt.Errorf("%w: cron day-of-month field %q: %w", ErrValidation, fields[2], err)
 	}
 	mon, _, err := parseCronField(fields[3], 1, 12, false)
 	if err != nil {
-		return CronSpec{}, fmt.Errorf("%w: cron month field %q: %v", ErrValidation, fields[3], err)
+		return CronSpec{}, fmt.Errorf("%w: cron month field %q: %w", ErrValidation, fields[3], err)
 	}
 	dow, dowWild, err := parseCronField(fields[4], 0, 7, true)
 	if err != nil {
-		return CronSpec{}, fmt.Errorf("%w: cron day-of-week field %q: %v", ErrValidation, fields[4], err)
+		return CronSpec{}, fmt.Errorf("%w: cron day-of-week field %q: %w", ErrValidation, fields[4], err)
 	}
 	return CronSpec{
 		minutes:    mins,
-		hours:      uint32(hrs),
-		dom:        uint32(dom),
-		months:     uint16(mon),
-		dow:        uint8(dow),
+		hours:      uint32(hrs), //nolint:gosec // cron bitmask fits within target unsigned width
+		dom:        uint32(dom), //nolint:gosec // cron bitmask fits within target unsigned width
+		months:     uint16(mon), //nolint:gosec // cron bitmask fits within target unsigned width
+		dow:        uint8(dow),  //nolint:gosec // cron bitmask fits within target unsigned width
 		domWild:    domWild,
 		dowWild:    dowWild,
 		expression: trimmed,

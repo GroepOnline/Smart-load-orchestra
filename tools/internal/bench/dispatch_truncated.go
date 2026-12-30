@@ -3,7 +3,10 @@ package bench
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"io"
 	"os"
 	"os/exec"
@@ -58,16 +61,16 @@ func runDefaultDispatchTruncated() (time.Duration, int, string, error) {
 }
 
 func runCommand(name string, args ...string) (time.Duration, int, string, error) {
-	cmd := exec.Command(name, args...)
+	cmd := exec.CommandContext(context.Background(), name, args...) //nolint:gosec // internal developer tool invokes controlled subprocess
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=1")
 	var errBuf bytes.Buffer
 	cmd.Stderr = &errBuf
-	start := time.Now()
+	start := clock.Now()
 	err := cmd.Run()
 	elapsed := time.Since(start)
 	if err != nil {
 		rc := 1
-		if ee, ok := err.(*exec.ExitError); ok {
+		if ee, ok := errors.AsType[*exec.ExitError](err); ok {
 			rc = ee.ExitCode()
 		}
 		return elapsed, rc, errBuf.String(), err

@@ -106,7 +106,7 @@ func lstatNoSymlinkPath(absPath string) (os.FileInfo, bool, error) {
 			continue
 		}
 		cur = filepath.Join(cur, part)
-		info, err := os.Lstat(cur)
+		info, err := os.Lstat(cur) //nolint:gosec // CLI inspects user-configured credential store path
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				return nil, false, nil
@@ -183,7 +183,7 @@ func verifyOpenedCredentialFile(absPath string, lastInfo os.FileInfo) (bool, err
 	if resolved != expectedCanonicalPath(absPath) {
 		return true, errCredentialFileSymlinkOrNonRegular
 	}
-	resolvedInfo, err := os.Stat(resolved)
+	resolvedInfo, err := os.Stat(resolved) //nolint:gosec // CLI inspects user-configured credential store path
 	if err != nil || !os.SameFile(resolvedInfo, fdInfo) {
 		return true, errCredentialFileSymlinkOrNonRegular
 	}
@@ -451,7 +451,7 @@ func openSystemBrowser(targetURL string) error {
 		name = "xdg-open"
 		args = []string{targetURL}
 	}
-	cmd := exec.Command(name, args...)
+	cmd := exec.CommandContext(context.Background(), name, args...) //nolint:gosec // CLI launches operator-requested subprocess
 	if err := cmd.Start(); err != nil {
 		return err
 	}

@@ -115,7 +115,7 @@ func GitHubRequest(ctx context.Context, client *http.Client, rawURL, token, acce
 
 // ReadBoundedFile reads at most maxBytes from path, failing if the file is larger.
 func ReadBoundedFile(path string, maxBytes int64, description string) ([]byte, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // internal tool reads workspace file path
 	if err != nil {
 		return nil, err
 	}
@@ -139,7 +139,7 @@ func DecodeStrictJSONObject(raw []byte) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := dec.Token(); err != io.EOF {
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return nil, errors.New("sentinel workflow trust config contains trailing data")
 	}
 	obj, ok := val.(map[string]any)

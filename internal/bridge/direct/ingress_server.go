@@ -243,7 +243,8 @@ func CmdServeWebhook(args []string, stdout, stderr io.Writer) int {
 		stderr:             stderr,
 	}
 	mux := newWebhookMux(opts.path, handler)
-	listener, err := net.Listen("tcp", opts.listen)
+	var lc net.ListenConfig
+	listener, err := lc.Listen(context.Background(), "tcp", opts.listen)
 	if err != nil {
 		bridgecontrol.Warn(stderr, "chef-bridge serve-webhook: listen: %v\n", err)
 		return 1

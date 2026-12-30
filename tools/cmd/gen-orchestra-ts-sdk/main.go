@@ -151,7 +151,7 @@ func renderGeneratedTS(docs []contractDoc, ops []operation) []byte {
 
 func writeOrCheck(path string, content []byte, check bool) error {
 	if check {
-		existing, err := os.ReadFile(path)
+		existing, err := os.ReadFile(path) //nolint:gosec // internal tool reads workspace file path
 		if err != nil {
 			return fmt.Errorf("missing generated file %s: %w", path, err)
 		}
@@ -160,10 +160,10 @@ func writeOrCheck(path string, content []byte, check bool) error {
 		}
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return err
 	}
-	return os.WriteFile(path, content, 0o644)
+	return os.WriteFile(path, content, 0o600)
 }
 
 func run(check bool) error {
@@ -172,7 +172,7 @@ func run(check bool) error {
 	var allOps []operation
 
 	for _, name := range specNames {
-		raw, err := os.ReadFile(filepath.Join("api", "openapi", name))
+		raw, err := os.ReadFile(filepath.Join("api", "openapi", name)) //nolint:gosec // internal tool reads workspace file path
 		if err != nil {
 			return fmt.Errorf("read %s: %w", name, err)
 		}

@@ -132,7 +132,7 @@ func schemaVersionOf(payload json.RawMessage) (SchemaVersion, error) {
 		SchemaVersion SchemaVersion `json:"schema_version"`
 	}
 	if err := json.Unmarshal(payload, &env); err != nil {
-		return "", fmt.Errorf("%w: %v", ErrSchemaVersion, err)
+		return "", fmt.Errorf("%w: %w", ErrSchemaVersion, err)
 	}
 	if env.SchemaVersion == "" {
 		return "", fmt.Errorf("%w: payload has no schema_version", ErrSchemaVersion)

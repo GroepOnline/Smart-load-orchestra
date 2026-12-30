@@ -53,7 +53,7 @@ func CheckShadowCanary(cohortPath, policyPath string, stdout, stderr io.Writer) 
 }
 
 func loadJSONObject(path string) (map[string]any, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) //nolint:gosec // internal tool reads workspace file path
 	if err != nil {
 		return nil, fmt.Errorf("%s: invalid JSON: %w", path, err)
 	}

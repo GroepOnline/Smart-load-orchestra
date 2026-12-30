@@ -220,7 +220,7 @@ func (s *attemptIndexStore) BackfillAttemptJobIndexes(ctx context.Context, scanL
 			report.ScannedAttempts++
 			attID, err := extractPayloadID(raw)
 			if err != nil {
-				return report, fmt.Errorf("%w: decode attempt during job index backfill: %v", ErrBadInput, err)
+				return report, fmt.Errorf("%w: decode attempt during job index backfill: %w", ErrBadInput, err)
 			}
 			jobID, ok := extractAttemptJobID(raw)
 			if !ok {

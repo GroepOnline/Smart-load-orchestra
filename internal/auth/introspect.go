@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"io"
 	"net/http"
 	"net/url"
@@ -102,7 +103,7 @@ func NewIntrospector(cfg IntrospectorConfig) (*Introspector, error) {
 		cfg.Headers = cfg.Headers.Clone()
 	}
 	if cfg.Now == nil {
-		cfg.Now = time.Now
+		cfg.Now = clock.Now
 	}
 	return &Introspector{
 		cfg:              cfg,
@@ -289,7 +290,7 @@ func introspectionConfirmationJKT(raw json.RawMessage) (string, error) {
 	}
 	jkt, err := authgo.ParseConfirmationClaimJSON(raw)
 	if err != nil {
-		return "", fmt.Errorf("%w: %v", ErrToken, err)
+		return "", fmt.Errorf("%w: %w", ErrToken, err)
 	}
 	return jkt, nil
 }
@@ -300,7 +301,7 @@ func introspectionActClaim(raw json.RawMessage) (*ActorClaim, error) {
 	}
 	act, err := authgo.ParseActClaimJSON(raw)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrToken, err)
+		return nil, fmt.Errorf("%w: %w", ErrToken, err)
 	}
 	return act, nil
 }

@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"strings"
 	"sync"
 	"time"
@@ -46,7 +47,7 @@ func NewRevocationDenylist(maxEntries int, now func() time.Time) *RevocationDeny
 		maxEntries = DefaultDenylistMaxEntries
 	}
 	if now == nil {
-		now = time.Now
+		now = clock.Now
 	}
 	return &RevocationDenylist{
 		maxEntries: maxEntries,

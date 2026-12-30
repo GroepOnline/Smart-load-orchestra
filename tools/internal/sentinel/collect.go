@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"io"
 	"maps"
 	"net/http"
@@ -132,7 +133,7 @@ func writeJSONFile(outDir, name string, payload any) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(outDir, name), raw, 0o644)
+	return os.WriteFile(filepath.Join(outDir, name), raw, 0o600) //nolint:gosec // internal tool operates on caller-specified workspace path
 }
 
 func decodeJSONValue(raw []byte) (map[string]any, error) {
@@ -241,7 +242,7 @@ func collectScheduledEvents(ctx context.Context, cfg CollectConfig, stdout io.Wr
 	}
 	nowFn := cfg.Now
 	if nowFn == nil {
-		nowFn = time.Now
+		nowFn = clock.Now
 	}
 	since := nowFn().UTC().Add(-24 * time.Hour).Format("2006-01-02T15:04:05Z")
 	q := url.Values{}
@@ -336,7 +337,7 @@ func RunCollect(ctx context.Context, cfg CollectConfig, stdout, stderr io.Writer
 	if cfg.Root == "" {
 		cfg.Root = "."
 	}
-	if err := os.MkdirAll(cfg.OutDir, 0o755); err != nil {
+	if err := os.MkdirAll(cfg.OutDir, 0o750); err != nil {
 		_, _ = fmt.Fprintf(stderr, "sentinel-collect: %v\n", err)
 		return 1
 	}
@@ -359,7 +360,7 @@ func RunCollect(ctx context.Context, cfg CollectConfig, stdout, stderr io.Writer
 
 // RunSummary appends a formatted Markdown summary from chef-cli insight's summary.json.
 func RunSummary(summaryPath, stepSummaryPath string, stderr io.Writer) int {
-	raw, err := os.ReadFile(summaryPath)
+	raw, err := os.ReadFile(summaryPath) //nolint:gosec // internal tool reads workspace file path
 	if err != nil {
 		if os.IsNotExist(err) {
 			return 0
@@ -387,7 +388,7 @@ func RunSummary(summaryPath, stepSummaryPath string, stderr io.Writer) int {
 		fmt.Sprintf("- issues commented: %v", getVal("commented")),
 		fmt.Sprintf("- already tracked (skipped): %v", getVal("skipped")),
 	}
-	f, err := os.OpenFile(stepSummaryPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(stepSummaryPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600) //nolint:gosec // internal tool reads workspace file path
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "sentinel-summary: %v\n", err)
 		return 1

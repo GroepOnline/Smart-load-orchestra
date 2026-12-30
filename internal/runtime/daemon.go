@@ -247,7 +247,7 @@ func (d *Daemon) pumpOfferConn(
 	receivedOffer := false
 	for {
 		if waitCtx.Err() != nil || d.fatalError() != nil {
-			return receivedOffer, nil
+			return receivedOffer, nil //nolint:nilerr // clean shutdown on wait context cancellation or fatal error
 		}
 		select {
 		case <-waitCtx.Done():
@@ -262,7 +262,7 @@ func (d *Daemon) pumpOfferConn(
 		receivedOffer = true
 		if intakeCtx.Err() != nil || attemptCtx.Err() != nil || d.fatalError() != nil {
 			<-sem
-			return receivedOffer, nil
+			return receivedOffer, nil //nolint:nilerr // clean shutdown on intake context cancellation or fatal error
 		}
 		if !d.tryRegisterInFlight(attemptID) {
 			<-sem

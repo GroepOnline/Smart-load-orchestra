@@ -96,7 +96,7 @@ func parsePublishEvidenceOptions(args []string, stderr io.Writer) (publishEviden
 }
 
 func loadEvidenceCursor(path string) (string, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) //nolint:gosec // reads validated or operator-configured file path
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	}

@@ -29,7 +29,7 @@ func portableWorkflowJobIfExpression(job *yaml.Node, jobID string) (*workflowIfN
 	}
 	node, err := parseWorkflowIfExpression(expression)
 	if err != nil {
-		return nil, false, fmt.Errorf("workflow job %q if condition is unsupported for portable command binding: %v", jobID, err)
+		return nil, false, fmt.Errorf("workflow job %q if condition is unsupported for portable command binding: %w", jobID, err)
 	}
 	return node, true, nil
 }
@@ -51,7 +51,7 @@ func ValidateDirectWorkflowJobIf(root *yaml.Node, jobID string, event policy.Dir
 	}
 	admit, err := evaluateWorkflowIfExpression(expression, event)
 	if err != nil {
-		return fmt.Errorf("workflow job %q if condition cannot be evaluated exactly for source event %q: %v", jobID, event.Event, err)
+		return fmt.Errorf("workflow job %q if condition cannot be evaluated exactly for source event %q: %w", jobID, event.Event, err)
 	}
 	if !admit {
 		return fmt.Errorf("%w: workflow job %q does not run for this exact source event", ErrWorkflowJobIfSkipped, jobID)

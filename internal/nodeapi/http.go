@@ -86,7 +86,7 @@ func writeProblem(w http.ResponseWriter, err error) {
 func writeRaw(w http.ResponseWriter, status int, body []byte) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_, _ = w.Write(body)
+	_, _ = w.Write(body) //nolint:gosec // response Content-Type is application/json, not HTML
 }
 
 func readBody(r *http.Request, maxBytes int64) ([]byte, error) {

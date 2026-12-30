@@ -2,6 +2,7 @@ package harness
 
 import (
 	"context"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"math"
 	"os"
 	"strconv"
@@ -67,9 +68,9 @@ func scaledTimeout(base time.Duration, race bool, envVal string) time.Duration {
 	return time.Duration(math.Round(scaled))
 }
 
-// TestDeadline returns time.Now().Add(ScaledTimeout(base)).
+// TestDeadline returns clock.Now().Add(ScaledTimeout(base)).
 func TestDeadline(base time.Duration) time.Time {
-	return time.Now().Add(ScaledTimeout(base))
+	return clock.Now().Add(ScaledTimeout(base))
 }
 
 // ContextWithScaledTimeout returns context.WithTimeout using ScaledTimeout(base).

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -143,7 +144,7 @@ func sourceFileExists(root, gitRef, rel string) (bool, error) {
 	if gitRef == "" {
 		return repoFileExists(root, cleanRel)
 	}
-	cmd := exec.Command("git", "cat-file", "-e", gitRef+":"+cleanRel)
+	cmd := exec.CommandContext(context.Background(), "git", "cat-file", "-e", gitRef+":"+cleanRel) //nolint:gosec // internal developer tool invokes controlled subprocess
 	cmd.Dir = root
 	err = cmd.Run()
 	return err == nil, nil
@@ -194,7 +195,7 @@ func repoFileExists(root, rel string) (bool, error) {
 }
 
 func gitRun(dir string, args ...string) ([]byte, error) {
-	cmd := exec.Command("git", args...)
+	cmd := exec.CommandContext(context.Background(), "git", args...) //nolint:gosec // internal developer tool invokes controlled subprocess
 	cmd.Dir = dir
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -227,7 +228,7 @@ func marshalManifest(m *Manifest) ([]byte, error) {
 }
 
 func writeFileAtomic(dst string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o750); err != nil {
 		return err
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(dst), ".verified-manifest-*.tmp")

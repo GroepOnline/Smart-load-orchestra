@@ -71,12 +71,12 @@ func GenerateShadowFixtures(repoRoot string, write bool, stdout, stderr io.Write
 
 	comparisonCount := len(fixtureEvents) * len(cohort.Gates)
 	if write {
-		if err := os.MkdirAll(fixtureDir, 0o755); err != nil {
+		if err := os.MkdirAll(fixtureDir, 0o750); err != nil {
 			_, _ = fmt.Fprintf(stderr, "mkdir %s: %v\n", fixtureDir, err)
 			return 1
 		}
 		for name, content := range files {
-			if err := os.WriteFile(filepath.Join(fixtureDir, name), content, 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(fixtureDir, name), content, 0o600); err != nil {
 				_, _ = fmt.Fprintf(stderr, "write %s: %v\n", name, err)
 				return 1
 			}
@@ -89,7 +89,7 @@ func GenerateShadowFixtures(repoRoot string, write bool, stdout, stderr io.Write
 	for _, name := range []string{"incumbent.jsonl", "orchestrator.jsonl", "orchestrator-negative.jsonl"} {
 		fullPath := filepath.Join(fixtureDir, name)
 		relPath := filepath.Join("docs", "ci03", "shadow-fixture", name)
-		got, err := os.ReadFile(fullPath)
+		got, err := os.ReadFile(fullPath) //nolint:gosec // internal tool reads workspace file path
 		if err != nil {
 			problems = append(problems, fmt.Sprintf("missing fixture %s", relPath))
 			continue

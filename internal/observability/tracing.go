@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"net/http"
 	"slices"
 	"strings"
@@ -316,13 +317,13 @@ func Trace(exporter *Exporter) func(http.Handler) http.Handler {
 			span := &Span{
 				ctx:   spanCtx,
 				name:  r.Method + " " + r.URL.Path,
-				start: time.Now(),
+				start: clock.Now(),
 			}
 			ctx := context.WithValue(r.Context(), spanContextKey{}, span)
 			w.Header().Set("traceparent", spanCtx.Traceparent())
 			recorder := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 			next.ServeHTTP(recorder, r.WithContext(ctx))
-			span.end = time.Now()
+			span.end = clock.Now()
 			span.statusCode = recorder.status
 			if exporter != nil {
 				exporter.Export(span)

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"log/slog"
 	"os"
 	"strings"
@@ -48,7 +49,7 @@ type Config struct {
 
 type utcClock struct{}
 
-func (utcClock) Now() time.Time { return time.Now().UTC() }
+func (utcClock) Now() time.Time { return clock.NowUTC() }
 
 // NewHolderID generates a process-unique holder identifier prefixed with prefix.
 func NewHolderID(prefix string) string {

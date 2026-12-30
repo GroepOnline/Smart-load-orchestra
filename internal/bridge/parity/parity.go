@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -137,7 +138,7 @@ func rejectDuplicateObjectKeys(raw []byte) error {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	for {
 		tok, err := decoder.Token()
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			return nil
 		}
 		if err != nil {
@@ -201,7 +202,7 @@ func markValue(stack []parityJSONFrame, value any) error {
 }
 
 func loadParityJSONL(path string) (map[parityKey]parityRecord, error) {
-	file, err := os.Open(path)
+	file, err := os.Open(path) //nolint:gosec // reads validated or operator-configured file path
 	if err != nil {
 		return nil, err
 	}
@@ -227,7 +228,7 @@ func loadParityJSONL(path string) (map[parityKey]parityRecord, error) {
 				return nil, fmt.Errorf("%s:%d: decode parity record: %w", path, lineNumber, err)
 			}
 			var trailing json.RawMessage
-			if err := decoder.Decode(&trailing); err != io.EOF {
+			if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
 				return nil, fmt.Errorf("%s:%d: trailing data after parity record", path, lineNumber)
 			}
 			if err := validateParityRecord(record); err != nil {
@@ -239,7 +240,7 @@ func loadParityJSONL(path string) (map[parityKey]parityRecord, error) {
 			}
 			records[key] = record
 		}
-		if readErr == io.EOF {
+		if errors.Is(readErr, io.EOF) {
 			break
 		}
 		if readErr != nil {

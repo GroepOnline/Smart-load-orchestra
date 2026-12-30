@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -128,7 +129,7 @@ func (m *LocalCacheManager) now() time.Time {
 	if m.clock != nil {
 		return m.clock.Now().UTC()
 	}
-	return time.Now().UTC()
+	return clock.NowUTC()
 }
 
 func (m *LocalCacheManager) quotaForTier(tier string) int64 {
@@ -406,7 +407,7 @@ func (m *LocalCacheManager) evictTierPartitions(parts []cachePartitionEntry, tot
 }
 
 func readPartitionLastUsed(partPath string) int64 {
-	raw, err := os.ReadFile(filepath.Join(partPath, cacheLRUMetaFile))
+	raw, err := os.ReadFile(filepath.Join(partPath, cacheLRUMetaFile)) //nolint:gosec // reads metadata from managed cache partition
 	if err == nil {
 		var meta cachePartitionMeta
 		if json.Unmarshal(raw, &meta) == nil && meta.LastUsedUnixNano > 0 {
@@ -423,7 +424,7 @@ func dirSizeBytes(root string) int64 {
 	var total int64
 	_ = filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
-			return nil
+			return nil //nolint:nilerr // best-effort directory size calculation ignores walk errors
 		}
 		if info, statErr := d.Info(); statErr == nil {
 			total += info.Size()

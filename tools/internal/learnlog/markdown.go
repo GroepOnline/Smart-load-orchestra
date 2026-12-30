@@ -38,7 +38,7 @@ func LearnedSkeleton(layer string) string {
 }
 
 func loadOrInit(path, skeleton string) (string, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) //nolint:gosec // internal tool reads workspace file path
 	if err != nil {
 		if os.IsNotExist(err) {
 			return skeleton, nil
@@ -235,7 +235,7 @@ func RunPrune(layer string, stdout, stderr io.Writer) int {
 	}
 	err = WithLockedDir(md, func() error {
 		p := filepath.Join(md, "LEARNED.md")
-		raw, rErr := os.ReadFile(p)
+		raw, rErr := os.ReadFile(p) //nolint:gosec // internal tool reads workspace file path
 		if rErr != nil {
 			if os.IsNotExist(rErr) {
 				_, _ = fmt.Fprintf(stdout, "nothing to prune, %s does not exist\n", p)
@@ -301,10 +301,10 @@ func LintLayer(layer string) ([]string, error) {
 		return nil, err
 	}
 	errs := make([]string, 0)
-	if raw, rErr := os.ReadFile(filepath.Join(md, "CHANGELOG.md")); rErr == nil {
+	if raw, rErr := os.ReadFile(filepath.Join(md, "CHANGELOG.md")); rErr == nil { //nolint:gosec // internal tool reads workspace file path
 		errs = append(errs, lintChangelog(layer, string(raw))...)
 	}
-	if raw, rErr := os.ReadFile(filepath.Join(md, "LEARNED.md")); rErr == nil {
+	if raw, rErr := os.ReadFile(filepath.Join(md, "LEARNED.md")); rErr == nil { //nolint:gosec // internal tool reads workspace file path
 		errs = append(errs, lintLearned(layer, string(raw))...)
 	}
 	return errs, nil
