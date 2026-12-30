@@ -28,7 +28,7 @@ func (p ScheduleOverlapPolicy) Valid() bool {
 }
 
 // ScheduleJobTemplate holds the immutable job creation parameters stamped onto
-// each Job admitted by a Schedule.
+// each Job admitted by a Schedule or EventTrigger.
 type ScheduleJobTemplate struct {
 	TenantID          string      `json:"tenant_id"`
 	PoolID            string      `json:"pool_id"`
@@ -40,60 +40,98 @@ type ScheduleJobTemplate struct {
 	EstimatedUnits    int64       `json:"estimated_units"`
 	ResourcesOverride *Resources  `json:"resources_override,omitempty"`
 	BudgetID          *string     `json:"budget_id,omitempty"`
+	Impact            *JobImpact  `json:"impact,omitempty"`
+}
+
+// IsZero reports whether every field of ScheduleJobTemplate is unset.
+func (t ScheduleJobTemplate) IsZero() bool {
+	return t.TenantID == "" &&
+		t.PoolID == "" &&
+		t.SourceID == "" &&
+		t.ProfileID == "" &&
+		t.Priority == 0 &&
+		t.TrustTier == "" &&
+		t.HandoffMode == "" &&
+		t.EstimatedUnits == 0 &&
+		t.ResourcesOverride == nil &&
+		t.BudgetID == nil &&
+		t.Impact == nil
 }
 
 // Validate checks every ScheduleJobTemplate field against domain invariants.
 func (t *ScheduleJobTemplate) Validate() error {
+	return validateScheduleJobTemplate(KindSchedule, "job_template", t)
+}
+
+func validateScheduleJobTemplate(kind EntityKind, prefix string, t *ScheduleJobTemplate) error {
 	if strings.TrimSpace(t.TenantID) == "" {
-		return fmt.Errorf("%w: job_template.tenant_id is required", ErrValidation)
+		return fmt.Errorf("%w: %s.tenant_id is required", ErrValidation, prefix)
 	}
-	if err := checkRef(KindSchedule, "job_template.pool_id", t.PoolID, KindPool); err != nil {
+	if err := checkRef(kind, prefix+".pool_id", t.PoolID, KindPool); err != nil {
 		return err
 	}
-	if err := checkRef(KindSchedule, "job_template.source_id", t.SourceID, KindSource); err != nil {
+	if err := checkRef(kind, prefix+".source_id", t.SourceID, KindSource); err != nil {
 		return err
 	}
-	if err := checkRef(KindSchedule, "job_template.profile_id", t.ProfileID, KindExecutionProfile); err != nil {
+	if err := checkRef(kind, prefix+".profile_id", t.ProfileID, KindExecutionProfile); err != nil {
 		return err
 	}
 	if t.Priority < 0 {
-		return fmt.Errorf("%w: job_template.priority must be >= 0", ErrValidation)
+		return fmt.Errorf("%w: %s.priority must be >= 0", ErrValidation, prefix)
 	}
 	if strings.TrimSpace(t.TrustTier) == "" {
-		return fmt.Errorf("%w: job_template.trust_tier is required", ErrValidation)
+		return fmt.Errorf("%w: %s.trust_tier is required", ErrValidation, prefix)
 	}
 	if !t.HandoffMode.Valid() {
-		return fmt.Errorf("%w: invalid job_template.handoff_mode %q", ErrValidation, t.HandoffMode)
+		return fmt.Errorf("%w: invalid %s.handoff_mode %q", ErrValidation, prefix, t.HandoffMode)
 	}
 	if t.EstimatedUnits < 1 {
-		return fmt.Errorf("%w: job_template.estimated_units must be >= 1", ErrValidation)
+		return fmt.Errorf("%w: %s.estimated_units must be >= 1", ErrValidation, prefix)
 	}
 	if t.ResourcesOverride != nil {
-		if err := checkResources(KindSchedule, "job_template.resources_override", *t.ResourcesOverride); err != nil {
+		if err := checkResources(kind, prefix+".resources_override", *t.ResourcesOverride); err != nil {
 			return err
 		}
 	}
-	return checkOptRef(KindSchedule, "job_template.budget_id", t.BudgetID, KindBudget)
+	if err := checkOptRef(kind, prefix+".budget_id", t.BudgetID, KindBudget); err != nil {
+		return err
+	}
+	return validateScheduleJobTemplateImpact(kind, prefix, t.Impact)
 }
 
-// Schedule is a native recurring job schedule (sch_).
+func validateScheduleJobTemplateImpact(kind EntityKind, prefix string, impact *JobImpact) error {
+	if impact == nil {
+		return nil
+	}
+	if err := validateJobImpact(kind, prefix+".impact", impact); err != nil {
+		return err
+	}
+	if impact.SourceEvent != nil && impact.SourceEvent.Concurrency != nil && impact.RepositoryID <= 0 {
+		return invalid(kind, prefix+".impact.repository_id", "must be positive when workflow concurrency is set")
+	}
+	return nil
+}
+
+// Schedule is a native recurring job or DAG workflow schedule (sch_).
 type Schedule struct {
 	Envelope
 	Name                string                `json:"name,omitempty"`
 	CronExpression      string                `json:"cron_expression"`
 	Timezone            string                `json:"timezone"`
-	JobTemplate         ScheduleJobTemplate   `json:"job_template"`
+	JobTemplate         ScheduleJobTemplate   `json:"job_template,omitzero"`
+	WorkflowTemplate    *WorkflowTemplate     `json:"workflow_template,omitempty"`
 	Paused              bool                  `json:"paused"`
 	OverlapPolicy       ScheduleOverlapPolicy `json:"overlap_policy"`
 	CatchupWindowSec    int64                 `json:"catchup_window_sec"`
 	NextRunAt           *time.Time            `json:"next_run_at,omitempty"`
 	LastRunAt           *time.Time            `json:"last_run_at,omitempty"`
 	LastJobID           *string               `json:"last_job_id,omitempty"`
+	LastRunJobIDs       []string              `json:"last_run_job_ids,omitempty"`
 	BufferedScheduledAt *time.Time            `json:"buffered_scheduled_at,omitempty"`
 }
 
-// Validate checks Schedule envelope, cron expression, IANA timezone, job
-// template, overlap policy, and optional timestamps/references.
+// Validate checks Schedule envelope, cron expression, IANA timezone, job or
+// workflow template, overlap policy, and optional timestamps/references.
 func (s *Schedule) Validate() error {
 	if err := s.validateKind(KindSchedule); err != nil {
 		return err
@@ -107,7 +145,7 @@ func (s *Schedule) Validate() error {
 	if _, err := time.LoadLocation(s.Timezone); err != nil {
 		return fmt.Errorf("%w: invalid IANA timezone %q: %v", ErrValidation, s.Timezone, err)
 	}
-	if err := s.JobTemplate.Validate(); err != nil {
+	if err := s.validateTemplate(); err != nil {
 		return err
 	}
 	if !s.OverlapPolicy.Valid() {
@@ -116,6 +154,22 @@ func (s *Schedule) Validate() error {
 	if s.CatchupWindowSec < 0 {
 		return fmt.Errorf("%w: catchup_window_sec must be >= 0", ErrValidation)
 	}
+	return s.validateTimestampsAndRefs()
+}
+
+func (s *Schedule) validateTemplate() error {
+	hasJob := !s.JobTemplate.IsZero()
+	hasWorkflow := s.WorkflowTemplate != nil
+	if hasJob == hasWorkflow {
+		return fmt.Errorf("%w: schedule must set exactly one of job_template or workflow_template", ErrValidation)
+	}
+	if hasJob {
+		return s.JobTemplate.Validate()
+	}
+	return s.WorkflowTemplate.Validate(KindSchedule)
+}
+
+func (s *Schedule) validateTimestampsAndRefs() error {
 	if s.NextRunAt != nil {
 		if err := checkUTC(*s.NextRunAt); err != nil {
 			return invalid(KindSchedule, "next_run_at", err.Error())
@@ -131,7 +185,15 @@ func (s *Schedule) Validate() error {
 			return invalid(KindSchedule, "buffered_scheduled_at", err.Error())
 		}
 	}
-	return checkOptRef(KindSchedule, "last_job_id", s.LastJobID, KindJob)
+	if err := checkOptRef(KindSchedule, "last_job_id", s.LastJobID, KindJob); err != nil {
+		return err
+	}
+	for i, id := range s.LastRunJobIDs {
+		if err := checkRef(KindSchedule, fmt.Sprintf("last_run_job_ids[%d]", i), id, KindJob); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // NextFireAfter computes the next UTC fire time strictly after `after` using

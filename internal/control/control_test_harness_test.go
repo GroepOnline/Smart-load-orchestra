@@ -561,7 +561,7 @@ func (p stubProber) Probe(_ context.Context, _ domain.System) error { return p.e
 func defaultTestConfig() Config {
 	return Config{
 		Planes:                     []string{domain.Control},
-		SchemaCount:                21,
+		SchemaCount:                22,
 		IdemInflightTTL:            30 * time.Second,
 		IdemDoneTTL:                24 * time.Hour,
 		MutationJournalTTL:         48 * time.Hour,

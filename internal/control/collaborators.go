@@ -29,6 +29,7 @@ type Service struct {
 	configPolicyService
 	pricingService
 	indexService
+	eventTriggerService
 }
 
 // NewService validates cfg and deps and constructs a ready Control Plane Service.
@@ -90,6 +91,11 @@ type configPolicyService struct{ svc *Service }
 type pricingService struct{ svc *Service }
 type indexService struct{ svc *Service }
 
+type eventTriggerService struct {
+	svc                 *Service
+	eventTriggerCursors eventTriggerOutboxCursors
+}
+
 func (s *Service) initCollaborators() {
 	s.ilbPolicyService = ilbPolicyService{svc: s}
 	s.approvalService = approvalService{svc: s}
@@ -106,4 +112,5 @@ func (s *Service) initCollaborators() {
 	s.configPolicyService = configPolicyService{svc: s}
 	s.pricingService = pricingService{svc: s}
 	s.indexService = indexService{svc: s}
+	s.eventTriggerService = eventTriggerService{svc: s}
 }

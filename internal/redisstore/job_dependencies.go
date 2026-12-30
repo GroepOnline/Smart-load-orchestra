@@ -16,8 +16,8 @@ func JobDepsWaitingIndexKey() string { return "{tenant:ctl-job}:idx:deps_waiting
 // dependents waiting for reconciliation.
 func JobDepsDirtyIndexKey() string { return "{tenant:ctl-job}:idx:deps_dirty" }
 
-// JobDepsDownstreamKey returns the same-slot sorted set tracking downstream job
-// IDs that declare a depends_on edge on upstreamJobID.
+// JobDepsDownstreamKey returns the same-slot sorted set tracking active waiting
+// downstream job IDs that declare a depends_on edge on upstreamJobID.
 func JobDepsDownstreamKey(upstreamJobID string) (string, error) {
 	if err := checkID("job", upstreamJobID); err != nil {
 		return "", err
@@ -27,6 +27,22 @@ func JobDepsDownstreamKey(upstreamJobID string) (string, error) {
 		return "", err
 	}
 	return base + ":dep:down:" + upstreamJobID, nil
+}
+
+// JobDepsLineageKey returns the same-slot sorted set tracking immutable retry
+// lineage edges for downstream job IDs that declared a depends_on edge on
+// upstreamJobID. Unlike JobDepsDownstreamKey (active waiters), lineage entries
+// are retained after cancellation so subgraph retry can walk cancelled
+// descendants without keeping them in the active-waiter index.
+func JobDepsLineageKey(upstreamJobID string) (string, error) {
+	if err := checkID("job", upstreamJobID); err != nil {
+		return "", err
+	}
+	base, err := TenantKey("ctl-job")
+	if err != nil {
+		return "", err
+	}
+	return base + ":dep:lineage:" + upstreamJobID, nil
 }
 
 // RegisterJobDependencies atomically records reverse dependency edges for
@@ -137,6 +153,21 @@ func (s *jobIndexStore) ListDependentJobIDs(ctx context.Context, upstreamJobID, 
 		return nil, "", fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
 	return s.store.scanLexMembers(ctx, downKey, cursor, limit)
+}
+
+// ListJobDependencyLineage returns up to limit downstream job IDs recorded in
+// {tenant:ctl-job}:dep:lineage:<upstreamJobID> for subgraph retry discovery.
+func (s *EntityStore) ListJobDependencyLineage(ctx context.Context, upstreamJobID, cursor string, limit int) ([]string, string, error) {
+	if cursor != "" {
+		if err := checkID("cursor", cursor); err != nil {
+			return nil, "", fmt.Errorf("%w: %w", ErrBadInput, err)
+		}
+	}
+	lineageKey, err := JobDepsLineageKey(upstreamJobID)
+	if err != nil {
+		return nil, "", fmt.Errorf("%w: %w", ErrBadInput, err)
+	}
+	return s.scanLexMembers(ctx, lineageKey, cursor, limit)
 }
 
 // ScanDirtyDependencyUpstreamIDs returns up to limit dirty upstream job IDs

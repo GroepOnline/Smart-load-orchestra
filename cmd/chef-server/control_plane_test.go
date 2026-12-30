@@ -459,7 +459,7 @@ func TestControlPlaneHandlerServesCapabilitiesThroughIntrospection(t *testing.T)
 	if res.Code != http.StatusOK {
 		t.Fatalf("capabilities status = %d body=%s; want 200", res.Code, res.Body.String())
 	}
-	for _, fragment := range []string{`"schema_count":21`, `"planes":["control"]`} {
+	for _, fragment := range []string{`"schema_count":22`, `"planes":["control"]`} {
 		if !strings.Contains(res.Body.String(), fragment) {
 			t.Fatalf("capabilities body %s missing %s", res.Body.String(), fragment)
 		}
@@ -749,8 +749,8 @@ func TestTelemetryPlaneSecretConfigValidation(t *testing.T) {
 	if err := validateControlPlaneFile(badBinding); err == nil {
 		t.Fatal("expected error for empty webhook_secret_binding")
 	}
-	if _, err := buildTelemetryPlaneRuntimeWithService("../../configs/control-plane.json", nil, nil); err == nil {
-		t.Fatal("expected error for nil Valkey pin in buildTelemetryPlaneRuntimeWithService")
+	if _, err := buildTelemetryPlaneRuntimeWithControl("../../configs/control-plane.json", nil, nil, nil); err == nil {
+		t.Fatal("expected error for nil Valkey pin in buildTelemetryPlaneRuntimeWithControl")
 	}
 }
 
@@ -918,9 +918,9 @@ func TestNodeAndTelemetryPlanesEnforceWAFBodyAndRateLimits(t *testing.T) {
 	if nodeRT.closer != nil {
 		t.Cleanup(func() { _ = nodeRT.closer.Close() })
 	}
-	telemetryRT, err := buildTelemetryPlaneRuntimeWithService(tightCfg, failingControlSlotPin{}, nil)
+	telemetryRT, err := buildTelemetryPlaneRuntimeWithControl(tightCfg, failingControlSlotPin{}, nil, nil)
 	if err != nil {
-		t.Fatalf("buildTelemetryPlaneRuntimeWithService: %v", err)
+		t.Fatalf("buildTelemetryPlaneRuntimeWithControl: %v", err)
 	}
 	if telemetryRT.closer != nil {
 		t.Cleanup(func() { _ = telemetryRT.closer.Close() })
@@ -981,8 +981,8 @@ func TestNodeAndTelemetryPlanesEnforceWAFBodyAndRateLimits(t *testing.T) {
 	if _, err := buildNodePlaneRuntime(badRateCfg, failingControlSlotPin{}, validTestContract(), nil, nil); err == nil {
 		t.Fatal("buildNodePlaneRuntime accepted zero WAF rate_limit_requests")
 	}
-	if _, err := buildTelemetryPlaneRuntimeWithService(badRateCfg, failingControlSlotPin{}, nil); err == nil {
-		t.Fatal("buildTelemetryPlaneRuntimeWithService accepted zero WAF rate_limit_requests")
+	if _, err := buildTelemetryPlaneRuntimeWithControl(badRateCfg, failingControlSlotPin{}, nil, nil); err == nil {
+		t.Fatal("buildTelemetryPlaneRuntimeWithControl accepted zero WAF rate_limit_requests")
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
@@ -26,7 +27,7 @@ type telemetryPlaneRuntime struct {
 	closer  io.Closer
 }
 
-func buildTelemetryPlaneRuntimeWithService(configPath string, pin redisstore.SlotClientProvider, denylist *auth.RevocationDenylist, replayOpts ...dpopReplayOptions) (telemetryPlaneRuntime, error) {
+func buildTelemetryPlaneRuntimeWithControl(configPath string, pin redisstore.SlotClientProvider, denylist *auth.RevocationDenylist, controlSvc *controlsvc.Service, replayOpts ...dpopReplayOptions) (telemetryPlaneRuntime, error) {
 	cfg, err := loadControlPlaneFile(configPath)
 	if err != nil {
 		return telemetryPlaneRuntime{}, err
@@ -96,7 +97,7 @@ func buildTelemetryPlaneRuntimeWithService(configPath string, pin redisstore.Slo
 		_ = authResolver.Close()
 		return telemetryPlaneRuntime{}, err
 	}
-	handler, closer, err := wrapTelemetryPlaneHandler(svc, authenticator, cfg, outbox, authResolver)
+	handler, closer, err := wrapTelemetryPlaneHandler(svc, authenticator, cfg, outbox, authResolver, controlsvc.NewWebhookEventTriggerEvaluator(controlSvc))
 	if err != nil {
 		return telemetryPlaneRuntime{}, err
 	}
@@ -125,36 +126,17 @@ func buildTelemetryWebhookDispatcher(
 	writePin redisstore.Pin,
 	cfg controlPlaneFile,
 ) (*webhook.SubscriptionDispatcher, *auth.Resolver, error) {
-	authResolver, err := auth.NewResolver(auth.ResolverConfig{
-		FileRoot:       os.Getenv("CHEF_SECRET_FILE_ROOT"),
-		MaxSecretBytes: cfg.SecretMaxBytes,
+	return webhook.NewEntitySubscriptionDispatcher(webhook.EntityDispatcherConfig{
+		Entities:        entities,
+		Pin:             pin,
+		WritePin:        writePin,
+		Version:         version,
+		SecretFileRoot:  os.Getenv("CHEF_SECRET_FILE_ROOT"),
+		MaxSecretBytes:  cfg.SecretMaxBytes,
+		SecretBinding:   cfg.WebhookSecretBinding,
+		DeliveryTimeout: time.Duration(cfg.WebhookDeliveryTimeoutMS) * time.Millisecond,
+		Options:         telemetryWebhookDispatcherOptions(nil, cfg),
 	})
-	if err != nil {
-		return nil, nil, err
-	}
-	resolver, err := webhook.NewEntitySecretResolver(entities, authResolver, cfg.WebhookSecretBinding)
-	if err != nil {
-		_ = authResolver.Close()
-		return nil, nil, err
-	}
-	destLookup, err := webhook.NewEntityDestinationLookup(entities)
-	if err != nil {
-		_ = authResolver.Close()
-		return nil, nil, err
-	}
-	dispatcher, err := webhook.NewSubscriptionDispatcher(
-		version,
-		resolver,
-		pin,
-		writePin,
-		time.Duration(cfg.WebhookDeliveryTimeoutMS)*time.Millisecond,
-		telemetryWebhookDispatcherOptions(destLookup, cfg)...,
-	)
-	if err != nil {
-		_ = authResolver.Close()
-		return nil, nil, err
-	}
-	return dispatcher, authResolver, nil
 }
 
 func telemetryWebhookDispatcherOptions(destLookup webhook.DestinationLookup, cfg controlPlaneFile) []webhook.SubscriptionDispatcherOption {
@@ -169,9 +151,9 @@ func telemetryWebhookDispatcherOptions(destLookup webhook.DestinationLookup, cfg
 	return opts
 }
 
-func wrapTelemetryPlaneHandler(svc *telemetryapi.Service, authenticator auth.Authenticator, cfg controlPlaneFile, outbox domain.EventOutbox, authResolver io.Closer) (http.Handler, io.Closer, error) {
+func wrapTelemetryPlaneHandler(svc *telemetryapi.Service, authenticator auth.Authenticator, cfg controlPlaneFile, outbox domain.EventOutbox, authResolver io.Closer, triggerEval webhook.EventTriggerEvaluator) (http.Handler, io.Closer, error) {
 	var handlerOpts []telemetryapi.HandlerOption
-	ingestHandler, err := buildSpoorEventIngest(cfg, outbox)
+	ingestHandler, err := buildSpoorEventIngest(cfg, outbox, triggerEval)
 	if err != nil {
 		_ = authResolver.Close()
 		return nil, nil, err
@@ -196,7 +178,7 @@ func wrapTelemetryPlaneHandler(svc *telemetryapi.Service, authenticator auth.Aut
 	return handler, multiCloser{hubCloser, authResolver}, nil
 }
 
-func buildSpoorEventIngest(cfg controlPlaneFile, outbox domain.EventOutbox) (http.Handler, error) {
+func buildSpoorEventIngest(cfg controlPlaneFile, outbox domain.EventOutbox, triggerEval webhook.EventTriggerEvaluator) (http.Handler, error) {
 	secrets, err := readIngestSecretsFromEnv()
 	if err != nil || len(secrets) == 0 {
 		return nil, err
@@ -205,11 +187,18 @@ func buildSpoorEventIngest(cfg controlPlaneFile, outbox domain.EventOutbox) (htt
 	if err != nil {
 		return nil, fmt.Errorf("telemetry plane: invalid ingest signing secret: %w", err)
 	}
+	ingestTenantID := strings.TrimSpace(os.Getenv("CHEF_SPOOR_INGEST_TENANT_ID"))
+	var boundTriggerEval webhook.EventTriggerEvaluator
+	if ingestTenantID != "" {
+		boundTriggerEval = triggerEval
+	}
 	return webhook.NewIngestHandler(webhook.IngestConfig{
-		Outbox:          outbox,
-		EventShardCount: cfg.EventShardCount,
-		Verifier:        verifier,
-		MaxBodyBytes:    cfg.WAF.MaxBodyBytes,
+		Outbox:           outbox,
+		EventShardCount:  cfg.EventShardCount,
+		TriggerEvaluator: boundTriggerEval,
+		DefaultTenantID:  ingestTenantID,
+		Verifier:         verifier,
+		MaxBodyBytes:     cfg.WAF.MaxBodyBytes,
 	})
 }
 

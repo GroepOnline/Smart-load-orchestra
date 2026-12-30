@@ -9,17 +9,6 @@ import (
 	"testing"
 )
 
-func init() {
-	for _, s := range ControlScripts {
-		impl := controlScriptImpls[s.Name]
-		if impl == nil {
-			panic("redisstore: no fake mirror for control script " + s.Name)
-		}
-		shaToName[s.SHA] = s.Name
-		scriptImpls[s.Name] = impl
-	}
-}
-
 var controlScriptImpls = map[string]scriptImpl{
 	"control_entity_create":                        mirrorControlEntityCreate,
 	"control_entity_create_lifecycle":              mirrorControlEntityCreateLifecycle,

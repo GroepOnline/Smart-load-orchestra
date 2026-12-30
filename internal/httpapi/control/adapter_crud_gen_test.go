@@ -386,6 +386,127 @@ func TestCacheStoreTransportCRUDMapping(t *testing.T) {
 	}
 }
 
+type stubEventTriggerService struct {
+	page       controlsvc.ListPage[domain.EventTrigger]
+	item       domain.EventTrigger
+	rev        int64
+	err        error
+	lastOpts   controlsvc.MutateOptions
+	lastID     string
+	lastCursor string
+	lastLimit  int
+}
+
+func (s *stubEventTriggerService) ListEventTriggers(_ context.Context, cursor string, limit int) (controlsvc.ListPage[domain.EventTrigger], error) {
+	s.lastCursor = cursor
+	s.lastLimit = limit
+	return s.page, s.err
+}
+func (s *stubEventTriggerService) CreateEventTrigger(_ context.Context, opts controlsvc.MutateOptions, item domain.EventTrigger) (domain.EventTrigger, int64, error) {
+	s.lastOpts = opts
+	return s.item, s.rev, s.err
+}
+func (s *stubEventTriggerService) GetEventTrigger(_ context.Context, id string) (domain.EventTrigger, int64, error) {
+	s.lastID = id
+	return s.item, s.rev, s.err
+}
+func (s *stubEventTriggerService) PutEventTrigger(_ context.Context, id string, opts controlsvc.MutateOptions, item domain.EventTrigger) (domain.EventTrigger, int64, error) {
+	s.lastID = id
+	s.lastOpts = opts
+	return s.item, s.rev, s.err
+}
+func (s *stubEventTriggerService) DeleteEventTrigger(_ context.Context, id string, opts controlsvc.MutateOptions) error {
+	s.lastID = id
+	s.lastOpts = opts
+	return s.err
+}
+
+func TestEventTriggerTransportCRUDMapping(t *testing.T) {
+	stub := &stubEventTriggerService{
+		page: controlsvc.ListPage[domain.EventTrigger]{Items: []domain.EventTrigger{{}}, NextCursor: "next"},
+		rev:  1,
+	}
+	adapter := NewEventTriggerTransport(stub, 20)
+	ctx := context.Background()
+	cursor := "cursor"
+	dry := true
+
+	listRes, err := adapter.ListEventTrigger(ctx, ListEventTriggerRequestObject{Params: ListEventTriggerParams{Cursor: &cursor}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, ok := listRes.(ListEventTrigger200JSONResponse)
+	if !ok {
+		t.Fatalf("list response type=%T", listRes)
+	}
+	if len(list.Items) != 1 || list.NextCursor == nil || *list.NextCursor != "next" {
+		t.Fatalf("list response=%+v", list)
+	}
+	if stub.lastCursor != "cursor" || stub.lastLimit != 20 {
+		t.Fatalf("list cursor/limit=%q/%d", stub.lastCursor, stub.lastLimit)
+	}
+
+	body := EventTrigger{}
+	createRes, err := adapter.CreateEventTrigger(ctx, CreateEventTriggerRequestObject{
+		Params: CreateEventTriggerParams{IdempotencyKey: "idem-eventTrigger", DryRun: &dry},
+		Body:   &body,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, ok := createRes.(CreateEventTrigger201JSONResponse)
+	if !ok {
+		t.Fatalf("create response type=%T", createRes)
+	}
+	if stub.lastOpts.IdempotencyKey != "idem-eventTrigger" || !stub.lastOpts.DryRun {
+		t.Fatalf("create opts=%+v", stub.lastOpts)
+	}
+
+	if created.Headers.ETag == nil || *created.Headers.ETag != `"rev-1"` {
+		t.Fatalf("create etag=%v", created.Headers.ETag)
+	}
+
+	getRes, err := adapter.GetEventTrigger(ctx, GetEventTriggerRequestObject{Id: "id-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := getRes.(GetEventTrigger200JSONResponse); !ok {
+		t.Fatalf("get response type=%T", getRes)
+	}
+	if stub.lastID != "id-1" {
+		t.Fatalf("get id=%q", stub.lastID)
+	}
+
+	putRes, err := adapter.PutEventTrigger(ctx, PutEventTriggerRequestObject{
+		Id:     "id-2",
+		Params: PutEventTriggerParams{IfMatch: `"rev-1"`, DryRun: &dry},
+		Body:   &body,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := putRes.(PutEventTrigger200JSONResponse); !ok {
+		t.Fatalf("put response type=%T", putRes)
+	}
+	if stub.lastOpts.Precondition.IfMatch == nil || *stub.lastOpts.Precondition.IfMatch != `"rev-1"` {
+		t.Fatalf("put opts=%+v", stub.lastOpts)
+	}
+
+	deleteRes, err := adapter.DeleteEventTrigger(ctx, DeleteEventTriggerRequestObject{
+		Id:     "id-3",
+		Params: DeleteEventTriggerParams{IfMatch: `"rev-1"`},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := deleteRes.(DeleteEventTrigger204Response); !ok {
+		t.Fatalf("delete response type=%T", deleteRes)
+	}
+	if stub.lastID != "id-3" || stub.lastOpts.Precondition.IfMatch == nil {
+		t.Fatalf("delete id/opts=%q/%+v", stub.lastID, stub.lastOpts)
+	}
+}
+
 type stubExclusiveLeaseService struct {
 	page       controlsvc.ListPage[domain.ExclusiveLease]
 	item       domain.ExclusiveLease

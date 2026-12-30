@@ -509,6 +509,87 @@ func (e DecisionTraceSchemaVersion) Valid() bool {
 	}
 }
 
+// Defines values for EventTriggerEventSource.
+const (
+	InternalEvent EventTriggerEventSource = "internal_event"
+	Webhook       EventTriggerEventSource = "webhook"
+)
+
+// Valid indicates whether the value is a known member of the EventTriggerEventSource enum.
+func (e EventTriggerEventSource) Valid() bool {
+	switch e {
+	case InternalEvent:
+		return true
+	case Webhook:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EventTriggerJobTemplateHandoffMode.
+const (
+	EventTriggerJobTemplateHandoffModeCd           EventTriggerJobTemplateHandoffMode = "cd"
+	EventTriggerJobTemplateHandoffModeExternalCi   EventTriggerJobTemplateHandoffMode = "external-ci"
+	EventTriggerJobTemplateHandoffModeHttpBurst    EventTriggerJobTemplateHandoffMode = "http-burst"
+	EventTriggerJobTemplateHandoffModeJitEphemeral EventTriggerJobTemplateHandoffMode = "jit_ephemeral"
+)
+
+// Valid indicates whether the value is a known member of the EventTriggerJobTemplateHandoffMode enum.
+func (e EventTriggerJobTemplateHandoffMode) Valid() bool {
+	switch e {
+	case EventTriggerJobTemplateHandoffModeCd:
+		return true
+	case EventTriggerJobTemplateHandoffModeExternalCi:
+		return true
+	case EventTriggerJobTemplateHandoffModeHttpBurst:
+		return true
+	case EventTriggerJobTemplateHandoffModeJitEphemeral:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EventTriggerSchemaVersion.
+const (
+	EventTriggerSchemaVersionN10 EventTriggerSchemaVersion = "1.0"
+)
+
+// Valid indicates whether the value is a known member of the EventTriggerSchemaVersion enum.
+func (e EventTriggerSchemaVersion) Valid() bool {
+	switch e {
+	case EventTriggerSchemaVersionN10:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EventTriggerWorkflowTemplateStepsHandoffMode.
+const (
+	EventTriggerWorkflowTemplateStepsHandoffModeCd           EventTriggerWorkflowTemplateStepsHandoffMode = "cd"
+	EventTriggerWorkflowTemplateStepsHandoffModeExternalCi   EventTriggerWorkflowTemplateStepsHandoffMode = "external-ci"
+	EventTriggerWorkflowTemplateStepsHandoffModeHttpBurst    EventTriggerWorkflowTemplateStepsHandoffMode = "http-burst"
+	EventTriggerWorkflowTemplateStepsHandoffModeJitEphemeral EventTriggerWorkflowTemplateStepsHandoffMode = "jit_ephemeral"
+)
+
+// Valid indicates whether the value is a known member of the EventTriggerWorkflowTemplateStepsHandoffMode enum.
+func (e EventTriggerWorkflowTemplateStepsHandoffMode) Valid() bool {
+	switch e {
+	case EventTriggerWorkflowTemplateStepsHandoffModeCd:
+		return true
+	case EventTriggerWorkflowTemplateStepsHandoffModeExternalCi:
+		return true
+	case EventTriggerWorkflowTemplateStepsHandoffModeHttpBurst:
+		return true
+	case EventTriggerWorkflowTemplateStepsHandoffModeJitEphemeral:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ExclusiveLeaseSchemaVersion.
 const (
 	ExclusiveLeaseSchemaVersionN10 ExclusiveLeaseSchemaVersion = "1.0"
@@ -1484,6 +1565,30 @@ func (e ScheduleSchemaVersion) Valid() bool {
 	}
 }
 
+// Defines values for ScheduleWorkflowTemplateStepsHandoffMode.
+const (
+	ScheduleWorkflowTemplateStepsHandoffModeCd           ScheduleWorkflowTemplateStepsHandoffMode = "cd"
+	ScheduleWorkflowTemplateStepsHandoffModeExternalCi   ScheduleWorkflowTemplateStepsHandoffMode = "external-ci"
+	ScheduleWorkflowTemplateStepsHandoffModeHttpBurst    ScheduleWorkflowTemplateStepsHandoffMode = "http-burst"
+	ScheduleWorkflowTemplateStepsHandoffModeJitEphemeral ScheduleWorkflowTemplateStepsHandoffMode = "jit_ephemeral"
+)
+
+// Valid indicates whether the value is a known member of the ScheduleWorkflowTemplateStepsHandoffMode enum.
+func (e ScheduleWorkflowTemplateStepsHandoffMode) Valid() bool {
+	switch e {
+	case ScheduleWorkflowTemplateStepsHandoffModeCd:
+		return true
+	case ScheduleWorkflowTemplateStepsHandoffModeExternalCi:
+		return true
+	case ScheduleWorkflowTemplateStepsHandoffModeHttpBurst:
+		return true
+	case ScheduleWorkflowTemplateStepsHandoffModeJitEphemeral:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ScheduleBackfillRequestOverlapPolicy.
 const (
 	ScheduleBackfillRequestOverlapPolicyALLOW       ScheduleBackfillRequestOverlapPolicy = "ALLOW"
@@ -2247,6 +2352,79 @@ type DecisionTraceImpactReuseDecision string
 // DecisionTraceSchemaVersion defines model for DecisionTrace.SchemaVersion.
 type DecisionTraceSchemaVersion string
 
+// EventTrigger Declarative trigger rule mapping verified inbound webhooks or internal outbox events to a single job or multi-step DAG workflow.
+type EventTrigger struct {
+	CreatedAt   time.Time               `json:"created_at"`
+	Enabled     bool                    `json:"enabled"`
+	EventSource EventTriggerEventSource `json:"event_source"`
+	EventTypes  []string                `json:"event_types"`
+	Filter      *struct {
+		Label   *string            `json:"label,omitempty"`
+		Labels  *map[string]string `json:"labels,omitempty"`
+		Subject *string            `json:"subject,omitempty"`
+	} `json:"filter,omitempty"`
+	Id          string `json:"id"`
+	JobTemplate *struct {
+		BudgetId          *string                            `json:"budget_id"`
+		EstimatedUnits    int                                `json:"estimated_units"`
+		HandoffMode       EventTriggerJobTemplateHandoffMode `json:"handoff_mode"`
+		Impact            *map[string]any                    `json:"impact,omitempty"`
+		PoolId            string                             `json:"pool_id"`
+		Priority          int                                `json:"priority"`
+		ProfileId         string                             `json:"profile_id"`
+		ResourcesOverride *struct {
+			CpuMillis   int  `json:"cpu_millis"`
+			DiskBytes   *int `json:"disk_bytes"`
+			MemoryBytes int  `json:"memory_bytes"`
+		} `json:"resources_override"`
+		SourceId  string `json:"source_id"`
+		TenantId  string `json:"tenant_id"`
+		TrustTier string `json:"trust_tier"`
+	} `json:"job_template,omitempty"`
+	MaxTriggerDepth  *int                      `json:"max_trigger_depth,omitempty"`
+	Name             *string                   `json:"name,omitempty"`
+	Revision         int                       `json:"revision"`
+	SchemaVersion    EventTriggerSchemaVersion `json:"schema_version"`
+	TenantId         string                    `json:"tenant_id"`
+	UpdatedAt        time.Time                 `json:"updated_at"`
+	WorkflowTemplate *struct {
+		Steps []struct {
+			BudgetId  *string `json:"budget_id"`
+			DependsOn *[]struct {
+				AllowFailure *bool  `json:"allow_failure,omitempty"`
+				StepId       string `json:"step_id"`
+			} `json:"depends_on,omitempty"`
+			EstimatedUnits    int                                          `json:"estimated_units"`
+			HandoffMode       EventTriggerWorkflowTemplateStepsHandoffMode `json:"handoff_mode"`
+			Impact            *map[string]any                              `json:"impact,omitempty"`
+			PoolId            string                                       `json:"pool_id"`
+			Priority          int                                          `json:"priority"`
+			ProfileId         string                                       `json:"profile_id"`
+			ResourcesOverride *struct {
+				CpuMillis   int  `json:"cpu_millis"`
+				DiskBytes   *int `json:"disk_bytes"`
+				MemoryBytes int  `json:"memory_bytes"`
+			} `json:"resources_override"`
+			SourceId  string `json:"source_id"`
+			StepId    string `json:"step_id"`
+			TenantId  string `json:"tenant_id"`
+			TrustTier string `json:"trust_tier"`
+		} `json:"steps"`
+	} `json:"workflow_template,omitempty"`
+}
+
+// EventTriggerEventSource defines model for EventTrigger.EventSource.
+type EventTriggerEventSource string
+
+// EventTriggerJobTemplateHandoffMode defines model for EventTrigger.JobTemplate.HandoffMode.
+type EventTriggerJobTemplateHandoffMode string
+
+// EventTriggerSchemaVersion defines model for EventTrigger.SchemaVersion.
+type EventTriggerSchemaVersion string
+
+// EventTriggerWorkflowTemplateStepsHandoffMode defines model for EventTrigger.WorkflowTemplate.Steps.HandoffMode.
+type EventTriggerWorkflowTemplateStepsHandoffMode string
+
 // ExclusiveLease Exclusive serialization lock for a deployment target or singleton worker duty key.
 type ExclusiveLease struct {
 	CreatedAt     time.Time                   `json:"created_at"`
@@ -2803,39 +2981,65 @@ type RuleOrder struct {
 	RuleIds []string `json:"rule_ids"`
 }
 
-// Schedule Native recurring job schedule with 5-field cron expression, IANA timezone, and overlap policy.
+// Schedule Native recurring job or multi-step DAG workflow schedule with 5-field cron expression, IANA timezone, and overlap policy.
 type Schedule struct {
 	BufferedScheduledAt *time.Time `json:"buffered_scheduled_at"`
 	CatchupWindowSec    int        `json:"catchup_window_sec"`
 	CreatedAt           time.Time  `json:"created_at"`
 	CronExpression      string     `json:"cron_expression"`
 	Id                  string     `json:"id"`
-	JobTemplate         struct {
-		BudgetId          *string                        `json:"budget_id,omitempty"`
+	JobTemplate         *struct {
+		BudgetId          *string                        `json:"budget_id"`
 		EstimatedUnits    int                            `json:"estimated_units"`
 		HandoffMode       ScheduleJobTemplateHandoffMode `json:"handoff_mode"`
+		Impact            *map[string]any                `json:"impact,omitempty"`
 		PoolId            string                         `json:"pool_id"`
 		Priority          int                            `json:"priority"`
 		ProfileId         string                         `json:"profile_id"`
 		ResourcesOverride *struct {
 			CpuMillis   int  `json:"cpu_millis"`
-			DiskBytes   *int `json:"disk_bytes,omitempty"`
+			DiskBytes   *int `json:"disk_bytes"`
 			MemoryBytes int  `json:"memory_bytes"`
-		} `json:"resources_override,omitempty"`
+		} `json:"resources_override"`
 		SourceId  string `json:"source_id"`
 		TenantId  string `json:"tenant_id"`
 		TrustTier string `json:"trust_tier"`
-	} `json:"job_template"`
-	LastJobId     *string               `json:"last_job_id"`
-	LastRunAt     *time.Time            `json:"last_run_at"`
-	Name          *string               `json:"name,omitempty"`
-	NextRunAt     *time.Time            `json:"next_run_at"`
-	OverlapPolicy ScheduleOverlapPolicy `json:"overlap_policy"`
-	Paused        bool                  `json:"paused"`
-	Revision      int                   `json:"revision"`
-	SchemaVersion ScheduleSchemaVersion `json:"schema_version"`
-	Timezone      string                `json:"timezone"`
-	UpdatedAt     time.Time             `json:"updated_at"`
+	} `json:"job_template,omitempty"`
+	LastJobId        *string               `json:"last_job_id"`
+	LastRunAt        *time.Time            `json:"last_run_at"`
+	LastRunJobIds    *[]string             `json:"last_run_job_ids,omitempty"`
+	Name             *string               `json:"name,omitempty"`
+	NextRunAt        *time.Time            `json:"next_run_at"`
+	OverlapPolicy    ScheduleOverlapPolicy `json:"overlap_policy"`
+	Paused           bool                  `json:"paused"`
+	Revision         int                   `json:"revision"`
+	SchemaVersion    ScheduleSchemaVersion `json:"schema_version"`
+	Timezone         string                `json:"timezone"`
+	UpdatedAt        time.Time             `json:"updated_at"`
+	WorkflowTemplate *struct {
+		Steps []struct {
+			BudgetId  *string `json:"budget_id"`
+			DependsOn *[]struct {
+				AllowFailure *bool  `json:"allow_failure,omitempty"`
+				StepId       string `json:"step_id"`
+			} `json:"depends_on,omitempty"`
+			EstimatedUnits    int                                      `json:"estimated_units"`
+			HandoffMode       ScheduleWorkflowTemplateStepsHandoffMode `json:"handoff_mode"`
+			Impact            *map[string]any                          `json:"impact,omitempty"`
+			PoolId            string                                   `json:"pool_id"`
+			Priority          int                                      `json:"priority"`
+			ProfileId         string                                   `json:"profile_id"`
+			ResourcesOverride *struct {
+				CpuMillis   int  `json:"cpu_millis"`
+				DiskBytes   *int `json:"disk_bytes"`
+				MemoryBytes int  `json:"memory_bytes"`
+			} `json:"resources_override"`
+			SourceId  string `json:"source_id"`
+			StepId    string `json:"step_id"`
+			TenantId  string `json:"tenant_id"`
+			TrustTier string `json:"trust_tier"`
+		} `json:"steps"`
+	} `json:"workflow_template,omitempty"`
 }
 
 // ScheduleJobTemplateHandoffMode defines model for Schedule.JobTemplate.HandoffMode.
@@ -2846,6 +3050,9 @@ type ScheduleOverlapPolicy string
 
 // ScheduleSchemaVersion defines model for Schedule.SchemaVersion.
 type ScheduleSchemaVersion string
+
+// ScheduleWorkflowTemplateStepsHandoffMode defines model for Schedule.WorkflowTemplate.Steps.HandoffMode.
+type ScheduleWorkflowTemplateStepsHandoffMode string
 
 // ScheduleBackfillRequest Bounded historical time range for BackfillSchedule.
 type ScheduleBackfillRequest struct {
@@ -2867,9 +3074,10 @@ type ScheduleBackfillResponse struct {
 	StartAt      time.Time `json:"start_at"`
 }
 
-// ScheduleTriggerResponse Synchronous outcome of TriggerSchedule.
+// ScheduleTriggerResponse Outcome of an immediate TriggerSchedule invocation.
 type ScheduleTriggerResponse struct {
 	JobId       *string                        `json:"job_id,omitempty"`
+	JobIds      *[]string                      `json:"job_ids,omitempty"`
 	Outcome     ScheduleTriggerResponseOutcome `json:"outcome"`
 	ScheduleId  string                         `json:"schedule_id"`
 	ScheduledAt time.Time                      `json:"scheduled_at"`
@@ -3209,6 +3417,36 @@ type PutCacheStoreParams struct {
 
 // ImportConfigParams defines parameters for ImportConfig.
 type ImportConfigParams struct {
+	// DryRun Validate without persisting the operation.
+	DryRun *bool `form:"dry_run,omitempty" json:"dry_run,omitempty"`
+
+	// IfMatch Strong revision ETag.
+	IfMatch string `json:"If-Match"`
+}
+
+// ListEventTriggerParams defines parameters for ListEventTrigger.
+type ListEventTriggerParams struct {
+	// Cursor Exclusive cursor from the previous page.
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// CreateEventTriggerParams defines parameters for CreateEventTrigger.
+type CreateEventTriggerParams struct {
+	// DryRun Validate without persisting the operation.
+	DryRun *bool `form:"dry_run,omitempty" json:"dry_run,omitempty"`
+
+	// IdempotencyKey Replay-safe mutation key.
+	IdempotencyKey string `json:"Idempotency-Key"`
+}
+
+// DeleteEventTriggerParams defines parameters for DeleteEventTrigger.
+type DeleteEventTriggerParams struct {
+	// IfMatch Strong revision ETag.
+	IfMatch string `json:"If-Match"`
+}
+
+// PutEventTriggerParams defines parameters for PutEventTrigger.
+type PutEventTriggerParams struct {
 	// DryRun Validate without persisting the operation.
 	DryRun *bool `form:"dry_run,omitempty" json:"dry_run,omitempty"`
 
@@ -3875,6 +4113,12 @@ type PutCacheStoreJSONRequestBody = CacheStore
 // ImportConfigJSONRequestBody defines body for ImportConfig for application/json ContentType.
 type ImportConfigJSONRequestBody = ConfigBundle
 
+// CreateEventTriggerJSONRequestBody defines body for CreateEventTrigger for application/json ContentType.
+type CreateEventTriggerJSONRequestBody = EventTrigger
+
+// PutEventTriggerJSONRequestBody defines body for PutEventTrigger for application/json ContentType.
+type PutEventTriggerJSONRequestBody = EventTrigger
+
 // CreateExclusiveLeaseJSONRequestBody defines body for CreateExclusiveLease for application/json ContentType.
 type CreateExclusiveLeaseJSONRequestBody = ExclusiveLease
 
@@ -4045,6 +4289,21 @@ type ServerInterface interface {
 	// ImportConfig Import Config
 	// (PUT /v1/control/config/import)
 	ImportConfig(w http.ResponseWriter, r *http.Request, params ImportConfigParams)
+	// ListEventTrigger List Event Trigger
+	// (GET /v1/control/event-triggers)
+	ListEventTrigger(w http.ResponseWriter, r *http.Request, params ListEventTriggerParams)
+	// CreateEventTrigger Create Event Trigger
+	// (POST /v1/control/event-triggers)
+	CreateEventTrigger(w http.ResponseWriter, r *http.Request, params CreateEventTriggerParams)
+	// DeleteEventTrigger Delete Event Trigger
+	// (DELETE /v1/control/event-triggers/{id})
+	DeleteEventTrigger(w http.ResponseWriter, r *http.Request, id string, params DeleteEventTriggerParams)
+	// GetEventTrigger Get Event Trigger
+	// (GET /v1/control/event-triggers/{id})
+	GetEventTrigger(w http.ResponseWriter, r *http.Request, id string)
+	// PutEventTrigger Put Event Trigger
+	// (PUT /v1/control/event-triggers/{id})
+	PutEventTrigger(w http.ResponseWriter, r *http.Request, id string, params PutEventTriggerParams)
 	// ListExclusiveLease List Exclusive Lease
 	// (GET /v1/control/exclusive-leases)
 	ListExclusiveLease(w http.ResponseWriter, r *http.Request, params ListExclusiveLeaseParams)
@@ -5350,6 +5609,244 @@ func (siw *ServerInterfaceWrapper) ImportConfig(w http.ResponseWriter, r *http.R
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ImportConfig(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListEventTrigger operation middleware
+func (siw *ServerInterfaceWrapper) ListEventTrigger(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListEventTriggerParams
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListEventTrigger(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateEventTrigger operation middleware
+func (siw *ServerInterfaceWrapper) CreateEventTrigger(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateEventTriggerParams
+
+	// ------------- Optional query parameter "dry_run" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "dry_run", r.URL.Query(), &params.DryRun, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "dry_run"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "dry_run", Err: err})
+		}
+		return
+	}
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateEventTrigger(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteEventTrigger operation middleware
+func (siw *ServerInterfaceWrapper) DeleteEventTrigger(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeleteEventTriggerParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteEventTrigger(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetEventTrigger operation middleware
+func (siw *ServerInterfaceWrapper) GetEventTrigger(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetEventTrigger(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutEventTrigger operation middleware
+func (siw *ServerInterfaceWrapper) PutEventTrigger(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PutEventTriggerParams
+
+	// ------------- Optional query parameter "dry_run" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "dry_run", r.URL.Query(), &params.DryRun, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "dry_run"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "dry_run", Err: err})
+		}
+		return
+	}
+
+	headers := r.Header
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutEventTrigger(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -10401,6 +10898,11 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/control/sources/{id}", wrapper.DeleteSource)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/control/sources/{id}", wrapper.GetSource)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/control/sources/{id}", wrapper.PutSource)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/control/event-triggers", wrapper.ListEventTrigger)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/event-triggers", wrapper.CreateEventTrigger)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/control/event-triggers/{id}", wrapper.DeleteEventTrigger)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/control/event-triggers/{id}", wrapper.GetEventTrigger)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/control/event-triggers/{id}", wrapper.PutEventTrigger)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/control/schedules", wrapper.ListSchedule)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/schedules", wrapper.CreateSchedule)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/control/schedules/{id}", wrapper.DeleteSchedule)
@@ -13389,6 +13891,730 @@ type ImportConfigdefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response ImportConfigdefaultApplicationProblemPlusJSONResponse) VisitImportConfigResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListEventTriggerRequestObject struct {
+	Params ListEventTriggerParams
+}
+
+type ListEventTriggerResponseObject interface {
+	VisitListEventTriggerResponse(w http.ResponseWriter) error
+}
+
+type ListEventTrigger200JSONResponse struct {
+	Items      []EventTrigger `json:"items"`
+	NextCursor *string        `json:"next_cursor,omitempty"`
+}
+
+func (response ListEventTrigger200JSONResponse) VisitListEventTriggerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListEventTrigger400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response ListEventTrigger400ApplicationProblemPlusJSONResponse) VisitListEventTriggerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListEventTrigger401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response ListEventTrigger401ApplicationProblemPlusJSONResponse) VisitListEventTriggerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListEventTrigger403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response ListEventTrigger403ApplicationProblemPlusJSONResponse) VisitListEventTriggerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListEventTrigger404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response ListEventTrigger404ApplicationProblemPlusJSONResponse) VisitListEventTriggerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListEventTriggerdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListEventTriggerdefaultApplicationProblemPlusJSONResponse) VisitListEventTriggerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateEventTriggerRequestObject struct {
+	Params CreateEventTriggerParams
+	Body   *CreateEventTriggerJSONRequestBody
+}
+
+type CreateEventTriggerResponseObject interface {
+	VisitCreateEventTriggerResponse(w http.ResponseWriter) error
+}
+
+type CreateEventTrigger201ResponseHeaders struct {
+	ETag *string
+}
+
+type CreateEventTrigger201JSONResponse struct {
+	Body    EventTrigger
+	Headers CreateEventTrigger201ResponseHeaders
+}
+
+func (response CreateEventTrigger201JSONResponse) VisitCreateEventTriggerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.ETag != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "ETag", *response.Headers.ETag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header ETag: %w", err)
+			}
+			w.Header().Set("ETag", v)
+		}
+	}
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateEventTrigger400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response CreateEventTrigger400ApplicationProblemPlusJSONResponse) VisitCreateEventTriggerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateEventTrigger401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response CreateEventTrigger401ApplicationProblemPlusJSONResponse) VisitCreateEventTriggerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateEventTrigger403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response CreateEventTrigger403ApplicationProblemPlusJSONResponse) VisitCreateEventTriggerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateEventTrigger404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response CreateEventTrigger404ApplicationProblemPlusJSONResponse) VisitCreateEventTriggerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateEventTrigger409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response CreateEventTrigger409ApplicationProblemPlusJSONResponse) VisitCreateEventTriggerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateEventTrigger422ApplicationProblemPlusJSONResponse struct {
+	UnprocessableApplicationProblemPlusJSONResponse
+}
+
+func (response CreateEventTrigger422ApplicationProblemPlusJSONResponse) VisitCreateEventTriggerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateEventTrigger503ApplicationProblemPlusJSONResponse struct {
+	IntrospectionUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response CreateEventTrigger503ApplicationProblemPlusJSONResponse) VisitCreateEventTriggerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.IntrospectionUnavailableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateEventTriggerdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response CreateEventTriggerdefaultApplicationProblemPlusJSONResponse) VisitCreateEventTriggerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteEventTriggerRequestObject struct {
+	Id     string `json:"id"`
+	Params DeleteEventTriggerParams
+}
+
+type DeleteEventTriggerResponseObject interface {
+	VisitDeleteEventTriggerResponse(w http.ResponseWriter) error
+}
+
+type DeleteEventTrigger204Response struct {
+}
+
+func (response DeleteEventTrigger204Response) VisitDeleteEventTriggerResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeleteEventTrigger400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteEventTrigger400ApplicationProblemPlusJSONResponse) VisitDeleteEventTriggerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteEventTrigger401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteEventTrigger401ApplicationProblemPlusJSONResponse) VisitDeleteEventTriggerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteEventTrigger403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteEventTrigger403ApplicationProblemPlusJSONResponse) VisitDeleteEventTriggerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteEventTrigger404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteEventTrigger404ApplicationProblemPlusJSONResponse) VisitDeleteEventTriggerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteEventTrigger412ApplicationProblemPlusJSONResponse struct {
+	PreconditionFailedApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteEventTrigger412ApplicationProblemPlusJSONResponse) VisitDeleteEventTriggerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreconditionFailedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(412)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteEventTrigger428ApplicationProblemPlusJSONResponse struct {
+	PreconditionRequiredApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteEventTrigger428ApplicationProblemPlusJSONResponse) VisitDeleteEventTriggerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreconditionRequiredApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(428)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteEventTrigger503ApplicationProblemPlusJSONResponse struct {
+	IntrospectionUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteEventTrigger503ApplicationProblemPlusJSONResponse) VisitDeleteEventTriggerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.IntrospectionUnavailableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteEventTriggerdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response DeleteEventTriggerdefaultApplicationProblemPlusJSONResponse) VisitDeleteEventTriggerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetEventTriggerRequestObject struct {
+	Id string `json:"id"`
+}
+
+type GetEventTriggerResponseObject interface {
+	VisitGetEventTriggerResponse(w http.ResponseWriter) error
+}
+
+type GetEventTrigger200ResponseHeaders struct {
+	ETag *string
+}
+
+type GetEventTrigger200JSONResponse struct {
+	Body    EventTrigger
+	Headers GetEventTrigger200ResponseHeaders
+}
+
+func (response GetEventTrigger200JSONResponse) VisitGetEventTriggerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.ETag != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "ETag", *response.Headers.ETag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header ETag: %w", err)
+			}
+			w.Header().Set("ETag", v)
+		}
+	}
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetEventTrigger400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response GetEventTrigger400ApplicationProblemPlusJSONResponse) VisitGetEventTriggerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetEventTrigger401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response GetEventTrigger401ApplicationProblemPlusJSONResponse) VisitGetEventTriggerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetEventTrigger403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response GetEventTrigger403ApplicationProblemPlusJSONResponse) VisitGetEventTriggerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetEventTrigger404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response GetEventTrigger404ApplicationProblemPlusJSONResponse) VisitGetEventTriggerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetEventTriggerdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetEventTriggerdefaultApplicationProblemPlusJSONResponse) VisitGetEventTriggerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutEventTriggerRequestObject struct {
+	Id     string `json:"id"`
+	Params PutEventTriggerParams
+	Body   *PutEventTriggerJSONRequestBody
+}
+
+type PutEventTriggerResponseObject interface {
+	VisitPutEventTriggerResponse(w http.ResponseWriter) error
+}
+
+type PutEventTrigger200ResponseHeaders struct {
+	ETag *string
+}
+
+type PutEventTrigger200JSONResponse struct {
+	Body    EventTrigger
+	Headers PutEventTrigger200ResponseHeaders
+}
+
+func (response PutEventTrigger200JSONResponse) VisitPutEventTriggerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.ETag != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "ETag", *response.Headers.ETag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header ETag: %w", err)
+			}
+			w.Header().Set("ETag", v)
+		}
+	}
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutEventTrigger400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response PutEventTrigger400ApplicationProblemPlusJSONResponse) VisitPutEventTriggerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutEventTrigger401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response PutEventTrigger401ApplicationProblemPlusJSONResponse) VisitPutEventTriggerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutEventTrigger403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response PutEventTrigger403ApplicationProblemPlusJSONResponse) VisitPutEventTriggerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutEventTrigger404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response PutEventTrigger404ApplicationProblemPlusJSONResponse) VisitPutEventTriggerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutEventTrigger412ApplicationProblemPlusJSONResponse struct {
+	PreconditionFailedApplicationProblemPlusJSONResponse
+}
+
+func (response PutEventTrigger412ApplicationProblemPlusJSONResponse) VisitPutEventTriggerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreconditionFailedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(412)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutEventTrigger422ApplicationProblemPlusJSONResponse struct {
+	UnprocessableApplicationProblemPlusJSONResponse
+}
+
+func (response PutEventTrigger422ApplicationProblemPlusJSONResponse) VisitPutEventTriggerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutEventTrigger428ApplicationProblemPlusJSONResponse struct {
+	PreconditionRequiredApplicationProblemPlusJSONResponse
+}
+
+func (response PutEventTrigger428ApplicationProblemPlusJSONResponse) VisitPutEventTriggerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreconditionRequiredApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(428)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutEventTrigger503ApplicationProblemPlusJSONResponse struct {
+	IntrospectionUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response PutEventTrigger503ApplicationProblemPlusJSONResponse) VisitPutEventTriggerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.IntrospectionUnavailableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutEventTriggerdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response PutEventTriggerdefaultApplicationProblemPlusJSONResponse) VisitPutEventTriggerResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -27332,6 +28558,21 @@ type StrictServerInterface interface {
 	// ImportConfig Import Config
 	// (PUT /v1/control/config/import)
 	ImportConfig(ctx context.Context, request ImportConfigRequestObject) (ImportConfigResponseObject, error)
+	// ListEventTrigger List Event Trigger
+	// (GET /v1/control/event-triggers)
+	ListEventTrigger(ctx context.Context, request ListEventTriggerRequestObject) (ListEventTriggerResponseObject, error)
+	// CreateEventTrigger Create Event Trigger
+	// (POST /v1/control/event-triggers)
+	CreateEventTrigger(ctx context.Context, request CreateEventTriggerRequestObject) (CreateEventTriggerResponseObject, error)
+	// DeleteEventTrigger Delete Event Trigger
+	// (DELETE /v1/control/event-triggers/{id})
+	DeleteEventTrigger(ctx context.Context, request DeleteEventTriggerRequestObject) (DeleteEventTriggerResponseObject, error)
+	// GetEventTrigger Get Event Trigger
+	// (GET /v1/control/event-triggers/{id})
+	GetEventTrigger(ctx context.Context, request GetEventTriggerRequestObject) (GetEventTriggerResponseObject, error)
+	// PutEventTrigger Put Event Trigger
+	// (PUT /v1/control/event-triggers/{id})
+	PutEventTrigger(ctx context.Context, request PutEventTriggerRequestObject) (PutEventTriggerResponseObject, error)
 	// ListExclusiveLease List Exclusive Lease
 	// (GET /v1/control/exclusive-leases)
 	ListExclusiveLease(ctx context.Context, request ListExclusiveLeaseRequestObject) (ListExclusiveLeaseResponseObject, error)
@@ -28229,6 +29470,152 @@ func (sh *strictHandler) ImportConfig(w http.ResponseWriter, r *http.Request, pa
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ImportConfigResponseObject); ok {
 		if err := validResponse.VisitImportConfigResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListEventTrigger operation middleware
+func (sh *strictHandler) ListEventTrigger(w http.ResponseWriter, r *http.Request, params ListEventTriggerParams) {
+	var request ListEventTriggerRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListEventTrigger(ctx, request.(ListEventTriggerRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListEventTrigger")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListEventTriggerResponseObject); ok {
+		if err := validResponse.VisitListEventTriggerResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateEventTrigger operation middleware
+func (sh *strictHandler) CreateEventTrigger(w http.ResponseWriter, r *http.Request, params CreateEventTriggerParams) {
+	var request CreateEventTriggerRequestObject
+
+	request.Params = params
+
+	var body CreateEventTriggerJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CreateEventTrigger(ctx, request.(CreateEventTriggerRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateEventTrigger")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateEventTriggerResponseObject); ok {
+		if err := validResponse.VisitCreateEventTriggerResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteEventTrigger operation middleware
+func (sh *strictHandler) DeleteEventTrigger(w http.ResponseWriter, r *http.Request, id string, params DeleteEventTriggerParams) {
+	var request DeleteEventTriggerRequestObject
+
+	request.Id = id
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DeleteEventTrigger(ctx, request.(DeleteEventTriggerRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteEventTrigger")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteEventTriggerResponseObject); ok {
+		if err := validResponse.VisitDeleteEventTriggerResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetEventTrigger operation middleware
+func (sh *strictHandler) GetEventTrigger(w http.ResponseWriter, r *http.Request, id string) {
+	var request GetEventTriggerRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetEventTrigger(ctx, request.(GetEventTriggerRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetEventTrigger")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetEventTriggerResponseObject); ok {
+		if err := validResponse.VisitGetEventTriggerResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PutEventTrigger operation middleware
+func (sh *strictHandler) PutEventTrigger(w http.ResponseWriter, r *http.Request, id string, params PutEventTriggerParams) {
+	var request PutEventTriggerRequestObject
+
+	request.Id = id
+	request.Params = params
+
+	var body PutEventTriggerJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PutEventTrigger(ctx, request.(PutEventTriggerRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PutEventTrigger")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PutEventTriggerResponseObject); ok {
+		if err := validResponse.VisitPutEventTriggerResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

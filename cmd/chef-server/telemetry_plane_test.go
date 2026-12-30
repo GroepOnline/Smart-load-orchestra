@@ -16,6 +16,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
+	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
@@ -87,6 +88,26 @@ func TestReadIngestSecretsFromEnv(t *testing.T) {
 			t.Fatal("expected error for empty secret file")
 		}
 	})
+}
+
+func TestExtractWebhookDetailLabels(t *testing.T) {
+	if got := controlsvc.ExtractWebhookDetailLabels(nil); got != nil {
+		t.Fatalf("nil detail = %v, want nil", got)
+	}
+	if got := controlsvc.ExtractWebhookDetailLabels(map[string]any{"count": 3}); got != nil {
+		t.Fatalf("non-string detail = %v, want nil", got)
+	}
+	got := controlsvc.ExtractWebhookDetailLabels(map[string]any{
+		"env":   "prod",
+		"count": 42,
+		"labels": map[string]any{
+			"tier": "critical",
+			"num":  7,
+		},
+	})
+	if len(got) != 2 || got["env"] != "prod" || got["tier"] != "critical" {
+		t.Fatalf("ExtractWebhookDetailLabels = %v, want env=prod tier=critical", got)
+	}
 }
 
 func TestControlPlaneWebhookRetryConfigValidation(t *testing.T) {
@@ -303,7 +324,7 @@ func TestBuildSpoorEventIngestUsesOutboxAndIgnoresJobCancellationAttempts(t *tes
 	t.Setenv("CHEF_SPOOR_INGEST_SECRET_FILE", "")
 
 	outbox := &testIngestOutbox{}
-	handler, err := buildSpoorEventIngest(cfg, outbox)
+	handler, err := buildSpoorEventIngest(cfg, outbox, nil)
 	if err != nil {
 		t.Fatalf("buildSpoorEventIngest: %v", err)
 	}
