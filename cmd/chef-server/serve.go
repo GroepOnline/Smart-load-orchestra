@@ -166,6 +166,12 @@ func newServeHealth(cfg serverConfig) (*observability.Health, error) {
 	if cfg.valkeyCheck.Name != "" {
 		checks = append(checks, cfg.valkeyCheck)
 	}
+	if cfg.handlers.controlService != nil && cfg.handlers.controlBootstrapCheck != nil {
+		checks = append(checks, observability.Check{
+			Name: "control_bootstrap",
+			Func: cfg.handlers.controlBootstrapCheck,
+		})
+	}
 	if cfg.handlers.revocationSyncer != nil {
 		checks = append(checks, observability.Check{
 			Name: "revocation_sync",
