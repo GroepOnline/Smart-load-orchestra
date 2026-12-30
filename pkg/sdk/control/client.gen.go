@@ -506,6 +506,87 @@ func (e DecisionTraceSchemaVersion) Valid() bool {
 	}
 }
 
+// Defines values for EventTriggerEventSource.
+const (
+	InternalEvent EventTriggerEventSource = "internal_event"
+	Webhook       EventTriggerEventSource = "webhook"
+)
+
+// Valid indicates whether the value is a known member of the EventTriggerEventSource enum.
+func (e EventTriggerEventSource) Valid() bool {
+	switch e {
+	case InternalEvent:
+		return true
+	case Webhook:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EventTriggerJobTemplateHandoffMode.
+const (
+	EventTriggerJobTemplateHandoffModeCd           EventTriggerJobTemplateHandoffMode = "cd"
+	EventTriggerJobTemplateHandoffModeExternalCi   EventTriggerJobTemplateHandoffMode = "external-ci"
+	EventTriggerJobTemplateHandoffModeHttpBurst    EventTriggerJobTemplateHandoffMode = "http-burst"
+	EventTriggerJobTemplateHandoffModeJitEphemeral EventTriggerJobTemplateHandoffMode = "jit_ephemeral"
+)
+
+// Valid indicates whether the value is a known member of the EventTriggerJobTemplateHandoffMode enum.
+func (e EventTriggerJobTemplateHandoffMode) Valid() bool {
+	switch e {
+	case EventTriggerJobTemplateHandoffModeCd:
+		return true
+	case EventTriggerJobTemplateHandoffModeExternalCi:
+		return true
+	case EventTriggerJobTemplateHandoffModeHttpBurst:
+		return true
+	case EventTriggerJobTemplateHandoffModeJitEphemeral:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EventTriggerSchemaVersion.
+const (
+	EventTriggerSchemaVersionN10 EventTriggerSchemaVersion = "1.0"
+)
+
+// Valid indicates whether the value is a known member of the EventTriggerSchemaVersion enum.
+func (e EventTriggerSchemaVersion) Valid() bool {
+	switch e {
+	case EventTriggerSchemaVersionN10:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EventTriggerWorkflowTemplateStepsHandoffMode.
+const (
+	EventTriggerWorkflowTemplateStepsHandoffModeCd           EventTriggerWorkflowTemplateStepsHandoffMode = "cd"
+	EventTriggerWorkflowTemplateStepsHandoffModeExternalCi   EventTriggerWorkflowTemplateStepsHandoffMode = "external-ci"
+	EventTriggerWorkflowTemplateStepsHandoffModeHttpBurst    EventTriggerWorkflowTemplateStepsHandoffMode = "http-burst"
+	EventTriggerWorkflowTemplateStepsHandoffModeJitEphemeral EventTriggerWorkflowTemplateStepsHandoffMode = "jit_ephemeral"
+)
+
+// Valid indicates whether the value is a known member of the EventTriggerWorkflowTemplateStepsHandoffMode enum.
+func (e EventTriggerWorkflowTemplateStepsHandoffMode) Valid() bool {
+	switch e {
+	case EventTriggerWorkflowTemplateStepsHandoffModeCd:
+		return true
+	case EventTriggerWorkflowTemplateStepsHandoffModeExternalCi:
+		return true
+	case EventTriggerWorkflowTemplateStepsHandoffModeHttpBurst:
+		return true
+	case EventTriggerWorkflowTemplateStepsHandoffModeJitEphemeral:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ExclusiveLeaseSchemaVersion.
 const (
 	ExclusiveLeaseSchemaVersionN10 ExclusiveLeaseSchemaVersion = "1.0"
@@ -1481,6 +1562,30 @@ func (e ScheduleSchemaVersion) Valid() bool {
 	}
 }
 
+// Defines values for ScheduleWorkflowTemplateStepsHandoffMode.
+const (
+	ScheduleWorkflowTemplateStepsHandoffModeCd           ScheduleWorkflowTemplateStepsHandoffMode = "cd"
+	ScheduleWorkflowTemplateStepsHandoffModeExternalCi   ScheduleWorkflowTemplateStepsHandoffMode = "external-ci"
+	ScheduleWorkflowTemplateStepsHandoffModeHttpBurst    ScheduleWorkflowTemplateStepsHandoffMode = "http-burst"
+	ScheduleWorkflowTemplateStepsHandoffModeJitEphemeral ScheduleWorkflowTemplateStepsHandoffMode = "jit_ephemeral"
+)
+
+// Valid indicates whether the value is a known member of the ScheduleWorkflowTemplateStepsHandoffMode enum.
+func (e ScheduleWorkflowTemplateStepsHandoffMode) Valid() bool {
+	switch e {
+	case ScheduleWorkflowTemplateStepsHandoffModeCd:
+		return true
+	case ScheduleWorkflowTemplateStepsHandoffModeExternalCi:
+		return true
+	case ScheduleWorkflowTemplateStepsHandoffModeHttpBurst:
+		return true
+	case ScheduleWorkflowTemplateStepsHandoffModeJitEphemeral:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ScheduleBackfillRequestOverlapPolicy.
 const (
 	ScheduleBackfillRequestOverlapPolicyALLOW       ScheduleBackfillRequestOverlapPolicy = "ALLOW"
@@ -2298,6 +2403,79 @@ type DecisionTraceImpactReuseDecision string
 // DecisionTraceSchemaVersion defines model for DecisionTrace.SchemaVersion.
 type DecisionTraceSchemaVersion string
 
+// EventTrigger Declarative trigger rule mapping verified inbound webhooks or internal outbox events to a single job or multi-step DAG workflow.
+type EventTrigger struct {
+	CreatedAt   time.Time               `json:"created_at"`
+	Enabled     bool                    `json:"enabled"`
+	EventSource EventTriggerEventSource `json:"event_source"`
+	EventTypes  []string                `json:"event_types"`
+	Filter      *struct {
+		Label   *string            `json:"label,omitempty"`
+		Labels  *map[string]string `json:"labels,omitempty"`
+		Subject *string            `json:"subject,omitempty"`
+	} `json:"filter,omitempty"`
+	Id          string `json:"id"`
+	JobTemplate *struct {
+		BudgetId          *string                            `json:"budget_id"`
+		EstimatedUnits    int                                `json:"estimated_units"`
+		HandoffMode       EventTriggerJobTemplateHandoffMode `json:"handoff_mode"`
+		Impact            *map[string]any                    `json:"impact,omitempty"`
+		PoolId            string                             `json:"pool_id"`
+		Priority          int                                `json:"priority"`
+		ProfileId         string                             `json:"profile_id"`
+		ResourcesOverride *struct {
+			CpuMillis   int  `json:"cpu_millis"`
+			DiskBytes   *int `json:"disk_bytes"`
+			MemoryBytes int  `json:"memory_bytes"`
+		} `json:"resources_override"`
+		SourceId  string `json:"source_id"`
+		TenantId  string `json:"tenant_id"`
+		TrustTier string `json:"trust_tier"`
+	} `json:"job_template,omitempty"`
+	MaxTriggerDepth  *int                      `json:"max_trigger_depth,omitempty"`
+	Name             *string                   `json:"name,omitempty"`
+	Revision         int                       `json:"revision"`
+	SchemaVersion    EventTriggerSchemaVersion `json:"schema_version"`
+	TenantId         string                    `json:"tenant_id"`
+	UpdatedAt        time.Time                 `json:"updated_at"`
+	WorkflowTemplate *struct {
+		Steps []struct {
+			BudgetId  *string `json:"budget_id"`
+			DependsOn *[]struct {
+				AllowFailure *bool  `json:"allow_failure,omitempty"`
+				StepId       string `json:"step_id"`
+			} `json:"depends_on,omitempty"`
+			EstimatedUnits    int                                          `json:"estimated_units"`
+			HandoffMode       EventTriggerWorkflowTemplateStepsHandoffMode `json:"handoff_mode"`
+			Impact            *map[string]any                              `json:"impact,omitempty"`
+			PoolId            string                                       `json:"pool_id"`
+			Priority          int                                          `json:"priority"`
+			ProfileId         string                                       `json:"profile_id"`
+			ResourcesOverride *struct {
+				CpuMillis   int  `json:"cpu_millis"`
+				DiskBytes   *int `json:"disk_bytes"`
+				MemoryBytes int  `json:"memory_bytes"`
+			} `json:"resources_override"`
+			SourceId  string `json:"source_id"`
+			StepId    string `json:"step_id"`
+			TenantId  string `json:"tenant_id"`
+			TrustTier string `json:"trust_tier"`
+		} `json:"steps"`
+	} `json:"workflow_template,omitempty"`
+}
+
+// EventTriggerEventSource defines model for EventTrigger.EventSource.
+type EventTriggerEventSource string
+
+// EventTriggerJobTemplateHandoffMode defines model for EventTrigger.JobTemplate.HandoffMode.
+type EventTriggerJobTemplateHandoffMode string
+
+// EventTriggerSchemaVersion defines model for EventTrigger.SchemaVersion.
+type EventTriggerSchemaVersion string
+
+// EventTriggerWorkflowTemplateStepsHandoffMode defines model for EventTrigger.WorkflowTemplate.Steps.HandoffMode.
+type EventTriggerWorkflowTemplateStepsHandoffMode string
+
 // ExclusiveLease Exclusive serialization lock for a deployment target or singleton worker duty key.
 type ExclusiveLease struct {
 	CreatedAt     time.Time                   `json:"created_at"`
@@ -2940,39 +3118,65 @@ type RuleOrder struct {
 	RuleIds []string `json:"rule_ids"`
 }
 
-// Schedule Native recurring job schedule with 5-field cron expression, IANA timezone, and overlap policy.
+// Schedule Native recurring job or multi-step DAG workflow schedule with 5-field cron expression, IANA timezone, and overlap policy.
 type Schedule struct {
 	BufferedScheduledAt *time.Time `json:"buffered_scheduled_at"`
 	CatchupWindowSec    int        `json:"catchup_window_sec"`
 	CreatedAt           time.Time  `json:"created_at"`
 	CronExpression      string     `json:"cron_expression"`
 	Id                  string     `json:"id"`
-	JobTemplate         struct {
-		BudgetId          *string                        `json:"budget_id,omitempty"`
+	JobTemplate         *struct {
+		BudgetId          *string                        `json:"budget_id"`
 		EstimatedUnits    int                            `json:"estimated_units"`
 		HandoffMode       ScheduleJobTemplateHandoffMode `json:"handoff_mode"`
+		Impact            *map[string]any                `json:"impact,omitempty"`
 		PoolId            string                         `json:"pool_id"`
 		Priority          int                            `json:"priority"`
 		ProfileId         string                         `json:"profile_id"`
 		ResourcesOverride *struct {
 			CpuMillis   int  `json:"cpu_millis"`
-			DiskBytes   *int `json:"disk_bytes,omitempty"`
+			DiskBytes   *int `json:"disk_bytes"`
 			MemoryBytes int  `json:"memory_bytes"`
-		} `json:"resources_override,omitempty"`
+		} `json:"resources_override"`
 		SourceId  string `json:"source_id"`
 		TenantId  string `json:"tenant_id"`
 		TrustTier string `json:"trust_tier"`
-	} `json:"job_template"`
-	LastJobId     *string               `json:"last_job_id"`
-	LastRunAt     *time.Time            `json:"last_run_at"`
-	Name          *string               `json:"name,omitempty"`
-	NextRunAt     *time.Time            `json:"next_run_at"`
-	OverlapPolicy ScheduleOverlapPolicy `json:"overlap_policy"`
-	Paused        bool                  `json:"paused"`
-	Revision      int                   `json:"revision"`
-	SchemaVersion ScheduleSchemaVersion `json:"schema_version"`
-	Timezone      string                `json:"timezone"`
-	UpdatedAt     time.Time             `json:"updated_at"`
+	} `json:"job_template,omitempty"`
+	LastJobId        *string               `json:"last_job_id"`
+	LastRunAt        *time.Time            `json:"last_run_at"`
+	LastRunJobIds    *[]string             `json:"last_run_job_ids,omitempty"`
+	Name             *string               `json:"name,omitempty"`
+	NextRunAt        *time.Time            `json:"next_run_at"`
+	OverlapPolicy    ScheduleOverlapPolicy `json:"overlap_policy"`
+	Paused           bool                  `json:"paused"`
+	Revision         int                   `json:"revision"`
+	SchemaVersion    ScheduleSchemaVersion `json:"schema_version"`
+	Timezone         string                `json:"timezone"`
+	UpdatedAt        time.Time             `json:"updated_at"`
+	WorkflowTemplate *struct {
+		Steps []struct {
+			BudgetId  *string `json:"budget_id"`
+			DependsOn *[]struct {
+				AllowFailure *bool  `json:"allow_failure,omitempty"`
+				StepId       string `json:"step_id"`
+			} `json:"depends_on,omitempty"`
+			EstimatedUnits    int                                      `json:"estimated_units"`
+			HandoffMode       ScheduleWorkflowTemplateStepsHandoffMode `json:"handoff_mode"`
+			Impact            *map[string]any                          `json:"impact,omitempty"`
+			PoolId            string                                   `json:"pool_id"`
+			Priority          int                                      `json:"priority"`
+			ProfileId         string                                   `json:"profile_id"`
+			ResourcesOverride *struct {
+				CpuMillis   int  `json:"cpu_millis"`
+				DiskBytes   *int `json:"disk_bytes"`
+				MemoryBytes int  `json:"memory_bytes"`
+			} `json:"resources_override"`
+			SourceId  string `json:"source_id"`
+			StepId    string `json:"step_id"`
+			TenantId  string `json:"tenant_id"`
+			TrustTier string `json:"trust_tier"`
+		} `json:"steps"`
+	} `json:"workflow_template,omitempty"`
 }
 
 // ScheduleJobTemplateHandoffMode defines model for Schedule.JobTemplate.HandoffMode.
@@ -2983,6 +3187,9 @@ type ScheduleOverlapPolicy string
 
 // ScheduleSchemaVersion defines model for Schedule.SchemaVersion.
 type ScheduleSchemaVersion string
+
+// ScheduleWorkflowTemplateStepsHandoffMode defines model for Schedule.WorkflowTemplate.Steps.HandoffMode.
+type ScheduleWorkflowTemplateStepsHandoffMode string
 
 // ScheduleBackfillRequest Bounded historical time range for BackfillSchedule.
 type ScheduleBackfillRequest struct {
@@ -3004,9 +3211,10 @@ type ScheduleBackfillResponse struct {
 	StartAt      time.Time `json:"start_at"`
 }
 
-// ScheduleTriggerResponse Synchronous outcome of TriggerSchedule.
+// ScheduleTriggerResponse Outcome of an immediate TriggerSchedule invocation.
 type ScheduleTriggerResponse struct {
 	JobId       *string                        `json:"job_id,omitempty"`
+	JobIds      *[]string                      `json:"job_ids,omitempty"`
 	Outcome     ScheduleTriggerResponseOutcome `json:"outcome"`
 	ScheduleId  string                         `json:"schedule_id"`
 	ScheduledAt time.Time                      `json:"scheduled_at"`
@@ -3346,6 +3554,36 @@ type PutCacheStoreParams struct {
 
 // ImportConfigParams defines parameters for ImportConfig.
 type ImportConfigParams struct {
+	// DryRun Validate without persisting the operation.
+	DryRun *bool `form:"dry_run,omitempty" json:"dry_run,omitempty"`
+
+	// IfMatch Strong revision ETag.
+	IfMatch string `json:"If-Match"`
+}
+
+// ListEventTriggerParams defines parameters for ListEventTrigger.
+type ListEventTriggerParams struct {
+	// Cursor Exclusive cursor from the previous page.
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// CreateEventTriggerParams defines parameters for CreateEventTrigger.
+type CreateEventTriggerParams struct {
+	// DryRun Validate without persisting the operation.
+	DryRun *bool `form:"dry_run,omitempty" json:"dry_run,omitempty"`
+
+	// IdempotencyKey Replay-safe mutation key.
+	IdempotencyKey string `json:"Idempotency-Key"`
+}
+
+// DeleteEventTriggerParams defines parameters for DeleteEventTrigger.
+type DeleteEventTriggerParams struct {
+	// IfMatch Strong revision ETag.
+	IfMatch string `json:"If-Match"`
+}
+
+// PutEventTriggerParams defines parameters for PutEventTrigger.
+type PutEventTriggerParams struct {
 	// DryRun Validate without persisting the operation.
 	DryRun *bool `form:"dry_run,omitempty" json:"dry_run,omitempty"`
 
@@ -4042,6 +4280,12 @@ type PutCacheStoreJSONRequestBody = CacheStore
 // ImportConfigJSONRequestBody defines body for ImportConfig for application/json ContentType.
 type ImportConfigJSONRequestBody = ConfigBundle
 
+// CreateEventTriggerJSONRequestBody defines body for CreateEventTrigger for application/json ContentType.
+type CreateEventTriggerJSONRequestBody = EventTrigger
+
+// PutEventTriggerJSONRequestBody defines body for PutEventTrigger for application/json ContentType.
+type PutEventTriggerJSONRequestBody = EventTrigger
+
 // CreateExclusiveLeaseJSONRequestBody defines body for CreateExclusiveLease for application/json ContentType.
 type CreateExclusiveLeaseJSONRequestBody = ExclusiveLease
 
@@ -4446,6 +4690,63 @@ type ClientInterface interface {
 	//
 	// Corresponds with PUT /v1/control/config/import (the `ImportConfig` operationId).
 	ImportConfig(ctx context.Context, params *ImportConfigParams, body ImportConfigJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListEventTrigger List Event Trigger
+	//
+	// List Event Trigger.
+	//
+	// Corresponds with GET /v1/control/event-triggers (the `ListEventTrigger` operationId).
+	ListEventTrigger(ctx context.Context, params *ListEventTriggerParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateEventTriggerWithBody Create Event Trigger
+	//
+	// Create Event Trigger.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/control/event-triggers (the `CreateEventTrigger` operationId).
+	CreateEventTriggerWithBody(ctx context.Context, params *CreateEventTriggerParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateEventTrigger Create Event Trigger
+	//
+	// Create Event Trigger.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/control/event-triggers (the `CreateEventTrigger` operationId).
+	CreateEventTrigger(ctx context.Context, params *CreateEventTriggerParams, body CreateEventTriggerJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteEventTrigger Delete Event Trigger
+	//
+	// Delete Event Trigger.
+	//
+	// Corresponds with DELETE /v1/control/event-triggers/{id} (the `DeleteEventTrigger` operationId).
+	DeleteEventTrigger(ctx context.Context, id string, params *DeleteEventTriggerParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetEventTrigger Get Event Trigger
+	//
+	// Get Event Trigger.
+	//
+	// Corresponds with GET /v1/control/event-triggers/{id} (the `GetEventTrigger` operationId).
+	GetEventTrigger(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PutEventTriggerWithBody Put Event Trigger
+	//
+	// Put Event Trigger.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /v1/control/event-triggers/{id} (the `PutEventTrigger` operationId).
+	PutEventTriggerWithBody(ctx context.Context, id string, params *PutEventTriggerParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PutEventTrigger Put Event Trigger
+	//
+	// Put Event Trigger.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /v1/control/event-triggers/{id} (the `PutEventTrigger` operationId).
+	PutEventTrigger(ctx context.Context, id string, params *PutEventTriggerParams, body PutEventTriggerJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListExclusiveLease List Exclusive Lease
 	//
@@ -6022,6 +6323,133 @@ func (c *Client) ImportConfigWithBody(ctx context.Context, params *ImportConfigP
 // Corresponds with PUT /v1/control/config/import (the `ImportConfig` operationId).
 func (c *Client) ImportConfig(ctx context.Context, params *ImportConfigParams, body ImportConfigJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewImportConfigRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListEventTrigger List Event Trigger
+//
+// List Event Trigger.
+//
+// Corresponds with GET /v1/control/event-triggers (the `ListEventTrigger` operationId).
+func (c *Client) ListEventTrigger(ctx context.Context, params *ListEventTriggerParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListEventTriggerRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateEventTriggerWithBody Create Event Trigger
+//
+// Create Event Trigger.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/control/event-triggers (the `CreateEventTrigger` operationId).
+func (c *Client) CreateEventTriggerWithBody(ctx context.Context, params *CreateEventTriggerParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateEventTriggerRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateEventTrigger Create Event Trigger
+//
+// Create Event Trigger.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/control/event-triggers (the `CreateEventTrigger` operationId).
+func (c *Client) CreateEventTrigger(ctx context.Context, params *CreateEventTriggerParams, body CreateEventTriggerJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateEventTriggerRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DeleteEventTrigger Delete Event Trigger
+//
+// Delete Event Trigger.
+//
+// Corresponds with DELETE /v1/control/event-triggers/{id} (the `DeleteEventTrigger` operationId).
+func (c *Client) DeleteEventTrigger(ctx context.Context, id string, params *DeleteEventTriggerParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteEventTriggerRequest(c.Server, id, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetEventTrigger Get Event Trigger
+//
+// Get Event Trigger.
+//
+// Corresponds with GET /v1/control/event-triggers/{id} (the `GetEventTrigger` operationId).
+func (c *Client) GetEventTrigger(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetEventTriggerRequest(c.Server, id)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PutEventTriggerWithBody Put Event Trigger
+//
+// Put Event Trigger.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /v1/control/event-triggers/{id} (the `PutEventTrigger` operationId).
+func (c *Client) PutEventTriggerWithBody(ctx context.Context, id string, params *PutEventTriggerParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutEventTriggerRequestWithBody(c.Server, id, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PutEventTrigger Put Event Trigger
+//
+// Put Event Trigger.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /v1/control/event-triggers/{id} (the `PutEventTrigger` operationId).
+func (c *Client) PutEventTrigger(ctx context.Context, id string, params *PutEventTriggerParams, body PutEventTriggerJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutEventTriggerRequest(c.Server, id, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -9716,6 +10144,308 @@ func NewImportConfigRequestWithBody(server string, params *ImportConfigParams, c
 	return req, nil
 }
 
+// NewListEventTriggerRequest constructs an http.Request for the ListEventTrigger method
+func NewListEventTriggerRequest(server string, params *ListEventTriggerParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/control/event-triggers"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Cursor != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewCreateEventTriggerRequest calls the generic CreateEventTrigger builder with application/json body
+func NewCreateEventTriggerRequest(server string, params *CreateEventTriggerParams, body CreateEventTriggerJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateEventTriggerRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewCreateEventTriggerRequestWithBody constructs an http.Request for the CreateEventTrigger method, with any body, and a specified content type
+func NewCreateEventTriggerRequestWithBody(server string, params *CreateEventTriggerParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/control/event-triggers"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.DryRun != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "dry_run", *params.DryRun, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("Idempotency-Key", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewDeleteEventTriggerRequest constructs an http.Request for the DeleteEventTrigger method
+func NewDeleteEventTriggerRequest(server string, id string, params *DeleteEventTriggerParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/control/event-triggers/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("If-Match", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewGetEventTriggerRequest constructs an http.Request for the GetEventTrigger method
+func NewGetEventTriggerRequest(server string, id string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/control/event-triggers/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewPutEventTriggerRequest calls the generic PutEventTrigger builder with application/json body
+func NewPutEventTriggerRequest(server string, id string, params *PutEventTriggerParams, body PutEventTriggerJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPutEventTriggerRequestWithBody(server, id, params, "application/json", bodyReader)
+}
+
+// NewPutEventTriggerRequestWithBody constructs an http.Request for the PutEventTrigger method, with any body, and a specified content type
+func NewPutEventTriggerRequestWithBody(server string, id string, params *PutEventTriggerParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/control/event-triggers/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.DryRun != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "dry_run", *params.DryRun, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("If-Match", headerParam0)
+
+	}
+
+	return req, nil
+}
+
 // NewListExclusiveLeaseRequest constructs an http.Request for the ListExclusiveLease method
 func NewListExclusiveLeaseRequest(server string, params *ListExclusiveLeaseParams) (*http.Request, error) {
 	var err error
@@ -11862,899 +12592,4 @@ func NewCancelPullRequestJobsRequest(server string, params *CancelPullRequestJob
 	}
 	bodyReader = bytes.NewReader(buf)
 	return NewCancelPullRequestJobsRequestWithBody(server, params, "application/json", bodyReader)
-}
-
-// NewCancelPullRequestJobsRequestWithBody constructs an http.Request for the CancelPullRequestJobs method, with any body, and a specified content type
-func NewCancelPullRequestJobsRequestWithBody(server string, params *CancelPullRequestJobsParams, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/pull-request-cancellations"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("Idempotency-Key", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewListTenantQuotaRequest constructs an http.Request for the ListTenantQuota method
-func NewListTenantQuotaRequest(server string, params *ListTenantQuotaParams) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/quotas"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.Cursor != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewCreateTenantQuotaRequest calls the generic CreateTenantQuota builder with application/json body
-func NewCreateTenantQuotaRequest(server string, params *CreateTenantQuotaParams, body CreateTenantQuotaJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewCreateTenantQuotaRequestWithBody(server, params, "application/json", bodyReader)
-}
-
-// NewCreateTenantQuotaRequestWithBody constructs an http.Request for the CreateTenantQuota method, with any body, and a specified content type
-func NewCreateTenantQuotaRequestWithBody(server string, params *CreateTenantQuotaParams, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/quotas"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.DryRun != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "dry_run", *params.DryRun, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("Idempotency-Key", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewDeleteTenantQuotaRequest constructs an http.Request for the DeleteTenantQuota method
-func NewDeleteTenantQuotaRequest(server string, id string, params *DeleteTenantQuotaParams) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/quotas/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("If-Match", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewGetTenantQuotaRequest constructs an http.Request for the GetTenantQuota method
-func NewGetTenantQuotaRequest(server string, id string) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/quotas/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewPutTenantQuotaRequest calls the generic PutTenantQuota builder with application/json body
-func NewPutTenantQuotaRequest(server string, id string, params *PutTenantQuotaParams, body PutTenantQuotaJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewPutTenantQuotaRequestWithBody(server, id, params, "application/json", bodyReader)
-}
-
-// NewPutTenantQuotaRequestWithBody constructs an http.Request for the PutTenantQuota method, with any body, and a specified content type
-func NewPutTenantQuotaRequestWithBody(server string, id string, params *PutTenantQuotaParams, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/quotas/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.DryRun != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "dry_run", *params.DryRun, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("If-Match", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewListRegistrationsRequest constructs an http.Request for the ListRegistrations method
-func NewListRegistrationsRequest(server string, params *ListRegistrationsParams) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/registrations"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.Status != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "status", *params.Status, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if params.Cursor != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if params.Limit != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewGetRegistrationRequest constructs an http.Request for the GetRegistration method
-func NewGetRegistrationRequest(server string, id string) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/registrations/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewApproveRegistrationRequest calls the generic ApproveRegistration builder with application/json body
-func NewApproveRegistrationRequest(server string, id string, params *ApproveRegistrationParams, body ApproveRegistrationJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewApproveRegistrationRequestWithBody(server, id, params, "application/json", bodyReader)
-}
-
-// NewApproveRegistrationRequestWithBody constructs an http.Request for the ApproveRegistration method, with any body, and a specified content type
-func NewApproveRegistrationRequestWithBody(server string, id string, params *ApproveRegistrationParams, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/registrations/" + pathParam0 + "/approve"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("Idempotency-Key", headerParam0)
-
-		var headerParam1 string
-
-		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("If-Match", headerParam1)
-
-	}
-
-	return req, nil
-}
-
-// NewRejectRegistrationRequest constructs an http.Request for the RejectRegistration method
-func NewRejectRegistrationRequest(server string, id string, params *RejectRegistrationParams) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/registrations/" + pathParam0 + "/reject"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("Idempotency-Key", headerParam0)
-
-		var headerParam1 string
-
-		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("If-Match", headerParam1)
-
-	}
-
-	return req, nil
-}
-
-// NewListRuleRequest constructs an http.Request for the ListRule method
-func NewListRuleRequest(server string, params *ListRuleParams) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/rules"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.Cursor != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewCreateRuleRequest calls the generic CreateRule builder with application/json body
-func NewCreateRuleRequest(server string, params *CreateRuleParams, body CreateRuleJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewCreateRuleRequestWithBody(server, params, "application/json", bodyReader)
-}
-
-// NewCreateRuleRequestWithBody constructs an http.Request for the CreateRule method, with any body, and a specified content type
-func NewCreateRuleRequestWithBody(server string, params *CreateRuleParams, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/rules"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.DryRun != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "dry_run", *params.DryRun, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("Idempotency-Key", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewEvaluateRuleRequest calls the generic EvaluateRule builder with application/json body
-func NewEvaluateRuleRequest(server string, params *EvaluateRuleParams, body EvaluateRuleJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewEvaluateRuleRequestWithBody(server, params, "application/json", bodyReader)
-}
-
-// NewEvaluateRuleRequestWithBody constructs an http.Request for the EvaluateRule method, with any body, and a specified content type
-func NewEvaluateRuleRequestWithBody(server string, params *EvaluateRuleParams, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/rules/evaluate"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.DryRun != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "dry_run", *params.DryRun, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("Idempotency-Key", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewPutRuleOrderRequest calls the generic PutRuleOrder builder with application/json body
-func NewPutRuleOrderRequest(server string, params *PutRuleOrderParams, body PutRuleOrderJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewPutRuleOrderRequestWithBody(server, params, "application/json", bodyReader)
-}
-
-// NewPutRuleOrderRequestWithBody constructs an http.Request for the PutRuleOrder method, with any body, and a specified content type
-func NewPutRuleOrderRequestWithBody(server string, params *PutRuleOrderParams, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/rules/order"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("If-Match", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewDeleteRuleRequest constructs an http.Request for the DeleteRule method
-func NewDeleteRuleRequest(server string, id string, params *DeleteRuleParams) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/rules/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("If-Match", headerParam0)
-
-	}
-
-	return req, nil
 }

@@ -4,8 +4,8 @@
     {
       "name": "control-v1.yaml",
       "version": "1.0.0",
-      "sha256": "3a1625266dd222e7efeec53e997cf8399483108b066bedcc1a4c21dbfe2ee7be",
-      "operations": 117
+      "sha256": "ae46e691fb54be4938675771bfc677f6c97fdd9bfdf70058c66f22935e770328",
+      "operations": 122
     },
     {
       "name": "node-v1.yaml",
@@ -20,7 +20,7 @@
       "operations": 16
     }
   ],
-  "uniqueDocumentedOperations": 147,
+  "uniqueDocumentedOperations": 152,
   "sdkOperations": [
     {
       "operationId": "AcquireExclusiveLease",
@@ -108,6 +108,11 @@
       "contract": "control-v1.yaml"
     },
     {
+      "operationId": "CreateEventTrigger",
+      "route": "POST /v1/control/event-triggers",
+      "contract": "control-v1.yaml"
+    },
+    {
       "operationId": "CreateExclusiveLease",
       "route": "POST /v1/control/exclusive-leases",
       "contract": "control-v1.yaml"
@@ -180,6 +185,11 @@
     {
       "operationId": "DeleteCacheStore",
       "route": "DELETE /v1/control/cache-stores/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "DeleteEventTrigger",
+      "route": "DELETE /v1/control/event-triggers/{id}",
       "contract": "control-v1.yaml"
     },
     {
@@ -311,6 +321,11 @@
       "operationId": "GetEnrollment",
       "route": "GET /v1/node/enroll/{regId}/status",
       "contract": "node-v1.yaml"
+    },
+    {
+      "operationId": "GetEventTrigger",
+      "route": "GET /v1/control/event-triggers/{id}",
+      "contract": "control-v1.yaml"
     },
     {
       "operationId": "GetExclusiveLease",
@@ -463,6 +478,11 @@
       "contract": "telemetry-v1.yaml"
     },
     {
+      "operationId": "ListEventTrigger",
+      "route": "GET /v1/control/event-triggers",
+      "contract": "control-v1.yaml"
+    },
+    {
       "operationId": "ListEvents",
       "route": "GET /v1/telemetry/events",
       "contract": "telemetry-v1.yaml"
@@ -590,6 +610,11 @@
     {
       "operationId": "PutCacheStore",
       "route": "PUT /v1/control/cache-stores/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "PutEventTrigger",
+      "route": "PUT /v1/control/event-triggers/{id}",
       "contract": "control-v1.yaml"
     },
     {

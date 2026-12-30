@@ -14,6 +14,14 @@ func (m *memStore) CreateJobBatchAdmission(_ context.Context, tenantID string, m
 		return redisstore.ErrBadInput
 	}
 	m.mu.Lock()
+	hook := m.beforeBatchAdmission
+	m.mu.Unlock()
+	if hook != nil {
+		if err := hook(tenantID, entries); err != nil {
+			return err
+		}
+	}
+	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.entities[domain.KindJob] == nil {
 		m.entities[domain.KindJob] = make(map[string]memEntry)

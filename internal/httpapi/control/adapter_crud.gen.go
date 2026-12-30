@@ -330,6 +330,111 @@ func (a *CacheStoreTransport) DeleteCacheStore(ctx context.Context, request Dele
 	return DeleteCacheStore204Response{}, nil
 }
 
+type eventTriggerService interface {
+	ListEventTriggers(ctx context.Context, cursor string, limit int) (controlsvc.ListPage[domain.EventTrigger], error)
+	CreateEventTrigger(ctx context.Context, opts controlsvc.MutateOptions, item domain.EventTrigger) (domain.EventTrigger, int64, error)
+	GetEventTrigger(ctx context.Context, id string) (domain.EventTrigger, int64, error)
+	PutEventTrigger(ctx context.Context, id string, opts controlsvc.MutateOptions, item domain.EventTrigger) (domain.EventTrigger, int64, error)
+	DeleteEventTrigger(ctx context.Context, id string, opts controlsvc.MutateOptions) error
+}
+
+var _ eventTriggerService = (*controlsvc.Service)(nil)
+
+// EventTriggerTransport is the generated transport/domain boundary for the EventTrigger family.
+type EventTriggerTransport struct {
+	svc          eventTriggerService
+	defaultLimit int
+}
+
+func NewEventTriggerTransport(svc eventTriggerService, defaultLimit int) *EventTriggerTransport {
+	return &EventTriggerTransport{svc: svc, defaultLimit: defaultLimit}
+}
+
+func generatedEventTriggerFromDomain(item domain.EventTrigger) (EventTrigger, error) {
+	return convertJSON[domain.EventTrigger, EventTrigger](item)
+}
+
+func domainEventTriggerFromGenerated(item EventTrigger) (domain.EventTrigger, error) {
+	return convertJSON[EventTrigger, domain.EventTrigger](item)
+}
+
+func (a *EventTriggerTransport) ListEventTrigger(ctx context.Context, request ListEventTriggerRequestObject) (ListEventTriggerResponseObject, error) {
+	page, err := a.svc.ListEventTriggers(ctx, listCursor(request.Params.Cursor), a.defaultLimit)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]EventTrigger, 0, len(page.Items))
+	for _, item := range page.Items {
+		converted, err := generatedEventTriggerFromDomain(item)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, converted)
+	}
+	response := ListEventTrigger200JSONResponse{Items: items}
+	if page.NextCursor != "" {
+		response.NextCursor = &page.NextCursor
+	}
+	return response, nil
+}
+
+func (a *EventTriggerTransport) CreateEventTrigger(ctx context.Context, request CreateEventTriggerRequestObject) (CreateEventTriggerResponseObject, error) {
+	if request.Body == nil {
+		return nil, transportBadRequest("create eventTrigger body is required")
+	}
+	domainBody, err := domainEventTriggerFromGenerated(*request.Body)
+	if err != nil {
+		return nil, err
+	}
+	created, rev, err := a.svc.CreateEventTrigger(ctx, mutationOptions(ctx, request.Params.IdempotencyKey, request.Params.DryRun), domainBody)
+	if err != nil {
+		return nil, err
+	}
+	body, err := generatedEventTriggerFromDomain(created)
+	if err != nil {
+		return nil, err
+	}
+	return CreateEventTrigger201JSONResponse{Body: body, Headers: CreateEventTrigger201ResponseHeaders{ETag: revisionETag(rev)}}, nil
+}
+
+func (a *EventTriggerTransport) GetEventTrigger(ctx context.Context, request GetEventTriggerRequestObject) (GetEventTriggerResponseObject, error) {
+	item, rev, err := a.svc.GetEventTrigger(ctx, request.Id)
+	if err != nil {
+		return nil, err
+	}
+	body, err := generatedEventTriggerFromDomain(item)
+	if err != nil {
+		return nil, err
+	}
+	return GetEventTrigger200JSONResponse{Body: body, Headers: GetEventTrigger200ResponseHeaders{ETag: revisionETag(rev)}}, nil
+}
+
+func (a *EventTriggerTransport) PutEventTrigger(ctx context.Context, request PutEventTriggerRequestObject) (PutEventTriggerResponseObject, error) {
+	if request.Body == nil {
+		return nil, transportBadRequest("put eventTrigger body is required")
+	}
+	domainBody, err := domainEventTriggerFromGenerated(*request.Body)
+	if err != nil {
+		return nil, err
+	}
+	updated, rev, err := a.svc.PutEventTrigger(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.DryRun), domainBody)
+	if err != nil {
+		return nil, err
+	}
+	body, err := generatedEventTriggerFromDomain(updated)
+	if err != nil {
+		return nil, err
+	}
+	return PutEventTrigger200JSONResponse{Body: body, Headers: PutEventTrigger200ResponseHeaders{ETag: revisionETag(rev)}}, nil
+}
+
+func (a *EventTriggerTransport) DeleteEventTrigger(ctx context.Context, request DeleteEventTriggerRequestObject) (DeleteEventTriggerResponseObject, error) {
+	if err := a.svc.DeleteEventTrigger(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, nil)); err != nil {
+		return nil, err
+	}
+	return DeleteEventTrigger204Response{}, nil
+}
+
 type exclusiveLeaseService interface {
 	ListExclusiveLeases(ctx context.Context, cursor string, limit int) (controlsvc.ListPage[domain.ExclusiveLease], error)
 	CreateExclusiveLease(ctx context.Context, opts controlsvc.MutateOptions, item domain.ExclusiveLease) (domain.ExclusiveLease, int64, error)

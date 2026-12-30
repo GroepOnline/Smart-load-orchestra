@@ -3,9 +3,10 @@ package control
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
-	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
@@ -80,15 +81,8 @@ func (s *Service) CreateJobBatch(ctx context.Context, opts MutateOptions, req Jo
 
 func (s *Service) executeCreateJobBatch(ctx context.Context, opts MutateOptions, ordered []JobBatchItem, tenantID, assignedID string, recovering bool) (idemOutcome[JobBatchResult], error) {
 	var out idemOutcome[JobBatchResult]
-	policy, err := s.admissionPolicy(ctx)
+	policy, err := s.batchAdmissionPolicy(ctx, opts, recovering)
 	if err != nil {
-		return out, err
-	}
-	if opts.ExpectedDispatchMode != nil && *opts.ExpectedDispatchMode != policy.DispatchMode {
-		err := conflict(ErrCodeStateConflict, fmt.Sprintf("active dispatch mode %q does not match expected mode %q", policy.DispatchMode, *opts.ExpectedDispatchMode), nil)
-		if !recovering {
-			err = beforeSideEffects(err)
-		}
 		return out, err
 	}
 	prepared, err := s.prepareJobBatchItems(ctx, opts, ordered, assignedID)
@@ -113,6 +107,34 @@ func (s *Service) executeCreateJobBatch(ctx context.Context, opts MutateOptions,
 		}
 		return idemOutcome[JobBatchResult]{Value: buildJobBatchResult(prepared), Revision: 1, Status: 201}, nil
 	}
+	if err := s.commitJobBatchAdmission(ctx, tenantID, maxQueued, maxActive, prepared, recovering); err != nil {
+		return out, err
+	}
+	if err := s.finalizeJobBatch(ctx, opts, assignedID, prepared, policy); err != nil {
+		return out, err
+	}
+	return idemOutcome[JobBatchResult]{Value: buildJobBatchResult(prepared), Revision: 1, Status: 201}, nil
+}
+
+func (s *Service) batchAdmissionPolicy(ctx context.Context, opts MutateOptions, recovering bool) (domain.PlatformPolicy, error) {
+	policy, err := s.admissionPolicy(ctx)
+	if err != nil {
+		if !recovering {
+			err = beforeSideEffects(err)
+		}
+		return domain.PlatformPolicy{}, err
+	}
+	if opts.ExpectedDispatchMode != nil && *opts.ExpectedDispatchMode != policy.DispatchMode {
+		err := conflict(ErrCodeStateConflict, fmt.Sprintf("active dispatch mode %q does not match expected mode %q", policy.DispatchMode, *opts.ExpectedDispatchMode), nil)
+		if !recovering {
+			err = beforeSideEffects(err)
+		}
+		return domain.PlatformPolicy{}, err
+	}
+	return policy, nil
+}
+
+func (s *Service) commitJobBatchAdmission(ctx context.Context, tenantID string, maxQueued, maxActive int64, prepared []preparedBatchItem, recovering bool) error {
 	entries := make([]redisstore.JobBatchAdmissionEntry, len(prepared))
 	for i, item := range prepared {
 		entries[i] = redisstore.JobBatchAdmissionEntry{
@@ -121,12 +143,13 @@ func (s *Service) executeCreateJobBatch(ctx context.Context, opts MutateOptions,
 		}
 	}
 	if err := s.deps.Aux.CreateJobBatchAdmission(ctx, tenantID, maxQueued, maxActive, entries); err != nil {
-		return out, translateError(err)
+		translated := translateError(err)
+		if !recovering && (errors.Is(err, redisstore.ErrTenantQuotaExceeded) || errors.Is(err, redisstore.ErrBadInput)) {
+			return beforeSideEffects(translated)
+		}
+		return translated
 	}
-	if err := s.finalizeJobBatch(ctx, opts, assignedID, prepared, policy); err != nil {
-		return out, err
-	}
-	return idemOutcome[JobBatchResult]{Value: buildJobBatchResult(prepared), Revision: 1, Status: 201}, nil
+	return nil
 }
 
 func validateAndSortJobBatch(req JobBatchRequest, expectedTenant string) ([]JobBatchItem, string, error) {
@@ -323,14 +346,10 @@ func resolveBatchItemDependencies(item JobBatchItem, idByKey map[string]string) 
 		if dep.BatchKey != "" {
 			resolvedID = idByKey[dep.BatchKey]
 		}
-		var inputs []domain.ArtifactInput
-		if len(dep.ArtifactInputs) > 0 {
-			inputs = append([]domain.ArtifactInput(nil), dep.ArtifactInputs...)
-		}
 		deps = append(deps, domain.JobDependency{
 			JobID:          resolvedID,
 			AllowFailure:   dep.AllowFailure,
-			ArtifactInputs: inputs,
+			ArtifactInputs: slices.Clone(dep.ArtifactInputs),
 		})
 	}
 	return deps
@@ -462,7 +481,7 @@ func (s *Service) finalizeJobBatch(ctx context.Context, opts MutateOptions, assi
 			return translateError(err)
 		}
 		eventID := deterministicEventID("control-saga-event-v1", idempotencyTenant(opts), "create:job-batch", assignedID, item.key, opts.IdempotencyKey)
-		impactDecision := batchImpactDecision(item.job, now, policy.DedupePolicy)
+		impactDecision := newImpactDedupeDecision(item.job, now, policy.DedupePolicy)
 		if err := s.finalizeAcceptedJob(ctx, eventID, item.job, policy, impactDecision, opts.retryOverrideFields); err != nil {
 			return err
 		}
@@ -470,17 +489,10 @@ func (s *Service) finalizeJobBatch(ctx context.Context, opts MutateOptions, assi
 	return nil
 }
 
-func batchImpactDecision(job domain.Job, now time.Time, dedupePolicy domain.DedupePolicy) *impactDedupeDecision {
-	return newImpactDedupeDecision(job, now, dedupePolicy)
-}
-
 func buildJobBatchResult(prepared []preparedBatchItem) JobBatchResult {
 	items := make([]JobBatchItemResult, len(prepared))
 	for i, item := range prepared {
-		items[i] = JobBatchItemResult{
-			Key: item.key,
-			Job: item.job,
-		}
+		items[i] = JobBatchItemResult{Key: item.key, Job: item.job}
 	}
 	return JobBatchResult{Items: items}
 }

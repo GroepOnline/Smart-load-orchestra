@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -29,10 +30,17 @@ import (
 // checked: 2026-12-22
 const HeaderSpoorEventVersion = "X-Spoor-Event-Version"
 
+// EventTriggerEvaluator evaluates matching EventTrigger rules for a verified
+// inbound webhook event and returns the number of jobs admitted.
+type EventTriggerEvaluator interface {
+	EvaluateWebhookEvent(ctx context.Context, eventID, canonicalType string, ev IngestEvent, tenantID string) (int, error)
+}
+
 // IngestEvent is the versioned external alert event payload accepted by
 // IngestHandler (compatible with Spoor alert webhook payloads).
 type IngestEvent struct {
 	SchemaVersion string         `json:"schema_version,omitempty"`
+	TenantID      string         `json:"tenant_id,omitempty"`
 	Source        string         `json:"source"`
 	Type          string         `json:"type"`
 	Subject       string         `json:"subject,omitempty"`
@@ -44,24 +52,28 @@ type IngestEvent struct {
 
 // IngestResult summarizes the accepted event enqueued into the Valkey outbox.
 type IngestResult struct {
-	Accepted  bool   `json:"accepted"`
-	EventID   string `json:"event_id"`
-	EventType string `json:"event_type"`
-	Shard     int64  `json:"shard"`
+	Accepted      bool   `json:"accepted"`
+	EventID       string `json:"event_id"`
+	EventType     string `json:"event_type"`
+	Shard         int64  `json:"shard"`
+	TriggeredJobs int    `json:"triggered_jobs,omitempty"`
 }
 
 // IngestConfig configures an authenticated IngestHandler. At least one
 // authentication mechanism (Verifier, SecretResolver+SecretRefs, or
 // BearerTokens) must be configured so ingress fails closed.
 type IngestConfig struct {
-	Outbox          domain.EventOutbox
-	EventShardCount int
-	Verifier        *Signer
-	SecretResolver  SecretResolver
-	SecretRefs      []string
-	BearerTokens    []string
-	MaxBodyBytes    int64
-	Now             func() time.Time
+	Outbox             domain.EventOutbox
+	EventShardCount    int
+	TriggerEvaluator   EventTriggerEvaluator
+	DefaultTenantID    string
+	Verifier           *Signer
+	SecretResolver     SecretResolver
+	SecretRefs         []string
+	BearerTokens       []string
+	BearerTokenTenants map[string]string
+	MaxBodyBytes       int64
+	Now                func() time.Time
 }
 
 func (c IngestConfig) validate() error {
@@ -75,12 +87,27 @@ func (c IngestConfig) validate() error {
 		return fmt.Errorf("webhook: ingest max body bytes must be positive")
 	}
 	hasDynamicVerifier := c.SecretResolver != nil && len(c.SecretRefs) > 0
-	if c.Verifier == nil && !hasDynamicVerifier && len(c.BearerTokens) == 0 {
+	if c.Verifier == nil && !hasDynamicVerifier && len(c.BearerTokens) == 0 && len(c.BearerTokenTenants) == 0 {
 		return fmt.Errorf("webhook: ingest requires signature verification or bearer token authentication")
 	}
-	for _, tok := range c.BearerTokens {
+	if err := validateIngestBearerTokens(c.BearerTokens, c.BearerTokenTenants); err != nil {
+		return err
+	}
+	if c.TriggerEvaluator != nil && strings.TrimSpace(c.DefaultTenantID) == "" && (len(c.BearerTokenTenants) == 0 || len(c.BearerTokens) > 0) {
+		return fmt.Errorf("webhook: ingest trigger evaluator requires DefaultTenantID when plain bearer tokens or signature-only auth are configured")
+	}
+	return nil
+}
+
+func validateIngestBearerTokens(tokens []string, tokenTenants map[string]string) error {
+	for _, tok := range tokens {
 		if strings.TrimSpace(tok) == "" {
 			return fmt.Errorf("webhook: ingest bearer token must not be empty")
+		}
+	}
+	for tok, tenantID := range tokenTenants {
+		if strings.TrimSpace(tok) == "" || strings.TrimSpace(tenantID) == "" {
+			return fmt.Errorf("webhook: ingest bearer token tenant binding must be non-empty")
 		}
 	}
 	return nil
@@ -112,6 +139,7 @@ func NewIngestHandler(cfg IngestConfig) (*IngestHandler, error) {
 		return nil, fmt.Errorf("webhook: ingest id generator: %w", err)
 	}
 	cfg.BearerTokens = slices.Clone(cfg.BearerTokens)
+	cfg.BearerTokenTenants = maps.Clone(cfg.BearerTokenTenants)
 	cfg.SecretRefs = slices.Clone(cfg.SecretRefs)
 	return &IngestHandler{cfg: cfg, now: nowFn, ids: ids}, nil
 }
@@ -123,7 +151,8 @@ func (h *IngestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeIngestError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	if !h.checkBearerAuth(r) {
+	bearerOK, bearerTenant := h.checkBearerAuth(r)
+	if !bearerOK {
 		writeIngestError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
@@ -146,16 +175,52 @@ func (h *IngestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeIngestError(w, http.StatusInternalServerError, "event construction failed")
 		return
 	}
+	triggeredJobs := 0
+	if h.cfg.TriggerEvaluator != nil {
+		tenantID, errStatus, errMsg := h.resolveAuthorizedTriggerTenant(ev, bearerTenant)
+		if errMsg != "" {
+			writeIngestError(w, errStatus, errMsg)
+			return
+		}
+		triggered, evalErr := h.cfg.TriggerEvaluator.EvaluateWebhookEvent(r.Context(), event.ID, event.Type, ev, tenantID)
+		if evalErr != nil {
+			writeIngestError(w, http.StatusServiceUnavailable, "event trigger evaluation failed")
+			return
+		}
+		triggeredJobs = triggered
+	}
 	if err := h.cfg.Outbox.Append(r.Context(), event); err != nil {
 		writeIngestError(w, http.StatusServiceUnavailable, "event outbox persistence failed")
 		return
 	}
 	writeIngestJSON(w, http.StatusAccepted, IngestResult{
-		Accepted:  true,
-		EventID:   event.ID,
-		EventType: event.Type,
-		Shard:     event.Shard,
+		Accepted:      true,
+		EventID:       event.ID,
+		EventType:     event.Type,
+		Shard:         event.Shard,
+		TriggeredJobs: triggeredJobs,
 	})
+}
+
+func (h *IngestHandler) resolveAuthorizedTriggerTenant(ev IngestEvent, bearerTenant string) (string, int, string) {
+	boundTenant := strings.TrimSpace(bearerTenant)
+	if boundTenant == "" {
+		boundTenant = strings.TrimSpace(h.cfg.DefaultTenantID)
+	}
+	if boundTenant == "" {
+		return "", http.StatusForbidden, "event trigger tenant binding unavailable"
+	}
+	if tid := strings.TrimSpace(ev.TenantID); tid != "" && tid != boundTenant {
+		return "", http.StatusForbidden, "event tenant does not match authenticated tenant"
+	}
+	if ev.Detail != nil {
+		if raw, ok := ev.Detail["tenant_id"].(string); ok {
+			if tid := strings.TrimSpace(raw); tid != "" && tid != boundTenant {
+				return "", http.StatusForbidden, "event detail tenant does not match authenticated tenant"
+			}
+		}
+	}
+	return boundTenant, 0, ""
 }
 
 func (h *IngestHandler) readBody(w http.ResponseWriter, r *http.Request) ([]byte, int, string) {
@@ -173,25 +238,30 @@ func (h *IngestHandler) readBody(w http.ResponseWriter, r *http.Request) ([]byte
 	return raw, 0, ""
 }
 
-func (h *IngestHandler) checkBearerAuth(r *http.Request) bool {
-	if len(h.cfg.BearerTokens) == 0 {
-		return true
+func (h *IngestHandler) checkBearerAuth(r *http.Request) (bool, string) {
+	if len(h.cfg.BearerTokens) == 0 && len(h.cfg.BearerTokenTenants) == 0 {
+		return true, ""
 	}
 	authz := strings.TrimSpace(r.Header.Get("Authorization"))
 	prefix, token, ok := strings.Cut(authz, " ")
 	if !ok || !strings.EqualFold(prefix, "Bearer") {
-		return false
+		return false, ""
 	}
 	token = strings.TrimSpace(token)
 	if token == "" {
-		return false
+		return false, ""
+	}
+	for want, tenantID := range h.cfg.BearerTokenTenants {
+		if subtle.ConstantTimeCompare([]byte(token), []byte(want)) == 1 {
+			return true, strings.TrimSpace(tenantID)
+		}
 	}
 	for _, want := range h.cfg.BearerTokens {
 		if subtle.ConstantTimeCompare([]byte(token), []byte(want)) == 1 {
-			return true
+			return true, ""
 		}
 	}
-	return false
+	return false, ""
 }
 
 func (h *IngestHandler) verifySignature(ctx context.Context, rawBody []byte, header http.Header) error {

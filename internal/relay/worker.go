@@ -38,12 +38,13 @@ type Deliverer interface {
 
 // Dependencies wires the Valkey stores, webhook deliverer, and logger into Worker.
 type Dependencies struct {
-	Slots        redisstore.SlotClientProvider
-	Outbox       OutboxStore
-	Destinations DestinationStore
-	Deliverer    Deliverer
-	Logger       *slog.Logger
-	Metrics      *Metrics
+	Slots            redisstore.SlotClientProvider
+	Outbox           OutboxStore
+	Destinations     DestinationStore
+	Deliverer        Deliverer
+	EventTriggerHook func(ctx context.Context, ev domain.Event) error
+	Logger           *slog.Logger
+	Metrics          *Metrics
 }
 
 func (d Dependencies) validate() error {
@@ -273,6 +274,11 @@ func (w *Worker) processMessage(ctx context.Context, c redis.Cmdable, streamKey 
 	}
 	if err := w.deliverFanOut(ctx, ev, rawPayload, destinations); err != nil {
 		return err
+	}
+	if w.deps.EventTriggerHook != nil {
+		if err := w.deps.EventTriggerHook(ctx, ev); err != nil {
+			return fmt.Errorf("relay: event trigger hook %q: %w", ev.ID, err)
+		}
 	}
 	if err := c.XAck(ctx, streamKey, w.cfg.StreamGroup, msg.ID).Err(); err != nil {
 		return fmt.Errorf("relay: xack %q %q: %w", streamKey, msg.ID, err)

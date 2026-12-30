@@ -367,7 +367,7 @@ func TestValidateBootstrapTreatsSchemaDirAsLiteral(t *testing.T) {
 	}
 	copySchemaFiles(t, filepath.Join(root, "schemas1"))
 	_, _, err := runCLI(t, []string{"validate-bootstrap", "--schemas", literal, copyBootstrapDir(t)}, "")
-	if err == nil || !strings.Contains(err.Error(), "expected 21 schemas") {
+	if err == nil || !strings.Contains(err.Error(), "expected 22 schemas") {
 		t.Fatalf("validate-bootstrap err=%v; want literal empty schema directory rejection", err)
 	}
 }
