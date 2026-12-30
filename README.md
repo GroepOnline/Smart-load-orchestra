@@ -73,6 +73,12 @@ CGO_ENABLED=0 go build ./cmd/...
 make verify                   # all five gates must exit 0
 ```
 
+On first boot against an empty Valkey store, pass `--bootstrap-write` (or set
+`CHEF_BOOTSTRAP_WRITE=true`) so `chef-server` idempotently seeds the entities
+from `CHEF_BOOTSTRAP_CONFIG_DIR` (default `configs/bootstrap`) and initializes
+`ConfigRevision` `rev-1`. Leave it `false` for normal restarts and existing
+clusters.
+
 ## Verification — `make verify`
 
 Run `tools/verify-candidate.sh` from a clean commit before publishing a PR.
@@ -153,9 +159,11 @@ CGO_ENABLED=0 go build -o /tmp/chef-server ./cmd/chef-server
 /tmp/chef-server --planes control,control  # stderr: duplicate plane "control"; exit 1
 
 # 5. Start the public API listener and the opt-in metrics admin listener.
+#    `--bootstrap-write` safely seeds an empty Valkey store once (ConfigRevision rev-1)
+#    and is a no-op once ConfigRevision already exists.
 #    `/metrics` is served only on CHEF_METRICS_LISTEN_ADDR, never on :8080.
 CHEF_METRICS_LISTEN_ADDR=127.0.0.1:9090 \
-  /tmp/chef-server --planes control,node,telemetry --listen 127.0.0.1:8080 &
+  /tmp/chef-server --planes control,node,telemetry --listen 127.0.0.1:8080 --bootstrap-write &
 server_pid=$!
 curl -fsS http://127.0.0.1:8080/healthz
 curl -fsS http://127.0.0.1:8080/readyz
@@ -189,9 +197,12 @@ API surface under contract (JWT-protected; see `api/openapi/`):
 `CHEF_BOOTSTRAP_OIDC_ISSUER`, `CHEF_BOOTSTRAP_OIDC_JWKS_URL`,
 `CHEF_AUTH_INTROSPECT_URL` (optional, fail-closed), `CHEF_REDIS_ADDR` or
 `CHEF_REDIS_CLUSTER_ADDRS`, `CHEF_REDIS_TLS_ENABLED`, `CHEF_REDIS_ACL_USER`,
-`CHEF_REDIS_ACL_PASSWORD` and `CHEF_KEK_FILE`. `cmd/chef-relay` additionally
-reads `CHEF_RELAY_CONFIG` (default `configs/relay.json`), `CHEF_LISTEN_ADDR`,
-`CHEF_RELAY_CONSUMER`, `CHEF_LOG_LEVEL`, `CHEF_REDIS_READINESS_TIMEOUT_MS`, and
+`CHEF_REDIS_ACL_PASSWORD`, `CHEF_BOOTSTRAP_WRITE` (default `false`; set `true`
+or pass `--bootstrap-write` for idempotent first-boot persistence),
+`CHEF_BOOTSTRAP_CONFIG_DIR` (default `configs/bootstrap`), and `CHEF_KEK_FILE`.
+`cmd/chef-relay` additionally reads `CHEF_RELAY_CONFIG` (default
+`configs/relay.json`), `CHEF_LISTEN_ADDR`, `CHEF_RELAY_CONSUMER`,
+`CHEF_LOG_LEVEL`, `CHEF_REDIS_READINESS_TIMEOUT_MS`, and
 `CHEF_SECRET_FILE_ROOT`. Everything else is Class C data, seeded from
 `configs/bootstrap/` (and `configs/relay.json` for the relay worker) and stored
 in Valkey.

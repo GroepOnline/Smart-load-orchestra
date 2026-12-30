@@ -432,7 +432,7 @@ func attachPlaneHandler(ctx context.Context, handlers *planeHandlers, plane, con
 	dpopOpts := dpopReplayOptions{plane: plane, pin: pin, metrics: handlers.dpopMetrics}
 	switch plane {
 	case domain.Control:
-		runtime, err := buildControlPlaneRuntime(ctx, controlConfig, schemaDir, pin, bootstrapWrite, handlers.denylist, dpopOpts)
+		runtime, err := buildControlPlaneRuntime(ctx, controlConfig, schemaDir, pin, logger, bootstrapWrite, handlers.denylist, dpopOpts)
 		if err != nil {
 			return err
 		}
