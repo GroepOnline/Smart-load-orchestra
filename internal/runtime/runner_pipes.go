@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -28,11 +30,14 @@ type attemptWaitResult struct {
 }
 
 type commandOutputPipes struct {
-	stdoutReader *os.File
-	stdoutWriter *os.File
-	stderrReader *os.File
-	stderrWriter *os.File
-	done         chan error
+	stdoutReader     *os.File
+	stdoutWriter     *os.File
+	stderrReader     *os.File
+	stderrWriter     *os.File
+	closeReadersOnce sync.Once
+	copiesDone       chan error
+	copyErrs         [2]error
+	remaining        atomic.Int32
 }
 
 // Direct pipe files keep output draining outside os/exec.Wait: WaitDelay also
@@ -54,14 +59,13 @@ func newCommandOutputPipes() (*commandOutputPipes, error) {
 		stdoutWriter: stdoutWriter,
 		stderrReader: stderrReader,
 		stderrWriter: stderrWriter,
-		done:         make(chan error, 2),
+		copiesDone:   make(chan error, 1),
 	}, nil
 }
 
 func (p *commandOutputPipes) closeFiles() {
-	_ = p.stdoutReader.Close()
+	p.closeReaders()
 	_ = p.stdoutWriter.Close()
-	_ = p.stderrReader.Close()
 	_ = p.stderrWriter.Close()
 }
 
@@ -70,36 +74,37 @@ func (p *commandOutputPipes) closeWriters() error {
 }
 
 func (p *commandOutputPipes) closeReaders() {
-	_ = p.stdoutReader.Close()
-	_ = p.stderrReader.Close()
+	p.closeReadersOnce.Do(func() {
+		_ = p.stdoutReader.Close()
+		_ = p.stderrReader.Close()
+	})
 }
 
 var errCommandOutputCopy = errors.New("command output copy incomplete")
 
-func copyCommandOutput(dst io.Writer, src *os.File, done chan<- error) {
+func copyCommandOutput(dst io.Writer, src *os.File) error {
 	_, err := io.Copy(dst, src)
-	if closeErr := src.Close(); err == nil {
+	closeErr := src.Close()
+	if err == nil && closeErr != nil && !errors.Is(closeErr, os.ErrClosed) {
 		err = closeErr
 	}
 	if err != nil {
-		err = errors.Join(errCommandOutputCopy, err)
+		return errors.Join(errCommandOutputCopy, err)
 	}
-	done <- err
+	return nil
+}
+
+func (p *commandOutputPipes) copyStream(idx int, dst io.Writer, src *os.File) {
+	p.copyErrs[idx] = copyCommandOutput(dst, src)
+	if p.remaining.Add(-1) == 0 {
+		p.copiesDone <- errors.Join(p.copyErrs[0], p.copyErrs[1])
+	}
 }
 
 func (p *commandOutputPipes) startCopies(stdout, stderr io.Writer) {
-	go copyCommandOutput(stdout, p.stdoutReader, p.done)
-	go copyCommandOutput(stderr, p.stderrReader, p.done)
-}
-
-func (p *commandOutputPipes) waitForCopies() error {
-	errs := make([]error, 0, 2)
-	for range 2 {
-		if err := <-p.done; err != nil {
-			errs = append(errs, err)
-		}
-	}
-	return errors.Join(errs...)
+	p.remaining.Store(2)
+	go p.copyStream(0, stdout, p.stdoutReader)
+	go p.copyStream(1, stderr, p.stderrReader)
 }
 
 func fenceFired(fenceEpoch <-chan struct{}) bool {
@@ -222,33 +227,46 @@ func joinCommandErrors(waitErr, copyErr error) error {
 	return errors.Join(waitErr, copyErr)
 }
 
+func killCommandProcess(cmd *exec.Cmd) error {
+	if cmd.Cancel != nil {
+		return cmd.Cancel()
+	}
+	return killProcessGroup(cmd)
+}
+
 // waitForProcessAndCopies bounds only the post-exit output drain. A descendant
 // that inherits the command pipes must not keep renewing the attempt lease
 // after the direct workload process has exited.
-func (r *AttemptRunner) waitForProcessAndCopies(processDone <-chan error, cmd *exec.Cmd, pipes *commandOutputPipes) commandWaitResult {
+func (r *AttemptRunner) waitForProcessAndCopies(runCtx context.Context, processDone <-chan error, cmd *exec.Cmd, pipes *commandOutputPipes) commandWaitResult {
 	waitErr := <-processDone
 	processFinishedAt := time.Now()
-	copiesDone := make(chan error, 1)
-	go func() { copiesDone <- pipes.waitForCopies() }()
+	if runCtx.Err() != nil {
+		_ = killCommandProcess(cmd)
+	}
+	select {
+	case copyErr := <-pipes.copiesDone:
+		return commandWaitResult{err: joinCommandErrors(waitErr, copyErr), processFinishedAt: processFinishedAt}
+	default:
+	}
 	timer := time.NewTimer(msDuration(r.cfg.Policy.OutputDrainTimeoutMs))
 	defer timer.Stop()
 	select {
-	case copyErr := <-copiesDone:
+	case copyErr := <-pipes.copiesDone:
 		return commandWaitResult{err: joinCommandErrors(waitErr, copyErr), processFinishedAt: processFinishedAt}
 	case <-timer.C:
 		select {
-		case copyErr := <-copiesDone:
+		case copyErr := <-pipes.copiesDone:
 			return commandWaitResult{err: joinCommandErrors(waitErr, copyErr), processFinishedAt: processFinishedAt}
 		default:
 		}
 	}
 
 	drainErr := errOutputDrainDeadline
-	if err := killProcessGroup(cmd); err != nil && !errors.Is(err, os.ErrProcessDone) {
+	if err := killCommandProcess(cmd); err != nil && !errors.Is(err, os.ErrProcessDone) {
 		drainErr = errors.Join(drainErr, fmt.Errorf("kill command process group: %w", err))
 	}
 	pipes.closeReaders()
-	copyErr := <-copiesDone
+	copyErr := <-pipes.copiesDone
 	if copyErr != nil {
 		drainErr = errors.Join(drainErr, copyErr)
 	}
