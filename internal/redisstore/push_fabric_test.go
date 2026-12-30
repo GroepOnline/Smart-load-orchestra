@@ -114,8 +114,8 @@ func TestMemoryPushFabricPubSubAndDisconnect(t *testing.T) {
 		t.Fatal("timed out waiting for published message")
 	}
 
-	wantErr := errors.New("simulated valkey disconnect")
-	fabric.DisconnectAll(ch, wantErr)
+	errDisconnect := errors.New("simulated valkey disconnect")
+	fabric.DisconnectAll(ch, errDisconnect)
 
 	select {
 	case _, ok := <-sub.Channel():
@@ -127,8 +127,8 @@ func TestMemoryPushFabricPubSubAndDisconnect(t *testing.T) {
 	}
 	select {
 	case gotErr := <-sub.Err():
-		if !errors.Is(gotErr, wantErr) {
-			t.Fatalf("sub.Err() = %v, want %v", gotErr, wantErr)
+		if !errors.Is(gotErr, errDisconnect) {
+			t.Fatalf("sub.Err() = %v, want %v", gotErr, errDisconnect)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for subscription disconnect error")

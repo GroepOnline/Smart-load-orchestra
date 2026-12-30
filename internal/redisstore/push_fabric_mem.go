@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"sync"
-	"sync/atomic"
 )
 
 // MemoryPushFabric is an in-memory PushFabric implementation for fast,
@@ -15,8 +14,8 @@ type MemoryPushFabric struct {
 	mu                 sync.Mutex
 	subs               map[string]map[*memPushSubscription]struct{}
 	bufSize            int
-	totalSubscriptions atomic.Int64
-	activeCount        atomic.Int64
+	totalSubscriptions int64
+	activeCount        int64
 }
 
 // NewMemoryPushFabric returns an in-memory PushFabric with bounded subscriber queues.
@@ -32,12 +31,16 @@ func NewMemoryPushFabric(bufSize int) *MemoryPushFabric {
 
 // ActiveSubscriptions returns the number of currently open subscriptions.
 func (m *MemoryPushFabric) ActiveSubscriptions() int64 {
-	return m.activeCount.Load()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.activeCount
 }
 
 // TotalSubscriptions returns the cumulative number of Subscribe calls accepted.
 func (m *MemoryPushFabric) TotalSubscriptions() int64 {
-	return m.totalSubscriptions.Load()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.totalSubscriptions
 }
 
 // Publish delivers payload to all active subscribers of channel without blocking.
@@ -82,9 +85,9 @@ func (m *MemoryPushFabric) Subscribe(ctx context.Context, channels ...string) (P
 		}
 		m.subs[ch][sub] = struct{}{}
 	}
+	m.totalSubscriptions++
+	m.activeCount++
 	m.mu.Unlock()
-	m.totalSubscriptions.Add(1)
-	m.activeCount.Add(1)
 	return sub, nil
 }
 
@@ -123,8 +126,8 @@ func (m *MemoryPushFabric) remove(sub *memPushSubscription) {
 			}
 		}
 	}
+	m.activeCount--
 	m.mu.Unlock()
-	m.activeCount.Add(-1)
 }
 
 type memPushSubscription struct {

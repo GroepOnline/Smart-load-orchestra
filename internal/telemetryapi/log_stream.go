@@ -38,20 +38,25 @@ func resolveLogStreamCursor(params telemetryhttp.StreamAttemptLogsParams) (int64
 	return offset, nil
 }
 
-func (s *Service) resolveAttemptLogStreamTarget(ctx context.Context, attemptID string) (string, error) {
-	att, err := s.loadAttempt(ctx, attemptID)
+type attemptLogStreamer struct {
+	svc *Service
+	sse *telemetry.SSEFormatter
+}
+
+func (s *attemptLogStreamer) resolveTarget(ctx context.Context, attemptID string) (string, error) {
+	att, err := s.svc.loadAttempt(ctx, attemptID)
 	if err != nil {
 		return "", err
 	}
-	_, poolID, err := s.loadJobPool(ctx, att.JobID)
+	_, poolID, err := s.svc.loadJobPool(ctx, att.JobID)
 	if err != nil {
 		return "", err
 	}
 	return poolID, nil
 }
 
-func (s *Service) attemptTerminalState(ctx context.Context, poolID, attemptID string) (domain.AttemptState, bool, error) {
-	fields, err := s.deps.Logs.AttemptRuntime(ctx, poolID, attemptID)
+func (s *attemptLogStreamer) terminalState(ctx context.Context, poolID, attemptID string) (domain.AttemptState, bool, error) {
+	fields, err := s.svc.deps.Logs.AttemptRuntime(ctx, poolID, attemptID)
 	if err != nil {
 		return "", false, err
 	}
@@ -89,7 +94,7 @@ func writeTerminalLogSSE(w http.ResponseWriter, rc *http.ResponseController, sse
 	})
 }
 
-func (t *transport) drainAttemptLogPages(
+func (s *attemptLogStreamer) drainPages(
 	ctx context.Context,
 	w http.ResponseWriter,
 	rc *http.ResponseController,
@@ -102,7 +107,7 @@ func (t *transport) drainAttemptLogPages(
 		if err := ctx.Err(); err != nil {
 			return cursor, err
 		}
-		items, hasMore, err := t.svc.deps.Logs.AttemptLogsPage(ctx, poolID, attemptID, cursor, t.svc.cfg.PageLimit)
+		items, hasMore, err := s.svc.deps.Logs.AttemptLogsPage(ctx, poolID, attemptID, cursor, s.svc.cfg.PageLimit)
 		if err != nil {
 			return cursor, err
 		}
@@ -110,7 +115,7 @@ func (t *transport) drainAttemptLogPages(
 			if int64(rec.Offset) <= cursor {
 				continue
 			}
-			if err := writeLogRecordSSE(w, rc, t.sse, rec, ioTimeout); err != nil {
+			if err := writeLogRecordSSE(w, rc, s.sse, rec, ioTimeout); err != nil {
 				return cursor, err
 			}
 			cursor = int64(rec.Offset)
@@ -200,12 +205,16 @@ func startBoundedLogPushPump(ctx context.Context, sub redisstore.PushSubscriptio
 }
 
 func (t *transport) StreamAttemptLogs(w http.ResponseWriter, r *http.Request, attId string, params telemetryhttp.StreamAttemptLogsParams) {
+	(&attemptLogStreamer{svc: t.svc, sse: t.sse}).stream(w, r, attId, params)
+}
+
+func (s *attemptLogStreamer) stream(w http.ResponseWriter, r *http.Request, attId string, params telemetryhttp.StreamAttemptLogsParams) {
 	after, err := resolveLogStreamCursor(params)
 	if err != nil {
 		writeProblem(w, err)
 		return
 	}
-	poolID, err := t.svc.resolveAttemptLogStreamTarget(r.Context(), attId)
+	poolID, err := s.resolveTarget(r.Context(), attId)
 	if err != nil {
 		writeProblem(w, err)
 		return
@@ -218,10 +227,10 @@ func (t *transport) StreamAttemptLogs(w http.ResponseWriter, r *http.Request, at
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(http.StatusOK)
 
-	pollInterval := t.svc.StreamPollInterval()
+	pollInterval := s.svc.StreamPollInterval()
 	ioTimeout := telemetryWSIOTimeout(pollInterval)
 	if err := writeSSEWithDeadline(rc, ioTimeout, func() error {
-		return t.sse.WriteRetry(w)
+		return s.sse.WriteRetry(w)
 	}); err != nil {
 		return
 	}
@@ -234,10 +243,10 @@ func (t *transport) StreamAttemptLogs(w http.ResponseWriter, r *http.Request, at
 		stopPush  func()
 		reconcile time.Duration
 	)
-	if t.svc.deps.Push != nil {
+	if s.svc.deps.Push != nil {
 		if chName, chErr := redisstore.PoolAttemptLogChannel(poolID, attId); chErr == nil {
-			if sub, subErr := t.svc.deps.Push.Subscribe(r.Context(), chName); subErr == nil {
-				wakeCh, stopPush = startBoundedLogPushPump(r.Context(), sub, t.sse.SubscriberQueueSize())
+			if sub, subErr := s.svc.deps.Push.Subscribe(r.Context(), chName); subErr == nil {
+				wakeCh, stopPush = startBoundedLogPushPump(r.Context(), sub, s.sse.SubscriberQueueSize())
 				reconcile = pushReconcileInterval(pollInterval)
 			}
 		}
@@ -249,27 +258,27 @@ func (t *transport) StreamAttemptLogs(w http.ResponseWriter, r *http.Request, at
 		reconcile = pollInterval
 	}
 
-	after, err = t.drainAttemptLogPages(r.Context(), w, rc, poolID, attId, after, ioTimeout)
+	after, err = s.drainPages(r.Context(), w, rc, poolID, attId, after, ioTimeout)
 	if err != nil {
-		t.writeLogReadFailureComment(r.Context(), w, rc, ioTimeout)
+		s.writeReadFailureComment(r.Context(), w, rc, ioTimeout)
 		return
 	}
-	if t.finishIfTerminalAttempt(r.Context(), w, rc, poolID, attId, after, ioTimeout) {
+	if s.finishIfTerminal(r.Context(), w, rc, poolID, attId, after, ioTimeout) {
 		return
 	}
 
-	t.streamLiveAttemptLogs(r.Context(), w, rc, poolID, attId, after, wakeCh, reconcile, ioTimeout)
+	s.streamLive(r.Context(), w, rc, poolID, attId, after, wakeCh, reconcile, ioTimeout)
 }
 
-func (t *transport) writeLogReadFailureComment(ctx context.Context, w http.ResponseWriter, rc *http.ResponseController, ioTimeout time.Duration) {
+func (s *attemptLogStreamer) writeReadFailureComment(ctx context.Context, w http.ResponseWriter, rc *http.ResponseController, ioTimeout time.Duration) {
 	if ctx.Err() == nil {
 		_ = writeSSEWithDeadline(rc, ioTimeout, func() error {
-			return t.sse.WriteComment(w, "log read failed")
+			return s.sse.WriteComment(w, "log read failed")
 		})
 	}
 }
 
-func (t *transport) finishIfTerminalAttempt(
+func (s *attemptLogStreamer) finishIfTerminal(
 	ctx context.Context,
 	w http.ResponseWriter,
 	rc *http.ResponseController,
@@ -277,16 +286,16 @@ func (t *transport) finishIfTerminalAttempt(
 	after int64,
 	ioTimeout time.Duration,
 ) bool {
-	state, done, err := t.svc.attemptTerminalState(ctx, poolID, attId)
+	state, done, err := s.terminalState(ctx, poolID, attId)
 	if err != nil || !done {
 		return false
 	}
-	_, _ = t.drainAttemptLogPages(ctx, w, rc, poolID, attId, after, ioTimeout)
-	_ = writeTerminalLogSSE(w, rc, t.sse, attId, state, ioTimeout)
+	_, _ = s.drainPages(ctx, w, rc, poolID, attId, after, ioTimeout)
+	_ = writeTerminalLogSSE(w, rc, s.sse, attId, state, ioTimeout)
 	return true
 }
 
-func (t *transport) handleLogWakeup(
+func (s *attemptLogStreamer) handleWakeup(
 	ctx context.Context,
 	w http.ResponseWriter,
 	rc *http.ResponseController,
@@ -297,25 +306,25 @@ func (t *transport) handleLogWakeup(
 ) (int64, bool) {
 	if wake.overflow {
 		_ = writeSSEWithDeadline(rc, ioTimeout, func() error {
-			return t.sse.WriteComment(w, "overflow; reconnect from last id")
+			return s.sse.WriteComment(w, "overflow; reconnect from last id")
 		})
 		return after, true
 	}
-	nextAfter, err := t.drainAttemptLogPages(ctx, w, rc, poolID, attId, after, ioTimeout)
+	nextAfter, err := s.drainPages(ctx, w, rc, poolID, attId, after, ioTimeout)
 	if err != nil {
 		if !errors.Is(err, context.Canceled) {
-			t.writeLogReadFailureComment(ctx, w, rc, ioTimeout)
+			s.writeReadFailureComment(ctx, w, rc, ioTimeout)
 		}
 		return nextAfter, true
 	}
 	if wake.terminal {
-		_ = writeTerminalLogSSE(w, rc, t.sse, attId, wake.state, ioTimeout)
+		_ = writeTerminalLogSSE(w, rc, s.sse, attId, wake.state, ioTimeout)
 		return nextAfter, true
 	}
-	return nextAfter, t.finishIfTerminalAttempt(ctx, w, rc, poolID, attId, nextAfter, ioTimeout)
+	return nextAfter, s.finishIfTerminal(ctx, w, rc, poolID, attId, nextAfter, ioTimeout)
 }
 
-func (t *transport) streamLiveAttemptLogs(
+func (s *attemptLogStreamer) streamLive(
 	ctx context.Context,
 	w http.ResponseWriter,
 	rc *http.ResponseController,
@@ -337,22 +346,22 @@ func (t *transport) streamLiveAttemptLogs(
 				continue
 			}
 			var done bool
-			after, done = t.handleLogWakeup(ctx, w, rc, poolID, attId, after, wake, ioTimeout)
+			after, done = s.handleWakeup(ctx, w, rc, poolID, attId, after, wake, ioTimeout)
 			if done {
 				return
 			}
 		case <-ticker.C:
 			var err error
-			after, err = t.drainAttemptLogPages(ctx, w, rc, poolID, attId, after, ioTimeout)
+			after, err = s.drainPages(ctx, w, rc, poolID, attId, after, ioTimeout)
 			if err != nil {
-				t.writeLogReadFailureComment(ctx, w, rc, ioTimeout)
+				s.writeReadFailureComment(ctx, w, rc, ioTimeout)
 				return
 			}
-			if t.finishIfTerminalAttempt(ctx, w, rc, poolID, attId, after, ioTimeout) {
+			if s.finishIfTerminal(ctx, w, rc, poolID, attId, after, ioTimeout) {
 				return
 			}
 			if err := writeSSEWithDeadline(rc, ioTimeout, func() error {
-				return t.sse.WriteComment(w, "keepalive")
+				return s.sse.WriteComment(w, "keepalive")
 			}); err != nil {
 				return
 			}

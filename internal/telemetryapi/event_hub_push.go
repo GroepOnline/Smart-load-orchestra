@@ -123,7 +123,7 @@ func (p *pushPollerConn) handleMessage(ctx context.Context, h *eventHub, ok bool
 	return true
 }
 
-func (h *eventHub) runPushPoller(ctx context.Context, push redisstore.PushSubscriber) {
+func runEventHubPushPoller(ctx context.Context, h *eventHub, push redisstore.PushSubscriber) {
 	baseInterval := h.svc.StreamPollInterval()
 	reconcileTicker := time.NewTicker(pushReconcileInterval(baseInterval))
 	defer reconcileTicker.Stop()

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"io"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -108,7 +109,7 @@ func (r *SSEReader) applyLine(line string, ev *SSEEvent, dataBuf *bytes.Buffer, 
 		*dataLines++
 		return true
 	case "retry":
-		if ms, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64); err == nil && ms >= 0 {
+		if ms, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64); err == nil && ms >= 0 && ms <= math.MaxInt64/int64(time.Millisecond) {
 			r.lastRetry = time.Duration(ms) * time.Millisecond
 		}
 		return false

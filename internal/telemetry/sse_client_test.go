@@ -61,3 +61,24 @@ func TestSSEReaderParsesFramesCommentsAndRetry(t *testing.T) {
 		t.Fatalf("final Next() err = %v, want io.EOF", err)
 	}
 }
+
+func TestSSEReaderIgnoresOverflowingRetry(t *testing.T) {
+	t.Parallel()
+
+	stream := strings.Join([]string{
+		"retry: 500",
+		"retry: 9223372036854775807",
+		"event: log",
+		"data: ok",
+		"",
+	}, "\n")
+
+	reader := NewSSEReader(strings.NewReader(stream))
+	ev, err := reader.Next()
+	if err != nil {
+		t.Fatalf("Next(): %v", err)
+	}
+	if ev.Retry != 500*time.Millisecond {
+		t.Fatalf("Retry = %v, want 500ms", ev.Retry)
+	}
+}
