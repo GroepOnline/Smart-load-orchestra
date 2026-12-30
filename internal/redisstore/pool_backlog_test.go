@@ -32,35 +32,28 @@ func TestPoolBacklogKeysShareSingleSlot(t *testing.T) {
 	}
 }
 
+func mustEnqueuePoolBacklog(t *testing.T, es *EntityStore, poolID, jobID, tenantID string, priority int64, front, wantAdded bool) {
+	t.Helper()
+	added, err := es.EnqueuePoolBacklog(context.Background(), poolID, jobID, tenantID, priority, front)
+	if err != nil || added != wantAdded {
+		t.Fatalf("EnqueuePoolBacklog(%s): added=%v (want %v) err=%v", jobID, added, wantAdded, err)
+	}
+}
+
 func TestPoolBacklogEnqueueListRemoveAndWake(t *testing.T) {
 	env := newControlTestEnv(t, 4)
 	es := env.entities
 	ctx := context.Background()
 
-	added, err := es.EnqueuePoolBacklog(ctx, "pool-1", "job-low", "tenant-a", 10, false)
-	if err != nil || !added {
-		t.Fatalf("EnqueuePoolBacklog(job-low): added=%v err=%v", added, err)
-	}
+	mustEnqueuePoolBacklog(t, es, "pool-1", "job-low", "tenant-a", 10, false, true)
 	env.clock.Advance(500 * time.Millisecond)
-	added, err = es.EnqueuePoolBacklog(ctx, "pool-1", "job-high", "tenant-a", 50, false)
-	if err != nil || !added {
-		t.Fatalf("EnqueuePoolBacklog(job-high): added=%v err=%v", added, err)
-	}
+	mustEnqueuePoolBacklog(t, es, "pool-1", "job-high", "tenant-a", 50, false, true)
 	env.clock.Advance(500 * time.Millisecond)
-	added, err = es.EnqueuePoolBacklog(ctx, "pool-1", "job-victim", "tenant-a", 50, true)
-	if err != nil || !added {
-		t.Fatalf("EnqueuePoolBacklog(job-victim): added=%v err=%v", added, err)
-	}
+	mustEnqueuePoolBacklog(t, es, "pool-1", "job-victim", "tenant-a", 50, true, true)
 	// Duplicate enqueue is idempotent and returns added=false.
-	added, err = es.EnqueuePoolBacklog(ctx, "pool-1", "job-victim", "tenant-a", 50, true)
-	if err != nil || added {
-		t.Fatalf("duplicate EnqueuePoolBacklog: added=%v err=%v", added, err)
-	}
+	mustEnqueuePoolBacklog(t, es, "pool-1", "job-victim", "tenant-a", 50, true, false)
 	// Quiet tenant B has a single queued job.
-	added, err = es.EnqueuePoolBacklog(ctx, "pool-1", "job-b1", "tenant-b", 20, false)
-	if err != nil || !added {
-		t.Fatalf("EnqueuePoolBacklog(job-b1): added=%v err=%v", added, err)
-	}
+	mustEnqueuePoolBacklog(t, es, "pool-1", "job-b1", "tenant-b", 20, false, true)
 
 	// Per-tenant limit=2 guarantees tenant-b is represented alongside tenant-a.
 	cands, err := es.ListPoolBacklogCandidates(ctx, "pool-1", 2, 10)

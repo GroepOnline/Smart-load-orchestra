@@ -109,25 +109,18 @@ func (s *backlogService) countPoolActiveTenantJobs(ctx context.Context, poolID s
 	return counts, nil
 }
 
-func (s *backlogService) tryPreemptForJob(ctx context.Context, incoming domain.Job, _ domain.PlatformPolicy) (bool, error) {
-	if s.svc.deps.Attempts == nil {
-		return false, nil
-	}
-	ruleInput, err := s.svc.matchRuleForPoolWithPrune(ctx, incoming.PoolID, false)
-	if err != nil || !ruleInput.Preemption {
-		return false, err
-	}
-	attempts, err := s.collectPoolActiveAttempts(ctx, incoming.PoolID)
-	if err != nil || len(attempts) == 0 {
-		return false, err
-	}
+func (s *backlogService) buildPreemptionCandidates(
+	ctx context.Context,
+	poolID string,
+	attempts []domain.Attempt,
+) ([]ilb.ActiveAttemptCandidate, map[string]int64, error) {
 	jobIDs := make([]string, len(attempts))
 	for i, att := range attempts {
 		jobIDs[i] = att.JobID
 	}
 	loaded, err := s.svc.deps.Aux.LoadJobsBatch(ctx, jobIDs)
 	if err != nil {
-		return false, translateError(err)
+		return nil, nil, translateError(err)
 	}
 	candidates := make([]ilb.ActiveAttemptCandidate, 0, len(attempts))
 	genByJob := make(map[string]int64, len(attempts))
@@ -139,13 +132,13 @@ func (s *backlogService) tryPreemptForJob(ctx context.Context, incoming domain.J
 		if json.Unmarshal(loaded[i].Payload, &job) != nil {
 			continue
 		}
-		st, err := s.svc.deps.Aux.LoadJobBacklogState(ctx, incoming.PoolID, job.ID)
+		st, err := s.svc.deps.Aux.LoadJobBacklogState(ctx, poolID, job.ID)
 		if err != nil {
-			return false, translateError(err)
+			return nil, nil, translateError(err)
 		}
-		_, alreadyPreempting, err := s.svc.deps.Aux.LoadAttemptPreemption(ctx, incoming.PoolID, att.ID)
+		_, alreadyPreempting, err := s.svc.deps.Aux.LoadAttemptPreemption(ctx, poolID, att.ID)
 		if err != nil {
-			return false, translateError(err)
+			return nil, nil, translateError(err)
 		}
 		genByJob[job.ID] = st.AttemptGeneration
 		candidates = append(candidates, ilb.ActiveAttemptCandidate{
@@ -160,29 +153,20 @@ func (s *backlogService) tryPreemptForJob(ctx context.Context, incoming domain.J
 			AlreadyCancelling: alreadyPreempting,
 		})
 	}
-	nowMs := s.svc.nowUTC().UnixMilli()
-	minGraceMs, maxPerJob := s.preemptionLimits()
-	victim, found := ilb.SelectPreemptionVictim(ilb.PreemptionInput{
-		Incoming: ilb.JobInput{
-			ID:       incoming.ID,
-			PoolID:   incoming.PoolID,
-			TenantID: incoming.TenantID,
-			Priority: incoming.Priority,
-		},
-		Rule:                 ruleInput,
-		ActiveAttempts:       candidates,
-		MaxPreemptionsPerJob: maxPerJob,
-		MinRuntimeGraceMs:    minGraceMs,
-		NowMs:                nowMs,
-	})
-	if !found {
-		return false, nil
-	}
+	return candidates, genByJob, nil
+}
+
+func (s *backlogService) activatePreemptionVictim(
+	ctx context.Context,
+	incoming domain.Job,
+	victim ilb.PreemptionVictim,
+	nextGen, nowMs int64,
+) (bool, error) {
 	rec := redisstore.PreemptionRecord{
 		AttemptID:      victim.AttemptID,
 		JobID:          victim.JobID,
 		PreemptorJobID: incoming.ID,
-		NextGeneration: genByJob[victim.JobID] + 1,
+		NextGeneration: nextGen,
 		PreemptCount:   victim.PreemptionCount + 1,
 		RequestedAtMs:  nowMs,
 	}
@@ -217,4 +201,41 @@ func (s *backlogService) tryPreemptForJob(ctx context.Context, incoming domain.J
 		return false, err
 	}
 	return true, nil
+}
+
+func (s *backlogService) tryPreemptForJob(ctx context.Context, incoming domain.Job, _ domain.PlatformPolicy) (bool, error) {
+	if s.svc.deps.Attempts == nil {
+		return false, nil
+	}
+	ruleInput, err := s.svc.matchRuleForPoolWithPrune(ctx, incoming.PoolID, false)
+	if err != nil || !ruleInput.Preemption {
+		return false, err
+	}
+	attempts, err := s.collectPoolActiveAttempts(ctx, incoming.PoolID)
+	if err != nil || len(attempts) == 0 {
+		return false, err
+	}
+	candidates, genByJob, err := s.buildPreemptionCandidates(ctx, incoming.PoolID, attempts)
+	if err != nil {
+		return false, err
+	}
+	nowMs := s.svc.nowUTC().UnixMilli()
+	minGraceMs, maxPerJob := s.preemptionLimits()
+	victim, found := ilb.SelectPreemptionVictim(ilb.PreemptionInput{
+		Incoming: ilb.JobInput{
+			ID:       incoming.ID,
+			PoolID:   incoming.PoolID,
+			TenantID: incoming.TenantID,
+			Priority: incoming.Priority,
+		},
+		Rule:                 ruleInput,
+		ActiveAttempts:       candidates,
+		MaxPreemptionsPerJob: maxPerJob,
+		MinRuntimeGraceMs:    minGraceMs,
+		NowMs:                nowMs,
+	})
+	if !found {
+		return false, nil
+	}
+	return s.activatePreemptionVictim(ctx, incoming, victim, genByJob[victim.JobID]+1, nowMs)
 }

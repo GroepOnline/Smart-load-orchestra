@@ -12,13 +12,13 @@ import (
 )
 
 type memBacklogState struct {
-	mu           sync.Mutex
-	entries      map[string]map[string]redisstore.PoolBacklogEntry
-	priorities   map[string]map[string]int64
-	activePools  map[string]int64
-	wakePools    map[string]int64
-	preemptAtt   map[string]redisstore.PreemptionRecord
-	jobState     map[string]redisstore.JobBacklogState
+	mu          sync.Mutex
+	entries     map[string]map[string]redisstore.PoolBacklogEntry
+	priorities  map[string]map[string]int64
+	activePools map[string]int64
+	wakePools   map[string]int64
+	preemptAtt  map[string]redisstore.PreemptionRecord
+	jobState    map[string]redisstore.JobBacklogState
 }
 
 var memBacklogRegistry sync.Map

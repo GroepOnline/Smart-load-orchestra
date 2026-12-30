@@ -20,7 +20,7 @@ type preemptionTestEntityStore struct {
 }
 
 func (p *preemptionTestEntityStore) SaveJobAdmission(ctx context.Context, payload json.RawMessage, ifMatch int64, _, _, _ string) (int64, error) {
-	return p.EntityStore.Save(ctx, domain.KindJob, payload, ifMatch)
+	return p.Save(ctx, domain.KindJob, payload, ifMatch)
 }
 
 func (p *preemptionTestEntityStore) LoadAttemptPreemption(_ context.Context, poolID, attemptID string) (redisstore.PreemptionRecord, bool, error) {
@@ -163,13 +163,11 @@ func TestReconcilePreemptedVictimRequeuesJobAtFrontOfTierAndWakesPool(t *testing
 	prfID := domain.DeterministicEntityID(domain.KindExecutionProfile, "test-prf")
 
 	job := domain.Job{
-		Envelope: domain.Envelope{
-			ID:            jobID,
-			SchemaVersion: domain.SchemaV1,
-			Revision:      1,
-			CreatedAt:     now,
-			UpdatedAt:     now,
-		},
+		ID:             jobID,
+		SchemaVersion:  domain.SchemaV1,
+		Revision:       1,
+		CreatedAt:      now,
+		UpdatedAt:      now,
 		TenantID:       "tenant-low",
 		PoolID:         poolID,
 		SourceID:       srcID,

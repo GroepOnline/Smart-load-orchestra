@@ -80,6 +80,10 @@ func (c Config) validateDurableTunables() error {
 	if c.MaxWorkflowSteps < 0 || c.MaxWorkflowSteps > domain.MaxWorkflowSteps {
 		return fmt.Errorf("control: MaxWorkflowSteps must be between 0 and %d", domain.MaxWorkflowSteps)
 	}
+	return c.validateBacklogPreemptionTunables()
+}
+
+func (c Config) validateBacklogPreemptionTunables() error {
 	if c.BacklogAgeStep < 0 || c.BacklogMaxAgeBoost < 0 || c.BacklogPerTenantLimit < 0 || c.BacklogBatchLimit < 0 || c.PreemptionMinRuntimeGrace < 0 || c.PreemptionMaxPerJob < 0 {
 		return errors.New("control: backlog and preemption tunables must be >= 0")
 	}
