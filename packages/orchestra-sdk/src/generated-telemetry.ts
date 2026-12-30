@@ -25,6 +25,7 @@ export const TELEMETRY_OPERATIONS = {
   ListLedger: { operationId: "ListLedger", method: "GET", path: "/v1/telemetry/ledger", contract: "telemetry-v1.yaml", pathParams: [] as const, isWrite: false },
   OpenTelemetryChannel: { operationId: "OpenTelemetryChannel", method: "GET", path: "/v1/telemetry/ws", contract: "telemetry-v1.yaml", pathParams: [] as const, isWrite: false },
   ReplayDeadLetter: { operationId: "ReplayDeadLetter", method: "POST", path: "/v1/telemetry/dlq/{subId}/replay", contract: "telemetry-v1.yaml", pathParams: ["subId"] as const, isWrite: true },
+  StreamAttemptLogs: { operationId: "StreamAttemptLogs", method: "GET", path: "/v1/telemetry/attempts/{attId}/logs/stream", contract: "telemetry-v1.yaml", pathParams: ["attId"] as const, isWrite: false },
   StreamEvents: { operationId: "StreamEvents", method: "GET", path: "/v1/telemetry/events/stream", contract: "telemetry-v1.yaml", pathParams: [] as const, isWrite: false },
 } as const satisfies Record<string, OrchestraOperationDescriptor>;
 
@@ -44,6 +45,7 @@ export interface OrchestraTelemetryOperations {
   listLedger<T = OrchestraCollectionResponse>(options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<T>>;
   openTelemetryChannel<T = Record<string, unknown>>(options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<T>>;
   replayDeadLetter<T = Record<string, unknown>>(params: { subId: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
+  streamAttemptLogs<T = Record<string, unknown>>(params: { attId: string }, options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<T>>;
   streamEvents<T = Record<string, unknown>>(options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<T>>;
 }
 
@@ -64,6 +66,7 @@ export function createTelemetryOperations(exec: OrchestraOperationExecutor): Orc
     listLedger: <T = OrchestraCollectionResponse>(options?: OrchestraRequestOptions) => exec<T>(TELEMETRY_OPERATIONS.ListLedger, undefined, options),
     openTelemetryChannel: <T = Record<string, unknown>>(options?: OrchestraRequestOptions) => exec<T>(TELEMETRY_OPERATIONS.OpenTelemetryChannel, undefined, options),
     replayDeadLetter: <T = Record<string, unknown>>(params: { subId: string }, options?: OrchestraWriteOptions) => exec<T>(TELEMETRY_OPERATIONS.ReplayDeadLetter, params, options),
+    streamAttemptLogs: <T = Record<string, unknown>>(params: { attId: string }, options?: OrchestraRequestOptions) => exec<T>(TELEMETRY_OPERATIONS.StreamAttemptLogs, params, options),
     streamEvents: <T = Record<string, unknown>>(options?: OrchestraRequestOptions) => exec<T>(TELEMETRY_OPERATIONS.StreamEvents, undefined, options),
   };
 }

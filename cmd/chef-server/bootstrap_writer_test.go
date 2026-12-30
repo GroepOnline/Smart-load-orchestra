@@ -25,7 +25,7 @@ func TestEffectiveBootstrapRecordsApplyOfflineContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	contract := offlineContract{
+	contract := bootstrap.PolicyOverrides{
 		HeartbeatIntervalMS: 100,
 		AcceptTTLMS:         5000,
 		RunningLeaseTTLMS:   4000,
@@ -34,7 +34,7 @@ func TestEffectiveBootstrapRecordsApplyOfflineContract(t *testing.T) {
 		SelfFenceMarginMS:   20,
 		NodeJWTMaxTTLSec:    600,
 	}
-	records, err := loadEffectiveBootstrapRecords(validator, filepath.Join("..", "..", "configs", "bootstrap"), contract)
+	records, err := bootstrap.LoadEffectiveBootstrapRecords(validator, filepath.Join("..", "..", "configs", "bootstrap"), contract)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestEffectiveBootstrapRecordsRejectInvalidOfflineContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	contract := offlineContract{
+	contract := bootstrap.PolicyOverrides{
 		HeartbeatIntervalMS: 5000,
 		AcceptTTLMS:         1,
 		RunningLeaseTTLMS:   45000,
@@ -71,7 +71,7 @@ func TestEffectiveBootstrapRecordsRejectInvalidOfflineContract(t *testing.T) {
 		SelfFenceMarginMS:   20,
 		NodeJWTMaxTTLSec:    600,
 	}
-	if _, err := loadEffectiveBootstrapRecords(validator, filepath.Join("..", "..", "configs", "bootstrap"), contract); err == nil {
+	if _, err := bootstrap.LoadEffectiveBootstrapRecords(validator, filepath.Join("..", "..", "configs", "bootstrap"), contract); err == nil {
 		t.Fatal("invalid effective offline contract accepted")
 	}
 }

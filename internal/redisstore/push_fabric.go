@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/redis/go-redis/v9"
 )
@@ -113,8 +114,9 @@ type pubSubBackend interface {
 // using Valkey Sharded Pub/Sub (SPUBLISH/SSUBSCRIBE) with automatic fallback to
 // standard PUBLISH/SUBSCRIBE when talking to a server that lacks sharded Pub/Sub.
 type RedisPushFabric struct {
-	backend pubSubBackend
-	bufSize int
+	backend            pubSubBackend
+	bufSize            int
+	shardedUnsupported atomic.Bool
 }
 
 // NewPushFabric constructs a Valkey PushFabric when pin wraps a standalone or
@@ -153,8 +155,12 @@ func (f *RedisPushFabric) Publish(ctx context.Context, channel, payload string) 
 	if channel == "" {
 		return fmt.Errorf("%w: empty channel", ErrBadInput)
 	}
+	if f.shardedUnsupported.Load() {
+		return f.backend.Publish(ctx, channel, payload).Err()
+	}
 	if err := f.backend.SPublish(ctx, channel, payload).Err(); err != nil {
 		if isUnsupportedShardedPubSubErr(err) {
+			f.shardedUnsupported.Store(true)
 			return f.backend.Publish(ctx, channel, payload).Err()
 		}
 		return err

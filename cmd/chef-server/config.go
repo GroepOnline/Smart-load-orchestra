@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/valkeyboot"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
@@ -33,6 +34,18 @@ type offlineContract struct {
 	NodeJWTMaxTTLSec    int64                         `json:"node_jwt_max_ttl_sec"`
 	Limits              []offlineLimit                `json:"limits"`
 	ValkeyCluster       valkeyboot.ClusterRetryConfig `json:"-"`
+}
+
+func (c offlineContract) policyOverrides() bootstrap.PolicyOverrides {
+	return bootstrap.PolicyOverrides{
+		HeartbeatIntervalMS: c.HeartbeatIntervalMS,
+		AcceptTTLMS:         c.AcceptTTLMS,
+		RunningLeaseTTLMS:   c.RunningLeaseTTLMS,
+		ReaperIntervalMS:    c.ReaperIntervalMS,
+		FailoverBudgetMS:    c.FailoverBudgetMS,
+		SelfFenceMarginMS:   c.SelfFenceMarginMS,
+		NodeJWTMaxTTLSec:    c.NodeJWTMaxTTLSec,
+	}
 }
 
 func envOr(value, env string) string {

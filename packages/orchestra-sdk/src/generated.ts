@@ -44,9 +44,9 @@ export {
 };
 
 export const ORCHESTRA_CONTRACT_DIGESTS = {
-  "control-v1.yaml": "87d9868d269eed4e3967114ba51564e252551a33f20efb43ed42a67dcd36cd9f",
-  "node-v1.yaml": "a1445f9b27860c2b8cb56ff6cb6c20e1493cc1e0ab620ce51242cc332be88281",
-  "telemetry-v1.yaml": "d7c098598573155e72c698cfb47c424f7043d7813c27c5eee1d0b90f9f4b5c7d",
+  "control-v1.yaml": "44ba9f2b74343bc36b3357fe110568a054f1503a3a88dbded81678b7993df908",
+  "node-v1.yaml": "0226c2ec75262fd5a5ee29bfb68878fd9a02e8ab5323420dc14564b51a8a42bb",
+  "telemetry-v1.yaml": "8e74a2ebc63fdb22ae691e44fe66453a9bd606fa347bc6308f5e29520bd4517e",
 } as const;
 
 export const ORCHESTRA_OPERATIONS = {
@@ -203,6 +203,7 @@ export const ORCHESTRA_PATHS = {
   RetryJob: "/v1/control/jobs/{id}/retry",
   RetryJobSubgraph: "/v1/control/jobs/{id}/retry-subgraph",
   RollbackRule: "/v1/control/rules/{id}/rollback",
+  StreamAttemptLogs: "/v1/telemetry/attempts/{attId}/logs/stream",
   StreamEvents: "/v1/telemetry/events/stream",
   SyncPricing: "/v1/control/pricing/sync",
   TestSystem: "/v1/control/systems/{id}/test",

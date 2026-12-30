@@ -332,7 +332,7 @@ func writeInitialBootstrapConfig(ctx context.Context, entities bootstrap.Initial
 		}
 		return nil
 	}
-	records, err := loadEffectiveBootstrapRecords(validator, options.dir, options.contract)
+	records, err := bootstrap.LoadEffectiveBootstrapRecords(validator, options.dir, options.contract.policyOverrides())
 	if err != nil {
 		return fmt.Errorf("bootstrap first boot: %w", err)
 	}
@@ -356,7 +356,7 @@ func migrateLegacyWorkflowConcurrencyWithConfig(ctx context.Context, cfg control
 	if err != nil {
 		return report, err
 	}
-	if err := backfillControlPlaneSecondaryIndexes(ctx, entities, cfg.WorkflowConcurrencyMigrationScanBatchSize); err != nil {
+	if err := entities.BackfillControlPlaneSecondaryIndexes(ctx, cfg.WorkflowConcurrencyMigrationScanBatchSize); err != nil {
 		return report, err
 	}
 	return report, nil
