@@ -294,14 +294,10 @@ func (s *ilbPolicyService) RunILBPolicySync(ctx context.Context, pollInterval ti
 	if pollInterval < time.Millisecond {
 		pollInterval = defaultILBPolicySyncInterval
 	}
-	if err := s.SyncILBPolicy(ctx); err != nil && ctx.Err() == nil {
-		slog.WarnContext(ctx, "control: initial ILB policy sync failed", "error", err)
-	}
+	s.syncILBPolicyLogged(ctx, "control: initial ILB policy sync failed")
 	revCh, closeSub := s.openILBRevisionSub(ctx)
 	defer func() {
-		if closeSub != nil {
-			_ = closeSub()
-		}
+		closeILBRevisionSub(closeSub)
 	}()
 
 	ticker := time.NewTicker(pollInterval)
@@ -312,27 +308,38 @@ func (s *ilbPolicyService) RunILBPolicySync(ctx context.Context, pollInterval ti
 			return
 		case rev, ok := <-revCh:
 			if !ok {
-				if closeSub != nil {
-					_ = closeSub()
-					closeSub = nil
-				}
+				closeILBRevisionSub(closeSub)
+				closeSub = nil
 				revCh = nil
 				continue
 			}
-			cur := s.ilbState.Load()
-			if cur == nil || rev > cur.syncedRevision {
-				if err := s.SyncILBPolicy(ctx); err != nil && ctx.Err() == nil {
-					slog.WarnContext(ctx, "control: Pub/Sub-triggered ILB policy sync failed", "revision", rev, "error", err)
-				}
-			}
+			s.handleILBRevisionEvent(ctx, rev)
 		case <-ticker.C:
 			if revCh == nil {
 				revCh, closeSub = s.openILBRevisionSub(ctx)
 			}
-			if err := s.SyncILBPolicy(ctx); err != nil && ctx.Err() == nil {
-				slog.WarnContext(ctx, "control: periodic ILB policy sync failed", "error", err)
-			}
+			s.syncILBPolicyLogged(ctx, "control: periodic ILB policy sync failed")
 		}
+	}
+}
+
+func closeILBRevisionSub(closeSub func() error) {
+	if closeSub != nil {
+		_ = closeSub()
+	}
+}
+
+func (s *ilbPolicyService) syncILBPolicyLogged(ctx context.Context, msg string, args ...any) {
+	if err := s.SyncILBPolicy(ctx); err != nil && ctx.Err() == nil {
+		logArgs := append([]any{"error", err}, args...)
+		slog.WarnContext(ctx, msg, logArgs...)
+	}
+}
+
+func (s *ilbPolicyService) handleILBRevisionEvent(ctx context.Context, rev int64) {
+	cur := s.ilbState.Load()
+	if cur == nil || rev > cur.syncedRevision {
+		s.syncILBPolicyLogged(ctx, "control: Pub/Sub-triggered ILB policy sync failed", "revision", rev)
 	}
 }
 
