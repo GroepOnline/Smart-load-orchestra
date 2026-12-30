@@ -4,23 +4,23 @@
     {
       "name": "control-v1.yaml",
       "version": "1.0.0",
-      "sha256": "ae46e691fb54be4938675771bfc677f6c97fdd9bfdf70058c66f22935e770328",
+      "sha256": "44ba9f2b74343bc36b3357fe110568a054f1503a3a88dbded81678b7993df908",
       "operations": 122
     },
     {
       "name": "node-v1.yaml",
       "version": "1.0.0",
-      "sha256": "a1445f9b27860c2b8cb56ff6cb6c20e1493cc1e0ab620ce51242cc332be88281",
+      "sha256": "0226c2ec75262fd5a5ee29bfb68878fd9a02e8ab5323420dc14564b51a8a42bb",
       "operations": 14
     },
     {
       "name": "telemetry-v1.yaml",
       "version": "1.0.0",
-      "sha256": "fe7430a6625e2bf2a364c9ed6692ac68930bc5ade08b5dac80a0b3e464ae5be9",
-      "operations": 16
+      "sha256": "8e74a2ebc63fdb22ae691e44fe66453a9bd606fa347bc6308f5e29520bd4517e",
+      "operations": 17
     }
   ],
-  "uniqueDocumentedOperations": 152,
+  "uniqueDocumentedOperations": 153,
   "sdkOperations": [
     {
       "operationId": "AcquireExclusiveLease",
@@ -756,6 +756,11 @@
       "operationId": "RollbackRule",
       "route": "POST /v1/control/rules/{id}/rollback",
       "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "StreamAttemptLogs",
+      "route": "GET /v1/telemetry/attempts/{attId}/logs/stream",
+      "contract": "telemetry-v1.yaml"
     },
     {
       "operationId": "StreamEvents",

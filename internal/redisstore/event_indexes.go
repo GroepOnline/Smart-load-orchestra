@@ -127,7 +127,11 @@ func (s *eventIndexStore) createEventDoc(ctx context.Context, entKey, idxKey, li
 		[]string{entKey, idxKey, lifeKey, secKeys.typeKey, secKeys.jobKey, EventArrivalIndexKey(), EventArrivalMetaKey()},
 		[]any{s.store.nowMs(), id, string(payload)},
 		s.store.writePin)
-	return translateControl(err)
+	if err != nil {
+		return translateControl(err)
+	}
+	publishEventNotifyBestEffort(ctx, s.store.push.Get(), id)
+	return nil
 }
 
 func (s *eventIndexStore) saveEventDoc(ctx context.Context, entKey, idxKey, id string, ifMatch int64, payload json.RawMessage) (int64, error) {
@@ -153,7 +157,12 @@ func (s *eventIndexStore) saveEventDoc(ctx context.Context, entKey, idxKey, id s
 	if err != nil {
 		return 0, translateControl(err)
 	}
-	return int64Reply(reply)
+	rev, err := int64Reply(reply)
+	if err != nil {
+		return 0, err
+	}
+	publishEventNotifyBestEffort(ctx, s.store.push.Get(), id)
+	return rev, nil
 }
 
 func (s *eventIndexStore) removeEventDoc(ctx context.Context, entKey, idxKey, id string, ifMatch int64) error {

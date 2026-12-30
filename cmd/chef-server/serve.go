@@ -166,6 +166,12 @@ func newServeHealth(cfg serverConfig) (*observability.Health, error) {
 	if cfg.valkeyCheck.Name != "" {
 		checks = append(checks, cfg.valkeyCheck)
 	}
+	if cfg.handlers.controlService != nil && cfg.handlers.controlBootstrapCheck != nil {
+		checks = append(checks, observability.Check{
+			Name: "control_bootstrap",
+			Func: cfg.handlers.controlBootstrapCheck,
+		})
+	}
 	if cfg.handlers.revocationSyncer != nil {
 		checks = append(checks, observability.Check{
 			Name: "revocation_sync",
@@ -183,11 +189,19 @@ func newOTLPExporter(cfg serverConfig) (*observability.Exporter, error) {
 	if err != nil {
 		return nil, err
 	}
+	envName := strings.TrimSpace(os.Getenv("DD_ENV"))
+	if envName == "" {
+		envName = strings.TrimSpace(os.Getenv("SENTRY_ENVIRONMENT"))
+	}
+	if envName == "" {
+		envName = strings.TrimSpace(os.Getenv("OTEL_DEPLOYMENT_ENVIRONMENT"))
+	}
 	return observability.NewExporter(observability.ExporterConfig{
 		Endpoint:       cfg.otlp,
 		Client:         client,
 		ServiceName:    "chef-server",
 		ServiceVersion: version,
+		Environment:    envName,
 		ExportTimeout:  cfg.otlpTimeout,
 	})
 }

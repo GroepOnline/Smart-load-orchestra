@@ -7,11 +7,29 @@ import (
 )
 
 func (s *jobLifecycleService) syncCancelledJobProjection(ctx context.Context, next domain.Job) error {
-	if next.State != domain.JobCancelled || s.svc.deps.Attempts == nil {
+	if next.State != domain.JobCancelled {
 		return nil
 	}
-	_, err := s.svc.deps.Attempts.ActivateAttemptCancellation(ctx, next.PoolID, dispatchAttemptID(next.ID), next.ID, s.svc.deps.AttemptPin)
+	if _, err := s.svc.deps.Aux.RemovePoolBacklog(ctx, next.PoolID, next.ID, next.TenantID); err != nil {
+		return translateError(err)
+	}
+	if s.svc.deps.Attempts == nil {
+		return nil
+	}
+	attID := s.svc.cancellationAttemptID(ctx, next.ID)
+	_, err := s.svc.deps.Attempts.ActivateAttemptCancellation(ctx, next.PoolID, attID, next.ID, s.svc.deps.AttemptPin)
 	return translateError(err)
+}
+
+func (s *jobLifecycleService) cancellationAttemptID(ctx context.Context, jobID string) string {
+	if reader, ok := s.svc.deps.Aux.(interface {
+		LatestJobAttemptID(ctx context.Context, jobID string) (string, bool, error)
+	}); ok {
+		if latest, found, err := reader.LatestJobAttemptID(ctx, jobID); err == nil && found && latest != "" {
+			return latest
+		}
+	}
+	return dispatchAttemptID(jobID)
 }
 
 func (s *jobLifecycleService) syncJobTerminalProjections(ctx context.Context, next domain.Job) error {

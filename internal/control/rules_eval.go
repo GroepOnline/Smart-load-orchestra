@@ -256,6 +256,8 @@ func toILBJob(job domain.Job, profile domain.ExecutionProfile) ilb.JobInput {
 	return ilb.JobInput{
 		ID:                 job.ID,
 		PoolID:             job.PoolID,
+		TenantID:           job.TenantID,
+		Priority:           job.Priority,
 		SourceClass:        job.TrustTier,
 		RequiredIsolation:  iso,
 		RequiredToolchains: requiredToolchains,
@@ -271,6 +273,7 @@ func toILBRule(r domain.Rule) ilb.RuleInput {
 	out := ilb.RuleInput{
 		AllowedIsolation: slices.Clone(r.AllowedIsolation),
 		TierHysteresis:   &hyst,
+		Preemption:       r.Preemption,
 	}
 	if len(r.Weights) > 0 {
 		out.WeightOverrides = &ilb.Weights{

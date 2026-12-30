@@ -57,9 +57,20 @@ type daemonSlotState struct {
 	draining    atomic.Bool
 }
 
+type inFlightAttempt struct {
+	cancelCh   chan struct{}
+	cancelOnce sync.Once
+}
+
+func (a *inFlightAttempt) cancel() {
+	a.cancelOnce.Do(func() {
+		close(a.cancelCh)
+	})
+}
+
 type daemonInFlight struct {
 	inFlightMu sync.Mutex
-	inFlight   map[string]struct{}
+	inFlight   map[string]*inFlightAttempt
 }
 
 type daemonFatalErr struct {
@@ -113,7 +124,7 @@ func NewDaemon(node DaemonNodePlane, cfg DaemonConfig) (*Daemon, error) {
 		stderr:   stderr,
 		onFence:  onFence,
 		hbNotify: make(chan struct{}, 1),
-		inFlight: make(map[string]struct{}),
+		inFlight: make(map[string]*inFlightAttempt),
 	}, nil
 }
 
@@ -206,10 +217,10 @@ func (d *Daemon) dispatchOfferStream(intakeCtx, attemptCtx context.Context, wg *
 	backoff := d.initialBackoff()
 	maxDelay := d.maxBackoff()
 
-	for waitCtx.Err() == nil && d.fatalError() == nil {
+	for waitCtx.Err() == nil && d.fatalError() == nil && !d.draining.Load() {
 		conn, err := d.node.OpenOfferChannel(waitCtx)
 		if err != nil {
-			if waitCtx.Err() != nil {
+			if waitCtx.Err() != nil || d.draining.Load() {
 				return
 			}
 			d.logErr("chef-runner: open offer channel: %v\n", err)
@@ -219,12 +230,12 @@ func (d *Daemon) dispatchOfferStream(intakeCtx, attemptCtx context.Context, wg *
 			backoff = nextBackoff(backoff, maxDelay)
 			continue
 		}
-		receivedOffer, connErr := d.pumpOfferConn(waitCtx, intakeCtx, attemptCtx, cancelWait, conn, sem, wg)
+		receivedFrame, connErr := d.pumpOfferConn(waitCtx, intakeCtx, attemptCtx, cancelWait, conn, sem, wg)
 		_ = conn.CloseNow()
-		if receivedOffer {
+		if receivedFrame {
 			backoff = d.initialBackoff()
 		}
-		if waitCtx.Err() != nil || d.fatalError() != nil {
+		if waitCtx.Err() != nil || d.fatalError() != nil || d.draining.Load() {
 			return
 		}
 		if connErr != nil {
@@ -244,35 +255,63 @@ func (d *Daemon) pumpOfferConn(
 	sem chan struct{},
 	wg *sync.WaitGroup,
 ) (bool, error) {
-	receivedOffer := false
+	receivedFrame := false
 	for {
-		if waitCtx.Err() != nil || d.fatalError() != nil {
-			return receivedOffer, nil
+		if waitCtx.Err() != nil || d.fatalError() != nil || d.draining.Load() {
+			return receivedFrame, nil
 		}
-		select {
-		case <-waitCtx.Done():
-			return receivedOffer, nil
-		case sem <- struct{}{}:
-		}
-		attemptID, err := WaitOffer(waitCtx, conn)
+		frame, err := ReadNodeFrame(waitCtx, conn)
 		if err != nil {
-			<-sem
-			return receivedOffer, err
+			return receivedFrame, err
 		}
-		receivedOffer = true
-		if intakeCtx.Err() != nil || attemptCtx.Err() != nil || d.fatalError() != nil {
-			<-sem
-			return receivedOffer, nil
-		}
-		if !d.tryRegisterInFlight(attemptID) {
-			<-sem
+		receivedFrame = true
+		switch frame.Type {
+		case "drain":
+			_ = WriteNodeAck(waitCtx, conn, frame.Sequence, frame.Type, d.initialBackoff())
+			d.draining.Store(true)
+			d.logErr("chef-runner: remote drain requested; draining active attempts\n")
+			d.notifyHeartbeat()
+			if cancelWait != nil {
+				cancelWait()
+			}
+			return receivedFrame, nil
+		case "cancel":
+			_ = WriteNodeAck(waitCtx, conn, frame.Sequence, frame.Type, d.initialBackoff())
+			d.signalInFlightCancel(frame.AttemptID)
 			continue
+		case "offer":
+			if !d.dispatchOfferFrame(waitCtx, intakeCtx, attemptCtx, cancelWait, sem, wg, frame.AttemptID) {
+				return receivedFrame, nil
+			}
 		}
-		d.activeSlots.Add(1)
-		d.notifyHeartbeat()
-		wg.Add(1)
-		go d.runWorkerSlot(attemptCtx, cancelWait, sem, wg, attemptID)
 	}
+}
+
+func (d *Daemon) dispatchOfferFrame(
+	waitCtx, intakeCtx, attemptCtx context.Context,
+	cancelWait context.CancelFunc,
+	sem chan struct{},
+	wg *sync.WaitGroup,
+	attemptID string,
+) bool {
+	if intakeCtx.Err() != nil || attemptCtx.Err() != nil || d.fatalError() != nil || d.draining.Load() {
+		return false
+	}
+	select {
+	case <-waitCtx.Done():
+		return false
+	case sem <- struct{}{}:
+	}
+	cancelCh, ok := d.tryRegisterInFlight(attemptID)
+	if !ok {
+		<-sem
+		return true
+	}
+	d.activeSlots.Add(1)
+	d.notifyHeartbeat()
+	wg.Add(1)
+	go d.runWorkerSlot(attemptCtx, cancelWait, sem, wg, attemptID, cancelCh)
+	return true
 }
 
 func (d *Daemon) drainResult(attemptCtx context.Context) error {

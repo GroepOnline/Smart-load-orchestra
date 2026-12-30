@@ -249,7 +249,7 @@ func (s *OAuthTokenSource) attachTokenDPoPHeader(req *http.Request, dpopNonce, a
 	}
 	proof, err := SignDPoPProof(s.dpopSigner, http.MethodPost, s.tokenURL, "", dpopNonce, s.clock(), s.rng)
 	if err != nil {
-		msg := s.redactExchange(err.Error(), assertion, "")
+		msg := s.redactExchange(err.Error(), assertion, "", "")
 		if !strings.HasPrefix(msg, "auth: ") {
 			msg = "auth: sign dpop proof: " + msg
 		}

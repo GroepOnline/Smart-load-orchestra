@@ -308,7 +308,7 @@ func TestLogsCommandFollowTransientRecoveryAndPermanentFailure(t *testing.T) {
 		t.Fatalf("expected retries on logs (%d) and status (%d)", logCalls.Load(), statusCalls.Load())
 	}
 
-	// 2. Permanent 4xx fails immediately without retrying.
+	// 2. Permanent 4xx fails immediately without retrying (1 SSE probe -> 404 fallback + 1 polling attempt).
 	var permCalls atomic.Int32
 	permServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		permCalls.Add(1)
@@ -324,8 +324,8 @@ func TestLogsCommandFollowTransientRecoveryAndPermanentFailure(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "404") {
 		t.Fatalf("permanent 404 err = %v; want 404 error", err)
 	}
-	if permCalls.Load() != 1 {
-		t.Fatalf("permanent 404 made %d calls; want exactly 1 (no retry)", permCalls.Load())
+	if permCalls.Load() != 2 {
+		t.Fatalf("permanent 404 made %d calls; want 2 (SSE probe + polling fallback, no retry)", permCalls.Load())
 	}
 
 	// 3. Persistent 503 fails after bounded consecutive retries instead of spinning forever.
@@ -769,8 +769,13 @@ func TestIsTransientFollowErrorUnifiedHTTPStatus(t *testing.T) {
 		if err == nil {
 			t.Fatalf("logs --follow status %d succeeded; want error", status)
 		}
-		if got := calls.Load(); got != 1 {
-			t.Fatalf("logs --follow status %d made %d calls; want 1", status, got)
+		wantCalls := int32(1)
+		if status == http.StatusNotImplemented {
+			// 501 triggers SSE-to-polling fallback (1 SSE probe + 1 polling attempt, no retry).
+			wantCalls = 2
+		}
+		if got := calls.Load(); got != wantCalls {
+			t.Fatalf("logs --follow status %d made %d calls; want %d", status, got, wantCalls)
 		}
 	}
 }

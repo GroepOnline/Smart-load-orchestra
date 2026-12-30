@@ -28,7 +28,8 @@ func NewHandler(service *Service, authenticator auth.Authenticator) (http.Handle
 		return nil, errors.New("nodeapi: authenticator is required")
 	}
 	mux := http.NewServeMux()
-	tr := &transport{svc: service}
+	hub := newNodeChannelHub(service.deps.Push)
+	tr := &transport{svc: service, hub: hub}
 	core := nodehttp.HandlerFromMux(tr, mux)
 	authed := auth.RequireAuthentication(authenticator, core)
 	root := http.NewServeMux()
@@ -36,10 +37,25 @@ func NewHandler(service *Service, authenticator auth.Authenticator) (http.Handle
 		tr.OpenNodeChannel(w, r, r.PathValue("sysId"))
 	})
 	root.Handle("/", authed)
-	return root, nil
+	return handlerWithCloser{Handler: root, closer: hub}, nil
 }
 
-type transport struct{ svc *Service }
+type handlerWithCloser struct {
+	http.Handler
+	closer io.Closer
+}
+
+func (h handlerWithCloser) Close() error {
+	if h.closer == nil {
+		return nil
+	}
+	return h.closer.Close()
+}
+
+type transport struct {
+	svc *Service
+	hub *nodeChannelHub
+}
 
 func writeProblem(w http.ResponseWriter, err error) {
 	if idem, ok := redisstore.ClassifyIdempotencyError(err); ok {

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
 func (s *systemService) syncDecommissionedPoolProjection(ctx context.Context, prev domain.System, entityRev int64) error {
@@ -53,7 +54,13 @@ func (s *systemService) ListSystems(ctx context.Context, cursor string, limit in
 func (s *systemService) CreateSystem(ctx context.Context, opts MutateOptions, sys domain.System) (domain.System, int64, error) {
 	return createEntity(ctx, s.svc, domain.KindSystem, opts, sys, func(v *domain.System) *domain.Envelope { return &v.Envelope },
 		func(ctx context.Context, created domain.System) error {
-			return s.svc.syncSystemProjection(ctx, "", created)
+			if err := s.svc.syncSystemProjection(ctx, "", created); err != nil {
+				return err
+			}
+			if created.Status == domain.SystemOnline {
+				s.svc.NotifyPoolBacklogWake(ctx, created.PoolID)
+			}
+			return nil
 		})
 }
 
@@ -76,7 +83,13 @@ func (s *systemService) PutSystem(ctx context.Context, id string, opts MutateOpt
 	}
 	return putEntity(ctx, s.svc, domain.KindSystem, id, opts, sys, func(v *domain.System) *domain.Envelope { return &v.Envelope },
 		func(ctx context.Context, prev, next domain.System) error {
-			return s.svc.syncUpdatedSystemProjection(ctx, prev, next)
+			if err := s.svc.syncUpdatedSystemProjection(ctx, prev, next); err != nil {
+				return err
+			}
+			if next.Status == domain.SystemOnline && (prev.Status != domain.SystemOnline || next.MaxConcurrency > prev.MaxConcurrency || next.PoolID != prev.PoolID) {
+				s.svc.NotifyPoolBacklogWake(ctx, next.PoolID)
+			}
+			return nil
 		}, guard)
 }
 
@@ -171,8 +184,12 @@ func (s *systemService) executeSystemTransition(ctx context.Context, opts Mutate
 		if err := s.svc.deps.Aux.SyncPoolSystem(ctx, sys, sys.Revision); err != nil {
 			return out, translateError(err)
 		}
+		s.notifySystemDraining(ctx, sys)
 		if err := s.svc.emitEventWithID(ctx, sagaEventID(opts, "system:"+string(event), id), "system."+string(event), id, &sys.ID, nil, systemTransitionEventData(event, sys, opts, requiredRev)); err != nil {
 			return out, err
+		}
+		if sys.Status == domain.SystemOnline {
+			s.svc.NotifyPoolBacklogWake(ctx, sys.PoolID)
 		}
 	}
 	return idemOutcome[AcceptedResult]{Value: AcceptedResult{ID: id, State: string(sys.Status)}, Status: 202}, nil
@@ -242,6 +259,7 @@ func (s *systemService) recoverSystemTransition(ctx context.Context, opts Mutate
 		if err := s.svc.deps.Aux.SyncPoolSystem(ctx, sys, sys.Revision); err != nil {
 			return out, false, translateError(err)
 		}
+		s.notifySystemDraining(ctx, sys)
 		if err := s.svc.emitEventWithID(ctx, sagaEventID(opts, "system:"+string(transitionEvent), id), "system."+string(transitionEvent), id, &sys.ID, nil, systemTransitionEventData(transitionEvent, sys, opts, requiredRev)); err != nil {
 			return out, false, err
 		}
@@ -272,6 +290,26 @@ func (s *systemService) ResumeSystem(ctx context.Context, opts MutateOptions, id
 // DrainSystem transitions a System to draining.
 func (s *systemService) DrainSystem(ctx context.Context, opts MutateOptions, id string) (AcceptedResult, error) {
 	return s.svc.transitionSystem(ctx, opts, id, domain.SystemDrain)
+}
+
+func (s *systemService) notifySystemDraining(ctx context.Context, sys domain.System) {
+	if sys.Status != domain.SystemDraining || s.svc.deps.Push == nil || sys.PoolID == "" || sys.ID == "" {
+		return
+	}
+	channel, err := redisstore.PoolNotifyChannel(sys.PoolID)
+	if err != nil {
+		return
+	}
+	payload, err := redisstore.EncodeNodePushSignal(redisstore.NodePushSignal{
+		Type:     "drain",
+		PoolID:   sys.PoolID,
+		SystemID: sys.ID,
+		Reason:   "system_draining",
+	})
+	if err != nil {
+		return
+	}
+	_ = s.svc.deps.Push.Publish(ctx, channel, payload)
 }
 
 // TestSystem triggers a non-destructive probe against a registered System.

@@ -210,18 +210,20 @@ type CredentialHandleRevoker interface {
 // the control-plane entity store. Presigner and Credentials are optional; when
 // nil, the corresponding Plane 2 routes fail closed with ErrNotImplemented.
 type Dependencies struct {
-	Entities          domain.EntityStore
-	Outbox            domain.EventOutbox
-	Store             *redisstore.Store
-	Slots             redisstore.SlotClientProvider
-	Idempotency       *redisstore.IdempotencyStore
-	Tickets           wsticket.Store
-	Presigner         ArtifactPresigner
-	ArtifactVerifier  ArtifactVerifier
-	DownloadPresigner telemetryapi.ArtifactDownloadPresigner
-	Credentials       DynamicCredentialBroker
-	Clock             domain.Clock
-	IDs               *domain.ULIDGenerator
+	Entities           domain.EntityStore
+	Outbox             domain.EventOutbox
+	Store              *redisstore.Store
+	Slots              redisstore.SlotClientProvider
+	Idempotency        *redisstore.IdempotencyStore
+	Tickets            wsticket.Store
+	Presigner          ArtifactPresigner
+	ArtifactVerifier   ArtifactVerifier
+	DownloadPresigner  telemetryapi.ArtifactDownloadPresigner
+	Credentials        DynamicCredentialBroker
+	Push               redisstore.PushFabric
+	Clock              domain.Clock
+	IDs                *domain.ULIDGenerator
+	OnPoolCapacityWake func(ctx context.Context, poolID string)
 }
 
 // PopulateCoreStores initializes any unset standard Valkey-backed Idempotency,
@@ -266,6 +268,9 @@ func (d *Dependencies) PopulateCoreStores(writePin redisstore.Pin, ticketTenant 
 	}
 	if d.Outbox == nil {
 		d.Outbox = outbox
+	}
+	if d.Push == nil && d.Slots != nil {
+		d.Push = redisstore.NewPushFabric(d.Slots)
 	}
 	return nil
 }
@@ -314,6 +319,12 @@ func NewService(cfg Config, deps Dependencies) (*Service, error) {
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
+	}
+	if deps.Push == nil && deps.Slots != nil {
+		deps.Push = redisstore.NewPushFabric(deps.Slots)
+	}
+	if deps.Push != nil && deps.Store != nil {
+		deps.Store.SetPushPublisher(deps.Push)
 	}
 	s := &Service{cfg: cfg, deps: deps}
 	s.initCollaborators()

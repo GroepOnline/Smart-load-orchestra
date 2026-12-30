@@ -207,24 +207,33 @@ func (s *jobAdmissionService) finalizeAcceptedJob(ctx context.Context, eventID s
 	if err := s.svc.emitEventWithID(ctx, eventID, "job.queued", job.ID, nil, nil, eventData); err != nil {
 		return err
 	}
-	if workflowConcurrencyNonterminal(job.State) {
-		depsSatisfied, err := s.svc.jobDependenciesSatisfied(ctx, job)
-		if err != nil || !depsSatisfied {
-			return err
-		}
-		allowed, err := s.svc.workflowConcurrencyDispatchAllowed(ctx, job)
-		if err != nil || !allowed {
-			return err
-		}
-		if err := s.svc.dispatchAcceptedJob(ctx, job, policy, impactDecision); err != nil {
-			return err
-		}
-		if len(job.DependsOn) > 0 && s.svc.dispatchAllowedByPolicy(job, policy) {
-			if _, err := s.svc.deps.Aux.PruneWaitingDependentJob(ctx, job.ID, jobDependencyUpstreamIDs(job.DependsOn), true); err != nil {
-				return translateError(err)
-			}
-		}
+	if !workflowConcurrencyNonterminal(job.State) {
 		return nil
+	}
+	return s.dispatchOrDeferAcceptedJob(ctx, job, policy, impactDecision)
+}
+
+func (s *jobAdmissionService) dispatchOrDeferAcceptedJob(ctx context.Context, job domain.Job, policy domain.PlatformPolicy, impactDecision *impactDedupeDecision) error {
+	depsSatisfied, err := s.svc.jobDependenciesSatisfied(ctx, job)
+	if err != nil || !depsSatisfied {
+		return err
+	}
+	allowed, err := s.svc.workflowConcurrencyDispatchAllowed(ctx, job)
+	if err != nil || !allowed {
+		return err
+	}
+	if err := s.svc.dispatchAcceptedJob(ctx, job, policy, impactDecision); err != nil {
+		if !isTransientCapacitySaturation(err) {
+			return err
+		}
+		if deferErr := s.svc.handleSaturatedAdmission(ctx, job, policy, err); deferErr != nil {
+			return deferErr
+		}
+	}
+	if len(job.DependsOn) > 0 && s.svc.dispatchAllowedByPolicy(job, policy) {
+		if _, err := s.svc.deps.Aux.PruneWaitingDependentJob(ctx, job.ID, jobDependencyUpstreamIDs(job.DependsOn), true); err != nil {
+			return translateError(err)
+		}
 	}
 	return nil
 }

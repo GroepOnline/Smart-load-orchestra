@@ -105,7 +105,7 @@ func TestACLSetUserRuleChannelPatternsAndValidation(t *testing.T) {
 		Commands:        `"+publish" "+subscribe"`,
 	}
 	rule, err := ACLSetUserRule(role, "secret")
-	want := `reset on '>secret' resetkeys '%RW~{tenant:*' '&{tenant:ctl-ilb-policy}:*' '+publish' '+subscribe'`
+	want := `reset on '>secret' resetkeys '%RW~{tenant:*' resetchannels '&{tenant:ctl-ilb-policy}:*' '+publish' '+subscribe'`
 	if err != nil || rule != want {
 		t.Fatalf("rule=%q want=%q err=%v", rule, want, err)
 	}

@@ -2365,12 +2365,31 @@ type DecisionTrace struct {
 		ScanFresh        bool                             `json:"scan_fresh"`
 		SupersededJobIds []string                         `json:"superseded_job_ids"`
 	} `json:"impact,omitempty"`
-	JobId          string                     `json:"job_id"`
-	Revision       int                        `json:"revision"`
+	JobId      string `json:"job_id"`
+	Revision   int    `json:"revision"`
+	Scheduling *struct {
+		AttemptGeneration   *int    `json:"attempt_generation,omitempty"`
+		BacklogEnqueued     *bool   `json:"backlog_enqueued,omitempty"`
+		EffectivePriority   *int    `json:"effective_priority,omitempty"`
+		FairShareRank       *int    `json:"fair_share_rank,omitempty"`
+		PreemptedAttemptId  *string `json:"preempted_attempt_id"`
+		PreemptedJobId      *string `json:"preempted_job_id"`
+		PreemptionTriggered *bool   `json:"preemption_triggered,omitempty"`
+		Reason              *string `json:"reason,omitempty"`
+		TenantInFlight      *int    `json:"tenant_in_flight,omitempty"`
+		VictimRequeued      *bool   `json:"victim_requeued,omitempty"`
+		WaitMs              *int    `json:"wait_ms,omitempty"`
+	} `json:"scheduling,omitempty"`
 	SchemaVersion  DecisionTraceSchemaVersion `json:"schema_version"`
 	TierEscalation bool                       `json:"tier_escalation"`
 	ToSystemId     *string                    `json:"to_system_id"`
-	UpdatedAt      time.Time                  `json:"updated_at"`
+
+	// Traceparent Originating W3C Trace Context traceparent header for async distributed trace continuity.
+	Traceparent *string `json:"traceparent,omitempty"`
+
+	// Tracestate Originating sanitized W3C Trace Context tracestate header.
+	Tracestate *string   `json:"tracestate,omitempty"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }
 
 // DecisionTraceImpactInputsArtifactFailurePolicy Policy applied when artifact collection or upload fails (defaults to warn).

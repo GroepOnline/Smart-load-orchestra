@@ -43,6 +43,9 @@ func (f strictFixture) GetAttempt(_ context.Context, _ GetAttemptRequestObject) 
 func (f strictFixture) GetAttemptLogs(_ context.Context, _ GetAttemptLogsRequestObject) (GetAttemptLogsResponseObject, error) {
 	return nil, f.err
 }
+func (f strictFixture) StreamAttemptLogs(_ context.Context, _ StreamAttemptLogsRequestObject) (StreamAttemptLogsResponseObject, error) {
+	return nil, f.err
+}
 func (f strictFixture) ListAttemptArtifacts(_ context.Context, _ ListAttemptArtifactsRequestObject) (ListAttemptArtifactsResponseObject, error) {
 	return nil, f.err
 }
@@ -221,6 +224,36 @@ func TestStrictTransportResponses(t *testing.T) {
 		{"GET", "/v1/telemetry/attempts/m0/logs", "GetAttemptLogs", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return GetAttemptLogsdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"GET", "/v1/telemetry/attempts/m0/logs/stream", "StreamAttemptLogs", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return StreamAttemptLogs200TexteventStreamResponse{Body: io.NopCloser(strings.NewReader("data: m0\n\n")), ContentLength: 10}, nil
+			}
+		}},
+		{"GET", "/v1/telemetry/attempts/m0/logs/stream", "StreamAttemptLogs", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return StreamAttemptLogs400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/telemetry/attempts/m0/logs/stream", "StreamAttemptLogs", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return StreamAttemptLogs401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/telemetry/attempts/m0/logs/stream", "StreamAttemptLogs", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return StreamAttemptLogs403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/telemetry/attempts/m0/logs/stream", "StreamAttemptLogs", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return StreamAttemptLogs404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/telemetry/attempts/m0/logs/stream", "StreamAttemptLogs", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return StreamAttemptLogsdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
 			}
 		}},
 		{"GET", "/v1/telemetry/audit", "ListAudit", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
@@ -645,6 +678,7 @@ func TestStrictTransportRejectsInvalidRequests(t *testing.T) {
 	cases := []struct{ name, method, path, body, duplicate, missing string }{
 		{"IssueTelemetryTicket/duplicate_Idempotency-Key", "POST", "/v1/telemetry/ws-tickets", "{}", "Idempotency-Key", ""},
 		{"IssueTelemetryTicket/missing_Idempotency-Key", "POST", "/v1/telemetry/ws-tickets", "{}", "", "Idempotency-Key"},
+		{"StreamAttemptLogs/duplicate_Last-Event-ID", "GET", "/v1/telemetry/attempts/m0/logs/stream", "{}", "Last-Event-ID", ""},
 		{"ReplayDeadLetter/malformed_json", "POST", "/v1/telemetry/dlq/m0/replay", "{", "", ""},
 		{"ReplayDeadLetter/duplicate_Idempotency-Key", "POST", "/v1/telemetry/dlq/m0/replay", "{}", "Idempotency-Key", ""},
 		{"ReplayDeadLetter/missing_Idempotency-Key", "POST", "/v1/telemetry/dlq/m0/replay", "{}", "", "Idempotency-Key"},

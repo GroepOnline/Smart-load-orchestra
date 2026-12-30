@@ -162,7 +162,13 @@ func (s *reconciliationService) applyCancellationAction(ctx context.Context, poo
 		return err
 	}
 	if !cancelled {
-		return s.svc.deps.Store.AckCancellationAction(ctx, poolID, attemptID, s.svc.cfg.WritePin)
+		preempted, pErr := s.svc.attemptHasActivePreemption(ctx, poolID, attemptID)
+		if pErr != nil {
+			return pErr
+		}
+		if !preempted {
+			return s.svc.deps.Store.AckCancellationAction(ctx, poolID, attemptID, s.svc.cfg.WritePin)
+		}
 	}
 	if terminalAttemptState(att.State) {
 		return s.svc.ackTerminalCancellationAttempt(ctx, poolID, att)

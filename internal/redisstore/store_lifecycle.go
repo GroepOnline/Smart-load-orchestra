@@ -62,7 +62,25 @@ func (s *Store) RequestAttemptCancellation(ctx context.Context, poolID, attemptI
 // runner-visible same-slot evidence. A missing future offer retains the active
 // marker so offer creation cannot erase the cancellation race evidence.
 func (s *Store) ActivateAttemptCancellation(ctx context.Context, poolID, attemptID, jobID string, pin Pin) (string, error) {
-	return s.attemptCancellationMode(ctx, poolID, attemptID, jobID, "active", pin)
+	state, err := s.attemptCancellationMode(ctx, poolID, attemptID, jobID, "active", pin)
+	if err != nil {
+		return "", err
+	}
+	if pub := s.push.Get(); pub != nil {
+		switch domain.AttemptState(state) {
+		case domain.AttemptOffered, domain.AttemptClaimed, domain.AttemptRunning, domain.AttemptReconciling:
+			if sysID := lookupAttemptSystemBestEffort(ctx, s.pin, poolID, attemptID); sysID != "" {
+				publishNodeSignalBestEffort(ctx, pub, NodePushSignal{
+					Type:      "cancel",
+					PoolID:    poolID,
+					SystemID:  sysID,
+					AttemptID: attemptID,
+					JobID:     jobID,
+				})
+			}
+		}
+	}
+	return state, nil
 }
 
 func (s *Store) attemptCancellationMode(ctx context.Context, poolID, attemptID, jobID, mode string, pin Pin) (string, error) {

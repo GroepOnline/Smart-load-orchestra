@@ -30,8 +30,8 @@ func runnerCoreFlagGroups() []flagGroup {
 			names: []string{
 				"node-endpoints", "system-id", "token-file",
 				"oauth-token-url", "oauth-client-id", "oauth-client-secret-file",
-				"oauth-private-key-file", "oauth-private-key-id", "oauth-auth-method",
-				"oauth-resource", "oauth-scope",
+				"oauth-private-key-file", "oauth-private-key-id", "oauth-dpop-key-file",
+				"oauth-auth-method", "oauth-resource", "oauth-scope",
 			},
 		},
 		{

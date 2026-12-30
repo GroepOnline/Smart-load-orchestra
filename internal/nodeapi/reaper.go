@@ -47,6 +47,9 @@ func (s *reconciliationService) reapExpiredPoolLeases(ctx context.Context) (int6
 			if err := s.svc.releaseReapedAttemptBudgets(ctx, pool.ID, reaped); err != nil {
 				passErr = errors.Join(passErr, err)
 			}
+			if len(reaped) > 0 {
+				s.svc.wakePoolCapacity(ctx, pool.ID)
+			}
 		}
 		if next == "" {
 			break

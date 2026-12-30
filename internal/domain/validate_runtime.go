@@ -231,7 +231,10 @@ func (t *DecisionTrace) Validate() error {
 			return err
 		}
 	}
-	return validateTraceImpact(kind, "impact", t.Impact)
+	if err := validateTraceImpact(kind, "impact", t.Impact); err != nil {
+		return err
+	}
+	return validateTraceScheduling(kind, "scheduling", t.Scheduling)
 }
 
 func (b *Budget) Validate() error {

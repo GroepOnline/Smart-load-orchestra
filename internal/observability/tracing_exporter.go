@@ -34,6 +34,7 @@ type ExporterConfig struct {
 	Client         Doer
 	ServiceName    string
 	ServiceVersion string
+	Environment    string
 	Buffer         int
 	ExportTimeout  time.Duration
 }
@@ -183,7 +184,7 @@ func (e *Exporter) run() {
 }
 
 func (e *Exporter) deliver(record exportSpan) {
-	payload, err := record.marshal(e.cfg.ServiceName, e.cfg.ServiceVersion)
+	payload, err := record.marshal(e.cfg.ServiceName, e.cfg.ServiceVersion, e.cfg.Environment)
 	if err != nil {
 		return
 	}
@@ -246,7 +247,7 @@ func intAttr(key string, value int) otlpAttribute {
 
 // marshal renders one span as an OTLP/HTTP JSON ExportTraceServiceRequest.
 // Trace and span ids are hex-encoded per the OTLP JSON mapping.
-func (r exportSpan) marshal(serviceName, serviceVersion string) ([]byte, error) {
+func (r exportSpan) marshal(serviceName, serviceVersion, environment string) ([]byte, error) {
 	span := otlpSpan{
 		TraceID:           r.traceID,
 		SpanID:            r.spanID,
@@ -273,10 +274,14 @@ func (r exportSpan) marshal(serviceName, serviceVersion string) ([]byte, error) 
 	if r.sampled {
 		span.Attributes = append(span.Attributes, stringAttr("w3c.sampled", "true"))
 	}
-	resource := otlpResource{Attributes: []otlpAttribute{
+	resourceAttrs := []otlpAttribute{
 		stringAttr("service.name", serviceName),
 		stringAttr("service.version", serviceVersion),
-	}}
+	}
+	if strings.TrimSpace(environment) != "" {
+		resourceAttrs = append(resourceAttrs, stringAttr("deployment.environment.name", strings.TrimSpace(environment)))
+	}
+	resource := otlpResource{Attributes: resourceAttrs}
 	payload := otlpPayload{ResourceSpans: []otlpResourceSpans{{
 		Resource: resource,
 		ScopeSpans: []otlpScopeSpans{{

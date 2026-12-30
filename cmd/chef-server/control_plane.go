@@ -5,8 +5,10 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"time"
@@ -17,6 +19,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/retention"
 )
@@ -286,6 +289,7 @@ type controlPlaneRuntime struct {
 	scopes               controlhttp.ScopePolicy
 	audience             string
 	service              *controlsvc.Service
+	bootstrapCheck       observability.CheckFunc
 	closer               io.Closer
 	maintenanceInterval  time.Duration
 	maintenanceBatch     int
@@ -303,14 +307,32 @@ type nodePlaneRuntime struct {
 	reaperBatchSize int
 }
 
-func writeInitialBootstrapConfig(ctx context.Context, entities *redisstore.EntityStore, validator *bootstrap.Validator, options controlPlaneBootstrapOptions, scanLimit int) error {
-	if !options.write {
-		return nil
+func runInitialBootstrapConfig(ctx context.Context, entities bootstrap.InitialConfigStore, validator *bootstrap.Validator, options controlPlaneBootstrapOptions, scanLimit int, probeTimeout time.Duration, logger *slog.Logger) error {
+	if !options.write && logger != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, probeTimeout)
+		defer cancel()
 	}
+	return writeInitialBootstrapConfig(ctx, entities, validator, options, scanLimit, logger)
+}
+
+func writeInitialBootstrapConfig(ctx context.Context, entities bootstrap.InitialConfigStore, validator *bootstrap.Validator, options controlPlaneBootstrapOptions, scanLimit int, logger *slog.Logger) error {
 	if options.dir == "" {
 		options.dir = "configs/bootstrap"
 	}
-	records, err := loadEffectiveBootstrapRecords(validator, options.dir, options.contract)
+	if !options.write {
+		if logger == nil {
+			return nil
+		}
+		if err := bootstrap.CheckInitialConfigSeeded(ctx, entities); errors.Is(err, bootstrap.ErrControlBootstrapUnseeded) {
+			logger.LogAttrs(ctx, slog.LevelWarn,
+				"control plane bootstrap config is not seeded in Valkey; run chef-server with --bootstrap-write or CHEF_BOOTSTRAP_WRITE=true to initialize",
+				slog.String("bootstrap_config_dir", options.dir),
+			)
+		}
+		return nil
+	}
+	records, err := bootstrap.LoadEffectiveBootstrapRecords(validator, options.dir, options.contract.policyOverrides())
 	if err != nil {
 		return fmt.Errorf("bootstrap first boot: %w", err)
 	}
@@ -334,7 +356,7 @@ func migrateLegacyWorkflowConcurrencyWithConfig(ctx context.Context, cfg control
 	if err != nil {
 		return report, err
 	}
-	if err := backfillControlPlaneSecondaryIndexes(ctx, entities, cfg.WorkflowConcurrencyMigrationScanBatchSize); err != nil {
+	if err := entities.BackfillControlPlaneSecondaryIndexes(ctx, cfg.WorkflowConcurrencyMigrationScanBatchSize); err != nil {
 		return report, err
 	}
 	return report, nil
@@ -378,7 +400,7 @@ func buildControlPlaneStores(pin redisstore.SlotClientProvider, clock systemCloc
 	}, nil
 }
 
-func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string, pin redisstore.SlotClientProvider, bootstrapWrite controlPlaneBootstrapOptions, denylist *auth.RevocationDenylist, replayOpts ...dpopReplayOptions) (*controlPlaneRuntime, error) {
+func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string, pin redisstore.SlotClientProvider, logger *slog.Logger, bootstrapWrite controlPlaneBootstrapOptions, denylist *auth.RevocationDenylist, replayOpts ...dpopReplayOptions) (*controlPlaneRuntime, error) {
 	cfg, err := loadControlPlaneFile(configPath)
 	if err != nil {
 		return nil, err
@@ -396,7 +418,7 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 	if err != nil {
 		return nil, err
 	}
-	if err := writeInitialBootstrapConfig(ctx, stores.entities, validator, bootstrapWrite, cfg.MaxPageLimit); err != nil {
+	if err := runInitialBootstrapConfig(ctx, stores.entities, validator, bootstrapWrite, cfg.MaxPageLimit, writePin.Timeout, logger); err != nil {
 		return nil, err
 	}
 	ids, err := domain.NewULIDGenerator(clock, rand.Reader)
@@ -436,7 +458,7 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 	}, controlsvc.Dependencies{
 		Entities: stores.entities, Aux: stores.entities, Leases: stores.leases, Outbox: stores.outbox,
 		Idempotency: stores.idem, Validator: validator, Clock: clock, IDs: ids,
-		WebhookProber: webhookProber, Attempts: stores.attempts, AttemptPin: writePin,
+		WebhookProber: webhookProber, Attempts: stores.attempts, AttemptPin: writePin, Push: redisstore.NewPushFabric(pin),
 	})
 	if err != nil {
 		closeQuietly(proberCloser)
@@ -463,6 +485,7 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 		scopes:               cfg.Scopes,
 		audience:             cfg.Auth.Audience,
 		service:              svc,
+		bootstrapCheck:       func(ctx context.Context) error { return bootstrap.CheckInitialConfigSeeded(ctx, stores.entities) },
 		closer:               proberCloser,
 		maintenanceInterval:  time.Duration(cfg.MutationJournalIntervalMS) * time.Millisecond,
 		maintenanceBatch:     cfg.MutationJournalBatchSize,

@@ -8,6 +8,9 @@ import (
 
 func init() {
 	controlScriptImpls["control_job_batch_admission"] = mirrorControlJobBatchAdmission
+	controlScriptImpls["pool_backlog_enqueue"] = mirrorPoolBacklogEnqueue
+	controlScriptImpls["pool_backlog_remove"] = mirrorPoolBacklogRemove
+	controlScriptImpls["pool_backlog_preempt"] = mirrorPoolBacklogPreempt
 	for _, s := range ControlScripts {
 		impl := controlScriptImpls[s.Name]
 		if impl == nil {

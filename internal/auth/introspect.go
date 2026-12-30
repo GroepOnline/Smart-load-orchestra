@@ -24,13 +24,6 @@ const (
 	IntrospectAuthMethodPost = "client_secret_post"
 )
 
-// Doer is the outbound HTTP contract this package consumes; callers must pass
-// a client from internal/httpclient.New so every request carries the
-// mandatory User-Agent header.
-type Doer interface {
-	Do(req *http.Request) (*http.Response, error)
-}
-
 // IntrospectorConfig carries the Class-B introspection settings plus the
 // Class-C limits the caller injects; no threshold is defaulted in code.
 type IntrospectorConfig struct {

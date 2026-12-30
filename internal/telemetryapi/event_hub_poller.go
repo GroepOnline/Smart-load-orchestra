@@ -172,6 +172,10 @@ func (h *eventHub) runPoller(ctx context.Context, prevDone <-chan struct{}, done
 	if err := waitPollerExit(ctx, prevDone); err != nil {
 		return
 	}
+	if h.svc.deps.Push != nil {
+		runEventHubPushPoller(ctx, h, h.svc.deps.Push)
+		return
+	}
 	ticker := time.NewTicker(h.svc.StreamPollInterval())
 	defer ticker.Stop()
 	for {
