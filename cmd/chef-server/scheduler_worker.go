@@ -13,9 +13,9 @@ func startScheduleTickerMaintenance(workers *backgroundWorkerGroup, logger *slog
 	if svc == nil || workers == nil {
 		return
 	}
-	interval := handlers.scheduleTickInterval
-	batch := handlers.scheduleTickBatchSize
-	leaseWindow := handlers.scheduleLeaseWindow
+	interval := handlers.schedule.tickInterval
+	batch := handlers.schedule.tickBatch
+	leaseWindow := handlers.schedule.leaseWindow
 	if interval < time.Millisecond || batch < 1 || leaseWindow < time.Millisecond {
 		if logger != nil {
 			logger.Error("schedule ticker disabled by invalid runtime config", "interval", interval, "batch_size", batch, "lease_window", leaseWindow)
