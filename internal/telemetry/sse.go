@@ -3,7 +3,9 @@ package telemetry
 import (
 	"fmt"
 	"io"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -103,12 +105,30 @@ func (f *SSEFormatter) WriteComment(w io.Writer, text string) error {
 	return err
 }
 
+const maxPooledSSEFrameCap = 64 * 1024
+
+var sseFrameBufPool = sync.Pool{
+	New: func() any {
+		buf := make([]byte, 0, 512)
+		return &buf
+	},
+}
+
 func (f *SSEFormatter) WriteFrame(w io.Writer, frame Frame) error {
-	raw, err := f.AppendFrame(nil, frame)
+	bufPtr := sseFrameBufPool.Get().(*[]byte)
+	raw, err := f.AppendFrame((*bufPtr)[:0], frame)
 	if err != nil {
+		if cap(raw) <= maxPooledSSEFrameCap {
+			*bufPtr = raw[:0]
+			sseFrameBufPool.Put(bufPtr)
+		}
 		return err
 	}
 	_, err = w.Write(raw)
+	if cap(raw) <= maxPooledSSEFrameCap {
+		*bufPtr = raw[:0]
+		sseFrameBufPool.Put(bufPtr)
+	}
 	return err
 }
 
@@ -119,6 +139,14 @@ func (f *SSEFormatter) AppendFrame(dst []byte, frame Frame) ([]byte, error) {
 	if strings.ContainsAny(frame.Event, "\r\n") {
 		return nil, fmt.Errorf("telemetry: SSE event field contains a newline")
 	}
+	needed := len(frame.Data) + 16
+	if frame.ID != "" {
+		needed += len(frame.ID) + 5
+	}
+	if frame.Event != "" {
+		needed += len(frame.Event) + 8
+	}
+	dst = slices.Grow(dst, needed)
 	if frame.ID != "" {
 		dst = append(dst, "id: "...)
 		dst = append(dst, frame.ID...)
@@ -129,26 +157,21 @@ func (f *SSEFormatter) AppendFrame(dst []byte, frame Frame) ([]byte, error) {
 		dst = append(dst, frame.Event...)
 		dst = append(dst, '\n')
 	}
-	for _, line := range splitLines(frame.Data) {
-		dst = append(dst, "data: "...)
-		dst = append(dst, line...)
-		dst = append(dst, '\n')
-	}
-	return append(dst, '\n'), nil
-}
-
-func splitLines(data []byte) [][]byte {
-	var lines [][]byte
 	start := 0
-	for i := 0; i < len(data); i++ {
-		if data[i] != '\r' && data[i] != '\n' {
+	for i := 0; i < len(frame.Data); i++ {
+		if frame.Data[i] != '\r' && frame.Data[i] != '\n' {
 			continue
 		}
-		lines = append(lines, data[start:i])
-		if data[i] == '\r' && i+1 < len(data) && data[i+1] == '\n' {
+		dst = append(dst, "data: "...)
+		dst = append(dst, frame.Data[start:i]...)
+		dst = append(dst, '\n')
+		if frame.Data[i] == '\r' && i+1 < len(frame.Data) && frame.Data[i+1] == '\n' {
 			i++
 		}
 		start = i + 1
 	}
-	return append(lines, data[start:])
+	dst = append(dst, "data: "...)
+	dst = append(dst, frame.Data[start:]...)
+	dst = append(dst, '\n', '\n')
+	return dst, nil
 }

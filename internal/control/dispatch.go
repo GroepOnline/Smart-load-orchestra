@@ -218,12 +218,8 @@ func (s *dispatchService) prepareDispatchAttemptForGeneration(ctx context.Contex
 		Traceparent:      traceparent,
 		Tracestate:       tracestate,
 	}
-	attemptRaw, err := json.Marshal(attempt)
-	if err != nil {
-		return domain.Attempt{}, err
-	}
-	if err := s.svc.validateRawAndDomain(ctx, domain.KindAttempt, attemptRaw, attempt.Validate); err != nil {
-		return domain.Attempt{}, err
+	if err := attempt.Validate(); err != nil {
+		return domain.Attempt{}, translateError(err)
 	}
 	return attempt, nil
 }

@@ -71,7 +71,7 @@ func listApprovalsFiltered(ctx context.Context, s *Service, status domain.Approv
 	items := make([]domain.Approval, 0, n)
 	var staleIDs []string
 	scanCursor := cursor
-	seenCursors := map[string]bool{cursor: true}
+	var seenCursors map[string]bool
 	hasMore := false
 
 	for !hasMore {
@@ -95,6 +95,9 @@ func listApprovalsFiltered(ctx context.Context, s *Service, status domain.Approv
 		staleIDs = append(staleIDs, batchStale...)
 		if hasMore || batchNext == "" {
 			break
+		}
+		if seenCursors == nil {
+			seenCursors = map[string]bool{cursor: true}
 		}
 		if seenCursors[batchNext] {
 			return zero, conflict(ErrCodeStateConflict, "approval status index cursor did not make progress", nil)
@@ -140,13 +143,15 @@ func collectFilteredStatusBatch[T any](
 		return nil, nil, false, fmt.Errorf("control: unexpected batch %s load count %d for %d ids", kind, len(loaded), len(ids))
 	}
 	var stale []string
+	var zeroItem T
+	var item T
 	for i, entry := range loaded {
 		id := ids[i]
 		if !entry.Found {
 			stale = append(stale, id)
 			continue
 		}
-		var item T
+		item = zeroItem
 		if err := json.Unmarshal(entry.Payload, &item); err != nil {
 			return nil, nil, false, fmt.Errorf("control: decode %s %q: %w", kind, id, err)
 		}

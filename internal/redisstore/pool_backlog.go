@@ -126,18 +126,25 @@ func (s *poolBacklogStore) RemovePoolBacklog(ctx context.Context, poolID, jobID,
 	if err := checkID("job", jobID); err != nil {
 		return false, fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
-	keys, err := poolBacklogScriptKeys(poolID, tenantID)
+	if err := checkID("tenant", tenantID); err != nil {
+		return false, fmt.Errorf("%w: %w", ErrBadInput, err)
+	}
+	enqueuedKey, err := PoolBacklogEnqueuedKey(poolID)
 	if err != nil {
 		return false, fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
-	c, err := s.store.pin.Cmdable(ctx, keys[1])
+	c, err := s.store.pin.Cmdable(ctx, enqueuedKey)
 	if err != nil {
 		return false, translateControl(err)
 	}
-	if _, err := c.HGet(ctx, keys[1], jobID).Result(); errors.Is(err, redis.Nil) {
+	if _, err := c.HGet(ctx, enqueuedKey, jobID).Result(); errors.Is(err, redis.Nil) {
 		return false, nil
 	} else if err != nil {
 		return false, translateControl(err)
+	}
+	keys, err := poolBacklogScriptKeys(poolID, tenantID)
+	if err != nil {
+		return false, fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
 	reply, err := s.store.pin.Run(ctx, ControlPoolBacklogRemove, keys, []any{jobID, tenantID}, s.store.writePin)
 	if err != nil {

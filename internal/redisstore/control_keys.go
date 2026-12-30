@@ -18,11 +18,7 @@ func EntitySlotKey(kind domain.EntityKind, id string) (string, error) {
 	if err := checkID("entity", id); err != nil {
 		return "", err
 	}
-	base, err := TenantKey("ctl-" + string(kind))
-	if err != nil {
-		return "", err
-	}
-	return base + ":ent:" + id, nil
+	return "{tenant:ctl-" + string(kind) + "}:ent:" + id, nil
 }
 
 // EntityIndexKey returns the single-slot sorted index "{tenant:ctl-<kind>}:idx".
@@ -30,22 +26,14 @@ func EntityIndexKey(kind domain.EntityKind) (string, error) {
 	if !kind.Valid() {
 		return "", fmt.Errorf("%w: unknown entity kind %q", ErrKey, kind)
 	}
-	base, err := TenantKey("ctl-" + string(kind))
-	if err != nil {
-		return "", err
-	}
-	return base + ":idx", nil
+	return "{tenant:ctl-" + string(kind) + "}:idx", nil
 }
 
 func entityOutboxKey(kind domain.EntityKind, suffix string) (string, error) {
 	if !kind.Valid() {
 		return "", fmt.Errorf("%w: unknown entity kind %q", ErrKey, kind)
 	}
-	base, err := TenantKey("ctl-" + string(kind))
-	if err != nil {
-		return "", err
-	}
-	return base + suffix, nil
+	return "{tenant:ctl-" + string(kind) + "}" + suffix, nil
 }
 
 // EntityLifecycleKey returns the persistent per-ID incarnation counter
@@ -58,11 +46,7 @@ func EntityLifecycleKey(kind domain.EntityKind, id string) (string, error) {
 	if err := checkID("entity", id); err != nil {
 		return "", err
 	}
-	base, err := TenantKey("ctl-" + string(kind))
-	if err != nil {
-		return "", err
-	}
-	return base + ":life:" + id, nil
+	return "{tenant:ctl-" + string(kind) + "}:life:" + id, nil
 }
 
 // EntityOutboxItemsKey returns the same-kind-slot mutation journal hash.
