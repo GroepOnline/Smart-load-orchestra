@@ -398,7 +398,7 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (exitCode int
 	processDone := make(chan error, 1)
 	go func() { processDone <- process.cmd.Wait() }()
 	done := make(chan commandWaitResult, 1)
-	go func() { done <- r.waitForProcessAndCopies(processDone, process.cmd, process.pipes) }()
+	go func() { done <- r.waitForProcessAndCopies(runCtx, processDone, process.cmd, process.pipes) }()
 	result := r.waitForSupervisedCommand(ctx, cancel, done, process.pipes, supervisor, timeout, timeoutDeadline)
 	exitCode, completed, runErr = r.finishSupervisedExecution(ctx, attemptID, att.FenceToken, prepared, process, supervisor, result)
 	return exitCode, runErr
