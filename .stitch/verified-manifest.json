@@ -7,14 +7,18 @@
   "base_ref": "origin/main",
   "base_sha": "243b5617ab6761a4b032114eac07920f6acc0e63",
   "base_tree_sha": "4eead47c572d52fd0610b380c5e098f96c1b39c3",
-  "diff_digest_sha256": "d9467ef906060953770a06b51d75c4ae0a97283c065f8407d67dbd3f717d99f2",
+  "diff_digest_sha256": "2c5c741e79e1d2d72d90e2c2e463602414a778636dac58526d128a7fc7bcc1e6",
   "checks": [
-    "domain-exports",
-    "file-budgets",
+    "domain-proof",
     "go-build",
     "go-vet",
-    "tests",
-    "verify-openapi"
+    "gofmt",
+    "govulncheck",
+    "secret-hygiene",
+    "verify-cluster",
+    "verify-lint",
+    "verify-openapi",
+    "verify-unit-pbt-cov"
   ],
   "changed_files": [
     {
@@ -63,9 +67,19 @@
       "sha256": "f4b5afea6d30b2d61f3751db9d9774c8e86608813961265cf7b698b170bcb1c3"
     },
     {
+      "path": "internal/bridge/workflow/workflow_artifact_glob.go",
+      "status": "A",
+      "sha256": "d2ea1e71948045ad904c9a6b6943d3a5b5bf8bdafdbfece48cce61f5ddfe7002"
+    },
+    {
+      "path": "internal/bridge/workflow/workflow_artifact_glob_atoms.go",
+      "status": "A",
+      "sha256": "4c80601306c4a4c2cd46c1510a63bc1be5a9b7cc8799fe347e51e4bac597e655"
+    },
+    {
       "path": "internal/bridge/workflow/workflow_artifact_mapping_test.go",
       "status": "A",
-      "sha256": "8d7df9a6d73882197a3e68d6406aa094c05b97d2d8084fd08d254a26330c026c"
+      "sha256": "864b7fb41fab28e9bd8dc76a96fa4b2e291bf31da2aab73ddd5ec800b4e2af75"
     },
     {
       "path": "internal/bridge/workflow/workflow_binding.go",
@@ -75,7 +89,7 @@
     {
       "path": "internal/bridge/workflow/workflow_binding_artifacts.go",
       "status": "A",
-      "sha256": "c9650b1e8ab0fe5260adad0f7d50334c20b6d50740b0515be06b067c4a9ce019"
+      "sha256": "12e9510c9decc1a9364bbf48e1383f72217442bcb17936ffb913e8b2e9fcc9ee"
     },
     {
       "path": "internal/bridge/workflow/workflow_binding_steps.go",
@@ -205,22 +219,22 @@
     {
       "path": "internal/nodeapi/artifacts_upload.go",
       "status": "A",
-      "sha256": "f6e920d9ee41d057748fbb93f6c61ffc1e1119e4c453ca017f4efc23f3d2ccdf"
+      "sha256": "8ef9d49743b505343e054562dbbddc32a54e8b864f04c37e1c86180db823ec67"
     },
     {
       "path": "internal/nodeapi/artifacts_upload_test.go",
       "status": "A",
-      "sha256": "2188f7f8ae42dd122e8efcb170cdf23b387dd7a00e66596fc72a3e5eb3a52749"
+      "sha256": "365aa88b4feb53df8ab68d39e281b188ced03a04a971b92a4f1b1f1e3bcbebf9"
     },
     {
       "path": "internal/nodeapi/artifacts_upstream.go",
       "status": "A",
-      "sha256": "4fd4290d217bdae55095422a6ed9c43eaac222d7019f53b16f995864fa421c91"
+      "sha256": "45f09959618ca8d9619d9558cbba01905d6edc7605170e86740d1bfb418afd0d"
     },
     {
       "path": "internal/nodeapi/artifacts_upstream_test.go",
       "status": "A",
-      "sha256": "e07f1527a7f30f11b4368ce25d81f12bedf96eae5fdfb349f9b49af8e02dc4ff"
+      "sha256": "17e51f3cbc1d18b50b0901bc7e5ae7ea977dd3d568361d6820fa243deb4ee963"
     },
     {
       "path": "internal/nodeapi/credentials.go",
@@ -240,7 +254,7 @@
     {
       "path": "internal/nodeapi/http_artifacts.go",
       "status": "A",
-      "sha256": "621310f068774cb3a985a7c092e2ac536f964c06203570613ea3429fc47cbf5a"
+      "sha256": "4ac41dd65e8db91f795a77d1671d7ede7eb83864083944d24569c9fb38a3ed4c"
     },
     {
       "path": "internal/nodeapi/job_dependencies_fake_test.go",
