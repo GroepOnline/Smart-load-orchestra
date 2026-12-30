@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "ccf43677c771a6324763c9eed11058ec29dde597",
   "base_tree_sha": "9efdd029b5b27bca0dc45bccaab03e7e254bb870",
-  "diff_digest_sha256": "936d5663077f6004d0e4398eb5fa8f6d85bc62852018c53ca20f6b886555c9b1",
+  "diff_digest_sha256": "6606bb801593279f26a212380a2234972948b288c1cf0074dbdc8cd5a8a6f79a",
   "checks": [
     "verify-gate"
   ],
@@ -790,12 +790,12 @@
     {
       "path": "internal/control/ilb_sync.go",
       "status": "A",
-      "sha256": "2adb212d7cc0f4eebd47b8020d4175187eddc9a924bbe3834afa157b13f3c5c4"
+      "sha256": "95e49ca07d4bcf4d2992af9c8297aa6040a386ca8fbaf1d5811d92dd518ac2ff"
     },
     {
       "path": "internal/control/ilb_sync_regression_test.go",
       "status": "A",
-      "sha256": "4a5f5f7f3496fff86d9389dbc0742d0309b501a1e98086d8015f005a3114ff21"
+      "sha256": "9f9a8ee5d0fdcff6b0671649677e1863d116fb54079f67b3c26972face98e042"
     },
     {
       "path": "internal/control/ilb_watchdog.go",
@@ -1210,7 +1210,7 @@
     {
       "path": "internal/redisstore/ilb_policy_store_test.go",
       "status": "M",
-      "sha256": "ebe941cca3ad5c79e273a3f7a3caa7304ac5e8d8173870c3c09d9aeeee574d9c"
+      "sha256": "151bc24a8b5123bf9d541605ff0c71cbb700085cb8be735e4c0af699b8bdd5e9"
     },
     {
       "path": "internal/redisstore/job_concurrency_migration.go",

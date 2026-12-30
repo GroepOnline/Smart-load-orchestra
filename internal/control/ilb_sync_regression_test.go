@@ -2,11 +2,14 @@ package control
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
@@ -243,5 +246,205 @@ func TestILBPromotionPreservesRollbackHistoryAndWatchdogChecksSoakWithActiveCana
 	// Confirm canonical keyspace contract from redisstore matches.
 	if redisstore.ILBPolicyRevisionChannel() != "{tenant:ctl-ilb-policy}:rev" {
 		t.Fatalf("unexpected revision channel: %q", redisstore.ILBPolicyRevisionChannel())
+	}
+}
+
+func saveDurableILBStateForTest(t *testing.T, store *memStore, doc durableILBPolicyState, ifMatch int64) int64 {
+	t.Helper()
+	ctx := t.Context()
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatalf("marshal durableILBPolicyState: %v", err)
+	}
+	if ifMatch == 0 {
+		if err := store.CreateILBPolicyState(ctx, raw); err != nil {
+			t.Fatalf("CreateILBPolicyState: %v", err)
+		}
+		return 1
+	}
+	rev, err := store.SaveILBPolicyState(ctx, raw, ifMatch)
+	if err != nil {
+		t.Fatalf("SaveILBPolicyState(ifMatch=%d): %v", ifMatch, err)
+	}
+	return rev
+}
+
+func mustPolicyDigest(t *testing.T, pol ilb.PolicyConfig) string {
+	t.Helper()
+	sched, err := ilb.NewScheduler(pol)
+	if err != nil {
+		t.Fatalf("ilb.NewScheduler: %v", err)
+	}
+	return ilbPolicyDigest(sched.Policy())
+}
+
+func TestILBReconcileRejectsMismatchedDigestsWithoutSwappingSnapshot(t *testing.T) {
+	h := newTestControlHarness(t)
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	ctx := context.Background()
+
+	polA := h.svc.cfg.ILBPolicy
+	polPrev := candidateILBPolicy(polA)
+	polShadow := candidateILBPolicy(polPrev)
+	polB := candidateILBPolicy(polShadow)
+
+	digestA := mustPolicyDigest(t, polA)
+	digestPrev := mustPolicyDigest(t, polPrev)
+	digestShadow := mustPolicyDigest(t, polShadow)
+
+	now := h.svc.nowUTC()
+	validDoc := durableILBPolicyState{
+		PolicyRevision:   2,
+		ActivePolicy:     polA,
+		ActiveRevision:   2,
+		ActiveDigest:     digestA,
+		PreviousPolicy:   &polPrev,
+		PreviousRevision: 1,
+		PreviousDigest:   digestPrev,
+		ShadowPolicy:     &polShadow,
+		ShadowRevision:   2,
+		ShadowDigest:     digestShadow,
+		ShadowStagedAt:   &now,
+		UpdatedAt:        now,
+	}
+	rev := saveDurableILBStateForTest(t, h.store, validDoc, 0)
+	if err := h.svc.ReconcileILBPolicy(ctx); err != nil {
+		t.Fatalf("initial ReconcileILBPolicy(valid A): %v", err)
+	}
+	if err := h.store.IncrILBCounters(ctx, digestShadow, map[string]int64{"observations": 5}); err != nil {
+		t.Fatalf("IncrILBCounters(shadow): %v", err)
+	}
+	liveBefore := h.svc.ilbState.Load()
+
+	cases := []struct {
+		name   string
+		mutate func(d *durableILBPolicyState)
+	}{
+		{
+			name: "active policy B with stale digest A",
+			mutate: func(d *durableILBPolicyState) {
+				d.ActivePolicy = polB
+				d.ActiveDigest = digestA
+			},
+		},
+		{
+			name: "shadow policy B with stale shadow digest",
+			mutate: func(d *durableILBPolicyState) {
+				p := polB
+				d.ShadowPolicy = &p
+				d.ShadowDigest = digestShadow
+			},
+		},
+		{
+			name: "previous policy B with stale previous digest",
+			mutate: func(d *durableILBPolicyState) {
+				p := polB
+				d.PreviousPolicy = &p
+				d.PreviousDigest = digestPrev
+			},
+		},
+		{
+			name: "dangling shadow digest without shadow policy",
+			mutate: func(d *durableILBPolicyState) {
+				d.ShadowPolicy = nil
+				d.ShadowDigest = digestShadow
+			},
+		},
+		{
+			name: "dangling previous digest without previous policy",
+			mutate: func(d *durableILBPolicyState) {
+				d.PreviousPolicy = nil
+				d.PreviousDigest = digestPrev
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		doc := validDoc
+		doc.PolicyRevision++
+		tc.mutate(&doc)
+		rev = saveDurableILBStateForTest(t, h.store, doc, rev)
+
+		err := h.svc.ReconcileILBPolicy(ctx)
+		if err == nil || !strings.Contains(err.Error(), "digest") {
+			t.Fatalf("%s: ReconcileILBPolicy err = %v, want digest mismatch error", tc.name, err)
+		}
+		liveAfter := h.svc.ilbState.Load()
+		if liveAfter != liveBefore || liveAfter.stateRevision != 1 || liveAfter.activeDigest != digestA {
+			t.Fatalf("%s: live snapshot swapped on rejected reconcile: rev=%d active=%q", tc.name, liveAfter.stateRevision, liveAfter.activeDigest)
+		}
+		status, _, statusErr := h.svc.GetILBPolicyStatus(ctx)
+		if statusErr != nil {
+			t.Fatalf("%s: GetILBPolicyStatus: %v", tc.name, statusErr)
+		}
+		if status.ActiveDigest != digestA || status.ShadowDigest != digestShadow || status.PreviousDigest != digestPrev {
+			t.Fatalf("%s: status drifted after rejected reconcile: %+v", tc.name, status)
+		}
+		if _, _, promoErr := h.svc.PromoteShadowILBPolicy(ctx, MutateOptions{
+			Precondition: Precondition{IfMatch: new(`"rev-1"`)},
+		}, PromoteShadowILBPolicyRequest{}); promoErr == nil {
+			t.Fatalf("%s: PromoteShadowILBPolicy must fail closed on inconsistent durable state", tc.name)
+		}
+	}
+}
+
+func TestILBReconcileAcceptsMatchingAndLegacyMissingDigests(t *testing.T) {
+	h := newTestControlHarness(t)
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	ctx := context.Background()
+
+	polA := h.svc.cfg.ILBPolicy
+	polPrev := candidateILBPolicy(polA)
+	polShadow := candidateILBPolicy(polPrev)
+
+	digestA := mustPolicyDigest(t, polA)
+	digestPrev := mustPolicyDigest(t, polPrev)
+	digestShadow := mustPolicyDigest(t, polShadow)
+
+	now := h.svc.nowUTC()
+	matchingDoc := durableILBPolicyState{
+		PolicyRevision:   2,
+		ActivePolicy:     polA,
+		ActiveRevision:   2,
+		ActiveDigest:     digestA,
+		PreviousPolicy:   &polPrev,
+		PreviousRevision: 1,
+		PreviousDigest:   digestPrev,
+		ShadowPolicy:     &polShadow,
+		ShadowRevision:   2,
+		ShadowDigest:     digestShadow,
+		ShadowStagedAt:   &now,
+		UpdatedAt:        now,
+	}
+	rev := saveDurableILBStateForTest(t, h.store, matchingDoc, 0)
+	if err := h.svc.ReconcileILBPolicy(ctx); err != nil {
+		t.Fatalf("ReconcileILBPolicy(matching digests): %v", err)
+	}
+	st1 := h.svc.ilbState.Load()
+	if st1.stateRevision != rev || st1.activeDigest != digestA || st1.previousDigest != digestPrev || st1.shadowDigest != digestShadow {
+		t.Fatalf("unexpected matching-digest state: rev=%d active=%q prev=%q shadow=%q", st1.stateRevision, st1.activeDigest, st1.previousDigest, st1.shadowDigest)
+	}
+
+	// Legacy record without stored digests must recompute from normalized Scheduler.Policy().
+	polNext := candidateILBPolicy(polShadow)
+	digestNext := mustPolicyDigest(t, polNext)
+	legacyDoc := durableILBPolicyState{
+		PolicyRevision:   3,
+		ActivePolicy:     polNext,
+		ActiveRevision:   3,
+		PreviousPolicy:   &polA,
+		PreviousRevision: 2,
+		ShadowPolicy:     &polShadow,
+		ShadowRevision:   3,
+		ShadowStagedAt:   &now,
+		UpdatedAt:        now,
+	}
+	rev = saveDurableILBStateForTest(t, h.store, legacyDoc, rev)
+	if err := h.svc.ReconcileILBPolicy(ctx); err != nil {
+		t.Fatalf("ReconcileILBPolicy(legacy missing digests): %v", err)
+	}
+	st2 := h.svc.ilbState.Load()
+	if st2.stateRevision != rev || st2.activeDigest != digestNext || st2.previousDigest != digestA || st2.shadowDigest != digestShadow {
+		t.Fatalf("unexpected legacy-recomputed digests: rev=%d active=%q prev=%q shadow=%q", st2.stateRevision, st2.activeDigest, st2.previousDigest, st2.shadowDigest)
 	}
 }

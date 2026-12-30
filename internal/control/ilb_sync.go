@@ -112,52 +112,76 @@ func (s *ilbPolicyService) syncILBStateLocked(ctx context.Context, source string
 	return nil
 }
 
+func validateDurableILBDigest(role, supplied string, pol ilb.PolicyConfig) (string, error) {
+	computed := ilbPolicyDigest(pol)
+	if supplied == "" {
+		return computed, nil
+	}
+	if supplied != computed {
+		return "", fmt.Errorf("control: durable %s ILB policy digest mismatch: got %q, want %q", role, supplied, computed)
+	}
+	return computed, nil
+}
+
+func compileOptionalDurableILBPolicy(role string, pol *ilb.PolicyConfig, suppliedDigest string) (*ilb.Scheduler, string, error) {
+	if pol == nil {
+		if suppliedDigest != "" {
+			return nil, "", fmt.Errorf("control: durable %s ILB digest %q present without %s policy", role, suppliedDigest, role)
+		}
+		return nil, "", nil
+	}
+	sched, err := ilb.NewScheduler(*pol)
+	if err != nil {
+		return nil, "", fmt.Errorf("control: compile durable %s ILB policy: %w", role, err)
+	}
+	digest, err := validateDurableILBDigest(role, suppliedDigest, sched.Policy())
+	if err != nil {
+		return nil, "", err
+	}
+	return &sched, digest, nil
+}
+
 func compileDurableILBState(doc durableILBPolicyState, stateRev int64) (*ilbSchedulerState, error) {
 	activeSched, err := ilb.NewScheduler(doc.ActivePolicy)
 	if err != nil {
 		return nil, fmt.Errorf("control: compile durable active ILB policy: %w", err)
+	}
+	activeDigest, err := validateDurableILBDigest("active", doc.ActiveDigest, activeSched.Policy())
+	if err != nil {
+		return nil, err
+	}
+	prevSched, prevDigest, err := compileOptionalDurableILBPolicy("previous", doc.PreviousPolicy, doc.PreviousDigest)
+	if err != nil {
+		return nil, err
+	}
+	shadowSched, shadowDigest, err := compileOptionalDurableILBPolicy("shadow", doc.ShadowPolicy, doc.ShadowDigest)
+	if err != nil {
+		return nil, err
 	}
 	st := &ilbSchedulerState{
 		policyRevision:     doc.PolicyRevision,
 		stateRevision:      stateRev,
 		active:             activeSched,
 		activeRevision:     doc.ActiveRevision,
-		activeDigest:       doc.ActiveDigest,
-		shadowRevision:     doc.ShadowRevision,
-		shadowDigest:       doc.ShadowDigest,
+		activeDigest:       activeDigest,
+		previous:           prevSched,
+		previousDigest:     prevDigest,
+		shadow:             shadowSched,
+		shadowDigest:       shadowDigest,
 		shadowMinObs:       doc.ShadowMinObs,
 		shadowMinWin:       time.Duration(doc.ShadowMinWinSec) * time.Second,
 		canaryWeightPct:    doc.CanaryWeightPct,
 		sloGuardrails:      doc.SLOGuardrails,
 		lastRollbackReason: doc.LastRollbackReason,
 	}
-	if st.activeDigest == "" {
-		st.activeDigest = ilbPolicyDigest(activeSched.Policy())
-	}
 	if doc.PromotedAt != nil {
 		st.promotedAt = *doc.PromotedAt
 	}
-	if doc.PreviousPolicy != nil {
-		prevSched, err := ilb.NewScheduler(*doc.PreviousPolicy)
-		if err != nil {
-			return nil, fmt.Errorf("control: compile durable previous ILB policy: %w", err)
-		}
-		st.previous = &prevSched
+	if prevSched != nil {
 		st.previousRev = doc.PreviousRevision
-		st.previousDigest = doc.PreviousDigest
-		if st.previousDigest == "" {
-			st.previousDigest = ilbPolicyDigest(prevSched.Policy())
-		}
 	}
-	if doc.ShadowPolicy != nil {
-		shadowSched, err := ilb.NewScheduler(*doc.ShadowPolicy)
-		if err != nil {
-			return nil, fmt.Errorf("control: compile durable shadow ILB policy: %w", err)
-		}
-		st.shadow = &shadowSched
-		if st.shadowDigest == "" {
-			st.shadowDigest = ilbPolicyDigest(shadowSched.Policy())
-		}
+	if shadowSched != nil {
+		st.shadowRevision = doc.ShadowRevision
 		if doc.ShadowStagedAt != nil {
 			st.shadowStagedAt = *doc.ShadowStagedAt
 		}

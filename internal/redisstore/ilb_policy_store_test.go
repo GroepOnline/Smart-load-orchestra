@@ -179,22 +179,22 @@ func TestILBPolicyStoreEdgeCases(t *testing.T) {
 		t.Fatalf("expected non-integer field to be skipped, got %+v", got)
 	}
 
-	boom := errors.New("slot unavailable")
-	failStore, err := NewEntityStore(failingILBPin{SlotClientProvider: es.pin, err: boom}, env.clock, Pin{})
+	errSlotUnavailable := errors.New("slot unavailable")
+	failStore, err := NewEntityStore(failingILBPin{SlotClientProvider: es.pin, err: errSlotUnavailable}, env.clock, Pin{})
 	if err != nil {
 		t.Fatalf("NewEntityStore(fail): %v", err)
 	}
-	if err := failStore.IncrILBCounters(ctx, digest, map[string]int64{"a": 1}); !errors.Is(err, boom) {
-		t.Fatalf("IncrILBCounters err = %v, want %v", err, boom)
+	if err := failStore.IncrILBCounters(ctx, digest, map[string]int64{"a": 1}); !errors.Is(err, errSlotUnavailable) {
+		t.Fatalf("IncrILBCounters err = %v, want %v", err, errSlotUnavailable)
 	}
-	if _, err := failStore.LoadILBCounters(ctx, digest); !errors.Is(err, boom) {
-		t.Fatalf("LoadILBCounters err = %v, want %v", err, boom)
+	if _, err := failStore.LoadILBCounters(ctx, digest); !errors.Is(err, errSlotUnavailable) {
+		t.Fatalf("LoadILBCounters err = %v, want %v", err, errSlotUnavailable)
 	}
-	if err := failStore.PublishILBPolicyUpdate(ctx, "rev"); !errors.Is(err, boom) {
-		t.Fatalf("PublishILBPolicyUpdate err = %v, want %v", err, boom)
+	if err := failStore.PublishILBPolicyUpdate(ctx, "rev"); !errors.Is(err, errSlotUnavailable) {
+		t.Fatalf("PublishILBPolicyUpdate err = %v, want %v", err, errSlotUnavailable)
 	}
-	if _, _, err := failStore.SubscribeILBPolicyUpdates(ctx); !errors.Is(err, boom) {
-		t.Fatalf("SubscribeILBPolicyUpdates err = %v, want %v", err, boom)
+	if _, _, err := failStore.SubscribeILBPolicyUpdates(ctx); !errors.Is(err, errSlotUnavailable) {
+		t.Fatalf("SubscribeILBPolicyUpdates err = %v, want %v", err, errSlotUnavailable)
 	}
 
 	noPSStore, err := NewEntityStore(nonPubSubILBPin{SlotClientProvider: es.pin}, env.clock, Pin{})
