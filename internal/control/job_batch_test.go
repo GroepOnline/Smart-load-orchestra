@@ -321,3 +321,80 @@ func TestMultiHopDAGDirectCancelThenSubgraphRetry(t *testing.T) {
 		t.Fatalf("retried C depends_on=%+v, want [%s]", retryDirB.Items[1].Job.DependsOn, retryDirB.Items[0].Job.ID)
 	}
 }
+
+func TestCreateJobBatchTrustTierIsolation(t *testing.T) {
+	ctx := context.Background()
+	h, poolID, sourceID, profileID := setupJobDepsHarness(t)
+
+	newTierJob := func(tier, idem string) domain.Job {
+		j := makeDepJob(poolID, sourceID, profileID, "tenant-a", idem, nil)
+		j.TrustTier = tier
+		return j
+	}
+
+	extTrusted, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "k-ext-trusted", TenantID: "tenant-a"}, newTierJob("trusted", "ext-trusted"))
+	if err != nil {
+		t.Fatalf("create extTrusted: %v", err)
+	}
+	extUntrusted, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "k-ext-untrusted", TenantID: "tenant-a"}, newTierJob("untrusted", "ext-untrusted"))
+	if err != nil {
+		t.Fatalf("create extUntrusted: %v", err)
+	}
+
+	cases := []struct {
+		name string
+		key  string
+		req  JobBatchRequest
+	}{
+		{
+			name: "intra-batch untrusted -> trusted",
+			key:  "batch-intra-u2t",
+			req: JobBatchRequest{Items: []JobBatchItem{
+				{Key: "up", Job: newTierJob("trusted", "u2t-up")},
+				{Key: "down", Job: newTierJob("untrusted", "u2t-down"), DependsOn: []JobBatchDependency{{BatchKey: "up"}}},
+			}},
+		},
+		{
+			name: "intra-batch trusted -> untrusted",
+			key:  "batch-intra-t2u",
+			req: JobBatchRequest{Items: []JobBatchItem{
+				{Key: "up", Job: newTierJob("untrusted", "t2u-up")},
+				{Key: "down", Job: newTierJob("trusted", "t2u-down"), DependsOn: []JobBatchDependency{{BatchKey: "up"}}},
+			}},
+		},
+		{
+			name: "external untrusted -> trusted with matching sibling",
+			key:  "batch-ext-u2t",
+			req: JobBatchRequest{Items: []JobBatchItem{
+				{Key: "ok", Job: newTierJob("trusted", "ext-u2t-ok"), DependsOn: []JobBatchDependency{{JobID: extTrusted.ID}}},
+				{Key: "bad", Job: newTierJob("untrusted", "ext-u2t-bad"), DependsOn: []JobBatchDependency{{JobID: extTrusted.ID}}},
+			}},
+		},
+		{
+			name: "external trusted -> untrusted",
+			key:  "batch-ext-t2u",
+			req: JobBatchRequest{Items: []JobBatchItem{
+				{Key: "bad", Job: newTierJob("trusted", "ext-t2u-bad"), DependsOn: []JobBatchDependency{{JobID: extUntrusted.ID}}},
+			}},
+		},
+	}
+	for _, tc := range cases {
+		_, err := h.svc.CreateJobBatch(ctx, MutateOptions{IdempotencyKey: tc.key, TenantID: "tenant-a"}, tc.req)
+		requireControlError422(t, err, tc.name)
+	}
+
+	// Same-tier intra-batch and external dependencies succeed.
+	sameTierReq := JobBatchRequest{Items: []JobBatchItem{
+		{Key: "t-build", Job: newTierJob("trusted", "same-t-build"), DependsOn: []JobBatchDependency{{JobID: extTrusted.ID}}},
+		{Key: "t-deploy", Job: newTierJob("trusted", "same-t-deploy"), DependsOn: []JobBatchDependency{{BatchKey: "t-build"}}},
+		{Key: "u-build", Job: newTierJob("untrusted", "same-u-build"), DependsOn: []JobBatchDependency{{JobID: extUntrusted.ID}}},
+		{Key: "u-test", Job: newTierJob("untrusted", "same-u-test"), DependsOn: []JobBatchDependency{{BatchKey: "u-build"}}},
+	}}
+	res, err := h.svc.CreateJobBatch(ctx, MutateOptions{IdempotencyKey: "batch-same-tier", TenantID: "tenant-a"}, sameTierReq)
+	if err != nil {
+		t.Fatalf("same-tier CreateJobBatch: %v", err)
+	}
+	if len(res.Items) != 4 {
+		t.Fatalf("same-tier batch items=%d, want 4", len(res.Items))
+	}
+}
