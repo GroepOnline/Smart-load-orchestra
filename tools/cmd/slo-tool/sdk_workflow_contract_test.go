@@ -140,6 +140,27 @@ func TestReleaseSDKsWorkflowSupportsTagsCachingAndNpmCI(t *testing.T) {
 	if goWith["cache"] != false {
 		t.Errorf("release-sdks.yml verify-sdks setup-go cache=%#v, want false", goWith["cache"])
 	}
+
+	gateOutputs, _ := jobs["release-gate"]["outputs"].(map[string]any)
+	if gateOutputs["npm_dist_tag"] != "${{ steps.proof.outputs.npm_dist_tag }}" {
+		t.Errorf("release-sdks.yml release-gate outputs.npm_dist_tag=%#v", gateOutputs["npm_dist_tag"])
+	}
+	proofStep := findStep(t, jobSteps(t, jobs["release-gate"]), "Verify immutable release tag and commit SHA")
+	proofRun, _ := proofStep["run"].(string)
+	if !strings.Contains(proofRun, `(-m[0-9]+)?$`) {
+		t.Errorf("release-sdks.yml release-gate must accept SLO milestone tags (-mN), got:\n%s", proofRun)
+	}
+	if !strings.Contains(proofRun, `release.prerelease !== isMilestone`) {
+		t.Errorf("release-sdks.yml release-gate must match release.prerelease against milestone tag status")
+	}
+	pubStep := findStep(t, jobSteps(t, jobs["publish-npm-sdk"]), "Publish @groeponline/orchestra-sdk tarball")
+	pubEnv, _ := pubStep["env"].(map[string]any)
+	if pubEnv["NPM_DIST_TAG"] != "${{ needs.release-gate.outputs.npm_dist_tag }}" {
+		t.Errorf("release-sdks.yml publish-npm-sdk env.NPM_DIST_TAG=%#v", pubEnv["NPM_DIST_TAG"])
+	}
+	if pubRun, _ := pubStep["run"].(string); !strings.Contains(pubRun, `--tag "$NPM_DIST_TAG"`) {
+		t.Errorf("release-sdks.yml publish-npm-sdk must pass --tag \"$NPM_DIST_TAG\" to npm publish, got %q", pubRun)
+	}
 }
 
 func anyStrings(raw any) []string {

@@ -21,18 +21,6 @@ type JobBatchMatrix struct {
 	MaxParallel *int64              `json:"max_parallel,omitempty"`
 }
 
-func validateBatchItemKey(key string) error {
-	if key == "" || len(key) > 128 {
-		return unprocessable(ErrCodeUnprocessable, "batch item key must be 1..128 characters", nil)
-	}
-	for _, r := range key {
-		if r < 0x21 || r == 0x7f {
-			return unprocessable(ErrCodeUnprocessable, fmt.Sprintf("batch item key %q contains whitespace or control characters", key), nil)
-		}
-	}
-	return nil
-}
-
 func expandJobBatchMatrices(rawItems []JobBatchItem) ([]JobBatchItem, error) {
 	if len(rawItems) == 0 {
 		return nil, unprocessable(ErrCodeUnprocessable, "job batch must contain at least one item", nil)

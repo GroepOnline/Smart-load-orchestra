@@ -128,7 +128,6 @@ func OpenExistingFileCredentialStore(filePath string) (*FileCredentialStore, boo
 	if err != nil {
 		return nil, false, fmt.Errorf("auth: resolve credential file path: %w", err)
 	}
-	absPath = filepath.Clean(absPath)
 
 	lastInfo, found, err := lstatNoSymlinkPath(absPath)
 	if err != nil || !found {

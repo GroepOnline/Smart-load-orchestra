@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       release_tag:
-        description: Exact immutable SemVer release tag (e.g. v1.0.0)
+        description: Exact immutable SemVer or SLO milestone release tag (e.g. v1.0.0 or v0.51.1-m4)
         required: true
         type: string
   workflow_dispatch:
@@ -18,7 +18,7 @@ on:
         required: true
         type: string
       release_tag:
-        description: Exact immutable SemVer release tag (e.g. v1.0.0)
+        description: Exact immutable SemVer or SLO milestone release tag (e.g. v1.0.0 or v0.51.1-m4)
         required: true
         type: string
 
@@ -43,6 +43,7 @@ jobs:
     outputs:
       publish: ${{ steps.proof.outputs.publish }}
       release_tag: ${{ steps.proof.outputs.release_tag }}
+      npm_dist_tag: ${{ steps.proof.outputs.npm_dist_tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -61,14 +62,17 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]
-          [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-m[0-9]+)?$ ]]
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           release_json="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}")"
           node -e '
             const release = JSON.parse(process.argv[1]);
             const tag = process.argv[2];
+            const isMilestone = /-m[0-9]+$/.test(tag);
             if (release.draft !== false) throw new Error("release is still a draft");
-            if (release.prerelease !== false) throw new Error("release is a prerelease");
+            if (release.prerelease !== isMilestone) {
+              throw new Error(`release prerelease=${release.prerelease}, expected ${isMilestone} for ${tag}`);
+            }
             if (release.tag_name !== tag) throw new Error("release tag mismatch");
             if (!release.published_at) throw new Error("release missing published_at");
           ' "$release_json" "$RELEASE_TAG"
@@ -91,8 +95,13 @@ jobs:
             echo "::error::Release tag ${RELEASE_TAG} resolves to ${tag_sha}, expected ${SOURCE_SHA}"
             exit 1
           fi
+          npm_dist_tag="latest"
+          if [[ "$RELEASE_TAG" =~ -m[0-9]+$ ]]; then
+            npm_dist_tag="milestone"
+          fi
           echo "publish=true" >> "$GITHUB_OUTPUT"
           echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "npm_dist_tag=${npm_dist_tag}" >> "$GITHUB_OUTPUT"
 
   verify-sdks:
     name: Verify Orchestra Go and TypeScript SDKs
@@ -211,6 +220,7 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ github.token }}
           TARBALL_PATH: ${{ steps.stage_npm.outputs.orchestra_sdk_tarball }}
+          NPM_DIST_TAG: ${{ needs.release-gate.outputs.npm_dist_tag }}
         run: |
           set -euo pipefail
-          npm publish "$TARBALL_PATH" --registry=https://npm.pkg.github.com
+          npm publish "$TARBALL_PATH" --registry=https://npm.pkg.github.com --tag "$NPM_DIST_TAG"
