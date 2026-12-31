@@ -74,17 +74,14 @@ func runtimeInt(fields map[string]string, name string) (int64, error) {
 	return v, nil
 }
 
-func runtimeInts(fields map[string]string, names ...string) (map[string]int64, error) {
-	out := make(map[string]int64, len(names))
-	for _, name := range names {
-		v, err := runtimeInt(fields, name)
-		if err != nil {
-			return nil, err
-		}
-		out[name] = v
-	}
-	return out, nil
+type runtimeAttemptBaselineValues struct {
+	fence          int64
+	estimatedUnits int64
+	revision       int64
+	createdMs      int64
 }
+
+var runtimeLifecycleTimestampFields = [4]string{"claimed_ms", "renewed_ms", "completed_ms", "reconciled_ms"}
 
 func optionalRuntimeInt(fields map[string]string, name string, minimum int64) (*int64, error) {
 	raw := fields[name]
@@ -120,7 +117,7 @@ func runtimeTime(ms int64) time.Time {
 // runtimeUpdatedAt includes the timestamps written by the pool-slot
 // lifecycle scripts. The persisted updated_ms alone is the offer time.
 func runtimeUpdatedAt(fields map[string]string, updatedMs int64) (time.Time, error) {
-	for _, name := range []string{"claimed_ms", "renewed_ms", "completed_ms", "reconciled_ms"} {
+	for _, name := range runtimeLifecycleTimestampFields {
 		if _, ok := fields[name]; !ok {
 			continue
 		}
@@ -136,27 +133,42 @@ func runtimeUpdatedAt(fields map[string]string, updatedMs int64) (time.Time, err
 	return runtimeTime(updatedMs), nil
 }
 
-func runtimeAttemptBaseline(fields map[string]string) (map[string]int64, time.Time, error) {
-	ints, err := runtimeInts(fields, "fence", "estimated_units", "revision", "created_ms", "updated_ms")
+func runtimeAttemptBaseline(fields map[string]string) (runtimeAttemptBaselineValues, time.Time, error) {
+	var vals runtimeAttemptBaselineValues
+	var err error
+	if vals.fence, err = runtimeInt(fields, "fence"); err != nil {
+		return vals, time.Time{}, err
+	}
+	if vals.estimatedUnits, err = runtimeInt(fields, "estimated_units"); err != nil {
+		return vals, time.Time{}, err
+	}
+	if vals.revision, err = runtimeInt(fields, "revision"); err != nil {
+		return vals, time.Time{}, err
+	}
+	if vals.createdMs, err = runtimeInt(fields, "created_ms"); err != nil {
+		return vals, time.Time{}, err
+	}
+	updatedMs, err := runtimeInt(fields, "updated_ms")
 	if err != nil {
-		return nil, time.Time{}, err
+		return vals, time.Time{}, err
 	}
-	if ints["fence"] < 1 {
-		return nil, time.Time{}, fmt.Errorf("telemetryapi: runtime attempt invalid fence")
+	if vals.fence < 1 {
+		return vals, time.Time{}, fmt.Errorf("telemetryapi: runtime attempt invalid fence")
 	}
-	if ints["estimated_units"] < 1 {
-		return nil, time.Time{}, fmt.Errorf("telemetryapi: runtime attempt invalid estimated_units")
+	if vals.estimatedUnits < 1 {
+		return vals, time.Time{}, fmt.Errorf("telemetryapi: runtime attempt invalid estimated_units")
 	}
-	for _, name := range []string{"created_ms", "updated_ms"} {
-		if ints[name] == 0 || time.UnixMilli(ints[name]).Year() > 9999 {
-			return nil, time.Time{}, fmt.Errorf("telemetryapi: runtime attempt invalid %s", name)
-		}
+	if vals.createdMs == 0 || time.UnixMilli(vals.createdMs).Year() > 9999 {
+		return vals, time.Time{}, fmt.Errorf("telemetryapi: runtime attempt invalid created_ms")
 	}
-	updatedAt, err := runtimeUpdatedAt(fields, ints["updated_ms"])
+	if updatedMs == 0 || time.UnixMilli(updatedMs).Year() > 9999 {
+		return vals, time.Time{}, fmt.Errorf("telemetryapi: runtime attempt invalid updated_ms")
+	}
+	updatedAt, err := runtimeUpdatedAt(fields, updatedMs)
 	if err != nil {
-		return nil, time.Time{}, err
+		return vals, time.Time{}, err
 	}
-	return ints, updatedAt, nil
+	return vals, updatedAt, nil
 }
 
 func (s *Service) GetAttempt(ctx context.Context, attemptID string) (telemetryhttp.RuntimeAttempt, error) {
@@ -175,7 +187,7 @@ func (s *Service) GetAttempt(ctx context.Context, attemptID string) (telemetryht
 	if len(fields) == 0 {
 		return telemetryhttp.RuntimeAttempt{}, fmt.Errorf("%w: attempt runtime %q", ErrNotFound, attemptID)
 	}
-	ints, updatedAt, err := runtimeAttemptBaseline(fields)
+	vals, updatedAt, err := runtimeAttemptBaseline(fields)
 	if err != nil {
 		return telemetryhttp.RuntimeAttempt{}, err
 	}
@@ -185,15 +197,15 @@ func (s *Service) GetAttempt(ctx context.Context, attemptID string) (telemetryht
 	out := telemetryhttp.RuntimeAttempt{
 		Id:             attemptID,
 		SchemaVersion:  telemetryhttp.RuntimeAttemptSchemaVersionN10,
-		Revision:       ints["revision"],
-		CreatedAt:      runtimeTime(ints["created_ms"]),
+		Revision:       vals.revision,
+		CreatedAt:      runtimeTime(vals.createdMs),
 		UpdatedAt:      updatedAt,
 		JobId:          fields["job"],
 		SystemId:       fields["sys"],
-		FenceToken:     ints["fence"],
+		FenceToken:     vals.fence,
 		HandoffMode:    telemetryhttp.RuntimeAttemptHandoffMode(fields["kind"]),
 		IsolationClass: fields["isolation"],
-		EstimatedUnits: ints["estimated_units"],
+		EstimatedUnits: vals.estimatedUnits,
 		State:          telemetryhttp.RuntimeAttemptState(fields["state"]),
 	}
 	if !out.HandoffMode.Valid() || !out.State.Valid() || out.IsolationClass == "" {
