@@ -207,8 +207,8 @@ func TestRenderBundleConfinementRejectsSourceAndDestinationSymlinks(t *testing.T
 			{"schemas/example.json", 0o644},
 			{"users.acl", 0o600},
 			{".env", 0o600},
-			{"configs/control-plane.json", 0o600},
-			{"configs/bootstrap/platform-policy.json", 0o600},
+			{"configs/control-plane.json", 0o644},
+			{"configs/bootstrap/platform-policy.json", 0o644},
 		} {
 			info, err := os.Stat(filepath.Join(outDir, filepath.FromSlash(tc.rel)))
 			if err != nil {
@@ -354,13 +354,238 @@ func TestRootCopyHelpersRejectEscapesAndNonRegularFiles(t *testing.T) {
 	if err := writeFileToRoot(dstRoot, "../escape", []byte("x"), 0o600); err == nil {
 		t.Error("writeFileToRoot accepted parent traversal")
 	}
-	if err := copyDirBetweenRoots(srcRoot, dstRoot, "../escape", "out"); err == nil {
-		t.Error("copyDirBetweenRoots accepted source traversal")
+	if _, err := collectDirFromRoot(srcRoot, "../escape", "out"); err == nil {
+		t.Error("collectDirFromRoot accepted source traversal")
 	}
-	if err := copyDirBetweenRoots(srcRoot, dstRoot, "sub", "../escape"); err == nil {
-		t.Error("copyDirBetweenRoots accepted destination traversal")
+	if _, err := collectDirFromRoot(srcRoot, "sub", "../escape"); err == nil {
+		t.Error("collectDirFromRoot accepted destination traversal")
 	}
-	if err := copyDirBetweenRoots(srcRoot, dstRoot, "plain.txt", "out"); err == nil {
-		t.Error("copyDirBetweenRoots accepted regular file as source directory")
+	if _, err := collectDirFromRoot(srcRoot, "plain.txt", "out"); err == nil {
+		t.Error("collectDirFromRoot accepted regular file as source directory")
+	}
+}
+
+func TestRenderBundlePreservesCompatibilityAudiences(t *testing.T) {
+	t.Parallel()
+	m := sampleManifest()
+
+	t.Run("repo control-plane.json preserves compatibility_audiences", func(t *testing.T) {
+		t.Parallel()
+		root := repoRootForTest(t)
+		outDir := filepath.Join(t.TempDir(), "bundle")
+		if _, err := RenderBundle(RenderBundleOptions{
+			RepoRoot:     root,
+			OutputDir:    outDir,
+			Environment:  EnvStaging,
+			Color:        ColorBlue,
+			DispatchMode: DispatchShadow,
+			Audience:     "https://custom-staging.chefgroep.online",
+			Manifest:     m,
+		}); err != nil {
+			t.Fatalf("RenderBundle: %v", err)
+		}
+		var cp struct {
+			Auth struct {
+				Audience               string   `json:"audience"`
+				CompatibilityAudiences []string `json:"compatibility_audiences"`
+			} `json:"auth"`
+		}
+		raw, err := os.ReadFile(filepath.Join(outDir, "configs", "control-plane.json"))
+		if err != nil {
+			t.Fatalf("read control-plane.json: %v", err)
+		}
+		if err := json.Unmarshal(raw, &cp); err != nil {
+			t.Fatalf("decode control-plane.json: %v", err)
+		}
+		if cp.Auth.Audience != "https://custom-staging.chefgroep.online" {
+			t.Errorf("auth.audience=%q, want override", cp.Auth.Audience)
+		}
+		if len(cp.Auth.CompatibilityAudiences) != 1 || cp.Auth.CompatibilityAudiences[0] != "chefgroep-orchestrator" {
+			t.Errorf("auth.compatibility_audiences=%v, want [chefgroep-orchestrator]", cp.Auth.CompatibilityAudiences)
+		}
+	})
+
+	t.Run("synthetic repo preserves multiple compatibility_audiences", func(t *testing.T) {
+		t.Parallel()
+		repo := makeSyntheticRepoFixture(t)
+		cpPath := filepath.Join(repo, "configs", "control-plane.json")
+		customCP := `{"default_dispatch_mode":"shadow","auth":{"audience":"old","compatibility_audiences":["legacy-a","legacy-b"]}}` + "\n"
+		if err := os.WriteFile(cpPath, []byte(customCP), 0o640); err != nil {
+			t.Fatalf("write control-plane.json: %v", err)
+		}
+		outDir := filepath.Join(t.TempDir(), "bundle")
+		if _, err := RenderBundle(RenderBundleOptions{
+			RepoRoot:     repo,
+			OutputDir:    outDir,
+			Environment:  EnvStaging,
+			Color:        ColorBlue,
+			DispatchMode: DispatchActive,
+			Audience:     "https://new.example",
+			Manifest:     m,
+		}); err != nil {
+			t.Fatalf("RenderBundle: %v", err)
+		}
+		var cp struct {
+			Auth struct {
+				Audience               string   `json:"audience"`
+				CompatibilityAudiences []string `json:"compatibility_audiences"`
+			} `json:"auth"`
+		}
+		raw, err := os.ReadFile(filepath.Join(outDir, "configs", "control-plane.json"))
+		if err != nil {
+			t.Fatalf("read control-plane.json: %v", err)
+		}
+		if err := json.Unmarshal(raw, &cp); err != nil {
+			t.Fatalf("decode control-plane.json: %v", err)
+		}
+		if cp.Auth.Audience != "https://new.example" {
+			t.Errorf("auth.audience=%q, want https://new.example", cp.Auth.Audience)
+		}
+		if len(cp.Auth.CompatibilityAudiences) != 2 || cp.Auth.CompatibilityAudiences[0] != "legacy-a" || cp.Auth.CompatibilityAudiences[1] != "legacy-b" {
+			t.Errorf("auth.compatibility_audiences=%v, want [legacy-a legacy-b]", cp.Auth.CompatibilityAudiences)
+		}
+	})
+}
+
+func TestRenderBundleValkeyACLFailureLeavesExistingBundleUntouched(t *testing.T) {
+	t.Parallel()
+	m := sampleManifest()
+
+	for _, tc := range []struct {
+		name      string
+		breakACL  func(t *testing.T, aclPath string)
+		freshDest bool
+	}{
+		{
+			name: "missing valkey-acl.json preserves prior bundle",
+			breakACL: func(t *testing.T, aclPath string) {
+				t.Helper()
+				if err := os.Remove(aclPath); err != nil {
+					t.Fatalf("remove valkey-acl.json: %v", err)
+				}
+			},
+		},
+		{
+			name: "invalid valkey-acl.json preserves prior bundle",
+			breakACL: func(t *testing.T, aclPath string) {
+				t.Helper()
+				if err := os.WriteFile(aclPath, []byte("{not-json"), 0o640); err != nil {
+					t.Fatalf("corrupt valkey-acl.json: %v", err)
+				}
+			},
+		},
+		{
+			name:      "missing valkey-acl.json does not create partial fresh bundle",
+			freshDest: true,
+			breakACL: func(t *testing.T, aclPath string) {
+				t.Helper()
+				if err := os.Remove(aclPath); err != nil {
+					t.Fatalf("remove valkey-acl.json: %v", err)
+				}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			repo := makeSyntheticRepoFixture(t)
+			outDir := filepath.Join(t.TempDir(), "bundle")
+
+			var snapshot map[string]string
+			if !tc.freshDest {
+				if _, err := RenderBundle(RenderBundleOptions{
+					RepoRoot:     repo,
+					OutputDir:    outDir,
+					Environment:  EnvStaging,
+					Color:        ColorBlue,
+					DispatchMode: DispatchShadow,
+					Manifest:     m,
+				}); err != nil {
+					t.Fatalf("initial RenderBundle: %v", err)
+				}
+				snapshot = make(map[string]string)
+				for _, rel := range []string{
+					"compose.yaml",
+					"valkey.conf",
+					"configs/control-plane.json",
+					"configs/bootstrap/platform-policy.json",
+					"users.acl",
+					".env",
+				} {
+					raw, err := os.ReadFile(filepath.Join(outDir, filepath.FromSlash(rel)))
+					if err != nil {
+						t.Fatalf("snapshot %s: %v", rel, err)
+					}
+					snapshot[rel] = string(raw)
+				}
+				// Mutate source compose.yaml so any partial write would be detectable.
+				if err := os.WriteFile(filepath.Join(repo, "deploy", "staging", "compose.yaml"), []byte("services:\n  chef-server:\n    image: updated-v2\n"), 0o640); err != nil {
+					t.Fatalf("update source compose.yaml: %v", err)
+				}
+			}
+
+			tc.breakACL(t, filepath.Join(repo, "configs", "valkey-acl.json"))
+
+			if _, err := RenderBundle(RenderBundleOptions{
+				RepoRoot:     repo,
+				OutputDir:    outDir,
+				Environment:  EnvStaging,
+				Color:        ColorGreen,
+				DispatchMode: DispatchActive,
+				Manifest:     m,
+			}); err == nil {
+				t.Fatal("expected RenderBundle to fail when valkey-acl.json cannot be read/parsed")
+			}
+
+			if tc.freshDest {
+				if _, err := os.Stat(outDir); !os.IsNotExist(err) {
+					t.Fatalf("expected fresh OutputDir not to be created on failure, stat err=%v", err)
+				}
+				return
+			}
+			for rel, want := range snapshot {
+				got, err := os.ReadFile(filepath.Join(outDir, filepath.FromSlash(rel)))
+				if err != nil {
+					t.Fatalf("re-read %s after failed render: %v", rel, err)
+				}
+				if string(got) != want {
+					t.Errorf("%s was modified despite RenderBundle failure", rel)
+				}
+			}
+		})
+	}
+}
+
+func TestRenderBundlePatchedConfigModesAre0644(t *testing.T) {
+	t.Parallel()
+	root := repoRootForTest(t)
+	outDir := filepath.Join(t.TempDir(), "bundle")
+	if _, err := RenderBundle(RenderBundleOptions{
+		RepoRoot:     root,
+		OutputDir:    outDir,
+		Environment:  EnvProduction,
+		Color:        ColorBlue,
+		DispatchMode: DispatchActive,
+		Manifest:     sampleManifest(),
+	}); err != nil {
+		t.Fatalf("RenderBundle: %v", err)
+	}
+	for _, tc := range []struct {
+		rel  string
+		want os.FileMode
+	}{
+		{"configs/control-plane.json", 0o644},
+		{"configs/bootstrap/platform-policy.json", 0o644},
+		{"compose.yaml", 0o644},
+		{"valkey.conf", 0o644},
+		{"users.acl", 0o600},
+		{".env", 0o600},
+	} {
+		info, err := os.Stat(filepath.Join(outDir, filepath.FromSlash(tc.rel)))
+		if err != nil {
+			t.Fatalf("stat %s: %v", tc.rel, err)
+		}
+		if info.Mode().Perm() != tc.want {
+			t.Errorf("%s mode=%04o, want %04o", tc.rel, info.Mode().Perm(), tc.want)
+		}
 	}
 }
