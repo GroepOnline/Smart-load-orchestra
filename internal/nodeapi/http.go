@@ -280,7 +280,11 @@ func (t *transport) Heartbeat(w http.ResponseWriter, r *http.Request, sysId stri
 		writeProblem(w, err)
 		return
 	}
-	status, out, err := t.svc.HeartbeatWithPSI(r.Context(), sysId, params.IdempotencyKey, raw, int64(body.AvailableSlots), intResources(body.Capacity.CpuMillis, body.Capacity.MemoryBytes, body.Capacity.DiskBytes), psi)
+	var cachedImages []string
+	if body.CachedImageDigests != nil {
+		cachedImages = *body.CachedImageDigests
+	}
+	status, out, err := t.svc.HeartbeatWithTelemetry(r.Context(), sysId, params.IdempotencyKey, raw, int64(body.AvailableSlots), intResources(body.Capacity.CpuMillis, body.Capacity.MemoryBytes, body.Capacity.DiskBytes), psi, cachedImages)
 	if err != nil {
 		writeProblem(w, err)
 		return

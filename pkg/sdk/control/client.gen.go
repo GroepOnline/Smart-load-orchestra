@@ -2827,6 +2827,9 @@ type ILBWeights struct {
 	Latency  *float64 `json:"Latency,omitempty"`
 	Load     *float64 `json:"Load,omitempty"`
 	Pressure *float64 `json:"Pressure,omitempty"`
+
+	// WarmImage Optional affinity weight favoring systems that already cache the job's pinned container image digest.
+	WarmImage *float64 `json:"WarmImage,omitempty"`
 }
 
 // Identity Authenticated caller identity and granted control scopes.
@@ -12209,15 +12212,4 @@ func NewGetJobRequest(server string, id string) (*http.Request, error) {
 	}
 
 	return req, nil
-}
-
-// NewPutJobRequest calls the generic PutJob builder with application/json body
-func NewPutJobRequest(server string, id string, params *PutJobParams, body PutJobJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewPutJobRequestWithBody(server, id, params, "application/json", bodyReader)
 }

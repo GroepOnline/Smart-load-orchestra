@@ -11,6 +11,17 @@ import (
 	"strings"
 )
 
+// NewPutJobRequest calls the generic PutJob builder with application/json body
+func NewPutJobRequest(server string, id string, params *PutJobParams, body PutJobJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPutJobRequestWithBody(server, id, params, "application/json", bodyReader)
+}
+
 // NewPutJobRequestWithBody constructs an http.Request for the PutJob method, with any body, and a specified content type
 func NewPutJobRequestWithBody(server string, id string, params *PutJobParams, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
@@ -12269,9 +12280,4 @@ func (r DeletePoolResponse) GetApplicationproblemJSON409() *Conflict {
 // GetApplicationproblemJSON412 returns the response for an HTTP 412 `application/problem+json` response
 func (r DeletePoolResponse) GetApplicationproblemJSON412() *PreconditionFailed {
 	return r.ApplicationproblemJSON412
-}
-
-// GetApplicationproblemJSON428 returns the response for an HTTP 428 `application/problem+json` response
-func (r DeletePoolResponse) GetApplicationproblemJSON428() *PreconditionRequired {
-	return r.ApplicationproblemJSON428
 }

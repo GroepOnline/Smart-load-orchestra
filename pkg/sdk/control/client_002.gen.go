@@ -9,6 +9,11 @@ import (
 	"strings"
 )
 
+// GetApplicationproblemJSON428 returns the response for an HTTP 428 `application/problem+json` response
+func (r DeletePoolResponse) GetApplicationproblemJSON428() *PreconditionRequired {
+	return r.ApplicationproblemJSON428
+}
+
 // GetApplicationproblemJSON503 returns the response for an HTTP 503 `application/problem+json` response
 func (r DeletePoolResponse) GetApplicationproblemJSON503() *IntrospectionUnavailable {
 	return r.ApplicationproblemJSON503
