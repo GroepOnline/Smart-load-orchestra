@@ -144,14 +144,15 @@ func TestAttemptRunner_RedactsRawBase64URLEncodedAndCleansSecretsOnExitAndFence(
 		t.Fatal(err)
 	}
 
+	clk := newFakeTimerClock(time.Time{})
 	node := &fakeNodePlane{
 		attempt: Attempt{
 			ID: "att_run", JobID: "job_run", FenceToken: 1,
-			LeaseExpiresAtMs: time.Now().Add(30 * time.Second).UnixMilli(),
+			LeaseExpiresAtMs: clk.Now().Add(30 * time.Second).UnixMilli(),
 		},
 	}
 	policy := runnerTestPolicy()
-	fence, err := NewSelfFence(policy, realClock{}, func(FenceEvent) {})
+	fence, err := NewSelfFence(policy, clk, func(FenceEvent) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,6 +162,7 @@ func TestAttemptRunner_RedactsRawBase64URLEncodedAndCleansSecretsOnExitAndFence(
 	}
 	runner, err := NewAttemptRunner(node, RunnerConfig{
 		Policy:         policy,
+		Clock:          clk,
 		Capacity:       Capacity{CPUMillis: 1000, MemoryBytes: 1 << 20, DiskBytes: 1 << 20},
 		AvailableSlots: 1,
 		Prepare: func(_ context.Context, _ Attempt) (PreparedCommand, error) {
@@ -230,15 +232,16 @@ func TestAttemptRunner_SelfFenceWipesTmpfsSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	clk := newFakeTimerClock(time.Time{})
 	node := &fakeNodePlane{
 		attempt: Attempt{
 			ID: "att_fence", JobID: "job_fence", FenceToken: 1,
-			LeaseExpiresAtMs: time.Now().Add(120 * time.Millisecond).UnixMilli(),
+			LeaseExpiresAtMs: clk.Now().Add(120 * time.Millisecond).UnixMilli(),
 		},
 		disableRenew: true,
 	}
 	policy := runnerTestPolicy()
-	fence, err := NewSelfFence(policy, realClock{}, func(FenceEvent) {})
+	fence, err := NewSelfFence(policy, clk, func(FenceEvent) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,11 +249,14 @@ func TestAttemptRunner_SelfFenceWipesTmpfsSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	prepareDone := newStageBarrier()
 	runner, err := NewAttemptRunner(node, RunnerConfig{
 		Policy:         policy,
+		Clock:          clk,
 		Capacity:       Capacity{CPUMillis: 1000, MemoryBytes: 1 << 20, DiskBytes: 1 << 20},
 		AvailableSlots: 1,
 		Prepare: func(_ context.Context, _ Attempt) (PreparedCommand, error) {
+			prepareDone.Signal()
 			return PreparedCommand{
 				Argv:          []string{"sh", "-c", "sleep 5"},
 				Env:           append(os.Environ(), mat.envAdditions...),
@@ -264,9 +270,23 @@ func TestAttemptRunner_SelfFenceWipesTmpfsSecrets(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	code, err := runner.Run(context.Background(), "att_fence")
-	if err != nil || code != 125 {
-		t.Fatalf("expected self-fence exit 125, got code=%d err=%v", code, err)
+	type runRes struct {
+		code int
+		err  error
+	}
+	done := make(chan runRes, 1)
+	go func() {
+		code, runErr := runner.Run(context.Background(), "att_fence")
+		done <- runRes{code: code, err: runErr}
+	}()
+
+	prepareDone.Wait(t, "prepare done")
+	clk.WaitForAfterFuncCount(t, 1, "self-fence armed")
+	clk.Advance(200 * time.Millisecond)
+
+	res := <-done
+	if res.err != nil || res.code != 125 {
+		t.Fatalf("expected self-fence exit 125, got code=%d err=%v", res.code, res.err)
 	}
 	if _, err := os.Stat(mat.secretDir); !os.IsNotExist(err) {
 		t.Fatalf("expected tmpfs secret dir %q removed on SelfFence", mat.secretDir)
