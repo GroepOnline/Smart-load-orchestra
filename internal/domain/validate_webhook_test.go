@@ -380,3 +380,64 @@ func TestValidateResolvedWebhookHeadersSize(t *testing.T) {
 		}
 	})
 }
+
+func TestWebhookDestinationValidateConnector(t *testing.T) {
+	t.Parallel()
+
+	validCases := []struct {
+		name      string
+		connector *domain.WebhookConnectorRoute
+	}{
+		{name: "default_webhook_kind", connector: &domain.WebhookConnectorRoute{Kind: domain.WebhookConnectorKindWebhook}},
+		{name: "empty_kind", connector: &domain.WebhookConnectorRoute{}},
+		{name: "linear_valid", connector: &domain.WebhookConnectorRoute{Kind: domain.WebhookConnectorKindLinear, TeamID: "team-1", ProjectID: "proj-1"}},
+		{
+			name: "composio_valid_with_static_inputs",
+			connector: &domain.WebhookConnectorRoute{
+				Kind:         domain.WebhookConnectorKindComposio,
+				Action:       "SLACK_POST_MESSAGE",
+				Toolkit:      "slack",
+				EntityID:     "ent-1",
+				StaticInputs: map[string]string{"channel": "#ops"},
+			},
+		},
+	}
+	for _, tc := range validCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			d := baseWebhookDestination()
+			d.Connector = tc.connector
+			if err := d.Validate(); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+		})
+	}
+
+	tooManyInputs := make(map[string]string, domain.MaxWebhookConnectorStaticInputs+1)
+	for i := range domain.MaxWebhookConnectorStaticInputs + 1 {
+		tooManyInputs[strings.Repeat("k", i+1)] = "v"
+	}
+
+	invalidCases := []struct {
+		name      string
+		connector *domain.WebhookConnectorRoute
+	}{
+		{name: "crlf_in_team_id", connector: &domain.WebhookConnectorRoute{Kind: domain.WebhookConnectorKindLinear, TeamID: "team-1\r\n"}},
+		{name: "linear_missing_team_id", connector: &domain.WebhookConnectorRoute{Kind: domain.WebhookConnectorKindLinear}},
+		{name: "composio_missing_action", connector: &domain.WebhookConnectorRoute{Kind: domain.WebhookConnectorKindComposio}},
+		{name: "invalid_kind", connector: &domain.WebhookConnectorRoute{Kind: "pagerduty"}},
+		{name: "too_many_static_inputs", connector: &domain.WebhookConnectorRoute{Kind: domain.WebhookConnectorKindComposio, Action: "ACT", StaticInputs: tooManyInputs}},
+		{name: "empty_static_input_key", connector: &domain.WebhookConnectorRoute{Kind: domain.WebhookConnectorKindComposio, Action: "ACT", StaticInputs: map[string]string{"  ": "val"}}},
+		{name: "secret_static_input_key", connector: &domain.WebhookConnectorRoute{Kind: domain.WebhookConnectorKindComposio, Action: "ACT", StaticInputs: map[string]string{"api_token": "raw"}}},
+	}
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			d := baseWebhookDestination()
+			d.Connector = tc.connector
+			if err := d.Validate(); err == nil {
+				t.Fatalf("expected validation error for %s", tc.name)
+			}
+		})
+	}
+}

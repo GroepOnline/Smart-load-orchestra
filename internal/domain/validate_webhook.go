@@ -32,17 +32,8 @@ func validateWebhookConnector(kind EntityKind, c *WebhookConnectorRoute) error {
 			return invalid(kind, field, "must not contain CR or LF characters")
 		}
 	}
-	if len(c.StaticInputs) > MaxWebhookConnectorStaticInputs {
-		return invalid(kind, "connector.static_inputs", fmt.Sprintf("must not exceed %d entries", MaxWebhookConnectorStaticInputs))
-	}
-	for k := range c.StaticInputs {
-		lower := strings.ToLower(strings.TrimSpace(k))
-		if lower == "" {
-			return invalid(kind, "connector.static_inputs", "key must be non-empty")
-		}
-		if strings.Contains(lower, "token") || strings.Contains(lower, "secret") || strings.Contains(lower, "password") || strings.Contains(lower, "api_key") || strings.Contains(lower, "authorization") {
-			return invalid(kind, "connector.static_inputs", fmt.Sprintf("key %q must not carry raw credentials; use auth or secret_headers", k))
-		}
+	if err := validateWebhookConnectorStaticInputs(kind, c.StaticInputs); err != nil {
+		return err
 	}
 	switch c.Kind {
 	case "", WebhookConnectorKindWebhook:
@@ -60,6 +51,31 @@ func validateWebhookConnector(kind EntityKind, c *WebhookConnectorRoute) error {
 	default:
 		return invalid(kind, "connector.kind", fmt.Sprintf("invalid value %q", c.Kind))
 	}
+}
+
+func validateWebhookConnectorStaticInputs(kind EntityKind, inputs map[string]string) error {
+	if len(inputs) > MaxWebhookConnectorStaticInputs {
+		return invalid(kind, "connector.static_inputs", fmt.Sprintf("must not exceed %d entries", MaxWebhookConnectorStaticInputs))
+	}
+	for k := range inputs {
+		lower := strings.ToLower(strings.TrimSpace(k))
+		if lower == "" {
+			return invalid(kind, "connector.static_inputs", "key must be non-empty")
+		}
+		if hasSecretKeyFragment(lower) {
+			return invalid(kind, "connector.static_inputs", fmt.Sprintf("key %q must not carry raw credentials; use auth or secret_headers", k))
+		}
+	}
+	return nil
+}
+
+func hasSecretKeyFragment(lower string) bool {
+	for _, frag := range []string{"token", "secret", "password", "api_key", "authorization"} {
+		if strings.Contains(lower, frag) {
+			return true
+		}
+	}
+	return false
 }
 
 var reservedWebhookHeaders = map[string]struct{}{

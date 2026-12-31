@@ -89,17 +89,15 @@ func TestWebhookDestinationConnectorValidation(t *testing.T) {
 	now := time.Now().UTC()
 	base := func(c *domain.WebhookConnectorRoute) *domain.WebhookDestination {
 		return &domain.WebhookDestination{
-			Envelope: domain.Envelope{
-				ID:            "sub_01ARZ3NDEKTSV4RRFFQ69G5FAV",
-				SchemaVersion: "1.0",
-				Revision:      1,
-				CreatedAt:     now,
-				UpdatedAt:     now,
-			},
-			Endpoint:   "https://connector.example.test/hook",
-			SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FAV"},
-			EventTypes: []string{"job.failed"},
-			Connector:  c,
+			ID:            "sub_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+			SchemaVersion: "1.0",
+			Revision:      1,
+			CreatedAt:     now,
+			UpdatedAt:     now,
+			Endpoint:      "https://connector.example.test/hook",
+			SecretRefs:    []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FAV"},
+			EventTypes:    []string{"job.failed"},
+			Connector:     c,
 		}
 	}
 	if err := base(&domain.WebhookConnectorRoute{Kind: domain.WebhookConnectorKindLinear, TeamID: "team-1"}).Validate(); err != nil {

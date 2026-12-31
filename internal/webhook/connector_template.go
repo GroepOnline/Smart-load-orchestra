@@ -8,6 +8,10 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
+// linearWebhookIssueCreateMutation is the Linear GraphQL issueCreate mutation
+// envelope for dynamic webhook connector routing.
+// source: https://developers.linear.app/docs/graphql/working-with-the-graphql-api
+// checked: 2026-12-31
 const linearWebhookIssueCreateMutation = `mutation CreateWebhookIssue($input: IssueCreateInput!) {
   issueCreate(input: $input) {
     success
@@ -25,64 +29,72 @@ func RenderConnectorPayload(route *domain.WebhookConnectorRoute, eventType strin
 	vars := extractTemplateVars(eventType, rawPayload)
 	switch route.Kind {
 	case domain.WebhookConnectorKindLinear:
-		if strings.TrimSpace(route.TeamID) == "" {
-			return nil, fmt.Errorf("webhook connector: linear route requires team_id")
-		}
-		titleTpl := strings.TrimSpace(route.TitleTemplate)
-		if titleTpl == "" {
-			titleTpl = "[orchestra] {{event_type}}"
-		}
-		bodyTpl := strings.TrimSpace(route.BodyTemplate)
-		if bodyTpl == "" {
-			bodyTpl = "Event `{{event_type}}` ({{event_id}}):\n\n```json\n{{payload}}\n```"
-		}
-		input := map[string]any{
-			"teamId":      strings.TrimSpace(route.TeamID),
-			"title":       applyTemplate(titleTpl, vars),
-			"description": applyTemplate(bodyTpl, vars),
-		}
-		if projectID := strings.TrimSpace(route.ProjectID); projectID != "" {
-			input["projectId"] = projectID
-		}
-		return json.Marshal(map[string]any{
-			"query":     linearWebhookIssueCreateMutation,
-			"variables": map[string]any{"input": input},
-		})
+		return renderLinearConnectorPayload(route, vars)
 	case domain.WebhookConnectorKindComposio:
-		action := strings.TrimSpace(route.Action)
-		if action == "" {
-			return nil, fmt.Errorf("webhook connector: composio route requires action")
-		}
-		input := make(map[string]any, len(route.StaticInputs)+3)
-		for k, v := range route.StaticInputs {
-			input[k] = applyTemplate(v, vars)
-		}
-		input["event_type"] = vars["event_type"]
-		if vars["event_id"] != "" {
-			input["event_id"] = vars["event_id"]
-		}
-		if titleTpl := strings.TrimSpace(route.TitleTemplate); titleTpl != "" {
-			input["title"] = applyTemplate(titleTpl, vars)
-		}
-		if bodyTpl := strings.TrimSpace(route.BodyTemplate); bodyTpl != "" {
-			input["body"] = applyTemplate(bodyTpl, vars)
-		} else {
-			input["payload"] = vars["payload"]
-		}
-		body := map[string]any{
-			"action": action,
-			"input":  input,
-		}
-		if toolkit := strings.TrimSpace(route.Toolkit); toolkit != "" {
-			body["toolkit"] = toolkit
-		}
-		if entityID := strings.TrimSpace(route.EntityID); entityID != "" {
-			body["entityId"] = entityID
-		}
-		return json.Marshal(body)
+		return renderComposioConnectorPayload(route, vars)
 	default:
 		return nil, fmt.Errorf("webhook connector: unsupported kind %q", route.Kind)
 	}
+}
+
+func renderLinearConnectorPayload(route *domain.WebhookConnectorRoute, vars map[string]string) ([]byte, error) {
+	if strings.TrimSpace(route.TeamID) == "" {
+		return nil, fmt.Errorf("webhook connector: linear route requires team_id")
+	}
+	titleTpl := strings.TrimSpace(route.TitleTemplate)
+	if titleTpl == "" {
+		titleTpl = "[orchestra] {{event_type}}"
+	}
+	bodyTpl := strings.TrimSpace(route.BodyTemplate)
+	if bodyTpl == "" {
+		bodyTpl = "Event `{{event_type}}` ({{event_id}}):\n\n```json\n{{payload}}\n```"
+	}
+	input := map[string]any{
+		"teamId":      strings.TrimSpace(route.TeamID),
+		"title":       applyTemplate(titleTpl, vars),
+		"description": applyTemplate(bodyTpl, vars),
+	}
+	if projectID := strings.TrimSpace(route.ProjectID); projectID != "" {
+		input["projectId"] = projectID
+	}
+	return json.Marshal(map[string]any{
+		"query":     linearWebhookIssueCreateMutation,
+		"variables": map[string]any{"input": input},
+	})
+}
+
+func renderComposioConnectorPayload(route *domain.WebhookConnectorRoute, vars map[string]string) ([]byte, error) {
+	action := strings.TrimSpace(route.Action)
+	if action == "" {
+		return nil, fmt.Errorf("webhook connector: composio route requires action")
+	}
+	input := make(map[string]any, len(route.StaticInputs)+3)
+	for k, v := range route.StaticInputs {
+		input[k] = applyTemplate(v, vars)
+	}
+	input["event_type"] = vars["event_type"]
+	if vars["event_id"] != "" {
+		input["event_id"] = vars["event_id"]
+	}
+	if titleTpl := strings.TrimSpace(route.TitleTemplate); titleTpl != "" {
+		input["title"] = applyTemplate(titleTpl, vars)
+	}
+	if bodyTpl := strings.TrimSpace(route.BodyTemplate); bodyTpl != "" {
+		input["body"] = applyTemplate(bodyTpl, vars)
+	} else {
+		input["payload"] = vars["payload"]
+	}
+	body := map[string]any{
+		"action": action,
+		"input":  input,
+	}
+	if toolkit := strings.TrimSpace(route.Toolkit); toolkit != "" {
+		body["toolkit"] = toolkit
+	}
+	if entityID := strings.TrimSpace(route.EntityID); entityID != "" {
+		body["entityId"] = entityID
+	}
+	return json.Marshal(body)
 }
 
 func extractTemplateVars(eventType string, rawPayload []byte) map[string]string {

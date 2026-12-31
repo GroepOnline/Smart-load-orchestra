@@ -26,7 +26,7 @@ const (
 type AuthMode string
 
 const (
-	AuthModeOAuth2Bearer AuthMode = "oauth2_bearer"
+	AuthModeOAuth2Bearer AuthMode = "oauth2_bearer" //nolint:gosec // G101: auth mode enum identifier, not a credential
 	AuthModeAPIKey       AuthMode = "api_key"
 )
 
@@ -111,6 +111,101 @@ func LoadTrackerConfig(path string) (TrackerConfig, error) {
 	}
 	cfg.Type = kind
 	return cfg, nil
+}
+
+// TrackerConfigOverrides carries CLI/caller overrides layered onto a loaded or
+// default [TrackerConfig].
+type TrackerConfigOverrides struct {
+	ConfigPath            string
+	Connector             string
+	Repo                  string
+	APIBase               string
+	Endpoint              string
+	TokenEnv              string
+	TokenEnvExplicit      bool
+	AuthMode              string
+	LinearTeamID          string
+	LinearProjectID       string
+	ComposioToolkit       string
+	ComposioAction        string
+	ComposioCommentAction string
+	ComposioListAction    string
+	ComposioEntityID      string
+	Version               string
+	Timeout               time.Duration
+}
+
+// ResolveConnectorKind determines the normalized connector type from a config
+// file path or explicit connector name.
+func ResolveConnectorKind(configPath, connector string) (ConnectorType, error) {
+	if strings.TrimSpace(configPath) != "" {
+		cfg, err := LoadTrackerConfig(configPath)
+		if err != nil {
+			return "", err
+		}
+		return cfg.Type, nil
+	}
+	return NormalizeConnectorType(connector)
+}
+
+// ResolveTrackerConfig loads a connector configuration (if ConfigPath is set),
+// merges CLI overrides, and resolves the runtime credential from the environment.
+func ResolveTrackerConfig(opts TrackerConfigOverrides) (TrackerConfig, error) {
+	cfg, err := loadBaseTrackerConfig(opts.ConfigPath, opts.Connector)
+	if err != nil {
+		return cfg, err
+	}
+	applyTrackerOverrides(&cfg, opts)
+	if strings.TrimSpace(cfg.TokenEnv) == "" {
+		cfg.TokenEnv = DefaultTokenEnv(cfg.Type)
+	}
+	cfg.Token = os.Getenv(cfg.TokenEnv)
+	if strings.TrimSpace(cfg.Token) == "" {
+		return cfg, fmt.Errorf("--apply requires a token in %s", cfg.TokenEnv)
+	}
+	cfg.Version = opts.Version
+	cfg.Timeout = opts.Timeout
+	return cfg, nil
+}
+
+func loadBaseTrackerConfig(configPath, connector string) (TrackerConfig, error) {
+	if strings.TrimSpace(configPath) != "" {
+		return LoadTrackerConfig(configPath)
+	}
+	kind, err := NormalizeConnectorType(connector)
+	if err != nil {
+		return TrackerConfig{}, err
+	}
+	return TrackerConfig{Type: kind}, nil
+}
+
+func applyTrackerOverrides(cfg *TrackerConfig, opts TrackerConfigOverrides) {
+	overrideIfNonEmpty(&cfg.Endpoint, opts.Endpoint)
+	if cfg.Type == ConnectorGitHub && strings.TrimSpace(cfg.Endpoint) == "" {
+		cfg.Endpoint = opts.APIBase
+	}
+	if v := strings.TrimSpace(opts.AuthMode); v != "" {
+		cfg.AuthMode = AuthMode(v)
+	}
+	if strings.TrimSpace(opts.Repo) != "" && cfg.Repo == "" {
+		cfg.Repo = strings.TrimSpace(opts.Repo)
+	}
+	overrideIfNonEmpty(&cfg.TeamID, opts.LinearTeamID)
+	overrideIfNonEmpty(&cfg.ProjectID, opts.LinearProjectID)
+	overrideIfNonEmpty(&cfg.Toolkit, opts.ComposioToolkit)
+	overrideIfNonEmpty(&cfg.Action, opts.ComposioAction)
+	overrideIfNonEmpty(&cfg.CommentAction, opts.ComposioCommentAction)
+	overrideIfNonEmpty(&cfg.ListAction, opts.ComposioListAction)
+	overrideIfNonEmpty(&cfg.EntityID, opts.ComposioEntityID)
+	if opts.TokenEnvExplicit {
+		overrideIfNonEmpty(&cfg.TokenEnv, opts.TokenEnv)
+	}
+}
+
+func overrideIfNonEmpty(dst *string, val string) {
+	if trimmed := strings.TrimSpace(val); trimmed != "" {
+		*dst = trimmed
+	}
 }
 
 // NewTracker constructs a dynamic [IssueTracker] for github, linear, or composio.

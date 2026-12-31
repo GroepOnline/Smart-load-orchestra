@@ -143,53 +143,74 @@ func Sync(ctx context.Context, tracker IssueTracker, insights []Insight, opts Sy
 	resolver, _ := tracker.(externalIDResolver)
 	known := map[int]map[string]bool{}
 	for _, insight := range insights {
-		item := SyncItem{Fingerprint: insight.Fingerprint}
 		if issue, ok := index[insight.Fingerprint]; ok {
-			item.IssueNumber = issue.Number
-			item.ExternalID = issue.ExternalID
-			if item.ExternalID == "" && resolver != nil {
-				item.ExternalID = resolver.ExternalID(issue.Number)
-			}
-			fresh, err := freshEvidence(ctx, tracker, issue, insight, known)
+			item, err := syncExistingInsight(ctx, tracker, resolver, issue, insight, opts.Render, known)
 			if err != nil {
 				return result, err
 			}
-			if len(fresh) == 0 {
+			if item.Action == ActionSkip {
 				result.Skipped++
-				item.Action = ActionSkip
-				result.Items = append(result.Items, item)
-				continue
+			} else {
+				result.Commented++
 			}
-			if _, err := tracker.CreateComment(ctx, issue.Number, insight.Comment(fresh, opts.Render)); err != nil {
-				return result, fmt.Errorf("comment on issue #%d: %w", issue.Number, err)
-			}
-			for _, id := range fresh {
-				known[issue.Number][id] = true
-			}
-			result.Commented++
-			item.Action = ActionComment
-			item.Evidence = len(fresh)
 			result.Items = append(result.Items, item)
 			continue
 		}
-		number, err := tracker.CreateIssue(ctx, insight.Title(), insight.Body(opts.Render), insight.Labels(append([]string{label}, opts.ExtraLabels...)))
+		item, err := createInsightItem(ctx, tracker, resolver, label, insight, opts)
 		if err != nil {
-			return result, fmt.Errorf("create insight issue: %w", err)
-		}
-		var extID string
-		if resolver != nil {
-			extID = resolver.ExternalID(number)
+			return result, err
 		}
 		result.Created++
-		item.Action = ActionCreate
-		item.IssueNumber = number
-		item.ExternalID = extID
-		item.Evidence = len(insight.Evidence)
 		result.Items = append(result.Items, item)
-		index[insight.Fingerprint] = ExistingIssue{Number: number, ExternalID: extID, Title: insight.Title()}
-		known[number] = evidenceSetFrom(insight.Evidence)
+		index[insight.Fingerprint] = ExistingIssue{Number: item.IssueNumber, ExternalID: item.ExternalID, Title: insight.Title()}
+		known[item.IssueNumber] = evidenceSetFrom(insight.Evidence)
 	}
 	return result, nil
+}
+
+func syncExistingInsight(ctx context.Context, tracker IssueTracker, resolver externalIDResolver, issue ExistingIssue, insight Insight, render RenderContext, known map[int]map[string]bool) (SyncItem, error) {
+	item := SyncItem{
+		Fingerprint: insight.Fingerprint,
+		IssueNumber: issue.Number,
+		ExternalID:  resolveExternalID(resolver, issue.Number, issue.ExternalID),
+	}
+	fresh, err := freshEvidence(ctx, tracker, issue, insight, known)
+	if err != nil {
+		return item, err
+	}
+	if len(fresh) == 0 {
+		item.Action = ActionSkip
+		return item, nil
+	}
+	if _, err := tracker.CreateComment(ctx, issue.Number, insight.Comment(fresh, render)); err != nil {
+		return item, fmt.Errorf("comment on issue #%d: %w", issue.Number, err)
+	}
+	for _, id := range fresh {
+		known[issue.Number][id] = true
+	}
+	item.Action = ActionComment
+	item.Evidence = len(fresh)
+	return item, nil
+}
+
+func createInsightItem(ctx context.Context, tracker IssueTracker, resolver externalIDResolver, label string, insight Insight, opts SyncOptions) (SyncItem, error) {
+	item := SyncItem{Fingerprint: insight.Fingerprint}
+	number, err := tracker.CreateIssue(ctx, insight.Title(), insight.Body(opts.Render), insight.Labels(append([]string{label}, opts.ExtraLabels...)))
+	if err != nil {
+		return item, fmt.Errorf("create insight issue: %w", err)
+	}
+	item.Action = ActionCreate
+	item.IssueNumber = number
+	item.ExternalID = resolveExternalID(resolver, number, "")
+	item.Evidence = len(insight.Evidence)
+	return item, nil
+}
+
+func resolveExternalID(resolver externalIDResolver, number int, existing string) string {
+	if existing != "" || resolver == nil {
+		return existing
+	}
+	return resolver.ExternalID(number)
 }
 
 func freshEvidence(ctx context.Context, tracker IssueTracker, issue ExistingIssue, insight Insight, cache map[int]map[string]bool) ([]string, error) {
