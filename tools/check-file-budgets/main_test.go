@@ -31,6 +31,15 @@ func TestIsCheckedBudgetFile(t *testing.T) {
 		{".cursor/skills/verify-chef-orchestrator/scripts/verify-smoke.sh", true},
 		{"tests/integration/testdata/m7_valkey_failover.sh", true},
 		{"top-level.sh", true},
+		{"internal/redisstore/lua/control_job_admission_create.lua", true},
+		{"internal/redisstore/lua/lib/concurrency_identity.lua", true},
+		{"internal/authstore/lua/auth_revocation_revoke_jti.lua", true},
+		{"packages/orchestra-sdk/src/index.ts", true},
+		{"packages/orchestra-sdk/src/dpop.ts", true},
+		{"packages/orchestra-sdk/src/generated.ts", false},
+		{"packages/orchestra-sdk/src/generated-control.ts", false},
+		{"packages/orchestra-sdk/tests/orchestra-sdk.test.mjs", false},
+		{"other/src/index.ts", false},
 		{"internal/domain/validate_test.go", false},
 		{"internal/httpapi/control/server.gen.go", false},
 		{"internal/httpapi/control/types_gen.go", false},
@@ -57,6 +66,8 @@ func TestIsCheckedTestBudgetFile(t *testing.T) {
 		{"tests/architecture_test.go", true},
 		{"tests/conformance/checks_test.go", true},
 		{"./internal/redisstore/entity_store_test.go", true},
+		{"packages/orchestra-sdk/tests/orchestra-sdk.test.mjs", true},
+		{"packages/orchestra-sdk/src/index.ts", false},
 		{"internal/httpapi/control/adapter_crud_gen_test.go", false},
 		{"internal/httpapi/control/transport.gen_test.go", false},
 		{"internal/domain/validate.go", false},
@@ -100,9 +111,9 @@ func TestValidate(t *testing.T) {
 	}{
 		{
 			name:     "all within default budget",
-			counts:   map[string]int{"internal/a/a.go": 500, "cmd/b/b.go": 120, "scripts/ok.sh": 45},
+			counts:   map[string]int{"internal/a/a.go": 500, "cmd/b/b.go": 120, "scripts/ok.sh": 45, "internal/redisstore/lua/ok.lua": 80, "packages/orchestra-sdk/src/index.ts": 480},
 			baseline: map[string]int{},
-			wantOut:  "OK: 3 tracked files (2 Go, 1 shell) within 500-line budget (0 ratcheted)",
+			wantOut:  "OK: 5 tracked files (2 Go, 1 shell, 1 Lua, 1 TS) within 500-line budget (0 ratcheted)",
 		},
 		{
 			name:     "unratcheted file exceeds default cap",
@@ -115,7 +126,7 @@ func TestValidate(t *testing.T) {
 			name:     "ratcheted file matches cap",
 			counts:   map[string]int{"internal/a/legacy.go": 720},
 			baseline: map[string]int{"internal/a/legacy.go": 720},
-			wantOut:  "OK: 1 tracked files (1 Go, 0 shell) within 500-line budget (1 ratcheted)",
+			wantOut:  "OK: 1 tracked files (1 Go, 0 shell, 0 Lua, 0 TS) within 500-line budget (1 ratcheted)",
 		},
 		{
 			name:     "ratcheted file grows past cap",
@@ -182,6 +193,10 @@ func TestRunEndToEnd(t *testing.T) {
 	writeLines(t, filepath.Join(dir, "tests/conformance/harness_test.go"), 920)
 	writeLines(t, filepath.Join(dir, "scripts/legacy.sh"), 530)
 	writeLines(t, filepath.Join(dir, ".agents/skills/demo/scripts/check.sh"), 25)
+	writeLines(t, filepath.Join(dir, "internal/redisstore/lua/admit.lua"), 120)
+	writeLines(t, filepath.Join(dir, "packages/orchestra-sdk/src/index.ts"), 200)
+	writeLines(t, filepath.Join(dir, "packages/orchestra-sdk/src/generated-control.ts"), 900)
+	writeLines(t, filepath.Join(dir, "packages/orchestra-sdk/tests/sdk.test.mjs"), 150)
 
 	baselinePath := filepath.Join(dir, "tools/check-file-budgets/baseline.json")
 	if err := os.MkdirAll(filepath.Dir(baselinePath), 0o755); err != nil {
@@ -199,12 +214,39 @@ func TestRunEndToEnd(t *testing.T) {
 
 	var out bytes.Buffer
 	checkError(t, run([]string{"--root", dir}, &out), "")
-	if !strings.Contains(out.String(), "OK: 5 tracked files (3 Go, 2 shell) within 500-line budget (3 ratcheted)") {
+	if !strings.Contains(out.String(), "OK: 7 tracked files (3 Go, 2 shell, 1 Lua, 1 TS) within 500-line budget (3 ratcheted)") {
 		t.Fatalf("unexpected output: %q", out.String())
 	}
-	if !strings.Contains(out.String(), "OK: 2 tracked test files within 800-line budget (1 ratcheted)") {
+	if !strings.Contains(out.String(), "OK: 3 tracked test files within 800-line budget (1 ratcheted)") {
 		t.Fatalf("unexpected test output: %q", out.String())
 	}
+
+	// Grow Lua script past 500-line default budget -> fails.
+	writeLines(t, filepath.Join(dir, "internal/redisstore/lua/admit.lua"), 501)
+	out.Reset()
+	checkError(t, run([]string{"--root", dir}, &out), "1 violation(s)")
+	if !strings.Contains(out.String(), "internal/redisstore/lua/admit.lua: 501 lines exceeds default budget of 500") {
+		t.Fatalf("expected Lua budget failure, got %q", out.String())
+	}
+	writeLines(t, filepath.Join(dir, "internal/redisstore/lua/admit.lua"), 120)
+
+	// Grow hand-written SDK TS file past 500-line default budget -> fails.
+	writeLines(t, filepath.Join(dir, "packages/orchestra-sdk/src/index.ts"), 501)
+	out.Reset()
+	checkError(t, run([]string{"--root", dir}, &out), "1 violation(s)")
+	if !strings.Contains(out.String(), "packages/orchestra-sdk/src/index.ts: 501 lines exceeds default budget of 500") {
+		t.Fatalf("expected TS SDK budget failure, got %q", out.String())
+	}
+	writeLines(t, filepath.Join(dir, "packages/orchestra-sdk/src/index.ts"), 200)
+
+	// Grow SDK mjs test file past 800-line default budget -> fails.
+	writeLines(t, filepath.Join(dir, "packages/orchestra-sdk/tests/sdk.test.mjs"), 801)
+	out.Reset()
+	checkError(t, run([]string{"--root", dir}, &out), "1 violation(s)")
+	if !strings.Contains(out.String(), "packages/orchestra-sdk/tests/sdk.test.mjs: 801 lines exceeds default budget of 800") {
+		t.Fatalf("expected SDK test budget failure, got %q", out.String())
+	}
+	writeLines(t, filepath.Join(dir, "packages/orchestra-sdk/tests/sdk.test.mjs"), 150)
 
 	// Grow unratcheted test file past 800-line default budget -> fails.
 	writeLines(t, filepath.Join(dir, "internal/ok/small_test.go"), 801)
@@ -382,30 +424,26 @@ func TestValidateASTBudgets(t *testing.T) {
 		}
 	})
 
-	t.Run("struct exact ratchet passes, loose and stale fail", func(t *testing.T) {
+	t.Run("struct baseline exemptions are forbidden", func(t *testing.T) {
 		b := base
 		b.Structs = map[string]structBudget{
-			"internal/a:Exact":   {Fields: 28, SyncPrimitives: 0, Methods: 0},
-			"internal/a:Loose":   {Fields: 30, SyncPrimitives: 0, Methods: 0},
+			"internal/a:Exempt":  {Fields: 28, SyncPrimitives: 0, Methods: 0},
 			"internal/a:Cleaned": {Fields: 28, SyncPrimitives: 0, Methods: 0},
 			"internal/a:Stale":   {Fields: 30, SyncPrimitives: 0, Methods: 0},
 		}
 		scanned := astScanResult{
 			Structs: []structMetric{
-				{Key: "internal/a:Exact", File: "internal/a/a.go", Line: 5, Fields: 28, IsStruct: true},
-				{Key: "internal/a:Loose", File: "internal/a/a.go", Line: 40, Fields: 27, IsStruct: true},
+				{Key: "internal/a:Exempt", File: "internal/a/a.go", Line: 5, Fields: 28, IsStruct: true},
 				{Key: "internal/a:Cleaned", File: "internal/a/a.go", Line: 80, Fields: 10, IsStruct: true},
 			},
 		}
 		v := validateASTBudgets(scanned, b)
 		joined := strings.Join(v, "\n")
-		if strings.Contains(joined, "internal/a:Exact") {
-			t.Fatalf("unexpected violation for exact ratchet:\n%s", joined)
-		}
 		for _, want := range []string{
-			"loose-struct-baseline internal/a:Loose",
-			"loose-struct-baseline internal/a:Cleaned",
-			"stale-struct-baseline internal/a:Stale",
+			"struct-fields internal/a:Exempt",
+			"forbidden-struct-baseline internal/a:Exempt",
+			"forbidden-struct-baseline internal/a:Cleaned",
+			"forbidden-struct-baseline internal/a:Stale",
 		} {
 			if !strings.Contains(joined, want) {
 				t.Fatalf("missing %q in violations:\n%s", want, joined)

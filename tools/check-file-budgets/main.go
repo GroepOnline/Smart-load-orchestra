@@ -44,10 +44,19 @@ func isUnderTrackedGoRoot(p string) bool {
 	return false
 }
 
+const (
+	orchestraSDKSrcPrefix   = "packages/orchestra-sdk/src/"
+	orchestraSDKTestsPrefix = "packages/orchestra-sdk/tests/"
+)
+
 func isCheckedBudgetFile(relPath string) bool {
 	p := filepath.ToSlash(strings.TrimPrefix(relPath, "./"))
-	if strings.HasSuffix(p, ".sh") {
+	if strings.HasSuffix(p, ".sh") || strings.HasSuffix(p, ".lua") {
 		return true
+	}
+	if strings.HasPrefix(p, orchestraSDKSrcPrefix) && strings.HasSuffix(p, ".ts") {
+		base := filepath.Base(p)
+		return !strings.HasPrefix(base, "generated")
 	}
 	if !strings.HasSuffix(p, ".go") {
 		return false
@@ -60,6 +69,9 @@ func isCheckedBudgetFile(relPath string) bool {
 
 func isCheckedTestBudgetFile(relPath string) bool {
 	p := filepath.ToSlash(strings.TrimPrefix(relPath, "./"))
+	if strings.HasPrefix(p, orchestraSDKTestsPrefix) && strings.HasSuffix(p, ".mjs") {
+		return true
+	}
 	if !strings.HasSuffix(p, "_test.go") {
 		return false
 	}
@@ -105,7 +117,7 @@ func loadBaselineFile(path string) (baselineFile, error) {
 
 func listTrackedFiles(root string) ([]string, []string, error) {
 	args := append([]string{"-C", root, "ls-files", "-z", "--"}, trackedGoRoots...)
-	args = append(args, "*.sh")
+	args = append(args, "*.sh", "*.lua", "packages/orchestra-sdk/src", "packages/orchestra-sdk/tests")
 	cmd := exec.CommandContext(context.Background(), "git", args...) //nolint:gosec // internal developer tool invokes controlled subprocess
 	out, err := cmd.Output()
 	if err != nil {
@@ -218,15 +230,28 @@ func writeViolations(out io.Writer, violations []string, label string) error {
 	return fmt.Errorf("%s check failed with %d violation(s)", label, len(violations))
 }
 
-func countByKind(names []string) (goCount, shCount int) {
+type fileKindCounts struct {
+	goCount  int
+	shCount  int
+	luaCount int
+	tsCount  int
+}
+
+func countByKind(names []string) fileKindCounts {
+	var c fileKindCounts
 	for _, rel := range names {
-		if strings.HasSuffix(rel, ".sh") {
-			shCount++
-		} else {
-			goCount++
+		switch {
+		case strings.HasSuffix(rel, ".sh"):
+			c.shCount++
+		case strings.HasSuffix(rel, ".lua"):
+			c.luaCount++
+		case strings.HasSuffix(rel, ".ts"):
+			c.tsCount++
+		default:
+			c.goCount++
 		}
 	}
-	return goCount, shCount
+	return c
 }
 
 func validateAll(out io.Writer, counts map[string]int, astScanned astScanResult, b baselineFile, maxLines int) error {
@@ -235,9 +260,9 @@ func validateAll(out io.Writer, counts map[string]int, astScanned astScanResult,
 	if len(violations) > 0 {
 		return writeViolations(out, violations, "budget")
 	}
-	goCount, shCount := countByKind(names)
-	_, err := fmt.Fprintf(out, "OK: %d tracked files (%d Go, %d shell) within %d-line budget (%d ratcheted); %d funcs (%d ratcheted), %d types (%d ratcheted)\n",
-		len(counts), goCount, shCount, maxLines, len(b.Files),
+	kinds := countByKind(names)
+	_, err := fmt.Fprintf(out, "OK: %d tracked files (%d Go, %d shell, %d Lua, %d TS) within %d-line budget (%d ratcheted); %d funcs (%d ratcheted), %d types (%d ratcheted)\n",
+		len(counts), kinds.goCount, kinds.shCount, kinds.luaCount, kinds.tsCount, maxLines, len(b.Files),
 		len(astScanned.Funcs), len(b.Functions), len(astScanned.Structs), len(b.Structs))
 	return err
 }

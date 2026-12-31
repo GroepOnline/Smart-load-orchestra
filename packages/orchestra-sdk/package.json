@@ -17,6 +17,7 @@
     "README.md"
   ],
   "scripts": {
+    "lint": "biome check src tests",
     "build": "tsc -p tsconfig.json",
     "test": "npm run build && node --test tests/*.test.mjs",
     "prepack": "npm run build"
@@ -33,6 +34,7 @@
     "registry": "https://npm.pkg.github.com"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.12",
     "typescript": "5.8.3"
   },
   "license": "UNLICENSED"

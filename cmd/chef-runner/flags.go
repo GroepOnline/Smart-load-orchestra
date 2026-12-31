@@ -31,16 +31,7 @@ func registerOAuthFlags(fs *flag.FlagSet) oauthFlags {
 	}
 }
 
-type runnerFlags struct {
-	showVersion            *bool
-	checkPSI               *bool
-	validateTimers         *bool
-	runAttempt             *string
-	runNext                *bool
-	daemonMode             *bool
-	enroll                 enrollFlags
-	artifacts              artifactFlags
-	oauth                  oauthFlags
+type derivationFlags struct {
 	deriveJobCommand       *bool
 	workspaceRoot          *string
 	gitBaseURL             *string
@@ -56,25 +47,46 @@ type runnerFlags struct {
 	sandboxToolchainRoots  *string
 	localCacheRoot         *string
 	localCacheQuotaBytes   *int64
-	psiRoot                *string
-	timersJSON             *string
-	timersFile             *string
-	hbMS                   *int64
-	acceptMS               *int64
-	runningMS              *int64
-	reaperMS               *int64
-	failoverMS             *int64
-	marginMS               *int64
-	outputDrainMS          *int64
-	bufferBytes            *int64
-	nodeResponseBytes      *int64
-	nodeEndpoints          *string
-	systemID               *string
-	tokenFile              *string
-	cpuMillis              *int64
-	memoryBytes            *int64
-	diskBytes              *int64
-	availableSlots         *int64
+}
+
+type timerFlags struct {
+	timersJSON        *string
+	timersFile        *string
+	hbMS              *int64
+	acceptMS          *int64
+	runningMS         *int64
+	reaperMS          *int64
+	failoverMS        *int64
+	marginMS          *int64
+	outputDrainMS     *int64
+	bufferBytes       *int64
+	nodeResponseBytes *int64
+}
+
+type nodeFlags struct {
+	nodeEndpoints  *string
+	systemID       *string
+	tokenFile      *string
+	cpuMillis      *int64
+	memoryBytes    *int64
+	diskBytes      *int64
+	availableSlots *int64
+}
+
+type runnerFlags struct {
+	showVersion    *bool
+	checkPSI       *bool
+	validateTimers *bool
+	runAttempt     *string
+	runNext        *bool
+	daemonMode     *bool
+	psiRoot        *string
+	enroll         enrollFlags
+	artifacts      artifactFlags
+	oauth          oauthFlags
+	derivationFlags
+	timerFlags
+	nodeFlags
 }
 
 func (f runnerFlags) oauthInput() oauthCLIInput {

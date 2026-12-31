@@ -431,13 +431,17 @@ type AttemptJob struct {
 	ToolchainBindings []domain.ToolchainBinding `json:"toolchain_bindings,omitempty"`
 }
 
+type attemptState struct {
+	budgetAction    string
+	cancelRequested bool
+	budgetID        *string // Nil denotes a legacy attempt without reservation ownership.
+	claimedAtMs     int64
+	renewedAtMs     int64
+	reconciledAtMs  int64
+}
+
 type Attempt struct {
-	budgetAction       string
-	cancelRequested    bool
-	budgetID           *string // Nil denotes a legacy attempt without reservation ownership.
-	claimedAtMs        int64
-	renewedAtMs        int64
-	reconciledAtMs     int64
+	attemptState
 	ID                 string               `json:"id"`
 	JobID              string               `json:"job_id"`
 	SystemID           string               `json:"system_id"`
