@@ -121,7 +121,7 @@ jobs:
           kept_json=$(printf '%s' "$caches_json" | jq --argjson del "$deleted_ids" '[.[] | select(.id as $id | ($del | index($id)) | not)]')
           dup_ids=$(printf '%s' "$kept_json" | jq -r --arg dref "$default_ref" '
             [ .[] | select((.ref // "") == $dref)
-              | . + { fam: ((.key // "") | gsub("-[0-9a-f]{7,}"; "") | gsub("-[0-9]{6,}(-[0-9]+)?$"; "")) }
+              | . + { fam: ((.key // "") | sub("-[0-9]{6,}(-[0-9]+)?$"; "") | sub("-[0-9a-f]{7,}$"; "")) }
             ]
             | group_by(.fam)
             | map(sort_by(.created_at // "") | reverse | .[1:][])
