@@ -30,7 +30,7 @@ func validateJobKindImmutable(prev, next domain.Job) error {
 // activateApprovalGate transitions a ready approval_gate Job from queued to
 // awaiting_approval, creates its deterministic pending Approval record, and
 // emits job.awaiting_approval without dispatching to any runner pool.
-func (s *jobGraphService) activateApprovalGate(ctx context.Context, job domain.Job) (bool, error) {
+func (s *approvalGateService) activateApprovalGate(ctx context.Context, job domain.Job) (bool, error) {
 	if !job.IsApprovalGate() {
 		return false, nil
 	}
@@ -56,7 +56,7 @@ func (s *jobGraphService) activateApprovalGate(ctx context.Context, job domain.J
 	return transitioned, nil
 }
 
-func (s *jobGraphService) transitionApprovalGateToAwaiting(ctx context.Context, job domain.Job) (domain.Job, bool, error) {
+func (s *approvalGateService) transitionApprovalGateToAwaiting(ctx context.Context, job domain.Job) (domain.Job, bool, error) {
 	if job.State != domain.JobQueued {
 		return job, false, nil
 	}
@@ -83,7 +83,7 @@ func (s *jobGraphService) transitionApprovalGateToAwaiting(ctx context.Context, 
 	return reloaded, false, nil
 }
 
-func (s *approvalService) ensureApprovalGatePendingApproval(ctx context.Context, jobID string) (string, error) {
+func (s *approvalGateService) ensureApprovalGatePendingApproval(ctx context.Context, jobID string) (string, error) {
 	approvalID := approvalGateApprovalID(jobID)
 	now := s.svc.nowUTC()
 	pending := domain.Approval{
@@ -128,7 +128,7 @@ func (s *approvalService) ensureApprovalGatePendingApproval(ctx context.Context,
 	return approvalID, nil
 }
 
-func (s *approvalService) validateApprovalGateDecision(ctx context.Context, approval domain.Approval) error {
+func (s *approvalGateService) validateApprovalGateDecision(ctx context.Context, approval domain.Approval) error {
 	if approval.Action != domain.ApprovalJobGate {
 		return nil
 	}
@@ -160,7 +160,7 @@ func approvalGateTargetTransition(status domain.ApprovalStatus) (domain.JobEvent
 // awaiting_approval to succeeded or cancelled after its Approval decision has
 // committed. PutJob atomically marks {tenant:ctl-job}:idx:deps_dirty so
 // ReconcileJobDependencies wakes or cancels downstream dependents.
-func (s *approvalService) reconcileApprovalGateJobDecision(ctx context.Context, approval domain.Approval) error {
+func (s *approvalGateService) reconcileApprovalGateJobDecision(ctx context.Context, approval domain.Approval) error {
 	if approval.Action != domain.ApprovalJobGate {
 		return nil
 	}
@@ -203,7 +203,7 @@ func (s *approvalService) reconcileApprovalGateJobDecision(ctx context.Context, 
 // invalidateApprovalGatePendingApproval rejects any pending Approval record
 // bound to a directly cancelled approval_gate Job so a stale approval cannot
 // later transition the cancelled gate to succeeded.
-func (s *approvalService) invalidateApprovalGatePendingApproval(ctx context.Context, jobID string) error {
+func (s *approvalGateService) invalidateApprovalGatePendingApproval(ctx context.Context, jobID string) error {
 	approvalID := approvalGateApprovalID(jobID)
 	const maxCASAttempts = 3
 	for range maxCASAttempts {
