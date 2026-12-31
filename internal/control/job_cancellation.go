@@ -35,9 +35,12 @@ func (s *jobLifecycleService) syncCancelledJobProjection(ctx context.Context, pr
 }
 
 func (s *jobLifecycleService) cancellationAttemptID(ctx context.Context, jobID string) string {
-	if reader, ok := s.svc.deps.Aux.(interface {
-		LatestJobAttemptID(ctx context.Context, jobID string) (string, bool, error)
-	}); ok {
+	if reader, ok := s.svc.deps.Entities.(jobAttemptLatestReader); ok {
+		if latest, found, err := reader.LatestJobAttemptID(ctx, jobID); err == nil && found && latest != "" {
+			return latest
+		}
+	}
+	if reader, ok := s.svc.deps.Aux.(jobAttemptLatestReader); ok {
 		if latest, found, err := reader.LatestJobAttemptID(ctx, jobID); err == nil && found && latest != "" {
 			return latest
 		}
@@ -84,7 +87,8 @@ func (s *jobLifecycleService) activateCommittedCancellation(ctx context.Context,
 		// Post-commit activation is best-effort here because concurrent dispatch runs
 		// activateCancellationAfterDispatch and node lifecycle reconciliation enforces
 		// canonical JobCancelled convergence on any live attempt.
-		_, _ = s.svc.deps.Attempts.ActivateAttemptCancellation(ctx, job.PoolID, dispatchAttemptID(job.ID), job.ID, s.svc.deps.AttemptPin)
+		attID := s.svc.cancellationAttemptID(ctx, job.ID)
+		_, _ = s.svc.deps.Attempts.ActivateAttemptCancellation(ctx, job.PoolID, attID, job.ID, s.svc.deps.AttemptPin)
 	}
 	_, _ = s.svc.deps.Aux.WakeSchedulesForJob(ctx, job.ID)
 }

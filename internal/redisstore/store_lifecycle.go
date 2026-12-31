@@ -290,16 +290,28 @@ func (s *Store) BudgetRelease(ctx context.Context, budgetID, resvID string, pin 
 }
 
 // ReapExpiredReservations releases reservations expired at the clock's now and
-// returns how many were released.
+// returns how many were released. It probes {bud:<bid>}:resv_exp read-only
+// first so idle budgets avoid pinned EVALSHA and WAITAOF fsyncs.
 func (s *Store) ReapExpiredReservations(ctx context.Context, budgetID string, batch int, pin Pin) (int64, error) {
 	if batch < 1 {
 		return 0, ErrBadInput
+	}
+	if err := pin.Validate(); err != nil {
+		return 0, err
 	}
 	keys, err := budgetKeys(budgetID)
 	if err != nil {
 		return 0, err
 	}
-	reply, err := s.pin.Run(ctx, ReapExpiredReservations, keys[:3], []any{s.nowMs(), batch}, pin)
+	now := s.nowMs()
+	expired, err := s.pin.RangeByScore(ctx, keys[2], now, 1)
+	if err != nil {
+		return 0, err
+	}
+	if len(expired) == 0 {
+		return 0, nil
+	}
+	reply, err := s.pin.Run(ctx, ReapExpiredReservations, keys[:3], []any{now, batch}, pin)
 	if err != nil {
 		return 0, err
 	}

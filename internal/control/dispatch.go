@@ -41,6 +41,14 @@ func (s *dispatchService) dispatchAcceptedJobNewly(ctx context.Context, job doma
 	return s.svc.dispatchAcceptedJobForGeneration(ctx, job, policy, impactDecision, 0, nil)
 }
 
+func dispatchAllowedForPolicy(job domain.Job, policy domain.PlatformPolicy) bool {
+	if job.IsApprovalGate() {
+		return false
+	}
+	return policy.DispatchMode == domain.DispatchLive || policy.DispatchMode == domain.DispatchCanary ||
+		(policy.DispatchMode == domain.DispatchShadow && job.HandoffMode == domain.HandoffJITEphemeral)
+}
+
 func (s *dispatchService) dispatchAcceptedJobForAttempt(ctx context.Context, job domain.Job, policy domain.PlatformPolicy, impactDecision *impactDedupeDecision, attemptNumber int64) (bool, error) {
 	return s.svc.dispatchAcceptedJobForAttemptAndGeneration(ctx, job, policy, impactDecision, attemptNumber, 0, nil)
 }
@@ -51,19 +59,16 @@ func (s *dispatchService) dispatchAcceptedJobForGeneration(ctx context.Context, 
 }
 
 func (s *dispatchService) dispatchAcceptedJobForAttemptAndGeneration(ctx context.Context, job domain.Job, policy domain.PlatformPolicy, impactDecision *impactDedupeDecision, attemptNumber, generation int64, schedMeta *domain.TraceScheduling) (bool, error) {
-	if job.IsApprovalGate() {
-		return false, nil
-	}
-	dispatchMode := policy.DispatchMode
-	allowed := dispatchMode == domain.DispatchLive || dispatchMode == domain.DispatchCanary ||
-		(dispatchMode == domain.DispatchShadow && job.HandoffMode == domain.HandoffJITEphemeral)
-	if !allowed {
+	if !dispatchAllowedForPolicy(job, policy) {
 		return false, nil
 	}
 	if policy.ID == "" {
 		return false, notFound("platform policy not configured", redisstore.ErrNotFound)
 	}
-	attemptID := dispatchAttemptIDForAttemptAndGeneration(job.ID, attemptNumber, generation)
+	attemptID, err := dispatchAttemptIDForAttemptAndGeneration(job.ID, attemptNumber, generation)
+	if err != nil {
+		return false, translateError(err)
+	}
 	traceID := dispatchTraceIDForAttemptAndGeneration(job.ID, attemptNumber, generation)
 	if recovered, ok, err := s.svc.recoverDispatchPlanForGeneration(ctx, job.ID, attemptID, traceID); err != nil {
 		return false, err
@@ -80,7 +85,7 @@ func (s *dispatchService) dispatchAcceptedJobForAttemptAndGeneration(ctx context
 	if err := s.svc.persistDispatch(ctx, job, plan); err != nil {
 		return false, err
 	}
-	if err := s.svc.activateCancellationAfterDispatch(ctx, job.ID); err != nil {
+	if err := s.svc.activateCancellationAfterDispatch(ctx, job.ID, plan.attempt.ID); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -116,11 +121,15 @@ func dispatchTraceIDForAttemptAndGeneration(jobID string, attemptNumber, generat
 	return dispatchTraceIDForGeneration(jobID, generation)
 }
 
-func dispatchAttemptIDForAttemptAndGeneration(jobID string, attemptNumber, generation int64) string {
+func dispatchAttemptIDForAttemptAndGeneration(jobID string, attemptNumber, generation int64) (string, error) {
 	if generation <= 0 {
-		return dispatchAttemptID(jobID, attemptNumber)
+		return dispatchAttemptID(jobID, attemptNumber), nil
 	}
-	return dispatchAttemptIDForGeneration(jobID, generation)
+	if attemptNumber <= 1 {
+		return dispatchAttemptIDForGeneration(jobID, generation)
+	}
+	baseID := dispatchAttemptID(jobID, attemptNumber)
+	return domain.DeterministicGenerationEntityID(domain.KindAttempt, baseID, generation, "dispatch", "attempt", jobID)
 }
 
 func (s *dispatchService) prepareDispatch(ctx context.Context, job domain.Job, policy domain.PlatformPolicy, impact *impactDedupeDecision) (dispatchPlan, error) {
@@ -151,7 +160,10 @@ func (s *dispatchService) prepareDispatchForAttemptAndGeneration(ctx context.Con
 	}
 	plan.trace, plan.traceRaw, plan.traceUpdateRev = trace, raw, updateRev
 	plan.acceptTTL = time.Duration(policy.AcceptTTLMs) * time.Millisecond
-	attemptID := dispatchAttemptIDForAttemptAndGeneration(job.ID, attemptNumber, generation)
+	attemptID, err := dispatchAttemptIDForAttemptAndGeneration(job.ID, attemptNumber, generation)
+	if err != nil {
+		return plan, translateError(err)
+	}
 	plan.attempt, err = s.svc.prepareDispatchAttemptForGeneration(ctx, job, attemptID, systemID, profile.PreferredIsolationOrder[0], trace.CreatedAt.Add(plan.acceptTTL).UnixMilli(), trace.Traceparent, trace.Tracestate)
 	return plan, err
 }

@@ -3,16 +3,22 @@ package domain
 import (
 	"crypto/sha256"
 	"encoding/binary"
+	"fmt"
 	"hash"
 	"strconv"
+	"strings"
 )
+
+func writeLengthPrefixed(h hash.Hash, part string) {
+	var size [8]byte
+	binary.BigEndian.PutUint64(size[:], uint64(len(part)))
+	_, _ = h.Write(size[:])
+	_, _ = h.Write([]byte(part))
+}
 
 func writeDeterministicHashParts(h hash.Hash, parts ...string) {
 	for _, part := range parts {
-		var size [8]byte
-		binary.BigEndian.PutUint64(size[:], uint64(len(part)))
-		_, _ = h.Write(size[:])
-		_, _ = h.Write([]byte(part))
+		writeLengthPrefixed(h, part)
 	}
 }
 
@@ -60,4 +66,45 @@ func DeterministicNumberedEntityID(kind EntityKind, seq int64, baseParts ...stri
 	var seqSum [32]byte
 	copy(seqSum[:], h.Sum(nil))
 	return encodeDeterministicULID(kind, baseMs+(seq-1), seqSum[8:18])
+}
+
+// DeterministicGenerationEntityID derives a stable, lexicographically monotonic
+// canonical entity ID for generation >= 0 relative to baseID (generation 0).
+// Generation 0 returns baseID unchanged; generations >= 1 advance the 48-bit
+// ULID timestamp by generation (guarded against 48-bit overflow) and populate
+// the lower 80 bits from SHA-256 over baseID, generation, and parts.
+func DeterministicGenerationEntityID(kind EntityKind, baseID string, generation int64, parts ...string) (string, error) {
+	if err := ValidateEntityID(kind, baseID); err != nil {
+		return "", err
+	}
+	if generation < 0 {
+		return "", fmt.Errorf("%w: generation %d must be non-negative", ErrInvalidULID, generation)
+	}
+	if generation == 0 {
+		return baseID, nil
+	}
+	body, _ := strings.CutPrefix(baseID, kind.Prefix()+"_")
+	baseULID, err := ParseULID(body)
+	if err != nil {
+		return "", err
+	}
+	baseMs := baseULID.timestampMs()
+	if generation > ulidMaxTimeMs-baseMs {
+		return "", fmt.Errorf("%w: generation %d overflows 48-bit ULID timestamp", ErrInvalidULID, generation)
+	}
+	ms := baseMs + generation
+	h := sha256.New()
+	writeLengthPrefixed(h, baseID)
+	writeLengthPrefixed(h, strconv.FormatInt(generation, 10))
+	for _, part := range parts {
+		writeLengthPrefixed(h, part)
+	}
+	sum := h.Sum(nil)
+	var entropy [ulidEntropyLen]byte
+	copy(entropy[:], sum[8:18])
+	u, err := NewULID(ms, entropy)
+	if err != nil {
+		return "", err
+	}
+	return kind.Prefix() + "_" + u.String(), nil
 }

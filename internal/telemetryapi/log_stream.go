@@ -169,41 +169,6 @@ func enqueueBoundedLogWakeup(out chan logStreamWakeup, w logStreamWakeup) bool {
 	}
 }
 
-func startBoundedLogPushPump(ctx context.Context, sub redisstore.PushSubscription, queueSize int) (<-chan logStreamWakeup, func()) {
-	if queueSize < 1 {
-		queueSize = 1
-	}
-	out := make(chan logStreamWakeup, queueSize)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		defer close(out)
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case msg, ok := <-sub.Channel():
-				if !ok {
-					trySendLogWakeup(out, logStreamWakeup{subErr: true})
-					return
-				}
-				if !enqueueBoundedLogWakeup(out, decodeLogWakeup(msg.Payload)) {
-					return
-				}
-			case err, ok := <-sub.Err():
-				if err != nil || !ok {
-					trySendLogWakeup(out, logStreamWakeup{subErr: true})
-				}
-				return
-			}
-		}
-	}()
-	return out, func() {
-		_ = sub.Close()
-		<-done
-	}
-}
-
 func (t *transport) StreamAttemptLogs(w http.ResponseWriter, r *http.Request, attId string, params telemetryhttp.StreamAttemptLogsParams) {
 	(&attemptLogStreamer{svc: t.svc, sse: t.sse}).stream(w, r, attId, params)
 }
@@ -245,10 +210,8 @@ func (s *attemptLogStreamer) stream(w http.ResponseWriter, r *http.Request, attI
 	)
 	if s.svc.deps.Push != nil {
 		if chName, chErr := redisstore.PoolAttemptLogChannel(poolID, attId); chErr == nil {
-			if sub, subErr := s.svc.deps.Push.Subscribe(r.Context(), chName); subErr == nil {
-				wakeCh, stopPush = startBoundedLogPushPump(r.Context(), sub, s.sse.SubscriberQueueSize())
-				reconcile = pushReconcileInterval(pollInterval)
-			}
+			wakeCh, stopPush = startReconnectingLogPushPump(r.Context(), s.svc.deps.Push, chName, pollInterval, s.sse.SubscriberQueueSize())
+			reconcile = pushReconcileInterval(pollInterval)
 		}
 	}
 	if stopPush != nil {
