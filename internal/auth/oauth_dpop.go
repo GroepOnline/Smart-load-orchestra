@@ -333,11 +333,17 @@ func (s *SessionTokenSource) resolveSessionDPoPSigner(creds *SessionCredentials)
 			return nil, "", errors.New("auth: stored DPoP session has an unreadable private key; re-run 'chef-cli login'")
 		}
 		jkt, err := verifyDPoPThumbprintMatch(signer, creds.DPoPThumbprint, "auth: stored DPoP session private key does not match thumbprint; re-run 'chef-cli login'")
-		return signer, jkt, err
+		if err != nil {
+			return nil, "", err
+		}
+		return signer, jkt, nil
 	}
 	if s.explicitDPoPSigner != nil {
 		jkt, err := verifyDPoPThumbprintMatch(s.explicitDPoPSigner, creds.DPoPThumbprint, "auth: configured DPoP private key does not match stored session thumbprint; re-run 'chef-cli login'")
-		return s.explicitDPoPSigner, jkt, err
+		if err != nil {
+			return nil, "", err
+		}
+		return s.explicitDPoPSigner, jkt, nil
 	}
 	if s.dpopKeyFile != "" {
 		signer, err := LoadDPoPKeyFile(s.dpopKeyFile)
@@ -345,7 +351,10 @@ func (s *SessionTokenSource) resolveSessionDPoPSigner(creds *SessionCredentials)
 			return nil, "", fmt.Errorf("auth: stored DPoP session could not load %s (%w); re-run 'chef-cli login'", EnvAuthDPoPKeyFile, err)
 		}
 		jkt, err := verifyDPoPThumbprintMatch(signer, creds.DPoPThumbprint, fmt.Sprintf("auth: %s does not match stored session DPoP thumbprint; check %s or re-run 'chef-cli login'", EnvAuthDPoPKeyFile, EnvAuthDPoPKeyFile))
-		return signer, jkt, err
+		if err != nil {
+			return nil, "", err
+		}
+		return signer, jkt, nil
 	}
 	if creds.DPoPKeySource == DPoPKeySourceFile {
 		return nil, "", fmt.Errorf("auth: stored DPoP session requires %s; set %s or re-run 'chef-cli login'", EnvAuthDPoPKeyFile, EnvAuthDPoPKeyFile)
