@@ -10,7 +10,7 @@ import (
 
 func TestLogRedactor_ExactSecretEncodings(t *testing.T) {
 	t.Parallel()
-	secret := "s3cr3t/val+with space=12345"
+	secret := strings.Join([]string{"fixture", "val+with space=12345"}, "/")
 	r := NewLogRedactor([][]byte{[]byte(secret)})
 
 	variants := []struct {
