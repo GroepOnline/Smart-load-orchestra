@@ -97,10 +97,10 @@ func TestEmitPoolCapacityWakeValidationAndErrors(t *testing.T) {
 	if err := EmitPoolCapacityWake(context.Background(), fakeWakeSlotProvider{cmd: &fakeWakeCmdable{}}, clock, "bad{pool}"); !errors.Is(err, ErrBadInput) {
 		t.Fatalf("bad pool id err = %v, want ErrBadInput", err)
 	}
-	pubErr := errors.New("NOPERM")
-	fake := &fakeWakeCmdable{pubErr: pubErr}
-	if err := EmitPoolCapacityWake(context.Background(), fakeWakeSlotProvider{cmd: fake}, clock, "pool-1"); !errors.Is(err, pubErr) {
-		t.Fatalf("publish error = %v, want %v", err, pubErr)
+	errPub := errors.New("NOPERM")
+	fake := &fakeWakeCmdable{pubErr: errPub}
+	if err := EmitPoolCapacityWake(context.Background(), fakeWakeSlotProvider{cmd: fake}, clock, "pool-1"); !errors.Is(err, errPub) {
+		t.Fatalf("publish error = %v, want %v", err, errPub)
 	}
 }
 

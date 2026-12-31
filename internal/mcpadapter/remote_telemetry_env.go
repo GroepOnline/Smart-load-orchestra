@@ -2,6 +2,7 @@ package mcpadapter
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -11,7 +12,10 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/pkg/httpclient"
 )
 
-const defaultRemoteTelemetryTimeout = 10 * time.Second
+const (
+	defaultRemoteTelemetryTimeout = 10 * time.Second
+	maxRemoteTelemetryTimeoutMS   = math.MaxInt64 / int64(time.Millisecond)
+)
 
 // RemoteTelemetryEnvConfig supplies optional file-config fallbacks and client
 // identity for building a remote MCP telemetry forwarder from environment.
@@ -76,10 +80,13 @@ func NewRemoteTelemetryRequestFuncFromEnv(cfg RemoteTelemetryEnvConfig) (Request
 func resolveRemoteTelemetryTimeout(configTimeoutMS int64) (time.Duration, error) {
 	if raw := strings.TrimSpace(os.Getenv("CHEF_TELEMETRY_PLANE_TIMEOUT_MS")); raw != "" {
 		ms, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || ms < 1 {
-			return 0, fmt.Errorf("invalid CHEF_TELEMETRY_PLANE_TIMEOUT_MS %q: expected positive integer milliseconds", raw)
+		if err != nil || ms < 1 || ms > maxRemoteTelemetryTimeoutMS {
+			return 0, fmt.Errorf("invalid CHEF_TELEMETRY_PLANE_TIMEOUT_MS %q: expected positive integer milliseconds within duration bounds", raw)
 		}
 		return time.Duration(ms) * time.Millisecond, nil
+	}
+	if configTimeoutMS > maxRemoteTelemetryTimeoutMS {
+		return 0, fmt.Errorf("control plane config telemetry_plane_timeout_ms exceeds maximum duration")
 	}
 	if configTimeoutMS > 0 {
 		return time.Duration(configTimeoutMS) * time.Millisecond, nil

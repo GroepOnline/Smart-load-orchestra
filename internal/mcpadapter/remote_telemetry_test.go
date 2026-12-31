@@ -114,3 +114,13 @@ func TestRemoteTelemetryEnforcesMaxResponseBytes(t *testing.T) {
 		t.Fatalf("err = %v, want ErrResponseTooLarge", err)
 	}
 }
+
+func TestResolveRemoteTelemetryTimeoutOverflowBounds(t *testing.T) {
+	if _, err := resolveRemoteTelemetryTimeout(maxRemoteTelemetryTimeoutMS + 1); err == nil {
+		t.Fatal("expected error for overflowing config telemetry_plane_timeout_ms")
+	}
+	t.Setenv("CHEF_TELEMETRY_PLANE_TIMEOUT_MS", "9223372036854775807")
+	if _, err := resolveRemoteTelemetryTimeout(0); err == nil {
+		t.Fatal("expected error for overflowing CHEF_TELEMETRY_PLANE_TIMEOUT_MS")
+	}
+}
