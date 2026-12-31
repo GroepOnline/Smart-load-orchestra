@@ -3,6 +3,7 @@ package ilb
 import (
 	"math"
 	"math/bits"
+	"slices"
 )
 
 // clamp01 bounds a float factor into [0,1] with two comparisons; never NaN for
@@ -126,6 +127,19 @@ func costScore(st LearnState, saturationUnits float64) float64 {
 	return clamp01(float64(1) - Dequantize(st.CostMicro)/saturationUnits)
 }
 
+// warmImageScore returns 1 when the job requests a pinned container image
+// digest that is already present in the candidate system's warm cache, and 0
+// otherwise.
+func warmImageScore(sys *SystemInput, job *JobInput) float64 {
+	if job.RequiredImageDigest == "" || len(sys.CachedImageDigests) == 0 {
+		return 0
+	}
+	if slices.Contains(sys.CachedImageDigests, job.RequiredImageDigest) {
+		return 1
+	}
+	return 0
+}
+
 type preparedScorePolicy struct {
 	weights     Weights
 	denominator float64
@@ -135,19 +149,20 @@ type preparedScorePolicy struct {
 func prepareScorePolicy(policy PolicyConfig) preparedScorePolicy {
 	w := policy.Weights
 	// Rescale only when the sum could overflow; preserve ordinary rounding.
-	if largest := max(w.Fit, w.Load, w.Pressure, w.Latency, w.Health, w.Cost); largest > math.MaxFloat64/6 {
+	if largest := max(w.Fit, w.Load, w.Pressure, w.Latency, w.Health, w.Cost, w.WarmImage); largest > math.MaxFloat64/7 {
 		w = Weights{
-			Fit:      w.Fit / largest,
-			Load:     w.Load / largest,
-			Pressure: w.Pressure / largest,
-			Latency:  w.Latency / largest,
-			Health:   w.Health / largest,
-			Cost:     w.Cost / largest,
+			Fit:       w.Fit / largest,
+			Load:      w.Load / largest,
+			Pressure:  w.Pressure / largest,
+			Latency:   w.Latency / largest,
+			Health:    w.Health / largest,
+			Cost:      w.Cost / largest,
+			WarmImage: w.WarmImage / largest,
 		}
 	}
 	return preparedScorePolicy{
 		weights:     w,
-		denominator: w.Fit + w.Load + w.Pressure + w.Latency + w.Health + w.Cost,
+		denominator: w.Fit + w.Load + w.Pressure + w.Latency + w.Health + w.Cost + w.WarmImage,
 		muMicro:     Quantize(policy.UCB1Mu),
 	}
 }
@@ -192,6 +207,9 @@ func scorePoolInto(
 	numerator += mul(w.Latency, latency)
 	numerator += mul(w.Health, health)
 	numerator += mul(w.Cost, cost)
+	if w.WarmImage > 0 {
+		numerator += mul(w.WarmImage, warmImageScore(sys, job))
+	}
 	var base float64
 	if prepared.denominator > 0 {
 		base = numerator / prepared.denominator

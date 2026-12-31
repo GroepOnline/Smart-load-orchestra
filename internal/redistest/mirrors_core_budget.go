@@ -97,6 +97,11 @@ func mirrorHeartbeatSystem(f *Server, keys, args []string) (any, *ReplyError) {
 		h["disk_bytes"] = args[5]
 	}
 	applyPSIFields(h, psi)
+	if len(args) > 10 && args[10] != "" {
+		h["cached_image_digests"] = args[10]
+	} else {
+		delete(h, "cached_image_digests")
+	}
 	return int64(1), nil
 }
 

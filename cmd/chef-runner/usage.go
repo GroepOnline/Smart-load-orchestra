@@ -66,6 +66,9 @@ func runnerWorkloadFlagGroups() []flagGroup {
 				"sandbox-isolation", "sandbox-cgroup-root", "sandbox-pids-max",
 				"sandbox-network-isolated", "sandbox-toolchain-roots",
 				"local-cache-root", "local-cache-quota-bytes",
+				"moby-socket", "moby-trusted-root-file", "moby-attestation-dir",
+				"moby-seccomp-profile", "moby-expected-issuer", "moby-expected-repo",
+				"moby-expected-signer-workflow", "moby-max-cached-images",
 			},
 		},
 		{
@@ -80,6 +83,7 @@ func runnerWorkloadFlagGroups() []flagGroup {
 			names: []string{
 				"capabilities", "idempotency-key", "wait",
 				"poll-interval", "wait-timeout", "request-timeout",
+				"write-env-file",
 			},
 		},
 		{
@@ -151,35 +155,26 @@ func renderFlagLine(w io.Writer, f *flag.Flag) {
 
 func renderRunnerExamples(w io.Writer) {
 	report(w, `Examples:
-  # 1. Enroll a runner host on Plane 2
+  # 1. Enroll a runner host on Plane 2 with OAuth 2.1 + DPoP, auto-probed host
+  #    capacity, and env-file bootstrap after approval
+  CHEF_AUTH_TOKEN_URL=https://auth.example.internal/oauth/token \
+  CHEF_AUTH_CLIENT_ID=chef-runner-host-1 \
+  CHEF_AUTH_METHOD=private_key_jwt \
+  CHEF_AUTH_PRIVATE_KEY_FILE=/etc/chef-runner/client-assertion.pem \
+  CHEF_AUTH_DPOP_KEY_FILE=/etc/chef-runner/dpop-signing.pem \
   chef-runner --enroll \
     --node-endpoints https://node.example.internal:8080 \
-    --token-file /etc/chef-runner/node.jwt \
     --capabilities linux,moby-rootless \
-    --cpu-millis 8000 \
-    --memory-bytes 17179869184 \
-    --disk-bytes 107374182400 \
     --request-timeout 10s \
-    --node-max-response-bytes 65536
+    --node-max-response-bytes 65536 \
+    --wait --poll-interval 2s --wait-timeout 10m \
+    --write-env-file /etc/chef-runner/chef-runner.env
 
   # 2. Validate a Class-C timers policy file
   chef-runner --validate-timers --timers-file configs/bootstrap/platform-policy.json
 
-  # 3. Run the daemon in canonical job-derivation mode
-  chef-runner --daemon \
-    --derive-job-command \
-    --timers-file configs/bootstrap/platform-policy.json \
-    --node-endpoints https://node.example.internal:8080 \
-    --system-id sys_01J00000000000000000000000 \
-    --token-file /etc/chef-runner/node.jwt \
-    --cpu-millis 8000 \
-    --memory-bytes 17179869184 \
-    --disk-bytes 107374182400 \
-    --available-slots 1 \
-    --workspace-root /var/lib/chef-runner/workspaces \
-    --git-base-url https://git.example.internal \
-    --repo-materialize-timeout-ms 120000 \
-    --toolchain-probe-timeout-ms 10000 \
-    --exec-env-allow PATH
+  # 3. Run the daemon in canonical job-derivation mode reading CHEF_RUNNER_*
+  #    and CHEF_AUTH_* from /etc/chef-runner/chef-runner.env (systemd ExecStart)
+  chef-runner --daemon --derive-job-command
 `)
 }

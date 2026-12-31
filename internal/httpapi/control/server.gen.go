@@ -2811,6 +2811,9 @@ type ILBWeights struct {
 	Latency  *float64 `json:"Latency,omitempty"`
 	Load     *float64 `json:"Load,omitempty"`
 	Pressure *float64 `json:"Pressure,omitempty"`
+
+	// WarmImage Optional affinity weight favoring systems that already cache the job's pinned container image digest.
+	WarmImage *float64 `json:"WarmImage,omitempty"`
 }
 
 // Identity Authenticated caller identity and granted control scopes.

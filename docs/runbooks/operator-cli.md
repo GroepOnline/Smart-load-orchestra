@@ -473,19 +473,27 @@ Node enrollment and binding keep strict plane separation: the runner host enroll
 
 ### 1. Enroll the runner host (Plane 2)
 
+Configure OAuth 2.1 + RFC 9449 DPoP credentials (`CHEF_AUTH_*`) as the primary authentication path (legacy static `--token-file` / `CHEF_RUNNER_TOKEN_FILE` remains supported when `CHEF_AUTH_TOKEN_URL` is unset). When `--cpu-millis`, `--memory-bytes`, or `--disk-bytes` are omitted, `chef-runner --enroll` automatically probes local Linux CPU (respecting cgroup quotas), `/proc/meminfo` (respecting cgroup memory limits), and workspace filesystem capacity while still allowing explicit CLI or `CHEF_RUNNER_*` overrides:
+
 ```sh
+CHEF_AUTH_TOKEN_URL=https://auth.example.internal/oauth/token \
+CHEF_AUTH_CLIENT_ID=chef-runner-host-1 \
+CHEF_AUTH_METHOD=private_key_jwt \
+CHEF_AUTH_PRIVATE_KEY_FILE=/etc/chef-runner/client-assertion.pem \
+CHEF_AUTH_DPOP_KEY_FILE=/etc/chef-runner/dpop-signing.pem \
 chef-runner --enroll \
   --node-endpoints <plane2-node-endpoints> \
-  --token-file <node-jwt-file> \
   --capabilities linux,moby-rootless \
-  --cpu-millis 8000 \
-  --memory-bytes 17179869184 \
-  --disk-bytes 107374182400 \
+  --workspace-root /var/lib/chef-runner/workspaces \
   --request-timeout 10s \
-  --node-max-response-bytes 65536
+  --node-max-response-bytes 65536 \
+  --wait \
+  --poll-interval 2s \
+  --wait-timeout 10m \
+  --write-env-file /etc/chef-runner/chef-runner.env
 ```
 
-`chef-runner --enroll` generates a replay-safe `Idempotency-Key` (printed on stderr so transient network failures can be replayed safely with `--idempotency-key <key>`), submits `POST /v1/node/enroll`, and prints the created pending `Registration` JSON to stdout. To block until an operator approves or rejects the registration and print the final `Registration` JSON with its bound `system_id`, add `--wait --poll-interval 2s --wait-timeout 10m`.
+`chef-runner --enroll` generates a replay-safe `Idempotency-Key` (printed on stderr so transient network failures can be replayed safely with `--idempotency-key <key>`), submits `POST /v1/node/enroll`, and prints the `Registration` JSON to stdout. With `--wait --write-env-file /etc/chef-runner/chef-runner.env`, it polls until an operator approves the registration on Plane 1 and then atomically writes a mode `0640` env file populated with `CHEF_RUNNER_NODE_ENDPOINTS`, the bound `CHEF_RUNNER_SYSTEM_ID`, probed host capacity, and secret file paths (never raw private keys or tokens). Omit `--wait` and `--write-env-file` if you only want to submit the pending registration and print its JSON immediately.
 
 ### 2. Inspect and bind the registration (Plane 1)
 
@@ -517,34 +525,37 @@ chef-runner --validate-timers --timers-file configs/bootstrap/platform-policy.js
 
 #### Direct CLI launch
 
-Run `chef-runner --daemon` in canonical job-derivation mode with the bound `<system-id>`, the validated timers policy, explicit host capacity, and workspace/git derivation flags:
+`chef-runner` reads every `CHEF_RUNNER_*` and `CHEF_AUTH_*` variable natively from the process environment, with explicit CLI flags taking precedence. Launch `chef-runner --daemon --derive-job-command` with OAuth 2.1 + DPoP (`CHEF_AUTH_*`) and the validated Class-C timers policy:
 
 ```sh
-chef-runner --daemon \
-  --derive-job-command \
-  --timers-file configs/bootstrap/platform-policy.json \
-  --node-endpoints <plane2-node-endpoints> \
-  --system-id <system-id> \
-  --token-file <node-jwt-file> \
-  --cpu-millis 8000 \
-  --memory-bytes 17179869184 \
-  --disk-bytes 107374182400 \
-  --available-slots 1 \
-  --workspace-root /var/lib/chef-runner/workspaces \
-  --git-base-url <https-or-file-remote-base> \
-  --repo-materialize-timeout-ms 120000 \
-  --toolchain-probe-timeout-ms 10000 \
-  --exec-env-allow PATH
+CHEF_AUTH_TOKEN_URL=https://auth.example.internal/oauth/token \
+CHEF_AUTH_CLIENT_ID=chef-runner-host-1 \
+CHEF_AUTH_METHOD=private_key_jwt \
+CHEF_AUTH_PRIVATE_KEY_FILE=/etc/chef-runner/client-assertion.pem \
+CHEF_AUTH_DPOP_KEY_FILE=/etc/chef-runner/dpop-signing.pem \
+CHEF_RUNNER_TIMERS_FILE=/etc/chef-runner/platform-policy.json \
+CHEF_RUNNER_NODE_ENDPOINTS=<plane2-node-endpoints> \
+CHEF_RUNNER_SYSTEM_ID=<system-id> \
+CHEF_RUNNER_CPU_MILLIS=8000 \
+CHEF_RUNNER_MEMORY_BYTES=17179869184 \
+CHEF_RUNNER_DISK_BYTES=107374182400 \
+CHEF_RUNNER_AVAILABLE_SLOTS=1 \
+CHEF_RUNNER_WORKSPACE_ROOT=/var/lib/chef-runner/workspaces \
+CHEF_RUNNER_GIT_BASE_URL=<https-or-file-remote-base> \
+CHEF_RUNNER_REPO_MATERIALIZE_TIMEOUT_MS=120000 \
+CHEF_RUNNER_TOOLCHAIN_PROBE_TIMEOUT_MS=10000 \
+CHEF_RUNNER_EXEC_ENV_ALLOW=PATH \
+chef-runner --daemon --derive-job-command
 ```
 
-If any required startup flag is missing or invalid, `chef-runner` reports every violation together on stderr and exits with code `2`. On `SIGINT` or `SIGTERM`, the daemon stops accepting new offers, drains the active attempt cleanly, and exits `0`; a second signal aborts the active attempt immediately.
+If any required startup setting is missing or any `CHEF_RUNNER_*` integer, duration, or boolean variable is invalid, `chef-runner` fails fast on stderr (naming the offending variable) and exits with code `2`. Legacy static bearer tokens (`--token-file` / `CHEF_RUNNER_TOKEN_FILE`) continue to work when `CHEF_AUTH_TOKEN_URL` is unset. On `SIGINT` or `SIGTERM`, the daemon stops accepting new offers, drains the active attempt cleanly, and exits `0`; a second signal aborts the active attempt immediately.
 
 #### Managed `systemd` service
 
-For persistent runner hosts, install the checked-in service unit and environment file templates from `configs/systemd/`:
+For persistent runner hosts, `configs/systemd/chef-runner.service` invokes `/usr/local/bin/chef-runner --daemon --derive-job-command` directly and loads `/etc/chef-runner/chef-runner.env` via `EnvironmentFile=` without shell-expanded `${CHEF_RUNNER_*}` arguments:
 
 1. Copy `configs/bootstrap/platform-policy.json` (or your reviewed environment policy) to `/etc/chef-runner/platform-policy.json` and verify it with `chef-runner --validate-timers --timers-file /etc/chef-runner/platform-policy.json`.
-2. Copy `configs/systemd/chef-runner.env.example` to `/etc/chef-runner/chef-runner.env` (mode `0640`, owned by `root:chef-runner`) and populate `CHEF_RUNNER_NODE_ENDPOINTS`, `CHEF_RUNNER_SYSTEM_ID`, `CHEF_RUNNER_TOKEN_FILE`, host capacity, and derivation paths.
+2. Use the mode `0640` `/etc/chef-runner/chef-runner.env` generated by `chef-runner --enroll --wait --write-env-file /etc/chef-runner/chef-runner.env` (or copy `configs/systemd/chef-runner.env.example` to `/etc/chef-runner/chef-runner.env`, owned by `root:chef-runner`, mode `0640`), verify `CHEF_RUNNER_GIT_BASE_URL` and derivation timeouts, and confirm `CHEF_AUTH_*` OAuth 2.1 + DPoP key paths are readable by `chef-runner`.
 3. Install `configs/systemd/chef-runner.service` to `/etc/systemd/system/chef-runner.service`, reload `systemd`, and start the daemon:
 
 ```sh

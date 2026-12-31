@@ -10468,6 +10468,11 @@ components:
           type: number
           format: double
           minimum: 0
+        WarmImage:
+          description: Optional affinity weight favoring systems that already cache the job's pinned container image digest.
+          type: number
+          format: double
+          minimum: 0
       additionalProperties: false
     ILBPSILimits:
       description: Pressure-stall rejection thresholds in micro-percent and maximum reading age.
