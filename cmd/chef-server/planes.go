@@ -33,6 +33,11 @@ type nodeReaperConfig struct {
 	nodeReaperBatchSize int
 }
 
+type controlMaintenanceConfig struct {
+	controlMaintenanceInterval  time.Duration
+	controlMaintenanceBatchSize int
+}
+
 type telemetryPlaneHandlers struct {
 	telemetry             http.Handler
 	telemetryScoped       http.Handler
@@ -44,30 +49,30 @@ type planeHandlers struct {
 	control         http.Handler
 	controlScoped   http.Handler
 	controlMCPAuth  auth.Authenticator
+	controlMCPCORS  mcpadapter.CORSConfig
 	controlScopes   authz.ScopePolicy
 	controlAudience string
 	mcp             http.Handler
 	node            http.Handler
 	telemetryPlaneHandlers
-	protectedResource           *mcpadapter.ProtectedResourceMetadataHandler
-	lifecycleWebhook            http.Handler
-	denylist                    *auth.RevocationDenylist
-	revocationSyncer            *auth.RevocationSyncer
-	revocationMetrics           *auth.RevocationMetrics
-	dpopMetrics                 *auth.DPoPReplayMetrics
-	retentionMetrics            *observability.RetentionMetrics
-	retentionSweeper            *retention.Sweeper
-	workerLeaseStore            workerlease.LeaseStore
-	workerLeaseWindow           time.Duration
-	controlService              *controlsvc.Service
-	eventTriggerConsumer        *controlsvc.EventTriggerStreamConsumer
-	controlBootstrapCheck       observability.CheckFunc
-	controlMigration            *legacyWorkflowConcurrencyMigration
-	controlMaintenanceInterval  time.Duration
-	controlMaintenanceBatchSize int
-	schedule                    scheduleWorkerConfig
-	controlMaxPageLimit         int
-	nodeService                 *nodeapi.Service
+	protectedResource     *mcpadapter.ProtectedResourceMetadataHandler
+	lifecycleWebhook      http.Handler
+	denylist              *auth.RevocationDenylist
+	revocationSyncer      *auth.RevocationSyncer
+	revocationMetrics     *auth.RevocationMetrics
+	dpopMetrics           *auth.DPoPReplayMetrics
+	retentionMetrics      *observability.RetentionMetrics
+	retentionSweeper      *retention.Sweeper
+	workerLeaseStore      workerlease.LeaseStore
+	workerLeaseWindow     time.Duration
+	controlService        *controlsvc.Service
+	eventTriggerConsumer  *controlsvc.EventTriggerStreamConsumer
+	controlBootstrapCheck observability.CheckFunc
+	controlMigration      *legacyWorkflowConcurrencyMigration
+	controlMaintenanceConfig
+	schedule            scheduleWorkerConfig
+	controlMaxPageLimit int
+	nodeService         *nodeapi.Service
 	nodeReaperConfig
 	snapshotEntityStore  snapshot.EntityReader
 	snapshotSeqAllocator webhook.SequenceAllocator

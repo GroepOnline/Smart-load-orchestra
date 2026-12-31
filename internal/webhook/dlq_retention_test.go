@@ -286,3 +286,84 @@ func TestReapDeadLetterQueueBackfillsLegacyUnindexedHash(t *testing.T) {
 		t.Fatal("expected fresh legacy entry del_new to be retained")
 	}
 }
+
+func TestReapDeadLetterQueuePreflightSkipsWaitAOFWhenNothingQualifies(t *testing.T) {
+	ctx := context.Background()
+	slots := &fakeSlotProvider{}
+	base := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+
+	// 1. Empty queue must skip ControlWebhookDLQReap completely.
+	evicted, err := ReapDeadLetterQueue(
+		ctx,
+		slots,
+		"sub_empty",
+		testDLQWritePin,
+		DLQRetentionConfig{MaxAge: 10 * time.Minute, MaxEntries: 10},
+		base,
+		10,
+	)
+	if err != nil {
+		t.Fatalf("ReapDeadLetterQueue(empty): %v", err)
+	}
+	if evicted != 0 {
+		t.Fatalf("evicted(empty) = %d, want 0", evicted)
+	}
+	if len(slots.runs) != 0 {
+		t.Fatalf("script runs for empty queue = %d, want 0", len(slots.runs))
+	}
+
+	// 2. Non-empty queue with fresh entries under MaxEntries must skip ControlWebhookDLQReap.
+	dlq, err := NewRedisDeadLetterQueue(slots, "sub_fresh", testDLQWritePin)
+	if err != nil {
+		t.Fatalf("NewRedisDeadLetterQueue: %v", err)
+	}
+	for i := range 3 {
+		ts := base.Add(time.Duration(i) * time.Minute)
+		if err := dlq.Put(ctx, DeadLetter{
+			ID:            "del_fresh_" + string(rune('a'+i)),
+			FirstFailedAt: ts,
+			LastFailedAt:  ts,
+		}); err != nil {
+			t.Fatalf("Put(%d): %v", i, err)
+		}
+	}
+	runsBefore := len(slots.runs)
+	evicted, err = ReapDeadLetterQueue(
+		ctx,
+		slots,
+		"sub_fresh",
+		testDLQWritePin,
+		DLQRetentionConfig{MaxAge: 10 * time.Minute, MaxEntries: 10},
+		base.Add(5*time.Minute),
+		10,
+	)
+	if err != nil {
+		t.Fatalf("ReapDeadLetterQueue(fresh): %v", err)
+	}
+	if evicted != 0 {
+		t.Fatalf("evicted(fresh) = %d, want 0", evicted)
+	}
+	if len(slots.runs) != runsBefore {
+		t.Fatalf("script runs for fresh queue = %d, want 0 new runs", len(slots.runs)-runsBefore)
+	}
+
+	// 3. Depth exceeding MaxEntries (even with MaxAge=0) must invoke ControlWebhookDLQReap.
+	evicted, err = ReapDeadLetterQueue(
+		ctx,
+		slots,
+		"sub_fresh",
+		testDLQWritePin,
+		DLQRetentionConfig{MaxAge: 0, MaxEntries: 2},
+		base.Add(5*time.Minute),
+		10,
+	)
+	if err != nil {
+		t.Fatalf("ReapDeadLetterQueue(excess): %v", err)
+	}
+	if evicted != 1 {
+		t.Fatalf("evicted(excess) = %d, want 1", evicted)
+	}
+	if len(slots.runs) != runsBefore+1 {
+		t.Fatalf("script runs after excess reap = %d, want 1 new run", len(slots.runs)-runsBefore)
+	}
+}

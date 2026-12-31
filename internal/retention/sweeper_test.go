@@ -207,10 +207,18 @@ func (s *dlqWorkerTestSlots) Run(ctx context.Context, script *redisstore.Script,
 
 type dlqWorkerTestCmdable struct {
 	redis.Cmdable
+	depth int64
 }
 
 func (c *dlqWorkerTestCmdable) HLen(_ context.Context, _ string) *redis.IntCmd {
-	return redis.NewIntResult(0, nil)
+	if c.depth > 0 {
+		return redis.NewIntResult(c.depth, nil)
+	}
+	return redis.NewIntResult(15, nil)
+}
+
+func (c *dlqWorkerTestCmdable) Exists(_ context.Context, _ ...string) *redis.IntCmd {
+	return redis.NewIntResult(1, nil)
 }
 
 func TestRetentionWorkerDLQRetryOnErrorAndShutdownCancellation(t *testing.T) {
