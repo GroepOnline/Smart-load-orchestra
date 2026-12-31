@@ -25,25 +25,6 @@ func (s *dispatchService) decodeDispatchCandidateSystem(ctx context.Context, sys
 	return sys, entry.Revision, nil
 }
 
-func loadDispatchCandidateBatch(ctx context.Context, svc *Service, candidates []string) ([]redisstore.LoadedEntity, error) {
-	if len(candidates) <= 1 {
-		return nil, nil
-	}
-	for _, systemID := range candidates {
-		if err := domain.ValidateEntityID(domain.KindSystem, systemID); err != nil {
-			return nil, badRequest(err.Error(), err)
-		}
-	}
-	loaded, err := svc.deps.Aux.LoadSystemsBatch(ctx, candidates)
-	if err != nil {
-		return nil, translateError(err)
-	}
-	if len(loaded) != len(candidates) {
-		return nil, fmt.Errorf("control: unexpected batch system load count %d for %d ids", len(loaded), len(candidates))
-	}
-	return loaded, nil
-}
-
 func (s *dispatchService) offerDispatchCandidates(ctx context.Context, job domain.Job, plan dispatchPlan) (redisstore.OfferedAttempt, error) {
 	var zero redisstore.OfferedAttempt
 	candidates := dispatchCandidateIDs(plan.trace)
@@ -54,7 +35,7 @@ func (s *dispatchService) offerDispatchCandidates(ctx context.Context, job domai
 	for _, systemID := range candidates {
 		candidateSet[systemID] = true
 	}
-	loaded, err := loadDispatchCandidateBatch(ctx, s.svc, candidates)
+	loaded, err := s.loadDispatchCandidateSystems(ctx, candidates)
 	if err != nil {
 		return zero, err
 	}
@@ -142,4 +123,23 @@ func (s *dispatchService) reserveDispatchBudget(ctx context.Context, job domain.
 		return nil
 	}
 	return translateError(err)
+}
+
+func (s *dispatchService) loadDispatchCandidateSystems(ctx context.Context, candidates []string) ([]redisstore.LoadedEntity, error) {
+	if len(candidates) <= 1 {
+		return nil, nil
+	}
+	for _, systemID := range candidates {
+		if err := domain.ValidateEntityID(domain.KindSystem, systemID); err != nil {
+			return nil, badRequest(err.Error(), err)
+		}
+	}
+	loaded, err := s.svc.deps.Aux.LoadSystemsBatch(ctx, candidates)
+	if err != nil {
+		return nil, translateError(err)
+	}
+	if len(loaded) != len(candidates) {
+		return nil, fmt.Errorf("control: unexpected batch system load count %d for %d ids", len(loaded), len(candidates))
+	}
+	return loaded, nil
 }

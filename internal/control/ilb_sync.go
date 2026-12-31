@@ -350,21 +350,6 @@ func subscribeILBPubSub(ctx context.Context, s *ilbPolicyService) (<-chan string
 	return msgCh, closeSub, true
 }
 
-func resetTimer(t *time.Timer, d time.Duration) *time.Timer {
-	if t == nil {
-		return time.NewTimer(d)
-	}
-	stopTimer(t)
-	t.Reset(d)
-	return t
-}
-
-func reconcileILBPolicyLogged(ctx context.Context, s *ilbPolicyService, msg string) {
-	if err := s.ReconcileILBPolicy(ctx); err != nil && ctx.Err() == nil {
-		slog.WarnContext(ctx, msg, "error", err)
-	}
-}
-
 // RunILBPolicySync keeps this replica's ILB scheduler synchronized with Valkey
 // using self-healing Pub/Sub notifications paired with bounded periodic
 // reconciliation. Disconnects trigger bounded exponential backoff with jitter
@@ -389,11 +374,11 @@ func (s *ilbPolicyService) RunILBPolicySync(ctx context.Context) {
 	scheduleReconnect := func() {
 		delay := jitteredReconnectDelay(backoff, maxBackoff)
 		backoff = min(backoff*2, maxBackoff)
-		reconnectTimer = resetTimer(reconnectTimer, delay)
+		reconnectTimer = resetOrCreateTimer(reconnectTimer, delay)
 		reconnectCh = reconnectTimer.C
 	}
 	armStableReset := func() {
-		stableTimer = resetTimer(stableTimer, stableWindow)
+		stableTimer = resetOrCreateTimer(stableTimer, stableWindow)
 		stableCh = stableTimer.C
 	}
 	cleanupSub := func() {
@@ -437,9 +422,9 @@ func (s *ilbPolicyService) RunILBPolicySync(ctx context.Context) {
 				continue
 			}
 			armStableReset()
-			reconcileILBPolicyLogged(ctx, s, "control: post-reconnect ILB policy reconciliation failed")
+			s.reconcileILBPolicyOrWarn(ctx, "control: post-reconnect ILB policy reconciliation failed")
 		case <-ticker.C:
-			reconcileILBPolicyLogged(ctx, s, "control: periodic ILB policy reconciliation failed")
+			s.reconcileILBPolicyOrWarn(ctx, "control: periodic ILB policy reconciliation failed")
 		}
 	}
 }
@@ -464,5 +449,20 @@ func handleILBPubSubMessage(ctx context.Context, s *ilbPolicyService, payload st
 	defer s.ilbMu.Unlock()
 	if err := s.syncILBStateLocked(ctx, "pubsub"); err != nil && ctx.Err() == nil {
 		slog.WarnContext(ctx, "control: ILB policy Pub/Sub sync failed", "error", err)
+	}
+}
+
+func resetOrCreateTimer(t *time.Timer, d time.Duration) *time.Timer {
+	if t == nil {
+		return time.NewTimer(d)
+	}
+	stopTimer(t)
+	t.Reset(d)
+	return t
+}
+
+func (s *ilbPolicyService) reconcileILBPolicyOrWarn(ctx context.Context, msg string) {
+	if err := s.ReconcileILBPolicy(ctx); err != nil && ctx.Err() == nil {
+		slog.WarnContext(ctx, msg, "error", err)
 	}
 }
