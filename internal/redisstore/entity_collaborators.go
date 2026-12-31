@@ -3,6 +3,7 @@ package redisstore
 type approvalIndexStore struct{ store *EntityStore }
 type attemptIndexStore struct{ store *EntityStore }
 type eventIndexStore struct{ store *EntityStore }
+type eventTriggerIndexStore struct{ store *EntityStore }
 type jobIndexStore struct{ store *EntityStore }
 type jobAdmissionStore struct{ store *EntityStore }
 type controlAuxStore struct{ store *EntityStore }
@@ -15,6 +16,7 @@ func (s *EntityStore) initCollaborators() {
 	s.approvalIndexStore = approvalIndexStore{store: s}
 	s.attemptIndexStore = attemptIndexStore{store: s}
 	s.eventIndexStore = eventIndexStore{store: s}
+	s.eventTriggerIndexStore = eventTriggerIndexStore{store: s}
 	s.jobIndexStore = jobIndexStore{store: s}
 	s.jobAdmissionStore = jobAdmissionStore{store: s}
 	s.controlAuxStore = controlAuxStore{store: s}

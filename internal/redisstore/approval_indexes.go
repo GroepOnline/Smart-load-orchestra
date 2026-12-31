@@ -241,26 +241,15 @@ func (s *approvalIndexStore) PruneActiveApprovalIDs(ctx context.Context, action 
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
-	for start := 0; start < len(approvalIDs); start += maxJobBatchLoadChunk {
-		end := min(start+maxJobBatchLoadChunk, len(approvalIDs))
-		chunk := approvalIDs[start:end]
-		keys := make([]string, 0, 1+len(chunk))
-		args := make([]any, 0, 2+len(chunk))
-		keys = append(keys, idxKey)
-		args = append(args, string(action), resourceID)
-		for _, id := range chunk {
-			entKey, keyErr := EntitySlotKey(domain.KindApproval, id)
-			if keyErr != nil {
-				return fmt.Errorf("%w: %w", ErrBadInput, keyErr)
-			}
-			keys = append(keys, entKey)
-			args = append(args, id)
-		}
-		if _, err := s.store.pin.Run(ctx, ControlApprovalActiveIndexPrune, keys, args, s.store.writePin); err != nil {
-			return translateControl(err)
-		}
-	}
-	return nil
+	return s.store.pruneTwoArgSecondaryIndex(
+		ctx,
+		domain.KindApproval,
+		ControlApprovalActiveIndexPrune,
+		idxKey,
+		string(action),
+		resourceID,
+		approvalIDs,
+	)
 }
 
 // LoadApprovalsBatch loads payload and revision for every approval ID in ids

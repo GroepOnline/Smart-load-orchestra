@@ -215,6 +215,8 @@ type memStore struct {
 	sysPoolIdx                   map[string]map[string]struct{}
 	rulePoolIdx                  map[string]map[string]struct{}
 	quotaTenantIdx               map[string]map[string]struct{}
+	eventTriggerEnabledIdx       map[string]map[string]struct{}
+	eventTriggerIndexBackfilled  bool
 	prBarriers                   map[string]memPullRequestAdmissionBarrier
 	prReports                    map[string]memPullRequestCancellationReport
 	// jobConcurrencyActivated mirrors the durable cutover marker; the
@@ -245,41 +247,43 @@ func newMemStore(clock domain.Clock) *memStore {
 			prop domain.SyncProposal
 			rev  int64
 		}),
-		poolSys:                 make(map[string]string),
-		poolSysRev:              make(map[string]int64),
-		poolSysEntity:           make(map[string]domain.System),
-		poolReserved:            make(map[string]int64),
-		poolSeq:                 make(map[string]int64),
-		poolOffers:              make(map[string]memPoolOffer),
-		poolActions:             make(map[string]int64),
-		poolCancelPending:       make(map[string]bool),
-		poolCancelActive:        make(map[string]bool),
-		poolJobMeta:             make(map[string]bool),
-		budLimits:               make(map[string]int64),
-		budLimitRev:             make(map[string]int64),
-		budAccounts:             make(map[string]*memBudgetAccount),
-		leases:                  make(map[string]memLeaseEntry),
-		idem:                    make(map[string]memIdemEntry),
-		jobAdm:                  make(map[string]map[string]int64),
-		jobConcurrency:          make(map[string]redisstore.JobConcurrencyState),
-		jobConcQueued:           make(map[string]struct{}),
-		jobPRIdx:                make(map[string]map[string]struct{}),
-		jobDedupeIdx:            make(map[string]map[string]struct{}),
-		jobFilterIdx:            make(map[string]map[string]struct{}),
-		regStatusIdx:            make(map[domain.RegistrationStatus]map[string]struct{}),
-		approvalActiveIdx:       make(map[string]map[string]struct{}),
-		approvalConsumedIdx:     make(map[string]string),
-		approvalStatusIdx:       make(map[domain.ApprovalStatus]map[string]struct{}),
-		sysPoolIdx:              make(map[string]map[string]struct{}),
-		rulePoolIdx:             make(map[string]map[string]struct{}),
-		quotaTenantIdx:          make(map[string]map[string]struct{}),
-		prBarriers:              make(map[string]memPullRequestAdmissionBarrier),
-		prReports:               make(map[string]memPullRequestCancellationReport),
-		jobConcurrencyActivated: true,
-		lifecycles:              make(map[string]int64),
-		journals:                make(map[domain.EntityKind]map[string]json.RawMessage),
-		journalPend:             make(map[domain.EntityKind]map[string]bool),
-		journalExpiry:           make(map[domain.EntityKind]map[string]time.Time),
+		poolSys:                     make(map[string]string),
+		poolSysRev:                  make(map[string]int64),
+		poolSysEntity:               make(map[string]domain.System),
+		poolReserved:                make(map[string]int64),
+		poolSeq:                     make(map[string]int64),
+		poolOffers:                  make(map[string]memPoolOffer),
+		poolActions:                 make(map[string]int64),
+		poolCancelPending:           make(map[string]bool),
+		poolCancelActive:            make(map[string]bool),
+		poolJobMeta:                 make(map[string]bool),
+		budLimits:                   make(map[string]int64),
+		budLimitRev:                 make(map[string]int64),
+		budAccounts:                 make(map[string]*memBudgetAccount),
+		leases:                      make(map[string]memLeaseEntry),
+		idem:                        make(map[string]memIdemEntry),
+		jobAdm:                      make(map[string]map[string]int64),
+		jobConcurrency:              make(map[string]redisstore.JobConcurrencyState),
+		jobConcQueued:               make(map[string]struct{}),
+		jobPRIdx:                    make(map[string]map[string]struct{}),
+		jobDedupeIdx:                make(map[string]map[string]struct{}),
+		jobFilterIdx:                make(map[string]map[string]struct{}),
+		regStatusIdx:                make(map[domain.RegistrationStatus]map[string]struct{}),
+		approvalActiveIdx:           make(map[string]map[string]struct{}),
+		approvalConsumedIdx:         make(map[string]string),
+		approvalStatusIdx:           make(map[domain.ApprovalStatus]map[string]struct{}),
+		sysPoolIdx:                  make(map[string]map[string]struct{}),
+		rulePoolIdx:                 make(map[string]map[string]struct{}),
+		quotaTenantIdx:              make(map[string]map[string]struct{}),
+		eventTriggerEnabledIdx:      make(map[string]map[string]struct{}),
+		eventTriggerIndexBackfilled: true,
+		prBarriers:                  make(map[string]memPullRequestAdmissionBarrier),
+		prReports:                   make(map[string]memPullRequestCancellationReport),
+		jobConcurrencyActivated:     true,
+		lifecycles:                  make(map[string]int64),
+		journals:                    make(map[domain.EntityKind]map[string]json.RawMessage),
+		journalPend:                 make(map[domain.EntityKind]map[string]bool),
+		journalExpiry:               make(map[domain.EntityKind]map[string]time.Time),
 	}
 }
 
@@ -348,8 +352,11 @@ func (m *memStore) Create(_ context.Context, kind domain.EntityKind, payload jso
 		return redisstore.ErrAlreadyExists
 	}
 	m.entities[kind][env.ID] = memEntry{rev: 1, payload: append(json.RawMessage(nil), payload...), lifecycle: m.nextLifecycleLocked(kind, env.ID)}
-	if kind == domain.KindApproval {
+	switch kind {
+	case domain.KindApproval:
 		m.syncApprovalIndexesLocked(env.ID, nil, payload)
+	case domain.KindEventTrigger:
+		m.syncEventTriggerIndexesLocked(env.ID, nil, payload)
 	}
 	m.writes++
 	return nil
@@ -376,8 +383,11 @@ func (m *memStore) Save(_ context.Context, kind domain.EntityKind, payload json.
 	}
 	next := ifMatch + 1
 	m.entities[kind][env.ID] = memEntry{rev: next, payload: append(json.RawMessage(nil), payload...), lifecycle: ent.lifecycle}
-	if kind == domain.KindApproval {
+	switch kind {
+	case domain.KindApproval:
 		m.syncApprovalIndexesLocked(env.ID, ent.payload, payload)
+	case domain.KindEventTrigger:
+		m.syncEventTriggerIndexesLocked(env.ID, ent.payload, payload)
 	}
 	m.writes++
 	return next, nil
@@ -397,8 +407,11 @@ func (m *memStore) Remove(_ context.Context, kind domain.EntityKind, id string, 
 		return redisstore.ErrRevisionMismatch
 	}
 	delete(m.entities[kind], id)
-	if kind == domain.KindApproval {
+	switch kind {
+	case domain.KindApproval:
 		m.syncApprovalIndexesLocked(id, ent.payload, nil)
+	case domain.KindEventTrigger:
+		m.syncEventTriggerIndexesLocked(id, ent.payload, nil)
 	}
 	m.writes++
 	return nil
@@ -452,8 +465,11 @@ func (m *memStore) SaveWithJournal(_ context.Context, kind domain.EntityKind, pa
 	}
 	next := ifMatch + 1
 	m.entities[kind][env.ID] = memEntry{rev: next, payload: append(json.RawMessage(nil), payload...), lifecycle: ent.lifecycle}
-	if kind == domain.KindApproval {
+	switch kind {
+	case domain.KindApproval:
 		m.syncApprovalIndexesLocked(env.ID, ent.payload, payload)
+	case domain.KindEventTrigger:
+		m.syncEventTriggerIndexesLocked(env.ID, ent.payload, payload)
 	}
 	m.journalBucketLocked(kind)[mutationID] = append(json.RawMessage(nil), journal...)
 	m.journalPend[kind][mutationID] = true
@@ -482,8 +498,11 @@ func (m *memStore) RemoveWithJournal(_ context.Context, kind domain.EntityKind, 
 		return redisstore.ErrRevisionMismatch
 	}
 	delete(m.entities[kind], id)
-	if kind == domain.KindApproval {
+	switch kind {
+	case domain.KindApproval:
 		m.syncApprovalIndexesLocked(id, ent.payload, nil)
+	case domain.KindEventTrigger:
+		m.syncEventTriggerIndexesLocked(id, ent.payload, nil)
 	}
 	m.journalBucketLocked(kind)[mutationID] = append(json.RawMessage(nil), journal...)
 	m.journalPend[kind][mutationID] = true

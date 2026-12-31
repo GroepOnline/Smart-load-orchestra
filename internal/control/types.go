@@ -205,7 +205,12 @@ type AuxStore interface {
 	ListJobFilterIDs(ctx context.Context, idx redisstore.JobFilterIndex, cursor string, limit int) ([]string, string, error)
 	JobFilterIndexCardinalities(ctx context.Context, indexes []redisstore.JobFilterIndex) ([]int64, error)
 	LoadJobsBatch(ctx context.Context, ids []string) ([]redisstore.LoadedEntity, error)
+	LoadEventsBatch(ctx context.Context, ids []string) ([]redisstore.LoadedEntity, error)
 	LoadSourcesBatch(ctx context.Context, ids []string) ([]redisstore.LoadedEntity, error)
+	ListEnabledEventTriggerIDs(ctx context.Context, source domain.EventTriggerSource, tenantID, cursor string, limit int) ([]string, string, error)
+	LoadEventTriggersBatch(ctx context.Context, ids []string) ([]redisstore.LoadedEntity, error)
+	PruneEnabledEventTriggerIDs(ctx context.Context, source domain.EventTriggerSource, tenantID string, triggerIDs ...string) error
+	EventTriggerEnabledIndexBackfillCompleted(ctx context.Context) (bool, error)
 	PruneJobFilterIDs(ctx context.Context, idx redisstore.JobFilterIndex, jobIDs ...string) error
 	RegisterJobDependencies(ctx context.Context, jobID string, upstreamJobIDs []string) error
 	PruneWaitingDependentJob(ctx context.Context, jobID string, upstreamJobIDs []string, force bool) (bool, error)
