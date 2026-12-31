@@ -37,6 +37,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return 2
 	}
+	envState, err := runtime.ApplyRunnerEnvBindings(fs)
+	if err != nil {
+		report(stderr, "chef-runner: %v\n", err)
+		return 2
+	}
 	if code, done := validateRunnerInvocation(fs, *flags.runAttempt, *flags.runNext, *flags.daemonMode, *flags.showVersion, *flags.checkPSI, *flags.validateTimers, *flags.enroll.enabled, stderr); done {
 		return code
 	}
@@ -50,8 +55,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case *flags.checkPSI:
 		return checkPSIAction(*flags.psiRoot, stdout, stderr)
 	case *flags.enroll.enabled:
-		return runEnrollAction(fs, stdout, stderr, *flags.nodeEndpoints, *flags.tokenFile, oauthIn,
-			*flags.cpuMillis, *flags.memoryBytes, *flags.diskBytes, *flags.nodeResponseBytes, flags.enroll)
+		return runEnrollAction(envState, stdout, stderr, flags, oauthIn)
 	case *flags.daemonMode:
 		return runDaemonAction(fs, stdin, stdout, stderr, *flags.nodeEndpoints, *flags.systemID, *flags.tokenFile, *flags.psiRoot, oauthIn,
 			*flags.cpuMillis, *flags.memoryBytes, *flags.diskBytes, *flags.availableSlots,
@@ -190,6 +194,10 @@ func loadTimersPolicy(fs *flag.FlagSet, stdin io.Reader, timersJSON, timersFile 
 	var source string
 
 	jsonGiven := timersJSON != "" || timersFile != ""
+	if !flagGiven && !jsonGiven {
+		flagGiven = hbMS != 0 || acceptMS != 0 || runningMS != 0 || reaperMS != 0 ||
+			failoverMS != 0 || marginMS != 0 || outputDrainMS != 0 || bufferBytes != 0 || nodeResponseBytes != 0
+	}
 
 	switch {
 	case jsonGiven && flagGiven:

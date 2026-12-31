@@ -1,0 +1,205 @@
+package runtime
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestHostCapacityProberCgroupV2AndMeminfo(t *testing.T) {
+	dir := t.TempDir()
+	meminfo := filepath.Join(dir, "meminfo")
+	if err := os.WriteFile(meminfo, []byte("MemTotal:       16777216 kB\nMemFree:        1000000 kB\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cgRoot := filepath.Join(dir, "cgroup")
+	if err := os.MkdirAll(cgRoot, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cgRoot, "cpu.max"), []byte("250000 100000\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cgRoot, "memory.max"), []byte("4294967296\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var probedDiskTarget string
+	prober := &HostCapacityProber{
+		MeminfoPath: meminfo,
+		CgroupRoot:  cgRoot,
+		NumCPU:      func() int { return 8 },
+		StatfsAvail: func(path string) (int64, error) {
+			probedDiskTarget = path
+			return 53687091200, nil
+		},
+	}
+
+	missingChild := filepath.Join(dir, "workspaces", "nested", "missing")
+	got, err := prober.Probe(missingChild)
+	if err != nil {
+		t.Fatalf("Probe: %v", err)
+	}
+	if got.CPUMillis != 2500 {
+		t.Errorf("CPUMillis = %d; want 2500", got.CPUMillis)
+	}
+	if got.MemoryBytes != 4294967296 {
+		t.Errorf("MemoryBytes = %d; want 4294967296", got.MemoryBytes)
+	}
+	if got.DiskBytes != 53687091200 {
+		t.Errorf("DiskBytes = %d; want 53687091200", got.DiskBytes)
+	}
+	if probedDiskTarget != dir {
+		t.Errorf("probedDiskTarget = %q; want existing parent %q", probedDiskTarget, dir)
+	}
+}
+
+func TestHostCapacityProberCgroupV1AndUnlimited(t *testing.T) {
+	dir := t.TempDir()
+	meminfo := filepath.Join(dir, "meminfo")
+	if err := os.WriteFile(meminfo, []byte("MemTotal:        8388608 kB\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. cgroup v2 "max" falls through to host values.
+	cgMax := filepath.Join(dir, "cg-max")
+	if err := os.MkdirAll(cgMax, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cgMax, "cpu.max"), []byte("max 100000\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cgMax, "memory.max"), []byte("max\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	prober := &HostCapacityProber{
+		MeminfoPath: meminfo,
+		CgroupRoot:  cgMax,
+		NumCPU:      func() int { return 4 },
+		StatfsAvail: func(string) (int64, error) { return 1024, nil },
+	}
+	got, err := prober.Probe("")
+	if err != nil {
+		t.Fatalf("Probe (max): %v", err)
+	}
+	if got.CPUMillis != 4000 || got.MemoryBytes != 8388608*1024 || got.DiskBytes != 1024 {
+		t.Fatalf("got = %+v; want host values (4000, %d, 1024)", got, 8388608*1024)
+	}
+
+	// 2. cgroup v1 caps CPU and memory when smaller than host.
+	cgV1 := filepath.Join(dir, "cg-v1")
+	if err := os.MkdirAll(filepath.Join(cgV1, "cpu"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(cgV1, "memory"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cgV1, "cpu", "cpu.cfs_quota_us"), []byte("150000\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cgV1, "cpu", "cpu.cfs_period_us"), []byte("100000\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cgV1, "memory", "memory.limit_in_bytes"), []byte("2147483648\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	prober.CgroupRoot = cgV1
+	got, err = prober.Probe(dir)
+	if err != nil {
+		t.Fatalf("Probe (v1): %v", err)
+	}
+	if got.CPUMillis != 1500 || got.MemoryBytes != 2147483648 {
+		t.Fatalf("got = %+v; want v1 capped (1500, 2147483648)", got)
+	}
+}
+
+func TestHostCapacityProberErrors(t *testing.T) {
+	dir := t.TempDir()
+	validMem := filepath.Join(dir, "mem-ok")
+	if err := os.WriteFile(validMem, []byte("MemTotal: 1024 kB\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	badMem := filepath.Join(dir, "mem-bad")
+	if err := os.WriteFile(badMem, []byte("MemTotal: nope kB\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	emptyMem := filepath.Join(dir, "mem-empty")
+	if err := os.WriteFile(emptyMem, []byte("MemFree: 1024 kB\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name   string
+		prober *HostCapacityProber
+		want   string
+	}{
+		{
+			name:   "zero cpu",
+			prober: &HostCapacityProber{MeminfoPath: validMem, CgroupRoot: dir, NumCPU: func() int { return 0 }},
+			want:   "CPU count",
+		},
+		{
+			name:   "missing meminfo",
+			prober: &HostCapacityProber{MeminfoPath: filepath.Join(dir, "missing"), CgroupRoot: dir, NumCPU: func() int { return 2 }},
+			want:   "read",
+		},
+		{
+			name:   "invalid meminfo value",
+			prober: &HostCapacityProber{MeminfoPath: badMem, CgroupRoot: dir, NumCPU: func() int { return 2 }},
+			want:   "invalid value",
+		},
+		{
+			name:   "missing MemTotal line",
+			prober: &HostCapacityProber{MeminfoPath: emptyMem, CgroupRoot: dir, NumCPU: func() int { return 2 }},
+			want:   "MemTotal not found",
+		},
+		{
+			name: "statfs error",
+			prober: &HostCapacityProber{
+				MeminfoPath: validMem,
+				CgroupRoot:  dir,
+				NumCPU:      func() int { return 2 },
+				StatfsAvail: func(string) (int64, error) { return 0, errors.New("boom") },
+			},
+			want: "boom",
+		},
+		{
+			name: "negative disk",
+			prober: &HostCapacityProber{
+				MeminfoPath: validMem,
+				CgroupRoot:  dir,
+				NumCPU:      func() int { return 2 },
+				StatfsAvail: func(string) (int64, error) { return -5, nil },
+			},
+			want: "negative disk capacity",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := tc.prober.Probe(dir)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v; want containing %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestProbeHostCapacityLive(t *testing.T) {
+	got, err := ProbeHostCapacity(t.TempDir())
+	if err != nil {
+		t.Fatalf("ProbeHostCapacity: %v", err)
+	}
+	if got.CPUMillis < 1 {
+		t.Errorf("CPUMillis = %d; want >= 1", got.CPUMillis)
+	}
+	if got.MemoryBytes < 1 {
+		t.Errorf("MemoryBytes = %d; want >= 1", got.MemoryBytes)
+	}
+	if got.DiskBytes < 0 {
+		t.Errorf("DiskBytes = %d; want >= 0", got.DiskBytes)
+	}
+}
