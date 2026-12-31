@@ -432,6 +432,24 @@ func (e CompletionOutcomeClass) Valid() bool {
 	}
 }
 
+// Defines values for CredentialsRequestDelivery.
+const (
+	CredentialsRequestDeliveryEnv  CredentialsRequestDelivery = "env"
+	CredentialsRequestDeliveryFile CredentialsRequestDelivery = "file"
+)
+
+// Valid indicates whether the value is a known member of the CredentialsRequestDelivery enum.
+func (e CredentialsRequestDelivery) Valid() bool {
+	switch e {
+	case CredentialsRequestDeliveryEnv:
+		return true
+	case CredentialsRequestDeliveryFile:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PresignRequestMethod.
 const (
 	GET PresignRequestMethod = "GET"
@@ -639,6 +657,24 @@ func (e RegistrationStatus) Valid() bool {
 	case Pending:
 		return true
 	case Rejected:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RuntimeSecretDelivery.
+const (
+	RuntimeSecretDeliveryEnv  RuntimeSecretDelivery = "env"
+	RuntimeSecretDeliveryFile RuntimeSecretDelivery = "file"
+)
+
+// Valid indicates whether the value is a known member of the RuntimeSecretDelivery enum.
+func (e RuntimeSecretDelivery) Valid() bool {
+	switch e {
+	case RuntimeSecretDeliveryEnv:
+		return true
+	case RuntimeSecretDeliveryFile:
 		return true
 	default:
 		return false
@@ -916,11 +952,23 @@ type CompletionOutcomeClass string
 // Credentials Scoped short-lived credentials reference and minted ephemeral token issued for an active attempt.
 type Credentials struct {
 	ExpiresAt time.Time `json:"expires_at"`
-	SecretRef string    `json:"secret_ref"`
+
+	// RuntimeSecrets Optional attempt-scoped runtime secrets minted for trusted workloads.
+	RuntimeSecrets *[]RuntimeSecret `json:"runtime_secrets,omitempty"`
+	SecretRef      string           `json:"secret_ref"`
 
 	// Token Ephemeral, single-repository credential minted for the active attempt.
 	Token string `json:"token"`
 }
+
+// CredentialsRequest Optional request specifying allowlisted runtime secret references for a trusted attempt.
+type CredentialsRequest struct {
+	Delivery   *CredentialsRequestDelivery `json:"delivery,omitempty"`
+	SecretRefs *[]string                   `json:"secret_refs,omitempty"`
+}
+
+// CredentialsRequestDelivery defines model for CredentialsRequest.Delivery.
+type CredentialsRequestDelivery string
 
 // Enrollment Node enrollment request advertising hardware resources and isolation capabilities.
 type Enrollment struct {
@@ -1022,6 +1070,18 @@ type RegistrationSchemaVersion string
 
 // RegistrationStatus defines model for Registration.Status.
 type RegistrationStatus string
+
+// RuntimeSecret One attempt-scoped, lease-bounded runtime secret delivered to a trusted workload.
+type RuntimeSecret struct {
+	Delivery  RuntimeSecretDelivery `json:"delivery"`
+	ExpiresAt time.Time             `json:"expires_at"`
+	Name      string                `json:"name"`
+	SecretRef string                `json:"secret_ref"`
+	Value     string                `json:"value"`
+}
+
+// RuntimeSecretDelivery defines model for RuntimeSecret.Delivery.
+type RuntimeSecretDelivery string
 
 // Ticket Short-lived WebSocket authentication ticket.
 type Ticket struct {
@@ -1178,6 +1238,9 @@ type PresignUpstreamArtifactsJSONRequestBody = UpstreamArtifactRequest
 
 // CompleteAttemptJSONRequestBody defines body for CompleteAttempt for application/json ContentType.
 type CompleteAttemptJSONRequestBody = Completion
+
+// IssueAttemptCredentialsJSONRequestBody defines body for IssueAttemptCredentials for application/json ContentType.
+type IssueAttemptCredentialsJSONRequestBody = CredentialsRequest
 
 // AppendAttemptLogsJSONRequestBody defines body for AppendAttemptLogs for application/json ContentType.
 type AppendAttemptLogsJSONRequestBody = LogBatch
@@ -1337,12 +1400,23 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/node/attempts/{attId}/complete (the `CompleteAttempt` operationId).
 	CompleteAttempt(ctx context.Context, attId string, params *CompleteAttemptParams, body CompleteAttemptJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// IssueAttemptCredentialsWithBody Issue Attempt Credentials
+	//
+	// Issue Attempt Credentials.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/node/attempts/{attId}/credentials (the `IssueAttemptCredentials` operationId).
+	IssueAttemptCredentialsWithBody(ctx context.Context, attId string, params *IssueAttemptCredentialsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// IssueAttemptCredentials Issue Attempt Credentials
 	//
 	// Issue Attempt Credentials.
 	//
+	// Takes a body of the `application/json` content type.
+	//
 	// Corresponds with POST /v1/node/attempts/{attId}/credentials (the `IssueAttemptCredentials` operationId).
-	IssueAttemptCredentials(ctx context.Context, attId string, params *IssueAttemptCredentialsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	IssueAttemptCredentials(ctx context.Context, attId string, params *IssueAttemptCredentialsParams, body IssueAttemptCredentialsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetAttemptJob Get Attempt Job
 	//
@@ -1604,13 +1678,34 @@ func (c *Client) CompleteAttempt(ctx context.Context, attId string, params *Comp
 	return c.Client.Do(req)
 }
 
+// IssueAttemptCredentialsWithBody Issue Attempt Credentials
+//
+// Issue Attempt Credentials.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/node/attempts/{attId}/credentials (the `IssueAttemptCredentials` operationId).
+func (c *Client) IssueAttemptCredentialsWithBody(ctx context.Context, attId string, params *IssueAttemptCredentialsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewIssueAttemptCredentialsRequestWithBody(c.Server, attId, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // IssueAttemptCredentials Issue Attempt Credentials
 //
 // Issue Attempt Credentials.
 //
+// Takes a body of the `application/json` content type.
+//
 // Corresponds with POST /v1/node/attempts/{attId}/credentials (the `IssueAttemptCredentials` operationId).
-func (c *Client) IssueAttemptCredentials(ctx context.Context, attId string, params *IssueAttemptCredentialsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewIssueAttemptCredentialsRequest(c.Server, attId, params)
+func (c *Client) IssueAttemptCredentials(ctx context.Context, attId string, params *IssueAttemptCredentialsParams, body IssueAttemptCredentialsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewIssueAttemptCredentialsRequest(c.Server, attId, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -2134,8 +2229,19 @@ func NewCompleteAttemptRequestWithBody(server string, attId string, params *Comp
 	return req, nil
 }
 
-// NewIssueAttemptCredentialsRequest constructs an http.Request for the IssueAttemptCredentials method
-func NewIssueAttemptCredentialsRequest(server string, attId string, params *IssueAttemptCredentialsParams) (*http.Request, error) {
+// NewIssueAttemptCredentialsRequest calls the generic IssueAttemptCredentials builder with application/json body
+func NewIssueAttemptCredentialsRequest(server string, attId string, params *IssueAttemptCredentialsParams, body IssueAttemptCredentialsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewIssueAttemptCredentialsRequestWithBody(server, attId, params, "application/json", bodyReader)
+}
+
+// NewIssueAttemptCredentialsRequestWithBody constructs an http.Request for the IssueAttemptCredentials method, with any body, and a specified content type
+func NewIssueAttemptCredentialsRequestWithBody(server string, attId string, params *IssueAttemptCredentialsParams, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -2160,10 +2266,12 @@ func NewIssueAttemptCredentialsRequest(server string, attId string, params *Issu
 		return nil, err
 	}
 
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
 	if err != nil {
 		return nil, err
 	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	if params != nil {
 
@@ -2753,14 +2861,23 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/node/attempts/{attId}/complete (the `CompleteAttempt` operationId).
 	CompleteAttemptWithResponse(ctx context.Context, attId string, params *CompleteAttemptParams, body CompleteAttemptJSONRequestBody, reqEditors ...RequestEditorFn) (*CompleteAttemptResponse, error)
 
+	// IssueAttemptCredentialsWithBodyWithResponse Issue Attempt Credentials
+	//
+	// Issue Attempt Credentials.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/node/attempts/{attId}/credentials (the `IssueAttemptCredentials` operationId).
+	IssueAttemptCredentialsWithBodyWithResponse(ctx context.Context, attId string, params *IssueAttemptCredentialsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*IssueAttemptCredentialsResponse, error)
+
 	// IssueAttemptCredentialsWithResponse Issue Attempt Credentials
 	//
 	// Issue Attempt Credentials.
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/node/attempts/{attId}/credentials (the `IssueAttemptCredentials` operationId).
-	IssueAttemptCredentialsWithResponse(ctx context.Context, attId string, params *IssueAttemptCredentialsParams, reqEditors ...RequestEditorFn) (*IssueAttemptCredentialsResponse, error)
+	IssueAttemptCredentialsWithResponse(ctx context.Context, attId string, params *IssueAttemptCredentialsParams, body IssueAttemptCredentialsJSONRequestBody, reqEditors ...RequestEditorFn) (*IssueAttemptCredentialsResponse, error)
 
 	// GetAttemptJobWithResponse Get Attempt Job
 	//
@@ -4225,15 +4342,30 @@ func (c *ClientWithResponses) CompleteAttemptWithResponse(ctx context.Context, a
 	return ParseCompleteAttemptResponse(rsp)
 }
 
+// IssueAttemptCredentialsWithBodyWithResponse Issue Attempt Credentials
+//
+// Issue Attempt Credentials.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/node/attempts/{attId}/credentials (the `IssueAttemptCredentials` operationId).
+func (c *ClientWithResponses) IssueAttemptCredentialsWithBodyWithResponse(ctx context.Context, attId string, params *IssueAttemptCredentialsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*IssueAttemptCredentialsResponse, error) {
+	rsp, err := c.IssueAttemptCredentialsWithBody(ctx, attId, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseIssueAttemptCredentialsResponse(rsp)
+}
+
 // IssueAttemptCredentialsWithResponse Issue Attempt Credentials
 //
 // Issue Attempt Credentials.
 //
-// Returns a wrapper object for the known response body format(s).
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /v1/node/attempts/{attId}/credentials (the `IssueAttemptCredentials` operationId).
-func (c *ClientWithResponses) IssueAttemptCredentialsWithResponse(ctx context.Context, attId string, params *IssueAttemptCredentialsParams, reqEditors ...RequestEditorFn) (*IssueAttemptCredentialsResponse, error) {
-	rsp, err := c.IssueAttemptCredentials(ctx, attId, params, reqEditors...)
+func (c *ClientWithResponses) IssueAttemptCredentialsWithResponse(ctx context.Context, attId string, params *IssueAttemptCredentialsParams, body IssueAttemptCredentialsJSONRequestBody, reqEditors ...RequestEditorFn) (*IssueAttemptCredentialsResponse, error) {
+	rsp, err := c.IssueAttemptCredentials(ctx, attId, params, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}

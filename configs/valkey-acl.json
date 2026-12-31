@@ -4,7 +4,7 @@
     {
       "name": "acl_control",
       "key_patterns": "\"%RW~{cfg}:*\" \"%RW~{tenant:*\" \"%RW~{pool:*\" \"%RW~{bud:*\" \"%RW~{ev:*\"",
-      "channel_patterns": "\"&{tenant:ctl-ilb-policy}:*\" \"&{pool:*}:ch:*\" \"&{tenant:ctl-event}:ch:*\"",
+      "channel_patterns": "\"&{tenant:ctl-ilb-policy}:*\" \"&{tenant:ctl-pool}:ch:backlog:wake\" \"&{pool:*}:ch:*\" \"&{tenant:ctl-event}:ch:*\"",
       "commands": "\"+ping\" \"+cluster|slots\" \"+cluster|shards\" \"+asking\" \"+command\" \"+set\" \"+get\" \"+getdel\" \"+del\" \"+exists\" \"+pexpire\" \"+evalsha\" \"+script|load\" \"+waitaof\" \"+hget\" \"+hgetall\" \"+hset\" \"+hmget\" \"+hincrby\" \"+hdel\" \"+hexists\" \"+hkeys\" \"+hlen\" \"+zadd\" \"+zrem\" \"+zscore\" \"+zrange\" \"+zrangebyscore\" \"+zcount\" \"+zcard\" \"+scan\" \"+xadd\" \"+xgroup\" \"+xreadgroup\" \"+xack\" \"+xautoclaim\" \"+xlen\" \"+xinfo\" \"+xpending\" \"+xrange\" \"+xrevrange\" \"+publish\" \"+spublish\" \"+subscribe\" \"+unsubscribe\"",
       "selectors": [
         {
@@ -34,6 +34,11 @@
         {
           "key_patterns": "\"%RW~{tenant:exl}:lease:worker:node:*\" \"%RW~{tenant:exl}:exp\"",
           "commands": "\"+evalsha\" \"+script|load\" \"+waitaof\" \"+hmget\" \"+hset\" \"+hdel\" \"+zadd\" \"+zrem\""
+        },
+        {
+          "key_patterns": "\"%RW~{tenant:ctl-pool}:idx:backlog:wake\"",
+          "channel_patterns": "\"&{tenant:ctl-pool}:ch:backlog:wake\"",
+          "commands": "\"+zadd\" \"+publish\""
         },
         {
           "key_patterns": "\"%RW~{tenant:ctl-ilb-policy}:shadow:*\"",

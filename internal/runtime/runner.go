@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redact"
 )
 
 // NodePlane is the node-plane surface the execution loop needs. It is narrow
@@ -374,6 +375,14 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (exitCode int
 	}
 	var completed bool
 	defer cleanupPreparedCommand(prepared.Cleanup, &completed, r.reportCleanupError, &runErr)
+	if len(prepared.SecretValues) > 0 {
+		r.logbuf.SetRedactor(redact.NewLogRedactor(prepared.SecretValues))
+	}
+	defer func() {
+		r.logbuf.FlushRedactor()
+		r.logbuf.SetRedactor(nil)
+		cleanupPreparedSecrets(prepared, r.reportCleanupError)
+	}()
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -400,7 +409,9 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (exitCode int
 	go func() { processDone <- process.cmd.Wait() }()
 	done := make(chan commandWaitResult, 1)
 	go func() { done <- r.waitForProcessAndCopies(runCtx, processDone, process.cmd, process.pipes) }()
-	result := r.waitForSupervisedCommand(ctx, cancel, done, process.pipes, supervisor, timeout, timeoutDeadline)
+	result := r.waitForSupervisedCommand(ctx, cancel, done, process.pipes, supervisor, timeout, timeoutDeadline, func() {
+		cleanupPreparedSecrets(prepared, r.reportCleanupError)
+	})
 	exitCode, completed, runErr = r.finishSupervisedExecution(ctx, attemptID, att.FenceToken, prepared, process, supervisor, result)
 	return exitCode, runErr
 }
