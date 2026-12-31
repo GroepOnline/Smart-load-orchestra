@@ -7,12 +7,14 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"syscall"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/metagate"
 )
 
-const envMetaGateBin = metagate.EnvBin
+const (
+	envMetaGateBin        = metagate.EnvBin
+	envMetaGateMinVersion = metagate.EnvMinVersion
+)
 
 // metaCmd forwards to the shared ChefGroep meta-harness (meta-gate / harness).
 // The implementation lives in GroepOnline/chefgroep-meta-harness; chef-cli only
@@ -22,8 +24,10 @@ func metaCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 	if err != nil {
 		return err
 	}
-	if err := metagate.VerifyForArgs(ctx, binary, args); err != nil {
-		return err
+	if !metagate.ShouldSkipVersionCheck(args) {
+		if err := metagate.VerifyMinVersion(ctx, binary); err != nil {
+			return err
+		}
 	}
 	cmd := exec.CommandContext(ctx, binary, args...) //nolint:gosec // CLI launches operator-requested subprocess
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
@@ -37,7 +41,7 @@ func metaCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 				}
 			}
 			return &exitCodeError{
-				code:   signalExitCode(exit),
+				code:   metagate.SignalExitCode(exit),
 				msg:    fmt.Sprintf("meta-gate terminated: %s", exit.ProcessState),
 				silent: false,
 			}
@@ -48,16 +52,4 @@ func metaCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 		return fmt.Errorf("run meta-gate: %w", err)
 	}
 	return nil
-}
-
-func signalExitCode(exit *exec.ExitError) int {
-	if exit == nil || exit.ProcessState == nil {
-		return 1
-	}
-	if status, ok := exit.Sys().(syscall.WaitStatus); ok && status.Signaled() {
-		if sig := int(status.Signal()); sig > 0 {
-			return 128 + sig
-		}
-	}
-	return 1
 }
