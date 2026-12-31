@@ -243,6 +243,9 @@ type snapshotPushConfig struct {
 	ScopeKey              string
 	SecretFiles           []string
 	Secrets               []string
+	Headers               map[string]string
+	HeaderFiles           map[string]string
+	OAuth                 *webhook.SnapshotPushOAuthConfig
 	Interval              time.Duration
 	Timeout               time.Duration
 	FreshnessSeconds      int
@@ -279,6 +282,14 @@ func loadSnapshotPushConfigFromEnv() (snapshotPushConfig, error) {
 		return cfg, err
 	}
 	cfg.SecretFiles, cfg.Secrets, err = loadSnapshotPushSecretsFromEnv()
+	if err != nil {
+		return cfg, err
+	}
+	cfg.Headers, cfg.HeaderFiles, err = webhook.LoadSnapshotPushHeadersFromEnv()
+	if err != nil {
+		return cfg, err
+	}
+	cfg.OAuth, err = webhook.LoadSnapshotPushOAuthFromEnv()
 	if err != nil {
 		return cfg, err
 	}

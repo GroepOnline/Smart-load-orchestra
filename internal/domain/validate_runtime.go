@@ -416,7 +416,10 @@ func (w *WebhookDestination) Validate() error {
 	if err := validateWebhookAuth(kind, w.Auth); err != nil {
 		return err
 	}
-	return validateWebhookHeaders(kind, w.Headers, w.SecretHeaders)
+	if err := validateWebhookHeaders(kind, w.Headers, w.SecretHeaders); err != nil {
+		return err
+	}
+	return validateWebhookConnector(kind, w.Connector)
 }
 
 func (e *Event) Validate() error {

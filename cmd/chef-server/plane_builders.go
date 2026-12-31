@@ -65,6 +65,10 @@ func introspectorFromEnv(cfg controlPlaneFile, client pkgauth.Doer, denylist *au
 	if err != nil {
 		return nil, err
 	}
+	authEnv, err := auth.ReadIntrospectAuthConfigFromEnv()
+	if err != nil {
+		return nil, err
+	}
 	return auth.NewIntrospector(auth.IntrospectorConfig{
 		URL:                    url,
 		Client:                 client,
@@ -75,6 +79,10 @@ func introspectorFromEnv(cfg controlPlaneFile, client pkgauth.Doer, denylist *au
 		ClientID:               clientID,
 		ClientSecret:           clientSecret,
 		AuthMethod:             authMethod,
+		PrivateKeyPEM:          authEnv.PrivateKeyPEM,
+		KeyID:                  authEnv.KeyID,
+		AssertionAudience:      authEnv.AssertionAudience,
+		AssertionTTL:           authEnv.AssertionTTL,
 		Denylist:               denylist,
 	})
 }
