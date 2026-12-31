@@ -224,12 +224,45 @@ func TestLinuxSandboxMasksDPoPKeyPaths(t *testing.T) {
 	}
 }
 
+func shortUnixSocketPath(t *testing.T, name string) string {
+	t.Helper()
+	sockDir, err := os.MkdirTemp("/tmp", "slo-sock-*")
+	if err != nil {
+		t.Fatalf("os.MkdirTemp /tmp: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = os.RemoveAll(sockDir)
+	})
+	return filepath.Join(sockDir, name)
+}
+
+func TestShortUnixSocketPathIgnoresLongTMPDIR(t *testing.T) {
+	if goruntime.GOOS != "linux" {
+		t.Skip("AF_UNIX sun_path regression test requires Linux")
+	}
+	longTmp := filepath.Join(t.TempDir(), "opt", "actions-runners", "lanes-slo-arm64-11", "_work", "_temp")
+	if err := os.MkdirAll(longTmp, 0o700); err != nil {
+		t.Fatalf("MkdirAll longTmp: %v", err)
+	}
+	t.Setenv("TMPDIR", longTmp)
+
+	sockPath := shortUnixSocketPath(t, "rootless-docker.sock")
+	// Linux AF_UNIX sockaddr_un.sun_path is 108 bytes including NUL terminator (107 usable bytes).
+	const maxLinuxUnixSocketPathBytes = 107
+	if len(sockPath) > maxLinuxUnixSocketPathBytes {
+		t.Fatalf("shortUnixSocketPath length = %d > %d: %q", len(sockPath), maxLinuxUnixSocketPathBytes, sockPath)
+	}
+	if _, err := runtime.NewMobyRootlessDriver(runtime.MobyRootlessConfig{Host: sockPath}); err != nil {
+		t.Fatalf("NewMobyRootlessDriver(%q) failed under long TMPDIR: %v", sockPath, err)
+	}
+}
+
 func TestMobyRootlessCLIRegistrationAndStartupProbe(t *testing.T) {
 	if goruntime.GOOS != "linux" {
 		t.Skip("moby-rootless requires Linux")
 	}
 	dir := t.TempDir()
-	sockPath := filepath.Join(dir, "rootless-docker.sock")
+	sockPath := shortUnixSocketPath(t, "rootless-docker.sock")
 
 	// 1. --moby-socket without --derive-job-command must fail validation.
 	if err := validateDerivationMode(derivationCLIInput{mobySocket: sockPath}); err == nil {
