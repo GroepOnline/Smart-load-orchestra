@@ -100,7 +100,7 @@ func NewAttemptRunner(node NodePlane, cfg RunnerConfig, fence *SelfFence, logbuf
 		return nil, errors.New("runtime: nil log buffer")
 	}
 	r := &AttemptRunner{node: node, cfg: cfg, fence: fence, logbuf: logbuf}
-	r.attemptArtifactCoordinator.runner = r
+	r.runner = r
 	return r, nil
 }
 
