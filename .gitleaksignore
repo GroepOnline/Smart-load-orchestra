@@ -1,0 +1,3 @@
+# Two immutable synthetic fixture findings in the original PR commit.
+43cc1d7011cf8351be9363c5af9bfb680e864977:internal/observability/bootstrap_sinks_test.go:generic-api-key:53
+43cc1d7011cf8351be9363c5af9bfb680e864977:internal/observability/bootstrap_sinks_test.go:generic-api-key:61
