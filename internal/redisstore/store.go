@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/sigstoreverify"
 )
 
 // Outcome is the terminal state an attempt settles into.
@@ -298,8 +300,9 @@ type HeartbeatPSI struct {
 }
 
 const (
-	psiPercentMicroMax int64 = 100_000_000
-	psiSafeInt64Max    int64 = 1<<53 - 1
+	psiPercentMicroMax       int64 = 100_000_000
+	psiSafeInt64Max          int64 = 1<<53 - 1
+	maxHeartbeatCachedImages       = 64
 )
 
 func validateHeartbeatPSI(psi *HeartbeatPSI) error {
@@ -315,19 +318,53 @@ func validateHeartbeatPSI(psi *HeartbeatPSI) error {
 	return nil
 }
 
+func validateCachedImageDigests(digests []string) (string, error) {
+	if len(digests) == 0 {
+		return "", nil
+	}
+	if len(digests) > maxHeartbeatCachedImages {
+		return "", ErrBadInput
+	}
+	seen := make(map[string]struct{}, len(digests))
+	out := make([]string, 0, len(digests))
+	for _, raw := range digests {
+		d := strings.TrimSpace(raw)
+		if !sigstoreverify.IsValidSHA256Digest(d) {
+			return "", ErrBadInput
+		}
+		if _, dup := seen[d]; dup {
+			continue
+		}
+		seen[d] = struct{}{}
+		out = append(out, d)
+	}
+	return strings.Join(out, ","), nil
+}
+
 // ProjectHeartbeat writes live node capacity through the same pinned script
 // boundary as lease mutations, so WAITAOF covers the acknowledged heartbeat.
 func (s *Store) ProjectHeartbeat(ctx context.Context, poolID, sysID string, status domain.SystemStatus, availableSlots int64, resources domain.Resources, pin Pin) error {
-	return s.ProjectHeartbeatWithPSI(ctx, poolID, sysID, status, availableSlots, resources, nil, pin)
+	return s.ProjectHeartbeatWithTelemetry(ctx, poolID, sysID, status, availableSlots, resources, nil, nil, pin)
 }
 
 // ProjectHeartbeatWithPSI writes live node capacity and optional Linux PSI
 // telemetry into {pool:<pid>}:sys:<sid> through the pinned heartbeat script.
 func (s *Store) ProjectHeartbeatWithPSI(ctx context.Context, poolID, sysID string, status domain.SystemStatus, availableSlots int64, resources domain.Resources, psi *HeartbeatPSI, pin Pin) error {
+	return s.ProjectHeartbeatWithTelemetry(ctx, poolID, sysID, status, availableSlots, resources, psi, nil, pin)
+}
+
+// ProjectHeartbeatWithTelemetry writes live node capacity, optional Linux PSI
+// telemetry, and optional bounded cached OCI image digests into
+// {pool:<pid>}:sys:<sid> through the pinned heartbeat script.
+func (s *Store) ProjectHeartbeatWithTelemetry(ctx context.Context, poolID, sysID string, status domain.SystemStatus, availableSlots int64, resources domain.Resources, psi *HeartbeatPSI, cachedImageDigests []string, pin Pin) error {
 	if availableSlots < 0 || resources.CPUMillis < 1 || resources.MemoryBytes < 1 || status == "" {
 		return ErrBadInput
 	}
 	if err := validateHeartbeatPSI(psi); err != nil {
+		return err
+	}
+	cachedCSV, err := validateCachedImageDigests(cachedImageDigests)
+	if err != nil {
 		return err
 	}
 	sys, err := PoolSystemKey(poolID, sysID)
@@ -346,7 +383,10 @@ func (s *Store) ProjectHeartbeatWithPSI(ctx context.Context, poolID, sysID strin
 	}
 	if psi != nil {
 		args = append(args, psi.CPUAvg10Micro, psi.MemoryAvg10Micro, psi.IOAvg10Micro, psi.AsOfMs)
+	} else {
+		args = append(args, "", "", "", "")
 	}
+	args = append(args, cachedCSV)
 	_, err = s.pin.Run(ctx, HeartbeatSystem, []string{sys}, args, pin)
 	return err
 }
