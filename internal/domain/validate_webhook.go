@@ -106,7 +106,7 @@ var sensitiveStaticInputCompacts = []string{
 
 func isSensitiveStaticInputKey(lower string) bool {
 	parts := strings.FieldsFunc(lower, func(r rune) bool {
-		return !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9'))
+		return (r < 'a' || r > 'z') && (r < '0' || r > '9')
 	})
 	for _, part := range parts {
 		if _, ok := sensitiveStaticInputSegments[part]; ok {
