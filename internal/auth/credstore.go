@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/tokenlifecycle"
 )
 
 const (
@@ -397,7 +399,7 @@ func decodeSessionPayload(raw []byte) (*SessionCredentials, error) {
 }
 
 func formatKeychainCmdError(op string, err error, stderr string, secrets ...string) error {
-	detail := strings.TrimSpace(redactValues(stderr, secrets...))
+	detail := strings.TrimSpace(tokenlifecycle.RedactValues(stderr, secrets...))
 	if detail != "" {
 		return fmt.Errorf("auth: %s (%s): %w", op, detail, err)
 	}

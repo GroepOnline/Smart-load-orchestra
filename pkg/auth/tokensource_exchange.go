@@ -5,117 +5,59 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/tokenlifecycle"
 )
+
+type extraSecretRedactor interface {
+	RedactWithExtra(text string, extra ...string) string
+}
 
 // Token returns a cached access token or performs a single-flight exchange at
 // POST /oauth/token when the cache is empty or within the proactive refresh
 // window.
 func (s *OAuthTokenSource) Token(ctx context.Context) (string, error) {
-	now := s.clock()
-	s.mu.Lock()
-	if s.cachedToken != "" && now.Before(s.refreshAt) {
-		tok := s.cachedToken
-		s.mu.Unlock()
+	if tok, ok := s.cache.Get(s.clock()); ok {
 		return tok, nil
 	}
-	if s.inFlight != nil {
-		flight := s.inFlight
-		s.mu.Unlock()
-		return waitTokenFlight(ctx, flight)
-	}
-	flight := &tokenFlight{done: make(chan struct{})}
-	s.inFlight = flight
-	s.mu.Unlock()
-
-	go s.runFlight(ctx, flight)
-	return waitTokenFlight(ctx, flight)
-}
-
-func waitTokenFlight(ctx context.Context, flight *tokenFlight) (string, error) {
-	select {
-	case <-flight.done:
-		return flight.token, flight.err
-	case <-ctx.Done():
-		return "", ctx.Err()
-	}
-}
-
-func (s *OAuthTokenSource) runFlight(callerCtx context.Context, flight *tokenFlight) {
-	// Detach from a single caller's cancellation so one aborted waiter cannot
-	// fail a shared single-flight token exchange for concurrent callers.
-	exchangeCtx, cancel := context.WithTimeout(context.WithoutCancel(callerCtx), s.timeout)
-	defer cancel()
-
-	tok, tokenType, expiresIn, err := s.exchangeToken(exchangeCtx)
-
-	s.mu.Lock()
-	if err == nil {
-		s.cachedToken = tok
+	return s.flight.Do(ctx, s.timeout, func(exchangeCtx context.Context) (string, error) {
+		if tok, ok := s.cache.Get(s.clock()); ok {
+			return tok, nil
+		}
+		tok, tokenType, expiresIn, err := s.exchangeToken(exchangeCtx)
+		if err != nil {
+			return "", err
+		}
+		now := s.clock()
+		s.mu.Lock()
 		s.cachedTokenType = tokenType
-		s.refreshAt = s.computeRefreshAt(s.clock(), expiresIn)
-		s.recordRecentTokenLocked(tok)
-	}
-	flight.token = tok
-	flight.err = err
-	s.inFlight = nil
-	close(flight.done)
-	s.mu.Unlock()
-}
-
-func (s *OAuthTokenSource) computeRefreshAt(now time.Time, expiresIn time.Duration) time.Time {
-	lead := s.refreshSkew
-	if lead <= 0 {
-		lead = min(defaultRefreshLeadCap, expiresIn/5)
-	}
-	if lead >= expiresIn {
-		return now
-	}
-	return now.Add(expiresIn - lead)
-}
-
-func (s *OAuthTokenSource) recordRecentTokenLocked(tok string) {
-	if tok == "" {
-		return
-	}
-	if slices.Contains(s.recentTokens, tok) {
-		return
-	}
-	const maxRemembered = 4
-	if len(s.recentTokens) >= maxRemembered {
-		s.recentTokens = append(s.recentTokens[1:], tok)
-		return
-	}
-	s.recentTokens = append(s.recentTokens, tok)
+		s.mu.Unlock()
+		s.cache.Store(tok, tokenlifecycle.ComputeRefreshAt(now, now.Add(expiresIn), s.refreshSkew))
+		s.secrets.Record(tok)
+		return tok, nil
+	})
 }
 
 // Invalidate clears the cached token only if it still matches staleToken,
 // preventing concurrent 401 responses from triggering a refresh storm.
 func (s *OAuthTokenSource) Invalidate(staleToken string) bool {
-	if staleToken == "" {
-		return false
-	}
-	s.mu.Lock()
-	if s.cachedToken == staleToken {
-		s.cachedToken = ""
-		s.refreshAt = time.Time{}
-	}
-	s.mu.Unlock()
-	return true
+	return s.cache.Invalidate(staleToken)
 }
 
 // Redact replaces configured secrets, private key material, and recently minted
 // access tokens in text with [redacted].
 func (s *OAuthTokenSource) Redact(text string) string {
-	s.mu.Lock()
-	tokens := append([]string(nil), s.recentTokens...)
-	s.mu.Unlock()
-	out := redactValues(text, s.staticSecrets...)
-	return redactValues(out, tokens...)
+	return s.RedactWithExtra(text)
+}
+
+// RedactWithExtra replaces configured secrets, private key material, recently
+// minted access tokens, and any extra secrets in text with [redacted] in a
+// single pass.
+func (s *OAuthTokenSource) RedactWithExtra(text string, extra ...string) string {
+	return s.secrets.Redact(text, extra...)
 }
 
 type oauthTokenResponse struct {
@@ -152,35 +94,11 @@ func (s *OAuthTokenSource) parseTokenResponseWithType(statusCode int, raw []byte
 	if tokenType == "" {
 		tokenType = "Bearer"
 	}
-	const maxExpiresInSeconds = math.MaxInt64 / int64(time.Second)
-	if parsed.ExpiresIn > maxExpiresInSeconds {
-		return tok, tokenType, time.Duration(maxExpiresInSeconds) * time.Second, nil
-	}
-	return tok, tokenType, time.Duration(parsed.ExpiresIn) * time.Second, nil
+	return tok, tokenType, tokenlifecycle.ClampExpiresIn(parsed.ExpiresIn), nil
 }
 
 func (s *OAuthTokenSource) redactExchange(text, assertion, accessToken, dpopProof string) string {
-	out := s.Redact(text)
-	return redactValues(out, assertion, accessToken, dpopProof)
-}
-
-func redactValues(text string, secrets ...string) string {
-	pairs := make([]string, 0, len(secrets)*2)
-	seen := make(map[string]struct{}, len(secrets))
-	for _, secret := range secrets {
-		if secret == "" {
-			continue
-		}
-		if _, dup := seen[secret]; dup {
-			continue
-		}
-		seen[secret] = struct{}{}
-		pairs = append(pairs, secret, "[redacted]")
-	}
-	if len(pairs) == 0 {
-		return text
-	}
-	return strings.NewReplacer(pairs...).Replace(text)
+	return s.RedactWithExtra(text, assertion, accessToken, dpopProof)
 }
 
 // RedactTokenSource redacts secrets known to ts plus the given token from text
@@ -190,38 +108,19 @@ func RedactTokenSource(ts TokenSource, text, usedToken string) string {
 }
 
 func redactTokenSourceWithExtra(ts TokenSource, text, usedToken string, extra ...string) string {
-	var secrets []string
-	switch v := ts.(type) {
-	case *OAuthTokenSource:
-		v.mu.Lock()
-		secrets = make([]string, 0, len(v.staticSecrets)+len(v.recentTokens)+1+len(extra))
-		secrets = append(secrets, v.staticSecrets...)
-		secrets = append(secrets, v.recentTokens...)
-		v.mu.Unlock()
-	case *StaticTokenSource:
-		secrets = append(secrets, v.token)
-	case SecretRedactor:
-		allExtra := make([]string, 0, 1+len(extra))
-		if usedToken != "" {
-			allExtra = append(allExtra, usedToken)
-		}
-		allExtra = append(allExtra, extra...)
-		return redactValues(v.Redact(text), allExtra...)
-	}
+	allExtra := make([]string, 0, 1+len(extra))
 	if usedToken != "" {
-		secrets = append(secrets, usedToken)
+		allExtra = append(allExtra, usedToken)
 	}
-	secrets = append(secrets, extra...)
-	return redactValues(text, secrets...)
+	allExtra = append(allExtra, extra...)
+	if r, ok := ts.(extraSecretRedactor); ok {
+		return r.RedactWithExtra(text, allExtra...)
+	}
+	if r, ok := ts.(SecretRedactor); ok {
+		return tokenlifecycle.RedactValues(r.Redact(text), allExtra...)
+	}
+	return tokenlifecycle.RedactValues(text, allExtra...)
 }
-
-type redactedError struct {
-	msg   string
-	cause error
-}
-
-func (e *redactedError) Error() string { return e.msg }
-func (e *redactedError) Unwrap() error { return e.cause }
 
 // RedactError wraps err with a redacted message while preserving errors.Is and
 // errors.As unwrapping for callers that inspect transport errors (e.g. timeouts).
@@ -237,7 +136,7 @@ func redactErrorWithExtra(ts TokenSource, err error, usedToken string, extra ...
 	if msg == err.Error() {
 		return err
 	}
-	return &redactedError{msg: msg, cause: err}
+	return &tokenlifecycle.RedactedError{Msg: msg, Cause: err}
 }
 
 // DoWithAuthRetry executes an authenticated HTTP request using ts. When DPoP

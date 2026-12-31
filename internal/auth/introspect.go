@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"io"
 	"net/http"
 	"net/url"
@@ -15,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/tokenlifecycle"
 	authgo "github.com/GroepOnline/chefgroep-auth/packages/auth-go"
 )
 
@@ -152,7 +153,7 @@ func (i *Introspector) redactError(err error) error {
 			msg = strings.ReplaceAll(msg, secret, "[redacted]")
 		}
 	}
-	return &redactedError{msg: msg, cause: err}
+	return &tokenlifecycle.RedactedError{Msg: msg, Cause: err}
 }
 
 func (i *Introspector) buildRequest(ctx context.Context, token string) (*http.Request, error) {

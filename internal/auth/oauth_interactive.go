@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"io"
 	"net"
 	"net/http"
@@ -15,6 +14,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/tokenlifecycle"
 )
 
 const (
@@ -54,7 +56,7 @@ func (c InteractiveOAuthConfig) normalized() (InteractiveOAuthConfig, error) {
 	if out.Issuer == "" {
 		out.Issuer = DefaultAuthIssuer
 	}
-	if err := validateTokenEndpointURL(out.Issuer); err != nil {
+	if err := tokenlifecycle.ValidateEndpointURL(out.Issuer); err != nil {
 		return InteractiveOAuthConfig{}, fmt.Errorf("auth: invalid issuer URL: %w", err)
 	}
 	out.ClientID = strings.TrimSpace(out.ClientID)
@@ -229,13 +231,13 @@ func exchangeInteractiveForm(ctx context.Context, cfg InteractiveOAuthConfig, fo
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, cfg.Issuer+"/oauth/token", strings.NewReader(form.Encode()))
 	if err != nil {
-		return nil, fmt.Errorf("auth: build oauth token request: %s", redactValues(err.Error(), secrets...))
+		return nil, fmt.Errorf("auth: build oauth token request: %s", tokenlifecycle.RedactValues(err.Error(), secrets...))
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 	res, err := cfg.Client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("auth: oauth token request failed: %s", redactValues(err.Error(), secrets...))
+		return nil, fmt.Errorf("auth: oauth token request failed: %s", tokenlifecycle.RedactValues(err.Error(), secrets...))
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode >= 300 && res.StatusCode < 400 {
@@ -243,14 +245,14 @@ func exchangeInteractiveForm(ctx context.Context, cfg InteractiveOAuthConfig, fo
 	}
 	raw, err := io.ReadAll(io.LimitReader(res.Body, defaultTokenMaxBodyBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("auth: read oauth token response: %s", redactValues(err.Error(), secrets...))
+		return nil, fmt.Errorf("auth: read oauth token response: %s", tokenlifecycle.RedactValues(err.Error(), secrets...))
 	}
 	if int64(len(raw)) > defaultTokenMaxBodyBytes {
 		return nil, errors.New("auth: oauth token response exceeds byte limit")
 	}
 	parsed, err := parseInteractiveTokenResponse(res.StatusCode, raw, func(text string, extra ...string) string {
 		all := append(append([]string(nil), secrets...), extra...)
-		return redactValues(text, all...)
+		return tokenlifecycle.RedactValues(text, all...)
 	})
 	if err != nil {
 		return nil, err
@@ -273,7 +275,7 @@ func buildSessionCredentials(cfg InteractiveOAuthConfig, parsed *interactiveToke
 		AccessToken:  strings.TrimSpace(parsed.AccessToken),
 		RefreshToken: strings.TrimSpace(parsed.RefreshToken),
 		TokenType:    tokenType,
-		ExpiresAt:    cfg.Clock().UTC().Add(clampExpiresIn(parsed.ExpiresIn)),
+		ExpiresAt:    cfg.Clock().UTC().Add(tokenlifecycle.ClampExpiresIn(parsed.ExpiresIn)),
 		Scope:        scope,
 		Resource:     cfg.Resource,
 	}
@@ -318,12 +320,12 @@ func revokeSingleToken(ctx context.Context, cfg InteractiveOAuthConfig, token, h
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, cfg.Issuer+"/oauth/revoke", strings.NewReader(form.Encode()))
 	if err != nil {
-		return fmt.Errorf("auth: build revoke request: %s", redactValues(err.Error(), token))
+		return fmt.Errorf("auth: build revoke request: %s", tokenlifecycle.RedactValues(err.Error(), token))
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	res, err := cfg.Client.Do(req)
 	if err != nil {
-		return fmt.Errorf("auth: revoke %s failed: %s", hint, redactValues(err.Error(), token))
+		return fmt.Errorf("auth: revoke %s failed: %s", hint, tokenlifecycle.RedactValues(err.Error(), token))
 	}
 	defer func() { _ = res.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4096))

@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/tokenlifecycle"
 	"github.com/lestrrat-go/jwx/v4/jwk"
 	"github.com/lestrrat-go/jwx/v4/jws"
 	"github.com/lestrrat-go/jwx/v4/jwt"
@@ -253,7 +254,7 @@ func (s *OAuthTokenSource) attachTokenDPoPHeader(req *http.Request, dpopNonce, a
 		if !strings.HasPrefix(msg, "auth: ") {
 			msg = "auth: sign dpop proof: " + msg
 		}
-		return &redactedError{msg: msg, cause: err}
+		return &tokenlifecycle.RedactedError{Msg: msg, Cause: err}
 	}
 	req.Header.Set("DPoP", proof)
 	return nil

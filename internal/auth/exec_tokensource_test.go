@@ -252,3 +252,88 @@ exit 1
 		}
 	})
 }
+
+func TestExecTokenSourceLRUSecretRetentionAndSinglePassRedact(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	counterFile := filepath.Join(t.TempDir(), "count")
+	helper := writeTestHelperScript(t, fmt.Sprintf(`
+c=0
+if [ -f %q ]; then c=$(cat %q); fi
+c=$((c + 1))
+echo "$c" > %q
+case "$c" in
+  1) tok="exec-lru-1" ;;
+  2) tok="exec-lru-2" ;;
+  3) tok="exec-lru-3" ;;
+  4) tok="exec-lru-4" ;;
+  5) tok="exec-lru-1" ;;
+  *) tok="exec-lru-5" ;;
+esac
+printf '{"access_token":"%%s","expires_at":"2026-06-01T13:00:00Z"}\n' "$tok"
+`, counterFile, counterFile, counterFile))
+
+	ts, err := NewExecTokenSource(ExecTokenSourceConfig{
+		Executable: helper,
+		Clock:      func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wantSeq := []string{"exec-lru-1", "exec-lru-2", "exec-lru-3", "exec-lru-4", "exec-lru-1", "exec-lru-5"}
+	for _, want := range wantSeq {
+		tok, err := ts.Token(t.Context())
+		if err != nil || tok != want {
+			t.Fatalf("Token = (%q, %v); want %q", tok, err, want)
+		}
+		ts.Invalidate(tok)
+	}
+
+	// exec-lru-1 was re-observed before exec-lru-5, so exec-lru-2 is evicted
+	// while exec-lru-1, exec-lru-3, exec-lru-4, and exec-lru-5 stay retained.
+	got := RedactTokenSource(ts, "exec-lru-1 exec-lru-2 exec-lru-3 exec-lru-4 exec-lru-5 used-extra", "used-extra")
+	want := "[redacted] exec-lru-2 [redacted] [redacted] [redacted] [redacted]"
+	if got != want {
+		t.Fatalf("LRU RedactTokenSource = %q; want %q", got, want)
+	}
+
+	// Single-pass guarantee: usedToken="redacted" must not re-scan "[redacted]"
+	// produced for a remembered exec token.
+	gotSingle := RedactTokenSource(ts, "tok=exec-lru-5", "redacted")
+	if gotSingle != "tok=[redacted]" {
+		t.Fatalf("single-pass ExecTokenSource RedactTokenSource = %q; want %q", gotSingle, "tok=[redacted]")
+	}
+}
+
+func TestExecTokenSourceConcurrentInvalidate(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	helper := writeTestHelperScript(t, `printf '{"access_token":"exec-conc-tok","expires_at":"2026-06-01T13:00:00Z"}\n'`)
+
+	ts, err := NewExecTokenSource(ExecTokenSourceConfig{
+		Executable: helper,
+		Clock:      func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	errCh := make(chan error, 16)
+	for range 8 {
+		wg.Go(func() {
+			for range 3 {
+				tok, err := ts.Token(t.Context())
+				if err != nil {
+					errCh <- err
+					return
+				}
+				ts.Invalidate(tok)
+			}
+		})
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatalf("concurrent ExecTokenSource Token/Invalidate error: %v", err)
+	}
+}

@@ -5,82 +5,107 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "e3ad6a8effc9d88df126e42fc388af5c110e9a55",
-  "base_tree_sha": "38a4c64e314143723a8a144fa21f720bbb9532f6",
-  "diff_digest_sha256": "74677a0edc0fd673dac6de1af874c3e095136042637924c07f96ee5f2a127c5a",
+  "base_sha": "1ebff59be298c3d447ca1104ea6fac5eb3e384e2",
+  "base_tree_sha": "abc998c6d1d546cf1ced6a4ebc7e74cb886522b4",
+  "diff_digest_sha256": "1bdd7f7250294293fb870d827569a3f0ecaaa733918e4b78b09735848e8e7696",
   "checks": [
     "verify-gate"
   ],
   "changed_files": [
     {
-      "path": "internal/control/approvals_list.go",
+      "path": "internal/auth/credstore.go",
       "status": "M",
-      "sha256": "66addbe975e4b2ffaf2ddd1069f595eceb32650a053e18364ffe44408a9b6ce8"
+      "sha256": "4c1c9659e29b6d2e93cacffeefd3f284718902603f21011eb6c88a6f661a46a2"
     },
     {
-      "path": "internal/control/dispatch.go",
+      "path": "internal/auth/exec_tokensource.go",
       "status": "M",
-      "sha256": "c6703dd9e004a962249b1dd4e130bfe0f44035dabbd0b2d01072bdbc60f0ce7a"
+      "sha256": "f6f6d5428a6e7ca6eb237245c2ef8a12414371bffd125c2bc70f82d98987fd31"
     },
     {
-      "path": "internal/control/job_cancellation.go",
+      "path": "internal/auth/exec_tokensource_test.go",
       "status": "M",
-      "sha256": "bb1de5e4f771f5d9eb9dc288dff1c2d1754db4e43ba79a64043130f1a29a00f3"
+      "sha256": "5c519083b4732a5bb2d1af56d0c3ee3e41c2075f62911ba379922fa22d373f38"
     },
     {
-      "path": "internal/control/mutation_journal.go",
+      "path": "internal/auth/introspect.go",
       "status": "M",
-      "sha256": "5d9da64e78728733740a4e00bd15d6e169b9466dc25899343d726ba5cc995229"
+      "sha256": "97163a1b9dafd3cf1143341ebe6005afdc13c2cbdec30788eba3374dfdd680e7"
     },
     {
-      "path": "internal/control/pull_request_cancellation.go",
+      "path": "internal/auth/oauth_device.go",
       "status": "M",
-      "sha256": "497cecb00e718cc32fe2d3b010a9db51ca9b65f05a8b51b4bcbe57234410cb7e"
+      "sha256": "06eeda1a6dcb1a8f826c1c64db58956342ec62bc74c0a20c33a27a7de881c2d7"
     },
     {
-      "path": "internal/redisstore/control_keys.go",
+      "path": "internal/auth/oauth_interactive.go",
       "status": "M",
-      "sha256": "df331c27d83d81d82c34c111db0a6c323ac2eb80ccb1092b3c4e7edda5c4b719"
+      "sha256": "2809dde6d501744846e50d46327fb190fc6b325e3fa1c87f8ab25339511d3ed2"
     },
     {
-      "path": "internal/redisstore/pool_backlog.go",
+      "path": "internal/auth/oauth_interactive_test.go",
       "status": "M",
-      "sha256": "d31c371fe44c57ee649f195663405b3e2394f96cc4cb19847b229deeec0c0ad9"
+      "sha256": "73c9395ca7d507f1a701776f5b91138078d6dab035489183e92cb6622b7df91f"
     },
     {
-      "path": "internal/redisstore/store_lifecycle.go",
+      "path": "internal/auth/session_tokensource.go",
       "status": "M",
-      "sha256": "159b6c4c90f3517a1751dc2a2e69797493642529ef7cca5f981ca6e365a99f68"
+      "sha256": "429235e69b56fe46ea2cf65d9bf239794015005551d4a591d26072a15b3ad9a1"
     },
     {
-      "path": "internal/telemetry/sse.go",
-      "status": "M",
-      "sha256": "f3fe1618050265198b313499333d24c29dc9954e6fe37a7d321da39268641473"
+      "path": "internal/auth/session_tokensource_test.go",
+      "status": "A",
+      "sha256": "3477525d9705b10d7bb9abea99dc32b84e83d7f276d02cbd9045988794d3fa1e"
     },
     {
-      "path": "internal/telemetryapi/attempts.go",
+      "path": "internal/auth/tokensource.go",
       "status": "M",
-      "sha256": "530969def0514b00ffba9c0fa50d3b59e646409b1628a08a09b78ae8b3cddeab"
+      "sha256": "c0dceaed1d905914e4dcb39937bedeeef5fdf17527ad70a1ab7eef62e2138a27"
     },
     {
-      "path": "tools/ilb-autoresearch/compare.go",
-      "status": "M",
-      "sha256": "c2e43373f9af7a0f1ef1ef0dee8b88313c80a87c5dec0290dbd005cefaa3afe2"
+      "path": "internal/tokenlifecycle/lifecycle.go",
+      "status": "A",
+      "sha256": "b2a60c8362db48b3bdab013e0fef029474cba10a4918d4915f356bf0417d5f28"
     },
     {
-      "path": "tools/ilb-autoresearch/compare_test.go",
-      "status": "M",
-      "sha256": "9af5f2f1f8c3046d47d1daa5aa390756c9fd0d6cd97649e73bc77b50bdb26f43"
+      "path": "internal/tokenlifecycle/lifecycle_test.go",
+      "status": "A",
+      "sha256": "22d5f00686ca274ff68581f355be3339acb50580449d130ddf521a9af016bc09"
     },
     {
-      "path": "tools/ilb-autoresearch/main.go",
+      "path": "pkg/auth/dpop.go",
       "status": "M",
-      "sha256": "9d44a3a9e12e3cd5097d9da5d85b3649c7d377b7d63241e13d4908f3f42446f7"
+      "sha256": "0e0139aa97ada888d9ea9e45ce3ffd257355fb8802c5f9d475e9fe73ae50ea73"
     },
     {
-      "path": "tools/ilb-autoresearch/multiplane_bench.go",
+      "path": "pkg/auth/token_exchange.go",
       "status": "M",
-      "sha256": "50b217f7309e49835daaeb4fddac32ef69291720260c56971e2e13860239c29c"
+      "sha256": "649685b2462958ee0d3cb2f83607a1573fa43b51ca51374b255bdfa27af03e78"
+    },
+    {
+      "path": "pkg/auth/tokensource.go",
+      "status": "M",
+      "sha256": "f01425779ea86d80d5d2fe881603eb5ba0e9756c2fae94992ce361c9c092288d"
+    },
+    {
+      "path": "pkg/auth/tokensource_exchange.go",
+      "status": "M",
+      "sha256": "6f4b88948d5036d11b8f4abccd0a3f3bdfeac11284ab2d5cbf26b2fb1db2e578"
+    },
+    {
+      "path": "pkg/auth/tokensource_lifecycle_test.go",
+      "status": "A",
+      "sha256": "14b2d07bf9eebf9f7a55f3a34cc28e2d5a81d9066ab1e2b47970bfc923f5cf6e"
+    },
+    {
+      "path": "pkg/auth/tokensource_test.go",
+      "status": "M",
+      "sha256": "91d9340b4b07143efabedd8b9bbcc53836e72c2a4efdc407b783ca257c49bca6"
+    },
+    {
+      "path": "tools/check-file-budgets/test-baseline.json",
+      "status": "M",
+      "sha256": "7e89a11a7674435894c607c3b49719db0a238ec9cbe5eabaa5dfd753ec760e0b"
     }
   ],
   "proof_artifacts": [

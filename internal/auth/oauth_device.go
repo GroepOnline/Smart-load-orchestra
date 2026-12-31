@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/tokenlifecycle"
 )
 
 const (
@@ -53,7 +55,7 @@ func LoginDevice(ctx context.Context, rawCfg InteractiveOAuthConfig) (*SessionCr
 			UserCode:                deviceResp.UserCode,
 			VerificationURI:         deviceResp.VerificationURI,
 			VerificationURIComplete: deviceResp.VerificationURIComplete,
-			ExpiresIn:               clampExpiresIn(deviceResp.ExpiresIn),
+			ExpiresIn:               tokenlifecycle.ClampExpiresIn(deviceResp.ExpiresIn),
 		}
 		if err := cfg.OnDevicePrompt(prompt); err != nil {
 			return nil, err
@@ -63,7 +65,7 @@ func LoginDevice(ctx context.Context, rawCfg InteractiveOAuthConfig) (*SessionCr
 	if deviceResp.Interval > 0 {
 		interval = clampDevicePollInterval(deviceResp.Interval)
 	}
-	deadline := cfg.Clock().Add(clampExpiresIn(deviceResp.ExpiresIn))
+	deadline := cfg.Clock().Add(tokenlifecycle.ClampExpiresIn(deviceResp.ExpiresIn))
 	return pollDeviceToken(ctx, cfg, deviceResp.DeviceCode, interval, deadline)
 }
 
@@ -162,18 +164,18 @@ func tryDeviceTokenExchange(ctx context.Context, cfg InteractiveOAuthConfig, for
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, cfg.Issuer+"/oauth/token", strings.NewReader(form.Encode()))
 	if err != nil {
-		return nil, "", 0, fmt.Errorf("auth: build device token request: %s", redactValues(err.Error(), deviceCode))
+		return nil, "", 0, fmt.Errorf("auth: build device token request: %s", tokenlifecycle.RedactValues(err.Error(), deviceCode))
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 	res, err := cfg.Client.Do(req)
 	if err != nil {
-		return nil, "", 0, fmt.Errorf("auth: device token request failed: %s", redactValues(err.Error(), deviceCode))
+		return nil, "", 0, fmt.Errorf("auth: device token request failed: %s", tokenlifecycle.RedactValues(err.Error(), deviceCode))
 	}
 	defer func() { _ = res.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(res.Body, defaultTokenMaxBodyBytes+1))
 	if err != nil {
-		return nil, "", 0, fmt.Errorf("auth: read device token response: %s", redactValues(err.Error(), deviceCode))
+		return nil, "", 0, fmt.Errorf("auth: read device token response: %s", tokenlifecycle.RedactValues(err.Error(), deviceCode))
 	}
 	if int64(len(raw)) > defaultTokenMaxBodyBytes {
 		return nil, "", 0, errors.New("auth: device token response exceeds byte limit")
@@ -198,7 +200,7 @@ func tryDeviceTokenExchange(ctx context.Context, cfg InteractiveOAuthConfig, for
 	}
 	parsed, err := parseInteractiveTokenResponse(res.StatusCode, raw, func(text string, extra ...string) string {
 		all := append([]string{deviceCode}, extra...)
-		return redactValues(text, all...)
+		return tokenlifecycle.RedactValues(text, all...)
 	})
 	if err != nil {
 		return nil, "", 0, err

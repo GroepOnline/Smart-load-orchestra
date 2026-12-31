@@ -10,7 +10,7 @@
     "internal/auth/broker_test.go": 1412,
     "internal/auth/introspect_test.go": 965,
     "internal/auth/jwt_test.go": 807,
-    "internal/auth/oauth_interactive_test.go": 1057,
+    "internal/auth/oauth_interactive_test.go": 1049,
     "internal/auth/revocation_test.go": 831,
     "internal/bootstrap/import_test.go": 1005,
     "internal/bridge/direct/direct_test.go": 1815,
