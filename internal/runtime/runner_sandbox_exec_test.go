@@ -128,10 +128,10 @@ func TestContainerExitError(t *testing.T) {
 	}
 }
 
-func newDirectSandboxTestRunner(t *testing.T, node *fakeNodePlane, extCancel <-chan struct{}, spec *SandboxSpec) *AttemptRunner {
+func newDirectSandboxTestRunner(t *testing.T, clock *fakeTimerClock, node *fakeNodePlane, extCancel <-chan struct{}, spec *SandboxSpec) *AttemptRunner {
 	t.Helper()
 	policy := runnerTestPolicy()
-	fence, err := NewSelfFence(policy, realClock{}, func(FenceEvent) {})
+	fence, err := NewSelfFence(policy, clock, func(FenceEvent) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,12 +164,13 @@ func TestAttemptRunnerDirectSandboxSuccessAndNonZero(t *testing.T) {
 
 	const digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	digestCopy := digest
+	clock := newFakeTimerClock(time.Time{})
 
 	var cleanups atomic.Int32
 	node := &fakeNodePlane{
 		attempt: Attempt{
 			FenceToken:       1,
-			LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli(),
+			LeaseExpiresAtMs: clock.Now().Add(time.Hour).UnixMilli(),
 		},
 	}
 	spec := &SandboxSpec{
@@ -186,7 +187,7 @@ func TestAttemptRunnerDirectSandboxSuccessAndNonZero(t *testing.T) {
 			return nil
 		},
 	}
-	runner := newDirectSandboxTestRunner(t, node, nil, spec)
+	runner := newDirectSandboxTestRunner(t, clock, node, nil, spec)
 	code, err := runner.Run(context.Background(), "att-direct-ok")
 	if err != nil || code != 0 {
 		t.Fatalf("runner.Run success path = (%d, %v), want (0, nil)", code, err)
@@ -209,7 +210,7 @@ func TestAttemptRunnerDirectSandboxSuccessAndNonZero(t *testing.T) {
 	failNode := &fakeNodePlane{
 		attempt: Attempt{
 			FenceToken:       2,
-			LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli(),
+			LeaseExpiresAtMs: clock.Now().Add(time.Hour).UnixMilli(),
 		},
 	}
 	failSpec := &SandboxSpec{
@@ -219,7 +220,7 @@ func TestAttemptRunnerDirectSandboxSuccessAndNonZero(t *testing.T) {
 			return 23, errors.New("workload failed")
 		},
 	}
-	failRunner := newDirectSandboxTestRunner(t, failNode, nil, failSpec)
+	failRunner := newDirectSandboxTestRunner(t, clock, failNode, nil, failSpec)
 	failCode, err := failRunner.Run(context.Background(), "att-direct-fail")
 	if err != nil || failCode != 23 {
 		t.Fatalf("runner.Run non-zero path = (%d, %v), want (23, nil)", failCode, err)
@@ -235,13 +236,14 @@ func TestAttemptRunnerDirectSandboxSuccessAndNonZero(t *testing.T) {
 func TestAttemptRunnerDirectSandboxExternalCancel(t *testing.T) {
 	t.Parallel()
 
+	clock := newFakeTimerClock(time.Time{})
 	extCancel := make(chan struct{})
 	started := make(chan struct{})
 	var cleanups atomic.Int32
 	node := &fakeNodePlane{
 		attempt: Attempt{
 			FenceToken:       3,
-			LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli(),
+			LeaseExpiresAtMs: clock.Now().Add(time.Hour).UnixMilli(),
 		},
 	}
 	spec := &SandboxSpec{
@@ -257,7 +259,7 @@ func TestAttemptRunnerDirectSandboxExternalCancel(t *testing.T) {
 			return nil
 		},
 	}
-	runner := newDirectSandboxTestRunner(t, node, extCancel, spec)
+	runner := newDirectSandboxTestRunner(t, clock, node, extCancel, spec)
 	type runResult struct {
 		code int
 		err  error
