@@ -4,8 +4,9 @@
 --
 -- Single slot: all KEYS share the same {tenant:ctl-decision-trace} hash tag.
 -- KEYS[1]              = {tenant:ctl-decision-trace}:idx
--- KEYS[1+(i-1)*2 + 1]  = {tenant:ctl-decision-trace}:ent:<id_i>
--- KEYS[1+(i-1)*2 + 2]  = {tenant:ctl-decision-trace}:life:<id_i>
+-- KEYS[2]              = {tenant:ctl-decision-trace}:idx:created
+-- KEYS[2+(i-1)*2 + 1]  = {tenant:ctl-decision-trace}:ent:<id_i>
+-- KEYS[2+(i-1)*2 + 2]  = {tenant:ctl-decision-trace}:life:<id_i>
 -- ARGV[1]              = now_ms (integer >= 0)
 -- ARGV[2]              = max_age_ms (integer >= 0; 0 disables age pruning)
 -- ARGV[3]              = max_entries (integer >= 0; 0 disables count pruning)
@@ -13,11 +14,11 @@
 -- ARGV[4+i]            = id_i
 -- Returns reaped_count or redis.error_reply.
 
-if #KEYS < 1 or ((#KEYS - 1) % 2) ~= 0 then
+if #KEYS < 2 or ((#KEYS - 2) % 2) ~= 0 then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
-local n = (#KEYS - 1) / 2
+local n = (#KEYS - 2) / 2
 if #ARGV ~= 4 + n then
   return redis.error_reply('ERR_BAD_INPUT')
 end
@@ -34,13 +35,13 @@ if not now_ms or now_ms < 0 or now_ms > 9007199254740991 or now_ms % 1 ~= 0 or
 end
 
 local base = strip_suffix(KEYS[1], ':idx')
-if not base or not base:match('^%{[^{}]+%}$') then
+if not base or not base:match('^%{[^{}]+%}$') or KEYS[2] ~= base .. ':idx:created' then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
 for i = 1, n do
   local id = ARGV[4 + i]
-  local k = 1 + (i - 1) * 2
+  local k = 2 + (i - 1) * 2
   if type(id) ~= 'string' or id == '' or
      KEYS[k + 1] ~= base .. ':ent:' .. id or
      KEYS[k + 2] ~= base .. ':life:' .. id then
@@ -54,12 +55,13 @@ local excess_candidates = {}
 
 for i = 1, n do
   local id = ARGV[4 + i]
-  local k = 1 + (i - 1) * 2
+  local k = 2 + (i - 1) * 2
   local created_raw = redis.call('HGET', KEYS[k + 1], 'created_ms')
   if created_raw == false then
     local del_life = redis.call('DEL', KEYS[k + 2])
     local rem_idx = redis.call('ZREM', KEYS[1], id)
-    if del_life > 0 or rem_idx > 0 then
+    local rem_created = redis.call('ZREM', KEYS[2], id)
+    if del_life > 0 or rem_idx > 0 or rem_created > 0 then
       reaped = reaped + 1
       if rem_idx > 0 and total > 0 then
         total = total - 1
@@ -78,6 +80,7 @@ for i = 1, n do
         redis.call('DEL', KEYS[k + 1])
         redis.call('DEL', KEYS[k + 2])
         local rem_idx = redis.call('ZREM', KEYS[1], id)
+        redis.call('ZREM', KEYS[2], id)
         reaped = reaped + 1
         if rem_idx > 0 and total > 0 then
           total = total - 1
@@ -108,6 +111,7 @@ if max_entries > 0 and total > max_entries and #excess_candidates > 0 then
     redis.call('DEL', KEYS[c.k + 1])
     redis.call('DEL', KEYS[c.k + 2])
     local rem_idx = redis.call('ZREM', KEYS[1], c.id)
+    redis.call('ZREM', KEYS[2], c.id)
     reaped = reaped + 1
     if rem_idx > 0 and total > 0 then
       total = total - 1

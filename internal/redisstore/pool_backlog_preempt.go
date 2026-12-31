@@ -147,3 +147,109 @@ func (s *poolBacklogStore) LoadJobBacklogState(ctx context.Context, poolID, jobI
 	}
 	return st, nil
 }
+
+// PreemptionStateBatch holds batched per-job backlog states and active attempt
+// preemption markers loaded from {pool:<pid>}:backlog:preempt in one round-trip.
+type PreemptionStateBatch struct {
+	JobStates          map[string]JobBacklogState
+	AttemptPreemptions map[string]PreemptionRecord
+}
+
+func dedupeCheckedIDs(kind string, ids []string) ([]string, error) {
+	unique := make([]string, 0, len(ids))
+	seen := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		if err := checkID(kind, id); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrBadInput, err)
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	return unique, nil
+}
+
+func decodePreemptionStateBatch(uniqueJobs, uniqueAtts []string, vals []any) (PreemptionStateBatch, error) {
+	out := PreemptionStateBatch{
+		JobStates:          make(map[string]JobBacklogState, len(uniqueJobs)),
+		AttemptPreemptions: make(map[string]PreemptionRecord, len(uniqueAtts)),
+	}
+	for i, jobID := range uniqueJobs {
+		if i >= len(vals) || vals[i] == nil {
+			continue
+		}
+		raw, ok := vals[i].(string)
+		if !ok || raw == "" {
+			continue
+		}
+		var st JobBacklogState
+		if err := json.Unmarshal([]byte(raw), &st); err != nil {
+			return PreemptionStateBatch{}, fmt.Errorf("redisstore: decode job backlog state %q: %w", jobID, err)
+		}
+		out.JobStates[jobID] = st
+	}
+	attOffset := len(uniqueJobs)
+	for i, attID := range uniqueAtts {
+		idx := attOffset + i
+		if idx >= len(vals) || vals[idx] == nil {
+			continue
+		}
+		raw, ok := vals[idx].(string)
+		if !ok || raw == "" {
+			continue
+		}
+		var rec PreemptionRecord
+		if err := json.Unmarshal([]byte(raw), &rec); err != nil {
+			return PreemptionStateBatch{}, fmt.Errorf("redisstore: decode attempt preemption %q: %w", attID, err)
+		}
+		out.AttemptPreemptions[attID] = rec
+	}
+	return out, nil
+}
+
+// LoadPreemptionStateBatch fetches durable job backlog states ("job:<jobID>")
+// and in-flight attempt preemption markers ("att:<attemptID>") from
+// {pool:<pid>}:backlog:preempt in one pipelined HMGet round-trip.
+func (s *poolBacklogStore) LoadPreemptionStateBatch(ctx context.Context, poolID string, jobIDs, attemptIDs []string) (PreemptionStateBatch, error) {
+	key, err := PoolBacklogPreemptKey(poolID)
+	if err != nil {
+		return PreemptionStateBatch{}, fmt.Errorf("%w: %w", ErrBadInput, err)
+	}
+	uniqueJobs, err := dedupeCheckedIDs("job", jobIDs)
+	if err != nil {
+		return PreemptionStateBatch{}, err
+	}
+	uniqueAtts, err := dedupeCheckedIDs("attempt", attemptIDs)
+	if err != nil {
+		return PreemptionStateBatch{}, err
+	}
+	if len(uniqueJobs) == 0 && len(uniqueAtts) == 0 {
+		return PreemptionStateBatch{
+			JobStates:          map[string]JobBacklogState{},
+			AttemptPreemptions: map[string]PreemptionRecord{},
+		}, nil
+	}
+	fields := make([]string, 0, len(uniqueJobs)+len(uniqueAtts))
+	for _, id := range uniqueJobs {
+		fields = append(fields, "job:"+id)
+	}
+	for _, id := range uniqueAtts {
+		fields = append(fields, "att:"+id)
+	}
+	c, err := s.store.pin.Cmdable(ctx, key)
+	if err != nil {
+		return PreemptionStateBatch{}, err
+	}
+	pipe := c.Pipeline()
+	hmgetCmd := pipe.HMGet(ctx, key, fields...)
+	if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
+		return PreemptionStateBatch{}, fmt.Errorf("redisstore: load preemption state batch for %q: %w", poolID, err)
+	}
+	vals, err := hmgetCmd.Result()
+	if err != nil && !errors.Is(err, redis.Nil) {
+		return PreemptionStateBatch{}, fmt.Errorf("redisstore: load preemption state batch for %q: %w", poolID, err)
+	}
+	return decodePreemptionStateBatch(uniqueJobs, uniqueAtts, vals)
+}
