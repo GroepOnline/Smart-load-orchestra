@@ -80,6 +80,7 @@ func applyControlPlaneRuntime(handlers *planeHandlers, runtime *controlPlaneRunt
 	handlers.control = runtime.handler
 	handlers.controlScoped = runtime.scopedHandler
 	handlers.controlMCPAuth = runtime.mcpAuthenticator
+	handlers.controlMCPCORS = runtime.mcpCORS
 	handlers.controlScopes = runtime.scopes
 	handlers.controlAudience = runtime.audience
 	handlers.controlService = runtime.service

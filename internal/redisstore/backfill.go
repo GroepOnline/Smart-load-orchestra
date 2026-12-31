@@ -32,5 +32,8 @@ func (s *EntityStore) BackfillControlPlaneSecondaryIndexes(ctx context.Context, 
 	if _, err := s.BackfillAttemptActiveIndex(ctx, batchSize); err != nil {
 		return err
 	}
+	if _, err := s.BackfillDecisionTraceCreatedIndex(ctx, batchSize); err != nil {
+		return err
+	}
 	return nil
 }
