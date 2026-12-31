@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/lestrrat-go/jwx/v4/jwa"
+
+	pkgauth "github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 )
 
 type stubDPoPReplayStore struct {
@@ -25,7 +27,7 @@ func (s stubDPoPReplayStore) CheckAndRecord(_ context.Context, _, _ string) (DPo
 
 func TestMiddlewareDPoPReplayOutcomesAndMetrics(t *testing.T) {
 	ecKey, _ := generateTestDPoPKeys(t)
-	ecJKT, _ := JWKThumbprint(ecKey.Public())
+	ecJKT, _ := pkgauth.JWKThumbprint(ecKey.Public())
 	jwks := newJWKS(t, makeSet(t, testPublic, jwa.EdDSA(), testKID))
 	v := newTestVerifier(t, newSource(t, jwks.URL))
 	boundTok := signBoundJWT(t, validClaims(), ecJKT)
@@ -52,7 +54,7 @@ func TestMiddlewareDPoPReplayOutcomesAndMetrics(t *testing.T) {
 		handler := RequireAuthentication(authn, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusOK)
 		}))
-		proof, err := SignDPoPProof(ecKey, http.MethodGet, targetURL, boundTok, "", testNow, rand.Reader)
+		proof, err := pkgauth.SignDPoPProof(ecKey, http.MethodGet, targetURL, boundTok, "", testNow, rand.Reader)
 		if err != nil {
 			t.Fatal(err)
 		}

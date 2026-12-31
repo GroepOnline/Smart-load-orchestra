@@ -6,12 +6,13 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/authstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/mcpadapter"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetryapi"
+	pkgauth "github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
+	"github.com/GroepOnline/Smart-load-orchestra/pkg/httpclient"
 	"io"
 	"log/slog"
 	"os"
@@ -20,7 +21,7 @@ import (
 	"time"
 )
 
-func planeVerifierFromEnv(plane string, cfg controlPlaneFile, maxTokenTTL time.Duration, denylist *auth.RevocationDenylist) (*auth.Verifier, auth.Doer, error) {
+func planeVerifierFromEnv(plane string, cfg controlPlaneFile, maxTokenTTL time.Duration, denylist *auth.RevocationDenylist) (*auth.Verifier, pkgauth.Doer, error) {
 	issuer := os.Getenv("CHEF_BOOTSTRAP_OIDC_ISSUER")
 	jwksURL := os.Getenv("CHEF_BOOTSTRAP_OIDC_JWKS_URL")
 	if issuer == "" || jwksURL == "" {
@@ -54,7 +55,7 @@ func planeVerifierFromEnv(plane string, cfg controlPlaneFile, maxTokenTTL time.D
 	return verifier, client, nil
 }
 
-func introspectorFromEnv(cfg controlPlaneFile, client auth.Doer, denylist *auth.RevocationDenylist) (*auth.Introspector, error) {
+func introspectorFromEnv(cfg controlPlaneFile, client pkgauth.Doer, denylist *auth.RevocationDenylist) (*auth.Introspector, error) {
 	url := os.Getenv("CHEF_AUTH_INTROSPECT_URL")
 	if url == "" {
 		return nil, nil

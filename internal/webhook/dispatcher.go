@@ -11,7 +11,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
+	"github.com/GroepOnline/Smart-load-orchestra/pkg/httpclient"
 )
 
 // SecretResolver resolves SecretRef identifiers to current signing-secret

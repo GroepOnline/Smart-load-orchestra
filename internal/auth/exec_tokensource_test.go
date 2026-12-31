@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	pkgauth "github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 )
 
 func writeTestHelperScript(t *testing.T, body string) string {
@@ -134,7 +136,7 @@ printf '{"access_token":"exec-tok-%%d","expires_at":"2026-06-01T12:10:00Z","toke
 	}))
 	t.Cleanup(srv.Close)
 
-	res, used, err := DoWithAuthRetry(context.Background(), ts, func(tok string) (*http.Request, error) {
+	res, used, err := pkgauth.DoWithAuthRetry(context.Background(), ts, func(tok string) (*http.Request, error) {
 		r, reqErr := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL, nil)
 		if reqErr != nil {
 			return nil, reqErr
@@ -151,7 +153,7 @@ printf '{"access_token":"exec-tok-%%d","expires_at":"2026-06-01T12:10:00Z","toke
 	}
 
 	// SecretRedactor must redact remembered tokens.
-	redacted := RedactTokenSource(ts, "leaked exec-tok-1 and exec-tok-2", "")
+	redacted := pkgauth.RedactTokenSource(ts, "leaked exec-tok-1 and exec-tok-2", "")
 	if strings.Contains(redacted, "exec-tok-1") || strings.Contains(redacted, "exec-tok-2") {
 		t.Fatalf("tokens leaked after redaction: %q", redacted)
 	}

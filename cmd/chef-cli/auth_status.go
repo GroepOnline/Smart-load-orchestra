@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	pkgauth "github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 )
 
 type cliTokenCacheKey struct {
@@ -26,7 +27,7 @@ type cliTokenCacheKey struct {
 var (
 	cliTokenMu    sync.Mutex
 	cliTokenKey   cliTokenCacheKey
-	cliTokenCache auth.TokenSource
+	cliTokenCache pkgauth.TokenSource
 )
 
 func resetCLITokenCache() {
@@ -41,50 +42,50 @@ func resetCLITokenCache() {
 //  2. CHEF_AUTH_CREDENTIAL_HELPER (external exec JSON helper)
 //  3. CHEF_AUTH_TOKEN (static bearer token)
 //  4. Keychain-backed interactive OAuth session (or empty static fallback if none)
-func cliTokenSource(ctx context.Context) (auth.TokenSource, error) {
-	if tokenURL := strings.TrimSpace(os.Getenv(auth.EnvAuthTokenURL)); tokenURL != "" {
+func cliTokenSource(ctx context.Context) (pkgauth.TokenSource, error) {
+	if tokenURL := strings.TrimSpace(os.Getenv(pkgauth.EnvAuthTokenURL)); tokenURL != "" {
 		return cliOAuthTokenSource(tokenURL)
 	}
 	if helper := strings.TrimSpace(os.Getenv(auth.EnvAuthCredentialHelper)); helper != "" {
 		return cliExecTokenSource(helper)
 	}
 	if tok := strings.TrimSpace(os.Getenv(envAuthToken)); tok != "" {
-		return auth.NewStaticTokenSource(tok), nil
+		return pkgauth.NewStaticTokenSource(tok), nil
 	}
 	return cliSessionTokenSource(ctx)
 }
 
-func cliOAuthTokenSource(tokenURL string) (auth.TokenSource, error) {
+func cliOAuthTokenSource(tokenURL string) (pkgauth.TokenSource, error) {
 	key := cliTokenCacheKey{
 		kind:        "oauth",
 		tokenURL:    tokenURL,
-		clientID:    os.Getenv(auth.EnvAuthClientID),
-		secret:      os.Getenv(auth.EnvAuthClientSecret),
-		secretFile:  os.Getenv(auth.EnvAuthClientSecretFile),
-		keyFile:     os.Getenv(auth.EnvAuthPrivateKeyFile),
-		keyID:       os.Getenv(auth.EnvAuthPrivateKeyID),
-		dpopKeyFile: os.Getenv(auth.EnvAuthDPoPKeyFile),
-		method:      os.Getenv(auth.EnvAuthMethod),
-		resource:    os.Getenv(auth.EnvAuthResource),
-		scope:       os.Getenv(auth.EnvAuthScope),
+		clientID:    os.Getenv(pkgauth.EnvAuthClientID),
+		secret:      os.Getenv(pkgauth.EnvAuthClientSecret),
+		secretFile:  os.Getenv(pkgauth.EnvAuthClientSecretFile),
+		keyFile:     os.Getenv(pkgauth.EnvAuthPrivateKeyFile),
+		keyID:       os.Getenv(pkgauth.EnvAuthPrivateKeyID),
+		dpopKeyFile: os.Getenv(pkgauth.EnvAuthDPoPKeyFile),
+		method:      os.Getenv(pkgauth.EnvAuthMethod),
+		resource:    os.Getenv(pkgauth.EnvAuthResource),
+		scope:       os.Getenv(pkgauth.EnvAuthScope),
 	}
-	return getOrCreateCLITokenSource(key, func() (auth.TokenSource, error) {
-		return auth.NewTokenSourceFromEnv(auth.TokenSourceEnvOptions{
+	return getOrCreateCLITokenSource(key, func() (pkgauth.TokenSource, error) {
+		return pkgauth.NewTokenSourceFromEnv(pkgauth.TokenSourceEnvOptions{
 			Component: "cli",
 			Version:   cliVersion(),
 		})
 	})
 }
 
-func cliExecTokenSource(helper string) (auth.TokenSource, error) {
+func cliExecTokenSource(helper string) (pkgauth.TokenSource, error) {
 	key := cliTokenCacheKey{
 		kind:     "exec",
 		helper:   helper,
-		resource: strings.TrimSpace(os.Getenv(auth.EnvAuthResource)),
-		scope:    strings.TrimSpace(os.Getenv(auth.EnvAuthScope)),
+		resource: strings.TrimSpace(os.Getenv(pkgauth.EnvAuthResource)),
+		scope:    strings.TrimSpace(os.Getenv(pkgauth.EnvAuthScope)),
 		endpoint: strings.TrimSpace(os.Getenv(envControlEndpoint)),
 	}
-	return getOrCreateCLITokenSource(key, func() (auth.TokenSource, error) {
+	return getOrCreateCLITokenSource(key, func() (pkgauth.TokenSource, error) {
 		return auth.NewExecTokenSource(auth.ExecTokenSourceConfig{
 			Executable: helper,
 			Resource:   key.resource,
@@ -94,7 +95,7 @@ func cliExecTokenSource(helper string) (auth.TokenSource, error) {
 	})
 }
 
-func cliSessionTokenSource(ctx context.Context) (auth.TokenSource, error) {
+func cliSessionTokenSource(ctx context.Context) (pkgauth.TokenSource, error) {
 	issuer := resolveAuthIssuer("")
 	storeMode := strings.TrimSpace(os.Getenv(auth.EnvAuthCredentialStore))
 	storeFile := strings.TrimSpace(os.Getenv(auth.EnvAuthCredentialFile))
@@ -102,7 +103,7 @@ func cliSessionTokenSource(ctx context.Context) (auth.TokenSource, error) {
 	store, _, err := loadSessionWithAutoFileFallback(ctx, issuer, storeMode, storeFile, false)
 	if err != nil {
 		if errors.Is(err, auth.ErrCredentialsNotFound) || (isAutoMode && errors.Is(err, auth.ErrKeychainUnavailable)) {
-			return auth.NewStaticTokenSource(""), nil
+			return pkgauth.NewStaticTokenSource(""), nil
 		}
 		return nil, err
 	}
@@ -113,7 +114,7 @@ func cliSessionTokenSource(ctx context.Context) (auth.TokenSource, error) {
 		storeFile:    storeFile,
 		storeBackend: store.Backend(),
 	}
-	return getOrCreateCLITokenSource(key, func() (auth.TokenSource, error) {
+	return getOrCreateCLITokenSource(key, func() (pkgauth.TokenSource, error) {
 		return auth.NewSessionTokenSource(auth.SessionTokenSourceConfig{
 			Store:     store,
 			Key:       issuer,
@@ -123,7 +124,7 @@ func cliSessionTokenSource(ctx context.Context) (auth.TokenSource, error) {
 	})
 }
 
-func getOrCreateCLITokenSource(key cliTokenCacheKey, build func() (auth.TokenSource, error)) (auth.TokenSource, error) {
+func getOrCreateCLITokenSource(key cliTokenCacheKey, build func() (pkgauth.TokenSource, error)) (pkgauth.TokenSource, error) {
 	cliTokenMu.Lock()
 	defer cliTokenMu.Unlock()
 	if cliTokenCache != nil && cliTokenKey == key {
@@ -145,7 +146,7 @@ func redactCredential(value string) string {
 	return redactCredentialWith(cached, value, strings.TrimSpace(os.Getenv(envAuthToken)))
 }
 
-func redactCredentialWith(ts auth.TokenSource, value, token string) string {
+func redactCredentialWith(ts pkgauth.TokenSource, value, token string) string {
 	out := value
 	if token != "" {
 		encoded, _ := json.Marshal(token)
@@ -155,7 +156,7 @@ func redactCredentialWith(ts auth.TokenSource, value, token string) string {
 	if ts == nil {
 		return out
 	}
-	redacted := auth.RedactTokenSource(ts, out, "")
+	redacted := pkgauth.RedactTokenSource(ts, out, "")
 	if redacted == out {
 		return out
 	}
@@ -230,7 +231,7 @@ func redactAuthStatusError(err error) string {
 		return ""
 	}
 	msg := strings.TrimSpace(redactCredential(err.Error()))
-	if secret := strings.TrimSpace(os.Getenv(auth.EnvAuthClientSecret)); secret != "" {
+	if secret := strings.TrimSpace(os.Getenv(pkgauth.EnvAuthClientSecret)); secret != "" {
 		encoded, _ := json.Marshal(secret)
 		escaped := string(encoded[1 : len(encoded)-1])
 		msg = strings.NewReplacer(secret, "[REDACTED]", escaped, "[REDACTED]").Replace(msg)
@@ -259,14 +260,14 @@ func authStoreErrorHint(err error, effectiveMode string) string {
 }
 
 func collectAuthStatus(ctx context.Context, issuer, storeMode, credFile string, allowFileStore bool) authStatusReport {
-	if strings.TrimSpace(os.Getenv(auth.EnvAuthTokenURL)) != "" {
-		_, err := auth.NewTokenSourceFromEnv(auth.TokenSourceEnvOptions{Component: "cli", Version: cliVersion()})
+	if strings.TrimSpace(os.Getenv(pkgauth.EnvAuthTokenURL)) != "" {
+		_, err := pkgauth.NewTokenSourceFromEnv(pkgauth.TokenSourceEnvOptions{Component: "cli", Version: cliVersion()})
 		rep := authStatusReport{
 			Source:        "oauth_m2m_env",
 			Authenticated: err == nil,
-			ClientID:      strings.TrimSpace(os.Getenv(auth.EnvAuthClientID)),
-			Resource:      strings.TrimSpace(os.Getenv(auth.EnvAuthResource)),
-			Scope:         strings.TrimSpace(os.Getenv(auth.EnvAuthScope)),
+			ClientID:      strings.TrimSpace(os.Getenv(pkgauth.EnvAuthClientID)),
+			Resource:      strings.TrimSpace(os.Getenv(pkgauth.EnvAuthResource)),
+			Scope:         strings.TrimSpace(os.Getenv(pkgauth.EnvAuthScope)),
 		}
 		if err != nil {
 			rep.Error = redactAuthStatusError(err)
@@ -277,15 +278,15 @@ func collectAuthStatus(ctx context.Context, issuer, storeMode, credFile string, 
 	if helper := strings.TrimSpace(os.Getenv(auth.EnvAuthCredentialHelper)); helper != "" {
 		_, err := auth.NewExecTokenSource(auth.ExecTokenSourceConfig{
 			Executable: helper,
-			Resource:   strings.TrimSpace(os.Getenv(auth.EnvAuthResource)),
-			Scope:      strings.TrimSpace(os.Getenv(auth.EnvAuthScope)),
+			Resource:   strings.TrimSpace(os.Getenv(pkgauth.EnvAuthResource)),
+			Scope:      strings.TrimSpace(os.Getenv(pkgauth.EnvAuthScope)),
 			Endpoint:   strings.TrimSpace(os.Getenv(envControlEndpoint)),
 		})
 		rep := authStatusReport{
 			Source:        "credential_helper",
 			Authenticated: err == nil,
-			Resource:      strings.TrimSpace(os.Getenv(auth.EnvAuthResource)),
-			Scope:         strings.TrimSpace(os.Getenv(auth.EnvAuthScope)),
+			Resource:      strings.TrimSpace(os.Getenv(pkgauth.EnvAuthResource)),
+			Scope:         strings.TrimSpace(os.Getenv(pkgauth.EnvAuthScope)),
 		}
 		if err != nil {
 			rep.Error = redactAuthStatusError(err)

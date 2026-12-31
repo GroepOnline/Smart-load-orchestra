@@ -16,7 +16,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	"github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 )
 
 func TestCLIWhoamiWithOAuthTokenSourceAnd401Retry(t *testing.T) {

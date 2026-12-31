@@ -10,7 +10,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
+	"github.com/GroepOnline/Smart-load-orchestra/pkg/httpclient"
 )
 
 var (

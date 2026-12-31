@@ -39,7 +39,7 @@ Lees [SPEC.md](SPEC.md) voor de productgrenzen. v2.4 heeft voorrang op oudere sp
 
 - Gebruik `If-None-Match: *` bij create-only PUT (412 bij bestaand object) en `If-Match: "rev-<n>"` voor updates en deletes (428 of 412).
 - Valideer node-JWT's lokaal via JWKS, inclusief `jwt.sub == path.sysId` en `node_jwt_max_ttl_sec`. Op control en telemetry geeft onbereikbare geconfigureerde introspectie via `CHEF_AUTH_INTROSPECT_URL` een 503 bij mutaties. Hardcode geen tokenprefix.
-- Gebruik `internal/httpclient` en de User-Agent `chefgroep-exec-<component>/<version>` bij elke uitgaande HTTP- en WS-client. Injecteer tijd in domain, ilb en redisstore.
+- Gebruik `pkg/httpclient` en de User-Agent `chefgroep-exec-<component>/<version>` bij elke uitgaande HTTP- en WS-client. Injecteer tijd in domain, ilb en redisstore.
 
 ## 5. Verificatie en overdracht
 

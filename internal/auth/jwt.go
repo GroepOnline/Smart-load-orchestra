@@ -12,6 +12,8 @@ import (
 
 	"github.com/lestrrat-go/jwx/v4/jwa"
 	"github.com/lestrrat-go/jwx/v4/jwk"
+
+	pkgauth "github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 )
 
 // KeySetSource retrieves the current JWK verification set. Implementations
@@ -33,7 +35,7 @@ type HTTPJWKSSource struct {
 	// URL is the JWKS document endpoint (Class-B bootstrap config).
 	URL string
 	// Client is the instrumented HTTP client.
-	Client Doer
+	Client pkgauth.Doer
 	// Timeout bounds one JWKS fetch call (Class-C policy, required > 0).
 	Timeout time.Duration
 	// MaxDocumentBytes caps the JWKS response body (Class-C policy, required > 0).

@@ -13,7 +13,7 @@ import (
 	bridgepolicy "github.com/GroepOnline/Smart-load-orchestra/internal/bridge/policy"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	githubbridge "github.com/GroepOnline/Smart-load-orchestra/internal/github"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
+	"github.com/GroepOnline/Smart-load-orchestra/pkg/httpclient"
 )
 
 // controlJobBody is the canonical subset the bridge submits for server-side

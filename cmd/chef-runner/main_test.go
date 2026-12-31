@@ -18,8 +18,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime"
+	"github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 	"github.com/coder/websocket"
 )
 

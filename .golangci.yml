@@ -37,6 +37,8 @@ linters:
               desc: MCP is out of scope.
             - pkg: sort
               desc: Use slices and cmp.
+            - pkg: github.com/GroepOnline/Smart-load-orchestra/internal/httpclient
+              desc: Use github.com/GroepOnline/Smart-load-orchestra/pkg/httpclient instead of the retired internal/httpclient shim.
         shared-auth:
           files:
             - "**/internal/auth/*.go"
@@ -77,6 +79,20 @@ linters:
               desc: Edge binaries must not depend on Valkey/Redis client libraries.
             - pkg: github.com/getsentry/sentry-go
               desc: Edge binaries must not depend on Sentry error tracking.
+        edge-auth:
+          files:
+            - "**/cmd/chef-runner/*.go"
+            - "**/cmd/chef-runner/**/*.go"
+            - "**/internal/runtime/*.go"
+            - "**/internal/runtime/**/*.go"
+            - "**/internal/bridge/control/*.go"
+            - "**/internal/bridge/control/**/*.go"
+            - "**/internal/evidencepublish/*.go"
+            - "**/internal/evidencepublish/**/*.go"
+            - "!$test"
+          deny:
+            - pkg: github.com/GroepOnline/Smart-load-orchestra/internal/auth
+              desc: Edge production packages must import pkg/auth instead of server internal/auth.
         control-plane:
           files:
             - "**/internal/httpapi/control/**/*.go"

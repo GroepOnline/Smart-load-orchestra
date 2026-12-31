@@ -21,6 +21,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	pkgauth "github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 	"github.com/lestrrat-go/jwx/v4/jwt"
 	"github.com/redis/go-redis/v9"
 )
@@ -181,7 +182,7 @@ func TestServerDPoPReplayCrossReplicaAndPerPlaneIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	jkt, err := auth.JWKThumbprint(dpopKey.Public())
+	jkt, err := pkgauth.JWKThumbprint(dpopKey.Public())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +202,7 @@ func TestServerDPoPReplayCrossReplicaAndPerPlaneIsolation(t *testing.T) {
 	nodeH := auth.RequireAuthentication(nodeAuth, ok)
 
 	const ctrlURL = "https://orchestra.chefgroep.online/v1/control/pools"
-	proof, err := auth.SignDPoPProof(dpopKey, http.MethodGet, ctrlURL, boundJWT, "", now, rand.Reader)
+	proof, err := pkgauth.SignDPoPProof(dpopKey, http.MethodGet, ctrlURL, boundJWT, "", now, rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +234,7 @@ func TestServerDPoPReplayCrossReplicaAndPerPlaneIsolation(t *testing.T) {
 
 	// Node plane uses an isolated key namespace and is unaffected by control plane state.
 	const nodeURL = "https://orchestra.chefgroep.online/v1/node/sys_01JTEST/heartbeat"
-	nodeProof, err := auth.SignDPoPProof(dpopKey, http.MethodPost, nodeURL, boundJWT, "", now, rand.Reader)
+	nodeProof, err := pkgauth.SignDPoPProof(dpopKey, http.MethodPost, nodeURL, boundJWT, "", now, rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +266,7 @@ func TestServerDPoPReplayFailClosedAndMetricsExposition(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	jkt, err := auth.JWKThumbprint(dpopKey.Public())
+	jkt, err := pkgauth.JWKThumbprint(dpopKey.Public())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,7 +292,7 @@ func TestServerDPoPReplayFailClosedAndMetricsExposition(t *testing.T) {
 	if err != nil {
 		t.Fatalf("controlAuthenticator(failing pin): %v", err)
 	}
-	proof1, err := auth.SignDPoPProof(dpopKey, http.MethodGet, ctrlURL, boundJWT, "", now, rand.Reader)
+	proof1, err := pkgauth.SignDPoPProof(dpopKey, http.MethodGet, ctrlURL, boundJWT, "", now, rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +319,7 @@ func TestServerDPoPReplayFailClosedAndMetricsExposition(t *testing.T) {
 		t.Fatalf("controlAuthenticator(local): %v", err)
 	}
 	localHandler := auth.RequireAuthentication(localAuth, ok)
-	proof2, err := auth.SignDPoPProof(dpopKey, http.MethodGet, ctrlURL, boundJWT, "", now, rand.Reader)
+	proof2, err := pkgauth.SignDPoPProof(dpopKey, http.MethodGet, ctrlURL, boundJWT, "", now, rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +331,7 @@ func TestServerDPoPReplayFailClosedAndMetricsExposition(t *testing.T) {
 	if rec2.Code != http.StatusOK {
 		t.Fatalf("first local DPoP status = %d; want 200", rec2.Code)
 	}
-	proof3, err := auth.SignDPoPProof(dpopKey, http.MethodGet, ctrlURL, boundJWT, "", now, rand.Reader)
+	proof3, err := pkgauth.SignDPoPProof(dpopKey, http.MethodGet, ctrlURL, boundJWT, "", now, rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

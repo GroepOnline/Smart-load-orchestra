@@ -12,7 +12,7 @@ import (
 
 	"github.com/getsentry/sentry-go"
 
-	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
+	"github.com/GroepOnline/Smart-load-orchestra/pkg/httpclient"
 )
 
 // ErrorTrackingConfig carries the Class-B/C inputs for Sentry error tracking.

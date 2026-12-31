@@ -15,8 +15,9 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	pkgauth "github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
+	"github.com/GroepOnline/Smart-load-orchestra/pkg/httpclient"
 )
 
 // defaultTokenSourceCacheCapacity bounds the in-memory OAuth token-source cache
@@ -34,7 +35,7 @@ type cachedTokenSource struct {
 	revision    int64
 	fingerprint string
 	credHash    [sha256.Size]byte
-	source      auth.TokenSource
+	source      pkgauth.TokenSource
 	lastUsed    uint64
 }
 
@@ -118,7 +119,7 @@ func WithTokenClient(client DeliveryClient) SubscriptionDispatcherOption {
 }
 
 type preparedDeliveryAuth struct {
-	tokenSource   auth.TokenSource
+	tokenSource   pkgauth.TokenSource
 	secretHeaders map[string]string
 	secretValues  []string
 }
@@ -141,7 +142,7 @@ func (p *preparedDeliveryAuth) redactError(err error) error {
 func (p *preparedDeliveryAuth) redactString(text string) string {
 	out := text
 	if p != nil {
-		if redactor, ok := p.tokenSource.(auth.SecretRedactor); ok {
+		if redactor, ok := p.tokenSource.(pkgauth.SecretRedactor); ok {
 			out = redactor.Redact(out)
 		}
 		for _, secret := range p.secretValues {
@@ -278,7 +279,7 @@ func (d *SubscriptionDispatcher) resolveSecretHeaders(ctx context.Context, del D
 	return nil
 }
 
-func (d *SubscriptionDispatcher) resolveTokenSource(ctx context.Context, subID string, revision int64, cfg *domain.WebhookAuth) (auth.TokenSource, string, error) {
+func (d *SubscriptionDispatcher) resolveTokenSource(ctx context.Context, subID string, revision int64, cfg *domain.WebhookAuth) (pkgauth.TokenSource, string, error) {
 	if cfg.Mode == domain.WebhookAuthModeStaticBearer {
 		vals, err := d.resolve(ctx, []string{cfg.TokenRef})
 		if err != nil {
@@ -290,7 +291,7 @@ func (d *SubscriptionDispatcher) resolveTokenSource(ctx context.Context, subID s
 		if strings.ContainsAny(vals[0], "\r\n\x00") {
 			return nil, vals[0], fmt.Errorf("webhook: auth.token_ref resolved to value with CR/LF or NUL")
 		}
-		return auth.NewStaticTokenSource(vals[0]), vals[0], nil
+		return pkgauth.NewStaticTokenSource(vals[0]), vals[0], nil
 	}
 	if !validDeliveryEndpoint(cfg.TokenURL) {
 		return nil, "", fmt.Errorf("%w: token_url %q", ErrInvalidEndpoint, cfg.TokenURL)
@@ -316,7 +317,7 @@ func (d *SubscriptionDispatcher) resolveTokenSource(ctx context.Context, subID s
 	return ts, cred, nil
 }
 
-func (d *SubscriptionDispatcher) lookupCachedTokenSource(subID string, revision int64, fp string, credHash [sha256.Size]byte) auth.TokenSource {
+func (d *SubscriptionDispatcher) lookupCachedTokenSource(subID string, revision int64, fp string, credHash [sha256.Size]byte) pkgauth.TokenSource {
 	d.tokenMu.Lock()
 	defer d.tokenMu.Unlock()
 	cached, ok := d.tokenSources[subID]
@@ -329,7 +330,7 @@ func (d *SubscriptionDispatcher) lookupCachedTokenSource(subID string, revision 
 	return cached.source
 }
 
-func (d *SubscriptionDispatcher) insertOrReuseTokenSource(subID string, revision int64, fp string, credHash [sha256.Size]byte, candidate auth.TokenSource) auth.TokenSource {
+func (d *SubscriptionDispatcher) insertOrReuseTokenSource(subID string, revision int64, fp string, credHash [sha256.Size]byte, candidate pkgauth.TokenSource) pkgauth.TokenSource {
 	d.tokenMu.Lock()
 	defer d.tokenMu.Unlock()
 	if d.tokenSources == nil {
@@ -402,8 +403,8 @@ func (d *SubscriptionDispatcher) resolveOAuthCredential(ctx context.Context, cfg
 	}
 }
 
-func (d *SubscriptionDispatcher) buildOAuthTokenSource(cfg *domain.WebhookAuth, cred string) (auth.TokenSource, error) {
-	oauthCfg := auth.OAuthTokenSourceConfig{
+func (d *SubscriptionDispatcher) buildOAuthTokenSource(cfg *domain.WebhookAuth, cred string) (pkgauth.TokenSource, error) {
+	oauthCfg := pkgauth.OAuthTokenSourceConfig{
 		TokenURL: cfg.TokenURL,
 		ClientID: cfg.ClientID,
 		Resource: cfg.Resource,
@@ -413,18 +414,18 @@ func (d *SubscriptionDispatcher) buildOAuthTokenSource(cfg *domain.WebhookAuth, 
 	}
 	switch cfg.Mode {
 	case domain.WebhookAuthModeClientCredentials:
-		oauthCfg.AuthMethod = auth.TokenAuthMethodClientCredentials
+		oauthCfg.AuthMethod = pkgauth.TokenAuthMethodClientCredentials
 		oauthCfg.ClientSecret = cred
 		oauthCfg.ClientSecretAuthMethod = cfg.ClientSecretAuthMethod
 	case domain.WebhookAuthModePrivateKeyJWT:
-		oauthCfg.AuthMethod = auth.TokenAuthMethodPrivateKeyJWT
+		oauthCfg.AuthMethod = pkgauth.TokenAuthMethodPrivateKeyJWT
 		oauthCfg.PrivateKeyPEM = []byte(cred)
 		oauthCfg.KeyID = cfg.KeyID
 		oauthCfg.Audience = cfg.Audience
 	default:
 		return nil, fmt.Errorf("webhook: unsupported auth mode %q", cfg.Mode)
 	}
-	ts, err := auth.NewOAuthTokenSource(oauthCfg)
+	ts, err := pkgauth.NewOAuthTokenSource(oauthCfg)
 	if err != nil {
 		return nil, fmt.Errorf("webhook: build oauth token source: %w", err)
 	}

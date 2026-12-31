@@ -17,7 +17,7 @@ import (
 
 	bridgecontrol "github.com/GroepOnline/Smart-load-orchestra/internal/bridge/control"
 	bridgepolicy "github.com/GroepOnline/Smart-load-orchestra/internal/bridge/policy"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
+	"github.com/GroepOnline/Smart-load-orchestra/pkg/httpclient"
 )
 
 func mustControlClient(t *testing.T, timeout time.Duration) *httpclient.Client {
