@@ -5,11 +5,21 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "72c9ae5d6821b220e77e96df0d66bc366c1b24e2",
-  "base_tree_sha": "b6817ad7568931381efb7864166fd8ac7eefd406",
-  "diff_digest_sha256": "8fcc403bb69df9187cc1040e4181f4d518af59a5b5e6f78ebbca82267ebd1be4",
+  "base_sha": "9d1c06328642ebf62524f08fa0b63fdd4b91fd96",
+  "base_tree_sha": "69fa721684e4b3e1db3dd958070b75cc6f88323e",
+  "diff_digest_sha256": "13bddd6d7e03292d6211cd9825292570127087848b0a2aefb56eda241f0352b9",
   "checks": [
-    "verify-gate"
+    "check-domain-exports",
+    "check-file-budgets",
+    "check-runtime-flake-guards",
+    "check-test-complexity",
+    "check-test-only-prod-funcs",
+    "go-build",
+    "go-vet",
+    "gofmt",
+    "verify-openapi",
+    "verify-ts-sdk",
+    "verify-unit-pbt-cov"
   ],
   "changed_files": [
     {

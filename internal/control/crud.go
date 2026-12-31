@@ -57,6 +57,7 @@ func (s *Service) newEventWithID(id, eventType, routingKey string, fromSys, toSy
 		CreatedAt:     now,
 		UpdatedAt:     now,
 		Type:          eventType,
+		Provenance:    domain.EventProvenanceInternal,
 		Shard:         s.shardFor(routingKey),
 		FromSystemID:  fromSys,
 		ToSystemID:    toSys,
