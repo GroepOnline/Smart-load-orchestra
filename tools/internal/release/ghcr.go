@@ -27,6 +27,7 @@ var ociAcceptHeader = strings.Join([]string{
 // GHCRConfig configures OCI tag presence verification against GHCR.
 type GHCRConfig struct {
 	Owner        string
+	Service      string
 	ImageVersion string
 	Actor        string
 	Token        string
@@ -51,15 +52,7 @@ func ResolveGHCRTagDigests(ctx context.Context, cfg GHCRConfig, stderr io.Writer
 }
 
 func resolveGHCRTagDigests(ctx context.Context, cfg GHCRConfig, requireDigest bool, stderr io.Writer) ([]string, int) {
-	baseURL := strings.TrimRight(cfg.BaseURL, "/")
-	if baseURL == "" {
-		baseURL = defaultGHCRBaseURL
-	}
-	client := cfg.Client
-	if client == nil {
-		client = &http.Client{Timeout: ghcrHTTPTimeout}
-	}
-	repoPath := cfg.Owner + "/chef-relay"
+	baseURL, client, repoPath := normalizeGHCRConfig(cfg)
 	bearer, err := fetchGHCRToken(ctx, client, baseURL, repoPath, cfg.Actor, cfg.Token)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "failed to obtain GHCR pull token for %s: %v\n", repoPath, err)
@@ -88,17 +81,8 @@ func resolveGHCRTagDigests(ctx context.Context, cfg GHCRConfig, requireDigest bo
 			return nil, 2
 		}
 		if requireDigest {
-			normalized := strings.ToLower(strings.TrimSpace(digest))
-			if !isValidSHA256Digest(normalized) {
-				_, _ = fmt.Fprintf(stderr, "GHCR missing or invalid Docker-Content-Digest for ghcr.io/%s:%s: %q\n", repoPath, tag, digest)
-				return nil, 2
-			}
-			if resolvedDigest == "" {
-				resolvedTag = tag
-				resolvedDigest = normalized
-			} else if normalized != resolvedDigest {
-				_, _ = fmt.Fprintf(stderr, "GHCR OCI tag aliases disagree: ghcr.io/%s:%s (%s) != ghcr.io/%s:%s (%s)\n", repoPath, resolvedTag, resolvedDigest, repoPath, tag, normalized)
-				return nil, 1
+			if rc := recordGHCRTagDigest(repoPath, tag, digest, &resolvedTag, &resolvedDigest, stderr); rc != 0 {
+				return nil, rc
 			}
 		}
 	}
@@ -110,6 +94,40 @@ func resolveGHCRTagDigests(ctx context.Context, cfg GHCRConfig, requireDigest bo
 		return nil, 0
 	}
 	return []string{resolvedDigest}, 0
+}
+
+func normalizeGHCRConfig(cfg GHCRConfig) (string, *http.Client, string) {
+	baseURL := strings.TrimRight(cfg.BaseURL, "/")
+	if baseURL == "" {
+		baseURL = defaultGHCRBaseURL
+	}
+	client := cfg.Client
+	if client == nil {
+		client = &http.Client{Timeout: ghcrHTTPTimeout}
+	}
+	service := strings.TrimSpace(cfg.Service)
+	if service == "" {
+		service = "chef-relay"
+	}
+	return baseURL, client, cfg.Owner + "/" + service
+}
+
+func recordGHCRTagDigest(repoPath, tag, digest string, resolvedTag, resolvedDigest *string, stderr io.Writer) int {
+	normalized := strings.ToLower(strings.TrimSpace(digest))
+	if !isValidSHA256Digest(normalized) {
+		_, _ = fmt.Fprintf(stderr, "GHCR missing or invalid Docker-Content-Digest for ghcr.io/%s:%s: %q\n", repoPath, tag, digest)
+		return 2
+	}
+	if *resolvedDigest == "" {
+		*resolvedTag = tag
+		*resolvedDigest = normalized
+		return 0
+	}
+	if normalized != *resolvedDigest {
+		_, _ = fmt.Fprintf(stderr, "GHCR OCI tag aliases disagree: ghcr.io/%s:%s (%s) != ghcr.io/%s:%s (%s)\n", repoPath, *resolvedTag, *resolvedDigest, repoPath, tag, normalized)
+		return 1
+	}
+	return 0
 }
 
 func fetchGHCRToken(ctx context.Context, client *http.Client, baseURL, repoPath, actor, tokenSecret string) (string, error) {
