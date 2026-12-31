@@ -7,7 +7,7 @@ import (
 )
 
 func (a *customSystemsTransport) DrainSystem(ctx context.Context, request DrainSystemRequestObject) (DrainSystemResponseObject, error) {
-	result, err := a.svc.DrainSystem(ctx, mutationOptions(ctx, request.Params.IdempotencyKey, nil), request.Id)
+	result, err := a.svc.DrainSystem(ctx, mutationOptions(ctx, request.Params.IdempotencyKey, nil), request.Id, systemActionOptionsFromRequest(request.Body))
 	if err != nil {
 		return nil, err
 	}
@@ -87,7 +87,7 @@ func (a *customSystemsTransport) RejectRegistration(ctx context.Context, request
 }
 
 func (a *customSystemsTransport) PauseSystem(ctx context.Context, request PauseSystemRequestObject) (PauseSystemResponseObject, error) {
-	result, err := a.svc.PauseSystem(ctx, mutationOptions(ctx, request.Params.IdempotencyKey, nil), request.Id)
+	result, err := a.svc.PauseSystem(ctx, mutationOptions(ctx, request.Params.IdempotencyKey, nil), request.Id, systemActionOptionsFromRequest(request.Body))
 	if err != nil {
 		return nil, err
 	}

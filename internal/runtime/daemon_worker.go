@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"sync"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
 func (d *Daemon) tryRegisterInFlight(attemptID string) (<-chan struct{}, bool) {
@@ -29,6 +32,55 @@ func (d *Daemon) signalInFlightCancel(attemptID string) bool {
 	}
 	entry.cancel()
 	return true
+}
+
+func (f *daemonInFlight) cancelAll() {
+	f.inFlightMu.Lock()
+	entries := make([]*inFlightAttempt, 0, len(f.inFlight))
+	for _, entry := range f.inFlight {
+		if entry != nil {
+			entries = append(entries, entry)
+		}
+	}
+	f.inFlightMu.Unlock()
+	for _, entry := range entries {
+		entry.cancel()
+	}
+}
+
+func enforceDrainDeadline(attemptCtx context.Context, clock domain.Clock, inFlight *daemonInFlight, frame NodeFrame) func() {
+	if frame.Type != "drain" {
+		return func() {}
+	}
+	if frame.Force {
+		inFlight.cancelAll()
+		return func() {}
+	}
+	if frame.DrainDeadlineAt == nil {
+		return func() {}
+	}
+	remaining := frame.DrainDeadlineAt.Sub(clock.Now())
+	if remaining <= 0 {
+		inFlight.cancelAll()
+		return func() {}
+	}
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		timer := time.NewTimer(remaining)
+		defer timer.Stop()
+		select {
+		case <-stop:
+		case <-attemptCtx.Done():
+		case <-timer.C:
+			inFlight.cancelAll()
+		}
+	}()
+	return func() {
+		close(stop)
+		<-done
+	}
 }
 
 func (d *Daemon) releaseSlot(sem chan struct{}, attemptID string) {

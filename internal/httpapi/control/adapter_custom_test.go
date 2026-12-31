@@ -11,13 +11,14 @@ import (
 )
 
 type customStubService struct {
-	principal          *auth.Principal
-	lastOpts           controlsvc.MutateOptions
-	lastID             string
-	lastBinding        controlsvc.RegistrationBinding
-	lastRegFilter      controlsvc.RegistrationListFilter
-	lastRegLimit       int
-	lastRetryOverrides controlsvc.RetryJobOverrides
+	principal            *auth.Principal
+	lastOpts             controlsvc.MutateOptions
+	lastID               string
+	lastBinding          controlsvc.RegistrationBinding
+	lastRegFilter        controlsvc.RegistrationListFilter
+	lastRegLimit         int
+	lastRetryOverrides   controlsvc.RetryJobOverrides
+	lastSystemActionOpts controlsvc.SystemActionOptions
 }
 
 func (s *customStubService) GetAdapterType(context.Context, string) (domain.AdapterType, int64, error) {
@@ -90,9 +91,14 @@ func (s *customStubService) RejectSyncProposal(_ context.Context, opts controlsv
 	s.lastOpts = opts
 	return domain.SyncProposal{}, nil
 }
-func (s *customStubService) DrainSystem(_ context.Context, opts controlsvc.MutateOptions, id string) (controlsvc.AcceptedResult, error) {
+func (s *customStubService) DrainSystem(_ context.Context, opts controlsvc.MutateOptions, id string, actionOpts ...controlsvc.SystemActionOptions) (controlsvc.AcceptedResult, error) {
 	s.lastID = id
 	s.lastOpts = opts
+	if len(actionOpts) > 0 {
+		s.lastSystemActionOpts = actionOpts[0]
+	} else {
+		s.lastSystemActionOpts = controlsvc.SystemActionOptions{}
+	}
 	return controlsvc.AcceptedResult{ID: id, State: "draining"}, nil
 }
 func (s *customStubService) ApproveSystem(_ context.Context, opts controlsvc.MutateOptions, id string) (controlsvc.AcceptedResult, error) {
@@ -138,9 +144,14 @@ func (s *customStubService) RejectRegistration(_ context.Context, opts controlsv
 	s.lastOpts = opts
 	return controlsvc.AcceptedResult{ID: id, State: "rejected"}, nil
 }
-func (s *customStubService) PauseSystem(_ context.Context, opts controlsvc.MutateOptions, id string) (controlsvc.AcceptedResult, error) {
+func (s *customStubService) PauseSystem(_ context.Context, opts controlsvc.MutateOptions, id string, actionOpts ...controlsvc.SystemActionOptions) (controlsvc.AcceptedResult, error) {
 	s.lastID = id
 	s.lastOpts = opts
+	if len(actionOpts) > 0 {
+		s.lastSystemActionOpts = actionOpts[0]
+	} else {
+		s.lastSystemActionOpts = controlsvc.SystemActionOptions{}
+	}
 	return controlsvc.AcceptedResult{ID: id, State: "paused"}, nil
 }
 func (s *customStubService) GetSystemPricing(_ context.Context, id string) (domain.RateCard, int64, error) {

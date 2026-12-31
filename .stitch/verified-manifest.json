@@ -5,21 +5,11 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "9d1c06328642ebf62524f08fa0b63fdd4b91fd96",
-  "base_tree_sha": "69fa721684e4b3e1db3dd958070b75cc6f88323e",
-  "diff_digest_sha256": "13bddd6d7e03292d6211cd9825292570127087848b0a2aefb56eda241f0352b9",
+  "base_sha": "4eaa2b59ec8f8e2adf3b82fb8ab70bb60e940714",
+  "base_tree_sha": "8485882130138cb2ad832d5e678ed9839721405a",
+  "diff_digest_sha256": "c2295b5c8ca8f75d95cf6493c2b2b8bf1d06c09406c139aba80ef0b3bf3fff83",
   "checks": [
-    "check-domain-exports",
-    "check-file-budgets",
-    "check-runtime-flake-guards",
-    "check-test-complexity",
-    "check-test-only-prod-funcs",
-    "go-build",
-    "go-vet",
-    "gofmt",
-    "verify-openapi",
-    "verify-ts-sdk",
-    "verify-unit-pbt-cov"
+    "verify-gate"
   ],
   "changed_files": [
     {
@@ -45,12 +35,12 @@
     {
       "path": "internal/httpapi/control/adapter_custom.go",
       "status": "M",
-      "sha256": "0504e0429af0b5a177cd4e28299cf3d1963c13935e285f60093bdb6d70b847ba"
+      "sha256": "bbfd7f2ea0bb70a4605a267fcbad269a24881d1903d966138c24da6205886c1b"
     },
     {
       "path": "internal/httpapi/control/adapter_custom_systems.go",
       "status": "M",
-      "sha256": "63edc716e597d28f25b4ee5984392b812c095d3e7951ecf9fd5322b154b0bcf3"
+      "sha256": "4082a6ccaa9ca50c147f6978b68980ea87af1b0850e5cb44feeec08cd5ae5c36"
     },
     {
       "path": "internal/nodeapi/service.go",
