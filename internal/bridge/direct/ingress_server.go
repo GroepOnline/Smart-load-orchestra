@@ -3,6 +3,7 @@ package direct
 import (
 	"context"
 	"errors"
+	"fmt"
 	bridgecontrol "github.com/GroepOnline/Smart-load-orchestra/internal/bridge/control"
 	bridgepolicy "github.com/GroepOnline/Smart-load-orchestra/internal/bridge/policy"
 	bridgeworkflow "github.com/GroepOnline/Smart-load-orchestra/internal/bridge/workflow"
@@ -11,6 +12,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	pathpkg "path"
@@ -40,6 +42,9 @@ type serveWebhookOptions struct {
 
 func validIngressPath(path string) bool {
 	if !strings.HasPrefix(path, "/") || path == "/" || strings.HasSuffix(path, "/") {
+		return false
+	}
+	if path == "/healthz" || path == "/readyz" {
 		return false
 	}
 	if strings.ContainsAny(path, "?#{}") || pathpkg.Clean(path) != path {
@@ -144,9 +149,90 @@ func parseServeWebhookOptions(args []string, stderr io.Writer) (serveWebhookOpti
 	return opts, -1
 }
 
+const (
+	defaultBridgeReadyTimeout = 5 * time.Second
+	maxReadyDrainBytes        = 4096
+)
+
+func controlReadyzEndpoint(target string) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(target))
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return "", errors.New("control plane endpoint not configured")
+	}
+	u.User = nil
+	u.RawQuery = ""
+	u.Fragment = ""
+	const jobsPath = "/v1/control/jobs"
+	if strings.HasSuffix(u.Path, jobsPath) {
+		u.Path = strings.TrimSuffix(u.Path, jobsPath) + "/readyz"
+	} else {
+		u.Path = "/readyz"
+	}
+	return u.String(), nil
+}
+
+func (h *webhookIngressHandler) checkControlPlaneReady(ctx context.Context) error {
+	if h.client == nil {
+		return errors.New("control plane client not configured")
+	}
+	readyURL, err := controlReadyzEndpoint(h.target)
+	if err != nil {
+		return err
+	}
+	timeout := h.controlTimeout
+	if timeout <= 0 {
+		timeout = defaultBridgeReadyTimeout
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, readyURL, nil)
+	if err != nil {
+		return errors.New("control plane probe request invalid")
+	}
+	resp, err := h.client.Do(req)
+	if err != nil {
+		return errors.New("control plane unreachable")
+	}
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxReadyDrainBytes))
+		_ = resp.Body.Close()
+	}()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("control plane readyz returned status %d", resp.StatusCode)
+	}
+	return nil
+}
+
+func newBridgeHealth(h *webhookIngressHandler) *observability.Health {
+	health, err := observability.NewHealth([]string{"bridge"}, []observability.Check{
+		{
+			Name: "canary_policy",
+			Func: func(context.Context) error {
+				if _, policyErr := h.admissionPolicy(); policyErr != nil {
+					return errors.New("canary policy invalid or unavailable")
+				}
+				return nil
+			},
+		},
+		{
+			Name: "control_plane",
+			Func: h.checkControlPlaneReady,
+		},
+	})
+	if err != nil {
+		panic(err)
+	}
+	return health
+}
+
 func newWebhookMux(path string, handler http.Handler) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.Handle(path, handler)
+	if h, ok := handler.(*webhookIngressHandler); ok && h != nil {
+		health := newBridgeHealth(h)
+		mux.HandleFunc("GET /healthz", health.Live)
+		mux.HandleFunc("GET /readyz", health.Ready)
+	}
 	return mux
 }
 

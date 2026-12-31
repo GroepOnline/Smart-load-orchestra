@@ -17,12 +17,13 @@ func TestRenderBundleForStagingAndProduction(t *testing.T) {
 		env          string
 		color        string
 		dispatchMode string
+		redisAddr    string
 		wantMode     string
 		wantPort     string
 	}{
 		{env: EnvDev, color: ColorBlue, dispatchMode: "", wantMode: DispatchShadow, wantPort: "ORCHESTRA_SERVER_PORT=18790"},
-		{env: EnvStaging, color: ColorGreen, dispatchMode: DispatchShadow, wantMode: DispatchShadow, wantPort: "ORCHESTRA_SERVER_PORT=18801"},
-		{env: EnvProduction, color: ColorBlue, dispatchMode: DispatchActive, wantMode: DispatchActive, wantPort: "ORCHESTRA_SERVER_PORT=18810"},
+		{env: EnvStaging, color: ColorGreen, dispatchMode: DispatchShadow, redisAddr: "valkey.staging.internal:6379", wantMode: DispatchShadow, wantPort: "ORCHESTRA_SERVER_PORT=18801"},
+		{env: EnvProduction, color: ColorBlue, dispatchMode: DispatchActive, redisAddr: "valkey.prod.internal:6379", wantMode: DispatchActive, wantPort: "ORCHESTRA_SERVER_PORT=18810"},
 	} {
 		outDir := filepath.Join(t.TempDir(), tc.env)
 		if _, err := RenderBundle(RenderBundleOptions{
@@ -31,6 +32,7 @@ func TestRenderBundleForStagingAndProduction(t *testing.T) {
 			Environment:  tc.env,
 			Color:        tc.color,
 			DispatchMode: tc.dispatchMode,
+			RedisAddr:    tc.redisAddr,
 			Manifest:     m,
 		}); err != nil {
 			t.Fatalf("RenderBundle(%s): %v", tc.env, err)
@@ -41,19 +43,27 @@ func TestRenderBundleForStagingAndProduction(t *testing.T) {
 			t.Fatalf("read .env: %v", err)
 		}
 		envStr := string(envRaw)
-		for _, want := range []string{
+		wantLines := []string{
 			"ORCHESTRA_ENV=" + tc.env,
 			"ORCHESTRA_COLOR=" + tc.color,
 			"ORCHESTRA_DISPATCH_MODE=" + tc.wantMode,
+			"ORCHESTRA_CANARY_POLICY=" + DefaultCanaryPolicy,
 			tc.wantPort,
 			"CHEF_SERVER_IMAGE=" + m.Images[ServiceServer].PinnedRef(),
 			"CHEF_RELAY_IMAGE=" + m.Images[ServiceRelay].PinnedRef(),
 			"CHEF_RUNNER_IMAGE=" + m.Images[ServiceRunner].PinnedRef(),
 			"CHEF_BRIDGE_IMAGE=" + m.Images[ServiceBridge].PinnedRef(),
-		} {
+		}
+		if tc.redisAddr != "" {
+			wantLines = append(wantLines, "ORCHESTRA_REDIS_ADDR="+tc.redisAddr)
+		}
+		for _, want := range wantLines {
 			if !strings.Contains(envStr, want) {
 				t.Errorf("%s .env missing %q", tc.env, want)
 			}
+		}
+		if _, err := os.Stat(filepath.Join(outDir, "configs", "canary", DefaultCanaryPolicy)); err != nil {
+			t.Errorf("%s bundle missing configs/canary/%s: %v", tc.env, DefaultCanaryPolicy, err)
 		}
 
 		// Verify control-plane.json and platform-policy.json dispatch mode.
@@ -114,6 +124,7 @@ func TestRenderProductionComposePreservesValkeyStateAcrossColors(t *testing.T) {
 			Environment:  EnvProduction,
 			Color:        color,
 			DispatchMode: DispatchActive,
+			RedisAddr:    "valkey.prod.internal:6379",
 			Manifest:     m,
 		}); err != nil {
 			t.Fatalf("RenderBundle(production, %s): %v", color, err)
@@ -149,6 +160,7 @@ func makeSyntheticRepoFixture(t *testing.T) string {
 		"deploy/staging/valkey.conf":             "appendonly yes\n",
 		"configs/control-plane.json":             `{"default_dispatch_mode":"shadow","auth":{"audience":"old"}}` + "\n",
 		"configs/bootstrap/platform-policy.json": `{"dispatch_mode":"shadow"}` + "\n",
+		"configs/canary/chefgroep-status.json":   `{"schema_version":"1.1","dispatch_mode":"shadow","canary_percent":10,"selectors":[{"name":"s1","repos":["GroepOnline/chefgroep-status"],"labels":["ci"],"label_mode":"all"}]}` + "\n",
 		"configs/valkey-acl.json": `{
   "schema_version": 2,
   "roles": [
@@ -565,6 +577,7 @@ func TestRenderBundlePatchedConfigModesAre0644(t *testing.T) {
 		Environment:  EnvProduction,
 		Color:        ColorBlue,
 		DispatchMode: DispatchActive,
+		RedisAddr:    "valkey.prod.internal:6379",
 		Manifest:     sampleManifest(),
 	}); err != nil {
 		t.Fatalf("RenderBundle: %v", err)
@@ -575,6 +588,7 @@ func TestRenderBundlePatchedConfigModesAre0644(t *testing.T) {
 	}{
 		{"configs/control-plane.json", 0o644},
 		{"configs/bootstrap/platform-policy.json", 0o644},
+		{"configs/canary/chefgroep-status.json", 0o644},
 		{"compose.yaml", 0o644},
 		{"valkey.conf", 0o644},
 		{"users.acl", 0o600},
@@ -588,4 +602,80 @@ func TestRenderBundlePatchedConfigModesAre0644(t *testing.T) {
 			t.Errorf("%s mode=%04o, want %04o", tc.rel, info.Mode().Perm(), tc.want)
 		}
 	}
+}
+
+func TestRenderBundleValidatesCanaryPolicyAndProductionRedisAddr(t *testing.T) {
+	t.Parallel()
+	root := repoRootForTest(t)
+	m := sampleManifest()
+
+	t.Run("production rejects empty RedisAddr fail-closed", func(t *testing.T) {
+		t.Parallel()
+		outDir := filepath.Join(t.TempDir(), "prod-no-redis")
+		_, err := RenderBundle(RenderBundleOptions{
+			RepoRoot:     root,
+			OutputDir:    outDir,
+			Environment:  EnvProduction,
+			Color:        ColorBlue,
+			DispatchMode: DispatchActive,
+			Manifest:     m,
+		})
+		if err == nil || !strings.Contains(err.Error(), "ORCHESTRA_REDIS_ADDR") {
+			t.Fatalf("expected ORCHESTRA_REDIS_ADDR error for production, got %v", err)
+		}
+		if _, statErr := os.Stat(outDir); !os.IsNotExist(statErr) {
+			t.Fatalf("expected bundle dir not to be created on fail-closed error, stat err=%v", statErr)
+		}
+	})
+
+	t.Run("missing canary policy fails closed", func(t *testing.T) {
+		t.Parallel()
+		_, err := RenderBundle(RenderBundleOptions{
+			RepoRoot:     root,
+			OutputDir:    filepath.Join(t.TempDir(), "missing-policy"),
+			Environment:  EnvStaging,
+			CanaryPolicy: "nonexistent.json",
+			Manifest:     m,
+		})
+		if err == nil || !strings.Contains(err.Error(), "configs/canary/nonexistent.json") {
+			t.Fatalf("expected missing canary policy error, got %v", err)
+		}
+	})
+
+	t.Run("invalid canary policy JSON fails LoadCanaryPolicy before writing bundle", func(t *testing.T) {
+		t.Parallel()
+		repo := makeSyntheticRepoFixture(t)
+		badPolicy := filepath.Join(repo, "configs", "canary", "broken.json")
+		if err := os.WriteFile(badPolicy, []byte(`{"dispatch_mode":"bogus"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		outDir := filepath.Join(t.TempDir(), "bad-policy-out")
+		_, err := RenderBundle(RenderBundleOptions{
+			RepoRoot:     repo,
+			OutputDir:    outDir,
+			Environment:  EnvStaging,
+			CanaryPolicy: "broken.json",
+			Manifest:     m,
+		})
+		if err == nil || !strings.Contains(err.Error(), "validate canary policy") {
+			t.Fatalf("expected LoadCanaryPolicy validation error, got %v", err)
+		}
+		if _, statErr := os.Stat(outDir); !os.IsNotExist(statErr) {
+			t.Fatalf("expected bundle dir not to be created when policy validation fails, stat err=%v", statErr)
+		}
+	})
+
+	t.Run("path traversal in CanaryPolicy is rejected", func(t *testing.T) {
+		t.Parallel()
+		_, err := RenderBundle(RenderBundleOptions{
+			RepoRoot:     root,
+			OutputDir:    filepath.Join(t.TempDir(), "traversal"),
+			Environment:  EnvStaging,
+			CanaryPolicy: "../control-plane.json",
+			Manifest:     m,
+		})
+		if err == nil || !strings.Contains(err.Error(), "invalid canary policy filename") {
+			t.Fatalf("expected invalid canary policy filename error, got %v", err)
+		}
+	})
 }

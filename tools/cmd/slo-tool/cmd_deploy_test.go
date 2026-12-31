@@ -90,12 +90,32 @@ func TestDeployCLIAssembleManifestAndRenderEnv(t *testing.T) {
 		"--env", "staging",
 		"--color", "green",
 		"--dispatch-mode", "shadow",
+		"--redis-addr", "valkey.staging.internal:6379",
+		"--canary-policy", "chefgroep-status.json",
 	}, strings.NewReader(""), &stdout, &stderr)
 	if rc != 0 {
 		t.Fatalf("deploy render-env rc=%d, stderr=%s", rc, stderr.String())
 	}
-	if _, err := os.Stat(filepath.Join(bundleDir, ".env")); err != nil {
+	envRaw, err := os.ReadFile(filepath.Join(bundleDir, ".env"))
+	if err != nil {
 		t.Fatalf("expected rendered .env: %v", err)
+	}
+	if !strings.Contains(string(envRaw), "ORCHESTRA_REDIS_ADDR=valkey.staging.internal:6379") {
+		t.Errorf("rendered .env missing ORCHESTRA_REDIS_ADDR:\n%s", string(envRaw))
+	}
+	if _, err := os.Stat(filepath.Join(bundleDir, "configs", "canary", "chefgroep-status.json")); err != nil {
+		t.Fatalf("expected staged canary policy: %v", err)
+	}
+
+	stderr.Reset()
+	if rc := run([]string{
+		"deploy", "render-env",
+		"--repo-root", repoRoot(t),
+		"--manifest", manifestPath,
+		"--output-dir", filepath.Join(tmp, "prod-no-redis"),
+		"--env", "production",
+	}, strings.NewReader(""), &stdout, &stderr); rc != 1 || !strings.Contains(stderr.String(), "ORCHESTRA_REDIS_ADDR") {
+		t.Fatalf("expected rc=1 requiring ORCHESTRA_REDIS_ADDR for production, got rc=%d stderr=%s", rc, stderr.String())
 	}
 
 	stderr.Reset()
