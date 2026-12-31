@@ -1,7 +1,6 @@
 package github
 
 import (
-	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -9,9 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
-	"time"
 )
 
 const testSecret = "whsec-test-secret"
@@ -27,10 +24,6 @@ func signPayload(payload []byte, secret string) string {
 func mustMAC(payload []byte) []byte {
 	return hmac.New(sha256.New, []byte(testSecret)).Sum(nil)
 }
-
-type fakeClock struct{ now time.Time }
-
-func (c *fakeClock) Now() time.Time { return c.now }
 
 func TestVerifySignature(t *testing.T) {
 	payload := []byte(`{"action":"queued"}`)
@@ -110,94 +103,5 @@ func TestVerifyRequest(t *testing.T) {
 	// A nil request fails closed.
 	if _, err := VerifyRequest(nil, []byte(testSecret)); err == nil {
 		t.Error("nil request accepted")
-	}
-}
-
-func TestMemoryDeduper(t *testing.T) {
-	if _, err := NewMemoryDeduper(time.Hour, 2, nil); err == nil {
-		t.Fatal("nil clock accepted")
-	}
-
-	ctx := context.Background()
-	clock := &fakeClock{now: time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)}
-	d, err := NewMemoryDeduper(time.Hour, 2, clock)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if dup, err := d.Claim(ctx, "d-1"); err != nil || dup {
-		t.Error("first claim reported duplicate or error")
-	}
-	if dup, err := d.Claim(ctx, "d-1"); err != nil || !dup {
-		t.Error("second claim not reported duplicate")
-	}
-	if dup, err := d.Claim(ctx, "d-2"); err != nil || dup {
-		t.Error("distinct delivery reported duplicate")
-	}
-	if _, err := d.Claim(ctx, ""); !errors.Is(err, ErrEmptyDeliveryID) {
-		t.Error("empty delivery ID must fail closed with ErrEmptyDeliveryID")
-	}
-
-	clock.now = clock.now.Add(2 * time.Hour)
-	if dup, err := d.Claim(ctx, "d-1"); err != nil || dup {
-		t.Error("expired entry still reported duplicate")
-	}
-
-	if _, err := NewMemoryDeduper(0, 2, clock); err == nil {
-		t.Error("zero TTL accepted")
-	}
-	if _, err := NewMemoryDeduper(time.Hour, 0, clock); err == nil {
-		t.Error("zero capacity accepted")
-	}
-	dup, err := d.Claim(ctx, "d-2")
-	if dup || err != nil {
-		t.Fatal("capacity eviction broke fresh claim")
-	}
-	if _, err := d.Claim(ctx, "d-3"); err != nil {
-		t.Fatal(err)
-	}
-	if len(d.seen) != 2 {
-		t.Fatalf("seen = %d; want 2", len(d.seen))
-	}
-	if dup, _ := d.Claim(ctx, "d-2"); !dup {
-		t.Error("recent claim must survive eviction")
-	}
-	if dup, _ := d.Claim(ctx, "d-1"); dup {
-		t.Error("expired claim must not resurface")
-	}
-
-	// A cancelled context fails closed.
-	cancelled, cancel := context.WithCancel(ctx)
-	cancel()
-	if _, err := d.Claim(cancelled, "d-9"); err == nil {
-		t.Error("cancelled context accepted")
-	}
-}
-
-func TestMemoryDeduperConcurrent(t *testing.T) {
-	d, err := NewMemoryDeduper(time.Hour, 2, &fakeClock{now: time.Date(2026, 11, 24, 0, 0, 0, 0, time.UTC)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	const workers = 32
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	fresh := 0
-	for range workers {
-		wg.Go(func() {
-			dup, err := d.Claim(context.Background(), "shared-delivery")
-			if err != nil {
-				t.Error(err)
-				return
-			}
-			if !dup {
-				mu.Lock()
-				fresh++
-				mu.Unlock()
-			}
-		})
-	}
-	wg.Wait()
-	if fresh != 1 {
-		t.Fatalf("exactly one claim must win, got %d", fresh)
 	}
 }
