@@ -385,6 +385,13 @@ paths:
             type: integer
             format: int64
             minimum: 1
+      requestBody:
+        description: Optional runtime secret references requested for a trusted attempt.
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CredentialsRequest'
       responses:
         '200':
           description: Successful response.
@@ -1636,6 +1643,47 @@ components:
         - exit_code
         - completion_id
       additionalProperties: false
+    CredentialsRequest:
+      description: Optional request specifying allowlisted runtime secret references for a trusted attempt.
+      type: object
+      properties:
+        secret_refs:
+          type: array
+          items:
+            type: string
+            minLength: 1
+        delivery:
+          type: string
+          enum:
+            - file
+            - env
+      additionalProperties: false
+    RuntimeSecret:
+      description: One attempt-scoped, lease-bounded runtime secret delivered to a trusted workload.
+      type: object
+      properties:
+        secret_ref:
+          type: string
+        name:
+          type: string
+        delivery:
+          type: string
+          enum:
+            - file
+            - env
+        value:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+          pattern: Z$
+      required:
+        - secret_ref
+        - name
+        - delivery
+        - value
+        - expires_at
+      additionalProperties: false
     Credentials:
       description: Scoped short-lived credentials reference and minted ephemeral token issued for an active attempt.
       type: object
@@ -1649,6 +1697,11 @@ components:
           type: string
           format: date-time
           pattern: Z$
+        runtime_secrets:
+          type: array
+          description: Optional attempt-scoped runtime secrets minted for trusted workloads.
+          items:
+            $ref: '#/components/schemas/RuntimeSecret'
       required:
         - secret_ref
         - token

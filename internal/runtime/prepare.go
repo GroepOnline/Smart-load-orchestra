@@ -34,6 +34,8 @@ type PreparedCommand struct {
 	ArtifactFailurePolicy   domain.ArtifactFailurePolicy
 	StagedArtifacts         []StagedUpstreamArtifact
 	Sandbox                 *SandboxSpec
+	SecretValues            [][]byte
+	SecretCleanup           func() error
 	Cleanup                 func() error
 }
 
@@ -87,6 +89,8 @@ type jobImpactPreparer struct {
 	hiddenHostPaths    []string
 	toolchainRoots     []string
 	networkIsolated    bool
+	secretTmpfsRoot    string
+	secretDelivery     string
 }
 
 func validateEnvAllowlist(allow []string) error {
@@ -161,8 +165,8 @@ func NewJobImpactPrepareCommand(plane AttemptJobPlane, materializer *ExactRepoMa
 	return p.prepare, nil
 }
 
-func validateImpactForLocalExecution(impact domain.JobImpact, deps []domain.JobDependency) error {
-	if err := domain.ValidateJobImpactWithDependencies(&impact, deps); err != nil {
+func validateImpactForLocalExecution(impact domain.JobImpact, deps []domain.JobDependency, trustTier string) error {
+	if err := domain.ValidateJobImpactWithDependencies(&impact, deps, trustTier); err != nil {
 		return fmt.Errorf("runtime: invalid job impact: %w", err)
 	}
 	if strings.ContainsRune(impact.Command, '\x00') {
@@ -307,7 +311,7 @@ func (p *jobImpactPreparer) validatedExecutionJob(ctx context.Context, attempt A
 	if job.CancelRequested {
 		return AttemptJob{}, 0, errCancellationRequested
 	}
-	if err := validateImpactForLocalExecution(job.Impact, job.DependsOn); err != nil {
+	if err := validateImpactForLocalExecution(job.Impact, job.DependsOn, job.TrustTier); err != nil {
 		return AttemptJob{}, 0, err
 	}
 	if err := domain.ToolchainBindingsMatchRequirements(job.Impact.ToolchainRequirements, job.ToolchainBindings); err != nil {
@@ -375,10 +379,10 @@ func (p *jobImpactPreparer) resolveAttemptGitToken(ctx context.Context, attempt 
 	return creds.Token, nil
 }
 
-func (p *jobImpactPreparer) materializeAttemptCheckout(ctx context.Context, attempt Attempt, impact domain.JobImpact) (*ExactRepoCheckout, error) {
+func (p *jobImpactPreparer) materializeAttemptCheckout(ctx context.Context, attempt Attempt, impact domain.JobImpact) (*ExactRepoCheckout, string, error) {
 	gitToken, err := p.resolveAttemptGitToken(ctx, attempt)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	var checkout *ExactRepoCheckout
 	if gitToken != "" {
@@ -388,11 +392,11 @@ func (p *jobImpactPreparer) materializeAttemptCheckout(ctx context.Context, atte
 	}
 	if err != nil {
 		if errors.Is(context.Cause(ctx), errImpactExecutionTimeout) {
-			return nil, fmt.Errorf("%w during repository materialization", errImpactExecutionTimeout)
+			return nil, "", fmt.Errorf("%w during repository materialization", errImpactExecutionTimeout)
 		}
-		return nil, err
+		return nil, "", err
 	}
-	return checkout, nil
+	return checkout, gitToken, nil
 }
 
 func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepared PreparedCommand, err error) {
@@ -411,7 +415,7 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 	}
 	executionCtx, cancel, deadline := executionTimeoutContext(ctx, prepareStarted, timeout)
 	defer cancel()
-	checkout, err := p.materializeAttemptCheckout(executionCtx, attempt, job.Impact)
+	checkout, gitToken, err := p.materializeAttemptCheckout(executionCtx, attempt, job.Impact)
 	if err != nil {
 		return PreparedCommand{}, err
 	}
@@ -420,7 +424,11 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 		_ = checkout.Cleanup()
 		return PreparedCommand{}, err
 	}
+	var runtimeSecrets preparedRuntimeSecrets
 	cleanupPartial := func() {
+		if runtimeSecrets.cleanup != nil {
+			_ = runtimeSecrets.cleanup()
+		}
 		if lease != nil {
 			_ = lease.Release()
 		}
@@ -434,6 +442,16 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 	if err := p.probeToolchains(executionCtx, job.ToolchainBindings, env); err != nil {
 		cleanupPartial()
 		return PreparedCommand{}, err
+	}
+	runtimeSecrets, err = p.resolveAttemptRuntimeSecrets(executionCtx, attempt, job)
+	if err != nil {
+		cleanupPartial()
+		return PreparedCommand{}, err
+	}
+	env = append(env, runtimeSecrets.envAdditions...)
+	secretValues := runtimeSecrets.values
+	if gitToken != "" {
+		secretValues = append(secretValues, []byte(gitToken))
 	}
 	stagedArtifacts, err := p.stageUpstreamArtifacts(executionCtx, attempt, job, checkout.Dir)
 	if err != nil {
@@ -467,6 +485,8 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 		ArtifactFailurePolicy:   job.Impact.ArtifactFailurePolicy,
 		StagedArtifacts:         stagedArtifacts,
 		Sandbox:                 sandboxSpec,
-		Cleanup:                 composePreparedCleanup(sandboxSpec, lease, checkout),
+		SecretValues:            secretValues,
+		SecretCleanup:           runtimeSecrets.cleanup,
+		Cleanup:                 composePreparedCleanup(runtimeSecrets.cleanup, sandboxSpec, lease, checkout),
 	}, nil
 }
