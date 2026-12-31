@@ -184,7 +184,7 @@ func buildNodePlaneDependencies(cfg controlPlaneFile, contract offlineContract, 
 	if err := deps.PopulateCoreStores(writePin, cfg.NodeWSTicketTenant, cfg.EventShardCount); err != nil {
 		return nodeapi.Dependencies{}, nil, err
 	}
-	credBroker, artifactPresigner, closer, err := buildNodeBrokerAndPresigner(cfg, contract, pin, writePin)
+	credBroker, artifactPresigner, closer, err := buildNodeBrokerAndPresigner(cfg, contract, pin, writePin, &deps.RuntimeSecrets)
 	if err != nil {
 		return nodeapi.Dependencies{}, nil, err
 	}

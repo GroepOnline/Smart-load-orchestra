@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -148,10 +149,46 @@ func (s *jobAdmissionService) validateJobAdmission(ctx context.Context, raw json
 	if err := s.svc.validateRawAndDomain(ctx, domain.KindJob, raw, job.Validate); err != nil {
 		return err
 	}
+	if err := validateJobSecretAdmission(ctx, s.svc, job); err != nil {
+		return err
+	}
 	if jobConcurrencyEvidence(job.Impact) != nil && (job.Impact == nil || job.Impact.RepositoryID <= 0) {
 		return unprocessable(ErrCodeUnprocessable, "workflow concurrency admission requires a positive exact repository id", nil)
 	}
 	return validateCDFreshness(job)
+}
+
+func validateJobSecretAdmission(ctx context.Context, svc *Service, job domain.Job) error {
+	if job.Impact == nil || job.Impact.SourceEvent == nil || job.Impact.SourceEvent.Capabilities == nil {
+		return nil
+	}
+	caps := job.Impact.SourceEvent.Capabilities
+	if caps.SecretsInherit {
+		return unprocessable(ErrCodeUnprocessable, "secrets_inherit is forbidden for workload admission", nil)
+	}
+	if len(caps.SecretReferences) == 0 {
+		return nil
+	}
+	if !domain.IsTrustedTier(job.TrustTier) || job.Impact.SourceEvent.TargetUntrustedEphemeral {
+		return unprocessable(ErrCodeUnprocessable, "runtime secret_references require a trusted job trust_tier", nil)
+	}
+	rawProfile, _, err := svc.deps.Entities.Load(ctx, domain.KindExecutionProfile, job.ProfileID)
+	if err != nil {
+		if errors.Is(err, redisstore.ErrNotFound) {
+			return unprocessable(ErrCodeUnprocessable, fmt.Sprintf("execution profile %q not found for secret_references admission", job.ProfileID), nil)
+		}
+		return translateError(err)
+	}
+	var profile domain.ExecutionProfile
+	if err := json.Unmarshal(rawProfile, &profile); err != nil {
+		return fmt.Errorf("control: decode execution profile %q: %w", job.ProfileID, err)
+	}
+	for _, ref := range caps.SecretReferences {
+		if !slices.Contains(profile.AllowedSecretRefs, ref) {
+			return unprocessable(ErrCodeUnprocessable, fmt.Sprintf("secret reference %q is not allowed by execution profile %q", ref, job.ProfileID), nil)
+		}
+	}
+	return nil
 }
 
 func validateJobConcurrencyImmutable(prev, next domain.Job) error {

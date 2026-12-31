@@ -16,16 +16,22 @@ func ValidateJobImpact(impact *JobImpact) error {
 
 // ValidateJobImpactWithDependencies validates impact alongside the job's
 // upstream dependency bindings so declared artifact inputs count toward
-// workflow artifact step coverage.
-func ValidateJobImpactWithDependencies(impact *JobImpact, deps []JobDependency) error {
-	return validateJobImpactWithDependencies(KindJob, "impact", impact, deps)
+// workflow artifact step coverage. When an optional trustTier is provided and
+// trusted, explicit secret_references are permitted while untrusted jobs,
+// target_untrusted_ephemeral, and secrets_inherit still fail closed.
+func ValidateJobImpactWithDependencies(impact *JobImpact, deps []JobDependency, trustTier ...string) error {
+	allowExplicitSecrets := false
+	if len(trustTier) > 0 {
+		allowExplicitSecrets = IsTrustedTier(trustTier[0])
+	}
+	return validateJobImpactWithDependencies(KindJob, "impact", impact, deps, allowExplicitSecrets)
 }
 
 func validateJobImpact(kind EntityKind, field string, impact *JobImpact) error {
-	return validateJobImpactWithDependencies(kind, field, impact, nil)
+	return validateJobImpactWithDependencies(kind, field, impact, nil, false)
 }
 
-func validateJobImpactWithDependencies(kind EntityKind, field string, impact *JobImpact, deps []JobDependency) error {
+func validateJobImpactWithDependencies(kind EntityKind, field string, impact *JobImpact, deps []JobDependency, allowExplicitSecrets bool) error {
 	if impact == nil {
 		return nil
 	}
@@ -36,7 +42,7 @@ func validateJobImpactWithDependencies(kind EntityKind, field string, impact *Jo
 		return err
 	}
 	mappedArtifactSteps := CountDeclaredArtifactHandoffs(impact, deps)
-	if err := validateImpactSourceEvent(kind, field+".source_event", impact.SourceEvent, mappedArtifactSteps); err != nil {
+	if err := validateImpactSourceEvent(kind, field+".source_event", impact.SourceEvent, mappedArtifactSteps, allowExplicitSecrets); err != nil {
 		return err
 	}
 	if err := validateToolchainRequirements(kind, field+".toolchain_requirements", impact.ToolchainRequirements); err != nil {
@@ -205,7 +211,7 @@ func validateTraceImpact(kind EntityKind, field string, impact *TraceImpact) err
 	if !validSHA256Digest(impact.IdentitySHA256) {
 		return invalid(kind, field+".identity_sha256", "must use sha256:<64 lowercase hex>")
 	}
-	if err := validateJobImpact(kind, field+".inputs", &impact.Inputs); err != nil {
+	if err := validateJobImpactWithDependencies(kind, field+".inputs", &impact.Inputs, nil, true); err != nil {
 		return err
 	}
 	if !impact.ReuseDecision.Valid() {
