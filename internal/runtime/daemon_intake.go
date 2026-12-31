@@ -48,24 +48,25 @@ func (q *offerIntakeQueue) signalReadyLocked() {
 	}
 }
 
-func (q *offerIntakeQueue) enqueue(attemptID string) bool {
+func (q *offerIntakeQueue) enqueue(attemptID string) (bool, string) {
 	if attemptID == "" {
-		return false
+		return false, ""
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if _, exists := q.pending[attemptID]; exists {
-		return false
+		return false, ""
 	}
+	var evicted string
 	if len(q.queue) >= q.maxPending {
-		evicted := q.queue[0]
+		evicted = q.queue[0]
 		q.queue = q.queue[1:]
 		delete(q.pending, evicted)
 	}
 	q.queue = append(q.queue, attemptID)
 	q.pending[attemptID] = struct{}{}
 	q.signalReadyLocked()
-	return true
+	return true, evicted
 }
 
 func (q *offerIntakeQueue) remove(attemptID string) bool {
@@ -138,7 +139,9 @@ func (d *Daemon) enqueueOfferFrame(intakeCtx, attemptCtx context.Context, intake
 	if d.isInFlight(attemptID) {
 		return true
 	}
-	intake.enqueue(attemptID)
+	if _, evictedID := intake.enqueue(attemptID); evictedID != "" {
+		d.logErr("chef-runner: offer intake queue full (capacity=%d); evicted oldest pending offer %s for %s\n", intake.maxPending, evictedID, attemptID)
+	}
 	return true
 }
 

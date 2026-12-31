@@ -203,3 +203,55 @@ func TestProbeHostCapacityLive(t *testing.T) {
 		t.Errorf("DiskBytes = %d; want >= 0", got.DiskBytes)
 	}
 }
+
+func TestHostCapacityProberFillMissingProbesOnlyUnsetFields(t *testing.T) {
+	dir := t.TempDir()
+
+	t.Run("disk-only probe succeeds when cpu and mem probes would fail", func(t *testing.T) {
+		prober := &HostCapacityProber{
+			MeminfoPath: filepath.Join(dir, "missing-meminfo"),
+			CgroupRoot:  dir,
+			NumCPU:      func() int { return 0 },
+			StatfsAvail: func(string) (int64, error) { return 99999, nil },
+		}
+		cap := Capacity{CPUMillis: 4000, MemoryBytes: 8192}
+		if err := prober.FillMissing(&cap, true, true, false, dir); err != nil {
+			t.Fatalf("FillMissing(disk only): %v", err)
+		}
+		if cap.CPUMillis != 4000 || cap.MemoryBytes != 8192 || cap.DiskBytes != 99999 {
+			t.Fatalf("cap = %+v; want {4000 8192 99999}", cap)
+		}
+	})
+
+	t.Run("cpu-only probe succeeds when mem and disk probes would fail", func(t *testing.T) {
+		prober := &HostCapacityProber{
+			MeminfoPath: filepath.Join(dir, "missing-meminfo"),
+			CgroupRoot:  dir,
+			NumCPU:      func() int { return 4 },
+			StatfsAvail: func(string) (int64, error) { return 0, errors.New("statfs boom") },
+		}
+		cap := Capacity{MemoryBytes: 16384, DiskBytes: 32768}
+		if err := prober.FillMissing(&cap, false, true, true, dir); err != nil {
+			t.Fatalf("FillMissing(cpu only): %v", err)
+		}
+		if cap.CPUMillis != 4000 || cap.MemoryBytes != 16384 || cap.DiskBytes != 32768 {
+			t.Fatalf("cap = %+v; want {4000 16384 32768}", cap)
+		}
+	})
+
+	t.Run("error does not partially mutate capacity", func(t *testing.T) {
+		prober := &HostCapacityProber{
+			MeminfoPath: filepath.Join(dir, "missing-meminfo"),
+			CgroupRoot:  dir,
+			NumCPU:      func() int { return 4 },
+			StatfsAvail: func(string) (int64, error) { return 1024, nil },
+		}
+		cap := Capacity{CPUMillis: 100, MemoryBytes: 200, DiskBytes: 300}
+		if err := prober.FillMissing(&cap, false, false, true, dir); err == nil {
+			t.Fatal("expected error for missing meminfo")
+		}
+		if cap.CPUMillis != 100 || cap.MemoryBytes != 200 || cap.DiskBytes != 300 {
+			t.Fatalf("cap mutated on error: %+v", cap)
+		}
+	})
+}

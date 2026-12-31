@@ -294,7 +294,7 @@ func TestReapExpiredLeasesIsolatesPoolAndBudgetFailures(t *testing.T) {
 			`reap pool ""`,
 			"read reaped attempt",
 			"decode budget for reaper",
-			`reap budget ""`,
+			`probe budget ""`,
 		} {
 			if !strings.Contains(err.Error(), wantSubstr) {
 				t.Errorf("joined error %q missing %q", err.Error(), wantSubstr)

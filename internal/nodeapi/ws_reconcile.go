@@ -168,44 +168,35 @@ func activeCancelObligations(ctx context.Context, svc *Service, poolID, sysID st
 		return nil, false, err
 	}
 	limit := cancelReconcileLimit(svc)
-	out := make([]activeCancelObligation, 0, min(limit, 32))
-	offset := int64(0)
-	truncated := false
-	for page := range maxCancelReconcilePages {
-		ids, err := c.ZRangeArgs(ctx, redis.ZRangeArgs{
-			Key:     cancelKey,
-			Start:   "-inf",
-			Stop:    "+inf",
-			ByScore: true,
-			Offset:  offset,
-			Count:   int64(limit + 1),
-		}).Result()
-		if err != nil {
-			return nil, false, err
-		}
-		moreInSet := len(ids) > limit
-		if moreInSet {
-			ids = ids[:limit]
-		}
-		if len(ids) == 0 {
-			break
-		}
-		batch, err := readActiveCancelBatch(ctx, c, poolID, sysID, ids)
+	maxScan := limit * maxCancelReconcilePages
+	ids, err := c.ZRangeArgs(ctx, redis.ZRangeArgs{
+		Key:     cancelKey,
+		Start:   "-inf",
+		Stop:    "+inf",
+		ByScore: true,
+		Offset:  0,
+		Count:   int64(maxScan + 1),
+	}).Result()
+	if err != nil {
+		return nil, false, err
+	}
+	moreInSet := len(ids) > maxScan
+	if moreInSet {
+		ids = ids[:maxScan]
+	}
+	out := make([]activeCancelObligation, 0, min(limit, len(ids)))
+	truncated := moreInSet
+	for start := 0; start < len(ids); start += limit {
+		end := min(start+limit, len(ids))
+		batch, err := readActiveCancelBatch(ctx, c, poolID, sysID, ids[start:end])
 		if err != nil {
 			return nil, false, err
 		}
 		out = append(out, batch...)
 		if len(out) >= limit {
-			truncated = len(out) > limit || moreInSet
+			truncated = len(out) > limit || end < len(ids) || moreInSet
 			out = out[:limit]
 			break
-		}
-		if !moreInSet {
-			break
-		}
-		offset += int64(len(ids))
-		if page == maxCancelReconcilePages-1 {
-			truncated = true
 		}
 	}
 	return out, truncated, nil

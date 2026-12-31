@@ -307,14 +307,14 @@ func TestStoreFilterBudgetsWithExpiredReservations(t *testing.T) {
 		k1, _ := BudgetReservationExpiryKey("b1")
 		k2, _ := BudgetReservationExpiryKey("b2")
 		k3, _ := BudgetReservationExpiryKey("b3")
-		probeFail := errors.New("custom pin read failed")
+		errProbeFail := errors.New("custom pin read failed")
 		pin := &customRangeOnlyPin{
 			results: map[string][]string{
 				k1: {"r1"},
 				k2: {},
 			},
 			errs: map[string]error{
-				k3: probeFail,
+				k3: errProbeFail,
 			},
 		}
 		store, err := NewStore(pin, newTestClock())
@@ -329,8 +329,8 @@ func TestStoreFilterBudgetsWithExpiredReservations(t *testing.T) {
 		if pin.rangeCalls.Load() != 3 {
 			t.Fatalf("rangeCalls=%d, want 3", pin.rangeCalls.Load())
 		}
-		if !errors.Is(err, probeFail) || !errors.Is(err, ErrKey) {
-			t.Fatalf("err=%v, want both probeFail and ErrKey", err)
+		if !errors.Is(err, errProbeFail) || !errors.Is(err, ErrKey) {
+			t.Fatalf("err=%v, want both errProbeFail and ErrKey", err)
 		}
 	})
 

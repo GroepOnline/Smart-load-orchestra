@@ -133,7 +133,7 @@ func wrapBudgetProbeErrors(err error) error {
 			return
 		}
 		if probeErr, ok := errors.AsType[*redisstore.BudgetExpiryProbeError](e); ok {
-			wrapped = errors.Join(wrapped, fmt.Errorf("nodeapi: reap budget %q: %w", probeErr.BudgetID, probeErr.Err))
+			wrapped = errors.Join(wrapped, fmt.Errorf("nodeapi: probe budget %q: %w", probeErr.BudgetID, probeErr))
 			return
 		}
 		wrapped = errors.Join(wrapped, fmt.Errorf("nodeapi: probe budgets for reaper: %w", e))

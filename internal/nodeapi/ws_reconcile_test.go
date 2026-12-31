@@ -303,3 +303,45 @@ func TestActiveCancelObligationsPaginatesPastOtherSystems(t *testing.T) {
 		t.Fatalf("items = %+v, want single att_target_after_prefix", items)
 	}
 }
+
+func TestActiveCancelObligationsDoesNotSkipOnConcurrentRemovals(t *testing.T) {
+	env := newNodeTestEnv(t)
+	env.svc.cfg.ChannelPageLimit = 2
+	env.svc.cfg.ReaperBatchSize = 2
+
+	poolID, sysTarget := env.createSystem(t, domain.SystemOnline)
+	otherSys := "sys_other_prefix"
+	seedActiveCancelledAttempt(t, env, poolID, otherSys, "job_other_0", "att_other_0", false)
+	seedActiveCancelledAttempt(t, env, poolID, otherSys, "job_other_1", "att_other_1", false)
+	seedActiveCancelledAttempt(t, env, poolID, sysTarget, "job_target", "att_target_mid", false)
+	seedActiveCancelledAttempt(t, env, poolID, otherSys, "job_other_2", "att_other_2", false)
+
+	cancelKey, err := redisstore.PoolCancelActionsKey(poolID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate a concurrent removal of an earlier entry from the cancel ZSET
+	// while the first HMGET batch is in flight. Offset-based ZRANGEBYSCORE paging
+	// would shift att_target_mid left and skip it on the next page.
+	removed := false
+	env.fake.Mu.Lock()
+	env.fake.OnCommand = func(args []string) {
+		if !removed && len(args) > 0 && strings.EqualFold(args[0], "HMGET") {
+			removed = true
+			delete(env.fake.ZSet(cancelKey), "att_other_0")
+		}
+	}
+	env.fake.Mu.Unlock()
+
+	items, truncated, err := activeCancelObligations(t.Context(), env.svc, poolID, sysTarget)
+	if err != nil {
+		t.Fatalf("activeCancelObligations: %v", err)
+	}
+	if truncated {
+		t.Fatalf("truncated = true, want false")
+	}
+	if len(items) != 1 || items[0].AttemptID != "att_target_mid" || items[0].JobID != "job_target" {
+		t.Fatalf("items = %+v, want single att_target_mid", items)
+	}
+}

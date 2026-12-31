@@ -53,21 +53,44 @@ func ProbeHostCapacity(diskPath string) (Capacity, error) {
 // FillProbedCapacity probes host hardware and populates only the capacity
 // fields that were not explicitly supplied by the caller.
 func FillProbedCapacity(cap *Capacity, hasCPU, hasMem, hasDisk bool, diskPath string) error {
+	return (&HostCapacityProber{}).FillMissing(cap, hasCPU, hasMem, hasDisk, diskPath)
+}
+
+// FillMissing probes only the capacity fields not explicitly supplied by the
+// caller and updates cap atomically once all required probes succeed.
+func (p *HostCapacityProber) FillMissing(cap *Capacity, hasCPU, hasMem, hasDisk bool, diskPath string) error {
 	if hasCPU && hasMem && hasDisk {
 		return nil
 	}
-	probed, err := ProbeHostCapacity(diskPath)
-	if err != nil {
-		return fmt.Errorf("auto-probe host capacity: %w", err)
-	}
+	var (
+		cpuMillis int64
+		memBytes  int64
+		diskBytes int64
+		err       error
+	)
 	if !hasCPU {
-		cap.CPUMillis = probed.CPUMillis
+		if cpuMillis, err = p.probeCPUMillis(); err != nil {
+			return fmt.Errorf("auto-probe host capacity: %w", err)
+		}
 	}
 	if !hasMem {
-		cap.MemoryBytes = probed.MemoryBytes
+		if memBytes, err = p.probeMemoryBytes(); err != nil {
+			return fmt.Errorf("auto-probe host capacity: %w", err)
+		}
 	}
 	if !hasDisk {
-		cap.DiskBytes = probed.DiskBytes
+		if diskBytes, err = p.probeDiskBytes(diskPath); err != nil {
+			return fmt.Errorf("auto-probe host capacity: %w", err)
+		}
+	}
+	if !hasCPU {
+		cap.CPUMillis = cpuMillis
+	}
+	if !hasMem {
+		cap.MemoryBytes = memBytes
+	}
+	if !hasDisk {
+		cap.DiskBytes = diskBytes
 	}
 	return nil
 }

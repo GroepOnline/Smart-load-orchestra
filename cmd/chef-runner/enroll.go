@@ -104,14 +104,14 @@ func loadEnrollCLIInput(envState runtime.RunnerEnvState, flags runnerFlags, oaut
 		pollInterval:     *ef.pollInterval,
 		waitTimeout:      *ef.waitTimeout,
 		writeEnvFile:     *ef.writeEnvFile,
-		envFileSpec: runtime.EnrollEnvFileSpec{
+		envFileSpec: (runtime.EnrollEnvFileSpec{
 			AvailableSlots: *flags.availableSlots, TimersFile: *flags.timersFile, TokenFile: *flags.tokenFile,
 			OAuthTokenURL: oauth.tokenURL, OAuthClientID: oauth.clientID, OAuthMethod: oauth.authMethod,
 			OAuthPrivateKey: oauth.privateKeyFile, OAuthPrivateKeyID: oauth.privateKeyID, OAuthDPoPKey: oauth.dpopKeyFile,
 			OAuthSecretFile: oauth.clientSecretFile, OAuthResource: oauth.resource, OAuthScope: oauth.scope,
 			WorkspaceRoot: *flags.workspaceRoot, GitBaseURL: *flags.gitBaseURL,
 			RepoMaterializeMS: *flags.repoMaterializeMS, ToolchainProbeMS: *flags.toolchainProbeMS, ExecEnvAllow: *flags.execEnvAllow,
-		},
+		}).WithEnvOAuthFallback(),
 	}
 	if err := runtime.FillProbedCapacity(&in.capacity, envState.IsProvided("cpu-millis"), envState.IsProvided("memory-bytes"), envState.IsProvided("disk-bytes"), in.envFileSpec.WorkspaceRoot); err != nil {
 		return enrollCLIInput{}, err

@@ -18,15 +18,18 @@ func TestOfferIntakeQueueDeduplicatesEvictsAndCancels(t *testing.T) {
 	t.Parallel()
 
 	q := newOfferIntakeQueue(3)
-	if !q.enqueue("att_1") || !q.enqueue("att_2") || !q.enqueue("att_3") {
-		t.Fatal("expected initial enqueues to succeed")
+	for _, id := range []string{"att_1", "att_2", "att_3"} {
+		ok, evicted := q.enqueue(id)
+		if !ok || evicted != "" {
+			t.Fatalf("enqueue(%q) = (%v, %q), want (true, \"\")", id, ok, evicted)
+		}
 	}
-	if q.enqueue("att_2") {
-		t.Fatal("expected duplicate enqueue to be ignored")
+	if ok, evicted := q.enqueue("att_2"); ok || evicted != "" {
+		t.Fatalf("duplicate enqueue = (%v, %q), want (false, \"\")", ok, evicted)
 	}
-	// Enqueuing a 4th distinct offer evicts the oldest (att_1).
-	if !q.enqueue("att_4") {
-		t.Fatal("expected bounded eviction enqueue to succeed")
+	// Enqueuing a 4th distinct offer evicts the oldest (att_1) and reports its ID.
+	if ok, evicted := q.enqueue("att_4"); !ok || evicted != "att_1" {
+		t.Fatalf("evicting enqueue = (%v, %q), want (true, \"att_1\")", ok, evicted)
 	}
 	if !q.remove("att_3") {
 		t.Fatal("expected queued att_3 to be removed on cancel")
@@ -47,6 +50,30 @@ func TestOfferIntakeQueueDeduplicatesEvictsAndCancels(t *testing.T) {
 	}
 	if len(popped) != 2 || popped[0] != "att_2" || popped[1] != "att_4" {
 		t.Fatalf("popped = %v, want [att_2 att_4]", popped)
+	}
+}
+
+func TestDaemonEnqueueOfferFrameLogsEviction(t *testing.T) {
+	t.Parallel()
+
+	var stderr syncBuffer
+	d := &Daemon{stderr: &stderr}
+	d.inFlight = make(map[string]*inFlightAttempt)
+	q := newOfferIntakeQueue(2)
+	ctx := t.Context()
+
+	if !d.enqueueOfferFrame(ctx, ctx, q, "att_1") || !d.enqueueOfferFrame(ctx, ctx, q, "att_2") {
+		t.Fatal("expected initial offer frames to enqueue")
+	}
+	if stderr.String() != "" {
+		t.Fatalf("unexpected stderr before capacity exceeded: %q", stderr.String())
+	}
+	if !d.enqueueOfferFrame(ctx, ctx, q, "att_3") {
+		t.Fatal("expected evicting offer frame to enqueue")
+	}
+	logged := stderr.String()
+	if !strings.Contains(logged, "evicted oldest pending offer att_1 for att_3") {
+		t.Fatalf("stderr = %q; want eviction log naming att_1 and att_3", logged)
 	}
 }
 

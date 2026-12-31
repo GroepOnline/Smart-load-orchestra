@@ -3,6 +3,7 @@ package nodeapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -240,8 +241,8 @@ func TestReapExpiredBudgetReservationsIsolatesPerKeyProbeError(t *testing.T) {
 	}
 	for _, wantSubstr := range []string{
 		"decode budget for reaper",
-		`reap budget ""`,
-		`reap budget "` + ids[2] + `"`,
+		`probe budget ""`,
+		`probe budget "` + ids[2] + `"`,
 		"shard probe error",
 	} {
 		if !strings.Contains(err.Error(), wantSubstr) {
@@ -256,5 +257,30 @@ func TestReapExpiredBudgetReservationsIsolatesPerKeyProbeError(t *testing.T) {
 		if reserved != "0" {
 			t.Fatalf("budget %s reserved=%q, want 0", reapedID, reserved)
 		}
+	}
+}
+
+func TestWrapBudgetProbeErrorsLabelsProbeAndPreservesUnwrapping(t *testing.T) {
+	errRoot := errors.New("valkey read timeout")
+	probeErr := &redisstore.BudgetExpiryProbeError{
+		BudgetID: "bud_123",
+		Err:      errRoot,
+	}
+	wrapped := wrapBudgetProbeErrors(probeErr)
+	if wrapped == nil {
+		t.Fatal("wrapBudgetProbeErrors returned nil")
+	}
+	if !strings.Contains(wrapped.Error(), `nodeapi: probe budget "bud_123"`) {
+		t.Fatalf("wrapped = %q; want nodeapi: probe budget \"bud_123\"", wrapped.Error())
+	}
+	if strings.Contains(wrapped.Error(), "reap budget") {
+		t.Fatalf("wrapped = %q; must not mislabel probe failure as reap budget", wrapped.Error())
+	}
+	if !errors.Is(wrapped, errRoot) {
+		t.Fatalf("errors.Is(wrapped, errRoot) = false; want true")
+	}
+	gotProbeErr, ok := errors.AsType[*redisstore.BudgetExpiryProbeError](wrapped)
+	if !ok || gotProbeErr.BudgetID != "bud_123" {
+		t.Fatalf("errors.AsType[*redisstore.BudgetExpiryProbeError] = (%v, %v); want bud_123", gotProbeErr, ok)
 	}
 }

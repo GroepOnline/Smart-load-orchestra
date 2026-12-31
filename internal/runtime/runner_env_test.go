@@ -1,9 +1,12 @@
 package runtime
 
 import (
+	"errors"
 	"flag"
 	"os"
+	"os/user"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -115,4 +118,212 @@ func TestWriteEnrollEnvFilePermissionsAndSecretRedaction(t *testing.T) {
 	if err := WriteEnrollEnvFile(outPath, EnrollEnvFileSpec{}); err == nil {
 		t.Fatal("expected error when SystemID is empty")
 	}
+}
+
+func TestApplyRunnerEnvBindingsTimersFileSuppressesTimersJSON(t *testing.T) {
+	t.Setenv("CHEF_RUNNER_TIMERS_FILE", "/etc/chef-runner/platform-policy.json")
+	t.Setenv("CHEF_RUNNER_TIMERS_JSON", `{"heartbeat_interval_ms":1000}`)
+
+	fs := flag.NewFlagSet("chef-runner", flag.ContinueOnError)
+	timersFile := fs.String("timers-file", "", "")
+	timersJSON := fs.String("timers-json", "", "")
+	if err := fs.Parse(nil); err != nil {
+		t.Fatal(err)
+	}
+
+	state, err := ApplyRunnerEnvBindings(fs)
+	if err != nil {
+		t.Fatalf("ApplyRunnerEnvBindings: %v", err)
+	}
+	if *timersFile != "/etc/chef-runner/platform-policy.json" || !state.EnvApplied["timers-file"] {
+		t.Fatalf("timers-file = %q (envApplied=%v); want bound", *timersFile, state.EnvApplied["timers-file"])
+	}
+	if *timersJSON != "" || state.EnvApplied["timers-json"] {
+		t.Fatalf("timers-json = %q (envApplied=%v); want suppressed when CHEF_RUNNER_TIMERS_FILE is bound", *timersJSON, state.EnvApplied["timers-json"])
+	}
+}
+
+func TestApplyRunnerEnvBindingsTimerTuningSuppressesTimersFileAndJSON(t *testing.T) {
+	t.Setenv("CHEF_RUNNER_HEARTBEAT_INTERVAL_MS", "2500")
+	t.Setenv("CHEF_RUNNER_TIMERS_FILE", "/etc/chef-runner/platform-policy.json")
+	t.Setenv("CHEF_RUNNER_TIMERS_JSON", `{"heartbeat_interval_ms":1000}`)
+
+	fs := flag.NewFlagSet("chef-runner", flag.ContinueOnError)
+	hbMS := fs.Int64("heartbeat-interval-ms", 0, "")
+	timersFile := fs.String("timers-file", "", "")
+	timersJSON := fs.String("timers-json", "", "")
+	if err := fs.Parse(nil); err != nil {
+		t.Fatal(err)
+	}
+
+	state, err := ApplyRunnerEnvBindings(fs)
+	if err != nil {
+		t.Fatalf("ApplyRunnerEnvBindings: %v", err)
+	}
+	if *hbMS != 2500 || !state.EnvApplied["heartbeat-interval-ms"] {
+		t.Fatalf("heartbeat-interval-ms = %d (envApplied=%v); want 2500", *hbMS, state.EnvApplied["heartbeat-interval-ms"])
+	}
+	if *timersFile != "" || *timersJSON != "" || state.IsProvided("timers-file") || state.IsProvided("timers-json") {
+		t.Fatalf("timersFile=%q timersJSON=%q; env timer tuning must suppress timers-file and timers-json", *timersFile, *timersJSON)
+	}
+}
+
+func TestApplyRunnerEnvBindingsRollsBackOnError(t *testing.T) {
+	t.Setenv("CHEF_RUNNER_CPU_MILLIS", "6000")
+	t.Setenv("CHEF_RUNNER_REQUEST_TIMEOUT", "not-a-duration")
+
+	fs := flag.NewFlagSet("chef-runner", flag.ContinueOnError)
+	cpu := fs.Int64("cpu-millis", 1000, "")
+	reqTO := fs.Duration("request-timeout", 5*time.Second, "")
+	if err := fs.Parse(nil); err != nil {
+		t.Fatal(err)
+	}
+
+	state, err := ApplyRunnerEnvBindings(fs)
+	if err == nil || !strings.Contains(err.Error(), "CHEF_RUNNER_REQUEST_TIMEOUT") {
+		t.Fatalf("err = %v; want error naming CHEF_RUNNER_REQUEST_TIMEOUT", err)
+	}
+	if *cpu != 1000 {
+		t.Fatalf("cpu = %d; want rolled back to 1000", *cpu)
+	}
+	if *reqTO != 5*time.Second {
+		t.Fatalf("request-timeout = %v; want untouched 5s", *reqTO)
+	}
+	if len(state.EnvApplied) != 0 {
+		t.Fatalf("EnvApplied = %v; want empty on error", state.EnvApplied)
+	}
+}
+
+func TestRenderEnrollEnvFileIgnoresAmbientOAuthEnv(t *testing.T) {
+	t.Setenv(auth.EnvAuthTokenURL, "https://ambient.example.internal/oauth/token")
+	t.Setenv(auth.EnvAuthClientID, "ambient-client")
+	t.Setenv(auth.EnvAuthPrivateKeyFile, "/tmp/ambient.pem")
+
+	rendered := RenderEnrollEnvFile(EnrollEnvFileSpec{
+		Endpoints: []string{"https://node1.example.internal"},
+		SystemID:  "sys_01JAMBIENT",
+		TokenFile: "/etc/chef-runner/node.jwt",
+	})
+	if !strings.Contains(rendered, "CHEF_RUNNER_TOKEN_FILE=/etc/chef-runner/node.jwt\n") {
+		t.Fatalf("expected explicit TokenFile in rendered env file:\n%s", rendered)
+	}
+	for _, forbidden := range []string{
+		"CHEF_AUTH_TOKEN_URL=https://ambient.example.internal/oauth/token",
+		"CHEF_AUTH_CLIENT_ID=ambient-client",
+		"CHEF_AUTH_PRIVATE_KEY_FILE=/tmp/ambient.pem",
+	} {
+		if strings.Contains(rendered, forbidden) {
+			t.Errorf("ambient env leaked %q into rendered env file:\n%s", forbidden, rendered)
+		}
+	}
+	if !strings.Contains(rendered, "chowned to root:chef-runner when run as root and group exists") {
+		t.Errorf("expected accurate ownership documentation in header:\n%s", rendered)
+	}
+}
+
+func TestWriteFileMode0640AtomicDurabilityAndChown(t *testing.T) {
+	t.Run("syncs file before dir and chowns when root and group exist", func(t *testing.T) {
+		dir := t.TempDir()
+		outPath := filepath.Join(dir, "chef-runner.env")
+		var order []string
+		var chownedUID, chownedGID int
+
+		hooks := atomicWriteHooks{
+			syncFile: func(f *os.File) error {
+				order = append(order, "syncFile")
+				return f.Sync()
+			},
+			syncDir: func(d string) error {
+				order = append(order, "syncDir")
+				if d != dir {
+					t.Errorf("syncDir(%q); want %q", d, dir)
+				}
+				return syncDirectory(d)
+			},
+			geteuid: func() int { return 0 },
+			lookupGroup: func(name string) (*user.Group, error) {
+				if name != "chef-runner" {
+					t.Errorf("lookupGroup(%q); want chef-runner", name)
+				}
+				return &user.Group{Gid: "777", Name: name}, nil
+			},
+			chownFile: func(_ *os.File, uid, gid int) error {
+				order = append(order, "chown")
+				chownedUID, chownedGID = uid, gid
+				return nil
+			},
+		}
+
+		if err := writeFileMode0640AtomicWithHooks(outPath, []byte("KEY=val\n"), hooks); err != nil {
+			t.Fatalf("writeFileMode0640AtomicWithHooks: %v", err)
+		}
+		if !slices.Equal(order, []string{"chown", "syncFile", "syncDir"}) {
+			t.Fatalf("order = %v; want [chown syncFile syncDir]", order)
+		}
+		if chownedUID != 0 || chownedGID != 777 {
+			t.Fatalf("chown = (%d, %d); want (0, 777)", chownedUID, chownedGID)
+		}
+	})
+
+	t.Run("skips chown when non-root or group missing", func(t *testing.T) {
+		dir := t.TempDir()
+		chownCalled := false
+		base := defaultAtomicWriteHooks()
+		base.chownFile = func(*os.File, int, int) error {
+			chownCalled = true
+			return nil
+		}
+		base.geteuid = func() int { return 1000 }
+		if err := writeFileMode0640AtomicWithHooks(filepath.Join(dir, "nonroot.env"), []byte("A=1\n"), base); err != nil {
+			t.Fatalf("non-root write: %v", err)
+		}
+		base.geteuid = func() int { return 0 }
+		base.lookupGroup = func(string) (*user.Group, error) { return nil, user.UnknownGroupError("chef-runner") }
+		if err := writeFileMode0640AtomicWithHooks(filepath.Join(dir, "nogroup.env"), []byte("A=2\n"), base); err != nil {
+			t.Fatalf("missing group write: %v", err)
+		}
+		if chownCalled {
+			t.Fatal("chownFile should not be called when non-root or group is missing")
+		}
+	})
+
+	t.Run("syncFile failure preserves existing file and cleans temp file", func(t *testing.T) {
+		dir := t.TempDir()
+		outPath := filepath.Join(dir, "chef-runner.env")
+		if err := os.WriteFile(outPath, []byte("ORIGINAL=1\n"), 0o640); err != nil {
+			t.Fatal(err)
+		}
+		hooks := defaultAtomicWriteHooks()
+		hooks.syncFile = func(*os.File) error { return errors.New("fsync boom") }
+
+		err := writeFileMode0640AtomicWithHooks(outPath, []byte("NEW=2\n"), hooks)
+		if err == nil || !strings.Contains(err.Error(), "fsync boom") {
+			t.Fatalf("err = %v; want fsync boom", err)
+		}
+		got, err := os.ReadFile(outPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != "ORIGINAL=1\n" {
+			t.Fatalf("existing file overwritten: got %q", string(got))
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 1 {
+			t.Fatalf("expected temp file cleanup, found %d entries", len(entries))
+		}
+	})
+
+	t.Run("syncDir failure is returned", func(t *testing.T) {
+		dir := t.TempDir()
+		hooks := defaultAtomicWriteHooks()
+		hooks.syncDir = func(string) error { return errors.New("dir sync boom") }
+
+		err := writeFileMode0640AtomicWithHooks(filepath.Join(dir, "chef-runner.env"), []byte("A=1\n"), hooks)
+		if err == nil || !strings.Contains(err.Error(), "dir sync boom") {
+			t.Fatalf("err = %v; want dir sync boom", err)
+		}
+	})
 }
