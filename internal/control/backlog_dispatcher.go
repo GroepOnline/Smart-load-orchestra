@@ -211,7 +211,7 @@ func (s *backlogService) DrainPoolBacklog(ctx context.Context, poolID string) (B
 		_ = s.svc.deps.Aux.ClearActiveBacklogPoolIfEmpty(ctx, poolID)
 		return report, nil
 	}
-	inFlightByTenant, err := s.countPoolActiveTenantJobs(ctx, poolID)
+	activeAttempts, inFlightByTenant, err := s.loadPoolActiveAttemptsWithJobs(ctx, poolID)
 	if err != nil {
 		return report, err
 	}
@@ -220,7 +220,7 @@ func (s *backlogService) DrainPoolBacklog(ctx context.Context, poolID string) (B
 	}
 	nowMs := s.svc.nowUTC().UnixMilli()
 	ranked := ilb.OrderBacklogCandidates(candidates, s.backlogOrderConfig(), nowMs)
-	if err := s.dispatchRankedBacklog(ctx, poolID, policy, ranked, jobsByID, entryByID, inFlightByTenant, &report); err != nil {
+	if err := s.dispatchRankedBacklog(ctx, poolID, policy, ranked, jobsByID, entryByID, activeAttempts, inFlightByTenant, &report); err != nil {
 		return report, err
 	}
 	_ = s.svc.deps.Aux.ClearActiveBacklogPoolIfEmpty(ctx, poolID)
@@ -276,10 +276,12 @@ func (s *backlogService) dispatchRankedBacklog(
 	ranked []ilb.RankedBacklogCandidate,
 	jobsByID map[string]domain.Job,
 	entryByID map[string]redisstore.PoolBacklogEntry,
+	activeAttempts []activeAttemptWithJob,
 	inFlightByTenant map[string]int64,
 	report *BacklogDrainReport,
 ) error {
 	quotaCache := make(map[string]int64)
+	preemptSnap := newPoolPreemptionSnapshot(poolID, activeAttempts)
 	for _, item := range ranked {
 		job := jobsByID[item.JobID]
 		entry := entryByID[item.JobID]
@@ -330,7 +332,7 @@ func (s *backlogService) dispatchRankedBacklog(
 		}
 		if isTransientCapacitySaturation(err) {
 			report.Deferred++
-			if preempted, preemptErr := s.svc.tryPreemptForJob(ctx, job, policy); preemptErr == nil && preempted {
+			if preempted, preemptErr := s.tryPreemptWithSnapshot(ctx, job, &preemptSnap); preemptErr == nil && preempted {
 				report.PreemptionsRequested++
 			}
 			continue

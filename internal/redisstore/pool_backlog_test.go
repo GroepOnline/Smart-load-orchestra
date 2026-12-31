@@ -2,8 +2,14 @@ package redisstore
 
 import (
 	"context"
+	"errors"
+	"net"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 )
 
 func TestPoolBacklogKeysShareSingleSlot(t *testing.T) {
@@ -198,5 +204,153 @@ func TestPoolBacklogCandidatesRoundRobinIncludesLaterTenants(t *testing.T) {
 		if !seen[tid] {
 			t.Fatalf("tenant %q starved out of candidate window: %+v", tid, cands)
 		}
+	}
+}
+
+type preemptBatchCmdHook struct {
+	hmgetCalls atomic.Int64
+	hgetCalls  atomic.Int64
+}
+
+func (h *preemptBatchCmdHook) DialHook(next redis.DialHook) redis.DialHook {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		return next(ctx, network, addr)
+	}
+}
+
+func (h *preemptBatchCmdHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		switch strings.ToLower(cmd.Name()) {
+		case "hmget":
+			h.hmgetCalls.Add(1)
+		case "hget":
+			h.hgetCalls.Add(1)
+		}
+		return next(ctx, cmd)
+	}
+}
+
+func (h *preemptBatchCmdHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return func(ctx context.Context, cmds []redis.Cmder) error {
+		for _, cmd := range cmds {
+			switch strings.ToLower(cmd.Name()) {
+			case "hmget":
+				h.hmgetCalls.Add(1)
+			case "hget":
+				h.hgetCalls.Add(1)
+			}
+		}
+		return next(ctx, cmds)
+	}
+}
+
+func TestPoolBacklogLoadPreemptionStateBatch(t *testing.T) {
+	env := newControlTestEnv(t, 4)
+	es := env.entities
+	ctx := context.Background()
+
+	if err := es.CompleteAttemptPreemption(ctx, "pool-b", "att-done", "job-1", 2, 1); err != nil {
+		t.Fatalf("CompleteAttemptPreemption: %v", err)
+	}
+	rec := PreemptionRecord{
+		AttemptID:      "att-active",
+		JobID:          "job-2",
+		PreemptorJobID: "job-hi",
+		NextGeneration: 1,
+		PreemptCount:   1,
+		RequestedAtMs:  5000,
+	}
+	if created, err := es.RecordAttemptPreemption(ctx, "pool-b", "att-active", rec); err != nil || !created {
+		t.Fatalf("RecordAttemptPreemption: created=%v err=%v", created, err)
+	}
+
+	key, err := PoolBacklogPreemptKey("pool-b")
+	if err != nil {
+		t.Fatalf("PoolBacklogPreemptKey: %v", err)
+	}
+	c, err := env.pin.Cmdable(ctx, key)
+	if err != nil {
+		t.Fatalf("Cmdable: %v", err)
+	}
+	hook := &preemptBatchCmdHook{}
+	if rc, ok := c.(*redis.Client); ok {
+		rc.AddHook(hook)
+	}
+
+	// Empty inputs should short-circuit with zero Valkey calls.
+	emptyBatch, err := es.LoadPreemptionStateBatch(ctx, "pool-b", nil, nil)
+	if err != nil {
+		t.Fatalf("empty LoadPreemptionStateBatch: %v", err)
+	}
+	if len(emptyBatch.JobStates) != 0 || len(emptyBatch.AttemptPreemptions) != 0 {
+		t.Fatalf("unexpected empty batch: %+v", emptyBatch)
+	}
+	if hook.hmgetCalls.Load() != 0 || hook.hgetCalls.Load() != 0 {
+		t.Fatalf("empty batch issued commands: hmget=%d hget=%d", hook.hmgetCalls.Load(), hook.hgetCalls.Load())
+	}
+
+	// Mixed present, missing, and duplicate IDs must issue exactly 1 HMGET and 0 HGETs.
+	batch, err := es.LoadPreemptionStateBatch(
+		ctx,
+		"pool-b",
+		[]string{"job-1", "job-missing", "job-1"},
+		[]string{"att-active", "att-missing", "att-active"},
+	)
+	if err != nil {
+		t.Fatalf("LoadPreemptionStateBatch: %v", err)
+	}
+	if hook.hmgetCalls.Load() != 1 || hook.hgetCalls.Load() != 0 {
+		t.Fatalf("expected 1 HMGET and 0 HGET, got hmget=%d hget=%d", hook.hmgetCalls.Load(), hook.hgetCalls.Load())
+	}
+	st, ok := batch.JobStates["job-1"]
+	if !ok || st.AttemptGeneration != 2 || st.PreemptionCount != 1 || !st.FrontOfTier {
+		t.Fatalf("JobStates[job-1] = %+v ok=%v, want gen=2 count=1 front=true", st, ok)
+	}
+	if _, ok := batch.JobStates["job-missing"]; ok {
+		t.Fatalf("unexpected JobStates entry for missing job")
+	}
+	gotRec, ok := batch.AttemptPreemptions["att-active"]
+	if !ok || gotRec.PreemptorJobID != "job-hi" || gotRec.NextGeneration != 1 {
+		t.Fatalf("AttemptPreemptions[att-active] = %+v ok=%v", gotRec, ok)
+	}
+	if _, ok := batch.AttemptPreemptions["att-missing"]; ok {
+		t.Fatalf("unexpected AttemptPreemptions entry for missing attempt")
+	}
+}
+
+func TestPoolBacklogLoadPreemptionStateBatchErrors(t *testing.T) {
+	env := newControlTestEnv(t, 4)
+	es := env.entities
+	ctx := context.Background()
+
+	if _, err := es.LoadPreemptionStateBatch(ctx, "", []string{"job-1"}, nil); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("invalid poolID err=%v, want ErrBadInput", err)
+	}
+	if _, err := es.LoadPreemptionStateBatch(ctx, "pool-b", []string{"bad{job}"}, nil); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("invalid jobID err=%v, want ErrBadInput", err)
+	}
+	if _, err := es.LoadPreemptionStateBatch(ctx, "pool-b", nil, []string{"bad{att}"}); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("invalid attemptID err=%v, want ErrBadInput", err)
+	}
+
+	key, err := PoolBacklogPreemptKey("pool-b")
+	if err != nil {
+		t.Fatalf("PoolBacklogPreemptKey: %v", err)
+	}
+	c, err := env.pin.Cmdable(ctx, key)
+	if err != nil {
+		t.Fatalf("Cmdable: %v", err)
+	}
+	if err := c.HSet(ctx, key, "job:job-corrupt", "{not-json").Err(); err != nil {
+		t.Fatalf("HSet corrupt job state: %v", err)
+	}
+	if _, err := es.LoadPreemptionStateBatch(ctx, "pool-b", []string{"job-corrupt"}, nil); err == nil {
+		t.Fatal("expected decode error for corrupt job backlog state")
+	}
+	if err := c.HSet(ctx, key, "att:att-corrupt", "{not-json").Err(); err != nil {
+		t.Fatalf("HSet corrupt attempt preemption: %v", err)
+	}
+	if _, err := es.LoadPreemptionStateBatch(ctx, "pool-b", nil, []string{"att-corrupt"}); err == nil {
+		t.Fatal("expected decode error for corrupt attempt preemption")
 	}
 }
