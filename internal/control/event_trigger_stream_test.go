@@ -428,3 +428,132 @@ func TestEventTriggerStreamConsumerDLQReclaimAndMetrics(t *testing.T) {
 		}
 	}
 }
+
+func TestEventTriggerStreamConfigValidationErrors(t *testing.T) {
+	baseFile := EventTriggerStreamFileConfig{
+		StreamGroup:             "chef-event-triggers",
+		OutboxPollIntervalMS:    100,
+		OutboxBatchSize:         10,
+		StreamMaxLen:            1000,
+		StreamReadBlockMS:       50,
+		StreamReadBatchSize:     10,
+		StreamClaimMinIdleMS:    500,
+		StreamClaimIntervalMS:   200,
+		StreamClaimBatchSize:    10,
+		MaxDeliveryAttempts:     3,
+		BootstrapPolicy:         string(EventTriggerBootstrapTail),
+		BootstrapReplayWindowMS: 0,
+		DLQMaxLen:               100,
+		WorkerShutdownTimeoutMS: 1000,
+	}
+	fileCases := []struct {
+		name   string
+		mutate func(*EventTriggerStreamFileConfig)
+		ttlMS  int64
+	}{
+		{"bad_group", func(c *EventTriggerStreamFileConfig) { c.StreamGroup = "bad group" }, 60000},
+		{"bad_outbox", func(c *EventTriggerStreamFileConfig) { c.OutboxPollIntervalMS = 0 }, 60000},
+		{"bad_read", func(c *EventTriggerStreamFileConfig) { c.StreamReadBatchSize = 0 }, 60000},
+		{"bad_claim", func(c *EventTriggerStreamFileConfig) { c.StreamClaimMinIdleMS = 0 }, 60000},
+		{"bad_dlq", func(c *EventTriggerStreamFileConfig) { c.DLQMaxLen = 0 }, 60000},
+		{"bad_policy", func(c *EventTriggerStreamFileConfig) { c.BootstrapPolicy = "bogus" }, 60000},
+		{"neg_replay", func(c *EventTriggerStreamFileConfig) { c.BootstrapReplayWindowMS = -1 }, 60000},
+		{"zero_bounded_replay", func(c *EventTriggerStreamFileConfig) {
+			c.BootstrapPolicy = string(EventTriggerBootstrapBoundedReplay)
+			c.BootstrapReplayWindowMS = 0
+		}, 60000},
+		{"bad_ttl", func(*EventTriggerStreamFileConfig) {}, 0},
+		{"replay_exceeds_ttl", func(c *EventTriggerStreamFileConfig) { c.BootstrapReplayWindowMS = 70000 }, 60000},
+	}
+	for _, tc := range fileCases {
+		cfg := baseFile
+		tc.mutate(&cfg)
+		if err := cfg.Validate(tc.ttlMS); err == nil {
+			t.Fatalf("file config case %s: expected error, got nil", tc.name)
+		}
+	}
+
+	rtCases := []struct {
+		name   string
+		mutate func(*EventTriggerStreamConfig)
+	}{
+		{"bad_shard_count", func(c *EventTriggerStreamConfig) { c.EventShardCount = 0 }},
+		{"bad_group", func(c *EventTriggerStreamConfig) { c.StreamGroup = "" }},
+		{"bad_consumer", func(c *EventTriggerStreamConfig) { c.ConsumerName = "bad\nname" }},
+		{"bad_outbox", func(c *EventTriggerStreamConfig) { c.OutboxBatchSize = 0 }},
+		{"bad_read", func(c *EventTriggerStreamConfig) { c.StreamReadBlock = 0 }},
+		{"bad_claim", func(c *EventTriggerStreamConfig) { c.StreamClaimBatchSize = 0 }},
+		{"bad_shutdown", func(c *EventTriggerStreamConfig) { c.WorkerShutdownTimeout = 0 }},
+		{"bad_policy", func(c *EventTriggerStreamConfig) { c.BootstrapPolicy = "nope" }},
+		{"neg_replay", func(c *EventTriggerStreamConfig) { c.BootstrapReplayWindow = -time.Second }},
+		{"zero_bounded", func(c *EventTriggerStreamConfig) {
+			c.BootstrapPolicy = EventTriggerBootstrapBoundedReplay
+			c.BootstrapReplayWindow = 0
+		}},
+		{"bad_ttl", func(c *EventTriggerStreamConfig) { c.IdempotencyDoneTTL = 0 }},
+		{"replay_gt_ttl", func(c *EventTriggerStreamConfig) { c.BootstrapReplayWindow = c.IdempotencyDoneTTL + time.Second }},
+		{"shard_oob", func(c *EventTriggerStreamConfig) { c.Shards = []int{99} }},
+		{"shard_dup", func(c *EventTriggerStreamConfig) { c.Shards = []int{0, 0} }},
+	}
+	for _, tc := range rtCases {
+		cfg := validTriggerStreamConfig()
+		tc.mutate(&cfg)
+		if err := cfg.Validate(); err == nil {
+			t.Fatalf("runtime config case %s: expected error, got nil", tc.name)
+		}
+	}
+}
+
+func TestEventTriggerStreamDecodeBatchErrorAndHelpers(t *testing.T) {
+	ctx := context.Background()
+	clk := &testClock{now: time.UnixMilli(1700000000000).UTC()}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	store := newFakeTriggerStreamStore()
+	cfg := validTriggerStreamConfig()
+	cfg.MaxDeliveryAttempts = 2
+	batchErr := errors.New("prefetch boom")
+
+	w, err := NewEventTriggerStreamConsumer(cfg, EventTriggerStreamDeps{
+		Slots: store, Outbox: store, Clock: clk, Logger: logger,
+		Evaluator: stubBatchEvaluator{fn: func(_ context.Context, _ []domain.Event) ([]InternalEventEvalOutcome, error) {
+			return nil, batchErr
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawEv, err := json.Marshal(domain.Event{ID: "evt_01J00000000000000000000009", Type: "job.failed", Shard: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	msgs := []redis.XMessage{
+		{ID: "1-0", Values: map[string]any{}},
+		{ID: "2-0", Values: map[string]any{"payload": "{not-json"}},
+		{ID: "3-0", Values: map[string]any{"payload": string(rawEv)}},
+		{ID: "4-0", Values: map[string]any{"payload": string(rawEv)}},
+	}
+	counts := map[string]int64{"3-0": 3, "4-0": 2}
+	cmdable, err := store.Cmdable(ctx, "{ev:0}:stream")
+	if err != nil {
+		t.Fatal(err)
+	}
+	processed, err := w.processMessages(ctx, cmdable, 0, "{ev:0}:stream", msgs, counts)
+	if !errors.Is(err, batchErr) || processed != 4 {
+		t.Fatalf("processMessages = %d, %v; want 4, batchErr", processed, err)
+	}
+	if len(store.dlqEntries[0]) != 4 {
+		t.Fatalf("dlq entries = %d, want 4", len(store.dlqEntries[0]))
+	}
+	if !isNoGroupErr(errors.New("NOGROUP No such key")) || isNoGroupErr(nil) || isNoGroupErr(errors.New("other")) {
+		t.Fatal("unexpected isNoGroupErr classification")
+	}
+	parent, cancel := context.WithCancel(ctx)
+	drainCtx, stopDrain := newTriggerDrainContext(parent, 50*time.Millisecond)
+	cancel()
+	select {
+	case <-drainCtx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("drain context did not expire after parent cancel")
+	}
+	stopDrain()
+}
