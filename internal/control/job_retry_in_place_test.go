@@ -402,9 +402,19 @@ func TestPopulateJobLatestAttemptIDFallbackIsO1(t *testing.T) {
 
 type flakyRetryAuxStore struct {
 	AuxStore
-	failRemove  bool
-	failEnqueue bool
-	failBacklog bool
+	failRemove     bool
+	failEnqueue    bool
+	failBacklog    bool
+	failSaveOnCall int
+	saveCalls      int
+}
+
+func (f *flakyRetryAuxStore) SaveJobAdmission(ctx context.Context, payload json.RawMessage, ifMatch int64, tenantID, oldClass, newClass string) (int64, error) {
+	f.saveCalls++
+	if f.failSaveOnCall > 0 && f.saveCalls == f.failSaveOnCall {
+		return 0, errors.New("injected save job admission error")
+	}
+	return f.AuxStore.SaveJobAdmission(ctx, payload, ifMatch, tenantID, oldClass, newClass)
 }
 
 func (f *flakyRetryAuxStore) RemoveJobRetry(ctx context.Context, jobID string) error {

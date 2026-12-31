@@ -107,6 +107,10 @@ func (s *jobRetryService) SweepDueRetries(ctx context.Context, limit int) (Retry
 }
 
 func (s *jobRetryService) sweepOneDueRetryJob(ctx context.Context, job domain.Job, revision int64, policy domain.PlatformPolicy, now time.Time, report *RetrySweepReport) {
+	if job.State == domain.JobQueued && job.AttemptCount > 0 {
+		s.recoverClaimedQueuedRetryJob(ctx, job, revision, policy, now, report)
+		return
+	}
 	if job.State != domain.JobRetryWait {
 		if err := s.svc.deps.Aux.RemoveJobRetry(ctx, job.ID); err != nil {
 			slog.WarnContext(ctx, "control: prune non-retry_wait index entry failed", "job_id", job.ID, "state", string(job.State), "error", err)
@@ -204,6 +208,43 @@ func (s *jobRetryService) removeClaimedJobRetry(ctx context.Context, jobID strin
 	}
 }
 
+func (s *jobRetryService) recoverClaimedQueuedRetryJob(ctx context.Context, job domain.Job, revision int64, policy domain.PlatformPolicy, now time.Time, report *RetrySweepReport) {
+	attemptNumber := max(job.AttemptCount+1, 1)
+	if s.hasPersistedRetryAttempt(ctx, job.ID, attemptNumber) {
+		s.removeClaimedJobRetry(ctx, job.ID)
+		report.Pruned++
+		return
+	}
+	next := job
+	next.NextRetryAt = nil
+	next.Revision = revision + 1
+	next.UpdatedAt = now
+	if err := next.Validate(); err != nil {
+		report.Errors++
+		return
+	}
+	raw, err := json.Marshal(next)
+	if err != nil {
+		report.Errors++
+		return
+	}
+	admissionClass := jobAdmissionClass(next.State)
+	newRev, err := s.svc.deps.Aux.SaveJobAdmission(ctx, raw, revision, next.TenantID, admissionClass, admissionClass)
+	if err != nil {
+		if errors.Is(err, redisstore.ErrRevisionMismatch) || errors.Is(err, redisstore.ErrNotFound) {
+			report.Skipped++
+			return
+		}
+		report.Errors++
+		return
+	}
+	orig := next
+	orig.State = domain.JobRetryWait
+	t := now
+	orig.NextRetryAt = &t
+	s.dispatchClaimedRetryJob(ctx, orig, next, newRev, policy, now, report)
+}
+
 func (s *jobRetryService) rollbackQueuedRetryToWait(ctx context.Context, orig, queued domain.Job, queuedRev int64, now time.Time) {
 	restored := orig
 	if restored.NextRetryAt == nil {
@@ -219,6 +260,12 @@ func (s *jobRetryService) rollbackQueuedRetryToWait(ctx context.Context, orig, q
 	}
 	if _, err := s.svc.deps.Aux.SaveJobAdmission(ctx, raw, queuedRev, restored.TenantID, jobAdmissionClass(queued.State), jobAdmissionClass(restored.State)); err != nil {
 		slog.WarnContext(ctx, "control: rollback queued retry job to retry_wait failed", "job_id", orig.ID, "error", err)
+		if errors.Is(err, redisstore.ErrRevisionMismatch) || errors.Is(err, redisstore.ErrNotFound) {
+			return
+		}
+		if idxErr := s.svc.deps.Aux.EnqueueJobRetry(ctx, restored.ID, *restored.NextRetryAt); idxErr != nil {
+			slog.WarnContext(ctx, "control: preserve retry index after failed rollback failed", "job_id", orig.ID, "error", idxErr)
+		}
 		return
 	}
 	if err := s.svc.deps.Aux.EnqueueJobRetry(ctx, restored.ID, *restored.NextRetryAt); err != nil {
