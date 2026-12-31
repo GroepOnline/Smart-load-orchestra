@@ -373,6 +373,21 @@ jobs:
           language: Go
           label: code-coverage-agent
 
+  verify-ts-sdk:
+    name: verify-ts-sdk
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: packages/orchestra-sdk/package-lock.json
+      - name: Build and test @groeponline/orchestra-sdk
+        run: make verify-ts-sdk
+
   verify:
     name: verify
     runs-on: ubuntu-24.04
@@ -381,7 +396,7 @@ jobs:
     # a skipped required check is never exact-head evidence. Do not re-enter the
     # runner pool after the workflow itself was cancelled for a superseded head.
     if: ${{ !cancelled() }}
-    needs: [native-amd64, native-arm64, verify-cluster, verify-cluster-arm64]
+    needs: [native-amd64, native-arm64, verify-cluster, verify-cluster-arm64, verify-ts-sdk]
     steps:
       - name: Reject draft pull request
         if: github.event_name == 'pull_request' && github.event.pull_request.draft == true
@@ -394,11 +409,13 @@ jobs:
           ARM64_RESULT: ${{ needs.native-arm64.result }}
           CLUSTER_RESULT: ${{ needs.verify-cluster.result }}
           CLUSTER_ARM64_RESULT: ${{ needs['verify-cluster-arm64'].result }}
+          TS_SDK_RESULT: ${{ needs['verify-ts-sdk'].result }}
         run: |
           test "$AMD64_RESULT" = success
           test "$ARM64_RESULT" = success
           test "$CLUSTER_RESULT" = success
           test "$CLUSTER_ARM64_RESULT" = success
+          test "$TS_SDK_RESULT" = success
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         with:
