@@ -67,17 +67,17 @@ func TestEventTriggerBackfillEntryFaultAndRetryPaths(t *testing.T) {
 	ctx := context.Background()
 	id := "trg_01J00000000000000000000051"
 	raw := makeEventTriggerJSON(t, id, "tenant-a", domain.EventTriggerSourceWebhook, true)
-	boom := errors.New("injected run error")
+	errBoom := errors.New("injected run error")
 
 	t.Run("run error", func(t *testing.T) {
 		store := newFaultEntityStore(t, env, &faultSlotProvider{
 			SlotClientProvider: env.entities.pin,
 			runFn: func(context.Context, *Script, []string, []any, Pin) (any, error) {
-				return nil, boom
+				return nil, errBoom
 			},
 		})
-		if _, _, err := store.backfillOneEventTriggerIndexEntry(ctx, raw); !errors.Is(err, boom) {
-			t.Fatalf("err=%v, want %v", err, boom)
+		if _, _, err := store.backfillOneEventTriggerIndexEntry(ctx, raw); !errors.Is(err, errBoom) {
+			t.Fatalf("err=%v, want %v", err, errBoom)
 		}
 	})
 
@@ -119,18 +119,18 @@ func TestEventTriggerBackfillEntryFaultAndRetryPaths(t *testing.T) {
 	})
 
 	t.Run("retry then reload error", func(t *testing.T) {
-		loadErr := errors.New("reload cmdable failed")
+		errLoad := errors.New("reload cmdable failed")
 		store := newFaultEntityStore(t, env, &faultSlotProvider{
 			SlotClientProvider: env.entities.pin,
 			runFn: func(context.Context, *Script, []string, []any, Pin) (any, error) {
 				return eventTriggerBackfillRetry, nil
 			},
 			cmdableFn: func(context.Context, string) (redis.Cmdable, error) {
-				return nil, loadErr
+				return nil, errLoad
 			},
 		})
-		if _, _, err := store.backfillOneEventTriggerIndexEntry(ctx, raw); !errors.Is(err, loadErr) {
-			t.Fatalf("err=%v, want %v", err, loadErr)
+		if _, _, err := store.backfillOneEventTriggerIndexEntry(ctx, raw); !errors.Is(err, errLoad) {
+			t.Fatalf("err=%v, want %v", err, errLoad)
 		}
 	})
 
@@ -153,28 +153,28 @@ func TestEventTriggerBackfillEntryFaultAndRetryPaths(t *testing.T) {
 func TestEventTriggerBackfillAndPruneFaultPaths(t *testing.T) {
 	env := newControlTestEnv(t, 4)
 	ctx := context.Background()
-	boom := errors.New("injected error")
+	errBoom := errors.New("injected error")
 
 	// EventTriggerEnabledIndexBackfillCompleted: Cmdable error.
 	cmdErrStore := newFaultEntityStore(t, env, &faultSlotProvider{
 		SlotClientProvider: env.entities.pin,
 		cmdableFn: func(context.Context, string) (redis.Cmdable, error) {
-			return nil, boom
+			return nil, errBoom
 		},
 	})
-	if _, err := cmdErrStore.EventTriggerEnabledIndexBackfillCompleted(ctx); !errors.Is(err, boom) {
-		t.Fatalf("BackfillCompleted Cmdable err=%v, want %v", err, boom)
+	if _, err := cmdErrStore.EventTriggerEnabledIndexBackfillCompleted(ctx); !errors.Is(err, errBoom) {
+		t.Fatalf("BackfillCompleted Cmdable err=%v, want %v", err, errBoom)
 	}
 
 	// PruneEnabledEventTriggerIDs: Run error.
 	runErrStore := newFaultEntityStore(t, env, &faultSlotProvider{
 		SlotClientProvider: env.entities.pin,
 		runFn: func(context.Context, *Script, []string, []any, Pin) (any, error) {
-			return nil, boom
+			return nil, errBoom
 		},
 	})
-	if err := runErrStore.PruneEnabledEventTriggerIDs(ctx, domain.EventTriggerSourceWebhook, "tenant-a", "trg_01J00000000000000000000052"); !errors.Is(err, boom) {
-		t.Fatalf("PruneEnabledEventTriggerIDs Run err=%v, want %v", err, boom)
+	if err := runErrStore.PruneEnabledEventTriggerIDs(ctx, domain.EventTriggerSourceWebhook, "tenant-a", "trg_01J00000000000000000000052"); !errors.Is(err, errBoom) {
+		t.Fatalf("PruneEnabledEventTriggerIDs Run err=%v, want %v", err, errBoom)
 	}
 
 	// BackfillEventTriggerIndexes: Scan error (Cmdable fails on idxKey after completion check).
@@ -186,18 +186,18 @@ func TestEventTriggerBackfillAndPruneFaultPaths(t *testing.T) {
 		SlotClientProvider: env.entities.pin,
 		cmdableFn: func(c context.Context, key string) (redis.Cmdable, error) {
 			if key == idxKey {
-				return nil, boom
+				return nil, errBoom
 			}
 			return env.entities.pin.Cmdable(c, key)
 		},
 	})
-	if _, err := scanErrStore.BackfillEventTriggerIndexes(ctx, 10); !errors.Is(err, boom) {
-		t.Fatalf("BackfillEventTriggerIndexes scan err=%v, want %v", err, boom)
+	if _, err := scanErrStore.BackfillEventTriggerIndexes(ctx, 10); !errors.Is(err, errBoom) {
+		t.Fatalf("BackfillEventTriggerIndexes scan err=%v, want %v", err, errBoom)
 	}
 
 	// BackfillEventTriggerIndexes: complete script error on empty store.
-	if _, err := runErrStore.BackfillEventTriggerIndexes(ctx, 10); !errors.Is(err, boom) {
-		t.Fatalf("BackfillEventTriggerIndexes complete err=%v, want %v", err, boom)
+	if _, err := runErrStore.BackfillEventTriggerIndexes(ctx, 10); !errors.Is(err, errBoom) {
+		t.Fatalf("BackfillEventTriggerIndexes complete err=%v, want %v", err, errBoom)
 	}
 
 	// BackfillEventTriggerIndexes: entry error propagates.
@@ -205,8 +205,8 @@ func TestEventTriggerBackfillAndPruneFaultPaths(t *testing.T) {
 	if err := env.entities.Create(ctx, domain.KindEventTrigger, makeEventTriggerJSON(t, liveID, "tenant-a", domain.EventTriggerSourceWebhook, true)); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	if _, err := runErrStore.BackfillEventTriggerIndexes(ctx, 10); !errors.Is(err, boom) {
-		t.Fatalf("BackfillEventTriggerIndexes entry err=%v, want %v", err, boom)
+	if _, err := runErrStore.BackfillEventTriggerIndexes(ctx, 10); !errors.Is(err, errBoom) {
+		t.Fatalf("BackfillEventTriggerIndexes entry err=%v, want %v", err, errBoom)
 	}
 
 	// BackfillEventTriggerIndexes: corrupt payload increments report.Skipped.
@@ -252,17 +252,17 @@ func TestBackfillControlPlaneSecondaryIndexesErrors(t *testing.T) {
 func TestEntityStoreAndJournalEdgeErrors(t *testing.T) {
 	env := newControlTestEnv(t, 4)
 	ctx := context.Background()
-	boom := errors.New("cmdable failed")
+	errBoom := errors.New("cmdable failed")
 	badKind := domain.EntityKind("invalid_kind")
 	journal := json.RawMessage(`{"ev":"m"}`)
 
 	faultStore := newFaultEntityStore(t, env, &faultSlotProvider{
 		SlotClientProvider: env.entities.pin,
 		cmdableFn: func(context.Context, string) (redis.Cmdable, error) {
-			return nil, boom
+			return nil, errBoom
 		},
 		runFn: func(context.Context, *Script, []string, []any, Pin) (any, error) {
-			return nil, boom
+			return nil, errBoom
 		},
 	})
 
@@ -276,17 +276,17 @@ func TestEntityStoreAndJournalEdgeErrors(t *testing.T) {
 	if _, err := env.entities.LoadLifecycle(ctx, domain.KindEventTrigger, "trg_01J00000000000000000000099"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("LoadLifecycle missing err=%v, want ErrNotFound", err)
 	}
-	if _, err := faultStore.LoadLifecycle(ctx, domain.KindEventTrigger, "trg_01J00000000000000000000099"); !errors.Is(err, boom) {
-		t.Fatalf("LoadLifecycle Cmdable err=%v, want %v", err, boom)
+	if _, err := faultStore.LoadLifecycle(ctx, domain.KindEventTrigger, "trg_01J00000000000000000000099"); !errors.Is(err, errBoom) {
+		t.Fatalf("LoadLifecycle Cmdable err=%v, want %v", err, errBoom)
 	}
 	if _, _, _, err := env.entities.LoadWithLifecycle(ctx, domain.KindEventTrigger, "trg_01J00000000000000000000099"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("LoadWithLifecycle missing err=%v, want ErrNotFound", err)
 	}
-	if _, _, _, err := faultStore.LoadWithLifecycle(ctx, domain.KindEventTrigger, "trg_01J00000000000000000000099"); !errors.Is(err, boom) {
-		t.Fatalf("LoadWithLifecycle Cmdable err=%v, want %v", err, boom)
+	if _, _, _, err := faultStore.LoadWithLifecycle(ctx, domain.KindEventTrigger, "trg_01J00000000000000000000099"); !errors.Is(err, errBoom) {
+		t.Fatalf("LoadWithLifecycle Cmdable err=%v, want %v", err, errBoom)
 	}
-	if _, _, err := faultStore.Load(ctx, domain.KindEventTrigger, "trg_01J00000000000000000000099"); !errors.Is(err, boom) {
-		t.Fatalf("Load Cmdable err=%v, want %v", err, boom)
+	if _, _, err := faultStore.Load(ctx, domain.KindEventTrigger, "trg_01J00000000000000000000099"); !errors.Is(err, errBoom) {
+		t.Fatalf("Load Cmdable err=%v, want %v", err, errBoom)
 	}
 
 	// Corrupt revision on LoadWithLifecycle.
@@ -317,8 +317,8 @@ func TestEntityStoreAndJournalEdgeErrors(t *testing.T) {
 	if _, err := env.entities.LoadEntityJournal(ctx, badKind, "m1"); err == nil {
 		t.Fatal("LoadEntityJournal badKind expected error")
 	}
-	if _, err := faultStore.LoadEntityJournal(ctx, domain.KindEventTrigger, "m1"); !errors.Is(err, boom) {
-		t.Fatalf("LoadEntityJournal Cmdable err=%v, want %v", err, boom)
+	if _, err := faultStore.LoadEntityJournal(ctx, domain.KindEventTrigger, "m1"); !errors.Is(err, errBoom) {
+		t.Fatalf("LoadEntityJournal Cmdable err=%v, want %v", err, errBoom)
 	}
 	if _, err := env.entities.EntityJournalPending(ctx, domain.KindEventTrigger, ""); !errors.Is(err, ErrBadInput) {
 		t.Fatalf("EntityJournalPending empty err=%v, want ErrBadInput", err)
@@ -326,14 +326,14 @@ func TestEntityStoreAndJournalEdgeErrors(t *testing.T) {
 	if _, err := env.entities.EntityJournalPending(ctx, badKind, "m1"); err == nil {
 		t.Fatal("EntityJournalPending badKind expected error")
 	}
-	if _, err := faultStore.EntityJournalPending(ctx, domain.KindEventTrigger, "m1"); !errors.Is(err, boom) {
-		t.Fatalf("EntityJournalPending Cmdable err=%v, want %v", err, boom)
+	if _, err := faultStore.EntityJournalPending(ctx, domain.KindEventTrigger, "m1"); !errors.Is(err, errBoom) {
+		t.Fatalf("EntityJournalPending Cmdable err=%v, want %v", err, errBoom)
 	}
 	if _, err := env.entities.PendingEntityJournals(ctx, badKind, 5); err == nil {
 		t.Fatal("PendingEntityJournals badKind expected error")
 	}
-	if _, err := faultStore.PendingEntityJournals(ctx, domain.KindEventTrigger, 5); !errors.Is(err, boom) {
-		t.Fatalf("PendingEntityJournals Cmdable err=%v, want %v", err, boom)
+	if _, err := faultStore.PendingEntityJournals(ctx, domain.KindEventTrigger, 5); !errors.Is(err, errBoom) {
+		t.Fatalf("PendingEntityJournals Cmdable err=%v, want %v", err, errBoom)
 	}
 	// Dangling pending ID with missing hash entry skips cleanly.
 	pendingKey, _ := EntityOutboxPendingKey(domain.KindEventTrigger)
@@ -353,8 +353,8 @@ func TestEntityStoreAndJournalEdgeErrors(t *testing.T) {
 	if _, err := env.entities.ReapEntityJournals(ctx, badKind, 5); err == nil {
 		t.Fatal("ReapEntityJournals badKind expected error")
 	}
-	if _, err := faultStore.ReapEntityJournals(ctx, domain.KindEventTrigger, 5); !errors.Is(err, boom) {
-		t.Fatalf("ReapEntityJournals Run err=%v, want %v", err, boom)
+	if _, err := faultStore.ReapEntityJournals(ctx, domain.KindEventTrigger, 5); !errors.Is(err, errBoom) {
+		t.Fatalf("ReapEntityJournals Run err=%v, want %v", err, errBoom)
 	}
 	if err := env.entities.RemoveWithJournal(ctx, domain.KindEventTrigger, "id1", 0, "m1", journal, time.Minute, "1"); !errors.Is(err, ErrPreconditionRequired) {
 		t.Fatalf("RemoveWithJournal ifMatch=0 err=%v, want ErrPreconditionRequired", err)

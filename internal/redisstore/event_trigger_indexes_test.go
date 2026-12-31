@@ -240,6 +240,21 @@ func TestEventTriggerEnabledIndexValidationAndErrorPaths(t *testing.T) {
 	liveID := "trg_01J00000000000000000000031"
 	journal := json.RawMessage(`{"ev":"mutate"}`)
 
+	// Guards reject invalid inputs and empty prune before touching s.store.
+	var nilIdx *eventTriggerIndexStore
+	if _, _, err := nilIdx.ListEnabledEventTriggerIDs(ctx, domain.EventTriggerSourceWebhook, "tenant-a", "{bad}", 10); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("nil-store ListEnabledEventTriggerIDs bad cursor err=%v, want ErrBadInput", err)
+	}
+	if _, _, err := nilIdx.ListEnabledEventTriggerIDs(ctx, "unknown", "tenant-a", "", 10); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("nil-store ListEnabledEventTriggerIDs invalid source err=%v, want ErrBadInput", err)
+	}
+	if err := nilIdx.PruneEnabledEventTriggerIDs(ctx, domain.EventTriggerSourceWebhook, "tenant-a"); err != nil {
+		t.Fatalf("nil-store PruneEnabledEventTriggerIDs empty err=%v, want nil", err)
+	}
+	if err := nilIdx.PruneEnabledEventTriggerIDs(ctx, "unknown", "tenant-a", "trg_1"); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("nil-store PruneEnabledEventTriggerIDs invalid source err=%v, want ErrBadInput", err)
+	}
+
 	if _, _, err := env.entities.ListEnabledEventTriggerIDs(ctx, domain.EventTriggerSourceWebhook, "tenant-a", "bad{cursor}", 10); !errors.Is(err, ErrBadInput) {
 		t.Fatalf("ListEnabledEventTriggerIDs bad cursor err=%v, want ErrBadInput", err)
 	}
@@ -300,14 +315,17 @@ func TestBackfillEventTriggerIndexesEdgeAndRetryCases(t *testing.T) {
 	ctx := context.Background()
 
 	// resolveEventTriggerBackfillTarget invalid shapes.
-	if _, ok := resolveEventTriggerBackfillTarget(json.RawMessage(`{bad`)); ok {
-		t.Fatal("expected invalid JSON to fail target resolution")
+	invalidBackfillRows := []string{
+		`{bad`,
+		`{"id":"","tenant_id":"t","enabled":true,"event_source":"webhook"}`,
+		`{"id":"trg_1","enabled":true,"event_source":"webhook"}`,
+		`{"id":"trg_1","tenant_id":"tenant-a","enabled":true,"event_source":"unknown"}`,
+		`{"id":"bad{id}","tenant_id":"t","enabled":true,"event_source":"webhook"}`,
 	}
-	if _, ok := resolveEventTriggerBackfillTarget(json.RawMessage(`{"id":"","tenant_id":"t","enabled":true,"event_source":"webhook"}`)); ok {
-		t.Fatal("expected empty id to fail target resolution")
-	}
-	if _, ok := resolveEventTriggerBackfillTarget(json.RawMessage(`{"id":"bad{id}","tenant_id":"t","enabled":true,"event_source":"webhook"}`)); ok {
-		t.Fatal("expected invalid slot id to fail target resolution")
+	for _, raw := range invalidBackfillRows {
+		if _, ok := resolveEventTriggerBackfillTarget(json.RawMessage(raw)); ok {
+			t.Fatalf("expected invalid row %s to fail target resolution", raw)
+		}
 	}
 
 	// Unresolvable raw JSON is skipped.
