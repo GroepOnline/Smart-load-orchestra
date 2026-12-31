@@ -27,7 +27,7 @@ func TestOrchestraDevDeployScriptGeneratesCompleteValkeyACL(t *testing.T) {
 		t.Fatalf("deploy.sh must chmod 0644 $dir.new/users.acl after sed -i under umask 077 so container UID 999 can read it")
 	}
 
-	re := regexp.MustCompile("(?s)jq -r '\\n(.*?)\\n' \"\\$bundle/configs/valkey-acl\\.json\"")
+	re := regexp.MustCompile(`(?s)jq -r '\n(.*?)\n' "\$bundle/configs/valkey-acl\.json"`)
 	match := re.FindStringSubmatch(script)
 	if len(match) != 2 {
 		t.Fatalf("failed to extract users.acl jq filter from %s", deployPath)
