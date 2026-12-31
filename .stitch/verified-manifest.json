@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "10ae46008d0c918e87131bf5952d81b1db387b22",
-  "base_tree_sha": "671700f04350fec2e0c17dda145138ae9aa8f9b0",
-  "diff_digest_sha256": "ecb4b4040b63e81898589d076b02c04ce88020ab8f6169bf4f62c31820d1e098",
+  "base_sha": "88078bd1f7615a8ca138071ce94d1944719d63cb",
+  "base_tree_sha": "47ac74491c8a30b3afad0acd5649504a66f35ec9",
+  "diff_digest_sha256": "fea5bb4c47de086e246aaa3aa7a9c0143220a441b85cb3472aa0d1d386f1c980",
   "checks": [
     "verify-gate"
   ],
@@ -235,7 +235,7 @@
     {
       "path": "internal/runtime/cacheprog_helpers_test.go",
       "status": "A",
-      "sha256": "f7dd19bcc3c02b06a3f97eaa4ee2a87569bf1d6a6c33674a67d36a311a0fdde2"
+      "sha256": "b9449d6a6cb0e32fd68959f47991c7f5ce51c750ad27091562d6e75283f9e254"
     },
     {
       "path": "internal/runtime/cacheprog_protocol.go",

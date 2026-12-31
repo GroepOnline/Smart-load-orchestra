@@ -40,6 +40,21 @@ func (e *BudgetExpiryProbeError) Error() string {
 // Unwrap returns the underlying validation or Valkey error.
 func (e *BudgetExpiryProbeError) Unwrap() error { return e.Err }
 
+// PoolExpiryProbeError reports a key-validation or Valkey read-probe error
+// for a single pool during Store.FilterPoolsWithExpiredLeases.
+type PoolExpiryProbeError struct {
+	PoolID string
+	Err    error
+}
+
+// Error formats the per-pool probe error.
+func (e *PoolExpiryProbeError) Error() string {
+	return fmt.Sprintf("redisstore: probe pool %q: %v", e.PoolID, e.Err)
+}
+
+// Unwrap returns the underlying validation or Valkey error.
+func (e *PoolExpiryProbeError) Unwrap() error { return e.Err }
+
 // BatchHasExpiredMembers probes every key in keys using a single standalone
 // pipeline of read-only ZRANGEBYSCORE key -inf maxScore LIMIT 0 1 commands.
 func (p *StandalonePin) BatchHasExpiredMembers(ctx context.Context, keys []string, maxScore int64) ([]bool, []error) {
@@ -118,15 +133,16 @@ func batchHasExpiredMembersOnClient(ctx context.Context, c redis.Cmdable, keys [
 	expired := make([]bool, len(keys))
 	errs := make([]error, len(keys))
 	maxScoreStr := strconv.FormatInt(maxScore, 10)
+	zrangeOpt := &redis.ZRangeBy{
+		Min:    "-inf",
+		Max:    maxScoreStr,
+		Offset: 0,
+		Count:  1,
+	}
 	pipe := c.Pipeline()
 	cmds := make([]*redis.StringSliceCmd, len(keys))
 	for i, key := range keys {
-		cmds[i] = pipe.ZRangeByScore(ctx, key, &redis.ZRangeBy{
-			Min:    "-inf",
-			Max:    maxScoreStr,
-			Offset: 0,
-			Count:  1,
-		})
+		cmds[i] = pipe.ZRangeByScore(ctx, key, zrangeOpt)
 	}
 	// Read per-command results individually so a single shard or key failure
 	// does not discard healthy results from the same pipeline.
@@ -149,16 +165,39 @@ func batchHasExpiredMembersOnClient(ctx context.Context, c redis.Cmdable, keys [
 // RangeByScore. Validation and per-key probe errors are joined into the
 // returned error without skipping remaining budgets.
 func (s *Store) FilterBudgetsWithExpiredReservations(ctx context.Context, budgetIDs []string) ([]string, error) {
-	if len(budgetIDs) == 0 {
+	return s.filterExpiredEntities(ctx, budgetIDs, BudgetReservationExpiryKey, func(id string, err error) error {
+		return &BudgetExpiryProbeError{BudgetID: id, Err: err}
+	})
+}
+
+// FilterPoolsWithExpiredLeases validates each poolID and probes its
+// {pool:<pid>}:leases zset for leases expired at the store clock's now.
+// When the underlying DurabilityPin implements ExpiryBatchProber, all valid
+// pools are probed in a single pipelined batch (per shard on clusters);
+// otherwise it falls back to RangeByScore. Validation and per-key probe errors
+// are joined into the returned error without skipping remaining pools.
+func (s *Store) FilterPoolsWithExpiredLeases(ctx context.Context, poolIDs []string) ([]string, error) {
+	return s.filterExpiredEntities(ctx, poolIDs, PoolLeasesKey, func(id string, err error) error {
+		return &PoolExpiryProbeError{PoolID: id, Err: err}
+	})
+}
+
+func (s *Store) filterExpiredEntities(
+	ctx context.Context,
+	ids []string,
+	keyFn func(string) (string, error),
+	wrapErr func(string, error) error,
+) ([]string, error) {
+	if len(ids) == 0 {
 		return []string{}, nil
 	}
-	validIDs := make([]string, 0, len(budgetIDs))
-	validKeys := make([]string, 0, len(budgetIDs))
+	validIDs := make([]string, 0, len(ids))
+	validKeys := make([]string, 0, len(ids))
 	var probeErr error
-	for _, id := range budgetIDs {
-		expKey, err := BudgetReservationExpiryKey(id)
+	for _, id := range ids {
+		expKey, err := keyFn(id)
 		if err != nil {
-			probeErr = errors.Join(probeErr, &BudgetExpiryProbeError{BudgetID: id, Err: err})
+			probeErr = errors.Join(probeErr, wrapErr(id, err))
 			continue
 		}
 		validIDs = append(validIDs, id)
@@ -174,7 +213,7 @@ func (s *Store) FilterBudgetsWithExpiredReservations(ctx context.Context, budget
 		expired := make([]string, 0, len(validIDs))
 		for i, id := range validIDs {
 			if i < len(errs) && errs[i] != nil {
-				probeErr = errors.Join(probeErr, &BudgetExpiryProbeError{BudgetID: id, Err: errs[i]})
+				probeErr = errors.Join(probeErr, wrapErr(id, errs[i]))
 				continue
 			}
 			if i < len(hasExpired) && hasExpired[i] {
@@ -188,7 +227,7 @@ func (s *Store) FilterBudgetsWithExpiredReservations(ctx context.Context, budget
 	for i, id := range validIDs {
 		members, err := s.pin.RangeByScore(ctx, validKeys[i], now, 1)
 		if err != nil {
-			probeErr = errors.Join(probeErr, &BudgetExpiryProbeError{BudgetID: id, Err: err})
+			probeErr = errors.Join(probeErr, wrapErr(id, err))
 			continue
 		}
 		if len(members) > 0 {

@@ -123,7 +123,7 @@ func TestRunCacheProgCommandAndClientDrainBranches(t *testing.T) {
 		t.Fatalf("expected missing --socket exit 2, got %d", code)
 	}
 	stderr.Reset()
-	if code := RunCacheProgCommand([]string{"--socket", filepath.Join(t.TempDir(), "missing.sock")}, strings.NewReader(""), &stdout, &stderr); code != 1 {
+	if code := RunCacheProgCommand([]string{"--socket", filepath.Join(shortSocketDir(t), "missing.sock")}, strings.NewReader(""), &stdout, &stderr); code != 1 {
 		t.Fatalf("expected missing socket exit 1, got %d", code)
 	}
 
