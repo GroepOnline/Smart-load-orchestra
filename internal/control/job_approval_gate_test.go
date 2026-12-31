@@ -420,7 +420,7 @@ func TestWorkflowTemplateExpansionWithApprovalGate(t *testing.T) {
 			},
 		},
 	}
-	_, jobIDs, err := h.svc.admitWorkflowOrJob(ctx, domain.ScheduleJobTemplate{}, &tpl, "wf-gate-1", false)
+	_, jobIDs, err := h.svc.admitWorkflowOrJobWithTrigger(ctx, domain.ScheduleJobTemplate{}, &tpl, "wf-gate-1", false, nil, nil)
 	if err != nil {
 		t.Fatalf("admitWorkflowOrJob: %v", err)
 	}

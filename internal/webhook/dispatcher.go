@@ -36,6 +36,7 @@ type Delivery struct {
 	Auth          *domain.WebhookAuth
 	Headers       map[string]string
 	SecretHeaders map[string]string
+	Connector     *domain.WebhookConnectorTemplate
 }
 
 // Result reports the outcome of a delivery or replay. OK means the endpoint
@@ -145,7 +146,11 @@ func signedRequest(
 	if err != nil {
 		return nil, fmt.Errorf("webhook: signer for %q: %w", del.ID, err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, del.Endpoint, bytes.NewReader(del.Payload))
+	payload, err := renderConnectorPayload(del)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, del.Endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return nil, fmt.Errorf("webhook: build request %q: %w", del.ID, err)
 	}
@@ -159,7 +164,7 @@ func signedRequest(
 		req.Header.Set("Authorization", "Bearer "+bearerToken)
 	}
 	req.Header.Set("Content-Type", eventJSONContentType)
-	if err := signer.ApplyHeaders(req.Header, del.ID, now(), del.Payload); err != nil {
+	if err := signer.ApplyHeaders(req.Header, del.ID, now(), payload); err != nil {
 		return nil, fmt.Errorf("webhook: sign %q: %w", del.ID, err)
 	}
 	return req, nil

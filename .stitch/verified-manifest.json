@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "a4baede0c683ea54b0cf85723a3b838e53bf72cd",
-  "base_tree_sha": "41f2dddf3eb5678526e180c75fe81eee59b95988",
-  "diff_digest_sha256": "938f57c6b942cad2897a8f004c2805b744bc783a2225ada228233e7b005f277a",
+  "base_sha": "72c9ae5d6821b220e77e96df0d66bc366c1b24e2",
+  "base_tree_sha": "b6817ad7568931381efb7864166fd8ac7eefd406",
+  "diff_digest_sha256": "8fcc403bb69df9187cc1040e4181f4d518af59a5b5e6f78ebbca82267ebd1be4",
   "checks": [
     "verify-gate"
   ],
@@ -45,7 +45,7 @@
     {
       "path": "internal/nodeapi/service.go",
       "status": "M",
-      "sha256": "e1fd188ad81acc6abe62e06e97b4ce605152c02484d5672d72884c2008e190eb"
+      "sha256": "2f2476a884853fd7781fba6146c5048a3473d444aeaac2ecd0efbcbef7fecc98"
     },
     {
       "path": "internal/redisstore/control_lua.go",

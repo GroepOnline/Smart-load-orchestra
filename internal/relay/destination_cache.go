@@ -138,6 +138,12 @@ func cloneDestinations(src []domain.WebhookDestination) []domain.WebhookDestinat
 		if dest.SecretHeaders != nil {
 			dest.SecretHeaders = maps.Clone(dest.SecretHeaders)
 		}
+		if dest.Connector != nil {
+			cp := *dest.Connector
+			cp.Target = maps.Clone(dest.Connector.Target)
+			cp.FieldMap = maps.Clone(dest.Connector.FieldMap)
+			dest.Connector = &cp
+		}
 		out[i] = dest
 	}
 	return out

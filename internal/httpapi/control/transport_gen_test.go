@@ -6292,11 +6292,11 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if EventTriggerEventSource("m0-invalid").Valid() {
 		t.Errorf("invalid EventTriggerEventSource should be rejected")
 	}
-	if !InternalEvent.Valid() {
-		t.Errorf("InternalEvent should be valid")
+	if !EventTriggerEventSourceInternalEvent.Valid() {
+		t.Errorf("EventTriggerEventSourceInternalEvent should be valid")
 	}
-	if !Webhook.Valid() {
-		t.Errorf("Webhook should be valid")
+	if !EventTriggerEventSourceWebhook.Valid() {
+		t.Errorf("EventTriggerEventSourceWebhook should be valid")
 	}
 	if EventTriggerJobTemplateHandoffMode("m0-invalid").Valid() {
 		t.Errorf("invalid EventTriggerJobTemplateHandoffMode should be rejected")
@@ -6534,6 +6534,18 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if !JobStateSucceeded.Valid() {
 		t.Errorf("JobStateSucceeded should be valid")
+	}
+	if JobTriggerContextSource("m0-invalid").Valid() {
+		t.Errorf("invalid JobTriggerContextSource should be rejected")
+	}
+	if !JobTriggerContextSourceInternalEvent.Valid() {
+		t.Errorf("JobTriggerContextSourceInternalEvent should be valid")
+	}
+	if !JobTriggerContextSourceSchedule.Valid() {
+		t.Errorf("JobTriggerContextSourceSchedule should be valid")
+	}
+	if !JobTriggerContextSourceWebhook.Valid() {
+		t.Errorf("JobTriggerContextSourceWebhook should be valid")
 	}
 	if JobAdmissionHandoffMode("m0-invalid").Valid() {
 		t.Errorf("invalid JobAdmissionHandoffMode should be rejected")
@@ -7164,6 +7176,18 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if !StaticBearer.Valid() {
 		t.Errorf("StaticBearer should be valid")
+	}
+	if WebhookDestinationConnectorKind("m0-invalid").Valid() {
+		t.Errorf("invalid WebhookDestinationConnectorKind should be rejected")
+	}
+	if !Composio.Valid() {
+		t.Errorf("Composio should be valid")
+	}
+	if !Generic.Valid() {
+		t.Errorf("Generic should be valid")
+	}
+	if !Linear.Valid() {
+		t.Errorf("Linear should be valid")
 	}
 	if WebhookDestinationSchemaVersion("m0-invalid").Valid() {
 		t.Errorf("invalid WebhookDestinationSchemaVersion should be rejected")

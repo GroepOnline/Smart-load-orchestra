@@ -123,6 +123,7 @@ func TestVerifyAndWriteM4StagingHandoffRetryAndDigestAgreement(t *testing.T) {
 				TrustedMaterial: ca.trusted,
 				APIBaseURL:      ghAPI.URL,
 				GHCRBaseURL:     ghcr.URL,
+				Client:          ghAPI.Client(),
 			},
 			Version:           version,
 			OCIImage:          "ghcr.io/" + owner + "/chef-relay",
@@ -179,7 +180,7 @@ func TestVerifyAndWriteM4StagingHandoffRetryAndDigestAgreement(t *testing.T) {
 			ghAPI, _ := newFixtureServers(t, ociDigest, ociDigest, validAssetOpts, opts)
 			var stderr bytes.Buffer
 			cfg := AttestationConfig{Repo: repo, SourceSHA: targetSHA, Digests: []string{ociDigest},
-				TrustedMaterial: ca.trusted, APIBaseURL: ghAPI.URL, RequireInvocation: true}
+				TrustedMaterial: ca.trusted, APIBaseURL: ghAPI.URL, Client: ghAPI.Client(), RequireInvocation: true}
 			rc := CheckAttestations(context.Background(), cfg, &stderr)
 			if rc != tc.want {
 				t.Fatalf("%s: rc=%d want %d: %s", tc.name, rc, tc.want, stderr.String())
@@ -256,6 +257,7 @@ func TestVerifyAndWriteM4StagingHandoffRetryAndDigestAgreement(t *testing.T) {
 					TrustedMaterial: ca.trusted,
 					APIBaseURL:      ghAPI.URL,
 					GHCRBaseURL:     ghcr.URL,
+					Client:          ghAPI.Client(),
 				},
 				Version:           version,
 				OCIImage:          "ghcr.io/" + owner + "/chef-relay",
@@ -428,6 +430,7 @@ func TestVerifyAndWriteM4StagingHandoffSplitLegacyReceipts(t *testing.T) {
 				TrustedMaterial:    ca.trusted,
 				APIBaseURL:         ghAPI.URL,
 				GHCRBaseURL:        ghcr.URL,
+				Client:             ghAPI.Client(),
 			},
 			Version:           version,
 			OCIImage:          "ghcr.io/" + owner + "/chef-relay",
@@ -471,6 +474,7 @@ func TestVerifyAndWriteM4StagingHandoffSplitLegacyReceipts(t *testing.T) {
 				TrustedMaterial:    ca.trusted,
 				APIBaseURL:         ghAPI.URL,
 				GHCRBaseURL:        ghcr.URL,
+				Client:             ghAPI.Client(),
 			},
 			Version:           version,
 			OCIImage:          "ghcr.io/" + owner + "/chef-relay",

@@ -19,6 +19,11 @@ func (j *Job) Validate() error {
 	if err := j.validateRefs(); err != nil {
 		return err
 	}
+	return j.validateExecutionFields()
+}
+
+func (j *Job) validateExecutionFields() error {
+	const kind = KindJob
 	if err := checkNonEmpty(kind, "trust_tier", j.TrustTier); err != nil {
 		return err
 	}
@@ -37,6 +42,9 @@ func (j *Job) Validate() error {
 		return err
 	}
 	if err := validateJobImpactWithDependencies(kind, "impact", j.Impact, j.DependsOn, IsTrustedTier(j.TrustTier)); err != nil {
+		return err
+	}
+	if err := j.TriggerContext.Validate(kind, "trigger_context"); err != nil {
 		return err
 	}
 	if !j.State.Valid() || j.State == JobAwaitingApproval {
@@ -416,7 +424,10 @@ func (w *WebhookDestination) Validate() error {
 	if err := validateWebhookAuth(kind, w.Auth); err != nil {
 		return err
 	}
-	return validateWebhookHeaders(kind, w.Headers, w.SecretHeaders)
+	if err := validateWebhookHeaders(kind, w.Headers, w.SecretHeaders); err != nil {
+		return err
+	}
+	return validateWebhookConnector(kind, w.Connector)
 }
 
 func (e *Event) Validate() error {

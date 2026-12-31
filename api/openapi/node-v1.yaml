@@ -1488,6 +1488,8 @@ components:
             - probe_output
             - probed_at
             additionalProperties: false
+        trigger_context:
+          $ref: '#/components/schemas/TriggerContext'
       required:
         - job_id
         - source_id
@@ -1495,6 +1497,81 @@ components:
         - trust_tier
         - handoff_mode
         - impact
+      additionalProperties: false
+    TriggerContextBindings:
+      description: Opt-in bindings controlling which immutable TriggerContext core fields and label keys chef-runner injects as CHEF_TRIGGER_* environment variables.
+      type: object
+      properties:
+        expose_core_fields:
+          description: When true, injects core CHEF_TRIGGER_* metadata environment variables.
+          type: boolean
+        allowed_labels:
+          description: Allowlisted label keys from trigger_context.labels projected as CHEF_TRIGGER_LABEL_<KEY> environment variables.
+          type: array
+          maxItems: 32
+          uniqueItems: true
+          items:
+            type: string
+            minLength: 1
+            maxLength: 64
+      additionalProperties: false
+    TriggerContext:
+      description: Immutable, bounded trigger provenance metadata attached to jobs admitted by an EventTrigger or Schedule.
+      type: object
+      properties:
+        source:
+          description: Control-plane trigger source that admitted the job.
+          type: string
+          enum:
+            - webhook
+            - internal_event
+            - schedule
+        trigger_id:
+          description: EventTrigger identifier when admitted by an event trigger.
+          type: string
+          minLength: 1
+          pattern: ^trg_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        schedule_id:
+          description: Schedule identifier when admitted by a schedule fire.
+          type: string
+          minLength: 1
+          pattern: ^sch_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        event_id:
+          description: Verified inbound webhook or outbox event identifier.
+          type: string
+          maxLength: 512
+        event_type:
+          description: Canonical event type that matched the trigger or schedule.
+          type: string
+          maxLength: 512
+        raw_source:
+          description: Verified raw webhook source identifier, when applicable.
+          type: string
+          maxLength: 512
+        subject:
+          description: Event subject or schedule name.
+          type: string
+          maxLength: 512
+        label:
+          description: Optional event label string.
+          type: string
+          maxLength: 512
+        hop_depth:
+          description: Bounded trigger hop depth for loop prevention.
+          type: integer
+          minimum: 0
+          maximum: 8
+        labels:
+          description: Bounded key/value labels extracted from the triggering event or schedule fire.
+          type: object
+          maxProperties: 32
+          additionalProperties:
+            type: string
+            maxLength: 512
+        bindings:
+          $ref: '#/components/schemas/TriggerContextBindings'
+      required:
+        - source
       additionalProperties: false
     Enrollment:
       description: Node enrollment request advertising hardware resources and isolation capabilities.
