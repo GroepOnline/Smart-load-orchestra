@@ -207,7 +207,7 @@ func TestRunTracedWorkerCapturesErrorAndExportsSpan(t *testing.T) {
 		SentryFlushTimeout: time.Second,
 	}
 
-	boom := errors.New("admission failed")
+	errBoom := errors.New("admission failed")
 	gotErr := rt.RunTracedWorker(context.Background(), "poll_worker", "bridge.poll", func(ctx context.Context) error {
 		if SpanFromContext(ctx) == nil {
 			t.Error("expected span in worker context")
@@ -215,10 +215,10 @@ func TestRunTracedWorkerCapturesErrorAndExportsSpan(t *testing.T) {
 		if sentry.GetHubFromContext(ctx) == nil {
 			t.Error("expected Sentry hub in worker context")
 		}
-		return boom
+		return errBoom
 	})
-	if !errors.Is(gotErr, boom) {
-		t.Fatalf("RunTracedWorker err = %v; want %v", gotErr, boom)
+	if !errors.Is(gotErr, errBoom) {
+		t.Fatalf("RunTracedWorker err = %v; want %v", gotErr, errBoom)
 	}
 	if err := rt.Shutdown(context.Background()); err != nil {
 		t.Fatalf("Shutdown: %v", err)
@@ -228,5 +228,76 @@ func TestRunTracedWorkerCapturesErrorAndExportsSpan(t *testing.T) {
 	}
 	if len(transport.captured()) != 1 {
 		t.Fatalf("captured %d Sentry events; want 1", len(transport.captured()))
+	}
+}
+
+func TestRuntimeConfigFromEnvPropagatesDeploymentEnvToSentry(t *testing.T) {
+	t.Setenv("DD_ENV", "staging")
+	t.Setenv("SENTRY_ENVIRONMENT", "")
+	t.Setenv("OTEL_DEPLOYMENT_ENVIRONMENT", "")
+	t.Setenv("SENTRY_DSN", "")
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+
+	cfg, err := RuntimeConfigFromEnv("server", "1.0.0", "", &bytes.Buffer{})
+	if err != nil {
+		t.Fatalf("RuntimeConfigFromEnv: %v", err)
+	}
+	if cfg.Sentry.Environment != "staging" {
+		t.Fatalf("Sentry.Environment = %q; want staging", cfg.Sentry.Environment)
+	}
+}
+
+func TestExporterConcurrentShutdownWaitsForDrain(t *testing.T) {
+	inFlight := make(chan struct{})
+	release := make(chan struct{})
+	var exported int
+	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b := decodeOTLPRequest(t, r)
+		select {
+		case <-inFlight:
+		default:
+			close(inFlight)
+		}
+		<-release
+		exported += len(b.spans)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer collector.Close()
+
+	exp, err := NewExporter(ExporterConfig{
+		Endpoint:       collector.URL,
+		Client:         collector.Client(),
+		ServiceName:    "chef-server",
+		ServiceVersion: "1.0.0",
+		ExportTimeout:  2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("NewExporter: %v", err)
+	}
+	_, span := StartSpan(context.Background(), "slow.op")
+	FinishSpan(span, http.StatusOK, exp)
+
+	<-inFlight
+	firstDone := make(chan error, 1)
+	go func() { firstDone <- exp.Shutdown(context.Background()) }()
+
+	secondDone := make(chan error, 1)
+	go func() { secondDone <- exp.Shutdown(context.Background()) }()
+
+	select {
+	case err := <-secondDone:
+		t.Fatalf("second Shutdown returned early (%v) before drain finished", err)
+	case <-time.After(30 * time.Millisecond):
+	}
+
+	close(release)
+	if err := <-firstDone; err != nil {
+		t.Fatalf("first Shutdown: %v", err)
+	}
+	if err := <-secondDone; err != nil {
+		t.Fatalf("second Shutdown: %v", err)
+	}
+	if exported != 1 {
+		t.Fatalf("exported %d spans; want 1", exported)
 	}
 }

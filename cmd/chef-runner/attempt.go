@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"flag"
@@ -11,10 +10,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime"
 	"github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 	"io"
-	"os"
-	"os/signal"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -186,41 +182,26 @@ func runAttemptAction(fs *flag.FlagSet, stdin io.Reader, stdout, stderr io.Write
 		report(stderr, "chef-runner: %v\n", err)
 		return 2
 	}
-	in.psiRoot = psiRoot
-	tokens, err := buildRunnerTokenSource(in)
-	if err != nil {
-		report(stderr, "chef-runner: token source: %v\n", err)
+	in, tokens, obs, ok := setupRunnerRuntime(in, psiRoot, stderr)
+	if !ok {
 		return 2
 	}
+	defer func() { _ = obs.Shutdown(context.Background()) }()
 	runner, client, err := buildAttemptRunner(in, tokens)
 	if err != nil {
 		report(stderr, "chef-runner: %v\n", err)
 		return 2
 	}
-	obs, err := observability.NewRuntimeFromEnv("runner", version, "", stderr)
-	if err != nil {
-		report(stderr, "chef-runner: observability: %v\n", err)
-		return 2
-	}
-	defer func() { _ = obs.Shutdown(context.Background()) }()
 	ctx, stop := oneShotSignalContext(context.Background())
 	defer stop()
 	var code int
 	err = obs.RunTracedWorker(ctx, "runner_attempt", "runner.attempt", func(wCtx context.Context) error {
 		if discover {
-			conn, err := client.OpenOfferChannel(wCtx)
-			if err != nil {
-				return fmt.Errorf("discover attempt: %w", err)
+			id, discErr := runtime.DiscoverAttempt(wCtx, client)
+			if discErr != nil {
+				return discErr
 			}
-			attemptID, err = runtime.WaitOffer(wCtx, conn)
-			if err = cmp.Or(err, wCtx.Err()); err != nil {
-				_ = conn.CloseNow()
-				return fmt.Errorf("discover attempt: %w", err)
-			}
-			runtime.CloseWebSocketBounded(wCtx, conn, "attempt discovered")
-			if wCtx.Err() != nil {
-				return fmt.Errorf("discover attempt: %w", wCtx.Err())
-			}
+			attemptID = id
 		}
 		observability.AddBreadcrumb(wCtx, "runner", "attempt execution started", map[string]any{"attempt_id": attemptID})
 		var runErr error
@@ -249,39 +230,7 @@ func runAttemptAction(fs *flag.FlagSet, stdin io.Reader, stdout, stderr io.Write
 }
 
 func daemonSignalContexts(parent context.Context) (intakeCtx, attemptCtx context.Context, stop func()) {
-	intakeCtx, cancelIntake := context.WithCancel(parent)
-	attemptCtx, cancelAttempt := context.WithCancel(parent)
-	sigCh := make(chan os.Signal, 2)
-	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		defer signal.Stop(sigCh)
-		select {
-		case <-parent.Done():
-			cancelIntake()
-			cancelAttempt()
-			return
-		case <-attemptCtx.Done():
-			cancelIntake()
-			return
-		case <-sigCh:
-			cancelIntake()
-		}
-		select {
-		case <-parent.Done():
-			cancelAttempt()
-		case <-attemptCtx.Done():
-		case <-sigCh:
-			cancelAttempt()
-		}
-	}()
-	return intakeCtx, attemptCtx, func() {
-		signal.Stop(sigCh)
-		cancelIntake()
-		cancelAttempt()
-		<-done
-	}
+	return runtime.DaemonSignalContexts(parent)
 }
 
 func runDaemonAction(fs *flag.FlagSet, stdin io.Reader, stdout, stderr io.Writer,
@@ -298,23 +247,16 @@ func runDaemonAction(fs *flag.FlagSet, stdin io.Reader, stdout, stderr io.Writer
 		report(stderr, "chef-runner: %v\n", err)
 		return 2
 	}
-	in.psiRoot = psiRoot
-	tokens, err := buildRunnerTokenSource(in)
-	if err != nil {
-		report(stderr, "chef-runner: token source: %v\n", err)
+	in, tokens, obs, ok := setupRunnerRuntime(in, psiRoot, stderr)
+	if !ok {
 		return 2
 	}
+	defer func() { _ = obs.Shutdown(context.Background()) }()
 	daemon, err := buildDaemon(in, tokens, stdout, stderr)
 	if err != nil {
 		report(stderr, "chef-runner: %v\n", err)
 		return 2
 	}
-	obs, err := observability.NewRuntimeFromEnv("runner", version, "", stderr)
-	if err != nil {
-		report(stderr, "chef-runner: observability: %v\n", err)
-		return 2
-	}
-	defer func() { _ = obs.Shutdown(context.Background()) }()
 	intakeCtx, attemptCtx, stop := daemonSignalContexts(context.Background())
 	defer stop()
 	if err := obs.RunTracedWorker(intakeCtx, "runner_daemon", "runner.daemon", func(wCtx context.Context) error {
@@ -325,4 +267,19 @@ func runDaemonAction(fs *flag.FlagSet, stdin io.Reader, stdout, stderr io.Writer
 		return 1
 	}
 	return 0
+}
+
+func setupRunnerRuntime(in attemptCLIInput, psiRoot string, stderr io.Writer) (attemptCLIInput, auth.TokenSource, *observability.Runtime, bool) {
+	in.psiRoot = psiRoot
+	tokens, err := buildRunnerTokenSource(in)
+	if err != nil {
+		report(stderr, "chef-runner: token source: %v\n", err)
+		return in, nil, nil, false
+	}
+	obs, err := observability.NewRuntimeFromEnv("runner", version, "", stderr)
+	if err != nil {
+		report(stderr, "chef-runner: observability: %v\n", err)
+		return in, nil, nil, false
+	}
+	return in, tokens, obs, true
 }

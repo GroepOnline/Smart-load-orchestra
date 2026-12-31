@@ -264,7 +264,7 @@ func loadSentryConfigFromEnv(cfg *RuntimeConfig) error {
 	var err error
 	cfg.Sentry.Component = cfg.Component
 	cfg.Sentry.DSN = strings.TrimSpace(os.Getenv("SENTRY_DSN"))
-	cfg.Sentry.Environment = os.Getenv("SENTRY_ENVIRONMENT")
+	cfg.Sentry.Environment = cfg.Environment
 	cfg.Sentry.Release = strings.TrimSpace(os.Getenv("SENTRY_RELEASE"))
 	if cfg.Sentry.Release == "" {
 		cfg.Sentry.Release = cfg.Version

@@ -78,7 +78,7 @@ func RunWorkerErr(ctx context.Context, tracker *ErrorTracker, logger *slog.Logge
 				)
 			}
 			if hub != nil {
-				hub.RecoverWithContext(workerCtx, recovered)
+				hub.RecoverWithContext(workerCtx, scrubbedPanic)
 			}
 			err = fmt.Errorf("worker %s panicked: %s", name, scrubbedPanic)
 		}

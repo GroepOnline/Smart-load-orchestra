@@ -247,12 +247,10 @@ func (e *Exporter) Shutdown(ctx context.Context) error {
 		return nil
 	}
 	e.mu.Lock()
-	if e.closed {
-		e.mu.Unlock()
-		return nil
+	if !e.closed {
+		e.closed = true
+		close(e.queue)
 	}
-	e.closed = true
-	close(e.queue)
 	e.mu.Unlock()
 
 	done := make(chan struct{})
