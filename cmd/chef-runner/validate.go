@@ -153,7 +153,10 @@ func validateDerivationViolations(in derivationCLIInput) []string {
 func (in derivationCLIInput) hasSandboxOrCacheFlags() bool {
 	return in.gitMirrorRoot != "" || in.sandboxIsolation != "" || in.cgroupRoot != "" ||
 		in.sandboxPidsMax != 0 || in.sandboxNetworkIsolated || in.sandboxToolchainRoots != "" ||
-		in.localCacheRoot != "" || in.localCacheQuotaBytes != 0
+		in.localCacheRoot != "" || in.localCacheQuotaBytes != 0 ||
+		in.mobySocket != "" || in.mobyTrustedRootFile != "" || in.mobyAttestationDir != "" ||
+		in.mobySeccompFile != "" || in.mobyExpectedIssuer != "" || in.mobyExpectedRepo != "" ||
+		in.mobyExpectedWorkflow != "" || in.mobyMaxCachedImages != 0
 }
 
 func validateDerivationMode(in derivationCLIInput) error {

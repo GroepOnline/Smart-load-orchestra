@@ -31,32 +31,56 @@ func registerOAuthFlags(fs *flag.FlagSet) oauthFlags {
 	}
 }
 
+type sandboxFlags struct {
+	isolation, cgroupRoot, toolchainRoots, localCacheRoot   *string
+	pidsMax, localCacheQuotaBytes                           *int64
+	networkIsolated                                         *bool
+	mobySocket, mobyTrustedRootFile, mobyAttestationDir     *string
+	mobySeccompProfile, mobyExpectedIssuer                  *string
+	mobyExpectedRepo, mobyExpectedWorkflow                  *string
+	mobyMaxCachedImages                                     *int
+}
+
+func registerSandboxFlags(fs *flag.FlagSet) sandboxFlags {
+	return sandboxFlags{
+		isolation:            fs.String("sandbox-isolation", "", "comma-separated enabled sandbox isolation classes (e.g. linux-sandbox,moby-rootless)"),
+		cgroupRoot:           fs.String("sandbox-cgroup-root", "", "optional delegated cgroup v2 root directory for per-attempt resource limits"),
+		pidsMax:              fs.Int64("sandbox-pids-max", 0, "optional default cgroup v2 pids.max per attempt"),
+		networkIsolated:      fs.Bool("sandbox-network-isolated", false, "isolate sandboxed attempts in a fresh Linux network namespace"),
+		toolchainRoots:       fs.String("sandbox-toolchain-roots", "", "comma-separated absolute read-only toolchain roots bind-mounted into the sandbox"),
+		localCacheRoot:       fs.String("local-cache-root", "", "optional absolute root for trust-tiered local build/module caches"),
+		localCacheQuotaBytes: fs.Int64("local-cache-quota-bytes", 0, "optional per-tier disk quota in bytes for trust-tiered local caches"),
+		mobySocket:           fs.String("moby-socket", "", "rootless Moby/Docker Unix socket path (never /var/run/docker.sock)"),
+		mobyTrustedRootFile:  fs.String("moby-trusted-root-file", "", "Sigstore trusted_root.json file for offline image attestation verification"),
+		mobyAttestationDir:   fs.String("moby-attestation-dir", "", "directory containing offline Sigstore attestation bundles indexed by sha256 digest"),
+		mobySeccompProfile:   fs.String("moby-seccomp-profile", "", "optional restrictive seccomp JSON profile file for Moby rootless containers"),
+		mobyExpectedIssuer:   fs.String("moby-expected-issuer", "", "expected Fulcio OIDC issuer for offline Sigstore image verification"),
+		mobyExpectedRepo:     fs.String("moby-expected-repo", "", "expected source repository (owner/repo) for offline Sigstore image verification"),
+		mobyExpectedWorkflow: fs.String("moby-expected-signer-workflow", "", "optional expected signer workflow ref for offline Sigstore image verification"),
+		mobyMaxCachedImages:  fs.Int("moby-max-cached-images", 0, "max cached image digests reported per heartbeat (capped at 64)"),
+	}
+}
+
 type runnerFlags struct {
-	showVersion            *bool
-	checkPSI               *bool
-	validateTimers         *bool
-	runAttempt             *string
-	runNext                *bool
-	daemonMode             *bool
-	enroll                 enrollFlags
-	artifacts              artifactFlags
-	oauth                  oauthFlags
-	deriveJobCommand       *bool
-	workspaceRoot          *string
-	gitBaseURL             *string
-	gitMirrorRoot          *string
-	gitCAFile              *string
-	repoMaterializeMS      *int64
-	toolchainProbeMS       *int64
-	execEnvAllow           *string
-	sandboxIsolation       *string
-	sandboxCgroupRoot      *string
-	sandboxPidsMax         *int64
-	sandboxNetworkIsolated *bool
-	sandboxToolchainRoots  *string
-	localCacheRoot         *string
-	localCacheQuotaBytes   *int64
-	psiRoot                *string
+	showVersion       *bool
+	checkPSI          *bool
+	validateTimers    *bool
+	runAttempt        *string
+	runNext           *bool
+	daemonMode        *bool
+	enroll            enrollFlags
+	artifacts         artifactFlags
+	oauth             oauthFlags
+	sandbox           sandboxFlags
+	deriveJobCommand  *bool
+	workspaceRoot     *string
+	gitBaseURL        *string
+	gitMirrorRoot     *string
+	gitCAFile         *string
+	repoMaterializeMS *int64
+	toolchainProbeMS  *int64
+	execEnvAllow      *string
+	psiRoot           *string
 	timersJSON             *string
 	timersFile             *string
 	hbMS                   *int64
@@ -101,13 +125,21 @@ func (f runnerFlags) derivationInput() derivationCLIInput {
 		repoMaterializeMS:      *f.repoMaterializeMS,
 		toolchainProbeMS:       *f.toolchainProbeMS,
 		execEnvAllow:           *f.execEnvAllow,
-		sandboxIsolation:       *f.sandboxIsolation,
-		cgroupRoot:             *f.sandboxCgroupRoot,
-		sandboxPidsMax:         *f.sandboxPidsMax,
-		sandboxNetworkIsolated: *f.sandboxNetworkIsolated,
-		sandboxToolchainRoots:  *f.sandboxToolchainRoots,
-		localCacheRoot:         *f.localCacheRoot,
-		localCacheQuotaBytes:   *f.localCacheQuotaBytes,
+		sandboxIsolation:       *f.sandbox.isolation,
+		cgroupRoot:             *f.sandbox.cgroupRoot,
+		sandboxPidsMax:         *f.sandbox.pidsMax,
+		sandboxNetworkIsolated: *f.sandbox.networkIsolated,
+		sandboxToolchainRoots:  *f.sandbox.toolchainRoots,
+		localCacheRoot:         *f.sandbox.localCacheRoot,
+		localCacheQuotaBytes:   *f.sandbox.localCacheQuotaBytes,
+		mobySocket:             *f.sandbox.mobySocket,
+		mobyTrustedRootFile:    *f.sandbox.mobyTrustedRootFile,
+		mobyAttestationDir:     *f.sandbox.mobyAttestationDir,
+		mobySeccompFile:        *f.sandbox.mobySeccompProfile,
+		mobyExpectedIssuer:     *f.sandbox.mobyExpectedIssuer,
+		mobyExpectedRepo:       *f.sandbox.mobyExpectedRepo,
+		mobyExpectedWorkflow:   *f.sandbox.mobyExpectedWorkflow,
+		mobyMaxCachedImages:    *f.sandbox.mobyMaxCachedImages,
 	}
 }
 
@@ -125,6 +157,7 @@ func newRunnerFlagSet(stderr io.Writer) (*flag.FlagSet, runnerFlags) {
 		enroll:                 registerEnrollFlags(fs),
 		artifacts:              registerArtifactFlags(fs),
 		oauth:                  registerOAuthFlags(fs),
+		sandbox:                registerSandboxFlags(fs),
 		deriveJobCommand:       fs.Bool("derive-job-command", false, "derive the exact command and repository checkout from canonical job impact"),
 		workspaceRoot:          fs.String("workspace-root", "", "absolute root for fresh per-attempt execution workspaces"),
 		gitBaseURL:             fs.String("git-base-url", "", "git remote base URL or absolute mirror root used to resolve owner/repo"),
@@ -133,13 +166,6 @@ func newRunnerFlagSet(stderr io.Writer) (*flag.FlagSet, runnerFlags) {
 		repoMaterializeMS:      fs.Int64("repo-materialize-timeout-ms", 0, "exact repository materialization timeout in milliseconds"),
 		toolchainProbeMS:       fs.Int64("toolchain-probe-timeout-ms", 0, "exact toolchain version probe timeout in milliseconds"),
 		execEnvAllow:           fs.String("exec-env-allow", "", "comma-separated environment variable allowlist for artifact/cache-free execution"),
-		sandboxIsolation:       fs.String("sandbox-isolation", "", "comma-separated enabled sandbox isolation classes (e.g. linux-sandbox)"),
-		sandboxCgroupRoot:      fs.String("sandbox-cgroup-root", "", "optional delegated cgroup v2 root directory for per-attempt resource limits"),
-		sandboxPidsMax:         fs.Int64("sandbox-pids-max", 0, "optional default cgroup v2 pids.max per attempt"),
-		sandboxNetworkIsolated: fs.Bool("sandbox-network-isolated", false, "isolate sandboxed attempts in a fresh Linux network namespace"),
-		sandboxToolchainRoots:  fs.String("sandbox-toolchain-roots", "", "comma-separated absolute read-only toolchain roots bind-mounted into the sandbox"),
-		localCacheRoot:         fs.String("local-cache-root", "", "optional absolute root for trust-tiered local build/module caches"),
-		localCacheQuotaBytes:   fs.Int64("local-cache-quota-bytes", 0, "optional per-tier disk quota in bytes for trust-tiered local caches"),
 		psiRoot:                fs.String("psi-root", "", "pressure file root (default /proc/pressure)"),
 		timersJSON:             fs.String("timers-json", "", "Class-C timer policy as a JSON object"),
 		timersFile:             fs.String("timers-file", "", "Class-C timer policy JSON file ('-' for stdin)"),

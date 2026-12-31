@@ -11,6 +11,7 @@
 -- ARGV[8] = psi_memory_avg10_micro (optional, 0..100000000)
 -- ARGV[9] = psi_io_avg10_micro (optional, 0..100000000)
 -- ARGV[10] = psi_as_of_ms (optional, 1..9007199254740991)
+-- ARGV[11] = cached_image_digests (optional, comma-separated sha256 digests; empty clears field)
 -- Returns 1 or redis.error_reply.
 
 local status = ARGV[1]
@@ -71,5 +72,11 @@ else
     'psi_memory_avg10_micro',
     'psi_io_avg10_micro',
     'psi_as_of_ms')
+end
+local cached_images = ARGV[11] or ''
+if cached_images ~= '' then
+  redis.call('HSET', KEYS[1], 'cached_image_digests', cached_images)
+else
+  redis.call('HDEL', KEYS[1], 'cached_image_digests')
 end
 return 1

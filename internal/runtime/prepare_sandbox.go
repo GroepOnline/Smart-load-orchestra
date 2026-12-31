@@ -125,7 +125,8 @@ func (p *jobImpactPreparer) checkIsolationBeforeMaterialize(attempt Attempt) err
 		}
 		return nil
 	}
-	if attempt.IsolationClass == string(domain.AdapterLinuxSandbox) {
+	if attempt.IsolationClass == string(domain.AdapterLinuxSandbox) ||
+		attempt.IsolationClass == string(domain.AdapterMobyRootless) {
 		return fmt.Errorf("%w: %q (runner has no sandbox drivers configured)", ErrUnsupportedIsolationClass, attempt.IsolationClass)
 	}
 	return nil
@@ -157,17 +158,19 @@ func (p *jobImpactPreparer) prepareSandboxSpec(ctx context.Context, attempt Atte
 		}
 	}
 	return p.sandbox.Prepare(ctx, SandboxRequest{
-		AttemptID:         attempt.ID,
-		IsolationClass:    attempt.IsolationClass,
-		Argv:              argv,
-		Dir:               checkout.Dir,
-		Workspace:         checkout.Workspace,
-		Env:               env,
-		Resources:         job.Resources,
-		HiddenHostPaths:   hidden,
-		ReadOnlyBindPaths: p.toolchainRoots,
-		MaskedRoots:       maskedRoots,
-		NetworkIsolated:   p.networkIsolated,
+		AttemptID:             attempt.ID,
+		IsolationClass:        attempt.IsolationClass,
+		IsolationSpec:         job.IsolationSpec,
+		RunnerImageMaxAgeDays: job.RunnerImageMaxAgeDays,
+		Argv:                  argv,
+		Dir:                   checkout.Dir,
+		Workspace:             checkout.Workspace,
+		Env:                   env,
+		Resources:             job.Resources,
+		HiddenHostPaths:       hidden,
+		ReadOnlyBindPaths:     p.toolchainRoots,
+		MaskedRoots:           maskedRoots,
+		NetworkIsolated:       p.networkIsolated,
 	})
 }
 

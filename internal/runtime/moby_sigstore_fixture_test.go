@@ -1,0 +1,257 @@
+//go:build linux
+
+package runtime
+
+import (
+	"bytes"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/asn1"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"math/big"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/sigstoreverify"
+	"github.com/digitorus/timestamp"
+	"github.com/sigstore/sigstore-go/pkg/root"
+)
+
+type mobyTestSigstoreCA struct {
+	rootCert    *x509.Certificate
+	rootDER     []byte
+	rootKey     *ecdsa.PrivateKey
+	tsaRootDER  []byte
+	tsaLeafCert *x509.Certificate
+	tsaLeafDER  []byte
+	tsaLeafKey  *ecdsa.PrivateKey
+	trusted     root.TrustedMaterial
+}
+
+func newMobyTestSigstoreCA(t *testing.T, baseTime time.Time) *mobyTestSigstoreCA {
+	t.Helper()
+	rootKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate root key: %v", err)
+	}
+	rootTmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "Test Fulcio Root", Organization: []string{"sigstore.dev"}},
+		NotBefore:             baseTime.Add(-24 * time.Hour),
+		NotAfter:              baseTime.Add(48 * time.Hour),
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+	}
+	rootDER, err := x509.CreateCertificate(rand.Reader, rootTmpl, rootTmpl, &rootKey.PublicKey, rootKey)
+	if err != nil {
+		t.Fatalf("create root cert: %v", err)
+	}
+	rootCert, err := x509.ParseCertificate(rootDER)
+	if err != nil {
+		t.Fatalf("parse root cert: %v", err)
+	}
+
+	tsaRootKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate tsa root key: %v", err)
+	}
+	tsaRootTmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(10),
+		Subject:               pkix.Name{CommonName: "Test TSA Root", Organization: []string{"sigstore.dev"}},
+		NotBefore:             baseTime.Add(-24 * time.Hour),
+		NotAfter:              baseTime.Add(48 * time.Hour),
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+	}
+	tsaRootDER, err := x509.CreateCertificate(rand.Reader, tsaRootTmpl, tsaRootTmpl, &tsaRootKey.PublicKey, tsaRootKey)
+	if err != nil {
+		t.Fatalf("create tsa root cert: %v", err)
+	}
+	tsaRootCert, err := x509.ParseCertificate(tsaRootDER)
+	if err != nil {
+		t.Fatalf("parse tsa root cert: %v", err)
+	}
+
+	tsaLeafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate tsa leaf key: %v", err)
+	}
+	ekuTS, err := asn1.Marshal([]asn1.ObjectIdentifier{{1, 3, 6, 1, 5, 5, 7, 3, 8}})
+	if err != nil {
+		t.Fatalf("marshal tsa eku: %v", err)
+	}
+	tsaLeafTmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(11),
+		Subject:      pkix.Name{CommonName: "Test TSA Leaf", Organization: []string{"sigstore.dev"}},
+		NotBefore:    baseTime.Add(-24 * time.Hour),
+		NotAfter:     baseTime.Add(48 * time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageTimeStamping},
+		ExtraExtensions: []pkix.Extension{
+			{Id: asn1.ObjectIdentifier{2, 5, 29, 37}, Critical: true, Value: ekuTS},
+		},
+	}
+	tsaLeafDER, err := x509.CreateCertificate(rand.Reader, tsaLeafTmpl, tsaRootCert, &tsaLeafKey.PublicKey, tsaRootKey)
+	if err != nil {
+		t.Fatalf("create tsa leaf cert: %v", err)
+	}
+	tsaLeafCert, err := x509.ParseCertificate(tsaLeafDER)
+	if err != nil {
+		t.Fatalf("parse tsa leaf cert: %v", err)
+	}
+
+	ca := &mobyTestSigstoreCA{
+		rootCert:    rootCert,
+		rootDER:     rootDER,
+		rootKey:     rootKey,
+		tsaRootDER:  tsaRootDER,
+		tsaLeafCert: tsaLeafCert,
+		tsaLeafDER:  tsaLeafDER,
+		tsaLeafKey:  tsaLeafKey,
+	}
+	validStart := baseTime.Add(-24 * time.Hour).Format(time.RFC3339)
+	doc := map[string]any{
+		"mediaType": "application/vnd.dev.sigstore.trustedroot+json;version=0.1",
+		"tlogs":     []map[string]any{},
+		"certificateAuthorities": []map[string]any{{
+			"subject": map[string]any{"organization": "sigstore.dev", "commonName": "sigstore"},
+			"uri":     "https://fulcio.sigstore.dev",
+			"certChain": map[string]any{
+				"certificates": []map[string]any{{"rawBytes": base64.StdEncoding.EncodeToString(rootDER)}},
+			},
+			"validFor": map[string]any{"start": validStart},
+		}},
+		"ctlogs": []map[string]any{},
+		"timestampAuthorities": []map[string]any{{
+			"subject": map[string]any{"organization": "sigstore.dev", "commonName": "sigstore-tsa"},
+			"uri":     "https://timestamp.example.test",
+			"certChain": map[string]any{
+				"certificates": []map[string]any{
+					{"rawBytes": base64.StdEncoding.EncodeToString(tsaLeafDER)},
+					{"rawBytes": base64.StdEncoding.EncodeToString(tsaRootDER)},
+				},
+			},
+			"validFor": map[string]any{"start": validStart},
+		}},
+	}
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatalf("marshal trusted root: %v", err)
+	}
+	tm, err := sigstoreverify.ParseTrustedRootJSON(raw)
+	if err != nil {
+		t.Fatalf("ParseTrustedRootJSON: %v", err)
+	}
+	ca.trusted = tm
+	return ca
+}
+
+func (ca *mobyTestSigstoreCA) signBundle(t *testing.T, digest, issuer, repo, workflow string, signTime time.Time) []byte {
+	t.Helper()
+	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate leaf key: %v", err)
+	}
+	signerURI, err := url.Parse("https://github.com/" + workflow + "@refs/heads/main")
+	if err != nil {
+		t.Fatalf("parse signer uri: %v", err)
+	}
+	utf8ASN1 := func(s string) []byte {
+		b, err := asn1.MarshalWithParams(s, "utf8")
+		if err != nil {
+			t.Fatalf("asn1 marshal: %v", err)
+		}
+		return b
+	}
+	leafTmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(100),
+		NotBefore:    signTime.Add(-5 * time.Minute),
+		NotAfter:     signTime.Add(5 * time.Minute),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageCodeSigning},
+		URIs:         []*url.URL{signerURI},
+		ExtraExtensions: []pkix.Extension{
+			{Id: sigstoreverify.OIDFulcioIssuerV2, Value: utf8ASN1(issuer)},
+			{Id: sigstoreverify.OIDFulcioSourceRepoURIV2, Value: utf8ASN1("https://github.com/" + repo)},
+			{Id: sigstoreverify.OIDFulcioBuildSignerURIV2, Value: utf8ASN1(signerURI.String())},
+		},
+	}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, ca.rootCert, &leafKey.PublicKey, ca.rootKey)
+	if err != nil {
+		t.Fatalf("create leaf cert: %v", err)
+	}
+
+	stmt, err := json.Marshal(map[string]any{
+		"_type":         "https://in-toto.io/Statement/v1",
+		"predicateType": "https://slsa.dev/provenance/v1",
+		"subject": []map[string]any{{
+			"name":   "ghcr.io/groeponline/runner",
+			"digest": map[string]string{"sha256": strings.TrimPrefix(digest, "sha256:")},
+		}},
+		"predicate": map[string]any{},
+	})
+	if err != nil {
+		t.Fatalf("marshal statement: %v", err)
+	}
+	const payloadType = "application/vnd.in-toto+json"
+	pae := fmt.Sprintf("DSSEv1 %d %s %d %s", len(payloadType), payloadType, len(stmt), string(stmt))
+	paeHash := sha256.Sum256([]byte(pae))
+	sigBytes, err := ecdsa.SignASN1(rand.Reader, leafKey, paeHash[:])
+	if err != nil {
+		t.Fatalf("sign pae: %v", err)
+	}
+
+	tsq, err := timestamp.CreateRequest(bytes.NewReader(sigBytes), &timestamp.RequestOptions{Hash: crypto.SHA256})
+	if err != nil {
+		t.Fatalf("create tsq: %v", err)
+	}
+	tsReq, err := timestamp.ParseRequest(tsq)
+	if err != nil {
+		t.Fatalf("parse tsq: %v", err)
+	}
+	tsTmpl := timestamp.Timestamp{
+		HashAlgorithm:   tsReq.HashAlgorithm,
+		HashedMessage:   tsReq.HashedMessage,
+		Time:            signTime,
+		Policy:          asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 57264, 2},
+		ExtraExtensions: tsReq.Extensions,
+	}
+	tsr, err := tsTmpl.CreateResponseWithOpts(ca.tsaLeafCert, ca.tsaLeafKey, crypto.SHA256)
+	if err != nil {
+		t.Fatalf("create tsr: %v", err)
+	}
+
+	bundle, err := json.Marshal(map[string]any{
+		"mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
+		"verificationMaterial": map[string]any{
+			"certificate": map[string]any{
+				"rawBytes": base64.StdEncoding.EncodeToString(leafDER),
+			},
+			"timestampVerificationData": map[string]any{
+				"rfc3161Timestamps": []map[string]any{
+					{"signedTimestamp": base64.StdEncoding.EncodeToString(tsr)},
+				},
+			},
+		},
+		"dsseEnvelope": map[string]any{
+			"payloadType": payloadType,
+			"payload":     base64.StdEncoding.EncodeToString(stmt),
+			"signatures":  []map[string]any{{"sig": base64.StdEncoding.EncodeToString(sigBytes)}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal bundle: %v", err)
+	}
+	return bundle
+}

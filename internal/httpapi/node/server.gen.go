@@ -817,8 +817,11 @@ type AttemptJob struct {
 		WorkloadId      string `json:"workload_id"`
 		WorkloadVersion string `json:"workload_version"`
 	} `json:"impact"`
-	JobId     string `json:"job_id"`
-	ProfileId string `json:"profile_id"`
+
+	// IsolationSpec Execution profile configuration map for the attempt's selected isolation class.
+	IsolationSpec *map[string]any `json:"isolation_spec,omitempty"`
+	JobId         string          `json:"job_id"`
+	ProfileId     string          `json:"profile_id"`
 
 	// Resources Admitted CPU, memory, and optional disk resource limits for this attempt.
 	Resources *struct {
@@ -826,8 +829,11 @@ type AttemptJob struct {
 		DiskBytes   *int64 `json:"disk_bytes,omitempty"`
 		MemoryBytes int64  `json:"memory_bytes"`
 	} `json:"resources,omitempty"`
-	SourceId          string `json:"source_id"`
-	ToolchainBindings *[]struct {
+
+	// RunnerImageMaxAgeDays Platform policy maximum allowed age in days for container runner images.
+	RunnerImageMaxAgeDays *int64 `json:"runner_image_max_age_days,omitempty"`
+	SourceId              string `json:"source_id"`
+	ToolchainBindings     *[]struct {
 		ComponentProbes *[]struct {
 			Component   AttemptJobToolchainBindingsComponentProbesComponent `json:"component"`
 			ProbeOutput string                                              `json:"probe_output"`
@@ -937,7 +943,10 @@ type Heartbeat struct {
 	// AsOfMs Optional Unix millisecond timestamp when PSI metrics were sampled.
 	AsOfMs         *int64 `json:"as_of_ms,omitempty"`
 	AvailableSlots int    `json:"available_slots"`
-	Capacity       struct {
+
+	// CachedImageDigests Optional bounded list of locally cached OCI image sha256 digests on this runner.
+	CachedImageDigests *[]string `json:"cached_image_digests,omitempty"`
+	Capacity           struct {
 		CpuMillis   int  `json:"cpu_millis"`
 		DiskBytes   *int `json:"disk_bytes,omitempty"`
 		MemoryBytes int  `json:"memory_bytes"`

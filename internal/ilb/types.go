@@ -58,12 +58,13 @@ type PSILimits struct {
 // required to sum to one: the weighted sum is normalized by its own total so
 // scores stay comparable when policy is reweighted.
 type Weights struct {
-	Fit      float64
-	Load     float64
-	Pressure float64
-	Latency  float64
-	Health   float64
-	Cost     float64
+	Fit       float64
+	Load      float64
+	Pressure  float64
+	Latency   float64
+	Health    float64
+	Cost      float64
+	WarmImage float64
 }
 
 // PolicyConfig is the complete Class-C policy surface for the ILB: every
@@ -171,7 +172,7 @@ func (p PolicyConfig) validateMagnitudes() error {
 		return fmt.Errorf("ucb1_mu must be >= 0, got %v", p.UCB1Mu)
 	}
 	w := p.Weights
-	if !nonnegativeFinite(w.Fit, w.Load, w.Pressure, w.Latency, w.Health, w.Cost) {
+	if !nonnegativeFinite(w.Fit, w.Load, w.Pressure, w.Latency, w.Health, w.Cost, w.WarmImage) {
 		return fmt.Errorf("weights must be >= 0, got %+v", w)
 	}
 	l := p.PSILimits
@@ -325,6 +326,7 @@ type SystemInput struct {
 	HandoffModes            []string
 	Capabilities            []string
 	ToolchainCapabilities   []ToolchainCapabilityInput
+	CachedImageDigests      []string
 	BudgetRef               string
 	BurstStartsRecent       int64
 	MaxBurstStartsPerMinute int64
@@ -340,6 +342,7 @@ type JobInput struct {
 	SourceClass          string
 	SourceInflight       int64
 	RequiredIsolation    string
+	RequiredImageDigest  string
 	RequiredCapabilities []string
 	RequiredToolchains   []ToolchainRequirementInput
 	HandoffMode          string
@@ -402,15 +405,15 @@ type Subscores struct {
 	Latency     int64
 	Health      int64
 	Cost        int64
+	WarmImage   int64
 	Exploration int64
 	TierPenalty int64
 	Base        int64
 }
 
-// Map materializes the 9-entry trace subscores map for wire and domain
-// encoding.
+// Map materializes the trace subscores map for wire and domain encoding.
 func (s Subscores) Map() map[string]int64 {
-	return map[string]int64{
+	m := map[string]int64{
 		"fit":          s.Fit,
 		"load":         s.Load,
 		"pressure":     s.Pressure,
@@ -421,6 +424,10 @@ func (s Subscores) Map() map[string]int64 {
 		"tier_penalty": s.TierPenalty,
 		"base":         s.Base,
 	}
+	if s.WarmImage != 0 {
+		m["warm_image"] = s.WarmImage
+	}
+	return m
 }
 
 // ScoredCandidate is ScorePool's output: the quantized score, the per-factor

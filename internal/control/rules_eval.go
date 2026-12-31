@@ -8,6 +8,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -224,6 +225,7 @@ func toILBSystemWithTelemetry(sys domain.System, tel redisstore.PoolSystemTeleme
 		HandoffModes:            modes,
 		Capabilities:            slices.Clone(sys.Capabilities),
 		ToolchainCapabilities:   toolchains,
+		CachedImageDigests:      slices.Clone(tel.CachedImageDigests),
 		PSI:                     tel.PSI,
 		Learn:                   tel.Learn,
 		BudgetRef:               budRef,
@@ -239,6 +241,22 @@ func jobResources(job domain.Job, profile domain.ExecutionProfile) domain.Resour
 	return profile.DefaultResources
 }
 
+func extractRequiredImageDigest(profile domain.ExecutionProfile, iso string) string {
+	if iso == "" || len(profile.SpecsByIsolation) == 0 {
+		return ""
+	}
+	spec := profile.SpecsByIsolation[iso]
+	raw, ok := spec["image"].(string)
+	if !ok {
+		return ""
+	}
+	_, digest, found := strings.Cut(strings.TrimSpace(raw), "@")
+	if !found || !strings.HasPrefix(digest, "sha256:") || len(digest) != len("sha256:")+64 {
+		return ""
+	}
+	return strings.ToLower(digest)
+}
+
 func toILBJob(job domain.Job, profile domain.ExecutionProfile) ilb.JobInput {
 	res := jobResources(job, profile)
 	ilbRes := ilb.Resources{CPUMillis: res.CPUMillis, MemoryBytes: res.MemoryBytes}
@@ -249,6 +267,7 @@ func toILBJob(job domain.Job, profile domain.ExecutionProfile) ilb.JobInput {
 	if len(profile.PreferredIsolationOrder) > 0 {
 		iso = profile.PreferredIsolationOrder[0]
 	}
+	reqImageDigest := extractRequiredImageDigest(profile, iso)
 	var bud string
 	if job.BudgetID != nil {
 		bud = *job.BudgetID
@@ -265,9 +284,10 @@ func toILBJob(job domain.Job, profile domain.ExecutionProfile) ilb.JobInput {
 		PoolID:             job.PoolID,
 		TenantID:           job.TenantID,
 		Priority:           job.Priority,
-		SourceClass:        job.TrustTier,
-		RequiredIsolation:  iso,
-		RequiredToolchains: requiredToolchains,
+		SourceClass:         job.TrustTier,
+		RequiredIsolation:   iso,
+		RequiredImageDigest: reqImageDigest,
+		RequiredToolchains:  requiredToolchains,
 		HandoffMode:        string(job.HandoffMode),
 		Resources:          ilbRes,
 		BudgetRef:          bud,
@@ -284,12 +304,13 @@ func toILBRule(r domain.Rule) ilb.RuleInput {
 	}
 	if len(r.Weights) > 0 {
 		out.WeightOverrides = &ilb.Weights{
-			Fit:      r.Weights["fit"],
-			Load:     r.Weights["load"],
-			Pressure: r.Weights["pressure"],
-			Latency:  r.Weights["latency"],
-			Health:   r.Weights["health"],
-			Cost:     r.Weights["cost"],
+			Fit:       r.Weights["fit"],
+			Load:      r.Weights["load"],
+			Pressure:  r.Weights["pressure"],
+			Latency:   r.Weights["latency"],
+			Health:    r.Weights["health"],
+			Cost:      r.Weights["cost"],
+			WarmImage: r.Weights["warm_image"],
 		}
 	}
 	if len(r.PsiThresholds) > 0 {

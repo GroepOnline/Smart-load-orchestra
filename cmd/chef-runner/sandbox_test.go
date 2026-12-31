@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime"
 	"github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
@@ -222,3 +223,66 @@ func TestLinuxSandboxMasksDPoPKeyPaths(t *testing.T) {
 		}
 	}
 }
+
+func TestMobyRootlessCLIRegistrationAndStartupProbe(t *testing.T) {
+	if goruntime.GOOS != "linux" {
+		t.Skip("moby-rootless requires Linux")
+	}
+	dir := t.TempDir()
+	sockPath := filepath.Join(dir, "rootless-docker.sock")
+
+	// 1. --moby-socket without --derive-job-command must fail validation.
+	if err := validateDerivationMode(derivationCLIInput{mobySocket: sockPath}); err == nil {
+		t.Fatal("expected --moby-socket without --derive-job-command to fail")
+	}
+
+	// 2. Rootful /var/run/docker.sock must be rejected.
+	rootfulIn := attemptCLIInput{
+		derivation: derivationCLIInput{
+			enabled:          true,
+			sandboxIsolation: "moby-rootless",
+			mobySocket:       "/var/run/docker.sock",
+		},
+	}
+	if _, _, err := buildSandboxRegistryFromCLI(rootfulIn); err == nil {
+		t.Fatal("expected rootful docker socket to be rejected")
+	}
+
+	// 3. Valid rootless socket registers moby-rootless driver.
+	validIn := attemptCLIInput{
+		derivation: derivationCLIInput{
+			enabled:           true,
+			workspaceRoot:     filepath.Join(dir, "ws"),
+			gitBaseURL:        filepath.Join(dir, "git"),
+			execEnvAllow:      "PATH",
+			repoMaterializeMS: 5000,
+			toolchainProbeMS:  1000,
+			sandboxIsolation:  "moby-rootless",
+			mobySocket:        sockPath,
+		},
+	}
+	reg, reqSandbox, err := buildSandboxRegistryFromCLI(validIn)
+	if err != nil {
+		t.Fatalf("buildSandboxRegistryFromCLI moby-rootless: %v", err)
+	}
+	if !reqSandbox || !reg.Supports("moby-rootless") {
+		t.Fatalf("expected moby-rootless support, req=%v", reqSandbox)
+	}
+
+	// 4. buildRunnerConfig fails fast on startup Probe when socket is unreachable.
+	client, err := runtime.NewNodeClient(runtime.NodeClientConfig{
+		Endpoints:        []string{"http://127.0.0.1:1"},
+		SystemID:         "sys_moby_probe",
+		Token:            "tok",
+		Version:          "test",
+		MaxResponseBytes: 65536,
+		RequestTimeout:   time.Second,
+	})
+	if err != nil {
+		t.Fatalf("NewNodeClient: %v", err)
+	}
+	if _, err := buildRunnerConfig(client, validIn); err == nil || !strings.Contains(err.Error(), "sandbox probe") {
+		t.Fatalf("buildRunnerConfig err=%v, want startup sandbox probe failure", err)
+	}
+}
+
