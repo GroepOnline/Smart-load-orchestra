@@ -102,15 +102,18 @@ import "time"
 func helper() {
 	time.Sleep((100 * time.Microsecond))
 	time.Sleep(time.Nanosecond)
+	time.Sleep(0.5 * time.Second)
+	time.Sleep(time.Second * (0.25))
+	time.Sleep(1.5 * time.Second)
 	time.Sleep(time.Minute)
 	time.Sleep(time.Hour)
 }
 `)
 	var out bytes.Buffer
 	if err := run([]string{"--root", root}, &out); err == nil {
-		t.Fatal("expected failure for microsecond/nanosecond sleeps")
+		t.Fatal("expected failure for sub-second sleeps")
 	}
-	if !strings.Contains(out.String(), "found 2 sub-second time.Sleep") {
+	if !strings.Contains(out.String(), "found 4 sub-second time.Sleep") {
 		t.Fatalf("unexpected output:\n%s", out.String())
 	}
 }

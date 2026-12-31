@@ -47,7 +47,7 @@ func (ms *multislotTestServer) now() time.Time {
 	return time.Now()
 }
 
-func newMultislotTestServer(t *testing.T, offerBuf int, leaseTTL time.Duration) (*multislotTestServer, *httptest.Server) {
+func newMultislotTestServer(t *testing.T, offerBuf int, leaseTTL time.Duration, opts ...func(*multislotTestServer)) (*multislotTestServer, *httptest.Server) {
 	t.Helper()
 	ms := &multislotTestServer{
 		completions:     make(map[string]Completion),
@@ -55,6 +55,9 @@ func newMultislotTestServer(t *testing.T, offerBuf int, leaseTTL time.Duration) 
 		leaseTTL:        leaseTTL,
 		completeNotify:  make(chan string, 16),
 		heartbeatNotify: make(chan recordedPSIHeartbeat, 64),
+	}
+	for _, opt := range opts {
+		opt(ms)
 	}
 	srv := httptest.NewServer(http.HandlerFunc(ms.serveHTTP))
 	t.Cleanup(srv.Close)
@@ -305,10 +308,11 @@ func TestDaemonFatalWorkerErrorUnblocksIdleOfferStream(t *testing.T) {
 
 func TestDaemonMultislotIsolatedSelfFenceAndGracefulDrain(t *testing.T) {
 	clk := newFakeTimerClock(time.Time{})
-	ms, srv := newMultislotTestServer(t, 8, 180*time.Millisecond)
-	ms.clock = clk
-	ms.goodRenews = newCountBarrier()
-	ms.failRenewFor = "att_fence_bad"
+	ms, srv := newMultislotTestServer(t, 8, 180*time.Millisecond, func(s *multislotTestServer) {
+		s.clock = clk
+		s.goodRenews = newCountBarrier()
+		s.failRenewFor = "att_fence_bad"
+	})
 
 	workDir := t.TempDir()
 	gateFile := filepath.Join(workDir, "release.gate")

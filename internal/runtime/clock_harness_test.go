@@ -189,25 +189,46 @@ func (c *fakeTimerClock) NewTicker(d time.Duration) runtimeTicker {
 }
 
 func (c *fakeTimerClock) WithTimeout(parent context.Context, d time.Duration) (context.Context, context.CancelFunc) {
-	deadline := c.Now().Add(d)
-	fctx := &fakeDeadlineContext{
-		parent:   parent,
-		deadline: deadline,
-		done:     make(chan struct{}),
-	}
 	if err := parent.Err(); err != nil {
+		fctx := &fakeDeadlineContext{
+			parent:   parent,
+			deadline: c.Now().Add(d),
+			done:     make(chan struct{}),
+		}
 		fctx.finish(err)
 		return fctx, func() {}
 	}
 	if d <= 0 {
+		fctx := &fakeDeadlineContext{
+			parent:   parent,
+			deadline: c.Now().Add(d),
+			done:     make(chan struct{}),
+		}
 		fctx.finish(context.DeadlineExceeded)
 		return fctx, func() {}
 	}
+	fctx := &fakeDeadlineContext{
+		parent: parent,
+		done:   make(chan struct{}),
+	}
+	c.mu.Lock()
+	deadline := c.now.Add(d)
+	fctx.deadline = deadline
+	timer := &fakeTimer{
+		clock:    c,
+		deadline: deadline,
+		fn: func() {
+			fctx.finish(context.DeadlineExceeded)
+		},
+		active: true,
+	}
+	c.timers = append(c.timers, timer)
+	c.notifyLocked()
+	c.mu.Unlock()
+	c.afterFuncCount.Inc()
+
 	stopParent := context.AfterFunc(parent, func() {
 		fctx.finish(parent.Err())
-	})
-	timer := c.AfterFunc(d, func() {
-		fctx.finish(context.DeadlineExceeded)
 	})
 	fctx.mu.Lock()
 	if fctx.err != nil {
@@ -453,4 +474,51 @@ func TestFakeTimerClockTimersTickersAndTimeout(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("fake timeout context did not expire")
 	}
+}
+
+func TestFakeTimerClockWithTimeoutDeadlineMatchesTimerUnderConcurrentAdvance(t *testing.T) {
+	clk := newFakeTimerClock(time.Time{})
+	stopAdvance := make(chan struct{})
+	advDone := make(chan struct{})
+	go func() {
+		defer close(advDone)
+		for {
+			select {
+			case <-stopAdvance:
+				return
+			default:
+				clk.Advance(time.Millisecond)
+			}
+		}
+	}()
+
+	for range 200 {
+		ctx, cancel := clk.WithTimeout(context.Background(), 50*time.Millisecond)
+		dl, ok := ctx.Deadline()
+		if !ok {
+			cancel()
+			close(stopAdvance)
+			<-advDone
+			t.Fatal("expected deadline from fakeTimerClock.WithTimeout")
+		}
+		clk.mu.Lock()
+		matched := !clk.now.Before(dl)
+		if !matched {
+			for _, tm := range clk.timers {
+				if tm.active && tm.deadline.Equal(dl) {
+					matched = true
+					break
+				}
+			}
+		}
+		clk.mu.Unlock()
+		cancel()
+		if !matched {
+			close(stopAdvance)
+			<-advDone
+			t.Fatalf("WithTimeout deadline %v diverged from scheduled timer", dl)
+		}
+	}
+	close(stopAdvance)
+	<-advDone
 }

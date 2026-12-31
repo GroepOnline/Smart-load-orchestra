@@ -67,6 +67,25 @@ var timeDurationUnits = map[string]time.Duration{
 	"Hour":        time.Hour,
 }
 
+func parseFloatLit(expr ast.Expr) (float64, bool) {
+	for {
+		paren, ok := expr.(*ast.ParenExpr)
+		if !ok {
+			break
+		}
+		expr = paren.X
+	}
+	lit, ok := expr.(*ast.BasicLit)
+	if !ok || lit.Kind != token.FLOAT {
+		return 0, false
+	}
+	v, err := strconv.ParseFloat(lit.Value, 64)
+	if err != nil {
+		return 0, false
+	}
+	return v, true
+}
+
 func evalDurationExpr(expr ast.Expr) (time.Duration, bool) {
 	switch e := expr.(type) {
 	case *ast.ParenExpr:
@@ -90,6 +109,14 @@ func evalDurationExpr(expr ast.Expr) (time.Duration, bool) {
 	case *ast.BinaryExpr:
 		if e.Op != token.MUL {
 			return 0, false
+		}
+		if factor, ok := parseFloatLit(e.X); ok {
+			dur, ok := evalDurationExpr(e.Y)
+			return time.Duration(float64(dur) * factor), ok
+		}
+		if factor, ok := parseFloatLit(e.Y); ok {
+			dur, ok := evalDurationExpr(e.X)
+			return time.Duration(float64(dur) * factor), ok
 		}
 		left, okL := evalDurationExpr(e.X)
 		right, okR := evalDurationExpr(e.Y)

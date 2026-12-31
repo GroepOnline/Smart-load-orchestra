@@ -14,7 +14,11 @@ GO_RACE_FLAG ?=
 endif
 COVERAGE_JOBS ?= 4
 SCOPED_COVERAGE_TEST_PKGS := ./cmd/chef-bridge ./cmd/chef-server ./internal/auth ./internal/bridge/... ./internal/control ./internal/domain ./internal/httpapi/control ./internal/nodeapi ./internal/redisstore ./internal/redistest ./internal/telemetryapi ./internal/workerlease ./internal/wsticket ./pkg/sdk
-SCOPED_COVERAGE_COVERPKG := ./cmd/chef-bridge,./cmd/chef-server,./internal/auth,./internal/bridge/...,./internal/control,./internal/domain,./internal/httpapi/control,./internal/nodeapi,./internal/redisstore,./internal/redistest,./internal/telemetryapi,./internal/workerlease,./internal/wsticket,./pkg/sdk,./pkg/sdk/control,./pkg/sdk/node,./pkg/sdk/telemetry
+SCOPED_COVERAGE_EXTRA_COVER_PKGS := ./pkg/sdk/control ./pkg/sdk/node ./pkg/sdk/telemetry
+SCOPED_COVERAGE_COMMA := ,
+SCOPED_COVERAGE_EMPTY :=
+SCOPED_COVERAGE_SPACE := $(SCOPED_COVERAGE_EMPTY) $(SCOPED_COVERAGE_EMPTY)
+SCOPED_COVERAGE_COVERPKG := $(subst $(SCOPED_COVERAGE_SPACE),$(SCOPED_COVERAGE_COMMA),$(strip $(SCOPED_COVERAGE_TEST_PKGS) $(SCOPED_COVERAGE_EXTRA_COVER_PKGS)))
 GOLANGCI_VERSION := 2.15.0
 GOLANGCI_BIN := .bin/golangci-lint-$(GOLANGCI_VERSION)
 GOLANGCI_CACHE := $(CURDIR)/.bin/golangci-lint-cache
@@ -83,7 +87,7 @@ coverage-profile:
 	@set -euo pipefail; \
 	  tmp="$$(mktemp -d)"; trap 'rm -rf "$$tmp"' EXIT; \
 	  mapfile -t scoped_pkgs < <(go list $(SCOPED_COVERAGE_TEST_PKGS)); \
-	  mapfile -t local_pkgs < <(comm -23 <(go list ./... | sort) <(printf '%s\n' "$${scoped_pkgs[@]}" ./pkg/sdk/control ./pkg/sdk/node ./pkg/sdk/telemetry | xargs go list | sort)); \
+	  mapfile -t local_pkgs < <(comm -23 <(go list ./... | sort) <(printf '%s\n' "$${scoped_pkgs[@]}" $(SCOPED_COVERAGE_EXTRA_COVER_PKGS) | xargs go list | sort)); \
 	  CGO_ENABLED=1 go test $(GO_RACE_FLAG) -p $(COVERAGE_JOBS) -count=1 -covermode=atomic -coverprofile="$$tmp/local.out" "$${local_pkgs[@]}"; \
 	  CGO_ENABLED=1 go test $(GO_RACE_FLAG) -p $(COVERAGE_JOBS) -count=1 -covermode=atomic -coverpkg="$(SCOPED_COVERAGE_COVERPKG)" -coverprofile="$$tmp/scoped.out" "$${scoped_pkgs[@]}"; \
 	  (cd third_party/auth-go && CGO_ENABLED=1 go test $(GO_RACE_FLAG) -p $(COVERAGE_JOBS) -count=1 -covermode=atomic -coverprofile="$$tmp/auth-go.out" ./...); \
