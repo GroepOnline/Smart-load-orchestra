@@ -165,7 +165,7 @@ func (s *jobGraphService) workflowConcurrencyDispatchAllowed(ctx context.Context
 	return false, workflowConcurrencyStateConflict("workflow concurrency occupancy does not contain the admitted job")
 }
 
-func (s *jobGraphService) activateCancellationAfterDispatch(ctx context.Context, jobID string) error {
+func (s *jobGraphService) activateCancellationAfterDispatch(ctx context.Context, jobID, attemptID string) error {
 	job, _, err := getEntity[domain.Job](ctx, s.svc, domain.KindJob, jobID)
 	if err != nil {
 		return err
@@ -176,7 +176,10 @@ func (s *jobGraphService) activateCancellationAfterDispatch(ctx context.Context,
 	if s.svc.deps.Attempts == nil {
 		return fmt.Errorf("control: cancellation activation after dispatch requires an attempt store")
 	}
-	_, err = s.svc.deps.Attempts.ActivateAttemptCancellation(ctx, job.PoolID, dispatchAttemptID(job.ID), job.ID, s.svc.deps.AttemptPin)
+	if attemptID == "" {
+		attemptID = s.svc.cancellationAttemptID(ctx, job.ID)
+	}
+	_, err = s.svc.deps.Attempts.ActivateAttemptCancellation(ctx, job.PoolID, attemptID, job.ID, s.svc.deps.AttemptPin)
 	return translateError(err)
 }
 

@@ -38,11 +38,12 @@ func dispatchTraceIDForGeneration(jobID string, generation int64) string {
 	return deterministicEntityID(domain.KindDecisionTrace, "dispatch", "trace", jobID, "gen", strconv.FormatInt(generation, 10))
 }
 
-func dispatchAttemptIDForGeneration(jobID string, generation int64) string {
+func dispatchAttemptIDForGeneration(jobID string, generation int64) (string, error) {
+	baseID := dispatchAttemptID(jobID)
 	if generation <= 0 {
-		return dispatchAttemptID(jobID)
+		return baseID, nil
 	}
-	return deterministicEntityID(domain.KindAttempt, "dispatch", "attempt", jobID, "gen", strconv.FormatInt(generation, 10))
+	return domain.DeterministicGenerationEntityID(domain.KindAttempt, baseID, generation, "dispatch", "attempt", jobID)
 }
 
 func isTransientCapacitySaturation(err error) bool {

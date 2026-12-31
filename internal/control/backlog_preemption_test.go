@@ -259,9 +259,12 @@ func TestGracefulPreemptionSelectsLowerPriorityVictimAndRespectsGuardrails(t *te
 	if err != nil || rep.Dispatched != 1 {
 		t.Fatalf("DrainPoolBacklog for victim gen 1: rep=%+v err=%v", rep, err)
 	}
-	gen1AttID := dispatchAttemptIDForGeneration(lowJob.ID, 1)
-	if gen1AttID == lowAttID {
-		t.Fatal("generation 1 attempt ID must differ from generation 0")
+	gen1AttID, err := dispatchAttemptIDForGeneration(lowJob.ID, 1)
+	if err != nil {
+		t.Fatalf("dispatchAttemptIDForGeneration: %v", err)
+	}
+	if gen1AttID <= lowAttID {
+		t.Fatalf("generation 1 attempt ID %q must sort strictly greater than generation 0 %q", gen1AttID, lowAttID)
 	}
 	if _, _, err := getEntity[domain.Attempt](ctx, h.svc, domain.KindAttempt, gen1AttID); err != nil {
 		t.Fatalf("expected victim generation-1 attempt %s to exist: %v", gen1AttID, err)
