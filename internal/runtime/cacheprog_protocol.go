@@ -1,13 +1,16 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"net"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -18,6 +21,7 @@ const (
 	cacheProgCmdPut           = "put"
 	cacheProgCmdClose         = "close"
 	cacheProgStdinDrainWindow = 100 * time.Millisecond
+	cacheProgCloseLineMax     = 256
 )
 
 // cacheProgRequest mirrors Go's cmd/go/internal/cacheprog.ProgRequest wire
@@ -74,6 +78,107 @@ func RunCacheProgClient(socketPath string, stdin io.Reader, stdout io.Writer) er
 	return runCacheProgClient(socketPath, stdin, stdout, cacheProgStdinDrainWindow)
 }
 
+type cacheProgCloseTracker struct {
+	src        io.Reader
+	buf        []byte
+	overflow   bool
+	closeFound atomic.Bool
+}
+
+func newCacheProgCloseTracker(src io.Reader) *cacheProgCloseTracker {
+	return &cacheProgCloseTracker{src: src}
+}
+
+func (t *cacheProgCloseTracker) closeSeen() bool {
+	return t.closeFound.Load()
+}
+
+func (t *cacheProgCloseTracker) Read(p []byte) (int, error) {
+	n, err := t.src.Read(p)
+	if n > 0 && !t.closeFound.Load() {
+		t.scan(p[:n])
+	}
+	return n, err
+}
+
+func (t *cacheProgCloseTracker) scan(chunk []byte) {
+	for len(chunk) > 0 {
+		nl := bytes.IndexByte(chunk, '\n')
+		if nl < 0 {
+			t.appendLinePart(chunk)
+			t.checkLineForClose()
+			return
+		}
+		t.appendLinePart(chunk[:nl])
+		t.checkLineForClose()
+		t.buf = t.buf[:0]
+		t.overflow = false
+		chunk = chunk[nl+1:]
+	}
+}
+
+func (t *cacheProgCloseTracker) checkLineForClose() {
+	if t.overflow || !bytes.Contains(t.buf, []byte(cacheProgCmdClose)) {
+		return
+	}
+	var req cacheProgRequest
+	if json.Unmarshal(t.buf, &req) == nil && req.Command == cacheProgCmdClose {
+		t.closeFound.Store(true)
+	}
+}
+
+func (t *cacheProgCloseTracker) appendLinePart(part []byte) {
+	if t.overflow {
+		return
+	}
+	if len(t.buf)+len(part) > cacheProgCloseLineMax {
+		t.buf = t.buf[:0]
+		t.overflow = true
+		return
+	}
+	t.buf = append(t.buf, part...)
+}
+
+func cancelStdinReader(stdin io.Reader) bool {
+	if d, ok := stdin.(interface{ SetReadDeadline(time.Time) error }); ok {
+		if err := d.SetReadDeadline(time.Unix(1, 0)); err == nil {
+			return true
+		}
+	}
+	if c, ok := stdin.(io.Closer); ok {
+		_ = c.Close()
+		return true
+	}
+	return false
+}
+
+func waitStdinCopy(done <-chan error, stdin io.Reader, drainWindow time.Duration, closeSeen, readOK bool) error {
+	if drainWindow <= 0 {
+		return normalizePostCloseWriteErr(<-done, closeSeen, readOK)
+	}
+	timer := time.NewTimer(drainWindow)
+	select {
+	case writeErr := <-done:
+		timer.Stop()
+		return normalizePostCloseWriteErr(writeErr, closeSeen, readOK)
+	case <-timer.C:
+	}
+	if cancelStdinReader(stdin) {
+		<-done
+	}
+	if closeSeen && readOK {
+		return nil
+	}
+	return errors.New("cache bridge closed before stdin copy finished")
+}
+
+func normalizePostCloseWriteErr(writeErr error, closeSeen, readOK bool) error {
+	if writeErr != nil && closeSeen && readOK && errors.Is(writeErr, net.ErrClosed) {
+		return nil
+	}
+	return writeErr
+}
+
 func runCacheProgClient(socketPath string, stdin io.Reader, stdout io.Writer, drainWindow time.Duration) error {
 	var dialer net.Dialer
 	conn, err := dialer.DialContext(context.Background(), "unix", socketPath)
@@ -82,9 +187,10 @@ func runCacheProgClient(socketPath string, stdin io.Reader, stdout io.Writer, dr
 	}
 	defer func() { _ = conn.Close() }()
 
+	tracker := newCacheProgCloseTracker(stdin)
 	done := make(chan error, 1)
 	go func() {
-		_, copyErr := io.Copy(conn, stdin)
+		_, copyErr := io.Copy(conn, tracker)
 		done <- copyErr
 		if uc, ok := conn.(*net.UnixConn); ok {
 			_ = uc.CloseWrite()
@@ -94,18 +200,7 @@ func runCacheProgClient(socketPath string, stdin io.Reader, stdout io.Writer, dr
 	_, readErr := io.Copy(stdout, conn)
 	_ = conn.Close()
 
-	var writeErr error
-	if drainWindow > 0 {
-		timer := time.NewTimer(drainWindow)
-		select {
-		case writeErr = <-done:
-			timer.Stop()
-		case <-timer.C:
-			writeErr = errors.New("cache bridge closed before stdin copy finished")
-		}
-	} else {
-		writeErr = <-done
-	}
+	writeErr := waitStdinCopy(done, stdin, drainWindow, tracker.closeSeen(), readErr == nil)
 	if readErr != nil {
 		if writeErr != nil {
 			return errors.Join(readErr, writeErr)

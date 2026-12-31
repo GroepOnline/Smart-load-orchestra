@@ -6,11 +6,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -317,17 +319,55 @@ func (b *RemoteCacheBridge) uploadRemote(task cacheUploadTask) {
 	b.telemetry.recordUpload(objSize+metaSize, max(clock.Now().Sub(started).Milliseconds(), 0))
 }
 
+func redactPresignedURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "<redacted-url>"
+	}
+	u.User = nil
+	u.RawQuery = ""
+	u.ForceQuery = false
+	u.Fragment = ""
+	u.RawFragment = ""
+	return u.String()
+}
+
+func sanitizeCacheTransferError(err error, rawURL string) error {
+	if err == nil {
+		return nil
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return &url.Error{
+			Op:  urlErr.Op,
+			URL: redactPresignedURL(urlErr.URL),
+			Err: sanitizeCacheTransferError(urlErr.Err, rawURL),
+		}
+	}
+	if rawURL != "" {
+		msg := err.Error()
+		redacted := redactPresignedURL(rawURL)
+		if strings.Contains(msg, rawURL) {
+			return errors.New(strings.ReplaceAll(msg, rawURL, redacted))
+		}
+		if parsed, parseErr := url.Parse(rawURL); parseErr == nil && parsed.RawQuery != "" && strings.Contains(msg, parsed.RawQuery) {
+			return errors.New(strings.ReplaceAll(msg, parsed.RawQuery, "<redacted>"))
+		}
+	}
+	return err
+}
+
 func (b *RemoteCacheBridge) httpGet(ctx context.Context, item PresignedCacheItem, maxBytes int64) ([]byte, bool, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, item.URL, nil)
 	if err != nil {
-		return nil, false, err
+		return nil, false, fmt.Errorf("remote cache GET invalid request URL %s", redactPresignedURL(item.URL))
 	}
 	for k, v := range item.Headers {
 		req.Header.Set(k, v)
 	}
 	res, err := b.client.Do(req)
 	if err != nil {
-		return nil, false, err
+		return nil, false, sanitizeCacheTransferError(err, item.URL)
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode == http.StatusNotFound {
@@ -343,7 +383,7 @@ func (b *RemoteCacheBridge) httpGet(ctx context.Context, item PresignedCacheItem
 	}
 	raw, err := io.ReadAll(io.LimitReader(res.Body, maxBytes+1))
 	if err != nil {
-		return nil, false, err
+		return nil, false, sanitizeCacheTransferError(err, item.URL)
 	}
 	if int64(len(raw)) > maxBytes {
 		return nil, false, fmt.Errorf("remote cache GET response exceeds %d bytes", maxBytes)
@@ -354,7 +394,7 @@ func (b *RemoteCacheBridge) httpGet(ctx context.Context, item PresignedCacheItem
 func (b *RemoteCacheBridge) httpPut(ctx context.Context, item PresignedCacheItem, body []byte) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, item.URL, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return fmt.Errorf("remote cache PUT invalid request URL %s", redactPresignedURL(item.URL))
 	}
 	req.ContentLength = int64(len(body))
 	for k, v := range item.Headers {
@@ -365,7 +405,7 @@ func (b *RemoteCacheBridge) httpPut(ctx context.Context, item PresignedCacheItem
 	}
 	res, err := b.client.Do(req)
 	if err != nil {
-		return err
+		return sanitizeCacheTransferError(err, item.URL)
 	}
 	_, _ = io.Copy(io.Discard, res.Body)
 	_ = res.Body.Close()

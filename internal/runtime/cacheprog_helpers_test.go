@@ -157,16 +157,16 @@ func TestRunCacheProgCommandAndClientDrainBranches(t *testing.T) {
 		t.Fatalf("runCacheProgClient zero drainWindow: %v", err)
 	}
 
-	// Cover drain timeout path when server closes while stdin blocks.
+	// Cover drain timeout path after a completed close exchange while stdin stays open:
+	// the exchange succeeded, so runCacheProgClient must exit cleanly without error.
 	pr, pw := io.Pipe()
 	defer func() { _ = pw.Close() }()
 	stdout.Reset()
 	go func() {
 		_, _ = pw.Write([]byte(in))
 	}()
-	err = runCacheProgClient(bridge.SocketPath(), pr, &stdout, 20*time.Millisecond)
-	if err == nil || !strings.Contains(err.Error(), "stdin copy") {
-		t.Fatalf("expected stdin drain timeout error, got %v", err)
+	if err := runCacheProgClient(bridge.SocketPath(), pr, &stdout, 20*time.Millisecond); err != nil {
+		t.Fatalf("expected nil after completed close exchange with open stdin, got %v", err)
 	}
 }
 

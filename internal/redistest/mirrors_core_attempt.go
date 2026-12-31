@@ -376,7 +376,7 @@ func parseCompleteMetrics(in *completeInput, measuredRaw, durationRaw string) *R
 	if in.logComplete != "" && in.logComplete != "true" && in.logComplete != "false" {
 		return ErrReply("ERR_BAD_LOG_COMPLETE")
 	}
-	return nil
+	return validateMirrorCacheTelemetry(in.cacheTelemetry)
 }
 
 func validateCompleteKeys(keys []string, sysID, aid string) *ReplyError {

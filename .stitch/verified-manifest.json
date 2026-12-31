@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "9d1c06328642ebf62524f08fa0b63fdd4b91fd96",
   "base_tree_sha": "69fa721684e4b3e1db3dd958070b75cc6f88323e",
-  "diff_digest_sha256": "9bde5ff6147176b58208b77d5fa4df6802f7b0c03d45fd2d307a87bb79f187bf",
+  "diff_digest_sha256": "2a0af4d42411f59607fbda0183f70468ef54029265693381bb67a81cf5cd40ab",
   "checks": [
     "verify-gate"
   ],
@@ -178,14 +178,24 @@
       "sha256": "b9bfdecee301194f1ea349183d835fb2c9b3b37e1fe73e58b752800cc1632136"
     },
     {
+      "path": "internal/redisstore/errors.go",
+      "status": "M",
+      "sha256": "c247059328962a153bb3940c51193997ba639b19d97672de90ac232224616455"
+    },
+    {
       "path": "internal/redisstore/lua/complete_attempt.lua",
       "status": "M",
-      "sha256": "453a2bcff7ca07e199ac68d21fe8582634145b0a47d38b811a1d1c8caf3e5c86"
+      "sha256": "6f6ae7188f537d641925ebdb4259af2543005fb5aa63845421f4ee21bb9d39fa"
     },
     {
       "path": "internal/redisstore/lua/pool_system_outcome_cas.lua",
       "status": "M",
       "sha256": "2df2d88a9026ca6307d0f8e8f48294c052fa602d4e391af920f0cebc857eca7a"
+    },
+    {
+      "path": "internal/redisstore/lua_lint_test.go",
+      "status": "M",
+      "sha256": "1a16097721c2d292c8ca69ba4c4e555d0d1ae6c8a02a896fb8519329a87651cd"
     },
     {
       "path": "internal/redisstore/pool_telemetry.go",
@@ -195,17 +205,17 @@
     {
       "path": "internal/redisstore/pool_telemetry_cache_test.go",
       "status": "A",
-      "sha256": "19fe875df3701f50223307487ff4cf12c6e39e6b69cd6ac3d234964a39944453"
+      "sha256": "492692430fee17577239a8ddeaeb8d703ee1226467b1ef0615c29807726874ca"
     },
     {
       "path": "internal/redisstore/store_lifecycle.go",
       "status": "M",
-      "sha256": "017a4eb4fe2d8a7f36f6efe3084ddc124baf8c7cd524df883a812f67a6d423ca"
+      "sha256": "785eda954480bb2ee303ac08b68749e3aa2d517eda20388bc72062f33aa8dcae"
     },
     {
       "path": "internal/redistest/mirrors_core_attempt.go",
       "status": "M",
-      "sha256": "3cef599bd785428124617c47a106bb2be02c8ffe5dd60a98fd80a3c91b04a9e0"
+      "sha256": "5a637266d171008eeaafabe94bff4d8448a4ae133a09b6c7c7964631cce420ec"
     },
     {
       "path": "internal/redistest/mirrors_core_budget.go",
@@ -215,7 +225,7 @@
     {
       "path": "internal/redistest/mirrors_core_reap_cancel.go",
       "status": "M",
-      "sha256": "3df7f0f68ee1667008319f5c8d8d2d13ec04b05dc42246f2562215d22c5ee9e1"
+      "sha256": "25ca185fb3fa130e17e3563f6bee92c6414000e154cfca9952f4ed5d3c21a4e2"
     },
     {
       "path": "internal/runtime/artifacts.go",
@@ -235,22 +245,22 @@
     {
       "path": "internal/runtime/cacheprog_helpers_test.go",
       "status": "A",
-      "sha256": "b9449d6a6cb0e32fd68959f47991c7f5ce51c750ad27091562d6e75283f9e254"
+      "sha256": "8bce0d4bcddcea46997bfec76dc3165c898a8d33de8e2286db4ed94445ccac91"
     },
     {
       "path": "internal/runtime/cacheprog_protocol.go",
       "status": "A",
-      "sha256": "3a0247480e1000bbed7b55e76746939c0b7a12be819c469aacb176d7fa90875e"
+      "sha256": "f09143358e8e947e9f5bc783818c83ec7666229166edb92b191b7ae2f7041e86"
     },
     {
       "path": "internal/runtime/cacheprog_remote.go",
       "status": "A",
-      "sha256": "879f3d4bc52c67075066604472e3e1f7ad2c78ff47c996aeb429bad4c6c33a0d"
+      "sha256": "7ecea21ff46ea60e0f802c078bb97c9d1bba5adf044083541fdbbbffc476763b"
     },
     {
       "path": "internal/runtime/cacheprog_security_test.go",
       "status": "A",
-      "sha256": "a430eeec339e1c109c1f782b5aab8a8b18fefa479901b767aeb033fcfb644a82"
+      "sha256": "c1166d0f0f964c06b8ca5c935605eef758a8662f37d7c79bedd0f2315b012668"
     },
     {
       "path": "internal/runtime/node.go",

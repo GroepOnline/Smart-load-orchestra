@@ -65,6 +65,15 @@ end
 if log_complete ~= '' and log_complete ~= 'true' and log_complete ~= 'false' then
   return redis.error_reply('ERR_BAD_LOG_COMPLETE')
 end
+if cache_telemetry ~= '' then
+  if #cache_telemetry > 4096 or cache_telemetry:match('^%s*{') == nil then
+    return redis.error_reply('ERR_BAD_CACHE_TELEMETRY')
+  end
+  local ok_ct, parsed_ct = pcall(cjson.decode, cache_telemetry)
+  if not ok_ct or type(parsed_ct) ~= 'table' then
+    return redis.error_reply('ERR_BAD_CACHE_TELEMETRY')
+  end
+end
 
 local base = strip_suffix(KEYS[1], ':ctr')
 if not base or not base:match('^%{[^{}]+%}$') or not sys_id or sys_id == '' or not aid or aid == ''

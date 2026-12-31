@@ -3,6 +3,7 @@ package redisstore
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -132,5 +133,67 @@ func TestCompleteAttemptCacheTelemetryIsAtomicAndImmutable(t *testing.T) {
 	// Conflicting cache telemetry on replay is rejected.
 	if err := env.store.CompleteAttemptWithCacheTelemetry(ctx, "p1", "s1", "a_cache_tel", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, nil, nil, `{"hits":1,"misses":9}`, "", Pin{}); !errors.Is(err, ErrAttemptState) {
 		t.Fatalf("conflicting replay err=%v, want ErrAttemptState", err)
+	}
+}
+
+func TestCompleteAttemptRejectsInvalidOrOversizedCacheTelemetry(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	env.seedSystem(t, "p1", "s1", "online")
+	env.seedAttempt(t, "p1", "a_bad_tel", "offered", "jit_ephemeral")
+	fence, _, err := env.claimWithTTL(ctx, "p1", "s1", "a_bad_tel", time.Second, "", Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	oversized := `{"pad":"` + strings.Repeat("x", maxCacheTelemetryJSONBytes) + `"}`
+	cases := []struct {
+		name string
+		raw  string
+	}{
+		{name: "malformed_json", raw: `{"hits":`},
+		{name: "json_array", raw: `[1,2,3]`},
+		{name: "json_string", raw: `"ok"`},
+		{name: "json_null", raw: `null`},
+		{name: "json_number", raw: `42`},
+		{name: "oversized", raw: oversized},
+	}
+
+	ctr, sys, att, leases, err := poolKeys("p1", "s1", "a_bad_tel")
+	if err != nil {
+		t.Fatal(err)
+	}
+	actions, err := PoolBudgetActionsKey("p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancelActions, err := PoolCancelActionsKey("p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range cases {
+		t.Run("store_"+tc.name, func(t *testing.T) {
+			err := env.store.CompleteAttemptWithCacheTelemetry(ctx, "p1", "s1", "a_bad_tel", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, nil, nil, tc.raw, "", Pin{})
+			if !errors.Is(err, ErrBadInput) {
+				t.Fatalf("store err=%v, want ErrBadInput", err)
+			}
+		})
+		t.Run("script_"+tc.name, func(t *testing.T) {
+			_, err := env.store.pin.Run(ctx, CompleteAttempt,
+				[]string{ctr, att, leases, sys, actions, cancelActions},
+				[]any{env.store.nowMs(), fence, "s1", "a_bad_tel", string(OutcomeSucceeded), "0", 1, string(domain.OutcomeClassPassed), "", "", "", "", tc.raw},
+				Pin{})
+			if err == nil || !strings.Contains(err.Error(), "ERR_BAD_CACHE_TELEMETRY") {
+				t.Fatalf("script err=%v, want ERR_BAD_CACHE_TELEMETRY", err)
+			}
+		})
+	}
+
+	if state, _ := env.attemptField(t, "p1", "a_bad_tel", "state"); state != "claimed" {
+		t.Fatalf("attempt state mutated to %q after rejected cache telemetry", state)
+	}
+	if tel, ok := env.attemptField(t, "p1", "a_bad_tel", "cache_telemetry"); ok || tel != "" {
+		t.Fatalf("rejected cache_telemetry persisted: ok=%v val=%q", ok, tel)
 	}
 }

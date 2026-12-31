@@ -2,10 +2,14 @@ package redisstore
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"strconv"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
+
+const maxCacheTelemetryJSONBytes = 4096
 
 // CancelOfferedAttempt atomically cancels a never-claimed offer owned by the
 // exact job. It returns the state after the atomic decision: terminal states
@@ -141,8 +145,25 @@ func validateCompletionEvidence(measuredUsage int64, measuredDurationMS *int64, 
 	return nil
 }
 
+func validateCacheTelemetryJSON(raw string) error {
+	if raw == "" {
+		return nil
+	}
+	if len(raw) > maxCacheTelemetryJSONBytes {
+		return ErrBadInput
+	}
+	var obj map[string]any
+	if err := json.Unmarshal([]byte(raw), &obj); err != nil || obj == nil {
+		return ErrBadInput
+	}
+	return nil
+}
+
 func (s *Store) completeAttempt(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, outcomeClass domain.OutcomeClass, reason string, executorDigest string, measuredUsage int64, measuredDurationMS *int64, logComplete *bool, cacheTelemetryJSON string, legacyBudgetID *string, pin Pin) error {
 	if err := validateCompletionEvidence(measuredUsage, measuredDurationMS, outcome, outcomeClass, executorDigest, legacyBudgetID); err != nil {
+		return err
+	}
+	if err := validateCacheTelemetryJSON(cacheTelemetryJSON); err != nil {
 		return err
 	}
 	ctr, sys, att, leases, err := poolKeys(poolID, sysID, attemptID)

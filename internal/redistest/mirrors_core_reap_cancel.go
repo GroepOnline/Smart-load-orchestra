@@ -1,10 +1,13 @@
 package redistest
 
 import (
+	"encoding/json"
 	"slices"
 	"strconv"
 	"strings"
 )
+
+const mirrorMaxCacheTelemetryBytes = 4096
 
 func mirrorReapLeases(f *Server, keys, args []string) (any, *ReplyError) {
 	n := len(keys) - 3
@@ -304,6 +307,20 @@ func mirrorCleanupCancellationPlaceholder(f *Server, keys, args []string) (any, 
 	}
 	delete(f.ZSets[keys[0]], aid)
 	return int64(1), nil
+}
+
+func validateMirrorCacheTelemetry(raw string) *ReplyError {
+	if raw == "" {
+		return nil
+	}
+	if len(raw) > mirrorMaxCacheTelemetryBytes {
+		return ErrReply("ERR_BAD_CACHE_TELEMETRY")
+	}
+	var obj map[string]any
+	if err := json.Unmarshal([]byte(raw), &obj); err != nil || obj == nil {
+		return ErrReply("ERR_BAD_CACHE_TELEMETRY")
+	}
+	return nil
 }
 
 func writeCompletedAttempt(att map[string]string, in completeInput) {

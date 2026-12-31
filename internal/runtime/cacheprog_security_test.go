@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -458,5 +459,181 @@ func TestRemoteCacheBridgePutWriteFailureDoesNotLeakHostPath(t *testing.T) {
 	metaLogs := logBuf.String()
 	if !strings.Contains(metaLogs, "local cache metadata write failed") || !strings.Contains(metaLogs, actionHex) || !strings.Contains(metaLogs, outputHex) || !strings.Contains(metaLogs, localDir) {
 		t.Fatalf("expected internal warning log with full context, got %q", metaLogs)
+	}
+}
+
+type signedURLPresignPlane struct {
+	baseURL string
+}
+
+func (p signedURLPresignPlane) PresignCacheBatch(_ context.Context, _ string, _ int64, items []CachePresignItem) (CachePresignBatchResponse, error) {
+	out := make([]PresignedCacheItem, len(items))
+	for i, item := range items {
+		out[i] = PresignedCacheItem{
+			Key:       item.Key,
+			Method:    item.Method,
+			URL:       p.baseURL + "/" + item.Key + "?X-Amz-Credential=AKIASECRETKEY&X-Amz-Signature=deadbeefsecret999#fragsecret",
+			ExpiresAt: time.Now().UTC().Add(5 * time.Minute),
+		}
+	}
+	return CachePresignBatchResponse{CacheStoreID: "csh_01JTESTREDACT0000000000001", Items: out}, nil
+}
+
+type urlErrorDoer struct{}
+
+func (urlErrorDoer) Do(req *http.Request) (*http.Response, error) {
+	return nil, &url.Error{
+		Op:  req.Method,
+		URL: req.URL.String(),
+		Err: context.DeadlineExceeded,
+	}
+}
+
+func TestRemoteCacheBridgeRedactsPresignedURLsInLogs(t *testing.T) {
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	bridge, err := StartRemoteCacheBridge(context.Background(), RemoteCacheBridgeConfig{
+		SocketPath:           filepath.Join(shortSocketDir(t), "redact.sock"),
+		LocalDir:             t.TempDir(),
+		AttemptID:            "att_redact",
+		FenceToken:           1,
+		Plane:                signedURLPresignPlane{baseURL: "https://cacheuser:cachepass@cas.example.test"},
+		HTTPClient:           urlErrorDoer{},
+		RequestTimeout:       time.Second,
+		MaxConcurrentUploads: 1,
+		UploadQueueSize:      4,
+		Logger:               logger,
+	})
+	if err != nil {
+		t.Fatalf("StartRemoteCacheBridge: %v", err)
+	}
+
+	actionID := []byte("0123456789abcdef")
+	outputID := []byte("fedcba9876543210")
+
+	// Trigger remote GET failure (fetchRemote).
+	resp := bridge.handleGet(cacheProgRequest{ID: 1, Command: cacheProgCmdGet, ActionID: actionID})
+	if !resp.Miss {
+		t.Fatalf("expected Miss on remote GET failure, got %+v", resp)
+	}
+
+	// Trigger remote PUT failure (uploadRemote) and drain workers.
+	putResp := bridge.handlePut(cacheProgRequest{ID: 2, Command: cacheProgCmdPut, ActionID: actionID, OutputID: outputID}, []byte("payload"))
+	if putResp.Err != "" {
+		t.Fatalf("expected local put to succeed despite remote upload error, got %q", putResp.Err)
+	}
+	_ = bridge.Close(2 * time.Second)
+
+	logs := logBuf.String()
+	for _, secret := range []string{"AKIASECRETKEY", "deadbeefsecret999", "X-Amz-Signature", "cacheuser:cachepass", "fragsecret", "?"} {
+		if strings.Contains(logs, secret) {
+			t.Fatalf("cache transfer warning log leaked sensitive URL component %q: %s", secret, logs)
+		}
+	}
+	if !strings.Contains(logs, "https://cas.example.test/gocache/v1/action/") {
+		t.Fatalf("expected redacted action URL in logs, got %s", logs)
+	}
+	if !strings.Contains(logs, "https://cas.example.test/gocache/v1/output/") {
+		t.Fatalf("expected redacted output URL in logs, got %s", logs)
+	}
+}
+
+type trackingPipeReader struct {
+	*os.File
+	readExited chan struct{}
+}
+
+func (r *trackingPipeReader) Read(p []byte) (int, error) {
+	n, err := r.File.Read(p)
+	if err != nil {
+		select {
+		case <-r.readExited:
+		default:
+			close(r.readExited)
+		}
+	}
+	return n, err
+}
+
+func TestRunCacheProgClientDoesNotLeakStdinGoroutineOnBridgeClose(t *testing.T) {
+	sockPath := filepath.Join(shortSocketDir(t), "no-leak.sock")
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatalf("listen unix: %v", err)
+	}
+	defer func() { _ = ln.Close() }()
+
+	go func() {
+		conn, acceptErr := ln.Accept()
+		if acceptErr != nil {
+			return
+		}
+		_, _ = conn.Write([]byte("{\"ID\":0,\"KnownCommands\":[\"get\",\"close\"]}\n"))
+		_ = conn.Close()
+	}()
+
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("os.Pipe: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = pr.Close()
+		_ = pw.Close()
+	})
+	tracker := &trackingPipeReader{File: pr, readExited: make(chan struct{})}
+	var stdout bytes.Buffer
+
+	err = runCacheProgClient(sockPath, tracker, &stdout, 20*time.Millisecond)
+	if err == nil {
+		t.Fatal("expected error when host closed socket before close command or stdin EOF")
+	}
+	select {
+	case <-tracker.readExited:
+	case <-time.After(time.Second):
+		t.Fatal("stdin copy goroutine remained blocked after runCacheProgClient returned")
+	}
+}
+
+func TestRunCacheProgClientSucceedsAfterCloseExchangeWhenStdinStaysOpen(t *testing.T) {
+	bridge, err := StartRemoteCacheBridge(context.Background(), RemoteCacheBridgeConfig{
+		SocketPath:           filepath.Join(shortSocketDir(t), "close-open.sock"),
+		LocalDir:             t.TempDir(),
+		AttemptID:            "att_close_open",
+		FenceToken:           1,
+		RequestTimeout:       2 * time.Second,
+		MaxConcurrentUploads: 1,
+		UploadQueueSize:      4,
+	})
+	if err != nil {
+		t.Fatalf("StartRemoteCacheBridge: %v", err)
+	}
+	defer func() { _ = bridge.Close(time.Second) }()
+
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("os.Pipe: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = pr.Close()
+		_ = pw.Close()
+	})
+	tracker := &trackingPipeReader{File: pr, readExited: make(chan struct{})}
+	var stdout bytes.Buffer
+
+	// Send a get + close exchange and intentionally keep pw open past the drain window.
+	if _, err := pw.Write([]byte(`{"ID":1,"Command":"get","ActionID":"YWJjZA=="}` + "\n" + `{"ID":2,"Command":"close"}` + "\n")); err != nil {
+		t.Fatalf("write requests: %v", err)
+	}
+
+	if err := runCacheProgClient(bridge.SocketPath(), tracker, &stdout, 20*time.Millisecond); err != nil {
+		t.Fatalf("expected successful close exchange with open stdin to return nil, got %v", err)
+	}
+	select {
+	case <-tracker.readExited:
+	case <-time.After(time.Second):
+		t.Fatal("stdin copy goroutine leaked after successful close exchange with open stdin")
+	}
+	if !strings.Contains(stdout.String(), `"ID":2`) {
+		t.Fatalf("expected close response in stdout, got %q", stdout.String())
 	}
 }
