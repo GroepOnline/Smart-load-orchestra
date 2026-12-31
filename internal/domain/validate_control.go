@@ -373,6 +373,7 @@ func validateRuleWeights(kind EntityKind, weights map[string]float64) error {
 	canonical := map[string]bool{
 		"fit": true, "load": true, "pressure": true,
 		"latency": true, "health": true, "cost": true,
+		"warm_image": true,
 	}
 	return validateCanonicalFloatMap(kind, "weights", weights, canonical, false)
 }

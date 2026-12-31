@@ -1,0 +1,226 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/GroepOnline/Smart-load-orchestra/tools/internal/deploy"
+)
+
+func TestDeployCLIHelpAndRenderACL(t *testing.T) {
+	t.Parallel()
+	var stdout, stderr bytes.Buffer
+	if rc := run([]string{"deploy", "--help"}, strings.NewReader(""), &stdout, &stderr); rc != 0 {
+		t.Fatalf("deploy --help rc=%d, stderr=%s", rc, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "assemble-manifest") || !strings.Contains(stdout.String(), "promote") {
+		t.Errorf("deploy usage missing expected actions:\n%s", stdout.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	aclPath := filepath.Join(repoRoot(t), "configs", "valkey-acl.json")
+	if rc := run([]string{"deploy", "render-acl", "--acl-config", aclPath}, strings.NewReader(""), &stdout, &stderr); rc != 0 {
+		t.Fatalf("deploy render-acl rc=%d, stderr=%s", rc, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "{tenant:exl}:lease:worker:node:*") {
+		t.Errorf("deploy render-acl output missing acl_exec node-plane grant:\n%s", stdout.String())
+	}
+}
+
+func TestDeployCLIAssembleManifestAndRenderEnv(t *testing.T) {
+	t.Parallel()
+	tmp := t.TempDir()
+	digestsDir := filepath.Join(tmp, "digests")
+	if err := os.MkdirAll(digestsDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	const (
+		repo    = "GroepOnline/Smart-load-orchestra"
+		tag     = "v0.40.0-m4"
+		version = "0.40.0-m4"
+		sha     = "2222222222222222222222222222222222222222"
+	)
+	for i, svc := range deploy.AllServices {
+		rec := deploy.ServiceDigestRecord{
+			Service:     svc,
+			ImageName:   "ghcr.io/groeponline/" + svc,
+			ImageDigest: "sha256:" + strings.Repeat(string(rune('a'+i)), 64),
+			Built:       true,
+			Tag:         tag,
+			Version:     version,
+			TargetSHA:   sha,
+		}
+		raw, err := json.Marshal(rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(digestsDir, svc+".json"), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	manifestPath := filepath.Join(tmp, "oci-images-manifest.json")
+	var stdout, stderr bytes.Buffer
+	rc := run([]string{
+		"deploy", "assemble-manifest",
+		"--input-dir", digestsDir,
+		"--output", manifestPath,
+		"--repo", repo,
+		"--tag", tag,
+		"--version", version,
+		"--target-sha", sha,
+	}, strings.NewReader(""), &stdout, &stderr)
+	if rc != 0 {
+		t.Fatalf("deploy assemble-manifest rc=%d, stderr=%s", rc, stderr.String())
+	}
+
+	bundleDir := filepath.Join(tmp, "staging-bundle")
+	stdout.Reset()
+	stderr.Reset()
+	rc = run([]string{
+		"deploy", "render-env",
+		"--repo-root", repoRoot(t),
+		"--manifest", manifestPath,
+		"--output-dir", bundleDir,
+		"--env", "staging",
+		"--color", "green",
+		"--dispatch-mode", "shadow",
+	}, strings.NewReader(""), &stdout, &stderr)
+	if rc != 0 {
+		t.Fatalf("deploy render-env rc=%d, stderr=%s", rc, stderr.String())
+	}
+	if _, err := os.Stat(filepath.Join(bundleDir, ".env")); err != nil {
+		t.Fatalf("expected rendered .env: %v", err)
+	}
+
+	stderr.Reset()
+	rc = run([]string{"deploy", "promote", "--manifest", manifestPath}, strings.NewReader(""), &stdout, &stderr)
+	if rc != 2 || !strings.Contains(stderr.String(), "--staging-report is required") {
+		t.Fatalf("expected rc=2 requiring --staging-report, got rc=%d stderr=%s", rc, stderr.String())
+	}
+
+	manifest, err := deploy.LoadManifest(manifestPath)
+	if err != nil {
+		t.Fatalf("load manifest: %v", err)
+	}
+	dryStagingPath := filepath.Join(tmp, "staging-dry.json")
+	writeJSONReport(t, dryStagingPath, deploy.RolloutReport{
+		SchemaVersion:       deploy.RolloutReportSchemaVersion,
+		Kind:                deploy.RolloutReportKind,
+		Environment:         deploy.EnvStaging,
+		DispatchMode:        deploy.DispatchShadow,
+		Repository:          manifest.Repository,
+		Tag:                 manifest.Tag,
+		Version:             manifest.Version,
+		TargetSHA:           manifest.TargetSHA,
+		Images:              manifest.Images,
+		AttestationsChecked: true,
+		DryRun:              true,
+	})
+	stderr.Reset()
+	if rc := run([]string{"deploy", "verify-staging", "--manifest", manifestPath, "--staging-report", dryStagingPath}, strings.NewReader(""), &stdout, &stderr); rc != 1 || !strings.Contains(stderr.String(), "dry-run") {
+		t.Fatalf("verify-staging must reject dry-run report, got rc=%d stderr=%s", rc, stderr.String())
+	}
+
+	liveStagingPath := filepath.Join(tmp, "staging-live.json")
+	writeJSONReport(t, liveStagingPath, deploy.RolloutReport{
+		SchemaVersion:       deploy.RolloutReportSchemaVersion,
+		Kind:                deploy.RolloutReportKind,
+		Environment:         deploy.EnvStaging,
+		DispatchMode:        deploy.DispatchShadow,
+		Repository:          manifest.Repository,
+		Tag:                 manifest.Tag,
+		Version:             manifest.Version,
+		TargetSHA:           manifest.TargetSHA,
+		PreviousColor:       deploy.ColorBlue,
+		ActiveColor:         deploy.ColorGreen,
+		Images:              manifest.Images,
+		AttestationsChecked: true,
+		ZeroDowntimeCutover: true,
+		StandbyProbes:       []deploy.ProbeResult{{Name: "chef-server-readyz", URL: "http://127.0.0.1:18801/readyz", StatusCode: 200, Passed: true}},
+		PostCutoverProbes:   []deploy.ProbeResult{{Name: "live-cutover-readyz", URL: "http://127.0.0.1:18799/readyz", StatusCode: 200, Passed: true}},
+	})
+	stdout.Reset()
+	stderr.Reset()
+	if rc := run([]string{"deploy", "verify-staging", "--manifest", manifestPath, "--staging-report", liveStagingPath}, strings.NewReader(""), &stdout, &stderr); rc != 0 {
+		t.Fatalf("verify-staging failed on live report: rc=%d stderr=%s", rc, stderr.String())
+	}
+
+	dryProdPath := filepath.Join(tmp, "prod-dry.json")
+	writeJSONReport(t, dryProdPath, deploy.RolloutReport{
+		SchemaVersion:       deploy.RolloutReportSchemaVersion,
+		Kind:                deploy.RolloutReportKind,
+		Environment:         deploy.EnvProduction,
+		DispatchMode:        deploy.DispatchActive,
+		Repository:          manifest.Repository,
+		Tag:                 manifest.Tag,
+		Version:             manifest.Version,
+		TargetSHA:           manifest.TargetSHA,
+		Images:              manifest.Images,
+		AttestationsChecked: true,
+		DryRun:              true,
+	})
+	stderr.Reset()
+	if rc := run([]string{"deploy", "verify-production", "--manifest", manifestPath, "--report", dryProdPath}, strings.NewReader(""), &stdout, &stderr); rc != 1 || !strings.Contains(stderr.String(), "dry-run") {
+		t.Fatalf("verify-production must reject dry-run report, got rc=%d stderr=%s", rc, stderr.String())
+	}
+}
+
+func writeJSONReport(t *testing.T, path string, report deploy.RolloutReport) {
+	t.Helper()
+	raw, err := json.Marshal(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDeployCLIValidationAndOutputPaths(t *testing.T) {
+	t.Parallel()
+	var stdout, stderr bytes.Buffer
+
+	if rc := run([]string{"deploy"}, strings.NewReader(""), &stdout, &stderr); rc != 2 {
+		t.Errorf("deploy with no args rc=%d, want 2", rc)
+	}
+	if rc := run([]string{"deploy", "unknown-action"}, strings.NewReader(""), &stdout, &stderr); rc != 2 {
+		t.Errorf("deploy unknown-action rc=%d, want 2", rc)
+	}
+	if rc := run([]string{"deploy", "verify-images"}, strings.NewReader(""), &stdout, &stderr); rc != 2 {
+		t.Errorf("deploy verify-images missing --manifest rc=%d, want 2", rc)
+	}
+	if rc := run([]string{"deploy", "verify-images", "--manifest", filepath.Join(t.TempDir(), "missing.json")}, strings.NewReader(""), &stdout, &stderr); rc != 1 {
+		t.Errorf("deploy verify-images missing file rc=%d, want 1", rc)
+	}
+
+	tmp := t.TempDir()
+	aclOut := filepath.Join(tmp, "nested", "users.acl")
+	aclPath := filepath.Join(repoRoot(t), "configs", "valkey-acl.json")
+	stdout.Reset()
+	stderr.Reset()
+	if rc := run([]string{"deploy", "render-acl", "--acl-config", aclPath, "--output", aclOut}, strings.NewReader(""), &stdout, &stderr); rc != 0 {
+		t.Fatalf("deploy render-acl --output rc=%d, stderr=%s", rc, stderr.String())
+	}
+	if _, err := os.Stat(aclOut); err != nil {
+		t.Fatalf("expected rendered users.acl at %s: %v", aclOut, err)
+	}
+
+	if rc := run([]string{"deploy", "assemble-manifest"}, strings.NewReader(""), &stdout, &stderr); rc != 2 {
+		t.Errorf("deploy assemble-manifest missing flags rc=%d, want 2", rc)
+	}
+	if rc := run([]string{"deploy", "render-env"}, strings.NewReader(""), &stdout, &stderr); rc != 2 {
+		t.Errorf("deploy render-env missing flags rc=%d, want 2", rc)
+	}
+	if rc := run([]string{"deploy", "rollout"}, strings.NewReader(""), &stdout, &stderr); rc != 2 {
+		t.Errorf("deploy rollout missing --manifest rc=%d, want 2", rc)
+	}
+	if rc := run([]string{"deploy", "verify-staging"}, strings.NewReader(""), &stdout, &stderr); rc != 2 {
+		t.Errorf("deploy verify-staging missing flags rc=%d, want 2", rc)
+	}
+}

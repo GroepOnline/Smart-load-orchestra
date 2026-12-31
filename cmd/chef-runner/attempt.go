@@ -34,6 +34,11 @@ type derivationCLIInput struct {
 	sandboxToolchainRoots                string
 	localCacheRoot                       string
 	localCacheQuotaBytes                 int64
+	mobySocket, mobyTrustedRootFile      string
+	mobyAttestationDir, mobySeccompFile  string
+	mobyExpectedIssuer, mobyExpectedRepo string
+	mobyExpectedWorkflow                 string
+	mobyMaxCachedImages                  int
 }
 
 type attemptCLIInput struct {
@@ -117,9 +122,21 @@ func buildRunnerConfig(client *runtime.NodeClient, in attemptCLIInput) (runtime.
 		Clock:          runnerClock{},
 	}
 	if in.derivation.enabled {
-		prepare, err := jobImpactPrepareFromAttemptCLI(client, in)
+		prepare, sandboxReg, err := jobImpactPrepareFromAttemptCLI(client, in)
 		if err != nil {
 			return runtime.RunnerConfig{}, err
+		}
+		if sandboxReg != nil {
+			probeCtx, cancel := context.Background(), func() {}
+			if timeout := runnerTokenRequestTimeout(in.policy); timeout > 0 {
+				probeCtx, cancel = context.WithTimeout(probeCtx, timeout)
+			}
+			err = sandboxReg.Probe(probeCtx)
+			cancel()
+			if err != nil {
+				return runtime.RunnerConfig{}, fmt.Errorf("sandbox probe: %w", err)
+			}
+			runnerConfig.CachedImages = sandboxReg.CachedImageDigests
 		}
 		runnerConfig.Command = nil
 		runnerConfig.Prepare = prepare
