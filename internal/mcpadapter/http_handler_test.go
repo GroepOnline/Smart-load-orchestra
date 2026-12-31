@@ -239,6 +239,53 @@ func TestHTTPHandlerSecurityAndDPoP(t *testing.T) {
 	})
 }
 
+func TestHTTPHandlerResponseOverflow(t *testing.T) {
+	controlMux := http.NewServeMux()
+	controlMux.HandleFunc("GET /v1/control/whoami", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(bytes.Repeat([]byte("x"), 2048))
+	})
+	authenticator := auth.AuthenticatorFunc(func(_ context.Context, _ *http.Request, _ string) (*auth.Principal, error) {
+		return &auth.Principal{Subject: "agent-1", Scopes: []string{"control:read"}, Method: auth.MethodLocalJWT}, nil
+	})
+	scopes := defaultScopePolicy()
+	handler, err := NewHTTPHandler(HTTPConfig{
+		Server:           NewServer(ServerConfig{Version: "test", Scopes: scopes}),
+		Authenticator:    authenticator,
+		ControlHandler:   controlMux,
+		Scopes:           scopes,
+		MaxResponseBytes: 1024,
+	})
+	if err != nil {
+		t.Fatalf("NewHTTPHandler: %v", err)
+	}
+	for _, tc := range []struct {
+		name     string
+		tool     string
+		wantCode string
+	}{
+		{"response overflow", "whoami", errCodeResponseTooLarge},
+		{"unmounted telemetry", "get_telemetry_overview", errCodeTelemetryUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "https://orchestra.chefgroep.online/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"`+tc.tool+`"}}`))
+			req.Header.Set("Authorization", "Bearer tok-1")
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200", rec.Code)
+			}
+			sc := decodeJSONMap(t, rec.Body.Bytes())["result"].(map[string]any)["structuredContent"].(map[string]any)
+			if sc["code"] != tc.wantCode || sc["retryable"] != false {
+				t.Fatalf("unexpected payload: %v", sc)
+			}
+			if strings.TrimSpace(sc["hint"].(string)) == "" {
+				t.Fatalf("expected recovery hint: %v", sc)
+			}
+		})
+	}
+}
+
 func TestNewHTTPHandlerValidation(t *testing.T) {
 	srv := NewServer(ServerConfig{})
 	authFn := auth.AuthenticatorFunc(func(context.Context, *http.Request, string) (*auth.Principal, error) { return nil, nil })

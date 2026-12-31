@@ -67,6 +67,7 @@ type ServerConfig struct {
 	Version          string
 	Scopes           authz.ScopePolicy
 	DefaultRequestFn RequestFunc
+	ReadOnly         bool
 }
 
 // Server implements JSON-RPC 2.0 initialize, ping, tools/list, and tools/call
@@ -77,6 +78,7 @@ type Server struct {
 	tools            []ToolDef
 	byName           map[string]ToolDef
 	defaultRequestFn RequestFunc
+	readOnly         bool
 }
 
 // NewServer constructs an MCP Server with all Orchestra control and telemetry tools.
@@ -92,12 +94,14 @@ func NewServer(cfg ServerConfig) *Server {
 	s := &Server{
 		version:          ver,
 		scopes:           scopes,
-		byName:           make(map[string]ToolDef, 48),
+		byName:           make(map[string]ToolDef, 64),
 		defaultRequestFn: cfg.DefaultRequestFn,
+		readOnly:         cfg.ReadOnly,
 	}
 	s.registerTools(jobTools())
 	s.registerTools(scheduleTools())
 	s.registerTools(systemAndLeaseTools())
+	s.registerTools(registrationTools())
 	s.registerTools(governanceTools())
 	s.registerTools(telemetryTools())
 	return s
@@ -198,7 +202,16 @@ func (s *Server) handleInitialize(id any, params map[string]any) map[string]any 
 			"name":    serverName,
 			"version": s.version,
 		},
+		"instructions": s.serverInstructions(),
 	})
+}
+
+func (s *Server) serverInstructions() string {
+	base := "Smart-load-orchestra MCP server exposes Control and Telemetry plane tools. Prefer read-only inspection tools before mutating state. Supply strong ETag preconditions (if_match: \"rev-<n>\") and idempotency_key on updates/approvals, and obtain an approval_id before guarded actions such as systems:delete or dlq:replay."
+	if s.readOnly {
+		return base + " This session is running in read-only mode: only read tools are exposed and mutating tool calls are rejected."
+	}
+	return base
 }
 
 func (s *Server) handleToolsList(id any, callAuth *CallAuth) map[string]any {
@@ -211,6 +224,7 @@ func (s *Server) handleToolsList(id any, callAuth *CallAuth) map[string]any {
 			"name":        tool.Name,
 			"description": tool.Description,
 			"inputSchema": tool.InputSchema,
+			"annotations": tool.Annotations,
 		})
 	}
 	return rpcResult(id, map[string]any{"tools": list})
@@ -228,6 +242,14 @@ func (s *Server) handleToolsCall(ctx context.Context, id any, params map[string]
 	tool, ok := s.byName[name]
 	if !ok {
 		return rpcError(id, codeInvalidParams, fmt.Sprintf("unknown tool %q", name))
+	}
+	if s.readOnly && tool.Scope != ScopeRead {
+		return rpcResult(id, toolErrorResult(buildToolErrorPayload(
+			errCodeReadOnlyMode,
+			fmt.Sprintf("tool %q is disabled because the MCP server is running in read-only mode", tool.Name),
+			false,
+			"Restart 'chef-cli mcp' without --read-only to enable mutating tools.",
+		)))
 	}
 	if !s.toolAllowed(tool, callAuth) {
 		return rpcResult(id, toolErrorResult(map[string]any{
@@ -252,10 +274,7 @@ func (s *Server) handleToolsCall(ctx context.Context, id any, params map[string]
 		if backend, ok := errors.AsType[*backendHTTPError](callErr); ok {
 			return rpcResult(id, toolErrorResult(backend.toPayload()))
 		}
-		return rpcResult(id, toolErrorResult(map[string]any{
-			"code":   "tool_error",
-			"detail": "tool execution failed",
-		}))
+		return rpcResult(id, toolErrorResult(classifyToolError(callErr)))
 	}
 	return rpcResult(id, toolSuccessResult(result))
 }

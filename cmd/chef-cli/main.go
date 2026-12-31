@@ -434,6 +434,9 @@ func mcpCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 	fs.SetOutput(stderr)
 	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
 	telemetryEndpoint := fs.String("telemetry-endpoint", "", "telemetry plane base URL (env "+envTelemetryEndpoint+"; falls back to control endpoint)")
+	readOnly := fs.Bool("read-only", false, "expose only read-only MCP tools and reject mutating calls")
+	doctor := fs.Bool("doctor", false, "verify endpoints, credentials, /v1/control/whoami, and telemetry reachability")
+	printConfig := fs.Bool("print-config", false, "print an MCP host JSON config snippet and exit")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
 			return nil
@@ -444,40 +447,38 @@ func mcpCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 		return fmt.Errorf("mcp does not accept positional arguments: %v", fs.Args())
 	}
 	controlEP, err := resolveEndpoint(*endpoint)
-	if err != nil {
+	if err != nil && !*printConfig {
 		return err
 	}
-	rawTelemetry := *telemetryEndpoint
-	if rawTelemetry == "" {
-		rawTelemetry = os.Getenv(envTelemetryEndpoint)
-	}
 	telemetryEP := controlEP
-	if rawTelemetry != "" {
-		telemetryEP, err = validateEndpointURL("telemetry", rawTelemetry)
+	if raw := strings.TrimSpace(*telemetryEndpoint); raw != "" {
+		telemetryEP, err = validateEndpointURL("telemetry", raw)
+	} else if raw = strings.TrimSpace(os.Getenv(envTelemetryEndpoint)); raw != "" {
+		telemetryEP, err = validateEndpointURL("telemetry", raw)
+	}
+	if err != nil && !*printConfig {
+		return err
+	}
+	cfg := mcpadapter.CLIRunConfig{
+		Version: cliVersion(), ControlEndpoint: controlEP, TelemetryEndpoint: telemetryEP,
+		ReadOnly: *readOnly, Doctor: *doctor, PrintConfig: *printConfig, Stdin: stdin, Stdout: stdout,
+	}
+	if !*printConfig {
+		client, err := httpclient.New("cli", cliVersion())
 		if err != nil {
-			return err
+			return fmt.Errorf("init http client: %w", err)
 		}
+		ts, err := cliTokenSource(ctx)
+		if err != nil {
+			return fmt.Errorf("init auth token source: %w", err)
+		}
+		cfg.TokenSource = ts
+		cfg.RequestFn = mcpadapter.NewRemoteRequestFunc(mcpadapter.RemoteRequestConfig{
+			Client: client, TokenSource: ts, ControlEndpoint: controlEP, TelemetryEndpoint: telemetryEP, ReadBody: readBody,
+			WrapTransportErr: func(method, usedToken string, err error) error {
+				return &transportError{msg: fmt.Sprintf("%s request failed: %s", method, redactCredentialWith(ts, err.Error(), usedToken)), cause: sanitizedTransportCause(err)}
+			},
+		})
 	}
-	client, err := httpclient.New("cli", cliVersion())
-	if err != nil {
-		return fmt.Errorf("init http client: %w", err)
-	}
-	ts, err := cliTokenSource(ctx)
-	if err != nil {
-		return fmt.Errorf("init auth token source: %w", err)
-	}
-	reqFn := mcpadapter.NewRemoteRequestFunc(mcpadapter.RemoteRequestConfig{
-		Client:            client,
-		TokenSource:       ts,
-		ControlEndpoint:   controlEP,
-		TelemetryEndpoint: telemetryEP,
-		ReadBody:          readBody,
-		WrapTransportErr: func(method, usedToken string, err error) error {
-			return &transportError{
-				msg:   fmt.Sprintf("%s request failed: %s", method, redactCredentialWith(ts, err.Error(), usedToken)),
-				cause: sanitizedTransportCause(err),
-			}
-		},
-	})
-	return mcpadapter.NewServer(mcpadapter.ServerConfig{Version: cliVersion(), DefaultRequestFn: reqFn}).ServeStdio(ctx, stdin, stdout)
+	return mcpadapter.RunCLIMCP(ctx, cfg)
 }

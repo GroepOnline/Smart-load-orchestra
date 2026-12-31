@@ -15,7 +15,7 @@ Binaries:
 | `cmd/chef-runner` | Job runner; supports host enrollment (`--enroll`), continuous daemon (`--daemon`), one-shot execution (`--run-next`, `--run-attempt`), and host/policy probes (`--check-psi`, `--validate-timers`) with M4 runtime, telemetry, and atomic dispatch placement wired via `#93`/`#106` |
 | `cmd/chef-bridge` | Bridge adapter with dry-run/canary inspection, explicit `dispatch-admission` and HMAC-verified `serve-webhook` ingress; the control plane remains the authoritative dispatcher |
 | `cmd/chef-relay` | Headless webhook relay worker; bridges sharded Valkey outbox events (`{ev:<shard>}`) into Valkey Streams (`{ev:<shard>}:stream`) consumer groups, delivers Standard Webhooks v1 signed payloads, isolates retryable failures in per-subscription DLQs (`{dlq:<subId>}`), and serves only `/healthz`, `/readyz`, and `/metrics`. Flags/env: `--config` (`CHEF_RELAY_CONFIG`, default `configs/relay.json`), `--listen` (`CHEF_LISTEN_ADDR`; empty validates config and exits), `--consumer` (`CHEF_RELAY_CONSUMER`), `--log-level` (`CHEF_LOG_LEVEL`); Valkey/secret env: `CHEF_REDIS_ADDR` or `CHEF_REDIS_CLUSTER_ADDRS`, `CHEF_REDIS_TLS_ENABLED`, `CHEF_REDIS_ACL_USER`, `CHEF_REDIS_ACL_PASSWORD`, `CHEF_REDIS_READINESS_TIMEOUT_MS`, `CHEF_SECRET_FILE_ROOT` |
-| `cmd/chef-cli` | Headless operator CLI with `version`, `login`, `logout`, `auth`, `whoami`, `apply`, `validate`, `validate-bootstrap`, `migrate-config`, `import-ci-runners`, `insight`, `register-toolchains`, `health`, `ready`, `job`, `attempt`, `system`, `enrollment`, `approval`, `logs`, `overview`, `events`, `artifacts`, `dlq`, `export-config`, `import-config` and `meta` commands; `insight` aggregates CI failures, Alertmanager alerts, Sentry issues and structured error logs into deduplicated GitHub issues (`docs/runbooks/error-to-insight.md`) |
+| `cmd/chef-cli` | Headless operator CLI with `version`, `login`, `logout`, `auth`, `whoami`, `apply`, `validate`, `validate-bootstrap`, `migrate-config`, `import-ci-runners`, `insight`, `register-toolchains`, `health`, `ready`, `job`, `attempt`, `system`, `enrollment`, `approval`, `logs`, `overview`, `events`, `artifacts`, `dlq`, `export-config`, `import-config`, `mcp`, and `meta` commands; `insight` aggregates CI failures, Alertmanager alerts, Sentry issues and structured error logs into deduplicated GitHub issues (`docs/runbooks/error-to-insight.md`) |
 
 Primary store is Valkey 9.x (Redis 7.2+/8.2+ compatible; Redis 8.0 is avoided —
 EOL 1 Dec 2026). All policy, thresholds, timers and limits live as data (Class C);
@@ -206,6 +206,26 @@ or pass `--bootstrap-write` for idempotent first-boot persistence),
 `CHEF_SECRET_FILE_ROOT`. Everything else is Class C data, seeded from
 `configs/bootstrap/` (and `configs/relay.json` for the relay worker) and stored
 in Valkey.
+
+## MCP server (`chef-cli mcp`)
+
+`chef-cli mcp` exposes Smart-load-orchestra's Control and Telemetry plane tools over MCP `2025-06-18` JSON-RPC 2.0 stdio with typed error classification, safety annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`), and operator guardrails:
+
+```bash
+# Verify endpoints, credentials, /v1/control/whoami, and telemetry reachability
+chef-cli mcp --doctor
+
+# Print a ready-to-use MCP host configuration snippet (never contains secrets)
+chef-cli mcp --print-config --read-only
+
+# Start a read-only stdio MCP session (exposes only ScopeRead tools; rejects writes)
+chef-cli mcp --read-only
+
+# Start a full stdio MCP session (control + telemetry tools)
+chef-cli mcp
+```
+
+Full setup, split-plane flags (`--endpoint`, `--telemetry-endpoint`), and safety modes are documented in [`docs/runbooks/operator-cli.md`](docs/runbooks/operator-cli.md#mcp-server-ai-operator-interface).
 
 ## SDKs
 

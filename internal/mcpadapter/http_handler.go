@@ -322,7 +322,7 @@ func (h *HTTPHandler) inProcessDispatch(principal *auth.Principal) RequestFunc {
 				return APIResponse{
 					StatusCode: http.StatusServiceUnavailable,
 					Headers:    make(http.Header),
-					Body:       []byte(`{"code":"telemetry_unavailable","detail":"telemetry plane is not mounted on this server"}`),
+					Body:       []byte(`{"code":"telemetry_unavailable","detail":"telemetry plane is not mounted on this server","retryable":false,"hint":"Enable the telemetry plane on chef-server (--planes=control,telemetry) or configure CHEF_TELEMETRY_ENDPOINT."}`),
 				}, nil
 			}
 			targetHandler = h.telemetryHandler
@@ -347,7 +347,7 @@ func (h *HTTPHandler) inProcessDispatch(principal *auth.Principal) RequestFunc {
 		rec := newBoundedResponseWriter(h.maxResponseBytes)
 		targetHandler.ServeHTTP(rec, httpReq)
 		if rec.overflowed {
-			return APIResponse{}, errors.New("backend response exceeds configured byte limit")
+			return APIResponse{}, ErrResponseTooLarge
 		}
 		return APIResponse{
 			StatusCode: rec.status,

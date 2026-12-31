@@ -554,3 +554,45 @@ chef-cli import-config --file <file> --if-match rev-<revision>
 ```
 
 Import remains a control-plane mutation and requires write authorization. Use `--dry-run` to validate without persisting. Host and fleet placement stay external deployment data; this CLI only validates and inspects orchestrator state.
+
+## MCP server (AI operator interface)
+
+`chef-cli mcp` runs a local stdio Model Context Protocol (`2025-06-18`) adapter over Smart-load-orchestra's Control and Telemetry APIs. Every tool declares MCP safety annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`), `initialize` emits operator instructions, and non-HTTP failures return typed, redacted error codes (`auth_error`, `timeout`, `network_error`, `response_too_large`, `telemetry_unavailable`, `read_only_mode`, `tool_error`) with `retryable` and `hint` fields.
+
+### Preflight diagnostics (`--doctor`)
+
+Before connecting an MCP host, verify endpoint configuration, credential acquisition, `/v1/control/whoami` identity/scopes, and `/v1/telemetry/overview` reachability:
+
+```sh
+chef-cli mcp --doctor
+chef-cli mcp --doctor --endpoint https://orchestra.chefgroep.online --telemetry-endpoint https://telemetry.chefgroep.online
+```
+
+`--doctor` prints a structured JSON readiness report without ever printing raw tokens or secrets, and exits non-zero if any required check fails.
+
+### Read-only mode (`--read-only`)
+
+For production triage or untrusted AI host sessions, launch stdio in read-only mode:
+
+```sh
+chef-cli mcp --read-only
+```
+
+In `--read-only` mode, `tools/list` exposes only `ScopeRead` inspection tools (such as `whoami`, `list_jobs`, `list_systems`, `list_registrations`, `list_active_attempts`, `list_attempt_artifacts`, `download_attempt_artifact`, `list_ilb_insights`, and `list_audit_logs`) and any direct `tools/call` against a write or approve tool is rejected with `code: "read_only_mode"`.
+
+### Host configuration snippet (`--print-config`)
+
+Generate a secret-free MCP host JSON configuration block (suitable for Claude Desktop, Cursor, or other stdio MCP hosts):
+
+```sh
+chef-cli mcp --print-config --read-only --endpoint https://orchestra.chefgroep.online
+```
+
+### Recovery and approval workflows
+
+When running without `--read-only`, MCP exposes symmetric Control Plane recovery and node enrollment tools alongside Telemetry inspection tools:
+
+- System lifecycle: `pause_system`, `resume_system`, `drain_system`, `test_system`, `approve_system`, `reject_system`, `delete_system`.
+- Node registrations: `list_registrations`, `get_registration`, `approve_registration` (requires `control:approve`, `if_match`, `idempotency_key`, `system_id`, `system_revision`), `reject_registration` (requires `control:approve`, `if_match`, `idempotency_key`).
+- Telemetry diagnostics: `get_telemetry_overview`, `list_active_attempts`, `list_job_attempts`, `get_attempt`, `get_attempt_logs`, `list_attempt_artifacts`, `download_attempt_artifact`, `list_ilb_insights`, `list_audit_logs`, `list_events`, `list_dlq`, `replay_dlq`.
+

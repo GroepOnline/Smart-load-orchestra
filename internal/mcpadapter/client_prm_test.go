@@ -199,3 +199,86 @@ func TestProtectedResourceMetadata(t *testing.T) {
 		t.Fatalf("POST status=%d", postRec.Code)
 	}
 }
+
+type failingTokenSource struct{ err error }
+
+func (f failingTokenSource) Token(context.Context) (string, error) { return "", f.err }
+func (f failingTokenSource) Invalidate(string) bool                { return false }
+
+func TestRemoteRequestErrorClassification(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+
+	t.Run("missing telemetry endpoint returns telemetry_unavailable", func(t *testing.T) {
+		reqFn := NewRemoteRequestFunc(RemoteRequestConfig{
+			Client:          srv.Client(),
+			TokenSource:     auth.NewStaticTokenSource("tok-1"),
+			ControlEndpoint: srv.URL,
+		})
+		mcpSrv := NewServer(ServerConfig{Version: "test", DefaultRequestFn: reqFn})
+		sc := callToolForTest(t, mcpSrv, "get_telemetry_overview", map[string]any{})["result"].(map[string]any)["structuredContent"].(map[string]any)
+		if sc["code"] != errCodeTelemetryUnavailable || sc["retryable"] != false {
+			t.Fatalf("unexpected payload: %v", sc)
+		}
+	})
+
+	t.Run("token source failure returns auth_error without credential leak", func(t *testing.T) {
+		reqFn := NewRemoteRequestFunc(RemoteRequestConfig{
+			Client:          srv.Client(),
+			TokenSource:     failingTokenSource{err: errors.New("token exchange failed: Bearer secret-tok-999")},
+			ControlEndpoint: srv.URL,
+		})
+		mcpSrv := NewServer(ServerConfig{Version: "test", DefaultRequestFn: reqFn})
+		sc := callToolForTest(t, mcpSrv, "whoami", map[string]any{})["result"].(map[string]any)["structuredContent"].(map[string]any)
+		if sc["code"] != errCodeAuth || sc["retryable"] != false {
+			t.Fatalf("unexpected payload: %v", sc)
+		}
+		if strings.Contains(sc["detail"].(string), "secret-tok-999") {
+			t.Fatalf("leaked credential in detail: %v", sc["detail"])
+		}
+	})
+
+	t.Run("context deadline returns timeout", func(t *testing.T) {
+		reqFn := NewRemoteRequestFunc(RemoteRequestConfig{
+			Client:          srv.Client(),
+			TokenSource:     failingTokenSource{err: context.DeadlineExceeded},
+			ControlEndpoint: srv.URL,
+		})
+		mcpSrv := NewServer(ServerConfig{Version: "test", DefaultRequestFn: reqFn})
+		sc := callToolForTest(t, mcpSrv, "whoami", map[string]any{})["result"].(map[string]any)["structuredContent"].(map[string]any)
+		if sc["code"] != errCodeTimeout || sc["retryable"] != true {
+			t.Fatalf("unexpected payload: %v", sc)
+		}
+	})
+
+	t.Run("transport failure returns network_error", func(t *testing.T) {
+		reqFn := NewRemoteRequestFunc(RemoteRequestConfig{
+			Client:          srv.Client(),
+			TokenSource:     auth.NewStaticTokenSource("tok-1"),
+			ControlEndpoint: "http://127.0.0.1:1",
+		})
+		mcpSrv := NewServer(ServerConfig{Version: "test", DefaultRequestFn: reqFn})
+		sc := callToolForTest(t, mcpSrv, "whoami", map[string]any{})["result"].(map[string]any)["structuredContent"].(map[string]any)
+		if sc["code"] != errCodeNetwork || sc["retryable"] != true {
+			t.Fatalf("unexpected payload: %v", sc)
+		}
+	})
+
+	t.Run("oversize read body returns response_too_large", func(t *testing.T) {
+		reqFn := NewRemoteRequestFunc(RemoteRequestConfig{
+			Client:          srv.Client(),
+			TokenSource:     auth.NewStaticTokenSource("tok-1"),
+			ControlEndpoint: srv.URL,
+			ReadBody: func(*http.Response) ([]byte, error) {
+				return nil, errors.New("response body exceeds 1024 bytes")
+			},
+		})
+		mcpSrv := NewServer(ServerConfig{Version: "test", DefaultRequestFn: reqFn})
+		sc := callToolForTest(t, mcpSrv, "whoami", map[string]any{})["result"].(map[string]any)["structuredContent"].(map[string]any)
+		if sc["code"] != errCodeResponseTooLarge || sc["retryable"] != false {
+			t.Fatalf("unexpected payload: %v", sc)
+		}
+	})
+}

@@ -10,13 +10,17 @@ func systemAndLeaseTools() []ToolDef {
 	return []ToolDef{
 		listTool("list_systems", "List registered execution systems.", PlaneControl, "/v1/control/systems", nil),
 		getByIDTool("get_system", "Get one execution system by ID, including its ETag.", PlaneControl, "/v1/control/systems/", "system_id"),
-		systemPostActionTool("pause_system", "Pause an execution system by ID.", "pause", ScopeWrite),
-		systemPostActionTool("approve_system", "Approve a pending execution system (requires control:approve).", "approve", ScopeApprove),
-		systemPostActionTool("reject_system", "Reject a pending execution system (requires control:approve).", "reject", ScopeApprove),
+		systemPostActionTool("pause_system", "Pause an execution system by ID.", "pause", ScopeWrite, writeAnnotations(false, true)),
+		systemPostActionTool("resume_system", "Resume a paused or drained execution system by ID.", "resume", ScopeWrite, writeAnnotations(false, true)),
+		systemPostActionTool("drain_system", "Drain an execution system by ID so running attempts finish without claiming new work.", "drain", ScopeWrite, writeAnnotations(false, true)),
+		systemPostActionTool("test_system", "Trigger a connectivity/health test against an execution system by ID.", "test", ScopeWrite, openWorldWriteAnnotations(false, false)),
+		systemPostActionTool("approve_system", "Approve a pending execution system (requires control:approve).", "approve", ScopeApprove, writeAnnotations(false, false)),
+		systemPostActionTool("reject_system", "Reject a pending execution system (requires control:approve).", "reject", ScopeApprove, writeAnnotations(false, false)),
 		{
 			Name:        "delete_system",
 			Description: "Delete an execution system by ID (enforces If-Match ETag and approval_required_actions for systems:delete).",
 			Scope:       ScopeWrite,
+			Annotations: writeAnnotations(true, false),
 			InputSchema: objectSchema(map[string]any{
 				"system_id":   map[string]any{"type": "string", "description": "System identifier."},
 				"if_match":    map[string]any{"type": "string", "description": "Strong ETag precondition (e.g. \"rev-1\")."},
@@ -30,6 +34,7 @@ func systemAndLeaseTools() []ToolDef {
 			Name:        "acquire_exclusive_lease",
 			Description: "Acquire a worker singleton exclusive lease (requires control:lease:worker).",
 			Scope:       ScopeWorkerLease,
+			Annotations: writeAnnotations(false, false),
 			InputSchema: objectSchema(map[string]any{
 				"key":       map[string]any{"type": "string", "description": "Exclusive lease key."},
 				"holder_id": map[string]any{"type": "string", "description": "Lease holder identifier."},
@@ -41,6 +46,7 @@ func systemAndLeaseTools() []ToolDef {
 			Name:        "renew_exclusive_lease",
 			Description: "Renew a worker singleton exclusive lease with If-Match ETag (requires control:lease:worker).",
 			Scope:       ScopeWorkerLease,
+			Annotations: writeAnnotations(false, true),
 			InputSchema: objectSchema(map[string]any{
 				"lease_id": map[string]any{"type": "string", "description": "Exclusive lease identifier."},
 				"ttl_ms":   map[string]any{"type": "integer", "description": "New TTL in milliseconds."},
@@ -52,6 +58,7 @@ func systemAndLeaseTools() []ToolDef {
 			Name:        "release_exclusive_lease",
 			Description: "Release a worker singleton exclusive lease with If-Match ETag (requires control:lease:worker).",
 			Scope:       ScopeWorkerLease,
+			Annotations: writeAnnotations(false, true),
 			InputSchema: objectSchema(map[string]any{
 				"lease_id": map[string]any{"type": "string", "description": "Exclusive lease identifier."},
 				"if_match": map[string]any{"type": "string", "description": "Strong ETag precondition."},
@@ -62,6 +69,7 @@ func systemAndLeaseTools() []ToolDef {
 			Name:        "create_exclusive_lease",
 			Description: "Create an exclusive deploy lease (requires control:lease:deploy).",
 			Scope:       ScopeLeaseWrite,
+			Annotations: writeAnnotations(false, false),
 			InputSchema: objectSchema(map[string]any{
 				"body":            map[string]any{"type": "object", "description": "ExclusiveLease JSON payload."},
 				"idempotency_key": map[string]any{"type": "string", "description": "Optional Idempotency-Key header."},
@@ -73,6 +81,7 @@ func systemAndLeaseTools() []ToolDef {
 			Name:        "delete_exclusive_lease",
 			Description: "Delete an exclusive deploy lease with If-Match ETag (requires control:lease:deploy).",
 			Scope:       ScopeLeaseWrite,
+			Annotations: writeAnnotations(true, false),
 			InputSchema: objectSchema(map[string]any{
 				"lease_id": map[string]any{"type": "string", "description": "Exclusive lease identifier."},
 				"if_match": map[string]any{"type": "string", "description": "Strong ETag precondition."},
@@ -82,11 +91,12 @@ func systemAndLeaseTools() []ToolDef {
 	}
 }
 
-func systemPostActionTool(name, desc, action string, scope ScopeFamily) ToolDef {
+func systemPostActionTool(name, desc, action string, scope ScopeFamily, annotations ToolAnnotations) ToolDef {
 	return ToolDef{
 		Name:        name,
 		Description: desc,
 		Scope:       scope,
+		Annotations: annotations,
 		InputSchema: objectSchema(map[string]any{
 			"system_id":       map[string]any{"type": "string", "description": "System identifier."},
 			"if_match":        map[string]any{"type": "string", "description": "Optional If-Match ETag precondition."},

@@ -3,9 +3,12 @@ package mcpadapter
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 )
@@ -35,11 +38,22 @@ func NewRemoteRequestFunc(cfg RemoteRequestConfig) RequestFunc {
 		}
 	}
 	return func(ctx context.Context, req APIRequest) (APIResponse, error) {
-		baseURL := cfg.ControlEndpoint
+		baseURL := strings.TrimSpace(cfg.ControlEndpoint)
 		if req.Plane == PlaneTelemetry {
-			baseURL = cfg.TelemetryEndpoint
+			baseURL = strings.TrimSpace(cfg.TelemetryEndpoint)
+			if baseURL == "" {
+				return APIResponse{}, newClassifiedError(
+					errCodeTelemetryUnavailable,
+					defaultDetailForCode(errCodeTelemetryUnavailable),
+					false,
+					defaultHintForCode(errCodeTelemetryUnavailable),
+					ErrTelemetryUnavailable,
+				)
+			}
 		}
 		targetURL := baseURL + req.Path
+		var lastDoErr error
+		var didCallDo bool
 		res, usedToken, err := auth.DoWithAuthRetry(ctx, cfg.TokenSource, func(tok string) (*http.Request, error) {
 			var rdr io.Reader
 			if len(req.Body) > 0 {
@@ -62,14 +76,20 @@ func NewRemoteRequestFunc(cfg RemoteRequestConfig) RequestFunc {
 				}
 			}
 			return httpReq, nil
-		}, cfg.Client.Do)
+		}, func(httpReq *http.Request) (*http.Response, error) {
+			didCallDo = true
+			resp, doErr := cfg.Client.Do(httpReq)
+			lastDoErr = doErr
+			return resp, doErr
+		})
 		if err != nil {
-			return APIResponse{}, wrapErr(req.Method, usedToken, err)
+			wrapped := wrapErr(req.Method, usedToken, err)
+			return APIResponse{}, classifyRemoteDispatchError(err, wrapped, didCallDo, lastDoErr)
 		}
 		defer func() { _ = res.Body.Close() }()
 		body, err := readBody(res)
 		if err != nil {
-			return APIResponse{}, err
+			return APIResponse{}, classifyRemoteReadError(err)
 		}
 		return APIResponse{
 			StatusCode: res.StatusCode,
@@ -79,6 +99,29 @@ func NewRemoteRequestFunc(cfg RemoteRequestConfig) RequestFunc {
 	}
 }
 
+func classifyRemoteDispatchError(rawErr, wrapped error, didCallDo bool, lastDoErr error) error {
+	if errors.Is(rawErr, context.DeadlineExceeded) {
+		return newClassifiedError(errCodeTimeout, defaultDetailForCode(errCodeTimeout), true, defaultHintForCode(errCodeTimeout), wrapped)
+	}
+	if netErr, ok := errors.AsType[net.Error](rawErr); ok && netErr.Timeout() {
+		return newClassifiedError(errCodeTimeout, defaultDetailForCode(errCodeTimeout), true, defaultHintForCode(errCodeTimeout), wrapped)
+	}
+	if !didCallDo || lastDoErr == nil {
+		return newClassifiedError(errCodeAuth, sanitizeErrorDetail(wrapped.Error()), false, defaultHintForCode(errCodeAuth), wrapped)
+	}
+	return newClassifiedError(errCodeNetwork, sanitizeErrorDetail(wrapped.Error()), true, defaultHintForCode(errCodeNetwork), wrapped)
+}
+
+func classifyRemoteReadError(err error) error {
+	if errors.Is(err, ErrResponseTooLarge) || strings.Contains(strings.ToLower(err.Error()), "response body exceeds") {
+		return newClassifiedError(errCodeResponseTooLarge, defaultDetailForCode(errCodeResponseTooLarge), false, defaultHintForCode(errCodeResponseTooLarge), err)
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return newClassifiedError(errCodeTimeout, defaultDetailForCode(errCodeTimeout), true, defaultHintForCode(errCodeTimeout), err)
+	}
+	return newClassifiedError(errCodeNetwork, sanitizeErrorDetail(err.Error()), true, defaultHintForCode(errCodeNetwork), err)
+}
+
 func defaultReadRemoteBody(res *http.Response) ([]byte, error) {
 	defer func() { _ = res.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(res.Body, DefaultMaxResponseBytes+1))
@@ -86,7 +129,7 @@ func defaultReadRemoteBody(res *http.Response) ([]byte, error) {
 		return nil, fmt.Errorf("read response body: %w", err)
 	}
 	if int64(len(body)) > DefaultMaxResponseBytes {
-		return nil, fmt.Errorf("response body exceeds %d bytes", DefaultMaxResponseBytes)
+		return nil, fmt.Errorf("%w: exceeds %d bytes", ErrResponseTooLarge, DefaultMaxResponseBytes)
 	}
 	return body, nil
 }

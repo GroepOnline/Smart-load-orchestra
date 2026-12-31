@@ -3,8 +3,13 @@ package mcpadapter
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"net/url"
+	"strings"
 	"testing"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 )
 
 func decodeJSONMap(t *testing.T, raw []byte) map[string]any {
@@ -32,6 +37,10 @@ func TestHandleHTTPMessageProtocol(t *testing.T) {
 		info := result["serverInfo"].(map[string]any)
 		if info["name"] != serverName || info["version"] != "1.2.3" {
 			t.Fatalf("unexpected serverInfo = %v", info)
+		}
+		instructions, _ := result["instructions"].(string)
+		if strings.TrimSpace(instructions) == "" {
+			t.Fatalf("expected non-empty server instructions, got %v", result["instructions"])
 		}
 
 		pingRaw, pingStatus := srv.HandleHTTPMessage(context.Background(), []byte(`{"jsonrpc":"2.0","id":2,"method":"ping"}`), nil)
@@ -196,5 +205,113 @@ func TestRegistryAndErrorHelpersCoverage(t *testing.T) {
 	sc := resp["result"].(map[string]any)["structuredContent"].(map[string]any)
 	if sc["etag"] != `"rev-9"` {
 		t.Fatalf("expected wrapped array with etag, got %v", sc)
+	}
+}
+
+func TestToolsListAnnotationsAndInstructions(t *testing.T) {
+	srv := NewServer(ServerConfig{Version: "1.0.0"})
+	raw, status := srv.HandleHTTPMessage(context.Background(), []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`), nil)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	tools := decodeJSONMap(t, raw)["result"].(map[string]any)["tools"].([]any)
+	if len(tools) != len(srv.tools) {
+		t.Fatalf("got %d tools, want %d", len(tools), len(srv.tools))
+	}
+	destructiveExpected := map[string]bool{
+		"delete_system":          true,
+		"delete_exclusive_lease": true,
+		"cancel_job":             true,
+		"bulk_cancel_jobs":       true,
+		"replay_dlq":             true,
+	}
+	seenDestructive := map[string]bool{}
+	for _, entry := range tools {
+		toolMap := entry.(map[string]any)
+		name := toolMap["name"].(string)
+		def := srv.byName[name]
+		ann, ok := toolMap["annotations"].(map[string]any)
+		if !ok {
+			t.Fatalf("tool %q missing annotations object", name)
+		}
+		for _, key := range []string{"readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"} {
+			if _, exists := ann[key]; !exists {
+				t.Errorf("tool %q missing annotation %q", name, key)
+			}
+		}
+		if def.Scope == ScopeRead {
+			if ann["readOnlyHint"] != true || ann["destructiveHint"] != false || ann["idempotentHint"] != true {
+				t.Errorf("read tool %q has wrong annotations: %v", name, ann)
+			}
+		} else if ann["readOnlyHint"] != false {
+			t.Errorf("mutating tool %q must have readOnlyHint=false, got %v", name, ann)
+		}
+		if destructiveExpected[name] {
+			if ann["destructiveHint"] != true {
+				t.Errorf("destructive tool %q must have destructiveHint=true, got %v", name, ann)
+			}
+			seenDestructive[name] = true
+		}
+	}
+	if len(seenDestructive) != len(destructiveExpected) {
+		t.Fatalf("expected all destructive tools present, got %v", seenDestructive)
+	}
+}
+
+type fakeTimeoutErr struct{}
+
+func (fakeTimeoutErr) Error() string   { return "i/o timeout" }
+func (fakeTimeoutErr) Timeout() bool   { return true }
+func (fakeTimeoutErr) Temporary() bool { return true }
+
+func TestNonHTTPErrorClassificationAndRedaction(t *testing.T) {
+	const leakedBearer = "super-secret-bearer-token"
+	const leakedJWT = "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ1c2VyLTEifQ.c2lnbmF0dXJlMTIz"
+
+	cases := []struct {
+		name          string
+		err           error
+		wantCode      string
+		wantRetryable bool
+	}{
+		{"auth sentinel", auth.ErrTokenExpired, errCodeAuth, false},
+		{"deadline exceeded", context.DeadlineExceeded, errCodeTimeout, true},
+		{"net timeout", fakeTimeoutErr{}, errCodeTimeout, true},
+		{"url network error", &url.Error{Op: "Get", URL: "https://orchestra.example/v1/control/whoami", Err: errors.New("dial tcp: connection refused")}, errCodeNetwork, true},
+		{"response too large", ErrResponseTooLarge, errCodeResponseTooLarge, false},
+		{"telemetry unavailable", ErrTelemetryUnavailable, errCodeTelemetryUnavailable, false},
+		{"classified auth with secret and stack", newClassifiedError(errCodeAuth, "Bearer "+leakedBearer+" jwt="+leakedJWT+"\ngoroutine 1 [running]:\nsecret trace", false, "", errors.New("auth failed")), errCodeAuth, false},
+		{"unclassified fallback", errors.New("unexpected internal failure with Bearer " + leakedBearer), errCodeToolError, false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := NewServer(ServerConfig{
+				Version: "test",
+				DefaultRequestFn: func(_ context.Context, _ APIRequest) (APIResponse, error) {
+					return APIResponse{}, tc.err
+				},
+			})
+			resp := callToolForTest(t, srv, "whoami", map[string]any{})
+			res := resp["result"].(map[string]any)
+			if res["isError"] != true {
+				t.Fatalf("expected isError=true, got %v", res)
+			}
+			sc := res["structuredContent"].(map[string]any)
+			if sc["code"] != tc.wantCode {
+				t.Errorf("code = %v, want %q", sc["code"], tc.wantCode)
+			}
+			if sc["retryable"] != tc.wantRetryable {
+				t.Errorf("retryable = %v, want %v", sc["retryable"], tc.wantRetryable)
+			}
+			detail, _ := sc["detail"].(string)
+			hint, _ := sc["hint"].(string)
+			if strings.TrimSpace(detail) == "" || strings.TrimSpace(hint) == "" {
+				t.Errorf("expected non-empty detail and hint, got detail=%q hint=%q", detail, hint)
+			}
+			if strings.Contains(detail, leakedBearer) || strings.Contains(detail, leakedJWT) || strings.Contains(detail, "goroutine") {
+				t.Errorf("credential or stack trace leaked in detail: %q", detail)
+			}
+		})
 	}
 }

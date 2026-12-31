@@ -11,13 +11,14 @@ func scheduleTools() []ToolDef {
 	return []ToolDef{
 		listTool("list_schedules", "List control-plane schedules.", PlaneControl, "/v1/control/schedules", nil),
 		getByIDTool("get_schedule", "Get a single control-plane schedule by ID, including its ETag.", PlaneControl, "/v1/control/schedules/", "schedule_id"),
-		scheduleActionTool("pause_schedule", "Pause a schedule by ID with optional If-Match ETag and Idempotency-Key.", "pause"),
-		scheduleActionTool("resume_schedule", "Resume a paused schedule by ID with optional If-Match ETag and Idempotency-Key.", "resume"),
-		scheduleActionTool("trigger_schedule", "Trigger a schedule immediately by ID with optional If-Match ETag and Idempotency-Key.", "trigger"),
+		scheduleActionTool("pause_schedule", "Pause a schedule by ID with optional If-Match ETag and Idempotency-Key.", "pause", true),
+		scheduleActionTool("resume_schedule", "Resume a paused schedule by ID with optional If-Match ETag and Idempotency-Key.", "resume", true),
+		scheduleActionTool("trigger_schedule", "Trigger a schedule immediately by ID with optional If-Match ETag and Idempotency-Key.", "trigger", false),
 		{
 			Name:        "backfill_schedule",
 			Description: "Backfill a schedule over a [start, end] RFC 3339 time window.",
 			Scope:       ScopeWrite,
+			Annotations: writeAnnotations(false, false),
 			InputSchema: objectSchema(map[string]any{
 				"schedule_id":     map[string]any{"type": "string", "description": "Schedule identifier."},
 				"start":           map[string]any{"type": "string", "description": "Window start timestamp (RFC 3339)."},
@@ -32,11 +33,12 @@ func scheduleTools() []ToolDef {
 	}
 }
 
-func scheduleActionTool(name, desc, action string) ToolDef {
+func scheduleActionTool(name, desc, action string, idempotent bool) ToolDef {
 	return ToolDef{
 		Name:        name,
 		Description: desc,
 		Scope:       ScopeWrite,
+		Annotations: writeAnnotations(false, idempotent),
 		InputSchema: objectSchema(map[string]any{
 			"schedule_id":     map[string]any{"type": "string", "description": "Schedule identifier."},
 			"if_match":        map[string]any{"type": "string", "description": "Strong ETag precondition (e.g. \"rev-1\" or rev-1)."},

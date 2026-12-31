@@ -30,11 +30,47 @@ const (
 
 type toolHandler func(ctx context.Context, do RequestFunc, args map[string]any) (any, error)
 
+// ToolAnnotations declares MCP 2025-06-18 safety and idempotency hints for a tool.
+type ToolAnnotations struct {
+	ReadOnlyHint    bool `json:"readOnlyHint"`
+	DestructiveHint bool `json:"destructiveHint"`
+	IdempotentHint  bool `json:"idempotentHint"`
+	OpenWorldHint   bool `json:"openWorldHint"`
+}
+
+func readOnlyAnnotations() ToolAnnotations {
+	return ToolAnnotations{
+		ReadOnlyHint:    true,
+		DestructiveHint: false,
+		IdempotentHint:  true,
+		OpenWorldHint:   false,
+	}
+}
+
+func writeAnnotations(destructive, idempotent bool) ToolAnnotations {
+	return ToolAnnotations{
+		ReadOnlyHint:    false,
+		DestructiveHint: destructive,
+		IdempotentHint:  idempotent,
+		OpenWorldHint:   false,
+	}
+}
+
+func openWorldWriteAnnotations(destructive, idempotent bool) ToolAnnotations {
+	return ToolAnnotations{
+		ReadOnlyHint:    false,
+		DestructiveHint: destructive,
+		IdempotentHint:  idempotent,
+		OpenWorldHint:   true,
+	}
+}
+
 // ToolDef describes one registered MCP tool.
 type ToolDef struct {
 	Name        string
 	Description string
 	Scope       ScopeFamily
+	Annotations ToolAnnotations
 	InputSchema map[string]any
 	Handler     toolHandler
 }
@@ -95,6 +131,9 @@ func (s *Server) scopesForFamily(family ScopeFamily) []string {
 }
 
 func (s *Server) toolAllowed(tool ToolDef, callAuth *CallAuth) bool {
+	if s.readOnly && tool.Scope != ScopeRead {
+		return false
+	}
 	if callAuth == nil || !callAuth.EnforceScopes {
 		return true
 	}
@@ -361,6 +400,7 @@ func listTool(name, desc, plane, path string, extraQuery []string) ToolDef {
 		Name:        name,
 		Description: desc,
 		Scope:       ScopeRead,
+		Annotations: readOnlyAnnotations(),
 		InputSchema: objectSchema(props),
 		Handler: func(ctx context.Context, do RequestFunc, args map[string]any) (any, error) {
 			query := url.Values{}
@@ -390,6 +430,7 @@ func getByIDTool(name, desc, plane, pathPrefix, idParam string) ToolDef {
 		Name:        name,
 		Description: desc,
 		Scope:       ScopeRead,
+		Annotations: readOnlyAnnotations(),
 		InputSchema: objectSchema(map[string]any{
 			idParam: map[string]any{"type": "string", "description": "Entity identifier."},
 		}, idParam),
