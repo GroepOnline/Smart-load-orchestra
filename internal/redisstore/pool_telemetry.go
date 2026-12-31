@@ -35,6 +35,12 @@ var poolSystemTelemetryFields = []string{
 	"learn_last_outcome_ms",
 }
 
+var poolSystemAssignReadFields = []string{
+	"learn_assignments_micro",
+	"learn_last_assign_attempt",
+	"learn_ver",
+}
+
 var poolSystemLearnReadFields = []string{
 	"learn_assignments_micro",
 	"learn_err_streak",
@@ -69,10 +75,11 @@ func (s *poolScheduleIndexStore) LoadPoolSystemsTelemetryBatch(ctx context.Conte
 	if len(systemIDs) == 0 {
 		return nil, nil
 	}
-	ctrKey, err := PoolCtrKey(poolID)
+	base, err := PoolBase(poolID)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
+	ctrKey := base + ":ctr"
 	c, err := s.store.pin.Cmdable(ctx, ctrKey)
 	if err != nil {
 		return nil, err
@@ -82,29 +89,25 @@ func (s *poolScheduleIndexStore) LoadPoolSystemsTelemetryBatch(ctx context.Conte
 	for start := 0; start < len(systemIDs); start += maxJobBatchLoadChunk {
 		end := min(start+maxJobBatchLoadChunk, len(systemIDs))
 		chunk := systemIDs[start:end]
-		if err := loadPoolTelemetryChunk(ctx, c, poolID, ctrKey, chunk, minBurstScore, out[start:end]); err != nil {
+		if err := loadPoolTelemetryChunk(ctx, c, poolID, base, ctrKey, chunk, minBurstScore, out[start:end]); err != nil {
 			return nil, err
 		}
 	}
 	return out, nil
 }
 
-func buildPoolTelemetryChunkKeys(poolID string, chunk []string) ([]string, []string, []string, error) {
+func buildPoolTelemetryChunkKeys(base string, chunk []string) ([]string, []string, []string, error) {
 	reservedFields := make([]string, len(chunk))
 	sysKeys := make([]string, len(chunk))
 	burstKeys := make([]string, len(chunk))
 	for i, sid := range chunk {
-		sysKey, err := PoolSystemKey(poolID, sid)
-		if err != nil {
+		if err := checkID("system", sid); err != nil {
 			return nil, nil, nil, fmt.Errorf("%w: %w", ErrBadInput, err)
 		}
-		burstKey, err := PoolSystemBurstStartsKey(poolID, sid)
-		if err != nil {
-			return nil, nil, nil, fmt.Errorf("%w: %w", ErrBadInput, err)
-		}
+		sysKey := base + ":sys:" + sid
 		reservedFields[i] = "reserved:" + sid
 		sysKeys[i] = sysKey
-		burstKeys[i] = burstKey
+		burstKeys[i] = sysKey + ":burst_starts"
 	}
 	return reservedFields, sysKeys, burstKeys, nil
 }
@@ -112,23 +115,22 @@ func buildPoolTelemetryChunkKeys(poolID string, chunk []string) ([]string, []str
 func loadPoolTelemetryChunk(
 	ctx context.Context,
 	c redis.Cmdable,
-	poolID, ctrKey string,
+	poolID, base, ctrKey string,
 	chunk []string,
 	minBurstScore string,
 	dst []PoolSystemTelemetry,
 ) error {
-	reservedFields, sysKeys, burstKeys, err := buildPoolTelemetryChunkKeys(poolID, chunk)
+	reservedFields, sysKeys, burstKeys, err := buildPoolTelemetryChunkKeys(base, chunk)
 	if err != nil {
 		return err
 	}
 	pipe := c.Pipeline()
 	ctrCmd := pipe.HMGet(ctx, ctrKey, reservedFields...)
 	sysCmds := make([]*redis.SliceCmd, len(chunk))
-	burstCmds := make([]*redis.StringSliceCmd, len(chunk))
-	burstRange := &redis.ZRangeBy{Min: minBurstScore, Max: "+inf"}
+	burstCmds := make([]*redis.IntCmd, len(chunk))
 	for i := range chunk {
 		sysCmds[i] = pipe.HMGet(ctx, sysKeys[i], poolSystemTelemetryFields...)
-		burstCmds[i] = pipe.ZRangeByScore(ctx, burstKeys[i], burstRange)
+		burstCmds[i] = pipe.ZCount(ctx, burstKeys[i], minBurstScore, "+inf")
 	}
 	if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
 		return fmt.Errorf("redisstore: load pool %q system telemetry batch: %w", poolID, err)
@@ -145,7 +147,7 @@ func decodePoolTelemetryChunk(
 	chunk []string,
 	ctrVals []any,
 	sysCmds []*redis.SliceCmd,
-	burstCmds []*redis.StringSliceCmd,
+	burstCmds []*redis.IntCmd,
 	dst []PoolSystemTelemetry,
 ) error {
 	for i := range chunk {
@@ -158,12 +160,12 @@ func decodePoolTelemetryChunk(
 			return fmt.Errorf("redisstore: read pool %q system %q telemetry: %w", poolID, chunk[i], sysErr)
 		}
 		applyPoolSystemHashTelemetry(&tel, sysVals)
-		members, burstErr := burstCmds[i].Result()
+		count, burstErr := burstCmds[i].Result()
 		if burstErr != nil && !errors.Is(burstErr, redis.Nil) {
 			return fmt.Errorf("redisstore: read pool %q system %q burst starts: %w", poolID, chunk[i], burstErr)
 		}
-		if len(members) > 0 {
-			tel.BurstStartsRecent = int64(len(members))
+		if count > 0 {
+			tel.BurstStartsRecent = count
 		}
 		dst[i] = tel
 	}
@@ -260,11 +262,7 @@ func (s *poolScheduleIndexStore) RecordPoolSystemAssignment(
 	}
 	keys := []string{sysKey}
 	if handoffMode == domain.HandoffHTTPBurst {
-		burstKey, keyErr := PoolSystemBurstStartsKey(poolID, sysID)
-		if keyErr != nil {
-			return fmt.Errorf("%w: %w", ErrBadInput, keyErr)
-		}
-		keys = append(keys, burstKey)
+		keys = append(keys, sysKey+":burst_starts")
 	}
 	c, err := s.store.pin.Cmdable(ctx, sysKey)
 	if err != nil {
@@ -278,14 +276,20 @@ func (s *poolScheduleIndexStore) RecordPoolSystemAssignment(
 	if peakGammaMicro > 0 {
 		peakGammaArg = strconv.FormatInt(peakGammaMicro, 10)
 	}
+	var burstNowArg, burstCutoffArg, burstTTLArg string
+	if len(keys) == 2 {
+		burstNowArg = strconv.FormatInt(nowMs, 10)
+		burstCutoffArg = strconv.FormatInt(nowMs-burstWindowMs, 10)
+		burstTTLArg = strconv.FormatInt(burstKeyRetentionTTL.Milliseconds(), 10)
+	}
 	for range maxLearnCASRetries {
-		vals, err := c.HMGet(ctx, sysKey, poolSystemLearnReadFields...).Result()
+		vals, err := c.HMGet(ctx, sysKey, poolSystemAssignReadFields...).Result()
 		if err != nil && !errors.Is(err, redis.Nil) {
 			return fmt.Errorf("redisstore: read system %q learn state: %w", sysID, err)
 		}
-		expectedVer := parseNonNegativeInt64(valueAtSlice(vals, 12))
-		lastAssign, _ := stringAtSlice(vals, 10)
-		st := decodeLearnState(vals)
+		expectedVer := parseNonNegativeInt64(valueAtSlice(vals, 2))
+		lastAssign, _ := stringAtSlice(vals, 1)
+		st := ilb.LearnState{AssignmentsMicro: parseNonNegativeInt64(valueAtSlice(vals, 0))}
 		if lastAssign != attemptID {
 			st = ilb.UpdateOnAssign(st)
 		}
@@ -297,11 +301,7 @@ func (s *poolScheduleIndexStore) RecordPoolSystemAssignment(
 			peakGammaArg,
 		}
 		if len(keys) == 2 {
-			args = append(args,
-				strconv.FormatInt(nowMs, 10),
-				strconv.FormatInt(nowMs-burstWindowMs, 10),
-				strconv.FormatInt(burstKeyRetentionTTL.Milliseconds(), 10),
-			)
+			args = append(args, burstNowArg, burstCutoffArg, burstTTLArg)
 		}
 		res, err := s.store.pin.Run(ctx, PoolSystemAssignCAS, keys, args, Pin{})
 		if err != nil {
