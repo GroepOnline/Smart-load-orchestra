@@ -219,34 +219,8 @@ func resolveWorkerLeaseWindow(interval, configured time.Duration) time.Duration 
 	return window
 }
 
-func runLeasedPeriodicWorker(
-	workers *backgroundWorkerGroup,
-	name string,
-	leaseKey string,
-	interval time.Duration,
-	leaseWindow time.Duration,
-	leaseStore workerlease.LeaseStore,
-	logger *slog.Logger,
-	pass func(context.Context),
-) {
-	if workers == nil || pass == nil || interval < time.Millisecond {
-		return
-	}
-	if leaseStore == nil {
-		workers.Go(name, func(ctx context.Context) { runPeriodicWorker(ctx, interval, pass) })
-		return
-	}
-	coord, err := workerlease.New(leaseStore, workerlease.Config{
-		Key: leaseKey, HolderID: workerlease.NewHolderID("chef-server"),
-		LeaseWindow: resolveWorkerLeaseWindow(interval, leaseWindow), Clock: systemClock{}, Logger: logger,
-	})
-	if err != nil {
-		if logger != nil {
-			logger.Error("worker lease initialization failed", "worker", name, "lease_key", leaseKey, "error", err)
-		}
-		return
-	}
-	workers.Go(name, func(ctx context.Context) { coord.RunEventLoop(ctx, interval, nil, pass) })
+func runLeasedPeriodicWorker(workers *backgroundWorkerGroup, name, leaseKey string, interval, leaseWindow time.Duration, leaseStore workerlease.LeaseStore, logger *slog.Logger, pass func(context.Context)) {
+	runLeasedEventWorker(workers, name, leaseKey, interval, nil, leaseWindow, leaseStore, logger, pass)
 }
 
 func runPeriodicWorker(ctx context.Context, interval time.Duration, pass func(context.Context)) {
@@ -346,7 +320,13 @@ func runLeasedEventWorker(workers *backgroundWorkerGroup, name, leaseKey string,
 		return
 	}
 	if leaseStore == nil {
-		workers.Go(name, func(ctx context.Context) { workerlease.RunEventLoop(ctx, fallbackInterval, wakeCh, pass) })
+		workers.Go(name, func(ctx context.Context) {
+			if wakeCh == nil {
+				runPeriodicWorker(ctx, fallbackInterval, pass)
+				return
+			}
+			workerlease.RunEventLoop(ctx, fallbackInterval, wakeCh, pass)
+		})
 		return
 	}
 	coord, err := workerlease.New(leaseStore, workerlease.Config{
