@@ -446,6 +446,9 @@ func (e *Event) Validate() error {
 	if err := checkNonEmpty(kind, "type", e.Type); err != nil {
 		return err
 	}
+	if e.Provenance != "" && !e.Provenance.Valid() {
+		return invalid(kind, "provenance", fmt.Sprintf("invalid value %q", e.Provenance))
+	}
 	if e.Shard < int64(EventShardMin) || e.Shard > int64(EventShardMax) {
 		return invalid(kind, "shard", fmt.Sprintf("must be in [%d, %d]", EventShardMin, EventShardMax))
 	}

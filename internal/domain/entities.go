@@ -482,9 +482,10 @@ type ExclusiveLease struct {
 // Event is a shard-routed outbox record (evt_).
 type Event struct {
 	Envelope
-	Type         string         `json:"type"`
-	Shard        int64          `json:"shard"`
-	FromSystemID *string        `json:"from_system_id"` // required, nullable
-	ToSystemID   *string        `json:"to_system_id"`   // required, nullable
-	Data         map[string]any `json:"data"`
+	Type         string          `json:"type"`
+	Provenance   EventProvenance `json:"provenance,omitempty"`
+	Shard        int64           `json:"shard"`
+	FromSystemID *string         `json:"from_system_id"` // required, nullable
+	ToSystemID   *string         `json:"to_system_id"`   // required, nullable
+	Data         map[string]any  `json:"data"`
 }

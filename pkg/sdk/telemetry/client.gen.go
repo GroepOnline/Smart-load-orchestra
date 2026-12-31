@@ -297,6 +297,24 @@ func (e DecisionTraceSchemaVersion) Valid() bool {
 	}
 }
 
+// Defines values for EventProvenance.
+const (
+	Internal EventProvenance = "internal"
+	Webhook  EventProvenance = "webhook"
+)
+
+// Valid indicates whether the value is a known member of the EventProvenance enum.
+func (e EventProvenance) Valid() bool {
+	switch e {
+	case Internal:
+		return true
+	case Webhook:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for EventSchemaVersion.
 const (
 	EventSchemaVersionN10 EventSchemaVersion = "1.0"
@@ -798,6 +816,7 @@ type Event struct {
 	Data          map[string]any     `json:"data"`
 	FromSystemId  *string            `json:"from_system_id"`
 	Id            string             `json:"id"`
+	Provenance    *EventProvenance   `json:"provenance,omitempty"`
 	Revision      int                `json:"revision"`
 	SchemaVersion EventSchemaVersion `json:"schema_version"`
 	Shard         int                `json:"shard"`
@@ -805,6 +824,9 @@ type Event struct {
 	Type          string             `json:"type"`
 	UpdatedAt     time.Time          `json:"updated_at"`
 }
+
+// EventProvenance defines model for Event.Provenance.
+type EventProvenance string
 
 // EventSchemaVersion defines model for Event.SchemaVersion.
 type EventSchemaVersion string

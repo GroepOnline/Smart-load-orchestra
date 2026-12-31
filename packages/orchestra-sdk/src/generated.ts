@@ -46,7 +46,7 @@ export {
 export const ORCHESTRA_CONTRACT_DIGESTS = {
   "control-v1.yaml": "6802373193d8066474a962daadb57e419b699957241a0814b19ebc3651e3a6df",
   "node-v1.yaml": "7d3587f9aa68ea0b425c089ce5f9622a68f7e84629db952917b01d0a07a617a5",
-  "telemetry-v1.yaml": "7dac96e53101a8d5c1e587affdeac29cd56ae884546bf699bc7b15a0c3561f32",
+  "telemetry-v1.yaml": "efe30337c89ee9ca9e7a5b24b9a5386620aa348ef008b43a54e238e9d6701855",
 } as const;
 
 export const ORCHESTRA_OPERATIONS = {

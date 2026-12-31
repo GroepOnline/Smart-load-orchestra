@@ -166,23 +166,23 @@ func (h *IngestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeIngestError(w, http.StatusUnauthorized, "invalid webhook signature")
 		return
 	}
-	ev, rawData, errMsg := parseIngestEvent(rawBody, r.Header)
+	ev, errMsg := parseIngestEvent(rawBody, r.Header)
 	if errMsg != "" {
 		writeIngestError(w, http.StatusBadRequest, errMsg)
 		return
 	}
-	event, err := h.buildOutboxEvent(ev, rawData, r.Header)
+	tenantID, hasTenantBinding, errStatus, errMsg := h.validateIngestTenantBinding(ev, bearerTenant)
+	if errMsg != "" {
+		writeIngestError(w, errStatus, errMsg)
+		return
+	}
+	event, err := h.buildOutboxEvent(ev, r.Header)
 	if err != nil {
 		writeIngestError(w, http.StatusInternalServerError, "event construction failed")
 		return
 	}
 	triggeredJobs := 0
-	if h.cfg.TriggerEvaluator != nil || h.hasAuthorizedTriggerTenant(bearerTenant) {
-		tenantID, errStatus, errMsg := h.resolveAuthorizedTriggerTenant(ev, bearerTenant)
-		if errMsg != "" {
-			writeIngestError(w, errStatus, errMsg)
-			return
-		}
+	if hasTenantBinding {
 		event.Data[OutboxTriggerMetaKey] = OutboxTriggerMetadata{
 			AuthorizedTenantID: tenantID,
 			RawSource:          ev.Source,
@@ -214,6 +214,25 @@ func (h *IngestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (h *IngestHandler) hasAuthorizedTriggerTenant(bearerTenant string) bool {
 	return strings.TrimSpace(bearerTenant) != "" || strings.TrimSpace(h.cfg.DefaultTenantID) != ""
+}
+
+func (h *IngestHandler) validateIngestTenantBinding(ev IngestEvent, bearerTenant string) (string, bool, int, string) {
+	if h.cfg.TriggerEvaluator != nil || h.hasAuthorizedTriggerTenant(bearerTenant) {
+		tenantID, status, errMsg := h.resolveAuthorizedTriggerTenant(ev, bearerTenant)
+		if errMsg != "" {
+			return "", false, status, errMsg
+		}
+		return tenantID, true, 0, ""
+	}
+	if strings.TrimSpace(ev.TenantID) != "" {
+		return "", false, http.StatusForbidden, "event tenant_id is not permitted without tenant binding"
+	}
+	if ev.Detail != nil {
+		if raw, ok := ev.Detail["tenant_id"].(string); ok && strings.TrimSpace(raw) != "" {
+			return "", false, http.StatusForbidden, "event detail tenant_id is not permitted without tenant binding"
+		}
+	}
+	return "", false, 0, ""
 }
 
 func (h *IngestHandler) resolveAuthorizedTriggerTenant(ev IngestEvent, bearerTenant string) (string, int, string) {
@@ -296,40 +315,6 @@ func (h *IngestHandler) verifySignature(ctx context.Context, rawBody []byte, hea
 	return signer.Verify(rawBody, header, h.now())
 }
 
-func parseIngestEvent(rawBody []byte, header http.Header) (IngestEvent, map[string]any, string) {
-	if !json.Valid(rawBody) {
-		return IngestEvent{}, nil, "invalid json payload"
-	}
-	var ev IngestEvent
-	if err := json.Unmarshal(rawBody, &ev); err != nil {
-		return IngestEvent{}, nil, "invalid event payload"
-	}
-	ev.Source = strings.TrimSpace(ev.Source)
-	ev.Type = strings.TrimSpace(ev.Type)
-	ev.Subject = strings.TrimSpace(ev.Subject)
-	if ev.Source == "" {
-		return IngestEvent{}, nil, "event source is required"
-	}
-	if ev.Type == "" {
-		return IngestEvent{}, nil, "event type is required"
-	}
-	version := strings.TrimSpace(ev.SchemaVersion)
-	if version == "" {
-		version = strings.TrimSpace(header.Get(HeaderSpoorEventVersion))
-	}
-	if version != "" && version != "1" && version != "1.0" {
-		return IngestEvent{}, nil, "unsupported event schema_version"
-	}
-	var rawData map[string]any
-	if err := json.Unmarshal(rawBody, &rawData); err != nil || rawData == nil {
-		return IngestEvent{}, nil, "invalid event payload"
-	}
-	delete(rawData, OutboxTriggerMetaKey)
-	rawData["source"] = ev.Source
-	rawData["type"] = ev.Type
-	return ev, rawData, ""
-}
-
 func canonicalEventType(source, eventType string) string {
 	prefix := source + "."
 	if strings.HasPrefix(eventType, prefix) {
@@ -338,16 +323,43 @@ func canonicalEventType(source, eventType string) string {
 	return prefix + eventType
 }
 
-func (h *IngestHandler) buildOutboxEvent(ev IngestEvent, rawData map[string]any, header http.Header) (domain.Event, error) {
+func buildCanonicalIngestData(ev IngestEvent, rawWebhookID, eventID string) map[string]any {
+	data := map[string]any{
+		"source": ev.Source,
+		"type":   ev.Type,
+	}
+	if ev.SchemaVersion != "" {
+		data["schema_version"] = ev.SchemaVersion
+	}
+	if ev.TenantID != "" {
+		data["tenant_id"] = ev.TenantID
+	}
+	if ev.Subject != "" {
+		data["subject"] = ev.Subject
+	}
+	if ev.Label != "" {
+		data["label"] = ev.Label
+	}
+	if ev.TS != "" {
+		data["ts"] = ev.TS
+	}
+	if ev.Message != "" {
+		data["message"] = ev.Message
+	}
+	if ev.Detail != nil {
+		data["detail"] = ev.Detail
+	}
+	if rawWebhookID != "" && rawWebhookID != eventID {
+		data["webhook_id"] = rawWebhookID
+	}
+	return data
+}
+
+func (h *IngestHandler) buildOutboxEvent(ev IngestEvent, header http.Header) (domain.Event, error) {
 	rawWebhookID := strings.TrimSpace(header.Get(standardwebhooks.HeaderWebhookID))
 	eventID, err := h.resolveIngestEventID(rawWebhookID)
 	if err != nil {
 		return domain.Event{}, err
-	}
-	if rawWebhookID != "" && rawWebhookID != eventID {
-		if _, exists := rawData["webhook_id"]; !exists {
-			rawData["webhook_id"] = rawWebhookID
-		}
 	}
 	canonicalType := canonicalEventType(ev.Source, ev.Type)
 	routingKey := canonicalType
@@ -362,8 +374,9 @@ func (h *IngestHandler) buildOutboxEvent(ev IngestEvent, rawData map[string]any,
 		CreatedAt:     now,
 		UpdatedAt:     now,
 		Type:          canonicalType,
+		Provenance:    domain.EventProvenanceWebhook,
 		Shard:         ingestEventShard(routingKey, h.cfg.EventShardCount),
-		Data:          rawData,
+		Data:          buildCanonicalIngestData(ev, rawWebhookID, eventID),
 	}, nil
 }
 
