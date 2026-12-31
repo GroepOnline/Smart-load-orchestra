@@ -42,6 +42,8 @@ type RemoteCacheBridgeConfig struct {
 	HTTPClient           doer
 	Version              string
 	RequestTimeout       time.Duration
+	TransferTimeout      time.Duration
+	MaxObjectBytes       int64
 	MaxConcurrentUploads int
 	UploadQueueSize      int
 	Logger               *slog.Logger

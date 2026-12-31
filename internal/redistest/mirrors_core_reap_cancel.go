@@ -321,6 +321,9 @@ func writeCompletedAttempt(att map[string]string, in completeInput) {
 	if in.logComplete != "" {
 		att["log_complete"] = in.logComplete
 	}
+	if in.cacheTelemetry != "" {
+		att["cache_telemetry"] = in.cacheTelemetry
+	}
 	att["revision"] = strconv.FormatInt(atoi(att["revision"])+1, 10)
 	delete(att, "lease_exp")
 }

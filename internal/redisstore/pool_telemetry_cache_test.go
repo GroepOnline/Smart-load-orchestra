@@ -2,7 +2,9 @@ package redisstore
 
 import (
 	"context"
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
@@ -100,5 +102,35 @@ func TestRecordPoolSystemOutcomeWithCacheUpdatesWarmZeroDecaySamples(t *testing.
 	tel2, err := entities.LoadPoolSystemsTelemetryBatch(ctx, poolID, []string{sysID}, nowMs+2000)
 	if err != nil || len(tel2) != 1 || tel2[0].Learn.CacheHitRatioMicro != 250_000 {
 		t.Fatalf("expected non-cache outcome to preserve CacheHitRatioMicro=250000, err=%v tel=%+v", err, tel2)
+	}
+}
+
+func TestCompleteAttemptCacheTelemetryIsAtomicAndImmutable(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	env.seedSystem(t, "p1", "s1", "online")
+	env.seedAttempt(t, "p1", "a_cache_tel", "offered", "jit_ephemeral")
+	fence, _, err := env.claimWithTTL(ctx, "p1", "s1", "a_cache_tel", time.Second, "", Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	telJSON := `{"hits":8,"misses":2,"remote_hits":5}`
+	if err := env.store.CompleteAttemptWithCacheTelemetry(ctx, "p1", "s1", "a_cache_tel", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, nil, nil, telJSON, "", Pin{}); err != nil {
+		t.Fatalf("CompleteAttemptWithCacheTelemetry: %v", err)
+	}
+	if got, _ := env.attemptField(t, "p1", "a_cache_tel", "cache_telemetry"); got != telJSON {
+		t.Fatalf("cache_telemetry=%q, want %q", got, telJSON)
+	}
+	// Exact replay succeeds.
+	if err := env.store.CompleteAttemptWithCacheTelemetry(ctx, "p1", "s1", "a_cache_tel", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, nil, nil, telJSON, "", Pin{}); err != nil {
+		t.Fatalf("exact replay err=%v, want nil", err)
+	}
+	// Empty compatibility replay preserves existing telemetry.
+	if err := env.store.CompleteAttemptWithLegacyBudgetEvidence(ctx, "p1", "s1", "a_cache_tel", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, nil, nil, "", Pin{}); err != nil {
+		t.Fatalf("empty replay err=%v, want nil", err)
+	}
+	// Conflicting cache telemetry on replay is rejected.
+	if err := env.store.CompleteAttemptWithCacheTelemetry(ctx, "p1", "s1", "a_cache_tel", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, nil, nil, `{"hits":1,"misses":9}`, "", Pin{}); !errors.Is(err, ErrAttemptState) {
+		t.Fatalf("conflicting replay err=%v, want ErrAttemptState", err)
 	}
 }

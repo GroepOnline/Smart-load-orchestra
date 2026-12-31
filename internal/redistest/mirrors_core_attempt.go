@@ -331,17 +331,22 @@ type completeInput struct {
 	now, measured                                     int64
 	fence, sysID, aid, outcome, reason, outcomeClass  string
 	legacyBudget, executorDigest, measuredDurationRaw string
-	logComplete                                       string
+	logComplete, cacheTelemetry                       string
 }
 
 func parseCompleteInput(keys, args []string) (completeInput, *ReplyError) {
-	if len(keys) != 6 || len(args) != 12 {
+	if len(keys) != 6 || (len(args) != 12 && len(args) != 13) {
 		return completeInput{}, ErrReply("ERR_BAD_INPUT")
+	}
+	cacheTelemetry := ""
+	if len(args) == 13 {
+		cacheTelemetry = args[12]
 	}
 	in := completeInput{
 		now: atoi(args[0]), fence: args[1], sysID: args[2], aid: args[3],
 		outcome: args[4], reason: args[5], outcomeClass: args[7],
 		legacyBudget: args[8], executorDigest: args[9], logComplete: args[11],
+		cacheTelemetry: cacheTelemetry,
 	}
 	if rerr := parseCompleteMetrics(&in, args[6], args[10]); rerr != nil {
 		return completeInput{}, rerr
@@ -419,7 +424,8 @@ func isIdempotentComplete(att map[string]string, state string, in completeInput)
 		att["outcome_class"] == in.outcomeClass &&
 		att["measured_duration_ms"] == in.measuredDurationRaw &&
 		(in.logComplete == "" || att["log_complete"] == in.logComplete) &&
-		(in.executorDigest == "" || att["executor_digest"] == in.executorDigest)
+		(in.executorDigest == "" || att["executor_digest"] == in.executorDigest) &&
+		(in.cacheTelemetry == "" || att["cache_telemetry"] == in.cacheTelemetry)
 }
 
 func mirrorComplete(f *Server, keys, args []string) (any, *ReplyError) {

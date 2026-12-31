@@ -173,22 +173,45 @@ func isValidHexID(s string) bool {
 	return true
 }
 
+// source: https://pkg.go.dev/cmd/go#hdr-Build_and_test_caching
+// checked: 2026-12-31
+const (
+	defaultCacheMetadataMaxBytes int64 = 64 * 1024
+	defaultCacheObjectMaxBytes   int64 = 256 * 1024 * 1024
+)
+
+func (b *RemoteCacheBridge) transferTimeout() time.Duration {
+	if b.cfg.TransferTimeout > 0 {
+		return b.cfg.TransferTimeout
+	}
+	return b.cfg.RequestTimeout
+}
+
+func (b *RemoteCacheBridge) maxObjectBytes() int64 {
+	if b.cfg.MaxObjectBytes > 0 {
+		return b.cfg.MaxObjectBytes
+	}
+	return defaultCacheObjectMaxBytes
+}
+
 func (b *RemoteCacheBridge) fetchRemote(actionHex string) (cacheActionEntry, string, bool) {
 	started := clock.Now()
-	reqCtx, cancel := context.WithTimeout(b.connCtx, b.cfg.RequestTimeout)
-	defer cancel()
-
 	actKey := cacheCASActionPrefix + actionHex
-	presigned, err := b.cfg.Plane.PresignCacheBatch(reqCtx, b.cfg.AttemptID, b.cfg.FenceToken, []CachePresignItem{
+
+	presignCtx, presignCancel := context.WithTimeout(b.connCtx, b.cfg.RequestTimeout)
+	presigned, err := b.cfg.Plane.PresignCacheBatch(presignCtx, b.cfg.AttemptID, b.cfg.FenceToken, []CachePresignItem{
 		{Key: actKey, Method: http.MethodGet},
 	})
+	presignCancel()
 	if err != nil || len(presigned.Items) == 0 {
 		if err != nil {
 			b.logger.Warn("remote cache action presign failed; failing open to local disk", "action_id", actionHex, "error", err)
 		}
 		return cacheActionEntry{}, "", false
 	}
-	metaRaw, found, err := b.httpGet(reqCtx, presigned.Items[0])
+	metaCtx, metaCancel := context.WithTimeout(b.connCtx, b.cfg.RequestTimeout)
+	metaRaw, found, err := b.httpGet(metaCtx, presigned.Items[0], defaultCacheMetadataMaxBytes)
+	metaCancel()
 	if err != nil {
 		b.logger.Warn("remote cache action fetch failed; failing open to local disk", "action_id", actionHex, "error", err)
 		return cacheActionEntry{}, "", false
@@ -197,14 +220,18 @@ func (b *RemoteCacheBridge) fetchRemote(actionHex string) (cacheActionEntry, str
 		return cacheActionEntry{}, "", false
 	}
 	var entry cacheActionEntry
-	if err := json.Unmarshal(metaRaw, &entry); err != nil || !isValidHexID(entry.OutputIDHex) {
+	if err := json.Unmarshal(metaRaw, &entry); err != nil || !isValidHexID(entry.OutputIDHex) || entry.Size < 0 {
 		b.logger.Warn("remote cache action metadata malformed; failing open", "action_id", actionHex)
 		return cacheActionEntry{}, "", false
 	}
 	downloaded := int64(len(metaRaw))
 	objPath := filepath.Join(b.objDir, entry.OutputIDHex)
 	if info, err := os.Stat(objPath); err != nil || info.IsDir() || info.Size() != entry.Size {
-		objBytes, ok := b.fetchRemoteObject(reqCtx, entry.OutputIDHex, objPath)
+		if entry.Size > b.maxObjectBytes() {
+			b.logger.Warn("remote cache object exceeds max response bytes; failing open", "output_id", entry.OutputIDHex, "size", entry.Size, "limit", b.maxObjectBytes())
+			return cacheActionEntry{}, "", false
+		}
+		objBytes, ok := b.fetchRemoteObject(entry.OutputIDHex, entry.Size, objPath)
 		if !ok {
 			return cacheActionEntry{}, "", false
 		}
@@ -215,22 +242,30 @@ func (b *RemoteCacheBridge) fetchRemote(actionHex string) (cacheActionEntry, str
 	return entry, objPath, true
 }
 
-func (b *RemoteCacheBridge) fetchRemoteObject(reqCtx context.Context, outputHex, objPath string) ([]byte, bool) {
+func (b *RemoteCacheBridge) fetchRemoteObject(outputHex string, expectedSize int64, objPath string) ([]byte, bool) {
 	objKey := cacheCASOutputPrefix + outputHex
-	objPresigned, err := b.cfg.Plane.PresignCacheBatch(reqCtx, b.cfg.AttemptID, b.cfg.FenceToken, []CachePresignItem{
+	presignCtx, presignCancel := context.WithTimeout(b.connCtx, b.cfg.RequestTimeout)
+	objPresigned, err := b.cfg.Plane.PresignCacheBatch(presignCtx, b.cfg.AttemptID, b.cfg.FenceToken, []CachePresignItem{
 		{Key: objKey, Method: http.MethodGet},
 	})
+	presignCancel()
 	if err != nil || len(objPresigned.Items) == 0 {
 		if err != nil {
 			b.logger.Warn("remote cache object presign failed; failing open", "output_id", outputHex, "error", err)
 		}
 		return nil, false
 	}
-	objBytes, objFound, err := b.httpGet(reqCtx, objPresigned.Items[0])
+	objCtx, objCancel := context.WithTimeout(b.connCtx, b.transferTimeout())
+	objBytes, objFound, err := b.httpGet(objCtx, objPresigned.Items[0], b.maxObjectBytes())
+	objCancel()
 	if err != nil || !objFound {
 		if err != nil {
 			b.logger.Warn("remote cache object fetch failed; failing open", "output_id", outputHex, "error", err)
 		}
+		return nil, false
+	}
+	if int64(len(objBytes)) != expectedSize {
+		b.logger.Warn("remote cache object size mismatch; failing open", "output_id", outputHex, "got", len(objBytes), "want", expectedSize)
 		return nil, false
 	}
 	if err := writeFileAtomic(objPath, objBytes); err != nil {
@@ -242,8 +277,6 @@ func (b *RemoteCacheBridge) fetchRemoteObject(reqCtx context.Context, outputHex,
 
 func (b *RemoteCacheBridge) uploadRemote(task cacheUploadTask) {
 	started := clock.Now()
-	reqCtx, cancel := context.WithTimeout(b.ctx, b.cfg.RequestTimeout)
-	defer cancel()
 
 	objBytes, err := os.ReadFile(task.objPath)
 	if err != nil {
@@ -255,28 +288,36 @@ func (b *RemoteCacheBridge) uploadRemote(task cacheUploadTask) {
 	objSum := sha256.Sum256(objBytes)
 	metaSum := sha256.Sum256(task.metaBytes)
 
-	batch, err := b.cfg.Plane.PresignCacheBatch(reqCtx, b.cfg.AttemptID, b.cfg.FenceToken, []CachePresignItem{
+	presignCtx, presignCancel := context.WithTimeout(b.ctx, b.cfg.RequestTimeout)
+	batch, err := b.cfg.Plane.PresignCacheBatch(presignCtx, b.cfg.AttemptID, b.cfg.FenceToken, []CachePresignItem{
 		{Key: cacheCASOutputPrefix + task.outputHex, Method: http.MethodPut, SHA256: hex.EncodeToString(objSum[:]), SizeBytes: &objSize},
 		{Key: cacheCASActionPrefix + task.actionHex, Method: http.MethodPut, SHA256: hex.EncodeToString(metaSum[:]), SizeBytes: &metaSize},
 	})
+	presignCancel()
 	if err != nil || len(batch.Items) != 2 {
 		if err != nil {
 			b.logger.Warn("remote cache batch upload presign failed; failing open", "action_id", task.actionHex, "error", err)
 		}
 		return
 	}
-	if err := b.httpPut(reqCtx, batch.Items[0], objBytes); err != nil {
+	objCtx, objCancel := context.WithTimeout(b.ctx, b.transferTimeout())
+	err = b.httpPut(objCtx, batch.Items[0], objBytes)
+	objCancel()
+	if err != nil {
 		b.logger.Warn("remote cache object upload failed; failing open", "output_id", task.outputHex, "error", err)
 		return
 	}
-	if err := b.httpPut(reqCtx, batch.Items[1], task.metaBytes); err != nil {
+	metaCtx, metaCancel := context.WithTimeout(b.ctx, b.cfg.RequestTimeout)
+	err = b.httpPut(metaCtx, batch.Items[1], task.metaBytes)
+	metaCancel()
+	if err != nil {
 		b.logger.Warn("remote cache action upload failed; failing open", "action_id", task.actionHex, "error", err)
 		return
 	}
 	b.telemetry.recordUpload(objSize+metaSize, max(clock.Now().Sub(started).Milliseconds(), 0))
 }
 
-func (b *RemoteCacheBridge) httpGet(ctx context.Context, item PresignedCacheItem) ([]byte, bool, error) {
+func (b *RemoteCacheBridge) httpGet(ctx context.Context, item PresignedCacheItem, maxBytes int64) ([]byte, bool, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, item.URL, nil)
 	if err != nil {
 		return nil, false, err
@@ -290,16 +331,22 @@ func (b *RemoteCacheBridge) httpGet(ctx context.Context, item PresignedCacheItem
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode == http.StatusNotFound {
-		_, _ = io.Copy(io.Discard, res.Body)
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, defaultCacheMetadataMaxBytes))
 		return nil, false, nil
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		_, _ = io.Copy(io.Discard, res.Body)
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, defaultCacheMetadataMaxBytes))
 		return nil, false, fmt.Errorf("remote cache GET returned HTTP %d", res.StatusCode)
 	}
-	raw, err := io.ReadAll(res.Body)
+	if maxBytes <= 0 {
+		maxBytes = defaultCacheObjectMaxBytes
+	}
+	raw, err := io.ReadAll(io.LimitReader(res.Body, maxBytes+1))
 	if err != nil {
 		return nil, false, err
+	}
+	if int64(len(raw)) > maxBytes {
+		return nil, false, fmt.Errorf("remote cache GET response exceeds %d bytes", maxBytes)
 	}
 	return raw, true, nil
 }

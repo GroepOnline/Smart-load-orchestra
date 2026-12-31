@@ -14,9 +14,10 @@ import (
 // source: https://pkg.go.dev/cmd/go#hdr-Build_and_test_caching
 // checked: 2026-12-31
 const (
-	cacheProgCmdGet   = "get"
-	cacheProgCmdPut   = "put"
-	cacheProgCmdClose = "close"
+	cacheProgCmdGet           = "get"
+	cacheProgCmdPut           = "put"
+	cacheProgCmdClose         = "close"
+	cacheProgStdinDrainWindow = 100 * time.Millisecond
 )
 
 // cacheProgRequest mirrors Go's cmd/go/internal/cacheprog.ProgRequest wire
@@ -70,6 +71,10 @@ func RunCacheProgCommand(args []string, stdin io.Reader, stdout, stderr io.Write
 // socket and relays Go's GOCACHEPROG JSON-lines stream without holding any
 // credentials or network access inside the job sandbox.
 func RunCacheProgClient(socketPath string, stdin io.Reader, stdout io.Writer) error {
+	return runCacheProgClient(socketPath, stdin, stdout, cacheProgStdinDrainWindow)
+}
+
+func runCacheProgClient(socketPath string, stdin io.Reader, stdout io.Writer, drainWindow time.Duration) error {
 	var dialer net.Dialer
 	conn, err := dialer.DialContext(context.Background(), "unix", socketPath)
 	if err != nil {
@@ -80,24 +85,32 @@ func RunCacheProgClient(socketPath string, stdin io.Reader, stdout io.Writer) er
 	done := make(chan error, 1)
 	go func() {
 		_, copyErr := io.Copy(conn, stdin)
+		done <- copyErr
 		if uc, ok := conn.(*net.UnixConn); ok {
 			_ = uc.CloseWrite()
 		}
-		done <- copyErr
 	}()
 
 	_, readErr := io.Copy(stdout, conn)
 	_ = conn.Close()
+
+	var writeErr error
+	if drainWindow > 0 {
+		timer := time.NewTimer(drainWindow)
+		select {
+		case writeErr = <-done:
+			timer.Stop()
+		case <-timer.C:
+			writeErr = errors.New("cache bridge closed before stdin copy finished")
+		}
+	} else {
+		writeErr = <-done
+	}
 	if readErr != nil {
+		if writeErr != nil {
+			return errors.Join(readErr, writeErr)
+		}
 		return readErr
 	}
-	select {
-	case writeErr := <-done:
-		if errors.Is(writeErr, net.ErrClosed) {
-			return nil
-		}
-		return writeErr
-	default:
-		return nil
-	}
+	return writeErr
 }

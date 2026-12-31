@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -209,14 +211,182 @@ func TestRunCacheProgClientReturnsWhenHostClosesWhileStdinOpen(t *testing.T) {
 
 	select {
 	case err := <-errCh:
-		if err != nil {
-			t.Fatalf("RunCacheProgClient returned error: %v", err)
+		if err == nil {
+			t.Fatal("expected non-nil error when host closed socket before stdin finished")
 		}
 		if !strings.Contains(stdout.String(), "KnownCommands") {
 			t.Fatalf("expected greeting in stdout, got %q", stdout.String())
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("RunCacheProgClient hung after host closed socket while stdin remained open")
+	}
+}
+
+type failingReader struct {
+	err error
+}
+
+func (f failingReader) Read(_ []byte) (int, error) { return 0, f.err }
+
+type failingWriter struct {
+	err error
+}
+
+func (f failingWriter) Write(_ []byte) (int, error) { return 0, f.err }
+
+func TestRunCacheProgClientPropagatesStdinErrorOnAllExitPaths(t *testing.T) {
+	sockPath := filepath.Join(shortSocketDir(t), "stdin-err.sock")
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatalf("listen unix: %v", err)
+	}
+	defer func() { _ = ln.Close() }()
+
+	go func() {
+		for range 2 {
+			conn, acceptErr := ln.Accept()
+			if acceptErr != nil {
+				return
+			}
+			_, _ = conn.Write([]byte("{\"ID\":0,\"KnownCommands\":[\"get\"]}\n"))
+			_ = conn.Close()
+		}
+	}()
+
+	stdinErr := errors.New("injected stdin read failure")
+	var stdout bytes.Buffer
+	if err := RunCacheProgClient(sockPath, failingReader{err: stdinErr}, &stdout); !errors.Is(err, stdinErr) {
+		t.Fatalf("expected stdin error when host closes cleanly, got %v", err)
+	}
+
+	stdoutErr := errors.New("injected stdout write failure")
+	if err := RunCacheProgClient(sockPath, failingReader{err: stdinErr}, failingWriter{err: stdoutErr}); !errors.Is(err, stdoutErr) || !errors.Is(err, stdinErr) {
+		t.Fatalf("expected joined stdout and stdin errors, got %v", err)
+	}
+}
+
+type delayedBodyDoer struct {
+	inner       doer
+	actionDelay time.Duration
+	objectDelay time.Duration
+}
+
+func (d delayedBodyDoer) Do(req *http.Request) (*http.Response, error) {
+	delay := d.actionDelay
+	if strings.Contains(req.URL.Path, cacheCASOutputPrefix) {
+		delay = d.objectDelay
+	}
+	if delay > 0 {
+		timer := time.NewTimer(delay)
+		select {
+		case <-req.Context().Done():
+			timer.Stop()
+			return nil, req.Context().Err()
+		case <-timer.C:
+		}
+	}
+	return d.inner.Do(req)
+}
+
+func TestRemoteCacheBridgeObjectDownloadGetsDedicatedTimeout(t *testing.T) {
+	cas := newMockRemoteCAS(t)
+	actionID := []byte("0123456789abcdef")
+	outputID := []byte("fedcba9876543210")
+	actionHex := hex.EncodeToString(actionID)
+	outputHex := hex.EncodeToString(outputID)
+	payload := []byte("compiled-object-payload")
+	meta, err := json.Marshal(cacheActionEntry{
+		OutputIDHex:  outputHex,
+		Size:         int64(len(payload)),
+		TimeUnixNano: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cas.mu.Lock()
+	cas.objects[cacheCASActionPrefix+actionHex] = meta
+	cas.objects[cacheCASOutputPrefix+outputHex] = payload
+	cas.mu.Unlock()
+
+	// Metadata GET (60ms) + object GET (110ms) = 170ms > RequestTimeout (90ms),
+	// but each request gets its own timeout and object GET uses TransferTimeout (250ms).
+	bridge, err := StartRemoteCacheBridge(context.Background(), RemoteCacheBridgeConfig{
+		SocketPath:           filepath.Join(shortSocketDir(t), "ded-timeout.sock"),
+		LocalDir:             t.TempDir(),
+		AttemptID:            "att_ded_timeout",
+		FenceToken:           1,
+		Plane:                cas,
+		HTTPClient:           delayedBodyDoer{inner: http.DefaultClient, actionDelay: 60 * time.Millisecond, objectDelay: 110 * time.Millisecond},
+		RequestTimeout:       90 * time.Millisecond,
+		TransferTimeout:      250 * time.Millisecond,
+		MaxConcurrentUploads: 1,
+		UploadQueueSize:      4,
+	})
+	if err != nil {
+		t.Fatalf("StartRemoteCacheBridge: %v", err)
+	}
+	defer func() { _ = bridge.Close(time.Second) }()
+
+	resp := bridge.handleGet(cacheProgRequest{ID: 1, Command: cacheProgCmdGet, ActionID: actionID})
+	if resp.Miss {
+		t.Fatalf("expected cache hit with dedicated object transfer timeout, got Miss")
+	}
+	got, err := os.ReadFile(resp.DiskPath)
+	if err != nil || !bytes.Equal(got, payload) {
+		t.Fatalf("cached object mismatch: err=%v got=%q want=%q", err, got, payload)
+	}
+}
+
+func TestRemoteCacheBridgeBoundsRemoteResponseSize(t *testing.T) {
+	cas := newMockRemoteCAS(t)
+	actionID := []byte("0123456789abcdef")
+	outputID := []byte("fedcba9876543210")
+	actionHex := hex.EncodeToString(actionID)
+	outputHex := hex.EncodeToString(outputID)
+	oversized := bytes.Repeat([]byte("A"), 128)
+	// Metadata claims 32 bytes, but remote server returns 128 bytes (> MaxObjectBytes=64).
+	meta, err := json.Marshal(cacheActionEntry{
+		OutputIDHex:  outputHex,
+		Size:         32,
+		TimeUnixNano: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cas.mu.Lock()
+	cas.objects[cacheCASActionPrefix+actionHex] = meta
+	cas.objects[cacheCASOutputPrefix+outputHex] = oversized
+	cas.mu.Unlock()
+
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	localDir := t.TempDir()
+	bridge, err := StartRemoteCacheBridge(context.Background(), RemoteCacheBridgeConfig{
+		SocketPath:           filepath.Join(shortSocketDir(t), "max-bytes.sock"),
+		LocalDir:             localDir,
+		AttemptID:            "att_max_bytes",
+		FenceToken:           1,
+		Plane:                cas,
+		RequestTimeout:       2 * time.Second,
+		MaxObjectBytes:       64,
+		MaxConcurrentUploads: 1,
+		UploadQueueSize:      4,
+		Logger:               logger,
+	})
+	if err != nil {
+		t.Fatalf("StartRemoteCacheBridge: %v", err)
+	}
+	defer func() { _ = bridge.Close(time.Second) }()
+
+	resp := bridge.handleGet(cacheProgRequest{ID: 1, Command: cacheProgCmdGet, ActionID: actionID})
+	if !resp.Miss {
+		t.Fatalf("expected Miss when remote object exceeds MaxObjectBytes, got %+v", resp)
+	}
+	if _, err := os.Stat(filepath.Join(bridge.objDir, outputHex)); !os.IsNotExist(err) {
+		t.Fatalf("oversized remote object must not be written locally, stat err=%v", err)
+	}
+	if !strings.Contains(logBuf.String(), "exceeds 64 bytes") {
+		t.Fatalf("expected size-limit warning log, got %q", logBuf.String())
 	}
 }
 

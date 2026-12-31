@@ -263,9 +263,10 @@ func selectBudgetedWinners(evaluated []ScoredCandidate, chosenTier, chosenCount,
 		if candidate.Tier != chosenTier || len(candidate.RejectionReasons) != 0 {
 			continue
 		}
-		if counts.allow(candidate.BudgetRef, k) {
-			winIdx = append(winIdx, i)
+		if !counts.allow(candidate.BudgetRef, k) {
+			continue
 		}
+		winIdx = append(winIdx, i)
 		remaining--
 		if remaining == 0 {
 			break

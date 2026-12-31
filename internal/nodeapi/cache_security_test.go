@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"strconv"
 	"sync/atomic"
@@ -16,47 +17,44 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
-type failOnceCacheTelemetrySlots struct {
+type forbidSeparateCacheTelemetryHSetSlots struct {
 	redisstore.SlotClientProvider
-	failRemaining atomic.Int32
+	hsetCalled atomic.Bool
 }
 
-func (s *failOnceCacheTelemetrySlots) Cmdable(ctx context.Context, key string) (redis.Cmdable, error) {
+func (s *forbidSeparateCacheTelemetryHSetSlots) Cmdable(ctx context.Context, key string) (redis.Cmdable, error) {
 	c, err := s.SlotClientProvider.Cmdable(ctx, key)
 	if err != nil {
 		return nil, err
 	}
-	return failOnceCacheTelemetryCmdable{Cmdable: c, failRemaining: &s.failRemaining}, nil
+	return forbidSeparateCacheTelemetryHSetCmdable{Cmdable: c, hsetCalled: &s.hsetCalled}, nil
 }
 
-type failOnceCacheTelemetryCmdable struct {
+type forbidSeparateCacheTelemetryHSetCmdable struct {
 	redis.Cmdable
-	failRemaining *atomic.Int32
+	hsetCalled *atomic.Bool
 }
 
-func (c failOnceCacheTelemetryCmdable) HSet(ctx context.Context, key string, values ...any) *redis.IntCmd {
+func (c forbidSeparateCacheTelemetryHSetCmdable) HSet(ctx context.Context, key string, values ...any) *redis.IntCmd {
 	for _, v := range values {
 		if str, ok := v.(string); ok && str == "cache_telemetry" {
-			if c.failRemaining.Add(-1) >= 0 {
-				return redis.NewIntResult(0, errors.New("injected cache telemetry write failure"))
-			}
-			break
+			c.hsetCalled.Store(true)
+			return redis.NewIntResult(0, errors.New("unexpected post-commit cache_telemetry HSET"))
 		}
 	}
 	return c.Cmdable.HSet(ctx, key, values...)
 }
 
-func TestCompleteAttemptCacheTelemetryFailureIsRetryable(t *testing.T) {
+func TestCompleteAttemptPersistsCacheTelemetryAtomicallyWithoutPostCommitHSet(t *testing.T) {
 	env := newNodeTestEnv(t)
 	poolID, sysID := env.createSystem(t, domain.SystemOnline)
-	jobID, _ := seedAttemptPolicyEntities(t, env, poolID, "tenant-tel-retry", "trusted", true, nil)
+	jobID, _ := seedAttemptPolicyEntities(t, env, poolID, "tenant-tel-atomic", "trusted", true, nil)
 
-	slots := &failOnceCacheTelemetrySlots{SlotClientProvider: env.svc.deps.Slots}
-	slots.failRemaining.Store(1)
+	slots := &forbidSeparateCacheTelemetryHSetSlots{SlotClientProvider: env.svc.deps.Slots}
 	env.svc.deps.Slots = slots
 
 	h := testHandler(t, env, sysID)
-	att := claimTestAttemptHTTP(t, env, h, poolID, sysID, jobID, "claim-tel-retry-1")
+	att := claimTestAttemptHTTP(t, env, h, poolID, sysID, jobID, "claim-tel-atomic-1")
 
 	body := map[string]any{
 		"exit_code":     0,
@@ -68,31 +66,61 @@ func TestCompleteAttemptCacheTelemetryFailureIsRetryable(t *testing.T) {
 		},
 	}
 	headers := map[string]string{
-		"Idempotency-Key": "complete-tel-retry-1",
+		"Idempotency-Key": "complete-tel-atomic-1",
 		"X-Fence-Token":   strconv.FormatInt(att.FenceToken, 10),
 	}
 
-	// First attempt fails when cache_telemetry persistence fails, aborting idempotency.
-	first := doJSON(t, h, http.MethodPost, "/v1/node/attempts/"+att.ID+"/complete", body, headers)
-	if first.Code < 500 {
-		t.Fatalf("expected 5xx when cache_telemetry persistence fails, got %d body=%s", first.Code, first.Body.String())
+	res := doJSON(t, h, http.MethodPost, "/v1/node/attempts/"+att.ID+"/complete", body, headers)
+	if res.Code != http.StatusOK {
+		t.Fatalf("expected atomic completion 200, got %d body=%s", res.Code, res.Body.String())
 	}
-
-	// Retrying with the exact same Idempotency-Key succeeds and persists cache_telemetry.
-	retry := doJSON(t, h, http.MethodPost, "/v1/node/attempts/"+att.ID+"/complete", body, headers)
-	if retry.Code != http.StatusOK {
-		t.Fatalf("expected retry to succeed with 200, got %d body=%s", retry.Code, retry.Body.String())
+	if slots.hsetCalled.Load() {
+		t.Fatal("cache_telemetry must be persisted atomically with completion, not via a post-commit HSET")
 	}
 	var completed Attempt
-	if err := json.Unmarshal(retry.Body.Bytes(), &completed); err != nil {
+	if err := json.Unmarshal(res.Body.Bytes(), &completed); err != nil {
 		t.Fatal(err)
 	}
 	if completed.CacheTelemetry == nil || completed.CacheTelemetry.Hits != 6 || completed.CacheTelemetry.Misses != 4 {
-		t.Fatalf("expected persisted cache_telemetry on retry, got %+v", completed.CacheTelemetry)
+		t.Fatalf("expected persisted cache_telemetry, got %+v", completed.CacheTelemetry)
+	}
+	// Idempotent replay also returns the exact same telemetry without any separate HSET.
+	replay := doJSON(t, h, http.MethodPost, "/v1/node/attempts/"+att.ID+"/complete", body, headers)
+	if replay.Code != http.StatusOK {
+		t.Fatalf("expected replay 200, got %d body=%s", replay.Code, replay.Body.String())
+	}
+	if slots.hsetCalled.Load() {
+		t.Fatal("replay must not trigger a separate cache_telemetry HSET")
 	}
 	tel, err := env.entities.LoadPoolSystemsTelemetryBatch(context.Background(), poolID, []string{sysID}, env.clock.Now().UnixMilli())
 	if err != nil || len(tel) != 1 || !tel[0].Learn.HasCacheOutcome || tel[0].Learn.CacheHitRatioMicro != 600_000 {
-		t.Fatalf("expected LearnState cache hit ratio 600000 after retry, err=%v tel=%+v", err, tel)
+		t.Fatalf("expected LearnState cache hit ratio 600000, err=%v tel=%+v", err, tel)
+	}
+}
+
+func TestAttemptCacheHitRatioMicroLargeCountsNoOverflow(t *testing.T) {
+	const microScale int64 = 1_000_000
+	cases := []struct {
+		name  string
+		ct    *domain.AttemptCacheTelemetry
+		want  int64
+		hasOK bool
+	}{
+		{name: "nil", ct: nil, want: 0, hasOK: false},
+		{name: "zero_total", ct: &domain.AttemptCacheTelemetry{Hits: 0, Misses: 0}, want: 0, hasOK: false},
+		{name: "ordinary_80pct", ct: &domain.AttemptCacheTelemetry{Hits: 8, Misses: 2}, want: 800_000, hasOK: true},
+		{name: "large_perfect_10e12", ct: &domain.AttemptCacheTelemetry{Hits: 10_000_000_000_000, Misses: 0}, want: 1_000_000, hasOK: true},
+		{name: "max_int64_perfect", ct: &domain.AttemptCacheTelemetry{Hits: math.MaxInt64, Misses: 0}, want: 1_000_000, hasOK: true},
+		{name: "max_int64_half_each_overflow_total", ct: &domain.AttemptCacheTelemetry{Hits: math.MaxInt64, Misses: math.MaxInt64}, want: 500_000, hasOK: true},
+		{name: "zero_hits_large_misses", ct: &domain.AttemptCacheTelemetry{Hits: 0, Misses: math.MaxInt64}, want: 0, hasOK: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := attemptCacheHitRatioMicro(tc.ct, microScale)
+			if ok != tc.hasOK || got != tc.want {
+				t.Fatalf("attemptCacheHitRatioMicro(%+v) = (%d, %v), want (%d, %v)", tc.ct, got, ok, tc.want, tc.hasOK)
+			}
+		})
 	}
 }
 

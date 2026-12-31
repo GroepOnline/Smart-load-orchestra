@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"math/bits"
 	"strconv"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -267,10 +268,17 @@ func (s *attemptLifecycleService) CompleteAttemptWithTelemetry(ctx context.Conte
 		return Attempt{}, rec.StatusCode, rec.Body, err
 	}
 	if rec.Outcome == redisstore.IdemReplay {
-		status, body, replayErr := s.handleCompleteAttemptReplay(ctx, m, rec, sysID, attemptID, fence, cacheTelemetry)
-		return Attempt{}, status, body, replayErr
+		if err := validateAttemptReplay(rec, m.before, sysID, &fence, false, s.svc.deps.Store.NowMs()); err != nil {
+			return Attempt{}, 0, nil, err
+		}
+		return Attempt{}, rec.StatusCode, rec.Body, nil
 	}
 	outcomeClass, measured, measuredDuration, err := validateCompletionInputs(m.before, exitCode, outcomeClassRaw, executorDigest, measuredUsage, measuredDurationMS, cacheTelemetry)
+	if err != nil {
+		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
+		return Attempt{}, 0, nil, err
+	}
+	cacheTelemetryJSON, err := encodeOptionalAttemptCacheTelemetry(cacheTelemetry)
 	if err != nil {
 		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
 		return Attempt{}, 0, nil, err
@@ -282,12 +290,8 @@ func (s *attemptLifecycleService) CompleteAttemptWithTelemetry(ctx context.Conte
 		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
 		return Attempt{}, 0, nil, err
 	}
-	if err := s.svc.deps.Store.CompleteAttemptWithLegacyBudgetEvidence(ctx, m.poolID, sysID, attemptID, fence, redisstore.Outcome(outcomeClass.TerminalAttemptState()), outcomeClass, strconv.FormatInt(exitCode, 10), executorDigest, measured, measuredDuration, logComplete, legacyBudgetID, s.svc.cfg.WritePin); err != nil {
+	if err := s.svc.deps.Store.CompleteAttemptWithCacheTelemetry(ctx, m.poolID, sysID, attemptID, fence, redisstore.Outcome(outcomeClass.TerminalAttemptState()), outcomeClass, strconv.FormatInt(exitCode, 10), executorDigest, measured, measuredDuration, logComplete, cacheTelemetryJSON, legacyBudgetID, s.svc.cfg.WritePin); err != nil {
 		return Attempt{}, 0, nil, s.svc.translateLeaseFailure(ctx, m.scope, m.key, m.raw, err)
-	}
-	if err := s.persistOptionalAttemptCacheTelemetry(ctx, m.poolID, attemptID, cacheTelemetry); err != nil {
-		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
-		return Attempt{}, 0, nil, err
 	}
 	att, err := s.svc.readAttempt(ctx, m.poolID, attemptID)
 	if err != nil {
@@ -304,18 +308,6 @@ func (s *attemptLifecycleService) CompleteAttemptWithTelemetry(ctx context.Conte
 	s.svc.publishAttemptTerminalLogSignal(ctx, m.poolID, committed)
 	s.svc.recordAttemptOutcomeLearning(ctx, m.poolID, sysID, committed)
 	return committed, status, body, nil
-}
-
-func (s *attemptLifecycleService) handleCompleteAttemptReplay(ctx context.Context, m attemptMutation, rec redisstore.IdempotencyRecord, sysID, attemptID string, fence int64, cacheTelemetry *domain.AttemptCacheTelemetry) (int, []byte, error) {
-	if err := validateAttemptReplay(rec, m.before, sysID, &fence, false, s.svc.deps.Store.NowMs()); err != nil {
-		return 0, nil, err
-	}
-	if cacheTelemetry != nil && m.before.CacheTelemetry == nil {
-		if err := s.persistAttemptCacheTelemetry(ctx, m.poolID, attemptID, *cacheTelemetry); err != nil {
-			return 0, nil, err
-		}
-	}
-	return rec.StatusCode, rec.Body, nil
 }
 
 func validateCompletionInputs(before Attempt, exitCode int64, outcomeClassRaw, executorDigest string, measuredUsage, measuredDurationMS *int64, cacheTelemetry *domain.AttemptCacheTelemetry) (domain.OutcomeClass, int64, *int64, error) {
@@ -342,27 +334,15 @@ func validateCompletionInputs(before Attempt, exitCode int64, outcomeClassRaw, e
 	return outcomeClass, measured, measuredDuration, nil
 }
 
-func (s *attemptLifecycleService) persistOptionalAttemptCacheTelemetry(ctx context.Context, poolID, attemptID string, cacheTelemetry *domain.AttemptCacheTelemetry) error {
+func encodeOptionalAttemptCacheTelemetry(cacheTelemetry *domain.AttemptCacheTelemetry) (string, error) {
 	if cacheTelemetry == nil {
-		return nil
+		return "", nil
 	}
-	return s.persistAttemptCacheTelemetry(ctx, poolID, attemptID, *cacheTelemetry)
-}
-
-func (s *attemptLifecycleService) persistAttemptCacheTelemetry(ctx context.Context, poolID, attemptID string, ct domain.AttemptCacheTelemetry) error {
-	key, err := redisstore.PoolAttemptKey(poolID, attemptID)
+	encoded, err := json.Marshal(*cacheTelemetry)
 	if err != nil {
-		return err
+		return "", err
 	}
-	encoded, err := json.Marshal(ct)
-	if err != nil {
-		return err
-	}
-	c, err := s.svc.deps.Slots.Cmdable(ctx, key)
-	if err != nil {
-		return err
-	}
-	return c.HSet(ctx, key, "cache_telemetry", string(encoded)).Err()
+	return string(encoded), nil
 }
 
 func (s *attemptLifecycleService) publishAttemptTerminalLogSignal(ctx context.Context, poolID string, att Attempt) {
@@ -416,12 +396,18 @@ func (s *attemptLifecycleService) recordAttemptOutcomeLearning(ctx context.Conte
 }
 
 func attemptCacheHitRatioMicro(ct *domain.AttemptCacheTelemetry, microScale int64) (int64, bool) {
-	if ct == nil {
+	if ct == nil || ct.Hits < 0 || ct.Misses < 0 || microScale <= 0 {
 		return 0, false
 	}
-	total := ct.Hits + ct.Misses
-	if total <= 0 {
+	hits := uint64(ct.Hits)
+	total := hits + uint64(ct.Misses)
+	if total == 0 {
 		return 0, false
 	}
-	return min(ct.Hits, math.MaxInt64/microScale) * microScale / total, true
+	hi, lo := bits.Mul64(hits, uint64(microScale))
+	ratio, _ := bits.Div64(hi, lo, total)
+	if ratio > uint64(microScale) {
+		return microScale, true
+	}
+	return int64(ratio), true
 }
