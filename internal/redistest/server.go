@@ -165,6 +165,11 @@ func (f *Server) handle(conn net.Conn) {
 	}
 }
 
+const (
+	maxRESPArrayLen = 1 << 20  // 1,048,576 arguments
+	maxRESPBulkLen  = 64 << 20 // 64 MiB bulk string
+)
+
 func readCommand(r *bufio.Reader) ([]string, error) {
 	line, err := r.ReadString('\n')
 	if err != nil {
@@ -175,8 +180,8 @@ func readCommand(r *bufio.Reader) ([]string, error) {
 		return nil, fmt.Errorf("fake: inline command %q", line)
 	}
 	n, err := strconv.Atoi(line[1:])
-	if err != nil {
-		return nil, err
+	if err != nil || n < 0 || n > maxRESPArrayLen {
+		return nil, fmt.Errorf("fake: invalid array length %q", line)
 	}
 	args := make([]string, 0, n)
 	for range n {
@@ -199,8 +204,8 @@ func readBulkString(r *bufio.Reader) (string, error) {
 		return "", fmt.Errorf("fake: expected bulk head %q", head)
 	}
 	size, err := strconv.Atoi(head[1:])
-	if err != nil {
-		return "", err
+	if err != nil || size < 0 || size > maxRESPBulkLen {
+		return "", fmt.Errorf("fake: invalid bulk length %q", head)
 	}
 	buf := make([]byte, size+2)
 	if _, err := io.ReadFull(r, buf); err != nil {

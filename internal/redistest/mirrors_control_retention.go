@@ -34,11 +34,6 @@ type eventReapBounds struct {
 	maxEntries int64
 }
 
-func parseNonNegRetentionInt(raw string) (int64, bool) {
-	v, ok := parseRetentionInt(raw)
-	return v, ok && v >= 0
-}
-
 func validEventReapItemKeys(base string, keys, args []string, n int) bool {
 	for i := range n {
 		id, k := args[3+i], 3+i*4
@@ -58,9 +53,9 @@ func parseEventReapBounds(keys, args []string) (eventReapBounds, *ReplyError) {
 	if len(args) != 3+n {
 		return eventReapBounds{}, ErrReply("ERR_BAD_INPUT")
 	}
-	nowMs, ok1 := parseNonNegRetentionInt(args[0])
-	maxAgeMs, ok2 := parseNonNegRetentionInt(args[1])
-	maxEntries, ok3 := parseNonNegRetentionInt(args[2])
+	nowMs, ok1 := parseRetentionInt(args[0])
+	maxAgeMs, ok2 := parseRetentionInt(args[1])
+	maxEntries, ok3 := parseRetentionInt(args[2])
 	base, okBase := stripRetentionSlotSuffix(keys[0], ":idx")
 	if !ok1 || !ok2 || !ok3 || !okBase || keys[1] != base+":idx:arrival" || keys[2] != base+":arrival:meta" {
 		return eventReapBounds{}, ErrReply("ERR_BAD_INPUT")
@@ -191,10 +186,10 @@ func parseTraceReapBounds(keys, args []string) (traceReapBounds, *ReplyError) {
 	if len(args) != 4+n {
 		return traceReapBounds{}, ErrReply("ERR_BAD_INPUT")
 	}
-	nowMs, ok1 := parseNonNegRetentionInt(args[0])
-	maxAgeMs, ok2 := parseNonNegRetentionInt(args[1])
-	maxEntries, ok3 := parseNonNegRetentionInt(args[2])
-	minRetMs, ok4 := parseNonNegRetentionInt(args[3])
+	nowMs, ok1 := parseRetentionInt(args[0])
+	maxAgeMs, ok2 := parseRetentionInt(args[1])
+	maxEntries, ok3 := parseRetentionInt(args[2])
+	minRetMs, ok4 := parseRetentionInt(args[3])
 	base, okBase := stripRetentionSlotSuffix(keys[0], ":idx")
 	if !ok1 || !ok2 || !ok3 || !ok4 || !okBase {
 		return traceReapBounds{}, ErrReply("ERR_BAD_INPUT")

@@ -171,11 +171,12 @@ func parseSyncSysLists(rest []string) (modes, isolations, capabilities []string,
 		if idx >= len(rest) {
 			return nil, false
 		}
-		n := int(atoi(rest[idx]))
+		n64 := atoi(rest[idx])
 		idx++
-		if n < 0 || len(rest) < idx+n {
+		if n64 < 0 || n64 > int64(len(rest)-idx) {
 			return nil, false
 		}
+		n := int(n64)
 		out := append([]string{}, rest[idx:idx+n]...)
 		idx += n
 		return out, true

@@ -4,6 +4,10 @@ import (
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
+	"io"
+	"math"
+	"net"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -168,5 +172,100 @@ func TestEventJobIndexAndNegativeRetentionBounds(t *testing.T) {
 		"-1", "2026-01-01T00:00:00Z", "10").Err()
 	if err == nil || !strings.Contains(err.Error(), "ERR_BAD_INPUT") {
 		t.Fatalf("control_webhook_dlq_reap negative maxEntries err=%v, want ERR_BAD_INPUT", err)
+	}
+}
+
+func TestMalformedRESPLengthsDoNotCrashServer(t *testing.T) {
+	srv := redistest.NewServer(t)
+	payloads := []string{
+		"*-1\r\n",
+		"*2000000\r\n",
+		"*1\r\n$-1\r\n",
+		"*1\r\n$-2\r\n",
+		"*1\r\n$100000000\r\n",
+	}
+	for _, payload := range payloads {
+		conn, err := net.Dial("tcp", srv.Addr)
+		if err != nil {
+			t.Fatalf("dial %q: %v", payload, err)
+		}
+		_, _ = io.WriteString(conn, payload)
+		buf := make([]byte, 16)
+		_, _ = conn.Read(buf)
+		_ = conn.Close()
+	}
+	client := newTestClient(t, srv.Addr)
+	if err := client.Ping(context.Background()).Err(); err != nil {
+		t.Fatalf("server unhealthy after malformed RESP inputs: %v", err)
+	}
+}
+
+func TestScanLargeCountAndMirrorBoundsValidation(t *testing.T) {
+	specs := []redistest.ScriptSpec{
+		{Name: "renew_lease", SHA: testSHA("renew_lease")},
+		{Name: "append_attempt_logs", SHA: testSHA("append_attempt_logs")},
+		{Name: "control_idem_begin", SHA: testSHA("control_idem_begin")},
+		{Name: "control_idem_commit", SHA: testSHA("control_idem_commit")},
+		{Name: "control_entity_save_journal", SHA: testSHA("control_entity_save_journal")},
+		{Name: "control_pr_admission_barrier_acquire", SHA: testSHA("control_pr_admission_barrier_acquire")},
+		{Name: "control_pool_sync_sys", SHA: testSHA("control_pool_sync_sys")},
+		{Name: "control_job_concurrency_activate_migration", SHA: testSHA("control_job_concurrency_activate_migration")},
+	}
+	srv := redistest.NewServer(t, specs...)
+	client := newTestClient(t, srv.Addr)
+	ctx := context.Background()
+
+	// SCAN with cursor=1 and COUNT=MaxInt64 must not overflow or panic.
+	for _, k := range []string{"{s}:a", "{s}:b", "{s}:c"} {
+		if err := client.Set(ctx, k, "1", 0).Err(); err != nil {
+			t.Fatalf("SET %s: %v", k, err)
+		}
+	}
+	keys, next, err := client.Scan(ctx, 1, "{s}:*", math.MaxInt64).Result()
+	if err != nil || next != 0 || len(keys) != 2 {
+		t.Fatalf("SCAN(1, MaxInt64) = (%v, %d, %v), want 2 keys and cursor 0", keys, next, err)
+	}
+
+	maxStr := strconv.FormatInt(math.MaxInt64, 10)
+	cases := []struct {
+		name string
+		keys []string
+		args []any
+	}{
+		{"renew_lease", []string{"{p}:sys:s1"}, []any{"1000"}},
+		{"append_attempt_logs", []string{"{p}:sys:s1"}, []any{"1000"}},
+		{
+			"append_attempt_logs",
+			[]string{"{p}:sys:s1", "{p}:att:a1", "{p}:att:a1:logs"},
+			[]any{"1000", "1", "s1", "a1", "0", maxStr, "100", "60000"},
+		},
+		{"control_idem_begin", []string{"{t}:idem:k1"}, []any{maxStr, "10", "h1", "r1", "p1"}},
+		{"control_idem_commit", []string{"{t}:idem:k1"}, []any{maxStr, "10", "h1", "200", "e1", "{}"}},
+		{
+			"control_entity_save_journal",
+			[]string{"{t}:ent:e1", "{t}:idx", "{t}:outbox:items", "{t}:outbox:pending", "{t}:outbox:expires", "{t}:outbox:meta"},
+			[]any{maxStr, "e1", "1", `{"id":"e1"}`, "m1", `{"op":"save"}`, "10", ""},
+		},
+		{
+			"control_pr_admission_barrier_acquire",
+			[]string{"{t}:pr-cancel:1:2", "{t}:adm"},
+			[]any{maxStr, "1", "2", "holder1", "10"},
+		},
+		{
+			"control_pool_sync_sys",
+			[]string{"{p}:sys:s1"},
+			[]any{"online", "1", "4", "8192", "10000", "0", maxStr, "0", "0", "0"},
+		},
+		{
+			"control_job_concurrency_activate_migration",
+			[]string{"prefix:{tag}:conc-id-migration-complete", "prefix:{tag}:conc-id-activated"},
+			nil,
+		},
+	}
+	for _, tc := range cases {
+		err := client.EvalSha(ctx, testSHA(tc.name), tc.keys, tc.args...).Err()
+		if err == nil || !strings.Contains(err.Error(), "ERR_BAD_INPUT") {
+			t.Fatalf("%s(%v, %v): err=%v, want ERR_BAD_INPUT", tc.name, tc.keys, tc.args, err)
+		}
 	}
 }

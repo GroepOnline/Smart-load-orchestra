@@ -11,11 +11,11 @@ func mirrorControlPRAdmissionBarrierAcquire(f *Server, keys, args []string) (any
 	}
 	nowMs, repositoryID, pullNumber, holderID, ttlMS := atoi(args[0]), atoi(args[1]), atoi(args[2]), args[3], atoi(args[4])
 	base, shapeOK := poolShapeBase(keys[1], ":adm")
-	if holderID == "" || repositoryID < 1 || pullNumber < 1 || ttlMS < 1 || !shapeOK ||
+	expiresAt, expOK := safeAddExpiry(nowMs, ttlMS)
+	if holderID == "" || repositoryID < 1 || pullNumber < 1 || !expOK || !shapeOK ||
 		!validPullRequestAdmissionBarrierKey(base, keys[0]) || keys[0] == base+":pr-cancel:none" {
 		return nil, ErrReply("ERR_BAD_INPUT")
 	}
-	expiresAt := nowMs + ttlMS
 	h := f.Hash(keys[0])
 	if atoi(h["expires_at_ms"]) > nowMs && h["holder_id"] != "" && h["holder_id"] != holderID {
 		return nil, ErrReply("ERR_ADMISSION_BARRIER_HELD")
@@ -318,7 +318,7 @@ func mirrorControlJobJournalMutation(f *Server, keys, args []string, mutationArg
 		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	base, ok := controlJobBase(keys)
-	if !ok || !validEntityJournalAt(base, args[mutationArg], args[journalArg], atoi(args[ttlArg]), keys, 4) {
+	if !ok || !validEntityJournalAt(base, args[mutationArg], args[journalArg], atoi(args[nowArg]), atoi(args[ttlArg]), keys, 4) {
 		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	if !lifecycleMatches(f, keys[0], args[lifecycleArg]) {

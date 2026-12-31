@@ -294,7 +294,8 @@ func (f *Server) execScan(args []string) any {
 	if cursor > int64(len(keys)) {
 		return []any{"0", []any{}}
 	}
-	end := min(cursor+count, int64(len(keys)))
+	remaining := int64(len(keys)) - cursor
+	end := cursor + min(count, remaining)
 	batch := make([]any, 0, end-cursor)
 	for _, key := range keys[cursor:end] {
 		batch = append(batch, key)
