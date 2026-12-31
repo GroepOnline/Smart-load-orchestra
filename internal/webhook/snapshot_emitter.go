@@ -1,7 +1,6 @@
 package webhook
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -9,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
-	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -20,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	pkgauth "github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/pkg/httpclient"
 )
 
@@ -59,6 +58,9 @@ type SnapshotEmitterConfig struct {
 	SecretFiles           []string
 	Secrets               []string
 	SecretResolver        func(ctx context.Context) ([]string, error)
+	Headers               map[string]string
+	HeaderFiles           map[string]string
+	TokenSource           pkgauth.TokenSource
 	FreshnessSeconds      int
 	Timeout               time.Duration
 	MaxAttempts           int
@@ -92,6 +94,9 @@ type SnapshotEmitter struct {
 	secretFiles      []string
 	secrets          []string
 	secretResolver   func(ctx context.Context) ([]string, error)
+	headers          map[string]string
+	headerFiles      map[string]string
+	tokenSource      pkgauth.TokenSource
 	freshnessSeconds int
 	maxAttempts      int
 	retryPolicy      RetryPolicy
@@ -137,6 +142,9 @@ func NewSnapshotEmitter(cfg SnapshotEmitterConfig) (*SnapshotEmitter, error) {
 		secretFiles:      append([]string(nil), cfg.SecretFiles...),
 		secrets:          append([]string(nil), cfg.Secrets...),
 		secretResolver:   cfg.SecretResolver,
+		headers:          cloneStringMap(cfg.Headers),
+		headerFiles:      cloneStringMap(cfg.HeaderFiles),
+		tokenSource:      cfg.TokenSource,
 		freshnessSeconds: cfg.FreshnessSeconds,
 		maxAttempts:      validated.maxAttempts,
 		retryPolicy:      cfg.RetryPolicy,
@@ -162,6 +170,9 @@ func validateSnapshotEmitterConfig(cfg SnapshotEmitterConfig) (validatedSnapshot
 	}
 	if len(cfg.SecretFiles) == 0 && len(cfg.Secrets) == 0 && cfg.SecretResolver == nil {
 		return validatedSnapshotConfig{}, fmt.Errorf("webhook: at least one signing secret source is required")
+	}
+	if err := validateSnapshotCustomHeaders(cfg.Headers, cfg.HeaderFiles); err != nil {
+		return validatedSnapshotConfig{}, err
 	}
 	if cfg.Timeout <= 0 {
 		return validatedSnapshotConfig{}, fmt.Errorf("webhook: snapshot push timeout must be positive")
@@ -245,11 +256,7 @@ func (e *SnapshotEmitter) Push(ctx context.Context, snapshot any) (SnapshotPushR
 		ctx = context.Background()
 	}
 
-	secrets, err := e.resolveSecrets(ctx)
-	if err != nil {
-		return SnapshotPushResult{Err: err}, err
-	}
-	signer, err := NewSigner(secrets)
+	signer, prep, err := e.preparePushSignerAndAuth(ctx)
 	if err != nil {
 		return SnapshotPushResult{Err: err}, err
 	}
@@ -284,7 +291,7 @@ func (e *SnapshotEmitter) Push(ctx context.Context, snapshot any) (SnapshotPushR
 	var lastResult SnapshotPushResult
 	for attempt := 0; attempt < e.maxAttempts; attempt++ {
 		attemptTime := e.now().UTC()
-		res, retryable, retryAfter := e.deliverAttempt(ctx, signer, msgID, attemptTime, body, seqID)
+		res, retryable, retryAfter := e.deliverAttempt(ctx, signer, prep, msgID, attemptTime, body, seqID)
 		res.Attempts = attempt + 1
 		lastResult = res
 		if res.OK || !retryable || attempt == e.maxAttempts-1 {
@@ -320,43 +327,24 @@ func (e *SnapshotEmitter) releasePushSlot() {
 func (e *SnapshotEmitter) deliverAttempt(
 	ctx context.Context,
 	signer *Signer,
+	prep *preparedSnapshotAuth,
 	msgID string,
 	ts time.Time,
 	body []byte,
 	seqID int64,
 ) (SnapshotPushResult, bool, time.Duration) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.endpoint, bytes.NewReader(body))
-	if err != nil {
-		return SnapshotPushResult{SequenceID: seqID, Err: err}, false, 0
+	for refreshed := false; ; refreshed = true {
+		bearerToken, err := prep.fetchBearerToken(ctx)
+		if err != nil {
+			retryable := ctx.Err() == nil && !errors.Is(err, ErrInvalidEndpoint) && !errors.Is(err, ErrBlockedAddress)
+			return SnapshotPushResult{MessageID: msgID, SequenceID: seqID, Err: err}, retryable, 0
+		}
+		res, retryable, retryAfter, shouldRefresh := e.sendSignedSnapshot(ctx, signer, prep, bearerToken, msgID, ts, body, seqID, !refreshed)
+		if shouldRefresh {
+			continue
+		}
+		return res, retryable, retryAfter
 	}
-	req.Header.Set("Content-Type", eventJSONContentType)
-	if err := signer.ApplyHeaders(req.Header, msgID, ts, body); err != nil {
-		return SnapshotPushResult{SequenceID: seqID, Err: err}, false, 0
-	}
-
-	resp, err := e.client.Do(req)
-	if err != nil {
-		retryable := ctx.Err() == nil && !errors.Is(err, ErrInvalidEndpoint) && !errors.Is(err, ErrBlockedAddress)
-		return SnapshotPushResult{MessageID: msgID, SequenceID: seqID, Err: err}, retryable, 0
-	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, deadLetterSnippetBytes))
-	_ = resp.Body.Close()
-
-	if resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices {
-		return SnapshotPushResult{MessageID: msgID, OK: true, StatusCode: resp.StatusCode, SequenceID: seqID}, false, 0
-	}
-	retryable := isRetryableSnapshotStatus(resp.StatusCode)
-	var retryAfter time.Duration
-	if retryable {
-		retryAfter, _ = parseRetryAfter(resp.Header.Get(retryAfterHeader), ts)
-	}
-	err = fmt.Errorf("%w: HTTP %d", ErrSnapshotPushRejected, resp.StatusCode)
-	return SnapshotPushResult{
-		MessageID:  msgID,
-		StatusCode: resp.StatusCode,
-		SequenceID: seqID,
-		Err:        err,
-	}, retryable, retryAfter
 }
 
 func (e *SnapshotEmitter) allocateSequenceID(ctx context.Context, now time.Time) (int64, error) {

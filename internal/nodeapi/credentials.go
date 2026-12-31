@@ -351,6 +351,7 @@ func (s *credentialService) emitCredentialAuditEvent(ctx context.Context, att At
 		CreatedAt:     now,
 		UpdatedAt:     now,
 		Type:          eventType,
+		Provenance:    domain.EventProvenanceInternal,
 		Shard:         s.svc.shardFor(att.ID),
 		FromSystemID:  fromSys,
 		Data:          data,

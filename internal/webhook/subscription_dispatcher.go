@@ -178,6 +178,7 @@ func (d *SubscriptionDispatcher) DeliverWithRetries(ctx context.Context, subID s
 		Auth:          cloneWebhookAuth(del.Auth),
 		Headers:       cloneStringMap(del.Headers),
 		SecretHeaders: cloneStringMap(del.SecretHeaders),
+		Connector:     cloneWebhookConnector(del.Connector),
 		StatusCode:    lastRes.StatusCode,
 		LastError:     lastRes.Err.Error(),
 		Attempts:      attempts,
@@ -301,6 +302,7 @@ func (d *SubscriptionDispatcher) ReplaySubscription(ctx context.Context, subID, 
 		Auth:          cloneWebhookAuth(dl.Auth),
 		Headers:       cloneStringMap(dl.Headers),
 		SecretHeaders: cloneStringMap(dl.SecretHeaders),
+		Connector:     cloneWebhookConnector(dl.Connector),
 	}
 	if d.lookupDestination != nil {
 		dest, found, err := d.lookupDestination(ctx, subID)
@@ -314,6 +316,7 @@ func (d *SubscriptionDispatcher) ReplaySubscription(ctx context.Context, subID, 
 			del.Auth = cloneWebhookAuth(dest.Auth)
 			del.Headers = cloneStringMap(dest.Headers)
 			del.SecretHeaders = cloneStringMap(dest.SecretHeaders)
+			del.Connector = cloneWebhookConnector(dest.Connector)
 		}
 	}
 	maxAttempts := max(d.maxDeliveryAttempts, 1)

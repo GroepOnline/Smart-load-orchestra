@@ -31,9 +31,16 @@ const (
 	// ClientSecretAuthMethodPost sends client_id and client_secret in the form body.
 	ClientSecretAuthMethodPost = "client_secret_post"
 
-	jwtBearerAssertionType         = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer" //nolint:gosec // constant names an OAuth URN, not a secret
-	maxClientAssertionLifetime     = 300 * time.Second
-	defaultClientAssertionLifetime = 60 * time.Second
+	// JWTBearerAssertionType is the RFC 7523 client_assertion_type URN.
+	JWTBearerAssertionType = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer" //nolint:gosec // constant names an OAuth URN, not a secret
+	// MaxClientAssertionLifetime bounds RFC 7523 client assertion lifetimes.
+	MaxClientAssertionLifetime = 300 * time.Second
+	// DefaultClientAssertionLifetime is the default RFC 7523 client assertion TTL.
+	DefaultClientAssertionLifetime = 60 * time.Second
+
+	jwtBearerAssertionType         = JWTBearerAssertionType
+	maxClientAssertionLifetime     = MaxClientAssertionLifetime
+	defaultClientAssertionLifetime = DefaultClientAssertionLifetime
 	defaultTokenRequestTimeout     = 10 * time.Second
 	defaultTokenMaxBodyBytes       = 1 << 20
 	maxRecentOAuthTokens           = 4

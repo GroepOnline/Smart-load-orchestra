@@ -376,6 +376,7 @@ func (s *reconciliationService) emitPreemptionRequeued(ctx context.Context, job 
 		CreatedAt:     now,
 		UpdatedAt:     now,
 		Type:          "job.preemption.requeued",
+		Provenance:    domain.EventProvenanceInternal,
 		Shard:         s.svc.shardFor(job.ID),
 		FromSystemID:  &att.SystemID,
 		Data: map[string]any{
@@ -445,6 +446,7 @@ func (s *reconciliationService) emitAttemptCompleted(ctx context.Context, att At
 		CreatedAt:     now,
 		UpdatedAt:     now,
 		Type:          "attempt.completed",
+		Provenance:    domain.EventProvenanceInternal,
 		Shard:         s.svc.shardFor(att.ID),
 		FromSystemID:  &att.SystemID,
 		ToSystemID:    nil,
@@ -471,6 +473,9 @@ func (s *reconciliationService) emitAttemptCompleted(ctx context.Context, att At
 		}
 		if !sameCompletionEvent(existing, event) {
 			return fmt.Errorf("nodeapi: existing completion event for attempt %q has conflicting evidence", att.ID)
+		}
+		if existing.Provenance == "" {
+			existing.Provenance = domain.EventProvenanceInternal
 		}
 		event = existing
 	}

@@ -372,6 +372,7 @@ func (s *jobLifecycleService) ReceiveWebhook(ctx context.Context, opts MutateOpt
 					CreatedAt:     now,
 					UpdatedAt:     now,
 					Type:          "webhook.received",
+					Provenance:    domain.EventProvenanceWebhook,
 					Shard:         s.svc.shardFor(sourceID),
 					Data:          map[string]any{"source_id": sourceID, "payload": payload},
 				}

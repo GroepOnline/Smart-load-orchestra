@@ -243,6 +243,9 @@ type snapshotPushConfig struct {
 	ScopeKey              string
 	SecretFiles           []string
 	Secrets               []string
+	Headers               map[string]string
+	HeaderFiles           map[string]string
+	OAuth                 *webhook.SnapshotPushOAuthConfig
 	Interval              time.Duration
 	Timeout               time.Duration
 	FreshnessSeconds      int
@@ -278,7 +281,15 @@ func loadSnapshotPushConfigFromEnv() (snapshotPushConfig, error) {
 	if err != nil {
 		return cfg, err
 	}
-	cfg.SecretFiles, cfg.Secrets, err = loadSnapshotPushSecretsFromEnv()
+	cfg.SecretFiles, cfg.Secrets, err = webhook.LoadSnapshotPushSecretsFromEnv()
+	if err != nil {
+		return cfg, err
+	}
+	cfg.Headers, cfg.HeaderFiles, err = webhook.LoadSnapshotPushHeadersFromEnv()
+	if err != nil {
+		return cfg, err
+	}
+	cfg.OAuth, err = webhook.LoadSnapshotPushOAuthFromEnv()
 	if err != nil {
 		return cfg, err
 	}
@@ -370,56 +381,6 @@ func resolveSnapshotPushEndpoint(rawURL, project string) (string, error) {
 		}
 	}
 	return u.String(), nil
-}
-
-func loadSnapshotPushSecretsFromEnv() ([]string, []string, error) {
-	var (
-		files   []string
-		secrets []string
-	)
-	if raw := os.Getenv("CHEF_STATUS_PUSH_SECRET_FILE"); raw != "" {
-		path, err := validateSnapshotPushSecretFile("CHEF_STATUS_PUSH_SECRET_FILE", raw)
-		if err != nil {
-			return nil, nil, err
-		}
-		files = append(files, path)
-	}
-	if raw := os.Getenv("CHEF_STATUS_PUSH_SECRET_FILES"); raw != "" {
-		for part := range strings.SplitSeq(raw, ",") {
-			path, err := validateSnapshotPushSecretFile("CHEF_STATUS_PUSH_SECRET_FILES", part)
-			if err != nil {
-				return nil, nil, err
-			}
-			files = append(files, path)
-		}
-	}
-	if raw := os.Getenv("CHEF_STATUS_PUSH_SECRET"); raw != "" {
-		trimmed := strings.TrimSpace(raw)
-		if trimmed == "" || strings.ContainsAny(trimmed, "\r\n") {
-			return nil, nil, fmt.Errorf("CHEF_STATUS_PUSH_SECRET must be a non-empty single-line secret")
-		}
-		secrets = append(secrets, trimmed)
-	}
-	if raw := os.Getenv("CHEF_STATUS_PUSH_SECRETS"); raw != "" {
-		parsed, err := parseCommaSeparatedSecrets("CHEF_STATUS_PUSH_SECRETS", raw)
-		if err != nil {
-			return nil, nil, err
-		}
-		secrets = append(secrets, parsed...)
-	}
-	return files, secrets, nil
-}
-
-func validateSnapshotPushSecretFile(envName, rawPath string) (string, error) {
-	raw, err := readSecretFileChecked(envName, rawPath)
-	if err != nil {
-		return "", err
-	}
-	trimmed := strings.TrimSpace(string(raw))
-	if trimmed == "" || strings.ContainsAny(trimmed, "\r\n") {
-		return "", fmt.Errorf("%s must contain a non-empty single-line secret", envName)
-	}
-	return filepath.Clean(strings.TrimSpace(rawPath)), nil
 }
 
 func validateSnapshotPushConfig(cfg snapshotPushConfig) error {

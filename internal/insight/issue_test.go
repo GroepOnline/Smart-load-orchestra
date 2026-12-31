@@ -59,11 +59,14 @@ func TestInsightBodyRoundTrip(t *testing.T) {
 		"## Evidence", "https://github.com/o/r/actions/runs/1",
 		"4bf92f3577b34da6a3ce929d0e0e4736", "branch", "a\\|b",
 		"https://github.com/o/r/blob/main/docs/runbooks/error-to-insight.md",
-		"1GR-xxxx",
+		"configured tracker connector",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("body missing %q", want)
 		}
+	}
+	if strings.Contains(body, "1GR-xxxx") {
+		t.Errorf("body should not contain manual 1GR-xxxx instruction")
 	}
 }
 

@@ -95,6 +95,9 @@ func (s *eventTriggerService) EvaluateInternalEvent(ctx context.Context, ev doma
 	if isTriggerableWebhookOutboxEvent(ev) {
 		return s.evaluateWebhookOutboxEvent(ctx, ev)
 	}
+	if ev.Provenance != domain.EventProvenanceInternal || !isTriggerableInternalEvent(ev.Type) {
+		return TriggerEvalResult{}, nil
+	}
 	return s.evaluateInternalEventWithPrefetch(ctx, ev, nil, nil)
 }
 
@@ -123,7 +126,7 @@ func (s *eventTriggerService) EvaluateInternalEventsBatch(ctx context.Context, e
 			outcomes[i].Err = evalErr
 			continue
 		}
-		if !isTriggerableInternalEvent(ev.Type) {
+		if ev.Provenance != domain.EventProvenanceInternal || !isTriggerableInternalEvent(ev.Type) {
 			continue
 		}
 		res, evalErr := s.evaluateInternalEventWithPrefetch(ctx, ev, prefetched, prefetchedHopDepths)
