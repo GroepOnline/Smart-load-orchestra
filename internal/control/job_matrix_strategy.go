@@ -132,14 +132,7 @@ func (s *jobMatrixService) reconcileOneMatrixGroup(ctx context.Context, groupID 
 	if err != nil {
 		return 0, err
 	}
-
-	var firstFailed *domain.Job
-	for _, id := range state.Members {
-		if job := jobsByID[id]; job != nil && job.State == domain.JobFailed {
-			firstFailed = job
-			break
-		}
-	}
+	firstFailed := findFirstFailedMatrixMember(state.Members, jobsByID)
 
 	processed := 0
 	if state.FailFast && firstFailed != nil {
@@ -151,22 +144,10 @@ func (s *jobMatrixService) reconcileOneMatrixGroup(ctx context.Context, groupID 
 	}
 
 	terminalIDs, allTerminal := classifyMatrixGroupMembers(state.Members, jobsByID)
-	if allTerminal {
-		if _, err := s.svc.deps.Aux.ReconcileJobMatrixGroupSlots(ctx, groupID, terminalIDs, true); err != nil {
-			return processed, translateError(err)
-		}
-		return processed, nil
+	done, err := s.finalizeMatrixGroupIfStopped(ctx, groupID, state, firstFailed != nil, terminalIDs, allTerminal)
+	if err != nil || done {
+		return processed, err
 	}
-
-	if state.FailFast && firstFailed != nil {
-		if len(terminalIDs) > 0 {
-			if _, err := s.svc.deps.Aux.ReconcileJobMatrixGroupSlots(ctx, groupID, terminalIDs, false); err != nil {
-				return processed, translateError(err)
-			}
-		}
-		return processed, nil
-	}
-
 	if state.MaxParallel <= 0 {
 		return processed, nil
 	}
@@ -179,11 +160,41 @@ func (s *jobMatrixService) reconcileOneMatrixGroup(ctx context.Context, groupID 
 	return processed + dispatched, err
 }
 
+func findFirstFailedMatrixMember(members []string, jobsByID map[string]*domain.Job) *domain.Job {
+	for _, id := range members {
+		if job := jobsByID[id]; job != nil && job.State == domain.JobFailed {
+			return job
+		}
+	}
+	return nil
+}
+
+func (s *jobMatrixService) finalizeMatrixGroupIfStopped(ctx context.Context, groupID string, state redisstore.JobMatrixGroupState, hasFailed bool, terminalIDs []string, allTerminal bool) (bool, error) {
+	if allTerminal {
+		if _, err := s.svc.deps.Aux.ReconcileJobMatrixGroupSlots(ctx, groupID, terminalIDs, true); err != nil {
+			return true, translateError(err)
+		}
+		return true, nil
+	}
+	if state.FailFast && hasFailed {
+		if len(terminalIDs) > 0 {
+			if _, err := s.svc.deps.Aux.ReconcileJobMatrixGroupSlots(ctx, groupID, terminalIDs, false); err != nil {
+				return true, translateError(err)
+			}
+		}
+		return true, nil
+	}
+	return false, nil
+}
+
 func (s *jobMatrixService) cancelMatrixFailFastSiblings(ctx context.Context, state redisstore.JobMatrixGroupState, jobsByID map[string]*domain.Job, failedCell domain.Job, budget int) (int, error) {
 	cancelled := 0
 	for _, id := range state.Members {
-		if cancelled >= budget || ctx.Err() != nil {
+		if cancelled >= budget {
 			break
+		}
+		if err := ctx.Err(); err != nil {
+			return cancelled, err
 		}
 		if id == failedCell.ID {
 			continue
@@ -233,64 +244,71 @@ func (s *jobMatrixService) dispatchReadyMatrixActiveCells(ctx context.Context, s
 	if budget <= 0 {
 		return 0, nil
 	}
-	candidates := make([]string, 0, len(state.Active)+len(promoted))
-	seen := make(map[string]struct{}, len(state.Active)+len(promoted))
-	for _, id := range state.Active {
-		if _, dup := seen[id]; !dup {
-			seen[id] = struct{}{}
-			candidates = append(candidates, id)
-		}
-	}
-	for _, id := range promoted {
-		if _, dup := seen[id]; !dup {
-			seen[id] = struct{}{}
-			candidates = append(candidates, id)
-		}
-	}
+	candidates := collectMatrixDispatchCandidates(state.Active, promoted)
 	var policy domain.PlatformPolicy
 	policyLoaded := false
 	dispatched := 0
 	for _, id := range candidates {
-		if dispatched >= budget || ctx.Err() != nil {
+		if dispatched >= budget {
 			break
+		}
+		if err := ctx.Err(); err != nil {
+			return dispatched, err
 		}
 		job := jobsByID[id]
 		if job == nil || job.State != domain.JobQueued {
 			continue
 		}
-		depsSatisfied, err := s.svc.jobDependenciesSatisfied(ctx, *job)
-		if err != nil || !depsSatisfied {
-			if err != nil {
-				return dispatched, err
-			}
-			continue
-		}
-		allowed, err := s.svc.workflowConcurrencyDispatchAllowed(ctx, *job)
-		if err != nil || !allowed {
-			if err != nil {
-				return dispatched, err
-			}
-			continue
-		}
-		if !policyLoaded {
-			policy, err = s.svc.admissionPolicy(ctx)
-			if err != nil {
-				return dispatched, err
-			}
-			policyLoaded = true
-		}
-		ok, shouldPrune, err := s.svc.dispatchWaitingDependentJob(ctx, *job, policy)
+		ok, err := s.tryDispatchMatrixCell(ctx, *job, &policy, &policyLoaded)
 		if err != nil {
 			return dispatched, err
-		}
-		if shouldPrune && len(job.DependsOn) > 0 {
-			if _, err := s.svc.deps.Aux.PruneWaitingDependentJob(ctx, job.ID, jobDependencyUpstreamIDs(job.DependsOn), true); err != nil {
-				return dispatched, translateError(err)
-			}
 		}
 		if ok {
 			dispatched++
 		}
 	}
 	return dispatched, nil
+}
+
+func collectMatrixDispatchCandidates(active, promoted []string) []string {
+	candidates := make([]string, 0, len(active)+len(promoted))
+	seen := make(map[string]struct{}, len(active)+len(promoted))
+	for _, list := range [][]string{active, promoted} {
+		for _, id := range list {
+			if _, dup := seen[id]; !dup {
+				seen[id] = struct{}{}
+				candidates = append(candidates, id)
+			}
+		}
+	}
+	return candidates
+}
+
+func (s *jobMatrixService) tryDispatchMatrixCell(ctx context.Context, job domain.Job, policy *domain.PlatformPolicy, policyLoaded *bool) (bool, error) {
+	depsSatisfied, err := s.svc.jobDependenciesSatisfied(ctx, job)
+	if err != nil || !depsSatisfied {
+		return false, err
+	}
+	allowed, err := s.svc.workflowConcurrencyDispatchAllowed(ctx, job)
+	if err != nil || !allowed {
+		return false, err
+	}
+	if !*policyLoaded {
+		loaded, err := s.svc.admissionPolicy(ctx)
+		if err != nil {
+			return false, err
+		}
+		*policy = loaded
+		*policyLoaded = true
+	}
+	ok, shouldPrune, err := s.svc.dispatchWaitingDependentJob(ctx, job, *policy)
+	if err != nil {
+		return false, err
+	}
+	if shouldPrune && len(job.DependsOn) > 0 {
+		if _, err := s.svc.deps.Aux.PruneWaitingDependentJob(ctx, job.ID, jobDependencyUpstreamIDs(job.DependsOn), true); err != nil {
+			return false, translateError(err)
+		}
+	}
+	return ok, nil
 }

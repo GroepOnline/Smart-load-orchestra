@@ -45,26 +45,9 @@ func parsePortableWorkflowJobNeeds(node, jobs *yaml.Node, jobID string) ([]strin
 	if node == nil {
 		return nil, nil
 	}
-	var raw []string
-	switch node.Kind {
-	case yaml.ScalarNode:
-		if node.Tag != "!!str" || strings.TrimSpace(node.Value) == "" {
-			return nil, fmt.Errorf("workflow job %q needs must be a non-empty job id string", jobID)
-		}
-		raw = []string{node.Value}
-	case yaml.SequenceNode:
-		if len(node.Content) == 0 {
-			return nil, fmt.Errorf("workflow job %q needs sequence must not be empty", jobID)
-		}
-		raw = make([]string, 0, len(node.Content))
-		for _, item := range node.Content {
-			if item.Kind != yaml.ScalarNode || item.Tag != "!!str" || strings.TrimSpace(item.Value) == "" {
-				return nil, fmt.Errorf("workflow job %q needs entries must be non-empty strings", jobID)
-			}
-			raw = append(raw, item.Value)
-		}
-	default:
-		return nil, fmt.Errorf("workflow job %q needs must be a string or sequence of strings", jobID)
+	raw, err := parsePortableWorkflowJobNeedsRaw(node, jobID)
+	if err != nil {
+		return nil, err
 	}
 	seen := make(map[string]struct{}, len(raw))
 	out := make([]string, 0, len(raw))
@@ -82,6 +65,30 @@ func parsePortableWorkflowJobNeeds(node, jobs *yaml.Node, jobID string) ([]strin
 		out = append(out, dep)
 	}
 	return out, nil
+}
+
+func parsePortableWorkflowJobNeedsRaw(node *yaml.Node, jobID string) ([]string, error) {
+	switch node.Kind {
+	case yaml.ScalarNode:
+		if node.Tag != "!!str" || strings.TrimSpace(node.Value) == "" {
+			return nil, fmt.Errorf("workflow job %q needs must be a non-empty job id string", jobID)
+		}
+		return []string{node.Value}, nil
+	case yaml.SequenceNode:
+		if len(node.Content) == 0 {
+			return nil, fmt.Errorf("workflow job %q needs sequence must not be empty", jobID)
+		}
+		raw := make([]string, 0, len(node.Content))
+		for _, item := range node.Content {
+			if item.Kind != yaml.ScalarNode || item.Tag != "!!str" || strings.TrimSpace(item.Value) == "" {
+				return nil, fmt.Errorf("workflow job %q needs entries must be non-empty strings", jobID)
+			}
+			raw = append(raw, item.Value)
+		}
+		return raw, nil
+	default:
+		return nil, fmt.Errorf("workflow job %q needs must be a string or sequence of strings", jobID)
+	}
 }
 
 func parsePortableWorkflowJobStrategy(node *yaml.Node, jobID string) (*PortableWorkflowStrategy, error) {

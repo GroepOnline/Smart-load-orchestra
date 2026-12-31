@@ -7,9 +7,6 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
-func boolPtr(v bool) *bool    { return &v }
-func int64Ptr(v int64) *int64 { return &v }
-
 func setMatrixTestJobState(t *testing.T, svc *Service, jobID string, state domain.JobState) domain.Job {
 	t.Helper()
 	ctx := context.Background()
@@ -50,8 +47,8 @@ func TestCreateJobBatchMatrixExpansionIncludeExcludeAndReplay(t *testing.T) {
 						{"os": "linux", "arch": "arm64", "tier": "fast"},
 						{"os": "windows", "arch": "amd64"},
 					},
-					FailFast:    boolPtr(true),
-					MaxParallel: int64Ptr(2),
+					FailFast:    new(true),
+					MaxParallel: new(int64(2)),
 				},
 			},
 			{
@@ -175,8 +172,8 @@ func TestMatrixMaxParallelCapAndPromotion(t *testing.T) {
 					Dimensions: map[string][]string{
 						"shard": {"1", "2", "3"},
 					},
-					FailFast:    boolPtr(false),
-					MaxParallel: int64Ptr(2),
+					FailFast:    new(false),
+					MaxParallel: new(int64(2)),
 				},
 			},
 			{
@@ -237,8 +234,8 @@ func TestMatrixFailFastCancelsSiblingsAndDownstream(t *testing.T) {
 					Dimensions: map[string][]string{
 						"os": {"linux", "macos", "windows"},
 					},
-					FailFast:    boolPtr(true),
-					MaxParallel: int64Ptr(2),
+					FailFast:    new(true),
+					MaxParallel: new(int64(2)),
 				},
 			},
 			{

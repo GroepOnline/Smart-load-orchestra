@@ -129,7 +129,17 @@ func validateJobBatchMatrix(itemKey string, spec *JobBatchMatrix) error {
 	if spec.MaxParallel != nil && (*spec.MaxParallel < 1 || *spec.MaxParallel > MaxJobBatchSize) {
 		return unprocessable(ErrCodeUnprocessable, fmt.Sprintf("matrix batch item %q max_parallel must be between 1 and %d", itemKey, MaxJobBatchSize), nil)
 	}
-	for dimKey, values := range spec.Dimensions {
+	if err := validateMatrixDimensions(itemKey, spec.Dimensions); err != nil {
+		return err
+	}
+	if err := validateMatrixRuleList(itemKey, "exclude", spec.Exclude); err != nil {
+		return err
+	}
+	return validateMatrixRuleList(itemKey, "include", spec.Include)
+}
+
+func validateMatrixDimensions(itemKey string, dims map[string][]string) error {
+	for dimKey, values := range dims {
 		if err := validateMatrixDimensionKey(itemKey, dimKey); err != nil {
 			return err
 		}
@@ -142,19 +152,13 @@ func validateJobBatchMatrix(itemKey string, spec *JobBatchMatrix) error {
 			}
 		}
 	}
-	for i, rule := range spec.Exclude {
+	return nil
+}
+
+func validateMatrixRuleList(itemKey, field string, rules []map[string]string) error {
+	for i, rule := range rules {
 		if len(rule) == 0 {
-			return unprocessable(ErrCodeUnprocessable, fmt.Sprintf("matrix batch item %q exclude[%d] must not be empty", itemKey, i), nil)
-		}
-		for k := range rule {
-			if err := validateMatrixDimensionKey(itemKey, k); err != nil {
-				return err
-			}
-		}
-	}
-	for i, rule := range spec.Include {
-		if len(rule) == 0 {
-			return unprocessable(ErrCodeUnprocessable, fmt.Sprintf("matrix batch item %q include[%d] must not be empty", itemKey, i), nil)
+			return unprocessable(ErrCodeUnprocessable, fmt.Sprintf("matrix batch item %q %s[%d] must not be empty", itemKey, field, i), nil)
 		}
 		for k := range rule {
 			if err := validateMatrixDimensionKey(itemKey, k); err != nil {
@@ -178,60 +182,81 @@ func validateMatrixDimensionKey(itemKey, dimKey string) error {
 }
 
 func evaluateMatrixCombinations(itemKey string, spec *JobBatchMatrix) ([]map[string]string, error) {
-	dimKeys := slices.Sorted(maps.Keys(spec.Dimensions))
-	var combos []map[string]string
-	if len(dimKeys) > 0 {
-		combos = []map[string]string{{}}
-		for _, dk := range dimKeys {
-			vals := spec.Dimensions[dk]
-			if len(combos)*len(vals) > MaxJobBatchSize*4 {
-				return nil, unprocessable(ErrCodeUnprocessable, fmt.Sprintf("matrix batch item %q cartesian product exceeds maximum of %d cells", itemKey, MaxJobBatchSize), nil)
-			}
-			next := make([]map[string]string, 0, len(combos)*len(vals))
-			for _, base := range combos {
-				for _, val := range vals {
-					cell := maps.Clone(base)
-					cell[dk] = val
-					next = append(next, cell)
-				}
-			}
-			combos = next
-		}
+	combos, err := expandMatrixDimensions(itemKey, spec.Dimensions)
+	if err != nil {
+		return nil, err
 	}
-
-	if len(spec.Exclude) > 0 && len(combos) > 0 {
-		filtered := make([]map[string]string, 0, len(combos))
-		for _, cell := range combos {
-			if !matrixCellExcluded(cell, spec.Exclude) {
-				filtered = append(filtered, cell)
-			}
-		}
-		combos = filtered
-	}
-
-	for _, inc := range spec.Include {
-		matched := false
-		if len(spec.Dimensions) > 0 {
-			for i := range combos {
-				if matrixIncludeMatchesDimensions(combos[i], inc, spec.Dimensions) {
-					matched = true
-					for k, v := range inc {
-						if _, isDim := spec.Dimensions[k]; !isDim {
-							combos[i][k] = v
-						}
-					}
-				}
-			}
-		}
-		if !matched {
-			combos = append(combos, maps.Clone(inc))
-		}
-	}
-
+	combos = filterExcludedMatrixCells(combos, spec.Exclude)
+	combos = applyMatrixIncludes(combos, spec.Include, spec.Dimensions)
 	if len(combos) == 0 {
 		return nil, unprocessable(ErrCodeUnprocessable, fmt.Sprintf("matrix batch item %q expands to zero cells", itemKey), nil)
 	}
 	return combos, nil
+}
+
+func expandMatrixDimensions(itemKey string, dims map[string][]string) ([]map[string]string, error) {
+	dimKeys := slices.Sorted(maps.Keys(dims))
+	if len(dimKeys) == 0 {
+		return nil, nil
+	}
+	combos := []map[string]string{{}}
+	for _, dk := range dimKeys {
+		vals := dims[dk]
+		if len(combos)*len(vals) > MaxJobBatchSize*4 {
+			return nil, unprocessable(ErrCodeUnprocessable, fmt.Sprintf("matrix batch item %q cartesian product exceeds maximum of %d cells", itemKey, MaxJobBatchSize), nil)
+		}
+		next := make([]map[string]string, 0, len(combos)*len(vals))
+		for _, base := range combos {
+			for _, val := range vals {
+				cell := maps.Clone(base)
+				cell[dk] = val
+				next = append(next, cell)
+			}
+		}
+		combos = next
+	}
+	return combos, nil
+}
+
+func filterExcludedMatrixCells(combos, excludes []map[string]string) []map[string]string {
+	if len(excludes) == 0 || len(combos) == 0 {
+		return combos
+	}
+	filtered := make([]map[string]string, 0, len(combos))
+	for _, cell := range combos {
+		if !matrixCellExcluded(cell, excludes) {
+			filtered = append(filtered, cell)
+		}
+	}
+	return filtered
+}
+
+func applyMatrixIncludes(combos, includes []map[string]string, dims map[string][]string) []map[string]string {
+	for _, inc := range includes {
+		if !mergeMatrixInclude(combos, inc, dims) {
+			combos = append(combos, maps.Clone(inc))
+		}
+	}
+	return combos
+}
+
+func mergeMatrixInclude(combos []map[string]string, inc map[string]string, dims map[string][]string) bool {
+	if len(dims) == 0 {
+		return false
+	}
+	matched := false
+	for i := range combos {
+		if !matrixIncludeMatchesDimensions(combos[i], inc, dims) {
+			continue
+		}
+		matched = true
+		for k, v := range inc {
+			if _, isDim := dims[k]; !isDim {
+				combos[i][k] = v
+			}
+		}
+	}
+	return matched
 }
 
 func matrixCellExcluded(cell map[string]string, excludes []map[string]string) bool {

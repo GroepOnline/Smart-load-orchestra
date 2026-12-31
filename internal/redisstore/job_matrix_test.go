@@ -26,7 +26,7 @@ func TestCreateJobBatchAdmissionPersistsMatrixGroupAndReconcilesSlots(t *testing
 	entries := make([]JobBatchAdmissionEntry, len(ids))
 	for i, id := range ids {
 		raw, err := json.Marshal(domain.Job{
-			Envelope:       domain.Envelope{ID: id, SchemaVersion: domain.SchemaV1, Revision: 1},
+			ID: id, SchemaVersion: domain.SchemaV1, Revision: 1,
 			TenantID:       "tenant-a",
 			PoolID:         "polp_01ARZ3NDEKTSV4RRFFQ69G5FAV",
 			SourceID:       "src_01ARZ3NDEKTSV4RRFFQ69G5FAV",

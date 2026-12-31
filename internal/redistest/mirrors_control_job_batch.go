@@ -63,13 +63,9 @@ func parseJobBatchAdmissionInput(keys, args []string) (jobBatchAdmissionParsed, 
 	if err := json.Unmarshal([]byte(args[4]), &items); err != nil || len(items) == 0 || len(items) > 64 {
 		return jobBatchAdmissionParsed{}, ErrReply("ERR_BAD_INPUT")
 	}
-	var matrixGroups []jobBatchMatrixScriptGroup
-	matrixTail := 0
-	if len(args) == 6 && args[5] != "" {
-		if err := json.Unmarshal([]byte(args[5]), &matrixGroups); err != nil || len(matrixGroups) == 0 || len(matrixGroups) > 64 {
-			return jobBatchAdmissionParsed{}, ErrReply("ERR_BAD_INPUT")
-		}
-		matrixTail = 1 + len(matrixGroups)
+	matrixGroups, matrixTail, rerr := parseJobBatchMatrixGroupsArg(args)
+	if rerr != nil {
+		return jobBatchAdmissionParsed{}, rerr
 	}
 	depOffset := 4 + len(items)*8
 	if len(keys) < depOffset+matrixTail || (len(keys)-depOffset-matrixTail)%2 != 0 {
@@ -82,6 +78,17 @@ func parseJobBatchAdmissionInput(keys, args []string) (jobBatchAdmissionParsed, 
 		depOffset: depOffset, depCount: depCount, lineageOffset: depOffset + depCount,
 		matrixOffset: depOffset + depCount*2,
 	}, nil
+}
+
+func parseJobBatchMatrixGroupsArg(args []string) ([]jobBatchMatrixScriptGroup, int, *ReplyError) {
+	if len(args) != 6 || args[5] == "" {
+		return nil, 0, nil
+	}
+	var matrixGroups []jobBatchMatrixScriptGroup
+	if err := json.Unmarshal([]byte(args[5]), &matrixGroups); err != nil || len(matrixGroups) == 0 || len(matrixGroups) > 64 {
+		return nil, 0, ErrReply("ERR_BAD_INPUT")
+	}
+	return matrixGroups, 1 + len(matrixGroups), nil
 }
 
 func validateJobBatchAdmissionKeys(f *Server, keys []string, in jobBatchAdmissionParsed) *ReplyError {
@@ -100,29 +107,6 @@ func validateJobBatchAdmissionKeys(f *Server, keys []string, in jobBatchAdmissio
 		}
 	}
 	return validateJobBatchMatrixKeys(keys, in)
-}
-
-func validateJobBatchMatrixKeys(keys []string, in jobBatchAdmissionParsed) *ReplyError {
-	if len(in.matrixGroups) == 0 {
-		return nil
-	}
-	if keys[in.matrixOffset] != in.base+":idx:matrix_active" {
-		return ErrReply("ERR_BAD_INPUT")
-	}
-	seenGroups := make(map[string]struct{}, len(in.matrixGroups))
-	for g, grp := range in.matrixGroups {
-		if grp.GroupID == "" || len(grp.Members) == 0 || grp.MaxParallel < 0 || (grp.FailFast != 0 && grp.FailFast != 1) {
-			return ErrReply("ERR_BAD_INPUT")
-		}
-		if _, dup := seenGroups[grp.GroupID]; dup {
-			return ErrReply("ERR_BAD_INPUT")
-		}
-		seenGroups[grp.GroupID] = struct{}{}
-		if keys[in.matrixOffset+1+g] != in.base+":matrix:"+grp.GroupID {
-			return ErrReply("ERR_BAD_INPUT")
-		}
-	}
-	return nil
 }
 
 func validateJobBatchItem(f *Server, keys []string, in jobBatchAdmissionParsed, i int, item jobBatchScriptItem, seen map[string]struct{}) *ReplyError {
@@ -169,17 +153,7 @@ func mirrorControlJobBatchAdmission(f *Server, keys, args []string) (any, *Reply
 		writeJobBatchItem(f, keys, members, tenantKey, in, i, item)
 	}
 	adm[tenantKey+":queued"] = strconv.FormatInt(curQueued+int64(n), 10)
-	for g, grp := range in.matrixGroups {
-		gh := f.Hash(keys[in.matrixOffset+1+g])
-		gh["members"] = marshalFakeIDList(grp.Members)
-		gh["fail_fast"] = strconv.Itoa(grp.FailFast)
-		gh["max_parallel"] = strconv.FormatInt(grp.MaxParallel, 10)
-		gh["active"] = marshalFakeIDList(grp.Active)
-		gh["pending"] = marshalFakeIDList(grp.Pending)
-		if grp.FailFast == 1 || grp.MaxParallel > 0 {
-			f.ZSet(keys[in.matrixOffset])[grp.GroupID] = 0
-		}
-	}
+	writeJobBatchMatrixGroups(f, keys, in)
 	return int64(n), nil
 }
 
@@ -412,92 +386,4 @@ func mirrorPoolBacklogPreempt(f *Server, keys, args []string) (any, *ReplyError)
 	}
 	h[args[0]] = args[1]
 	return int64(1), nil
-}
-
-func marshalFakeIDList(ids []string) string {
-	if len(ids) == 0 {
-		return "[]"
-	}
-	raw, _ := json.Marshal(ids)
-	return string(raw)
-}
-
-func decodeFakeIDList(raw string) ([]string, bool) {
-	if raw == "" {
-		return []string{}, true
-	}
-	var ids []string
-	if err := json.Unmarshal([]byte(raw), &ids); err != nil {
-		return nil, false
-	}
-	if ids == nil {
-		return []string{}, true
-	}
-	return ids, true
-}
-
-func filterFakeTerminalIDs(ids []string, termSet map[string]struct{}) []string {
-	out := make([]string, 0, len(ids))
-	for _, id := range ids {
-		if _, done := termSet[id]; !done {
-			out = append(out, id)
-		}
-	}
-	return out
-}
-
-func mirrorControlJobMatrixReconcile(f *Server, keys, args []string) (any, *ReplyError) {
-	if len(keys) != 3 || len(args) != 3 {
-		return nil, ErrReply("ERR_BAD_INPUT")
-	}
-	groupID, terminalJSON, prune := args[0], args[1], args[2]
-	base, ok := poolShapeBase(keys[0], ":idx")
-	if !ok || groupID == "" || terminalJSON == "" || (prune != "0" && prune != "1") ||
-		keys[1] != base+":matrix:"+groupID || keys[2] != base+":idx:matrix_active" {
-		return nil, ErrReply("ERR_BAD_INPUT")
-	}
-	var terminalList []string
-	if err := json.Unmarshal([]byte(terminalJSON), &terminalList); err != nil {
-		return nil, ErrReply("ERR_BAD_INPUT")
-	}
-	if _, exists := f.DB[keys[1]]; !exists {
-		if prune == "1" {
-			delete(f.ZSet(keys[2]), groupID)
-		}
-		return "[]", nil
-	}
-	termSet := make(map[string]struct{}, len(terminalList))
-	for _, id := range terminalList {
-		if id == "" {
-			return nil, ErrReply("ERR_BAD_INPUT")
-		}
-		termSet[id] = struct{}{}
-	}
-	return applyMatrixReconcile(f, keys, groupID, prune, termSet)
-}
-
-func applyMatrixReconcile(f *Server, keys []string, groupID, prune string, termSet map[string]struct{}) (any, *ReplyError) {
-	gh := f.Hash(keys[1])
-	maxParallel := atoi(gh["max_parallel"])
-	active, okA := decodeFakeIDList(gh["active"])
-	pending, okP := decodeFakeIDList(gh["pending"])
-	if !okA || !okP {
-		return nil, ErrReply("ERR_CONCURRENCY_CONFLICT")
-	}
-	nextActive := filterFakeTerminalIDs(active, termSet)
-	nextPending := filterFakeTerminalIDs(pending, termSet)
-	var promoted []string
-	if prune != "1" && maxParallel > 0 {
-		for int64(len(nextActive)) < maxParallel && len(nextPending) > 0 {
-			promoted = append(promoted, nextPending[0])
-			nextActive = append(nextActive, nextPending[0])
-			nextPending = nextPending[1:]
-		}
-	}
-	gh["active"] = marshalFakeIDList(nextActive)
-	gh["pending"] = marshalFakeIDList(nextPending)
-	if prune == "1" {
-		delete(f.ZSet(keys[2]), groupID)
-	}
-	return marshalFakeIDList(promoted), nil
 }

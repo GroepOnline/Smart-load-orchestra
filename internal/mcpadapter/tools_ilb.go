@@ -24,6 +24,7 @@ func ilbTools() []ToolDef {
 			Name:        "get_ilb_policy_status",
 			Description: "Inspect cluster-wide ILB rollout status including active/shadow policies, ReadyToPromote gate progress, CanaryStats, ActiveStats, SLOGuardrails, SyncStatus, LastRollbackReason, and current revision ETag.",
 			Scope:       ScopeRead,
+			Annotations: readOnlyAnnotations(),
 			InputSchema: objectSchema(nil),
 			Handler: func(ctx context.Context, do RequestFunc, _ map[string]any) (any, error) {
 				return dispatchJSON(ctx, do, APIRequest{
@@ -37,6 +38,7 @@ func ilbTools() []ToolDef {
 			Name:        "stage_ilb_shadow_policy",
 			Description: "Validate and stage a candidate ILB PolicyConfig for live shadow evaluation (requires control:write and strong If-Match ETag).",
 			Scope:       ScopeWrite,
+			Annotations: writeAnnotations(false, false, false),
 			InputSchema: objectSchema(map[string]any{
 				"policy":                     map[string]any{"type": "object", "description": "Candidate ILB PolicyConfig JSON object."},
 				"min_observations":           map[string]any{"type": "integer", "description": "Optional minimum shadow observations before promotion."},
@@ -50,6 +52,7 @@ func ilbTools() []ToolDef {
 			Name:        "configure_ilb_canary",
 			Description: "Configure deterministic weighted canary traffic percentage and optional SLO guardrails for a staged shadow ILB policy (requires control:write and strong If-Match ETag).",
 			Scope:       ScopeWrite,
+			Annotations: writeAnnotations(false, true, false),
 			InputSchema: objectSchema(map[string]any{
 				"canary_weight_pct": map[string]any{"type": "integer", "description": "Canary traffic percentage (0..100)."},
 				"slo_guardrails":    map[string]any{"type": "object", "description": "Optional ILBSLOGuardrails JSON object."},
@@ -62,6 +65,7 @@ func ilbTools() []ToolDef {
 			Name:        "update_ilb_slo_guardrails",
 			Description: "Update ILB SLO watchdog regression thresholds for canary and post-promotion soak protection (requires control:write and strong If-Match ETag).",
 			Scope:       ScopeWrite,
+			Annotations: writeAnnotations(false, true, false),
 			InputSchema: objectSchema(map[string]any{
 				"slo_guardrails": map[string]any{"type": "object", "description": "ILBSLOGuardrails JSON object."},
 				"if_match":       map[string]any{"type": "string", "description": "Required strong ETag precondition (e.g. \"rev-1\")."},
@@ -73,6 +77,7 @@ func ilbTools() []ToolDef {
 			Name:        "promote_ilb_policy",
 			Description: "Promote the staged shadow ILB policy to active after server-side observation, window, and zero-safety-violation gates pass (requires control:write and strong If-Match ETag).",
 			Scope:       ScopeWrite,
+			Annotations: writeAnnotations(false, false, false),
 			InputSchema: objectSchema(map[string]any{
 				"min_observations":           map[string]any{"type": "integer", "description": "Optional stricter minimum shadow observations gate."},
 				"min_observation_window_sec": map[string]any{"type": "integer", "description": "Optional stricter minimum shadow observation window in seconds."},
@@ -85,6 +90,7 @@ func ilbTools() []ToolDef {
 			Name:        "rollback_ilb_policy",
 			Description: "Roll back the active ILB policy to the previous active policy and clear any active canary split (requires control:write and strong If-Match ETag).",
 			Scope:       ScopeWrite,
+			Annotations: writeAnnotations(false, false, false),
 			InputSchema: objectSchema(map[string]any{
 				"if_match": map[string]any{"type": "string", "description": "Required strong ETag precondition (e.g. \"rev-1\")."},
 				"dry_run":  map[string]any{"type": "boolean", "description": "Validate without persisting."},

@@ -126,10 +126,7 @@ func (m *memStore) recordMemMatrixGroupsLocked(decoded []domain.Job) {
 	for _, gid := range order {
 		grp := byID[gid]
 		if grp.MaxParallel > 0 {
-			limit := int(grp.MaxParallel)
-			if limit > len(grp.Members) {
-				limit = len(grp.Members)
-			}
+			limit := min(int(grp.MaxParallel), len(grp.Members))
 			grp.Active = append([]string{}, grp.Members[:limit]...)
 			grp.Pending = append([]string{}, grp.Members[limit:]...)
 		}

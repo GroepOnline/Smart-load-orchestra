@@ -50,6 +50,13 @@ func collectIgnoredFileImports(p *packages.Package, imported map[string]bool) {
 	}
 }
 
+func isTestSupportPackage(p *packages.Package) bool {
+	if p == nil {
+		return false
+	}
+	return strings.HasSuffix(p.Name, "test") || p.Name == "testutil"
+}
+
 func findOrphanedInternalPackages(absRoot string, pkgs []*packages.Package) []string {
 	imported := make(map[string]bool, len(pkgs))
 	for _, p := range pkgs {
@@ -61,7 +68,7 @@ func findOrphanedInternalPackages(absRoot string, pkgs []*packages.Package) []st
 
 	var violations []string
 	for _, p := range pkgs {
-		if !isInternalPackage(p) || imported[p.PkgPath] {
+		if !isInternalPackage(p) || isTestSupportPackage(p) || imported[p.PkgPath] {
 			continue
 		}
 		pkgDir := p.PkgPath
