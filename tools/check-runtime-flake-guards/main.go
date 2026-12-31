@@ -8,6 +8,7 @@ import (
 	"go/parser"
 	"go/token"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -67,62 +68,59 @@ var timeDurationUnits = map[string]time.Duration{
 	"Hour":        time.Hour,
 }
 
-func parseFloatLit(expr ast.Expr) (float64, bool) {
-	for {
-		paren, ok := expr.(*ast.ParenExpr)
-		if !ok {
-			break
+func evalDurationBinary(e *ast.BinaryExpr) (float64, bool) {
+	left, okL := evalDurationFloat(e.X)
+	right, okR := evalDurationFloat(e.Y)
+	if !okL || !okR {
+		return 0, false
+	}
+	switch e.Op {
+	case token.MUL:
+		return left * right, true
+	case token.QUO:
+		if right == 0 {
+			return 0, false
 		}
-		expr = paren.X
-	}
-	lit, ok := expr.(*ast.BasicLit)
-	if !ok || lit.Kind != token.FLOAT {
+		return left / right, true
+	default:
 		return 0, false
 	}
-	v, err := strconv.ParseFloat(lit.Value, 64)
-	if err != nil {
-		return 0, false
-	}
-	return v, true
 }
 
-func evalDurationExpr(expr ast.Expr) (time.Duration, bool) {
+func evalDurationFloat(expr ast.Expr) (float64, bool) {
 	switch e := expr.(type) {
 	case *ast.ParenExpr:
-		return evalDurationExpr(e.X)
+		return evalDurationFloat(e.X)
 	case *ast.SelectorExpr:
 		pkg, ok := e.X.(*ast.Ident)
 		if !ok || pkg.Name != "time" {
 			return 0, false
 		}
 		unit, ok := timeDurationUnits[e.Sel.Name]
-		return unit, ok
+		return float64(unit), ok
 	case *ast.BasicLit:
-		if e.Kind != token.INT {
+		switch e.Kind {
+		case token.INT:
+			v, err := strconv.ParseInt(e.Value, 0, 64)
+			return float64(v), err == nil
+		case token.FLOAT:
+			v, err := strconv.ParseFloat(e.Value, 64)
+			return v, err == nil
+		default:
 			return 0, false
 		}
-		v, err := strconv.ParseInt(e.Value, 0, 64)
-		if err != nil {
-			return 0, false
-		}
-		return time.Duration(v), true
 	case *ast.BinaryExpr:
-		if e.Op != token.MUL {
-			return 0, false
-		}
-		if factor, ok := parseFloatLit(e.X); ok {
-			dur, ok := evalDurationExpr(e.Y)
-			return time.Duration(float64(dur) * factor), ok
-		}
-		if factor, ok := parseFloatLit(e.Y); ok {
-			dur, ok := evalDurationExpr(e.X)
-			return time.Duration(float64(dur) * factor), ok
-		}
-		left, okL := evalDurationExpr(e.X)
-		right, okR := evalDurationExpr(e.Y)
-		return left * right, okL && okR
+		return evalDurationBinary(e)
 	}
 	return 0, false
+}
+
+func evalDurationExpr(expr ast.Expr) (time.Duration, bool) {
+	val, ok := evalDurationFloat(expr)
+	if !ok || math.IsNaN(val) || math.IsInf(val, 0) || val > float64(math.MaxInt64) || val < float64(math.MinInt64) {
+		return 0, false
+	}
+	return time.Duration(val), true
 }
 
 func isSubsecondSleep(call *ast.CallExpr) bool {

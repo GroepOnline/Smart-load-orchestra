@@ -104,7 +104,12 @@ func helper() {
 	time.Sleep(time.Nanosecond)
 	time.Sleep(0.5 * time.Second)
 	time.Sleep(time.Second * (0.25))
+	time.Sleep(0.3 * 1 * time.Second)
+	time.Sleep(time.Second / 10)
+	time.Sleep(time.Minute / 120)
 	time.Sleep(1.5 * time.Second)
+	time.Sleep(2 * time.Second / 1)
+	time.Sleep(time.Second / 0)
 	time.Sleep(time.Minute)
 	time.Sleep(time.Hour)
 }
@@ -113,7 +118,7 @@ func helper() {
 	if err := run([]string{"--root", root}, &out); err == nil {
 		t.Fatal("expected failure for sub-second sleeps")
 	}
-	if !strings.Contains(out.String(), "found 4 sub-second time.Sleep") {
+	if !strings.Contains(out.String(), "found 7 sub-second time.Sleep") {
 		t.Fatalf("unexpected output:\n%s", out.String())
 	}
 }
