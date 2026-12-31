@@ -24,15 +24,39 @@ type workflowIfValue struct {
 	stringv string
 }
 
+// WorkflowIfEvalContext supplies optional runtime values for matrix.*,
+// strategy.*, and needs.* workflow if contexts.
+type WorkflowIfEvalContext struct {
+	Matrix   map[string]string
+	Strategy map[string]string
+	Needs    map[string]string
+}
+
+var errWorkflowIfContextDeferred = errors.New("workflow if context requires runtime matrix/strategy/needs evaluation")
+
+// EvaluateWorkflowIfExpressionWithContext parses and evaluates a workflow if
+// expression against a source event and optional matrix/strategy/needs context.
+func EvaluateWorkflowIfExpressionWithContext(expression string, event policy.DirectTriggerEvent, evalCtx *WorkflowIfEvalContext) (bool, error) {
+	node, err := parseWorkflowIfExpression(expression)
+	if err != nil {
+		return false, err
+	}
+	return evaluateWorkflowIfExpressionWithContext(node, event, evalCtx)
+}
+
 func evaluateWorkflowIfExpression(node *workflowIfNode, event policy.DirectTriggerEvent) (bool, error) {
-	value, err := evalWorkflowIfNode(node, event)
+	return evaluateWorkflowIfExpressionWithContext(node, event, nil)
+}
+
+func evaluateWorkflowIfExpressionWithContext(node *workflowIfNode, event policy.DirectTriggerEvent, evalCtx *WorkflowIfEvalContext) (bool, error) {
+	value, err := evalWorkflowIfNode(node, event, evalCtx)
 	if err != nil {
 		return false, err
 	}
 	return workflowIfTruthy(value), nil
 }
 
-func evalWorkflowIfNode(node *workflowIfNode, event policy.DirectTriggerEvent) (workflowIfValue, error) {
+func evalWorkflowIfNode(node *workflowIfNode, event policy.DirectTriggerEvent, evalCtx *WorkflowIfEvalContext) (workflowIfValue, error) {
 	switch node.kind {
 	case workflowIfNodeStringLiteral:
 		return workflowIfValue{kind: workflowIfValueString, stringv: node.value}, nil
@@ -41,21 +65,21 @@ func evalWorkflowIfNode(node *workflowIfNode, event policy.DirectTriggerEvent) (
 	case workflowIfNodeNullLiteral:
 		return workflowIfValue{kind: workflowIfValueNull}, nil
 	case workflowIfNodeContext:
-		return workflowIfContextValue(node.value, event)
+		return workflowIfContextValue(node.value, event, evalCtx)
 	case workflowIfNodeNot:
-		return evalWorkflowIfNot(node, event)
+		return evalWorkflowIfNot(node, event, evalCtx)
 	case workflowIfNodeAnd, workflowIfNodeOr:
-		return evalWorkflowIfLogical(node, event)
+		return evalWorkflowIfLogical(node, event, evalCtx)
 	case workflowIfNodeEqual, workflowIfNodeNotEqual:
-		return evalWorkflowIfEquality(node, event)
+		return evalWorkflowIfEquality(node, event, evalCtx)
 	case workflowIfNodeStartsWith:
-		return evalWorkflowIfStartsWith(node, event)
+		return evalWorkflowIfStartsWith(node, event, evalCtx)
 	default:
 		return workflowIfValue{}, errors.New("workflow if expression contains an unknown node")
 	}
 }
 
-func workflowIfContextValue(path string, event policy.DirectTriggerEvent) (workflowIfValue, error) {
+func workflowIfContextValue(path string, event policy.DirectTriggerEvent, evalCtx *WorkflowIfEvalContext) (workflowIfValue, error) {
 	switch path {
 	case "github.event_name":
 		return workflowIfValue{kind: workflowIfValueString, stringv: event.Event}, nil
@@ -67,9 +91,29 @@ func workflowIfContextValue(path string, event policy.DirectTriggerEvent) (workf
 		return workflowIfPullRequestDraftValue(event)
 	case "github.event.pull_request.head.repo.full_name":
 		return workflowIfPullRequestHeadRepositoryValue(event), nil
-	default:
-		return workflowIfValue{}, fmt.Errorf("workflow if context %q is unsupported for deterministic source-event evaluation", path)
 	}
+	if rest, ok := strings.CutPrefix(path, "matrix."); ok {
+		return lookupWorkflowIfDynamicValue(rest, evalCtx, func(c *WorkflowIfEvalContext) map[string]string { return c.Matrix })
+	}
+	if rest, ok := strings.CutPrefix(path, "strategy."); ok {
+		return lookupWorkflowIfDynamicValue(rest, evalCtx, func(c *WorkflowIfEvalContext) map[string]string { return c.Strategy })
+	}
+	if rest, ok := strings.CutPrefix(path, "needs."); ok {
+		return lookupWorkflowIfDynamicValue(rest, evalCtx, func(c *WorkflowIfEvalContext) map[string]string { return c.Needs })
+	}
+	return workflowIfValue{}, fmt.Errorf("workflow if context %q is unsupported for deterministic source-event evaluation", path)
+}
+
+func lookupWorkflowIfDynamicValue(key string, evalCtx *WorkflowIfEvalContext, selectMap func(*WorkflowIfEvalContext) map[string]string) (workflowIfValue, error) {
+	if evalCtx == nil {
+		return workflowIfValue{}, errWorkflowIfContextDeferred
+	}
+	values := selectMap(evalCtx)
+	val, ok := values[key]
+	if !ok {
+		return workflowIfValue{kind: workflowIfValueNull}, nil
+	}
+	return workflowIfValue{kind: workflowIfValueString, stringv: val}, nil
 }
 
 func workflowIfPullRequestDraftValue(event policy.DirectTriggerEvent) (workflowIfValue, error) {
@@ -89,16 +133,16 @@ func workflowIfPullRequestHeadRepositoryValue(event policy.DirectTriggerEvent) w
 	return workflowIfValue{kind: workflowIfValueString, stringv: event.Repo}
 }
 
-func evalWorkflowIfNot(node *workflowIfNode, event policy.DirectTriggerEvent) (workflowIfValue, error) {
-	value, err := evalWorkflowIfNode(node.left, event)
+func evalWorkflowIfNot(node *workflowIfNode, event policy.DirectTriggerEvent, evalCtx *WorkflowIfEvalContext) (workflowIfValue, error) {
+	value, err := evalWorkflowIfNode(node.left, event, evalCtx)
 	if err != nil {
 		return workflowIfValue{}, err
 	}
 	return workflowIfValue{kind: workflowIfValueBool, boolv: !workflowIfTruthy(value)}, nil
 }
 
-func evalWorkflowIfLogical(node *workflowIfNode, event policy.DirectTriggerEvent) (workflowIfValue, error) {
-	left, err := evalWorkflowIfNode(node.left, event)
+func evalWorkflowIfLogical(node *workflowIfNode, event policy.DirectTriggerEvent, evalCtx *WorkflowIfEvalContext) (workflowIfValue, error) {
+	left, err := evalWorkflowIfNode(node.left, event, evalCtx)
 	if err != nil {
 		return workflowIfValue{}, err
 	}
@@ -109,15 +153,15 @@ func evalWorkflowIfLogical(node *workflowIfNode, event policy.DirectTriggerEvent
 	if node.kind == workflowIfNodeOr && leftTruthy {
 		return left, nil
 	}
-	return evalWorkflowIfNode(node.right, event)
+	return evalWorkflowIfNode(node.right, event, evalCtx)
 }
 
-func evalWorkflowIfEquality(node *workflowIfNode, event policy.DirectTriggerEvent) (workflowIfValue, error) {
-	left, err := evalWorkflowIfNode(node.left, event)
+func evalWorkflowIfEquality(node *workflowIfNode, event policy.DirectTriggerEvent, evalCtx *WorkflowIfEvalContext) (workflowIfValue, error) {
+	left, err := evalWorkflowIfNode(node.left, event, evalCtx)
 	if err != nil {
 		return workflowIfValue{}, err
 	}
-	right, err := evalWorkflowIfNode(node.right, event)
+	right, err := evalWorkflowIfNode(node.right, event, evalCtx)
 	if err != nil {
 		return workflowIfValue{}, err
 	}
@@ -128,12 +172,12 @@ func evalWorkflowIfEquality(node *workflowIfNode, event policy.DirectTriggerEven
 	return workflowIfValue{kind: workflowIfValueBool, boolv: equal}, nil
 }
 
-func evalWorkflowIfStartsWith(node *workflowIfNode, event policy.DirectTriggerEvent) (workflowIfValue, error) {
-	search, err := evalWorkflowIfNode(node.left, event)
+func evalWorkflowIfStartsWith(node *workflowIfNode, event policy.DirectTriggerEvent, evalCtx *WorkflowIfEvalContext) (workflowIfValue, error) {
+	search, err := evalWorkflowIfNode(node.left, event, evalCtx)
 	if err != nil {
 		return workflowIfValue{}, err
 	}
-	prefix, err := evalWorkflowIfNode(node.right, event)
+	prefix, err := evalWorkflowIfNode(node.right, event, evalCtx)
 	if err != nil {
 		return workflowIfValue{}, err
 	}

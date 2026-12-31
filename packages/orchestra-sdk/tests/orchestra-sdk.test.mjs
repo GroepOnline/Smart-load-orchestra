@@ -58,6 +58,58 @@ describe("@groeponline/orchestra-sdk", () => {
     }
   });
 
+  it("invokes all six ILB rollout policy operations with If-Match and dry_run", async () => {
+    const seen = [];
+    const srv = await startServer((req, res) => {
+      seen.push({
+        method: req.method,
+        url: req.url,
+        ifMatch: req.headers["if-match"],
+      });
+      res.writeHead(200, {
+        "content-type": "application/json",
+        etag: '"rev-9"',
+      });
+      res.end(JSON.stringify({ policy_revision: 9, has_shadow: true }));
+    });
+    try {
+      const client = createOrchestraClient({
+        baseUrl: srv.baseUrl,
+        getAccessToken: async () => "tok-ilb",
+      });
+      const status = await client.getILBPolicyStatus();
+      assert.equal(status.data.policy_revision, 9);
+      await client.stageShadowILBPolicy({
+        ifMatch: '"rev-9"',
+        query: { dry_run: true },
+        body: { policy: { EWMADecay: 0.2 }, min_observations: 10 },
+      });
+      await client.configureILBCanary({
+        ifMatch: '"rev-9"',
+        body: { canary_weight_pct: 10 },
+      });
+      await client.updateILBSLOGuardrails({
+        ifMatch: '"rev-9"',
+        body: { slo_guardrails: { enabled: true, max_error_rate_pct: 5 } },
+      });
+      await client.promoteShadowILBPolicy({
+        ifMatch: '"rev-9"',
+        body: { min_observations: 20 },
+      });
+      await client.rollbackILBPolicy({ ifMatch: '"rev-9"' });
+      assert.deepEqual(seen, [
+        { method: "GET", url: ORCHESTRA_PATHS.GetILBPolicyStatus, ifMatch: undefined },
+        { method: "PUT", url: `${ORCHESTRA_PATHS.StageShadowILBPolicy}?dry_run=true`, ifMatch: '"rev-9"' },
+        { method: "PUT", url: ORCHESTRA_PATHS.ConfigureILBCanary, ifMatch: '"rev-9"' },
+        { method: "PUT", url: ORCHESTRA_PATHS.UpdateILBSLOGuardrails, ifMatch: '"rev-9"' },
+        { method: "POST", url: ORCHESTRA_PATHS.PromoteShadowILBPolicy, ifMatch: '"rev-9"' },
+        { method: "POST", url: ORCHESTRA_PATHS.RollbackILBPolicy, ifMatch: '"rev-9"' },
+      ]);
+    } finally {
+      await srv.close();
+    }
+  });
+
   it("enforces byte caps and redacts bearer tokens from errors", async () => {
     const secret = "orch-secret-leak-guard-777";
     const srv = await startServer((_req, res) => {

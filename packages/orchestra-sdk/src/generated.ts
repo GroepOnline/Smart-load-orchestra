@@ -44,7 +44,7 @@ export {
 };
 
 export const ORCHESTRA_CONTRACT_DIGESTS = {
-  "control-v1.yaml": "06afb47e026c1419d781f1c5d37bfa61f3421cf8345b687bf0b320fac50433f5",
+  "control-v1.yaml": "98f8d778e5f5cb6f601959fe3f640a9f5baf049592caff06d9b9bef94251daca",
   "node-v1.yaml": "0226c2ec75262fd5a5ee29bfb68878fd9a02e8ab5323420dc14564b51a8a42bb",
   "telemetry-v1.yaml": "513f84f2a6945fa921be5330b9295718872dda722eeb56b2bcba6c147e232972",
 } as const;
@@ -70,6 +70,7 @@ export const ORCHESTRA_PATHS = {
   ClaimLease: "/v1/node/{sysId}/leases/claim",
   CommitArtifact: "/v1/node/attempts/{attId}/artifacts/commit",
   CompleteAttempt: "/v1/node/attempts/{attId}/complete",
+  ConfigureILBCanary: "/v1/control/policy/ilb/canary",
   CreateApproval: "/v1/control/approvals",
   CreateBudget: "/v1/control/budgets",
   CreateCacheStore: "/v1/control/cache-stores",
@@ -119,6 +120,7 @@ export const ORCHESTRA_PATHS = {
   GetEventTrigger: "/v1/control/event-triggers/{id}",
   GetExclusiveLease: "/v1/control/exclusive-leases/{id}",
   GetExecutionProfile: "/v1/control/profiles/{id}",
+  GetILBPolicyStatus: "/v1/control/policy/ilb",
   GetIdentity: "/v1/control/whoami",
   GetJob: "/v1/control/jobs/{id}",
   GetOverview: "/v1/telemetry/overview",
@@ -171,6 +173,7 @@ export const ORCHESTRA_PATHS = {
   PauseSystem: "/v1/control/systems/{id}/pause",
   PresignArtifact: "/v1/node/attempts/{attId}/artifacts/presign",
   PresignUpstreamArtifacts: "/v1/node/attempts/{attId}/artifacts/upstream",
+  PromoteShadowILBPolicy: "/v1/control/policy/ilb/promote",
   PutApproval: "/v1/control/approvals/{id}",
   PutBudget: "/v1/control/budgets/{id}",
   PutCacheStore: "/v1/control/cache-stores/{id}",
@@ -202,13 +205,16 @@ export const ORCHESTRA_PATHS = {
   ResumeSystem: "/v1/control/systems/{id}/resume",
   RetryJob: "/v1/control/jobs/{id}/retry",
   RetryJobSubgraph: "/v1/control/jobs/{id}/retry-subgraph",
+  RollbackILBPolicy: "/v1/control/policy/ilb/rollback",
   RollbackRule: "/v1/control/rules/{id}/rollback",
+  StageShadowILBPolicy: "/v1/control/policy/ilb/shadow",
   StreamAttemptLogs: "/v1/telemetry/attempts/{attId}/logs/stream",
   StreamEvents: "/v1/telemetry/events/stream",
   SyncPricing: "/v1/control/pricing/sync",
   TestSystem: "/v1/control/systems/{id}/test",
   TestWebhookDestination: "/v1/control/webhooks/out/{id}/test",
   TriggerSchedule: "/v1/control/schedules/{id}/trigger",
+  UpdateILBSLOGuardrails: "/v1/control/policy/ilb/guardrails",
 } as const;
 
 export type OrchestraOperationId = keyof typeof ORCHESTRA_OPERATIONS;

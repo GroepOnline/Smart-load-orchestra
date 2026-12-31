@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
+	"github.com/GroepOnline/Smart-load-orchestra/pkg/httpclient"
 )
 
 func TestRetryPolicyValidationAndBackoffGrowth(t *testing.T) {

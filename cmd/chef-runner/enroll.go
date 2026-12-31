@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime"
+	"github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 )
 
 type oauthCLIInput struct {

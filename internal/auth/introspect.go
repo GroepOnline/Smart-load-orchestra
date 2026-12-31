@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"io"
 	"net/http"
 	"net/url"
@@ -15,7 +14,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/tokenlifecycle"
 	authgo "github.com/GroepOnline/chefgroep-auth/packages/auth-go"
+
+	pkgauth "github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 )
 
 const (
@@ -31,7 +34,7 @@ type IntrospectorConfig struct {
 	// URL is the introspection endpoint (Class-B CHEF_AUTH_INTROSPECT_URL).
 	URL string
 	// Client is the instrumented HTTP client from internal/httpclient.New.
-	Client Doer
+	Client pkgauth.Doer
 	// Timeout bounds one introspection call (Class-C policy, required > 0).
 	Timeout time.Duration
 	// MaxBodyBytes caps the response body (Class-C policy, required > 0).
@@ -152,7 +155,7 @@ func (i *Introspector) redactError(err error) error {
 			msg = strings.ReplaceAll(msg, secret, "[redacted]")
 		}
 	}
-	return &redactedError{msg: msg, cause: err}
+	return &tokenlifecycle.RedactedError{Msg: msg, Cause: err}
 }
 
 func (i *Introspector) buildRequest(ctx context.Context, token string) (*http.Request, error) {

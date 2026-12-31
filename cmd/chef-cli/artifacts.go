@@ -13,7 +13,7 @@ import (
 
 	"github.com/spf13/pflag"
 
-	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
+	"github.com/GroepOnline/Smart-load-orchestra/pkg/httpclient"
 )
 
 type attemptArtifactItem struct {

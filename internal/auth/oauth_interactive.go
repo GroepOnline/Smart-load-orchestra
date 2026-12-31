@@ -8,7 +8,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"io"
 	"net"
 	"net/http"
@@ -16,6 +15,10 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/tokenlifecycle"
+	pkgauth "github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 )
 
 const (
@@ -41,7 +44,7 @@ type InteractiveOAuthConfig struct {
 	Component      string
 	Version        string
 	Timeout        time.Duration
-	Client         Doer
+	Client         pkgauth.Doer
 	Clock          func() time.Time
 	Rand           io.Reader
 	Sleep          func(ctx context.Context, d time.Duration) error
@@ -57,7 +60,7 @@ func (c InteractiveOAuthConfig) normalized() (InteractiveOAuthConfig, error) {
 	if out.Issuer == "" {
 		out.Issuer = DefaultAuthIssuer
 	}
-	if err := validateTokenEndpointURL(out.Issuer); err != nil {
+	if err := tokenlifecycle.ValidateEndpointURL(out.Issuer); err != nil {
 		return InteractiveOAuthConfig{}, fmt.Errorf("auth: invalid issuer URL: %w", err)
 	}
 	out.ClientID = strings.TrimSpace(out.ClientID)
@@ -83,7 +86,7 @@ func (c InteractiveOAuthConfig) normalized() (InteractiveOAuthConfig, error) {
 	}
 	out.DPoPKeySource = strings.TrimSpace(out.DPoPKeySource)
 	if out.DPoPSigner != nil {
-		if _, err := JWKThumbprint(out.DPoPSigner.Public()); err != nil {
+		if _, err := pkgauth.JWKThumbprint(out.DPoPSigner.Public()); err != nil {
 			return InteractiveOAuthConfig{}, err
 		}
 		if out.DPoPKeySource == "" {
@@ -91,7 +94,7 @@ func (c InteractiveOAuthConfig) normalized() (InteractiveOAuthConfig, error) {
 		}
 	}
 	if out.Client == nil {
-		client, err := resolveTokenHTTPClient(OAuthTokenSourceConfig{
+		client, err := resolveTokenHTTPClient(pkgauth.OAuthTokenSourceConfig{
 			Component: out.Component,
 			Version:   out.Version,
 		})
@@ -234,7 +237,7 @@ func buildAuthorizeURL(cfg InteractiveOAuthConfig, redirectURI, challenge, state
 		q.Set("scope", cfg.Scope)
 	}
 	if cfg.DPoPSigner != nil {
-		if jkt, err := JWKThumbprint(cfg.DPoPSigner.Public()); err == nil && jkt != "" {
+		if jkt, err := pkgauth.JWKThumbprint(cfg.DPoPSigner.Public()); err == nil && jkt != "" {
 			q.Set("dpop_jkt", jkt)
 		}
 	}
@@ -246,7 +249,7 @@ func exchangeInteractiveForm(ctx context.Context, cfg InteractiveOAuthConfig, fo
 	defer cancel()
 	redact := func(text string, extra ...string) string {
 		all := append(append([]string(nil), secrets...), extra...)
-		return redactValues(text, all...)
+		return tokenlifecycle.RedactValues(text, all...)
 	}
 	statusCode, raw, _, err := postOAuthTokenWithDPoP(reqCtx, dpopTokenPostConfig{
 		client:   cfg.Client,
@@ -285,12 +288,12 @@ func buildSessionCredentials(cfg InteractiveOAuthConfig, parsed *interactiveToke
 		AccessToken:  strings.TrimSpace(parsed.AccessToken),
 		RefreshToken: strings.TrimSpace(parsed.RefreshToken),
 		TokenType:    tokenType,
-		ExpiresAt:    cfg.Clock().UTC().Add(clampExpiresIn(parsed.ExpiresIn)),
+		ExpiresAt:    cfg.Clock().UTC().Add(tokenlifecycle.ClampExpiresIn(parsed.ExpiresIn)),
 		Scope:        scope,
 		Resource:     cfg.Resource,
 	}
 	if cfg.DPoPSigner != nil && strings.EqualFold(tokenType, "DPoP") {
-		jkt, err := JWKThumbprint(cfg.DPoPSigner.Public())
+		jkt, err := pkgauth.JWKThumbprint(cfg.DPoPSigner.Public())
 		if err != nil {
 			return nil, err
 		}
@@ -350,12 +353,12 @@ func revokeSingleToken(ctx context.Context, cfg InteractiveOAuthConfig, token, h
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, cfg.Issuer+"/oauth/revoke", strings.NewReader(form.Encode()))
 	if err != nil {
-		return fmt.Errorf("auth: build revoke request: %s", redactValues(err.Error(), token))
+		return fmt.Errorf("auth: build revoke request: %s", tokenlifecycle.RedactValues(err.Error(), token))
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	res, err := cfg.Client.Do(req)
 	if err != nil {
-		return fmt.Errorf("auth: revoke %s failed: %s", hint, redactValues(err.Error(), token))
+		return fmt.Errorf("auth: revoke %s failed: %s", hint, tokenlifecycle.RedactValues(err.Error(), token))
 	}
 	defer func() { _ = res.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4096))

@@ -219,6 +219,9 @@ type AuxStore interface {
 	ListJobDependencyLineage(ctx context.Context, upstreamJobID, cursor string, limit int) ([]string, string, error)
 	ScanDirtyDependencyUpstreamIDs(ctx context.Context, cursor string, limit int) ([]string, string, error)
 	ClearDirtyDependencyUpstreamIDs(ctx context.Context, upstreamJobIDs ...string) error
+	LoadJobMatrixGroupState(ctx context.Context, groupID string) (redisstore.JobMatrixGroupState, error)
+	ScanActiveJobMatrixGroups(ctx context.Context, cursor string, limit int) ([]string, string, error)
+	ReconcileJobMatrixGroupSlots(ctx context.Context, groupID string, terminalIDs []string, pruneGroup bool) ([]string, error)
 	LoadTenantJobCounts(ctx context.Context, tenantID string) (queued, active int64, err error)
 	SyncRegistrationStatusIndex(ctx context.Context, id string, status domain.RegistrationStatus) error
 	ListRegistrationStatusIDs(ctx context.Context, status domain.RegistrationStatus, cursor string, limit int) ([]string, string, error)

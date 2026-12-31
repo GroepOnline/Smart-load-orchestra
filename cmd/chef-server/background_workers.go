@@ -282,20 +282,14 @@ func startMutationJournalMaintenance(workers *backgroundWorkerGroup, logger *slo
 		if _, err := svc.ReconcileWorkflowConcurrency(ctx, batch); err != nil {
 			logger.Warn("workflow concurrency reconciliation pass failed", "error", err)
 		}
+		if _, err := svc.ReconcileMatrixGroups(ctx, batch); err != nil {
+			logger.Warn("matrix group reconciliation pass failed", "error", err)
+		}
 		if _, err := svc.ReconcileJobDependencies(ctx, batch); err != nil {
 			logger.Warn("job dependency reconciliation pass failed", "error", err)
 		}
 	}
-	runLeasedPeriodicWorker(
-		workers,
-		"mutation_journal_maintenance",
-		workerlease.KeyControlMaintenance,
-		interval,
-		handlers.workerLeaseWindow,
-		handlers.workerLeaseStore,
-		logger,
-		runOnce,
-	)
+	runLeasedPeriodicWorker(workers, "mutation_journal_maintenance", workerlease.KeyControlMaintenance, interval, handlers.workerLeaseWindow, handlers.workerLeaseStore, logger, runOnce)
 }
 
 func startNodeReaperMaintenance(workers *backgroundWorkerGroup, logger *slog.Logger, handlers planeHandlers) {

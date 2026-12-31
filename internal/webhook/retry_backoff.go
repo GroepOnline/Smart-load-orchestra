@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
+	"github.com/GroepOnline/Smart-load-orchestra/pkg/httpclient"
 )
 
 // retryAfterHeader is the standard HTTP header name for retry delay hints.

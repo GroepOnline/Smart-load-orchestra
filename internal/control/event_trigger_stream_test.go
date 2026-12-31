@@ -114,6 +114,10 @@ func (c *fakeTriggerStreamCmdable) XGroupCreateMkStream(_ context.Context, strea
 		return cmd
 	}
 	c.store.groups[stream][group] = start
+	if start == "$" {
+		// Creating a consumer group at "$" skips entries already present in the stream.
+		c.store.streams[stream] = nil
+	}
 	cmd.SetVal("OK")
 	return cmd
 }
@@ -556,4 +560,65 @@ func TestEventTriggerStreamDecodeBatchErrorAndHelpers(t *testing.T) {
 		t.Fatal("drain context did not expire after parent cancel")
 	}
 	stopDrain()
+}
+
+func TestEventTriggerStreamRecoverMissingGroupReplaysExistingEntries(t *testing.T) {
+	ctx := context.Background()
+	clk := &testClock{now: time.UnixMilli(1700000000000).UTC()}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	store := newFakeTriggerStreamStore()
+	cfg := validTriggerStreamConfig()
+	cfg.BootstrapPolicy = EventTriggerBootstrapTail
+
+	streamKey, err := redisstore.OutboxStreamKey(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev := domain.Event{
+		ID:        "evt_01J00000000000000000000099",
+		Type:      "job.succeeded",
+		Shard:     0,
+		CreatedAt: clk.Now(),
+	}
+	rawEv, err := json.Marshal(ev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.streams[streamKey] = []redis.XMessage{{
+		ID:     "1700000000000-0",
+		Values: map[string]any{"event_id": ev.ID, "event_type": ev.Type, "payload": string(rawEv)},
+	}}
+
+	var evaluated []string
+	w, err := NewEventTriggerStreamConsumer(cfg, EventTriggerStreamDeps{
+		Slots:  store,
+		Outbox: store,
+		Clock:  clk,
+		Logger: logger,
+		Evaluator: stubBatchEvaluator{fn: func(_ context.Context, events []domain.Event) ([]InternalEventEvalOutcome, error) {
+			outcomes := make([]InternalEventEvalOutcome, len(events))
+			for i, e := range events {
+				evaluated = append(evaluated, e.ID)
+				outcomes[i] = InternalEventEvalOutcome{EventID: e.ID}
+			}
+			return outcomes, nil
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	processed, err := w.ConsumeShard(ctx, 0)
+	if err != nil {
+		t.Fatalf("ConsumeShard: %v", err)
+	}
+	if processed != 1 {
+		t.Fatalf("processed = %d; want 1", processed)
+	}
+	if got := store.groups[streamKey][cfg.StreamGroup]; got != "0" {
+		t.Fatalf("recovered group startID = %q; want %q", got, "0")
+	}
+	if len(evaluated) != 1 || evaluated[0] != ev.ID {
+		t.Fatalf("evaluated = %v; want [%s]", evaluated, ev.ID)
+	}
 }

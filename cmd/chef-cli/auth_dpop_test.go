@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	pkgauth "github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 )
 
 func writeCLITestDPoPPEM(t *testing.T) (string, string) {
@@ -24,7 +25,7 @@ func writeCLITestDPoPPEM(t *testing.T) (string, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	jkt, err := auth.JWKThumbprint(key.Public())
+	jkt, err := pkgauth.JWKThumbprint(key.Public())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -321,12 +322,12 @@ func TestCLILoginNoDPoPAndKeyFileAndM2MStatus(t *testing.T) {
 		t.Setenv(auth.EnvAuthIssuer, authSrv.URL)
 		t.Setenv(auth.EnvAuthCredentialStore, auth.CredentialStoreModeFile)
 		t.Setenv(auth.EnvAuthCredentialFile, credFile)
-		t.Setenv(auth.EnvAuthDPoPKeyFile, pemA)
+		t.Setenv(pkgauth.EnvAuthDPoPKeyFile, pemA)
 		tsA, err := cliSessionTokenSource(t.Context())
 		if err != nil {
 			t.Fatalf("cliSessionTokenSource(pemA): %v", err)
 		}
-		t.Setenv(auth.EnvAuthDPoPKeyFile, pemB)
+		t.Setenv(pkgauth.EnvAuthDPoPKeyFile, pemB)
 		tsB, err := cliSessionTokenSource(t.Context())
 		if err != nil {
 			t.Fatalf("cliSessionTokenSource(pemB): %v", err)
@@ -339,11 +340,11 @@ func TestCLILoginNoDPoPAndKeyFileAndM2MStatus(t *testing.T) {
 	t.Run("M2M auth status reports DPoP binding when CHEF_AUTH_DPOP_KEY_FILE is set", func(t *testing.T) {
 		isolateAuthEnv(t)
 		pemPath, wantJKT := writeCLITestDPoPPEM(t)
-		t.Setenv(auth.EnvAuthTokenURL, "https://auth.example.test/oauth/token")
-		t.Setenv(auth.EnvAuthClientID, "svc-cli")
-		t.Setenv(auth.EnvAuthMethod, auth.TokenAuthMethodClientCredentials)
-		t.Setenv(auth.EnvAuthClientSecret, "m2m-secret")
-		t.Setenv(auth.EnvAuthDPoPKeyFile, pemPath)
+		t.Setenv(pkgauth.EnvAuthTokenURL, "https://auth.example.test/oauth/token")
+		t.Setenv(pkgauth.EnvAuthClientID, "svc-cli")
+		t.Setenv(pkgauth.EnvAuthMethod, pkgauth.TokenAuthMethodClientCredentials)
+		t.Setenv(pkgauth.EnvAuthClientSecret, "m2m-secret")
+		t.Setenv(pkgauth.EnvAuthDPoPKeyFile, pemPath)
 
 		var out, errBuf bytes.Buffer
 		if err := run([]string{"auth", "status", "--json"}, strings.NewReader(""), &out, &errBuf); err != nil {

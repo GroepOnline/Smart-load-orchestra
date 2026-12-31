@@ -1,129 +1,153 @@
 package control
 
 import (
-	"encoding/json"
-	"io"
-	"net/http"
-	"strings"
+	"context"
 
 	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
 )
 
-func mountILBPolicyRoutes(svc *controlsvc.Service, next http.Handler) http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /v1/control/policy/ilb", func(w http.ResponseWriter, r *http.Request) {
-		status, rev, err := svc.GetILBPolicyStatus(r.Context())
-		if err != nil {
-			ProblemErrorHandler(w, r, err)
-			return
-		}
-		writeILBPolicyJSON(w, rev, status)
-	})
-	mux.HandleFunc("PUT /v1/control/policy/ilb/shadow", func(w http.ResponseWriter, r *http.Request) {
-		var req controlsvc.StageShadowILBPolicyRequest
-		if err := decodeSingleJSONBody(r, &req, false); err != nil {
-			requestProblemErrorHandler(w, r, err)
-			return
-		}
-		opts := ilbPolicyMutateOptions(r)
-		status, rev, err := svc.StageShadowILBPolicy(r.Context(), opts, req)
-		if err != nil {
-			ProblemErrorHandler(w, r, err)
-			return
-		}
-		writeILBPolicyJSON(w, rev, status)
-	})
-	mux.HandleFunc("PUT /v1/control/policy/ilb/canary", func(w http.ResponseWriter, r *http.Request) {
-		var req controlsvc.ConfigureILBCanaryRequest
-		if err := decodeSingleJSONBody(r, &req, false); err != nil {
-			requestProblemErrorHandler(w, r, err)
-			return
-		}
-		opts := ilbPolicyMutateOptions(r)
-		status, rev, err := svc.ConfigureILBCanary(r.Context(), opts, req)
-		if err != nil {
-			ProblemErrorHandler(w, r, err)
-			return
-		}
-		writeILBPolicyJSON(w, rev, status)
-	})
-	mux.HandleFunc("PUT /v1/control/policy/ilb/guardrails", func(w http.ResponseWriter, r *http.Request) {
-		var req controlsvc.UpdateILBSLOGuardrailsRequest
-		if err := decodeSingleJSONBody(r, &req, false); err != nil {
-			requestProblemErrorHandler(w, r, err)
-			return
-		}
-		opts := ilbPolicyMutateOptions(r)
-		status, rev, err := svc.UpdateILBSLOGuardrails(r.Context(), opts, req)
-		if err != nil {
-			ProblemErrorHandler(w, r, err)
-			return
-		}
-		writeILBPolicyJSON(w, rev, status)
-	})
-	mux.HandleFunc("POST /v1/control/policy/ilb/promote", func(w http.ResponseWriter, r *http.Request) {
-		var req controlsvc.PromoteShadowILBPolicyRequest
-		if err := decodeSingleJSONBody(r, &req, true); err != nil {
-			requestProblemErrorHandler(w, r, err)
-			return
-		}
-		opts := ilbPolicyMutateOptions(r)
-		status, rev, err := svc.PromoteShadowILBPolicy(r.Context(), opts, req)
-		if err != nil {
-			ProblemErrorHandler(w, r, err)
-			return
-		}
-		writeILBPolicyJSON(w, rev, status)
-	})
-	mux.HandleFunc("POST /v1/control/policy/ilb/rollback", func(w http.ResponseWriter, r *http.Request) {
-		opts := ilbPolicyMutateOptions(r)
-		status, rev, err := svc.RollbackILBPolicy(r.Context(), opts)
-		if err != nil {
-			ProblemErrorHandler(w, r, err)
-			return
-		}
-		writeILBPolicyJSON(w, rev, status)
-	})
-	mux.Handle("/", next)
-	return mux
+type ilbPolicyControlService interface {
+	GetILBPolicyStatus(ctx context.Context) (controlsvc.ILBPolicyStatus, int64, error)
+	StageShadowILBPolicy(ctx context.Context, opts controlsvc.MutateOptions, req controlsvc.StageShadowILBPolicyRequest) (controlsvc.ILBPolicyStatus, int64, error)
+	ConfigureILBCanary(ctx context.Context, opts controlsvc.MutateOptions, req controlsvc.ConfigureILBCanaryRequest) (controlsvc.ILBPolicyStatus, int64, error)
+	UpdateILBSLOGuardrails(ctx context.Context, opts controlsvc.MutateOptions, req controlsvc.UpdateILBSLOGuardrailsRequest) (controlsvc.ILBPolicyStatus, int64, error)
+	PromoteShadowILBPolicy(ctx context.Context, opts controlsvc.MutateOptions, req controlsvc.PromoteShadowILBPolicyRequest) (controlsvc.ILBPolicyStatus, int64, error)
+	RollbackILBPolicy(ctx context.Context, opts controlsvc.MutateOptions) (controlsvc.ILBPolicyStatus, int64, error)
 }
 
-func ilbPolicyMutateOptions(r *http.Request) controlsvc.MutateOptions {
-	ifMatch := r.Header.Get("If-Match")
-	var dryRun *bool
-	if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("dry_run")), "true") {
-		v := true
-		dryRun = &v
-	}
-	return conditionalMutationOptions(r.Context(), ifMatch, dryRun)
+var _ ilbPolicyControlService = (*controlsvc.Service)(nil)
+
+// ILBPolicyTransport adapts the six /v1/control/policy/ilb* operations to the StrictServer boundary.
+type ILBPolicyTransport struct {
+	svc ilbPolicyControlService
 }
 
-func decodeSingleJSONBody(r *http.Request, dst any, allowEmpty bool) error {
-	if r.Body == nil {
-		if allowEmpty {
-			return nil
-		}
-		return io.EOF
-	}
-	raw, err := io.ReadAll(r.Body)
-	_ = r.Body.Close()
+// NewILBPolicyTransport constructs the strict transport adapter for ILB rollout policy operations.
+func NewILBPolicyTransport(svc ilbPolicyControlService) *ILBPolicyTransport {
+	return &ILBPolicyTransport{svc: svc}
+}
+
+// GetILBPolicyStatus reconciles durable Valkey state and returns the cluster-wide ILB rollout status.
+func (a *ILBPolicyTransport) GetILBPolicyStatus(ctx context.Context, _ GetILBPolicyStatusRequestObject) (GetILBPolicyStatusResponseObject, error) {
+	status, rev, err := a.svc.GetILBPolicyStatus(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if len(strings.TrimSpace(string(raw))) == 0 {
-		if allowEmpty {
-			return nil
-		}
-		return io.EOF
+	body, err := convertJSON[controlsvc.ILBPolicyStatus, ILBPolicyStatus](status)
+	if err != nil {
+		return nil, err
 	}
-	return json.Unmarshal(raw, dst)
+	return GetILBPolicyStatus200JSONResponse{
+		Body:    body,
+		Headers: GetILBPolicyStatus200ResponseHeaders{ETag: revisionETag(rev)},
+	}, nil
 }
 
-func writeILBPolicyJSON(w http.ResponseWriter, rev int64, payload any) {
-	w.Header().Set("Content-Type", "application/json")
-	if etag := revisionETag(rev); etag != nil {
-		w.Header().Set("ETag", *etag)
+// StageShadowILBPolicy validates and stages a candidate ILB PolicyConfig for live shadow evaluation.
+func (a *ILBPolicyTransport) StageShadowILBPolicy(ctx context.Context, request StageShadowILBPolicyRequestObject) (StageShadowILBPolicyResponseObject, error) {
+	if request.Body == nil {
+		return nil, transportBadRequest("stage shadow ILB policy body is required")
 	}
-	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(payload)
+	req, err := convertJSON[StageShadowILBPolicyRequest, controlsvc.StageShadowILBPolicyRequest](StageShadowILBPolicyRequest(*request.Body))
+	if err != nil {
+		return nil, err
+	}
+	status, rev, err := a.svc.StageShadowILBPolicy(ctx, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.DryRun), req)
+	if err != nil {
+		return nil, err
+	}
+	body, err := convertJSON[controlsvc.ILBPolicyStatus, ILBPolicyStatus](status)
+	if err != nil {
+		return nil, err
+	}
+	return StageShadowILBPolicy200JSONResponse{
+		Body:    body,
+		Headers: StageShadowILBPolicy200ResponseHeaders{ETag: revisionETag(rev)},
+	}, nil
+}
+
+// ConfigureILBCanary updates the weighted canary split and optional SLO guardrails.
+func (a *ILBPolicyTransport) ConfigureILBCanary(ctx context.Context, request ConfigureILBCanaryRequestObject) (ConfigureILBCanaryResponseObject, error) {
+	if request.Body == nil {
+		return nil, transportBadRequest("configure ILB canary body is required")
+	}
+	req, err := convertJSON[ConfigureILBCanaryRequest, controlsvc.ConfigureILBCanaryRequest](ConfigureILBCanaryRequest(*request.Body))
+	if err != nil {
+		return nil, err
+	}
+	status, rev, err := a.svc.ConfigureILBCanary(ctx, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.DryRun), req)
+	if err != nil {
+		return nil, err
+	}
+	body, err := convertJSON[controlsvc.ILBPolicyStatus, ILBPolicyStatus](status)
+	if err != nil {
+		return nil, err
+	}
+	return ConfigureILBCanary200JSONResponse{
+		Body:    body,
+		Headers: ConfigureILBCanary200ResponseHeaders{ETag: revisionETag(rev)},
+	}, nil
+}
+
+// UpdateILBSLOGuardrails updates the SLO watchdog regression thresholds.
+func (a *ILBPolicyTransport) UpdateILBSLOGuardrails(ctx context.Context, request UpdateILBSLOGuardrailsRequestObject) (UpdateILBSLOGuardrailsResponseObject, error) {
+	if request.Body == nil {
+		return nil, transportBadRequest("update ILB SLO guardrails body is required")
+	}
+	req, err := convertJSON[UpdateILBSLOGuardrailsRequest, controlsvc.UpdateILBSLOGuardrailsRequest](UpdateILBSLOGuardrailsRequest(*request.Body))
+	if err != nil {
+		return nil, err
+	}
+	status, rev, err := a.svc.UpdateILBSLOGuardrails(ctx, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.DryRun), req)
+	if err != nil {
+		return nil, err
+	}
+	body, err := convertJSON[controlsvc.ILBPolicyStatus, ILBPolicyStatus](status)
+	if err != nil {
+		return nil, err
+	}
+	return UpdateILBSLOGuardrails200JSONResponse{
+		Body:    body,
+		Headers: UpdateILBSLOGuardrails200ResponseHeaders{ETag: revisionETag(rev)},
+	}, nil
+}
+
+// PromoteShadowILBPolicy promotes the staged shadow ILB policy to active once gates pass.
+func (a *ILBPolicyTransport) PromoteShadowILBPolicy(ctx context.Context, request PromoteShadowILBPolicyRequestObject) (PromoteShadowILBPolicyResponseObject, error) {
+	var req controlsvc.PromoteShadowILBPolicyRequest
+	if request.Body != nil {
+		var err error
+		req, err = convertJSON[PromoteShadowILBPolicyRequest, controlsvc.PromoteShadowILBPolicyRequest](PromoteShadowILBPolicyRequest(*request.Body))
+		if err != nil {
+			return nil, err
+		}
+	}
+	status, rev, err := a.svc.PromoteShadowILBPolicy(ctx, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.DryRun), req)
+	if err != nil {
+		return nil, err
+	}
+	body, err := convertJSON[controlsvc.ILBPolicyStatus, ILBPolicyStatus](status)
+	if err != nil {
+		return nil, err
+	}
+	return PromoteShadowILBPolicy200JSONResponse{
+		Body:    body,
+		Headers: PromoteShadowILBPolicy200ResponseHeaders{ETag: revisionETag(rev)},
+	}, nil
+}
+
+// RollbackILBPolicy reverts the active ILB policy to the previous active policy.
+func (a *ILBPolicyTransport) RollbackILBPolicy(ctx context.Context, request RollbackILBPolicyRequestObject) (RollbackILBPolicyResponseObject, error) {
+	status, rev, err := a.svc.RollbackILBPolicy(ctx, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.DryRun))
+	if err != nil {
+		return nil, err
+	}
+	body, err := convertJSON[controlsvc.ILBPolicyStatus, ILBPolicyStatus](status)
+	if err != nil {
+		return nil, err
+	}
+	return RollbackILBPolicy200JSONResponse{
+		Body:    body,
+		Headers: RollbackILBPolicy200ResponseHeaders{ETag: revisionETag(rev)},
+	}, nil
 }

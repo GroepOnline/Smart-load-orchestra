@@ -131,7 +131,7 @@ func isWorkflowIfIdentifierStart(ch byte) bool {
 }
 
 func isWorkflowIfIdentifierPart(ch byte) bool {
-	return isWorkflowIfIdentifierStart(ch) || ch >= '0' && ch <= '9' || ch == '.'
+	return isWorkflowIfIdentifierStart(ch) || ch >= '0' && ch <= '9' || ch == '.' || ch == '-'
 }
 
 func scanWorkflowIfIdentifier(input string, start int) (workflowIfToken, int, error) {
@@ -311,8 +311,45 @@ func supportedWorkflowIfContext(path string) bool {
 		"github.event.pull_request.head.repo.full_name":
 		return true
 	default:
+		return validWorkflowIfDynamicContext(path, "matrix") ||
+			validWorkflowIfDynamicContext(path, "strategy") ||
+			validWorkflowIfDynamicContext(path, "needs")
+	}
+}
+
+func validWorkflowIfDynamicContext(path, prefix string) bool {
+	rest, ok := strings.CutPrefix(path, prefix+".")
+	if !ok || rest == "" {
 		return false
 	}
+	parts := strings.Split(rest, ".")
+	if len(parts) > 4 {
+		return false
+	}
+	for _, part := range parts {
+		if !validWorkflowIfContextSegment(part) {
+			return false
+		}
+	}
+	return true
+}
+
+func validWorkflowIfContextSegment(segment string) bool {
+	if segment == "" {
+		return false
+	}
+	for i := 0; i < len(segment); i++ {
+		c := segment[i]
+		isLetter := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+		isDigit := c >= '0' && c <= '9'
+		if i == 0 && !isLetter {
+			return false
+		}
+		if i > 0 && !isLetter && !isDigit && c != '-' {
+			return false
+		}
+	}
+	return true
 }
 
 func (p *workflowIfParser) parseStartsWith(depth int) (*workflowIfNode, error) {

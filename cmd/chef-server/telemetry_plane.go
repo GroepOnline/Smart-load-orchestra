@@ -19,6 +19,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetry"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetryapi"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
+	pkgauth "github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 )
 
 type telemetryPlaneRuntime struct {
@@ -319,7 +320,7 @@ func validateControlPlaneDPoP(cfg controlPlaneFile) error {
 		return fmt.Errorf("control plane config auth.dpop_replay_timeout_ms must be positive")
 	}
 	if baseURL := strings.TrimSpace(cfg.Auth.DPoPPublicBaseURL); baseURL != "" {
-		if _, err := auth.NormalizeDPoPHTU(baseURL); err != nil {
+		if _, err := pkgauth.NormalizeDPoPHTU(baseURL); err != nil {
 			return fmt.Errorf("control plane config auth.dpop_public_base_url: %w", err)
 		}
 	}

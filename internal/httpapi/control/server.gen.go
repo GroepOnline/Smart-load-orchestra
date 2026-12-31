@@ -2277,6 +2277,14 @@ type ConfigBundle struct {
 	Resources []map[string]any `json:"resources"`
 }
 
+// ConfigureILBCanaryRequest Request payload for configuring the weighted ILB canary split.
+type ConfigureILBCanaryRequest struct {
+	CanaryWeightPct int `json:"canary_weight_pct"`
+
+	// SloGuardrails Regression thresholds enforced by the leased ILB SLO watchdog.
+	SloGuardrails *ILBSLOGuardrails `json:"slo_guardrails,omitempty"`
+}
+
 // DecisionTrace Deterministic ILB candidate scoring and selection trace for a job.
 type DecisionTrace struct {
 	Candidates []struct {
@@ -2575,6 +2583,109 @@ type ExecutionProfile struct {
 // ExecutionProfileSchemaVersion defines model for ExecutionProfile.SchemaVersion.
 type ExecutionProfileSchemaVersion string
 
+// ILBCanaryStats Cluster-aggregated live canary or post-promotion soak telemetry from Valkey.
+type ILBCanaryStats struct {
+	ErrorRatePct     float64    `json:"error_rate_pct"`
+	Errors           int64      `json:"errors"`
+	FailoverRatePct  float64    `json:"failover_rate_pct"`
+	Failovers        int64      `json:"failovers"`
+	Observations     int64      `json:"observations"`
+	OfflineAssigns   int64      `json:"offline_assigns"`
+	Panics           int64      `json:"panics"`
+	PsiAssigns       int64      `json:"psi_assigns"`
+	SafetyViolations int64      `json:"safety_violations"`
+	StartedAt        *time.Time `json:"started_at,omitempty"`
+}
+
+// ILBPSILimits Pressure-stall rejection thresholds in micro-percent and maximum reading age.
+type ILBPSILimits struct {
+	CPUAvg10    *int64 `json:"CPUAvg10,omitempty"`
+	IOAvg10     *int64 `json:"IOAvg10,omitempty"`
+	MaxAgeMs    *int64 `json:"MaxAgeMs,omitempty"`
+	MemoryAvg10 *int64 `json:"MemoryAvg10,omitempty"`
+}
+
+// ILBPolicyStatus Active, previous, shadow, and canary ILB scheduler rollout status.
+type ILBPolicyStatus struct {
+	ActiveDigest string `json:"active_digest"`
+
+	// ActivePolicy Complete Class-C ILB scheduler policy configuration.
+	ActivePolicy   PolicyConfig `json:"active_policy"`
+	ActiveRevision int64        `json:"active_revision"`
+
+	// ActiveStats Cluster-aggregated live canary or post-promotion soak telemetry from Valkey.
+	ActiveStats *ILBCanaryStats `json:"active_stats,omitempty"`
+
+	// CanaryStats Cluster-aggregated live canary or post-promotion soak telemetry from Valkey.
+	CanaryStats        *ILBCanaryStats `json:"canary_stats,omitempty"`
+	CanaryWeightPct    int             `json:"canary_weight_pct"`
+	HasPrevious        bool            `json:"has_previous"`
+	HasShadow          bool            `json:"has_shadow"`
+	LastRollbackAt     *time.Time      `json:"last_rollback_at,omitempty"`
+	LastRollbackReason *string         `json:"last_rollback_reason,omitempty"`
+	PolicyRevision     int64           `json:"policy_revision"`
+	PreviousDigest     *string         `json:"previous_digest,omitempty"`
+	PromotedAt         *time.Time      `json:"promoted_at,omitempty"`
+	ShadowDigest       *string         `json:"shadow_digest,omitempty"`
+
+	// ShadowPolicy Complete Class-C ILB scheduler policy configuration.
+	ShadowPolicy   *PolicyConfig `json:"shadow_policy,omitempty"`
+	ShadowRevision *int64        `json:"shadow_revision,omitempty"`
+
+	// ShadowStats Cluster-aggregated side-by-side shadow scheduler telemetry.
+	ShadowStats *ILBShadowStats `json:"shadow_stats,omitempty"`
+
+	// SloGuardrails Regression thresholds enforced by the leased ILB SLO watchdog.
+	SloGuardrails ILBSLOGuardrails `json:"slo_guardrails"`
+
+	// SyncStatus Local replica synchronization state against Valkey.
+	SyncStatus ILBSyncStatus `json:"sync_status"`
+}
+
+// ILBSLOGuardrails Regression thresholds enforced by the leased ILB SLO watchdog.
+type ILBSLOGuardrails struct {
+	Enabled            bool     `json:"enabled"`
+	MaxErrorRatePct    *float64 `json:"max_error_rate_pct,omitempty"`
+	MaxErrors          *int64   `json:"max_errors,omitempty"`
+	MaxFailoverRatePct *float64 `json:"max_failover_rate_pct,omitempty"`
+	MaxPsiBreaches     *int64   `json:"max_psi_breaches,omitempty"`
+	MinSamples         *int64   `json:"min_samples,omitempty"`
+	SoakWindowSec      *int64   `json:"soak_window_sec,omitempty"`
+}
+
+// ILBShadowStats Cluster-aggregated side-by-side shadow scheduler telemetry.
+type ILBShadowStats struct {
+	Divergences             int64     `json:"divergences"`
+	Errors                  int64     `json:"errors"`
+	MinObservationWindowSec int64     `json:"min_observation_window_sec"`
+	MinObservations         int64     `json:"min_observations"`
+	Observations            int64     `json:"observations"`
+	OfflineAssigns          int64     `json:"offline_assigns"`
+	Panics                  int64     `json:"panics"`
+	PsiAssigns              int64     `json:"psi_assigns"`
+	ReadyToPromote          bool      `json:"ready_to_promote"`
+	SafetyViolations        int64     `json:"safety_violations"`
+	StagedAt                time.Time `json:"staged_at"`
+}
+
+// ILBSyncStatus Local replica synchronization state against Valkey.
+type ILBSyncStatus struct {
+	LastSyncedAt    *time.Time `json:"last_synced_at,omitempty"`
+	PubsubConnected bool       `json:"pubsub_connected"`
+	StateRevision   int64      `json:"state_revision"`
+	SyncSource      *string    `json:"sync_source,omitempty"`
+}
+
+// ILBWeights Relative score factor weights for ILB placement scoring.
+type ILBWeights struct {
+	Cost     *float64 `json:"Cost,omitempty"`
+	Fit      *float64 `json:"Fit,omitempty"`
+	Health   *float64 `json:"Health,omitempty"`
+	Latency  *float64 `json:"Latency,omitempty"`
+	Load     *float64 `json:"Load,omitempty"`
+	Pressure *float64 `json:"Pressure,omitempty"`
+}
+
 // Identity Authenticated caller identity and granted control scopes.
 type Identity struct {
 	Scopes  []string `json:"scopes"`
@@ -2598,7 +2709,10 @@ type Job struct {
 		} `json:"artifact_inputs,omitempty"`
 		JobId string `json:"job_id"`
 	} `json:"depends_on,omitempty"`
-	EstimatedUnits int            `json:"estimated_units"`
+	EstimatedUnits int `json:"estimated_units"`
+
+	// FailFast Optional matrix strategy flag; when true, terminal failure of any sibling cell cancels remaining non-terminal cells in the matrix group.
+	FailFast       *bool          `json:"fail_fast,omitempty"`
 	HandoffMode    JobHandoffMode `json:"handoff_mode"`
 	Id             string         `json:"id"`
 	IdempotencyKey string         `json:"idempotency_key"`
@@ -2691,10 +2805,16 @@ type Job struct {
 	} `json:"impact,omitempty"`
 
 	// LatestAttemptId Optional identifier of the latest execution attempt recorded for this job. Omitted when the job has not been dispatched yet.
-	LatestAttemptId   *string `json:"latest_attempt_id,omitempty"`
-	PoolId            string  `json:"pool_id"`
-	Priority          int     `json:"priority"`
-	ProfileId         string  `json:"profile_id"`
+	LatestAttemptId *string `json:"latest_attempt_id,omitempty"`
+
+	// MatrixGroupId Optional server-assigned identifier grouping sibling jobs expanded from the same matrix item.
+	MatrixGroupId *string `json:"matrix_group_id,omitempty"`
+
+	// MaxParallel Optional matrix strategy cap limiting how many sibling cells in the same matrix group may run concurrently.
+	MaxParallel       *int   `json:"max_parallel,omitempty"`
+	PoolId            string `json:"pool_id"`
+	Priority          int    `json:"priority"`
+	ProfileId         string `json:"profile_id"`
 	ResourcesOverride *struct {
 		CpuMillis   int  `json:"cpu_millis"`
 		DiskBytes   *int `json:"disk_bytes,omitempty"`
@@ -2928,6 +3048,9 @@ type JobBatchItem struct {
 
 	// Key Unique symbolic key within the batch used by downstream batch_key references.
 	Key string `json:"key"`
+
+	// Matrix Optional multi-dimensional matrix expansion and strategy controls for a batch item.
+	Matrix *JobBatchMatrix `json:"matrix,omitempty"`
 }
 
 // JobBatchItemResult Maps one submitted symbolic batch key to its admitted Job.
@@ -2937,6 +3060,24 @@ type JobBatchItemResult struct {
 
 	// Key Submitted symbolic key.
 	Key string `json:"key"`
+}
+
+// JobBatchMatrix Optional multi-dimensional matrix expansion and strategy controls for a batch item.
+type JobBatchMatrix struct {
+	// Dimensions Mapping of dimension name to non-empty list of scalar string values expanded as a deterministic Cartesian product.
+	Dimensions *map[string][]string `json:"dimensions,omitempty"`
+
+	// Exclude Partial cell matchers removed from the expanded Cartesian product.
+	Exclude *[]map[string]string `json:"exclude,omitempty"`
+
+	// FailFast When true (default), terminal failure of one sibling cell cancels remaining non-terminal siblings in the matrix group.
+	FailFast *bool `json:"fail_fast,omitempty"`
+
+	// Include Additional matrix cell combinations to merge into matching cells or append as new cells.
+	Include *[]map[string]string `json:"include,omitempty"`
+
+	// MaxParallel Optional cap on the number of sibling cells in this matrix group that may execute concurrently.
+	MaxParallel *int `json:"max_parallel,omitempty"`
 }
 
 // JobBatchRequest Request payload for atomic single-tenant DAG job batch admission.
@@ -2997,6 +3138,30 @@ type PlatformPolicyDispatchMode string
 // PlatformPolicySchemaVersion defines model for PlatformPolicy.SchemaVersion.
 type PlatformPolicySchemaVersion string
 
+// PolicyConfig Complete Class-C ILB scheduler policy configuration.
+type PolicyConfig struct {
+	CostSaturationUnits     *float64 `json:"CostSaturationUnits,omitempty"`
+	DiscountGamma           *float64 `json:"DiscountGamma,omitempty"`
+	EWMADecay               *float64 `json:"EWMADecay,omitempty"`
+	ErrorStreakCooldownMs   *int64   `json:"ErrorStreakCooldownMs,omitempty"`
+	FitSaturation           *float64 `json:"FitSaturation,omitempty"`
+	LatencySaturationMs     *int64   `json:"LatencySaturationMs,omitempty"`
+	MaxBurstStartsPerMinute *int64   `json:"MaxBurstStartsPerMinute,omitempty"`
+	MaxErrorStreak          *int64   `json:"MaxErrorStreak,omitempty"`
+	MinEstimatedUnits       *int64   `json:"MinEstimatedUnits,omitempty"`
+
+	// PSILimits Pressure-stall rejection thresholds in micro-percent and maximum reading age.
+	PSILimits       *ILBPSILimits     `json:"PSILimits,omitempty"`
+	PeakDecay       *float64          `json:"PeakDecay,omitempty"`
+	SourceClassCaps *map[string]int64 `json:"SourceClassCaps,omitempty"`
+	TierHysteresis  *float64          `json:"TierHysteresis,omitempty"`
+	TopKPerBudget   *int              `json:"TopKPerBudget,omitempty"`
+	UCB1Mu          *float64          `json:"UCB1Mu,omitempty"`
+
+	// Weights Relative score factor weights for ILB placement scoring.
+	Weights *ILBWeights `json:"Weights,omitempty"`
+}
+
 // Pool Runner capacity pool grouping systems into ordered placement tiers.
 type Pool struct {
 	CreatedAt     time.Time         `json:"created_at"`
@@ -3029,6 +3194,12 @@ type Problem struct {
 
 // ProblemCode defines model for Problem.Code.
 type ProblemCode string
+
+// PromoteShadowILBPolicyRequest Optional minimum promotion gate overrides for promoting a staged shadow ILB policy.
+type PromoteShadowILBPolicyRequest struct {
+	MinObservationWindowSec *int64 `json:"min_observation_window_sec,omitempty"`
+	MinObservations         *int64 `json:"min_observations,omitempty"`
+}
 
 // PullRequestCancellation Exact pull_request cancellation identity.
 type PullRequestCancellation struct {
@@ -3307,6 +3478,15 @@ type Source struct {
 // SourceSchemaVersion defines model for Source.SchemaVersion.
 type SourceSchemaVersion string
 
+// StageShadowILBPolicyRequest Request payload for staging a candidate shadow ILB policy.
+type StageShadowILBPolicyRequest struct {
+	MinObservationWindowSec *int64 `json:"min_observation_window_sec,omitempty"`
+	MinObservations         *int64 `json:"min_observations,omitempty"`
+
+	// Policy Complete Class-C ILB scheduler policy configuration.
+	Policy PolicyConfig `json:"policy"`
+}
+
 // SyncProposal Pending limit synchronization proposal derived from external pricing or limits.
 type SyncProposal struct {
 	CurrentLimit int `json:"current_limit"`
@@ -3392,6 +3572,12 @@ type TenantQuota struct {
 
 // TenantQuotaSchemaVersion defines model for TenantQuota.SchemaVersion.
 type TenantQuotaSchemaVersion string
+
+// UpdateILBSLOGuardrailsRequest Request payload for updating ILB SLO watchdog guardrails.
+type UpdateILBSLOGuardrailsRequest struct {
+	// SloGuardrails Regression thresholds enforced by the leased ILB SLO watchdog.
+	SloGuardrails ILBSLOGuardrails `json:"slo_guardrails"`
+}
 
 // WebhookDestination Outbound webhook subscription endpoint and subscribed event types.
 type WebhookDestination struct {
@@ -3816,6 +4002,51 @@ type RetryJobSubgraphParamsExpectedDispatchMode string
 
 // PutPlatformPolicyParams defines parameters for PutPlatformPolicy.
 type PutPlatformPolicyParams struct {
+	// DryRun Validate without persisting the operation.
+	DryRun *bool `form:"dry_run,omitempty" json:"dry_run,omitempty"`
+
+	// IfMatch Strong revision ETag.
+	IfMatch string `json:"If-Match"`
+}
+
+// ConfigureILBCanaryParams defines parameters for ConfigureILBCanary.
+type ConfigureILBCanaryParams struct {
+	// DryRun Validate without persisting the operation.
+	DryRun *bool `form:"dry_run,omitempty" json:"dry_run,omitempty"`
+
+	// IfMatch Strong revision ETag.
+	IfMatch string `json:"If-Match"`
+}
+
+// UpdateILBSLOGuardrailsParams defines parameters for UpdateILBSLOGuardrails.
+type UpdateILBSLOGuardrailsParams struct {
+	// DryRun Validate without persisting the operation.
+	DryRun *bool `form:"dry_run,omitempty" json:"dry_run,omitempty"`
+
+	// IfMatch Strong revision ETag.
+	IfMatch string `json:"If-Match"`
+}
+
+// PromoteShadowILBPolicyParams defines parameters for PromoteShadowILBPolicy.
+type PromoteShadowILBPolicyParams struct {
+	// DryRun Validate without persisting the operation.
+	DryRun *bool `form:"dry_run,omitempty" json:"dry_run,omitempty"`
+
+	// IfMatch Strong revision ETag.
+	IfMatch string `json:"If-Match"`
+}
+
+// RollbackILBPolicyParams defines parameters for RollbackILBPolicy.
+type RollbackILBPolicyParams struct {
+	// DryRun Validate without persisting the operation.
+	DryRun *bool `form:"dry_run,omitempty" json:"dry_run,omitempty"`
+
+	// IfMatch Strong revision ETag.
+	IfMatch string `json:"If-Match"`
+}
+
+// StageShadowILBPolicyParams defines parameters for StageShadowILBPolicy.
+type StageShadowILBPolicyParams struct {
 	// DryRun Validate without persisting the operation.
 	DryRun *bool `form:"dry_run,omitempty" json:"dry_run,omitempty"`
 
@@ -4371,6 +4602,18 @@ type RetryJobSubgraphJSONRequestBody = RetryJobRequest
 // PutPlatformPolicyJSONRequestBody defines body for PutPlatformPolicy for application/json ContentType.
 type PutPlatformPolicyJSONRequestBody = PlatformPolicy
 
+// ConfigureILBCanaryJSONRequestBody defines body for ConfigureILBCanary for application/json ContentType.
+type ConfigureILBCanaryJSONRequestBody = ConfigureILBCanaryRequest
+
+// UpdateILBSLOGuardrailsJSONRequestBody defines body for UpdateILBSLOGuardrails for application/json ContentType.
+type UpdateILBSLOGuardrailsJSONRequestBody = UpdateILBSLOGuardrailsRequest
+
+// PromoteShadowILBPolicyJSONRequestBody defines body for PromoteShadowILBPolicy for application/json ContentType.
+type PromoteShadowILBPolicyJSONRequestBody = PromoteShadowILBPolicyRequest
+
+// StageShadowILBPolicyJSONRequestBody defines body for StageShadowILBPolicy for application/json ContentType.
+type StageShadowILBPolicyJSONRequestBody = StageShadowILBPolicyRequest
+
 // CreatePoolJSONRequestBody defines body for CreatePool for application/json ContentType.
 type CreatePoolJSONRequestBody = Pool
 
@@ -4592,6 +4835,24 @@ type ServerInterface interface {
 	// PutPlatformPolicy Put Platform Policy
 	// (PUT /v1/control/policy)
 	PutPlatformPolicy(w http.ResponseWriter, r *http.Request, params PutPlatformPolicyParams)
+	// GetILBPolicyStatus Get ILB Policy Status
+	// (GET /v1/control/policy/ilb)
+	GetILBPolicyStatus(w http.ResponseWriter, r *http.Request)
+	// ConfigureILBCanary Configure ILB Canary
+	// (PUT /v1/control/policy/ilb/canary)
+	ConfigureILBCanary(w http.ResponseWriter, r *http.Request, params ConfigureILBCanaryParams)
+	// UpdateILBSLOGuardrails Update ILB SLO Guardrails
+	// (PUT /v1/control/policy/ilb/guardrails)
+	UpdateILBSLOGuardrails(w http.ResponseWriter, r *http.Request, params UpdateILBSLOGuardrailsParams)
+	// PromoteShadowILBPolicy Promote Shadow ILB Policy
+	// (POST /v1/control/policy/ilb/promote)
+	PromoteShadowILBPolicy(w http.ResponseWriter, r *http.Request, params PromoteShadowILBPolicyParams)
+	// RollbackILBPolicy Rollback ILB Policy
+	// (POST /v1/control/policy/ilb/rollback)
+	RollbackILBPolicy(w http.ResponseWriter, r *http.Request, params RollbackILBPolicyParams)
+	// StageShadowILBPolicy Stage Shadow ILB Policy
+	// (PUT /v1/control/policy/ilb/shadow)
+	StageShadowILBPolicy(w http.ResponseWriter, r *http.Request, params StageShadowILBPolicyParams)
 	// ListPool List Pool
 	// (GET /v1/control/pools)
 	ListPool(w http.ResponseWriter, r *http.Request, params ListPoolParams)
@@ -7264,6 +7525,310 @@ func (siw *ServerInterfaceWrapper) PutPlatformPolicy(w http.ResponseWriter, r *h
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PutPlatformPolicy(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetILBPolicyStatus operation middleware
+func (siw *ServerInterfaceWrapper) GetILBPolicyStatus(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetILBPolicyStatus(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ConfigureILBCanary operation middleware
+func (siw *ServerInterfaceWrapper) ConfigureILBCanary(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ConfigureILBCanaryParams
+
+	// ------------- Optional query parameter "dry_run" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "dry_run", r.URL.Query(), &params.DryRun, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "dry_run"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "dry_run", Err: err})
+		}
+		return
+	}
+
+	headers := r.Header
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ConfigureILBCanary(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateILBSLOGuardrails operation middleware
+func (siw *ServerInterfaceWrapper) UpdateILBSLOGuardrails(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UpdateILBSLOGuardrailsParams
+
+	// ------------- Optional query parameter "dry_run" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "dry_run", r.URL.Query(), &params.DryRun, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "dry_run"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "dry_run", Err: err})
+		}
+		return
+	}
+
+	headers := r.Header
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateILBSLOGuardrails(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PromoteShadowILBPolicy operation middleware
+func (siw *ServerInterfaceWrapper) PromoteShadowILBPolicy(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PromoteShadowILBPolicyParams
+
+	// ------------- Optional query parameter "dry_run" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "dry_run", r.URL.Query(), &params.DryRun, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "dry_run"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "dry_run", Err: err})
+		}
+		return
+	}
+
+	headers := r.Header
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PromoteShadowILBPolicy(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RollbackILBPolicy operation middleware
+func (siw *ServerInterfaceWrapper) RollbackILBPolicy(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RollbackILBPolicyParams
+
+	// ------------- Optional query parameter "dry_run" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "dry_run", r.URL.Query(), &params.DryRun, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "dry_run"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "dry_run", Err: err})
+		}
+		return
+	}
+
+	headers := r.Header
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RollbackILBPolicy(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StageShadowILBPolicy operation middleware
+func (siw *ServerInterfaceWrapper) StageShadowILBPolicy(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params StageShadowILBPolicyParams
+
+	// ------------- Optional query parameter "dry_run" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "dry_run", r.URL.Query(), &params.DryRun, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "dry_run"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "dry_run", Err: err})
+		}
+		return
+	}
+
+	headers := r.Header
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StageShadowILBPolicy(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -11228,6 +11793,12 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/control/meta/capabilities", wrapper.GetCapabilities)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/control/policy", wrapper.GetPlatformPolicy)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/control/policy", wrapper.PutPlatformPolicy)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/control/policy/ilb", wrapper.GetILBPolicyStatus)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/control/policy/ilb/shadow", wrapper.StageShadowILBPolicy)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/control/policy/ilb/canary", wrapper.ConfigureILBCanary)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/control/policy/ilb/guardrails", wrapper.UpdateILBSLOGuardrails)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/policy/ilb/promote", wrapper.PromoteShadowILBPolicy)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/policy/ilb/rollback", wrapper.RollbackILBPolicy)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/control/schemas/{kind}", wrapper.DeleteSchema)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/control/schemas/{kind}", wrapper.GetSchema)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/control/schemas/{kind}", wrapper.PutSchema)
@@ -18228,6 +18799,1027 @@ type PutPlatformPolicydefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response PutPlatformPolicydefaultApplicationProblemPlusJSONResponse) VisitPutPlatformPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetILBPolicyStatusRequestObject struct {
+}
+
+type GetILBPolicyStatusResponseObject interface {
+	VisitGetILBPolicyStatusResponse(w http.ResponseWriter) error
+}
+
+type GetILBPolicyStatus200ResponseHeaders struct {
+	ETag *string
+}
+
+type GetILBPolicyStatus200JSONResponse struct {
+	Body    ILBPolicyStatus
+	Headers GetILBPolicyStatus200ResponseHeaders
+}
+
+func (response GetILBPolicyStatus200JSONResponse) VisitGetILBPolicyStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.ETag != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "ETag", *response.Headers.ETag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header ETag: %w", err)
+			}
+			w.Header().Set("ETag", v)
+		}
+	}
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetILBPolicyStatus400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response GetILBPolicyStatus400ApplicationProblemPlusJSONResponse) VisitGetILBPolicyStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetILBPolicyStatus401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response GetILBPolicyStatus401ApplicationProblemPlusJSONResponse) VisitGetILBPolicyStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetILBPolicyStatus403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response GetILBPolicyStatus403ApplicationProblemPlusJSONResponse) VisitGetILBPolicyStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetILBPolicyStatus404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response GetILBPolicyStatus404ApplicationProblemPlusJSONResponse) VisitGetILBPolicyStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetILBPolicyStatusdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetILBPolicyStatusdefaultApplicationProblemPlusJSONResponse) VisitGetILBPolicyStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfigureILBCanaryRequestObject struct {
+	Params ConfigureILBCanaryParams
+	Body   *ConfigureILBCanaryJSONRequestBody
+}
+
+type ConfigureILBCanaryResponseObject interface {
+	VisitConfigureILBCanaryResponse(w http.ResponseWriter) error
+}
+
+type ConfigureILBCanary200ResponseHeaders struct {
+	ETag *string
+}
+
+type ConfigureILBCanary200JSONResponse struct {
+	Body    ILBPolicyStatus
+	Headers ConfigureILBCanary200ResponseHeaders
+}
+
+func (response ConfigureILBCanary200JSONResponse) VisitConfigureILBCanaryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.ETag != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "ETag", *response.Headers.ETag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header ETag: %w", err)
+			}
+			w.Header().Set("ETag", v)
+		}
+	}
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfigureILBCanary400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response ConfigureILBCanary400ApplicationProblemPlusJSONResponse) VisitConfigureILBCanaryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfigureILBCanary401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response ConfigureILBCanary401ApplicationProblemPlusJSONResponse) VisitConfigureILBCanaryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfigureILBCanary403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response ConfigureILBCanary403ApplicationProblemPlusJSONResponse) VisitConfigureILBCanaryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfigureILBCanary404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response ConfigureILBCanary404ApplicationProblemPlusJSONResponse) VisitConfigureILBCanaryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfigureILBCanary409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response ConfigureILBCanary409ApplicationProblemPlusJSONResponse) VisitConfigureILBCanaryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfigureILBCanary412ApplicationProblemPlusJSONResponse struct {
+	PreconditionFailedApplicationProblemPlusJSONResponse
+}
+
+func (response ConfigureILBCanary412ApplicationProblemPlusJSONResponse) VisitConfigureILBCanaryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreconditionFailedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(412)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfigureILBCanary428ApplicationProblemPlusJSONResponse struct {
+	PreconditionRequiredApplicationProblemPlusJSONResponse
+}
+
+func (response ConfigureILBCanary428ApplicationProblemPlusJSONResponse) VisitConfigureILBCanaryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreconditionRequiredApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(428)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfigureILBCanary503ApplicationProblemPlusJSONResponse struct {
+	IntrospectionUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response ConfigureILBCanary503ApplicationProblemPlusJSONResponse) VisitConfigureILBCanaryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.IntrospectionUnavailableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfigureILBCanarydefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ConfigureILBCanarydefaultApplicationProblemPlusJSONResponse) VisitConfigureILBCanaryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateILBSLOGuardrailsRequestObject struct {
+	Params UpdateILBSLOGuardrailsParams
+	Body   *UpdateILBSLOGuardrailsJSONRequestBody
+}
+
+type UpdateILBSLOGuardrailsResponseObject interface {
+	VisitUpdateILBSLOGuardrailsResponse(w http.ResponseWriter) error
+}
+
+type UpdateILBSLOGuardrails200ResponseHeaders struct {
+	ETag *string
+}
+
+type UpdateILBSLOGuardrails200JSONResponse struct {
+	Body    ILBPolicyStatus
+	Headers UpdateILBSLOGuardrails200ResponseHeaders
+}
+
+func (response UpdateILBSLOGuardrails200JSONResponse) VisitUpdateILBSLOGuardrailsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.ETag != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "ETag", *response.Headers.ETag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header ETag: %w", err)
+			}
+			w.Header().Set("ETag", v)
+		}
+	}
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateILBSLOGuardrails400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateILBSLOGuardrails400ApplicationProblemPlusJSONResponse) VisitUpdateILBSLOGuardrailsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateILBSLOGuardrails401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateILBSLOGuardrails401ApplicationProblemPlusJSONResponse) VisitUpdateILBSLOGuardrailsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateILBSLOGuardrails403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateILBSLOGuardrails403ApplicationProblemPlusJSONResponse) VisitUpdateILBSLOGuardrailsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateILBSLOGuardrails404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateILBSLOGuardrails404ApplicationProblemPlusJSONResponse) VisitUpdateILBSLOGuardrailsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateILBSLOGuardrails412ApplicationProblemPlusJSONResponse struct {
+	PreconditionFailedApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateILBSLOGuardrails412ApplicationProblemPlusJSONResponse) VisitUpdateILBSLOGuardrailsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreconditionFailedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(412)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateILBSLOGuardrails428ApplicationProblemPlusJSONResponse struct {
+	PreconditionRequiredApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateILBSLOGuardrails428ApplicationProblemPlusJSONResponse) VisitUpdateILBSLOGuardrailsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreconditionRequiredApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(428)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateILBSLOGuardrails503ApplicationProblemPlusJSONResponse struct {
+	IntrospectionUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateILBSLOGuardrails503ApplicationProblemPlusJSONResponse) VisitUpdateILBSLOGuardrailsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.IntrospectionUnavailableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateILBSLOGuardrailsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response UpdateILBSLOGuardrailsdefaultApplicationProblemPlusJSONResponse) VisitUpdateILBSLOGuardrailsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PromoteShadowILBPolicyRequestObject struct {
+	Params PromoteShadowILBPolicyParams
+	Body   *PromoteShadowILBPolicyJSONRequestBody
+}
+
+type PromoteShadowILBPolicyResponseObject interface {
+	VisitPromoteShadowILBPolicyResponse(w http.ResponseWriter) error
+}
+
+type PromoteShadowILBPolicy200ResponseHeaders struct {
+	ETag *string
+}
+
+type PromoteShadowILBPolicy200JSONResponse struct {
+	Body    ILBPolicyStatus
+	Headers PromoteShadowILBPolicy200ResponseHeaders
+}
+
+func (response PromoteShadowILBPolicy200JSONResponse) VisitPromoteShadowILBPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.ETag != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "ETag", *response.Headers.ETag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header ETag: %w", err)
+			}
+			w.Header().Set("ETag", v)
+		}
+	}
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PromoteShadowILBPolicy400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response PromoteShadowILBPolicy400ApplicationProblemPlusJSONResponse) VisitPromoteShadowILBPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PromoteShadowILBPolicy401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response PromoteShadowILBPolicy401ApplicationProblemPlusJSONResponse) VisitPromoteShadowILBPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PromoteShadowILBPolicy403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response PromoteShadowILBPolicy403ApplicationProblemPlusJSONResponse) VisitPromoteShadowILBPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PromoteShadowILBPolicy404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response PromoteShadowILBPolicy404ApplicationProblemPlusJSONResponse) VisitPromoteShadowILBPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PromoteShadowILBPolicy409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response PromoteShadowILBPolicy409ApplicationProblemPlusJSONResponse) VisitPromoteShadowILBPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PromoteShadowILBPolicy412ApplicationProblemPlusJSONResponse struct {
+	PreconditionFailedApplicationProblemPlusJSONResponse
+}
+
+func (response PromoteShadowILBPolicy412ApplicationProblemPlusJSONResponse) VisitPromoteShadowILBPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreconditionFailedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(412)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PromoteShadowILBPolicy428ApplicationProblemPlusJSONResponse struct {
+	PreconditionRequiredApplicationProblemPlusJSONResponse
+}
+
+func (response PromoteShadowILBPolicy428ApplicationProblemPlusJSONResponse) VisitPromoteShadowILBPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreconditionRequiredApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(428)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PromoteShadowILBPolicy503ApplicationProblemPlusJSONResponse struct {
+	IntrospectionUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response PromoteShadowILBPolicy503ApplicationProblemPlusJSONResponse) VisitPromoteShadowILBPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.IntrospectionUnavailableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PromoteShadowILBPolicydefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response PromoteShadowILBPolicydefaultApplicationProblemPlusJSONResponse) VisitPromoteShadowILBPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RollbackILBPolicyRequestObject struct {
+	Params RollbackILBPolicyParams
+}
+
+type RollbackILBPolicyResponseObject interface {
+	VisitRollbackILBPolicyResponse(w http.ResponseWriter) error
+}
+
+type RollbackILBPolicy200ResponseHeaders struct {
+	ETag *string
+}
+
+type RollbackILBPolicy200JSONResponse struct {
+	Body    ILBPolicyStatus
+	Headers RollbackILBPolicy200ResponseHeaders
+}
+
+func (response RollbackILBPolicy200JSONResponse) VisitRollbackILBPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.ETag != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "ETag", *response.Headers.ETag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header ETag: %w", err)
+			}
+			w.Header().Set("ETag", v)
+		}
+	}
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RollbackILBPolicy400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response RollbackILBPolicy400ApplicationProblemPlusJSONResponse) VisitRollbackILBPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RollbackILBPolicy401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response RollbackILBPolicy401ApplicationProblemPlusJSONResponse) VisitRollbackILBPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RollbackILBPolicy403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response RollbackILBPolicy403ApplicationProblemPlusJSONResponse) VisitRollbackILBPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RollbackILBPolicy404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response RollbackILBPolicy404ApplicationProblemPlusJSONResponse) VisitRollbackILBPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RollbackILBPolicy409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response RollbackILBPolicy409ApplicationProblemPlusJSONResponse) VisitRollbackILBPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RollbackILBPolicy412ApplicationProblemPlusJSONResponse struct {
+	PreconditionFailedApplicationProblemPlusJSONResponse
+}
+
+func (response RollbackILBPolicy412ApplicationProblemPlusJSONResponse) VisitRollbackILBPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreconditionFailedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(412)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RollbackILBPolicy428ApplicationProblemPlusJSONResponse struct {
+	PreconditionRequiredApplicationProblemPlusJSONResponse
+}
+
+func (response RollbackILBPolicy428ApplicationProblemPlusJSONResponse) VisitRollbackILBPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreconditionRequiredApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(428)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RollbackILBPolicy503ApplicationProblemPlusJSONResponse struct {
+	IntrospectionUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response RollbackILBPolicy503ApplicationProblemPlusJSONResponse) VisitRollbackILBPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.IntrospectionUnavailableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RollbackILBPolicydefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response RollbackILBPolicydefaultApplicationProblemPlusJSONResponse) VisitRollbackILBPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StageShadowILBPolicyRequestObject struct {
+	Params StageShadowILBPolicyParams
+	Body   *StageShadowILBPolicyJSONRequestBody
+}
+
+type StageShadowILBPolicyResponseObject interface {
+	VisitStageShadowILBPolicyResponse(w http.ResponseWriter) error
+}
+
+type StageShadowILBPolicy200ResponseHeaders struct {
+	ETag *string
+}
+
+type StageShadowILBPolicy200JSONResponse struct {
+	Body    ILBPolicyStatus
+	Headers StageShadowILBPolicy200ResponseHeaders
+}
+
+func (response StageShadowILBPolicy200JSONResponse) VisitStageShadowILBPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.ETag != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "ETag", *response.Headers.ETag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header ETag: %w", err)
+			}
+			w.Header().Set("ETag", v)
+		}
+	}
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StageShadowILBPolicy400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response StageShadowILBPolicy400ApplicationProblemPlusJSONResponse) VisitStageShadowILBPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StageShadowILBPolicy401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response StageShadowILBPolicy401ApplicationProblemPlusJSONResponse) VisitStageShadowILBPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StageShadowILBPolicy403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response StageShadowILBPolicy403ApplicationProblemPlusJSONResponse) VisitStageShadowILBPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StageShadowILBPolicy404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response StageShadowILBPolicy404ApplicationProblemPlusJSONResponse) VisitStageShadowILBPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StageShadowILBPolicy412ApplicationProblemPlusJSONResponse struct {
+	PreconditionFailedApplicationProblemPlusJSONResponse
+}
+
+func (response StageShadowILBPolicy412ApplicationProblemPlusJSONResponse) VisitStageShadowILBPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreconditionFailedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(412)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StageShadowILBPolicy422ApplicationProblemPlusJSONResponse struct {
+	UnprocessableApplicationProblemPlusJSONResponse
+}
+
+func (response StageShadowILBPolicy422ApplicationProblemPlusJSONResponse) VisitStageShadowILBPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StageShadowILBPolicy428ApplicationProblemPlusJSONResponse struct {
+	PreconditionRequiredApplicationProblemPlusJSONResponse
+}
+
+func (response StageShadowILBPolicy428ApplicationProblemPlusJSONResponse) VisitStageShadowILBPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreconditionRequiredApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(428)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StageShadowILBPolicy503ApplicationProblemPlusJSONResponse struct {
+	IntrospectionUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response StageShadowILBPolicy503ApplicationProblemPlusJSONResponse) VisitStageShadowILBPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.IntrospectionUnavailableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StageShadowILBPolicydefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response StageShadowILBPolicydefaultApplicationProblemPlusJSONResponse) VisitStageShadowILBPolicyResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -29325,6 +30917,24 @@ type StrictServerInterface interface {
 	// PutPlatformPolicy Put Platform Policy
 	// (PUT /v1/control/policy)
 	PutPlatformPolicy(ctx context.Context, request PutPlatformPolicyRequestObject) (PutPlatformPolicyResponseObject, error)
+	// GetILBPolicyStatus Get ILB Policy Status
+	// (GET /v1/control/policy/ilb)
+	GetILBPolicyStatus(ctx context.Context, request GetILBPolicyStatusRequestObject) (GetILBPolicyStatusResponseObject, error)
+	// ConfigureILBCanary Configure ILB Canary
+	// (PUT /v1/control/policy/ilb/canary)
+	ConfigureILBCanary(ctx context.Context, request ConfigureILBCanaryRequestObject) (ConfigureILBCanaryResponseObject, error)
+	// UpdateILBSLOGuardrails Update ILB SLO Guardrails
+	// (PUT /v1/control/policy/ilb/guardrails)
+	UpdateILBSLOGuardrails(ctx context.Context, request UpdateILBSLOGuardrailsRequestObject) (UpdateILBSLOGuardrailsResponseObject, error)
+	// PromoteShadowILBPolicy Promote Shadow ILB Policy
+	// (POST /v1/control/policy/ilb/promote)
+	PromoteShadowILBPolicy(ctx context.Context, request PromoteShadowILBPolicyRequestObject) (PromoteShadowILBPolicyResponseObject, error)
+	// RollbackILBPolicy Rollback ILB Policy
+	// (POST /v1/control/policy/ilb/rollback)
+	RollbackILBPolicy(ctx context.Context, request RollbackILBPolicyRequestObject) (RollbackILBPolicyResponseObject, error)
+	// StageShadowILBPolicy Stage Shadow ILB Policy
+	// (PUT /v1/control/policy/ilb/shadow)
+	StageShadowILBPolicy(ctx context.Context, request StageShadowILBPolicyRequestObject) (StageShadowILBPolicyResponseObject, error)
 	// ListPool List Pool
 	// (GET /v1/control/pools)
 	ListPool(ctx context.Context, request ListPoolRequestObject) (ListPoolResponseObject, error)
@@ -30973,6 +32583,191 @@ func (sh *strictHandler) PutPlatformPolicy(w http.ResponseWriter, r *http.Reques
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PutPlatformPolicyResponseObject); ok {
 		if err := validResponse.VisitPutPlatformPolicyResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetILBPolicyStatus operation middleware
+func (sh *strictHandler) GetILBPolicyStatus(w http.ResponseWriter, r *http.Request) {
+	var request GetILBPolicyStatusRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetILBPolicyStatus(ctx, request.(GetILBPolicyStatusRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetILBPolicyStatus")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetILBPolicyStatusResponseObject); ok {
+		if err := validResponse.VisitGetILBPolicyStatusResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ConfigureILBCanary operation middleware
+func (sh *strictHandler) ConfigureILBCanary(w http.ResponseWriter, r *http.Request, params ConfigureILBCanaryParams) {
+	var request ConfigureILBCanaryRequestObject
+
+	request.Params = params
+
+	var body ConfigureILBCanaryJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ConfigureILBCanary(ctx, request.(ConfigureILBCanaryRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ConfigureILBCanary")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ConfigureILBCanaryResponseObject); ok {
+		if err := validResponse.VisitConfigureILBCanaryResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateILBSLOGuardrails operation middleware
+func (sh *strictHandler) UpdateILBSLOGuardrails(w http.ResponseWriter, r *http.Request, params UpdateILBSLOGuardrailsParams) {
+	var request UpdateILBSLOGuardrailsRequestObject
+
+	request.Params = params
+
+	var body UpdateILBSLOGuardrailsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UpdateILBSLOGuardrails(ctx, request.(UpdateILBSLOGuardrailsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateILBSLOGuardrails")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateILBSLOGuardrailsResponseObject); ok {
+		if err := validResponse.VisitUpdateILBSLOGuardrailsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PromoteShadowILBPolicy operation middleware
+func (sh *strictHandler) PromoteShadowILBPolicy(w http.ResponseWriter, r *http.Request, params PromoteShadowILBPolicyParams) {
+	var request PromoteShadowILBPolicyRequestObject
+
+	request.Params = params
+
+	var body PromoteShadowILBPolicyJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+			return
+		}
+	} else {
+		request.Body = &body
+	}
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PromoteShadowILBPolicy(ctx, request.(PromoteShadowILBPolicyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PromoteShadowILBPolicy")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PromoteShadowILBPolicyResponseObject); ok {
+		if err := validResponse.VisitPromoteShadowILBPolicyResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RollbackILBPolicy operation middleware
+func (sh *strictHandler) RollbackILBPolicy(w http.ResponseWriter, r *http.Request, params RollbackILBPolicyParams) {
+	var request RollbackILBPolicyRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RollbackILBPolicy(ctx, request.(RollbackILBPolicyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RollbackILBPolicy")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RollbackILBPolicyResponseObject); ok {
+		if err := validResponse.VisitRollbackILBPolicyResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// StageShadowILBPolicy operation middleware
+func (sh *strictHandler) StageShadowILBPolicy(w http.ResponseWriter, r *http.Request, params StageShadowILBPolicyParams) {
+	var request StageShadowILBPolicyRequestObject
+
+	request.Params = params
+
+	var body StageShadowILBPolicyJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.StageShadowILBPolicy(ctx, request.(StageShadowILBPolicyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "StageShadowILBPolicy")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(StageShadowILBPolicyResponseObject); ok {
+		if err := validResponse.VisitStageShadowILBPolicyResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

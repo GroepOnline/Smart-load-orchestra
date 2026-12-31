@@ -24,6 +24,8 @@ import (
 	"github.com/lestrrat-go/jwx/v4/jwk"
 	"github.com/lestrrat-go/jwx/v4/jws"
 	"github.com/lestrrat-go/jwx/v4/jwt"
+
+	pkgauth "github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 )
 
 func generateTestDPoPKeys(t *testing.T) (*ecdsa.PrivateKey, ed25519.PrivateKey) {
@@ -156,13 +158,13 @@ func TestDPoPVerifierAcceptsES256AndEdDSA(t *testing.T) {
 		"EdDSA": edKey,
 	} {
 		t.Run(name, func(t *testing.T) {
-			jkt, err := JWKThumbprint(signer.Public())
+			jkt, err := pkgauth.JWKThumbprint(signer.Public())
 			if err != nil {
 				t.Fatal(err)
 			}
 			const accessTok = "access-token-value-123"
 			req := httptest.NewRequest(http.MethodPost, "https://orchestra.chefgroep.online/v1/control/pools?limit=10", nil)
-			proof, err := SignDPoPProof(signer, http.MethodPost, "https://orchestra.chefgroep.online:443/v1/control/pools?limit=10", accessTok, "", now, rand.Reader)
+			proof, err := pkgauth.SignDPoPProof(signer, http.MethodPost, "https://orchestra.chefgroep.online:443/v1/control/pools?limit=10", accessTok, "", now, rand.Reader)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -193,7 +195,7 @@ func TestDPoPVerifierRejectsInvalidAlgorithmsAndPrivateJWK(t *testing.T) {
 		"jti": "jti-1",
 		"htm": "GET",
 		"htu": "https://orchestra.chefgroep.online/v1/control/pools",
-		"ath": AccessTokenHash(accessTok),
+		"ath": pkgauth.AccessTokenHash(accessTok),
 		"iat": now.Unix(),
 	})
 
@@ -223,7 +225,7 @@ func TestDPoPVerifierRejectsInvalidAlgorithmsAndPrivateJWK(t *testing.T) {
 	privHdrs := jws.NewHeaders()
 	_ = privHdrs.Set(jws.TypeKey, dpopJWTType)
 	_ = privHdrs.Set(jws.JWKKey, privJWK)
-	tok, _ := jwt.NewBuilder().JwtID("jti-priv").IssuedAt(now).Claim("htm", "GET").Claim("htu", "https://orchestra.chefgroep.online/v1/control/pools").Claim("ath", AccessTokenHash(accessTok)).Build()
+	tok, _ := jwt.NewBuilder().JwtID("jti-priv").IssuedAt(now).Claim("htm", "GET").Claim("htu", "https://orchestra.chefgroep.online/v1/control/pools").Claim("ath", pkgauth.AccessTokenHash(accessTok)).Build()
 	privSigned, err := jwt.Sign(tok, jwt.WithKey(jwa.ES256(), ecKey, jws.WithProtectedHeaders(privHdrs)))
 	if err != nil {
 		t.Fatal(err)
@@ -269,40 +271,40 @@ func TestDPoPVerifierClaimAndThumbprintChecks(t *testing.T) {
 		t.Fatal(err)
 	}
 	const accessTok = "bound-token"
-	ecJKT, _ := JWKThumbprint(ecKey.Public())
-	edJKT, _ := JWKThumbprint(edKey.Public())
+	ecJKT, _ := pkgauth.JWKThumbprint(ecKey.Public())
+	edJKT, _ := pkgauth.JWKThumbprint(edKey.Public())
 	req := httptest.NewRequest(http.MethodPost, "https://orchestra.chefgroep.online/v1/control/pools", nil)
 
 	// Wrong htm
-	pMethod, _ := SignDPoPProof(ecKey, http.MethodGet, "https://orchestra.chefgroep.online/v1/control/pools", accessTok, "", now, rand.Reader)
+	pMethod, _ := pkgauth.SignDPoPProof(ecKey, http.MethodGet, "https://orchestra.chefgroep.online/v1/control/pools", accessTok, "", now, rand.Reader)
 	if err := verifier.VerifyProof(req, pMethod, accessTok, ecJKT); !errors.Is(err, ErrInvalidDPoPProof) {
 		t.Fatalf("wrong htm err = %v; want ErrInvalidDPoPProof", err)
 	}
 
 	// Wrong htu
-	pURL, _ := SignDPoPProof(ecKey, http.MethodPost, "https://orchestra.chefgroep.online/v1/control/other", accessTok, "", now, rand.Reader)
+	pURL, _ := pkgauth.SignDPoPProof(ecKey, http.MethodPost, "https://orchestra.chefgroep.online/v1/control/other", accessTok, "", now, rand.Reader)
 	if err := verifier.VerifyProof(req, pURL, accessTok, ecJKT); !errors.Is(err, ErrInvalidDPoPProof) {
 		t.Fatalf("wrong htu err = %v; want ErrInvalidDPoPProof", err)
 	}
 
 	// Wrong ath
-	pATH, _ := SignDPoPProof(ecKey, http.MethodPost, "https://orchestra.chefgroep.online/v1/control/pools", "different-token", "", now, rand.Reader)
+	pATH, _ := pkgauth.SignDPoPProof(ecKey, http.MethodPost, "https://orchestra.chefgroep.online/v1/control/pools", "different-token", "", now, rand.Reader)
 	if err := verifier.VerifyProof(req, pATH, accessTok, ecJKT); !errors.Is(err, ErrInvalidDPoPProof) {
 		t.Fatalf("wrong ath err = %v; want ErrInvalidDPoPProof", err)
 	}
 
 	// Out-of-window iat (past and future)
-	pOld, _ := SignDPoPProof(ecKey, http.MethodPost, "https://orchestra.chefgroep.online/v1/control/pools", accessTok, "", now.Add(-61*time.Second), rand.Reader)
+	pOld, _ := pkgauth.SignDPoPProof(ecKey, http.MethodPost, "https://orchestra.chefgroep.online/v1/control/pools", accessTok, "", now.Add(-61*time.Second), rand.Reader)
 	if err := verifier.VerifyProof(req, pOld, accessTok, ecJKT); !errors.Is(err, ErrInvalidDPoPProof) {
 		t.Fatalf("old iat err = %v; want ErrInvalidDPoPProof", err)
 	}
-	pFuture, _ := SignDPoPProof(ecKey, http.MethodPost, "https://orchestra.chefgroep.online/v1/control/pools", accessTok, "", now.Add(61*time.Second), rand.Reader)
+	pFuture, _ := pkgauth.SignDPoPProof(ecKey, http.MethodPost, "https://orchestra.chefgroep.online/v1/control/pools", accessTok, "", now.Add(61*time.Second), rand.Reader)
 	if err := verifier.VerifyProof(req, pFuture, accessTok, ecJKT); !errors.Is(err, ErrInvalidDPoPProof) {
 		t.Fatalf("future iat err = %v; want ErrInvalidDPoPProof", err)
 	}
 
 	// Wrong cnf.jkt thumbprint -> ErrDPoPBindingMismatch, does NOT pollute replay cache
-	pMismatch, _ := SignDPoPProof(ecKey, http.MethodPost, "https://orchestra.chefgroep.online/v1/control/pools", accessTok, "", now, rand.Reader)
+	pMismatch, _ := pkgauth.SignDPoPProof(ecKey, http.MethodPost, "https://orchestra.chefgroep.online/v1/control/pools", accessTok, "", now, rand.Reader)
 	if err := verifier.VerifyProof(req, pMismatch, accessTok, edJKT); !errors.Is(err, ErrDPoPBindingMismatch) {
 		t.Fatalf("thumbprint mismatch err = %v; want ErrDPoPBindingMismatch", err)
 	}
@@ -313,7 +315,7 @@ func TestDPoPVerifierClaimAndThumbprintChecks(t *testing.T) {
 
 func TestDPoPVerifierReverseProxyHTUNormalization(t *testing.T) {
 	_, edKey := generateTestDPoPKeys(t)
-	jkt, _ := JWKThumbprint(edKey.Public())
+	jkt, _ := pkgauth.JWKThumbprint(edKey.Public())
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	const accessTok = "proxied-token"
 
@@ -327,7 +329,7 @@ func TestDPoPVerifierReverseProxyHTUNormalization(t *testing.T) {
 		t.Fatal(err)
 	}
 	reqInternal := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8080/v1/control/pools", nil)
-	proofBase, _ := SignDPoPProof(edKey, http.MethodGet, "https://orchestra.chefgroep.online/api/v1/control/pools", accessTok, "", now, rand.Reader)
+	proofBase, _ := pkgauth.SignDPoPProof(edKey, http.MethodGet, "https://orchestra.chefgroep.online/api/v1/control/pools", accessTok, "", now, rand.Reader)
 	if err := vBase.VerifyProof(reqInternal, proofBase, accessTok, jkt); err != nil {
 		t.Fatalf("PublicBaseURL VerifyProof: %v", err)
 	}
@@ -344,7 +346,7 @@ func TestDPoPVerifierReverseProxyHTUNormalization(t *testing.T) {
 	reqProxied := httptest.NewRequest(http.MethodGet, "http://10.0.0.5:8080/v1/telemetry/events?limit=5", nil)
 	reqProxied.Header.Set("X-Forwarded-Proto", "https, http")
 	reqProxied.Header.Set("X-Forwarded-Host", "orchestra.chefgroep.online, internal.local")
-	proofProxied, _ := SignDPoPProof(edKey, http.MethodGet, "https://orchestra.chefgroep.online/v1/telemetry/events", accessTok, "", now, rand.Reader)
+	proofProxied, _ := pkgauth.SignDPoPProof(edKey, http.MethodGet, "https://orchestra.chefgroep.online/v1/telemetry/events", accessTok, "", now, rand.Reader)
 	if err := vProxy.VerifyProof(reqProxied, proofProxied, accessTok, jkt); err != nil {
 		t.Fatalf("TrustProxyHeaders VerifyProof: %v", err)
 	}

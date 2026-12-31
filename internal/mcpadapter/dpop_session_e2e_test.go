@@ -2,14 +2,17 @@ package mcpadapter
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	pkgauth "github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 )
 
 func TestMCPRemoteRequestFuncWithDPoPSessionTokenSourceE2E(t *testing.T) {
@@ -18,7 +21,7 @@ func TestMCPRemoteRequestFuncWithDPoPSessionTokenSourceE2E(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	jkt, err := auth.JWKThumbprint(dpopKey.Public())
+	jkt, err := pkgauth.JWKThumbprint(dpopKey.Public())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,5 +119,47 @@ func TestMCPRemoteRequestFuncWithDPoPSessionTokenSourceE2E(t *testing.T) {
 	}
 	if resp.StatusCode != http.StatusOK || gotScheme != "DPoP" {
 		t.Fatalf("status=%d scheme=%q body=%s; want 200 and DPoP", resp.StatusCode, gotScheme, string(resp.Body))
+	}
+}
+
+type dpopTokenSourceWithoutSigner struct {
+	token string
+}
+
+func (s dpopTokenSourceWithoutSigner) Token(context.Context) (string, error) { return s.token, nil }
+func (s dpopTokenSourceWithoutSigner) Invalidate(string) bool                { return false }
+func (s dpopTokenSourceWithoutSigner) TokenType() string                     { return "DPoP" }
+
+func TestMCPRemoteRequestFuncRejectsDPoPSourceWithoutProofSigner(t *testing.T) {
+	var hits atomic.Int32
+	apiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(apiSrv.Close)
+
+	var capturedErr error
+	reqFn := NewRemoteRequestFunc(RemoteRequestConfig{
+		Client:          apiSrv.Client(),
+		TokenSource:     dpopTokenSourceWithoutSigner{token: "dpop-access-token"},
+		ControlEndpoint: apiSrv.URL,
+		WrapTransportErr: func(_ string, _ string, err error) error {
+			capturedErr = err
+			return err
+		},
+	})
+	_, err := reqFn(context.Background(), APIRequest{
+		Plane:  PlaneControl,
+		Method: http.MethodGet,
+		Path:   "/v1/control/pools",
+	})
+	if err == nil {
+		t.Fatal("expected fail-closed error when DPoP TokenSource lacks DPoPProof signer")
+	}
+	if !errors.Is(capturedErr, auth.ErrMissingDPoPProof) || !errors.Is(err, auth.ErrMissingDPoPProof) {
+		t.Fatalf("error = %v (captured=%v); want errors.Is(_, auth.ErrMissingDPoPProof)", err, capturedErr)
+	}
+	if got := hits.Load(); got != 0 {
+		t.Fatalf("server received %d requests; want 0 (must fail closed before sending)", got)
 	}
 }

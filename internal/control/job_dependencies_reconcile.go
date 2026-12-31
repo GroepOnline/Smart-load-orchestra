@@ -108,6 +108,12 @@ func (s *jobGraphService) ReconcileJobDependencies(ctx context.Context, limit in
 		return 0, badRequest("job dependency reconciliation limit must be positive", nil)
 	}
 	tick := newDepReconcileTick(s.svc, limit)
+	if matrixProcessed, err := s.svc.ReconcileMatrixGroups(ctx, limit); err != nil {
+		tick.processed += matrixProcessed
+		tick.errors = append(tick.errors, err)
+	} else {
+		tick.processed += matrixProcessed
+	}
 	if err := tick.drainDirtyUpstreams(ctx); err != nil {
 		tick.errors = append(tick.errors, err)
 		return tick.processed, errors.Join(tick.errors...)
@@ -394,28 +400,36 @@ func (t *depReconcileTick) reconcileOneWaitingDependentJob(ctx context.Context, 
 		t.enqueueFrontier(job.ID)
 		return true, true, nil
 	case depEvalReady:
-		allowed, err := t.svc.workflowConcurrencyDispatchAllowed(ctx, job)
-		if err != nil || !allowed {
-			return false, false, err
-		}
-		policy, err := t.admissionPolicy(ctx)
-		if err != nil {
-			return false, false, err
-		}
-		dispatched, shouldPrune, err := t.svc.dispatchWaitingDependentJob(ctx, job, policy)
-		if err != nil {
-			return false, false, err
-		}
-		if shouldPrune {
-			if _, err := t.svc.deps.Aux.PruneWaitingDependentJob(ctx, job.ID, jobDependencyUpstreamIDs(job.DependsOn), true); err != nil {
-				return dispatched, false, translateError(err)
-			}
-			return dispatched, true, nil
-		}
-		return dispatched, false, nil
+		return t.reconcileReadyWaitingDependentJob(ctx, job)
 	default:
 		return false, false, nil
 	}
+}
+
+func (t *depReconcileTick) reconcileReadyWaitingDependentJob(ctx context.Context, job domain.Job) (madeProgress, resolved bool, err error) {
+	allowed, err := t.svc.workflowConcurrencyDispatchAllowed(ctx, job)
+	if err != nil || !allowed {
+		return false, false, err
+	}
+	matrixAllowed, err := t.svc.matrixMaxParallelDispatchAllowed(ctx, job)
+	if err != nil || !matrixAllowed {
+		return false, false, err
+	}
+	policy, err := t.admissionPolicy(ctx)
+	if err != nil {
+		return false, false, err
+	}
+	dispatched, shouldPrune, err := t.svc.dispatchWaitingDependentJob(ctx, job, policy)
+	if err != nil {
+		return false, false, err
+	}
+	if shouldPrune {
+		if _, err := t.svc.deps.Aux.PruneWaitingDependentJob(ctx, job.ID, jobDependencyUpstreamIDs(job.DependsOn), true); err != nil {
+			return dispatched, false, translateError(err)
+		}
+		return dispatched, true, nil
+	}
+	return dispatched, false, nil
 }
 
 func (t *depReconcileTick) reconcileCancelledWaitingDependentJob(ctx context.Context, job domain.Job) (madeProgress, resolved bool, err error) {

@@ -19,8 +19,10 @@ import (
 	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
+	cliilb "github.com/GroepOnline/Smart-load-orchestra/internal/cli/ilb"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/mcpadapter"
+	pkgauth "github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
+	"github.com/GroepOnline/Smart-load-orchestra/pkg/httpclient"
 )
 
 // version is the binary version reported to the control plane. Release
@@ -69,6 +71,7 @@ var commands = map[string]commandFunc{
 	"artifacts":           artifactsCmd,
 	"dlq":                 dlqCmd,
 	"webhook":             webhookCmd,
+	"ilb":                 cliilb.Command(resolveEndpoint, apiDo),
 	"export-config":       fixedGetCmd("/v1/control/config/export"),
 	"import-config":       importConfigCmd,
 	"mcp":                 mcpCmd,
@@ -160,6 +163,7 @@ Commands:
   artifacts    List or download build artifacts (by attempt ID or --job)
   dlq          List dead-lettered webhook deliveries or replay them
   webhook      Test an outbound webhook destination with a signed webhook.ping
+  ilb          Inspect and manage ILB policy rollouts (status, shadow, canary, guardrails, promote, rollback)
   export-config  Export the control config bundle
   import-config  Import a config bundle with an ETag precondition
   mcp          Run a local stdio MCP server (--read-only, --doctor, --print-config)
@@ -283,7 +287,7 @@ func validateEndpointURL(kind, raw string) (string, error) {
 }
 
 // apiDo performs one control-plane request through the User-Agent-enforcing
-// transport. Bearer credentials come from the shared auth.TokenSource (OAuth
+// transport. Bearer credentials come from the shared pkgauth.TokenSource (OAuth
 // when CHEF_AUTH_TOKEN_URL is set, or static CHEF_AUTH_TOKEN fallback) and are
 // never included in errors or output.
 func apiDo(ctx context.Context, method, rawurl string, body []byte, hdr http.Header, dryRun bool) (*http.Response, error) {
@@ -298,7 +302,7 @@ func apiDo(ctx context.Context, method, rawurl string, body []byte, hdr http.Hea
 	if err != nil {
 		return nil, fmt.Errorf("init auth token source: %w", err)
 	}
-	res, usedToken, err := auth.DoWithAuthRetry(ctx, ts, func(tok string) (*http.Request, error) {
+	res, usedToken, err := pkgauth.DoWithAuthRetry(ctx, ts, func(tok string) (*http.Request, error) {
 		var rdr io.Reader
 		if len(body) > 0 {
 			rdr = bytes.NewReader(body)

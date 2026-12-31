@@ -50,13 +50,7 @@ func (s *jobLifecycleService) PutJob(ctx context.Context, id string, opts Mutate
 	if err := json.Unmarshal(prevRaw, &prev); err != nil {
 		return zero, 0, fmt.Errorf("control: decode existing job %q: %w", id, err)
 	}
-	if err := validateJobConcurrencyImmutable(prev, j); err != nil {
-		return zero, 0, err
-	}
-	if err := validateJobDependsOnImmutable(prev, j); err != nil {
-		return zero, 0, err
-	}
-	if err := validateJobTrustTierImmutable(prev, j); err != nil {
+	if err := validateJobImmutableFields(prev, j); err != nil {
 		return zero, 0, err
 	}
 	j.ID = id
@@ -75,6 +69,19 @@ func (s *jobLifecycleService) PutJob(ctx context.Context, id string, opts Mutate
 		return j, curRev + 1, nil
 	}
 	return executeJobPutMutation(ctx, s.svc, id, pre.revision, curRev, prevRaw, raw, mutationID, lifecycle, prev, j)
+}
+
+func validateJobImmutableFields(prev, next domain.Job) error {
+	if err := validateJobConcurrencyImmutable(prev, next); err != nil {
+		return err
+	}
+	if err := validateJobDependsOnImmutable(prev, next); err != nil {
+		return err
+	}
+	if err := validateJobTrustTierImmutable(prev, next); err != nil {
+		return err
+	}
+	return validateJobMatrixImmutable(prev, next)
 }
 
 // DeleteJob deletes a Job with If-Match CAS and releases its tenant admission counter atomically.

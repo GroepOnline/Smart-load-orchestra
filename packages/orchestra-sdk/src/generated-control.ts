@@ -20,6 +20,7 @@ export const CONTROL_OPERATIONS = {
   BulkRetryJobs: { operationId: "BulkRetryJobs", method: "POST", path: "/v1/control/jobs/bulk/retry", contract: "control-v1.yaml", pathParams: [] as const, isWrite: true },
   CancelJob: { operationId: "CancelJob", method: "POST", path: "/v1/control/jobs/{id}/cancel", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: true },
   CancelPullRequestJobs: { operationId: "CancelPullRequestJobs", method: "POST", path: "/v1/control/pull-request-cancellations", contract: "control-v1.yaml", pathParams: [] as const, isWrite: true },
+  ConfigureILBCanary: { operationId: "ConfigureILBCanary", method: "PUT", path: "/v1/control/policy/ilb/canary", contract: "control-v1.yaml", pathParams: [] as const, isWrite: true },
   CreateApproval: { operationId: "CreateApproval", method: "POST", path: "/v1/control/approvals", contract: "control-v1.yaml", pathParams: [] as const, isWrite: true },
   CreateBudget: { operationId: "CreateBudget", method: "POST", path: "/v1/control/budgets", contract: "control-v1.yaml", pathParams: [] as const, isWrite: true },
   CreateCacheStore: { operationId: "CreateCacheStore", method: "POST", path: "/v1/control/cache-stores", contract: "control-v1.yaml", pathParams: [] as const, isWrite: true },
@@ -63,6 +64,7 @@ export const CONTROL_OPERATIONS = {
   GetEventTrigger: { operationId: "GetEventTrigger", method: "GET", path: "/v1/control/event-triggers/{id}", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: false },
   GetExclusiveLease: { operationId: "GetExclusiveLease", method: "GET", path: "/v1/control/exclusive-leases/{id}", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: false },
   GetExecutionProfile: { operationId: "GetExecutionProfile", method: "GET", path: "/v1/control/profiles/{id}", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: false },
+  GetILBPolicyStatus: { operationId: "GetILBPolicyStatus", method: "GET", path: "/v1/control/policy/ilb", contract: "control-v1.yaml", pathParams: [] as const, isWrite: false },
   GetIdentity: { operationId: "GetIdentity", method: "GET", path: "/v1/control/whoami", contract: "control-v1.yaml", pathParams: [] as const, isWrite: false },
   GetJob: { operationId: "GetJob", method: "GET", path: "/v1/control/jobs/{id}", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: false },
   GetPlatformPolicy: { operationId: "GetPlatformPolicy", method: "GET", path: "/v1/control/policy", contract: "control-v1.yaml", pathParams: [] as const, isWrite: false },
@@ -98,6 +100,7 @@ export const CONTROL_OPERATIONS = {
   ListWebhookDestination: { operationId: "ListWebhookDestination", method: "GET", path: "/v1/control/webhooks/out", contract: "control-v1.yaml", pathParams: [] as const, isWrite: false },
   PauseSchedule: { operationId: "PauseSchedule", method: "POST", path: "/v1/control/schedules/{id}/pause", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: true },
   PauseSystem: { operationId: "PauseSystem", method: "POST", path: "/v1/control/systems/{id}/pause", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: true },
+  PromoteShadowILBPolicy: { operationId: "PromoteShadowILBPolicy", method: "POST", path: "/v1/control/policy/ilb/promote", contract: "control-v1.yaml", pathParams: [] as const, isWrite: true },
   PutApproval: { operationId: "PutApproval", method: "PUT", path: "/v1/control/approvals/{id}", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: true },
   PutBudget: { operationId: "PutBudget", method: "PUT", path: "/v1/control/budgets/{id}", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: true },
   PutCacheStore: { operationId: "PutCacheStore", method: "PUT", path: "/v1/control/cache-stores/{id}", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: true },
@@ -127,11 +130,14 @@ export const CONTROL_OPERATIONS = {
   ResumeSystem: { operationId: "ResumeSystem", method: "POST", path: "/v1/control/systems/{id}/resume", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: true },
   RetryJob: { operationId: "RetryJob", method: "POST", path: "/v1/control/jobs/{id}/retry", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: true },
   RetryJobSubgraph: { operationId: "RetryJobSubgraph", method: "POST", path: "/v1/control/jobs/{id}/retry-subgraph", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: true },
+  RollbackILBPolicy: { operationId: "RollbackILBPolicy", method: "POST", path: "/v1/control/policy/ilb/rollback", contract: "control-v1.yaml", pathParams: [] as const, isWrite: true },
   RollbackRule: { operationId: "RollbackRule", method: "POST", path: "/v1/control/rules/{id}/rollback", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: true },
+  StageShadowILBPolicy: { operationId: "StageShadowILBPolicy", method: "PUT", path: "/v1/control/policy/ilb/shadow", contract: "control-v1.yaml", pathParams: [] as const, isWrite: true },
   SyncPricing: { operationId: "SyncPricing", method: "POST", path: "/v1/control/pricing/sync", contract: "control-v1.yaml", pathParams: [] as const, isWrite: true },
   TestSystem: { operationId: "TestSystem", method: "POST", path: "/v1/control/systems/{id}/test", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: true },
   TestWebhookDestination: { operationId: "TestWebhookDestination", method: "POST", path: "/v1/control/webhooks/out/{id}/test", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: true },
   TriggerSchedule: { operationId: "TriggerSchedule", method: "POST", path: "/v1/control/schedules/{id}/trigger", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: true },
+  UpdateILBSLOGuardrails: { operationId: "UpdateILBSLOGuardrails", method: "PUT", path: "/v1/control/policy/ilb/guardrails", contract: "control-v1.yaml", pathParams: [] as const, isWrite: true },
 } as const satisfies Record<string, OrchestraOperationDescriptor>;
 
 export interface OrchestraControlOperations {
@@ -145,6 +151,7 @@ export interface OrchestraControlOperations {
   bulkRetryJobs<T = Record<string, unknown>>(options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   cancelJob<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   cancelPullRequestJobs<T = Record<string, unknown>>(options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
+  configureILBCanary<T = Record<string, unknown>>(options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   createApproval<T = Record<string, unknown>>(options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   createBudget<T = Record<string, unknown>>(options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   createCacheStore<T = Record<string, unknown>>(options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
@@ -188,6 +195,7 @@ export interface OrchestraControlOperations {
   getEventTrigger<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<T>>;
   getExclusiveLease<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<T>>;
   getExecutionProfile<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<T>>;
+  getILBPolicyStatus<T = Record<string, unknown>>(options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<T>>;
   getIdentity<T = Record<string, unknown>>(options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<T>>;
   getJob<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<T>>;
   getPlatformPolicy<T = Record<string, unknown>>(options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<T>>;
@@ -223,6 +231,7 @@ export interface OrchestraControlOperations {
   listWebhookDestination<T = OrchestraCollectionResponse>(options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<T>>;
   pauseSchedule<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   pauseSystem<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
+  promoteShadowILBPolicy<T = Record<string, unknown>>(options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   putApproval<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   putBudget<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   putCacheStore<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
@@ -252,11 +261,14 @@ export interface OrchestraControlOperations {
   resumeSystem<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   retryJob<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   retryJobSubgraph<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
+  rollbackILBPolicy<T = Record<string, unknown>>(options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   rollbackRule<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
+  stageShadowILBPolicy<T = Record<string, unknown>>(options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   syncPricing<T = Record<string, unknown>>(options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   testSystem<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   testWebhookDestination<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   triggerSchedule<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
+  updateILBSLOGuardrails<T = Record<string, unknown>>(options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
 }
 
 export function createControlOperations(exec: OrchestraOperationExecutor): OrchestraControlOperations {
@@ -271,6 +283,7 @@ export function createControlOperations(exec: OrchestraOperationExecutor): Orche
     bulkRetryJobs: <T = Record<string, unknown>>(options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.BulkRetryJobs, undefined, options),
     cancelJob: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.CancelJob, params, options),
     cancelPullRequestJobs: <T = Record<string, unknown>>(options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.CancelPullRequestJobs, undefined, options),
+    configureILBCanary: <T = Record<string, unknown>>(options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.ConfigureILBCanary, undefined, options),
     createApproval: <T = Record<string, unknown>>(options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.CreateApproval, undefined, options),
     createBudget: <T = Record<string, unknown>>(options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.CreateBudget, undefined, options),
     createCacheStore: <T = Record<string, unknown>>(options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.CreateCacheStore, undefined, options),
@@ -314,6 +327,7 @@ export function createControlOperations(exec: OrchestraOperationExecutor): Orche
     getEventTrigger: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraRequestOptions) => exec<T>(CONTROL_OPERATIONS.GetEventTrigger, params, options),
     getExclusiveLease: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraRequestOptions) => exec<T>(CONTROL_OPERATIONS.GetExclusiveLease, params, options),
     getExecutionProfile: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraRequestOptions) => exec<T>(CONTROL_OPERATIONS.GetExecutionProfile, params, options),
+    getILBPolicyStatus: <T = Record<string, unknown>>(options?: OrchestraRequestOptions) => exec<T>(CONTROL_OPERATIONS.GetILBPolicyStatus, undefined, options),
     getIdentity: <T = Record<string, unknown>>(options?: OrchestraRequestOptions) => exec<T>(CONTROL_OPERATIONS.GetIdentity, undefined, options),
     getJob: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraRequestOptions) => exec<T>(CONTROL_OPERATIONS.GetJob, params, options),
     getPlatformPolicy: <T = Record<string, unknown>>(options?: OrchestraRequestOptions) => exec<T>(CONTROL_OPERATIONS.GetPlatformPolicy, undefined, options),
@@ -349,6 +363,7 @@ export function createControlOperations(exec: OrchestraOperationExecutor): Orche
     listWebhookDestination: <T = OrchestraCollectionResponse>(options?: OrchestraRequestOptions) => exec<T>(CONTROL_OPERATIONS.ListWebhookDestination, undefined, options),
     pauseSchedule: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.PauseSchedule, params, options),
     pauseSystem: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.PauseSystem, params, options),
+    promoteShadowILBPolicy: <T = Record<string, unknown>>(options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.PromoteShadowILBPolicy, undefined, options),
     putApproval: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.PutApproval, params, options),
     putBudget: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.PutBudget, params, options),
     putCacheStore: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.PutCacheStore, params, options),
@@ -378,10 +393,13 @@ export function createControlOperations(exec: OrchestraOperationExecutor): Orche
     resumeSystem: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.ResumeSystem, params, options),
     retryJob: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.RetryJob, params, options),
     retryJobSubgraph: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.RetryJobSubgraph, params, options),
+    rollbackILBPolicy: <T = Record<string, unknown>>(options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.RollbackILBPolicy, undefined, options),
     rollbackRule: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.RollbackRule, params, options),
+    stageShadowILBPolicy: <T = Record<string, unknown>>(options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.StageShadowILBPolicy, undefined, options),
     syncPricing: <T = Record<string, unknown>>(options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.SyncPricing, undefined, options),
     testSystem: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.TestSystem, params, options),
     testWebhookDestination: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.TestWebhookDestination, params, options),
     triggerSchedule: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.TriggerSchedule, params, options),
+    updateILBSLOGuardrails: <T = Record<string, unknown>>(options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.UpdateILBSLOGuardrails, undefined, options),
   };
 }

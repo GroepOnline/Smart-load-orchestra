@@ -150,11 +150,11 @@ func (w *EventTriggerStreamConsumer) ensureShardGroup(ctx context.Context, shard
 	if err != nil {
 		return err
 	}
-	return w.ensureStreamGroup(ctx, c, streamKey)
+	return w.ensureStreamGroup(ctx, c, streamKey, w.bootstrapStartID())
 }
 
-func (w *EventTriggerStreamConsumer) ensureStreamGroup(ctx context.Context, c redis.Cmdable, streamKey string) error {
-	err := c.XGroupCreateMkStream(ctx, streamKey, w.cfg.StreamGroup, w.bootstrapStartID()).Err()
+func (w *EventTriggerStreamConsumer) ensureStreamGroup(ctx context.Context, c redis.Cmdable, streamKey, startID string) error {
+	err := c.XGroupCreateMkStream(ctx, streamKey, w.cfg.StreamGroup, startID).Err()
 	if err != nil && !isBusyGroupErr(err) {
 		return fmt.Errorf("control: create trigger stream group %q on %q: %w", w.cfg.StreamGroup, streamKey, err)
 	}
@@ -168,7 +168,7 @@ func (w *EventTriggerStreamConsumer) recoverMissingGroup(ctx context.Context, c 
 		slog.String("group", w.cfg.StreamGroup),
 		slog.String("op", op),
 		slog.String("error", cause.Error()))
-	if err := w.ensureStreamGroup(ctx, c, streamKey); err != nil {
+	if err := w.ensureStreamGroup(ctx, c, streamKey, "0"); err != nil {
 		return errors.Join(err, cause)
 	}
 	w.setReclaimCursor(shard, "0-0")

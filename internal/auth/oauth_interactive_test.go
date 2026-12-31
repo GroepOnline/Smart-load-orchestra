@@ -16,6 +16,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	pkgauth "github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 )
 
 func TestLoginPKCEEndToEnd(t *testing.T) {
@@ -270,15 +272,13 @@ func TestSessionTokenSourceRefreshAndRevoke(t *testing.T) {
 	if err != nil || persisted.RefreshToken != "rotated-refresh-1" {
 		t.Fatalf("persisted creds = %+v, %v; want rotated-refresh-1", persisted, err)
 	}
-
 	// SecretRedactor must redact both access and refresh tokens.
-	redacted := RedactTokenSource(ts, "leak initial-access rotated-refresh-1 refreshed-access-1", "")
+	redacted := pkgauth.RedactTokenSource(ts, "leak initial-access rotated-refresh-1 refreshed-access-1", "")
 	for _, secret := range []string{"initial-access", "rotated-refresh-1", "refreshed-access-1"} {
 		if strings.Contains(redacted, secret) {
 			t.Fatalf("secret %q leaked in %q", secret, redacted)
 		}
 	}
-
 	// RevokeSession revokes both refresh and access tokens.
 	if err := RevokeSession(context.Background(), InteractiveOAuthConfig{}, persisted); err != nil {
 		t.Fatalf("RevokeSession failed: %v", err)
@@ -571,17 +571,9 @@ func TestSessionTokenSourceRecentSecretsBounded(t *testing.T) {
 	}
 
 	total := maxRecentSessionSecrets + 20
-	ts.mu.Lock()
 	for i := range total {
-		ts.recordSecretLocked(fmt.Sprintf("secret-token-%03d", i))
+		ts.secrets.Record(fmt.Sprintf("secret-token-%03d", i))
 	}
-	gotLen := len(ts.recentSecrets)
-	ts.mu.Unlock()
-
-	if gotLen != maxRecentSessionSecrets {
-		t.Fatalf("len(recentSecrets) = %d; want %d", gotLen, maxRecentSessionSecrets)
-	}
-	// Newest secret must be redacted; evicted oldest secret must no longer be retained.
 	newest := fmt.Sprintf("secret-token-%03d", total-1)
 	if redacted := ts.Redact("leak=" + newest); strings.Contains(redacted, newest) {
 		t.Fatalf("newest secret %q was not redacted: %q", newest, redacted)

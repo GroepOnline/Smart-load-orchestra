@@ -12,6 +12,15 @@ type jobBatchScriptItem struct {
 	DepKeys []int  `json:"dep_keys,omitempty"`
 }
 
+type jobBatchMatrixScriptGroup struct {
+	GroupID     string   `json:"group_id"`
+	Members     []string `json:"members"`
+	FailFast    int      `json:"fail_fast"`
+	MaxParallel int64    `json:"max_parallel"`
+	Active      []string `json:"active"`
+	Pending     []string `json:"pending"`
+}
+
 type jobBatchAdmissionParsed struct {
 	nowMs         int64
 	tenant        string
@@ -19,9 +28,11 @@ type jobBatchAdmissionParsed struct {
 	maxActive     int64
 	base          string
 	items         []jobBatchScriptItem
+	matrixGroups  []jobBatchMatrixScriptGroup
 	depOffset     int
 	depCount      int
 	lineageOffset int
+	matrixOffset  int
 }
 
 func parseNonNegInt(raw string) (int64, bool) {
@@ -38,7 +49,7 @@ func validJobBatchKeys(keys []string) (string, bool) {
 }
 
 func parseJobBatchAdmissionInput(keys, args []string) (jobBatchAdmissionParsed, *ReplyError) {
-	if len(args) != 5 || len(keys) < 12 || args[1] == "" {
+	if (len(args) != 5 && len(args) != 6) || len(keys) < 12 || args[1] == "" {
 		return jobBatchAdmissionParsed{}, ErrReply("ERR_BAD_INPUT")
 	}
 	nowMs, err := strconv.ParseInt(args[0], 10, 64)
@@ -52,15 +63,32 @@ func parseJobBatchAdmissionInput(keys, args []string) (jobBatchAdmissionParsed, 
 	if err := json.Unmarshal([]byte(args[4]), &items); err != nil || len(items) == 0 || len(items) > 64 {
 		return jobBatchAdmissionParsed{}, ErrReply("ERR_BAD_INPUT")
 	}
+	matrixGroups, matrixTail, rerr := parseJobBatchMatrixGroupsArg(args)
+	if rerr != nil {
+		return jobBatchAdmissionParsed{}, rerr
+	}
 	depOffset := 4 + len(items)*8
-	if len(keys) < depOffset || (len(keys)-depOffset)%2 != 0 {
+	if len(keys) < depOffset+matrixTail || (len(keys)-depOffset-matrixTail)%2 != 0 {
 		return jobBatchAdmissionParsed{}, ErrReply("ERR_BAD_INPUT")
 	}
-	depCount := (len(keys) - depOffset) / 2
+	depCount := (len(keys) - depOffset - matrixTail) / 2
 	return jobBatchAdmissionParsed{
 		nowMs: nowMs, tenant: args[1], maxQueued: maxQueued, maxActive: maxActive,
-		base: base, items: items, depOffset: depOffset, depCount: depCount, lineageOffset: depOffset + depCount,
+		base: base, items: items, matrixGroups: matrixGroups,
+		depOffset: depOffset, depCount: depCount, lineageOffset: depOffset + depCount,
+		matrixOffset: depOffset + depCount*2,
 	}, nil
+}
+
+func parseJobBatchMatrixGroupsArg(args []string) ([]jobBatchMatrixScriptGroup, int, *ReplyError) {
+	if len(args) != 6 || args[5] == "" {
+		return nil, 0, nil
+	}
+	var matrixGroups []jobBatchMatrixScriptGroup
+	if err := json.Unmarshal([]byte(args[5]), &matrixGroups); err != nil || len(matrixGroups) == 0 || len(matrixGroups) > 64 {
+		return nil, 0, ErrReply("ERR_BAD_INPUT")
+	}
+	return matrixGroups, 1 + len(matrixGroups), nil
 }
 
 func validateJobBatchAdmissionKeys(f *Server, keys []string, in jobBatchAdmissionParsed) *ReplyError {
@@ -78,7 +106,7 @@ func validateJobBatchAdmissionKeys(f *Server, keys []string, in jobBatchAdmissio
 			return rerr
 		}
 	}
-	return nil
+	return validateJobBatchMatrixKeys(keys, in)
 }
 
 func validateJobBatchItem(f *Server, keys []string, in jobBatchAdmissionParsed, i int, item jobBatchScriptItem, seen map[string]struct{}) *ReplyError {
@@ -125,6 +153,7 @@ func mirrorControlJobBatchAdmission(f *Server, keys, args []string) (any, *Reply
 		writeJobBatchItem(f, keys, members, tenantKey, in, i, item)
 	}
 	adm[tenantKey+":queued"] = strconv.FormatInt(curQueued+int64(n), 10)
+	writeJobBatchMatrixGroups(f, keys, in)
 	return int64(n), nil
 }
 

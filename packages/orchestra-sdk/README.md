@@ -75,6 +75,10 @@ const client = createOrchestraClient({
 const schedules = await client.listSchedules();
 ```
 
+## Release Versioning
+
+`@groeponline/orchestra-sdk` uses **release-coupled versioning**: the checked-in `package.json` and `package-lock.json` remain at `0.1.0` in Git, while `.github/workflows/release-sdks.yml` stages an isolated copy stamped with the exact admitted GitHub release SemVer (`vX.Y.Z` → `X.Y.Z` on `latest`; `vX.Y.Z-mN` → `X.Y.Z-mN` on `milestone`), verifies the packed tarball version and SHA-512/SHA-1 digests, and fails closed if an existing registry package has a different digest.
+
 ## Codegen Verification
 
 ```bash

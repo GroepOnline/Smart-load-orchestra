@@ -88,6 +88,8 @@ type PortableWorkflowExecutionBinding struct {
 	CheckoutFetchDepth      int64
 	SecondaryCheckouts      []domain.ImpactSecondaryCheckout
 	Concurrency             *domain.ImpactWorkflowConcurrency
+	Strategy                *PortableWorkflowStrategy
+	Needs                   []string
 	ArtifactPaths           []string
 	ArtifactUploads         []PortableWorkflowArtifactUpload
 	ArtifactInputs          []domain.ArtifactInput
@@ -125,7 +127,11 @@ func derivePortableWorkflowExecutionBindingWithSecondaryResolver(content []byte,
 	if err := validateWorkflowBindingInputs(content, blobSHA, command); err != nil {
 		return nil, err
 	}
-	_, steps, inheritedEnv, timeoutSec, err := parsePortableWorkflowJob(content, jobID)
+	root, steps, inheritedEnv, timeoutSec, err := parsePortableWorkflowJob(content, jobID)
+	if err != nil {
+		return nil, err
+	}
+	strategy, needs, err := parsePortableWorkflowJobStrategyAndNeeds(root, jobID)
 	if err != nil {
 		return nil, err
 	}
@@ -139,6 +145,8 @@ func derivePortableWorkflowExecutionBindingWithSecondaryResolver(content []byte,
 		ToolchainRequirements:   derivation.requirements,
 		CheckoutFetchDepth:      derivation.checkoutFetchDepth,
 		SecondaryCheckouts:      derivation.secondaryCheckouts,
+		Strategy:                strategy,
+		Needs:                   needs,
 		ArtifactPaths:           derivation.artifactPaths,
 		ArtifactUploads:         derivation.artifactUploads,
 		ArtifactInputs:          derivation.artifactInputs,

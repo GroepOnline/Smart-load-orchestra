@@ -18,7 +18,7 @@ type jobAttemptSummary struct {
 
 func isJobSubcommand(arg string) bool {
 	switch arg {
-	case "list", "cancel", "retry", "attempts", "create", "deps":
+	case "list", "cancel", "retry", "attempts", "create", "batch", "deps":
 		return true
 	default:
 		return false
@@ -42,6 +42,7 @@ func jobUsage(w io.Writer) {
 	_, _ = fmt.Fprint(w, `Usage:
   chef-cli job <jobId> [--endpoint <url>]
   chef-cli job create [--file <path|->] [--depends-on <job_id>[:allow_failure]] [--tenant-id <id>] [--pool-id <id>] [--source-id <id>] [--profile-id <id>] [--idempotency-key <key>] [--dry-run] [--endpoint <url>]
+  chef-cli job batch --file <path|-> [--idempotency-key <key>] [--dry-run] [--expected-dispatch-mode <shadow|canary|live>] [--endpoint <url>]
   chef-cli job deps <jobId> [--json] [--endpoint <url>]
   chef-cli job list [--state <state>] [--tenant-id <id>] [--repository-id <id>] [--pool-id <id>] [--cursor <cursor>] [--limit <n>] [--endpoint <url>]
   chef-cli job attempts <jobId> [--cursor <cursor>] [--endpoint <url>]
@@ -61,6 +62,8 @@ func jobCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 		switch action {
 		case "create":
 			return jobCreateCmd(ctx, remaining, stdin, stdout, stderr)
+		case "batch":
+			return jobBatchCmd(ctx, remaining, stdin, stdout, stderr)
 		case "deps":
 			return jobDepsCmd(ctx, remaining, stdout, stderr)
 		case "list":

@@ -27,9 +27,11 @@ type JobBatchDependency struct {
 
 // JobBatchItem describes a single job node in a CreateJobBatch request.
 type JobBatchItem struct {
-	Key       string               `json:"key"`
-	Job       domain.Job           `json:"job"`
-	DependsOn []JobBatchDependency `json:"depends_on,omitempty"`
+	Key             string               `json:"key"`
+	Job             domain.Job           `json:"job"`
+	DependsOn       []JobBatchDependency `json:"depends_on,omitempty"`
+	Matrix          *JobBatchMatrix      `json:"matrix,omitempty"`
+	matrixSourceKey string
 }
 
 // JobBatchRequest submits a DAG of jobs for atomic single-tenant admission.
@@ -168,6 +170,10 @@ func (s *Service) prepareJobBatchItems(ctx context.Context, opts MutateOptions, 
 	for _, item := range ordered {
 		job := item.Job
 		job.ID = idByKey[item.Key]
+		if item.matrixSourceKey != "" {
+			gid := matrixGroupID(assignedID, item.matrixSourceKey)
+			job.MatrixGroupID = &gid
+		}
 		job.SchemaVersion = domain.SchemaV1
 		job.Revision = 1
 		job.CreatedAt = now

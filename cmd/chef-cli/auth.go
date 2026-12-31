@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	pkgauth "github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 )
 
 const defaultInteractiveLoginTimeout = 5 * time.Minute
@@ -38,7 +39,7 @@ func resolveAuthClientID(flagValue string) string {
 	if v := strings.TrimSpace(flagValue); v != "" {
 		return v
 	}
-	if v := strings.TrimSpace(os.Getenv(auth.EnvAuthClientID)); v != "" {
+	if v := strings.TrimSpace(os.Getenv(pkgauth.EnvAuthClientID)); v != "" {
 		return v
 	}
 	return auth.DefaultAuthClientID
@@ -48,7 +49,7 @@ func resolveAuthResource(flagValue string) string {
 	if v := strings.TrimSpace(flagValue); v != "" {
 		return v
 	}
-	if v := strings.TrimSpace(os.Getenv(auth.EnvAuthResource)); v != "" {
+	if v := strings.TrimSpace(os.Getenv(pkgauth.EnvAuthResource)); v != "" {
 		return v
 	}
 	return auth.DefaultAuthResource
@@ -58,7 +59,7 @@ func resolveAuthScope(flagValue string) string {
 	if v := strings.TrimSpace(flagValue); v != "" {
 		return v
 	}
-	return strings.TrimSpace(os.Getenv(auth.EnvAuthScope))
+	return strings.TrimSpace(os.Getenv(pkgauth.EnvAuthScope))
 }
 
 func resolveCredentialStoreMode(modeFlag string) string {
@@ -145,15 +146,15 @@ func loginCmd(ctx context.Context, args []string, _ io.Reader, stdout, stderr io
 	fs := pflag.NewFlagSet("login", pflag.ContinueOnError)
 	fs.SetOutput(stderr)
 	issuerFlag := fs.String("issuer", "", "OAuth 2.1 issuer URL (env "+auth.EnvAuthIssuer+", default "+auth.DefaultAuthIssuer+")")
-	clientIDFlag := fs.String("client-id", "", "OAuth client ID (env "+auth.EnvAuthClientID+", default "+auth.DefaultAuthClientID+")")
-	resourceFlag := fs.String("resource", "", "RFC 8707 resource audience (env "+auth.EnvAuthResource+", default "+auth.DefaultAuthResource+")")
-	scopeFlag := fs.String("scope", "", "OAuth scope string (env "+auth.EnvAuthScope+")")
+	clientIDFlag := fs.String("client-id", "", "OAuth client ID (env "+pkgauth.EnvAuthClientID+", default "+auth.DefaultAuthClientID+")")
+	resourceFlag := fs.String("resource", "", "RFC 8707 resource audience (env "+pkgauth.EnvAuthResource+", default "+auth.DefaultAuthResource+")")
+	scopeFlag := fs.String("scope", "", "OAuth scope string (env "+pkgauth.EnvAuthScope+")")
 	deviceFlow := fs.Bool("device", false, "use OAuth 2.0 Device Authorization Grant instead of browser PKCE")
 	noBrowser := fs.Bool("no-browser", false, "print the authorization URL without opening a browser")
 	storeMode := fs.String("credential-store", "", "credential store backend: auto, keychain, or file (env "+auth.EnvAuthCredentialStore+")")
 	allowFileStore := fs.Bool("allow-file-store", false, "explicitly allow 0600 file fallback on headless hosts without an OS keychain")
 	credFile := fs.String("credential-file", "", "override file path when using the file credential store (env "+auth.EnvAuthCredentialFile+")")
-	dpopKeyFile := fs.String("dpop-key-file", "", "PEM file containing an ES256 or Ed25519 private key for DPoP binding (env "+auth.EnvAuthDPoPKeyFile+")")
+	dpopKeyFile := fs.String("dpop-key-file", "", "PEM file containing an ES256 or Ed25519 private key for DPoP binding (env "+pkgauth.EnvAuthDPoPKeyFile+")")
 	noDPoP := fs.Bool("no-dpop", false, "disable DPoP proof-of-possession binding for legacy Bearer-only issuers")
 	jsonOut := fs.Bool("json", false, "emit login metadata as JSON (never prints tokens)")
 	if err := fs.Parse(args); err != nil {

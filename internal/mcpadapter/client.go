@@ -9,7 +9,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	internalauth "github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	"github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 )
 
 // RemoteRequestConfig configures a RequestFunc that forwards MCP tool calls to
@@ -167,7 +168,7 @@ func (c *classifyingTokenSource) DPoPProof(method, rawURL, accessToken, nonce st
 	if ts, ok := c.inner.(dpopProofSource); ok {
 		return ts.DPoPProof(method, rawURL, accessToken, nonce)
 	}
-	return "", nil
+	return "", internalauth.ErrMissingDPoPProof
 }
 
 func (c *classifyingTokenSource) ResourceDPoPNonce(rawURL string) string {

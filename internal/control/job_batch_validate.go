@@ -10,15 +10,13 @@ import (
 )
 
 func validateAndSortJobBatch(req JobBatchRequest, expectedTenant string) ([]JobBatchItem, string, error) {
-	if len(req.Items) == 0 {
-		return nil, "", unprocessable(ErrCodeUnprocessable, "job batch must contain at least one item", nil)
+	items, err := expandJobBatchMatrices(req.Items)
+	if err != nil {
+		return nil, "", err
 	}
-	if len(req.Items) > MaxJobBatchSize {
-		return nil, "", unprocessable(ErrCodeUnprocessable, fmt.Sprintf("job batch exceeds maximum of %d items", MaxJobBatchSize), nil)
-	}
-	indexByKey := make(map[string]int, len(req.Items))
+	indexByKey := make(map[string]int, len(items))
 	var tenantID string
-	for i, item := range req.Items {
+	for i, item := range items {
 		if err := validateBatchItemKey(item.Key); err != nil {
 			return nil, "", err
 		}
@@ -38,7 +36,7 @@ func validateAndSortJobBatch(req JobBatchRequest, expectedTenant string) ([]JobB
 			return nil, "", unprocessable(ErrCodeUnprocessable, fmt.Sprintf("batch item %q tenant %q does not match request tenant %q", item.Key, item.Job.TenantID, expectedTenant), nil)
 		}
 	}
-	ordered, err := topoSortJobBatchItems(req.Items, indexByKey)
+	ordered, err := topoSortJobBatchItems(items, indexByKey)
 	if err != nil {
 		return nil, "", err
 	}

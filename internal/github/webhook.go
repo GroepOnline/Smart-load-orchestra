@@ -1,8 +1,6 @@
 package github
 
 import (
-	"container/list"
-	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -11,10 +9,6 @@ import (
 	"io"
 	"net/http"
 	"strings"
-	"sync"
-	"time"
-
-	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
 // Verification failures returned by VerifySignature and VerifyRequest.
@@ -25,7 +19,6 @@ var (
 	ErrSignatureMismatch  = errors.New("webhook signature mismatch")
 	ErrMissingSecret      = errors.New("webhook secret is empty")
 	ErrPayloadTooLarge    = errors.New("webhook payload exceeds the maximum size")
-	ErrEmptyDeliveryID    = errors.New("webhook delivery ID is empty")
 )
 
 // isLowerHex reports whether s consists solely of lowercase hex digits.
@@ -102,78 +95,4 @@ func EventType(r *http.Request) string {
 // DeliveryID returns the X-GitHub-Delivery header value.
 func DeliveryID(r *http.Request) string {
 	return r.Header.Get(HeaderDeliveryID)
-}
-
-// DeliveryDeduper is the idempotency port for X-GitHub-Delivery IDs.
-// Implementations must be safe for concurrent use. Fail-closed contract:
-// an error return means the delivery must be skipped, never processed.
-type DeliveryDeduper interface {
-	// Claim records deliveryID and reports whether it was already claimed.
-	// A true result means the delivery is a duplicate and must be skipped.
-	// ctx bounds the backing-store round trip; a non-nil error fails
-	// closed and an empty deliveryID fails closed with ErrEmptyDeliveryID.
-	Claim(ctx context.Context, deliveryID string) (duplicate bool, err error)
-}
-
-// MemoryDeduper is a thread-safe in-memory DeliveryDeduper. Entries expire
-// ttl after their first claim. At capacity the oldest claim is evicted.
-// It suits single-node deployments and tests; clustered
-// deployments should back the port with the shared store.
-type MemoryDeduper struct {
-	ttl        time.Duration
-	now        func() time.Time
-	mu         sync.Mutex
-	seen       map[string]time.Time
-	order      list.List
-	maxEntries int
-}
-
-// NewMemoryDeduper returns a deduper that expires entries ttl after their
-// first claim. clock supplies the current time and must be non-nil.
-func NewMemoryDeduper(ttl time.Duration, maxEntries int, clock domain.Clock) (*MemoryDeduper, error) {
-	if ttl <= 0 || maxEntries <= 0 {
-		return nil, errors.New("deduper TTL and capacity must be positive")
-	}
-	if clock == nil {
-		return nil, errors.New("deduper clock is required")
-	}
-	return &MemoryDeduper{
-		ttl:        ttl,
-		maxEntries: maxEntries,
-		now:        clock.Now,
-		seen:       make(map[string]time.Time),
-	}, nil
-}
-
-// Claim implements DeliveryDeduper. An empty delivery ID fails closed
-// with ErrEmptyDeliveryID.
-func (d *MemoryDeduper) Claim(ctx context.Context, deliveryID string) (bool, error) {
-	if deliveryID == "" {
-		return false, ErrEmptyDeliveryID
-	}
-	if err := ctx.Err(); err != nil {
-		return false, err
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	now := d.now()
-	for entry := d.order.Front(); entry != nil; entry = d.order.Front() {
-		id := entry.Value.(string)
-		if now.Before(d.seen[id]) {
-			break
-		}
-		delete(d.seen, id)
-		d.order.Remove(entry)
-	}
-	if _, ok := d.seen[deliveryID]; ok {
-		return true, nil
-	}
-	if len(d.seen) == d.maxEntries {
-		entry := d.order.Front()
-		delete(d.seen, entry.Value.(string))
-		d.order.Remove(entry)
-	}
-	d.seen[deliveryID] = now.Add(d.ttl)
-	d.order.PushBack(deliveryID)
-	return false, nil
 }

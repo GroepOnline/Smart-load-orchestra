@@ -87,8 +87,54 @@ func (m *memStore) CreateJobBatchAdmission(_ context.Context, tenantID string, m
 		}
 	}
 	counts["queued"] += int64(len(entries))
+	m.recordMemMatrixGroupsLocked(decoded)
 	m.writes++
 	return nil
+}
+
+func (m *memStore) recordMemMatrixGroupsLocked(decoded []domain.Job) {
+	if m.jobMatrixGroups == nil {
+		m.jobMatrixGroups = make(map[string]redisstore.JobMatrixGroupState)
+	}
+	if m.jobMatrixActive == nil {
+		m.jobMatrixActive = make(map[string]struct{})
+	}
+	var order []string
+	byID := make(map[string]*redisstore.JobMatrixGroupState)
+	for _, job := range decoded {
+		if job.MatrixGroupID == nil || *job.MatrixGroupID == "" {
+			continue
+		}
+		gid := *job.MatrixGroupID
+		grp, ok := byID[gid]
+		if !ok {
+			var mp int64
+			if job.MaxParallel != nil {
+				mp = *job.MaxParallel
+			}
+			grp = &redisstore.JobMatrixGroupState{
+				GroupID:     gid,
+				FailFast:    job.FailFast != nil && *job.FailFast,
+				MaxParallel: mp,
+				Found:       true,
+			}
+			byID[gid] = grp
+			order = append(order, gid)
+		}
+		grp.Members = append(grp.Members, job.ID)
+	}
+	for _, gid := range order {
+		grp := byID[gid]
+		if grp.MaxParallel > 0 {
+			limit := min(int(grp.MaxParallel), len(grp.Members))
+			grp.Active = append([]string{}, grp.Members[:limit]...)
+			grp.Pending = append([]string{}, grp.Members[limit:]...)
+		}
+		m.jobMatrixGroups[gid] = *grp
+		if grp.FailFast || grp.MaxParallel > 0 {
+			m.jobMatrixActive[gid] = struct{}{}
+		}
+	}
 }
 
 func (m *memStore) RegisterJobDependencies(_ context.Context, jobID string, upstreamJobIDs []string) error {
@@ -215,6 +261,73 @@ func (m *memStore) ClearDirtyDependencyUpstreamIDs(_ context.Context, upstreamJo
 		delete(m.jobDepsDirty, id)
 	}
 	return nil
+}
+
+func (m *memStore) LoadJobMatrixGroupState(_ context.Context, groupID string) (redisstore.JobMatrixGroupState, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	st, ok := m.jobMatrixGroups[groupID]
+	if !ok {
+		return redisstore.JobMatrixGroupState{GroupID: groupID, Found: false}, nil
+	}
+	cp := st
+	cp.Members = slices.Clone(st.Members)
+	cp.Active = slices.Clone(st.Active)
+	cp.Pending = slices.Clone(st.Pending)
+	return cp, nil
+}
+
+func (m *memStore) ScanActiveJobMatrixGroups(_ context.Context, cursor string, limit int) ([]string, string, error) {
+	if limit < 1 {
+		return nil, "", redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return memSortedSetPage(m.jobMatrixActive, cursor, limit), memSortedSetNextCursor(m.jobMatrixActive, cursor, limit), nil
+}
+
+func (m *memStore) ReconcileJobMatrixGroupSlots(_ context.Context, groupID string, terminalIDs []string, pruneGroup bool) ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	st, ok := m.jobMatrixGroups[groupID]
+	if !ok {
+		if pruneGroup {
+			delete(m.jobMatrixActive, groupID)
+		}
+		return nil, nil
+	}
+	term := make(map[string]struct{}, len(terminalIDs))
+	for _, id := range terminalIDs {
+		term[id] = struct{}{}
+	}
+	nextActive := make([]string, 0, len(st.Active))
+	for _, id := range st.Active {
+		if _, done := term[id]; !done {
+			nextActive = append(nextActive, id)
+		}
+	}
+	nextPending := make([]string, 0, len(st.Pending))
+	for _, id := range st.Pending {
+		if _, done := term[id]; !done {
+			nextPending = append(nextPending, id)
+		}
+	}
+	var promoted []string
+	if !pruneGroup && st.MaxParallel > 0 {
+		for int64(len(nextActive)) < st.MaxParallel && len(nextPending) > 0 {
+			cand := nextPending[0]
+			nextPending = nextPending[1:]
+			nextActive = append(nextActive, cand)
+			promoted = append(promoted, cand)
+		}
+	}
+	st.Active = nextActive
+	st.Pending = nextPending
+	m.jobMatrixGroups[groupID] = st
+	if pruneGroup {
+		delete(m.jobMatrixActive, groupID)
+	}
+	return promoted, nil
 }
 
 func memSortedSetMembers(set map[string]struct{}, cursor string) []string {

@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/tokenlifecycle"
 	"github.com/GroepOnline/Smart-load-orchestra/pkg/httpclient"
 )
 
@@ -35,7 +36,7 @@ const (
 	defaultClientAssertionLifetime = 60 * time.Second
 	defaultTokenRequestTimeout     = 10 * time.Second
 	defaultTokenMaxBodyBytes       = 1 << 20
-	defaultRefreshLeadCap          = 30 * time.Second
+	maxRecentOAuthTokens           = 4
 )
 
 // Doer is the outbound HTTP contract this package consumes.
@@ -82,7 +83,16 @@ func (s *StaticTokenSource) Invalidate(_ string) bool {
 
 // Redact replaces the static token in text with [redacted].
 func (s *StaticTokenSource) Redact(text string) string {
-	return redactValues(text, s.token)
+	return s.RedactWithExtra(text)
+}
+
+// RedactWithExtra replaces the static token and any extra secrets in text with
+// [redacted] in a single pass.
+func (s *StaticTokenSource) RedactWithExtra(text string, extra ...string) string {
+	secrets := make([]string, 0, 1+len(extra))
+	secrets = append(secrets, s.token)
+	secrets = append(secrets, extra...)
+	return tokenlifecycle.RedactValues(text, secrets...)
 }
 
 // OAuthTokenSourceConfig configures an OAuth 2.1 machine token source.
@@ -144,12 +154,6 @@ type OAuthTokenSourceConfig struct {
 	Rand io.Reader
 }
 
-type tokenFlight struct {
-	done  chan struct{}
-	token string
-	err   error
-}
-
 // OAuthTokenSource caches OAuth access tokens, proactively refreshes them
 // before expiry with single-flight deduplication, and supports
 // compare-and-invalidate recovery on HTTP 401.
@@ -173,20 +177,18 @@ type OAuthTokenSource struct {
 	client                 Doer
 	clock                  func() time.Time
 	rng                    io.Reader
-	staticSecrets          []string
+	cache                  tokenlifecycle.Cache
+	flight                 tokenlifecycle.SingleFlight
+	secrets                *tokenlifecycle.SecretRing
 
 	mu                         sync.Mutex
-	cachedToken                string
 	cachedTokenType, dpopNonce string
 	resourceDPoPNonces         map[string]string
-	refreshAt                  time.Time
-	inFlight                   *tokenFlight
-	recentTokens               []string
 }
 
 // NewOAuthTokenSource validates cfg and constructs an OAuthTokenSource.
 func NewOAuthTokenSource(cfg OAuthTokenSourceConfig) (*OAuthTokenSource, error) {
-	if err := validateTokenEndpointURL(cfg.TokenURL); err != nil {
+	if err := tokenlifecycle.ValidateEndpointURL(cfg.TokenURL); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(cfg.ClientID) == "" {
@@ -247,19 +249,8 @@ func NewOAuthTokenSource(cfg OAuthTokenSourceConfig) (*OAuthTokenSource, error) 
 		clock:                  clock,
 		rng:                    rng,
 	}
-	src.initStaticSecrets(cfg.PrivateKeyPEM, cfg.DPoPKeyPEM)
+	src.initSecretRing(cfg.PrivateKeyPEM, cfg.DPoPKeyPEM)
 	return src, nil
-}
-
-func validateTokenEndpointURL(raw string) error {
-	if strings.TrimSpace(raw) == "" {
-		return errors.New("auth: oauth token URL is required")
-	}
-	parsed, err := url.Parse(raw)
-	if err != nil || raw != strings.TrimSpace(raw) || parsed.Host == "" || parsed.User != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
-		return errors.New("auth: oauth token URL must be a valid http(s) URL without userinfo")
-	}
-	return nil
 }
 
 func resolveTokenAuthConfig(cfg OAuthTokenSourceConfig) (method string, signer crypto.Signer, secretMethod string, err error) {
@@ -374,17 +365,19 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-func (s *OAuthTokenSource) initStaticSecrets(pemBytes ...[]byte) {
+func (s *OAuthTokenSource) initSecretRing(pemBytes ...[]byte) {
+	var staticSecrets []string
 	if s.clientSecret != "" {
-		s.staticSecrets = append(s.staticSecrets, s.clientSecret, url.QueryEscape(s.clientSecret))
+		staticSecrets = append(staticSecrets, s.clientSecret, url.QueryEscape(s.clientSecret))
 		if s.clientSecretAuthMethod == ClientSecretAuthMethodBasic {
 			s.basicAuthHeader = formatBasicClientAuth(s.clientID, s.clientSecret)
-			s.staticSecrets = append(s.staticSecrets, s.basicAuthHeader, strings.TrimPrefix(s.basicAuthHeader, "Basic "))
+			staticSecrets = append(staticSecrets, s.basicAuthHeader, strings.TrimPrefix(s.basicAuthHeader, "Basic "))
 		}
 	}
 	for _, raw := range pemBytes {
 		if trimmed := strings.TrimSpace(string(raw)); trimmed != "" {
-			s.staticSecrets = append(s.staticSecrets, trimmed)
+			staticSecrets = append(staticSecrets, trimmed)
 		}
 	}
+	s.secrets = tokenlifecycle.NewSecretRing(maxRecentOAuthTokens, staticSecrets...)
 }

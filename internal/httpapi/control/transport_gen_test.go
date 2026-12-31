@@ -24,6 +24,24 @@ func (f strictFixture) GetPlatformPolicy(_ context.Context, _ GetPlatformPolicyR
 func (f strictFixture) PutPlatformPolicy(_ context.Context, _ PutPlatformPolicyRequestObject) (PutPlatformPolicyResponseObject, error) {
 	return nil, f.err
 }
+func (f strictFixture) GetILBPolicyStatus(_ context.Context, _ GetILBPolicyStatusRequestObject) (GetILBPolicyStatusResponseObject, error) {
+	return nil, f.err
+}
+func (f strictFixture) StageShadowILBPolicy(_ context.Context, _ StageShadowILBPolicyRequestObject) (StageShadowILBPolicyResponseObject, error) {
+	return nil, f.err
+}
+func (f strictFixture) ConfigureILBCanary(_ context.Context, _ ConfigureILBCanaryRequestObject) (ConfigureILBCanaryResponseObject, error) {
+	return nil, f.err
+}
+func (f strictFixture) UpdateILBSLOGuardrails(_ context.Context, _ UpdateILBSLOGuardrailsRequestObject) (UpdateILBSLOGuardrailsResponseObject, error) {
+	return nil, f.err
+}
+func (f strictFixture) PromoteShadowILBPolicy(_ context.Context, _ PromoteShadowILBPolicyRequestObject) (PromoteShadowILBPolicyResponseObject, error) {
+	return nil, f.err
+}
+func (f strictFixture) RollbackILBPolicy(_ context.Context, _ RollbackILBPolicyRequestObject) (RollbackILBPolicyResponseObject, error) {
+	return nil, f.err
+}
 func (f strictFixture) DeleteSchema(_ context.Context, _ DeleteSchemaRequestObject) (DeleteSchemaResponseObject, error) {
 	return nil, f.err
 }
@@ -2288,6 +2306,281 @@ func TestStrictTransportResponses(t *testing.T) {
 		{"PUT", "/v1/control/policy", "PutPlatformPolicy", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return PutPlatformPolicydefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"GET", "/v1/control/policy/ilb", "GetILBPolicyStatus", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetILBPolicyStatus200JSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/policy/ilb", "GetILBPolicyStatus", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetILBPolicyStatus400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/policy/ilb", "GetILBPolicyStatus", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetILBPolicyStatus401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/policy/ilb", "GetILBPolicyStatus", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetILBPolicyStatus403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/policy/ilb", "GetILBPolicyStatus", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetILBPolicyStatus404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/policy/ilb", "GetILBPolicyStatus", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetILBPolicyStatusdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"PUT", "/v1/control/policy/ilb/canary", "ConfigureILBCanary", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ConfigureILBCanary200JSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/policy/ilb/canary", "ConfigureILBCanary", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ConfigureILBCanary400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/policy/ilb/canary", "ConfigureILBCanary", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ConfigureILBCanary401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/policy/ilb/canary", "ConfigureILBCanary", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ConfigureILBCanary403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/policy/ilb/canary", "ConfigureILBCanary", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ConfigureILBCanary404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/policy/ilb/canary", "ConfigureILBCanary", 409, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ConfigureILBCanary409ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/policy/ilb/canary", "ConfigureILBCanary", 412, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ConfigureILBCanary412ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/policy/ilb/canary", "ConfigureILBCanary", 428, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ConfigureILBCanary428ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/policy/ilb/canary", "ConfigureILBCanary", 503, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ConfigureILBCanary503ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/policy/ilb/canary", "ConfigureILBCanary", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ConfigureILBCanarydefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"PUT", "/v1/control/policy/ilb/guardrails", "UpdateILBSLOGuardrails", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return UpdateILBSLOGuardrails200JSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/policy/ilb/guardrails", "UpdateILBSLOGuardrails", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return UpdateILBSLOGuardrails400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/policy/ilb/guardrails", "UpdateILBSLOGuardrails", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return UpdateILBSLOGuardrails401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/policy/ilb/guardrails", "UpdateILBSLOGuardrails", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return UpdateILBSLOGuardrails403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/policy/ilb/guardrails", "UpdateILBSLOGuardrails", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return UpdateILBSLOGuardrails404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/policy/ilb/guardrails", "UpdateILBSLOGuardrails", 412, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return UpdateILBSLOGuardrails412ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/policy/ilb/guardrails", "UpdateILBSLOGuardrails", 428, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return UpdateILBSLOGuardrails428ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/policy/ilb/guardrails", "UpdateILBSLOGuardrails", 503, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return UpdateILBSLOGuardrails503ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/policy/ilb/guardrails", "UpdateILBSLOGuardrails", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return UpdateILBSLOGuardrailsdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"POST", "/v1/control/policy/ilb/promote", "PromoteShadowILBPolicy", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PromoteShadowILBPolicy200JSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/policy/ilb/promote", "PromoteShadowILBPolicy", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PromoteShadowILBPolicy400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/policy/ilb/promote", "PromoteShadowILBPolicy", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PromoteShadowILBPolicy401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/policy/ilb/promote", "PromoteShadowILBPolicy", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PromoteShadowILBPolicy403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/policy/ilb/promote", "PromoteShadowILBPolicy", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PromoteShadowILBPolicy404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/policy/ilb/promote", "PromoteShadowILBPolicy", 409, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PromoteShadowILBPolicy409ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/policy/ilb/promote", "PromoteShadowILBPolicy", 412, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PromoteShadowILBPolicy412ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/policy/ilb/promote", "PromoteShadowILBPolicy", 428, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PromoteShadowILBPolicy428ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/policy/ilb/promote", "PromoteShadowILBPolicy", 503, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PromoteShadowILBPolicy503ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/policy/ilb/promote", "PromoteShadowILBPolicy", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PromoteShadowILBPolicydefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"POST", "/v1/control/policy/ilb/rollback", "RollbackILBPolicy", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RollbackILBPolicy200JSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/policy/ilb/rollback", "RollbackILBPolicy", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RollbackILBPolicy400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/policy/ilb/rollback", "RollbackILBPolicy", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RollbackILBPolicy401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/policy/ilb/rollback", "RollbackILBPolicy", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RollbackILBPolicy403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/policy/ilb/rollback", "RollbackILBPolicy", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RollbackILBPolicy404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/policy/ilb/rollback", "RollbackILBPolicy", 409, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RollbackILBPolicy409ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/policy/ilb/rollback", "RollbackILBPolicy", 412, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RollbackILBPolicy412ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/policy/ilb/rollback", "RollbackILBPolicy", 428, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RollbackILBPolicy428ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/policy/ilb/rollback", "RollbackILBPolicy", 503, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RollbackILBPolicy503ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/policy/ilb/rollback", "RollbackILBPolicy", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RollbackILBPolicydefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"PUT", "/v1/control/policy/ilb/shadow", "StageShadowILBPolicy", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return StageShadowILBPolicy200JSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/policy/ilb/shadow", "StageShadowILBPolicy", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return StageShadowILBPolicy400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/policy/ilb/shadow", "StageShadowILBPolicy", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return StageShadowILBPolicy401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/policy/ilb/shadow", "StageShadowILBPolicy", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return StageShadowILBPolicy403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/policy/ilb/shadow", "StageShadowILBPolicy", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return StageShadowILBPolicy404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/policy/ilb/shadow", "StageShadowILBPolicy", 412, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return StageShadowILBPolicy412ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/policy/ilb/shadow", "StageShadowILBPolicy", 422, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return StageShadowILBPolicy422ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/policy/ilb/shadow", "StageShadowILBPolicy", 428, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return StageShadowILBPolicy428ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/policy/ilb/shadow", "StageShadowILBPolicy", 503, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return StageShadowILBPolicy503ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"PUT", "/v1/control/policy/ilb/shadow", "StageShadowILBPolicy", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return StageShadowILBPolicydefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
 			}
 		}},
 		{"GET", "/v1/control/pools", "ListPool", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
@@ -5428,6 +5721,20 @@ func TestStrictTransportRejectsInvalidRequests(t *testing.T) {
 		{"PutPlatformPolicy/malformed_json", "PUT", "/v1/control/policy", "{", "", ""},
 		{"PutPlatformPolicy/duplicate_If-Match", "PUT", "/v1/control/policy", "{}", "If-Match", ""},
 		{"PutPlatformPolicy/missing_If-Match", "PUT", "/v1/control/policy", "{}", "", "If-Match"},
+		{"StageShadowILBPolicy/malformed_json", "PUT", "/v1/control/policy/ilb/shadow", "{", "", ""},
+		{"StageShadowILBPolicy/duplicate_If-Match", "PUT", "/v1/control/policy/ilb/shadow", "{}", "If-Match", ""},
+		{"StageShadowILBPolicy/missing_If-Match", "PUT", "/v1/control/policy/ilb/shadow", "{}", "", "If-Match"},
+		{"ConfigureILBCanary/malformed_json", "PUT", "/v1/control/policy/ilb/canary", "{", "", ""},
+		{"ConfigureILBCanary/duplicate_If-Match", "PUT", "/v1/control/policy/ilb/canary", "{}", "If-Match", ""},
+		{"ConfigureILBCanary/missing_If-Match", "PUT", "/v1/control/policy/ilb/canary", "{}", "", "If-Match"},
+		{"UpdateILBSLOGuardrails/malformed_json", "PUT", "/v1/control/policy/ilb/guardrails", "{", "", ""},
+		{"UpdateILBSLOGuardrails/duplicate_If-Match", "PUT", "/v1/control/policy/ilb/guardrails", "{}", "If-Match", ""},
+		{"UpdateILBSLOGuardrails/missing_If-Match", "PUT", "/v1/control/policy/ilb/guardrails", "{}", "", "If-Match"},
+		{"PromoteShadowILBPolicy/malformed_json", "POST", "/v1/control/policy/ilb/promote", "{", "", ""},
+		{"PromoteShadowILBPolicy/duplicate_If-Match", "POST", "/v1/control/policy/ilb/promote", "{}", "If-Match", ""},
+		{"PromoteShadowILBPolicy/missing_If-Match", "POST", "/v1/control/policy/ilb/promote", "{}", "", "If-Match"},
+		{"RollbackILBPolicy/duplicate_If-Match", "POST", "/v1/control/policy/ilb/rollback", "{}", "If-Match", ""},
+		{"RollbackILBPolicy/missing_If-Match", "POST", "/v1/control/policy/ilb/rollback", "{}", "", "If-Match"},
 		{"DeleteSchema/duplicate_If-Match", "DELETE", "/v1/control/schemas/m0", "{}", "If-Match", ""},
 		{"DeleteSchema/missing_If-Match", "DELETE", "/v1/control/schemas/m0", "{}", "", "If-Match"},
 		{"PutSchema/malformed_json", "PUT", "/v1/control/schemas/m0", "{", "", ""},

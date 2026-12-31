@@ -16,6 +16,7 @@ import (
 	"github.com/lestrrat-go/jwx/v4/jwt"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	pkgauth "github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 )
 
 func signedNodeTestJWT(t *testing.T, priv ed25519.PrivateKey, subject string, ttl time.Duration) string {
@@ -183,7 +184,7 @@ func TestServerPlaneAuthenticatorsEnforceDPoP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	jkt, err := auth.JWKThumbprint(dpopKey.Public())
+	jkt, err := pkgauth.JWKThumbprint(dpopKey.Public())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +206,7 @@ func TestServerPlaneAuthenticatorsEnforceDPoP(t *testing.T) {
 
 	// Valid DPoP succeeds on control plane, then replay fails.
 	const ctrlURL = "https://orchestra.chefgroep.online/v1/control/pools"
-	ctrlProof, err := auth.SignDPoPProof(dpopKey, http.MethodGet, ctrlURL, boundJWT, "", now, rand.Reader)
+	ctrlProof, err := pkgauth.SignDPoPProof(dpopKey, http.MethodGet, ctrlURL, boundJWT, "", now, rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +227,7 @@ func TestServerPlaneAuthenticatorsEnforceDPoP(t *testing.T) {
 
 	// Valid DPoP succeeds on node plane, Bearer fails with 401.
 	const nodeURL = "https://orchestra.chefgroep.online/v1/node/sys_01JTEST/heartbeat"
-	nodeProof, err := auth.SignDPoPProof(dpopKey, http.MethodPost, nodeURL, boundJWT, "", now, rand.Reader)
+	nodeProof, err := pkgauth.SignDPoPProof(dpopKey, http.MethodPost, nodeURL, boundJWT, "", now, rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +258,7 @@ func TestDPoPVerifierTrustProxyHeadersEnvOverride(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	jkt, err := auth.JWKThumbprint(dpopKey.Public())
+	jkt, err := pkgauth.JWKThumbprint(dpopKey.Public())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,7 +269,7 @@ func TestDPoPVerifierTrustProxyHeadersEnvOverride(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "http://10.0.0.5:8080/v1/control/pools", nil)
 		req.Header.Set("X-Forwarded-Proto", "https")
 		req.Header.Set("X-Forwarded-Host", "orchestra.chefgroep.online")
-		proof, signErr := auth.SignDPoPProof(dpopKey, http.MethodGet, "https://orchestra.chefgroep.online/v1/control/pools", accessTok, "", now, rand.Reader)
+		proof, signErr := pkgauth.SignDPoPProof(dpopKey, http.MethodGet, "https://orchestra.chefgroep.online/v1/control/pools", accessTok, "", now, rand.Reader)
 		if signErr != nil {
 			t.Fatal(signErr)
 		}

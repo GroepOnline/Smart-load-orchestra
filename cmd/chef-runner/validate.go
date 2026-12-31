@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime"
+	"github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 )
 
 func loadAttemptCLIInput(fs *flag.FlagSet, stdin io.Reader,

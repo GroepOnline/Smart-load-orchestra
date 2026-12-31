@@ -7,13 +7,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	sysclock "github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"io"
-	"math"
 	"net/url"
 	"strings"
 	"sync"
 	"time"
+
+	sysclock "github.com/GroepOnline/Smart-load-orchestra/internal/clock"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/tokenlifecycle"
+	pkgauth "github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 )
 
 // SessionTokenSourceConfig configures a SessionTokenSource backed by a
@@ -25,7 +27,7 @@ type SessionTokenSourceConfig struct {
 	Timeout     time.Duration
 	Component   string
 	Version     string
-	Client      Doer
+	Client      pkgauth.Doer
 	Clock       func() time.Time
 	Rand        io.Reader
 	DPoPKeyFile string
@@ -40,19 +42,20 @@ type SessionTokenSource struct {
 	key                string
 	refreshSkew        time.Duration
 	timeout            time.Duration
-	client             Doer
+	client             pkgauth.Doer
 	clock              func() time.Time
 	rng                io.Reader
 	dpopKeyFile        string
 	explicitDPoPSigner crypto.Signer
+
+	flight  tokenlifecycle.SingleFlight
+	secrets *tokenlifecycle.SecretRing
 
 	mu                     sync.Mutex
 	cached                 *SessionCredentials
 	refreshAt              time.Time
 	persistPending         bool
 	invalidatedAccessToken string
-	inFlight               *tokenFlight
-	recentSecrets          []string
 	dpopSigner             crypto.Signer
 	dpopThumbprint         string
 	tokenDPoPNonce         string
@@ -70,7 +73,7 @@ func NewSessionTokenSource(cfg SessionTokenSourceConfig) (*SessionTokenSource, e
 	if err != nil {
 		return nil, err
 	}
-	client, err := resolveTokenHTTPClient(OAuthTokenSourceConfig{
+	client, err := resolveTokenHTTPClient(pkgauth.OAuthTokenSourceConfig{
 		Client:    cfg.Client,
 		Component: cfg.Component,
 		Version:   cfg.Version,
@@ -79,7 +82,7 @@ func NewSessionTokenSource(cfg SessionTokenSourceConfig) (*SessionTokenSource, e
 		return nil, err
 	}
 	if cfg.DPoPSigner != nil {
-		if _, err := JWKThumbprint(cfg.DPoPSigner.Public()); err != nil {
+		if _, err := pkgauth.JWKThumbprint(cfg.DPoPSigner.Public()); err != nil {
 			return nil, err
 		}
 	}
@@ -105,44 +108,31 @@ func NewSessionTokenSource(cfg SessionTokenSourceConfig) (*SessionTokenSource, e
 		rng:                rng,
 		dpopKeyFile:        strings.TrimSpace(cfg.DPoPKeyFile),
 		explicitDPoPSigner: cfg.DPoPSigner,
+		secrets:            tokenlifecycle.NewSecretRing(maxRecentSessionSecrets),
 	}, nil
 }
 
 // Token returns a valid access token from the stored session, refreshing via
 // refresh_token when expired or invalidated.
 func (s *SessionTokenSource) Token(ctx context.Context) (string, error) {
-	now := s.clock()
-	s.mu.Lock()
-	if s.cached != nil && !s.persistPending && s.cached.AccessToken != "" && now.Before(s.refreshAt) {
-		tok := s.cached.AccessToken
-		s.mu.Unlock()
+	if tok, ok := s.cachedAccessToken(s.clock()); ok {
 		return tok, nil
 	}
-	if s.inFlight != nil {
-		flight := s.inFlight
-		s.mu.Unlock()
-		return waitTokenFlight(ctx, flight)
-	}
-	flight := &tokenFlight{done: make(chan struct{})}
-	s.inFlight = flight
-	s.mu.Unlock()
-
-	go s.runFlight(ctx, flight)
-	return waitTokenFlight(ctx, flight)
+	return s.flight.Do(ctx, s.timeout, func(opCtx context.Context) (string, error) {
+		if tok, ok := s.cachedAccessToken(s.clock()); ok {
+			return tok, nil
+		}
+		return s.loadOrRefresh(opCtx)
+	})
 }
 
-func (s *SessionTokenSource) runFlight(callerCtx context.Context, flight *tokenFlight) {
-	opCtx, cancel := context.WithTimeout(context.WithoutCancel(callerCtx), s.timeout)
-	defer cancel()
-
-	tok, err := s.loadOrRefresh(opCtx)
-
+func (s *SessionTokenSource) cachedAccessToken(now time.Time) (string, bool) {
 	s.mu.Lock()
-	flight.token = tok
-	flight.err = err
-	s.inFlight = nil
-	close(flight.done)
-	s.mu.Unlock()
+	defer s.mu.Unlock()
+	if s.cached != nil && !s.persistPending && s.cached.AccessToken != "" && now.Before(s.refreshAt) {
+		return s.cached.AccessToken, true
+	}
+	return "", false
 }
 
 func (s *SessionTokenSource) loadOrRefresh(ctx context.Context) (string, error) {
@@ -182,7 +172,7 @@ func (s *SessionTokenSource) loadOrRefresh(ctx context.Context) (string, error) 
 		thumbprint = ""
 	}
 	cachedCopy := *refreshed
-	nextRefreshAt := s.computeRefreshAt(s.clock(), refreshed.ExpiresAt)
+	nextRefreshAt := tokenlifecycle.ComputeRefreshAt(s.clock(), refreshed.ExpiresAt, s.refreshSkew)
 	s.mu.Lock()
 	s.cached = &cachedCopy
 	s.refreshAt = nextRefreshAt
@@ -190,10 +180,10 @@ func (s *SessionTokenSource) loadOrRefresh(ctx context.Context) (string, error) 
 	s.invalidatedAccessToken = ""
 	s.dpopSigner = signer
 	s.dpopThumbprint = thumbprint
-	s.recordSecretLocked(refreshed.AccessToken)
-	s.recordSecretLocked(refreshed.RefreshToken)
-	s.recordSecretLocked(refreshed.DPoPPrivateKey)
 	s.mu.Unlock()
+	s.secrets.Record(refreshed.AccessToken)
+	s.secrets.Record(refreshed.RefreshToken)
+	s.secrets.Record(refreshed.DPoPPrivateKey)
 	if err := s.store.Save(ctx, s.key, refreshed); err != nil {
 		return "", fmt.Errorf("auth: persist refreshed session: %s", s.redactAll(err.Error(), refreshed.AccessToken, refreshed.RefreshToken, refreshed.DPoPPrivateKey))
 	}
@@ -226,17 +216,15 @@ func (s *SessionTokenSource) loadCurrentSession(ctx context.Context) (*SessionCr
 		return nil, false, err
 	}
 	copied := *loaded
-	s.mu.Lock()
-	s.recordSecretLocked(copied.AccessToken)
-	s.recordSecretLocked(copied.RefreshToken)
-	s.recordSecretLocked(copied.DPoPPrivateKey)
-	s.mu.Unlock()
+	s.secrets.Record(copied.AccessToken)
+	s.secrets.Record(copied.RefreshToken)
+	s.secrets.Record(copied.DPoPPrivateKey)
 	return &copied, false, nil
 }
 
 func (s *SessionTokenSource) tryUseCurrentSession(current *SessionCredentials, signer crypto.Signer, thumbprint string) (string, bool) {
 	now := s.clock()
-	refreshAt := s.computeRefreshAt(now, current.ExpiresAt)
+	refreshAt := tokenlifecycle.ComputeRefreshAt(now, current.ExpiresAt, s.refreshSkew)
 	if current.AccessToken == "" || !now.Before(refreshAt) {
 		return "", false
 	}
@@ -253,24 +241,6 @@ func (s *SessionTokenSource) tryUseCurrentSession(current *SessionCredentials, s
 	s.dpopThumbprint = thumbprint
 	s.mu.Unlock()
 	return current.AccessToken, true
-}
-
-func (s *SessionTokenSource) computeRefreshAt(now, expiresAt time.Time) time.Time {
-	if expiresAt.IsZero() {
-		return now
-	}
-	ttl := expiresAt.Sub(now)
-	if ttl <= 0 {
-		return now
-	}
-	lead := s.refreshSkew
-	if lead <= 0 {
-		lead = min(defaultRefreshLeadCap, ttl/5)
-	}
-	if lead >= ttl {
-		return now
-	}
-	return expiresAt.Add(-lead)
 }
 
 type interactiveTokenResponse struct {
@@ -331,7 +301,7 @@ func (s *SessionTokenSource) buildRefreshRequest(current *SessionCredentials) (s
 		return "", nil, errors.New("auth: stored session issuer does not match credential key")
 	}
 	tokenURL := s.key + "/oauth/token"
-	if err := validateTokenEndpointURL(tokenURL); err != nil {
+	if err := tokenlifecycle.ValidateEndpointURL(tokenURL); err != nil {
 		return "", nil, err
 	}
 	form := url.Values{
@@ -377,7 +347,7 @@ func (s *SessionTokenSource) buildRefreshedCredentials(
 		AccessToken:  strings.TrimSpace(parsed.AccessToken),
 		RefreshToken: refreshTok,
 		TokenType:    tokenType,
-		ExpiresAt:    s.clock().UTC().Add(clampExpiresIn(parsed.ExpiresIn)),
+		ExpiresAt:    s.clock().UTC().Add(tokenlifecycle.ClampExpiresIn(parsed.ExpiresIn)),
 		Scope:        scope,
 		Resource:     current.Resource,
 	}
@@ -420,34 +390,17 @@ func (s *SessionTokenSource) Invalidate(staleToken string) bool {
 
 // Redact replaces all observed access and refresh tokens in text with [redacted].
 func (s *SessionTokenSource) Redact(text string) string {
-	s.mu.Lock()
-	secrets := append([]string(nil), s.recentSecrets...)
-	s.mu.Unlock()
-	return redactValues(text, secrets...)
+	return s.RedactWithExtra(text)
+}
+
+// RedactWithExtra replaces all observed access and refresh tokens plus any
+// extra secrets in text with [redacted] in a single pass.
+func (s *SessionTokenSource) RedactWithExtra(text string, extra ...string) string {
+	return s.secrets.Redact(text, extra...)
 }
 
 func (s *SessionTokenSource) redactAll(text string, extra ...string) string {
-	return redactValues(s.Redact(text), extra...)
-}
-
-func (s *SessionTokenSource) recordSecretLocked(secret string) {
-	if secret == "" {
-		return
-	}
-	for i, existing := range s.recentSecrets {
-		if existing == secret {
-			// Move to most-recent position so active tokens are never evicted.
-			copy(s.recentSecrets[i:], s.recentSecrets[i+1:])
-			s.recentSecrets[len(s.recentSecrets)-1] = secret
-			return
-		}
-	}
-	if len(s.recentSecrets) >= maxRecentSessionSecrets {
-		copy(s.recentSecrets, s.recentSecrets[1:])
-		s.recentSecrets[len(s.recentSecrets)-1] = secret
-		return
-	}
-	s.recentSecrets = append(s.recentSecrets, secret)
+	return s.RedactWithExtra(text, extra...)
 }
 
 func parseInteractiveTokenResponse(statusCode int, raw []byte, redact func(string, ...string) string) (*interactiveTokenResponse, error) {
@@ -474,12 +427,4 @@ func parseInteractiveTokenResponse(statusCode int, raw []byte, redact func(strin
 		return nil, errors.New("auth: oauth token response missing positive expires_in")
 	}
 	return &parsed, nil
-}
-
-func clampExpiresIn(seconds int64) time.Duration {
-	const maxExpiresInSeconds = math.MaxInt64 / int64(time.Second)
-	if seconds > maxExpiresInSeconds {
-		return time.Duration(maxExpiresInSeconds) * time.Second
-	}
-	return time.Duration(seconds) * time.Second
 }

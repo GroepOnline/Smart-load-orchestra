@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime"
+	"github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 )
 
 func TestRunnerCredentialPathsAndSandboxCLIBinding(t *testing.T) {

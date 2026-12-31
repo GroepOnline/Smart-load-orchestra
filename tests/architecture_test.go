@@ -206,10 +206,7 @@ func TestUserAgentEnforcement(t *testing.T) {
 		"outbound HTTP must use the User-Agent transport: Client")
 }
 
-func outboundClients(path string, file *ast.File) []string {
-	if strings.HasSuffix(path, "/internal/httpclient/transport.go") {
-		return nil
-	}
+func outboundClients(_ string, file *ast.File) []string {
 	imports := map[string]string{}
 	for _, item := range file.Imports {
 		name, err := strconv.Unquote(item.Path.Value)
