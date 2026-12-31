@@ -244,24 +244,18 @@ type ArtifactInput struct {
 	Required bool   `json:"required,omitempty"`
 }
 
-// JobDependency declares one upstream job dependency edge.
-type JobDependency struct {
-	JobID          string          `json:"job_id"`
-	AllowFailure   bool            `json:"allow_failure,omitempty"`
-	ArtifactInputs []ArtifactInput `json:"artifact_inputs,omitempty"`
-}
-
-// Job is a unit of ephemeral work (job_).
+// Job is a unit of ephemeral work or a control-plane DAG node (job_).
 type Job struct {
 	Envelope
+	Kind              JobKind         `json:"kind,omitempty"`
 	TenantID          string          `json:"tenant_id"`
-	PoolID            string          `json:"pool_id"`
-	SourceID          string          `json:"source_id"`
-	ProfileID         string          `json:"profile_id"`
+	PoolID            string          `json:"pool_id,omitempty"`
+	SourceID          string          `json:"source_id,omitempty"`
+	ProfileID         string          `json:"profile_id,omitempty"`
 	Priority          int64           `json:"priority"`
 	TrustTier         string          `json:"trust_tier"`
-	HandoffMode       HandoffMode     `json:"handoff_mode"`
-	EstimatedUnits    int64           `json:"estimated_units"`
+	HandoffMode       HandoffMode     `json:"handoff_mode,omitempty"`
+	EstimatedUnits    int64           `json:"estimated_units,omitempty"`
 	ResourcesOverride *Resources      `json:"resources_override,omitempty"`
 	IdempotencyKey    string          `json:"idempotency_key"`
 	BudgetID          *string         `json:"budget_id,omitempty"`

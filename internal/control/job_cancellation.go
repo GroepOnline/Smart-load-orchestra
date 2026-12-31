@@ -10,10 +10,15 @@ func (s *jobLifecycleService) syncCancelledJobProjection(ctx context.Context, pr
 	if next.State != domain.JobCancelled {
 		return nil
 	}
-	if _, err := s.svc.deps.Aux.RemovePoolBacklog(ctx, next.PoolID, next.ID, next.TenantID); err != nil {
-		return translateError(err)
+	if next.IsApprovalGate() {
+		return s.svc.invalidateApprovalGatePendingApproval(ctx, next.ID)
 	}
-	if s.svc.deps.Attempts == nil {
+	if next.PoolID != "" {
+		if _, err := s.svc.deps.Aux.RemovePoolBacklog(ctx, next.PoolID, next.ID, next.TenantID); err != nil {
+			return translateError(err)
+		}
+	}
+	if s.svc.deps.Attempts == nil || next.PoolID == "" {
 		return nil
 	}
 	var attID string

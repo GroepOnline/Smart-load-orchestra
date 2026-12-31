@@ -168,6 +168,13 @@
                 "maxLength": 64,
                 "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
               },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "workload",
+                  "approval_gate"
+                ]
+              },
               "tenant_id": {
                 "type": "string",
                 "minLength": 1
@@ -285,13 +292,8 @@
             "required": [
               "step_id",
               "tenant_id",
-              "pool_id",
-              "source_id",
-              "profile_id",
               "priority",
-              "trust_tier",
-              "handoff_mode",
-              "estimated_units"
+              "trust_tier"
             ],
             "additionalProperties": false
           }

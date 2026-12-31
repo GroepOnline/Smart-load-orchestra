@@ -59,6 +59,9 @@ func (s *jobLifecycleService) PutJob(ctx context.Context, id string, opts Mutate
 	if err := validateJobTrustTierImmutable(prev, j); err != nil {
 		return zero, 0, err
 	}
+	if err := validateJobKindImmutable(prev, j); err != nil {
+		return zero, 0, err
+	}
 	j.ID = id
 	j.SchemaVersion = domain.SchemaV1
 	j.Revision = curRev + 1
@@ -84,7 +87,7 @@ func (s *jobLifecycleService) DeleteJob(ctx context.Context, id string, opts Mut
 
 func jobCancellableActive(state domain.JobState) bool {
 	switch state {
-	case domain.JobQueued, domain.JobDispatching, domain.JobRunning, domain.JobReconciling:
+	case domain.JobQueued, domain.JobAwaitingApproval, domain.JobDispatching, domain.JobRunning, domain.JobReconciling:
 		return true
 	default:
 		return false

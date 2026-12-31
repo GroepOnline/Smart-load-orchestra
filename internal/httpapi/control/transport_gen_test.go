@@ -5718,6 +5718,9 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !DlqReplay.Valid() {
 		t.Errorf("DlqReplay should be valid")
 	}
+	if !JobApprovalGate.Valid() {
+		t.Errorf("JobApprovalGate should be valid")
+	}
 	if !SystemsDelete.Valid() {
 		t.Errorf("SystemsDelete should be valid")
 	}
@@ -5783,6 +5786,9 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if BulkJobFilterState("m0-invalid").Valid() {
 		t.Errorf("invalid BulkJobFilterState should be rejected")
+	}
+	if !BulkJobFilterStateAwaitingApproval.Valid() {
+		t.Errorf("BulkJobFilterStateAwaitingApproval should be valid")
 	}
 	if !BulkJobFilterStateCancelled.Valid() {
 		t.Errorf("BulkJobFilterStateCancelled should be valid")
@@ -6021,6 +6027,15 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !EventTriggerWorkflowTemplateStepsHandoffModeJitEphemeral.Valid() {
 		t.Errorf("EventTriggerWorkflowTemplateStepsHandoffModeJitEphemeral should be valid")
 	}
+	if EventTriggerWorkflowTemplateStepsKind("m0-invalid").Valid() {
+		t.Errorf("invalid EventTriggerWorkflowTemplateStepsKind should be rejected")
+	}
+	if !EventTriggerWorkflowTemplateStepsKindApprovalGate.Valid() {
+		t.Errorf("EventTriggerWorkflowTemplateStepsKindApprovalGate should be valid")
+	}
+	if !EventTriggerWorkflowTemplateStepsKindWorkload.Valid() {
+		t.Errorf("EventTriggerWorkflowTemplateStepsKindWorkload should be valid")
+	}
 	if ExclusiveLeaseSchemaVersion("m0-invalid").Valid() {
 		t.Errorf("invalid ExclusiveLeaseSchemaVersion should be rejected")
 	}
@@ -6171,6 +6186,15 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !JobImpactToolchainRequirementsToolchainUv.Valid() {
 		t.Errorf("JobImpactToolchainRequirementsToolchainUv should be valid")
 	}
+	if JobKind("m0-invalid").Valid() {
+		t.Errorf("invalid JobKind should be rejected")
+	}
+	if !JobKindApprovalGate.Valid() {
+		t.Errorf("JobKindApprovalGate should be valid")
+	}
+	if !JobKindWorkload.Valid() {
+		t.Errorf("JobKindWorkload should be valid")
+	}
 	if JobSchemaVersion("m0-invalid").Valid() {
 		t.Errorf("invalid JobSchemaVersion should be rejected")
 	}
@@ -6179,6 +6203,9 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if JobState("m0-invalid").Valid() {
 		t.Errorf("invalid JobState should be rejected")
+	}
+	if !JobStateAwaitingApproval.Valid() {
+		t.Errorf("JobStateAwaitingApproval should be valid")
 	}
 	if !JobStateCancelled.Valid() {
 		t.Errorf("JobStateCancelled should be valid")
@@ -6339,11 +6366,29 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !JobAdmissionImpactToolchainRequirementsToolchainUv.Valid() {
 		t.Errorf("JobAdmissionImpactToolchainRequirementsToolchainUv should be valid")
 	}
+	if JobAdmissionKind("m0-invalid").Valid() {
+		t.Errorf("invalid JobAdmissionKind should be rejected")
+	}
+	if !JobAdmissionKindApprovalGate.Valid() {
+		t.Errorf("JobAdmissionKindApprovalGate should be valid")
+	}
+	if !JobAdmissionKindWorkload.Valid() {
+		t.Errorf("JobAdmissionKindWorkload should be valid")
+	}
 	if JobAdmissionState("m0-invalid").Valid() {
 		t.Errorf("invalid JobAdmissionState should be rejected")
 	}
 	if !JobAdmissionStateQueued.Valid() {
 		t.Errorf("JobAdmissionStateQueued should be valid")
+	}
+	if JobBatchItemKind("m0-invalid").Valid() {
+		t.Errorf("invalid JobBatchItemKind should be rejected")
+	}
+	if !JobBatchItemKindApprovalGate.Valid() {
+		t.Errorf("JobBatchItemKindApprovalGate should be valid")
+	}
+	if !JobBatchItemKindWorkload.Valid() {
+		t.Errorf("JobBatchItemKindWorkload should be valid")
 	}
 	if PlatformPolicyDedupePolicy("m0-invalid").Valid() {
 		t.Errorf("invalid PlatformPolicyDedupePolicy should be rejected")
@@ -6651,6 +6696,15 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !ScheduleWorkflowTemplateStepsHandoffModeJitEphemeral.Valid() {
 		t.Errorf("ScheduleWorkflowTemplateStepsHandoffModeJitEphemeral should be valid")
 	}
+	if ScheduleWorkflowTemplateStepsKind("m0-invalid").Valid() {
+		t.Errorf("invalid ScheduleWorkflowTemplateStepsKind should be rejected")
+	}
+	if !ScheduleWorkflowTemplateStepsKindApprovalGate.Valid() {
+		t.Errorf("ScheduleWorkflowTemplateStepsKindApprovalGate should be valid")
+	}
+	if !ScheduleWorkflowTemplateStepsKindWorkload.Valid() {
+		t.Errorf("ScheduleWorkflowTemplateStepsKindWorkload should be valid")
+	}
 	if ScheduleBackfillRequestOverlapPolicy("m0-invalid").Valid() {
 		t.Errorf("invalid ScheduleBackfillRequestOverlapPolicy should be rejected")
 	}
@@ -6830,6 +6884,9 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if ListJobParamsState("m0-invalid").Valid() {
 		t.Errorf("invalid ListJobParamsState should be rejected")
+	}
+	if !ListJobStateAwaitingApproval.Valid() {
+		t.Errorf("ListJobStateAwaitingApproval should be valid")
 	}
 	if !ListJobStateCancelled.Valid() {
 		t.Errorf("ListJobStateCancelled should be valid")

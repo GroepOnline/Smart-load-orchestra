@@ -28,6 +28,7 @@ type JobBatchDependency struct {
 // JobBatchItem describes a single job node in a CreateJobBatch request.
 type JobBatchItem struct {
 	Key       string               `json:"key"`
+	Kind      domain.JobKind       `json:"kind,omitempty"`
 	Job       domain.Job           `json:"job"`
 	DependsOn []JobBatchDependency `json:"depends_on,omitempty"`
 }
@@ -167,6 +168,9 @@ func (s *Service) prepareJobBatchItems(ctx context.Context, opts MutateOptions, 
 	prepared := make([]preparedBatchItem, 0, len(ordered))
 	for _, item := range ordered {
 		job := item.Job
+		if job.Kind == "" && item.Kind != "" {
+			job.Kind = item.Kind
+		}
 		job.ID = idByKey[item.Key]
 		job.SchemaVersion = domain.SchemaV1
 		job.Revision = 1
@@ -309,8 +313,10 @@ func (s *Service) recoverJobBatchOutcome(ctx context.Context, opts MutateOptions
 func (s *Service) finalizeJobBatch(ctx context.Context, opts MutateOptions, assignedID string, prepared []preparedBatchItem, policy domain.PlatformPolicy) error {
 	now := s.nowUTC()
 	for _, item := range prepared {
-		if err := s.deps.Aux.MarkPoolJobMeta(ctx, item.job.PoolID, item.job.ID); err != nil {
-			return translateError(err)
+		if item.job.PoolID != "" {
+			if err := s.deps.Aux.MarkPoolJobMeta(ctx, item.job.PoolID, item.job.ID); err != nil {
+				return translateError(err)
+			}
 		}
 		eventID := deterministicEventID("control-saga-event-v1", idempotencyTenant(opts), "create:job-batch", assignedID, item.key, opts.IdempotencyKey)
 		impactDecision := newImpactDedupeDecision(item.job, now, policy.DedupePolicy)

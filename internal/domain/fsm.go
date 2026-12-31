@@ -16,14 +16,15 @@ type (
 )
 
 const (
-	JobDispatch  JobEvent = "dispatch"
-	JobAccept    JobEvent = "accept"
-	JobRequeue   JobEvent = "requeue"
-	JobLoseLease JobEvent = "lose_lease"
-	JobResume    JobEvent = "resume"
-	JobSucceed   JobEvent = "succeed"
-	JobFail      JobEvent = "fail"
-	JobCancel    JobEvent = "cancel"
+	JobDispatch      JobEvent = "dispatch"
+	JobAwaitApproval JobEvent = "await_approval"
+	JobAccept        JobEvent = "accept"
+	JobRequeue       JobEvent = "requeue"
+	JobLoseLease     JobEvent = "lose_lease"
+	JobResume        JobEvent = "resume"
+	JobSucceed       JobEvent = "succeed"
+	JobFail          JobEvent = "fail"
+	JobCancel        JobEvent = "cancel"
 )
 
 const (
@@ -114,7 +115,10 @@ var JobFSM = newStateMachine(
 	[]string{string(JobSucceeded), string(JobFailed), string(JobCancelled)},
 	[]fsmEdge{
 		{string(JobQueued), string(JobDispatch), string(JobDispatching)},
+		{string(JobQueued), string(JobAwaitApproval), string(JobAwaitingApproval)},
 		{string(JobQueued), string(JobCancel), string(JobCancelled)},
+		{string(JobAwaitingApproval), string(JobSucceed), string(JobSucceeded)},
+		{string(JobAwaitingApproval), string(JobCancel), string(JobCancelled)},
 		{string(JobDispatching), string(JobAccept), string(JobRunning)},
 		{string(JobDispatching), string(JobRequeue), string(JobQueued)},
 		{string(JobDispatching), string(JobFail), string(JobFailed)},

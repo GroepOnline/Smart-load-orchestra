@@ -99,13 +99,23 @@ func (s *approvalService) executeApprovalDecision(
 	if cur.Consumption != nil {
 		return out, beforeSideEffects(conflict(ErrCodeStateConflict, "approval has already been consumed", nil))
 	}
+	if err := s.svc.validateApprovalGateDecision(ctx, cur); err != nil {
+		return out, beforeSideEffects(err)
+	}
 	if err := cur.Apply(event); err != nil {
 		return out, beforeSideEffects(translateError(err))
 	}
+	now := s.svc.nowUTC()
 	reviewer := opts.Reviewer
 	cur.Reviewer = &reviewer
+	if cur.Action == domain.ApprovalJobGate && event == domain.DecisionApprove {
+		cur.Consumption = &domain.ApprovalConsumption{
+			Token:      approvalGateConsumptionToken(cur.ID, cur.ResourceID, opts.IdempotencyKey),
+			ConsumedAt: now,
+		}
+	}
 	cur.Revision = curRev + 1
-	cur.UpdatedAt = s.svc.nowUTC()
+	cur.UpdatedAt = now
 	raw, err := json.Marshal(cur)
 	if err != nil {
 		return out, beforeSideEffects(err)
@@ -143,24 +153,24 @@ func (s *approvalService) commitApprovalDecision(
 	if _, err := store.SaveWithJournal(ctx, domain.KindApproval, raw, curRev, ev.ID, journal, s.svc.cfg.MutationJournalTTL, lifecycle); err != nil {
 		return translateError(err)
 	}
-	return s.svc.finalizeApprovalDecision(ctx, store, ev, id, cur.Status)
+	return s.svc.finalizeApprovalDecision(ctx, store, ev, cur)
 }
 
 func (s *approvalService) finalizeApprovalDecision(
 	ctx context.Context,
 	store mutationJournalEntityStore,
 	ev domain.Event,
-	id string,
-	status domain.ApprovalStatus,
+	approval domain.Approval,
 ) error {
-	syncErr := s.svc.syncApprovalStatusIndex(ctx, id, status)
+	syncErr := s.svc.syncApprovalStatusIndex(ctx, approval.ID, approval.Status)
+	gateErr := s.svc.reconcileApprovalGateJobDecision(ctx, approval)
 	if err := s.svc.appendEvent(ctx, ev); err != nil {
 		return err
 	}
-	if syncErr != nil {
+	if syncErr != nil || gateErr != nil {
 		// The approval decision is already committed and durably journaled.
 		// Leave the mutation journal pending so ReplayEntityMutationJournal
-		// reconciles the secondary status index once storage recovers.
+		// reconciles secondary indexes and gate job state once storage recovers.
 		return nil //nolint:nilerr // journal remains pending for replay reconciliation
 	}
 	pending, err := store.EntityJournalPending(ctx, domain.KindApproval, ev.ID)
@@ -202,7 +212,7 @@ func (s *approvalService) recoverApprovalDecision(
 			return out, false, err
 		}
 		ev := s.svc.approvalDecisionEvent(opts, event, cur)
-		if err := s.svc.finalizeApprovalDecision(ctx, store, ev, id, cur.Status); err != nil {
+		if err := s.svc.finalizeApprovalDecision(ctx, store, ev, cur); err != nil {
 			return out, false, err
 		}
 	}

@@ -218,6 +218,17 @@ func (s *jobAdmissionService) dispatchOrDeferAcceptedJob(ctx context.Context, jo
 	if err != nil || !depsSatisfied {
 		return err
 	}
+	if job.IsApprovalGate() {
+		if _, err := s.svc.activateApprovalGate(ctx, job); err != nil {
+			return err
+		}
+		if len(job.DependsOn) > 0 {
+			if _, err := s.svc.deps.Aux.PruneWaitingDependentJob(ctx, job.ID, jobDependencyUpstreamIDs(job.DependsOn), true); err != nil {
+				return translateError(err)
+			}
+		}
+		return nil
+	}
 	allowed, err := s.svc.workflowConcurrencyDispatchAllowed(ctx, job)
 	if err != nil || !allowed {
 		return err
@@ -250,8 +261,10 @@ func (s *jobAdmissionService) persistAdmittedJob(ctx context.Context, raw json.R
 		return err
 	}
 	s.svc.activateSupersededJobCancellations(ctx, superseded)
-	if err := s.svc.deps.Aux.MarkPoolJobMeta(ctx, job.PoolID, job.ID); err != nil {
-		return translateError(err)
+	if job.PoolID != "" {
+		if err := s.svc.deps.Aux.MarkPoolJobMeta(ctx, job.PoolID, job.ID); err != nil {
+			return translateError(err)
+		}
 	}
 	return s.svc.emitSupersededJobEvents(ctx, superseded)
 }
@@ -291,9 +304,13 @@ func (s *jobAdmissionService) recoverCreatedJob(ctx context.Context, poolID, job
 }
 
 func (s *jobAdmissionService) recoverPoolJob(ctx context.Context, poolID, jobID string) (domain.Job, bool, error) {
-	has, err := s.svc.deps.Aux.HasPoolJobMeta(ctx, poolID, jobID)
-	if err != nil {
-		return domain.Job{}, false, translateError(err)
+	var has bool
+	if poolID != "" {
+		var err error
+		has, err = s.svc.deps.Aux.HasPoolJobMeta(ctx, poolID, jobID)
+		if err != nil {
+			return domain.Job{}, false, translateError(err)
+		}
 	}
 	recovered, _, err := getEntity[domain.Job](ctx, s.svc, domain.KindJob, jobID)
 	if err != nil {
@@ -305,7 +322,7 @@ func (s *jobAdmissionService) recoverPoolJob(ctx context.Context, poolID, jobID 
 		}
 		return domain.Job{}, false, err
 	}
-	if !has {
+	if poolID != "" && !has {
 		if err := s.svc.deps.Aux.MarkPoolJobMeta(ctx, poolID, jobID); err != nil {
 			return domain.Job{}, false, translateError(err)
 		}
