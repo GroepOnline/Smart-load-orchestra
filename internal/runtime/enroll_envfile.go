@@ -76,10 +76,7 @@ func RenderEnrollEnvFile(spec EnrollEnvFileSpec) string {
 	writeEnrollAuthSection(&b, spec)
 	b.WriteString("\n")
 
-	slots := spec.AvailableSlots
-	if slots < 1 {
-		slots = 1
-	}
+	slots := max(spec.AvailableSlots, 1)
 	b.WriteString("# Host capacity advertised in Plane 2 heartbeats.\n")
 	writeEnvKV(&b, "CHEF_RUNNER_CPU_MILLIS", fmt.Sprintf("%d", spec.Capacity.CPUMillis))
 	writeEnvKV(&b, "CHEF_RUNNER_MEMORY_BYTES", fmt.Sprintf("%d", spec.Capacity.MemoryBytes))
@@ -194,7 +191,7 @@ func writeFileMode0640Atomic(path string, data []byte) error {
 		_ = tmp.Close()
 		return fmt.Errorf("write temp env file: %w", err)
 	}
-	if err := tmp.Chmod(0o640); err != nil { //nolint:gosec // mode 0640 allows root:chef-runner group read per systemd spec
+	if err := tmp.Chmod(0o640); err != nil {
 		_ = tmp.Close()
 		return fmt.Errorf("chmod env file 0640: %w", err)
 	}

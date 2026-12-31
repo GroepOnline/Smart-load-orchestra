@@ -296,6 +296,9 @@ func (s *Store) ReapExpiredReservations(ctx context.Context, budgetID string, ba
 	if batch < 1 {
 		return 0, ErrBadInput
 	}
+	if err := pin.Validate(); err != nil {
+		return 0, err
+	}
 	keys, err := budgetKeys(budgetID)
 	if err != nil {
 		return 0, err

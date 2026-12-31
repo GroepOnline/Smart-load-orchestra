@@ -156,6 +156,8 @@ func pruneSentCancels(sent map[string]struct{}, active []activeCancelObligation,
 	}
 }
 
+const maxCancelReconcilePages = 16
+
 func activeCancelObligations(ctx context.Context, svc *Service, poolID, sysID string) ([]activeCancelObligation, bool, error) {
 	cancelKey, err := redisstore.PoolCancelActionsKey(poolID)
 	if err != nil {
@@ -166,26 +168,47 @@ func activeCancelObligations(ctx context.Context, svc *Service, poolID, sysID st
 		return nil, false, err
 	}
 	limit := cancelReconcileLimit(svc)
-	ids, err := c.ZRangeArgs(ctx, redis.ZRangeArgs{
-		Key:     cancelKey,
-		Start:   "-inf",
-		Stop:    "+inf",
-		ByScore: true,
-		Offset:  0,
-		Count:   int64(limit + 1),
-	}).Result()
-	if err != nil {
-		return nil, false, err
+	out := make([]activeCancelObligation, 0, min(limit, 32))
+	offset := int64(0)
+	truncated := false
+	for page := range maxCancelReconcilePages {
+		ids, err := c.ZRangeArgs(ctx, redis.ZRangeArgs{
+			Key:     cancelKey,
+			Start:   "-inf",
+			Stop:    "+inf",
+			ByScore: true,
+			Offset:  offset,
+			Count:   int64(limit + 1),
+		}).Result()
+		if err != nil {
+			return nil, false, err
+		}
+		moreInSet := len(ids) > limit
+		if moreInSet {
+			ids = ids[:limit]
+		}
+		if len(ids) == 0 {
+			break
+		}
+		batch, err := readActiveCancelBatch(ctx, c, poolID, sysID, ids)
+		if err != nil {
+			return nil, false, err
+		}
+		out = append(out, batch...)
+		if len(out) >= limit {
+			truncated = len(out) > limit || moreInSet
+			out = out[:limit]
+			break
+		}
+		if !moreInSet {
+			break
+		}
+		offset += int64(len(ids))
+		if page == maxCancelReconcilePages-1 {
+			truncated = true
+		}
 	}
-	truncated := len(ids) > limit
-	if truncated {
-		ids = ids[:limit]
-	}
-	if len(ids) == 0 {
-		return nil, false, nil
-	}
-	items, err := readActiveCancelBatch(ctx, c, poolID, sysID, ids)
-	return items, truncated, err
+	return out, truncated, nil
 }
 
 func readActiveCancelBatch(ctx context.Context, c redis.Cmdable, poolID, sysID string, ids []string) ([]activeCancelObligation, error) {

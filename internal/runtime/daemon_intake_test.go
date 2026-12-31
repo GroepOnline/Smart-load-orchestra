@@ -51,27 +51,41 @@ func TestOfferIntakeQueueDeduplicatesEvictsAndCancels(t *testing.T) {
 }
 
 type saturatedPushServer struct {
-	mu           sync.Mutex
-	frames       chan map[string]any
-	pingReq      chan chan error
-	acks         chan map[string]any
-	claimed      chan string
-	completeCh   chan string
-	wsConnects   atomic.Int64
-	claimedOrder []string
+	mu               sync.Mutex
+	frames           chan map[string]any
+	pingReq          chan chan error
+	acks             chan map[string]any
+	claimed          chan string
+	completeCh       chan string
+	holdCompleteAtt2 chan struct{}
+	releaseAtt2Once  sync.Once
+	wsConnects       atomic.Int64
+	claimedOrder     []string
+}
+
+func (s *saturatedPushServer) releaseCompleteAtt2() {
+	s.releaseAtt2Once.Do(func() {
+		if s.holdCompleteAtt2 != nil {
+			close(s.holdCompleteAtt2)
+		}
+	})
 }
 
 func newSaturatedPushServer(t *testing.T) (*saturatedPushServer, *httptest.Server) {
 	t.Helper()
 	s := &saturatedPushServer{
-		frames:     make(chan map[string]any, 64),
-		pingReq:    make(chan chan error, 8),
-		acks:       make(chan map[string]any, 32),
-		claimed:    make(chan string, 32),
-		completeCh: make(chan string, 32),
+		frames:           make(chan map[string]any, 64),
+		pingReq:          make(chan chan error, 8),
+		acks:             make(chan map[string]any, 32),
+		claimed:          make(chan string, 32),
+		completeCh:       make(chan string, 32),
+		holdCompleteAtt2: make(chan struct{}),
 	}
 	srv := httptest.NewServer(http.HandlerFunc(s.serveHTTP))
-	t.Cleanup(srv.Close)
+	t.Cleanup(func() {
+		s.releaseCompleteAtt2()
+		srv.Close()
+	})
 	return s, srv
 }
 
@@ -106,6 +120,13 @@ func (s *saturatedPushServer) serveHTTP(w http.ResponseWriter, r *http.Request) 
 		_ = json.NewEncoder(w).Encode(att)
 	case strings.HasSuffix(r.URL.Path, "/complete"):
 		attID := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1/node/attempts/"), "/complete")
+		if attID == "att_2" && s.holdCompleteAtt2 != nil {
+			select {
+			case <-s.holdCompleteAtt2:
+			case <-r.Context().Done():
+				return
+			}
+		}
 		s.completeCh <- attID
 		_ = json.NewEncoder(w).Encode(Attempt{ID: attID, FenceToken: 1, State: "succeeded"})
 	default:
@@ -299,6 +320,7 @@ func TestDaemonSaturatedPoolAnswersPingsAndExecutesCancelAndDrain(t *testing.T) 
 		"payload":  map[string]any{"reason": "operator_drain"},
 	}
 	waitForAckType(t, ps.acks, "drain")
+	ps.releaseCompleteAtt2()
 
 	select {
 	case got := <-ps.completeCh:

@@ -165,10 +165,7 @@ func quotaPeriodToMillis(quota, period int64, ok bool) (int64, bool) {
 	if quota > math.MaxInt64/millicoresPerCPU {
 		return 0, false
 	}
-	millis := (quota * millicoresPerCPU) / period
-	if millis < 1 {
-		millis = 1
-	}
+	millis := max((quota*millicoresPerCPU)/period, 1)
 	return millis, true
 }
 

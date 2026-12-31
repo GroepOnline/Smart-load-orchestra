@@ -167,7 +167,7 @@ func (d *Daemon) runOfferDispatcher(
 			return
 		case sem <- struct{}{}:
 		}
-		if !d.canDispatchOffer(intakeCtx, attemptCtx) {
+		if waitCtx.Err() != nil || !d.canDispatchOffer(intakeCtx, attemptCtx) {
 			<-sem
 			return
 		}

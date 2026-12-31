@@ -279,3 +279,27 @@ func TestNodeChannelInitialConnectReconcilesActiveCancel(t *testing.T) {
 		t.Fatalf("initial connect frame = %+v, want cancel for att_init_cancel", frame)
 	}
 }
+
+func TestActiveCancelObligationsPaginatesPastOtherSystems(t *testing.T) {
+	env := newNodeTestEnv(t)
+	env.svc.cfg.ChannelPageLimit = 2
+	env.svc.cfg.ReaperBatchSize = 2
+
+	poolID, sysTarget := env.createSystem(t, domain.SystemOnline)
+	otherSys := "sys_other_prefix"
+	for i := range 3 {
+		seedActiveCancelledAttempt(t, env, poolID, otherSys, fmt.Sprintf("job_other_%d", i), fmt.Sprintf("att_other_%d", i), false)
+	}
+	seedActiveCancelledAttempt(t, env, poolID, sysTarget, "job_target", "att_target_after_prefix", false)
+
+	items, truncated, err := activeCancelObligations(t.Context(), env.svc, poolID, sysTarget)
+	if err != nil {
+		t.Fatalf("activeCancelObligations: %v", err)
+	}
+	if truncated {
+		t.Fatalf("truncated = true, want false")
+	}
+	if len(items) != 1 || items[0].AttemptID != "att_target_after_prefix" || items[0].JobID != "job_target" {
+		t.Fatalf("items = %+v, want single att_target_after_prefix", items)
+	}
+}

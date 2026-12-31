@@ -178,6 +178,36 @@ func validateTimersAction(fs *flag.FlagSet, stdin io.Reader, timersJSON, timersF
 	return 0
 }
 
+func anyNonZeroInt64(vals ...int64) bool {
+	for _, v := range vals {
+		if v != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func readTimersJSONInput(stdin io.Reader, timersJSON, timersFile string) ([]byte, error) {
+	if timersJSON != "" && timersFile != "" {
+		return nil, fmt.Errorf("choose either --timers-json or --timers-file, not both")
+	}
+	if timersFile == "" {
+		return []byte(timersJSON), nil
+	}
+	if timersFile == "-" {
+		raw, err := io.ReadAll(stdin)
+		if err != nil {
+			return nil, fmt.Errorf("read timers file: %w", err)
+		}
+		return raw, nil
+	}
+	raw, err := os.ReadFile(timersFile) //nolint:gosec // CLI/server reads operator-specified file path
+	if err != nil {
+		return nil, fmt.Errorf("read timers file: %w", err)
+	}
+	return raw, nil
+}
+
 func loadTimersPolicy(fs *flag.FlagSet, stdin io.Reader, timersJSON, timersFile string,
 	hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, outputDrainMS, bufferBytes, nodeResponseBytes int64) (runtime.RuntimePolicy, string, error) {
 
@@ -190,44 +220,25 @@ func loadTimersPolicy(fs *flag.FlagSet, stdin io.Reader, timersJSON, timersFile 
 		}
 	})
 
-	var policy runtime.RuntimePolicy
-	var source string
-
 	jsonGiven := timersJSON != "" || timersFile != ""
 	if !flagGiven && !jsonGiven {
-		flagGiven = hbMS != 0 || acceptMS != 0 || runningMS != 0 || reaperMS != 0 ||
-			failoverMS != 0 || marginMS != 0 || outputDrainMS != 0 || bufferBytes != 0 || nodeResponseBytes != 0
+		flagGiven = anyNonZeroInt64(hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, outputDrainMS, bufferBytes, nodeResponseBytes)
 	}
 
+	var policy runtime.RuntimePolicy
 	switch {
 	case jsonGiven && flagGiven:
 		return policy, "", fmt.Errorf("choose either JSON input or individual timer flags, not both")
 	case jsonGiven:
-		if timersJSON != "" && timersFile != "" {
-			return policy, "", fmt.Errorf("choose either --timers-json or --timers-file, not both")
-		}
-		data := []byte(timersJSON)
-		if timersFile != "" {
-			var (
-				raw []byte
-				err error
-			)
-			if timersFile == "-" {
-				raw, err = io.ReadAll(stdin)
-			} else {
-				raw, err = os.ReadFile(timersFile) //nolint:gosec // CLI/server reads operator-specified file path
-			}
-			if err != nil {
-				return policy, "", fmt.Errorf("read timers file: %w", err)
-			}
-			data = raw
+		data, err := readTimersJSONInput(stdin, timersJSON, timersFile)
+		if err != nil {
+			return policy, "", err
 		}
 		decoded, err := decodeTimersPolicy(data)
 		if err != nil {
 			return policy, "", fmt.Errorf("parse timers JSON: %w", err)
 		}
-		policy = decoded
-		source = "json"
+		return decoded, "json", nil
 	case flagGiven:
 		policy = runtime.RuntimePolicy{
 			HeartbeatIntervalMs:   hbMS,
@@ -240,9 +251,8 @@ func loadTimersPolicy(fs *flag.FlagSet, stdin io.Reader, timersJSON, timersFile 
 			OfflineLogBufferBytes: bufferBytes,
 			NodeMaxResponseBytes:  nodeResponseBytes,
 		}
-		source = "flags"
+		return policy, "flags", nil
 	default:
 		return policy, "", fmt.Errorf("timers source required: --timers-json, --timers-file or the individual --*-ms flags")
 	}
-	return policy, source, nil
 }
