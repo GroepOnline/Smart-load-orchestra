@@ -140,7 +140,54 @@ func (p *jobImpactPreparer) startAttemptCacheBridge(attempt Attempt, job Attempt
 	if err != nil {
 		return nil, "", "", err
 	}
-	return bridge, fmt.Sprintf("%s cacheprog --socket %s", binPath, bridge.SocketPath()), binPath, nil
+	goCacheProg, err := formatGoCacheProg(binPath, bridge.SocketPath())
+	if err != nil {
+		_ = bridge.Close(0)
+		return nil, "", "", err
+	}
+	return bridge, goCacheProg, binPath, nil
+}
+
+// formatGoCacheProg formats a GOCACHEPROG command line compatible with Go's
+// cmd/internal/quoted.Split (no backslash unescaping inside quotes).
+func formatGoCacheProg(binPath, sockPath string) (string, error) {
+	args := []string{binPath, "cacheprog", "--socket", sockPath}
+	var b strings.Builder
+	for i, arg := range args {
+		if i > 0 {
+			b.WriteByte(' ')
+		}
+		quotedArg, err := quoteGoArg(arg)
+		if err != nil {
+			return "", fmt.Errorf("runtime: format GOCACHEPROG: %w", err)
+		}
+		b.WriteString(quotedArg)
+	}
+	return b.String(), nil
+}
+
+func quoteGoArg(arg string) (string, error) {
+	var sawSpace, sawSingle, sawDouble bool
+	for i := range len(arg) {
+		switch arg[i] {
+		case ' ', '\t', '\n', '\r':
+			sawSpace = true
+		case '\'':
+			sawSingle = true
+		case '"':
+			sawDouble = true
+		}
+	}
+	switch {
+	case !sawSpace && !sawSingle && !sawDouble:
+		return arg, nil
+	case !sawSingle:
+		return "'" + arg + "'", nil
+	case !sawDouble:
+		return `"` + arg + `"`, nil
+	default:
+		return "", fmt.Errorf("argument %q contains both single and double quotes", arg)
+	}
 }
 
 func (p *jobImpactPreparer) prepareAttemptEnvAndCache(attempt Attempt, job AttemptJob, workspace string, lease *CacheLease) ([]string, *RemoteCacheBridge, []string, func() *domain.AttemptCacheTelemetry, error) {

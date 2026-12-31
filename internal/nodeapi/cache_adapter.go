@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -44,8 +45,11 @@ func (r entityCacheSecretResolver) ResolveCacheSecret(ctx context.Context, secre
 		return nil, fmt.Errorf("decode secret ref %q: %w", secretRefID, err)
 	}
 	binding := r.binding
-	if binding == "" && len(ref.AllowedBindings) > 0 {
-		binding = ref.AllowedBindings[0]
+	if binding == "" {
+		binding = "cache"
+		if !slices.Contains(ref.AllowedBindings, "cache") && slices.Contains(ref.AllowedBindings, "cache_store") {
+			binding = "cache_store"
+		}
 	}
 	sec, err := r.resolver.Resolve(ctx, auth.SecretRef{
 		Provider:        string(ref.Provider),

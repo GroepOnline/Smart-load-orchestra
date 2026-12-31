@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -72,10 +73,19 @@ func (c CachePresignerFactoryConfig) validate() error {
 	return nil
 }
 
-type cachePresignerEntry struct {
+type cachePresignerKey struct {
 	revision    int64
 	secretRefID string
-	presigner   *Presigner
+	secretHash  [sha256.Size]byte
+	endpoint    string
+	bucket      string
+	presignTTL  time.Duration
+	namespaces  NamespacePolicy
+}
+
+type cachePresignerEntry struct {
+	key       cachePresignerKey
+	presigner *Presigner
 }
 
 // CachePresignerFactory dynamically builds and caches storage.Presigner
@@ -157,17 +167,26 @@ func (f *CachePresignerFactory) presignerFor(ctx context.Context, spec CacheStor
 	if strings.TrimSpace(spec.ID) == "" || strings.TrimSpace(spec.SecretRefID) == "" {
 		return nil, fmt.Errorf("%w: cache store id and secret_ref are required", ErrInvalidPresignInput)
 	}
+	rawSecret, err := f.cfg.Resolver.ResolveCacheSecret(ctx, spec.SecretRefID)
+	if err != nil {
+		return nil, fmt.Errorf("storage: resolve cache store %q secret: %w", spec.ID, err)
+	}
+	key := cachePresignerKey{
+		revision:    spec.Revision,
+		secretRefID: spec.SecretRefID,
+		secretHash:  sha256.Sum256(rawSecret),
+		endpoint:    spec.Endpoint,
+		bucket:      spec.Bucket,
+		presignTTL:  spec.PresignTTL,
+		namespaces:  spec.Namespaces,
+	}
 	f.mu.RLock()
-	if entry, ok := f.entries[spec.ID]; ok && entry.revision == spec.Revision && entry.secretRefID == spec.SecretRefID {
+	if entry, ok := f.entries[spec.ID]; ok && entry.key == key {
 		f.mu.RUnlock()
 		return entry.presigner, nil
 	}
 	f.mu.RUnlock()
 
-	rawSecret, err := f.cfg.Resolver.ResolveCacheSecret(ctx, spec.SecretRefID)
-	if err != nil {
-		return nil, fmt.Errorf("storage: resolve cache store %q secret: %w", spec.ID, err)
-	}
 	creds, err := parseCacheStoreCredentials(rawSecret, f.cfg.DefaultRegion)
 	if err != nil {
 		return nil, fmt.Errorf("storage: cache store %q credentials: %w", spec.ID, err)
@@ -179,9 +198,8 @@ func (f *CachePresignerFactory) presignerFor(ctx context.Context, spec CacheStor
 
 	f.mu.Lock()
 	f.entries[spec.ID] = cachePresignerEntry{
-		revision:    spec.Revision,
-		secretRefID: spec.SecretRefID,
-		presigner:   presigner,
+		key:       key,
+		presigner: presigner,
 	}
 	f.mu.Unlock()
 	return presigner, nil

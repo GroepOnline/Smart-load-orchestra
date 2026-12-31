@@ -353,7 +353,7 @@ func applyOutcomeToLearnState(
 	if !st.HasOutcome || (gammaMicro > 0 && peakGammaMicro > 0) {
 		return ilb.UpdateOnOutcomeWithCache(st, latencyMs, costMicro, failed, cacheHitRatioMicro, hasCacheSample, gammaMicro, peakGammaMicro, nowMs)
 	}
-	if hasCacheSample && !st.HasCacheOutcome {
+	if hasCacheSample {
 		st.CacheHitRatioMicro = min(max(0, cacheHitRatioMicro), 1_000_000)
 		st.HasCacheOutcome = true
 	}

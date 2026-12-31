@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -121,9 +122,62 @@ func (p *cacheUploadPool) closeAndDrain(drainTimeout time.Duration, cancel conte
 	<-done
 }
 
+type cacheConnTracker struct {
+	mu     sync.Mutex
+	closed bool
+	conns  map[net.Conn]struct{}
+}
+
+func newCacheConnTracker() *cacheConnTracker {
+	return &cacheConnTracker{conns: make(map[net.Conn]struct{})}
+}
+
+func (t *cacheConnTracker) add(c net.Conn) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return false
+	}
+	t.conns[c] = struct{}{}
+	return true
+}
+
+func (t *cacheConnTracker) remove(c net.Conn) {
+	t.mu.Lock()
+	delete(t.conns, c)
+	t.mu.Unlock()
+}
+
+func (t *cacheConnTracker) closeAll() {
+	t.mu.Lock()
+	t.closed = true
+	active := make([]net.Conn, 0, len(t.conns))
+	for c := range t.conns {
+		active = append(active, c)
+	}
+	clear(t.conns)
+	t.mu.Unlock()
+	for _, c := range active {
+		_ = c.Close()
+	}
+}
+
+func isValidHexID(s string) bool {
+	if s == "" || len(s)%2 != 0 {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
 func (b *RemoteCacheBridge) fetchRemote(actionHex string) (cacheActionEntry, string, bool) {
 	started := clock.Now()
-	reqCtx, cancel := context.WithTimeout(b.ctx, b.cfg.RequestTimeout)
+	reqCtx, cancel := context.WithTimeout(b.connCtx, b.cfg.RequestTimeout)
 	defer cancel()
 
 	actKey := cacheCASActionPrefix + actionHex
@@ -145,7 +199,7 @@ func (b *RemoteCacheBridge) fetchRemote(actionHex string) (cacheActionEntry, str
 		return cacheActionEntry{}, "", false
 	}
 	var entry cacheActionEntry
-	if err := json.Unmarshal(metaRaw, &entry); err != nil || entry.OutputIDHex == "" {
+	if err := json.Unmarshal(metaRaw, &entry); err != nil || !isValidHexID(entry.OutputIDHex) {
 		b.logger.Warn("remote cache action metadata malformed; failing open", "action_id", actionHex)
 		return cacheActionEntry{}, "", false
 	}

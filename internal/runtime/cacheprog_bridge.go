@@ -59,18 +59,21 @@ type cacheActionEntry struct {
 // concurrency with explicit per-request timeouts, and all remote errors fail
 // open to local disk so builds never break on remote cache outages.
 type RemoteCacheBridge struct {
-	cfg       RemoteCacheBridgeConfig
-	actDir    string
-	objDir    string
-	client    doer
-	logger    *slog.Logger
-	listener  net.Listener
-	ctx       context.Context
-	cancel    context.CancelFunc
-	uploads   *cacheUploadPool
-	telemetry cacheBridgeTelemetry
-	connWG    sync.WaitGroup
-	closeOnce sync.Once
+	cfg        RemoteCacheBridgeConfig
+	actDir     string
+	objDir     string
+	client     doer
+	logger     *slog.Logger
+	listener   net.Listener
+	ctx        context.Context
+	cancel     context.CancelFunc
+	connCtx    context.Context
+	connCancel context.CancelFunc
+	conns      *cacheConnTracker
+	uploads    *cacheUploadPool
+	telemetry  cacheBridgeTelemetry
+	connWG     sync.WaitGroup
+	closeOnce  sync.Once
 }
 
 // StartRemoteCacheBridge validates cfg, initializes the local CAS directories,
@@ -110,6 +113,13 @@ func StartRemoteCacheBridge(parent context.Context, cfg RemoteCacheBridgeConfig)
 		}
 		client = hc
 	}
+	sockDir := filepath.Dir(cfg.SocketPath)
+	if err := os.MkdirAll(sockDir, 0o700); err != nil {
+		return nil, fmt.Errorf("runtime: create cache bridge socket dir: %w", err)
+	}
+	if err := os.Chmod(sockDir, 0o700); err != nil {
+		return nil, fmt.Errorf("runtime: chmod cache bridge socket dir: %w", err)
+	}
 	_ = os.Remove(cfg.SocketPath)
 	ln, err := net.Listen("unix", cfg.SocketPath)
 	if err != nil {
@@ -125,15 +135,19 @@ func StartRemoteCacheBridge(parent context.Context, cfg RemoteCacheBridgeConfig)
 		logger = slog.Default()
 	}
 	ctx, cancel := context.WithCancel(parent)
+	connCtx, connCancel := context.WithCancel(ctx)
 	b := &RemoteCacheBridge{
-		cfg:      cfg,
-		actDir:   actDir,
-		objDir:   objDir,
-		client:   client,
-		logger:   logger,
-		listener: ln,
-		ctx:      ctx,
-		cancel:   cancel,
+		cfg:        cfg,
+		actDir:     actDir,
+		objDir:     objDir,
+		client:     client,
+		logger:     logger,
+		listener:   ln,
+		ctx:        ctx,
+		cancel:     cancel,
+		connCtx:    connCtx,
+		connCancel: connCancel,
+		conns:      newCacheConnTracker(),
 	}
 	b.uploads = newCacheUploadPool(cfg.MaxConcurrentUploads, cfg.UploadQueueSize, b.uploadRemote)
 	b.connWG.Add(1)
@@ -156,6 +170,8 @@ func (b *RemoteCacheBridge) Telemetry() domain.AttemptCacheTelemetry {
 func (b *RemoteCacheBridge) Close(drainTimeout time.Duration) domain.AttemptCacheTelemetry {
 	b.closeOnce.Do(func() {
 		_ = b.listener.Close()
+		b.connCancel()
+		b.conns.closeAll()
 		b.connWG.Wait()
 		b.uploads.closeAndDrain(drainTimeout, b.cancel)
 		b.cancel()
@@ -171,10 +187,17 @@ func (b *RemoteCacheBridge) acceptLoop() {
 		if err != nil {
 			return
 		}
+		if !b.conns.add(conn) {
+			_ = conn.Close()
+			return
+		}
 		b.connWG.Add(1)
 		go func(c net.Conn) {
 			defer b.connWG.Done()
-			defer func() { _ = c.Close() }()
+			defer func() {
+				b.conns.remove(c)
+				_ = c.Close()
+			}()
 			b.serveConn(c)
 		}(conn)
 	}
@@ -261,7 +284,7 @@ func (b *RemoteCacheBridge) lookupLocal(actionHex string) (cacheActionEntry, str
 		return cacheActionEntry{}, "", false
 	}
 	var entry cacheActionEntry
-	if err := json.Unmarshal(raw, &entry); err != nil || entry.OutputIDHex == "" {
+	if err := json.Unmarshal(raw, &entry); err != nil || !isValidHexID(entry.OutputIDHex) {
 		return cacheActionEntry{}, "", false
 	}
 	objPath := filepath.Join(b.objDir, entry.OutputIDHex)

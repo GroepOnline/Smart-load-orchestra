@@ -85,9 +85,17 @@ func RunCacheProgClient(socketPath string, stdin io.Reader, stdout io.Writer) er
 	}()
 
 	_, readErr := io.Copy(stdout, conn)
-	writeErr := <-done
+	_ = conn.Close()
 	if readErr != nil {
 		return readErr
 	}
-	return writeErr
+	select {
+	case writeErr := <-done:
+		if errors.Is(writeErr, net.ErrClosed) {
+			return nil
+		}
+		return writeErr
+	default:
+		return nil
+	}
 }

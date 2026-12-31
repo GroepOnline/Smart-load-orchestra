@@ -165,13 +165,10 @@ func (s *credentialService) PresignCacheBatch(
 	if job.ProfileID != "" {
 		var loaded domain.ExecutionProfile
 		if err := s.svc.loadEntityJSON(ctx, domain.KindExecutionProfile, job.ProfileID, &loaded); err != nil {
-			if !errors.Is(err, ErrNotFound) {
-				s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
-				return CachePresignBatchResponse{}, 0, nil, err
-			}
-		} else {
-			profile = &loaded
+			s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
+			return CachePresignBatchResponse{}, 0, nil, err
 		}
+		profile = &loaded
 	}
 	if profile != nil && cachePolicyDisablesReuse(profile.CachePolicy) {
 		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)

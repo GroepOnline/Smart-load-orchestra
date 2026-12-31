@@ -270,6 +270,11 @@ func (s *attemptLifecycleService) CompleteAttemptWithTelemetry(ctx context.Conte
 		if err := validateAttemptReplay(rec, m.before, sysID, &fence, false, s.svc.deps.Store.NowMs()); err != nil {
 			return Attempt{}, 0, nil, err
 		}
+		if cacheTelemetry != nil && m.before.CacheTelemetry == nil {
+			if err := s.persistAttemptCacheTelemetry(ctx, m.poolID, attemptID, *cacheTelemetry); err != nil {
+				return Attempt{}, 0, nil, err
+			}
+		}
 		return Attempt{}, rec.StatusCode, rec.Body, nil
 	}
 	before := m.before
@@ -310,7 +315,8 @@ func (s *attemptLifecycleService) CompleteAttemptWithTelemetry(ctx context.Conte
 	}
 	if cacheTelemetry != nil {
 		if err := s.persistAttemptCacheTelemetry(ctx, m.poolID, attemptID, *cacheTelemetry); err != nil {
-			s.svc.cfg.Logger.WarnContext(ctx, "persist attempt cache telemetry failed", "attempt_id", attemptID, "error", err)
+			s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
+			return Attempt{}, 0, nil, err
 		}
 	}
 	att, err := s.svc.readAttempt(ctx, m.poolID, attemptID)
