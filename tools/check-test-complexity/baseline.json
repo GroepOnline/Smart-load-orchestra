@@ -44,7 +44,6 @@
     "internal/control/tenant_quota_indexes_test.go:TestTenantQuotaMutationsAreAtomicAndDoNotDriftOnError": 31,
     "internal/httpapi/control/adapter_custom_test.go:TestCustomTransportHappyPaths": 40,
     "internal/insight/workflow_contract_test.go:workflowSentinelWiringErrors": 38,
-    "internal/mcpadapter/http_handler_test.go:TestHTTPHandlerSecurityAndDPoP": 34,
     "internal/nodeapi/credentials_test.go:TestEncryptedRedisLedgerMultiMintMultiReplicaAndZeroPlaintext": 50,
     "internal/nodeapi/fake_control_redis_test.go:mirrorControlJobAdmissionCreate": 138,
     "internal/nodeapi/fake_control_redis_test.go:mirrorControlJobConcurrencyMigrateLegacy": 79,
