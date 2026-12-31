@@ -205,6 +205,7 @@ func (s *Service) ReplayDeadLetter(ctx context.Context, subID, eventID, idemKey 
 		CreatedAt:     now,
 		UpdatedAt:     now,
 		Type:          "webhook.deadletter.replayed",
+		Provenance:    domain.EventProvenanceInternal,
 		Data:          map[string]any{"event_id": eventID, "subscription_id": subID, "actor": "telemetry"},
 	}
 	raw, err := json.Marshal(audit)

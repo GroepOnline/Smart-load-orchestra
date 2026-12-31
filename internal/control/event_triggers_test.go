@@ -217,10 +217,11 @@ func TestInternalEventTriggerDispatchAndLoopGuard(t *testing.T) {
 	transitionJobState(t, h, rootJob.ID, domain.JobFailed)
 
 	ev1 := domain.Event{
-		ID:    "evt_01J00000000000000000000001",
-		Type:  "job.dependency_failed",
-		Shard: 0,
-		Data:  map[string]any{"job_id": rootJob.ID, "tenant_id": "tenant-a"},
+		ID:         "evt_01J00000000000000000000001",
+		Type:       "job.dependency_failed",
+		Provenance: domain.EventProvenanceInternal,
+		Shard:      0,
+		Data:       map[string]any{"job_id": rootJob.ID, "tenant_id": "tenant-a"},
 	}
 	if err := h.store.Append(ctx, ev1); err != nil {
 		t.Fatalf("Append(ev1): %v", err)
@@ -260,10 +261,11 @@ func TestInternalEventTriggerDispatchAndLoopGuard(t *testing.T) {
 	// Because hopDepth == 1 >= DefaultMaxEventTriggerDepth (1), loop guard MUST skip it.
 	transitionJobState(t, h, triggeredJobID, domain.JobFailed)
 	ev2 := domain.Event{
-		ID:    "evt_01J00000000000000000000002",
-		Type:  "attempt.completed",
-		Shard: 0,
-		Data:  map[string]any{"job_id": triggeredJobID, "tenant_id": "tenant-a"},
+		ID:         "evt_01J00000000000000000000002",
+		Type:       "attempt.completed",
+		Provenance: domain.EventProvenanceInternal,
+		Shard:      0,
+		Data:       map[string]any{"job_id": triggeredJobID, "tenant_id": "tenant-a"},
 	}
 	res2, err := h.svc.EvaluateInternalEvent(ctx, ev2)
 	if err != nil {
@@ -338,16 +340,18 @@ func TestDispatchInternalEventTriggersAdvancesPastPermanentFailure(t *testing.T)
 
 	// Append two events on shard 0: ev1 hits permanently failing trigger A, ev2 hits healthy trigger B.
 	ev1 := domain.Event{
-		ID:    "evt_01J00000000000000000000011",
-		Type:  "job.dependency_failed",
-		Shard: 0,
-		Data:  map[string]any{"tenant_id": "tenant-a"},
+		ID:         "evt_01J00000000000000000000011",
+		Type:       "job.dependency_failed",
+		Provenance: domain.EventProvenanceInternal,
+		Shard:      0,
+		Data:       map[string]any{"tenant_id": "tenant-a"},
 	}
 	ev2 := domain.Event{
-		ID:    "evt_01J00000000000000000000012",
-		Type:  "job.failed",
-		Shard: 0,
-		Data:  map[string]any{"tenant_id": "tenant-a"},
+		ID:         "evt_01J00000000000000000000012",
+		Type:       "job.failed",
+		Provenance: domain.EventProvenanceInternal,
+		Shard:      0,
+		Data:       map[string]any{"tenant_id": "tenant-a"},
 	}
 	if err := h.store.Append(ctx, ev1); err != nil {
 		t.Fatalf("Append(ev1): %v", err)
