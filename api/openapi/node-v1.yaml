@@ -470,6 +470,63 @@ paths:
           $ref: '#/components/responses/Unprocessable'
         default:
           $ref: '#/components/responses/UnexpectedError'
+  /v1/node/attempts/{attId}/cache/presign:
+    post:
+      operationId: PresignCacheBatch
+      summary: Presign Cache Batch
+      description: Validates the live attempt lease and fencing token, resolves the attempt's effective CacheStore, and mints trust-tier- and tenant-scoped presigned GET or PUT URLs for a batch of CAS cache keys.
+      tags:
+        - node
+      parameters:
+        - name: attId
+          in: path
+          description: Identifier for attId.
+          required: true
+          schema:
+            type: string
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
+        - name: X-Fence-Token
+          in: header
+          description: Must equal the current attempt fence.
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+      requestBody:
+        description: Request payload for PresignCacheBatch.
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CachePresignBatchRequest'
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CachePresignBatchResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
   /v1/node/attempts/{attId}/artifacts/commit:
     post:
       operationId: CommitArtifact
@@ -1031,6 +1088,8 @@ components:
           description: Execution profile cache policy governing local cache reuse for this attempt.
           type: string
           minLength: 1
+        remote_cache:
+          $ref: '#/components/schemas/RemoteCacheConfig'
         isolation_spec:
           description: Execution profile configuration map for the attempt's selected isolation class.
           type: object
@@ -1655,6 +1714,8 @@ components:
             - timed_out
             - infra_error
             - missing_evidence
+        cache_telemetry:
+          $ref: '#/components/schemas/CacheTelemetry'
       required:
         - exit_code
         - completion_id
@@ -1855,6 +1916,155 @@ components:
       required:
         - url
         - expires_at
+      additionalProperties: false
+    RemoteCacheConfig:
+      description: Non-secret resolved CacheStore metadata returned to the runner when remote caching is enabled for the attempt.
+      type: object
+      properties:
+        cache_store_id:
+          type: string
+          minLength: 1
+          pattern: ^csh_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        presign_ttl_sec:
+          type: integer
+          format: int64
+          minimum: 1
+        part_size_bytes:
+          type: integer
+          format: int64
+          minimum: 1
+        mode:
+          type: string
+          enum:
+            - gocacheprog
+      required:
+        - cache_store_id
+        - presign_ttl_sec
+        - part_size_bytes
+        - mode
+      additionalProperties: false
+    CacheTelemetry:
+      description: Per-attempt build cache hit, miss, and remote CAS transfer telemetry reported by chef-runner on completion.
+      type: object
+      properties:
+        cache_hits:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 9007199254740991
+        cache_misses:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 9007199254740991
+        remote_hits:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 9007199254740991
+        remote_misses:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 9007199254740991
+        remote_download_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 9007199254740991
+        remote_upload_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 9007199254740991
+        remote_transfer_ms:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 9007199254740991
+      additionalProperties: false
+    CachePresignItem:
+      description: One relative CAS cache key and HTTP method to presign within the attempt's isolated namespace.
+      type: object
+      properties:
+        key:
+          type: string
+          minLength: 1
+          maxLength: 512
+        method:
+          type: string
+          enum:
+            - GET
+            - PUT
+        sha256:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+        size_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 9007199254740991
+      required:
+        - key
+        - method
+      additionalProperties: false
+    CachePresignBatchRequest:
+      description: Batch request for trust-tier- and tenant-scoped presigned cache URLs.
+      type: object
+      properties:
+        items:
+          type: array
+          minItems: 1
+          maxItems: 64
+          items:
+            $ref: '#/components/schemas/CachePresignItem'
+      required:
+        - items
+      additionalProperties: false
+    PresignedCacheItem:
+      description: One presigned GET or PUT cache object URL bound to the attempt's isolated namespace.
+      type: object
+      properties:
+        key:
+          type: string
+          minLength: 1
+        method:
+          type: string
+          enum:
+            - GET
+            - PUT
+        url:
+          type: string
+          format: uri
+        expires_at:
+          type: string
+          format: date-time
+          pattern: Z$
+        headers:
+          type: object
+          additionalProperties:
+            type: string
+      required:
+        - key
+        - method
+        - url
+        - expires_at
+      additionalProperties: false
+    CachePresignBatchResponse:
+      description: Batch of presigned cache URLs minted for the attempt's resolved CacheStore.
+      type: object
+      properties:
+        cache_store_id:
+          type: string
+          minLength: 1
+          pattern: ^csh_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PresignedCacheItem'
+      required:
+        - cache_store_id
+        - items
       additionalProperties: false
     CommitArtifactRequest:
       description: Request to verify and commit a completed presigned PUT artifact upload into the attempt artifact index.

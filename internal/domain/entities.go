@@ -74,8 +74,9 @@ type PoolTier struct {
 // Pool groups systems into tiered capacity (polp_).
 type Pool struct {
 	Envelope
-	Name  string     `json:"name"`
-	Tiers []PoolTier `json:"tiers"`
+	Name         string     `json:"name"`
+	Tiers        []PoolTier `json:"tiers"`
+	CacheStoreID *string    `json:"cache_store_id,omitempty"`
 }
 
 // ToolchainCapability is a declarative, probed language toolchain present on
@@ -176,6 +177,7 @@ type ExecutionProfile struct {
 	DefaultResources        Resources                 `json:"default_resources"`
 	TimeoutSec              int64                     `json:"timeout_sec"`
 	CachePolicy             string                    `json:"cache_policy"`
+	CacheStoreID            *string                   `json:"cache_store_id,omitempty"`
 	AllowedSecretRefs       []string                  `json:"allowed_secret_refs"`
 }
 

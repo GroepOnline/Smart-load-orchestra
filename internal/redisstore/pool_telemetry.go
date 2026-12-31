@@ -35,6 +35,8 @@ var poolSystemTelemetryFields = []string{
 	"learn_has_outcome",
 	"learn_last_outcome_ms",
 	"cached_image_digests",
+	"learn_cache_hit_ratio_micro",
+	"learn_has_cache_outcome",
 }
 
 var poolSystemAssignReadFields = []string{
@@ -57,6 +59,8 @@ var poolSystemLearnReadFields = []string{
 	"learn_last_assign_attempt",
 	"learn_last_outcome_attempt",
 	"learn_ver",
+	"learn_cache_hit_ratio_micro",
+	"learn_has_cache_outcome",
 }
 
 // PoolSystemTelemetry carries the live per-system runtime metrics hydrated
@@ -194,6 +198,12 @@ func applyPoolSystemHashTelemetry(tel *PoolSystemTelemetry, vals []any) {
 		}
 	}
 	tel.Learn = decodeLearnState(vals[5:13])
+	if len(vals) >= 16 {
+		tel.Learn.CacheHitRatioMicro = parseNonNegativeInt64(vals[14])
+		if raw, ok := vals[15].(string); ok && raw == "1" {
+			tel.Learn.HasCacheOutcome = true
+		}
+	}
 	if rawImages, ok := stringAtSlice(vals, 13); ok {
 		parts := strings.Split(rawImages, ",")
 		out := make([]string, 0, len(parts))
@@ -348,13 +358,20 @@ func applyOutcomeToLearnState(
 	st ilb.LearnState,
 	latencyMs, costMicro int64,
 	failed bool,
+	cacheHitRatioMicro int64,
+	hasCacheSample bool,
 	gammaMicro, peakGammaMicro, nowMs int64,
 ) ilb.LearnState {
-	// On a cold tracker, UpdateOnOutcome initializes EWMAs directly without
-	// needing decay rates. On a warm tracker without configured decay rates,
-	// preserve existing EWMAs while still updating error streak and timestamp.
+	// On a cold tracker, UpdateOnOutcomeWithCache initializes EWMAs directly
+	// without needing decay rates. On a warm tracker without configured decay
+	// rates, preserve existing latency/cost EWMAs while still updating cache
+	// warmth, error streak, and timestamp.
 	if !st.HasOutcome || (gammaMicro > 0 && peakGammaMicro > 0) {
-		return ilb.UpdateOnOutcome(st, latencyMs, costMicro, failed, gammaMicro, peakGammaMicro, nowMs)
+		return ilb.UpdateOnOutcomeWithCache(st, latencyMs, costMicro, failed, cacheHitRatioMicro, hasCacheSample, gammaMicro, peakGammaMicro, nowMs)
+	}
+	if hasCacheSample {
+		st.CacheHitRatioMicro = min(max(0, cacheHitRatioMicro), 1_000_000)
+		st.HasCacheOutcome = true
 	}
 	if failed {
 		st.ErrStreak++
@@ -375,6 +392,22 @@ func RecordPoolSystemOutcome(
 	poolID, sysID, attemptID string,
 	latencyMs, costMicro int64,
 	failed bool,
+	gammaMicro, peakGammaMicro, nowMs int64,
+) error {
+	return RecordPoolSystemOutcomeWithCache(ctx, slots, poolID, sysID, attemptID, latencyMs, costMicro, failed, 0, false, gammaMicro, peakGammaMicro, nowMs)
+}
+
+// RecordPoolSystemOutcomeWithCache folds one terminal attempt outcome and
+// optional per-attempt cache hit ratio into the system's fixed-point
+// ilb.LearnState stored in {pool:<pid>}:sys:<sid>.
+func RecordPoolSystemOutcomeWithCache(
+	ctx context.Context,
+	slots SlotClientProvider,
+	poolID, sysID, attemptID string,
+	latencyMs, costMicro int64,
+	failed bool,
+	cacheHitRatioMicro int64,
+	hasCacheSample bool,
 	gammaMicro, peakGammaMicro, nowMs int64,
 ) error {
 	if slots == nil || attemptID == "" {
@@ -398,10 +431,21 @@ func RecordPoolSystemOutcome(
 		}
 		expectedVer := parseNonNegativeInt64(valueAtSlice(vals, 12))
 		effGamma, effPeakGamma := resolveOutcomeDecay(vals, gammaMicro, peakGammaMicro)
-		st := applyOutcomeToLearnState(decodeLearnState(vals), latencyMs, costMicro, failed, effGamma, effPeakGamma, nowMs)
+		cur := decodeLearnState(vals)
+		if len(vals) >= 15 {
+			cur.CacheHitRatioMicro = parseNonNegativeInt64(vals[13])
+			if raw, ok := vals[14].(string); ok && raw == "1" {
+				cur.HasCacheOutcome = true
+			}
+		}
+		st := applyOutcomeToLearnState(cur, latencyMs, costMicro, failed, cacheHitRatioMicro, hasCacheSample, effGamma, effPeakGamma, nowMs)
 		hasOutcomeRaw := "0"
 		if st.HasOutcome {
 			hasOutcomeRaw = "1"
+		}
+		hasCacheRaw := "0"
+		if st.HasCacheOutcome {
+			hasCacheRaw = "1"
 		}
 		args := []any{
 			strconv.FormatInt(expectedVer, 10),
@@ -412,6 +456,8 @@ func RecordPoolSystemOutcome(
 			hasOutcomeRaw,
 			strconv.FormatInt(st.LastOutcomeMs, 10),
 			attemptID,
+			strconv.FormatInt(st.CacheHitRatioMicro, 10),
+			hasCacheRaw,
 		}
 		res, err := slots.Run(ctx, PoolSystemOutcomeCAS, []string{sysKey}, args, Pin{})
 		if err != nil {

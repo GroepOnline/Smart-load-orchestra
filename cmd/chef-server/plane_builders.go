@@ -184,20 +184,38 @@ func buildNodePlaneDependencies(cfg controlPlaneFile, contract offlineContract, 
 	if err := deps.PopulateCoreStores(writePin, cfg.NodeWSTicketTenant, cfg.EventShardCount); err != nil {
 		return nodeapi.Dependencies{}, nil, err
 	}
-	credBroker, artifactPresigner, closer, err := buildNodeBrokerAndPresigner(cfg, contract, pin, writePin, &deps.RuntimeSecrets)
+	credBroker, artifactPresigner, resolver, err := buildNodeBrokerAndPresigner(cfg, contract, pin, writePin, &deps.RuntimeSecrets)
 	if err != nil {
 		return nodeapi.Dependencies{}, nil, err
+	}
+	var closers multiCloser
+	if resolver != nil {
+		closers = append(closers, resolver)
+	}
+	cachePresigner, cacheCloser, err := nodeapi.NewWiredCachePresignerWithFallback(nodeapi.CachePresignerWireConfig{
+		Entities: entities, Resolver: resolver, Binding: strings.TrimSpace(cfg.Node.CredentialSecretBinding),
+		STSTimeout: time.Duration(cfg.Node.StorageSTSTimeoutMS) * time.Millisecond, MaxResponseBytes: cfg.SecretMaxBytes, Version: version,
+	})
+	if err != nil {
+		_ = closers.Close()
+		return nodeapi.Dependencies{}, nil, err
+	}
+	if cacheCloser != nil {
+		closers = append(closers, cacheCloser)
 	}
 	downloadPresigner, err := buildTelemetryArtifactPresigner(cfg)
 	if err != nil {
-		if closer != nil {
-			_ = closer.Close()
-		}
+		_ = closers.Close()
 		return nodeapi.Dependencies{}, nil, err
 	}
 	deps.Presigner = artifactPresigner
+	deps.CachePresigner = cachePresigner
 	deps.DownloadPresigner = downloadPresigner
 	deps.Credentials = credBroker
+	var closer io.Closer
+	if len(closers) > 0 {
+		closer = closers
+	}
 	return deps, closer, nil
 }
 

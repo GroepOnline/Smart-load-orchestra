@@ -4,6 +4,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -42,13 +43,19 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		report(stderr, "chef-runner: %v\n", err)
 		return 2
 	}
-	if code, done := validateRunnerInvocation(fs, *flags.runAttempt, *flags.runNext, *flags.daemonMode, *flags.showVersion, *flags.checkPSI, *flags.validateTimers, *flags.enroll.enabled, stderr); done {
+	if code, done := validateRunnerInvocation(fs, *flags.runAttempt, *flags.sandbox.goCacheProgSocket, *flags.runNext, *flags.daemonMode, *flags.showVersion, *flags.checkPSI, *flags.validateTimers, *flags.enroll.enabled, stderr); done {
 		return code
 	}
 
 	oauthIn := flags.oauthInput()
 
 	switch {
+	case *flags.sandbox.goCacheProgSocket != "":
+		if err := runtime.RunGoCacheProgClient(context.Background(), *flags.sandbox.goCacheProgSocket, stdin, stdout); err != nil {
+			report(stderr, "chef-runner: gocacheprog client: %v\n", err)
+			return 1
+		}
+		return 0
 	case *flags.showVersion:
 		report(stdout, "chef-runner %s\n", version)
 		return 0
@@ -73,16 +80,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 }
 
-func validateRunnerInvocation(fs *flag.FlagSet, runAttempt string, runNext, daemonMode, showVersion, checkPSI, validateTimers, enrollMode bool, stderr io.Writer) (int, bool) {
+func validateRunnerInvocation(fs *flag.FlagSet, runAttempt, goCacheProgSocket string, runNext, daemonMode, showVersion, checkPSI, validateTimers, enrollMode bool, stderr io.Writer) (int, bool) {
 	executes := runAttempt != "" || runNext || daemonMode
 	if fs.NArg() > 0 && !executes {
 		report(stderr, "chef-runner: unexpected argument %q\n", fs.Arg(0))
 		fs.Usage()
 		return 2, true
 	}
-	actions := countRunnerActions(showVersion, checkPSI, validateTimers, runAttempt != "", runNext, daemonMode, enrollMode)
+	actions := countRunnerActions(showVersion, checkPSI, validateTimers, runAttempt != "", goCacheProgSocket != "", runNext, daemonMode, enrollMode)
 	if actions == 0 {
-		report(stderr, "chef-runner: an action flag is required: --version, --check-psi, --validate-timers, --enroll, --run-attempt, --run-next or --daemon\n")
+		report(stderr, "chef-runner: an action flag is required: --version, --check-psi, --validate-timers, --enroll, --run-attempt, --run-next, --daemon or --gocacheprog-socket\n")
 		fs.Usage()
 		return 2, true
 	}

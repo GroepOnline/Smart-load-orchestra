@@ -69,7 +69,7 @@ func TestRunnerDaemonEnvBindingWithOAuthDPoPNoTokenFile(t *testing.T) {
 	if _, err := runtime.ApplyRunnerEnvBindings(fs); err != nil {
 		t.Fatalf("ApplyRunnerEnvBindings: %v", err)
 	}
-	if code, done := validateRunnerInvocation(fs, *flags.runAttempt, *flags.runNext, *flags.daemonMode, *flags.showVersion, *flags.checkPSI, *flags.validateTimers, *flags.enroll.enabled, &stderr); done {
+	if code, done := validateRunnerInvocation(fs, *flags.runAttempt, *flags.sandbox.goCacheProgSocket, *flags.runNext, *flags.daemonMode, *flags.showVersion, *flags.checkPSI, *flags.validateTimers, *flags.enroll.enabled, &stderr); done {
 		t.Fatalf("validateRunnerInvocation failed: code=%d stderr=%q", code, stderr.String())
 	}
 

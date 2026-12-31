@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -25,8 +27,10 @@ type JobImpactPrepareOptions struct {
 	HiddenHostPaths []string
 	ToolchainRoots  []string
 	NetworkIsolated bool
-	SecretTmpfsRoot string
-	SecretDelivery  string
+	SecretTmpfsRoot    string
+	SecretDelivery     string
+	GoCacheProgBinary  string
+	CacheBridgeTimeout time.Duration
 }
 
 // NewJobImpactPrepareCommandWithOptions validates opts and builds a
@@ -67,8 +71,10 @@ func NewJobImpactPrepareCommandWithOptions(opts JobImpactPrepareOptions) (Prepar
 		hiddenHostPaths: hidden,
 		toolchainRoots:  toolchainRoots,
 		networkIsolated: opts.NetworkIsolated,
-		secretTmpfsRoot: opts.SecretTmpfsRoot,
-		secretDelivery:  opts.SecretDelivery,
+		secretTmpfsRoot:    opts.SecretTmpfsRoot,
+		secretDelivery:     opts.SecretDelivery,
+		goCacheProgBin:     strings.TrimSpace(opts.GoCacheProgBinary),
+		cacheBridgeTimeout: opts.CacheBridgeTimeout,
 	}
 	return p.prepare, nil
 }
@@ -177,7 +183,57 @@ func (p *jobImpactPreparer) prepareSandboxSpec(ctx context.Context, attempt Atte
 	})
 }
 
-func composePreparedCleanup(secretCleanup func() error, sandbox *SandboxSpec, lease *CacheLease, checkout *ExactRepoCheckout) func() error {
+func closeCacheBridgeQuietly(bridge *GoCacheBridge) {
+	if bridge != nil {
+		_ = bridge.Close()
+	}
+}
+
+func cacheBridgeStatsFunc(bridge *GoCacheBridge) func() *domain.CacheTelemetry {
+	if bridge == nil {
+		return nil
+	}
+	return func() *domain.CacheTelemetry {
+		t := bridge.Stats()
+		return &t
+	}
+}
+
+func (p *jobImpactPreparer) startAttemptCacheBridge(attempt Attempt, job AttemptJob, lease *CacheLease, workspace string, env []string) (*GoCacheBridge, []string) {
+	if p.goCacheProgBin == "" || job.RemoteCache == nil || cachePolicyDisablesReuse(job.CachePolicy) {
+		return nil, env
+	}
+	presignPlane, ok := p.plane.(CachePresignPlane)
+	if !ok {
+		return nil, env
+	}
+	localDir := filepath.Join(workspace, "cache", "go-build")
+	if lease != nil && lease.GoBuildDir != "" {
+		localDir = lease.GoBuildDir
+	}
+	sockPath := filepath.Join(workspace, "gocacheprog.sock")
+	if len(sockPath) > 96 {
+		if shortDir, err := os.MkdirTemp("", "cgcp-*"); err == nil {
+			sockPath = filepath.Join(shortDir, "s")
+		}
+	}
+	bridge, err := StartGoCacheBridge(GoCacheBridgeConfig{
+		Plane:          presignPlane,
+		AttemptID:      attempt.ID,
+		FenceToken:     attempt.FenceToken,
+		LocalDir:       localDir,
+		SocketPath:     sockPath,
+		RequestTimeout: p.cacheBridgeTimeout,
+	})
+	if err != nil {
+		slog.Default().Warn("failed to start remote GOCACHEPROG bridge; falling back to local cache", "attempt_id", attempt.ID, "error", err)
+		return nil, env
+	}
+	env = setEnvVar(env, "GOCACHEPROG", p.goCacheProgBin+" --gocacheprog-socket "+bridge.SocketPath())
+	return bridge, env
+}
+
+func composePreparedCleanup(secretCleanup func() error, sandbox *SandboxSpec, cacheBridge *GoCacheBridge, lease *CacheLease, checkout *ExactRepoCheckout) func() error {
 	return func() error {
 		var errs []error
 		if secretCleanup != nil {
@@ -188,6 +244,15 @@ func composePreparedCleanup(secretCleanup func() error, sandbox *SandboxSpec, le
 		if sandbox != nil && sandbox.Cleanup != nil {
 			if err := sandbox.Cleanup(); err != nil {
 				errs = append(errs, err)
+			}
+		}
+		if cacheBridge != nil {
+			sockDir := filepath.Dir(cacheBridge.SocketPath())
+			if err := cacheBridge.Close(); err != nil {
+				errs = append(errs, err)
+			}
+			if strings.HasPrefix(filepath.Base(sockDir), "cgcp-") {
+				_ = os.RemoveAll(sockDir)
 			}
 		}
 		if lease != nil {

@@ -57,6 +57,18 @@
         ],
         "additionalProperties": false
       }
+    },
+    "cache_store_id": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^csh_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [

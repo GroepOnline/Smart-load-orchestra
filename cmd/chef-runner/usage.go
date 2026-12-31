@@ -22,7 +22,7 @@ func runnerCoreFlagGroups() []flagGroup {
 			title: "Actions",
 			names: []string{
 				"version", "check-psi", "validate-timers", "enroll",
-				"run-attempt", "run-next", "daemon",
+				"run-attempt", "run-next", "daemon", "gocacheprog-socket",
 			},
 		},
 		{

@@ -72,24 +72,19 @@ func jobImpactPrepareFromAttemptCLI(client *runtime.NodeClient, in attemptCLIInp
 	if err != nil {
 		return nil, nil, fmt.Errorf("local cache manager: %w", err)
 	}
-	if !requireSandbox && cacheMgr == nil && len(csvValues(in.derivation.sandboxToolchainRoots)) == 0 {
-		prepare, err := runtime.NewJobImpactPrepareCommand(client, materializer, csvValues(in.derivation.execEnvAllow), time.Duration(in.derivation.toolchainProbeMS)*time.Millisecond)
-		if err != nil {
-			return nil, nil, fmt.Errorf("job impact execution: %w", err)
-		}
-		return prepare, nil, nil
-	}
+	selfBin, _ := os.Executable()
 	prepare, err := runtime.NewJobImpactPrepareCommandWithOptions(runtime.JobImpactPrepareOptions{
-		Plane:           client,
-		Materializer:    materializer,
-		EnvAllow:        csvValues(in.derivation.execEnvAllow),
-		ProbeTimeout:    time.Duration(in.derivation.toolchainProbeMS) * time.Millisecond,
-		Sandbox:         sandboxReg,
-		RequireSandbox:  requireSandbox,
-		Cache:           cacheMgr,
-		HiddenHostPaths: runnerCredentialPaths(in),
-		ToolchainRoots:  csvValues(in.derivation.sandboxToolchainRoots),
-		NetworkIsolated: in.derivation.sandboxNetworkIsolated,
+		Plane:             client,
+		Materializer:      materializer,
+		EnvAllow:          csvValues(in.derivation.execEnvAllow),
+		ProbeTimeout:      time.Duration(in.derivation.toolchainProbeMS) * time.Millisecond,
+		Sandbox:           sandboxReg,
+		RequireSandbox:    requireSandbox,
+		Cache:             cacheMgr,
+		HiddenHostPaths:   runnerCredentialPaths(in),
+		ToolchainRoots:    csvValues(in.derivation.sandboxToolchainRoots),
+		NetworkIsolated:   in.derivation.sandboxNetworkIsolated,
+		GoCacheProgBinary: selfBin,
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("job impact execution: %w", err)

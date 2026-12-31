@@ -195,7 +195,7 @@ func (s *attemptQueryService) GetAttemptJob(ctx context.Context, sysID, attemptI
 	if err != nil {
 		return AttemptJob{}, fmt.Errorf("%w: bind system toolchain capabilities: %w", ErrUnprocessable, err)
 	}
-	resources, cachePolicy, isolationSpec, imageMaxAgeDays, err := s.svc.resolveAttemptJobPolicy(ctx, job, att.IsolationClass)
+	resources, cachePolicy, remoteCache, isolationSpec, imageMaxAgeDays, err := s.svc.resolveAttemptJobPolicy(ctx, job, sys.PoolID, att.IsolationClass)
 	if err != nil {
 		return AttemptJob{}, err
 	}
@@ -208,6 +208,7 @@ func (s *attemptQueryService) GetAttemptJob(ctx context.Context, sysID, attemptI
 		CancelRequested:       att.cancelRequested,
 		Resources:             resources,
 		CachePolicy:           cachePolicy,
+		RemoteCache:           remoteCache,
 		IsolationSpec:         isolationSpec,
 		RunnerImageMaxAgeDays: imageMaxAgeDays,
 		DependsOn:             job.DependsOn,
@@ -225,28 +226,34 @@ func cloneResources(res domain.Resources) *domain.Resources {
 	return &copied
 }
 
-func (s *attemptQueryService) resolveAttemptJobPolicy(ctx context.Context, job domain.Job, isolationClass string) (*domain.Resources, string, map[string]any, int64, error) {
+func (s *attemptQueryService) resolveAttemptJobPolicy(ctx context.Context, job domain.Job, poolID, isolationClass string) (*domain.Resources, string, *RemoteCacheConfig, map[string]any, int64, error) {
 	var resources *domain.Resources
 	var cachePolicy string
+	var profileCacheStoreID *string
 	var isolationSpec map[string]any
 	raw, _, err := s.svc.deps.Entities.Load(ctx, domain.KindExecutionProfile, job.ProfileID)
 	if err != nil {
 		if !errors.Is(err, redisstore.ErrNotFound) {
-			return nil, "", nil, 0, fmt.Errorf("nodeapi: load execution profile %q: %w", job.ProfileID, err)
+			return nil, "", nil, nil, 0, fmt.Errorf("nodeapi: load execution profile %q: %w", job.ProfileID, err)
 		}
 	} else {
 		var profile domain.ExecutionProfile
 		if err := json.Unmarshal(raw, &profile); err != nil {
-			return nil, "", nil, 0, fmt.Errorf("nodeapi: decode execution profile %q: %w", job.ProfileID, err)
+			return nil, "", nil, nil, 0, fmt.Errorf("nodeapi: decode execution profile %q: %w", job.ProfileID, err)
 		}
 		resources = cloneResources(profile.DefaultResources)
 		cachePolicy = profile.CachePolicy
+		profileCacheStoreID = profile.CacheStoreID
 		if spec := profile.SpecsByIsolation[isolationClass]; len(spec) > 0 {
 			isolationSpec = spec
 		}
 	}
 	if job.ResourcesOverride != nil {
 		resources = cloneResources(*job.ResourcesOverride)
+	}
+	cacheStore, err := s.resolveAttemptCacheStore(ctx, job, poolID, cachePolicy, profileCacheStoreID)
+	if err != nil {
+		return nil, "", nil, nil, 0, err
 	}
 	var imageMaxAgeDays int64
 	if rawPols, _, scanErr := s.svc.deps.Entities.Scan(ctx, domain.KindPlatformPolicy, "", 1); scanErr == nil && len(rawPols) > 0 {
@@ -255,7 +262,7 @@ func (s *attemptQueryService) resolveAttemptJobPolicy(ctx context.Context, job d
 			imageMaxAgeDays = pol.RunnerImageMaxAgeDays
 		}
 	}
-	return resources, cachePolicy, isolationSpec, imageMaxAgeDays, nil
+	return resources, cachePolicy, remoteCacheFromStore(cacheStore), isolationSpec, imageMaxAgeDays, nil
 }
 
 // IssueTicket mints a one-time channel ticket for an online system under the

@@ -40,4 +40,10 @@ redis.call('HSET', KEYS[1],
   'learn_last_outcome_ms', ARGV[7],
   'learn_last_outcome_attempt', attempt_id)
 
+if ARGV[9] and ARGV[9] ~= '' and ARGV[10] and ARGV[10] ~= '' then
+  redis.call('HSET', KEYS[1],
+    'learn_cache_hit_ratio_micro', ARGV[9],
+    'learn_has_cache_outcome', ARGV[10])
+end
+
 return 1

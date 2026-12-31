@@ -62,9 +62,10 @@ type Weights struct {
 	Load      float64
 	Pressure  float64
 	Latency   float64
-	Health    float64
-	Cost      float64
-	WarmImage float64
+	Health      float64
+	Cost        float64
+	WarmImage   float64
+	CacheWarmth float64
 }
 
 // PolicyConfig is the complete Class-C policy surface for the ILB: every
@@ -172,7 +173,7 @@ func (p PolicyConfig) validateMagnitudes() error {
 		return fmt.Errorf("ucb1_mu must be >= 0, got %v", p.UCB1Mu)
 	}
 	w := p.Weights
-	if !nonnegativeFinite(w.Fit, w.Load, w.Pressure, w.Latency, w.Health, w.Cost, w.WarmImage) {
+	if !nonnegativeFinite(w.Fit, w.Load, w.Pressure, w.Latency, w.Health, w.Cost, w.WarmImage, w.CacheWarmth) {
 		return fmt.Errorf("weights must be >= 0, got %+v", w)
 	}
 	l := p.PSILimits
@@ -225,6 +226,11 @@ type LearnState struct {
 	LatencyPeakMicro int64
 	// CostMicro is the EWMA of measured usage cost in micro billing units.
 	CostMicro int64
+	// CacheHitRatioMicro is the EWMA of measured per-attempt cache hit ratio
+	// in [0, 1_000_000] micro units.
+	CacheHitRatioMicro int64
+	// HasCacheOutcome distinguishes observed cache telemetry from cold cache state.
+	HasCacheOutcome bool
 	// HasOutcome distinguishes a sample at time zero from cold state.
 	HasOutcome bool
 	// LastOutcomeMs is the timestamp of the last applied outcome.

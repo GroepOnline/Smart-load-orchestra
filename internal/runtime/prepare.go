@@ -36,6 +36,7 @@ type PreparedCommand struct {
 	Sandbox                 *SandboxSpec
 	SecretValues            [][]byte
 	SecretCleanup           func() error
+	CacheStats              func() *domain.CacheTelemetry
 	Cleanup                 func() error
 }
 
@@ -91,6 +92,8 @@ type jobImpactPreparer struct {
 	networkIsolated    bool
 	secretTmpfsRoot    string
 	secretDelivery     string
+	goCacheProgBin     string
+	cacheBridgeTimeout time.Duration
 }
 
 func validateEnvAllowlist(allow []string) error {
@@ -425,7 +428,9 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 		return PreparedCommand{}, err
 	}
 	var runtimeSecrets preparedRuntimeSecrets
+	var cacheBridge *GoCacheBridge
 	cleanupPartial := func() {
+		closeCacheBridgeQuietly(cacheBridge)
 		cleanupPartialPrepared(runtimeSecrets.cleanup, lease, checkout)
 	}
 	env, err := executableEnvWithCache(checkout.Workspace, p.envAllow, lease)
@@ -433,6 +438,7 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 		cleanupPartial()
 		return PreparedCommand{}, fmt.Errorf("runtime: prepare execution environment: %w", err)
 	}
+	cacheBridge, env = p.startAttemptCacheBridge(attempt, job, lease, checkout.Workspace, env)
 	if err := p.probeToolchains(executionCtx, job.ToolchainBindings, env); err != nil {
 		cleanupPartial()
 		return PreparedCommand{}, err
@@ -478,6 +484,7 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 		Sandbox:                 sandboxSpec,
 		SecretValues:            secretValues,
 		SecretCleanup:           runtimeSecrets.cleanup,
-		Cleanup:                 composePreparedCleanup(runtimeSecrets.cleanup, sandboxSpec, lease, checkout),
+		CacheStats:              cacheBridgeStatsFunc(cacheBridge),
+		Cleanup:                 composePreparedCleanup(runtimeSecrets.cleanup, sandboxSpec, cacheBridge, lease, checkout),
 	}, nil
 }

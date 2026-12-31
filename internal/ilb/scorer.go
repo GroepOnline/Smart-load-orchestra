@@ -140,6 +140,16 @@ func warmImageScore(sys *SystemInput, job *JobInput) float64 {
 	return 0
 }
 
+// cacheWarmthScore converts the system's EWMA cache hit ratio into [0,1].
+// Cold systems without cache telemetry score 0 so warm systems are preferred
+// only when Weights.CacheWarmth is configured.
+func cacheWarmthScore(st LearnState) float64 {
+	if !st.HasCacheOutcome {
+		return 0
+	}
+	return clamp01(Dequantize(st.CacheHitRatioMicro))
+}
+
 type preparedScorePolicy struct {
 	weights     Weights
 	denominator float64
@@ -149,20 +159,21 @@ type preparedScorePolicy struct {
 func prepareScorePolicy(policy PolicyConfig) preparedScorePolicy {
 	w := policy.Weights
 	// Rescale only when the sum could overflow; preserve ordinary rounding.
-	if largest := max(w.Fit, w.Load, w.Pressure, w.Latency, w.Health, w.Cost, w.WarmImage); largest > math.MaxFloat64/7 {
+	if largest := max(w.Fit, w.Load, w.Pressure, w.Latency, w.Health, w.Cost, w.WarmImage, w.CacheWarmth); largest > math.MaxFloat64/8 {
 		w = Weights{
-			Fit:       w.Fit / largest,
-			Load:      w.Load / largest,
-			Pressure:  w.Pressure / largest,
-			Latency:   w.Latency / largest,
-			Health:    w.Health / largest,
-			Cost:      w.Cost / largest,
-			WarmImage: w.WarmImage / largest,
+			Fit:         w.Fit / largest,
+			Load:        w.Load / largest,
+			Pressure:    w.Pressure / largest,
+			Latency:     w.Latency / largest,
+			Health:      w.Health / largest,
+			Cost:        w.Cost / largest,
+			WarmImage:   w.WarmImage / largest,
+			CacheWarmth: w.CacheWarmth / largest,
 		}
 	}
 	return preparedScorePolicy{
 		weights:     w,
-		denominator: w.Fit + w.Load + w.Pressure + w.Latency + w.Health + w.Cost + w.WarmImage,
+		denominator: w.Fit + w.Load + w.Pressure + w.Latency + w.Health + w.Cost + w.WarmImage + w.CacheWarmth,
 		muMicro:     Quantize(policy.UCB1Mu),
 	}
 }
@@ -209,6 +220,9 @@ func scorePoolInto(
 	numerator += mul(w.Cost, cost)
 	if w.WarmImage > 0 {
 		numerator += mul(w.WarmImage, warmImageScore(sys, job))
+	}
+	if w.CacheWarmth > 0 {
+		numerator += mul(w.CacheWarmth, cacheWarmthScore(sys.Learn))
 	}
 	var base float64
 	if prepared.denominator > 0 {

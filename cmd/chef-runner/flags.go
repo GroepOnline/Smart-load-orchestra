@@ -33,6 +33,7 @@ type sandboxFlags struct {
 	mobySeccompProfile, mobyExpectedIssuer                *string
 	mobyExpectedRepo, mobyExpectedWorkflow                *string
 	mobyMaxCachedImages                                   *int
+	goCacheProgSocket                                     *string
 }
 
 func registerSandboxFlags(fs *flag.FlagSet) sandboxFlags {
@@ -52,6 +53,7 @@ func registerSandboxFlags(fs *flag.FlagSet) sandboxFlags {
 		mobyExpectedRepo:     fs.String("moby-expected-repo", "", "expected source repository owner/repo for offline Sigstore image verification (env: CHEF_RUNNER_MOBY_EXPECTED_REPO)"),
 		mobyExpectedWorkflow: fs.String("moby-expected-signer-workflow", "", "optional expected signer workflow ref for offline Sigstore image verification (env: CHEF_RUNNER_MOBY_EXPECTED_SIGNER_WORKFLOW)"),
 		mobyMaxCachedImages:  fs.Int("moby-max-cached-images", 0, "max cached image digests reported per heartbeat, capped at 64 (env: CHEF_RUNNER_MOBY_MAX_CACHED_IMAGES)"),
+		goCacheProgSocket:    fs.String("gocacheprog-socket", "", "run as a Go GOCACHEPROG helper speaking to the runner-managed Unix domain socket"),
 	}
 }
 

@@ -257,6 +257,15 @@ func (s *attemptLifecycleService) CompleteAttempt(ctx context.Context, sysID, at
 }
 
 func (s *attemptLifecycleService) CompleteAttemptWithOutcomeClass(ctx context.Context, sysID, attemptID string, fence int64, exitCode int64, outcomeClassRaw string, executorDigest string, measuredUsage *int64, measuredDurationMS *int64, logComplete *bool, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
+	return s.CompleteAttemptWithTelemetry(ctx, sysID, attemptID, fence, exitCode, outcomeClassRaw, executorDigest, measuredUsage, measuredDurationMS, logComplete, nil, idemKey, rawBody)
+}
+
+func (s *attemptLifecycleService) CompleteAttemptWithTelemetry(ctx context.Context, sysID, attemptID string, fence int64, exitCode int64, outcomeClassRaw string, executorDigest string, measuredUsage *int64, measuredDurationMS *int64, logComplete *bool, cacheTelemetry *domain.CacheTelemetry, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
+	if cacheTelemetry != nil {
+		if err := cacheTelemetry.Validate(); err != nil {
+			return Attempt{}, 0, nil, fmt.Errorf("%w: %w", ErrUnprocessable, err)
+		}
+	}
 	m := attemptMutation{scope: "complete/" + attemptID, key: idemKey, raw: rawBody}
 	rec, err := s.svc.beginAttemptMutation(ctx, &m, sysID, attemptID, false)
 	if err != nil {
@@ -311,7 +320,8 @@ func (s *attemptLifecycleService) CompleteAttemptWithOutcomeClass(ctx context.Co
 		return Attempt{}, 0, nil, err
 	}
 	s.svc.publishAttemptTerminalLogSignal(ctx, m.poolID, committed)
-	s.svc.recordAttemptOutcomeLearning(ctx, m.poolID, sysID, committed)
+	s.svc.emitAttemptCacheTelemetry(ctx, committed, cacheTelemetry)
+	s.svc.recordAttemptOutcomeLearning(ctx, m.poolID, sysID, committed, cacheTelemetry)
 	return committed, status, body, nil
 }
 
@@ -334,7 +344,30 @@ func (s *attemptLifecycleService) publishAttemptTerminalLogSignal(ctx context.Co
 	_ = s.svc.deps.Push.Publish(ctx, channel, payload)
 }
 
-func (s *attemptLifecycleService) recordAttemptOutcomeLearning(ctx context.Context, poolID, sysID string, att Attempt) {
+func (s *attemptLifecycleService) emitAttemptCacheTelemetry(ctx context.Context, att Attempt, tel *domain.CacheTelemetry) {
+	if tel == nil {
+		return
+	}
+	hitRatioMicro, hasRatio := tel.HitRatioMicro()
+	data := map[string]any{
+		"attempt_id":            att.ID,
+		"job_id":                att.JobID,
+		"system_id":             att.SystemID,
+		"cache_hits":            tel.CacheHits,
+		"cache_misses":          tel.CacheMisses,
+		"remote_hits":           tel.RemoteHits,
+		"remote_misses":         tel.RemoteMisses,
+		"remote_download_bytes": tel.RemoteDownloadBytes,
+		"remote_upload_bytes":   tel.RemoteUploadBytes,
+		"remote_transfer_ms":    tel.RemoteTransferMs,
+	}
+	if hasRatio {
+		data["cache_hit_ratio_micro"] = hitRatioMicro
+	}
+	s.svc.emitCredentialAuditEvent(ctx, att, "attempt.cache_telemetry", data)
+}
+
+func (s *attemptLifecycleService) recordAttemptOutcomeLearning(ctx context.Context, poolID, sysID string, att Attempt, tel *domain.CacheTelemetry) {
 	if att.State != domain.AttemptSucceeded && att.State != domain.AttemptFailed {
 		return
 	}
@@ -359,7 +392,12 @@ func (s *attemptLifecycleService) recordAttemptOutcomeLearning(ctx context.Conte
 	if s.svc.cfg.LearnPeakDecay > 0 && s.svc.cfg.LearnPeakDecay < 1 {
 		peakGammaMicro = ilb.Quantize(s.svc.cfg.LearnPeakDecay)
 	}
-	if err := redisstore.RecordPoolSystemOutcome(ctx, s.svc.deps.Slots, poolID, sysID, att.ID, latencyMs, costMicro, att.State == domain.AttemptFailed, gammaMicro, peakGammaMicro, nowMs); err != nil {
+	var hitRatioMicro int64
+	var hasCacheSample bool
+	if tel != nil {
+		hitRatioMicro, hasCacheSample = tel.HitRatioMicro()
+	}
+	if err := redisstore.RecordPoolSystemOutcomeWithCache(ctx, s.svc.deps.Slots, poolID, sysID, att.ID, latencyMs, costMicro, att.State == domain.AttemptFailed, hitRatioMicro, hasCacheSample, gammaMicro, peakGammaMicro, nowMs); err != nil {
 		s.svc.cfg.Logger.WarnContext(ctx, "record system outcome learning failed", "pool_id", poolID, "system_id", sysID, "attempt_id", att.ID, "error", err)
 	}
 }

@@ -277,6 +277,7 @@ type Dependencies struct {
 	Idempotency        *redisstore.IdempotencyStore
 	Tickets            wsticket.Store
 	Presigner          ArtifactPresigner
+	CachePresigner     CachePresigner
 	ArtifactVerifier   ArtifactVerifier
 	DownloadPresigner  telemetryapi.ArtifactDownloadPresigner
 	Credentials        DynamicCredentialBroker
@@ -426,6 +427,7 @@ type AttemptJob struct {
 	CancelRequested       bool                      `json:"cancel_requested,omitempty"`
 	Resources             *domain.Resources         `json:"resources,omitempty"`
 	CachePolicy           string                    `json:"cache_policy,omitempty"`
+	RemoteCache           *RemoteCacheConfig        `json:"remote_cache,omitempty"`
 	IsolationSpec         map[string]any            `json:"isolation_spec,omitempty"`
 	RunnerImageMaxAgeDays int64                     `json:"runner_image_max_age_days,omitempty"`
 	DependsOn             []domain.JobDependency    `json:"depends_on,omitempty"`

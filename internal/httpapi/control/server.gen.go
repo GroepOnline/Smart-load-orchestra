@@ -2671,6 +2671,7 @@ type ExclusiveLeaseRenewal struct {
 type ExecutionProfile struct {
 	AllowedSecretRefs []string  `json:"allowed_secret_refs"`
 	CachePolicy       string    `json:"cache_policy"`
+	CacheStoreId      *string   `json:"cache_store_id"`
 	CreatedAt         time.Time `json:"created_at"`
 	DefaultResources  struct {
 		CpuMillis   int  `json:"cpu_millis"`
@@ -3291,6 +3292,7 @@ type PolicyConfig struct {
 
 // Pool Runner capacity pool grouping systems into ordered placement tiers.
 type Pool struct {
+	CacheStoreId  *string           `json:"cache_store_id"`
 	CreatedAt     time.Time         `json:"created_at"`
 	Id            string            `json:"id"`
 	Name          string            `json:"name"`

@@ -146,7 +146,7 @@ func (p *Pool) Validate() error {
 			return invalid(kind, field+".placement", fmt.Sprintf("invalid value %q", t.Placement))
 		}
 	}
-	return nil
+	return checkOptRef(kind, "cache_store_id", p.CacheStoreID, KindCacheStore)
 }
 
 func (s *System) Validate() error {
@@ -282,6 +282,9 @@ func (p *ExecutionProfile) Validate() error {
 		return err
 	}
 	if err := checkNonEmpty(kind, "cache_policy", p.CachePolicy); err != nil {
+		return err
+	}
+	if err := checkOptRef(kind, "cache_store_id", p.CacheStoreID, KindCacheStore); err != nil {
 		return err
 	}
 	return checkIDSlice(kind, "allowed_secret_refs", p.AllowedSecretRefs, KindSecretRef)

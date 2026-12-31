@@ -42,6 +42,9 @@ func (f strictFixture) IssueAttemptCredentials(_ context.Context, _ IssueAttempt
 func (f strictFixture) PresignArtifact(_ context.Context, _ PresignArtifactRequestObject) (PresignArtifactResponseObject, error) {
 	return nil, f.err
 }
+func (f strictFixture) PresignCacheBatch(_ context.Context, _ PresignCacheBatchRequestObject) (PresignCacheBatchResponseObject, error) {
+	return nil, f.err
+}
 func (f strictFixture) CommitArtifact(_ context.Context, _ CommitArtifactRequestObject) (CommitArtifactResponseObject, error) {
 	return nil, f.err
 }
@@ -179,6 +182,46 @@ func TestStrictTransportResponses(t *testing.T) {
 		{"POST", "/v1/node/attempts/m0/artifacts/upstream", "PresignUpstreamArtifacts", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return PresignUpstreamArtifactsdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/cache/presign", "PresignCacheBatch", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PresignCacheBatch200JSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/cache/presign", "PresignCacheBatch", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PresignCacheBatch400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/cache/presign", "PresignCacheBatch", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PresignCacheBatch401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/cache/presign", "PresignCacheBatch", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PresignCacheBatch403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/cache/presign", "PresignCacheBatch", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PresignCacheBatch404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/cache/presign", "PresignCacheBatch", 409, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PresignCacheBatch409ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/cache/presign", "PresignCacheBatch", 422, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PresignCacheBatch422ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/cache/presign", "PresignCacheBatch", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PresignCacheBatchdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
 			}
 		}},
 		{"POST", "/v1/node/attempts/m0/complete", "CompleteAttempt", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
@@ -686,6 +729,11 @@ func TestStrictTransportRejectsInvalidRequests(t *testing.T) {
 		{"PresignArtifact/missing_Idempotency-Key", "POST", "/v1/node/attempts/m0/artifacts/presign", "{}", "", "Idempotency-Key"},
 		{"PresignArtifact/duplicate_X-Fence-Token", "POST", "/v1/node/attempts/m0/artifacts/presign", "{}", "X-Fence-Token", ""},
 		{"PresignArtifact/missing_X-Fence-Token", "POST", "/v1/node/attempts/m0/artifacts/presign", "{}", "", "X-Fence-Token"},
+		{"PresignCacheBatch/malformed_json", "POST", "/v1/node/attempts/m0/cache/presign", "{", "", ""},
+		{"PresignCacheBatch/duplicate_Idempotency-Key", "POST", "/v1/node/attempts/m0/cache/presign", "{}", "Idempotency-Key", ""},
+		{"PresignCacheBatch/missing_Idempotency-Key", "POST", "/v1/node/attempts/m0/cache/presign", "{}", "", "Idempotency-Key"},
+		{"PresignCacheBatch/duplicate_X-Fence-Token", "POST", "/v1/node/attempts/m0/cache/presign", "{}", "X-Fence-Token", ""},
+		{"PresignCacheBatch/missing_X-Fence-Token", "POST", "/v1/node/attempts/m0/cache/presign", "{}", "", "X-Fence-Token"},
 		{"CommitArtifact/malformed_json", "POST", "/v1/node/attempts/m0/artifacts/commit", "{", "", ""},
 		{"CommitArtifact/duplicate_Idempotency-Key", "POST", "/v1/node/attempts/m0/artifacts/commit", "{}", "Idempotency-Key", ""},
 		{"CommitArtifact/missing_Idempotency-Key", "POST", "/v1/node/attempts/m0/artifacts/commit", "{}", "", "Idempotency-Key"},
@@ -973,6 +1021,15 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !AttemptJobToolchainBindingsToolchainUv.Valid() {
 		t.Errorf("AttemptJobToolchainBindingsToolchainUv should be valid")
 	}
+	if CachePresignItemMethod("m0-invalid").Valid() {
+		t.Errorf("invalid CachePresignItemMethod should be rejected")
+	}
+	if !CachePresignItemMethodGET.Valid() {
+		t.Errorf("CachePresignItemMethodGET should be valid")
+	}
+	if !CachePresignItemMethodPUT.Valid() {
+		t.Errorf("CachePresignItemMethodPUT should be valid")
+	}
 	if CompletionOutcomeClass("m0-invalid").Valid() {
 		t.Errorf("invalid CompletionOutcomeClass should be rejected")
 	}
@@ -1012,11 +1069,20 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if PresignRequestMethod("m0-invalid").Valid() {
 		t.Errorf("invalid PresignRequestMethod should be rejected")
 	}
-	if !GET.Valid() {
-		t.Errorf("GET should be valid")
+	if !PresignRequestMethodGET.Valid() {
+		t.Errorf("PresignRequestMethodGET should be valid")
 	}
-	if !PUT.Valid() {
-		t.Errorf("PUT should be valid")
+	if !PresignRequestMethodPUT.Valid() {
+		t.Errorf("PresignRequestMethodPUT should be valid")
+	}
+	if PresignedCacheItemMethod("m0-invalid").Valid() {
+		t.Errorf("invalid PresignedCacheItemMethod should be rejected")
+	}
+	if !PresignedCacheItemMethodGET.Valid() {
+		t.Errorf("PresignedCacheItemMethodGET should be valid")
+	}
+	if !PresignedCacheItemMethodPUT.Valid() {
+		t.Errorf("PresignedCacheItemMethodPUT should be valid")
 	}
 	if ProblemCode("m0-invalid").Valid() {
 		t.Errorf("invalid ProblemCode should be rejected")
@@ -1185,6 +1251,12 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if !Rejected.Valid() {
 		t.Errorf("Rejected should be valid")
+	}
+	if RemoteCacheConfigMode("m0-invalid").Valid() {
+		t.Errorf("invalid RemoteCacheConfigMode should be rejected")
+	}
+	if !Gocacheprog.Valid() {
+		t.Errorf("Gocacheprog should be valid")
 	}
 	if RuntimeSecretDelivery("m0-invalid").Valid() {
 		t.Errorf("invalid RuntimeSecretDelivery should be rejected")

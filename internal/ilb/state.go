@@ -22,6 +22,12 @@ func UpdateOnAssign(st LearnState) LearnState {
 // units (latency converts to micro-ms internally; cost is micro billing
 // units).
 func UpdateOnOutcome(st LearnState, latencyMs, costMicro int64, failed bool, gammaMicro, peakGammaMicro, nowMs int64) LearnState {
+	return UpdateOnOutcomeWithCache(st, latencyMs, costMicro, failed, 0, false, gammaMicro, peakGammaMicro, nowMs)
+}
+
+// UpdateOnOutcomeWithCache folds one measured attempt outcome and optional
+// quantized cache hit ratio ([0, 1_000_000]) into the per-system trackers.
+func UpdateOnOutcomeWithCache(st LearnState, latencyMs, costMicro int64, failed bool, cacheHitRatioMicro int64, hasCacheSample bool, gammaMicro, peakGammaMicro, nowMs int64) LearnState {
 	sample := min(max(0, latencyMs), math.MaxInt64/microScale) * microScale
 	if !st.hasOutcome() {
 		st.LatencyMicro = sample
@@ -31,6 +37,15 @@ func UpdateOnOutcome(st LearnState, latencyMs, costMicro int64, failed bool, gam
 		st.LatencyMicro = UpdateEWMA(st.LatencyMicro, sample, gammaMicro)
 		st.LatencyPeakMicro = UpdatePeakEWMA(st.LatencyPeakMicro, sample, peakGammaMicro)
 		st.CostMicro = UpdateEWMA(st.CostMicro, costMicro, gammaMicro)
+	}
+	if hasCacheSample {
+		clamped := min(max(0, cacheHitRatioMicro), microScale)
+		if !st.HasCacheOutcome || gammaMicro <= 0 {
+			st.CacheHitRatioMicro = clamped
+		} else {
+			st.CacheHitRatioMicro = UpdateEWMA(st.CacheHitRatioMicro, clamped, gammaMicro)
+		}
+		st.HasCacheOutcome = true
 	}
 	if failed {
 		st.ErrStreak = addNonnegative(max(0, st.ErrStreak), 1)
