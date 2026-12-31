@@ -532,16 +532,16 @@ func (e DecisionTraceSchemaVersion) Valid() bool {
 
 // Defines values for EventTriggerEventSource.
 const (
-	InternalEvent EventTriggerEventSource = "internal_event"
-	Webhook       EventTriggerEventSource = "webhook"
+	EventTriggerEventSourceInternalEvent EventTriggerEventSource = "internal_event"
+	EventTriggerEventSourceWebhook       EventTriggerEventSource = "webhook"
 )
 
 // Valid indicates whether the value is a known member of the EventTriggerEventSource enum.
 func (e EventTriggerEventSource) Valid() bool {
 	switch e {
-	case InternalEvent:
+	case EventTriggerEventSourceInternalEvent:
 		return true
-	case Webhook:
+	case EventTriggerEventSourceWebhook:
 		return true
 	default:
 		return false
@@ -950,6 +950,27 @@ func (e JobState) Valid() bool {
 	case JobStateRunning:
 		return true
 	case JobStateSucceeded:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobTriggerContextSource.
+const (
+	JobTriggerContextSourceInternalEvent JobTriggerContextSource = "internal_event"
+	JobTriggerContextSourceSchedule      JobTriggerContextSource = "schedule"
+	JobTriggerContextSourceWebhook       JobTriggerContextSource = "webhook"
+)
+
+// Valid indicates whether the value is a known member of the JobTriggerContextSource enum.
+func (e JobTriggerContextSource) Valid() bool {
+	switch e {
+	case JobTriggerContextSourceInternalEvent:
+		return true
+	case JobTriggerContextSourceSchedule:
+		return true
+	case JobTriggerContextSourceWebhook:
 		return true
 	default:
 		return false
@@ -2584,22 +2605,37 @@ type EventTrigger struct {
 			DiskBytes   *int `json:"disk_bytes"`
 			MemoryBytes int  `json:"memory_bytes"`
 		} `json:"resources_override"`
-		SourceId  string `json:"source_id"`
-		TenantId  string `json:"tenant_id"`
+		SourceId               string `json:"source_id"`
+		TenantId               string `json:"tenant_id"`
+		TriggerContextBindings *struct {
+			AllowedLabels    *[]string `json:"allowed_labels,omitempty"`
+			ExposeCoreFields *bool     `json:"expose_core_fields,omitempty"`
+		} `json:"trigger_context_bindings,omitempty"`
 		TrustTier string `json:"trust_tier"`
 	} `json:"job_template,omitempty"`
-	MaxTriggerDepth  *int                      `json:"max_trigger_depth,omitempty"`
-	Name             *string                   `json:"name,omitempty"`
-	Revision         int                       `json:"revision"`
-	SchemaVersion    EventTriggerSchemaVersion `json:"schema_version"`
-	TenantId         string                    `json:"tenant_id"`
-	UpdatedAt        time.Time                 `json:"updated_at"`
+	MaxTriggerDepth        *int                      `json:"max_trigger_depth,omitempty"`
+	Name                   *string                   `json:"name,omitempty"`
+	Revision               int                       `json:"revision"`
+	SchemaVersion          EventTriggerSchemaVersion `json:"schema_version"`
+	TenantId               string                    `json:"tenant_id"`
+	TriggerContextBindings *struct {
+		AllowedLabels    *[]string `json:"allowed_labels,omitempty"`
+		ExposeCoreFields *bool     `json:"expose_core_fields,omitempty"`
+	} `json:"trigger_context_bindings,omitempty"`
+	UpdatedAt        time.Time `json:"updated_at"`
 	WorkflowTemplate *struct {
 		Steps []struct {
 			BudgetId  *string `json:"budget_id"`
 			DependsOn *[]struct {
-				AllowFailure *bool  `json:"allow_failure,omitempty"`
-				StepId       string `json:"step_id"`
+				AllowFailure *bool `json:"allow_failure,omitempty"`
+
+				// ArtifactInputs Optional upstream artifact paths or globs to stage into the workspace before execution.
+				ArtifactInputs *[]struct {
+					Dest     *string `json:"dest,omitempty"`
+					Path     string  `json:"path"`
+					Required *bool   `json:"required,omitempty"`
+				} `json:"artifact_inputs,omitempty"`
+				StepId string `json:"step_id"`
 			} `json:"depends_on,omitempty"`
 			EstimatedUnits    *int                                          `json:"estimated_units,omitempty"`
 			HandoffMode       *EventTriggerWorkflowTemplateStepsHandoffMode `json:"handoff_mode,omitempty"`
@@ -2613,10 +2649,14 @@ type EventTrigger struct {
 				DiskBytes   *int `json:"disk_bytes"`
 				MemoryBytes int  `json:"memory_bytes"`
 			} `json:"resources_override"`
-			SourceId  *string `json:"source_id,omitempty"`
-			StepId    string  `json:"step_id"`
-			TenantId  string  `json:"tenant_id"`
-			TrustTier string  `json:"trust_tier"`
+			SourceId               *string `json:"source_id,omitempty"`
+			StepId                 string  `json:"step_id"`
+			TenantId               string  `json:"tenant_id"`
+			TriggerContextBindings *struct {
+				AllowedLabels    *[]string `json:"allowed_labels,omitempty"`
+				ExposeCoreFields *bool     `json:"expose_core_fields,omitempty"`
+			} `json:"trigger_context_bindings,omitempty"`
+			TrustTier string `json:"trust_tier"`
 		} `json:"steps"`
 	} `json:"workflow_template,omitempty"`
 }
@@ -2942,8 +2982,26 @@ type Job struct {
 	SourceId      *string          `json:"source_id,omitempty"`
 	State         JobState         `json:"state"`
 	TenantId      string           `json:"tenant_id"`
-	TrustTier     string           `json:"trust_tier"`
-	UpdatedAt     time.Time        `json:"updated_at"`
+
+	// TriggerContext Optional immutable trigger provenance metadata recorded when this job was admitted by an EventTrigger or Schedule.
+	TriggerContext *struct {
+		Bindings *struct {
+			AllowedLabels    *[]string `json:"allowed_labels,omitempty"`
+			ExposeCoreFields *bool     `json:"expose_core_fields,omitempty"`
+		} `json:"bindings,omitempty"`
+		EventId    *string                 `json:"event_id,omitempty"`
+		EventType  *string                 `json:"event_type,omitempty"`
+		HopDepth   *int                    `json:"hop_depth,omitempty"`
+		Label      *string                 `json:"label,omitempty"`
+		Labels     *map[string]string      `json:"labels,omitempty"`
+		RawSource  *string                 `json:"raw_source,omitempty"`
+		ScheduleId *string                 `json:"schedule_id,omitempty"`
+		Source     JobTriggerContextSource `json:"source"`
+		Subject    *string                 `json:"subject,omitempty"`
+		TriggerId  *string                 `json:"trigger_id,omitempty"`
+	} `json:"trigger_context,omitempty"`
+	TrustTier string    `json:"trust_tier"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // JobHandoffMode defines model for Job.HandoffMode.
@@ -2984,6 +3042,9 @@ type JobSchemaVersion string
 
 // JobState defines model for Job.State.
 type JobState string
+
+// JobTriggerContextSource defines model for Job.TriggerContext.Source.
+type JobTriggerContextSource string
 
 // JobAdmission Client-owned admission input for a queued workload request. The control plane owns the canonical envelope and lifecycle transitions; a client-supplied state is accepted only when it is the redundant initial queued state.
 type JobAdmission struct {
@@ -3487,8 +3548,12 @@ type Schedule struct {
 			DiskBytes   *int `json:"disk_bytes"`
 			MemoryBytes int  `json:"memory_bytes"`
 		} `json:"resources_override"`
-		SourceId  string `json:"source_id"`
-		TenantId  string `json:"tenant_id"`
+		SourceId               string `json:"source_id"`
+		TenantId               string `json:"tenant_id"`
+		TriggerContextBindings *struct {
+			AllowedLabels    *[]string `json:"allowed_labels,omitempty"`
+			ExposeCoreFields *bool     `json:"expose_core_fields,omitempty"`
+		} `json:"trigger_context_bindings,omitempty"`
 		TrustTier string `json:"trust_tier"`
 	} `json:"job_template,omitempty"`
 	LastJobId        *string               `json:"last_job_id"`
@@ -3506,8 +3571,15 @@ type Schedule struct {
 		Steps []struct {
 			BudgetId  *string `json:"budget_id"`
 			DependsOn *[]struct {
-				AllowFailure *bool  `json:"allow_failure,omitempty"`
-				StepId       string `json:"step_id"`
+				AllowFailure *bool `json:"allow_failure,omitempty"`
+
+				// ArtifactInputs Optional upstream artifact paths or globs to stage into the workspace before execution.
+				ArtifactInputs *[]struct {
+					Dest     *string `json:"dest,omitempty"`
+					Path     string  `json:"path"`
+					Required *bool   `json:"required,omitempty"`
+				} `json:"artifact_inputs,omitempty"`
+				StepId string `json:"step_id"`
 			} `json:"depends_on,omitempty"`
 			EstimatedUnits    *int                                      `json:"estimated_units,omitempty"`
 			HandoffMode       *ScheduleWorkflowTemplateStepsHandoffMode `json:"handoff_mode,omitempty"`
@@ -3521,10 +3593,14 @@ type Schedule struct {
 				DiskBytes   *int `json:"disk_bytes"`
 				MemoryBytes int  `json:"memory_bytes"`
 			} `json:"resources_override"`
-			SourceId  *string `json:"source_id,omitempty"`
-			StepId    string  `json:"step_id"`
-			TenantId  string  `json:"tenant_id"`
-			TrustTier string  `json:"trust_tier"`
+			SourceId               *string `json:"source_id,omitempty"`
+			StepId                 string  `json:"step_id"`
+			TenantId               string  `json:"tenant_id"`
+			TriggerContextBindings *struct {
+				AllowedLabels    *[]string `json:"allowed_labels,omitempty"`
+				ExposeCoreFields *bool     `json:"expose_core_fields,omitempty"`
+			} `json:"trigger_context_bindings,omitempty"`
+			TrustTier string `json:"trust_tier"`
 		} `json:"steps"`
 	} `json:"workflow_template,omitempty"`
 }
@@ -12092,127 +12168,6 @@ func NewDeleteJobRequest(server string, id string, params *DeleteJobParams) (*ht
 	if err != nil {
 		return nil, err
 	}
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("If-Match", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewGetJobRequest constructs an http.Request for the GetJob method
-func NewGetJobRequest(server string, id string) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/jobs/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewPutJobRequest calls the generic PutJob builder with application/json body
-func NewPutJobRequest(server string, id string, params *PutJobParams, body PutJobJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewPutJobRequestWithBody(server, id, params, "application/json", bodyReader)
-}
-
-// NewPutJobRequestWithBody constructs an http.Request for the PutJob method, with any body, and a specified content type
-func NewPutJobRequestWithBody(server string, id string, params *PutJobParams, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/jobs/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.DryRun != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "dry_run", *params.DryRun, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
 
 	if params != nil {
 

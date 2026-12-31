@@ -138,6 +138,25 @@
         },
         "impact": {
           "type": "object"
+        },
+        "trigger_context_bindings": {
+          "type": "object",
+          "properties": {
+            "expose_core_fields": {
+              "type": "boolean"
+            },
+            "allowed_labels": {
+              "type": "array",
+              "maxItems": 32,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              }
+            }
+          },
+          "additionalProperties": false
         }
       },
       "required": [
@@ -266,6 +285,25 @@
               "impact": {
                 "type": "object"
               },
+              "trigger_context_bindings": {
+                "type": "object",
+                "properties": {
+                  "expose_core_fields": {
+                    "type": "boolean"
+                  },
+                  "allowed_labels": {
+                    "type": "array",
+                    "maxItems": 32,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    }
+                  }
+                },
+                "additionalProperties": false
+              },
               "depends_on": {
                 "type": "array",
                 "maxItems": 32,
@@ -280,6 +318,34 @@
                     },
                     "allow_failure": {
                       "type": "boolean"
+                    },
+                    "artifact_inputs": {
+                      "type": "array",
+                      "maxItems": 32,
+                      "description": "Optional upstream artifact paths or globs to stage into the workspace before execution.",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "path": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 1024
+                          },
+                          "dest": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 1024
+                          },
+                          "required": {
+                            "type": "boolean",
+                            "default": false
+                          }
+                        },
+                        "required": [
+                          "path"
+                        ],
+                        "additionalProperties": false
+                      }
                     }
                   },
                   "required": [

@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
@@ -103,15 +104,18 @@ func (s *scheduleService) enforceTemplateConstraintsWithPrefetch(
 	return s.enforceSourceCronPriorityCapWithPrefetch(ctx, jobTpl.SourceID, jobTpl.Priority, prefetch)
 }
 
-func (s *scheduleService) admitWorkflowOrJob(
+func (s *scheduleService) admitWorkflowOrJobWithTrigger(
 	ctx context.Context,
 	jobTpl domain.ScheduleJobTemplate,
 	wf *domain.WorkflowTemplate,
 	baseIdemKey string,
 	dryRun bool,
+	triggerCtx *domain.TriggerContext,
+	fallbackBindings *domain.TriggerContextBindings,
 ) (*string, []string, error) {
 	if wf == nil {
 		job := buildJobFromTemplate(jobTpl, baseIdemKey, nil)
+		job.TriggerContext = resolveJobTriggerContext(triggerCtx, jobTpl.TriggerContextBindings, fallbackBindings, false)
 		created, _, err := s.svc.CreateJob(ctx, MutateOptions{
 			IdempotencyKey: baseIdemKey,
 			TenantID:       jobTpl.TenantID,
@@ -139,13 +143,15 @@ func (s *scheduleService) admitWorkflowOrJob(
 		deps := make([]JobBatchDependency, 0, len(step.DependsOn))
 		for _, dep := range step.DependsOn {
 			deps = append(deps, JobBatchDependency{
-				BatchKey:     dep.StepID,
-				AllowFailure: dep.AllowFailure,
+				BatchKey:       dep.StepID,
+				AllowFailure:   dep.AllowFailure,
+				ArtifactInputs: slices.Clone(dep.ArtifactInputs),
 			})
 		}
 		stepKey := stepIdempotencyKey(baseIdemKey, step.StepID)
 		job := buildJobFromTemplate(step.JobTemplate(), stepKey, nil)
 		job.Kind = step.Kind
+		job.TriggerContext = resolveJobTriggerContext(triggerCtx, step.TriggerContextBindings, fallbackBindings, step.IsApprovalGate())
 		items = append(items, JobBatchItem{
 			Key:       step.StepID,
 			Kind:      step.Kind,
