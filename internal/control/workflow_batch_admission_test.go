@@ -105,7 +105,7 @@ func testWorkflowAtomicAdmissionRetryScheduleInstance(t *testing.T) {
 	}
 
 	// Replaying the exact same instance key returns identical IDs with zero duplicates.
-	_, replayIDs, err := h.svc.admitWorkflowOrJob(ctx, afterOK.JobTemplate, afterOK.WorkflowTemplate, scheduleIdempotencyKey(sched.ID, firstDue), false)
+	_, replayIDs, err := h.svc.admitWorkflowOrJobWithTrigger(ctx, afterOK.JobTemplate, afterOK.WorkflowTemplate, scheduleIdempotencyKey(sched.ID, firstDue), false, buildScheduleTriggerContext(afterOK, firstDue), nil)
 	if err != nil {
 		t.Fatalf("replay admitWorkflowOrJob: %v", err)
 	}
@@ -221,7 +221,7 @@ func TestWorkflowAtomicAdmissionTransientErrorRecovery(t *testing.T) {
 	}
 
 	baseKey := "sched:sch_01J00000000000000000000001:1700000000"
-	if _, _, err := h.svc.admitWorkflowOrJob(ctx, domain.ScheduleJobTemplate{}, wf, baseKey, false); err == nil {
+	if _, _, err := h.svc.admitWorkflowOrJobWithTrigger(ctx, domain.ScheduleJobTemplate{}, wf, baseKey, false, nil, nil); err == nil {
 		t.Fatal("expected injected transient error on first attempt")
 	}
 	page1, err := h.svc.ListJobs(ctx, JobListFilter{}, "", 20)
@@ -234,7 +234,7 @@ func TestWorkflowAtomicAdmissionTransientErrorRecovery(t *testing.T) {
 
 	// Advance past inflight TTL so the retry enters Phase 2 recovery with the same key.
 	h.clock.Advance(h.svc.cfg.IdemInflightTTL + time.Second)
-	_, ids, err := h.svc.admitWorkflowOrJob(ctx, domain.ScheduleJobTemplate{}, wf, baseKey, false)
+	_, ids, err := h.svc.admitWorkflowOrJobWithTrigger(ctx, domain.ScheduleJobTemplate{}, wf, baseKey, false, nil, nil)
 	if err != nil {
 		t.Fatalf("recovery admitWorkflowOrJob: %v", err)
 	}
@@ -279,7 +279,7 @@ func TestWorkflowConcurrentDispatchCannotRunRootBeforeBatchCommit(t *testing.T) 
 	}
 	done := make(chan admitResult, 1)
 	go func() {
-		_, ids, err := h.svc.admitWorkflowOrJob(ctx, domain.ScheduleJobTemplate{}, wf, "wf:concurrent-dispatch-1", false)
+		_, ids, err := h.svc.admitWorkflowOrJobWithTrigger(ctx, domain.ScheduleJobTemplate{}, wf, "wf:concurrent-dispatch-1", false, nil, nil)
 		done <- admitResult{ids: ids, err: err}
 	}()
 
