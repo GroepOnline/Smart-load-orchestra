@@ -2706,7 +2706,10 @@ type Job struct {
 		} `json:"artifact_inputs,omitempty"`
 		JobId string `json:"job_id"`
 	} `json:"depends_on,omitempty"`
-	EstimatedUnits int            `json:"estimated_units"`
+	EstimatedUnits int `json:"estimated_units"`
+
+	// FailFast Optional matrix strategy flag; when true, terminal failure of any sibling cell cancels remaining non-terminal cells in the matrix group.
+	FailFast       *bool          `json:"fail_fast,omitempty"`
 	HandoffMode    JobHandoffMode `json:"handoff_mode"`
 	Id             string         `json:"id"`
 	IdempotencyKey string         `json:"idempotency_key"`
@@ -2799,10 +2802,16 @@ type Job struct {
 	} `json:"impact,omitempty"`
 
 	// LatestAttemptId Optional identifier of the latest execution attempt recorded for this job. Omitted when the job has not been dispatched yet.
-	LatestAttemptId   *string `json:"latest_attempt_id,omitempty"`
-	PoolId            string  `json:"pool_id"`
-	Priority          int     `json:"priority"`
-	ProfileId         string  `json:"profile_id"`
+	LatestAttemptId *string `json:"latest_attempt_id,omitempty"`
+
+	// MatrixGroupId Optional server-assigned identifier grouping sibling jobs expanded from the same matrix item.
+	MatrixGroupId *string `json:"matrix_group_id,omitempty"`
+
+	// MaxParallel Optional matrix strategy cap limiting how many sibling cells in the same matrix group may run concurrently.
+	MaxParallel       *int   `json:"max_parallel,omitempty"`
+	PoolId            string `json:"pool_id"`
+	Priority          int    `json:"priority"`
+	ProfileId         string `json:"profile_id"`
 	ResourcesOverride *struct {
 		CpuMillis   int  `json:"cpu_millis"`
 		DiskBytes   *int `json:"disk_bytes,omitempty"`
@@ -3036,6 +3045,9 @@ type JobBatchItem struct {
 
 	// Key Unique symbolic key within the batch used by downstream batch_key references.
 	Key string `json:"key"`
+
+	// Matrix Optional multi-dimensional matrix expansion and strategy controls for a batch item.
+	Matrix *JobBatchMatrix `json:"matrix,omitempty"`
 }
 
 // JobBatchItemResult Maps one submitted symbolic batch key to its admitted Job.
@@ -3045,6 +3057,24 @@ type JobBatchItemResult struct {
 
 	// Key Submitted symbolic key.
 	Key string `json:"key"`
+}
+
+// JobBatchMatrix Optional multi-dimensional matrix expansion and strategy controls for a batch item.
+type JobBatchMatrix struct {
+	// Dimensions Mapping of dimension name to non-empty list of scalar string values expanded as a deterministic Cartesian product.
+	Dimensions *map[string][]string `json:"dimensions,omitempty"`
+
+	// Exclude Partial cell matchers removed from the expanded Cartesian product.
+	Exclude *[]map[string]string `json:"exclude,omitempty"`
+
+	// FailFast When true (default), terminal failure of one sibling cell cancels remaining non-terminal siblings in the matrix group.
+	FailFast *bool `json:"fail_fast,omitempty"`
+
+	// Include Additional matrix cell combinations to merge into matching cells or append as new cells.
+	Include *[]map[string]string `json:"include,omitempty"`
+
+	// MaxParallel Optional cap on the number of sibling cells in this matrix group that may execute concurrently.
+	MaxParallel *int `json:"max_parallel,omitempty"`
 }
 
 // JobBatchRequest Request payload for atomic single-tenant DAG job batch admission.
