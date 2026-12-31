@@ -3,6 +3,7 @@ package nodeapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -183,5 +184,81 @@ func TestReconcileNonRetryableOrExhaustedFailureTransitionsToFailed(t *testing.T
 	}
 	if len(due) != 0 {
 		t.Fatalf("terminal failed jobs must not be in retry index: %v", due)
+	}
+}
+
+type flakyRetryOutbox struct {
+	domain.EventOutbox
+	failRetryScheduled bool
+	retryEvents        []domain.Event
+}
+
+func (f *flakyRetryOutbox) Append(ctx context.Context, ev domain.Event) error {
+	if ev.Type == "job.retry_scheduled" {
+		if f.failRetryScheduled {
+			return errors.New("injected outbox append failure")
+		}
+		f.retryEvents = append(f.retryEvents, ev)
+	}
+	return f.EventOutbox.Append(ctx, ev)
+}
+
+func TestReconcileRetryableFailurePropagatesOutboxErrorAndRepublishesOnRetry(t *testing.T) {
+	env := newNodeTestEnv(t)
+	ctx := context.Background()
+	outbox := &flakyRetryOutbox{
+		EventOutbox:        env.svc.deps.Outbox,
+		failRetryScheduled: true,
+	}
+	env.svc.deps.Outbox = outbox
+
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+	policy := &domain.RetryPolicy{
+		MaxAttempts:    3,
+		InitialDelayMs: new(int64(5000)),
+		JitterRatio:    new(0.0),
+	}
+	jobID, attemptID := seedJobAndAttemptForRetryReconcile(t, env, poolID, sysID, policy, 0)
+	offerTestAttempt(t, env.store, poolID, sysID, attemptID, jobID)
+	claimRaw := []byte(`{"attempt_id":"` + attemptID + `"}`)
+	claimed, _, _, err := env.svc.ClaimLease(ctx, sysID, "claim-"+attemptID, claimRaw, attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	completeRaw := []byte(`{"exit_code":1,"outcome_class":"infra_error","measured_usage":1}`)
+	measured := int64(1)
+	completed, _, _, err := env.svc.CompleteAttemptWithOutcomeClass(
+		ctx, sysID, attemptID, claimed.FenceToken, 1, string(domain.OutcomeClassInfraError), "", &measured, nil, nil, "complete-"+attemptID, completeRaw,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.svc.ReconcileBudgetActions(ctx, env.svc.cfg.SettlementRetryInterval); err != nil {
+		t.Fatalf("reconcile budget actions: %v", err)
+	}
+
+	// First reconciliation must propagate the outbox append failure.
+	if err := env.svc.reconcileTerminalAttempt(ctx, completed); err == nil {
+		t.Fatal("expected outbox append error to propagate from reconcileTerminalAttempt")
+	}
+	saved := loadCanonicalJob(t, env, jobID)
+	if saved.State != domain.JobRetryWait {
+		t.Fatalf("job state=%s, want retry_wait", saved.State)
+	}
+	if len(outbox.retryEvents) != 0 {
+		t.Fatalf("retryEvents=%d, want 0 while outbox failing", len(outbox.retryEvents))
+	}
+
+	// Retry reconciliation after outbox recovers: must republish job.retry_scheduled without mutating job.
+	outbox.failRetryScheduled = false
+	if err := env.svc.reconcileTerminalAttempt(ctx, completed); err != nil {
+		t.Fatalf("retry reconciliation after outbox recovery failed: %v", err)
+	}
+	if len(outbox.retryEvents) != 1 {
+		t.Fatalf("retryEvents=%d, want 1 after outbox recovery", len(outbox.retryEvents))
+	}
+	after := loadCanonicalJob(t, env, jobID)
+	if after.Revision != saved.Revision || after.AttemptCount != saved.AttemptCount {
+		t.Fatalf("retry reconciliation mutated job: rev %d->%d count %d->%d", saved.Revision, after.Revision, saved.AttemptCount, after.AttemptCount)
 	}
 }

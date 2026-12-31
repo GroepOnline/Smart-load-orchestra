@@ -110,7 +110,8 @@ func (m *StateMachine) Terminal(state string) bool { return m.terminals[state] }
 func (m *StateMachine) Initial() string { return m.initial }
 
 // JobFSM models the Job lifecycle. Lease loss lands in reconciling; only an
-// explicit requeue from reconciling or dispatching returns a job to queued.
+// explicit requeue from reconciling, dispatching, or retry_wait returns a job
+// to queued.
 var JobFSM = newStateMachine(
 	"job", string(JobQueued),
 	[]string{string(JobSucceeded), string(JobFailed), string(JobCancelled)},

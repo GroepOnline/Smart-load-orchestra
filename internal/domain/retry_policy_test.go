@@ -30,6 +30,7 @@ func TestRetryPolicyValidationBounds(t *testing.T) {
 		{"max_delay_negative", &RetryPolicy{MaxAttempts: 2, MaxDelayMs: new(int64(-1))}},
 		{"max_delay_too_high", &RetryPolicy{MaxAttempts: 2, MaxDelayMs: new(MaxRetryDelayMs + 1)}},
 		{"max_less_than_initial", &RetryPolicy{MaxAttempts: 2, InitialDelayMs: new(int64(5000)), MaxDelayMs: new(int64(1000))}},
+		{"max_less_than_default_initial", &RetryPolicy{MaxAttempts: 2, MaxDelayMs: new(int64(500))}},
 		{"multiplier_below_one", &RetryPolicy{MaxAttempts: 2, BackoffMultiplier: new(0.5)}},
 		{"multiplier_above_max", &RetryPolicy{MaxAttempts: 2, BackoffMultiplier: new(MaxRetryBackoffMultiplier + 0.1)}},
 		{"multiplier_nan", &RetryPolicy{MaxAttempts: 2, BackoffMultiplier: new(math.NaN())}},

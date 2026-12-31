@@ -3,10 +3,12 @@ package control
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
 func TestCreateJobResolvesRetryPolicyAndRejectsServerOwnedRetryFields(t *testing.T) {
@@ -302,5 +304,201 @@ func TestSweepDueRetriesPrunesStaleAndSkipsFutureEntries(t *testing.T) {
 	}
 	if second.Scanned != 0 {
 		t.Fatalf("second sweep scanned=%d, want 0", second.Scanned)
+	}
+}
+
+func TestSweepDueRetriesRestoresBacklogOnDispatchError(t *testing.T) {
+	ctx := context.Background()
+	h := newTestControlHarness(t)
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+
+	jobInput := makeDepJob(pool.ID, src.ID, prf.ID, "t1", "dispatch-err-retry", nil)
+	jobInput.RetryPolicy = &domain.RetryPolicy{MaxAttempts: 3, InitialDelayMs: new(int64(1000))}
+	job, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "k-dispatch-err", TenantID: "t1"}, jobInput)
+	if err != nil {
+		t.Fatalf("CreateJob: %v", err)
+	}
+	nextRetryAt := h.clock.Now().UTC().Add(time.Second)
+	transitionJobToRetryWait(t, h, job.ID, 1, nextRetryAt)
+	h.clock.Advance(2 * time.Second)
+
+	// Inject a non-saturation dispatch failure (nil Attempts store).
+	savedAttempts := h.svc.deps.Attempts
+	h.svc.deps.Attempts = nil
+	report, err := h.svc.SweepDueRetries(ctx, 10)
+	h.svc.deps.Attempts = savedAttempts
+	if err != nil {
+		t.Fatalf("SweepDueRetries: %v", err)
+	}
+	if report.Errors != 1 || report.Dispatched != 0 {
+		t.Fatalf("sweep report=%+v, want errors=1 dispatched=0", report)
+	}
+
+	// Job must be in queued state AND discoverable in the pool backlog.
+	got, _, err := h.svc.GetJob(ctx, job.ID)
+	if err != nil {
+		t.Fatalf("GetJob: %v", err)
+	}
+	if got.State != domain.JobQueued {
+		t.Fatalf("job state=%s, want queued", got.State)
+	}
+	entries, err := h.store.ListPoolBacklogCandidates(ctx, pool.ID, 10, 10)
+	if err != nil {
+		t.Fatalf("ListPoolBacklogCandidates: %v", err)
+	}
+	found := false
+	for _, e := range entries {
+		if e.JobID == job.ID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected job %q to be restored to pool backlog after non-saturation dispatch error, entries=%+v", job.ID, entries)
+	}
+}
+
+type countingFallbackEntityStore struct {
+	domain.EntityStore
+	attemptLoads int
+}
+
+func (c *countingFallbackEntityStore) Load(ctx context.Context, kind domain.EntityKind, id string) (json.RawMessage, int64, error) {
+	if kind == domain.KindAttempt {
+		c.attemptLoads++
+		return nil, 0, redisstore.ErrNotFound
+	}
+	return c.EntityStore.Load(ctx, kind, id)
+}
+
+func TestPopulateJobLatestAttemptIDFallbackIsO1(t *testing.T) {
+	ctx := context.Background()
+	h := newTestControlHarness(t)
+	counting := &countingFallbackEntityStore{EntityStore: h.store}
+	h.svc.deps.Entities = counting
+
+	job := domain.Job{
+		ID:           domain.DeterministicEntityID(domain.KindJob, "o1-fallback-job"),
+		State:        domain.JobQueued,
+		AttemptCount: 8,
+	}
+	if err := h.svc.populateJobLatestAttemptID(ctx, &job); err != nil {
+		t.Fatalf("populateJobLatestAttemptID queued: %v", err)
+	}
+	if counting.attemptLoads > 2 {
+		t.Fatalf("queued fallback issued %d attempt loads for AttemptCount=8, want <= 2", counting.attemptLoads)
+	}
+
+	counting.attemptLoads = 0
+	job.State = domain.JobRetryWait
+	if err := h.svc.populateJobLatestAttemptID(ctx, &job); err != nil {
+		t.Fatalf("populateJobLatestAttemptID retry_wait: %v", err)
+	}
+	if counting.attemptLoads != 1 {
+		t.Fatalf("retry_wait fallback issued %d attempt loads for AttemptCount=8, want 1", counting.attemptLoads)
+	}
+}
+
+type flakyRetryAuxStore struct {
+	AuxStore
+	failRemove  bool
+	failEnqueue bool
+}
+
+func (f *flakyRetryAuxStore) RemoveJobRetry(ctx context.Context, jobID string) error {
+	if f.failRemove {
+		return errors.New("injected remove retry error")
+	}
+	return f.AuxStore.RemoveJobRetry(ctx, jobID)
+}
+
+func (f *flakyRetryAuxStore) EnqueueJobRetry(ctx context.Context, jobID string, nextRetryAt time.Time) error {
+	if f.failEnqueue {
+		return errors.New("injected enqueue retry error")
+	}
+	return f.AuxStore.EnqueueJobRetry(ctx, jobID, nextRetryAt)
+}
+
+func TestSweepDueRetriesHandlesIndexErrorsAndSaturationDeferral(t *testing.T) {
+	ctx := context.Background()
+	h := newTestControlHarness(t)
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	pool, sys1, prf, src, _ := seedBasicInfra(t, h)
+
+	// Seed: missing ID, stale non-retry_wait job, future retry_wait job, and due retry_wait job.
+	missingID := domain.DeterministicEntityID(domain.KindJob, "missing-err-job")
+	if err := h.store.EnqueueJobRetry(ctx, missingID, h.clock.Now().UTC().Add(-time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	staleJob, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "k-stale-err", TenantID: "t1"},
+		makeDepJob(pool.ID, src.ID, prf.ID, "t1", "stale-err", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.EnqueueJobRetry(ctx, staleJob.ID, h.clock.Now().UTC().Add(-time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	futureIn := makeDepJob(pool.ID, src.ID, prf.ID, "t1", "future-err", nil)
+	futureIn.RetryPolicy = &domain.RetryPolicy{MaxAttempts: 3, InitialDelayMs: new(int64(5000))}
+	futureJob, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "k-future-err", TenantID: "t1"}, futureIn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transitionJobToRetryWait(t, h, futureJob.ID, 1, h.clock.Now().UTC().Add(30*time.Second))
+	if err := h.store.EnqueueJobRetry(ctx, futureJob.ID, h.clock.Now().UTC().Add(-time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	dueIn := makeDepJob(pool.ID, src.ID, prf.ID, "t1", "due-remove-err", nil)
+	dueIn.RetryPolicy = &domain.RetryPolicy{MaxAttempts: 3, InitialDelayMs: new(int64(1000))}
+	dueJob, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "k-due-remove-err", TenantID: "t1"}, dueIn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transitionJobToRetryWait(t, h, dueJob.ID, 1, h.clock.Now().UTC().Add(-time.Second))
+
+	// Inject RemoveJobRetry + EnqueueJobRetry errors; claimed dueJob must still dispatch.
+	savedAux := h.svc.deps.Aux
+	h.svc.deps.Aux = &flakyRetryAuxStore{AuxStore: savedAux, failRemove: true, failEnqueue: true}
+	report, err := h.svc.SweepDueRetries(ctx, 10)
+	h.svc.deps.Aux = savedAux
+	if err != nil {
+		t.Fatalf("SweepDueRetries with flaky aux: %v", err)
+	}
+	if report.Dispatched != 1 || report.Pruned != 2 || report.Skipped != 1 || report.Errors != 0 {
+		t.Fatalf("flaky aux sweep report=%+v, want dispatched=1 pruned=2 skipped=1 errors=0", report)
+	}
+
+	// Clean up stale entries, create satJob, saturate sys1 at capacity, and verify saturation deferral.
+	if _, err := h.svc.SweepDueRetries(ctx, 10); err != nil {
+		t.Fatal(err)
+	}
+	satIn := makeDepJob(pool.ID, src.ID, prf.ID, "t1", "sat-retry", nil)
+	satIn.RetryPolicy = &domain.RetryPolicy{MaxAttempts: 3, InitialDelayMs: new(int64(1000))}
+	satJob, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "k-sat-retry", TenantID: "t1"}, satIn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transitionJobToRetryWait(t, h, satJob.ID, 1, h.clock.Now().UTC().Add(-time.Second))
+	sysCur, sysRev, err := h.svc.GetSystem(ctx, sys1.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sysCur.MaxConcurrency = 1
+	etag := domain.ETag(sysRev)
+	if _, _, err := h.svc.PutSystem(ctx, sys1.ID, MutateOptions{Precondition: Precondition{IfMatch: &etag}}, sysCur); err != nil {
+		t.Fatal(err)
+	}
+	// Saturate sys1's single concurrency slot before sweeping satJob.
+	if _, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "k-sat-filler", TenantID: "t1"},
+		makeDepJob(pool.ID, src.ID, prf.ID, "t1", "sat-filler", nil)); err != nil {
+		t.Fatal(err)
+	}
+	satReport, err := h.svc.SweepDueRetries(ctx, 10)
+	if err != nil {
+		t.Fatalf("SweepDueRetries saturated: %v", err)
+	}
+	if satReport.Deferred != 1 || satReport.Errors != 0 {
+		t.Fatalf("expected saturated sweep to defer, got %+v", satReport)
 	}
 }

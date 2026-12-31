@@ -40,8 +40,18 @@ func (s *jobLifecycleService) populateJobLatestAttemptID(ctx context.Context, jo
 	}
 	// Fallback O(1) check for deterministic dispatch attempt IDs in case
 	// the backing store is a minimal mock or predates the secondary index.
-	maxSeq := max(job.AttemptCount+1, 1)
-	for seq := maxSeq; seq >= 1; seq-- {
+	// Probe at most the in-flight attempt (AttemptCount+1) and the last
+	// completed attempt (AttemptCount) rather than scanning down to 1.
+	candidates := make([]int64, 0, 2)
+	if job.State != domain.JobRetryWait {
+		candidates = append(candidates, max(job.AttemptCount+1, 1))
+	}
+	if job.AttemptCount >= 1 {
+		candidates = append(candidates, job.AttemptCount)
+	} else if len(candidates) == 0 {
+		candidates = append(candidates, 1)
+	}
+	for _, seq := range candidates {
 		attID := dispatchAttemptID(job.ID, seq)
 		if _, _, err := s.svc.deps.Entities.Load(ctx, domain.KindAttempt, attID); err == nil {
 			job.LatestAttemptID = &attID

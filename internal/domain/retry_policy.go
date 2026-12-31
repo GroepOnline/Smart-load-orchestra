@@ -64,8 +64,14 @@ func (p *RetryPolicy) validateDelayBounds(kind EntityKind, field string) error {
 	if p.MaxDelayMs != nil && (*p.MaxDelayMs < 0 || *p.MaxDelayMs > MaxRetryDelayMs) {
 		return invalid(kind, field+".max_delay_ms", fmt.Sprintf("must be between 0 and %d", MaxRetryDelayMs))
 	}
-	if p.InitialDelayMs != nil && p.MaxDelayMs != nil && *p.MaxDelayMs < *p.InitialDelayMs {
-		return invalid(kind, field+".max_delay_ms", "must be >= initial_delay_ms")
+	if p.MaxDelayMs != nil {
+		initialDelayMs := defaultRetryInitialDelayMs
+		if p.InitialDelayMs != nil {
+			initialDelayMs = *p.InitialDelayMs
+		}
+		if *p.MaxDelayMs < initialDelayMs {
+			return invalid(kind, field+".max_delay_ms", "must be >= initial_delay_ms")
+		}
 	}
 	return nil
 }

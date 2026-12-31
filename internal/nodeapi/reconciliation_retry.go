@@ -37,12 +37,7 @@ func defaultRetryRandFloat64() float64 {
 
 func (s *reconciliationService) maybeScheduleCanonicalJobRetry(ctx context.Context, job domain.Job, revision int64, att Attempt) (bool, error) {
 	if job.State == domain.JobRetryWait {
-		if job.NextRetryAt != nil {
-			if err := s.enqueueJobRetryIndex(ctx, job.ID, *job.NextRetryAt); err != nil {
-				return true, err
-			}
-		}
-		return true, nil
+		return true, reconcileExistingRetryWait(ctx, s, job, att)
 	}
 	if att.State != domain.AttemptFailed || att.OutcomeClass == nil || job.RetryPolicy == nil {
 		return false, nil
@@ -82,8 +77,24 @@ func (s *reconciliationService) maybeScheduleCanonicalJobRetry(ctx context.Conte
 	if err := s.enqueueJobRetryIndex(ctx, job.ID, nextRetryAt); err != nil {
 		return true, err
 	}
-	s.emitJobRetryScheduled(ctx, job, att, nextRetryAt, delay)
+	if err := s.emitJobRetryScheduled(ctx, job, att, nextRetryAt, delay); err != nil {
+		return true, err
+	}
 	return true, nil
+}
+
+func reconcileExistingRetryWait(ctx context.Context, s *reconciliationService, job domain.Job, att Attempt) error {
+	if job.NextRetryAt == nil {
+		return nil
+	}
+	if err := s.enqueueJobRetryIndex(ctx, job.ID, *job.NextRetryAt); err != nil {
+		return err
+	}
+	if job.RetryPolicy == nil || att.OutcomeClass == nil {
+		return nil
+	}
+	delay := max(job.NextRetryAt.Sub(job.UpdatedAt), 0)
+	return s.emitJobRetryScheduled(ctx, job, att, *job.NextRetryAt, delay)
 }
 
 func (s *reconciliationService) enqueueJobRetryIndex(ctx context.Context, jobID string, nextRetryAt time.Time) error {
@@ -97,9 +108,9 @@ func (s *reconciliationService) enqueueJobRetryIndex(ctx context.Context, jobID 
 	return nil
 }
 
-func (s *reconciliationService) emitJobRetryScheduled(ctx context.Context, job domain.Job, att Attempt, nextRetryAt time.Time, delay time.Duration) {
+func (s *reconciliationService) emitJobRetryScheduled(ctx context.Context, job domain.Job, att Attempt, nextRetryAt time.Time, delay time.Duration) error {
 	if s.svc.deps.Outbox == nil {
-		return
+		return nil
 	}
 	now := s.svc.deps.Clock.Now().UTC()
 	eventID := domain.DeterministicEntityID(domain.KindEvent, "nodeapi-job-retry-scheduled-v1", att.ID)
@@ -122,5 +133,8 @@ func (s *reconciliationService) emitJobRetryScheduled(ctx context.Context, job d
 			"next_retry_at": nextRetryAt.Format(time.RFC3339Nano),
 		},
 	}
-	_ = s.svc.deps.Outbox.Append(ctx, ev)
+	if err := s.svc.deps.Outbox.Append(ctx, ev); err != nil {
+		return fmt.Errorf("nodeapi: append retry_scheduled event for attempt %q: %w", att.ID, err)
+	}
+	return nil
 }

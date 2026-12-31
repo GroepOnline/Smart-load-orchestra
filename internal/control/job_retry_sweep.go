@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -89,7 +90,9 @@ func (s *jobRetryService) SweepDueRetries(ctx context.Context, limit int) (Retry
 		jobID := ids[i]
 		report.Scanned++
 		if !entry.Found {
-			_ = s.svc.deps.Aux.RemoveJobRetry(ctx, jobID)
+			if err := s.svc.deps.Aux.RemoveJobRetry(ctx, jobID); err != nil {
+				slog.WarnContext(ctx, "control: prune missing retry index entry failed", "job_id", jobID, "error", err)
+			}
 			report.Pruned++
 			continue
 		}
@@ -105,12 +108,16 @@ func (s *jobRetryService) SweepDueRetries(ctx context.Context, limit int) (Retry
 
 func (s *jobRetryService) sweepOneDueRetryJob(ctx context.Context, job domain.Job, revision int64, policy domain.PlatformPolicy, now time.Time, report *RetrySweepReport) {
 	if job.State != domain.JobRetryWait {
-		_ = s.svc.deps.Aux.RemoveJobRetry(ctx, job.ID)
+		if err := s.svc.deps.Aux.RemoveJobRetry(ctx, job.ID); err != nil {
+			slog.WarnContext(ctx, "control: prune non-retry_wait index entry failed", "job_id", job.ID, "state", string(job.State), "error", err)
+		}
 		report.Pruned++
 		return
 	}
 	if job.NextRetryAt != nil && job.NextRetryAt.After(now) {
-		_ = s.svc.deps.Aux.EnqueueJobRetry(ctx, job.ID, *job.NextRetryAt)
+		if err := s.svc.deps.Aux.EnqueueJobRetry(ctx, job.ID, *job.NextRetryAt); err != nil {
+			slog.WarnContext(ctx, "control: reschedule future retry index entry failed", "job_id", job.ID, "error", err)
+		}
 		report.Skipped++
 		return
 	}
@@ -140,16 +147,24 @@ func (s *jobRetryService) sweepOneDueRetryJob(ctx context.Context, job domain.Jo
 		return
 	}
 	if err := s.svc.deps.Aux.RemoveJobRetry(ctx, next.ID); err != nil {
-		report.Errors++
-		return
+		slog.WarnContext(ctx, "control: remove claimed retry index entry failed", "job_id", next.ID, "error", err)
 	}
+	s.dispatchClaimedRetryJob(ctx, next, policy, report)
+}
+
+func (s *jobRetryService) dispatchClaimedRetryJob(ctx context.Context, next domain.Job, policy domain.PlatformPolicy, report *RetrySweepReport) {
 	attemptNumber := max(next.AttemptCount+1, 1)
 	if _, err := s.svc.dispatchAcceptedJobForAttempt(ctx, next, policy, nil, attemptNumber); err != nil {
 		if isTransientCapacitySaturation(err) {
-			if deferErr := s.svc.handleSaturatedAdmission(ctx, next, policy, err); deferErr == nil {
+			deferErr := s.svc.handleSaturatedAdmission(ctx, next, policy, err)
+			if deferErr == nil {
 				report.Deferred++
 				return
 			}
+			slog.WarnContext(ctx, "control: defer saturated retry job to backlog failed", "job_id", next.ID, "error", deferErr)
+		}
+		if _, blErr := s.svc.deps.Aux.EnqueuePoolBacklog(ctx, next.PoolID, next.ID, next.TenantID, next.Priority, true); blErr != nil {
+			slog.WarnContext(ctx, "control: restore retry job to pool backlog failed", "job_id", next.ID, "pool_id", next.PoolID, "error", blErr)
 		}
 		report.Errors++
 		return
