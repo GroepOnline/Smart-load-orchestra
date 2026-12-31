@@ -8,7 +8,9 @@ package node
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 
@@ -465,6 +467,24 @@ func (e CompletionOutcomeClass) Valid() bool {
 	}
 }
 
+// Defines values for CredentialsRequestDelivery.
+const (
+	CredentialsRequestDeliveryEnv  CredentialsRequestDelivery = "env"
+	CredentialsRequestDeliveryFile CredentialsRequestDelivery = "file"
+)
+
+// Valid indicates whether the value is a known member of the CredentialsRequestDelivery enum.
+func (e CredentialsRequestDelivery) Valid() bool {
+	switch e {
+	case CredentialsRequestDeliveryEnv:
+		return true
+	case CredentialsRequestDeliveryFile:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PresignRequestMethod.
 const (
 	PresignRequestMethodGET PresignRequestMethod = "GET"
@@ -690,6 +710,24 @@ func (e RegistrationStatus) Valid() bool {
 	case Pending:
 		return true
 	case Rejected:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RuntimeSecretDelivery.
+const (
+	RuntimeSecretDeliveryEnv  RuntimeSecretDelivery = "env"
+	RuntimeSecretDeliveryFile RuntimeSecretDelivery = "file"
+)
+
+// Valid indicates whether the value is a known member of the RuntimeSecretDelivery enum.
+func (e RuntimeSecretDelivery) Valid() bool {
+	switch e {
+	case RuntimeSecretDeliveryEnv:
+		return true
+	case RuntimeSecretDeliveryFile:
 		return true
 	default:
 		return false
@@ -1027,11 +1065,23 @@ type CompletionOutcomeClass string
 // Credentials Scoped short-lived credentials reference and minted ephemeral token issued for an active attempt.
 type Credentials struct {
 	ExpiresAt time.Time `json:"expires_at"`
-	SecretRef string    `json:"secret_ref"`
+
+	// RuntimeSecrets Optional attempt-scoped runtime secrets minted for trusted workloads.
+	RuntimeSecrets *[]RuntimeSecret `json:"runtime_secrets,omitempty"`
+	SecretRef      string           `json:"secret_ref"`
 
 	// Token Ephemeral, single-repository credential minted for the active attempt.
 	Token string `json:"token"`
 }
+
+// CredentialsRequest Optional request specifying allowlisted runtime secret references for a trusted attempt.
+type CredentialsRequest struct {
+	Delivery   *CredentialsRequestDelivery `json:"delivery,omitempty"`
+	SecretRefs *[]string                   `json:"secret_refs,omitempty"`
+}
+
+// CredentialsRequestDelivery defines model for CredentialsRequest.Delivery.
+type CredentialsRequestDelivery string
 
 // Enrollment Node enrollment request advertising hardware resources and isolation capabilities.
 type Enrollment struct {
@@ -1145,6 +1195,18 @@ type RegistrationSchemaVersion string
 
 // RegistrationStatus defines model for Registration.Status.
 type RegistrationStatus string
+
+// RuntimeSecret One attempt-scoped, lease-bounded runtime secret delivered to a trusted workload.
+type RuntimeSecret struct {
+	Delivery  RuntimeSecretDelivery `json:"delivery"`
+	ExpiresAt time.Time             `json:"expires_at"`
+	Name      string                `json:"name"`
+	SecretRef string                `json:"secret_ref"`
+	Value     string                `json:"value"`
+}
+
+// RuntimeSecretDelivery defines model for RuntimeSecret.Delivery.
+type RuntimeSecretDelivery string
 
 // Ticket Short-lived WebSocket authentication ticket.
 type Ticket struct {
@@ -1313,6 +1375,9 @@ type PresignCacheBatchJSONRequestBody = CachePresignBatchRequest
 
 // CompleteAttemptJSONRequestBody defines body for CompleteAttempt for application/json ContentType.
 type CompleteAttemptJSONRequestBody = Completion
+
+// IssueAttemptCredentialsJSONRequestBody defines body for IssueAttemptCredentials for application/json ContentType.
+type IssueAttemptCredentialsJSONRequestBody = CredentialsRequest
 
 // AppendAttemptLogsJSONRequestBody defines body for AppendAttemptLogs for application/json ContentType.
 type AppendAttemptLogsJSONRequestBody = LogBatch
@@ -3126,6 +3191,7 @@ func (response CompleteAttemptdefaultApplicationProblemPlusJSONResponse) VisitCo
 type IssueAttemptCredentialsRequestObject struct {
 	AttId  string `json:"attId"`
 	Params IssueAttemptCredentialsParams
+	Body   *IssueAttemptCredentialsJSONRequestBody
 }
 
 type IssueAttemptCredentialsResponseObject interface {
@@ -4680,6 +4746,16 @@ func (sh *strictHandler) IssueAttemptCredentials(w http.ResponseWriter, r *http.
 
 	request.AttId = attId
 	request.Params = params
+
+	var body IssueAttemptCredentialsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+			return
+		}
+	} else {
+		request.Body = &body
+	}
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
 		return sh.ssi.IssueAttemptCredentials(ctx, request.(IssueAttemptCredentialsRequestObject))

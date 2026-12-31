@@ -143,8 +143,8 @@ func (c staticAWSCreds) Retrieve(_ context.Context) (aws.Credentials, error) {
 	}, nil
 }
 
-func buildNodeBrokerAndPresigner(cfg controlPlaneFile, contract offlineContract, pin redisstore.SlotClientProvider, writePin redisstore.Pin) (nodeapi.DynamicCredentialBroker, nodeapi.ArtifactPresigner, io.Closer, error) {
-	broker, resolver, err := buildNodeCredentialBroker(cfg, contract, pin, writePin)
+func buildNodeBrokerAndPresigner(cfg controlPlaneFile, contract offlineContract, pin redisstore.SlotClientProvider, writePin redisstore.Pin, outRuntimeSecrets ...*nodeapi.RuntimeSecretBroker) (nodeapi.DynamicCredentialBroker, nodeapi.ArtifactPresigner, io.Closer, error) {
+	broker, resolver, err := buildNodeCredentialBroker(cfg, contract, pin, writePin, outRuntimeSecrets...)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -159,23 +159,7 @@ func buildNodeBrokerAndPresigner(cfg controlPlaneFile, contract offlineContract,
 	return broker, presigner, resolver, nil
 }
 
-func readVaultTokenFromEnv() (string, error) {
-	if token := strings.TrimSpace(os.Getenv("CHEF_VAULT_TOKEN")); token != "" {
-		return token, nil
-	}
-	if file := strings.TrimSpace(os.Getenv("CHEF_VAULT_TOKEN_FILE")); file != "" {
-		raw, err := os.ReadFile(file) //nolint:gosec // CLI/server reads operator-specified file path
-		if err != nil {
-			return "", fmt.Errorf("node plane: read CHEF_VAULT_TOKEN_FILE: %w", err)
-		}
-		tok := strings.TrimSpace(string(raw))
-		if tok == "" {
-			return "", fmt.Errorf("node plane: CHEF_VAULT_TOKEN_FILE is empty")
-		}
-		return tok, nil
-	}
-	return "", fmt.Errorf("node plane: CHEF_VAULT_ADDR requires CHEF_VAULT_TOKEN or CHEF_VAULT_TOKEN_FILE")
-}
+var readVaultTokenFromEnv = nodeapi.ReadVaultTokenFromEnv
 
 type ledgerFileBackend struct {
 	provider string
@@ -250,7 +234,7 @@ func closeAuthBackends(backends []auth.Backend) {
 	}
 }
 
-func buildNodeCredentialBroker(cfg controlPlaneFile, contract offlineContract, pin redisstore.SlotClientProvider, writePin redisstore.Pin) (nodeapi.DynamicCredentialBroker, *auth.Resolver, error) {
+func buildNodeCredentialBroker(cfg controlPlaneFile, contract offlineContract, pin redisstore.SlotClientProvider, writePin redisstore.Pin, outRuntimeSecrets ...*nodeapi.RuntimeSecretBroker) (nodeapi.DynamicCredentialBroker, *auth.Resolver, error) {
 	apiBaseURL := strings.TrimSpace(os.Getenv("CHEF_GITHUB_API_BASE_URL"))
 	if apiBaseURL == "" {
 		return nil, nil, nil
@@ -266,23 +250,9 @@ func buildNodeCredentialBroker(cfg controlPlaneFile, contract offlineContract, p
 		return nil, nil, fmt.Errorf("node plane: credential handle store: %w", err)
 	}
 	timeout := time.Duration(cfg.Node.CredentialMintTimeoutMS) * time.Millisecond
-	var custom []auth.Backend
-	if vaultAddr := strings.TrimSpace(os.Getenv("CHEF_VAULT_ADDR")); vaultAddr != "" {
-		token, err := readVaultTokenFromEnv()
-		if err != nil {
-			return nil, nil, err
-		}
-		vb, err := auth.NewVaultBackend(auth.VaultBackendConfig{
-			Address:          vaultAddr,
-			Token:            token,
-			Version:          version,
-			Timeout:          timeout,
-			MaxResponseBytes: cfg.SecretMaxBytes,
-		})
-		if err != nil {
-			return nil, nil, fmt.Errorf("node plane: vault backend: %w", err)
-		}
-		custom = append(custom, vb)
+	custom, err := nodeapi.NewOptionalResolverBackendsFromEnv(version, timeout, cfg.SecretMaxBytes)
+	if err != nil {
+		return nil, nil, err
 	}
 	handleKeyRef, extraBackend, err := resolveHandleLedgerKeyConfig(cfg)
 	if err != nil {
@@ -320,6 +290,14 @@ func buildNodeCredentialBroker(cfg controlPlaneFile, contract offlineContract, p
 	if err := broker.ValidateHandleKey(validateCtx); err != nil {
 		_ = resolver.Close()
 		return nil, nil, fmt.Errorf("node plane: validate handle ledger encryption key: %w", err)
+	}
+	if len(outRuntimeSecrets) > 0 && outRuntimeSecrets[0] != nil {
+		rt, err := nodeapi.NewRuntimeSecretBrokerFromResolver(resolver, cfg.Node.CredentialSecretBinding, handleStore, handleKeyRef)
+		if err != nil {
+			_ = resolver.Close()
+			return nil, nil, err
+		}
+		*outRuntimeSecrets[0] = rt
 	}
 	return githubBrokerAdapter{broker: broker}, resolver, nil
 }

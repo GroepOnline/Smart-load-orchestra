@@ -136,55 +136,6 @@ type ArtifactPresigner interface {
 	PresignArtifact(ctx context.Context, req ArtifactPresignRequest) (PresignedArtifact, error)
 }
 
-// AttemptCacheConfig carries non-secret resolved remote build cache metadata
-// returned to the current attempt holder in GetAttemptJob.
-type AttemptCacheConfig struct {
-	CacheStoreID  string `json:"cache_store_id"`
-	PresignTTLSec int64  `json:"presign_ttl_sec"`
-	PartSizeBytes int64  `json:"part_size_bytes"`
-	Mode          string `json:"mode"`
-}
-
-// CachePresignItem identifies one remote cache key and HTTP method to presign.
-type CachePresignItem struct {
-	Key       string `json:"key"`
-	Method    string `json:"method"`
-	SHA256    string `json:"sha256,omitempty"`
-	SizeBytes *int64 `json:"size_bytes,omitempty"`
-}
-
-// PresignedCacheItem is one minted time-bounded URL for a remote cache object.
-type PresignedCacheItem struct {
-	Key       string            `json:"key"`
-	Method    string            `json:"method"`
-	URL       string            `json:"url"`
-	ExpiresAt time.Time         `json:"expires_at"`
-	Headers   map[string]string `json:"headers,omitempty"`
-}
-
-// CachePresignBatchResponse is the JSON payload returned by PresignCacheBatch.
-type CachePresignBatchResponse struct {
-	CacheStoreID string               `json:"cache_store_id"`
-	Items        []PresignedCacheItem `json:"items"`
-}
-
-// CachePresignBatchInput carries the server-resolved CacheStore and tenant/tier
-// isolation context for minting a batch of remote cache presigned URLs.
-type CachePresignBatchInput struct {
-	AttemptID  string
-	JobID      string
-	TenantID   string
-	TrustTier  string
-	CacheStore domain.CacheStore
-	Items      []CachePresignItem
-}
-
-// CachePresigner dynamically mints trust-tier-scoped presigned URLs for a
-// resolved CacheStore entity.
-type CachePresigner interface {
-	PresignCacheBatch(ctx context.Context, req CachePresignBatchInput) ([]PresignedCacheItem, error)
-}
-
 // CredentialRequest carries the validated attempt, job, source, profile, and
 // SecretRef metadata required to mint a single-repository ephemeral token.
 type CredentialRequest struct {
@@ -199,13 +150,73 @@ type CredentialRequest struct {
 }
 
 // IssuedCredential is the ephemeral, revocable credential returned for an
-// active attempt. HandleID is internal metadata for the revocation ledger and
-// is never serialized into the HTTP response.
+// active attempt. HandleID and RuntimeHandleID are internal metadata for the
+// revocation ledger and are never serialized into the HTTP response.
 type IssuedCredential struct {
+	SecretRef       string          `json:"secret_ref"`
+	Token           string          `json:"token"`
+	ExpiresAt       time.Time       `json:"expires_at"`
+	RuntimeSecrets  []RuntimeSecret `json:"runtime_secrets,omitempty"`
+	HandleID        string          `json:"-"`
+	RuntimeHandleID string          `json:"-"`
+}
+
+// CredentialsRequest optionally requests attempt-scoped runtime secrets
+// alongside or instead of repository checkout credentials.
+type CredentialsRequest struct {
+	SecretRefs []string `json:"secret_refs,omitempty"`
+	Delivery   string   `json:"delivery,omitempty"`
+}
+
+// RuntimeSecret is one attempt-scoped, lease-bounded runtime secret delivered
+// to a trusted workload via scoped env or mode-0600 tmpfs file.
+type RuntimeSecret struct {
 	SecretRef string    `json:"secret_ref"`
-	Token     string    `json:"token"`
+	Name      string    `json:"name"`
+	Delivery  string    `json:"delivery"`
+	Value     string    `json:"value"`
 	ExpiresAt time.Time `json:"expires_at"`
-	HandleID  string    `json:"-"`
+}
+
+// RuntimeSecretRequest carries validated attempt, job, trust-tier, and
+// allowlisted SecretRef entities for minting a runtime secret bundle.
+type RuntimeSecretRequest struct {
+	AttemptID  string
+	JobID      string
+	TenantID   string
+	ProfileID  string
+	TrustTier  string
+	Delivery   string
+	SecretRefs []domain.SecretRef
+	LeaseTTL   time.Duration
+}
+
+// IssuedRuntimeSecretBundle is the lease-bounded runtime secret bundle minted
+// for one attempt.
+type IssuedRuntimeSecretBundle struct {
+	Secrets   []RuntimeSecret
+	ExpiresAt time.Time
+	HandleID  string
+}
+
+// RuntimeSecretBroker resolves allowlisted runtime SecretRefs for trusted
+// attempts, binds them to LeaseTTL, and revokes revocable handles on exit.
+type RuntimeSecretBroker interface {
+	IssueRuntimeSecrets(ctx context.Context, req RuntimeSecretRequest) (IssuedRuntimeSecretBundle, error)
+	RevokeRuntimeSecretsWithOutcome(ctx context.Context, attemptID string) (RevocationOutcome, error)
+}
+
+// RuntimeSecretHandleLoader reloads a sealed runtime secret bundle for
+// idempotent replay during a live lease without writing plaintext to
+// IdempotencyStore.
+type RuntimeSecretHandleLoader interface {
+	LoadRuntimeSecrets(ctx context.Context, attemptID, handleID string) (IssuedRuntimeSecretBundle, error)
+}
+
+// RuntimeSecretHandleRevoker revokes a single newly minted runtime secret
+// handle during compensating cleanup.
+type RuntimeSecretHandleRevoker interface {
+	RevokeRuntimeSecretHandle(ctx context.Context, attemptID, handleID string) error
 }
 
 // RevocationOutcome identifies the result of revoking an attempt's minted
@@ -270,6 +281,7 @@ type Dependencies struct {
 	ArtifactVerifier   ArtifactVerifier
 	DownloadPresigner  telemetryapi.ArtifactDownloadPresigner
 	Credentials        DynamicCredentialBroker
+	RuntimeSecrets     RuntimeSecretBroker
 	Push               redisstore.PushFabric
 	Clock              domain.Clock
 	IDs                *domain.ULIDGenerator

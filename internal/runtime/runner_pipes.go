@@ -183,7 +183,7 @@ func (r *AttemptRunner) tickLease(ctx context.Context, attemptID string, fenceTo
 	return fenceEpoch, nextOffset, false, cancelRequested
 }
 
-func (r *AttemptRunner) waitForSupervisedCommand(ctx context.Context, cancel context.CancelFunc, done <-chan commandWaitResult, pipes *commandOutputPipes, supervisor *attemptLeaseSupervisor, timeout <-chan time.Time, timeoutDeadline time.Time) attemptWaitResult {
+func (r *AttemptRunner) waitForSupervisedCommand(ctx context.Context, cancel context.CancelFunc, done <-chan commandWaitResult, pipes *commandOutputPipes, supervisor *attemptLeaseSupervisor, timeout <-chan time.Time, timeoutDeadline time.Time, onLeaseLost ...func()) attemptWaitResult {
 	var out attemptWaitResult
 	select {
 	case result := <-done:
@@ -193,6 +193,11 @@ func (r *AttemptRunner) waitForSupervisedCommand(ctx context.Context, cancel con
 		out.cancelledByFence = true
 		cancel()
 		pipes.closeReaders()
+		for _, fn := range onLeaseLost {
+			if fn != nil {
+				fn()
+			}
+		}
 		result := <-done
 		out.waitErr = result.err
 		out.processFinishedAt = result.processFinishedAt

@@ -40,6 +40,8 @@ type JobImpactPrepareOptions struct {
 	CacheRequestTimeout    time.Duration
 	CacheUploadConcurrency int
 	CacheLogger            *slog.Logger
+	SecretTmpfsRoot        string
+	SecretDelivery         string
 }
 
 // NewJobImpactPrepareCommandWithOptions validates opts and builds a
@@ -84,6 +86,8 @@ func NewJobImpactPrepareCommandWithOptions(opts JobImpactPrepareOptions) (Prepar
 		cacheRequestTimeout:    opts.CacheRequestTimeout,
 		cacheUploadConcurrency: opts.CacheUploadConcurrency,
 		cacheLogger:            opts.CacheLogger,
+		secretTmpfsRoot:        opts.SecretTmpfsRoot,
+		secretDelivery:         opts.SecretDelivery,
 	}
 	return p.prepare, nil
 }
@@ -328,9 +332,14 @@ func (p *jobImpactPreparer) prepareSandboxSpec(ctx context.Context, attempt Atte
 	})
 }
 
-func composePreparedCleanup(sandbox *SandboxSpec, bridge *RemoteCacheBridge, lease *CacheLease, checkout *ExactRepoCheckout) func() error {
+func composePreparedCleanup(secretCleanup func() error, sandbox *SandboxSpec, bridge *RemoteCacheBridge, lease *CacheLease, checkout *ExactRepoCheckout) func() error {
 	return func() error {
 		var errs []error
+		if secretCleanup != nil {
+			if err := secretCleanup(); err != nil {
+				errs = append(errs, err)
+			}
+		}
 		if bridge != nil {
 			_ = bridge.Close(0)
 		}

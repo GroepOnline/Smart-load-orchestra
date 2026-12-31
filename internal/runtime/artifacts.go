@@ -189,6 +189,7 @@ func (r *AttemptRunner) artifactUploadTimeout() time.Duration {
 func (r *AttemptRunner) finishSupervisedExecution(ctx context.Context, attemptID string, fenceToken int64, prepared PreparedCommand, process *preparedProcess, supervisor *attemptLeaseSupervisor, result attemptWaitResult) (int, bool, error) {
 	process.stdout.Flush()
 	process.stderr.Flush()
+	r.logbuf.FlushRedactor()
 	if result.cancelledByFence || supervisor.LeaseLost() {
 		supervisor.Stop()
 		return 125, false, nil

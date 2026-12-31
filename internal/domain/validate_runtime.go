@@ -36,7 +36,7 @@ func (j *Job) Validate() error {
 	if err := checkNonEmpty(kind, "idempotency_key", j.IdempotencyKey); err != nil {
 		return err
 	}
-	if err := validateJobImpactWithDependencies(kind, "impact", j.Impact, j.DependsOn); err != nil {
+	if err := validateJobImpactWithDependencies(kind, "impact", j.Impact, j.DependsOn, IsTrustedTier(j.TrustTier)); err != nil {
 		return err
 	}
 	if !j.State.Valid() || j.State == JobAwaitingApproval {

@@ -719,6 +719,7 @@ func TestStrictTransportRejectsInvalidRequests(t *testing.T) {
 		{"RenewLease/missing_Idempotency-Key", "POST", "/v1/node/attempts/m0/lease/renew", "{}", "", "Idempotency-Key"},
 		{"RenewLease/duplicate_X-Fence-Token", "POST", "/v1/node/attempts/m0/lease/renew", "{}", "X-Fence-Token", ""},
 		{"RenewLease/missing_X-Fence-Token", "POST", "/v1/node/attempts/m0/lease/renew", "{}", "", "X-Fence-Token"},
+		{"IssueAttemptCredentials/malformed_json", "POST", "/v1/node/attempts/m0/credentials", "{", "", ""},
 		{"IssueAttemptCredentials/duplicate_Idempotency-Key", "POST", "/v1/node/attempts/m0/credentials", "{}", "Idempotency-Key", ""},
 		{"IssueAttemptCredentials/missing_Idempotency-Key", "POST", "/v1/node/attempts/m0/credentials", "{}", "", "Idempotency-Key"},
 		{"IssueAttemptCredentials/duplicate_X-Fence-Token", "POST", "/v1/node/attempts/m0/credentials", "{}", "X-Fence-Token", ""},
@@ -1062,6 +1063,15 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !CompletionOutcomeClassTimedOut.Valid() {
 		t.Errorf("CompletionOutcomeClassTimedOut should be valid")
 	}
+	if CredentialsRequestDelivery("m0-invalid").Valid() {
+		t.Errorf("invalid CredentialsRequestDelivery should be rejected")
+	}
+	if !CredentialsRequestDeliveryEnv.Valid() {
+		t.Errorf("CredentialsRequestDeliveryEnv should be valid")
+	}
+	if !CredentialsRequestDeliveryFile.Valid() {
+		t.Errorf("CredentialsRequestDeliveryFile should be valid")
+	}
 	if PresignRequestMethod("m0-invalid").Valid() {
 		t.Errorf("invalid PresignRequestMethod should be rejected")
 	}
@@ -1247,5 +1257,14 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if !Rejected.Valid() {
 		t.Errorf("Rejected should be valid")
+	}
+	if RuntimeSecretDelivery("m0-invalid").Valid() {
+		t.Errorf("invalid RuntimeSecretDelivery should be rejected")
+	}
+	if !RuntimeSecretDeliveryEnv.Valid() {
+		t.Errorf("RuntimeSecretDeliveryEnv should be valid")
+	}
+	if !RuntimeSecretDeliveryFile.Valid() {
+		t.Errorf("RuntimeSecretDeliveryFile should be valid")
 	}
 }

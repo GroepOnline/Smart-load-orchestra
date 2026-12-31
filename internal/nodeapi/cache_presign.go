@@ -7,11 +7,83 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	nodehttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/node"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/storage"
 )
+
+// AttemptCacheConfig carries non-secret resolved remote build cache metadata
+// returned to the current attempt holder in GetAttemptJob.
+type AttemptCacheConfig struct {
+	CacheStoreID  string `json:"cache_store_id"`
+	PresignTTLSec int64  `json:"presign_ttl_sec"`
+	PartSizeBytes int64  `json:"part_size_bytes"`
+	Mode          string `json:"mode"`
+}
+
+// CachePresignItem identifies one remote cache key and HTTP method to presign.
+type CachePresignItem struct {
+	Key       string `json:"key"`
+	Method    string `json:"method"`
+	SHA256    string `json:"sha256,omitempty"`
+	SizeBytes *int64 `json:"size_bytes,omitempty"`
+}
+
+// PresignedCacheItem is one minted time-bounded URL for a remote cache object.
+type PresignedCacheItem struct {
+	Key       string            `json:"key"`
+	Method    string            `json:"method"`
+	URL       string            `json:"url"`
+	ExpiresAt time.Time         `json:"expires_at"`
+	Headers   map[string]string `json:"headers,omitempty"`
+}
+
+// CachePresignBatchResponse is the JSON payload returned by PresignCacheBatch.
+type CachePresignBatchResponse struct {
+	CacheStoreID string               `json:"cache_store_id"`
+	Items        []PresignedCacheItem `json:"items"`
+}
+
+// CachePresignBatchInput carries the server-resolved CacheStore and tenant/tier
+// isolation context for minting a batch of remote cache presigned URLs.
+type CachePresignBatchInput struct {
+	AttemptID  string
+	JobID      string
+	TenantID   string
+	TrustTier  string
+	CacheStore domain.CacheStore
+	Items      []CachePresignItem
+}
+
+// CachePresigner dynamically mints trust-tier-scoped presigned URLs for a
+// resolved CacheStore entity.
+type CachePresigner interface {
+	PresignCacheBatch(ctx context.Context, req CachePresignBatchInput) ([]PresignedCacheItem, error)
+}
+
+func decodeCacheTelemetry(in *nodehttp.AttemptCacheTelemetry) *domain.AttemptCacheTelemetry {
+	if in == nil {
+		return nil
+	}
+	val := func(p *int64) int64 {
+		if p == nil {
+			return 0
+		}
+		return *p
+	}
+	return &domain.AttemptCacheTelemetry{
+		Hits:                val(in.Hits),
+		Misses:              val(in.Misses),
+		RemoteHits:          val(in.RemoteHits),
+		RemoteMisses:        val(in.RemoteMisses),
+		RemoteDownloadBytes: val(in.RemoteDownloadBytes),
+		RemoteUploadBytes:   val(in.RemoteUploadBytes),
+		RemoteLatencyMS:     val(in.RemoteLatencyMs),
+	}
+}
 
 const maxCachePresignBatchItems = 64
 

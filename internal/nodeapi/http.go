@@ -395,27 +395,6 @@ func (t *transport) CompleteAttempt(w http.ResponseWriter, r *http.Request, attI
 	writeRaw(w, status, out)
 }
 
-func decodeCacheTelemetry(in *nodehttp.AttemptCacheTelemetry) *domain.AttemptCacheTelemetry {
-	if in == nil {
-		return nil
-	}
-	val := func(p *int64) int64 {
-		if p == nil {
-			return 0
-		}
-		return *p
-	}
-	return &domain.AttemptCacheTelemetry{
-		Hits:                val(in.Hits),
-		Misses:              val(in.Misses),
-		RemoteHits:          val(in.RemoteHits),
-		RemoteMisses:        val(in.RemoteMisses),
-		RemoteDownloadBytes: val(in.RemoteDownloadBytes),
-		RemoteUploadBytes:   val(in.RemoteUploadBytes),
-		RemoteLatencyMS:     val(in.RemoteLatencyMs),
-	}
-}
-
 func (t *transport) AppendAttemptLogs(w http.ResponseWriter, r *http.Request, attId string, params nodehttp.AppendAttemptLogsParams) {
 	sub, err := principalSubject(r)
 	if err != nil {
@@ -445,7 +424,33 @@ func (t *transport) IssueAttemptCredentials(w http.ResponseWriter, r *http.Reque
 		writeProblem(w, err)
 		return
 	}
-	_, status, out, err := t.svc.IssueAttemptCredentials(r.Context(), sub, attId, params.XFenceToken, params.IdempotencyKey, []byte("creds:"+attId))
+	raw, err := readBody(r, t.svc.MaxBodyBytes())
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	if len(strings.TrimSpace(string(raw))) == 0 {
+		_, status, out, err := t.svc.IssueAttemptCredentials(r.Context(), sub, attId, params.XFenceToken, params.IdempotencyKey, []byte("creds:"+attId))
+		if err != nil {
+			writeProblem(w, err)
+			return
+		}
+		writeRaw(w, status, out)
+		return
+	}
+	var body nodehttp.CredentialsRequest
+	if err := decodeRaw(raw, &body); err != nil {
+		writeProblem(w, err)
+		return
+	}
+	req := &CredentialsRequest{}
+	if body.SecretRefs != nil {
+		req.SecretRefs = append([]string(nil), (*body.SecretRefs)...)
+	}
+	if body.Delivery != nil {
+		req.Delivery = string(*body.Delivery)
+	}
+	_, status, out, err := t.svc.IssueAttemptCredentialsWithRequest(r.Context(), sub, attId, params.XFenceToken, params.IdempotencyKey, raw, req)
 	if err != nil {
 		writeProblem(w, err)
 		return
