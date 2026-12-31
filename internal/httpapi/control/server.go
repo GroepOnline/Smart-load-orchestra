@@ -65,17 +65,44 @@ func isILBMutationPath(method, path string) (matched, optionalBody bool) {
 	return false, false
 }
 
+func isSystemActionPath(path string) bool {
+	rest, ok := strings.CutPrefix(path, "/v1/control/systems/")
+	if !ok {
+		return false
+	}
+	var id string
+	switch {
+	case strings.HasSuffix(rest, "/drain"):
+		id = strings.TrimSuffix(rest, "/drain")
+	case strings.HasSuffix(rest, "/pause"):
+		id = strings.TrimSuffix(rest, "/pause")
+	default:
+		return false
+	}
+	return id != "" && !strings.Contains(id, "/")
+}
+
+func matchSingleJSONBodyRoute(method, path string) (matched, optionalBody bool) {
+	if method == http.MethodPost {
+		if path == "/v1/control/jobs" || path == "/v1/control/jobs/batch" {
+			return true, false
+		}
+		if isJobRetryPath(path) || isSystemActionPath(path) {
+			return true, true
+		}
+	}
+	return isILBMutationPath(method, path)
+}
+
 // requireSingleJobAdmissionJSONBody closes the streaming-decoder gap for job
-// admission, optional retry overrides, and ILB rollout mutations: the generated
-// binder passes only the first JSON value to UnmarshalJSON, while clients must
-// not smuggle a second value after a valid JSON object. Production body-size
-// enforcement stays in the WAF.
+// admission, optional retry overrides, system actions, and ILB rollout
+// mutations: the generated binder passes only the first JSON value to
+// UnmarshalJSON, while clients must not smuggle a second value after a valid
+// JSON object. Production body-size enforcement stays in the WAF.
 func requireSingleJobAdmissionJSONBody(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		isCreate := r.Method == http.MethodPost && (r.URL.Path == "/v1/control/jobs" || r.URL.Path == "/v1/control/jobs/batch")
-		isRetry := r.Method == http.MethodPost && isJobRetryPath(r.URL.Path)
-		isILB, ilbOptionalBody := isILBMutationPath(r.Method, r.URL.Path)
-		if (!isCreate && !isRetry && !isILB) || r.Body == nil {
+		matched, optionalBody := matchSingleJSONBodyRoute(r.Method, r.URL.Path)
+		if !matched || r.Body == nil {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -85,7 +112,7 @@ func requireSingleJobAdmissionJSONBody(next http.Handler) http.Handler {
 			requestProblemErrorHandler(w, r, err)
 			return
 		}
-		if (isRetry || ilbOptionalBody) && len(bytes.TrimSpace(raw)) == 0 {
+		if optionalBody && len(bytes.TrimSpace(raw)) == 0 {
 			r.Body = io.NopCloser(bytes.NewReader(nil))
 			next.ServeHTTP(w, r)
 			return

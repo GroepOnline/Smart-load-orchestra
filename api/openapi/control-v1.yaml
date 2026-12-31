@@ -5299,6 +5299,13 @@ paths:
           schema:
             type: string
             minLength: 1
+      requestBody:
+        description: Optional maintenance reason for pausing the system. Omit or send an empty object to pause without metadata.
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SystemActionRequest'
       responses:
         '202':
           description: Successful response.
@@ -5711,6 +5718,13 @@ paths:
           schema:
             type: string
             minLength: 1
+      requestBody:
+        description: Optional maintenance reason, drain deadline, and force flag. Omit or send an empty object to drain without deadline or metadata.
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SystemActionRequest'
       responses:
         '202':
           description: Successful response.
@@ -7179,6 +7193,23 @@ components:
         burst_cooldown_sec:
           type: integer
           minimum: 0
+        maintenance_reason:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 512
+            - type: 'null'
+        drain_deadline_at:
+          anyOf:
+            - type: string
+              minLength: 1
+              format: date-time
+              pattern: Z$
+            - type: 'null'
+        drain_force:
+          anyOf:
+            - type: boolean
+            - type: 'null'
       required:
         - id
         - schema_version
@@ -7196,6 +7227,23 @@ components:
         - trust_policy
         - max_concurrency
         - status
+      additionalProperties: false
+    SystemActionRequest:
+      description: Optional maintenance metadata and drain deadline controls for system pause or drain operations.
+      type: object
+      properties:
+        reason:
+          description: Optional operator-supplied maintenance reason (trimmed, max 512 characters).
+          type: string
+          maxLength: 512
+        deadline_seconds:
+          description: Optional drain deadline in seconds from now (0 for immediate expiry; supported only on DrainSystem).
+          type: integer
+          format: int64
+          minimum: 0
+        force:
+          description: Optional flag requesting immediate forced drain (supported only on DrainSystem).
+          type: boolean
       additionalProperties: false
     ExecutionProfile:
       description: Workload execution profile specifying isolation order, resources, and secrets.

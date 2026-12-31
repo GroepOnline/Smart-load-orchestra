@@ -209,7 +209,11 @@ func (t *transport) handleNodeSignal(
 	case "cancel":
 		return writeCancelFrameIfNew(ctx, conn, state, msg.signal.AttemptID, msg.signal.JobID, maxSentCancelEntries(t.svc), ioTimeout)
 	case "drain":
-		return writeDrainFrameIfNew(ctx, conn, state, msg.signal.Reason, ioTimeout)
+		return writeDrainFrameIfNew(ctx, conn, state, drainFrameOptions{
+			Reason:     msg.signal.Reason,
+			DeadlineAt: msg.signal.DrainDeadlineAt,
+			Force:      msg.signal.DrainForce,
+		}, ioTimeout)
 	case "reconcile":
 		return reconcileNodeChannel(ctx, conn, t.svc, sysID, state, ioTimeout)
 	case "offer", "":

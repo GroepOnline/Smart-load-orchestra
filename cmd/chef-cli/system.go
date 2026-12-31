@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/cli/systemaction"
 	"github.com/spf13/pflag"
 )
 
@@ -23,7 +24,7 @@ func isSystemSubcommand(arg string) bool {
 
 func systemFlagTakesValue(flag string) bool {
 	switch flag {
-	case "--endpoint", "--cursor", "--idempotency-key", "--if-match":
+	case "--endpoint", "--cursor", "--idempotency-key", "--if-match", "--reason", "--deadline-seconds":
 		return true
 	default:
 		return false
@@ -38,9 +39,9 @@ func systemUsage(w io.Writer) {
 	_, _ = fmt.Fprint(w, `Usage:
   chef-cli system <systemId> [--endpoint <url>]
   chef-cli system list [--cursor <cursor>] [--endpoint <url>]
-  chef-cli system pause <systemId> [--idempotency-key <key>] [--endpoint <url>]
+  chef-cli system pause <systemId> [--reason <text>] [--idempotency-key <key>] [--endpoint <url>]
   chef-cli system resume <systemId> [--idempotency-key <key>] [--endpoint <url>]
-  chef-cli system drain <systemId> [--idempotency-key <key>] [--endpoint <url>]
+  chef-cli system drain <systemId> [--reason <text>] [--deadline-seconds <sec>] [--force] [--idempotency-key <key>] [--endpoint <url>]
   chef-cli system test <systemId> [--idempotency-key <key>] [--endpoint <url>]
   chef-cli system approve <systemId> --if-match <rev> [--idempotency-key <key>] [--endpoint <url>]
   chef-cli system reject <systemId> --if-match <rev> [--idempotency-key <key>] [--endpoint <url>]
@@ -98,6 +99,7 @@ type systemActionRequest struct {
 	idempotencyKey string
 	generatedKey   bool
 	ifMatch        string
+	body           []byte
 }
 
 func parseSystemActionRequest(action string, args []string, stderr io.Writer) (systemActionRequest, error) {
@@ -110,6 +112,7 @@ func parseSystemActionRequest(action string, args []string, stderr io.Writer) (s
 	if systemActionRequiresIfMatch(action) {
 		ifMatch = fs.String("if-match", "", "revision precondition, e.g. rev-3 (required)")
 	}
+	actionFlags := systemaction.Register(fs, action)
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
 			return zero, errHelpShown
@@ -124,6 +127,10 @@ func parseSystemActionRequest(action string, args []string, stderr io.Writer) (s
 		return zero, err
 	}
 	etag, err := parseSystemActionIfMatch(action, ifMatch)
+	if err != nil {
+		return zero, err
+	}
+	body, err := actionFlags.BuildBody()
 	if err != nil {
 		return zero, err
 	}
@@ -142,6 +149,7 @@ func parseSystemActionRequest(action string, args []string, stderr io.Writer) (s
 		idempotencyKey: key,
 		generatedKey:   !explicitKey,
 		ifMatch:        etag,
+		body:           body,
 	}, nil
 }
 
@@ -195,7 +203,7 @@ func systemActionCmd(ctx context.Context, action string, args []string, stdout, 
 	if req.ifMatch != "" {
 		hdr.Set("If-Match", req.ifMatch)
 	}
-	res, err := apiDo(ctx, http.MethodPost, req.endpoint+req.path, nil, hdr, false)
+	res, err := apiDo(ctx, http.MethodPost, req.endpoint+req.path, req.body, hdr, false)
 	if err != nil {
 		return withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey, false)
 	}
