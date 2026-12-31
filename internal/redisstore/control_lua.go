@@ -454,6 +454,8 @@ var ControlScripts = []*Script{
 	ControlJobMatrixReconcileSlots,
 	ControlEventReap,
 	ControlDecisionTraceReap,
+	ControlDecisionTraceCreatedBackfillEntry,
+	ControlDecisionTraceCreatedBackfillComplete,
 	ControlWebhookDLQReap,
 	ControlPoolBacklogEnqueue,
 	ControlPoolBacklogRemove,

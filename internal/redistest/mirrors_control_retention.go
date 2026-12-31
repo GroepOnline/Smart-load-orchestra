@@ -179,10 +179,10 @@ type traceCandidate struct {
 }
 
 func parseTraceReapBounds(keys, args []string) (traceReapBounds, *ReplyError) {
-	if len(keys) < 1 || (len(keys)-1)%2 != 0 {
+	if len(keys) < 2 || (len(keys)-2)%2 != 0 {
 		return traceReapBounds{}, ErrReply("ERR_BAD_INPUT")
 	}
-	n := (len(keys) - 1) / 2
+	n := (len(keys) - 2) / 2
 	if len(args) != 4+n {
 		return traceReapBounds{}, ErrReply("ERR_BAD_INPUT")
 	}
@@ -191,11 +191,11 @@ func parseTraceReapBounds(keys, args []string) (traceReapBounds, *ReplyError) {
 	maxEntries, ok3 := parseRetentionInt(args[2])
 	minRetMs, ok4 := parseRetentionInt(args[3])
 	base, okBase := stripRetentionSlotSuffix(keys[0], ":idx")
-	if !ok1 || !ok2 || !ok3 || !ok4 || !okBase {
+	if !ok1 || !ok2 || !ok3 || !ok4 || !okBase || keys[1] != base+":idx:created" {
 		return traceReapBounds{}, ErrReply("ERR_BAD_INPUT")
 	}
 	for i := range n {
-		id, k := args[4+i], 1+i*2
+		id, k := args[4+i], 2+i*2
 		if id == "" || keys[k] != base+":ent:"+id || keys[k+1] != base+":life:"+id {
 			return traceReapBounds{}, ErrReply("ERR_BAD_INPUT")
 		}
@@ -209,12 +209,13 @@ func mirrorControlDecisionTraceReap(f *Server, keys, args []string) (any, *Reply
 		return nil, rerr
 	}
 	idxZ := f.ZSet(keys[0])
+	createdZ := f.ZSet(keys[1])
 	total := int64(len(idxZ))
 	var reaped int64
 	var excessCandidates []traceCandidate
 	for i := range b.n {
-		id, k := args[4+i], 1+i*2
-		if cand, didReap, decTotal := processTraceReapItem(f, keys, idxZ, b, id, k); didReap {
+		id, k := args[4+i], 2+i*2
+		if cand, didReap, decTotal := processTraceReapItem(f, keys, idxZ, createdZ, b, id, k); didReap {
 			reaped++
 			if decTotal && total > 0 {
 				total--
@@ -223,18 +224,20 @@ func mirrorControlDecisionTraceReap(f *Server, keys, args []string) (any, *Reply
 			excessCandidates = append(excessCandidates, *cand)
 		}
 	}
-	reaped += reapExcessTraces(f, keys, idxZ, b.maxEntries, total, excessCandidates)
+	reaped += reapExcessTraces(f, keys, idxZ, createdZ, b.maxEntries, total, excessCandidates)
 	return reaped, nil
 }
 
-func processTraceReapItem(f *Server, keys []string, idxZ map[string]int64, b traceReapBounds, id string, k int) (*traceCandidate, bool, bool) {
+func processTraceReapItem(f *Server, keys []string, idxZ, createdZ map[string]int64, b traceReapBounds, id string, k int) (*traceCandidate, bool, bool) {
 	createdRaw, exists := fakeGet(f, keys[k], "created_ms")
 	if !exists {
 		_, hadLife := f.DB[keys[k+1]]
 		delete(f.DB, keys[k+1])
 		_, hadIdx := idxZ[id]
 		delete(idxZ, id)
-		return nil, hadLife || hadIdx, hadIdx
+		_, hadCreated := createdZ[id]
+		delete(createdZ, id)
+		return nil, hadLife || hadIdx || hadCreated, hadIdx
 	}
 	createdMs, err := strconv.ParseInt(createdRaw, 10, 64)
 	var ageMs int64
@@ -249,6 +252,7 @@ func processTraceReapItem(f *Server, keys []string, idxZ map[string]int64, b tra
 		delete(f.DB, keys[k+1])
 		_, hadIdx := idxZ[id]
 		delete(idxZ, id)
+		delete(createdZ, id)
 		return nil, true, hadIdx
 	}
 	if b.maxEntries > 0 {
@@ -261,7 +265,7 @@ func processTraceReapItem(f *Server, keys []string, idxZ map[string]int64, b tra
 	return nil, false, false
 }
 
-func reapExcessTraces(f *Server, keys []string, idxZ map[string]int64, maxEntries, total int64, candidates []traceCandidate) int64 {
+func reapExcessTraces(f *Server, keys []string, idxZ, createdZ map[string]int64, maxEntries, total int64, candidates []traceCandidate) int64 {
 	if maxEntries <= 0 || total <= maxEntries || len(candidates) == 0 {
 		return 0
 	}
@@ -277,12 +281,50 @@ func reapExcessTraces(f *Server, keys []string, idxZ map[string]int64, maxEntrie
 		delete(f.DB, keys[c.k+1])
 		_, hadIdx := idxZ[c.id]
 		delete(idxZ, c.id)
+		delete(createdZ, c.id)
 		reaped++
 		if hadIdx && total > 0 {
 			total--
 		}
 	}
 	return reaped
+}
+
+func parseSafeInt64(raw string) (int64, bool) {
+	v, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || v < -9007199254740991 || v > 9007199254740991 {
+		return 0, false
+	}
+	return v, true
+}
+
+func mirrorControlDecisionTraceCreatedBackfillEntry(f *Server, keys, args []string) (any, *ReplyError) {
+	if len(keys) != 2 || len(args) != 1 || args[0] == "" {
+		return nil, ErrReply("ERR_BAD_INPUT")
+	}
+	id := args[0]
+	base, ok := stripRetentionSlotSuffix(keys[0], ":ent:"+id)
+	if !ok || keys[1] != base+":idx:created" {
+		return nil, ErrReply("ERR_BAD_INPUT")
+	}
+	createdRaw, exists := fakeGet(f, keys[0], "created_ms")
+	if !exists {
+		return int64(0), nil
+	}
+	createdMs, ok := parseSafeInt64(createdRaw)
+	if !ok {
+		return int64(0), nil
+	}
+	createdZ := f.ZSet(keys[1])
+	if _, already := createdZ[id]; already {
+		return int64(0), nil
+	}
+	createdZ[id] = createdMs
+	return int64(1), nil
+}
+
+func mirrorControlDecisionTraceCreatedBackfillComplete(f *Server, keys, args []string) (any, *ReplyError) {
+	return mirrorBackfillMarker(f, keys, args, ":idx-created-backfill-complete", "1")
 }
 
 func evictDLQBounds(f *Server, hashKey, idxKey, readyKey string, maxEntries int64, cutoffTS string, limit int64, excludeMember string) int64 {
