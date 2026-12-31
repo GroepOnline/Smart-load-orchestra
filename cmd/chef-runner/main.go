@@ -28,6 +28,9 @@ func report(w io.Writer, format string, args ...any) {
 }
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "cacheprog" {
+		return runtime.RunCacheProgCommand(args[1:], stdin, stdout, stderr)
+	}
 	fs, flags := newRunnerFlagSet(stderr)
 
 	if err := fs.Parse(args); err != nil {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
+	"log/slog"
 	"math"
 	"os"
 	"os/exec"
@@ -34,6 +35,7 @@ type PreparedCommand struct {
 	ArtifactFailurePolicy   domain.ArtifactFailurePolicy
 	StagedArtifacts         []StagedUpstreamArtifact
 	Sandbox                 *SandboxSpec
+	FinalizeCache           func() *domain.AttemptCacheTelemetry
 	Cleanup                 func() error
 }
 
@@ -84,9 +86,13 @@ type jobImpactPreparer struct {
 	sandbox            *SandboxRegistry
 	requireSandbox     bool
 	cache              *LocalCacheManager
-	hiddenHostPaths    []string
-	toolchainRoots     []string
-	networkIsolated    bool
+	hiddenHostPaths        []string
+	toolchainRoots         []string
+	networkIsolated        bool
+	cacheProgBinary        string
+	cacheRequestTimeout    time.Duration
+	cacheUploadConcurrency int
+	cacheLogger            *slog.Logger
 }
 
 func validateEnvAllowlist(allow []string) error {
@@ -426,33 +432,39 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 		}
 		_ = checkout.Cleanup()
 	}
-	env, err := executableEnvWithCache(checkout.Workspace, p.envAllow, lease)
+	env, cacheBridge, extraRO, finalizeCache, err := p.prepareAttemptEnvAndCache(attempt, job, checkout.Workspace, lease)
 	if err != nil {
 		cleanupPartial()
-		return PreparedCommand{}, fmt.Errorf("runtime: prepare execution environment: %w", err)
+		return PreparedCommand{}, err
+	}
+	cleanupWithBridge := func() {
+		if cacheBridge != nil {
+			_ = cacheBridge.Close(0)
+		}
+		cleanupPartial()
 	}
 	if err := p.probeToolchains(executionCtx, job.ToolchainBindings, env); err != nil {
-		cleanupPartial()
+		cleanupWithBridge()
 		return PreparedCommand{}, err
 	}
 	stagedArtifacts, err := p.stageUpstreamArtifacts(executionCtx, attempt, job, checkout.Dir)
 	if err != nil {
-		cleanupPartial()
+		cleanupWithBridge()
 		return PreparedCommand{}, err
 	}
 	remaining, err := remainingExecutionTime(timeout, deadline)
 	if err != nil {
-		cleanupPartial()
+		cleanupWithBridge()
 		return PreparedCommand{}, err
 	}
 	if err := p.failIfCancellationRequested(executionCtx, attempt); err != nil {
-		cleanupPartial()
+		cleanupWithBridge()
 		return PreparedCommand{}, err
 	}
 	argv := []string{"sh", "-c", job.Impact.Command}
-	sandboxSpec, err := p.prepareSandboxSpec(executionCtx, attempt, job, checkout, lease, argv, env)
+	sandboxSpec, err := p.prepareSandboxSpec(executionCtx, attempt, job, checkout, lease, extraRO, argv, env)
 	if err != nil {
-		cleanupPartial()
+		cleanupWithBridge()
 		return PreparedCommand{}, err
 	}
 	return PreparedCommand{
@@ -467,6 +479,7 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 		ArtifactFailurePolicy:   job.Impact.ArtifactFailurePolicy,
 		StagedArtifacts:         stagedArtifacts,
 		Sandbox:                 sandboxSpec,
-		Cleanup:                 composePreparedCleanup(sandboxSpec, lease, checkout),
+		FinalizeCache:           finalizeCache,
+		Cleanup:                 composePreparedCleanup(sandboxSpec, cacheBridge, lease, checkout),
 	}, nil
 }

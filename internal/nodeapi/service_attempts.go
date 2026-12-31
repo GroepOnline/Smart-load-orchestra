@@ -142,6 +142,16 @@ func applyAttemptOptionalEvidence(fields map[string]string, attemptID string, ou
 		}
 		out.ExecutorDigest = &v
 	}
+	if v := fields["cache_telemetry"]; v != "" {
+		var ct domain.AttemptCacheTelemetry
+		if err := json.Unmarshal([]byte(v), &ct); err != nil {
+			return fmt.Errorf("nodeapi: attempt %q has invalid cache telemetry: %w", attemptID, err)
+		}
+		if err := ct.Validate(domain.KindAttempt); err != nil {
+			return fmt.Errorf("nodeapi: attempt %q has invalid cache telemetry: %w", attemptID, err)
+		}
+		out.CacheTelemetry = &ct
+	}
 	if v := fields["outcome_class"]; v != "" {
 		class := domain.OutcomeClass(v)
 		if !class.Valid() {
@@ -195,7 +205,7 @@ func (s *attemptQueryService) GetAttemptJob(ctx context.Context, sysID, attemptI
 	if err != nil {
 		return AttemptJob{}, fmt.Errorf("%w: bind system toolchain capabilities: %w", ErrUnprocessable, err)
 	}
-	resources, cachePolicy, err := s.svc.resolveAttemptJobPolicy(ctx, job)
+	resources, cachePolicy, cacheCfg, err := s.svc.resolveAttemptJobPolicy(ctx, sys.PoolID, job)
 	if err != nil {
 		return AttemptJob{}, err
 	}
@@ -208,6 +218,7 @@ func (s *attemptQueryService) GetAttemptJob(ctx context.Context, sysID, attemptI
 		CancelRequested:   att.cancelRequested,
 		Resources:         resources,
 		CachePolicy:       cachePolicy,
+		Cache:             cacheCfg,
 		DependsOn:         job.DependsOn,
 		Impact:            *job.Impact,
 		ToolchainBindings: bindings,
@@ -223,26 +234,32 @@ func cloneResources(res domain.Resources) *domain.Resources {
 	return &copied
 }
 
-func (s *attemptQueryService) resolveAttemptJobPolicy(ctx context.Context, job domain.Job) (*domain.Resources, string, error) {
+func (s *attemptQueryService) resolveAttemptJobPolicy(ctx context.Context, poolID string, job domain.Job) (*domain.Resources, string, *AttemptCacheConfig, error) {
 	var resources *domain.Resources
 	var cachePolicy string
+	var profile *domain.ExecutionProfile
 	raw, _, err := s.svc.deps.Entities.Load(ctx, domain.KindExecutionProfile, job.ProfileID)
 	if err != nil {
 		if !errors.Is(err, redisstore.ErrNotFound) {
-			return nil, "", fmt.Errorf("nodeapi: load execution profile %q: %w", job.ProfileID, err)
+			return nil, "", nil, fmt.Errorf("nodeapi: load execution profile %q: %w", job.ProfileID, err)
 		}
 	} else {
-		var profile domain.ExecutionProfile
-		if err := json.Unmarshal(raw, &profile); err != nil {
-			return nil, "", fmt.Errorf("nodeapi: decode execution profile %q: %w", job.ProfileID, err)
+		var loaded domain.ExecutionProfile
+		if err := json.Unmarshal(raw, &loaded); err != nil {
+			return nil, "", nil, fmt.Errorf("nodeapi: decode execution profile %q: %w", job.ProfileID, err)
 		}
-		resources = cloneResources(profile.DefaultResources)
-		cachePolicy = profile.CachePolicy
+		profile = &loaded
+		resources = cloneResources(loaded.DefaultResources)
+		cachePolicy = loaded.CachePolicy
 	}
 	if job.ResourcesOverride != nil {
 		resources = cloneResources(*job.ResourcesOverride)
 	}
-	return resources, cachePolicy, nil
+	store, err := s.svc.resolveAttemptCacheStore(ctx, poolID, profile)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	return resources, cachePolicy, attemptCacheConfigFromStore(store), nil
 }
 
 // IssueTicket mints a one-time channel ticket for an online system under the

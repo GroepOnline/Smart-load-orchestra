@@ -12,6 +12,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
 type commandWaitResult struct {
@@ -28,6 +30,7 @@ type attemptWaitResult struct {
 	processFinishedAt time.Time
 	fenceEpoch        <-chan struct{}
 	artifactFailed    bool
+	cacheTelemetry    *domain.AttemptCacheTelemetry
 }
 
 type commandOutputPipes struct {

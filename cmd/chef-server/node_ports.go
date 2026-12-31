@@ -150,16 +150,13 @@ func buildNodeBrokerAndPresigner(cfg controlPlaneFile, contract offlineContract,
 	}
 	presigner, err := buildNodeArtifactPresigner(cfg, contract)
 	if err != nil {
-		if resolver != nil {
-			_ = resolver.Close()
-		}
+		_ = (multiCloser{resolver}).Close()
 		return nil, nil, nil, err
 	}
-	var closer io.Closer
-	if resolver != nil {
-		closer = resolver
+	if resolver == nil {
+		return broker, presigner, nil, nil
 	}
-	return broker, presigner, closer, nil
+	return broker, presigner, resolver, nil
 }
 
 func readVaultTokenFromEnv() (string, error) {

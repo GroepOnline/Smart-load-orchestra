@@ -114,12 +114,15 @@ func (s *reconciliationService) reconcileCanonicalAttempt(ctx context.Context, a
 }
 
 func sameTerminalAttemptEvidence(canonical domain.Attempt, att Attempt) bool {
+	sameCache := (canonical.CacheTelemetry == nil && att.CacheTelemetry == nil) ||
+		(canonical.CacheTelemetry != nil && att.CacheTelemetry != nil && *canonical.CacheTelemetry == *att.CacheTelemetry)
 	return canonical.State == att.State &&
 		sameOutcomeClass(canonical.OutcomeClass, att.OutcomeClass) &&
 		sameInt64Ptr(canonical.MeasuredUsage, att.MeasuredUsage) &&
 		sameInt64Ptr(canonical.MeasuredDurationMS, att.MeasuredDurationMS) &&
 		sameBoolPtr(canonical.LogComplete, att.LogComplete) &&
-		sameStringPtr(canonical.ExecutorDigest, att.ExecutorDigest)
+		sameStringPtr(canonical.ExecutorDigest, att.ExecutorDigest) &&
+		sameCache
 }
 
 func copyTerminalAttemptEvidence(canonical *domain.Attempt, att Attempt) {
@@ -139,6 +142,10 @@ func copyTerminalAttemptEvidence(canonical *domain.Attempt, att Attempt) {
 	if att.ExecutorDigest != nil {
 		digest := *att.ExecutorDigest
 		canonical.ExecutorDigest = &digest
+	}
+	if att.CacheTelemetry != nil {
+		ct := *att.CacheTelemetry
+		canonical.CacheTelemetry = &ct
 	}
 }
 
@@ -437,6 +444,13 @@ func (s *reconciliationService) emitAttemptCompleted(ctx context.Context, att At
 	}
 	if att.ExecutorDigest != nil {
 		data["executor_digest"] = *att.ExecutorDigest
+	}
+	if att.CacheTelemetry != nil {
+		ct := att.CacheTelemetry
+		data["cache_telemetry"] = map[string]any{
+			"hits": ct.Hits, "misses": ct.Misses, "remote_hits": ct.RemoteHits, "remote_misses": ct.RemoteMisses,
+			"remote_download_bytes": ct.RemoteDownloadBytes, "remote_upload_bytes": ct.RemoteUploadBytes, "remote_latency_ms": ct.RemoteLatencyMS,
+		}
 	}
 	event := domain.Event{
 		ID:            id,

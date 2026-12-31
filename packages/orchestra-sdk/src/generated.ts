@@ -44,9 +44,9 @@ export {
 };
 
 export const ORCHESTRA_CONTRACT_DIGESTS = {
-  "control-v1.yaml": "886e9f428eaa35c235736baad76826fc5a76d166fa3bcd3ef9093244dd3ff2c5",
-  "node-v1.yaml": "0226c2ec75262fd5a5ee29bfb68878fd9a02e8ab5323420dc14564b51a8a42bb",
-  "telemetry-v1.yaml": "513f84f2a6945fa921be5330b9295718872dda722eeb56b2bcba6c147e232972",
+  "control-v1.yaml": "54a4b49f07dc49ddb8e852a8f0f9006023cf12ef97ec4dcd80ec830d37aedbc8",
+  "node-v1.yaml": "366ac185ee996aa41e1734202ec3aa29f7627136c1b15c533806376879afdfbf",
+  "telemetry-v1.yaml": "7dac96e53101a8d5c1e587affdeac29cd56ae884546bf699bc7b15a0c3561f32",
 } as const;
 
 export const ORCHESTRA_OPERATIONS = {
@@ -172,6 +172,7 @@ export const ORCHESTRA_PATHS = {
   PauseSchedule: "/v1/control/schedules/{id}/pause",
   PauseSystem: "/v1/control/systems/{id}/pause",
   PresignArtifact: "/v1/node/attempts/{attId}/artifacts/presign",
+  PresignCacheBatch: "/v1/node/attempts/{attId}/cache/presign",
   PresignUpstreamArtifacts: "/v1/node/attempts/{attId}/artifacts/upstream",
   PromoteShadowILBPolicy: "/v1/control/policy/ilb/promote",
   PutApproval: "/v1/control/approvals/{id}",

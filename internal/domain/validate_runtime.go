@@ -176,6 +176,14 @@ func validateAttemptTerminalEvidence(kind EntityKind, a *Attempt) error {
 	if a.LogComplete != nil && !terminal {
 		return invalid(kind, "log_complete", "must be absent before a terminal outcome")
 	}
+	if a.CacheTelemetry != nil {
+		if err := a.CacheTelemetry.Validate(kind); err != nil {
+			return err
+		}
+		if !terminal {
+			return invalid(kind, "cache_telemetry", "must be absent before a terminal outcome")
+		}
+	}
 	if a.ExecutorDigest == nil {
 		return nil
 	}

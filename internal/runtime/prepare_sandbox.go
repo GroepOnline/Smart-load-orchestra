@@ -4,11 +4,22 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
+	"strings"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+)
+
+// source: https://pkg.go.dev/cmd/go#hdr-Build_and_test_caching
+// checked: 2026-12-31
+const (
+	cacheBridgeWorkerCap  = 4
+	cacheBridgeQueueCap   = 64
+	goCacheProgEnvVarName = "GOCACHEPROG"
 )
 
 // JobImpactPrepareOptions configures impact-derived execution with optional
@@ -22,9 +33,13 @@ type JobImpactPrepareOptions struct {
 	Sandbox         *SandboxRegistry
 	RequireSandbox  bool
 	Cache           *LocalCacheManager
-	HiddenHostPaths []string
-	ToolchainRoots  []string
-	NetworkIsolated bool
+	HiddenHostPaths        []string
+	ToolchainRoots         []string
+	NetworkIsolated        bool
+	CacheProgBinary        string
+	CacheRequestTimeout    time.Duration
+	CacheUploadConcurrency int
+	CacheLogger            *slog.Logger
 }
 
 // NewJobImpactPrepareCommandWithOptions validates opts and builds a
@@ -62,11 +77,100 @@ func NewJobImpactPrepareCommandWithOptions(opts JobImpactPrepareOptions) (Prepar
 		sandbox:         opts.Sandbox,
 		requireSandbox:  opts.RequireSandbox,
 		cache:           opts.Cache,
-		hiddenHostPaths: hidden,
-		toolchainRoots:  toolchainRoots,
-		networkIsolated: opts.NetworkIsolated,
+		hiddenHostPaths:        hidden,
+		toolchainRoots:         toolchainRoots,
+		networkIsolated:        opts.NetworkIsolated,
+		cacheProgBinary:        strings.TrimSpace(opts.CacheProgBinary),
+		cacheRequestTimeout:    opts.CacheRequestTimeout,
+		cacheUploadConcurrency: opts.CacheUploadConcurrency,
+		cacheLogger:            opts.CacheLogger,
 	}
 	return p.prepare, nil
+}
+
+func cachePolicyDisablesRemoteCache(policy string) bool {
+	switch strings.ToLower(strings.TrimSpace(policy)) {
+	case "none", "disabled", "ephemeral", "off":
+		return true
+	default:
+		return false
+	}
+}
+
+func (p *jobImpactPreparer) startAttemptCacheBridge(attempt Attempt, job AttemptJob, workspace string, lease *CacheLease) (*RemoteCacheBridge, string, string, error) {
+	if job.Cache == nil || cachePolicyDisablesRemoteCache(job.CachePolicy) {
+		return nil, "", "", nil
+	}
+	presignPlane, ok := p.plane.(AttemptCachePresignPlane)
+	if !ok {
+		return nil, "", "", nil
+	}
+	binPath := p.cacheProgBinary
+	if binPath == "" {
+		exe, err := os.Executable()
+		if err != nil {
+			return nil, "", "", fmt.Errorf("runtime: resolve cacheprog executable: %w", err)
+		}
+		binPath = exe
+	}
+	localDir := filepath.Join(workspace, "cache", "go-build")
+	if lease != nil && lease.GoBuildDir != "" {
+		localDir = lease.GoBuildDir
+	}
+	reqTimeout := p.cacheRequestTimeout
+	if reqTimeout <= 0 {
+		reqTimeout = p.probeTimeout
+	}
+	workers := p.cacheUploadConcurrency
+	if workers < 1 {
+		workers = min(max(goruntime.GOMAXPROCS(0), 1), cacheBridgeWorkerCap)
+	}
+	sockPath := filepath.Join(workspace, cacheBridgeSockName)
+	bridge, err := StartRemoteCacheBridge(context.Background(), RemoteCacheBridgeConfig{
+		SocketPath:           sockPath,
+		LocalDir:             localDir,
+		AttemptID:            attempt.ID,
+		FenceToken:           attempt.FenceToken,
+		Plane:                presignPlane,
+		RequestTimeout:       reqTimeout,
+		MaxConcurrentUploads: workers,
+		UploadQueueSize:      cacheBridgeQueueCap,
+		Logger:               p.cacheLogger,
+	})
+	if err != nil {
+		return nil, "", "", err
+	}
+	return bridge, fmt.Sprintf("%s cacheprog --socket %s", binPath, bridge.SocketPath()), binPath, nil
+}
+
+func (p *jobImpactPreparer) prepareAttemptEnvAndCache(attempt Attempt, job AttemptJob, workspace string, lease *CacheLease) ([]string, *RemoteCacheBridge, []string, func() *domain.AttemptCacheTelemetry, error) {
+	env, err := executableEnvWithCache(workspace, p.envAllow, lease)
+	if err != nil {
+		return nil, nil, nil, nil, fmt.Errorf("runtime: prepare execution environment: %w", err)
+	}
+	bridge, goCacheProg, cacheProgBin, err := p.startAttemptCacheBridge(attempt, job, workspace, lease)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	var extraRO []string
+	var finalize func() *domain.AttemptCacheTelemetry
+	if goCacheProg != "" {
+		env = append(env, goCacheProgEnvVarName+"="+goCacheProg)
+	}
+	if cacheProgBin != "" {
+		extraRO = append(extraRO, cacheProgBin)
+	}
+	if bridge != nil {
+		drainTimeout := p.cacheRequestTimeout
+		if drainTimeout <= 0 {
+			drainTimeout = p.probeTimeout
+		}
+		finalize = func() *domain.AttemptCacheTelemetry {
+			stats := bridge.Close(drainTimeout)
+			return &stats
+		}
+	}
+	return env, bridge, extraRO, finalize, nil
 }
 
 func executableEnvWithCache(workspace string, allow []string, lease *CacheLease) ([]string, error) {
@@ -131,11 +235,17 @@ func (p *jobImpactPreparer) checkIsolationBeforeMaterialize(attempt Attempt) err
 	return nil
 }
 
-func (p *jobImpactPreparer) prepareSandboxSpec(ctx context.Context, attempt Attempt, job AttemptJob, checkout *ExactRepoCheckout, lease *CacheLease, argv, env []string) (*SandboxSpec, error) {
+func (p *jobImpactPreparer) prepareSandboxSpec(ctx context.Context, attempt Attempt, job AttemptJob, checkout *ExactRepoCheckout, lease *CacheLease, extraROPaths, argv, env []string) (*SandboxSpec, error) {
 	if p.sandbox == nil && !p.requireSandbox {
 		return nil, nil
 	}
 	hidden := append([]string(nil), p.hiddenHostPaths...)
+	roPaths := append([]string(nil), p.toolchainRoots...)
+	for _, extra := range extraROPaths {
+		if extra != "" {
+			roPaths = append(roPaths, extra)
+		}
+	}
 	var maskedRoots []MaskedRootBind
 	if lease != nil {
 		if len(lease.ForeignTierRoots) > 0 {
@@ -165,15 +275,18 @@ func (p *jobImpactPreparer) prepareSandboxSpec(ctx context.Context, attempt Atte
 		Env:               env,
 		Resources:         job.Resources,
 		HiddenHostPaths:   hidden,
-		ReadOnlyBindPaths: p.toolchainRoots,
+		ReadOnlyBindPaths: roPaths,
 		MaskedRoots:       maskedRoots,
 		NetworkIsolated:   p.networkIsolated,
 	})
 }
 
-func composePreparedCleanup(sandbox *SandboxSpec, lease *CacheLease, checkout *ExactRepoCheckout) func() error {
+func composePreparedCleanup(sandbox *SandboxSpec, bridge *RemoteCacheBridge, lease *CacheLease, checkout *ExactRepoCheckout) func() error {
 	return func() error {
 		var errs []error
+		if bridge != nil {
+			_ = bridge.Close(0)
+		}
 		if sandbox != nil && sandbox.Cleanup != nil {
 			if err := sandbox.Cleanup(); err != nil {
 				errs = append(errs, err)

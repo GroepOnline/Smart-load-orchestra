@@ -33,6 +33,8 @@ var poolSystemTelemetryFields = []string{
 	"learn_cost_micro",
 	"learn_has_outcome",
 	"learn_last_outcome_ms",
+	"learn_cache_hit_ratio_micro",
+	"learn_has_cache_outcome",
 }
 
 var poolSystemAssignReadFields = []string{
@@ -55,6 +57,8 @@ var poolSystemLearnReadFields = []string{
 	"learn_last_assign_attempt",
 	"learn_last_outcome_attempt",
 	"learn_ver",
+	"learn_cache_hit_ratio_micro",
+	"learn_has_cache_outcome",
 }
 
 // PoolSystemTelemetry carries the live per-system runtime metrics hydrated
@@ -190,7 +194,7 @@ func applyPoolSystemHashTelemetry(tel *PoolSystemTelemetry, vals []any) {
 			AsOfMs:      asOf,
 		}
 	}
-	tel.Learn = decodeLearnState(vals[5:13])
+	tel.Learn = decodeLearnState(vals[5:15])
 }
 
 func parseNonNegativeInt64(raw any) int64 {
@@ -219,6 +223,12 @@ func decodeLearnState(vals []any) ilb.LearnState {
 	}
 	if v, ok := parseOptionalInt64(vals[7]); ok {
 		st.LastOutcomeMs = v
+	}
+	if len(vals) >= 10 {
+		st.CacheHitRatioMicro = parseNonNegativeInt64(vals[8])
+		if raw, ok := vals[9].(string); ok && raw == "1" {
+			st.HasCacheOutcome = true
+		}
 	}
 	return st
 }
@@ -333,13 +343,19 @@ func applyOutcomeToLearnState(
 	st ilb.LearnState,
 	latencyMs, costMicro int64,
 	failed bool,
+	cacheHitRatioMicro int64,
+	hasCacheSample bool,
 	gammaMicro, peakGammaMicro, nowMs int64,
 ) ilb.LearnState {
-	// On a cold tracker, UpdateOnOutcome initializes EWMAs directly without
+	// On a cold tracker, UpdateOnOutcomeWithCache initializes EWMAs directly without
 	// needing decay rates. On a warm tracker without configured decay rates,
 	// preserve existing EWMAs while still updating error streak and timestamp.
 	if !st.HasOutcome || (gammaMicro > 0 && peakGammaMicro > 0) {
-		return ilb.UpdateOnOutcome(st, latencyMs, costMicro, failed, gammaMicro, peakGammaMicro, nowMs)
+		return ilb.UpdateOnOutcomeWithCache(st, latencyMs, costMicro, failed, cacheHitRatioMicro, hasCacheSample, gammaMicro, peakGammaMicro, nowMs)
+	}
+	if hasCacheSample && !st.HasCacheOutcome {
+		st.CacheHitRatioMicro = min(max(0, cacheHitRatioMicro), 1_000_000)
+		st.HasCacheOutcome = true
 	}
 	if failed {
 		st.ErrStreak++
@@ -360,6 +376,21 @@ func RecordPoolSystemOutcome(
 	poolID, sysID, attemptID string,
 	latencyMs, costMicro int64,
 	failed bool,
+	gammaMicro, peakGammaMicro, nowMs int64,
+) error {
+	return RecordPoolSystemOutcomeWithCache(ctx, slots, poolID, sysID, attemptID, latencyMs, costMicro, failed, 0, false, gammaMicro, peakGammaMicro, nowMs)
+}
+
+// RecordPoolSystemOutcomeWithCache folds one terminal attempt outcome and
+// optional cache hit ratio sample into {pool:<pid>}:sys:<sid>.
+func RecordPoolSystemOutcomeWithCache(
+	ctx context.Context,
+	slots SlotClientProvider,
+	poolID, sysID, attemptID string,
+	latencyMs, costMicro int64,
+	failed bool,
+	cacheHitRatioMicro int64,
+	hasCacheSample bool,
 	gammaMicro, peakGammaMicro, nowMs int64,
 ) error {
 	if slots == nil || attemptID == "" {
@@ -383,10 +414,15 @@ func RecordPoolSystemOutcome(
 		}
 		expectedVer := parseNonNegativeInt64(valueAtSlice(vals, 12))
 		effGamma, effPeakGamma := resolveOutcomeDecay(vals, gammaMicro, peakGammaMicro)
-		st := applyOutcomeToLearnState(decodeLearnState(vals), latencyMs, costMicro, failed, effGamma, effPeakGamma, nowMs)
+		learnVals := append(append([]any(nil), vals[:8]...), valueAtSlice(vals, 13), valueAtSlice(vals, 14))
+		st := applyOutcomeToLearnState(decodeLearnState(learnVals), latencyMs, costMicro, failed, cacheHitRatioMicro, hasCacheSample, effGamma, effPeakGamma, nowMs)
 		hasOutcomeRaw := "0"
 		if st.HasOutcome {
 			hasOutcomeRaw = "1"
+		}
+		hasCacheRaw := "0"
+		if st.HasCacheOutcome {
+			hasCacheRaw = "1"
 		}
 		args := []any{
 			strconv.FormatInt(expectedVer, 10),
@@ -397,6 +433,8 @@ func RecordPoolSystemOutcome(
 			hasOutcomeRaw,
 			strconv.FormatInt(st.LastOutcomeMs, 10),
 			attemptID,
+			strconv.FormatInt(st.CacheHitRatioMicro, 10),
+			hasCacheRaw,
 		}
 		res, err := slots.Run(ctx, PoolSystemOutcomeCAS, []string{sysKey}, args, Pin{})
 		if err != nil {

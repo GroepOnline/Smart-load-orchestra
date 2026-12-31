@@ -265,6 +265,7 @@ type AttemptJob struct {
 	CancelRequested   bool                      `json:"cancel_requested,omitempty"`
 	Resources         *domain.Resources         `json:"resources,omitempty"`
 	CachePolicy       string                    `json:"cache_policy,omitempty"`
+	Cache             *AttemptCacheConfig       `json:"cache,omitempty"`
 	DependsOn         []domain.JobDependency    `json:"depends_on,omitempty"`
 	Impact            domain.JobImpact          `json:"impact"`
 	ToolchainBindings []domain.ToolchainBinding `json:"toolchain_bindings,omitempty"`
@@ -324,8 +325,9 @@ type Completion struct {
 	MeasuredUsage      *int64  `json:"measured_usage,omitempty"`
 	MeasuredDurationMS *int64  `json:"measured_duration_ms,omitempty"`
 	LogComplete        *bool   `json:"log_complete,omitempty"`
-	ExecutorDigest     *string `json:"executor_digest,omitempty"`
-	OutcomeClass       *string `json:"outcome_class,omitempty"`
+	ExecutorDigest     *string                       `json:"executor_digest,omitempty"`
+	OutcomeClass       *string                       `json:"outcome_class,omitempty"`
+	CacheTelemetry     *domain.AttemptCacheTelemetry `json:"cache_telemetry,omitempty"`
 }
 
 type claimRequest struct {

@@ -199,6 +199,9 @@ func (r *AttemptRunner) finishSupervisedExecution(ctx context.Context, attemptID
 		return 125, false, nil
 	}
 	result.artifactFailed = artifactOutcome.failAttempt
+	if prepared.FinalizeCache != nil {
+		result.cacheTelemetry = prepared.FinalizeCache()
+	}
 	return r.completeCommandResult(ctx, attemptID, fenceToken, result, process.executorDigest, prepared.WallClockUsageStartedAt)
 }
 

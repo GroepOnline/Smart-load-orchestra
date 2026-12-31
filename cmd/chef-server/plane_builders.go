@@ -187,17 +187,23 @@ func buildNodePlaneDependencies(cfg controlPlaneFile, contract offlineContract, 
 	if err != nil {
 		return nodeapi.Dependencies{}, nil, err
 	}
-	downloadPresigner, err := buildTelemetryArtifactPresigner(cfg)
+	resolver, _ := closer.(*auth.Resolver)
+	cachePresigner, cacheCloser, err := nodeapi.NewStorageCachePresigner(nodeapi.StorageCachePresignerConfig{
+		Entities: entities, Resolver: resolver, FileRoot: os.Getenv("CHEF_SECRET_FILE_ROOT"), DefaultRegion: os.Getenv("CHEF_STORAGE_REGION"),
+		STSTimeout: time.Duration(cfg.Node.StorageSTSTimeoutMS) * time.Millisecond, MaxResponseBytes: cfg.SecretMaxBytes, Version: version,
+	})
+	allClosers := multiCloser{closer, cacheCloser}
 	if err != nil {
-		if closer != nil {
-			_ = closer.Close()
-		}
+		_ = allClosers.Close()
 		return nodeapi.Dependencies{}, nil, err
 	}
-	deps.Presigner = artifactPresigner
-	deps.DownloadPresigner = downloadPresigner
-	deps.Credentials = credBroker
-	return deps, closer, nil
+	downloadPresigner, err := buildTelemetryArtifactPresigner(cfg)
+	if err != nil {
+		_ = allClosers.Close()
+		return nodeapi.Dependencies{}, nil, err
+	}
+	deps.Presigner, deps.CachePresigner, deps.DownloadPresigner, deps.Credentials = artifactPresigner, cachePresigner, downloadPresigner, credBroker
+	return deps, allClosers, nil
 }
 
 func controlMCPAuthenticator(cfg controlPlaneFile, denylist *auth.RevocationDenylist, opts ...dpopReplayOptions) (auth.Authenticator, error) {

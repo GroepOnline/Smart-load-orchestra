@@ -253,10 +253,14 @@ func (s *attemptLifecycleService) logDeferredSettlement(ctx context.Context, att
 }
 
 func (s *attemptLifecycleService) CompleteAttempt(ctx context.Context, sysID, attemptID string, fence int64, exitCode int64, measuredUsage *int64, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
-	return s.svc.CompleteAttemptWithOutcomeClass(ctx, sysID, attemptID, fence, exitCode, "", "", measuredUsage, nil, nil, idemKey, rawBody)
+	return s.svc.CompleteAttemptWithTelemetry(ctx, sysID, attemptID, fence, exitCode, "", "", measuredUsage, nil, nil, nil, idemKey, rawBody)
 }
 
 func (s *attemptLifecycleService) CompleteAttemptWithOutcomeClass(ctx context.Context, sysID, attemptID string, fence int64, exitCode int64, outcomeClassRaw string, executorDigest string, measuredUsage *int64, measuredDurationMS *int64, logComplete *bool, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
+	return s.svc.CompleteAttemptWithTelemetry(ctx, sysID, attemptID, fence, exitCode, outcomeClassRaw, executorDigest, measuredUsage, measuredDurationMS, logComplete, nil, idemKey, rawBody)
+}
+
+func (s *attemptLifecycleService) CompleteAttemptWithTelemetry(ctx context.Context, sysID, attemptID string, fence int64, exitCode int64, outcomeClassRaw string, executorDigest string, measuredUsage *int64, measuredDurationMS *int64, logComplete *bool, cacheTelemetry *domain.AttemptCacheTelemetry, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
 	m := attemptMutation{scope: "complete/" + attemptID, key: idemKey, raw: rawBody}
 	rec, err := s.svc.beginAttemptMutation(ctx, &m, sysID, attemptID, false)
 	if err != nil {
@@ -278,6 +282,12 @@ func (s *attemptLifecycleService) CompleteAttemptWithOutcomeClass(ctx context.Co
 		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
 		return Attempt{}, 0, nil, fmt.Errorf("%w: executor_digest must use sha256:<64 lowercase hex>", ErrUnprocessable)
 	}
+	if cacheTelemetry != nil {
+		if err := cacheTelemetry.Validate(domain.KindAttempt); err != nil {
+			s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
+			return Attempt{}, 0, nil, fmt.Errorf("%w: %w", ErrUnprocessable, err)
+		}
+	}
 	measured, err := completionMeasuredUsage(before, measuredUsage)
 	if err != nil {
 		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
@@ -298,6 +308,11 @@ func (s *attemptLifecycleService) CompleteAttemptWithOutcomeClass(ctx context.Co
 	if err := s.svc.deps.Store.CompleteAttemptWithLegacyBudgetEvidence(ctx, m.poolID, sysID, attemptID, fence, redisstore.Outcome(outcomeClass.TerminalAttemptState()), outcomeClass, strconv.FormatInt(exitCode, 10), executorDigest, measured, measuredDuration, logComplete, legacyBudgetID, s.svc.cfg.WritePin); err != nil {
 		return Attempt{}, 0, nil, s.svc.translateLeaseFailure(ctx, m.scope, m.key, m.raw, err)
 	}
+	if cacheTelemetry != nil {
+		if err := s.persistAttemptCacheTelemetry(ctx, m.poolID, attemptID, *cacheTelemetry); err != nil {
+			s.svc.cfg.Logger.WarnContext(ctx, "persist attempt cache telemetry failed", "attempt_id", attemptID, "error", err)
+		}
+	}
 	att, err := s.svc.readAttempt(ctx, m.poolID, attemptID)
 	if err != nil {
 		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
@@ -313,6 +328,22 @@ func (s *attemptLifecycleService) CompleteAttemptWithOutcomeClass(ctx context.Co
 	s.svc.publishAttemptTerminalLogSignal(ctx, m.poolID, committed)
 	s.svc.recordAttemptOutcomeLearning(ctx, m.poolID, sysID, committed)
 	return committed, status, body, nil
+}
+
+func (s *attemptLifecycleService) persistAttemptCacheTelemetry(ctx context.Context, poolID, attemptID string, ct domain.AttemptCacheTelemetry) error {
+	key, err := redisstore.PoolAttemptKey(poolID, attemptID)
+	if err != nil {
+		return err
+	}
+	encoded, err := json.Marshal(ct)
+	if err != nil {
+		return err
+	}
+	c, err := s.svc.deps.Slots.Cmdable(ctx, key)
+	if err != nil {
+		return err
+	}
+	return c.HSet(ctx, key, "cache_telemetry", string(encoded)).Err()
 }
 
 func (s *attemptLifecycleService) publishAttemptTerminalLogSignal(ctx context.Context, poolID string, att Attempt) {
@@ -359,7 +390,16 @@ func (s *attemptLifecycleService) recordAttemptOutcomeLearning(ctx context.Conte
 	if s.svc.cfg.LearnPeakDecay > 0 && s.svc.cfg.LearnPeakDecay < 1 {
 		peakGammaMicro = ilb.Quantize(s.svc.cfg.LearnPeakDecay)
 	}
-	if err := redisstore.RecordPoolSystemOutcome(ctx, s.svc.deps.Slots, poolID, sysID, att.ID, latencyMs, costMicro, att.State == domain.AttemptFailed, gammaMicro, peakGammaMicro, nowMs); err != nil {
+	var cacheHitRatioMicro int64
+	hasCacheOutcome := false
+	if att.CacheTelemetry != nil {
+		total := att.CacheTelemetry.Hits + att.CacheTelemetry.Misses
+		if total > 0 {
+			cacheHitRatioMicro = min(att.CacheTelemetry.Hits, math.MaxInt64/microScale) * microScale / total
+			hasCacheOutcome = true
+		}
+	}
+	if err := redisstore.RecordPoolSystemOutcomeWithCache(ctx, s.svc.deps.Slots, poolID, sysID, att.ID, latencyMs, costMicro, att.State == domain.AttemptFailed, cacheHitRatioMicro, hasCacheOutcome, gammaMicro, peakGammaMicro, nowMs); err != nil {
 		s.svc.cfg.Logger.WarnContext(ctx, "record system outcome learning failed", "pool_id", poolID, "system_id", sysID, "attempt_id", att.ID, "error", err)
 	}
 }

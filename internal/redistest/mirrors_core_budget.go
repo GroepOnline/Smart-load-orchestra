@@ -203,6 +203,10 @@ func mirrorPoolSystemOutcomeCAS(f *Server, keys, args []string) (any, *ReplyErro
 	h["learn_has_outcome"] = args[5]
 	h["learn_last_outcome_ms"] = args[6]
 	h["learn_last_outcome_attempt"] = args[7]
+	if len(args) >= 10 && args[9] == "1" {
+		h["learn_cache_hit_ratio_micro"] = args[8]
+		h["learn_has_cache_outcome"] = "1"
+	}
 	return int64(1), nil
 }
 

@@ -123,6 +123,21 @@ func (e AttemptState) Valid() bool {
 	}
 }
 
+// Defines values for AttemptCacheConfigMode.
+const (
+	ReadWrite AttemptCacheConfigMode = "read_write"
+)
+
+// Valid indicates whether the value is a known member of the AttemptCacheConfigMode enum.
+func (e AttemptCacheConfigMode) Valid() bool {
+	switch e {
+	case ReadWrite:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AttemptJobHandoffMode.
 const (
 	AttemptJobHandoffModeCd           AttemptJobHandoffMode = "cd"
@@ -396,6 +411,24 @@ func (e AttemptJobToolchainBindingsToolchain) Valid() bool {
 	}
 }
 
+// Defines values for CachePresignItemMethod.
+const (
+	CachePresignItemMethodGET CachePresignItemMethod = "GET"
+	CachePresignItemMethodPUT CachePresignItemMethod = "PUT"
+)
+
+// Valid indicates whether the value is a known member of the CachePresignItemMethod enum.
+func (e CachePresignItemMethod) Valid() bool {
+	switch e {
+	case CachePresignItemMethodGET:
+		return true
+	case CachePresignItemMethodPUT:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CompletionOutcomeClass.
 const (
 	CompletionOutcomeClassCancelled       CompletionOutcomeClass = "cancelled"
@@ -434,16 +467,34 @@ func (e CompletionOutcomeClass) Valid() bool {
 
 // Defines values for PresignRequestMethod.
 const (
-	GET PresignRequestMethod = "GET"
-	PUT PresignRequestMethod = "PUT"
+	PresignRequestMethodGET PresignRequestMethod = "GET"
+	PresignRequestMethodPUT PresignRequestMethod = "PUT"
 )
 
 // Valid indicates whether the value is a known member of the PresignRequestMethod enum.
 func (e PresignRequestMethod) Valid() bool {
 	switch e {
-	case GET:
+	case PresignRequestMethodGET:
 		return true
-	case PUT:
+	case PresignRequestMethodPUT:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PresignedCacheItemMethod.
+const (
+	PresignedCacheItemMethodGET PresignedCacheItemMethod = "GET"
+	PresignedCacheItemMethodPUT PresignedCacheItemMethod = "PUT"
+)
+
+// Valid indicates whether the value is a known member of the PresignedCacheItemMethod enum.
+func (e PresignedCacheItemMethod) Valid() bool {
+	switch e {
+	case PresignedCacheItemMethodGET:
+		return true
+	case PresignedCacheItemMethodPUT:
 		return true
 	default:
 		return false
@@ -665,6 +716,17 @@ type ArtifactInput struct {
 
 // Attempt Single execution attempt of a job on an assigned runner system.
 type Attempt struct {
+	// CacheTelemetry Per-attempt local and remote build cache hit/miss and transfer metrics reported at terminal completion.
+	CacheTelemetry *struct {
+		Hits                *int `json:"hits,omitempty"`
+		Misses              *int `json:"misses,omitempty"`
+		RemoteDownloadBytes *int `json:"remote_download_bytes,omitempty"`
+		RemoteHits          *int `json:"remote_hits,omitempty"`
+		RemoteLatencyMs     *int `json:"remote_latency_ms,omitempty"`
+		RemoteMisses        *int `json:"remote_misses,omitempty"`
+		RemoteUploadBytes   *int `json:"remote_upload_bytes,omitempty"`
+	} `json:"cache_telemetry,omitempty"`
+
 	// CancelRequested Canonical control-plane cancellation request visible to the current lease holder when this claim or renewal response was assembled. It is asynchronous propagation evidence, not proof that runner work has already stopped.
 	CancelRequested *bool     `json:"cancel_requested,omitempty"`
 	CreatedAt       time.Time `json:"created_at"`
@@ -713,8 +775,33 @@ type AttemptSchemaVersion string
 // AttemptState defines model for Attempt.State.
 type AttemptState string
 
+// AttemptCacheConfig Non-secret resolved remote build cache metadata for an active attempt.
+type AttemptCacheConfig struct {
+	CacheStoreId  string                 `json:"cache_store_id"`
+	Mode          AttemptCacheConfigMode `json:"mode"`
+	PartSizeBytes int64                  `json:"part_size_bytes"`
+	PresignTtlSec int64                  `json:"presign_ttl_sec"`
+}
+
+// AttemptCacheConfigMode defines model for AttemptCacheConfig.Mode.
+type AttemptCacheConfigMode string
+
+// AttemptCacheTelemetry Per-attempt local and remote build cache hit/miss and transfer metrics reported by the runner.
+type AttemptCacheTelemetry struct {
+	Hits                *int64 `json:"hits,omitempty"`
+	Misses              *int64 `json:"misses,omitempty"`
+	RemoteDownloadBytes *int64 `json:"remote_download_bytes,omitempty"`
+	RemoteHits          *int64 `json:"remote_hits,omitempty"`
+	RemoteLatencyMs     *int64 `json:"remote_latency_ms,omitempty"`
+	RemoteMisses        *int64 `json:"remote_misses,omitempty"`
+	RemoteUploadBytes   *int64 `json:"remote_upload_bytes,omitempty"`
+}
+
 // AttemptJob Canonical execution identity exposed to the current attempt holder. It is read-only job metadata needed for exact local command derivation and repository materialization.
 type AttemptJob struct {
+	// Cache Non-secret resolved remote build cache metadata for an active attempt.
+	Cache *AttemptCacheConfig `json:"cache,omitempty"`
+
 	// CachePolicy Execution profile cache policy governing local cache reuse for this attempt.
 	CachePolicy *string `json:"cache_policy,omitempty"`
 
@@ -877,6 +964,28 @@ type AttemptJobToolchainBindingsComponentProbesComponent string
 // AttemptJobToolchainBindingsToolchain defines model for AttemptJob.ToolchainBindings.Toolchain.
 type AttemptJobToolchainBindingsToolchain string
 
+// CachePresignBatchRequest Batch request for lease-scoped remote cache presigned URLs.
+type CachePresignBatchRequest struct {
+	Items []CachePresignItem `json:"items"`
+}
+
+// CachePresignBatchResponse Batch of trust-tier-scoped presigned URLs minted for the active attempt.
+type CachePresignBatchResponse struct {
+	CacheStoreId string               `json:"cache_store_id"`
+	Items        []PresignedCacheItem `json:"items"`
+}
+
+// CachePresignItem One remote cache object key and HTTP method to presign.
+type CachePresignItem struct {
+	Key       string                 `json:"key"`
+	Method    CachePresignItemMethod `json:"method"`
+	Sha256    *string                `json:"sha256,omitempty"`
+	SizeBytes *int64                 `json:"size_bytes,omitempty"`
+}
+
+// CachePresignItemMethod defines model for CachePresignItem.Method.
+type CachePresignItemMethod string
+
 // CommitArtifactRequest Request to verify and commit a completed presigned PUT artifact upload into the attempt artifact index.
 type CommitArtifactRequest struct {
 	ArtifactPath string `json:"artifact_path"`
@@ -893,7 +1002,9 @@ type CommittedArtifact struct {
 
 // Completion Attempt completion payload reporting process exit code, idempotency completion ID, measured consumed units, and optional exact wall-clock duration evidence. Omitted measured_usage settles estimated_units.
 type Completion struct {
-	CompletionId string `json:"completion_id"`
+	// CacheTelemetry Per-attempt local and remote build cache hit/miss and transfer metrics reported by the runner.
+	CacheTelemetry *AttemptCacheTelemetry `json:"cache_telemetry,omitempty"`
+	CompletionId   string                 `json:"completion_id"`
 
 	// ExecutorDigest SHA-256 digest of the exact executor binary that completed the process. Optional for legacy runners and required by downstream exact local evidence projection.
 	ExecutorDigest *string `json:"executor_digest,omitempty"`
@@ -985,6 +1096,18 @@ type PresignRequest struct {
 
 // PresignRequestMethod defines model for PresignRequest.Method.
 type PresignRequestMethod string
+
+// PresignedCacheItem One time-bounded presigned URL for a trust-tier-scoped cache object.
+type PresignedCacheItem struct {
+	ExpiresAt time.Time                `json:"expires_at"`
+	Headers   *map[string]string       `json:"headers,omitempty"`
+	Key       string                   `json:"key"`
+	Method    PresignedCacheItemMethod `json:"method"`
+	Url       string                   `json:"url"`
+}
+
+// PresignedCacheItemMethod defines model for PresignedCacheItem.Method.
+type PresignedCacheItemMethod string
 
 // Problem RFC 9457 Problem Details error payload.
 type Problem struct {
@@ -1102,6 +1225,15 @@ type PresignUpstreamArtifactsParams struct {
 	XFenceToken int64 `json:"X-Fence-Token"`
 }
 
+// PresignCacheBatchParams defines parameters for PresignCacheBatch.
+type PresignCacheBatchParams struct {
+	// IdempotencyKey Replay-safe mutation key.
+	IdempotencyKey string `json:"Idempotency-Key"`
+
+	// XFenceToken Must equal the current attempt fence.
+	XFenceToken int64 `json:"X-Fence-Token"`
+}
+
 // CompleteAttemptParams defines parameters for CompleteAttempt.
 type CompleteAttemptParams struct {
 	// IdempotencyKey Replay-safe mutation key.
@@ -1175,6 +1307,9 @@ type PresignArtifactJSONRequestBody = PresignRequest
 
 // PresignUpstreamArtifactsJSONRequestBody defines body for PresignUpstreamArtifacts for application/json ContentType.
 type PresignUpstreamArtifactsJSONRequestBody = UpstreamArtifactRequest
+
+// PresignCacheBatchJSONRequestBody defines body for PresignCacheBatch for application/json ContentType.
+type PresignCacheBatchJSONRequestBody = CachePresignBatchRequest
 
 // CompleteAttemptJSONRequestBody defines body for CompleteAttempt for application/json ContentType.
 type CompleteAttemptJSONRequestBody = Completion
@@ -1318,6 +1453,24 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /v1/node/attempts/{attId}/artifacts/upstream (the `PresignUpstreamArtifacts` operationId).
 	PresignUpstreamArtifacts(ctx context.Context, attId string, params *PresignUpstreamArtifactsParams, body PresignUpstreamArtifactsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PresignCacheBatchWithBody Presign Remote Cache Batch
+	//
+	// Validates the live attempt lease and fencing token, resolves the effective trust-tier-scoped CacheStore, and mints short-lived presigned GET or PUT URLs for a batch of cache object keys.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/node/attempts/{attId}/cache/presign (the `PresignCacheBatch` operationId).
+	PresignCacheBatchWithBody(ctx context.Context, attId string, params *PresignCacheBatchParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PresignCacheBatch Presign Remote Cache Batch
+	//
+	// Validates the live attempt lease and fencing token, resolves the effective trust-tier-scoped CacheStore, and mints short-lived presigned GET or PUT URLs for a batch of cache object keys.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/node/attempts/{attId}/cache/presign (the `PresignCacheBatch` operationId).
+	PresignCacheBatch(ctx context.Context, attId string, params *PresignCacheBatchParams, body PresignCacheBatchJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// CompleteAttemptWithBody Complete Attempt
 	//
@@ -1556,6 +1709,44 @@ func (c *Client) PresignUpstreamArtifactsWithBody(ctx context.Context, attId str
 // Corresponds with POST /v1/node/attempts/{attId}/artifacts/upstream (the `PresignUpstreamArtifacts` operationId).
 func (c *Client) PresignUpstreamArtifacts(ctx context.Context, attId string, params *PresignUpstreamArtifactsParams, body PresignUpstreamArtifactsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewPresignUpstreamArtifactsRequest(c.Server, attId, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PresignCacheBatchWithBody Presign Remote Cache Batch
+//
+// Validates the live attempt lease and fencing token, resolves the effective trust-tier-scoped CacheStore, and mints short-lived presigned GET or PUT URLs for a batch of cache object keys.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/node/attempts/{attId}/cache/presign (the `PresignCacheBatch` operationId).
+func (c *Client) PresignCacheBatchWithBody(ctx context.Context, attId string, params *PresignCacheBatchParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPresignCacheBatchRequestWithBody(c.Server, attId, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PresignCacheBatch Presign Remote Cache Batch
+//
+// Validates the live attempt lease and fencing token, resolves the effective trust-tier-scoped CacheStore, and mints short-lived presigned GET or PUT URLs for a batch of cache object keys.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/node/attempts/{attId}/cache/presign (the `PresignCacheBatch` operationId).
+func (c *Client) PresignCacheBatch(ctx context.Context, attId string, params *PresignCacheBatchParams, body PresignCacheBatchJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPresignCacheBatchRequest(c.Server, attId, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -2024,6 +2215,75 @@ func NewPresignUpstreamArtifactsRequestWithBody(server string, attId string, par
 	}
 
 	operationPath := "/v1/node/attempts/" + pathParam0 + "/artifacts/upstream"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("Idempotency-Key", headerParam0)
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-Fence-Token", params.XFenceToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: "int64"})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-Fence-Token", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewPresignCacheBatchRequest calls the generic PresignCacheBatch builder with application/json body
+func NewPresignCacheBatchRequest(server string, attId string, params *PresignCacheBatchParams, body PresignCacheBatchJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPresignCacheBatchRequestWithBody(server, attId, params, "application/json", bodyReader)
+}
+
+// NewPresignCacheBatchRequestWithBody constructs an http.Request for the PresignCacheBatch method, with any body, and a specified content type
+func NewPresignCacheBatchRequestWithBody(server string, attId string, params *PresignCacheBatchParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "attId", attId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/node/attempts/" + pathParam0 + "/cache/presign"
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -2735,6 +2995,24 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/node/attempts/{attId}/artifacts/upstream (the `PresignUpstreamArtifacts` operationId).
 	PresignUpstreamArtifactsWithResponse(ctx context.Context, attId string, params *PresignUpstreamArtifactsParams, body PresignUpstreamArtifactsJSONRequestBody, reqEditors ...RequestEditorFn) (*PresignUpstreamArtifactsResponse, error)
 
+	// PresignCacheBatchWithBodyWithResponse Presign Remote Cache Batch
+	//
+	// Validates the live attempt lease and fencing token, resolves the effective trust-tier-scoped CacheStore, and mints short-lived presigned GET or PUT URLs for a batch of cache object keys.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/node/attempts/{attId}/cache/presign (the `PresignCacheBatch` operationId).
+	PresignCacheBatchWithBodyWithResponse(ctx context.Context, attId string, params *PresignCacheBatchParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PresignCacheBatchResponse, error)
+
+	// PresignCacheBatchWithResponse Presign Remote Cache Batch
+	//
+	// Validates the live attempt lease and fencing token, resolves the effective trust-tier-scoped CacheStore, and mints short-lived presigned GET or PUT URLs for a batch of cache object keys.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/node/attempts/{attId}/cache/presign (the `PresignCacheBatch` operationId).
+	PresignCacheBatchWithResponse(ctx context.Context, attId string, params *PresignCacheBatchParams, body PresignCacheBatchJSONRequestBody, reqEditors ...RequestEditorFn) (*PresignCacheBatchResponse, error)
+
 	// CompleteAttemptWithBodyWithResponse Complete Attempt
 	//
 	// Complete Attempt.
@@ -3144,6 +3422,96 @@ func (r PresignUpstreamArtifactsResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r PresignUpstreamArtifactsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type PresignCacheBatchResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *CachePresignBatchResponse
+	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
+	ApplicationproblemJSON400 *BadRequest
+	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
+	ApplicationproblemJSON401 *Unauthorized
+	// ApplicationproblemJSON403 the response for an HTTP 403 `application/problem+json` response
+	ApplicationproblemJSON403 *Forbidden
+	// ApplicationproblemJSON404 the response for an HTTP 404 `application/problem+json` response
+	ApplicationproblemJSON404 *NotFound
+	// ApplicationproblemJSON409 the response for an HTTP 409 `application/problem+json` response
+	ApplicationproblemJSON409 *Conflict
+	// ApplicationproblemJSON422 the response for an HTTP 422 `application/problem+json` response
+	ApplicationproblemJSON422 *Unprocessable
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *UnexpectedError
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r PresignCacheBatchResponse) GetJSON200() *CachePresignBatchResponse {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
+func (r PresignCacheBatchResponse) GetApplicationproblemJSON400() *BadRequest {
+	return r.ApplicationproblemJSON400
+}
+
+// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
+func (r PresignCacheBatchResponse) GetApplicationproblemJSON401() *Unauthorized {
+	return r.ApplicationproblemJSON401
+}
+
+// GetApplicationproblemJSON403 returns the response for an HTTP 403 `application/problem+json` response
+func (r PresignCacheBatchResponse) GetApplicationproblemJSON403() *Forbidden {
+	return r.ApplicationproblemJSON403
+}
+
+// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
+func (r PresignCacheBatchResponse) GetApplicationproblemJSON404() *NotFound {
+	return r.ApplicationproblemJSON404
+}
+
+// GetApplicationproblemJSON409 returns the response for an HTTP 409 `application/problem+json` response
+func (r PresignCacheBatchResponse) GetApplicationproblemJSON409() *Conflict {
+	return r.ApplicationproblemJSON409
+}
+
+// GetApplicationproblemJSON422 returns the response for an HTTP 422 `application/problem+json` response
+func (r PresignCacheBatchResponse) GetApplicationproblemJSON422() *Unprocessable {
+	return r.ApplicationproblemJSON422
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r PresignCacheBatchResponse) GetApplicationproblemJSONDefault() *UnexpectedError {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r PresignCacheBatchResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r PresignCacheBatchResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PresignCacheBatchResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PresignCacheBatchResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -4195,6 +4563,36 @@ func (c *ClientWithResponses) PresignUpstreamArtifactsWithResponse(ctx context.C
 	return ParsePresignUpstreamArtifactsResponse(rsp)
 }
 
+// PresignCacheBatchWithBodyWithResponse Presign Remote Cache Batch
+//
+// Validates the live attempt lease and fencing token, resolves the effective trust-tier-scoped CacheStore, and mints short-lived presigned GET or PUT URLs for a batch of cache object keys.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/node/attempts/{attId}/cache/presign (the `PresignCacheBatch` operationId).
+func (c *ClientWithResponses) PresignCacheBatchWithBodyWithResponse(ctx context.Context, attId string, params *PresignCacheBatchParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PresignCacheBatchResponse, error) {
+	rsp, err := c.PresignCacheBatchWithBody(ctx, attId, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePresignCacheBatchResponse(rsp)
+}
+
+// PresignCacheBatchWithResponse Presign Remote Cache Batch
+//
+// Validates the live attempt lease and fencing token, resolves the effective trust-tier-scoped CacheStore, and mints short-lived presigned GET or PUT URLs for a batch of cache object keys.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/node/attempts/{attId}/cache/presign (the `PresignCacheBatch` operationId).
+func (c *ClientWithResponses) PresignCacheBatchWithResponse(ctx context.Context, attId string, params *PresignCacheBatchParams, body PresignCacheBatchJSONRequestBody, reqEditors ...RequestEditorFn) (*PresignCacheBatchResponse, error) {
+	rsp, err := c.PresignCacheBatch(ctx, attId, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePresignCacheBatchResponse(rsp)
+}
+
 // CompleteAttemptWithBodyWithResponse Complete Attempt
 //
 // Complete Attempt.
@@ -4601,6 +4999,81 @@ func ParsePresignUpstreamArtifactsResponse(rsp *http.Response) (*PresignUpstream
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest UpstreamArtifactDownloadsResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest Unprocessable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest UnexpectedError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParsePresignCacheBatchResponse parses an HTTP response from a PresignCacheBatchWithResponse call
+func ParsePresignCacheBatchResponse(rsp *http.Response) (*PresignCacheBatchResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PresignCacheBatchResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest CachePresignBatchResponse
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

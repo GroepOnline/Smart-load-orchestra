@@ -136,6 +136,55 @@ type ArtifactPresigner interface {
 	PresignArtifact(ctx context.Context, req ArtifactPresignRequest) (PresignedArtifact, error)
 }
 
+// AttemptCacheConfig carries non-secret resolved remote build cache metadata
+// returned to the current attempt holder in GetAttemptJob.
+type AttemptCacheConfig struct {
+	CacheStoreID  string `json:"cache_store_id"`
+	PresignTTLSec int64  `json:"presign_ttl_sec"`
+	PartSizeBytes int64  `json:"part_size_bytes"`
+	Mode          string `json:"mode"`
+}
+
+// CachePresignItem identifies one remote cache key and HTTP method to presign.
+type CachePresignItem struct {
+	Key       string `json:"key"`
+	Method    string `json:"method"`
+	SHA256    string `json:"sha256,omitempty"`
+	SizeBytes *int64 `json:"size_bytes,omitempty"`
+}
+
+// PresignedCacheItem is one minted time-bounded URL for a remote cache object.
+type PresignedCacheItem struct {
+	Key       string            `json:"key"`
+	Method    string            `json:"method"`
+	URL       string            `json:"url"`
+	ExpiresAt time.Time         `json:"expires_at"`
+	Headers   map[string]string `json:"headers,omitempty"`
+}
+
+// CachePresignBatchResponse is the JSON payload returned by PresignCacheBatch.
+type CachePresignBatchResponse struct {
+	CacheStoreID string               `json:"cache_store_id"`
+	Items        []PresignedCacheItem `json:"items"`
+}
+
+// CachePresignBatchInput carries the server-resolved CacheStore and tenant/tier
+// isolation context for minting a batch of remote cache presigned URLs.
+type CachePresignBatchInput struct {
+	AttemptID  string
+	JobID      string
+	TenantID   string
+	TrustTier  string
+	CacheStore domain.CacheStore
+	Items      []CachePresignItem
+}
+
+// CachePresigner dynamically mints trust-tier-scoped presigned URLs for a
+// resolved CacheStore entity.
+type CachePresigner interface {
+	PresignCacheBatch(ctx context.Context, req CachePresignBatchInput) ([]PresignedCacheItem, error)
+}
+
 // CredentialRequest carries the validated attempt, job, source, profile, and
 // SecretRef metadata required to mint a single-repository ephemeral token.
 type CredentialRequest struct {
@@ -217,6 +266,7 @@ type Dependencies struct {
 	Idempotency        *redisstore.IdempotencyStore
 	Tickets            wsticket.Store
 	Presigner          ArtifactPresigner
+	CachePresigner     CachePresigner
 	ArtifactVerifier   ArtifactVerifier
 	DownloadPresigner  telemetryapi.ArtifactDownloadPresigner
 	Credentials        DynamicCredentialBroker
@@ -365,38 +415,44 @@ type AttemptJob struct {
 	CancelRequested   bool                      `json:"cancel_requested,omitempty"`
 	Resources         *domain.Resources         `json:"resources,omitempty"`
 	CachePolicy       string                    `json:"cache_policy,omitempty"`
+	Cache             *AttemptCacheConfig       `json:"cache,omitempty"`
 	DependsOn         []domain.JobDependency    `json:"depends_on,omitempty"`
 	Impact            domain.JobImpact          `json:"impact"`
 	ToolchainBindings []domain.ToolchainBinding `json:"toolchain_bindings,omitempty"`
 }
 
+type attemptRuntimeMeta struct {
+	budgetAction    string
+	cancelRequested bool
+	budgetID        *string // Nil denotes a legacy attempt without reservation ownership.
+	claimedAtMs     int64
+	renewedAtMs     int64
+	reconciledAtMs  int64
+}
+
 type Attempt struct {
-	budgetAction       string
-	cancelRequested    bool
-	budgetID           *string // Nil denotes a legacy attempt without reservation ownership.
-	claimedAtMs        int64
-	renewedAtMs        int64
-	reconciledAtMs     int64
-	ID                 string               `json:"id"`
-	JobID              string               `json:"job_id"`
-	SystemID           string               `json:"system_id"`
-	PoolID             string               `json:"-"`
-	FenceToken         int64                `json:"fence_token"`
-	LeaseExpiresAtMs   int64                `json:"lease_expires_at_ms"`
-	CancelRequested    *bool                `json:"cancel_requested,omitempty"`
-	HandoffMode        domain.HandoffMode   `json:"handoff_mode"`
-	IsolationClass     string               `json:"isolation_class"`
-	EstimatedUnits     int64                `json:"estimated_units"`
-	MeasuredUsage      *int64               `json:"measured_usage,omitempty"`
-	MeasuredDurationMS *int64               `json:"measured_duration_ms,omitempty"`
-	LogComplete        *bool                `json:"log_complete,omitempty"`
-	ExecutorDigest     *string              `json:"executor_digest,omitempty"`
-	State              domain.AttemptState  `json:"state"`
-	OutcomeClass       *domain.OutcomeClass `json:"outcome_class,omitempty"`
-	Revision           int64                `json:"revision"`
-	CreatedAt          time.Time            `json:"created_at"`
-	UpdatedAt          time.Time            `json:"updated_at"`
-	SchemaVersion      string               `json:"schema_version"`
+	attemptRuntimeMeta
+	ID                 string                        `json:"id"`
+	JobID              string                        `json:"job_id"`
+	SystemID           string                        `json:"system_id"`
+	PoolID             string                        `json:"-"`
+	FenceToken         int64                         `json:"fence_token"`
+	LeaseExpiresAtMs   int64                         `json:"lease_expires_at_ms"`
+	CancelRequested    *bool                         `json:"cancel_requested,omitempty"`
+	HandoffMode        domain.HandoffMode            `json:"handoff_mode"`
+	IsolationClass     string                        `json:"isolation_class"`
+	EstimatedUnits     int64                         `json:"estimated_units"`
+	MeasuredUsage      *int64                        `json:"measured_usage,omitempty"`
+	MeasuredDurationMS *int64                        `json:"measured_duration_ms,omitempty"`
+	LogComplete        *bool                         `json:"log_complete,omitempty"`
+	ExecutorDigest     *string                       `json:"executor_digest,omitempty"`
+	CacheTelemetry     *domain.AttemptCacheTelemetry `json:"cache_telemetry,omitempty"`
+	State              domain.AttemptState           `json:"state"`
+	OutcomeClass       *domain.OutcomeClass          `json:"outcome_class,omitempty"`
+	Revision           int64                         `json:"revision"`
+	CreatedAt          time.Time                     `json:"created_at"`
+	UpdatedAt          time.Time                     `json:"updated_at"`
+	SchemaVersion      string                        `json:"schema_version"`
 }
 
 func (s *Service) ChannelPollInterval() time.Duration { return s.cfg.ChannelPollInterval }

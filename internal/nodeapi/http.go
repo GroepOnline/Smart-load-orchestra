@@ -379,12 +379,34 @@ func (t *transport) CompleteAttempt(w http.ResponseWriter, r *http.Request, attI
 	if body.ExecutorDigest != nil {
 		executorDigest = *body.ExecutorDigest
 	}
-	_, status, out, err := t.svc.CompleteAttemptWithOutcomeClass(r.Context(), sub, attId, params.XFenceToken, int64(body.ExitCode), outcomeClass, executorDigest, measuredUsage, measuredDurationMS, body.LogComplete, params.IdempotencyKey, raw)
+	cacheTelemetry := decodeCacheTelemetry(body.CacheTelemetry)
+	_, status, out, err := t.svc.CompleteAttemptWithTelemetry(r.Context(), sub, attId, params.XFenceToken, int64(body.ExitCode), outcomeClass, executorDigest, measuredUsage, measuredDurationMS, body.LogComplete, cacheTelemetry, params.IdempotencyKey, raw)
 	if err != nil {
 		writeProblem(w, err)
 		return
 	}
 	writeRaw(w, status, out)
+}
+
+func decodeCacheTelemetry(in *nodehttp.AttemptCacheTelemetry) *domain.AttemptCacheTelemetry {
+	if in == nil {
+		return nil
+	}
+	val := func(p *int64) int64 {
+		if p == nil {
+			return 0
+		}
+		return *p
+	}
+	return &domain.AttemptCacheTelemetry{
+		Hits:                val(in.Hits),
+		Misses:              val(in.Misses),
+		RemoteHits:          val(in.RemoteHits),
+		RemoteMisses:        val(in.RemoteMisses),
+		RemoteDownloadBytes: val(in.RemoteDownloadBytes),
+		RemoteUploadBytes:   val(in.RemoteUploadBytes),
+		RemoteLatencyMS:     val(in.RemoteLatencyMs),
+	}
 }
 
 func (t *transport) AppendAttemptLogs(w http.ResponseWriter, r *http.Request, attId string, params nodehttp.AppendAttemptLogsParams) {
