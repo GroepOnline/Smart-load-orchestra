@@ -6,16 +6,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	sysclock "github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
-	"sync"
 	"time"
+
+	sysclock "github.com/GroepOnline/Smart-load-orchestra/internal/clock"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/tokenlifecycle"
 )
 
 const (
@@ -27,6 +27,7 @@ const (
 	defaultExecMaxOutputBytes = 64 << 10
 	defaultExecMaxStderrBytes = 4 << 10
 	execHelperProtocolVersion = 1
+	maxRecentExecTokens       = 4
 )
 
 // ExecTokenSourceConfig configures an ExecTokenSource backed by an external
@@ -77,11 +78,9 @@ type ExecTokenSource struct {
 	refreshSkew    time.Duration
 	clock          func() time.Time
 
-	mu           sync.Mutex
-	cachedToken  string
-	refreshAt    time.Time
-	inFlight     *tokenFlight
-	recentTokens []string
+	cache   tokenlifecycle.Cache
+	flight  tokenlifecycle.SingleFlight
+	secrets *tokenlifecycle.SecretRing
 }
 
 // NewExecTokenSource validates cfg and constructs an ExecTokenSource.
@@ -111,6 +110,7 @@ func NewExecTokenSource(cfg ExecTokenSourceConfig) (*ExecTokenSource, error) {
 		maxOutputBytes: maxOut,
 		refreshSkew:    cfg.RefreshSkew,
 		clock:          clock,
+		secrets:        tokenlifecycle.NewSecretRing(maxRecentExecTokens),
 	}, nil
 }
 
@@ -141,73 +141,21 @@ func validateCredentialHelperPath(raw string) (string, error) {
 // Token returns a cached bearer token or invokes the credential helper with
 // single-flight deduplication.
 func (s *ExecTokenSource) Token(ctx context.Context) (string, error) {
-	now := s.clock()
-	s.mu.Lock()
-	if s.cachedToken != "" && now.Before(s.refreshAt) {
-		tok := s.cachedToken
-		s.mu.Unlock()
+	if tok, ok := s.cache.Get(s.clock()); ok {
 		return tok, nil
 	}
-	if s.inFlight != nil {
-		flight := s.inFlight
-		s.mu.Unlock()
-		return waitTokenFlight(ctx, flight)
-	}
-	flight := &tokenFlight{done: make(chan struct{})}
-	s.inFlight = flight
-	s.mu.Unlock()
-
-	go s.runFlight(ctx, flight)
-	return waitTokenFlight(ctx, flight)
-}
-
-func (s *ExecTokenSource) runFlight(callerCtx context.Context, flight *tokenFlight) {
-	execCtx, cancel := context.WithTimeout(context.WithoutCancel(callerCtx), s.timeout)
-	defer cancel()
-
-	tok, expiresAt, err := s.invokeHelper(execCtx)
-
-	s.mu.Lock()
-	if err == nil {
-		s.cachedToken = tok
-		s.refreshAt = s.computeRefreshAt(s.clock(), expiresAt)
-		s.recordRecentTokenLocked(tok)
-	}
-	flight.token = tok
-	flight.err = err
-	s.inFlight = nil
-	close(flight.done)
-	s.mu.Unlock()
-}
-
-func (s *ExecTokenSource) computeRefreshAt(now, expiresAt time.Time) time.Time {
-	ttl := expiresAt.Sub(now)
-	if ttl <= 0 {
-		return now
-	}
-	lead := s.refreshSkew
-	if lead <= 0 {
-		lead = min(defaultRefreshLeadCap, ttl/5)
-	}
-	if lead >= ttl {
-		return now
-	}
-	return expiresAt.Add(-lead)
-}
-
-func (s *ExecTokenSource) recordRecentTokenLocked(tok string) {
-	if tok == "" {
-		return
-	}
-	if slices.Contains(s.recentTokens, tok) {
-		return
-	}
-	const maxRemembered = 4
-	if len(s.recentTokens) >= maxRemembered {
-		s.recentTokens = append(s.recentTokens[1:], tok)
-		return
-	}
-	s.recentTokens = append(s.recentTokens, tok)
+	return s.flight.Do(ctx, s.timeout, func(execCtx context.Context) (string, error) {
+		if tok, ok := s.cache.Get(s.clock()); ok {
+			return tok, nil
+		}
+		tok, expiresAt, err := s.invokeHelper(execCtx)
+		if err != nil {
+			return "", err
+		}
+		s.cache.Store(tok, tokenlifecycle.ComputeRefreshAt(s.clock(), expiresAt, s.refreshSkew))
+		s.secrets.Record(tok)
+		return tok, nil
+	})
 }
 
 // Invalidate clears the cached token only if it still matches staleToken,
@@ -216,24 +164,18 @@ func (s *ExecTokenSource) recordRecentTokenLocked(tok string) {
 // whose stale token was already replaced by another goroutine still retry once
 // with the freshly minted token.
 func (s *ExecTokenSource) Invalidate(staleToken string) bool {
-	if staleToken == "" {
-		return false
-	}
-	s.mu.Lock()
-	if s.cachedToken == staleToken {
-		s.cachedToken = ""
-		s.refreshAt = time.Time{}
-	}
-	s.mu.Unlock()
-	return true
+	return s.cache.Invalidate(staleToken)
 }
 
 // Redact replaces any recently returned bearer tokens in text with [redacted].
 func (s *ExecTokenSource) Redact(text string) string {
-	s.mu.Lock()
-	tokens := append([]string(nil), s.recentTokens...)
-	s.mu.Unlock()
-	return redactValues(text, tokens...)
+	return s.RedactWithExtra(text)
+}
+
+// RedactWithExtra replaces any recently returned bearer tokens and extra
+// secrets in text with [redacted] in a single pass.
+func (s *ExecTokenSource) RedactWithExtra(text string, extra ...string) string {
+	return s.secrets.Redact(text, extra...)
 }
 
 func (s *ExecTokenSource) invokeHelper(ctx context.Context) (string, time.Time, error) {
@@ -277,12 +219,11 @@ func (s *ExecTokenSource) formatExecError(runErr error, stdout, stderr []byte) e
 	if json.Unmarshal(stdout, &partial) == nil {
 		leaked = strings.TrimSpace(partial.AccessToken)
 	}
-	detail := strings.TrimSpace(string(stderr))
-	detail = redactValues(s.Redact(detail), leaked)
+	detail := s.RedactWithExtra(strings.TrimSpace(string(stderr)), leaked)
 	if detail != "" {
-		return fmt.Errorf("auth: credential helper failed: %s: %s", redactValues(s.Redact(runErr.Error()), leaked), detail)
+		return fmt.Errorf("auth: credential helper failed: %s: %s", s.RedactWithExtra(runErr.Error(), leaked), detail)
 	}
-	return fmt.Errorf("auth: credential helper failed: %s", redactValues(s.Redact(runErr.Error()), leaked))
+	return fmt.Errorf("auth: credential helper failed: %s", s.RedactWithExtra(runErr.Error(), leaked))
 }
 
 func (s *ExecTokenSource) parseHelperOutput(raw []byte) (string, time.Time, error) {

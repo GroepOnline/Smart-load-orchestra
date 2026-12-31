@@ -571,17 +571,9 @@ func TestSessionTokenSourceRecentSecretsBounded(t *testing.T) {
 	}
 
 	total := maxRecentSessionSecrets + 20
-	ts.mu.Lock()
 	for i := range total {
-		ts.recordSecretLocked(fmt.Sprintf("secret-token-%03d", i))
+		ts.secrets.Record(fmt.Sprintf("secret-token-%03d", i))
 	}
-	gotLen := len(ts.recentSecrets)
-	ts.mu.Unlock()
-
-	if gotLen != maxRecentSessionSecrets {
-		t.Fatalf("len(recentSecrets) = %d; want %d", gotLen, maxRecentSessionSecrets)
-	}
-	// Newest secret must be redacted; evicted oldest secret must no longer be retained.
 	newest := fmt.Sprintf("secret-token-%03d", total-1)
 	if redacted := ts.Redact("leak=" + newest); strings.Contains(redacted, newest) {
 		t.Fatalf("newest secret %q was not redacted: %q", newest, redacted)

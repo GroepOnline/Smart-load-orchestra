@@ -23,9 +23,11 @@ import (
 
 	"github.com/lestrrat-go/jwx/v4/jwa"
 	"github.com/lestrrat-go/jwx/v4/jwt"
+
+	pkgauth "github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 )
 
-var _ DPoPResourceNonceStore = (*SessionTokenSource)(nil)
+var _ pkgauth.DPoPResourceNonceStore = (*SessionTokenSource)(nil)
 
 func writeTempDPoPKeyPEM(t *testing.T, key crypto.Signer) string {
 	t.Helper()
@@ -57,8 +59,8 @@ func TestDPoPKeyRoundTripAndResolveLoginSigner(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DecodeDPoPPrivateKey: %v", err)
 	}
-	wantJKT, _ := JWKThumbprint(key.Public())
-	gotJKT, _ := JWKThumbprint(decoded.Public())
+	wantJKT, _ := pkgauth.JWKThumbprint(key.Public())
+	gotJKT, _ := pkgauth.JWKThumbprint(decoded.Public())
 	if gotJKT != wantJKT {
 		t.Fatalf("decoded JKT = %q; want %q", gotJKT, wantJKT)
 	}
@@ -67,14 +69,14 @@ func TestDPoPKeyRoundTripAndResolveLoginSigner(t *testing.T) {
 		t.Fatal("expected error for invalid base64 key")
 	}
 
-	t.Setenv(EnvAuthDPoPKeyFile, "")
+	t.Setenv(pkgauth.EnvAuthDPoPKeyFile, "")
 	s, src, err := ResolveLoginDPoPSigner("", false)
 	if err != nil || s == nil || src != DPoPKeySourceSession {
 		t.Fatalf("default ResolveLoginDPoPSigner = (%v, %q, %v); want (non-nil, session, nil)", s, src, err)
 	}
 
 	pemPath := writeTempDPoPKeyPEM(t, key)
-	t.Setenv(EnvAuthDPoPKeyFile, pemPath)
+	t.Setenv(pkgauth.EnvAuthDPoPKeyFile, pemPath)
 	s, src, err = ResolveLoginDPoPSigner("", true)
 	if err != nil || s != nil || src != "" {
 		t.Fatalf("--no-dpop ResolveLoginDPoPSigner = (%v, %q, %v); want (nil, \"\", nil)", s, src, err)
@@ -88,7 +90,7 @@ func TestDPoPKeyRoundTripAndResolveLoginSigner(t *testing.T) {
 	if err != nil || src != DPoPKeySourceFile {
 		t.Fatalf("env file ResolveLoginDPoPSigner = (%v, %q, %v); want (non-nil, file, nil)", s, src, err)
 	}
-	envJKT, _ := JWKThumbprint(s.Public())
+	envJKT, _ := pkgauth.JWKThumbprint(s.Public())
 	if envJKT != wantJKT {
 		t.Fatalf("env key JKT = %q; want %q", envJKT, wantJKT)
 	}
@@ -106,7 +108,7 @@ func verifyTokenEndpointDPoPProof(proof, expectedHTU, expectedJKT, expectedNonce
 	if err != nil {
 		return err
 	}
-	jkt, err := JWKThumbprint(pubKey)
+	jkt, err := pkgauth.JWKThumbprint(pubKey)
 	if err != nil || jkt != expectedJKT {
 		return fmt.Errorf("jkt=%q want=%q err=%v", jkt, expectedJKT, err)
 	}
@@ -218,9 +220,9 @@ func newRealDPoPMiddlewareServer(t *testing.T, nowFn func() time.Time, gotJKT *s
 	return apiSrv
 }
 
-func callDPoPAPI(t *testing.T, ts TokenSource, apiSrv *httptest.Server) int {
+func callDPoPAPI(t *testing.T, ts pkgauth.TokenSource, apiSrv *httptest.Server) int {
 	t.Helper()
-	res, _, err := DoWithAuthRetry(context.Background(), ts, func(token string) (*http.Request, error) {
+	res, _, err := pkgauth.DoWithAuthRetry(context.Background(), ts, func(token string) (*http.Request, error) {
 		req, reqErr := http.NewRequestWithContext(context.Background(), http.MethodGet, apiSrv.URL+"/v1/control/pools", nil)
 		if reqErr != nil {
 			return nil, reqErr
@@ -240,7 +242,7 @@ func TestLoginPKCEWithDPoPAndNonceRetryAndMiddlewareE2E(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantJKT, _ := JWKThumbprint(key.Public())
+	wantJKT, _ := pkgauth.JWKThumbprint(key.Public())
 	fixedNow := testNow
 	var tokenAttempts atomic.Int32
 	var gotAuthorizeJKT string
@@ -334,7 +336,7 @@ func TestLoginDeviceWithDPoPAndNonceRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantJKT, _ := JWKThumbprint(key.Public())
+	wantJKT, _ := pkgauth.JWKThumbprint(key.Public())
 	fixedNow := testNow
 
 	var tokenCalls atomic.Int32
@@ -386,7 +388,7 @@ func TestLoginDeviceWithDPoPAndNonceRetry(t *testing.T) {
 func TestSessionTokenSourceDPoPFailClosedAndBearerCompat(t *testing.T) {
 	keyA, _ := GenerateDPoPKey()
 	keyB, _ := GenerateDPoPKey()
-	jktA, _ := JWKThumbprint(keyA.Public())
+	jktA, _ := pkgauth.JWKThumbprint(keyA.Public())
 	pemA := writeTempDPoPKeyPEM(t, keyA)
 	pemB := writeTempDPoPKeyPEM(t, keyB)
 
@@ -433,8 +435,8 @@ func TestSessionTokenSourceDPoPFailClosedAndBearerCompat(t *testing.T) {
 			ExpiresAt: future, DPoPThumbprint: jktA, DPoPKeySource: DPoPKeySourceFile,
 		})
 		ts, _ := NewSessionTokenSource(SessionTokenSourceConfig{Store: store, Key: key})
-		if _, err := ts.Token(context.Background()); err == nil || !strings.Contains(err.Error(), EnvAuthDPoPKeyFile) {
-			t.Fatalf("got err=%v; want fail-closed error mentioning %s", err, EnvAuthDPoPKeyFile)
+		if _, err := ts.Token(context.Background()); err == nil || !strings.Contains(err.Error(), pkgauth.EnvAuthDPoPKeyFile) {
+			t.Fatalf("got err=%v; want fail-closed error mentioning %s", err, pkgauth.EnvAuthDPoPKeyFile)
 		}
 	})
 
@@ -537,7 +539,7 @@ func TestResolveSessionDPoPSignerReturnsNilOnThumbprintMismatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	jktA, _ := JWKThumbprint(keyA.Public())
+	jktA, _ := pkgauth.JWKThumbprint(keyA.Public())
 	encodedB, err := EncodeDPoPPrivateKey(keyB)
 	if err != nil {
 		t.Fatal(err)

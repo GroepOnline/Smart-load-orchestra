@@ -99,7 +99,7 @@ func cliSessionTokenSource(ctx context.Context) (pkgauth.TokenSource, error) {
 	issuer := resolveAuthIssuer("")
 	storeMode := strings.TrimSpace(os.Getenv(auth.EnvAuthCredentialStore))
 	storeFile := strings.TrimSpace(os.Getenv(auth.EnvAuthCredentialFile))
-	dpopKeyFile := strings.TrimSpace(os.Getenv(auth.EnvAuthDPoPKeyFile))
+	dpopKeyFile := strings.TrimSpace(os.Getenv(pkgauth.EnvAuthDPoPKeyFile))
 	isAutoMode := resolveCredentialStoreMode(storeMode) == auth.CredentialStoreModeAuto
 	store, _, err := loadSessionWithAutoFileFallback(ctx, issuer, storeMode, storeFile, false)
 	if err != nil {

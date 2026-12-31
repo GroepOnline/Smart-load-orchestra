@@ -154,7 +154,7 @@ func loginCmd(ctx context.Context, args []string, _ io.Reader, stdout, stderr io
 	storeMode := fs.String("credential-store", "", "credential store backend: auto, keychain, or file (env "+auth.EnvAuthCredentialStore+")")
 	allowFileStore := fs.Bool("allow-file-store", false, "explicitly allow 0600 file fallback on headless hosts without an OS keychain")
 	credFile := fs.String("credential-file", "", "override file path when using the file credential store (env "+auth.EnvAuthCredentialFile+")")
-	dpopKeyFile := fs.String("dpop-key-file", "", "PEM file containing an ES256 or Ed25519 private key for DPoP binding (env "+auth.EnvAuthDPoPKeyFile+")")
+	dpopKeyFile := fs.String("dpop-key-file", "", "PEM file containing an ES256 or Ed25519 private key for DPoP binding (env "+pkgauth.EnvAuthDPoPKeyFile+")")
 	noDPoP := fs.Bool("no-dpop", false, "disable DPoP proof-of-possession binding for legacy Bearer-only issuers")
 	jsonOut := fs.Bool("json", false, "emit login metadata as JSON (never prints tokens)")
 	if err := fs.Parse(args); err != nil {

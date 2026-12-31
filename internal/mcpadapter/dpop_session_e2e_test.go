@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	pkgauth "github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 )
 
 func TestMCPRemoteRequestFuncWithDPoPSessionTokenSourceE2E(t *testing.T) {
@@ -18,7 +19,7 @@ func TestMCPRemoteRequestFuncWithDPoPSessionTokenSourceE2E(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	jkt, err := auth.JWKThumbprint(dpopKey.Public())
+	jkt, err := pkgauth.JWKThumbprint(dpopKey.Public())
 	if err != nil {
 		t.Fatal(err)
 	}

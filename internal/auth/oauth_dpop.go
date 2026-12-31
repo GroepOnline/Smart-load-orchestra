@@ -17,6 +17,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	pkgauth "github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 )
 
 const (
@@ -47,7 +49,7 @@ func EncodeDPoPPrivateKey(signer crypto.Signer) (string, error) {
 	if signer == nil {
 		return "", errors.New("auth: dpop signer is nil")
 	}
-	if _, err := JWKThumbprint(signer.Public()); err != nil {
+	if _, err := pkgauth.JWKThumbprint(signer.Public()); err != nil {
 		return "", err
 	}
 	der, err := x509.MarshalPKCS8PrivateKey(signer)
@@ -76,7 +78,7 @@ func DecodeDPoPPrivateKey(encoded string) (crypto.Signer, error) {
 	if !ok {
 		return nil, errors.New("auth: stored dpop private key is not a signer")
 	}
-	if _, err := JWKThumbprint(signer.Public()); err != nil {
+	if _, err := pkgauth.JWKThumbprint(signer.Public()); err != nil {
 		return nil, err
 	}
 	return signer, nil
@@ -104,7 +106,7 @@ func LoadDPoPKeyFile(path string) (crypto.Signer, error) {
 	if strings.TrimSpace(string(raw)) == "" {
 		return nil, errors.New("auth: dpop key file is empty")
 	}
-	return ParsePrivateKeyPEM(raw)
+	return pkgauth.ParsePrivateKeyPEM(raw)
 }
 
 // ResolveLoginDPoPSigner resolves the DPoP signing key for interactive login.
@@ -118,7 +120,7 @@ func ResolveLoginDPoPSigner(keyFileFlag string, disableDPoP bool) (crypto.Signer
 		}
 		return nil, "", nil
 	}
-	if path := firstTrimmed(flagPath, os.Getenv(EnvAuthDPoPKeyFile)); path != "" {
+	if path := firstTrimmed(flagPath, os.Getenv(pkgauth.EnvAuthDPoPKeyFile)); path != "" {
 		signer, err := LoadDPoPKeyFile(path)
 		if err != nil {
 			return nil, "", err
@@ -133,7 +135,7 @@ func ResolveLoginDPoPSigner(keyFileFlag string, disableDPoP bool) (crypto.Signer
 }
 
 func dpopResourceOrigin(rawURL string) string {
-	htu, err := NormalizeDPoPHTU(rawURL)
+	htu, err := pkgauth.NormalizeDPoPHTU(rawURL)
 	if err != nil {
 		return ""
 	}
@@ -145,7 +147,7 @@ func dpopResourceOrigin(rawURL string) string {
 }
 
 type dpopTokenPostConfig struct {
-	client       Doer
+	client       pkgauth.Doer
 	tokenURL     string
 	form         url.Values
 	signer       crypto.Signer
@@ -193,7 +195,7 @@ func postOAuthTokenOnce(
 
 	var dpopProof string
 	if cfg.signer != nil {
-		dpopProof, err = SignDPoPProof(cfg.signer, http.MethodPost, cfg.tokenURL, "", nonce, cfg.now(), cfg.rng)
+		dpopProof, err = pkgauth.SignDPoPProof(cfg.signer, http.MethodPost, cfg.tokenURL, "", nonce, cfg.now(), cfg.rng)
 		if err != nil {
 			return 0, nil, "", false, fmt.Errorf("auth: sign %s dpop proof: %s", cfg.opPrefix, cfg.redact(err.Error()))
 		}
@@ -254,7 +256,7 @@ func (s *SessionTokenSource) DPoPThumbprint() (string, error) {
 		return jkt, nil
 	}
 	if s.explicitDPoPSigner != nil {
-		return JWKThumbprint(s.explicitDPoPSigner.Public())
+		return pkgauth.JWKThumbprint(s.explicitDPoPSigner.Public())
 	}
 	return "", errors.New("auth: dpop key is not configured")
 }
@@ -268,13 +270,11 @@ func (s *SessionTokenSource) DPoPProof(method, rawURL, accessToken, nonce string
 	if signer == nil {
 		return "", errors.New("auth: dpop key is not configured")
 	}
-	proof, err := SignDPoPProof(signer, method, rawURL, accessToken, nonce, s.clock(), s.rng)
+	proof, err := pkgauth.SignDPoPProof(signer, method, rawURL, accessToken, nonce, s.clock(), s.rng)
 	if err != nil {
 		return "", err
 	}
-	s.mu.Lock()
-	s.recordSecretLocked(proof)
-	s.mu.Unlock()
+	s.secrets.Record(proof)
 	return proof, nil
 }
 
@@ -316,7 +316,7 @@ func (s *SessionTokenSource) RecordResourceDPoPNonce(rawURL, nonce string) {
 }
 
 func verifyDPoPThumbprintMatch(signer crypto.Signer, expectedJKT, mismatchMsg string) (string, error) {
-	jkt, err := JWKThumbprint(signer.Public())
+	jkt, err := pkgauth.JWKThumbprint(signer.Public())
 	if err != nil || (expectedJKT != "" && jkt != expectedJKT) {
 		return "", errors.New(mismatchMsg)
 	}
@@ -348,16 +348,16 @@ func (s *SessionTokenSource) resolveSessionDPoPSigner(creds *SessionCredentials)
 	if s.dpopKeyFile != "" {
 		signer, err := LoadDPoPKeyFile(s.dpopKeyFile)
 		if err != nil {
-			return nil, "", fmt.Errorf("auth: stored DPoP session could not load %s (%w); re-run 'chef-cli login'", EnvAuthDPoPKeyFile, err)
+			return nil, "", fmt.Errorf("auth: stored DPoP session could not load %s (%w); re-run 'chef-cli login'", pkgauth.EnvAuthDPoPKeyFile, err)
 		}
-		jkt, err := verifyDPoPThumbprintMatch(signer, creds.DPoPThumbprint, fmt.Sprintf("auth: %s does not match stored session DPoP thumbprint; check %s or re-run 'chef-cli login'", EnvAuthDPoPKeyFile, EnvAuthDPoPKeyFile))
+		jkt, err := verifyDPoPThumbprintMatch(signer, creds.DPoPThumbprint, fmt.Sprintf("auth: %s does not match stored session DPoP thumbprint; check %s or re-run 'chef-cli login'", pkgauth.EnvAuthDPoPKeyFile, pkgauth.EnvAuthDPoPKeyFile))
 		if err != nil {
 			return nil, "", err
 		}
 		return signer, jkt, nil
 	}
 	if creds.DPoPKeySource == DPoPKeySourceFile {
-		return nil, "", fmt.Errorf("auth: stored DPoP session requires %s; set %s or re-run 'chef-cli login'", EnvAuthDPoPKeyFile, EnvAuthDPoPKeyFile)
+		return nil, "", fmt.Errorf("auth: stored DPoP session requires %s; set %s or re-run 'chef-cli login'", pkgauth.EnvAuthDPoPKeyFile, pkgauth.EnvAuthDPoPKeyFile)
 	}
 	return nil, "", errors.New("auth: stored DPoP session is missing its bound private key; re-run 'chef-cli login'")
 }

@@ -24,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/tokenlifecycle"
 	"github.com/lestrrat-go/jwx/v4/jwa"
 	"github.com/lestrrat-go/jwx/v4/jws"
 	"github.com/lestrrat-go/jwx/v4/jwt"
@@ -713,8 +714,8 @@ func TestValidateTokenEndpointURLRejectsSurroundingWhitespace(t *testing.T) {
 		"https://auth.example.com/oauth/token ",
 		"\thttps://auth.example.com/oauth/token\n",
 	} {
-		if err := validateTokenEndpointURL(raw); err == nil {
-			t.Fatalf("validateTokenEndpointURL(%q) = nil, want error", raw)
+		if err := tokenlifecycle.ValidateEndpointURL(raw); err == nil {
+			t.Fatalf("ValidateEndpointURL(%q) = nil, want error", raw)
 		}
 	}
 }

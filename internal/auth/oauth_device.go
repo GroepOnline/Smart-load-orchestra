@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/tokenlifecycle"
 )
 
 const (
@@ -53,7 +55,7 @@ func LoginDevice(ctx context.Context, rawCfg InteractiveOAuthConfig) (*SessionCr
 			UserCode:                deviceResp.UserCode,
 			VerificationURI:         deviceResp.VerificationURI,
 			VerificationURIComplete: deviceResp.VerificationURIComplete,
-			ExpiresIn:               clampExpiresIn(deviceResp.ExpiresIn),
+			ExpiresIn:               tokenlifecycle.ClampExpiresIn(deviceResp.ExpiresIn),
 		}
 		if err := cfg.OnDevicePrompt(prompt); err != nil {
 			return nil, err
@@ -63,7 +65,7 @@ func LoginDevice(ctx context.Context, rawCfg InteractiveOAuthConfig) (*SessionCr
 	if deviceResp.Interval > 0 {
 		interval = clampDevicePollInterval(deviceResp.Interval)
 	}
-	deadline := cfg.Clock().Add(clampExpiresIn(deviceResp.ExpiresIn))
+	deadline := cfg.Clock().Add(tokenlifecycle.ClampExpiresIn(deviceResp.ExpiresIn))
 	return pollDeviceToken(ctx, cfg, deviceResp.DeviceCode, interval, deadline)
 }
 
@@ -166,7 +168,7 @@ func tryDeviceTokenExchange(ctx context.Context, cfg InteractiveOAuthConfig, for
 	defer cancel()
 	redact := func(text string, extra ...string) string {
 		all := append([]string{deviceCode}, extra...)
-		return redactValues(text, all...)
+		return tokenlifecycle.RedactValues(text, all...)
 	}
 	statusCode, raw, nextNonce, err := postOAuthTokenWithDPoP(reqCtx, dpopTokenPostConfig{
 		client:       cfg.Client,
