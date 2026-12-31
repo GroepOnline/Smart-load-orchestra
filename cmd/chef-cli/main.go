@@ -60,6 +60,7 @@ var commands = map[string]commandFunc{
 	"health":              fixedGetCmd("/healthz"),
 	"ready":               fixedGetCmd("/readyz"),
 	"job":                 jobCmd,
+	"event-trigger":       controlRunner.EventTriggerCommand(),
 	"schedule":            scheduleCmd,
 	"attempt":             telemetryIDGetCmd("attempt", "/v1/telemetry/attempts/{id}"),
 	"system":              systemCmd,
@@ -151,8 +152,9 @@ Commands:
   register-toolchains  Probe node/python/rust/go exactly and update one System with ETag CAS
   health       Read GET /healthz
   ready        Read GET /readyz
-  job          List, inspect, list attempts for, cancel, or retry control-plane jobs
-  schedule     List, inspect, create, pause, resume, trigger, backfill, or delete schedules
+  job          List, inspect, submit batch/retry-subgraph, list attempts for, cancel, or retry control-plane jobs
+  event-trigger  List, inspect, create, update, or delete control-plane event triggers
+  schedule     List, inspect, create, update, pause, resume, trigger, backfill, or delete schedules
   attempt      Inspect one live runtime attempt
   system       Inspect, list, pause, resume, drain, approve, reject, or test a system
   enrollment   List, inspect, approve (with optional --preflight), or reject node enrollments
@@ -162,7 +164,7 @@ Commands:
   events       List or stream (--follow) telemetry events
   artifacts    List or download build artifacts (by attempt ID or --job)
   dlq          List dead-lettered webhook deliveries or replay them
-  webhook      Test an outbound webhook destination with a signed webhook.ping
+  webhook      List, inspect, create, update, delete, or test outbound webhook destinations
   ilb          Inspect and manage ILB policy rollouts (status, shadow, canary, guardrails, promote, rollback)
   export-config  Export the control config bundle
   import-config  Import a config bundle with an ETag precondition

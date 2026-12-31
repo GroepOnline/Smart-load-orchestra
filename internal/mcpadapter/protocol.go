@@ -99,10 +99,14 @@ func NewServer(cfg ServerConfig) *Server {
 		readOnly:         cfg.ReadOnly,
 	}
 	s.registerTools(jobTools())
+	s.registerTools(generatedJobDAGTools())
+	s.registerTools(generatedEventTriggerTools())
 	s.registerTools(scheduleTools())
+	s.registerTools(generatedScheduleCRUDTools())
 	s.registerTools(systemAndLeaseTools())
 	s.registerTools(registrationTools())
 	s.registerTools(governanceTools())
+	s.registerTools(generatedWebhookCRUDTools())
 	s.registerTools(ilbTools())
 	s.registerTools(telemetryTools())
 	return s

@@ -2,113 +2,13 @@ package main
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"io"
-	"net/http"
 
-	"github.com/spf13/pflag"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/cli/controlcmd"
 )
 
-func webhookFlagTakesValue(flag string) bool {
-	switch flag {
-	case "--endpoint", "--idempotency-key":
-		return true
-	default:
-		return false
-	}
-}
+var controlRunner = controlcmd.NewRunner(resolveEndpoint, apiDo)
 
-func webhookUsage(w io.Writer) {
-	_, _ = fmt.Fprint(w, `Usage:
-  chef-cli webhook test <id> [--endpoint URL] [--idempotency-key KEY]
-`)
-}
-
-func webhookCmd(ctx context.Context, args []string, _ io.Reader, stdout, stderr io.Writer) error {
-	if len(args) == 0 {
-		webhookUsage(stderr)
-		return fmt.Errorf("webhook requires a subcommand (test)")
-	}
-	if hasCommandHelpArg(args, webhookFlagTakesValue) {
-		webhookUsage(stdout)
-		return nil
-	}
-	action, remaining, ok := extractCommandAction(args, webhookFlagTakesValue, nil)
-	if !ok {
-		webhookUsage(stderr)
-		return fmt.Errorf("webhook requires a subcommand (test)")
-	}
-	if action != "test" {
-		webhookUsage(stderr)
-		return fmt.Errorf("unknown webhook subcommand %q (supported: test)", action)
-	}
-	return webhookTestCmd(ctx, remaining, stdout, stderr)
-}
-
-type webhookTestRequest struct {
-	endpoint       string
-	path           string
-	idempotencyKey string
-	generatedKey   bool
-}
-
-func parseWebhookTestRequest(args []string, stderr io.Writer) (webhookTestRequest, error) {
-	var zero webhookTestRequest
-	fs := pflag.NewFlagSet("webhook test", pflag.ContinueOnError)
-	fs.SetOutput(stderr)
-	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
-	idempotencyKey := fs.String("idempotency-key", "", "replay-safe Idempotency-Key header (randomly generated with replay hint when omitted)")
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, pflag.ErrHelp) {
-			return zero, errHelpShown
-		}
-		return zero, err
-	}
-	if fs.NArg() != 1 {
-		return zero, fmt.Errorf("webhook test requires exactly one webhook id")
-	}
-	id, err := resourceID(fs.Arg(0), "webhook id")
-	if err != nil {
-		return zero, err
-	}
-	explicitKey := fs.Changed("idempotency-key")
-	key, err := resolveIdempotencyKey("webhook-test", id, false, *idempotencyKey, explicitKey)
-	if err != nil {
-		return zero, err
-	}
-	ep, err := resolveEndpoint(*endpoint)
-	if err != nil {
-		return zero, err
-	}
-	return webhookTestRequest{
-		endpoint:       ep,
-		path:           "/v1/control/webhooks/out/" + id + "/test",
-		idempotencyKey: key,
-		generatedKey:   !explicitKey,
-	}, nil
-}
-
-func webhookTestCmd(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	req, err := parseWebhookTestRequest(args, stderr)
-	if errors.Is(err, errHelpShown) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	hdr := http.Header{"Idempotency-Key": {req.idempotencyKey}}
-	res, err := apiDo(ctx, http.MethodPost, req.endpoint+req.path, nil, hdr, false)
-	if err != nil {
-		return withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey, false)
-	}
-	body, err := readBody(res)
-	_ = res.Body.Close()
-	if err != nil {
-		return withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey, false)
-	}
-	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
-		return withGeneratedKeyHint(responseError(http.MethodPost, req.path, res, body), req.idempotencyKey, req.generatedKey, false)
-	}
-	return withCommittedWriteKeyHint(writeBody(stdout, body), req.idempotencyKey, req.generatedKey, false)
+func webhookCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	return controlRunner.WebhookCommand()(ctx, args, stdin, stdout, stderr)
 }
