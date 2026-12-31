@@ -78,3 +78,50 @@ func TestJobRetryIndexSameSlotAndOrdering(t *testing.T) {
 		t.Fatalf("zero limit: got %v, want ErrBadInput", err)
 	}
 }
+
+func TestRemoveJobRetryPreservesLiveRetryWaitEntity(t *testing.T) {
+	env := newControlTestEnv(t, 16)
+	ctx := context.Background()
+	now := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
+	jobID := "job_01ARZ3NDEKTSV4RRFFQ69G5FA9"
+
+	initialPayload := []byte(`{"id":"` + jobID + `","state":"queued","tenant_id":"t1","revision":1}`)
+	if err := env.entities.CreateJobAdmission(ctx, initialPayload, "t1", "queued", 10, 10, nil); err != nil {
+		t.Fatalf("CreateJobAdmission: %v", err)
+	}
+	retryWaitPayload := []byte(`{"id":"` + jobID + `","state":"retry_wait","tenant_id":"t1","revision":2}`)
+	if _, err := env.entities.SaveJobAdmission(ctx, retryWaitPayload, 1, "t1", "queued", "active"); err != nil {
+		t.Fatalf("SaveJobAdmission retry_wait: %v", err)
+	}
+	if err := env.entities.EnqueueJobRetry(ctx, jobID, now.Add(-time.Second)); err != nil {
+		t.Fatalf("EnqueueJobRetry: %v", err)
+	}
+
+	// Stale prune while live entity is still retry_wait must be a no-op.
+	if err := env.entities.RemoveJobRetry(ctx, jobID); err != nil {
+		t.Fatalf("RemoveJobRetry while retry_wait: %v", err)
+	}
+	due, err := env.entities.ListDueJobRetryIDs(ctx, now, 10)
+	if err != nil {
+		t.Fatalf("ListDueJobRetryIDs: %v", err)
+	}
+	if !slices.Equal(due, []string{jobID}) {
+		t.Fatalf("expected live retry_wait job %q preserved, got %v", jobID, due)
+	}
+
+	// Once the job leaves retry_wait, RemoveJobRetry must prune the index entry.
+	queuedPayload := []byte(`{"id":"` + jobID + `","state":"queued","tenant_id":"t1","revision":3}`)
+	if _, err := env.entities.SaveJobAdmission(ctx, queuedPayload, 2, "t1", "active", "queued"); err != nil {
+		t.Fatalf("SaveJobAdmission queued: %v", err)
+	}
+	if err := env.entities.RemoveJobRetry(ctx, jobID); err != nil {
+		t.Fatalf("RemoveJobRetry after queued: %v", err)
+	}
+	after, err := env.entities.ListDueJobRetryIDs(ctx, now, 10)
+	if err != nil {
+		t.Fatalf("ListDueJobRetryIDs after queued: %v", err)
+	}
+	if len(after) != 0 {
+		t.Fatalf("expected retry index pruned after leaving retry_wait, got %v", after)
+	}
+}

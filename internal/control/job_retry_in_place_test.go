@@ -643,3 +643,101 @@ func TestSweepDueRetriesRollsBackToRetryWaitWhenBacklogRestoreFails(t *testing.T
 		t.Fatalf("recovery sweep report=%+v, want dispatched=1 errors=0", recovered)
 	}
 }
+
+func TestDispatchTraceIDForAttemptAndGenerationDistinctPerAttempt(t *testing.T) {
+	ctx := context.Background()
+	h := newTestControlHarness(t)
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	pool, sys1, prf, src, _ := seedBasicInfra(t, h)
+
+	jobInput := makeDepJob(pool.ID, src.ID, prf.ID, "t1", "gen-retry-trace", nil)
+	jobInput.RetryPolicy = &domain.RetryPolicy{MaxAttempts: 3, InitialDelayMs: new(int64(1000))}
+	job, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "k-gen-retry-trace", TenantID: "t1"}, jobInput)
+	if err != nil {
+		t.Fatalf("CreateJob: %v", err)
+	}
+
+	const gen = int64(2)
+	traceGen1 := dispatchTraceIDForAttemptAndGeneration(job.ID, 1, gen)
+	if traceGen1 != dispatchTraceIDForGeneration(job.ID, gen) {
+		t.Fatalf("attempt 1 trace=%q, want backward-compatible generation trace %q", traceGen1, dispatchTraceIDForGeneration(job.ID, gen))
+	}
+	traceGen2 := dispatchTraceIDForAttemptAndGeneration(job.ID, 2, gen)
+	if traceGen2 == traceGen1 {
+		t.Fatalf("attempt 2 trace %q must differ from attempt 1 trace %q within generation %d", traceGen2, traceGen1, gen)
+	}
+
+	pol, err := h.svc.admissionPolicy(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Dispatch attempt 1 under generation 2 -> places on sys1.
+	if ok, err := h.svc.dispatchAcceptedJobForGeneration(ctx, job, pol, nil, gen, nil); err != nil || !ok {
+		t.Fatalf("dispatch attempt 1 gen %d: ok=%v err=%v", gen, ok, err)
+	}
+
+	// Mark sys1 unhealthy and add healthy sys2, then dispatch attempt 2 under the same generation.
+	sys1Cur, sys1Rev, err := h.svc.GetSystem(ctx, sys1.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sys1Cur.Status = domain.SystemUnhealthy
+	sys1ETag := domain.ETag(sys1Rev)
+	if _, _, err := h.svc.PutSystem(ctx, sys1.ID, MutateOptions{Precondition: Precondition{IfMatch: &sys1ETag}}, sys1Cur); err != nil {
+		t.Fatalf("mark sys1 unhealthy: %v", err)
+	}
+	sys2 := seedSecondSystemForPool(t, h, sys1)
+
+	jobAttempt2 := job
+	jobAttempt2.AttemptCount = 1
+	if ok, err := h.svc.dispatchAcceptedJobForGeneration(ctx, jobAttempt2, pol, nil, gen, nil); err != nil || !ok {
+		t.Fatalf("dispatch attempt 2 gen %d: ok=%v err=%v", gen, ok, err)
+	}
+	att2ID, err := dispatchAttemptIDForAttemptAndGeneration(job.ID, 2, gen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	att2, _, err := getEntity[domain.Attempt](ctx, h.svc, domain.KindAttempt, att2ID)
+	if err != nil {
+		t.Fatalf("load attempt 2: %v", err)
+	}
+	if att2.SystemID != sys2.ID {
+		t.Fatalf("attempt 2 placed on %q, want healthy runner %q (must not reuse attempt 1 trace)", att2.SystemID, sys2.ID)
+	}
+}
+
+func TestSweepOneDueRetryJobStaleSnapshotDoesNotPruneRolledBackRetryWait(t *testing.T) {
+	ctx := context.Background()
+	h := newTestControlHarness(t)
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+
+	jobInput := makeDepJob(pool.ID, src.ID, prf.ID, "t1", "stale-prune-retry", nil)
+	jobInput.RetryPolicy = &domain.RetryPolicy{MaxAttempts: 3, InitialDelayMs: new(int64(1000))}
+	job, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "k-stale-prune", TenantID: "t1"}, jobInput)
+	if err != nil {
+		t.Fatalf("CreateJob: %v", err)
+	}
+	nextRetryAt := h.clock.Now().UTC().Add(time.Second)
+	transitionJobToRetryWait(t, h, job.ID, 1, nextRetryAt)
+	h.clock.Advance(2 * time.Second)
+
+	// Simulate an overlapping sweep holding a stale queued snapshot after
+	// rollbackQueuedRetryToWait restored the live job to retry_wait and re-indexed it.
+	pol, err := h.svc.admissionPolicy(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staleQueued := job
+	staleQueued.State = domain.JobQueued
+	var staleReport RetrySweepReport
+	h.svc.sweepOneDueRetryJob(ctx, staleQueued, staleQueued.Revision, pol, h.clock.Now().UTC(), &staleReport)
+
+	due, err := h.store.ListDueJobRetryIDs(ctx, h.clock.Now().UTC(), 10)
+	if err != nil {
+		t.Fatalf("ListDueJobRetryIDs: %v", err)
+	}
+	if len(due) != 1 || due[0] != job.ID {
+		t.Fatalf("stale sweep pruned rolled-back retry_wait job %q; due=%v", job.ID, due)
+	}
+}

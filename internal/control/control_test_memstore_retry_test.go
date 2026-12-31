@@ -3,6 +3,7 @@ package control
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"slices"
 	"time"
 
@@ -30,6 +31,16 @@ func (m *memStore) RemoveJobRetry(_ context.Context, jobID string) error {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if byKind := m.entities[domain.KindJob]; byKind != nil {
+		if entry, ok := byKind[jobID]; ok {
+			var decoded struct {
+				State domain.JobState `json:"state"`
+			}
+			if json.Unmarshal(entry.payload, &decoded) == nil && decoded.State == domain.JobRetryWait {
+				return nil
+			}
+		}
+	}
 	delete(m.jobRetryIdx, jobID)
 	m.writes++
 	return nil

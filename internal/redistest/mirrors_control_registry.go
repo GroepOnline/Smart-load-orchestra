@@ -103,6 +103,7 @@ var controlScriptImpls = map[string]scriptImpl{
 	"control_attempt_active_index_prune":               mirrorControlAttemptActiveIndexPrune,
 	"control_job_deps_register":                        mirrorControlJobDepsRegister,
 	"control_job_deps_prune":                           mirrorControlJobDepsPrune,
+	"control_job_retry_prune":                          mirrorControlJobRetryPrune,
 	"pool_backlog_enqueue":                             mirrorPoolBacklogEnqueue,
 	"pool_backlog_remove":                              mirrorPoolBacklogRemove,
 	"pool_backlog_preempt":                             mirrorPoolBacklogPreempt,

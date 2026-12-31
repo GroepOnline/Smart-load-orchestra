@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -118,7 +119,10 @@ func dispatchTraceIDForAttemptAndGeneration(jobID string, attemptNumber, generat
 	if generation <= 0 {
 		return dispatchTraceID(jobID, attemptNumber)
 	}
-	return dispatchTraceIDForGeneration(jobID, generation)
+	if attemptNumber <= 1 {
+		return dispatchTraceIDForGeneration(jobID, generation)
+	}
+	return domain.DeterministicNumberedEntityID(domain.KindDecisionTrace, attemptNumber, "dispatch", "trace", jobID, "gen", strconv.FormatInt(generation, 10))
 }
 
 func dispatchAttemptIDForAttemptAndGeneration(jobID string, attemptNumber, generation int64) (string, error) {

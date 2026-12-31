@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -35,18 +36,22 @@ func (s *jobRetryIndexStore) EnqueueJobRetry(ctx context.Context, jobID string, 
 	return nil
 }
 
-// RemoveJobRetry removes jobID from "{tenant:ctl-job}:idx:retry".
+// RemoveJobRetry atomically removes jobID from "{tenant:ctl-job}:idx:retry"
+// only when the live job entity is missing or no longer in retry_wait.
 func (s *jobRetryIndexStore) RemoveJobRetry(ctx context.Context, jobID string) error {
 	if err := checkID("job", jobID); err != nil {
 		return fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
-	idxKey := JobRetryIndexKey()
-	c, err := s.store.pin.Cmdable(ctx, idxKey)
+	idxKey, err := EntityIndexKey(domain.KindJob)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
-	if err := c.ZRem(ctx, idxKey, jobID).Err(); err != nil && !errors.Is(err, redis.Nil) {
-		return fmt.Errorf("redisstore: remove job retry %q: %w", jobID, err)
+	entKey, err := EntitySlotKey(domain.KindJob, jobID)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrBadInput, err)
+	}
+	if _, err := s.store.pin.Run(ctx, ControlJobRetryPrune, []string{idxKey, entKey, JobRetryIndexKey()}, []any{jobID}, s.store.writePin); err != nil {
+		return translateControl(err)
 	}
 	return nil
 }
