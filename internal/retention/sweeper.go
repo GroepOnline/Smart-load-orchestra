@@ -256,20 +256,39 @@ func collectUniqueRetryIDs(retryIDs []string, attempted map[string]struct{}) []s
 }
 
 type dlqReapPass struct {
-	sweeper      *Sweeper
-	now          time.Time
-	totalEvicted int64
-	firstErr     error
-	attempted    map[string]struct{}
-	nextRetry    []string
-	retrySeen    map[string]struct{}
+	sweeper         *Sweeper
+	now             time.Time
+	totalEvicted    int64
+	firstErr        error
+	attempted       map[string]struct{}
+	nextRetry       []string
+	retrySeen       map[string]struct{}
+	retryOverflowed bool
 }
 
 func (p *dlqReapPass) recordErr(destID string, err error) {
 	if p.firstErr == nil {
 		p.firstErr = err
 	}
-	if _, queued := p.retrySeen[destID]; !queued && len(p.nextRetry) < p.sweeper.cfg.BatchSize {
+	if _, queued := p.retrySeen[destID]; queued {
+		return
+	}
+	if len(p.nextRetry) >= p.sweeper.cfg.BatchSize {
+		p.retryOverflowed = true
+		return
+	}
+	p.retrySeen[destID] = struct{}{}
+	p.nextRetry = append(p.nextRetry, destID)
+}
+
+func (p *dlqReapPass) preserveRemainingRetryIDs(remaining []string) {
+	for _, destID := range remaining {
+		if len(p.nextRetry) >= p.sweeper.cfg.BatchSize {
+			break
+		}
+		if _, queued := p.retrySeen[destID]; queued {
+			continue
+		}
 		p.retrySeen[destID] = struct{}{}
 		p.nextRetry = append(p.nextRetry, destID)
 	}
@@ -280,10 +299,9 @@ func (p *dlqReapPass) reapBatch(ctx context.Context, destIDs []string, preserveR
 	for i, probe := range probes {
 		if ctx.Err() != nil {
 			if preserveRemaining {
-				p.sweeper.dlqRetryIDs = append(p.nextRetry, destIDs[i:]...)
-			} else {
-				p.sweeper.dlqRetryIDs = p.nextRetry
+				p.preserveRemainingRetryIDs(destIDs[i:])
 			}
+			p.sweeper.dlqRetryIDs = p.nextRetry
 			return false
 		}
 		p.attempted[probe.destID] = struct{}{}
@@ -334,7 +352,9 @@ func (s *Sweeper) reapIdleWebhookDLQs(ctx context.Context) (int64, error) {
 	if !pass.reapBatch(ctx, scannedBatch, false) {
 		return pass.totalEvicted, ctx.Err()
 	}
-	s.dlqCursor = next
+	if !pass.retryOverflowed {
+		s.dlqCursor = next
+	}
 	s.dlqRetryIDs = pass.nextRetry
 	return pass.totalEvicted, pass.firstErr
 }

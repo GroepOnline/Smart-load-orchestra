@@ -152,6 +152,97 @@ func TestSweeperRunPassSteadyStateZeroWaitAOFAndZeroEventPayloadReads(t *testing
 	}
 }
 
+func TestSweeperDLQRetryOverflowHoldsCursorUntilCapacityOpens(t *testing.T) {
+	failAll := true
+	reaper := &dlqWorkerTestReaper{
+		scanFn: func(cursor string) ([]json.RawMessage, string, error) {
+			if cursor == "page1" {
+				return []json.RawMessage{
+					json.RawMessage(`{"id":"sub_s1"}`),
+					json.RawMessage(`{"id":"sub_s2"}`),
+				}, "page2", nil
+			}
+			return nil, "", nil
+		},
+	}
+	slots := &dlqWorkerTestSlots{
+		runFn: func(_ context.Context, _ *redisstore.Script, keys []string, _ []any, _ redisstore.Pin) (any, error) {
+			if failAll {
+				return nil, context.DeadlineExceeded
+			}
+			if len(keys) > 0 && keys[0] == "{dlq:sub_s1}" {
+				return nil, context.DeadlineExceeded
+			}
+			return int64(1), nil
+		},
+	}
+	state := &Sweeper{
+		reaper:   reaper,
+		slots:    slots,
+		writePin: redisstore.Pin{Local: 1, Timeout: time.Second},
+		cfg: WorkerConfig{
+			BatchSize:  2,
+			WebhookDLQ: webhook.DLQRetentionConfig{MaxAge: time.Hour, MaxEntries: 10},
+		},
+		metrics:     observability.NewRetentionMetrics(),
+		dlqCursor:   "page1",
+		dlqRetryIDs: []string{"sub_r1", "sub_r2"},
+	}
+
+	// Pass 1: r1 and r2 fill BatchSize=2; scanned s1/s2 also fail and overflow nextRetry.
+	// Cursor must stay on "page1" so s1/s2 are not silently dropped.
+	if _, hadErr := state.runWebhookDLQPass(context.Background()); !hadErr {
+		t.Fatal("expected hadErr=true on overflow pass")
+	}
+	if state.dlqCursor != "page1" {
+		t.Fatalf("dlqCursor = %q, want %q when retry queue overflows BatchSize", state.dlqCursor, "page1")
+	}
+	if len(state.dlqRetryIDs) != 2 || state.dlqRetryIDs[0] != "sub_r1" || state.dlqRetryIDs[1] != "sub_r2" {
+		t.Fatalf("dlqRetryIDs = %v, want [sub_r1 sub_r2]", state.dlqRetryIDs)
+	}
+
+	// Pass 2: r1/r2 recover and only s1 fails -> s1 fits in nextRetry and cursor advances to "page2".
+	failAll = false
+	if _, hadErr := state.runWebhookDLQPass(context.Background()); !hadErr {
+		t.Fatal("expected hadErr=true when sub_s1 fails")
+	}
+	if state.dlqCursor != "page2" {
+		t.Fatalf("dlqCursor = %q, want %q once retry capacity opens", state.dlqCursor, "page2")
+	}
+	if len(state.dlqRetryIDs) != 1 || state.dlqRetryIDs[0] != "sub_s1" {
+		t.Fatalf("dlqRetryIDs = %v, want [sub_s1]", state.dlqRetryIDs)
+	}
+}
+
+func TestSweeperDLQCancellationPreservedRetryCappedAtBatchSize(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	reaper := &dlqWorkerTestReaper{}
+	slots := &dlqWorkerTestSlots{
+		runFn: func(_ context.Context, _ *redisstore.Script, _ []string, _ []any, _ redisstore.Pin) (any, error) {
+			cancel()
+			return nil, context.DeadlineExceeded
+		},
+	}
+	state := &Sweeper{
+		reaper:   reaper,
+		slots:    slots,
+		writePin: redisstore.Pin{Local: 1, Timeout: time.Second},
+		cfg: WorkerConfig{
+			BatchSize:  2,
+			WebhookDLQ: webhook.DLQRetentionConfig{MaxAge: time.Hour, MaxEntries: 10},
+		},
+		metrics:     observability.NewRetentionMetrics(),
+		dlqRetryIDs: []string{"sub_r1", "sub_r2", "sub_r3"},
+	}
+
+	if _, hadErr := state.runWebhookDLQPass(ctx); hadErr {
+		t.Fatal("expected hadErr=false on graceful cancellation")
+	}
+	if len(state.dlqRetryIDs) != 2 || state.dlqRetryIDs[0] != "sub_r1" || state.dlqRetryIDs[1] != "sub_r2" {
+		t.Fatalf("dlqRetryIDs = %v, want [sub_r1 sub_r2] capped at BatchSize=2", state.dlqRetryIDs)
+	}
+}
+
 func BenchmarkSweeperSteadyStateRunPass(b *testing.B) {
 	ctx := context.Background()
 	_, counted, entities, sweeper := newSteadyStateRetentionEnv(b)

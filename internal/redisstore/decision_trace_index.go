@@ -218,9 +218,9 @@ func parseInt64(raw string) (int64, bool) {
 	return v, true
 }
 
-func fallbackDecisionTraceQualifies(entKey, raw string, err error, nowMs int64, cfg DecisionTraceRetentionConfig, overCap bool) (bool, error) {
+func fallbackDecisionTraceQualifies(entKey, raw string, err error, entExists bool, nowMs int64, cfg DecisionTraceRetentionConfig, overCap bool) (bool, error) {
 	if errors.Is(err, redis.Nil) {
-		return true, nil
+		return !entExists || cfg.MinRetention.Milliseconds() <= 0, nil
 	}
 	if err != nil {
 		return false, fmt.Errorf("redisstore: read decision trace created_ms %q: %w", entKey, err)
@@ -250,8 +250,10 @@ func filterFallbackDecisionTraceReapCandidates(ctx context.Context, s *EntitySto
 	}
 	pipe := c.Pipeline()
 	totalCmd := pipe.ZCard(ctx, idxKey)
+	existsCmds := make([]*redis.IntCmd, len(ids))
 	createdCmds := make([]*redis.StringCmd, len(ids))
 	for i, entKey := range entKeys {
+		existsCmds[i] = pipe.Exists(ctx, entKey)
 		createdCmds[i] = pipe.HGet(ctx, entKey, "created_ms")
 	}
 	_, execErr := pipe.Exec(ctx)
@@ -265,8 +267,12 @@ func filterFallbackDecisionTraceReapCandidates(ctx context.Context, s *EntitySto
 
 	eligible := make([]string, 0, len(ids))
 	for i, cmd := range createdCmds {
+		existsN, existsErr := existsCmds[i].Result()
+		if existsErr != nil {
+			return nil, fmt.Errorf("redisstore: check decision trace existence %q: %w", entKeys[i], existsErr)
+		}
 		raw, cmdErr := cmd.Result()
-		qualifies, qErr := fallbackDecisionTraceQualifies(entKeys[i], raw, cmdErr, nowMs, cfg, overCap)
+		qualifies, qErr := fallbackDecisionTraceQualifies(entKeys[i], raw, cmdErr, existsN > 0, nowMs, cfg, overCap)
 		if qErr != nil {
 			return nil, qErr
 		}

@@ -279,6 +279,73 @@ func TestBackfillDecisionTraceCreatedIndexIdempotentAndRemoveSync(t *testing.T) 
 	}
 }
 
+func TestReapDecisionTracesFallbackProtectsMissingCreatedMSUnderMinRetention(t *testing.T) {
+	ctx := context.Background()
+	env := newControlTestEnv(t, 1)
+
+	idxKey, err := EntityIndexKey(domain.KindDecisionTrace)
+	if err != nil {
+		t.Fatalf("EntityIndexKey: %v", err)
+	}
+	idxZ := env.fake.ZSet(idxKey)
+
+	// 1. Existing trace hash missing created_ms (must be protected when MinRetention > 0).
+	missingFieldID := "trc_00000000000000000000000001"
+	missingFieldKey, _ := EntitySlotKey(domain.KindDecisionTrace, missingFieldID)
+	env.fake.Hash(missingFieldKey)["payload"] = `{"id":"` + missingFieldID + `"}`
+	idxZ[missingFieldID] = 0
+
+	// 2. Orphan index entry with no entity hash (must still be cleaned up even under MinRetention > 0).
+	orphanID := "trc_00000000000000000000000002"
+	idxZ[orphanID] = 0
+
+	// 3. Expired trace with valid created_ms outside MinRetention (must be reaped).
+	expiredID := "trc_00000000000000000000000003"
+	expiredKey, _ := EntitySlotKey(domain.KindDecisionTrace, expiredID)
+	env.fake.Hash(expiredKey)["created_ms"] = strconv.FormatInt(env.clock.Now().Add(-2*time.Hour).UnixMilli(), 10)
+	idxZ[expiredID] = 0
+
+	reaped, _, err := env.entities.ReapDecisionTraces(ctx, DecisionTraceRetentionConfig{
+		MaxAge:       time.Hour,
+		MaxEntries:   1,
+		MinRetention: 5 * time.Minute,
+	}, "", 10)
+	if err != nil {
+		t.Fatalf("ReapDecisionTraces(minRet>0): %v", err)
+	}
+	if reaped != 2 {
+		t.Fatalf("reaped = %d, want 2 (orphan + expired)", reaped)
+	}
+	if _, exists := idxZ[missingFieldID]; !exists {
+		t.Fatalf("existing trace missing created_ms was unexpectedly removed from :idx under MinRetention")
+	}
+	if _, exists := env.fake.DB[missingFieldKey]; !exists {
+		t.Fatalf("existing trace hash missing created_ms was unexpectedly deleted under MinRetention")
+	}
+	if _, exists := idxZ[orphanID]; exists {
+		t.Fatalf("orphan trace %s should have been cleaned up from :idx", orphanID)
+	}
+	if _, exists := idxZ[expiredID]; exists {
+		t.Fatalf("expired trace %s should have been reaped", expiredID)
+	}
+
+	// With MinRetention disabled (0), the missing-created_ms entry becomes eligible.
+	reaped, _, err = env.entities.ReapDecisionTraces(ctx, DecisionTraceRetentionConfig{
+		MaxAge:       time.Hour,
+		MaxEntries:   10,
+		MinRetention: 0,
+	}, "", 10)
+	if err != nil {
+		t.Fatalf("ReapDecisionTraces(minRet=0): %v", err)
+	}
+	if reaped != 1 {
+		t.Fatalf("reaped(minRet=0) = %d, want 1", reaped)
+	}
+	if _, exists := idxZ[missingFieldID]; exists {
+		t.Fatalf("missing-created_ms trace should have been cleaned up when MinRetention=0")
+	}
+}
+
 func newRetentionBenchEnv(b *testing.B) (*fakeServer, *testClock, *EntityStore) {
 	b.Helper()
 	fake := newFakeServerTB(b)
