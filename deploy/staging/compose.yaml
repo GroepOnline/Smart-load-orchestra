@@ -1,0 +1,158 @@
+# Staging runtime of Smart-load-orchestra. Managed by `slo-tool deploy`;
+# supports zero-downtime blue-green cutovers using attested multi-arch OCI images.
+#
+# Valkey state strategy:
+# - Default local bundled `valkey` uses an isolated per-color volume
+#   (`orchestra-staging-${ORCHESTRA_COLOR:-blue}-valkey-data`) so blue and green
+#   stacks can run side-by-side during cutover without concurrent AOF/RDB corruption;
+#   local Valkey state is intentionally NOT carried across color cutovers.
+# - For stateful cutovers preserving Valkey state across blue/green slots, set
+#   `ORCHESTRA_REDIS_ADDR` to the shared external Valkey primary/cluster endpoint.
+name: orchestra-staging-${ORCHESTRA_COLOR:-blue}
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: "20m", max-file: "5" }
+
+services:
+  valkey:
+    <<: *hardening
+    # valkey/valkey:9.1-alpine
+    image: valkey/valkey@sha256:c2047d12bffb8c00e1aafbb2b64322250bc3ca09a3da7e0cb740d678969e94bc
+    user: "999:1000"
+    entrypoint: ["valkey-server", "/etc/valkey/valkey.conf"]
+    volumes:
+      - ./valkey.conf:/etc/valkey/valkey.conf:ro
+      - ./users.acl:/etc/valkey/users.acl:ro
+      - /opt/chefgroep/orchestra-staging/secrets/valkey-health-password:/run/secrets/valkey-health-password:ro
+      - valkey-data:/data
+    networks: [store]
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 128
+    healthcheck:
+      test: ['CMD-SHELL', 'REDISCLI_AUTH="$(tr -d ''\r\n'' < /run/secrets/valkey-health-password)" valkey-cli --user health ping | grep -qx PONG']
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 5s
+
+  chef-server:
+    <<: *hardening
+    image: ${CHEF_SERVER_IMAGE:?set by slo-tool deploy}
+    command: ["--planes=control,node,telemetry"]
+    depends_on:
+      valkey: { condition: service_healthy }
+    env_file: [/opt/chefgroep/orchestra-staging/secrets/server.env]
+    environment:
+      CHEF_LISTEN_ADDR: ":8080"
+      CHEF_CONTROL_CONFIG: /opt/orchestra/configs/control-plane.json
+      CHEF_BOOTSTRAP_CONFIG_DIR: /opt/orchestra/configs/bootstrap
+      CHEF_SCHEMA_DIR: /opt/orchestra/schemas
+      CHEF_BOOTSTRAP_OIDC_ISSUER: ${ORCHESTRA_OIDC_ISSUER:-https://auth-staging.chefgroep.online}
+      CHEF_BOOTSTRAP_OIDC_JWKS_URL: ${ORCHESTRA_OIDC_ISSUER:-https://auth-staging.chefgroep.online}/.well-known/jwks.json
+      CHEF_AUTH_DPOP_PUBLIC_BASE_URL: ${ORCHESTRA_AUDIENCE:-https://orchestra-staging.chefgroep.online}
+      CHEF_DISPATCH_MODE: ${ORCHESTRA_DISPATCH_MODE:-shadow}
+      CHEF_REDIS_ADDR: ${ORCHESTRA_REDIS_ADDR:-valkey:6379}
+      CHEF_REDIS_READINESS_TIMEOUT_MS: "2000"
+      CHEF_HTTP_READ_HEADER_TIMEOUT_MS: "5000"
+      CHEF_HTTP_IDLE_TIMEOUT_MS: "60000"
+      CHEF_HTTP_SHUTDOWN_TIMEOUT_MS: "10000"
+    volumes:
+      - ./configs:/opt/orchestra/configs:ro
+      - ./schemas:/opt/orchestra/schemas:ro
+    networks: [store, egress]
+    ports: ["127.0.0.1:${ORCHESTRA_SERVER_PORT:-18800}:8080"]
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 256
+    stop_grace_period: 20s
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/readyz"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 5s
+
+  chef-relay:
+    <<: *hardening
+    image: ${CHEF_RELAY_IMAGE:?set by slo-tool deploy}
+    depends_on:
+      valkey: { condition: service_healthy }
+    env_file: [/opt/chefgroep/orchestra-staging/secrets/relay.env]
+    environment:
+      CHEF_LISTEN_ADDR: ":8081"
+      CHEF_RELAY_CONSUMER: orchestra-staging-${ORCHESTRA_COLOR:-blue}
+      CHEF_REDIS_ADDR: ${ORCHESTRA_REDIS_ADDR:-valkey:6379}
+      CHEF_REDIS_READINESS_TIMEOUT_MS: "2000"
+    networks: [store, egress]
+    ports: ["127.0.0.1:${ORCHESTRA_RELAY_PORT:-18900}:8081"]
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 128
+    stop_grace_period: 25s
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/readyz"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 5s
+
+  chef-runner:
+    <<: *hardening
+    image: ${CHEF_RUNNER_IMAGE:?set by slo-tool deploy}
+    command: ["--daemon", "--node-endpoints", "http://chef-server:8080"]
+    depends_on:
+      chef-server: { condition: service_healthy }
+    env_file: [/opt/chefgroep/orchestra-staging/secrets/runner.env]
+    environment:
+      CHEF_DISPATCH_MODE: ${ORCHESTRA_DISPATCH_MODE:-shadow}
+    networks: [egress]
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 256
+    stop_grace_period: 30s
+
+  chef-bridge:
+    <<: *hardening
+    image: ${CHEF_BRIDGE_IMAGE:?set by slo-tool deploy}
+    command:
+      - "serve-webhook"
+      - "--listen=:8082"
+      - "--path=/github/workflow_job"
+      - "--policy=/opt/orchestra/configs/canary/ci03-selector-policy.json"
+      - "--webhook-secret-file=/run/secrets/bridge-webhook-secret"
+      - "--read-timeout=5s"
+      - "--write-timeout=5s"
+      - "--idle-timeout=60s"
+      - "--control-timeout=10s"
+      - "--shutdown-timeout=10s"
+    depends_on:
+      chef-server: { condition: service_healthy }
+    environment:
+      CHEF_CONTROL_ENDPOINT: http://chef-server:8080
+      CHEF_DISPATCH_MODE: ${ORCHESTRA_DISPATCH_MODE:-shadow}
+    volumes:
+      - ./configs:/opt/orchestra/configs:ro
+      - /opt/chefgroep/orchestra-staging/secrets/bridge-webhook-secret:/run/secrets/bridge-webhook-secret:ro
+    networks: [egress]
+    ports: ["127.0.0.1:${ORCHESTRA_BRIDGE_PORT:-19000}:8082"]
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 128
+    stop_grace_period: 15s
+
+networks:
+  store: { internal: true }
+  egress: {}
+
+volumes:
+  # Isolated per-color local Valkey volume (never shared concurrently across colors).
+  # Set ORCHESTRA_REDIS_ADDR to a shared external Valkey cluster for stateful cutovers.
+  valkey-data:
+    name: orchestra-staging-${ORCHESTRA_COLOR:-blue}-valkey-data

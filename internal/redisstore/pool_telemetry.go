@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -33,6 +34,7 @@ var poolSystemTelemetryFields = []string{
 	"learn_cost_micro",
 	"learn_has_outcome",
 	"learn_last_outcome_ms",
+	"cached_image_digests",
 }
 
 var poolSystemAssignReadFields = []string{
@@ -60,11 +62,12 @@ var poolSystemLearnReadFields = []string{
 // PoolSystemTelemetry carries the live per-system runtime metrics hydrated
 // from the {pool:<pid>} hash slot for ILB filtering and scoring.
 type PoolSystemTelemetry struct {
-	InFlight          int64
-	AvailableSlots    *int64
-	PSI               ilb.PSI
-	Learn             ilb.LearnState
-	BurstStartsRecent int64
+	InFlight           int64
+	AvailableSlots     *int64
+	PSI                ilb.PSI
+	Learn              ilb.LearnState
+	BurstStartsRecent  int64
+	CachedImageDigests []string
 }
 
 // LoadPoolSystemsTelemetryBatch reads reserved slot counts from
@@ -191,6 +194,18 @@ func applyPoolSystemHashTelemetry(tel *PoolSystemTelemetry, vals []any) {
 		}
 	}
 	tel.Learn = decodeLearnState(vals[5:13])
+	if rawImages, ok := stringAtSlice(vals, 13); ok {
+		parts := strings.Split(rawImages, ",")
+		out := make([]string, 0, len(parts))
+		for _, p := range parts {
+			if p != "" {
+				out = append(out, p)
+			}
+		}
+		if len(out) > 0 {
+			tel.CachedImageDigests = out
+		}
+	}
 }
 
 func parseNonNegativeInt64(raw any) int64 {

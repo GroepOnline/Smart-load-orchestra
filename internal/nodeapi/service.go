@@ -418,17 +418,19 @@ type Enrollment struct {
 // holder. It deliberately carries no secret material and no execution result;
 // it is input provenance only.
 type AttemptJob struct {
-	JobID             string                    `json:"job_id"`
-	SourceID          string                    `json:"source_id"`
-	ProfileID         string                    `json:"profile_id"`
-	TrustTier         string                    `json:"trust_tier"`
-	HandoffMode       domain.HandoffMode        `json:"handoff_mode"`
-	CancelRequested   bool                      `json:"cancel_requested,omitempty"`
-	Resources         *domain.Resources         `json:"resources,omitempty"`
-	CachePolicy       string                    `json:"cache_policy,omitempty"`
-	DependsOn         []domain.JobDependency    `json:"depends_on,omitempty"`
-	Impact            domain.JobImpact          `json:"impact"`
-	ToolchainBindings []domain.ToolchainBinding `json:"toolchain_bindings,omitempty"`
+	JobID                 string                    `json:"job_id"`
+	SourceID              string                    `json:"source_id"`
+	ProfileID             string                    `json:"profile_id"`
+	TrustTier             string                    `json:"trust_tier"`
+	HandoffMode           domain.HandoffMode        `json:"handoff_mode"`
+	CancelRequested       bool                      `json:"cancel_requested,omitempty"`
+	Resources             *domain.Resources         `json:"resources,omitempty"`
+	CachePolicy           string                    `json:"cache_policy,omitempty"`
+	IsolationSpec         map[string]any            `json:"isolation_spec,omitempty"`
+	RunnerImageMaxAgeDays int64                     `json:"runner_image_max_age_days,omitempty"`
+	DependsOn             []domain.JobDependency    `json:"depends_on,omitempty"`
+	Impact                domain.JobImpact          `json:"impact"`
+	ToolchainBindings     []domain.ToolchainBinding `json:"toolchain_bindings,omitempty"`
 }
 
 type attemptState struct {

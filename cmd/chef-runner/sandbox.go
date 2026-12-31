@@ -3,17 +3,15 @@ package main
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
-	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime"
 	"github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 )
 
 func runnerCredentialPaths(in attemptCLIInput) []string {
-	candidates := []string{
+	return runtime.CollectHiddenHostPaths(
 		in.tokenFile,
 		in.oauth.clientSecretFile,
 		in.oauth.privateKeyFile,
@@ -21,68 +19,27 @@ func runnerCredentialPaths(in attemptCLIInput) []string {
 		os.Getenv(auth.EnvAuthClientSecretFile),
 		os.Getenv(auth.EnvAuthPrivateKeyFile),
 		os.Getenv(auth.EnvAuthDPoPKeyFile),
-	}
-	seen := make(map[string]struct{}, len(candidates))
-	out := make([]string, 0, len(candidates))
-	for _, raw := range candidates {
-		trimmed := strings.TrimSpace(raw)
-		if trimmed == "" {
-			continue
-		}
-		abs, err := filepath.Abs(trimmed)
-		if err != nil {
-			continue
-		}
-		if _, dup := seen[abs]; dup {
-			continue
-		}
-		seen[abs] = struct{}{}
-		out = append(out, abs)
-	}
-	return out
+	)
 }
 
 func buildSandboxRegistryFromCLI(in attemptCLIInput) (*runtime.SandboxRegistry, bool, error) {
-	classes := csvValues(in.derivation.sandboxIsolation)
-	if len(classes) == 0 {
-		return nil, false, nil
-	}
-	var cgroups *runtime.CgroupV2Manager
-	if strings.TrimSpace(in.derivation.cgroupRoot) != "" {
-		var err error
-		cgroups, err = runtime.NewCgroupV2Manager(runtime.CgroupV2Config{
-			Root:           in.derivation.cgroupRoot,
-			DefaultPidsMax: in.derivation.sandboxPidsMax,
-		})
-		if err != nil {
-			return nil, false, fmt.Errorf("cgroup v2 manager: %w", err)
-		}
-	}
-	drivers := make([]runtime.SandboxDriver, 0, len(classes))
-	for _, class := range classes {
-		switch class {
-		case string(domain.AdapterLinuxSandbox):
-			drv, err := runtime.NewLinuxSandboxDriver(runtime.LinuxSandboxConfig{
-				Cgroups:           cgroups,
-				RequireCgroups:    cgroups != nil,
-				PidsMax:           in.derivation.sandboxPidsMax,
-				NetworkIsolated:   in.derivation.sandboxNetworkIsolated,
-				HiddenHostPaths:   runnerCredentialPaths(in),
-				ReadOnlyBindPaths: csvValues(in.derivation.sandboxToolchainRoots),
-			})
-			if err != nil {
-				return nil, false, fmt.Errorf("linux-sandbox driver: %w", err)
-			}
-			drivers = append(drivers, drv)
-		default:
-			return nil, false, fmt.Errorf("unsupported --sandbox-isolation class %q", class)
-		}
-	}
-	reg, err := runtime.NewSandboxRegistry(drivers...)
-	if err != nil {
-		return nil, false, fmt.Errorf("sandbox registry: %w", err)
-	}
-	return reg, true, nil
+	return runtime.BuildSandboxRegistry(runtime.SandboxRegistryConfig{
+		Classes:                csvValues(in.derivation.sandboxIsolation),
+		CgroupRoot:             in.derivation.cgroupRoot,
+		PidsMax:                in.derivation.sandboxPidsMax,
+		NetworkIsolated:        in.derivation.sandboxNetworkIsolated,
+		HiddenHostPaths:        runnerCredentialPaths(in),
+		ToolchainRoots:         csvValues(in.derivation.sandboxToolchainRoots),
+		MobyHost:               in.derivation.mobySocket,
+		MobyTrustedRootFile:    in.derivation.mobyTrustedRootFile,
+		MobyAttestationDir:     in.derivation.mobyAttestationDir,
+		MobySeccompProfileFile: in.derivation.mobySeccompFile,
+		MobyExpectedIssuer:     in.derivation.mobyExpectedIssuer,
+		MobyExpectedRepo:       in.derivation.mobyExpectedRepo,
+		MobyExpectedWorkflow:   in.derivation.mobyExpectedWorkflow,
+		MobyMaxCachedImages:    in.derivation.mobyMaxCachedImages,
+		Clock:                  runnerClock{},
+	})
 }
 
 func buildLocalCacheFromCLI(in derivationCLIInput) (*runtime.LocalCacheManager, error) {
@@ -96,7 +53,7 @@ func buildLocalCacheFromCLI(in derivationCLIInput) (*runtime.LocalCacheManager, 
 	})
 }
 
-func jobImpactPrepareFromAttemptCLI(client *runtime.NodeClient, in attemptCLIInput) (runtime.PrepareCommand, error) {
+func jobImpactPrepareFromAttemptCLI(client *runtime.NodeClient, in attemptCLIInput) (runtime.PrepareCommand, *runtime.SandboxRegistry, error) {
 	materializer, err := runtime.NewExactRepoMaterializer(runtime.ExactRepoMaterializerConfig{
 		WorkspaceRoot:      in.derivation.workspaceRoot,
 		RemoteBase:         in.derivation.gitBaseURL,
@@ -105,22 +62,22 @@ func jobImpactPrepareFromAttemptCLI(client *runtime.NodeClient, in attemptCLIInp
 		MaterializeTimeout: time.Duration(in.derivation.repoMaterializeMS) * time.Millisecond,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("repository materializer: %w", err)
+		return nil, nil, fmt.Errorf("repository materializer: %w", err)
 	}
 	sandboxReg, requireSandbox, err := buildSandboxRegistryFromCLI(in)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	cacheMgr, err := buildLocalCacheFromCLI(in.derivation)
 	if err != nil {
-		return nil, fmt.Errorf("local cache manager: %w", err)
+		return nil, nil, fmt.Errorf("local cache manager: %w", err)
 	}
 	if !requireSandbox && cacheMgr == nil && len(csvValues(in.derivation.sandboxToolchainRoots)) == 0 {
 		prepare, err := runtime.NewJobImpactPrepareCommand(client, materializer, csvValues(in.derivation.execEnvAllow), time.Duration(in.derivation.toolchainProbeMS)*time.Millisecond)
 		if err != nil {
-			return nil, fmt.Errorf("job impact execution: %w", err)
+			return nil, nil, fmt.Errorf("job impact execution: %w", err)
 		}
-		return prepare, nil
+		return prepare, nil, nil
 	}
 	prepare, err := runtime.NewJobImpactPrepareCommandWithOptions(runtime.JobImpactPrepareOptions{
 		Plane:           client,
@@ -135,7 +92,7 @@ func jobImpactPrepareFromAttemptCLI(client *runtime.NodeClient, in attemptCLIInp
 		NetworkIsolated: in.derivation.sandboxNetworkIsolated,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("job impact execution: %w", err)
+		return nil, nil, fmt.Errorf("job impact execution: %w", err)
 	}
-	return prepare, nil
+	return prepare, sandboxReg, nil
 }
