@@ -164,15 +164,7 @@ func LoadConnectorConfig(path string, ov ConnectorOverrides) (ConnectorConfig, e
 	if ov.Explicit["api-base"] || (cfg.Endpoint == "" && cfg.Kind == ConnectorGitHub) {
 		cfg.Endpoint = ov.Endpoint
 	}
-	if ov.Explicit["token-env"] || (cfg.TokenEnv == "" && cfg.TokenFile == "" && cfg.Kind == ConnectorGitHub) {
-		cfg.TokenEnv = ov.TokenEnv
-		if ov.Explicit["token-env"] && !ov.Explicit["token-file"] {
-			cfg.TokenFile = ""
-		}
-	}
-	if ov.Explicit["token-file"] {
-		cfg.TokenFile = ov.TokenFile
-	}
+	applyConnectorTokenOverrides(&cfg, ov)
 	if ov.Explicit["timeout"] || cfg.Timeout <= 0 {
 		cfg.Timeout = ov.Timeout
 	}
@@ -181,6 +173,20 @@ func LoadConnectorConfig(path string, ov ConnectorOverrides) (ConnectorConfig, e
 		return cfg, err
 	}
 	return cfg, nil
+}
+
+func applyConnectorTokenOverrides(cfg *ConnectorConfig, ov ConnectorOverrides) {
+	if ov.Explicit["token-env"] {
+		cfg.TokenEnv = ov.TokenEnv
+		if !ov.Explicit["token-file"] {
+			cfg.TokenFile = ""
+		}
+	} else if cfg.TokenEnv == "" && cfg.TokenFile == "" && cfg.Kind == ConnectorGitHub {
+		cfg.TokenEnv = ov.TokenEnv
+	}
+	if ov.Explicit["token-file"] {
+		cfg.TokenFile = ov.TokenFile
+	}
 }
 
 func readConnectorConfigFile(path string) (ConnectorConfig, error) {
