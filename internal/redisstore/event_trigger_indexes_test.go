@@ -232,3 +232,130 @@ func TestBackfillEventTriggerIndexesIdempotent(t *testing.T) {
 		t.Fatalf("malformed marker err=%v, want ErrBadInput", err)
 	}
 }
+
+func TestEventTriggerEnabledIndexValidationAndErrorPaths(t *testing.T) {
+	env := newControlTestEnv(t, 4)
+	ctx := context.Background()
+	missingID := "trg_01J00000000000000000000030"
+	liveID := "trg_01J00000000000000000000031"
+	journal := json.RawMessage(`{"ev":"mutate"}`)
+
+	if _, _, err := env.entities.ListEnabledEventTriggerIDs(ctx, domain.EventTriggerSourceWebhook, "tenant-a", "bad{cursor}", 10); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("ListEnabledEventTriggerIDs bad cursor err=%v, want ErrBadInput", err)
+	}
+	if _, _, err := env.entities.ListEnabledEventTriggerIDs(ctx, "invalid", "tenant-a", "", 10); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("ListEnabledEventTriggerIDs invalid source err=%v, want ErrBadInput", err)
+	}
+	if err := env.entities.PruneEnabledEventTriggerIDs(ctx, domain.EventTriggerSourceWebhook, "tenant-a"); err != nil {
+		t.Fatalf("PruneEnabledEventTriggerIDs empty ids err=%v, want nil", err)
+	}
+	if err := env.entities.PruneEnabledEventTriggerIDs(ctx, "invalid", "tenant-a", liveID); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("PruneEnabledEventTriggerIDs invalid source err=%v, want ErrBadInput", err)
+	}
+	if err := env.entities.PruneEnabledEventTriggerIDs(ctx, domain.EventTriggerSourceWebhook, "tenant-a", "bad{id}"); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("PruneEnabledEventTriggerIDs bad id err=%v, want ErrBadInput", err)
+	}
+
+	// Missing entity errors across Save/Remove/Journal paths.
+	missingPayload := makeEventTriggerJSON(t, missingID, "tenant-a", domain.EventTriggerSourceWebhook, true)
+	if _, err := env.entities.Save(ctx, domain.KindEventTrigger, missingPayload, 1); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Save missing err=%v, want ErrNotFound", err)
+	}
+	if err := env.entities.Remove(ctx, domain.KindEventTrigger, missingID, 1); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Remove missing err=%v, want ErrNotFound", err)
+	}
+	if _, err := env.entities.SaveWithJournal(ctx, domain.KindEventTrigger, missingPayload, 1, "mut_1", journal, time.Minute, "1"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("SaveWithJournal missing err=%v, want ErrNotFound", err)
+	}
+	if err := env.entities.RemoveWithJournal(ctx, domain.KindEventTrigger, missingID, 1, "mut_2", journal, time.Minute, "1"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("RemoveWithJournal missing err=%v, want ErrNotFound", err)
+	}
+
+	// CAS mismatch on Save and corrupt existing payload fallback on Save.
+	livePayload := makeEventTriggerJSON(t, liveID, "tenant-a", domain.EventTriggerSourceWebhook, true)
+	if err := env.entities.Create(ctx, domain.KindEventTrigger, livePayload); err != nil {
+		t.Fatalf("Create(liveID): %v", err)
+	}
+	if _, err := env.entities.Save(ctx, domain.KindEventTrigger, livePayload, 99); !errors.Is(err, ErrRevisionMismatch) {
+		t.Fatalf("Save bad CAS err=%v, want ErrRevisionMismatch", err)
+	}
+	entKey, err := EntitySlotKey(domain.KindEventTrigger, liveID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.fake.mu.Lock()
+	env.fake.hash(entKey)["payload"] = "{corrupt"
+	env.fake.mu.Unlock()
+	if rev, err := env.entities.Save(ctx, domain.KindEventTrigger, livePayload, 1); err != nil || rev != 2 {
+		t.Fatalf("Save after corrupt payload rev=%d err=%v, want rev=2 nil", rev, err)
+	}
+	// Invalid payload decoding in helper returns ErrBadInput.
+	if _, err := eventTriggerIndexSpecFromPayload(json.RawMessage(`{corrupt`)); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("eventTriggerIndexSpecFromPayload corrupt err=%v, want ErrBadInput", err)
+	}
+}
+
+func TestBackfillEventTriggerIndexesEdgeAndRetryCases(t *testing.T) {
+	env := newControlTestEnv(t, 4)
+	ctx := context.Background()
+
+	// resolveEventTriggerBackfillTarget invalid shapes.
+	if _, ok := resolveEventTriggerBackfillTarget(json.RawMessage(`{bad`)); ok {
+		t.Fatal("expected invalid JSON to fail target resolution")
+	}
+	if _, ok := resolveEventTriggerBackfillTarget(json.RawMessage(`{"id":"","tenant_id":"t","enabled":true,"event_source":"webhook"}`)); ok {
+		t.Fatal("expected empty id to fail target resolution")
+	}
+	if _, ok := resolveEventTriggerBackfillTarget(json.RawMessage(`{"id":"bad{id}","tenant_id":"t","enabled":true,"event_source":"webhook"}`)); ok {
+		t.Fatal("expected invalid slot id to fail target resolution")
+	}
+
+	// Unresolvable raw JSON is skipped.
+	indexed, skipped, err := env.entities.backfillOneEventTriggerIndexEntry(ctx, json.RawMessage(`{bad`))
+	if err != nil || indexed || !skipped {
+		t.Fatalf("corrupt raw backfill = (%v,%v,%v), want (false,true,nil)", indexed, skipped, err)
+	}
+
+	// Deleted entity between scan and Lua returns unindexed without error.
+	ghostRaw := makeEventTriggerJSON(t, "trg_01J00000000000000000000040", "tenant-a", domain.EventTriggerSourceWebhook, true)
+	indexed, skipped, err = env.entities.backfillOneEventTriggerIndexEntry(ctx, ghostRaw)
+	if err != nil || indexed || skipped {
+		t.Fatalf("deleted entity backfill = (%v,%v,%v), want (false,false,nil)", indexed, skipped, err)
+	}
+
+	// Corrupt stored payload between scan and Lua returns skipped.
+	corruptID := "trg_01J00000000000000000000041"
+	corruptRaw := makeEventTriggerJSON(t, corruptID, "tenant-a", domain.EventTriggerSourceWebhook, true)
+	if err := env.entities.Create(ctx, domain.KindEventTrigger, corruptRaw); err != nil {
+		t.Fatalf("Create(corruptID): %v", err)
+	}
+	corruptKey, _ := EntitySlotKey(domain.KindEventTrigger, corruptID)
+	env.fake.mu.Lock()
+	env.fake.hash(corruptKey)["payload"] = "{corrupt"
+	env.fake.mu.Unlock()
+	indexed, skipped, err = env.entities.backfillOneEventTriggerIndexEntry(ctx, corruptRaw)
+	if err != nil || indexed || !skipped {
+		t.Fatalf("corrupt stored payload backfill = (%v,%v,%v), want (false,true,nil)", indexed, skipped, err)
+	}
+
+	// Concurrent mutation between scan and Lua triggers retry, reloads latest doc, and indexes under new tenant.
+	retryID := "trg_01J00000000000000000000042"
+	staleRaw := makeEventTriggerJSON(t, retryID, "tenant-old", domain.EventTriggerSourceWebhook, true)
+	freshRaw := makeEventTriggerJSON(t, retryID, "tenant-new", domain.EventTriggerSourceInternalEvent, true)
+	if err := env.entities.Create(ctx, domain.KindEventTrigger, freshRaw); err != nil {
+		t.Fatalf("Create(retryID): %v", err)
+	}
+	newIdxKey, _ := EventTriggerEnabledIndexKey(domain.EventTriggerSourceInternalEvent, "tenant-new")
+	env.fake.mu.Lock()
+	delete(env.fake.zsets, newIdxKey)
+	env.fake.mu.Unlock()
+
+	indexed, skipped, err = env.entities.backfillOneEventTriggerIndexEntry(ctx, staleRaw)
+	if err != nil || !indexed || skipped {
+		t.Fatalf("concurrent retry backfill = (%v,%v,%v), want (true,false,nil)", indexed, skipped, err)
+	}
+	ids, _, err := env.entities.ListEnabledEventTriggerIDs(ctx, domain.EventTriggerSourceInternalEvent, "tenant-new", "", 10)
+	if err != nil || !slices.Equal(ids, []string{retryID}) {
+		t.Fatalf("after concurrent retry indexed ids = %v err=%v, want [%s]", ids, err, retryID)
+	}
+}
