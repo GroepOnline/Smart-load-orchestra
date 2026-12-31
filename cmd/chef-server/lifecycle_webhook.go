@@ -41,25 +41,6 @@ func readSecretFileChecked(envName, rawPath string) ([]byte, error) {
 	return raw, nil
 }
 
-func readIntrospectAuthFromEnv() (clientID, clientSecret, authMethod string, err error) {
-	clientID = strings.TrimSpace(os.Getenv("CHEF_AUTH_INTROSPECT_CLIENT_ID"))
-	authMethod = strings.TrimSpace(os.Getenv("CHEF_AUTH_INTROSPECT_AUTH_METHOD"))
-	if secret := strings.TrimRight(os.Getenv("CHEF_AUTH_INTROSPECT_CLIENT_SECRET"), " \t\r\n"); secret != "" {
-		clientSecret = secret
-	} else if file := strings.TrimSpace(os.Getenv("CHEF_AUTH_INTROSPECT_CLIENT_SECRET_FILE")); file != "" {
-		raw, readErr := readSecretFileChecked("CHEF_AUTH_INTROSPECT_CLIENT_SECRET_FILE", file)
-		if readErr != nil {
-			return "", "", "", fmt.Errorf("control plane: %w", readErr)
-		}
-		secret := strings.TrimRight(string(raw), " \t\r\n")
-		if secret == "" {
-			return "", "", "", fmt.Errorf("control plane: CHEF_AUTH_INTROSPECT_CLIENT_SECRET_FILE is empty")
-		}
-		clientSecret = secret
-	}
-	return clientID, clientSecret, authMethod, nil
-}
-
 // loadLifecycleWebhookSecretsFromEnv reads Standard Webhooks v1 signing secrets
 // from Class-B environment variables or a read-only secret file. Leaving all
 // variables empty disables the receiver; any non-empty configuration with empty
