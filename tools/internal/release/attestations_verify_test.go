@@ -1,8 +1,6 @@
 package release
 
 import (
-	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -248,26 +246,5 @@ func TestAttestationVerifyHelpers(t *testing.T) {
 	}
 	if _, err := verifyAttestationBundleWithInvocation(json.RawMessage(`{bad`), repo, wf, digest, "", "", false, ca.trusted); err == nil {
 		t.Fatal("expected parse error for malformed bundle JSON")
-	}
-	if _, err := decodeSHA256DigestBytes("md5:1234"); err == nil {
-		t.Fatal("expected invalid digest error")
-	}
-
-	// matchesExpectedRepo v1 fallback and missing extension.
-	v1Leaf := &x509.Certificate{
-		Extensions: []pkix.Extension{
-			{Id: oidFulcioWorkflowRepoV1, Value: []byte(repo)},
-		},
-	}
-	if !matchesExpectedRepo(v1Leaf, repo) {
-		t.Fatal("expected v1 workflow repo extension fallback to match")
-	}
-	if matchesExpectedRepo(&x509.Certificate{}, repo) {
-		t.Fatal("expected empty extensions to fail matchesExpectedRepo")
-	}
-
-	// decodeFulcioExtensionString raw bytes fallback.
-	if got := decodeFulcioExtensionString([]byte("plain-raw-string")); got != "plain-raw-string" {
-		t.Fatalf("decodeFulcioExtensionString fallback: got %q", got)
 	}
 }

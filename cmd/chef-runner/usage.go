@@ -66,6 +66,9 @@ func runnerWorkloadFlagGroups() []flagGroup {
 				"sandbox-isolation", "sandbox-cgroup-root", "sandbox-pids-max",
 				"sandbox-network-isolated", "sandbox-toolchain-roots",
 				"local-cache-root", "local-cache-quota-bytes",
+				"moby-socket", "moby-trusted-root-file", "moby-attestation-dir",
+				"moby-seccomp-profile", "moby-expected-issuer", "moby-expected-repo",
+				"moby-expected-signer-workflow", "moby-max-cached-images",
 			},
 		},
 		{

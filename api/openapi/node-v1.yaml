@@ -1116,6 +1116,15 @@ components:
           minLength: 1
         cache:
           $ref: '#/components/schemas/AttemptCacheConfig'
+        isolation_spec:
+          description: Execution profile configuration map for the attempt's selected isolation class.
+          type: object
+          additionalProperties: true
+        runner_image_max_age_days:
+          description: Platform policy maximum allowed age in days for container runner images.
+          type: integer
+          format: int64
+          minimum: 1
         depends_on:
           description: Optional direct upstream job dependencies and declared artifact inputs for this job.
           type: array
@@ -1646,6 +1655,13 @@ components:
           type: integer
           format: int64
           minimum: 1
+        cached_image_digests:
+          description: Optional bounded list of locally cached OCI image sha256 digests on this runner.
+          type: array
+          maxItems: 64
+          items:
+            type: string
+            pattern: ^sha256:[0-9a-f]{64}$
       required:
         - capacity
         - available_slots

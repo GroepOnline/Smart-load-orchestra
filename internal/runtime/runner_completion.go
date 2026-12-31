@@ -245,6 +245,9 @@ func exitCodeFor(err error) int {
 	if err == nil {
 		return 0
 	}
+	if cErr, ok := errors.AsType[*containerExitError](err); ok {
+		return cErr.code
+	}
 	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 		return exitErr.ExitCode()
 	}

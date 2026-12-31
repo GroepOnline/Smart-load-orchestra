@@ -205,23 +205,25 @@ func (s *attemptQueryService) GetAttemptJob(ctx context.Context, sysID, attemptI
 	if err != nil {
 		return AttemptJob{}, fmt.Errorf("%w: bind system toolchain capabilities: %w", ErrUnprocessable, err)
 	}
-	resources, cachePolicy, cacheCfg, err := s.svc.resolveAttemptJobPolicy(ctx, sys.PoolID, job)
+	pol, err := s.svc.resolveAttemptJobPolicy(ctx, sys.PoolID, job, att.IsolationClass)
 	if err != nil {
 		return AttemptJob{}, err
 	}
 	return AttemptJob{
-		JobID:             job.ID,
-		SourceID:          job.SourceID,
-		ProfileID:         job.ProfileID,
-		TrustTier:         job.TrustTier,
-		HandoffMode:       job.HandoffMode,
-		CancelRequested:   att.cancelRequested,
-		Resources:         resources,
-		CachePolicy:       cachePolicy,
-		Cache:             cacheCfg,
-		DependsOn:         job.DependsOn,
-		Impact:            *job.Impact,
-		ToolchainBindings: bindings,
+		JobID:                 job.ID,
+		SourceID:              job.SourceID,
+		ProfileID:             job.ProfileID,
+		TrustTier:             job.TrustTier,
+		HandoffMode:           job.HandoffMode,
+		CancelRequested:       att.cancelRequested,
+		Resources:             pol.resources,
+		CachePolicy:           pol.cachePolicy,
+		Cache:                 pol.cache,
+		IsolationSpec:         pol.isolationSpec,
+		RunnerImageMaxAgeDays: pol.imageMaxAgeDays,
+		DependsOn:             job.DependsOn,
+		Impact:                *job.Impact,
+		ToolchainBindings:     bindings,
 	}, nil
 }
 
@@ -234,32 +236,49 @@ func cloneResources(res domain.Resources) *domain.Resources {
 	return &copied
 }
 
-func (s *attemptQueryService) resolveAttemptJobPolicy(ctx context.Context, poolID string, job domain.Job) (*domain.Resources, string, *AttemptCacheConfig, error) {
-	var resources *domain.Resources
-	var cachePolicy string
+type attemptJobPolicy struct {
+	resources       *domain.Resources
+	cachePolicy     string
+	cache           *AttemptCacheConfig
+	isolationSpec   map[string]any
+	imageMaxAgeDays int64
+}
+
+func (s *attemptQueryService) resolveAttemptJobPolicy(ctx context.Context, poolID string, job domain.Job, isolationClass string) (attemptJobPolicy, error) {
+	var pol attemptJobPolicy
 	var profile *domain.ExecutionProfile
 	raw, _, err := s.svc.deps.Entities.Load(ctx, domain.KindExecutionProfile, job.ProfileID)
 	if err != nil {
 		if !errors.Is(err, redisstore.ErrNotFound) {
-			return nil, "", nil, fmt.Errorf("nodeapi: load execution profile %q: %w", job.ProfileID, err)
+			return attemptJobPolicy{}, fmt.Errorf("nodeapi: load execution profile %q: %w", job.ProfileID, err)
 		}
 	} else {
 		var loaded domain.ExecutionProfile
 		if err := json.Unmarshal(raw, &loaded); err != nil {
-			return nil, "", nil, fmt.Errorf("nodeapi: decode execution profile %q: %w", job.ProfileID, err)
+			return attemptJobPolicy{}, fmt.Errorf("nodeapi: decode execution profile %q: %w", job.ProfileID, err)
 		}
 		profile = &loaded
-		resources = cloneResources(loaded.DefaultResources)
-		cachePolicy = loaded.CachePolicy
+		pol.resources = cloneResources(loaded.DefaultResources)
+		pol.cachePolicy = loaded.CachePolicy
+		if spec := loaded.SpecsByIsolation[isolationClass]; len(spec) > 0 {
+			pol.isolationSpec = spec
+		}
 	}
 	if job.ResourcesOverride != nil {
-		resources = cloneResources(*job.ResourcesOverride)
+		pol.resources = cloneResources(*job.ResourcesOverride)
 	}
 	store, err := s.svc.resolveAttemptCacheStore(ctx, poolID, profile)
 	if err != nil {
-		return nil, "", nil, err
+		return attemptJobPolicy{}, err
 	}
-	return resources, cachePolicy, attemptCacheConfigFromStore(store), nil
+	pol.cache = attemptCacheConfigFromStore(store)
+	if rawPols, _, scanErr := s.svc.deps.Entities.Scan(ctx, domain.KindPlatformPolicy, "", 1); scanErr == nil && len(rawPols) > 0 {
+		var platPol domain.PlatformPolicy
+		if json.Unmarshal(rawPols[0], &platPol) == nil && platPol.RunnerImageMaxAgeDays > 0 {
+			pol.imageMaxAgeDays = platPol.RunnerImageMaxAgeDays
+		}
+	}
+	return pol, nil
 }
 
 // IssueTicket mints a one-time channel ticket for an online system under the

@@ -44,8 +44,8 @@ export {
 };
 
 export const ORCHESTRA_CONTRACT_DIGESTS = {
-  "control-v1.yaml": "54a4b49f07dc49ddb8e852a8f0f9006023cf12ef97ec4dcd80ec830d37aedbc8",
-  "node-v1.yaml": "a1fb8a75ef1bef2b1bfa62b4faaaa49dc8e37e88feeedbf4ca782f8deae2b1ed",
+  "control-v1.yaml": "ddc7fe393a6d62d575c0acf91f1c370223da5bca3068eb70d0454f7c3d052eff",
+  "node-v1.yaml": "ac04fe36a2f8b61bb158768d0ab015cdb931661c49abe0275145286a0c8de9c0",
   "telemetry-v1.yaml": "7dac96e53101a8d5c1e587affdeac29cd56ae884546bf699bc7b15a0c3561f32",
 } as const;
 

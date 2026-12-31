@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/sigstoreverify"
 )
 
 // ErrUnsupportedIsolationClass indicates that an attempt requested an
@@ -27,29 +30,46 @@ type MaskedRootBind struct {
 // SandboxRequest carries the validated execution inputs and isolation policy
 // for one attempt.
 type SandboxRequest struct {
-	AttemptID         string
-	IsolationClass    string
-	Argv              []string
-	Dir               string
-	Workspace         string
-	Env               []string
-	Resources         *domain.Resources
-	HiddenHostPaths   []string
-	ReadOnlyBindPaths []string
-	MaskedRoots       []MaskedRootBind
-	NetworkIsolated   bool
+	AttemptID             string
+	IsolationClass        string
+	IsolationSpec         map[string]any
+	RunnerImageMaxAgeDays int64
+	Argv                  []string
+	Dir                   string
+	Workspace             string
+	Env                   []string
+	Resources             *domain.Resources
+	HiddenHostPaths       []string
+	ReadOnlyBindPaths     []string
+	MaskedRoots           []MaskedRootBind
+	NetworkIsolated       bool
 }
 
 // SandboxSpec describes how AttemptRunner launches, confines, kills, and
-// cleans up one sandboxed workload process.
+// cleans up one sandboxed workload process. When Execute is non-nil,
+// AttemptRunner invokes Execute directly instead of spawning a local exec.Cmd.
 type SandboxSpec struct {
-	Argv          []string
-	Dir           string
-	Env           []string
-	ApplyCmd      func(*exec.Cmd) error
-	AttachProcess func(pid int) error
-	KillProcess   func(*exec.Cmd) error
-	Cleanup       func() error
+	Argv           []string
+	Dir            string
+	Env            []string
+	ApplyCmd       func(*exec.Cmd) error
+	AttachProcess  func(pid int) error
+	KillProcess    func(*exec.Cmd) error
+	Execute        func(ctx context.Context, stdout, stderr io.Writer) (int, error)
+	ExecutorDigest *string
+	Cleanup        func() error
+}
+
+// SandboxProber is an optional interface implemented by SandboxDrivers that
+// require startup environment or daemon probing before accepting attempts.
+type SandboxProber interface {
+	Probe(ctx context.Context) error
+}
+
+// WarmImageProvider is an optional interface implemented by SandboxDrivers
+// that cache OCI images locally and can report their digests in heartbeats.
+type WarmImageProvider interface {
+	CachedImageDigests(ctx context.Context) ([]string, error)
 }
 
 // SandboxDriver implements isolation for one or more IsolationClass values.
@@ -117,6 +137,59 @@ func (r *SandboxRegistry) Prepare(ctx context.Context, req SandboxRequest) (*San
 		}
 	}
 	return nil, fmt.Errorf("%w: %q", ErrUnsupportedIsolationClass, class)
+}
+
+// Probe runs startup probes on every registered driver implementing
+// SandboxProber and fails fast on the first probe error.
+func (r *SandboxRegistry) Probe(ctx context.Context) error {
+	if r == nil {
+		return nil
+	}
+	for _, drv := range r.drivers {
+		if prober, ok := drv.(SandboxProber); ok {
+			if err := prober.Probe(ctx); err != nil {
+				return fmt.Errorf("runtime: probe %s driver: %w", drv.Name(), err)
+			}
+		}
+	}
+	return nil
+}
+
+// CachedImageDigests collects, deduplicates, sorts, and bounds locally cached
+// OCI image digests across registered drivers implementing WarmImageProvider.
+func (r *SandboxRegistry) CachedImageDigests(ctx context.Context) ([]string, error) {
+	if r == nil {
+		return nil, nil
+	}
+	seen := make(map[string]struct{})
+	out := make([]string, 0)
+	var errs []error
+	for _, drv := range r.drivers {
+		provider, ok := drv.(WarmImageProvider)
+		if !ok {
+			continue
+		}
+		digests, err := provider.CachedImageDigests(ctx)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("runtime: cached image digests from %s driver: %w", drv.Name(), err))
+		}
+		for _, raw := range digests {
+			d := strings.ToLower(strings.TrimSpace(raw))
+			if !sigstoreverify.IsValidSHA256Digest(d) {
+				continue
+			}
+			if _, dup := seen[d]; dup {
+				continue
+			}
+			seen[d] = struct{}{}
+			out = append(out, d)
+		}
+	}
+	slices.Sort(out)
+	if len(out) > heartbeatMaxCachedImages {
+		out = out[:heartbeatMaxCachedImages]
+	}
+	return out, errors.Join(errs...)
 }
 
 func validateAbsolutePaths(label string, paths []string) ([]string, error) {

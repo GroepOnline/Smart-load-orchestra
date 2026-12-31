@@ -165,18 +165,20 @@ type Capacity struct {
 
 // Heartbeat is the POST /v1/node/{sysId}/heartbeat request body.
 type Heartbeat struct {
-	Capacity         Capacity `json:"capacity"`
-	AvailableSlots   int64    `json:"available_slots"`
-	CPUAvg10Micro    *int64   `json:"cpu_avg10_micro,omitempty"`
-	MemoryAvg10Micro *int64   `json:"memory_avg10_micro,omitempty"`
-	IOAvg10Micro     *int64   `json:"io_avg10_micro,omitempty"`
-	AsOfMs           *int64   `json:"as_of_ms,omitempty"`
+	Capacity           Capacity `json:"capacity"`
+	AvailableSlots     int64    `json:"available_slots"`
+	CPUAvg10Micro      *int64   `json:"cpu_avg10_micro,omitempty"`
+	MemoryAvg10Micro   *int64   `json:"memory_avg10_micro,omitempty"`
+	IOAvg10Micro       *int64   `json:"io_avg10_micro,omitempty"`
+	AsOfMs             *int64   `json:"as_of_ms,omitempty"`
+	CachedImageDigests []string `json:"cached_image_digests,omitempty"`
 }
 
 // validate mirrors the node-v1 Heartbeat schema minimums (cpu_millis >= 1,
-// memory_bytes >= 1, disk_bytes >= 0, available_slots >= 0, and optional
-// all-or-none PSI fields) so a runner with nonsensical capacity or telemetry
-// fails locally instead of after a 422 round trip.
+// memory_bytes >= 1, disk_bytes >= 0, available_slots >= 0, optional
+// all-or-none PSI fields, and bounded sha256 cached_image_digests) so a runner
+// with nonsensical capacity or telemetry fails locally instead of after a 422
+// round trip.
 func (h Heartbeat) validate() error {
 	switch {
 	case h.Capacity.CPUMillis < 1:
@@ -188,7 +190,10 @@ func (h Heartbeat) validate() error {
 	case h.AvailableSlots < 0:
 		return fmt.Errorf("runtime: heartbeat available_slots must be >= 0 (got %d)", h.AvailableSlots)
 	}
-	return h.validatePSI()
+	if err := h.validatePSI(); err != nil {
+		return err
+	}
+	return h.validateCachedImages()
 }
 
 func (h Heartbeat) validatePSI() error {
@@ -257,18 +262,20 @@ type Attempt struct {
 // running attempt. It is input provenance for local derivation, never a
 // credential or result.
 type AttemptJob struct {
-	JobID             string                    `json:"job_id"`
-	SourceID          string                    `json:"source_id"`
-	ProfileID         string                    `json:"profile_id"`
-	TrustTier         string                    `json:"trust_tier"`
-	HandoffMode       string                    `json:"handoff_mode"`
-	CancelRequested   bool                      `json:"cancel_requested,omitempty"`
-	Resources         *domain.Resources         `json:"resources,omitempty"`
-	CachePolicy       string                    `json:"cache_policy,omitempty"`
-	Cache             *AttemptCacheConfig       `json:"cache,omitempty"`
-	DependsOn         []domain.JobDependency    `json:"depends_on,omitempty"`
-	Impact            domain.JobImpact          `json:"impact"`
-	ToolchainBindings []domain.ToolchainBinding `json:"toolchain_bindings,omitempty"`
+	JobID                 string                    `json:"job_id"`
+	SourceID              string                    `json:"source_id"`
+	ProfileID             string                    `json:"profile_id"`
+	TrustTier             string                    `json:"trust_tier"`
+	HandoffMode           string                    `json:"handoff_mode"`
+	CancelRequested       bool                      `json:"cancel_requested,omitempty"`
+	Resources             *domain.Resources         `json:"resources,omitempty"`
+	CachePolicy           string                    `json:"cache_policy,omitempty"`
+	Cache                 *AttemptCacheConfig       `json:"cache,omitempty"`
+	IsolationSpec         map[string]any            `json:"isolation_spec,omitempty"`
+	RunnerImageMaxAgeDays int64                     `json:"runner_image_max_age_days,omitempty"`
+	DependsOn             []domain.JobDependency    `json:"depends_on,omitempty"`
+	Impact                domain.JobImpact          `json:"impact"`
+	ToolchainBindings     []domain.ToolchainBinding `json:"toolchain_bindings,omitempty"`
 }
 
 // Credentials mirrors the node Credentials schema returned by

@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "1a53570d280ba07e43e4a6bbab5384d375eb0b93",
-  "base_tree_sha": "f26d2a790fe189fcef5b16eb72f9b26862afc74c",
-  "diff_digest_sha256": "3f49c7fb5d46908d3c2246b07a8d6ab78ca1341484d1f5c1019a1182de3ddcd2",
+  "base_sha": "da846b1b80fda2bdab041a2dd238f07c47262ab4",
+  "base_tree_sha": "868a9d1bc0e0339f677e4d175875192a5a06d7a2",
+  "diff_digest_sha256": "5bd5e2045c7c2c397f0c157a2ccba008b2f8a8715fdba200619adcbf8f152278",
   "checks": [
     "verify-gate"
   ],
@@ -15,12 +15,12 @@
     {
       "path": "api/openapi/control-v1.yaml",
       "status": "M",
-      "sha256": "54a4b49f07dc49ddb8e852a8f0f9006023cf12ef97ec4dcd80ec830d37aedbc8"
+      "sha256": "ddc7fe393a6d62d575c0acf91f1c370223da5bca3068eb70d0454f7c3d052eff"
     },
     {
       "path": "api/openapi/node-v1.yaml",
       "status": "M",
-      "sha256": "a1fb8a75ef1bef2b1bfa62b4faaaa49dc8e37e88feeedbf4ca782f8deae2b1ed"
+      "sha256": "ac04fe36a2f8b61bb158768d0ab015cdb931661c49abe0275145286a0c8de9c0"
     },
     {
       "path": "api/openapi/telemetry-v1.yaml",
@@ -70,7 +70,7 @@
     {
       "path": "internal/domain/validate_control.go",
       "status": "M",
-      "sha256": "e779f8bf1610c2e06b99cf7217cfff3892124b7654f983fdd3df77936a9535a3"
+      "sha256": "59bdbbf3cea1027d0be41e40bece9acf3015bf3e8033531c59321591fb484931"
     },
     {
       "path": "internal/domain/validate_runtime.go",
@@ -80,12 +80,12 @@
     {
       "path": "internal/httpapi/control/server.gen.go",
       "status": "M",
-      "sha256": "9613920a3b644482219d1929a9b1c5c94887be678d7a05ae75bae91f72c97ec0"
+      "sha256": "4bc8815218e749a780d0e46b897fa3486ddccdf69a832872c1ecaca370bc9fb1"
     },
     {
       "path": "internal/httpapi/node/server.gen.go",
       "status": "M",
-      "sha256": "f295cf844ab170982f2e950676819aa1551761b4042c1ae05dde058d0b4ca2e7"
+      "sha256": "42f8a9d5074f7412b980e2f6ef8b7384585fa1e0f302baf951a8321a3ae6763f"
     },
     {
       "path": "internal/httpapi/node/transport_gen_test.go",
@@ -115,7 +115,7 @@
     {
       "path": "internal/ilb/scorer.go",
       "status": "M",
-      "sha256": "fa673b232543008ad26ad054ea9f873f16d2a7c916e63275bd9a8981062f5c23"
+      "sha256": "f1d3c4dbe6f23cd7abc22da50d3d10be653b8155fd6f56a9b88fb443a3525ab3"
     },
     {
       "path": "internal/ilb/state.go",
@@ -125,7 +125,7 @@
     {
       "path": "internal/ilb/types.go",
       "status": "M",
-      "sha256": "857f91307cdca8c4b36e7dc4cb6bffac86a3d4d7583ee5136fd0f99324aa9265"
+      "sha256": "cf753cb299d4218b2ab35dec20b5cf3de825d3afe2e65052479d3d11721d1bc7"
     },
     {
       "path": "internal/nodeapi/attempt_mutation.go",
@@ -155,7 +155,7 @@
     {
       "path": "internal/nodeapi/http.go",
       "status": "M",
-      "sha256": "7e8e13bf405c2416b4af47a5e41b453dc581344588f5ffbb46a78fd7d0024f3e"
+      "sha256": "26f746ef2ee4132ea0f0c57384dbf989c29569f06b3dddf0b8fc9b76de9013ae"
     },
     {
       "path": "internal/nodeapi/http_artifacts.go",
@@ -170,12 +170,12 @@
     {
       "path": "internal/nodeapi/service.go",
       "status": "M",
-      "sha256": "a6aa833677c32e3da4a2d9fbce3309bd01ee6b34d10ea903256c17c9b66c5805"
+      "sha256": "bb9e53867b2513069d30d8167749c052ae0459aa276bbc9d26814e59a0354a81"
     },
     {
       "path": "internal/nodeapi/service_attempts.go",
       "status": "M",
-      "sha256": "e42f2a1e598fb127048b04c1161c3128ba893fa268ab2f88bbe88a0af6c46e10"
+      "sha256": "08e3cb1fb4c16ffb3ad9edc22372b0cc2227a0538ade4b728afa1d44c50d814e"
     },
     {
       "path": "internal/redisstore/lua/complete_attempt.lua",
@@ -190,7 +190,7 @@
     {
       "path": "internal/redisstore/pool_telemetry.go",
       "status": "M",
-      "sha256": "96222d7a302b599fe43e9c5ef2146931d4e96a221c166c9bbf8d8dd96b08589a"
+      "sha256": "a5c27cd1d70f79753b604fa358ddb4ec6bef19555fc15d93f11d79f4d2d62aaf"
     },
     {
       "path": "internal/redisstore/pool_telemetry_cache_test.go",
@@ -210,7 +210,7 @@
     {
       "path": "internal/redistest/mirrors_core_budget.go",
       "status": "M",
-      "sha256": "9c1b82427a5b87f13a46d3ba6938705692c19950c15e49c3d83b868f6bf821fc"
+      "sha256": "96af2efa654ff000449eb80f551d76cd945337e9a09d3ed1a53416313e6da5f7"
     },
     {
       "path": "internal/redistest/mirrors_core_reap_cancel.go",
@@ -255,7 +255,7 @@
     {
       "path": "internal/runtime/node.go",
       "status": "M",
-      "sha256": "0149ba0449d1e23a199b4d0c2ea566bc1330da3484d99e1dc667e3c18f30b0cf"
+      "sha256": "f54a2965449d477d38e7fe9ce197e3f800ad64b6420d27dd74fe829e592af4b7"
     },
     {
       "path": "internal/runtime/node_cache.go",
@@ -270,12 +270,12 @@
     {
       "path": "internal/runtime/prepare_sandbox.go",
       "status": "M",
-      "sha256": "8539f2ecedef3279cbad2b9c33f3fe71a3b42bfeb4b71fee4a3b298463e88aaa"
+      "sha256": "fd06c14ede8d8e0dc08eafb7f29fa2abd94907c52e8291104b6a4aaeefb8fe05"
     },
     {
       "path": "internal/runtime/runner_completion.go",
       "status": "M",
-      "sha256": "0c9a716e26f4936eecde75d88450edb8f53e02edd81958bead8883d3f18b7b3d"
+      "sha256": "033832161c01910df85113fc43cc1a38ac4c5cd239f4c2be8e253a5387ae8c0b"
     },
     {
       "path": "internal/runtime/runner_pipes.go",
@@ -295,7 +295,7 @@
     {
       "path": "packages/orchestra-sdk/contract-lock.json",
       "status": "M",
-      "sha256": "82bded776367392b0dfe8fb3ca8b42b553d8f68fc90a1c08a27e366b4cab0fc8"
+      "sha256": "25f88a86778557a41ce38dc75dee0d9a13e1500306b745703ef3bf1509022a23"
     },
     {
       "path": "packages/orchestra-sdk/src/generated-node.ts",
@@ -305,17 +305,17 @@
     {
       "path": "packages/orchestra-sdk/src/generated.ts",
       "status": "M",
-      "sha256": "a6145751573ec7e2e4ad7532957d0f4f5dcb080daa956c7ee68b69075eb29379"
+      "sha256": "4d02160bf399cdfa1edae7153dfb949305b34268f9a15b9138891b70dd3feff1"
     },
     {
       "path": "pkg/sdk/control/client.gen.go",
       "status": "M",
-      "sha256": "079280550ab903fa70d639dcb7933e8e7b3d8dbbc98117ca7dfe84d5ce47edba"
+      "sha256": "f17b4ede3bbb9970a6c7c1cd7ff3773c588d99139c4ea5d7e08c2a87cd57d206"
     },
     {
       "path": "pkg/sdk/node/client.gen.go",
       "status": "M",
-      "sha256": "4d65ca157a4b8c97016b7893e4e00fa825791b948a2caf6cfa700dad24c31782"
+      "sha256": "c289655f66327d54030ef40a9620bc9f1e121427a901cb5e4315cfa9e161b39f"
     },
     {
       "path": "pkg/sdk/telemetry/client.gen.go",
@@ -345,17 +345,17 @@
     {
       "path": "tools/check-file-budgets/baseline.json",
       "status": "M",
-      "sha256": "d490970511076a7726676256cf0976ab8e3595dd950d27e030a425b8918924d9"
+      "sha256": "8c268b2b74d86033041a1ff54a66ee7497a9e4448360b18f88ed3dc8a2529135"
     }
   ],
   "proof_artifacts": [
     {
       "path": "api/openapi/control-v1.yaml",
-      "sha256": "54a4b49f07dc49ddb8e852a8f0f9006023cf12ef97ec4dcd80ec830d37aedbc8"
+      "sha256": "ddc7fe393a6d62d575c0acf91f1c370223da5bca3068eb70d0454f7c3d052eff"
     },
     {
       "path": "api/openapi/node-v1.yaml",
-      "sha256": "a1fb8a75ef1bef2b1bfa62b4faaaa49dc8e37e88feeedbf4ca782f8deae2b1ed"
+      "sha256": "ac04fe36a2f8b61bb158768d0ab015cdb931661c49abe0275145286a0c8de9c0"
     },
     {
       "path": "api/openapi/telemetry-v1.yaml",
@@ -379,11 +379,11 @@
     },
     {
       "path": "internal/httpapi/control/server.gen.go",
-      "sha256": "9613920a3b644482219d1929a9b1c5c94887be678d7a05ae75bae91f72c97ec0"
+      "sha256": "4bc8815218e749a780d0e46b897fa3486ddccdf69a832872c1ecaca370bc9fb1"
     },
     {
       "path": "internal/httpapi/node/server.gen.go",
-      "sha256": "f295cf844ab170982f2e950676819aa1551761b4042c1ae05dde058d0b4ca2e7"
+      "sha256": "42f8a9d5074f7412b980e2f6ef8b7384585fa1e0f302baf951a8321a3ae6763f"
     },
     {
       "path": "internal/httpapi/telemetry/server.gen.go",
@@ -391,11 +391,11 @@
     },
     {
       "path": "pkg/sdk/control/client.gen.go",
-      "sha256": "079280550ab903fa70d639dcb7933e8e7b3d8dbbc98117ca7dfe84d5ce47edba"
+      "sha256": "f17b4ede3bbb9970a6c7c1cd7ff3773c588d99139c4ea5d7e08c2a87cd57d206"
     },
     {
       "path": "pkg/sdk/node/client.gen.go",
-      "sha256": "4d65ca157a4b8c97016b7893e4e00fa825791b948a2caf6cfa700dad24c31782"
+      "sha256": "c289655f66327d54030ef40a9620bc9f1e121427a901cb5e4315cfa9e161b39f"
     },
     {
       "path": "pkg/sdk/telemetry/client.gen.go",

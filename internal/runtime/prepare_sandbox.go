@@ -318,17 +318,19 @@ func (p *jobImpactPreparer) prepareSandboxSpec(ctx context.Context, attempt Atte
 		}
 	}
 	return p.sandbox.Prepare(ctx, SandboxRequest{
-		AttemptID:         attempt.ID,
-		IsolationClass:    attempt.IsolationClass,
-		Argv:              argv,
-		Dir:               checkout.Dir,
-		Workspace:         checkout.Workspace,
-		Env:               env,
-		Resources:         job.Resources,
-		HiddenHostPaths:   hidden,
-		ReadOnlyBindPaths: roPaths,
-		MaskedRoots:       maskedRoots,
-		NetworkIsolated:   p.networkIsolated,
+		AttemptID:             attempt.ID,
+		IsolationClass:        attempt.IsolationClass,
+		IsolationSpec:         job.IsolationSpec,
+		RunnerImageMaxAgeDays: job.RunnerImageMaxAgeDays,
+		Argv:                  argv,
+		Dir:                   checkout.Dir,
+		Workspace:             checkout.Workspace,
+		Env:                   env,
+		Resources:             job.Resources,
+		HiddenHostPaths:       hidden,
+		ReadOnlyBindPaths:     roPaths,
+		MaskedRoots:           maskedRoots,
+		NetworkIsolated:       p.networkIsolated,
 	})
 }
 
