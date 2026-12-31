@@ -86,21 +86,19 @@ func (s *Store) ActivateAttemptCancellation(ctx context.Context, poolID, attempt
 }
 
 func (s *Store) attemptCancellationMode(ctx context.Context, poolID, attemptID, jobID, mode string, pin Pin) (string, error) {
-	ctr, err := PoolCtrKey(poolID)
+	base, err := PoolBase(poolID)
 	if err != nil {
 		return "", err
 	}
-	att, err := PoolAttemptKey(poolID, attemptID)
-	if err != nil {
-		return "", err
-	}
-	cancelActions, err := PoolCancelActionsKey(poolID)
-	if err != nil {
+	if err := checkID("attempt", attemptID); err != nil {
 		return "", err
 	}
 	if err := checkID("job", jobID); err != nil {
 		return "", err
 	}
+	ctr := base + ":ctr"
+	att := base + ":att:" + attemptID
+	cancelActions := base + ":cancel_actions"
 	reply, err := s.pin.Run(ctx, RequestAttemptCancellation, []string{ctr, att, cancelActions}, []any{s.nowMs(), attemptID, jobID, mode}, pin)
 	if err != nil {
 		return "", translate(err)

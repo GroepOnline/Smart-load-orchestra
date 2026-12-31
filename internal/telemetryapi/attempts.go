@@ -15,8 +15,15 @@ type activeAttemptIndexReader interface {
 	ListActiveAttempts(ctx context.Context, cursor string, limit int) ([]json.RawMessage, string, error)
 }
 
+type activeAttemptProjection struct {
+	ID       string              `json:"id"`
+	JobID    string              `json:"job_id"`
+	SystemID string              `json:"system_id"`
+	State    domain.AttemptState `json:"state"`
+}
+
 func decodeActiveAttempt(raw json.RawMessage) (telemetryhttp.ActiveAttempt, bool, error) {
-	var att domain.Attempt
+	var att activeAttemptProjection
 	if err := json.Unmarshal(raw, &att); err != nil {
 		return telemetryhttp.ActiveAttempt{}, false, fmt.Errorf("telemetryapi: decode attempt: %w", err)
 	}

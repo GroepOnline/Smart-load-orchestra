@@ -103,6 +103,8 @@ func (s *jobAdmissionService) loadPullRequestCancellationPage(ctx context.Contex
 	var matches []domain.Job
 	var stale []string
 	scanned := 0
+	var zeroJob domain.Job
+	var job domain.Job
 	for i, entry := range loaded {
 		scanned++
 		jobID := ids[i]
@@ -110,7 +112,7 @@ func (s *jobAdmissionService) loadPullRequestCancellationPage(ctx context.Contex
 			stale = append(stale, jobID)
 			continue
 		}
-		var job domain.Job
+		job = zeroJob
 		if err := json.Unmarshal(entry.Payload, &job); err != nil {
 			return nil, nil, scanned, fmt.Errorf("control: decode %s %q: %w", domain.KindJob, jobID, err)
 		}
