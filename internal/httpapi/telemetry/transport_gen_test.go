@@ -877,6 +877,15 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !DecisionTraceSchemaVersionN10.Valid() {
 		t.Errorf("DecisionTraceSchemaVersionN10 should be valid")
 	}
+	if EventProvenance("m0-invalid").Valid() {
+		t.Errorf("invalid EventProvenance should be rejected")
+	}
+	if !Internal.Valid() {
+		t.Errorf("Internal should be valid")
+	}
+	if !Webhook.Valid() {
+		t.Errorf("Webhook should be valid")
+	}
 	if EventSchemaVersion("m0-invalid").Valid() {
 		t.Errorf("invalid EventSchemaVersion should be rejected")
 	}

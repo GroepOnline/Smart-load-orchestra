@@ -34,6 +34,13 @@
       "type": "string",
       "minLength": 1
     },
+    "provenance": {
+      "type": "string",
+      "enum": [
+        "internal",
+        "webhook"
+      ]
+    },
     "shard": {
       "type": "integer",
       "minimum": 0,
