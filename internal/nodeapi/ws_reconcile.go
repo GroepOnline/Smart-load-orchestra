@@ -52,14 +52,28 @@ func maxSentCancelEntries(svc *Service) int {
 	return max(cancelReconcileLimit(svc)*4, 64)
 }
 
-func writeDrainFrameIfNew(ctx context.Context, conn *websocket.Conn, state *nodeChannelState, reason string, ioTimeout time.Duration) error {
+type drainFrameOptions struct {
+	Reason     string
+	DeadlineAt string
+	Force      *bool
+}
+
+func writeDrainFrameIfNew(ctx context.Context, conn *websocket.Conn, state *nodeChannelState, opts drainFrameOptions, ioTimeout time.Duration) error {
 	if !state.v2 || state.drainSent {
 		return nil
 	}
+	reason := opts.Reason
 	if reason == "" {
 		reason = "system_draining"
 	}
-	if err := writeTypedNodeFrame(ctx, conn, "drain", &state.sequence, map[string]any{"reason": reason}, ioTimeout); err != nil {
+	payload := map[string]any{"reason": reason}
+	if opts.DeadlineAt != "" {
+		payload["drain_deadline_at"] = opts.DeadlineAt
+	}
+	if opts.Force != nil {
+		payload["force"] = *opts.Force
+	}
+	if err := writeTypedNodeFrame(ctx, conn, "drain", &state.sequence, payload, ioTimeout); err != nil {
 		return err
 	}
 	state.drainSent = true
@@ -113,7 +127,18 @@ func reconcileDrainState(ctx context.Context, conn *websocket.Conn, svc *Service
 		state.drainSent = false
 		return nil
 	}
-	return writeDrainFrameIfNew(ctx, conn, state, "system_draining", ioTimeout)
+	opts := drainFrameOptions{Reason: "system_draining"}
+	if sys.MaintenanceReason != nil && *sys.MaintenanceReason != "" {
+		opts.Reason = *sys.MaintenanceReason
+	}
+	if sys.DrainDeadlineAt != nil {
+		opts.DeadlineAt = sys.DrainDeadlineAt.UTC().Format(time.RFC3339Nano)
+	}
+	if sys.DrainForce != nil {
+		f := *sys.DrainForce
+		opts.Force = &f
+	}
+	return writeDrainFrameIfNew(ctx, conn, state, opts, ioTimeout)
 }
 
 func reconcileActiveCancels(ctx context.Context, conn *websocket.Conn, svc *Service, sysID string, state *nodeChannelState, ioTimeout time.Duration) error {

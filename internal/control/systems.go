@@ -325,12 +325,23 @@ func (s *systemService) notifySystemDraining(ctx context.Context, sys domain.Sys
 	if err != nil {
 		return
 	}
-	payload, err := redisstore.EncodeNodePushSignal(redisstore.NodePushSignal{
+	sig := redisstore.NodePushSignal{
 		Type:     "drain",
 		PoolID:   sys.PoolID,
 		SystemID: sys.ID,
 		Reason:   "system_draining",
-	})
+	}
+	if sys.MaintenanceReason != nil && *sys.MaintenanceReason != "" {
+		sig.Reason = *sys.MaintenanceReason
+	}
+	if sys.DrainDeadlineAt != nil {
+		sig.DrainDeadlineAt = sys.DrainDeadlineAt.UTC().Format(time.RFC3339Nano)
+	}
+	if sys.DrainForce != nil {
+		f := *sys.DrainForce
+		sig.DrainForce = &f
+	}
+	payload, err := redisstore.EncodeNodePushSignal(sig)
 	if err != nil {
 		return
 	}

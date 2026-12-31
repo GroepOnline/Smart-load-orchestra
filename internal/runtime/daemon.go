@@ -156,12 +156,14 @@ func (d *Daemon) Run(intakeCtx, attemptCtx context.Context) error {
 
 	stopDrainWatch := d.watchIntakeCancel(intakeCtx)
 	var wg sync.WaitGroup
-	d.dispatchOfferStream(intakeCtx, attemptCtx, &wg)
+	drainFrame := d.dispatchOfferStream(intakeCtx, attemptCtx, &wg)
 	stopDrainWatch()
 
 	d.draining.Store(true)
 	d.notifyHeartbeat()
+	stopDrainTimer := enforceDrainDeadline(attemptCtx, d.cfg.Clock, &d.daemonInFlight, drainFrame)
 	wg.Wait()
+	stopDrainTimer()
 
 	stopHB()
 	<-hbDone
@@ -200,7 +202,7 @@ func (d *Daemon) watchIntakeCancel(intakeCtx context.Context) func() {
 	}
 }
 
-func (d *Daemon) dispatchOfferStream(intakeCtx, attemptCtx context.Context, wg *sync.WaitGroup) {
+func (d *Daemon) dispatchOfferStream(intakeCtx, attemptCtx context.Context, wg *sync.WaitGroup) NodeFrame {
 	waitCtx, cancelWait := context.WithCancel(intakeCtx)
 	stopAfter := context.AfterFunc(attemptCtx, cancelWait)
 	defer func() {
@@ -211,7 +213,7 @@ func (d *Daemon) dispatchOfferStream(intakeCtx, attemptCtx context.Context, wg *
 	totalSlots := d.cfg.Runner.AvailableSlots
 	if totalSlots <= 0 {
 		<-waitCtx.Done()
-		return
+		return NodeFrame{}
 	}
 	sem := make(chan struct{}, totalSlots)
 	intake := newOfferIntakeQueue(offerIntakeCapacity(totalSlots))
@@ -232,31 +234,32 @@ func (d *Daemon) dispatchOfferStream(intakeCtx, attemptCtx context.Context, wg *
 		conn, err := d.node.OpenOfferChannel(waitCtx)
 		if err != nil {
 			if waitCtx.Err() != nil || d.draining.Load() {
-				return
+				return NodeFrame{}
 			}
 			d.logErr("chef-runner: open offer channel: %v\n", err)
 			if !waitBackoff(waitCtx, backoff) {
-				return
+				return NodeFrame{}
 			}
 			backoff = nextBackoff(backoff, maxDelay)
 			continue
 		}
-		receivedFrame, connErr := d.pumpOfferConn(waitCtx, intakeCtx, attemptCtx, cancelWait, conn, intake)
+		receivedFrame, drainFrame, connErr := d.pumpOfferConn(waitCtx, intakeCtx, attemptCtx, cancelWait, conn, intake)
 		_ = conn.CloseNow()
 		if receivedFrame {
 			backoff = d.initialBackoff()
 		}
 		if waitCtx.Err() != nil || d.fatalError() != nil || d.draining.Load() {
-			return
+			return drainFrame
 		}
 		if connErr != nil {
 			d.logErr("chef-runner: offer channel disconnected: %v\n", connErr)
 		}
 		if !waitBackoff(waitCtx, backoff) {
-			return
+			return NodeFrame{}
 		}
 		backoff = nextBackoff(backoff, maxDelay)
 	}
+	return NodeFrame{}
 }
 
 func (d *Daemon) pumpOfferConn(
@@ -264,15 +267,15 @@ func (d *Daemon) pumpOfferConn(
 	cancelWait context.CancelFunc,
 	conn *websocket.Conn,
 	intake *offerIntakeQueue,
-) (bool, error) {
+) (bool, NodeFrame, error) {
 	receivedFrame := false
 	for {
 		if waitCtx.Err() != nil || d.fatalError() != nil || d.draining.Load() {
-			return receivedFrame, nil //nolint:nilerr // clean shutdown on wait context cancellation, drain, or fatal error
+			return receivedFrame, NodeFrame{}, nil //nolint:nilerr // clean shutdown on wait context cancellation, drain, or fatal error
 		}
 		frame, err := ReadNodeFrame(waitCtx, conn)
 		if err != nil {
-			return receivedFrame, err
+			return receivedFrame, NodeFrame{}, err
 		}
 		receivedFrame = true
 		switch frame.Type {
@@ -284,14 +287,14 @@ func (d *Daemon) pumpOfferConn(
 			if cancelWait != nil {
 				cancelWait()
 			}
-			return receivedFrame, nil
+			return receivedFrame, frame, nil
 		case "cancel":
 			_ = WriteNodeAck(waitCtx, conn, frame.Sequence, frame.Type, d.initialBackoff())
 			d.cancelAttempt(intake, frame.AttemptID)
 			continue
 		case "offer":
 			if !d.enqueueOfferFrame(intakeCtx, attemptCtx, intake, frame.AttemptID) {
-				return receivedFrame, nil
+				return receivedFrame, NodeFrame{}, nil
 			}
 		}
 	}

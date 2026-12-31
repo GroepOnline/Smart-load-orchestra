@@ -2,6 +2,7 @@ package control
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -164,7 +165,7 @@ func TestSystemPauseResumeAndRecoverClearMetadata(t *testing.T) {
 	unhealthy.DrainForce = &force
 	unhealthy.Revision = rev + 1
 	unhealthy.UpdatedAt = now
-	if _, _, err := h.svc.PutSystem(ctx, sys.ID, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-4"`)}}, unhealthy); err != nil {
+	if _, _, err := h.svc.PutSystem(ctx, sys.ID, MutateOptions{Precondition: Precondition{IfMatch: new(fmt.Sprintf(`"rev-%d"`, rev))}}, unhealthy); err != nil {
 		t.Fatalf("PutSystem unhealthy metadata: %v", err)
 	}
 	if _, err := h.svc.transitionSystem(ctx, MutateOptions{IdempotencyKey: "recover-1"}, sys.ID, domain.SystemRecover); err != nil {
@@ -260,4 +261,50 @@ func TestSystemActionValidationErrors(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestApplySystemActionMetadataPreservesExistingFields(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	existingDeadline := now.Add(5 * time.Minute)
+	existingReason := "initial maintenance"
+	existingForce := true
+
+	t.Run("repeated_drain_without_options_preserves_fields", func(t *testing.T) {
+		t.Parallel()
+		sys := domain.System{
+			MaintenanceReason: new(existingReason),
+			DrainDeadlineAt:   new(existingDeadline),
+			DrainForce:        new(existingForce),
+		}
+		applySystemActionMetadata(&sys, domain.SystemDrain, normalizedSystemAction{}, now.Add(time.Minute))
+		if sys.MaintenanceReason == nil || *sys.MaintenanceReason != existingReason {
+			t.Fatalf("MaintenanceReason=%v; want %q", sys.MaintenanceReason, existingReason)
+		}
+		if sys.DrainDeadlineAt == nil || !sys.DrainDeadlineAt.Equal(existingDeadline) {
+			t.Fatalf("DrainDeadlineAt=%v; want %v", sys.DrainDeadlineAt, existingDeadline)
+		}
+		if sys.DrainForce == nil || !*sys.DrainForce {
+			t.Fatalf("DrainForce=%v; want true", sys.DrainForce)
+		}
+	})
+
+	t.Run("pause_preserves_drain_fields", func(t *testing.T) {
+		t.Parallel()
+		sys := domain.System{
+			MaintenanceReason: new(existingReason),
+			DrainDeadlineAt:   new(existingDeadline),
+			DrainForce:        new(existingForce),
+		}
+		applySystemActionMetadata(&sys, domain.SystemPause, normalizedSystemAction{reason: "paused for inspection"}, now.Add(time.Minute))
+		if sys.MaintenanceReason == nil || *sys.MaintenanceReason != "paused for inspection" {
+			t.Fatalf("MaintenanceReason=%v; want 'paused for inspection'", sys.MaintenanceReason)
+		}
+		if sys.DrainDeadlineAt == nil || !sys.DrainDeadlineAt.Equal(existingDeadline) {
+			t.Fatalf("DrainDeadlineAt=%v; want preserved %v", sys.DrainDeadlineAt, existingDeadline)
+		}
+		if sys.DrainForce == nil || !*sys.DrainForce {
+			t.Fatalf("DrainForce=%v; want preserved true", sys.DrainForce)
+		}
+	})
 }

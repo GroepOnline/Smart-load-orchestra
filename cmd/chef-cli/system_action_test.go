@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -130,21 +131,57 @@ func TestSystemActionFlagValidationErrors(t *testing.T) {
 	isolateEnv(t)
 	longReason := strings.Repeat("a", 513)
 
+	var reqCount atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		reqCount.Add(1)
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer server.Close()
+
 	cases := []struct {
-		name string
-		args []string
+		name    string
+		args    []string
+		wantErr string
 	}{
-		{"drain_negative_deadline", []string{"system", "drain", "sys_01", "--deadline-seconds", "-1", "--endpoint", "http://127.0.0.1:1"}},
-		{"drain_overlong_reason", []string{"system", "drain", "sys_01", "--reason", longReason, "--endpoint", "http://127.0.0.1:1"}},
-		{"pause_overlong_reason", []string{"system", "pause", "sys_01", "--reason", longReason, "--endpoint", "http://127.0.0.1:1"}},
-		{"pause_rejects_deadline_flag", []string{"system", "pause", "sys_01", "--deadline-seconds", "10", "--endpoint", "http://127.0.0.1:1"}},
-		{"pause_rejects_force_flag", []string{"system", "pause", "sys_01", "--force", "--endpoint", "http://127.0.0.1:1"}},
+		{
+			name:    "drain_negative_deadline",
+			args:    []string{"system", "drain", "sys_01", "--deadline-seconds", "-1", "--endpoint", server.URL},
+			wantErr: "--deadline-seconds must be >= 0",
+		},
+		{
+			name:    "drain_overlong_reason",
+			args:    []string{"system", "drain", "sys_01", "--reason", longReason, "--endpoint", server.URL},
+			wantErr: "--reason must be at most 512 characters",
+		},
+		{
+			name:    "pause_overlong_reason",
+			args:    []string{"system", "pause", "sys_01", "--reason", longReason, "--endpoint", server.URL},
+			wantErr: "--reason must be at most 512 characters",
+		},
+		{
+			name:    "pause_rejects_deadline_flag",
+			args:    []string{"system", "pause", "sys_01", "--deadline-seconds", "10", "--endpoint", server.URL},
+			wantErr: "unknown flag: --deadline-seconds",
+		},
+		{
+			name:    "pause_rejects_force_flag",
+			args:    []string{"system", "pause", "sys_01", "--force", "--endpoint", server.URL},
+			wantErr: "unknown flag: --force",
+		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, _, err := runCLI(t, tc.args, ""); err == nil {
-				t.Fatalf("%s: expected error, got nil", tc.name)
+			before := reqCount.Load()
+			_, _, err := runCLI(t, tc.args, "")
+			if err == nil {
+				t.Fatalf("%s: expected error containing %q, got nil", tc.name, tc.wantErr)
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("%s: err=%q; want substring %q", tc.name, err.Error(), tc.wantErr)
+			}
+			if got := reqCount.Load() - before; got != 0 {
+				t.Fatalf("%s: sent %d HTTP requests; want 0", tc.name, got)
 			}
 		})
 	}

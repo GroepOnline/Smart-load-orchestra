@@ -407,3 +407,84 @@ func TestReconcileActiveCancelsDeliversBatchesBeyondLimit(t *testing.T) {
 	}
 	assertNoNodeFrame(t, clientConn, 150*time.Millisecond)
 }
+
+func TestNodeChannelForwardsDrainDeadlineAndForce(t *testing.T) {
+	env := newNodeTestEnv(t)
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+
+	wantDeadline := time.Date(2026, 6, 1, 12, 30, 0, 0, time.UTC)
+	wantDeadlineStr := wantDeadline.Format(time.RFC3339Nano)
+	raw, rev, err := env.entities.Load(t.Context(), domain.KindSystem, sysID)
+	if err != nil {
+		t.Fatalf("load system: %v", err)
+	}
+	var sys domain.System
+	if err := json.Unmarshal(raw, &sys); err != nil {
+		t.Fatal(err)
+	}
+	sys.Status = domain.SystemDraining
+	sys.MaintenanceReason = new("scheduled node replacement")
+	sys.DrainDeadlineAt = &wantDeadline
+	sys.DrainForce = new(true)
+	sys.Revision = rev + 1
+	updated, err := json.Marshal(sys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.entities.Save(t.Context(), domain.KindSystem, updated, rev); err != nil {
+		t.Fatalf("save system: %v", err)
+	}
+
+	serverConnCh := make(chan *websocket.Conn, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		serverConnCh <- conn
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	clientConn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = clientConn.CloseNow() }()
+	serverConn := <-serverConnCh
+	defer func() { _ = serverConn.CloseNow() }()
+
+	// 1. Reconcile path reads persisted drain metadata from System entity.
+	state := newNodeChannelState(poolID, true)
+	if err := reconcileDrainState(ctx, serverConn, env.svc, sysID, state, time.Second); err != nil {
+		t.Fatalf("reconcileDrainState: %v", err)
+	}
+	frame := readNodeFrameWithTimeout(t, clientConn, 2*time.Second)
+	if frame.Type != "drain" || frame.Payload["reason"] != "scheduled node replacement" ||
+		frame.Payload["drain_deadline_at"] != wantDeadlineStr || frame.Payload["force"] != true {
+		t.Fatalf("reconcile drain frame = %+v; want reason/deadline/force", frame)
+	}
+
+	// 2. Push-signal path forwards metadata from NodePushSignal.
+	pushState := newNodeChannelState(poolID, true)
+	tr := &transport{svc: env.svc}
+	if err := tr.handleNodeSignal(ctx, serverConn, sysID, pushState, time.Second, nodeConnSignal{
+		signal: redisstore.NodePushSignal{
+			Type:            "drain",
+			PoolID:          poolID,
+			SystemID:        sysID,
+			Reason:          "push drain",
+			DrainDeadlineAt: wantDeadlineStr,
+			DrainForce:      new(true),
+		},
+	}); err != nil {
+		t.Fatalf("handleNodeSignal: %v", err)
+	}
+	pushFrame := readNodeFrameWithTimeout(t, clientConn, 2*time.Second)
+	if pushFrame.Type != "drain" || pushFrame.Payload["reason"] != "push drain" ||
+		pushFrame.Payload["drain_deadline_at"] != wantDeadlineStr || pushFrame.Payload["force"] != true {
+		t.Fatalf("push drain frame = %+v; want reason/deadline/force", pushFrame)
+	}
+}
