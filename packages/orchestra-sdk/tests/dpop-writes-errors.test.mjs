@@ -348,4 +348,34 @@ describe("@groeponline/orchestra-sdk DPoP, writes, and RFC 9457 errors", () => {
       await srv.close();
     }
   });
+
+  it("uppercases lowercase HTTP methods before calling tokenProvider.signDPoPProof", async () => {
+    const seenMethods = [];
+    const srv = await startServer((req, res) => {
+      assert.equal(req.headers.authorization, "DPoP tok-dpop-case");
+      assert.equal(req.headers.dpop, "proof.header.sig");
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ items: [] }));
+    });
+
+    try {
+      const tokenProvider = Object.assign(async () => "tok-dpop-case", {
+        getTokenType: () => "DPoP",
+        signDPoPProof: async (method) => {
+          seenMethods.push(method);
+          return "proof.header.sig";
+        },
+      });
+      const client = createOrchestraClient({
+        baseUrl: srv.baseUrl,
+        getAccessToken: tokenProvider,
+      });
+
+      const res = await client.requestJson("get", "/v1/control/pools");
+      assert.deepEqual(res.data, { items: [] });
+      assert.deepEqual(seenMethods, ["GET"]);
+    } finally {
+      await srv.close();
+    }
+  });
 });

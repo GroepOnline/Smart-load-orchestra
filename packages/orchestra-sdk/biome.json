@@ -1,7 +1,18 @@
 {
   "$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
   "files": {
-    "includes": ["src/**/*.ts", "tests/**/*.mjs", "!src/generated*.ts", "!src/generated/**"]
+    "includes": [
+      "src/**/*.ts",
+      "tests/**/*.mjs",
+      "!src/generated.ts",
+      "!src/generated-control.ts",
+      "!src/generated-node.ts",
+      "!src/generated-telemetry.ts",
+      "!src/generated-types.ts",
+      "!src/**/*.gen.ts",
+      "!src/**/*_gen.ts",
+      "!src/generated/**"
+    ]
   },
   "formatter": {
     "enabled": true,

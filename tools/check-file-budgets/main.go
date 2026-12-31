@@ -49,14 +49,32 @@ const (
 	orchestraSDKTestsPrefix = "packages/orchestra-sdk/tests/"
 )
 
+var orchestraSDKGeneratedFiles = map[string]struct{}{
+	"packages/orchestra-sdk/src/generated.ts":           {},
+	"packages/orchestra-sdk/src/generated-control.ts":   {},
+	"packages/orchestra-sdk/src/generated-node.ts":      {},
+	"packages/orchestra-sdk/src/generated-telemetry.ts": {},
+	"packages/orchestra-sdk/src/generated-types.ts":     {},
+}
+
+func isGeneratedOrchestraSDKFile(p string) bool {
+	if _, ok := orchestraSDKGeneratedFiles[p]; ok {
+		return true
+	}
+	if strings.Contains(p, "/generated/") {
+		return true
+	}
+	base := filepath.Base(p)
+	return strings.HasSuffix(base, ".gen.ts") || strings.HasSuffix(base, "_gen.ts")
+}
+
 func isCheckedBudgetFile(relPath string) bool {
 	p := filepath.ToSlash(strings.TrimPrefix(relPath, "./"))
 	if strings.HasSuffix(p, ".sh") || strings.HasSuffix(p, ".lua") {
 		return true
 	}
 	if strings.HasPrefix(p, orchestraSDKSrcPrefix) && strings.HasSuffix(p, ".ts") {
-		base := filepath.Base(p)
-		return !strings.HasPrefix(base, "generated") && !strings.Contains(p, "/generated/")
+		return !isGeneratedOrchestraSDKFile(p)
 	}
 	if !strings.HasSuffix(p, ".go") {
 		return false

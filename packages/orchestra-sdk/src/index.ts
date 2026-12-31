@@ -281,7 +281,7 @@ export function createOrchestraClient(options: OrchestraClientOptions = {}): Orc
       }
       let proof: unknown;
       try {
-        proof = await tokenProvider.signDPoPProof(method, fullUrl, token, nonce);
+        proof = await tokenProvider.signDPoPProof(method.toUpperCase(), fullUrl, token, nonce);
       } catch (error) {
         if (error instanceof OrchestraClientError) throw error;
         const msg =

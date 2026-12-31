@@ -5,172 +5,212 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "bd302b5d39bc393e6ea0fb8fd5a52cd602a9ebf7",
-  "base_tree_sha": "158edbf909db51c2289fa390b25b436b8127b94b",
-  "diff_digest_sha256": "78da3db1d83caa0fc1d63d21ae9dd0df90f653d8d2baa180e4e54ba07351d04e",
+  "base_sha": "a4baede0c683ea54b0cf85723a3b838e53bf72cd",
+  "base_tree_sha": "41f2dddf3eb5678526e180c75fe81eee59b95988",
+  "diff_digest_sha256": "938f57c6b942cad2897a8f004c2805b744bc783a2225ada228233e7b005f277a",
   "checks": [
     "verify-gate"
   ],
   "changed_files": [
     {
-      "path": ".github/workflows/release.yml",
+      "path": "cmd/chef-runner/flags.go",
       "status": "M",
-      "sha256": "4632b1bc89110a70dfdf6f134ba768b9cae0244de55b866276787609387b6592"
+      "sha256": "f7b0eaf59dcc5bf5852583d3917758c1fc74db78bae940eb6c292fc5bad52318"
     },
     {
-      "path": "Dockerfile.chef-bridge",
-      "status": "A",
-      "sha256": "f2bc8c84244c30cd483c8fbf3abf5dc60bf2c36227a06e7897aa55084068e4e7"
-    },
-    {
-      "path": "Dockerfile.chef-runner",
-      "status": "A",
-      "sha256": "dde9ad4ff59920cabf6a566fdeabf15ab360002037d7bedb91f676d82a892f98"
-    },
-    {
-      "path": "Dockerfile.chef-server",
-      "status": "A",
-      "sha256": "8e01e16c957ebc9c8e1d4fea5d74fe3072fcd8ac31e6f80f67bfae65b3f6042e"
-    },
-    {
-      "path": "deploy/orchestra-dev/compose.yaml",
+      "path": "cmd/chef-server/control_plane.go",
       "status": "M",
-      "sha256": "85e794827cbb46cedf7e48931101b1b84323b67b50e632c7633acf8e0aecc84e"
+      "sha256": "dffa0056969bdae5d01de01957e540d6edbc2c39ccaa20bdc1a6bb6d20139628"
     },
     {
-      "path": "deploy/orchestra-dev/deploy.sh",
-      "status": "D",
-      "sha256": ""
-    },
-    {
-      "path": "deploy/production/compose.yaml",
-      "status": "A",
-      "sha256": "c4fc3865f8eb0c67a0ac737836385c86189104a1cfb785cd16b633db177f29ba"
-    },
-    {
-      "path": "deploy/production/valkey.conf",
-      "status": "A",
-      "sha256": "3db029135754545fb52c1f61618c0d80bb1e9d47b9f2313b917b013f0bcc69cc"
-    },
-    {
-      "path": "deploy/staging/compose.yaml",
-      "status": "A",
-      "sha256": "144030bb3dfb14c3f8c67b671c1c9fea04ec883ec56105546c2f4ee2e8027d92"
-    },
-    {
-      "path": "deploy/staging/valkey.conf",
-      "status": "A",
-      "sha256": "fb898e19f0b4ffcdbc73be6ee7e965c302684881c9b6423a10f6664238dbfe34"
-    },
-    {
-      "path": "internal/bootstrap/valkey/deploy_acl_test.go",
-      "status": "D",
-      "sha256": ""
-    },
-    {
-      "path": "tools/check-file-budgets/test-baseline.json",
+      "path": "cmd/chef-server/planes.go",
       "status": "M",
-      "sha256": "4b9a9f8754c04eb14ceedfb1713192c2a11d3f16f3756aee9e781259a7946aff"
+      "sha256": "ef712112b3102df8004bf2b3634d3037aafba6876a3551da8ff50517c22bf508"
     },
     {
-      "path": "tools/check-test-complexity/baseline.json",
+      "path": "cmd/chef-server/workflow_concurrency_migration.go",
       "status": "M",
-      "sha256": "0ac7bcede23bd8f9e46c13e6098bd64e0941208cb7d34ee5fcb935fb1d258f5e"
+      "sha256": "807ec48a434ccc799e53f44a9278f019c0f991301f8d0867d2bccd821044a8c1"
     },
     {
-      "path": "tools/cmd/slo-tool/chef_relay_oci_contract_test.go",
+      "path": "internal/httpapi/control/adapter_custom.go",
       "status": "M",
-      "sha256": "c5f2b445f7b062fb4431188350ec43eb4f13fdab6ea0e2437ba2ccd0ff1e67ad"
+      "sha256": "0504e0429af0b5a177cd4e28299cf3d1963c13935e285f60093bdb6d70b847ba"
     },
     {
-      "path": "tools/cmd/slo-tool/cmd_deploy.go",
-      "status": "A",
-      "sha256": "e18c1ab6bb5760d02157c01407018451418aa448fb9d4568b2843d6e937d43cb"
-    },
-    {
-      "path": "tools/cmd/slo-tool/cmd_deploy_test.go",
-      "status": "A",
-      "sha256": "a810b01b6ef7e51ce712ce9916a7b617c87571d7893c4c12690b7d03775ad7b6"
-    },
-    {
-      "path": "tools/cmd/slo-tool/main.go",
+      "path": "internal/httpapi/control/adapter_custom_systems.go",
       "status": "M",
-      "sha256": "a12cf5e786a2feda4b61c427be3d3ada4fa684f9750e6271b5b64294d3960ede"
+      "sha256": "63edc716e597d28f25b4ee5984392b812c095d3e7951ecf9fd5322b154b0bcf3"
     },
     {
-      "path": "tools/cmd/slo-tool/release_checks_test.go",
+      "path": "internal/nodeapi/service.go",
       "status": "M",
-      "sha256": "71ba82cee0a508be49199f83b7b70aab50dac5d95ed9f408e72e561869540079"
+      "sha256": "e1fd188ad81acc6abe62e06e97b4ce605152c02484d5672d72884c2008e190eb"
     },
     {
-      "path": "tools/cmd/slo-tool/release_promotion_replay_test.go",
+      "path": "internal/redisstore/control_lua.go",
       "status": "M",
-      "sha256": "2eebca2a6afdd8c98c18997f15bb1d32d7176cc93936c352b928af1554213251"
+      "sha256": "085f0006e14665915e12d15c4656243eeb9c5c87998fe71c71b64949c3cc875f"
     },
     {
-      "path": "tools/cmd/slo-tool/workflow_contract_test.go",
+      "path": "internal/redisstore/lua.go",
       "status": "M",
-      "sha256": "4c947c6f99655c85361383b96bc664b3a495021b9633a467a3d2f01780efb365"
+      "sha256": "dbf3976441c88a720cc0e036d1f105bd05833f1d8977f50f08d634af4a7a9a1c"
     },
     {
-      "path": "tools/internal/deploy/acl.go",
-      "status": "A",
-      "sha256": "f325a0014f910ba05634c92f4a7e3bda4f06844391006f62408f95a767b9c3a4"
-    },
-    {
-      "path": "tools/internal/deploy/acl_test.go",
-      "status": "A",
-      "sha256": "185807c2f1cb37a7e82975a8327dbf2ac9a748b98acad283648a2cd0d97354a3"
-    },
-    {
-      "path": "tools/internal/deploy/bluegreen.go",
-      "status": "A",
-      "sha256": "7a12ee6f467ef956c40c13a008c5d976686aa442a9790b8f49624ab6056ddf8b"
-    },
-    {
-      "path": "tools/internal/deploy/bluegreen_test.go",
-      "status": "A",
-      "sha256": "4279d32a5c94418a6f598a4a9aa136af7b90acf4ea92c0bca4afd721409acff8"
-    },
-    {
-      "path": "tools/internal/deploy/manifest.go",
-      "status": "A",
-      "sha256": "c2b1f6e8fef453f5cad1c4727589a52ad643600143847c1370301226e189cf51"
-    },
-    {
-      "path": "tools/internal/deploy/manifest_test.go",
-      "status": "A",
-      "sha256": "ccd3a2f86fcf4293473812c8506575a5831f51f04207853ba08e06bfd80a2d84"
-    },
-    {
-      "path": "tools/internal/deploy/render.go",
-      "status": "A",
-      "sha256": "4da4f2f439f8a5bd8a4f7a1539f3b251c67af9d7cba5cd0b3e589b64d631dd57"
-    },
-    {
-      "path": "tools/internal/deploy/render_test.go",
-      "status": "A",
-      "sha256": "d7f2fafab4924ab8f3d10a915d8847927d23232e254f3a2d5386133c764592c5"
-    },
-    {
-      "path": "tools/internal/deploy/report.go",
-      "status": "A",
-      "sha256": "e96d21fc5d136e63b67051c31b786ac4212e80cf4a6ebb9a3b5b5a6d4dac586a"
-    },
-    {
-      "path": "tools/internal/deploy/types.go",
-      "status": "A",
-      "sha256": "79919c3ab5efd0aaab7650de9626ea8b335efb3963c5bc4ff672f4f30114536f"
-    },
-    {
-      "path": "tools/internal/release/ghcr.go",
+      "path": "internal/redisstore/lua/control_job_admission_create.lua",
       "status": "M",
-      "sha256": "70902de25c3418d8c938d2d71df93cb3656393f1a4af87fa0662fb666f6e1fc9"
+      "sha256": "1bb1ebb00e661856f695ce06df74125768542068b181803027feb7935178f4a6"
     },
     {
-      "path": "tools/release-notes.sh",
+      "path": "internal/redisstore/lua/lib/concurrency_identity.lua",
+      "status": "A",
+      "sha256": "34ef1b92b2320fea95850c62853edf43c2f78df6e5ea529dfd97a88556fcb67f"
+    },
+    {
+      "path": "internal/relay/config.go",
       "status": "M",
-      "sha256": "368f68096f7ddacbafeb5f9c62d953875dc18977046815ab715f29e2ef8e5809"
+      "sha256": "7fc66b1fdb89f9e30cd86086755f3fe438b0c43ad798d1231c607b11c78e7f2d"
+    },
+    {
+      "path": "internal/runtime/artifacts.go",
+      "status": "M",
+      "sha256": "f5c71ee2ad5df7ea7695158c5206327d3617a91c0c5ee1b43a808f22a16ecef7"
+    },
+    {
+      "path": "internal/runtime/runner.go",
+      "status": "M",
+      "sha256": "4258e7a2ef0ea8cd3640c46dcef00f195768f06ca674f00f82d42a071a876a41"
+    },
+    {
+      "path": "internal/telemetryapi/artifacts.go",
+      "status": "M",
+      "sha256": "b7b3bf8f54cd60133debe712a8f4ed720301e66c771c44cfa9641d7b0f5915c3"
+    },
+    {
+      "path": "internal/telemetryapi/event_hub.go",
+      "status": "M",
+      "sha256": "4bdd374f91d9d3a05070fc3dfd3b298a70f5e767ce65b451d1da7334f3f4f8ba"
+    },
+    {
+      "path": "internal/telemetryapi/event_hub_catchup.go",
+      "status": "M",
+      "sha256": "cc808ec26aa7ff8d188c8cbc24f401373474e9f856789efbee57bb081d44da42"
+    },
+    {
+      "path": "internal/telemetryapi/event_hub_poller.go",
+      "status": "M",
+      "sha256": "4e526bc2ae4541de05ebbafb1dc0d9dd9d484388b5712f56a09a620b704c0e0d"
+    },
+    {
+      "path": "internal/telemetryapi/events.go",
+      "status": "M",
+      "sha256": "fcde9275bc973815f37491f8c32dc19306214e1720b40702a05150405d32fcc4"
+    },
+    {
+      "path": "internal/telemetryapi/events_audit.go",
+      "status": "M",
+      "sha256": "aa05d50272614e6a4767372d928bb96e5ced238ecea1606ae6343a328dfc7d5b"
+    },
+    {
+      "path": "internal/telemetryapi/events_sequence.go",
+      "status": "M",
+      "sha256": "314a7e7033d90de8f5201ee192dd11c7a50517e7ee194cf5ea520d8120da52a1"
+    },
+    {
+      "path": "internal/telemetryapi/events_stream.go",
+      "status": "M",
+      "sha256": "d6f958ab2c9ec364bcc3cb79f15bcd6f528c7ae3d0ba1894fa017a2c779c4850"
+    },
+    {
+      "path": "internal/telemetryapi/job_attempts.go",
+      "status": "M",
+      "sha256": "a0f2d8c992e62ac9046d2a65e66fad3b95def2aa13e8a6d26ade9f377ee9bd21"
+    },
+    {
+      "path": "internal/telemetryapi/replay_export.go",
+      "status": "M",
+      "sha256": "58d888631c26e9299a8eb2ce1e1ccba4068dfb544e0d0aecc043b98041c46818"
+    },
+    {
+      "path": "internal/telemetryapi/service.go",
+      "status": "M",
+      "sha256": "bec7bbef52c69e01ae05f607b923b111d2222a0563602135b42f24a6c8bc21d1"
+    },
+    {
+      "path": "packages/orchestra-sdk/biome.json",
+      "status": "A",
+      "sha256": "67c26ce927a193cfe86ea06045bfc05db646cb5103479dda2c2bdc062425b04b"
+    },
+    {
+      "path": "packages/orchestra-sdk/package-lock.json",
+      "status": "M",
+      "sha256": "94bf925a1918b898248de43a06a81774fdd9384a6bc3280b998e1e35426114d5"
+    },
+    {
+      "path": "packages/orchestra-sdk/package.json",
+      "status": "M",
+      "sha256": "b5d1e122f429e6dacc1f17087a6af49dc50867713636f058c11f10b6676ccb6d"
+    },
+    {
+      "path": "packages/orchestra-sdk/src/dpop.ts",
+      "status": "M",
+      "sha256": "c44aa9ea85094c61efa2da9f8df7a2f957dee073ff99c2ca62967bc1450eb47e"
+    },
+    {
+      "path": "packages/orchestra-sdk/src/errors.ts",
+      "status": "M",
+      "sha256": "611c0d65f92aa31aad0ec84f10c85c1931afc8800c105d33b28b1d8fc5928dcf"
+    },
+    {
+      "path": "packages/orchestra-sdk/src/index.ts",
+      "status": "M",
+      "sha256": "9a4f5c2e93e2112c487de8e7f85f2c7fdbfb504ca201b2aa0dafc7df6cc4503b"
+    },
+    {
+      "path": "packages/orchestra-sdk/src/mutate.ts",
+      "status": "M",
+      "sha256": "e5f0908b2ae08ab1a74b551e7e14c494e9c46a93668e86132f3b358a663b9c1b"
+    },
+    {
+      "path": "packages/orchestra-sdk/src/oauth.ts",
+      "status": "M",
+      "sha256": "161bcdf71a881dbfa7b12ae1ff0514995dd3a742cc5d3feda35902051cb9317a"
+    },
+    {
+      "path": "packages/orchestra-sdk/tests/dpop-writes-errors.test.mjs",
+      "status": "M",
+      "sha256": "13b428acc6229630fee99c5a805a44f639ed0bbe455ddc2260fb64488c168572"
+    },
+    {
+      "path": "packages/orchestra-sdk/tests/orchestra-sdk.test.mjs",
+      "status": "M",
+      "sha256": "b71185adcbbda557c962986f91975f8c0473d2d556175f0361aa0fd6a310774b"
+    },
+    {
+      "path": "packages/orchestra-sdk/tests/release-sdk-workflow.test.mjs",
+      "status": "M",
+      "sha256": "089de54a7e98f6ecdca53f0cb2fa0e71d1ee4790159a49f6ff9ca9e105ed4baa"
+    },
+    {
+      "path": "tools/check-file-budgets/ast_budgets.go",
+      "status": "M",
+      "sha256": "cb47cc96ed16ca03eca4fbdd896b67a821beb1105f301834946040e530492f72"
+    },
+    {
+      "path": "tools/check-file-budgets/baseline.json",
+      "status": "M",
+      "sha256": "50c6f7472b323ffa3b1e55d34077656e2bb5692e43f67fb8b76600166bcd4c09"
+    },
+    {
+      "path": "tools/check-file-budgets/main.go",
+      "status": "M",
+      "sha256": "f8068d7abd009a5d407ccc6e713ee5881dd7f8a3e01487bfde307712a30a218c"
+    },
+    {
+      "path": "tools/check-file-budgets/main_test.go",
+      "status": "M",
+      "sha256": "ebd42a8855b613a8a2cc19c3a6ac867e03961008f4be7e41d1fc617eaf412bed"
     }
   ],
   "proof_artifacts": [
