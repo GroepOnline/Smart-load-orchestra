@@ -29,7 +29,7 @@ func TestRemoteCacheBridgeRejectsPathTraversalOutputID(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	localDir := t.TempDir()
 	bridge, err := StartRemoteCacheBridge(context.Background(), RemoteCacheBridgeConfig{
-		SocketPath:           filepath.Join(t.TempDir(), "traversal.sock"),
+		SocketPath:           filepath.Join(shortSocketDir(t), "traversal.sock"),
 		LocalDir:             localDir,
 		AttemptID:            "att_traversal",
 		FenceToken:           1,
@@ -57,7 +57,7 @@ func TestRemoteCacheBridgeRejectsPathTraversalOutputID(t *testing.T) {
 }
 
 func TestRemoteCacheBridgeCloseDoesNotHangWithOpenClient(t *testing.T) {
-	sockPath := filepath.Join(t.TempDir(), "open-client.sock")
+	sockPath := filepath.Join(shortSocketDir(t), "open-client.sock")
 	bridge, err := StartRemoteCacheBridge(context.Background(), RemoteCacheBridgeConfig{
 		SocketPath:           sockPath,
 		LocalDir:             t.TempDir(),
@@ -96,7 +96,7 @@ func TestRemoteCacheBridgeCloseDoesNotHangWithOpenClient(t *testing.T) {
 }
 
 func TestStartRemoteCacheBridgeEnforcesSocketDirPermissions(t *testing.T) {
-	base := t.TempDir()
+	base := shortSocketDir(t)
 	looseDir := filepath.Join(base, "loose")
 	if err := os.MkdirAll(looseDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -152,7 +152,7 @@ func TestFormatGoCacheProgQuotesPathsWithSpaces(t *testing.T) {
 	cas := newMockRemoteCAS(t)
 	runnerBin := buildCacheProgHelperBinary(t)
 	modDir := writeSampleGoModule(t)
-	sockDir := filepath.Join(t.TempDir(), "dir with space")
+	sockDir := filepath.Join(shortSocketDir(t), "dir with space")
 	localDir := t.TempDir()
 	bridge, err := StartRemoteCacheBridge(context.Background(), RemoteCacheBridgeConfig{
 		SocketPath:           filepath.Join(sockDir, "cache prog.sock"),
@@ -182,7 +182,7 @@ func TestFormatGoCacheProgQuotesPathsWithSpaces(t *testing.T) {
 }
 
 func TestRunCacheProgClientReturnsWhenHostClosesWhileStdinOpen(t *testing.T) {
-	sockPath := filepath.Join(t.TempDir(), "host-close.sock")
+	sockPath := filepath.Join(shortSocketDir(t), "host-close.sock")
 	ln, err := net.Listen("unix", sockPath)
 	if err != nil {
 		t.Fatalf("listen unix: %v", err)

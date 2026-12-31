@@ -18,6 +18,19 @@ import (
 	"time"
 )
 
+// shortSocketDir creates a short temporary directory under /tmp (falling back to
+// t.TempDir()) so Unix domain socket paths stay well under Linux's 108-byte
+// sun_path limit even when CI sets TMPDIR to a long runner directory.
+func shortSocketDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "slo-cp-*")
+	if err != nil {
+		return t.TempDir()
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
 type mockRemoteCAS struct {
 	server   *httptest.Server
 	mu       sync.RWMutex
@@ -139,7 +152,7 @@ func TestRemoteCacheBridgeCrossNodeGoBuildHitsAndLocalFirst(t *testing.T) {
 	// Node A: cold local disk -> populates remote CAS.
 	nodeADir := t.TempDir()
 	bridgeA, err := StartRemoteCacheBridge(context.Background(), RemoteCacheBridgeConfig{
-		SocketPath:           filepath.Join(t.TempDir(), "a.sock"),
+		SocketPath:           filepath.Join(shortSocketDir(t), "a.sock"),
 		LocalDir:             nodeADir,
 		AttemptID:            "att_node_a",
 		FenceToken:           1,
@@ -160,7 +173,7 @@ func TestRemoteCacheBridgeCrossNodeGoBuildHitsAndLocalFirst(t *testing.T) {
 	// Node B: fresh empty local disk -> achieves repeatable remote cache hits.
 	nodeBDir := t.TempDir()
 	bridgeB, err := StartRemoteCacheBridge(context.Background(), RemoteCacheBridgeConfig{
-		SocketPath:           filepath.Join(t.TempDir(), "b.sock"),
+		SocketPath:           filepath.Join(shortSocketDir(t), "b.sock"),
 		LocalDir:             nodeBDir,
 		AttemptID:            "att_node_b",
 		FenceToken:           2,
@@ -212,7 +225,7 @@ func TestRemoteCacheBridgeFailOpenOnOutageAndTimeout(t *testing.T) {
 
 			localDir := t.TempDir()
 			bridge, err := StartRemoteCacheBridge(context.Background(), RemoteCacheBridgeConfig{
-				SocketPath:           filepath.Join(t.TempDir(), "fail.sock"),
+				SocketPath:           filepath.Join(shortSocketDir(t), "fail.sock"),
 				LocalDir:             localDir,
 				AttemptID:            "att_failopen",
 				FenceToken:           3,
@@ -247,7 +260,7 @@ func TestConcurrentAttemptsShareRemoteCASDespiteEphemeralLocalFallback(t *testin
 	if err != nil {
 		t.Fatalf("NewLocalCacheManager: %v", err)
 	}
-	ws1, ws2 := t.TempDir(), t.TempDir()
+	ws1, ws2 := shortSocketDir(t), shortSocketDir(t)
 	lease1, err := cacheMgr.Acquire("trusted", "src_shared", "shared", ws1)
 	if err != nil {
 		t.Fatalf("Acquire lease1: %v", err)
