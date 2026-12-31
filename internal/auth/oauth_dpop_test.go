@@ -527,3 +527,114 @@ func TestSessionTokenSourceDPoPFailClosedAndBearerCompat(t *testing.T) {
 		}
 	})
 }
+
+func TestResolveSessionDPoPSignerReturnsNilOnThumbprintMismatch(t *testing.T) {
+	keyA, err := GenerateDPoPKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyB, err := GenerateDPoPKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	jktA, _ := JWKThumbprint(keyA.Public())
+	encodedB, err := EncodeDPoPPrivateKey(keyB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pemB := writeTempDPoPKeyPEM(t, keyB)
+	store, err := NewFileCredentialStore(filepath.Join(t.TempDir(), "creds.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const issuer = "https://auth.example.test"
+
+	cases := []struct {
+		name  string
+		cfg   SessionTokenSourceConfig
+		creds *SessionCredentials
+	}{
+		{
+			name: "stored key mismatch",
+			cfg:  SessionTokenSourceConfig{Store: store, Key: issuer},
+			creds: &SessionCredentials{
+				Issuer: issuer, TokenType: "DPoP", DPoPPrivateKey: encodedB,
+				DPoPThumbprint: jktA, DPoPKeySource: DPoPKeySourceSession,
+			},
+		},
+		{
+			name: "explicit signer mismatch",
+			cfg:  SessionTokenSourceConfig{Store: store, Key: issuer, DPoPSigner: keyB},
+			creds: &SessionCredentials{
+				Issuer: issuer, TokenType: "DPoP", DPoPThumbprint: jktA,
+			},
+		},
+		{
+			name: "key file mismatch",
+			cfg:  SessionTokenSourceConfig{Store: store, Key: issuer, DPoPKeyFile: pemB},
+			creds: &SessionCredentials{
+				Issuer: issuer, TokenType: "DPoP", DPoPThumbprint: jktA, DPoPKeySource: DPoPKeySourceFile,
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ts, err := NewSessionTokenSource(tc.cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			signer, jkt, err := ts.resolveSessionDPoPSigner(tc.creds)
+			if err == nil || signer != nil || jkt != "" {
+				t.Fatalf("resolveSessionDPoPSigner() = (%v, %q, %v); want (nil, \"\", error)", signer, jkt, err)
+			}
+		})
+	}
+}
+
+func TestSessionTokenSourceRejectsBearerToDPoPRefreshUpgradeWithoutKey(t *testing.T) {
+	authSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/oauth/token" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"upgraded-dpop-tok","refresh_token":"rot-ref","token_type":"DPoP","expires_in":300,"scope":"control:read"}`))
+	}))
+	t.Cleanup(authSrv.Close)
+
+	store, err := NewFileCredentialStore(filepath.Join(t.TempDir(), "creds.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	expired := testNow.Add(-time.Minute)
+	initial := &SessionCredentials{
+		Issuer:       authSrv.URL,
+		ClientID:     "chef-cli",
+		AccessToken:  "old-bearer-tok",
+		RefreshToken: "ref-1",
+		TokenType:    "Bearer",
+		ExpiresAt:    expired,
+	}
+	if err := store.Save(context.Background(), authSrv.URL, initial); err != nil {
+		t.Fatal(err)
+	}
+	ts, err := NewSessionTokenSource(SessionTokenSourceConfig{
+		Store: store,
+		Key:   authSrv.URL,
+		Clock: func() time.Time { return testNow },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ts.Token(context.Background()); err == nil || !strings.Contains(err.Error(), "DPoP") {
+		t.Fatalf("Token() err = %v; want fail-closed DPoP refresh error", err)
+	}
+	persisted, err := store.Load(context.Background(), authSrv.URL)
+	if err != nil {
+		t.Fatalf("store.Load: %v", err)
+	}
+	if persisted.TokenType != "Bearer" || persisted.AccessToken != "old-bearer-tok" {
+		t.Fatalf("store was overwritten with broken credentials: %+v", persisted)
+	}
+}

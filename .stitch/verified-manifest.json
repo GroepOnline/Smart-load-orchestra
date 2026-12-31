@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "53379e39d2d790b5ce2c7da9e7270b0e346e8aba",
   "base_tree_sha": "bb315202ba9219fbfc2483fb51db5cee3b664e22",
-  "diff_digest_sha256": "ec65c3d1fd828515833fcee382d72e44d89fa14f8aa1337daba1128d5227bf51",
+  "diff_digest_sha256": "51674c925e6d92418920c92548396c6baee10f4c7010a7c1c20aa3d5dd3156fe",
   "checks": [
     "verify-gate"
   ],
@@ -60,12 +60,12 @@
     {
       "path": "internal/auth/oauth_dpop.go",
       "status": "A",
-      "sha256": "9534bb0c62c9fe116352d5bc86b1922726b86181d60d79eb9992486580ef04bf"
+      "sha256": "b5b9e2af93b8b3f36e934239b8cd7a9f83fd65e92ec19a87e06062633d0285e3"
     },
     {
       "path": "internal/auth/oauth_dpop_test.go",
       "status": "A",
-      "sha256": "1c5ce5a40c29ae3b48530e3f4917fb59eb6f51a2609967a5a903493a9c4246ad"
+      "sha256": "17678ea5f73723db7b99c53c89fdbf842b37790d9ba1e9110a6b7fc017f122ad"
     },
     {
       "path": "internal/auth/oauth_interactive.go",
@@ -75,7 +75,7 @@
     {
       "path": "internal/auth/session_tokensource.go",
       "status": "M",
-      "sha256": "7af018e3e3cb3a7832e6246f64274a9336b00d98ea8a7e6fcd5314fd7bcc7922"
+      "sha256": "cb6e6051f23a6462e0afb5a5d44abe8721d26f66fa3131a40c35f19a5a2c04ee"
     },
     {
       "path": "internal/auth/tokensource.go",

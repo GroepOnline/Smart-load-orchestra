@@ -173,9 +173,13 @@ func (s *SessionTokenSource) loadOrRefresh(ctx context.Context) (string, error) 
 		return "", errors.New("auth: stored session expired and has no refresh_token; run `chef-cli login`")
 	}
 
-	refreshed, err := s.refreshSession(ctx, current, signer)
+	refreshed, err := s.refreshSession(ctx, current, signer, thumbprint)
 	if err != nil {
 		return "", err
+	}
+	if !strings.EqualFold(refreshed.TokenType, "DPoP") {
+		signer = nil
+		thumbprint = ""
 	}
 	cachedCopy := *refreshed
 	nextRefreshAt := s.computeRefreshAt(s.clock(), refreshed.ExpiresAt)
@@ -279,7 +283,7 @@ type interactiveTokenResponse struct {
 	ErrorDescription string `json:"error_description"`
 }
 
-func (s *SessionTokenSource) refreshSession(ctx context.Context, current *SessionCredentials, signer crypto.Signer) (*SessionCredentials, error) {
+func (s *SessionTokenSource) refreshSession(ctx context.Context, current *SessionCredentials, signer crypto.Signer, thumbprint string) (*SessionCredentials, error) {
 	tokenURL, form, err := s.buildRefreshRequest(current)
 	if err != nil {
 		return nil, err
@@ -315,7 +319,7 @@ func (s *SessionTokenSource) refreshSession(ctx context.Context, current *Sessio
 	if err != nil {
 		return nil, err
 	}
-	return s.buildRefreshedCredentials(current, parsed), nil
+	return s.buildRefreshedCredentials(current, parsed, signer, thumbprint)
 }
 
 func (s *SessionTokenSource) buildRefreshRequest(current *SessionCredentials) (string, url.Values, error) {
@@ -344,7 +348,12 @@ func (s *SessionTokenSource) buildRefreshRequest(current *SessionCredentials) (s
 	return tokenURL, form, nil
 }
 
-func (s *SessionTokenSource) buildRefreshedCredentials(current *SessionCredentials, parsed *interactiveTokenResponse) *SessionCredentials {
+func (s *SessionTokenSource) buildRefreshedCredentials(
+	current *SessionCredentials,
+	parsed *interactiveTokenResponse,
+	signer crypto.Signer,
+	thumbprint string,
+) (*SessionCredentials, error) {
 	refreshTok := strings.TrimSpace(parsed.RefreshToken)
 	if refreshTok == "" {
 		refreshTok = current.RefreshToken
@@ -373,11 +382,17 @@ func (s *SessionTokenSource) buildRefreshedCredentials(current *SessionCredentia
 		Resource:     current.Resource,
 	}
 	if strings.EqualFold(tokenType, "DPoP") {
+		if signer == nil {
+			return nil, errors.New("auth: refresh token returned DPoP token_type without an active DPoP signing key; re-run 'chef-cli login'")
+		}
 		creds.DPoPPrivateKey = current.DPoPPrivateKey
 		creds.DPoPThumbprint = current.DPoPThumbprint
+		if creds.DPoPThumbprint == "" {
+			creds.DPoPThumbprint = thumbprint
+		}
 		creds.DPoPKeySource = current.DPoPKeySource
 	}
-	return creds
+	return creds, nil
 }
 
 // Invalidate marks the cached access token as stale when it matches staleToken.
