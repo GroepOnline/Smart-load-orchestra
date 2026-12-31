@@ -70,6 +70,7 @@ var commands = map[string]commandFunc{
 	"artifacts":           artifactsCmd,
 	"dlq":                 dlqCmd,
 	"webhook":             webhookCmd,
+	"ilb":                 ilbCmd,
 	"export-config":       fixedGetCmd("/v1/control/config/export"),
 	"import-config":       importConfigCmd,
 	"mcp":                 mcpCmd,
@@ -161,6 +162,7 @@ Commands:
   artifacts    List or download build artifacts (by attempt ID or --job)
   dlq          List dead-lettered webhook deliveries or replay them
   webhook      Test an outbound webhook destination with a signed webhook.ping
+  ilb          Inspect and manage ILB policy rollouts (status, shadow, canary, guardrails, promote, rollback)
   export-config  Export the control config bundle
   import-config  Import a config bundle with an ETag precondition
   mcp          Run a local stdio MCP server (--read-only, --doctor, --print-config)
