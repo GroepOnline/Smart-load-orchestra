@@ -3,12 +3,15 @@
 package metagate
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -27,8 +30,19 @@ func (e *ExitError) Error() string {
 
 // ResolveBinary resolves the meta-gate binary from envBin or PATH.
 func ResolveBinary(envBin string) (string, error) {
-	if binary := os.Getenv(envBin); binary != "" {
-		return binary, nil
+	if raw := os.Getenv(envBin); raw != "" {
+		if strings.ContainsAny(raw, "\x00\r\n") {
+			return "", fmt.Errorf("invalid %s=%q: contains control characters", envBin, raw)
+		}
+		cleaned := filepath.Clean(raw)
+		found, err := exec.LookPath(cleaned)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) || errors.Is(err, exec.ErrNotFound) {
+				return "", fmt.Errorf("run meta-gate (%s=%q): %w (install GroepOnline/chefgroep-meta-harness or set %s)", envBin, cleaned, err, envBin)
+			}
+			return "", fmt.Errorf("resolve meta-gate (%s=%q): %w (install GroepOnline/chefgroep-meta-harness or set %s)", envBin, cleaned, err, envBin)
+		}
+		return found, nil
 	}
 	found, err := exec.LookPath("meta-gate")
 	if err != nil {
@@ -102,16 +116,31 @@ func VerifyMinVersion(ctx context.Context, binary, envBin, envMinVersion, defaul
 	if err != nil {
 		return fmt.Errorf("invalid %s=%q: %w", envMinVersion, minRaw, err)
 	}
-	out, err := exec.CommandContext(ctx, binary, "--version").CombinedOutput()
-	if err != nil {
+	var stdout, stderr bytes.Buffer
+	cmd := exec.CommandContext(ctx, binary, "--version") //nolint:gosec // CLI probes operator-configured meta-gate binary without a shell
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("run meta-gate (%s=%q): %w (install GroepOnline/chefgroep-meta-harness or set %s)", envBin, binary, err, envBin)
 		}
-		return fmt.Errorf("check meta-gate version (%s --version): %w (output: %q; upgrade GroepOnline/chefgroep-meta-harness to >= %s)", binary, err, strings.TrimSpace(string(out)), minRaw)
+		diag := strings.TrimSpace(stderr.String())
+		if outStr := strings.TrimSpace(stdout.String()); outStr != "" {
+			if diag != "" {
+				diag = outStr + "\n" + diag
+			} else {
+				diag = outStr
+			}
+		}
+		return fmt.Errorf("check meta-gate version (%s --version): %w (output: %q; upgrade GroepOnline/chefgroep-meta-harness to >= %s)", binary, err, diag, minRaw)
 	}
-	gotVer, gotRaw, err := parseVersionOutput(string(out))
+	versionOut := stdout.String()
+	if strings.TrimSpace(versionOut) == "" {
+		versionOut = stderr.String()
+	}
+	gotVer, gotRaw, err := parseVersionOutput(versionOut)
 	if err != nil {
-		return fmt.Errorf("parse meta-gate version from %q: %w (upgrade GroepOnline/chefgroep-meta-harness to >= %s)", strings.TrimSpace(string(out)), err, minRaw)
+		return fmt.Errorf("parse meta-gate version from %q: %w (upgrade GroepOnline/chefgroep-meta-harness to >= %s)", strings.TrimSpace(versionOut), err, minRaw)
 	}
 	if compareSemver(gotVer, minVer) < 0 {
 		return fmt.Errorf("meta-gate %s is below minimum required %s (upgrade GroepOnline/chefgroep-meta-harness on this runner/host or set %s)", gotRaw, minRaw, envBin)
@@ -125,10 +154,33 @@ type semver struct {
 }
 
 func parseVersionOutput(raw string) (semver, string, error) {
-	for token := range strings.FieldsSeq(raw) {
-		v, err := parseSemver(token)
-		if err == nil {
-			return v, token, nil
+	var nonEmptyLines [][]string
+	for line := range strings.SplitSeq(raw, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		nonEmptyLines = append(nonEmptyLines, fields)
+		if strings.EqualFold(fields[0], "meta-gate") {
+			for _, token := range fields[1:] {
+				if v, err := parseSemver(token); err == nil {
+					return v, token, nil
+				}
+			}
+		}
+	}
+	for _, fields := range nonEmptyLines {
+		if len(fields) == 1 {
+			if v, err := parseSemver(fields[0]); err == nil {
+				return v, fields[0], nil
+			}
+		}
+	}
+	if len(nonEmptyLines) == 1 {
+		for _, token := range nonEmptyLines[0] {
+			if v, err := parseSemver(token); err == nil {
+				return v, token, nil
+			}
 		}
 	}
 	return semver{}, "", errors.New("no semantic version found")
@@ -171,11 +223,8 @@ func parseSemver(raw string) (semver, error) {
 
 func compareSemver(a, b semver) int {
 	for i := range a.core {
-		if a.core[i] < b.core[i] {
-			return -1
-		}
-		if a.core[i] > b.core[i] {
-			return 1
+		if c := cmp.Compare(a.core[i], b.core[i]); c != 0 {
+			return c
 		}
 	}
 	switch {
@@ -186,8 +235,54 @@ func compareSemver(a, b semver) int {
 	case b.pre == "":
 		return -1
 	default:
-		return strings.Compare(a.pre, b.pre)
+		return comparePrerelease(a.pre, b.pre)
 	}
+}
+
+func comparePrerelease(a, b string) int {
+	aParts := strings.Split(a, ".")
+	bParts := strings.Split(b, ".")
+	for i := 0; i < len(aParts) && i < len(bParts); i++ {
+		if aParts[i] == bParts[i] {
+			continue
+		}
+		aNum := isDigits(aParts[i])
+		bNum := isDigits(bParts[i])
+		switch {
+		case aNum && bNum:
+			if c := compareDigits(aParts[i], bParts[i]); c != 0 {
+				return c
+			}
+		case aNum:
+			return -1
+		case bNum:
+			return 1
+		default:
+			return strings.Compare(aParts[i], bParts[i])
+		}
+	}
+	return cmp.Compare(len(aParts), len(bParts))
+}
+
+func isDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := range len(s) {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func compareDigits(a, b string) int {
+	a = strings.TrimLeft(a, "0")
+	b = strings.TrimLeft(b, "0")
+	if c := cmp.Compare(len(a), len(b)); c != 0 {
+		return c
+	}
+	return strings.Compare(a, b)
 }
 
 // SignalExitCode maps a signal-terminated exec.ExitError to its POSIX 128+sig

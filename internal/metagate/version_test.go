@@ -86,6 +86,13 @@ func TestParseAndCompareSemver(t *testing.T) {
 		{"v0.7.10", "v0.7.10-rc.1", 1},
 		{"v0.7.10-alpha", "v0.7.10-beta", -1},
 		{"v0.7.10-rc.1", "v0.7.10-rc.1", 0},
+		{"v0.7.10-rc.2", "v0.7.10-rc.10", -1},
+		{"v0.7.10-rc.10", "v0.7.10-rc.2", 1},
+		{"v0.7.10-alpha.2", "v0.7.10-alpha.10", -1},
+		{"v0.7.10-1", "v0.7.10-alpha", -1},
+		{"v0.7.10-alpha", "v0.7.10-1", 1},
+		{"v0.7.10-alpha", "v0.7.10-alpha.1", -1},
+		{"v0.7.10-alpha.1", "v0.7.10-alpha", 1},
 		{"v0.7.11-rc.1", "v0.7.10", 1},
 	}
 	for _, tc := range comparisons {
@@ -132,6 +139,51 @@ func TestVerifyMinVersionErrors(t *testing.T) {
 			t.Fatalf("got %v; want check version error with output", err)
 		}
 	})
+
+	t.Run("ignores stderr warning version and checks stdout version", func(t *testing.T) {
+		t.Setenv(envMin, "")
+		bin := writeScript(t, "meta-gate", "echo 'warning: requires 2.0.0' >&2\necho 'meta-gate v0.7.9'\n")
+		err := VerifyMinVersion(ctx, bin, envBin, envMin, "v0.7.10")
+		if err == nil || !strings.Contains(err.Error(), "v0.7.9 is below minimum required v0.7.10") {
+			t.Fatalf("got %v; want outdated version rejection ignoring stderr warning", err)
+		}
+	})
+
+	t.Run("ignores earlier stdout warning line before meta-gate version line", func(t *testing.T) {
+		t.Setenv(envMin, "")
+		bin := writeScript(t, "meta-gate", "echo 'requires 2.0.0'\necho 'meta-gate v0.7.9'\n")
+		err := VerifyMinVersion(ctx, bin, envBin, envMin, "v0.7.10")
+		if err == nil || !strings.Contains(err.Error(), "v0.7.9 is below minimum required v0.7.10") {
+			t.Fatalf("got %v; want outdated version rejection ignoring earlier warning line", err)
+		}
+	})
+
+	t.Run("numeric prerelease ordering in VerifyMinVersion", func(t *testing.T) {
+		t.Setenv(envMin, "v0.7.10-rc.2")
+		newer := writeScript(t, "meta-gate", "echo 'meta-gate v0.7.10-rc.10'\n")
+		if err := VerifyMinVersion(ctx, newer, envBin, envMin, "v0.7.10"); err != nil {
+			t.Fatalf("expected v0.7.10-rc.10 >= v0.7.10-rc.2, got %v", err)
+		}
+
+		t.Setenv(envMin, "v0.7.10-rc.10")
+		older := writeScript(t, "meta-gate", "echo 'meta-gate v0.7.10-rc.2'\n")
+		err := VerifyMinVersion(ctx, older, envBin, envMin, "v0.7.10")
+		if err == nil || !strings.Contains(err.Error(), "v0.7.10-rc.2 is below minimum required v0.7.10-rc.10") {
+			t.Fatalf("got %v; want v0.7.10-rc.2 rejected below v0.7.10-rc.10", err)
+		}
+	})
+}
+
+func TestParseVersionOutput(t *testing.T) {
+	if _, raw, err := parseVersionOutput("v0.7.12\n"); err != nil || raw != "v0.7.12" {
+		t.Fatalf("bare version: got (%q, %v); want (v0.7.12, nil)", raw, err)
+	}
+	if _, raw, err := parseVersionOutput("custom-tool v0.7.12\n"); err != nil || raw != "v0.7.12" {
+		t.Fatalf("single-line tool version: got (%q, %v); want (v0.7.12, nil)", raw, err)
+	}
+	if _, _, err := parseVersionOutput("warning: requires 2.0.0\nno version here\n"); err == nil {
+		t.Fatal("multi-line warning without meta-gate line succeeded; want error")
+	}
 }
 
 func TestResolveBinaryAndRun(t *testing.T) {
@@ -195,6 +247,14 @@ func TestResolveBinaryAndRun(t *testing.T) {
 		err := Run(ctx, []string{"--version"}, envBin, envMin, "v0.7.10", nil, nil, nil)
 		if !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "install GroepOnline/chefgroep-meta-harness") {
 			t.Fatalf("got %v; want wrapped os.ErrNotExist", err)
+		}
+	})
+
+	t.Run("rejects control characters in envBin", func(t *testing.T) {
+		t.Setenv(envBin, "/usr/local/bin/meta-gate\n")
+		_, err := ResolveBinary(envBin)
+		if err == nil || !strings.Contains(err.Error(), "control characters") {
+			t.Fatalf("got %v; want control characters error", err)
 		}
 	})
 }
