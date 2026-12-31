@@ -127,18 +127,21 @@ func (s *eventTriggerService) DispatchInternalEventTriggers(ctx context.Context,
 			errs = append(errs, translateError(err))
 			continue
 		}
-		prefetchedJobs, err := s.prefetchJobsForInternalEvents(ctx, events)
+		prefetched, err := s.prefetchJobsForInternalEvents(ctx, events)
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		prefetchedHopDepths := s.computeJobTriggerHopDepthsBatch(ctx, prefetchedJobs)
+		var prefetchedHopDepths map[string]int
+		if prefetched != nil {
+			prefetchedHopDepths = s.computeJobTriggerHopDepthsBatch(ctx, prefetched.jobs)
+		}
 		for _, ev := range events {
 			if !isTriggerableInternalEvent(ev.Type) {
 				s.eventTriggerCursors.set(shard, ev.ID)
 				continue
 			}
-			res, err := s.evaluateInternalEventWithPrefetch(ctx, ev, prefetchedJobs, prefetchedHopDepths)
+			res, err := s.evaluateInternalEventWithPrefetch(ctx, ev, prefetched, prefetchedHopDepths)
 			admitted += len(res.AdmittedJobIDs)
 			if err != nil {
 				errs = append(errs, err)

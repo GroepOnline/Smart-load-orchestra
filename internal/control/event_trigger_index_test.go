@@ -2,7 +2,9 @@ package control
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 
@@ -17,6 +19,7 @@ type eventTriggerSpyStore struct {
 	triggerListCalls  int
 	triggerBatchCalls int
 	triggerPruneCalls int
+	loadJobsBatchErr  error
 }
 
 func newEventTriggerSpyStore(clock domain.Clock) *eventTriggerSpyStore {
@@ -31,6 +34,16 @@ func (s *eventTriggerSpyStore) resetEventTriggerCounts() {
 	s.triggerListCalls = 0
 	s.triggerBatchCalls = 0
 	s.triggerPruneCalls = 0
+}
+
+func (s *eventTriggerSpyStore) LoadJobsBatch(ctx context.Context, ids []string) ([]redisstore.LoadedEntity, error) {
+	s.etMu.Lock()
+	err := s.loadJobsBatchErr
+	s.etMu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	return s.batchLoadSpyStore.LoadJobsBatch(ctx, ids)
 }
 
 func (s *eventTriggerSpyStore) LoadEventsBatch(ctx context.Context, ids []string) ([]redisstore.LoadedEntity, error) {
@@ -307,4 +320,139 @@ func TestDispatchInternalEventTriggersBatchesJobsAndHopChains(t *testing.T) {
 	}
 	// Verify *redisstore.EntityStore still satisfies AuxStore.
 	var _ AuxStore = (*redisstore.EntityStore)(nil)
+}
+
+func seedInternalTriggerTestEnv(t *testing.T) (*Service, *eventTriggerSpyStore, *domain.ULIDGenerator, string, string, string) {
+	t.Helper()
+	svc, spy, clock, ids := newEventTriggerSpyService(t)
+	now := clock.Now().UTC()
+	poolID, _ := ids.NewEntityID(domain.KindPool)
+	sourceID, _ := ids.NewEntityID(domain.KindSource)
+	profileID, _ := ids.NewEntityID(domain.KindExecutionProfile)
+	polID, _ := ids.NewEntityID(domain.KindPlatformPolicy)
+	seedBatchEntity(t, spy.batchLoadSpyStore, domain.KindPool, domain.Pool{
+		ID: poolID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now, Name: "p",
+		Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},
+	})
+	seedBatchEntity(t, spy.batchLoadSpyStore, domain.KindSource, domain.Source{
+		ID: sourceID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now, TrustTier: "trusted", CronPriorityCap: 50,
+	})
+	seedBatchEntity(t, spy.batchLoadSpyStore, domain.KindExecutionProfile, domain.ExecutionProfile{
+		ID: profileID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		PreferredIsolationOrder: []string{"container"},
+		SpecsByIsolation:        map[string]map[string]any{"container": {"image": "alpine"}},
+		DefaultResources:        domain.Resources{CPUMillis: 1000, MemoryBytes: 1 << 20},
+		TimeoutSec:              60,
+		CachePolicy:             "none",
+	})
+	adtID, _ := ids.NewEntityID(domain.KindAdapterType)
+	if _, _, err := svc.CreateSystem(context.Background(), MutateOptions{IdempotencyKey: "seed-sys-" + t.Name()}, domain.System{
+		AdapterTypeID: adtID, PoolID: poolID, Tier: 1,
+		Resources:          domain.Resources{CPUMillis: 4000, MemoryBytes: 4 << 30},
+		SupportedIsolation: []string{"container"}, HandoffModes: []domain.HandoffMode{domain.HandoffJITEphemeral},
+		Capabilities: []string{}, Labels: []string{},
+		TrustPolicy: "trusted", MaxConcurrency: 4, Status: domain.SystemOnline,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	seedBatchEntity(t, spy.batchLoadSpyStore, domain.KindPlatformPolicy, domain.PlatformPolicy{
+		ID: polID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		HeartbeatIntervalMs: 5000, AcceptTTLMs: 20000, RunningLeaseTTLMs: 45000,
+		DispatchMode: domain.DispatchShadow, DedupePolicy: domain.DedupeNone,
+	})
+	tid, _ := ids.NewEntityID(domain.KindEventTrigger)
+	seedBatchEntity(t, spy.batchLoadSpyStore, domain.KindEventTrigger, domain.EventTrigger{
+		ID: tid, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		Name: "int-trg", TenantID: "tenant-a", Enabled: true,
+		EventSource: domain.EventTriggerSourceInternalEvent, EventTypes: []string{"job.failed"},
+		JobTemplate: domain.ScheduleJobTemplate{
+			TenantID: "tenant-a", PoolID: poolID, SourceID: sourceID, ProfileID: profileID,
+			Priority: 10, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1,
+		},
+	})
+	return svc, spy, ids, poolID, sourceID, profileID
+}
+
+func TestDispatchInternalEventTriggersIsolatesCorruptJobDecodeError(t *testing.T) {
+	svc, spy, ids, poolID, sourceID, profileID := seedInternalTriggerTestEnv(t)
+	ctx := context.Background()
+	now := svc.deps.Clock.Now().UTC()
+
+	goodJob1, _ := ids.NewEntityID(domain.KindJob)
+	corruptJob, _ := ids.NewEntityID(domain.KindJob)
+	goodJob2, _ := ids.NewEntityID(domain.KindJob)
+	for i, jid := range []string{goodJob1, goodJob2} {
+		seedBatchEntity(t, spy.batchLoadSpyStore, domain.KindJob, domain.Job{
+			ID: jid, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+			TenantID: "tenant-a", PoolID: poolID, SourceID: sourceID, ProfileID: profileID,
+			Priority: 10, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1,
+			IdempotencyKey: fmt.Sprintf("good-%d", i), State: domain.JobFailed,
+		})
+	}
+	spy.mu.Lock()
+	spy.entities[domain.KindJob][corruptJob] = memEntry{rev: 1, payload: []byte("{corrupt-json")}
+	spy.mu.Unlock()
+
+	for _, jid := range []string{goodJob1, corruptJob, goodJob2} {
+		evID, _ := ids.NewEntityID(domain.KindEvent)
+		if err := spy.Append(ctx, domain.Event{
+			ID: evID, Type: "attempt.completed", Shard: 0,
+			Data: map[string]any{"job_id": jid, "tenant_id": "tenant-a"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	admitted, err := svc.DispatchInternalEventTriggers(ctx, 20)
+	if err == nil || !strings.Contains(err.Error(), "decode job") {
+		t.Fatalf("expected corrupt job decode error, got %v", err)
+	}
+	if admitted != 2 {
+		t.Fatalf("expected 2 valid events in batch to dispatch despite 1 corrupt job, got %d", admitted)
+	}
+	// Cursor must have advanced past all 3 events; second pass is clean and idempotent.
+	admitted2, err2 := svc.DispatchInternalEventTriggers(ctx, 20)
+	if err2 != nil || admitted2 != 0 {
+		t.Fatalf("expected clean second pass after cursor advance, got admitted=%d err=%v", admitted2, err2)
+	}
+}
+
+func TestDispatchInternalEventTriggersRetriesTransientBatchLoadError(t *testing.T) {
+	svc, spy, ids, poolID, sourceID, profileID := seedInternalTriggerTestEnv(t)
+	ctx := context.Background()
+	now := svc.deps.Clock.Now().UTC()
+
+	goodJob, _ := ids.NewEntityID(domain.KindJob)
+	seedBatchEntity(t, spy.batchLoadSpyStore, domain.KindJob, domain.Job{
+		ID: goodJob, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		TenantID: "tenant-a", PoolID: poolID, SourceID: sourceID, ProfileID: profileID,
+		Priority: 10, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1,
+		IdempotencyKey: "transient-good", State: domain.JobFailed,
+	})
+	evID, _ := ids.NewEntityID(domain.KindEvent)
+	if err := spy.Append(ctx, domain.Event{
+		ID: evID, Type: "attempt.completed", Shard: 0,
+		Data: map[string]any{"job_id": goodJob, "tenant_id": "tenant-a"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	transientErr := errors.New("valkey cluster timeout")
+	spy.etMu.Lock()
+	spy.loadJobsBatchErr = transientErr
+	spy.etMu.Unlock()
+
+	admitted, err := svc.DispatchInternalEventTriggers(ctx, 20)
+	if !errors.Is(err, transientErr) || admitted != 0 {
+		t.Fatalf("expected transient batch error with 0 admitted, got admitted=%d err=%v", admitted, err)
+	}
+
+	spy.etMu.Lock()
+	spy.loadJobsBatchErr = nil
+	spy.etMu.Unlock()
+
+	admitted2, err2 := svc.DispatchInternalEventTriggers(ctx, 20)
+	if err2 != nil || admitted2 != 1 {
+		t.Fatalf("expected retry after transient error to admit 1 job, got admitted=%d err=%v", admitted2, err2)
+	}
 }

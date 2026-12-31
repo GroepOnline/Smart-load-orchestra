@@ -103,10 +103,17 @@ func (s *eventTriggerService) loadEventTriggerBatchPage(
 	return triggers, stale, nil
 }
 
+type prefetchedJobBatch struct {
+	jobs       map[string]*domain.Job
+	decodeErrs map[string]error
+}
+
 // prefetchJobsForInternalEvents collects unique valid job IDs referenced by
 // triggerable outbox events and loads them in bounded same-slot batches.
-// Map entries with a nil *domain.Job represent confirmed ErrNotFound records.
-func (s *eventTriggerService) prefetchJobsForInternalEvents(ctx context.Context, events []domain.Event) (map[string]*domain.Job, error) {
+// Map entries with a nil *domain.Job represent confirmed ErrNotFound records;
+// per-job JSON decode errors are isolated in decodeErrs so valid events in the
+// same shard batch still process and advance the cursor.
+func (s *eventTriggerService) prefetchJobsForInternalEvents(ctx context.Context, events []domain.Event) (*prefetchedJobBatch, error) {
 	seen := make(map[string]struct{}, len(events))
 	ids := make([]string, 0, len(events))
 	for _, ev := range events {
@@ -129,7 +136,7 @@ func (s *eventTriggerService) prefetchJobsForInternalEvents(ctx context.Context,
 	return s.loadJobsBatchMap(ctx, ids)
 }
 
-func (s *eventTriggerService) loadJobsBatchMap(ctx context.Context, ids []string) (map[string]*domain.Job, error) {
+func (s *eventTriggerService) loadJobsBatchMap(ctx context.Context, ids []string) (*prefetchedJobBatch, error) {
 	loaded, err := s.svc.deps.Aux.LoadJobsBatch(ctx, ids)
 	if err != nil {
 		return nil, translateError(err)
@@ -138,6 +145,7 @@ func (s *eventTriggerService) loadJobsBatchMap(ctx context.Context, ids []string
 		return nil, fmt.Errorf("control: unexpected batch job load count %d for %d ids", len(loaded), len(ids))
 	}
 	out := make(map[string]*domain.Job, len(ids))
+	var decodeErrs map[string]error
 	for _, entry := range loaded {
 		id := entry.ID
 		if !entry.Found {
@@ -146,11 +154,19 @@ func (s *eventTriggerService) loadJobsBatchMap(ctx context.Context, ids []string
 		}
 		var job domain.Job
 		if err := json.Unmarshal(entry.Payload, &job); err != nil {
-			return nil, fmt.Errorf("control: decode %s %q: %w", domain.KindJob, id, err)
+			if decodeErrs == nil {
+				decodeErrs = make(map[string]error)
+			}
+			decodeErrs[id] = unprocessable(
+				ErrCodeUnprocessable,
+				fmt.Sprintf("control: decode %s %q: %v", domain.KindJob, id, err),
+				err,
+			)
+			continue
 		}
 		out[id] = &job
 	}
-	return out, nil
+	return &prefetchedJobBatch{jobs: out, decodeErrs: decodeErrs}, nil
 }
 
 type triggerHopChain struct {
@@ -352,7 +368,7 @@ func decodeLoadedJobsIntoCache(ids []string, loaded []redisstore.LoadedEntity, c
 func (s *eventTriggerService) evaluateInternalEventWithPrefetch(
 	ctx context.Context,
 	ev domain.Event,
-	prefetchedJobs map[string]*domain.Job,
+	prefetched *prefetchedJobBatch,
 	prefetchedHopDepths map[string]int,
 ) (TriggerEvalResult, error) {
 	if ev.ID == "" || ev.Type == "" {
@@ -364,17 +380,22 @@ func (s *eventTriggerService) evaluateInternalEventWithPrefetch(
 	var additionalTypes []string
 	if jobID != "" && domain.ValidateEntityID(domain.KindJob, jobID) == nil {
 		var job *domain.Job
-		if prefetchedJobs != nil {
-			if cached, ok := prefetchedJobs[jobID]; ok {
+		if prefetched != nil {
+			if decodeErr, failed := prefetched.decodeErrs[jobID]; failed {
+				return TriggerEvalResult{}, decodeErr
+			}
+			if cached, ok := prefetched.jobs[jobID]; ok {
 				job = cached
 			}
-		}
-		if prefetchedJobs == nil {
+		} else {
 			loaded, err := s.loadJobsBatchMap(ctx, []string{jobID})
 			if err != nil {
 				return TriggerEvalResult{}, err
 			}
-			job = loaded[jobID]
+			if decodeErr, failed := loaded.decodeErrs[jobID]; failed {
+				return TriggerEvalResult{}, decodeErr
+			}
+			job = loaded.jobs[jobID]
 		}
 		if job != nil {
 			tenantID = job.TenantID
