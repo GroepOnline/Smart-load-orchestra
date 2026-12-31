@@ -242,3 +242,31 @@ func TestILBPolicyGoSDKContract(t *testing.T) {
 		t.Fatalf("expected 412, got %d body=%s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestILBPolicyMutationsRejectTrailingJSON(t *testing.T) {
+	stub := &stubILBPolicyService{status: controlsvc.ILBPolicyStatus{PolicyRevision: 4}, rev: 4}
+	handler := newTestStrictILBHandler(stub)
+	for _, tc := range []struct {
+		name   string
+		method string
+		path   string
+		body   string
+	}{
+		{name: "shadow", method: http.MethodPut, path: "/v1/control/policy/ilb/shadow", body: `{"policy":{}}{"extra":1}`},
+		{name: "canary", method: http.MethodPut, path: "/v1/control/policy/ilb/canary", body: `{"canary_weight_pct":10}{"extra":1}`},
+		{name: "guardrails", method: http.MethodPut, path: "/v1/control/policy/ilb/guardrails", body: `{"slo_guardrails":{"enabled":true}}{"extra":1}`},
+		{name: "promote", method: http.MethodPost, path: "/v1/control/policy/ilb/promote", body: `{"min_observations":10}{"extra":1}`},
+		{name: "rollback", method: http.MethodPost, path: "/v1/control/policy/ilb/rollback", body: `{}{"extra":1}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(tc.method, tc.path, bytes.NewBufferString(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("If-Match", `"rev-4"`)
+			handler.ServeHTTP(rec, req)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("%s: expected 400 for trailing JSON, got %d body=%s", tc.name, rec.Code, rec.Body.String())
+			}
+		})
+	}
+}

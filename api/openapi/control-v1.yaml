@@ -10576,6 +10576,7 @@ components:
         staged_at:
           type: string
           format: date-time
+          pattern: 'Z$'
         min_observations:
           type: integer
           format: int64
@@ -10642,6 +10643,7 @@ components:
         started_at:
           type: string
           format: date-time
+          pattern: 'Z$'
       required:
         - observations
         - errors
@@ -10663,6 +10665,7 @@ components:
         last_synced_at:
           type: string
           format: date-time
+          pattern: 'Z$'
         sync_source:
           type: string
         pubsub_connected:
@@ -10688,6 +10691,7 @@ components:
         promoted_at:
           type: string
           format: date-time
+          pattern: 'Z$'
         has_previous:
           type: boolean
         previous_digest:
@@ -10718,6 +10722,7 @@ components:
         last_rollback_at:
           type: string
           format: date-time
+          pattern: 'Z$'
         sync_status:
           $ref: '#/components/schemas/ILBSyncStatus'
       required:
