@@ -163,10 +163,11 @@ func BenchmarkDispatchInternalEventTriggersBatch(b *testing.B) {
 			b.Fatal(err)
 		}
 		events[i] = domain.Event{
-			ID:    evID,
-			Type:  "attempt.completed",
-			Shard: 0,
-			Data:  map[string]any{"job_id": childJobID, "tenant_id": tenantID},
+			ID:         evID,
+			Type:       "attempt.completed",
+			Provenance: domain.EventProvenanceInternal,
+			Shard:      0,
+			Data:       map[string]any{"job_id": childJobID, "tenant_id": tenantID},
 		}
 		if err := spy.Append(ctx, events[i]); err != nil {
 			b.Fatalf("Append(%d): %v", i, err)
