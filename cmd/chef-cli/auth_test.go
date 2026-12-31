@@ -19,21 +19,22 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	pkgauth "github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 )
 
 func isolateAuthEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv(envControlEndpoint, "")
 	t.Setenv(envAuthToken, "")
-	t.Setenv(auth.EnvAuthTokenURL, "")
-	t.Setenv(auth.EnvAuthClientID, "")
-	t.Setenv(auth.EnvAuthClientSecret, "")
-	t.Setenv(auth.EnvAuthClientSecretFile, "")
-	t.Setenv(auth.EnvAuthPrivateKeyFile, "")
-	t.Setenv(auth.EnvAuthPrivateKeyID, "")
-	t.Setenv(auth.EnvAuthMethod, "")
-	t.Setenv(auth.EnvAuthResource, "")
-	t.Setenv(auth.EnvAuthScope, "")
+	t.Setenv(pkgauth.EnvAuthTokenURL, "")
+	t.Setenv(pkgauth.EnvAuthClientID, "")
+	t.Setenv(pkgauth.EnvAuthClientSecret, "")
+	t.Setenv(pkgauth.EnvAuthClientSecretFile, "")
+	t.Setenv(pkgauth.EnvAuthPrivateKeyFile, "")
+	t.Setenv(pkgauth.EnvAuthPrivateKeyID, "")
+	t.Setenv(pkgauth.EnvAuthMethod, "")
+	t.Setenv(pkgauth.EnvAuthResource, "")
+	t.Setenv(pkgauth.EnvAuthScope, "")
 	t.Setenv(auth.EnvAuthCredentialHelper, "")
 	t.Setenv(auth.EnvAuthIssuer, "")
 	t.Setenv(auth.EnvAuthCredentialStore, "")
@@ -278,9 +279,9 @@ func TestCLITokenSourceResolutionPrecedence(t *testing.T) {
 	}
 
 	// Priority 1: CHEF_AUTH_TOKEN_URL beats everything
-	t.Setenv(auth.EnvAuthTokenURL, m2mSrv.URL+"/oauth/token")
-	t.Setenv(auth.EnvAuthClientID, "svc-cli")
-	t.Setenv(auth.EnvAuthClientSecret, "svc-secret")
+	t.Setenv(pkgauth.EnvAuthTokenURL, m2mSrv.URL+"/oauth/token")
+	t.Setenv(pkgauth.EnvAuthClientID, "svc-cli")
+	t.Setenv(pkgauth.EnvAuthClientSecret, "svc-secret")
 	ts, err = cliTokenSource(context.Background())
 	if err != nil {
 		t.Fatalf("priority 1 err: %v", err)

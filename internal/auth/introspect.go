@@ -16,6 +16,8 @@ import (
 	"time"
 
 	authgo "github.com/GroepOnline/chefgroep-auth/packages/auth-go"
+
+	pkgauth "github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 )
 
 const (
@@ -31,7 +33,7 @@ type IntrospectorConfig struct {
 	// URL is the introspection endpoint (Class-B CHEF_AUTH_INTROSPECT_URL).
 	URL string
 	// Client is the instrumented HTTP client from internal/httpclient.New.
-	Client Doer
+	Client pkgauth.Doer
 	// Timeout bounds one introspection call (Class-C policy, required > 0).
 	Timeout time.Duration
 	// MaxBodyBytes caps the response body (Class-C policy, required > 0).

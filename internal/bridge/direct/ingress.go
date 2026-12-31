@@ -13,7 +13,7 @@ import (
 	"time"
 
 	githubbridge "github.com/GroepOnline/Smart-load-orchestra/internal/github"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
+	"github.com/GroepOnline/Smart-load-orchestra/pkg/httpclient"
 )
 
 // webhookIngressResponse is the bounded response the ingress returns to the

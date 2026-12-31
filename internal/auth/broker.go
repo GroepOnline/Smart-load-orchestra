@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
+	"github.com/GroepOnline/Smart-load-orchestra/pkg/httpclient"
 	"github.com/golang-jwt/jwt/v5"
 )
 

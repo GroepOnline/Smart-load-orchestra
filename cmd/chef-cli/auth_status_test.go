@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	pkgauth "github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 )
 
 func TestAuthStatusModesAndRedaction(t *testing.T) {
@@ -158,8 +159,8 @@ func TestAuthStatusModesAndRedaction(t *testing.T) {
 func TestAuthStatusErrorsAndHints(t *testing.T) {
 	t.Run("invalid M2M env config", func(t *testing.T) {
 		isolateAuthEnv(t)
-		t.Setenv(auth.EnvAuthTokenURL, "https://auth.example.test/oauth/token")
-		t.Setenv(auth.EnvAuthClientSecret, "top-secret-client-secret")
+		t.Setenv(pkgauth.EnvAuthTokenURL, "https://auth.example.test/oauth/token")
+		t.Setenv(pkgauth.EnvAuthClientSecret, "top-secret-client-secret")
 
 		var jsonOut, textOut, errBuf bytes.Buffer
 		if err := run([]string{"auth", "status", "--json"}, strings.NewReader(""), &jsonOut, &errBuf); err != nil {

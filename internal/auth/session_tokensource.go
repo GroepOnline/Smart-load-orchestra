@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	pkgauth "github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 )
 
 // SessionTokenSourceConfig configures a SessionTokenSource backed by a
@@ -25,7 +27,7 @@ type SessionTokenSourceConfig struct {
 	Timeout     time.Duration
 	Component   string
 	Version     string
-	Client      Doer
+	Client      pkgauth.Doer
 	Clock       func() time.Time
 	Rand        io.Reader
 	DPoPKeyFile string
@@ -40,7 +42,7 @@ type SessionTokenSource struct {
 	key                string
 	refreshSkew        time.Duration
 	timeout            time.Duration
-	client             Doer
+	client             pkgauth.Doer
 	clock              func() time.Time
 	rng                io.Reader
 	dpopKeyFile        string
@@ -70,7 +72,7 @@ func NewSessionTokenSource(cfg SessionTokenSourceConfig) (*SessionTokenSource, e
 	if err != nil {
 		return nil, err
 	}
-	client, err := resolveTokenHTTPClient(OAuthTokenSourceConfig{
+	client, err := resolveTokenHTTPClient(pkgauth.OAuthTokenSourceConfig{
 		Client:    cfg.Client,
 		Component: cfg.Component,
 		Version:   cfg.Version,

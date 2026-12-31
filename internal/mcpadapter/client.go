@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	"github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 )
 
 // RemoteRequestConfig configures a RequestFunc that forwards MCP tool calls to

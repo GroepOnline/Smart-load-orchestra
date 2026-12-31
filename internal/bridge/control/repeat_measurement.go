@@ -15,7 +15,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/bridge/policy"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
+	"github.com/GroepOnline/Smart-load-orchestra/pkg/httpclient"
 )
 
 const controlledRepeatSchemaVersion = "controlled-shadow-repeat/v1"

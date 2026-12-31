@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	"github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 )
 
 func TestBridgeControlJSONWithPrivateKeyJWTAnd401Retry(t *testing.T) {

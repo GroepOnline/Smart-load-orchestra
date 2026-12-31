@@ -28,6 +28,7 @@ import (
 	"github.com/lestrrat-go/jwx/v4/jwt"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	pkgauth "github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/pkg/sdk"
 	"github.com/GroepOnline/Smart-load-orchestra/pkg/sdk/control"
 )
@@ -54,7 +55,7 @@ func newTestAuthFixture(t *testing.T) *testAuthFixture {
 	if err != nil {
 		t.Fatalf("generate dpop key: %v", err)
 	}
-	jkt, err := auth.JWKThumbprint(dpopKey.Public())
+	jkt, err := pkgauth.JWKThumbprint(dpopKey.Public())
 	if err != nil {
 		t.Fatalf("compute dpop jkt: %v", err)
 	}

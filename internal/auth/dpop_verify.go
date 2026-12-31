@@ -20,6 +20,8 @@ import (
 	"github.com/lestrrat-go/jwx/v4/jwk"
 	"github.com/lestrrat-go/jwx/v4/jws"
 	"github.com/lestrrat-go/jwx/v4/jwt"
+
+	pkgauth "github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 )
 
 // DPoPVerifierConfig configures server-side RFC 9449 DPoP proof verification.
@@ -61,7 +63,7 @@ func NewDPoPVerifier(cfg DPoPVerifierConfig) (*DPoPVerifier, error) {
 	}
 	var publicBase *url.URL
 	if trimmed := strings.TrimSpace(cfg.PublicBaseURL); trimmed != "" {
-		normalized, err := NormalizeDPoPHTU(trimmed)
+		normalized, err := pkgauth.NormalizeDPoPHTU(trimmed)
 		if err != nil {
 			return nil, fmt.Errorf("auth: invalid DPoP public base URL: %w", err)
 		}
@@ -94,7 +96,7 @@ func (v *DPoPVerifier) VerifyProof(r *http.Request, proof, accessToken, expected
 	if err != nil {
 		return fmt.Errorf("%w: signature verification failed", ErrInvalidDPoPProof)
 	}
-	thumbprint, err := JWKThumbprint(pubKey)
+	thumbprint, err := pkgauth.JWKThumbprint(pubKey)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidDPoPProof, err)
 	}
@@ -247,7 +249,7 @@ func (v *DPoPVerifier) verifyProofClaims(r *http.Request, tok jwt.Token, accessT
 	if !ok || ath == "" {
 		return "", fmt.Errorf("%w: missing ath claim", ErrInvalidDPoPProof)
 	}
-	expectedATH := AccessTokenHash(accessToken)
+	expectedATH := pkgauth.AccessTokenHash(accessToken)
 	if subtle.ConstantTimeCompare([]byte(ath), []byte(expectedATH)) != 1 {
 		return "", fmt.Errorf("%w: ath does not match access token", ErrInvalidDPoPProof)
 	}
@@ -263,7 +265,7 @@ func verifyDPoPMethodAndURL(v *DPoPVerifier, r *http.Request, tok jwt.Token) err
 	if !ok || strings.TrimSpace(rawHTU) == "" || strings.ContainsAny(rawHTU, "?#") {
 		return fmt.Errorf("%w: invalid htu claim", ErrInvalidDPoPProof)
 	}
-	proofHTU, err := NormalizeDPoPHTU(rawHTU)
+	proofHTU, err := pkgauth.NormalizeDPoPHTU(rawHTU)
 	if err != nil {
 		return fmt.Errorf("%w: invalid htu claim", ErrInvalidDPoPProof)
 	}
@@ -307,7 +309,7 @@ func (v *DPoPVerifier) canonicalRequestHTU(r *http.Request) (string, error) {
 	if host == "" {
 		return "", fmt.Errorf("request host is empty")
 	}
-	return NormalizeDPoPHTU(scheme + "://" + host + reqPath)
+	return pkgauth.NormalizeDPoPHTU(scheme + "://" + host + reqPath)
 }
 
 func normalizeWithPublicBase(base *url.URL, reqPath string) (string, error) {
@@ -319,7 +321,7 @@ func normalizeWithPublicBase(base *url.URL, reqPath string) (string, error) {
 		}
 		path = basePath + path
 	}
-	return NormalizeDPoPHTU(base.Scheme + "://" + base.Host + path)
+	return pkgauth.NormalizeDPoPHTU(base.Scheme + "://" + base.Host + path)
 }
 
 func directRequestScheme(r *http.Request) string {

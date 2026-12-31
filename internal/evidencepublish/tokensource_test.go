@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	"github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 )
 
 func TestAPIClientWithTokenSourceRecoversFrom401AndRedacts(t *testing.T) {

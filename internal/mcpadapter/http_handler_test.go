@@ -15,6 +15,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/authz"
+	pkgauth "github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 )
 
 type httpHandlerTestFixture struct {
@@ -31,7 +32,7 @@ func newHTTPHandlerTestFixture(t *testing.T) *httpHandlerTestFixture {
 	if err != nil {
 		t.Fatalf("generate key: %v", err)
 	}
-	jkt, err := auth.JWKThumbprint(priv.Public())
+	jkt, err := pkgauth.JWKThumbprint(priv.Public())
 	if err != nil {
 		t.Fatalf("JWKThumbprint: %v", err)
 	}
@@ -127,7 +128,7 @@ func newHTTPHandlerTestFixture(t *testing.T) *httpHandlerTestFixture {
 func (f *httpHandlerTestFixture) postDPoP(t *testing.T, body []byte) *httptest.ResponseRecorder {
 	t.Helper()
 	targetURL := "https://orchestra.chefgroep.online/mcp"
-	proof, err := auth.SignDPoPProof(f.priv, http.MethodPost, targetURL, f.validToken, "", time.Now().UTC(), rand.Reader)
+	proof, err := pkgauth.SignDPoPProof(f.priv, http.MethodPost, targetURL, f.validToken, "", time.Now().UTC(), rand.Reader)
 	if err != nil {
 		t.Fatalf("SignDPoPProof: %v", err)
 	}
@@ -211,7 +212,7 @@ func TestHTTPHandlerSecurityAndDPoP(t *testing.T) {
 
 	t.Run("DPoP POST /mcp succeeds for multi-call DAG tool without replaying DPoP, and replay fails closed", func(t *testing.T) {
 		targetURL := "https://orchestra.chefgroep.online/mcp"
-		proof, err := auth.SignDPoPProof(priv, http.MethodPost, targetURL, validToken, "", time.Now().UTC(), rand.Reader)
+		proof, err := pkgauth.SignDPoPProof(priv, http.MethodPost, targetURL, validToken, "", time.Now().UTC(), rand.Reader)
 		if err != nil {
 			t.Fatalf("SignDPoPProof: %v", err)
 		}

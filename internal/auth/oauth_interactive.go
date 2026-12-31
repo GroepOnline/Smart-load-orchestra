@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	pkgauth "github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 )
 
 const (
@@ -41,7 +43,7 @@ type InteractiveOAuthConfig struct {
 	Component      string
 	Version        string
 	Timeout        time.Duration
-	Client         Doer
+	Client         pkgauth.Doer
 	Clock          func() time.Time
 	Rand           io.Reader
 	Sleep          func(ctx context.Context, d time.Duration) error
@@ -91,7 +93,7 @@ func (c InteractiveOAuthConfig) normalized() (InteractiveOAuthConfig, error) {
 		}
 	}
 	if out.Client == nil {
-		client, err := resolveTokenHTTPClient(OAuthTokenSourceConfig{
+		client, err := resolveTokenHTTPClient(pkgauth.OAuthTokenSourceConfig{
 			Component: out.Component,
 			Version:   out.Version,
 		})

@@ -16,7 +16,7 @@ import (
 	"time"
 
 	ghapi "github.com/GroepOnline/Smart-load-orchestra/internal/github"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
+	"github.com/GroepOnline/Smart-load-orchestra/pkg/httpclient"
 )
 
 const (

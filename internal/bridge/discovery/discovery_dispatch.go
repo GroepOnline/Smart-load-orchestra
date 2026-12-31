@@ -9,7 +9,7 @@ import (
 	bridgepolicy "github.com/GroepOnline/Smart-load-orchestra/internal/bridge/policy"
 	bridgeworkflow "github.com/GroepOnline/Smart-load-orchestra/internal/bridge/workflow"
 	githubbridge "github.com/GroepOnline/Smart-load-orchestra/internal/github"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
+	"github.com/GroepOnline/Smart-load-orchestra/pkg/httpclient"
 	"io"
 	"os"
 	"strings"

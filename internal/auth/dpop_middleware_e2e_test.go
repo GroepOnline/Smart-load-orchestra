@@ -16,6 +16,8 @@ import (
 	"github.com/lestrrat-go/jwx/v4/jwa"
 	"github.com/lestrrat-go/jwx/v4/jws"
 	"github.com/lestrrat-go/jwx/v4/jwt"
+
+	pkgauth "github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 )
 
 func signBoundJWT(t *testing.T, c claimSet, jkt string) string {
@@ -45,7 +47,7 @@ func signBoundJWT(t *testing.T, c claimSet, jkt string) string {
 
 func TestMiddlewareDPoPChallengesAndErrors(t *testing.T) {
 	ecKey, edKey := generateTestDPoPKeys(t)
-	ecJKT, _ := JWKThumbprint(ecKey.Public())
+	ecJKT, _ := pkgauth.JWKThumbprint(ecKey.Public())
 
 	jwks := newJWKS(t, makeSet(t, testPublic, jwa.EdDSA(), testKID))
 	v := newTestVerifier(t, newSource(t, jwks.URL))
@@ -70,15 +72,15 @@ func TestMiddlewareDPoPChallengesAndErrors(t *testing.T) {
 	unboundTok := signToken(t, validClaims())
 	const targetURL = "https://orchestra.chefgroep.online/v1/control/pools"
 
-	validProof, err := SignDPoPProof(ecKey, http.MethodGet, targetURL, boundTok, "", testNow, rand.Reader)
+	validProof, err := pkgauth.SignDPoPProof(ecKey, http.MethodGet, targetURL, boundTok, "", testNow, rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wrongKeyProof, err := SignDPoPProof(edKey, http.MethodGet, targetURL, boundTok, "", testNow, rand.Reader)
+	wrongKeyProof, err := pkgauth.SignDPoPProof(edKey, http.MethodGet, targetURL, boundTok, "", testNow, rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	unboundProof, err := SignDPoPProof(ecKey, http.MethodGet, targetURL, unboundTok, "", testNow, rand.Reader)
+	unboundProof, err := pkgauth.SignDPoPProof(ecKey, http.MethodGet, targetURL, unboundTok, "", testNow, rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +220,7 @@ func TestDoWithAuthRetryEndToEndAcrossPlanes(t *testing.T) {
 		"EdDSA": edKey,
 	} {
 		t.Run(name, func(t *testing.T) {
-			jkt, err := JWKThumbprint(signer.Public())
+			jkt, err := pkgauth.JWKThumbprint(signer.Public())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -272,7 +274,7 @@ func TestDoWithAuthRetryEndToEndAcrossPlanes(t *testing.T) {
 			}))
 			t.Cleanup(tokenSrv.Close)
 
-			ts, err := NewOAuthTokenSource(OAuthTokenSourceConfig{
+			ts, err := pkgauth.NewOAuthTokenSource(pkgauth.OAuthTokenSourceConfig{
 				TokenURL:     tokenSrv.URL,
 				ClientID:     "client-1",
 				ClientSecret: "secret-1",
@@ -360,7 +362,7 @@ func TestDoWithAuthRetryEndToEndAcrossPlanes(t *testing.T) {
 
 			call := func(method, rawURL string) *http.Response {
 				t.Helper()
-				res, _, err := DoWithAuthRetry(context.Background(), ts, func(token string) (*http.Request, error) {
+				res, _, err := pkgauth.DoWithAuthRetry(context.Background(), ts, func(token string) (*http.Request, error) {
 					req, err := http.NewRequestWithContext(context.Background(), method, rawURL, nil)
 					if err != nil {
 						return nil, err
@@ -398,7 +400,7 @@ func TestDoWithAuthRetryEndToEndAcrossPlanes(t *testing.T) {
 			}
 
 			// Telemetry Plane behind simulated reverse proxy
-			res, _, err = DoWithAuthRetry(context.Background(), ts, func(token string) (*http.Request, error) {
+			res, _, err = pkgauth.DoWithAuthRetry(context.Background(), ts, func(token string) (*http.Request, error) {
 				req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://orchestra.chefgroep.online/v1/telemetry/events?limit=5", nil)
 				if err != nil {
 					return nil, err
@@ -417,7 +419,7 @@ func TestDoWithAuthRetryEndToEndAcrossPlanes(t *testing.T) {
 				return client.Do(fwdReq)
 			})
 			if err != nil {
-				t.Fatalf("telemetry proxied DoWithAuthRetry: %v", err)
+				t.Fatalf("telemetry proxied pkgauth.DoWithAuthRetry: %v", err)
 			}
 			_ = res.Body.Close()
 			if res.StatusCode != http.StatusOK {
