@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "a4baede0c683ea54b0cf85723a3b838e53bf72cd",
-  "base_tree_sha": "41f2dddf3eb5678526e180c75fe81eee59b95988",
-  "diff_digest_sha256": "b0f2dc73b4ff20f7a64ef71a46defd85898cd556a838eef84056fe8d36d05f4e",
+  "base_sha": "10ae46008d0c918e87131bf5952d81b1db387b22",
+  "base_tree_sha": "671700f04350fec2e0c17dda145138ae9aa8f9b0",
+  "diff_digest_sha256": "bc458ba1865174c4c48346463c1424cd60dd4ad758a11e1308f1c746a98ef83c",
   "checks": [
     "verify-gate"
   ],
@@ -115,17 +115,17 @@
     {
       "path": "internal/mcpadapter/tools_event_triggers.gen.go",
       "status": "A",
-      "sha256": "1ea432f71d62561ecb02d03b29ee5c9153b9212ae9419249ea46167e8af3a509"
+      "sha256": "1ad7d822633938c4d904284cd5b81a7cf26e6e2cced2f48277df313f2b618d2d"
     },
     {
       "path": "internal/mcpadapter/tools_jobs_dag.gen.go",
       "status": "A",
-      "sha256": "c644cea0a18af186f807a3e9899dc4e7e31aa7641d9664c6243e53580151ba9d"
+      "sha256": "c3da251c8fc004a22dee1fe3077c4d23afdfbf9960b77995a44baf05df29050f"
     },
     {
       "path": "internal/mcpadapter/tools_schedules_crud.gen.go",
       "status": "A",
-      "sha256": "8d34187b4a19bf76d6ba9a81e10579416308ef0c9080c92fa43468d9e4da5894"
+      "sha256": "7c5b789d152212e5d720456bfc471a7b4e483f7edf689a4d9456ba54017c5d44"
     },
     {
       "path": "internal/mcpadapter/tools_webhooks_crud.gen.go",
@@ -191,15 +191,15 @@
     },
     {
       "path": "internal/mcpadapter/tools_event_triggers.gen.go",
-      "sha256": "1ea432f71d62561ecb02d03b29ee5c9153b9212ae9419249ea46167e8af3a509"
+      "sha256": "1ad7d822633938c4d904284cd5b81a7cf26e6e2cced2f48277df313f2b618d2d"
     },
     {
       "path": "internal/mcpadapter/tools_jobs_dag.gen.go",
-      "sha256": "c644cea0a18af186f807a3e9899dc4e7e31aa7641d9664c6243e53580151ba9d"
+      "sha256": "c3da251c8fc004a22dee1fe3077c4d23afdfbf9960b77995a44baf05df29050f"
     },
     {
       "path": "internal/mcpadapter/tools_schedules_crud.gen.go",
-      "sha256": "8d34187b4a19bf76d6ba9a81e10579416308ef0c9080c92fa43468d9e4da5894"
+      "sha256": "7c5b789d152212e5d720456bfc471a7b4e483f7edf689a4d9456ba54017c5d44"
     },
     {
       "path": "internal/mcpadapter/tools_webhooks_crud.gen.go",

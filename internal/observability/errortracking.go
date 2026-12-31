@@ -20,6 +20,10 @@ import (
 // timeout are supplied by cmd/chef-server from environment variables so no
 // network deadline is hardcoded in this package.
 type ErrorTrackingConfig struct {
+	// Component identifies the calling binary for outbound HTTP User-Agent
+	// construction (chefgroep-exec-<component>/<version>). Defaults to
+	// "chef-server" when empty.
+	Component string
 	// DSN is the Sentry project DSN (SENTRY_DSN).
 	DSN string
 	// Environment is reported as the Sentry environment (SENTRY_ENVIRONMENT).
@@ -78,7 +82,11 @@ func NewErrorTracker(cfg ErrorTrackingConfig) (*ErrorTracker, error) {
 	if version == "" {
 		version = "dev"
 	}
-	uaClient, err := httpclient.New("chef-server", version, httpclient.WithoutCircuitBreaker())
+	component := strings.TrimSpace(cfg.Component)
+	if component == "" {
+		component = "chef-server"
+	}
+	uaClient, err := httpclient.New(component, version, httpclient.WithoutCircuitBreaker())
 	if err != nil {
 		return nil, fmt.Errorf("observability: Sentry HTTP client: %w", err)
 	}

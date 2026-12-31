@@ -77,7 +77,8 @@ func (s *eventTriggerService) EvaluateEventTriggers(ctx context.Context, input T
 			continue
 		}
 		baseKey := eventTriggerIdempotencyKey(trg.ID, input.EventID)
-		_, jobIDs, err := s.svc.admitWorkflowOrJob(ctx, trg.JobTemplate, trg.WorkflowTemplate, baseKey, false)
+		triggerCtx := buildEventTriggerContext(trg, input)
+		_, jobIDs, err := s.svc.admitWorkflowOrJobWithTrigger(ctx, trg.JobTemplate, trg.WorkflowTemplate, baseKey, false, triggerCtx, trg.TriggerContextBindings)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("trigger %s admission failed: %w", trg.ID, err))
 			continue
