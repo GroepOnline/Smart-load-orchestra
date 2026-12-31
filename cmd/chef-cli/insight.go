@@ -33,6 +33,7 @@ func (m *multiFlag) Set(value string) error {
 
 type summary struct {
 	DryRun    bool               `json:"dry_run"`
+	Connector string             `json:"connector,omitempty"`
 	Events    int                `json:"events"`
 	Insights  int                `json:"insights"`
 	Created   int                `json:"created"`
@@ -43,17 +44,29 @@ type summary struct {
 }
 
 type insightOptions struct {
-	inputs       multiFlag
-	repo         string
-	branch       string
-	apply        bool
-	label        string
-	labels       string
-	existingPath string
-	apiBase      string
-	tokenEnv     string
-	maxBytes     int64
-	timeout      time.Duration
+	inputs                multiFlag
+	connector             string
+	connectorConfig       string
+	repo                  string
+	branch                string
+	apply                 bool
+	label                 string
+	labels                string
+	existingPath          string
+	apiBase               string
+	endpoint              string
+	tokenEnv              string
+	tokenEnvExplicit      bool
+	authMode              string
+	linearTeamID          string
+	linearProjectID       string
+	composioToolkit       string
+	composioAction        string
+	composioCommentAction string
+	composioListAction    string
+	composioEntityID      string
+	maxBytes              int64
+	timeout               time.Duration
 }
 
 func parseInsightFlags(args []string, stderr io.Writer) (insightOptions, error) {
@@ -61,19 +74,35 @@ func parseInsightFlags(args []string, stderr io.Writer) (insightOptions, error) 
 	flags.SetOutput(stderr)
 	var opts insightOptions
 	flags.Var(&opts.inputs, "input", "error payload as <source>=<path>; repeatable, '-' reads stdin (default: auto stdin)")
-	flags.StringVar(&opts.repo, "repo", os.Getenv("GITHUB_REPOSITORY"), "repository as owner/name for links and issue creation")
+	flags.StringVar(&opts.connector, "connector", string(insight.ConnectorGitHub), "tracker connector: github, linear, or composio")
+	flags.StringVar(&opts.connectorConfig, "connector-config", "", "optional JSON file describing the tracker connector")
+	flags.StringVar(&opts.repo, "repo", os.Getenv("GITHUB_REPOSITORY"), "repository as owner/name for links and GitHub issue creation")
 	flags.StringVar(&opts.branch, "branch", "main", "default branch used in runbook links")
-	flags.BoolVar(&opts.apply, "apply", false, "create or comment on GitHub issues (default: dry run)")
+	flags.BoolVar(&opts.apply, "apply", false, "create or comment on tracker issues (default: dry run)")
 	flags.StringVar(&opts.label, "label", "insight:auto", "label used to find existing insight issues")
 	flags.StringVar(&opts.labels, "labels", "", "extra comma-separated labels for new issues")
 	flags.StringVar(&opts.existingPath, "existing", "", "optional JSON file with existing open issues for offline dedupe")
-	flags.StringVar(&opts.apiBase, "api-base", "https://api.github.com", "GitHub REST API base URL")
-	flags.StringVar(&opts.tokenEnv, "token-env", "GITHUB_TOKEN", "environment variable holding the GitHub token")
+	flags.StringVar(&opts.apiBase, "api-base", "https://api.github.com", "GitHub REST API base URL (legacy alias for --endpoint)")
+	flags.StringVar(&opts.endpoint, "endpoint", "", "tracker API endpoint URL (overrides connector default)")
+	flags.StringVar(&opts.tokenEnv, "token-env", "", "environment variable holding the tracker credential (default depends on --connector)")
+	flags.StringVar(&opts.authMode, "auth-mode", "", "connector auth mode: oauth2_bearer or api_key")
+	flags.StringVar(&opts.linearTeamID, "linear-team-id", "", "Linear team ID for --connector=linear")
+	flags.StringVar(&opts.linearProjectID, "linear-project-id", "", "optional Linear project ID for --connector=linear")
+	flags.StringVar(&opts.composioToolkit, "composio-toolkit", "", "Composio toolkit name for --connector=composio")
+	flags.StringVar(&opts.composioAction, "composio-action", "", "Composio action name for issue creation")
+	flags.StringVar(&opts.composioCommentAction, "composio-comment-action", "", "optional Composio action name for recurrence comments")
+	flags.StringVar(&opts.composioListAction, "composio-list-action", "", "optional Composio action name for listing existing items")
+	flags.StringVar(&opts.composioEntityID, "composio-entity-id", "", "optional Composio entity ID")
 	flags.Int64Var(&opts.maxBytes, "max-bytes", defaultMaxBytes, "maximum bytes read per input payload")
-	flags.DurationVar(&opts.timeout, "timeout", defaultAPITimeout, "GitHub API request timeout")
+	flags.DurationVar(&opts.timeout, "timeout", defaultAPITimeout, "tracker API request timeout")
 	if err := flags.Parse(args); err != nil {
 		return opts, err
 	}
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "token-env" {
+			opts.tokenEnvExplicit = true
+		}
+	})
 	if flags.NArg() != 0 {
 		return opts, fmt.Errorf("unexpected positional arguments: %s", strings.Join(flags.Args(), " "))
 	}
@@ -96,7 +125,11 @@ func insightCmd(ctx context.Context, args []string, stdin io.Reader, stdout, std
 	if err != nil {
 		return err
 	}
-	result := summary{DryRun: !opts.apply, Events: len(events), Insights: len(insights)}
+	kind, err := resolveConnectorKind(opts)
+	if err != nil {
+		return err
+	}
+	result := summary{DryRun: !opts.apply, Connector: string(kind), Events: len(events), Insights: len(insights)}
 	render := insight.RenderContext{RepoURL: repoURL(opts.repo), Branch: opts.branch}
 	if !opts.apply {
 		return planInsightDryRun(opts, insights, result, stdout, stderr)
@@ -123,19 +156,88 @@ func planInsightDryRun(opts insightOptions, insights []insight.Insight, result s
 	return writeSummary(stdout, stderr, result)
 }
 
+func resolveConnectorKind(opts insightOptions) (insight.ConnectorType, error) {
+	if strings.TrimSpace(opts.connectorConfig) != "" {
+		cfg, err := insight.LoadTrackerConfig(opts.connectorConfig)
+		if err != nil {
+			return "", err
+		}
+		return cfg.Type, nil
+	}
+	return insight.NormalizeConnectorType(opts.connector)
+}
+
+func buildTrackerConfig(opts insightOptions) (insight.TrackerConfig, error) {
+	var cfg insight.TrackerConfig
+	if strings.TrimSpace(opts.connectorConfig) != "" {
+		loaded, err := insight.LoadTrackerConfig(opts.connectorConfig)
+		if err != nil {
+			return cfg, err
+		}
+		cfg = loaded
+	} else {
+		kind, err := insight.NormalizeConnectorType(opts.connector)
+		if err != nil {
+			return cfg, err
+		}
+		cfg.Type = kind
+	}
+	if strings.TrimSpace(opts.endpoint) != "" {
+		cfg.Endpoint = strings.TrimSpace(opts.endpoint)
+	} else if cfg.Type == insight.ConnectorGitHub && strings.TrimSpace(cfg.Endpoint) == "" {
+		cfg.Endpoint = opts.apiBase
+	}
+	if strings.TrimSpace(opts.authMode) != "" {
+		cfg.AuthMode = insight.AuthMode(strings.TrimSpace(opts.authMode))
+	}
+	if strings.TrimSpace(opts.repo) != "" && cfg.Repo == "" {
+		cfg.Repo = strings.TrimSpace(opts.repo)
+	}
+	if strings.TrimSpace(opts.linearTeamID) != "" {
+		cfg.TeamID = strings.TrimSpace(opts.linearTeamID)
+	}
+	if strings.TrimSpace(opts.linearProjectID) != "" {
+		cfg.ProjectID = strings.TrimSpace(opts.linearProjectID)
+	}
+	if strings.TrimSpace(opts.composioToolkit) != "" {
+		cfg.Toolkit = strings.TrimSpace(opts.composioToolkit)
+	}
+	if strings.TrimSpace(opts.composioAction) != "" {
+		cfg.Action = strings.TrimSpace(opts.composioAction)
+	}
+	if strings.TrimSpace(opts.composioCommentAction) != "" {
+		cfg.CommentAction = strings.TrimSpace(opts.composioCommentAction)
+	}
+	if strings.TrimSpace(opts.composioListAction) != "" {
+		cfg.ListAction = strings.TrimSpace(opts.composioListAction)
+	}
+	if strings.TrimSpace(opts.composioEntityID) != "" {
+		cfg.EntityID = strings.TrimSpace(opts.composioEntityID)
+	}
+	if opts.tokenEnvExplicit && strings.TrimSpace(opts.tokenEnv) != "" {
+		cfg.TokenEnv = strings.TrimSpace(opts.tokenEnv)
+	}
+	if strings.TrimSpace(cfg.TokenEnv) == "" {
+		cfg.TokenEnv = insight.DefaultTokenEnv(cfg.Type)
+	}
+	cfg.Token = os.Getenv(cfg.TokenEnv)
+	if strings.TrimSpace(cfg.Token) == "" {
+		return cfg, fmt.Errorf("--apply requires a token in %s", cfg.TokenEnv)
+	}
+	cfg.Version = cliVersion()
+	cfg.Timeout = opts.timeout
+	return cfg, nil
+}
+
 func applyInsights(ctx context.Context, opts insightOptions, insights []insight.Insight, render insight.RenderContext, result summary, stdout, stderr io.Writer) error {
 	if len(insights) == 0 {
 		return writeSummary(stdout, stderr, result)
 	}
-	owner, name, err := splitRepo(opts.repo)
+	cfg, err := buildTrackerConfig(opts)
 	if err != nil {
 		return err
 	}
-	token := os.Getenv(opts.tokenEnv)
-	if strings.TrimSpace(token) == "" {
-		return fmt.Errorf("--apply requires a token in %s", opts.tokenEnv)
-	}
-	tracker, err := insight.NewGitHubTracker(opts.apiBase, token, owner, name, cliVersion(), opts.timeout)
+	tracker, err := insight.NewTracker(cfg)
 	if err != nil {
 		return err
 	}
@@ -147,6 +249,7 @@ func applyInsights(ctx context.Context, opts insightOptions, insights []insight.
 	if err != nil {
 		return err
 	}
+	result.Connector = string(cfg.Type)
 	result.Created = synced.Created
 	result.Commented = synced.Commented
 	result.Skipped = synced.Skipped

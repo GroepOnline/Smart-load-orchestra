@@ -15,11 +15,12 @@ const (
 	ActionSkip    = "skip"
 )
 
-// ExistingIssue is the subset of a GitHub issue needed for deduplication.
+// ExistingIssue is the subset of a tracker issue needed for deduplication.
 type ExistingIssue struct {
-	Number int    `json:"number"`
-	Title  string `json:"title"`
-	Body   string `json:"body"`
+	Number     int    `json:"number"`
+	ExternalID string `json:"external_id,omitempty"`
+	Title      string `json:"title"`
+	Body       string `json:"body"`
 }
 
 // Plan is one deterministic tracker decision for an aggregated insight.
@@ -28,6 +29,7 @@ type Plan struct {
 	Fingerprint string   `json:"fingerprint"`
 	Title       string   `json:"title"`
 	IssueNumber int      `json:"issue_number,omitempty"`
+	ExternalID  string   `json:"external_id,omitempty"`
 	NewEvidence []string `json:"new_evidence,omitempty"`
 	Labels      []string `json:"labels,omitempty"`
 }
@@ -65,6 +67,7 @@ func PlanAll(insights []Insight, existing []ExistingIssue) []Plan {
 				}
 			}
 			plan.IssueNumber = issue.Number
+			plan.ExternalID = issue.ExternalID
 			plan.Action = ActionComment
 			if len(plan.NewEvidence) == 0 {
 				plan.Action = ActionSkip
@@ -90,11 +93,18 @@ type SyncOptions struct {
 	Render      RenderContext
 }
 
+// externalIDResolver is optionally implemented by non-numeric issue trackers
+// (such as Linear or Composio) to surface provider-native identifiers in sync results.
+type externalIDResolver interface {
+	ExternalID(number int) string
+}
+
 // SyncItem reports one decision that Sync executed.
 type SyncItem struct {
 	Action      string `json:"action"`
 	Fingerprint string `json:"fingerprint"`
 	IssueNumber int    `json:"issue_number,omitempty"`
+	ExternalID  string `json:"external_id,omitempty"`
 	Evidence    int    `json:"evidence,omitempty"`
 }
 
@@ -130,11 +140,16 @@ func Sync(ctx context.Context, tracker IssueTracker, insights []Insight, opts Sy
 		}
 		index[fingerprint] = issue
 	}
+	resolver, _ := tracker.(externalIDResolver)
 	known := map[int]map[string]bool{}
 	for _, insight := range insights {
 		item := SyncItem{Fingerprint: insight.Fingerprint}
 		if issue, ok := index[insight.Fingerprint]; ok {
 			item.IssueNumber = issue.Number
+			item.ExternalID = issue.ExternalID
+			if item.ExternalID == "" && resolver != nil {
+				item.ExternalID = resolver.ExternalID(issue.Number)
+			}
 			fresh, err := freshEvidence(ctx, tracker, issue, insight, known)
 			if err != nil {
 				return result, err
@@ -161,12 +176,17 @@ func Sync(ctx context.Context, tracker IssueTracker, insights []Insight, opts Sy
 		if err != nil {
 			return result, fmt.Errorf("create insight issue: %w", err)
 		}
+		var extID string
+		if resolver != nil {
+			extID = resolver.ExternalID(number)
+		}
 		result.Created++
 		item.Action = ActionCreate
 		item.IssueNumber = number
+		item.ExternalID = extID
 		item.Evidence = len(insight.Evidence)
 		result.Items = append(result.Items, item)
-		index[insight.Fingerprint] = ExistingIssue{Number: number, Title: insight.Title()}
+		index[insight.Fingerprint] = ExistingIssue{Number: number, ExternalID: extID, Title: insight.Title()}
 		known[number] = evidenceSetFrom(insight.Evidence)
 	}
 	return result, nil

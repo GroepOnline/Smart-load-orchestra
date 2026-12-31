@@ -28,13 +28,40 @@ type WebhookAuth struct {
 	TokenRef               string          `json:"token_ref,omitempty"`
 }
 
+// WebhookConnectorKind identifies optional dynamic connector routing on a
+// WebhookDestination. Empty or "webhook" preserves Standard Webhooks v1 pass-through.
+type WebhookConnectorKind string
+
+const (
+	WebhookConnectorKindWebhook  WebhookConnectorKind = "webhook"
+	WebhookConnectorKindLinear   WebhookConnectorKind = "linear"
+	WebhookConnectorKindComposio WebhookConnectorKind = "composio"
+)
+
+// WebhookConnectorRoute configures optional dynamic payload routing for
+// outbound webhook deliveries targeting Linear or Composio workflows.
+// Credentials must always be supplied via WebhookAuth or SecretHeaders
+// (SecretRef identifiers), never inside routing templates.
+type WebhookConnectorRoute struct {
+	Kind          WebhookConnectorKind `json:"kind"`
+	Action        string               `json:"action,omitempty"`
+	TeamID        string               `json:"team_id,omitempty"`
+	ProjectID     string               `json:"project_id,omitempty"`
+	Toolkit       string               `json:"toolkit,omitempty"`
+	EntityID      string               `json:"entity_id,omitempty"`
+	TitleTemplate string               `json:"title_template,omitempty"`
+	BodyTemplate  string               `json:"body_template,omitempty"`
+	StaticInputs  map[string]string    `json:"static_inputs,omitempty"`
+}
+
 // WebhookDestination subscribes to event types (sub_).
 type WebhookDestination struct {
 	Envelope
-	Endpoint      string            `json:"endpoint"`
-	SecretRefs    []string          `json:"secret_refs"`
-	EventTypes    []string          `json:"event_types"`
-	Auth          *WebhookAuth      `json:"auth,omitempty"`
-	Headers       map[string]string `json:"headers,omitempty"`
-	SecretHeaders map[string]string `json:"secret_headers,omitempty"`
+	Endpoint      string                 `json:"endpoint"`
+	SecretRefs    []string               `json:"secret_refs"`
+	EventTypes    []string               `json:"event_types"`
+	Auth          *WebhookAuth           `json:"auth,omitempty"`
+	Headers       map[string]string      `json:"headers,omitempty"`
+	SecretHeaders map[string]string      `json:"secret_headers,omitempty"`
+	Connector     *WebhookConnectorRoute `json:"connector,omitempty"`
 }

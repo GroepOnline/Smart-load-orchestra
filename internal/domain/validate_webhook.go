@@ -13,7 +13,54 @@ const (
 	// MaxWebhookHeadersBytes bounds the combined header name and value bytes
 	// permitted on a WebhookDestination.
 	MaxWebhookHeadersBytes = 8192
+	// MaxWebhookConnectorStaticInputs bounds static input entries on a connector route.
+	MaxWebhookConnectorStaticInputs = 16
 )
+
+func validateWebhookConnector(kind EntityKind, c *WebhookConnectorRoute) error {
+	if c == nil {
+		return nil
+	}
+	for field, val := range map[string]string{
+		"connector.action":     c.Action,
+		"connector.team_id":    c.TeamID,
+		"connector.project_id": c.ProjectID,
+		"connector.toolkit":    c.Toolkit,
+		"connector.entity_id":  c.EntityID,
+	} {
+		if strings.ContainsAny(val, "\r\n") {
+			return invalid(kind, field, "must not contain CR or LF characters")
+		}
+	}
+	if len(c.StaticInputs) > MaxWebhookConnectorStaticInputs {
+		return invalid(kind, "connector.static_inputs", fmt.Sprintf("must not exceed %d entries", MaxWebhookConnectorStaticInputs))
+	}
+	for k := range c.StaticInputs {
+		lower := strings.ToLower(strings.TrimSpace(k))
+		if lower == "" {
+			return invalid(kind, "connector.static_inputs", "key must be non-empty")
+		}
+		if strings.Contains(lower, "token") || strings.Contains(lower, "secret") || strings.Contains(lower, "password") || strings.Contains(lower, "api_key") || strings.Contains(lower, "authorization") {
+			return invalid(kind, "connector.static_inputs", fmt.Sprintf("key %q must not carry raw credentials; use auth or secret_headers", k))
+		}
+	}
+	switch c.Kind {
+	case "", WebhookConnectorKindWebhook:
+		return nil
+	case WebhookConnectorKindLinear:
+		if strings.TrimSpace(c.TeamID) == "" {
+			return invalid(kind, "connector.team_id", "linear connector requires team_id")
+		}
+		return nil
+	case WebhookConnectorKindComposio:
+		if strings.TrimSpace(c.Action) == "" {
+			return invalid(kind, "connector.action", "composio connector requires action")
+		}
+		return nil
+	default:
+		return invalid(kind, "connector.kind", fmt.Sprintf("invalid value %q", c.Kind))
+	}
+}
 
 var reservedWebhookHeaders = map[string]struct{}{
 	"host":              {},
