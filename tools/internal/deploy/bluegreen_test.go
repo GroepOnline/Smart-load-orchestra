@@ -213,29 +213,35 @@ func TestProductionPromotionVerifiesStagingEvidenceAndSetsAdmissionTrue(t *testi
 	m := sampleManifest()
 	tmp := t.TempDir()
 	stagingReportPath := filepath.Join(tmp, "staging.json")
-	stagingReport := RolloutReport{
-		SchemaVersion:       RolloutReportSchemaVersion,
-		Kind:                RolloutReportKind,
-		Environment:         EnvStaging,
-		DispatchMode:        DispatchShadow,
-		Repository:          m.Repository,
-		Tag:                 m.Tag,
-		Version:             m.Version,
-		TargetSHA:           m.TargetSHA,
-		PreviousColor:       ColorBlue,
-		ActiveColor:         ColorGreen,
-		Images:              m.Images,
-		AttestationsChecked: true,
-		ZeroDowntimeCutover: true,
+
+	stagingDeployer := &BlueGreenDeployer{
+		Runner:   &fakeCommandRunner{activeColor: ColorBlue},
+		Prober:   &fakeHTTPProber{},
+		Verifier: okAttestationVerifier,
+		Sleep:    func(time.Duration) {},
+		Stderr:   &bytes.Buffer{},
 	}
-	if err := writeJSONFile(stagingReportPath, stagingReport); err != nil {
-		t.Fatalf("write staging report: %v", err)
+	if _, err := stagingDeployer.Rollout(context.Background(), RolloutConfig{
+		RepoRoot:         repoRootForTest(t),
+		Environment:      EnvStaging,
+		DispatchMode:     DispatchShadow,
+		SSHTarget:        "ubuntu@staging-host",
+		Manifest:         m,
+		OutputReportPath: stagingReportPath,
+		ProbeAttempts:    1,
+		ProbeInterval:    time.Millisecond,
+	}); err != nil {
+		t.Fatalf("live staging rollout failed: %v", err)
+	}
+	if err := VerifyStagingReportForPromotion(stagingReportPath, m); err != nil {
+		t.Fatalf("VerifyStagingReportForPromotion failed on live staging report: %v", err)
 	}
 
 	runner := &fakeCommandRunner{activeColor: ColorGreen}
+	prober := &fakeHTTPProber{}
 	deployer := &BlueGreenDeployer{
 		Runner:   runner,
-		Prober:   &fakeHTTPProber{},
+		Prober:   prober,
 		Verifier: okAttestationVerifier,
 		Sleep:    func(time.Duration) {},
 		Stderr:   &bytes.Buffer{},
@@ -256,8 +262,14 @@ func TestProductionPromotionVerifiesStagingEvidenceAndSetsAdmissionTrue(t *testi
 	if err != nil {
 		t.Fatalf("production promotion failed: %v", err)
 	}
-	if !report.ProductionAdmission || report.DispatchMode != DispatchActive || report.ActiveColor != ColorBlue {
+	if report.DryRun || !report.ZeroDowntimeCutover || !report.ProductionAdmission || report.DispatchMode != DispatchActive || report.ActiveColor != ColorBlue {
 		t.Errorf("unexpected production report: %+v", report)
+	}
+	if len(prober.called) != 3 {
+		t.Errorf("expected 3 live production probes, got %v", prober.called)
+	}
+	if err := VerifyProductionReport(prodReportPath, m); err != nil {
+		t.Fatalf("VerifyProductionReport failed on live production report: %v", err)
 	}
 }
 
@@ -280,14 +292,21 @@ func TestBlueGreenDryRunProberAndValidationEdgeCases(t *testing.T) {
 	deployer := &BlueGreenDeployer{Verifier: okAttestationVerifier}
 	outPath := filepath.Join(t.TempDir(), "dry-run.json")
 	report, err := deployer.Rollout(context.Background(), RolloutConfig{
-		RepoRoot:         repoRootForTest(t),
-		Environment:      EnvStaging,
-		Manifest:         sampleManifest(),
-		OutputReportPath: outPath,
-		DryRun:           true,
+		RepoRoot:            repoRootForTest(t),
+		Environment:         EnvStaging,
+		Manifest:            sampleManifest(),
+		OutputReportPath:    outPath,
+		DryRun:              true,
+		ProductionAdmission: true,
 	})
-	if err != nil || !report.DryRun || !report.ZeroDowntimeCutover {
-		t.Fatalf("dry-run rollout failed: report=%+v err=%v", report, err)
+	if err != nil {
+		t.Fatalf("dry-run rollout failed: %v", err)
+	}
+	if !report.DryRun || report.ZeroDowntimeCutover || report.ProductionAdmission || report.ActiveColor != "" || report.PreviousColor != "" {
+		t.Fatalf("dry-run must emit plan-only false flags and empty colors, got %+v", report)
+	}
+	if err := VerifyStagingReportForPromotion(outPath, sampleManifest()); err == nil || !strings.Contains(err.Error(), "dry-run") {
+		t.Errorf("expected dry-run staging report rejection, got %v", err)
 	}
 
 	if _, err := deployer.Rollout(context.Background(), RolloutConfig{
@@ -310,7 +329,183 @@ func TestBlueGreenDryRunProberAndValidationEdgeCases(t *testing.T) {
 	}); err == nil {
 		t.Error("expected error when ssh target missing in non-dry-run mode")
 	}
-	if err := verifyStagingReportForPromotion(outPath, ImageManifest{Tag: "v9.9.9"}); err == nil {
-		t.Error("expected error when staging report tag does not match manifest")
+	if _, err := deployer.Rollout(context.Background(), RolloutConfig{
+		Environment: EnvProduction,
+		Manifest:    sampleManifest(),
+		SSHTarget:   "ubuntu@prod-host",
+	}); err == nil || !strings.Contains(err.Error(), "staging verification report is required") {
+		t.Errorf("expected error when staging report missing for production, got %v", err)
+	}
+}
+
+func TestPromotionFourCaseDryLiveMatrix(t *testing.T) {
+	t.Parallel()
+	m := sampleManifest()
+	tmp := t.TempDir()
+	dryStagingPath := filepath.Join(tmp, "staging-dry.json")
+	liveStagingPath := filepath.Join(tmp, "staging-live.json")
+
+	dryStagingDeployer := &BlueGreenDeployer{Verifier: okAttestationVerifier}
+	dryStagingReport, err := dryStagingDeployer.Rollout(context.Background(), RolloutConfig{
+		RepoRoot:         repoRootForTest(t),
+		Environment:      EnvStaging,
+		Manifest:         m,
+		OutputReportPath: dryStagingPath,
+		DryRun:           true,
+	})
+	if err != nil || !dryStagingReport.DryRun || dryStagingReport.ZeroDowntimeCutover || dryStagingReport.ProductionAdmission {
+		t.Fatalf("dry staging rollout unexpected: report=%+v err=%v", dryStagingReport, err)
+	}
+
+	liveStagingDeployer := &BlueGreenDeployer{
+		Runner:   &fakeCommandRunner{activeColor: ColorBlue},
+		Prober:   &fakeHTTPProber{},
+		Verifier: okAttestationVerifier,
+		Sleep:    func(time.Duration) {},
+	}
+	if _, err := liveStagingDeployer.Rollout(context.Background(), RolloutConfig{
+		RepoRoot:         repoRootForTest(t),
+		Environment:      EnvStaging,
+		SSHTarget:        "ubuntu@staging-host",
+		Manifest:         m,
+		OutputReportPath: liveStagingPath,
+		ProbeAttempts:    1,
+		ProbeInterval:    time.Millisecond,
+	}); err != nil {
+		t.Fatalf("live staging rollout failed: %v", err)
+	}
+
+	// Case 1 & 2: dry staging rejects both dry and live production with zero SSH/probe calls.
+	for _, prodDry := range []bool{true, false} {
+		runner := &fakeCommandRunner{activeColor: ColorBlue}
+		prober := &fakeHTTPProber{}
+		d := &BlueGreenDeployer{Runner: runner, Prober: prober, Verifier: okAttestationVerifier, Sleep: func(time.Duration) {}}
+		_, err := d.Rollout(context.Background(), RolloutConfig{
+			RepoRoot:            repoRootForTest(t),
+			Environment:         EnvProduction,
+			DispatchMode:        DispatchActive,
+			SSHTarget:           "ubuntu@prod-host",
+			Manifest:            m,
+			StagingReportPath:   dryStagingPath,
+			DryRun:              prodDry,
+			ProductionAdmission: true,
+		})
+		if err == nil || !strings.Contains(err.Error(), "dry-run") {
+			t.Errorf("dry staging x prodDry=%t: want dry-run rejection, got %v", prodDry, err)
+		}
+		if len(runner.calls) != 0 || len(prober.called) != 0 {
+			t.Errorf("dry staging x prodDry=%t: must invoke no SSH/probes, got calls=%v probes=%v", prodDry, runner.calls, prober.called)
+		}
+	}
+
+	// Case 3: live staging + dry production emits plan-only false.
+	dryProdPath := filepath.Join(tmp, "prod-dry.json")
+	dryProdRunner := &fakeCommandRunner{activeColor: ColorBlue}
+	dryProdProber := &fakeHTTPProber{}
+	dryProdDeployer := &BlueGreenDeployer{Runner: dryProdRunner, Prober: dryProdProber, Verifier: okAttestationVerifier}
+	dryProdReport, err := dryProdDeployer.Rollout(context.Background(), RolloutConfig{
+		RepoRoot:            repoRootForTest(t),
+		Environment:         EnvProduction,
+		DispatchMode:        DispatchActive,
+		Manifest:            m,
+		StagingReportPath:   liveStagingPath,
+		OutputReportPath:    dryProdPath,
+		DryRun:              true,
+		ProductionAdmission: true,
+	})
+	if err != nil {
+		t.Fatalf("live staging x dry production failed: %v", err)
+	}
+	if !dryProdReport.DryRun || dryProdReport.ZeroDowntimeCutover || dryProdReport.ProductionAdmission {
+		t.Errorf("live staging x dry production must emit false admission/cutover, got %+v", dryProdReport)
+	}
+	if len(dryProdRunner.calls) != 0 || len(dryProdProber.called) != 0 {
+		t.Errorf("dry production must invoke no SSH/probes")
+	}
+	if err := VerifyProductionReport(dryProdPath, m); err == nil {
+		t.Error("VerifyProductionReport must reject dry-run production report")
+	}
+
+	// Case 4: live staging + missing production SSH target fails closed.
+	liveNoTargetDeployer := &BlueGreenDeployer{Verifier: okAttestationVerifier}
+	if _, err := liveNoTargetDeployer.Rollout(context.Background(), RolloutConfig{
+		RepoRoot:            repoRootForTest(t),
+		Environment:         EnvProduction,
+		DispatchMode:        DispatchActive,
+		Manifest:            m,
+		StagingReportPath:   liveStagingPath,
+		DryRun:              false,
+		ProductionAdmission: true,
+	}); err == nil || !strings.Contains(err.Error(), "ssh target is required") {
+		t.Errorf("live staging x missing prod target: want ssh target error, got %v", err)
+	}
+}
+
+func TestVerifyStagingReportRejectsMissingProbesAndIdentityMismatch(t *testing.T) {
+	t.Parallel()
+	m := sampleManifest()
+	tmp := t.TempDir()
+
+	valid := RolloutReport{
+		SchemaVersion:       RolloutReportSchemaVersion,
+		Kind:                RolloutReportKind,
+		Environment:         EnvStaging,
+		DispatchMode:        DispatchShadow,
+		Repository:          m.Repository,
+		Tag:                 m.Tag,
+		Version:             m.Version,
+		TargetSHA:           m.TargetSHA,
+		PreviousColor:       ColorBlue,
+		ActiveColor:         ColorGreen,
+		Images:              m.Images,
+		AttestationsChecked: true,
+		ZeroDowntimeCutover: true,
+		StandbyProbes: []ProbeResult{
+			{Name: "chef-server-readyz", URL: "http://127.0.0.1:18801/readyz", StatusCode: http.StatusOK, Passed: true},
+		},
+		PostCutoverProbes: []ProbeResult{
+			{Name: "live-cutover-readyz", URL: "http://127.0.0.1:18799/readyz", StatusCode: http.StatusOK, Passed: true},
+		},
+	}
+
+	cases := []struct {
+		name    string
+		mutate  func(*RolloutReport)
+		wantErr string
+	}{
+		{"dry-run flagged even with cutover true", func(r *RolloutReport) { r.DryRun = true }, "dry-run"},
+		{"missing standby probes", func(r *RolloutReport) { r.StandbyProbes = nil }, "standby readiness probe"},
+		{"missing post-cutover probes", func(r *RolloutReport) { r.PostCutoverProbes = nil }, "post-cutover readiness probe"},
+		{"failed standby probe", func(r *RolloutReport) { r.StandbyProbes[0].Passed = false }, "did not pass"},
+		{"mismatched tag", func(r *RolloutReport) { r.Tag = "v9.9.9" }, "release identity"},
+		{"mismatched target SHA", func(r *RolloutReport) { r.TargetSHA = strings.Repeat("9", 40) }, "release identity"},
+		{"mismatched digest", func(r *RolloutReport) {
+			imgs := make(map[string]ImageRef, len(r.Images))
+			for k, v := range r.Images {
+				imgs[k] = v
+			}
+			bad := imgs[ServiceServer]
+			bad.Digest = "sha256:" + strings.Repeat("0", 64)
+			imgs[ServiceServer] = bad
+			r.Images = imgs
+		}, "digest mismatch"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rep := valid
+			rep.StandbyProbes = append([]ProbeResult(nil), valid.StandbyProbes...)
+			rep.PostCutoverProbes = append([]ProbeResult(nil), valid.PostCutoverProbes...)
+			tc.mutate(&rep)
+			p := filepath.Join(tmp, strings.ReplaceAll(tc.name, " ", "_")+".json")
+			if err := writeJSONFile(p, rep); err != nil {
+				t.Fatalf("write report: %v", err)
+			}
+			err := VerifyStagingReportForPromotion(p, m)
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("VerifyStagingReportForPromotion=%v, want error containing %q", err, tc.wantErr)
+			}
+		})
 	}
 }

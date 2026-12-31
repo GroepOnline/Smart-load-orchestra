@@ -114,7 +114,7 @@ type RolloutReport struct {
 	ZeroDowntimeCutover bool                `json:"zero_downtime_cutover"`
 	RolledBack          bool                `json:"rolled_back"`
 	ProductionAdmission bool                `json:"production_admission"`
-	DryRun              bool                `json:"dry_run,omitempty"`
+	DryRun              bool                `json:"dry_run"`
 	StandbyProbes       []ProbeResult       `json:"standby_probes"`
 	PostCutoverProbes   []ProbeResult       `json:"post_cutover_probes"`
 }

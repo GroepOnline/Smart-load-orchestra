@@ -103,4 +103,81 @@ func TestDeployCLIAssembleManifestAndRenderEnv(t *testing.T) {
 	if rc != 2 || !strings.Contains(stderr.String(), "--staging-report is required") {
 		t.Fatalf("expected rc=2 requiring --staging-report, got rc=%d stderr=%s", rc, stderr.String())
 	}
+
+	manifest, err := deploy.LoadManifest(manifestPath)
+	if err != nil {
+		t.Fatalf("load manifest: %v", err)
+	}
+	dryStagingPath := filepath.Join(tmp, "staging-dry.json")
+	writeJSONReport(t, dryStagingPath, deploy.RolloutReport{
+		SchemaVersion:       deploy.RolloutReportSchemaVersion,
+		Kind:                deploy.RolloutReportKind,
+		Environment:         deploy.EnvStaging,
+		DispatchMode:        deploy.DispatchShadow,
+		Repository:          manifest.Repository,
+		Tag:                 manifest.Tag,
+		Version:             manifest.Version,
+		TargetSHA:           manifest.TargetSHA,
+		Images:              manifest.Images,
+		AttestationsChecked: true,
+		DryRun:              true,
+	})
+	stderr.Reset()
+	if rc := run([]string{"deploy", "verify-staging", "--manifest", manifestPath, "--staging-report", dryStagingPath}, strings.NewReader(""), &stdout, &stderr); rc != 1 || !strings.Contains(stderr.String(), "dry-run") {
+		t.Fatalf("verify-staging must reject dry-run report, got rc=%d stderr=%s", rc, stderr.String())
+	}
+
+	liveStagingPath := filepath.Join(tmp, "staging-live.json")
+	writeJSONReport(t, liveStagingPath, deploy.RolloutReport{
+		SchemaVersion:       deploy.RolloutReportSchemaVersion,
+		Kind:                deploy.RolloutReportKind,
+		Environment:         deploy.EnvStaging,
+		DispatchMode:        deploy.DispatchShadow,
+		Repository:          manifest.Repository,
+		Tag:                 manifest.Tag,
+		Version:             manifest.Version,
+		TargetSHA:           manifest.TargetSHA,
+		PreviousColor:       deploy.ColorBlue,
+		ActiveColor:         deploy.ColorGreen,
+		Images:              manifest.Images,
+		AttestationsChecked: true,
+		ZeroDowntimeCutover: true,
+		StandbyProbes:       []deploy.ProbeResult{{Name: "chef-server-readyz", URL: "http://127.0.0.1:18801/readyz", StatusCode: 200, Passed: true}},
+		PostCutoverProbes:   []deploy.ProbeResult{{Name: "live-cutover-readyz", URL: "http://127.0.0.1:18799/readyz", StatusCode: 200, Passed: true}},
+	})
+	stdout.Reset()
+	stderr.Reset()
+	if rc := run([]string{"deploy", "verify-staging", "--manifest", manifestPath, "--staging-report", liveStagingPath}, strings.NewReader(""), &stdout, &stderr); rc != 0 {
+		t.Fatalf("verify-staging failed on live report: rc=%d stderr=%s", rc, stderr.String())
+	}
+
+	dryProdPath := filepath.Join(tmp, "prod-dry.json")
+	writeJSONReport(t, dryProdPath, deploy.RolloutReport{
+		SchemaVersion:       deploy.RolloutReportSchemaVersion,
+		Kind:                deploy.RolloutReportKind,
+		Environment:         deploy.EnvProduction,
+		DispatchMode:        deploy.DispatchActive,
+		Repository:          manifest.Repository,
+		Tag:                 manifest.Tag,
+		Version:             manifest.Version,
+		TargetSHA:           manifest.TargetSHA,
+		Images:              manifest.Images,
+		AttestationsChecked: true,
+		DryRun:              true,
+	})
+	stderr.Reset()
+	if rc := run([]string{"deploy", "verify-production", "--manifest", manifestPath, "--report", dryProdPath}, strings.NewReader(""), &stdout, &stderr); rc != 1 || !strings.Contains(stderr.String(), "dry-run") {
+		t.Fatalf("verify-production must reject dry-run report, got rc=%d stderr=%s", rc, stderr.String())
+	}
+}
+
+func writeJSONReport(t *testing.T, path string, report deploy.RolloutReport) {
+	t.Helper()
+	raw, err := json.Marshal(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
 }

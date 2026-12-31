@@ -64,3 +64,63 @@ esac
 		})
 	}
 }
+
+func TestReleaseDeployWorkflowNoTargetFailsClosed(t *testing.T) {
+	t.Parallel()
+	wf := loadWorkflowMap(t, ".github/workflows/release.yml")
+	jobs := workflowJobs(t, wf)
+
+	stageScript := findStep(t, jobSteps(t, jobs["stage-m4-release"]), "Assemble manifest and execute staging blue-green rollout")["run"].(string)
+	tmp := t.TempDir()
+	stub := filepath.Join(tmp, "slo-tool")
+	writeExecutableFile(t, stub, []byte("#!/bin/bash\nset -euo pipefail\nexit 0\n"))
+	ghOut := filepath.Join(tmp, "github_output")
+	ghSummary := filepath.Join(tmp, "summary.md")
+
+	cmd := exec.Command("bash", "-eu", "-o", "pipefail", "-c", stageScript)
+	cmd.Dir = tmp
+	cmd.Env = append(os.Environ(),
+		"PATH="+tmp+":"+os.Getenv("PATH"),
+		"GITHUB_REPOSITORY=GroepOnline/Smart-load-orchestra",
+		"GITHUB_OUTPUT="+ghOut,
+		"GITHUB_STEP_SUMMARY="+ghSummary,
+		"TAG=v0.40.0-m4",
+		"VERSION=0.40.0-m4",
+		"TARGET=1111111111111111111111111111111111111111",
+		"LEGACY_RETRY=false",
+		"STAGING_SSH_TARGET=",
+		"STAGING_PROBE_HOST=",
+		"STAGING_LIVE_PROBE_URL=",
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("stage-m4-release dry-run plan failed: %v\n%s", err, out)
+	}
+	outBytes, err := os.ReadFile(ghOut)
+	if err != nil {
+		t.Fatalf("read GITHUB_OUTPUT: %v", err)
+	}
+	if strings.TrimSpace(string(outBytes)) != "staging_verified=false" {
+		t.Fatalf("stage-m4-release without target wrote %q, want staging_verified=false", string(outBytes))
+	}
+
+	prodScript := findStep(t, jobSteps(t, jobs["promote-production"]), "Promote attested images to production")["run"].(string)
+	prodCmd := exec.Command("bash", "-eu", "-o", "pipefail", "-c", prodScript)
+	prodCmd.Dir = tmp
+	prodCmd.Env = append(os.Environ(),
+		"PATH="+tmp+":"+os.Getenv("PATH"),
+		"GITHUB_REPOSITORY=GroepOnline/Smart-load-orchestra",
+		"GITHUB_STEP_SUMMARY="+ghSummary,
+		"LEGACY_RETRY=false",
+		"PROD_SSH_TARGET=",
+		"PROD_PROBE_HOST=",
+		"PROD_LIVE_PROBE_URL=",
+	)
+	prodOut, prodErr := prodCmd.CombinedOutput()
+	if prodErr == nil {
+		t.Fatalf("promote-production without target must fail closed; output:\n%s", prodOut)
+	}
+	if strings.Contains(string(prodOut), "production_admission=true") || !strings.Contains(string(prodOut), "production_admission=false") {
+		t.Fatalf("promote-production without target must report production_admission=false and never true; output:\n%s", prodOut)
+	}
+}

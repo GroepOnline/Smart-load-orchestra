@@ -923,6 +923,7 @@ jobs:
           fi
           slo-tool deploy verify-images "${verify_args[@]}"
 
+          staging_report="dist-staging/staging-verification.json"
           if [ -n "$STAGING_SSH_TARGET" ]; then
             rollout_args+=(--ssh-target "$STAGING_SSH_TARGET")
             if [ -n "$STAGING_PROBE_HOST" ]; then
@@ -931,11 +932,17 @@ jobs:
             if [ -n "$STAGING_LIVE_PROBE_URL" ]; then
               rollout_args+=(--live-probe-url "$STAGING_LIVE_PROBE_URL")
             fi
+            slo-tool deploy rollout "${rollout_args[@]}"
+            slo-tool deploy verify-staging \
+              --manifest "$manifest" \
+              --staging-report "$staging_report"
+            echo "staging_verified=true" >> "$GITHUB_OUTPUT"
           else
             rollout_args+=(--dry-run)
+            slo-tool deploy rollout "${rollout_args[@]}"
+            echo "STAGING_DEPLOY_TARGET is not configured; emitted dry-run staging plan only (staging_verified=false)"
+            echo "staging_verified=false" >> "$GITHUB_OUTPUT"
           fi
-          slo-tool deploy rollout "${rollout_args[@]}"
-          echo "staging_verified=true" >> "$GITHUB_OUTPUT"
 
       - name: Upload verified OCI manifest and staging report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -999,31 +1006,35 @@ jobs:
           PROD_LIVE_PROBE_URL: ${{ vars.PRODUCTION_LIVE_PROBE_URL }}
         run: |
           set -euo pipefail
+          if [ -z "$PROD_SSH_TARGET" ]; then
+            echo "PRODUCTION_DEPLOY_TARGET is not configured; refusing production admission without a live target (production_admission=false)" >&2
+            exit 1
+          fi
+          prod_report="dist-production/production-admission.json"
           promote_args=(
             --repo-root .
             --manifest dist-staging/oci-images-manifest.json
             --staging-report dist-staging/staging-verification.json
             --env production
             --dispatch-mode active
-            --output dist-production/production-admission.json
+            --ssh-target "$PROD_SSH_TARGET"
+            --output "$prod_report"
             --summary-file "$GITHUB_STEP_SUMMARY"
             --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release.yml"
           )
           if [ "$LEGACY_RETRY" = "true" ]; then
             promote_args+=(--allow-legacy-receipt)
           fi
-          if [ -n "$PROD_SSH_TARGET" ]; then
-            promote_args+=(--ssh-target "$PROD_SSH_TARGET")
-            if [ -n "$PROD_PROBE_HOST" ]; then
-              promote_args+=(--probe-host "$PROD_PROBE_HOST")
-            fi
-            if [ -n "$PROD_LIVE_PROBE_URL" ]; then
-              promote_args+=(--live-probe-url "$PROD_LIVE_PROBE_URL")
-            fi
-          else
-            promote_args+=(--dry-run)
+          if [ -n "$PROD_PROBE_HOST" ]; then
+            promote_args+=(--probe-host "$PROD_PROBE_HOST")
+          fi
+          if [ -n "$PROD_LIVE_PROBE_URL" ]; then
+            promote_args+=(--live-probe-url "$PROD_LIVE_PROBE_URL")
           fi
           slo-tool deploy promote "${promote_args[@]}"
+          slo-tool deploy verify-production \
+            --manifest dist-staging/oci-images-manifest.json \
+            --report "$prod_report"
           echo "Production promotion verified (production_admission=true)"
 
       - name: Upload production admission evidence

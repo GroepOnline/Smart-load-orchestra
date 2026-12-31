@@ -183,7 +183,20 @@ func TestDeployComposeDefinitionsAndRetiredDeployScript(t *testing.T) {
 		t.Errorf("promote-production if=%v", prodJob["if"])
 	}
 	prodStep := workflowStepByName(t, prodJob, "Promote attested images to production")
-	if run, _ := prodStep["run"].(string); !strings.Contains(run, `slo-tool deploy promote`) || !strings.Contains(run, `--dispatch-mode active`) || !strings.Contains(run, `production_admission=true`) {
-		t.Errorf("promote-production must run slo-tool deploy promote with active dispatch mode and record production_admission=true")
+	prodRun, _ := prodStep["run"].(string)
+	if !strings.Contains(prodRun, `slo-tool deploy promote`) || !strings.Contains(prodRun, `--dispatch-mode active`) || !strings.Contains(prodRun, `slo-tool deploy verify-production`) || !strings.Contains(prodRun, `production_admission=true`) {
+		t.Errorf("promote-production must run slo-tool deploy promote, verify-production, and record production_admission=true only after verification")
+	}
+	if strings.Contains(prodRun, `--dry-run`) || !strings.Contains(prodRun, `if [ -z "$PROD_SSH_TARGET" ]`) || !strings.Contains(prodRun, `production_admission=false`) {
+		t.Errorf("promote-production must fail closed without --dry-run when PROD_SSH_TARGET is empty")
+	}
+	stageJob, ok := jobs["stage-m4-release"].(map[string]any)
+	if !ok {
+		t.Fatal("release.yml missing stage-m4-release job")
+	}
+	stageStep := workflowStepByName(t, stageJob, "Assemble manifest and execute staging blue-green rollout")
+	stageRun, _ := stageStep["run"].(string)
+	if !strings.Contains(stageRun, `slo-tool deploy verify-staging`) || !strings.Contains(stageRun, `staging_verified=false`) {
+		t.Errorf("stage-m4-release must independently verify live staging report and emit staging_verified=false when target is missing")
 	}
 }

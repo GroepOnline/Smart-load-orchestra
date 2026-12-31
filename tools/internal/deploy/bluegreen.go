@@ -3,14 +3,12 @@ package deploy
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -123,8 +121,11 @@ func (d *BlueGreenDeployer) Rollout(ctx context.Context, cfg RolloutConfig) (Rol
 		}
 	}
 
-	if cfg.Environment == EnvProduction && cfg.StagingReportPath != "" {
-		if err := verifyStagingReportForPromotion(cfg.StagingReportPath, cfg.Manifest); err != nil {
+	if cfg.Environment == EnvProduction {
+		if strings.TrimSpace(cfg.StagingReportPath) == "" {
+			return RolloutReport{}, errors.New("staging verification report is required for production promotion")
+		}
+		if err := VerifyStagingReportForPromotion(cfg.StagingReportPath, cfg.Manifest); err != nil {
 			return RolloutReport{}, err
 		}
 	}
@@ -144,10 +145,8 @@ func (d *BlueGreenDeployer) Rollout(ctx context.Context, cfg RolloutConfig) (Rol
 	}
 
 	if cfg.DryRun {
-		report.PreviousColor = ColorBlue
-		report.ActiveColor = ColorGreen
-		report.ZeroDowntimeCutover = true
-		report.ProductionAdmission = cfg.ProductionAdmission
+		report.ZeroDowntimeCutover = false
+		report.ProductionAdmission = false
 		if err := finalizeReport(cfg, report); err != nil {
 			return report, err
 		}
@@ -225,7 +224,7 @@ func (d *BlueGreenDeployer) executeLiveCutover(
 
 	_ = d.stopColorStack(ctx, cfg.SSHTarget, profile, activeColor)
 	report.ZeroDowntimeCutover = true
-	report.ProductionAdmission = cfg.ProductionAdmission
+	report.ProductionAdmission = cfg.ProductionAdmission && profile.Name == EnvProduction
 	if err := finalizeReport(cfg, report); err != nil {
 		return report, err
 	}
@@ -249,29 +248,6 @@ func validateRolloutInputs(cfg RolloutConfig) (EnvironmentProfile, string, error
 		return EnvironmentProfile{}, "", err
 	}
 	return profile, mode, nil
-}
-
-func verifyStagingReportForPromotion(path string, manifest ImageManifest) error {
-	raw, err := os.ReadFile(path) //nolint:gosec // operator-provided staging verification report
-	if err != nil {
-		return fmt.Errorf("read staging verification report %q: %w", path, err)
-	}
-	var staging RolloutReport
-	if err := json.Unmarshal(raw, &staging); err != nil {
-		return fmt.Errorf("decode staging verification report %q: %w", path, err)
-	}
-	if staging.Environment != EnvStaging || !staging.AttestationsChecked || !staging.ZeroDowntimeCutover || staging.RolledBack {
-		return errors.New("staging verification report did not pass zero-downtime attested rollout")
-	}
-	if staging.Tag != manifest.Tag || !strings.EqualFold(staging.TargetSHA, manifest.TargetSHA) {
-		return fmt.Errorf("staging verification report (%s @ %s) does not match manifest (%s @ %s)", staging.Tag, staging.TargetSHA, manifest.Tag, manifest.TargetSHA)
-	}
-	for _, svc := range AllServices {
-		if staging.Images[svc].Digest != manifest.Images[svc].Digest {
-			return fmt.Errorf("staging digest mismatch for %s: %s != %s", svc, staging.Images[svc].Digest, manifest.Images[svc].Digest)
-		}
-	}
-	return nil
 }
 
 func (d *BlueGreenDeployer) detectActiveColor(ctx context.Context, target string, profile EnvironmentProfile) (string, error) {
@@ -413,47 +389,6 @@ func (d *BlueGreenDeployer) probeWithRetry(ctx context.Context, name, targetURL 
 		}
 	}
 	return last
-}
-
-func finalizeReport(cfg RolloutConfig, report RolloutReport) error {
-	if cfg.OutputReportPath != "" {
-		if err := writeJSONFile(cfg.OutputReportPath, report); err != nil {
-			return err
-		}
-	}
-	if cfg.SummaryPath != "" {
-		if err := appendMarkdownSummary(cfg.SummaryPath, report); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func appendMarkdownSummary(path string, r RolloutReport) error {
-	if dir := filepath.Dir(path); dir != "" && dir != "." {
-		if err := os.MkdirAll(dir, 0o750); err != nil {
-			return err
-		}
-	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "### Smart Load Orchestra Deployment Verification (`%s`)\n\n", r.Environment)
-	fmt.Fprintf(&b, "- **Tag / SHA:** `%s` (`%s`)\n", r.Tag, r.TargetSHA)
-	fmt.Fprintf(&b, "- **Dispatch mode:** `%s`\n", r.DispatchMode)
-	fmt.Fprintf(&b, "- **Blue-green cutover:** `%s` -> `%s` (zero-downtime: `%t`, rolled back: `%t`)\n", r.PreviousColor, r.ActiveColor, r.ZeroDowntimeCutover, r.RolledBack)
-	fmt.Fprintf(&b, "- **Production admission:** `%t`\n", r.ProductionAdmission)
-	fmt.Fprintf(&b, "- **Attested OCI images:**\n")
-	for _, svc := range AllServices {
-		ref := r.Images[svc]
-		fmt.Fprintf(&b, "  - `%s`: `%s`\n", svc, ref.PinnedRef())
-	}
-	b.WriteByte('\n')
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600) //nolint:gosec // GITHUB_STEP_SUMMARY path
-	if err != nil {
-		return err
-	}
-	defer func() { _ = f.Close() }()
-	_, err = f.WriteString(b.String())
-	return err
 }
 
 func (d *BlueGreenDeployer) runner() CommandRunner {

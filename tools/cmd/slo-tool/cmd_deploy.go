@@ -34,6 +34,10 @@ func runDeploy(args []string, stdout, stderr io.Writer) int {
 		return runDeployRollout(rest, false, stdout, stderr)
 	case "promote":
 		return runDeployRollout(rest, true, stdout, stderr)
+	case "verify-staging":
+		return runDeployVerifyReport(rest, deploy.EnvStaging, stdout, stderr)
+	case "verify-production":
+		return runDeployVerifyReport(rest, deploy.EnvProduction, stdout, stderr)
 	default:
 		_, _ = fmt.Fprintf(stderr, "deploy: unknown action %q\n", sub)
 		printDeployUsage(stderr)
@@ -50,6 +54,8 @@ func printDeployUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "  render-env         Render an environment Compose bundle (.env, users.acl, configs)")
 	_, _ = fmt.Fprintln(w, "  rollout            Execute a blue-green Compose rollout with readiness probes and rollback")
 	_, _ = fmt.Fprintln(w, "  promote            Promote verified staging digests to production with production_admission=true")
+	_, _ = fmt.Fprintln(w, "  verify-staging     Independently verify a live non-dry-run staging rollout report")
+	_, _ = fmt.Fprintln(w, "  verify-production  Independently verify a live non-dry-run production admission report")
 }
 
 func runDeployAssembleManifest(args []string, stdout, stderr io.Writer) int {
@@ -240,14 +246,49 @@ func runDeployRollout(args []string, promote bool, stdout, stderr io.Writer) int
 		OutputReportPath:    *outputReport,
 		SummaryPath:         *summaryPath,
 		DryRun:              *dryRun,
-		ProductionAdmission: promote,
+		ProductionAdmission: promote && !*dryRun,
 	})
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "%s: %v\n", cmdName, err)
 		return 1
 	}
-	_, _ = fmt.Fprintf(stdout, "%s complete: env=%s color=%s dispatch=%s production_admission=%t\n",
-		cmdName, report.Environment, report.ActiveColor, report.DispatchMode, report.ProductionAdmission)
+	_, _ = fmt.Fprintf(stdout, "%s complete: env=%s color=%s dispatch=%s dry_run=%t production_admission=%t\n",
+		cmdName, report.Environment, report.ActiveColor, report.DispatchMode, report.DryRun, report.ProductionAdmission)
+	return 0
+}
+
+func runDeployVerifyReport(args []string, env string, stdout, stderr io.Writer) int {
+	cmdName := "deploy verify-" + env
+	fs := newFlagSet(cmdName, stderr)
+	manifestPath := fs.String("manifest", "", "Path to canonical oci-images-manifest.json")
+	reportPath := fs.String("report", "", "Path to rollout verification report JSON")
+	stagingReportPath := fs.String("staging-report", "", "Alias for --report when verifying staging reports")
+	if rc, ok := parseFlags(fs, args); !ok {
+		return rc
+	}
+	resolvedReport := strings.TrimSpace(*reportPath)
+	if resolvedReport == "" {
+		resolvedReport = strings.TrimSpace(*stagingReportPath)
+	}
+	if strings.TrimSpace(*manifestPath) == "" || resolvedReport == "" {
+		_, _ = fmt.Fprintf(stderr, "%s: --manifest and --report are required\n", cmdName)
+		return 2
+	}
+	manifest, err := deploy.LoadManifest(*manifestPath)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "%s: %v\n", cmdName, err)
+		return 1
+	}
+	if env == deploy.EnvProduction {
+		err = deploy.VerifyProductionReport(resolvedReport, manifest)
+	} else {
+		err = deploy.VerifyStagingReportForPromotion(resolvedReport, manifest)
+	}
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "%s: %v\n", cmdName, err)
+		return 1
+	}
+	_, _ = fmt.Fprintf(stdout, "%s verified: env=%s tag=%s sha=%s\n", cmdName, env, manifest.Tag, manifest.TargetSHA)
 	return 0
 }
 
