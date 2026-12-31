@@ -76,3 +76,51 @@ func TestRenderConnectorPayloadAndSignedRequest(t *testing.T) {
 		t.Fatal("expected webhook-signature header over rendered connector payload")
 	}
 }
+
+func TestConnectorTemplateHelpers(t *testing.T) {
+	t.Parallel()
+
+	if got := cloneWebhookConnector(nil); got != nil {
+		t.Fatalf("expected nil clone, got %+v", got)
+	}
+	orig := &domain.WebhookConnectorTemplate{
+		Kind:      domain.WebhookConnectorKindComposio,
+		Action:    "LINEAR_CREATE_ISSUE",
+		Target:    map[string]string{"team_id": "t1"},
+		FieldMap:  map[string]string{"title": "{{data.title}}"},
+		DedupeKey: "k1",
+	}
+	cloned := cloneWebhookConnector(orig)
+	cloned.Target["team_id"] = "mutated"
+	cloned.FieldMap["title"] = "mutated"
+	if orig.Target["team_id"] != "t1" || orig.FieldMap["title"] != "{{data.title}}" {
+		t.Fatalf("clone mutated original: %+v", orig)
+	}
+
+	if got := string(rawOrEmptyObject(nil)); got != `{}` {
+		t.Fatalf("expected empty object for nil raw, got %s", got)
+	}
+	if got := string(rawOrEmptyObject([]byte(`{not-json`))); got != `{}` {
+		t.Fatalf("expected empty object for invalid json, got %s", got)
+	}
+	if got := string(rawOrEmptyObject([]byte(`{"ok":true}`))); got != `{"ok":true}` {
+		t.Fatalf("expected valid json preserved, got %s", got)
+	}
+
+	fields := flattenEventPayload("evt_2", "job.done", []byte(`{"id":"evt_2","type":"job.done","ok":true,"fail":false,"count":42,"nested":{"x":1},"data":{"retries":3,"active":true}}`))
+	if fields["event.ok"] != "true" || fields["event.fail"] != "false" || fields["event.count"] != "42" {
+		t.Fatalf("unexpected flattened scalars: %+v", fields)
+	}
+	if _, exists := fields["event.nested"]; exists {
+		t.Fatalf("expected non-scalar nested object skipped: %+v", fields)
+	}
+	if fields["data.retries"] != "3" || fields["data.active"] != "true" {
+		t.Fatalf("unexpected flattened data scalars: %+v", fields)
+	}
+	if got := renderTemplateString("unclosed {{data.retries", fields); got != "unclosed {{data.retries" {
+		t.Fatalf("expected unclosed template literal preserved, got %q", got)
+	}
+	if got := renderTemplateString("missing {{data.unknown}}!", fields); got != "missing !" {
+		t.Fatalf("expected missing key replaced with empty string, got %q", got)
+	}
+}
