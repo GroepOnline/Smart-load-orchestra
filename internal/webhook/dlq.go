@@ -31,9 +31,10 @@ type DeadLetter struct {
 	EventType     string
 	Payload       []byte
 	SecretRefs    []string
-	Auth          *domain.WebhookAuth `json:",omitempty"`
-	Headers       map[string]string   `json:",omitempty"`
-	SecretHeaders map[string]string   `json:",omitempty"`
+	Auth          *domain.WebhookAuth              `json:",omitempty"`
+	Headers       map[string]string                `json:",omitempty"`
+	SecretHeaders map[string]string                `json:",omitempty"`
+	Connector     *domain.WebhookConnectorTemplate `json:",omitempty"`
 	StatusCode    int
 	LastError     string
 	Attempts      int

@@ -61,7 +61,7 @@ func introspectorFromEnv(cfg controlPlaneFile, client pkgauth.Doer, denylist *au
 	if url == "" {
 		return nil, nil
 	}
-	clientID, clientSecret, authMethod, err := readIntrospectAuthFromEnv()
+	authEnv, err := auth.ReadIntrospectAuthConfigFromEnv()
 	if err != nil {
 		return nil, err
 	}
@@ -72,9 +72,13 @@ func introspectorFromEnv(cfg controlPlaneFile, client pkgauth.Doer, denylist *au
 		MaxBodyBytes:           cfg.Auth.IntrospectionMaxBodyBytes,
 		Audience:               cfg.Auth.Audience,
 		CompatibilityAudiences: cfg.Auth.CompatibilityAudiences,
-		ClientID:               clientID,
-		ClientSecret:           clientSecret,
-		AuthMethod:             authMethod,
+		ClientID:               authEnv.ClientID,
+		ClientSecret:           authEnv.ClientSecret,
+		AuthMethod:             authEnv.AuthMethod,
+		PrivateKeyPEM:          authEnv.PrivateKeyPEM,
+		KeyID:                  authEnv.KeyID,
+		AssertionAudience:      authEnv.AssertionAudience,
+		AssertionTTL:           authEnv.AssertionTTL,
 		Denylist:               denylist,
 	})
 }

@@ -1994,6 +1994,27 @@ func (e WebhookDestinationAuthMode) Valid() bool {
 	}
 }
 
+// Defines values for WebhookDestinationConnectorKind.
+const (
+	Composio WebhookDestinationConnectorKind = "composio"
+	Generic  WebhookDestinationConnectorKind = "generic"
+	Linear   WebhookDestinationConnectorKind = "linear"
+)
+
+// Valid indicates whether the value is a known member of the WebhookDestinationConnectorKind enum.
+func (e WebhookDestinationConnectorKind) Valid() bool {
+	switch e {
+	case Composio:
+		return true
+	case Generic:
+		return true
+	case Linear:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WebhookDestinationSchemaVersion.
 const (
 	WebhookDestinationSchemaVersionN10 WebhookDestinationSchemaVersion = "1.0"
@@ -3803,6 +3824,15 @@ type WebhookDestination struct {
 		TokenRef               *string                                       `json:"token_ref,omitempty"`
 		TokenUrl               *string                                       `json:"token_url,omitempty"`
 	} `json:"auth,omitempty"`
+
+	// Connector Optional declarative connector routing template for external workflow targets such as Linear or Composio.
+	Connector *struct {
+		Action    *string                         `json:"action,omitempty"`
+		DedupeKey *string                         `json:"dedupe_key,omitempty"`
+		FieldMap  *map[string]string              `json:"field_map,omitempty"`
+		Kind      WebhookDestinationConnectorKind `json:"kind"`
+		Target    *map[string]string              `json:"target,omitempty"`
+	} `json:"connector,omitempty"`
 	CreatedAt  time.Time `json:"created_at"`
 	Endpoint   string    `json:"endpoint"`
 	EventTypes []string  `json:"event_types"`
@@ -3824,6 +3854,9 @@ type WebhookDestinationAuthClientSecretAuthMethod string
 
 // WebhookDestinationAuthMode defines model for WebhookDestination.Auth.Mode.
 type WebhookDestinationAuthMode string
+
+// WebhookDestinationConnectorKind defines model for WebhookDestination.Connector.Kind.
+type WebhookDestinationConnectorKind string
 
 // WebhookDestinationSchemaVersion defines model for WebhookDestination.SchemaVersion.
 type WebhookDestinationSchemaVersion string
@@ -12132,53 +12165,6 @@ func NewBulkRetryJobsRequestWithBody(server string, params *BulkRetryJobsParams,
 		}
 
 		req.Header.Set("Idempotency-Key", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewDeleteJobRequest constructs an http.Request for the DeleteJob method
-func NewDeleteJobRequest(server string, id string, params *DeleteJobParams) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/jobs/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("If-Match", headerParam0)
 
 	}
 

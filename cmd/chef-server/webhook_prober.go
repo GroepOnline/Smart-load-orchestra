@@ -33,6 +33,7 @@ func (p *dispatcherWebhookProber) ProbeWebhook(ctx context.Context, sub domain.W
 		Auth:          sub.Auth,
 		Headers:       sub.Headers,
 		SecretHeaders: sub.SecretHeaders,
+		Connector:     sub.Connector,
 	})
 	out := controlsvc.WebhookProbeResult{
 		DeliveryID:      deliveryID,

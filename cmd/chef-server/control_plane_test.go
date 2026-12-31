@@ -1262,8 +1262,8 @@ func TestLifecycleWebhookStartupConfigAndFailClosed(t *testing.T) {
 		} {
 			t.Setenv("CHEF_AUTH_INTROSPECT_CLIENT_SECRET", "")
 			t.Setenv("CHEF_AUTH_INTROSPECT_CLIENT_SECRET_FILE", badPath)
-			if _, _, _, err := readIntrospectAuthFromEnv(); err == nil {
-				t.Fatalf("readIntrospectAuthFromEnv(%q): expected error, got nil", badPath)
+			if _, err := auth.ReadIntrospectAuthConfigFromEnv(); err == nil {
+				t.Fatalf("auth.ReadIntrospectAuthConfigFromEnv(%q): expected error, got nil", badPath)
 			}
 		}
 	})
