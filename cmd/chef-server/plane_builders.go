@@ -305,14 +305,7 @@ func applyNodePlaneRuntime(handlers *planeHandlers, runtime nodePlaneRuntime) {
 	}
 }
 
-func initValkeyRevocationMirror(
-	ctx context.Context,
-	cfg controlPlaneFile,
-	pin redisstore.SlotClientProvider,
-	denylist *auth.RevocationDenylist,
-	metrics *auth.RevocationMetrics,
-	logger *slog.Logger,
-) (auth.RevocationStore, *auth.RevocationSyncer, error) {
+func initValkeyRevocationMirror(ctx context.Context, cfg controlPlaneFile, pin redisstore.SlotClientProvider, denylist *auth.RevocationDenylist, metrics *auth.RevocationMetrics, logger *slog.Logger) (auth.RevocationStore, *auth.RevocationSyncer, error) {
 	if pin == nil {
 		return nil, nil, nil
 	}
@@ -347,11 +340,10 @@ func initValkeyRevocationMirror(
 func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, controlConfig, schemaDir string, pin redisstore.SlotClientProvider, logger *slog.Logger, bootstrapWrite controlPlaneBootstrapOptions, contracts ...offlineContract) (planeHandlers, error) {
 	denylist := auth.NewRevocationDenylist(auth.DefaultDenylistMaxEntries, nil)
 	revocationMetrics := auth.NewRevocationMetrics()
-	dpopMetrics := auth.NewDPoPReplayMetrics(planes...)
 	handlers := planeHandlers{
 		denylist:          denylist,
 		revocationMetrics: revocationMetrics,
-		dpopMetrics:       dpopMetrics,
+		dpopMetrics:       auth.NewDPoPReplayMetrics(planes...),
 		retentionMetrics:  observability.NewRetentionMetrics(),
 	}
 	ok := false
@@ -410,12 +402,7 @@ func attachRemoteTelemetryMCPForwarder(handlers *planeHandlers, cfg controlPlane
 	if handlers.controlScoped == nil || handlers.telemetryScoped != nil || handlers.telemetryMCPForwarder != nil {
 		return nil
 	}
-	fwd, err := mcpadapter.NewRemoteTelemetryRequestFuncFromEnv(mcpadapter.RemoteTelemetryEnvConfig{
-		EndpointURL: cfg.TelemetryPlaneURL,
-		TimeoutMS:   cfg.TelemetryPlaneTimeoutMS,
-		Component:   "server",
-		Version:     version,
-	})
+	fwd, err := mcpadapter.NewRemoteTelemetryRequestFuncFromEnv(mcpadapter.RemoteTelemetryEnvConfig{EndpointURL: cfg.TelemetryPlaneURL, TimeoutMS: cfg.TelemetryPlaneTimeoutMS, Component: "server", Version: version})
 	if err != nil {
 		return err
 	}
@@ -427,10 +414,7 @@ func attachControlMCPHandler(handlers *planeHandlers) error {
 	if handlers.controlScoped == nil || handlers.controlMCPAuth == nil {
 		return nil
 	}
-	srv := mcpadapter.NewServer(mcpadapter.ServerConfig{
-		Version: version,
-		Scopes:  handlers.controlScopes,
-	})
+	srv := mcpadapter.NewServer(mcpadapter.ServerConfig{Version: version, Scopes: handlers.controlScopes})
 	mcpHandler, err := mcpadapter.NewHTTPHandler(mcpadapter.HTTPConfig{
 		Server:              srv,
 		Authenticator:       handlers.controlMCPAuth,
