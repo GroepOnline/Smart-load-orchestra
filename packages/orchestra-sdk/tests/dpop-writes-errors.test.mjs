@@ -315,4 +315,37 @@ describe("@groeponline/orchestra-sdk DPoP, writes, and RFC 9457 errors", () => {
       assert.equal(typeof client[fnName], "function", `missing client method ${fnName} for ${op.operationId}`);
     }
   });
+
+  it("fails closed with orchestra_credential_unavailable when a DPoP token provider returns no proof", async () => {
+    let requests = 0;
+    const srv = await startServer((_req, res) => {
+      requests++;
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ items: [] }));
+    });
+
+    try {
+      const emptyProofProvider = Object.assign(async () => "tok-dpop-only", {
+        getTokenType: () => "DPoP",
+        signDPoPProof: async () => undefined,
+      });
+      const client = createOrchestraClient({
+        baseUrl: srv.baseUrl,
+        getAccessToken: emptyProofProvider,
+      });
+
+      await assert.rejects(
+        () => client.listPools(),
+        (err) => {
+          assert.ok(err instanceof OrchestraClientError);
+          assert.equal(err.code, "orchestra_credential_unavailable");
+          assert.equal(err.status, 503);
+          return true;
+        },
+      );
+      assert.equal(requests, 0);
+    } finally {
+      await srv.close();
+    }
+  });
 });

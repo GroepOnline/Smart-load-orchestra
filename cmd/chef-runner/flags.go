@@ -6,15 +6,8 @@ import (
 )
 
 type oauthFlags struct {
-	tokenURL         *string
-	clientID         *string
-	clientSecretFile *string
-	privateKeyFile   *string
-	privateKeyID     *string
-	dpopKeyFile      *string
-	authMethod       *string
-	resource         *string
-	scope            *string
+	tokenURL, clientID, clientSecretFile, privateKeyFile, privateKeyID *string
+	dpopKeyFile, authMethod, resource, scope                           *string
 }
 
 func registerOAuthFlags(fs *flag.FlagSet) oauthFlags {
@@ -32,45 +25,23 @@ func registerOAuthFlags(fs *flag.FlagSet) oauthFlags {
 }
 
 type derivationFlags struct {
-	deriveJobCommand       *bool
-	workspaceRoot          *string
-	gitBaseURL             *string
-	gitMirrorRoot          *string
-	gitCAFile              *string
-	repoMaterializeMS      *int64
-	toolchainProbeMS       *int64
-	execEnvAllow           *string
-	sandboxIsolation       *string
-	sandboxCgroupRoot      *string
-	sandboxPidsMax         *int64
-	sandboxNetworkIsolated *bool
-	sandboxToolchainRoots  *string
-	localCacheRoot         *string
-	localCacheQuotaBytes   *int64
+	deriveJobCommand, sandboxNetworkIsolated            *bool
+	workspaceRoot, gitBaseURL, gitMirrorRoot, gitCAFile *string
+	execEnvAllow, sandboxIsolation, sandboxCgroupRoot   *string
+	sandboxToolchainRoots, localCacheRoot               *string
+	repoMaterializeMS, toolchainProbeMS, sandboxPidsMax *int64
+	localCacheQuotaBytes                                *int64
 }
 
 type timerFlags struct {
-	timersJSON        *string
-	timersFile        *string
-	hbMS              *int64
-	acceptMS          *int64
-	runningMS         *int64
-	reaperMS          *int64
-	failoverMS        *int64
-	marginMS          *int64
-	outputDrainMS     *int64
-	bufferBytes       *int64
-	nodeResponseBytes *int64
+	timersJSON, timersFile                                    *string
+	hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS *int64
+	outputDrainMS, bufferBytes, nodeResponseBytes             *int64
 }
 
 type nodeFlags struct {
-	nodeEndpoints  *string
-	systemID       *string
-	tokenFile      *string
-	cpuMillis      *int64
-	memoryBytes    *int64
-	diskBytes      *int64
-	availableSlots *int64
+	nodeEndpoints, systemID, tokenFile                *string
+	cpuMillis, memoryBytes, diskBytes, availableSlots *int64
 }
 
 type runnerFlags struct {

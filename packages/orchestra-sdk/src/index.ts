@@ -275,11 +275,25 @@ export function createOrchestraClient(options: OrchestraClientOptions = {}): Orc
       return { authorization: `DPoP ${token}`, dpopProof: proof };
     }
     const tokenType = tokenProvider.getTokenType?.();
-    if (tokenType && tokenType.toLowerCase() === "dpop" && tokenProvider.signDPoPProof) {
-      const proof = await tokenProvider.signDPoPProof(method, fullUrl, token, nonce);
-      if (proof) {
-        return { authorization: `DPoP ${token}`, dpopProof: proof };
+    if (tokenType && tokenType.toLowerCase() === "dpop") {
+      if (!tokenProvider.signDPoPProof) {
+        throw new OrchestraClientError("orchestra_credential_unavailable", 503);
       }
+      let proof: unknown;
+      try {
+        proof = await tokenProvider.signDPoPProof(method, fullUrl, token, nonce);
+      } catch (error) {
+        if (error instanceof OrchestraClientError) throw error;
+        const msg =
+          error instanceof Error
+            ? redactAllValues(error.message, getAccessToken?.redact, token)
+            : "orchestra_credential_unavailable";
+        throw new OrchestraClientError("orchestra_credential_unavailable", 503, msg);
+      }
+      if (typeof proof !== "string" || !TOKEN_PATTERN.test(proof)) {
+        throw new OrchestraClientError("orchestra_credential_unavailable", 503);
+      }
+      return { authorization: `DPoP ${token}`, dpopProof: proof };
     }
     return { authorization: `Bearer ${token}` };
   }

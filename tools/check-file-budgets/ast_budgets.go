@@ -340,8 +340,10 @@ func validateSingleFuncBudget(fn funcMetric, maxLines, capValue int, ratcheted b
 }
 
 func validateStructBudgets(structs []structMetric, baseline map[string]structBudget, lim astLimits) []string {
+	byKey := make(map[string]structMetric, len(structs))
 	var violations []string
 	for _, st := range structs {
+		byKey[st.Key] = st
 		violations = append(violations, validateSingleStructBudget(st, lim)...)
 	}
 
@@ -351,6 +353,10 @@ func validateStructBudgets(structs []structMetric, baseline map[string]structBud
 	}
 	slices.Sort(keys)
 	for _, key := range keys {
+		if _, ok := byKey[key]; !ok {
+			violations = append(violations, fmt.Sprintf("stale-struct-baseline %s: struct/type no longer exists; remove entry from baseline", key))
+			continue
+		}
 		violations = append(violations, fmt.Sprintf("forbidden-struct-baseline %s: struct budget exemptions are forbidden; decompose struct to fit within default budgets (%d/%d/%d) and remove entry from baseline",
 			key, lim.MaxStructFields, lim.MaxStructSync, lim.MaxTypeMethods))
 	}

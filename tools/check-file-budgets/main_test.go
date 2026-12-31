@@ -196,6 +196,7 @@ func TestRunEndToEnd(t *testing.T) {
 	writeLines(t, filepath.Join(dir, "internal/redisstore/lua/admit.lua"), 120)
 	writeLines(t, filepath.Join(dir, "packages/orchestra-sdk/src/index.ts"), 200)
 	writeLines(t, filepath.Join(dir, "packages/orchestra-sdk/src/generated-control.ts"), 900)
+	writeLines(t, filepath.Join(dir, "packages/orchestra-sdk/src/generated/client.ts"), 900)
 	writeLines(t, filepath.Join(dir, "packages/orchestra-sdk/tests/sdk.test.mjs"), 150)
 
 	baselinePath := filepath.Join(dir, "tools/check-file-budgets/baseline.json")
@@ -443,7 +444,7 @@ func TestValidateASTBudgets(t *testing.T) {
 			"struct-fields internal/a:Exempt",
 			"forbidden-struct-baseline internal/a:Exempt",
 			"forbidden-struct-baseline internal/a:Cleaned",
-			"forbidden-struct-baseline internal/a:Stale",
+			"stale-struct-baseline internal/a:Stale",
 		} {
 			if !strings.Contains(joined, want) {
 				t.Fatalf("missing %q in violations:\n%s", want, joined)

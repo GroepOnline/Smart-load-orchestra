@@ -56,7 +56,7 @@ func isCheckedBudgetFile(relPath string) bool {
 	}
 	if strings.HasPrefix(p, orchestraSDKSrcPrefix) && strings.HasSuffix(p, ".ts") {
 		base := filepath.Base(p)
-		return !strings.HasPrefix(base, "generated")
+		return !strings.HasPrefix(base, "generated") && !strings.Contains(p, "/generated/")
 	}
 	if !strings.HasSuffix(p, ".go") {
 		return false
