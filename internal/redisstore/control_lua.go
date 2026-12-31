@@ -465,6 +465,7 @@ var ControlScripts = []*Script{
 	ControlEventTriggerEnabledIndexPrune,
 	ControlEventTriggerIndexBackfillEntry,
 	ControlEventTriggerIndexBackfillComplete,
+	ControlEventTriggerDLQ,
 }
 
 var controlScriptBySHA = func() map[string]*Script {

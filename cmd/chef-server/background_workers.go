@@ -158,17 +158,21 @@ func startLegacyMigrationWorker(ctx context.Context, cfg controlPlaneFile, pin r
 
 func startServeMaintenanceWorkers(ctx context.Context, logger *slog.Logger, handlers planeHandlers) *backgroundWorkerGroup {
 	workers := newBackgroundWorkerGroup(ctx)
+	var migCheck func() error
+	if handlers.controlMigration != nil {
+		migCheck = handlers.controlMigration.incompleteErr
+	}
 	startMutationJournalMaintenance(workers, logger, handlers)
+	if c := handlers.eventTriggerConsumer; c != nil {
+		c.Configure(logger, migCheck)
+		workers.Go("event_trigger_stream_consumer", func(ctx context.Context) { _ = c.Run(ctx) })
+	}
 	startControlBacklogDispatcher(workers, logger, handlers)
 	startScheduleTickerMaintenance(workers, logger, handlers)
 	startILBPolicyWorkers(workers, logger, handlers)
 	startNodeReaperMaintenance(workers, logger, handlers)
 	startSnapshotPushMaintenance(workers, logger, handlers)
 	if s := handlers.retentionSweeper; s != nil && s.Ready(logger) {
-		var migCheck func() error
-		if handlers.controlMigration != nil {
-			migCheck = handlers.controlMigration.incompleteErr
-		}
 		s.Configure(logger, migCheck)
 		runLeasedPeriodicWorker(workers, "retention_maintenance", workerlease.KeyControlRetention, s.Interval(), handlers.workerLeaseWindow, handlers.workerLeaseStore, logger, s.RunPass)
 	}
@@ -280,9 +284,6 @@ func startMutationJournalMaintenance(workers *backgroundWorkerGroup, logger *slo
 		}
 		if _, err := svc.ReconcileJobDependencies(ctx, batch); err != nil {
 			logger.Warn("job dependency reconciliation pass failed", "error", err)
-		}
-		if _, err := svc.DispatchInternalEventTriggers(ctx, batch); err != nil {
-			logger.Warn("internal event trigger dispatch pass failed", "error", err)
 		}
 	}
 	runLeasedPeriodicWorker(

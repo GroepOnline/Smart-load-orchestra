@@ -49,6 +49,7 @@ type planeHandlers struct {
 	workerLeaseStore            workerlease.LeaseStore
 	workerLeaseWindow           time.Duration
 	controlService              *controlsvc.Service
+	eventTriggerConsumer        *controlsvc.EventTriggerStreamConsumer
 	controlBootstrapCheck       observability.CheckFunc
 	controlMigration            *legacyWorkflowConcurrencyMigration
 	controlMaintenanceInterval  time.Duration

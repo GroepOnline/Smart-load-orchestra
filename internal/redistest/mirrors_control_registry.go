@@ -91,6 +91,7 @@ var controlScriptImpls = map[string]scriptImpl{
 	"control_event_trigger_enabled_index_prune":     mirrorControlEventTriggerEnabledIndexPrune,
 	"control_event_trigger_index_backfill_entry":    mirrorControlEventTriggerIndexBackfillEntry,
 	"control_event_trigger_index_backfill_complete": mirrorControlEventTriggerIndexBackfillComplete,
+	"control_event_trigger_dlq":                     mirrorControlEventTriggerDLQ,
 	"control_attempt_create_lifecycle":              mirrorControlAttemptCreateLifecycle,
 	"control_attempt_save":                          mirrorControlAttemptSave,
 	"control_attempt_save_journal":                  mirrorControlAttemptSaveJournal,

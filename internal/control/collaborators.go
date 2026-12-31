@@ -97,9 +97,8 @@ type pricingService struct{ svc *Service }
 type indexService struct{ svc *Service }
 
 type eventTriggerService struct {
-	svc                 *Service
-	eventTriggerCursors eventTriggerOutboxCursors
-	enabledIndexReady   atomic.Bool
+	svc               *Service
+	enabledIndexReady atomic.Bool
 }
 
 type backlogService struct {

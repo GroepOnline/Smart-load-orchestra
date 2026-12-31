@@ -177,9 +177,8 @@ func BenchmarkDispatchInternalEventTriggersBatch(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for range b.N {
-		svc.eventTriggerCursors.set(0, "")
-		if _, err := svc.DispatchInternalEventTriggers(ctx, eventCount); err != nil {
-			b.Fatalf("DispatchInternalEventTriggers: %v", err)
+		if _, err := svc.EvaluateInternalEventsBatch(ctx, events); err != nil {
+			b.Fatalf("EvaluateInternalEventsBatch: %v", err)
 		}
 	}
 	b.StopTimer()

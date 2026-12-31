@@ -277,3 +277,98 @@ func mirrorControlCredHandleDel(f *Server, keys, args []string) (any, *ReplyErro
 	}
 	return int64(1), nil
 }
+
+type triggerDLQInput struct {
+	nowMs     int64
+	group     string
+	msgID     string
+	dlqMaxLen int64
+}
+
+func parseTriggerDLQInput(keys, args []string) (triggerDLQInput, *ReplyError) {
+	if len(keys) != 2 || len(args) != 9 {
+		return triggerDLQInput{}, ErrReply("ERR_BAD_INPUT")
+	}
+	nowMs, err := strconv.ParseInt(args[0], 10, 64)
+	if err != nil || nowMs < 0 {
+		return triggerDLQInput{}, ErrReply("ERR_BAD_INPUT")
+	}
+	group, msgID := args[1], args[2]
+	if group == "" || msgID == "" {
+		return triggerDLQInput{}, ErrReply("ERR_BAD_INPUT")
+	}
+	dlqMaxLen, err := strconv.ParseInt(args[3], 10, 64)
+	if err != nil || dlqMaxLen < 1 {
+		return triggerDLQInput{}, ErrReply("ERR_BAD_INPUT")
+	}
+	deliveryCount, err := strconv.ParseInt(args[8], 10, 64)
+	if err != nil || deliveryCount < 1 {
+		return triggerDLQInput{}, ErrReply("ERR_BAD_INPUT")
+	}
+	base, ok := poolShapeBase(keys[0], ":stream")
+	if !ok || keys[1] != base+":trigger_dlq" {
+		return triggerDLQInput{}, ErrReply("ERR_BAD_INPUT")
+	}
+	return triggerDLQInput{nowMs: nowMs, group: group, msgID: msgID, dlqMaxLen: dlqMaxLen}, nil
+}
+
+func nextTriggerDLQID(existing []map[string]string, nowMs int64) (string, *ReplyError) {
+	lastMs, lastSeq := int64(-1), int64(-1)
+	if len(existing) > 0 {
+		parts := strings.SplitN(existing[len(existing)-1]["id"], "-", 2)
+		if len(parts) != 2 {
+			return "", ErrReply("ERR_OUTBOX_INCONSISTENT")
+		}
+		var err error
+		lastMs, err = strconv.ParseInt(parts[0], 10, 64)
+		if err != nil {
+			return "", ErrReply("ERR_OUTBOX_INCONSISTENT")
+		}
+		lastSeq, err = strconv.ParseInt(parts[1], 10, 64)
+		if err != nil || lastMs < 0 || lastSeq < 0 {
+			return "", ErrReply("ERR_OUTBOX_INCONSISTENT")
+		}
+	}
+	if nowMs > lastMs {
+		lastMs = nowMs
+		lastSeq = 0
+	} else {
+		lastSeq++
+	}
+	return strconv.FormatInt(lastMs, 10) + "-" + strconv.FormatInt(lastSeq, 10), nil
+}
+
+func mirrorControlEventTriggerDLQ(f *Server, keys, args []string) (any, *ReplyError) {
+	in, errReply := parseTriggerDLQInput(keys, args)
+	if errReply != nil {
+		return nil, errReply
+	}
+	if _, wrongType := f.DB[keys[1]]; wrongType {
+		return nil, ErrReply("WRONGTYPE Operation against a key holding the wrong kind of value")
+	}
+	ackKey := keys[0] + ":fake_acked:" + in.group
+	if f.DB[ackKey] != nil && f.DB[ackKey][in.msgID] == "1" {
+		return "", nil
+	}
+	f.Hash(ackKey)[in.msgID] = "1"
+	dlqID, errReply := nextTriggerDLQID(f.Streams[keys[1]], in.nowMs)
+	if errReply != nil {
+		return nil, errReply
+	}
+	dlq := append(f.Streams[keys[1]], map[string]string{
+		"id":                  dlqID,
+		"source_message_id":   in.msgID,
+		"group":               in.group,
+		"event_id":            args[4],
+		"event_type":          args[5],
+		"payload":             args[6],
+		"reason":              args[7],
+		"delivery_count":      args[8],
+		"dead_lettered_at_ms": args[0],
+	})
+	if int64(len(dlq)) > in.dlqMaxLen {
+		dlq = dlq[len(dlq)-int(in.dlqMaxLen):]
+	}
+	f.Streams[keys[1]] = dlq
+	return dlqID, nil
+}

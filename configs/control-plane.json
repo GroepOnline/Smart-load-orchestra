@@ -106,6 +106,22 @@
     "min_estimated_units": 1
   },
   "node_reaper_batch_size": 32,
+  "event_trigger_stream": {
+    "stream_group": "chef-event-triggers",
+    "outbox_poll_interval_ms": 100,
+    "outbox_batch_size": 64,
+    "stream_max_len": 10000,
+    "stream_read_block_ms": 250,
+    "stream_read_batch_size": 32,
+    "stream_claim_min_idle_ms": 30000,
+    "stream_claim_interval_ms": 5000,
+    "stream_claim_batch_size": 32,
+    "max_delivery_attempts": 3,
+    "bootstrap_policy": "tail",
+    "bootstrap_replay_window_ms": 0,
+    "dlq_max_len": 10000,
+    "worker_shutdown_timeout_ms": 15000
+  },
   "retention": {
     "sweeper_interval_ms": 30000,
     "sweeper_batch_size": 100,
