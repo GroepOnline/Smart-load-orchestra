@@ -3739,10 +3739,13 @@ type System struct {
 	BurstHoldSec            *int                 `json:"burst_hold_sec,omitempty"`
 	Capabilities            []string             `json:"capabilities"`
 	CreatedAt               time.Time            `json:"created_at"`
+	DrainDeadlineAt         *time.Time           `json:"drain_deadline_at"`
+	DrainForce              *bool                `json:"drain_force"`
 	HandoffModes            []SystemHandoffModes `json:"handoff_modes"`
 	Id                      string               `json:"id"`
 	Labels                  []string             `json:"labels"`
 	LeaseTtlOverrideMs      *int                 `json:"lease_ttl_override_ms,omitempty"`
+	MaintenanceReason       *string              `json:"maintenance_reason"`
 	MaxBurstStartsPerMinute *int                 `json:"max_burst_starts_per_minute,omitempty"`
 	MaxConcurrency          int                  `json:"max_concurrency"`
 	PoolId                  string               `json:"pool_id"`
@@ -3787,6 +3790,18 @@ type SystemToolchainCapabilitiesComponentProbesComponent string
 
 // SystemToolchainCapabilitiesToolchain defines model for System.ToolchainCapabilities.Toolchain.
 type SystemToolchainCapabilitiesToolchain string
+
+// SystemActionRequest Optional maintenance metadata and drain deadline controls for system pause or drain operations.
+type SystemActionRequest struct {
+	// DeadlineSeconds Optional drain deadline in seconds from now (0 for immediate expiry; supported only on DrainSystem).
+	DeadlineSeconds *int64 `json:"deadline_seconds,omitempty"`
+
+	// Force Optional flag requesting immediate forced drain (supported only on DrainSystem).
+	Force *bool `json:"force,omitempty"`
+
+	// Reason Optional operator-supplied maintenance reason (trimmed, max 512 characters).
+	Reason *string `json:"reason,omitempty"`
+}
 
 // TenantQuota Per-tenant concurrency, queue depth, spend, and stream rate quotas.
 type TenantQuota struct {
@@ -4927,6 +4942,12 @@ type CreateSystemJSONRequestBody = System
 
 // PutSystemJSONRequestBody defines body for PutSystem for application/json ContentType.
 type PutSystemJSONRequestBody = System
+
+// DrainSystemJSONRequestBody defines body for DrainSystem for application/json ContentType.
+type DrainSystemJSONRequestBody = SystemActionRequest
+
+// PauseSystemJSONRequestBody defines body for PauseSystem for application/json ContentType.
+type PauseSystemJSONRequestBody = SystemActionRequest
 
 // ReceiveWebhookJSONRequestBody defines body for ReceiveWebhook for application/json ContentType.
 type ReceiveWebhookJSONRequestBody ReceiveWebhookJSONBody
@@ -29012,6 +29033,7 @@ func (response ApproveSystemdefaultApplicationProblemPlusJSONResponse) VisitAppr
 type DrainSystemRequestObject struct {
 	Id     string `json:"id"`
 	Params DrainSystemParams
+	Body   *DrainSystemJSONRequestBody
 }
 
 type DrainSystemResponseObject interface {
@@ -29164,6 +29186,7 @@ func (response DrainSystemdefaultApplicationProblemPlusJSONResponse) VisitDrainS
 type PauseSystemRequestObject struct {
 	Id     string `json:"id"`
 	Params PauseSystemParams
+	Body   *PauseSystemJSONRequestBody
 }
 
 type PauseSystemResponseObject interface {
@@ -34803,6 +34826,16 @@ func (sh *strictHandler) DrainSystem(w http.ResponseWriter, r *http.Request, id 
 	request.Id = id
 	request.Params = params
 
+	var body DrainSystemJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+			return
+		}
+	} else {
+		request.Body = &body
+	}
+
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
 		return sh.ssi.DrainSystem(ctx, request.(DrainSystemRequestObject))
 	}
@@ -34829,6 +34862,16 @@ func (sh *strictHandler) PauseSystem(w http.ResponseWriter, r *http.Request, id 
 
 	request.Id = id
 	request.Params = params
+
+	var body PauseSystemJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+			return
+		}
+	} else {
+		request.Body = &body
+	}
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
 		return sh.ssi.PauseSystem(ctx, request.(PauseSystemRequestObject))

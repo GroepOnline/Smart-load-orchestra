@@ -156,6 +156,9 @@ type System struct {
 	MaxBurstStartsPerMinute *int64                `json:"max_burst_starts_per_minute,omitempty"`
 	BurstHoldSec            *int64                `json:"burst_hold_sec,omitempty"`
 	BurstCooldownSec        *int64                `json:"burst_cooldown_sec,omitempty"`
+	MaintenanceReason       *string               `json:"maintenance_reason,omitempty"`
+	DrainDeadlineAt         *time.Time            `json:"drain_deadline_at,omitempty"`
+	DrainForce              *bool                 `json:"drain_force,omitempty"`
 }
 
 // Registration is a pending system enrolment (reg_).
@@ -479,9 +482,10 @@ type ExclusiveLease struct {
 // Event is a shard-routed outbox record (evt_).
 type Event struct {
 	Envelope
-	Type         string         `json:"type"`
-	Shard        int64          `json:"shard"`
-	FromSystemID *string        `json:"from_system_id"` // required, nullable
-	ToSystemID   *string        `json:"to_system_id"`   // required, nullable
-	Data         map[string]any `json:"data"`
+	Type         string          `json:"type"`
+	Provenance   EventProvenance `json:"provenance,omitempty"`
+	Shard        int64           `json:"shard"`
+	FromSystemID *string         `json:"from_system_id"` // required, nullable
+	ToSystemID   *string         `json:"to_system_id"`   // required, nullable
+	Data         map[string]any  `json:"data"`
 }

@@ -3736,10 +3736,13 @@ type System struct {
 	BurstHoldSec            *int                 `json:"burst_hold_sec,omitempty"`
 	Capabilities            []string             `json:"capabilities"`
 	CreatedAt               time.Time            `json:"created_at"`
+	DrainDeadlineAt         *time.Time           `json:"drain_deadline_at"`
+	DrainForce              *bool                `json:"drain_force"`
 	HandoffModes            []SystemHandoffModes `json:"handoff_modes"`
 	Id                      string               `json:"id"`
 	Labels                  []string             `json:"labels"`
 	LeaseTtlOverrideMs      *int                 `json:"lease_ttl_override_ms,omitempty"`
+	MaintenanceReason       *string              `json:"maintenance_reason"`
 	MaxBurstStartsPerMinute *int                 `json:"max_burst_starts_per_minute,omitempty"`
 	MaxConcurrency          int                  `json:"max_concurrency"`
 	PoolId                  string               `json:"pool_id"`
@@ -3784,6 +3787,18 @@ type SystemToolchainCapabilitiesComponentProbesComponent string
 
 // SystemToolchainCapabilitiesToolchain defines model for System.ToolchainCapabilities.Toolchain.
 type SystemToolchainCapabilitiesToolchain string
+
+// SystemActionRequest Optional maintenance metadata and drain deadline controls for system pause or drain operations.
+type SystemActionRequest struct {
+	// DeadlineSeconds Optional drain deadline in seconds from now (0 for immediate expiry; supported only on DrainSystem).
+	DeadlineSeconds *int64 `json:"deadline_seconds,omitempty"`
+
+	// Force Optional flag requesting immediate forced drain (supported only on DrainSystem).
+	Force *bool `json:"force,omitempty"`
+
+	// Reason Optional operator-supplied maintenance reason (trimmed, max 512 characters).
+	Reason *string `json:"reason,omitempty"`
+}
 
 // TenantQuota Per-tenant concurrency, queue depth, spend, and stream rate quotas.
 type TenantQuota struct {
@@ -4924,6 +4939,12 @@ type CreateSystemJSONRequestBody = System
 
 // PutSystemJSONRequestBody defines body for PutSystem for application/json ContentType.
 type PutSystemJSONRequestBody = System
+
+// DrainSystemJSONRequestBody defines body for DrainSystem for application/json ContentType.
+type DrainSystemJSONRequestBody = SystemActionRequest
+
+// PauseSystemJSONRequestBody defines body for PauseSystem for application/json ContentType.
+type PauseSystemJSONRequestBody = SystemActionRequest
 
 // ReceiveWebhookJSONRequestBody defines body for ReceiveWebhook for application/json ContentType.
 type ReceiveWebhookJSONRequestBody ReceiveWebhookJSONBody
@@ -6334,19 +6355,41 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/control/systems/{id}/approve (the `ApproveSystem` operationId).
 	ApproveSystem(ctx context.Context, id string, params *ApproveSystemParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// DrainSystemWithBody Drain System
+	//
+	// Drain System.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/control/systems/{id}/drain (the `DrainSystem` operationId).
+	DrainSystemWithBody(ctx context.Context, id string, params *DrainSystemParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// DrainSystem Drain System
 	//
 	// Drain System.
 	//
+	// Takes a body of the `application/json` content type.
+	//
 	// Corresponds with POST /v1/control/systems/{id}/drain (the `DrainSystem` operationId).
-	DrainSystem(ctx context.Context, id string, params *DrainSystemParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	DrainSystem(ctx context.Context, id string, params *DrainSystemParams, body DrainSystemJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PauseSystemWithBody Pause System
+	//
+	// Pause System.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/control/systems/{id}/pause (the `PauseSystem` operationId).
+	PauseSystemWithBody(ctx context.Context, id string, params *PauseSystemParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// PauseSystem Pause System
 	//
 	// Pause System.
 	//
+	// Takes a body of the `application/json` content type.
+	//
 	// Corresponds with POST /v1/control/systems/{id}/pause (the `PauseSystem` operationId).
-	PauseSystem(ctx context.Context, id string, params *PauseSystemParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	PauseSystem(ctx context.Context, id string, params *PauseSystemParams, body PauseSystemJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetSystemPricing Get System Pricing
 	//
@@ -9412,13 +9455,53 @@ func (c *Client) ApproveSystem(ctx context.Context, id string, params *ApproveSy
 	return c.Client.Do(req)
 }
 
+// DrainSystemWithBody Drain System
+//
+// Drain System.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/control/systems/{id}/drain (the `DrainSystem` operationId).
+func (c *Client) DrainSystemWithBody(ctx context.Context, id string, params *DrainSystemParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDrainSystemRequestWithBody(c.Server, id, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // DrainSystem Drain System
 //
 // Drain System.
 //
+// Takes a body of the `application/json` content type.
+//
 // Corresponds with POST /v1/control/systems/{id}/drain (the `DrainSystem` operationId).
-func (c *Client) DrainSystem(ctx context.Context, id string, params *DrainSystemParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewDrainSystemRequest(c.Server, id, params)
+func (c *Client) DrainSystem(ctx context.Context, id string, params *DrainSystemParams, body DrainSystemJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDrainSystemRequest(c.Server, id, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PauseSystemWithBody Pause System
+//
+// Pause System.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/control/systems/{id}/pause (the `PauseSystem` operationId).
+func (c *Client) PauseSystemWithBody(ctx context.Context, id string, params *PauseSystemParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPauseSystemRequestWithBody(c.Server, id, params, contentType, body)
 	if err != nil {
 		return nil, err
 	}
@@ -9433,9 +9516,11 @@ func (c *Client) DrainSystem(ctx context.Context, id string, params *DrainSystem
 //
 // Pause System.
 //
+// Takes a body of the `application/json` content type.
+//
 // Corresponds with POST /v1/control/systems/{id}/pause (the `PauseSystem` operationId).
-func (c *Client) PauseSystem(ctx context.Context, id string, params *PauseSystemParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewPauseSystemRequest(c.Server, id, params)
+func (c *Client) PauseSystem(ctx context.Context, id string, params *PauseSystemParams, body PauseSystemJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPauseSystemRequest(c.Server, id, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -12041,98 +12126,6 @@ func NewBulkCancelJobsRequestWithBody(server string, params *BulkCancelJobsParam
 		if params.DryRun != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "dry_run", *params.DryRun, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("Idempotency-Key", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewBulkRetryJobsRequest calls the generic BulkRetryJobs builder with application/json body
-func NewBulkRetryJobsRequest(server string, params *BulkRetryJobsParams, body BulkRetryJobsJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewBulkRetryJobsRequestWithBody(server, params, "application/json", bodyReader)
-}
-
-// NewBulkRetryJobsRequestWithBody constructs an http.Request for the BulkRetryJobs method, with any body, and a specified content type
-func NewBulkRetryJobsRequestWithBody(server string, params *BulkRetryJobsParams, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/jobs/bulk/retry"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.DryRun != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "dry_run", *params.DryRun, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if params.ExpectedDispatchMode != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "expected_dispatch_mode", *params.ExpectedDispatchMode, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
 				return nil, err
 			} else {
 				for _, qp := range strings.Split(queryFrag, "&") {

@@ -294,7 +294,7 @@ func TestDispatchInternalEventTriggersBatchesJobsAndHopChains(t *testing.T) {
 		})
 		outEvID, _ := ids.NewEntityID(domain.KindEvent)
 		batchEvents = append(batchEvents, domain.Event{
-			ID: outEvID, Type: "attempt.completed", Shard: 0,
+			ID: outEvID, Type: "attempt.completed", Provenance: domain.EventProvenanceInternal, Shard: 0,
 			Data: map[string]any{"job_id": hop2ID, "tenant_id": "tenant-a"},
 		})
 	}
@@ -403,7 +403,7 @@ func TestDispatchInternalEventTriggersIsolatesCorruptJobDecodeError(t *testing.T
 	for _, jid := range []string{goodJob1, corruptJob, goodJob2} {
 		evID, _ := ids.NewEntityID(domain.KindEvent)
 		events = append(events, domain.Event{
-			ID: evID, Type: "attempt.completed", Shard: 0,
+			ID: evID, Type: "attempt.completed", Provenance: domain.EventProvenanceInternal, Shard: 0,
 			Data: map[string]any{"job_id": jid, "tenant_id": "tenant-a"},
 		})
 	}
@@ -438,7 +438,7 @@ func TestDispatchInternalEventTriggersRetriesTransientBatchLoadError(t *testing.
 	})
 	evID, _ := ids.NewEntityID(domain.KindEvent)
 	events := []domain.Event{{
-		ID: evID, Type: "attempt.completed", Shard: 0,
+		ID: evID, Type: "attempt.completed", Provenance: domain.EventProvenanceInternal, Shard: 0,
 		Data: map[string]any{"job_id": goodJob, "tenant_id": "tenant-a"},
 	}}
 
