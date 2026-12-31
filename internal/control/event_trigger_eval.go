@@ -10,7 +10,6 @@ import (
 	"sync"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
 )
 
@@ -76,7 +75,7 @@ func (s *eventTriggerService) EvaluateEventTriggers(ctx context.Context, input T
 	if strings.TrimSpace(input.TenantID) == "" {
 		return res, nil
 	}
-	triggers, err := s.listAllEventTriggers(ctx)
+	triggers, err := s.listEnabledEventTriggersForEvent(ctx, input.Source, input.TenantID)
 	if err != nil {
 		return res, err
 	}
@@ -109,37 +108,7 @@ func (s *eventTriggerService) EvaluateEventTriggers(ctx context.Context, input T
 // for one outbox domain.Event (including job.dependency_failed and terminal job
 // completion/failure/cancellation events).
 func (s *eventTriggerService) EvaluateInternalEvent(ctx context.Context, ev domain.Event) (TriggerEvalResult, error) {
-	if ev.ID == "" || ev.Type == "" {
-		return TriggerEvalResult{}, nil
-	}
-	jobID, _ := ev.Data["job_id"].(string)
-	tenantID, _ := ev.Data["tenant_id"].(string)
-	hopDepth := 0
-	var additionalTypes []string
-	if jobID != "" && domain.ValidateEntityID(domain.KindJob, jobID) == nil {
-		job, _, err := s.svc.GetJob(ctx, jobID)
-		if err != nil {
-			if ce, ok := AsControlError(err); !ok || ce.Code != ErrCodeNotFound {
-				return TriggerEvalResult{}, err
-			}
-		} else {
-			tenantID = job.TenantID
-			hopDepth = s.computeJobTriggerHopDepth(ctx, job)
-			additionalTypes = derivedTerminalJobEventTypes(ev, job)
-		}
-	}
-	labels := extractStringLabels(ev.Data)
-	input := TriggerEventInput{
-		EventID:         ev.ID,
-		Source:          domain.EventTriggerSourceInternalEvent,
-		TenantID:        tenantID,
-		EventType:       ev.Type,
-		AdditionalTypes: additionalTypes,
-		Subject:         jobID,
-		Labels:          labels,
-		HopDepth:        hopDepth,
-	}
-	return s.EvaluateEventTriggers(ctx, input)
+	return s.evaluateInternalEventWithPrefetch(ctx, ev, nil, nil)
 }
 
 // DispatchInternalEventTriggers performs a bounded pass over pending outbox
@@ -158,12 +127,18 @@ func (s *eventTriggerService) DispatchInternalEventTriggers(ctx context.Context,
 			errs = append(errs, translateError(err))
 			continue
 		}
+		prefetchedJobs, err := s.prefetchJobsForInternalEvents(ctx, events)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		prefetchedHopDepths := s.computeJobTriggerHopDepthsBatch(ctx, prefetchedJobs)
 		for _, ev := range events {
 			if !isTriggerableInternalEvent(ev.Type) {
 				s.eventTriggerCursors.set(shard, ev.ID)
 				continue
 			}
-			res, err := s.EvaluateInternalEvent(ctx, ev)
+			res, err := s.evaluateInternalEventWithPrefetch(ctx, ev, prefetchedJobs, prefetchedHopDepths)
 			admitted += len(res.AdmittedJobIDs)
 			if err != nil {
 				errs = append(errs, err)
@@ -231,44 +206,9 @@ func derivedTerminalJobEventTypes(ev domain.Event, job domain.Job) []string {
 }
 
 func (s *eventTriggerService) computeJobTriggerHopDepth(ctx context.Context, job domain.Job) int {
-	depth := 0
-	current := job
-	visited := map[string]struct{}{job.ID: {}}
-	for depth < domain.MaxEventTriggerDepth+1 {
-		eventID, ok := parseTriggerEventIDFromIdempotencyKey(current.IdempotencyKey)
-		if !ok {
-			return depth
-		}
-		depth++
-		if domain.ValidateEntityID(domain.KindEvent, eventID) != nil {
-			return depth
-		}
-		raw, _, err := s.svc.deps.Entities.Load(ctx, domain.KindEvent, eventID)
-		if err != nil {
-			if errors.Is(err, redisstore.ErrNotFound) {
-				return depth
-			}
-			return depth
-		}
-		var parentEv domain.Event
-		if err := json.Unmarshal(raw, &parentEv); err != nil {
-			return depth
-		}
-		parentJobID, _ := parentEv.Data["job_id"].(string)
-		if parentJobID == "" || domain.ValidateEntityID(domain.KindJob, parentJobID) != nil {
-			return depth
-		}
-		if _, seen := visited[parentJobID]; seen {
-			return domain.MaxEventTriggerDepth + 1
-		}
-		visited[parentJobID] = struct{}{}
-		parentJob, _, err := s.svc.GetJob(ctx, parentJobID)
-		if err != nil {
-			return depth
-		}
-		current = parentJob
-	}
-	return depth
+	j := job
+	depths := s.computeJobTriggerHopDepthsBatch(ctx, map[string]*domain.Job{job.ID: &j})
+	return depths[job.ID]
 }
 
 func parseTriggerEventIDFromIdempotencyKey(idemKey string) (string, bool) {

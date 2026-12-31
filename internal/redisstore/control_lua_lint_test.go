@@ -7,37 +7,41 @@ import (
 
 func TestControlLuaSourceInvariants(t *testing.T) {
 	needsClock := map[string]bool{
-		"control_entity_create":             true,
-		"control_entity_create_lifecycle":   true,
-		"control_entity_save":               true,
-		"control_entity_save_journal":       true,
-		"control_entity_remove_journal":     true,
-		"control_approval_create_lifecycle": true,
-		"control_approval_save":             true,
-		"control_approval_save_journal":     true,
-		"control_approval_remove_journal":   true,
-		"control_event_create_lifecycle":    true,
-		"control_event_save":                true,
-		"control_event_save_journal":        true,
-		"control_event_remove_journal":      true,
-		"control_event_reap":                true,
-		"control_decision_trace_reap":       true,
-		"control_attempt_create_lifecycle":  true,
-		"control_attempt_save":              true,
-		"control_attempt_save_journal":      true,
-		"control_attempt_remove_journal":    true,
-		"entity_journal_reap":               true,
-		"control_rule_version_put":          true,
-		"control_exl_acquire":               true,
-		"control_exl_acquire_next":          true,
-		"control_exl_renew":                 true,
-		"control_exl_release":               true,
-		"control_exl_reap":                  true,
-		"control_idem_begin":                true,
-		"control_idem_commit":               true,
-		"control_pool_job_meta":             true,
-		"control_outbox_bridge":             true,
-		"pool_backlog_enqueue":              true,
+		"control_entity_create":                  true,
+		"control_entity_create_lifecycle":        true,
+		"control_entity_save":                    true,
+		"control_entity_save_journal":            true,
+		"control_entity_remove_journal":          true,
+		"control_approval_create_lifecycle":      true,
+		"control_approval_save":                  true,
+		"control_approval_save_journal":          true,
+		"control_approval_remove_journal":        true,
+		"control_event_create_lifecycle":         true,
+		"control_event_save":                     true,
+		"control_event_save_journal":             true,
+		"control_event_remove_journal":           true,
+		"control_event_trigger_create_lifecycle": true,
+		"control_event_trigger_save":             true,
+		"control_event_trigger_save_journal":     true,
+		"control_event_trigger_remove_journal":   true,
+		"control_event_reap":                     true,
+		"control_decision_trace_reap":            true,
+		"control_attempt_create_lifecycle":       true,
+		"control_attempt_save":                   true,
+		"control_attempt_save_journal":           true,
+		"control_attempt_remove_journal":         true,
+		"entity_journal_reap":                    true,
+		"control_rule_version_put":               true,
+		"control_exl_acquire":                    true,
+		"control_exl_acquire_next":               true,
+		"control_exl_renew":                      true,
+		"control_exl_release":                    true,
+		"control_exl_reap":                       true,
+		"control_idem_begin":                     true,
+		"control_idem_commit":                    true,
+		"control_pool_job_meta":                  true,
+		"control_outbox_bridge":                  true,
+		"pool_backlog_enqueue":                   true,
 	}
 	for _, s := range ControlScripts {
 		if strings.Contains(s.Src, "redis.call('TIME'") ||
@@ -67,8 +71,8 @@ func TestControlLuaSourceInvariants(t *testing.T) {
 }
 
 func TestControlScriptRegistry(t *testing.T) {
-	if len(ControlScripts) != 87 {
-		t.Fatalf("len(ControlScripts)=%d, want 87", len(ControlScripts))
+	if len(ControlScripts) != 95 {
+		t.Fatalf("len(ControlScripts)=%d, want 95", len(ControlScripts))
 	}
 	for _, s := range ControlScripts {
 		if ControlScriptBySHA(s.SHA) != s {

@@ -17,6 +17,7 @@ type batchLoadSpyStore struct {
 	*memStore
 	spyMu               sync.Mutex
 	loadCalls           map[domain.EntityKind]int
+	scanCalls           map[domain.EntityKind]int
 	jobsBatchCalls      int
 	sysBatchCalls       int
 	rulesBatchCalls     int
@@ -38,6 +39,7 @@ func newBatchLoadSpyStore(clock domain.Clock) *batchLoadSpyStore {
 	return &batchLoadSpyStore{
 		memStore:  newMemStore(clock),
 		loadCalls: make(map[domain.EntityKind]int),
+		scanCalls: make(map[domain.EntityKind]int),
 	}
 }
 
@@ -45,6 +47,7 @@ func (s *batchLoadSpyStore) resetCounts() {
 	s.spyMu.Lock()
 	defer s.spyMu.Unlock()
 	s.loadCalls = make(map[domain.EntityKind]int)
+	s.scanCalls = make(map[domain.EntityKind]int)
 	s.jobsBatchCalls = 0
 	s.sysBatchCalls = 0
 	s.rulesBatchCalls = 0
@@ -59,6 +62,13 @@ func (s *batchLoadSpyStore) Load(ctx context.Context, kind domain.EntityKind, id
 	s.loadCalls[kind]++
 	s.spyMu.Unlock()
 	return s.memStore.Load(ctx, kind, id)
+}
+
+func (s *batchLoadSpyStore) Scan(ctx context.Context, kind domain.EntityKind, cursor string, limit int) ([]json.RawMessage, string, error) {
+	s.spyMu.Lock()
+	s.scanCalls[kind]++
+	s.spyMu.Unlock()
+	return s.memStore.Scan(ctx, kind, cursor, limit)
 }
 
 func (s *batchLoadSpyStore) LoadJobsBatch(ctx context.Context, ids []string) ([]redisstore.LoadedEntity, error) {

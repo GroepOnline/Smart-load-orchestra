@@ -457,6 +457,14 @@ var ControlScripts = []*Script{
 	ControlPoolBacklogEnqueue,
 	ControlPoolBacklogRemove,
 	ControlPoolBacklogPreempt,
+	ControlEventTriggerCreateLifecycle,
+	ControlEventTriggerSave,
+	ControlEventTriggerSaveJournal,
+	ControlEventTriggerRemove,
+	ControlEventTriggerRemoveJournal,
+	ControlEventTriggerEnabledIndexPrune,
+	ControlEventTriggerIndexBackfillEntry,
+	ControlEventTriggerIndexBackfillComplete,
 }
 
 var controlScriptBySHA = func() map[string]*Script {

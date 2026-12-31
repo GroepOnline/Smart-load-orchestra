@@ -64,6 +64,9 @@ func (s *journalProjectionStore) SaveWithJournal(ctx context.Context, kind domai
 	if kind == domain.KindEvent {
 		return s.store.saveEventDocWithJournal(ctx, entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, id, ifMatch, stamped, mutationID, journal, journalTTL, lifecycle)
 	}
+	if kind == domain.KindEventTrigger {
+		return s.store.saveEventTriggerDocWithJournal(ctx, entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, id, ifMatch, stamped, mutationID, journal, journalTTL, lifecycle)
+	}
 	if kind == domain.KindAttempt {
 		return s.store.saveAttemptDocWithJournal(ctx, entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, id, ifMatch, stamped, mutationID, journal, journalTTL, lifecycle)
 	}
@@ -114,6 +117,9 @@ func (s *journalProjectionStore) RemoveWithJournal(ctx context.Context, kind dom
 	}
 	if kind == domain.KindEvent {
 		return s.store.removeEventDocWithJournal(ctx, entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, id, ifMatch, mutationID, journal, journalTTL, lifecycle)
+	}
+	if kind == domain.KindEventTrigger {
+		return s.store.removeEventTriggerDocWithJournal(ctx, entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, id, ifMatch, mutationID, journal, journalTTL, lifecycle)
 	}
 	if kind == domain.KindAttempt {
 		return s.store.removeAttemptDocWithJournal(ctx, entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, id, ifMatch, mutationID, journal, journalTTL, lifecycle)

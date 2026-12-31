@@ -23,6 +23,9 @@ func (s *EntityStore) BackfillControlPlaneSecondaryIndexes(ctx context.Context, 
 	if _, err := s.BackfillEventSecondaryIndexes(ctx, batchSize); err != nil {
 		return err
 	}
+	if _, err := s.BackfillEventTriggerIndexes(ctx, batchSize); err != nil {
+		return err
+	}
 	if _, err := s.BackfillAttemptJobIndexes(ctx, batchSize); err != nil {
 		return err
 	}

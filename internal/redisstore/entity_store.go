@@ -26,6 +26,7 @@ type EntityStore struct {
 	approvalIndexStore
 	attemptIndexStore
 	eventIndexStore
+	eventTriggerIndexStore
 	jobIndexStore
 	jobAdmissionStore
 	controlAuxStore
@@ -122,6 +123,8 @@ func (s *EntityStore) Create(ctx context.Context, kind domain.EntityKind, payloa
 		return s.createApprovalDoc(ctx, entKey, idxKey, lifeKey, id, payload)
 	case domain.KindEvent:
 		return s.createEventDoc(ctx, entKey, idxKey, lifeKey, id, payload)
+	case domain.KindEventTrigger:
+		return s.createEventTriggerDoc(ctx, entKey, idxKey, lifeKey, id, payload)
 	case domain.KindAttempt:
 		return s.createAttemptDoc(ctx, entKey, idxKey, lifeKey, id, payload)
 	default:
@@ -158,6 +161,8 @@ func (s *EntityStore) Save(ctx context.Context, kind domain.EntityKind, payload 
 		return s.saveApprovalDoc(ctx, entKey, idxKey, id, ifMatch, stamped)
 	case domain.KindEvent:
 		return s.saveEventDoc(ctx, entKey, idxKey, id, ifMatch, stamped)
+	case domain.KindEventTrigger:
+		return s.saveEventTriggerDoc(ctx, entKey, idxKey, id, ifMatch, stamped)
 	case domain.KindAttempt:
 		return s.saveAttemptDoc(ctx, entKey, idxKey, id, ifMatch, stamped)
 	default:
@@ -183,6 +188,8 @@ func (s *EntityStore) Remove(ctx context.Context, kind domain.EntityKind, id str
 		return s.removeApprovalDoc(ctx, entKey, idxKey, id, ifMatch)
 	case domain.KindEvent:
 		return s.removeEventDoc(ctx, entKey, idxKey, id, ifMatch)
+	case domain.KindEventTrigger:
+		return s.removeEventTriggerDoc(ctx, entKey, idxKey, id, ifMatch)
 	case domain.KindAttempt:
 		return s.removeAttemptDoc(ctx, entKey, idxKey, id, ifMatch)
 	default:
