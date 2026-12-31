@@ -154,11 +154,35 @@ func TestSelectPreemptionVictimGuardrails(t *testing.T) {
 		t.Fatal("expected no victim when Rule.Preemption=false")
 	}
 
-	// Picks strictly lowest priority eligible attempt across all systems.
+	// Nil or empty EligibleSystemIDs fails closed and never selects a victim.
+	if victim, ok := SelectPreemptionVictim(PreemptionInput{
+		Incoming:             incoming,
+		Rule:                 RuleInput{Preemption: true},
+		ActiveAttempts:       attempts,
+		MaxPreemptionsPerJob: 3,
+		MinRuntimeGraceMs:    5_000,
+		NowMs:                nowMs,
+	}); ok {
+		t.Fatalf("expected fail-closed no victim when EligibleSystemIDs is nil, got %+v", victim)
+	}
+	if victim, ok := SelectPreemptionVictim(PreemptionInput{
+		Incoming:             incoming,
+		Rule:                 RuleInput{Preemption: true},
+		ActiveAttempts:       attempts,
+		EligibleSystemIDs:    map[string]bool{},
+		MaxPreemptionsPerJob: 3,
+		MinRuntimeGraceMs:    5_000,
+		NowMs:                nowMs,
+	}); ok {
+		t.Fatalf("expected fail-closed no victim when EligibleSystemIDs is empty, got %+v", victim)
+	}
+
+	// Picks strictly lowest priority eligible attempt across eligible systems.
 	victim, ok := SelectPreemptionVictim(PreemptionInput{
 		Incoming:             incoming,
 		Rule:                 RuleInput{Preemption: true},
 		ActiveAttempts:       attempts,
+		EligibleSystemIDs:    map[string]bool{"sys_1": true, "sys_2": true},
 		MaxPreemptionsPerJob: 3,
 		MinRuntimeGraceMs:    5_000,
 		NowMs:                nowMs,
@@ -179,5 +203,78 @@ func TestSelectPreemptionVictimGuardrails(t *testing.T) {
 	})
 	if !ok || victim.AttemptID != "att_younger_low" {
 		t.Fatalf("got victim=%+v ok=%v, want att_younger_low", victim, ok)
+	}
+}
+
+func TestEligiblePreemptionSystemIDsStaticFit(t *testing.T) {
+	job := JobInput{
+		ID:                   "job_high",
+		PoolID:               "polp_mixed",
+		Priority:             100,
+		HandoffMode:          HandoffJITEphemeral,
+		RequiredIsolation:    "container",
+		RequiredCapabilities: []string{"gpu"},
+		RequiredToolchains: []ToolchainRequirementInput{
+			{Toolchain: "go", VersionSpec: "1.24"},
+		},
+		Resources: Resources{CPUMillis: 2000, MemoryBytes: 4 << 30, DiskBytes: 10 << 30},
+	}
+	baseSys := SystemInput{
+		PoolID:             "polp_mixed",
+		Status:             StatusOnline,
+		MaxConcurrency:     2,
+		InFlight:           2, // Saturated at_capacity must still be eligible for preemption.
+		SupportedIsolation: []string{"container"},
+		HandoffModes:       []string{HandoffJITEphemeral},
+		Capabilities:       []string{"gpu", "kvm"},
+		ToolchainCapabilities: []ToolchainCapabilityInput{
+			{Toolchain: "go", Version: "1.24.1"},
+		},
+		Resources: Resources{CPUMillis: 4000, MemoryBytes: 8 << 30, DiskBytes: 20 << 30},
+	}
+
+	compatibleSaturated := baseSys
+	compatibleSaturated.ID = "sys_compat_full"
+
+	offline := baseSys
+	offline.ID = "sys_offline"
+	offline.Status = "offline"
+
+	wrongIso := baseSys
+	wrongIso.ID = "sys_wrong_iso"
+	wrongIso.SupportedIsolation = []string{"microvm"}
+
+	wrongHandoff := baseSys
+	wrongHandoff.ID = "sys_wrong_handoff"
+	wrongHandoff.HandoffModes = []string{HandoffBurst}
+
+	missingCap := baseSys
+	missingCap.ID = "sys_no_gpu"
+	missingCap.Capabilities = []string{"kvm"}
+
+	missingToolchain := baseSys
+	missingToolchain.ID = "sys_old_go"
+	missingToolchain.ToolchainCapabilities = []ToolchainCapabilityInput{{Toolchain: "go", Version: "1.22.0"}}
+
+	smallResources := baseSys
+	smallResources.ID = "sys_small"
+	smallResources.Resources = Resources{CPUMillis: 1000, MemoryBytes: 8 << 30, DiskBytes: 20 << 30}
+
+	otherPool := baseSys
+	otherPool.ID = "sys_other_pool"
+	otherPool.PoolID = "polp_other"
+
+	eligible := EligiblePreemptionSystemIDs(job, []SystemInput{
+		compatibleSaturated,
+		offline,
+		wrongIso,
+		wrongHandoff,
+		missingCap,
+		missingToolchain,
+		smallResources,
+		otherPool,
+	})
+	if len(eligible) != 1 || !eligible["sys_compat_full"] {
+		t.Fatalf("EligiblePreemptionSystemIDs = %v, want only sys_compat_full", eligible)
 	}
 }

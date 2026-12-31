@@ -42,20 +42,25 @@ func (s *dispatchService) dispatchAcceptedJobNewly(ctx context.Context, job doma
 	return s.svc.dispatchAcceptedJobForGeneration(ctx, job, policy, impactDecision, 0, nil)
 }
 
-func (s *dispatchService) dispatchAcceptedJobForGeneration(ctx context.Context, job domain.Job, policy domain.PlatformPolicy, impactDecision *impactDedupeDecision, generation int64, schedMeta *domain.TraceScheduling) (bool, error) {
+func dispatchAllowedForPolicy(job domain.Job, policy domain.PlatformPolicy) bool {
 	if job.IsApprovalGate() {
-		return false, nil
+		return false
 	}
-	dispatchMode := policy.DispatchMode
-	allowed := dispatchMode == domain.DispatchLive || dispatchMode == domain.DispatchCanary ||
-		(dispatchMode == domain.DispatchShadow && job.HandoffMode == domain.HandoffJITEphemeral)
-	if !allowed {
+	return policy.DispatchMode == domain.DispatchLive || policy.DispatchMode == domain.DispatchCanary ||
+		(policy.DispatchMode == domain.DispatchShadow && job.HandoffMode == domain.HandoffJITEphemeral)
+}
+
+func (s *dispatchService) dispatchAcceptedJobForGeneration(ctx context.Context, job domain.Job, policy domain.PlatformPolicy, impactDecision *impactDedupeDecision, generation int64, schedMeta *domain.TraceScheduling) (bool, error) {
+	if !dispatchAllowedForPolicy(job, policy) {
 		return false, nil
 	}
 	if policy.ID == "" {
 		return false, notFound("platform policy not configured", redisstore.ErrNotFound)
 	}
-	attemptID := dispatchAttemptIDForGeneration(job.ID, generation)
+	attemptID, err := dispatchAttemptIDForGeneration(job.ID, generation)
+	if err != nil {
+		return false, translateError(err)
+	}
 	traceID := dispatchTraceIDForGeneration(job.ID, generation)
 	if recovered, ok, err := s.svc.recoverDispatchPlanForGeneration(ctx, job.ID, attemptID, traceID); err != nil {
 		return false, err
@@ -65,10 +70,7 @@ func (s *dispatchService) dispatchAcceptedJobForGeneration(ctx context.Context, 
 	if s.svc.deps.Attempts == nil {
 		return false, fmt.Errorf("control: dispatch requires an attempt offer store")
 	}
-	var (
-		plan dispatchPlan
-		err  error
-	)
+	var plan dispatchPlan
 	if generation == 0 && schedMeta == nil {
 		plan, err = s.svc.prepareDispatch(ctx, job, policy, impactDecision)
 	} else {
@@ -80,7 +82,7 @@ func (s *dispatchService) dispatchAcceptedJobForGeneration(ctx context.Context, 
 	if err := s.svc.persistDispatch(ctx, job, plan); err != nil {
 		return false, err
 	}
-	if err := s.svc.activateCancellationAfterDispatch(ctx, job.ID); err != nil {
+	if err := s.svc.activateCancellationAfterDispatch(ctx, job.ID, plan.attempt.ID); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -117,7 +119,11 @@ func (s *dispatchService) prepareDispatchForGeneration(ctx context.Context, job 
 	}
 	plan.trace, plan.traceRaw, plan.traceUpdateRev, plan.policyEpoch = trace, raw, updateRev, policyEpoch
 	plan.acceptTTL = time.Duration(policy.AcceptTTLMs) * time.Millisecond
-	plan.attempt, err = s.svc.prepareDispatchAttemptForGeneration(ctx, job, dispatchAttemptIDForGeneration(job.ID, generation), systemID, profile.PreferredIsolationOrder[0], trace.CreatedAt.Add(plan.acceptTTL).UnixMilli(), trace.Traceparent, trace.Tracestate)
+	attemptID, err := dispatchAttemptIDForGeneration(job.ID, generation)
+	if err != nil {
+		return plan, translateError(err)
+	}
+	plan.attempt, err = s.svc.prepareDispatchAttemptForGeneration(ctx, job, attemptID, systemID, profile.PreferredIsolationOrder[0], trace.CreatedAt.Add(plan.acceptTTL).UnixMilli(), trace.Traceparent, trace.Tracestate)
 	return plan, err
 }
 
