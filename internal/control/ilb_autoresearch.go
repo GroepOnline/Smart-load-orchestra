@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbopt"
 )
 
 const (
@@ -52,6 +51,42 @@ type ILBReplayExporterFunc func(ctx context.Context, w io.Writer, params ILBRepl
 // ExportReplayBundle calls f(ctx, w, params).
 func (f ILBReplayExporterFunc) ExportReplayBundle(ctx context.Context, w io.Writer, params ILBReplayExportParams) (int, error) {
 	return f(ctx, w, params)
+}
+
+// ILBOptimizeRequest carries the anonymized JSONL replay bundle and bounded
+// optimization budget passed to an ILBPolicyOptimizer implementation.
+type ILBOptimizeRequest struct {
+	BasePolicy    ilb.PolicyConfig
+	ReplayJSONL   []byte
+	MaxIterations int
+	ReplayWeight  float64
+	Seed          uint64
+}
+
+// ILBOptimizeResult captures the bounded optimization outcome returned by an
+// ILBPolicyOptimizer implementation.
+type ILBOptimizeResult struct {
+	IterationsRun    int
+	KeptCount        int
+	BaselineScore    float64
+	BestScore        float64
+	BestPolicy       ilb.PolicyConfig
+	SafetyViolations []string
+}
+
+// ILBPolicyOptimizer executes bounded candidate policy optimization against an
+// exported replay bundle without coupling the control plane or server binary
+// to the offline simulator package.
+type ILBPolicyOptimizer interface {
+	OptimizeILBPolicy(ctx context.Context, req ILBOptimizeRequest) (ILBOptimizeResult, error)
+}
+
+// ILBPolicyOptimizerFunc adapts a plain function to ILBPolicyOptimizer.
+type ILBPolicyOptimizerFunc func(ctx context.Context, req ILBOptimizeRequest) (ILBOptimizeResult, error)
+
+// OptimizeILBPolicy calls f(ctx, req).
+func (f ILBPolicyOptimizerFunc) OptimizeILBPolicy(ctx context.Context, req ILBOptimizeRequest) (ILBOptimizeResult, error) {
+	return f(ctx, req)
 }
 
 // ILBAutoresearchConfig bounds the leased in-process Go ILB autoresearch worker
@@ -157,15 +192,19 @@ func (s *ilbPolicyService) ILBAutoresearchInterval() time.Duration {
 }
 
 // RunILBAutoresearchPass exports recent anonymized telemetry into a memory-capped
-// replay bundle, executes bounded ilbopt.OptimizeContext in-process, verifies
-// zero safety violations, and stages any winning candidate via CAS into shadow
-// mode (never auto-promoting directly to active).
+// replay bundle, invokes the configured ILBPolicyOptimizer within the pass time
+// budget, verifies zero safety violations, and stages any winning candidate via
+// CAS into shadow mode (never auto-promoting directly to active).
 func (s *ilbPolicyService) RunILBAutoresearchPass(ctx context.Context, exporter ILBReplayExporter) (ILBAutoresearchPassResult, error) {
 	if exporter == nil {
 		exporter = s.svc.deps.ILBReplayExporter
 	}
 	if exporter == nil {
 		return ILBAutoresearchPassResult{SkippedReason: "replay exporter not configured"}, nil
+	}
+	optimizer := s.svc.deps.ILBPolicyOptimizer
+	if optimizer == nil {
+		return ILBAutoresearchPassResult{SkippedReason: "policy optimizer not configured"}, nil
 	}
 	if err := s.ReconcileILBPolicy(ctx); err != nil {
 		return ILBAutoresearchPassResult{}, err
@@ -204,32 +243,28 @@ func (s *ilbPolicyService) RunILBAutoresearchPass(ctx context.Context, exporter 
 		return ILBAutoresearchPassResult{SkippedReason: "no telemetry records in replay window"}, nil
 	}
 
-	bundle, err := ilbopt.LoadReplayBundle(&buf.buf)
-	if err != nil {
-		return ILBAutoresearchPassResult{}, fmt.Errorf("control: load ILB replay bundle: %w", err)
-	}
-
-	optCfg := ilbopt.DefaultConfig()
-	optCfg.Iterations = cfg.MaxIterations
-	optCfg.ReplayBundle = bundle
-	optCfg.ReplayWeight = cfg.ReplayWeight
-	if cfg.Seed != 0 {
-		optCfg.Seed = cfg.Seed
-	} else {
-		optCfg.Seed = uint64(max(now.Unix()/60, 1))
+	seed := cfg.Seed
+	if seed == 0 {
+		seed = uint64(max(now.Unix()/60, 1))
 	}
 
 	activePolicy := st.active.Policy()
-	optRes, err := ilbopt.OptimizeContext(passCtx, activePolicy, optCfg)
+	optRes, err := optimizer.OptimizeILBPolicy(passCtx, ILBOptimizeRequest{
+		BasePolicy:    activePolicy,
+		ReplayJSONL:   buf.buf.Bytes(),
+		MaxIterations: cfg.MaxIterations,
+		ReplayWeight:  cfg.ReplayWeight,
+		Seed:          seed,
+	})
 	if err != nil && !errors.Is(err, context.DeadlineExceeded) {
 		return ILBAutoresearchPassResult{}, fmt.Errorf("control: in-process ILB optimize: %w", err)
 	}
 	out := ILBAutoresearchPassResult{
 		ExportedRecords: exported,
-		IterationsRun:   max(len(optRes.History)-1, 0),
+		IterationsRun:   optRes.IterationsRun,
 		KeptCount:       optRes.KeptCount,
-		BaselineScore:   optRes.Baseline.ObjectiveScore,
-		BestScore:       optRes.Best.ObjectiveScore,
+		BaselineScore:   optRes.BaselineScore,
+		BestScore:       optRes.BestScore,
 	}
 	return stageAutoresearchCandidate(ctx, s, st, baseRev, cfg, optRes, out)
 }
@@ -240,23 +275,23 @@ func stageAutoresearchCandidate(
 	st *ilbSchedulerState,
 	baseRev int64,
 	cfg ILBAutoresearchConfig,
-	optRes ilbopt.Result,
+	optRes ILBOptimizeResult,
 	out ILBAutoresearchPassResult,
 ) (ILBAutoresearchPassResult, error) {
 	if optRes.KeptCount == 0 {
 		out.SkippedReason = "no candidate improved objective"
 		return out, nil
 	}
-	if ilbopt.HasSafetyViolations(optRes.Best) {
+	if len(optRes.SafetyViolations) > 0 {
 		out.SkippedReason = "candidate rejected due to safety violations"
 		return out, nil
 	}
-	bestDigest := ilbPolicyDigest(optRes.Best.Policy)
+	bestDigest := ilbPolicyDigest(optRes.BestPolicy)
 	if bestDigest == "" || bestDigest == st.activeDigest {
 		out.SkippedReason = "winning candidate matches active policy"
 		return out, nil
 	}
-	return stageVerifiedShadowPolicyCAS(ctx, s, baseRev, optRes.Best.Policy, cfg, out)
+	return stageVerifiedShadowPolicyCAS(ctx, s, baseRev, optRes.BestPolicy, cfg, out)
 }
 
 func stageVerifiedShadowPolicyCAS(

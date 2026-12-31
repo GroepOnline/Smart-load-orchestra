@@ -1,6 +1,7 @@
 package control
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,35 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbopt"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/workerlease"
 )
+
+func newTestILBOptAdapter() ILBPolicyOptimizer {
+	return ILBPolicyOptimizerFunc(func(ctx context.Context, req ILBOptimizeRequest) (ILBOptimizeResult, error) {
+		bundle, err := ilbopt.LoadReplayBundle(bytes.NewReader(req.ReplayJSONL))
+		if err != nil {
+			return ILBOptimizeResult{}, err
+		}
+		optCfg := ilbopt.DefaultConfig()
+		optCfg.Iterations = req.MaxIterations
+		optCfg.ReplayBundle = bundle
+		optCfg.ReplayWeight = req.ReplayWeight
+		optCfg.Seed = req.Seed
+		optRes, err := ilbopt.OptimizeContext(ctx, req.BasePolicy, optCfg)
+		out := ILBOptimizeResult{
+			IterationsRun: max(len(optRes.History)-1, 0),
+			KeptCount:     optRes.KeptCount,
+			BaselineScore: optRes.Baseline.ObjectiveScore,
+			BestScore:     optRes.Best.ObjectiveScore,
+			BestPolicy:    optRes.Best.Policy,
+		}
+		if ilbopt.HasSafetyViolations(optRes.Best) {
+			out.SafetyViolations = append([]string(nil), optRes.Best.Violations...)
+			if len(out.SafetyViolations) == 0 {
+				out.SafetyViolations = []string{"safety violation"}
+			}
+		}
+		return out, err
+	})
+}
 
 func sampleAutoresearchReplayJSONL(t *testing.T) (string, int) {
 	t.Helper()
@@ -128,6 +158,7 @@ func TestILBAutoresearchPassStagesShadowViaCASAndNeverAutoPromotes(t *testing.T)
 		activeDigest:   suboptimalDigest,
 	})
 
+	h.svc.deps.ILBPolicyOptimizer = newTestILBOptAdapter()
 	h.svc.cfg.ILBAutoresearch = ILBAutoresearchConfig{
 		Enabled:               true,
 		Interval:              time.Minute,
@@ -192,6 +223,15 @@ func TestILBAutoresearchEnforcesMemoryCapAndSafetyViolations(t *testing.T) {
 	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
 	ctx := context.Background()
 
+	// Missing optimizer skips cleanly before exporting telemetry.
+	if res, err := h.svc.RunILBAutoresearchPass(ctx, ILBReplayExporterFunc(func(_ context.Context, _ io.Writer, _ ILBReplayExportParams) (int, error) {
+		t.Fatal("exporter should not be called when optimizer is unconfigured")
+		return 0, nil
+	})); err != nil || res.Staged || res.SkippedReason != "policy optimizer not configured" {
+		t.Fatalf("expected skip when optimizer unconfigured, got res=%+v err=%v", res, err)
+	}
+
+	h.svc.deps.ILBPolicyOptimizer = newTestILBOptAdapter()
 	h.svc.cfg.ILBAutoresearch = ILBAutoresearchConfig{
 		Enabled:        true,
 		MaxReplayBytes: 64,
@@ -218,12 +258,10 @@ func TestILBAutoresearchEnforcesMemoryCapAndSafetyViolations(t *testing.T) {
 	// Candidate with safety violations must be rejected and never staged.
 	st := h.svc.ilbState.Load()
 	unsafeCand := candidateILBPolicy(st.active.Policy())
-	unsafeResult := ilbopt.Result{
-		KeptCount: 1,
-		Best: ilbopt.IterationResult{
-			Policy:     unsafeCand,
-			Violations: []string{"safety: offline_assigns > 0"},
-		},
+	unsafeResult := ILBOptimizeResult{
+		KeptCount:        1,
+		BestPolicy:       unsafeCand,
+		SafetyViolations: []string{"safety: offline_assigns > 0"},
 	}
 	res, err := stageAutoresearchCandidate(ctx, &h.svc.ilbPolicyService, st, 1, h.svc.cfg.ILBAutoresearch.effective(), unsafeResult, ILBAutoresearchPassResult{})
 	if err != nil {

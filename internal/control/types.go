@@ -344,21 +344,22 @@ type AttemptOfferStore interface {
 
 // Dependencies bundles all ports and adapters required by Service.
 type Dependencies struct {
-	Entities          domain.EntityStore
-	Aux               AuxStore
-	Leases            domain.ExclusiveLeasePort
-	Outbox            domain.EventOutbox
-	Idempotency       IdempotencyStore
-	Validator         domain.SchemaValidator
-	Clock             domain.Clock
-	IDs               *domain.ULIDGenerator
-	Pricing           PricingSource
-	Prober            SystemProber
-	WebhookProber     WebhookProber
-	Attempts          AttemptOfferStore
-	AttemptPin        redisstore.Pin
-	Push              redisstore.PushPublisher
-	ILBReplayExporter ILBReplayExporter
+	Entities           domain.EntityStore
+	Aux                AuxStore
+	Leases             domain.ExclusiveLeasePort
+	Outbox             domain.EventOutbox
+	Idempotency        IdempotencyStore
+	Validator          domain.SchemaValidator
+	Clock              domain.Clock
+	IDs                *domain.ULIDGenerator
+	Pricing            PricingSource
+	Prober             SystemProber
+	WebhookProber      WebhookProber
+	Attempts           AttemptOfferStore
+	AttemptPin         redisstore.Pin
+	Push               redisstore.PushPublisher
+	ILBReplayExporter  ILBReplayExporter
+	ILBPolicyOptimizer ILBPolicyOptimizer
 }
 
 func (d Dependencies) validate() error {
