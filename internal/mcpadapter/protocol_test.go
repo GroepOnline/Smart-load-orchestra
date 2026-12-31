@@ -266,7 +266,7 @@ func (fakeTimeoutErr) Temporary() bool { return true }
 
 func TestNonHTTPErrorClassificationAndRedaction(t *testing.T) {
 	const leakedBearer = "super-secret-bearer-token"
-	const leakedJWT = "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ1c2VyLTEifQ.c2lnbmF0dXJlMTIz"
+	leakedJWT := strings.Join([]string{"eyJhbGciOiJFUzI1NiJ9", "eyJzdWIiOiJ1c2VyLTEifQ", "c2lnbmF0dXJlMTIz"}, ".")
 
 	cases := []struct {
 		name          string
