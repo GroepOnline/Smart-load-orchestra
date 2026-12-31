@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/coder/websocket"
 )
 
@@ -79,6 +81,7 @@ func TestDaemonEnqueueOfferFrameLogsEviction(t *testing.T) {
 
 type saturatedPushServer struct {
 	mu               sync.Mutex
+	clock            domain.Clock
 	frames           chan map[string]any
 	pingReq          chan chan error
 	acks             chan map[string]any
@@ -88,6 +91,13 @@ type saturatedPushServer struct {
 	releaseAtt2Once  sync.Once
 	wsConnects       atomic.Int64
 	claimedOrder     []string
+}
+
+func (s *saturatedPushServer) now() time.Time {
+	if s.clock != nil {
+		return s.clock.Now()
+	}
+	return time.Now()
 }
 
 func (s *saturatedPushServer) releaseCompleteAtt2() {
@@ -122,7 +132,7 @@ func (s *saturatedPushServer) serveHTTP(w http.ResponseWriter, r *http.Request) 
 	case strings.HasSuffix(r.URL.Path, "/ws-ticket"):
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"ticket":     "sat-ticket",
-			"expires_at": time.Now().Add(time.Minute).UTC().Format(time.RFC3339),
+			"expires_at": s.now().Add(time.Minute).UTC().Format(time.RFC3339),
 		})
 	case strings.HasSuffix(r.URL.Path, "/channel"):
 		s.serveWS(w, r)
@@ -138,12 +148,12 @@ func (s *saturatedPushServer) serveHTTP(w http.ResponseWriter, r *http.Request) 
 		s.mu.Unlock()
 		s.claimed <- body.AttemptID
 		att := daemonTestAttempt(body.AttemptID)
-		att["lease_expires_at"] = time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano)
+		att["lease_expires_at"] = s.now().Add(time.Minute).UTC().Format(time.RFC3339Nano)
 		_ = json.NewEncoder(w).Encode(att)
 	case strings.HasSuffix(r.URL.Path, "/lease/renew"):
 		attID := attemptIDFromPath(r.URL.Path, "/lease/renew")
 		att := daemonTestAttempt(attID)
-		att["lease_expires_at"] = time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano)
+		att["lease_expires_at"] = s.now().Add(time.Minute).UTC().Format(time.RFC3339Nano)
 		_ = json.NewEncoder(w).Encode(att)
 	case strings.HasSuffix(r.URL.Path, "/complete"):
 		attID := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1/node/attempts/"), "/complete")
@@ -235,8 +245,11 @@ func waitForAckType(t *testing.T, acks <-chan map[string]any, wantType string) {
 }
 
 func TestDaemonSaturatedPoolAnswersPingsAndExecutesCancelAndDrain(t *testing.T) {
+	clk := newFakeTimerClock(time.Time{})
 	ps, srv := newSaturatedPushServer(t)
+	ps.clock = clk
 	client := newDaemonTestClient(t, []string{srv.URL})
+	startedDir := t.TempDir()
 
 	policy := daemonTestPolicy(4096)
 	policy.HeartbeatIntervalMs = 5_000
@@ -249,9 +262,10 @@ func TestDaemonSaturatedPoolAnswersPingsAndExecutesCancelAndDrain(t *testing.T) 
 			Policy:         policy,
 			Capacity:       Capacity{CPUMillis: 1000, MemoryBytes: 1 << 20},
 			AvailableSlots: 1,
-			Command:        []string{"/bin/sh", "-c", "sleep 30"},
+			Command:        []string{"/bin/sh", "-c", "touch " + startedDir + "/$$ && exec sleep 30"},
+			Clock:          clk,
 		},
-		Clock:  daemonTestClock{},
+		Clock:  clk,
 		Stdout: &stdout,
 		Stderr: &stderr,
 	})
@@ -303,7 +317,10 @@ func TestDaemonSaturatedPoolAnswersPingsAndExecutesCancelAndDrain(t *testing.T) 
 	seq++
 	waitForAckType(t, ps.acks, "cancel")
 
-	time.Sleep(100 * time.Millisecond)
+	waitForCondition(t, 3*time.Second, func() bool {
+		entries, err := os.ReadDir(startedDir)
+		return err == nil && len(entries) >= 1
+	}, "att_1 worker process started")
 	ps.frames <- map[string]any{
 		"type":     "cancel",
 		"sequence": seq,
@@ -332,7 +349,10 @@ func TestDaemonSaturatedPoolAnswersPingsAndExecutesCancelAndDrain(t *testing.T) 
 	}
 
 	// 6. Send drain while att_2 is running, then cancel att_2 so Daemon.Run exits cleanly.
-	time.Sleep(100 * time.Millisecond)
+	waitForCondition(t, 3*time.Second, func() bool {
+		entries, err := os.ReadDir(startedDir)
+		return err == nil && len(entries) >= 2
+	}, "att_2 worker process started")
 	ps.frames <- map[string]any{
 		"type":     "cancel",
 		"sequence": seq,
