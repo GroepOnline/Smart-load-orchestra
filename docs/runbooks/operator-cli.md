@@ -554,3 +554,41 @@ chef-cli import-config --file <file> --if-match rev-<revision>
 ```
 
 Import remains a control-plane mutation and requires write authorization. Use `--dry-run` to validate without persisting. Host and fleet placement stay external deployment data; this CLI only validates and inspects orchestrator state.
+
+## Local MCP server (`chef-cli mcp`)
+
+`chef-cli mcp` exposes Smart-load-orchestra's Control and Telemetry Plane APIs over newline-delimited JSON-RPC 2.0 stdio using MCP `2025-06-18` (with server `instructions` and per-tool `readOnlyHint`, `destructiveHint`, `idempotentHint`, and `openWorldHint` annotations). Credentials are resolved through the normal CLI precedence chain (`CHEF_AUTH_TOKEN_URL`, `CHEF_AUTH_CREDENTIAL_HELPER`, `CHEF_AUTH_TOKEN`, or stored `chef-cli login` session) and are never printed to stdout or returned in structured error details.
+
+### Preflight diagnostics (`--doctor`)
+
+Verify endpoint reachability, credentials, `/v1/control/whoami` identity/scopes, and Telemetry Plane `/v1/telemetry/overview` connectivity before connecting an MCP host:
+
+```bash
+chef-cli mcp --doctor --endpoint https://orchestra.chefgroep.online
+# With a split-plane telemetry endpoint:
+chef-cli mcp --doctor \
+  --endpoint https://orchestra.chefgroep.online \
+  --telemetry-endpoint https://telemetry.chefgroep.online
+```
+
+`--doctor` prints a JSON report to stdout and exits `0` only when all checks pass. Non-HTTP failures return structured codes (`auth_error`, `timeout`, `network_error`, `response_too_large`, `telemetry_unavailable`, `tool_error`) with `retryable` and `hint` fields.
+
+### Read-only triage mode (`--read-only`)
+
+For production triage or untrusted AI sessions, pass `--read-only` so `tools/list` exposes only `ScopeRead` tools and any mutating or approval `tools/call` is rejected fail-closed with `code: "read_only_mode"`:
+
+```bash
+chef-cli mcp --read-only --endpoint https://orchestra.chefgroep.online
+```
+
+### Generate MCP host configuration (`--print-config`)
+
+Render a ready-to-paste `mcpServers` JSON snippet without embedding secrets:
+
+```bash
+chef-cli mcp --print-config --read-only \
+  --endpoint https://orchestra.chefgroep.online
+```
+
+Omit `--read-only` only when the operator intentionally authorizes mutating recovery tools (`resume_system`, `drain_system`, `test_system`, `approve_registration`, `reject_registration`, `cancel_job`, `delete_system`, `replay_dlq`, etc.); MCP hosts should prompt for confirmation whenever `destructiveHint: true`.
+

@@ -3,8 +3,13 @@ package mcpadapter
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"net/url"
+	"strings"
 	"testing"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 )
 
 func decodeJSONMap(t *testing.T, raw []byte) map[string]any {
@@ -196,5 +201,146 @@ func TestRegistryAndErrorHelpersCoverage(t *testing.T) {
 	sc := resp["result"].(map[string]any)["structuredContent"].(map[string]any)
 	if sc["etag"] != `"rev-9"` {
 		t.Fatalf("expected wrapped array with etag, got %v", sc)
+	}
+}
+
+func TestInitializeInstructionsAndToolAnnotations(t *testing.T) {
+	srv := NewServer(ServerConfig{Version: "2.0.0"})
+
+	initRaw, status := srv.HandleHTTPMessage(context.Background(), []byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`), nil)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	initResult := decodeJSONMap(t, initRaw)["result"].(map[string]any)
+	instructions, ok := initResult["instructions"].(string)
+	if !ok || strings.TrimSpace(instructions) == "" {
+		t.Fatalf("expected non-empty initialize instructions, got %v", initResult["instructions"])
+	}
+
+	listRaw, status := srv.HandleHTTPMessage(context.Background(), []byte(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`), nil)
+	if status != http.StatusOK {
+		t.Fatalf("tools/list status = %d, want 200", status)
+	}
+	tools := decodeJSONMap(t, listRaw)["result"].(map[string]any)["tools"].([]any)
+	if len(tools) != len(srv.tools) {
+		t.Fatalf("tools count = %d, want %d", len(tools), len(srv.tools))
+	}
+
+	mustBeDestructive := map[string]bool{
+		"delete_system":          true,
+		"delete_exclusive_lease": true,
+		"cancel_job":             true,
+		"bulk_cancel_jobs":       true,
+		"replay_dlq":             true,
+		"reject_registration":    true,
+		"reject_system":          true,
+		"reject_approval":        true,
+	}
+
+	for _, entry := range tools {
+		toolMap := entry.(map[string]any)
+		name := toolMap["name"].(string)
+		def := srv.byName[name]
+		ann, ok := toolMap["annotations"].(map[string]any)
+		if !ok {
+			t.Fatalf("tool %q missing annotations object", name)
+		}
+		for _, key := range []string{"readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"} {
+			if _, exists := ann[key]; !exists {
+				t.Errorf("tool %q missing annotation %q", name, key)
+			}
+		}
+		if def.Scope == ScopeRead {
+			if ann["readOnlyHint"] != true || ann["destructiveHint"] != false || ann["idempotentHint"] != true {
+				t.Errorf("read tool %q has invalid annotations: %v", name, ann)
+			}
+		} else if ann["readOnlyHint"] != false {
+			t.Errorf("non-read tool %q must have readOnlyHint=false, got %v", name, ann)
+		}
+		if mustBeDestructive[name] && ann["destructiveHint"] != true {
+			t.Errorf("destructive tool %q must have destructiveHint=true, got %v", name, ann)
+		}
+	}
+}
+
+func TestHandleToolsCallErrorClassificationAndRedaction(t *testing.T) {
+	const secretToken = "eyJhbGciOiJFUzI1NiJ9.supersecret.signature"
+
+	cases := []struct {
+		name          string
+		err           error
+		wantCode      string
+		wantRetryable bool
+	}{
+		{
+			name:          "auth error redacts bearer token",
+			err:           errors.Join(auth.ErrToken, errors.New("Authorization: Bearer "+secretToken+"\nstack line 2")),
+			wantCode:      "auth_error",
+			wantRetryable: false,
+		},
+		{
+			name:          "context deadline exceeded",
+			err:           context.DeadlineExceeded,
+			wantCode:      "timeout",
+			wantRetryable: true,
+		},
+		{
+			name:          "network url error redacts dpop",
+			err:           &url.Error{Op: "Get", URL: "https://orchestra.example/v1/control/jobs?token=" + secretToken, Err: errors.New("connection refused DPoP " + secretToken)},
+			wantCode:      "network_error",
+			wantRetryable: true,
+		},
+		{
+			name:          "response too large",
+			err:           ErrResponseTooLarge,
+			wantCode:      "response_too_large",
+			wantRetryable: false,
+		},
+		{
+			name:          "telemetry unavailable",
+			err:           ErrTelemetryUnavailable,
+			wantCode:      "telemetry_unavailable",
+			wantRetryable: false,
+		},
+		{
+			name:          "generic tool error",
+			err:           errors.New("unexpected decode failure\npanic stack trace"),
+			wantCode:      "tool_error",
+			wantRetryable: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := NewServer(ServerConfig{
+				Version: "test",
+				DefaultRequestFn: func(_ context.Context, _ APIRequest) (APIResponse, error) {
+					return APIResponse{}, tc.err
+				},
+			})
+			resp := callToolForTest(t, srv, "whoami", map[string]any{})
+			res := resp["result"].(map[string]any)
+			if res["isError"] != true {
+				t.Fatalf("expected isError=true, got %v", res)
+			}
+			sc := res["structuredContent"].(map[string]any)
+			if sc["code"] != tc.wantCode {
+				t.Fatalf("code = %v, want %s", sc["code"], tc.wantCode)
+			}
+			if sc["retryable"] != tc.wantRetryable {
+				t.Fatalf("retryable = %v, want %v", sc["retryable"], tc.wantRetryable)
+			}
+			hint, _ := sc["hint"].(string)
+			if strings.TrimSpace(hint) == "" {
+				t.Fatalf("expected non-empty hint, got %v", sc)
+			}
+			detail, _ := sc["detail"].(string)
+			if strings.Contains(detail, secretToken) || strings.Contains(hint, secretToken) {
+				t.Fatalf("secret leaked in error payload: %v", sc)
+			}
+			if strings.Contains(detail, "\n") {
+				t.Fatalf("multi-line stack trace leaked in detail: %q", detail)
+			}
+		})
 	}
 }

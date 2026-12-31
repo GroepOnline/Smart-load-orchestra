@@ -3,9 +3,11 @@ package mcpadapter
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 )
@@ -30,17 +32,31 @@ func NewRemoteRequestFunc(cfg RemoteRequestConfig) RequestFunc {
 	}
 	wrapErr := cfg.WrapTransportErr
 	if wrapErr == nil {
-		wrapErr = func(method, _ string, err error) error {
-			return fmt.Errorf("%s request failed: %w", method, err)
+		wrapErr = func(method, usedToken string, err error) error {
+			msg := auth.RedactTokenSource(cfg.TokenSource, err.Error(), usedToken)
+			return fmt.Errorf("%s request failed: %s", method, msg)
 		}
 	}
+	var tokenSource auth.TokenSource
+	if cfg.TokenSource != nil {
+		tokenSource = &classifyingTokenSource{inner: cfg.TokenSource}
+	}
 	return func(ctx context.Context, req APIRequest) (APIResponse, error) {
-		baseURL := cfg.ControlEndpoint
+		baseURL := strings.TrimSpace(cfg.ControlEndpoint)
 		if req.Plane == PlaneTelemetry {
-			baseURL = cfg.TelemetryEndpoint
+			baseURL = strings.TrimSpace(cfg.TelemetryEndpoint)
+			if baseURL == "" {
+				return APIResponse{}, &toolFailureError{
+					Code:      errCodeTelemetryUnavailable,
+					Detail:    "telemetry endpoint is not configured",
+					Retryable: false,
+					Hint:      hintForErrorCode(errCodeTelemetryUnavailable),
+					Cause:     ErrTelemetryUnavailable,
+				}
+			}
 		}
 		targetURL := baseURL + req.Path
-		res, usedToken, err := auth.DoWithAuthRetry(ctx, cfg.TokenSource, func(tok string) (*http.Request, error) {
+		res, usedToken, err := auth.DoWithAuthRetry(ctx, tokenSource, func(tok string) (*http.Request, error) {
 			var rdr io.Reader
 			if len(req.Body) > 0 {
 				rdr = bytes.NewReader(req.Body)
@@ -64,12 +80,13 @@ func NewRemoteRequestFunc(cfg RemoteRequestConfig) RequestFunc {
 			return httpReq, nil
 		}, cfg.Client.Do)
 		if err != nil {
-			return APIResponse{}, wrapErr(req.Method, usedToken, err)
+			wrapped := wrapErr(req.Method, usedToken, err)
+			return APIResponse{}, classifyRemoteError(cfg.TokenSource, usedToken, err, wrapped)
 		}
 		defer func() { _ = res.Body.Close() }()
 		body, err := readBody(res)
 		if err != nil {
-			return APIResponse{}, err
+			return APIResponse{}, classifyRemoteReadError(cfg.TokenSource, usedToken, err)
 		}
 		return APIResponse{
 			StatusCode: res.StatusCode,
@@ -79,6 +96,60 @@ func NewRemoteRequestFunc(cfg RemoteRequestConfig) RequestFunc {
 	}
 }
 
+func classifyRemoteError(ts auth.TokenSource, usedToken string, rawErr, wrappedErr error) error {
+	code, retryable := detectErrorClass(rawErr)
+	if code == errCodeToolError {
+		code = errCodeNetworkError
+		retryable = true
+	}
+	detail := auth.RedactTokenSource(ts, wrappedErr.Error(), usedToken)
+	return &toolFailureError{
+		Code:      code,
+		Detail:    sanitizeErrorDetail(detail),
+		Retryable: retryable,
+		Hint:      hintForErrorCode(code),
+		Cause:     wrappedErr,
+	}
+}
+
+func classifyRemoteReadError(ts auth.TokenSource, usedToken string, err error) error {
+	if _, ok := errors.AsType[*toolFailureError](err); ok {
+		return err
+	}
+	code, retryable := detectErrorClass(err)
+	if code == errCodeToolError && strings.Contains(strings.ToLower(err.Error()), "exceeds") && strings.Contains(strings.ToLower(err.Error()), "bytes") {
+		code = errCodeResponseTooLarge
+		retryable = false
+	}
+	detail := auth.RedactTokenSource(ts, err.Error(), usedToken)
+	return &toolFailureError{
+		Code:      code,
+		Detail:    sanitizeErrorDetail(detail),
+		Retryable: retryable,
+		Hint:      hintForErrorCode(code),
+		Cause:     err,
+	}
+}
+
+type classifyingTokenSource struct {
+	inner auth.TokenSource
+}
+
+func (c *classifyingTokenSource) Token(ctx context.Context) (string, error) {
+	tok, err := c.inner.Token(ctx)
+	if err != nil {
+		if isTimeoutError(err) {
+			return "", err
+		}
+		return "", fmt.Errorf("%w: %s", ErrAuthFailure, sanitizeErrorDetail(auth.RedactTokenSource(c.inner, err.Error(), "")))
+	}
+	return tok, nil
+}
+
+func (c *classifyingTokenSource) Invalidate(token string) bool {
+	return c.inner.Invalidate(token)
+}
+
 func defaultReadRemoteBody(res *http.Response) ([]byte, error) {
 	defer func() { _ = res.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(res.Body, DefaultMaxResponseBytes+1))
@@ -86,7 +157,7 @@ func defaultReadRemoteBody(res *http.Response) ([]byte, error) {
 		return nil, fmt.Errorf("read response body: %w", err)
 	}
 	if int64(len(body)) > DefaultMaxResponseBytes {
-		return nil, fmt.Errorf("response body exceeds %d bytes", DefaultMaxResponseBytes)
+		return nil, fmt.Errorf("%w (%d bytes)", ErrResponseTooLarge, DefaultMaxResponseBytes)
 	}
 	return body, nil
 }
