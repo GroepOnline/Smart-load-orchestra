@@ -45,6 +45,7 @@ type RunnerConfig struct {
 	OnCleanupError    func(error)
 	OnPSIError        func(error)
 	PSI               *PSIReader
+	CachedImages      func(ctx context.Context) ([]string, error)
 	Clock             domain.Clock
 	DisableHeartbeats bool
 	ExternalCancel    <-chan struct{}
@@ -343,6 +344,7 @@ func (r *AttemptRunner) buildHeartbeat() Heartbeat {
 	if err := attachHeartbeatPSI(&hb, r.cfg.PSI, r.cfg.Clock); err != nil {
 		r.reportPSIError(err)
 	}
+	_ = attachHeartbeatCachedImages(context.Background(), &hb, r.cfg.CachedImages, msDuration(r.cfg.Policy.HeartbeatIntervalMs))
 	return hb
 }
 
@@ -393,6 +395,10 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (exitCode int
 	defer stopExecutionTimeoutTimer(timeoutTimer)
 	if code, aborted, err := r.abortBeforeStart(ctx, attemptID, att.FenceToken, supervisor, prepared.WallClockUsageStartedAt); aborted {
 		return code, err
+	}
+	if prepared.Sandbox != nil && prepared.Sandbox.Execute != nil {
+		exitCode, completed, runErr = runDirectSandbox(ctx, runCtx, r, cancel, attemptID, att.FenceToken, prepared, supervisor, timeout, timeoutDeadline)
+		return exitCode, runErr
 	}
 	process, err := r.newPreparedProcess(runCtx, prepared)
 	if err != nil {
