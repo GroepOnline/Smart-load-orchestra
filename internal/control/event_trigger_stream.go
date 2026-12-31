@@ -198,11 +198,13 @@ func (w *EventTriggerStreamConsumer) ConsumeShard(ctx context.Context, shard int
 	return w.consumeShard(ctx, ctx, shard)
 }
 
+func (w *EventTriggerStreamConsumer) shouldSkipPass() bool {
+	return w.deps.BeforePass != nil && w.deps.BeforePass() != nil
+}
+
 func (w *EventTriggerStreamConsumer) consumeShard(pollCtx, drainCtx context.Context, shard int) (int, error) {
-	if w.deps.BeforePass != nil {
-		if err := w.deps.BeforePass(); err != nil {
-			return 0, nil
-		}
+	if w.shouldSkipPass() {
+		return 0, nil
 	}
 	streamKey, err := redisstore.OutboxStreamKey(shard)
 	if err != nil {
@@ -266,10 +268,8 @@ func (w *EventTriggerStreamConsumer) ReclaimShard(ctx context.Context, shard int
 }
 
 func (w *EventTriggerStreamConsumer) reclaimShard(pollCtx, drainCtx context.Context, shard int) (int, error) {
-	if w.deps.BeforePass != nil {
-		if err := w.deps.BeforePass(); err != nil {
-			return 0, nil
-		}
+	if w.shouldSkipPass() {
+		return 0, nil
 	}
 	streamKey, err := redisstore.OutboxStreamKey(shard)
 	if err != nil {

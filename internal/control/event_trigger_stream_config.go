@@ -53,6 +53,13 @@ func (f EventTriggerStreamFileConfig) Validate(idempotencyDoneTTLMS int64) error
 	if err := validateStreamToken("stream_group", f.StreamGroup); err != nil {
 		return err
 	}
+	if err := f.validatePositiveBounds(); err != nil {
+		return err
+	}
+	return f.validateBootstrap(idempotencyDoneTTLMS)
+}
+
+func (f EventTriggerStreamFileConfig) validatePositiveBounds() error {
 	if f.OutboxPollIntervalMS < 1 || f.OutboxBatchSize < 1 || f.StreamMaxLen < 1 {
 		return errors.New("event_trigger_stream outbox_poll_interval_ms, outbox_batch_size, and stream_max_len must be positive")
 	}
@@ -65,6 +72,10 @@ func (f EventTriggerStreamFileConfig) Validate(idempotencyDoneTTLMS int64) error
 	if f.MaxDeliveryAttempts < 1 || f.DLQMaxLen < 1 || f.WorkerShutdownTimeoutMS < 1 {
 		return errors.New("event_trigger_stream max_delivery_attempts, dlq_max_len, and worker_shutdown_timeout_ms must be positive")
 	}
+	return nil
+}
+
+func (f EventTriggerStreamFileConfig) validateBootstrap(idempotencyDoneTTLMS int64) error {
 	policy := EventTriggerBootstrapPolicy(f.BootstrapPolicy)
 	if !policy.Valid() {
 		return fmt.Errorf("event_trigger_stream bootstrap_policy %q must be %q or %q", f.BootstrapPolicy, EventTriggerBootstrapTail, EventTriggerBootstrapBoundedReplay)
@@ -154,6 +165,16 @@ func (c EventTriggerStreamConfig) Validate() error {
 	if err := validateStreamToken("ConsumerName", c.ConsumerName); err != nil {
 		return fmt.Errorf("control: %w", err)
 	}
+	if err := c.validateTimingsAndBounds(); err != nil {
+		return err
+	}
+	if err := c.validateBootstrap(); err != nil {
+		return err
+	}
+	return c.validateShards()
+}
+
+func (c EventTriggerStreamConfig) validateTimingsAndBounds() error {
 	if c.OutboxPollInterval < time.Millisecond || c.OutboxBatchSize < 1 || c.StreamMaxLen < 1 {
 		return errors.New("control: outbox poll interval >= 1ms, outbox batch size >= 1, and stream max len >= 1 required")
 	}
@@ -166,6 +187,10 @@ func (c EventTriggerStreamConfig) Validate() error {
 	if c.MaxDeliveryAttempts < 1 || c.DLQMaxLen < 1 || c.WorkerShutdownTimeout < time.Millisecond {
 		return errors.New("control: max delivery attempts >= 1, dlq max len >= 1, and worker shutdown timeout >= 1ms required")
 	}
+	return nil
+}
+
+func (c EventTriggerStreamConfig) validateBootstrap() error {
 	if !c.BootstrapPolicy.Valid() {
 		return fmt.Errorf("control: invalid BootstrapPolicy %q", c.BootstrapPolicy)
 	}
@@ -181,6 +206,10 @@ func (c EventTriggerStreamConfig) Validate() error {
 	if c.BootstrapReplayWindow > c.IdempotencyDoneTTL {
 		return fmt.Errorf("control: BootstrapReplayWindow (%s) must not exceed IdempotencyDoneTTL (%s)", c.BootstrapReplayWindow, c.IdempotencyDoneTTL)
 	}
+	return nil
+}
+
+func (c EventTriggerStreamConfig) validateShards() error {
 	seen := make(map[int]struct{}, len(c.Shards))
 	for _, shard := range c.Shards {
 		if shard < 0 || shard >= c.EventShardCount {

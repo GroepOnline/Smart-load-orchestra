@@ -102,41 +102,81 @@ func (m *EventTriggerStreamMetrics) WritePrometheus(
 	if dlqFn != nil {
 		depths, dlqErr = dlqFn(ctx)
 	}
-	if lagFn != nil || dlqFn != nil {
-		out.WriteString("# HELP chef_control_event_trigger_scrape_error Event trigger stream metrics collection failure by scope.\n")
-		out.WriteString("# TYPE chef_control_event_trigger_scrape_error gauge\n")
-		if lagFn != nil {
-			writeTriggerScrapeError(out, "stream_lag", lagErr)
-		}
-		if dlqFn != nil {
-			writeTriggerScrapeError(out, "dlq_depth", dlqErr)
-		}
-	}
-
+	writeTriggerScrapeErrors(out, lagFn != nil, lagErr, dlqFn != nil, dlqErr)
 	if lagFn != nil {
-		shards := sortedIntKeys(lags)
-		out.WriteString("# HELP chef_control_event_trigger_stream_lag Pending and unacknowledged Valkey Stream entries per event shard for internal triggers.\n")
-		out.WriteString("# TYPE chef_control_event_trigger_stream_lag gauge\n")
-		for _, shard := range shards {
-			fmt.Fprintf(out, "chef_control_event_trigger_stream_lag{shard=%q} %d\n", strconv.Itoa(shard), lags[shard])
-		}
+		writeTriggerShardGauge(
+			out,
+			"chef_control_event_trigger_stream_lag",
+			"Pending and unacknowledged Valkey Stream entries per event shard for internal triggers.",
+			lags,
+		)
 	}
 
+	reclaimedSnap, evalErrSnap, dlqRoutedSnap := m.snapshotCounters()
+	writeTriggerShardCounter(
+		out,
+		"chef_control_event_trigger_reclaimed_total",
+		"Total pending internal trigger stream entries reclaimed via XAUTOCLAIM per shard.",
+		reclaimedSnap,
+	)
+	writeTriggerEvalErrors(out, evalErrSnap)
+	writeTriggerShardCounter(
+		out,
+		"chef_control_event_trigger_dlq_routed_total",
+		"Total internal event trigger entries routed to per-shard dead-letter streams.",
+		dlqRoutedSnap,
+	)
+	if dlqFn != nil {
+		writeTriggerShardGauge(
+			out,
+			"chef_control_event_trigger_dlq_depth",
+			"Current dead-letter stream length per event shard for internal triggers.",
+			depths,
+		)
+	}
+}
+
+func (m *EventTriggerStreamMetrics) snapshotCounters() (map[int]uint64, map[triggerEvalErrKey]uint64, map[int]uint64) {
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	reclaimedSnap := make(map[int]uint64, len(m.reclaimed))
 	maps.Copy(reclaimedSnap, m.reclaimed)
 	evalErrSnap := make(map[triggerEvalErrKey]uint64, len(m.evalErrors))
 	maps.Copy(evalErrSnap, m.evalErrors)
 	dlqRoutedSnap := make(map[int]uint64, len(m.dlqRouted))
 	maps.Copy(dlqRoutedSnap, m.dlqRouted)
-	m.mu.Unlock()
+	return reclaimedSnap, evalErrSnap, dlqRoutedSnap
+}
 
-	out.WriteString("# HELP chef_control_event_trigger_reclaimed_total Total pending internal trigger stream entries reclaimed via XAUTOCLAIM per shard.\n")
-	out.WriteString("# TYPE chef_control_event_trigger_reclaimed_total counter\n")
-	for _, shard := range sortedUintKeys(reclaimedSnap) {
-		fmt.Fprintf(out, "chef_control_event_trigger_reclaimed_total{shard=%q} %d\n", strconv.Itoa(shard), reclaimedSnap[shard])
+func writeTriggerScrapeErrors(out *strings.Builder, hasLag bool, lagErr error, hasDLQ bool, dlqErr error) {
+	if !hasLag && !hasDLQ {
+		return
 	}
+	out.WriteString("# HELP chef_control_event_trigger_scrape_error Event trigger stream metrics collection failure by scope.\n")
+	out.WriteString("# TYPE chef_control_event_trigger_scrape_error gauge\n")
+	if hasLag {
+		writeTriggerScrapeError(out, "stream_lag", lagErr)
+	}
+	if hasDLQ {
+		writeTriggerScrapeError(out, "dlq_depth", dlqErr)
+	}
+}
 
+func writeTriggerShardGauge(out *strings.Builder, metric, help string, values map[int]int64) {
+	fmt.Fprintf(out, "# HELP %s %s\n# TYPE %s gauge\n", metric, help, metric)
+	for _, shard := range sortedIntKeys(values) {
+		fmt.Fprintf(out, "%s{shard=%q} %d\n", metric, strconv.Itoa(shard), values[shard])
+	}
+}
+
+func writeTriggerShardCounter(out *strings.Builder, metric, help string, values map[int]uint64) {
+	fmt.Fprintf(out, "# HELP %s %s\n# TYPE %s counter\n", metric, help, metric)
+	for _, shard := range sortedUintKeys(values) {
+		fmt.Fprintf(out, "%s{shard=%q} %d\n", metric, strconv.Itoa(shard), values[shard])
+	}
+}
+
+func writeTriggerEvalErrors(out *strings.Builder, evalErrSnap map[triggerEvalErrKey]uint64) {
 	errKeys := make([]triggerEvalErrKey, 0, len(evalErrSnap))
 	for k := range evalErrSnap {
 		errKeys = append(errKeys, k)
@@ -154,21 +194,6 @@ func (m *EventTriggerStreamMetrics) WritePrometheus(
 	out.WriteString("# TYPE chef_control_event_trigger_eval_errors_total counter\n")
 	for _, k := range errKeys {
 		fmt.Fprintf(out, "chef_control_event_trigger_eval_errors_total{reason=%q,shard=%q} %d\n", k.reason, strconv.Itoa(k.shard), evalErrSnap[k])
-	}
-
-	out.WriteString("# HELP chef_control_event_trigger_dlq_routed_total Total internal event trigger entries routed to per-shard dead-letter streams.\n")
-	out.WriteString("# TYPE chef_control_event_trigger_dlq_routed_total counter\n")
-	for _, shard := range sortedUintKeys(dlqRoutedSnap) {
-		fmt.Fprintf(out, "chef_control_event_trigger_dlq_routed_total{shard=%q} %d\n", strconv.Itoa(shard), dlqRoutedSnap[shard])
-	}
-
-	if dlqFn != nil {
-		shards := sortedIntKeys(depths)
-		out.WriteString("# HELP chef_control_event_trigger_dlq_depth Current dead-letter stream length per event shard for internal triggers.\n")
-		out.WriteString("# TYPE chef_control_event_trigger_dlq_depth gauge\n")
-		for _, shard := range shards {
-			fmt.Fprintf(out, "chef_control_event_trigger_dlq_depth{shard=%q} %d\n", strconv.Itoa(shard), depths[shard])
-		}
 	}
 }
 

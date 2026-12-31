@@ -58,6 +58,30 @@ func (w *EventTriggerStreamConsumer) processMessages(
 	msgs []redis.XMessage,
 	deliveryCounts map[string]int64,
 ) (int, error) {
+	valid, processed, errs := decodeAndFilterStreamMessages(ctx, w, shard, msgs, deliveryCounts)
+	if len(valid) == 0 {
+		return processed, errors.Join(errs...)
+	}
+	events := make([]domain.Event, len(valid))
+	for i, entry := range valid {
+		events[i] = entry.event
+	}
+	outcomes, batchErr := w.deps.Evaluator.EvaluateInternalEventsBatch(ctx, events)
+	if batchErr != nil {
+		dlqProcessed, dlqErrs := handleStreamBatchError(ctx, w, shard, valid, batchErr)
+		return processed + dlqProcessed, errors.Join(append(errs, dlqErrs...)...)
+	}
+	evalProcessed, evalErrs := applyStreamEvalOutcomes(ctx, w, c, shard, streamKey, valid, outcomes)
+	return processed + evalProcessed, errors.Join(append(errs, evalErrs...)...)
+}
+
+func decodeAndFilterStreamMessages(
+	ctx context.Context,
+	w *EventTriggerStreamConsumer,
+	shard int,
+	msgs []redis.XMessage,
+	deliveryCounts map[string]int64,
+) ([]decodedStreamTriggerEntry, int, []error) {
 	processed := 0
 	var errs []error
 	valid := make([]decodedStreamTriggerEntry, 0, len(msgs))
@@ -66,66 +90,94 @@ func (w *EventTriggerStreamConsumer) processMessages(
 		if deliveryCounts != nil && deliveryCounts[msg.ID] > 0 {
 			count = deliveryCounts[msg.ID]
 		}
-		rawPayload, ok := msg.Values["payload"].(string)
-		if !ok || rawPayload == "" {
-			w.metrics.RecordEvalError(shard, TriggerEvalErrorMalformedPayload)
-			if err := w.deadLetter(ctx, shard, msg.ID, "", "", "", "malformed_payload", count); err != nil {
-				errs = append(errs, err)
-				continue
-			}
+		entry, ok, dlqProcessed, err := decodeStreamTriggerMessage(ctx, w, shard, msg, count)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if dlqProcessed {
 			processed++
 			continue
 		}
-		var ev domain.Event
-		if err := json.Unmarshal([]byte(rawPayload), &ev); err != nil {
-			w.metrics.RecordEvalError(shard, TriggerEvalErrorMalformedPayload)
-			if dlqErr := w.deadLetter(ctx, shard, msg.ID, "", "", rawPayload, "malformed_payload: "+err.Error(), count); dlqErr != nil {
-				errs = append(errs, dlqErr)
-				continue
-			}
-			processed++
-			continue
+		if ok {
+			valid = append(valid, entry)
 		}
-		if count > int64(w.cfg.MaxDeliveryAttempts) {
-			w.metrics.RecordEvalError(shard, TriggerEvalErrorMaxDeliveryExceeded)
-			if dlqErr := w.deadLetter(ctx, shard, msg.ID, ev.ID, ev.Type, rawPayload, "max_delivery_attempts_exceeded", count); dlqErr != nil {
-				errs = append(errs, dlqErr)
-				continue
-			}
-			processed++
-			continue
-		}
-		valid = append(valid, decodedStreamTriggerEntry{
-			msg:           msg,
-			event:         ev,
-			rawPayload:    rawPayload,
-			deliveryCount: count,
-		})
 	}
-	if len(valid) == 0 {
-		return processed, errors.Join(errs...)
-	}
+	return valid, processed, errs
+}
 
-	events := make([]domain.Event, len(valid))
-	for i, entry := range valid {
-		events[i] = entry.event
-	}
-	outcomes, batchErr := w.deps.Evaluator.EvaluateInternalEventsBatch(ctx, events)
-	if batchErr != nil {
-		w.metrics.RecordEvalError(shard, TriggerEvalErrorBatchPrefetch)
-		errs = append(errs, batchErr)
-		for _, entry := range valid {
-			if entry.deliveryCount >= int64(w.cfg.MaxDeliveryAttempts) {
-				if dlqErr := w.deadLetter(ctx, shard, entry.msg.ID, entry.event.ID, entry.event.Type, entry.rawPayload, batchErr.Error(), entry.deliveryCount); dlqErr != nil {
-					errs = append(errs, dlqErr)
-				} else {
-					processed++
-				}
-			}
+func decodeStreamTriggerMessage(
+	ctx context.Context,
+	w *EventTriggerStreamConsumer,
+	shard int,
+	msg redis.XMessage,
+	count int64,
+) (decodedStreamTriggerEntry, bool, bool, error) {
+	rawPayload, ok := msg.Values["payload"].(string)
+	if !ok || rawPayload == "" {
+		w.metrics.RecordEvalError(shard, TriggerEvalErrorMalformedPayload)
+		if err := w.deadLetter(ctx, shard, msg.ID, "", "", "", "malformed_payload", count); err != nil {
+			return decodedStreamTriggerEntry{}, false, false, err
 		}
-		return processed, errors.Join(errs...)
+		return decodedStreamTriggerEntry{}, false, true, nil
 	}
+	var ev domain.Event
+	if err := json.Unmarshal([]byte(rawPayload), &ev); err != nil {
+		w.metrics.RecordEvalError(shard, TriggerEvalErrorMalformedPayload)
+		if dlqErr := w.deadLetter(ctx, shard, msg.ID, "", "", rawPayload, "malformed_payload: "+err.Error(), count); dlqErr != nil {
+			return decodedStreamTriggerEntry{}, false, false, dlqErr
+		}
+		return decodedStreamTriggerEntry{}, false, true, nil
+	}
+	if count > int64(w.cfg.MaxDeliveryAttempts) {
+		w.metrics.RecordEvalError(shard, TriggerEvalErrorMaxDeliveryExceeded)
+		if dlqErr := w.deadLetter(ctx, shard, msg.ID, ev.ID, ev.Type, rawPayload, "max_delivery_attempts_exceeded", count); dlqErr != nil {
+			return decodedStreamTriggerEntry{}, false, false, dlqErr
+		}
+		return decodedStreamTriggerEntry{}, false, true, nil
+	}
+	return decodedStreamTriggerEntry{
+		msg:           msg,
+		event:         ev,
+		rawPayload:    rawPayload,
+		deliveryCount: count,
+	}, true, false, nil
+}
 
+func handleStreamBatchError(
+	ctx context.Context,
+	w *EventTriggerStreamConsumer,
+	shard int,
+	valid []decodedStreamTriggerEntry,
+	batchErr error,
+) (int, []error) {
+	w.metrics.RecordEvalError(shard, TriggerEvalErrorBatchPrefetch)
+	errs := []error{batchErr}
+	processed := 0
+	for _, entry := range valid {
+		if entry.deliveryCount < int64(w.cfg.MaxDeliveryAttempts) {
+			continue
+		}
+		if dlqErr := w.deadLetter(ctx, shard, entry.msg.ID, entry.event.ID, entry.event.Type, entry.rawPayload, batchErr.Error(), entry.deliveryCount); dlqErr != nil {
+			errs = append(errs, dlqErr)
+		} else {
+			processed++
+		}
+	}
+	return processed, errs
+}
+
+func applyStreamEvalOutcomes(
+	ctx context.Context,
+	w *EventTriggerStreamConsumer,
+	c redis.Cmdable,
+	shard int,
+	streamKey string,
+	valid []decodedStreamTriggerEntry,
+	outcomes []InternalEventEvalOutcome,
+) (int, []error) {
+	processed := 0
+	var errs []error
 	for i, entry := range valid {
 		out := outcomes[i]
 		if out.Err == nil {
@@ -146,7 +198,7 @@ func (w *EventTriggerStreamConsumer) processMessages(
 			processed++
 		}
 	}
-	return processed, errors.Join(errs...)
+	return processed, errs
 }
 
 func (w *EventTriggerStreamConsumer) deadLetter(ctx context.Context, shard int, msgID, eventID, eventType, payload, reason string, deliveryCount int64) error {
