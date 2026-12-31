@@ -17,7 +17,16 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/authz"
 )
 
-func TestHTTPHandlerSecurityAndDPoP(t *testing.T) {
+type httpHandlerTestFixture struct {
+	priv         *ecdsa.PrivateKey
+	handler      http.Handler
+	validToken   string
+	unboundToken string
+	prmURL       string
+}
+
+func newHTTPHandlerTestFixture(t *testing.T) *httpHandlerTestFixture {
+	t.Helper()
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatalf("generate key: %v", err)
@@ -106,6 +115,37 @@ func TestHTTPHandlerSecurityAndDPoP(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewHTTPHandler: %v", err)
 	}
+	return &httpHandlerTestFixture{
+		priv:         priv,
+		handler:      handler,
+		validToken:   validToken,
+		unboundToken: unboundToken,
+		prmURL:       prmURL,
+	}
+}
+
+func (f *httpHandlerTestFixture) postDPoP(t *testing.T, body []byte) *httptest.ResponseRecorder {
+	t.Helper()
+	targetURL := "https://orchestra.chefgroep.online/mcp"
+	proof, err := auth.SignDPoPProof(f.priv, http.MethodPost, targetURL, f.validToken, "", time.Now().UTC(), rand.Reader)
+	if err != nil {
+		t.Fatalf("SignDPoPProof: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPost, targetURL, bytes.NewReader(body))
+	req.Header.Set("Authorization", "DPoP "+f.validToken)
+	req.Header.Set("DPoP", proof)
+	rec := httptest.NewRecorder()
+	f.handler.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestHTTPHandlerSecurityAndDPoP(t *testing.T) {
+	f := newHTTPHandlerTestFixture(t)
+	handler := f.handler
+	prmURL := f.prmURL
+	validToken := f.validToken
+	unboundToken := f.unboundToken
+	priv := f.priv
 
 	t.Run("GET is rejected with 405 and no-store", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "https://orchestra.chefgroep.online/mcp", nil)
@@ -201,34 +241,18 @@ func TestHTTPHandlerSecurityAndDPoP(t *testing.T) {
 	})
 
 	t.Run("oversize request returns 413", func(t *testing.T) {
-		targetURL := "https://orchestra.chefgroep.online/mcp"
-		proof, err := auth.SignDPoPProof(priv, http.MethodPost, targetURL, validToken, "", time.Now().UTC(), rand.Reader)
-		if err != nil {
-			t.Fatalf("SignDPoPProof: %v", err)
-		}
-		big := bytes.Repeat([]byte("a"), 5000)
-		req := httptest.NewRequest(http.MethodPost, targetURL, bytes.NewReader(big))
-		req.Header.Set("Authorization", "DPoP "+validToken)
-		req.Header.Set("DPoP", proof)
-		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, req)
+		rec := f.postDPoP(t, bytes.Repeat([]byte("a"), 5000))
 		if rec.Code != http.StatusRequestEntityTooLarge {
 			t.Fatalf("status = %d, want 413", rec.Code)
 		}
 	})
+}
+
+func TestHTTPHandlerTypedErrors(t *testing.T) {
+	f := newHTTPHandlerTestFixture(t)
 
 	t.Run("telemetry tool returns clean 503 when telemetry plane is not mounted", func(t *testing.T) {
-		targetURL := "https://orchestra.chefgroep.online/mcp"
-		proof, err := auth.SignDPoPProof(priv, http.MethodPost, targetURL, validToken, "", time.Now().UTC(), rand.Reader)
-		if err != nil {
-			t.Fatalf("SignDPoPProof: %v", err)
-		}
-		body := `{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"get_telemetry_overview"}}`
-		req := httptest.NewRequest(http.MethodPost, targetURL, strings.NewReader(body))
-		req.Header.Set("Authorization", "DPoP "+validToken)
-		req.Header.Set("DPoP", proof)
-		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, req)
+		rec := f.postDPoP(t, []byte(`{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"get_telemetry_overview"}}`))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200", rec.Code)
 		}
@@ -246,17 +270,7 @@ func TestHTTPHandlerSecurityAndDPoP(t *testing.T) {
 	})
 
 	t.Run("oversize in-process backend response returns typed response_too_large", func(t *testing.T) {
-		targetURL := "https://orchestra.chefgroep.online/mcp"
-		proof, err := auth.SignDPoPProof(priv, http.MethodPost, targetURL, validToken, "", time.Now().UTC(), rand.Reader)
-		if err != nil {
-			t.Fatalf("SignDPoPProof: %v", err)
-		}
-		body := `{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"list_systems"}}`
-		req := httptest.NewRequest(http.MethodPost, targetURL, strings.NewReader(body))
-		req.Header.Set("Authorization", "DPoP "+validToken)
-		req.Header.Set("DPoP", proof)
-		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, req)
+		rec := f.postDPoP(t, []byte(`{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"list_systems"}}`))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200", rec.Code)
 		}

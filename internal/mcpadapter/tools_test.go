@@ -164,6 +164,15 @@ func TestToolsDispatchAllDomains(t *testing.T) {
 			t.Fatalf("unexpected downstream = %v", downstream)
 		}
 	})
+}
+
+func TestToolsInvalidParamsAndRegistrationScope(t *testing.T) {
+	srv := NewServer(ServerConfig{
+		Version: "test",
+		DefaultRequestFn: func(_ context.Context, _ APIRequest) (APIResponse, error) {
+			return APIResponse{StatusCode: http.StatusOK, Headers: make(http.Header), Body: []byte(`{"ok":true}`)}, nil
+		},
+	})
 
 	t.Run("invalid parameter checks", func(t *testing.T) {
 		bad := callToolForTest(t, srv, "get_job", map[string]any{"job_id": "../evil"})
