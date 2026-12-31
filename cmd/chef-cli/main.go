@@ -18,8 +18,6 @@ import (
 	"runtime/debug"
 	"strings"
 
-	"github.com/spf13/pflag"
-
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/mcpadapter"
@@ -164,7 +162,7 @@ Commands:
   webhook      Test an outbound webhook destination with a signed webhook.ping
   export-config  Export the control config bundle
   import-config  Import a config bundle with an ETag precondition
-  mcp          Run a local stdio MCP (JSON-RPC 2.0) server backed by stored CLI credentials
+  mcp          Run a local stdio MCP server (--read-only, --doctor, --print-config)
   meta         Forward to the shared meta-gate harness (chefgroep-meta-harness)
   help       Show this help
 
@@ -370,7 +368,7 @@ func readBody(res *http.Response) ([]byte, error) {
 		}
 	}
 	if len(body) > maxResponseBytes {
-		return nil, fmt.Errorf("response body exceeds %d bytes", maxResponseBytes)
+		return nil, fmt.Errorf("%w (%d bytes)", mcpadapter.ErrResponseTooLarge, maxResponseBytes)
 	}
 	return []byte(redactCredential(string(body))), nil
 }
@@ -430,54 +428,41 @@ func writeBody(w io.Writer, body []byte) error {
 }
 
 func mcpCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
-	fs := pflag.NewFlagSet("mcp", pflag.ContinueOnError)
-	fs.SetOutput(stderr)
-	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
-	telemetryEndpoint := fs.String("telemetry-endpoint", "", "telemetry plane base URL (env "+envTelemetryEndpoint+"; falls back to control endpoint)")
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, pflag.ErrHelp) {
-			return nil
-		}
-		return err
-	}
-	if fs.NArg() != 0 {
-		return fmt.Errorf("mcp does not accept positional arguments: %v", fs.Args())
-	}
-	controlEP, err := resolveEndpoint(*endpoint)
-	if err != nil {
-		return err
-	}
-	rawTelemetry := *telemetryEndpoint
-	if rawTelemetry == "" {
-		rawTelemetry = os.Getenv(envTelemetryEndpoint)
-	}
-	telemetryEP := controlEP
-	if rawTelemetry != "" {
-		telemetryEP, err = validateEndpointURL("telemetry", rawTelemetry)
-		if err != nil {
-			return err
-		}
-	}
-	client, err := httpclient.New("cli", cliVersion())
-	if err != nil {
-		return fmt.Errorf("init http client: %w", err)
-	}
-	ts, err := cliTokenSource(ctx)
-	if err != nil {
-		return fmt.Errorf("init auth token source: %w", err)
-	}
-	reqFn := mcpadapter.NewRemoteRequestFunc(mcpadapter.RemoteRequestConfig{
-		Client:            client,
-		TokenSource:       ts,
-		ControlEndpoint:   controlEP,
-		TelemetryEndpoint: telemetryEP,
-		ReadBody:          readBody,
-		WrapTransportErr: func(method, usedToken string, err error) error {
-			return &transportError{
-				msg:   fmt.Sprintf("%s request failed: %s", method, redactCredentialWith(ts, err.Error(), usedToken)),
-				cause: sanitizedTransportCause(err),
+	err := mcpadapter.RunCLIMCP(ctx, mcpadapter.CLIMCPConfig{
+		Args:             args,
+		Stdin:            stdin,
+		Stdout:           stdout,
+		Stderr:           stderr,
+		Version:          cliVersion(),
+		ControlEnvName:   envControlEndpoint,
+		TelemetryEnvName: envTelemetryEndpoint,
+		ValidateEndpoint: validateEndpointURL,
+		NewRequestFunc: func(ctx context.Context, controlEP, telemetryEP string) (mcpadapter.RequestFunc, error) {
+			client, err := httpclient.New("cli", cliVersion())
+			if err != nil {
+				return nil, fmt.Errorf("init http client: %w", err)
 			}
+			ts, err := cliTokenSource(ctx)
+			if err != nil {
+				return nil, fmt.Errorf("init auth token source: %w", err)
+			}
+			return mcpadapter.NewRemoteRequestFunc(mcpadapter.RemoteRequestConfig{
+				Client:            client,
+				TokenSource:       ts,
+				ControlEndpoint:   controlEP,
+				TelemetryEndpoint: telemetryEP,
+				ReadBody:          readBody,
+				WrapTransportErr: func(method, usedToken string, err error) error {
+					return &transportError{
+						msg:   fmt.Sprintf("%s request failed: %s", method, redactCredentialWith(ts, err.Error(), usedToken)),
+						cause: sanitizedTransportCause(err),
+					}
+				},
+			}), nil
 		},
 	})
-	return mcpadapter.NewServer(mcpadapter.ServerConfig{Version: cliVersion(), DefaultRequestFn: reqFn}).ServeStdio(ctx, stdin, stdout)
+	if errors.Is(err, mcpadapter.ErrDoctorFailed) {
+		return &exitCodeError{code: 1, msg: err.Error(), silent: true}
+	}
+	return err
 }

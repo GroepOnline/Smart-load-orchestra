@@ -13,6 +13,7 @@ func governanceTools() []ToolDef {
 			Name:        "whoami",
 			Description: "Inspect the authenticated control-plane identity and granted scopes.",
 			Scope:       ScopeRead,
+			Annotations: readOnlyAnnotations(),
 			InputSchema: objectSchema(nil),
 			Handler: func(ctx context.Context, do RequestFunc, _ map[string]any) (any, error) {
 				return dispatchJSON(ctx, do, APIRequest{
@@ -28,6 +29,7 @@ func governanceTools() []ToolDef {
 			Name:        "create_approval",
 			Description: "Create an approval request for a guarded action (systems:delete, budgets:increase, deploy:prod, dlq:replay).",
 			Scope:       ScopeWrite,
+			Annotations: writeAnnotations(false, false, false),
 			InputSchema: objectSchema(map[string]any{
 				"action":          map[string]any{"type": "string", "description": "Approval action name (e.g. systems:delete, dlq:replay)."},
 				"resource_id":     map[string]any{"type": "string", "description": "Target resource identifier."},
@@ -36,8 +38,8 @@ func governanceTools() []ToolDef {
 			}, "action", "resource_id"),
 			Handler: handleCreateApproval,
 		},
-		approvalDecisionTool("approve_approval", "Approve a pending approval gate (requires control:approve and If-Match ETag).", "approve"),
-		approvalDecisionTool("reject_approval", "Reject a pending approval gate (requires control:approve and If-Match ETag).", "reject"),
+		approvalDecisionTool("approve_approval", "Approve a pending approval gate (requires control:approve and If-Match ETag).", "approve", writeAnnotations(false, true, false)),
+		approvalDecisionTool("reject_approval", "Reject a pending approval gate (requires control:approve and If-Match ETag).", "reject", writeAnnotations(true, true, false)),
 		listTool("list_budgets", "List control-plane budgets.", PlaneControl, "/v1/control/budgets", nil),
 		getByIDTool("get_budget", "Get a single budget by ID.", PlaneControl, "/v1/control/budgets/", "budget_id"),
 		listTool("list_quotas", "List tenant quotas.", PlaneControl, "/v1/control/quotas", nil),
@@ -48,6 +50,7 @@ func governanceTools() []ToolDef {
 			Name:        "test_webhook",
 			Description: "Send a signed webhook.ping test delivery to an outbound webhook destination.",
 			Scope:       ScopeWrite,
+			Annotations: writeAnnotations(false, true, true),
 			InputSchema: objectSchema(map[string]any{
 				"webhook_id":      map[string]any{"type": "string", "description": "Webhook destination identifier."},
 				"idempotency_key": map[string]any{"type": "string", "description": "Optional Idempotency-Key header."},
@@ -90,11 +93,12 @@ func handleCreateApproval(ctx context.Context, do RequestFunc, args map[string]a
 	})
 }
 
-func approvalDecisionTool(name, desc, decision string) ToolDef {
+func approvalDecisionTool(name, desc, decision string, annotations ToolAnnotations) ToolDef {
 	return ToolDef{
 		Name:        name,
 		Description: desc,
 		Scope:       ScopeApprove,
+		Annotations: annotations,
 		InputSchema: objectSchema(map[string]any{
 			"approval_id":     map[string]any{"type": "string", "description": "Approval gate identifier."},
 			"if_match":        map[string]any{"type": "string", "description": "Strong ETag precondition (e.g. \"rev-1\")."},

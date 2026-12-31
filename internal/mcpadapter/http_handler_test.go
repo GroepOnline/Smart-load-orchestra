@@ -86,6 +86,10 @@ func TestHTTPHandlerSecurityAndDPoP(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"items":[]}`))
 	})
+	controlMux.HandleFunc("GET /v1/control/systems", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(bytes.Repeat([]byte("x"), 70000))
+	})
 
 	scopes := defaultScopePolicy()
 	srv := NewServer(ServerConfig{Version: "test", Scopes: scopes})
@@ -235,6 +239,38 @@ func TestHTTPHandlerSecurityAndDPoP(t *testing.T) {
 		sc := out["result"].(map[string]any)["structuredContent"].(map[string]any)
 		if sc["code"] != "telemetry_unavailable" {
 			t.Fatalf("code = %v, want telemetry_unavailable", sc["code"])
+		}
+		if sc["retryable"] != false || sc["hint"] == "" {
+			t.Fatalf("expected retryable=false and non-empty hint, got %v", sc)
+		}
+	})
+
+	t.Run("oversize in-process backend response returns typed response_too_large", func(t *testing.T) {
+		targetURL := "https://orchestra.chefgroep.online/mcp"
+		proof, err := auth.SignDPoPProof(priv, http.MethodPost, targetURL, validToken, "", time.Now().UTC(), rand.Reader)
+		if err != nil {
+			t.Fatalf("SignDPoPProof: %v", err)
+		}
+		body := `{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"list_systems"}}`
+		req := httptest.NewRequest(http.MethodPost, targetURL, strings.NewReader(body))
+		req.Header.Set("Authorization", "DPoP "+validToken)
+		req.Header.Set("DPoP", proof)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		var out map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		res := out["result"].(map[string]any)
+		if res["isError"] != true {
+			t.Fatalf("expected isError=true, got %v", res)
+		}
+		sc := res["structuredContent"].(map[string]any)
+		if sc["code"] != "response_too_large" || sc["retryable"] != false || sc["hint"] == "" {
+			t.Fatalf("unexpected response_too_large payload: %v", sc)
 		}
 	})
 }

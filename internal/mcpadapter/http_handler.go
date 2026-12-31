@@ -319,11 +319,13 @@ func (h *HTTPHandler) inProcessDispatch(principal *auth.Principal) RequestFunc {
 		targetHandler := h.controlHandler
 		if req.Plane == PlaneTelemetry {
 			if h.telemetryHandler == nil {
-				return APIResponse{
-					StatusCode: http.StatusServiceUnavailable,
-					Headers:    make(http.Header),
-					Body:       []byte(`{"code":"telemetry_unavailable","detail":"telemetry plane is not mounted on this server"}`),
-				}, nil
+				return APIResponse{}, &toolFailureError{
+					Code:      errCodeTelemetryUnavailable,
+					Detail:    "telemetry plane is not mounted on this server",
+					Retryable: false,
+					Hint:      hintForErrorCode(errCodeTelemetryUnavailable),
+					Cause:     ErrTelemetryUnavailable,
+				}
 			}
 			targetHandler = h.telemetryHandler
 		}
@@ -347,7 +349,7 @@ func (h *HTTPHandler) inProcessDispatch(principal *auth.Principal) RequestFunc {
 		rec := newBoundedResponseWriter(h.maxResponseBytes)
 		targetHandler.ServeHTTP(rec, httpReq)
 		if rec.overflowed {
-			return APIResponse{}, errors.New("backend response exceeds configured byte limit")
+			return APIResponse{}, fmt.Errorf("%w (%d bytes)", ErrResponseTooLarge, h.maxResponseBytes)
 		}
 		return APIResponse{
 			StatusCode: rec.status,
