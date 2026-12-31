@@ -1,0 +1,43 @@
+{
+  "files": {
+    "internal/runtime/artifacts_phase_test.go": {
+      "subsecond_sleeps": 2
+    },
+    "internal/runtime/artifacts_test.go": {
+      "subsecond_sleeps": 1,
+      "real_clocks": 2
+    },
+    "internal/runtime/daemon_multislot_test.go": {
+      "real_clocks": 4
+    },
+    "internal/runtime/daemon_push_test.go": {
+      "subsecond_sleeps": 1,
+      "real_clocks": 1
+    },
+    "internal/runtime/daemon_test.go": {
+      "subsecond_sleeps": 1,
+      "real_clocks": 11
+    },
+    "internal/runtime/fence_test.go": {
+      "subsecond_sleeps": 3,
+      "real_clocks": 12
+    },
+    "internal/runtime/lease_supervisor_test.go": {
+      "subsecond_sleeps": 1,
+      "real_clocks": 2
+    },
+    "internal/runtime/materialize_interruption_test.go": {
+      "subsecond_sleeps": 4
+    },
+    "internal/runtime/prepare_test.go": {
+      "real_clocks": 4
+    },
+    "internal/runtime/runner_pipes_test.go": {
+      "real_clocks": 1
+    },
+    "internal/runtime/runner_test.go": {
+      "subsecond_sleeps": 1,
+      "real_clocks": 8
+    }
+  }
+}

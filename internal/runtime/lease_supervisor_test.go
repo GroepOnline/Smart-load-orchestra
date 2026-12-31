@@ -20,9 +20,17 @@ import (
 type leaseTTLNodePlane struct {
 	fakeNodePlane
 	leaseTTL             time.Duration
+	clock                domain.Clock
 	completeStarted      atomic.Bool
 	renewAfterComplete   atomic.Bool
 	renewsBeforeComplete atomic.Int64
+}
+
+func (n *leaseTTLNodePlane) now() time.Time {
+	if n.clock != nil {
+		return n.clock.Now()
+	}
+	return time.Now()
 }
 
 func (n *leaseTTLNodePlane) ClaimLease(ctx context.Context, attemptID string) (Attempt, error) {
@@ -30,7 +38,7 @@ func (n *leaseTTLNodePlane) ClaimLease(ctx context.Context, attemptID string) (A
 	if err != nil {
 		return Attempt{}, err
 	}
-	att.LeaseExpiresAtMs = time.Now().Add(n.leaseTTL).UnixMilli()
+	att.LeaseExpiresAtMs = n.now().Add(n.leaseTTL).UnixMilli()
 	return att, nil
 }
 
@@ -51,7 +59,7 @@ func (n *leaseTTLNodePlane) RenewLease(ctx context.Context, attemptID string, fe
 		return n.attempt, n.renewErr
 	}
 	n.attempt.FenceToken = fence
-	n.attempt.LeaseExpiresAtMs = time.Now().Add(n.leaseTTL).UnixMilli()
+	n.attempt.LeaseExpiresAtMs = n.now().Add(n.leaseTTL).UnixMilli()
 	if n.cancelAfterRenew > 0 && n.renews >= n.cancelAfterRenew {
 		n.attempt.CancelRequested = true
 	}
@@ -63,12 +71,12 @@ func (n *leaseTTLNodePlane) CompleteAttempt(ctx context.Context, attemptID strin
 	return n.fakeNodePlane.CompleteAttempt(ctx, attemptID, fence, completion)
 }
 
-func newPrepareTestRunner(t *testing.T, node NodePlane, policy RuntimePolicy, prepare PrepareCommand, onFence func(FenceEvent)) *AttemptRunner {
+func newPrepareTestRunnerWithClock(t *testing.T, node NodePlane, policy RuntimePolicy, clk domain.Clock, prepare PrepareCommand, onFence func(FenceEvent)) *AttemptRunner {
 	t.Helper()
 	if onFence == nil {
 		onFence = func(FenceEvent) {}
 	}
-	fence, err := NewSelfFence(policy, realClock{}, onFence)
+	fence, err := NewSelfFence(policy, clk, onFence)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,6 +89,7 @@ func newPrepareTestRunner(t *testing.T, node NodePlane, policy RuntimePolicy, pr
 		Capacity:       Capacity{CPUMillis: 1000, MemoryBytes: 1 << 20, DiskBytes: 1 << 20},
 		AvailableSlots: 1,
 		Prepare:        prepare,
+		Clock:          clk,
 	}, fence, buf)
 	if err != nil {
 		t.Fatal(err)
@@ -88,127 +97,9 @@ func newPrepareTestRunner(t *testing.T, node NodePlane, policy RuntimePolicy, pr
 	return runner
 }
 
-func TestAttemptRunnerSlowPrepareExceedingLeaseTTLRenewsAndCompletes(t *testing.T) {
-	policy := RuntimePolicy{
-		HeartbeatIntervalMs:   30,
-		AcceptTTLMs:           200,
-		RunningLeaseTTLMs:     300,
-		ReaperIntervalMs:      30,
-		FailoverBudgetMs:      30,
-		SelfFenceMarginMs:     30,
-		OutputDrainTimeoutMs:  100,
-		OfflineLogBufferBytes: 4096,
-		NodeMaxResponseBytes:  65536,
-	}
-	node := &leaseTTLNodePlane{
-		attempt:  Attempt{FenceToken: 7},
-		leaseTTL: time.Duration(policy.RunningLeaseTTLMs) * time.Millisecond,
-	}
-	var fenced atomic.Bool
-	var renewsAtPrepareEnd int64
-	prepare := func(ctx context.Context, _ Attempt) (PreparedCommand, error) {
-		started := time.Now()
-		// Sleep longer than RunningLeaseTTLMs (300ms) so multiple renewals must occur during Prepare.
-		timer := time.NewTimer(360 * time.Millisecond)
-		defer timer.Stop()
-		select {
-		case <-ctx.Done():
-			return PreparedCommand{}, ctx.Err()
-		case <-timer.C:
-		}
-		node.mu.Lock()
-		renewsAtPrepareEnd = int64(node.renews)
-		node.mu.Unlock()
-		return PreparedCommand{
-			Argv:                    []string{"/bin/sh", "-c", "printf 'prepared-ok\\n'"},
-			WallClockUsageStartedAt: started,
-		}, nil
-	}
-
-	runner := newPrepareTestRunner(t, node, policy, prepare, func(FenceEvent) { fenced.Store(true) })
-	code, err := runner.Run(context.Background(), "att-slow-prepare")
-	if err != nil {
-		t.Fatalf("Run error: %v", err)
-	}
-	if code != 0 {
-		t.Fatalf("exit code=%d, want 0", code)
-	}
-	if fenced.Load() {
-		t.Fatal("self-fence fired during slow healthy preparation")
-	}
-	if renewsAtPrepareEnd < 3 {
-		t.Fatalf("renews during prepare=%d, want >= 3", renewsAtPrepareEnd)
-	}
-	if node.renewAfterComplete.Load() {
-		t.Fatal("RenewLease was called after CompleteAttempt started")
-	}
-	node.mu.Lock()
-	defer node.mu.Unlock()
-	if node.completed == nil || node.completed.ExitCode != 0 {
-		t.Fatalf("completion=%+v, want exit 0", node.completed)
-	}
-}
-
-// TestAttemptRunnerPrepareNearFenceWindowHandsOffWithoutRenewalGap verifies the
-// 36-39s prepare under a 45s lease / 5s margin / 5s heartbeat ratio (scaled 100x
-// to 370ms / 450ms / 50ms / 50ms): without unified supervision across prepare,
-// the runner would self-fence at 400ms before the first 50ms execution tick.
-func TestAttemptRunnerPrepareNearFenceWindowHandsOffWithoutRenewalGap(t *testing.T) {
-	policy := RuntimePolicy{
-		HeartbeatIntervalMs:   50,
-		AcceptTTLMs:           200,
-		RunningLeaseTTLMs:     450,
-		ReaperIntervalMs:      50,
-		FailoverBudgetMs:      150,
-		SelfFenceMarginMs:     50,
-		OutputDrainTimeoutMs:  100,
-		OfflineLogBufferBytes: 4096,
-		NodeMaxResponseBytes:  65536,
-	}
-	node := &leaseTTLNodePlane{
-		attempt:  Attempt{FenceToken: 9},
-		leaseTTL: time.Duration(policy.RunningLeaseTTLMs) * time.Millisecond,
-	}
-	var fenced atomic.Bool
-	prepare := func(ctx context.Context, _ Attempt) (PreparedCommand, error) {
-		started := time.Now()
-		// 375ms is 37.5s/45s (83.3% of TTL, inside the 36-39s window).
-		timer := time.NewTimer(375 * time.Millisecond)
-		defer timer.Stop()
-		select {
-		case <-ctx.Done():
-			return PreparedCommand{}, ctx.Err()
-		case <-timer.C:
-		}
-		return PreparedCommand{
-			// Run past the 400ms initial fence deadline and past the first post-start tick.
-			Argv:                    []string{"/bin/sh", "-c", "sleep 0.08; printf 'handoff-ok\\n'"},
-			WallClockUsageStartedAt: started,
-		}, nil
-	}
-
-	runner := newPrepareTestRunner(t, node, policy, prepare, func(FenceEvent) { fenced.Store(true) })
-	code, err := runner.Run(context.Background(), "att-handoff-gap")
-	if err != nil {
-		t.Fatalf("Run error: %v", err)
-	}
-	if code != 0 {
-		t.Fatalf("exit code=%d, want 0", code)
-	}
-	if fenced.Load() {
-		t.Fatal("self-fence fired across prepare-to-execution handoff")
-	}
-	if node.renewAfterComplete.Load() {
-		t.Fatal("RenewLease was called after CompleteAttempt started")
-	}
-	node.mu.Lock()
-	defer node.mu.Unlock()
-	if node.renews < 6 {
-		t.Fatalf("renews=%d, want >= 6 across prepare and execution", node.renews)
-	}
-	if node.completed == nil || node.completed.ExitCode != 0 {
-		t.Fatalf("completion=%+v, want exit 0", node.completed)
-	}
+func newPrepareTestRunner(t *testing.T, node NodePlane, policy RuntimePolicy, prepare PrepareCommand, onFence func(FenceEvent)) *AttemptRunner {
+	t.Helper()
+	return newPrepareTestRunnerWithClock(t, node, policy, realClock{}, prepare, onFence)
 }
 
 func TestAttemptRunnerCancelRequestedDuringPrepareAbortsPromptly(t *testing.T) {

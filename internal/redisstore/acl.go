@@ -17,11 +17,13 @@ type ACLRole struct {
 	Selectors       []ACLSelector `json:"selectors,omitempty"`
 }
 
-// ACLSelector is one Valkey ACL selector: an additional command/key permission
-// set that is evaluated independently from the role's root permissions.
+// ACLSelector is one Valkey ACL selector: an additional command/key/channel
+// permission set that is evaluated independently from the role's root
+// permissions.
 type ACLSelector struct {
-	KeyPatterns string `json:"key_patterns"`
-	Commands    string `json:"commands"`
+	KeyPatterns     string `json:"key_patterns"`
+	ChannelPatterns string `json:"channel_patterns,omitempty"`
+	Commands        string `json:"commands"`
 }
 
 // ACLSetUserRule renders one role as a Valkey ACL SETUSER rule. Passwords are
@@ -88,11 +90,21 @@ func renderACLSelector(selector ACLSelector) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%w: invalid selector key patterns: %w", ErrBadInput, err)
 	}
+	var channelTokens []string
+	if selector.ChannelPatterns != "" {
+		channelTokens, err = aclRuleTokens(selector.ChannelPatterns)
+		if err != nil {
+			return "", fmt.Errorf("%w: invalid selector channel patterns: %w", ErrBadInput, err)
+		}
+	}
 	commandTokens, err := aclRuleTokens(selector.Commands)
 	if err != nil {
 		return "", fmt.Errorf("%w: invalid selector commands: %w", ErrBadInput, err)
 	}
-	parts := append(keyTokens, commandTokens...)
+	parts := make([]string, 0, len(keyTokens)+len(channelTokens)+len(commandTokens))
+	parts = append(parts, keyTokens...)
+	parts = append(parts, channelTokens...)
+	parts = append(parts, commandTokens...)
 	return "'(" + strings.Join(parts, " ") + ")'", nil
 }
 
@@ -149,6 +161,17 @@ func validateACLSelector(selector ACLSelector) error {
 	for _, token := range keyTokens {
 		if err := validateACLKeyToken(token); err != nil {
 			return fmt.Errorf("invalid key token %q: %w", token, err)
+		}
+	}
+	if selector.ChannelPatterns != "" {
+		channelTokens, err := aclRuleTokens(selector.ChannelPatterns)
+		if err != nil {
+			return fmt.Errorf("invalid channel patterns: %w", err)
+		}
+		for _, token := range channelTokens {
+			if err := validateACLChannelToken(token); err != nil {
+				return fmt.Errorf("invalid channel token %q: %w", token, err)
+			}
 		}
 	}
 	commandTokens, err := aclRuleTokens(selector.Commands)

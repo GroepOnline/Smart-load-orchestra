@@ -66,6 +66,8 @@ func TestRenderValkeyACLIncludesExecControlTelemetryAndRelay(t *testing.T) {
 	for _, want := range []string{
 		"%R~{cfg}:*",
 		"%RW~{pool:*",
+		"&{tenant:ctl-ilb-policy}:*",
+		"&{tenant:ctl-pool}:ch:backlog:wake",
 		"&{pool:*}:ch:*",
 		"&{tenant:ctl-event}:ch:*",
 		"+ssubscribe",
