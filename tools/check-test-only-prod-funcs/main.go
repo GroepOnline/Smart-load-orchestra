@@ -314,6 +314,8 @@ func run(args []string, out io.Writer) error {
 			violations = append(violations, fmt.Sprintf("%s:%d: %s has zero production references", dead.relPath, dead.line, dead.name))
 		}
 	}
+	violations = append(violations, findOrphanedInternalPackages(absRoot, pkgs)...)
+	violations = append(violations, findUnreferencedDeprecatedInternalSymbols(absRoot, pkgs)...)
 	slices.Sort(violations)
 
 	if len(violations) > 0 {
@@ -324,7 +326,7 @@ func run(args []string, out io.Writer) error {
 		}
 		return fmt.Errorf("test-only production function check failed with %d violation(s)", len(violations))
 	}
-	_, err = fmt.Fprintf(out, "OK: %d packages verified with zero test-only unexported production functions\n", len(pkgs))
+	_, err = fmt.Fprintf(out, "OK: %d packages verified with zero dead production functions, orphaned internal packages, or unreferenced deprecated internal symbols\n", len(pkgs))
 	return err
 }
 

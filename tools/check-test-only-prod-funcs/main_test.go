@@ -184,3 +184,162 @@ func TestRunErrorPaths(t *testing.T) {
 	writeModuleFile(t, dir, "internal/pkg/broken.go", "package pkg\nfunc {\n")
 	checkErr(run([]string{"--root", dir}, io.Discard), "package load errors")
 }
+
+func TestRunRejectsOrphanedInternalPackage(t *testing.T) {
+	dir := t.TempDir()
+	seedPassingModule(t, dir)
+
+	writeModuleFile(t, dir, "internal/orphan/worker.go", `package orphan
+
+func Start() int { return 1 }
+`)
+	writeModuleFile(t, dir, "internal/orphan/worker_test.go", `package orphan_test
+
+import (
+	"testing"
+
+	"example.com/testmod/internal/orphan"
+)
+
+func TestStart(t *testing.T) {
+	if orphan.Start() != 1 {
+		t.Fatal("unexpected result")
+	}
+}
+`)
+
+	var out bytes.Buffer
+	err := run([]string{"--root", dir}, &out)
+	if err == nil {
+		t.Fatalf("expected failure for orphaned internal package, got nil\noutput:\n%s", out.String())
+	}
+	want := "internal/orphan: internal package example.com/testmod/internal/orphan has zero production importers"
+	if !strings.Contains(out.String(), want) {
+		t.Fatalf("missing expected diagnostic %q in output:\n%s", want, out.String())
+	}
+}
+
+func TestRunAllowsLiveImportedInternalPackages(t *testing.T) {
+	dir := t.TempDir()
+	seedPassingModule(t, dir)
+
+	writeModuleFile(t, dir, "internal/helper/helper.go", `package helper
+
+func Value() int { return 42 }
+`)
+	writeModuleFile(t, dir, "internal/platformonly/platform.go", `package platformonly
+
+func PlatformValue() int { return 7 }
+`)
+	writeModuleFile(t, dir, "internal/pkg/use_helper.go", `package pkg
+
+import "example.com/testmod/internal/helper"
+
+var liveHelperValue = helper.Value()
+`)
+	writeModuleFile(t, dir, "internal/pkg/use_platform_other.go", `//go:build ignore
+
+package pkg
+
+import "example.com/testmod/internal/platformonly"
+
+var _ = platformonly.PlatformValue()
+`)
+
+	var out bytes.Buffer
+	if err := run([]string{"--root", dir}, &out); err != nil {
+		t.Fatalf("expected pass for live imported internal packages, got error: %v\noutput:\n%s", err, out.String())
+	}
+}
+
+func TestRunRejectsUnreferencedDeprecatedInternalSymbols(t *testing.T) {
+	dir := t.TempDir()
+	seedPassingModule(t, dir)
+
+	writeModuleFile(t, dir, "internal/pkg/deprecated.go", `package pkg
+
+// OldConfig is no longer wired.
+//
+// Deprecated: removed from ingress.
+type OldConfig struct {
+	Enabled bool
+}
+
+// OldFilter is no longer wired.
+//
+// Deprecated: removed from ingress.
+type OldFilter struct {
+	cfg OldConfig
+}
+
+// NewOldFilter builds OldFilter.
+//
+// Deprecated: removed from ingress.
+func NewOldFilter(cfg OldConfig) *OldFilter {
+	return &OldFilter{cfg: cfg}
+}
+
+func (f *OldFilter) Enabled() bool {
+	return f.cfg.Enabled
+}
+
+const (
+	// Deprecated: unused constant.
+	OldMode = "legacy"
+)
+`)
+	writeModuleFile(t, dir, "internal/pkg/deprecated_test.go", `package pkg
+
+import "testing"
+
+func TestOldFilter(t *testing.T) {
+	f := NewOldFilter(OldConfig{Enabled: true})
+	if !f.Enabled() || OldMode == "" {
+		t.Fatal("unexpected")
+	}
+}
+`)
+
+	var out bytes.Buffer
+	err := run([]string{"--root", dir}, &out)
+	if err == nil {
+		t.Fatalf("expected failure for unreferenced deprecated internal symbols, got nil\noutput:\n%s", out.String())
+	}
+	for _, want := range []string{
+		"internal/pkg/deprecated.go:6: deprecated exported internal symbol example.com/testmod/internal/pkg.OldConfig has zero production references",
+		"internal/pkg/deprecated.go:13: deprecated exported internal symbol example.com/testmod/internal/pkg.OldFilter has zero production references",
+		"internal/pkg/deprecated.go:20: deprecated exported internal symbol example.com/testmod/internal/pkg.NewOldFilter has zero production references",
+		"internal/pkg/deprecated.go:30: deprecated exported internal symbol example.com/testmod/internal/pkg.OldMode has zero production references",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing expected diagnostic %q in output:\n%s", want, out.String())
+		}
+	}
+}
+
+func TestRunAllowsReferencedDeprecatedInternalSymbolsAndPkgDeprecated(t *testing.T) {
+	dir := t.TempDir()
+	seedPassingModule(t, dir)
+
+	writeModuleFile(t, dir, "internal/pkg/deprecated_live.go", `package pkg
+
+// Deprecated: kept while cmd/app migrates.
+func LiveLegacy() int { return 9 }
+`)
+	writeModuleFile(t, dir, "cmd/app/legacy_caller.go", `package main
+
+import "example.com/testmod/internal/pkg"
+
+var _ = pkg.LiveLegacy()
+`)
+	writeModuleFile(t, dir, "pkg/public/api.go", `package public
+
+// Deprecated: external callers may still depend on pkg/.
+func PublicLegacy() int { return 1 }
+`)
+
+	var out bytes.Buffer
+	if err := run([]string{"--root", dir}, &out); err != nil {
+		t.Fatalf("expected pass for referenced deprecated internal symbol and pkg/ deprecated symbol, got error: %v\noutput:\n%s", err, out.String())
+	}
+}
