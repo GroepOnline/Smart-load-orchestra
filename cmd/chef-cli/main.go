@@ -21,6 +21,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	cliilb "github.com/GroepOnline/Smart-load-orchestra/internal/cli/ilb"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/mcpadapter"
 )
@@ -71,7 +72,7 @@ var commands = map[string]commandFunc{
 	"artifacts":           artifactsCmd,
 	"dlq":                 dlqCmd,
 	"webhook":             webhookCmd,
-	"ilb":                 ilbCmd,
+	"ilb":                 cliilb.Command(resolveEndpoint, apiDo),
 	"export-config":       fixedGetCmd("/v1/control/config/export"),
 	"import-config":       importConfigCmd,
 	"mcp":                 mcpCmd,

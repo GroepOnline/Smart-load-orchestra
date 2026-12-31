@@ -144,9 +144,12 @@ func TestOpenAPIPlaneInvariants(t *testing.T) {
 				if op, ok := ops["post"]; ok {
 					// Lock acquisition is deliberately non-idempotent: replaying an
 					// expired acquisition response as success would fabricate lock authority.
-					// Conditional renew/release use required strong ETags as their replay key.
+					// Conditional renew/release and ILB promote/rollback use required strong
+					// ETags as their replay key.
 					if path == "/v1/control/exclusive-leases/acquire" ||
-						(postUsesETagInsteadOfIdempotency(op) && strings.HasPrefix(path, "/v1/control/exclusive-leases/")) {
+						(postUsesETagInsteadOfIdempotency(op) &&
+							(strings.HasPrefix(path, "/v1/control/exclusive-leases/") ||
+								strings.HasPrefix(path, "/v1/control/policy/ilb/"))) {
 						continue
 					}
 					assertIdempotencyKey(t, plane, path, op)
@@ -168,8 +171,8 @@ func TestOpenAPIPostCoverage(t *testing.T) {
 			}
 		}
 	}
-	if posts != 59 {
-		t.Errorf("mutating POST count = %d, want 59 (the contract hardening covers every current POST)", posts)
+	if posts != 61 {
+		t.Errorf("mutating POST count = %d, want 61 (the contract hardening covers every current POST)", posts)
 	}
 }
 
@@ -182,8 +185,8 @@ func TestOpenAPIPutETagCoverage(t *testing.T) {
 			}
 		}
 	}
-	if puts != 19 {
-		t.Errorf("PUT count = %d, want 19 (every write returns a revision ETag)", puts)
+	if puts != 22 {
+		t.Errorf("PUT count = %d, want 22 (every write returns a revision ETag)", puts)
 	}
 }
 

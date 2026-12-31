@@ -49,16 +49,33 @@ func isJobRetryPath(path string) bool {
 	return id != "" && !strings.Contains(id, "/")
 }
 
+func isILBMutationPath(method, path string) (matched, optionalBody bool) {
+	switch method {
+	case http.MethodPut:
+		switch path {
+		case "/v1/control/policy/ilb/shadow", "/v1/control/policy/ilb/canary", "/v1/control/policy/ilb/guardrails":
+			return true, false
+		}
+	case http.MethodPost:
+		switch path {
+		case "/v1/control/policy/ilb/promote", "/v1/control/policy/ilb/rollback":
+			return true, true
+		}
+	}
+	return false, false
+}
+
 // requireSingleJobAdmissionJSONBody closes the streaming-decoder gap for job
-// admission and optional retry overrides: the generated binder passes only the
-// first JSON value to UnmarshalJSON, while clients must not smuggle a second
-// value after a valid JSON object. Production body-size enforcement stays in
-// the WAF.
+// admission, optional retry overrides, and ILB rollout mutations: the generated
+// binder passes only the first JSON value to UnmarshalJSON, while clients must
+// not smuggle a second value after a valid JSON object. Production body-size
+// enforcement stays in the WAF.
 func requireSingleJobAdmissionJSONBody(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		isCreate := r.Method == http.MethodPost && (r.URL.Path == "/v1/control/jobs" || r.URL.Path == "/v1/control/jobs/batch")
 		isRetry := r.Method == http.MethodPost && isJobRetryPath(r.URL.Path)
-		if (!isCreate && !isRetry) || r.Body == nil {
+		isILB, ilbOptionalBody := isILBMutationPath(r.Method, r.URL.Path)
+		if (!isCreate && !isRetry && !isILB) || r.Body == nil {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -68,7 +85,7 @@ func requireSingleJobAdmissionJSONBody(next http.Handler) http.Handler {
 			requestProblemErrorHandler(w, r, err)
 			return
 		}
-		if isRetry && len(bytes.TrimSpace(raw)) == 0 {
+		if (isRetry || ilbOptionalBody) && len(bytes.TrimSpace(raw)) == 0 {
 			r.Body = io.NopCloser(bytes.NewReader(nil))
 			next.ServeHTTP(w, r)
 			return

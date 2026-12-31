@@ -1,4 +1,6 @@
-package main
+// Package ilb implements the `chef-cli ilb` subcommand family for inspecting
+// and managing Intelligent Load Balancer rollout policies.
+package ilb
 
 import (
 	"context"
@@ -10,18 +12,41 @@ import (
 	"strings"
 
 	"github.com/spf13/pflag"
-
-	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
 )
 
 const (
-	ilbPolicyStatusPath     = "/v1/control/policy/ilb"
-	ilbPolicyShadowPath     = "/v1/control/policy/ilb/shadow"
-	ilbPolicyCanaryPath     = "/v1/control/policy/ilb/canary"
-	ilbPolicyGuardrailsPath = "/v1/control/policy/ilb/guardrails"
-	ilbPolicyPromotePath    = "/v1/control/policy/ilb/promote"
-	ilbPolicyRollbackPath   = "/v1/control/policy/ilb/rollback"
+	envControlEndpoint = "CHEF_CONTROL_ENDPOINT"
+
+	// PolicyStatusPath is the GET route for cluster-wide ILB rollout status.
+	PolicyStatusPath = "/v1/control/policy/ilb"
+	// PolicyShadowPath is the PUT route for staging a shadow ILB policy.
+	PolicyShadowPath = "/v1/control/policy/ilb/shadow"
+	// PolicyCanaryPath is the PUT route for configuring weighted canary traffic.
+	PolicyCanaryPath = "/v1/control/policy/ilb/canary"
+	// PolicyGuardrailsPath is the PUT route for updating SLO watchdog guardrails.
+	PolicyGuardrailsPath = "/v1/control/policy/ilb/guardrails"
+	// PolicyPromotePath is the POST route for promoting a staged shadow policy.
+	PolicyPromotePath = "/v1/control/policy/ilb/promote"
+	// PolicyRollbackPath is the POST route for rolling back the active ILB policy.
+	PolicyRollbackPath = "/v1/control/policy/ilb/rollback"
 )
+
+// ResolveEndpointFunc resolves the control-plane base URL from flag or environment.
+type ResolveEndpointFunc func(flagVal string) (string, error)
+
+// APIDoFunc dispatches an authenticated control-plane HTTP request.
+type APIDoFunc func(ctx context.Context, method, rawurl string, body []byte, headers http.Header, dryRun bool) (*http.Response, error)
+
+type runner struct {
+	resolveEndpoint ResolveEndpointFunc
+	apiDo           APIDoFunc
+}
+
+// Command returns a chef-cli command handler for `chef-cli ilb <subcommand>`.
+func Command(resolveEndpoint ResolveEndpointFunc, apiDo APIDoFunc) func(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	r := runner{resolveEndpoint: resolveEndpoint, apiDo: apiDo}
+	return r.run
+}
 
 func isILBSubcommand(arg string) bool {
 	switch arg {
@@ -54,7 +79,7 @@ func ilbUsage(w io.Writer) {
 `)
 }
 
-func ilbCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+func (r runner) run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
 		ilbUsage(stderr)
 		return fmt.Errorf("ilb requires a subcommand: status, shadow, canary, guardrails, promote, or rollback")
@@ -62,17 +87,17 @@ func ilbCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 	if action, remaining, ok := extractCommandAction(args, ilbFlagTakesValue, isILBSubcommand); ok {
 		switch action {
 		case "status":
-			return ilbStatusCmd(ctx, remaining, stdout, stderr)
+			return r.statusCmd(ctx, remaining, stdout, stderr)
 		case "shadow":
-			return ilbShadowCmd(ctx, remaining, stdin, stdout, stderr)
+			return r.shadowCmd(ctx, remaining, stdin, stdout, stderr)
 		case "canary":
-			return ilbCanaryCmd(ctx, remaining, stdin, stdout, stderr)
+			return r.canaryCmd(ctx, remaining, stdin, stdout, stderr)
 		case "guardrails":
-			return ilbGuardrailsCmd(ctx, remaining, stdin, stdout, stderr)
+			return r.guardrailsCmd(ctx, remaining, stdin, stdout, stderr)
 		case "promote":
-			return ilbPromoteCmd(ctx, remaining, stdin, stdout, stderr)
+			return r.promoteCmd(ctx, remaining, stdin, stdout, stderr)
 		case "rollback":
-			return ilbRollbackCmd(ctx, remaining, stdin, stdout, stderr)
+			return r.rollbackCmd(ctx, remaining, stdin, stdout, stderr)
 		}
 	}
 	if hasCommandHelpArg(args, ilbFlagTakesValue) {
@@ -113,7 +138,17 @@ func validateILBOutputMode(asJSON, asTable bool) error {
 	return nil
 }
 
-func ilbStatusCmd(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+func confirmMutation(stdin io.Reader, stderr io.Writer, action, etag string, yes, dryRun, stdinConsumed bool) error {
+	if yes || dryRun {
+		return nil
+	}
+	if stdinConsumed {
+		return fmt.Errorf("ilb %s with --file - requires --yes or --dry-run", action)
+	}
+	return confirmILBAction(stdin, stderr, action, etag)
+}
+
+func (r runner) statusCmd(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fs := pflag.NewFlagSet("ilb status", pflag.ContinueOnError)
 	fs.SetOutput(stderr)
 	common := registerILBCommonFlags(fs, false)
@@ -129,18 +164,18 @@ func ilbStatusCmd(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	if err := validateILBOutputMode(*common.asJSON, *common.asTable); err != nil {
 		return err
 	}
-	ep, err := resolveEndpoint(*common.endpoint)
+	ep, err := r.resolveEndpoint(*common.endpoint)
 	if err != nil {
 		return err
 	}
-	_, _, body, err := fetchCurrentILBStatus(ctx, ep)
+	_, _, body, err := r.fetchCurrentStatus(ctx, ep)
 	if err != nil {
 		return err
 	}
 	return writeILBOutput(stdout, body, *common.asTable)
 }
 
-func ilbShadowCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+func (r runner) shadowCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	fs := pflag.NewFlagSet("ilb shadow", pflag.ContinueOnError)
 	fs.SetOutput(stderr)
 	common := registerILBCommonFlags(fs, true)
@@ -170,26 +205,29 @@ func ilbShadowCmd(ctx context.Context, args []string, stdin io.Reader, stdout, s
 	if err != nil {
 		return err
 	}
-	ep, err := resolveEndpoint(*common.endpoint)
+	ep, err := r.resolveEndpoint(*common.endpoint)
 	if err != nil {
 		return err
 	}
-	etag, err := resolveILBIfMatch(ctx, ep, *common.ifMatch, fs.Changed("if-match"))
+	etag, err := r.resolveIfMatch(ctx, ep, *common.ifMatch, fs.Changed("if-match"))
 	if err != nil {
+		return err
+	}
+	if err := confirmMutation(stdin, stderr, "shadow", etag, *common.yes, *common.dryRun, *file == "-"); err != nil {
 		return err
 	}
 	payload, err := json.Marshal(req)
 	if err != nil {
 		return err
 	}
-	body, err := doILBMutation(ctx, ep, http.MethodPut, ilbPolicyShadowPath, payload, etag, *common.dryRun)
+	body, err := r.doMutation(ctx, ep, http.MethodPut, PolicyShadowPath, payload, etag, *common.dryRun)
 	if err != nil {
 		return err
 	}
 	return writeILBOutput(stdout, body, *common.asTable)
 }
 
-func ilbCanaryCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+func (r runner) canaryCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	fs := pflag.NewFlagSet("ilb canary", pflag.ContinueOnError)
 	fs.SetOutput(stderr)
 	common := registerILBCommonFlags(fs, true)
@@ -210,34 +248,39 @@ func ilbCanaryCmd(ctx context.Context, args []string, stdin io.Reader, stdout, s
 	if !fs.Changed("weight") || *weight < 0 || *weight > 100 {
 		return fmt.Errorf("ilb canary requires --weight between 0 and 100")
 	}
-	req := controlsvc.ConfigureILBCanaryRequest{CanaryWeightPct: *weight}
+	req := ConfigureCanaryRequest{CanaryWeightPct: *weight}
+	stdinConsumed := false
 	if fs.Changed("file") {
+		stdinConsumed = *file == "-"
 		guardrails, err := readGuardrailsFile(*file, stdin)
 		if err != nil {
 			return err
 		}
 		req.SLOGuardrails = &guardrails
 	}
-	ep, err := resolveEndpoint(*common.endpoint)
+	ep, err := r.resolveEndpoint(*common.endpoint)
 	if err != nil {
 		return err
 	}
-	etag, err := resolveILBIfMatch(ctx, ep, *common.ifMatch, fs.Changed("if-match"))
+	etag, err := r.resolveIfMatch(ctx, ep, *common.ifMatch, fs.Changed("if-match"))
 	if err != nil {
+		return err
+	}
+	if err := confirmMutation(stdin, stderr, "canary", etag, *common.yes, *common.dryRun, stdinConsumed); err != nil {
 		return err
 	}
 	payload, err := json.Marshal(req)
 	if err != nil {
 		return err
 	}
-	body, err := doILBMutation(ctx, ep, http.MethodPut, ilbPolicyCanaryPath, payload, etag, *common.dryRun)
+	body, err := r.doMutation(ctx, ep, http.MethodPut, PolicyCanaryPath, payload, etag, *common.dryRun)
 	if err != nil {
 		return err
 	}
 	return writeILBOutput(stdout, body, *common.asTable)
 }
 
-func ilbGuardrailsCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+func (r runner) guardrailsCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	fs := pflag.NewFlagSet("ilb guardrails", pflag.ContinueOnError)
 	fs.SetOutput(stderr)
 	common := registerILBCommonFlags(fs, true)
@@ -261,35 +304,56 @@ func ilbGuardrailsCmd(ctx context.Context, args []string, stdin io.Reader, stdou
 	if err := validateILBOutputMode(*common.asJSON, *common.asTable); err != nil {
 		return err
 	}
-	var g controlsvc.ILBSLOGuardrails
+	ep, err := r.resolveEndpoint(*common.endpoint)
+	if err != nil {
+		return err
+	}
+	var g SLOGuardrails
+	var fetchedETag string
+	stdinConsumed := false
 	if fs.Changed("file") {
-		var err error
+		stdinConsumed = *file == "-"
 		g, err = readGuardrailsFile(*file, stdin)
 		if err != nil {
 			return err
 		}
+	} else {
+		// Merge flag-only updates with stored guardrails so omitted flags do not
+		// reset existing thresholds or disable the SLO watchdog.
+		current, currentETag, _, fetchErr := r.fetchCurrentStatus(ctx, ep)
+		if fetchErr != nil {
+			return fmt.Errorf("fetch current ILB guardrails: %w", fetchErr)
+		}
+		g = current.SLOGuardrails
+		fetchedETag = currentETag
 	}
 	applyGuardrailFlags(fs, &g, *enabled, *maxErrRate, *maxFailRate, *maxErrors, *maxPSI, *minSamples, *soakSec)
-	ep, err := resolveEndpoint(*common.endpoint)
+	var etag string
+	if fs.Changed("if-match") {
+		etag, err = normalizeIfMatch(*common.ifMatch)
+	} else if fetchedETag != "" {
+		etag, err = normalizeIfMatch(fetchedETag)
+	} else {
+		etag, err = r.resolveIfMatch(ctx, ep, "", false)
+	}
 	if err != nil {
 		return err
 	}
-	etag, err := resolveILBIfMatch(ctx, ep, *common.ifMatch, fs.Changed("if-match"))
+	if err := confirmMutation(stdin, stderr, "guardrails", etag, *common.yes, *common.dryRun, stdinConsumed); err != nil {
+		return err
+	}
+	payload, err := json.Marshal(UpdateSLOGuardrailsRequest{SLOGuardrails: g})
 	if err != nil {
 		return err
 	}
-	payload, err := json.Marshal(controlsvc.UpdateILBSLOGuardrailsRequest{SLOGuardrails: g})
-	if err != nil {
-		return err
-	}
-	body, err := doILBMutation(ctx, ep, http.MethodPut, ilbPolicyGuardrailsPath, payload, etag, *common.dryRun)
+	body, err := r.doMutation(ctx, ep, http.MethodPut, PolicyGuardrailsPath, payload, etag, *common.dryRun)
 	if err != nil {
 		return err
 	}
 	return writeILBOutput(stdout, body, *common.asTable)
 }
 
-func ilbPromoteCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+func (r runner) promoteCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	fs := pflag.NewFlagSet("ilb promote", pflag.ContinueOnError)
 	fs.SetOutput(stderr)
 	common := registerILBCommonFlags(fs, true)
@@ -307,31 +371,29 @@ func ilbPromoteCmd(ctx context.Context, args []string, stdin io.Reader, stdout, 
 	if err := validateILBOutputMode(*common.asJSON, *common.asTable); err != nil {
 		return err
 	}
-	ep, err := resolveEndpoint(*common.endpoint)
+	ep, err := r.resolveEndpoint(*common.endpoint)
 	if err != nil {
 		return err
 	}
-	etag, err := resolveILBIfMatch(ctx, ep, *common.ifMatch, fs.Changed("if-match"))
+	etag, err := r.resolveIfMatch(ctx, ep, *common.ifMatch, fs.Changed("if-match"))
 	if err != nil {
 		return err
 	}
-	if !*common.yes && !*common.dryRun {
-		if err := confirmILBAction(stdin, stderr, "promote", etag); err != nil {
-			return err
-		}
+	if err := confirmMutation(stdin, stderr, "promote", etag, *common.yes, *common.dryRun, false); err != nil {
+		return err
 	}
 	payload, err := encodeILBPromotePayload(fs, *minObs, *minWin)
 	if err != nil {
 		return err
 	}
-	body, err := doILBMutation(ctx, ep, http.MethodPost, ilbPolicyPromotePath, payload, etag, *common.dryRun)
+	body, err := r.doMutation(ctx, ep, http.MethodPost, PolicyPromotePath, payload, etag, *common.dryRun)
 	if err != nil {
 		return err
 	}
 	return writeILBOutput(stdout, body, *common.asTable)
 }
 
-func ilbRollbackCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+func (r runner) rollbackCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	fs := pflag.NewFlagSet("ilb rollback", pflag.ContinueOnError)
 	fs.SetOutput(stderr)
 	common := registerILBCommonFlags(fs, true)
@@ -347,20 +409,18 @@ func ilbRollbackCmd(ctx context.Context, args []string, stdin io.Reader, stdout,
 	if err := validateILBOutputMode(*common.asJSON, *common.asTable); err != nil {
 		return err
 	}
-	ep, err := resolveEndpoint(*common.endpoint)
+	ep, err := r.resolveEndpoint(*common.endpoint)
 	if err != nil {
 		return err
 	}
-	etag, err := resolveILBIfMatch(ctx, ep, *common.ifMatch, fs.Changed("if-match"))
+	etag, err := r.resolveIfMatch(ctx, ep, *common.ifMatch, fs.Changed("if-match"))
 	if err != nil {
 		return err
 	}
-	if !*common.yes && !*common.dryRun {
-		if err := confirmILBAction(stdin, stderr, "rollback", etag); err != nil {
-			return err
-		}
+	if err := confirmMutation(stdin, stderr, "rollback", etag, *common.yes, *common.dryRun, false); err != nil {
+		return err
 	}
-	body, err := doILBMutation(ctx, ep, http.MethodPost, ilbPolicyRollbackPath, nil, etag, *common.dryRun)
+	body, err := r.doMutation(ctx, ep, http.MethodPost, PolicyRollbackPath, nil, etag, *common.dryRun)
 	if err != nil {
 		return err
 	}
