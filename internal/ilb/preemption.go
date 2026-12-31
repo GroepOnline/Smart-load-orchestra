@@ -42,10 +42,44 @@ type PreemptionVictim struct {
 	StartedAtMs     int64
 }
 
+// EligiblePreemptionSystemIDs returns the set of system IDs in systems that
+// satisfy static placement fit for job (online status, pool membership when
+// specified, isolation class, handoff mode, capabilities, toolchains, and node
+// resources) while ignoring transient at_capacity saturation.
+func EligiblePreemptionSystemIDs(job JobInput, systems []SystemInput) map[string]bool {
+	eligible := make(map[string]bool, len(systems))
+	if len(systems) == 0 {
+		return eligible
+	}
+	var prep preparedJobFilter
+	prep.init(&job)
+	var slab reasonSlab
+	for i := range systems {
+		sys := &systems[i]
+		if sys.ID == "" {
+			continue
+		}
+		if job.PoolID != "" && sys.PoolID != job.PoolID {
+			continue
+		}
+		slab.buf = slab.buf[:0]
+		appendStaticFitReasonsWithPrep(&slab, sys, &job, &prep)
+		if len(slab.buf) == 0 {
+			eligible[sys.ID] = true
+		}
+	}
+	return eligible
+}
+
 // SelectPreemptionVictim deterministically selects the lowest-priority
-// preemptible active attempt when Rule.Preemption is enabled.
+// preemptible active attempt when Rule.Preemption is enabled and the victim
+// runs on an explicitly eligible system.
 func SelectPreemptionVictim(in PreemptionInput) (PreemptionVictim, bool) {
-	if !in.Rule.Preemption || len(in.ActiveAttempts) == 0 {
+	if !in.Rule.Preemption || len(in.ActiveAttempts) == 0 || len(in.EligibleSystemIDs) == 0 {
+		return PreemptionVictim{}, false
+	}
+	if in.Incoming.RequiredIsolation != "" && len(in.Rule.AllowedIsolation) > 0 &&
+		!contains(in.Rule.AllowedIsolation, in.Incoming.RequiredIsolation) {
 		return PreemptionVictim{}, false
 	}
 	eligible := make([]ActiveAttemptCandidate, 0, len(in.ActiveAttempts))
@@ -90,7 +124,7 @@ func isPreemptibleCandidate(cand ActiveAttemptCandidate, in PreemptionInput) boo
 	if in.MinRuntimeGraceMs > 0 && cand.StartedAtMs > 0 && in.NowMs-cand.StartedAtMs < in.MinRuntimeGraceMs {
 		return false
 	}
-	if len(in.EligibleSystemIDs) > 0 && !in.EligibleSystemIDs[cand.SystemID] {
+	if !in.EligibleSystemIDs[cand.SystemID] {
 		return false
 	}
 	return true

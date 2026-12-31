@@ -53,16 +53,16 @@ func TestSandboxRegistryProbe(t *testing.T) {
 		t.Fatalf("probe calls = %d, want 1", calls)
 	}
 
-	wantErr := errors.New("daemon unavailable")
+	errWant := errors.New("daemon unavailable")
 	failReg, err := NewSandboxRegistry(
-		stubProberDriver{name: "prober-fail", probeErr: wantErr},
+		stubProberDriver{name: "prober-fail", probeErr: errWant},
 	)
 	if err != nil {
 		t.Fatalf("NewSandboxRegistry: %v", err)
 	}
 	err = failReg.Probe(context.Background())
-	if !errors.Is(err, wantErr) {
-		t.Fatalf("failReg.Probe err = %v, want %v", err, wantErr)
+	if !errors.Is(err, errWant) {
+		t.Fatalf("failReg.Probe err = %v, want %v", err, errWant)
 	}
 }
 
@@ -110,13 +110,13 @@ func TestBuildSandboxRegistryValidation(t *testing.T) {
 func TestContainerExitError(t *testing.T) {
 	t.Parallel()
 
-	inner := errors.New("oom killed")
-	wrapped := &containerExitError{code: 137, err: inner}
-	if wrapped.Error() != inner.Error() {
-		t.Fatalf("wrapped.Error() = %q, want %q", wrapped.Error(), inner.Error())
+	errInner := errors.New("oom killed")
+	wrapped := &containerExitError{code: 137, err: errInner}
+	if wrapped.Error() != errInner.Error() {
+		t.Fatalf("wrapped.Error() = %q, want %q", wrapped.Error(), errInner.Error())
 	}
-	if !errors.Is(wrapped, inner) {
-		t.Fatal("expected errors.Is(wrapped, inner) to be true")
+	if !errors.Is(wrapped, errInner) {
+		t.Fatal("expected errors.Is(wrapped, errInner) to be true")
 	}
 
 	plain := &containerExitError{code: 42}

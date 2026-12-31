@@ -248,11 +248,11 @@ func TestSandboxRegistryCachedImageDigestsPartialErrors(t *testing.T) {
 		digestA = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 		digestB = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	)
-	drvErr := errors.New("secondary daemon unreachable")
+	errDrv := errors.New("secondary daemon unreachable")
 
 	reg, err := NewSandboxRegistry(
 		stubWarmImageDriver{name: "drv-1", digests: []string{digestB}},
-		stubWarmImageDriver{name: "drv-2", err: drvErr},
+		stubWarmImageDriver{name: "drv-2", err: errDrv},
 		stubWarmImageDriver{name: "drv-3", digests: []string{digestA, digestB}},
 	)
 	if err != nil {
@@ -260,8 +260,8 @@ func TestSandboxRegistryCachedImageDigestsPartialErrors(t *testing.T) {
 	}
 
 	got, err := reg.CachedImageDigests(context.Background())
-	if !errors.Is(err, drvErr) {
-		t.Fatalf("CachedImageDigests err = %v, want errors.Is(_, %v)", err, drvErr)
+	if !errors.Is(err, errDrv) {
+		t.Fatalf("CachedImageDigests err = %v, want errors.Is(_, %v)", err, errDrv)
 	}
 	want := []string{digestA, digestB}
 	if !slices.Equal(got, want) {
@@ -269,8 +269,8 @@ func TestSandboxRegistryCachedImageDigestsPartialErrors(t *testing.T) {
 	}
 
 	hb := Heartbeat{}
-	if err := attachHeartbeatCachedImages(context.Background(), &hb, reg.CachedImageDigests, time.Second); !errors.Is(err, drvErr) {
-		t.Fatalf("attachHeartbeatCachedImages err = %v, want errors.Is(_, %v)", err, drvErr)
+	if err := attachHeartbeatCachedImages(context.Background(), &hb, reg.CachedImageDigests, time.Second); !errors.Is(err, errDrv) {
+		t.Fatalf("attachHeartbeatCachedImages err = %v, want errors.Is(_, %v)", err, errDrv)
 	}
 	if !slices.Equal(hb.CachedImageDigests, want) {
 		t.Fatalf("hb.CachedImageDigests = %v, want %v", hb.CachedImageDigests, want)

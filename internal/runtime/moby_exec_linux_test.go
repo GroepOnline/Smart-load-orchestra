@@ -57,10 +57,10 @@ func TestExecuteContainerPropagatesLogStreamErrors(t *testing.T) {
 
 	t.Run("ContainerLogs error", func(t *testing.T) {
 		t.Parallel()
-		boom := errors.New("daemon logs unavailable")
+		errBoom := errors.New("daemon logs unavailable")
 		fake := &mobyExecOverrideAPI{
 			fakeMobyAPI: newHealthyRootlessFakeMoby(),
-			logsErr:     boom,
+			logsErr:     errBoom,
 		}
 		drv, err := NewMobyRootlessDriver(MobyRootlessConfig{
 			Host: "/run/user/1000/docker.sock",
@@ -74,8 +74,8 @@ func TestExecuteContainerPropagatesLogStreamErrors(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("exitCode = %d, want 0", code)
 		}
-		if !errors.Is(err, boom) {
-			t.Fatalf("err = %v, want errors.Is(_, %v)", err, boom)
+		if !errors.Is(err, errBoom) {
+			t.Fatalf("err = %v, want errors.Is(_, %v)", err, errBoom)
 		}
 		if !strings.Contains(err.Error(), "stream moby container logs") {
 			t.Fatalf("err = %q, want wrapped stream moby container logs message", err.Error())
@@ -84,10 +84,10 @@ func TestExecuteContainerPropagatesLogStreamErrors(t *testing.T) {
 
 	t.Run("stdcopy read error", func(t *testing.T) {
 		t.Parallel()
-		readBoom := errors.New("truncated docker log stream")
+		errReadBoom := errors.New("truncated docker log stream")
 		fake := &mobyExecOverrideAPI{
 			fakeMobyAPI: newHealthyRootlessFakeMoby(),
-			logsReader:  failingLogReader{err: readBoom},
+			logsReader:  failingLogReader{err: errReadBoom},
 		}
 		drv, err := NewMobyRootlessDriver(MobyRootlessConfig{
 			Host: "/run/user/1000/docker.sock",
@@ -101,8 +101,8 @@ func TestExecuteContainerPropagatesLogStreamErrors(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("exitCode = %d, want 0", code)
 		}
-		if !errors.Is(err, readBoom) {
-			t.Fatalf("err = %v, want errors.Is(_, %v)", err, readBoom)
+		if !errors.Is(err, errReadBoom) {
+			t.Fatalf("err = %v, want errors.Is(_, %v)", err, errReadBoom)
 		}
 	})
 }
@@ -110,12 +110,12 @@ func TestExecuteContainerPropagatesLogStreamErrors(t *testing.T) {
 func TestExecuteContainerStartFailureCancelsContainerWait(t *testing.T) {
 	t.Parallel()
 
-	startBoom := errors.New("oci runtime start failed")
+	errStartBoom := errors.New("oci runtime start failed")
 	base := newHealthyRootlessFakeMoby()
 	base.waitBlockCh = make(chan struct{})
 	fake := &mobyExecOverrideAPI{
 		fakeMobyAPI: base,
-		startErr:    startBoom,
+		startErr:    errStartBoom,
 		waitCtxCh:   make(chan context.Context, 1),
 	}
 	drv, err := NewMobyRootlessDriver(MobyRootlessConfig{
@@ -130,8 +130,8 @@ func TestExecuteContainerStartFailureCancelsContainerWait(t *testing.T) {
 	if code != 126 {
 		t.Fatalf("exitCode = %d, want 126", code)
 	}
-	if !errors.Is(err, startBoom) {
-		t.Fatalf("err = %v, want errors.Is(_, %v)", err, startBoom)
+	if !errors.Is(err, errStartBoom) {
+		t.Fatalf("err = %v, want errors.Is(_, %v)", err, errStartBoom)
 	}
 
 	select {

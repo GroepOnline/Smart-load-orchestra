@@ -20,11 +20,11 @@ type artifactFlags struct {
 
 func registerArtifactFlags(fs *flag.FlagSet) artifactFlags {
 	return artifactFlags{
-		dir:             fs.String("artifact-dir", "", "absolute staging root for per-attempt CHEF_ARTIFACT_DIR uploads"),
-		maxFiles:        fs.Int("artifact-max-files", 0, "maximum number of regular files uploaded per attempt (0 = unlimited)"),
-		maxFileBytes:    fs.Int64("artifact-max-file-bytes", 0, "maximum single artifact file size in bytes (0 = unlimited)"),
-		maxBytes:        fs.Int64("artifact-max-bytes", 0, "maximum cumulative artifact bytes uploaded per attempt (0 = unlimited)"),
-		uploadTimeoutMS: fs.Int64("artifact-upload-timeout-ms", 0, "post-exit artifact collection and upload timeout in milliseconds (0 = timers policy or 4x running_lease_ttl_ms)"),
+		dir:             fs.String("artifact-dir", "", "absolute staging root for per-attempt CHEF_ARTIFACT_DIR uploads (env: CHEF_RUNNER_ARTIFACT_DIR)"),
+		maxFiles:        fs.Int("artifact-max-files", 0, "maximum number of regular files uploaded per attempt, 0 = unlimited (env: CHEF_RUNNER_ARTIFACT_MAX_FILES)"),
+		maxFileBytes:    fs.Int64("artifact-max-file-bytes", 0, "maximum single artifact file size in bytes, 0 = unlimited (env: CHEF_RUNNER_ARTIFACT_MAX_FILE_BYTES)"),
+		maxBytes:        fs.Int64("artifact-max-bytes", 0, "maximum cumulative artifact bytes uploaded per attempt, 0 = unlimited (env: CHEF_RUNNER_ARTIFACT_MAX_BYTES)"),
+		uploadTimeoutMS: fs.Int64("artifact-upload-timeout-ms", 0, "post-exit artifact collection and upload timeout in milliseconds, 0 = timers policy or 4x running_lease_ttl_ms (env: CHEF_RUNNER_ARTIFACT_UPLOAD_TIMEOUT_MS)"),
 	}
 }
 
