@@ -117,6 +117,7 @@ func parseDeviceAuthorizationResponse(statusCode int, raw []byte) (*deviceAuthor
 }
 
 func pollDeviceToken(ctx context.Context, cfg InteractiveOAuthConfig, deviceCode string, interval time.Duration, deadline time.Time) (*SessionCredentials, error) {
+	var dpopNonce string
 	for {
 		if !cfg.Clock().Before(deadline) {
 			return nil, errors.New("auth: device authorization code expired")
@@ -132,7 +133,10 @@ func pollDeviceToken(ctx context.Context, cfg InteractiveOAuthConfig, deviceCode
 			"device_code": {deviceCode},
 			"client_id":   {cfg.ClientID},
 		}
-		creds, retryErr, nextInterval, err := tryDeviceTokenExchange(ctx, cfg, form, deviceCode)
+		creds, retryErr, nextInterval, nextNonce, err := tryDeviceTokenExchange(ctx, cfg, form, deviceCode, dpopNonce)
+		if nextNonce != "" {
+			dpopNonce = nextNonce
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -157,28 +161,28 @@ func pollDeviceToken(ctx context.Context, cfg InteractiveOAuthConfig, deviceCode
 	}
 }
 
-func tryDeviceTokenExchange(ctx context.Context, cfg InteractiveOAuthConfig, form url.Values, deviceCode string) (*SessionCredentials, string, time.Duration, error) {
+func tryDeviceTokenExchange(ctx context.Context, cfg InteractiveOAuthConfig, form url.Values, deviceCode, dpopNonce string) (*SessionCredentials, string, time.Duration, string, error) {
 	reqCtx, cancel := context.WithTimeout(ctx, cfg.Timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, cfg.Issuer+"/oauth/token", strings.NewReader(form.Encode()))
+	redact := func(text string, extra ...string) string {
+		all := append([]string{deviceCode}, extra...)
+		return redactValues(text, all...)
+	}
+	statusCode, raw, nextNonce, err := postOAuthTokenWithDPoP(reqCtx, dpopTokenPostConfig{
+		client:       cfg.Client,
+		tokenURL:     cfg.Issuer + "/oauth/token",
+		form:         form,
+		signer:       cfg.DPoPSigner,
+		initialNonce: dpopNonce,
+		now:          cfg.Clock,
+		rng:          cfg.Rand,
+		opPrefix:     "device token",
+		redact:       redact,
+	})
 	if err != nil {
-		return nil, "", 0, fmt.Errorf("auth: build device token request: %s", redactValues(err.Error(), deviceCode))
+		return nil, "", 0, nextNonce, err
 	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
-	res, err := cfg.Client.Do(req)
-	if err != nil {
-		return nil, "", 0, fmt.Errorf("auth: device token request failed: %s", redactValues(err.Error(), deviceCode))
-	}
-	defer func() { _ = res.Body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(res.Body, defaultTokenMaxBodyBytes+1))
-	if err != nil {
-		return nil, "", 0, fmt.Errorf("auth: read device token response: %s", redactValues(err.Error(), deviceCode))
-	}
-	if int64(len(raw)) > defaultTokenMaxBodyBytes {
-		return nil, "", 0, errors.New("auth: device token response exceeds byte limit")
-	}
-	if res.StatusCode == http.StatusBadRequest {
+	if statusCode == http.StatusBadRequest {
 		var errBody struct {
 			Error    string `json:"error"`
 			Interval int64  `json:"interval"`
@@ -190,20 +194,21 @@ func tryDeviceTokenExchange(ctx context.Context, cfg InteractiveOAuthConfig, for
 				if errBody.Interval > 0 {
 					nextInterval = clampDevicePollInterval(errBody.Interval)
 				}
-				return nil, errBody.Error, nextInterval, nil
+				return nil, errBody.Error, nextInterval, nextNonce, nil
 			default:
-				return nil, "", 0, fmt.Errorf("auth: device token exchange failed (%s)", errBody.Error)
+				return nil, "", 0, nextNonce, fmt.Errorf("auth: device token exchange failed (%s)", errBody.Error)
 			}
 		}
 	}
-	parsed, err := parseInteractiveTokenResponse(res.StatusCode, raw, func(text string, extra ...string) string {
-		all := append([]string{deviceCode}, extra...)
-		return redactValues(text, all...)
-	})
+	parsed, err := parseInteractiveTokenResponse(statusCode, raw, redact)
 	if err != nil {
-		return nil, "", 0, err
+		return nil, "", 0, nextNonce, err
 	}
-	return buildSessionCredentials(cfg, parsed), "", 0, nil
+	creds, err := buildSessionCredentials(cfg, parsed)
+	if err != nil {
+		return nil, "", 0, nextNonce, err
+	}
+	return creds, "", 0, nextNonce, nil
 }
 
 func clampDevicePollInterval(seconds int64) time.Duration {

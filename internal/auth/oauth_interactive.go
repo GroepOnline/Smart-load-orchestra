@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"crypto"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -46,6 +47,8 @@ type InteractiveOAuthConfig struct {
 	Sleep          func(ctx context.Context, d time.Duration) error
 	OnAuthURL      func(authURL string) error
 	OnDevicePrompt func(prompt DevicePrompt) error
+	DPoPSigner     crypto.Signer
+	DPoPKeySource  string
 }
 
 func (c InteractiveOAuthConfig) normalized() (InteractiveOAuthConfig, error) {
@@ -77,6 +80,15 @@ func (c InteractiveOAuthConfig) normalized() (InteractiveOAuthConfig, error) {
 	}
 	if out.Sleep == nil {
 		out.Sleep = sleepWithContext
+	}
+	out.DPoPKeySource = strings.TrimSpace(out.DPoPKeySource)
+	if out.DPoPSigner != nil {
+		if _, err := JWKThumbprint(out.DPoPSigner.Public()); err != nil {
+			return InteractiveOAuthConfig{}, err
+		}
+		if out.DPoPKeySource == "" {
+			out.DPoPKeySource = DPoPKeySourceSession
+		}
 	}
 	if out.Client == nil {
 		client, err := resolveTokenHTTPClient(OAuthTokenSourceConfig{
@@ -221,53 +233,53 @@ func buildAuthorizeURL(cfg InteractiveOAuthConfig, redirectURI, challenge, state
 	if cfg.Scope != "" {
 		q.Set("scope", cfg.Scope)
 	}
+	if cfg.DPoPSigner != nil {
+		if jkt, err := JWKThumbprint(cfg.DPoPSigner.Public()); err == nil && jkt != "" {
+			q.Set("dpop_jkt", jkt)
+		}
+	}
 	return cfg.Issuer + "/authorize?" + q.Encode()
 }
 
 func exchangeInteractiveForm(ctx context.Context, cfg InteractiveOAuthConfig, form url.Values, secrets ...string) (*SessionCredentials, error) {
 	reqCtx, cancel := context.WithTimeout(ctx, cfg.Timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, cfg.Issuer+"/oauth/token", strings.NewReader(form.Encode()))
-	if err != nil {
-		return nil, fmt.Errorf("auth: build oauth token request: %s", redactValues(err.Error(), secrets...))
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
-	res, err := cfg.Client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("auth: oauth token request failed: %s", redactValues(err.Error(), secrets...))
-	}
-	defer func() { _ = res.Body.Close() }()
-	if res.StatusCode >= 300 && res.StatusCode < 400 {
-		return nil, fmt.Errorf("auth: oauth token endpoint attempted redirect (HTTP %d)", res.StatusCode)
-	}
-	raw, err := io.ReadAll(io.LimitReader(res.Body, defaultTokenMaxBodyBytes+1))
-	if err != nil {
-		return nil, fmt.Errorf("auth: read oauth token response: %s", redactValues(err.Error(), secrets...))
-	}
-	if int64(len(raw)) > defaultTokenMaxBodyBytes {
-		return nil, errors.New("auth: oauth token response exceeds byte limit")
-	}
-	parsed, err := parseInteractiveTokenResponse(res.StatusCode, raw, func(text string, extra ...string) string {
+	redact := func(text string, extra ...string) string {
 		all := append(append([]string(nil), secrets...), extra...)
 		return redactValues(text, all...)
+	}
+	statusCode, raw, _, err := postOAuthTokenWithDPoP(reqCtx, dpopTokenPostConfig{
+		client:   cfg.Client,
+		tokenURL: cfg.Issuer + "/oauth/token",
+		form:     form,
+		signer:   cfg.DPoPSigner,
+		now:      cfg.Clock,
+		rng:      cfg.Rand,
+		opPrefix: "oauth token",
+		redact:   redact,
 	})
 	if err != nil {
 		return nil, err
 	}
-	return buildSessionCredentials(cfg, parsed), nil
+	parsed, err := parseInteractiveTokenResponse(statusCode, raw, redact)
+	if err != nil {
+		return nil, err
+	}
+	return buildSessionCredentials(cfg, parsed)
 }
 
-func buildSessionCredentials(cfg InteractiveOAuthConfig, parsed *interactiveTokenResponse) *SessionCredentials {
+func buildSessionCredentials(cfg InteractiveOAuthConfig, parsed *interactiveTokenResponse) (*SessionCredentials, error) {
 	tokenType := strings.TrimSpace(parsed.TokenType)
 	if tokenType == "" {
 		tokenType = "Bearer"
+	} else if strings.EqualFold(tokenType, "DPoP") {
+		tokenType = "DPoP"
 	}
 	scope := strings.TrimSpace(parsed.Scope)
 	if scope == "" {
 		scope = cfg.Scope
 	}
-	return &SessionCredentials{
+	creds := &SessionCredentials{
 		Issuer:       cfg.Issuer,
 		ClientID:     cfg.ClientID,
 		AccessToken:  strings.TrimSpace(parsed.AccessToken),
@@ -277,6 +289,26 @@ func buildSessionCredentials(cfg InteractiveOAuthConfig, parsed *interactiveToke
 		Scope:        scope,
 		Resource:     cfg.Resource,
 	}
+	if cfg.DPoPSigner != nil && strings.EqualFold(tokenType, "DPoP") {
+		jkt, err := JWKThumbprint(cfg.DPoPSigner.Public())
+		if err != nil {
+			return nil, err
+		}
+		keySource := cfg.DPoPKeySource
+		if keySource == "" {
+			keySource = DPoPKeySourceSession
+		}
+		creds.DPoPThumbprint = jkt
+		creds.DPoPKeySource = keySource
+		if keySource == DPoPKeySourceSession {
+			encodedKey, err := EncodeDPoPPrivateKey(cfg.DPoPSigner)
+			if err != nil {
+				return nil, err
+			}
+			creds.DPoPPrivateKey = encodedKey
+		}
+	}
+	return creds, nil
 }
 
 // RevokeSession revokes the stored refresh and access tokens at POST /oauth/revoke.

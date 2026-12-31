@@ -98,6 +98,7 @@ func cliSessionTokenSource(ctx context.Context) (auth.TokenSource, error) {
 	issuer := resolveAuthIssuer("")
 	storeMode := strings.TrimSpace(os.Getenv(auth.EnvAuthCredentialStore))
 	storeFile := strings.TrimSpace(os.Getenv(auth.EnvAuthCredentialFile))
+	dpopKeyFile := strings.TrimSpace(os.Getenv(auth.EnvAuthDPoPKeyFile))
 	isAutoMode := resolveCredentialStoreMode(storeMode) == auth.CredentialStoreModeAuto
 	store, _, err := loadSessionWithAutoFileFallback(ctx, issuer, storeMode, storeFile, false)
 	if err != nil {
@@ -112,13 +113,15 @@ func cliSessionTokenSource(ctx context.Context) (auth.TokenSource, error) {
 		storeMode:    storeMode,
 		storeFile:    storeFile,
 		storeBackend: store.Backend(),
+		dpopKeyFile:  dpopKeyFile,
 	}
 	return getOrCreateCLITokenSource(key, func() (auth.TokenSource, error) {
 		return auth.NewSessionTokenSource(auth.SessionTokenSourceConfig{
-			Store:     store,
-			Key:       issuer,
-			Component: "cli",
-			Version:   cliVersion(),
+			Store:       store,
+			Key:         issuer,
+			Component:   "cli",
+			Version:     cliVersion(),
+			DPoPKeyFile: dpopKeyFile,
 		})
 	})
 }
@@ -172,6 +175,10 @@ type authStatusReport struct {
 	ClientID        string `json:"client_id,omitempty"`
 	Resource        string `json:"resource,omitempty"`
 	Scope           string `json:"scope,omitempty"`
+	TokenType       string `json:"token_type,omitempty"`
+	DPoPEnabled     bool   `json:"dpop_enabled"`
+	DPoPThumbprint  string `json:"dpop_thumbprint,omitempty"`
+	DPoPKeySource   string `json:"dpop_key_source,omitempty"`
 	ExpiresAt       string `json:"expires_at,omitempty"`
 	Expired         bool   `json:"expired,omitempty"`
 	HasRefreshToken bool   `json:"has_refresh_token,omitempty"`
@@ -258,9 +265,25 @@ func authStoreErrorHint(err error, effectiveMode string) string {
 	}
 }
 
+func populateM2MDPoPStatus(rep *authStatusReport, ts auth.TokenSource) {
+	rep.TokenType = "Bearer"
+	dpopTS, ok := ts.(interface{ DPoPThumbprint() (string, error) })
+	if !ok {
+		return
+	}
+	jkt, err := dpopTS.DPoPThumbprint()
+	if err != nil {
+		return
+	}
+	rep.TokenType = "DPoP"
+	rep.DPoPEnabled = true
+	rep.DPoPThumbprint = jkt
+	rep.DPoPKeySource = auth.DPoPKeySourceFile
+}
+
 func collectAuthStatus(ctx context.Context, issuer, storeMode, credFile string, allowFileStore bool) authStatusReport {
 	if strings.TrimSpace(os.Getenv(auth.EnvAuthTokenURL)) != "" {
-		_, err := auth.NewTokenSourceFromEnv(auth.TokenSourceEnvOptions{Component: "cli", Version: cliVersion()})
+		ts, err := auth.NewTokenSourceFromEnv(auth.TokenSourceEnvOptions{Component: "cli", Version: cliVersion()})
 		rep := authStatusReport{
 			Source:        "oauth_m2m_env",
 			Authenticated: err == nil,
@@ -271,6 +294,8 @@ func collectAuthStatus(ctx context.Context, issuer, storeMode, credFile string, 
 		if err != nil {
 			rep.Error = redactAuthStatusError(err)
 			rep.Hint = "Check CHEF_AUTH_TOKEN_URL, CHEF_AUTH_CLIENT_ID, CHEF_AUTH_METHOD, and client secret or private key file settings."
+		} else {
+			populateM2MDPoPStatus(&rep, ts)
 		}
 		return rep
 	}
@@ -315,11 +340,20 @@ func collectAuthStatus(ctx context.Context, issuer, storeMode, credFile string, 
 		rep.Hint = authStoreErrorHint(err, resolveCredentialStoreMode(storeMode))
 		return rep
 	}
+	return buildCachedSessionAuthStatus(store, creds)
+}
+
+func buildCachedSessionAuthStatus(store auth.CredentialStore, creds *auth.SessionCredentials) authStatusReport {
 	expired := !creds.ExpiresAt.IsZero() && !clock.Now().Before(creds.ExpiresAt)
 	var expiresAt string
 	if !creds.ExpiresAt.IsZero() {
 		expiresAt = creds.ExpiresAt.UTC().Format(time.RFC3339)
 	}
+	tokenType := strings.TrimSpace(creds.TokenType)
+	if tokenType == "" {
+		tokenType = "Bearer"
+	}
+	dpopEnabled := strings.EqualFold(tokenType, "DPoP")
 	rep := authStatusReport{
 		Source:          "cached_session",
 		Authenticated:   !expired || creds.RefreshToken != "",
@@ -327,9 +361,15 @@ func collectAuthStatus(ctx context.Context, issuer, storeMode, credFile string, 
 		Issuer:          creds.Issuer,
 		ClientID:        creds.ClientID,
 		Scope:           creds.Scope,
+		TokenType:       tokenType,
+		DPoPEnabled:     dpopEnabled,
 		ExpiresAt:       expiresAt,
 		Expired:         expired,
 		HasRefreshToken: creds.RefreshToken != "",
+	}
+	if dpopEnabled {
+		rep.DPoPThumbprint = creds.DPoPThumbprint
+		rep.DPoPKeySource = creds.DPoPKeySource
 	}
 	if !rep.Authenticated {
 		rep.Hint = "Session has expired; run 'chef-cli login' to re-authenticate."
@@ -346,8 +386,16 @@ func writeAuthStatusText(w io.Writer, r authStatusReport) error {
 		{"client_id", r.ClientID},
 		{"resource", r.Resource},
 		{"scope", r.Scope},
-		{"expires_at", r.ExpiresAt},
+		{"token_type", r.TokenType},
 	}
+	if r.TokenType != "" || r.DPoPEnabled {
+		fields = append(fields, [2]string{"dpop_enabled", fmt.Sprintf("%t", r.DPoPEnabled)})
+	}
+	fields = append(fields,
+		[2]string{"dpop_thumbprint", r.DPoPThumbprint},
+		[2]string{"dpop_key_source", r.DPoPKeySource},
+		[2]string{"expires_at", r.ExpiresAt},
+	)
 	if r.ExpiresAt != "" {
 		fields = append(fields,
 			[2]string{"expired", fmt.Sprintf("%t", r.Expired)},
