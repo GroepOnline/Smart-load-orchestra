@@ -1,8 +1,6 @@
 package deploy
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -51,12 +49,6 @@ type ValkeyACLOptions struct {
 	NodePasswordHash string
 	// TelemetryPasswordHash is used when PerPlaneUsers is true (defaults to @TELEMETRY_HASH@).
 	TelemetryPasswordHash string
-}
-
-// HashACLPassword returns the lowercase hex SHA-256 digest used by Valkey ACL `#<hash>` entries.
-func HashACLPassword(password string) string {
-	sum := sha256.Sum256([]byte(password))
-	return hex.EncodeToString(sum[:])
 }
 
 // RenderValkeyACLFromFile reads a valkey-acl.json file and renders users.acl.

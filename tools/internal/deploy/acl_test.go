@@ -19,8 +19,8 @@ func repoRootForTest(t *testing.T) string {
 func TestRenderValkeyACLIncludesExecControlTelemetryAndRelay(t *testing.T) {
 	t.Parallel()
 	aclPath := filepath.Join(repoRootForTest(t), "configs", "valkey-acl.json")
-	serverHash := HashACLPassword("server-secret")
-	relayHash := HashACLPassword("relay-secret")
+	serverHash := strings.Repeat("a", 64)
+	relayHash := strings.Repeat("b", 64)
 
 	rendered, err := RenderValkeyACLFromFile(aclPath, ValkeyACLOptions{
 		ServerPasswordHash: serverHash,
