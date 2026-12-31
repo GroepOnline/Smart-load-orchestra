@@ -50,7 +50,10 @@ func TestNewRuntimeFromEnvWiresDatadogOTLPLogsAndPostHogWithGracefulDrain(t *tes
 	}))
 	defer phServer.Close()
 
-	t.Setenv("DD_API_KEY", "dd_test_key_12345678")
+	ddFixture := strings.Repeat("x", 20)
+	posthogFixture := strings.Repeat("y", 23)
+
+	t.Setenv("DD_API_KEY", ddFixture)
 	t.Setenv("DD_SITE", "")
 	t.Setenv("DD_LOGS_INTAKE_URL", ddServer.URL)
 	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
@@ -58,7 +61,7 @@ func TestNewRuntimeFromEnvWiresDatadogOTLPLogsAndPostHogWithGracefulDrain(t *tes
 	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", otlpServer.URL+"/v1/logs")
 	t.Setenv("OTEL_EXPORTER_OTLP_HEADERS", "Authorization=Bearer%20tok-123")
 	t.Setenv("CHEF_OTLP_EXPORT_TIMEOUT_MS", "2000")
-	t.Setenv("POSTHOG_API_KEY", "phc_test_key_1234567890")
+	t.Setenv("POSTHOG_API_KEY", posthogFixture)
 	t.Setenv("POSTHOG_HOST", phServer.URL)
 	t.Setenv("SENTRY_DSN", "")
 
@@ -93,7 +96,7 @@ func TestNewRuntimeFromEnvWiresDatadogOTLPLogsAndPostHogWithGracefulDrain(t *tes
 
 	mu.Lock()
 	defer mu.Unlock()
-	if ddKey != "dd_test_key_12345678" || len(ddBodies) == 0 {
+	if ddKey != ddFixture || len(ddBodies) == 0 {
 		t.Fatalf("Datadog logs not delivered: key=%q bodies=%d", ddKey, len(ddBodies))
 	}
 	if strings.Contains(ddBodies[0], "secret-val") {
