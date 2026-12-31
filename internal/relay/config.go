@@ -35,20 +35,26 @@ type ValkeyClusterConfig struct {
 	RetryMaxBackoffMS     int64 `json:"retry_max_backoff_ms"`
 }
 
+// StreamFileConfig holds Class-C outbox and Valkey stream consumption settings.
+type StreamFileConfig struct {
+	OutboxPollIntervalMS  int64 `json:"outbox_poll_interval_ms"`
+	OutboxBatchSize       int   `json:"outbox_batch_size"`
+	StreamReadBlockMS     int64 `json:"stream_read_block_ms"`
+	StreamReadBatchSize   int   `json:"stream_read_batch_size"`
+	StreamClaimMinIdleMS  int64 `json:"stream_claim_min_idle_ms"`
+	StreamClaimIntervalMS int64 `json:"stream_claim_interval_ms"`
+	StreamClaimBatchSize  int   `json:"stream_claim_batch_size"`
+	StreamMaxLen          int64 `json:"stream_max_len"`
+}
+
 // FileConfig is the Class-C JSON configuration loaded from configs/relay.json.
 // Every operational interval, timeout, batch size, and limit is explicit with
 // zero hardcoded defaults.
 type FileConfig struct {
-	SchemaVersion                         int                 `json:"schema_version"`
-	EventShardCount                       int                 `json:"event_shard_count"`
-	StreamGroup                           string              `json:"stream_group"`
-	OutboxPollIntervalMS                  int64               `json:"outbox_poll_interval_ms"`
-	OutboxBatchSize                       int                 `json:"outbox_batch_size"`
-	StreamReadBlockMS                     int64               `json:"stream_read_block_ms"`
-	StreamReadBatchSize                   int                 `json:"stream_read_batch_size"`
-	StreamClaimMinIdleMS                  int64               `json:"stream_claim_min_idle_ms"`
-	StreamClaimIntervalMS                 int64               `json:"stream_claim_interval_ms"`
-	StreamClaimBatchSize                  int                 `json:"stream_claim_batch_size"`
+	SchemaVersion   int    `json:"schema_version"`
+	EventShardCount int    `json:"event_shard_count"`
+	StreamGroup     string `json:"stream_group"`
+	StreamFileConfig
 	MaxDeliveryAttempts                   int                 `json:"max_delivery_attempts"`
 	WebhookDeliveryTimeoutMS              int64               `json:"webhook_delivery_timeout_ms"`
 	RetryInitialBackoffMS                 int64               `json:"retry_initial_backoff_ms"`
@@ -59,7 +65,6 @@ type FileConfig struct {
 	MaxConcurrentDeliveries               int                 `json:"max_concurrent_deliveries"`
 	MaxConcurrentDeliveriesPerDestination int                 `json:"max_concurrent_deliveries_per_destination"`
 	MaxConcurrentShardMessages            int                 `json:"max_concurrent_shard_messages"`
-	StreamMaxLen                          int64               `json:"stream_max_len"`
 	SecretMaxBytes                        int64               `json:"secret_max_bytes"`
 	WebhookSecretBinding                  string              `json:"webhook_secret_binding"`
 	HTTPReadHeaderTimeoutMS               int64               `json:"http_read_header_timeout_ms"`
@@ -69,19 +74,25 @@ type FileConfig struct {
 	ValkeyCluster                         ValkeyClusterConfig `json:"valkey_cluster"`
 }
 
+// StreamConfig holds validated runtime outbox and stream consumption settings.
+type StreamConfig struct {
+	OutboxPollInterval   time.Duration
+	OutboxBatchSize      int
+	StreamReadBlock      time.Duration
+	StreamReadBatchSize  int
+	StreamClaimMinIdle   time.Duration
+	StreamClaimInterval  time.Duration
+	StreamClaimBatchSize int
+	StreamMaxLen         int64
+}
+
 // Config is the validated runtime configuration for a relay Worker.
 type Config struct {
-	EventShardCount                       int
-	Shards                                []int
-	StreamGroup                           string
-	ConsumerName                          string
-	OutboxPollInterval                    time.Duration
-	OutboxBatchSize                       int
-	StreamReadBlock                       time.Duration
-	StreamReadBatchSize                   int
-	StreamClaimMinIdle                    time.Duration
-	StreamClaimInterval                   time.Duration
-	StreamClaimBatchSize                  int
+	EventShardCount int
+	Shards          []int
+	StreamGroup     string
+	ConsumerName    string
+	StreamConfig
 	MaxDeliveryAttempts                   int
 	WebhookDeliveryTimeout                time.Duration
 	RetryInitialBackoff                   time.Duration
@@ -92,7 +103,6 @@ type Config struct {
 	MaxConcurrentDeliveries               int
 	MaxConcurrentDeliveriesPerDestination int
 	MaxConcurrentShardMessages            int
-	StreamMaxLen                          int64
 	SecretMaxBytes                        int64
 	WebhookSecretBinding                  string
 	HTTPReadHeaderTimeout                 time.Duration
@@ -231,17 +241,20 @@ func (c FileConfig) RuntimeConfig(consumerName string) (Config, error) {
 		shards[i] = i
 	}
 	return Config{
-		EventShardCount:                       c.EventShardCount,
-		Shards:                                shards,
-		StreamGroup:                           c.StreamGroup,
-		ConsumerName:                          consumerName,
-		OutboxPollInterval:                    time.Duration(c.OutboxPollIntervalMS) * time.Millisecond,
-		OutboxBatchSize:                       c.OutboxBatchSize,
-		StreamReadBlock:                       time.Duration(c.StreamReadBlockMS) * time.Millisecond,
-		StreamReadBatchSize:                   c.StreamReadBatchSize,
-		StreamClaimMinIdle:                    time.Duration(c.StreamClaimMinIdleMS) * time.Millisecond,
-		StreamClaimInterval:                   time.Duration(c.StreamClaimIntervalMS) * time.Millisecond,
-		StreamClaimBatchSize:                  c.StreamClaimBatchSize,
+		EventShardCount: c.EventShardCount,
+		Shards:          shards,
+		StreamGroup:     c.StreamGroup,
+		ConsumerName:    consumerName,
+		StreamConfig: StreamConfig{
+			OutboxPollInterval:   time.Duration(c.OutboxPollIntervalMS) * time.Millisecond,
+			OutboxBatchSize:      c.OutboxBatchSize,
+			StreamReadBlock:      time.Duration(c.StreamReadBlockMS) * time.Millisecond,
+			StreamReadBatchSize:  c.StreamReadBatchSize,
+			StreamClaimMinIdle:   time.Duration(c.StreamClaimMinIdleMS) * time.Millisecond,
+			StreamClaimInterval:  time.Duration(c.StreamClaimIntervalMS) * time.Millisecond,
+			StreamClaimBatchSize: c.StreamClaimBatchSize,
+			StreamMaxLen:         c.StreamMaxLen,
+		},
 		MaxDeliveryAttempts:                   c.MaxDeliveryAttempts,
 		WebhookDeliveryTimeout:                time.Duration(c.WebhookDeliveryTimeoutMS) * time.Millisecond,
 		RetryInitialBackoff:                   time.Duration(c.RetryInitialBackoffMS) * time.Millisecond,
@@ -252,7 +265,6 @@ func (c FileConfig) RuntimeConfig(consumerName string) (Config, error) {
 		MaxConcurrentDeliveries:               c.MaxConcurrentDeliveries,
 		MaxConcurrentDeliveriesPerDestination: c.MaxConcurrentDeliveriesPerDestination,
 		MaxConcurrentShardMessages:            c.MaxConcurrentShardMessages,
-		StreamMaxLen:                          c.StreamMaxLen,
 		SecretMaxBytes:                        c.SecretMaxBytes,
 		WebhookSecretBinding:                  c.WebhookSecretBinding,
 		HTTPReadHeaderTimeout:                 time.Duration(c.HTTPReadHeaderTimeoutMS) * time.Millisecond,

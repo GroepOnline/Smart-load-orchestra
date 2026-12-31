@@ -83,8 +83,7 @@ type controlPlaneScheduleConfig struct {
 	ScheduleBackfillMaxFires *int   `json:"schedule_backfill_max_fires"`
 }
 
-type controlPlaneFile struct {
-	SchemaVersion                       int   `json:"schema_version"`
+type controlPlaneJournalConfig struct {
 	IdempotencyInflightTTLMS            int64 `json:"idempotency_inflight_ttl_ms"`
 	PullRequestCancellationBarrierTTLMS int64 `json:"pull_request_cancellation_barrier_ttl_ms"`
 	JobCancellationMaxAttempts          *int  `json:"job_cancellation_max_attempts"`
@@ -92,7 +91,9 @@ type controlPlaneFile struct {
 	MutationJournalTTLMS                int64 `json:"mutation_journal_ttl_ms"`
 	MutationJournalIntervalMS           int64 `json:"mutation_journal_maintenance_interval_ms"`
 	MutationJournalBatchSize            int   `json:"mutation_journal_maintenance_batch_size"`
-	controlPlaneScheduleConfig
+}
+
+type controlPlaneNodeBudgetConfig struct {
 	WorkflowConcurrencyMigrationScanBatchSize int    `json:"workflow_concurrency_migration_scan_batch_size"`
 	WorkflowConcurrencyMigrationRetryMS       int64  `json:"workflow_concurrency_migration_retry_ms"`
 	DefaultPageLimit                          int    `json:"default_page_limit"`
@@ -101,18 +102,29 @@ type controlPlaneFile struct {
 	NodeWSTicketTTLMS                         int64  `json:"node_ws_ticket_ttl_ms"`
 	NodeWSTicketTenant                        string `json:"node_ws_ticket_tenant"`
 	NodeReaperBatchSize                       int    `json:"node_reaper_batch_size"`
+}
+
+type controlPlaneApprovalConfig struct {
+	ApprovalRequiredActions   []string `json:"approval_required_actions"`
+	ApprovalReviewerScopes    []string `json:"approval_reviewer_scopes"`
+	ApprovalDeployKeyPrefixes []string `json:"approval_deploy_key_prefixes"`
+	ApprovalConsumeMaxRetries int      `json:"approval_consume_max_retries"`
+}
+
+type controlPlaneFile struct {
+	SchemaVersion int `json:"schema_version"`
+	controlPlaneJournalConfig
+	controlPlaneScheduleConfig
+	controlPlaneNodeBudgetConfig
 	controlPlaneTelemetryConfig
 	controlPlaneWebhookConfig
-	SecretMaxBytes            int64             `json:"secret_max_bytes"`
-	MaxPageLimit              int               `json:"max_page_limit"`
-	EventShardCount           int               `json:"event_shard_count"`
-	DefaultDispatchMode       string            `json:"default_dispatch_mode"`
-	DefaultDedupePolicy       string            `json:"default_dedupe_policy"`
-	ApprovalRequiredActions   []string          `json:"approval_required_actions"`
-	ApprovalReviewerScopes    []string          `json:"approval_reviewer_scopes"`
-	ApprovalDeployKeyPrefixes []string          `json:"approval_deploy_key_prefixes"`
-	ApprovalConsumeMaxRetries int               `json:"approval_consume_max_retries"`
-	Scopes                    authz.ScopePolicy `json:"scopes"`
+	SecretMaxBytes      int64  `json:"secret_max_bytes"`
+	MaxPageLimit        int    `json:"max_page_limit"`
+	EventShardCount     int    `json:"event_shard_count"`
+	DefaultDispatchMode string `json:"default_dispatch_mode"`
+	DefaultDedupePolicy string `json:"default_dedupe_policy"`
+	controlPlaneApprovalConfig
+	Scopes authz.ScopePolicy `json:"scopes"`
 	WAF                       struct {
 		MaxBodyBytes      int64 `json:"max_body_bytes"`
 		RateLimitRequests int   `json:"rate_limit_requests"`

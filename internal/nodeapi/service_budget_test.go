@@ -97,7 +97,7 @@ func TestCompletionSettlesBudgetAndReaperExpiresReservation(t *testing.T) {
 		t.Fatal(err)
 	}
 	emptyBudget := ""
-	if err := env.svc.settleAttemptBudget(ctx, Attempt{ID: "no-budget-attempt", JobID: jobWithoutBudget.ID, budgetID: &emptyBudget, EstimatedUnits: 1}); err != nil {
+	if err := env.svc.settleAttemptBudget(ctx, Attempt{ID: "no-budget-attempt", JobID: jobWithoutBudget.ID, attemptInternal: attemptInternal{budgetID: &emptyBudget}, EstimatedUnits: 1}); err != nil {
 		t.Fatalf("job without budget settlement bypass: %v", err)
 	}
 	if err := env.svc.releaseAttemptBudget(ctx, Attempt{ID: "no-budget-attempt", JobID: jobWithoutBudget.ID}); err != nil {
