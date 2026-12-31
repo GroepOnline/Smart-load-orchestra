@@ -232,6 +232,27 @@ func (m *memStore) LoadJobBacklogState(_ context.Context, poolID, jobID string) 
 	return b.jobState[poolID+":"+jobID], nil
 }
 
+func (m *memStore) LoadPreemptionStateBatch(_ context.Context, poolID string, jobIDs, attemptIDs []string) (redisstore.PreemptionStateBatch, error) {
+	b := m.backlog()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := redisstore.PreemptionStateBatch{
+		JobStates:          make(map[string]redisstore.JobBacklogState, len(jobIDs)),
+		AttemptPreemptions: make(map[string]redisstore.PreemptionRecord, len(attemptIDs)),
+	}
+	for _, jobID := range jobIDs {
+		if st, ok := b.jobState[poolID+":"+jobID]; ok {
+			out.JobStates[jobID] = st
+		}
+	}
+	for _, attID := range attemptIDs {
+		if rec, ok := b.preemptAtt[poolID+":"+attID]; ok {
+			out.AttemptPreemptions[attID] = rec
+		}
+	}
+	return out, nil
+}
+
 func (m *memStore) ListActiveAttempts(_ context.Context, cursor string, limit int) ([]json.RawMessage, string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
