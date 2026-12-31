@@ -328,7 +328,8 @@ func (b *RemoteCacheBridge) handlePut(req cacheProgRequest, body []byte) cachePr
 	objPath := filepath.Join(b.objDir, outputHex)
 	if info, err := os.Stat(objPath); err != nil || info.Size() != int64(len(body)) {
 		if err := writeFileAtomic(objPath, body); err != nil {
-			return cacheProgResponse{ID: req.ID, Err: err.Error()}
+			b.logger.Warn("local cache object write failed", "action_id", actionHex, "output_id", outputHex, "error", err)
+			return cacheProgResponse{ID: req.ID, Err: "cache object write failed"}
 		}
 	}
 	entry := cacheActionEntry{
@@ -338,10 +339,12 @@ func (b *RemoteCacheBridge) handlePut(req cacheProgRequest, body []byte) cachePr
 	}
 	metaBytes, err := json.Marshal(entry)
 	if err != nil {
-		return cacheProgResponse{ID: req.ID, Err: err.Error()}
+		b.logger.Warn("local cache metadata marshal failed", "action_id", actionHex, "output_id", outputHex, "error", err)
+		return cacheProgResponse{ID: req.ID, Err: "cache metadata marshal failed"}
 	}
 	if err := writeFileAtomic(filepath.Join(b.actDir, actionHex), metaBytes); err != nil {
-		return cacheProgResponse{ID: req.ID, Err: err.Error()}
+		b.logger.Warn("local cache metadata write failed", "action_id", actionHex, "output_id", outputHex, "error", err)
+		return cacheProgResponse{ID: req.ID, Err: "cache metadata write failed"}
 	}
 	if b.cfg.Plane != nil {
 		b.uploads.enqueue(cacheUploadTask{

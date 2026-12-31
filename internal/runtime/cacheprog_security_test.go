@@ -219,3 +219,74 @@ func TestRunCacheProgClientReturnsWhenHostClosesWhileStdinOpen(t *testing.T) {
 		t.Fatal("RunCacheProgClient hung after host closed socket while stdin remained open")
 	}
 }
+
+func TestRemoteCacheBridgePutWriteFailureDoesNotLeakHostPath(t *testing.T) {
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	localDir := t.TempDir()
+	bridge, err := StartRemoteCacheBridge(context.Background(), RemoteCacheBridgeConfig{
+		SocketPath:           filepath.Join(shortSocketDir(t), "write-fail.sock"),
+		LocalDir:             localDir,
+		AttemptID:            "att_write_fail",
+		FenceToken:           1,
+		RequestTimeout:       time.Second,
+		MaxConcurrentUploads: 1,
+		UploadQueueSize:      4,
+		Logger:               logger,
+	})
+	if err != nil {
+		t.Fatalf("StartRemoteCacheBridge: %v", err)
+	}
+	defer func() { _ = bridge.Close(time.Second) }()
+
+	actionID := []byte("0123456789abcdef")
+	outputID := []byte("fedcba9876543210")
+	actionHex := hex.EncodeToString(actionID)
+	outputHex := hex.EncodeToString(outputID)
+
+	// 1. Object write failure: remove objDir so writeFileAtomic fails with a path error.
+	if err := os.RemoveAll(bridge.objDir); err != nil {
+		t.Fatalf("remove objDir: %v", err)
+	}
+	objResp := bridge.handlePut(cacheProgRequest{
+		ID:       1,
+		Command:  cacheProgCmdPut,
+		ActionID: actionID,
+		OutputID: outputID,
+	}, []byte("object-payload"))
+	if objResp.Err != "cache object write failed" {
+		t.Fatalf("expected generic object write error, got %q", objResp.Err)
+	}
+	if strings.Contains(objResp.Err, localDir) || strings.Contains(objResp.Err, string(filepath.Separator)) {
+		t.Fatalf("object write error leaked host path: %q", objResp.Err)
+	}
+	objLogs := logBuf.String()
+	if !strings.Contains(objLogs, "local cache object write failed") || !strings.Contains(objLogs, actionHex) || !strings.Contains(objLogs, outputHex) || !strings.Contains(objLogs, localDir) {
+		t.Fatalf("expected internal warning log with full context, got %q", objLogs)
+	}
+
+	// 2. Metadata write failure: restore objDir and remove actDir so metadata writeFileAtomic fails.
+	if err := os.MkdirAll(bridge.objDir, 0o700); err != nil {
+		t.Fatalf("recreate objDir: %v", err)
+	}
+	if err := os.RemoveAll(bridge.actDir); err != nil {
+		t.Fatalf("remove actDir: %v", err)
+	}
+	logBuf.Reset()
+	metaResp := bridge.handlePut(cacheProgRequest{
+		ID:       2,
+		Command:  cacheProgCmdPut,
+		ActionID: actionID,
+		OutputID: outputID,
+	}, []byte("object-payload"))
+	if metaResp.Err != "cache metadata write failed" {
+		t.Fatalf("expected generic metadata write error, got %q", metaResp.Err)
+	}
+	if strings.Contains(metaResp.Err, localDir) || strings.Contains(metaResp.Err, string(filepath.Separator)) {
+		t.Fatalf("metadata write error leaked host path: %q", metaResp.Err)
+	}
+	metaLogs := logBuf.String()
+	if !strings.Contains(metaLogs, "local cache metadata write failed") || !strings.Contains(metaLogs, actionHex) || !strings.Contains(metaLogs, outputHex) || !strings.Contains(metaLogs, localDir) {
+		t.Fatalf("expected internal warning log with full context, got %q", metaLogs)
+	}
+}
