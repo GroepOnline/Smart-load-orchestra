@@ -8,12 +8,11 @@ import (
 	"testing"
 )
 
-func TestVerifyStagingReportRejectsMissingProbesAndIdentityMismatch(t *testing.T) {
-	t.Parallel()
-	m := sampleManifest()
-	tmp := t.TempDir()
-
-	valid := RolloutReport{
+func validStagingReportFixture(m ImageManifest, prevColor, activeColor, liveURL string) RolloutReport {
+	profile, _ := ProfileForEnvironment(EnvStaging)
+	serverPort, relayPort, bridgePort := profile.PortsForColor(activeColor)
+	host := probeAuthority{scheme: "http", hostname: "127.0.0.1"}
+	return RolloutReport{
 		SchemaVersion:       RolloutReportSchemaVersion,
 		Kind:                RolloutReportKind,
 		Environment:         EnvStaging,
@@ -22,17 +21,44 @@ func TestVerifyStagingReportRejectsMissingProbesAndIdentityMismatch(t *testing.T
 		Tag:                 m.Tag,
 		Version:             m.Version,
 		TargetSHA:           m.TargetSHA,
-		PreviousColor:       ColorBlue,
-		ActiveColor:         ColorGreen,
+		PreviousColor:       prevColor,
+		ActiveColor:         activeColor,
 		Images:              m.Images,
 		AttestationsChecked: true,
 		ZeroDowntimeCutover: true,
 		StandbyProbes: []ProbeResult{
-			{Name: "chef-server-readyz", URL: "http://127.0.0.1:18801/readyz", StatusCode: http.StatusOK, Passed: true},
+			{Name: probeNameServerReadyz, URL: buildHostPortURL(host, serverPort, probePathReadyz), StatusCode: http.StatusOK, Passed: true},
+			{Name: probeNameRelayReadyz, URL: buildHostPortURL(host, relayPort, probePathReadyz), StatusCode: http.StatusOK, Passed: true},
+			{Name: probeNameBridgeReadyz, URL: buildHostPortURL(host, bridgePort, probePathReadyz), StatusCode: http.StatusOK, Passed: true},
+			{Name: probeNameRunnerHealth, URL: "compose://orchestra-staging-" + activeColor + "/chef-runner", StatusCode: http.StatusOK, Passed: true},
 		},
 		PostCutoverProbes: []ProbeResult{
-			{Name: "live-cutover-readyz", URL: "http://127.0.0.1:18799/readyz", StatusCode: http.StatusOK, Passed: true},
+			{Name: probeNameLiveCutover, URL: liveURL, StatusCode: http.StatusOK, Passed: true},
 		},
+	}
+}
+
+func TestVerifyStagingReportRejectsMissingProbesAndIdentityMismatch(t *testing.T) {
+	t.Parallel()
+	m := sampleManifest()
+	tmp := t.TempDir()
+	valid := validStagingReportFixture(m, ColorBlue, ColorGreen, "http://127.0.0.1:18799/readyz")
+
+	validPath := filepath.Join(tmp, "valid_staging.json")
+	if err := writeJSONFile(validPath, valid); err != nil {
+		t.Fatalf("write valid report: %v", err)
+	}
+	if err := VerifyStagingReportForPromotion(validPath, m); err != nil {
+		t.Fatalf("VerifyStagingReportForPromotion rejected valid 4-service report: %v", err)
+	}
+
+	validBlue := validStagingReportFixture(m, ColorGreen, ColorBlue, "https://orchestra-staging.chefgroep.online/readyz")
+	validBluePath := filepath.Join(tmp, "valid_staging_blue_https.json")
+	if err := writeJSONFile(validBluePath, validBlue); err != nil {
+		t.Fatalf("write valid blue report: %v", err)
+	}
+	if err := VerifyStagingReportForPromotion(validBluePath, m); err != nil {
+		t.Fatalf("VerifyStagingReportForPromotion rejected valid blue->HTTPS report: %v", err)
 	}
 
 	cases := []struct {
@@ -42,7 +68,24 @@ func TestVerifyStagingReportRejectsMissingProbesAndIdentityMismatch(t *testing.T
 	}{
 		{"dry-run flagged even with cutover true", func(r *RolloutReport) { r.DryRun = true }, "dry-run"},
 		{"missing standby probes", func(r *RolloutReport) { r.StandbyProbes = nil }, "standby readiness probe"},
+		{"single server probe only", func(r *RolloutReport) { r.StandbyProbes = r.StandbyProbes[:1] }, "expected 4 standby readiness probes"},
+		{"duplicate standby probe name", func(r *RolloutReport) { r.StandbyProbes[1] = r.StandbyProbes[0] }, "duplicate standby probe"},
+		{"arbitrary standby probe name", func(r *RolloutReport) { r.StandbyProbes[2].Name = "fake-probe" }, "unexpected standby probe name"},
+		{"wrong color port on standby server", func(r *RolloutReport) { r.StandbyProbes[0].URL = "http://127.0.0.1:18800/readyz" }, "port \"18800\" != expected 18801"},
+		{"wrong color on standby runner", func(r *RolloutReport) { r.StandbyProbes[3].URL = "compose://orchestra-staging-blue/chef-runner" }, "!= expected \"compose://orchestra-staging-green/chef-runner\""},
+		{"mismatched host among standby probes", func(r *RolloutReport) { r.StandbyProbes[1].URL = "http://10.0.0.2:18901/readyz" }, "does not match standby host"},
 		{"missing post-cutover probes", func(r *RolloutReport) { r.PostCutoverProbes = nil }, "post-cutover readiness probe"},
+		{"reused standby URL in post-cutover", func(r *RolloutReport) { r.PostCutoverProbes[0].URL = "http://127.0.0.1:18801/readyz" }, "reuses a standby probe URL"},
+		{"other color port in post-cutover", func(r *RolloutReport) { r.PostCutoverProbes[0].URL = "http://127.0.0.1:18800/readyz" }, "must not target a standby/active color port"},
+		{"arbitrary host in post-cutover", func(r *RolloutReport) { r.PostCutoverProbes[0].URL = "https://evil.example.com/readyz" }, "must target canonical HTTPS authority"},
+		{"wrong env audience in post-cutover", func(r *RolloutReport) { r.PostCutoverProbes[0].URL = "https://orchestra.chefgroep.online/readyz" }, "must target canonical HTTPS authority"},
+		{"http scheme on canonical audience", func(r *RolloutReport) {
+			r.PostCutoverProbes[0].URL = "http://orchestra-staging.chefgroep.online/readyz"
+		}, "must target canonical HTTPS authority"},
+		{"different host on live port", func(r *RolloutReport) { r.PostCutoverProbes[0].URL = "http://10.0.0.9:18799/readyz" }, "must target canonical HTTPS authority"},
+		{"non-readyz path in post-cutover", func(r *RolloutReport) {
+			r.PostCutoverProbes[0].URL = "https://orchestra-staging.chefgroep.online/login"
+		}, "exact /readyz path"},
 		{"failed standby probe", func(r *RolloutReport) { r.StandbyProbes[0].Passed = false }, "did not pass"},
 		{"mismatched tag", func(r *RolloutReport) { r.Tag = "v9.9.9" }, "release identity"},
 		{"mismatched target SHA", func(r *RolloutReport) { r.TargetSHA = strings.Repeat("9", 40) }, "release identity"},
@@ -72,5 +115,65 @@ func TestVerifyStagingReportRejectsMissingProbesAndIdentityMismatch(t *testing.T
 				t.Fatalf("VerifyStagingReportForPromotion=%v, want error containing %q", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestVerifyProductionReportEnforcesFourServiceAndLiveRoutingProofs(t *testing.T) {
+	t.Parallel()
+	m := sampleManifest()
+	tmp := t.TempDir()
+
+	base := RolloutReport{
+		SchemaVersion:       RolloutReportSchemaVersion,
+		Kind:                RolloutReportKind,
+		Environment:         EnvProduction,
+		DispatchMode:        DispatchActive,
+		Repository:          m.Repository,
+		Tag:                 m.Tag,
+		Version:             m.Version,
+		TargetSHA:           m.TargetSHA,
+		PreviousColor:       ColorGreen,
+		ActiveColor:         ColorBlue,
+		Images:              m.Images,
+		AttestationsChecked: true,
+		ZeroDowntimeCutover: true,
+		ProductionAdmission: true,
+		StandbyProbes: []ProbeResult{
+			{Name: probeNameServerReadyz, URL: "http://127.0.0.1:18810/readyz", StatusCode: http.StatusOK, Passed: true},
+			{Name: probeNameRelayReadyz, URL: "http://127.0.0.1:18910/readyz", StatusCode: http.StatusOK, Passed: true},
+			{Name: probeNameBridgeReadyz, URL: "http://127.0.0.1:19010/readyz", StatusCode: http.StatusOK, Passed: true},
+			{Name: probeNameRunnerHealth, URL: "compose://orchestra-production-blue/chef-runner", StatusCode: http.StatusOK, Passed: true},
+		},
+		PostCutoverProbes: []ProbeResult{
+			{Name: probeNameLiveCutover, URL: "https://orchestra.chefgroep.online/readyz", StatusCode: http.StatusOK, Passed: true},
+		},
+	}
+
+	validHTTPSPath := filepath.Join(tmp, "prod_https.json")
+	if err := writeJSONFile(validHTTPSPath, base); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyProductionReport(validHTTPSPath, m); err != nil {
+		t.Fatalf("VerifyProductionReport rejected valid HTTPS report: %v", err)
+	}
+
+	validLocal := base
+	validLocal.PostCutoverProbes = []ProbeResult{{Name: probeNameLiveCutover, URL: "http://127.0.0.1:18809/readyz", StatusCode: http.StatusOK, Passed: true}}
+	validLocalPath := filepath.Join(tmp, "prod_local.json")
+	if err := writeJSONFile(validLocalPath, validLocal); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyProductionReport(validLocalPath, m); err != nil {
+		t.Fatalf("VerifyProductionReport rejected valid same-host live port report: %v", err)
+	}
+
+	badLive := base
+	badLive.PostCutoverProbes = []ProbeResult{{Name: probeNameLiveCutover, URL: "http://127.0.0.1:18811/readyz", StatusCode: http.StatusOK, Passed: true}}
+	badLivePath := filepath.Join(tmp, "prod_color_port.json")
+	if err := writeJSONFile(badLivePath, badLive); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyProductionReport(badLivePath, m); err == nil || !strings.Contains(err.Error(), "color port") {
+		t.Fatalf("expected color port rejection, got %v", err)
 	}
 }

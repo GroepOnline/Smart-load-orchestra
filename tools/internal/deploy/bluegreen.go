@@ -49,17 +49,24 @@ func (ExecRunner) Run(ctx context.Context, name string, args ...string) (string,
 	return strings.TrimSpace(buf.String()), err
 }
 
-// DefaultHTTPProber performs HTTP GET requests with explicit timeout and User-Agent.
+// DefaultHTTPProber performs HTTP GET requests with explicit timeout, no redirects, and User-Agent.
 type DefaultHTTPProber struct {
 	Client *http.Client
 }
 
-// Get sends a GET request and returns the HTTP status code.
+func noRedirect(_ *http.Request, _ []*http.Request) error {
+	return http.ErrUseLastResponse
+}
+
+// Get sends a GET request without following redirects and returns the HTTP status code.
 func (p DefaultHTTPProber) Get(ctx context.Context, targetURL string) (int, error) {
-	client := p.Client
-	if client == nil {
-		client = &http.Client{Timeout: defaultProbeTimeout}
+	var client http.Client
+	if p.Client != nil {
+		client = *p.Client
+	} else {
+		client.Timeout = defaultProbeTimeout
 	}
+	client.CheckRedirect = noRedirect
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 	if err != nil {
 		return 0, err
@@ -223,7 +230,7 @@ func (d *BlueGreenDeployer) executeLiveCutover(
 		return report, fmt.Errorf("switch upstream to %s: %w", standbyColor, err)
 	}
 
-	postProbes, postOK := d.probePostCutover(ctx, cfg, profile, standbyColor)
+	postProbes, postOK := d.probePostCutover(ctx, cfg, profile)
 	report.PostCutoverProbes = postProbes
 	if !postOK {
 		rollbackErr := d.rollbackToPrevious(ctx, cfg, profile, activeColor, previousReleaseDir, standbyColor)
@@ -280,28 +287,34 @@ func validateLiveCutoverInputs(cfg RolloutConfig, profile EnvironmentProfile) er
 	if strings.TrimSpace(cfg.SSHTarget) == "" {
 		return errors.New("ssh target is required when not running in --dry-run mode")
 	}
-	if profile.Name == EnvProduction {
-		if strings.TrimSpace(cfg.LiveProbeURL) == "" {
-			return errors.New("live probe URL is required for non-dry-run production cutovers")
-		}
-		if strings.TrimSpace(cfg.RedisAddr) == "" {
-			return errors.New("redis address (ORCHESTRA_REDIS_ADDR) is required for non-dry-run production cutovers")
-		}
+	if _, err := resolveLiveProbeURL(cfg, profile); err != nil {
+		return err
+	}
+	if profile.Name == EnvProduction && strings.TrimSpace(cfg.RedisAddr) == "" {
+		return errors.New("redis address (ORCHESTRA_REDIS_ADDR) is required for non-dry-run production cutovers")
 	}
 	return nil
 }
 
 func (d *BlueGreenDeployer) probeStandby(ctx context.Context, cfg RolloutConfig, profile EnvironmentProfile, color string) ([]ProbeResult, bool) {
-	host := defaultIfEmpty(cfg.ProbeHost, "http://127.0.0.1")
-	host = strings.TrimRight(host, "/")
+	host, err := parseProbeHost(cfg.ProbeHost)
+	if err != nil {
+		return []ProbeResult{{
+			Name:       probeNameServerReadyz,
+			URL:        strings.TrimSpace(cfg.ProbeHost),
+			StatusCode: 0,
+			Passed:     false,
+			Error:      err.Error(),
+		}}, false
+	}
 	serverPort, relayPort, bridgePort := profile.PortsForColor(color)
 	targets := []struct {
 		name string
 		url  string
 	}{
-		{name: "chef-server-readyz", url: fmt.Sprintf("%s:%d/readyz", host, serverPort)},
-		{name: "chef-relay-readyz", url: fmt.Sprintf("%s:%d/readyz", host, relayPort)},
-		{name: "chef-bridge-readyz", url: fmt.Sprintf("%s:%d/readyz", host, bridgePort)},
+		{name: probeNameServerReadyz, url: buildHostPortURL(host, serverPort, probePathReadyz)},
+		{name: probeNameRelayReadyz, url: buildHostPortURL(host, relayPort, probePathReadyz)},
+		{name: probeNameBridgeReadyz, url: buildHostPortURL(host, bridgePort, probePathReadyz)},
 	}
 	results, httpOK := d.runProbes(ctx, cfg, targets)
 	runnerRes := d.probeRunnerHealth(ctx, cfg, profile, color)
@@ -309,27 +322,22 @@ func (d *BlueGreenDeployer) probeStandby(ctx context.Context, cfg RolloutConfig,
 	return results, httpOK && runnerRes.Passed
 }
 
-func (d *BlueGreenDeployer) probePostCutover(ctx context.Context, cfg RolloutConfig, profile EnvironmentProfile, color string) ([]ProbeResult, bool) {
-	liveURL := strings.TrimSpace(cfg.LiveProbeURL)
-	if liveURL == "" {
-		if profile.Name == EnvProduction {
-			return []ProbeResult{{
-				Name:       "live-cutover-readyz",
-				URL:        "",
-				StatusCode: 0,
-				Passed:     false,
-				Error:      "live probe URL is required for production post-cutover verification",
-			}}, false
-		}
-		host := strings.TrimRight(defaultIfEmpty(cfg.ProbeHost, "http://127.0.0.1"), "/")
-		serverPort, _, _ := profile.PortsForColor(color)
-		liveURL = fmt.Sprintf("%s:%d/readyz", host, serverPort)
+func (d *BlueGreenDeployer) probePostCutover(ctx context.Context, cfg RolloutConfig, profile EnvironmentProfile) ([]ProbeResult, bool) {
+	liveURL, err := resolveLiveProbeURL(cfg, profile)
+	if err != nil {
+		return []ProbeResult{{
+			Name:       probeNameLiveCutover,
+			URL:        strings.TrimSpace(cfg.LiveProbeURL),
+			StatusCode: 0,
+			Passed:     false,
+			Error:      err.Error(),
+		}}, false
 	}
 	targets := []struct {
 		name string
 		url  string
 	}{
-		{name: "live-cutover-readyz", url: liveURL},
+		{name: probeNameLiveCutover, url: liveURL},
 	}
 	return d.runProbes(ctx, cfg, targets)
 }

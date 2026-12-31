@@ -160,7 +160,7 @@ func (d *BlueGreenDeployer) probeRunnerHealth(ctx context.Context, cfg RolloutCo
 		status := strings.ToLower(strings.TrimSpace(out))
 		if err == nil && status == "healthy" {
 			return ProbeResult{
-				Name:       "chef-runner-health",
+				Name:       probeNameRunnerHealth,
 				URL:        probeURL,
 				StatusCode: http.StatusOK,
 				Passed:     true,
@@ -171,7 +171,7 @@ func (d *BlueGreenDeployer) probeRunnerHealth(ctx context.Context, cfg RolloutCo
 			errMsg = fmt.Sprintf("inspect chef-runner health: %v (%s)", err, status)
 		}
 		last = ProbeResult{
-			Name:       "chef-runner-health",
+			Name:       probeNameRunnerHealth,
 			URL:        probeURL,
 			StatusCode: http.StatusServiceUnavailable,
 			Passed:     false,
