@@ -3,6 +3,7 @@ package webhook
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -70,6 +71,10 @@ func renderComposioConnectorPayload(route *domain.WebhookConnectorRoute, vars ma
 	}
 	input := make(map[string]any, len(route.StaticInputs)+3)
 	for k, v := range route.StaticInputs {
+		lower := strings.ToLower(strings.TrimSpace(k))
+		if lower == "event_type" || lower == "event_id" {
+			return nil, fmt.Errorf("webhook connector: static_inputs must not override reserved key %q", k)
+		}
 		input[k] = applyTemplate(v, vars)
 	}
 	input["event_type"] = vars["event_type"]
@@ -120,9 +125,17 @@ func extractTemplateVars(eventType string, rawPayload []byte) map[string]string 
 }
 
 func applyTemplate(tpl string, vars map[string]string) string {
-	out := tpl
-	for k, v := range vars {
-		out = strings.ReplaceAll(out, "{{"+k+"}}", v)
+	if len(vars) == 0 || !strings.Contains(tpl, "{{") {
+		return tpl
 	}
-	return out
+	keys := make([]string, 0, len(vars))
+	for k := range vars {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	pairs := make([]string, 0, len(keys)*2)
+	for _, k := range keys {
+		pairs = append(pairs, "{{"+k+"}}", vars[k])
+	}
+	return strings.NewReplacer(pairs...).Replace(tpl)
 }

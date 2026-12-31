@@ -84,8 +84,13 @@ func parseInsightFlags(args []string, stderr io.Writer) (insightOptions, error) 
 		return opts, err
 	}
 	flags.Visit(func(f *flag.Flag) {
-		if f.Name == "token-env" {
+		switch f.Name {
+		case "token-env":
 			opts.TokenEnvExplicit = true
+		case "connector":
+			opts.ConnectorExplicit = true
+		case "repo":
+			opts.RepoExplicit = true
 		}
 	})
 	if flags.NArg() != 0 {
@@ -110,7 +115,7 @@ func insightCmd(ctx context.Context, args []string, stdin io.Reader, stdout, std
 	if err != nil {
 		return err
 	}
-	kind, err := insight.ResolveConnectorKind(opts.ConfigPath, opts.Connector)
+	kind, err := insight.ResolveConnectorKind(opts.TrackerConfigOverrides)
 	if err != nil {
 		return err
 	}

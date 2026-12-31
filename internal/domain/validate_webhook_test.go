@@ -394,11 +394,16 @@ func TestWebhookDestinationValidateConnector(t *testing.T) {
 		{
 			name: "composio_valid_with_static_inputs",
 			connector: &domain.WebhookConnectorRoute{
-				Kind:         domain.WebhookConnectorKindComposio,
-				Action:       "SLACK_POST_MESSAGE",
-				Toolkit:      "slack",
-				EntityID:     "ent-1",
-				StaticInputs: map[string]string{"channel": "#ops"},
+				Kind:     domain.WebhookConnectorKindComposio,
+				Action:   "SLACK_POST_MESSAGE",
+				Toolkit:  "slack",
+				EntityID: "ent-1",
+				StaticInputs: map[string]string{
+					"channel":         "#ops",
+					"max_tokens":      "512",
+					"tokenizer_model": "cl100k_base",
+					"author":          "orchestra",
+				},
 			},
 		},
 	}
@@ -429,6 +434,12 @@ func TestWebhookDestinationValidateConnector(t *testing.T) {
 		{name: "too_many_static_inputs", connector: &domain.WebhookConnectorRoute{Kind: domain.WebhookConnectorKindComposio, Action: "ACT", StaticInputs: tooManyInputs}},
 		{name: "empty_static_input_key", connector: &domain.WebhookConnectorRoute{Kind: domain.WebhookConnectorKindComposio, Action: "ACT", StaticInputs: map[string]string{"  ": "val"}}},
 		{name: "secret_static_input_key", connector: &domain.WebhookConnectorRoute{Kind: domain.WebhookConnectorKindComposio, Action: "ACT", StaticInputs: map[string]string{"api_token": "raw"}}},
+		{name: "secret_static_input_hyphen_api_key", connector: &domain.WebhookConnectorRoute{Kind: domain.WebhookConnectorKindComposio, Action: "ACT", StaticInputs: map[string]string{"x-api-key": "raw"}}},
+		{name: "secret_static_input_compact_apikey", connector: &domain.WebhookConnectorRoute{Kind: domain.WebhookConnectorKindComposio, Action: "ACT", StaticInputs: map[string]string{"apikey": "raw"}}},
+		{name: "secret_static_input_private_key", connector: &domain.WebhookConnectorRoute{Kind: domain.WebhookConnectorKindComposio, Action: "ACT", StaticInputs: map[string]string{"private_key": "raw"}}},
+		{name: "secret_static_input_auth", connector: &domain.WebhookConnectorRoute{Kind: domain.WebhookConnectorKindComposio, Action: "ACT", StaticInputs: map[string]string{"auth": "raw"}}},
+		{name: "reserved_static_input_event_type", connector: &domain.WebhookConnectorRoute{Kind: domain.WebhookConnectorKindComposio, Action: "ACT", StaticInputs: map[string]string{"event_type": "custom"}}},
+		{name: "reserved_static_input_event_id", connector: &domain.WebhookConnectorRoute{Kind: domain.WebhookConnectorKindComposio, Action: "ACT", StaticInputs: map[string]string{"event_id": "evt_override"}}},
 	}
 	for _, tc := range invalidCases {
 		t.Run(tc.name, func(t *testing.T) {

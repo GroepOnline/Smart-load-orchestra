@@ -13,15 +13,17 @@ import (
 )
 
 const (
-	linearListOpenQuery = `query ListOpenInsightIssues($teamId: ID!, $first: Int!) {
-  issues(first: $first, filter: { team: { id: { eq: $teamId } }, state: { type: { nin: ["completed", "canceled"] } } }) {
+	linearListOpenQuery = `query ListOpenInsightIssues($teamId: ID!, $first: Int!, $after: String) {
+  issues(first: $first, after: $after, filter: { team: { id: { eq: $teamId } }, state: { type: { nin: ["completed", "canceled"] } } }) {
     nodes { id identifier title description }
+    pageInfo { hasNextPage endCursor }
   }
 }`
-	linearListCommentsQuery = `query ListIssueComments($issueId: String!, $first: Int!) {
+	linearListCommentsQuery = `query ListIssueComments($issueId: String!, $first: Int!, $after: String) {
   issue(id: $issueId) {
-    comments(first: $first) {
+    comments(first: $first, after: $after) {
       nodes { body }
+      pageInfo { hasNextPage endCursor }
     }
   }
 }`
@@ -50,11 +52,13 @@ type LinearTracker struct {
 	projectID        string
 	maxResponseBytes int64
 
-	mu       sync.Mutex
-	nextNum  int
-	numToID  map[int]string
-	numToKey map[int]string
-	idToNum  map[string]int
+	mu             sync.Mutex
+	nextNum        int
+	numToID        map[int]string
+	numToKey       map[int]string
+	idToNum        map[string]int
+	nextCommentID  int64
+	commentIDToNum map[string]int64
 }
 
 // NewLinearTracker builds a fail-closed Linear issue tracker.
@@ -90,6 +94,8 @@ func NewLinearTracker(cfg TrackerConfig) (*LinearTracker, error) {
 		numToID:          make(map[int]string),
 		numToKey:         make(map[int]string),
 		idToNum:          make(map[string]int),
+		nextCommentID:    1,
+		commentIDToNum:   make(map[string]int64),
 	}, nil
 }
 
@@ -124,6 +130,18 @@ func (t *LinearTracker) registerIssue(id, identifier string) int {
 	return num
 }
 
+func (t *LinearTracker) registerComment(id string) int64 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if num, ok := t.commentIDToNum[id]; ok {
+		return num
+	}
+	num := t.nextCommentID
+	t.nextCommentID++
+	t.commentIDToNum[id] = num
+	return num
+}
+
 func (t *LinearTracker) lookupIssueID(number int) (string, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -134,8 +152,32 @@ func (t *LinearTracker) lookupIssueID(number int) (string, error) {
 	return id, nil
 }
 
-// ListOpen returns open Linear issues in the configured team.
+type linearPageInfo struct {
+	HasNextPage bool   `json:"hasNextPage"`
+	EndCursor   string `json:"endCursor"`
+}
+
+// ListOpen returns open Linear issues in the configured team across all pages
+// up to [defaultIssuePageLimit].
 func (t *LinearTracker) ListOpen(ctx context.Context, _ string) ([]ExistingIssue, error) {
+	var issues []ExistingIssue
+	var after string
+	for range defaultIssuePageLimit {
+		page, info, err := t.listOpenPage(ctx, after)
+		if err != nil {
+			return nil, err
+		}
+		issues = append(issues, page...)
+		nextCursor := strings.TrimSpace(info.EndCursor)
+		if !info.HasNextPage || nextCursor == "" || nextCursor == after {
+			break
+		}
+		after = nextCursor
+	}
+	return issues, nil
+}
+
+func (t *LinearTracker) listOpenPage(ctx context.Context, after string) ([]ExistingIssue, linearPageInfo, error) {
 	var resp struct {
 		Issues struct {
 			Nodes []struct {
@@ -144,11 +186,15 @@ func (t *LinearTracker) ListOpen(ctx context.Context, _ string) ([]ExistingIssue
 				Title       string `json:"title"`
 				Description string `json:"description"`
 			} `json:"nodes"`
+			PageInfo linearPageInfo `json:"pageInfo"`
 		} `json:"issues"`
 	}
 	vars := map[string]any{"teamId": t.teamID, "first": defaultIssuePageSize}
+	if after != "" {
+		vars["after"] = after
+	}
 	if err := t.graphql(ctx, linearListOpenQuery, vars, &resp); err != nil {
-		return nil, err
+		return nil, linearPageInfo{}, err
 	}
 	issues := make([]ExistingIssue, 0, len(resp.Issues.Nodes))
 	for _, node := range resp.Issues.Nodes {
@@ -167,33 +213,56 @@ func (t *LinearTracker) ListOpen(ctx context.Context, _ string) ([]ExistingIssue
 			Body:       node.Description,
 		})
 	}
-	return issues, nil
+	return issues, resp.Issues.PageInfo, nil
 }
 
-// ListComments returns comment bodies for a previously tracked Linear issue.
+// ListComments returns comment bodies for a previously tracked Linear issue
+// across all pages up to [defaultIssuePageLimit].
 func (t *LinearTracker) ListComments(ctx context.Context, number int) ([]string, error) {
 	issueID, err := t.lookupIssueID(number)
 	if err != nil {
 		return nil, err
 	}
+	var bodies []string
+	var after string
+	for range defaultIssuePageLimit {
+		page, info, err := t.listCommentsPage(ctx, issueID, after)
+		if err != nil {
+			return nil, err
+		}
+		bodies = append(bodies, page...)
+		nextCursor := strings.TrimSpace(info.EndCursor)
+		if !info.HasNextPage || nextCursor == "" || nextCursor == after {
+			break
+		}
+		after = nextCursor
+	}
+	return bodies, nil
+}
+
+func (t *LinearTracker) listCommentsPage(ctx context.Context, issueID, after string) ([]string, linearPageInfo, error) {
 	var resp struct {
 		Issue struct {
 			Comments struct {
 				Nodes []struct {
 					Body string `json:"body"`
 				} `json:"nodes"`
+				PageInfo linearPageInfo `json:"pageInfo"`
 			} `json:"comments"`
 		} `json:"issue"`
 	}
 	vars := map[string]any{"issueId": issueID, "first": defaultIssuePageSize}
+	if after != "" {
+		vars["after"] = after
+	}
 	if err := t.graphql(ctx, linearListCommentsQuery, vars, &resp); err != nil {
-		return nil, err
+		return nil, linearPageInfo{}, err
 	}
 	bodies := make([]string, 0, len(resp.Issue.Comments.Nodes))
 	for _, node := range resp.Issue.Comments.Nodes {
 		bodies = append(bodies, node.Body)
 	}
-	return bodies, nil
+	return bodies, resp.Issue.Comments.PageInfo, nil
 }
 
 // CreateIssue creates a Linear issue in the configured team and returns a local tracking number.
@@ -245,10 +314,11 @@ func (t *LinearTracker) CreateComment(ctx context.Context, number int, body stri
 	if err := t.graphql(ctx, linearCreateCommentMutation, vars, &resp); err != nil {
 		return 0, err
 	}
-	if !resp.CommentCreate.Success {
+	commentID := strings.TrimSpace(resp.CommentCreate.Comment.ID)
+	if !resp.CommentCreate.Success || commentID == "" {
 		return 0, errors.New("linear API rejected comment creation")
 	}
-	return int64(number), nil
+	return t.registerComment(commentID), nil
 }
 
 func (t *LinearTracker) graphql(ctx context.Context, query string, variables map[string]any, output any) error {

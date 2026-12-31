@@ -81,11 +81,16 @@ func (t *ComposioTracker) ExternalID(number int) string {
 func (t *ComposioTracker) registerID(extID string) int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if num, ok := t.idToNum[extID]; ok {
-		return num
+	if extID != "" {
+		if num, ok := t.idToNum[extID]; ok {
+			return num
+		}
 	}
 	num := t.nextNum
 	t.nextNum++
+	if extID == "" {
+		extID = fmt.Sprintf("composio-%s-%d", t.createAction, num)
+	}
 	t.idToNum[extID] = num
 	t.numToID[num] = extID
 	return num
@@ -167,9 +172,6 @@ func (t *ComposioTracker) CreateIssue(ctx context.Context, title, body string, l
 	extID := strings.TrimSpace(resp.Data.ID)
 	if extID == "" {
 		extID = strings.TrimSpace(resp.ID)
-	}
-	if extID == "" {
-		extID = fmt.Sprintf("composio-%s-%d", t.createAction, t.nextNum)
 	}
 	return t.registerID(extID), nil
 }

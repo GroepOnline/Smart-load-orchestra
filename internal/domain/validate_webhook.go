@@ -32,7 +32,7 @@ func validateWebhookConnector(kind EntityKind, c *WebhookConnectorRoute) error {
 			return invalid(kind, field, "must not contain CR or LF characters")
 		}
 	}
-	if err := validateWebhookConnectorStaticInputs(kind, c.StaticInputs); err != nil {
+	if err := validateWebhookConnectorStaticInputs(kind, c.Kind, c.StaticInputs); err != nil {
 		return err
 	}
 	switch c.Kind {
@@ -53,7 +53,7 @@ func validateWebhookConnector(kind EntityKind, c *WebhookConnectorRoute) error {
 	}
 }
 
-func validateWebhookConnectorStaticInputs(kind EntityKind, inputs map[string]string) error {
+func validateWebhookConnectorStaticInputs(kind EntityKind, connectorKind WebhookConnectorKind, inputs map[string]string) error {
 	if len(inputs) > MaxWebhookConnectorStaticInputs {
 		return invalid(kind, "connector.static_inputs", fmt.Sprintf("must not exceed %d entries", MaxWebhookConnectorStaticInputs))
 	}
@@ -62,16 +62,60 @@ func validateWebhookConnectorStaticInputs(kind EntityKind, inputs map[string]str
 		if lower == "" {
 			return invalid(kind, "connector.static_inputs", "key must be non-empty")
 		}
-		if hasSecretKeyFragment(lower) {
+		if isSensitiveStaticInputKey(lower) {
 			return invalid(kind, "connector.static_inputs", fmt.Sprintf("key %q must not carry raw credentials; use auth or secret_headers", k))
+		}
+		if connectorKind == WebhookConnectorKindComposio && (lower == "event_type" || lower == "event_id") {
+			return invalid(kind, "connector.static_inputs", fmt.Sprintf("key %q is reserved for event metadata", k))
 		}
 	}
 	return nil
 }
 
-func hasSecretKeyFragment(lower string) bool {
-	for _, frag := range []string{"token", "secret", "password", "api_key", "authorization"} {
-		if strings.Contains(lower, frag) {
+var sensitiveStaticInputSegments = map[string]struct{}{
+	"token":         {},
+	"secret":        {},
+	"secrets":       {},
+	"password":      {},
+	"passwd":        {},
+	"pwd":           {},
+	"authorization": {},
+	"auth":          {},
+	"bearer":        {},
+	"credential":    {},
+	"credentials":   {},
+	"apikey":        {},
+	"privatekey":    {},
+}
+
+var sensitiveStaticInputCompacts = []string{
+	"apikey",
+	"privatekey",
+	"clientsecret",
+	"accesstoken",
+	"refreshtoken",
+	"idtoken",
+	"authtoken",
+	"apitoken",
+	"bearertoken",
+	"sessiontoken",
+	"secretkey",
+	"password",
+	"authorization",
+}
+
+func isSensitiveStaticInputKey(lower string) bool {
+	parts := strings.FieldsFunc(lower, func(r rune) bool {
+		return !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9'))
+	})
+	for _, part := range parts {
+		if _, ok := sensitiveStaticInputSegments[part]; ok {
+			return true
+		}
+	}
+	compact := strings.Join(parts, "")
+	for _, frag := range sensitiveStaticInputCompacts {
+		if strings.Contains(compact, frag) {
 			return true
 		}
 	}

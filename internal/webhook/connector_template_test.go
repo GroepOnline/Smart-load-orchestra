@@ -114,3 +114,48 @@ func TestWebhookDestinationConnectorValidation(t *testing.T) {
 		t.Fatal("expected error when static_inputs carries raw secret key")
 	}
 }
+
+func TestRenderConnectorPayloadSinglePassAndReservedStaticInputs(t *testing.T) {
+	t.Parallel()
+	raw := []byte(`{"id":"evt_99","type":"job.failed","summary":"literal {{event_type}} and {{event_id}}"}`)
+	route := &domain.WebhookConnectorRoute{
+		Kind:         domain.WebhookConnectorKindLinear,
+		TeamID:       "team-ops-1",
+		BodyTemplate: "event={{event_type}} payload={{payload}}",
+	}
+	var baseline string
+	for i := range 20 {
+		out, err := RenderConnectorPayload(route, "job.failed", raw)
+		if err != nil {
+			t.Fatalf("iteration %d: RenderConnectorPayload: %v", i, err)
+		}
+		var decoded struct {
+			Variables struct {
+				Input map[string]string `json:"input"`
+			} `json:"variables"`
+		}
+		if err := json.Unmarshal(out, &decoded); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		desc := decoded.Variables.Input["description"]
+		if !strings.Contains(desc, "literal {{event_type}} and {{event_id}}") {
+			t.Fatalf("payload placeholders were rewritten in iteration %d: %q", i, desc)
+		}
+		if i == 0 {
+			baseline = desc
+		} else if desc != baseline {
+			t.Fatalf("non-deterministic template render: %q vs %q", desc, baseline)
+		}
+	}
+
+	for _, key := range []string{"event_type", "event_id"} {
+		_, err := RenderConnectorPayload(&domain.WebhookConnectorRoute{
+			Kind:         domain.WebhookConnectorKindComposio,
+			Action:       "SLACK_POST_MESSAGE",
+			StaticInputs: map[string]string{key: "override"},
+		}, "job.failed", raw)
+		if err == nil || !strings.Contains(err.Error(), "reserved key") {
+			t.Fatalf("expected reserved key error for %q, got %v", key, err)
+		}
+	}
+}

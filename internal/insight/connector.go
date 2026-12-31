@@ -118,7 +118,9 @@ func LoadTrackerConfig(path string) (TrackerConfig, error) {
 type TrackerConfigOverrides struct {
 	ConfigPath            string
 	Connector             string
+	ConnectorExplicit     bool
 	Repo                  string
+	RepoExplicit          bool
 	APIBase               string
 	Endpoint              string
 	TokenEnv              string
@@ -136,22 +138,19 @@ type TrackerConfigOverrides struct {
 }
 
 // ResolveConnectorKind determines the normalized connector type from a config
-// file path or explicit connector name.
-func ResolveConnectorKind(configPath, connector string) (ConnectorType, error) {
-	if strings.TrimSpace(configPath) != "" {
-		cfg, err := LoadTrackerConfig(configPath)
-		if err != nil {
-			return "", err
-		}
-		return cfg.Type, nil
+// file path or explicit connector name, rejecting conflicting explicit overrides.
+func ResolveConnectorKind(opts TrackerConfigOverrides) (ConnectorType, error) {
+	cfg, err := loadBaseTrackerConfig(opts)
+	if err != nil {
+		return "", err
 	}
-	return NormalizeConnectorType(connector)
+	return cfg.Type, nil
 }
 
 // ResolveTrackerConfig loads a connector configuration (if ConfigPath is set),
 // merges CLI overrides, and resolves the runtime credential from the environment.
 func ResolveTrackerConfig(opts TrackerConfigOverrides) (TrackerConfig, error) {
-	cfg, err := loadBaseTrackerConfig(opts.ConfigPath, opts.Connector)
+	cfg, err := loadBaseTrackerConfig(opts)
 	if err != nil {
 		return cfg, err
 	}
@@ -168,11 +167,24 @@ func ResolveTrackerConfig(opts TrackerConfigOverrides) (TrackerConfig, error) {
 	return cfg, nil
 }
 
-func loadBaseTrackerConfig(configPath, connector string) (TrackerConfig, error) {
-	if strings.TrimSpace(configPath) != "" {
-		return LoadTrackerConfig(configPath)
+func loadBaseTrackerConfig(opts TrackerConfigOverrides) (TrackerConfig, error) {
+	if strings.TrimSpace(opts.ConfigPath) != "" {
+		cfg, err := LoadTrackerConfig(opts.ConfigPath)
+		if err != nil {
+			return TrackerConfig{}, err
+		}
+		if opts.ConnectorExplicit {
+			explicitKind, err := NormalizeConnectorType(opts.Connector)
+			if err != nil {
+				return TrackerConfig{}, err
+			}
+			if explicitKind != cfg.Type {
+				return TrackerConfig{}, fmt.Errorf("--connector=%s conflicts with connector config type %s", explicitKind, cfg.Type)
+			}
+		}
+		return cfg, nil
 	}
-	kind, err := NormalizeConnectorType(connector)
+	kind, err := NormalizeConnectorType(opts.Connector)
 	if err != nil {
 		return TrackerConfig{}, err
 	}
@@ -187,8 +199,8 @@ func applyTrackerOverrides(cfg *TrackerConfig, opts TrackerConfigOverrides) {
 	if v := strings.TrimSpace(opts.AuthMode); v != "" {
 		cfg.AuthMode = AuthMode(v)
 	}
-	if strings.TrimSpace(opts.Repo) != "" && cfg.Repo == "" {
-		cfg.Repo = strings.TrimSpace(opts.Repo)
+	if opts.RepoExplicit || cfg.Repo == "" {
+		overrideIfNonEmpty(&cfg.Repo, opts.Repo)
 	}
 	overrideIfNonEmpty(&cfg.TeamID, opts.LinearTeamID)
 	overrideIfNonEmpty(&cfg.ProjectID, opts.LinearProjectID)
