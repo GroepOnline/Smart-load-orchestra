@@ -83,6 +83,28 @@ type controlPlaneScheduleConfig struct {
 	ScheduleBackfillMaxFires *int   `json:"schedule_backfill_max_fires"`
 }
 
+type controlPlaneILBConfig struct {
+	ILB struct {
+		EWMADecay               float64          `json:"ewma_decay"`
+		PeakDecay               float64          `json:"peak_decay"`
+		UCB1Mu                  float64          `json:"ucb1_mu"`
+		DiscountGamma           float64          `json:"discount_gamma"`
+		Weights                 controlWeights   `json:"weights"`
+		PSILimits               controlPSILimits `json:"psi_limits"`
+		MaxErrorStreak          int64            `json:"max_error_streak"`
+		ErrorStreakCooldownMS   int64            `json:"error_streak_cooldown_ms"`
+		LatencySaturationMS     int64            `json:"latency_saturation_ms"`
+		CostSaturationUnits     float64          `json:"cost_saturation_units"`
+		FitSaturation           float64          `json:"fit_saturation"`
+		TierHysteresis          float64          `json:"tier_hysteresis"`
+		TopKPerBudget           int              `json:"top_k_per_budget"`
+		MaxBurstStartsPerMinute int64            `json:"max_burst_starts_per_minute"`
+		SourceClassCaps         map[string]int64 `json:"source_class_caps"`
+		MinEstimatedUnits       int64            `json:"min_estimated_units"`
+	} `json:"ilb"`
+	ILBAutoresearch controlsvc.ILBAutoresearchFileConfig `json:"ilb_autoresearch"`
+}
+
 type controlPlaneFile struct {
 	SchemaVersion                       int   `json:"schema_version"`
 	IdempotencyInflightTTLMS            int64 `json:"idempotency_inflight_ttl_ms"`
@@ -156,24 +178,7 @@ type controlPlaneFile struct {
 		RevocationStaleThresholdMS int64    `json:"revocation_stale_threshold_ms"`
 		RevocationStoreTimeoutMS   int64    `json:"revocation_store_timeout_ms"`
 	} `json:"auth"`
-	ILB struct {
-		EWMADecay               float64          `json:"ewma_decay"`
-		PeakDecay               float64          `json:"peak_decay"`
-		UCB1Mu                  float64          `json:"ucb1_mu"`
-		DiscountGamma           float64          `json:"discount_gamma"`
-		Weights                 controlWeights   `json:"weights"`
-		PSILimits               controlPSILimits `json:"psi_limits"`
-		MaxErrorStreak          int64            `json:"max_error_streak"`
-		ErrorStreakCooldownMS   int64            `json:"error_streak_cooldown_ms"`
-		LatencySaturationMS     int64            `json:"latency_saturation_ms"`
-		CostSaturationUnits     float64          `json:"cost_saturation_units"`
-		FitSaturation           float64          `json:"fit_saturation"`
-		TierHysteresis          float64          `json:"tier_hysteresis"`
-		TopKPerBudget           int              `json:"top_k_per_budget"`
-		MaxBurstStartsPerMinute int64            `json:"max_burst_starts_per_minute"`
-		SourceClassCaps         map[string]int64 `json:"source_class_caps"`
-		MinEstimatedUnits       int64            `json:"min_estimated_units"`
-	} `json:"ilb"`
+	controlPlaneILBConfig
 	EventTriggerStream controlsvc.EventTriggerStreamFileConfig `json:"event_trigger_stream"`
 	Retention          retention.PolicyConfig                  `json:"retention"`
 }
@@ -224,6 +229,9 @@ func validateControlPlaneMaintenance(cfg controlPlaneFile) error {
 	}
 	if cfg.NodeReaperBatchSize < 1 || cfg.WAF.MaxEntries < 1 {
 		return fmt.Errorf("control plane config node reaper batch size and waf max entries must be positive")
+	}
+	if err := cfg.ILBAutoresearch.Validate(); err != nil {
+		return fmt.Errorf("control plane config ilb_autoresearch: %w", err)
 	}
 	return nil
 }

@@ -105,6 +105,9 @@
     "source_class_caps": {"cron": 4},
     "min_estimated_units": 1
   },
+  "ilb_autoresearch": {
+    "enabled": false
+  },
   "node_reaper_batch_size": 32,
   "event_trigger_stream": {
     "stream_group": "chef-event-triggers",

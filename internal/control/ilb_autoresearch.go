@@ -29,7 +29,13 @@ const (
 	ilbAutoresearchExportTimeoutFraction = 4
 )
 
-var errReplayBundleTooLarge = errors.New("control: anonymized replay bundle exceeded memory cap")
+var (
+	errReplayBundleTooLarge = errors.New("control: anonymized replay bundle exceeded memory cap")
+	// ErrILBPolicyOptimizerNotConfigured is returned when ILB autoresearch is enabled or invoked without an ILBPolicyOptimizer adapter.
+	ErrILBPolicyOptimizerNotConfigured = errors.New("control: ILB policy optimizer not configured")
+	// ErrILBReplayExporterNotConfigured is returned when ILB autoresearch is enabled without an ILBReplayExporter adapter.
+	ErrILBReplayExporterNotConfigured = errors.New("control: ILB replay exporter not configured")
+)
 
 // ILBReplayExportParams constrains the live telemetry window exported into an
 // anonymized JSONL replay bundle for in-process autoresearch.
@@ -87,6 +93,44 @@ type ILBPolicyOptimizerFunc func(ctx context.Context, req ILBOptimizeRequest) (I
 // OptimizeILBPolicy calls f(ctx, req).
 func (f ILBPolicyOptimizerFunc) OptimizeILBPolicy(ctx context.Context, req ILBOptimizeRequest) (ILBOptimizeResult, error) {
 	return f(ctx, req)
+}
+
+// ILBAutoresearchFileConfig is the optional Class-C JSON configuration block
+// in configs/control-plane.json for the leased in-process ILB autoresearch worker.
+type ILBAutoresearchFileConfig struct {
+	Enabled               bool    `json:"enabled"`
+	IntervalMS            int64   `json:"interval_ms,omitempty"`
+	ReplayWindowMS        int64   `json:"replay_window_ms,omitempty"`
+	MaxReplayEvents       int     `json:"max_replay_events,omitempty"`
+	MaxReplayBytes        int64   `json:"max_replay_bytes,omitempty"`
+	MaxIterations         int     `json:"max_iterations,omitempty"`
+	TimeBudgetMS          int64   `json:"time_budget_ms,omitempty"`
+	ReplayWeight          float64 `json:"replay_weight,omitempty"`
+	MinObservations       int64   `json:"min_observations,omitempty"`
+	MinObservationWindowS int64   `json:"min_observation_window_s,omitempty"`
+	Seed                  uint64  `json:"seed,omitempty"`
+}
+
+// ToConfig converts the JSON file representation into ILBAutoresearchConfig.
+func (f ILBAutoresearchFileConfig) ToConfig() ILBAutoresearchConfig {
+	return ILBAutoresearchConfig{
+		Enabled:               f.Enabled,
+		Interval:              time.Duration(f.IntervalMS) * time.Millisecond,
+		ReplayWindow:          time.Duration(f.ReplayWindowMS) * time.Millisecond,
+		MaxReplayEvents:       f.MaxReplayEvents,
+		MaxReplayBytes:        f.MaxReplayBytes,
+		MaxIterations:         f.MaxIterations,
+		TimeBudget:            time.Duration(f.TimeBudgetMS) * time.Millisecond,
+		ReplayWeight:          f.ReplayWeight,
+		MinObservations:       f.MinObservations,
+		MinObservationWindowS: f.MinObservationWindowS,
+		Seed:                  f.Seed,
+	}
+}
+
+// Validate checks that the JSON file configuration values are valid.
+func (f ILBAutoresearchFileConfig) Validate() error {
+	return f.ToConfig().validate()
 }
 
 // ILBAutoresearchConfig bounds the leased in-process Go ILB autoresearch worker
@@ -200,11 +244,15 @@ func (s *ilbPolicyService) RunILBAutoresearchPass(ctx context.Context, exporter 
 		exporter = s.svc.deps.ILBReplayExporter
 	}
 	if exporter == nil {
-		return ILBAutoresearchPassResult{SkippedReason: "replay exporter not configured"}, nil
+		res := ILBAutoresearchPassResult{SkippedReason: "replay exporter not configured"}
+		if s.svc.cfg.ILBAutoresearch.Enabled {
+			return res, ErrILBReplayExporterNotConfigured
+		}
+		return res, nil
 	}
 	optimizer := s.svc.deps.ILBPolicyOptimizer
 	if optimizer == nil {
-		return ILBAutoresearchPassResult{SkippedReason: "policy optimizer not configured"}, nil
+		return ILBAutoresearchPassResult{SkippedReason: "policy optimizer not configured"}, ErrILBPolicyOptimizerNotConfigured
 	}
 	if err := s.ReconcileILBPolicy(ctx); err != nil {
 		return ILBAutoresearchPassResult{}, err

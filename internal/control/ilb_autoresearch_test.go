@@ -223,15 +223,30 @@ func TestILBAutoresearchEnforcesMemoryCapAndSafetyViolations(t *testing.T) {
 	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
 	ctx := context.Background()
 
-	// Missing optimizer skips cleanly before exporting telemetry.
+	// Missing optimizer fails visibly before exporting telemetry.
 	if res, err := h.svc.RunILBAutoresearchPass(ctx, ILBReplayExporterFunc(func(_ context.Context, _ io.Writer, _ ILBReplayExportParams) (int, error) {
 		t.Fatal("exporter should not be called when optimizer is unconfigured")
 		return 0, nil
-	})); err != nil || res.Staged || res.SkippedReason != "policy optimizer not configured" {
-		t.Fatalf("expected skip when optimizer unconfigured, got res=%+v err=%v", res, err)
+	})); !errors.Is(err, ErrILBPolicyOptimizerNotConfigured) || res.Staged || res.SkippedReason != "policy optimizer not configured" {
+		t.Fatalf("expected ErrILBPolicyOptimizerNotConfigured when optimizer unconfigured, got res=%+v err=%v", res, err)
 	}
 
+	// Enabled service without an optimizer fails visibly at construction time.
+	enabledCfg := h.svc.cfg
+	enabledCfg.ILBAutoresearch.Enabled = true
+	unwiredDeps := h.svc.deps
+	unwiredDeps.ILBPolicyOptimizer = nil
+	if _, err := NewService(enabledCfg, unwiredDeps); !errors.Is(err, ErrILBPolicyOptimizerNotConfigured) {
+		t.Fatalf("NewService(enabled without optimizer) err = %v; want ErrILBPolicyOptimizerNotConfigured", err)
+	}
+
+	// Enabled service without a replay exporter fails visibly on pass execution.
 	h.svc.deps.ILBPolicyOptimizer = newTestILBOptAdapter()
+	h.svc.cfg.ILBAutoresearch.Enabled = true
+	if res, err := h.svc.RunILBAutoresearchPass(ctx, nil); !errors.Is(err, ErrILBReplayExporterNotConfigured) || res.Staged {
+		t.Fatalf("expected ErrILBReplayExporterNotConfigured when enabled without exporter, got res=%+v err=%v", res, err)
+	}
+
 	h.svc.cfg.ILBAutoresearch = ILBAutoresearchConfig{
 		Enabled:        true,
 		MaxReplayBytes: 64,
