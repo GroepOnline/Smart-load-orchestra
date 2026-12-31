@@ -173,3 +173,26 @@ func TestGeneratedAutomationToolsValidationErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveGeneratedPathMultipleParams(t *testing.T) {
+	spec := generatedOpSpec{
+		PathTemplate: "/v1/control/jobs/{id}/attempts/{attempt_id}",
+		PathParams: []pathParamSpec{
+			{Placeholder: "id", ArgName: "job_id"},
+			{Placeholder: "attempt_id", ArgName: "attempt_id"},
+		},
+	}
+	got, err := resolveGeneratedPath(spec, map[string]any{
+		"job_id":     "job_123",
+		"attempt_id": "att_456",
+	})
+	if err != nil {
+		t.Fatalf("resolveGeneratedPath: %v", err)
+	}
+	if got != "/v1/control/jobs/job_123/attempts/att_456" {
+		t.Fatalf("resolveGeneratedPath = %q, want /v1/control/jobs/job_123/attempts/att_456", got)
+	}
+	if _, err := resolveGeneratedPath(spec, map[string]any{"job_id": "job_123"}); err == nil {
+		t.Fatal("expected error when second path param is missing")
+	}
+}

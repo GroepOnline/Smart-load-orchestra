@@ -80,7 +80,7 @@ func (r *Runner) runList(ctx context.Context, cfg resourceCRUD, args []string, s
 		return err
 	}
 	defer func() { _ = res.Body.Close() }()
-	return handleResponse(http.MethodGet, cfg.basePath, res, stdout)
+	return r.handleResponse(http.MethodGet, cfg.basePath, res, stdout)
 }
 
 func (r *Runner) runGet(ctx context.Context, cfg resourceCRUD, args []string, stdout, stderr io.Writer) error {
@@ -109,7 +109,7 @@ func (r *Runner) runGet(ctx context.Context, cfg resourceCRUD, args []string, st
 		return err
 	}
 	defer func() { _ = res.Body.Close() }()
-	return handleResponse(http.MethodGet, cfg.basePath+"/"+id, res, stdout)
+	return r.handleResponse(http.MethodGet, cfg.basePath+"/"+id, res, stdout)
 }
 
 func (r *Runner) runCreate(ctx context.Context, cfg resourceCRUD, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
@@ -144,7 +144,7 @@ func (r *Runner) runCreate(ctx context.Context, cfg resourceCRUD, args []string,
 	if err != nil {
 		return err
 	}
-	return execIdempotentPost(cfg.basePath, key, !explicitKey, *dryRun, stdout, func() (*http.Response, error) {
+	return r.execIdempotentPost(cfg.basePath, key, !explicitKey, *dryRun, stdout, func() (*http.Response, error) {
 		return cfg.ops.Create(ctx, client, key, *dryRun, bytes.NewReader(payload))
 	})
 }
@@ -180,7 +180,7 @@ func (r *Runner) runUpdate(ctx context.Context, cfg resourceCRUD, args []string,
 	if err != nil {
 		return err
 	}
-	etag, err := resolveResourceETag(ctx, cfg, client, id, *ifMatch, fs.Changed("if-match"))
+	etag, err := r.resolveResourceETag(ctx, cfg, client, id, *ifMatch, fs.Changed("if-match"))
 	if err != nil {
 		return err
 	}
@@ -189,7 +189,7 @@ func (r *Runner) runUpdate(ctx context.Context, cfg resourceCRUD, args []string,
 		return err
 	}
 	defer func() { _ = res.Body.Close() }()
-	return handleResponse(http.MethodPut, cfg.basePath+"/"+id, res, stdout)
+	return r.handleResponse(http.MethodPut, cfg.basePath+"/"+id, res, stdout)
 }
 
 type deleteArgs struct {
@@ -243,9 +243,9 @@ func (r *Runner) runDelete(ctx context.Context, cfg resourceCRUD, args []string,
 		return err
 	}
 	if parsed.dryRun {
-		return previewResourceDelete(ctx, cfg, client, parsed.id, parsed.ifMatch, parsed.hasIfMatch, stdout)
+		return r.previewResourceDelete(ctx, cfg, client, parsed.id, parsed.ifMatch, parsed.hasIfMatch, stdout)
 	}
-	etag, err := resolveResourceETag(ctx, cfg, client, parsed.id, parsed.ifMatch, parsed.hasIfMatch)
+	etag, err := r.resolveResourceETag(ctx, cfg, client, parsed.id, parsed.ifMatch, parsed.hasIfMatch)
 	if err != nil {
 		return err
 	}
@@ -254,12 +254,12 @@ func (r *Runner) runDelete(ctx context.Context, cfg resourceCRUD, args []string,
 		return err
 	}
 	defer func() { _ = res.Body.Close() }()
-	body, err := readResponseBody(res)
+	body, err := r.readResponseBody(res)
 	if err != nil {
 		return err
 	}
 	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
-		return responseError(http.MethodDelete, cfg.basePath+"/"+parsed.id, res, body)
+		return r.responseError(http.MethodDelete, cfg.basePath+"/"+parsed.id, res, body)
 	}
 	if len(body) == 0 {
 		_, err = fmt.Fprintf(stdout, "deleted %s\n", parsed.id)
@@ -276,7 +276,7 @@ func (r *Runner) dialClient(endpoint string, dryRun bool) (*controlsdk.Client, e
 	return r.newClient(ep, dryRun)
 }
 
-func resolveResourceETag(ctx context.Context, cfg resourceCRUD, client *controlsdk.Client, id, rawIfMatch string, hasIfMatch bool) (string, error) {
+func (r *Runner) resolveResourceETag(ctx context.Context, cfg resourceCRUD, client *controlsdk.Client, id, rawIfMatch string, hasIfMatch bool) (string, error) {
 	if hasIfMatch {
 		return normalizeIfMatch(rawIfMatch)
 	}
@@ -285,17 +285,17 @@ func resolveResourceETag(ctx context.Context, cfg resourceCRUD, client *controls
 		return "", err
 	}
 	defer func() { _ = res.Body.Close() }()
-	body, err := readResponseBody(res)
+	body, err := r.readResponseBody(res)
 	if err != nil {
 		return "", err
 	}
 	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
-		return "", responseError(http.MethodGet, cfg.basePath+"/"+id, res, body)
+		return "", r.responseError(http.MethodGet, cfg.basePath+"/"+id, res, body)
 	}
 	return extractETagFromResponse(res, body, cfg.name, id)
 }
 
-func previewResourceDelete(ctx context.Context, cfg resourceCRUD, client *controlsdk.Client, id, rawIfMatch string, hasIfMatch bool, stdout io.Writer) error {
+func (r *Runner) previewResourceDelete(ctx context.Context, cfg resourceCRUD, client *controlsdk.Client, id, rawIfMatch string, hasIfMatch bool, stdout io.Writer) error {
 	var wantETag string
 	if hasIfMatch {
 		var err error
@@ -304,7 +304,7 @@ func previewResourceDelete(ctx context.Context, cfg resourceCRUD, client *contro
 			return err
 		}
 	}
-	etag, err := resolveResourceETag(ctx, cfg, client, id, "", false)
+	etag, err := r.resolveResourceETag(ctx, cfg, client, id, "", false)
 	if err != nil {
 		return err
 	}
@@ -315,13 +315,13 @@ func previewResourceDelete(ctx context.Context, cfg resourceCRUD, client *contro
 	return err
 }
 
-func handleResponse(method, path string, res *http.Response, stdout io.Writer) error {
-	body, err := readResponseBody(res)
+func (r *Runner) handleResponse(method, path string, res *http.Response, stdout io.Writer) error {
+	body, err := r.readResponseBody(res)
 	if err != nil {
 		return err
 	}
 	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
-		return responseError(method, path, res, body)
+		return r.responseError(method, path, res, body)
 	}
 	return writeBody(stdout, body)
 }
@@ -334,18 +334,18 @@ func dryRunPtr(dryRun bool) *bool {
 	return &v
 }
 
-func execIdempotentPost(path, key string, generatedKey, dryRun bool, stdout io.Writer, send func() (*http.Response, error)) error {
+func (r *Runner) execIdempotentPost(path, key string, generatedKey, dryRun bool, stdout io.Writer, send func() (*http.Response, error)) error {
 	res, err := send()
 	if err != nil {
 		return withGeneratedKeyHint(err, key, generatedKey, dryRun)
 	}
 	defer func() { _ = res.Body.Close() }()
-	body, err := readResponseBody(res)
+	body, err := r.readResponseBody(res)
 	if err != nil {
 		return withGeneratedKeyHint(err, key, generatedKey, dryRun)
 	}
 	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
-		return withGeneratedKeyHint(responseError(http.MethodPost, path, res, body), key, generatedKey, dryRun)
+		return withGeneratedKeyHint(r.responseError(http.MethodPost, path, res, body), key, generatedKey, dryRun)
 	}
 	return withCommittedWriteKeyHint(writeBody(stdout, body), key, generatedKey, dryRun)
 }

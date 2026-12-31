@@ -202,3 +202,67 @@ func TestControlCmdServerErrorsAndHelpers(t *testing.T) {
 		t.Fatalf("withCommittedWriteKeyHint = %v", err)
 	}
 }
+
+func TestControlCmdResponseErrorRedactsCredentialsAndTokens(t *testing.T) {
+	const (
+		envToken    = "env-auth-token-secret-12345"
+		customToken = "oauth-cached-token-secret-67890"
+		bearerToken = "echoed-bearer-token-54321"
+		dpopToken   = "echoed-dpop-proof-11111"
+		apiKeyVal   = "echoed-apikey-22222"
+	)
+	t.Setenv("CHEF_AUTH_TOKEN", envToken)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(
+			`{"detail":"rejected env=` + envToken +
+				` oauth=` + customToken +
+				` hdr=Bearer ` + bearerToken +
+				` proof=DPoP ` + dpopToken +
+				` X-Api-Key: ` + apiKeyVal + `"}`,
+		))
+	}))
+	defer srv.Close()
+
+	base := newTestRunner(t, srv)
+	runner := NewRunner(base.resolveEndpoint, base.apiDo, WithRedactor(func(s string) string {
+		return strings.ReplaceAll(s, customToken, "[REDACTED]")
+	}))
+
+	var stdout, stderr bytes.Buffer
+	err := runner.EventTriggerCommand()(context.Background(), []string{"list"}, nil, &stdout, &stderr)
+	if err == nil {
+		t.Fatal("expected error on 401 response")
+	}
+	msg := err.Error()
+	for _, secret := range []string{envToken, customToken, bearerToken, dpopToken, apiKeyVal} {
+		if strings.Contains(msg, secret) {
+			t.Errorf("error message leaked secret %q: %s", secret, msg)
+		}
+	}
+	if !strings.Contains(msg, "[REDACTED]") {
+		t.Errorf("expected [REDACTED] marker in error message, got: %s", msg)
+	}
+}
+
+func TestResourceIDPathSegmentValidation(t *testing.T) {
+	t.Parallel()
+	valid := []string{"job..v2", "trg_01", "a.b.c", "..v2", "v2.."}
+	for _, id := range valid {
+		got, err := resourceID(id, "job id")
+		if err != nil {
+			t.Errorf("resourceID(%q) unexpected error: %v", id, err)
+		}
+		if got != id {
+			t.Errorf("resourceID(%q) = %q, want %q", id, got, id)
+		}
+	}
+	invalid := []string{"", "   ", ".", "..", "../bad", "a/b", `a\b`, "a?b", "a#b"}
+	for _, id := range invalid {
+		if _, err := resourceID(id, "job id"); err == nil {
+			t.Errorf("resourceID(%q) expected error, got nil", id)
+		}
+	}
+}

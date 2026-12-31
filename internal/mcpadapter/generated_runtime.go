@@ -9,10 +9,16 @@ import (
 	"strings"
 )
 
+type pathParamSpec struct {
+	Placeholder string
+	ArgName     string
+}
+
 type generatedOpSpec struct {
 	Method                string
 	PathTemplate          string
 	IDParam               string
+	PathParams            []pathParamSpec
 	HasBody               bool
 	RequireBody           bool
 	HasCursor             bool
@@ -62,6 +68,17 @@ func generatedToolHandler(spec generatedOpSpec) toolHandler {
 }
 
 func resolveGeneratedPath(spec generatedOpSpec, args map[string]any) (string, error) {
+	if len(spec.PathParams) > 0 {
+		out := spec.PathTemplate
+		for _, pp := range spec.PathParams {
+			val, err := reqIDArg(args, pp.ArgName)
+			if err != nil {
+				return "", err
+			}
+			out = strings.Replace(out, "{"+pp.Placeholder+"}", val, 1)
+		}
+		return out, nil
+	}
 	if spec.IDParam == "" {
 		return spec.PathTemplate, nil
 	}

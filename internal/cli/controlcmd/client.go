@@ -22,6 +22,7 @@ import (
 
 const (
 	envControlEndpoint = "CHEF_CONTROL_ENDPOINT"
+	envAuthToken       = "CHEF_AUTH_TOKEN" //nolint:gosec // environment variable name, not a credential
 	maxPayloadBytes    = 8 << 20
 )
 
@@ -32,18 +33,39 @@ type ResolveEndpointFunc func(flagVal string) (string, error)
 // User-Agent, OAuth 2.1 / DPoP auth, and dry-run redirect suppression.
 type APIDoFunc func(ctx context.Context, method, rawurl string, body []byte, headers http.Header, dryRun bool) (*http.Response, error)
 
+// RedactFunc redacts active CLI credentials from diagnostic text.
+type RedactFunc func(string) string
+
+// Option configures optional Runner behavior.
+type Option func(*Runner)
+
+// WithRedactor attaches a credential redactor (such as chef-cli's redactCredential)
+// to sanitize response bodies and error diagnostics.
+func WithRedactor(fn RedactFunc) Option {
+	return func(r *Runner) {
+		r.redact = fn
+	}
+}
+
 // Runner binds controlcmd subcommands to chef-cli's endpoint resolver and HTTP dispatcher.
 type Runner struct {
 	resolveEndpoint ResolveEndpointFunc
 	apiDo           APIDoFunc
+	redact          RedactFunc
 }
 
 // NewRunner constructs a Runner backed by chef-cli's resolveEndpoint and apiDo functions.
-func NewRunner(resolveEndpoint ResolveEndpointFunc, apiDo APIDoFunc) *Runner {
-	return &Runner{
+func NewRunner(resolveEndpoint ResolveEndpointFunc, apiDo APIDoFunc, opts ...Option) *Runner {
+	r := &Runner{
 		resolveEndpoint: resolveEndpoint,
 		apiDo:           apiDo,
 	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(r)
+		}
+	}
+	return r
 }
 
 type sdkDoer struct {
@@ -94,7 +116,7 @@ func resourceID(raw, label string) (string, error) {
 	if id == "" {
 		return "", fmt.Errorf("%s must not be empty", label)
 	}
-	if strings.ContainsAny(id, "/?#\\") || strings.Contains(id, "..") {
+	if strings.ContainsAny(id, "/?#\\") || id == "." || id == ".." {
 		return "", fmt.Errorf("invalid %s %q", label, raw)
 	}
 	return id, nil
@@ -164,21 +186,46 @@ func withCommittedWriteKeyHint(err error, key string, generated, dryRun bool) er
 	return fmt.Errorf("%w (request may have been applied; retry safely with --idempotency-key %s)", err, key)
 }
 
-func readResponseBody(res *http.Response) ([]byte, error) {
+var (
+	bearerTokenPattern     = regexp.MustCompile(`(?i)\b(bearer|dpop)\s+[A-Za-z0-9._~+/=-]+`)
+	sensitiveHeaderPattern = regexp.MustCompile(`(?i)(\b(?:authorization|proxy-authorization|x-api-key|cookie|set-cookie)\s*[:=]\s*["']?)([^\r\n"',}\]]+)`)
+)
+
+func (r *Runner) redactCredential(value string) string {
+	out := value
+	if r != nil && r.redact != nil {
+		out = r.redact(out)
+	}
+	if token := strings.TrimSpace(os.Getenv(envAuthToken)); token != "" {
+		encoded, _ := json.Marshal(token)
+		escaped := string(encoded[1 : len(encoded)-1])
+		out = strings.NewReplacer(token, "[REDACTED]", escaped, "[REDACTED]").Replace(out)
+	}
+	return out
+}
+
+func redactSensitiveTokens(value string) string {
+	out := bearerTokenPattern.ReplaceAllString(value, "$1 [REDACTED]")
+	out = sensitiveHeaderPattern.ReplaceAllString(out, "${1}[REDACTED]")
+	return out
+}
+
+func (r *Runner) readResponseBody(res *http.Response) ([]byte, error) {
 	defer func() { _ = res.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(res.Body, maxPayloadBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("read response body: %w", err)
+		return nil, fmt.Errorf("read response body: %s", redactSensitiveTokens(r.redactCredential(err.Error())))
 	}
 	if len(body) > maxPayloadBytes {
 		return nil, fmt.Errorf("response body exceeds %d bytes", maxPayloadBytes)
 	}
-	return body, nil
+	return []byte(r.redactCredential(string(body))), nil
 }
 
-func responseError(method, path string, res *http.Response, body []byte) error {
-	msg := fmt.Sprintf("%s %s failed: %s", method, path, res.Status)
-	if snippet := strings.TrimSpace(string(body)); snippet != "" {
+func (r *Runner) responseError(method, path string, res *http.Response, body []byte) error {
+	status := redactSensitiveTokens(r.redactCredential(res.Status))
+	msg := fmt.Sprintf("%s %s failed: %s", method, path, status)
+	if snippet := strings.TrimSpace(redactSensitiveTokens(r.redactCredential(string(body)))); snippet != "" {
 		if len(snippet) > 512 {
 			snippet = snippet[:512] + "..."
 		}

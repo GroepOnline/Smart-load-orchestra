@@ -62,6 +62,11 @@ func WriteMCPTools(repoRoot, manifestPath string) ([]string, error) {
 	return written, nil
 }
 
+type pathParamBinding struct {
+	Placeholder string
+	ArgName     string
+}
+
 type generatedSpecData struct {
 	ToolName              string
 	Description           string
@@ -70,6 +75,7 @@ type generatedSpecData struct {
 	Method                string
 	PathTemplate          string
 	IDParam               string
+	PathParams            []pathParamBinding
 	HasBody               bool
 	RequireBody           bool
 	HasDryRun             bool
@@ -130,7 +136,10 @@ func buildGeneratedSpecData(tool MCPGeneratedTool, ops map[string]resolvedOperat
 		PathTemplate: op.Path,
 		IDParam:      strings.TrimSpace(tool.IDParam),
 	}
-	schema := buildToolInputSchema(&spec, tool, op, components)
+	schema, err := buildToolInputSchema(&spec, tool, op, components)
+	if err != nil {
+		return generatedSpecData{}, fmt.Errorf("build InputSchema for %q: %w", tool.ToolName, err)
+	}
 	rawSchema, err := json.Marshal(schema)
 	if err != nil {
 		return generatedSpecData{}, fmt.Errorf("marshal InputSchema for %q: %w", tool.ToolName, err)
@@ -139,29 +148,24 @@ func buildGeneratedSpecData(tool MCPGeneratedTool, ops map[string]resolvedOperat
 	return spec, nil
 }
 
-func buildToolInputSchema(spec *generatedSpecData, tool MCPGeneratedTool, op resolvedOperation, components map[string]map[string]any) map[string]any {
+func buildToolInputSchema(spec *generatedSpecData, tool MCPGeneratedTool, op resolvedOperation, components map[string]map[string]any) (map[string]any, error) {
 	props := map[string]any{}
 	var required []string
 
+	// Pre-scan for dry_run query parameter so Idempotency-Key requiredness is
+	// independent of parameter declaration order in the OpenAPI spec.
 	for _, param := range op.Op.Parameters {
-		applyOpenAPIParam(spec, props, &required, param, components)
+		if param.In == "query" && param.Name == "dry_run" {
+			spec.HasDryRun = true
+		}
 	}
-	if op.Op.RequestBody != nil {
-		spec.HasBody = true
-		spec.RequireBody = op.Op.RequestBody.Required
-		bodySchema := map[string]any{"type": "object"}
-		if mt, ok := op.Op.RequestBody.Content["application/json"]; ok && mt.Schema != nil {
-			bodySchema = resolveSchemaRef(mt.Schema, components, 0)
+	for _, param := range op.Op.Parameters {
+		if err := applyOpenAPIParam(spec, props, &required, param, components); err != nil {
+			return nil, err
 		}
-		if desc := strings.TrimSpace(op.Op.RequestBody.Description); desc != "" {
-			if _, exists := bodySchema["description"]; !exists {
-				bodySchema["description"] = desc
-			}
-		}
-		props["body"] = bodySchema
-		if op.Op.RequestBody.Required {
-			required = append(required, "body")
-		}
+	}
+	if err := applyRequestBodySchema(spec, props, &required, op.Op.RequestBody, components); err != nil {
+		return nil, err
 	}
 	applyHeaderOverrides(spec, tool, &required)
 	if spec.HasCursor && !spec.HasLimit {
@@ -182,11 +186,40 @@ func buildToolInputSchema(spec *generatedSpecData, tool MCPGeneratedTool, op res
 	if len(required) > 0 {
 		out["required"] = required
 	}
-	return out
+	return out, nil
 }
 
-func applyOpenAPIParam(spec *generatedSpecData, props map[string]any, required *[]string, param openAPIParameter, components map[string]map[string]any) {
-	pSchema := resolveSchemaRef(param.Schema, components, 0)
+func applyRequestBodySchema(spec *generatedSpecData, props map[string]any, required *[]string, reqBody *openAPIReqBody, components map[string]map[string]any) error {
+	if reqBody == nil {
+		return nil
+	}
+	spec.HasBody = true
+	spec.RequireBody = reqBody.Required
+	bodySchema := map[string]any{"type": "object"}
+	if mt, ok := reqBody.Content["application/json"]; ok && mt.Schema != nil {
+		resolved, err := resolveSchemaRef(mt.Schema, components, 0)
+		if err != nil {
+			return err
+		}
+		bodySchema = resolved
+	}
+	if desc := strings.TrimSpace(reqBody.Description); desc != "" {
+		if _, exists := bodySchema["description"]; !exists {
+			bodySchema["description"] = desc
+		}
+	}
+	props["body"] = bodySchema
+	if reqBody.Required {
+		*required = append(*required, "body")
+	}
+	return nil
+}
+
+func applyOpenAPIParam(spec *generatedSpecData, props map[string]any, required *[]string, param openAPIParameter, components map[string]map[string]any) error {
+	pSchema, err := resolveSchemaRef(param.Schema, components, 0)
+	if err != nil {
+		return fmt.Errorf("parameter %q: %w", param.Name, err)
+	}
 	if pSchema == nil {
 		pSchema = map[string]any{"type": "string"}
 	}
@@ -195,11 +228,18 @@ func applyOpenAPIParam(spec *generatedSpecData, props map[string]any, required *
 	}
 	switch param.In {
 	case "path":
-		argName := spec.IDParam
-		if argName == "" {
-			argName = param.Name
-			spec.IDParam = argName
+		argName := param.Name
+		if len(spec.PathParams) == 0 {
+			if spec.IDParam != "" {
+				argName = spec.IDParam
+			} else {
+				spec.IDParam = argName
+			}
 		}
+		spec.PathParams = append(spec.PathParams, pathParamBinding{
+			Placeholder: param.Name,
+			ArgName:     argName,
+		})
 		props[argName] = pSchema
 		*required = append(*required, argName)
 	case "query":
@@ -220,6 +260,7 @@ func applyOpenAPIParam(spec *generatedSpecData, props map[string]any, required *
 	case "header":
 		applyHeaderParam(spec, props, required, param, pSchema)
 	}
+	return nil
 }
 
 func applyHeaderParam(spec *generatedSpecData, props map[string]any, required *[]string, param openAPIParameter, pSchema map[string]any) {
@@ -250,13 +291,15 @@ func applyHeaderOverrides(spec *generatedSpecData, tool MCPGeneratedTool, requir
 		return
 	}
 	if tool.Headers.RequireIfMatch != nil {
-		spec.RequireIfMatch = *tool.Headers.RequireIfMatch
+		spec.RequireIfMatch = *tool.Headers.RequireIfMatch && spec.HasIfMatch
+		*required = slices.DeleteFunc(*required, func(name string) bool { return name == "if_match" })
 		if spec.RequireIfMatch {
 			*required = append(*required, "if_match")
 		}
 	}
 	if tool.Headers.RequireIdempotencyKey != nil {
-		spec.RequireIdempotencyKey = *tool.Headers.RequireIdempotencyKey
+		spec.RequireIdempotencyKey = *tool.Headers.RequireIdempotencyKey && spec.HasIdempotencyKey
+		*required = slices.DeleteFunc(*required, func(name string) bool { return name == "idempotency_key" })
 		if spec.RequireIdempotencyKey {
 			*required = append(*required, "idempotency_key")
 		}
@@ -311,9 +354,7 @@ func writeToolDefLiteral(buf *bytes.Buffer, spec generatedSpecData) {
 	fmt.Fprintf(buf, "\t\t\tHandler: generatedToolHandler(generatedOpSpec{\n")
 	fmt.Fprintf(buf, "\t\t\t\tMethod:                %s,\n", methodConstExpr(spec.Method))
 	fmt.Fprintf(buf, "\t\t\t\tPathTemplate:          %q,\n", spec.PathTemplate)
-	if spec.IDParam != "" {
-		fmt.Fprintf(buf, "\t\t\t\tIDParam:               %q,\n", spec.IDParam)
-	}
+	writeGeneratedSpecPathParams(buf, spec)
 	if spec.HasBody {
 		fmt.Fprintf(buf, "\t\t\t\tHasBody:               true,\n")
 	}
@@ -346,4 +387,18 @@ func writeToolDefLiteral(buf *bytes.Buffer, spec generatedSpecData) {
 	}
 	fmt.Fprintf(buf, "\t\t\t}),\n")
 	fmt.Fprintf(buf, "\t\t},\n")
+}
+
+func writeGeneratedSpecPathParams(buf *bytes.Buffer, spec generatedSpecData) {
+	if len(spec.PathParams) > 1 || (len(spec.PathParams) == 1 && spec.PathParams[0].Placeholder != "id") {
+		fmt.Fprintf(buf, "\t\t\t\tPathParams: []pathParamSpec{\n")
+		for _, pp := range spec.PathParams {
+			fmt.Fprintf(buf, "\t\t\t\t\t{Placeholder: %q, ArgName: %q},\n", pp.Placeholder, pp.ArgName)
+		}
+		fmt.Fprintf(buf, "\t\t\t\t},\n")
+		return
+	}
+	if spec.IDParam != "" {
+		fmt.Fprintf(buf, "\t\t\t\tIDParam:               %q,\n", spec.IDParam)
+	}
 }

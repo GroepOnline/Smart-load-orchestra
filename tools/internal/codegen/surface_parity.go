@@ -75,8 +75,12 @@ func evaluateOperationParity(opID string, op resolvedOperation, manifest Surface
 		return
 	}
 	if excl != "" {
-		report.Excluded++
-		return
+		if mcpName != "" || cliName != "" {
+			report.Violations = append(report.Violations, fmt.Sprintf("contradictory manifest operationId %s: excluded_reason cannot be combined with mcp_tool or cli_command", opID))
+		} else {
+			report.Excluded++
+			return
+		}
 	}
 	if mcpName != "" {
 		report.CoveredMCP++
@@ -145,8 +149,18 @@ func collectMCPToolsFromAST(file *ast.File, out map[string]bool) {
 	ast.Inspect(file, func(n ast.Node) bool {
 		switch node := n.(type) {
 		case *ast.CompositeLit:
-			if name := extractToolDefName(node); name != "" {
-				out[name] = true
+			if isToolDefType(node.Type) {
+				if name := extractToolDefName(node); name != "" {
+					out[name] = true
+				}
+			} else if isToolDefSliceType(node.Type) {
+				for _, elt := range node.Elts {
+					if elemLit, ok := elt.(*ast.CompositeLit); ok {
+						if name := extractToolDefName(elemLit); name != "" {
+							out[name] = true
+						}
+					}
+				}
 			}
 		case *ast.CallExpr:
 			ident, ok := node.Fun.(*ast.Ident)
@@ -159,6 +173,25 @@ func collectMCPToolsFromAST(file *ast.File, out map[string]bool) {
 		}
 		return true
 	})
+}
+
+func isToolDefType(expr ast.Expr) bool {
+	switch t := expr.(type) {
+	case *ast.Ident:
+		return t.Name == "ToolDef"
+	case *ast.SelectorExpr:
+		return t.Sel != nil && t.Sel.Name == "ToolDef"
+	default:
+		return false
+	}
+}
+
+func isToolDefSliceType(expr ast.Expr) bool {
+	arr, ok := expr.(*ast.ArrayType)
+	if !ok {
+		return false
+	}
+	return isToolDefType(arr.Elt)
 }
 
 func extractToolDefName(lit *ast.CompositeLit) string {
@@ -245,18 +278,23 @@ func collectSubcommandsFromFunc(file *ast.File, prefix, funcName string, out map
 		if !ok || fn.Name == nil || fn.Name.Name != funcName || fn.Body == nil {
 			continue
 		}
-		ast.Inspect(fn.Body, func(n ast.Node) bool {
-			cc, ok := n.(*ast.CaseClause)
-			if !ok {
-				return true
+		for _, stmt := range fn.Body.List {
+			sw, ok := stmt.(*ast.SwitchStmt)
+			if !ok || sw.Body == nil {
+				continue
 			}
-			for _, expr := range cc.List {
-				if val, ok := stringLitValue(expr); ok && val != "" {
-					out[prefix+" "+val] = true
+			for _, clause := range sw.Body.List {
+				cc, ok := clause.(*ast.CaseClause)
+				if !ok {
+					continue
+				}
+				for _, expr := range cc.List {
+					if val, ok := stringLitValue(expr); ok && val != "" {
+						out[prefix+" "+val] = true
+					}
 				}
 			}
-			return true
-		})
+		}
 	}
 }
 

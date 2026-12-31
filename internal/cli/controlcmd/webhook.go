@@ -135,7 +135,7 @@ func (r *Runner) webhookTestCmd(ctx context.Context, args []string, stdout, stde
 	if err != nil {
 		return err
 	}
-	return execIdempotentPost("/v1/control/webhooks/out/"+id+"/test", key, !explicitKey, false, stdout, func() (*http.Response, error) {
+	return r.execIdempotentPost("/v1/control/webhooks/out/"+id+"/test", key, !explicitKey, false, stdout, func() (*http.Response, error) {
 		return client.TestWebhookDestination(ctx, id, &controlsdk.TestWebhookDestinationParams{IdempotencyKey: key})
 	})
 }

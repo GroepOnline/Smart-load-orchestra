@@ -97,7 +97,7 @@ func (r *Runner) JobBatch(ctx context.Context, args []string, stdin io.Reader, s
 	if err != nil {
 		return err
 	}
-	return execIdempotentPost("/v1/control/jobs/batch", key, !f.hasIdemKey, f.dryRun, stdout, func() (*http.Response, error) {
+	return r.execIdempotentPost("/v1/control/jobs/batch", key, !f.hasIdemKey, f.dryRun, stdout, func() (*http.Response, error) {
 		return client.CreateJobBatchWithBody(ctx, params, "application/json", bytes.NewReader(payload))
 	})
 }
@@ -175,7 +175,7 @@ func (r *Runner) JobRetrySubgraph(ctx context.Context, args []string, stdin io.R
 	if err != nil {
 		return err
 	}
-	return execIdempotentPost("/v1/control/jobs/"+id+"/retry-subgraph", key, !f.hasIdemKey, f.dryRun, stdout, func() (*http.Response, error) {
+	return r.execIdempotentPost("/v1/control/jobs/"+id+"/retry-subgraph", key, !f.hasIdemKey, f.dryRun, stdout, func() (*http.Response, error) {
 		return client.RetryJobSubgraphWithBody(ctx, id, params, "application/json", bodyReader)
 	})
 }
