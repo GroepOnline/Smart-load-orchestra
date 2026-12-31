@@ -306,4 +306,176 @@ func TestNewHTTPHandlerValidation(t *testing.T) {
 	if _, err := NewHTTPHandler(HTTPConfig{Server: srv, Authenticator: authFn, ControlHandler: ctrl, Scopes: authz.ScopePolicy{Read: []string{"control:read"}}}); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
+	if _, err := NewHTTPHandler(HTTPConfig{
+		Server:         srv,
+		Authenticator:  authFn,
+		ControlHandler: ctrl,
+		CORS:           CORSConfig{AllowedOrigins: []string{"*"}},
+	}); err == nil {
+		t.Fatal("expected error for wildcard CORS origin without explicit opt-in")
+	}
+}
+
+func assertExposedCORSHeaders(t *testing.T, rec *httptest.ResponseRecorder, wantOrigin string) {
+	t.Helper()
+	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != wantOrigin {
+		t.Fatalf("Access-Control-Allow-Origin = %q, want %q", got, wantOrigin)
+	}
+	if got := rec.Header().Get("Vary"); !strings.Contains(got, "Origin") {
+		t.Fatalf("Vary = %q, want Origin", got)
+	}
+	if got := rec.Header().Get("Access-Control-Allow-Credentials"); got != "" {
+		t.Fatalf("Access-Control-Allow-Credentials = %q, must never be set", got)
+	}
+	expose := rec.Header().Get("Access-Control-Expose-Headers")
+	for _, hdr := range []string{"WWW-Authenticate", "DPoP-Nonce", "Mcp-Session-Id", "Retry-After"} {
+		if !strings.Contains(expose, hdr) {
+			t.Fatalf("Access-Control-Expose-Headers = %q, missing %q", expose, hdr)
+		}
+	}
+}
+
+func newCORSHTTPHandler(t *testing.T, authFn auth.Authenticator, corsCfg CORSConfig) *HTTPHandler {
+	t.Helper()
+	scopes := defaultScopePolicy()
+	srv := NewServer(ServerConfig{Version: "test", Scopes: scopes})
+	ctrl := http.NewServeMux()
+	h, err := NewHTTPHandler(HTTPConfig{
+		Server:              srv,
+		Authenticator:       authFn,
+		ControlHandler:      ctrl,
+		Scopes:              scopes,
+		ResourceMetadataURL: "https://orchestra.chefgroep.online/.well-known/oauth-protected-resource/mcp",
+		CORS:                corsCfg,
+	})
+	if err != nil {
+		t.Fatalf("NewHTTPHandler: %v", err)
+	}
+	return h
+}
+
+func TestHTTPHandlerCORSPreflight(t *testing.T) {
+	const allowedOrigin = "https://inspector.example.com"
+	h := newCORSHTTPHandler(t, auth.AuthenticatorFunc(func(context.Context, *http.Request, string) (*auth.Principal, error) {
+		return nil, auth.ErrToken
+	}), CORSConfig{
+		AllowedOrigins: []string{"HTTPS://Inspector.Example.com"},
+		MaxAgeSeconds:  300,
+	})
+
+	t.Run("allowlisted origin gets 204 and preflight headers without credentials", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodOptions, "https://orchestra.chefgroep.online/mcp", nil)
+		req.Header.Set("Origin", allowedOrigin)
+		req.Header.Set("Access-Control-Request-Method", http.MethodPost)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("status = %d, want 204", rec.Code)
+		}
+		if got := rec.Header().Get("Access-Control-Allow-Origin"); got != allowedOrigin {
+			t.Fatalf("Access-Control-Allow-Origin = %q, want %q", got, allowedOrigin)
+		}
+		if got := rec.Header().Get("Access-Control-Allow-Methods"); got != "POST, OPTIONS" {
+			t.Fatalf("Access-Control-Allow-Methods = %q, want POST, OPTIONS", got)
+		}
+		if got := rec.Header().Get("Access-Control-Max-Age"); got != "300" {
+			t.Fatalf("Access-Control-Max-Age = %q, want 300", got)
+		}
+		if got := rec.Header().Get("Access-Control-Allow-Credentials"); got != "" {
+			t.Fatalf("Access-Control-Allow-Credentials = %q, must be empty", got)
+		}
+		allowHdrs := rec.Header().Get("Access-Control-Allow-Headers")
+		for _, hdr := range []string{"Accept", "Authorization", "Content-Type", "DPoP", "MCP-Protocol-Version", "Mcp-Session-Id"} {
+			if !strings.Contains(allowHdrs, hdr) {
+				t.Fatalf("Access-Control-Allow-Headers = %q, missing %q", allowHdrs, hdr)
+			}
+		}
+	})
+
+	t.Run("unlisted or missing origin gets 403 without ACAO", func(t *testing.T) {
+		for _, origin := range []string{"https://evil.example.com", "", "null"} {
+			req := httptest.NewRequest(http.MethodOptions, "https://orchestra.chefgroep.online/mcp", nil)
+			if origin != "" {
+				req.Header.Set("Origin", origin)
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("origin %q: status = %d, want 403", origin, rec.Code)
+			}
+			if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "" {
+				t.Fatalf("origin %q: Access-Control-Allow-Origin = %q, want empty", origin, got)
+			}
+		}
+	})
+}
+
+func TestHTTPHandlerCORSExposedHeadersOnResponses(t *testing.T) {
+	const allowedOrigin = "https://inspector.example.com"
+	authFn := auth.AuthenticatorFunc(func(_ context.Context, _ *http.Request, token string) (*auth.Principal, error) {
+		switch token {
+		case "ok-token":
+			return &auth.Principal{Subject: "op-1", Scopes: []string{"control:read"}, Method: auth.MethodLocalJWT}, nil
+		case "no-scope":
+			return &auth.Principal{Subject: "op-2", Scopes: []string{"other:read"}, Method: auth.MethodLocalJWT}, nil
+		case "replay-cap":
+			return nil, auth.ErrDPoPReplayCapacityExceeded
+		case "replay-unavail":
+			return nil, auth.ErrDPoPReplayUnavailable
+		default:
+			return nil, auth.ErrToken
+		}
+	})
+	h := newCORSHTTPHandler(t, authFn, CORSConfig{AllowedOrigins: []string{allowedOrigin}})
+
+	cases := []struct {
+		name       string
+		method     string
+		authHeader string
+		cookie     string
+		wantStatus int
+	}{
+		{name: "200 ping", method: http.MethodPost, authHeader: "Bearer ok-token", wantStatus: http.StatusOK},
+		{name: "401 unauthenticated", method: http.MethodPost, wantStatus: http.StatusUnauthorized},
+		{name: "403 insufficient scope", method: http.MethodPost, authHeader: "Bearer no-scope", wantStatus: http.StatusForbidden},
+		{name: "403 browser cookie rejected", method: http.MethodPost, authHeader: "Bearer ok-token", cookie: "sid=1", wantStatus: http.StatusForbidden},
+		{name: "405 method not allowed", method: http.MethodGet, wantStatus: http.StatusMethodNotAllowed},
+		{name: "429 replay capacity", method: http.MethodPost, authHeader: "Bearer replay-cap", wantStatus: http.StatusTooManyRequests},
+		{name: "503 replay unavailable", method: http.MethodPost, authHeader: "Bearer replay-unavail", wantStatus: http.StatusServiceUnavailable},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, "https://orchestra.chefgroep.online/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
+			req.Header.Set("Origin", allowedOrigin)
+			if tc.authHeader != "" {
+				req.Header.Set("Authorization", tc.authHeader)
+			}
+			if tc.cookie != "" {
+				req.Header.Set("Cookie", tc.cookie)
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d (body=%s)", rec.Code, tc.wantStatus, rec.Body.String())
+			}
+			assertExposedCORSHeaders(t, rec, allowedOrigin)
+		})
+	}
+
+	t.Run("disallowed origin omits ACAO and still rejects cookies", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "https://orchestra.chefgroep.online/mcp", strings.NewReader(`{}`))
+		req.Header.Set("Origin", "https://untrusted.example.com")
+		req.Header.Set("Cookie", "sid=1")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("status = %d, want 403", rec.Code)
+		}
+		if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "" {
+			t.Fatalf("Access-Control-Allow-Origin = %q, want empty", got)
+		}
+		if got := rec.Header().Get("Access-Control-Expose-Headers"); got != "" {
+			t.Fatalf("Access-Control-Expose-Headers = %q, want empty", got)
+		}
+	})
 }

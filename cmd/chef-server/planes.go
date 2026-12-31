@@ -23,9 +23,8 @@ import (
 )
 
 type scheduleWorkerConfig struct {
-	tickInterval time.Duration
-	tickBatch    int
-	leaseWindow  time.Duration
+	tickInterval, leaseWindow time.Duration
+	tickBatch                 int
 }
 
 type nodeReaperConfig struct {
@@ -34,10 +33,9 @@ type nodeReaperConfig struct {
 }
 
 type telemetryPlaneHandlers struct {
-	telemetry             http.Handler
-	telemetryScoped       http.Handler
-	telemetryMCPForwarder mcpadapter.RequestFunc
-	telemetryService      *telemetryapi.Service
+	telemetry, telemetryScoped http.Handler
+	telemetryMCPForwarder      mcpadapter.RequestFunc
+	telemetryService           *telemetryapi.Service
 }
 
 type authPlaneHandlers struct {
@@ -65,16 +63,13 @@ type snapshotPlaneHandlers struct {
 }
 
 type planeHandlers struct {
-	control         http.Handler
-	controlScoped   http.Handler
-	controlMCPAuth  auth.Authenticator
-	controlScopes   authz.ScopePolicy
-	controlAudience string
-	mcp             http.Handler
-	node            http.Handler
+	control, controlScoped, mcp, node, lifecycleWebhook http.Handler
+	controlMCPAuth                                      auth.Authenticator
+	controlMCPCORS                                      mcpadapter.CORSConfig
+	controlScopes                                       authz.ScopePolicy
+	controlAudience                                     string
 	telemetryPlaneHandlers
 	protectedResource *mcpadapter.ProtectedResourceMetadataHandler
-	lifecycleWebhook  http.Handler
 	authPlaneHandlers
 	retentionMetrics      *observability.RetentionMetrics
 	retentionSweeper      *retention.Sweeper

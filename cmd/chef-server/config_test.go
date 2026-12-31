@@ -1,11 +1,15 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/mcpadapter"
 )
 
 func writePolicyFile(t *testing.T, dir string, body string) {
@@ -225,4 +229,73 @@ func TestLoadOfflineContractRequiresValkeyClusterLimits(t *testing.T) {
 	} else if !strings.Contains(err.Error(), "valkey_cluster") {
 		t.Fatalf("error = %v, want missing valkey_cluster limit", err)
 	}
+}
+
+func TestControlPlaneMCPCORSConfigValidation(t *testing.T) {
+	cfgPath := filepath.Join("..", "..", "configs", "control-plane.json")
+	cfg, err := loadControlPlaneFile(cfgPath)
+	if err != nil {
+		t.Fatalf("loadControlPlaneFile canonical: %v", err)
+	}
+	if len(cfg.MCP.CORS.AllowedOrigins) != 0 {
+		t.Fatalf("default mcp.cors.allowed_origins = %v, want empty", cfg.MCP.CORS.AllowedOrigins)
+	}
+	if cfg.MCP.CORS.MaxAgeSeconds != 600 {
+		t.Fatalf("default mcp.cors.max_age_seconds = %d, want 600", cfg.MCP.CORS.MaxAgeSeconds)
+	}
+
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatalf("read control-plane.json: %v", err)
+	}
+	writeMutated := func(t *testing.T, cors map[string]any) string {
+		t.Helper()
+		var doc map[string]any
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		doc["mcp"] = map[string]any{"cors": cors}
+		data, err := json.Marshal(doc)
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		p := filepath.Join(t.TempDir(), "control-plane.json")
+		if err := os.WriteFile(p, data, 0o600); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+		return p
+	}
+
+	t.Run("rejects invalid origins and negative max age", func(t *testing.T) {
+		badCases := []map[string]any{
+			{"allowed_origins": []string{"*"}, "max_age_seconds": 600},
+			{"allowed_origins": []string{"https://inspector.example.com/mcp"}, "max_age_seconds": 600},
+			{"allowed_origins": []string{"ftp://inspector.example.com"}, "max_age_seconds": 600},
+			{"allowed_origins": []string{}, "max_age_seconds": -5},
+		}
+		for _, bad := range badCases {
+			if _, err := loadControlPlaneFile(writeMutated(t, bad)); err == nil || !strings.Contains(err.Error(), "mcp.cors") {
+				t.Fatalf("loadControlPlaneFile(%v) error = %v, want mcp.cors validation error", bad, err)
+			}
+		}
+	})
+
+	t.Run("accepts valid origins and resolves env override", func(t *testing.T) {
+		loaded, err := loadControlPlaneFile(writeMutated(t, map[string]any{
+			"allowed_origins": []string{"https://inspector.example.com"},
+			"max_age_seconds": 300,
+		}))
+		if err != nil {
+			t.Fatalf("loadControlPlaneFile valid mcp.cors: %v", err)
+		}
+		t.Setenv("CHEF_MCP_CORS_ALLOWED_ORIGINS", "https://override.example.com,http://localhost:6274")
+		resolved, err := mcpadapter.ResolveCORSConfigFromEnv(loaded.MCP.CORS, "CHEF_MCP_CORS_ALLOWED_ORIGINS")
+		if err != nil {
+			t.Fatalf("resolveMCPCORSConfig: %v", err)
+		}
+		want := []string{"https://override.example.com", "http://localhost:6274"}
+		if !reflect.DeepEqual(resolved.AllowedOrigins, want) || resolved.MaxAgeSeconds != 300 {
+			t.Fatalf("resolved = %+v, want origins=%v maxAge=300", resolved, want)
+		}
+	})
 }

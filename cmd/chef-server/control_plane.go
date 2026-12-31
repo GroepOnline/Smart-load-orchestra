@@ -21,6 +21,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/authz"
 	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/mcpadapter"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
@@ -168,6 +169,9 @@ type controlPlaneFile struct {
 		RevocationStaleThresholdMS int64    `json:"revocation_stale_threshold_ms"`
 		RevocationStoreTimeoutMS   int64    `json:"revocation_store_timeout_ms"`
 	} `json:"auth"`
+	MCP struct {
+		CORS mcpadapter.CORSConfig `json:"cors"`
+	} `json:"mcp"`
 	ILB struct {
 		EWMADecay               float64          `json:"ewma_decay"`
 		PeakDecay               float64          `json:"peak_decay"`
@@ -223,6 +227,9 @@ func validateControlPlaneFile(cfg controlPlaneFile) error {
 	}
 	if err := controlILBPolicy(cfg).Validate(); err != nil {
 		return fmt.Errorf("control plane config ilb: %w", err)
+	}
+	if err := mcpadapter.ValidateCORSConfig(cfg.MCP.CORS); err != nil {
+		return fmt.Errorf("control plane config mcp.cors: %w", err)
 	}
 	return validateControlPlaneSecretsAndLedger(cfg)
 }
@@ -303,21 +310,18 @@ type controlPlaneBootstrapOptions struct {
 }
 
 type controlPlaneRuntime struct {
-	handler              http.Handler
-	scopedHandler        http.Handler
-	mcpAuthenticator     auth.Authenticator
-	scopes               authz.ScopePolicy
-	audience             string
-	service              *controlsvc.Service
-	eventTriggerConsumer *controlsvc.EventTriggerStreamConsumer
-	bootstrapCheck       observability.CheckFunc
-	closer               io.Closer
-	maintenanceInterval  time.Duration
-	maintenanceBatch     int
-	scheduleTickInterval time.Duration
-	scheduleTickBatch    int
-	scheduleLeaseWindow  time.Duration
-	maxPageLimit         int
+	handler, scopedHandler                            http.Handler
+	mcpAuthenticator                                  auth.Authenticator
+	mcpCORS                                           mcpadapter.CORSConfig
+	scopes                                            authz.ScopePolicy
+	audience                                          string
+	service                                           *controlsvc.Service
+	eventTriggerConsumer                              *controlsvc.EventTriggerStreamConsumer
+	bootstrapCheck                                    observability.CheckFunc
+	closer                                            io.Closer
+	maintenanceInterval, scheduleTickInterval         time.Duration
+	scheduleLeaseWindow                               time.Duration
+	maintenanceBatch, scheduleTickBatch, maxPageLimit int
 }
 
 type nodePlaneRuntime struct {
@@ -361,26 +365,6 @@ func writeInitialBootstrapConfig(ctx context.Context, entities bootstrapvalkey.I
 		return fmt.Errorf("bootstrap first boot: %w", err)
 	}
 	return nil
-}
-
-func migrateLegacyWorkflowConcurrencyWithConfig(ctx context.Context, cfg controlPlaneFile, pin redisstore.SlotClientProvider) (redisstore.JobConcurrencyMigrationReport, error) {
-	var report redisstore.JobConcurrencyMigrationReport
-	if pin == nil {
-		return report, fmt.Errorf("control plane requires a Valkey durability pin")
-	}
-	writePin := redisstore.Pin{Local: cfg.WaitAOF.Local, Replicas: cfg.WaitAOF.Replicas, Timeout: time.Duration(cfg.WaitAOF.TimeoutMS) * time.Millisecond}
-	entities, err := redisstore.NewEntityStore(pin, systemClock{}, writePin)
-	if err != nil {
-		return report, err
-	}
-	report, err = entities.MigrateLegacyJobConcurrency(ctx, cfg.WorkflowConcurrencyMigrationScanBatchSize)
-	if err != nil {
-		return report, err
-	}
-	if err := entities.BackfillControlPlaneSecondaryIndexes(ctx, cfg.WorkflowConcurrencyMigrationScanBatchSize); err != nil {
-		return report, err
-	}
-	return report, nil
 }
 
 type controlPlaneStores struct {
@@ -480,20 +464,12 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 		return nil, err
 	}
 	return &controlPlaneRuntime{
-		handler:              handler,
-		scopedHandler:        scopedHandler,
-		mcpAuthenticator:     mcpAuth,
-		scopes:               cfg.Scopes,
-		audience:             cfg.Auth.Audience,
-		service:              svc,
-		eventTriggerConsumer: eventTriggerConsumer,
-		bootstrapCheck:       func(ctx context.Context) error { return bootstrapvalkey.CheckInitialConfigSeeded(ctx, stores.entities) },
-		closer:               proberCloser,
-		maintenanceInterval:  time.Duration(cfg.MutationJournalIntervalMS) * time.Millisecond,
-		maintenanceBatch:     cfg.MutationJournalBatchSize,
-		scheduleTickInterval: time.Duration(*cfg.ScheduleTickIntervalMS) * time.Millisecond,
-		scheduleTickBatch:    *cfg.ScheduleTickBatchSize,
-		scheduleLeaseWindow:  time.Duration(*cfg.ScheduleLeaseTTLMS) * time.Millisecond,
-		maxPageLimit:         cfg.MaxPageLimit,
+		handler: handler, scopedHandler: scopedHandler, mcpAuthenticator: mcpAuth, mcpCORS: cfg.MCP.CORS,
+		scopes: cfg.Scopes, audience: cfg.Auth.Audience, service: svc, eventTriggerConsumer: eventTriggerConsumer,
+		bootstrapCheck:      func(ctx context.Context) error { return bootstrapvalkey.CheckInitialConfigSeeded(ctx, stores.entities) },
+		closer:              proberCloser,
+		maintenanceInterval: time.Duration(cfg.MutationJournalIntervalMS) * time.Millisecond, maintenanceBatch: cfg.MutationJournalBatchSize,
+		scheduleTickInterval: time.Duration(*cfg.ScheduleTickIntervalMS) * time.Millisecond, scheduleTickBatch: *cfg.ScheduleTickBatchSize,
+		scheduleLeaseWindow: time.Duration(*cfg.ScheduleLeaseTTLMS) * time.Millisecond, maxPageLimit: cfg.MaxPageLimit,
 	}, nil
 }
