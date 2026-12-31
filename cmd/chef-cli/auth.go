@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -72,13 +71,6 @@ func resolveCredentialStoreMode(modeFlag string) string {
 	return auth.CredentialStoreModeAuto
 }
 
-func resolveCredentialFilePath(fileFlag string) string {
-	if v := strings.TrimSpace(fileFlag); v != "" {
-		return v
-	}
-	return strings.TrimSpace(os.Getenv(auth.EnvAuthCredentialFile))
-}
-
 func credentialStorePath(store auth.CredentialStore) string {
 	if fs, ok := store.(interface{ Path() string }); ok {
 		return fs.Path()
@@ -86,134 +78,8 @@ func credentialStorePath(store auth.CredentialStore) string {
 	return ""
 }
 
-var errCredentialFileSymlinkOrNonRegular = errors.New("auth: credential file must be a regular non-symlink file")
-
-func isOSRootSymlink(path string) bool {
-	if runtime.GOOS != "darwin" {
-		return false
-	}
-	return path == "/var" || path == "/tmp" || path == "/etc"
-}
-
-func lstatNoSymlinkPath(absPath string) (os.FileInfo, bool, error) {
-	vol := filepath.VolumeName(absPath)
-	rest := strings.TrimPrefix(absPath, vol)
-	parts := strings.Split(rest, string(filepath.Separator))
-	cur := vol + string(filepath.Separator)
-	var lastInfo os.FileInfo
-	for i, part := range parts {
-		if part == "" {
-			continue
-		}
-		cur = filepath.Join(cur, part)
-		info, err := os.Lstat(cur) //nolint:gosec // CLI inspects user-configured credential store path
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				return nil, false, nil
-			}
-			return nil, false, fmt.Errorf("auth: stat credential file: %w", err)
-		}
-		isLast := i == len(parts)-1
-		if info.Mode()&os.ModeSymlink != 0 {
-			if !isLast && isOSRootSymlink(cur) {
-				continue
-			}
-			return nil, true, errCredentialFileSymlinkOrNonRegular
-		}
-		if !isLast {
-			if !info.IsDir() {
-				return nil, false, nil
-			}
-			continue
-		}
-		if !info.Mode().IsRegular() {
-			return nil, true, errCredentialFileSymlinkOrNonRegular
-		}
-		lastInfo = info
-	}
-	if lastInfo == nil {
-		return nil, true, errCredentialFileSymlinkOrNonRegular
-	}
-	return lastInfo, true, nil
-}
-
-func expectedCanonicalPath(absPath string) string {
-	if runtime.GOOS != "darwin" {
-		return absPath
-	}
-	for _, pfx := range []string{"/var", "/tmp", "/etc"} {
-		if strings.HasPrefix(absPath, pfx+"/") {
-			return "/private" + absPath
-		}
-	}
-	return absPath
-}
-
-func verifyOpenedCredentialFile(absPath string, lastInfo os.FileInfo) (bool, error) {
-	root, err := os.OpenRoot(filepath.Dir(absPath))
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return false, nil
-		}
-		return false, fmt.Errorf("auth: open credential directory: %w", err)
-	}
-	defer func() { _ = root.Close() }()
-
-	f, err := root.Open(filepath.Base(absPath))
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return false, nil
-		}
-		return true, errCredentialFileSymlinkOrNonRegular
-	}
-	defer func() { _ = f.Close() }()
-
-	fdInfo, err := f.Stat()
-	if err != nil {
-		return false, fmt.Errorf("auth: stat credential file descriptor: %w", err)
-	}
-	if !fdInfo.Mode().IsRegular() || !os.SameFile(lastInfo, fdInfo) {
-		return true, errCredentialFileSymlinkOrNonRegular
-	}
-
-	resolved, err := filepath.EvalSymlinks(absPath)
-	if err != nil {
-		return false, fmt.Errorf("auth: resolve credential file symlinks: %w", err)
-	}
-	if resolved != expectedCanonicalPath(absPath) {
-		return true, errCredentialFileSymlinkOrNonRegular
-	}
-	resolvedInfo, err := os.Stat(resolved) //nolint:gosec // CLI inspects user-configured credential store path
-	if err != nil || !os.SameFile(resolvedInfo, fdInfo) {
-		return true, errCredentialFileSymlinkOrNonRegular
-	}
-	return true, nil
-}
-
 func openExistingFileCredentialStore(filePath string) (*auth.FileCredentialStore, bool, error) {
-	resolvedPath := resolveCredentialFilePath(filePath)
-	store, err := auth.NewFileCredentialStore(resolvedPath)
-	if err != nil {
-		if resolvedPath == "" {
-			return nil, false, nil
-		}
-		return nil, false, err
-	}
-	absPath, err := filepath.Abs(store.Path())
-	if err != nil {
-		return nil, false, fmt.Errorf("auth: resolve credential file path: %w", err)
-	}
-	absPath = filepath.Clean(absPath)
-
-	lastInfo, found, err := lstatNoSymlinkPath(absPath)
-	if err != nil || !found {
-		return nil, found, err
-	}
-	found, err = verifyOpenedCredentialFile(absPath, lastInfo)
-	if err != nil || !found {
-		return nil, found, err
-	}
-	return store, true, nil
+	return auth.OpenExistingFileCredentialStore(filePath)
 }
 
 // loadSessionWithAutoFileFallback opens the configured credential store and loads
@@ -287,6 +153,8 @@ func loginCmd(ctx context.Context, args []string, _ io.Reader, stdout, stderr io
 	storeMode := fs.String("credential-store", "", "credential store backend: auto, keychain, or file (env "+auth.EnvAuthCredentialStore+")")
 	allowFileStore := fs.Bool("allow-file-store", false, "explicitly allow 0600 file fallback on headless hosts without an OS keychain")
 	credFile := fs.String("credential-file", "", "override file path when using the file credential store (env "+auth.EnvAuthCredentialFile+")")
+	dpopKeyFile := fs.String("dpop-key-file", "", "PEM file containing an ES256 or Ed25519 private key for DPoP binding (env "+auth.EnvAuthDPoPKeyFile+")")
+	noDPoP := fs.Bool("no-dpop", false, "disable DPoP proof-of-possession binding for legacy Bearer-only issuers")
 	jsonOut := fs.Bool("json", false, "emit login metadata as JSON (never prints tokens)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
@@ -298,6 +166,11 @@ func loginCmd(ctx context.Context, args []string, _ io.Reader, stdout, stderr io
 		return fmt.Errorf("login does not accept positional arguments: %v", fs.Args())
 	}
 
+	dpopSigner, dpopKeySource, err := auth.ResolveLoginDPoPSigner(*dpopKeyFile, *noDPoP)
+	if err != nil {
+		return err
+	}
+
 	store, err := openCredentialStoreForCLI(*storeMode, *credFile, *allowFileStore)
 	if err != nil {
 		return err
@@ -305,12 +178,14 @@ func loginCmd(ctx context.Context, args []string, _ io.Reader, stdout, stderr io
 
 	issuer := resolveAuthIssuer(*issuerFlag)
 	oauthCfg := auth.InteractiveOAuthConfig{
-		Issuer:    issuer,
-		ClientID:  resolveAuthClientID(*clientIDFlag),
-		Resource:  resolveAuthResource(*resourceFlag),
-		Scope:     resolveAuthScope(*scopeFlag),
-		Component: "cli",
-		Version:   cliVersion(),
+		Issuer:        issuer,
+		ClientID:      resolveAuthClientID(*clientIDFlag),
+		Resource:      resolveAuthResource(*resourceFlag),
+		Scope:         resolveAuthScope(*scopeFlag),
+		Component:     "cli",
+		Version:       cliVersion(),
+		DPoPSigner:    dpopSigner,
+		DPoPKeySource: dpopKeySource,
 		OnAuthURL: func(authURL string) error {
 			_, _ = fmt.Fprintf(stderr, "Open this URL in your browser to authenticate:\n  %s\n", authURL)
 			if !*noBrowser {
@@ -349,12 +224,21 @@ func loginCmd(ctx context.Context, args []string, _ io.Reader, stdout, stderr io
 }
 
 func writeLoginOutput(stdout io.Writer, asJSON bool, backend, credPath string, creds *auth.SessionCredentials) error {
+	tokenType := strings.TrimSpace(creds.TokenType)
+	if tokenType == "" {
+		tokenType = "Bearer"
+	}
+	dpopEnabled := strings.EqualFold(tokenType, "DPoP")
 	if asJSON {
 		summary := struct {
 			Issuer         string    `json:"issuer"`
 			ClientID       string    `json:"client_id"`
 			Backend        string    `json:"backend"`
 			CredentialFile string    `json:"credential_file,omitempty"`
+			TokenType      string    `json:"token_type"`
+			DPoPEnabled    bool      `json:"dpop_enabled"`
+			DPoPThumbprint string    `json:"dpop_thumbprint,omitempty"`
+			DPoPKeySource  string    `json:"dpop_key_source,omitempty"`
 			ExpiresAt      time.Time `json:"expires_at"`
 			Scope          string    `json:"scope,omitempty"`
 		}{
@@ -362,6 +246,10 @@ func writeLoginOutput(stdout io.Writer, asJSON bool, backend, credPath string, c
 			ClientID:       creds.ClientID,
 			Backend:        backend,
 			CredentialFile: credPath,
+			TokenType:      tokenType,
+			DPoPEnabled:    dpopEnabled,
+			DPoPThumbprint: creds.DPoPThumbprint,
+			DPoPKeySource:  creds.DPoPKeySource,
 			ExpiresAt:      creds.ExpiresAt.UTC(),
 			Scope:          creds.Scope,
 		}
@@ -371,13 +259,17 @@ func writeLoginOutput(stdout io.Writer, asJSON bool, backend, credPath string, c
 		}
 		return writeBody(stdout, raw)
 	}
+	dpopMeta := ""
+	if dpopEnabled {
+		dpopMeta = fmt.Sprintf(", token_type %s, dpop_thumbprint %s, dpop_key_source %s", tokenType, creds.DPoPThumbprint, creds.DPoPKeySource)
+	}
 	if credPath != "" {
-		_, err := fmt.Fprintf(stdout, "Logged in to %s (stored in %s at %s, expires %s)\n",
-			creds.Issuer, backend, credPath, creds.ExpiresAt.UTC().Format(time.RFC3339))
+		_, err := fmt.Fprintf(stdout, "Logged in to %s (stored in %s at %s%s, expires %s)\n",
+			creds.Issuer, backend, credPath, dpopMeta, creds.ExpiresAt.UTC().Format(time.RFC3339))
 		return err
 	}
-	_, err := fmt.Fprintf(stdout, "Logged in to %s (stored in %s, expires %s)\n",
-		creds.Issuer, backend, creds.ExpiresAt.UTC().Format(time.RFC3339))
+	_, err := fmt.Fprintf(stdout, "Logged in to %s (stored in %s%s, expires %s)\n",
+		creds.Issuer, backend, dpopMeta, creds.ExpiresAt.UTC().Format(time.RFC3339))
 	return err
 }
 

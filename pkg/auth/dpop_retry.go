@@ -14,9 +14,11 @@ type dpopRequestAuthorizer interface {
 	DPoPProof(method, rawURL, accessToken, nonce string) (string, error)
 }
 
-type dpopResourceNonceStore interface {
-	resourceDPoPNonce(rawURL string) string
-	recordResourceDPoPNonce(rawURL, nonce string)
+// DPoPResourceNonceStore caches per-origin DPoP-Nonce values returned by
+// protected resource servers so DoWithAuthRetry can attach nonces proactively.
+type DPoPResourceNonceStore interface {
+	ResourceDPoPNonce(rawURL string) string
+	RecordResourceDPoPNonce(rawURL, nonce string)
 }
 
 const maxResourceDPoPNonceOrigins = 32
@@ -33,7 +35,8 @@ func dpopResourceOrigin(rawURL string) string {
 	return parsed.Scheme + "://" + parsed.Host
 }
 
-func (s *OAuthTokenSource) resourceDPoPNonce(rawURL string) string {
+// ResourceDPoPNonce returns the cached resource-server DPoP-Nonce for rawURL's origin.
+func (s *OAuthTokenSource) ResourceDPoPNonce(rawURL string) string {
 	origin := dpopResourceOrigin(rawURL)
 	if origin == "" {
 		return ""
@@ -44,7 +47,8 @@ func (s *OAuthTokenSource) resourceDPoPNonce(rawURL string) string {
 	return nonce
 }
 
-func (s *OAuthTokenSource) recordResourceDPoPNonce(rawURL, nonce string) {
+// RecordResourceDPoPNonce stores a resource-server DPoP-Nonce for rawURL's origin.
+func (s *OAuthTokenSource) RecordResourceDPoPNonce(rawURL, nonce string) {
 	nonce = strings.TrimSpace(nonce)
 	if s.dpopSigner == nil || nonce == "" {
 		return
@@ -73,8 +77,8 @@ func recordResponseResourceDPoPNonce(ts TokenSource, req *http.Request, res *htt
 	if res == nil || req == nil || req.URL == nil || !isDPoPActive(ts) {
 		return
 	}
-	if store, ok := ts.(dpopResourceNonceStore); ok {
-		store.recordResourceDPoPNonce(req.URL.String(), res.Header.Get("DPoP-Nonce"))
+	if store, ok := ts.(DPoPResourceNonceStore); ok {
+		store.RecordResourceDPoPNonce(req.URL.String(), res.Header.Get("DPoP-Nonce"))
 	}
 }
 
@@ -178,8 +182,8 @@ func applyDPoPRequestAuth(ts TokenSource, req *http.Request, token, explicitNonc
 	}
 	nonce := strings.TrimSpace(explicitNonce)
 	if nonce == "" {
-		if store, ok := ts.(dpopResourceNonceStore); ok {
-			nonce = store.resourceDPoPNonce(req.URL.String())
+		if store, ok := ts.(DPoPResourceNonceStore); ok {
+			nonce = store.ResourceDPoPNonce(req.URL.String())
 		}
 	}
 	proof, err := dpopTS.DPoPProof(req.Method, req.URL.String(), token, nonce)

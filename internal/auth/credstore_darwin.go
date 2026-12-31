@@ -81,7 +81,7 @@ func (s *macOSKeychainStore) Save(ctx context.Context, key string, creds *Sessio
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return formatKeychainCmdError("macOS keychain save failed", err, stderr.String(), hexPayload, creds.AccessToken, creds.RefreshToken)
+		return formatKeychainCmdError("macOS keychain save failed", err, stderr.String(), hexPayload, creds.AccessToken, creds.RefreshToken, creds.DPoPPrivateKey)
 	}
 	return nil
 }

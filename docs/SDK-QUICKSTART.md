@@ -115,4 +115,5 @@ try {
 ## CLI & Runner DPoP Configuration
 
 - **`chef-runner`**: pass `--oauth-dpop-key-file /etc/chef-runner/dpop-signing.pem` or set `CHEF_AUTH_DPOP_KEY_FILE` in `/etc/chef-runner/chef-runner.env` (see `configs/systemd/chef-runner.env.example`).
-- **`chef-cli`**: set `CHEF_AUTH_TOKEN_URL`, `CHEF_AUTH_CLIENT_ID`, `CHEF_AUTH_PRIVATE_KEY_FILE`, and `CHEF_AUTH_DPOP_KEY_FILE` (run `chef-cli help` for the complete environment list).
+- **`chef-cli` (interactive login)**: `chef-cli login` and `chef-cli login --device` automatically generate and store a per-session ES256 DPoP key pair with zero extra flags. Pass `--dpop-key-file /path/to/dpop-signing.pem` (or set `CHEF_AUTH_DPOP_KEY_FILE`) to bind to an existing PEM key, or pass `--no-dpop` for legacy Bearer-only issuers.
+- **`chef-cli` (M2M env vars)**: set `CHEF_AUTH_TOKEN_URL`, `CHEF_AUTH_CLIENT_ID`, `CHEF_AUTH_PRIVATE_KEY_FILE`, and `CHEF_AUTH_DPOP_KEY_FILE` (run `chef-cli help` for the complete environment list).
