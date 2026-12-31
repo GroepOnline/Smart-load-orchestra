@@ -16,7 +16,8 @@ type eventLatestIDReader interface {
 	LatestEventID(ctx context.Context) (string, error)
 }
 
-func (h *eventHub) trySubscribeLiveArrivalFastLocked() (*eventSubscriber, string, bool) {
+func (c *eventHubCatchup) trySubscribeLiveArrivalFastLocked() (*eventSubscriber, string, bool) {
+	h := c.hub
 	if h.pollerCancel == nil || !h.primed || !h.arrivalPrimed {
 		return nil, "", false
 	}
@@ -30,7 +31,8 @@ func (h *eventHub) trySubscribeLiveArrivalFastLocked() (*eventSubscriber, string
 // O(history) canonical scan before completing a WebSocket handshake. When the
 // hub was idle (poller stopped), it snapshots the current arrival sequence so
 // idle-backlog events are never replayed to a tail-only subscriber.
-func (h *eventHub) subscribeLiveAtArrival(ctx context.Context) (*eventSubscriber, string, error) {
+func (c *eventHubCatchup) subscribeLiveAtArrival(ctx context.Context) (*eventSubscriber, string, error) {
+	h := c.hub
 	if _, ok := h.svc.deps.Entities.(eventArrivalReader); !ok {
 		return h.subscribeLive(ctx)
 	}
@@ -93,7 +95,8 @@ func (h *eventHub) subscribeLiveAtArrival(ctx context.Context) (*eventSubscriber
 	return sub, tail, nil
 }
 
-func (h *eventHub) snapshotArrivalSeq(ctx context.Context) (int64, bool, error) {
+func (c *eventHubCatchup) snapshotArrivalSeq(ctx context.Context) (int64, bool, error) {
+	h := c.hub
 	ar, ok := h.svc.deps.Entities.(eventArrivalReader)
 	if !ok {
 		return 0, false, nil
@@ -105,7 +108,8 @@ func (h *eventHub) snapshotArrivalSeq(ctx context.Context) (int64, bool, error) 
 	return seq, true, nil
 }
 
-func (h *eventHub) snapshotLatestEventID(ctx context.Context) (string, bool, error) {
+func (c *eventHubCatchup) snapshotLatestEventID(ctx context.Context) (string, bool, error) {
+	h := c.hub
 	lr, ok := h.svc.deps.Entities.(eventLatestIDReader)
 	if !ok {
 		return "", false, nil
@@ -117,14 +121,16 @@ func (h *eventHub) snapshotLatestEventID(ctx context.Context) (string, bool, err
 	return id, true, nil
 }
 
-func (h *eventHub) recordArrivalSeqLocked(arrivalSeq int64, hasArrival bool) {
+func (c *eventHubCatchup) recordArrivalSeqLocked(arrivalSeq int64, hasArrival bool) {
+	h := c.hub
 	if hasArrival && !h.arrivalPrimed {
 		h.arrivalSeq = arrivalSeq
 		h.arrivalPrimed = true
 	}
 }
 
-func (h *eventHub) primeFromArrival(ctx context.Context, arrivalSeq int64) error {
+func (c *eventHubCatchup) primeFromArrival(ctx context.Context, arrivalSeq int64) error {
+	h := c.hub
 	latestID, hasLatest, err := h.snapshotLatestEventID(ctx)
 	if err != nil {
 		return err
@@ -140,7 +146,8 @@ func (h *eventHub) primeFromArrival(ctx context.Context, arrivalSeq int64) error
 	return nil
 }
 
-func (h *eventHub) advanceArrivalPrimeLocked(arrivalSeq int64, latestID string, hasLatest bool) {
+func (c *eventHubCatchup) advanceArrivalPrimeLocked(arrivalSeq int64, latestID string, hasLatest bool) {
+	h := c.hub
 	skippedIdle := h.arrivalPrimed && arrivalSeq > h.arrivalSeq
 	if !h.arrivalPrimed || arrivalSeq > h.arrivalSeq {
 		h.arrivalSeq = arrivalSeq
@@ -285,7 +292,8 @@ func flushCatchUpItems(
 	return writeBatch(items, lastID, true)
 }
 
-func (h *eventHub) applyCatchUpStateLocked(state *catchUpState) bool {
+func (c *eventHubCatchup) applyCatchUpStateLocked(state *catchUpState) bool {
+	h := c.hub
 	if state == nil {
 		return false
 	}
@@ -311,7 +319,8 @@ func (h *eventHub) applyCatchUpStateLocked(state *catchUpState) bool {
 	return false
 }
 
-func (h *eventHub) initSubscriberSkipLocked(sub *eventSubscriber, state *catchUpState) {
+func (c *eventHubCatchup) initSubscriberSkipLocked(sub *eventSubscriber, state *catchUpState) {
+	h := c.hub
 	if state == nil || len(state.sentIDs) == 0 {
 		return
 	}
@@ -338,7 +347,8 @@ func (h *eventHub) initSubscriberSkipLocked(sub *eventSubscriber, state *catchUp
 	}
 }
 
-func (h *eventHub) canServeCursorFromRingLocked(cursor string) bool {
+func (c *eventHubCatchup) canServeCursorFromRingLocked(cursor string) bool {
+	h := c.hub
 	if _, ok := h.ringIndex[cursor]; !ok {
 		return false
 	}
@@ -348,7 +358,8 @@ func (h *eventHub) canServeCursorFromRingLocked(cursor string) bool {
 	return h.ringEvictedMaxID != "" && compareEventIDs(cursor, h.ringEvictedMaxID) >= 0
 }
 
-func (h *eventHub) catchUpBridgeLocked(lastSentID string, state *catchUpState, seeded bool) ([]rawEvent, bool) {
+func (c *eventHubCatchup) catchUpBridgeLocked(lastSentID string, state *catchUpState, seeded bool) ([]rawEvent, bool) {
+	h := c.hub
 	if seeded {
 		return nil, false
 	}

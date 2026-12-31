@@ -107,10 +107,7 @@ async function importWithAlgorithm(pkcs8: Uint8Array, algorithm: DPoPAlgorithm):
   };
 }
 
-export async function importDPoPPrivateKeyPem(
-  pem: string,
-  algorithm?: DPoPAlgorithm,
-): Promise<DPoPKeyPair> {
+export async function importDPoPPrivateKeyPem(pem: string, algorithm?: DPoPAlgorithm): Promise<DPoPKeyPair> {
   const pkcs8 = parsePkcs8Pem(pem);
   if (algorithm) {
     return importWithAlgorithm(pkcs8, algorithm);
@@ -169,11 +166,7 @@ export async function signJwtWithKeyPair(
     keyPair.algorithm === "ES256"
       ? ({ name: "ECDSA", hash: "SHA-256" } as EcdsaParams)
       : ({ name: "Ed25519" } as AlgorithmIdentifier);
-  const sig = await globalThis.crypto.subtle.sign(
-    signParams,
-    keyPair.privateKey,
-    textEncoder.encode(signingInput),
-  );
+  const sig = await globalThis.crypto.subtle.sign(signParams, keyPair.privateKey, textEncoder.encode(signingInput));
   return `${signingInput}.${base64UrlEncode(new Uint8Array(sig))}`;
 }
 

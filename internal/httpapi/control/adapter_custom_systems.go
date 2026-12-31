@@ -6,7 +6,12 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
-func (a *CustomTransport) DrainSystem(ctx context.Context, request DrainSystemRequestObject) (DrainSystemResponseObject, error) {
+type customSystemTransport struct {
+	svc          customControlService
+	defaultLimit int
+}
+
+func (a *customSystemTransport) DrainSystem(ctx context.Context, request DrainSystemRequestObject) (DrainSystemResponseObject, error) {
 	result, err := a.svc.DrainSystem(ctx, mutationOptions(ctx, request.Params.IdempotencyKey, nil), request.Id)
 	if err != nil {
 		return nil, err
@@ -14,7 +19,7 @@ func (a *CustomTransport) DrainSystem(ctx context.Context, request DrainSystemRe
 	return DrainSystem202JSONResponse(acceptedBody(result)), nil
 }
 
-func (a *CustomTransport) ApproveSystem(ctx context.Context, request ApproveSystemRequestObject) (ApproveSystemResponseObject, error) {
+func (a *customSystemTransport) ApproveSystem(ctx context.Context, request ApproveSystemRequestObject) (ApproveSystemResponseObject, error) {
 	result, err := a.svc.ApproveSystem(ctx, conditionalMutationOptionsWithKey(ctx, request.Params.IdempotencyKey, request.Params.IfMatch, nil), request.Id)
 	if err != nil {
 		return nil, err
@@ -22,7 +27,7 @@ func (a *CustomTransport) ApproveSystem(ctx context.Context, request ApproveSyst
 	return ApproveSystem202JSONResponse(acceptedBody(result)), nil
 }
 
-func (a *CustomTransport) RejectSystem(ctx context.Context, request RejectSystemRequestObject) (RejectSystemResponseObject, error) {
+func (a *customSystemTransport) RejectSystem(ctx context.Context, request RejectSystemRequestObject) (RejectSystemResponseObject, error) {
 	result, err := a.svc.RejectSystem(ctx, conditionalMutationOptionsWithKey(ctx, request.Params.IdempotencyKey, request.Params.IfMatch, nil), request.Id)
 	if err != nil {
 		return nil, err
@@ -30,7 +35,7 @@ func (a *CustomTransport) RejectSystem(ctx context.Context, request RejectSystem
 	return RejectSystem202JSONResponse(acceptedBody(result)), nil
 }
 
-func (a *CustomTransport) ListRegistrations(ctx context.Context, request ListRegistrationsRequestObject) (ListRegistrationsResponseObject, error) {
+func (a *customSystemTransport) ListRegistrations(ctx context.Context, request ListRegistrationsRequestObject) (ListRegistrationsResponseObject, error) {
 	filter, limit, err := listRegistrationFilterAndLimit(request.Params, a.defaultLimit)
 	if err != nil {
 		return nil, err
@@ -54,7 +59,7 @@ func (a *CustomTransport) ListRegistrations(ctx context.Context, request ListReg
 	return response, nil
 }
 
-func (a *CustomTransport) GetRegistration(ctx context.Context, request GetRegistrationRequestObject) (GetRegistrationResponseObject, error) {
+func (a *customSystemTransport) GetRegistration(ctx context.Context, request GetRegistrationRequestObject) (GetRegistrationResponseObject, error) {
 	item, rev, err := a.svc.GetRegistration(ctx, request.Id)
 	if err != nil {
 		return nil, err
@@ -66,7 +71,7 @@ func (a *CustomTransport) GetRegistration(ctx context.Context, request GetRegist
 	return GetRegistration200JSONResponse{Body: body, Headers: GetRegistration200ResponseHeaders{ETag: revisionETag(rev)}}, nil
 }
 
-func (a *CustomTransport) ApproveRegistration(ctx context.Context, request ApproveRegistrationRequestObject) (ApproveRegistrationResponseObject, error) {
+func (a *customSystemTransport) ApproveRegistration(ctx context.Context, request ApproveRegistrationRequestObject) (ApproveRegistrationResponseObject, error) {
 	if request.Body == nil {
 		return nil, transportBadRequest("registration approval body is required")
 	}
@@ -78,7 +83,7 @@ func (a *CustomTransport) ApproveRegistration(ctx context.Context, request Appro
 	return ApproveRegistration202JSONResponse(acceptedBody(result)), nil
 }
 
-func (a *CustomTransport) RejectRegistration(ctx context.Context, request RejectRegistrationRequestObject) (RejectRegistrationResponseObject, error) {
+func (a *customSystemTransport) RejectRegistration(ctx context.Context, request RejectRegistrationRequestObject) (RejectRegistrationResponseObject, error) {
 	result, err := a.svc.RejectRegistration(ctx, conditionalMutationOptionsWithKey(ctx, request.Params.IdempotencyKey, request.Params.IfMatch, nil), request.Id)
 	if err != nil {
 		return nil, err
@@ -86,7 +91,7 @@ func (a *CustomTransport) RejectRegistration(ctx context.Context, request Reject
 	return RejectRegistration202JSONResponse(acceptedBody(result)), nil
 }
 
-func (a *CustomTransport) PauseSystem(ctx context.Context, request PauseSystemRequestObject) (PauseSystemResponseObject, error) {
+func (a *customSystemTransport) PauseSystem(ctx context.Context, request PauseSystemRequestObject) (PauseSystemResponseObject, error) {
 	result, err := a.svc.PauseSystem(ctx, mutationOptions(ctx, request.Params.IdempotencyKey, nil), request.Id)
 	if err != nil {
 		return nil, err
@@ -94,7 +99,7 @@ func (a *CustomTransport) PauseSystem(ctx context.Context, request PauseSystemRe
 	return PauseSystem202JSONResponse(acceptedBody(result)), nil
 }
 
-func (a *CustomTransport) GetSystemPricing(ctx context.Context, request GetSystemPricingRequestObject) (GetSystemPricingResponseObject, error) {
+func (a *customSystemTransport) GetSystemPricing(ctx context.Context, request GetSystemPricingRequestObject) (GetSystemPricingResponseObject, error) {
 	card, _, err := a.svc.GetSystemPricing(ctx, request.Id)
 	if err != nil {
 		return nil, err
@@ -106,7 +111,7 @@ func (a *CustomTransport) GetSystemPricing(ctx context.Context, request GetSyste
 	return GetSystemPricing200JSONResponse(body), nil
 }
 
-func (a *CustomTransport) ResumeSystem(ctx context.Context, request ResumeSystemRequestObject) (ResumeSystemResponseObject, error) {
+func (a *customSystemTransport) ResumeSystem(ctx context.Context, request ResumeSystemRequestObject) (ResumeSystemResponseObject, error) {
 	result, err := a.svc.ResumeSystem(ctx, mutationOptions(ctx, request.Params.IdempotencyKey, nil), request.Id)
 	if err != nil {
 		return nil, err
@@ -114,7 +119,7 @@ func (a *CustomTransport) ResumeSystem(ctx context.Context, request ResumeSystem
 	return ResumeSystem202JSONResponse(acceptedBody(result)), nil
 }
 
-func (a *CustomTransport) TestSystem(ctx context.Context, request TestSystemRequestObject) (TestSystemResponseObject, error) {
+func (a *customSystemTransport) TestSystem(ctx context.Context, request TestSystemRequestObject) (TestSystemResponseObject, error) {
 	result, err := a.svc.TestSystem(ctx, mutationOptions(ctx, request.Params.IdempotencyKey, nil), request.Id)
 	if err != nil {
 		return nil, err
@@ -122,7 +127,7 @@ func (a *CustomTransport) TestSystem(ctx context.Context, request TestSystemRequ
 	return TestSystem202JSONResponse(acceptedBody(result)), nil
 }
 
-func (a *CustomTransport) CancelPullRequestJobs(ctx context.Context, request CancelPullRequestJobsRequestObject) (CancelPullRequestJobsResponseObject, error) {
+func (a *customSystemTransport) CancelPullRequestJobs(ctx context.Context, request CancelPullRequestJobsRequestObject) (CancelPullRequestJobsResponseObject, error) {
 	if request.Body == nil {
 		return nil, transportBadRequest("cancel pull-request jobs body is required")
 	}
@@ -137,7 +142,7 @@ func (a *CustomTransport) CancelPullRequestJobs(ctx context.Context, request Can
 	return CancelPullRequestJobs200JSONResponse(body), nil
 }
 
-func (a *CustomTransport) ReceiveWebhook(ctx context.Context, request ReceiveWebhookRequestObject) (ReceiveWebhookResponseObject, error) {
+func (a *customSystemTransport) ReceiveWebhook(ctx context.Context, request ReceiveWebhookRequestObject) (ReceiveWebhookResponseObject, error) {
 	if request.Body == nil {
 		return nil, transportBadRequest("webhook body is required")
 	}
@@ -148,7 +153,7 @@ func (a *CustomTransport) ReceiveWebhook(ctx context.Context, request ReceiveWeb
 	return ReceiveWebhook202JSONResponse(acceptedBody(result)), nil
 }
 
-func (a *CustomTransport) CancelJob(ctx context.Context, request CancelJobRequestObject) (CancelJobResponseObject, error) {
+func (a *customSystemTransport) CancelJob(ctx context.Context, request CancelJobRequestObject) (CancelJobResponseObject, error) {
 	job, rev, err := a.svc.CancelJob(ctx, mutationOptions(ctx, request.Params.IdempotencyKey, request.Params.DryRun), request.Id)
 	if err != nil {
 		return nil, err
@@ -160,7 +165,7 @@ func (a *CustomTransport) CancelJob(ctx context.Context, request CancelJobReques
 	return CancelJob200JSONResponse{Body: body, Headers: CancelJob200ResponseHeaders{ETag: revisionETag(rev)}}, nil
 }
 
-func (a *CustomTransport) RetryJob(ctx context.Context, request RetryJobRequestObject) (RetryJobResponseObject, error) {
+func (a *customSystemTransport) RetryJob(ctx context.Context, request RetryJobRequestObject) (RetryJobResponseObject, error) {
 	opts := mutationOptions(ctx, request.Params.IdempotencyKey, request.Params.DryRun)
 	if request.Params.ExpectedDispatchMode != nil {
 		expected := domain.DispatchMode(string(*request.Params.ExpectedDispatchMode))

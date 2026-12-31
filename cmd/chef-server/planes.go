@@ -45,24 +45,44 @@ type telemetryPlaneHandlers struct {
 	telemetryService      *telemetryapi.Service
 }
 
-type planeHandlers struct {
-	control         http.Handler
+type controlMCPHandlers struct {
 	controlScoped   http.Handler
 	controlMCPAuth  auth.Authenticator
 	controlMCPCORS  mcpadapter.CORSConfig
 	controlScopes   authz.ScopePolicy
 	controlAudience string
-	mcp             http.Handler
-	node            http.Handler
+}
+
+type authPlaneHandlers struct {
+	denylist          *auth.RevocationDenylist
+	revocationSyncer  *auth.RevocationSyncer
+	revocationMetrics *auth.RevocationMetrics
+	dpopMetrics       *auth.DPoPReplayMetrics
+}
+
+type retentionPlaneHandlers struct {
+	retentionMetrics *observability.RetentionMetrics
+	retentionSweeper *retention.Sweeper
+}
+
+type snapshotPlaneHandlers struct {
+	snapshotEntityStore  snapshot.EntityReader
+	snapshotSeqAllocator webhook.SequenceAllocator
+	snapshotEmitter      *webhook.SnapshotEmitter
+	snapshotCollector    func(context.Context) (any, error)
+	snapshotPushInterval time.Duration
+}
+
+type planeHandlers struct {
+	control http.Handler
+	controlMCPHandlers
+	mcp  http.Handler
+	node http.Handler
 	telemetryPlaneHandlers
-	protectedResource     *mcpadapter.ProtectedResourceMetadataHandler
-	lifecycleWebhook      http.Handler
-	denylist              *auth.RevocationDenylist
-	revocationSyncer      *auth.RevocationSyncer
-	revocationMetrics     *auth.RevocationMetrics
-	dpopMetrics           *auth.DPoPReplayMetrics
-	retentionMetrics      *observability.RetentionMetrics
-	retentionSweeper      *retention.Sweeper
+	protectedResource *mcpadapter.ProtectedResourceMetadataHandler
+	lifecycleWebhook  http.Handler
+	authPlaneHandlers
+	retentionPlaneHandlers
 	workerLeaseStore      workerlease.LeaseStore
 	workerLeaseWindow     time.Duration
 	controlService        *controlsvc.Service
@@ -74,12 +94,8 @@ type planeHandlers struct {
 	controlMaxPageLimit int
 	nodeService         *nodeapi.Service
 	nodeReaperConfig
-	snapshotEntityStore  snapshot.EntityReader
-	snapshotSeqAllocator webhook.SequenceAllocator
-	snapshotEmitter      *webhook.SnapshotEmitter
-	snapshotCollector    func(context.Context) (any, error)
-	snapshotPushInterval time.Duration
-	closers              []io.Closer
+	snapshotPlaneHandlers
+	closers []io.Closer
 }
 
 func (h planeHandlers) Close() {

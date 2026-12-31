@@ -85,7 +85,12 @@ func (c ArtifactConfig) validateForMode(allowLimitsWithoutDir bool) error {
 	return validateArtifactDirPath(c.Dir)
 }
 
-func (r *AttemptRunner) prepareAttemptArtifacts(prepared *PreparedCommand) error {
+type attemptArtifactCoordinator struct {
+	runner *AttemptRunner
+}
+
+func (a *attemptArtifactCoordinator) prepareAttemptArtifacts(prepared *PreparedCommand) error {
+	r := a.runner
 	if !r.cfg.Artifacts.enabled() {
 		return nil
 	}
@@ -156,13 +161,13 @@ func isArtifactNotImplemented(err error) bool {
 	return errors.As(err, &apiErr) && apiErr.Status == http.StatusNotImplemented
 }
 
-func (r *AttemptRunner) logArtifactLine(format string, args ...any) {
-	r.logbuf.Append([]byte(fmt.Sprintf(format, args...)))
+func (a *attemptArtifactCoordinator) logArtifactLine(format string, args ...any) {
+	a.runner.logbuf.Append([]byte(fmt.Sprintf(format, args...)))
 }
 
-func (r *AttemptRunner) appendArtifactLogs(lines []string) {
+func (a *attemptArtifactCoordinator) appendArtifactLogs(lines []string) {
 	for _, line := range lines {
-		r.logbuf.Append([]byte(line))
+		a.runner.logbuf.Append([]byte(line))
 	}
 }
 
@@ -186,7 +191,8 @@ func (r *AttemptRunner) artifactUploadTimeout() time.Duration {
 	return leaseTTL * 4
 }
 
-func (r *AttemptRunner) finishSupervisedExecution(ctx context.Context, attemptID string, fenceToken int64, prepared PreparedCommand, process *preparedProcess, supervisor *attemptLeaseSupervisor, result attemptWaitResult) (int, bool, error) {
+func (a *attemptArtifactCoordinator) finishSupervisedExecution(ctx context.Context, attemptID string, fenceToken int64, prepared PreparedCommand, process *preparedProcess, supervisor *attemptLeaseSupervisor, result attemptWaitResult) (int, bool, error) {
+	r := a.runner
 	process.stdout.Flush()
 	process.stderr.Flush()
 	r.logbuf.FlushRedactor()
@@ -194,7 +200,7 @@ func (r *AttemptRunner) finishSupervisedExecution(ctx context.Context, attemptID
 		supervisor.Stop()
 		return 125, false, nil
 	}
-	artifactOutcome := r.runArtifactUploadPhase(ctx, attemptID, fenceToken, prepared, supervisor)
+	artifactOutcome := a.runArtifactUploadPhase(ctx, attemptID, fenceToken, prepared, supervisor)
 	result = finalizeSupervisedWait(supervisor, result)
 	if artifactOutcome.fenced || result.cancelledByFence || fenceFired(result.fenceEpoch) {
 		return 125, false, nil
@@ -203,7 +209,8 @@ func (r *AttemptRunner) finishSupervisedExecution(ctx context.Context, attemptID
 	return r.completeCommandResult(ctx, attemptID, fenceToken, result, process.executorDigest, prepared.WallClockUsageStartedAt)
 }
 
-func (r *AttemptRunner) runArtifactUploadPhase(ctx context.Context, attemptID string, fenceToken int64, prepared PreparedCommand, supervisor *attemptLeaseSupervisor) artifactUploadOutcome {
+func (a *attemptArtifactCoordinator) runArtifactUploadPhase(ctx context.Context, attemptID string, fenceToken int64, prepared PreparedCommand, supervisor *attemptLeaseSupervisor) artifactUploadOutcome {
+	r := a.runner
 	if prepared.ArtifactDir == "" && len(prepared.ArtifactPaths) == 0 {
 		return artifactUploadOutcome{}
 	}
@@ -262,7 +269,8 @@ func (r *AttemptRunner) runArtifactUploadPhase(ctx context.Context, attemptID st
 	return outcome
 }
 
-func (r *AttemptRunner) handleEmptyArtifactCollection(outcome *artifactUploadOutcome, failurePolicy domain.ArtifactFailurePolicy) {
+func (a *attemptArtifactCoordinator) handleEmptyArtifactCollection(outcome *artifactUploadOutcome, failurePolicy domain.ArtifactFailurePolicy) {
+	r := a.runner
 	if outcome.skipped > 0 {
 		r.logArtifactLine("artifacts: uploaded 0 file(s) (0 bytes), skipped %d, failed 0", outcome.skipped)
 		outcome.failAttempt = failurePolicy == domain.ArtifactFailurePolicyFail
@@ -275,7 +283,8 @@ func (r *AttemptRunner) handleEmptyArtifactCollection(outcome *artifactUploadOut
 	}
 }
 
-func (r *AttemptRunner) finalizeArtifactUploadOutcome(outcome *artifactUploadOutcome, uploadTimeout time.Duration, failurePolicy domain.ArtifactFailurePolicy) {
+func (a *attemptArtifactCoordinator) finalizeArtifactUploadOutcome(outcome *artifactUploadOutcome, uploadTimeout time.Duration, failurePolicy domain.ArtifactFailurePolicy) {
+	r := a.runner
 	if outcome.timedOut {
 		r.logArtifactLine("artifacts: upload timed out after %s; uploaded %d file(s) (%d bytes), skipped %d, failed %d",
 			uploadTimeout, outcome.uploaded, outcome.totalBytes, outcome.skipped, outcome.failed)
@@ -288,8 +297,8 @@ func (r *AttemptRunner) finalizeArtifactUploadOutcome(outcome *artifactUploadOut
 	}
 }
 
-func (r *AttemptRunner) checkCandidateLimits(cand artifactCandidate, outcome *artifactUploadOutcome) (string, bool) {
-	limits := r.cfg.Artifacts
+func (a *attemptArtifactCoordinator) checkCandidateLimits(cand artifactCandidate, outcome *artifactUploadOutcome) (string, bool) {
+	limits := a.runner.cfg.Artifacts
 	if limits.MaxFiles > 0 && outcome.uploaded >= limits.MaxFiles {
 		return fmt.Sprintf("max files limit %d reached", limits.MaxFiles), false
 	}
@@ -302,7 +311,8 @@ func (r *AttemptRunner) checkCandidateLimits(cand artifactCandidate, outcome *ar
 	return "", true
 }
 
-func (r *AttemptRunner) uploadOneArtifact(ctx context.Context, uploader ArtifactUploader, attemptID string, fenceToken int64, cand artifactCandidate, currentTotalBytes int64) (int64, error) {
+func (a *attemptArtifactCoordinator) uploadOneArtifact(ctx context.Context, uploader ArtifactUploader, attemptID string, fenceToken int64, cand artifactCandidate, currentTotalBytes int64) (int64, error) {
+	r := a.runner
 	root, err := os.OpenRoot(cand.rootDir)
 	if err != nil {
 		return 0, err
@@ -339,7 +349,8 @@ func (r *AttemptRunner) uploadOneArtifact(ctx context.Context, uploader Artifact
 	return size, nil
 }
 
-func (r *AttemptRunner) uploadArtifactCandidates(ctx context.Context, uploader ArtifactUploader, attemptID string, fenceToken int64, candidates []artifactCandidate, supervisor *attemptLeaseSupervisor, outcome *artifactUploadOutcome) {
+func (a *attemptArtifactCoordinator) uploadArtifactCandidates(ctx context.Context, uploader ArtifactUploader, attemptID string, fenceToken int64, candidates []artifactCandidate, supervisor *attemptLeaseSupervisor, outcome *artifactUploadOutcome) {
+	r := a.runner
 	for i, cand := range candidates {
 		if supervisor.LeaseLost() {
 			outcome.fenced = true
@@ -377,7 +388,8 @@ func (r *AttemptRunner) uploadArtifactCandidates(ctx context.Context, uploader A
 	}
 }
 
-func (r *AttemptRunner) handleCandidateUploadError(ctx context.Context, relPath string, remaining int, err error, supervisor *attemptLeaseSupervisor, outcome *artifactUploadOutcome) bool {
+func (a *attemptArtifactCoordinator) handleCandidateUploadError(ctx context.Context, relPath string, remaining int, err error, supervisor *attemptLeaseSupervisor, outcome *artifactUploadOutcome) bool {
+	r := a.runner
 	if supervisor.LeaseLost() || leaseConflict(err) {
 		outcome.fenced = true
 		return true

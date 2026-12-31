@@ -47,7 +47,7 @@ verify-codegen-clean:
 	  { test -z "$$untracked" || { printf 'Untracked HTTP API or SDK output:\n%s\n' "$$untracked" >&2; exit 1; }; }
 
 verify-ts-sdk:
-	cd packages/orchestra-sdk && npm ci --ignore-scripts --no-audit --no-fund && npm test
+	cd packages/orchestra-sdk && npm ci --ignore-scripts --no-audit --no-fund && npm run lint && npm test
 
 $(GOLANGCI_BIN):
 	@test -n "$(GOLANGCI_SHA_$(GOLANGCI_ARCH))" || { echo 'golangci-lint requires Linux amd64 or arm64' >&2; exit 1; }

@@ -1,11 +1,7 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { describe, it } from "node:test";
-import {
-  createOrchestraClient,
-  ORCHESTRA_PATHS,
-  OrchestraClientError,
-} from "../dist/index.js";
+import { createOrchestraClient, ORCHESTRA_PATHS, OrchestraClientError } from "../dist/index.js";
 
 function startServer(handler) {
   const server = createServer(handler);

@@ -51,10 +51,15 @@ var _ customControlService = (*controlsvc.Service)(nil)
 type CustomTransport struct {
 	svc          customControlService
 	defaultLimit int
+	customSystemTransport
 }
 
 func NewCustomTransport(svc customControlService, defaultLimit int) *CustomTransport {
-	return &CustomTransport{svc: svc, defaultLimit: defaultLimit}
+	return &CustomTransport{
+		svc:                   svc,
+		defaultLimit:          defaultLimit,
+		customSystemTransport: customSystemTransport{svc: svc, defaultLimit: defaultLimit},
+	}
 }
 
 func schemaKind(value string) domain.EntityKind { return domain.EntityKind(value) }

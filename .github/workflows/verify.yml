@@ -385,7 +385,7 @@ jobs:
           node-version: "22"
           cache: npm
           cache-dependency-path: packages/orchestra-sdk/package-lock.json
-      - name: Build and test @groeponline/orchestra-sdk
+      - name: Lint, build, and test @groeponline/orchestra-sdk
         run: make verify-ts-sdk
 
   verify:

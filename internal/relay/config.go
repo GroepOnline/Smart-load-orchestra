@@ -35,25 +35,35 @@ type ValkeyClusterConfig struct {
 	RetryMaxBackoffMS     int64 `json:"retry_max_backoff_ms"`
 }
 
+// StreamFileConfig holds the Class-C stream polling and claiming settings loaded from configs/relay.json.
+type StreamFileConfig struct {
+	OutboxPollIntervalMS  int64 `json:"outbox_poll_interval_ms"`
+	OutboxBatchSize       int   `json:"outbox_batch_size"`
+	StreamReadBlockMS     int64 `json:"stream_read_block_ms"`
+	StreamReadBatchSize   int   `json:"stream_read_batch_size"`
+	StreamClaimMinIdleMS  int64 `json:"stream_claim_min_idle_ms"`
+	StreamClaimIntervalMS int64 `json:"stream_claim_interval_ms"`
+	StreamClaimBatchSize  int   `json:"stream_claim_batch_size"`
+}
+
+// DeliveryFileConfig holds the Class-C webhook delivery and retry backoff settings loaded from configs/relay.json.
+type DeliveryFileConfig struct {
+	MaxDeliveryAttempts      int   `json:"max_delivery_attempts"`
+	WebhookDeliveryTimeoutMS int64 `json:"webhook_delivery_timeout_ms"`
+	RetryInitialBackoffMS    int64 `json:"retry_initial_backoff_ms"`
+	RetryMaxBackoffMS        int64 `json:"retry_max_backoff_ms"`
+	RetryMaxRetryAfterMS     int64 `json:"retry_max_retry_after_ms"`
+}
+
 // FileConfig is the Class-C JSON configuration loaded from configs/relay.json.
 // Every operational interval, timeout, batch size, and limit is explicit with
 // zero hardcoded defaults.
 type FileConfig struct {
-	SchemaVersion                         int                 `json:"schema_version"`
-	EventShardCount                       int                 `json:"event_shard_count"`
-	StreamGroup                           string              `json:"stream_group"`
-	OutboxPollIntervalMS                  int64               `json:"outbox_poll_interval_ms"`
-	OutboxBatchSize                       int                 `json:"outbox_batch_size"`
-	StreamReadBlockMS                     int64               `json:"stream_read_block_ms"`
-	StreamReadBatchSize                   int                 `json:"stream_read_batch_size"`
-	StreamClaimMinIdleMS                  int64               `json:"stream_claim_min_idle_ms"`
-	StreamClaimIntervalMS                 int64               `json:"stream_claim_interval_ms"`
-	StreamClaimBatchSize                  int                 `json:"stream_claim_batch_size"`
-	MaxDeliveryAttempts                   int                 `json:"max_delivery_attempts"`
-	WebhookDeliveryTimeoutMS              int64               `json:"webhook_delivery_timeout_ms"`
-	RetryInitialBackoffMS                 int64               `json:"retry_initial_backoff_ms"`
-	RetryMaxBackoffMS                     int64               `json:"retry_max_backoff_ms"`
-	RetryMaxRetryAfterMS                  int64               `json:"retry_max_retry_after_ms"`
+	SchemaVersion   int    `json:"schema_version"`
+	EventShardCount int    `json:"event_shard_count"`
+	StreamGroup     string `json:"stream_group"`
+	StreamFileConfig
+	DeliveryFileConfig
 	DestinationScanPageLimit              int                 `json:"destination_scan_page_limit"`
 	DestinationCacheTTLMS                 int64               `json:"destination_cache_ttl_ms"`
 	MaxConcurrentDeliveries               int                 `json:"max_concurrent_deliveries"`
@@ -69,24 +79,34 @@ type FileConfig struct {
 	ValkeyCluster                         ValkeyClusterConfig `json:"valkey_cluster"`
 }
 
+// StreamConfig holds the validated runtime stream polling and claiming settings for a relay Worker.
+type StreamConfig struct {
+	OutboxPollInterval   time.Duration
+	OutboxBatchSize      int
+	StreamReadBlock      time.Duration
+	StreamReadBatchSize  int
+	StreamClaimMinIdle   time.Duration
+	StreamClaimInterval  time.Duration
+	StreamClaimBatchSize int
+}
+
+// DeliveryConfig holds the validated runtime webhook delivery and retry backoff settings for a relay Worker.
+type DeliveryConfig struct {
+	MaxDeliveryAttempts    int
+	WebhookDeliveryTimeout time.Duration
+	RetryInitialBackoff    time.Duration
+	RetryMaxBackoff        time.Duration
+	RetryMaxRetryAfter     time.Duration
+}
+
 // Config is the validated runtime configuration for a relay Worker.
 type Config struct {
-	EventShardCount                       int
-	Shards                                []int
-	StreamGroup                           string
-	ConsumerName                          string
-	OutboxPollInterval                    time.Duration
-	OutboxBatchSize                       int
-	StreamReadBlock                       time.Duration
-	StreamReadBatchSize                   int
-	StreamClaimMinIdle                    time.Duration
-	StreamClaimInterval                   time.Duration
-	StreamClaimBatchSize                  int
-	MaxDeliveryAttempts                   int
-	WebhookDeliveryTimeout                time.Duration
-	RetryInitialBackoff                   time.Duration
-	RetryMaxBackoff                       time.Duration
-	RetryMaxRetryAfter                    time.Duration
+	EventShardCount int
+	Shards          []int
+	StreamGroup     string
+	ConsumerName    string
+	StreamConfig
+	DeliveryConfig
 	DestinationScanPageLimit              int
 	DestinationCacheTTL                   time.Duration
 	MaxConcurrentDeliveries               int

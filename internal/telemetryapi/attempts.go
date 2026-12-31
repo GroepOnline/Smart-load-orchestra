@@ -40,7 +40,8 @@ func decodeActiveAttempt(raw json.RawMessage) (telemetryhttp.ActiveAttempt, bool
 
 // ListAttempts returns a cursor-paginated page of active execution attempts
 // (offered, claimed, running, or reconciling) for runner occupancy telemetry.
-func (s *Service) ListAttempts(ctx context.Context, cursor *string) (Page[telemetryhttp.ActiveAttempt], error) {
+func (c *attemptService) ListAttempts(ctx context.Context, cursor *string) (Page[telemetryhttp.ActiveAttempt], error) {
+	s := c.svc
 	scanCursor := ""
 	if cursor != nil {
 		scanCursor = *cursor
@@ -51,7 +52,8 @@ func (s *Service) ListAttempts(ctx context.Context, cursor *string) (Page[teleme
 	return s.listActiveAttemptsFallback(ctx, scanCursor)
 }
 
-func (s *Service) listActiveAttemptsIndexed(ctx context.Context, reader activeAttemptIndexReader, cursor string) (Page[telemetryhttp.ActiveAttempt], error) {
+func (c *attemptService) listActiveAttemptsIndexed(ctx context.Context, reader activeAttemptIndexReader, cursor string) (Page[telemetryhttp.ActiveAttempt], error) {
+	s := c.svc
 	raws, next, err := reader.ListActiveAttempts(ctx, cursor, s.cfg.PageLimit)
 	if err != nil {
 		return Page[telemetryhttp.ActiveAttempt]{}, err
@@ -74,7 +76,8 @@ func (s *Service) listActiveAttemptsIndexed(ctx context.Context, reader activeAt
 	return Page[telemetryhttp.ActiveAttempt]{Items: items, Next: nextp}, nil
 }
 
-func (s *Service) listActiveAttemptsFallback(ctx context.Context, scanCursor string) (Page[telemetryhttp.ActiveAttempt], error) {
+func (c *attemptService) listActiveAttemptsFallback(ctx context.Context, scanCursor string) (Page[telemetryhttp.ActiveAttempt], error) {
+	s := c.svc
 	batchLimit := max(s.cfg.PageLimit, 256)
 	items := make([]telemetryhttp.ActiveAttempt, 0)
 	for {

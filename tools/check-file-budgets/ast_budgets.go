@@ -339,18 +339,10 @@ func validateSingleFuncBudget(fn funcMetric, maxLines, capValue int, ratcheted b
 	return ""
 }
 
-func exceedsStructLimits(st structMetric, lim astLimits) bool {
-	return st.Fields > lim.MaxStructFields ||
-		st.SyncPrimitives > lim.MaxStructSync ||
-		st.Methods > lim.MaxTypeMethods
-}
-
 func validateStructBudgets(structs []structMetric, baseline map[string]structBudget, lim astLimits) []string {
 	var violations []string
-	byKey := make(map[string]structMetric, len(structs))
 	for _, st := range structs {
-		byKey[st.Key] = st
-		violations = append(violations, validateSingleStructBudget(st, baseline, lim)...)
+		violations = append(violations, validateSingleStructBudget(st, lim)...)
 	}
 
 	keys := make([]string, 0, len(baseline))
@@ -359,49 +351,29 @@ func validateStructBudgets(structs []structMetric, baseline map[string]structBud
 	}
 	slices.Sort(keys)
 	for _, key := range keys {
-		ceiling := baseline[key]
-		st, ok := byKey[key]
-		if !ok {
-			violations = append(violations, fmt.Sprintf("stale-struct-baseline %s: struct/type no longer exists; remove entry from baseline", key))
-			continue
-		}
-		if !exceedsStructLimits(st, lim) {
-			violations = append(violations, fmt.Sprintf("loose-struct-baseline %s: fields=%d sync=%d methods=%d are within default budgets (%d/%d/%d); remove entry from baseline",
-				st.Key, st.Fields, st.SyncPrimitives, st.Methods, lim.MaxStructFields, lim.MaxStructSync, lim.MaxTypeMethods))
-			continue
-		}
-		if st.Fields < ceiling.Fields || st.SyncPrimitives < ceiling.SyncPrimitives || st.Methods < ceiling.Methods {
-			violations = append(violations, fmt.Sprintf("loose-struct-baseline %s: actual (fields=%d sync=%d methods=%d) is below baseline ceiling (fields=%d sync=%d methods=%d); lower ceiling in baseline",
-				st.Key, st.Fields, st.SyncPrimitives, st.Methods, ceiling.Fields, ceiling.SyncPrimitives, ceiling.Methods))
-		}
+		violations = append(violations, fmt.Sprintf("forbidden-struct-baseline %s: struct exemptions are forbidden; decompose struct to fit default budgets (%d fields, %d sync primitives, %d methods)",
+			key, lim.MaxStructFields, lim.MaxStructSync, lim.MaxTypeMethods))
 	}
 	return violations
 }
 
-func validateSingleStructBudget(st structMetric, baseline map[string]structBudget, lim astLimits) []string {
-	fieldCeiling, syncCeiling, methodCeiling := lim.MaxStructFields, lim.MaxStructSync, lim.MaxTypeMethods
-	if allowed, ok := baseline[st.Key]; ok {
-		fieldCeiling = max(fieldCeiling, allowed.Fields)
-		syncCeiling = max(syncCeiling, allowed.SyncPrimitives)
-		methodCeiling = max(methodCeiling, allowed.Methods)
-	}
-
+func validateSingleStructBudget(st structMetric, lim astLimits) []string {
 	var out []string
-	if st.Fields > fieldCeiling {
+	if st.Fields > lim.MaxStructFields {
 		out = append(out, fmt.Sprintf("struct-fields %s (%s:%d): %d fields exceeds budget %d (extract cohesive sub-structs)",
-			st.Key, st.File, st.Line, st.Fields, fieldCeiling))
+			st.Key, st.File, st.Line, st.Fields, lim.MaxStructFields))
 	}
-	if st.SyncPrimitives > syncCeiling {
+	if st.SyncPrimitives > lim.MaxStructSync {
 		syncFile, syncLine := st.SyncFile, st.SyncLine
 		if syncFile == "" {
 			syncFile, syncLine = st.File, st.Line
 		}
 		out = append(out, fmt.Sprintf("struct-sync %s (%s:%d): %d sync primitives exceeds budget %d (move subsystem locks into cohesive sub-structs)",
-			st.Key, syncFile, syncLine, st.SyncPrimitives, syncCeiling))
+			st.Key, syncFile, syncLine, st.SyncPrimitives, lim.MaxStructSync))
 	}
-	if st.Methods > methodCeiling {
+	if st.Methods > lim.MaxTypeMethods {
 		out = append(out, fmt.Sprintf("type-methods %s (%s): %d receiver methods exceeds budget %d (decompose into focused collaborators)",
-			st.Key, st.File, st.Methods, methodCeiling))
+			st.Key, st.File, st.Methods, lim.MaxTypeMethods))
 	}
 	return out
 }

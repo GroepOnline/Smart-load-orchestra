@@ -1,9 +1,9 @@
 import {
+  type DPoPAlgorithm,
+  type DPoPKeyPair,
   importDPoPPrivateKeyPem,
   signDPoPProof,
   signJwtWithKeyPair,
-  type DPoPAlgorithm,
-  type DPoPKeyPair,
 } from "./dpop.js";
 
 const JWT_BEARER_ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
@@ -82,9 +82,7 @@ interface TokenResponseBody {
   error_description?: string;
 }
 
-export function createOAuthTokenProvider(
-  options: OAuthTokenProviderOptions,
-): OrchestraOAuthTokenProvider {
+export function createOAuthTokenProvider(options: OAuthTokenProviderOptions): OrchestraOAuthTokenProvider {
   const tokenUrl = options.tokenUrl?.trim();
   const clientId = options.clientId?.trim();
   if (!tokenUrl) {
@@ -104,8 +102,7 @@ export function createOAuthTokenProvider(
 
   const hasKey = Boolean(options.privateKey || options.privateKeyPem);
   const hasSecret = Boolean(options.clientSecret);
-  const authMethod: OAuthAuthMethod =
-    options.authMethod ?? (hasKey ? "private_key_jwt" : "client_credentials");
+  const authMethod: OAuthAuthMethod = options.authMethod ?? (hasKey ? "private_key_jwt" : "client_credentials");
   if (authMethod === "private_key_jwt") {
     if (!hasKey || hasSecret) {
       throw new Error("oauth: private_key_jwt requires privateKey/privateKeyPem without clientSecret");
@@ -114,8 +111,7 @@ export function createOAuthTokenProvider(
     throw new Error("oauth: client_credentials requires clientSecret without privateKey");
   }
 
-  const secretAuthMethod: OAuthClientSecretAuthMethod =
-    options.clientSecretAuthMethod ?? "client_secret_basic";
+  const secretAuthMethod: OAuthClientSecretAuthMethod = options.clientSecretAuthMethod ?? "client_secret_basic";
   const assertionTtlSec = options.assertionTtlSec ?? DEFAULT_ASSERTION_TTL_SEC;
   if (assertionTtlSec <= 0 || assertionTtlSec > MAX_ASSERTION_TTL_SEC) {
     throw new Error(`oauth: assertionTtlSec must be between 1 and ${MAX_ASSERTION_TTL_SEC}`);
@@ -154,16 +150,10 @@ export function createOAuthTokenProvider(
 
   async function ensureKeys(): Promise<void> {
     if (!resolvedAssertionKey && options.privateKeyPem) {
-      resolvedAssertionKey = await importDPoPPrivateKeyPem(
-        options.privateKeyPem,
-        options.privateKeyAlgorithm,
-      );
+      resolvedAssertionKey = await importDPoPPrivateKeyPem(options.privateKeyPem, options.privateKeyAlgorithm);
     }
     if (!resolvedDPoPKey && options.dpopKeyPem) {
-      resolvedDPoPKey = await importDPoPPrivateKeyPem(
-        options.dpopKeyPem,
-        options.dpopKeyAlgorithm,
-      );
+      resolvedDPoPKey = await importDPoPPrivateKeyPem(options.dpopKeyPem, options.dpopKeyAlgorithm);
     }
   }
 
@@ -270,7 +260,7 @@ export function createOAuthTokenProvider(
         throw new Error(`oauth: token endpoint returned HTTP ${res.status}${errCode}`);
       }
       const tok = parsed.access_token?.trim();
-      if (!tok || /[\r\n\x00]/.test(tok)) {
+      if (!tok || tok.includes("\r") || tok.includes("\n") || tok.includes("\0")) {
         throw new Error("oauth: token response missing valid access_token");
       }
       if (typeof parsed.expires_in !== "number" || !Number.isFinite(parsed.expires_in) || parsed.expires_in <= 0) {
