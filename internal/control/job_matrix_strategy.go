@@ -11,7 +11,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
-func (s *jobGraphService) matrixMaxParallelDispatchAllowed(ctx context.Context, job domain.Job) (bool, error) {
+func (s *jobMatrixService) matrixMaxParallelDispatchAllowed(ctx context.Context, job domain.Job) (bool, error) {
 	if job.MatrixGroupID == nil || *job.MatrixGroupID == "" || job.MaxParallel == nil || *job.MaxParallel <= 0 {
 		return true, nil
 	}
@@ -25,7 +25,7 @@ func (s *jobGraphService) matrixMaxParallelDispatchAllowed(ctx context.Context, 
 	return slices.Contains(state.Active, job.ID), nil
 }
 
-func (s *jobGraphService) emitMatrixFailFastEvent(ctx context.Context, sibling, failedCell domain.Job, groupID string) error {
+func (s *jobMatrixService) emitMatrixFailFastEvent(ctx context.Context, sibling, failedCell domain.Job, groupID string) error {
 	evID := deterministicEntityID(domain.KindEvent, "matrix-fail-fast", sibling.ID, failedCell.ID)
 	return s.svc.emitEventWithID(ctx, evID, "job.matrix_fail_fast_cancelled", sibling.ID, nil, nil, map[string]any{
 		"job_id":          sibling.ID,
@@ -35,7 +35,7 @@ func (s *jobGraphService) emitMatrixFailFastEvent(ctx context.Context, sibling, 
 	})
 }
 
-func (s *jobGraphService) cancelMatrixFailFastSiblingJob(ctx context.Context, sibling, failedCell domain.Job, groupID string) (domain.Job, error) {
+func (s *jobMatrixService) cancelMatrixFailFastSiblingJob(ctx context.Context, sibling, failedCell domain.Job, groupID string) (domain.Job, error) {
 	cancelled, _, err := s.svc.CancelJob(withSkipDepPrune(ctx), MutateOptions{
 		IdempotencyKey: "matrix-fail-fast:" + groupID + ":" + sibling.ID,
 		TenantID:       sibling.TenantID,
@@ -53,7 +53,7 @@ func (s *jobGraphService) cancelMatrixFailFastSiblingJob(ctx context.Context, si
 // enforces fail_fast sibling cancellation on terminal cell failures, releases
 // terminal max_parallel slots, promotes queued pending cells up to max_parallel,
 // and prunes completed matrix groups.
-func (s *jobGraphService) ReconcileMatrixGroups(ctx context.Context, limit int) (int, error) {
+func (s *jobMatrixService) ReconcileMatrixGroups(ctx context.Context, limit int) (int, error) {
 	if limit < 1 {
 		return 0, badRequest("matrix group reconciliation limit must be positive", nil)
 	}
@@ -92,7 +92,7 @@ func (s *jobGraphService) ReconcileMatrixGroups(ctx context.Context, limit int) 
 	return processed, errors.Join(groupErrors...)
 }
 
-func (s *jobGraphService) loadMatrixGroupMemberJobs(ctx context.Context, memberIDs []string) (map[string]*domain.Job, error) {
+func (s *jobMatrixService) loadMatrixGroupMemberJobs(ctx context.Context, memberIDs []string) (map[string]*domain.Job, error) {
 	out := make(map[string]*domain.Job, len(memberIDs))
 	if len(memberIDs) == 0 {
 		return out, nil
@@ -119,7 +119,7 @@ func (s *jobGraphService) loadMatrixGroupMemberJobs(ctx context.Context, memberI
 	return out, nil
 }
 
-func (s *jobGraphService) reconcileOneMatrixGroup(ctx context.Context, groupID string, budget int) (int, error) {
+func (s *jobMatrixService) reconcileOneMatrixGroup(ctx context.Context, groupID string, budget int) (int, error) {
 	state, err := s.svc.deps.Aux.LoadJobMatrixGroupState(ctx, groupID)
 	if err != nil {
 		return 0, translateError(err)
@@ -179,7 +179,7 @@ func (s *jobGraphService) reconcileOneMatrixGroup(ctx context.Context, groupID s
 	return processed + dispatched, err
 }
 
-func (s *jobGraphService) cancelMatrixFailFastSiblings(ctx context.Context, state redisstore.JobMatrixGroupState, jobsByID map[string]*domain.Job, failedCell domain.Job, budget int) (int, error) {
+func (s *jobMatrixService) cancelMatrixFailFastSiblings(ctx context.Context, state redisstore.JobMatrixGroupState, jobsByID map[string]*domain.Job, failedCell domain.Job, budget int) (int, error) {
 	cancelled := 0
 	for _, id := range state.Members {
 		if cancelled >= budget || ctx.Err() != nil {
@@ -217,7 +217,7 @@ func classifyMatrixGroupMembers(members []string, jobsByID map[string]*domain.Jo
 	return terminalIDs, allTerminal
 }
 
-func (s *jobGraphService) reconcileMatrixMaxParallelSlots(ctx context.Context, state redisstore.JobMatrixGroupState, terminalIDs []string) ([]string, error) {
+func (s *jobMatrixService) reconcileMatrixMaxParallelSlots(ctx context.Context, state redisstore.JobMatrixGroupState, terminalIDs []string) ([]string, error) {
 	needsReconcile := len(terminalIDs) > 0 || (int64(len(state.Active)) < state.MaxParallel && len(state.Pending) > 0)
 	if !needsReconcile {
 		return nil, nil
@@ -229,7 +229,7 @@ func (s *jobGraphService) reconcileMatrixMaxParallelSlots(ctx context.Context, s
 	return promoted, nil
 }
 
-func (s *jobGraphService) dispatchReadyMatrixActiveCells(ctx context.Context, state redisstore.JobMatrixGroupState, promoted []string, jobsByID map[string]*domain.Job, budget int) (int, error) {
+func (s *jobMatrixService) dispatchReadyMatrixActiveCells(ctx context.Context, state redisstore.JobMatrixGroupState, promoted []string, jobsByID map[string]*domain.Job, budget int) (int, error) {
 	if budget <= 0 {
 		return 0, nil
 	}
