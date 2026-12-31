@@ -195,6 +195,9 @@ func isToolDefSliceType(expr ast.Expr) bool {
 }
 
 func extractToolDefName(lit *ast.CompositeLit) string {
+	if lit.Type != nil && !isToolDefType(lit.Type) {
+		return ""
+	}
 	for _, elt := range lit.Elts {
 		kv, ok := elt.(*ast.KeyValueExpr)
 		if !ok {

@@ -61,7 +61,7 @@ func eventTriggerUsage(w io.Writer) {
   chef-cli event-trigger list [--cursor <cursor>] [--endpoint <url>]
   chef-cli event-trigger get <triggerId> [--endpoint <url>]
   chef-cli event-trigger create --file <path|-> [--idempotency-key <key>] [--dry-run] [--endpoint <url>]
-  chef-cli event-trigger update <triggerId> --file <path|-> [--if-match <rev>] [--dry-run] [--endpoint <url>]
+  chef-cli event-trigger update <triggerId> --file <path|-> --if-match <rev> [--dry-run] [--endpoint <url>]
   chef-cli event-trigger delete <triggerId> (--yes | --dry-run) [--if-match <rev>] [--endpoint <url>]
 `)
 }

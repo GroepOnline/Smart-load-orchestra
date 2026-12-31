@@ -16,6 +16,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	controlsdk "github.com/GroepOnline/Smart-load-orchestra/pkg/sdk/control"
 )
@@ -188,7 +189,7 @@ func withCommittedWriteKeyHint(err error, key string, generated, dryRun bool) er
 
 var (
 	bearerTokenPattern     = regexp.MustCompile(`(?i)\b(bearer|dpop)\s+[A-Za-z0-9._~+/=-]+`)
-	sensitiveHeaderPattern = regexp.MustCompile(`(?i)(\b(?:authorization|proxy-authorization|x-api-key|cookie|set-cookie)\s*[:=]\s*["']?)([^\r\n"',}\]]+)`)
+	sensitiveHeaderPattern = regexp.MustCompile(`(?i)(\b(?:authorization|proxy-authorization|x-api-key|cookie|set-cookie)\s*["']?\s*[:=]\s*["']?)([^\r\n"',}\]]+)`)
 )
 
 func (r *Runner) redactCredential(value string) string {
@@ -219,7 +220,18 @@ func (r *Runner) readResponseBody(res *http.Response) ([]byte, error) {
 	if len(body) > maxPayloadBytes {
 		return nil, fmt.Errorf("response body exceeds %d bytes", maxPayloadBytes)
 	}
-	return []byte(r.redactCredential(string(body))), nil
+	return []byte(redactSensitiveTokens(r.redactCredential(string(body)))), nil
+}
+
+func truncateUTF8(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return strings.ToValidUTF8(s[:cut], "")
 }
 
 func (r *Runner) responseError(method, path string, res *http.Response, body []byte) error {
@@ -227,7 +239,7 @@ func (r *Runner) responseError(method, path string, res *http.Response, body []b
 	msg := fmt.Sprintf("%s %s failed: %s", method, path, status)
 	if snippet := strings.TrimSpace(redactSensitiveTokens(r.redactCredential(string(body)))); snippet != "" {
 		if len(snippet) > 512 {
-			snippet = snippet[:512] + "..."
+			snippet = truncateUTF8(snippet, 512) + "..."
 		}
 		msg += ": " + snippet
 	}

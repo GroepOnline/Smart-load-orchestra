@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestControlCmdValidationAndErrorPaths(t *testing.T) {
@@ -68,8 +69,10 @@ func TestControlCmdValidationAndErrorPaths(t *testing.T) {
 		{"create"},
 		{"create", "-f", "-", "--idempotency-key", " "},
 		{"update"},
-		{"update", "../bad", "-f", "-"},
+		{"update", "../bad", "-f", "-", "--if-match", "rev-1"},
 		{"update", "trg_1"},
+		{"update", "trg_1", "-f", "-"},
+		{"update", "trg_1", "-f", "-", "--if-match", "   "},
 		{"delete"},
 		{"delete", "../bad", "--yes"},
 		{"delete", "trg_rev", "--dry-run", "--if-match", "rev-99"},
@@ -93,6 +96,7 @@ func TestControlCmdValidationAndErrorPaths(t *testing.T) {
 		{"create"},
 		{"update"},
 		{"update", "sub_1"},
+		{"update", "sub_1", "-f", "-"},
 		{"delete"},
 		{"delete", "sub_1"},
 		{"delete", "sub_rev", "--dry-run", "--if-match", "rev-99"},
@@ -210,6 +214,8 @@ func TestControlCmdResponseErrorRedactsCredentialsAndTokens(t *testing.T) {
 		bearerToken = "echoed-bearer-token-54321"
 		dpopToken   = "echoed-dpop-proof-11111"
 		apiKeyVal   = "echoed-apikey-22222"
+		basicAuth   = "Basic dXNlcjpzdXBlcnNlY3JldA=="
+		jsonAPIKey  = "json-apikey-99999"
 	)
 	t.Setenv("CHEF_AUTH_TOKEN", envToken)
 
@@ -221,7 +227,9 @@ func TestControlCmdResponseErrorRedactsCredentialsAndTokens(t *testing.T) {
 				` oauth=` + customToken +
 				` hdr=Bearer ` + bearerToken +
 				` proof=DPoP ` + dpopToken +
-				` X-Api-Key: ` + apiKeyVal + `"}`,
+				` X-Api-Key: ` + apiKeyVal +
+				`","authorization":"` + basicAuth +
+				`","x-api-key":"` + jsonAPIKey + `"}`,
 		))
 	}))
 	defer srv.Close()
@@ -237,13 +245,74 @@ func TestControlCmdResponseErrorRedactsCredentialsAndTokens(t *testing.T) {
 		t.Fatal("expected error on 401 response")
 	}
 	msg := err.Error()
-	for _, secret := range []string{envToken, customToken, bearerToken, dpopToken, apiKeyVal} {
+	for _, secret := range []string{envToken, customToken, bearerToken, dpopToken, apiKeyVal, basicAuth, jsonAPIKey} {
 		if strings.Contains(msg, secret) {
 			t.Errorf("error message leaked secret %q: %s", secret, msg)
 		}
 	}
 	if !strings.Contains(msg, "[REDACTED]") {
 		t.Errorf("expected [REDACTED] marker in error message, got: %s", msg)
+	}
+}
+
+func TestControlCmdSuccessBodyRedactsTokensAndJSONHeaders(t *testing.T) {
+	const (
+		bearerToken = "ok-bearer-token-11111"
+		dpopToken   = "ok-dpop-proof-22222"
+		basicAuth   = "Basic c2VjcmV0OnBhc3M="
+		jsonAPIKey  = "ok-json-apikey-33333"
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(
+			`{"note":"Bearer ` + bearerToken + ` DPoP ` + dpopToken +
+				`","authorization":"` + basicAuth +
+				`","x-api-key":"` + jsonAPIKey + `"}`,
+		))
+	}))
+	defer srv.Close()
+
+	runner := newTestRunner(t, srv)
+	var stdout, stderr bytes.Buffer
+	if err := runner.EventTriggerCommand()(context.Background(), []string{"list"}, nil, &stdout, &stderr); err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	out := stdout.String()
+	for _, secret := range []string{bearerToken, dpopToken, basicAuth, jsonAPIKey} {
+		if strings.Contains(out, secret) {
+			t.Errorf("200 OK output leaked secret %q: %s", secret, out)
+		}
+	}
+	if !strings.Contains(out, "[REDACTED]") {
+		t.Errorf("expected [REDACTED] marker in 200 OK output, got: %s", out)
+	}
+}
+
+func TestControlCmdResponseErrorTruncatesAtValidUTF8Boundary(t *testing.T) {
+	// 511 ASCII bytes + a 4-byte emoji straddling the 512-byte cutoff.
+	payload := strings.Repeat("a", 511) + "😀" + strings.Repeat("b", 20)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte(payload))
+	}))
+	defer srv.Close()
+
+	runner := newTestRunner(t, srv)
+	var stdout, stderr bytes.Buffer
+	err := runner.EventTriggerCommand()(context.Background(), []string{"list"}, nil, &stdout, &stderr)
+	if err == nil {
+		t.Fatal("expected error on 502 response")
+	}
+	msg := err.Error()
+	if !utf8.ValidString(msg) {
+		t.Fatalf("truncated error message is not valid UTF-8: %q", msg)
+	}
+	if !strings.HasSuffix(msg, "...") {
+		t.Fatalf("expected truncated error message to end with ..., got %q", msg)
+	}
+	if strings.Contains(msg, "😀") {
+		t.Fatalf("expected straddling emoji to be excluded from truncated snippet, got %q", msg)
 	}
 }
 

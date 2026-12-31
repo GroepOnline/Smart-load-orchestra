@@ -64,7 +64,7 @@ func webhookUsage(w io.Writer) {
   chef-cli webhook list [--cursor <cursor>] [--endpoint URL]
   chef-cli webhook get <id> [--endpoint URL]
   chef-cli webhook create --file <path|-> [--idempotency-key KEY] [--dry-run] [--endpoint URL]
-  chef-cli webhook update <id> --file <path|-> [--if-match <rev>] [--dry-run] [--endpoint URL]
+  chef-cli webhook update <id> --file <path|-> --if-match <rev> [--dry-run] [--endpoint URL]
   chef-cli webhook delete <id> (--yes | --dry-run) [--if-match <rev>] [--endpoint URL]
   chef-cli webhook test <id> [--endpoint URL] [--idempotency-key KEY]
 `)

@@ -100,11 +100,14 @@ func TestEventTriggerCRUDCommands(t *testing.T) {
 	}
 
 	stdout.Reset()
-	if err := cmd(context.Background(), []string{"update", trgID, "-f", "-", "--dry-run"}, strings.NewReader(`{"enabled":false}`), &stdout, &stderr); err != nil {
-		t.Fatalf("update auto-etag: %v", err)
+	if err := cmd(context.Background(), []string{"update", trgID, "-f", "-", "--if-match", "rev-3", "--dry-run"}, strings.NewReader(`{"enabled":false}`), &stdout, &stderr); err != nil {
+		t.Fatalf("update with --if-match: %v", err)
 	}
 	if lastMethod != http.MethodPut || lastIfMatch != `"rev-3"` || lastURI != "/v1/control/event-triggers/"+trgID+"?dry_run=true" {
 		t.Fatalf("update req = %s %s if-match=%q", lastMethod, lastURI, lastIfMatch)
+	}
+	if err := cmd(context.Background(), []string{"update", trgID, "-f", "-"}, strings.NewReader(`{"enabled":false}`), &stdout, &stderr); err == nil || !strings.Contains(err.Error(), "requires --if-match") {
+		t.Fatalf("expected --if-match required error, got %v", err)
 	}
 
 	stdout.Reset()
@@ -240,12 +243,13 @@ func TestScheduleUpdateAndJobDAGCommands(t *testing.T) {
 		t.Fatalf("schedule update req = %s %s if-match=%q", lastMethod, lastURI, lastIfMatch)
 	}
 
-	// Auto-fetch schedule ETag when --if-match omitted
-	if err := runner.ScheduleUpdate(context.Background(), []string{schID, "--file", specPath}, nil, &stdout, &stderr); err != nil {
-		t.Fatalf("schedule update auto-etag: %v", err)
+	// Omitting --if-match on schedule update must fail without issuing a silent GET/PUT.
+	lastMethod = ""
+	if err := runner.ScheduleUpdate(context.Background(), []string{schID, "--file", specPath}, nil, &stdout, &stderr); err == nil || !strings.Contains(err.Error(), "requires --if-match") {
+		t.Fatalf("schedule update without --if-match = %v, want requires --if-match", err)
 	}
-	if lastIfMatch != `"rev-3"` {
-		t.Fatalf("auto-fetched If-Match = %q, want \"rev-3\"", lastIfMatch)
+	if lastMethod != "" {
+		t.Fatalf("schedule update without --if-match sent unexpected HTTP %s request", lastMethod)
 	}
 
 	// job batch

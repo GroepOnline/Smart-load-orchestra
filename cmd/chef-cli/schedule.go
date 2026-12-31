@@ -42,7 +42,7 @@ func scheduleUsage(w io.Writer) {
   chef-cli schedule get <scheduleId> [--endpoint <url>]
   chef-cli schedule list [--cursor <cursor>] [--table] [--endpoint <url>]
   chef-cli schedule create --file <path|-> [--idempotency-key <key>] [--dry-run] [--endpoint <url>]
-  chef-cli schedule update <scheduleId> --file <path|-> [--if-match <rev>] [--dry-run] [--endpoint <url>]
+  chef-cli schedule update <scheduleId> --file <path|-> --if-match <rev> [--dry-run] [--endpoint <url>]
   chef-cli schedule pause <scheduleId> [--if-match <rev>] [--idempotency-key <key>] [--dry-run] [--endpoint <url>]
   chef-cli schedule resume <scheduleId> [--if-match <rev>] [--idempotency-key <key>] [--dry-run] [--endpoint <url>]
   chef-cli schedule trigger <scheduleId> [--if-match <rev>] [--idempotency-key <key>] [--dry-run] [--endpoint <url>]

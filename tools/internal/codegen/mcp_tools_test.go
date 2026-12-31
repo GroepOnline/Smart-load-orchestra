@@ -2,6 +2,7 @@ package codegen
 
 import (
 	"bytes"
+	"go/ast"
 	"go/parser"
 	"go/token"
 	"os"
@@ -279,6 +280,18 @@ func isWidgetSubcommand(arg string) bool {
 	}
 	if tools["not_a_tool"] {
 		t.Fatalf("collected non-ToolDef struct literal Name: %v", tools)
+	}
+	nonToolLit := &ast.CompositeLit{
+		Type: ast.NewIdent("doctorCheck"),
+		Elts: []ast.Expr{
+			&ast.KeyValueExpr{
+				Key:   ast.NewIdent("Name"),
+				Value: &ast.BasicLit{Kind: token.STRING, Value: `"not_a_tool"`},
+			},
+		},
+	}
+	if got := extractToolDefName(nonToolLit); got != "" {
+		t.Fatalf("extractToolDefName(doctorCheck) = %q, want empty", got)
 	}
 
 	cmds := map[string]bool{}

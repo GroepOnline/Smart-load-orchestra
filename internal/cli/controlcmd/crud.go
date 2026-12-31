@@ -23,7 +23,6 @@ type resourceOps interface {
 }
 
 type resourceUpdateOps interface {
-	Get(ctx context.Context, client *controlsdk.Client, id string) (*http.Response, error)
 	Update(ctx context.Context, client *controlsdk.Client, id, ifMatch string, dryRun bool, body io.Reader) (*http.Response, error)
 }
 
@@ -33,13 +32,6 @@ type resourceCRUD struct {
 	basePath string
 	ops      resourceOps
 	upd      resourceUpdateOps
-}
-
-func (c resourceCRUD) doGet(ctx context.Context, client *controlsdk.Client, id string) (*http.Response, error) {
-	if c.ops != nil {
-		return c.ops.Get(ctx, client, id)
-	}
-	return c.upd.Get(ctx, client, id)
 }
 
 func (c resourceCRUD) doUpdate(ctx context.Context, client *controlsdk.Client, id, ifMatch string, dryRun bool, body io.Reader) (*http.Response, error) {
@@ -154,7 +146,7 @@ func (r *Runner) runUpdate(ctx context.Context, cfg resourceCRUD, args []string,
 	fs.SetOutput(stderr)
 	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
 	filePath := fs.StringP("file", "f", "", "path to JSON "+cfg.docLabel+" document, or '-' for stdin (required)")
-	ifMatch := fs.String("if-match", "", "expected revision ETag (auto-fetched when omitted)")
+	ifMatch := fs.String("if-match", "", "expected revision ETag, e.g. rev-1 (required)")
 	dryRun := fs.Bool("dry-run", false, "validate without persisting")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
@@ -172,15 +164,18 @@ func (r *Runner) runUpdate(ctx context.Context, cfg resourceCRUD, args []string,
 	if strings.TrimSpace(*filePath) == "" {
 		return fmt.Errorf("%s update requires --file", cfg.name)
 	}
+	if !fs.Changed("if-match") || strings.TrimSpace(*ifMatch) == "" {
+		return fmt.Errorf("%s update requires --if-match", cfg.name)
+	}
+	etag, err := normalizeIfMatch(*ifMatch)
+	if err != nil {
+		return err
+	}
 	payload, err := readJSONPayload(*filePath, cfg.name, stdin)
 	if err != nil {
 		return err
 	}
 	client, err := r.dialClient(*endpoint, *dryRun)
-	if err != nil {
-		return err
-	}
-	etag, err := r.resolveResourceETag(ctx, cfg, client, id, *ifMatch, fs.Changed("if-match"))
 	if err != nil {
 		return err
 	}
@@ -280,7 +275,7 @@ func (r *Runner) resolveResourceETag(ctx context.Context, cfg resourceCRUD, clie
 	if hasIfMatch {
 		return normalizeIfMatch(rawIfMatch)
 	}
-	res, err := cfg.doGet(ctx, client, id)
+	res, err := cfg.ops.Get(ctx, client, id)
 	if err != nil {
 		return "", err
 	}
