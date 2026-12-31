@@ -2,19 +2,16 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
-	"unicode/utf8"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/cli/systemaction"
 	"github.com/spf13/pflag"
 )
-
-const maxSystemActionReasonLen = 512
 
 func isSystemSubcommand(arg string) bool {
 	switch arg {
@@ -111,22 +108,11 @@ func parseSystemActionRequest(action string, args []string, stderr io.Writer) (s
 	fs.SetOutput(stderr)
 	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
 	idempotencyKey := fs.String("idempotency-key", "", "replay-safe Idempotency-Key header (randomly generated with replay hint when omitted)")
-	var (
-		ifMatch         *string
-		reason          *string
-		deadlineSeconds *int64
-		force           *bool
-	)
+	var ifMatch *string
 	if systemActionRequiresIfMatch(action) {
 		ifMatch = fs.String("if-match", "", "revision precondition, e.g. rev-3 (required)")
 	}
-	if action == "pause" || action == "drain" {
-		reason = fs.String("reason", "", "optional maintenance reason (max 512 characters)")
-	}
-	if action == "drain" {
-		deadlineSeconds = fs.Int64("deadline-seconds", 0, "optional drain deadline in seconds (0 for immediate expiry)")
-		force = fs.Bool("force", false, "force immediate drain")
-	}
+	actionFlags := systemaction.Register(fs, action)
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
 			return zero, errHelpShown
@@ -144,7 +130,7 @@ func parseSystemActionRequest(action string, args []string, stderr io.Writer) (s
 	if err != nil {
 		return zero, err
 	}
-	body, err := buildSystemActionBody(fs, reason, deadlineSeconds, force)
+	body, err := actionFlags.BuildBody()
 	if err != nil {
 		return zero, err
 	}
@@ -165,32 +151,6 @@ func parseSystemActionRequest(action string, args []string, stderr io.Writer) (s
 		ifMatch:        etag,
 		body:           body,
 	}, nil
-}
-
-func buildSystemActionBody(fs *pflag.FlagSet, reason *string, deadlineSeconds *int64, force *bool) ([]byte, error) {
-	payload := map[string]any{}
-	if reason != nil {
-		trimmed := strings.TrimSpace(*reason)
-		if utf8.RuneCountInString(trimmed) > maxSystemActionReasonLen {
-			return nil, fmt.Errorf("--reason must be at most %d characters", maxSystemActionReasonLen)
-		}
-		if trimmed != "" {
-			payload["reason"] = trimmed
-		}
-	}
-	if deadlineSeconds != nil && fs.Changed("deadline-seconds") {
-		if *deadlineSeconds < 0 {
-			return nil, fmt.Errorf("--deadline-seconds must be >= 0")
-		}
-		payload["deadline_seconds"] = *deadlineSeconds
-	}
-	if force != nil && fs.Changed("force") {
-		payload["force"] = *force
-	}
-	if len(payload) == 0 {
-		return nil, nil
-	}
-	return json.Marshal(payload)
 }
 
 func parseSystemActionIfMatch(action string, ifMatch *string) (string, error) {
