@@ -181,6 +181,13 @@ func (s *enrollmentService) Heartbeat(ctx context.Context, sysID, idemKey string
 // HeartbeatWithPSI validates the bound system and projects live capacity plus
 // optional Linux PSI telemetry into the pool system hash.
 func (s *enrollmentService) HeartbeatWithPSI(ctx context.Context, sysID, idemKey string, rawBody []byte, availableSlots int64, resources domain.Resources, psi *redisstore.HeartbeatPSI) (int, []byte, error) {
+	return s.svc.HeartbeatWithTelemetry(ctx, sysID, idemKey, rawBody, availableSlots, resources, psi, nil)
+}
+
+// HeartbeatWithTelemetry validates the bound system and projects live capacity,
+// optional Linux PSI telemetry, and optional cached OCI image digests into the
+// pool system hash.
+func (s *enrollmentService) HeartbeatWithTelemetry(ctx context.Context, sysID, idemKey string, rawBody []byte, availableSlots int64, resources domain.Resources, psi *redisstore.HeartbeatPSI, cachedImageDigests []string) (int, []byte, error) {
 	if availableSlots < 0 || resources.CPUMillis < 1 || resources.MemoryBytes < 1 {
 		return 0, nil, fmt.Errorf("%w: invalid heartbeat capacity", ErrUnprocessable)
 	}
@@ -199,7 +206,7 @@ func (s *enrollmentService) HeartbeatWithPSI(ctx context.Context, sysID, idemKey
 	if replay {
 		return rec.StatusCode, rec.Body, nil
 	}
-	if err := s.svc.deps.Store.ProjectHeartbeatWithPSI(ctx, sys.PoolID, sysID, sys.Status, availableSlots, resources, psi, s.svc.cfg.WritePin); err != nil {
+	if err := s.svc.deps.Store.ProjectHeartbeatWithTelemetry(ctx, sys.PoolID, sysID, sys.Status, availableSlots, resources, psi, cachedImageDigests, s.svc.cfg.WritePin); err != nil {
 		if errors.Is(err, redisstore.ErrBadInput) {
 			s.svc.abortIdem(ctx, "heartbeat/"+sysID, idemKey, rawBody)
 			return 0, nil, fmt.Errorf("%w: invalid heartbeat telemetry", ErrUnprocessable)

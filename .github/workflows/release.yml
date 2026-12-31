@@ -496,10 +496,18 @@ jobs:
           esac
 
   publish-oci-image:
-    name: Build and push multi-arch chef-relay OCI image
+    name: Build and push multi-arch ${{ matrix.service }} OCI image
     needs:
       - validate-and-build
       - publish-github-release
+    strategy:
+      fail-fast: false
+      matrix:
+        service:
+          - chef-server
+          - chef-relay
+          - chef-runner
+          - chef-bridge
     outputs:
       image_name: ${{ steps.oci_publish.outputs.image_name }}
       image_digest: ${{ steps.oci_publish.outputs.image_digest }}
@@ -538,9 +546,10 @@ jobs:
           go build -o "${RUNNER_TEMP}/bin/slo-tool" ./tools/cmd/slo-tool
           echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
 
-      - name: Build and push multi-arch chef-relay OCI image
+      - name: Build and push multi-arch OCI image
         id: oci_publish
         env:
+          SERVICE: ${{ matrix.service }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
@@ -550,24 +559,29 @@ jobs:
           LEGACY_RETRY: ${{ needs.validate-and-build.outputs.legacy_retry }}
         run: |
           set -euo pipefail
-          if [ -z "$TAG" ] || [ -z "$VERSION" ] || [ -z "$TARGET" ]; then
-            echo "missing release outputs (TAG, VERSION, TARGET must be non-empty)" >&2
+          if [ -z "$SERVICE" ] || [ -z "$TAG" ] || [ -z "$VERSION" ] || [ -z "$TARGET" ]; then
+            echo "missing release outputs (SERVICE, TAG, VERSION, TARGET must be non-empty)" >&2
             exit 1
           fi
+          dockerfile="Dockerfile.${SERVICE}"
           git checkout --detach "$TARGET"
           commit="$(git rev-parse HEAD)"
           if [ "$commit" != "$TARGET" ]; then
             echo "checked-out commit $commit does not match validated target $TARGET" >&2
             exit 1
           fi
+          if [ ! -f "$dockerfile" ]; then
+            echo "missing Dockerfile for ${SERVICE}: ${dockerfile}" >&2
+            exit 1
+          fi
           build_date="$(git show -s --format=%cI "$commit")"
           owner="$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
-          image="ghcr.io/${owner}/chef-relay"
-          echo "Publishing OCI image for ${TAG} (version ${VERSION}, commit ${commit})"
+          image="ghcr.io/${owner}/${SERVICE}"
+          echo "Publishing OCI image ${image} for ${TAG} (version ${VERSION}, commit ${commit})"
 
           DOCKER_CONFIG="$(mktemp -d "${RUNNER_TEMP:-/tmp}/docker-config.XXXXXX")"
           export DOCKER_CONFIG
-          builder="chef-relay-builder-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          builder="${SERVICE}-builder-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           cleanup() {
             docker buildx rm -f "$builder" >/dev/null 2>&1 || true
             docker logout ghcr.io >/dev/null 2>&1 || true
@@ -601,6 +615,21 @@ jobs:
           done
           tags_list="$(git tag -l 'v*')"
           is_highest_stable="$(printf '%s\n' "$tags_list" | slo-tool highest-stable --version "$VERSION")"
+          write_digest_record() {
+            local digest="$1"
+            local built_flag="$2"
+            mkdir -p "${RUNNER_TEMP}/oci-digests"
+            jq -n \
+              --arg service "$SERVICE" \
+              --arg image_name "$image" \
+              --arg image_digest "$digest" \
+              --argjson built "$built_flag" \
+              --arg tag "$TAG" \
+              --arg version "$VERSION" \
+              --arg target_sha "$TARGET" \
+              '{service:$service,image_name:$image_name,image_digest:$image_digest,built:$built,tag:$tag,version:$version,target_sha:$target_sha}' \
+              > "${RUNNER_TEMP}/oci-digests/${SERVICE}.json"
+          }
           if [ "${#existing_version_tags[@]}" -gt 0 ]; then
             src_tag=""
             src_digest=""
@@ -656,6 +685,7 @@ jobs:
             if [ "${#mirror_tags[@]}" -gt 0 ]; then
               docker buildx imagetools create "${mirror_tags[@]}" "$src_ref"
             fi
+            write_digest_record "$src_digest" false
             {
               echo "image_name=${image}"
               echo "image_digest=${src_digest}"
@@ -671,10 +701,10 @@ jobs:
           if [ "$is_highest_stable" = 1 ]; then
             tags+=(-t "${image}:latest")
           fi
-          metadata_file="${RUNNER_TEMP}/chef-relay-build-metadata.json"
+          metadata_file="${RUNNER_TEMP}/${SERVICE}-build-metadata.json"
           docker buildx build \
             --platform linux/amd64,linux/arm64 \
-            --file Dockerfile.chef-relay \
+            --file "$dockerfile" \
             --build-arg "VERSION=${VERSION}" \
             --build-arg "COMMIT=${commit}" \
             --build-arg "BUILD_DATE=${build_date}" \
@@ -685,13 +715,14 @@ jobs:
             --push \
             .
           image_digest="$(slo-tool extract-image-digest --metadata-file "$metadata_file")"
+          write_digest_record "$image_digest" true
           {
             echo "image_name=${image}"
             echo "image_digest=${image_digest}"
             echo "built=true"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Attest chef-relay OCI image
+      - name: Attest OCI image
         if: steps.oci_publish.outputs.built == 'true'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -701,6 +732,7 @@ jobs:
       - name: Write legacy OCI target-source receipt
         if: needs.validate-and-build.outputs.legacy_retry == 'true' && steps.oci_publish.outputs.built == 'true'
         env:
+          SERVICE: ${{ matrix.service }}
           TAG: ${{ needs.validate-and-build.outputs.tag }}
           TARGET: ${{ needs.validate-and-build.outputs.target }}
           IMAGE_NAME: ${{ steps.oci_publish.outputs.image_name }}
@@ -711,8 +743,12 @@ jobs:
           RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
           set -euo pipefail
+          receipt_file="${RUNNER_TEMP}/OCI_TARGET_SOURCE_RECEIPT_${SERVICE}.json"
+          if [ "$SERVICE" = "chef-relay" ]; then
+            receipt_file="${RUNNER_TEMP}/OCI_TARGET_SOURCE_RECEIPT.json"
+          fi
           slo-tool write-target-source-receipt \
-            --output "${RUNNER_TEMP}/OCI_TARGET_SOURCE_RECEIPT.json" \
+            --output "$receipt_file" \
             --repo "$GITHUB_REPOSITORY" \
             --tag "$TAG" \
             --target-sha "$TARGET" \
@@ -721,12 +757,13 @@ jobs:
             --run-id "$RUN_ID" \
             --run-attempt "$RUN_ATTEMPT" \
             --subject "${IMAGE_NAME}=${IMAGE_DIGEST}"
+          echo "receipt_file=${receipt_file}" >> "$GITHUB_ENV"
 
       - name: Attest legacy OCI target-source receipt
         if: needs.validate-and-build.outputs.legacy_retry == 'true' && steps.oci_publish.outputs.built == 'true'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: ${{ runner.temp }}/OCI_TARGET_SOURCE_RECEIPT.json
+          subject-path: ${{ env.receipt_file }}
 
       - name: Upload legacy OCI target-source receipt
         if: needs.validate-and-build.outputs.legacy_retry == 'true' && steps.oci_publish.outputs.built == 'true'
@@ -735,9 +772,9 @@ jobs:
           TAG: ${{ needs.validate-and-build.outputs.tag }}
         run: |
           set -euo pipefail
-          gh release upload "$TAG" "${RUNNER_TEMP}/OCI_TARGET_SOURCE_RECEIPT.json" --clobber
+          gh release upload "$TAG" "$receipt_file" --clobber
 
-      - name: Verify chef-relay OCI attestation
+      - name: Verify OCI attestation
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.validate-and-build.outputs.tag }}
@@ -751,7 +788,7 @@ jobs:
           signer_workflow="${GITHUB_REPOSITORY}/.github/workflows/release.yml"
           if [ "$LEGACY_RETRY" = "true" ]; then
             if [ "$BUILT" = "true" ]; then
-              gh attestation verify "${RUNNER_TEMP}/OCI_TARGET_SOURCE_RECEIPT.json" \
+              gh attestation verify "$receipt_file" \
                 --repo "$GITHUB_REPOSITORY" \
                 --signer-workflow "$signer_workflow" \
                 --source-ref "refs/heads/main"
@@ -767,7 +804,7 @@ jobs:
                 --signer-workflow "$signer_workflow" \
                 --source-sha "$TARGET" \
                 --tag "$TAG" \
-                --legacy-receipt "${RUNNER_TEMP}/OCI_TARGET_SOURCE_RECEIPT.json"
+                --legacy-receipt "$receipt_file"
             else
               slo-tool check-attestations \
                 --repo "$GITHUB_REPOSITORY" \
@@ -789,15 +826,25 @@ jobs:
               --source-sha "$TARGET"
           fi
 
+      - name: Upload OCI image digest record
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: oci-digest-${{ matrix.service }}
+          path: ${{ runner.temp }}/oci-digests/${{ matrix.service }}.json
+          if-no-files-found: error
+          retention-days: 14
+
   stage-m4-release:
-    name: Stage verified M4 release handoff
+    name: Deploy and verify staging release
     needs:
       - validate-and-build
       - publish-github-release
       - publish-oci-image
     if: needs.validate-and-build.outputs.milestone_profile == 'm4'
+    outputs:
+      staging_verified: ${{ steps.staging_deploy.outputs.staging_verified }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       attestations: read
       contents: read
@@ -823,56 +870,180 @@ jobs:
           go build -o "${RUNNER_TEMP}/bin/slo-tool" ./tools/cmd/slo-tool
           echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
 
-      - name: Verify published M4 release and emit staging handoff
+      - name: Download published OCI digest records
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: oci-digest-*
+          merge-multiple: true
+          path: dist-staging/oci-digests
+
+      - name: Assemble manifest and execute staging blue-green rollout
+        id: staging_deploy
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_ACTOR: ${{ github.actor }}
-          GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
           TAG: ${{ needs.validate-and-build.outputs.tag }}
           VERSION: ${{ needs.validate-and-build.outputs.version }}
           TARGET: ${{ needs.validate-and-build.outputs.target }}
           LEGACY_RETRY: ${{ needs.validate-and-build.outputs.legacy_retry }}
-          OCI_IMAGE: ${{ needs.publish-oci-image.outputs.image_name }}
-          OCI_DIGEST: ${{ needs.publish-oci-image.outputs.image_digest }}
-          RUN_ID: ${{ github.run_id }}
-          RUN_ATTEMPT: ${{ github.run_attempt }}
+          STAGING_SSH_TARGET: ${{ vars.STAGING_DEPLOY_TARGET }}
+          STAGING_PROBE_HOST: ${{ vars.STAGING_PROBE_HOST }}
+          STAGING_LIVE_PROBE_URL: ${{ vars.STAGING_LIVE_PROBE_URL }}
         run: |
           set -euo pipefail
-          if [ -z "$TAG" ] || [ -z "$VERSION" ] || [ -z "$TARGET" ] || [ -z "$OCI_IMAGE" ] || [ -z "$OCI_DIGEST" ]; then
-            echo "missing upstream publish outputs for M4 staging handoff" >&2
+          if [ -z "$TAG" ] || [ -z "$VERSION" ] || [ -z "$TARGET" ]; then
+            echo "missing upstream publish outputs for staging rollout" >&2
             exit 1
           fi
-          owner="$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
-          image_version="${VERSION/+/_}"
-          handoff_args=(
-            --output "dist-staging/m4-staging-handoff.json"
-            --repo "$GITHUB_REPOSITORY"
-            --tag "$TAG"
-            --version "$VERSION"
-            --owner "$owner"
-            --image-version "$image_version"
-            --source-sha "$TARGET"
-            --oci-image "$OCI_IMAGE"
-            --expected-oci-digest "$OCI_DIGEST"
+          manifest="dist-staging/oci-images-manifest.json"
+          slo-tool deploy assemble-manifest \
+            --input-dir dist-staging/oci-digests \
+            --output "$manifest" \
+            --repo "$GITHUB_REPOSITORY" \
+            --tag "$TAG" \
+            --version "$VERSION" \
+            --target-sha "$TARGET"
+
+          verify_args=(
+            --manifest "$manifest"
             --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release.yml"
-            --handoff-run-id "$RUN_ID"
-            --handoff-run-attempt "$RUN_ATTEMPT"
+          )
+          rollout_args=(
+            --repo-root .
+            --manifest "$manifest"
+            --env staging
+            --dispatch-mode shadow
+            --output dist-staging/staging-verification.json
+            --summary-file "$GITHUB_STEP_SUMMARY"
+            --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release.yml"
           )
           if [ "$LEGACY_RETRY" = "true" ]; then
-            handoff_args+=(--provenance-mode "legacy-default-branch-receipt" --allow-legacy-receipt)
-          else
-            handoff_args+=(--provenance-mode "immutable-tag-ref")
+            verify_args+=(--allow-legacy-receipt)
+            rollout_args+=(--allow-legacy-receipt)
           fi
-          slo-tool write-m4-staging-handoff "${handoff_args[@]}"
-          echo "Emitted M4 staging handoff artifact (handoff_only_not_applied; production_admission=false) for ${TAG} (${TARGET}) from handoff run ${RUN_ID} attempt ${RUN_ATTEMPT}"
+          slo-tool deploy verify-images "${verify_args[@]}"
 
-      - name: Upload M4 staging handoff artifact
+          staging_report="dist-staging/staging-verification.json"
+          if [ -n "$STAGING_SSH_TARGET" ]; then
+            rollout_args+=(--ssh-target "$STAGING_SSH_TARGET")
+            if [ -n "$STAGING_PROBE_HOST" ]; then
+              rollout_args+=(--probe-host "$STAGING_PROBE_HOST")
+            fi
+            if [ -n "$STAGING_LIVE_PROBE_URL" ]; then
+              rollout_args+=(--live-probe-url "$STAGING_LIVE_PROBE_URL")
+            fi
+            slo-tool deploy rollout "${rollout_args[@]}"
+            slo-tool deploy verify-staging \
+              --manifest "$manifest" \
+              --staging-report "$staging_report"
+            echo "staging_verified=true" >> "$GITHUB_OUTPUT"
+          else
+            rollout_args+=(--dry-run)
+            slo-tool deploy rollout "${rollout_args[@]}"
+            echo "STAGING_DEPLOY_TARGET is not configured; emitted dry-run staging plan only (staging_verified=false)"
+            echo "staging_verified=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload verified OCI manifest and staging report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: m4-staging-handoff
-          path: dist-staging/m4-staging-handoff.json
+          name: m4-staging-verification
+          path: |
+            dist-staging/oci-images-manifest.json
+            dist-staging/staging-verification.json
           if-no-files-found: error
           retention-days: 14
+
+  promote-production:
+    name: Promote verified release to production
+    needs:
+      - validate-and-build
+      - publish-github-release
+      - publish-oci-image
+      - stage-m4-release
+    if: needs.validate-and-build.outputs.milestone_profile == 'm4' && needs.stage-m4-release.outputs.staging_verified == 'true'
+    environment: production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      attestations: read
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Ensure GitHub CLI
+        run: bash tools/ensure-gh.sh
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          cache: false
+          go-version-file: go.mod
+
+      - name: Build slo-tool
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/bin"
+          go build -o "${RUNNER_TEMP}/bin/slo-tool" ./tools/cmd/slo-tool
+          echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
+
+      - name: Download staging verification and OCI manifest
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: m4-staging-verification
+          path: dist-staging
+
+      - name: Promote attested images to production
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_ACTOR: ${{ github.actor }}
+          LEGACY_RETRY: ${{ needs.validate-and-build.outputs.legacy_retry }}
+          PROD_SSH_TARGET: ${{ vars.PRODUCTION_DEPLOY_TARGET }}
+          PROD_PROBE_HOST: ${{ vars.PRODUCTION_PROBE_HOST }}
+          PROD_LIVE_PROBE_URL: ${{ vars.PRODUCTION_LIVE_PROBE_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "$PROD_SSH_TARGET" ]; then
+            echo "PRODUCTION_DEPLOY_TARGET is not configured; refusing production admission without a live target (production_admission=false)" >&2
+            exit 1
+          fi
+          prod_report="dist-production/production-admission.json"
+          promote_args=(
+            --repo-root .
+            --manifest dist-staging/oci-images-manifest.json
+            --staging-report dist-staging/staging-verification.json
+            --env production
+            --dispatch-mode active
+            --ssh-target "$PROD_SSH_TARGET"
+            --output "$prod_report"
+            --summary-file "$GITHUB_STEP_SUMMARY"
+            --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release.yml"
+          )
+          if [ "$LEGACY_RETRY" = "true" ]; then
+            promote_args+=(--allow-legacy-receipt)
+          fi
+          if [ -n "$PROD_PROBE_HOST" ]; then
+            promote_args+=(--probe-host "$PROD_PROBE_HOST")
+          fi
+          if [ -n "$PROD_LIVE_PROBE_URL" ]; then
+            promote_args+=(--live-probe-url "$PROD_LIVE_PROBE_URL")
+          fi
+          slo-tool deploy promote "${promote_args[@]}"
+          slo-tool deploy verify-production \
+            --manifest dist-staging/oci-images-manifest.json \
+            --report "$prod_report"
+          echo "Production promotion verified (production_admission=true)"
+
+      - name: Upload production admission evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: m4-production-admission
+          path: dist-production/production-admission.json
+          if-no-files-found: error
+          retention-days: 30
 
   publish-sdks:
     name: Publish Orchestra SDKs

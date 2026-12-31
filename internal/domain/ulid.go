@@ -55,11 +55,14 @@ func NewULID(ms int64, entropy [ulidEntropyLen]byte) (ULID, error) {
 	return u, nil
 }
 
+func (u ULID) timestampMs() int64 {
+	return int64(u[0])<<40 | int64(u[1])<<32 | int64(u[2])<<24 |
+		int64(u[3])<<16 | int64(u[4])<<8 | int64(u[5])
+}
+
 // Time extracts the millisecond timestamp as a UTC time.
 func (u ULID) Time() time.Time {
-	ms := int64(u[0])<<40 | int64(u[1])<<32 | int64(u[2])<<24 |
-		int64(u[3])<<16 | int64(u[4])<<8 | int64(u[5])
-	return time.UnixMilli(ms).UTC()
+	return time.UnixMilli(u.timestampMs()).UTC()
 }
 
 // String encodes the ULID as 26 Crockford base32 characters.
