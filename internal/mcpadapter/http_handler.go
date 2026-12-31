@@ -31,6 +31,7 @@ type HTTPConfig struct {
 	TelemetryRequestFn  RequestFunc
 	Scopes              authz.ScopePolicy
 	ResourceMetadataURL string
+	CORS                CORSConfig
 	MaxRequestBytes     int64
 	MaxResponseBytes    int64
 }
@@ -45,6 +46,7 @@ type HTTPHandler struct {
 	telemetryRequestFn RequestFunc
 	allControlScopes   []string
 	resourceMetaURL    string
+	cors               corsPolicy
 	maxRequestBytes    int64
 	maxResponseBytes   int64
 }
@@ -59,6 +61,10 @@ func NewHTTPHandler(cfg HTTPConfig) (*HTTPHandler, error) {
 	}
 	if cfg.ControlHandler == nil {
 		return nil, errors.New("mcpadapter: control handler is required")
+	}
+	cors, err := newCORSPolicy(cfg.CORS)
+	if err != nil {
+		return nil, err
 	}
 	maxReq := cfg.MaxRequestBytes
 	if maxReq <= 0 {
@@ -76,20 +82,27 @@ func NewHTTPHandler(cfg HTTPConfig) (*HTTPHandler, error) {
 		telemetryRequestFn: cfg.TelemetryRequestFn,
 		allControlScopes:   collectAllScopes(cfg.Scopes),
 		resourceMetaURL:    strings.TrimSpace(cfg.ResourceMetadataURL),
+		cors:               cors,
 		maxRequestBytes:    maxReq,
 		maxResponseBytes:   maxResp,
 	}, nil
 }
 
-// ServeHTTP handles POST /mcp requests.
+// ServeHTTP handles POST and CORS preflight OPTIONS /mcp requests.
 func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	headers := w.Header()
 	headers.Set("Cache-Control", "no-store")
 	headers.Set("X-Content-Type-Options", "nosniff")
 	headers.Set("Referrer-Policy", "no-referrer")
 
+	if r.Method == http.MethodOptions {
+		h.cors.handlePreflight(w, r)
+		return
+	}
+	h.cors.applyResponseHeaders(w, r)
+
 	if r.Method != http.MethodPost {
-		headers.Set("Allow", http.MethodPost)
+		headers.Set("Allow", corsAllowMethods)
 		problem.WriteForRequest(w, r, problem.Problem{
 			Status: http.StatusMethodNotAllowed,
 			Title:  http.StatusText(http.StatusMethodNotAllowed),

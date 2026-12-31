@@ -119,3 +119,81 @@ func TestMountPlanesControlMCPOnlyWhenControlActive(t *testing.T) {
 		}
 	})
 }
+
+func TestMountPlanesControlMCPCORSAndEnvOverride(t *testing.T) {
+	cfg, err := loadControlPlaneFile(filepath.Join("..", "..", "configs", "control-plane.json"))
+	if err != nil {
+		t.Fatalf("loadControlPlaneFile: %v", err)
+	}
+	baseHandlers := func() planeHandlers {
+		return planeHandlers{
+			control:       http.NewServeMux(),
+			controlScoped: http.NewServeMux(),
+			controlMCPAuth: auth.AuthenticatorFunc(func(_ context.Context, _ *http.Request, _ string) (*auth.Principal, error) {
+				return nil, auth.ErrToken
+			}),
+			controlMCPCORS:  cfg.MCP.CORS,
+			controlScopes:   cfg.Scopes,
+			controlAudience: cfg.Auth.Audience,
+		}
+	}
+
+	t.Run("env override enables allowlisted preflight and 401 exposed headers", func(t *testing.T) {
+		t.Setenv("CHEF_MCP_CORS_ALLOWED_ORIGINS", "https://inspector.example.com, http://localhost:6274")
+		h := baseHandlers()
+		if err := attachControlMCPHandler(&h); err != nil {
+			t.Fatalf("attachControlMCPHandler: %v", err)
+		}
+		mux := http.NewServeMux()
+		if err := mountPlanes(mux, []string{"control"}, h); err != nil {
+			t.Fatalf("mountPlanes: %v", err)
+		}
+
+		optReq := httptest.NewRequest(http.MethodOptions, "/mcp", nil)
+		optReq.Header.Set("Origin", "http://localhost:6274")
+		optRec := httptest.NewRecorder()
+		mux.ServeHTTP(optRec, optReq)
+		if optRec.Code != http.StatusNoContent {
+			t.Fatalf("OPTIONS /mcp status = %d, want 204", optRec.Code)
+		}
+		if got := optRec.Header().Get("Access-Control-Allow-Origin"); got != "http://localhost:6274" {
+			t.Fatalf("Access-Control-Allow-Origin = %q, want http://localhost:6274", got)
+		}
+		if got := optRec.Header().Get("Access-Control-Allow-Credentials"); got != "" {
+			t.Fatalf("Access-Control-Allow-Credentials = %q, want empty", got)
+		}
+
+		badOptReq := httptest.NewRequest(http.MethodOptions, "/mcp", nil)
+		badOptReq.Header.Set("Origin", "https://evil.example.com")
+		badOptRec := httptest.NewRecorder()
+		mux.ServeHTTP(badOptRec, badOptReq)
+		if badOptRec.Code != http.StatusForbidden {
+			t.Fatalf("unlisted OPTIONS /mcp status = %d, want 403", badOptRec.Code)
+		}
+		if got := badOptRec.Header().Get("Access-Control-Allow-Origin"); got != "" {
+			t.Fatalf("unlisted Access-Control-Allow-Origin = %q, want empty", got)
+		}
+
+		postReq := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{}`))
+		postReq.Header.Set("Origin", "https://inspector.example.com")
+		postRec := httptest.NewRecorder()
+		mux.ServeHTTP(postRec, postReq)
+		if postRec.Code != http.StatusUnauthorized {
+			t.Fatalf("unauth POST /mcp status = %d, want 401", postRec.Code)
+		}
+		expose := postRec.Header().Get("Access-Control-Expose-Headers")
+		for _, hdr := range []string{"WWW-Authenticate", "DPoP-Nonce", "Mcp-Session-Id", "Retry-After"} {
+			if !strings.Contains(expose, hdr) {
+				t.Fatalf("Access-Control-Expose-Headers = %q, missing %q", expose, hdr)
+			}
+		}
+	})
+
+	t.Run("invalid env override fails startup", func(t *testing.T) {
+		t.Setenv("CHEF_MCP_CORS_ALLOWED_ORIGINS", "*")
+		h := baseHandlers()
+		if err := attachControlMCPHandler(&h); err == nil || !strings.Contains(err.Error(), "CHEF_MCP_CORS_ALLOWED_ORIGINS") {
+			t.Fatalf("attachControlMCPHandler error = %v, want CHEF_MCP_CORS_ALLOWED_ORIGINS validation error", err)
+		}
+	})
+}
