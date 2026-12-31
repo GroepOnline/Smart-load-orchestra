@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
@@ -109,12 +110,16 @@ func (s *systemService) DeleteSystem(ctx context.Context, id string, opts Mutate
 	}, guard)
 }
 
-func (s *systemService) transitionSystem(ctx context.Context, opts MutateOptions, id string, event domain.SystemEvent) (AcceptedResult, error) {
+func (s *systemService) transitionSystem(ctx context.Context, opts MutateOptions, id string, event domain.SystemEvent, actionOpts ...SystemActionOptions) (AcceptedResult, error) {
 	var zero AcceptedResult
 	if err := domain.ValidateEntityID(domain.KindSystem, id); err != nil {
 		return zero, badRequest(err.Error(), err)
 	}
-	requiredRev, reqPayload, err := systemTransitionRequest(id, event, opts)
+	action, err := normalizeSystemActionOptions(event, actionOpts)
+	if err != nil {
+		return zero, err
+	}
+	requiredRev, reqPayload, err := systemTransitionRequest(id, event, opts, action)
 	if err != nil {
 		return zero, err
 	}
@@ -126,7 +131,7 @@ func (s *systemService) transitionSystem(ctx context.Context, opts MutateOptions
 	sagaToken := id + "#rev:" + strconv.FormatInt(preRev, 10)
 	res, err := runIdempotent(ctx, s.svc, opts, "system:"+string(event), id, reqPayload, sagaToken, "",
 		func(ctx context.Context, assignedID string, recovering bool) (idemOutcome[AcceptedResult], error) {
-			return s.svc.executeSystemTransition(ctx, opts, id, assignedID, event, expectedStatus, requiredRev, recovering)
+			return s.svc.executeSystemTransition(ctx, opts, id, assignedID, event, expectedStatus, requiredRev, action, recovering)
 		})
 	if err != nil {
 		return zero, err
@@ -134,8 +139,17 @@ func (s *systemService) transitionSystem(ctx context.Context, opts MutateOptions
 	return res.Value, nil
 }
 
-func systemTransitionRequest(id string, event domain.SystemEvent, opts MutateOptions) (int64, map[string]string, error) {
-	reqPayload := map[string]string{"id": id, "event": string(event)}
+func systemTransitionRequest(id string, event domain.SystemEvent, opts MutateOptions, action normalizedSystemAction) (int64, map[string]any, error) {
+	reqPayload := map[string]any{"id": id, "event": string(event)}
+	if action.reason != "" {
+		reqPayload["reason"] = action.reason
+	}
+	if action.deadlineSeconds != nil {
+		reqPayload["deadline_seconds"] = *action.deadlineSeconds
+	}
+	if action.force != nil {
+		reqPayload["force"] = *action.force
+	}
 	if event == domain.SystemApprove || event == domain.SystemReject {
 		pre, err := parsePrecondition(opts.Precondition, false)
 		if err != nil {
@@ -150,7 +164,7 @@ func systemTransitionRequest(id string, event domain.SystemEvent, opts MutateOpt
 	return 0, reqPayload, nil
 }
 
-func (s *systemService) executeSystemTransition(ctx context.Context, opts MutateOptions, id, sagaToken string, event domain.SystemEvent, expectedStatus domain.SystemStatus, requiredRev int64, recovering bool) (idemOutcome[AcceptedResult], error) {
+func (s *systemService) executeSystemTransition(ctx context.Context, opts MutateOptions, id, sagaToken string, event domain.SystemEvent, expectedStatus domain.SystemStatus, requiredRev int64, action normalizedSystemAction, recovering bool) (idemOutcome[AcceptedResult], error) {
 	var out idemOutcome[AcceptedResult]
 	if recovering {
 		recovered, ok, err := s.svc.recoverSystemTransition(ctx, opts, id, sagaToken, event, expectedStatus, requiredRev)
@@ -168,8 +182,10 @@ func (s *systemService) executeSystemTransition(ctx context.Context, opts Mutate
 	if err := sys.Apply(event); err != nil {
 		return out, translateError(err)
 	}
+	now := s.svc.nowUTC()
+	applySystemActionMetadata(&sys, event, action, now)
 	sys.Revision = curRev + 1
-	sys.UpdatedAt = s.svc.nowUTC()
+	sys.UpdatedAt = now
 	raw, err := json.Marshal(sys)
 	if err != nil {
 		return out, err
@@ -197,6 +213,15 @@ func (s *systemService) executeSystemTransition(ctx context.Context, opts Mutate
 
 func systemTransitionEventData(event domain.SystemEvent, sys domain.System, opts MutateOptions, requiredRev int64) map[string]any {
 	data := map[string]any{"id": sys.ID, "status": string(sys.Status)}
+	if sys.MaintenanceReason != nil {
+		data["maintenance_reason"] = *sys.MaintenanceReason
+	}
+	if sys.DrainDeadlineAt != nil {
+		data["drain_deadline_at"] = sys.DrainDeadlineAt.UTC().Format(time.RFC3339Nano)
+	}
+	if sys.DrainForce != nil {
+		data["drain_force"] = *sys.DrainForce
+	}
 	if event != domain.SystemApprove && event != domain.SystemReject {
 		return data
 	}
@@ -278,8 +303,8 @@ func (s *systemService) RejectSystem(ctx context.Context, opts MutateOptions, id
 }
 
 // PauseSystem transitions an online System to paused.
-func (s *systemService) PauseSystem(ctx context.Context, opts MutateOptions, id string) (AcceptedResult, error) {
-	return s.svc.transitionSystem(ctx, opts, id, domain.SystemPause)
+func (s *systemService) PauseSystem(ctx context.Context, opts MutateOptions, id string, actionOpts ...SystemActionOptions) (AcceptedResult, error) {
+	return s.svc.transitionSystem(ctx, opts, id, domain.SystemPause, actionOpts...)
 }
 
 // ResumeSystem transitions a paused System back to online.
@@ -288,8 +313,8 @@ func (s *systemService) ResumeSystem(ctx context.Context, opts MutateOptions, id
 }
 
 // DrainSystem transitions a System to draining.
-func (s *systemService) DrainSystem(ctx context.Context, opts MutateOptions, id string) (AcceptedResult, error) {
-	return s.svc.transitionSystem(ctx, opts, id, domain.SystemDrain)
+func (s *systemService) DrainSystem(ctx context.Context, opts MutateOptions, id string, actionOpts ...SystemActionOptions) (AcceptedResult, error) {
+	return s.svc.transitionSystem(ctx, opts, id, domain.SystemDrain, actionOpts...)
 }
 
 func (s *systemService) notifySystemDraining(ctx context.Context, sys domain.System) {

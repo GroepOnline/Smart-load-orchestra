@@ -2,15 +2,19 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/spf13/pflag"
 )
+
+const maxSystemActionReasonLen = 512
 
 func isSystemSubcommand(arg string) bool {
 	switch arg {
@@ -23,7 +27,7 @@ func isSystemSubcommand(arg string) bool {
 
 func systemFlagTakesValue(flag string) bool {
 	switch flag {
-	case "--endpoint", "--cursor", "--idempotency-key", "--if-match":
+	case "--endpoint", "--cursor", "--idempotency-key", "--if-match", "--reason", "--deadline-seconds":
 		return true
 	default:
 		return false
@@ -38,9 +42,9 @@ func systemUsage(w io.Writer) {
 	_, _ = fmt.Fprint(w, `Usage:
   chef-cli system <systemId> [--endpoint <url>]
   chef-cli system list [--cursor <cursor>] [--endpoint <url>]
-  chef-cli system pause <systemId> [--idempotency-key <key>] [--endpoint <url>]
+  chef-cli system pause <systemId> [--reason <text>] [--idempotency-key <key>] [--endpoint <url>]
   chef-cli system resume <systemId> [--idempotency-key <key>] [--endpoint <url>]
-  chef-cli system drain <systemId> [--idempotency-key <key>] [--endpoint <url>]
+  chef-cli system drain <systemId> [--reason <text>] [--deadline-seconds <sec>] [--force] [--idempotency-key <key>] [--endpoint <url>]
   chef-cli system test <systemId> [--idempotency-key <key>] [--endpoint <url>]
   chef-cli system approve <systemId> --if-match <rev> [--idempotency-key <key>] [--endpoint <url>]
   chef-cli system reject <systemId> --if-match <rev> [--idempotency-key <key>] [--endpoint <url>]
@@ -98,6 +102,7 @@ type systemActionRequest struct {
 	idempotencyKey string
 	generatedKey   bool
 	ifMatch        string
+	body           []byte
 }
 
 func parseSystemActionRequest(action string, args []string, stderr io.Writer) (systemActionRequest, error) {
@@ -106,9 +111,21 @@ func parseSystemActionRequest(action string, args []string, stderr io.Writer) (s
 	fs.SetOutput(stderr)
 	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
 	idempotencyKey := fs.String("idempotency-key", "", "replay-safe Idempotency-Key header (randomly generated with replay hint when omitted)")
-	var ifMatch *string
+	var (
+		ifMatch         *string
+		reason          *string
+		deadlineSeconds *int64
+		force           *bool
+	)
 	if systemActionRequiresIfMatch(action) {
 		ifMatch = fs.String("if-match", "", "revision precondition, e.g. rev-3 (required)")
+	}
+	if action == "pause" || action == "drain" {
+		reason = fs.String("reason", "", "optional maintenance reason (max 512 characters)")
+	}
+	if action == "drain" {
+		deadlineSeconds = fs.Int64("deadline-seconds", 0, "optional drain deadline in seconds (0 for immediate expiry)")
+		force = fs.Bool("force", false, "force immediate drain")
 	}
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
@@ -127,6 +144,10 @@ func parseSystemActionRequest(action string, args []string, stderr io.Writer) (s
 	if err != nil {
 		return zero, err
 	}
+	body, err := buildSystemActionBody(fs, reason, deadlineSeconds, force)
+	if err != nil {
+		return zero, err
+	}
 	explicitKey := fs.Changed("idempotency-key")
 	key, err := resolveIdempotencyKey(action, id, false, *idempotencyKey, explicitKey)
 	if err != nil {
@@ -142,7 +163,34 @@ func parseSystemActionRequest(action string, args []string, stderr io.Writer) (s
 		idempotencyKey: key,
 		generatedKey:   !explicitKey,
 		ifMatch:        etag,
+		body:           body,
 	}, nil
+}
+
+func buildSystemActionBody(fs *pflag.FlagSet, reason *string, deadlineSeconds *int64, force *bool) ([]byte, error) {
+	payload := map[string]any{}
+	if reason != nil {
+		trimmed := strings.TrimSpace(*reason)
+		if utf8.RuneCountInString(trimmed) > maxSystemActionReasonLen {
+			return nil, fmt.Errorf("--reason must be at most %d characters", maxSystemActionReasonLen)
+		}
+		if trimmed != "" {
+			payload["reason"] = trimmed
+		}
+	}
+	if deadlineSeconds != nil && fs.Changed("deadline-seconds") {
+		if *deadlineSeconds < 0 {
+			return nil, fmt.Errorf("--deadline-seconds must be >= 0")
+		}
+		payload["deadline_seconds"] = *deadlineSeconds
+	}
+	if force != nil && fs.Changed("force") {
+		payload["force"] = *force
+	}
+	if len(payload) == 0 {
+		return nil, nil
+	}
+	return json.Marshal(payload)
 }
 
 func parseSystemActionIfMatch(action string, ifMatch *string) (string, error) {
@@ -195,7 +243,7 @@ func systemActionCmd(ctx context.Context, action string, args []string, stdout, 
 	if req.ifMatch != "" {
 		hdr.Set("If-Match", req.ifMatch)
 	}
-	res, err := apiDo(ctx, http.MethodPost, req.endpoint+req.path, nil, hdr, false)
+	res, err := apiDo(ctx, http.MethodPost, req.endpoint+req.path, req.body, hdr, false)
 	if err != nil {
 		return withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey, false)
 	}
