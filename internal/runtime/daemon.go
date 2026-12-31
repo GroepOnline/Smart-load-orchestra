@@ -214,6 +214,17 @@ func (d *Daemon) dispatchOfferStream(intakeCtx, attemptCtx context.Context, wg *
 		return
 	}
 	sem := make(chan struct{}, totalSlots)
+	intake := newOfferIntakeQueue(offerIntakeCapacity(totalSlots))
+	dispatchDone := make(chan struct{})
+	go func() {
+		defer close(dispatchDone)
+		d.runOfferDispatcher(waitCtx, intakeCtx, attemptCtx, cancelWait, sem, intake, wg)
+	}()
+	defer func() {
+		cancelWait()
+		<-dispatchDone
+	}()
+
 	backoff := d.initialBackoff()
 	maxDelay := d.maxBackoff()
 
@@ -230,7 +241,7 @@ func (d *Daemon) dispatchOfferStream(intakeCtx, attemptCtx context.Context, wg *
 			backoff = nextBackoff(backoff, maxDelay)
 			continue
 		}
-		receivedFrame, connErr := d.pumpOfferConn(waitCtx, intakeCtx, attemptCtx, cancelWait, conn, sem, wg)
+		receivedFrame, connErr := d.pumpOfferConn(waitCtx, intakeCtx, attemptCtx, cancelWait, conn, intake)
 		_ = conn.CloseNow()
 		if receivedFrame {
 			backoff = d.initialBackoff()
@@ -252,8 +263,7 @@ func (d *Daemon) pumpOfferConn(
 	waitCtx, intakeCtx, attemptCtx context.Context,
 	cancelWait context.CancelFunc,
 	conn *websocket.Conn,
-	sem chan struct{},
-	wg *sync.WaitGroup,
+	intake *offerIntakeQueue,
 ) (bool, error) {
 	receivedFrame := false
 	for {
@@ -277,41 +287,14 @@ func (d *Daemon) pumpOfferConn(
 			return receivedFrame, nil
 		case "cancel":
 			_ = WriteNodeAck(waitCtx, conn, frame.Sequence, frame.Type, d.initialBackoff())
-			d.signalInFlightCancel(frame.AttemptID)
+			d.cancelAttempt(intake, frame.AttemptID)
 			continue
 		case "offer":
-			if !d.dispatchOfferFrame(waitCtx, intakeCtx, attemptCtx, cancelWait, sem, wg, frame.AttemptID) {
+			if !d.enqueueOfferFrame(intakeCtx, attemptCtx, intake, frame.AttemptID) {
 				return receivedFrame, nil
 			}
 		}
 	}
-}
-
-func (d *Daemon) dispatchOfferFrame(
-	waitCtx, intakeCtx, attemptCtx context.Context,
-	cancelWait context.CancelFunc,
-	sem chan struct{},
-	wg *sync.WaitGroup,
-	attemptID string,
-) bool {
-	if intakeCtx.Err() != nil || attemptCtx.Err() != nil || d.fatalError() != nil || d.draining.Load() {
-		return false
-	}
-	select {
-	case <-waitCtx.Done():
-		return false
-	case sem <- struct{}{}:
-	}
-	cancelCh, ok := d.tryRegisterInFlight(attemptID)
-	if !ok {
-		<-sem
-		return true
-	}
-	d.activeSlots.Add(1)
-	d.notifyHeartbeat()
-	wg.Add(1)
-	go d.runWorkerSlot(attemptCtx, cancelWait, sem, wg, attemptID, cancelCh)
-	return true
 }
 
 func (d *Daemon) drainResult(attemptCtx context.Context) error {

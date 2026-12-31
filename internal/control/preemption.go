@@ -212,6 +212,19 @@ func (s *backlogService) tryPreemptForJob(ctx context.Context, incoming domain.J
 	if err != nil || !ruleInput.Preemption {
 		return false, err
 	}
+	profile, _, err := getEntity[domain.ExecutionProfile](ctx, s.svc, domain.KindExecutionProfile, incoming.ProfileID)
+	if err != nil {
+		return false, err
+	}
+	systems, err := s.svc.collectPoolSystemsWithPrune(ctx, incoming.PoolID, false)
+	if err != nil || len(systems) == 0 {
+		return false, err
+	}
+	incomingJob := toILBJob(incoming, profile)
+	eligibleSystemIDs := ilb.EligiblePreemptionSystemIDs(incomingJob, systems)
+	if len(eligibleSystemIDs) == 0 {
+		return false, nil
+	}
 	attempts, err := s.collectPoolActiveAttempts(ctx, incoming.PoolID)
 	if err != nil || len(attempts) == 0 {
 		return false, err
@@ -223,14 +236,10 @@ func (s *backlogService) tryPreemptForJob(ctx context.Context, incoming domain.J
 	nowMs := s.svc.nowUTC().UnixMilli()
 	minGraceMs, maxPerJob := s.preemptionLimits()
 	victim, found := ilb.SelectPreemptionVictim(ilb.PreemptionInput{
-		Incoming: ilb.JobInput{
-			ID:       incoming.ID,
-			PoolID:   incoming.PoolID,
-			TenantID: incoming.TenantID,
-			Priority: incoming.Priority,
-		},
+		Incoming:             incomingJob,
 		Rule:                 ruleInput,
 		ActiveAttempts:       candidates,
+		EligibleSystemIDs:    eligibleSystemIDs,
 		MaxPreemptionsPerJob: maxPerJob,
 		MinRuntimeGraceMs:    minGraceMs,
 		NowMs:                nowMs,
