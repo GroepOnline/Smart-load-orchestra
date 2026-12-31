@@ -33,6 +33,10 @@ func newSnapshotEmitterFromConfig(cfg snapshotPushConfig, allocs ...webhook.Sequ
 	if len(allocs) > 0 {
 		seqAlloc = allocs[0]
 	}
+	tokenSource, err := webhook.BuildSnapshotPushTokenSource(cfg.OAuth, version, cfg.Timeout)
+	if err != nil {
+		return nil, err
+	}
 	return webhook.NewSnapshotEmitter(webhook.SnapshotEmitterConfig{
 		Enabled:               true,
 		Endpoint:              cfg.Endpoint,
@@ -40,6 +44,9 @@ func newSnapshotEmitterFromConfig(cfg snapshotPushConfig, allocs ...webhook.Sequ
 		ScopeKey:              cfg.ScopeKey,
 		SecretFiles:           cfg.SecretFiles,
 		Secrets:               cfg.Secrets,
+		Headers:               cfg.Headers,
+		HeaderFiles:           cfg.HeaderFiles,
+		TokenSource:           tokenSource,
 		FreshnessSeconds:      cfg.FreshnessSeconds,
 		Timeout:               cfg.Timeout,
 		MaxAttempts:           cfg.MaxAttempts,

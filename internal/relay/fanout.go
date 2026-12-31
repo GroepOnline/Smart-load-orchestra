@@ -226,6 +226,7 @@ func (w *Worker) deliverOne(ctx context.Context, ev domain.Event, payload []byte
 		Auth:          dest.Auth,
 		Headers:       dest.Headers,
 		SecretHeaders: dest.SecretHeaders,
+		Connector:     dest.Connector,
 	}
 	res, dlqErr := w.deps.Deliverer.DeliverWithRetries(ctx, dest.ID, del, w.cfg.MaxDeliveryAttempts)
 	if dlqErr != nil {

@@ -18,6 +18,12 @@ import (
 	"github.com/lestrrat-go/jwx/v4/jwt"
 )
 
+// ResolveAssertionSigner validates an explicit ES256/EdDSA signer or parses one
+// from PKCS#8 / SEC 1 EC PEM bytes.
+func ResolveAssertionSigner(explicit crypto.Signer, pemBytes []byte) (crypto.Signer, error) {
+	return resolveAssertionSigner(explicit, pemBytes)
+}
+
 func resolveAssertionSigner(explicit crypto.Signer, pemBytes []byte) (crypto.Signer, error) {
 	if explicit != nil {
 		if _, err := assertionAlgorithm(explicit); err != nil {
@@ -98,6 +104,12 @@ func assertionAlgorithm(signer crypto.Signer) (jwa.SignatureAlgorithm, error) {
 	default:
 		return jwa.SignatureAlgorithm{}, errors.New("auth: private_key_jwt requires an ES256 (P-256) or EdDSA (Ed25519) key")
 	}
+}
+
+// SignClientAssertion signs an RFC 7523 client assertion JWT using ES256 or
+// EdDSA with typ=JWT, optional kid, iss=sub=clientID, aud, iat, exp, and random jti.
+func SignClientAssertion(signer crypto.Signer, kid, clientID, audience string, now time.Time, ttl time.Duration, rng io.Reader) (string, error) {
+	return signClientAssertion(signer, kid, clientID, audience, now, ttl, rng)
 }
 
 func signClientAssertion(signer crypto.Signer, kid, clientID, audience string, now time.Time, ttl time.Duration, rng io.Reader) (string, error) {
