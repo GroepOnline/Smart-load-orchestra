@@ -7225,6 +7225,18 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !StaticBearer.Valid() {
 		t.Errorf("StaticBearer should be valid")
 	}
+	if WebhookDestinationConnectorKind("m0-invalid").Valid() {
+		t.Errorf("invalid WebhookDestinationConnectorKind should be rejected")
+	}
+	if !Composio.Valid() {
+		t.Errorf("Composio should be valid")
+	}
+	if !Generic.Valid() {
+		t.Errorf("Generic should be valid")
+	}
+	if !Linear.Valid() {
+		t.Errorf("Linear should be valid")
+	}
 	if WebhookDestinationSchemaVersion("m0-invalid").Valid() {
 		t.Errorf("invalid WebhookDestinationSchemaVersion should be rejected")
 	}

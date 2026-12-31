@@ -2069,6 +2069,27 @@ func (e WebhookDestinationAuthMode) Valid() bool {
 	}
 }
 
+// Defines values for WebhookDestinationConnectorKind.
+const (
+	Composio WebhookDestinationConnectorKind = "composio"
+	Generic  WebhookDestinationConnectorKind = "generic"
+	Linear   WebhookDestinationConnectorKind = "linear"
+)
+
+// Valid indicates whether the value is a known member of the WebhookDestinationConnectorKind enum.
+func (e WebhookDestinationConnectorKind) Valid() bool {
+	switch e {
+	case Composio:
+		return true
+	case Generic:
+		return true
+	case Linear:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WebhookDestinationSchemaVersion.
 const (
 	WebhookDestinationSchemaVersionN10 WebhookDestinationSchemaVersion = "1.0"
@@ -3920,6 +3941,15 @@ type WebhookDestination struct {
 		TokenRef               *string                                       `json:"token_ref,omitempty"`
 		TokenUrl               *string                                       `json:"token_url,omitempty"`
 	} `json:"auth,omitempty"`
+
+	// Connector Optional declarative connector routing template for external workflow targets such as Linear or Composio.
+	Connector *struct {
+		Action    *string                         `json:"action,omitempty"`
+		DedupeKey *string                         `json:"dedupe_key,omitempty"`
+		FieldMap  *map[string]string              `json:"field_map,omitempty"`
+		Kind      WebhookDestinationConnectorKind `json:"kind"`
+		Target    *map[string]string              `json:"target,omitempty"`
+	} `json:"connector,omitempty"`
 	CreatedAt  time.Time `json:"created_at"`
 	Endpoint   string    `json:"endpoint"`
 	EventTypes []string  `json:"event_types"`
@@ -3941,6 +3971,9 @@ type WebhookDestinationAuthClientSecretAuthMethod string
 
 // WebhookDestinationAuthMode defines model for WebhookDestination.Auth.Mode.
 type WebhookDestinationAuthMode string
+
+// WebhookDestinationConnectorKind defines model for WebhookDestination.Connector.Kind.
+type WebhookDestinationConnectorKind string
 
 // WebhookDestinationSchemaVersion defines model for WebhookDestination.SchemaVersion.
 type WebhookDestinationSchemaVersion string
@@ -12000,96 +12033,4 @@ func NewCreateJobBatchRequest(server string, params *CreateJobBatchParams, body 
 	}
 	bodyReader = bytes.NewReader(buf)
 	return NewCreateJobBatchRequestWithBody(server, params, "application/json", bodyReader)
-}
-
-// NewCreateJobBatchRequestWithBody constructs an http.Request for the CreateJobBatch method, with any body, and a specified content type
-func NewCreateJobBatchRequestWithBody(server string, params *CreateJobBatchParams, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/jobs/batch"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.DryRun != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "dry_run", *params.DryRun, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if params.ExpectedDispatchMode != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "expected_dispatch_mode", *params.ExpectedDispatchMode, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("Idempotency-Key", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewBulkCancelJobsRequest calls the generic BulkCancelJobs builder with application/json body
-func NewBulkCancelJobsRequest(server string, params *BulkCancelJobsParams, body BulkCancelJobsJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewBulkCancelJobsRequestWithBody(server, params, "application/json", bodyReader)
 }
