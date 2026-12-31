@@ -132,15 +132,15 @@ func decodeAttemptArtifact(field, raw string) (telemetryhttp.AttemptArtifact, er
 	}, nil
 }
 
-func paginateAttemptArtifacts(fields map[string]string, cursor *string, limit int) (page[telemetryhttp.AttemptArtifact], error) {
+func paginateAttemptArtifacts(fields map[string]string, cursor *string, limit int) (Page[telemetryhttp.AttemptArtifact], error) {
 	if len(fields) == 0 {
-		return page[telemetryhttp.AttemptArtifact]{Items: []telemetryhttp.AttemptArtifact{}}, nil
+		return Page[telemetryhttp.AttemptArtifact]{Items: []telemetryhttp.AttemptArtifact{}}, nil
 	}
 	items := make([]telemetryhttp.AttemptArtifact, 0, len(fields))
 	for field, raw := range fields {
 		item, err := decodeAttemptArtifact(field, raw)
 		if err != nil {
-			return page[telemetryhttp.AttemptArtifact]{}, err
+			return Page[telemetryhttp.AttemptArtifact]{}, err
 		}
 		items = append(items, item)
 	}
@@ -155,7 +155,7 @@ func paginateAttemptArtifacts(fields map[string]string, cursor *string, limit in
 	}
 	remaining := items[start:]
 	if len(remaining) == 0 {
-		return page[telemetryhttp.AttemptArtifact]{Items: []telemetryhttp.AttemptArtifact{}}, nil
+		return Page[telemetryhttp.AttemptArtifact]{Items: []telemetryhttp.AttemptArtifact{}}, nil
 	}
 	hasMore := len(remaining) > limit
 	if hasMore {
@@ -166,27 +166,27 @@ func paginateAttemptArtifacts(fields map[string]string, cursor *string, limit in
 		c := remaining[len(remaining)-1].ArtifactPath
 		next = &c
 	}
-	return page[telemetryhttp.AttemptArtifact]{Items: remaining, Next: next}, nil
+	return Page[telemetryhttp.AttemptArtifact]{Items: remaining, Next: next}, nil
 }
 
 // ListAttemptArtifacts returns a deterministic, cursor-paginated list of
 // artifacts indexed for a running or completed attempt.
-func (s *Service) ListAttemptArtifacts(ctx context.Context, attemptID string, cursor *string) (page[telemetryhttp.AttemptArtifact], error) {
+func (s *Service) ListAttemptArtifacts(ctx context.Context, attemptID string, cursor *string) (Page[telemetryhttp.AttemptArtifact], error) {
 	reader, err := s.artifactReader()
 	if err != nil {
-		return page[telemetryhttp.AttemptArtifact]{}, err
+		return Page[telemetryhttp.AttemptArtifact]{}, err
 	}
 	att, err := s.loadAttempt(ctx, attemptID)
 	if err != nil {
-		return page[telemetryhttp.AttemptArtifact]{}, err
+		return Page[telemetryhttp.AttemptArtifact]{}, err
 	}
 	_, poolID, err := s.loadJobPool(ctx, att.JobID)
 	if err != nil {
-		return page[telemetryhttp.AttemptArtifact]{}, err
+		return Page[telemetryhttp.AttemptArtifact]{}, err
 	}
 	fields, err := reader.AttemptArtifacts(ctx, poolID, attemptID)
 	if err != nil {
-		return page[telemetryhttp.AttemptArtifact]{}, fmt.Errorf("telemetryapi: read attempt artifacts: %w", err)
+		return Page[telemetryhttp.AttemptArtifact]{}, fmt.Errorf("telemetryapi: read attempt artifacts: %w", err)
 	}
 	return paginateAttemptArtifacts(fields, cursor, s.cfg.PageLimit)
 }

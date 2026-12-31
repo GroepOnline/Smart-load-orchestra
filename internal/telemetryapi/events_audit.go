@@ -16,7 +16,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
-func (s *Service) ListILBInsights(ctx context.Context, cursor *string) (page[telemetryhttp.DecisionTrace], error) {
+func (s *Service) ListILBInsights(ctx context.Context, cursor *string) (Page[telemetryhttp.DecisionTrace], error) {
 	return listConverted[telemetryhttp.DecisionTrace](ctx, s, domain.KindDecisionTrace, cursor)
 }
 
@@ -29,10 +29,10 @@ func resourceFromData(data map[string]any, fallback string) string {
 	return fallback
 }
 
-func (s *Service) ListAudit(ctx context.Context, cursor *string) (page[telemetryhttp.AuditRecord], error) {
+func (s *Service) ListAudit(ctx context.Context, cursor *string) (Page[telemetryhttp.AuditRecord], error) {
 	events, err := s.ListEvents(ctx, cursor, EventFilter{})
 	if err != nil {
-		return page[telemetryhttp.AuditRecord]{}, err
+		return Page[telemetryhttp.AuditRecord]{}, err
 	}
 	items := make([]telemetryhttp.AuditRecord, 0, len(events.Items))
 	for _, ev := range events.Items {
@@ -44,7 +44,7 @@ func (s *Service) ListAudit(ctx context.Context, cursor *string) (page[telemetry
 			Action: ev.Type, Actor: actor, OccurredAt: ev.CreatedAt, ResourceId: resourceFromData(ev.Data, ev.Id),
 		})
 	}
-	return page[telemetryhttp.AuditRecord]{Items: items, Next: events.Next}, nil
+	return Page[telemetryhttp.AuditRecord]{Items: items, Next: events.Next}, nil
 }
 
 func (s *Service) loadAttempt(ctx context.Context, attemptID string) (domain.Attempt, error) {
@@ -235,31 +235,31 @@ func applyRuntimeAttemptOptionalEvidence(fields map[string]string, out *telemetr
 	return nil
 }
 
-func (s *Service) GetAttemptLogs(ctx context.Context, attemptID string, cursor *string) (page[telemetryhttp.LogRecord], error) {
+func (s *Service) GetAttemptLogs(ctx context.Context, attemptID string, cursor *string) (Page[telemetryhttp.LogRecord], error) {
 	att, err := s.loadAttempt(ctx, attemptID)
 	if err != nil {
-		return page[telemetryhttp.LogRecord]{}, err
+		return Page[telemetryhttp.LogRecord]{}, err
 	}
 	_, poolID, err := s.loadJobPool(ctx, att.JobID)
 	if err != nil {
-		return page[telemetryhttp.LogRecord]{}, err
+		return Page[telemetryhttp.LogRecord]{}, err
 	}
 	after := int64(-1)
 	if cursor != nil && *cursor != "" {
 		after, err = strconv.ParseInt(*cursor, 10, 64)
 		if err != nil || after < 0 {
-			return page[telemetryhttp.LogRecord]{}, fmt.Errorf("%w: invalid log cursor", ErrBadRequest)
+			return Page[telemetryhttp.LogRecord]{}, fmt.Errorf("%w: invalid log cursor", ErrBadRequest)
 		}
 	}
 	items, hasMore, err := s.deps.Logs.AttemptLogsPage(ctx, poolID, attemptID, after, s.cfg.PageLimit)
 	if err != nil {
-		return page[telemetryhttp.LogRecord]{}, fmt.Errorf("telemetryapi: read logs: %w", err)
+		return Page[telemetryhttp.LogRecord]{}, fmt.Errorf("telemetryapi: read logs: %w", err)
 	}
 	if hasMore && len(items) > 0 {
 		next := strconv.FormatInt(int64(items[len(items)-1].Offset), 10)
-		return page[telemetryhttp.LogRecord]{Items: items, Next: &next}, nil
+		return Page[telemetryhttp.LogRecord]{Items: items, Next: &next}, nil
 	}
-	return page[telemetryhttp.LogRecord]{Items: items}, nil
+	return Page[telemetryhttp.LogRecord]{Items: items}, nil
 }
 
 type jobFilterIndexCardinalityReader interface {
@@ -325,7 +325,7 @@ func (s *Service) Overview(ctx context.Context) (telemetryhttp.Overview, error) 
 	}, nil
 }
 
-func (s *Service) ListLedger(ctx context.Context, cursor *string) (page[telemetryhttp.LedgerRecord], error) {
+func (s *Service) ListLedger(ctx context.Context, cursor *string) (Page[telemetryhttp.LedgerRecord], error) {
 	return s.listLedger(ctx, cursor)
 }
 
