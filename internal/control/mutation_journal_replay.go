@@ -192,7 +192,10 @@ var projectionReplayers = map[projectionKey]func(context.Context, *Service, enti
 	},
 	approvalPutProjection: func(ctx context.Context, s *Service, j entityMutationJournal, _ bool) error {
 		return replayJSONProjection(j.ResponsePayload, "approval", j.EntityID, func(next domain.Approval) error {
-			return s.syncApprovalStatusIndex(ctx, next.ID, next.Status)
+			if err := s.syncApprovalStatusIndex(ctx, next.ID, next.Status); err != nil {
+				return err
+			}
+			return s.reconcileApprovalGateJobDecision(ctx, next)
 		})
 	},
 	approvalDeleteProjection: func(ctx context.Context, s *Service, j entityMutationJournal, _ bool) error {

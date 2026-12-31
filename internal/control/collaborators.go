@@ -17,6 +17,7 @@ type Service struct {
 
 	ilbPolicyService
 	approvalService
+	approvalGateService
 	catalogCRUDService
 	jobLifecycleService
 	jobAdmissionService
@@ -69,6 +70,8 @@ type approvalService struct {
 	approvalStatusBackfilled atomic.Bool
 }
 
+type approvalGateService struct{ svc *Service }
+
 type catalogCRUDService struct{ svc *Service }
 type jobLifecycleService struct{ svc *Service }
 type jobAdmissionService struct{ svc *Service }
@@ -112,6 +115,7 @@ type backlogService struct {
 func (s *Service) initCollaborators() {
 	s.ilbPolicyService = ilbPolicyService{svc: s}
 	s.approvalService = approvalService{svc: s}
+	s.approvalGateService = approvalGateService{svc: s}
 	s.catalogCRUDService = catalogCRUDService{svc: s}
 	s.jobLifecycleService = jobLifecycleService{svc: s}
 	s.jobAdmissionService = jobAdmissionService{svc: s}

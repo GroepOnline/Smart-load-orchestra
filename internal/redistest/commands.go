@@ -239,6 +239,8 @@ func (f *Server) execZSet(name string, args []string) (any, bool) {
 		return nil, true
 	case "ZRANGEBYSCORE":
 		return f.zrange(args), true
+	case "ZCOUNT":
+		return f.zcount(args), true
 	case "ZRANGEBYLEX":
 		return f.zrangeLex(args), true
 	case "ZRANGE":

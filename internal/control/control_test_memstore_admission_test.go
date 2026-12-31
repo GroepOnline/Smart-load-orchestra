@@ -36,7 +36,7 @@ func (m *memStore) checkPRAdmissionBarrierLocked(admitted domain.Job) error {
 }
 
 func isActiveOrQueuedJobState(state domain.JobState) bool {
-	return state == domain.JobQueued || state == domain.JobDispatching || state == domain.JobRunning || state == domain.JobReconciling
+	return state == domain.JobQueued || state == domain.JobAwaitingApproval || state == domain.JobDispatching || state == domain.JobRunning || state == domain.JobReconciling
 }
 
 func memJobCancelInProgress(job domain.Job, hasConcurrency bool) bool {

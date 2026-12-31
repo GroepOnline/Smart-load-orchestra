@@ -407,6 +407,16 @@ func (t *depReconcileTick) reconcileOneWaitingDependentJob(ctx context.Context, 
 }
 
 func (t *depReconcileTick) reconcileReadyWaitingDependentJob(ctx context.Context, job domain.Job) (madeProgress, resolved bool, err error) {
+	if job.IsApprovalGate() {
+		activated, err := t.svc.activateApprovalGate(ctx, job)
+		if err != nil {
+			return false, false, err
+		}
+		if _, err := t.svc.deps.Aux.PruneWaitingDependentJob(ctx, job.ID, jobDependencyUpstreamIDs(job.DependsOn), true); err != nil {
+			return activated, false, translateError(err)
+		}
+		return activated, true, nil
+	}
 	allowed, err := t.svc.workflowConcurrencyDispatchAllowed(ctx, job)
 	if err != nil || !allowed {
 		return false, false, err

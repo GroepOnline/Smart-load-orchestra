@@ -711,3 +711,35 @@ func TestApprovalValidationAndHelp(t *testing.T) {
 		t.Fatal("POST should not be called when GET response has non-positive revision")
 	}
 }
+
+func TestApprovalCreateJobApprovalGateAction(t *testing.T) {
+	isolateEnv(t)
+	var gotBody map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/v1/control/approvals" {
+			_ = json.NewDecoder(r.Body).Decode(&gotBody)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, `{"id":"apr_01J00000000000000000000010","action":"job:approval_gate","resource_id":"job_01J00000000000000000000010","status":"pending","revision":1}`)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+
+	out, _, err := runCLI(t, []string{
+		"approval", "create",
+		"--action", string(domain.ApprovalJobGate),
+		"--resource-id", "job_01J00000000000000000000010",
+		"--endpoint", server.URL,
+	}, "")
+	if err != nil {
+		t.Fatalf("approval create job:approval_gate: %v", err)
+	}
+	if !strings.Contains(out, `"action":"job:approval_gate"`) {
+		t.Fatalf("unexpected output: %q", out)
+	}
+	if gotBody["action"] != "job:approval_gate" || gotBody["resource_id"] != "job_01J00000000000000000000010" {
+		t.Fatalf("unexpected request body: %+v", gotBody)
+	}
+}

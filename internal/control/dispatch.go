@@ -42,6 +42,9 @@ func (s *dispatchService) dispatchAcceptedJobNewly(ctx context.Context, job doma
 }
 
 func (s *dispatchService) dispatchAcceptedJobForGeneration(ctx context.Context, job domain.Job, policy domain.PlatformPolicy, impactDecision *impactDedupeDecision, generation int64, schedMeta *domain.TraceScheduling) (bool, error) {
+	if job.IsApprovalGate() {
+		return false, nil
+	}
 	dispatchMode := policy.DispatchMode
 	allowed := dispatchMode == domain.DispatchLive || dispatchMode == domain.DispatchCanary ||
 		(dispatchMode == domain.DispatchShadow && job.HandoffMode == domain.HandoffJITEphemeral)

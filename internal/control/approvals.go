@@ -60,12 +60,19 @@ func (s *approvalService) PutApproval(ctx context.Context, id string, opts Mutat
 	if err := s.svc.requireApprovalReviewer(opts); err != nil {
 		return domain.Approval{}, 0, err
 	}
+	if err := s.svc.validateApprovalGateDecision(ctx, prev); err != nil {
+		return domain.Approval{}, 0, err
+	}
 	a.Reviewer = &opts.Reviewer
 	// Consumption is service-owned. A caller can no more unspend an approval
 	// than it can mint a reviewer identity.
 	a.Consumption = prev.Consumption
+	applyApprovalGateConsumption(&a, id, prev.Action, prev.ResourceID, a.Status == domain.ApprovalApproved, opts.IdempotencyKey, s.svc.nowUTC())
 	return putEntity(ctx, s.svc, domain.KindApproval, id, opts, a, func(v *domain.Approval) *domain.Envelope { return &v.Envelope }, func(ctx context.Context, _, next domain.Approval) error {
-		return s.svc.syncApprovalStatusIndex(ctx, next.ID, next.Status)
+		if err := s.svc.syncApprovalStatusIndex(ctx, next.ID, next.Status); err != nil {
+			return err
+		}
+		return s.svc.reconcileApprovalGateJobDecision(ctx, next)
 	})
 }
 

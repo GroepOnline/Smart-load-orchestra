@@ -41,7 +41,7 @@ func approvalUsage(w io.Writer) {
   chef-cli approval <approvalId> [--endpoint <url>]
   chef-cli approval get <approvalId> [--endpoint <url>]
   chef-cli approval list [--status <pending|approved|rejected>] [--cursor <cursor>] [--limit <n>] [--table] [--endpoint <url>]
-  chef-cli approval create --action <systems:delete|budgets:increase|deploy:prod|dlq:replay> --resource-id <id> [--idempotency-key <key>] [--dry-run] [--endpoint <url>]
+  chef-cli approval create --action <systems:delete|budgets:increase|deploy:prod|dlq:replay|job:approval_gate> --resource-id <id> [--idempotency-key <key>] [--dry-run] [--endpoint <url>]
   chef-cli approval approve <approvalId> [--if-match <rev>] [--idempotency-key <key>] [--yes] [--dry-run] [--endpoint <url>]
   chef-cli approval reject <approvalId> [--if-match <rev>] [--idempotency-key <key>] [--yes] [--dry-run] [--endpoint <url>]
 `)
@@ -187,7 +187,7 @@ func parseApprovalCreateRequest(args []string, stderr io.Writer) (approvalCreate
 	fs := pflag.NewFlagSet("approval create", pflag.ContinueOnError)
 	fs.SetOutput(stderr)
 	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
-	action := fs.String("action", "", "guarded action (systems:delete, budgets:increase, deploy:prod, dlq:replay) (required)")
+	action := fs.String("action", "", "guarded action (systems:delete, budgets:increase, deploy:prod, dlq:replay, job:approval_gate) (required)")
 	resID := fs.String("resource-id", "", "target resource identifier (required)")
 	idempotencyKey := fs.String("idempotency-key", "", "replay-safe Idempotency-Key header (randomly generated with replay hint when omitted)")
 	dryRun := fs.Bool("dry-run", false, "validate without persisting")
@@ -202,7 +202,7 @@ func parseApprovalCreateRequest(args []string, stderr io.Writer) (approvalCreate
 	}
 	act := domain.ApprovalAction(strings.TrimSpace(*action))
 	if !act.Valid() {
-		return zero, fmt.Errorf("invalid --action %q: want systems:delete, budgets:increase, deploy:prod, or dlq:replay", *action)
+		return zero, fmt.Errorf("invalid --action %q: want systems:delete, budgets:increase, deploy:prod, dlq:replay, or job:approval_gate", *action)
 	}
 	trimmedResourceID := strings.TrimSpace(*resID)
 	if trimmedResourceID == "" {

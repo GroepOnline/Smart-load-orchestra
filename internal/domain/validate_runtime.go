@@ -10,6 +10,12 @@ func (j *Job) Validate() error {
 	if err := j.validateKind(kind); err != nil {
 		return err
 	}
+	if j.Kind != "" && !j.Kind.Valid() {
+		return invalid(kind, "kind", fmt.Sprintf("invalid value %q", j.Kind))
+	}
+	if j.IsApprovalGate() {
+		return j.validateApprovalGate()
+	}
 	if err := j.validateRefs(); err != nil {
 		return err
 	}
@@ -33,7 +39,7 @@ func (j *Job) Validate() error {
 	if err := validateJobImpactWithDependencies(kind, "impact", j.Impact, j.DependsOn); err != nil {
 		return err
 	}
-	if !j.State.Valid() {
+	if !j.State.Valid() || j.State == JobAwaitingApproval {
 		return invalid(kind, "state", fmt.Sprintf("invalid value %q", j.State))
 	}
 	return nil
@@ -338,6 +344,11 @@ func (a *Approval) Validate() error {
 	}
 	if err := checkNonEmpty(kind, "resource_id", a.ResourceID); err != nil {
 		return err
+	}
+	if a.Action == ApprovalJobGate {
+		if err := checkRef(kind, "resource_id", a.ResourceID, KindJob); err != nil {
+			return err
+		}
 	}
 	if !a.Status.Valid() {
 		return invalid(kind, "status", fmt.Sprintf("invalid value %q", a.Status))
