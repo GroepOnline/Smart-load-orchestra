@@ -71,7 +71,7 @@ jobs:
             const isMilestone = /-m[0-9]+$/.test(tag);
             if (release.draft !== false) throw new Error("release is still a draft");
             if (release.prerelease !== isMilestone) {
-              throw new Error(`release prerelease=${release.prerelease}, expected ${isMilestone} for ${tag}`);
+              throw new Error("release prerelease=" + release.prerelease + ", expected " + isMilestone + " for " + tag);
             }
             if (release.tag_name !== tag) throw new Error("release tag mismatch");
             if (!release.published_at) throw new Error("release missing published_at");
@@ -99,9 +99,11 @@ jobs:
           if [[ "$RELEASE_TAG" =~ -m[0-9]+$ ]]; then
             npm_dist_tag="milestone"
           fi
-          echo "publish=true" >> "$GITHUB_OUTPUT"
-          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
-          echo "npm_dist_tag=${npm_dist_tag}" >> "$GITHUB_OUTPUT"
+          {
+            echo "publish=true"
+            echo "release_tag=${RELEASE_TAG}"
+            echo "npm_dist_tag=${npm_dist_tag}"
+          } >> "$GITHUB_OUTPUT"
 
   verify-sdks:
     name: Verify Orchestra Go and TypeScript SDKs
