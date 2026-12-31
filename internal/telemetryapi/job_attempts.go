@@ -28,27 +28,27 @@ func (t *transport) ListJobAttempts(w http.ResponseWriter, r *http.Request, jobI
 }
 
 // ListJobAttempts returns ordered attempt summaries for jobID using cursor pagination.
-func (s *Service) ListJobAttempts(ctx context.Context, jobID string, cursor *string) (page[telemetryhttp.RuntimeAttempt], error) {
+func (s *Service) ListJobAttempts(ctx context.Context, jobID string, cursor *string) (Page[telemetryhttp.RuntimeAttempt], error) {
 	if strings.TrimSpace(jobID) == "" {
-		return page[telemetryhttp.RuntimeAttempt]{}, fmt.Errorf("%w: empty job_id", ErrBadRequest)
+		return Page[telemetryhttp.RuntimeAttempt]{}, fmt.Errorf("%w: empty job_id", ErrBadRequest)
 	}
 	if _, err := redisstore.AttemptJobIndexKey(jobID); err != nil {
-		return page[telemetryhttp.RuntimeAttempt]{}, fmt.Errorf("%w: invalid job_id", ErrBadRequest)
+		return Page[telemetryhttp.RuntimeAttempt]{}, fmt.Errorf("%w: invalid job_id", ErrBadRequest)
 	}
 	start := ""
 	if cursor != nil && *cursor != "" {
 		if _, err := redisstore.EntitySlotKey(domain.KindAttempt, *cursor); err != nil {
-			return page[telemetryhttp.RuntimeAttempt]{}, fmt.Errorf("%w: invalid cursor", ErrBadRequest)
+			return Page[telemetryhttp.RuntimeAttempt]{}, fmt.Errorf("%w: invalid cursor", ErrBadRequest)
 		}
 		start = *cursor
 	}
 	job, err := s.loadJob(ctx, jobID)
 	if err != nil {
-		return page[telemetryhttp.RuntimeAttempt]{}, err
+		return Page[telemetryhttp.RuntimeAttempt]{}, err
 	}
 	attempts, next, err := s.loadJobAttemptsPage(ctx, jobID, start)
 	if err != nil {
-		return page[telemetryhttp.RuntimeAttempt]{}, err
+		return Page[telemetryhttp.RuntimeAttempt]{}, err
 	}
 	items := make([]telemetryhttp.RuntimeAttempt, 0, len(attempts))
 	for _, att := range attempts {
@@ -58,7 +58,7 @@ func (s *Service) ListJobAttempts(ctx context.Context, jobID string, cursor *str
 	if next != "" {
 		nextp = &next
 	}
-	return page[telemetryhttp.RuntimeAttempt]{Items: items, Next: nextp}, nil
+	return Page[telemetryhttp.RuntimeAttempt]{Items: items, Next: nextp}, nil
 }
 
 func (s *Service) loadJobAttemptsPage(ctx context.Context, jobID, cursor string) ([]domain.Attempt, string, error) {

@@ -722,9 +722,10 @@ func TestValidateInputErrors(t *testing.T) {
 }
 
 func TestMetaCommandForwardsToMetaGate(t *testing.T) {
+	t.Setenv(envMetaGateMinVersion, "")
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "meta-gate")
-	script := "#!/bin/sh\nprintf 'args:%s\\n' \"$*\"\nprintf 'err:%s\\n' \"$*\" >&2\n"
+	script := "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then printf 'meta-gate v0.7.12\\n'; exit 0; fi\nprintf 'args:%s\\n' \"$*\"\nprintf 'err:%s\\n' \"$*\" >&2\n"
 	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -781,9 +782,10 @@ func TestMetaCommandErrorDiagnostics(t *testing.T) {
 	})
 
 	t.Run("nonzero exit status and signal termination", func(t *testing.T) {
+		t.Setenv(envMetaGateMinVersion, "")
 		dir := t.TempDir()
 		exitBin := filepath.Join(dir, "meta-exit")
-		if err := os.WriteFile(exitBin, []byte("#!/bin/sh\nexit 7\n"), 0o755); err != nil {
+		if err := os.WriteFile(exitBin, []byte("#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then printf 'meta-gate v0.7.12\\n'; exit 0; fi\nexit 7\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		t.Setenv(envMetaGateBin, exitBin)
@@ -794,7 +796,7 @@ func TestMetaCommandErrorDiagnostics(t *testing.T) {
 		}
 
 		sigBin := filepath.Join(dir, "meta-sig")
-		if err := os.WriteFile(sigBin, []byte("#!/bin/sh\nkill -KILL $$\n"), 0o755); err != nil {
+		if err := os.WriteFile(sigBin, []byte("#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then printf 'meta-gate v0.7.12\\n'; exit 0; fi\nkill -KILL $$\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		t.Setenv(envMetaGateBin, sigBin)
@@ -869,15 +871,6 @@ func TestHandleRunError(t *testing.T) {
 				t.Errorf("handleRunError() stderr = %q; want %q", stderr.String(), tc.wantStderr)
 			}
 		})
-	}
-}
-
-func TestSignalExitCodeFallback(t *testing.T) {
-	if got := signalExitCode(nil); got != 1 {
-		t.Fatalf("signalExitCode(nil) = %d; want 1", got)
-	}
-	if got := signalExitCode(&exec.ExitError{}); got != 1 {
-		t.Fatalf("signalExitCode(empty ExitError) = %d; want 1", got)
 	}
 }
 

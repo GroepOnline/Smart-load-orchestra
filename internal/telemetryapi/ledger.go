@@ -378,12 +378,12 @@ func (s *Service) scanBudgetLedgerBatch(
 	return items, nil, false, nil
 }
 
-func (s *Service) listLedger(ctx context.Context, cursor *string) (page[telemetryhttp.LedgerRecord], error) {
+func (s *Service) listLedger(ctx context.Context, cursor *string) (Page[telemetryhttp.LedgerRecord], error) {
 	var cur ledgerCursor
 	if cursor != nil && *cursor != "" {
 		decoded, err := decodeLedgerCursor(*cursor)
 		if err != nil {
-			return page[telemetryhttp.LedgerRecord]{}, err
+			return Page[telemetryhttp.LedgerRecord]{}, err
 		}
 		cur = decoded
 	}
@@ -394,34 +394,34 @@ func (s *Service) listLedger(ctx context.Context, cursor *string) (page[telemetr
 		var err error
 		items, next, done, err = s.resumeBudgetLedger(ctx, cur, items)
 		if err != nil {
-			return page[telemetryhttp.LedgerRecord]{}, err
+			return Page[telemetryhttp.LedgerRecord]{}, err
 		}
 		if done {
-			return page[telemetryhttp.LedgerRecord]{Items: items, Next: next}, nil
+			return Page[telemetryhttp.LedgerRecord]{Items: items, Next: next}, nil
 		}
 	}
 	budgetScanCursor := cur.BudgetID
 	for len(items) < s.cfg.PageLimit {
 		raws, nextBudgetCursor, err := s.deps.Entities.Scan(ctx, domain.KindBudget, budgetScanCursor, s.cfg.PageLimit)
 		if err != nil {
-			return page[telemetryhttp.LedgerRecord]{}, translateError(err)
+			return Page[telemetryhttp.LedgerRecord]{}, translateError(err)
 		}
 		if len(raws) == 0 {
-			return page[telemetryhttp.LedgerRecord]{Items: items}, nil
+			return Page[telemetryhttp.LedgerRecord]{Items: items}, nil
 		}
 		var next *string
 		var done bool
 		items, next, done, err = s.scanBudgetLedgerBatch(ctx, raws, nextBudgetCursor, items)
 		if err != nil {
-			return page[telemetryhttp.LedgerRecord]{}, err
+			return Page[telemetryhttp.LedgerRecord]{}, err
 		}
 		if done {
-			return page[telemetryhttp.LedgerRecord]{Items: items, Next: next}, nil
+			return Page[telemetryhttp.LedgerRecord]{Items: items, Next: next}, nil
 		}
 		if nextBudgetCursor == "" {
-			return page[telemetryhttp.LedgerRecord]{Items: items}, nil
+			return Page[telemetryhttp.LedgerRecord]{Items: items}, nil
 		}
 		budgetScanCursor = nextBudgetCursor
 	}
-	return page[telemetryhttp.LedgerRecord]{Items: items}, nil
+	return Page[telemetryhttp.LedgerRecord]{Items: items}, nil
 }

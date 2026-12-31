@@ -129,7 +129,7 @@ func (s *Service) ValidateEventFilter(filter EventFilter) error {
 	return err
 }
 
-func listConverted[T any](ctx context.Context, s *Service, kind domain.EntityKind, cursor *string) (page[T], error) {
+func listConverted[T any](ctx context.Context, s *Service, kind domain.EntityKind, cursor *string) (Page[T], error) {
 	return listConvertedWithLimit[T](ctx, s, kind, cursor, s.cfg.PageLimit)
 }
 func optionalCursor(cursor string) *string {
@@ -179,15 +179,15 @@ func matchesPrimaryEventIndex(ev telemetryhttp.Event, primary redisstore.EventFi
 	}
 }
 
-func (s *Service) ListEvents(ctx context.Context, cursor *string, filter EventFilter) (page[telemetryhttp.Event], error) {
+func (s *Service) ListEvents(ctx context.Context, cursor *string, filter EventFilter) (Page[telemetryhttp.Event], error) {
 	p, _, err := s.listEventsWithWatermark(ctx, cursor, filter)
 	return p, err
 }
 
-func (s *Service) listEventsWithWatermark(ctx context.Context, cursor *string, filter EventFilter) (page[telemetryhttp.Event], string, error) {
+func (s *Service) listEventsWithWatermark(ctx context.Context, cursor *string, filter EventFilter) (Page[telemetryhttp.Event], string, error) {
 	f, err := s.validateEventFilter(filter)
 	if err != nil {
-		return page[telemetryhttp.Event]{}, "", err
+		return Page[telemetryhttp.Event]{}, "", err
 	}
 	start := ""
 	if cursor != nil {
@@ -198,7 +198,7 @@ func (s *Service) listEventsWithWatermark(ctx context.Context, cursor *string, f
 	}
 	start, err = s.resolveLexEventCursor(ctx, start)
 	if err != nil {
-		return page[telemetryhttp.Event]{}, "", err
+		return Page[telemetryhttp.Event]{}, "", err
 	}
 	if f.eventType == "" && f.jobID == "" {
 		return s.listUnfilteredEvents(ctx, start, f.limit)
@@ -206,7 +206,7 @@ func (s *Service) listEventsWithWatermark(ctx context.Context, cursor *string, f
 	if reader, ok := s.deps.Entities.(eventIndexReader); ok {
 		ready, readyErr := reader.EventSecondaryIndexBackfillCompleted(ctx)
 		if readyErr != nil {
-			return page[telemetryhttp.Event]{}, "", translateError(readyErr)
+			return Page[telemetryhttp.Event]{}, "", translateError(readyErr)
 		}
 		if ready {
 			return s.listEventsIndexed(ctx, reader, start, f)
@@ -215,17 +215,17 @@ func (s *Service) listEventsWithWatermark(ctx context.Context, cursor *string, f
 	return s.listFilteredEvents(ctx, start, f)
 }
 
-func (s *Service) listUnfilteredEvents(ctx context.Context, start string, limit int) (page[telemetryhttp.Event], string, error) {
+func (s *Service) listUnfilteredEvents(ctx context.Context, start string, limit int) (Page[telemetryhttp.Event], string, error) {
 	raws, next, err := s.deps.Entities.Scan(ctx, domain.KindEvent, start, limit)
 	if err != nil {
-		return page[telemetryhttp.Event]{}, "", translateError(err)
+		return Page[telemetryhttp.Event]{}, "", translateError(err)
 	}
 	items := make([]telemetryhttp.Event, 0, len(raws))
 	watermark := start
 	for _, raw := range raws {
 		var ev telemetryhttp.Event
 		if err := convert(raw, &ev); err != nil {
-			return page[telemetryhttp.Event]{}, "", err
+			return Page[telemetryhttp.Event]{}, "", err
 		}
 		if ev.Id != "" {
 			watermark = ev.Id
@@ -235,7 +235,7 @@ func (s *Service) listUnfilteredEvents(ctx context.Context, start string, limit 
 	if next != "" {
 		watermark = next
 	}
-	return page[telemetryhttp.Event]{Items: items, Next: optionalCursor(next)}, watermark, nil
+	return Page[telemetryhttp.Event]{Items: items, Next: optionalCursor(next)}, watermark, nil
 }
 
 func collectIndexedEventBatch(
@@ -285,7 +285,7 @@ func collectIndexedEventBatch(
 	return items, staleIDs, watermark, false, nil
 }
 
-func (s *Service) listEventsIndexed(ctx context.Context, reader eventIndexReader, start string, f validatedEventFilter) (page[telemetryhttp.Event], string, error) {
+func (s *Service) listEventsIndexed(ctx context.Context, reader eventIndexReader, start string, f validatedEventFilter) (Page[telemetryhttp.Event], string, error) {
 	primary := primaryEventIndex(f)
 	batchSize := max(f.limit+1, 32)
 	maxBatches := max(s.cfg.MaxFilteredEventScanBatches, 1)
@@ -300,12 +300,12 @@ func (s *Service) listEventsIndexed(ctx context.Context, reader eventIndexReader
 	for batch := range maxBatches {
 		ids, batchNext, err := reader.ListEventFilterIDs(ctx, primary, scanCursor, batchSize)
 		if err != nil {
-			return page[telemetryhttp.Event]{}, "", translateError(err)
+			return Page[telemetryhttp.Event]{}, "", translateError(err)
 		}
 		var batchStale []string
 		items, batchStale, watermark, hasMore, err = collectIndexedEventBatch(ctx, reader, primary, f, ids, items, watermark)
 		if err != nil {
-			return page[telemetryhttp.Event]{}, "", err
+			return Page[telemetryhttp.Event]{}, "", err
 		}
 		staleIDs = append(staleIDs, batchStale...)
 		if hasMore || batchNext == "" || seenCursors[batchNext] {
@@ -324,7 +324,7 @@ func (s *Service) listEventsIndexed(ctx context.Context, reader eventIndexReader
 		// response, so a transient prune failure must not fail the read.
 		_ = reader.PruneEventFilterIDs(ctx, primary, staleIDs...)
 	}
-	return page[telemetryhttp.Event]{
+	return Page[telemetryhttp.Event]{
 		Items: items,
 		Next:  indexedNextCursor(items, hasMore, reachedBatchLimit, scanCursor),
 	}, watermark, nil
@@ -361,7 +361,7 @@ func appendMatchingEvents(items []telemetryhttp.Event, raws []json.RawMessage, f
 	return items, watermark, false, false, nil
 }
 
-func (s *Service) listFilteredEvents(ctx context.Context, start string, f validatedEventFilter) (page[telemetryhttp.Event], string, error) {
+func (s *Service) listFilteredEvents(ctx context.Context, start string, f validatedEventFilter) (Page[telemetryhttp.Event], string, error) {
 	items := make([]telemetryhttp.Event, 0, f.limit)
 	scanCursor := start
 	watermark := start
@@ -369,25 +369,25 @@ func (s *Service) listFilteredEvents(ctx context.Context, start string, f valida
 	for range s.cfg.MaxFilteredEventScanBatches {
 		raws, next, err := s.deps.Entities.Scan(ctx, domain.KindEvent, scanCursor, scanBatchSize)
 		if err != nil {
-			return page[telemetryhttp.Event]{}, "", translateError(err)
+			return Page[telemetryhttp.Event]{}, "", translateError(err)
 		}
 		var reachedLimit, moreInBatch bool
 		items, watermark, reachedLimit, moreInBatch, err = appendMatchingEvents(items, raws, f, watermark)
 		if err != nil {
-			return page[telemetryhttp.Event]{}, "", err
+			return Page[telemetryhttp.Event]{}, "", err
 		}
 		if reachedLimit {
 			var nextp *string
 			if moreInBatch || next != "" {
 				nextp = optionalCursor(watermark)
 			}
-			return page[telemetryhttp.Event]{Items: items, Next: nextp}, watermark, nil
+			return Page[telemetryhttp.Event]{Items: items, Next: nextp}, watermark, nil
 		}
 		if next == "" {
-			return page[telemetryhttp.Event]{Items: items}, watermark, nil
+			return Page[telemetryhttp.Event]{Items: items}, watermark, nil
 		}
 		watermark = next
 		scanCursor = next
 	}
-	return page[telemetryhttp.Event]{Items: items, Next: optionalCursor(scanCursor)}, watermark, nil
+	return Page[telemetryhttp.Event]{Items: items, Next: optionalCursor(scanCursor)}, watermark, nil
 }

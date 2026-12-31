@@ -40,7 +40,7 @@ func decodeActiveAttempt(raw json.RawMessage) (telemetryhttp.ActiveAttempt, bool
 
 // ListAttempts returns a cursor-paginated page of active execution attempts
 // (offered, claimed, running, or reconciling) for runner occupancy telemetry.
-func (s *Service) ListAttempts(ctx context.Context, cursor *string) (page[telemetryhttp.ActiveAttempt], error) {
+func (s *Service) ListAttempts(ctx context.Context, cursor *string) (Page[telemetryhttp.ActiveAttempt], error) {
 	scanCursor := ""
 	if cursor != nil {
 		scanCursor = *cursor
@@ -51,16 +51,16 @@ func (s *Service) ListAttempts(ctx context.Context, cursor *string) (page[teleme
 	return s.listActiveAttemptsFallback(ctx, scanCursor)
 }
 
-func (s *Service) listActiveAttemptsIndexed(ctx context.Context, reader activeAttemptIndexReader, cursor string) (page[telemetryhttp.ActiveAttempt], error) {
+func (s *Service) listActiveAttemptsIndexed(ctx context.Context, reader activeAttemptIndexReader, cursor string) (Page[telemetryhttp.ActiveAttempt], error) {
 	raws, next, err := reader.ListActiveAttempts(ctx, cursor, s.cfg.PageLimit)
 	if err != nil {
-		return page[telemetryhttp.ActiveAttempt]{}, err
+		return Page[telemetryhttp.ActiveAttempt]{}, err
 	}
 	items := make([]telemetryhttp.ActiveAttempt, 0, len(raws))
 	for _, raw := range raws {
 		active, ok, err := decodeActiveAttempt(raw)
 		if err != nil {
-			return page[telemetryhttp.ActiveAttempt]{}, err
+			return Page[telemetryhttp.ActiveAttempt]{}, err
 		}
 		if !ok {
 			continue
@@ -71,33 +71,33 @@ func (s *Service) listActiveAttemptsIndexed(ctx context.Context, reader activeAt
 	if next != "" {
 		nextp = &next
 	}
-	return page[telemetryhttp.ActiveAttempt]{Items: items, Next: nextp}, nil
+	return Page[telemetryhttp.ActiveAttempt]{Items: items, Next: nextp}, nil
 }
 
-func (s *Service) listActiveAttemptsFallback(ctx context.Context, scanCursor string) (page[telemetryhttp.ActiveAttempt], error) {
+func (s *Service) listActiveAttemptsFallback(ctx context.Context, scanCursor string) (Page[telemetryhttp.ActiveAttempt], error) {
 	batchLimit := max(s.cfg.PageLimit, 256)
 	items := make([]telemetryhttp.ActiveAttempt, 0)
 	for {
 		raws, next, err := s.deps.Entities.Scan(ctx, domain.KindAttempt, scanCursor, batchLimit)
 		if err != nil {
-			return page[telemetryhttp.ActiveAttempt]{}, err
+			return Page[telemetryhttp.ActiveAttempt]{}, err
 		}
 		for _, raw := range raws {
 			active, ok, err := decodeActiveAttempt(raw)
 			if err != nil {
-				return page[telemetryhttp.ActiveAttempt]{}, err
+				return Page[telemetryhttp.ActiveAttempt]{}, err
 			}
 			if !ok {
 				continue
 			}
 			if len(items) == s.cfg.PageLimit {
 				nextCursor := items[len(items)-1].AttemptId
-				return page[telemetryhttp.ActiveAttempt]{Items: items, Next: &nextCursor}, nil
+				return Page[telemetryhttp.ActiveAttempt]{Items: items, Next: &nextCursor}, nil
 			}
 			items = append(items, active)
 		}
 		if next == "" {
-			return page[telemetryhttp.ActiveAttempt]{Items: items}, nil
+			return Page[telemetryhttp.ActiveAttempt]{Items: items}, nil
 		}
 		scanCursor = next
 	}

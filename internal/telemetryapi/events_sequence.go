@@ -130,10 +130,10 @@ func (s *Service) resolveSequenceStart(ctx context.Context, start string) (event
 	return reader, afterSeq, nil
 }
 
-func (s *Service) listEventsBySequence(ctx context.Context, start string, f validatedEventFilter) (page[telemetryhttp.Event], string, error) {
+func (s *Service) listEventsBySequence(ctx context.Context, start string, f validatedEventFilter) (Page[telemetryhttp.Event], string, error) {
 	reader, afterSeq, err := s.resolveSequenceStart(ctx, start)
 	if err != nil {
-		return page[telemetryhttp.Event]{}, "", err
+		return Page[telemetryhttp.Event]{}, "", err
 	}
 
 	batchSize := max(f.limit+1, 32)
@@ -147,14 +147,14 @@ func (s *Service) listEventsBySequence(ctx context.Context, start string, f vali
 	for batch := range maxBatches {
 		entries, err := reader.ScanEventArrivalEntries(ctx, scanSeq, batchSize)
 		if err != nil {
-			return page[telemetryhttp.Event]{}, "", translateError(err)
+			return Page[telemetryhttp.Event]{}, "", translateError(err)
 		}
 		if len(entries) == 0 {
 			break
 		}
 		items, watermarkSeq, hasMore, err = collectSequenceEventBatch(ctx, reader, f, entries, items, watermarkSeq)
 		if err != nil {
-			return page[telemetryhttp.Event]{}, "", err
+			return Page[telemetryhttp.Event]{}, "", err
 		}
 		if hasMore {
 			break
@@ -175,7 +175,7 @@ func (s *Service) listEventsBySequence(ctx context.Context, start string, f vali
 		c := seqCursor
 		next = &c
 	}
-	return page[telemetryhttp.Event]{
+	return Page[telemetryhttp.Event]{
 		Items:          items,
 		Next:           next,
 		SequenceCursor: &seqCursor,
