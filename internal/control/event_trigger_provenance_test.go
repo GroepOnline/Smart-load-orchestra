@@ -3,6 +3,7 @@ package control
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -150,7 +151,7 @@ func TestIngestedWebhookWithNilTriggerEvaluatorAdmitsZeroJobsOnDispatch(t *testi
 		t.Fatalf("CreateEventTrigger: %v", err)
 	}
 
-	const ingestSecret = "whsec_dGVzdC1zZWNyZXQtMzItYnl0ZXMtbG9uZy0xMjM0NTY="
+	ingestSecret := "whsec_" + base64.StdEncoding.EncodeToString([]byte("test-secret-32-bytes-long-123456"))
 	fixedNow := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
 	signer, err := webhook.NewSigner([]string{ingestSecret})
 	if err != nil {
