@@ -145,6 +145,9 @@ func TestReleaseSDKsWorkflowSupportsTagsCachingAndNpmCI(t *testing.T) {
 	if gateOutputs["npm_dist_tag"] != "${{ steps.proof.outputs.npm_dist_tag }}" {
 		t.Errorf("release-sdks.yml release-gate outputs.npm_dist_tag=%#v", gateOutputs["npm_dist_tag"])
 	}
+	if gateOutputs["release_version"] != "${{ steps.proof.outputs.release_version }}" {
+		t.Errorf("release-sdks.yml release-gate outputs.release_version=%#v", gateOutputs["release_version"])
+	}
 	proofStep := findStep(t, jobSteps(t, jobs["release-gate"]), "Verify immutable release tag and commit SHA")
 	proofRun, _ := proofStep["run"].(string)
 	if !strings.Contains(proofRun, `(-m[0-9]+)?$`) {
@@ -153,13 +156,50 @@ func TestReleaseSDKsWorkflowSupportsTagsCachingAndNpmCI(t *testing.T) {
 	if !strings.Contains(proofRun, `release.prerelease !== isMilestone`) {
 		t.Errorf("release-sdks.yml release-gate must match release.prerelease against milestone tag status")
 	}
+	stageStep := findStep(t, jobSteps(t, jobs["publish-npm-sdk"]), "Stage and pack @groeponline/orchestra-sdk")
+	stageEnv, _ := stageStep["env"].(map[string]any)
+	if stageEnv["RELEASE_TAG"] != "${{ needs.release-gate.outputs.release_tag }}" {
+		t.Errorf("release-sdks.yml stage_npm env.RELEASE_TAG=%#v", stageEnv["RELEASE_TAG"])
+	}
+	if stageEnv["RELEASE_VERSION"] != "${{ needs.release-gate.outputs.release_version }}" {
+		t.Errorf("release-sdks.yml stage_npm env.RELEASE_VERSION=%#v", stageEnv["RELEASE_VERSION"])
+	}
+	if stageEnv["NPM_DIST_TAG"] != "${{ needs.release-gate.outputs.npm_dist_tag }}" {
+		t.Errorf("release-sdks.yml stage_npm env.NPM_DIST_TAG=%#v", stageEnv["NPM_DIST_TAG"])
+	}
+	stageRun, _ := stageStep["run"].(string)
+	for _, want := range []string{
+		`npm-sdk-stage`,
+		`lock.packages[""].version = releaseVersion`,
+		`tar -xOf "$tarball_path" package/package.json`,
+		`npm view "${name}@${RELEASE_VERSION}" dist --json --registry=https://npm.pkg.github.com`,
+		`Registry integrity mismatch`,
+		`E404`,
+	} {
+		if !strings.Contains(stageRun, want) {
+			t.Errorf("release-sdks.yml stage_npm must contain %q", want)
+		}
+	}
 	pubStep := findStep(t, jobSteps(t, jobs["publish-npm-sdk"]), "Publish @groeponline/orchestra-sdk tarball")
 	pubEnv, _ := pubStep["env"].(map[string]any)
 	if pubEnv["NPM_DIST_TAG"] != "${{ needs.release-gate.outputs.npm_dist_tag }}" {
 		t.Errorf("release-sdks.yml publish-npm-sdk env.NPM_DIST_TAG=%#v", pubEnv["NPM_DIST_TAG"])
 	}
-	if pubRun, _ := pubStep["run"].(string); !strings.Contains(pubRun, `--tag "$NPM_DIST_TAG"`) {
-		t.Errorf("release-sdks.yml publish-npm-sdk must pass --tag \"$NPM_DIST_TAG\" to npm publish, got %q", pubRun)
+	if pubEnv["RELEASE_VERSION"] != "${{ steps.stage_npm.outputs.orchestra_sdk_version }}" {
+		t.Errorf("release-sdks.yml publish-npm-sdk env.RELEASE_VERSION=%#v", pubEnv["RELEASE_VERSION"])
+	}
+	if pubEnv["EXPECTED_INTEGRITY"] != "${{ steps.stage_npm.outputs.orchestra_sdk_integrity }}" {
+		t.Errorf("release-sdks.yml publish-npm-sdk env.EXPECTED_INTEGRITY=%#v", pubEnv["EXPECTED_INTEGRITY"])
+	}
+	pubRun, _ := pubStep["run"].(string)
+	for _, want := range []string{
+		`tar -xOf "$TARBALL_PATH" package/package.json`,
+		`Tarball integrity changed before publish`,
+		`--tag "$NPM_DIST_TAG"`,
+	} {
+		if !strings.Contains(pubRun, want) {
+			t.Errorf("release-sdks.yml publish-npm-sdk must contain %q", want)
+		}
 	}
 }
 

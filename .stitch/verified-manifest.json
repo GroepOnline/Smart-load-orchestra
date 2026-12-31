@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "08fd67c45868b6991a0fc4be39723e42296f727c",
   "base_tree_sha": "3cc84bf3b35ded5492f06765d9b6362414e717b7",
-  "diff_digest_sha256": "4903e46b7bef7e9c0e8aef4c5472689f482567f8efc3b7b48d9e7b6a2baa4a88",
+  "diff_digest_sha256": "637d4eedc51101aee1e79f1f6234352c47b3b6684746df013956905c83a8f1c1",
   "checks": [
     "check-domain-exports",
     "check-file-budgets",
@@ -33,7 +33,7 @@
     {
       "path": ".github/workflows/release-sdks.yml",
       "status": "M",
-      "sha256": "1b79c847c0c618a658a3280eb08d925389b02eaaff0ba34a7e7961078094b142"
+      "sha256": "27c71cf5076177a72e1c48f5319feee12a5eb696cc5506a63c53189f11a9ae78"
     },
     {
       "path": ".golangci.yml",
@@ -751,6 +751,11 @@
       "sha256": "631c5b58c7cadd46aa91312280615ecc67aa57bbf858383a3b17f62099fa2b82"
     },
     {
+      "path": "packages/orchestra-sdk/README.md",
+      "status": "M",
+      "sha256": "667b1c2289f8c5000d98f4ad087fbf2287ed88e2dfc15764892db887438b342f"
+    },
+    {
       "path": "packages/orchestra-sdk/contract-lock.json",
       "status": "M",
       "sha256": "ce78d7907f280888294f3ea89f542440d9ff1b94ee17e3405998b5fa8c2fbcdb"
@@ -769,6 +774,11 @@
       "path": "packages/orchestra-sdk/tests/orchestra-sdk.test.mjs",
       "status": "M",
       "sha256": "3daf85e10a8649ad870d4ae892be1ac4408e1ab48d2e4c0a0248de345156b598"
+    },
+    {
+      "path": "packages/orchestra-sdk/tests/release-sdk-workflow.test.mjs",
+      "status": "A",
+      "sha256": "d2987b6e6529b2068d3f15af24824d77ef5e5f3189d1dd2b7ad39522cef06c55"
     },
     {
       "path": "pkg/auth/dpop.go",
@@ -868,7 +878,7 @@
     {
       "path": "tools/cmd/slo-tool/sdk_workflow_contract_test.go",
       "status": "M",
-      "sha256": "d208ae4e7dd102a61b6564cbbd619889f5c779b5e6ebc861243e28a484eae016"
+      "sha256": "b48c609374f552c458e077312a8aaacfa50fe538f6cf1cd83ccc9c09cbcaa8f6"
     }
   ],
   "proof_artifacts": [
