@@ -291,8 +291,8 @@ func (s *backlogService) tryPreemptWithSnapshot(ctx context.Context, incoming do
 	if !found {
 		return false, nil
 	}
-	activated, err := s.activatePreemptionVictim(ctx, incoming, victim, snap.genByJob[victim.JobID]+1, nowMs)
-	if err == nil {
+	activated, markCancelling, err := s.activatePreemptionVictimWithState(ctx, incoming, victim, snap.genByJob[victim.JobID]+1, nowMs)
+	if markCancelling {
 		snap.markCandidateCancelling(victim.AttemptID)
 	}
 	return activated, err
@@ -304,6 +304,16 @@ func (s *backlogService) activatePreemptionVictim(
 	victim ilb.PreemptionVictim,
 	nextGen, nowMs int64,
 ) (bool, error) {
+	activated, _, err := s.activatePreemptionVictimWithState(ctx, incoming, victim, nextGen, nowMs)
+	return activated, err
+}
+
+func (s *backlogService) activatePreemptionVictimWithState(
+	ctx context.Context,
+	incoming domain.Job,
+	victim ilb.PreemptionVictim,
+	nextGen, nowMs int64,
+) (bool, bool, error) {
 	rec := redisstore.PreemptionRecord{
 		AttemptID:      victim.AttemptID,
 		JobID:          victim.JobID,
@@ -314,14 +324,14 @@ func (s *backlogService) activatePreemptionVictim(
 	}
 	created, err := s.svc.deps.Aux.RecordAttemptPreemption(ctx, incoming.PoolID, victim.AttemptID, rec)
 	if err != nil {
-		return false, translateError(err)
+		return false, false, translateError(err)
 	}
 	if !created {
-		return false, nil
+		return false, true, nil
 	}
 	if _, err := s.svc.deps.Attempts.ActivateAttemptCancellation(ctx, incoming.PoolID, victim.AttemptID, victim.JobID, s.svc.deps.AttemptPin); err != nil {
 		_ = s.svc.deps.Aux.ClearAttemptPreemption(ctx, incoming.PoolID, victim.AttemptID)
-		return false, translateError(err)
+		return false, false, translateError(err)
 	}
 	if err := s.svc.emitEventWithID(
 		ctx,
@@ -341,9 +351,9 @@ func (s *backlogService) activatePreemptionVictim(
 			"preempt_count":     rec.PreemptCount,
 		},
 	); err != nil {
-		return false, err
+		return false, true, err
 	}
-	return true, nil
+	return true, true, nil
 }
 
 func (s *backlogService) tryPreemptForJob(ctx context.Context, incoming domain.Job, _ domain.PlatformPolicy) (bool, error) {

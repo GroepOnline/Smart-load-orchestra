@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync/atomic"
 	"testing"
@@ -258,6 +259,45 @@ func TestDrainPoolBacklogPreemptionUpdatesSnapshotOnSuccessAndHSETNXRace(t *test
 	}
 	if _, found, err := fx.h.store.LoadAttemptPreemption(ctx, fx.poolID, fx.attIDs[1]); err != nil || !found {
 		t.Fatalf("expected att1 (%s) to be preempted after att0 race: found=%v err=%v", fx.attIDs[1], found, err)
+	}
+}
+
+type failOncePreemptOutbox struct {
+	domain.EventOutbox
+	failedOnce atomic.Bool
+}
+
+func (f *failOncePreemptOutbox) Append(ctx context.Context, ev domain.Event) error {
+	if ev.Type == "job.preemption.requested" && f.failedOnce.CompareAndSwap(false, true) {
+		return errors.New("injected preemption outbox failure")
+	}
+	return f.EventOutbox.Append(ctx, ev)
+}
+
+func TestDrainPoolBacklogPreemptionMarksVictimCancellingOnEventError(t *testing.T) {
+	fx := seedSaturatedDrainFixture(t, 2, 4, true, 10, 90)
+	fx.h.svc.deps.Outbox = &failOncePreemptOutbox{EventOutbox: fx.h.svc.deps.Outbox}
+	ctx := context.Background()
+	fx.auxSpy.reset()
+
+	rep, err := fx.h.svc.DrainPoolBacklog(ctx, fx.poolID)
+	if err != nil {
+		t.Fatalf("DrainPoolBacklog: %v", err)
+	}
+	if rep.Deferred != 4 {
+		t.Fatalf("Deferred=%d, want 4", rep.Deferred)
+	}
+	if rep.PreemptionsRequested != 1 {
+		t.Fatalf("PreemptionsRequested=%d, want 1 (att0 event failed after cancel, att1 succeeded)", rep.PreemptionsRequested)
+	}
+	if got := fx.auxSpy.recordPreemptionCalls.Load(); got != 2 {
+		t.Fatalf("RecordAttemptPreemption calls=%d, want 2 (att0 once + att1 once, no retry on att0)", got)
+	}
+	if _, found, err := fx.h.store.LoadAttemptPreemption(ctx, fx.poolID, fx.attIDs[0]); err != nil || !found {
+		t.Fatalf("expected att0 (%s) preemption record persisted: found=%v err=%v", fx.attIDs[0], found, err)
+	}
+	if _, found, err := fx.h.store.LoadAttemptPreemption(ctx, fx.poolID, fx.attIDs[1]); err != nil || !found {
+		t.Fatalf("expected att1 (%s) to be preempted after att0 event error: found=%v err=%v", fx.attIDs[1], found, err)
 	}
 }
 

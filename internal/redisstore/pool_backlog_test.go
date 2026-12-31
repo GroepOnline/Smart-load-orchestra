@@ -273,9 +273,11 @@ func TestPoolBacklogLoadPreemptionStateBatch(t *testing.T) {
 		t.Fatalf("Cmdable: %v", err)
 	}
 	hook := &preemptBatchCmdHook{}
-	if rc, ok := c.(*redis.Client); ok {
-		rc.AddHook(hook)
+	rc, ok := c.(*redis.Client)
+	if !ok {
+		t.Fatalf("expected pinned Cmdable to be *redis.Client, got %T", c)
 	}
+	rc.AddHook(hook)
 
 	// Empty inputs should short-circuit with zero Valkey calls.
 	emptyBatch, err := es.LoadPreemptionStateBatch(ctx, "pool-b", nil, nil)
