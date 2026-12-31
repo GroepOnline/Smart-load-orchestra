@@ -27,6 +27,7 @@ var ociAcceptHeader = strings.Join([]string{
 // GHCRConfig configures OCI tag presence verification against GHCR.
 type GHCRConfig struct {
 	Owner        string
+	Service      string
 	ImageVersion string
 	Actor        string
 	Token        string
@@ -59,7 +60,11 @@ func resolveGHCRTagDigests(ctx context.Context, cfg GHCRConfig, requireDigest bo
 	if client == nil {
 		client = &http.Client{Timeout: ghcrHTTPTimeout}
 	}
-	repoPath := cfg.Owner + "/chef-relay"
+	service := strings.TrimSpace(cfg.Service)
+	if service == "" {
+		service = "chef-relay"
+	}
+	repoPath := cfg.Owner + "/" + service
 	bearer, err := fetchGHCRToken(ctx, client, baseURL, repoPath, cfg.Actor, cfg.Token)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "failed to obtain GHCR pull token for %s: %v\n", repoPath, err)

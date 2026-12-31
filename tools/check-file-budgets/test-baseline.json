@@ -36,8 +36,8 @@
     "internal/webhook/auth_delivery_test.go": 1238,
     "internal/webhook/subscription_dispatcher_test.go": 1462,
     "tests/integration/valkey_cluster_a14_test.go": 958,
-    "tools/cmd/slo-tool/release_checks_test.go": 1491,
-    "tools/cmd/slo-tool/workflow_contract_test.go": 1225,
+    "tools/cmd/slo-tool/release_checks_test.go": 1482,
+    "tools/cmd/slo-tool/workflow_contract_test.go": 1221,
     "tools/internal/release/attestations_test.go": 924
   }
 }

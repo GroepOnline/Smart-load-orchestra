@@ -1,7 +1,7 @@
-# Development runtime of Smart-load-orchestra on bc-scan-2. Installed by
-# deploy.sh; do not edit the copy on the host. Shadow only: nothing here admits
-# a live workload and the API is published on host loopback.
-name: orchestra-dev
+# Development runtime of Smart-load-orchestra. Managed by `slo-tool deploy`;
+# do not edit the copy on the host. Uses attested per-service OCI images with
+# no tarball binary bind-mounts and supports blue-green color slots.
+name: orchestra-dev-${ORCHESTRA_COLOR:-blue}
 
 x-hardening: &hardening
   read_only: true
@@ -34,12 +34,10 @@ services:
       retries: 6
       start_period: 5s
 
-  server:
+  chef-server:
     <<: *hardening
-    # The release publishes one runtime image, chef-relay. chef-server is the
-    # static binary of the same attested release, mounted read-only into it.
-    image: ${ORCHESTRA_RUNTIME_IMAGE:?set by deploy.sh}
-    entrypoint: ["/opt/orchestra/bin/chef-server", "--planes=control,node,telemetry"]
+    image: ${CHEF_SERVER_IMAGE:?set by slo-tool deploy}
+    command: ["--planes=control,node,telemetry"]
     depends_on:
       valkey: { condition: service_healthy }
     env_file: [/opt/chefgroep/orchestra-dev/secrets/server.env]
@@ -48,20 +46,20 @@ services:
       CHEF_CONTROL_CONFIG: /opt/orchestra/configs/control-plane.json
       CHEF_BOOTSTRAP_CONFIG_DIR: /opt/orchestra/configs/bootstrap
       CHEF_SCHEMA_DIR: /opt/orchestra/schemas
-      CHEF_BOOTSTRAP_OIDC_ISSUER: https://auth-dev.chefgroep.online
-      CHEF_BOOTSTRAP_OIDC_JWKS_URL: https://auth-dev.chefgroep.online/.well-known/jwks.json
-      CHEF_AUTH_DPOP_PUBLIC_BASE_URL: https://orchestra-dev.chefgroep.online
+      CHEF_BOOTSTRAP_OIDC_ISSUER: ${ORCHESTRA_OIDC_ISSUER:-https://auth-dev.chefgroep.online}
+      CHEF_BOOTSTRAP_OIDC_JWKS_URL: ${ORCHESTRA_OIDC_ISSUER:-https://auth-dev.chefgroep.online}/.well-known/jwks.json
+      CHEF_AUTH_DPOP_PUBLIC_BASE_URL: ${ORCHESTRA_AUDIENCE:-https://orchestra-dev.chefgroep.online}
+      CHEF_DISPATCH_MODE: ${ORCHESTRA_DISPATCH_MODE:-shadow}
       CHEF_REDIS_ADDR: valkey:6379
       CHEF_REDIS_READINESS_TIMEOUT_MS: "2000"
       CHEF_HTTP_READ_HEADER_TIMEOUT_MS: "5000"
       CHEF_HTTP_IDLE_TIMEOUT_MS: "60000"
       CHEF_HTTP_SHUTDOWN_TIMEOUT_MS: "10000"
-    volumes: &release
-      - ./bin:/opt/orchestra/bin:ro
+    volumes:
       - ./configs:/opt/orchestra/configs:ro
       - ./schemas:/opt/orchestra/schemas:ro
     networks: [store, egress]
-    ports: ["127.0.0.1:18790:8080"]
+    ports: ["127.0.0.1:${ORCHESTRA_SERVER_PORT:-18790}:8080"]
     mem_limit: 256m
     cpus: 0.5
     pids_limit: 128
@@ -73,22 +71,22 @@ services:
       retries: 6
       start_period: 5s
 
-  relay:
+  chef-relay:
     <<: *hardening
-    image: ${ORCHESTRA_RUNTIME_IMAGE:?set by deploy.sh}
+    image: ${CHEF_RELAY_IMAGE:?set by slo-tool deploy}
     depends_on:
       valkey: { condition: service_healthy }
     env_file: [/opt/chefgroep/orchestra-dev/secrets/relay.env]
     environment:
       CHEF_LISTEN_ADDR: ":8081"
-      CHEF_RELAY_CONSUMER: orchestra-dev-1
+      CHEF_RELAY_CONSUMER: orchestra-dev-${ORCHESTRA_COLOR:-blue}
       CHEF_REDIS_ADDR: valkey:6379
       CHEF_REDIS_READINESS_TIMEOUT_MS: "2000"
     networks: [store, egress]
+    ports: ["127.0.0.1:${ORCHESTRA_RELAY_PORT:-18890}:8081"]
     mem_limit: 128m
     cpus: 0.25
     pids_limit: 64
-    # Must exceed worker_shutdown_timeout_ms + 1s + http_shutdown_timeout_ms (16s).
     stop_grace_period: 25s
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/readyz"]
@@ -96,6 +94,50 @@ services:
       timeout: 3s
       retries: 6
       start_period: 5s
+
+  chef-runner:
+    <<: *hardening
+    image: ${CHEF_RUNNER_IMAGE:?set by slo-tool deploy}
+    command: ["--daemon", "--node-endpoints", "http://chef-server:8080"]
+    depends_on:
+      chef-server: { condition: service_healthy }
+    env_file: [/opt/chefgroep/orchestra-dev/secrets/runner.env]
+    environment:
+      CHEF_DISPATCH_MODE: ${ORCHESTRA_DISPATCH_MODE:-shadow}
+    networks: [egress]
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 128
+    stop_grace_period: 30s
+
+  chef-bridge:
+    <<: *hardening
+    image: ${CHEF_BRIDGE_IMAGE:?set by slo-tool deploy}
+    command:
+      - "serve-webhook"
+      - "--listen=:8082"
+      - "--path=/github/workflow_job"
+      - "--policy=/opt/orchestra/configs/canary/ci03-selector-policy.json"
+      - "--webhook-secret-file=/run/secrets/bridge-webhook-secret"
+      - "--read-timeout=5s"
+      - "--write-timeout=5s"
+      - "--idle-timeout=60s"
+      - "--control-timeout=10s"
+      - "--shutdown-timeout=10s"
+    depends_on:
+      chef-server: { condition: service_healthy }
+    environment:
+      CHEF_CONTROL_ENDPOINT: http://chef-server:8080
+      CHEF_DISPATCH_MODE: ${ORCHESTRA_DISPATCH_MODE:-shadow}
+    volumes:
+      - ./configs:/opt/orchestra/configs:ro
+      - /opt/chefgroep/orchestra-dev/secrets/bridge-webhook-secret:/run/secrets/bridge-webhook-secret:ro
+    networks: [egress]
+    ports: ["127.0.0.1:${ORCHESTRA_BRIDGE_PORT:-18990}:8082"]
+    mem_limit: 128m
+    cpus: 0.25
+    pids_limit: 64
+    stop_grace_period: 15s
 
 networks:
   store: { internal: true }

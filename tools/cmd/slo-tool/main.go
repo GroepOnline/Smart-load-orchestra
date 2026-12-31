@@ -59,6 +59,7 @@ var subcommands = map[string]subcommandFunc{
 	"cloud-chrome":                       func(a []string, _ io.Reader, o, e io.Writer) int { return runCloudChrome(a, o, e) },
 	"verify-gate":                        func(a []string, _ io.Reader, o, e io.Writer) int { return runVerifyGate(a, o, e) },
 	"load-lua-scripts":                   func(a []string, _ io.Reader, o, e io.Writer) int { return runLoadLuaScripts(a, o, e) },
+	"deploy":                             func(a []string, _ io.Reader, o, e io.Writer) int { return runDeploy(a, o, e) },
 }
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -118,6 +119,7 @@ func printUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "  load-lua-scripts               Pre-warm Valkey with composed embedded Lua scripts or write them to disk")
 	_, _ = fmt.Fprintln(w, "  cloud-chrome                   Manage persistent Chrome profiles for cloud agents")
 	_, _ = fmt.Fprintln(w, "  verify-gate                    Run fail-closed local CI parity gate and receipts")
+	_, _ = fmt.Fprintln(w, "  deploy                         Verify OCI images, render Valkey ACL/env, and drive blue-green Compose rollouts")
 }
 
 func newFlagSet(name string, stderr io.Writer) *pflag.FlagSet {

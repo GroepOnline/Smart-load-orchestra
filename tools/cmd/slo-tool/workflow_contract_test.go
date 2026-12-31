@@ -240,9 +240,9 @@ func TestOCIPublishStepWithStubbedDocker(t *testing.T) {
 			t.Fatalf("publish-oci-image step %v must not set needs_attestation=true", step["name"])
 		}
 	}
-	attestStep := workflowStepByName(t, publishJob, "Attest chef-relay OCI image")
+	attestStep := workflowStepByName(t, publishJob, "Attest OCI image")
 	if attestStep["if"] != "steps.oci_publish.outputs.built == 'true'" {
-		t.Fatalf("Attest chef-relay OCI image if=%v, want built == 'true' only", attestStep["if"])
+		t.Fatalf("Attest OCI image if=%v, want built == 'true' only", attestStep["if"])
 	}
 	for _, stepName := range []string{
 		"Write legacy OCI target-source receipt",
@@ -256,14 +256,8 @@ func TestOCIPublishStepWithStubbedDocker(t *testing.T) {
 		}
 	}
 	stageJob := releaseDoc["jobs"].(map[string]any)["stage-m4-release"].(map[string]any)
-	stageStep := workflowStepByName(t, stageJob, "Verify published M4 release and emit staging handoff")
-	stageRun := stageStep["run"].(string)
-	for _, want := range []string{
-		`slo-tool write-m4-staging-handoff`,
-		`--expected-oci-digest "$OCI_DIGEST"`,
-		`--handoff-run-id "$RUN_ID"`,
-		`--handoff-run-attempt "$RUN_ATTEMPT"`,
-	} {
+	stageRun := workflowStepByName(t, stageJob, "Assemble manifest and execute staging blue-green rollout")["run"].(string)
+	for _, want := range []string{`slo-tool deploy assemble-manifest`, `slo-tool deploy verify-images`, `slo-tool deploy rollout`} {
 		if !strings.Contains(stageRun, want) {
 			t.Errorf("stage-m4-release missing %q", want)
 		}
@@ -296,7 +290,8 @@ func TestOCIPublishStepWithStubbedDocker(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(repoDir, "README.md"), []byte("stub\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		runGit("add", "README.md")
+		_ = os.WriteFile(filepath.Join(repoDir, "Dockerfile.chef-relay"), []byte("FROM scratch\n"), 0o644)
+		runGit("add", "README.md", "Dockerfile.chef-relay")
 		runGit("commit", "-q", "-m", "init")
 		target := runGit("rev-parse", "HEAD")
 		runGit("tag", "v"+version, target)
@@ -397,6 +392,7 @@ exit 99
 			"GH_TOKEN=stub-token",
 			"GITHUB_ACTOR=release-bot",
 			"GITHUB_REPOSITORY_OWNER=GroepOnline",
+			"SERVICE=chef-relay",
 			"TAG=v"+version,
 			"VERSION="+version,
 			"TARGET="+target,
