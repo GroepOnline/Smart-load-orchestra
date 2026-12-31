@@ -141,6 +141,9 @@ func cloneJobForRetry(source domain.Job, idempotencyKey string) domain.Job {
 		budgetID := *source.BudgetID
 		cloned.BudgetID = &budgetID
 	}
+	if source.RetryPolicy != nil {
+		cloned.RetryPolicy = source.RetryPolicy.Clone()
+	}
 	return cloned
 }
 

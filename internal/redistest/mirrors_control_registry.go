@@ -204,7 +204,7 @@ func validJobStateOrNoneKey(prefix, key string) bool {
 		return false
 	}
 	switch strings.TrimPrefix(key, prefix) {
-	case "none", "queued", "awaiting_approval", "dispatching", "running", "reconciling", "succeeded", "failed", "cancelled":
+	case "none", "queued", "awaiting_approval", "dispatching", "running", "reconciling", "retry_wait", "succeeded", "failed", "cancelled":
 		return true
 	default:
 		return false

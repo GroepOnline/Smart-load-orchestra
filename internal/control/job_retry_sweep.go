@@ -1,0 +1,158 @@
+package control
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+)
+
+// RetrySweepReport summarizes one bounded SweepDueRetries pass.
+type RetrySweepReport struct {
+	Scanned    int
+	Dispatched int
+	Deferred   int
+	Pruned     int
+	Skipped    int
+	Errors     int
+}
+
+type resolvedProfileCtxKey struct{}
+
+func withResolvedExecutionProfile(ctx context.Context, profile *domain.ExecutionProfile) context.Context {
+	if profile == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, resolvedProfileCtxKey{}, *profile)
+}
+
+func resolvedExecutionProfileFromContext(ctx context.Context, profileID string) (domain.ExecutionProfile, bool) {
+	p, ok := ctx.Value(resolvedProfileCtxKey{}).(domain.ExecutionProfile)
+	if !ok || p.ID != profileID {
+		return domain.ExecutionProfile{}, false
+	}
+	return p, true
+}
+
+func (s *jobAdmissionService) resolveEffectiveJobRetryPolicy(ctx context.Context, job *domain.Job) (*domain.ExecutionProfile, error) {
+	if job == nil || job.IsApprovalGate() || job.RetryPolicy != nil || job.ProfileID == "" {
+		return nil, nil
+	}
+	if err := domain.ValidateEntityID(domain.KindExecutionProfile, job.ProfileID); err != nil {
+		return nil, nil
+	}
+	profile, _, err := getEntity[domain.ExecutionProfile](ctx, s.svc, domain.KindExecutionProfile, job.ProfileID)
+	if err != nil {
+		if ce, ok := AsControlError(err); ok && ce.Code == ErrCodeNotFound {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if profile.RetryPolicy != nil {
+		job.RetryPolicy = profile.RetryPolicy.Clone()
+	}
+	return &profile, nil
+}
+
+// SweepDueRetries claims up to limit jobs whose next_retry_at <= now from the
+// same-slot Valkey retry index, transitions each retry_wait job back to queued
+// via revision-bound CAS, and dispatches the next numbered attempt.
+func (s *jobLifecycleService) SweepDueRetries(ctx context.Context, limit int) (RetrySweepReport, error) {
+	var report RetrySweepReport
+	if limit < 1 {
+		limit = s.svc.cfg.DefaultPageLimit
+	}
+	now := s.svc.nowUTC()
+	ids, err := s.svc.deps.Aux.ListDueJobRetryIDs(ctx, now, limit)
+	if err != nil {
+		return report, translateError(err)
+	}
+	if len(ids) == 0 {
+		return report, nil
+	}
+	loaded, err := s.svc.deps.Aux.LoadJobsBatch(ctx, ids)
+	if err != nil {
+		return report, translateError(err)
+	}
+	if len(loaded) != len(ids) {
+		return report, fmt.Errorf("control: unexpected batch job load count %d for %d due retry ids", len(loaded), len(ids))
+	}
+	policy, err := s.svc.admissionPolicy(ctx)
+	if err != nil {
+		return report, err
+	}
+	for i, entry := range loaded {
+		jobID := ids[i]
+		report.Scanned++
+		if !entry.Found {
+			_ = s.svc.deps.Aux.RemoveJobRetry(ctx, jobID)
+			report.Pruned++
+			continue
+		}
+		var job domain.Job
+		if err := json.Unmarshal(entry.Payload, &job); err != nil {
+			report.Errors++
+			continue
+		}
+		s.sweepOneDueRetryJob(ctx, job, entry.Revision, policy, now, &report)
+	}
+	return report, nil
+}
+
+func (s *jobLifecycleService) sweepOneDueRetryJob(ctx context.Context, job domain.Job, revision int64, policy domain.PlatformPolicy, now time.Time, report *RetrySweepReport) {
+	if job.State != domain.JobRetryWait {
+		_ = s.svc.deps.Aux.RemoveJobRetry(ctx, job.ID)
+		report.Pruned++
+		return
+	}
+	if job.NextRetryAt != nil && job.NextRetryAt.After(now) {
+		_ = s.svc.deps.Aux.EnqueueJobRetry(ctx, job.ID, *job.NextRetryAt)
+		report.Skipped++
+		return
+	}
+	next := job
+	if err := next.Apply(domain.JobRequeue); err != nil {
+		report.Errors++
+		return
+	}
+	next.NextRetryAt = nil
+	next.Revision = revision + 1
+	next.UpdatedAt = now
+	if err := next.Validate(); err != nil {
+		report.Errors++
+		return
+	}
+	raw, err := json.Marshal(next)
+	if err != nil {
+		report.Errors++
+		return
+	}
+	if _, err := s.svc.deps.Aux.SaveJobAdmission(ctx, raw, revision, next.TenantID, jobAdmissionClass(job.State), jobAdmissionClass(next.State)); err != nil {
+		if errors.Is(err, redisstore.ErrRevisionMismatch) || errors.Is(err, redisstore.ErrNotFound) {
+			report.Skipped++
+			return
+		}
+		report.Errors++
+		return
+	}
+	if err := s.svc.deps.Aux.RemoveJobRetry(ctx, next.ID); err != nil {
+		report.Errors++
+		return
+	}
+	attemptNumber := max(next.AttemptCount+1, 1)
+	if _, err := s.svc.dispatchAcceptedJobForAttempt(ctx, next, policy, nil, attemptNumber); err != nil {
+		if isTransientCapacitySaturation(err) {
+			if deferErr := s.svc.handleSaturatedAdmission(ctx, next, policy, err); deferErr == nil {
+				report.Deferred++
+				return
+			}
+		}
+		report.Errors++
+		return
+	}
+	report.Dispatched++
+}

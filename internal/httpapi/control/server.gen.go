@@ -647,6 +647,30 @@ func (e ExclusiveLeaseSchemaVersion) Valid() bool {
 	}
 }
 
+// Defines values for ExecutionProfileRetryPolicyRetryableOutcomeClasses.
+const (
+	ExecutionProfileRetryPolicyRetryableOutcomeClassesFailed          ExecutionProfileRetryPolicyRetryableOutcomeClasses = "failed"
+	ExecutionProfileRetryPolicyRetryableOutcomeClassesInfraError      ExecutionProfileRetryPolicyRetryableOutcomeClasses = "infra_error"
+	ExecutionProfileRetryPolicyRetryableOutcomeClassesMissingEvidence ExecutionProfileRetryPolicyRetryableOutcomeClasses = "missing_evidence"
+	ExecutionProfileRetryPolicyRetryableOutcomeClassesTimedOut        ExecutionProfileRetryPolicyRetryableOutcomeClasses = "timed_out"
+)
+
+// Valid indicates whether the value is a known member of the ExecutionProfileRetryPolicyRetryableOutcomeClasses enum.
+func (e ExecutionProfileRetryPolicyRetryableOutcomeClasses) Valid() bool {
+	switch e {
+	case ExecutionProfileRetryPolicyRetryableOutcomeClassesFailed:
+		return true
+	case ExecutionProfileRetryPolicyRetryableOutcomeClassesInfraError:
+		return true
+	case ExecutionProfileRetryPolicyRetryableOutcomeClassesMissingEvidence:
+		return true
+	case ExecutionProfileRetryPolicyRetryableOutcomeClassesTimedOut:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ExecutionProfileSchemaVersion.
 const (
 	ExecutionProfileSchemaVersionN10 ExecutionProfileSchemaVersion = "1.0"
@@ -908,6 +932,30 @@ func (e JobKind) Valid() bool {
 	}
 }
 
+// Defines values for JobRetryPolicyRetryableOutcomeClasses.
+const (
+	JobRetryPolicyRetryableOutcomeClassesFailed          JobRetryPolicyRetryableOutcomeClasses = "failed"
+	JobRetryPolicyRetryableOutcomeClassesInfraError      JobRetryPolicyRetryableOutcomeClasses = "infra_error"
+	JobRetryPolicyRetryableOutcomeClassesMissingEvidence JobRetryPolicyRetryableOutcomeClasses = "missing_evidence"
+	JobRetryPolicyRetryableOutcomeClassesTimedOut        JobRetryPolicyRetryableOutcomeClasses = "timed_out"
+)
+
+// Valid indicates whether the value is a known member of the JobRetryPolicyRetryableOutcomeClasses enum.
+func (e JobRetryPolicyRetryableOutcomeClasses) Valid() bool {
+	switch e {
+	case JobRetryPolicyRetryableOutcomeClassesFailed:
+		return true
+	case JobRetryPolicyRetryableOutcomeClassesInfraError:
+		return true
+	case JobRetryPolicyRetryableOutcomeClassesMissingEvidence:
+		return true
+	case JobRetryPolicyRetryableOutcomeClassesTimedOut:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for JobSchemaVersion.
 const (
 	JobSchemaVersionN10 JobSchemaVersion = "1.0"
@@ -931,6 +979,7 @@ const (
 	JobStateFailed           JobState = "failed"
 	JobStateQueued           JobState = "queued"
 	JobStateReconciling      JobState = "reconciling"
+	JobStateRetryWait        JobState = "retry_wait"
 	JobStateRunning          JobState = "running"
 	JobStateSucceeded        JobState = "succeeded"
 )
@@ -949,6 +998,8 @@ func (e JobState) Valid() bool {
 	case JobStateQueued:
 		return true
 	case JobStateReconciling:
+		return true
+	case JobStateRetryWait:
 		return true
 	case JobStateRunning:
 		return true
@@ -1199,6 +1250,30 @@ func (e JobAdmissionKind) Valid() bool {
 	case JobAdmissionKindApprovalGate:
 		return true
 	case JobAdmissionKindWorkload:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobAdmissionRetryPolicyRetryableOutcomeClasses.
+const (
+	JobAdmissionRetryPolicyRetryableOutcomeClassesFailed          JobAdmissionRetryPolicyRetryableOutcomeClasses = "failed"
+	JobAdmissionRetryPolicyRetryableOutcomeClassesInfraError      JobAdmissionRetryPolicyRetryableOutcomeClasses = "infra_error"
+	JobAdmissionRetryPolicyRetryableOutcomeClassesMissingEvidence JobAdmissionRetryPolicyRetryableOutcomeClasses = "missing_evidence"
+	JobAdmissionRetryPolicyRetryableOutcomeClassesTimedOut        JobAdmissionRetryPolicyRetryableOutcomeClasses = "timed_out"
+)
+
+// Valid indicates whether the value is a known member of the JobAdmissionRetryPolicyRetryableOutcomeClasses enum.
+func (e JobAdmissionRetryPolicyRetryableOutcomeClasses) Valid() bool {
+	switch e {
+	case JobAdmissionRetryPolicyRetryableOutcomeClassesFailed:
+		return true
+	case JobAdmissionRetryPolicyRetryableOutcomeClassesInfraError:
+		return true
+	case JobAdmissionRetryPolicyRetryableOutcomeClassesMissingEvidence:
+		return true
+	case JobAdmissionRetryPolicyRetryableOutcomeClassesTimedOut:
 		return true
 	default:
 		return false
@@ -2035,6 +2110,7 @@ const (
 	ListJobStateFailed           ListJobParamsState = "failed"
 	ListJobStateQueued           ListJobParamsState = "queued"
 	ListJobStateReconciling      ListJobParamsState = "reconciling"
+	ListJobStateRetryWait        ListJobParamsState = "retry_wait"
 	ListJobStateRunning          ListJobParamsState = "running"
 	ListJobStateSucceeded        ListJobParamsState = "succeeded"
 )
@@ -2053,6 +2129,8 @@ func (e ListJobParamsState) Valid() bool {
 	case ListJobStateQueued:
 		return true
 	case ListJobStateReconciling:
+		return true
+	case ListJobStateRetryWait:
 		return true
 	case ListJobStateRunning:
 		return true
@@ -2677,14 +2755,27 @@ type ExecutionProfile struct {
 		DiskBytes   *int `json:"disk_bytes,omitempty"`
 		MemoryBytes int  `json:"memory_bytes"`
 	} `json:"default_resources"`
-	Id                      string                        `json:"id"`
-	PreferredIsolationOrder []string                      `json:"preferred_isolation_order"`
-	Revision                int                           `json:"revision"`
-	SchemaVersion           ExecutionProfileSchemaVersion `json:"schema_version"`
-	SpecsByIsolation        map[string]map[string]any     `json:"specs_by_isolation"`
-	TimeoutSec              int                           `json:"timeout_sec"`
-	UpdatedAt               time.Time                     `json:"updated_at"`
+	Id                      string   `json:"id"`
+	PreferredIsolationOrder []string `json:"preferred_isolation_order"`
+
+	// RetryPolicy Optional default automatic retry policy inherited by jobs targeting this execution profile unless overridden per job.
+	RetryPolicy *struct {
+		BackoffMultiplier       *float32                                              `json:"backoff_multiplier,omitempty"`
+		InitialDelayMs          *int                                                  `json:"initial_delay_ms,omitempty"`
+		JitterRatio             *float32                                              `json:"jitter_ratio,omitempty"`
+		MaxAttempts             int                                                   `json:"max_attempts"`
+		MaxDelayMs              *int                                                  `json:"max_delay_ms,omitempty"`
+		RetryableOutcomeClasses *[]ExecutionProfileRetryPolicyRetryableOutcomeClasses `json:"retryable_outcome_classes,omitempty"`
+	} `json:"retry_policy,omitempty"`
+	Revision         int                           `json:"revision"`
+	SchemaVersion    ExecutionProfileSchemaVersion `json:"schema_version"`
+	SpecsByIsolation map[string]map[string]any     `json:"specs_by_isolation"`
+	TimeoutSec       int                           `json:"timeout_sec"`
+	UpdatedAt        time.Time                     `json:"updated_at"`
 }
+
+// ExecutionProfileRetryPolicyRetryableOutcomeClasses defines model for ExecutionProfile.RetryPolicy.RetryableOutcomeClasses.
+type ExecutionProfileRetryPolicyRetryableOutcomeClasses string
 
 // ExecutionProfileSchemaVersion defines model for ExecutionProfile.SchemaVersion.
 type ExecutionProfileSchemaVersion string
@@ -2800,8 +2891,10 @@ type Identity struct {
 
 // Job Queued or dispatched workload request targeting a pool and execution profile.
 type Job struct {
-	BudgetId  *string   `json:"budget_id"`
-	CreatedAt time.Time `json:"created_at"`
+	// AttemptCount Number of execution attempts completed for this canonical job.
+	AttemptCount *int      `json:"attempt_count,omitempty"`
+	BudgetId     *string   `json:"budget_id"`
+	CreatedAt    time.Time `json:"created_at"`
 
 	// DependsOn Optional upstream job dependencies that must reach terminal satisfaction before this job is dispatched.
 	DependsOn *[]struct {
@@ -2920,10 +3013,13 @@ type Job struct {
 	MatrixGroupId *string `json:"matrix_group_id,omitempty"`
 
 	// MaxParallel Optional matrix strategy cap limiting how many sibling cells in the same matrix group may run concurrently.
-	MaxParallel       *int    `json:"max_parallel,omitempty"`
-	PoolId            *string `json:"pool_id,omitempty"`
-	Priority          int     `json:"priority"`
-	ProfileId         *string `json:"profile_id,omitempty"`
+	MaxParallel *int `json:"max_parallel,omitempty"`
+
+	// NextRetryAt UTC timestamp when a job in retry_wait becomes eligible for its next retry attempt.
+	NextRetryAt       *time.Time `json:"next_retry_at,omitempty"`
+	PoolId            *string    `json:"pool_id,omitempty"`
+	Priority          int        `json:"priority"`
+	ProfileId         *string    `json:"profile_id,omitempty"`
 	ResourcesOverride *struct {
 		CpuMillis   int  `json:"cpu_millis"`
 		DiskBytes   *int `json:"disk_bytes,omitempty"`
@@ -2931,7 +3027,17 @@ type Job struct {
 	} `json:"resources_override,omitempty"`
 
 	// RetryOfJobId Optional source job identifier when this job was created by retrying an earlier terminal job.
-	RetryOfJobId  *string          `json:"retry_of_job_id,omitempty"`
+	RetryOfJobId *string `json:"retry_of_job_id,omitempty"`
+
+	// RetryPolicy Optional per-job automatic retry policy overriding the execution profile default. When omitted and no profile default exists, max_attempts defaults to 1.
+	RetryPolicy *struct {
+		BackoffMultiplier       *float32                                 `json:"backoff_multiplier,omitempty"`
+		InitialDelayMs          *int                                     `json:"initial_delay_ms,omitempty"`
+		JitterRatio             *float32                                 `json:"jitter_ratio,omitempty"`
+		MaxAttempts             int                                      `json:"max_attempts"`
+		MaxDelayMs              *int                                     `json:"max_delay_ms,omitempty"`
+		RetryableOutcomeClasses *[]JobRetryPolicyRetryableOutcomeClasses `json:"retryable_outcome_classes,omitempty"`
+	} `json:"retry_policy,omitempty"`
 	Revision      int              `json:"revision"`
 	SchemaVersion JobSchemaVersion `json:"schema_version"`
 	SourceId      *string          `json:"source_id,omitempty"`
@@ -2973,6 +3079,9 @@ type JobImpactToolchainRequirementsToolchain string
 
 // JobKind Optional DAG node kind. Defaults to workload when omitted; approval_gate declares a runner-less manual approval gate.
 type JobKind string
+
+// JobRetryPolicyRetryableOutcomeClasses defines model for Job.RetryPolicy.RetryableOutcomeClasses.
+type JobRetryPolicyRetryableOutcomeClasses string
 
 // JobSchemaVersion defines model for Job.SchemaVersion.
 type JobSchemaVersion string
@@ -3097,6 +3206,16 @@ type JobAdmission struct {
 		DiskBytes   *int `json:"disk_bytes,omitempty"`
 		MemoryBytes int  `json:"memory_bytes"`
 	} `json:"resources_override,omitempty"`
+
+	// RetryPolicy Optional per-job automatic retry policy overriding the execution profile default. When omitted and no profile default exists, max_attempts defaults to 1.
+	RetryPolicy *struct {
+		BackoffMultiplier       *float32                                          `json:"backoff_multiplier,omitempty"`
+		InitialDelayMs          *int                                              `json:"initial_delay_ms,omitempty"`
+		JitterRatio             *float32                                          `json:"jitter_ratio,omitempty"`
+		MaxAttempts             int                                               `json:"max_attempts"`
+		MaxDelayMs              *int                                              `json:"max_delay_ms,omitempty"`
+		RetryableOutcomeClasses *[]JobAdmissionRetryPolicyRetryableOutcomeClasses `json:"retryable_outcome_classes,omitempty"`
+	} `json:"retry_policy,omitempty"`
 	SourceId *string `json:"source_id,omitempty"`
 
 	// State Optional redundant initial lifecycle input. Create accepts only queued or omission; all lifecycle transitions remain control-plane owned.
@@ -3137,6 +3256,9 @@ type JobAdmissionImpactToolchainRequirementsToolchain string
 
 // JobAdmissionKind Optional DAG node kind. Defaults to workload when omitted; approval_gate declares a runner-less manual approval gate.
 type JobAdmissionKind string
+
+// JobAdmissionRetryPolicyRetryableOutcomeClasses defines model for JobAdmission.RetryPolicy.RetryableOutcomeClasses.
+type JobAdmissionRetryPolicyRetryableOutcomeClasses string
 
 // JobAdmissionState Optional redundant initial lifecycle input. Create accepts only queued or omission; all lifecycle transitions remain control-plane owned.
 type JobAdmissionState string

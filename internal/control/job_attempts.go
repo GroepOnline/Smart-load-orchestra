@@ -38,14 +38,17 @@ func (s *jobLifecycleService) populateJobLatestAttemptID(ctx context.Context, jo
 			return nil
 		}
 	}
-	// Fallback O(1) check for the deterministic dispatch attempt ID in case
+	// Fallback O(1) check for deterministic dispatch attempt IDs in case
 	// the backing store is a minimal mock or predates the secondary index.
-	attID := dispatchAttemptID(job.ID)
-	if _, _, err := s.svc.deps.Entities.Load(ctx, domain.KindAttempt, attID); err == nil {
-		job.LatestAttemptID = &attID
-		return nil
-	} else if !errors.Is(err, redisstore.ErrNotFound) {
-		return translateError(err)
+	maxSeq := max(job.AttemptCount+1, 1)
+	for seq := maxSeq; seq >= 1; seq-- {
+		attID := dispatchAttemptID(job.ID, seq)
+		if _, _, err := s.svc.deps.Entities.Load(ctx, domain.KindAttempt, attID); err == nil {
+			job.LatestAttemptID = &attID
+			return nil
+		} else if !errors.Is(err, redisstore.ErrNotFound) {
+			return translateError(err)
+		}
 	}
 	return nil
 }

@@ -10,6 +10,9 @@ func (s *jobLifecycleService) syncCancelledJobProjection(ctx context.Context, pr
 	if next.State != domain.JobCancelled {
 		return nil
 	}
+	if err := s.svc.deps.Aux.RemoveJobRetry(ctx, next.ID); err != nil {
+		return translateError(err)
+	}
 	if next.IsApprovalGate() {
 		return s.svc.invalidateApprovalGatePendingApproval(ctx, next.ID)
 	}

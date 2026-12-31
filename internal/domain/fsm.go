@@ -22,6 +22,7 @@ const (
 	JobRequeue       JobEvent = "requeue"
 	JobLoseLease     JobEvent = "lose_lease"
 	JobResume        JobEvent = "resume"
+	JobWaitRetry     JobEvent = "wait_retry"
 	JobSucceed       JobEvent = "succeed"
 	JobFail          JobEvent = "fail"
 	JobCancel        JobEvent = "cancel"
@@ -124,13 +125,17 @@ var JobFSM = newStateMachine(
 		{string(JobDispatching), string(JobFail), string(JobFailed)},
 		{string(JobDispatching), string(JobCancel), string(JobCancelled)},
 		{string(JobRunning), string(JobLoseLease), string(JobReconciling)},
+		{string(JobRunning), string(JobWaitRetry), string(JobRetryWait)},
 		{string(JobRunning), string(JobSucceed), string(JobSucceeded)},
 		{string(JobRunning), string(JobFail), string(JobFailed)},
 		{string(JobRunning), string(JobCancel), string(JobCancelled)},
 		{string(JobReconciling), string(JobResume), string(JobRunning)},
 		{string(JobReconciling), string(JobRequeue), string(JobQueued)},
+		{string(JobReconciling), string(JobWaitRetry), string(JobRetryWait)},
 		{string(JobReconciling), string(JobFail), string(JobFailed)},
 		{string(JobReconciling), string(JobCancel), string(JobCancelled)},
+		{string(JobRetryWait), string(JobRequeue), string(JobQueued)},
+		{string(JobRetryWait), string(JobCancel), string(JobCancelled)},
 	},
 )
 
