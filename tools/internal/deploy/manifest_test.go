@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -125,5 +126,45 @@ func TestVerifyManifestAttestationsChecksAllFourDigests(t *testing.T) {
 	failVerifier := func(_ context.Context, _ release.AttestationConfig, _ io.Writer) int { return 1 }
 	if err := VerifyManifestAttestations(context.Background(), m, release.AttestationConfig{}, failVerifier, &bytes.Buffer{}); err == nil {
 		t.Error("expected VerifyManifestAttestations to fail closed when verifier returns non-zero")
+	}
+}
+
+func TestWriteManifestAtomicAndEnforces0600(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	manifestPath := filepath.Join(dir, "oci-images-manifest.json")
+	if err := os.WriteFile(manifestPath, []byte(`{"stale":true}`), 0o644); err != nil {
+		t.Fatalf("seed stale manifest: %v", err)
+	}
+	if err := os.Chmod(manifestPath, 0o644); err != nil {
+		t.Fatalf("chmod stale manifest: %v", err)
+	}
+
+	want := sampleManifest()
+	if err := WriteManifest(manifestPath, want); err != nil {
+		t.Fatalf("WriteManifest overwrite: %v", err)
+	}
+	info, err := os.Stat(manifestPath)
+	if err != nil {
+		t.Fatalf("stat manifest: %v", err)
+	}
+	if perm := info.Mode().Perm(); perm != 0o600 {
+		t.Errorf("manifest permissions=%#o, want 0o600", perm)
+	}
+	loaded, err := LoadManifest(manifestPath)
+	if err != nil {
+		t.Fatalf("LoadManifest after overwrite: %v", err)
+	}
+	if loaded.Tag != want.Tag || loaded.TargetSHA != want.TargetSHA {
+		t.Errorf("reloaded manifest=%+v, want tag=%s sha=%s", loaded, want.Tag, want.TargetSHA)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("readdir: %v", err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".slo-json-") {
+			t.Errorf("unexpected leftover temp file %q", entry.Name())
+		}
 	}
 }

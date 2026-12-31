@@ -17,13 +17,18 @@ import (
 )
 
 type fakeCommandRunner struct {
-	activeColor string
-	calls       []string
+	activeColor     string
+	calls           []string
+	failOnSubstring string
+	failErr         error
 }
 
 func (f *fakeCommandRunner) Run(_ context.Context, name string, args ...string) (string, error) {
 	line := name + " " + strings.Join(args, " ")
 	f.calls = append(f.calls, line)
+	if f.failOnSubstring != "" && strings.Contains(line, f.failOnSubstring) {
+		return "ssh failed", f.failErr
+	}
 	if strings.Contains(line, activeColorStateFile) && strings.Contains(line, "cat ") {
 		return f.activeColor, nil
 	}
@@ -182,6 +187,52 @@ func TestBlueGreenRolloutPostCutoverFailureTriggersAutomaticRollback(t *testing.
 	}
 	if !sawRollback || !sawStandbyDown {
 		t.Errorf("expected rollback to blue (%t) and standby teardown (%t); calls=%v", sawRollback, sawStandbyDown, runner.calls)
+	}
+}
+
+func TestBlueGreenRolloutFailedRollbackPreservesServingStack(t *testing.T) {
+	t.Parallel()
+	runner := &fakeCommandRunner{
+		activeColor:     ColorBlue,
+		failOnSubstring: "ACTIVE_COLOR=blue",
+		failErr:         errors.New("ssh connection lost"),
+	}
+	prober := &fakeHTTPProber{
+		responses: map[string]int{
+			"http://127.0.0.1:18801/readyz": http.StatusOK,
+			"http://127.0.0.1:18901/readyz": http.StatusOK,
+		},
+		errURLs: map[string]error{
+			"http://127.0.0.1:18799/readyz": errors.New("connection refused"),
+		},
+	}
+	deployer := &BlueGreenDeployer{
+		Runner:   runner,
+		Prober:   prober,
+		Verifier: okAttestationVerifier,
+		Sleep:    func(time.Duration) {},
+		Stderr:   &bytes.Buffer{},
+	}
+
+	report, err := deployer.Rollout(context.Background(), RolloutConfig{
+		RepoRoot:      repoRootForTest(t),
+		Environment:   EnvStaging,
+		SSHTarget:     "ubuntu@staging-host",
+		LiveProbeURL:  "http://127.0.0.1:18799/readyz",
+		Manifest:      sampleManifest(),
+		ProbeAttempts: 1,
+		ProbeInterval: time.Millisecond,
+	})
+	if err == nil || !strings.Contains(err.Error(), "rollback to blue failed") {
+		t.Fatalf("expected rollback failure error, got %v", err)
+	}
+	if report.RolledBack || report.ActiveColor != ColorGreen {
+		t.Errorf("expected RolledBack=false and ActiveColor=green when rollback fails, got %+v", report)
+	}
+	for _, c := range runner.calls {
+		if strings.Contains(c, "orchestra-staging-green down") {
+			t.Errorf("must not stop green stack when SSH rollback fails; calls=%v", runner.calls)
+		}
 	}
 }
 

@@ -59,6 +59,11 @@ func TestAllServiceDockerfilesUseNativeCrossCompile(t *testing.T) {
 					t.Errorf("%s builder stage missing native cross-compile directive %q", filename, want)
 				}
 			}
+			for _, unusedArg := range []string{"ARG COMMIT=", "ARG BUILD_DATE="} {
+				if strings.Contains(builderStage, unusedArg) && !strings.Contains(builderStage, "${COMMIT}") && !strings.Contains(builderStage, "${BUILD_DATE}") {
+					t.Errorf("%s builder stage declares unused %s", filename, unusedArg)
+				}
+			}
 
 			verifyServiceRuntimeStage(t, filename, svc, runtimeStage)
 		})
@@ -165,8 +170,21 @@ func TestDeployComposeDefinitionsAndRetiredDeployScript(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read %s: %v", rel, err)
 		}
-		if strings.Contains(string(raw), "/opt/orchestra/bin") {
+		text := string(raw)
+		if strings.Contains(text, "/opt/orchestra/bin") {
 			t.Errorf("%s must not bind-mount tarball binaries", rel)
+		}
+		if strings.Contains(text, "--pass health") || strings.Contains(text, ">health") {
+			t.Errorf("%s must not hardcode plaintext health password", rel)
+		}
+		for _, want := range []string{
+			"/run/secrets/valkey-health-password:ro",
+			"REDISCLI_AUTH=",
+			"${ORCHESTRA_REDIS_ADDR:-valkey:6379}",
+		} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s missing %q", rel, want)
+			}
 		}
 	}
 

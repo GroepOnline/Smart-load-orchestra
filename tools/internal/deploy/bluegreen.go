@@ -214,11 +214,12 @@ func (d *BlueGreenDeployer) executeLiveCutover(
 	report.PostCutoverProbes = postProbes
 	if !postOK {
 		rollbackErr := d.rollbackToPrevious(ctx, cfg.SSHTarget, profile, activeColor, standbyColor)
-		report.RolledBack = true
-		report.ActiveColor = activeColor
 		if rollbackErr != nil {
+			report.RolledBack = false
 			return report, fmt.Errorf("post-cutover probe failed and rollback to %s failed: %w", activeColor, rollbackErr)
 		}
+		report.RolledBack = true
+		report.ActiveColor = activeColor
 		return report, fmt.Errorf("post-cutover probe failed; automatically rolled back upstream to %s", activeColor)
 	}
 
@@ -311,9 +312,11 @@ func (d *BlueGreenDeployer) rollbackToPrevious(ctx context.Context, target strin
 		profile.BaseDir, upstreamTargetFile,
 		previousColor, profile.BaseDir, activeColorStateFile,
 	)
-	_, err := d.runner().Run(ctx, "ssh", "-o", "BatchMode=yes", target, remoteCmd)
+	if out, err := d.runner().Run(ctx, "ssh", "-o", "BatchMode=yes", target, remoteCmd); err != nil {
+		return fmt.Errorf("restore upstream pointer to %s: %w (%s)", previousColor, err, out)
+	}
 	_ = d.stopColorStack(ctx, target, profile, failedColor)
-	return err
+	return nil
 }
 
 func (d *BlueGreenDeployer) stopColorStack(ctx context.Context, target string, profile EnvironmentProfile, color string) error {

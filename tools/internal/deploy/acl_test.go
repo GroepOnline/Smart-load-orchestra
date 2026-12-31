@@ -21,29 +21,39 @@ func TestRenderValkeyACLIncludesExecControlTelemetryAndRelay(t *testing.T) {
 	aclPath := filepath.Join(repoRootForTest(t), "configs", "valkey-acl.json")
 	serverHash := strings.Repeat("a", 64)
 	relayHash := strings.Repeat("b", 64)
+	healthHash := strings.Repeat("c", 64)
 
 	rendered, err := RenderValkeyACLFromFile(aclPath, ValkeyACLOptions{
 		ServerPasswordHash: serverHash,
 		RelayPasswordHash:  relayHash,
+		HealthPasswordHash: healthHash,
 	})
 	if err != nil {
 		t.Fatalf("RenderValkeyACLFromFile: %v", err)
 	}
 
-	var serverLine, relayLine string
+	var serverLine, relayLine, healthLine string
 	for _, line := range strings.Split(strings.TrimSpace(rendered), "\n") {
 		switch {
+		case strings.HasPrefix(line, "user health "):
+			healthLine = line
 		case strings.HasPrefix(line, "user orchestra_server "):
 			serverLine = line
 		case strings.HasPrefix(line, "user orchestra_relay "):
 			relayLine = line
 		}
 	}
-	if serverLine == "" || relayLine == "" {
-		t.Fatalf("missing orchestra_server or orchestra_relay line in rendered ACL:\n%s", rendered)
+	if serverLine == "" || relayLine == "" || healthLine == "" {
+		t.Fatalf("missing health, orchestra_server, or orchestra_relay line in rendered ACL:\n%s", rendered)
 	}
 	if !strings.Contains(rendered, "user default off\n") {
 		t.Error("rendered ACL must disable default user")
+	}
+	if strings.Contains(rendered, ">health") {
+		t.Errorf("rendered ACL must not hardcode plaintext >health password:\n%s", rendered)
+	}
+	if !strings.Contains(healthLine, "#"+healthHash) {
+		t.Errorf("health user line missing hashed password %s: %s", healthHash, healthLine)
 	}
 	if !strings.Contains(serverLine, "#"+serverHash) {
 		t.Errorf("orchestra_server line missing hashed password %s", serverHash)
@@ -95,6 +105,7 @@ func TestRenderValkeyACLPerPlaneUsersAndErrors(t *testing.T) {
 		t.Fatalf("RenderValkeyACLFromFile(PerPlaneUsers): %v", err)
 	}
 	for _, user := range []string{
+		"user health on #@HEALTH_HASH@",
 		"user orchestra_server on #@SERVER_HASH@",
 		"user orchestra_relay on #@RELAY_HASH@",
 		"user orchestra_control on #@CONTROL_HASH@",
@@ -104,6 +115,9 @@ func TestRenderValkeyACLPerPlaneUsersAndErrors(t *testing.T) {
 		if !strings.Contains(rendered, user) {
 			t.Errorf("per-plane ACL output missing %q", user)
 		}
+	}
+	if strings.Contains(rendered, ">health") {
+		t.Error("default ACL output must not contain plaintext >health password")
 	}
 
 	if _, err := RenderValkeyACL([]byte(`{"schema_version":1,"roles":[]}`), ValkeyACLOptions{}); err == nil {

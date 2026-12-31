@@ -1,6 +1,14 @@
 # Production runtime of Smart-load-orchestra. Managed by `slo-tool deploy promote`;
 # supports zero-downtime blue-green cutovers with active dispatch mode and
 # attested multi-arch OCI images.
+#
+# Valkey state strategy:
+# - Default local bundled `valkey` uses an isolated per-color volume
+#   (`orchestra-production-${ORCHESTRA_COLOR:-blue}-valkey-data`) so blue and green
+#   stacks can run side-by-side during cutover without concurrent AOF/RDB corruption;
+#   local Valkey state is intentionally NOT carried across color cutovers.
+# - For stateful cutovers preserving Valkey state across blue/green slots, set
+#   `ORCHESTRA_REDIS_ADDR` to the shared external Valkey primary/cluster endpoint.
 name: orchestra-production-${ORCHESTRA_COLOR:-blue}
 
 x-hardening: &hardening
@@ -22,13 +30,14 @@ services:
     volumes:
       - ./valkey.conf:/etc/valkey/valkey.conf:ro
       - ./users.acl:/etc/valkey/users.acl:ro
+      - /opt/chefgroep/orchestra-production/secrets/valkey-health-password:/run/secrets/valkey-health-password:ro
       - valkey-data:/data
     networks: [store]
     mem_limit: 1024m
     cpus: 1.5
     pids_limit: 256
     healthcheck:
-      test: ["CMD-SHELL", "valkey-cli --user health --pass health --no-auth-warning ping | grep -qx PONG"]
+      test: ['CMD-SHELL', 'REDISCLI_AUTH="$(tr -d ''\r\n'' < /run/secrets/valkey-health-password)" valkey-cli --user health ping | grep -qx PONG']
       interval: 10s
       timeout: 3s
       retries: 6
@@ -50,7 +59,7 @@ services:
       CHEF_BOOTSTRAP_OIDC_JWKS_URL: ${ORCHESTRA_OIDC_ISSUER:-https://auth.chefgroep.online}/.well-known/jwks.json
       CHEF_AUTH_DPOP_PUBLIC_BASE_URL: ${ORCHESTRA_AUDIENCE:-https://orchestra.chefgroep.online}
       CHEF_DISPATCH_MODE: ${ORCHESTRA_DISPATCH_MODE:-active}
-      CHEF_REDIS_ADDR: valkey:6379
+      CHEF_REDIS_ADDR: ${ORCHESTRA_REDIS_ADDR:-valkey:6379}
       CHEF_REDIS_READINESS_TIMEOUT_MS: "2000"
       CHEF_HTTP_READ_HEADER_TIMEOUT_MS: "5000"
       CHEF_HTTP_IDLE_TIMEOUT_MS: "60000"
@@ -80,7 +89,7 @@ services:
     environment:
       CHEF_LISTEN_ADDR: ":8081"
       CHEF_RELAY_CONSUMER: orchestra-production-${ORCHESTRA_COLOR:-blue}
-      CHEF_REDIS_ADDR: valkey:6379
+      CHEF_REDIS_ADDR: ${ORCHESTRA_REDIS_ADDR:-valkey:6379}
       CHEF_REDIS_READINESS_TIMEOUT_MS: "2000"
     networks: [store, egress]
     ports: ["127.0.0.1:${ORCHESTRA_RELAY_PORT:-18910}:8081"]
@@ -144,4 +153,7 @@ networks:
   egress: {}
 
 volumes:
-  valkey-data: {}
+  # Isolated per-color local Valkey volume (never shared concurrently across colors).
+  # Set ORCHESTRA_REDIS_ADDR to a shared external Valkey cluster for stateful cutovers.
+  valkey-data:
+    name: orchestra-production-${ORCHESTRA_COLOR:-blue}-valkey-data

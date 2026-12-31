@@ -120,6 +120,7 @@ func runDeployRenderACL(args []string, stdout, stderr io.Writer) int {
 	output := fs.String("output", "", "Optional output path for users.acl (prints to stdout if empty)")
 	serverHash := fs.String("server-hash", "", "Optional SHA-256 hex password hash for orchestra_server")
 	relayHash := fs.String("relay-hash", "", "Optional SHA-256 hex password hash for orchestra_relay")
+	healthHash := fs.String("health-hash", "", "Optional SHA-256 hex password hash for health check user")
 	perPlane := fs.Bool("per-plane-users", false, "Also emit dedicated orchestra_control, orchestra_node, and orchestra_telemetry users")
 	if rc, ok := parseFlags(fs, args); !ok {
 		return rc
@@ -127,6 +128,7 @@ func runDeployRenderACL(args []string, stdout, stderr io.Writer) int {
 	rendered, err := deploy.RenderValkeyACLFromFile(*aclConfig, deploy.ValkeyACLOptions{
 		ServerPasswordHash: *serverHash,
 		RelayPasswordHash:  *relayHash,
+		HealthPasswordHash: *healthHash,
 		PerPlaneUsers:      *perPlane,
 	})
 	if err != nil {

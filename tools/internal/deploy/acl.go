@@ -13,6 +13,8 @@ const (
 	DefaultServerHashPlaceholder = "@SERVER_HASH@"
 	// DefaultRelayHashPlaceholder is substituted on the target host when password hashes are injected at deploy time.
 	DefaultRelayHashPlaceholder = "@RELAY_HASH@"
+	// DefaultHealthHashPlaceholder is substituted on the target host when password hashes are injected at deploy time.
+	DefaultHealthHashPlaceholder = "@HEALTH_HASH@"
 )
 
 type valkeyACLDocument struct {
@@ -40,6 +42,8 @@ type ValkeyACLOptions struct {
 	ServerPasswordHash string
 	// RelayPasswordHash is a 64-hex SHA-256 hash or placeholder (defaults to @RELAY_HASH@).
 	RelayPasswordHash string
+	// HealthPasswordHash is a 64-hex SHA-256 hash or placeholder for the ping-only health user (defaults to @HEALTH_HASH@).
+	HealthPasswordHash string
 	// PerPlaneUsers emits dedicated orchestra_control, orchestra_node, and orchestra_telemetry
 	// users in addition to orchestra_server and orchestra_relay when true.
 	PerPlaneUsers bool
@@ -99,10 +103,11 @@ func RenderValkeyACL(raw []byte, opts ValkeyACLOptions) (string, error) {
 
 	serverHash := defaultIfEmpty(opts.ServerPasswordHash, DefaultServerHashPlaceholder)
 	relayHash := defaultIfEmpty(opts.RelayPasswordHash, DefaultRelayHashPlaceholder)
+	healthHash := defaultIfEmpty(opts.HealthPasswordHash, DefaultHealthHashPlaceholder)
 
 	lines := []string{
 		"user default off",
-		"user health on >health resetkeys resetchannels -@all +ping",
+		fmt.Sprintf("user health on #%s resetkeys resetchannels -@all +ping", healthHash),
 		fmt.Sprintf("user orchestra_server on #%s resetkeys resetchannels -@all %s %s %s", serverHash, controlGrants, execGrants, telemetryGrants),
 		fmt.Sprintf("user orchestra_relay on #%s resetkeys resetchannels -@all %s", relayHash, relayGrants),
 	}
