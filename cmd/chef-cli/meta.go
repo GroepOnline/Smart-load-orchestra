@@ -12,10 +12,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/metagate"
 )
 
-const (
-	envMetaGateBin        = metagate.EnvBin
-	envMetaGateMinVersion = metagate.EnvMinVersion
-)
+const envMetaGateBin = metagate.EnvBin
 
 // metaCmd forwards to the shared ChefGroep meta-harness (meta-gate / harness).
 // The implementation lives in GroepOnline/chefgroep-meta-harness; chef-cli only
@@ -25,10 +22,8 @@ func metaCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 	if err != nil {
 		return err
 	}
-	if !metagate.ShouldSkipVersionCheck(args) {
-		if err := metagate.VerifyMinVersion(ctx, binary); err != nil {
-			return err
-		}
+	if err := metagate.VerifyForArgs(ctx, binary, args); err != nil {
+		return err
 	}
 	cmd := exec.CommandContext(ctx, binary, args...) //nolint:gosec // CLI launches operator-requested subprocess
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr

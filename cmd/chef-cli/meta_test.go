@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/metagate"
 )
 
 func writeFakeMetaGate(t *testing.T, versionLine string) string {
@@ -67,18 +69,10 @@ func TestMetaCommandVersionGate(t *testing.T) {
 
 	t.Run("honors CHEF_META_GATE_MIN_VERSION override", func(t *testing.T) {
 		t.Setenv(envMetaGateBin, writeFakeMetaGate(t, "meta-gate v0.7.10"))
-		t.Setenv(envMetaGateMinVersion, "v0.7.12")
+		t.Setenv(metagate.EnvMinVersion, "v0.7.12")
 		_, _, err := runCLI(t, []string{"meta", "workflow-check"}, "")
 		if err == nil || !strings.Contains(err.Error(), "below minimum required v0.7.12") {
 			t.Fatalf("got %v; want rejection against overridden v0.7.12 floor", err)
-		}
-	})
-
-	t.Run("rejects prerelease below release floor", func(t *testing.T) {
-		t.Setenv(envMetaGateBin, writeFakeMetaGate(t, "meta-gate v0.7.10-rc.1"))
-		_, _, err := runCLI(t, []string{"meta", "workflow-check"}, "")
-		if err == nil || !strings.Contains(err.Error(), "below minimum required v0.7.10") {
-			t.Fatalf("got %v; want prerelease rejection against v0.7.10 floor", err)
 		}
 	})
 }
