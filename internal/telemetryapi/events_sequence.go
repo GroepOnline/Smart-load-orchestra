@@ -99,7 +99,8 @@ func collectSequenceEventBatch(
 	return items, watermarkSeq, false, nil
 }
 
-func (s *Service) resolveSequenceStart(ctx context.Context, start string) (eventSequenceReader, int64, error) {
+func (c *telemetryEventService) resolveSequenceStart(ctx context.Context, start string) (eventSequenceReader, int64, error) {
+	s := c.svc
 	afterSeq, err := parseSequenceCursor(start)
 	if err != nil {
 		return nil, 0, err
@@ -130,7 +131,8 @@ func (s *Service) resolveSequenceStart(ctx context.Context, start string) (event
 	return reader, afterSeq, nil
 }
 
-func (s *Service) listEventsBySequence(ctx context.Context, start string, f validatedEventFilter) (Page[telemetryhttp.Event], string, error) {
+func (c *telemetryEventService) listEventsBySequence(ctx context.Context, start string, f validatedEventFilter) (Page[telemetryhttp.Event], string, error) {
+	s := c.svc
 	reader, afterSeq, err := s.resolveSequenceStart(ctx, start)
 	if err != nil {
 		return Page[telemetryhttp.Event]{}, "", err

@@ -16,7 +16,8 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
-func (s *Service) ListILBInsights(ctx context.Context, cursor *string) (Page[telemetryhttp.DecisionTrace], error) {
+func (c *telemetryAuditService) ListILBInsights(ctx context.Context, cursor *string) (Page[telemetryhttp.DecisionTrace], error) {
+	s := c.svc
 	return listConverted[telemetryhttp.DecisionTrace](ctx, s, domain.KindDecisionTrace, cursor)
 }
 
@@ -29,7 +30,8 @@ func resourceFromData(data map[string]any, fallback string) string {
 	return fallback
 }
 
-func (s *Service) ListAudit(ctx context.Context, cursor *string) (Page[telemetryhttp.AuditRecord], error) {
+func (c *telemetryAuditService) ListAudit(ctx context.Context, cursor *string) (Page[telemetryhttp.AuditRecord], error) {
+	s := c.svc
 	events, err := s.ListEvents(ctx, cursor, EventFilter{})
 	if err != nil {
 		return Page[telemetryhttp.AuditRecord]{}, err
@@ -47,7 +49,8 @@ func (s *Service) ListAudit(ctx context.Context, cursor *string) (Page[telemetry
 	return Page[telemetryhttp.AuditRecord]{Items: items, Next: events.Next}, nil
 }
 
-func (s *Service) loadAttempt(ctx context.Context, attemptID string) (domain.Attempt, error) {
+func (c *telemetryAuditService) loadAttempt(ctx context.Context, attemptID string) (domain.Attempt, error) {
+	s := c.svc
 	raw, _, err := s.deps.Entities.Load(ctx, domain.KindAttempt, attemptID)
 	if err != nil {
 		if errors.Is(err, redisstore.ErrNotFound) {
@@ -171,7 +174,8 @@ func runtimeAttemptBaseline(fields map[string]string) (runtimeAttemptBaselineVal
 	return vals, updatedAt, nil
 }
 
-func (s *Service) GetAttempt(ctx context.Context, attemptID string) (telemetryhttp.RuntimeAttempt, error) {
+func (c *telemetryAuditService) GetAttempt(ctx context.Context, attemptID string) (telemetryhttp.RuntimeAttempt, error) {
+	s := c.svc
 	att, err := s.loadAttempt(ctx, attemptID)
 	if err != nil {
 		return telemetryhttp.RuntimeAttempt{}, err
@@ -247,7 +251,8 @@ func applyRuntimeAttemptOptionalEvidence(fields map[string]string, out *telemetr
 	return nil
 }
 
-func (s *Service) GetAttemptLogs(ctx context.Context, attemptID string, cursor *string) (Page[telemetryhttp.LogRecord], error) {
+func (c *telemetryAuditService) GetAttemptLogs(ctx context.Context, attemptID string, cursor *string) (Page[telemetryhttp.LogRecord], error) {
+	s := c.svc
 	att, err := s.loadAttempt(ctx, attemptID)
 	if err != nil {
 		return Page[telemetryhttp.LogRecord]{}, err
@@ -278,7 +283,8 @@ type jobFilterIndexCardinalityReader interface {
 	JobFilterIndexCardinalities(ctx context.Context, indexes []redisstore.JobFilterIndex) ([]int64, error)
 }
 
-func (s *Service) scanCount(ctx context.Context, kind domain.EntityKind, match func(json.RawMessage) bool) (int, error) {
+func (c *telemetryAuditService) scanCount(ctx context.Context, kind domain.EntityKind, match func(json.RawMessage) bool) (int, error) {
+	s := c.svc
 	count := 0
 	cursor := ""
 	pageLimit := max(s.cfg.PageLimit, 256)
@@ -299,7 +305,8 @@ func (s *Service) scanCount(ctx context.Context, kind domain.EntityKind, match f
 	}
 }
 
-func (s *Service) countQueuedJobs(ctx context.Context) (int, error) {
+func (c *telemetryAuditService) countQueuedJobs(ctx context.Context) (int, error) {
+	s := c.svc
 	if reader, ok := s.deps.Entities.(jobFilterIndexCardinalityReader); ok {
 		counts, err := reader.JobFilterIndexCardinalities(ctx, []redisstore.JobFilterIndex{
 			{Kind: redisstore.JobFilterState, State: domain.JobQueued},
@@ -318,7 +325,8 @@ func (s *Service) countQueuedJobs(ctx context.Context) (int, error) {
 	})
 }
 
-func (s *Service) Overview(ctx context.Context) (telemetryhttp.Overview, error) {
+func (c *telemetryAuditService) Overview(ctx context.Context) (telemetryhttp.Overview, error) {
+	s := c.svc
 	systems, err := s.scanCount(ctx, domain.KindSystem, func(raw json.RawMessage) bool {
 		var sys domain.System
 		return json.Unmarshal(raw, &sys) == nil && sys.Status == domain.SystemOnline
@@ -337,7 +345,8 @@ func (s *Service) Overview(ctx context.Context) (telemetryhttp.Overview, error) 
 	}, nil
 }
 
-func (s *Service) ListLedger(ctx context.Context, cursor *string) (Page[telemetryhttp.LedgerRecord], error) {
+func (c *telemetryAuditService) ListLedger(ctx context.Context, cursor *string) (Page[telemetryhttp.LedgerRecord], error) {
+	s := c.svc
 	return s.listLedger(ctx, cursor)
 }
 
@@ -360,21 +369,25 @@ func requestHash(parts ...string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func (s *Service) beginIdem(ctx context.Context, scope, key, reqHash string) (redisstore.IdempotencyRecord, error) {
+func (c *telemetryAuditService) beginIdem(ctx context.Context, scope, key, reqHash string) (redisstore.IdempotencyRecord, error) {
+	s := c.svc
 	return s.deps.Idempotency.Begin(ctx, s.cfg.TicketTenant, scope+"/"+key, reqHash, scope, "", s.cfg.TicketTTL)
 }
 
-func (s *Service) commitIdem(ctx context.Context, scope, key, reqHash string, status int, body []byte) error {
+func (c *telemetryAuditService) commitIdem(ctx context.Context, scope, key, reqHash string, status int, body []byte) error {
+	s := c.svc
 	return s.deps.Idempotency.Commit(ctx, s.cfg.TicketTenant, scope+"/"+key, reqHash, status, "", body, s.cfg.TicketTTL)
 }
 
 const idemAbortTimeout = 5 * time.Second
 
-func (s *Service) abortIdem(ctx context.Context, scope, key, reqHash string) {
+func (c *telemetryAuditService) abortIdem(ctx context.Context, scope, key, reqHash string) {
+	s := c.svc
 	s.abortIdemKey(ctx, scope+"/"+key, reqHash)
 }
 
-func (s *Service) abortIdemKey(ctx context.Context, scopedKey, reqHash string) {
+func (c *telemetryAuditService) abortIdemKey(ctx context.Context, scopedKey, reqHash string) {
+	s := c.svc
 	abortCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), idemAbortTimeout)
 	defer cancel()
 	_ = s.deps.Idempotency.Abort(abortCtx, s.cfg.TicketTenant, scopedKey, reqHash)

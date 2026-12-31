@@ -43,17 +43,7 @@ func (s *eventSubscriber) Unsubscribe() {
 	s.hub.unsubscribe(s)
 }
 
-type eventHub struct {
-	svc        *Service
-	queueSize  int
-	maxSeenIDs int
-	maxSkipIDs int
-
-	syncMu sync.Mutex
-
-	mu                 sync.Mutex
-	closed             bool
-	primed             bool
+type eventRingState struct {
 	ringHistoryScanned bool
 	ringCoversPrefix   bool
 	ringEvictedMaxID   string
@@ -68,10 +58,25 @@ type eventHub struct {
 	arrivalPrimed      bool
 	nextSeq            uint64
 	tailCursor         string
-	subs               map[*eventSubscriber]struct{}
-	pollerCancel       context.CancelFunc
-	pollerDone         chan struct{}
-	lastPollerDone     chan struct{}
+}
+
+type eventHub struct {
+	svc        *Service
+	queueSize  int
+	maxSeenIDs int
+	maxSkipIDs int
+
+	syncMu sync.Mutex
+
+	mu     sync.Mutex
+	closed bool
+	primed bool
+	eventRingState
+	subs map[*eventSubscriber]struct{}
+	hubPollerState
+
+	eventHubCatchup
+	eventHubPoller
 }
 
 func newEventHub(svc *Service, ringCapacity, queueSize int) *eventHub {
@@ -83,16 +88,21 @@ func newEventHub(svc *Service, ringCapacity, queueSize int) *eventHub {
 	}
 	maxSeen := max(ringCapacity*4, minMaxSeenIDs)
 	maxSkip := max(ringCapacity*4, minMaxSkipIDs)
-	return &eventHub{
+	h := &eventHub{
 		svc:        svc,
 		queueSize:  queueSize,
 		maxSeenIDs: maxSeen,
 		maxSkipIDs: maxSkip,
-		ring:       make([]rawEvent, ringCapacity),
-		ringIndex:  make(map[string]uint64, min(ringCapacity, 256)),
-		seenIDs:    make(map[string]struct{}, min(ringCapacity, 256)),
-		subs:       make(map[*eventSubscriber]struct{}),
+		eventRingState: eventRingState{
+			ring:      make([]rawEvent, ringCapacity),
+			ringIndex: make(map[string]uint64, min(ringCapacity, 256)),
+			seenIDs:   make(map[string]struct{}, min(ringCapacity, 256)),
+		},
+		subs: make(map[*eventSubscriber]struct{}),
 	}
+	h.eventHubCatchup = eventHubCatchup{hub: h}
+	h.eventHubPoller = eventHubPoller{hub: h}
+	return h
 }
 
 func (h *eventHub) stopPollerLocked() chan struct{} {

@@ -74,7 +74,8 @@ func parseRawEventMeta(raw json.RawMessage) (rawEvent, error) {
 	return rawEvent{ID: meta.ID, Type: meta.Type, JobID: jobID, Raw: raw}, nil
 }
 
-func (s *Service) scanRawEvents(ctx context.Context, cursor string) (rawEventPage, error) {
+func (c *telemetryEventService) scanRawEvents(ctx context.Context, cursor string) (rawEventPage, error) {
+	s := c.svc
 	raws, next, err := s.deps.Entities.Scan(ctx, domain.KindEvent, cursor, s.cfg.PageLimit)
 	if err != nil {
 		return rawEventPage{}, err
@@ -94,7 +95,8 @@ func (s *Service) scanRawEvents(ctx context.Context, cursor string) (rawEventPag
 // paths. After the secondary event index is backfilled it reads only from the
 // index with one batch per call; otherwise it falls back to a bounded
 // sequential scan of the canonical index, mirroring listFilteredEvents.
-func (s *Service) scanFilteredRawEvents(ctx context.Context, cursor string, f validatedEventFilter) (rawEventPage, error) {
+func (c *telemetryEventService) scanFilteredRawEvents(ctx context.Context, cursor string, f validatedEventFilter) (rawEventPage, error) {
+	s := c.svc
 	if reader, ok := s.deps.Entities.(eventIndexReader); ok {
 		ready, err := reader.EventSecondaryIndexBackfillCompleted(ctx)
 		if err != nil {
@@ -125,7 +127,8 @@ func matchesValidatedEventFilter(ev rawEvent, f validatedEventFilter) bool {
 	return f.jobID == "" || ev.JobID == f.jobID
 }
 
-func (s *Service) scanFilteredRawEventsIndexed(ctx context.Context, reader eventIndexReader, cursor string, f validatedEventFilter) (rawEventPage, error) {
+func (c *telemetryEventService) scanFilteredRawEventsIndexed(ctx context.Context, reader eventIndexReader, cursor string, f validatedEventFilter) (rawEventPage, error) {
+	s := c.svc
 	limit := max(s.cfg.PageLimit, 1)
 	primary := primaryEventIndex(f)
 	ids, next, err := reader.ListEventFilterIDs(ctx, primary, cursor, limit)
@@ -164,7 +167,8 @@ func (s *Service) scanFilteredRawEventsIndexed(ctx context.Context, reader event
 	return rawEventPage{Items: items, Next: next}, nil
 }
 
-func (s *Service) scanFilteredRawEventsScan(ctx context.Context, cursor string, f validatedEventFilter) (rawEventPage, error) {
+func (c *telemetryEventService) scanFilteredRawEventsScan(ctx context.Context, cursor string, f validatedEventFilter) (rawEventPage, error) {
+	s := c.svc
 	limit := max(s.cfg.PageLimit, 1)
 	items := make([]rawEvent, 0, limit)
 	cur := cursor

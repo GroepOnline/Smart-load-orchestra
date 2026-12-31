@@ -49,9 +49,25 @@ func (d Dependencies) validate() error {
 	return nil
 }
 
+type telemetryEventService struct {
+	svc *Service
+}
+
+type telemetryAuditService struct {
+	svc *Service
+}
+
+type telemetryReplayService struct {
+	svc *Service
+}
+
 type Service struct {
 	cfg  Config
 	deps Dependencies
+
+	telemetryEventService
+	telemetryAuditService
+	telemetryReplayService
 }
 
 func NewService(cfg Config, deps Dependencies) (*Service, error) {
@@ -61,7 +77,11 @@ func NewService(cfg Config, deps Dependencies) (*Service, error) {
 	if err := deps.validate(); err != nil {
 		return nil, err
 	}
-	return &Service{cfg: cfg, deps: deps}, nil
+	s := &Service{cfg: cfg, deps: deps}
+	s.telemetryEventService = telemetryEventService{svc: s}
+	s.telemetryAuditService = telemetryAuditService{svc: s}
+	s.telemetryReplayService = telemetryReplayService{svc: s}
+	return s, nil
 }
 
 var (
