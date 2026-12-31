@@ -116,34 +116,42 @@ func TestReapExpiredReservationsPrecheckSpy(t *testing.T) {
 			t.Fatalf("pin=%+v, want %+v", spy.runPin, wantPin)
 		}
 	})
+}
 
-	t.Run("propagates validation range and run errors", func(t *testing.T) {
-		rangeBoom := errors.New("range boom")
-		spy := &reapSpyPin{rangeErr: rangeBoom}
-		store, err := NewStore(spy, newTestClock())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := store.ReapExpiredReservations(ctx, "b-spy", 0, wantPin); !errors.Is(err, ErrBadInput) {
-			t.Fatalf("batch=0 err=%v, want ErrBadInput", err)
-		}
-		if _, err := store.ReapExpiredReservations(ctx, "{bad}", 5, wantPin); !errors.Is(err, ErrKey) {
-			t.Fatalf("bad budgetID err=%v, want ErrKey", err)
-		}
-		if _, err := store.ReapExpiredReservations(ctx, "b-spy", 5, wantPin); !errors.Is(err, rangeBoom) {
-			t.Fatalf("range err=%v, want %v", err, rangeBoom)
-		}
-		if spy.runCalls != 0 {
-			t.Fatalf("Run calls=%d after RangeByScore error, want 0", spy.runCalls)
-		}
-		runBoom := errors.New("run boom")
-		spy.rangeErr = nil
-		spy.rangeRes = []string{"r1"}
-		spy.runErr = runBoom
-		if _, err := store.ReapExpiredReservations(ctx, "b-spy", 5, wantPin); !errors.Is(err, runBoom) {
-			t.Fatalf("run err=%v, want %v", err, runBoom)
-		}
-	})
+func TestReapExpiredReservationsPrecheckErrors(t *testing.T) {
+	ctx := t.Context()
+	wantPin := Pin{Local: 1, Replicas: 1, Timeout: 2 * time.Second}
+	errRangeBoom := errors.New("range boom")
+	spy := &reapSpyPin{rangeErr: errRangeBoom}
+	store, err := NewStore(spy, newTestClock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ReapExpiredReservations(ctx, "b-spy", 0, wantPin); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("batch=0 err=%v, want ErrBadInput", err)
+	}
+	if _, err := store.ReapExpiredReservations(ctx, "{bad}", 5, wantPin); !errors.Is(err, ErrKey) {
+		t.Fatalf("bad budgetID err=%v, want ErrKey", err)
+	}
+	if _, err := store.ReapExpiredReservations(ctx, "b-spy", 5, Pin{Local: 2, Timeout: time.Second}); !errors.Is(err, ErrPinConfig) {
+		t.Fatalf("bad pin err=%v, want ErrPinConfig", err)
+	}
+	if spy.rangeCalls != 0 || spy.runCalls != 0 {
+		t.Fatalf("calls after bad pin range=%d run=%d, want 0/0", spy.rangeCalls, spy.runCalls)
+	}
+	if _, err := store.ReapExpiredReservations(ctx, "b-spy", 5, wantPin); !errors.Is(err, errRangeBoom) {
+		t.Fatalf("range err=%v, want %v", err, errRangeBoom)
+	}
+	if spy.runCalls != 0 {
+		t.Fatalf("Run calls=%d after RangeByScore error, want 0", spy.runCalls)
+	}
+	errRunBoom := errors.New("run boom")
+	spy.rangeErr = nil
+	spy.rangeRes = []string{"r1"}
+	spy.runErr = errRunBoom
+	if _, err := store.ReapExpiredReservations(ctx, "b-spy", 5, wantPin); !errors.Is(err, errRunBoom) {
+		t.Fatalf("run err=%v, want %v", err, errRunBoom)
+	}
 }
 
 type reapCmdCounters struct {

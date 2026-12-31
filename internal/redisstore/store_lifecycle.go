@@ -301,6 +301,9 @@ func (s *Store) ReapExpiredReservations(ctx context.Context, budgetID string, ba
 	if err != nil {
 		return 0, err
 	}
+	if err := pin.Validate(); err != nil {
+		return 0, err
+	}
 	now := s.nowMs()
 	expired, err := s.pin.RangeByScore(ctx, keys[2], now, 1)
 	if err != nil {
