@@ -84,6 +84,8 @@ func scanFuncUnixSocketTempDirs(fset *token.FileSet, rel string, body *ast.Block
 		switch node := n.(type) {
 		case *ast.AssignStmt:
 			recordTempDirAssignments(node, tempVars)
+		case *ast.GenDecl:
+			recordTempDirValueSpecs(node, tempVars)
 		case *ast.CallExpr:
 			line := fset.Position(node.Pos()).Line
 			if !allowed[line] && !flaggedLines[line] && isTempDirSocketCall(node, tempVars) {
@@ -109,21 +111,53 @@ func formatUnixSocketViolation(rel string, line int) string {
 	)
 }
 
+func recordTempDirValueSpecs(decl *ast.GenDecl, tempVars map[string]bool) {
+	if decl.Tok != token.VAR {
+		return
+	}
+	for _, spec := range decl.Specs {
+		vs, ok := spec.(*ast.ValueSpec)
+		if !ok {
+			continue
+		}
+		if len(vs.Values) == 1 && len(vs.Names) >= 1 {
+			if id := vs.Names[0]; id != nil && id.Name != "_" {
+				tempVars[id.Name] = isTempDirExpr(vs.Values[0], tempVars)
+			}
+			continue
+		}
+		limit := min(len(vs.Names), len(vs.Values))
+		rhsTemp := make([]bool, limit)
+		for i := range limit {
+			rhsTemp[i] = isTempDirExpr(vs.Values[i], tempVars)
+		}
+		for i := range limit {
+			if id := vs.Names[i]; id != nil && id.Name != "_" {
+				tempVars[id.Name] = rhsTemp[i]
+			}
+		}
+	}
+}
+
 func recordTempDirAssignments(stmt *ast.AssignStmt, tempVars map[string]bool) {
 	if len(stmt.Rhs) == 1 && len(stmt.Lhs) >= 1 {
 		if id, ok := stmt.Lhs[0].(*ast.Ident); ok && id.Name != "_" {
-			if isTempDirExpr(stmt.Rhs[0], tempVars) {
-				tempVars[id.Name] = true
+			if stmt.Tok == token.ADD_ASSIGN {
+				tempVars[id.Name] = tempVars[id.Name] || isTempDirExpr(stmt.Rhs[0], tempVars)
+			} else {
+				tempVars[id.Name] = isTempDirExpr(stmt.Rhs[0], tempVars)
 			}
 		}
 		return
 	}
 	limit := min(len(stmt.Lhs), len(stmt.Rhs))
+	rhsTemp := make([]bool, limit)
+	for i := range limit {
+		rhsTemp[i] = isTempDirExpr(stmt.Rhs[i], tempVars)
+	}
 	for i := range limit {
 		if id, ok := stmt.Lhs[i].(*ast.Ident); ok && id.Name != "_" {
-			if isTempDirExpr(stmt.Rhs[i], tempVars) {
-				tempVars[id.Name] = true
-			}
+			tempVars[id.Name] = rhsTemp[i]
 		}
 	}
 }
@@ -136,6 +170,8 @@ func isTempDirExpr(expr ast.Expr, tempVars map[string]bool) bool {
 		return tempVars[e.Name]
 	case *ast.CallExpr:
 		return isTempDirCall(e, tempVars)
+	case *ast.BinaryExpr:
+		return e.Op == token.ADD && (isTempDirExpr(e.X, tempVars) || isTempDirExpr(e.Y, tempVars))
 	}
 	return false
 }
