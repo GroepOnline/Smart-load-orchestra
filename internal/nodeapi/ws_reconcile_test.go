@@ -292,7 +292,7 @@ func TestActiveCancelObligationsPaginatesPastOtherSystems(t *testing.T) {
 	}
 	seedActiveCancelledAttempt(t, env, poolID, sysTarget, "job_target", "att_target_after_prefix", false)
 
-	items, truncated, err := activeCancelObligations(t.Context(), env.svc, poolID, sysTarget)
+	items, _, truncated, err := activeCancelObligations(t.Context(), env.svc, poolID, sysTarget, nil)
 	if err != nil {
 		t.Fatalf("activeCancelObligations: %v", err)
 	}
@@ -334,7 +334,7 @@ func TestActiveCancelObligationsDoesNotSkipOnConcurrentRemovals(t *testing.T) {
 	}
 	env.fake.Mu.Unlock()
 
-	items, truncated, err := activeCancelObligations(t.Context(), env.svc, poolID, sysTarget)
+	items, _, truncated, err := activeCancelObligations(t.Context(), env.svc, poolID, sysTarget, nil)
 	if err != nil {
 		t.Fatalf("activeCancelObligations: %v", err)
 	}
@@ -344,4 +344,66 @@ func TestActiveCancelObligationsDoesNotSkipOnConcurrentRemovals(t *testing.T) {
 	if len(items) != 1 || items[0].AttemptID != "att_target_mid" || items[0].JobID != "job_target" {
 		t.Fatalf("items = %+v, want single att_target_mid", items)
 	}
+}
+
+func TestReconcileActiveCancelsDeliversBatchesBeyondLimit(t *testing.T) {
+	env := newNodeTestEnv(t)
+	env.svc.cfg.ChannelPageLimit = 2
+	env.svc.cfg.ReaperBatchSize = 2
+
+	poolID, sysTarget := env.createSystem(t, domain.SystemOnline)
+	wantIDs := []string{"att_batch_0", "att_batch_1", "att_batch_2", "att_batch_3", "att_batch_4"}
+	for i, attID := range wantIDs {
+		seedActiveCancelledAttempt(t, env, poolID, sysTarget, fmt.Sprintf("job_batch_%d", i), attID, false)
+	}
+
+	serverConnCh := make(chan *websocket.Conn, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		serverConnCh <- conn
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	clientConn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = clientConn.CloseNow() }()
+	serverConn := <-serverConnCh
+	defer func() { _ = serverConn.CloseNow() }()
+
+	state := newNodeChannelState(poolID, true)
+	seen := make(map[string]int, len(wantIDs))
+	// Three passes with limit=2 must deliver all 5 non-terminal cancellations
+	// without starving later entries behind earlier already-sent ones.
+	for _, wantBatch := range []int{2, 2, 1} {
+		if err := reconcileActiveCancels(ctx, serverConn, env.svc, sysTarget, state, time.Second); err != nil {
+			t.Fatalf("reconcileActiveCancels: %v", err)
+		}
+		for range wantBatch {
+			frame := readNodeFrameWithTimeout(t, clientConn, 2*time.Second)
+			if frame.Type != "cancel" {
+				t.Fatalf("frame type = %q, want cancel", frame.Type)
+			}
+			id, _ := frame.Payload["attempt_id"].(string)
+			seen[id]++
+		}
+	}
+	for _, attID := range wantIDs {
+		if seen[attID] != 1 {
+			t.Fatalf("attempt %s delivered %d times, want 1 (seen=%v)", attID, seen[attID], seen)
+		}
+	}
+
+	// Fourth pass must emit no duplicate cancel frames.
+	if err := reconcileActiveCancels(ctx, serverConn, env.svc, sysTarget, state, time.Second); err != nil {
+		t.Fatalf("fourth reconcileActiveCancels: %v", err)
+	}
+	assertNoNodeFrame(t, clientConn, 150*time.Millisecond)
 }

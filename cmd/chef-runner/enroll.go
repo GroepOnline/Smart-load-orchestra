@@ -113,6 +113,9 @@ func loadEnrollCLIInput(envState runtime.RunnerEnvState, flags runnerFlags, oaut
 			RepoMaterializeMS: *flags.repoMaterializeMS, ToolchainProbeMS: *flags.toolchainProbeMS, ExecEnvAllow: *flags.execEnvAllow,
 		}).WithEnvOAuthFallback(),
 	}
+	if strings.TrimSpace(in.envFileSpec.OAuthTokenURL) == "" && strings.TrimSpace(in.envFileSpec.TokenFile) == "" {
+		in.envFileSpec.AuthToken = strings.TrimSpace(os.Getenv(auth.EnvAuthToken))
+	}
 	if err := runtime.FillProbedCapacity(&in.capacity, envState.IsProvided("cpu-millis"), envState.IsProvided("memory-bytes"), envState.IsProvided("disk-bytes"), in.envFileSpec.WorkspaceRoot); err != nil {
 		return enrollCLIInput{}, err
 	}

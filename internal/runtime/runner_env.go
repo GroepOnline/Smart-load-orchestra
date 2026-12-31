@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -47,35 +48,71 @@ func ApplyRunnerEnvBindings(fs *flag.FlagSet) (RunnerEnvState, error) {
 		state.Explicit[f.Name] = true
 	})
 
-	ordered := collectRunnerEnvBindOrder(fs)
-	applied := make([]appliedRunnerEnvFlag, 0, len(ordered))
-	for _, f := range ordered {
-		if !shouldBindRunnerEnvFlag(state, f.Name) {
-			continue
-		}
-		envName := "CHEF_RUNNER_" + strings.ToUpper(strings.ReplaceAll(f.Name, "-", "_"))
-		raw := strings.TrimSpace(os.Getenv(envName))
-		if raw == "" {
-			continue
-		}
-		prev := f.Value.String()
-		if err := f.Value.Set(raw); err != nil {
-			_ = f.Value.Set(prev)
+	regular, timerSources := collectRunnerEnvBindOrder(fs)
+	applied := make([]appliedRunnerEnvFlag, 0, len(regular)+len(timerSources))
+	for _, f := range regular {
+		if err := applyRunnerEnvFlag(f, &state, &applied); err != nil {
 			rollbackRunnerEnvFlags(applied)
 			return RunnerEnvState{
 				Explicit:   state.Explicit,
 				EnvApplied: make(map[string]bool),
-			}, fmt.Errorf("invalid %s=%q: %w", envName, raw, err)
+			}, err
 		}
-		applied = append(applied, appliedRunnerEnvFlag{flag: f, prev: prev})
-		state.EnvApplied[f.Name] = true
+	}
+	if err := checkConflictingTimerEnvVars(fs, state); err != nil {
+		rollbackRunnerEnvFlags(applied)
+		return RunnerEnvState{
+			Explicit:   state.Explicit,
+			EnvApplied: make(map[string]bool),
+		}, err
+	}
+	for _, f := range timerSources {
+		if err := applyRunnerEnvFlag(f, &state, &applied); err != nil {
+			rollbackRunnerEnvFlags(applied)
+			return RunnerEnvState{
+				Explicit:   state.Explicit,
+				EnvApplied: make(map[string]bool),
+			}, err
+		}
 	}
 	return state, nil
 }
 
-func collectRunnerEnvBindOrder(fs *flag.FlagSet) []*flag.Flag {
+func applyRunnerEnvFlag(f *flag.Flag, state *RunnerEnvState, applied *[]appliedRunnerEnvFlag) error {
+	if !shouldBindRunnerEnvFlag(*state, f.Name) {
+		return nil
+	}
+	envName := "CHEF_RUNNER_" + strings.ToUpper(strings.ReplaceAll(f.Name, "-", "_"))
+	raw := strings.TrimSpace(os.Getenv(envName))
+	if raw == "" {
+		return nil
+	}
+	prev := f.Value.String()
+	if err := f.Value.Set(raw); err != nil {
+		_ = f.Value.Set(prev)
+		return fmt.Errorf("invalid %s=%q: %w", envName, raw, err)
+	}
+	*applied = append(*applied, appliedRunnerEnvFlag{flag: f, prev: prev})
+	state.EnvApplied[f.Name] = true
+	return nil
+}
+
+func checkConflictingTimerEnvVars(fs *flag.FlagSet, state RunnerEnvState) error {
+	if fs.Lookup("timers-file") == nil || fs.Lookup("timers-json") == nil {
+		return nil
+	}
+	if state.Explicit["timers-file"] || state.Explicit["timers-json"] || state.hasExplicitTimerFlag() {
+		return nil
+	}
+	if strings.TrimSpace(os.Getenv("CHEF_RUNNER_TIMERS_FILE")) != "" &&
+		strings.TrimSpace(os.Getenv("CHEF_RUNNER_TIMERS_JSON")) != "" {
+		return errors.New("conflicting environment variables: CHEF_RUNNER_TIMERS_FILE and CHEF_RUNNER_TIMERS_JSON cannot both be set")
+	}
+	return nil
+}
+
+func collectRunnerEnvBindOrder(fs *flag.FlagSet) (regular, timerSources []*flag.Flag) {
 	var (
-		regular    []*flag.Flag
 		timersFile *flag.Flag
 		timersJSON *flag.Flag
 	)
@@ -90,12 +127,12 @@ func collectRunnerEnvBindOrder(fs *flag.FlagSet) []*flag.Flag {
 		}
 	})
 	if timersFile != nil {
-		regular = append(regular, timersFile)
+		timerSources = append(timerSources, timersFile)
 	}
 	if timersJSON != nil {
-		regular = append(regular, timersJSON)
+		timerSources = append(timerSources, timersJSON)
 	}
-	return regular
+	return regular, timerSources
 }
 
 func rollbackRunnerEnvFlags(applied []appliedRunnerEnvFlag) {
@@ -112,9 +149,9 @@ func shouldBindRunnerEnvFlag(state RunnerEnvState, flagName string) bool {
 	case "version", "check-psi", "validate-timers", "enroll", "run-attempt", "run-next", "daemon":
 		return false
 	case "timers-file":
-		return !state.IsProvided("timers-json") && !state.hasExplicitTimerFlag()
+		return !state.Explicit["timers-json"] && !state.hasExplicitTimerFlag()
 	case "timers-json":
-		return !state.IsProvided("timers-file") && !state.hasExplicitTimerFlag()
+		return !state.Explicit["timers-file"] && !state.hasExplicitTimerFlag()
 	default:
 		return true
 	}

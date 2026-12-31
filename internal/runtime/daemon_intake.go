@@ -48,12 +48,20 @@ func (q *offerIntakeQueue) signalReadyLocked() {
 	}
 }
 
-func (q *offerIntakeQueue) enqueue(attemptID string) (bool, string) {
+// enqueue adds attemptID to the pending queue unless skip(attemptID) reports
+// it should not be queued (for example, when already registered in-flight).
+// Evaluating skip while holding q.mu serializes against popAndRegister (which
+// registers in-flight state under q.mu), preserving q.mu -> inFlightMu order
+// and closing the race where an attempt starts running between check and enqueue.
+func (q *offerIntakeQueue) enqueue(attemptID string, skip func(string) bool) (bool, string) {
 	if attemptID == "" {
 		return false, ""
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	if skip != nil && skip(attemptID) {
+		return false, ""
+	}
 	if _, exists := q.pending[attemptID]; exists {
 		return false, ""
 	}
@@ -136,10 +144,7 @@ func (d *Daemon) enqueueOfferFrame(intakeCtx, attemptCtx context.Context, intake
 	if !d.canDispatchOffer(intakeCtx, attemptCtx) {
 		return false
 	}
-	if d.isInFlight(attemptID) {
-		return true
-	}
-	if _, evictedID := intake.enqueue(attemptID); evictedID != "" {
+	if _, evictedID := intake.enqueue(attemptID, d.isInFlight); evictedID != "" {
 		d.logErr("chef-runner: offer intake queue full (capacity=%d); evicted oldest pending offer %s for %s\n", intake.maxPending, evictedID, attemptID)
 	}
 	return true

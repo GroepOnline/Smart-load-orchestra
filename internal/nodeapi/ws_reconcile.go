@@ -117,12 +117,12 @@ func reconcileDrainState(ctx context.Context, conn *websocket.Conn, svc *Service
 }
 
 func reconcileActiveCancels(ctx context.Context, conn *websocket.Conn, svc *Service, sysID string, state *nodeChannelState, ioTimeout time.Duration) error {
-	items, truncated, err := activeCancelObligations(ctx, svc, state.poolID, sysID)
+	items, inSet, truncated, err := activeCancelObligations(ctx, svc, state.poolID, sysID, state.sentCancels)
 	if err != nil {
 		return nil //nolint:nilerr // best-effort cancel reconcile; live channel continues if store lookup fails transiently
 	}
 	maxEntries := maxSentCancelEntries(svc)
-	pruneSentCancels(state.sentCancels, items, truncated, maxEntries)
+	pruneSentCancels(state.sentCancels, inSet, truncated, maxEntries)
 	for _, item := range items {
 		if err := writeCancelFrameIfNew(ctx, conn, state, item.AttemptID, item.JobID, maxEntries, ioTimeout); err != nil {
 			return err
@@ -131,7 +131,7 @@ func reconcileActiveCancels(ctx context.Context, conn *websocket.Conn, svc *Serv
 	return nil
 }
 
-func pruneSentCancels(sent map[string]struct{}, active []activeCancelObligation, truncated bool, maxEntries int) {
+func pruneSentCancels(sent, inSet map[string]struct{}, truncated bool, maxEntries int) {
 	if len(sent) == 0 {
 		return
 	}
@@ -141,16 +141,12 @@ func pruneSentCancels(sent map[string]struct{}, active []activeCancelObligation,
 		}
 		return
 	}
-	if len(active) == 0 {
+	if len(inSet) == 0 {
 		clear(sent)
 		return
 	}
-	keep := make(map[string]struct{}, len(active))
-	for _, item := range active {
-		keep[item.AttemptID] = struct{}{}
-	}
 	for id := range sent {
-		if _, ok := keep[id]; !ok {
+		if _, ok := inSet[id]; !ok {
 			delete(sent, id)
 		}
 	}
@@ -158,17 +154,17 @@ func pruneSentCancels(sent map[string]struct{}, active []activeCancelObligation,
 
 const maxCancelReconcilePages = 16
 
-func activeCancelObligations(ctx context.Context, svc *Service, poolID, sysID string) ([]activeCancelObligation, bool, error) {
+func activeCancelObligations(ctx context.Context, svc *Service, poolID, sysID string, sent map[string]struct{}) ([]activeCancelObligation, map[string]struct{}, bool, error) {
 	cancelKey, err := redisstore.PoolCancelActionsKey(poolID)
 	if err != nil {
-		return nil, false, err
+		return nil, nil, false, err
 	}
 	c, err := svc.cmd(ctx, cancelKey)
 	if err != nil {
-		return nil, false, err
+		return nil, nil, false, err
 	}
 	limit := cancelReconcileLimit(svc)
-	maxScan := limit * maxCancelReconcilePages
+	maxScan := limit*maxCancelReconcilePages + len(sent)
 	ids, err := c.ZRangeArgs(ctx, redis.ZRangeArgs{
 		Key:     cancelKey,
 		Start:   "-inf",
@@ -178,28 +174,42 @@ func activeCancelObligations(ctx context.Context, svc *Service, poolID, sysID st
 		Count:   int64(maxScan + 1),
 	}).Result()
 	if err != nil {
-		return nil, false, err
+		return nil, nil, false, err
 	}
 	moreInSet := len(ids) > maxScan
 	if moreInSet {
 		ids = ids[:maxScan]
 	}
-	out := make([]activeCancelObligation, 0, min(limit, len(ids)))
+	unsentIDs, inSet := filterUnsentCancelIDs(ids, sent)
+	out := make([]activeCancelObligation, 0, min(limit, len(unsentIDs)))
 	truncated := moreInSet
-	for start := 0; start < len(ids); start += limit {
-		end := min(start+limit, len(ids))
-		batch, err := readActiveCancelBatch(ctx, c, poolID, sysID, ids[start:end])
+	for start := 0; start < len(unsentIDs); start += limit {
+		end := min(start+limit, len(unsentIDs))
+		batch, err := readActiveCancelBatch(ctx, c, poolID, sysID, unsentIDs[start:end])
 		if err != nil {
-			return nil, false, err
+			return nil, nil, false, err
 		}
 		out = append(out, batch...)
 		if len(out) >= limit {
-			truncated = len(out) > limit || end < len(ids) || moreInSet
+			truncated = len(out) > limit || end < len(unsentIDs) || moreInSet
 			out = out[:limit]
 			break
 		}
 	}
-	return out, truncated, nil
+	return out, inSet, truncated, nil
+}
+
+func filterUnsentCancelIDs(ids []string, sent map[string]struct{}) ([]string, map[string]struct{}) {
+	inSet := make(map[string]struct{}, len(ids))
+	unsent := make([]string, 0, len(ids))
+	for _, id := range ids {
+		inSet[id] = struct{}{}
+		if _, alreadySent := sent[id]; alreadySent {
+			continue
+		}
+		unsent = append(unsent, id)
+	}
+	return unsent, inSet
 }
 
 func readActiveCancelBatch(ctx context.Context, c redis.Cmdable, poolID, sysID string, ids []string) ([]activeCancelObligation, error) {

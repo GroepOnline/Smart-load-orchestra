@@ -120,11 +120,13 @@ func TestWriteEnrollEnvFilePermissionsAndSecretRedaction(t *testing.T) {
 	}
 }
 
-func TestApplyRunnerEnvBindingsTimersFileSuppressesTimersJSON(t *testing.T) {
+func TestApplyRunnerEnvBindingsConflictingTimerEnvVarsFailClosed(t *testing.T) {
+	t.Setenv("CHEF_RUNNER_CPU_MILLIS", "6000")
 	t.Setenv("CHEF_RUNNER_TIMERS_FILE", "/etc/chef-runner/platform-policy.json")
 	t.Setenv("CHEF_RUNNER_TIMERS_JSON", `{"heartbeat_interval_ms":1000}`)
 
 	fs := flag.NewFlagSet("chef-runner", flag.ContinueOnError)
+	cpu := fs.Int64("cpu-millis", 1000, "")
 	timersFile := fs.String("timers-file", "", "")
 	timersJSON := fs.String("timers-json", "", "")
 	if err := fs.Parse(nil); err != nil {
@@ -132,14 +134,25 @@ func TestApplyRunnerEnvBindingsTimersFileSuppressesTimersJSON(t *testing.T) {
 	}
 
 	state, err := ApplyRunnerEnvBindings(fs)
-	if err != nil {
-		t.Fatalf("ApplyRunnerEnvBindings: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "CHEF_RUNNER_TIMERS_FILE") || !strings.Contains(err.Error(), "CHEF_RUNNER_TIMERS_JSON") {
+		t.Fatalf("err = %v; want explicit conflict naming both CHEF_RUNNER_TIMERS_FILE and CHEF_RUNNER_TIMERS_JSON", err)
 	}
-	if *timersFile != "/etc/chef-runner/platform-policy.json" || !state.EnvApplied["timers-file"] {
-		t.Fatalf("timers-file = %q (envApplied=%v); want bound", *timersFile, state.EnvApplied["timers-file"])
+	if *cpu != 1000 || *timersFile != "" || *timersJSON != "" || len(state.EnvApplied) != 0 {
+		t.Fatalf("expected rollback on conflict: cpu=%d timersFile=%q timersJSON=%q envApplied=%v", *cpu, *timersFile, *timersJSON, state.EnvApplied)
 	}
-	if *timersJSON != "" || state.EnvApplied["timers-json"] {
-		t.Fatalf("timers-json = %q (envApplied=%v); want suppressed when CHEF_RUNNER_TIMERS_FILE is bound", *timersJSON, state.EnvApplied["timers-json"])
+
+	// Explicit CLI --timers-json overrides both env vars without conflict.
+	fsCLI := flag.NewFlagSet("chef-runner", flag.ContinueOnError)
+	cliFile := fsCLI.String("timers-file", "", "")
+	cliJSON := fsCLI.String("timers-json", "", "")
+	if err := fsCLI.Parse([]string{"--timers-json", `{"heartbeat_interval_ms":2000}`}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApplyRunnerEnvBindings(fsCLI); err != nil {
+		t.Fatalf("ApplyRunnerEnvBindings with explicit CLI override: %v", err)
+	}
+	if *cliFile != "" || *cliJSON != `{"heartbeat_interval_ms":2000}` {
+		t.Fatalf("cliFile=%q cliJSON=%q; explicit CLI flag must override conflicting timer env vars", *cliFile, *cliJSON)
 	}
 }
 
@@ -316,14 +329,43 @@ func TestWriteFileMode0640AtomicDurabilityAndChown(t *testing.T) {
 		}
 	})
 
-	t.Run("syncDir failure is returned", func(t *testing.T) {
+	t.Run("syncDir failure removes newly created file and restores previous file", func(t *testing.T) {
 		dir := t.TempDir()
 		hooks := defaultAtomicWriteHooks()
 		hooks.syncDir = func(string) error { return errors.New("dir sync boom") }
 
-		err := writeFileMode0640AtomicWithHooks(filepath.Join(dir, "chef-runner.env"), []byte("A=1\n"), hooks)
+		// 1. When target did not exist before, syncDir failure removes the new file.
+		newPath := filepath.Join(dir, "new.env")
+		err := writeFileMode0640AtomicWithHooks(newPath, []byte("A=1\n"), hooks)
 		if err == nil || !strings.Contains(err.Error(), "dir sync boom") {
 			t.Fatalf("err = %v; want dir sync boom", err)
+		}
+		if _, statErr := os.Stat(newPath); !os.IsNotExist(statErr) {
+			t.Fatalf("expected newly created file to be removed on syncDir failure, stat err=%v", statErr)
+		}
+
+		// 2. When target already existed, syncDir failure restores the exact previous file.
+		existingPath := filepath.Join(dir, "existing.env")
+		if err := os.WriteFile(existingPath, []byte("ORIGINAL=1\n"), 0o640); err != nil {
+			t.Fatal(err)
+		}
+		err = writeFileMode0640AtomicWithHooks(existingPath, []byte("NEW=2\n"), hooks)
+		if err == nil || !strings.Contains(err.Error(), "dir sync boom") {
+			t.Fatalf("err = %v; want dir sync boom", err)
+		}
+		got, err := os.ReadFile(existingPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != "ORIGINAL=1\n" {
+			t.Fatalf("expected previous file to be restored on syncDir failure, got %q", string(got))
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 1 || entries[0].Name() != "existing.env" {
+			t.Fatalf("expected only existing.env after rollback, found %d entries", len(entries))
 		}
 	})
 }

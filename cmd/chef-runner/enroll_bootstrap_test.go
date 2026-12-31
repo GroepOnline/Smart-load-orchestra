@@ -255,3 +255,49 @@ func TestEnrollWriteEnvFileWithLegacyTokenFileAndFailClosed(t *testing.T) {
 		t.Errorf("leaked raw legacy JWT into env file:\n%s", content)
 	}
 }
+
+func TestEnrollWriteEnvFilePreservesEnvOnlyAuthToken(t *testing.T) {
+	isolateRunnerAuthEnv(t)
+	dir := t.TempDir()
+	t.Setenv(auth.EnvAuthToken, "env-only-enroll-token")
+
+	var gotAuth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"id":"reg_envtok","schema_version":"1.0","revision":2,"status":"approved","resources":{"cpu_millis":2000,"memory_bytes":4096},"capabilities":["linux"],"system_id":"sys_envtok_01"}`))
+	}))
+	defer srv.Close()
+
+	envPath := filepath.Join(dir, "chef-runner.env")
+	code, out, errOut := runCLI(t,
+		"--enroll",
+		"--node-endpoints", srv.URL,
+		"--capabilities", "linux",
+		"--request-timeout", "5s",
+		"--node-max-response-bytes", "65536",
+		"--wait",
+		"--poll-interval", "10ms",
+		"--wait-timeout", "1s",
+		"--write-env-file", envPath,
+	)
+	if code != 0 {
+		t.Fatalf("code=%d stderr=%q", code, errOut)
+	}
+	if gotAuth != "Bearer env-only-enroll-token" {
+		t.Fatalf("Authorization = %q; want Bearer env-only-enroll-token", gotAuth)
+	}
+	if strings.Contains(out, "env-only-enroll-token") || strings.Contains(errOut, "env-only-enroll-token") {
+		t.Fatalf("token leaked to CLI output: stdout=%q stderr=%q", out, errOut)
+	}
+
+	raw, err := os.ReadFile(envPath)
+	if err != nil {
+		t.Fatalf("read env file: %v", err)
+	}
+	content := string(raw)
+	if !strings.Contains(content, "CHEF_AUTH_TOKEN=env-only-enroll-token\n") {
+		t.Fatalf("expected active CHEF_AUTH_TOKEN in generated env file:\n%s", content)
+	}
+}

@@ -21,16 +21,16 @@ func TestOfferIntakeQueueDeduplicatesEvictsAndCancels(t *testing.T) {
 
 	q := newOfferIntakeQueue(3)
 	for _, id := range []string{"att_1", "att_2", "att_3"} {
-		ok, evicted := q.enqueue(id)
+		ok, evicted := q.enqueue(id, nil)
 		if !ok || evicted != "" {
 			t.Fatalf("enqueue(%q) = (%v, %q), want (true, \"\")", id, ok, evicted)
 		}
 	}
-	if ok, evicted := q.enqueue("att_2"); ok || evicted != "" {
+	if ok, evicted := q.enqueue("att_2", nil); ok || evicted != "" {
 		t.Fatalf("duplicate enqueue = (%v, %q), want (false, \"\")", ok, evicted)
 	}
 	// Enqueuing a 4th distinct offer evicts the oldest (att_1) and reports its ID.
-	if ok, evicted := q.enqueue("att_4"); !ok || evicted != "att_1" {
+	if ok, evicted := q.enqueue("att_4", nil); !ok || evicted != "att_1" {
 		t.Fatalf("evicting enqueue = (%v, %q), want (true, \"att_1\")", ok, evicted)
 	}
 	if !q.remove("att_3") {
@@ -76,6 +76,53 @@ func TestDaemonEnqueueOfferFrameLogsEviction(t *testing.T) {
 	logged := stderr.String()
 	if !strings.Contains(logged, "evicted oldest pending offer att_1 for att_3") {
 		t.Fatalf("stderr = %q; want eviction log naming att_1 and att_3", logged)
+	}
+}
+
+func TestDaemonEnqueueOfferFrameAtomicWithPopAndRegister(t *testing.T) {
+	t.Parallel()
+
+	d := &Daemon{}
+	d.inFlight = make(map[string]*inFlightAttempt)
+	q := newOfferIntakeQueue(8)
+	ctx := t.Context()
+
+	if !d.enqueueOfferFrame(ctx, ctx, q, "att_race") {
+		t.Fatal("expected initial offer frame to enqueue")
+	}
+
+	registered := make(chan struct{})
+	release := make(chan struct{})
+	popDone := make(chan string, 1)
+	go func() {
+		id, _, ok := q.popAndRegister(func(attemptID string) (<-chan struct{}, bool) {
+			ch, ok := d.tryRegisterInFlight(attemptID)
+			close(registered)
+			<-release
+			return ch, ok
+		})
+		if !ok {
+			popDone <- ""
+			return
+		}
+		popDone <- id
+	}()
+
+	<-registered
+	enqueueDone := make(chan bool, 1)
+	go func() {
+		enqueueDone <- d.enqueueOfferFrame(ctx, ctx, q, "att_race")
+	}()
+
+	close(release)
+	if popped := <-popDone; popped != "att_race" {
+		t.Fatalf("popped = %q; want att_race", popped)
+	}
+	if !<-enqueueDone {
+		t.Fatal("expected enqueueOfferFrame to succeed as no-op for in-flight attempt")
+	}
+	if q.remove("att_race") {
+		t.Fatal("att_race was re-queued while already registered in-flight")
 	}
 }
 

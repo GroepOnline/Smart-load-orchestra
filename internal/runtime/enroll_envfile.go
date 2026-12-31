@@ -21,6 +21,7 @@ type EnrollEnvFileSpec struct {
 	AvailableSlots    int64
 	TimersFile        string
 	TokenFile         string
+	AuthToken         string
 	OAuthTokenURL     string
 	OAuthClientID     string
 	OAuthMethod       string
@@ -81,7 +82,9 @@ func ValidateEnvFilePath(path string) error {
 
 // WriteEnrollEnvFile atomically writes a mode 0640 runner environment file
 // populated with endpoints, detected capacity, bound system_id, and secret file
-// paths. Raw private keys, bearer tokens, and client secrets are never written.
+// paths. Raw OAuth private keys and client secrets are never written;
+// CHEF_AUTH_TOKEN is only emitted when explicitly supplied via spec.AuthToken
+// with no OAuth URL or TokenFile configured.
 func WriteEnrollEnvFile(path string, spec EnrollEnvFileSpec) error {
 	if strings.TrimSpace(spec.SystemID) == "" {
 		return errors.New("cannot write env file without bound system_id")
@@ -142,6 +145,11 @@ func writeEnrollAuthSection(b *strings.Builder, spec EnrollEnvFileSpec) {
 	b.WriteString("# CHEF_AUTH_DPOP_KEY_FILE=/etc/chef-runner/dpop-signing.pem\n")
 	if strings.TrimSpace(spec.TokenFile) != "" {
 		writeEnvKV(b, "CHEF_RUNNER_TOKEN_FILE", spec.TokenFile)
+		return
+	}
+	if strings.TrimSpace(spec.AuthToken) != "" {
+		b.WriteString("# Legacy static bearer token fallback (prefer OAuth 2.1 + DPoP or CHEF_RUNNER_TOKEN_FILE):\n")
+		writeEnvKV(b, auth.EnvAuthToken, spec.AuthToken)
 		return
 	}
 	b.WriteString("# CHEF_RUNNER_TOKEN_FILE=/etc/chef-runner/node.jwt\n")
@@ -235,14 +243,43 @@ func writeFileMode0640AtomicWithHooks(path string, data []byte, hooks atomicWrit
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("close temp env file: %w", err)
 	}
+	backupPath := tmpPath + ".bak"
+	existed, hasBackup := snapshotExistingEnvFile(path, backupPath)
+	if hasBackup {
+		defer func() {
+			_ = os.Remove(backupPath)
+		}()
+	}
+
 	if err := os.Rename(tmpPath, path); err != nil {
 		return fmt.Errorf("rename env file to %s: %w", path, err)
 	}
 	cleanup = false
 	if err := hooks.syncDir(dir); err != nil {
+		restoreEnvFileAfterSyncFailure(path, backupPath, existed, hasBackup)
 		return fmt.Errorf("sync env file directory %s: %w", dir, err)
 	}
 	return nil
+}
+
+func snapshotExistingEnvFile(path, backupPath string) (existed, hasBackup bool) {
+	if _, err := os.Lstat(path); err != nil {
+		return !errors.Is(err, os.ErrNotExist), false
+	}
+	if err := os.Link(path, backupPath); err != nil {
+		return true, false
+	}
+	return true, true
+}
+
+func restoreEnvFileAfterSyncFailure(path, backupPath string, existed, hasBackup bool) {
+	if hasBackup {
+		_ = os.Rename(backupPath, path)
+		return
+	}
+	if !existed {
+		_ = os.Remove(path)
+	}
 }
 
 func writePrepareTempEnvFile(tmp *os.File, data []byte, hooks atomicWriteHooks) error {
