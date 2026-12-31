@@ -108,12 +108,7 @@ func (s *approvalService) executeApprovalDecision(
 	now := s.svc.nowUTC()
 	reviewer := opts.Reviewer
 	cur.Reviewer = &reviewer
-	if cur.Action == domain.ApprovalJobGate && event == domain.DecisionApprove {
-		cur.Consumption = &domain.ApprovalConsumption{
-			Token:      approvalGateConsumptionToken(cur.ID, cur.ResourceID, opts.IdempotencyKey),
-			ConsumedAt: now,
-		}
-	}
+	applyApprovalGateConsumption(&cur, cur.ID, cur.Action, cur.ResourceID, event == domain.DecisionApprove, opts.IdempotencyKey, now)
 	cur.Revision = curRev + 1
 	cur.UpdatedAt = now
 	raw, err := json.Marshal(cur)

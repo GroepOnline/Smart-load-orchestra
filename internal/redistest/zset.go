@@ -14,7 +14,10 @@ func parseScoreBound(s string) (val float64, exclusive bool) {
 	return atof(s), false
 }
 
-func (f *Server) zcount(args []string) int64 {
+func (f *Server) zcount(args []string) any {
+	if len(args) != 4 {
+		return ErrReply("ERR wrong number of arguments for 'zcount' command")
+	}
 	minVal, minExcl := parseScoreBound(args[2])
 	maxVal, maxExcl := parseScoreBound(args[3])
 	var count int64

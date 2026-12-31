@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
@@ -18,6 +19,16 @@ func approvalGateApprovalID(jobID string) string {
 
 func approvalGateConsumptionToken(approvalID, jobID, idemKey string) string {
 	return deterministicEventID("approval-gate-consumption-v1", approvalID, jobID, idemKey)
+}
+
+func applyApprovalGateConsumption(a *domain.Approval, approvalID string, action domain.ApprovalAction, resourceID string, approved bool, idemKey string, now time.Time) {
+	if action != domain.ApprovalJobGate || !approved {
+		return
+	}
+	a.Consumption = &domain.ApprovalConsumption{
+		Token:      approvalGateConsumptionToken(approvalID, resourceID, idemKey),
+		ConsumedAt: now,
+	}
 }
 
 func validateJobKindImmutable(prev, next domain.Job) error {

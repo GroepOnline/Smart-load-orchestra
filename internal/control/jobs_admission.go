@@ -219,15 +219,7 @@ func (s *jobAdmissionService) dispatchOrDeferAcceptedJob(ctx context.Context, jo
 		return err
 	}
 	if job.IsApprovalGate() {
-		if _, err := s.svc.activateApprovalGate(ctx, job); err != nil {
-			return err
-		}
-		if len(job.DependsOn) > 0 {
-			if _, err := s.svc.deps.Aux.PruneWaitingDependentJob(ctx, job.ID, jobDependencyUpstreamIDs(job.DependsOn), true); err != nil {
-				return translateError(err)
-			}
-		}
-		return nil
+		return s.activateAcceptedApprovalGate(ctx, job)
 	}
 	allowed, err := s.svc.workflowConcurrencyDispatchAllowed(ctx, job)
 	if err != nil || !allowed {
@@ -249,6 +241,19 @@ func (s *jobAdmissionService) dispatchOrDeferAcceptedJob(ctx context.Context, jo
 		if _, err := s.svc.deps.Aux.PruneWaitingDependentJob(ctx, job.ID, jobDependencyUpstreamIDs(job.DependsOn), true); err != nil {
 			return translateError(err)
 		}
+	}
+	return nil
+}
+
+func (s *jobAdmissionService) activateAcceptedApprovalGate(ctx context.Context, job domain.Job) error {
+	if _, err := s.svc.activateApprovalGate(ctx, job); err != nil {
+		return err
+	}
+	if len(job.DependsOn) == 0 {
+		return nil
+	}
+	if _, err := s.svc.deps.Aux.PruneWaitingDependentJob(ctx, job.ID, jobDependencyUpstreamIDs(job.DependsOn), true); err != nil {
+		return translateError(err)
 	}
 	return nil
 }
