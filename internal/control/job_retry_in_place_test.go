@@ -9,9 +9,6 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
-func i64Ptr(v int64) *int64     { return &v }
-func f64Ptr(v float64) *float64 { return &v }
-
 func TestCreateJobResolvesRetryPolicyAndRejectsServerOwnedRetryFields(t *testing.T) {
 	ctx := context.Background()
 	h := newTestControlHarness(t)
@@ -21,7 +18,7 @@ func TestCreateJobResolvesRetryPolicyAndRejectsServerOwnedRetryFields(t *testing
 	// Attach a default retry_policy to the execution profile.
 	prf.RetryPolicy = &domain.RetryPolicy{
 		MaxAttempts:    4,
-		InitialDelayMs: i64Ptr(2500),
+		InitialDelayMs: new(int64(2500)),
 	}
 	etag := domain.ETag(prf.Revision)
 	if _, _, err := h.svc.PutExecutionProfile(ctx, prf.ID, MutateOptions{Precondition: Precondition{IfMatch: &etag}}, prf); err != nil {
@@ -40,7 +37,7 @@ func TestCreateJobResolvesRetryPolicyAndRejectsServerOwnedRetryFields(t *testing
 
 	// Job specifying retry_policy overrides the profile default.
 	overrideJob := makeDepJob(pool.ID, src.ID, prf.ID, "t1", "override", nil)
-	overrideJob.RetryPolicy = &domain.RetryPolicy{MaxAttempts: 2, InitialDelayMs: i64Ptr(500)}
+	overrideJob.RetryPolicy = &domain.RetryPolicy{MaxAttempts: 2, InitialDelayMs: new(int64(500))}
 	overridden, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "k-override", TenantID: "t1"}, overrideJob)
 	if err != nil {
 		t.Fatalf("CreateJob override: %v", err)
@@ -118,8 +115,8 @@ func TestInPlaceRetrySweepReplacesOnHealthyRunnerAndKeepsDependentsPending(t *te
 	upstreamInput := makeDepJob(pool.ID, src.ID, prf.ID, "t1", "up-retry", nil)
 	upstreamInput.RetryPolicy = &domain.RetryPolicy{
 		MaxAttempts:    3,
-		InitialDelayMs: i64Ptr(5000),
-		JitterRatio:    f64Ptr(0.0),
+		InitialDelayMs: new(int64(5000)),
+		JitterRatio:    new(0.0),
 	}
 	upstream, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "k-up-retry", TenantID: "t1"}, upstreamInput)
 	if err != nil {
@@ -227,7 +224,7 @@ func TestCancelJobInRetryWaitRemovesIndexAndBlocksSweep(t *testing.T) {
 	pool, _, prf, src, _ := seedBasicInfra(t, h)
 
 	jobInput := makeDepJob(pool.ID, src.ID, prf.ID, "t1", "cancel-retry", nil)
-	jobInput.RetryPolicy = &domain.RetryPolicy{MaxAttempts: 3, InitialDelayMs: i64Ptr(3000)}
+	jobInput.RetryPolicy = &domain.RetryPolicy{MaxAttempts: 3, InitialDelayMs: new(int64(3000))}
 	job, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "k-cancel-retry", TenantID: "t1"}, jobInput)
 	if err != nil {
 		t.Fatalf("CreateJob: %v", err)
@@ -250,5 +247,60 @@ func TestCancelJobInRetryWaitRemovesIndexAndBlocksSweep(t *testing.T) {
 	}
 	if report.Dispatched != 0 || report.Scanned != 0 {
 		t.Fatalf("sweep after cancel=%+v, want zero", report)
+	}
+}
+
+func TestSweepDueRetriesPrunesStaleAndSkipsFutureEntries(t *testing.T) {
+	ctx := context.Background()
+	h := newTestControlHarness(t)
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+
+	// 1. Missing job ID in retry index should be pruned.
+	missingID := domain.DeterministicEntityID(domain.KindJob, "missing-retry-job")
+	if err := h.store.EnqueueJobRetry(ctx, missingID, h.clock.Now().UTC().Add(-time.Second)); err != nil {
+		t.Fatalf("EnqueueJobRetry missing: %v", err)
+	}
+
+	// 2. Non-retry_wait job in retry index should be pruned.
+	staleJob, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "k-stale-retry", TenantID: "t1"},
+		makeDepJob(pool.ID, src.ID, prf.ID, "t1", "stale-retry", nil))
+	if err != nil {
+		t.Fatalf("CreateJob stale: %v", err)
+	}
+	if err := h.store.EnqueueJobRetry(ctx, staleJob.ID, h.clock.Now().UTC().Add(-time.Second)); err != nil {
+		t.Fatalf("EnqueueJobRetry stale: %v", err)
+	}
+
+	// 3. retry_wait job whose true next_retry_at is in the future (stale earlier score) should be skipped and re-indexed.
+	futureInput := makeDepJob(pool.ID, src.ID, prf.ID, "t1", "future-retry", nil)
+	futureInput.RetryPolicy = &domain.RetryPolicy{MaxAttempts: 3, InitialDelayMs: new(int64(5000))}
+	futureJob, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "k-future-retry", TenantID: "t1"}, futureInput)
+	if err != nil {
+		t.Fatalf("CreateJob future: %v", err)
+	}
+	futureAt := h.clock.Now().UTC().Add(30 * time.Second)
+	transitionJobToRetryWait(t, h, futureJob.ID, 1, futureAt)
+	// Overwrite index score with an earlier due timestamp to exercise the re-index guard.
+	if err := h.store.EnqueueJobRetry(ctx, futureJob.ID, h.clock.Now().UTC().Add(-time.Second)); err != nil {
+		t.Fatalf("EnqueueJobRetry stale score: %v", err)
+	}
+
+	// limit=0 exercises the DefaultPageLimit fallback.
+	report, err := h.svc.SweepDueRetries(ctx, 0)
+	if err != nil {
+		t.Fatalf("SweepDueRetries: %v", err)
+	}
+	if report.Scanned != 3 || report.Pruned != 2 || report.Skipped != 1 || report.Dispatched != 0 || report.Errors != 0 {
+		t.Fatalf("unexpected sweep report=%+v, want scanned=3 pruned=2 skipped=1 dispatched=0 errors=0", report)
+	}
+
+	// Subsequent sweep at the same clock must see 0 due IDs (missing & stale pruned, future re-indexed to +30s).
+	second, err := h.svc.SweepDueRetries(ctx, 10)
+	if err != nil {
+		t.Fatalf("second SweepDueRetries: %v", err)
+	}
+	if second.Scanned != 0 {
+		t.Fatalf("second sweep scanned=%d, want 0", second.Scanned)
 	}
 }

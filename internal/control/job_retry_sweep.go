@@ -38,12 +38,12 @@ func resolvedExecutionProfileFromContext(ctx context.Context, profileID string) 
 	return p, true
 }
 
-func (s *jobAdmissionService) resolveEffectiveJobRetryPolicy(ctx context.Context, job *domain.Job) (*domain.ExecutionProfile, error) {
+func (s *jobRetryService) resolveEffectiveJobRetryPolicy(ctx context.Context, job *domain.Job) (*domain.ExecutionProfile, error) {
 	if job == nil || job.IsApprovalGate() || job.RetryPolicy != nil || job.ProfileID == "" {
 		return nil, nil
 	}
-	if err := domain.ValidateEntityID(domain.KindExecutionProfile, job.ProfileID); err != nil {
-		return nil, nil
+	if domain.ValidateEntityID(domain.KindExecutionProfile, job.ProfileID) != nil {
+		return nil, nil //nolint:nilerr // invalid profile_id is deferred to validateJobAdmission for canonical field validation
 	}
 	profile, _, err := getEntity[domain.ExecutionProfile](ctx, s.svc, domain.KindExecutionProfile, job.ProfileID)
 	if err != nil {
@@ -61,7 +61,7 @@ func (s *jobAdmissionService) resolveEffectiveJobRetryPolicy(ctx context.Context
 // SweepDueRetries claims up to limit jobs whose next_retry_at <= now from the
 // same-slot Valkey retry index, transitions each retry_wait job back to queued
 // via revision-bound CAS, and dispatches the next numbered attempt.
-func (s *jobLifecycleService) SweepDueRetries(ctx context.Context, limit int) (RetrySweepReport, error) {
+func (s *jobRetryService) SweepDueRetries(ctx context.Context, limit int) (RetrySweepReport, error) {
 	var report RetrySweepReport
 	if limit < 1 {
 		limit = s.svc.cfg.DefaultPageLimit
@@ -103,7 +103,7 @@ func (s *jobLifecycleService) SweepDueRetries(ctx context.Context, limit int) (R
 	return report, nil
 }
 
-func (s *jobLifecycleService) sweepOneDueRetryJob(ctx context.Context, job domain.Job, revision int64, policy domain.PlatformPolicy, now time.Time, report *RetrySweepReport) {
+func (s *jobRetryService) sweepOneDueRetryJob(ctx context.Context, job domain.Job, revision int64, policy domain.PlatformPolicy, now time.Time, report *RetrySweepReport) {
 	if job.State != domain.JobRetryWait {
 		_ = s.svc.deps.Aux.RemoveJobRetry(ctx, job.ID)
 		report.Pruned++

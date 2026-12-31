@@ -19,7 +19,7 @@ func JobRetryIndexKey() string {
 
 // EnqueueJobRetry upserts jobID in "{tenant:ctl-job}:idx:retry" with score
 // nextRetryAt.UTC().UnixMilli().
-func (s *jobIndexStore) EnqueueJobRetry(ctx context.Context, jobID string, nextRetryAt time.Time) error {
+func (s *jobRetryIndexStore) EnqueueJobRetry(ctx context.Context, jobID string, nextRetryAt time.Time) error {
 	if err := checkID("job", jobID); err != nil {
 		return fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
@@ -36,7 +36,7 @@ func (s *jobIndexStore) EnqueueJobRetry(ctx context.Context, jobID string, nextR
 }
 
 // RemoveJobRetry removes jobID from "{tenant:ctl-job}:idx:retry".
-func (s *jobIndexStore) RemoveJobRetry(ctx context.Context, jobID string) error {
+func (s *jobRetryIndexStore) RemoveJobRetry(ctx context.Context, jobID string) error {
 	if err := checkID("job", jobID); err != nil {
 		return fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
@@ -53,7 +53,7 @@ func (s *jobIndexStore) RemoveJobRetry(ctx context.Context, jobID string) error 
 
 // ListDueJobRetryIDs returns up to limit job IDs whose indexed next_retry_at
 // timestamp is <= now.UTC().UnixMilli(), ordered earliest-first.
-func (s *jobIndexStore) ListDueJobRetryIDs(ctx context.Context, now time.Time, limit int) ([]string, error) {
+func (s *jobRetryIndexStore) ListDueJobRetryIDs(ctx context.Context, now time.Time, limit int) ([]string, error) {
 	if limit < 1 {
 		return nil, fmt.Errorf("%w: due job retry limit must be >= 1", ErrBadInput)
 	}

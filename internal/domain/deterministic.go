@@ -3,17 +3,22 @@ package domain
 import (
 	"crypto/sha256"
 	"encoding/binary"
+	"hash"
 	"strconv"
 )
 
-func deterministicHashParts(parts ...string) [32]byte {
-	h := sha256.New()
+func writeDeterministicHashParts(h hash.Hash, parts ...string) {
 	for _, part := range parts {
 		var size [8]byte
 		binary.BigEndian.PutUint64(size[:], uint64(len(part)))
 		_, _ = h.Write(size[:])
 		_, _ = h.Write([]byte(part))
 	}
+}
+
+func deterministicHashParts(parts ...string) [32]byte {
+	h := sha256.New()
+	writeDeterministicHashParts(h, parts...)
 	var sum [32]byte
 	copy(sum[:], h.Sum(nil))
 	return sum
@@ -21,7 +26,7 @@ func deterministicHashParts(parts ...string) [32]byte {
 
 func encodeDeterministicULID(kind EntityKind, ms int64, entropy []byte) string {
 	var u ULID
-	u[0] = byte(ms >> 40)
+	u[0] = byte(ms >> 40) //nolint:gosec // ULID timestamp byte extraction via bit shift
 	u[1] = byte(ms >> 32) //nolint:gosec // ULID timestamp byte extraction via bit shift
 	u[2] = byte(ms >> 24) //nolint:gosec // ULID timestamp byte extraction via bit shift
 	u[3] = byte(ms >> 16) //nolint:gosec // ULID timestamp byte extraction via bit shift
@@ -49,9 +54,10 @@ func DeterministicNumberedEntityID(kind EntityKind, seq int64, baseParts ...stri
 	}
 	baseSum := deterministicHashParts(baseParts...)
 	baseMs := int64(binary.BigEndian.Uint64(baseSum[:8]) & 0x000007ffffffffff)
-	seqParts := make([]string, 0, len(baseParts)+2)
-	seqParts = append(seqParts, baseParts...)
-	seqParts = append(seqParts, "attempt", strconv.FormatInt(seq, 10))
-	seqSum := deterministicHashParts(seqParts...)
+	h := sha256.New()
+	writeDeterministicHashParts(h, baseParts...)
+	writeDeterministicHashParts(h, "attempt", strconv.FormatInt(seq, 10))
+	var seqSum [32]byte
+	copy(seqSum[:], h.Sum(nil))
 	return encodeDeterministicULID(kind, baseMs+(seq-1), seqSum[8:18])
 }

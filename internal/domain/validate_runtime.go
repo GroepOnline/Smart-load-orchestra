@@ -42,6 +42,10 @@ func (j *Job) Validate() error {
 	if !j.State.Valid() || j.State == JobAwaitingApproval {
 		return invalid(kind, "state", fmt.Sprintf("invalid value %q", j.State))
 	}
+	return j.validateRetryFields(kind)
+}
+
+func (j *Job) validateRetryFields(kind EntityKind) error {
 	if err := j.RetryPolicy.Validate(kind, "retry_policy"); err != nil {
 		return err
 	}

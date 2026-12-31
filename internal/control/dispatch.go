@@ -73,15 +73,7 @@ func (s *dispatchService) dispatchAcceptedJobForAttemptAndGeneration(ctx context
 	if s.svc.deps.Attempts == nil {
 		return false, fmt.Errorf("control: dispatch requires an attempt offer store")
 	}
-	var (
-		plan dispatchPlan
-		err  error
-	)
-	if attemptNumber <= 1 && generation == 0 && schedMeta == nil {
-		plan, err = s.svc.prepareDispatch(ctx, job, policy, impactDecision)
-	} else {
-		plan, err = s.svc.prepareDispatchForAttemptAndGeneration(ctx, job, policy, impactDecision, attemptNumber, generation, schedMeta)
-	}
+	plan, err := s.svc.prepareDispatchPlan(ctx, job, policy, impactDecision, attemptNumber, generation, schedMeta)
 	if err != nil {
 		return false, err
 	}
@@ -92,6 +84,13 @@ func (s *dispatchService) dispatchAcceptedJobForAttemptAndGeneration(ctx context
 		return false, err
 	}
 	return true, nil
+}
+
+func (s *dispatchService) prepareDispatchPlan(ctx context.Context, job domain.Job, policy domain.PlatformPolicy, impactDecision *impactDedupeDecision, attemptNumber, generation int64, schedMeta *domain.TraceScheduling) (dispatchPlan, error) {
+	if attemptNumber <= 1 && generation == 0 && schedMeta == nil {
+		return s.svc.prepareDispatch(ctx, job, policy, impactDecision)
+	}
+	return s.svc.prepareDispatchForAttemptAndGeneration(ctx, job, policy, impactDecision, attemptNumber, generation, schedMeta)
 }
 
 func dispatchTraceID(jobID string, attemptNumber ...int64) string {

@@ -6,16 +6,13 @@ import (
 	"time"
 )
 
-func i64Ptr(v int64) *int64     { return &v }
-func f64Ptr(v float64) *float64 { return &v }
-
 func TestRetryPolicyValidationBounds(t *testing.T) {
 	valid := &RetryPolicy{
 		MaxAttempts:             3,
-		InitialDelayMs:          i64Ptr(1000),
-		BackoffMultiplier:       f64Ptr(2.0),
-		MaxDelayMs:              i64Ptr(60_000),
-		JitterRatio:             f64Ptr(0.2),
+		InitialDelayMs:          new(int64(1000)),
+		BackoffMultiplier:       new(2.0),
+		MaxDelayMs:              new(int64(60_000)),
+		JitterRatio:             new(0.2),
 		RetryableOutcomeClasses: []OutcomeClass{OutcomeClassInfraError, OutcomeClassTimedOut},
 	}
 	if err := valid.Validate(KindJob, "retry_policy"); err != nil {
@@ -28,18 +25,18 @@ func TestRetryPolicyValidationBounds(t *testing.T) {
 	}{
 		{"max_attempts_zero", &RetryPolicy{MaxAttempts: 0}},
 		{"max_attempts_too_high", &RetryPolicy{MaxAttempts: MaxRetryAttempts + 1}},
-		{"initial_delay_negative", &RetryPolicy{MaxAttempts: 2, InitialDelayMs: i64Ptr(-1)}},
-		{"initial_delay_too_high", &RetryPolicy{MaxAttempts: 2, InitialDelayMs: i64Ptr(MaxRetryDelayMs + 1)}},
-		{"max_delay_negative", &RetryPolicy{MaxAttempts: 2, MaxDelayMs: i64Ptr(-1)}},
-		{"max_delay_too_high", &RetryPolicy{MaxAttempts: 2, MaxDelayMs: i64Ptr(MaxRetryDelayMs + 1)}},
-		{"max_less_than_initial", &RetryPolicy{MaxAttempts: 2, InitialDelayMs: i64Ptr(5000), MaxDelayMs: i64Ptr(1000)}},
-		{"multiplier_below_one", &RetryPolicy{MaxAttempts: 2, BackoffMultiplier: f64Ptr(0.5)}},
-		{"multiplier_above_max", &RetryPolicy{MaxAttempts: 2, BackoffMultiplier: f64Ptr(MaxRetryBackoffMultiplier + 0.1)}},
-		{"multiplier_nan", &RetryPolicy{MaxAttempts: 2, BackoffMultiplier: f64Ptr(math.NaN())}},
-		{"multiplier_inf", &RetryPolicy{MaxAttempts: 2, BackoffMultiplier: f64Ptr(math.Inf(1))}},
-		{"jitter_negative", &RetryPolicy{MaxAttempts: 2, JitterRatio: f64Ptr(-0.1)}},
-		{"jitter_above_one", &RetryPolicy{MaxAttempts: 2, JitterRatio: f64Ptr(1.1)}},
-		{"jitter_nan", &RetryPolicy{MaxAttempts: 2, JitterRatio: f64Ptr(math.NaN())}},
+		{"initial_delay_negative", &RetryPolicy{MaxAttempts: 2, InitialDelayMs: new(int64(-1))}},
+		{"initial_delay_too_high", &RetryPolicy{MaxAttempts: 2, InitialDelayMs: new(MaxRetryDelayMs + 1)}},
+		{"max_delay_negative", &RetryPolicy{MaxAttempts: 2, MaxDelayMs: new(int64(-1))}},
+		{"max_delay_too_high", &RetryPolicy{MaxAttempts: 2, MaxDelayMs: new(MaxRetryDelayMs + 1)}},
+		{"max_less_than_initial", &RetryPolicy{MaxAttempts: 2, InitialDelayMs: new(int64(5000)), MaxDelayMs: new(int64(1000))}},
+		{"multiplier_below_one", &RetryPolicy{MaxAttempts: 2, BackoffMultiplier: new(0.5)}},
+		{"multiplier_above_max", &RetryPolicy{MaxAttempts: 2, BackoffMultiplier: new(MaxRetryBackoffMultiplier + 0.1)}},
+		{"multiplier_nan", &RetryPolicy{MaxAttempts: 2, BackoffMultiplier: new(math.NaN())}},
+		{"multiplier_inf", &RetryPolicy{MaxAttempts: 2, BackoffMultiplier: new(math.Inf(1))}},
+		{"jitter_negative", &RetryPolicy{MaxAttempts: 2, JitterRatio: new(-0.1)}},
+		{"jitter_above_one", &RetryPolicy{MaxAttempts: 2, JitterRatio: new(1.1)}},
+		{"jitter_nan", &RetryPolicy{MaxAttempts: 2, JitterRatio: new(math.NaN())}},
 		{"empty_classes", &RetryPolicy{MaxAttempts: 2, RetryableOutcomeClasses: []OutcomeClass{}}},
 		{"invalid_class", &RetryPolicy{MaxAttempts: 2, RetryableOutcomeClasses: []OutcomeClass{OutcomeClassPassed}}},
 		{"duplicate_class", &RetryPolicy{MaxAttempts: 2, RetryableOutcomeClasses: []OutcomeClass{OutcomeClassInfraError, OutcomeClassInfraError}}},
@@ -64,10 +61,10 @@ func TestRetryPolicyShouldRetryAndNextDelay(t *testing.T) {
 
 	defaultClasses := &RetryPolicy{
 		MaxAttempts:       4,
-		InitialDelayMs:    i64Ptr(1000),
-		BackoffMultiplier: f64Ptr(2.0),
-		MaxDelayMs:        i64Ptr(3000),
-		JitterRatio:       f64Ptr(0.5),
+		InitialDelayMs:    new(int64(1000)),
+		BackoffMultiplier: new(2.0),
+		MaxDelayMs:        new(int64(3000)),
+		JitterRatio:       new(0.5),
 	}
 	if !defaultClasses.ShouldRetry(OutcomeClassInfraError) || !defaultClasses.ShouldRetry(OutcomeClassTimedOut) {
 		t.Fatal("default retryable classes should allow infra_error and timed_out")
@@ -157,7 +154,7 @@ func TestDeterministicNumberedEntityIDCompatAndOrdering(t *testing.T) {
 		if err := ValidateEntityID(KindAttempt, cur); err != nil {
 			t.Fatalf("seq=%d invalid id %q: %v", seq, cur, err)
 		}
-		if !(prev < cur) {
+		if prev >= cur {
 			t.Fatalf("attempt IDs must be strictly increasing lexicographically: seq=%d prev=%q cur=%q", seq, prev, cur)
 		}
 		prev = cur

@@ -48,6 +48,16 @@ func (p *RetryPolicy) Validate(kind EntityKind, field string) error {
 	if p.MaxAttempts < 1 || p.MaxAttempts > MaxRetryAttempts {
 		return invalid(kind, field+".max_attempts", fmt.Sprintf("must be between 1 and %d", MaxRetryAttempts))
 	}
+	if err := p.validateDelayBounds(kind, field); err != nil {
+		return err
+	}
+	if err := p.validateFactorBounds(kind, field); err != nil {
+		return err
+	}
+	return p.validateOutcomeClasses(kind, field)
+}
+
+func (p *RetryPolicy) validateDelayBounds(kind EntityKind, field string) error {
 	if p.InitialDelayMs != nil && (*p.InitialDelayMs < 0 || *p.InitialDelayMs > MaxRetryDelayMs) {
 		return invalid(kind, field+".initial_delay_ms", fmt.Sprintf("must be between 0 and %d", MaxRetryDelayMs))
 	}
@@ -57,6 +67,10 @@ func (p *RetryPolicy) Validate(kind EntityKind, field string) error {
 	if p.InitialDelayMs != nil && p.MaxDelayMs != nil && *p.MaxDelayMs < *p.InitialDelayMs {
 		return invalid(kind, field+".max_delay_ms", "must be >= initial_delay_ms")
 	}
+	return nil
+}
+
+func (p *RetryPolicy) validateFactorBounds(kind EntityKind, field string) error {
 	if p.BackoffMultiplier != nil {
 		v := *p.BackoffMultiplier
 		if math.IsNaN(v) || math.IsInf(v, 0) || v < 1.0 || v > MaxRetryBackoffMultiplier {
@@ -69,20 +83,25 @@ func (p *RetryPolicy) Validate(kind EntityKind, field string) error {
 			return invalid(kind, field+".jitter_ratio", "must be between 0 and 1")
 		}
 	}
-	if p.RetryableOutcomeClasses != nil {
-		if len(p.RetryableOutcomeClasses) == 0 {
-			return invalid(kind, field+".retryable_outcome_classes", "must not be empty when specified")
+	return nil
+}
+
+func (p *RetryPolicy) validateOutcomeClasses(kind EntityKind, field string) error {
+	if p.RetryableOutcomeClasses == nil {
+		return nil
+	}
+	if len(p.RetryableOutcomeClasses) == 0 {
+		return invalid(kind, field+".retryable_outcome_classes", "must not be empty when specified")
+	}
+	seen := make(map[OutcomeClass]struct{}, len(p.RetryableOutcomeClasses))
+	for i, c := range p.RetryableOutcomeClasses {
+		if !IsRetryableOutcomeClass(c) {
+			return invalid(kind, fmt.Sprintf("%s.retryable_outcome_classes[%d]", field, i), fmt.Sprintf("invalid retryable outcome class %q", c))
 		}
-		seen := make(map[OutcomeClass]struct{}, len(p.RetryableOutcomeClasses))
-		for i, c := range p.RetryableOutcomeClasses {
-			if !IsRetryableOutcomeClass(c) {
-				return invalid(kind, fmt.Sprintf("%s.retryable_outcome_classes[%d]", field, i), fmt.Sprintf("invalid retryable outcome class %q", c))
-			}
-			if _, dup := seen[c]; dup {
-				return invalid(kind, fmt.Sprintf("%s.retryable_outcome_classes[%d]", field, i), fmt.Sprintf("duplicate outcome class %q", c))
-			}
-			seen[c] = struct{}{}
+		if _, dup := seen[c]; dup {
+			return invalid(kind, fmt.Sprintf("%s.retryable_outcome_classes[%d]", field, i), fmt.Sprintf("duplicate outcome class %q", c))
 		}
+		seen[c] = struct{}{}
 	}
 	return nil
 }
@@ -144,62 +163,48 @@ func (p *RetryPolicy) NextDelay(retryIdx int64, randFloat64 func() float64) time
 	if p == nil {
 		return 0
 	}
+	delayMs, maxMs := p.baseBackoffMs(retryIdx)
+	if delayMs <= 0 || maxMs <= 0 {
+		return 0
+	}
+	if p.JitterRatio != nil && *p.JitterRatio > 0 && randFloat64 != nil {
+		delayMs = applyBackoffJitter(delayMs, *p.JitterRatio, randFloat64)
+	}
+	ms := min(max(int64(math.Round(delayMs)), 0), maxMs)
+	return time.Duration(ms) * time.Millisecond
+}
+
+func (p *RetryPolicy) baseBackoffMs(retryIdx int64) (float64, int64) {
 	initialMs := defaultRetryInitialDelayMs
 	if p.InitialDelayMs != nil {
 		initialMs = *p.InitialDelayMs
-	}
-	if initialMs <= 0 {
-		return 0
 	}
 	maxMs := MaxRetryDelayMs
 	if p.MaxDelayMs != nil {
 		maxMs = *p.MaxDelayMs
 	}
-	if maxMs <= 0 {
-		return 0
+	if initialMs <= 0 || maxMs <= 0 {
+		return 0, maxMs
 	}
-	if initialMs > maxMs {
-		initialMs = maxMs
-	}
+	initialMs = min(initialMs, maxMs)
 	mult := defaultRetryBackoffMultiplier
 	if p.BackoffMultiplier != nil && *p.BackoffMultiplier >= 1.0 {
 		mult = *p.BackoffMultiplier
 	}
 	delayMs := float64(initialMs)
 	capMs := float64(maxMs)
-	if retryIdx > 0 {
-		for range retryIdx {
-			delayMs *= mult
-			if math.IsInf(delayMs, 0) || delayMs >= capMs {
-				delayMs = capMs
-				break
-			}
+	for range max(retryIdx, 0) {
+		delayMs *= mult
+		if math.IsInf(delayMs, 0) || delayMs >= capMs {
+			return capMs, maxMs
 		}
 	}
-	if delayMs > capMs {
-		delayMs = capMs
-	}
-	var jitterRatio float64
-	if p.JitterRatio != nil {
-		jitterRatio = *p.JitterRatio
-	}
-	if jitterRatio > 0 && randFloat64 != nil {
-		sample := randFloat64()
-		if sample < 0 {
-			sample = 0
-		} else if sample > 1 {
-			sample = 1
-		}
-		// Bounded jitter in [delay * (1 - jitterRatio), delay].
-		minMs := delayMs * (1.0 - jitterRatio)
-		delayMs = minMs + (delayMs-minMs)*sample
-	}
-	ms := int64(math.Round(delayMs))
-	if ms < 0 {
-		ms = 0
-	}
-	if ms > maxMs {
-		ms = maxMs
-	}
-	return time.Duration(ms) * time.Millisecond
+	return min(delayMs, capMs), maxMs
+}
+
+func applyBackoffJitter(delayMs, jitterRatio float64, randFloat64 func() float64) float64 {
+	sample := min(max(randFloat64(), 0.0), 1.0)
+	// Bounded jitter in [delay * (1 - jitterRatio), delay].
+	minMs := delayMs * (1.0 - jitterRatio)
+	return minMs + (delayMs-minMs)*sample
 }
