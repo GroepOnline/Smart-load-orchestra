@@ -481,8 +481,16 @@ var packageLayeringRules = []layeringRule{
 			repoModulePath + "/internal/redisstore",
 			repoModulePath + "/internal/authstore",
 			repoModulePath + "/internal/bootstrap/valkey",
-			repoModulePath + "/internal/observability",
 			"github.com/redis/go-redis/v9",
+		},
+	},
+	{
+		name: "cli-binary",
+		roots: []string{
+			repoModulePath + "/cmd/chef-cli",
+		},
+		forbidden: []string{
+			repoModulePath + "/internal/observability",
 			"github.com/getsentry/sentry-go",
 		},
 	},
@@ -556,7 +564,7 @@ func TestPackageLayeringBoundaries(t *testing.T) {
 	for _, wantSubstr := range []string{
 		"edge-binaries: " + repoModulePath + "/cmd/chef-cli -> " + repoModulePath + "/internal/redisstore",
 		"edge-binaries: " + repoModulePath + "/cmd/chef-cli -> github.com/redis/go-redis/v9",
-		"edge-binaries: " + repoModulePath + "/cmd/chef-cli -> github.com/getsentry/sentry-go",
+		"cli-binary: " + repoModulePath + "/cmd/chef-cli -> github.com/getsentry/sentry-go",
 		"edge-binaries: " + repoModulePath + "/cmd/chef-cli -> " + repoModulePath + "/internal/bootstrap/valkey",
 		"control-plane: " + repoModulePath + "/internal/httpapi/control -> " + repoModulePath + "/internal/runtime",
 		"control-plane: " + repoModulePath + "/internal/httpapi/control -> github.com/aws/aws-sdk-go-v2/aws/signer/v4",

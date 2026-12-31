@@ -6,7 +6,6 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/valkeyboot"
-	"github.com/GroepOnline/Smart-load-orchestra/pkg/httpclient"
 	"log/slog"
 	"math"
 	"net"
@@ -34,6 +33,7 @@ type serverConfig struct {
 	otlpTimeout  time.Duration
 	sentry       observability.ErrorTrackingConfig
 	sentryFlush  time.Duration
+	obsRuntime   *observability.Runtime
 	contract     offlineContract
 	snapshotPush snapshotPushConfig
 	valkeyCheck  observability.Check
@@ -43,32 +43,50 @@ type serverConfig struct {
 	metricsLn    net.Listener
 }
 
+func resolveServeRuntime(cfg serverConfig) (*observability.Runtime, bool, error) {
+	if cfg.obsRuntime != nil {
+		return cfg.obsRuntime, false, nil
+	}
+	rt, err := observability.NewRuntime(observability.RuntimeConfig{
+		Component:          "server",
+		ServiceName:        "chef-server",
+		Version:            version,
+		LogLevel:           cfg.level,
+		LogWriter:          os.Stderr,
+		OTLPEndpoint:       cfg.otlp,
+		OTLPTimeout:        cfg.otlpTimeout,
+		Sentry:             cfg.sentry,
+		SentryFlushTimeout: cfg.sentryFlush,
+	})
+	return rt, true, err
+}
+
+func shutdownObservabilityRuntime(ctx context.Context, rt *observability.Runtime, timeout time.Duration) {
+	if rt == nil {
+		return
+	}
+	drain, cancel := drainContext(ctx, timeout)
+	_ = rt.Shutdown(drain)
+	cancel()
+}
+
 // serve runs the M0 observability surface until ctx is canceled, then shuts
 // down gracefully. All knobs arrive via serverConfig; nothing is hardcoded.
 func serve(ctx context.Context, ln net.Listener, cfg serverConfig) error {
-	logger := observability.NewLogger(cfg.level, os.Stderr)
-	tracker, err := observability.NewErrorTracker(cfg.sentry)
+	obsRuntime, ownedObs, err := resolveServeRuntime(cfg)
 	if err != nil {
 		return err
 	}
-	defer closeErrorTracker(ctx, tracker, cfg.sentryFlush)
+	if ownedObs {
+		defer shutdownObservabilityRuntime(ctx, obsRuntime, cfg.shutdown)
+	}
+	logger, tracker, exporter := obsRuntime.Logger, obsRuntime.Tracker, obsRuntime.Exporter
+
 	health, err := newServeHealth(cfg)
 	if err != nil {
 		return err
 	}
-	metrics := newServeMetrics(cfg, health)
-
-	exporter, err := newOTLPExporter(cfg)
-	if err != nil {
-		return err
-	}
-	if exporter != nil {
-		defer func() {
-			drain, cancel := drainContext(ctx, cfg.shutdown)
-			_ = exporter.Shutdown(drain)
-			cancel()
-		}()
-	}
+	metrics := newServeMetrics(cfg, health, exporter)
 
 	mux := http.NewServeMux()
 	mux.Handle("GET /{$}", observability.NewRootStatusHandler(observability.RootStatusConfig{Health: health, Planes: cfg.planes, Version: version}))
@@ -81,14 +99,9 @@ func serve(ctx context.Context, ln net.Listener, cfg serverConfig) error {
 	if err := wireSnapshotPush(&cfg.handlers, cfg.planes, cfg.snapshotPush); err != nil {
 		return err
 	}
-	workers := startServeMaintenanceWorkers(ctx, logger, cfg.handlers)
+	workers := startServeMaintenanceWorkers(ctx, logger, tracker, cfg.handlers)
 
-	handler := metrics.Instrument(mux)
-	handler = observability.LogRequests(logger)(handler)
-	if tracker != nil {
-		handler = tracker.Middleware()(handler)
-	}
-	handler = observability.Trace(exporter)(handler)
+	handler := obsRuntime.WrapHTTP(metrics.Instrument(mux))
 
 	srv := &http.Server{
 		Handler:           handler,
@@ -115,6 +128,11 @@ func serve(ctx context.Context, ln net.Listener, cfg serverConfig) error {
 		{name: "pprof", srv: pprofSrv, errs: pprofErr},
 		{name: "metrics", srv: metricsSrv, errs: metricsErr},
 	})
+	if stopErr != nil {
+		errCtx, _ := tracker.ContextWithWorkerHub(ctx, "chef-server")
+		observability.AddBreadcrumb(errCtx, "server", "managed server stop failed", map[string]any{"addr": ln.Addr().String()})
+		observability.CaptureError(errCtx, stopErr)
+	}
 	if err := shutdownWorkerGroup(drain, workers, logger, stopErr); err != nil {
 		return err
 	}
@@ -122,17 +140,11 @@ func serve(ctx context.Context, ln net.Listener, cfg serverConfig) error {
 	return nil
 }
 
-func closeErrorTracker(ctx context.Context, tracker *observability.ErrorTracker, timeout time.Duration) {
-	if tracker == nil {
-		return
+func newServeMetrics(cfg serverConfig, health *observability.Health, exporters ...*observability.Exporter) *observability.Metrics {
+	var exporter *observability.Exporter
+	if len(exporters) > 0 {
+		exporter = exporters[0]
 	}
-	drain, cancel := drainContext(ctx, timeout)
-	_ = tracker.Flush(drain)
-	cancel()
-	tracker.Close()
-}
-
-func newServeMetrics(cfg serverConfig, health *observability.Health) *observability.Metrics {
 	metricsConfig := observability.MetricsConfig{
 		Version:         version,
 		Planes:          cfg.planes,
@@ -142,7 +154,7 @@ func newServeMetrics(cfg serverConfig, health *observability.Health) *observabil
 	if cfg.handlers.nodeService != nil {
 		metricsConfig.BudgetSettlementCounts = cfg.handlers.nodeService.BudgetSettlementCounts
 	}
-	if cfg.handlers.dpopMetrics != nil || cfg.handlers.revocationMetrics != nil || cfg.handlers.retentionMetrics != nil || cfg.handlers.eventTriggerConsumer != nil {
+	if cfg.handlers.dpopMetrics != nil || cfg.handlers.revocationMetrics != nil || cfg.handlers.retentionMetrics != nil || cfg.handlers.eventTriggerConsumer != nil || exporter != nil {
 		metricsConfig.ExtraExposition = func(ctx context.Context, out *strings.Builder) {
 			if cfg.handlers.dpopMetrics != nil {
 				cfg.handlers.dpopMetrics.WritePrometheus(ctx, out)
@@ -152,6 +164,7 @@ func newServeMetrics(cfg serverConfig, health *observability.Health) *observabil
 			}
 			cfg.handlers.retentionMetrics.WritePrometheus(ctx, out)
 			cfg.handlers.eventTriggerConsumer.WriteMetrics(ctx, out)
+			exporter.WriteMetrics(ctx, out)
 		}
 	}
 	return observability.NewMetrics(metricsConfig)
@@ -183,31 +196,6 @@ func newServeHealth(cfg serverConfig) (*observability.Health, error) {
 	return observability.NewHealth(cfg.planes, checks)
 }
 
-func newOTLPExporter(cfg serverConfig) (*observability.Exporter, error) {
-	if cfg.otlp == "" {
-		return nil, nil
-	}
-	client, err := httpclient.New("server", version)
-	if err != nil {
-		return nil, err
-	}
-	envName := strings.TrimSpace(os.Getenv("DD_ENV"))
-	if envName == "" {
-		envName = strings.TrimSpace(os.Getenv("SENTRY_ENVIRONMENT"))
-	}
-	if envName == "" {
-		envName = strings.TrimSpace(os.Getenv("OTEL_DEPLOYMENT_ENVIRONMENT"))
-	}
-	return observability.NewExporter(observability.ExporterConfig{
-		Endpoint:       cfg.otlp,
-		Client:         client,
-		ServiceName:    "chef-server",
-		ServiceVersion: version,
-		Environment:    envName,
-		ExportTimeout:  cfg.otlpTimeout,
-	})
-}
-
 func listeningAttrs(ln net.Listener, cfg serverConfig, otlp bool, sentry bool) []slog.Attr {
 	attrs := []slog.Attr{
 		slog.String("addr", ln.Addr().String()),
@@ -224,59 +212,6 @@ func listeningAttrs(ln net.Listener, cfg serverConfig, otlp bool, sentry bool) [
 		attrs = append(attrs, slog.String("metrics_addr", cfg.metricsLn.Addr().String()))
 	}
 	return appendLifecycleWebhookAttrs(attrs, cfg.handlers)
-}
-
-// errorTrackingConfig reads the Sentry Class-B/C inputs. Error tracking is
-// opt-in: an empty SENTRY_DSN disables it, while a configured DSN requires
-// explicit positive HTTP and flush deadlines so a stalled Sentry endpoint
-// cannot wedge the process.
-func errorTrackingConfig() (observability.ErrorTrackingConfig, time.Duration, error) {
-	var cfg observability.ErrorTrackingConfig
-	cfg.DSN = strings.TrimSpace(os.Getenv("SENTRY_DSN"))
-	cfg.Environment = os.Getenv("SENTRY_ENVIRONMENT")
-	cfg.Release = envOr("", "SENTRY_RELEASE")
-	if cfg.Release == "" {
-		cfg.Release = version
-	}
-	sampleRate, err := envFloat("SENTRY_SAMPLE_RATE")
-	if err != nil {
-		return cfg, 0, err
-	}
-	cfg.SampleRate = sampleRate
-	breadcrumbs, err := envInt("SENTRY_MAX_BREADCRUMBS")
-	if err != nil {
-		return cfg, 0, err
-	}
-	cfg.MaxBreadcrumbs = breadcrumbs
-	cfg.HTTPTimeout, err = valkeyboot.ParseEnvMillis("CHEF_SENTRY_HTTP_TIMEOUT_MS")
-	if err != nil {
-		return cfg, 0, err
-	}
-	flush, err := valkeyboot.ParseEnvMillis("CHEF_SENTRY_FLUSH_TIMEOUT_MS")
-	if err != nil {
-		return cfg, 0, err
-	}
-	if cfg.DSN != "" {
-		if cfg.HTTPTimeout <= 0 {
-			return cfg, 0, fmt.Errorf("SENTRY_DSN requires positive CHEF_SENTRY_HTTP_TIMEOUT_MS")
-		}
-		if flush <= 0 {
-			return cfg, 0, fmt.Errorf("SENTRY_DSN requires positive CHEF_SENTRY_FLUSH_TIMEOUT_MS")
-		}
-	}
-	return cfg, flush, nil
-}
-
-func envFloat(name string) (float64, error) {
-	raw := os.Getenv(name)
-	if raw == "" {
-		return 0, nil
-	}
-	value, err := strconv.ParseFloat(raw, 64)
-	if err != nil || math.IsNaN(value) || math.IsInf(value, 0) {
-		return 0, fmt.Errorf("invalid %s %q: expected a finite number", name, raw)
-	}
-	return value, nil
 }
 
 func envInt(name string) (int, error) {

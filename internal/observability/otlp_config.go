@@ -187,19 +187,36 @@ func applyHeaders(req *http.Request, headers map[string]string) {
 	}
 }
 
-func postJSON(parent context.Context, timeout time.Duration, client Doer, endpoint string, headers map[string]string, payload []byte) {
+func postJSON(parent context.Context, timeout time.Duration, client Doer, endpoint string, headers map[string]string, payload []byte) (int, error) {
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
-		return
+		return 0, err
 	}
 	applyHeaders(req, headers)
 	req.Header.Set("Content-Type", "application/json")
 	res, err := client.Do(req)
 	if err != nil {
-		return
+		return 0, err
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, maxExportResponseBytes))
 	_ = res.Body.Close()
+	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
+		return res.StatusCode, fmt.Errorf("collector returned HTTP %d", res.StatusCode)
+	}
+	return res.StatusCode, nil
+}
+
+func scrubHeaderValues(msg string, headers map[string]string) string {
+	scrubbed := ScrubString(msg)
+	if len(headers) == 0 || scrubbed == "" {
+		return scrubbed
+	}
+	for _, val := range headers {
+		if val != "" && strings.Contains(scrubbed, val) {
+			scrubbed = strings.ReplaceAll(scrubbed, val, redactedValue)
+		}
+	}
+	return scrubbed
 }
