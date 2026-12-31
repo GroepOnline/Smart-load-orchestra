@@ -19,13 +19,13 @@ import (
 )
 
 type mockRemoteCAS struct {
-	server    *httptest.Server
-	mu        sync.RWMutex
-	objects   map[string][]byte
-	failMode  atomic.Int32 // 0=ok, 1=503, 2=sleep
-	delay     time.Duration
-	getCount  atomic.Int64
-	putCount  atomic.Int64
+	server   *httptest.Server
+	mu       sync.RWMutex
+	objects  map[string][]byte
+	failMode atomic.Int32 // 0=ok, 1=503, 2=sleep
+	delay    time.Duration
+	getCount atomic.Int64
+	putCount atomic.Int64
 }
 
 func newMockRemoteCAS(t *testing.T) *mockRemoteCAS {

@@ -227,25 +227,34 @@ func selectChosenAndWinners(evaluated []ScoredCandidate, chosenTier, chosenCount
 	if chosenCount <= 0 {
 		return ScoredCandidate{}, []ScoredCandidate{}
 	}
-	remaining := chosenCount
 	if k <= 0 || chosenCount <= k {
-		winners := make([]ScoredCandidate, 0, chosenCount)
-		for i := range evaluated {
-			candidate := &evaluated[i]
-			if candidate.Tier != chosenTier || len(candidate.RejectionReasons) != 0 {
-				continue
-			}
-			winners = append(winners, *candidate)
-			remaining--
-			if remaining == 0 {
-				break
-			}
-		}
-		if len(winners) == 0 {
-			return ScoredCandidate{}, winners
-		}
-		return winners[0], winners
+		return selectUnboundedWinners(evaluated, chosenTier, chosenCount)
 	}
+	return selectBudgetedWinners(evaluated, chosenTier, chosenCount, k)
+}
+
+func selectUnboundedWinners(evaluated []ScoredCandidate, chosenTier, chosenCount int) (ScoredCandidate, []ScoredCandidate) {
+	remaining := chosenCount
+	winners := make([]ScoredCandidate, 0, chosenCount)
+	for i := range evaluated {
+		candidate := &evaluated[i]
+		if candidate.Tier != chosenTier || len(candidate.RejectionReasons) != 0 {
+			continue
+		}
+		winners = append(winners, *candidate)
+		remaining--
+		if remaining == 0 {
+			break
+		}
+	}
+	if len(winners) == 0 {
+		return ScoredCandidate{}, winners
+	}
+	return winners[0], winners
+}
+
+func selectBudgetedWinners(evaluated []ScoredCandidate, chosenTier, chosenCount, k int) (ScoredCandidate, []ScoredCandidate) {
+	remaining := chosenCount
 	var counts budgetCounter
 	var stackIdx [smallBudgetLimit]int
 	winIdx := stackIdx[:0]

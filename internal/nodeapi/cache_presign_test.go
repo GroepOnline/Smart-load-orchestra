@@ -23,13 +23,11 @@ func saveCacheStoreEntity(t *testing.T, env *nodeTestEnv, name string, ttlSec in
 	t.Helper()
 	now := env.clock.Now().UTC()
 	cs := domain.CacheStore{
-		Envelope: domain.Envelope{
-			ID:            domain.DeterministicEntityID(domain.KindCacheStore, name),
-			SchemaVersion: domain.SchemaV1,
-			Revision:      1,
-			CreatedAt:     now,
-			UpdatedAt:     now,
-		},
+		ID:              domain.DeterministicEntityID(domain.KindCacheStore, name),
+		SchemaVersion:   domain.SchemaV1,
+		Revision:        1,
+		CreatedAt:       now,
+		UpdatedAt:       now,
 		Endpoint:        "https://cache.example.test",
 		Bucket:          "go-cache-" + name,
 		SecretRef:       domain.DeterministicEntityID(domain.KindSecretRef, "sec-"+name),
@@ -53,7 +51,7 @@ func updatePoolCacheStore(t *testing.T, env *nodeTestEnv, poolID string, cacheSt
 	if err != nil {
 		now := env.clock.Now().UTC()
 		pool := domain.Pool{
-			Envelope:     domain.Envelope{ID: poolID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+			ID: poolID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 			Name:         "test-pool",
 			Tiers:        []domain.PoolTier{{Tier: 1, Placement: "spread"}},
 			CacheStoreID: cacheStoreID,

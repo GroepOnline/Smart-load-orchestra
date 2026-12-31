@@ -28,27 +28,9 @@ func (s *Service) resolveAttemptCacheStore(ctx context.Context, poolID string, p
 	if profile != nil && cachePolicyDisablesReuse(profile.CachePolicy) {
 		return nil, nil
 	}
-	var cacheStoreID string
-	if profile != nil && profile.CacheStoreID != nil && strings.TrimSpace(*profile.CacheStoreID) != "" {
-		cacheStoreID = strings.TrimSpace(*profile.CacheStoreID)
-	} else if strings.TrimSpace(poolID) != "" {
-		raw, _, err := s.deps.Entities.Load(ctx, domain.KindPool, poolID)
-		if err != nil {
-			if !errors.Is(err, redisstore.ErrNotFound) {
-				return nil, fmt.Errorf("nodeapi: load pool %q: %w", poolID, err)
-			}
-		} else {
-			var pool domain.Pool
-			if err := json.Unmarshal(raw, &pool); err != nil {
-				return nil, fmt.Errorf("nodeapi: decode pool %q: %w", poolID, err)
-			}
-			if pool.CacheStoreID != nil && strings.TrimSpace(*pool.CacheStoreID) != "" {
-				cacheStoreID = strings.TrimSpace(*pool.CacheStoreID)
-			}
-		}
-	}
-	if cacheStoreID == "" {
-		return nil, nil
+	cacheStoreID, err := s.resolveAttemptCacheStoreID(ctx, poolID, profile)
+	if err != nil || cacheStoreID == "" {
+		return nil, err
 	}
 	raw, _, err := s.deps.Entities.Load(ctx, domain.KindCacheStore, cacheStoreID)
 	if err != nil {
@@ -62,6 +44,30 @@ func (s *Service) resolveAttemptCacheStore(ctx context.Context, poolID string, p
 		return nil, fmt.Errorf("nodeapi: decode cache store %q: %w", cacheStoreID, err)
 	}
 	return &store, nil
+}
+
+func (s *Service) resolveAttemptCacheStoreID(ctx context.Context, poolID string, profile *domain.ExecutionProfile) (string, error) {
+	if profile != nil && profile.CacheStoreID != nil && strings.TrimSpace(*profile.CacheStoreID) != "" {
+		return strings.TrimSpace(*profile.CacheStoreID), nil
+	}
+	if strings.TrimSpace(poolID) == "" {
+		return "", nil
+	}
+	raw, _, err := s.deps.Entities.Load(ctx, domain.KindPool, poolID)
+	if err != nil {
+		if errors.Is(err, redisstore.ErrNotFound) {
+			return "", nil
+		}
+		return "", fmt.Errorf("nodeapi: load pool %q: %w", poolID, err)
+	}
+	var pool domain.Pool
+	if err := json.Unmarshal(raw, &pool); err != nil {
+		return "", fmt.Errorf("nodeapi: decode pool %q: %w", poolID, err)
+	}
+	if pool.CacheStoreID == nil {
+		return "", nil
+	}
+	return strings.TrimSpace(*pool.CacheStoreID), nil
 }
 
 func attemptCacheConfigFromStore(store *domain.CacheStore) *AttemptCacheConfig {
@@ -156,56 +162,18 @@ func (s *credentialService) PresignCacheBatch(
 	if rec.Outcome == redisstore.IdemReplay {
 		return replayCachePresignBatch(rec)
 	}
-	var job domain.Job
-	if err := s.svc.loadEntityJSON(ctx, domain.KindJob, m.before.JobID, &job); err != nil {
-		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
-		return CachePresignBatchResponse{}, 0, nil, err
-	}
-	var profile *domain.ExecutionProfile
-	if job.ProfileID != "" {
-		var loaded domain.ExecutionProfile
-		if err := s.svc.loadEntityJSON(ctx, domain.KindExecutionProfile, job.ProfileID, &loaded); err != nil {
-			s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
-			return CachePresignBatchResponse{}, 0, nil, err
-		}
-		profile = &loaded
-	}
-	if profile != nil && cachePolicyDisablesReuse(profile.CachePolicy) {
-		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
-		return CachePresignBatchResponse{}, 0, nil, fmt.Errorf("%w: remote cache disabled by cache_policy %q", ErrForbidden, profile.CachePolicy)
-	}
-	store, err := s.svc.resolveAttemptCacheStore(ctx, m.poolID, profile)
+	input, err := s.prepareCachePresignInput(ctx, attemptID, m.poolID, m.before.JobID, items)
 	if err != nil {
 		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
 		return CachePresignBatchResponse{}, 0, nil, err
 	}
-	if store == nil {
-		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
-		return CachePresignBatchResponse{}, 0, nil, fmt.Errorf("%w: no cache store bound for attempt %q", ErrNotFound, attemptID)
-	}
-	scope, err := storage.ScopeForTrustTier(job.TrustTier)
-	if err != nil {
-		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
-		return CachePresignBatchResponse{}, 0, nil, fmt.Errorf("%w: %w", ErrUnprocessable, err)
-	}
-	if err := authorizeCachePresignBatch(*store, scope, job.TenantID, items); err != nil {
-		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
-		return CachePresignBatchResponse{}, 0, nil, err
-	}
-	minted, err := s.svc.deps.CachePresigner.PresignCacheBatch(ctx, CachePresignBatchInput{
-		AttemptID:  attemptID,
-		JobID:      job.ID,
-		TenantID:   job.TenantID,
-		TrustTier:  job.TrustTier,
-		CacheStore: *store,
-		Items:      items,
-	})
+	minted, err := s.svc.deps.CachePresigner.PresignCacheBatch(ctx, input)
 	if err != nil {
 		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
 		return CachePresignBatchResponse{}, 0, nil, translatePresignErr(err)
 	}
 	resp := CachePresignBatchResponse{
-		CacheStoreID: store.ID,
+		CacheStoreID: input.CacheStore.ID,
 		Items:        minted,
 	}
 	body, err := json.Marshal(resp)
@@ -218,4 +186,44 @@ func (s *credentialService) PresignCacheBatch(
 		return CachePresignBatchResponse{}, 0, nil, err
 	}
 	return resp, http.StatusOK, body, nil
+}
+
+func (s *credentialService) prepareCachePresignInput(ctx context.Context, attemptID, poolID, jobID string, items []CachePresignItem) (CachePresignBatchInput, error) {
+	var job domain.Job
+	if err := s.svc.loadEntityJSON(ctx, domain.KindJob, jobID, &job); err != nil {
+		return CachePresignBatchInput{}, err
+	}
+	var profile *domain.ExecutionProfile
+	if job.ProfileID != "" {
+		var loaded domain.ExecutionProfile
+		if err := s.svc.loadEntityJSON(ctx, domain.KindExecutionProfile, job.ProfileID, &loaded); err != nil {
+			return CachePresignBatchInput{}, err
+		}
+		profile = &loaded
+	}
+	if profile != nil && cachePolicyDisablesReuse(profile.CachePolicy) {
+		return CachePresignBatchInput{}, fmt.Errorf("%w: remote cache disabled by cache_policy %q", ErrForbidden, profile.CachePolicy)
+	}
+	store, err := s.svc.resolveAttemptCacheStore(ctx, poolID, profile)
+	if err != nil {
+		return CachePresignBatchInput{}, err
+	}
+	if store == nil {
+		return CachePresignBatchInput{}, fmt.Errorf("%w: no cache store bound for attempt %q", ErrNotFound, attemptID)
+	}
+	scope, err := storage.ScopeForTrustTier(job.TrustTier)
+	if err != nil {
+		return CachePresignBatchInput{}, fmt.Errorf("%w: %w", ErrUnprocessable, err)
+	}
+	if err := authorizeCachePresignBatch(*store, scope, job.TenantID, items); err != nil {
+		return CachePresignBatchInput{}, err
+	}
+	return CachePresignBatchInput{
+		AttemptID:  attemptID,
+		JobID:      job.ID,
+		TenantID:   job.TenantID,
+		TrustTier:  job.TrustTier,
+		CacheStore: *store,
+		Items:      items,
+	}, nil
 }

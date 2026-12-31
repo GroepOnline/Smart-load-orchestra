@@ -26,13 +26,13 @@ const (
 // sandbox isolation, trust-tiered local caching, hidden host credential paths,
 // and read-only toolchain bind roots.
 type JobImpactPrepareOptions struct {
-	Plane           AttemptJobPlane
-	Materializer    *ExactRepoMaterializer
-	EnvAllow        []string
-	ProbeTimeout    time.Duration
-	Sandbox         *SandboxRegistry
-	RequireSandbox  bool
-	Cache           *LocalCacheManager
+	Plane                  AttemptJobPlane
+	Materializer           *ExactRepoMaterializer
+	EnvAllow               []string
+	ProbeTimeout           time.Duration
+	Sandbox                *SandboxRegistry
+	RequireSandbox         bool
+	Cache                  *LocalCacheManager
 	HiddenHostPaths        []string
 	ToolchainRoots         []string
 	NetworkIsolated        bool
@@ -70,13 +70,13 @@ func NewJobImpactPrepareCommandWithOptions(opts JobImpactPrepareOptions) (Prepar
 		return nil, err
 	}
 	p := &jobImpactPreparer{
-		plane:           opts.Plane,
-		materializer:    opts.Materializer,
-		envAllow:        append([]string(nil), opts.EnvAllow...),
-		probeTimeout:    opts.ProbeTimeout,
-		sandbox:         opts.Sandbox,
-		requireSandbox:  opts.RequireSandbox,
-		cache:           opts.Cache,
+		plane:                  opts.Plane,
+		materializer:           opts.Materializer,
+		envAllow:               append([]string(nil), opts.EnvAllow...),
+		probeTimeout:           opts.ProbeTimeout,
+		sandbox:                opts.Sandbox,
+		requireSandbox:         opts.RequireSandbox,
+		cache:                  opts.Cache,
 		hiddenHostPaths:        hidden,
 		toolchainRoots:         toolchainRoots,
 		networkIsolated:        opts.NetworkIsolated,

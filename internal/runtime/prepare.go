@@ -78,14 +78,14 @@ type AttemptCredentialPlane interface {
 }
 
 type jobImpactPreparer struct {
-	plane              AttemptJobPlane
-	artifactDownloader ArtifactDownloader
-	materializer       *ExactRepoMaterializer
-	envAllow           []string
-	probeTimeout       time.Duration
-	sandbox            *SandboxRegistry
-	requireSandbox     bool
-	cache              *LocalCacheManager
+	plane                  AttemptJobPlane
+	artifactDownloader     ArtifactDownloader
+	materializer           *ExactRepoMaterializer
+	envAllow               []string
+	probeTimeout           time.Duration
+	sandbox                *SandboxRegistry
+	requireSandbox         bool
+	cache                  *LocalCacheManager
 	hiddenHostPaths        []string
 	toolchainRoots         []string
 	networkIsolated        bool

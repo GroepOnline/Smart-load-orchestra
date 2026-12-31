@@ -320,11 +320,11 @@ type Presign struct {
 
 // Completion is the POST /v1/node/attempts/{attId}/complete request body.
 type Completion struct {
-	ExitCode           int64   `json:"exit_code"`
-	CompletionID       string  `json:"completion_id"`
-	MeasuredUsage      *int64  `json:"measured_usage,omitempty"`
-	MeasuredDurationMS *int64  `json:"measured_duration_ms,omitempty"`
-	LogComplete        *bool   `json:"log_complete,omitempty"`
+	ExitCode           int64                         `json:"exit_code"`
+	CompletionID       string                        `json:"completion_id"`
+	MeasuredUsage      *int64                        `json:"measured_usage,omitempty"`
+	MeasuredDurationMS *int64                        `json:"measured_duration_ms,omitempty"`
+	LogComplete        *bool                         `json:"log_complete,omitempty"`
 	ExecutorDigest     *string                       `json:"executor_digest,omitempty"`
 	OutcomeClass       *string                       `json:"outcome_class,omitempty"`
 	CacheTelemetry     *domain.AttemptCacheTelemetry `json:"cache_telemetry,omitempty"`

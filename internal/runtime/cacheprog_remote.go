@@ -81,13 +81,11 @@ func newCacheUploadPool(workers, queueSize int, handle func(cacheUploadTask)) *c
 		ch: make(chan cacheUploadTask, queueSize),
 	}
 	for range workers {
-		p.wg.Add(1)
-		go func() {
-			defer p.wg.Done()
+		p.wg.Go(func() {
 			for task := range p.ch {
 				handle(task)
 			}
-		}()
+		})
 	}
 	return p
 }
@@ -168,7 +166,7 @@ func isValidHexID(s string) bool {
 	}
 	for i := range len(s) {
 		c := s[i]
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
 			return false
 		}
 	}
@@ -247,7 +245,7 @@ func (b *RemoteCacheBridge) uploadRemote(task cacheUploadTask) {
 	reqCtx, cancel := context.WithTimeout(b.ctx, b.cfg.RequestTimeout)
 	defer cancel()
 
-	objBytes, err := os.ReadFile(task.objPath) //nolint:gosec // local cache object file path
+	objBytes, err := os.ReadFile(task.objPath)
 	if err != nil {
 		b.logger.Warn("read local cache object for upload failed; failing open", "output_id", task.outputHex, "error", err)
 		return

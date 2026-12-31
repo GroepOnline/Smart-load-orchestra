@@ -103,13 +103,11 @@ func TestEntityCacheSecretResolverRejectsNonCacheBindings(t *testing.T) {
 	saveSecret := func(name string, bindings []string) string {
 		now := env.clock.Now().UTC()
 		ref := domain.SecretRef{
-			Envelope: domain.Envelope{
-				ID:            domain.DeterministicEntityID(domain.KindSecretRef, name),
-				SchemaVersion: domain.SchemaV1,
-				Revision:      1,
-				CreatedAt:     now,
-				UpdatedAt:     now,
-			},
+			ID:              domain.DeterministicEntityID(domain.KindSecretRef, name),
+			SchemaVersion:   domain.SchemaV1,
+			Revision:        1,
+			CreatedAt:       now,
+			UpdatedAt:       now,
 			Provider:        domain.SecretEnv,
 			ExternalURI:     "TEST_CACHE_SECRET_VAL",
 			RotationVersion: 1,

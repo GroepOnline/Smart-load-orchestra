@@ -79,17 +79,8 @@ type RemoteCacheBridge struct {
 // StartRemoteCacheBridge validates cfg, initializes the local CAS directories,
 // starts bounded remote upload workers, and listens on cfg.SocketPath.
 func StartRemoteCacheBridge(parent context.Context, cfg RemoteCacheBridgeConfig) (*RemoteCacheBridge, error) {
-	if strings.TrimSpace(cfg.SocketPath) == "" || strings.TrimSpace(cfg.LocalDir) == "" {
-		return nil, errors.New("runtime: cache bridge requires socket_path and local_dir")
-	}
-	if cfg.RequestTimeout <= 0 {
-		return nil, errors.New("runtime: cache bridge request timeout must be positive")
-	}
-	if cfg.MaxConcurrentUploads < 1 {
-		return nil, errors.New("runtime: cache bridge max concurrent uploads must be >= 1")
-	}
-	if cfg.UploadQueueSize < 1 {
-		return nil, errors.New("runtime: cache bridge upload queue size must be >= 1")
+	if err := validateRemoteCacheBridgeConfig(cfg); err != nil {
+		return nil, err
 	}
 	actDir := filepath.Join(cfg.LocalDir, cacheLocalCASDirName, cacheLocalActSubdir)
 	objDir := filepath.Join(cfg.LocalDir, cacheLocalCASDirName, cacheLocalObjSubdir)
@@ -98,37 +89,13 @@ func StartRemoteCacheBridge(parent context.Context, cfg RemoteCacheBridgeConfig)
 			return nil, fmt.Errorf("runtime: create local cache dir: %w", err)
 		}
 	}
-	client := cfg.HTTPClient
-	if client == nil {
-		ver := strings.TrimSpace(cfg.Version)
-		if ver == "" {
-			ver = "0.0.0-dev"
-		}
-		hc, err := httpclient.New("runner", ver)
-		if err != nil {
-			return nil, fmt.Errorf("runtime: cache bridge http client: %w", err)
-		}
-		hc.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
-			return http.ErrUseLastResponse
-		}
-		client = hc
-	}
-	sockDir := filepath.Dir(cfg.SocketPath)
-	if err := os.MkdirAll(sockDir, 0o700); err != nil {
-		return nil, fmt.Errorf("runtime: create cache bridge socket dir: %w", err)
-	}
-	if err := os.Chmod(sockDir, 0o700); err != nil {
-		return nil, fmt.Errorf("runtime: chmod cache bridge socket dir: %w", err)
-	}
-	_ = os.Remove(cfg.SocketPath)
-	ln, err := net.Listen("unix", cfg.SocketPath)
+	client, err := cacheBridgeHTTPClient(cfg)
 	if err != nil {
-		return nil, fmt.Errorf("runtime: listen cache bridge socket: %w", err)
+		return nil, err
 	}
-	if err := os.Chmod(cfg.SocketPath, 0o600); err != nil {
-		_ = ln.Close()
-		_ = os.Remove(cfg.SocketPath)
-		return nil, fmt.Errorf("runtime: chmod cache bridge socket: %w", err)
+	ln, err := openCacheBridgeListener(parent, cfg.SocketPath)
+	if err != nil {
+		return nil, err
 	}
 	logger := cfg.Logger
 	if logger == nil {
@@ -153,6 +120,63 @@ func StartRemoteCacheBridge(parent context.Context, cfg RemoteCacheBridgeConfig)
 	b.connWG.Add(1)
 	go b.acceptLoop()
 	return b, nil
+}
+
+func validateRemoteCacheBridgeConfig(cfg RemoteCacheBridgeConfig) error {
+	if strings.TrimSpace(cfg.SocketPath) == "" || strings.TrimSpace(cfg.LocalDir) == "" {
+		return errors.New("runtime: cache bridge requires socket_path and local_dir")
+	}
+	if cfg.RequestTimeout <= 0 {
+		return errors.New("runtime: cache bridge request timeout must be positive")
+	}
+	if cfg.MaxConcurrentUploads < 1 {
+		return errors.New("runtime: cache bridge max concurrent uploads must be >= 1")
+	}
+	if cfg.UploadQueueSize < 1 {
+		return errors.New("runtime: cache bridge upload queue size must be >= 1")
+	}
+	return nil
+}
+
+func cacheBridgeHTTPClient(cfg RemoteCacheBridgeConfig) (doer, error) {
+	if cfg.HTTPClient != nil {
+		return cfg.HTTPClient, nil
+	}
+	ver := strings.TrimSpace(cfg.Version)
+	if ver == "" {
+		ver = "0.0.0-dev"
+	}
+	hc, err := httpclient.New("runner", ver)
+	if err != nil {
+		return nil, fmt.Errorf("runtime: cache bridge http client: %w", err)
+	}
+	hc.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	return hc, nil
+}
+
+func openCacheBridgeListener(ctx context.Context, socketPath string) (net.Listener, error) {
+	sockDir := filepath.Dir(socketPath)
+	if err := os.MkdirAll(sockDir, 0o700); err != nil {
+		return nil, fmt.Errorf("runtime: create cache bridge socket dir: %w", err)
+	}
+	//nolint:gosec // G302: owner-only socket directory requires execute bit (0o700) for Unix socket traversal
+	if err := os.Chmod(sockDir, 0o700); err != nil {
+		return nil, fmt.Errorf("runtime: chmod cache bridge socket dir: %w", err)
+	}
+	_ = os.Remove(socketPath)
+	var lc net.ListenConfig
+	ln, err := lc.Listen(ctx, "unix", socketPath)
+	if err != nil {
+		return nil, fmt.Errorf("runtime: listen cache bridge socket: %w", err)
+	}
+	if err := os.Chmod(socketPath, 0o600); err != nil {
+		_ = ln.Close()
+		_ = os.Remove(socketPath)
+		return nil, fmt.Errorf("runtime: chmod cache bridge socket: %w", err)
+	}
+	return ln, nil
 }
 
 // SocketPath returns the Unix domain socket path for GOCACHEPROG clients.

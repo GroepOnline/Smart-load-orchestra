@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -69,7 +70,8 @@ func RunCacheProgCommand(args []string, stdin io.Reader, stdout, stderr io.Write
 // socket and relays Go's GOCACHEPROG JSON-lines stream without holding any
 // credentials or network access inside the job sandbox.
 func RunCacheProgClient(socketPath string, stdin io.Reader, stdout io.Writer) error {
-	conn, err := net.Dial("unix", socketPath)
+	var dialer net.Dialer
+	conn, err := dialer.DialContext(context.Background(), "unix", socketPath)
 	if err != nil {
 		return fmt.Errorf("connect cache bridge socket: %w", err)
 	}

@@ -11,7 +11,7 @@ func TestPoolAndProfileCacheStoreIDValidation(t *testing.T) {
 	badID := DeterministicEntityID(KindPool, "wrong-prefix")
 
 	pool := Pool{
-		Envelope:     Envelope{ID: DeterministicEntityID(KindPool, "p1"), SchemaVersion: SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: DeterministicEntityID(KindPool, "p1"), SchemaVersion: SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		Name:         "build-pool",
 		Tiers:        []PoolTier{{Tier: 1, Placement: "spread"}},
 		CacheStoreID: &validID,
@@ -25,7 +25,7 @@ func TestPoolAndProfileCacheStoreIDValidation(t *testing.T) {
 	}
 
 	profile := ExecutionProfile{
-		Envelope:                Envelope{ID: DeterministicEntityID(KindExecutionProfile, "ep1"), SchemaVersion: SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		ID: DeterministicEntityID(KindExecutionProfile, "ep1"), SchemaVersion: SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		PreferredIsolationOrder: []string{"process"},
 		SpecsByIsolation:        map[string]map[string]any{"process": {}},
 		DefaultResources:        Resources{CPUMillis: 1000, MemoryBytes: 1024},
