@@ -84,8 +84,8 @@ func isLowerHex64(s string) bool {
 
 // PresignUpstreamArtifacts returns lease-fenced read-only presigned GET URLs
 // and stored SHA-256 digests for artifacts uploaded by a direct upstream
-// dependency job's latest attempt within the same tenant, deduplicated by
-// Idempotency-Key.
+// dependency job's latest attempt within the same tenant and trust tier,
+// deduplicated by Idempotency-Key.
 func (s *Service) PresignUpstreamArtifacts(ctx context.Context, sysID, attemptID string, fence int64, req UpstreamArtifactRequest, idemKey string, rawBody []byte) (UpstreamArtifactDownloadsResponse, int, []byte, error) {
 	if s.deps.DownloadPresigner == nil {
 		return UpstreamArtifactDownloadsResponse{}, 0, nil, ErrNotImplemented
@@ -136,6 +136,9 @@ func (s *Service) presignUpstreamArtifactsFresh(ctx context.Context, att Attempt
 	}
 	if upstreamJob.TenantID != job.TenantID {
 		return UpstreamArtifactDownloadsResponse{}, fmt.Errorf("%w: upstream job %q belongs to a different tenant", ErrForbidden, upstreamJob.ID)
+	}
+	if upstreamJob.TrustTier != job.TrustTier {
+		return UpstreamArtifactDownloadsResponse{}, fmt.Errorf("%w: upstream job %q trust_tier %q does not match job %q trust_tier %q", ErrForbidden, upstreamJob.ID, upstreamJob.TrustTier, job.ID, job.TrustTier)
 	}
 	upstreamAttID, err := s.resolveUpstreamLatestAttemptID(ctx, upstreamJob)
 	if err != nil {
