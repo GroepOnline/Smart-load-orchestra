@@ -147,6 +147,9 @@ func earliestVerifiedTimestamp(res *verify.VerificationResult) time.Time {
 }
 
 func buildVerifierOptions(b *bundle.Bundle) ([]verify.VerifierOption, error) {
+	if b == nil || b.Bundle == nil {
+		return nil, errors.New("bundle is empty")
+	}
 	tlogEntries, err := b.TlogEntries()
 	if err != nil {
 		return nil, fmt.Errorf("extract bundle transparency log entries: %w", err)
@@ -200,6 +203,9 @@ func decodeSHA256DigestBytes(digest string) ([]byte, error) {
 }
 
 func extractVerifiedInTotoPayload(b *bundle.Bundle) ([]byte, error) {
+	if b == nil || b.Bundle == nil {
+		return nil, errors.New("bundle is empty")
+	}
 	env, err := b.Envelope()
 	if err != nil {
 		return nil, fmt.Errorf("extract bundle DSSE envelope: %w", err)
@@ -287,8 +293,8 @@ func matchesExpectedSignerWorkflow(leaf *x509.Certificate, expectedSignerWorkflo
 		}
 		return strings.HasPrefix(low, wantPrefix)
 	}
-	if signerURI := FindFulcioExtension(leaf.Extensions, OIDFulcioBuildSignerURIV2); signerURI != "" && matchURI(signerURI) {
-		return true
+	if signerURI := FindFulcioExtension(leaf.Extensions, OIDFulcioBuildSignerURIV2); signerURI != "" {
+		return matchURI(signerURI)
 	}
 	for _, u := range leaf.URIs {
 		if matchURI(u.String()) {

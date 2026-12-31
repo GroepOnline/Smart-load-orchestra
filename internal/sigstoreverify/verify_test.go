@@ -3,13 +3,17 @@ package sigstoreverify
 import (
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/json"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/sigstore/sigstore-go/pkg/bundle"
+	"github.com/sigstore/sigstore-go/pkg/verify"
 )
 
 func TestIsValidSHA256DigestAndDecode(t *testing.T) {
@@ -78,6 +82,13 @@ func TestFulcioExtensionHelpersAndBundleInputGuards(t *testing.T) {
 	if matchesExpectedRepo(&x509.Certificate{}, repo) {
 		t.Fatal("expected empty extensions to fail matchesExpectedRepo")
 	}
+	derIssuer, err := asn1.Marshal("https://token.actions.githubusercontent.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := decodeFulcioExtensionString(derIssuer); got != "https://token.actions.githubusercontent.com" {
+		t.Fatalf("decodeFulcioExtensionString(DER) = %q", got)
+	}
 	if got := decodeFulcioExtensionString([]byte("plain-raw-string")); got != "plain-raw-string" {
 		t.Fatalf("decodeFulcioExtensionString fallback = %q", got)
 	}
@@ -97,8 +108,26 @@ func TestBuildVerificationPolicyAndHelpers(t *testing.T) {
 	if got := earliestVerifiedTimestamp(nil); !got.IsZero() {
 		t.Fatalf("earliestVerifiedTimestamp(nil) = %v, want zero", got)
 	}
+	t1 := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	t2 := t1.Add(-2 * time.Hour)
+	res := &verify.VerificationResult{
+		VerifiedTimestamps: []verify.TimestampVerificationResult{
+			{Timestamp: time.Time{}},
+			{Timestamp: t1},
+			{Timestamp: t2},
+		},
+	}
+	if got := earliestVerifiedTimestamp(res); !got.Equal(t2) {
+		t.Fatalf("earliestVerifiedTimestamp = %v, want %v", got, t2)
+	}
+	if _, err := buildVerifierOptions(nil); err == nil {
+		t.Fatal("expected error for nil bundle verifier options")
+	}
 	if _, err := buildVerifierOptions(&bundle.Bundle{}); err == nil {
 		t.Fatal("expected error for empty bundle verifier options")
+	}
+	if _, err := extractVerifiedInTotoPayload(nil); err == nil {
+		t.Fatal("expected error for nil bundle DSSE envelope")
 	}
 	if _, err := extractVerifiedInTotoPayload(&bundle.Bundle{}); err == nil {
 		t.Fatal("expected error for empty bundle DSSE envelope")
@@ -120,7 +149,16 @@ func TestBuildVerificationPolicyAndHelpers(t *testing.T) {
 	}
 }
 
-func TestVerifyFulcioIdentityAndSourceSHA(t *testing.T) {
+func mustDERExtension(t *testing.T, oid asn1.ObjectIdentifier, val string) pkix.Extension {
+	t.Helper()
+	raw, err := asn1.Marshal(val)
+	if err != nil {
+		t.Fatalf("asn1.Marshal(%q): %v", val, err)
+	}
+	return pkix.Extension{Id: oid, Value: raw}
+}
+
+func TestVerifyFulcioIdentityMatrix(t *testing.T) {
 	t.Parallel()
 	const (
 		issuer   = "https://token.actions.githubusercontent.com"
@@ -136,7 +174,7 @@ func TestVerifyFulcioIdentityAndSourceSHA(t *testing.T) {
 		ExpectedSourceSHA:      sha,
 		ExpectedSourceRef:      ref,
 	}
-	parsedURI, err := url.Parse("https://github.com/" + workflow + "@" + ref)
+	goodURI, err := url.Parse("https://github.com/" + workflow + "@" + ref)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,80 +182,90 @@ func TestVerifyFulcioIdentityAndSourceSHA(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	if err := verifyFulcioIdentity(&x509.Certificate{}, opts); err == nil {
-		t.Fatal("expected issuer mismatch error")
+	baseCert := func() *x509.Certificate {
+		return &x509.Certificate{
+			Extensions: []pkix.Extension{
+				mustDERExtension(t, OIDFulcioIssuerV2, issuer),
+				mustDERExtension(t, OIDFulcioSourceRepoURIV2, "https://github.com/"+repo+"/"),
+				mustDERExtension(t, OIDFulcioBuildSignerURIV2, "https://github.com/"+workflow+"@"+ref),
+				mustDERExtension(t, OIDFulcioSourceRepoDigestV2, sha),
+				mustDERExtension(t, OIDFulcioBuildSignerDigestV2, sha),
+				mustDERExtension(t, OIDFulcioSourceRepoRefV2, ref),
+			},
+		}
+	}
+	setExt := func(c *x509.Certificate, oid asn1.ObjectIdentifier, val string) {
+		for i := range c.Extensions {
+			if c.Extensions[i].Id.Equal(oid) {
+				c.Extensions[i].Value = []byte(val)
+				return
+			}
+		}
+	}
+	dropExt := func(c *x509.Certificate, oid asn1.ObjectIdentifier) {
+		kept := c.Extensions[:0]
+		for _, ext := range c.Extensions {
+			if !ext.Id.Equal(oid) {
+				kept = append(kept, ext)
+			}
+		}
+		c.Extensions = kept
 	}
 
-	leaf := &x509.Certificate{
-		Extensions: []pkix.Extension{
-			{Id: OIDFulcioIssuerV2, Value: []byte(issuer)},
+	cases := []struct {
+		name    string
+		mutate  func(*x509.Certificate)
+		wantErr string
+	}{
+		{name: "exact_good_der", mutate: func(*x509.Certificate) {}},
+		{name: "incorrect_issuer", mutate: func(c *x509.Certificate) { setExt(c, OIDFulcioIssuerV2, "https://evil.example") }, wantErr: "unexpected OIDC issuer"},
+		{name: "incorrect_repo", mutate: func(c *x509.Certificate) { setExt(c, OIDFulcioSourceRepoURIV2, "https://github.com/other/repo") }, wantErr: "repository identity"},
+		{name: "incorrect_signer", mutate: func(c *x509.Certificate) { setExt(c, OIDFulcioBuildSignerURIV2, otherURI.String()) }, wantErr: "signer workflow"},
+		{name: "missing_source_sha", mutate: func(c *x509.Certificate) { dropExt(c, OIDFulcioSourceRepoDigestV2) }, wantErr: "source repository digest"},
+		{name: "mismatched_source_sha", mutate: func(c *x509.Certificate) { setExt(c, OIDFulcioSourceRepoDigestV2, "deadbeef") }, wantErr: "source repository digest"},
+		{name: "missing_signer_sha", mutate: func(c *x509.Certificate) { dropExt(c, OIDFulcioBuildSignerDigestV2) }, wantErr: "build signer digest"},
+		{name: "mismatched_signer_sha", mutate: func(c *x509.Certificate) { setExt(c, OIDFulcioBuildSignerDigestV2, "deadbeef") }, wantErr: "build signer digest"},
+		{name: "missing_source_ref", mutate: func(c *x509.Certificate) { dropExt(c, OIDFulcioSourceRepoRefV2) }, wantErr: "source repository ref"},
+		{name: "mismatched_source_ref", mutate: func(c *x509.Certificate) { setExt(c, OIDFulcioSourceRepoRefV2, "refs/heads/main") }, wantErr: "source repository ref"},
+		{
+			name: "san_fallback_when_v2_signer_absent",
+			mutate: func(c *x509.Certificate) {
+				dropExt(c, OIDFulcioBuildSignerURIV2)
+				c.URIs = []*url.URL{goodURI}
+			},
+		},
+		{
+			name: "contradictory_v2_signer_rejects_despite_matching_san",
+			mutate: func(c *x509.Certificate) {
+				setExt(c, OIDFulcioBuildSignerURIV2, otherURI.String())
+				c.URIs = []*url.URL{goodURI}
+			},
+			wantErr: "signer workflow",
 		},
 	}
-	if err := verifyFulcioIdentity(leaf, opts); err == nil {
-		t.Fatal("expected repo mismatch error")
-	}
 
-	leaf.Extensions = append(leaf.Extensions, pkix.Extension{
-		Id:    OIDFulcioSourceRepoURIV2,
-		Value: []byte("https://github.com/" + repo + "/"),
-	})
-	if err := verifyFulcioIdentity(leaf, opts); err == nil {
-		t.Fatal("expected signer workflow mismatch error")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cert := baseCert()
+			tc.mutate(cert)
+			err := verifyFulcioIdentity(cert, opts)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("verifyFulcioIdentity unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("verifyFulcioIdentity error = %v, want substring %q", err, tc.wantErr)
+			}
+		})
 	}
 
 	if matchesExpectedSignerWorkflow(&x509.Certificate{URIs: []*url.URL{otherURI}}, workflow, "") {
 		t.Fatal("expected unmatched SAN URI to return false")
 	}
-	if !matchesExpectedSignerWorkflow(&x509.Certificate{URIs: []*url.URL{parsedURI}}, workflow, "") {
+	if !matchesExpectedSignerWorkflow(&x509.Certificate{URIs: []*url.URL{goodURI}}, workflow, "") {
 		t.Fatal("expected matching SAN URI prefix to return true")
-	}
-
-	leaf.URIs = []*url.URL{parsedURI}
-	if err := verifyFulcioIdentity(leaf, opts); err == nil {
-		t.Fatal("expected missing source repo digest error")
-	}
-
-	leaf.Extensions = append(leaf.Extensions, pkix.Extension{
-		Id:    OIDFulcioSourceRepoDigestV2,
-		Value: []byte("deadbeef"),
-	})
-	if err := verifyFulcioIdentity(leaf, opts); err == nil {
-		t.Fatal("expected mismatched source repo digest error")
-	}
-
-	leaf.Extensions[len(leaf.Extensions)-1].Value = []byte(sha)
-	if err := verifyFulcioIdentity(leaf, opts); err == nil {
-		t.Fatal("expected missing build signer digest error")
-	}
-
-	leaf.Extensions = append(leaf.Extensions, pkix.Extension{
-		Id:    OIDFulcioBuildSignerDigestV2,
-		Value: []byte("deadbeef"),
-	})
-	if err := verifyFulcioIdentity(leaf, opts); err == nil {
-		t.Fatal("expected mismatched build signer digest error")
-	}
-
-	leaf.Extensions[len(leaf.Extensions)-1].Value = []byte(sha)
-	if err := verifyFulcioIdentity(leaf, opts); err == nil {
-		t.Fatal("expected missing source repo ref error")
-	}
-
-	leaf.Extensions = append(leaf.Extensions, pkix.Extension{
-		Id:    OIDFulcioSourceRepoRefV2,
-		Value: []byte("refs/heads/main"),
-	})
-	if err := verifyFulcioIdentity(leaf, opts); err == nil {
-		t.Fatal("expected mismatched source repo ref error")
-	}
-
-	leaf.Extensions[len(leaf.Extensions)-1].Value = []byte(ref)
-	leaf.Extensions = append(leaf.Extensions, pkix.Extension{
-		Id:    OIDFulcioBuildSignerURIV2,
-		Value: []byte("https://github.com/" + workflow + "@" + ref),
-	})
-	if err := verifyFulcioIdentity(leaf, opts); err != nil {
-		t.Fatalf("expected valid Fulcio identity, got: %v", err)
 	}
 }
