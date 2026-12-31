@@ -143,20 +143,12 @@ type GoCacheBridge struct {
 	logger         *slog.Logger
 	clock          domain.Clock
 
-	uploadSem chan struct{}
-	uploadWG  sync.WaitGroup
+	uploads   *cacheUploadPool
+	stats     cacheBridgeStats
 	listener  net.Listener
 	server    *http.Server
 	closeOnce sync.Once
 	seq       atomic.Uint64
-
-	cacheHits           atomic.Int64
-	cacheMisses         atomic.Int64
-	remoteHits          atomic.Int64
-	remoteMisses        atomic.Int64
-	remoteDownloadBytes atomic.Int64
-	remoteUploadBytes   atomic.Int64
-	remoteTransferMs    atomic.Int64
 }
 
 // StartGoCacheBridge initializes the local CAS directories and starts the
@@ -214,7 +206,7 @@ func StartGoCacheBridge(cfg GoCacheBridgeConfig) (*GoCacheBridge, error) {
 		httpClient:     client,
 		logger:         logger,
 		clock:          cfg.Clock,
-		uploadSem:      make(chan struct{}, workers),
+		uploads:        newCacheUploadPool(workers),
 		listener:       ln,
 	}
 	mux := http.NewServeMux()
@@ -233,15 +225,7 @@ func (b *GoCacheBridge) SocketPath() string { return b.socketPath }
 
 // Stats returns a point-in-time snapshot of per-attempt cache telemetry.
 func (b *GoCacheBridge) Stats() domain.CacheTelemetry {
-	return domain.CacheTelemetry{
-		CacheHits:           b.cacheHits.Load(),
-		CacheMisses:         b.cacheMisses.Load(),
-		RemoteHits:          b.remoteHits.Load(),
-		RemoteMisses:        b.remoteMisses.Load(),
-		RemoteDownloadBytes: b.remoteDownloadBytes.Load(),
-		RemoteUploadBytes:   b.remoteUploadBytes.Load(),
-		RemoteTransferMs:    b.remoteTransferMs.Load(),
-	}
+	return b.stats.snapshot()
 }
 
 // Close flushes bounded in-flight uploads, stops the Unix socket server, and
@@ -261,16 +245,7 @@ func (b *GoCacheBridge) Close() error {
 }
 
 func (b *GoCacheBridge) waitUploadsBounded() {
-	done := make(chan struct{})
-	go func() {
-		b.uploadWG.Wait()
-		close(done)
-	}()
-	timer := time.NewTimer(b.requestTimeout)
-	defer timer.Stop()
-	select {
-	case <-done:
-	case <-timer.C:
+	if !b.uploads.waitBounded(b.requestTimeout) {
 		b.logger.Warn("cache bridge close timed out waiting for remote uploads", "attempt_id", b.attemptID)
 	}
 }
@@ -328,34 +303,31 @@ func (b *GoCacheBridge) writeFileAtomic(dst string, data []byte) error {
 func (b *GoCacheBridge) Get(ctx context.Context, actionID []byte) (outputID []byte, diskPath string, size int64, putTime time.Time, hit bool) {
 	actionHex := hex.EncodeToString(actionID)
 	if !validHexID(actionHex) {
-		b.cacheMisses.Add(1)
+		b.stats.recordLocalMiss()
 		return nil, "", 0, time.Time{}, false
 	}
 	if entry, path, ok := b.getLocal(actionHex); ok {
 		outBytes, err := hex.DecodeString(entry.OutputID)
 		if err == nil {
-			b.cacheHits.Add(1)
+			b.stats.recordLocalHit()
 			return outBytes, path, entry.Size, entry.Time, true
 		}
 	}
 	if b.plane == nil {
-		b.cacheMisses.Add(1)
+		b.stats.recordLocalMiss()
 		return nil, "", 0, time.Time{}, false
 	}
 	entry, path, ok := b.getRemote(ctx, actionHex)
 	if !ok {
-		b.cacheMisses.Add(1)
-		b.remoteMisses.Add(1)
+		b.stats.recordRemoteMiss()
 		return nil, "", 0, time.Time{}, false
 	}
 	outBytes, err := hex.DecodeString(entry.OutputID)
 	if err != nil {
-		b.cacheMisses.Add(1)
-		b.remoteMisses.Add(1)
+		b.stats.recordRemoteMiss()
 		return nil, "", 0, time.Time{}, false
 	}
-	b.cacheHits.Add(1)
-	b.remoteHits.Add(1)
+	b.stats.recordRemoteHit()
 	return outBytes, path, entry.Size, entry.Time, true
 }
 

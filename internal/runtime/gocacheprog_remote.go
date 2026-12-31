@@ -12,7 +12,107 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
+
+type cacheBridgeStats struct {
+	mu    sync.Mutex
+	stats domain.CacheTelemetry
+}
+
+func (s *cacheBridgeStats) recordLocalHit() {
+	s.mu.Lock()
+	s.stats.CacheHits++
+	s.mu.Unlock()
+}
+
+func (s *cacheBridgeStats) recordRemoteHit() {
+	s.mu.Lock()
+	s.stats.CacheHits++
+	s.stats.RemoteHits++
+	s.mu.Unlock()
+}
+
+func (s *cacheBridgeStats) recordLocalMiss() {
+	s.mu.Lock()
+	s.stats.CacheMisses++
+	s.mu.Unlock()
+}
+
+func (s *cacheBridgeStats) recordRemoteMiss() {
+	s.mu.Lock()
+	s.stats.CacheMisses++
+	s.stats.RemoteMisses++
+	s.mu.Unlock()
+}
+
+func (s *cacheBridgeStats) addRemoteDownloadBytes(n int64) {
+	s.mu.Lock()
+	s.stats.RemoteDownloadBytes += n
+	s.mu.Unlock()
+}
+
+func (s *cacheBridgeStats) addRemoteUpload(bytesCount, ms int64) {
+	s.mu.Lock()
+	s.stats.RemoteUploadBytes += bytesCount
+	s.stats.RemoteTransferMs += ms
+	s.mu.Unlock()
+}
+
+func (s *cacheBridgeStats) addRemoteTransferMs(ms int64) {
+	s.mu.Lock()
+	s.stats.RemoteTransferMs += ms
+	s.mu.Unlock()
+}
+
+func (s *cacheBridgeStats) snapshot() domain.CacheTelemetry {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.stats
+}
+
+type cacheUploadPool struct {
+	sem chan struct{}
+	wg  sync.WaitGroup
+}
+
+func newCacheUploadPool(workers int) *cacheUploadPool {
+	return &cacheUploadPool{sem: make(chan struct{}, workers)}
+}
+
+func (p *cacheUploadPool) tryGo(fn func()) bool {
+	select {
+	case p.sem <- struct{}{}:
+	default:
+		return false
+	}
+	p.wg.Add(1)
+	go func() {
+		defer p.wg.Done()
+		defer func() { <-p.sem }()
+		fn()
+	}()
+	return true
+}
+
+func (p *cacheUploadPool) waitBounded(timeout time.Duration) bool {
+	done := make(chan struct{})
+	go func() {
+		p.wg.Wait()
+		close(done)
+	}()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+		return true
+	case <-timer.C:
+		return false
+	}
+}
 
 func (b *GoCacheBridge) getRemote(ctx context.Context, actionHex string) (cacheActionEntry, string, bool) {
 	reqCtx, cancel := context.WithTimeout(ctx, b.requestTimeout)
@@ -26,7 +126,7 @@ func (b *GoCacheBridge) getRemote(ctx context.Context, actionHex string) (cacheA
 		return cacheActionEntry{}, "", false
 	}
 	metaBytes, found, err := b.httpGet(reqCtx, presigned.Items[0].URL, defaultCacheBridgeMaxActionMetaLen)
-	b.remoteTransferMs.Add(max(0, b.now().Sub(started).Milliseconds()))
+	b.stats.addRemoteTransferMs(max(0, b.now().Sub(started).Milliseconds()))
 	if err != nil {
 		b.logger.Warn("remote cache GET action failed", "attempt_id", b.attemptID, "action", actionHex, "error", err)
 		return cacheActionEntry{}, "", false
@@ -34,7 +134,7 @@ func (b *GoCacheBridge) getRemote(ctx context.Context, actionHex string) (cacheA
 	if !found {
 		return cacheActionEntry{}, "", false
 	}
-	b.remoteDownloadBytes.Add(int64(len(metaBytes)))
+	b.stats.addRemoteDownloadBytes(int64(len(metaBytes)))
 	var entry cacheActionEntry
 	if err := json.Unmarshal(metaBytes, &entry); err != nil || !validHexID(entry.OutputID) || entry.Size < 0 {
 		return cacheActionEntry{}, "", false
@@ -59,14 +159,14 @@ func (b *GoCacheBridge) fetchRemoteOutput(ctx context.Context, outputHex string,
 		return false
 	}
 	body, found, err := b.httpGet(ctx, presigned.Items[0].URL, max(expectedSize+1, 1))
-	b.remoteTransferMs.Add(max(0, b.now().Sub(started).Milliseconds()))
+	b.stats.addRemoteTransferMs(max(0, b.now().Sub(started).Milliseconds()))
 	if err != nil || !found || int64(len(body)) != expectedSize {
 		if err != nil {
 			b.logger.Warn("remote cache GET output failed", "attempt_id", b.attemptID, "output", outputHex, "error", err)
 		}
 		return false
 	}
-	b.remoteDownloadBytes.Add(int64(len(body)))
+	b.stats.addRemoteDownloadBytes(int64(len(body)))
 	if err := b.writeFileAtomic(dstPath, body); err != nil {
 		b.logger.Warn("remote cache write local output failed", "attempt_id", b.attemptID, "output", outputHex, "error", err)
 		return false
@@ -80,18 +180,11 @@ func (b *GoCacheBridge) scheduleRemoteUpload(actionHex, outputHex string, body, 
 	}
 	bodyCopy := append([]byte(nil), body...)
 	metaCopy := append([]byte(nil), metaBytes...)
-	select {
-	case b.uploadSem <- struct{}{}:
-	default:
-		b.logger.Warn("remote cache upload concurrency limit reached; skipping remote put", "attempt_id", b.attemptID, "action", actionHex)
-		return
-	}
-	b.uploadWG.Add(1)
-	go func() {
-		defer b.uploadWG.Done()
-		defer func() { <-b.uploadSem }()
+	if !b.uploads.tryGo(func() {
 		b.uploadRemote(actionHex, outputHex, bodyCopy, metaCopy)
-	}()
+	}) {
+		b.logger.Warn("remote cache upload concurrency limit reached; skipping remote put", "attempt_id", b.attemptID, "action", actionHex)
+	}
 }
 
 func (b *GoCacheBridge) uploadRemote(actionHex, outputHex string, body, metaBytes []byte) {
@@ -120,8 +213,7 @@ func (b *GoCacheBridge) uploadRemote(actionHex, outputHex string, body, metaByte
 		b.logger.Warn("remote cache PUT action failed", "attempt_id", b.attemptID, "action", actionHex, "error", err)
 		return
 	}
-	b.remoteUploadBytes.Add(outLen + metaLen)
-	b.remoteTransferMs.Add(max(0, b.now().Sub(started).Milliseconds()))
+	b.stats.addRemoteUpload(outLen+metaLen, max(0, b.now().Sub(started).Milliseconds()))
 }
 
 func (b *GoCacheBridge) httpGet(ctx context.Context, rawURL string, maxBytes int64) ([]byte, bool, error) {
