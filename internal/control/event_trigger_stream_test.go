@@ -361,7 +361,7 @@ func TestEventTriggerStreamConsumerDLQReclaimAndMetrics(t *testing.T) {
 	evPoison := domain.Event{ID: "evt_01J00000000000000000000002", Type: "job.dependency_failed", Shard: 0}
 	store.outboxPending[0] = []domain.Event{evGood, evPoison}
 
-	evalErr := errors.New("trigger constraint violated")
+	errEval := errors.New("trigger constraint violated")
 	w, err := NewEventTriggerStreamConsumer(cfg, EventTriggerStreamDeps{
 		Slots: store, Outbox: store, Clock: clk, Logger: logger,
 		Evaluator: stubBatchEvaluator{fn: func(_ context.Context, events []domain.Event) ([]InternalEventEvalOutcome, error) {
@@ -369,7 +369,7 @@ func TestEventTriggerStreamConsumerDLQReclaimAndMetrics(t *testing.T) {
 			for i, ev := range events {
 				out[i].EventID = ev.ID
 				if ev.ID == evPoison.ID {
-					out[i].Err = evalErr
+					out[i].Err = errEval
 				}
 			}
 			return out, nil
@@ -388,8 +388,8 @@ func TestEventTriggerStreamConsumerDLQReclaimAndMetrics(t *testing.T) {
 
 	// First consume: evGood acked, evPoison fails (attempt 1 < 2) and stays pending.
 	processed, err := w.ConsumeShard(ctx, 0)
-	if processed != 1 || !errors.Is(err, evalErr) {
-		t.Fatalf("ConsumeShard = %d, %v; want 1, evalErr", processed, err)
+	if processed != 1 || !errors.Is(err, errEval) {
+		t.Fatalf("ConsumeShard = %d, %v; want 1, errEval", processed, err)
 	}
 	if len(store.dlqEntries[0]) != 0 {
 		t.Fatalf("expected 0 DLQ entries after attempt 1, got %d", len(store.dlqEntries[0]))
@@ -403,8 +403,8 @@ func TestEventTriggerStreamConsumerDLQReclaimAndMetrics(t *testing.T) {
 
 	// Reclaim: deliveryCount becomes 2 >= MaxDeliveryAttempts (2) -> moves to DLQ + XACK.
 	reclaimed, err := w.ReclaimShard(ctx, 0)
-	if reclaimed != 1 || !errors.Is(err, evalErr) {
-		t.Fatalf("ReclaimShard = %d, %v; want 1, evalErr", reclaimed, err)
+	if reclaimed != 1 || !errors.Is(err, errEval) {
+		t.Fatalf("ReclaimShard = %d, %v; want 1, errEval", reclaimed, err)
 	}
 	if len(store.dlqEntries[0]) != 1 || store.dlqEntries[0][0].eventID != evPoison.ID || store.dlqEntries[0][0].deliveryCount != 2 {
 		t.Fatalf("unexpected DLQ entries: %+v", store.dlqEntries[0])

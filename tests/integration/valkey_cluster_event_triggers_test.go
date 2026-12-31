@@ -4,6 +4,7 @@ package integration
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -246,7 +247,7 @@ func TestEventTriggerStreamClusterConcurrentWithRelay(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	const signingSecret = "whsec_Y2x1c3Rlcl90cmlnZ2VyX3JlbGF5X3NlY3JldF8zMg=="
+	signingSecret := "whsec_" + base64.StdEncoding.EncodeToString([]byte("cluster_trigger_relay_secret_32!"))
 	t.Setenv("CHEF_CLUSTER_TRIGGER_RELAY_SECRET", signingSecret)
 	authResolver, err := auth.NewResolver(auth.ResolverConfig{MaxSecretBytes: 65536})
 	if err != nil {
