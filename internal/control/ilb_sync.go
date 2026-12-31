@@ -350,6 +350,21 @@ func subscribeILBPubSub(ctx context.Context, s *ilbPolicyService) (<-chan string
 	return msgCh, closeSub, true
 }
 
+func resetTimer(t *time.Timer, d time.Duration) *time.Timer {
+	if t == nil {
+		return time.NewTimer(d)
+	}
+	stopTimer(t)
+	t.Reset(d)
+	return t
+}
+
+func reconcileILBPolicyLogged(ctx context.Context, s *ilbPolicyService, msg string) {
+	if err := s.ReconcileILBPolicy(ctx); err != nil && ctx.Err() == nil {
+		slog.WarnContext(ctx, msg, "error", err)
+	}
+}
+
 // RunILBPolicySync keeps this replica's ILB scheduler synchronized with Valkey
 // using self-healing Pub/Sub notifications paired with bounded periodic
 // reconciliation. Disconnects trigger bounded exponential backoff with jitter
@@ -374,21 +389,11 @@ func (s *ilbPolicyService) RunILBPolicySync(ctx context.Context) {
 	scheduleReconnect := func() {
 		delay := jitteredReconnectDelay(backoff, maxBackoff)
 		backoff = min(backoff*2, maxBackoff)
-		if reconnectTimer == nil {
-			reconnectTimer = time.NewTimer(delay)
-		} else {
-			stopTimer(reconnectTimer)
-			reconnectTimer.Reset(delay)
-		}
+		reconnectTimer = resetTimer(reconnectTimer, delay)
 		reconnectCh = reconnectTimer.C
 	}
 	armStableReset := func() {
-		if stableTimer == nil {
-			stableTimer = time.NewTimer(stableWindow)
-		} else {
-			stopTimer(stableTimer)
-			stableTimer.Reset(stableWindow)
-		}
+		stableTimer = resetTimer(stableTimer, stableWindow)
 		stableCh = stableTimer.C
 	}
 	cleanupSub := func() {
@@ -432,13 +437,9 @@ func (s *ilbPolicyService) RunILBPolicySync(ctx context.Context) {
 				continue
 			}
 			armStableReset()
-			if err := s.ReconcileILBPolicy(ctx); err != nil && ctx.Err() == nil {
-				slog.WarnContext(ctx, "control: post-reconnect ILB policy reconciliation failed", "error", err)
-			}
+			reconcileILBPolicyLogged(ctx, s, "control: post-reconnect ILB policy reconciliation failed")
 		case <-ticker.C:
-			if err := s.ReconcileILBPolicy(ctx); err != nil && ctx.Err() == nil {
-				slog.WarnContext(ctx, "control: periodic ILB policy reconciliation failed", "error", err)
-			}
+			reconcileILBPolicyLogged(ctx, s, "control: periodic ILB policy reconciliation failed")
 		}
 	}
 }

@@ -25,6 +25,25 @@ func (s *dispatchService) decodeDispatchCandidateSystem(ctx context.Context, sys
 	return sys, entry.Revision, nil
 }
 
+func loadDispatchCandidateBatch(ctx context.Context, svc *Service, candidates []string) ([]redisstore.LoadedEntity, error) {
+	if len(candidates) <= 1 {
+		return nil, nil
+	}
+	for _, systemID := range candidates {
+		if err := domain.ValidateEntityID(domain.KindSystem, systemID); err != nil {
+			return nil, badRequest(err.Error(), err)
+		}
+	}
+	loaded, err := svc.deps.Aux.LoadSystemsBatch(ctx, candidates)
+	if err != nil {
+		return nil, translateError(err)
+	}
+	if len(loaded) != len(candidates) {
+		return nil, fmt.Errorf("control: unexpected batch system load count %d for %d ids", len(loaded), len(candidates))
+	}
+	return loaded, nil
+}
+
 func (s *dispatchService) offerDispatchCandidates(ctx context.Context, job domain.Job, plan dispatchPlan) (redisstore.OfferedAttempt, error) {
 	var zero redisstore.OfferedAttempt
 	candidates := dispatchCandidateIDs(plan.trace)
@@ -35,21 +54,9 @@ func (s *dispatchService) offerDispatchCandidates(ctx context.Context, job domai
 	for _, systemID := range candidates {
 		candidateSet[systemID] = true
 	}
-	var loaded []redisstore.LoadedEntity
-	if len(candidates) > 1 {
-		for _, systemID := range candidates {
-			if err := domain.ValidateEntityID(domain.KindSystem, systemID); err != nil {
-				return zero, badRequest(err.Error(), err)
-			}
-		}
-		var err error
-		loaded, err = s.svc.deps.Aux.LoadSystemsBatch(ctx, candidates)
-		if err != nil {
-			return zero, translateError(err)
-		}
-		if len(loaded) != len(candidates) {
-			return zero, fmt.Errorf("control: unexpected batch system load count %d for %d ids", len(loaded), len(candidates))
-		}
+	loaded, err := loadDispatchCandidateBatch(ctx, s.svc, candidates)
+	if err != nil {
+		return zero, err
 	}
 	var lastErr error
 	var budgetID string

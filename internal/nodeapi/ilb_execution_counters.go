@@ -48,6 +48,25 @@ func attemptExecutionLatencyMS(att Attempt, nowMs int64) int64 {
 	}
 }
 
+func attemptOutcomeCounter(att Attempt) string {
+	if att.OutcomeClass == nil {
+		if att.State == domain.AttemptFailed {
+			return "exec_failed"
+		}
+		return ""
+	}
+	switch *att.OutcomeClass {
+	case domain.OutcomeClassTimedOut:
+		return "exec_timed_out"
+	case domain.OutcomeClassInfraError:
+		return "exec_infra_error"
+	case domain.OutcomeClassFailed, domain.OutcomeClassMissingEvidence:
+		return "exec_failed"
+	default:
+		return ""
+	}
+}
+
 func buildAttemptILBExecutionDeltas(att Attempt, latencyMs, latencyThresholdMs int64) map[string]int64 {
 	role := att.policyMeta.role
 	if role != "active" && role != "canary" {
@@ -63,18 +82,8 @@ func buildAttemptILBExecutionDeltas(att Attempt, latencyMs, latencyThresholdMs i
 	deltas := map[string]int64{
 		prefix + "exec_completed": 1,
 	}
-	if att.OutcomeClass != nil {
-		switch *att.OutcomeClass {
-		case domain.OutcomeClassTimedOut:
-			deltas[prefix+"exec_timed_out"] = 1
-		case domain.OutcomeClassInfraError:
-			deltas[prefix+"exec_infra_error"] = 1
-		case domain.OutcomeClassFailed, domain.OutcomeClassMissingEvidence:
-			deltas[prefix+"exec_failed"] = 1
-		default:
-		}
-	} else if att.State == domain.AttemptFailed {
-		deltas[prefix+"exec_failed"] = 1
+	if counter := attemptOutcomeCounter(att); counter != "" {
+		deltas[prefix+counter] = 1
 	}
 	if latencyMs > 0 {
 		deltas[prefix+"exec_latency_ms_sum"] = latencyMs

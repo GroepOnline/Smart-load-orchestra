@@ -96,13 +96,17 @@ func (c Config) validateDurableTunables() error {
 	if c.MaxWorkflowSteps < 0 || c.MaxWorkflowSteps > domain.MaxWorkflowSteps {
 		return fmt.Errorf("control: MaxWorkflowSteps must be between 0 and %d", domain.MaxWorkflowSteps)
 	}
-	if c.ILBPolicySyncInterval < 0 || c.ILBWatchdogInterval < 0 || c.ILBPubSubReconnectInitial < 0 || c.ILBPubSubReconnectMax < 0 {
-		return errors.New("control: ILB sync, watchdog, and reconnect intervals must be >= 0")
-	}
-	if err := c.ILBAutoresearch.validate(); err != nil {
+	if err := c.validateILBTunables(); err != nil {
 		return err
 	}
 	return c.validateBacklogPreemptionTunables()
+}
+
+func (c Config) validateILBTunables() error {
+	if c.ILBPolicySyncInterval < 0 || c.ILBWatchdogInterval < 0 || c.ILBPubSubReconnectInitial < 0 || c.ILBPubSubReconnectMax < 0 {
+		return errors.New("control: ILB sync, watchdog, and reconnect intervals must be >= 0")
+	}
+	return c.ILBAutoresearch.validate()
 }
 
 func (c Config) validateBacklogPreemptionTunables() error {

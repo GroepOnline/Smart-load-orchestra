@@ -16,14 +16,12 @@ func decodeAttemptFields(poolID, attemptID string, fields map[string]string) (At
 		return Attempt{}, fmt.Errorf("%w: attempt %q", ErrNotFound, attemptID)
 	}
 	out := Attempt{
-		SchemaVersion: string(domain.SchemaV1),
-		ID:            attemptID,
-		budgetAction:  fields["budget_action"],
-		attemptLeaseTimes: attemptLeaseTimes{
-			claimedAtMs:    parseInt(fields["claimed_ms"]),
-			renewedAtMs:    parseInt(fields["renewed_ms"]),
-			reconciledAtMs: parseInt(fields["reconciled_ms"]),
-		},
+		SchemaVersion:  string(domain.SchemaV1),
+		ID:             attemptID,
+		budgetAction:   fields["budget_action"],
+		claimedAtMs:    parseInt(fields["claimed_ms"]),
+		renewedAtMs:    parseInt(fields["renewed_ms"]),
+		reconciledAtMs: parseInt(fields["reconciled_ms"]),
 		policyMeta: attemptPolicyMeta{
 			role:   fields["policy_role"],
 			digest: fields["policy_digest"],

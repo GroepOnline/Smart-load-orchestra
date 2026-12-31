@@ -409,7 +409,7 @@ func TestDispatchTraceEpochDoesNotInheritSupersededRolloutAndRefreshesOnConflict
 
 	// A trace created during rollout 1 must NOT inherit rollout 2's epoch.
 	staleTrace := domain.DecisionTrace{
-		Envelope:     domain.Envelope{CreatedAt: oldTraceTime},
+		CreatedAt:    oldTraceTime,
 		PolicyRole:   ilbPolicyRoleCanary,
 		PolicyDigest: staged1.ShadowDigest,
 	}
@@ -423,12 +423,16 @@ func TestDispatchTraceEpochDoesNotInheritSupersededRolloutAndRefreshesOnConflict
 	traceID := dispatchTraceID(jobID)
 	now := h.clock.Now().UTC()
 	winner := domain.DecisionTrace{
-		Envelope:     domain.Envelope{ID: traceID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
-		JobID:        jobID,
-		ToSystemID:   &sysID,
-		Candidates:   []domain.TraceCandidate{{SystemID: sysID, ScoreMicro: 100, Subscores: map[string]int64{}, RejectionReasons: []string{}}},
-		PolicyRole:   ilbPolicyRoleCanary,
-		PolicyDigest: staged1.ShadowDigest,
+		ID:            traceID,
+		SchemaVersion: domain.SchemaV1,
+		Revision:      1,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+		JobID:         jobID,
+		ToSystemID:    &sysID,
+		Candidates:    []domain.TraceCandidate{{SystemID: sysID, ScoreMicro: 100, Subscores: map[string]int64{}, RejectionReasons: []string{}}},
+		PolicyRole:    ilbPolicyRoleCanary,
+		PolicyDigest:  staged1.ShadowDigest,
 	}
 	raw, err := json.Marshal(winner)
 	if err != nil {
