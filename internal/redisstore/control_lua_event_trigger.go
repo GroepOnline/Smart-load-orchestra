@@ -26,6 +26,9 @@ var controlEventTriggerIndexBackfillEntryLua string
 //go:embed lua/control_event_trigger_index_backfill_complete.lua
 var controlEventTriggerIndexBackfillCompleteLua string
 
+//go:embed lua/control_event_trigger_dlq.lua
+var controlEventTriggerDLQLua string
+
 var (
 	// ControlEventTriggerCreateLifecycle atomically creates an EventTrigger, advances its incarnation, and updates its enabled secondary index.
 	ControlEventTriggerCreateLifecycle = newScript("control_event_trigger_create_lifecycle", composeLua(controlEventTriggerCreateLifecycleLua, luaLibStripSuffix, luaLibValidSHA256OrNone))
@@ -43,4 +46,6 @@ var (
 	ControlEventTriggerIndexBackfillEntry = newScript("control_event_trigger_index_backfill_entry", composeLua(controlEventTriggerIndexBackfillEntryLua, luaLibStripSuffix))
 	// ControlEventTriggerIndexBackfillComplete atomically publishes the event-trigger enabled secondary index backfill completion marker.
 	ControlEventTriggerIndexBackfillComplete = newScript("control_event_trigger_index_backfill_complete", controlEventTriggerIndexBackfillCompleteLua)
+	// ControlEventTriggerDLQ atomically acknowledges a poison stream entry and writes it to the same-slot trigger DLQ stream.
+	ControlEventTriggerDLQ = newScript("control_event_trigger_dlq", composeLua(controlEventTriggerDLQLua, luaLibStripSuffix))
 )

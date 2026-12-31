@@ -2,6 +2,7 @@ package redisstore
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 )
 
@@ -14,6 +15,7 @@ func init() {
 	controlScriptImpls["control_event_trigger_enabled_index_prune"] = mirrorControlEventTriggerEnabledIndexPrune
 	controlScriptImpls["control_event_trigger_index_backfill_entry"] = mirrorControlEventTriggerIndexBackfillEntry
 	controlScriptImpls["control_event_trigger_index_backfill_complete"] = mirrorControlEventTriggerIndexBackfillComplete
+	controlScriptImpls["control_event_trigger_dlq"] = mirrorControlEventTriggerDLQ
 }
 
 func fakeValidEventTriggerEnabledOrNone(key, prefix string) bool {
@@ -242,4 +244,77 @@ func mirrorControlEventTriggerIndexBackfillComplete(f *fakeServer, keys, args []
 	}
 	f.hash(keys[0])["__str__"] = eventTriggerIndexBackfillMarkerVersion
 	return int64(1), nil
+}
+
+func mirrorControlEventTriggerDLQ(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 2 || len(args) != 9 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	nowMs, err := strconv.ParseInt(args[0], 10, 64)
+	if err != nil || nowMs < 0 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	group, msgID := args[1], args[2]
+	if group == "" || msgID == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	dlqMaxLen, err := strconv.ParseInt(args[3], 10, 64)
+	if err != nil || dlqMaxLen < 1 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	deliveryCount, err := strconv.ParseInt(args[8], 10, 64)
+	if err != nil || deliveryCount < 1 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base, ok := poolShapeBase(keys[0], ":stream")
+	if !ok || keys[1] != base+":trigger_dlq" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	if _, wrongType := f.db[keys[1]]; wrongType {
+		return nil, errReply("WRONGTYPE Operation against a key holding the wrong kind of value")
+	}
+	ackKey := keys[0] + ":fake_acked:" + group
+	if f.db[ackKey] != nil && f.db[ackKey][msgID] == "1" {
+		return "", nil
+	}
+	f.hash(ackKey)[msgID] = "1"
+	lastMs, lastSeq := int64(-1), int64(-1)
+	if existing := f.streams[keys[1]]; len(existing) > 0 {
+		lastID := existing[len(existing)-1]["id"]
+		parts := strings.SplitN(lastID, "-", 2)
+		if len(parts) != 2 {
+			return nil, errReply("ERR_OUTBOX_INCONSISTENT")
+		}
+		lastMs, err = strconv.ParseInt(parts[0], 10, 64)
+		if err != nil {
+			return nil, errReply("ERR_OUTBOX_INCONSISTENT")
+		}
+		lastSeq, err = strconv.ParseInt(parts[1], 10, 64)
+		if err != nil || lastMs < 0 || lastSeq < 0 {
+			return nil, errReply("ERR_OUTBOX_INCONSISTENT")
+		}
+	}
+	if nowMs > lastMs {
+		lastMs = nowMs
+		lastSeq = 0
+	} else {
+		lastSeq++
+	}
+	dlqID := strconv.FormatInt(lastMs, 10) + "-" + strconv.FormatInt(lastSeq, 10)
+	dlq := append(f.streams[keys[1]], map[string]string{
+		"id":                  dlqID,
+		"source_message_id":   msgID,
+		"group":               group,
+		"event_id":            args[4],
+		"event_type":          args[5],
+		"payload":             args[6],
+		"reason":              args[7],
+		"delivery_count":      args[8],
+		"dead_lettered_at_ms": args[0],
+	})
+	if int64(len(dlq)) > dlqMaxLen {
+		dlq = dlq[len(dlq)-int(dlqMaxLen):]
+	}
+	f.streams[keys[1]] = dlq
+	return dlqID, nil
 }

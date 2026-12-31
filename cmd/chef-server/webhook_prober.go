@@ -81,6 +81,7 @@ func applyControlPlaneRuntime(handlers *planeHandlers, runtime *controlPlaneRunt
 	handlers.controlScopes = runtime.scopes
 	handlers.controlAudience = runtime.audience
 	handlers.controlService = runtime.service
+	handlers.eventTriggerConsumer = runtime.eventTriggerConsumer
 	handlers.controlBootstrapCheck = runtime.bootstrapCheck
 	handlers.controlMaintenanceInterval = runtime.maintenanceInterval
 	handlers.controlMaintenanceBatchSize = runtime.maintenanceBatch

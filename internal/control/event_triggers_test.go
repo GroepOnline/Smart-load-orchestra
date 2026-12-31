@@ -225,9 +225,16 @@ func TestInternalEventTriggerDispatchAndLoopGuard(t *testing.T) {
 	if err := h.store.Append(ctx, ev1); err != nil {
 		t.Fatalf("Append(ev1): %v", err)
 	}
-	admittedCount, err := h.svc.DispatchInternalEventTriggers(ctx, 20)
+	outcomes, err := h.svc.EvaluateInternalEventsBatch(ctx, []domain.Event{ev1})
 	if err != nil {
-		t.Fatalf("DispatchInternalEventTriggers(1): %v", err)
+		t.Fatalf("EvaluateInternalEventsBatch(1): %v", err)
+	}
+	admittedCount := 0
+	for _, out := range outcomes {
+		if out.Err != nil {
+			t.Fatalf("EvaluateInternalEventsBatch outcome err: %v", out.Err)
+		}
+		admittedCount += len(out.Result.AdmittedJobIDs)
 	}
 	if admittedCount != 1 {
 		t.Fatalf("admittedCount = %d, want 1", admittedCount)
@@ -349,16 +356,17 @@ func TestDispatchInternalEventTriggersAdvancesPastPermanentFailure(t *testing.T)
 		t.Fatalf("Append(ev2): %v", err)
 	}
 
-	admitted, dispatchErr := h.svc.DispatchInternalEventTriggers(ctx, 20)
-	if dispatchErr == nil {
-		t.Fatal("expected error from permanently failing trigger A")
+	outcomes, batchErr := h.svc.EvaluateInternalEventsBatch(ctx, []domain.Event{ev1, ev2})
+	if batchErr != nil {
+		t.Fatalf("EvaluateInternalEventsBatch: %v", batchErr)
 	}
-	if admitted != 1 {
-		t.Fatalf("expected healthy ev2 on same shard to still admit 1 job, got %d", admitted)
+	if len(outcomes) != 2 {
+		t.Fatalf("len(outcomes) = %d, want 2", len(outcomes))
 	}
-	// Second pass must NOT re-fail on ev1 because cursor advanced past the permanent error.
-	admitted2, dispatchErr2 := h.svc.DispatchInternalEventTriggers(ctx, 20)
-	if dispatchErr2 != nil || admitted2 != 0 {
-		t.Fatalf("expected clean second pass after cursor advance, got admitted=%d err=%v", admitted2, dispatchErr2)
+	if outcomes[0].Err == nil {
+		t.Fatal("expected error from permanently failing trigger A on ev1")
+	}
+	if outcomes[1].Err != nil || len(outcomes[1].Result.AdmittedJobIDs) != 1 {
+		t.Fatalf("expected healthy ev2 on same shard to still admit 1 job, got %+v", outcomes[1])
 	}
 }
