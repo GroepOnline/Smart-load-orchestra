@@ -138,7 +138,7 @@ type classifyingTokenSource struct {
 func (c *classifyingTokenSource) Token(ctx context.Context) (string, error) {
 	tok, err := c.inner.Token(ctx)
 	if err != nil {
-		if isTimeoutError(err) {
+		if isTimeoutError(err) || errors.Is(err, context.Canceled) {
 			return "", err
 		}
 		return "", fmt.Errorf("%w: %s", ErrAuthFailure, sanitizeErrorDetail(auth.RedactTokenSource(c.inner, err.Error(), "")))

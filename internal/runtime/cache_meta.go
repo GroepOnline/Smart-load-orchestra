@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 )
 
 const (
@@ -97,6 +98,8 @@ func (m *LocalCacheManager) touchMeta(tier, source string) error {
 		return lstatErr
 	}
 
+	cleanupStaleMetaTemps(tierRoot, source)
+
 	tmpName := fmt.Sprintf(".tmp-%s-%d-%d", source, os.Getpid(), m.metaSeq.Add(1))
 	f, err := tierRoot.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL|cacheMetaNoFollowFlag, 0o600)
 	if err != nil {
@@ -128,10 +131,54 @@ func (m *LocalCacheManager) removeMeta(tier, source string) error {
 	}
 	defer func() { _ = tierRoot.Close() }()
 
+	cleanupStaleMetaTemps(tierRoot, source)
 	if err := tierRoot.Remove(source + cacheMetaFileExt); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	return nil
+}
+
+func cleanupStaleMetaTemps(tierRoot *os.Root, source string) {
+	dir, err := tierRoot.Open(".")
+	if err != nil {
+		return
+	}
+	defer func() { _ = dir.Close() }()
+
+	entries, err := dir.ReadDir(-1)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		if isMetaTempForSource(entry.Name(), source) {
+			_ = tierRoot.Remove(entry.Name())
+		}
+	}
+}
+
+func isMetaTempForSource(name, source string) bool {
+	prefix := ".tmp-" + source + "-"
+	rest, ok := strings.CutPrefix(name, prefix)
+	if !ok {
+		return false
+	}
+	pidPart, seqPart, ok := strings.Cut(rest, "-")
+	return ok && isAllASCIIWholeNumber(pidPart) && isAllASCIIWholeNumber(seqPart)
+}
+
+func isAllASCIIWholeNumber(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := range len(s) {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func (m *LocalCacheManager) readPartitionLastUsed(tier, source, partPath string) int64 {

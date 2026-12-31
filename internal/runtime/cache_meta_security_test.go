@@ -279,3 +279,41 @@ func TestLocalCacheManagerEvictionRemovesMetadataAndSkipsMetaDir(t *testing.T) {
 		t.Fatalf("expected retained partition metadata %q to exist: %v", newMeta, err)
 	}
 }
+
+func TestLocalCacheManagerTouchMetaCleansOrphanedTempFiles(t *testing.T) {
+	clk := &fixedClock{now: time.Unix(1700000000, 0).UTC()}
+	cacheRoot := filepath.Join(t.TempDir(), "cache-root")
+	mgr, err := NewLocalCacheManager(LocalCacheConfig{
+		Root:  cacheRoot,
+		Clock: clk,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	metaTierDir := filepath.Join(cacheRoot, cacheMetaDirName, "untrusted")
+	if err := os.MkdirAll(metaTierDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	orphan := filepath.Join(metaTierDir, ".tmp-repo-a-99999-1")
+	sibling := filepath.Join(metaTierDir, ".tmp-repo-a-other-99999-1")
+	for _, p := range []string{orphan, sibling} {
+		if err := os.WriteFile(p, []byte("partial"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := mgr.touchMeta("untrusted", "repo-a"); err != nil {
+		t.Fatalf("touchMeta: %v", err)
+	}
+	if _, err := os.Lstat(orphan); !os.IsNotExist(err) {
+		t.Fatalf("expected orphaned temp file %q to be removed, stat err=%v", orphan, err)
+	}
+	if _, err := os.Lstat(sibling); err != nil {
+		t.Fatalf("expected sibling source temp file %q to remain untouched: %v", sibling, err)
+	}
+	metaFile := filepath.Join(metaTierDir, "repo-a"+cacheMetaFileExt)
+	if _, err := os.Lstat(metaFile); err != nil {
+		t.Fatalf("expected metadata file %q to exist: %v", metaFile, err)
+	}
+}

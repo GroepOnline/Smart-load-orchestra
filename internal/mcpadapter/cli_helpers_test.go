@@ -209,3 +209,23 @@ func TestRunCLIMCP(t *testing.T) {
 		}
 	})
 }
+
+func TestDoctorCheckFromHTTPProblemDetailAndScopeHints(t *testing.T) {
+	longProblem := []byte(`{"type":"https://orchestra.chefgroep.online/problems/forbidden","title":"Forbidden","status":403,"instance":"/v1/telemetry/overview","detail":"missing required telemetry read scope"}`)
+	if len(longProblem) <= 120 {
+		t.Fatalf("expected test problem body > 120 bytes, got %d", len(longProblem))
+	}
+
+	telCheck := doctorCheckFromHTTP("telemetry_overview", http.StatusForbidden, longProblem)
+	if telCheck.Detail != "missing required telemetry read scope" {
+		t.Fatalf("telemetry detail = %q, want extracted JSON detail", telCheck.Detail)
+	}
+	if strings.Contains(telCheck.Hint, "control:read") || !strings.Contains(telCheck.Hint, "telemetry") {
+		t.Fatalf("telemetry 403 hint = %q, want telemetry-specific hint", telCheck.Hint)
+	}
+
+	ctrlCheck := doctorCheckFromHTTP("control_whoami", http.StatusForbidden, longProblem)
+	if !strings.Contains(ctrlCheck.Hint, "control") {
+		t.Fatalf("control 403 hint = %q, want control-plane hint", ctrlCheck.Hint)
+	}
+}

@@ -324,7 +324,11 @@ func doctorCheckFromHTTP(name string, status int, body []byte) DoctorCheck {
 		hint = hintForErrorCode(errCodeAuthError)
 	case http.StatusForbidden:
 		code = "insufficient_scope"
-		hint = "Verify the token includes control:read scope for this plane."
+		if name == "telemetry_overview" {
+			hint = "Verify the token includes the required read scope for the telemetry plane."
+		} else {
+			hint = "Verify the token includes the required read scope for the control plane."
+		}
 	case http.StatusServiceUnavailable:
 		if name == "telemetry_overview" {
 			code = errCodeTelemetryUnavailable
@@ -332,11 +336,11 @@ func doctorCheckFromHTTP(name string, status int, body []byte) DoctorCheck {
 		}
 	}
 	detail := fmt.Sprintf("HTTP %d %s", status, http.StatusText(status))
-	if trimmed := sanitizeErrorDetail(string(body)); trimmed != "" && len(trimmed) < 120 {
-		var problemDoc map[string]any
-		if json.Unmarshal(body, &problemDoc) == nil {
-			if d, ok := problemDoc["detail"].(string); ok && strings.TrimSpace(d) != "" {
-				detail = sanitizeErrorDetail(d)
+	var problemDoc map[string]any
+	if len(body) > 0 && json.Unmarshal(body, &problemDoc) == nil {
+		if d, ok := problemDoc["detail"].(string); ok {
+			if sanitized := sanitizeErrorDetail(d); sanitized != "" {
+				detail = sanitized
 			}
 		}
 	}

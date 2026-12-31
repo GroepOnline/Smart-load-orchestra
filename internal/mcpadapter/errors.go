@@ -13,6 +13,7 @@ import (
 
 const (
 	errCodeAuthError            = "auth_error"
+	errCodeCanceled             = "canceled"
 	errCodeTimeout              = "timeout"
 	errCodeNetworkError         = "network_error"
 	errCodeResponseTooLarge     = "response_too_large"
@@ -33,8 +34,8 @@ var (
 )
 
 var (
-	reAuthSchemeToken = regexp.MustCompile(`(?i)\b(Bearer|DPoP)\s+[^\s",;]+`)
-	reAuthHeader      = regexp.MustCompile(`(?i)(authorization|dpop)\s*:\s*[^\r\n,;]+`)
+	reAuthSchemeToken = regexp.MustCompile(`(?i)\b(Bearer|DPoP)\s+[^\s"]+`)
+	reAuthHeader      = regexp.MustCompile(`(?i)(authorization|dpop)\s*:\s*[^\r\n]+`)
 	reQuerySecret     = regexp.MustCompile(`(?i)([?&](?:access_token|token|signature|x-amz-signature|x-amz-security-token|x-amz-credential)=)[^&\s]+`)
 )
 
@@ -99,6 +100,8 @@ func detectErrorClass(err error) (string, bool) {
 		return errCodeTelemetryUnavailable, false
 	case errors.Is(err, ErrResponseTooLarge):
 		return errCodeResponseTooLarge, false
+	case errors.Is(err, context.Canceled):
+		return errCodeCanceled, false
 	case isTimeoutError(err):
 		return errCodeTimeout, true
 	case isAuthError(err):
@@ -111,7 +114,7 @@ func detectErrorClass(err error) (string, bool) {
 }
 
 func isTimeoutError(err error) bool {
-	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+	if errors.Is(err, context.DeadlineExceeded) {
 		return true
 	}
 	netErr, ok := errors.AsType[net.Error](err)
@@ -147,6 +150,8 @@ func defaultErrorDetail(code string) string {
 	switch code {
 	case errCodeAuthError:
 		return "authentication failed"
+	case errCodeCanceled:
+		return "request was canceled"
 	case errCodeTimeout:
 		return "backend request timed out"
 	case errCodeNetworkError:
@@ -155,6 +160,8 @@ func defaultErrorDetail(code string) string {
 		return "backend response exceeds configured byte limit"
 	case errCodeTelemetryUnavailable:
 		return "telemetry plane is not configured or mounted"
+	case errCodeReadOnlyMode:
+		return "server is in read-only mode"
 	default:
 		return "tool execution failed"
 	}
@@ -164,6 +171,8 @@ func hintForErrorCode(code string) string {
 	switch code {
 	case errCodeAuthError:
 		return "Re-authenticate with 'chef-cli login' or verify CHEF_AUTH_TOKEN / OAuth client credentials."
+	case errCodeCanceled:
+		return "The request was canceled before completion; re-issue the tool call if still needed."
 	case errCodeTimeout:
 		return "Retry the tool call or narrow the request using filters or a smaller pagination limit."
 	case errCodeNetworkError:
@@ -172,6 +181,8 @@ func hintForErrorCode(code string) string {
 		return "Narrow the request with pagination (limit/cursor) or filters to keep the response within the size limit."
 	case errCodeTelemetryUnavailable:
 		return "Configure CHEF_TELEMETRY_ENDPOINT (--telemetry-endpoint) or enable the telemetry plane on chef-server."
+	case errCodeReadOnlyMode:
+		return "Restart the MCP server without --read-only to allow mutating or approval tools."
 	default:
 		return "Inspect the error detail and server logs, then retry with valid inputs."
 	}

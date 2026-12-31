@@ -279,6 +279,24 @@ func TestHandleToolsCallErrorClassificationAndRedaction(t *testing.T) {
 			wantRetryable: false,
 		},
 		{
+			name:          "auth error redacts multi-part digest header",
+			err:           errors.Join(auth.ErrToken, errors.New(`Authorization: Digest username="op", realm="chef", response="`+secretToken+`"`)),
+			wantCode:      "auth_error",
+			wantRetryable: false,
+		},
+		{
+			name:          "context canceled is non-retryable canceled",
+			err:           context.Canceled,
+			wantCode:      "canceled",
+			wantRetryable: false,
+		},
+		{
+			name:          "wrapped url error with context canceled is non-retryable canceled",
+			err:           &url.Error{Op: "Get", URL: "https://orchestra.example/v1/control/jobs", Err: context.Canceled},
+			wantCode:      "canceled",
+			wantRetryable: false,
+		},
+		{
 			name:          "context deadline exceeded",
 			err:           context.DeadlineExceeded,
 			wantCode:      "timeout",
@@ -342,5 +360,19 @@ func TestHandleToolsCallErrorClassificationAndRedaction(t *testing.T) {
 				t.Fatalf("multi-line stack trace leaked in detail: %q", detail)
 			}
 		})
+	}
+}
+
+func TestReadOnlyModeDefaultErrorDetailAndHint(t *testing.T) {
+	payload := (&toolFailureError{
+		Code: errCodeReadOnlyMode,
+		Hint: hintForErrorCode(errCodeReadOnlyMode),
+	}).toPayload()
+	if payload["detail"] != "server is in read-only mode" {
+		t.Fatalf("detail = %v, want read-only mode detail", payload["detail"])
+	}
+	hint, _ := payload["hint"].(string)
+	if !strings.Contains(hint, "--read-only") {
+		t.Fatalf("hint = %q, want --read-only guidance", hint)
 	}
 }

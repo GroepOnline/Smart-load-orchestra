@@ -2,6 +2,7 @@ package control
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -396,5 +397,17 @@ func TestCreateJobBatchTrustTierIsolation(t *testing.T) {
 	}
 	if len(res.Items) != 4 {
 		t.Fatalf("same-tier batch items=%d, want 4", len(res.Items))
+	}
+}
+
+func TestValidateBatchItemKeyCountsRunes(t *testing.T) {
+	// 50 CJK runes = 150 UTF-8 bytes (> 128 bytes, <= 128 characters).
+	key50 := strings.Repeat("鍵", 50)
+	if err := validateBatchItemKey(key50); err != nil {
+		t.Fatalf("50-rune non-ASCII key should be accepted, got %v", err)
+	}
+	key129 := strings.Repeat("鍵", 129)
+	if err := validateBatchItemKey(key129); err == nil {
+		t.Fatal("129-rune key should be rejected")
 	}
 }
