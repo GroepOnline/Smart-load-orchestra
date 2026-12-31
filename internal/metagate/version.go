@@ -117,7 +117,7 @@ func VerifyMinVersion(ctx context.Context, binary, envBin, envMinVersion, defaul
 		return fmt.Errorf("invalid %s=%q: %w", envMinVersion, minRaw, err)
 	}
 	var stdout, stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, binary, "--version") //nolint:gosec // CLI probes operator-configured meta-gate binary without a shell
+	cmd := exec.CommandContext(ctx, binary, "--version")
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
