@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"syscall"
 
@@ -251,6 +253,10 @@ func (d *LinuxSandboxDriver) Prepare(_ context.Context, req SandboxRequest) (*Sa
 	if err != nil {
 		return nil, err
 	}
+	roBinds, maskedRoots, err = isolateLinuxSandboxSecretDir(req, hiddenPaths, roBinds, maskedRoots)
+	if err != nil {
+		return nil, err
+	}
 	var leaf *CgroupLeaf
 	if d.cgroups != nil {
 		leaf, err = d.cgroups.CreateLeaf(req.AttemptID, req.Resources, d.pidsMax)
@@ -278,4 +284,60 @@ func (d *LinuxSandboxDriver) Prepare(_ context.Context, req SandboxRequest) (*Sa
 		return nil, err
 	}
 	return d.newSandboxSpec(cfgPath, req.Dir, leaf, d.networkIsolated || req.NetworkIsolated), nil
+}
+
+func isolateLinuxSandboxSecretDir(req SandboxRequest, hiddenPaths, roBinds []string, maskedRoots []MaskedRootBind) ([]string, []MaskedRootBind, error) {
+	trimmed := strings.TrimSpace(req.SecretDir)
+	if trimmed == "" {
+		return roBinds, maskedRoots, nil
+	}
+	validated, err := validateAbsolutePaths("secret dir", []string{trimmed})
+	if err != nil {
+		return nil, nil, err
+	}
+	secretDir := validated[0]
+	if err := ensureNotHidden("secret dir", secretDir, hiddenPaths); err != nil {
+		return nil, nil, err
+	}
+	roBinds, err = mergeUniquePaths(roBinds, []string{secretDir})
+	if err != nil {
+		return nil, nil, err
+	}
+	parent := filepath.Dir(secretDir)
+	if canMaskSecretParentRoot(parent, req.Workspace, req.Dir) {
+		maskedRoots = appendMaskedRootAllowedPath(maskedRoots, parent, secretDir)
+	}
+	return roBinds, maskedRoots, nil
+}
+
+func canMaskSecretParentRoot(parent, workspace, workdir string) bool {
+	if parent == "" || parent == "/" {
+		return false
+	}
+	tmpDir := filepath.Clean(os.TempDir())
+	if parent == tmpDir || strings.HasPrefix(tmpDir, parent+"/") {
+		return false
+	}
+	if ws := strings.TrimSpace(workspace); ws != "" && pathsOverlap(parent, ws) {
+		return false
+	}
+	if wd := strings.TrimSpace(workdir); wd != "" && pathsOverlap(parent, wd) {
+		return false
+	}
+	return true
+}
+
+func appendMaskedRootAllowedPath(maskedRoots []MaskedRootBind, root, allowed string) []MaskedRootBind {
+	for i := range maskedRoots {
+		if maskedRoots[i].Root == root {
+			if !slices.Contains(maskedRoots[i].AllowedPaths, allowed) {
+				maskedRoots[i].AllowedPaths = append(maskedRoots[i].AllowedPaths, allowed)
+			}
+			return maskedRoots
+		}
+	}
+	return append(maskedRoots, MaskedRootBind{
+		Root:         root,
+		AllowedPaths: []string{allowed},
+	})
 }
