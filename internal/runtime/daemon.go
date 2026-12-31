@@ -1,12 +1,16 @@
 package runtime
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"os/signal"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -356,5 +360,65 @@ func CloseWebSocketBounded(ctx context.Context, conn *websocket.Conn, reason str
 	select {
 	case <-done:
 	case <-ctx.Done():
+	}
+}
+
+// DiscoverAttempt opens the node offer channel, waits for a single attempt
+// offer, and closes the WebSocket cleanly. When ctx is cancelled before
+// completion, it returns an empty attempt ID alongside the error so callers
+// never report an unstarted attempt.
+func DiscoverAttempt(ctx context.Context, client DaemonNodePlane) (string, error) {
+	conn, err := client.OpenOfferChannel(ctx)
+	if err != nil {
+		return "", fmt.Errorf("discover attempt: %w", err)
+	}
+	attemptID, err := WaitOffer(ctx, conn)
+	if err = cmp.Or(err, ctx.Err()); err != nil {
+		_ = conn.CloseNow()
+		return "", fmt.Errorf("discover attempt: %w", err)
+	}
+	CloseWebSocketBounded(ctx, conn, "attempt discovered")
+	if ctx.Err() != nil {
+		return "", fmt.Errorf("discover attempt: %w", ctx.Err())
+	}
+	return attemptID, nil
+}
+
+// DaemonSignalContexts returns two-phase shutdown contexts for the runner
+// daemon: the first SIGINT/SIGTERM cancels intakeCtx (draining in-flight work),
+// and a second signal cancels attemptCtx immediately.
+func DaemonSignalContexts(parent context.Context) (intakeCtx, attemptCtx context.Context, stop func()) {
+	intakeCtx, cancelIntake := context.WithCancel(parent)
+	attemptCtx, cancelAttempt := context.WithCancel(parent)
+	sigCh := make(chan os.Signal, 2)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer signal.Stop(sigCh)
+		select {
+		case <-parent.Done():
+			cancelIntake()
+			cancelAttempt()
+			return
+		case <-attemptCtx.Done():
+			cancelIntake()
+			return
+		case <-sigCh:
+			cancelIntake()
+		}
+		select {
+		case <-parent.Done():
+			cancelAttempt()
+		case <-attemptCtx.Done():
+		case <-sigCh:
+			cancelAttempt()
+		}
+	}()
+	return intakeCtx, attemptCtx, func() {
+		signal.Stop(sigCh)
+		cancelIntake()
+		cancelAttempt()
+		<-done
 	}
 }

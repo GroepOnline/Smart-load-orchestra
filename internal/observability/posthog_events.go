@@ -242,7 +242,7 @@ func (e *PostHogExporter) run() {
 		if err != nil {
 			continue
 		}
-		postJSON(e.ctx, e.timeout, e.client, e.endpoint, nil, payload)
+		_, _ = postJSON(e.ctx, e.timeout, e.client, e.endpoint, nil, payload)
 	}
 }
 

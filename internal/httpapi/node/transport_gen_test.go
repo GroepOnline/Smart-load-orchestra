@@ -1195,4 +1195,16 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !RuntimeSecretDeliveryFile.Valid() {
 		t.Errorf("RuntimeSecretDeliveryFile should be valid")
 	}
+	if TriggerContextSource("m0-invalid").Valid() {
+		t.Errorf("invalid TriggerContextSource should be rejected")
+	}
+	if !InternalEvent.Valid() {
+		t.Errorf("InternalEvent should be valid")
+	}
+	if !Schedule.Valid() {
+		t.Errorf("Schedule should be valid")
+	}
+	if !Webhook.Valid() {
+		t.Errorf("Webhook should be valid")
+	}
 }

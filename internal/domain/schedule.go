@@ -30,17 +30,18 @@ func (p ScheduleOverlapPolicy) Valid() bool {
 // ScheduleJobTemplate holds the immutable job creation parameters stamped onto
 // each Job admitted by a Schedule or EventTrigger.
 type ScheduleJobTemplate struct {
-	TenantID          string      `json:"tenant_id"`
-	PoolID            string      `json:"pool_id"`
-	SourceID          string      `json:"source_id"`
-	ProfileID         string      `json:"profile_id"`
-	Priority          int64       `json:"priority"`
-	TrustTier         string      `json:"trust_tier"`
-	HandoffMode       HandoffMode `json:"handoff_mode"`
-	EstimatedUnits    int64       `json:"estimated_units"`
-	ResourcesOverride *Resources  `json:"resources_override,omitempty"`
-	BudgetID          *string     `json:"budget_id,omitempty"`
-	Impact            *JobImpact  `json:"impact,omitempty"`
+	TenantID               string                  `json:"tenant_id"`
+	PoolID                 string                  `json:"pool_id"`
+	SourceID               string                  `json:"source_id"`
+	ProfileID              string                  `json:"profile_id"`
+	Priority               int64                   `json:"priority"`
+	TrustTier              string                  `json:"trust_tier"`
+	HandoffMode            HandoffMode             `json:"handoff_mode"`
+	EstimatedUnits         int64                   `json:"estimated_units"`
+	ResourcesOverride      *Resources              `json:"resources_override,omitempty"`
+	BudgetID               *string                 `json:"budget_id,omitempty"`
+	Impact                 *JobImpact              `json:"impact,omitempty"`
+	TriggerContextBindings *TriggerContextBindings `json:"trigger_context_bindings,omitempty"`
 }
 
 // IsZero reports whether every field of ScheduleJobTemplate is unset.
@@ -55,7 +56,8 @@ func (t ScheduleJobTemplate) IsZero() bool {
 		t.EstimatedUnits == 0 &&
 		t.ResourcesOverride == nil &&
 		t.BudgetID == nil &&
-		t.Impact == nil
+		t.Impact == nil &&
+		t.TriggerContextBindings == nil
 }
 
 // Validate checks every ScheduleJobTemplate field against domain invariants.
@@ -96,7 +98,10 @@ func validateScheduleJobTemplate(kind EntityKind, prefix string, t *ScheduleJobT
 	if err := checkOptRef(kind, prefix+".budget_id", t.BudgetID, KindBudget); err != nil {
 		return err
 	}
-	return validateScheduleJobTemplateImpact(kind, prefix, t.Impact)
+	if err := validateScheduleJobTemplateImpact(kind, prefix, t.Impact); err != nil {
+		return err
+	}
+	return t.TriggerContextBindings.Validate(kind, prefix+".trigger_context_bindings")
 }
 
 func validateScheduleJobTemplateImpact(kind EntityKind, prefix string, impact *JobImpact) error {

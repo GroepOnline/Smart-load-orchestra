@@ -18,6 +18,8 @@ import (
 	"time"
 
 	githubbridge "github.com/GroepOnline/Smart-load-orchestra/internal/github"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
+	"github.com/GroepOnline/Smart-load-orchestra/pkg/httpclient"
 )
 
 const (
@@ -337,31 +339,17 @@ func CmdPollDiscovery(args []string, stdout, stderr io.Writer) int {
 		bridgecontrol.Warn(stderr, "chef-bridge poll-discovery: configure control client: %v\n", err)
 		return 1
 	}
-	runner := func(ctx context.Context) (dispatchDiscoveryReport, int, error) {
-		discoveryCtx, discoveryCancel := context.WithTimeout(ctx, opts.discoveryTimeout)
-		report, err := executeDiscoveryCommand(discoveryCtx, opts.discoveryCommand)
-		discoveryCancel()
-		if err != nil {
-			return dispatchDiscoveryReport{}, 1, errors.New(bridgecontrol.Redact(err.Error(), string(token)))
-		}
-		admissionCtx, admissionCancel := context.WithTimeout(ctx, opts.controlTimeout)
-		reconciliation, reconciliationErr := reconcileDiscoveryPullRequestJobs(admissionCtx, "poll-discovery", report, opts.target, client, stderr)
-		if reconciliationErr != nil {
-			admissionCancel()
-			out := dispatchDiscoveryReport{
-				Kind:                "chef.bridge.discovery_admission",
-				SchemaVersion:       "1.0",
-				DiscoveryObservedAt: report.ObservedAt,
-				Items:               []discoveryAdmissionItem{},
-				Reconciliation:      &reconciliation,
-			}
-			return out, 1, nil //nolint:nilerr // reconciliation failure is returned in structured report
-		}
-		out, admissionCode := executeDiscoveryAdmissions(admissionCtx, policy, report, resolver, classifier, inventory, opts.target, client, stderr)
-		admissionCancel()
-		out.Reconciliation = &reconciliation
-		return out, admissionCode, nil
+	obsRuntime, err := observability.NewRuntimeFromEnv("bridge", bridgecontrol.Version(), "", stderr)
+	if err != nil {
+		bridgecontrol.Warn(stderr, "chef-bridge poll-discovery: observability: %v\n", err)
+		return 1
 	}
+	defer func() {
+		drainCtx, drainCancel := context.WithTimeout(context.Background(), opts.controlTimeout)
+		_ = obsRuntime.Shutdown(drainCtx)
+		drainCancel()
+	}()
+	runner := newPollDiscoveryRunner(opts, policy, resolver, classifier, inventory, client, token, obsRuntime, stderr)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return runDiscoveryPollLoop(ctx, discoveryPollConfig{
@@ -371,4 +359,60 @@ func CmdPollDiscovery(args []string, stdout, stderr io.Writer) int {
 		now:                    clock.Now,
 		wait:                   waitDiscoveryPollInterval,
 	}, runner, stdout)
+}
+
+func newPollDiscoveryRunner(
+	opts pollDiscoveryOptions,
+	policy *bridgepolicy.CanaryPolicy,
+	resolver bridgepolicy.CommitTreeResolver,
+	classifier bridgeworkflow.WorkflowClassifier,
+	inventory *bridgepolicy.DirectRouteInventory,
+	client *httpclient.Client,
+	token []byte,
+	obsRuntime *observability.Runtime,
+	stderr io.Writer,
+) discoveryPollCycleRunner {
+	return func(ctx context.Context) (dispatchDiscoveryReport, int, error) {
+		cycleCtx, finishSpan := obsRuntime.StartSpan(ctx, "bridge.poll_discovery")
+		var out dispatchDiscoveryReport
+		admissionCode := 0
+		runErr := observability.RunWorkerErr(cycleCtx, obsRuntime.Tracker, obsRuntime.Logger, "bridge_poll_discovery", func(workerCtx context.Context) error {
+			discoveryCtx, discoveryCancel := context.WithTimeout(workerCtx, opts.discoveryTimeout)
+			report, err := executeDiscoveryCommand(discoveryCtx, opts.discoveryCommand)
+			discoveryCancel()
+			if err != nil {
+				observability.AddBreadcrumb(workerCtx, "bridge.discovery", "discovery command failed", nil)
+				return errors.New(bridgecontrol.Redact(err.Error(), string(token)))
+			}
+			admissionCtx, admissionCancel := context.WithTimeout(workerCtx, opts.controlTimeout)
+			reconciliation, reconciliationErr := reconcileDiscoveryPullRequestJobs(admissionCtx, "poll-discovery", report, opts.target, client, stderr)
+			if reconciliationErr != nil {
+				admissionCancel()
+				observability.AddBreadcrumb(workerCtx, "bridge.discovery", "reconciliation failed", nil)
+				observability.CaptureError(workerCtx, reconciliationErr)
+				out = dispatchDiscoveryReport{
+					Kind:                "chef.bridge.discovery_admission",
+					SchemaVersion:       "1.0",
+					DiscoveryObservedAt: report.ObservedAt,
+					Items:               []discoveryAdmissionItem{},
+					Reconciliation:      &reconciliation,
+				}
+				admissionCode = 1
+				return nil
+			}
+			out, admissionCode = executeDiscoveryAdmissions(admissionCtx, policy, report, resolver, classifier, inventory, opts.target, client, stderr)
+			admissionCancel()
+			out.Reconciliation = &reconciliation
+			return nil
+		})
+		if runErr != nil || admissionCode != 0 {
+			finishSpan(500)
+		} else {
+			finishSpan(200)
+		}
+		if runErr != nil {
+			return dispatchDiscoveryReport{}, 1, runErr
+		}
+		return out, admissionCode, nil
+	}
 }

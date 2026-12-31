@@ -13,26 +13,28 @@ const MaxWorkflowSteps = 64
 // WorkflowStepDependency declares an intra-workflow dependency edge targeting
 // another step's local step_id.
 type WorkflowStepDependency struct {
-	StepID       string `json:"step_id"`
-	AllowFailure bool   `json:"allow_failure,omitempty"`
+	StepID         string          `json:"step_id"`
+	AllowFailure   bool            `json:"allow_failure,omitempty"`
+	ArtifactInputs []ArtifactInput `json:"artifact_inputs,omitempty"`
 }
 
 // WorkflowStepTemplate defines one named DAG node inside a WorkflowTemplate.
 type WorkflowStepTemplate struct {
-	StepID            string                   `json:"step_id"`
-	Kind              JobKind                  `json:"kind,omitempty"`
-	TenantID          string                   `json:"tenant_id"`
-	PoolID            string                   `json:"pool_id,omitempty"`
-	SourceID          string                   `json:"source_id,omitempty"`
-	ProfileID         string                   `json:"profile_id,omitempty"`
-	Priority          int64                    `json:"priority"`
-	TrustTier         string                   `json:"trust_tier"`
-	HandoffMode       HandoffMode              `json:"handoff_mode,omitempty"`
-	EstimatedUnits    int64                    `json:"estimated_units,omitempty"`
-	ResourcesOverride *Resources               `json:"resources_override,omitempty"`
-	BudgetID          *string                  `json:"budget_id,omitempty"`
-	DependsOn         []WorkflowStepDependency `json:"depends_on,omitempty"`
-	Impact            *JobImpact               `json:"impact,omitempty"`
+	StepID                 string                   `json:"step_id"`
+	Kind                   JobKind                  `json:"kind,omitempty"`
+	TenantID               string                   `json:"tenant_id"`
+	PoolID                 string                   `json:"pool_id,omitempty"`
+	SourceID               string                   `json:"source_id,omitempty"`
+	ProfileID              string                   `json:"profile_id,omitempty"`
+	Priority               int64                    `json:"priority"`
+	TrustTier              string                   `json:"trust_tier"`
+	HandoffMode            HandoffMode              `json:"handoff_mode,omitempty"`
+	EstimatedUnits         int64                    `json:"estimated_units,omitempty"`
+	ResourcesOverride      *Resources               `json:"resources_override,omitempty"`
+	BudgetID               *string                  `json:"budget_id,omitempty"`
+	DependsOn              []WorkflowStepDependency `json:"depends_on,omitempty"`
+	Impact                 *JobImpact               `json:"impact,omitempty"`
+	TriggerContextBindings *TriggerContextBindings  `json:"trigger_context_bindings,omitempty"`
 }
 
 // IsApprovalGate reports whether s declares a runner-less manual approval gate step.
@@ -43,17 +45,18 @@ func (s WorkflowStepTemplate) IsApprovalGate() bool {
 // JobTemplate returns the ScheduleJobTemplate projection of this workflow step.
 func (s WorkflowStepTemplate) JobTemplate() ScheduleJobTemplate {
 	return ScheduleJobTemplate{
-		TenantID:          s.TenantID,
-		PoolID:            s.PoolID,
-		SourceID:          s.SourceID,
-		ProfileID:         s.ProfileID,
-		Priority:          s.Priority,
-		TrustTier:         s.TrustTier,
-		HandoffMode:       s.HandoffMode,
-		EstimatedUnits:    s.EstimatedUnits,
-		ResourcesOverride: s.ResourcesOverride,
-		BudgetID:          s.BudgetID,
-		Impact:            s.Impact,
+		TenantID:               s.TenantID,
+		PoolID:                 s.PoolID,
+		SourceID:               s.SourceID,
+		ProfileID:              s.ProfileID,
+		Priority:               s.Priority,
+		TrustTier:              s.TrustTier,
+		HandoffMode:            s.HandoffMode,
+		EstimatedUnits:         s.EstimatedUnits,
+		ResourcesOverride:      s.ResourcesOverride,
+		BudgetID:               s.BudgetID,
+		Impact:                 s.Impact,
+		TriggerContextBindings: s.TriggerContextBindings,
 	}
 }
 
@@ -152,6 +155,9 @@ func validateApprovalGateStepRunnerless(kind EntityKind, prefix string, step *Wo
 	if step.Impact != nil {
 		return invalid(kind, prefix+".impact", "must be omitted for approval_gate steps")
 	}
+	if step.TriggerContextBindings != nil {
+		return invalid(kind, prefix+".trigger_context_bindings", "must be omitted for approval_gate steps")
+	}
 	return nil
 }
 
@@ -171,6 +177,9 @@ func validateWorkflowDependencies(kind EntityKind, steps []WorkflowStepTemplate,
 				return invalid(kind, fmt.Sprintf("%s[%d].step_id", prefix, j), fmt.Sprintf("duplicate dependency on step_id %q", dep.StepID))
 			}
 			seenDeps[dep.StepID] = struct{}{}
+			if err := validateJobDependencyArtifactInputs(kind, fmt.Sprintf("%s[%d].artifact_inputs", prefix, j), dep.ArtifactInputs); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
