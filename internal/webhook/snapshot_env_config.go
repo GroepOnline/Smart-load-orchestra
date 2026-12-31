@@ -62,7 +62,19 @@ func parseSnapshotHeaderMapEnv(envName, raw string) (map[string]string, error) {
 		if len(parsed) == 0 {
 			return nil, fmt.Errorf("%s must not be an empty object", envName)
 		}
-		return parsed, nil
+		out := make(map[string]string, len(parsed))
+		for rawName, rawVal := range parsed {
+			name := strings.TrimSpace(rawName)
+			val := strings.TrimSpace(rawVal)
+			if name == "" || val == "" {
+				return nil, fmt.Errorf("%s entry must have non-empty header name and value", envName)
+			}
+			if _, dup := out[name]; dup {
+				return nil, fmt.Errorf("%s contains duplicate header %q", envName, name)
+			}
+			out[name] = val
+		}
+		return out, nil
 	}
 	parts := strings.Split(raw, ",")
 	out := make(map[string]string, len(parts))

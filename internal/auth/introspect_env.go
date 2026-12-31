@@ -32,9 +32,14 @@ func ReadIntrospectAuthConfigFromEnv() (IntrospectAuthEnv, error) {
 		KeyID:             strings.TrimSpace(os.Getenv("CHEF_AUTH_INTROSPECT_KEY_ID")),
 		AssertionAudience: strings.TrimSpace(os.Getenv("CHEF_AUTH_INTROSPECT_ASSERTION_AUDIENCE")),
 	}
-	if secret := strings.TrimRight(os.Getenv("CHEF_AUTH_INTROSPECT_CLIENT_SECRET"), " \t\r\n"); secret != "" {
+	secret := strings.TrimRight(os.Getenv("CHEF_AUTH_INTROSPECT_CLIENT_SECRET"), " \t\r\n")
+	file := strings.TrimSpace(os.Getenv("CHEF_AUTH_INTROSPECT_CLIENT_SECRET_FILE"))
+	if secret != "" && file != "" {
+		return IntrospectAuthEnv{}, fmt.Errorf("control plane: set only one of CHEF_AUTH_INTROSPECT_CLIENT_SECRET or CHEF_AUTH_INTROSPECT_CLIENT_SECRET_FILE")
+	}
+	if secret != "" {
 		cfg.ClientSecret = secret
-	} else if file := strings.TrimSpace(os.Getenv("CHEF_AUTH_INTROSPECT_CLIENT_SECRET_FILE")); file != "" {
+	} else if file != "" {
 		raw, readErr := readIntrospectSecretFileChecked("CHEF_AUTH_INTROSPECT_CLIENT_SECRET_FILE", file)
 		if readErr != nil {
 			return IntrospectAuthEnv{}, fmt.Errorf("control plane: %w", readErr)

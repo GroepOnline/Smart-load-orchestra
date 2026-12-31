@@ -1,10 +1,12 @@
 package webhook
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -77,7 +79,12 @@ func flattenEventPayload(eventID, eventType string, raw []byte) map[string]strin
 		"event.type": eventType,
 	}
 	var doc map[string]any
-	if len(raw) == 0 || json.Unmarshal(raw, &doc) != nil {
+	if len(raw) == 0 {
+		return out
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&doc); err != nil {
 		return out
 	}
 	if id, ok := doc["id"].(string); ok && id != "" {
@@ -94,7 +101,7 @@ func flattenEventPayload(eventID, eventType string, raw []byte) map[string]strin
 		}
 	}
 	for k, v := range doc {
-		if k == "data" {
+		if k == "data" || k == "id" || k == "type" {
 			continue
 		}
 		if s, ok := stringifyScalar(v); ok {
@@ -113,8 +120,10 @@ func stringifyScalar(v any) (string, bool) {
 			return "true", true
 		}
 		return "false", true
+	case json.Number:
+		return val.String(), true
 	case float64:
-		return fmt.Sprintf("%g", val), true
+		return strconv.FormatFloat(val, 'f', -1, 64), true
 	default:
 		return "", false
 	}

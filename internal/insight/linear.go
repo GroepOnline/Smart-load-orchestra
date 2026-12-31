@@ -21,10 +21,11 @@ const (
     }
   }
 }`
-	linearIssueCommentsQuery = `query($issueId: String!) {
+	linearIssueCommentsQuery = `query($issueId: String!, $after: String) {
   issue(id: $issueId) {
-    comments(first: 100) {
+    comments(first: 100, after: $after) {
       nodes { body }
+      pageInfo { hasNextPage endCursor }
     }
   }
 }`
@@ -152,26 +153,40 @@ func (t *LinearTracker) ListComments(ctx context.Context, number int) ([]string,
 	if err != nil {
 		return nil, err
 	}
-	var resp struct {
-		Issue *struct {
-			Comments struct {
-				Nodes []struct {
-					Body string `json:"body"`
-				} `json:"nodes"`
-			} `json:"comments"`
-		} `json:"issue"`
+	var (
+		bodies []string
+		after  any
+	)
+	for page := 1; page <= defaultIssuePageLimit; page++ {
+		var resp struct {
+			Issue *struct {
+				Comments struct {
+					Nodes []struct {
+						Body string `json:"body"`
+					} `json:"nodes"`
+					PageInfo struct {
+						HasNextPage bool   `json:"hasNextPage"`
+						EndCursor   string `json:"endCursor"`
+					} `json:"pageInfo"`
+				} `json:"comments"`
+			} `json:"issue"`
+		}
+		vars := map[string]any{"issueId": issueID, "after": after}
+		if err := t.graphql(ctx, linearIssueCommentsQuery, vars, &resp); err != nil {
+			return nil, err
+		}
+		if resp.Issue == nil {
+			return nil, fmt.Errorf("linear tracker: issue #%d not found", number)
+		}
+		for _, c := range resp.Issue.Comments.Nodes {
+			bodies = append(bodies, c.Body)
+		}
+		if !resp.Issue.Comments.PageInfo.HasNextPage || resp.Issue.Comments.PageInfo.EndCursor == "" {
+			return bodies, nil
+		}
+		after = resp.Issue.Comments.PageInfo.EndCursor
 	}
-	if err := t.graphql(ctx, linearIssueCommentsQuery, map[string]any{"issueId": issueID}, &resp); err != nil {
-		return nil, err
-	}
-	if resp.Issue == nil {
-		return nil, fmt.Errorf("linear tracker: issue #%d not found", number)
-	}
-	bodies := make([]string, 0, len(resp.Issue.Comments.Nodes))
-	for _, c := range resp.Issue.Comments.Nodes {
-		bodies = append(bodies, c.Body)
-	}
-	return bodies, nil
+	return nil, errors.New("linear tracker: issue comments exceed pagination limit")
 }
 
 // CreateIssue opens an issue in the configured Linear team and returns its number.

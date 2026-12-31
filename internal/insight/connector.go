@@ -157,6 +157,7 @@ func LoadConnectorConfig(path string, ov ConnectorOverrides) (ConnectorConfig, e
 	if err != nil {
 		return cfg, err
 	}
+	cfg.Kind = ConnectorKind(strings.ToLower(strings.TrimSpace(string(cfg.Kind))))
 	if ov.Explicit["tracker"] || cfg.Kind == "" {
 		cfg.Kind = ConnectorKind(strings.ToLower(strings.TrimSpace(ov.Kind)))
 	}
@@ -165,6 +166,9 @@ func LoadConnectorConfig(path string, ov ConnectorOverrides) (ConnectorConfig, e
 	}
 	if ov.Explicit["token-env"] || (cfg.TokenEnv == "" && cfg.TokenFile == "" && cfg.Kind == ConnectorGitHub) {
 		cfg.TokenEnv = ov.TokenEnv
+		if ov.Explicit["token-env"] && !ov.Explicit["token-file"] {
+			cfg.TokenFile = ""
+		}
 	}
 	if ov.Explicit["token-file"] {
 		cfg.TokenFile = ov.TokenFile

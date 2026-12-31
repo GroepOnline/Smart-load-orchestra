@@ -58,3 +58,15 @@ func TestReadIntrospectAuthConfigFromEnvRejectsBothKeySources(t *testing.T) {
 		t.Fatal("expected error when both PRIVATE_KEY_FILE and PRIVATE_KEY_PEM are set")
 	}
 }
+
+func TestReadIntrospectAuthConfigFromEnvRejectsBothClientSecretSources(t *testing.T) {
+	secretPath := filepath.Join(t.TempDir(), "introspect-secret")
+	if err := os.WriteFile(secretPath, []byte("file-secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CHEF_AUTH_INTROSPECT_CLIENT_SECRET", "inline-secret")
+	t.Setenv("CHEF_AUTH_INTROSPECT_CLIENT_SECRET_FILE", secretPath)
+	if _, err := auth.ReadIntrospectAuthConfigFromEnv(); err == nil {
+		t.Fatal("expected error when both CLIENT_SECRET and CLIENT_SECRET_FILE are set")
+	}
+}

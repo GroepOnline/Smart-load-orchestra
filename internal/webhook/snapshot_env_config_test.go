@@ -74,13 +74,16 @@ func TestLoadSnapshotPushHeadersFromEnvErrors(t *testing.T) {
 	}{
 		{name: "invalid_json", headers: "{bad", wantSubstr: "invalid CHEF_STATUS_PUSH_HEADERS JSON"},
 		{name: "empty_json", headers: "{}", wantSubstr: "must not be an empty object"},
+		{name: "json_empty_name", headers: `{"":"val"}`, wantSubstr: "non-empty header name and value"},
+		{name: "json_empty_value", headers: `{"X-A":"   "}`, wantSubstr: "non-empty header name and value"},
+		{name: "json_duplicate_trimmed", headers: `{"X-A":"1"," X-A ":"2"}`, wantSubstr: "duplicate header"},
 		{name: "empty_csv_entry", headers: "X-A=1,", wantSubstr: "empty header entry"},
 		{name: "missing_equals", headers: "X-NoEquals", wantSubstr: "Header=Value format"},
 		{name: "empty_name", headers: "=val", wantSubstr: "non-empty header name and value"},
 		{name: "empty_value", headers: "X-A=", wantSubstr: "non-empty header name and value"},
 		{name: "duplicate_header", headers: "X-A=1,X-A=2", wantSubstr: "duplicate header"},
 		{name: "invalid_files_map", headerFiles: "{bad", wantSubstr: "invalid CHEF_STATUS_PUSH_HEADER_FILES JSON"},
-		{name: "blank_file_path", headerFiles: `{"X-Sec":"   "}`, wantSubstr: "must not be blank"},
+		{name: "blank_file_path", headerFiles: `{"X-Sec":"   "}`, wantSubstr: "non-empty header name and value"},
 		{name: "traversal_path", headerFiles: "X-Sec=../secret", wantSubstr: "path traversal"},
 		{name: "missing_file", headerFiles: "X-Sec=" + filepath.Join(dir, "does-not-exist"), wantSubstr: "read CHEF_STATUS_PUSH_HEADER_FILES[X-Sec]"},
 		{name: "directory_not_file", headerFiles: "X-Sec=" + dir, wantSubstr: "regular file"},
@@ -100,6 +103,9 @@ func TestLoadSnapshotPushHeadersFromEnvErrors(t *testing.T) {
 		})
 	}
 
+	if _, err := readSnapshotSecretFileChecked("TEST_ENV", "   "); err == nil || !strings.Contains(err.Error(), "must not be blank") {
+		t.Fatalf("expected blank path error, got %v", err)
+	}
 	if _, err := readSnapshotSecretFileChecked("TEST_ENV", "bad\x00path"); err == nil || !strings.Contains(err.Error(), "NUL byte") {
 		t.Fatalf("expected NUL path error, got %v", err)
 	}

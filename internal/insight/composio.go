@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -33,6 +34,7 @@ type ComposioTracker struct {
 	mu         sync.Mutex
 	nextNumber int
 	idByNumber map[int]string
+	numberByID map[string]int
 }
 
 // NewComposioTracker constructs a dynamic Composio action tracker connector.
@@ -84,6 +86,7 @@ func NewComposioTracker(cfg ConnectorConfig) (*ComposioTracker, error) {
 		targetParams:       targetParams,
 		maxResponseBytes:   defaultResponseBytes,
 		idByNumber:         make(map[int]string),
+		numberByID:         make(map[string]int),
 	}, nil
 }
 
@@ -177,12 +180,28 @@ func (t *ComposioTracker) CreateComment(ctx context.Context, number int, body st
 	input["issue_id"] = issueID
 	input["body"] = body
 	var data struct {
-		ID string `json:"id"`
+		ID json.RawMessage `json:"id"`
 	}
 	if err := t.execute(ctx, t.commentAction, input, &data); err != nil {
 		return 0, err
 	}
-	return 1, nil
+	return parseComposioCommentID(data.ID), nil
+}
+
+func parseComposioCommentID(raw json.RawMessage) int64 {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return 1
+	}
+	var str string
+	if err := json.Unmarshal(raw, &str); err == nil {
+		trimmed = strings.TrimSpace(str)
+	}
+	if parsed, err := strconv.ParseInt(trimmed, 10, 64); err == nil && parsed > 0 {
+		return parsed
+	}
+	// Non-numeric opaque comment IDs (e.g. UUIDs) use sentinel 1 to satisfy IssueTracker's int64 return type.
+	return 1
 }
 
 func (t *ComposioTracker) baseInput() map[string]any {
@@ -192,20 +211,23 @@ func (t *ComposioTracker) baseInput() map[string]any {
 }
 
 func (t *ComposioTracker) registerLocked(number int, id string) int {
-	if number > 0 {
-		if existing, ok := t.idByNumber[number]; !ok || existing == id {
-			t.idByNumber[number] = id
-			if number > t.nextNumber {
-				t.nextNumber = number
-			}
-			return number
+	if existingNum, ok := t.numberByID[id]; ok {
+		return existingNum
+	}
+	if number > 0 && t.idByNumber[number] == "" {
+		t.idByNumber[number] = id
+		t.numberByID[id] = number
+		if number > t.nextNumber {
+			t.nextNumber = number
 		}
+		return number
 	}
 	t.nextNumber++
 	for t.idByNumber[t.nextNumber] != "" {
 		t.nextNumber++
 	}
 	t.idByNumber[t.nextNumber] = id
+	t.numberByID[id] = t.nextNumber
 	return t.nextNumber
 }
 

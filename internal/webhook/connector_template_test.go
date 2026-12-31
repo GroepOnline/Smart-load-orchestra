@@ -107,14 +107,17 @@ func TestConnectorTemplateHelpers(t *testing.T) {
 		t.Fatalf("expected valid json preserved, got %s", got)
 	}
 
-	fields := flattenEventPayload("evt_2", "job.done", []byte(`{"id":"evt_2","type":"job.done","ok":true,"fail":false,"count":42,"nested":{"x":1},"data":{"retries":3,"active":true}}`))
-	if fields["event.ok"] != "true" || fields["event.fail"] != "false" || fields["event.count"] != "42" {
+	fields := flattenEventPayload("evt_2", "job.done", []byte(`{"id":"","type":"","ok":true,"fail":false,"count":1500000,"nested":{"x":1},"data":{"retries":3,"active":true,"bytes":1000000000}}`))
+	if fields["event.id"] != "evt_2" || fields["event.type"] != "job.done" {
+		t.Fatalf("expected empty payload id/type not to overwrite delivery metadata, got %+v", fields)
+	}
+	if fields["event.ok"] != "true" || fields["event.fail"] != "false" || fields["event.count"] != "1500000" {
 		t.Fatalf("unexpected flattened scalars: %+v", fields)
 	}
 	if _, exists := fields["event.nested"]; exists {
 		t.Fatalf("expected non-scalar nested object skipped: %+v", fields)
 	}
-	if fields["data.retries"] != "3" || fields["data.active"] != "true" {
+	if fields["data.retries"] != "3" || fields["data.active"] != "true" || fields["data.bytes"] != "1000000000" {
 		t.Fatalf("unexpected flattened data scalars: %+v", fields)
 	}
 	if got := renderTemplateString("unclosed {{data.retries", fields); got != "unclosed {{data.retries" {
