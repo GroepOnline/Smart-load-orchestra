@@ -18,7 +18,6 @@ const (
 	corsAllowMethods  = "POST, OPTIONS"
 	corsAllowHeaders  = "Accept, Authorization, Content-Type, DPoP, MCP-Protocol-Version, Mcp-Session-Id"
 	corsExposeHeaders = "WWW-Authenticate, DPoP-Nonce, Mcp-Session-Id, Retry-After"
-	corsPreflightVary = "Origin, Access-Control-Request-Method, Access-Control-Request-Headers"
 )
 
 // CORSConfig configures fail-closed cross-origin browser access for /mcp.
@@ -59,7 +58,13 @@ func NormalizeCORSOrigin(raw string, allowWildcard bool) (string, error) {
 	if err := validateCORSOriginURL(raw, parsed); err != nil {
 		return "", err
 	}
-	return strings.ToLower(parsed.Scheme) + "://" + strings.ToLower(parsed.Host), nil
+	scheme := strings.ToLower(parsed.Scheme)
+	host := strings.ToLower(parsed.Host)
+	port := parsed.Port()
+	if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
+		host = strings.TrimSuffix(host, ":"+port)
+	}
+	return scheme + "://" + host, nil
 }
 
 func validateCORSOriginURL(raw string, parsed *url.URL) error {
@@ -185,7 +190,7 @@ func (p corsPolicy) applyResponseHeaders(w http.ResponseWriter, r *http.Request)
 	}
 	headers := w.Header()
 	headers.Set("Access-Control-Allow-Origin", matched)
-	headers.Set("Vary", "Origin")
+	appendVary(headers, "Origin")
 	headers.Set("Access-Control-Expose-Headers", corsExposeHeaders)
 }
 
@@ -193,7 +198,7 @@ func (p corsPolicy) handlePreflight(w http.ResponseWriter, r *http.Request) {
 	headers := w.Header()
 	matched, ok := p.matchOrigin(r)
 	if !ok {
-		headers.Set("Vary", "Origin")
+		appendVary(headers, "Origin")
 		problem.WriteForRequest(w, r, problem.Problem{
 			Status: http.StatusForbidden,
 			Title:  http.StatusText(http.StatusForbidden),
@@ -203,10 +208,39 @@ func (p corsPolicy) handlePreflight(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	headers.Set("Access-Control-Allow-Origin", matched)
-	headers.Set("Vary", corsPreflightVary)
+	appendVary(headers, "Origin", "Access-Control-Request-Method", "Access-Control-Request-Headers")
 	headers.Set("Access-Control-Allow-Methods", corsAllowMethods)
 	headers.Set("Access-Control-Allow-Headers", corsAllowHeaders)
 	headers.Set("Access-Control-Max-Age", strconv.Itoa(p.maxAgeSeconds))
 	headers.Set("Allow", corsAllowMethods)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func appendVary(headers http.Header, tokens ...string) {
+	existing := headers.Values("Vary")
+	seen := make(map[string]struct{}, len(existing)+len(tokens))
+	merged := make([]string, 0, len(existing)+len(tokens))
+	addTokens := func(raw string) {
+		for part := range strings.SplitSeq(raw, ",") {
+			token := strings.TrimSpace(part)
+			if token == "" {
+				continue
+			}
+			key := strings.ToLower(token)
+			if _, dup := seen[key]; dup {
+				continue
+			}
+			seen[key] = struct{}{}
+			merged = append(merged, token)
+		}
+	}
+	for _, val := range existing {
+		addTokens(val)
+	}
+	for _, token := range tokens {
+		addTokens(token)
+	}
+	if len(merged) > 0 {
+		headers.Set("Vary", strings.Join(merged, ", "))
+	}
 }

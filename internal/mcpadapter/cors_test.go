@@ -1,6 +1,8 @@
 package mcpadapter
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -13,6 +15,13 @@ func TestNormalizeCORSOrigin(t *testing.T) {
 		want          string
 	}{
 		{raw: "https://inspector.example.com", want: "https://inspector.example.com"},
+		{raw: "https://inspector.example.com:443", want: "https://inspector.example.com"},
+		{raw: "HTTPS://Inspector.Example.COM:443", want: "https://inspector.example.com"},
+		{raw: "http://example.com:80", want: "http://example.com"},
+		{raw: "http://[::1]:80", want: "http://[::1]"},
+		{raw: "https://[::1]:443", want: "https://[::1]"},
+		{raw: "https://example.com:80", want: "https://example.com:80"},
+		{raw: "http://example.com:443", want: "http://example.com:443"},
 		{raw: "  HTTPS://App.Example.COM:8443  ", want: "https://app.example.com:8443"},
 		{raw: "http://localhost:6274", want: "http://localhost:6274"},
 		{raw: "http://127.0.0.1:3000", want: "http://127.0.0.1:3000"},
@@ -133,4 +142,93 @@ func TestResolveCORSConfigFromEnv(t *testing.T) {
 	if _, err := ResolveCORSConfigFromEnv(CORSConfig{MaxAgeSeconds: -1}, "TEST_MCP_CORS_ORIGINS"); err == nil {
 		t.Fatal("invalid base config = nil error")
 	}
+}
+
+func TestCORSPolicyMatchesExplicitDefaultPorts(t *testing.T) {
+	policy, err := newCORSPolicy(CORSConfig{
+		AllowedOrigins: []string{
+			"https://inspector.example.com:443",
+			"http://local.example.test:80",
+		},
+	})
+	if err != nil {
+		t.Fatalf("newCORSPolicy: %v", err)
+	}
+
+	cases := []struct {
+		origin string
+		want   string
+	}{
+		{origin: "https://inspector.example.com", want: "https://inspector.example.com"},
+		{origin: "https://inspector.example.com:443", want: "https://inspector.example.com"},
+		{origin: "http://local.example.test", want: "http://local.example.test"},
+		{origin: "http://local.example.test:80", want: "http://local.example.test"},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequest(http.MethodPost, "https://orchestra.chefgroep.online/mcp", nil)
+		req.Header.Set("Origin", tc.origin)
+		got, ok := policy.matchOrigin(req)
+		if !ok || got != tc.want {
+			t.Fatalf("matchOrigin(%q) = (%q, %v), want (%q, true)", tc.origin, got, ok, tc.want)
+		}
+	}
+}
+
+func TestCORSPolicyPreservesExistingVaryHeaders(t *testing.T) {
+	policy, err := newCORSPolicy(CORSConfig{
+		AllowedOrigins: []string{"https://inspector.example.com"},
+		MaxAgeSeconds:  300,
+	})
+	if err != nil {
+		t.Fatalf("newCORSPolicy: %v", err)
+	}
+
+	t.Run("applyResponseHeaders preserves earlier Vary values without duplicates", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		rec.Header().Add("Vary", "Accept-Encoding")
+		rec.Header().Add("Vary", "Authorization")
+		req := httptest.NewRequest(http.MethodPost, "https://orchestra.chefgroep.online/mcp", nil)
+		req.Header.Set("Origin", "https://inspector.example.com")
+
+		policy.applyResponseHeaders(rec, req)
+
+		want := "Accept-Encoding, Authorization, Origin"
+		if got := rec.Header().Get("Vary"); got != want {
+			t.Fatalf("Vary = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("allowed preflight preserves earlier Vary values without duplicating Origin", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		rec.Header().Set("Vary", "Accept-Encoding, Origin")
+		req := httptest.NewRequest(http.MethodOptions, "https://orchestra.chefgroep.online/mcp", nil)
+		req.Header.Set("Origin", "https://inspector.example.com")
+
+		policy.handlePreflight(rec, req)
+
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("status = %d, want 204", rec.Code)
+		}
+		want := "Accept-Encoding, Origin, Access-Control-Request-Method, Access-Control-Request-Headers"
+		if got := rec.Header().Get("Vary"); got != want {
+			t.Fatalf("Vary = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("rejected preflight preserves earlier Vary values", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		rec.Header().Set("Vary", "Accept-Encoding")
+		req := httptest.NewRequest(http.MethodOptions, "https://orchestra.chefgroep.online/mcp", nil)
+		req.Header.Set("Origin", "https://evil.example.com")
+
+		policy.handlePreflight(rec, req)
+
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("status = %d, want 403", rec.Code)
+		}
+		want := "Accept-Encoding, Origin"
+		if got := rec.Header().Get("Vary"); got != want {
+			t.Fatalf("Vary = %q, want %q", got, want)
+		}
+	})
 }
