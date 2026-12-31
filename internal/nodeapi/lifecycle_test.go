@@ -382,7 +382,7 @@ func TestCanonicalAttemptLifecycleMutationBoundaries(t *testing.T) {
 
 	newerCanonical := base
 	newerCanonical.State = domain.AttemptRunning
-	changed, err := canonicalAttemptLifecycleMutation(&newerCanonical, Attempt{ID: "att_boundary", State: domain.AttemptClaimed, claimedAtMs: 1, FenceToken: 1, LeaseExpiresAtMs: 100})
+	changed, err := canonicalAttemptLifecycleMutation(&newerCanonical, Attempt{ID: "att_boundary", State: domain.AttemptClaimed, attemptLeaseTimes: attemptLeaseTimes{claimedAtMs: 1}, FenceToken: 1, LeaseExpiresAtMs: 100})
 	if err != nil || changed {
 		t.Fatalf("stale claimed projection changed=%v err=%v, want no-op", changed, err)
 	}
@@ -392,7 +392,7 @@ func TestCanonicalAttemptLifecycleMutationBoundaries(t *testing.T) {
 
 	missingReconcile := base
 	missingReconcile.State = domain.AttemptClaimed
-	if _, err := canonicalAttemptLifecycleMutation(&missingReconcile, Attempt{ID: "att_boundary", State: domain.AttemptReconciling, claimedAtMs: 1}); err == nil || !strings.Contains(err.Error(), "reconciliation timestamp") {
+	if _, err := canonicalAttemptLifecycleMutation(&missingReconcile, Attempt{ID: "att_boundary", State: domain.AttemptReconciling, attemptLeaseTimes: attemptLeaseTimes{claimedAtMs: 1}}); err == nil || !strings.Contains(err.Error(), "reconciliation timestamp") {
 		t.Fatalf("missing reconciliation timestamp err=%v, want fail-closed evidence error", err)
 	}
 }

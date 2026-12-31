@@ -4,14 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/retention"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetryapi"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/workerlease"
 )
@@ -402,5 +405,57 @@ func startILBPolicyWorkers(workers *backgroundWorkerGroup, logger *slog.Logger, 
 		handlers.workerLeaseStore,
 		logger,
 		runWatchdog,
+	)
+	startILBAutoresearchWorker(workers, logger, handlers)
+}
+
+func startILBAutoresearchWorker(workers *backgroundWorkerGroup, logger *slog.Logger, handlers planeHandlers) {
+	svc := handlers.controlService
+	if svc == nil || workers == nil || !svc.ILBAutoresearchEnabled() {
+		return
+	}
+	var exporter controlsvc.ILBReplayExporter
+	if handlers.telemetryService != nil {
+		telemetrySvc := handlers.telemetryService
+		exporter = controlsvc.ILBReplayExporterFunc(func(ctx context.Context, w io.Writer, params controlsvc.ILBReplayExportParams) (int, error) {
+			summary, err := telemetrySvc.ExportReplayBundle(ctx, w, telemetryapi.ReplayExportFilter{
+				SinceMs:   params.SinceMs,
+				UntilMs:   params.UntilMs,
+				MaxEvents: params.MaxEvents,
+			})
+			return summary.Total, err
+		})
+	}
+	runAutoresearch := func(ctx context.Context) {
+		if handlers.controlMigration != nil {
+			if err := handlers.controlMigration.incompleteErr(); err != nil {
+				logger.Warn("ilb autoresearch deferred until legacy workflow concurrency migration completes", "error", err)
+				return
+			}
+		}
+		res, err := svc.RunILBAutoresearchPass(ctx, exporter)
+		if err != nil {
+			logger.Warn("ilb autoresearch pass failed", "error", err)
+			return
+		}
+		if res.Staged {
+			logger.Info("ilb autoresearch staged verified shadow policy",
+				"shadow_digest", res.ShadowDigest,
+				"exported_records", res.ExportedRecords,
+				"iterations", res.IterationsRun,
+				"baseline_score", res.BaselineScore,
+				"best_score", res.BestScore,
+			)
+		}
+	}
+	runLeasedPeriodicWorker(
+		workers,
+		"ilb_autoresearch",
+		workerlease.KeyControlILBAutoresearch,
+		svc.ILBAutoresearchInterval(),
+		handlers.workerLeaseWindow,
+		handlers.workerLeaseStore,
+		logger,
+		runAutoresearch,
 	)
 }

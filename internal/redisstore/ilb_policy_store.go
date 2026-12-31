@@ -32,8 +32,12 @@ func ILBPolicyIndexKey() string { return ilbPolicyIndexKey }
 func ILBPolicyRevisionChannel() string { return ilbPolicyRevChan }
 
 // ILBPolicyCountersKey returns the single-slot Valkey hash key partitioning
-// shadow/canary/active telemetry counters by policy digest.
-func ILBPolicyCountersKey(digest string) (string, error) {
+// shadow/canary/active telemetry counters by policy digest and rollout epoch.
+// Epoch 0 maps to the legacy digest-only key; positive epochs append :e<epoch>.
+func ILBPolicyCountersKey(digest string, epoch int64) (string, error) {
+	if epoch < 0 {
+		return "", fmt.Errorf("%w: invalid ILB policy epoch %d", ErrKey, epoch)
+	}
 	if digest == "" || len(digest) > ilbCounterMaxDigestLen {
 		return "", fmt.Errorf("%w: invalid ILB policy digest %q", ErrKey, digest)
 	}
@@ -43,7 +47,11 @@ func ILBPolicyCountersKey(digest string) (string, error) {
 			return "", fmt.Errorf("%w: invalid ILB policy digest %q", ErrKey, digest)
 		}
 	}
-	return ilbPolicyCountersPref + strings.ToLower(digest), nil
+	base := ilbPolicyCountersPref + strings.ToLower(digest)
+	if epoch == 0 {
+		return base, nil
+	}
+	return base + ":e" + strconv.FormatInt(epoch, 10), nil
 }
 
 type ilbPolicyStore struct{ store *EntityStore }
@@ -71,19 +79,20 @@ func (s *ilbPolicyStore) SaveILBPolicyState(ctx context.Context, payload json.Ra
 	return s.store.saveDoc(ctx, ILBPolicyStateKey(), ILBPolicyIndexKey(), "state", ifMatch, payload)
 }
 
-// IncrILBCounters increments digest-partitioned ILB telemetry counters in a
-// single best-effort pipeline within the {tenant:ctl-ilb-policy} slot.
-// It intentionally avoids MULTI/EXEC so acl_control stays least-privilege
-// without +multi/+exec; callers treat counter writes as best-effort and never retry.
-func (s *ilbPolicyStore) IncrILBCounters(ctx context.Context, digest string, deltas map[string]int64) error {
-	if len(deltas) == 0 {
+// IncrILBCounters increments digest-and-epoch-partitioned ILB telemetry counters
+// in a single best-effort pipeline within the {tenant:ctl-ilb-policy} slot.
+// It intentionally avoids MULTI/EXEC so acl_control and acl_exec stay
+// least-privilege without +multi/+exec; callers treat counter writes as
+// best-effort and never retry.
+func IncrILBCounters(ctx context.Context, slots SlotClientProvider, digest string, epoch int64, deltas map[string]int64) error {
+	if slots == nil || len(deltas) == 0 {
 		return nil
 	}
-	key, err := ILBPolicyCountersKey(digest)
+	key, err := ILBPolicyCountersKey(digest, epoch)
 	if err != nil {
 		return err
 	}
-	c, err := s.store.pin.Cmdable(ctx, key)
+	c, err := slots.Cmdable(ctx, key)
 	if err != nil {
 		return err
 	}
@@ -106,9 +115,15 @@ func (s *ilbPolicyStore) IncrILBCounters(ctx context.Context, digest string, del
 	return nil
 }
 
-// LoadILBCounters loads all cluster-aggregated ILB telemetry counters for digest.
-func (s *ilbPolicyStore) LoadILBCounters(ctx context.Context, digest string) (map[string]int64, error) {
-	key, err := ILBPolicyCountersKey(digest)
+// IncrILBCounters increments digest-and-epoch-partitioned ILB telemetry counters
+// in a single best-effort pipeline within the {tenant:ctl-ilb-policy} slot.
+func (s *ilbPolicyStore) IncrILBCounters(ctx context.Context, digest string, epoch int64, deltas map[string]int64) error {
+	return IncrILBCounters(ctx, s.store.pin, digest, epoch, deltas)
+}
+
+// LoadILBCounters loads all cluster-aggregated ILB telemetry counters for digest and epoch.
+func (s *ilbPolicyStore) LoadILBCounters(ctx context.Context, digest string, epoch int64) (map[string]int64, error) {
+	key, err := ILBPolicyCountersKey(digest, epoch)
 	if err != nil {
 		return nil, err
 	}

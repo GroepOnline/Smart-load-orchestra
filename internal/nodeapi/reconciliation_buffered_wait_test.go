@@ -170,7 +170,7 @@ func TestReconcileCanonicalJobBestEffortWakeOnError(t *testing.T) {
 		ID:          attemptID,
 		JobID:       jobID,
 		State:       domain.AttemptSucceeded,
-		claimedAtMs: now.Add(-time.Minute).UnixMilli(),
+		attemptLeaseTimes: attemptLeaseTimes{claimedAtMs: now.Add(-time.Minute).UnixMilli()},
 	}
 	if err := env.svc.reconcileCanonicalJob(ctx, att); err != nil {
 		t.Fatalf("reconcileCanonicalJob returned error on post-save wake failure: %v", err)

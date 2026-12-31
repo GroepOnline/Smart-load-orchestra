@@ -13,12 +13,19 @@ import (
 	authgo "github.com/GroepOnline/chefgroep-auth/packages/auth-go"
 )
 
-// ILBPolicySyncConfig groups periodic ILB policy sync and canary watchdog intervals.
+// ILBPolicySyncConfig groups periodic ILB policy sync, Pub/Sub reconnect,
+// canary watchdog, and in-process autoresearch settings.
 type ILBPolicySyncConfig struct {
 	// ILBPolicySyncInterval sets the background Valkey ILB policy sync cadence (0 = 5s).
 	ILBPolicySyncInterval time.Duration
-	// ILBWatchdogInterval sets the background ILB canary SLO watchdog cadence (0 = 15s).
+	// ILBWatchdogInterval sets the background ILB canary SLO watchdog cadence (0 = 5s).
 	ILBWatchdogInterval time.Duration
+	// ILBPubSubReconnectInitial sets the initial Valkey Pub/Sub reconnect backoff (0 = 250ms).
+	ILBPubSubReconnectInitial time.Duration
+	// ILBPubSubReconnectMax sets the maximum Valkey Pub/Sub reconnect backoff (0 = 15s).
+	ILBPubSubReconnectMax time.Duration
+	// ILBAutoresearch configures the leased in-process Go ILB autoresearch worker.
+	ILBAutoresearch ILBAutoresearchConfig
 }
 
 // Config carries all non-hardcoded Control Plane tunables and defaults.
@@ -89,8 +96,11 @@ func (c Config) validateDurableTunables() error {
 	if c.MaxWorkflowSteps < 0 || c.MaxWorkflowSteps > domain.MaxWorkflowSteps {
 		return fmt.Errorf("control: MaxWorkflowSteps must be between 0 and %d", domain.MaxWorkflowSteps)
 	}
-	if c.ILBPolicySyncInterval < 0 || c.ILBWatchdogInterval < 0 {
-		return errors.New("control: ILBPolicySyncInterval and ILBWatchdogInterval must be >= 0")
+	if c.ILBPolicySyncInterval < 0 || c.ILBWatchdogInterval < 0 || c.ILBPubSubReconnectInitial < 0 || c.ILBPubSubReconnectMax < 0 {
+		return errors.New("control: ILB sync, watchdog, and reconnect intervals must be >= 0")
+	}
+	if err := c.ILBAutoresearch.validate(); err != nil {
+		return err
 	}
 	return c.validateBacklogPreemptionTunables()
 }
@@ -276,8 +286,8 @@ type AuxStore interface {
 	LoadILBPolicyState(ctx context.Context) (json.RawMessage, int64, error)
 	CreateILBPolicyState(ctx context.Context, payload json.RawMessage) error
 	SaveILBPolicyState(ctx context.Context, payload json.RawMessage, ifMatch int64) (int64, error)
-	IncrILBCounters(ctx context.Context, digest string, deltas map[string]int64) error
-	LoadILBCounters(ctx context.Context, digest string) (map[string]int64, error)
+	IncrILBCounters(ctx context.Context, digest string, epoch int64, deltas map[string]int64) error
+	LoadILBCounters(ctx context.Context, digest string, epoch int64) (map[string]int64, error)
 	PublishILBPolicyUpdate(ctx context.Context, payload string) error
 	SubscribeILBPolicyUpdates(ctx context.Context) (<-chan string, func() error, error)
 }
@@ -341,9 +351,10 @@ type Dependencies struct {
 	Pricing       PricingSource
 	Prober        SystemProber
 	WebhookProber WebhookProber
-	Attempts      AttemptOfferStore
-	AttemptPin    redisstore.Pin
-	Push          redisstore.PushPublisher
+	Attempts          AttemptOfferStore
+	AttemptPin        redisstore.Pin
+	Push              redisstore.PushPublisher
+	ILBReplayExporter ILBReplayExporter
 }
 
 func (d Dependencies) validate() error {

@@ -1,0 +1,272 @@
+package control
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbopt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/workerlease"
+)
+
+func sampleAutoresearchReplayJSONL(t *testing.T) (string, int) {
+	t.Helper()
+	records := []map[string]any{
+		{
+			"schema_version": "1.0",
+			"kind":           "snapshot",
+			"sequence":       1,
+			"timestamp_ms":   1000,
+			"snapshot": map[string]any{
+				"pools": []map[string]any{
+					{"id": "pool_alpha", "tiers": []map[string]any{{"tier": 1, "placement": "spread"}}},
+				},
+				"systems": []map[string]any{
+					{
+						"id": "sys_a", "pool_id": "pool_alpha", "tier": 1, "status": "online",
+						"resources":           map[string]any{"cpu_millis": 8000, "memory_bytes": 16 << 30, "disk_bytes": 100 << 30},
+						"max_concurrency":     4,
+						"supported_isolation": []string{"container"},
+						"handoff_modes":       []string{ilb.HandoffJITEphemeral},
+						"psi":                 map[string]any{"cpu_avg10": 20_000_000, "memory_avg10": 25_000_000, "io_avg10": 10_000_000, "as_of_ms": 1000},
+					},
+					{
+						"id": "sys_b", "pool_id": "pool_alpha", "tier": 1, "status": "online",
+						"resources":           map[string]any{"cpu_millis": 8000, "memory_bytes": 16 << 30, "disk_bytes": 100 << 30},
+						"max_concurrency":     4,
+						"supported_isolation": []string{"container"},
+						"handoff_modes":       []string{ilb.HandoffJITEphemeral},
+						"psi":                 map[string]any{"cpu_avg10": 25_000_000, "memory_avg10": 30_000_000, "io_avg10": 10_000_000, "as_of_ms": 1000},
+					},
+				},
+			},
+		},
+		{
+			"schema_version": "1.0",
+			"kind":           "job_arrival",
+			"sequence":       2,
+			"timestamp_ms":   1100,
+			"job_arrival": map[string]any{
+				"job": map[string]any{
+					"id": "job_1", "pool_id": "pool_alpha", "source_class": "webhook",
+					"handoff_mode": ilb.HandoffJITEphemeral, "required_isolation": "container",
+					"resources": map[string]any{"cpu_millis": 1000, "memory_bytes": 1 << 30}, "estimated_units": 100,
+				},
+				"rule": map[string]any{"allowed_isolation": []string{"container"}},
+			},
+		},
+		{
+			"schema_version": "1.0",
+			"kind":           "outcome",
+			"sequence":       3,
+			"timestamp_ms":   1200,
+			"outcome": map[string]any{
+				"job_id": "job_1", "system_id": "sys_a", "latency_ms": 65, "cost": 650_000, "failed": false,
+			},
+		},
+		{
+			"schema_version": "1.0",
+			"kind":           "psi",
+			"sequence":       4,
+			"timestamp_ms":   1300,
+			"psi": map[string]any{
+				"system_id": "sys_a", "cpu_avg10": 95_000_000, "memory_avg10": 40_000_000, "io_avg10": 10_000_000, "as_of_ms": 1300,
+			},
+		},
+	}
+	var b strings.Builder
+	for _, rec := range records {
+		raw, err := json.Marshal(rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.Write(raw)
+		b.WriteByte('\n')
+	}
+	return b.String(), len(records)
+}
+
+func TestILBAutoresearchPassStagesShadowViaCASAndNeverAutoPromotes(t *testing.T) {
+	h := newTestControlHarness(t)
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	ctx := context.Background()
+
+	// Start from a valid in-bounds policy so bounded in-process optimization runs end-to-end.
+	suboptimal := ilb.PolicyConfig{
+		EWMADecay:           0.85,
+		PeakDecay:           0.95,
+		UCB1Mu:              0.7,
+		DiscountGamma:       0.97,
+		Weights:             ilb.Weights{Fit: 0.5, Load: 1, Pressure: 1.5, Latency: 2, Health: 1, Cost: 0.5},
+		PSILimits:           ilb.PSILimits{CPUAvg10: 80_000_000, MemoryAvg10: 85_000_000, IOAvg10: 90_000_000},
+		MaxErrorStreak:          3,
+		ErrorStreakCooldownMs:   3_000,
+		LatencySaturationMs:     500,
+		CostSaturationUnits: 1000,
+		FitSaturation:       2,
+		TierHysteresis:          0.05,
+		TopKPerBudget:           2,
+		MaxBurstStartsPerMinute: 60,
+		SourceClassCaps:         map[string]int64{"cron": 4},
+		MinEstimatedUnits:       1,
+	}
+	suboptimalSched, err := ilb.NewScheduler(suboptimal)
+	if err != nil {
+		t.Fatalf("NewScheduler(suboptimal): %v", err)
+	}
+	suboptimalDigest := ilbPolicyDigest(suboptimalSched.Policy())
+	h.svc.ilbState.Store(&ilbSchedulerState{
+		policyRevision: 1,
+		active:         suboptimalSched,
+		activeRevision: 1,
+		activeDigest:   suboptimalDigest,
+	})
+
+	h.svc.cfg.ILBAutoresearch = ILBAutoresearchConfig{
+		Enabled:               true,
+		Interval:              time.Minute,
+		ReplayWindow:          time.Hour,
+		MaxReplayEvents:       500,
+		MaxReplayBytes:        1 << 20,
+		MaxIterations:         8,
+		TimeBudget:            10 * time.Second,
+		ReplayWeight:          0.5,
+		MinObservations:       50,
+		MinObservationWindowS: 120,
+		Seed:                  42,
+	}
+
+	payload, count := sampleAutoresearchReplayJSONL(t)
+	exporter := ILBReplayExporterFunc(func(_ context.Context, w io.Writer, params ILBReplayExportParams) (int, error) {
+		if params.MaxEvents != 500 || params.UntilMs <= params.SinceMs {
+			t.Fatalf("unexpected export params: %+v", params)
+		}
+		if _, err := io.WriteString(w, payload); err != nil {
+			return 0, err
+		}
+		return count, nil
+	})
+
+	res, err := h.svc.RunILBAutoresearchPass(ctx, exporter)
+	if err != nil {
+		t.Fatalf("RunILBAutoresearchPass: %v", err)
+	}
+	if res.ExportedRecords != count || res.IterationsRun == 0 {
+		t.Fatalf("unexpected pass result: %+v", res)
+	}
+
+	status, _, err := h.svc.GetILBPolicyStatus(ctx)
+	if err != nil {
+		t.Fatalf("GetILBPolicyStatus: %v", err)
+	}
+	// Active policy must NEVER be auto-promoted by autoresearch.
+	if status.ActiveDigest != suboptimalDigest {
+		t.Fatalf("autoresearch mutated active policy: got %q, want %q", status.ActiveDigest, suboptimalDigest)
+	}
+	if res.Staged {
+		if !status.HasShadow || status.ShadowDigest != res.ShadowDigest {
+			t.Fatalf("expected staged shadow %q, got status=%+v", res.ShadowDigest, status)
+		}
+		if status.ShadowStats == nil || status.ShadowStats.MinObservations != 50 || status.ShadowStats.MinObservationWindowS != 120 {
+			t.Fatalf("shadow promotion gates mismatch: stats=%+v", status.ShadowStats)
+		}
+		// Running a second pass while shadow is staged must skip cleanly.
+		res2, err := h.svc.RunILBAutoresearchPass(ctx, exporter)
+		if err != nil {
+			t.Fatalf("second RunILBAutoresearchPass: %v", err)
+		}
+		if res2.Staged || res2.SkippedReason != "shadow policy already staged" {
+			t.Fatalf("expected skip when shadow already staged, got %+v", res2)
+		}
+	}
+}
+
+func TestILBAutoresearchEnforcesMemoryCapAndSafetyViolations(t *testing.T) {
+	h := newTestControlHarness(t)
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	ctx := context.Background()
+
+	h.svc.cfg.ILBAutoresearch = ILBAutoresearchConfig{
+		Enabled:        true,
+		MaxReplayBytes: 64,
+		MaxIterations:  2,
+		TimeBudget:     2 * time.Second,
+	}
+
+	oversized := ILBReplayExporterFunc(func(_ context.Context, w io.Writer, _ ILBReplayExportParams) (int, error) {
+		_, err := io.WriteString(w, strings.Repeat("x", 128))
+		return 1, err
+	})
+	if _, err := h.svc.RunILBAutoresearchPass(ctx, oversized); !errors.Is(err, errReplayBundleTooLarge) {
+		t.Fatalf("expected errReplayBundleTooLarge, got %v", err)
+	}
+
+	// Empty replay window skips cleanly.
+	empty := ILBReplayExporterFunc(func(_ context.Context, _ io.Writer, _ ILBReplayExportParams) (int, error) {
+		return 0, nil
+	})
+	if res, err := h.svc.RunILBAutoresearchPass(ctx, empty); err != nil || res.Staged || res.SkippedReason == "" {
+		t.Fatalf("expected clean skip on empty replay window, got res=%+v err=%v", res, err)
+	}
+
+	// Candidate with safety violations must be rejected and never staged.
+	st := h.svc.ilbState.Load()
+	unsafeCand := candidateILBPolicy(st.active.Policy())
+	unsafeResult := ilbopt.Result{
+		KeptCount: 1,
+		Best: ilbopt.IterationResult{
+			Policy:     unsafeCand,
+			Violations: []string{"safety: offline_assigns > 0"},
+		},
+	}
+	res, err := h.svc.stageAutoresearchCandidate(ctx, st, h.svc.cfg.ILBAutoresearch.effective(), unsafeResult, ILBAutoresearchPassResult{})
+	if err != nil {
+		t.Fatalf("stageAutoresearchCandidate(unsafe): %v", err)
+	}
+	if res.Staged || !strings.Contains(res.SkippedReason, "safety") {
+		t.Fatalf("expected safety rejection, got %+v", res)
+	}
+	if after, _, _ := h.svc.GetILBPolicyStatus(ctx); after.HasShadow {
+		t.Fatalf("unsafe candidate was staged: %+v", after)
+	}
+}
+
+func TestILBAutoresearchWorkerLeaseContention(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+
+	coordA, err := workerlease.New(h.store, workerlease.Config{
+		Key:         workerlease.KeyControlILBAutoresearch,
+		HolderID:    "replica-a",
+		LeaseWindow: 30 * time.Second,
+		Clock:       h.clock,
+	})
+	if err != nil {
+		t.Fatalf("workerlease.New(A): %v", err)
+	}
+	coordB, err := workerlease.New(h.store, workerlease.Config{
+		Key:         workerlease.KeyControlILBAutoresearch,
+		HolderID:    "replica-b",
+		LeaseWindow: 30 * time.Second,
+		Clock:       h.clock,
+	})
+	if err != nil {
+		t.Fatalf("workerlease.New(B): %v", err)
+	}
+
+	if !coordA.EnsureLeadership(ctx) {
+		t.Fatal("expected coordA to acquire KeyControlILBAutoresearch lease")
+	}
+	if coordB.EnsureLeadership(ctx) {
+		t.Fatal("expected coordB to fail acquiring held KeyControlILBAutoresearch lease")
+	}
+	if coordA.FenceToken() < 1 || coordB.FenceToken() != 0 {
+		t.Fatalf("unexpected fence tokens: A=%d B=%d", coordA.FenceToken(), coordB.FenceToken())
+	}
+}

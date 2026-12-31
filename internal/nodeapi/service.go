@@ -34,10 +34,11 @@ type Config struct {
 	MaxStoredLogLines       int64
 	LogRetentionTTL         time.Duration
 	EventShardCount         int
-	LearnEWMADecay          float64
-	LearnPeakDecay          float64
-	WritePin                redisstore.Pin
-	Logger                  *slog.Logger
+	LearnEWMADecay            float64
+	LearnPeakDecay            float64
+	ILBExecLatencyThresholdMS int64
+	WritePin                  redisstore.Pin
+	Logger                    *slog.Logger
 }
 
 func (c Config) validate() error {
@@ -224,6 +225,7 @@ type Dependencies struct {
 	Clock              domain.Clock
 	IDs                *domain.ULIDGenerator
 	OnPoolCapacityWake func(ctx context.Context, poolID string)
+	ILBCounters        ILBCounterRecorder
 }
 
 // PopulateCoreStores initializes any unset standard Valkey-backed Idempotency,
@@ -300,8 +302,9 @@ func (d Dependencies) validate() error {
 
 // Service is the transport-neutral plane-2 application service.
 type Service struct {
-	cfg  Config
-	deps Dependencies
+	cfg           Config
+	deps          Dependencies
+	ilbExecMetric ilbExecCounterLimiter
 
 	enrollmentService
 	credentialService
@@ -371,12 +374,11 @@ type AttemptJob struct {
 }
 
 type Attempt struct {
-	budgetAction       string
-	cancelRequested    bool
-	budgetID           *string // Nil denotes a legacy attempt without reservation ownership.
-	claimedAtMs        int64
-	renewedAtMs        int64
-	reconciledAtMs     int64
+	budgetAction    string
+	cancelRequested bool
+	budgetID        *string // Nil denotes a legacy attempt without reservation ownership.
+	attemptLeaseTimes
+	policyMeta         attemptPolicyMeta
 	ID                 string               `json:"id"`
 	JobID              string               `json:"job_id"`
 	SystemID           string               `json:"system_id"`

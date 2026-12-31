@@ -1,0 +1,280 @@
+package control
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbopt"
+)
+
+const (
+	defaultILBAutoresearchInterval       = 15 * time.Minute
+	defaultILBAutoresearchReplayWindow   = time.Hour
+	defaultILBAutoresearchMaxEvents      = 5000
+	hardCapILBAutoresearchMaxEvents      = 10000
+	defaultILBAutoresearchMaxBytes       = 4 << 20 // 4 MiB
+	hardCapILBAutoresearchMaxBytes       = 8 << 20 // 8 MiB
+	defaultILBAutoresearchMaxIterations  = 8
+	hardCapILBAutoresearchMaxIterations  = 20
+	defaultILBAutoresearchTimeBudget     = 10 * time.Second
+	hardCapILBAutoresearchTimeBudget     = 30 * time.Second
+	defaultILBAutoresearchReplayWeight   = 0.5
+	defaultILBAutoresearchMinObs         = int64(100)
+	defaultILBAutoresearchMinWindowSec   = int64(300)
+	ilbAutoresearchExportTimeoutFraction = 4
+)
+
+var errReplayBundleTooLarge = errors.New("control: anonymized replay bundle exceeded memory cap")
+
+// ILBReplayExportParams constrains the live telemetry window exported into an
+// anonymized JSONL replay bundle for in-process autoresearch.
+type ILBReplayExportParams struct {
+	SinceMs   int64
+	UntilMs   int64
+	MaxEvents int
+}
+
+// ILBReplayExporter writes an anonymized JSONL replay bundle to w and returns
+// the total number of exported records.
+type ILBReplayExporter interface {
+	ExportReplayBundle(ctx context.Context, w io.Writer, params ILBReplayExportParams) (int, error)
+}
+
+// ILBReplayExporterFunc adapts a plain function to ILBReplayExporter.
+type ILBReplayExporterFunc func(ctx context.Context, w io.Writer, params ILBReplayExportParams) (int, error)
+
+// ExportReplayBundle calls f(ctx, w, params).
+func (f ILBReplayExporterFunc) ExportReplayBundle(ctx context.Context, w io.Writer, params ILBReplayExportParams) (int, error) {
+	return f(ctx, w, params)
+}
+
+// ILBAutoresearchConfig bounds the leased in-process Go ILB autoresearch worker
+// so optimization cannot contend with live dispatch latency or memory.
+type ILBAutoresearchConfig struct {
+	Enabled               bool
+	Interval              time.Duration
+	ReplayWindow          time.Duration
+	MaxReplayEvents       int
+	MaxReplayBytes        int64
+	MaxIterations         int
+	TimeBudget            time.Duration
+	ReplayWeight          float64
+	MinObservations       int64
+	MinObservationWindowS int64
+	Seed                  uint64
+}
+
+func (c ILBAutoresearchConfig) validate() error {
+	if c.Interval < 0 || c.ReplayWindow < 0 || c.TimeBudget < 0 {
+		return errors.New("control: ILBAutoresearch durations must be >= 0")
+	}
+	if c.MaxReplayEvents < 0 || c.MaxReplayBytes < 0 || c.MaxIterations < 0 {
+		return errors.New("control: ILBAutoresearch numeric limits must be >= 0")
+	}
+	if c.MinObservations < 0 || c.MinObservationWindowS < 0 {
+		return errors.New("control: ILBAutoresearch shadow promotion gates must be >= 0")
+	}
+	if math.IsNaN(c.ReplayWeight) || math.IsInf(c.ReplayWeight, 0) || c.ReplayWeight < 0 || c.ReplayWeight > 1 {
+		return errors.New("control: ILBAutoresearch ReplayWeight must be finite and in [0, 1]")
+	}
+	return nil
+}
+
+func (c ILBAutoresearchConfig) effective() ILBAutoresearchConfig {
+	out := c
+	if out.Interval <= 0 {
+		out.Interval = defaultILBAutoresearchInterval
+	}
+	if out.ReplayWindow <= 0 {
+		out.ReplayWindow = defaultILBAutoresearchReplayWindow
+	}
+	if out.MaxReplayEvents <= 0 {
+		out.MaxReplayEvents = defaultILBAutoresearchMaxEvents
+	}
+	out.MaxReplayEvents = min(out.MaxReplayEvents, hardCapILBAutoresearchMaxEvents)
+	if out.MaxReplayBytes <= 0 {
+		out.MaxReplayBytes = defaultILBAutoresearchMaxBytes
+	}
+	out.MaxReplayBytes = min(out.MaxReplayBytes, hardCapILBAutoresearchMaxBytes)
+	if out.MaxIterations <= 0 {
+		out.MaxIterations = defaultILBAutoresearchMaxIterations
+	}
+	out.MaxIterations = min(out.MaxIterations, hardCapILBAutoresearchMaxIterations)
+	if out.TimeBudget <= 0 {
+		out.TimeBudget = defaultILBAutoresearchTimeBudget
+	}
+	out.TimeBudget = min(out.TimeBudget, hardCapILBAutoresearchTimeBudget)
+	if out.ReplayWeight <= 0 {
+		out.ReplayWeight = defaultILBAutoresearchReplayWeight
+	}
+	if out.MinObservations <= 0 {
+		out.MinObservations = defaultILBAutoresearchMinObs
+	}
+	if out.MinObservationWindowS <= 0 {
+		out.MinObservationWindowS = defaultILBAutoresearchMinWindowSec
+	}
+	return out
+}
+
+// ILBAutoresearchPassResult summarizes one bounded in-process autoresearch pass.
+type ILBAutoresearchPassResult struct {
+	ExportedRecords int
+	IterationsRun   int
+	KeptCount       int
+	BaselineScore   float64
+	BestScore       float64
+	Staged          bool
+	ShadowDigest    string
+	SkippedReason   string
+}
+
+type boundedReplayBuffer struct {
+	buf bytes.Buffer
+	max int64
+}
+
+func (b *boundedReplayBuffer) Write(p []byte) (int, error) {
+	if int64(b.buf.Len())+int64(len(p)) > b.max {
+		return 0, errReplayBundleTooLarge
+	}
+	return b.buf.Write(p)
+}
+
+// ILBAutoresearchEnabled reports whether the leased autoresearch worker is enabled.
+func (s *ilbPolicyService) ILBAutoresearchEnabled() bool {
+	return s.svc.cfg.ILBAutoresearch.Enabled
+}
+
+// ILBAutoresearchInterval returns the configured or default autoresearch cadence.
+func (s *ilbPolicyService) ILBAutoresearchInterval() time.Duration {
+	return s.svc.cfg.ILBAutoresearch.effective().Interval
+}
+
+// RunILBAutoresearchPass exports recent anonymized telemetry into a memory-capped
+// replay bundle, executes bounded ilbopt.OptimizeContext in-process, verifies
+// zero safety violations, and stages any winning candidate via CAS into shadow
+// mode (never auto-promoting directly to active).
+func (s *ilbPolicyService) RunILBAutoresearchPass(ctx context.Context, exporter ILBReplayExporter) (ILBAutoresearchPassResult, error) {
+	if exporter == nil {
+		exporter = s.svc.deps.ILBReplayExporter
+	}
+	if exporter == nil {
+		return ILBAutoresearchPassResult{SkippedReason: "replay exporter not configured"}, nil
+	}
+	if err := s.ReconcileILBPolicy(ctx); err != nil {
+		return ILBAutoresearchPassResult{}, err
+	}
+	st := s.ilbState.Load()
+	if st == nil {
+		return ILBAutoresearchPassResult{SkippedReason: "ilb state unavailable"}, nil
+	}
+	if st.shadow != nil {
+		return ILBAutoresearchPassResult{SkippedReason: "shadow policy already staged"}, nil
+	}
+
+	cfg := s.svc.cfg.ILBAutoresearch.effective()
+	passCtx, cancelPass := context.WithTimeout(ctx, cfg.TimeBudget)
+	defer cancelPass()
+
+	now := s.svc.nowUTC()
+	exportBudget := max(cfg.TimeBudget/ilbAutoresearchExportTimeoutFraction, time.Second)
+	exportCtx, cancelExport := context.WithTimeout(passCtx, exportBudget)
+	var buf boundedReplayBuffer
+	buf.max = cfg.MaxReplayBytes
+	exported, err := exporter.ExportReplayBundle(exportCtx, &buf, ILBReplayExportParams{
+		SinceMs:   now.Add(-cfg.ReplayWindow).UnixMilli(),
+		UntilMs:   now.UnixMilli(),
+		MaxEvents: cfg.MaxReplayEvents,
+	})
+	cancelExport()
+	if err != nil {
+		return ILBAutoresearchPassResult{}, fmt.Errorf("control: export ILB replay bundle: %w", err)
+	}
+	if exported == 0 || buf.buf.Len() == 0 {
+		return ILBAutoresearchPassResult{SkippedReason: "no telemetry records in replay window"}, nil
+	}
+
+	bundle, err := ilbopt.LoadReplayBundle(&buf.buf)
+	if err != nil {
+		return ILBAutoresearchPassResult{}, fmt.Errorf("control: load ILB replay bundle: %w", err)
+	}
+
+	optCfg := ilbopt.DefaultConfig()
+	optCfg.Iterations = cfg.MaxIterations
+	optCfg.ReplayBundle = bundle
+	optCfg.ReplayWeight = cfg.ReplayWeight
+	if cfg.Seed != 0 {
+		optCfg.Seed = cfg.Seed
+	} else {
+		optCfg.Seed = uint64(max(now.Unix()/60, 1))
+	}
+
+	activePolicy := st.active.Policy()
+	optRes, err := ilbopt.OptimizeContext(passCtx, activePolicy, optCfg)
+	if err != nil && !errors.Is(err, context.DeadlineExceeded) {
+		return ILBAutoresearchPassResult{}, fmt.Errorf("control: in-process ILB optimize: %w", err)
+	}
+	out := ILBAutoresearchPassResult{
+		ExportedRecords: exported,
+		IterationsRun:   max(len(optRes.History)-1, 0),
+		KeptCount:       optRes.KeptCount,
+		BaselineScore:   optRes.Baseline.ObjectiveScore,
+		BestScore:       optRes.Best.ObjectiveScore,
+	}
+	return s.stageAutoresearchCandidate(ctx, st, cfg, optRes, out)
+}
+
+func (s *ilbPolicyService) stageAutoresearchCandidate(
+	ctx context.Context,
+	st *ilbSchedulerState,
+	cfg ILBAutoresearchConfig,
+	optRes ilbopt.Result,
+	out ILBAutoresearchPassResult,
+) (ILBAutoresearchPassResult, error) {
+	if optRes.KeptCount == 0 {
+		out.SkippedReason = "no candidate improved objective"
+		return out, nil
+	}
+	if ilbopt.HasSafetyViolations(optRes.Best) {
+		out.SkippedReason = "candidate rejected due to safety violations"
+		return out, nil
+	}
+	bestDigest := ilbPolicyDigest(optRes.Best.Policy)
+	if bestDigest == "" || bestDigest == st.activeDigest {
+		out.SkippedReason = "winning candidate matches active policy"
+		return out, nil
+	}
+	return s.stageVerifiedShadowPolicyCAS(ctx, optRes.Best.Policy, cfg, out)
+}
+
+func (s *ilbPolicyService) stageVerifiedShadowPolicyCAS(
+	ctx context.Context,
+	candidate ilb.PolicyConfig,
+	cfg ILBAutoresearchConfig,
+	out ILBAutoresearchPassResult,
+) (ILBAutoresearchPassResult, error) {
+	_, curRev, err := s.svc.loadActivePolicy(ctx)
+	if err != nil {
+		return out, err
+	}
+	etag := fmt.Sprintf(`"rev-%d"`, curRev)
+	staged, _, err := s.StageShadowILBPolicy(ctx, MutateOptions{
+		Precondition: Precondition{IfMatch: &etag},
+	}, StageShadowILBPolicyRequest{
+		Policy:                candidate,
+		MinObservations:       cfg.MinObservations,
+		MinObservationWindowS: cfg.MinObservationWindowS,
+	})
+	if err != nil {
+		return out, err
+	}
+	out.Staged = true
+	out.ShadowDigest = staged.ShadowDigest
+	return out, nil
+}

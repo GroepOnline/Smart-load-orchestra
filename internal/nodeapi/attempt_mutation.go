@@ -312,6 +312,7 @@ func (s *attemptLifecycleService) CompleteAttemptWithOutcomeClass(ctx context.Co
 	}
 	s.svc.publishAttemptTerminalLogSignal(ctx, m.poolID, committed)
 	s.svc.recordAttemptOutcomeLearning(ctx, m.poolID, sysID, committed)
+	s.svc.recordAttemptILBExecutionCounters(ctx, committed)
 	return committed, status, body, nil
 }
 

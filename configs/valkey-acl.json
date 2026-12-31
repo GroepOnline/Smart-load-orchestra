@@ -34,6 +34,10 @@
         {
           "key_patterns": "\"%RW~{tenant:exl}:lease:worker:node:*\" \"%RW~{tenant:exl}:exp\"",
           "commands": "\"+evalsha\" \"+script|load\" \"+waitaof\" \"+hmget\" \"+hset\" \"+hdel\" \"+zadd\" \"+zrem\""
+        },
+        {
+          "key_patterns": "\"%RW~{tenant:ctl-ilb-policy}:shadow:*\"",
+          "commands": "\"+hincrby\" \"+pexpire\""
         }
       ]
     },

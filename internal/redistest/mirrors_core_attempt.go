@@ -24,7 +24,9 @@ func validID(id string) bool {
 
 type offerInput struct {
 	now, leaseExp, estimated, cpuNeed, memNeed, diskNeed int64
+	policyEpoch                                          int64
 	sysID, aid, jobID, kind, isolation, budgetID         string
+	policyRole, policyDigest                             string
 	caps                                                 []string
 }
 
@@ -43,6 +45,13 @@ func parseOfferInput(keys, args []string) (offerInput, *ReplyError) {
 	}
 	in.caps = args[12 : 12+capCount]
 	in.budgetID = args[12+capCount]
+	if len(args) == 16+capCount {
+		epoch, err := strconv.ParseInt(args[15+capCount], 10, 64)
+		if err != nil || epoch < 0 {
+			return offerInput{}, ErrReply("ERR_BAD_INPUT")
+		}
+		in.policyRole, in.policyDigest, in.policyEpoch = args[13+capCount], args[14+capCount], epoch
+	}
 	return in, nil
 }
 
@@ -53,7 +62,7 @@ func validOfferFields(in offerInput) bool {
 
 func validOfferShape(keys, args []string, in offerInput, capCount int) bool {
 	base, ok := poolShapeBase(keys[0], ":ctr")
-	if !ok || capCount < 0 || len(args) != 13+capCount || !validOfferFields(in) {
+	if !ok || capCount < 0 || (len(args) != 13+capCount && len(args) != 16+capCount) || !validOfferFields(in) {
 		return false
 	}
 	return keys[1] == base+":sys:"+in.sysID && keys[2] == base+":att:"+in.aid &&
@@ -161,6 +170,11 @@ func writeOfferedAttempt(att map[string]string, in offerInput, fence int64) {
 	att["lease_exp"] = strconv.FormatInt(in.leaseExp, 10)
 	att["accept_lease_exp"] = strconv.FormatInt(in.leaseExp, 10)
 	att["capacity_reserved"] = "1"
+	if in.policyRole != "" && in.policyDigest != "" {
+		att["policy_role"] = in.policyRole
+		att["policy_digest"] = in.policyDigest
+		att["policy_epoch"] = strconv.FormatInt(in.policyEpoch, 10)
+	}
 }
 
 func validClaimKeys(keys []string, sysID, aid string) bool {

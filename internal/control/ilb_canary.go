@@ -13,6 +13,7 @@ type ilbPlacementResult struct {
 	decision     ilb.Decision
 	policyRole   string
 	policyDigest string
+	policyEpoch  int64
 }
 
 func canaryBucketForJob(jobID string) int {
@@ -48,6 +49,7 @@ func (s *ilbPolicyService) placeJobWithILB(ctx context.Context, jobID string, in
 		decision:     dec,
 		policyRole:   ilbPolicyRoleActive,
 		policyDigest: state.activeDigest,
+		policyEpoch:  state.epochs.active,
 	}, nil
 }
 
@@ -73,12 +75,12 @@ func (s *ilbPolicyService) tryCanaryPlacement(ctx context.Context, state *ilbSch
 	}()
 
 	if panicked {
-		s.recordILBCounters(ctx, state.shadowDigest, deltas)
+		s.recordILBCounters(ctx, state.shadowDigest, state.epochs.shadow, deltas)
 		return ilbPlacementResult{}, false
 	}
 	if schedErr != nil || dec.Chosen.SystemID == "" {
 		deltas["canary_errors"] = 1
-		s.recordILBCounters(ctx, state.shadowDigest, deltas)
+		s.recordILBCounters(ctx, state.shadowDigest, state.epochs.shadow, deltas)
 		slog.WarnContext(ctx, "control: canary scheduler failed; falling back to active scheduler", "error", schedErr, "job_id", in.Job.ID)
 		return ilbPlacementResult{}, false
 	}
@@ -89,11 +91,12 @@ func (s *ilbPolicyService) tryCanaryPlacement(ctx context.Context, state *ilbSch
 	if psi {
 		deltas["canary_psi_assigns"] = 1
 	}
-	s.recordILBCounters(ctx, state.shadowDigest, deltas)
+	s.recordILBCounters(ctx, state.shadowDigest, state.epochs.shadow, deltas)
 	return ilbPlacementResult{
 		decision:     dec,
 		policyRole:   ilbPolicyRoleCanary,
 		policyDigest: state.shadowDigest,
+		policyEpoch:  state.epochs.shadow,
 	}, true
 }
 
@@ -110,10 +113,10 @@ func recordActivePlacementMetrics(ctx context.Context, s *ilbPolicyService, stat
 			deltas["active_psi_assigns"] = 1
 		}
 	}
-	s.recordILBCounters(ctx, state.activeDigest, deltas)
+	s.recordILBCounters(ctx, state.activeDigest, state.epochs.active, deltas)
 }
 
-func (s *ilbPolicyService) recordDispatchFailoverMetric(ctx context.Context, role, digest string) {
+func (s *ilbPolicyService) recordDispatchFailoverMetric(ctx context.Context, role, digest string, epoch int64) {
 	if digest == "" {
 		return
 	}
@@ -121,5 +124,5 @@ func (s *ilbPolicyService) recordDispatchFailoverMetric(ctx context.Context, rol
 	if role == ilbPolicyRoleCanary {
 		field = "canary_failovers"
 	}
-	s.recordILBCounters(ctx, digest, map[string]int64{field: 1})
+	s.recordILBCounters(ctx, digest, epoch, map[string]int64{field: 1})
 }

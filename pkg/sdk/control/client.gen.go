@@ -2747,13 +2747,18 @@ type ILBPolicyStatus struct {
 
 // ILBSLOGuardrails Regression thresholds enforced by the leased ILB SLO watchdog.
 type ILBSLOGuardrails struct {
-	Enabled            bool     `json:"enabled"`
-	MaxErrorRatePct    *float64 `json:"max_error_rate_pct,omitempty"`
-	MaxErrors          *int64   `json:"max_errors,omitempty"`
-	MaxFailoverRatePct *float64 `json:"max_failover_rate_pct,omitempty"`
-	MaxPsiBreaches     *int64   `json:"max_psi_breaches,omitempty"`
-	MinSamples         *int64   `json:"min_samples,omitempty"`
-	SoakWindowSec      *int64   `json:"soak_window_sec,omitempty"`
+	Enabled                     bool     `json:"enabled"`
+	MaxErrorRatePct             *float64 `json:"max_error_rate_pct,omitempty"`
+	MaxErrors                   *int64   `json:"max_errors,omitempty"`
+	MaxExecFailureRatePct       *float64 `json:"max_exec_failure_rate_pct,omitempty"`
+	MaxExecInfraErrorRatePct    *float64 `json:"max_exec_infra_error_rate_pct,omitempty"`
+	MaxExecLatencyBreachRatePct *float64 `json:"max_exec_latency_breach_rate_pct,omitempty"`
+	MaxExecLatencyMs            *int64   `json:"max_exec_latency_ms,omitempty"`
+	MaxExecTimeoutRatePct       *float64 `json:"max_exec_timeout_rate_pct,omitempty"`
+	MaxFailoverRatePct          *float64 `json:"max_failover_rate_pct,omitempty"`
+	MaxPsiBreaches              *int64   `json:"max_psi_breaches,omitempty"`
+	MinSamples                  *int64   `json:"min_samples,omitempty"`
+	SoakWindowSec               *int64   `json:"soak_window_sec,omitempty"`
 }
 
 // ILBShadowStats Cluster-aggregated side-by-side shadow scheduler telemetry.

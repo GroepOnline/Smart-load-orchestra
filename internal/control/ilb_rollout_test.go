@@ -316,7 +316,8 @@ func TestILBSLOWatchdogAutoRollbackCanaryAndPostPromotionSoak(t *testing.T) {
 	}
 
 	// Inject canary PSI breach in Valkey counters -> watchdog must auto-rollback canary via CAS.
-	if err := h.store.IncrILBCounters(ctx, staged.ShadowDigest, map[string]int64{
+	canaryEpoch := h.svc.ilbState.Load().epochs.shadow
+	if err := h.store.IncrILBCounters(ctx, staged.ShadowDigest, canaryEpoch, map[string]int64{
 		"canary_observations": 2,
 		"canary_psi_assigns":  1,
 	}); err != nil {
@@ -359,7 +360,8 @@ func TestILBSLOWatchdogAutoRollbackCanaryAndPostPromotionSoak(t *testing.T) {
 	if err != nil || rev6 != 6 {
 		t.Fatalf("PromoteShadowILBPolicy v2: rev=%d err=%v", rev6, err)
 	}
-	if err := h.store.IncrILBCounters(ctx, promoted.ActiveDigest, map[string]int64{
+	activeEpoch := h.svc.ilbState.Load().epochs.active
+	if err := h.store.IncrILBCounters(ctx, promoted.ActiveDigest, activeEpoch, map[string]int64{
 		"active_observations": 5,
 		"active_errors":       2,
 	}); err != nil {

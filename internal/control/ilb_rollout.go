@@ -4,54 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
 )
 
-func validateSLOGuardrails(g ILBSLOGuardrails) error {
-	if math.IsNaN(g.MaxErrorRatePct) || math.IsInf(g.MaxErrorRatePct, 0) || g.MaxErrorRatePct < 0 || g.MaxErrorRatePct > 100 {
-		return badRequest("slo_guardrails.max_error_rate_pct must be between 0 and 100", nil)
+func nextRolloutEpoch(cur *ilbSchedulerState) int64 {
+	if cur == nil {
+		return 1
 	}
-	if math.IsNaN(g.MaxFailoverRatePct) || math.IsInf(g.MaxFailoverRatePct, 0) || g.MaxFailoverRatePct < 0 || g.MaxFailoverRatePct > 100 {
-		return badRequest("slo_guardrails.max_failover_rate_pct must be between 0 and 100", nil)
-	}
-	if g.MaxErrors < 0 || g.MaxPSIBreaches < 0 || g.MinSamples < 0 || g.SoakWindowSec < 0 {
-		return badRequest("slo_guardrails numeric thresholds must be >= 0", nil)
-	}
-	return nil
-}
-
-func buildCanaryStats(counts map[string]int64, prefix string, startedAt time.Time) *ILBCanaryStats {
-	obs := counts[prefix+"observations"]
-	errs := counts[prefix+"errors"]
-	panics := counts[prefix+"panics"]
-	failovers := counts[prefix+"failovers"]
-	offline := counts[prefix+"offline_assigns"]
-	psi := counts[prefix+"psi_assigns"]
-	var errRate, failoverRate float64
-	if obs > 0 {
-		errRate = float64(errs+panics) * 100 / float64(obs)
-		failoverRate = float64(failovers) * 100 / float64(obs)
-	}
-	stats := &ILBCanaryStats{
-		Observations:     obs,
-		Errors:           errs,
-		Panics:           panics,
-		Failovers:        failovers,
-		OfflineAssigns:   offline,
-		PSIAssigns:       psi,
-		SafetyViolations: offline + psi,
-		ErrorRatePct:     errRate,
-		FailoverRatePct:  failoverRate,
-	}
-	if !startedAt.IsZero() {
-		t := startedAt
-		stats.StartedAt = &t
-	}
-	return stats
+	return max(cur.epochs.next, cur.epochs.active, cur.epochs.previous, cur.epochs.shadow) + 1
 }
 
 func (s *ilbPolicyService) snapshotILBStatus(ctx context.Context, policyRev int64, st *ilbSchedulerState) ILBPolicyStatus {
@@ -82,8 +45,8 @@ func (s *ilbPolicyService) snapshotILBStatus(ctx context.Context, policyRev int6
 		s.populateShadowStatus(ctx, st, &out)
 	}
 	if st.previous != nil || st.sloGuardrails.SoakWindowSec > 0 {
-		activeCounts, err := s.loadILBCounters(ctx, st.activeDigest)
-		if err == nil && (activeCounts["active_observations"] > 0 || !st.promotedAt.IsZero()) {
+		activeCounts, err := s.loadILBCounters(ctx, st.activeDigest, st.epochs.active)
+		if err == nil && (activeCounts["active_observations"] > 0 || activeCounts["active_exec_completed"] > 0 || !st.promotedAt.IsZero()) {
 			out.ActiveStats = buildCanaryStats(activeCounts, "active_", st.promotedAt)
 		}
 	}
@@ -93,7 +56,7 @@ func (s *ilbPolicyService) snapshotILBStatus(ctx context.Context, policyRev int6
 func (s *ilbPolicyService) populateShadowStatus(ctx context.Context, st *ilbSchedulerState, out *ILBPolicyStatus) {
 	pol := st.shadow.Policy()
 	out.ShadowPolicy = &pol
-	counts, err := s.loadILBCounters(ctx, st.shadowDigest)
+	counts, err := s.loadILBCounters(ctx, st.shadowDigest, st.epochs.shadow)
 	if err != nil {
 		counts = map[string]int64{}
 	}
@@ -190,7 +153,10 @@ func (s *ilbPolicyService) StageShadowILBPolicy(ctx context.Context, opts Mutate
 	}
 	cur := s.ilbState.Load()
 	next := *cur
+	nextEpoch := nextRolloutEpoch(cur)
 	next.policyRevision = newRev
+	next.epochs.shadow = nextEpoch
+	next.epochs.next = nextEpoch
 	next.shadow = &sched
 	next.shadowRevision = newRev
 	next.shadowDigest = ilbPolicyDigest(sched.Policy())
@@ -345,9 +311,18 @@ func (s *ilbPolicyService) PromoteShadowILBPolicy(ctx context.Context, opts Muta
 		return ILBPolicyStatus{}, 0, err
 	}
 	prev := cur.active
+	activeEpoch := cur.epochs.shadow
+	if activeEpoch <= 0 {
+		activeEpoch = nextRolloutEpoch(cur)
+	}
 	next := ilbSchedulerState{
-		policyRevision:     newRev,
-		stateRevision:      cur.stateRevision,
+		policyRevision: newRev,
+		stateRevision:  cur.stateRevision,
+		epochs: ilbRolloutEpochs{
+			active:   activeEpoch,
+			previous: cur.epochs.active,
+			next:     max(cur.epochs.next, activeEpoch),
+		},
 		active:             *cur.shadow,
 		activeRevision:     newRev,
 		activeDigest:       cur.shadowDigest,
@@ -379,7 +354,7 @@ func (s *ilbPolicyService) PromoteShadowILBPolicy(ctx context.Context, opts Muta
 }
 
 func (s *ilbPolicyService) verifyShadowPromotionGates(ctx context.Context, st *ilbSchedulerState, req PromoteShadowILBPolicyRequest) error {
-	counts, err := s.loadILBCounters(ctx, st.shadowDigest)
+	counts, err := s.loadILBCounters(ctx, st.shadowDigest, st.epochs.shadow)
 	if err != nil {
 		return translateError(err)
 	}
@@ -429,10 +404,15 @@ func (s *ilbPolicyService) rollbackILBPolicyInternal(ctx context.Context, opts M
 
 	next := *cur
 	next.policyRevision = newRev
+	next.epochs.next = max(cur.epochs.next, cur.epochs.active, cur.epochs.previous, cur.epochs.shadow)
 	if !canaryOnly && cur.previous != nil {
+		restoredEpoch := nextRolloutEpoch(cur)
 		next.active = *cur.previous
 		next.activeRevision = newRev
 		next.activeDigest = cur.previousDigest
+		next.epochs.active = restoredEpoch
+		next.epochs.next = restoredEpoch
+		next.epochs.previous = 0
 		next.promotedAt = time.Time{}
 		next.previous = nil
 		next.previousRev = 0
@@ -441,6 +421,7 @@ func (s *ilbPolicyService) rollbackILBPolicyInternal(ctx context.Context, opts M
 	next.shadow = nil
 	next.shadowRevision = 0
 	next.shadowDigest = ""
+	next.epochs.shadow = 0
 	next.shadowStagedAt = time.Time{}
 	next.canaryWeightPct = 0
 	next.canaryStartedAt = time.Time{}

@@ -10552,6 +10552,30 @@ components:
           type: integer
           format: int64
           minimum: 0
+        max_exec_failure_rate_pct:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 100
+        max_exec_timeout_rate_pct:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 100
+        max_exec_infra_error_rate_pct:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 100
+        max_exec_latency_breach_rate_pct:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 100
+        max_exec_latency_ms:
+          type: integer
+          format: int64
+          minimum: 0
       required:
         - enabled
       additionalProperties: false

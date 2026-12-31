@@ -36,9 +36,17 @@ type ilbSyncTracker struct {
 	pubsubConnected atomic.Bool
 }
 
+type ilbRolloutEpochs struct {
+	active   int64
+	previous int64
+	shadow   int64
+	next     int64
+}
+
 type ilbSchedulerState struct {
 	policyRevision     int64
 	stateRevision      int64
+	epochs             ilbRolloutEpochs
 	active             ilb.Scheduler
 	activeRevision     int64
 	activeDigest       string
@@ -61,13 +69,18 @@ type ilbSchedulerState struct {
 
 // ILBSLOGuardrails defines regression thresholds enforced by the leased SLO watchdog.
 type ILBSLOGuardrails struct {
-	Enabled            bool    `json:"enabled"`
-	MaxErrorRatePct    float64 `json:"max_error_rate_pct,omitempty"`
-	MaxFailoverRatePct float64 `json:"max_failover_rate_pct,omitempty"`
-	MaxErrors          int64   `json:"max_errors,omitempty"`
-	MaxPSIBreaches     int64   `json:"max_psi_breaches,omitempty"`
-	MinSamples         int64   `json:"min_samples,omitempty"`
-	SoakWindowSec      int64   `json:"soak_window_sec,omitempty"`
+	Enabled                     bool    `json:"enabled"`
+	MaxErrorRatePct             float64 `json:"max_error_rate_pct,omitempty"`
+	MaxFailoverRatePct          float64 `json:"max_failover_rate_pct,omitempty"`
+	MaxErrors                   int64   `json:"max_errors,omitempty"`
+	MaxPSIBreaches              int64   `json:"max_psi_breaches,omitempty"`
+	MinSamples                  int64   `json:"min_samples,omitempty"`
+	SoakWindowSec               int64   `json:"soak_window_sec,omitempty"`
+	MaxExecFailureRatePct       float64 `json:"max_exec_failure_rate_pct,omitempty"`
+	MaxExecTimeoutRatePct       float64 `json:"max_exec_timeout_rate_pct,omitempty"`
+	MaxExecInfraErrorRatePct    float64 `json:"max_exec_infra_error_rate_pct,omitempty"`
+	MaxExecLatencyBreachRatePct float64 `json:"max_exec_latency_breach_rate_pct,omitempty"`
+	MaxExecLatencyMS            int64   `json:"max_exec_latency_ms,omitempty"`
 }
 
 // ILBShadowStats captures cluster-aggregated side-by-side shadow scheduler telemetry.
@@ -185,8 +198,8 @@ func (s *ilbPolicyService) ILBWatchdogInterval() time.Duration {
 
 // recordILBCounters performs a bounded, non-blocking Valkey hash counter update
 // so transient telemetry failures never stall or fail live job placement.
-func (s *ilbPolicyService) recordILBCounters(ctx context.Context, digest string, deltas map[string]int64) {
-	if digest == "" || len(deltas) == 0 {
+func (s *ilbPolicyService) recordILBCounters(ctx context.Context, digest string, epoch int64, deltas map[string]int64) {
+	if digest == "" || epoch < 0 || len(deltas) == 0 {
 		return
 	}
 	if s.ilbMetric.inflight.Add(1) > ilbTelemetryMaxInflight {
@@ -196,20 +209,20 @@ func (s *ilbPolicyService) recordILBCounters(ctx context.Context, digest string,
 	defer s.ilbMetric.inflight.Add(-1)
 	writeCtx, cancel := context.WithTimeout(ctx, ilbTelemetryWriteTimeout)
 	defer cancel()
-	if err := s.svc.deps.Aux.IncrILBCounters(writeCtx, digest, deltas); err != nil {
-		slog.WarnContext(ctx, "control: ILB Valkey counter update failed (non-fatal)", "digest", digest, "error", err)
+	if err := s.svc.deps.Aux.IncrILBCounters(writeCtx, digest, epoch, deltas); err != nil {
+		slog.WarnContext(ctx, "control: ILB Valkey counter update failed (non-fatal)", "digest", digest, "epoch", epoch, "error", err)
 	}
 }
 
-func (s *ilbPolicyService) loadILBCounters(ctx context.Context, digest string) (map[string]int64, error) {
+func (s *ilbPolicyService) loadILBCounters(ctx context.Context, digest string, epoch int64) (map[string]int64, error) {
 	if digest == "" {
 		return map[string]int64{}, nil
 	}
 	readCtx, cancel := context.WithTimeout(ctx, ilbTelemetryWriteTimeout)
 	defer cancel()
-	counts, err := s.svc.deps.Aux.LoadILBCounters(readCtx, digest)
+	counts, err := s.svc.deps.Aux.LoadILBCounters(readCtx, digest, epoch)
 	if err != nil {
-		slog.WarnContext(ctx, "control: load ILB Valkey counters failed", "digest", digest, "error", err)
+		slog.WarnContext(ctx, "control: load ILB Valkey counters failed", "digest", digest, "epoch", epoch, "error", err)
 		return nil, err
 	}
 	return counts, nil
@@ -285,7 +298,7 @@ func (s *ilbPolicyService) evaluateShadow(ctx context.Context, state *ilbSchedul
 	}()
 
 	if panicked {
-		s.recordILBCounters(ctx, state.shadowDigest, deltas)
+		s.recordILBCounters(ctx, state.shadowDigest, state.epochs.shadow, deltas)
 		return
 	}
 
@@ -303,7 +316,7 @@ func (s *ilbPolicyService) evaluateShadow(ctx context.Context, state *ilbSchedul
 	if psiBreach {
 		deltas["psi_assigns"] = 1
 	}
-	s.recordILBCounters(ctx, state.shadowDigest, deltas)
+	s.recordILBCounters(ctx, state.shadowDigest, state.epochs.shadow, deltas)
 
 	_ = s.svc.emitEvent(ctx, "ilb.shadow_evaluated", in.Job.ID, nil, nil, map[string]any{
 		"job_id":           in.Job.ID,

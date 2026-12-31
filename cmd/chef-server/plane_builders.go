@@ -251,8 +251,9 @@ func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider,
 		MaxLogMessageBytes:      cfg.Node.LogMessageMaxBytes,
 		MaxStoredLogLines:       cfg.Node.LogMaxStoredLines,
 		LogRetentionTTL:         time.Duration(cfg.Node.LogRetentionTTLMS) * time.Millisecond,
-		EventShardCount:         cfg.EventShardCount,
-		WritePin:                writePin,
+		EventShardCount:           cfg.EventShardCount,
+		ILBExecLatencyThresholdMS: cfg.ILB.LatencySaturationMS,
+		WritePin:                  writePin,
 		Logger:                  logger,
 	}, deps)
 	if err != nil {
