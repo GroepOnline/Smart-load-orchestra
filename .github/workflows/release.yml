@@ -943,18 +943,13 @@ jobs:
               }
             }')"
 
-          curl_args=(
-            --fail-with-body
-            --silent
-            --show-error
-            --max-time 10
-            -X POST
-            -H "Content-Type: application/json"
-            -d "$payload"
-          )
           if [ -n "$POSTHOG_RELEASE_WEBHOOK_AUTH" ]; then
-            curl_args+=(-H "Authorization: ${POSTHOG_RELEASE_WEBHOOK_AUTH}")
+            curl --fail-with-body --silent --show-error --retry 3 --retry-delay 2 --connect-timeout 10 --max-time 30 \
+              -X POST -H "Content-Type: application/json" -H "Authorization: ${POSTHOG_RELEASE_WEBHOOK_AUTH}" \
+              -d "$payload" "$POSTHOG_RELEASE_WEBHOOK_URL" >/dev/null
+          else
+            curl --fail-with-body --silent --show-error --retry 3 --retry-delay 2 --connect-timeout 10 --max-time 30 \
+              -X POST -H "Content-Type: application/json" \
+              -d "$payload" "$POSTHOG_RELEASE_WEBHOOK_URL" >/dev/null
           fi
-
-          curl "${curl_args[@]}" "$POSTHOG_RELEASE_WEBHOOK_URL" >/dev/null
           echo "Emitted ci_release_published telemetry for ${TAG} (${TARGET_SHA}) to PostHog"
