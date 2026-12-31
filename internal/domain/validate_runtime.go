@@ -19,6 +19,11 @@ func (j *Job) Validate() error {
 	if err := j.validateRefs(); err != nil {
 		return err
 	}
+	return j.validateExecutionFields()
+}
+
+func (j *Job) validateExecutionFields() error {
+	const kind = KindJob
 	if err := checkNonEmpty(kind, "trust_tier", j.TrustTier); err != nil {
 		return err
 	}
