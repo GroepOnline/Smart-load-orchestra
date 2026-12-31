@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -30,6 +31,12 @@ func RenderBundle(opts RenderBundleOptions) (EnvironmentProfile, error) {
 	if err != nil {
 		return EnvironmentProfile{}, err
 	}
+	repoRoot, err := os.OpenRoot(opts.RepoRoot)
+	if err != nil {
+		return EnvironmentProfile{}, fmt.Errorf("open repo root %q: %w", opts.RepoRoot, err)
+	}
+	defer func() { _ = repoRoot.Close() }()
+
 	if err := os.MkdirAll(opts.OutputDir, 0o750); err != nil {
 		return EnvironmentProfile{}, fmt.Errorf("create bundle dir %q: %w", opts.OutputDir, err)
 	}
@@ -39,37 +46,33 @@ func RenderBundle(opts RenderBundleOptions) (EnvironmentProfile, error) {
 	}
 	defer func() { _ = outRoot.Close() }()
 
-	if err := copyBundleAssets(outRoot, opts.RepoRoot, profile); err != nil {
+	if err := copyBundleAssets(repoRoot, outRoot, profile); err != nil {
 		return EnvironmentProfile{}, err
 	}
 
 	audience := defaultIfEmpty(opts.Audience, profile.Audience)
 	issuer := defaultIfEmpty(opts.OIDCIssuer, profile.OIDCIssuer)
-	if err := renderControlPlaneConfig(
-		filepath.Join(opts.RepoRoot, "configs", "control-plane.json"),
-		filepath.Join(opts.OutputDir, "configs", "control-plane.json"),
-		audience,
-		dispatchMode,
-	); err != nil {
+	if err := renderControlPlaneConfig(repoRoot, outRoot, audience, dispatchMode); err != nil {
 		return EnvironmentProfile{}, err
 	}
-	if err := patchPlatformPolicyDispatch(
-		filepath.Join(opts.OutputDir, "configs", "bootstrap", "platform-policy.json"),
-		dispatchMode,
-	); err != nil {
+	if err := patchPlatformPolicyDispatch(outRoot, dispatchMode); err != nil {
 		return EnvironmentProfile{}, err
 	}
 
-	aclContent, err := RenderValkeyACLFromFile(filepath.Join(opts.RepoRoot, "configs", "valkey-acl.json"), opts.ACLOptions)
+	aclRaw, err := readRegularFileFromRoot(repoRoot, filepath.Join("configs", "valkey-acl.json"))
+	if err != nil {
+		return EnvironmentProfile{}, fmt.Errorf("read valkey acl config: %w", err)
+	}
+	aclContent, err := RenderValkeyACL(aclRaw, opts.ACLOptions)
 	if err != nil {
 		return EnvironmentProfile{}, err
 	}
-	if err := outRoot.WriteFile("users.acl", []byte(aclContent), 0o600); err != nil {
+	if err := writeFileToRoot(outRoot, "users.acl", []byte(aclContent), 0o600); err != nil {
 		return EnvironmentProfile{}, fmt.Errorf("write users.acl: %w", err)
 	}
 
 	envContent := RenderDotEnv(profile, opts.Manifest, color, dispatchMode, audience, issuer)
-	if err := outRoot.WriteFile(".env", []byte(envContent), 0o600); err != nil {
+	if err := writeFileToRoot(outRoot, ".env", []byte(envContent), 0o600); err != nil {
 		return EnvironmentProfile{}, fmt.Errorf("write .env: %w", err)
 	}
 	return profile, nil
@@ -101,17 +104,17 @@ func resolveRenderOptions(opts RenderBundleOptions) (EnvironmentProfile, string,
 	return profile, dispatchMode, color, nil
 }
 
-func copyBundleAssets(outRoot *os.Root, repoRoot string, profile EnvironmentProfile) error {
-	if err := copyFileToRoot(outRoot, filepath.Join(repoRoot, filepath.FromSlash(profile.ComposeRelPath)), "compose.yaml", 0o644); err != nil {
+func copyBundleAssets(repoRoot, outRoot *os.Root, profile EnvironmentProfile) error {
+	if err := copyFileBetweenRoots(repoRoot, outRoot, filepath.FromSlash(profile.ComposeRelPath), "compose.yaml", 0o644); err != nil {
 		return fmt.Errorf("copy compose.yaml: %w", err)
 	}
-	if err := copyFileToRoot(outRoot, filepath.Join(repoRoot, filepath.FromSlash(profile.ValkeyConfPath)), "valkey.conf", 0o644); err != nil {
+	if err := copyFileBetweenRoots(repoRoot, outRoot, filepath.FromSlash(profile.ValkeyConfPath), "valkey.conf", 0o644); err != nil {
 		return fmt.Errorf("copy valkey.conf: %w", err)
 	}
-	if err := copyDirToRoot(outRoot, filepath.Join(repoRoot, "configs", "bootstrap"), filepath.Join("configs", "bootstrap")); err != nil {
+	if err := copyDirBetweenRoots(repoRoot, outRoot, filepath.Join("configs", "bootstrap"), filepath.Join("configs", "bootstrap")); err != nil {
 		return fmt.Errorf("copy bootstrap configs: %w", err)
 	}
-	if err := copyDirToRoot(outRoot, filepath.Join(repoRoot, "schemas"), "schemas"); err != nil {
+	if err := copyDirBetweenRoots(repoRoot, outRoot, "schemas", "schemas"); err != nil {
 		return fmt.Errorf("copy schemas: %w", err)
 	}
 	return nil
@@ -139,8 +142,9 @@ func RenderDotEnv(profile EnvironmentProfile, m ImageManifest, color, dispatchMo
 	return strings.Join(lines, "\n") + "\n"
 }
 
-func renderControlPlaneConfig(srcPath, dstPath, audience, dispatchMode string) error {
-	raw, err := os.ReadFile(srcPath) //nolint:gosec // reads repo config file
+func renderControlPlaneConfig(repoRoot, outRoot *os.Root, audience, dispatchMode string) error {
+	relPath := filepath.Join("configs", "control-plane.json")
+	raw, err := readRegularFileFromRoot(repoRoot, relPath)
 	if err != nil {
 		return fmt.Errorf("read control-plane.json: %w", err)
 	}
@@ -156,11 +160,12 @@ func renderControlPlaneConfig(srcPath, dstPath, audience, dispatchMode string) e
 	}
 	authMap["audience"] = audience
 	authMap["compatibility_audiences"] = []string{}
-	return writeJSONFile(dstPath, doc)
+	return writeJSONFileToRoot(outRoot, relPath, doc, 0o600)
 }
 
-func patchPlatformPolicyDispatch(path, dispatchMode string) error {
-	raw, err := os.ReadFile(path) //nolint:gosec // reads generated bundle config
+func patchPlatformPolicyDispatch(outRoot *os.Root, dispatchMode string) error {
+	relPath := filepath.Join("configs", "bootstrap", "platform-policy.json")
+	raw, err := readRegularFileFromRoot(outRoot, relPath)
 	if err != nil {
 		return fmt.Errorf("read platform-policy.json: %w", err)
 	}
@@ -169,42 +174,124 @@ func patchPlatformPolicyDispatch(path, dispatchMode string) error {
 		return fmt.Errorf("decode platform-policy.json: %w", err)
 	}
 	doc["dispatch_mode"] = dispatchMode
-	return writeJSONFile(path, doc)
+	return writeJSONFileToRoot(outRoot, relPath, doc, 0o600)
 }
 
-func copyFileToRoot(root *os.Root, src, relDst string, mode fs.FileMode) error {
+func readRegularFileFromRoot(srcRoot *os.Root, relSrc string) ([]byte, error) {
+	cleanSrc := filepath.Clean(relSrc)
+	if !filepath.IsLocal(cleanSrc) {
+		return nil, fmt.Errorf("source path %q escapes root", relSrc)
+	}
+	info, err := srcRoot.Lstat(cleanSrc)
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode()&fs.ModeSymlink != 0 {
+		return nil, fmt.Errorf("source path %q is a symlink", relSrc)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("source path %q is not a regular file", relSrc)
+	}
+	return srcRoot.ReadFile(cleanSrc)
+}
+
+func writeFileToRoot(dstRoot *os.Root, relDst string, data []byte, mode fs.FileMode) error {
 	cleanDst := filepath.Clean(relDst)
 	if !filepath.IsLocal(cleanDst) {
 		return fmt.Errorf("destination path %q escapes bundle root", relDst)
 	}
-	raw, err := os.ReadFile(src) //nolint:gosec // copies controlled repo deploy files
+	if dir := filepath.Dir(cleanDst); dir != "." {
+		if err := dstRoot.MkdirAll(dir, 0o750); err != nil {
+			return err
+		}
+	}
+	if info, err := dstRoot.Lstat(cleanDst); err == nil {
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("destination path %q is a symlink", relDst)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := dstRoot.WriteFile(cleanDst, data, mode); err != nil {
+		return err
+	}
+	return dstRoot.Chmod(cleanDst, mode)
+}
+
+func writeJSONFileToRoot(dstRoot *os.Root, relDst string, v any, mode fs.FileMode) error {
+	raw, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal json: %w", err)
+	}
+	raw = append(raw, '\n')
+	return writeFileToRoot(dstRoot, relDst, raw, mode)
+}
+
+func copyFileBetweenRoots(srcRoot, dstRoot *os.Root, relSrc, relDst string, mode fs.FileMode) error {
+	raw, err := readRegularFileFromRoot(srcRoot, relSrc)
 	if err != nil {
 		return err
 	}
-	if dir := filepath.Dir(cleanDst); dir != "." {
-		if err := root.MkdirAll(dir, 0o750); err != nil {
-			return err
-		}
-	}
-	return root.WriteFile(cleanDst, raw, mode)
+	return writeFileToRoot(dstRoot, relDst, raw, mode)
 }
 
-func copyDirToRoot(root *os.Root, srcDir, relDstDir string) error {
-	return filepath.WalkDir(srcDir, func(path string, d fs.DirEntry, walkErr error) error {
+func copyDirBetweenRoots(srcRoot, dstRoot *os.Root, relSrcDir, relDstDir string) error {
+	cleanSrcDir := filepath.Clean(relSrcDir)
+	if !filepath.IsLocal(cleanSrcDir) {
+		return fmt.Errorf("source directory %q escapes root", relSrcDir)
+	}
+	cleanDstDir := filepath.Clean(relDstDir)
+	if !filepath.IsLocal(cleanDstDir) {
+		return fmt.Errorf("destination directory %q escapes bundle root", relDstDir)
+	}
+	srcInfo, err := srcRoot.Lstat(cleanSrcDir)
+	if err != nil {
+		return err
+	}
+	if srcInfo.Mode()&fs.ModeSymlink != 0 {
+		return fmt.Errorf("source directory %q is a symlink", relSrcDir)
+	}
+	if !srcInfo.IsDir() {
+		return fmt.Errorf("source path %q is not a directory", relSrcDir)
+	}
+	subRoot, err := srcRoot.OpenRoot(cleanSrcDir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = subRoot.Close() }()
+
+	return fs.WalkDir(subRoot.FS(), ".", func(rel string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
-		rel, err := filepath.Rel(srcDir, path)
-		if err != nil {
-			return err
-		}
-		target := filepath.Clean(filepath.Join(relDstDir, rel))
-		if !filepath.IsLocal(target) {
-			return fmt.Errorf("destination path %q escapes bundle root", target)
-		}
-		if d.IsDir() {
-			return root.MkdirAll(target, 0o750)
-		}
-		return copyFileToRoot(root, path, target, 0o644)
+		return copyWalkEntry(subRoot, dstRoot, cleanDstDir, rel, d)
 	})
+}
+
+func copyWalkEntry(subRoot, dstRoot *os.Root, cleanDstDir, rel string, d fs.DirEntry) error {
+	if d.Type()&fs.ModeSymlink != 0 {
+		return fmt.Errorf("source path %q is a symlink", rel)
+	}
+	if rel == "." {
+		return dstRoot.MkdirAll(cleanDstDir, 0o750)
+	}
+	relLocal := filepath.Clean(filepath.FromSlash(rel))
+	if !filepath.IsLocal(relLocal) {
+		return fmt.Errorf("source path %q escapes root", rel)
+	}
+	target := filepath.Clean(filepath.Join(cleanDstDir, relLocal))
+	if !filepath.IsLocal(target) {
+		return fmt.Errorf("destination path %q escapes bundle root", target)
+	}
+	if d.IsDir() {
+		return dstRoot.MkdirAll(target, 0o750)
+	}
+	if !d.Type().IsRegular() {
+		return fmt.Errorf("source path %q is not a regular file", rel)
+	}
+	raw, err := subRoot.ReadFile(relLocal)
+	if err != nil {
+		return err
+	}
+	return writeFileToRoot(dstRoot, target, raw, 0o644)
 }

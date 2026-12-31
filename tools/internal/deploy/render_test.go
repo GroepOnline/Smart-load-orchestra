@@ -140,3 +140,227 @@ func TestRenderProductionComposePreservesValkeyStateAcrossColors(t *testing.T) {
 		}
 	}
 }
+
+func makeSyntheticRepoFixture(t *testing.T) string {
+	t.Helper()
+	repo := filepath.Join(t.TempDir(), "repo")
+	files := map[string]string{
+		"deploy/staging/compose.yaml":            "services:\n  chef-server:\n    image: example\n",
+		"deploy/staging/valkey.conf":             "appendonly yes\n",
+		"configs/control-plane.json":             `{"default_dispatch_mode":"shadow","auth":{"audience":"old"}}` + "\n",
+		"configs/bootstrap/platform-policy.json": `{"dispatch_mode":"shadow"}` + "\n",
+		"configs/valkey-acl.json": `{
+  "schema_version": 2,
+  "roles": [
+    {"name": "acl_control", "key_patterns": "~*", "commands": "+get"},
+    {"name": "acl_exec", "key_patterns": "~{tenant:exl}:lease:worker:node:*", "commands": "+get"},
+    {"name": "acl_telemetry", "key_patterns": "~*", "commands": "+get"},
+    {"name": "acl_relay", "key_patterns": "~*", "commands": "+get"}
+  ]
+}` + "\n",
+		"schemas/example.json": `{"type":"object"}` + "\n",
+	}
+	for rel, content := range files {
+		full := filepath.Join(repo, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o750); err != nil {
+			t.Fatalf("mkdir %s: %v", rel, err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o640); err != nil {
+			t.Fatalf("write %s: %v", rel, err)
+		}
+	}
+	return repo
+}
+
+func TestRenderBundleConfinementRejectsSourceAndDestinationSymlinks(t *testing.T) {
+	t.Parallel()
+	m := sampleManifest()
+	sentinelContent := "EXTERNAL_SENTINEL_UNTOUCHED\n"
+
+	t.Run("normal synthetic repo preserves source and output modes", func(t *testing.T) {
+		t.Parallel()
+		repo := makeSyntheticRepoFixture(t)
+		outDir := filepath.Join(t.TempDir(), "bundle")
+		if _, err := RenderBundle(RenderBundleOptions{
+			RepoRoot:     repo,
+			OutputDir:    outDir,
+			Environment:  EnvStaging,
+			Color:        ColorBlue,
+			DispatchMode: DispatchShadow,
+			Manifest:     m,
+		}); err != nil {
+			t.Fatalf("RenderBundle normal fixture: %v", err)
+		}
+		srcInfo, err := os.Stat(filepath.Join(repo, "deploy", "staging", "compose.yaml"))
+		if err != nil {
+			t.Fatalf("stat source compose.yaml: %v", err)
+		}
+		if srcInfo.Mode().Perm() != 0o640 {
+			t.Errorf("source compose.yaml mode=%o, want 0640", srcInfo.Mode().Perm())
+		}
+		for _, tc := range []struct {
+			rel  string
+			perm os.FileMode
+		}{
+			{"compose.yaml", 0o644},
+			{"valkey.conf", 0o644},
+			{"schemas/example.json", 0o644},
+			{"users.acl", 0o600},
+			{".env", 0o600},
+			{"configs/control-plane.json", 0o600},
+			{"configs/bootstrap/platform-policy.json", 0o600},
+		} {
+			info, err := os.Stat(filepath.Join(outDir, filepath.FromSlash(tc.rel)))
+			if err != nil {
+				t.Fatalf("stat output %s: %v", tc.rel, err)
+			}
+			if info.Mode().Perm() != tc.perm {
+				t.Errorf("output %s mode=%o, want %o", tc.rel, info.Mode().Perm(), tc.perm)
+			}
+		}
+	})
+
+	for _, relTarget := range []string{
+		"schemas/leak.json",
+		"configs/bootstrap/leak.json",
+		"deploy/staging/compose.yaml",
+		"configs/control-plane.json",
+		"configs/valkey-acl.json",
+	} {
+		t.Run("source file symlink rejected: "+relTarget, func(t *testing.T) {
+			t.Parallel()
+			repo := makeSyntheticRepoFixture(t)
+			external := filepath.Join(t.TempDir(), "sentinel.txt")
+			if err := os.WriteFile(external, []byte(sentinelContent), 0o600); err != nil {
+				t.Fatalf("write external sentinel: %v", err)
+			}
+			linkPath := filepath.Join(repo, filepath.FromSlash(relTarget))
+			_ = os.Remove(linkPath)
+			if err := os.Symlink(external, linkPath); err != nil {
+				t.Fatalf("symlink %s: %v", relTarget, err)
+			}
+			outDir := filepath.Join(t.TempDir(), "bundle")
+			if _, err := RenderBundle(RenderBundleOptions{
+				RepoRoot:     repo,
+				OutputDir:    outDir,
+				Environment:  EnvStaging,
+				Color:        ColorBlue,
+				DispatchMode: DispatchShadow,
+				Manifest:     m,
+			}); err == nil {
+				t.Fatalf("expected RenderBundle to reject source symlink %s", relTarget)
+			}
+			gotSentinel, err := os.ReadFile(external)
+			if err != nil || string(gotSentinel) != sentinelContent {
+				t.Fatalf("external sentinel altered or unreadable: err=%v got=%q", err, string(gotSentinel))
+			}
+		})
+	}
+
+	t.Run("source directory symlink rejected", func(t *testing.T) {
+		t.Parallel()
+		repo := makeSyntheticRepoFixture(t)
+		extDir := filepath.Join(t.TempDir(), "ext-schemas")
+		if err := os.MkdirAll(extDir, 0o750); err != nil {
+			t.Fatalf("mkdir extDir: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(extDir, "secret.json"), []byte(sentinelContent), 0o600); err != nil {
+			t.Fatalf("write extDir file: %v", err)
+		}
+		if err := os.RemoveAll(filepath.Join(repo, "schemas")); err != nil {
+			t.Fatalf("remove schemas: %v", err)
+		}
+		if err := os.Symlink(extDir, filepath.Join(repo, "schemas")); err != nil {
+			t.Fatalf("symlink schemas dir: %v", err)
+		}
+		if _, err := RenderBundle(RenderBundleOptions{
+			RepoRoot:     repo,
+			OutputDir:    filepath.Join(t.TempDir(), "bundle"),
+			Environment:  EnvStaging,
+			Color:        ColorBlue,
+			DispatchMode: DispatchShadow,
+			Manifest:     m,
+		}); err == nil {
+			t.Fatal("expected RenderBundle to reject source directory symlink")
+		}
+	})
+
+	for _, dstRel := range []string{
+		"compose.yaml",
+		"schemas/example.json",
+		"configs/control-plane.json",
+	} {
+		t.Run("destination symlink rejected without touching sentinel: "+dstRel, func(t *testing.T) {
+			t.Parallel()
+			repo := makeSyntheticRepoFixture(t)
+			external := filepath.Join(t.TempDir(), "sentinel.txt")
+			if err := os.WriteFile(external, []byte(sentinelContent), 0o600); err != nil {
+				t.Fatalf("write external sentinel: %v", err)
+			}
+			outDir := filepath.Join(t.TempDir(), "bundle")
+			linkPath := filepath.Join(outDir, filepath.FromSlash(dstRel))
+			if err := os.MkdirAll(filepath.Dir(linkPath), 0o750); err != nil {
+				t.Fatalf("mkdir outDir parent: %v", err)
+			}
+			if err := os.Symlink(external, linkPath); err != nil {
+				t.Fatalf("symlink destination %s: %v", dstRel, err)
+			}
+			if _, err := RenderBundle(RenderBundleOptions{
+				RepoRoot:     repo,
+				OutputDir:    outDir,
+				Environment:  EnvStaging,
+				Color:        ColorBlue,
+				DispatchMode: DispatchShadow,
+				Manifest:     m,
+			}); err == nil {
+				t.Fatalf("expected RenderBundle to reject destination symlink %s", dstRel)
+			}
+			gotSentinel, err := os.ReadFile(external)
+			if err != nil || string(gotSentinel) != sentinelContent {
+				t.Fatalf("external sentinel was modified: err=%v got=%q", err, string(gotSentinel))
+			}
+		})
+	}
+}
+
+func TestRootCopyHelpersRejectEscapesAndNonRegularFiles(t *testing.T) {
+	t.Parallel()
+	srcDir := t.TempDir()
+	dstDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(srcDir, "sub"), 0o750); err != nil {
+		t.Fatalf("mkdir sub: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "plain.txt"), []byte("ok"), 0o600); err != nil {
+		t.Fatalf("write plain.txt: %v", err)
+	}
+
+	srcRoot, err := os.OpenRoot(srcDir)
+	if err != nil {
+		t.Fatalf("open srcRoot: %v", err)
+	}
+	defer func() { _ = srcRoot.Close() }()
+	dstRoot, err := os.OpenRoot(dstDir)
+	if err != nil {
+		t.Fatalf("open dstRoot: %v", err)
+	}
+	defer func() { _ = dstRoot.Close() }()
+
+	if _, err := readRegularFileFromRoot(srcRoot, "../escape"); err == nil {
+		t.Error("readRegularFileFromRoot accepted parent traversal")
+	}
+	if _, err := readRegularFileFromRoot(srcRoot, "sub"); err == nil {
+		t.Error("readRegularFileFromRoot accepted directory as regular file")
+	}
+	if err := writeFileToRoot(dstRoot, "../escape", []byte("x"), 0o600); err == nil {
+		t.Error("writeFileToRoot accepted parent traversal")
+	}
+	if err := copyDirBetweenRoots(srcRoot, dstRoot, "../escape", "out"); err == nil {
+		t.Error("copyDirBetweenRoots accepted source traversal")
+	}
+	if err := copyDirBetweenRoots(srcRoot, dstRoot, "sub", "../escape"); err == nil {
+		t.Error("copyDirBetweenRoots accepted destination traversal")
+	}
+	if err := copyDirBetweenRoots(srcRoot, dstRoot, "plain.txt", "out"); err == nil {
+		t.Error("copyDirBetweenRoots accepted regular file as source directory")
+	}
+}
