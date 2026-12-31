@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redact"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
@@ -53,7 +54,8 @@ func (s *attemptLifecycleService) AppendAttemptLogs(ctx context.Context, sysID, 
 		}
 		return validateAttemptHolderFence(before, sysID, &fence)
 	}
-	if err := s.svc.deps.Store.AppendAttemptLogs(ctx, sys.PoolID, sysID, attemptID, fence, offset, messages, s.svc.cfg.MaxStoredLogLines, s.svc.cfg.LogRetentionTTL, s.svc.cfg.WritePin); err != nil {
+	redactedMessages := redact.DefaultPatternRedactor().RedactBatch(messages, s.svc.cfg.MaxLogMessageBytes)
+	if err := s.svc.deps.Store.AppendAttemptLogs(ctx, sys.PoolID, sysID, attemptID, fence, offset, redactedMessages, s.svc.cfg.MaxStoredLogLines, s.svc.cfg.LogRetentionTTL, s.svc.cfg.WritePin); err != nil {
 		return s.svc.translateLeaseFailure(ctx, "logs/"+attemptID, idemKey, rawBody, err)
 	}
 	body, _ := json.Marshal(map[string]string{"id": attemptID, "state": "accepted"})

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"errors"
 	"sync"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redact"
 )
 
 // LogStats is a point-in-time accounting of a LogBuffer, used for telemetry
@@ -29,6 +31,7 @@ type LogBuffer struct {
 	used         int64
 	droppedBytes uint64
 	droppedN     uint64
+	stream       *redact.StreamRedactor
 }
 
 // NewLogBuffer returns a buffer bounded to capacityBytes.
@@ -41,16 +44,58 @@ func NewLogBuffer(capacityBytes int64) (*LogBuffer, error) {
 
 var errInvalidLogBufferCapacity = errors.New("runtime: log buffer capacity must be >= 1")
 
-// Append copies p into the buffer as one chunk, evicting oldest chunks until
-// it fits. Empty input is a no-op. Always succeeds: overflow is recorded as
-// drops, never as an error.
+// SetRedactor attaches a streaming multi-pattern redactor bounded to the
+// buffer's capacity. Passing nil flushes any pending redacted tail and clears
+// the active stream redactor.
+func (b *LogBuffer) SetRedactor(r *redact.LogRedactor) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.stream != nil {
+		if tail := b.stream.Flush(); len(tail) > 0 {
+			b.appendLocked(tail)
+		}
+		b.stream = nil
+	}
+	if r != nil {
+		b.stream = redact.NewStreamRedactor(r, byteCountForInt64(b.capacity))
+	}
+}
+
+// FlushRedactor flushes any remaining holdback bytes from the active streaming
+// redactor into the buffer after scrubbing.
+func (b *LogBuffer) FlushRedactor() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.stream == nil {
+		return
+	}
+	if tail := b.stream.Flush(); len(tail) > 0 {
+		b.appendLocked(tail)
+	}
+}
+
+// Append copies p into the buffer as one chunk after scrubbing secrets,
+// evicting oldest chunks until it fits. Empty input is a no-op. Always
+// succeeds: overflow is recorded as drops, never as an error.
 func (b *LogBuffer) Append(p []byte) {
 	if len(p) == 0 {
 		return
 	}
-	chunk := bytes.Clone(p)
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.stream != nil {
+		if emitted := b.stream.Write(p); len(emitted) > 0 {
+			b.appendLocked(emitted)
+		}
+		return
+	}
+	b.appendLocked(redact.DefaultPatternRedactor().ScrubBytes(p))
+}
+
+func (b *LogBuffer) appendLocked(chunk []byte) {
+	if len(chunk) == 0 {
+		return
+	}
 	size := int64(len(chunk))
 	if size > b.capacity {
 		b.droppedBytes += uint64(size)
@@ -84,9 +129,14 @@ func (b *LogBuffer) Write(p []byte) (int, error) {
 func (b *LogBuffer) Snapshot() [][]byte {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	out := make([][]byte, len(b.chunks))
-	for i, c := range b.chunks {
-		out[i] = bytes.Clone(c)
+	out := make([][]byte, 0, len(b.chunks)+1)
+	for _, c := range b.chunks {
+		out = append(out, bytes.Clone(c))
+	}
+	if b.stream != nil {
+		if peek := b.stream.PeekRedacted(); len(peek) > 0 {
+			out = append(out, peek)
+		}
 	}
 	return out
 }
