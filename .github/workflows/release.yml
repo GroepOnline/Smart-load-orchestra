@@ -876,6 +876,7 @@ jobs:
 
   publish-sdks:
     name: Publish Orchestra SDKs
+    if: needs.validate-and-build.outputs.legacy_retry != 'true'
     needs:
       - validate-and-build
       - publish-github-release
