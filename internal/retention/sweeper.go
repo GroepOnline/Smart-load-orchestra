@@ -255,6 +255,55 @@ func collectUniqueRetryIDs(retryIDs []string, attempted map[string]struct{}) []s
 	return ids
 }
 
+type dlqReapPass struct {
+	sweeper      *Sweeper
+	now          time.Time
+	totalEvicted int64
+	firstErr     error
+	attempted    map[string]struct{}
+	nextRetry    []string
+	retrySeen    map[string]struct{}
+}
+
+func (p *dlqReapPass) recordErr(destID string, err error) {
+	if p.firstErr == nil {
+		p.firstErr = err
+	}
+	if _, queued := p.retrySeen[destID]; !queued && len(p.nextRetry) < p.sweeper.cfg.BatchSize {
+		p.retrySeen[destID] = struct{}{}
+		p.nextRetry = append(p.nextRetry, destID)
+	}
+}
+
+func (p *dlqReapPass) reapBatch(ctx context.Context, destIDs []string, preserveRemaining bool) bool {
+	probes := p.sweeper.probeDLQDepths(ctx, destIDs)
+	for i, probe := range probes {
+		if ctx.Err() != nil {
+			if preserveRemaining {
+				p.sweeper.dlqRetryIDs = append(p.nextRetry, destIDs[i:]...)
+			} else {
+				p.sweeper.dlqRetryIDs = p.nextRetry
+			}
+			return false
+		}
+		p.attempted[probe.destID] = struct{}{}
+		if probe.err != nil {
+			p.recordErr(probe.destID, probe.err)
+			continue
+		}
+		if probe.depth == 0 {
+			continue
+		}
+		evicted, err := webhook.ReapDeadLetterQueue(ctx, p.sweeper.slots, probe.destID, p.sweeper.writePin, p.sweeper.cfg.WebhookDLQ, p.now, p.sweeper.cfg.BatchSize)
+		if err != nil {
+			p.recordErr(probe.destID, err)
+			continue
+		}
+		p.totalEvicted += evicted
+	}
+	return true
+}
+
 func (s *Sweeper) reapIdleWebhookDLQs(ctx context.Context) (int64, error) {
 	if s.cfg.WebhookDLQ.MaxAge == 0 && s.cfg.WebhookDLQ.MaxEntries == 0 {
 		return 0, nil
@@ -263,66 +312,29 @@ func (s *Sweeper) reapIdleWebhookDLQs(ctx context.Context) (int64, error) {
 	if s.clock != nil {
 		now = s.clock.Now().UTC()
 	}
-	var totalEvicted int64
-	var firstErr error
-	attempted := make(map[string]struct{}, len(s.dlqRetryIDs)+s.cfg.BatchSize)
-	nextRetry := make([]string, 0, len(s.dlqRetryIDs))
-	retrySeen := make(map[string]struct{}, s.cfg.BatchSize)
-
-	recordErr := func(destID string, err error) {
-		if firstErr == nil {
-			firstErr = err
-		}
-		if _, queued := retrySeen[destID]; !queued && len(nextRetry) < s.cfg.BatchSize {
-			retrySeen[destID] = struct{}{}
-			nextRetry = append(nextRetry, destID)
-		}
+	pass := dlqReapPass{
+		sweeper:   s,
+		now:       now,
+		attempted: make(map[string]struct{}, len(s.dlqRetryIDs)+s.cfg.BatchSize),
+		nextRetry: make([]string, 0, len(s.dlqRetryIDs)),
+		retrySeen: make(map[string]struct{}, s.cfg.BatchSize),
 	}
 
-	reapBatch := func(destIDs []string, preserveRemaining bool) bool {
-		probes := s.probeDLQDepths(ctx, destIDs)
-		for i, probe := range probes {
-			if ctx.Err() != nil {
-				if preserveRemaining {
-					s.dlqRetryIDs = append(nextRetry, destIDs[i:]...)
-				} else {
-					s.dlqRetryIDs = nextRetry
-				}
-				return false
-			}
-			attempted[probe.destID] = struct{}{}
-			if probe.err != nil {
-				recordErr(probe.destID, probe.err)
-				continue
-			}
-			if probe.depth == 0 {
-				continue
-			}
-			evicted, err := webhook.ReapDeadLetterQueue(ctx, s.slots, probe.destID, s.writePin, s.cfg.WebhookDLQ, now, s.cfg.BatchSize)
-			if err != nil {
-				recordErr(probe.destID, err)
-				continue
-			}
-			totalEvicted += evicted
-		}
-		return true
-	}
-
-	retryBatch := collectUniqueRetryIDs(s.dlqRetryIDs, attempted)
-	if !reapBatch(retryBatch, true) {
-		return totalEvicted, ctx.Err()
+	retryBatch := collectUniqueRetryIDs(s.dlqRetryIDs, pass.attempted)
+	if !pass.reapBatch(ctx, retryBatch, true) {
+		return pass.totalEvicted, ctx.Err()
 	}
 
 	raws, next, err := s.reaper.Scan(ctx, domain.KindWebhookDestination, s.dlqCursor, s.cfg.BatchSize)
 	if err != nil {
-		s.dlqRetryIDs = nextRetry
-		return totalEvicted, err
+		s.dlqRetryIDs = pass.nextRetry
+		return pass.totalEvicted, err
 	}
-	scannedBatch := collectUniqueDestinationIDs(raws, attempted)
-	if !reapBatch(scannedBatch, false) {
-		return totalEvicted, ctx.Err()
+	scannedBatch := collectUniqueDestinationIDs(raws, pass.attempted)
+	if !pass.reapBatch(ctx, scannedBatch, false) {
+		return pass.totalEvicted, ctx.Err()
 	}
 	s.dlqCursor = next
-	s.dlqRetryIDs = nextRetry
-	return totalEvicted, firstErr
+	s.dlqRetryIDs = pass.nextRetry
+	return pass.totalEvicted, pass.firstErr
 }

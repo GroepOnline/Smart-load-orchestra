@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 
 	"github.com/redis/go-redis/v9"
 
@@ -113,4 +114,168 @@ func (s *decisionTraceIndexStore) BackfillDecisionTraceCreatedIndex(ctx context.
 		return report, translateControl(err)
 	}
 	return report, nil
+}
+
+func selectDecisionTraceReapCandidates(ctx context.Context, s *EntityStore, idxKey string, cfg DecisionTraceRetentionConfig, cursor string, limit int) ([]string, string, error) {
+	backfilled, err := s.DecisionTraceCreatedIndexBackfillCompleted(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	if backfilled {
+		eligible, err := selectIndexedDecisionTraceReapCandidates(ctx, s, idxKey, cfg, limit)
+		return eligible, "", err
+	}
+	ids, nextCursor, err := s.scanLexMembers(ctx, idxKey, cursor, limit)
+	if err != nil || len(ids) == 0 {
+		return nil, "", err
+	}
+	eligible, err := filterFallbackDecisionTraceReapCandidates(ctx, s, idxKey, ids, cfg)
+	if err != nil {
+		return nil, "", err
+	}
+	return eligible, nextCursor, nil
+}
+
+func decisionTraceIndexedStopScore(nowMs int64, cfg DecisionTraceRetentionConfig, total int64) (string, bool) {
+	maxAgeMs := cfg.MaxAge.Milliseconds()
+	minRetMs := cfg.MinRetention.Milliseconds()
+	if cfg.MaxEntries > 0 && total > cfg.MaxEntries {
+		if minRetMs > 0 {
+			return strconv.FormatInt(nowMs-minRetMs, 10), true
+		}
+		return "+inf", true
+	}
+	if maxAgeMs == 0 {
+		return "", false
+	}
+	return "(" + strconv.FormatInt(nowMs-maxAgeMs, 10), true
+}
+
+func filterIndexedDecisionTraceEntries(entries []redis.Z, nowMs int64, cfg DecisionTraceRetentionConfig, total int64) []string {
+	maxAgeMs := cfg.MaxAge.Milliseconds()
+	minRetMs := cfg.MinRetention.Milliseconds()
+	eligible := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		id, ok := entry.Member.(string)
+		if !ok || id == "" {
+			continue
+		}
+		ageMs := max(int64(0), nowMs-int64(entry.Score))
+		if minRetMs > 0 && ageMs < minRetMs {
+			continue
+		}
+		expired := maxAgeMs > 0 && ageMs > maxAgeMs
+		excess := cfg.MaxEntries > 0 && total > cfg.MaxEntries
+		if !expired && !excess {
+			break
+		}
+		eligible = append(eligible, id)
+		if total > 0 {
+			total--
+		}
+	}
+	return eligible
+}
+
+func selectIndexedDecisionTraceReapCandidates(ctx context.Context, s *EntityStore, idxKey string, cfg DecisionTraceRetentionConfig, limit int) ([]string, error) {
+	c, err := s.pin.Cmdable(ctx, idxKey)
+	if err != nil {
+		return nil, err
+	}
+	total, err := c.ZCard(ctx, idxKey).Result()
+	if err != nil {
+		return nil, fmt.Errorf("redisstore: read decision trace index card: %w", err)
+	}
+	if total == 0 {
+		return nil, nil
+	}
+	nowMs := s.nowMs()
+	stopScore, ok := decisionTraceIndexedStopScore(nowMs, cfg, total)
+	if !ok {
+		return nil, nil
+	}
+	entries, err := c.ZRangeArgsWithScores(ctx, redis.ZRangeArgs{
+		Key:     DecisionTraceCreatedIndexKey(),
+		Start:   "-inf",
+		Stop:    stopScore,
+		ByScore: true,
+		Count:   int64(limit),
+	}).Result()
+	if err != nil {
+		return nil, fmt.Errorf("redisstore: scan decision trace created index: %w", err)
+	}
+	if len(entries) == 0 {
+		return nil, nil
+	}
+	return filterIndexedDecisionTraceEntries(entries, nowMs, cfg, total), nil
+}
+
+func parseInt64(raw string) (int64, bool) {
+	v, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return v, true
+}
+
+func fallbackDecisionTraceQualifies(entKey, raw string, err error, nowMs int64, cfg DecisionTraceRetentionConfig, overCap bool) (bool, error) {
+	if errors.Is(err, redis.Nil) {
+		return true, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("redisstore: read decision trace created_ms %q: %w", entKey, err)
+	}
+	createdMs, ok := parseInt64(raw)
+	ageMs := int64(0)
+	if ok && nowMs > createdMs {
+		ageMs = nowMs - createdMs
+	}
+	minRetMs := cfg.MinRetention.Milliseconds()
+	if minRetMs > 0 && (!ok || ageMs < minRetMs) {
+		return false, nil
+	}
+	maxAgeMs := cfg.MaxAge.Milliseconds()
+	expired := maxAgeMs > 0 && ok && ageMs > maxAgeMs
+	return expired || overCap, nil
+}
+
+func filterFallbackDecisionTraceReapCandidates(ctx context.Context, s *EntityStore, idxKey string, ids []string, cfg DecisionTraceRetentionConfig) ([]string, error) {
+	entKeys, err := resolveEntitySlotKeys(domain.KindDecisionTrace, ids)
+	if err != nil {
+		return nil, err
+	}
+	c, err := s.pin.Cmdable(ctx, idxKey)
+	if err != nil {
+		return nil, err
+	}
+	pipe := c.Pipeline()
+	totalCmd := pipe.ZCard(ctx, idxKey)
+	createdCmds := make([]*redis.StringCmd, len(ids))
+	for i, entKey := range entKeys {
+		createdCmds[i] = pipe.HGet(ctx, entKey, "created_ms")
+	}
+	_, execErr := pipe.Exec(ctx)
+
+	total, err := totalCmd.Result()
+	if err != nil {
+		return nil, fmt.Errorf("redisstore: read decision trace index card: %w", err)
+	}
+	nowMs := s.nowMs()
+	overCap := cfg.MaxEntries > 0 && total > cfg.MaxEntries
+
+	eligible := make([]string, 0, len(ids))
+	for i, cmd := range createdCmds {
+		raw, cmdErr := cmd.Result()
+		qualifies, qErr := fallbackDecisionTraceQualifies(entKeys[i], raw, cmdErr, nowMs, cfg, overCap)
+		if qErr != nil {
+			return nil, qErr
+		}
+		if qualifies {
+			eligible = append(eligible, ids[i])
+		}
+	}
+	if execErr != nil && !errors.Is(execErr, redis.Nil) {
+		return nil, fmt.Errorf("redisstore: decision trace reap preflight pipeline: %w", execErr)
+	}
+	return eligible, nil
 }

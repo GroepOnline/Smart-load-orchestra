@@ -156,19 +156,39 @@ func (s *EntityStore) buildEventReapKeysAndArgs(ids []string, loaded []LoadedEnt
 	return keys, args, nil
 }
 
+func resolveEntitySlotKeys(kind domain.EntityKind, ids []string) ([]string, error) {
+	entKeys := make([]string, len(ids))
+	for i, id := range ids {
+		entKey, err := EntitySlotKey(kind, id)
+		if err != nil {
+			return nil, err
+		}
+		entKeys[i] = entKey
+	}
+	return entKeys, nil
+}
+
+func eventReapCandidateQualifies(entKey, raw string, err error, nowMs, maxAgeMs, maxEntries, total int64) (bool, error) {
+	if errors.Is(err, redis.Nil) {
+		return true, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("redisstore: read event created_ms %q: %w", entKey, err)
+	}
+	createdMs, parseErr := strconv.ParseInt(raw, 10, 64)
+	expired := maxAgeMs > 0 && parseErr == nil && (nowMs-createdMs) > maxAgeMs
+	excess := maxEntries > 0 && total > maxEntries
+	return expired || excess, nil
+}
+
 func filterEligibleEventReapCandidates(ctx context.Context, s *EntityStore, ids []string, cfg EventRetentionConfig) ([]string, error) {
 	idxKey, err := EntityIndexKey(domain.KindEvent)
 	if err != nil {
 		return nil, err
 	}
-	arrivalKey := EventArrivalIndexKey()
-	entKeys := make([]string, len(ids))
-	for i, id := range ids {
-		entKey, err := EntitySlotKey(domain.KindEvent, id)
-		if err != nil {
-			return nil, err
-		}
-		entKeys[i] = entKey
+	entKeys, err := resolveEntitySlotKeys(domain.KindEvent, ids)
+	if err != nil {
+		return nil, err
 	}
 	c, err := s.pin.Cmdable(ctx, idxKey)
 	if err != nil {
@@ -176,7 +196,7 @@ func filterEligibleEventReapCandidates(ctx context.Context, s *EntityStore, ids 
 	}
 	pipe := c.Pipeline()
 	idxCardCmd := pipe.ZCard(ctx, idxKey)
-	arrCardCmd := pipe.ZCard(ctx, arrivalKey)
+	arrCardCmd := pipe.ZCard(ctx, EventArrivalIndexKey())
 	createdCmds := make([]*redis.StringCmd, len(ids))
 	for i, entKey := range entKeys {
 		createdCmds[i] = pipe.HGet(ctx, entKey, "created_ms")
@@ -197,17 +217,10 @@ func filterEligibleEventReapCandidates(ctx context.Context, s *EntityStore, ids 
 
 	eligible := make([]string, 0, len(ids))
 	for i, cmd := range createdCmds {
-		raw, err := cmd.Result()
-		var qualifies bool
-		if errors.Is(err, redis.Nil) {
-			qualifies = true
-		} else if err != nil {
-			return nil, fmt.Errorf("redisstore: read event created_ms %q: %w", entKeys[i], err)
-		} else {
-			createdMs, parseErr := strconv.ParseInt(raw, 10, 64)
-			expired := maxAgeMs > 0 && parseErr == nil && (nowMs-createdMs) > maxAgeMs
-			excess := cfg.MaxEntries > 0 && total > cfg.MaxEntries
-			qualifies = expired || excess
+		raw, cmdErr := cmd.Result()
+		qualifies, qErr := eventReapCandidateQualifies(entKeys[i], raw, cmdErr, nowMs, maxAgeMs, cfg.MaxEntries, total)
+		if qErr != nil {
+			return nil, qErr
 		}
 		if qualifies {
 			eligible = append(eligible, ids[i])
@@ -261,135 +274,6 @@ func (s *EntityStore) ReapEvents(ctx context.Context, cfg EventRetentionConfig, 
 	return parseEventReapReply(reply)
 }
 
-func selectIndexedDecisionTraceReapCandidates(ctx context.Context, s *EntityStore, idxKey string, cfg DecisionTraceRetentionConfig, limit int) ([]string, error) {
-	c, err := s.pin.Cmdable(ctx, idxKey)
-	if err != nil {
-		return nil, err
-	}
-	total, err := c.ZCard(ctx, idxKey).Result()
-	if err != nil {
-		return nil, fmt.Errorf("redisstore: read decision trace index card: %w", err)
-	}
-	if total == 0 {
-		return nil, nil
-	}
-	nowMs := s.nowMs()
-	maxAgeMs := cfg.MaxAge.Milliseconds()
-	minRetMs := cfg.MinRetention.Milliseconds()
-	overCap := cfg.MaxEntries > 0 && total > cfg.MaxEntries
-
-	var stopScore string
-	if overCap {
-		if minRetMs > 0 {
-			stopScore = strconv.FormatInt(nowMs-minRetMs, 10)
-		} else {
-			stopScore = "+inf"
-		}
-	} else {
-		if maxAgeMs == 0 {
-			return nil, nil
-		}
-		stopScore = "(" + strconv.FormatInt(nowMs-maxAgeMs, 10)
-	}
-	entries, err := c.ZRangeArgsWithScores(ctx, redis.ZRangeArgs{
-		Key:     DecisionTraceCreatedIndexKey(),
-		Start:   "-inf",
-		Stop:    stopScore,
-		ByScore: true,
-		Count:   int64(limit),
-	}).Result()
-	if err != nil {
-		return nil, fmt.Errorf("redisstore: scan decision trace created index: %w", err)
-	}
-	if len(entries) == 0 {
-		return nil, nil
-	}
-	eligible := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		id, ok := entry.Member.(string)
-		if !ok || id == "" {
-			continue
-		}
-		createdMs := int64(entry.Score)
-		var ageMs int64
-		if nowMs > createdMs {
-			ageMs = nowMs - createdMs
-		}
-		if minRetMs > 0 && ageMs < minRetMs {
-			continue
-		}
-		expired := maxAgeMs > 0 && ageMs > maxAgeMs
-		excess := cfg.MaxEntries > 0 && total > cfg.MaxEntries
-		if !expired && !excess {
-			break
-		}
-		eligible = append(eligible, id)
-		if total > 0 {
-			total--
-		}
-	}
-	return eligible, nil
-}
-
-func filterFallbackDecisionTraceReapCandidates(ctx context.Context, s *EntityStore, idxKey string, ids []string, cfg DecisionTraceRetentionConfig) ([]string, error) {
-	entKeys := make([]string, len(ids))
-	for i, id := range ids {
-		entKey, err := EntitySlotKey(domain.KindDecisionTrace, id)
-		if err != nil {
-			return nil, err
-		}
-		entKeys[i] = entKey
-	}
-	c, err := s.pin.Cmdable(ctx, idxKey)
-	if err != nil {
-		return nil, err
-	}
-	pipe := c.Pipeline()
-	totalCmd := pipe.ZCard(ctx, idxKey)
-	createdCmds := make([]*redis.StringCmd, len(ids))
-	for i, entKey := range entKeys {
-		createdCmds[i] = pipe.HGet(ctx, entKey, "created_ms")
-	}
-	_, execErr := pipe.Exec(ctx)
-
-	total, err := totalCmd.Result()
-	if err != nil {
-		return nil, fmt.Errorf("redisstore: read decision trace index card: %w", err)
-	}
-	nowMs := s.nowMs()
-	maxAgeMs := cfg.MaxAge.Milliseconds()
-	minRetMs := cfg.MinRetention.Milliseconds()
-	overCap := cfg.MaxEntries > 0 && total > cfg.MaxEntries
-
-	eligible := make([]string, 0, len(ids))
-	for i, cmd := range createdCmds {
-		raw, err := cmd.Result()
-		if errors.Is(err, redis.Nil) {
-			eligible = append(eligible, ids[i])
-			continue
-		}
-		if err != nil {
-			return nil, fmt.Errorf("redisstore: read decision trace created_ms %q: %w", entKeys[i], err)
-		}
-		createdMs, parseErr := strconv.ParseInt(raw, 10, 64)
-		var ageMs int64
-		if parseErr == nil && nowMs > createdMs {
-			ageMs = nowMs - createdMs
-		}
-		if minRetMs > 0 && (parseErr != nil || ageMs < minRetMs) {
-			continue
-		}
-		expired := maxAgeMs > 0 && parseErr == nil && ageMs > maxAgeMs
-		if expired || overCap {
-			eligible = append(eligible, ids[i])
-		}
-	}
-	if execErr != nil && !errors.Is(execErr, redis.Nil) {
-		return nil, fmt.Errorf("redisstore: decision trace reap preflight pipeline: %w", execErr)
-	}
-	return eligible, nil
-}
-
 func runDecisionTraceReap(ctx context.Context, s *EntityStore, idxKey string, ids []string, cfg DecisionTraceRetentionConfig) (int64, error) {
 	keys := make([]string, 0, 2+len(ids)*2)
 	args := make([]any, 0, 4+len(ids))
@@ -438,33 +322,9 @@ func (s *EntityStore) ReapDecisionTraces(ctx context.Context, cfg DecisionTraceR
 	if err != nil {
 		return 0, "", err
 	}
-	backfilled, err := s.DecisionTraceCreatedIndexBackfillCompleted(ctx)
-	if err != nil {
-		return 0, "", err
-	}
-	var eligible []string
-	var nextCursor string
-	if backfilled {
-		eligible, err = selectIndexedDecisionTraceReapCandidates(ctx, s, idxKey, cfg, limit)
-		if err != nil {
-			return 0, "", err
-		}
-	} else {
-		var ids []string
-		ids, nextCursor, err = s.scanLexMembers(ctx, idxKey, cursor, limit)
-		if err != nil {
-			return 0, "", err
-		}
-		if len(ids) == 0 {
-			return 0, "", nil
-		}
-		eligible, err = filterFallbackDecisionTraceReapCandidates(ctx, s, idxKey, ids, cfg)
-		if err != nil {
-			return 0, "", err
-		}
-	}
-	if len(eligible) == 0 {
-		return 0, nextCursor, nil
+	eligible, nextCursor, err := selectDecisionTraceReapCandidates(ctx, s, idxKey, cfg, cursor, limit)
+	if err != nil || len(eligible) == 0 {
+		return 0, nextCursor, err
 	}
 	reaped, err := runDecisionTraceReap(ctx, s, idxKey, eligible, cfg)
 	if err != nil {

@@ -290,6 +290,14 @@ func reapExcessTraces(f *Server, keys []string, idxZ, createdZ map[string]int64,
 	return reaped
 }
 
+func parseSafeInt64(raw string) (int64, bool) {
+	v, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || v < -9007199254740991 || v > 9007199254740991 {
+		return 0, false
+	}
+	return v, true
+}
+
 func mirrorControlDecisionTraceCreatedBackfillEntry(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) != 2 || len(args) != 1 || args[0] == "" {
 		return nil, ErrReply("ERR_BAD_INPUT")
@@ -303,8 +311,8 @@ func mirrorControlDecisionTraceCreatedBackfillEntry(f *Server, keys, args []stri
 	if !exists {
 		return int64(0), nil
 	}
-	createdMs, err := strconv.ParseInt(createdRaw, 10, 64)
-	if err != nil || createdMs < -9007199254740991 || createdMs > 9007199254740991 {
+	createdMs, ok := parseSafeInt64(createdRaw)
+	if !ok {
 		return int64(0), nil
 	}
 	createdZ := f.ZSet(keys[1])
