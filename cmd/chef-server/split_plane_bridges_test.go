@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -296,7 +297,8 @@ func TestBuildSpoorEventIngestDecoupledFromControlSvc(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadControlPlaneFile: %v", err)
 	}
-	t.Setenv("CHEF_SPOOR_INGEST_SECRET", "whsec_dGVzdC1zcG9vci1zZWNyZXQ=")
+	spoorTestSecret := "whsec_" + base64.StdEncoding.EncodeToString([]byte("test-spoor-secret"))
+	t.Setenv("CHEF_SPOOR_INGEST_SECRET", spoorTestSecret)
 	t.Setenv("CHEF_SPOOR_INGEST_TENANT_ID", "tenant-spoor")
 
 	outbox := &spyIngestOutbox{}
@@ -307,7 +309,7 @@ func TestBuildSpoorEventIngestDecoupledFromControlSvc(t *testing.T) {
 	if h == nil {
 		t.Fatal("expected non-nil ingest handler")
 	}
-	signer, err := webhook.NewSigner([]string{"whsec_dGVzdC1zcG9vci1zZWNyZXQ="})
+	signer, err := webhook.NewSigner([]string{spoorTestSecret})
 	if err != nil {
 		t.Fatalf("NewSigner: %v", err)
 	}
