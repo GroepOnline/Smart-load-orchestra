@@ -143,8 +143,12 @@ func (p *jobImpactPreparer) prepareSandboxSpec(ctx context.Context, attempt Atte
 		}
 		if lease.CacheRoot != "" {
 			var allowed []string
-			if lease.Persistent && lease.PartitionDir != "" {
-				allowed = []string{lease.PartitionDir}
+			if lease.Persistent {
+				for _, dir := range []string{lease.GoBuildDir, lease.GoModDir, lease.XDGDir} {
+					if dir != "" {
+						allowed = append(allowed, dir)
+					}
+				}
 			}
 			maskedRoots = append(maskedRoots, MaskedRootBind{
 				Root:         lease.CacheRoot,
