@@ -139,7 +139,7 @@ func cleanResourcePath(path string) (string, error) {
 }
 
 // dryRunPUTPaths mirrors the PUT operations declaring dry_run in control-v1.yaml.
-var dryRunPUTPaths = regexp.MustCompile(`^/v1/control/(policy|config/import|` +
+var dryRunPUTPaths = regexp.MustCompile(`^/v1/control/(policy|policy/ilb/(shadow|canary|guardrails)|config/import|` +
 	`(pools|systems|profiles|cache-stores|secret-refs|rules|jobs|schedules|event-triggers|sources|budgets|quotas|exclusive-leases|approvals|webhooks/out)/[A-Za-z0-9_-]+)$`)
 
 func supportsDryRunPUT(path string) bool {

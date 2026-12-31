@@ -149,6 +149,322 @@ paths:
           $ref: '#/components/responses/IntrospectionUnavailable'
         default:
           $ref: '#/components/responses/UnexpectedError'
+  /v1/control/policy/ilb:
+    get:
+      operationId: GetILBPolicyStatus
+      summary: Get ILB Policy Status
+      description: Reconciles durable Valkey state and returns the cluster-wide ILB rollout policy status along with the current platform policy revision ETag.
+      tags:
+        - control
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ILBPolicyStatus'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/policy/ilb/shadow:
+    put:
+      operationId: StageShadowILBPolicy
+      summary: Stage Shadow ILB Policy
+      description: Validates and stages a candidate ILB PolicyConfig for live shadow evaluation, persisted in Valkey and synchronized cluster-wide.
+      tags:
+        - control
+      parameters:
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+      requestBody:
+        description: Candidate ILB policy and optional shadow promotion gate thresholds.
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StageShadowILBPolicyRequest'
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ILBPolicyStatus'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/policy/ilb/canary:
+    put:
+      operationId: ConfigureILBCanary
+      summary: Configure ILB Canary
+      description: Updates the deterministic weighted canary split and optional SLO guardrails for a staged shadow ILB policy.
+      tags:
+        - control
+      parameters:
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+      requestBody:
+        description: Canary traffic weight percentage and optional SLO guardrails.
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfigureILBCanaryRequest'
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ILBPolicyStatus'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/policy/ilb/guardrails:
+    put:
+      operationId: UpdateILBSLOGuardrails
+      summary: Update ILB SLO Guardrails
+      description: Updates SLO watchdog regression thresholds for live canary and post-promotion soak protection.
+      tags:
+        - control
+      parameters:
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+      requestBody:
+        description: SLO watchdog guardrail thresholds.
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateILBSLOGuardrailsRequest'
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ILBPolicyStatus'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/policy/ilb/promote:
+    post:
+      operationId: PromoteShadowILBPolicy
+      summary: Promote Shadow ILB Policy
+      description: Promotes the staged shadow ILB policy to active after server-side observation, window, and zero-safety-violation gates pass.
+      tags:
+        - control
+      parameters:
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+      requestBody:
+        description: Optional stricter promotion gate overrides (cannot weaken staged requirements).
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PromoteShadowILBPolicyRequest'
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ILBPolicyStatus'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/policy/ilb/rollback:
+    post:
+      operationId: RollbackILBPolicy
+      summary: Rollback ILB Policy
+      description: Reverts the active ILB policy to the previous active policy revision and clears any active canary split.
+      tags:
+        - control
+      parameters:
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ILBPolicyStatus'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
   /v1/control/schemas/{kind}:
     get:
       operationId: GetSchema
@@ -10026,6 +10342,394 @@ components:
         - fired_count
         - skipped_count
         - job_ids
+      additionalProperties: false
+    ILBWeights:
+      description: Relative score factor weights for ILB placement scoring.
+      type: object
+      properties:
+        Fit:
+          type: number
+          format: double
+          minimum: 0
+        Load:
+          type: number
+          format: double
+          minimum: 0
+        Pressure:
+          type: number
+          format: double
+          minimum: 0
+        Latency:
+          type: number
+          format: double
+          minimum: 0
+        Health:
+          type: number
+          format: double
+          minimum: 0
+        Cost:
+          type: number
+          format: double
+          minimum: 0
+      additionalProperties: false
+    ILBPSILimits:
+      description: Pressure-stall rejection thresholds in micro-percent and maximum reading age.
+      type: object
+      properties:
+        CPUAvg10:
+          type: integer
+          format: int64
+          minimum: 0
+        MemoryAvg10:
+          type: integer
+          format: int64
+          minimum: 0
+        IOAvg10:
+          type: integer
+          format: int64
+          minimum: 0
+        MaxAgeMs:
+          type: integer
+          format: int64
+          minimum: 0
+      additionalProperties: false
+    PolicyConfig:
+      description: Complete Class-C ILB scheduler policy configuration.
+      type: object
+      properties:
+        EWMADecay:
+          type: number
+          format: double
+        PeakDecay:
+          type: number
+          format: double
+        UCB1Mu:
+          type: number
+          format: double
+          minimum: 0
+        DiscountGamma:
+          type: number
+          format: double
+        Weights:
+          $ref: '#/components/schemas/ILBWeights'
+        PSILimits:
+          $ref: '#/components/schemas/ILBPSILimits'
+        MaxErrorStreak:
+          type: integer
+          format: int64
+        ErrorStreakCooldownMs:
+          type: integer
+          format: int64
+          minimum: 0
+        LatencySaturationMs:
+          type: integer
+          format: int64
+          minimum: 0
+        CostSaturationUnits:
+          type: number
+          format: double
+          minimum: 0
+        FitSaturation:
+          type: number
+          format: double
+          minimum: 0
+        TierHysteresis:
+          type: number
+          format: double
+          minimum: 0
+        TopKPerBudget:
+          type: integer
+          minimum: 0
+        MaxBurstStartsPerMinute:
+          type: integer
+          format: int64
+          minimum: 0
+        SourceClassCaps:
+          type: object
+          additionalProperties:
+            type: integer
+            format: int64
+        MinEstimatedUnits:
+          type: integer
+          format: int64
+          minimum: 0
+      additionalProperties: false
+    ILBSLOGuardrails:
+      description: Regression thresholds enforced by the leased ILB SLO watchdog.
+      type: object
+      properties:
+        enabled:
+          type: boolean
+        max_error_rate_pct:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 100
+        max_failover_rate_pct:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 100
+        max_errors:
+          type: integer
+          format: int64
+          minimum: 0
+        max_psi_breaches:
+          type: integer
+          format: int64
+          minimum: 0
+        min_samples:
+          type: integer
+          format: int64
+          minimum: 0
+        soak_window_sec:
+          type: integer
+          format: int64
+          minimum: 0
+      required:
+        - enabled
+      additionalProperties: false
+    ILBShadowStats:
+      description: Cluster-aggregated side-by-side shadow scheduler telemetry.
+      type: object
+      properties:
+        observations:
+          type: integer
+          format: int64
+          minimum: 0
+        divergences:
+          type: integer
+          format: int64
+          minimum: 0
+        errors:
+          type: integer
+          format: int64
+          minimum: 0
+        panics:
+          type: integer
+          format: int64
+          minimum: 0
+        offline_assigns:
+          type: integer
+          format: int64
+          minimum: 0
+        psi_assigns:
+          type: integer
+          format: int64
+          minimum: 0
+        safety_violations:
+          type: integer
+          format: int64
+          minimum: 0
+        staged_at:
+          type: string
+          format: date-time
+        min_observations:
+          type: integer
+          format: int64
+          minimum: 0
+        min_observation_window_sec:
+          type: integer
+          format: int64
+          minimum: 0
+        ready_to_promote:
+          type: boolean
+      required:
+        - observations
+        - divergences
+        - errors
+        - panics
+        - offline_assigns
+        - psi_assigns
+        - safety_violations
+        - staged_at
+        - min_observations
+        - min_observation_window_sec
+        - ready_to_promote
+      additionalProperties: false
+    ILBCanaryStats:
+      description: Cluster-aggregated live canary or post-promotion soak telemetry from Valkey.
+      type: object
+      properties:
+        observations:
+          type: integer
+          format: int64
+          minimum: 0
+        errors:
+          type: integer
+          format: int64
+          minimum: 0
+        panics:
+          type: integer
+          format: int64
+          minimum: 0
+        failovers:
+          type: integer
+          format: int64
+          minimum: 0
+        offline_assigns:
+          type: integer
+          format: int64
+          minimum: 0
+        psi_assigns:
+          type: integer
+          format: int64
+          minimum: 0
+        safety_violations:
+          type: integer
+          format: int64
+          minimum: 0
+        error_rate_pct:
+          type: number
+          format: double
+          minimum: 0
+        failover_rate_pct:
+          type: number
+          format: double
+          minimum: 0
+        started_at:
+          type: string
+          format: date-time
+      required:
+        - observations
+        - errors
+        - panics
+        - failovers
+        - offline_assigns
+        - psi_assigns
+        - safety_violations
+        - error_rate_pct
+        - failover_rate_pct
+      additionalProperties: false
+    ILBSyncStatus:
+      description: Local replica synchronization state against Valkey.
+      type: object
+      properties:
+        state_revision:
+          type: integer
+          format: int64
+        last_synced_at:
+          type: string
+          format: date-time
+        sync_source:
+          type: string
+        pubsub_connected:
+          type: boolean
+      required:
+        - state_revision
+        - pubsub_connected
+      additionalProperties: false
+    ILBPolicyStatus:
+      description: Active, previous, shadow, and canary ILB scheduler rollout status.
+      type: object
+      properties:
+        policy_revision:
+          type: integer
+          format: int64
+        active_revision:
+          type: integer
+          format: int64
+        active_digest:
+          type: string
+        active_policy:
+          $ref: '#/components/schemas/PolicyConfig'
+        promoted_at:
+          type: string
+          format: date-time
+        has_previous:
+          type: boolean
+        previous_digest:
+          type: string
+        has_shadow:
+          type: boolean
+        shadow_revision:
+          type: integer
+          format: int64
+        shadow_digest:
+          type: string
+        shadow_policy:
+          $ref: '#/components/schemas/PolicyConfig'
+        shadow_stats:
+          $ref: '#/components/schemas/ILBShadowStats'
+        canary_weight_pct:
+          type: integer
+          minimum: 0
+          maximum: 100
+        canary_stats:
+          $ref: '#/components/schemas/ILBCanaryStats'
+        active_stats:
+          $ref: '#/components/schemas/ILBCanaryStats'
+        slo_guardrails:
+          $ref: '#/components/schemas/ILBSLOGuardrails'
+        last_rollback_reason:
+          type: string
+        last_rollback_at:
+          type: string
+          format: date-time
+        sync_status:
+          $ref: '#/components/schemas/ILBSyncStatus'
+      required:
+        - policy_revision
+        - active_revision
+        - active_digest
+        - active_policy
+        - has_previous
+        - has_shadow
+        - canary_weight_pct
+        - slo_guardrails
+        - sync_status
+      additionalProperties: false
+    StageShadowILBPolicyRequest:
+      description: Request payload for staging a candidate shadow ILB policy.
+      type: object
+      properties:
+        policy:
+          $ref: '#/components/schemas/PolicyConfig'
+        min_observations:
+          type: integer
+          format: int64
+          minimum: 0
+        min_observation_window_sec:
+          type: integer
+          format: int64
+          minimum: 0
+      required:
+        - policy
+      additionalProperties: false
+    ConfigureILBCanaryRequest:
+      description: Request payload for configuring the weighted ILB canary split.
+      type: object
+      properties:
+        canary_weight_pct:
+          type: integer
+          minimum: 0
+          maximum: 100
+        slo_guardrails:
+          $ref: '#/components/schemas/ILBSLOGuardrails'
+      required:
+        - canary_weight_pct
+      additionalProperties: false
+    UpdateILBSLOGuardrailsRequest:
+      description: Request payload for updating ILB SLO watchdog guardrails.
+      type: object
+      properties:
+        slo_guardrails:
+          $ref: '#/components/schemas/ILBSLOGuardrails'
+      required:
+        - slo_guardrails
+      additionalProperties: false
+    PromoteShadowILBPolicyRequest:
+      description: Optional minimum promotion gate overrides for promoting a staged shadow ILB policy.
+      type: object
+      properties:
+        min_observations:
+          type: integer
+          format: int64
+          minimum: 0
+        min_observation_window_sec:
+          type: integer
+          format: int64
+          minimum: 0
       additionalProperties: false
   responses:
     BadRequest:

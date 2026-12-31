@@ -2274,6 +2274,14 @@ type ConfigBundle struct {
 	Resources []map[string]any `json:"resources"`
 }
 
+// ConfigureILBCanaryRequest Request payload for configuring the weighted ILB canary split.
+type ConfigureILBCanaryRequest struct {
+	CanaryWeightPct int `json:"canary_weight_pct"`
+
+	// SloGuardrails Regression thresholds enforced by the leased ILB SLO watchdog.
+	SloGuardrails *ILBSLOGuardrails `json:"slo_guardrails,omitempty"`
+}
+
 // DecisionTrace Deterministic ILB candidate scoring and selection trace for a job.
 type DecisionTrace struct {
 	Candidates []struct {
@@ -2571,6 +2579,109 @@ type ExecutionProfile struct {
 
 // ExecutionProfileSchemaVersion defines model for ExecutionProfile.SchemaVersion.
 type ExecutionProfileSchemaVersion string
+
+// ILBCanaryStats Cluster-aggregated live canary or post-promotion soak telemetry from Valkey.
+type ILBCanaryStats struct {
+	ErrorRatePct     float64    `json:"error_rate_pct"`
+	Errors           int64      `json:"errors"`
+	FailoverRatePct  float64    `json:"failover_rate_pct"`
+	Failovers        int64      `json:"failovers"`
+	Observations     int64      `json:"observations"`
+	OfflineAssigns   int64      `json:"offline_assigns"`
+	Panics           int64      `json:"panics"`
+	PsiAssigns       int64      `json:"psi_assigns"`
+	SafetyViolations int64      `json:"safety_violations"`
+	StartedAt        *time.Time `json:"started_at,omitempty"`
+}
+
+// ILBPSILimits Pressure-stall rejection thresholds in micro-percent and maximum reading age.
+type ILBPSILimits struct {
+	CPUAvg10    *int64 `json:"CPUAvg10,omitempty"`
+	IOAvg10     *int64 `json:"IOAvg10,omitempty"`
+	MaxAgeMs    *int64 `json:"MaxAgeMs,omitempty"`
+	MemoryAvg10 *int64 `json:"MemoryAvg10,omitempty"`
+}
+
+// ILBPolicyStatus Active, previous, shadow, and canary ILB scheduler rollout status.
+type ILBPolicyStatus struct {
+	ActiveDigest string `json:"active_digest"`
+
+	// ActivePolicy Complete Class-C ILB scheduler policy configuration.
+	ActivePolicy   PolicyConfig `json:"active_policy"`
+	ActiveRevision int64        `json:"active_revision"`
+
+	// ActiveStats Cluster-aggregated live canary or post-promotion soak telemetry from Valkey.
+	ActiveStats *ILBCanaryStats `json:"active_stats,omitempty"`
+
+	// CanaryStats Cluster-aggregated live canary or post-promotion soak telemetry from Valkey.
+	CanaryStats        *ILBCanaryStats `json:"canary_stats,omitempty"`
+	CanaryWeightPct    int             `json:"canary_weight_pct"`
+	HasPrevious        bool            `json:"has_previous"`
+	HasShadow          bool            `json:"has_shadow"`
+	LastRollbackAt     *time.Time      `json:"last_rollback_at,omitempty"`
+	LastRollbackReason *string         `json:"last_rollback_reason,omitempty"`
+	PolicyRevision     int64           `json:"policy_revision"`
+	PreviousDigest     *string         `json:"previous_digest,omitempty"`
+	PromotedAt         *time.Time      `json:"promoted_at,omitempty"`
+	ShadowDigest       *string         `json:"shadow_digest,omitempty"`
+
+	// ShadowPolicy Complete Class-C ILB scheduler policy configuration.
+	ShadowPolicy   *PolicyConfig `json:"shadow_policy,omitempty"`
+	ShadowRevision *int64        `json:"shadow_revision,omitempty"`
+
+	// ShadowStats Cluster-aggregated side-by-side shadow scheduler telemetry.
+	ShadowStats *ILBShadowStats `json:"shadow_stats,omitempty"`
+
+	// SloGuardrails Regression thresholds enforced by the leased ILB SLO watchdog.
+	SloGuardrails ILBSLOGuardrails `json:"slo_guardrails"`
+
+	// SyncStatus Local replica synchronization state against Valkey.
+	SyncStatus ILBSyncStatus `json:"sync_status"`
+}
+
+// ILBSLOGuardrails Regression thresholds enforced by the leased ILB SLO watchdog.
+type ILBSLOGuardrails struct {
+	Enabled            bool     `json:"enabled"`
+	MaxErrorRatePct    *float64 `json:"max_error_rate_pct,omitempty"`
+	MaxErrors          *int64   `json:"max_errors,omitempty"`
+	MaxFailoverRatePct *float64 `json:"max_failover_rate_pct,omitempty"`
+	MaxPsiBreaches     *int64   `json:"max_psi_breaches,omitempty"`
+	MinSamples         *int64   `json:"min_samples,omitempty"`
+	SoakWindowSec      *int64   `json:"soak_window_sec,omitempty"`
+}
+
+// ILBShadowStats Cluster-aggregated side-by-side shadow scheduler telemetry.
+type ILBShadowStats struct {
+	Divergences             int64     `json:"divergences"`
+	Errors                  int64     `json:"errors"`
+	MinObservationWindowSec int64     `json:"min_observation_window_sec"`
+	MinObservations         int64     `json:"min_observations"`
+	Observations            int64     `json:"observations"`
+	OfflineAssigns          int64     `json:"offline_assigns"`
+	Panics                  int64     `json:"panics"`
+	PsiAssigns              int64     `json:"psi_assigns"`
+	ReadyToPromote          bool      `json:"ready_to_promote"`
+	SafetyViolations        int64     `json:"safety_violations"`
+	StagedAt                time.Time `json:"staged_at"`
+}
+
+// ILBSyncStatus Local replica synchronization state against Valkey.
+type ILBSyncStatus struct {
+	LastSyncedAt    *time.Time `json:"last_synced_at,omitempty"`
+	PubsubConnected bool       `json:"pubsub_connected"`
+	StateRevision   int64      `json:"state_revision"`
+	SyncSource      *string    `json:"sync_source,omitempty"`
+}
+
+// ILBWeights Relative score factor weights for ILB placement scoring.
+type ILBWeights struct {
+	Cost     *float64 `json:"Cost,omitempty"`
+	Fit      *float64 `json:"Fit,omitempty"`
+	Health   *float64 `json:"Health,omitempty"`
+	Latency  *float64 `json:"Latency,omitempty"`
+	Load     *float64 `json:"Load,omitempty"`
+	Pressure *float64 `json:"Pressure,omitempty"`
+}
 
 // Identity Authenticated caller identity and granted control scopes.
 type Identity struct {
@@ -2994,6 +3105,30 @@ type PlatformPolicyDispatchMode string
 // PlatformPolicySchemaVersion defines model for PlatformPolicy.SchemaVersion.
 type PlatformPolicySchemaVersion string
 
+// PolicyConfig Complete Class-C ILB scheduler policy configuration.
+type PolicyConfig struct {
+	CostSaturationUnits     *float64 `json:"CostSaturationUnits,omitempty"`
+	DiscountGamma           *float64 `json:"DiscountGamma,omitempty"`
+	EWMADecay               *float64 `json:"EWMADecay,omitempty"`
+	ErrorStreakCooldownMs   *int64   `json:"ErrorStreakCooldownMs,omitempty"`
+	FitSaturation           *float64 `json:"FitSaturation,omitempty"`
+	LatencySaturationMs     *int64   `json:"LatencySaturationMs,omitempty"`
+	MaxBurstStartsPerMinute *int64   `json:"MaxBurstStartsPerMinute,omitempty"`
+	MaxErrorStreak          *int64   `json:"MaxErrorStreak,omitempty"`
+	MinEstimatedUnits       *int64   `json:"MinEstimatedUnits,omitempty"`
+
+	// PSILimits Pressure-stall rejection thresholds in micro-percent and maximum reading age.
+	PSILimits       *ILBPSILimits     `json:"PSILimits,omitempty"`
+	PeakDecay       *float64          `json:"PeakDecay,omitempty"`
+	SourceClassCaps *map[string]int64 `json:"SourceClassCaps,omitempty"`
+	TierHysteresis  *float64          `json:"TierHysteresis,omitempty"`
+	TopKPerBudget   *int              `json:"TopKPerBudget,omitempty"`
+	UCB1Mu          *float64          `json:"UCB1Mu,omitempty"`
+
+	// Weights Relative score factor weights for ILB placement scoring.
+	Weights *ILBWeights `json:"Weights,omitempty"`
+}
+
 // Pool Runner capacity pool grouping systems into ordered placement tiers.
 type Pool struct {
 	CreatedAt     time.Time         `json:"created_at"`
@@ -3026,6 +3161,12 @@ type Problem struct {
 
 // ProblemCode defines model for Problem.Code.
 type ProblemCode string
+
+// PromoteShadowILBPolicyRequest Optional minimum promotion gate overrides for promoting a staged shadow ILB policy.
+type PromoteShadowILBPolicyRequest struct {
+	MinObservationWindowSec *int64 `json:"min_observation_window_sec,omitempty"`
+	MinObservations         *int64 `json:"min_observations,omitempty"`
+}
 
 // PullRequestCancellation Exact pull_request cancellation identity.
 type PullRequestCancellation struct {
@@ -3304,6 +3445,15 @@ type Source struct {
 // SourceSchemaVersion defines model for Source.SchemaVersion.
 type SourceSchemaVersion string
 
+// StageShadowILBPolicyRequest Request payload for staging a candidate shadow ILB policy.
+type StageShadowILBPolicyRequest struct {
+	MinObservationWindowSec *int64 `json:"min_observation_window_sec,omitempty"`
+	MinObservations         *int64 `json:"min_observations,omitempty"`
+
+	// Policy Complete Class-C ILB scheduler policy configuration.
+	Policy PolicyConfig `json:"policy"`
+}
+
 // SyncProposal Pending limit synchronization proposal derived from external pricing or limits.
 type SyncProposal struct {
 	CurrentLimit int `json:"current_limit"`
@@ -3389,6 +3539,12 @@ type TenantQuota struct {
 
 // TenantQuotaSchemaVersion defines model for TenantQuota.SchemaVersion.
 type TenantQuotaSchemaVersion string
+
+// UpdateILBSLOGuardrailsRequest Request payload for updating ILB SLO watchdog guardrails.
+type UpdateILBSLOGuardrailsRequest struct {
+	// SloGuardrails Regression thresholds enforced by the leased ILB SLO watchdog.
+	SloGuardrails ILBSLOGuardrails `json:"slo_guardrails"`
+}
 
 // WebhookDestination Outbound webhook subscription endpoint and subscribed event types.
 type WebhookDestination struct {
@@ -3813,6 +3969,51 @@ type RetryJobSubgraphParamsExpectedDispatchMode string
 
 // PutPlatformPolicyParams defines parameters for PutPlatformPolicy.
 type PutPlatformPolicyParams struct {
+	// DryRun Validate without persisting the operation.
+	DryRun *bool `form:"dry_run,omitempty" json:"dry_run,omitempty"`
+
+	// IfMatch Strong revision ETag.
+	IfMatch string `json:"If-Match"`
+}
+
+// ConfigureILBCanaryParams defines parameters for ConfigureILBCanary.
+type ConfigureILBCanaryParams struct {
+	// DryRun Validate without persisting the operation.
+	DryRun *bool `form:"dry_run,omitempty" json:"dry_run,omitempty"`
+
+	// IfMatch Strong revision ETag.
+	IfMatch string `json:"If-Match"`
+}
+
+// UpdateILBSLOGuardrailsParams defines parameters for UpdateILBSLOGuardrails.
+type UpdateILBSLOGuardrailsParams struct {
+	// DryRun Validate without persisting the operation.
+	DryRun *bool `form:"dry_run,omitempty" json:"dry_run,omitempty"`
+
+	// IfMatch Strong revision ETag.
+	IfMatch string `json:"If-Match"`
+}
+
+// PromoteShadowILBPolicyParams defines parameters for PromoteShadowILBPolicy.
+type PromoteShadowILBPolicyParams struct {
+	// DryRun Validate without persisting the operation.
+	DryRun *bool `form:"dry_run,omitempty" json:"dry_run,omitempty"`
+
+	// IfMatch Strong revision ETag.
+	IfMatch string `json:"If-Match"`
+}
+
+// RollbackILBPolicyParams defines parameters for RollbackILBPolicy.
+type RollbackILBPolicyParams struct {
+	// DryRun Validate without persisting the operation.
+	DryRun *bool `form:"dry_run,omitempty" json:"dry_run,omitempty"`
+
+	// IfMatch Strong revision ETag.
+	IfMatch string `json:"If-Match"`
+}
+
+// StageShadowILBPolicyParams defines parameters for StageShadowILBPolicy.
+type StageShadowILBPolicyParams struct {
 	// DryRun Validate without persisting the operation.
 	DryRun *bool `form:"dry_run,omitempty" json:"dry_run,omitempty"`
 
@@ -4367,6 +4568,18 @@ type RetryJobSubgraphJSONRequestBody = RetryJobRequest
 
 // PutPlatformPolicyJSONRequestBody defines body for PutPlatformPolicy for application/json ContentType.
 type PutPlatformPolicyJSONRequestBody = PlatformPolicy
+
+// ConfigureILBCanaryJSONRequestBody defines body for ConfigureILBCanary for application/json ContentType.
+type ConfigureILBCanaryJSONRequestBody = ConfigureILBCanaryRequest
+
+// UpdateILBSLOGuardrailsJSONRequestBody defines body for UpdateILBSLOGuardrails for application/json ContentType.
+type UpdateILBSLOGuardrailsJSONRequestBody = UpdateILBSLOGuardrailsRequest
+
+// PromoteShadowILBPolicyJSONRequestBody defines body for PromoteShadowILBPolicy for application/json ContentType.
+type PromoteShadowILBPolicyJSONRequestBody = PromoteShadowILBPolicyRequest
+
+// StageShadowILBPolicyJSONRequestBody defines body for StageShadowILBPolicy for application/json ContentType.
+type StageShadowILBPolicyJSONRequestBody = StageShadowILBPolicyRequest
 
 // CreatePoolJSONRequestBody defines body for CreatePool for application/json ContentType.
 type CreatePoolJSONRequestBody = Pool
@@ -5079,6 +5292,92 @@ type ClientInterface interface {
 	//
 	// Corresponds with PUT /v1/control/policy (the `PutPlatformPolicy` operationId).
 	PutPlatformPolicy(ctx context.Context, params *PutPlatformPolicyParams, body PutPlatformPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetILBPolicyStatus Get ILB Policy Status
+	//
+	// Reconciles durable Valkey state and returns the cluster-wide ILB rollout policy status along with the current platform policy revision ETag.
+	//
+	// Corresponds with GET /v1/control/policy/ilb (the `GetILBPolicyStatus` operationId).
+	GetILBPolicyStatus(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ConfigureILBCanaryWithBody Configure ILB Canary
+	//
+	// Updates the deterministic weighted canary split and optional SLO guardrails for a staged shadow ILB policy.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /v1/control/policy/ilb/canary (the `ConfigureILBCanary` operationId).
+	ConfigureILBCanaryWithBody(ctx context.Context, params *ConfigureILBCanaryParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ConfigureILBCanary Configure ILB Canary
+	//
+	// Updates the deterministic weighted canary split and optional SLO guardrails for a staged shadow ILB policy.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /v1/control/policy/ilb/canary (the `ConfigureILBCanary` operationId).
+	ConfigureILBCanary(ctx context.Context, params *ConfigureILBCanaryParams, body ConfigureILBCanaryJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateILBSLOGuardrailsWithBody Update ILB SLO Guardrails
+	//
+	// Updates SLO watchdog regression thresholds for live canary and post-promotion soak protection.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /v1/control/policy/ilb/guardrails (the `UpdateILBSLOGuardrails` operationId).
+	UpdateILBSLOGuardrailsWithBody(ctx context.Context, params *UpdateILBSLOGuardrailsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateILBSLOGuardrails Update ILB SLO Guardrails
+	//
+	// Updates SLO watchdog regression thresholds for live canary and post-promotion soak protection.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /v1/control/policy/ilb/guardrails (the `UpdateILBSLOGuardrails` operationId).
+	UpdateILBSLOGuardrails(ctx context.Context, params *UpdateILBSLOGuardrailsParams, body UpdateILBSLOGuardrailsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PromoteShadowILBPolicyWithBody Promote Shadow ILB Policy
+	//
+	// Promotes the staged shadow ILB policy to active after server-side observation, window, and zero-safety-violation gates pass.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/control/policy/ilb/promote (the `PromoteShadowILBPolicy` operationId).
+	PromoteShadowILBPolicyWithBody(ctx context.Context, params *PromoteShadowILBPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PromoteShadowILBPolicy Promote Shadow ILB Policy
+	//
+	// Promotes the staged shadow ILB policy to active after server-side observation, window, and zero-safety-violation gates pass.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/control/policy/ilb/promote (the `PromoteShadowILBPolicy` operationId).
+	PromoteShadowILBPolicy(ctx context.Context, params *PromoteShadowILBPolicyParams, body PromoteShadowILBPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RollbackILBPolicy Rollback ILB Policy
+	//
+	// Reverts the active ILB policy to the previous active policy revision and clears any active canary split.
+	//
+	// Corresponds with POST /v1/control/policy/ilb/rollback (the `RollbackILBPolicy` operationId).
+	RollbackILBPolicy(ctx context.Context, params *RollbackILBPolicyParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// StageShadowILBPolicyWithBody Stage Shadow ILB Policy
+	//
+	// Validates and stages a candidate ILB PolicyConfig for live shadow evaluation, persisted in Valkey and synchronized cluster-wide.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /v1/control/policy/ilb/shadow (the `StageShadowILBPolicy` operationId).
+	StageShadowILBPolicyWithBody(ctx context.Context, params *StageShadowILBPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// StageShadowILBPolicy Stage Shadow ILB Policy
+	//
+	// Validates and stages a candidate ILB PolicyConfig for live shadow evaluation, persisted in Valkey and synchronized cluster-wide.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /v1/control/policy/ilb/shadow (the `StageShadowILBPolicy` operationId).
+	StageShadowILBPolicy(ctx context.Context, params *StageShadowILBPolicyParams, body StageShadowILBPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListPool List Pool
 	//
@@ -7122,6 +7421,192 @@ func (c *Client) PutPlatformPolicyWithBody(ctx context.Context, params *PutPlatf
 // Corresponds with PUT /v1/control/policy (the `PutPlatformPolicy` operationId).
 func (c *Client) PutPlatformPolicy(ctx context.Context, params *PutPlatformPolicyParams, body PutPlatformPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewPutPlatformPolicyRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetILBPolicyStatus Get ILB Policy Status
+//
+// Reconciles durable Valkey state and returns the cluster-wide ILB rollout policy status along with the current platform policy revision ETag.
+//
+// Corresponds with GET /v1/control/policy/ilb (the `GetILBPolicyStatus` operationId).
+func (c *Client) GetILBPolicyStatus(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetILBPolicyStatusRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ConfigureILBCanaryWithBody Configure ILB Canary
+//
+// Updates the deterministic weighted canary split and optional SLO guardrails for a staged shadow ILB policy.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /v1/control/policy/ilb/canary (the `ConfigureILBCanary` operationId).
+func (c *Client) ConfigureILBCanaryWithBody(ctx context.Context, params *ConfigureILBCanaryParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewConfigureILBCanaryRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ConfigureILBCanary Configure ILB Canary
+//
+// Updates the deterministic weighted canary split and optional SLO guardrails for a staged shadow ILB policy.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /v1/control/policy/ilb/canary (the `ConfigureILBCanary` operationId).
+func (c *Client) ConfigureILBCanary(ctx context.Context, params *ConfigureILBCanaryParams, body ConfigureILBCanaryJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewConfigureILBCanaryRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateILBSLOGuardrailsWithBody Update ILB SLO Guardrails
+//
+// Updates SLO watchdog regression thresholds for live canary and post-promotion soak protection.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /v1/control/policy/ilb/guardrails (the `UpdateILBSLOGuardrails` operationId).
+func (c *Client) UpdateILBSLOGuardrailsWithBody(ctx context.Context, params *UpdateILBSLOGuardrailsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateILBSLOGuardrailsRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateILBSLOGuardrails Update ILB SLO Guardrails
+//
+// Updates SLO watchdog regression thresholds for live canary and post-promotion soak protection.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /v1/control/policy/ilb/guardrails (the `UpdateILBSLOGuardrails` operationId).
+func (c *Client) UpdateILBSLOGuardrails(ctx context.Context, params *UpdateILBSLOGuardrailsParams, body UpdateILBSLOGuardrailsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateILBSLOGuardrailsRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PromoteShadowILBPolicyWithBody Promote Shadow ILB Policy
+//
+// Promotes the staged shadow ILB policy to active after server-side observation, window, and zero-safety-violation gates pass.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/control/policy/ilb/promote (the `PromoteShadowILBPolicy` operationId).
+func (c *Client) PromoteShadowILBPolicyWithBody(ctx context.Context, params *PromoteShadowILBPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPromoteShadowILBPolicyRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PromoteShadowILBPolicy Promote Shadow ILB Policy
+//
+// Promotes the staged shadow ILB policy to active after server-side observation, window, and zero-safety-violation gates pass.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/control/policy/ilb/promote (the `PromoteShadowILBPolicy` operationId).
+func (c *Client) PromoteShadowILBPolicy(ctx context.Context, params *PromoteShadowILBPolicyParams, body PromoteShadowILBPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPromoteShadowILBPolicyRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RollbackILBPolicy Rollback ILB Policy
+//
+// Reverts the active ILB policy to the previous active policy revision and clears any active canary split.
+//
+// Corresponds with POST /v1/control/policy/ilb/rollback (the `RollbackILBPolicy` operationId).
+func (c *Client) RollbackILBPolicy(ctx context.Context, params *RollbackILBPolicyParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRollbackILBPolicyRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// StageShadowILBPolicyWithBody Stage Shadow ILB Policy
+//
+// Validates and stages a candidate ILB PolicyConfig for live shadow evaluation, persisted in Valkey and synchronized cluster-wide.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /v1/control/policy/ilb/shadow (the `StageShadowILBPolicy` operationId).
+func (c *Client) StageShadowILBPolicyWithBody(ctx context.Context, params *StageShadowILBPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewStageShadowILBPolicyRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// StageShadowILBPolicy Stage Shadow ILB Policy
+//
+// Validates and stages a candidate ILB PolicyConfig for live shadow evaluation, persisted in Valkey and synchronized cluster-wide.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /v1/control/policy/ilb/shadow (the `StageShadowILBPolicy` operationId).
+func (c *Client) StageShadowILBPolicy(ctx context.Context, params *StageShadowILBPolicyParams, body StageShadowILBPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewStageShadowILBPolicyRequest(c.Server, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -11761,794 +12246,4 @@ func NewRetryJobSubgraphRequest(server string, id string, params *RetryJobSubgra
 	}
 	bodyReader = bytes.NewReader(buf)
 	return NewRetryJobSubgraphRequestWithBody(server, id, params, "application/json", bodyReader)
-}
-
-// NewRetryJobSubgraphRequestWithBody constructs an http.Request for the RetryJobSubgraph method, with any body, and a specified content type
-func NewRetryJobSubgraphRequestWithBody(server string, id string, params *RetryJobSubgraphParams, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/jobs/" + pathParam0 + "/retry-subgraph"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.DryRun != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "dry_run", *params.DryRun, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if params.ExpectedDispatchMode != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "expected_dispatch_mode", *params.ExpectedDispatchMode, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("Idempotency-Key", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewGetCapabilitiesRequest constructs an http.Request for the GetCapabilities method
-func NewGetCapabilitiesRequest(server string) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/meta/capabilities"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewGetPlatformPolicyRequest constructs an http.Request for the GetPlatformPolicy method
-func NewGetPlatformPolicyRequest(server string) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/policy"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewPutPlatformPolicyRequest calls the generic PutPlatformPolicy builder with application/json body
-func NewPutPlatformPolicyRequest(server string, params *PutPlatformPolicyParams, body PutPlatformPolicyJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewPutPlatformPolicyRequestWithBody(server, params, "application/json", bodyReader)
-}
-
-// NewPutPlatformPolicyRequestWithBody constructs an http.Request for the PutPlatformPolicy method, with any body, and a specified content type
-func NewPutPlatformPolicyRequestWithBody(server string, params *PutPlatformPolicyParams, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/policy"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.DryRun != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "dry_run", *params.DryRun, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("If-Match", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewListPoolRequest constructs an http.Request for the ListPool method
-func NewListPoolRequest(server string, params *ListPoolParams) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/pools"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.Cursor != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewCreatePoolRequest calls the generic CreatePool builder with application/json body
-func NewCreatePoolRequest(server string, params *CreatePoolParams, body CreatePoolJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewCreatePoolRequestWithBody(server, params, "application/json", bodyReader)
-}
-
-// NewCreatePoolRequestWithBody constructs an http.Request for the CreatePool method, with any body, and a specified content type
-func NewCreatePoolRequestWithBody(server string, params *CreatePoolParams, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/pools"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.DryRun != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "dry_run", *params.DryRun, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("Idempotency-Key", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewDeletePoolRequest constructs an http.Request for the DeletePool method
-func NewDeletePoolRequest(server string, id string, params *DeletePoolParams) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/pools/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("If-Match", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewGetPoolRequest constructs an http.Request for the GetPool method
-func NewGetPoolRequest(server string, id string) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/pools/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewPutPoolRequest calls the generic PutPool builder with application/json body
-func NewPutPoolRequest(server string, id string, params *PutPoolParams, body PutPoolJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewPutPoolRequestWithBody(server, id, params, "application/json", bodyReader)
-}
-
-// NewPutPoolRequestWithBody constructs an http.Request for the PutPool method, with any body, and a specified content type
-func NewPutPoolRequestWithBody(server string, id string, params *PutPoolParams, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/pools/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.DryRun != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "dry_run", *params.DryRun, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("If-Match", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewSyncPricingRequest constructs an http.Request for the SyncPricing method
-func NewSyncPricingRequest(server string, params *SyncPricingParams) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/pricing/sync"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("Idempotency-Key", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewListExecutionProfileRequest constructs an http.Request for the ListExecutionProfile method
-func NewListExecutionProfileRequest(server string, params *ListExecutionProfileParams) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/profiles"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.Cursor != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewCreateExecutionProfileRequest calls the generic CreateExecutionProfile builder with application/json body
-func NewCreateExecutionProfileRequest(server string, params *CreateExecutionProfileParams, body CreateExecutionProfileJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewCreateExecutionProfileRequestWithBody(server, params, "application/json", bodyReader)
-}
-
-// NewCreateExecutionProfileRequestWithBody constructs an http.Request for the CreateExecutionProfile method, with any body, and a specified content type
-func NewCreateExecutionProfileRequestWithBody(server string, params *CreateExecutionProfileParams, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/profiles"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.DryRun != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "dry_run", *params.DryRun, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("Idempotency-Key", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewDeleteExecutionProfileRequest constructs an http.Request for the DeleteExecutionProfile method
-func NewDeleteExecutionProfileRequest(server string, id string, params *DeleteExecutionProfileParams) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/profiles/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("If-Match", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewGetExecutionProfileRequest constructs an http.Request for the GetExecutionProfile method
-func NewGetExecutionProfileRequest(server string, id string) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/profiles/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewPutExecutionProfileRequest calls the generic PutExecutionProfile builder with application/json body
-func NewPutExecutionProfileRequest(server string, id string, params *PutExecutionProfileParams, body PutExecutionProfileJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewPutExecutionProfileRequestWithBody(server, id, params, "application/json", bodyReader)
 }

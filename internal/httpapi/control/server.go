@@ -127,7 +127,7 @@ func NewScopedHandler(cfg HandlerConfig) (http.Handler, error) {
 	if err := cfg.Scopes.Validate(); err != nil {
 		return nil, err
 	}
-	core := mountILBPolicyRoutes(cfg.Service, NewStrictHTTPHandler(NewTransport(cfg.Service, cfg.DefaultPageLimit)))
+	core := NewStrictHTTPHandler(NewTransport(cfg.Service, cfg.DefaultPageLimit))
 	return authz.RequireScopeAuthorization(cfg.Scopes, core), nil
 }
 

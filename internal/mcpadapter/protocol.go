@@ -99,6 +99,7 @@ func NewServer(cfg ServerConfig) *Server {
 	s.registerTools(scheduleTools())
 	s.registerTools(systemAndLeaseTools())
 	s.registerTools(governanceTools())
+	s.registerTools(ilbTools())
 	s.registerTools(telemetryTools())
 	return s
 }
