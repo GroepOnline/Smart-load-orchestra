@@ -18,6 +18,7 @@ import (
 
 	"github.com/getkin/kin-openapi/openapi3"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/metagate"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 )
 
@@ -873,11 +874,11 @@ func TestHandleRunError(t *testing.T) {
 }
 
 func TestSignalExitCodeFallback(t *testing.T) {
-	if got := signalExitCode(nil); got != 1 {
-		t.Fatalf("signalExitCode(nil) = %d; want 1", got)
+	if got := metagate.SignalExitCode(nil); got != 1 {
+		t.Fatalf("metagate.SignalExitCode(nil) = %d; want 1", got)
 	}
-	if got := signalExitCode(&exec.ExitError{}); got != 1 {
-		t.Fatalf("signalExitCode(empty ExitError) = %d; want 1", got)
+	if got := metagate.SignalExitCode(&exec.ExitError{}); got != 1 {
+		t.Fatalf("metagate.SignalExitCode(empty ExitError) = %d; want 1", got)
 	}
 }
 
