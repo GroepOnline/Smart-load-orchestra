@@ -99,17 +99,17 @@ func TestILBAutoresearchPassStagesShadowViaCASAndNeverAutoPromotes(t *testing.T)
 
 	// Start from a valid in-bounds policy so bounded in-process optimization runs end-to-end.
 	suboptimal := ilb.PolicyConfig{
-		EWMADecay:           0.85,
-		PeakDecay:           0.95,
-		UCB1Mu:              0.7,
-		DiscountGamma:       0.97,
-		Weights:             ilb.Weights{Fit: 0.5, Load: 1, Pressure: 1.5, Latency: 2, Health: 1, Cost: 0.5},
-		PSILimits:           ilb.PSILimits{CPUAvg10: 80_000_000, MemoryAvg10: 85_000_000, IOAvg10: 90_000_000},
+		EWMADecay:               0.85,
+		PeakDecay:               0.95,
+		UCB1Mu:                  0.7,
+		DiscountGamma:           0.97,
+		Weights:                 ilb.Weights{Fit: 0.5, Load: 1, Pressure: 1.5, Latency: 2, Health: 1, Cost: 0.5},
+		PSILimits:               ilb.PSILimits{CPUAvg10: 80_000_000, MemoryAvg10: 85_000_000, IOAvg10: 90_000_000},
 		MaxErrorStreak:          3,
 		ErrorStreakCooldownMs:   3_000,
 		LatencySaturationMs:     500,
-		CostSaturationUnits: 1000,
-		FitSaturation:       2,
+		CostSaturationUnits:     1000,
+		FitSaturation:           2,
 		TierHysteresis:          0.05,
 		TopKPerBudget:           2,
 		MaxBurstStartsPerMinute: 60,
@@ -225,7 +225,7 @@ func TestILBAutoresearchEnforcesMemoryCapAndSafetyViolations(t *testing.T) {
 			Violations: []string{"safety: offline_assigns > 0"},
 		},
 	}
-	res, err := h.svc.stageAutoresearchCandidate(ctx, st, h.svc.cfg.ILBAutoresearch.effective(), unsafeResult, ILBAutoresearchPassResult{})
+	res, err := stageAutoresearchCandidate(ctx, &h.svc.ilbPolicyService, st, h.svc.cfg.ILBAutoresearch.effective(), unsafeResult, ILBAutoresearchPassResult{})
 	if err != nil {
 		t.Fatalf("stageAutoresearchCandidate(unsafe): %v", err)
 	}

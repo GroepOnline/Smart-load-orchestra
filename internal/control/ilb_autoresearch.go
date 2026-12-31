@@ -227,11 +227,12 @@ func (s *ilbPolicyService) RunILBAutoresearchPass(ctx context.Context, exporter 
 		BaselineScore:   optRes.Baseline.ObjectiveScore,
 		BestScore:       optRes.Best.ObjectiveScore,
 	}
-	return s.stageAutoresearchCandidate(ctx, st, cfg, optRes, out)
+	return stageAutoresearchCandidate(ctx, s, st, cfg, optRes, out)
 }
 
-func (s *ilbPolicyService) stageAutoresearchCandidate(
+func stageAutoresearchCandidate(
 	ctx context.Context,
+	s *ilbPolicyService,
 	st *ilbSchedulerState,
 	cfg ILBAutoresearchConfig,
 	optRes ilbopt.Result,
@@ -250,11 +251,12 @@ func (s *ilbPolicyService) stageAutoresearchCandidate(
 		out.SkippedReason = "winning candidate matches active policy"
 		return out, nil
 	}
-	return s.stageVerifiedShadowPolicyCAS(ctx, optRes.Best.Policy, cfg, out)
+	return stageVerifiedShadowPolicyCAS(ctx, s, optRes.Best.Policy, cfg, out)
 }
 
-func (s *ilbPolicyService) stageVerifiedShadowPolicyCAS(
+func stageVerifiedShadowPolicyCAS(
 	ctx context.Context,
+	s *ilbPolicyService,
 	candidate ilb.PolicyConfig,
 	cfg ILBAutoresearchConfig,
 	out ILBAutoresearchPassResult,

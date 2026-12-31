@@ -167,9 +167,9 @@ func TestReconcileCanonicalJobBestEffortWakeOnError(t *testing.T) {
 
 	now := env.clock.Now().UTC()
 	att := Attempt{
-		ID:          attemptID,
-		JobID:       jobID,
-		State:       domain.AttemptSucceeded,
+		ID:                attemptID,
+		JobID:             jobID,
+		State:             domain.AttemptSucceeded,
 		attemptLeaseTimes: attemptLeaseTimes{claimedAtMs: now.Add(-time.Minute).UnixMilli()},
 	}
 	if err := env.svc.reconcileCanonicalJob(ctx, att); err != nil {

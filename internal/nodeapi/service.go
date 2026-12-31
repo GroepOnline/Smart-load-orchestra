@@ -17,23 +17,23 @@ import (
 // Config carries Class-C node-plane policy. No operational timer or limit is
 // defaulted here; chef-server injects bootstrap/policy values explicitly.
 type Config struct {
-	AcceptLeaseTTL          time.Duration
-	RunningLeaseTTL         time.Duration
-	IdempotencyTTL          time.Duration
-	IdempotencyTenant       string
-	TicketTTL               time.Duration
-	TicketTenant            string
-	ChannelPollInterval     time.Duration
-	SettlementRetryInterval time.Duration
-	SettlementScanPageSize  int
-	ChannelPageLimit        int
-	ReaperBatchSize         int
-	MaxBodyBytes            int64
-	MaxLogMessages          int
-	MaxLogMessageBytes      int64
-	MaxStoredLogLines       int64
-	LogRetentionTTL         time.Duration
-	EventShardCount         int
+	AcceptLeaseTTL            time.Duration
+	RunningLeaseTTL           time.Duration
+	IdempotencyTTL            time.Duration
+	IdempotencyTenant         string
+	TicketTTL                 time.Duration
+	TicketTenant              string
+	ChannelPollInterval       time.Duration
+	SettlementRetryInterval   time.Duration
+	SettlementScanPageSize    int
+	ChannelPageLimit          int
+	ReaperBatchSize           int
+	MaxBodyBytes              int64
+	MaxLogMessages            int
+	MaxLogMessageBytes        int64
+	MaxStoredLogLines         int64
+	LogRetentionTTL           time.Duration
+	EventShardCount           int
 	LearnEWMADecay            float64
 	LearnPeakDecay            float64
 	ILBExecLatencyThresholdMS int64

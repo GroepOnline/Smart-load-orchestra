@@ -80,7 +80,7 @@ func (s *ilbPolicyService) EvaluateILBSLOWatchdog(ctx context.Context) (bool, st
 	}
 
 	if st.shadow != nil && st.canaryWeightPct > 0 {
-		if rolledBack, reason, err := s.evaluateRoleWatchdog(ctx, "canary", st.shadowDigest, st.epochs.shadow, true, st.sloGuardrails); err != nil || rolledBack {
+		if rolledBack, reason, err := evaluateRoleWatchdog(ctx, s, "canary", st.shadowDigest, st.epochs.shadow, true, st.sloGuardrails); err != nil || rolledBack {
 			return rolledBack, reason, err
 		}
 	}
@@ -88,13 +88,13 @@ func (s *ilbPolicyService) EvaluateILBSLOWatchdog(ctx context.Context) (bool, st
 	if st.previous != nil && !st.promotedAt.IsZero() && st.sloGuardrails.SoakWindowSec > 0 {
 		soakWindow := time.Duration(st.sloGuardrails.SoakWindowSec) * time.Second
 		if s.svc.nowUTC().Sub(st.promotedAt) <= soakWindow {
-			return s.evaluateRoleWatchdog(ctx, "active", st.activeDigest, st.epochs.active, false, st.sloGuardrails)
+			return evaluateRoleWatchdog(ctx, s, "active", st.activeDigest, st.epochs.active, false, st.sloGuardrails)
 		}
 	}
 	return false, "", nil
 }
 
-func (s *ilbPolicyService) evaluateRoleWatchdog(ctx context.Context, role, digest string, epoch int64, canaryOnly bool, g ILBSLOGuardrails) (bool, string, error) {
+func evaluateRoleWatchdog(ctx context.Context, s *ilbPolicyService, role, digest string, epoch int64, canaryOnly bool, g ILBSLOGuardrails) (bool, string, error) {
 	counts, err := s.loadILBCounters(ctx, digest, epoch)
 	if err != nil {
 		return false, "", err
@@ -103,13 +103,13 @@ func (s *ilbPolicyService) evaluateRoleWatchdog(ctx context.Context, role, diges
 	if reason == "" {
 		return false, "", nil
 	}
-	if err := s.triggerAutoRollback(ctx, canaryOnly, reason); err != nil {
+	if err := triggerAutoRollback(ctx, s, canaryOnly, reason); err != nil {
 		return false, "", err
 	}
 	return true, reason, nil
 }
 
-func (s *ilbPolicyService) triggerAutoRollback(ctx context.Context, canaryOnly bool, reason string) error {
+func triggerAutoRollback(ctx context.Context, s *ilbPolicyService, canaryOnly bool, reason string) error {
 	_, curRev, err := s.svc.loadActivePolicy(ctx)
 	if err != nil {
 		return err

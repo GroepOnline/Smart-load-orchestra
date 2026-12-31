@@ -337,7 +337,7 @@ func stopTimer(t *time.Timer) {
 	}
 }
 
-func (s *ilbPolicyService) subscribeILBPubSub(ctx context.Context) (<-chan string, func() error, bool) {
+func subscribeILBPubSub(ctx context.Context, s *ilbPolicyService) (<-chan string, func() error, bool) {
 	msgCh, closeSub, err := s.svc.deps.Aux.SubscribeILBPolicyUpdates(ctx)
 	if err != nil {
 		s.ilbSync.pubsubConnected.Store(false)
@@ -391,7 +391,7 @@ func (s *ilbPolicyService) RunILBPolicySync(ctx context.Context) {
 	}()
 
 	var ok bool
-	if msgCh, closeSub, ok = s.subscribeILBPubSub(ctx); !ok {
+	if msgCh, closeSub, ok = subscribeILBPubSub(ctx, s); !ok {
 		scheduleReconnect()
 	}
 
@@ -405,10 +405,10 @@ func (s *ilbPolicyService) RunILBPolicySync(ctx context.Context) {
 				scheduleReconnect()
 				continue
 			}
-			s.handleILBPubSubMessage(ctx, msg)
+			handleILBPubSubMessage(ctx, s, msg)
 		case <-reconnectCh:
 			reconnectCh = nil
-			if msgCh, closeSub, ok = s.subscribeILBPubSub(ctx); !ok {
+			if msgCh, closeSub, ok = subscribeILBPubSub(ctx, s); !ok {
 				scheduleReconnect()
 				continue
 			}
@@ -424,7 +424,7 @@ func (s *ilbPolicyService) RunILBPolicySync(ctx context.Context) {
 	}
 }
 
-func (s *ilbPolicyService) handleILBPubSubMessage(ctx context.Context, payload string) {
+func handleILBPubSubMessage(ctx context.Context, s *ilbPolicyService, payload string) {
 	var notifiedRev int64
 	if rev, err := strconv.ParseInt(strings.TrimSpace(payload), 10, 64); err == nil && rev > 0 {
 		notifiedRev = rev
