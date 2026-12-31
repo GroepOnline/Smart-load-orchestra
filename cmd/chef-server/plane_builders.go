@@ -396,18 +396,31 @@ func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, contr
 			return planeHandlers{}, err
 		}
 	}
-	if handlers.controlScoped != nil && handlers.telemetryScoped == nil && handlers.telemetryMCPForwarder == nil {
-		fwd, err := mcpadapter.NewRemoteTelemetryRequestFuncFromEnv(mcpadapter.RemoteTelemetryEnvConfig{EndpointURL: cfg.TelemetryPlaneURL, TimeoutMS: cfg.TelemetryPlaneTimeoutMS, Component: "server", Version: version})
-		if err != nil {
-			return planeHandlers{}, err
-		}
-		handlers.telemetryMCPForwarder = fwd
+	if err := attachRemoteTelemetryMCPForwarder(&handlers, cfg); err != nil {
+		return planeHandlers{}, err
 	}
 	if err := attachControlMCPHandler(&handlers); err != nil {
 		return planeHandlers{}, err
 	}
 	ok = true
 	return handlers, nil
+}
+
+func attachRemoteTelemetryMCPForwarder(handlers *planeHandlers, cfg controlPlaneFile) error {
+	if handlers.controlScoped == nil || handlers.telemetryScoped != nil || handlers.telemetryMCPForwarder != nil {
+		return nil
+	}
+	fwd, err := mcpadapter.NewRemoteTelemetryRequestFuncFromEnv(mcpadapter.RemoteTelemetryEnvConfig{
+		EndpointURL: cfg.TelemetryPlaneURL,
+		TimeoutMS:   cfg.TelemetryPlaneTimeoutMS,
+		Component:   "server",
+		Version:     version,
+	})
+	if err != nil {
+		return err
+	}
+	handlers.telemetryMCPForwarder = fwd
+	return nil
 }
 
 func attachControlMCPHandler(handlers *planeHandlers) error {

@@ -49,10 +49,12 @@ func (s *poolBacklogStore) SubscribePoolCapacityWakes(ctx context.Context) (<-ch
 }
 
 func forwardPoolCapacityWakes(ctx context.Context, ch <-chan *redis.Message, closeFn func() error) (<-chan string, func() error) {
+	done := make(chan struct{})
 	var closeOnce sync.Once
 	var closeErr error
 	closeSub := func() error {
 		closeOnce.Do(func() {
+			close(done)
 			if closeFn != nil {
 				closeErr = closeFn()
 			}
@@ -67,6 +69,8 @@ func forwardPoolCapacityWakes(ctx context.Context, ch <-chan *redis.Message, clo
 			select {
 			case <-ctx.Done():
 				return
+			case <-done:
+				return
 			case msg, open := <-ch:
 				if !open {
 					return
@@ -74,6 +78,8 @@ func forwardPoolCapacityWakes(ctx context.Context, ch <-chan *redis.Message, clo
 				select {
 				case out <- msg.Payload:
 				case <-ctx.Done():
+					return
+				case <-done:
 					return
 				}
 			}

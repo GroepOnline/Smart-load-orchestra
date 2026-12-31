@@ -177,8 +177,7 @@ func TestForwardPoolCapacityWakesClosesSubscriptionOnContextCancel(t *testing.T)
 }
 
 func TestForwardPoolCapacityWakesDoesNotDropWhenBufferFull(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	const total = poolBacklogWakePubSubBufferSize + 8
 	in := make(chan *redis.Message, total)
@@ -199,5 +198,43 @@ func TestForwardPoolCapacityWakesDoesNotDropWhenBufferFull(t *testing.T) {
 	}
 	if received[0] != "pool-00" || received[total-1] != fmt.Sprintf("pool-%02d", total-1) {
 		t.Fatalf("unexpected wake order: first=%q last=%q", received[0], received[total-1])
+	}
+}
+
+func TestForwardPoolCapacityWakesUnblocksOnCloseSubWhenBufferFull(t *testing.T) {
+	const total = poolBacklogWakePubSubBufferSize + 2
+	in := make(chan *redis.Message, total)
+	for i := range total {
+		in <- &redis.Message{Payload: fmt.Sprintf("pool-%02d", i)}
+	}
+
+	var closes atomic.Int32
+	out, closeSub := forwardPoolCapacityWakes(t.Context(), in, func() error {
+		closes.Add(1)
+		return nil
+	})
+	// Wait until the output buffer fills so the forwarder is blocked on send.
+	deadline := time.Now().Add(time.Second)
+	for len(out) < poolBacklogWakePubSubBufferSize && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if err := closeSub(); err != nil {
+		t.Fatalf("closeSub: %v", err)
+	}
+	// Drain buffered items and confirm out closes promptly without cancelling ctx.
+	closed := false
+	timeout := time.After(time.Second)
+	for !closed {
+		select {
+		case _, ok := <-out:
+			if !ok {
+				closed = true
+			}
+		case <-timeout:
+			t.Fatal("timed out waiting for output channel to close after closeSub")
+		}
+	}
+	if got := closes.Load(); got != 1 {
+		t.Fatalf("close count = %d, want 1", got)
 	}
 }

@@ -99,6 +99,10 @@ func buildTelemetryPlaneRuntimeWithControl(configPath string, pin redisstore.Slo
 		_ = authResolver.Close()
 		return telemetryPlaneRuntime{}, err
 	}
+	// Pass nil triggerEval intentionally: webhook EventTriggers are evaluated
+	// asynchronously by the control plane's EventTriggerStreamConsumer from the
+	// Valkey outbox so split-plane (--planes=telemetry) and co-located runs share
+	// the same least-privilege path without requiring control-plane ACL keys.
 	handler, closer, err := wrapTelemetryPlaneHandler(svc, authenticator, cfg, outbox, authResolver, nil)
 	if err != nil {
 		return telemetryPlaneRuntime{}, err

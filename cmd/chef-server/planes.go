@@ -41,13 +41,13 @@ type telemetryPlaneHandlers struct {
 }
 
 type planeHandlers struct {
-	control                     http.Handler
-	controlScoped               http.Handler
-	controlMCPAuth              auth.Authenticator
-	controlScopes               authz.ScopePolicy
-	controlAudience             string
-	mcp                         http.Handler
-	node                        http.Handler
+	control         http.Handler
+	controlScoped   http.Handler
+	controlMCPAuth  auth.Authenticator
+	controlScopes   authz.ScopePolicy
+	controlAudience string
+	mcp             http.Handler
+	node            http.Handler
 	telemetryPlaneHandlers
 	protectedResource           *mcpadapter.ProtectedResourceMetadataHandler
 	lifecycleWebhook            http.Handler
