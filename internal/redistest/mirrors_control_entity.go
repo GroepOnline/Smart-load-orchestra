@@ -45,10 +45,15 @@ func mirrorControlEntityCreateLifecycle(f *Server, keys, args []string) (any, *R
 	if !ok || keys[2] != base+":life:"+id {
 		return nil, ErrReply("ERR_BAD_INPUT")
 	}
+	createdIdx := false
 	if len(keys) >= 4 {
-		prefix := base + ":idx:job:"
-		if len(keys[3]) <= len(prefix) || keys[3][:len(prefix)] != prefix {
-			return nil, ErrReply("ERR_BAD_INPUT")
+		if keys[3] == base+":idx:created" {
+			createdIdx = true
+		} else {
+			prefix := base + ":idx:job:"
+			if len(keys[3]) <= len(prefix) || keys[3][:len(prefix)] != prefix {
+				return nil, ErrReply("ERR_BAD_INPUT")
+			}
 		}
 	}
 	res, rerr := mirrorControlEntityCreate(f, keys[:2], args)
@@ -59,7 +64,11 @@ func mirrorControlEntityCreateLifecycle(f *Server, keys, args []string) (any, *R
 	f.Hash(keys[2])["value"] = strconv.FormatInt(generation, 10)
 	f.Hash(keys[0])["generation"] = strconv.FormatInt(generation, 10)
 	if len(keys) >= 4 {
-		f.ZSet(keys[3])[id] = 0
+		if createdIdx {
+			f.ZSet(keys[3])[id] = atoi(args[0])
+		} else {
+			f.ZSet(keys[3])[id] = 0
+		}
 	}
 	return res, nil
 }
@@ -99,7 +108,7 @@ func mirrorControlEntityRemove(f *Server, keys, args []string) (any, *ReplyError
 	if !ok || id == "" || ifMatch < 1 || keys[0] != base+":ent:"+id {
 		return nil, ErrReply("ERR_BAD_INPUT")
 	}
-	if len(keys) >= 3 {
+	if len(keys) >= 3 && keys[2] != base+":idx:created" {
 		prefix := base + ":idx:job:"
 		if len(keys[2]) <= len(prefix) || keys[2][:len(prefix)] != prefix {
 			return nil, ErrReply("ERR_BAD_INPUT")

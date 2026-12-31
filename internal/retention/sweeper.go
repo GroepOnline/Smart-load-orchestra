@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -169,64 +170,191 @@ func (s *Sweeper) runWebhookDLQPass(ctx context.Context) (int64, bool) {
 	return evicted, false
 }
 
-func (s *Sweeper) reapIdleWebhookDLQs(ctx context.Context) (int64, error) {
-	now := clock.NowUTC()
-	if s.clock != nil {
-		now = s.clock.Now().UTC()
-	}
-	var totalEvicted int64
-	var firstErr error
-	attempted := make(map[string]struct{}, len(s.dlqRetryIDs)+s.cfg.BatchSize)
-	nextRetry := make([]string, 0, len(s.dlqRetryIDs))
-	retrySeen := make(map[string]struct{}, s.cfg.BatchSize)
+const dlqDepthCheckConcurrency = 16
 
-	reapOne := func(destID string) bool {
-		if _, dup := attempted[destID]; dup {
-			return true
-		}
-		attempted[destID] = struct{}{}
-		evicted, err := webhook.ReapDeadLetterQueue(ctx, s.slots, destID, s.writePin, s.cfg.WebhookDLQ, now, s.cfg.BatchSize)
-		if err != nil {
-			if firstErr == nil {
-				firstErr = err
+type dlqDepthProbe struct {
+	destID string
+	depth  int64
+	err    error
+}
+
+func (s *Sweeper) probeDLQDepths(ctx context.Context, destIDs []string) []dlqDepthProbe {
+	if len(destIDs) == 0 {
+		return nil
+	}
+	results := make([]dlqDepthProbe, len(destIDs))
+	if len(destIDs) == 1 {
+		depth, err := webhook.DeadLetterDepth(ctx, s.slots, destIDs[0])
+		results[0] = dlqDepthProbe{destID: destIDs[0], depth: depth, err: err}
+		return results
+	}
+	work := make(chan int, len(destIDs))
+	for i := range destIDs {
+		work <- i
+	}
+	close(work)
+	workers := min(len(destIDs), dlqDepthCheckConcurrency)
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			for idx := range work {
+				destID := destIDs[idx]
+				if err := ctx.Err(); err != nil {
+					results[idx] = dlqDepthProbe{destID: destID, err: err}
+					continue
+				}
+				depth, err := webhook.DeadLetterDepth(ctx, s.slots, destID)
+				results[idx] = dlqDepthProbe{destID: destID, depth: depth, err: err}
 			}
-			if _, queued := retrySeen[destID]; !queued && len(nextRetry) < s.cfg.BatchSize {
-				retrySeen[destID] = struct{}{}
-				nextRetry = append(nextRetry, destID)
-			}
-			return false
-		}
-		totalEvicted += evicted
-		return true
+		}()
 	}
+	wg.Wait()
+	return results
+}
 
-	for i, destID := range s.dlqRetryIDs {
-		if ctx.Err() != nil {
-			s.dlqRetryIDs = append(nextRetry, s.dlqRetryIDs[i:]...)
-			return totalEvicted, ctx.Err()
-		}
-		reapOne(destID)
-	}
-
-	raws, next, err := s.reaper.Scan(ctx, domain.KindWebhookDestination, s.dlqCursor, s.cfg.BatchSize)
-	if err != nil {
-		s.dlqRetryIDs = nextRetry
-		return totalEvicted, err
-	}
+func collectUniqueDestinationIDs(raws []json.RawMessage, attempted map[string]struct{}) []string {
+	ids := make([]string, 0, len(raws))
+	seen := make(map[string]struct{}, len(raws))
 	for _, raw := range raws {
-		if ctx.Err() != nil {
-			s.dlqRetryIDs = nextRetry
-			return totalEvicted, ctx.Err()
-		}
 		var dest struct {
 			ID string `json:"id"`
 		}
 		if err := json.Unmarshal(raw, &dest); err != nil || dest.ID == "" {
 			continue
 		}
-		reapOne(dest.ID)
+		if _, dup := attempted[dest.ID]; dup {
+			continue
+		}
+		if _, dup := seen[dest.ID]; dup {
+			continue
+		}
+		seen[dest.ID] = struct{}{}
+		ids = append(ids, dest.ID)
 	}
-	s.dlqCursor = next
-	s.dlqRetryIDs = nextRetry
-	return totalEvicted, firstErr
+	return ids
+}
+
+func collectUniqueRetryIDs(retryIDs []string, attempted map[string]struct{}) []string {
+	ids := make([]string, 0, len(retryIDs))
+	seen := make(map[string]struct{}, len(retryIDs))
+	for _, destID := range retryIDs {
+		if destID == "" {
+			continue
+		}
+		if _, dup := attempted[destID]; dup {
+			continue
+		}
+		if _, dup := seen[destID]; dup {
+			continue
+		}
+		seen[destID] = struct{}{}
+		ids = append(ids, destID)
+	}
+	return ids
+}
+
+type dlqReapPass struct {
+	sweeper         *Sweeper
+	now             time.Time
+	totalEvicted    int64
+	firstErr        error
+	attempted       map[string]struct{}
+	nextRetry       []string
+	retrySeen       map[string]struct{}
+	retryOverflowed bool
+}
+
+func (p *dlqReapPass) recordErr(destID string, err error) {
+	if p.firstErr == nil {
+		p.firstErr = err
+	}
+	if _, queued := p.retrySeen[destID]; queued {
+		return
+	}
+	if len(p.nextRetry) >= p.sweeper.cfg.BatchSize {
+		p.retryOverflowed = true
+		return
+	}
+	p.retrySeen[destID] = struct{}{}
+	p.nextRetry = append(p.nextRetry, destID)
+}
+
+func (p *dlqReapPass) preserveRemainingRetryIDs(remaining []string) {
+	for _, destID := range remaining {
+		if len(p.nextRetry) >= p.sweeper.cfg.BatchSize {
+			break
+		}
+		if _, queued := p.retrySeen[destID]; queued {
+			continue
+		}
+		p.retrySeen[destID] = struct{}{}
+		p.nextRetry = append(p.nextRetry, destID)
+	}
+}
+
+func (p *dlqReapPass) reapBatch(ctx context.Context, destIDs []string, preserveRemaining bool) bool {
+	probes := p.sweeper.probeDLQDepths(ctx, destIDs)
+	for i, probe := range probes {
+		if ctx.Err() != nil {
+			if preserveRemaining {
+				p.preserveRemainingRetryIDs(destIDs[i:])
+			}
+			p.sweeper.dlqRetryIDs = p.nextRetry
+			return false
+		}
+		p.attempted[probe.destID] = struct{}{}
+		if probe.err != nil {
+			p.recordErr(probe.destID, probe.err)
+			continue
+		}
+		if probe.depth == 0 {
+			continue
+		}
+		evicted, err := webhook.ReapDeadLetterQueue(ctx, p.sweeper.slots, probe.destID, p.sweeper.writePin, p.sweeper.cfg.WebhookDLQ, p.now, p.sweeper.cfg.BatchSize)
+		if err != nil {
+			p.recordErr(probe.destID, err)
+			continue
+		}
+		p.totalEvicted += evicted
+	}
+	return true
+}
+
+func (s *Sweeper) reapIdleWebhookDLQs(ctx context.Context) (int64, error) {
+	if s.cfg.WebhookDLQ.MaxAge == 0 && s.cfg.WebhookDLQ.MaxEntries == 0 {
+		return 0, nil
+	}
+	now := clock.NowUTC()
+	if s.clock != nil {
+		now = s.clock.Now().UTC()
+	}
+	pass := dlqReapPass{
+		sweeper:   s,
+		now:       now,
+		attempted: make(map[string]struct{}, len(s.dlqRetryIDs)+s.cfg.BatchSize),
+		nextRetry: make([]string, 0, len(s.dlqRetryIDs)),
+		retrySeen: make(map[string]struct{}, s.cfg.BatchSize),
+	}
+
+	retryBatch := collectUniqueRetryIDs(s.dlqRetryIDs, pass.attempted)
+	if !pass.reapBatch(ctx, retryBatch, true) {
+		return pass.totalEvicted, ctx.Err()
+	}
+
+	raws, next, err := s.reaper.Scan(ctx, domain.KindWebhookDestination, s.dlqCursor, s.cfg.BatchSize)
+	if err != nil {
+		s.dlqRetryIDs = pass.nextRetry
+		return pass.totalEvicted, err
+	}
+	scannedBatch := collectUniqueDestinationIDs(raws, pass.attempted)
+	if !pass.reapBatch(ctx, scannedBatch, false) {
+		return pass.totalEvicted, ctx.Err()
+	}
+	if !pass.retryOverflowed {
+		s.dlqCursor = next
+	}
+	s.dlqRetryIDs = pass.nextRetry
+	return pass.totalEvicted, pass.firstErr
 }

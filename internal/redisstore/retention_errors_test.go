@@ -96,7 +96,8 @@ func TestReapEventsErrorPaths(t *testing.T) {
 	}
 	env.fake.CommandError = nil
 
-	// 5. pin.Run error on ControlEventReap.
+	// 5. pin.Run error on ControlEventReap (advance clock so evID qualifies for eviction).
+	env.clock.Advance(2 * time.Minute)
 	runFailStore, err := NewEntityStore(&stubSlotClientProvider{
 		SlotClientProvider: env.pin,
 		runFn: func(context.Context, *Script, []string, []any, Pin) (any, error) {
@@ -166,7 +167,8 @@ func TestReapDecisionTracesErrorPathsAndOrphanCleanup(t *testing.T) {
 		t.Fatalf("Create(trace): %v", err)
 	}
 
-	// 3. pin.Run error on ControlDecisionTraceReap.
+	// 3. pin.Run error on ControlDecisionTraceReap (advance clock so traceID qualifies for eviction).
+	env.clock.Advance(2 * time.Minute)
 	runFailStore, err := NewEntityStore(&stubSlotClientProvider{
 		SlotClientProvider: env.pin,
 		runFn: func(context.Context, *Script, []string, []any, Pin) (any, error) {
