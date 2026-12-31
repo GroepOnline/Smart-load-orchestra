@@ -41,14 +41,6 @@ func readSecretFileChecked(envName, rawPath string) ([]byte, error) {
 	return raw, nil
 }
 
-func readIntrospectAuthFromEnv() (clientID, clientSecret, authMethod string, err error) {
-	cfg, err := auth.ReadIntrospectAuthConfigFromEnv()
-	if err != nil {
-		return "", "", "", err
-	}
-	return cfg.ClientID, cfg.ClientSecret, cfg.AuthMethod, nil
-}
-
 // loadLifecycleWebhookSecretsFromEnv reads Standard Webhooks v1 signing secrets
 // from Class-B environment variables or a read-only secret file. Leaving all
 // variables empty disables the receiver; any non-empty configuration with empty
