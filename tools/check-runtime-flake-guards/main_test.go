@@ -122,3 +122,74 @@ func helper() {
 		t.Fatalf("unexpected output:\n%s", out.String())
 	}
 }
+
+func TestCheckRuntimeFlakeGuardsFlagsTempDirUnixSockets(t *testing.T) {
+	root := t.TempDir()
+	writeTempTestFile(t, root, "tools/check-runtime-flake-guards/baseline.json", `{"files":{}}`)
+	writeTempTestFile(t, root, "cmd/chef-runner/bad_sock_test.go", `package main
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+)
+func TestBad(t *testing.T) {
+	dir := t.TempDir()
+	_ = filepath.Join(dir, "rootless-docker.sock")
+	_ = filepath.Join(t.TempDir(), "direct.sock")
+	sub := filepath.Join(dir, "sub")
+	_ = sub + "/concat.sock"
+	_ = fmt.Sprintf("%s/sprintf.sock", dir)
+	tmp, _ := os.MkdirTemp("", "slo-*")
+	_ = filepath.Join(tmp, "empty-mkdirtemp.sock")
+	tmp2, _ := os.MkdirTemp(os.TempDir(), "slo-*")
+	_ = filepath.Join(tmp2, "ostempdir.sock")
+	_ = filepath.Join(dir, "allowed.sock") // flake-guard:allow
+}
+`)
+	var out bytes.Buffer
+	err := run([]string{"--root", root}, &out)
+	if err == nil {
+		t.Fatalf("expected failure for t.TempDir()-derived unix sockets, got nil")
+	}
+	got := out.String()
+	if !strings.Contains(got, "AF_UNIX sun_path limit") {
+		t.Fatalf("expected AF_UNIX sun_path violation, got:\n%s", got)
+	}
+	if count := strings.Count(got, "AF_UNIX sun_path limit"); count != 6 {
+		t.Fatalf("expected 6 unix socket violations, got %d:\n%s", count, got)
+	}
+}
+
+func TestCheckRuntimeFlakeGuardsAllowsShortTmpUnixSockets(t *testing.T) {
+	root := t.TempDir()
+	writeTempTestFile(t, root, "tools/check-runtime-flake-guards/baseline.json", `{"files":{}}`)
+	writeTempTestFile(t, root, "cmd/chef-runner/good_sock_test.go", `package main
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+func TestGood(t *testing.T) {
+	dir, _ := os.MkdirTemp("/tmp", "slo-sock-*")
+	_ = filepath.Join(dir, "rootless-docker.sock")
+	_ = "/run/user/1000/docker.sock"
+	other := t.TempDir()
+	_ = filepath.Join(other, "ws")
+}
+`)
+	// Skipped directories must not trigger violations.
+	writeTempTestFile(t, root, "third_party/ignored_test.go", `package ignored
+import (
+	"path/filepath"
+	"testing"
+)
+func TestIgnored(t *testing.T) {
+	_ = filepath.Join(t.TempDir(), "ignored.sock")
+}
+`)
+	var out bytes.Buffer
+	if err := run([]string{"--root", root}, &out); err != nil {
+		t.Fatalf("expected pass for /tmp socket dir and hardcoded socket paths, got %v:\n%s", err, out.String())
+	}
+}

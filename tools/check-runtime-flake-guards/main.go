@@ -186,7 +186,7 @@ func validateMetric(rel, label string, got, capVal int) string {
 	return ""
 }
 
-func validateCounts(out io.Writer, scanned, baseline map[string]fileCounts) error {
+func validateCounts(out io.Writer, scanned, baseline map[string]fileCounts, extraViolations []string) error {
 	names := make([]string, 0, len(scanned))
 	for name := range scanned {
 		names = append(names, name)
@@ -217,6 +217,7 @@ func validateCounts(out io.Writer, scanned, baseline map[string]fileCounts) erro
 			violations = append(violations, fmt.Sprintf("%s: zero ratchet entry; remove from baseline", rel))
 		}
 	}
+	violations = append(violations, extraViolations...)
 
 	if len(violations) > 0 {
 		for _, msg := range violations {
@@ -267,7 +268,11 @@ func run(args []string, out io.Writer) error {
 		}
 		scanned[filepath.ToSlash(rel)] = counts
 	}
-	return validateCounts(out, scanned, baseline)
+	socketViolations, err := scanRepoUnixSocketTempDirs(*root)
+	if err != nil {
+		return err
+	}
+	return validateCounts(out, scanned, baseline, socketViolations)
 }
 
 func main() {
