@@ -23,6 +23,9 @@ func (d *Daemon) buildDaemonHeartbeat(slots int64) Heartbeat {
 	if err := attachHeartbeatPSI(&hb, d.cfg.Runner.PSI, d.cfg.Clock); err != nil {
 		d.logErr("chef-runner: read psi: %v\n", err)
 	}
+	if err := attachHeartbeatCachedImages(context.Background(), &hb, d.cfg.Runner.CachedImages, msDuration(d.cfg.Runner.Policy.HeartbeatIntervalMs)); err != nil {
+		d.logErr("chef-runner: read cached images: %v\n", err)
+	}
 	return hb
 }
 

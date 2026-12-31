@@ -274,6 +274,7 @@ type AuxStore interface {
 	ClearAttemptPreemption(ctx context.Context, poolID, attemptID string) error
 	CompleteAttemptPreemption(ctx context.Context, poolID, attemptID, jobID string, nextGen, preemptCount int64) error
 	LoadJobBacklogState(ctx context.Context, poolID, jobID string) (redisstore.JobBacklogState, error)
+	LoadPreemptionStateBatch(ctx context.Context, poolID string, jobIDs, attemptIDs []string) (redisstore.PreemptionStateBatch, error)
 	ListActiveAttempts(ctx context.Context, cursor string, limit int) ([]json.RawMessage, string, error)
 
 	LoadILBPolicyState(ctx context.Context) (json.RawMessage, int64, error)
