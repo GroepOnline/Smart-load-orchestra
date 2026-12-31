@@ -5,82 +5,37 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "e3ad6a8effc9d88df126e42fc388af5c110e9a55",
-  "base_tree_sha": "38a4c64e314143723a8a144fa21f720bbb9532f6",
-  "diff_digest_sha256": "74677a0edc0fd673dac6de1af874c3e095136042637924c07f96ee5f2a127c5a",
+  "base_sha": "8a780f4e32ec1cdc022cad07389c4224e4e9da62",
+  "base_tree_sha": "0c60864ea87e6d3592fbd2cea2696fffe71bfec5",
+  "diff_digest_sha256": "5977245dd91639e483d764dbe557dcedc7963e476cf403048da9f6915ea8f7ef",
   "checks": [
     "verify-gate"
   ],
   "changed_files": [
     {
-      "path": "internal/control/approvals_list.go",
+      "path": "internal/telemetryapi/events_audit.go",
       "status": "M",
-      "sha256": "66addbe975e4b2ffaf2ddd1069f595eceb32650a053e18364ffe44408a9b6ce8"
+      "sha256": "1d892dfb5f1ff08ca160a91425313d5cb4f5cb36462cf882702c05f7bbab9771"
     },
     {
-      "path": "internal/control/dispatch.go",
+      "path": "internal/telemetryapi/job_attempts.go",
       "status": "M",
-      "sha256": "c6703dd9e004a962249b1dd4e130bfe0f44035dabbd0b2d01072bdbc60f0ce7a"
+      "sha256": "d8da8207340ce462ea2900436d2356f52d4a2b83f890e578e68eff498dc7efee"
     },
     {
-      "path": "internal/control/job_cancellation.go",
-      "status": "M",
-      "sha256": "bb1de5e4f771f5d9eb9dc288dff1c2d1754db4e43ba79a64043130f1a29a00f3"
+      "path": "internal/telemetryapi/job_attempts_batch_test.go",
+      "status": "A",
+      "sha256": "4b5d6d5ae5f9d55afc436cf144e764f37c49a513f48087098a986021371298c8"
     },
     {
-      "path": "internal/control/mutation_journal.go",
-      "status": "M",
-      "sha256": "5d9da64e78728733740a4e00bd15d6e169b9466dc25899343d726ba5cc995229"
+      "path": "internal/telemetryapi/job_attempts_bench_test.go",
+      "status": "A",
+      "sha256": "93e877fc1bd3713ca86c65f83b2f7f6624389fe62e405786d758701e49906c24"
     },
     {
-      "path": "internal/control/pull_request_cancellation.go",
+      "path": "internal/telemetryapi/read_model.go",
       "status": "M",
-      "sha256": "497cecb00e718cc32fe2d3b010a9db51ca9b65f05a8b51b4bcbe57234410cb7e"
-    },
-    {
-      "path": "internal/redisstore/control_keys.go",
-      "status": "M",
-      "sha256": "df331c27d83d81d82c34c111db0a6c323ac2eb80ccb1092b3c4e7edda5c4b719"
-    },
-    {
-      "path": "internal/redisstore/pool_backlog.go",
-      "status": "M",
-      "sha256": "d31c371fe44c57ee649f195663405b3e2394f96cc4cb19847b229deeec0c0ad9"
-    },
-    {
-      "path": "internal/redisstore/store_lifecycle.go",
-      "status": "M",
-      "sha256": "159b6c4c90f3517a1751dc2a2e69797493642529ef7cca5f981ca6e365a99f68"
-    },
-    {
-      "path": "internal/telemetry/sse.go",
-      "status": "M",
-      "sha256": "f3fe1618050265198b313499333d24c29dc9954e6fe37a7d321da39268641473"
-    },
-    {
-      "path": "internal/telemetryapi/attempts.go",
-      "status": "M",
-      "sha256": "530969def0514b00ffba9c0fa50d3b59e646409b1628a08a09b78ae8b3cddeab"
-    },
-    {
-      "path": "tools/ilb-autoresearch/compare.go",
-      "status": "M",
-      "sha256": "c2e43373f9af7a0f1ef1ef0dee8b88313c80a87c5dec0290dbd005cefaa3afe2"
-    },
-    {
-      "path": "tools/ilb-autoresearch/compare_test.go",
-      "status": "M",
-      "sha256": "9af5f2f1f8c3046d47d1daa5aa390756c9fd0d6cd97649e73bc77b50bdb26f43"
-    },
-    {
-      "path": "tools/ilb-autoresearch/main.go",
-      "status": "M",
-      "sha256": "9d44a3a9e12e3cd5097d9da5d85b3649c7d377b7d63241e13d4908f3f42446f7"
-    },
-    {
-      "path": "tools/ilb-autoresearch/multiplane_bench.go",
-      "status": "M",
-      "sha256": "50b217f7309e49835daaeb4fddac32ef69291720260c56971e2e13860239c29c"
+      "sha256": "2c33a7500a68715a419073edfd41d8e5f96f176cd84be097e643143dd441d931"
     }
   ],
   "proof_artifacts": [

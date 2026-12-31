@@ -202,8 +202,58 @@ func (r redisReadModel) AttemptLogsPage(ctx context.Context, poolID, attemptID s
 	return attemptLogsFallback(ctx, c, logKey, after, start, limit, items)
 }
 
+const attemptRuntimeBatchChunk = 64
+
 func (r redisReadModel) AttemptRuntime(ctx context.Context, poolID, attemptID string) (map[string]string, error) {
 	return r.attemptHash(ctx, poolID, attemptID, "")
+}
+
+// AttemptRuntimeBatch reads runtime hashes for multiple attempts belonging to
+// the same pool in bounded same-slot Valkey pipelines (all keys share the
+// {pool:<poolID>} hash tag).
+func (r redisReadModel) AttemptRuntimeBatch(ctx context.Context, poolID string, attemptIDs []string) ([]map[string]string, error) {
+	if len(attemptIDs) == 0 {
+		return nil, nil
+	}
+	keys := make([]string, len(attemptIDs))
+	for i, attemptID := range attemptIDs {
+		key, err := redisstore.PoolAttemptKey(poolID, attemptID)
+		if err != nil {
+			return nil, err
+		}
+		keys[i] = key
+	}
+	c, err := r.slots.Cmdable(ctx, keys[0])
+	if err != nil {
+		return nil, err
+	}
+	out := make([]map[string]string, len(attemptIDs))
+	for start := 0; start < len(keys); start += attemptRuntimeBatchChunk {
+		end := min(start+attemptRuntimeBatchChunk, len(keys))
+		if err := loadAttemptRuntimeChunk(ctx, c, keys[start:end], out[start:end]); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func loadAttemptRuntimeChunk(ctx context.Context, c redis.Cmdable, keys []string, dst []map[string]string) error {
+	pipe := c.Pipeline()
+	cmds := make([]*redis.MapStringStringCmd, len(keys))
+	for i, key := range keys {
+		cmds[i] = pipe.HGetAll(ctx, key)
+	}
+	if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
+		return err
+	}
+	for i, cmd := range cmds {
+		fields, err := cmd.Result()
+		if err != nil && !errors.Is(err, redis.Nil) {
+			return err
+		}
+		dst[i] = fields
+	}
+	return nil
 }
 
 func (r redisReadModel) Settled(ctx context.Context, budgetID string) (map[string]string, error) {
