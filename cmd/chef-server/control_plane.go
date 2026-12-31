@@ -65,19 +65,23 @@ type controlPlaneWebhookConfig struct {
 	WebhookSecretBinding         string `json:"webhook_secret_binding"`
 }
 
+type controlPlaneScheduleConfig struct {
+	ScheduleTickIntervalMS   *int64 `json:"schedule_tick_interval_ms"`
+	ScheduleTickBatchSize    *int   `json:"schedule_tick_batch_size"`
+	ScheduleLeaseTTLMS       *int64 `json:"schedule_lease_ttl_ms"`
+	ScheduleBackfillMaxFires *int   `json:"schedule_backfill_max_fires"`
+}
+
 type controlPlaneFile struct {
-	SchemaVersion                             int    `json:"schema_version"`
-	IdempotencyInflightTTLMS                  int64  `json:"idempotency_inflight_ttl_ms"`
-	PullRequestCancellationBarrierTTLMS       int64  `json:"pull_request_cancellation_barrier_ttl_ms"`
-	JobCancellationMaxAttempts                *int   `json:"job_cancellation_max_attempts"`
-	IdempotencyDoneTTLMS                      int64  `json:"idempotency_done_ttl_ms"`
-	MutationJournalTTLMS                      int64  `json:"mutation_journal_ttl_ms"`
-	MutationJournalIntervalMS                 int64  `json:"mutation_journal_maintenance_interval_ms"`
-	MutationJournalBatchSize                  int    `json:"mutation_journal_maintenance_batch_size"`
-	ScheduleTickIntervalMS                    *int64 `json:"schedule_tick_interval_ms"`
-	ScheduleTickBatchSize                     *int   `json:"schedule_tick_batch_size"`
-	ScheduleLeaseTTLMS                        *int64 `json:"schedule_lease_ttl_ms"`
-	ScheduleBackfillMaxFires                  *int   `json:"schedule_backfill_max_fires"`
+	SchemaVersion                       int   `json:"schema_version"`
+	IdempotencyInflightTTLMS            int64 `json:"idempotency_inflight_ttl_ms"`
+	PullRequestCancellationBarrierTTLMS int64 `json:"pull_request_cancellation_barrier_ttl_ms"`
+	JobCancellationMaxAttempts          *int  `json:"job_cancellation_max_attempts"`
+	IdempotencyDoneTTLMS                int64 `json:"idempotency_done_ttl_ms"`
+	MutationJournalTTLMS                int64 `json:"mutation_journal_ttl_ms"`
+	MutationJournalIntervalMS           int64 `json:"mutation_journal_maintenance_interval_ms"`
+	MutationJournalBatchSize            int   `json:"mutation_journal_maintenance_batch_size"`
+	controlPlaneScheduleConfig
 	WorkflowConcurrencyMigrationScanBatchSize int    `json:"workflow_concurrency_migration_scan_batch_size"`
 	WorkflowConcurrencyMigrationRetryMS       int64  `json:"workflow_concurrency_migration_retry_ms"`
 	DefaultPageLimit                          int    `json:"default_page_limit"`
@@ -431,28 +435,7 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 	if err != nil {
 		return nil, err
 	}
-	required := buildControlPlaneApprovalRequired(cfg.ApprovalRequiredActions)
-	svc, err := controlsvc.NewService(controlsvc.Config{
-		Planes:                            []string{domain.Control},
-		SchemaCount:                       len(domain.EntityKinds()),
-		IdemInflightTTL:                   time.Duration(cfg.IdempotencyInflightTTLMS) * time.Millisecond,
-		IdemDoneTTL:                       time.Duration(cfg.IdempotencyDoneTTLMS) * time.Millisecond,
-		MutationJournalTTL:                time.Duration(cfg.MutationJournalTTLMS) * time.Millisecond,
-		DefaultPageLimit:                  cfg.DefaultPageLimit,
-		MaxPageLimit:                      cfg.MaxPageLimit,
-		EventShardCount:                   cfg.EventShardCount,
-		DefaultDispatchMode:               domain.DispatchMode(cfg.DefaultDispatchMode),
-		DefaultDedupePolicy:               domain.DedupePolicy(cfg.DefaultDedupePolicy),
-		ApprovalPolicy:                    controlsvc.ApprovalPolicy{Required: required, ReviewerScopes: cfg.ApprovalReviewerScopes, DeployKeyPrefixes: cfg.ApprovalDeployKeyPrefixes, ConsumeMaxRetries: cfg.ApprovalConsumeMaxRetries},
-		ILBPolicy:                         controlILBPolicy(cfg),
-		PullRequestCancellationBarrierTTL: time.Duration(cfg.PullRequestCancellationBarrierTTLMS) * time.Millisecond,
-		JobCancellationMaxAttempts:        cfg.jobCancellationMaxAttempts(),
-		ScheduleBackfillMaxFires:          *cfg.ScheduleBackfillMaxFires,
-	}, controlsvc.Dependencies{
-		Entities: stores.entities, Aux: stores.entities, Leases: stores.leases, Outbox: stores.outbox,
-		Idempotency: stores.idem, Validator: validator, Clock: clock, IDs: ids,
-		WebhookProber: webhookProber, Attempts: stores.attempts, AttemptPin: writePin, Push: redisstore.NewPushFabric(pin),
-	})
+	svc, err := buildControlPlaneService(cfg, stores, validator, clock, ids, webhookProber, writePin, pin)
 	if err != nil {
 		closeQuietly(proberCloser)
 		return nil, err
