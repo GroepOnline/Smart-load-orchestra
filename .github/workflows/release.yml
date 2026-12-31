@@ -890,3 +890,71 @@ jobs:
     with:
       source_sha: ${{ needs.validate-and-build.outputs.target }}
       release_tag: ${{ needs.validate-and-build.outputs.tag }}
+  notify-posthog-release:
+    name: Emit PostHog release telemetry
+    needs:
+      - validate-and-build
+      - publish-github-release
+      - publish-oci-image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Emit ci_release_published to PostHog webhook
+        continue-on-error: true
+        env:
+          POSTHOG_RELEASE_WEBHOOK_URL: ${{ secrets.POSTHOG_RELEASE_WEBHOOK_URL }}
+          POSTHOG_RELEASE_WEBHOOK_AUTH: ${{ secrets.POSTHOG_RELEASE_WEBHOOK_AUTH }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.validate-and-build.outputs.tag }}
+          VERSION: ${{ needs.validate-and-build.outputs.version }}
+          TARGET_SHA: ${{ needs.validate-and-build.outputs.target }}
+          MILESTONE_PROFILE: ${{ needs.validate-and-build.outputs.milestone_profile }}
+          OCI_IMAGE: ${{ needs.publish-oci-image.outputs.image_name }}
+          OCI_DIGEST: ${{ needs.publish-oci-image.outputs.image_digest }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          ACTOR: ${{ github.actor }}
+          TRIGGER_EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ -z "$POSTHOG_RELEASE_WEBHOOK_URL" ]; then
+            echo "::notice::POSTHOG_RELEASE_WEBHOOK_URL secret is not configured; skipping PostHog release telemetry"
+            exit 0
+          fi
+
+          payload="$(jq -n             --arg event "ci_release_published"             --arg distinct_id "ci:${REPO}"             --arg repo "$REPO"             --arg tag "$TAG"             --arg version "$VERSION"             --arg source_sha "$TARGET_SHA"             --arg milestone_profile "$MILESTONE_PROFILE"             --arg oci_image "$OCI_IMAGE"             --arg oci_digest "$OCI_DIGEST"             --arg run_id "$RUN_ID"             --arg run_attempt "$RUN_ATTEMPT"             --arg actor "$ACTOR"             --arg trigger_event "$TRIGGER_EVENT"             '{
+              event: $event,
+              distinct_id: $distinct_id,
+              properties: {
+                environment: "production",
+                service: "smart-load-orchestra",
+                repo: $repo,
+                tag: $tag,
+                version: $version,
+                source_sha: $source_sha,
+                milestone_profile: $milestone_profile,
+                oci_image: $oci_image,
+                oci_digest: $oci_digest,
+                run_id: $run_id,
+                run_attempt: $run_attempt,
+                actor: $actor,
+                trigger_event: $trigger_event
+              }
+            }')"
+
+          curl_args=(
+            --fail-with-body
+            --silent
+            --show-error
+            --max-time 10
+            -X POST
+            -H "Content-Type: application/json"
+            -d "$payload"
+          )
+          if [ -n "$POSTHOG_RELEASE_WEBHOOK_AUTH" ]; then
+            curl_args+=(-H "Authorization: ${POSTHOG_RELEASE_WEBHOOK_AUTH}")
+          fi
+
+          curl "${curl_args[@]}" "$POSTHOG_RELEASE_WEBHOOK_URL" >/dev/null
+          echo "Emitted ci_release_published telemetry for ${TAG} (${TARGET_SHA}) to PostHog"
