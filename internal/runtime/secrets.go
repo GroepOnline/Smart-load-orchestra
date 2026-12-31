@@ -259,47 +259,11 @@ func materializeRuntimeSecrets(attemptID, tmpfsRoot, defaultDelivery string, sec
 		if s.Value != "" {
 			values = append(values, []byte(s.Value))
 		}
-		delivery := strings.ToLower(strings.TrimSpace(s.Delivery))
-		if delivery == "" {
-			delivery = strings.ToLower(strings.TrimSpace(defaultDelivery))
+		envEntry, err := materializeSingleRuntimeSecret(attemptID, tmpfsRoot, resolveSecretDelivery(s.Delivery, defaultDelivery), name, s, &secretDir, &envAdditions)
+		if err != nil {
+			return fail(err)
 		}
-		if delivery == "" {
-			delivery = "env"
-		}
-		switch delivery {
-		case "env":
-			if err := validateSecretEnvName(name); err != nil {
-				return fail(err)
-			}
-			envAdditions = append(envAdditions, name+"="+s.Value)
-		case "file":
-			if err := validateSecretFileName(name); err != nil {
-				return fail(err)
-			}
-			if secretDir == "" {
-				root, err := resolveSecretTmpfsRoot(tmpfsRoot)
-				if err != nil {
-					return fail(err)
-				}
-				dir, err := os.MkdirTemp(root, "chef-secrets-"+sanitizeAttemptDirPrefix(attemptID)+"-")
-				if err != nil {
-					return fail(fmt.Errorf("runtime: create per-attempt secret tmpfs directory: %w", err))
-				}
-				if err := os.Chmod(dir, 0o700); err != nil {
-					_ = os.RemoveAll(dir)
-					return fail(fmt.Errorf("runtime: chmod per-attempt secret tmpfs directory: %w", err))
-				}
-				secretDir = dir
-				envAdditions = append(envAdditions, "CHEF_SECRET_DIR="+secretDir)
-			}
-			targetPath := filepath.Join(secretDir, name)
-			if err := writeSecretFile0600(targetPath, []byte(s.Value)); err != nil {
-				return fail(fmt.Errorf("runtime: write secret file %q: %w", name, err))
-			}
-			envAdditions = append(envAdditions, secretFileEnvKey(name)+"="+targetPath)
-		default:
-			return fail(fmt.Errorf("runtime: unsupported runtime secret delivery %q for %q", delivery, s.SecretRef))
-		}
+		envAdditions = append(envAdditions, envEntry)
 	}
 	return preparedRuntimeSecrets{
 		envAdditions: envAdditions,
@@ -307,6 +271,81 @@ func materializeRuntimeSecrets(attemptID, tmpfsRoot, defaultDelivery string, sec
 		values:       values,
 		cleanup:      newSecretCleanupFunc(secretDir, values),
 	}, nil
+}
+
+func resolveSecretDelivery(secretDelivery, defaultDelivery string) string {
+	if delivery := strings.ToLower(strings.TrimSpace(secretDelivery)); delivery != "" {
+		return delivery
+	}
+	if delivery := strings.ToLower(strings.TrimSpace(defaultDelivery)); delivery != "" {
+		return delivery
+	}
+	return "env"
+}
+
+func materializeSingleRuntimeSecret(attemptID, tmpfsRoot, delivery, name string, s RuntimeSecret, secretDir *string, envAdditions *[]string) (string, error) {
+	switch delivery {
+	case "env":
+		if err := validateSecretEnvName(name); err != nil {
+			return "", err
+		}
+		return name + "=" + s.Value, nil
+	case "file":
+		if err := validateSecretFileName(name); err != nil {
+			return "", err
+		}
+		if err := ensureSecretAttemptDir(attemptID, tmpfsRoot, secretDir, envAdditions); err != nil {
+			return "", err
+		}
+		targetPath := filepath.Join(*secretDir, name)
+		if err := writeSecretFile0600(targetPath, []byte(s.Value)); err != nil {
+			return "", fmt.Errorf("runtime: write secret file %q: %w", name, err)
+		}
+		return secretFileEnvKey(name) + "=" + targetPath, nil
+	default:
+		return "", fmt.Errorf("runtime: unsupported runtime secret delivery %q for %q", delivery, s.SecretRef)
+	}
+}
+
+func ensureSecretAttemptDir(attemptID, tmpfsRoot string, secretDir *string, envAdditions *[]string) error {
+	if *secretDir != "" {
+		return nil
+	}
+	root, err := resolveSecretTmpfsRoot(tmpfsRoot)
+	if err != nil {
+		return err
+	}
+	dir, err := os.MkdirTemp(root, "chef-secrets-"+sanitizeAttemptDirPrefix(attemptID)+"-")
+	if err != nil {
+		return fmt.Errorf("runtime: create per-attempt secret tmpfs directory: %w", err)
+	}
+	// #nosec G302 -- per-attempt secret directory requires 0700 owner-only traversal permissions.
+	if err := os.Chmod(dir, 0o700); err != nil {
+		_ = os.RemoveAll(dir)
+		return fmt.Errorf("runtime: chmod per-attempt secret tmpfs directory: %w", err)
+	}
+	*secretDir = dir
+	*envAdditions = append(*envAdditions, "CHEF_SECRET_DIR="+dir)
+	return nil
+}
+
+func collectPreparedSecretValues(runtimeValues [][]byte, gitToken string) [][]byte {
+	if gitToken == "" {
+		return runtimeValues
+	}
+	return append(runtimeValues, []byte(gitToken))
+}
+
+func cleanupPartialPrepared(secretCleanup func() error, lease *CacheLease, checkout *ExactRepoCheckout) {
+	if secretCleanup != nil {
+		_ = secretCleanup()
+	}
+	if lease != nil {
+		_ = lease.Release()
+	}
+	if checkout != nil {
+		_ = checkout.Cleanup()
+	}
 }
 
 func sanitizeAttemptDirPrefix(attemptID string) string {

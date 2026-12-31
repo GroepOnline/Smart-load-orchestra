@@ -426,13 +426,7 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 	}
 	var runtimeSecrets preparedRuntimeSecrets
 	cleanupPartial := func() {
-		if runtimeSecrets.cleanup != nil {
-			_ = runtimeSecrets.cleanup()
-		}
-		if lease != nil {
-			_ = lease.Release()
-		}
-		_ = checkout.Cleanup()
+		cleanupPartialPrepared(runtimeSecrets.cleanup, lease, checkout)
 	}
 	env, err := executableEnvWithCache(checkout.Workspace, p.envAllow, lease)
 	if err != nil {
@@ -449,10 +443,7 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 		return PreparedCommand{}, err
 	}
 	env = append(env, runtimeSecrets.envAdditions...)
-	secretValues := runtimeSecrets.values
-	if gitToken != "" {
-		secretValues = append(secretValues, []byte(gitToken))
-	}
+	secretValues := collectPreparedSecretValues(runtimeSecrets.values, gitToken)
 	stagedArtifacts, err := p.stageUpstreamArtifacts(executionCtx, attempt, job, checkout.Dir)
 	if err != nil {
 		cleanupPartial()

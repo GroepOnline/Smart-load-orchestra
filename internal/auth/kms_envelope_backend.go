@@ -75,31 +75,43 @@ func (b *kmsEnvelopeBackend) Resolve(ctx context.Context, uri string) ([]byte, e
 	if err != nil {
 		return nil, err
 	}
-	var env KMSEnvelopePayload
-	if err := json.Unmarshal(rawEnvelope, &env); err != nil {
-		return nil, fmt.Errorf("%w: decode kms envelope", ErrInvalidSecretRef)
-	}
-	keyID := strings.TrimSpace(env.KeyID)
-	if keyID == "" || env.WrappedDEK == "" || env.Nonce == "" || env.Ciphertext == "" {
-		return nil, fmt.Errorf("%w: kms envelope missing required fields", ErrInvalidSecretRef)
-	}
-	wrappedDEK, err := base64.StdEncoding.DecodeString(env.WrappedDEK)
-	if err != nil || len(wrappedDEK) == 0 {
-		return nil, fmt.Errorf("%w: invalid kms envelope wrapped_dek", ErrInvalidSecretRef)
-	}
-	nonce, err := base64.StdEncoding.DecodeString(env.Nonce)
+	keyID, wrappedDEK, nonce, ciphertext, err := parseKMSEnvelope(rawEnvelope)
 	if err != nil {
-		return nil, fmt.Errorf("%w: invalid kms envelope nonce", ErrInvalidSecretRef)
-	}
-	ciphertext, err := base64.StdEncoding.DecodeString(env.Ciphertext)
-	if err != nil || len(ciphertext) == 0 {
-		return nil, fmt.Errorf("%w: invalid kms envelope ciphertext", ErrInvalidSecretRef)
+		return nil, err
 	}
 	dek, err := b.unwrapKey(ctx, keyID, wrappedDEK)
 	if err != nil {
 		return nil, fmt.Errorf("auth: unwrap kms envelope key %q: %w", keyID, err)
 	}
 	defer clear(dek)
+	return decryptKMSEnvelope(dek, nonce, ciphertext, keyID, b.maxBytes)
+}
+
+func parseKMSEnvelope(rawEnvelope []byte) (string, []byte, []byte, []byte, error) {
+	var env KMSEnvelopePayload
+	if err := json.Unmarshal(rawEnvelope, &env); err != nil {
+		return "", nil, nil, nil, fmt.Errorf("%w: decode kms envelope", ErrInvalidSecretRef)
+	}
+	keyID := strings.TrimSpace(env.KeyID)
+	if keyID == "" || env.WrappedDEK == "" || env.Nonce == "" || env.Ciphertext == "" {
+		return "", nil, nil, nil, fmt.Errorf("%w: kms envelope missing required fields", ErrInvalidSecretRef)
+	}
+	wrappedDEK, err := base64.StdEncoding.DecodeString(env.WrappedDEK)
+	if err != nil || len(wrappedDEK) == 0 {
+		return "", nil, nil, nil, fmt.Errorf("%w: invalid kms envelope wrapped_dek", ErrInvalidSecretRef)
+	}
+	nonce, err := base64.StdEncoding.DecodeString(env.Nonce)
+	if err != nil {
+		return "", nil, nil, nil, fmt.Errorf("%w: invalid kms envelope nonce", ErrInvalidSecretRef)
+	}
+	ciphertext, err := base64.StdEncoding.DecodeString(env.Ciphertext)
+	if err != nil || len(ciphertext) == 0 {
+		return "", nil, nil, nil, fmt.Errorf("%w: invalid kms envelope ciphertext", ErrInvalidSecretRef)
+	}
+	return keyID, wrappedDEK, nonce, ciphertext, nil
+}
+
+func decryptKMSEnvelope(dek, nonce, ciphertext []byte, keyID string, maxBytes int64) ([]byte, error) {
 	if len(dek) != aes256KeyBytes {
 		return nil, fmt.Errorf("%w: unwrapped kms DEK must be %d bytes", ErrInvalidSecretRef, aes256KeyBytes)
 	}
@@ -118,7 +130,7 @@ func (b *kmsEnvelopeBackend) Resolve(ctx context.Context, uri string) ([]byte, e
 	if err != nil {
 		return nil, fmt.Errorf("%w: decrypt kms envelope failed", ErrInvalidSecretRef)
 	}
-	if int64(len(plaintext)) > b.maxBytes {
+	if int64(len(plaintext)) > maxBytes {
 		clear(plaintext)
 		return nil, fmt.Errorf("%w: decrypted kms secret exceeds configured byte limit", ErrInvalidSecretRef)
 	}

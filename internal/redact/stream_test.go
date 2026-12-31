@@ -45,9 +45,9 @@ func TestLogRedactor_CommonTokenPatterns(t *testing.T) {
 	bearer := "Authorization: Bearer my-ephemeral-token-value"
 
 	inputs := []struct {
-		name    string
-		line    string
-		leaked  string
+		name   string
+		line   string
+		leaked string
 	}{
 		{"github", "pushed with " + ghTok, ghTok},
 		{"aws", "key=" + awsKey, awsKey},
