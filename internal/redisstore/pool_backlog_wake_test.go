@@ -3,7 +3,9 @@ package redisstore
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -136,5 +138,66 @@ func TestACLSelectorChannelPatternsValidationAndRender(t *testing.T) {
 	}
 	if err := ValidateACLRole(badRole); err == nil {
 		t.Fatal("expected wildcard channel pattern in selector to fail validation")
+	}
+}
+
+func TestForwardPoolCapacityWakesClosesSubscriptionOnContextCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	in := make(chan *redis.Message)
+	var closes atomic.Int32
+	closedCh := make(chan struct{})
+	out, closeSub := forwardPoolCapacityWakes(ctx, in, func() error {
+		if closes.Add(1) == 1 {
+			close(closedCh)
+		}
+		return nil
+	})
+
+	cancel()
+
+	select {
+	case <-closedCh:
+	case <-time.After(time.Second):
+		t.Fatal("expected Pub/Sub subscription to close on context cancellation")
+	}
+	select {
+	case _, ok := <-out:
+		if ok {
+			t.Fatal("expected output channel to close after context cancellation")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for output channel close")
+	}
+	if err := closeSub(); err != nil {
+		t.Fatalf("closeSub: %v", err)
+	}
+	if got := closes.Load(); got != 1 {
+		t.Fatalf("close count = %d, want 1", got)
+	}
+}
+
+func TestForwardPoolCapacityWakesDoesNotDropWhenBufferFull(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	const total = poolBacklogWakePubSubBufferSize + 8
+	in := make(chan *redis.Message, total)
+	for i := range total {
+		in <- &redis.Message{Payload: fmt.Sprintf("pool-%02d", i)}
+	}
+	close(in)
+
+	out, closeSub := forwardPoolCapacityWakes(ctx, in, nil)
+	defer func() { _ = closeSub() }()
+
+	received := make([]string, 0, total)
+	for poolID := range out {
+		received = append(received, poolID)
+	}
+	if len(received) != total {
+		t.Fatalf("received %d wake notifications, want %d", len(received), total)
+	}
+	if received[0] != "pool-00" || received[total-1] != fmt.Sprintf("pool-%02d", total-1) {
+		t.Fatalf("unexpected wake order: first=%q last=%q", received[0], received[total-1])
 	}
 }

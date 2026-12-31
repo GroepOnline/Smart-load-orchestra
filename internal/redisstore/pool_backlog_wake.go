@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sync"
 
 	"github.com/redis/go-redis/v9"
 
@@ -19,11 +20,16 @@ func (s *poolBacklogStore) PublishPoolCapacityWake(ctx context.Context, poolID s
 	if err := checkID("pool", poolID); err != nil {
 		return fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
-	return publishPoolCapacityWake(ctx, s.store.pin, poolID)
+	c, err := s.store.pin.Cmdable(ctx, PoolBacklogWakePoolsKey())
+	if err != nil {
+		return err
+	}
+	return publishPoolCapacityWakeCmd(ctx, c, poolID)
 }
 
 // SubscribePoolCapacityWakes subscribes to Valkey Pub/Sub pool capacity wake
-// notifications. Returns a buffered pool ID channel and a cleanup function.
+// notifications. Returns a buffered pool ID channel and an idempotent cleanup
+// function; cancellation of ctx also closes the underlying Pub/Sub subscription.
 func (s *poolBacklogStore) SubscribePoolCapacityWakes(ctx context.Context) (<-chan string, func() error, error) {
 	c, err := s.store.pin.Cmdable(ctx, PoolBacklogWakePoolsKey())
 	if err != nil {
@@ -38,10 +44,25 @@ func (s *poolBacklogStore) SubscribePoolCapacityWakes(ctx context.Context) (<-ch
 		_ = sub.Close()
 		return nil, nil, fmt.Errorf("redisstore: subscribe pool capacity wakes: %w", err)
 	}
+	out, closeSub := forwardPoolCapacityWakes(ctx, sub.Channel(), sub.Close)
+	return out, closeSub, nil
+}
+
+func forwardPoolCapacityWakes(ctx context.Context, ch <-chan *redis.Message, closeFn func() error) (<-chan string, func() error) {
+	var closeOnce sync.Once
+	var closeErr error
+	closeSub := func() error {
+		closeOnce.Do(func() {
+			if closeFn != nil {
+				closeErr = closeFn()
+			}
+		})
+		return closeErr
+	}
 	out := make(chan string, poolBacklogWakePubSubBufferSize)
 	go func() {
 		defer close(out)
-		ch := sub.Channel()
+		defer func() { _ = closeSub() }()
 		for {
 			select {
 			case <-ctx.Done():
@@ -52,12 +73,13 @@ func (s *poolBacklogStore) SubscribePoolCapacityWakes(ctx context.Context) (<-ch
 				}
 				select {
 				case out <- msg.Payload:
-				default:
+				case <-ctx.Done():
+					return
 				}
 			}
 		}
 	}()
-	return out, sub.Close, nil
+	return out, closeSub
 }
 
 // EmitPoolCapacityWake persists poolID into the durable wake index
@@ -83,10 +105,7 @@ func EmitPoolCapacityWake(ctx context.Context, slots SlotClientProvider, clock d
 	if err := c.ZAdd(ctx, key, redis.Z{Score: float64(clock.Now().UTC().UnixMilli()), Member: poolID}).Err(); err != nil {
 		return fmt.Errorf("redisstore: signal pool capacity wake %q: %w", poolID, err)
 	}
-	if err := c.Publish(ctx, PoolBacklogWakeChannel(), poolID).Err(); err != nil {
-		return fmt.Errorf("redisstore: publish pool capacity wake %q: %w", poolID, err)
-	}
-	return nil
+	return publishPoolCapacityWakeCmd(ctx, c, poolID)
 }
 
 // NewPoolCapacityWakeFunc returns an OnPoolCapacityWake callback that persists
@@ -103,11 +122,7 @@ func NewPoolCapacityWakeFunc(slots SlotClientProvider, clock domain.Clock, logge
 	}
 }
 
-func publishPoolCapacityWake(ctx context.Context, slots SlotClientProvider, poolID string) error {
-	c, err := slots.Cmdable(ctx, PoolBacklogWakePoolsKey())
-	if err != nil {
-		return err
-	}
+func publishPoolCapacityWakeCmd(ctx context.Context, c redis.Cmdable, poolID string) error {
 	if err := c.Publish(ctx, PoolBacklogWakeChannel(), poolID).Err(); err != nil {
 		return fmt.Errorf("redisstore: publish pool capacity wake %q: %w", poolID, err)
 	}
