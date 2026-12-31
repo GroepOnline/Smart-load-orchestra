@@ -18,6 +18,10 @@ type jobAttemptIndexReader interface {
 	ListJobAttempts(ctx context.Context, jobID, cursor string, limit int) ([]json.RawMessage, string, error)
 }
 
+type attemptRuntimeBatchReader interface {
+	AttemptRuntimeBatch(ctx context.Context, poolID string, attemptIDs []string) ([]map[string]string, error)
+}
+
 func (t *transport) ListJobAttempts(w http.ResponseWriter, r *http.Request, jobId string, params telemetryhttp.ListJobAttemptsParams) {
 	page, err := t.svc.ListJobAttempts(r.Context(), jobId, params.Cursor)
 	if err != nil {
@@ -50,10 +54,7 @@ func (s *Service) ListJobAttempts(ctx context.Context, jobID string, cursor *str
 	if err != nil {
 		return Page[telemetryhttp.RuntimeAttempt]{}, err
 	}
-	items := make([]telemetryhttp.RuntimeAttempt, 0, len(attempts))
-	for _, att := range attempts {
-		items = append(items, s.projectRuntimeAttempt(ctx, job.PoolID, att))
-	}
+	items := projectRuntimeAttempts(ctx, s, job.PoolID, attempts)
 	var nextp *string
 	if next != "" {
 		nextp = &next
@@ -116,6 +117,37 @@ func (s *Service) scanJobAttemptsFallback(ctx context.Context, jobID, cursor str
 	return pageItems, pageItems[len(pageItems)-1].ID, nil
 }
 
+func projectRuntimeAttempts(ctx context.Context, s *Service, poolID string, attempts []domain.Attempt) []telemetryhttp.RuntimeAttempt {
+	items := make([]telemetryhttp.RuntimeAttempt, 0, len(attempts))
+	if poolID != "" && len(attempts) > 1 {
+		if batchReader, ok := s.deps.Logs.(attemptRuntimeBatchReader); ok {
+			attemptIDs := make([]string, len(attempts))
+			for i, att := range attempts {
+				attemptIDs[i] = att.ID
+			}
+			batch, err := batchReader.AttemptRuntimeBatch(ctx, poolID, attemptIDs)
+			if err == nil && len(batch) == len(attempts) {
+				for i, att := range attempts {
+					if live, ok := projectLiveRuntimeAttemptFields(batch[i], att); ok {
+						items = append(items, live)
+						continue
+					}
+					items = append(items, runtimeAttemptFromDomain(att))
+				}
+				return items
+			}
+			for _, att := range attempts {
+				items = append(items, runtimeAttemptFromDomain(att))
+			}
+			return items
+		}
+	}
+	for _, att := range attempts {
+		items = append(items, s.projectRuntimeAttempt(ctx, poolID, att))
+	}
+	return items
+}
+
 func (s *Service) projectRuntimeAttempt(ctx context.Context, poolID string, att domain.Attempt) telemetryhttp.RuntimeAttempt {
 	if live, ok := s.tryLiveRuntimeAttempt(ctx, poolID, att); ok {
 		return live
@@ -128,25 +160,32 @@ func (s *Service) tryLiveRuntimeAttempt(ctx context.Context, poolID string, att 
 		return telemetryhttp.RuntimeAttempt{}, false
 	}
 	fields, err := s.deps.Logs.AttemptRuntime(ctx, poolID, att.ID)
-	if err != nil || len(fields) == 0 {
+	if err != nil {
 		return telemetryhttp.RuntimeAttempt{}, false
 	}
-	ints, updatedAt, err := runtimeAttemptBaseline(fields)
+	return projectLiveRuntimeAttemptFields(fields, att)
+}
+
+func projectLiveRuntimeAttemptFields(fields map[string]string, att domain.Attempt) (telemetryhttp.RuntimeAttempt, bool) {
+	if len(fields) == 0 {
+		return telemetryhttp.RuntimeAttempt{}, false
+	}
+	vals, updatedAt, err := runtimeAttemptBaseline(fields)
 	if err != nil || fields["job"] != att.JobID || fields["sys"] != att.SystemID {
 		return telemetryhttp.RuntimeAttempt{}, false
 	}
 	out := telemetryhttp.RuntimeAttempt{
 		Id:             att.ID,
 		SchemaVersion:  telemetryhttp.RuntimeAttemptSchemaVersionN10,
-		Revision:       ints["revision"],
-		CreatedAt:      runtimeTime(ints["created_ms"]),
+		Revision:       vals.revision,
+		CreatedAt:      runtimeTime(vals.createdMs),
 		UpdatedAt:      updatedAt,
 		JobId:          fields["job"],
 		SystemId:       fields["sys"],
-		FenceToken:     ints["fence"],
+		FenceToken:     vals.fence,
 		HandoffMode:    telemetryhttp.RuntimeAttemptHandoffMode(fields["kind"]),
 		IsolationClass: fields["isolation"],
-		EstimatedUnits: ints["estimated_units"],
+		EstimatedUnits: vals.estimatedUnits,
 		State:          telemetryhttp.RuntimeAttemptState(fields["state"]),
 	}
 	if !out.HandoffMode.Valid() || !out.State.Valid() || out.IsolationClass == "" {

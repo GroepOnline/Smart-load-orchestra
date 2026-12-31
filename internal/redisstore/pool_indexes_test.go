@@ -360,11 +360,11 @@ func TestBackfillPoolIndexesSkipsMalformedLegacyRecords(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		env.fake.mu.Lock()
-		env.fake.hash(entKey)["payload"] = payload
-		env.fake.hash(entKey)["rev"] = "1"
-		env.fake.zset(idxKey)[id] = 0
-		env.fake.mu.Unlock()
+		env.fake.Mu.Lock()
+		env.fake.Hash(entKey)["payload"] = payload
+		env.fake.Hash(entKey)["rev"] = "1"
+		env.fake.ZSet(idxKey)[id] = 0
+		env.fake.Mu.Unlock()
 	}
 	injectRaw(domain.KindSystem, sysBadJSON, "{not-json")
 	injectRaw(domain.KindSystem, sysNoPool, fmt.Sprintf(`{"id":%q,"revision":1,"status":"online"}`, sysNoPool))
@@ -422,19 +422,19 @@ func TestBackfillPoolIndexesConcurrentMoveAndDeleteDoesNotPolluteOldPool(t *test
 	// Simulate concurrent PutSystem (poolA -> poolB) and DeleteSystem landing
 	// after Scan read the old poolA snapshots, right before backfill indexes them.
 	var transitioned atomic.Bool
-	env.fake.mu.Lock()
-	env.fake.onCommand = func(args []string) {
+	env.fake.Mu.Lock()
+	env.fake.OnCommand = func(args []string) {
 		if transitioned.Load() || len(args) < 2 {
 			return
 		}
 		if strings.EqualFold(args[0], "EVALSHA") && strings.EqualFold(args[1], ControlPoolIndexBackfillEntry.SHA) {
 			transitioned.Store(true)
-			env.fake.hash(moveEntKey)["payload"] = movedPayload
-			env.fake.hash(moveEntKey)["rev"] = "2"
-			delete(env.fake.db, delEntKey)
+			env.fake.Hash(moveEntKey)["payload"] = movedPayload
+			env.fake.Hash(moveEntKey)["rev"] = "2"
+			delete(env.fake.DB, delEntKey)
 		}
 	}
-	env.fake.mu.Unlock()
+	env.fake.Mu.Unlock()
 
 	report, err := env.entities.BackfillPoolIndexes(ctx, 10)
 	if err != nil {
@@ -496,18 +496,18 @@ func TestPrunePoolIDsSkipsLiveMemberConcurrentlyMovedBack(t *testing.T) {
 	// Simulate a concurrent PutSystem moving sysMoveBack back from poolB to poolA
 	// landing right before the delayed lazy prune executes.
 	var sysTransitioned atomic.Bool
-	env.fake.mu.Lock()
-	env.fake.onCommand = func(args []string) {
+	env.fake.Mu.Lock()
+	env.fake.OnCommand = func(args []string) {
 		if sysTransitioned.Load() || len(args) < 2 {
 			return
 		}
 		if strings.EqualFold(args[0], "EVALSHA") && strings.EqualFold(args[1], ControlPoolIndexPrune.SHA) {
 			sysTransitioned.Store(true)
-			env.fake.hash(sysEntKey)["payload"] = sysMovedBackPayload
-			env.fake.hash(sysEntKey)["rev"] = "2"
+			env.fake.Hash(sysEntKey)["payload"] = sysMovedBackPayload
+			env.fake.Hash(sysEntKey)["rev"] = "2"
 		}
 	}
-	env.fake.mu.Unlock()
+	env.fake.Mu.Unlock()
 
 	// PruneSystemPoolIDs must remove sysOther (belongs to poolB) and sysMissing
 	// (deleted), while preserving sysMoveBack (atomically observed in poolA).
@@ -550,18 +550,18 @@ func TestPrunePoolIDsSkipsLiveMemberConcurrentlyMovedBack(t *testing.T) {
 	rulMovedBackPayload := string(makeTestRulePayload(t, rulMoveBack, poolA))
 
 	var rulTransitioned atomic.Bool
-	env.fake.mu.Lock()
-	env.fake.onCommand = func(args []string) {
+	env.fake.Mu.Lock()
+	env.fake.OnCommand = func(args []string) {
 		if rulTransitioned.Load() || len(args) < 2 {
 			return
 		}
 		if strings.EqualFold(args[0], "EVALSHA") && strings.EqualFold(args[1], ControlPoolIndexPrune.SHA) {
 			rulTransitioned.Store(true)
-			env.fake.hash(rulEntKey)["payload"] = rulMovedBackPayload
-			env.fake.hash(rulEntKey)["rev"] = "2"
+			env.fake.Hash(rulEntKey)["payload"] = rulMovedBackPayload
+			env.fake.Hash(rulEntKey)["rev"] = "2"
 		}
 	}
-	env.fake.mu.Unlock()
+	env.fake.Mu.Unlock()
 
 	if err := env.entities.PruneRulePoolIDs(ctx, poolA, rulMoveBack, rulOther, rulMissing); err != nil {
 		t.Fatalf("PruneRulePoolIDs: %v", err)

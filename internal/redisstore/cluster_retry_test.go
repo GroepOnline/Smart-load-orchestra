@@ -22,8 +22,8 @@ func TestClusterPinDisabledRetryAndBackoffPolicy(t *testing.T) {
 	var mode atomic.Value
 	mode.Store("TRYAGAIN slot migrating")
 
-	srv.mu.Lock()
-	srv.commandError = func(args []string) *replyError {
+	srv.Mu.Lock()
+	srv.CommandError = func(args []string) *replyError {
 		switch strings.ToUpper(args[0]) {
 		case "EVALSHA":
 			evals.Add(1)
@@ -34,10 +34,10 @@ func TestClusterPinDisabledRetryAndBackoffPolicy(t *testing.T) {
 		}
 		return nil
 	}
-	srv.mu.Unlock()
+	srv.Mu.Unlock()
 
 	cluster := redis.NewClusterClient(&redis.ClusterOptions{
-		Addrs:                    []string{srv.addr},
+		Addrs:                    []string{srv.Addr},
 		MaxRedirects:             -1,
 		MinRetryBackoff:          -1,
 		MaxRetryBackoff:          -1,
@@ -45,7 +45,7 @@ func TestClusterPinDisabledRetryAndBackoffPolicy(t *testing.T) {
 		ClusterSlots: func(context.Context) ([]redis.ClusterSlot, error) {
 			return []redis.ClusterSlot{{
 				Start: 0, End: 16383,
-				Nodes: []redis.ClusterNode{{ID: "n1", Addr: srv.addr}},
+				Nodes: []redis.ClusterNode{{ID: "n1", Addr: srv.Addr}},
 			}}, nil
 		},
 	})
@@ -66,8 +66,8 @@ func TestClusterPinDisabledRetryAndBackoffPolicy(t *testing.T) {
 		name  string
 		reply string
 	}{
-		{"MOVED", "MOVED 1234 " + srv.addr},
-		{"ASK", "ASK 1234 " + srv.addr},
+		{"MOVED", "MOVED 1234 " + srv.Addr},
+		{"ASK", "ASK 1234 " + srv.Addr},
 		{"READONLY", "READONLY You can't write against a read only replica."},
 		{"TRYAGAIN", "TRYAGAIN slot migrating"},
 	} {
@@ -87,7 +87,7 @@ func TestClusterPinDisabledRetryAndBackoffPolicy(t *testing.T) {
 		name  string
 		reply string
 	}{
-		{"MOVED", "MOVED 1234 " + srv.addr},
+		{"MOVED", "MOVED 1234 " + srv.Addr},
 		{"READONLY", "READONLY You can't write against a read only replica."},
 	} {
 		t.Run("ScanSlot "+tc.name, func(t *testing.T) {
@@ -106,7 +106,7 @@ func TestClusterPinDisabledRetryAndBackoffPolicy(t *testing.T) {
 func TestClusterPinConfiguredBackoffSchedule(t *testing.T) {
 	srv := newFakeServer(t)
 	cluster := redis.NewClusterClient(&redis.ClusterOptions{
-		Addrs:                    []string{srv.addr},
+		Addrs:                    []string{srv.Addr},
 		MaxRedirects:             4,
 		MinRetryBackoff:          15 * time.Millisecond,
 		MaxRetryBackoff:          50 * time.Millisecond,
@@ -148,17 +148,17 @@ func TestClusterPinReadonlySyncRefreshAgainstReachableStalePrimary(t *testing.T)
 	base, _ := TenantKey("ctl-job")
 	concKey1 := base + ":conc:one"
 	concKey2 := base + ":conc:two"
-	newSrv.mu.Lock()
-	newSrv.hash(concKey1)["holder"] = "job-1"
-	newSrv.hash(concKey2)["holder"] = "job-2"
-	newSrv.waitAOF = func(local, replicas int, _ int64) []int64 {
+	newSrv.Mu.Lock()
+	newSrv.Hash(concKey1)["holder"] = "job-1"
+	newSrv.Hash(concKey2)["holder"] = "job-2"
+	newSrv.WaitAOF = func(local, replicas int, _ int64) []int64 {
 		return []int64{int64(local), int64(replicas)}
 	}
-	newSrv.mu.Unlock()
+	newSrv.Mu.Unlock()
 
 	var oldEvalHits, oldScanHits atomic.Int32
-	oldSrv.mu.Lock()
-	oldSrv.commandError = func(args []string) *replyError {
+	oldSrv.Mu.Lock()
+	oldSrv.CommandError = func(args []string) *replyError {
 		switch strings.ToUpper(args[0]) {
 		case "EVALSHA":
 			oldEvalHits.Add(1)
@@ -169,13 +169,13 @@ func TestClusterPinReadonlySyncRefreshAgainstReachableStalePrimary(t *testing.T)
 		}
 		return nil
 	}
-	oldSrv.mu.Unlock()
+	oldSrv.Mu.Unlock()
 
 	var currentAddr atomic.Value
-	currentAddr.Store(oldSrv.addr)
+	currentAddr.Store(oldSrv.Addr)
 
 	cluster := redis.NewClusterClient(&redis.ClusterOptions{
-		Addrs:                      []string{oldSrv.addr, newSrv.addr},
+		Addrs:                      []string{oldSrv.Addr, newSrv.Addr},
 		MaxRedirects:               2,
 		MinRetryBackoff:            -1,
 		MaxRetryBackoff:            -1,
@@ -197,14 +197,14 @@ func TestClusterPinReadonlySyncRefreshAgainstReachableStalePrimary(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if initialMaster.Options().Addr != oldSrv.addr {
-		t.Fatalf("initial master=%s, want %s", initialMaster.Options().Addr, oldSrv.addr)
+	if initialMaster.Options().Addr != oldSrv.Addr {
+		t.Fatalf("initial master=%s, want %s", initialMaster.Options().Addr, oldSrv.Addr)
 	}
 
 	// Simulate failover: newSrv is promoted in ClusterSlots while oldSrv stays
 	// reachable and returns READONLY. Because MinRetryBackoff is -1 (0ms),
 	// synchronous slot discovery must immediately route the retry to newSrv.
-	currentAddr.Store(newSrv.addr)
+	currentAddr.Store(newSrv.Addr)
 
 	pin := NewClusterPin(cluster)
 	store, err := NewStore(pin, clock)
@@ -224,9 +224,9 @@ func TestClusterPinReadonlySyncRefreshAgainstReachableStalePrimary(t *testing.T)
 	}
 
 	// Reset cluster cache back to oldSrv to verify ScanSlot's synchronous refresh too.
-	currentAddr.Store(oldSrv.addr)
+	currentAddr.Store(oldSrv.Addr)
 	cluster2 := redis.NewClusterClient(&redis.ClusterOptions{
-		Addrs:                      []string{oldSrv.addr, newSrv.addr},
+		Addrs:                      []string{oldSrv.Addr, newSrv.Addr},
 		MaxRedirects:               2,
 		MinRetryBackoff:            -1,
 		MaxRetryBackoff:            -1,
@@ -244,7 +244,7 @@ func TestClusterPinReadonlySyncRefreshAgainstReachableStalePrimary(t *testing.T)
 	if _, err := cluster2.MasterForKey(ctx, base); err != nil {
 		t.Fatal(err)
 	}
-	currentAddr.Store(newSrv.addr)
+	currentAddr.Store(newSrv.Addr)
 
 	pin2 := NewClusterPin(cluster2)
 	scanned, err := pin2.ScanSlot(ctx, base, base+":conc:*", 10)
@@ -349,12 +349,12 @@ func TestClusterPinDialTimeoutBlackholedPrimary(t *testing.T) {
 
 	base, _ := TenantKey("ctl-dial")
 	concKey := base + ":conc:one"
-	healthySrv.mu.Lock()
-	healthySrv.hash(concKey)["holder"] = "job-1"
-	healthySrv.waitAOF = func(local, replicas int, _ int64) []int64 {
+	healthySrv.Mu.Lock()
+	healthySrv.Hash(concKey)["holder"] = "job-1"
+	healthySrv.WaitAOF = func(local, replicas int, _ int64) []int64 {
 		return []int64{int64(local), int64(replicas)}
 	}
-	healthySrv.mu.Unlock()
+	healthySrv.Mu.Unlock()
 
 	const blackholedAddr = "192.0.2.1:6379"
 	newBlackholedClient := func(t *testing.T, dialFn func(context.Context, string, string) (net.Conn, error)) *redis.Client {
@@ -376,7 +376,7 @@ func TestClusterPinDialTimeoutBlackholedPrimary(t *testing.T) {
 			dialAttempts.Add(1)
 			return nil, &net.OpError{Op: "dial", Net: "tcp", Err: context.DeadlineExceeded}
 		})
-		healthyClient := newClient(t, healthySrv.addr)
+		healthyClient := newClient(t, healthySrv.Addr)
 		resolver := &switchableResolver{master: deadClient}
 		pin := &ClusterPin{
 			resolver: resolver,
@@ -413,7 +413,7 @@ func TestClusterPinDialTimeoutBlackholedPrimary(t *testing.T) {
 			dialAttempts.Add(1)
 			return nil, &net.OpError{Op: "dial", Net: "tcp", Err: context.DeadlineExceeded}
 		})
-		healthyClient := newClient(t, healthySrv.addr)
+		healthyClient := newClient(t, healthySrv.Addr)
 		resolver := &switchableResolver{master: deadClient}
 		pin := &ClusterPin{
 			resolver: resolver,

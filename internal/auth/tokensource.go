@@ -45,6 +45,7 @@ type (
 	Doer                   = pub.Doer
 	TokenSource            = pub.TokenSource
 	SecretRedactor         = pub.SecretRedactor
+	DPoPResourceNonceStore = pub.DPoPResourceNonceStore
 	StaticTokenSource      = pub.StaticTokenSource
 	OAuthTokenSourceConfig = pub.OAuthTokenSourceConfig
 	OAuthTokenSource       = pub.OAuthTokenSource
@@ -81,6 +82,11 @@ func AccessTokenHash(accessToken string) string {
 // JWKThumbprint forwards to pkg/auth.JWKThumbprint.
 func JWKThumbprint(pubKey crypto.PublicKey) (string, error) {
 	return pub.JWKThumbprint(pubKey)
+}
+
+// ParsePrivateKeyPEM forwards to pkg/auth.ParsePrivateKeyPEM.
+func ParsePrivateKeyPEM(pemBytes []byte) (crypto.Signer, error) {
+	return pub.ParsePrivateKeyPEM(pemBytes)
 }
 
 // SignDPoPProof forwards to pkg/auth.SignDPoPProof.

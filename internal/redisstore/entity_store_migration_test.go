@@ -420,7 +420,7 @@ func TestMigrateLegacyJobConcurrencyFakeStoreErrorPropagation(t *testing.T) {
 
 	t.Run("completion read error", func(t *testing.T) {
 		env, entities := newEnv(t)
-		env.fake.commandError = func(args []string) *replyError {
+		env.fake.CommandError = func(args []string) *replyError {
 			if strings.EqualFold(args[0], "GET") && args[1] == completeKey {
 				return errReply("ERR injected completion read")
 			}
@@ -433,7 +433,7 @@ func TestMigrateLegacyJobConcurrencyFakeStoreErrorPropagation(t *testing.T) {
 
 	t.Run("entity scan error", func(t *testing.T) {
 		env, entities := newEnv(t)
-		env.fake.commandError = func(args []string) *replyError {
+		env.fake.CommandError = func(args []string) *replyError {
 			if strings.EqualFold(args[0], "ZRANGE") {
 				return errReply("ERR injected entity scan")
 			}
@@ -446,7 +446,7 @@ func TestMigrateLegacyJobConcurrencyFakeStoreErrorPropagation(t *testing.T) {
 
 	t.Run("initial occupancy scan error", func(t *testing.T) {
 		env, entities := newEnv(t)
-		env.fake.commandError = func(args []string) *replyError {
+		env.fake.CommandError = func(args []string) *replyError {
 			if strings.EqualFold(args[0], "SCAN") {
 				return errReply("ERR injected occupancy scan")
 			}
@@ -463,7 +463,7 @@ func TestMigrateLegacyJobConcurrencyFakeStoreErrorPropagation(t *testing.T) {
 		jobID := "job_01ARZ3NDEKTSV4RRFFQ69G5F2D"
 		seedFakeMigrationJob(t, entities, jobID, 1001, repo, group, "queued")
 		seedFakeMigrationOccupancy(t, entities, fakeMigrationLegacyKey(repo, group), "holder", jobID)
-		env.fake.commandError = func(args []string) *replyError {
+		env.fake.CommandError = func(args []string) *replyError {
 			if strings.EqualFold(args[0], "HGETALL") {
 				return errReply("ERR injected occupancy read")
 			}
@@ -482,7 +482,7 @@ func TestMigrateLegacyJobConcurrencyFakeStoreErrorPropagation(t *testing.T) {
 		legacyKey := fakeMigrationLegacyKey(repo, group)
 		seedFakeMigrationOccupancy(t, entities, legacyKey, "holder", jobID)
 		scans := 0
-		env.fake.commandError = func(args []string) *replyError {
+		env.fake.CommandError = func(args []string) *replyError {
 			if strings.EqualFold(args[0], "SCAN") {
 				scans++
 				if scans == 2 {
@@ -498,7 +498,7 @@ func TestMigrateLegacyJobConcurrencyFakeStoreErrorPropagation(t *testing.T) {
 
 	t.Run("activation error", func(t *testing.T) {
 		env, entities := newEnv(t)
-		env.fake.commandError = func(args []string) *replyError {
+		env.fake.CommandError = func(args []string) *replyError {
 			if strings.EqualFold(args[0], "EVALSHA") && len(args) > 1 && args[1] == ControlJobConcurrencyActivateMigration.SHA {
 				return errReply("ERR injected activation")
 			}
@@ -515,7 +515,7 @@ func TestMigrateLegacyJobConcurrencyFakeStoreErrorPropagation(t *testing.T) {
 		jobID := "job_01ARZ3NDEKTSV4RRFFQ69G5F2F"
 		seedFakeMigrationJob(t, entities, jobID, 1001, repo, group, "queued")
 		seedFakeMigrationOccupancy(t, entities, fakeMigrationLegacyKey(repo, group), "holder", jobID)
-		env.fake.scripts[ControlJobConcurrencyMigrateLegacy.SHA] = func(_ *fakeServer, _, _ []string) (any, *replyError) {
+		env.fake.Scripts[ControlJobConcurrencyMigrateLegacy.SHA] = func(_ *fakeServer, _, _ []string) (any, *replyError) {
 			return int64(1), nil
 		}
 		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); err == nil || !strings.Contains(err.Error(), "malformed workflow concurrency migration reply") {
@@ -529,7 +529,7 @@ func TestMigrateLegacyJobConcurrencyFakeStoreErrorPropagation(t *testing.T) {
 		jobID := "job_01ARZ3NDEKTSV4RRFFQ69G5F30"
 		seedFakeMigrationJob(t, entities, jobID, 1001, repo, group, "queued")
 		seedFakeMigrationOccupancy(t, entities, fakeMigrationLegacyKey(repo, group), "holder", jobID)
-		env.fake.scripts[ControlJobConcurrencyMigrateLegacy.SHA] = func(_ *fakeServer, _, _ []string) (any, *replyError) {
+		env.fake.Scripts[ControlJobConcurrencyMigrateLegacy.SHA] = func(_ *fakeServer, _, _ []string) (any, *replyError) {
 			return "not-json", nil
 		}
 		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); err == nil || !strings.Contains(err.Error(), "decode workflow concurrency migration reply") {

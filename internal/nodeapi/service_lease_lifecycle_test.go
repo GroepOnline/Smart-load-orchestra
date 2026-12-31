@@ -442,9 +442,9 @@ func TestOfflineAndWrongSystemCannotClaim(t *testing.T) {
 	attemptID := env.id(t, domain.KindAttempt)
 	jobID := env.id(t, domain.KindJob)
 	key, _ := redisstore.PoolSystemKey(poolID, sysID)
-	env.fake.mu.Lock()
-	env.fake.hash(key)["status"] = "online"
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	env.fake.Hash(key)["status"] = "online"
+	env.fake.Mu.Unlock()
 	offerTestAttempt(t, env.store, poolID, sysID, attemptID, jobID)
 	if _, _, _, err := env.svc.ClaimLease(ctx, otherID, "claim-off", []byte(`{"attempt_id":"`+attemptID+`"}`), attemptID); !errors.Is(err, ErrConflict) {
 		t.Fatalf("offline claim=%v", err)
@@ -457,7 +457,7 @@ func TestOfflineAndWrongSystemCannotClaim(t *testing.T) {
 func TestValidationAndErrorBranches(t *testing.T) {
 	env := newNodeTestEnv(t)
 	validCfg := Config{AcceptLeaseTTL: time.Second, RunningLeaseTTL: time.Second, IdempotencyTTL: time.Second, IdempotencyTenant: "t", MaxBodyBytes: 1, MaxLogMessages: 1, MaxLogMessageBytes: 1, MaxStoredLogLines: 1, LogRetentionTTL: time.Second, EventShardCount: 1, WritePin: redisstore.Pin{}}
-	validDeps := Dependencies{Entities: env.entities, Outbox: env.svc.deps.Outbox, Store: env.store, Slots: redisstore.NewStandalonePin(newClient(t, env.fake.addr)), Idempotency: newControlTestEnv(t, 16).idem, Clock: env.clock, IDs: env.ids}
+	validDeps := Dependencies{Entities: env.entities, Outbox: env.svc.deps.Outbox, Store: env.store, Slots: redisstore.NewStandalonePin(newClient(t, env.fake.Addr)), Idempotency: newControlTestEnv(t, 16).idem, Clock: env.clock, IDs: env.ids}
 	if _, err := NewService(Config{}, validDeps); err == nil {
 		t.Fatal("empty config accepted")
 	}
@@ -546,8 +546,8 @@ func TestAttemptReadAndLogStateBranches(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env.fake.mu.Lock()
-	h := env.fake.hash(key)
+	env.fake.Mu.Lock()
+	h := env.fake.Hash(key)
 	h["state"] = string(domain.AttemptClaimed)
 	h["kind"] = string(domain.HandoffJITEphemeral)
 	h["sys"] = sysID
@@ -558,7 +558,7 @@ func TestAttemptReadAndLogStateBranches(t *testing.T) {
 	h["lease_exp"] = "1"
 	h["revision"] = "3"
 	h["measured_usage"] = "5"
-	env.fake.mu.Unlock()
+	env.fake.Mu.Unlock()
 
 	otherID := env.id(t, domain.KindSystem)
 	now := env.clock.Now().UTC()
@@ -592,7 +592,7 @@ func TestAttemptReadAndLogStateBranches(t *testing.T) {
 
 func TestConfigValidationBranches(t *testing.T) {
 	env := newNodeTestEnv(t)
-	deps := Dependencies{Entities: env.entities, Outbox: env.svc.deps.Outbox, Store: env.store, Slots: redisstore.NewStandalonePin(newClient(t, env.fake.addr)), Idempotency: newControlTestEnv(t, 16).idem, Clock: env.clock, IDs: env.ids}
+	deps := Dependencies{Entities: env.entities, Outbox: env.svc.deps.Outbox, Store: env.store, Slots: redisstore.NewStandalonePin(newClient(t, env.fake.Addr)), Idempotency: newControlTestEnv(t, 16).idem, Clock: env.clock, IDs: env.ids}
 	base := Config{AcceptLeaseTTL: time.Second, RunningLeaseTTL: time.Second, IdempotencyTTL: time.Second, IdempotencyTenant: "t", MaxBodyBytes: 1, MaxLogMessages: 1, MaxLogMessageBytes: 1, MaxStoredLogLines: 1, LogRetentionTTL: time.Second, EventShardCount: 1}
 	for name, mutate := range map[string]func(*Config){
 		"running":  func(c *Config) { c.RunningLeaseTTL = 0 },

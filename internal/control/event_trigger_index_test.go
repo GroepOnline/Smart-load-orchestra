@@ -259,6 +259,7 @@ func TestDispatchInternalEventTriggersBatchesJobsAndHopChains(t *testing.T) {
 
 	// Seed 10 two-hop chains (root -> hop1 -> hop2) and emit attempt.completed for hop2.
 	// Because hopDepth == 2 >= MaxTriggerDepth (2), all 10 must be skipped by loop guard.
+	var batchEvents []domain.Event
 	for i := range 10 {
 		rootID, _ := ids.NewEntityID(domain.KindJob)
 		seedBatchEntity(t, spy.batchLoadSpyStore, domain.KindJob, domain.Job{
@@ -292,18 +293,23 @@ func TestDispatchInternalEventTriggersBatchesJobsAndHopChains(t *testing.T) {
 			IdempotencyKey: fmt.Sprintf("trg:%s:%s", tid, ev2ID), State: domain.JobFailed,
 		})
 		outEvID, _ := ids.NewEntityID(domain.KindEvent)
-		if err := spy.Append(ctx, domain.Event{
+		batchEvents = append(batchEvents, domain.Event{
 			ID: outEvID, Type: "attempt.completed", Shard: 0,
 			Data: map[string]any{"job_id": hop2ID, "tenant_id": "tenant-a"},
-		}); err != nil {
-			t.Fatal(err)
-		}
+		})
 	}
 
 	spy.resetEventTriggerCounts()
-	admitted, err := svc.DispatchInternalEventTriggers(ctx, 20)
+	outcomes, err := svc.EvaluateInternalEventsBatch(ctx, batchEvents)
 	if err != nil {
-		t.Fatalf("DispatchInternalEventTriggers: %v", err)
+		t.Fatalf("EvaluateInternalEventsBatch: %v", err)
+	}
+	admitted := 0
+	for _, out := range outcomes {
+		if out.Err != nil {
+			t.Fatalf("outcome err: %v", out.Err)
+		}
+		admitted += len(out.Result.AdmittedJobIDs)
 	}
 	if admitted != 0 {
 		t.Fatalf("expected 0 admitted (all skipped by depth=2 loop guard), got %d", admitted)
@@ -393,27 +399,28 @@ func TestDispatchInternalEventTriggersIsolatesCorruptJobDecodeError(t *testing.T
 	spy.entities[domain.KindJob][corruptJob] = memEntry{rev: 1, payload: []byte("{corrupt-json")}
 	spy.mu.Unlock()
 
+	var events []domain.Event
 	for _, jid := range []string{goodJob1, corruptJob, goodJob2} {
 		evID, _ := ids.NewEntityID(domain.KindEvent)
-		if err := spy.Append(ctx, domain.Event{
+		events = append(events, domain.Event{
 			ID: evID, Type: "attempt.completed", Shard: 0,
 			Data: map[string]any{"job_id": jid, "tenant_id": "tenant-a"},
-		}); err != nil {
-			t.Fatal(err)
-		}
+		})
 	}
 
-	admitted, err := svc.DispatchInternalEventTriggers(ctx, 20)
-	if err == nil || !strings.Contains(err.Error(), "decode job") {
-		t.Fatalf("expected corrupt job decode error, got %v", err)
+	outcomes, batchErr := svc.EvaluateInternalEventsBatch(ctx, events)
+	if batchErr != nil {
+		t.Fatalf("EvaluateInternalEventsBatch: %v", batchErr)
 	}
-	if admitted != 2 {
-		t.Fatalf("expected 2 valid events in batch to dispatch despite 1 corrupt job, got %d", admitted)
+	if len(outcomes) != 3 {
+		t.Fatalf("len(outcomes) = %d, want 3", len(outcomes))
 	}
-	// Cursor must have advanced past all 3 events; second pass is clean and idempotent.
-	admitted2, err2 := svc.DispatchInternalEventTriggers(ctx, 20)
-	if err2 != nil || admitted2 != 0 {
-		t.Fatalf("expected clean second pass after cursor advance, got admitted=%d err=%v", admitted2, err2)
+	if outcomes[1].Err == nil || !strings.Contains(outcomes[1].Err.Error(), "decode job") {
+		t.Fatalf("expected corrupt job decode error on outcomes[1], got %v", outcomes[1].Err)
+	}
+	admitted := len(outcomes[0].Result.AdmittedJobIDs) + len(outcomes[2].Result.AdmittedJobIDs)
+	if outcomes[0].Err != nil || outcomes[2].Err != nil || admitted != 2 {
+		t.Fatalf("expected 2 valid events in batch to dispatch despite 1 corrupt job, got outcomes=%+v", outcomes)
 	}
 }
 
@@ -430,29 +437,27 @@ func TestDispatchInternalEventTriggersRetriesTransientBatchLoadError(t *testing.
 		IdempotencyKey: "transient-good", State: domain.JobFailed,
 	})
 	evID, _ := ids.NewEntityID(domain.KindEvent)
-	if err := spy.Append(ctx, domain.Event{
+	events := []domain.Event{{
 		ID: evID, Type: "attempt.completed", Shard: 0,
 		Data: map[string]any{"job_id": goodJob, "tenant_id": "tenant-a"},
-	}); err != nil {
-		t.Fatal(err)
-	}
+	}}
 
 	transientErr := errors.New("valkey cluster timeout")
 	spy.etMu.Lock()
 	spy.loadJobsBatchErr = transientErr
 	spy.etMu.Unlock()
 
-	admitted, err := svc.DispatchInternalEventTriggers(ctx, 20)
-	if !errors.Is(err, transientErr) || admitted != 0 {
-		t.Fatalf("expected transient batch error with 0 admitted, got admitted=%d err=%v", admitted, err)
+	outcomes, err := svc.EvaluateInternalEventsBatch(ctx, events)
+	if !errors.Is(err, transientErr) || len(outcomes) != 0 {
+		t.Fatalf("expected transient batch error with 0 outcomes, got outcomes=%v err=%v", outcomes, err)
 	}
 
 	spy.etMu.Lock()
 	spy.loadJobsBatchErr = nil
 	spy.etMu.Unlock()
 
-	admitted2, err2 := svc.DispatchInternalEventTriggers(ctx, 20)
-	if err2 != nil || admitted2 != 1 {
-		t.Fatalf("expected retry after transient error to admit 1 job, got admitted=%d err=%v", admitted2, err2)
+	outcomes2, err2 := svc.EvaluateInternalEventsBatch(ctx, events)
+	if err2 != nil || len(outcomes2) != 1 || outcomes2[0].Err != nil || len(outcomes2[0].Result.AdmittedJobIDs) != 1 {
+		t.Fatalf("expected retry after transient error to admit 1 job, got outcomes=%+v err=%v", outcomes2, err2)
 	}
 }

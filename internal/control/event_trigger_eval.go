@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
@@ -36,27 +35,11 @@ type TriggerEvalResult struct {
 	SkippedLoop     int      `json:"skipped_loop,omitempty"`
 }
 
-type eventTriggerOutboxCursors struct {
-	mu      sync.Mutex
-	afterID map[int64]string
-}
-
-func (c *eventTriggerOutboxCursors) get(shard int64) string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.afterID == nil {
-		return ""
-	}
-	return c.afterID[shard]
-}
-
-func (c *eventTriggerOutboxCursors) set(shard int64, id string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.afterID == nil {
-		c.afterID = make(map[int64]string)
-	}
-	c.afterID[shard] = id
+// InternalEventEvalOutcome captures the evaluation result for one event in a batch.
+type InternalEventEvalOutcome struct {
+	EventID string
+	Result  TriggerEvalResult
+	Err     error
 }
 
 func eventTriggerIdempotencyKey(triggerID, eventID string) string {
@@ -111,76 +94,33 @@ func (s *eventTriggerService) EvaluateInternalEvent(ctx context.Context, ev doma
 	return s.evaluateInternalEventWithPrefetch(ctx, ev, nil, nil)
 }
 
-// DispatchInternalEventTriggers performs a bounded pass over pending outbox
-// events across all configured shards and evaluates matching internal_event
-// EventTrigger rules idempotently.
-func (s *eventTriggerService) DispatchInternalEventTriggers(ctx context.Context, limit int) (int, error) {
-	if limit < 1 {
-		limit = s.svc.cfg.DefaultPageLimit
+// EvaluateInternalEventsBatch evaluates a batch of internal events using
+// batched job and hop-depth prefetching, returning one outcome per input event.
+// A non-nil error indicates a batch-level prefetch failure that should be
+// retried without acknowledging the batch.
+func (s *eventTriggerService) EvaluateInternalEventsBatch(ctx context.Context, events []domain.Event) ([]InternalEventEvalOutcome, error) {
+	if len(events) == 0 {
+		return nil, nil
 	}
-	admitted := 0
-	var errs []error
-	for shard := int64(0); shard < int64(s.svc.cfg.EventShardCount); shard++ {
-		afterID := s.eventTriggerCursors.get(shard)
-		events, err := s.svc.deps.Outbox.Pending(ctx, shard, afterID, limit)
-		if err != nil {
-			errs = append(errs, translateError(err))
+	prefetched, err := s.prefetchJobsForInternalEvents(ctx, events)
+	if err != nil {
+		return nil, err
+	}
+	var prefetchedHopDepths map[string]int
+	if prefetched != nil {
+		prefetchedHopDepths = s.computeJobTriggerHopDepthsBatch(ctx, prefetched.jobs)
+	}
+	outcomes := make([]InternalEventEvalOutcome, len(events))
+	for i, ev := range events {
+		outcomes[i].EventID = ev.ID
+		if !isTriggerableInternalEvent(ev.Type) {
 			continue
 		}
-		prefetched, err := s.prefetchJobsForInternalEvents(ctx, events)
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		var prefetchedHopDepths map[string]int
-		if prefetched != nil {
-			prefetchedHopDepths = s.computeJobTriggerHopDepthsBatch(ctx, prefetched.jobs)
-		}
-		for _, ev := range events {
-			if !isTriggerableInternalEvent(ev.Type) {
-				s.eventTriggerCursors.set(shard, ev.ID)
-				continue
-			}
-			res, err := s.evaluateInternalEventWithPrefetch(ctx, ev, prefetched, prefetchedHopDepths)
-			admitted += len(res.AdmittedJobIDs)
-			if err != nil {
-				errs = append(errs, err)
-				if !isPermanentTriggerError(err) {
-					break
-				}
-			}
-			s.eventTriggerCursors.set(shard, ev.ID)
-		}
+		res, evalErr := s.evaluateInternalEventWithPrefetch(ctx, ev, prefetched, prefetchedHopDepths)
+		outcomes[i].Result = res
+		outcomes[i].Err = evalErr
 	}
-	return admitted, errors.Join(errs...)
-}
-
-func isPermanentTriggerError(err error) bool {
-	if err == nil {
-		return false
-	}
-	if joined, ok := err.(interface{ Unwrap() []error }); ok {
-		parts := joined.Unwrap()
-		if len(parts) == 0 {
-			return false
-		}
-		for _, part := range parts {
-			if !isPermanentTriggerError(part) {
-				return false
-			}
-		}
-		return true
-	}
-	ce, ok := AsControlError(err)
-	if !ok {
-		return false
-	}
-	switch ce.Code {
-	case ErrCodeBadRequest, ErrCodeUnauthorized, ErrCodeForbidden, ErrCodeNotFound, ErrCodeUnprocessable, ErrCodeIdempotencyMismatch:
-		return true
-	default:
-		return false
-	}
+	return outcomes, nil
 }
 
 func isTriggerableInternalEvent(eventType string) bool {

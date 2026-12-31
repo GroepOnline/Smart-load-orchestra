@@ -25,6 +25,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/retention"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/workerlease"
 )
 
 type systemClock struct{}
@@ -64,19 +65,23 @@ type controlPlaneWebhookConfig struct {
 	WebhookSecretBinding         string `json:"webhook_secret_binding"`
 }
 
+type controlPlaneScheduleConfig struct {
+	ScheduleTickIntervalMS   *int64 `json:"schedule_tick_interval_ms"`
+	ScheduleTickBatchSize    *int   `json:"schedule_tick_batch_size"`
+	ScheduleLeaseTTLMS       *int64 `json:"schedule_lease_ttl_ms"`
+	ScheduleBackfillMaxFires *int   `json:"schedule_backfill_max_fires"`
+}
+
 type controlPlaneFile struct {
-	SchemaVersion                             int    `json:"schema_version"`
-	IdempotencyInflightTTLMS                  int64  `json:"idempotency_inflight_ttl_ms"`
-	PullRequestCancellationBarrierTTLMS       int64  `json:"pull_request_cancellation_barrier_ttl_ms"`
-	JobCancellationMaxAttempts                *int   `json:"job_cancellation_max_attempts"`
-	IdempotencyDoneTTLMS                      int64  `json:"idempotency_done_ttl_ms"`
-	MutationJournalTTLMS                      int64  `json:"mutation_journal_ttl_ms"`
-	MutationJournalIntervalMS                 int64  `json:"mutation_journal_maintenance_interval_ms"`
-	MutationJournalBatchSize                  int    `json:"mutation_journal_maintenance_batch_size"`
-	ScheduleTickIntervalMS                    *int64 `json:"schedule_tick_interval_ms"`
-	ScheduleTickBatchSize                     *int   `json:"schedule_tick_batch_size"`
-	ScheduleLeaseTTLMS                        *int64 `json:"schedule_lease_ttl_ms"`
-	ScheduleBackfillMaxFires                  *int   `json:"schedule_backfill_max_fires"`
+	SchemaVersion                       int   `json:"schema_version"`
+	IdempotencyInflightTTLMS            int64 `json:"idempotency_inflight_ttl_ms"`
+	PullRequestCancellationBarrierTTLMS int64 `json:"pull_request_cancellation_barrier_ttl_ms"`
+	JobCancellationMaxAttempts          *int  `json:"job_cancellation_max_attempts"`
+	IdempotencyDoneTTLMS                int64 `json:"idempotency_done_ttl_ms"`
+	MutationJournalTTLMS                int64 `json:"mutation_journal_ttl_ms"`
+	MutationJournalIntervalMS           int64 `json:"mutation_journal_maintenance_interval_ms"`
+	MutationJournalBatchSize            int   `json:"mutation_journal_maintenance_batch_size"`
+	controlPlaneScheduleConfig
 	WorkflowConcurrencyMigrationScanBatchSize int    `json:"workflow_concurrency_migration_scan_batch_size"`
 	WorkflowConcurrencyMigrationRetryMS       int64  `json:"workflow_concurrency_migration_retry_ms"`
 	DefaultPageLimit                          int    `json:"default_page_limit"`
@@ -163,7 +168,8 @@ type controlPlaneFile struct {
 		SourceClassCaps         map[string]int64 `json:"source_class_caps"`
 		MinEstimatedUnits       int64            `json:"min_estimated_units"`
 	} `json:"ilb"`
-	Retention retention.PolicyConfig `json:"retention"`
+	EventTriggerStream controlsvc.EventTriggerStreamFileConfig `json:"event_trigger_stream"`
+	Retention          retention.PolicyConfig                  `json:"retention"`
 }
 
 func validateControlPlaneFile(cfg controlPlaneFile) error {
@@ -182,6 +188,9 @@ func validateControlPlaneFile(cfg controlPlaneFile) error {
 	if err := cfg.Retention.Validate(); err != nil {
 		return err
 	}
+	if err := cfg.EventTriggerStream.Validate(cfg.IdempotencyDoneTTLMS); err != nil {
+		return err
+	}
 	if err := validateControlPlaneWebhookRetry(cfg); err != nil {
 		return err
 	}
@@ -190,11 +199,7 @@ func validateControlPlaneFile(cfg controlPlaneFile) error {
 			return fmt.Errorf("control plane config has invalid approval action %q", action)
 		}
 	}
-	// The control plane's critical writes (entities, leases, outbox,
-	// idempotency) must keep their WAITAOF DurabilityPin (AGENTS.md §4.1): a
-	// config that silently disables it fails closed here instead of degrading
-	// to best-effort writes. redisstore.Pin caps numlocal at 1, so local must
-	// be exactly 1; standalone runs legitimately have no replicas.
+	// Critical control-plane writes must keep WAITAOF DurabilityPin (AGENTS.md §4.1); fail closed if disabled.
 	if cfg.WaitAOF.Local != 1 || cfg.WaitAOF.Replicas < 0 || cfg.WaitAOF.TimeoutMS <= 0 {
 		return fmt.Errorf("control plane config waitaof requires local=1, replicas >= 0 and timeout_ms > 0")
 	}
@@ -208,17 +213,11 @@ func validateControlPlaneMaintenance(cfg controlPlaneFile) error {
 	if cfg.MutationJournalIntervalMS < 1 || cfg.MutationJournalBatchSize < 1 {
 		return fmt.Errorf("control plane config mutation journal maintenance interval and batch size must be positive")
 	}
-	if cfg.WorkflowConcurrencyMigrationScanBatchSize < 1 {
-		return fmt.Errorf("control plane config workflow concurrency migration scan batch size must be positive")
+	if cfg.WorkflowConcurrencyMigrationScanBatchSize < 1 || cfg.WorkflowConcurrencyMigrationRetryMS < 1 {
+		return fmt.Errorf("control plane config workflow concurrency migration scan batch size and retry must be positive")
 	}
-	if cfg.WorkflowConcurrencyMigrationRetryMS < 1 {
-		return fmt.Errorf("control plane config workflow concurrency migration retry must be positive")
-	}
-	if cfg.NodeReaperBatchSize < 1 {
-		return fmt.Errorf("control plane config node reaper batch size must be positive")
-	}
-	if cfg.WAF.MaxEntries < 1 {
-		return fmt.Errorf("control plane config waf max entries must be positive")
+	if cfg.NodeReaperBatchSize < 1 || cfg.WAF.MaxEntries < 1 {
+		return fmt.Errorf("control plane config node reaper batch size and waf max entries must be positive")
 	}
 	return nil
 }
@@ -292,6 +291,7 @@ type controlPlaneRuntime struct {
 	scopes               authz.ScopePolicy
 	audience             string
 	service              *controlsvc.Service
+	eventTriggerConsumer *controlsvc.EventTriggerStreamConsumer
 	bootstrapCheck       observability.CheckFunc
 	closer               io.Closer
 	maintenanceInterval  time.Duration
@@ -394,13 +394,7 @@ func buildControlPlaneStores(pin redisstore.SlotClientProvider, clock systemCloc
 	if err != nil {
 		return controlPlaneStores{}, err
 	}
-	return controlPlaneStores{
-		entities: entities,
-		leases:   leases,
-		outbox:   outbox,
-		idem:     idem,
-		attempts: attempts,
-	}, nil
+	return controlPlaneStores{entities: entities, leases: leases, outbox: outbox, idem: idem, attempts: attempts}, nil
 }
 
 func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string, pin redisstore.SlotClientProvider, logger *slog.Logger, bootstrapWrite controlPlaneBootstrapOptions, denylist *auth.RevocationDenylist, replayOpts ...dpopReplayOptions) (*controlPlaneRuntime, error) {
@@ -441,28 +435,7 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 	if err != nil {
 		return nil, err
 	}
-	required := buildControlPlaneApprovalRequired(cfg.ApprovalRequiredActions)
-	svc, err := controlsvc.NewService(controlsvc.Config{
-		Planes:                            []string{domain.Control},
-		SchemaCount:                       len(domain.EntityKinds()),
-		IdemInflightTTL:                   time.Duration(cfg.IdempotencyInflightTTLMS) * time.Millisecond,
-		IdemDoneTTL:                       time.Duration(cfg.IdempotencyDoneTTLMS) * time.Millisecond,
-		MutationJournalTTL:                time.Duration(cfg.MutationJournalTTLMS) * time.Millisecond,
-		DefaultPageLimit:                  cfg.DefaultPageLimit,
-		MaxPageLimit:                      cfg.MaxPageLimit,
-		EventShardCount:                   cfg.EventShardCount,
-		DefaultDispatchMode:               domain.DispatchMode(cfg.DefaultDispatchMode),
-		DefaultDedupePolicy:               domain.DedupePolicy(cfg.DefaultDedupePolicy),
-		ApprovalPolicy:                    controlsvc.ApprovalPolicy{Required: required, ReviewerScopes: cfg.ApprovalReviewerScopes, DeployKeyPrefixes: cfg.ApprovalDeployKeyPrefixes, ConsumeMaxRetries: cfg.ApprovalConsumeMaxRetries},
-		ILBPolicy:                         controlILBPolicy(cfg),
-		PullRequestCancellationBarrierTTL: time.Duration(cfg.PullRequestCancellationBarrierTTLMS) * time.Millisecond,
-		JobCancellationMaxAttempts:        cfg.jobCancellationMaxAttempts(),
-		ScheduleBackfillMaxFires:          *cfg.ScheduleBackfillMaxFires,
-	}, controlsvc.Dependencies{
-		Entities: stores.entities, Aux: stores.entities, Leases: stores.leases, Outbox: stores.outbox,
-		Idempotency: stores.idem, Validator: validator, Clock: clock, IDs: ids,
-		WebhookProber: webhookProber, Attempts: stores.attempts, AttemptPin: writePin, Push: redisstore.NewPushFabric(pin),
-	})
+	svc, err := buildControlPlaneService(cfg, stores, validator, clock, ids, webhookProber, writePin, pin)
 	if err != nil {
 		closeQuietly(proberCloser)
 		return nil, err
@@ -481,6 +454,13 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 		closeQuietly(proberCloser)
 		return nil, err
 	}
+	eventTriggerConsumer, err := cfg.EventTriggerStream.BuildConsumer(cfg.EventShardCount, workerlease.NewHolderID("chef-server"), time.Duration(cfg.IdempotencyDoneTTLMS)*time.Millisecond, controlsvc.EventTriggerStreamDeps{
+		Slots: pin, Outbox: stores.outbox, Evaluator: svc, Clock: clock, Logger: logger,
+	})
+	if err != nil {
+		closeQuietly(proberCloser)
+		return nil, err
+	}
 	return &controlPlaneRuntime{
 		handler:              handler,
 		scopedHandler:        scopedHandler,
@@ -488,6 +468,7 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 		scopes:               cfg.Scopes,
 		audience:             cfg.Auth.Audience,
 		service:              svc,
+		eventTriggerConsumer: eventTriggerConsumer,
 		bootstrapCheck:       func(ctx context.Context) error { return bootstrapvalkey.CheckInitialConfigSeeded(ctx, stores.entities) },
 		closer:               proberCloser,
 		maintenanceInterval:  time.Duration(cfg.MutationJournalIntervalMS) * time.Millisecond,

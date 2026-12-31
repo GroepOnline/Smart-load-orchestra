@@ -150,6 +150,46 @@ func (c *classifyingTokenSource) Invalidate(token string) bool {
 	return c.inner.Invalidate(token)
 }
 
+func (c *classifyingTokenSource) TokenType() string {
+	type typedTokenSource interface {
+		TokenType() string
+	}
+	if ts, ok := c.inner.(typedTokenSource); ok {
+		return ts.TokenType()
+	}
+	return ""
+}
+
+func (c *classifyingTokenSource) DPoPProof(method, rawURL, accessToken, nonce string) (string, error) {
+	type dpopProofSource interface {
+		DPoPProof(method, rawURL, accessToken, nonce string) (string, error)
+	}
+	if ts, ok := c.inner.(dpopProofSource); ok {
+		return ts.DPoPProof(method, rawURL, accessToken, nonce)
+	}
+	return "", nil
+}
+
+func (c *classifyingTokenSource) ResourceDPoPNonce(rawURL string) string {
+	if store, ok := c.inner.(auth.DPoPResourceNonceStore); ok {
+		return store.ResourceDPoPNonce(rawURL)
+	}
+	return ""
+}
+
+func (c *classifyingTokenSource) RecordResourceDPoPNonce(rawURL, nonce string) {
+	if store, ok := c.inner.(auth.DPoPResourceNonceStore); ok {
+		store.RecordResourceDPoPNonce(rawURL, nonce)
+	}
+}
+
+func (c *classifyingTokenSource) Redact(text string) string {
+	if redactor, ok := c.inner.(auth.SecretRedactor); ok {
+		return redactor.Redact(text)
+	}
+	return text
+}
+
 func defaultReadRemoteBody(res *http.Response) ([]byte, error) {
 	defer func() { _ = res.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(res.Body, DefaultMaxResponseBytes+1))

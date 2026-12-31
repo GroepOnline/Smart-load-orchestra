@@ -194,6 +194,51 @@ func (s *OutboxStore) BridgeToStream(ctx context.Context, shard int, events []do
 	return bridged, nil
 }
 
+// DeadLetterTriggerEvent atomically acknowledges a failing stream message in
+// group and appends it to the same-slot "{ev:<shard>}:trigger_dlq" stream under
+// the store's WAITAOF durability pin. Returns "" if the message was already
+// acknowledged by another consumer.
+func (s *OutboxStore) DeadLetterTriggerEvent(
+	ctx context.Context,
+	shard int,
+	group, messageID string,
+	dlqMaxLen int64,
+	eventID, eventType, payload, reason string,
+	deliveryCount int64,
+) (string, error) {
+	if shard < 0 || shard >= s.shardCount || group == "" || messageID == "" || dlqMaxLen < 1 || deliveryCount < 1 {
+		return "", ErrBadInput
+	}
+	streamKey, err := OutboxStreamKey(shard)
+	if err != nil {
+		return "", err
+	}
+	dlqKey, err := OutboxTriggerDLQKey(shard)
+	if err != nil {
+		return "", err
+	}
+	args := []any{
+		s.clock.Now().UnixMilli(),
+		group,
+		messageID,
+		dlqMaxLen,
+		eventID,
+		eventType,
+		payload,
+		reason,
+		deliveryCount,
+	}
+	reply, err := s.pin.Run(ctx, ControlEventTriggerDLQ, []string{streamKey, dlqKey}, args, s.writePin)
+	if err != nil {
+		return "", translateControl(err)
+	}
+	id, ok := reply.(string)
+	if !ok {
+		return "", fmt.Errorf("redisstore: unexpected trigger dlq reply %T", reply)
+	}
+	return id, nil
+}
+
 // Ack acknowledges and deletes event IDs, grouping by shard to avoid CROSSSLOT.
 func (s *OutboxStore) Ack(ctx context.Context, ids []string) error {
 	if len(ids) == 0 {

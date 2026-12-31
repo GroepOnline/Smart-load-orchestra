@@ -72,22 +72,22 @@ func TestEntityStoreReapEventsRemovesAllIndexesAndAdvancesFloor(t *testing.T) {
 	for _, id := range ids[:2] {
 		entKey, _ := EntitySlotKey(domain.KindEvent, id)
 		lifeKey, _ := EntityLifecycleKey(domain.KindEvent, id)
-		if _, exists := env.fake.db[entKey]; exists {
+		if _, exists := env.fake.DB[entKey]; exists {
 			t.Fatalf("reaped entity hash %s still exists", entKey)
 		}
-		if _, exists := env.fake.db[lifeKey]; exists {
+		if _, exists := env.fake.DB[lifeKey]; exists {
 			t.Fatalf("reaped lifecycle hash %s still exists", lifeKey)
 		}
-		if _, exists := env.fake.zset(idxKey)[id]; exists {
+		if _, exists := env.fake.ZSet(idxKey)[id]; exists {
 			t.Fatalf("reaped id %s still in :idx", id)
 		}
-		if _, exists := env.fake.zset(EventArrivalIndexKey())[id]; exists {
+		if _, exists := env.fake.ZSet(EventArrivalIndexKey())[id]; exists {
 			t.Fatalf("reaped id %s still in :idx:arrival", id)
 		}
-		if _, exists := env.fake.zset(typeKey)[id]; exists {
+		if _, exists := env.fake.ZSet(typeKey)[id]; exists {
 			t.Fatalf("reaped id %s still in :idx:type", id)
 		}
-		if _, exists := env.fake.zset(jobKey)[id]; exists {
+		if _, exists := env.fake.ZSet(jobKey)[id]; exists {
 			t.Fatalf("reaped id %s still in :idx:job", id)
 		}
 	}
@@ -149,10 +149,10 @@ func TestEntityStoreReapDecisionTracesHonorsMinRetentionFloor(t *testing.T) {
 	for _, id := range []string{"trc_00000000000000000000000001", "trc_00000000000000000000000002"} {
 		entKey, _ := EntitySlotKey(domain.KindDecisionTrace, id)
 		lifeKey, _ := EntityLifecycleKey(domain.KindDecisionTrace, id)
-		if _, exists := env.fake.db[entKey]; exists {
+		if _, exists := env.fake.DB[entKey]; exists {
 			t.Fatalf("reaped trace %s entity hash still exists", id)
 		}
-		if _, exists := env.fake.db[lifeKey]; exists {
+		if _, exists := env.fake.DB[lifeKey]; exists {
 			t.Fatalf("reaped trace %s lifecycle hash still exists", id)
 		}
 	}
@@ -209,7 +209,7 @@ func TestReapEventsEdgeCasesAndCanonicalFallback(t *testing.T) {
 	if err := env.entities.Create(ctx, domain.KindEvent, raw); err != nil {
 		t.Fatalf("Create(legacy): %v", err)
 	}
-	delete(env.fake.zset(EventArrivalIndexKey()), legacyID)
+	delete(env.fake.ZSet(EventArrivalIndexKey()), legacyID)
 
 	env.clock.Advance(2 * time.Hour)
 	res, err = env.entities.ReapEvents(ctx, EventRetentionConfig{MaxAge: time.Minute}, 10)
@@ -325,7 +325,7 @@ func TestEventRetentionFloorAndLatestEventIDEdgeCases(t *testing.T) {
 		t.Fatalf("LatestEventID = (%q, %v), want evt_00000000000000000000000005", latest, err)
 	}
 
-	meta := env.fake.hash(EventArrivalMetaKey())
+	meta := env.fake.Hash(EventArrivalMetaKey())
 	meta["retention_floor_seq"] = "not-a-number"
 	if _, err := env.entities.EventRetentionFloor(ctx); !errors.Is(err, ErrBadInput) {
 		t.Fatalf("malformed floor seq err = %v, want ErrBadInput", err)
@@ -435,7 +435,7 @@ func TestReapEventsOrphanHashDoesNotStopExcessTrimming(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EntitySlotKey(orphan): %v", err)
 	}
-	env.fake.hash(orphanEntKey)["created_ms"] = "1"
+	env.fake.Hash(orphanEntKey)["created_ms"] = "1"
 
 	keys, args, err := env.entities.buildEventReapKeysAndArgs(
 		[]string{orphanID, "evt_00000000000000000000000001", "evt_00000000000000000000000002"},

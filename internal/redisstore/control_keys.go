@@ -473,3 +473,13 @@ func OutboxStreamMetaKey(shard int) (string, error) {
 	}
 	return base + ":stream_meta", nil
 }
+
+// OutboxTriggerDLQKey returns "{ev:<shard>}:trigger_dlq", the same-slot
+// dead-letter stream for permanently failing internal event triggers.
+func OutboxTriggerDLQKey(shard int) (string, error) {
+	base, err := EventStreamKey(shard)
+	if err != nil {
+		return "", err
+	}
+	return base + ":trigger_dlq", nil
+}

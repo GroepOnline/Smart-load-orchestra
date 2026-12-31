@@ -126,9 +126,9 @@ func TestCommitArtifactPreservesPriorIndexOnFailedOrUncommittedUpload(t *testing
 	}
 	readCommitted := func() redisstore.AttemptArtifactRecord {
 		t.Helper()
-		env.fake.mu.Lock()
-		raw := env.fake.db[artKey]["dist/app.bin"]
-		env.fake.mu.Unlock()
+		env.fake.Mu.Lock()
+		raw := env.fake.DB[artKey]["dist/app.bin"]
+		env.fake.Mu.Unlock()
 		var rec redisstore.AttemptArtifactRecord
 		if err := json.Unmarshal([]byte(raw), &rec); err != nil {
 			t.Fatalf("unmarshal committed record: %v", err)
@@ -220,9 +220,9 @@ func TestCommitArtifactRejectsUnboundUnverifiedClientClaims(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env.fake.mu.Lock()
-	entries := len(env.fake.db[artKey])
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	entries := len(env.fake.DB[artKey])
+	env.fake.Mu.Unlock()
 	if entries != 0 {
 		t.Fatalf("forged metadata must not be written to artifact index, got %d entries", entries)
 	}
@@ -267,7 +267,7 @@ func TestPresignArtifactIndexesPutWithRetentionAndSkipsGet(t *testing.T) {
 		t.Fatal(err)
 	}
 	var pexpireTTL string
-	env.fake.onCommand = func(args []string) {
+	env.fake.OnCommand = func(args []string) {
 		if len(args) >= 3 && strings.ToUpper(args[0]) == "PEXPIRE" && args[1] == artKey {
 			pexpireTTL = args[2]
 		}
@@ -278,9 +278,9 @@ func TestPresignArtifactIndexesPutWithRetentionAndSkipsGet(t *testing.T) {
 	if err != nil || status != http.StatusOK {
 		t.Fatalf("GET presign=(%d,%v), want 200", status, err)
 	}
-	env.fake.mu.Lock()
-	getEntries := len(env.fake.db[artKey])
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	getEntries := len(env.fake.DB[artKey])
+	env.fake.Mu.Unlock()
 	if getEntries != 0 {
 		t.Fatalf("GET presign indexed %d entries, want 0", getEntries)
 	}
@@ -293,9 +293,9 @@ func TestPresignArtifactIndexesPutWithRetentionAndSkipsGet(t *testing.T) {
 	if strings.Contains(string(rawBody), "storage_key") {
 		t.Fatalf("wire response must not expose internal storage_key: %s", string(rawBody))
 	}
-	env.fake.mu.Lock()
-	preCommitEntries := len(env.fake.db[artKey])
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	preCommitEntries := len(env.fake.DB[artKey])
+	env.fake.Mu.Unlock()
 	if preCommitEntries != 0 {
 		t.Fatalf("PUT presign must not write committed artifact index before commit; got %d entries", preCommitEntries)
 	}
@@ -310,9 +310,9 @@ func TestPresignArtifactIndexesPutWithRetentionAndSkipsGet(t *testing.T) {
 	if pexpireTTL != wantTTL {
 		t.Fatalf("PEXPIRE ttl=%q, want %q", pexpireTTL, wantTTL)
 	}
-	env.fake.mu.Lock()
-	rawRec, ok := env.fake.db[artKey]["reports/junit.xml"]
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	rawRec, ok := env.fake.DB[artKey]["reports/junit.xml"]
+	env.fake.Mu.Unlock()
 	if !ok {
 		t.Fatalf("expected artifact index entry under %s", artKey)
 	}
@@ -387,9 +387,9 @@ func TestCommitArtifactRejectsUnknownSize(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env.fake.mu.Lock()
-	count := len(env.fake.db[artKey])
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	count := len(env.fake.DB[artKey])
+	env.fake.Mu.Unlock()
 	if count != 0 {
 		t.Fatalf("unknown-size commits must not write artifact index, got %d entries", count)
 	}
@@ -464,9 +464,9 @@ func TestCommitArtifactSurfacesHDelErrorAndAllowsRetry(t *testing.T) {
 	if err != nil || status != http.StatusOK || committed.SizeBytes != 42 {
 		t.Fatalf("retry CommitArtifact=(%d,%+v,%v), want 200 size=42", status, committed, err)
 	}
-	env.fake.mu.Lock()
-	_, stillPending := env.fake.db[pendingKey][p.UploadID]
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	_, stillPending := env.fake.DB[pendingKey][p.UploadID]
+	env.fake.Mu.Unlock()
 	if stillPending {
 		t.Fatalf("pending upload %q should be deleted after successful retry", p.UploadID)
 	}

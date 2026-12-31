@@ -44,7 +44,7 @@ func TestCompletionSettlesBudgetAndReaperExpiresReservation(t *testing.T) {
 		t.Fatal(err)
 	}
 	offerTestAttempt(t, env.store, poolID, sysID, attemptID, jobID)
-	env.fake.hash("{pool:" + poolID + "}:att:" + attemptID)["budget_id"] = budgetID
+	env.fake.Hash("{pool:" + poolID + "}:att:" + attemptID)["budget_id"] = budgetID
 	// Updating the Job after dispatch must not retarget the reservation.
 	updatedJob := job
 	replacementBudgetID := env.id(t, domain.KindBudget)
@@ -61,7 +61,7 @@ func TestCompletionSettlesBudgetAndReaperExpiresReservation(t *testing.T) {
 	if err != nil || status != 200 {
 		t.Fatalf("claim: %d %v", status, err)
 	}
-	reservationExpiry := env.fake.zsets["{bud:"+budgetID+"}:resv_active_exp"][attemptID]
+	reservationExpiry := env.fake.ZSets["{bud:"+budgetID+"}:resv_active_exp"][attemptID]
 	if want := now.Add(env.svc.cfg.RunningLeaseTTL).UnixMilli(); reservationExpiry < want {
 		t.Fatalf("claim did not extend reservation expiry to running lease: got %d, want at least %d", reservationExpiry, want)
 	}
@@ -153,7 +153,7 @@ func TestCompletionSettlesBudgetAndReaperExpiresReservation(t *testing.T) {
 		t.Fatal(err)
 	}
 	offerTestAttempt(t, env.store, poolID, sysID, interruptedID, jobID)
-	env.fake.hash("{pool:" + poolID + "}:att:" + interruptedID)["budget_id"] = budgetID
+	env.fake.Hash("{pool:" + poolID + "}:att:" + interruptedID)["budget_id"] = budgetID
 	claimed, status, _, err := env.svc.ClaimLease(ctx, sysID, "interrupted-claim", []byte(`{"attempt_id":"`+interruptedID+`"}`), interruptedID)
 	if err != nil || status != 200 || claimed.FenceToken < 1 {
 		t.Fatalf("interrupted claim: %d %#v %v", status, claimed, err)
@@ -170,7 +170,7 @@ func TestCompletionSettlesBudgetAndReaperExpiresReservation(t *testing.T) {
 	if err != nil || after.State != domain.AttemptReconciling || after.FenceToken == claimed.FenceToken {
 		t.Fatalf("interrupted attempt did not reconcile with a fresh fence: %+v err=%v", after, err)
 	}
-	if exists := env.fake.db["{bud:"+budgetID+"}:resv"][interruptedID]; exists != "" {
+	if exists := env.fake.DB["{bud:"+budgetID+"}:resv"][interruptedID]; exists != "" {
 		t.Fatalf("interrupted reservation %q was not released", interruptedID)
 	}
 }
@@ -225,13 +225,13 @@ func TestLegacyBudgetedAttemptExtendsAndSettlesFallbackReservation(t *testing.T)
 		t.Fatal(err)
 	}
 	offerTestAttempt(t, env.store, poolID, sysID, attemptID, jobID)
-	delete(env.fake.hash("{pool:"+poolID+"}:att:"+attemptID), "budget_id")
+	delete(env.fake.Hash("{pool:"+poolID+"}:att:"+attemptID), "budget_id")
 
 	claimed, status, _, err := env.svc.ClaimLease(ctx, sysID, "legacy-claim", []byte("{}"), attemptID)
 	if err != nil || status != 200 {
 		t.Fatalf("legacy claim status=%d err=%v", status, err)
 	}
-	if got := env.fake.zsets["{bud:"+budgetID+"}:resv_active_exp"][attemptID]; got != claimed.LeaseExpiresAtMs {
+	if got := env.fake.ZSets["{bud:"+budgetID+"}:resv_active_exp"][attemptID]; got != claimed.LeaseExpiresAtMs {
 		t.Fatalf("legacy reservation expiry=%d, want lease deadline %d", got, claimed.LeaseExpiresAtMs)
 	}
 
@@ -276,7 +276,7 @@ func TestLegacyBudgetedAttemptExtendsAndSettlesFallbackReservation(t *testing.T)
 	if pending, err := env.store.PendingBudgetActions(ctx, poolID, 10); err != nil || len(pending) != 0 {
 		t.Fatalf("pending settlements after recovery = %v, err = %v, want none", pending, err)
 	}
-	if budget := env.fake.db["{bud:"+budgetID+"}"]; budget["reserved"] != "0" || budget["spent"] != "1" {
+	if budget := env.fake.DB["{bud:"+budgetID+"}"]; budget["reserved"] != "0" || budget["spent"] != "1" {
 		t.Fatalf("budget after reconciliation = %v, want one spent and none reserved before HTTP replay", budget)
 	}
 	if _, status, _, err := restarted.CompleteAttempt(ctx, sysID, attemptID, claimed.FenceToken, 0, nil, "legacy-complete", []byte("{}")); err != nil || status != 200 {
@@ -325,7 +325,7 @@ func TestReapedOfferReservationClaimDoesNotMutatePool(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if inflight := env.fake.hash(ctr)["inflight"]; inflight != "" && inflight != "0" {
+	if inflight := env.fake.Hash(ctr)["inflight"]; inflight != "" && inflight != "0" {
 		t.Fatalf("inflight=%q after rejected claim", inflight)
 	}
 }
@@ -370,7 +370,7 @@ func TestLeaseBudgetFailuresPreserveFencingAndOwnedReservations(t *testing.T) {
 	if expiredAttempt.State != domain.AttemptOffered {
 		t.Fatalf("expired pending claim mutated attempt to %+v", expiredAttempt)
 	}
-	if got := env.fake.zsets[expiryKey][expired]; got != expiresAt.UnixMilli() {
+	if got := env.fake.ZSets[expiryKey][expired]; got != expiresAt.UnixMilli() {
 		t.Fatalf("expired pending reservation expiry=%d, want unchanged %d", got, expiresAt.UnixMilli())
 	}
 
@@ -394,7 +394,7 @@ func TestLeaseBudgetFailuresPreserveFencingAndOwnedReservations(t *testing.T) {
 	if err != nil || afterRecovery.FenceToken != beforeRecovery.FenceToken || afterRecovery.Revision != beforeRecovery.Revision+1 {
 		t.Fatalf("claim after budget recovery=%+v before=%+v error=%v", afterRecovery, beforeRecovery, err)
 	}
-	if got := env.fake.zsets[activeExpiryKey][recoverable]; got != afterRecovery.LeaseExpiresAtMs {
+	if got := env.fake.ZSets[activeExpiryKey][recoverable]; got != afterRecovery.LeaseExpiresAtMs {
 		t.Fatalf("recovered reservation expires at %d, want %d", got, afterRecovery.LeaseExpiresAtMs)
 	}
 	if _, _, _, err := env.svc.CompleteAttempt(ctx, sysID, recoverable, afterRecovery.FenceToken, 0, nil, "settle-recovered", []byte("{}")); err != nil {
@@ -408,20 +408,20 @@ func TestLeaseBudgetFailuresPreserveFencingAndOwnedReservations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reservedUntil := env.fake.zsets[activeExpiryKey][live]
+	reservedUntil := env.fake.ZSets[activeExpiryKey][live]
 	env.clock.Advance(time.Second)
 	if _, _, _, err := env.svc.RenewLease(ctx, sysID, live, claimed.FenceToken+1, "bad-fence-renew", []byte("{}")); !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), "ERR_FENCE_MISMATCH") {
 		t.Fatalf("wrong-fence renew error=%v", err)
 	}
-	if got := env.fake.zsets[activeExpiryKey][live]; got != reservedUntil {
+	if got := env.fake.ZSets[activeExpiryKey][live]; got != reservedUntil {
 		t.Fatalf("rejected renewal changed reservation to %d, want %d", got, reservedUntil)
 	}
-	env.fake.zsets[activeExpiryKey][live] = env.clock.Now().Add(-time.Millisecond).UnixMilli()
+	env.fake.ZSets[activeExpiryKey][live] = env.clock.Now().Add(-time.Millisecond).UnixMilli()
 	renewed, _, _, err := env.svc.RenewLease(ctx, sysID, live, claimed.FenceToken, "expired-active-renew", []byte("{}"))
 	if err != nil {
 		t.Fatalf("renew with expired active reservation deadline: %v", err)
 	}
-	if got := env.fake.zsets[activeExpiryKey][live]; got != renewed.LeaseExpiresAtMs {
+	if got := env.fake.ZSets[activeExpiryKey][live]; got != renewed.LeaseExpiresAtMs {
 		t.Fatalf("active reservation expiry=%d, want renewed lease deadline %d", got, renewed.LeaseExpiresAtMs)
 	}
 	if _, err := env.store.BudgetRelease(ctx, budgetID, live, redisstore.Pin{}); err != nil {
@@ -483,17 +483,17 @@ func TestLeaseMutationPreflightFailuresDoNotProtectBudget(t *testing.T) {
 	pendingKey := "{bud:" + budgetID + "}:resv_exp"
 
 	expiredOffer := offer()
-	expiredPending := env.fake.zsets[pendingKey][expiredOffer]
+	expiredPending := env.fake.ZSets[pendingKey][expiredOffer]
 	env.clock.Advance(2 * time.Second)
 	if _, _, _, err := env.svc.ClaimLease(ctx, sysID, "expired-offer-claim", []byte("{}"), expiredOffer); !errors.Is(err, ErrConflict) {
 		t.Fatalf("expired offer claim err=%v", err)
 	}
-	if got := env.fake.zsets[pendingKey][expiredOffer]; got != expiredPending {
+	if got := env.fake.ZSets[pendingKey][expiredOffer]; got != expiredPending {
 		t.Fatalf("expired offer protection changed pending expiry to %d, want %d", got, expiredPending)
 	}
 
 	offered := offer()
-	offeredPending := env.fake.zsets[pendingKey][offered]
+	offeredPending := env.fake.ZSets[pendingKey][offered]
 	offeredAtt, err := env.svc.readAttempt(ctx, poolID, offered)
 	if err != nil {
 		t.Fatal(err)
@@ -501,7 +501,7 @@ func TestLeaseMutationPreflightFailuresDoNotProtectBudget(t *testing.T) {
 	if _, _, _, err := env.svc.RenewLease(ctx, sysID, offered, offeredAtt.FenceToken, "offered-renew", []byte("{}")); !errors.Is(err, ErrConflict) {
 		t.Fatalf("offered renew err=%v", err)
 	}
-	if got := env.fake.zsets[pendingKey][offered]; got != offeredPending {
+	if got := env.fake.ZSets[pendingKey][offered]; got != offeredPending {
 		t.Fatalf("rejected renew protection changed pending expiry to %d, want %d", got, offeredPending)
 	}
 }

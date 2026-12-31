@@ -1,0 +1,160 @@
+name: Actions Cache Cleanup
+
+on:
+  pull_request:
+    types: [closed]
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+    inputs:
+      max_gb:
+        description: 'Target cache ceiling in GB for scheduled/manual prune'
+        required: false
+        default: '6'
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: actions-cache-cleanup-${{ github.event.pull_request.number || 'scheduled' }}
+  cancel-in-progress: false
+
+jobs:
+  cleanup-pr-caches:
+    name: Delete closed PR caches
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # Required to list and delete Actions caches for the closed pull request.
+      actions: write
+    steps:
+      - name: Delete caches for closed PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          failed=0
+          for ref in "refs/pull/${PR_NUMBER}/merge" "refs/pull/${PR_NUMBER}/head"; do
+            echo "Checking caches for ${ref}..."
+            ids=$(gh api --paginate "repos/${REPO}/actions/caches?ref=${ref}&per_page=100" --jq '.actions_caches[].id')
+            for id in $ids; do
+              echo "Deleting cache ${id} (${ref})"
+              if ! err=$(gh api --method DELETE "repos/${REPO}/actions/caches/${id}" 2>&1 >/dev/null); then
+                if printf '%s' "$err" | grep -q '404'; then
+                  echo "Cache ${id} already absent (404)"
+                else
+                  echo "ERROR: failed to delete cache ${id}: ${err}" >&2
+                  failed=1
+                fi
+              fi
+            done
+          done
+          exit "$failed"
+
+  prune-stale-caches:
+    name: Prune stale and over-cap caches
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # Required to list and delete stale or over-ceiling Actions caches.
+      actions: write
+    steps:
+      - name: Prune stale PR caches and enforce cache ceiling
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          MAX_GB: ${{ inputs.max_gb || '6' }}
+        run: |
+          set -euo pipefail
+          if ! [[ "${MAX_GB}" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+            echo "ERROR: MAX_GB must be a non-negative number, got '${MAX_GB}'" >&2
+            exit 1
+          fi
+          max_bytes=$(awk -v gb="${MAX_GB}" 'BEGIN { printf "%.0f", gb * 1073741824 }')
+          cutoff=$(date -u -d '24 hours ago' '+%Y-%m-%dT%H:%M:%SZ')
+          default_ref="refs/heads/${DEFAULT_BRANCH}"
+
+          caches_json=$(gh api --paginate --slurp "repos/${REPO}/actions/caches?per_page=100" | jq '[.[].actions_caches[]?]')
+          total_count=$(printf '%s' "$caches_json" | jq 'length')
+          total_bytes=$(printf '%s' "$caches_json" | jq 'map(.size_in_bytes // 0) | add // 0')
+          echo "Found ${total_count} caches (${total_bytes} bytes) on ${REPO}"
+
+          delete_cache() {
+            local cid="$1"
+            local reason="$2"
+            echo "Deleting ${cid} (${reason})"
+            local err
+            if ! err=$(gh api --method DELETE "repos/${REPO}/actions/caches/${cid}" 2>&1 >/dev/null); then
+              if printf '%s' "$err" | grep -q '404'; then
+                echo "Cache ${cid} already absent (404)"
+                return 0
+              fi
+              echo "ERROR: failed to delete cache ${cid}: ${err}" >&2
+              return 1
+            fi
+          }
+
+          failed=0
+
+          # 1. Delete stale PR caches (>24h since last access)
+          stale_ids=$(printf '%s' "$caches_json" | jq -r --arg cutoff "$cutoff" '
+            .[]
+            | select((.ref // "") | startswith("refs/pull/"))
+            | select(((.last_accessed_at // .created_at // "") < $cutoff))
+            | .id
+          ')
+          deleted_ids="[]"
+          for cid in $stale_ids; do
+            if delete_cache "$cid" "stale PR >24h"; then
+              deleted_ids=$(printf '%s' "$deleted_ids" | jq --argjson id "$cid" '. + [$id]')
+            else
+              failed=1
+            fi
+          done
+
+          # 2. Deduplicate default-branch caches per key family (keep newest by created_at)
+          kept_json=$(printf '%s' "$caches_json" | jq --argjson del "$deleted_ids" '[.[] | select(.id as $id | ($del | index($id)) | not)]')
+          dup_ids=$(printf '%s' "$kept_json" | jq -r --arg dref "$default_ref" '
+            [ .[] | select((.ref // "") == $dref)
+              | . + { fam: ((.key // "") | sub("-[0-9]{6,}(-[0-9]+)?$"; "") | sub("-[0-9a-f]{7,}$"; "")) }
+            ]
+            | group_by(.fam)
+            | map(sort_by(.created_at // "") | reverse | .[1:][])
+            | .[].id
+          ')
+          for cid in $dup_ids; do
+            if delete_cache "$cid" "superseded default-branch family"; then
+              deleted_ids=$(printf '%s' "$deleted_ids" | jq --argjson id "$cid" '. + [$id]')
+            else
+              failed=1
+            fi
+          done
+
+          # 3. Enforce ceiling by evicting least-recently-accessed surviving caches
+          survivors=$(printf '%s' "$caches_json" | jq --argjson del "$deleted_ids" '
+            [.[] | select(.id as $id | ($del | index($id)) | not)]
+            | sort_by([(.last_accessed_at // .created_at // ""), (.created_at // "")])
+          ')
+          cur_bytes=$(printf '%s' "$survivors" | jq 'map(.size_in_bytes // 0) | add // 0')
+          rem_count=$(printf '%s' "$survivors" | jq 'length')
+
+          while IFS=$'\t' read -r cid size; do
+            [ -n "$cid" ] || continue
+            if [ "$cur_bytes" -le "$max_bytes" ]; then
+              break
+            fi
+            if delete_cache "$cid" "over ${MAX_GB} GB cap"; then
+              cur_bytes=$((cur_bytes - size))
+              rem_count=$((rem_count - 1))
+            else
+              failed=1
+            fi
+          done < <(printf '%s' "$survivors" | jq -r '.[] | "\(.id)\t\(.size_in_bytes // 0)"')
+
+          echo "Remaining: ${rem_count} caches (${cur_bytes} bytes)"
+          exit "$failed"

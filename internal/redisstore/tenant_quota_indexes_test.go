@@ -241,11 +241,11 @@ func TestBackfillTenantQuotaIndexesSkipsMalformedLegacyRecords(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env.fake.mu.Lock()
-	env.fake.hash(badKey)["payload"] = fmt.Sprintf(`{"id":%q,"revision":1}`, badID)
-	env.fake.hash(badKey)["rev"] = "1"
-	env.fake.zset(idxKey)[badID] = 0
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	env.fake.Hash(badKey)["payload"] = fmt.Sprintf(`{"id":%q,"revision":1}`, badID)
+	env.fake.Hash(badKey)["rev"] = "1"
+	env.fake.ZSet(idxKey)[badID] = 0
+	env.fake.Mu.Unlock()
 
 	report, err := env.entities.BackfillTenantQuotaIndexes(ctx, 10)
 	if err != nil {
@@ -284,25 +284,25 @@ func TestBackfillTenantQuotaIndexesConcurrentMoveAndDeleteDoesNotPolluteOldTenan
 	newPayload := makeTestTenantQuotaPayload(t, movedID, "tenant-new", 10, 2)
 
 	var intercepted atomic.Int32
-	env.fake.mu.Lock()
-	env.fake.onCommand = func(args []string) {
+	env.fake.Mu.Lock()
+	env.fake.OnCommand = func(args []string) {
 		if len(args) < 4 {
 			return
 		}
 		if strings.EqualFold(args[0], "EVALSHA") && strings.EqualFold(args[1], ControlTenantQuotaIndexBackfillEntry.SHA) {
 			if intercepted.Add(1) == 1 {
 				// Simulate concurrent move of movedID to tenant-new and deletion of deletedID.
-				env.fake.hash(movedKey)["payload"] = string(newPayload)
-				env.fake.hash(movedKey)["rev"] = "2"
-				delete(env.fake.db, deletedKey)
+				env.fake.Hash(movedKey)["payload"] = string(newPayload)
+				env.fake.Hash(movedKey)["rev"] = "2"
+				delete(env.fake.DB, deletedKey)
 			}
 		}
 	}
-	env.fake.mu.Unlock()
+	env.fake.Mu.Unlock()
 	defer func() {
-		env.fake.mu.Lock()
-		env.fake.onCommand = nil
-		env.fake.mu.Unlock()
+		env.fake.Mu.Lock()
+		env.fake.OnCommand = nil
+		env.fake.Mu.Unlock()
 	}()
 
 	report, err := env.entities.BackfillTenantQuotaIndexes(ctx, 10)
@@ -348,17 +348,17 @@ func TestPruneTenantQuotaIDsPreservesLiveMatchingMemberUnderConcurrentWrite(t *t
 	}
 
 	var pruneCalls atomic.Int32
-	env.fake.mu.Lock()
-	env.fake.onCommand = func(args []string) {
+	env.fake.Mu.Lock()
+	env.fake.OnCommand = func(args []string) {
 		if len(args) >= 2 && strings.EqualFold(args[0], "EVALSHA") && strings.EqualFold(args[1], ControlTenantQuotaIndexPrune.SHA) {
 			pruneCalls.Add(1)
 		}
 	}
-	env.fake.mu.Unlock()
+	env.fake.Mu.Unlock()
 	defer func() {
-		env.fake.mu.Lock()
-		env.fake.onCommand = nil
-		env.fake.mu.Unlock()
+		env.fake.Mu.Lock()
+		env.fake.OnCommand = nil
+		env.fake.Mu.Unlock()
 	}()
 
 	// Even if a stale caller attempts to prune liveID alongside movedID and ghostID,
@@ -671,17 +671,17 @@ func TestSyncTenantQuotaTenantIndexUsesAtomicWritePinnedScript(t *testing.T) {
 	}
 
 	var syncCalls atomic.Int32
-	env.fake.mu.Lock()
-	env.fake.onCommand = func(args []string) {
+	env.fake.Mu.Lock()
+	env.fake.OnCommand = func(args []string) {
 		if len(args) >= 2 && strings.EqualFold(args[0], "EVALSHA") && strings.EqualFold(args[1], ControlTenantQuotaIndexSync.SHA) {
 			syncCalls.Add(1)
 		}
 	}
-	env.fake.mu.Unlock()
+	env.fake.Mu.Unlock()
 	defer func() {
-		env.fake.mu.Lock()
-		env.fake.onCommand = nil
-		env.fake.mu.Unlock()
+		env.fake.Mu.Lock()
+		env.fake.OnCommand = nil
+		env.fake.Mu.Unlock()
 	}()
 
 	if err := env.entities.SyncTenantQuotaTenantIndex(ctx, id, tenantA, tenantB); err != nil {
@@ -700,7 +700,7 @@ func TestSyncTenantQuotaTenantIndexUsesAtomicWritePinnedScript(t *testing.T) {
 
 func TestBackfillTenantQuotaIndexesCompleteMarkerUsesWritePinnedLua(t *testing.T) {
 	f := newFakeServer(t)
-	pin := NewStandalonePin(newClient(t, f.addr))
+	pin := NewStandalonePin(newClient(t, f.Addr))
 	entities, err := NewEntityStore(pin, newTestClock(), Pin{Local: 1, Replicas: 1, Timeout: time.Second})
 	if err != nil {
 		t.Fatal(err)
@@ -708,8 +708,8 @@ func TestBackfillTenantQuotaIndexesCompleteMarkerUsesWritePinnedLua(t *testing.T
 	ctx := context.Background()
 
 	var completeCalls, waitaofCalls, plainSetCalls atomic.Int32
-	f.mu.Lock()
-	f.onCommand = func(args []string) {
+	f.Mu.Lock()
+	f.OnCommand = func(args []string) {
 		if len(args) == 0 {
 			return
 		}
@@ -723,11 +723,11 @@ func TestBackfillTenantQuotaIndexesCompleteMarkerUsesWritePinnedLua(t *testing.T
 			plainSetCalls.Add(1)
 		}
 	}
-	f.mu.Unlock()
+	f.Mu.Unlock()
 	defer func() {
-		f.mu.Lock()
-		f.onCommand = nil
-		f.mu.Unlock()
+		f.Mu.Lock()
+		f.OnCommand = nil
+		f.Mu.Unlock()
 	}()
 
 	if _, err := entities.BackfillTenantQuotaIndexes(ctx, 16); err != nil {
@@ -745,10 +745,10 @@ func TestBackfillTenantQuotaIndexesCompleteMarkerUsesWritePinnedLua(t *testing.T
 
 	// Verify durability failure on completion marker propagates ErrDurabilityNotMet.
 	f2 := newFakeServer(t)
-	f2.mu.Lock()
-	f2.waitAOF = func(int, int, int64) []int64 { return []int64{0, 0} }
-	f2.mu.Unlock()
-	entities2, err := NewEntityStore(NewStandalonePin(newClient(t, f2.addr)), newTestClock(), Pin{Local: 1, Replicas: 1, Timeout: time.Second})
+	f2.Mu.Lock()
+	f2.WaitAOF = func(int, int, int64) []int64 { return []int64{0, 0} }
+	f2.Mu.Unlock()
+	entities2, err := NewEntityStore(NewStandalonePin(newClient(t, f2.Addr)), newTestClock(), Pin{Local: 1, Replicas: 1, Timeout: time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}

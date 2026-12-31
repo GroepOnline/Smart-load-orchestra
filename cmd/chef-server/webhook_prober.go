@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap"
 	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
@@ -81,6 +82,7 @@ func applyControlPlaneRuntime(handlers *planeHandlers, runtime *controlPlaneRunt
 	handlers.controlScopes = runtime.scopes
 	handlers.controlAudience = runtime.audience
 	handlers.controlService = runtime.service
+	handlers.eventTriggerConsumer = runtime.eventTriggerConsumer
 	handlers.controlBootstrapCheck = runtime.bootstrapCheck
 	handlers.controlMaintenanceInterval = runtime.maintenanceInterval
 	handlers.controlMaintenanceBatchSize = runtime.maintenanceBatch
@@ -101,4 +103,21 @@ func buildControlPlaneApprovalRequired(actions []string) map[domain.ApprovalActi
 		required[domain.ApprovalAction(action)] = true
 	}
 	return required
+}
+
+func buildControlPlaneService(cfg controlPlaneFile, stores controlPlaneStores, validator *bootstrap.Validator, clk systemClock, ids *domain.ULIDGenerator, webhookProber controlsvc.WebhookProber, writePin redisstore.Pin, pin redisstore.SlotClientProvider) (*controlsvc.Service, error) {
+	required := buildControlPlaneApprovalRequired(cfg.ApprovalRequiredActions)
+	return controlsvc.NewService(controlsvc.Config{
+		Planes: []string{domain.Control}, SchemaCount: len(domain.EntityKinds()),
+		IdemInflightTTL: time.Duration(cfg.IdempotencyInflightTTLMS) * time.Millisecond, IdemDoneTTL: time.Duration(cfg.IdempotencyDoneTTLMS) * time.Millisecond,
+		MutationJournalTTL: time.Duration(cfg.MutationJournalTTLMS) * time.Millisecond, DefaultPageLimit: cfg.DefaultPageLimit, MaxPageLimit: cfg.MaxPageLimit,
+		EventShardCount: cfg.EventShardCount, DefaultDispatchMode: domain.DispatchMode(cfg.DefaultDispatchMode), DefaultDedupePolicy: domain.DedupePolicy(cfg.DefaultDedupePolicy),
+		ApprovalPolicy: controlsvc.ApprovalPolicy{Required: required, ReviewerScopes: cfg.ApprovalReviewerScopes, DeployKeyPrefixes: cfg.ApprovalDeployKeyPrefixes, ConsumeMaxRetries: cfg.ApprovalConsumeMaxRetries},
+		ILBPolicy:      controlILBPolicy(cfg), PullRequestCancellationBarrierTTL: time.Duration(cfg.PullRequestCancellationBarrierTTLMS) * time.Millisecond,
+		JobCancellationMaxAttempts: cfg.jobCancellationMaxAttempts(), ScheduleBackfillMaxFires: *cfg.ScheduleBackfillMaxFires,
+	}, controlsvc.Dependencies{
+		Entities: stores.entities, Aux: stores.entities, Leases: stores.leases, Outbox: stores.outbox,
+		Idempotency: stores.idem, Validator: validator, Clock: clk, IDs: ids,
+		WebhookProber: webhookProber, Attempts: stores.attempts, AttemptPin: writePin, Push: redisstore.NewPushFabric(pin),
+	})
 }

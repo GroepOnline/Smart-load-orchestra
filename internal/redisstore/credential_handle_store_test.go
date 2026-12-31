@@ -46,9 +46,9 @@ func TestCredentialHandleStoreLifecycle(t *testing.T) {
 	if err != nil || wantKey != "{tenant:cred}:handles:att_01" {
 		t.Fatalf("CredentialHandlesKey = %q err=%v", wantKey, err)
 	}
-	env.fake.mu.Lock()
-	rawHash := env.fake.db[wantKey]
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	rawHash := env.fake.DB[wantKey]
+	env.fake.Mu.Unlock()
 	if len(rawHash) != 2 {
 		t.Fatalf("expected 2 fields in %s, got %d", wantKey, len(rawHash))
 	}
@@ -122,9 +122,9 @@ func TestCredentialHandleStoreLifecycle(t *testing.T) {
 	}
 
 	// Corrupted base64 in Redis fails closed on Get and List.
-	env.fake.mu.Lock()
-	env.fake.db[wantKey] = map[string]string{"hdl_corrupt": "!!!not-base64!!!"}
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	env.fake.DB[wantKey] = map[string]string{"hdl_corrupt": "!!!not-base64!!!"}
+	env.fake.Mu.Unlock()
 	if _, _, err := store.Get(ctx, "att_01", "hdl_corrupt"); err == nil {
 		t.Fatal("expected decode error on corrupt Get")
 	}
@@ -149,9 +149,9 @@ func TestCredentialHandleStoreMonotonicTTL(t *testing.T) {
 	if err := store.Put(ctx, "att_ttl", "hdl_1", []byte("sealed-1"), 30*time.Minute); err != nil {
 		t.Fatalf("Put 1: %v", err)
 	}
-	env.fake.mu.Lock()
-	gotTTL := env.fake.pttl[wantKey]
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	gotTTL := env.fake.PTTL[wantKey]
+	env.fake.Mu.Unlock()
 	if gotTTL != (30 * time.Minute).Milliseconds() {
 		t.Fatalf("initial pttl=%d, want %d", gotTTL, (30 * time.Minute).Milliseconds())
 	}
@@ -160,9 +160,9 @@ func TestCredentialHandleStoreMonotonicTTL(t *testing.T) {
 	if err := store.Put(ctx, "att_ttl", "hdl_2", []byte("sealed-2"), 5*time.Minute); err != nil {
 		t.Fatalf("Put 2 (shorter): %v", err)
 	}
-	env.fake.mu.Lock()
-	gotTTL = env.fake.pttl[wantKey]
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	gotTTL = env.fake.PTTL[wantKey]
+	env.fake.Mu.Unlock()
 	if gotTTL != (30 * time.Minute).Milliseconds() {
 		t.Fatalf("after shorter Put pttl=%d, want %d", gotTTL, (30 * time.Minute).Milliseconds())
 	}
@@ -171,9 +171,9 @@ func TestCredentialHandleStoreMonotonicTTL(t *testing.T) {
 	if err := store.Put(ctx, "att_ttl", "hdl_3", []byte("sealed-3"), 45*time.Minute); err != nil {
 		t.Fatalf("Put 3 (longer): %v", err)
 	}
-	env.fake.mu.Lock()
-	gotTTL = env.fake.pttl[wantKey]
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	gotTTL = env.fake.PTTL[wantKey]
+	env.fake.Mu.Unlock()
 	if gotTTL != (45 * time.Minute).Milliseconds() {
 		t.Fatalf("after longer Put pttl=%d, want %d", gotTTL, (45 * time.Minute).Milliseconds())
 	}

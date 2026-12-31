@@ -179,7 +179,7 @@ func TestJobSecondaryIndexKeysSameSlotAndValidation(t *testing.T) {
 
 func TestJobSecondaryIndexLifecycleZeroStaleMembers(t *testing.T) {
 	f := newFakeServer(t)
-	client := redis.NewClient(&redis.Options{Addr: f.addr})
+	client := redis.NewClient(&redis.Options{Addr: f.Addr})
 	t.Cleanup(func() { _ = client.Close() })
 	store, err := NewEntityStore(NewStandalonePin(client), jobIdxTestClock{t: time.Date(2026, 11, 27, 15, 0, 0, 0, time.UTC)}, Pin{Local: 1, Timeout: time.Second})
 	if err != nil {
@@ -306,10 +306,10 @@ func TestJobSecondaryIndexLifecycleZeroStaleMembers(t *testing.T) {
 func TestLoadTenantJobCountsSingleRPC(t *testing.T) {
 	f := newFakeServer(t)
 	var cmds atomic.Int64
-	f.mu.Lock()
-	f.onCommand = func(_ []string) { cmds.Add(1) }
-	f.mu.Unlock()
-	client := redis.NewClient(&redis.Options{Addr: f.addr})
+	f.Mu.Lock()
+	f.OnCommand = func(_ []string) { cmds.Add(1) }
+	f.Mu.Unlock()
+	client := redis.NewClient(&redis.Options{Addr: f.Addr})
 	t.Cleanup(func() { _ = client.Close() })
 	store, err := NewEntityStore(NewStandalonePin(client), jobIdxTestClock{t: time.Date(2026, 11, 27, 15, 0, 0, 0, time.UTC)}, Pin{Local: 1, Timeout: time.Second})
 	if err != nil {
@@ -351,7 +351,7 @@ func TestLoadTenantJobCountsSingleRPC(t *testing.T) {
 
 func TestBackfillJobSecondaryIndexesIdempotentMigration(t *testing.T) {
 	f := newFakeServer(t)
-	client := redis.NewClient(&redis.Options{Addr: f.addr})
+	client := redis.NewClient(&redis.Options{Addr: f.Addr})
 	t.Cleanup(func() { _ = client.Close() })
 	store, err := NewEntityStore(NewStandalonePin(client), jobIdxTestClock{t: time.Date(2026, 11, 27, 15, 0, 0, 0, time.UTC)}, Pin{Local: 1, Timeout: time.Second})
 	if err != nil {
@@ -424,7 +424,7 @@ func TestBackfillJobSecondaryIndexesIdempotentMigration(t *testing.T) {
 
 func TestJobSecondaryIndexPaginationPruningAndValidation(t *testing.T) {
 	f := newFakeServer(t)
-	client := redis.NewClient(&redis.Options{Addr: f.addr})
+	client := redis.NewClient(&redis.Options{Addr: f.Addr})
 	t.Cleanup(func() { _ = client.Close() })
 	store, err := NewEntityStore(NewStandalonePin(client), jobIdxTestClock{t: time.Date(2026, 11, 27, 15, 0, 0, 0, time.UTC)}, Pin{Local: 1, Timeout: time.Second})
 	if err != nil {
@@ -561,7 +561,7 @@ func TestJobSecondaryIndexPaginationPruningAndValidation(t *testing.T) {
 
 	// Backfill with empty store completes cleanly.
 	fEmpty := newFakeServer(t)
-	cEmpty := redis.NewClient(&redis.Options{Addr: fEmpty.addr})
+	cEmpty := redis.NewClient(&redis.Options{Addr: fEmpty.Addr})
 	t.Cleanup(func() { _ = cEmpty.Close() })
 	sEmpty, err := NewEntityStore(NewStandalonePin(cEmpty), jobIdxTestClock{t: time.Date(2026, 11, 27, 15, 0, 0, 0, time.UTC)}, Pin{Local: 1, Timeout: time.Second})
 	if err != nil {
@@ -575,7 +575,7 @@ func TestJobSecondaryIndexPaginationPruningAndValidation(t *testing.T) {
 
 func TestPruneQueuedJobConcurrencyGroupAtomicAndReleaseStaleHolder(t *testing.T) {
 	f := newFakeServer(t)
-	client := redis.NewClient(&redis.Options{Addr: f.addr})
+	client := redis.NewClient(&redis.Options{Addr: f.Addr})
 	t.Cleanup(func() { _ = client.Close() })
 	store, err := NewEntityStore(NewStandalonePin(client), jobIdxTestClock{t: time.Date(2026, 11, 27, 15, 0, 0, 0, time.UTC)}, Pin{Local: 1, Timeout: time.Second})
 	if err != nil {
@@ -695,7 +695,7 @@ func TestPruneQueuedJobConcurrencyGroupAtomicAndReleaseStaleHolder(t *testing.T)
 
 func TestPromoteAndRemoveConcurrencyQueuedIndexSemantics(t *testing.T) {
 	f := newFakeServer(t)
-	client := redis.NewClient(&redis.Options{Addr: f.addr})
+	client := redis.NewClient(&redis.Options{Addr: f.Addr})
 	t.Cleanup(func() { _ = client.Close() })
 	store, err := NewEntityStore(NewStandalonePin(client), jobIdxTestClock{t: time.Date(2026, 11, 27, 15, 0, 0, 0, time.UTC)}, Pin{Local: 1, Timeout: time.Second})
 	if err != nil {
@@ -771,7 +771,7 @@ func TestPromoteAndRemoveConcurrencyQueuedIndexSemantics(t *testing.T) {
 
 func TestScanQueuedJobConcurrencyGroupsNeverReturnsEmptyPageWithCursor(t *testing.T) {
 	f := newFakeServer(t)
-	client := redis.NewClient(&redis.Options{Addr: f.addr})
+	client := redis.NewClient(&redis.Options{Addr: f.Addr})
 	t.Cleanup(func() { _ = client.Close() })
 	store, err := NewEntityStore(NewStandalonePin(client), jobIdxTestClock{t: time.Date(2026, 11, 27, 15, 0, 0, 0, time.UTC)}, Pin{Local: 1, Timeout: time.Second})
 	if err != nil {
@@ -813,7 +813,7 @@ func TestScanQueuedJobConcurrencyGroupsNeverReturnsEmptyPageWithCursor(t *testin
 
 func TestScanQueuedJobConcurrencyGroupsPropagatesPruneError(t *testing.T) {
 	f := newFakeServer(t)
-	client := redis.NewClient(&redis.Options{Addr: f.addr})
+	client := redis.NewClient(&redis.Options{Addr: f.Addr})
 	t.Cleanup(func() { _ = client.Close() })
 	store, err := NewEntityStore(NewStandalonePin(client), jobIdxTestClock{t: time.Date(2026, 11, 27, 15, 0, 0, 0, time.UTC)}, Pin{Local: 1, Timeout: time.Second})
 	if err != nil {
@@ -825,14 +825,14 @@ func TestScanQueuedJobConcurrencyGroupsPropagatesPruneError(t *testing.T) {
 	if err := client.ZAdd(ctx, idxKey, redis.Z{Score: 0, Member: "0-bad-entry"}, redis.Z{Score: 0, Member: "1001:ci-good"}).Err(); err != nil {
 		t.Fatal(err)
 	}
-	f.mu.Lock()
-	f.commandError = func(args []string) *replyError {
+	f.Mu.Lock()
+	f.CommandError = func(args []string) *replyError {
 		if len(args) > 0 && strings.EqualFold(args[0], "ZREM") {
 			return errReply("ERR injected prune failure")
 		}
 		return nil
 	}
-	f.mu.Unlock()
+	f.Mu.Unlock()
 
 	_, _, err = store.ScanQueuedJobConcurrencyGroups(ctx, "", 10)
 	if err == nil || !strings.Contains(err.Error(), "injected prune failure") {
@@ -842,7 +842,7 @@ func TestScanQueuedJobConcurrencyGroupsPropagatesPruneError(t *testing.T) {
 
 func TestReleaseStaleJobConcurrencyHolderWhenHolderAbsent(t *testing.T) {
 	f := newFakeServer(t)
-	client := redis.NewClient(&redis.Options{Addr: f.addr})
+	client := redis.NewClient(&redis.Options{Addr: f.Addr})
 	t.Cleanup(func() { _ = client.Close() })
 	store, err := NewEntityStore(NewStandalonePin(client), jobIdxTestClock{t: time.Date(2026, 11, 27, 15, 0, 0, 0, time.UTC)}, Pin{Local: 1, Timeout: time.Second})
 	if err != nil {
@@ -902,7 +902,7 @@ func TestReleaseStaleJobConcurrencyHolderWhenHolderAbsent(t *testing.T) {
 
 func TestSaveJobAdmissionActiveNonHolderConcQueuedSemantics(t *testing.T) {
 	f := newFakeServer(t)
-	client := redis.NewClient(&redis.Options{Addr: f.addr})
+	client := redis.NewClient(&redis.Options{Addr: f.Addr})
 	t.Cleanup(func() { _ = client.Close() })
 	store, err := NewEntityStore(NewStandalonePin(client), jobIdxTestClock{t: time.Date(2026, 11, 27, 15, 0, 0, 0, time.UTC)}, Pin{Local: 1, Timeout: time.Second})
 	if err != nil {
@@ -968,7 +968,7 @@ func TestSaveJobAdmissionActiveNonHolderConcQueuedSemantics(t *testing.T) {
 
 func TestJobConcurrencyReleaseSelectsOccupantNamespace(t *testing.T) {
 	f := newFakeServer(t)
-	client := redis.NewClient(&redis.Options{Addr: f.addr})
+	client := redis.NewClient(&redis.Options{Addr: f.Addr})
 	t.Cleanup(func() { _ = client.Close() })
 	store, err := NewEntityStore(NewStandalonePin(client), jobIdxTestClock{t: time.Date(2026, 11, 27, 15, 0, 0, 0, time.UTC)}, Pin{Local: 1, Timeout: time.Second})
 	if err != nil {
@@ -1012,7 +1012,7 @@ func TestJobConcurrencyReleaseSelectsOccupantNamespace(t *testing.T) {
 
 func TestControlJobConcurrencyPromoteLegacyTwoKeySignature(t *testing.T) {
 	f := newFakeServer(t)
-	client := redis.NewClient(&redis.Options{Addr: f.addr})
+	client := redis.NewClient(&redis.Options{Addr: f.Addr})
 	t.Cleanup(func() { _ = client.Close() })
 	pin := NewStandalonePin(client)
 	wPin := Pin{Local: 1, Timeout: time.Second}
@@ -1075,7 +1075,7 @@ func TestControlJobConcurrencyPromoteLegacyTwoKeySignature(t *testing.T) {
 
 func TestBackfillJobSecondaryIndexesRechecksConcurrentTransition(t *testing.T) {
 	f := newFakeServer(t)
-	client := redis.NewClient(&redis.Options{Addr: f.addr})
+	client := redis.NewClient(&redis.Options{Addr: f.Addr})
 	t.Cleanup(func() { _ = client.Close() })
 	store, err := NewEntityStore(NewStandalonePin(client), jobIdxTestClock{t: time.Date(2026, 11, 27, 15, 0, 0, 0, time.UTC)}, Pin{Local: 1, Timeout: time.Second})
 	if err != nil {
@@ -1119,21 +1119,21 @@ func TestBackfillJobSecondaryIndexesRechecksConcurrentTransition(t *testing.T) {
 	// Simulate live traffic transitioning all 3 jobs after Scan has already read
 	// their queued snapshots, right before backfill indexes them.
 	transitioned := false
-	f.mu.Lock()
-	f.onCommand = func(args []string) {
+	f.Mu.Lock()
+	f.OnCommand = func(args []string) {
 		if transitioned || len(args) < 2 {
 			return
 		}
 		if strings.EqualFold(args[0], "EVALSHA") && strings.EqualFold(args[1], ControlJobIndexBackfillEntry.SHA) {
 			transitioned = true
-			f.hash(entRunKey)["payload"] = runningPayload
-			f.hash(entRunKey)["rev"] = "2"
-			f.hash(entDoneKey)["payload"] = donePayload
-			f.hash(entDoneKey)["rev"] = "2"
-			delete(f.db, entDelKey)
+			f.Hash(entRunKey)["payload"] = runningPayload
+			f.Hash(entRunKey)["rev"] = "2"
+			f.Hash(entDoneKey)["payload"] = donePayload
+			f.Hash(entDoneKey)["rev"] = "2"
+			delete(f.DB, entDelKey)
 		}
 	}
-	f.mu.Unlock()
+	f.Mu.Unlock()
 
 	report, err := store.BackfillJobSecondaryIndexes(ctx, 10)
 	if err != nil {
@@ -1202,7 +1202,7 @@ func TestLoadTenantJobCountsSpecialCharacters(t *testing.T) {
 	}
 
 	f := newFakeServer(t)
-	client := redis.NewClient(&redis.Options{Addr: f.addr})
+	client := redis.NewClient(&redis.Options{Addr: f.Addr})
 	t.Cleanup(func() { _ = client.Close() })
 	store, err := NewEntityStore(NewStandalonePin(client), jobIdxTestClock{t: time.Date(2026, 11, 27, 15, 0, 0, 0, time.UTC)}, Pin{Local: 1, Timeout: time.Second})
 	if err != nil {

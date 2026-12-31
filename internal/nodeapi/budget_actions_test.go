@@ -146,7 +146,7 @@ func TestDurableBudgetActionsSurviveCrashAndGenericExpiry(t *testing.T) {
 		t.Fatalf("fenced leases=%v, err=%v; want both interrupted claims", leases, err)
 	}
 	budgetKey := "{bud:" + budgetID + "}"
-	if reserved := env.fake.db[budgetKey]["reserved"]; reserved != "2" {
+	if reserved := env.fake.DB[budgetKey]["reserved"]; reserved != "2" {
 		t.Fatalf("before recovery reserved=%q, want 2", reserved)
 	}
 	if _, err := env.svc.ReconcileBudgetActions(ctx, time.Second); err != nil {
@@ -155,7 +155,7 @@ func TestDurableBudgetActionsSurviveCrashAndGenericExpiry(t *testing.T) {
 	if _, err := env.svc.ReconcileBudgetActions(ctx, time.Second); err != nil {
 		t.Fatal(err)
 	}
-	if budget := env.fake.db[budgetKey]; budget["reserved"] != "0" || budget["spent"] != "1" {
+	if budget := env.fake.DB[budgetKey]; budget["reserved"] != "0" || budget["spent"] != "1" {
 		t.Fatalf("budget=%v, want one spent and none reserved", budget)
 	}
 	if pending, err := env.store.PendingBudgetActions(ctx, poolID, 10); err != nil || len(pending) != 0 {
@@ -180,13 +180,13 @@ func TestApplyBudgetActionRejectsMalformedQueueEntries(t *testing.T) {
 		t.Fatal("missing budget-action attempt accepted")
 	}
 	key := "{pool:p1}:att:a1"
-	env.fake.hash(key)["state"] = "failed"
-	env.fake.hash(key)["budget_id"] = "b1"
+	env.fake.Hash(key)["state"] = "failed"
+	env.fake.Hash(key)["budget_id"] = "b1"
 	if err := env.svc.applyBudgetAction(ctx, "p1", "a1"); err == nil {
 		t.Fatal("budget action without action kind accepted")
 	}
-	delete(env.fake.hash(key), "budget_id")
-	env.fake.hash(key)["budget_action"] = "release"
+	delete(env.fake.Hash(key), "budget_id")
+	env.fake.Hash(key)["budget_action"] = "release"
 	if err := env.svc.applyBudgetAction(ctx, "p1", "a1"); err == nil {
 		t.Fatal("budget action without ownership accepted")
 	}
@@ -232,9 +232,9 @@ func TestLostCancellationRaceConvergesTelemetryBudgetAndQueues(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			env.fake.mu.Lock()
-			env.fake.hash(attKey)["budget_id"] = budgetID
-			env.fake.mu.Unlock()
+			env.fake.Mu.Lock()
+			env.fake.Hash(attKey)["budget_id"] = budgetID
+			env.fake.Mu.Unlock()
 
 			claimed := claimLifecycleAttempt(t, env, sysID, attemptID)
 			// Runner finishes naturally before cancellation activates in the pool slot.
@@ -247,9 +247,9 @@ func TestLostCancellationRaceConvergesTelemetryBudgetAndQueues(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			env.fake.mu.Lock()
-			env.fake.zset(cancelActionsKey)[attemptID] = env.clock.Now().UnixMilli()
-			env.fake.mu.Unlock()
+			env.fake.Mu.Lock()
+			env.fake.ZSet(cancelActionsKey)[attemptID] = env.clock.Now().UnixMilli()
+			env.fake.Mu.Unlock()
 
 			if _, err := env.svc.ReconcileBudgetActions(ctx, 10*time.Millisecond); err != nil {
 				t.Fatalf("ReconcileBudgetActions lost cancellation race: %v", err)
@@ -272,7 +272,7 @@ func TestLostCancellationRaceConvergesTelemetryBudgetAndQueues(t *testing.T) {
 			}
 			// Budget settlement must have settled actual usage and cleared reservation.
 			budgetKey := "{bud:" + budgetID + "}"
-			if budget := env.fake.db[budgetKey]; budget["reserved"] != "0" || budget["spent"] != string(rune('0'+tc.usage)) {
+			if budget := env.fake.DB[budgetKey]; budget["reserved"] != "0" || budget["spent"] != string(rune('0'+tc.usage)) {
 				t.Fatalf("budget=%v, want reserved=0 spent=%d", budget, tc.usage)
 			}
 			// Both cancel_actions and budget_actions must drain to zero and pool runtime state must be clean.

@@ -49,14 +49,17 @@ var (
 
 // SessionCredentials holds an interactive OAuth 2.1 user session.
 type SessionCredentials struct {
-	Issuer       string    `json:"issuer"`
-	ClientID     string    `json:"client_id"`
-	AccessToken  string    `json:"access_token"`
-	RefreshToken string    `json:"refresh_token,omitempty"`
-	TokenType    string    `json:"token_type,omitempty"`
-	ExpiresAt    time.Time `json:"expires_at"`
-	Scope        string    `json:"scope,omitempty"`
-	Resource     string    `json:"resource,omitempty"`
+	Issuer         string    `json:"issuer"`
+	ClientID       string    `json:"client_id"`
+	AccessToken    string    `json:"access_token"`
+	RefreshToken   string    `json:"refresh_token,omitempty"`
+	TokenType      string    `json:"token_type,omitempty"`
+	ExpiresAt      time.Time `json:"expires_at"`
+	Scope          string    `json:"scope,omitempty"`
+	Resource       string    `json:"resource,omitempty"`
+	DPoPPrivateKey string    `json:"dpop_private_key,omitempty"`
+	DPoPThumbprint string    `json:"dpop_thumbprint,omitempty"`
+	DPoPKeySource  string    `json:"dpop_key_source,omitempty"`
 }
 
 // Validate checks that required fields are present and free of control characters.
@@ -73,7 +76,11 @@ func (c *SessionCredentials) Validate() error {
 	if strings.TrimSpace(c.AccessToken) == "" {
 		return errors.New("auth: session credentials missing access_token")
 	}
-	if strings.ContainsAny(c.AccessToken, "\r\n\x00") || strings.ContainsAny(c.RefreshToken, "\r\n\x00") {
+	if strings.ContainsAny(c.AccessToken, "\r\n\x00") ||
+		strings.ContainsAny(c.RefreshToken, "\r\n\x00") ||
+		strings.ContainsAny(c.DPoPPrivateKey, "\r\n\x00") ||
+		strings.ContainsAny(c.DPoPThumbprint, "\r\n\x00") ||
+		strings.ContainsAny(c.DPoPKeySource, "\r\n\x00") {
 		return errors.New("auth: session credentials contain control character")
 	}
 	return nil

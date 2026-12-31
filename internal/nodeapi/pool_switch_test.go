@@ -106,19 +106,19 @@ func watchPoolOfferPolls(t *testing.T, env *nodeTestEnv, poolID, sysID string, t
 	done := make(chan struct{})
 	var once sync.Once
 	var count atomic.Int64
-	env.fake.mu.Lock()
-	env.fake.onCommand = func(args []string) {
+	env.fake.Mu.Lock()
+	env.fake.OnCommand = func(args []string) {
 		if len(args) >= 2 && (strings.EqualFold(args[0], "ZRANGE") || strings.EqualFold(args[0], "ZRANGEBYSCORE")) && args[1] == offersKey {
 			if count.Add(1) >= targetPolls {
 				once.Do(func() { close(done) })
 			}
 		}
 	}
-	env.fake.mu.Unlock()
+	env.fake.Mu.Unlock()
 	cleanup := func() {
-		env.fake.mu.Lock()
-		env.fake.onCommand = nil
-		env.fake.mu.Unlock()
+		env.fake.Mu.Lock()
+		env.fake.OnCommand = nil
+		env.fake.Mu.Unlock()
 	}
 	t.Cleanup(cleanup)
 	return done, cleanup
@@ -281,9 +281,9 @@ func TestOpenNodeChannelResetsSentDedupStateOnPoolSwitch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env.fake.mu.Lock()
-	delete(env.fake.zsets, offersKeyA)
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	delete(env.fake.ZSets, offersKeyA)
+	env.fake.Mu.Unlock()
 
 	reassignTestSystemPool(t, env, sysID, poolB)
 	jobB := env.id(t, domain.KindJob)
