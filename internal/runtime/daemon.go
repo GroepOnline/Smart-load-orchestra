@@ -273,18 +273,26 @@ func (d *Daemon) pumpOfferConn(
 	intake *offerIntakeQueue,
 ) (bool, NodeFrame, error) {
 	receivedFrame := false
+	readCtx, cancelRead := context.WithCancel(attemptCtx)
+	defer cancelRead()
+	stopReadWatch := watchDrainReadGrace(waitCtx, readCtx, cancelRead, d.initialBackoff())
+	defer stopReadWatch()
+
 	for {
-		if waitCtx.Err() != nil || d.fatalError() != nil || d.draining.Load() {
-			return receivedFrame, NodeFrame{}, nil //nolint:nilerr // clean shutdown on wait context cancellation, drain, or fatal error
+		if d.fatalError() != nil || attemptCtx.Err() != nil {
+			return receivedFrame, NodeFrame{}, nil
 		}
-		frame, err := ReadNodeFrame(waitCtx, conn)
+		frame, err := ReadNodeFrame(readCtx, conn)
 		if err != nil {
+			if isCleanDrainReadStop(waitCtx, attemptCtx, d.draining.Load(), d.fatalError()) {
+				return receivedFrame, NodeFrame{}, nil
+			}
 			return receivedFrame, NodeFrame{}, err
 		}
 		receivedFrame = true
 		switch frame.Type {
 		case "drain":
-			_ = WriteNodeAck(waitCtx, conn, frame.Sequence, frame.Type, d.initialBackoff())
+			_ = WriteNodeAck(attemptCtx, conn, frame.Sequence, frame.Type, d.initialBackoff())
 			d.draining.Store(true)
 			d.logErr("chef-runner: remote drain requested; draining active attempts\n")
 			d.notifyHeartbeat()
@@ -293,15 +301,49 @@ func (d *Daemon) pumpOfferConn(
 			}
 			return receivedFrame, frame, nil
 		case "cancel":
-			_ = WriteNodeAck(waitCtx, conn, frame.Sequence, frame.Type, d.initialBackoff())
+			_ = WriteNodeAck(attemptCtx, conn, frame.Sequence, frame.Type, d.initialBackoff())
 			d.cancelAttempt(intake, frame.AttemptID)
-			continue
 		case "offer":
-			if !d.enqueueOfferFrame(intakeCtx, attemptCtx, intake, frame.AttemptID) {
-				return receivedFrame, NodeFrame{}, nil
+			if waitCtx.Err() == nil && !d.draining.Load() {
+				_ = d.enqueueOfferFrame(intakeCtx, attemptCtx, intake, frame.AttemptID)
 			}
 		}
 	}
+}
+
+func isCleanDrainReadStop(waitCtx, attemptCtx context.Context, draining bool, fatalErr error) bool {
+	return waitCtx.Err() != nil || draining || fatalErr != nil || attemptCtx.Err() != nil
+}
+
+func watchDrainReadGrace(waitCtx, readCtx context.Context, cancelRead context.CancelFunc, initialBackoff time.Duration) func() {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		select {
+		case <-readCtx.Done():
+			return
+		case <-waitCtx.Done():
+		}
+		timer := time.NewTimer(drainReadGrace(initialBackoff))
+		defer timer.Stop()
+		select {
+		case <-readCtx.Done():
+		case <-timer.C:
+			cancelRead()
+		}
+	}()
+	return func() {
+		cancelRead()
+		<-done
+	}
+}
+
+func drainReadGrace(initialBackoff time.Duration) time.Duration {
+	limit := 50 * time.Millisecond
+	if initialBackoff <= 0 || initialBackoff > limit {
+		return limit
+	}
+	return initialBackoff
 }
 
 func (d *Daemon) drainResult(attemptCtx context.Context) error {

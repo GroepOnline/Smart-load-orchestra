@@ -488,3 +488,100 @@ func TestNodeChannelForwardsDrainDeadlineAndForce(t *testing.T) {
 		t.Fatalf("push drain frame = %+v; want reason/deadline/force", pushFrame)
 	}
 }
+
+func TestNodeChannelResendsDrainFrameWhenOptionsChange(t *testing.T) {
+	env := newNodeTestEnv(t)
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+
+	saveDrain := func(reason *string, deadline *time.Time, force *bool) {
+		t.Helper()
+		raw, rev, err := env.entities.Load(t.Context(), domain.KindSystem, sysID)
+		if err != nil {
+			t.Fatalf("load system: %v", err)
+		}
+		var sys domain.System
+		if err := json.Unmarshal(raw, &sys); err != nil {
+			t.Fatal(err)
+		}
+		sys.Status = domain.SystemDraining
+		sys.MaintenanceReason = reason
+		sys.DrainDeadlineAt = deadline
+		sys.DrainForce = force
+		sys.Revision = rev + 1
+		updated, err := json.Marshal(sys)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := env.entities.Save(t.Context(), domain.KindSystem, updated, rev); err != nil {
+			t.Fatalf("save system: %v", err)
+		}
+	}
+
+	serverConnCh := make(chan *websocket.Conn, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		serverConnCh <- conn
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	clientConn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = clientConn.CloseNow() }()
+	serverConn := <-serverConnCh
+	defer func() { _ = serverConn.CloseNow() }()
+
+	t1 := time.Date(2026, 6, 1, 12, 30, 0, 0, time.UTC)
+	t2 := time.Date(2026, 6, 1, 12, 35, 0, 0, time.UTC)
+	state := newNodeChannelState(poolID, true)
+
+	// 1. Initial drain frame sent.
+	saveDrain(new("initial drain"), &t1, new(false))
+	if err := reconcileDrainState(ctx, serverConn, env.svc, sysID, state, time.Second); err != nil {
+		t.Fatalf("initial reconcileDrainState: %v", err)
+	}
+	f1 := readNodeFrameWithTimeout(t, clientConn, 2*time.Second)
+	if f1.Type != "drain" || f1.Payload["reason"] != "initial drain" ||
+		f1.Payload["drain_deadline_at"] != t1.Format(time.RFC3339Nano) || f1.Payload["force"] != false {
+		t.Fatalf("first drain frame = %+v", f1)
+	}
+
+	// 2. Identical options are deduplicated without advancing the frame sequence.
+	seqAfterFirst := state.sequence
+	if err := reconcileDrainState(ctx, serverConn, env.svc, sysID, state, time.Second); err != nil {
+		t.Fatalf("duplicate reconcileDrainState: %v", err)
+	}
+	if state.sequence != seqAfterFirst {
+		t.Fatalf("sequence advanced on identical drain options: got %d, want %d", state.sequence, seqAfterFirst)
+	}
+
+	// 3. Updated deadline/force/reason while staying draining resends the drain frame.
+	saveDrain(new("escalated drain"), &t2, new(true))
+	if err := reconcileDrainState(ctx, serverConn, env.svc, sysID, state, time.Second); err != nil {
+		t.Fatalf("updated reconcileDrainState: %v", err)
+	}
+	f2 := readNodeFrameWithTimeout(t, clientConn, 2*time.Second)
+	if f2.Type != "drain" || f2.Payload["reason"] != "escalated drain" ||
+		f2.Payload["drain_deadline_at"] != t2.Format(time.RFC3339Nano) || f2.Payload["force"] != true {
+		t.Fatalf("updated drain frame = %+v", f2)
+	}
+
+	// 4. Clearing optional drain fields while staying draining resends default drain frame.
+	saveDrain(nil, nil, nil)
+	if err := reconcileDrainState(ctx, serverConn, env.svc, sysID, state, time.Second); err != nil {
+		t.Fatalf("cleared reconcileDrainState: %v", err)
+	}
+	f3 := readNodeFrameWithTimeout(t, clientConn, 2*time.Second)
+	if f3.Type != "drain" || f3.Payload["reason"] != "system_draining" ||
+		f3.Payload["drain_deadline_at"] != nil || f3.Payload["force"] != nil {
+		t.Fatalf("cleared drain frame = %+v", f3)
+	}
+	assertNoNodeFrame(t, clientConn, 100*time.Millisecond)
+}

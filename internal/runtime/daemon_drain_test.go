@@ -122,4 +122,123 @@ func TestEnforceDrainDeadlineForceAndExpiryCancelInFlight(t *testing.T) {
 	})
 }
 
+func TestPumpOfferConnReadsPendingDrainFrameAfterLocalIntakeCancel(t *testing.T) {
+	t.Parallel()
+
+	t.Run("reads_pending_drain_frame_when_draining_already_set", func(t *testing.T) {
+		t.Parallel()
+		wantDeadline := time.Date(2026, 6, 1, 12, 5, 0, 0, time.UTC)
+		ackCh := make(chan string, 1)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			conn, err := websocket.Accept(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer func() { _ = conn.CloseNow() }()
+			frame := `{"type":"drain","sequence":9,"payload":{"reason":"urgent maint","drain_deadline_at":"2026-06-01T12:05:00Z","force":true}}`
+			if err := conn.Write(r.Context(), websocket.MessageText, []byte(frame)); err != nil {
+				return
+			}
+			if _, raw, err := conn.Read(r.Context()); err == nil {
+				ackCh <- string(raw)
+			}
+		}))
+		defer srv.Close()
+
+		attemptCtx, cancelAttempt := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancelAttempt()
+		conn, _, err := websocket.Dial(attemptCtx, "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+		if err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+		defer func() { _ = conn.CloseNow() }()
+
+		intakeCtx, cancelIntake := context.WithCancel(attemptCtx)
+		waitCtx, cancelWait := context.WithCancel(intakeCtx)
+		defer cancelWait()
+		cancelIntake()
+
+		policy := daemonTestPolicy(4096)
+		policy.HeartbeatIntervalMs = 50
+		d := &Daemon{
+			cfg: DaemonConfig{
+				Runner: RunnerConfig{
+					Policy: policy,
+				},
+			},
+			stderr:   &syncBuffer{},
+			hbNotify: make(chan struct{}, 1),
+			inFlight: make(map[string]*inFlightAttempt),
+		}
+		d.draining.Store(true)
+
+		received, drainFrame, err := d.pumpOfferConn(waitCtx, intakeCtx, attemptCtx, cancelWait, conn, newOfferIntakeQueue(4))
+		if err != nil {
+			t.Fatalf("pumpOfferConn err=%v; want nil", err)
+		}
+		if !received || drainFrame.Type != "drain" || !drainFrame.Force || drainFrame.Reason != "urgent maint" {
+			t.Fatalf("received=%v drainFrame=%+v; want force drain frame", received, drainFrame)
+		}
+		if drainFrame.DrainDeadlineAt == nil || !drainFrame.DrainDeadlineAt.Equal(wantDeadline) {
+			t.Fatalf("DrainDeadlineAt=%v; want %v", drainFrame.DrainDeadlineAt, wantDeadline)
+		}
+		select {
+		case ack := <-ackCh:
+			if !strings.Contains(ack, `"ack_type":"drain"`) {
+				t.Fatalf("unexpected ack=%s", ack)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("expected drain frame ack after local intake cancellation")
+		}
+	})
+
+	t.Run("exits_cleanly_without_pending_drain_frame", func(t *testing.T) {
+		t.Parallel()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			conn, err := websocket.Accept(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer func() { _ = conn.CloseNow() }()
+			<-r.Context().Done()
+		}))
+		defer srv.Close()
+
+		attemptCtx, cancelAttempt := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancelAttempt()
+		conn, _, err := websocket.Dial(attemptCtx, "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+		if err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+		defer func() { _ = conn.CloseNow() }()
+
+		intakeCtx, cancelIntake := context.WithCancel(attemptCtx)
+		waitCtx, cancelWait := context.WithCancel(intakeCtx)
+		defer cancelWait()
+		cancelIntake()
+
+		policy := daemonTestPolicy(4096)
+		policy.HeartbeatIntervalMs = 25
+		d := &Daemon{
+			cfg: DaemonConfig{
+				Runner: RunnerConfig{
+					Policy: policy,
+				},
+			},
+			stderr:   &syncBuffer{},
+			hbNotify: make(chan struct{}, 1),
+			inFlight: make(map[string]*inFlightAttempt),
+		}
+		d.draining.Store(true)
+
+		received, drainFrame, err := d.pumpOfferConn(waitCtx, intakeCtx, attemptCtx, cancelWait, conn, newOfferIntakeQueue(4))
+		if err != nil {
+			t.Fatalf("pumpOfferConn err=%v; want nil", err)
+		}
+		if received || drainFrame.Type != "" {
+			t.Fatalf("received=%v drainFrame=%+v; want empty clean shutdown", received, drainFrame)
+		}
+	})
+}
+
 var _ domain.Clock = fixedTestClock{}

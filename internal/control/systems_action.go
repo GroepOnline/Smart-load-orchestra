@@ -79,10 +79,14 @@ func applySystemActionMetadata(sys *domain.System, event domain.SystemEvent, act
 		if action.reason != "" {
 			r := action.reason
 			sys.MaintenanceReason = &r
+		} else {
+			sys.MaintenanceReason = nil
 		}
 		if action.force != nil {
 			f := *action.force
 			sys.DrainForce = &f
+		} else {
+			sys.DrainForce = nil
 		}
 		if action.deadlineSeconds != nil {
 			deadline := now.Add(time.Duration(*action.deadlineSeconds) * time.Second)
@@ -90,6 +94,8 @@ func applySystemActionMetadata(sys *domain.System, event domain.SystemEvent, act
 		} else if action.force != nil && *action.force {
 			deadline := now
 			sys.DrainDeadlineAt = &deadline
+		} else {
+			sys.DrainDeadlineAt = nil
 		}
 	case domain.SystemResume, domain.SystemRecover:
 		sys.MaintenanceReason = nil

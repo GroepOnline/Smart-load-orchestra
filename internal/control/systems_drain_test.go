@@ -263,14 +263,14 @@ func TestSystemActionValidationErrors(t *testing.T) {
 	}
 }
 
-func TestApplySystemActionMetadataPreservesExistingFields(t *testing.T) {
+func TestApplySystemActionMetadataDrainClearsStaleAndPausePreservesDrain(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 	existingDeadline := now.Add(5 * time.Minute)
 	existingReason := "initial maintenance"
 	existingForce := true
 
-	t.Run("repeated_drain_without_options_preserves_fields", func(t *testing.T) {
+	t.Run("drain_without_options_clears_stale_fields", func(t *testing.T) {
 		t.Parallel()
 		sys := domain.System{
 			MaintenanceReason: new(existingReason),
@@ -278,14 +278,33 @@ func TestApplySystemActionMetadataPreservesExistingFields(t *testing.T) {
 			DrainForce:        new(existingForce),
 		}
 		applySystemActionMetadata(&sys, domain.SystemDrain, normalizedSystemAction{}, now.Add(time.Minute))
-		if sys.MaintenanceReason == nil || *sys.MaintenanceReason != existingReason {
-			t.Fatalf("MaintenanceReason=%v; want %q", sys.MaintenanceReason, existingReason)
+		if sys.MaintenanceReason != nil {
+			t.Fatalf("MaintenanceReason=%q; want nil", *sys.MaintenanceReason)
 		}
-		if sys.DrainDeadlineAt == nil || !sys.DrainDeadlineAt.Equal(existingDeadline) {
-			t.Fatalf("DrainDeadlineAt=%v; want %v", sys.DrainDeadlineAt, existingDeadline)
+		if sys.DrainDeadlineAt != nil {
+			t.Fatalf("DrainDeadlineAt=%v; want nil", *sys.DrainDeadlineAt)
 		}
-		if sys.DrainForce == nil || !*sys.DrainForce {
-			t.Fatalf("DrainForce=%v; want true", sys.DrainForce)
+		if sys.DrainForce != nil {
+			t.Fatalf("DrainForce=%v; want nil", *sys.DrainForce)
+		}
+	})
+
+	t.Run("drain_with_force_false_and_no_deadline_clears_stale_deadline", func(t *testing.T) {
+		t.Parallel()
+		sys := domain.System{
+			MaintenanceReason: new("previous pause"),
+			DrainDeadlineAt:   new(existingDeadline),
+			DrainForce:        new(true),
+		}
+		applySystemActionMetadata(&sys, domain.SystemDrain, normalizedSystemAction{force: new(false)}, now.Add(time.Minute))
+		if sys.MaintenanceReason != nil {
+			t.Fatalf("MaintenanceReason=%q; want nil", *sys.MaintenanceReason)
+		}
+		if sys.DrainDeadlineAt != nil {
+			t.Fatalf("DrainDeadlineAt=%v; want nil", *sys.DrainDeadlineAt)
+		}
+		if sys.DrainForce == nil || *sys.DrainForce {
+			t.Fatalf("DrainForce=%v; want false", sys.DrainForce)
 		}
 	})
 
