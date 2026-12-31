@@ -89,10 +89,12 @@ func (s *credentialService) resolveCredentialPolicy(ctx context.Context, att Att
 // written into the idempotency store; Token is decoded read-only for legacy
 // pre-ledger receipts that lack handle_id.
 type credentialIdemReceipt struct {
-	SecretRef string    `json:"secret_ref"`
-	Token     string    `json:"token,omitempty"`
-	ExpiresAt time.Time `json:"expires_at"`
-	HandleID  string    `json:"handle_id,omitempty"`
+	SecretRef         string    `json:"secret_ref"`
+	Token             string    `json:"token,omitempty"`
+	ExpiresAt         time.Time `json:"expires_at"`
+	HandleID          string    `json:"handle_id,omitempty"`
+	RuntimeSecretRefs []string  `json:"runtime_secret_refs,omitempty"`
+	RuntimeHandleID   string    `json:"runtime_handle_id,omitempty"`
 }
 
 func (s *credentialService) resolveReplayedToken(ctx context.Context, attemptID string, receipt credentialIdemReceipt) (string, error) {
@@ -277,6 +279,7 @@ func (s *credentialService) IssueAttemptCredentials(ctx context.Context, sysID, 
 // attempt completion or lease failover. When no tokens were issued for the
 // attempt, no false-positive revocation event is emitted.
 func (s *credentialService) revokeAttemptCredentials(ctx context.Context, att Attempt, reason string) {
+	s.revokeAttemptRuntimeSecrets(ctx, att, reason)
 	if s.svc.deps.Credentials == nil {
 		return
 	}

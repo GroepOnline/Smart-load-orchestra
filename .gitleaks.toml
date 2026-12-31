@@ -69,4 +69,8 @@ regexes = [
   # cmd/chef-server/split_plane_bridges_test.go. The test now builds it at
   # runtime, but gitleaks scans every commit in the PR range.
   '''whsec_dGVzdC1zcG9vci1zZWNyZXQ=''',
+  # Fake encoding test fixture formerly used literally in
+  # internal/redact/stream_test.go. The test now builds a lower-entropy fixture
+  # at runtime, but gitleaks scans the patches of every commit in the PR range.
+  '''s3cr3t/val\+with''',
 ]

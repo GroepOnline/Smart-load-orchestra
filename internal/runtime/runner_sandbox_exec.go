@@ -121,6 +121,7 @@ func runDirectSandbox(
 	case <-supervisor.LeaseLostChan():
 		waitRes.cancelledByFence = true
 		cancel()
+		cleanupPreparedSecrets(prepared, r.reportCleanupError)
 		finished := <-done
 		waitRes.waitErr = finished.err
 		waitRes.processFinishedAt = finished.processFinishedAt

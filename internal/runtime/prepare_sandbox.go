@@ -25,6 +25,8 @@ type JobImpactPrepareOptions struct {
 	HiddenHostPaths []string
 	ToolchainRoots  []string
 	NetworkIsolated bool
+	SecretTmpfsRoot string
+	SecretDelivery  string
 }
 
 // NewJobImpactPrepareCommandWithOptions validates opts and builds a
@@ -65,6 +67,8 @@ func NewJobImpactPrepareCommandWithOptions(opts JobImpactPrepareOptions) (Prepar
 		hiddenHostPaths: hidden,
 		toolchainRoots:  toolchainRoots,
 		networkIsolated: opts.NetworkIsolated,
+		secretTmpfsRoot: opts.SecretTmpfsRoot,
+		secretDelivery:  opts.SecretDelivery,
 	}
 	return p.prepare, nil
 }
@@ -173,9 +177,14 @@ func (p *jobImpactPreparer) prepareSandboxSpec(ctx context.Context, attempt Atte
 	})
 }
 
-func composePreparedCleanup(sandbox *SandboxSpec, lease *CacheLease, checkout *ExactRepoCheckout) func() error {
+func composePreparedCleanup(secretCleanup func() error, sandbox *SandboxSpec, lease *CacheLease, checkout *ExactRepoCheckout) func() error {
 	return func() error {
 		var errs []error
+		if secretCleanup != nil {
+			if err := secretCleanup(); err != nil {
+				errs = append(errs, err)
+			}
+		}
 		if sandbox != nil && sandbox.Cleanup != nil {
 			if err := sandbox.Cleanup(); err != nil {
 				errs = append(errs, err)

@@ -427,7 +427,33 @@ func (t *transport) IssueAttemptCredentials(w http.ResponseWriter, r *http.Reque
 		writeProblem(w, err)
 		return
 	}
-	_, status, out, err := t.svc.IssueAttemptCredentials(r.Context(), sub, attId, params.XFenceToken, params.IdempotencyKey, []byte("creds:"+attId))
+	raw, err := readBody(r, t.svc.MaxBodyBytes())
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	if len(strings.TrimSpace(string(raw))) == 0 {
+		_, status, out, err := t.svc.IssueAttemptCredentials(r.Context(), sub, attId, params.XFenceToken, params.IdempotencyKey, []byte("creds:"+attId))
+		if err != nil {
+			writeProblem(w, err)
+			return
+		}
+		writeRaw(w, status, out)
+		return
+	}
+	var body nodehttp.CredentialsRequest
+	if err := decodeRaw(raw, &body); err != nil {
+		writeProblem(w, err)
+		return
+	}
+	req := &CredentialsRequest{}
+	if body.SecretRefs != nil {
+		req.SecretRefs = append([]string(nil), (*body.SecretRefs)...)
+	}
+	if body.Delivery != nil {
+		req.Delivery = string(*body.Delivery)
+	}
+	_, status, out, err := t.svc.IssueAttemptCredentialsWithRequest(r.Context(), sub, attId, params.XFenceToken, params.IdempotencyKey, raw, req)
 	if err != nil {
 		writeProblem(w, err)
 		return
