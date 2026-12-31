@@ -163,8 +163,8 @@ func controlReadyzEndpoint(target string) (string, error) {
 	u.RawQuery = ""
 	u.Fragment = ""
 	const jobsPath = "/v1/control/jobs"
-	if strings.HasSuffix(u.Path, jobsPath) {
-		u.Path = strings.TrimSuffix(u.Path, jobsPath) + "/readyz"
+	if prefix, found := strings.CutSuffix(u.Path, jobsPath); found {
+		u.Path = prefix + "/readyz"
 	} else {
 		u.Path = "/readyz"
 	}
