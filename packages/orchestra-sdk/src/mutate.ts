@@ -29,11 +29,21 @@ export function normalizeMutationMethod(method: string): OrchestraMutationMethod
   return upper as OrchestraMutationMethod;
 }
 
+function hasControlOrWhitespace(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x20 || code === 0x7f) {
+      return true;
+    }
+  }
+  return /\s/.test(value);
+}
+
 export function resolveMutationPath(path: string, pathParams?: Record<string, string>): string {
   if (typeof path !== "string" || !path.startsWith("/") || path.includes("://")) {
     throw new OrchestraClientError("orchestra_invalid_endpoint", 400, "invalid request path");
   }
-  if (/[\s\x00-\x1f\x7f]/.test(path)) {
+  if (hasControlOrWhitespace(path)) {
     throw new OrchestraClientError("orchestra_invalid_endpoint", 400, "invalid request path");
   }
   const resolved = path.replace(TEMPLATE_PARAM_PATTERN, (_match, rawName: string) => {
@@ -57,7 +67,10 @@ export function resolveMutationPath(path: string, pathParams?: Record<string, st
   return resolved;
 }
 
-function hasHeaderCaseInsensitive(headers: Record<string, string> | undefined, target: string): boolean {
+function hasHeaderCaseInsensitive(
+  headers: Record<string, string> | undefined,
+  target: string,
+): boolean {
   if (!headers) return false;
   const lower = target.toLowerCase();
   return Object.keys(headers).some((key) => key.toLowerCase() === lower);

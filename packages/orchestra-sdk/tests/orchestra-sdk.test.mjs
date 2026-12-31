@@ -1,11 +1,7 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { describe, it } from "node:test";
-import {
-  createOrchestraClient,
-  ORCHESTRA_PATHS,
-  OrchestraClientError,
-} from "../dist/index.js";
+import { createOrchestraClient, ORCHESTRA_PATHS, OrchestraClientError } from "../dist/index.js";
 
 function startServer(handler) {
   const server = createServer(handler);
@@ -99,7 +95,11 @@ describe("@groeponline/orchestra-sdk", () => {
       await client.rollbackILBPolicy({ ifMatch: '"rev-9"' });
       assert.deepEqual(seen, [
         { method: "GET", url: ORCHESTRA_PATHS.GetILBPolicyStatus, ifMatch: undefined },
-        { method: "PUT", url: `${ORCHESTRA_PATHS.StageShadowILBPolicy}?dry_run=true`, ifMatch: '"rev-9"' },
+        {
+          method: "PUT",
+          url: `${ORCHESTRA_PATHS.StageShadowILBPolicy}?dry_run=true`,
+          ifMatch: '"rev-9"',
+        },
         { method: "PUT", url: ORCHESTRA_PATHS.ConfigureILBCanary, ifMatch: '"rev-9"' },
         { method: "PUT", url: ORCHESTRA_PATHS.UpdateILBSLOGuardrails, ifMatch: '"rev-9"' },
         { method: "POST", url: ORCHESTRA_PATHS.PromoteShadowILBPolicy, ifMatch: '"rev-9"' },

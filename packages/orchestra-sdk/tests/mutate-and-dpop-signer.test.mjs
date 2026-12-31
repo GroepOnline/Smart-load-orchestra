@@ -37,15 +37,24 @@ test("mutateJson validates method, interpolates pathParams, and sets Idempotency
 
   await assert.rejects(
     () => client.mutateJson("GET", "/v1/control/jobs"),
-    (err) => err instanceof OrchestraClientError && err.code === "orchestra_invalid_endpoint" && err.status === 400,
+    (err) =>
+      err instanceof OrchestraClientError &&
+      err.code === "orchestra_invalid_endpoint" &&
+      err.status === 400,
   );
   await assert.rejects(
     () => client.mutateJson("DELETE", "/v1/control/jobs/{jobId}"),
-    (err) => err instanceof OrchestraClientError && err.code === "orchestra_invalid_endpoint" && err.status === 400,
+    (err) =>
+      err instanceof OrchestraClientError &&
+      err.code === "orchestra_invalid_endpoint" &&
+      err.status === 400,
   );
   await assert.rejects(
     () => client.mutateJson("PATCH", "/v1/control/../secret"),
-    (err) => err instanceof OrchestraClientError && err.code === "orchestra_invalid_endpoint" && err.status === 400,
+    (err) =>
+      err instanceof OrchestraClientError &&
+      err.code === "orchestra_invalid_endpoint" &&
+      err.status === 400,
   );
 });
 

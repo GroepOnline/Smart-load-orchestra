@@ -1,9 +1,9 @@
 import {
+  type DPoPAlgorithm,
+  type DPoPKeyPair,
   importDPoPPrivateKeyPem,
   signDPoPProof,
   signJwtWithKeyPair,
-  type DPoPAlgorithm,
-  type DPoPKeyPair,
 } from "./dpop.js";
 
 const JWT_BEARER_ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
@@ -45,7 +45,12 @@ export interface OrchestraOAuthTokenProvider {
   (params?: Record<string, unknown>): Promise<string>;
   invalidate(params?: Record<string, unknown>, rejectedToken?: string): void;
   getTokenType(): string;
-  signDPoPProof(method: string, url: string, accessToken: string, nonce?: string): Promise<string | undefined>;
+  signDPoPProof(
+    method: string,
+    url: string,
+    accessToken: string,
+    nonce?: string,
+  ): Promise<string | undefined>;
   redact(text: string): string;
 }
 
@@ -68,8 +73,8 @@ function randomJti(): string {
   const bytes = new Uint8Array(16);
   globalThis.crypto.getRandomValues(bytes);
   let out = "";
-  for (let i = 0; i < bytes.length; i += 1) {
-    out += bytes[i]!.toString(16).padStart(2, "0");
+  for (const byte of bytes) {
+    out += byte.toString(16).padStart(2, "0");
   }
   return out;
 }
@@ -108,7 +113,9 @@ export function createOAuthTokenProvider(
     options.authMethod ?? (hasKey ? "private_key_jwt" : "client_credentials");
   if (authMethod === "private_key_jwt") {
     if (!hasKey || hasSecret) {
-      throw new Error("oauth: private_key_jwt requires privateKey/privateKeyPem without clientSecret");
+      throw new Error(
+        "oauth: private_key_jwt requires privateKey/privateKeyPem without clientSecret",
+      );
     }
   } else if (!hasSecret || hasKey) {
     throw new Error("oauth: client_credentials requires clientSecret without privateKey");
@@ -160,10 +167,7 @@ export function createOAuthTokenProvider(
       );
     }
     if (!resolvedDPoPKey && options.dpopKeyPem) {
-      resolvedDPoPKey = await importDPoPPrivateKeyPem(
-        options.dpopKeyPem,
-        options.dpopKeyAlgorithm,
-      );
+      resolvedDPoPKey = await importDPoPPrivateKeyPem(options.dpopKeyPem, options.dpopKeyAlgorithm);
     }
   }
 
@@ -266,14 +270,20 @@ export function createOAuthTokenProvider(
         return { nextNonce: hdrNonce };
       }
       if (!res.ok) {
-        const errCode = parsed.error ? ` (${redactAll(parsed.error, assertion, dpopProof, parsed.access_token)})` : "";
+        const errCode = parsed.error
+          ? ` (${redactAll(parsed.error, assertion, dpopProof, parsed.access_token)})`
+          : "";
         throw new Error(`oauth: token endpoint returned HTTP ${res.status}${errCode}`);
       }
       const tok = parsed.access_token?.trim();
-      if (!tok || /[\r\n\x00]/.test(tok)) {
+      if (!tok || tok.includes("\r") || tok.includes("\n") || tok.includes("\0")) {
         throw new Error("oauth: token response missing valid access_token");
       }
-      if (typeof parsed.expires_in !== "number" || !Number.isFinite(parsed.expires_in) || parsed.expires_in <= 0) {
+      if (
+        typeof parsed.expires_in !== "number" ||
+        !Number.isFinite(parsed.expires_in) ||
+        parsed.expires_in <= 0
+      ) {
         throw new Error("oauth: token response missing positive expires_in");
       }
       return {
@@ -302,7 +312,8 @@ export function createOAuthTokenProvider(
     cachedTokenType = result.tokenType ?? "Bearer";
     rememberToken(result.token);
     const expiresMs = result.expiresInSec * 1000;
-    const leadMs = options.refreshSkewMs ?? Math.min(DEFAULT_REFRESH_LEAD_CAP_MS, Math.floor(expiresMs / 5));
+    const leadMs =
+      options.refreshSkewMs ?? Math.min(DEFAULT_REFRESH_LEAD_CAP_MS, Math.floor(expiresMs / 5));
     refreshAtMs = nowFn().getTime() + Math.max(0, expiresMs - leadMs);
     return result.token;
   }

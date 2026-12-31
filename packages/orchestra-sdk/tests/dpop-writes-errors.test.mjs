@@ -3,14 +3,14 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { describe, it } from "node:test";
 import {
-  ORCHESTRA_OPERATIONS,
-  OrchestraClientError,
   computeAccessTokenHash,
   computeJwkThumbprint,
   createOAuthTokenProvider,
   createOrchestraClient,
   generateDPoPKeyPair,
   importDPoPPrivateKeyPem,
+  ORCHESTRA_OPERATIONS,
+  OrchestraClientError,
   signDPoPProof,
 } from "../dist/index.js";
 
@@ -42,15 +42,18 @@ async function verifyProofSignature(jwt) {
   const { header, payload, signingInput, signature } = decodeJwtParts(jwt);
   assert.equal(header.typ, "dpop+jwt");
   const importParams =
-    header.alg === "ES256"
-      ? { name: "ECDSA", namedCurve: "P-256" }
-      : { name: "Ed25519" };
+    header.alg === "ES256" ? { name: "ECDSA", namedCurve: "P-256" } : { name: "Ed25519" };
   const verifyParams =
-    header.alg === "ES256"
-      ? { name: "ECDSA", hash: "SHA-256" }
-      : { name: "Ed25519" };
-  const pubKey = await globalThis.crypto.subtle.importKey("jwk", header.jwk, importParams, false, ["verify"]);
-  const valid = await globalThis.crypto.subtle.verify(verifyParams, pubKey, signature, signingInput);
+    header.alg === "ES256" ? { name: "ECDSA", hash: "SHA-256" } : { name: "Ed25519" };
+  const pubKey = await globalThis.crypto.subtle.importKey("jwk", header.jwk, importParams, false, [
+    "verify",
+  ]);
+  const valid = await globalThis.crypto.subtle.verify(
+    verifyParams,
+    pubKey,
+    signature,
+    signingInput,
+  );
   assert.equal(valid, true, `DPoP ${header.alg} signature must verify`);
   return { header, payload };
 }
@@ -72,7 +75,10 @@ describe("@groeponline/orchestra-sdk DPoP, writes, and RFC 9457 errors", () => {
       const pem = `-----BEGIN PRIVATE KEY-----\n${Buffer.from(pkcs8).toString("base64")}\n-----END PRIVATE KEY-----\n`;
       const imported = await importDPoPPrivateKeyPem(pem);
       assert.equal(imported.algorithm, alg);
-      assert.equal(await computeJwkThumbprint(imported.publicJwk), await computeJwkThumbprint(kp.publicJwk));
+      assert.equal(
+        await computeJwkThumbprint(imported.publicJwk),
+        await computeJwkThumbprint(kp.publicJwk),
+      );
 
       const proof = await signDPoPProof({
         keyPair: imported,
@@ -117,7 +123,9 @@ describe("@groeponline/orchestra-sdk DPoP, writes, and RFC 9457 errors", () => {
       }
       assert.equal(payload.nonce, "as-nonce-1");
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ access_token: "dpop-tok-ts-1", token_type: "DPoP", expires_in: 300 }));
+      res.end(
+        JSON.stringify({ access_token: "dpop-tok-ts-1", token_type: "DPoP", expires_in: 300 }),
+      );
     });
 
     let apiChallenged = false;
@@ -136,7 +144,14 @@ describe("@groeponline/orchestra-sdk DPoP, writes, and RFC 9457 errors", () => {
           "www-authenticate": 'DPoP error="use_dpop_nonce", algs="ES256 EdDSA"',
           "dpop-nonce": "res-nonce-99",
         });
-        res.end(JSON.stringify({ type: "about:blank", title: "Unauthorized", status: 401, code: "use_dpop_nonce" }));
+        res.end(
+          JSON.stringify({
+            type: "about:blank",
+            title: "Unauthorized",
+            status: 401,
+            code: "use_dpop_nonce",
+          }),
+        );
         return;
       }
 
@@ -210,31 +225,61 @@ describe("@groeponline/orchestra-sdk DPoP, writes, and RFC 9457 errors", () => {
         status: 401,
         expectedCode: "orchestra_auth_failed",
         headers: { "www-authenticate": 'DPoP error="invalid_token", algs="ES256 EdDSA"' },
-        problem: { type: "https://orchestra.example/problems/dpop-required", title: "Unauthorized", status: 401, detail: "DPoP proof required", code: "dpop_required" },
+        problem: {
+          type: "https://orchestra.example/problems/dpop-required",
+          title: "Unauthorized",
+          status: 401,
+          detail: "DPoP proof required",
+          code: "dpop_required",
+        },
       },
       {
         status: 403,
         expectedCode: "orchestra_forbidden",
         headers: {},
-        problem: { type: "https://orchestra.example/problems/forbidden", title: "Forbidden", status: 403, detail: "missing scope jobs:write", code: "insufficient_scope" },
+        problem: {
+          type: "https://orchestra.example/problems/forbidden",
+          title: "Forbidden",
+          status: 403,
+          detail: "missing scope jobs:write",
+          code: "insufficient_scope",
+        },
       },
       {
         status: 404,
         expectedCode: "orchestra_not_found",
         headers: {},
-        problem: { type: "https://orchestra.example/problems/not-found", title: "Not Found", status: 404, detail: "job not found", code: "not_found" },
+        problem: {
+          type: "https://orchestra.example/problems/not-found",
+          title: "Not Found",
+          status: 404,
+          detail: "job not found",
+          code: "not_found",
+        },
       },
       {
         status: 409,
         expectedCode: "orchestra_conflict",
         headers: {},
-        problem: { type: "https://orchestra.example/problems/conflict", title: "Conflict", status: 409, detail: "idempotency key reused with different payload", code: "ERR_IDEMPOTENCY_CONFLICT" },
+        problem: {
+          type: "https://orchestra.example/problems/conflict",
+          title: "Conflict",
+          status: 409,
+          detail: "idempotency key reused with different payload",
+          code: "ERR_IDEMPOTENCY_CONFLICT",
+        },
       },
       {
         status: 429,
         expectedCode: "orchestra_rate_limited",
         headers: { "retry-after": "15" },
-        problem: { type: "https://orchestra.example/problems/rate-limited", title: "Too Many Requests", status: 429, detail: "rate limit exceeded", code: "rate_limited" },
+        problem: {
+          type: "https://orchestra.example/problems/rate-limited",
+          title: "Too Many Requests",
+          status: 429,
+          detail: "rate limit exceeded",
+          code: "rate_limited",
+        },
       },
     ];
 
@@ -281,7 +326,9 @@ describe("@groeponline/orchestra-sdk DPoP, writes, and RFC 9457 errors", () => {
   });
 
   it("exposes generated descriptors and typed client methods for every OpenAPI operation in contract-lock.json", () => {
-    const lock = JSON.parse(readFileSync(new URL("../contract-lock.json", import.meta.url), "utf8"));
+    const lock = JSON.parse(
+      readFileSync(new URL("../contract-lock.json", import.meta.url), "utf8"),
+    );
     const client = createOrchestraClient({
       baseUrl: "http://127.0.0.1:18080",
       getAccessToken: async () => "tok-check",
@@ -291,7 +338,11 @@ describe("@groeponline/orchestra-sdk DPoP, writes, and RFC 9457 errors", () => {
     for (const op of lock.sdkOperations) {
       assert.ok(ORCHESTRA_OPERATIONS[op.operationId], `missing descriptor for ${op.operationId}`);
       const fnName = op.operationId[0].toLowerCase() + op.operationId.slice(1);
-      assert.equal(typeof client[fnName], "function", `missing client method ${fnName} for ${op.operationId}`);
+      assert.equal(
+        typeof client[fnName],
+        "function",
+        `missing client method ${fnName} for ${op.operationId}`,
+      );
     }
   });
 });

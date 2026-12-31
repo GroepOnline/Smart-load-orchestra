@@ -153,8 +153,12 @@ export async function parseErrorResponse(
   const code = mapStatusToErrorCode(response.status);
   const wwwAuthRaw = response.headers.get("www-authenticate") ?? undefined;
   const retryAfterRaw = response.headers.get("retry-after") ?? undefined;
-  const wwwAuthenticate = wwwAuthRaw ? redactAllValues(wwwAuthRaw, redactFn, token, dpopProof) : undefined;
-  const retryAfter = retryAfterRaw ? redactAllValues(retryAfterRaw, redactFn, token, dpopProof) : undefined;
+  const wwwAuthenticate = wwwAuthRaw
+    ? redactAllValues(wwwAuthRaw, redactFn, token, dpopProof)
+    : undefined;
+  const retryAfter = retryAfterRaw
+    ? redactAllValues(retryAfterRaw, redactFn, token, dpopProof)
+    : undefined;
 
   let problem: OrchestraProblemDetails | undefined;
   try {
@@ -165,10 +169,18 @@ export async function parseErrorResponse(
         const obj = parsed as OrchestraProblemDetails;
         problem = {
           ...obj,
-          ...(typeof obj.type === "string" ? { type: redactAllValues(obj.type, redactFn, token, dpopProof) } : {}),
-          ...(typeof obj.title === "string" ? { title: redactAllValues(obj.title, redactFn, token, dpopProof) } : {}),
-          ...(typeof obj.detail === "string" ? { detail: redactAllValues(obj.detail, redactFn, token, dpopProof) } : {}),
-          ...(typeof obj.code === "string" ? { code: redactAllValues(obj.code, redactFn, token, dpopProof) } : {}),
+          ...(typeof obj.type === "string"
+            ? { type: redactAllValues(obj.type, redactFn, token, dpopProof) }
+            : {}),
+          ...(typeof obj.title === "string"
+            ? { title: redactAllValues(obj.title, redactFn, token, dpopProof) }
+            : {}),
+          ...(typeof obj.detail === "string"
+            ? { detail: redactAllValues(obj.detail, redactFn, token, dpopProof) }
+            : {}),
+          ...(typeof obj.code === "string"
+            ? { code: redactAllValues(obj.code, redactFn, token, dpopProof) }
+            : {}),
         };
       }
     }

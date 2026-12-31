@@ -30,8 +30,8 @@ const textEncoder = new TextEncoder();
 
 export function base64UrlEncode(bytes: Uint8Array): string {
   let binary = "";
-  for (let i = 0; i < bytes.length; i += 1) {
-    binary += String.fromCharCode(bytes[i]!);
+  for (const byte of bytes) {
+    binary += String.fromCharCode(byte);
   }
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 }
@@ -49,8 +49,8 @@ function randomJtiHex(): string {
   const bytes = new Uint8Array(16);
   globalThis.crypto.getRandomValues(bytes);
   let out = "";
-  for (let i = 0; i < bytes.length; i += 1) {
-    out += bytes[i]!.toString(16).padStart(2, "0");
+  for (const byte of bytes) {
+    out += byte.toString(16).padStart(2, "0");
   }
   return out;
 }
@@ -68,13 +68,18 @@ function toPublicJwk(jwk: JsonWebKey, algorithm: DPoPAlgorithm): JsonWebKey {
   return { kty: "OKP", crv: "Ed25519", x: jwk.x, alg: "EdDSA" };
 }
 
-export async function generateDPoPKeyPair(algorithm: DPoPAlgorithm = "ES256"): Promise<DPoPKeyPair> {
+export async function generateDPoPKeyPair(
+  algorithm: DPoPAlgorithm = "ES256",
+): Promise<DPoPKeyPair> {
   const subtle = globalThis.crypto.subtle;
   const genParams =
     algorithm === "ES256"
       ? ({ name: "ECDSA", namedCurve: "P-256" } as EcKeyGenParams)
       : ({ name: "Ed25519" } as AlgorithmIdentifier);
-  const generated = (await subtle.generateKey(genParams, true, ["sign", "verify"])) as CryptoKeyPair;
+  const generated = (await subtle.generateKey(genParams, true, [
+    "sign",
+    "verify",
+  ])) as CryptoKeyPair;
   const exported = await subtle.exportKey("jwk", generated.publicKey);
   return {
     algorithm,
@@ -85,14 +90,17 @@ export async function generateDPoPKeyPair(algorithm: DPoPAlgorithm = "ES256"): P
 
 function parsePkcs8Pem(pem: string): Uint8Array {
   const match = pem.match(/-----BEGIN PRIVATE KEY-----([\s\S]+?)-----END PRIVATE KEY-----/);
-  if (!match || !match[1]) {
+  if (!match?.[1]) {
     throw new Error("dpop: private key must be PKCS#8 PEM (BEGIN PRIVATE KEY)");
   }
   const b64 = match[1].replace(/\s+/g, "");
   return base64Decode(b64);
 }
 
-async function importWithAlgorithm(pkcs8: Uint8Array, algorithm: DPoPAlgorithm): Promise<DPoPKeyPair> {
+async function importWithAlgorithm(
+  pkcs8: Uint8Array,
+  algorithm: DPoPAlgorithm,
+): Promise<DPoPKeyPair> {
   const subtle = globalThis.crypto.subtle;
   const importParams =
     algorithm === "ES256"
@@ -133,7 +141,8 @@ export function normalizeDPoPHTU(rawUrl: string): string {
     host = `[${host}]`;
   }
   const port = parsed.port;
-  const isDefaultPort = (scheme === "https:" && port === "443") || (scheme === "http:" && port === "80");
+  const isDefaultPort =
+    (scheme === "https:" && port === "443") || (scheme === "http:" && port === "80");
   const authority = port && !isDefaultPort ? `${host}:${port}` : host;
   const pathname = parsed.pathname || "/";
   return `${scheme}//${authority}${pathname}`;

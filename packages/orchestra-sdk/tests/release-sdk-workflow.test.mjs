@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -40,7 +39,7 @@ function extractStepRun(workflowText, stepName) {
     if (leading < indent) break;
     body.push(line.slice(indent));
   }
-  return body.join("\n") + "\n";
+  return `${body.join("\n")}\n`;
 }
 
 function parseGithubOutputs(filePath) {
@@ -70,7 +69,10 @@ function createFakeWorkspace(tmpRoot, sdkVariantComment) {
     },
   });
   const indexPath = path.join(pkgDest, "src", "index.ts");
-  fs.appendFileSync(indexPath, `\nexport const __testVariant = ${JSON.stringify(sdkVariantComment)};\n`);
+  fs.appendFileSync(
+    indexPath,
+    `\nexport const __testVariant = ${JSON.stringify(sdkVariantComment)};\n`,
+  );
   return workDir;
 }
 
@@ -157,7 +159,15 @@ const gateScript = extractStepRun(workflowText, "Verify immutable release tag an
 const stageScript = extractStepRun(workflowText, "Stage and pack @groeponline/orchestra-sdk");
 const publishScript = extractStepRun(workflowText, "Publish @groeponline/orchestra-sdk tarball");
 
-function runReleaseGate({ tag, sourceSha, headSha = sourceSha, tagSha = sourceSha, draft = false, prerelease, releaseTagName = tag }) {
+function runReleaseGate({
+  tag,
+  sourceSha,
+  headSha = sourceSha,
+  tagSha = sourceSha,
+  draft = false,
+  prerelease,
+  releaseTagName = tag,
+}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "slo-gate-"));
   try {
     const binDir = path.join(tmp, "bin");
@@ -200,13 +210,26 @@ process.exit(99);
       },
       encoding: "utf8",
     });
-    return { status: res.status, stdout: res.stdout, stderr: res.stderr, outputs: parseGithubOutputs(outFile) };
+    return {
+      status: res.status,
+      stdout: res.stdout,
+      stderr: res.stderr,
+      outputs: parseGithubOutputs(outFile),
+    };
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 }
 
-function runStageAndPublish({ workDir, binDir, runnerTemp, releaseTag, releaseVersion, npmDistTag, extraEnv = {} }) {
+function runStageAndPublish({
+  workDir,
+  binDir,
+  runnerTemp,
+  releaseTag,
+  releaseVersion,
+  npmDistTag,
+  extraEnv = {},
+}) {
   const stageOutFile = path.join(runnerTemp, "stage-output.txt");
   fs.rmSync(stageOutFile, { force: true });
   const baseEnv = {
@@ -268,11 +291,23 @@ test("release-sdks.yml release-gate enforces tag, SHA, and prerelease invariants
     npm_dist_tag: "latest",
   });
 
-  assert.notEqual(runReleaseGate({ tag: "v0.51.2-m4", sourceSha: sha, prerelease: false }).status, 0);
+  assert.notEqual(
+    runReleaseGate({ tag: "v0.51.2-m4", sourceSha: sha, prerelease: false }).status,
+    0,
+  );
   assert.notEqual(runReleaseGate({ tag: "v0.51.3", sourceSha: sha, prerelease: true }).status, 0);
-  assert.notEqual(runReleaseGate({ tag: "v0.51.3", sourceSha: sha, tagSha: shaOther, prerelease: false }).status, 0);
-  assert.notEqual(runReleaseGate({ tag: "v0.51.3", sourceSha: sha, draft: true, prerelease: false }).status, 0);
-  assert.notEqual(runReleaseGate({ tag: "v0.51.3-rc1", sourceSha: sha, prerelease: true }).status, 0);
+  assert.notEqual(
+    runReleaseGate({ tag: "v0.51.3", sourceSha: sha, tagSha: shaOther, prerelease: false }).status,
+    0,
+  );
+  assert.notEqual(
+    runReleaseGate({ tag: "v0.51.3", sourceSha: sha, draft: true, prerelease: false }).status,
+    0,
+  );
+  assert.notEqual(
+    runReleaseGate({ tag: "v0.51.3-rc1", sourceSha: sha, prerelease: true }).status,
+    0,
+  );
 });
 
 test("release-sdks.yml publishes distinct consecutive milestones, stable after milestone, idempotent retry, and rejects mutated bytes", () => {
@@ -302,7 +337,11 @@ test("release-sdks.yml publishes distinct consecutive milestones, stable after m
     assert.equal(r1.stageOutputs.orchestra_sdk_version, "0.51.2-m4");
     assert.equal(r1.pubRes.status, 0, r1.pubRes.stderr);
     // Checked-in manifest in workOld must remain untouched at 0.1.0 (isolated staging).
-    assert.equal(JSON.parse(fs.readFileSync(path.join(workOld, "packages/orchestra-sdk/package.json"), "utf8")).version, "0.1.0");
+    assert.equal(
+      JSON.parse(fs.readFileSync(path.join(workOld, "packages/orchestra-sdk/package.json"), "utf8"))
+        .version,
+      "0.1.0",
+    );
 
     // 2. Consecutive milestone release v0.51.3-m4 + changed SDK src -> distinct version @0.51.3-m4 published to milestone
     const r2 = runStageAndPublish({
@@ -319,7 +358,11 @@ test("release-sdks.yml publishes distinct consecutive milestones, stable after m
 
     let reg = JSON.parse(fs.readFileSync(registryFile, "utf8"));
     assert.equal(reg.distTags.milestone, "0.51.3-m4");
-    assert.equal(reg.distTags.latest, undefined, "milestone releases must never touch latest dist-tag");
+    assert.equal(
+      reg.distTags.latest,
+      undefined,
+      "milestone releases must never touch latest dist-tag",
+    );
     assert.notEqual(
       reg.versions["@groeponline/orchestra-sdk@0.51.2-m4"].dist.integrity,
       reg.versions["@groeponline/orchestra-sdk@0.51.3-m4"].dist.integrity,

@@ -1,43 +1,80 @@
 import {
-  computeAccessTokenHash,
-  computeJwkThumbprint,
-  generateDPoPKeyPair,
-  importDPoPPrivateKeyPem,
+  appendQueryParams,
+  DEFAULT_ORCHESTRA_MAX_BYTES,
+  DEFAULT_ORCHESTRA_TIMEOUT_MS,
+  isValidTimeout,
+  type OrchestraAccessTokenProvider,
+  parseBaseOrigin,
+  resolveToken,
+  TOKEN_PATTERN,
+} from "./client-helpers.js";
+import {
+  type DPoPKeyPair,
   normalizeDPoPHTU,
+  type OrchestraDPoPConfig,
   parseDPoPNonceChallenge,
   signDPoPProof,
-  type DPoPAlgorithm,
-  type DPoPKeyPair,
-  type OrchestraDPoPConfig,
-  type OrchestraDPoPProofInput,
-  type SignDPoPProofOptions,
 } from "./dpop.js";
-import {
-  normalizeMutationMethod,
-  resolveMutationIdempotencyKey,
-  resolveMutationPath,
-  type OrchestraMutationMethod,
-  type OrchestraMutationOptions,
-} from "./mutate.js";
 import {
   OrchestraClientError,
   parseErrorResponse,
   readBoundedBytes,
   redactAllValues,
-  redactBearerToken,
+} from "./errors.js";
+import {
+  createGeneratedOperations,
+  interpolatePath,
+  ORCHESTRA_OPERATIONS,
+  type OrchestraCollectionResponse,
+  type OrchestraGeneratedOperations,
+  type OrchestraJsonResult,
+  type OrchestraOperationDescriptor,
+  type OrchestraOperationId,
+  type OrchestraRequestOptions,
+  type OrchestraWriteOptions,
+} from "./generated.js";
+import {
+  normalizeMutationMethod,
+  type OrchestraMutationMethod,
+  type OrchestraMutationOptions,
+  resolveMutationIdempotencyKey,
+  resolveMutationPath,
+} from "./mutate.js";
+
+export {
+  DEFAULT_ORCHESTRA_MAX_BYTES,
+  DEFAULT_ORCHESTRA_TIMEOUT_MS,
+  type OrchestraAccessTokenProvider,
+} from "./client-helpers.js";
+
+export {
+  computeAccessTokenHash,
+  computeJwkThumbprint,
+  type DPoPAlgorithm,
+  type DPoPKeyPair,
+  generateDPoPKeyPair,
+  importDPoPPrivateKeyPem,
+  normalizeDPoPHTU,
+  type OrchestraDPoPConfig,
+  type OrchestraDPoPProofInput,
+  parseDPoPNonceChallenge,
+  type SignDPoPProofOptions,
+  signDPoPProof,
+} from "./dpop.js";
+export {
+  OrchestraClientError,
   type OrchestraClientErrorOptions,
   type OrchestraErrorCode,
   type OrchestraProblemDetails,
+  redactBearerToken,
 } from "./errors.js";
-import {
+export {
   CONTROL_OPERATIONS,
+  interpolatePath,
   NODE_OPERATIONS,
   ORCHESTRA_CONTRACT_DIGESTS,
   ORCHESTRA_OPERATIONS,
   ORCHESTRA_PATHS,
-  TELEMETRY_OPERATIONS,
-  createGeneratedOperations,
-  interpolatePath,
   type OrchestraCollectionResponse,
   type OrchestraControlOperations,
   type OrchestraGeneratedOperations,
@@ -49,80 +86,16 @@ import {
   type OrchestraRequestOptions,
   type OrchestraTelemetryOperations,
   type OrchestraWriteOptions,
+  TELEMETRY_OPERATIONS,
 } from "./generated.js";
-import {
+export type { OrchestraMutationMethod, OrchestraMutationOptions } from "./mutate.js";
+export {
   createOAuthTokenProvider,
   type OAuthAuthMethod,
   type OAuthClientSecretAuthMethod,
   type OAuthTokenProviderOptions,
   type OrchestraOAuthTokenProvider,
 } from "./oauth.js";
-
-export {
-  CONTROL_OPERATIONS,
-  NODE_OPERATIONS,
-  ORCHESTRA_CONTRACT_DIGESTS,
-  ORCHESTRA_OPERATIONS,
-  ORCHESTRA_PATHS,
-  OrchestraClientError,
-  TELEMETRY_OPERATIONS,
-  computeAccessTokenHash,
-  computeJwkThumbprint,
-  createOAuthTokenProvider,
-  generateDPoPKeyPair,
-  importDPoPPrivateKeyPem,
-  interpolatePath,
-  normalizeDPoPHTU,
-  parseDPoPNonceChallenge,
-  redactBearerToken,
-  signDPoPProof,
-  type DPoPAlgorithm,
-  type DPoPKeyPair,
-  type OAuthAuthMethod,
-  type OAuthClientSecretAuthMethod,
-  type OAuthTokenProviderOptions,
-  type OrchestraClientErrorOptions,
-  type OrchestraCollectionResponse,
-  type OrchestraControlOperations,
-  type OrchestraDPoPConfig,
-  type OrchestraDPoPProofInput,
-  type OrchestraErrorCode,
-  type OrchestraGeneratedOperations,
-  type OrchestraHttpMethod,
-  type OrchestraJsonResult,
-  type OrchestraMutationMethod,
-  type OrchestraMutationOptions,
-  type OrchestraNodeOperations,
-  type OrchestraOAuthTokenProvider,
-  type OrchestraOperationDescriptor,
-  type OrchestraOperationId,
-  type OrchestraProblemDetails,
-  type OrchestraRequestOptions,
-  type OrchestraTelemetryOperations,
-  type OrchestraWriteOptions,
-  type SignDPoPProofOptions,
-};
-
-export const DEFAULT_ORCHESTRA_TIMEOUT_MS = 8000;
-export const DEFAULT_ORCHESTRA_MAX_BYTES = 1024 * 1024;
-const TOKEN_PATTERN = /^[\x21-\x7e]{1,8192}$/;
-
-export type OrchestraAccessTokenProvider = ((
-  params?: Record<string, unknown>,
-) => Promise<unknown> | unknown) & {
-  invalidate?: (
-    params?: Record<string, unknown>,
-    rejectedToken?: string,
-  ) => Promise<unknown> | unknown;
-  getTokenType?: () => string;
-  signDPoPProof?: (
-    method: string,
-    url: string,
-    accessToken: string,
-    nonce?: string,
-  ) => Promise<string | undefined>;
-  redact?: (text: string) => string;
-};
 
 export interface OrchestraClientOptions {
   baseUrl?: string;
@@ -154,72 +127,18 @@ export interface OrchestraClient extends OrchestraGeneratedOperations {
     params?: Record<string, string>,
     options?: OrchestraWriteOptions,
   ): Promise<OrchestraJsonResult<T>>;
-  listPools(options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<OrchestraCollectionResponse>>;
-  listSystems(options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<OrchestraCollectionResponse>>;
-  listJobs(options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<OrchestraCollectionResponse>>;
-  listSchedules(options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<OrchestraCollectionResponse>>;
-}
-
-function isLoopbackHost(hostname: string): boolean {
-  const normalized = hostname.replace(/^\[|\]$/g, "").toLowerCase();
-  return normalized === "localhost" || normalized === "127.0.0.1" || normalized === "::1";
-}
-
-function parseBaseOrigin(baseUrl: unknown, allowLoopbackHttp: boolean): URL {
-  if (typeof baseUrl !== "string" || baseUrl.trim().length === 0) {
-    throw new OrchestraClientError("orchestra_invalid_endpoint", 503);
-  }
-  let parsed: URL;
-  try {
-    parsed = new URL(baseUrl);
-  } catch {
-    throw new OrchestraClientError("orchestra_invalid_endpoint", 503);
-  }
-  if (parsed.username || parsed.password || parsed.search || parsed.hash) {
-    throw new OrchestraClientError("orchestra_invalid_endpoint", 503);
-  }
-  if (parsed.pathname !== "/" && parsed.pathname !== "") {
-    throw new OrchestraClientError("orchestra_invalid_endpoint", 503);
-  }
-  const isHttps = parsed.protocol === "https:";
-  const isAllowedHttp =
-    allowLoopbackHttp && parsed.protocol === "http:" && isLoopbackHost(parsed.hostname);
-  if (!isHttps && !isAllowedHttp) {
-    throw new OrchestraClientError("orchestra_invalid_endpoint", 503);
-  }
-  return parsed;
-}
-
-function isValidTimeout(value: unknown, maxTimeoutMs: number): value is number {
-  return Number.isInteger(value) && (value as number) >= 1 && (value as number) <= maxTimeoutMs;
-}
-
-function appendQueryParams(
-  path: string,
-  query?: Record<string, string | number | boolean | undefined>,
-): string {
-  if (!query) return path;
-  const search = new URLSearchParams();
-  for (const [k, v] of Object.entries(query)) {
-    if (v !== undefined) search.set(k, String(v));
-  }
-  const qs = search.toString();
-  if (!qs) return path;
-  return path.includes("?") ? `${path}&${qs}` : `${path}?${qs}`;
-}
-
-async function resolveToken(provider: OrchestraAccessTokenProvider): Promise<string> {
-  let token: unknown;
-  try {
-    token = await provider({});
-  } catch (error) {
-    if (error instanceof OrchestraClientError) throw error;
-    throw new OrchestraClientError("orchestra_credential_unavailable", 503);
-  }
-  if (typeof token !== "string" || !TOKEN_PATTERN.test(token)) {
-    throw new OrchestraClientError("orchestra_credential_unavailable", 503);
-  }
-  return token;
+  listPools(
+    options?: OrchestraRequestOptions,
+  ): Promise<OrchestraJsonResult<OrchestraCollectionResponse>>;
+  listSystems(
+    options?: OrchestraRequestOptions,
+  ): Promise<OrchestraJsonResult<OrchestraCollectionResponse>>;
+  listJobs(
+    options?: OrchestraRequestOptions,
+  ): Promise<OrchestraJsonResult<OrchestraCollectionResponse>>;
+  listSchedules(
+    options?: OrchestraRequestOptions,
+  ): Promise<OrchestraJsonResult<OrchestraCollectionResponse>>;
 }
 
 export function createOrchestraClient(options: OrchestraClientOptions = {}): OrchestraClient {
@@ -240,6 +159,7 @@ export function createOrchestraClient(options: OrchestraClientOptions = {}): Orc
   if (typeof getAccessToken !== "function") {
     throw new OrchestraClientError("orchestra_credential_unavailable", 503);
   }
+  const tokenProvider = getAccessToken;
   if (dpop !== undefined && typeof dpop.signProof !== "function") {
     throw new OrchestraClientError("orchestra_credential_unavailable", 503);
   }
@@ -262,7 +182,13 @@ export function createOrchestraClient(options: OrchestraClientOptions = {}): Orc
   ): Promise<{ authorization: string; dpopProof?: string }> {
     const nonce = explicitNonce ?? resourceDPoPNonce;
     if (dpopKey) {
-      const proof = await signDPoPProof({ keyPair: dpopKey, method, url: fullUrl, accessToken: token, nonce });
+      const proof = await signDPoPProof({
+        keyPair: dpopKey,
+        method,
+        url: fullUrl,
+        accessToken: token,
+        nonce,
+      });
       return { authorization: `DPoP ${token}`, dpopProof: proof };
     }
     if (dpop) {
@@ -276,7 +202,10 @@ export function createOrchestraClient(options: OrchestraClientOptions = {}): Orc
         });
       } catch (error) {
         if (error instanceof OrchestraClientError) throw error;
-        const msg = error instanceof Error ? redactAllValues(error.message, getAccessToken?.redact, token) : "orchestra_credential_unavailable";
+        const msg =
+          error instanceof Error
+            ? redactAllValues(error.message, getAccessToken?.redact, token)
+            : "orchestra_credential_unavailable";
         throw new OrchestraClientError("orchestra_credential_unavailable", 503, msg);
       }
       if (typeof proof !== "string" || !TOKEN_PATTERN.test(proof)) {
@@ -284,9 +213,9 @@ export function createOrchestraClient(options: OrchestraClientOptions = {}): Orc
       }
       return { authorization: `DPoP ${token}`, dpopProof: proof };
     }
-    const tokenType = getAccessToken!.getTokenType?.();
-    if (tokenType && tokenType.toLowerCase() === "dpop" && getAccessToken!.signDPoPProof) {
-      const proof = await getAccessToken!.signDPoPProof(method, fullUrl, token, nonce);
+    const tokenType = tokenProvider.getTokenType?.();
+    if (tokenType && tokenType.toLowerCase() === "dpop" && tokenProvider.signDPoPProof) {
+      const proof = await tokenProvider.signDPoPProof(method, fullUrl, token, nonce);
       if (proof) {
         return { authorization: `DPoP ${token}`, dpopProof: proof };
       }
@@ -318,7 +247,11 @@ export function createOrchestraClient(options: OrchestraClientOptions = {}): Orc
         ...(reqOptions?.headers ?? {}),
       };
       if (dpopProof) headers.dpop = dpopProof;
-      if (reqOptions?.idempotencyKey && !headers["idempotency-key"] && !headers["Idempotency-Key"]) {
+      if (
+        reqOptions?.idempotencyKey &&
+        !headers["idempotency-key"] &&
+        !headers["Idempotency-Key"]
+      ) {
         headers["idempotency-key"] = reqOptions.idempotencyKey;
       }
       if (reqOptions?.ifMatch && !headers["if-match"] && !headers["If-Match"]) {
@@ -357,7 +290,7 @@ export function createOrchestraClient(options: OrchestraClientOptions = {}): Orc
       }
 
       if (!response.ok) {
-        throw await parseErrorResponse(response, maxBytes, getAccessToken!.redact, token, dpopProof);
+        throw await parseErrorResponse(response, maxBytes, tokenProvider.redact, token, dpopProof);
       }
       if (response.status === 204) {
         return { data: undefined as T };
@@ -405,7 +338,11 @@ export function createOrchestraClient(options: OrchestraClientOptions = {}): Orc
         reqOptions,
       });
       if ("nextNonce" in retried) {
-        throw new OrchestraClientError("orchestra_auth_failed", 401, "DPoP nonce challenge repeated");
+        throw new OrchestraClientError(
+          "orchestra_auth_failed",
+          401,
+          "DPoP nonce challenge repeated",
+        );
       }
       return retried.data;
     }
@@ -421,15 +358,27 @@ export function createOrchestraClient(options: OrchestraClientOptions = {}): Orc
     if (!isValidTimeout(effectiveTimeout, maxTimeoutMs)) {
       throw new OrchestraClientError("orchestra_invalid_endpoint", 503);
     }
-    let token = await resolveToken(getAccessToken!);
+    let token = await resolveToken(tokenProvider);
     try {
-      const data = await requestWithNonceRetry<T>(method, path, token, effectiveTimeout, reqOptions);
+      const data = await requestWithNonceRetry<T>(
+        method,
+        path,
+        token,
+        effectiveTimeout,
+        reqOptions,
+      );
       return { data, token };
     } catch (error) {
       if (error instanceof OrchestraClientError && error.code === "orchestra_auth_failed") {
-        await getAccessToken!.invalidate?.({}, token);
-        token = await resolveToken(getAccessToken!);
-        const data = await requestWithNonceRetry<T>(method, path, token, effectiveTimeout, reqOptions);
+        await tokenProvider.invalidate?.({}, token);
+        token = await resolveToken(tokenProvider);
+        const data = await requestWithNonceRetry<T>(
+          method,
+          path,
+          token,
+          effectiveTimeout,
+          reqOptions,
+        );
         return { data, token };
       }
       throw error;
