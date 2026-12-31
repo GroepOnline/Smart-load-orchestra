@@ -125,6 +125,7 @@ func cloneJobForRetry(source domain.Job, idempotencyKey string) domain.Job {
 		State:          domain.JobQueued,
 		RetryOfJobID:   &sourceID,
 		Impact:         source.Impact,
+		TriggerContext: source.TriggerContext.Clone(),
 	}
 	if len(source.DependsOn) > 0 {
 		cloned.DependsOn = cloneJobDependencies(source.DependsOn)

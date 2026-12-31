@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/retention"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
@@ -20,9 +21,11 @@ import (
 // a shared derived context so shutdown can cancel and await all workers within
 // a bounded drain deadline.
 type backgroundWorkerGroup struct {
-	ctx    context.Context
-	cancel context.CancelFunc
-	wg     sync.WaitGroup
+	ctx     context.Context
+	cancel  context.CancelFunc
+	wg      sync.WaitGroup
+	logger  *slog.Logger
+	tracker *observability.ErrorTracker
 
 	mu     sync.Mutex
 	closed bool
@@ -42,7 +45,16 @@ func newBackgroundWorkerGroup(parent context.Context) *backgroundWorkerGroup {
 	}
 }
 
-// Go starts fn in a tracked goroutine using the group's derived context.
+func (g *backgroundWorkerGroup) setObservability(logger *slog.Logger, tracker *observability.ErrorTracker) {
+	if g == nil {
+		return
+	}
+	g.logger = logger
+	g.tracker = tracker
+}
+
+// Go starts fn in a tracked goroutine using the group's derived context,
+// wrapped with Sentry hub scoping and panic recovery.
 func (g *backgroundWorkerGroup) Go(name string, fn func(context.Context)) {
 	if g == nil || fn == nil {
 		return
@@ -68,7 +80,7 @@ func (g *backgroundWorkerGroup) Go(name string, fn func(context.Context)) {
 			g.mu.Unlock()
 			g.wg.Done()
 		}()
-		fn(g.ctx)
+		observability.RunWorker(g.ctx, g.tracker, g.logger, workerName, fn)
 	}()
 }
 
@@ -142,22 +154,29 @@ func shutdownWorkerGroup(drain context.Context, g *backgroundWorkerGroup, logger
 		if logger != nil {
 			logger.Error("background worker shutdown failed", "error", err, "active_workers", g.activeWorkerNames())
 		}
+		if g != nil && g.tracker != nil {
+			errCtx, _ := g.tracker.ContextWithWorkerHub(drain, "background_worker_shutdown")
+			observability.AddBreadcrumb(errCtx, "worker", "background worker shutdown timed out", map[string]any{"active_workers": g.activeWorkerNames()})
+			observability.CaptureError(errCtx, err)
+		}
 		return errors.Join(prevErr, err)
 	}
 	return prevErr
 }
 
-func startLegacyMigrationWorker(ctx context.Context, cfg controlPlaneFile, pin redisstore.SlotClientProvider, logger *slog.Logger) (*legacyWorkflowConcurrencyMigration, *backgroundWorkerGroup) {
+func startLegacyMigrationWorker(ctx context.Context, cfg controlPlaneFile, pin redisstore.SlotClientProvider, logger *slog.Logger, tracker *observability.ErrorTracker) (*legacyWorkflowConcurrencyMigration, *backgroundWorkerGroup) {
 	migration := &legacyWorkflowConcurrencyMigration{}
 	workers := newBackgroundWorkerGroup(ctx)
+	workers.setObservability(logger, tracker)
 	workers.Go("legacy_workflow_concurrency_migration", func(workerCtx context.Context) {
 		migration.run(workerCtx, cfg, pin, logger)
 	})
 	return migration, workers
 }
 
-func startServeMaintenanceWorkers(ctx context.Context, logger *slog.Logger, handlers planeHandlers) *backgroundWorkerGroup {
+func startServeMaintenanceWorkers(ctx context.Context, logger *slog.Logger, tracker *observability.ErrorTracker, handlers planeHandlers) *backgroundWorkerGroup {
 	workers := newBackgroundWorkerGroup(ctx)
+	workers.setObservability(logger, tracker)
 	var migCheck func() error
 	if handlers.controlMigration != nil {
 		migCheck = handlers.controlMigration.incompleteErr

@@ -410,7 +410,7 @@ func TestEarlyStartupFailureDrainsLegacyMigrationBeforeValkeyClose(t *testing.T)
 
 	runLike := func(ctx context.Context) (runErr error) {
 		defer func() { valkeyClosed.Store(true) }()
-		_, migrationWorkers := startLegacyMigrationWorker(ctx, controlCfg, pin, logger)
+		_, migrationWorkers := startLegacyMigrationWorker(ctx, controlCfg, pin, logger, nil)
 		defer migrationWorkers.shutdownWithDrain(ctx, time.Second, logger, &runErr)
 
 		select {

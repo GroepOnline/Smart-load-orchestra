@@ -277,7 +277,8 @@ func (s *schedulerService) fireScheduleInstance(
 		}
 	}
 
-	singleJobID, jobIDs, err := s.svc.admitWorkflowOrJob(ctx, sched.JobTemplate, sched.WorkflowTemplate, idemKey, dryRun)
+	triggerCtx := buildScheduleTriggerContext(sched, scheduledAt)
+	singleJobID, jobIDs, err := s.svc.admitWorkflowOrJobWithTrigger(ctx, sched.JobTemplate, sched.WorkflowTemplate, idemKey, dryRun, triggerCtx, nil)
 	if err != nil {
 		return scheduleFireOutcome{}, err
 	}

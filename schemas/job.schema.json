@@ -747,6 +747,90 @@
         "unknown_changes"
       ],
       "additionalProperties": false
+    },
+    "trigger_context": {
+      "type": "object",
+      "description": "Optional immutable trigger provenance metadata recorded when this job was admitted by an EventTrigger or Schedule.",
+      "properties": {
+        "source": {
+          "type": "string",
+          "enum": [
+            "webhook",
+            "internal_event",
+            "schedule"
+          ]
+        },
+        "trigger_id": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^trg_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+        },
+        "schedule_id": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^sch_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+        },
+        "event_id": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "event_type": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "raw_source": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "subject": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "hop_depth": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 8
+        },
+        "labels": {
+          "type": "object",
+          "maxProperties": 32,
+          "propertyNames": {
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "additionalProperties": {
+            "type": "string",
+            "maxLength": 512
+          }
+        },
+        "bindings": {
+          "type": "object",
+          "properties": {
+            "expose_core_fields": {
+              "type": "boolean"
+            },
+            "allowed_labels": {
+              "type": "array",
+              "maxItems": 32,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [

@@ -42,6 +42,9 @@ func (j *Job) validateApprovalGate() error {
 	if err := j.validateDependsOn(); err != nil {
 		return err
 	}
+	if err := j.TriggerContext.Validate(kind, "trigger_context"); err != nil {
+		return err
+	}
 	switch j.State {
 	case JobQueued, JobAwaitingApproval, JobSucceeded, JobCancelled:
 		return nil

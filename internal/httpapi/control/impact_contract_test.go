@@ -118,6 +118,7 @@ func TestJobAdmissionMatchesClientOwnedJobContract(t *testing.T) {
 		"latest_attempt_id": true, "matrix_group_id": true,
 		"fail_fast": true, "max_parallel": true,
 		"attempt_count": true, "next_retry_at": true,
+		"trigger_context": true,
 	}
 	for name := range admission.Properties {
 		if serverOwned[name] {
