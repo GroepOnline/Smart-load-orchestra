@@ -11,6 +11,98 @@ import (
 	"strings"
 )
 
+// NewCreateJobRequestWithBody constructs an http.Request for the CreateJob method, with any body, and a specified content type
+func NewCreateJobRequestWithBody(server string, params *CreateJobParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/control/jobs"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.DryRun != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "dry_run", *params.DryRun, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.ExpectedDispatchMode != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "expected_dispatch_mode", *params.ExpectedDispatchMode, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("Idempotency-Key", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewCreateJobBatchRequest calls the generic CreateJobBatch builder with application/json body
+func NewCreateJobBatchRequest(server string, params *CreateJobBatchParams, body CreateJobBatchJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateJobBatchRequestWithBody(server, params, "application/json", bodyReader)
+}
+
 // NewCreateJobBatchRequestWithBody constructs an http.Request for the CreateJobBatch method, with any body, and a specified content type
 func NewCreateJobBatchRequestWithBody(server string, params *CreateJobBatchParams, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
@@ -4935,8 +5027,19 @@ func NewApproveSystemRequest(server string, id string, params *ApproveSystemPara
 	return req, nil
 }
 
-// NewDrainSystemRequest constructs an http.Request for the DrainSystem method
-func NewDrainSystemRequest(server string, id string, params *DrainSystemParams) (*http.Request, error) {
+// NewDrainSystemRequest calls the generic DrainSystem builder with application/json body
+func NewDrainSystemRequest(server string, id string, params *DrainSystemParams, body DrainSystemJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewDrainSystemRequestWithBody(server, id, params, "application/json", bodyReader)
+}
+
+// NewDrainSystemRequestWithBody constructs an http.Request for the DrainSystem method, with any body, and a specified content type
+func NewDrainSystemRequestWithBody(server string, id string, params *DrainSystemParams, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -4961,10 +5064,12 @@ func NewDrainSystemRequest(server string, id string, params *DrainSystemParams) 
 		return nil, err
 	}
 
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
 	if err != nil {
 		return nil, err
 	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	if params != nil {
 
@@ -4982,8 +5087,19 @@ func NewDrainSystemRequest(server string, id string, params *DrainSystemParams) 
 	return req, nil
 }
 
-// NewPauseSystemRequest constructs an http.Request for the PauseSystem method
-func NewPauseSystemRequest(server string, id string, params *PauseSystemParams) (*http.Request, error) {
+// NewPauseSystemRequest calls the generic PauseSystem builder with application/json body
+func NewPauseSystemRequest(server string, id string, params *PauseSystemParams, body PauseSystemJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPauseSystemRequestWithBody(server, id, params, "application/json", bodyReader)
+}
+
+// NewPauseSystemRequestWithBody constructs an http.Request for the PauseSystem method, with any body, and a specified content type
+func NewPauseSystemRequestWithBody(server string, id string, params *PauseSystemParams, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -5008,10 +5124,12 @@ func NewPauseSystemRequest(server string, id string, params *PauseSystemParams) 
 		return nil, err
 	}
 
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
 	if err != nil {
 		return nil, err
 	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	if params != nil {
 
@@ -7151,23 +7269,41 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/control/systems/{id}/approve (the `ApproveSystem` operationId).
 	ApproveSystemWithResponse(ctx context.Context, id string, params *ApproveSystemParams, reqEditors ...RequestEditorFn) (*ApproveSystemResponse, error)
 
+	// DrainSystemWithBodyWithResponse Drain System
+	//
+	// Drain System.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/control/systems/{id}/drain (the `DrainSystem` operationId).
+	DrainSystemWithBodyWithResponse(ctx context.Context, id string, params *DrainSystemParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DrainSystemResponse, error)
+
 	// DrainSystemWithResponse Drain System
 	//
 	// Drain System.
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/control/systems/{id}/drain (the `DrainSystem` operationId).
-	DrainSystemWithResponse(ctx context.Context, id string, params *DrainSystemParams, reqEditors ...RequestEditorFn) (*DrainSystemResponse, error)
+	DrainSystemWithResponse(ctx context.Context, id string, params *DrainSystemParams, body DrainSystemJSONRequestBody, reqEditors ...RequestEditorFn) (*DrainSystemResponse, error)
+
+	// PauseSystemWithBodyWithResponse Pause System
+	//
+	// Pause System.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/control/systems/{id}/pause (the `PauseSystem` operationId).
+	PauseSystemWithBodyWithResponse(ctx context.Context, id string, params *PauseSystemParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PauseSystemResponse, error)
 
 	// PauseSystemWithResponse Pause System
 	//
 	// Pause System.
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/control/systems/{id}/pause (the `PauseSystem` operationId).
-	PauseSystemWithResponse(ctx context.Context, id string, params *PauseSystemParams, reqEditors ...RequestEditorFn) (*PauseSystemResponse, error)
+	PauseSystemWithResponse(ctx context.Context, id string, params *PauseSystemParams, body PauseSystemJSONRequestBody, reqEditors ...RequestEditorFn) (*PauseSystemResponse, error)
 
 	// GetSystemPricingWithResponse Get System Pricing
 	//
@@ -12230,141 +12366,4 @@ func (r RollbackILBPolicyResponse) GetApplicationproblemJSON428() *PreconditionR
 // GetApplicationproblemJSON503 returns the response for an HTTP 503 `application/problem+json` response
 func (r RollbackILBPolicyResponse) GetApplicationproblemJSON503() *IntrospectionUnavailable {
 	return r.ApplicationproblemJSON503
-}
-
-// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
-func (r RollbackILBPolicyResponse) GetApplicationproblemJSONDefault() *UnexpectedError {
-	return r.ApplicationproblemJSONDefault
-}
-
-// GetBody returns the raw response body bytes
-func (r RollbackILBPolicyResponse) GetBody() []byte {
-	return r.Body
-}
-
-// Status returns HTTPResponse.Status
-func (r RollbackILBPolicyResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r RollbackILBPolicyResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r RollbackILBPolicyResponse) ContentType() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Header.Get("Content-Type")
-	}
-	return ""
-}
-
-// StageShadowILBPolicyResponse200Headers the declared response headers of an HTTP 200 response for StageShadowILBPolicy
-type StageShadowILBPolicyResponse200Headers struct {
-	ETag *string
-}
-
-type StageShadowILBPolicyResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	// JSON200 the response for an HTTP 200 `application/json` response
-	JSON200 *ILBPolicyStatus
-	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
-	ApplicationproblemJSON400 *BadRequest
-	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
-	ApplicationproblemJSON401 *Unauthorized
-	// ApplicationproblemJSON403 the response for an HTTP 403 `application/problem+json` response
-	ApplicationproblemJSON403 *Forbidden
-	// ApplicationproblemJSON404 the response for an HTTP 404 `application/problem+json` response
-	ApplicationproblemJSON404 *NotFound
-	// ApplicationproblemJSON412 the response for an HTTP 412 `application/problem+json` response
-	ApplicationproblemJSON412 *PreconditionFailed
-	// ApplicationproblemJSON422 the response for an HTTP 422 `application/problem+json` response
-	ApplicationproblemJSON422 *Unprocessable
-	// ApplicationproblemJSON428 the response for an HTTP 428 `application/problem+json` response
-	ApplicationproblemJSON428 *PreconditionRequired
-	// ApplicationproblemJSON503 the response for an HTTP 503 `application/problem+json` response
-	ApplicationproblemJSON503 *IntrospectionUnavailable
-	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
-	ApplicationproblemJSONDefault *UnexpectedError
-	// Headers200 the parsed response headers for an HTTP 200 response
-	Headers200 *StageShadowILBPolicyResponse200Headers
-}
-
-// GetJSON200 returns the response for an HTTP 200 `application/json` response
-func (r StageShadowILBPolicyResponse) GetJSON200() *ILBPolicyStatus {
-	return r.JSON200
-}
-
-// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
-func (r StageShadowILBPolicyResponse) GetApplicationproblemJSON400() *BadRequest {
-	return r.ApplicationproblemJSON400
-}
-
-// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
-func (r StageShadowILBPolicyResponse) GetApplicationproblemJSON401() *Unauthorized {
-	return r.ApplicationproblemJSON401
-}
-
-// GetApplicationproblemJSON403 returns the response for an HTTP 403 `application/problem+json` response
-func (r StageShadowILBPolicyResponse) GetApplicationproblemJSON403() *Forbidden {
-	return r.ApplicationproblemJSON403
-}
-
-// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
-func (r StageShadowILBPolicyResponse) GetApplicationproblemJSON404() *NotFound {
-	return r.ApplicationproblemJSON404
-}
-
-// GetApplicationproblemJSON412 returns the response for an HTTP 412 `application/problem+json` response
-func (r StageShadowILBPolicyResponse) GetApplicationproblemJSON412() *PreconditionFailed {
-	return r.ApplicationproblemJSON412
-}
-
-// GetApplicationproblemJSON422 returns the response for an HTTP 422 `application/problem+json` response
-func (r StageShadowILBPolicyResponse) GetApplicationproblemJSON422() *Unprocessable {
-	return r.ApplicationproblemJSON422
-}
-
-// GetApplicationproblemJSON428 returns the response for an HTTP 428 `application/problem+json` response
-func (r StageShadowILBPolicyResponse) GetApplicationproblemJSON428() *PreconditionRequired {
-	return r.ApplicationproblemJSON428
-}
-
-// GetApplicationproblemJSON503 returns the response for an HTTP 503 `application/problem+json` response
-func (r StageShadowILBPolicyResponse) GetApplicationproblemJSON503() *IntrospectionUnavailable {
-	return r.ApplicationproblemJSON503
-}
-
-// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
-func (r StageShadowILBPolicyResponse) GetApplicationproblemJSONDefault() *UnexpectedError {
-	return r.ApplicationproblemJSONDefault
-}
-
-// GetBody returns the raw response body bytes
-func (r StageShadowILBPolicyResponse) GetBody() []byte {
-	return r.Body
-}
-
-// Status returns HTTPResponse.Status
-func (r StageShadowILBPolicyResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r StageShadowILBPolicyResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
 }

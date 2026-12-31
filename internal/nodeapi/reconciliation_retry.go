@@ -152,6 +152,7 @@ func emitJobRetryScheduled(ctx context.Context, s *reconciliationService, job do
 		CreatedAt:     now,
 		UpdatedAt:     now,
 		Type:          "job.retry_scheduled",
+		Provenance:    domain.EventProvenanceInternal,
 		Shard:         s.svc.shardFor(job.ID),
 		FromSystemID:  &att.SystemID,
 		Data: map[string]any{

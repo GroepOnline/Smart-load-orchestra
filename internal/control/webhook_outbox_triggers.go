@@ -8,7 +8,7 @@ import (
 )
 
 func isTriggerableWebhookOutboxEvent(ev domain.Event) bool {
-	if ev.ID == "" || ev.Type == "" {
+	if ev.ID == "" || ev.Type == "" || ev.Provenance != domain.EventProvenanceWebhook {
 		return false
 	}
 	_, ok := webhook.ParseOutboxTriggerMetadata(ev.Data)
@@ -16,6 +16,9 @@ func isTriggerableWebhookOutboxEvent(ev domain.Event) bool {
 }
 
 func (s *eventTriggerService) evaluateWebhookOutboxEvent(ctx context.Context, ev domain.Event) (TriggerEvalResult, error) {
+	if ev.Provenance != domain.EventProvenanceWebhook {
+		return TriggerEvalResult{}, nil
+	}
 	meta, ok := webhook.ParseOutboxTriggerMetadata(ev.Data)
 	if !ok {
 		return TriggerEvalResult{}, nil

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"unicode/utf8"
 )
 
 // Validate mirrors platform-policy.schema.json including the policy invariant
@@ -234,6 +235,19 @@ func (s *System) validateOverrides() error {
 			if err := checkNonNeg(kind, opt.name, *opt.v); err != nil {
 				return err
 			}
+		}
+	}
+	if s.MaintenanceReason != nil {
+		if strings.TrimSpace(*s.MaintenanceReason) == "" {
+			return invalid(kind, "maintenance_reason", "must not be empty")
+		}
+		if utf8.RuneCountInString(*s.MaintenanceReason) > 512 {
+			return invalid(kind, "maintenance_reason", "must be at most 512 characters")
+		}
+	}
+	if s.DrainDeadlineAt != nil {
+		if err := checkUTC(*s.DrainDeadlineAt); err != nil {
+			return invalid(kind, "drain_deadline_at", err.Error())
 		}
 	}
 	return nil

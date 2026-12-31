@@ -337,3 +337,15 @@ const (
 func (v ProposalState) Valid() bool {
 	return slices.Contains([]ProposalState{ProposalPending, ProposalApproved, ProposalRejected}, v)
 }
+
+// EventProvenance identifies the trusted origin of a domain.Event outbox record.
+type EventProvenance string
+
+const (
+	EventProvenanceInternal EventProvenance = "internal"
+	EventProvenanceWebhook  EventProvenance = "webhook"
+)
+
+func (v EventProvenance) Valid() bool {
+	return v == EventProvenanceInternal || v == EventProvenanceWebhook
+}

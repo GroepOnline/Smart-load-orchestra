@@ -48,6 +48,7 @@ func TestEvaluateWebhookOutboxEventsIdempotentAndTenantIsolated(t *testing.T) {
 		CreatedAt:     h.clock.Now(),
 		UpdatedAt:     h.clock.Now(),
 		Type:          "spoor.alert.fired",
+		Provenance:    domain.EventProvenanceWebhook,
 		Shard:         0,
 		Data: map[string]any{
 			"source":  "spoor",

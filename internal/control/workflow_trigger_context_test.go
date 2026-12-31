@@ -277,10 +277,11 @@ func TestInternalEventTriggerPopulatesTriggerContext(t *testing.T) {
 	}
 
 	res, err := h.svc.EvaluateInternalEvent(ctx, domain.Event{
-		ID:    "evt_01J00000000000000000000101",
-		Type:  "job.failed",
-		Shard: 0,
-		Data:  map[string]any{"job_id": seedJob.ID, "tenant_id": "tenant-a"},
+		ID:         "evt_01J00000000000000000000101",
+		Type:       "job.failed",
+		Provenance: domain.EventProvenanceInternal,
+		Shard:      0,
+		Data:       map[string]any{"job_id": seedJob.ID, "tenant_id": "tenant-a"},
 	})
 	if err != nil || len(res.AdmittedJobIDs) != 1 {
 		t.Fatalf("EvaluateInternalEvent = (%+v, %v), want 1 admitted job", res, err)
