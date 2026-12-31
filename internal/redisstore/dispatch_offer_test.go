@@ -429,3 +429,50 @@ func TestOfferAttemptReplayRepairsMissingOfferIndex(t *testing.T) {
 		t.Fatal("claimed attempt was unexpectedly re-added to offer index on replay")
 	}
 }
+
+func TestOfferAttemptReplayBackfillsMissingPolicyAttributionWithoutOverwriting(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	seedDispatchAdmissionSystem(t, env, "p1", "s1", 2)
+
+	in := dispatchOfferInput("p1", "s1", "a-policy-replay", "j-policy-replay")
+	offer, err := env.store.OfferAttempt(ctx, in, Pin{})
+	if err != nil {
+		t.Fatalf("initial OfferAttempt: %v", err)
+	}
+	if got, _ := env.attemptField(t, "p1", in.AttemptID, "policy_digest"); got != "" {
+		t.Fatalf("expected empty policy_digest initially, got %q", got)
+	}
+
+	// Replay supplying policy metadata must backfill missing attribution.
+	in.PolicyRole = "canary"
+	in.PolicyDigest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	in.PolicyEpoch = 4
+	replay, err := env.store.OfferAttempt(ctx, in, Pin{})
+	if err != nil || replay != offer {
+		t.Fatalf("replay OfferAttempt = (%+v, %v), want (%+v, nil)", replay, err, offer)
+	}
+	if role, _ := env.attemptField(t, "p1", in.AttemptID, "policy_role"); role != "canary" {
+		t.Fatalf("policy_role = %q, want canary", role)
+	}
+	if digest, _ := env.attemptField(t, "p1", in.AttemptID, "policy_digest"); digest != in.PolicyDigest {
+		t.Fatalf("policy_digest = %q, want %q", digest, in.PolicyDigest)
+	}
+	if epoch, _ := env.attemptField(t, "p1", in.AttemptID, "policy_epoch"); epoch != "4" {
+		t.Fatalf("policy_epoch = %q, want 4", epoch)
+	}
+
+	// Subsequent replay with different policy metadata must NOT overwrite recorded attribution.
+	in.PolicyRole = "active"
+	in.PolicyDigest = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+	in.PolicyEpoch = 9
+	if _, err := env.store.OfferAttempt(ctx, in, Pin{}); err != nil {
+		t.Fatalf("second replay OfferAttempt: %v", err)
+	}
+	if role, _ := env.attemptField(t, "p1", in.AttemptID, "policy_role"); role != "canary" {
+		t.Fatalf("policy_role overwritten to %q, want canary", role)
+	}
+	if epoch, _ := env.attemptField(t, "p1", in.AttemptID, "policy_epoch"); epoch != "4" {
+		t.Fatalf("policy_epoch overwritten to %q, want 4", epoch)
+	}
+}

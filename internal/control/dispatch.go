@@ -203,17 +203,26 @@ func (s *dispatchService) prepareDispatchTraceForGeneration(ctx context.Context,
 }
 
 func (s *dispatchService) currentPolicyEpochForTrace(trace domain.DecisionTrace) int64 {
-	st := s.svc.ilbState.Load()
-	if st == nil || trace.PolicyDigest == "" {
+	if trace.PolicyDigest == "" {
 		return 0
 	}
+	st := s.svc.ilbState.Load()
+	if st == nil {
+		return -1
+	}
 	if trace.PolicyRole == ilbPolicyRoleCanary && st.shadowDigest == trace.PolicyDigest {
+		if !st.shadowStagedAt.IsZero() && trace.CreatedAt.Before(st.shadowStagedAt) {
+			return -1
+		}
 		return st.epochs.shadow
 	}
 	if trace.PolicyRole == ilbPolicyRoleActive && st.activeDigest == trace.PolicyDigest {
+		if !st.promotedAt.IsZero() && trace.CreatedAt.Before(st.promotedAt) {
+			return -1
+		}
 		return st.epochs.active
 	}
-	return 0
+	return -1
 }
 
 func (s *dispatchService) prepareDispatchAttemptForGeneration(ctx context.Context, job domain.Job, attemptID, systemID, isolation string, deadline int64, traceparent, tracestate string) (domain.Attempt, error) {
@@ -277,6 +286,7 @@ func (s *dispatchService) persistDispatchTrace(ctx context.Context, plan *dispat
 		return err
 	}
 	plan.trace = trace
+	plan.policyEpoch = s.svc.currentPolicyEpochForTrace(trace)
 	plan.attempt.SystemID = *trace.ToSystemID
 	plan.attempt.LeaseExpiresAtMs = trace.CreatedAt.Add(plan.acceptTTL).UnixMilli()
 	return nil
@@ -298,7 +308,7 @@ func (s *dispatchService) persistDispatch(ctx context.Context, job domain.Job, p
 		}
 		return err
 	}
-	if plan.trace.ToSystemID != nil && *plan.trace.ToSystemID != offer.SystemID {
+	if plan.trace.ToSystemID != nil && *plan.trace.ToSystemID != offer.SystemID && plan.policyEpoch >= 0 {
 		s.svc.recordDispatchFailoverMetric(ctx, plan.trace.PolicyRole, plan.trace.PolicyDigest, plan.policyEpoch)
 	}
 

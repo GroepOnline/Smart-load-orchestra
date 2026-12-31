@@ -177,6 +177,10 @@ func (s *ilbPolicyService) RunILBAutoresearchPass(ctx context.Context, exporter 
 	if st.shadow != nil {
 		return ILBAutoresearchPassResult{SkippedReason: "shadow policy already staged"}, nil
 	}
+	_, baseRev, err := s.svc.loadActivePolicy(ctx)
+	if err != nil {
+		return ILBAutoresearchPassResult{}, err
+	}
 
 	cfg := s.svc.cfg.ILBAutoresearch.effective()
 	passCtx, cancelPass := context.WithTimeout(ctx, cfg.TimeBudget)
@@ -227,13 +231,14 @@ func (s *ilbPolicyService) RunILBAutoresearchPass(ctx context.Context, exporter 
 		BaselineScore:   optRes.Baseline.ObjectiveScore,
 		BestScore:       optRes.Best.ObjectiveScore,
 	}
-	return stageAutoresearchCandidate(ctx, s, st, cfg, optRes, out)
+	return stageAutoresearchCandidate(ctx, s, st, baseRev, cfg, optRes, out)
 }
 
 func stageAutoresearchCandidate(
 	ctx context.Context,
 	s *ilbPolicyService,
 	st *ilbSchedulerState,
+	baseRev int64,
 	cfg ILBAutoresearchConfig,
 	optRes ilbopt.Result,
 	out ILBAutoresearchPassResult,
@@ -251,21 +256,18 @@ func stageAutoresearchCandidate(
 		out.SkippedReason = "winning candidate matches active policy"
 		return out, nil
 	}
-	return stageVerifiedShadowPolicyCAS(ctx, s, optRes.Best.Policy, cfg, out)
+	return stageVerifiedShadowPolicyCAS(ctx, s, baseRev, optRes.Best.Policy, cfg, out)
 }
 
 func stageVerifiedShadowPolicyCAS(
 	ctx context.Context,
 	s *ilbPolicyService,
+	baseRev int64,
 	candidate ilb.PolicyConfig,
 	cfg ILBAutoresearchConfig,
 	out ILBAutoresearchPassResult,
 ) (ILBAutoresearchPassResult, error) {
-	_, curRev, err := s.svc.loadActivePolicy(ctx)
-	if err != nil {
-		return out, err
-	}
-	etag := fmt.Sprintf(`"rev-%d"`, curRev)
+	etag := fmt.Sprintf(`"rev-%d"`, baseRev)
 	staged, _, err := s.StageShadowILBPolicy(ctx, MutateOptions{
 		Precondition: Precondition{IfMatch: &etag},
 	}, StageShadowILBPolicyRequest{

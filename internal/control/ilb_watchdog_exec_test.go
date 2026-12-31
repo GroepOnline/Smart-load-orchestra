@@ -1,7 +1,11 @@
 package control
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -286,4 +290,165 @@ func waitForCondition(t *testing.T, timeout time.Duration, cond func() bool, des
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatalf("timed out waiting for %s", desc)
+}
+
+func TestILBPolicySyncFlappingPubSubBacksOffAndSuppressesShutdownWarning(t *testing.T) {
+	h := newTestControlHarness(t)
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+
+	// Cancelled context during subscribe must NOT log a spurious warning.
+	var logBuf bytes.Buffer
+	origLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() { slog.SetDefault(origLogger) })
+
+	h.store.mu.Lock()
+	h.store.ilbPubSubDisabled = true
+	h.store.mu.Unlock()
+	cancelledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, _, ok := subscribeILBPubSub(cancelledCtx, &h.svc.ilbPolicyService); ok {
+		t.Fatal("expected subscribeILBPubSub to fail when disabled")
+	}
+	if strings.Contains(logBuf.String(), "Pub/Sub unavailable") {
+		t.Fatalf("unexpected shutdown warning logged: %q", logBuf.String())
+	}
+
+	// Flapping feed: immediately close every opened subscription so backoff grows toward max instead of resetting.
+	h.store.mu.Lock()
+	h.store.ilbPubSubDisabled = false
+	h.store.mu.Unlock()
+
+	replica := newReplicaService(t, h, nil)
+	replica.cfg.ILBPubSubReconnectInitial = 20 * time.Millisecond
+	replica.cfg.ILBPubSubReconnectMax = 160 * time.Millisecond
+	replica.cfg.ILBPolicySyncInterval = time.Hour
+
+	syncCtx, stopSync := context.WithCancel(context.Background())
+	defer stopSync()
+	go replica.RunILBPolicySync(syncCtx)
+
+	// Close each opened subscription immediately over ~220ms; with exponential backoff (20, 40, 80, 160ms),
+	// at most ~5 subscriptions should open instead of ~10+ from an unbacked-off 20ms loop.
+	deadline := time.Now().Add(220 * time.Millisecond)
+	closedCount := 0
+	for time.Now().Before(deadline) {
+		h.store.mu.Lock()
+		for id, ch := range h.store.ilbPubSubSubs {
+			delete(h.store.ilbPubSubSubs, id)
+			close(ch)
+			closedCount++
+		}
+		h.store.mu.Unlock()
+		time.Sleep(2 * time.Millisecond)
+	}
+	stopSync()
+	if closedCount < 2 || closedCount > 6 {
+		t.Fatalf("expected exponential backoff on flapping Pub/Sub (2..6 opens in 220ms), got %d", closedCount)
+	}
+}
+
+func TestILBShadowStatusOmitsStatsWhenCounterReadFails(t *testing.T) {
+	h := newTestControlHarness(t)
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	ctx := context.Background()
+
+	st0, _, _ := h.svc.GetILBPolicyStatus(ctx)
+	cand := candidateILBPolicy(st0.ActivePolicy)
+	if _, _, err := h.svc.StageShadowILBPolicy(ctx, MutateOptions{
+		Precondition: Precondition{IfMatch: new(`"rev-1"`)},
+	}, StageShadowILBPolicyRequest{Policy: cand}); err != nil {
+		t.Fatalf("StageShadowILBPolicy: %v", err)
+	}
+
+	h.store.mu.Lock()
+	h.store.ilbLoadCountersErr = errors.New("valkey timeout")
+	h.store.mu.Unlock()
+	t.Cleanup(func() {
+		h.store.mu.Lock()
+		h.store.ilbLoadCountersErr = nil
+		h.store.mu.Unlock()
+	})
+
+	status, _, err := h.svc.GetILBPolicyStatus(ctx)
+	if err != nil {
+		t.Fatalf("GetILBPolicyStatus: %v", err)
+	}
+	if !status.HasShadow || status.ShadowStats != nil || status.CanaryStats != nil {
+		t.Fatalf("expected HasShadow=true with nil ShadowStats/CanaryStats on counter read error, got %+v", status)
+	}
+}
+
+func TestDispatchTraceEpochDoesNotInheritSupersededRolloutAndRefreshesOnConflict(t *testing.T) {
+	h := newTestControlHarness(t)
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	ctx := context.Background()
+
+	st0, _, _ := h.svc.GetILBPolicyStatus(ctx)
+	cand := candidateILBPolicy(st0.ActivePolicy)
+	staged1, _, err := h.svc.StageShadowILBPolicy(ctx, MutateOptions{
+		Precondition: Precondition{IfMatch: new(`"rev-1"`)},
+	}, StageShadowILBPolicyRequest{Policy: cand})
+	if err != nil {
+		t.Fatalf("StageShadowILBPolicy(1): %v", err)
+	}
+	oldTraceTime := h.clock.Now().UTC().Add(time.Second)
+	h.clock.Advance(5 * time.Second)
+	if _, _, err := h.svc.RollbackILBPolicy(ctx, MutateOptions{
+		Precondition: Precondition{IfMatch: new(`"rev-2"`)},
+	}); err != nil {
+		t.Fatalf("RollbackILBPolicy: %v", err)
+	}
+	h.clock.Advance(5 * time.Second)
+	if _, _, err := h.svc.StageShadowILBPolicy(ctx, MutateOptions{
+		Precondition: Precondition{IfMatch: new(`"rev-3"`)},
+	}, StageShadowILBPolicyRequest{Policy: cand}); err != nil {
+		t.Fatalf("StageShadowILBPolicy(2): %v", err)
+	}
+	epoch2 := h.svc.ilbState.Load().epochs.shadow
+
+	// A trace created during rollout 1 must NOT inherit rollout 2's epoch.
+	staleTrace := domain.DecisionTrace{
+		Envelope:     domain.Envelope{CreatedAt: oldTraceTime},
+		PolicyRole:   ilbPolicyRoleCanary,
+		PolicyDigest: staged1.ShadowDigest,
+	}
+	if got := h.svc.currentPolicyEpochForTrace(staleTrace); got >= 0 {
+		t.Fatalf("stale pre-rollback trace inherited epoch %d, want < 0", got)
+	}
+
+	// A fresh trace created during rollout 2 resolves to epoch2 and refreshes plan.policyEpoch on conflict.
+	jobID := deterministicEntityID(domain.KindJob, "test", "job", "epoch-conflict")
+	sysID := deterministicEntityID(domain.KindSystem, "test", "sys", "epoch-conflict")
+	traceID := dispatchTraceID(jobID)
+	now := h.clock.Now().UTC()
+	winner := domain.DecisionTrace{
+		Envelope:     domain.Envelope{ID: traceID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		JobID:        jobID,
+		ToSystemID:   &sysID,
+		Candidates:   []domain.TraceCandidate{{SystemID: sysID, ScoreMicro: 100, Subscores: map[string]int64{}, RejectionReasons: []string{}}},
+		PolicyRole:   ilbPolicyRoleCanary,
+		PolicyDigest: staged1.ShadowDigest,
+	}
+	raw, err := json.Marshal(winner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.Create(ctx, domain.KindDecisionTrace, raw); err != nil {
+		t.Fatalf("seed winner trace: %v", err)
+	}
+
+	plan := dispatchPlan{
+		trace:       winner,
+		traceRaw:    raw,
+		policyEpoch: 999, // losing request's stale epoch
+		attempt:     domain.Attempt{JobID: jobID, SystemID: sysID},
+		acceptTTL:   time.Minute,
+	}
+	if err := h.svc.persistDispatchTrace(ctx, &plan); err != nil {
+		t.Fatalf("persistDispatchTrace(conflict): %v", err)
+	}
+	if plan.policyEpoch != epoch2 {
+		t.Fatalf("persistDispatchTrace did not refresh policyEpoch: got %d, want %d", plan.policyEpoch, epoch2)
+	}
 }

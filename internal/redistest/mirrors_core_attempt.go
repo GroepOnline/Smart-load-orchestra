@@ -88,6 +88,11 @@ func replayExistingOffer(f *Server, att map[string]string, keys []string, in off
 		}
 		f.ZSet(keys[4])[in.aid] = repairExp
 	}
+	if in.policyRole != "" && in.policyDigest != "" && att["policy_digest"] == "" {
+		att["policy_role"] = in.policyRole
+		att["policy_digest"] = in.policyDigest
+		att["policy_epoch"] = strconv.FormatInt(in.policyEpoch, 10)
+	}
 	return []any{att["sys"], atoi(att["fence"]), exp}, nil
 }
 

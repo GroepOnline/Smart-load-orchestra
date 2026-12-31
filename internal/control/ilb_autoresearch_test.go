@@ -225,7 +225,7 @@ func TestILBAutoresearchEnforcesMemoryCapAndSafetyViolations(t *testing.T) {
 			Violations: []string{"safety: offline_assigns > 0"},
 		},
 	}
-	res, err := stageAutoresearchCandidate(ctx, &h.svc.ilbPolicyService, st, h.svc.cfg.ILBAutoresearch.effective(), unsafeResult, ILBAutoresearchPassResult{})
+	res, err := stageAutoresearchCandidate(ctx, &h.svc.ilbPolicyService, st, 1, h.svc.cfg.ILBAutoresearch.effective(), unsafeResult, ILBAutoresearchPassResult{})
 	if err != nil {
 		t.Fatalf("stageAutoresearchCandidate(unsafe): %v", err)
 	}
@@ -268,5 +268,39 @@ func TestILBAutoresearchWorkerLeaseContention(t *testing.T) {
 	}
 	if coordA.FenceToken() < 1 || coordB.FenceToken() != 0 {
 		t.Fatalf("unexpected fence tokens: A=%d B=%d", coordA.FenceToken(), coordB.FenceToken())
+	}
+}
+
+func TestILBAutoresearchCASRejectsConcurrentPolicyChangeDuringPass(t *testing.T) {
+	h := newTestControlHarness(t)
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	ctx := context.Background()
+
+	st0, baseRev, err := h.svc.GetILBPolicyStatus(ctx)
+	if err != nil {
+		t.Fatalf("GetILBPolicyStatus: %v", err)
+	}
+	// Simulate an operator staging another shadow policy while autoresearch is running.
+	concurrentCand := candidateILBPolicy(st0.ActivePolicy)
+	etag := `"rev-1"`
+	stagedConcurrent, _, err := h.svc.StageShadowILBPolicy(ctx, MutateOptions{
+		Precondition: Precondition{IfMatch: &etag},
+	}, StageShadowILBPolicyRequest{Policy: concurrentCand})
+	if err != nil {
+		t.Fatalf("concurrent StageShadowILBPolicy: %v", err)
+	}
+
+	// Autoresearch attempting to stage against the pre-optimization baseRev must fail with precondition mismatch.
+	autoresearchCand := candidateILBPolicy(concurrentCand)
+	_, err = stageVerifiedShadowPolicyCAS(ctx, &h.svc.ilbPolicyService, baseRev, autoresearchCand, h.svc.cfg.ILBAutoresearch.effective(), ILBAutoresearchPassResult{})
+	if ce, ok := AsControlError(err); !ok || ce.Code != ErrCodePreconditionFailed {
+		t.Fatalf("expected ErrCodePreconditionFailed on stale baseRev, got %v", err)
+	}
+	after, _, err := h.svc.GetILBPolicyStatus(ctx)
+	if err != nil {
+		t.Fatalf("GetILBPolicyStatus(after): %v", err)
+	}
+	if after.ShadowDigest != stagedConcurrent.ShadowDigest {
+		t.Fatalf("concurrent shadow was overwritten: got %q, want %q", after.ShadowDigest, stagedConcurrent.ShadowDigest)
 	}
 }

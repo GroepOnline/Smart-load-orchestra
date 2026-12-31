@@ -64,15 +64,22 @@ func (s *dispatchService) offerDispatchCandidates(ctx context.Context, job domai
 		if err := s.svc.deps.Aux.SyncPoolSystem(ctx, sys, sysRev); err != nil {
 			return zero, translateError(err)
 		}
+		var policyRole, policyDigest string
+		var policyEpoch int64
+		if plan.policyEpoch >= 0 {
+			policyRole = plan.trace.PolicyRole
+			policyDigest = plan.trace.PolicyDigest
+			policyEpoch = plan.policyEpoch
+		}
 		offer, err := s.svc.deps.Attempts.OfferAttempt(ctx, redisstore.OfferAttemptInput{
 			PoolID:           job.PoolID,
 			SystemID:         systemID,
 			AttemptID:        plan.attempt.ID,
 			JobID:            job.ID,
 			BudgetID:         budgetID,
-			PolicyRole:       plan.trace.PolicyRole,
-			PolicyDigest:     plan.trace.PolicyDigest,
-			PolicyEpoch:      plan.policyEpoch,
+			PolicyRole:       policyRole,
+			PolicyDigest:     policyDigest,
+			PolicyEpoch:      policyEpoch,
 			HandoffMode:      job.HandoffMode,
 			Isolation:        plan.attempt.IsolationClass,
 			EstimatedUnits:   job.EstimatedUnits,

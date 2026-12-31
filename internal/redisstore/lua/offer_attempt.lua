@@ -96,6 +96,15 @@ if att_state ~= false then
   if att_state == 'offered' and assigned == sys_id then
     redis.call('ZADD', KEYS[5], existing_lease_exp or existing_exp, aid)
   end
+  if policy_role ~= '' and policy_digest ~= '' then
+    local existing_digest = redis.call('HGET', KEYS[3], 'policy_digest')
+    if existing_digest == false or existing_digest == '' then
+      redis.call('HSET', KEYS[3],
+        'policy_role', policy_role,
+        'policy_digest', policy_digest,
+        'policy_epoch', string.format('%.0f', policy_epoch))
+    end
+  end
   return { assigned, existing_fence, existing_exp }
 end
 

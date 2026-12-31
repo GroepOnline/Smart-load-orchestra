@@ -341,7 +341,9 @@ func subscribeILBPubSub(ctx context.Context, s *ilbPolicyService) (<-chan string
 	msgCh, closeSub, err := s.svc.deps.Aux.SubscribeILBPolicyUpdates(ctx)
 	if err != nil {
 		s.ilbSync.pubsubConnected.Store(false)
-		slog.WarnContext(ctx, "control: ILB policy Pub/Sub unavailable; scheduling reconnect with backoff", "error", err)
+		if ctx.Err() == nil {
+			slog.WarnContext(ctx, "control: ILB policy Pub/Sub unavailable; scheduling reconnect with backoff", "error", err)
+		}
 		return nil, nil, false
 	}
 	s.ilbSync.pubsubConnected.Store(true)
@@ -359,12 +361,15 @@ func (s *ilbPolicyService) RunILBPolicySync(ctx context.Context) {
 	defer ticker.Stop()
 
 	initialBackoff, maxBackoff := ilbPubSubReconnectBounds(s.svc.cfg)
+	stableWindow := min(initialBackoff*4, maxBackoff)
 	backoff := initialBackoff
 	var (
 		msgCh          <-chan string
 		closeSub       func() error
 		reconnectTimer *time.Timer
 		reconnectCh    <-chan time.Time
+		stableTimer    *time.Timer
+		stableCh       <-chan time.Time
 	)
 	scheduleReconnect := func() {
 		delay := jitteredReconnectDelay(backoff, maxBackoff)
@@ -377,7 +382,18 @@ func (s *ilbPolicyService) RunILBPolicySync(ctx context.Context) {
 		}
 		reconnectCh = reconnectTimer.C
 	}
+	armStableReset := func() {
+		if stableTimer == nil {
+			stableTimer = time.NewTimer(stableWindow)
+		} else {
+			stopTimer(stableTimer)
+			stableTimer.Reset(stableWindow)
+		}
+		stableCh = stableTimer.C
+	}
 	cleanupSub := func() {
+		stopTimer(stableTimer)
+		stableCh = nil
 		s.ilbSync.pubsubConnected.Store(false)
 		if closeSub != nil {
 			_ = closeSub()
@@ -406,13 +422,16 @@ func (s *ilbPolicyService) RunILBPolicySync(ctx context.Context) {
 				continue
 			}
 			handleILBPubSubMessage(ctx, s, msg)
+		case <-stableCh:
+			stableCh = nil
+			backoff = initialBackoff
 		case <-reconnectCh:
 			reconnectCh = nil
 			if msgCh, closeSub, ok = subscribeILBPubSub(ctx, s); !ok {
 				scheduleReconnect()
 				continue
 			}
-			backoff = initialBackoff
+			armStableReset()
 			if err := s.ReconcileILBPolicy(ctx); err != nil && ctx.Err() == nil {
 				slog.WarnContext(ctx, "control: post-reconnect ILB policy reconciliation failed", "error", err)
 			}

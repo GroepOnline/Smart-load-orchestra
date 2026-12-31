@@ -58,7 +58,7 @@ func (s *ilbPolicyService) populateShadowStatus(ctx context.Context, st *ilbSche
 	out.ShadowPolicy = &pol
 	counts, err := s.loadILBCounters(ctx, st.shadowDigest, st.epochs.shadow)
 	if err != nil {
-		counts = map[string]int64{}
+		return
 	}
 	obs := counts["observations"]
 	divs := counts["divergences"]
@@ -68,7 +68,7 @@ func (s *ilbPolicyService) populateShadowStatus(ctx context.Context, st *ilbSche
 	psi := counts["psi_assigns"]
 	safety := offline + psi
 	elapsed := s.svc.nowUTC().Sub(st.shadowStagedAt)
-	ready := err == nil && safety == 0 && errs == 0 && panics == 0 && obs >= st.shadowMinObs && elapsed >= st.shadowMinWin
+	ready := safety == 0 && errs == 0 && panics == 0 && obs >= st.shadowMinObs && elapsed >= st.shadowMinWin
 	out.ShadowStats = &ILBShadowStats{
 		Observations:          obs,
 		Divergences:           divs,

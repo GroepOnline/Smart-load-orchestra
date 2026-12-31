@@ -16,6 +16,7 @@ const (
 
 type ilbExecCounterLimiter struct {
 	inflight atomic.Int32
+	dropped  atomic.Int64
 }
 
 type attemptPolicyMeta struct {
@@ -84,10 +85,11 @@ func buildAttemptILBExecutionDeltas(att Attempt, latencyMs, latencyThresholdMs i
 	return deltas
 }
 
-// recordAttemptILBExecutionCounters performs a bounded, non-blocking single-slot
-// Valkey pipeline write attributing terminal execution outcomes to the attempt's
-// originating ILB policy digest and rollout epoch. Telemetry errors never block
-// or fail attempt completion.
+// recordAttemptILBExecutionCounters performs a bounded, best-effort single-slot
+// Valkey pipeline write (capped at ilbExecMaxInflight concurrent writes and a
+// 250ms timeout) attributing terminal execution outcomes to the attempt's
+// originating ILB policy digest and rollout epoch. Telemetry errors or
+// backpressure never fail or unboundedly stall attempt completion.
 func (s *attemptLifecycleService) recordAttemptILBExecutionCounters(ctx context.Context, att Attempt) {
 	latencyMs := attemptExecutionLatencyMS(att, s.svc.deps.Store.NowMs())
 	deltas := buildAttemptILBExecutionDeltas(att, latencyMs, s.svc.cfg.ILBExecLatencyThresholdMS)
@@ -96,6 +98,15 @@ func (s *attemptLifecycleService) recordAttemptILBExecutionCounters(ctx context.
 	}
 	if s.svc.ilbExecMetric.inflight.Add(1) > ilbExecMaxInflight {
 		s.svc.ilbExecMetric.inflight.Add(-1)
+		dropped := s.svc.ilbExecMetric.dropped.Add(1)
+		s.svc.cfg.Logger.WarnContext(ctx, "dropping ILB execution counter update: inflight limit reached",
+			"attempt_id", att.ID,
+			"policy_role", att.policyMeta.role,
+			"policy_digest", att.policyMeta.digest,
+			"policy_epoch", att.policyMeta.epoch,
+			"inflight_limit", ilbExecMaxInflight,
+			"dropped_total", dropped,
+		)
 		return
 	}
 	defer s.svc.ilbExecMetric.inflight.Add(-1)

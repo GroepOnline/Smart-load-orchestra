@@ -1,9 +1,12 @@
 package nodeapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -168,7 +171,9 @@ func TestCompleteAttemptILBExecutionCountersAreNonBlockingOnErrorAndInflightCap(
 		t.Fatalf("expected 1 counter recorder call, got %d", rec.calls)
 	}
 
-	// Exhaust inflight cap and verify best-effort drop without invoking recorder.
+	// Exhaust inflight cap and verify best-effort drop is counted and logged without invoking recorder.
+	var logBuf bytes.Buffer
+	env.svc.cfg.Logger = slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	env.svc.ilbExecMetric.inflight.Store(ilbExecMaxInflight)
 	t.Cleanup(func() { env.svc.ilbExecMetric.inflight.Store(0) })
 	attemptID2 := offerAttributedAttemptForTest(t, env, poolID, sysID, "active", "deadbeef01234567", 3)
@@ -184,5 +189,11 @@ func TestCompleteAttemptILBExecutionCountersAreNonBlockingOnErrorAndInflightCap(
 	}
 	if rec.calls != 1 {
 		t.Fatalf("expected dropped write under inflight cap (calls still 1), got %d", rec.calls)
+	}
+	if got := env.svc.ilbExecMetric.dropped.Load(); got != 1 {
+		t.Fatalf("expected dropped counter == 1, got %d", got)
+	}
+	if !strings.Contains(logBuf.String(), "inflight limit reached") {
+		t.Fatalf("expected inflight drop warning log, got %q", logBuf.String())
 	}
 }
