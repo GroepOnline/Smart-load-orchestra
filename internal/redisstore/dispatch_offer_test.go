@@ -16,8 +16,8 @@ func seedDispatchAdmissionSystem(t *testing.T, e *env, poolID, sysID string, max
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.fake.mu.Lock()
-	h := e.fake.hash(key)
+	e.fake.Mu.Lock()
+	h := e.fake.Hash(key)
 	h["status"] = "online"
 	h["max_concurrency"] = strconv.FormatInt(maxConcurrency, 10)
 	h["capacity_cpu_millis"] = "1000"
@@ -26,7 +26,7 @@ func seedDispatchAdmissionSystem(t *testing.T, e *env, poolID, sysID string, max
 	h["hm:jit_ephemeral"] = "1"
 	h["iso:moby-rootless"] = "1"
 	h["cap:linux"] = "1"
-	e.fake.mu.Unlock()
+	e.fake.Mu.Unlock()
 }
 
 func dispatchOfferInput(poolID, sysID, attemptID, jobID string) OfferAttemptInput {
@@ -75,9 +75,9 @@ func TestOfferAttemptAtomicAdmissionCapacityAndReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env.fake.mu.Lock()
-	env.fake.hash(sys3Key)["cpu_millis"] = "50"
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	env.fake.Hash(sys3Key)["cpu_millis"] = "50"
+	env.fake.Mu.Unlock()
 	liveHot := dispatchOfferInput("p1", "s3", "a6", "j6")
 	if _, err := env.store.OfferAttempt(ctx, liveHot, Pin{}); !errors.Is(err, ErrSystemAtCapacity) {
 		t.Fatalf("live capacity err=%v", err)
@@ -267,7 +267,7 @@ func TestCancelOfferedAttemptAtomicCapacityAndEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := env.fake.zsets[offers][in.AttemptID]; !ok {
+	if _, ok := env.fake.ZSets[offers][in.AttemptID]; !ok {
 		t.Fatal("offered attempt missing from per-runner offer index")
 	}
 	if _, err := env.store.CancelOfferedAttempt(ctx, "p1", "s1", in.AttemptID, "other-job", Pin{}); !errors.Is(err, ErrAttemptConflict) {
@@ -299,17 +299,17 @@ func TestCancelOfferedAttemptAtomicCapacityAndEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := env.fake.zsets[leases][in.AttemptID]; ok {
+	if _, ok := env.fake.ZSets[leases][in.AttemptID]; ok {
 		t.Fatal("cancelled offer kept its lease zset member")
 	}
-	if _, ok := env.fake.zsets[offers][in.AttemptID]; ok {
+	if _, ok := env.fake.ZSets[offers][in.AttemptID]; ok {
 		t.Fatal("cancelled offer kept its per-runner offer index member")
 	}
 	actions, err := PoolBudgetActionsKey("p1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := env.fake.zsets[actions][in.AttemptID]; !ok {
+	if _, ok := env.fake.ZSets[actions][in.AttemptID]; !ok {
 		t.Fatal("cancelled offer did not queue terminal budget reconciliation")
 	}
 	replayed, err := env.store.CancelOfferedAttempt(ctx, "p1", "s1", in.AttemptID, in.JobID, Pin{})
@@ -340,7 +340,7 @@ func TestCancelOfferedAttemptActiveAndTerminalStatesDoNotFabricate(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := env.fake.zsets[offers][in.AttemptID]; ok {
+	if _, ok := env.fake.ZSets[offers][in.AttemptID]; ok {
 		t.Fatal("claimed offer remained in per-runner offer index")
 	}
 	state, err := env.store.CancelOfferedAttempt(ctx, "p1", "s1", in.AttemptID, in.JobID, Pin{})
@@ -397,9 +397,9 @@ func TestOfferAttemptReplayRepairsMissingOfferIndex(t *testing.T) {
 	}
 
 	// Simulate a pre-deploy or missing-index offered attempt by removing it from :offers.
-	env.fake.mu.Lock()
-	delete(env.fake.zsets[offersKey], in.AttemptID)
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	delete(env.fake.ZSets[offersKey], in.AttemptID)
+	env.fake.Mu.Unlock()
 
 	replay, err := env.store.OfferAttempt(ctx, in, Pin{})
 	if err != nil {
@@ -408,9 +408,9 @@ func TestOfferAttemptReplayRepairsMissingOfferIndex(t *testing.T) {
 	if replay != offer {
 		t.Fatalf("replay=%#v want %#v", replay, offer)
 	}
-	env.fake.mu.Lock()
-	score, ok := env.fake.zsets[offersKey][in.AttemptID]
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	score, ok := env.fake.ZSets[offersKey][in.AttemptID]
+	env.fake.Mu.Unlock()
 	if !ok || score != offer.LeaseExpiresAtMs {
 		t.Fatalf("repaired offer index present=%v score=%d, want true and %d", ok, score, offer.LeaseExpiresAtMs)
 	}
@@ -422,9 +422,9 @@ func TestOfferAttemptReplayRepairsMissingOfferIndex(t *testing.T) {
 	if _, err := env.store.OfferAttempt(ctx, in, Pin{}); err != nil {
 		t.Fatalf("replay OfferAttempt after claim: %v", err)
 	}
-	env.fake.mu.Lock()
-	_, readded := env.fake.zsets[offersKey][in.AttemptID]
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	_, readded := env.fake.ZSets[offersKey][in.AttemptID]
+	env.fake.Mu.Unlock()
 	if readded {
 		t.Fatal("claimed attempt was unexpectedly re-added to offer index on replay")
 	}

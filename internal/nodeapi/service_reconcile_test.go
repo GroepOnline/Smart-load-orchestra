@@ -223,12 +223,12 @@ func TestReadAttemptRejectsInconsistentOutcomeEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env.fake.mu.Lock()
-	env.fake.db[key] = map[string]string{
+	env.fake.Mu.Lock()
+	env.fake.DB[key] = map[string]string{
 		"job": env.id(t, domain.KindJob), "sys": env.id(t, domain.KindSystem), "state": "failed",
 		"outcome_class": "passed", "measured_usage": "1",
 	}
-	env.fake.mu.Unlock()
+	env.fake.Mu.Unlock()
 	if _, err := env.svc.readAttempt(context.Background(), poolID, attemptID); err == nil || !strings.Contains(err.Error(), "inconsistent") {
 		t.Fatalf("read inconsistent outcome err=%v", err)
 	}

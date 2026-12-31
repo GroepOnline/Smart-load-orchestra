@@ -651,10 +651,10 @@ func TestEncryptedRedisLedgerMultiMintMultiReplicaAndZeroPlaintext(t *testing.T)
 
 	// Inspect ALL Redis keys under {tenant:node-test}:idem:* and {tenant:cred}:handles:*
 	// and confirm ZERO plaintext token bytes exist anywhere in Redis.
-	env.fake.mu.Lock()
+	env.fake.Mu.Lock()
 	sawIdem := false
 	sawHandles := false
-	for k, hash := range env.fake.db {
+	for k, hash := range env.fake.DB {
 		if strings.HasPrefix(k, "{tenant:node-test}:idem:") {
 			sawIdem = true
 		}
@@ -663,12 +663,12 @@ func TestEncryptedRedisLedgerMultiMintMultiReplicaAndZeroPlaintext(t *testing.T)
 		}
 		for field, val := range hash {
 			if strings.Contains(val, cred1.Token) || strings.Contains(val, cred2.Token) {
-				env.fake.mu.Unlock()
+				env.fake.Mu.Unlock()
 				t.Fatalf("plaintext token leaked in Redis key %s field %s: %s", k, field, val)
 			}
 		}
 	}
-	env.fake.mu.Unlock()
+	env.fake.Mu.Unlock()
 	if !sawIdem || !sawHandles {
 		t.Fatalf("expected both idem (%v) and handles (%v) keys in Redis", sawIdem, sawHandles)
 	}
@@ -699,9 +699,9 @@ func TestEncryptedRedisLedgerMultiMintMultiReplicaAndZeroPlaintext(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	env.fake.mu.Lock()
-	retainedCount := len(env.fake.db[handlesKey])
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	retainedCount := len(env.fake.DB[handlesKey])
+	env.fake.Mu.Unlock()
 	if retainedCount != 1 {
 		t.Fatalf("expected 1 retained failed handle in %s, got %d", handlesKey, retainedCount)
 	}
@@ -713,8 +713,8 @@ func TestEncryptedRedisLedgerMultiMintMultiReplicaAndZeroPlaintext(t *testing.T)
 	}
 	sawFailedEvent := false
 	sawRevokedEvent := false
-	env.fake.mu.Lock()
-	for _, rawEv := range env.fake.db[outboxKey] {
+	env.fake.Mu.Lock()
+	for _, rawEv := range env.fake.DB[outboxKey] {
 		if strings.Contains(rawEv, "attempt.credentials.revocation_failed") && strings.Contains(rawEv, attemptID) {
 			sawFailedEvent = true
 		}
@@ -722,7 +722,7 @@ func TestEncryptedRedisLedgerMultiMintMultiReplicaAndZeroPlaintext(t *testing.T)
 			sawRevokedEvent = true
 		}
 	}
-	env.fake.mu.Unlock()
+	env.fake.Mu.Unlock()
 	if !sawFailedEvent || sawRevokedEvent {
 		t.Fatalf("audit events: failed=%v revoked=%v, want (true,false)", sawFailedEvent, sawRevokedEvent)
 	}
@@ -764,14 +764,14 @@ func TestEncryptedRedisLedgerMultiMintMultiReplicaAndZeroPlaintext(t *testing.T)
 	}
 	shardNoCred := env.svc.shardFor(attemptNoCred)
 	outboxNoCredKey, _ := redisstore.OutboxItemsKey(int(shardNoCred))
-	env.fake.mu.Lock()
-	for _, rawEv := range env.fake.db[outboxNoCredKey] {
+	env.fake.Mu.Lock()
+	for _, rawEv := range env.fake.DB[outboxNoCredKey] {
 		if strings.Contains(rawEv, attemptNoCred) && strings.Contains(rawEv, "attempt.credentials.") {
-			env.fake.mu.Unlock()
+			env.fake.Mu.Unlock()
 			t.Fatalf("unexpected credential audit event for attempt without minted tokens: %s", rawEv)
 		}
 	}
-	env.fake.mu.Unlock()
+	env.fake.Mu.Unlock()
 }
 
 func TestIssueCredentialsPreservesIdempotencyWithoutHandleIDOrLoader(t *testing.T) {
@@ -849,9 +849,9 @@ func TestIssueCredentialsPreservesIdempotencyWithoutHandleIDOrLoader(t *testing.
 		t.Fatalf("legacy mints=%d, want 1", legacyMints.Load())
 	}
 
-	env.fake.mu.Lock()
-	defer env.fake.mu.Unlock()
-	for k, hash := range env.fake.db {
+	env.fake.Mu.Lock()
+	defer env.fake.Mu.Unlock()
+	for k, hash := range env.fake.DB {
 		if !strings.HasPrefix(k, "{tenant:node-test}:idem:") {
 			continue
 		}
@@ -1286,17 +1286,17 @@ func TestRevokeAttemptCredentialsNoneIssuedAndAuditOutcomeAgreement(t *testing.T
 		t.Fatal(err)
 	}
 	foundMatchingAudit := false
-	env.fake.mu.Lock()
-	for _, rawEv := range env.fake.db[outboxKey] {
+	env.fake.Mu.Lock()
+	for _, rawEv := range env.fake.DB[outboxKey] {
 		if strings.Contains(rawEv, "attempt.credentials.revocation_failed") && strings.Contains(rawEv, attErr.ID) {
 			if !strings.Contains(rawEv, `"outcome":"none_issued"`) {
-				env.fake.mu.Unlock()
+				env.fake.Mu.Unlock()
 				t.Fatalf("audit event outcome disagreed with log: %s", rawEv)
 			}
 			foundMatchingAudit = true
 		}
 	}
-	env.fake.mu.Unlock()
+	env.fake.Mu.Unlock()
 	if !foundMatchingAudit {
 		t.Fatalf("expected revocation_failed audit event for %s with outcome none_issued", attErr.ID)
 	}

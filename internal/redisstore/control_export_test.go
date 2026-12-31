@@ -9,7 +9,7 @@ import (
 // end-to-end tests and returns its TCP address.
 func StartFakeServerForTest(t *testing.T) string {
 	t.Helper()
-	return newFakeServer(t).addr
+	return newFakeServer(t).Addr
 }
 
 // TrackFakeServerWritesForTest starts a fakeServer and returns its address plus
@@ -18,15 +18,15 @@ func TrackFakeServerWritesForTest(t *testing.T) (addr string, writes *atomic.Int
 	t.Helper()
 	f := newFakeServer(t)
 	var count atomic.Int64
-	f.mu.Lock()
-	f.onCommand = func(args []string) {
+	f.Mu.Lock()
+	f.OnCommand = func(args []string) {
 		switch args[0] {
 		case "SET", "DEL", "HSET", "HDEL", "HINCRBY", "ZADD", "ZREM", "EVALSHA", "EVAL", "PEXPIRE":
 			count.Add(1)
 		}
 	}
-	f.mu.Unlock()
-	return f.addr, &count
+	f.Mu.Unlock()
+	return f.Addr, &count
 }
 
 // TrackFakeServerCommandsForTest starts a fakeServer and returns its address
@@ -35,10 +35,10 @@ func TrackFakeServerCommandsForTest(tb testing.TB) (addr string, commands *atomi
 	tb.Helper()
 	f := newFakeServerTB(tb)
 	var count atomic.Int64
-	f.mu.Lock()
-	f.onCommand = func(_ []string) {
+	f.Mu.Lock()
+	f.OnCommand = func(_ []string) {
 		count.Add(1)
 	}
-	f.mu.Unlock()
-	return f.addr, &count
+	f.Mu.Unlock()
+	return f.Addr, &count
 }

@@ -483,26 +483,26 @@ func TestLifecycleCancellationCleansLegacyPlaceholdersAndUncancelledEntries(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	env.fake.mu.Lock()
-	env.fake.hash(attKey)["job"] = cancelledJobID
-	env.fake.hash(attKey)["cancel_requested"] = "1"
-	env.fake.zset(cancelActionsKey)[legacyAttemptID] = env.clock.Now().UnixMilli()
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	env.fake.Hash(attKey)["job"] = cancelledJobID
+	env.fake.Hash(attKey)["cancel_requested"] = "1"
+	env.fake.ZSet(cancelActionsKey)[legacyAttemptID] = env.clock.Now().UnixMilli()
+	env.fake.Mu.Unlock()
 
 	// 2. Real offered attempt whose canonical job is NOT cancelled, with a stale cancel_actions entry.
 	liveJobID, liveAttemptID, _ := createLifecycleCanonicalPair(t, env, poolID, sysID)
-	env.fake.mu.Lock()
-	env.fake.zset(cancelActionsKey)[liveAttemptID] = env.clock.Now().UnixMilli()
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	env.fake.ZSet(cancelActionsKey)[liveAttemptID] = env.clock.Now().UnixMilli()
+	env.fake.Mu.Unlock()
 
 	if _, err := env.svc.ReconcileBudgetActions(ctx, 10*time.Millisecond); err != nil {
 		t.Fatalf("legacy placeholder and uncancelled cleanup failed: %v", err)
 	}
-	env.fake.mu.Lock()
-	_, placeholderExists := env.fake.db[attKey]
-	_, legacyQueued := env.fake.zset(cancelActionsKey)[legacyAttemptID]
-	_, liveQueued := env.fake.zset(cancelActionsKey)[liveAttemptID]
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	_, placeholderExists := env.fake.DB[attKey]
+	_, legacyQueued := env.fake.ZSet(cancelActionsKey)[legacyAttemptID]
+	_, liveQueued := env.fake.ZSet(cancelActionsKey)[liveAttemptID]
+	env.fake.Mu.Unlock()
 	if placeholderExists {
 		t.Fatalf("legacy stateless placeholder hash %q was not deleted", attKey)
 	}
@@ -550,14 +550,14 @@ func TestLifecycleCancellationAfterClaimPropagatesWithoutFabricatingEvidence(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := env.fake.zset(cancelActionsKey)[attemptID]; !ok {
+	if _, ok := env.fake.ZSet(cancelActionsKey)[attemptID]; !ok {
 		t.Fatal("renewal dropped the active cancellation obligation")
 	}
 	processed, err = env.svc.ReconcileBudgetActions(context.Background(), 10*time.Millisecond)
 	if err != nil || processed != 2 {
 		t.Fatalf("second processed=%d err=%v, want cancellation plus running lifecycle passes", processed, err)
 	}
-	if score, ok := env.fake.zset(cancelActionsKey)[attemptID]; !ok || score <= env.clock.Now().UnixMilli() {
+	if score, ok := env.fake.ZSet(cancelActionsKey)[attemptID]; !ok || score <= env.clock.Now().UnixMilli() {
 		t.Fatalf("cancellation obligation score=%d ok=%v, want deferred open obligation", score, ok)
 	}
 }
@@ -579,14 +579,14 @@ func TestLifecycleCancellationAcknowledgesRecoveredTerminalEvidence(t *testing.T
 	}
 	// Model a crash/recovery window in which terminal cancelled evidence is
 	// already durable but the independent propagation obligation survived.
-	env.fake.mu.Lock()
-	env.fake.zset(cancelActionsKey)[attemptID] = env.clock.Now().UnixMilli()
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	env.fake.ZSet(cancelActionsKey)[attemptID] = env.clock.Now().UnixMilli()
+	env.fake.Mu.Unlock()
 
 	if _, err := env.svc.ReconcileBudgetActions(ctx, 10*time.Millisecond); err != nil {
 		t.Fatalf("recovered terminal cancellation reconciliation: %v", err)
 	}
-	if _, ok := env.fake.zset(cancelActionsKey)[attemptID]; ok {
+	if _, ok := env.fake.ZSet(cancelActionsKey)[attemptID]; ok {
 		t.Fatal("recovered terminal cancellation obligation was not acknowledged")
 	}
 }
@@ -613,7 +613,7 @@ func TestLifecycleCancellationAcknowledgesAnyTerminalEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := env.fake.zset(cancelActionsKey)[attemptID]; ok {
+	if _, ok := env.fake.ZSet(cancelActionsKey)[attemptID]; ok {
 		t.Fatal("terminal evidence did not acknowledge the cancellation obligation")
 	}
 }
@@ -660,14 +660,14 @@ func TestLifecycleCancellationLostRunnerStaysOpenWithoutFabricatingEvidence(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := env.fake.zset(cancelActionsKey)[attemptID]; !ok {
+	if _, ok := env.fake.ZSet(cancelActionsKey)[attemptID]; !ok {
 		t.Fatal("lost-runner cancellation obligation was removed without terminal evidence")
 	}
 	budgetActionsKey, err := redisstore.PoolBudgetActionsKey(poolID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := env.fake.zset(budgetActionsKey)[attemptID]; ok {
+	if _, ok := env.fake.ZSet(budgetActionsKey)[attemptID]; ok {
 		t.Fatal("lost-runner budget release obligation was not reconciled independently")
 	}
 }

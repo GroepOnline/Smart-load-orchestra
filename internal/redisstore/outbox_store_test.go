@@ -157,23 +157,23 @@ func TestOutboxBridgeRejectsInconsistentHalfStateBeforeWrites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env.fake.mu.Lock()
-	delete(env.fake.zsets[pendingKey], ev.ID)
-	storedPayload := env.fake.db[itemsKey][ev.ID]
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	delete(env.fake.ZSets[pendingKey], ev.ID)
+	storedPayload := env.fake.DB[itemsKey][ev.ID]
+	env.fake.Mu.Unlock()
 
 	if _, err := outbox.BridgeToStream(ctx, 3, []domain.Event{ev}, 100); err == nil || !strings.Contains(err.Error(), "ERR_OUTBOX_INCONSISTENT") {
 		t.Fatalf("err=%v, want ERR_OUTBOX_INCONSISTENT", err)
 	}
-	env.fake.mu.Lock()
-	defer env.fake.mu.Unlock()
-	if got := env.fake.db[itemsKey][ev.ID]; got != storedPayload {
+	env.fake.Mu.Lock()
+	defer env.fake.Mu.Unlock()
+	if got := env.fake.DB[itemsKey][ev.ID]; got != storedPayload {
 		t.Fatalf("items payload mutated after rejected bridge: %q", got)
 	}
-	if len(env.fake.streams[streamKey]) != 0 {
-		t.Fatalf("stream mutated after rejected bridge: %v", env.fake.streams[streamKey])
+	if len(env.fake.Streams[streamKey]) != 0 {
+		t.Fatalf("stream mutated after rejected bridge: %v", env.fake.Streams[streamKey])
 	}
-	if got := env.fake.db[metaKey]["last_id"]; got != "" {
+	if got := env.fake.DB[metaKey]["last_id"]; got != "" {
 		t.Fatalf("stream metadata mutated after rejected bridge: %q", got)
 	}
 }
@@ -221,7 +221,7 @@ func TestOutboxBridgeToStreamAtomicAndPinned(t *testing.T) {
 	}
 
 	var commands [][]string
-	env.fake.onCommand = func(args []string) {
+	env.fake.OnCommand = func(args []string) {
 		commands = append(commands, append([]string(nil), args...))
 	}
 	bridged, err := outbox.BridgeToStream(ctx, 3, []domain.Event{ev1, ev2}, 100)
@@ -241,9 +241,9 @@ func TestOutboxBridgeToStreamAtomicAndPinned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env.fake.mu.Lock()
-	entries := append([]map[string]string(nil), env.fake.streams[streamKey]...)
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	entries := append([]map[string]string(nil), env.fake.Streams[streamKey]...)
+	env.fake.Mu.Unlock()
 	if len(entries) != 2 {
 		t.Fatalf("stream entries=%v, want 2", entries)
 	}
@@ -397,9 +397,9 @@ func TestOutboxBridgeLuaMaxLenAndSustainedWrites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env.fake.mu.Lock()
-	entries := append([]map[string]string(nil), env.fake.streams[streamKey]...)
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	entries := append([]map[string]string(nil), env.fake.Streams[streamKey]...)
+	env.fake.Mu.Unlock()
 	if int64(len(entries)) != maxLen {
 		t.Fatalf("stream len=%d, want %d", len(entries), maxLen)
 	}

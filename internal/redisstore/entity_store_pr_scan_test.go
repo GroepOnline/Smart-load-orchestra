@@ -18,9 +18,9 @@ func TestEntityStorePullRequestCancellationReportRecovery(t *testing.T) {
 	f := newFakeServer(t)
 	ctx := context.Background()
 	cluster := redis.NewClusterClient(&redis.ClusterOptions{
-		Addrs: []string{f.addr},
+		Addrs: []string{f.Addr},
 		ClusterSlots: func(context.Context) ([]redis.ClusterSlot, error) {
-			return []redis.ClusterSlot{{Start: 0, End: 16383, Nodes: []redis.ClusterNode{{ID: "n1", Addr: f.addr}}}}, nil
+			return []redis.ClusterSlot{{Start: 0, End: 16383, Nodes: []redis.ClusterNode{{ID: "n1", Addr: f.Addr}}}}, nil
 		},
 	})
 	t.Cleanup(func() { _ = cluster.Close() })
@@ -57,9 +57,9 @@ func TestEntityStorePullRequestAdmissionBarrierValidation(t *testing.T) {
 	f := newFakeServer(t)
 	ctx := context.Background()
 	cluster := redis.NewClusterClient(&redis.ClusterOptions{
-		Addrs: []string{f.addr},
+		Addrs: []string{f.Addr},
 		ClusterSlots: func(context.Context) ([]redis.ClusterSlot, error) {
-			return []redis.ClusterSlot{{Start: 0, End: 16383, Nodes: []redis.ClusterNode{{ID: "n1", Addr: f.addr}}}}, nil
+			return []redis.ClusterSlot{{Start: 0, End: 16383, Nodes: []redis.ClusterNode{{ID: "n1", Addr: f.Addr}}}}, nil
 		},
 	})
 	t.Cleanup(func() { _ = cluster.Close() })
@@ -181,7 +181,7 @@ func (h *scanRoundTripHook) ProcessPipelineHook(next redis.ProcessPipelineHook) 
 func newScanBenchStore(tb testing.TB) (*fakeServer, *redis.Client, *EntityStore, *scanRoundTripHook) {
 	tb.Helper()
 	f := newFakeServerTB(tb)
-	client := redis.NewClient(&redis.Options{Addr: f.addr})
+	client := redis.NewClient(&redis.Options{Addr: f.Addr})
 	tb.Cleanup(func() { _ = client.Close() })
 	hook := &scanRoundTripHook{}
 	client.AddHook(hook)
@@ -331,14 +331,14 @@ func TestEntityStoreScanPipelinedParityErrorsAndRoundTrips(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.mu.Lock()
-	f.commandError = func(args []string) *replyError {
+	f.Mu.Lock()
+	f.CommandError = func(args []string) *replyError {
 		if len(args) >= 2 && strings.EqualFold(args[0], "HMGET") && args[1] == errReadKey {
 			return errReply("ERR injected read failure")
 		}
 		return nil
 	}
-	f.mu.Unlock()
+	f.Mu.Unlock()
 	if _, _, err := store.Scan(ctx, domain.KindPool, "", 10); err == nil || !strings.Contains(err.Error(), "invalid revision") {
 		t.Fatalf("Scan with earlier malformed + later read error = %v, want invalid revision", err)
 	}
@@ -350,9 +350,9 @@ func TestEntityStoreScanPipelinedParityErrorsAndRoundTrips(t *testing.T) {
 	if _, _, err := store.Scan(ctx, domain.KindPool, "", 10); err == nil || !strings.Contains(err.Error(), "injected read failure") {
 		t.Fatalf("Scan with read error = %v, want injected read failure", err)
 	}
-	f.mu.Lock()
-	f.commandError = nil
-	f.mu.Unlock()
+	f.Mu.Lock()
+	f.CommandError = nil
+	f.Mu.Unlock()
 }
 
 func TestEntityStoreScanChunkBoundsRemainingHMGet(t *testing.T) {

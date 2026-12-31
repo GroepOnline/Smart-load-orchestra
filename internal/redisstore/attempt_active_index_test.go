@@ -401,7 +401,7 @@ func TestActiveIndexPruneMustNotDeleteRecreatedActiveAttempt(t *testing.T) {
 
 	// Writer client (unhooked) seeds the fixture and performs the concurrent
 	// Remove(rev=1) + Create(same id, running) interleaving.
-	writerClient := newClient(t, f.addr)
+	writerClient := newClient(t, f.Addr)
 	writerStore, err := NewEntityStore(NewStandalonePin(writerClient), clock, Pin{})
 	if err != nil {
 		t.Fatalf("NewEntityStore writer: %v", err)
@@ -423,7 +423,7 @@ func TestActiveIndexPruneMustNotDeleteRecreatedActiveAttempt(t *testing.T) {
 	}
 
 	// Reader client with a one-shot ProcessHook intercepting the active-index prune.
-	readerClient := newClient(t, f.addr)
+	readerClient := newClient(t, f.Addr)
 	hook := &oneShotActivePruneHook{
 		activeKey: activeKey,
 		pruneSHA:  ControlAttemptActiveIndexPrune.SHA,
@@ -635,7 +635,7 @@ func seed10kTerminalAndActiveAttempts(tb testing.TB, store *EntityStore, termina
 
 func TestListActiveAttemptsConstantCommandsWith10kTerminal(t *testing.T) {
 	f := newFakeServer(t)
-	client := newClient(t, f.addr)
+	client := newClient(t, f.Addr)
 	hook := &cmdCountHook{}
 	client.AddHook(hook)
 	store, err := NewEntityStore(NewStandalonePin(client), newTestClock(), Pin{})
@@ -682,7 +682,7 @@ func TestListActiveAttemptsConstantCommandsWith10kTerminal(t *testing.T) {
 func newBenchEntityStore(b *testing.B) *EntityStore {
 	b.Helper()
 	f := newFakeServerTB(b)
-	client := redis.NewClient(&redis.Options{Addr: f.addr})
+	client := redis.NewClient(&redis.Options{Addr: f.Addr})
 	b.Cleanup(func() { _ = client.Close() })
 	store, err := NewEntityStore(NewStandalonePin(client), newTestClock(), Pin{})
 	if err != nil {

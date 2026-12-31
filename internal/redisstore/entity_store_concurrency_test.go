@@ -215,7 +215,7 @@ func TestEntityStoreJobConcurrencyLoadAndPromote(t *testing.T) {
 		t.Fatalf("malformed promote identity err=%v, want ErrBadInput", err)
 	}
 	concurrencyKey := ""
-	for key, fields := range env.fake.db {
+	for key, fields := range env.fake.DB {
 		if strings.HasPrefix(key, "{tenant:ctl-job}:conc:") && fields["holder"] == replacementID {
 			concurrencyKey = key
 			break
@@ -224,15 +224,15 @@ func TestEntityStoreJobConcurrencyLoadAndPromote(t *testing.T) {
 	if concurrencyKey == "" {
 		t.Fatal("replacement concurrency holder key not found")
 	}
-	env.fake.db[concurrencyKey]["holder"] = ""
+	env.fake.DB[concurrencyKey]["holder"] = ""
 	if _, err := env.entities.LoadJobConcurrencyState(ctx, 1001, group); !errors.Is(err, ErrConcurrencyConflict) {
 		t.Fatalf("empty holder load err=%v, want ErrConcurrencyConflict", err)
 	}
 	if _, err := env.entities.PromoteJobConcurrency(ctx, 1001, group); !errors.Is(err, ErrConcurrencyConflict) {
 		t.Fatalf("empty holder promote err=%v, want ErrConcurrencyConflict", err)
 	}
-	env.fake.db[concurrencyKey]["holder"] = replacementID
-	env.fake.db[concurrencyKey]["pending"] = fmt.Sprintf(`[{"id":%q,"since_ms":1}]`, replacementID)
+	env.fake.DB[concurrencyKey]["holder"] = replacementID
+	env.fake.DB[concurrencyKey]["pending"] = fmt.Sprintf(`[{"id":%q,"since_ms":1}]`, replacementID)
 	if _, err := env.entities.LoadJobConcurrencyState(ctx, 1001, group); !errors.Is(err, ErrConcurrencyConflict) {
 		t.Fatalf("holder-pending overlap load err=%v, want ErrConcurrencyConflict", err)
 	}
@@ -378,16 +378,16 @@ func TestMigrateLegacyJobConcurrencyReportExcludesConcurrentlyDrainedGroup(t *te
 		t.Fatal(err)
 	}
 	drained := false
-	env.fake.mu.Lock()
-	env.fake.onCommand = func(args []string) {
+	env.fake.Mu.Lock()
+	env.fake.OnCommand = func(args []string) {
 		if drained || len(args) < 2 || !strings.EqualFold(args[0], "EVALSHA") || !strings.EqualFold(args[1], ControlJobConcurrencyMigrateLegacy.SHA) {
 			return
 		}
 		drained = true
-		delete(env.fake.db, legacyKey)
-		env.fake.db[exactKey] = map[string]string{"holder": jobID}
+		delete(env.fake.DB, legacyKey)
+		env.fake.DB[exactKey] = map[string]string{"holder": jobID}
 	}
-	env.fake.mu.Unlock()
+	env.fake.Mu.Unlock()
 
 	report, err := env.entities.MigrateLegacyJobConcurrency(ctx, 100)
 	if err != nil {

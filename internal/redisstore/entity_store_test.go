@@ -115,7 +115,7 @@ func TestControlKeysAndPinProviders(t *testing.T) {
 
 func TestEntityStoreConstructors(t *testing.T) {
 	f := newFakeServer(t)
-	pin := NewStandalonePin(newClient(t, f.addr))
+	pin := NewStandalonePin(newClient(t, f.Addr))
 	clock := newTestClock()
 	if _, err := NewEntityStore(nil, clock, Pin{}); err == nil {
 		t.Fatal("expected nil pin error")
@@ -183,9 +183,9 @@ func TestEntityStoreCRUDAndScan(t *testing.T) {
 
 	// Scan pagination + stale index skipping
 	idxKey, _ := EntityIndexKey(domain.KindPool)
-	env.fake.mu.Lock()
-	env.fake.zset(idxKey)["polp_01ARZ3NDEKTSV4RRFFQ69G5FA0"] = 0 // stale member with no hash
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	env.fake.ZSet(idxKey)["polp_01ARZ3NDEKTSV4RRFFQ69G5FA0"] = 0 // stale member with no hash
+	env.fake.Mu.Unlock()
 
 	page1, next1, err := env.entities.Scan(ctx, domain.KindPool, "", 2)
 	if err != nil || len(page1) != 2 || next1 != "polp_01ARZ3NDEKTSV4RRFFQ69G5FA2" {
@@ -246,11 +246,11 @@ func TestEntityStoreAuxiliaryAndCluster(t *testing.T) {
 	f := newFakeServer(t)
 	ctx := context.Background()
 	cluster := redis.NewClusterClient(&redis.ClusterOptions{
-		Addrs: []string{f.addr},
+		Addrs: []string{f.Addr},
 		ClusterSlots: func(context.Context) ([]redis.ClusterSlot, error) {
 			return []redis.ClusterSlot{{
 				Start: 0, End: 16383,
-				Nodes: []redis.ClusterNode{{ID: "n1", Addr: f.addr}},
+				Nodes: []redis.ClusterNode{{ID: "n1", Addr: f.Addr}},
 			}}, nil
 		},
 	})
