@@ -189,6 +189,7 @@ func (r *AttemptRunner) artifactUploadTimeout() time.Duration {
 func (r *AttemptRunner) finishSupervisedExecution(ctx context.Context, attemptID string, fenceToken int64, prepared PreparedCommand, process *preparedProcess, supervisor *attemptLeaseSupervisor, result attemptWaitResult) (int, bool, error) {
 	process.stdout.Flush()
 	process.stderr.Flush()
+	r.logbuf.FlushRedactor()
 	if result.cancelledByFence || supervisor.LeaseLost() {
 		supervisor.Stop()
 		return 125, false, nil
@@ -213,7 +214,7 @@ func (r *AttemptRunner) runArtifactUploadPhase(ctx context.Context, attemptID st
 	leaseCtx, leaseCancel := supervisor.LeaseContext(ctx)
 	defer leaseCancel()
 	uploadTimeout := r.artifactUploadTimeout()
-	uploadCtx, timeoutCancel := context.WithTimeout(leaseCtx, uploadTimeout)
+	uploadCtx, timeoutCancel := withTimeout(leaseCtx, runnerClock(r), uploadTimeout)
 	defer timeoutCancel()
 
 	collector := newArtifactCollector(r.cfg.Artifacts.MaxWalkEntries)

@@ -7,14 +7,23 @@ import (
 	"unicode"
 )
 
-func validateImpactSourceEvent(kind EntityKind, field string, source *ImpactSourceEvent, mappedArtifactSteps int64) error {
+// IsTrustedTier reports whether trustTier grants trusted workload privileges
+// such as explicit runtime secret brokering. Any other value fails closed.
+func IsTrustedTier(trustTier string) bool {
+	return strings.TrimSpace(trustTier) == "trusted"
+}
+
+func validateImpactSourceEvent(kind EntityKind, field string, source *ImpactSourceEvent, mappedArtifactSteps int64, allowExplicitSecrets bool) error {
 	if source == nil {
 		return nil
+	}
+	if source.TargetUntrustedEphemeral {
+		allowExplicitSecrets = false
 	}
 	if err := validateImpactSourceEventShape(kind, field, source); err != nil {
 		return err
 	}
-	if err := validateImpactSourceEventSemantics(kind, field, source, mappedArtifactSteps); err != nil {
+	if err := validateImpactSourceEventSemantics(kind, field, source, mappedArtifactSteps, allowExplicitSecrets); err != nil {
 		return err
 	}
 	return validateImpactSourceEventClassification(kind, field, source)
@@ -153,7 +162,7 @@ func validateImpactMergeGroupSourceEvent(kind EntityKind, field string, source *
 	return nil
 }
 
-func validateImpactSourceEventSemantics(kind EntityKind, field string, source *ImpactSourceEvent, mappedArtifactSteps int64) error {
+func validateImpactSourceEventSemantics(kind EntityKind, field string, source *ImpactSourceEvent, mappedArtifactSteps int64, allowExplicitSecrets bool) error {
 	requiredSemantics, err := impactSourceEventRequiredSemantics(kind, field, source)
 	if err != nil {
 		return err
@@ -177,7 +186,7 @@ func validateImpactSourceEventSemantics(kind EntityKind, field string, source *I
 		}
 		return invalid(kind, field+".finding_codes", "must contain only informational original-lane markers for artifact/cache-free local admission")
 	}
-	return validateImpactCapabilitiesClean(kind, field+".capabilities", source.Capabilities, mappedArtifactSteps)
+	return validateImpactCapabilitiesClean(kind, field+".capabilities", source.Capabilities, mappedArtifactSteps, allowExplicitSecrets)
 }
 
 func impactArtifactStepsMapped(capabilities *ImpactWorkflowCapabilities, mappedArtifactSteps int64) bool {
@@ -231,7 +240,7 @@ func validateImpactStringSet(kind EntityKind, field string, values []string) err
 	return nil
 }
 
-func validateImpactCapabilitiesClean(kind EntityKind, field string, capabilities *ImpactWorkflowCapabilities, mappedArtifactSteps int64) error {
+func validateImpactCapabilitiesClean(kind EntityKind, field string, capabilities *ImpactWorkflowCapabilities, mappedArtifactSteps int64, allowExplicitSecrets bool) error {
 	if len(capabilities.WritePermissions) != 0 {
 		return invalid(kind, field+".write_permissions", "must be empty for artifact/cache-free local admission")
 	}
@@ -241,8 +250,11 @@ func validateImpactCapabilitiesClean(kind EntityKind, field string, capabilities
 	if capabilities.Environment {
 		return invalid(kind, field+".environment", "must be false for artifact/cache-free local admission")
 	}
-	if len(capabilities.SecretReferences) != 0 || capabilities.SecretsInherit {
-		return invalid(kind, field+".secret_references", "must be empty without inherited secrets for artifact/cache-free local admission")
+	if capabilities.SecretsInherit {
+		return invalid(kind, field+".secrets_inherit", "must be false; inherited secrets are forbidden")
+	}
+	if len(capabilities.SecretReferences) != 0 && !allowExplicitSecrets {
+		return invalid(kind, field+".secret_references", "must be empty unless job trust tier and execution profile permit runtime secrets")
 	}
 	if capabilities.DeployOrHostControlLanguage || capabilities.SudoOrDockerLanguage {
 		return invalid(kind, field+".deploy_or_host_control_language", "must not contain deploy, host-control, sudo or docker language for artifact/cache-free local admission")

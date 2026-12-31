@@ -138,13 +138,20 @@ func decodeRaw[T any](raw []byte, out *T) error {
 
 func principalSubject(r *http.Request) (string, error) {
 	p, ok := auth.PrincipalFromContext(r.Context())
-	if !ok || p == nil || p.Subject == "" {
+	if !ok || p == nil {
 		return "", ErrForbidden
 	}
-	return p.Subject, nil
+	sub, valid := auth.NormalizeNodeSubject(p.Subject)
+	if !valid {
+		return "", ErrForbidden
+	}
+	return sub, nil
 }
 
 func requireSubject(r *http.Request, sysID string) error {
+	if sysID == "" {
+		return ErrForbidden
+	}
 	sub, err := principalSubject(r)
 	if err != nil {
 		return err
@@ -416,7 +423,33 @@ func (t *transport) IssueAttemptCredentials(w http.ResponseWriter, r *http.Reque
 		writeProblem(w, err)
 		return
 	}
-	_, status, out, err := t.svc.IssueAttemptCredentials(r.Context(), sub, attId, params.XFenceToken, params.IdempotencyKey, []byte("creds:"+attId))
+	raw, err := readBody(r, t.svc.MaxBodyBytes())
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	if len(strings.TrimSpace(string(raw))) == 0 {
+		_, status, out, err := t.svc.IssueAttemptCredentials(r.Context(), sub, attId, params.XFenceToken, params.IdempotencyKey, []byte("creds:"+attId))
+		if err != nil {
+			writeProblem(w, err)
+			return
+		}
+		writeRaw(w, status, out)
+		return
+	}
+	var body nodehttp.CredentialsRequest
+	if err := decodeRaw(raw, &body); err != nil {
+		writeProblem(w, err)
+		return
+	}
+	req := &CredentialsRequest{}
+	if body.SecretRefs != nil {
+		req.SecretRefs = append([]string(nil), (*body.SecretRefs)...)
+	}
+	if body.Delivery != nil {
+		req.Delivery = string(*body.Delivery)
+	}
+	_, status, out, err := t.svc.IssueAttemptCredentialsWithRequest(r.Context(), sub, attId, params.XFenceToken, params.IdempotencyKey, raw, req)
 	if err != nil {
 		writeProblem(w, err)
 		return

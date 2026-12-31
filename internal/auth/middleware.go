@@ -8,8 +8,36 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/problem"
 )
+
+const serviceSubjectPrefix = "service:"
+
+// NormalizeNodeSubject canonicalizes a plane-2 node JWT subject.
+// chefgroep-auth mints OAuth 2.1 private_key_jwt / client_credentials service
+// tokens with sub "service:<client_id>" (e.g. "service:sys_<ULID>"), whereas
+// Orchestra system records and path parameters use the canonical "sys_<ULID>".
+//
+// It strips a single "service:" prefix ONLY when the remainder is a valid
+// system entity ID. Empty/whitespace subjects, bare "service:", and double
+// "service:service:..." prefixes fail closed (returning "", false).
+func NormalizeNodeSubject(sub string) (string, bool) {
+	if strings.TrimSpace(sub) == "" {
+		return "", false
+	}
+	rest, hasPrefix := strings.CutPrefix(sub, serviceSubjectPrefix)
+	if !hasPrefix {
+		return sub, true
+	}
+	if strings.TrimSpace(rest) == "" || strings.HasPrefix(rest, serviceSubjectPrefix) {
+		return "", false
+	}
+	if domain.ValidateEntityID(domain.KindSystem, rest) == nil {
+		return rest, true
+	}
+	return sub, true
+}
 
 // UserContextHook tags a request context (e.g. an error-tracking scope) with
 // the verified principal's non-secret subject and authentication method.
@@ -114,10 +142,18 @@ func (a *NodeAuthenticator) Authenticate(ctx context.Context, r *http.Request, t
 		}
 		expected = subject
 	}
-	p, err := a.Verifier.Verify(ctx, token, expected)
+	p, err := a.Verifier.Verify(ctx, token, "")
 	if err != nil {
 		return nil, err
 	}
+	normalizedSub, ok := NormalizeNodeSubject(p.Subject)
+	if !ok {
+		return nil, fmt.Errorf("%w: invalid node subject", ErrSubjectMismatch)
+	}
+	if expected != "" && normalizedSub != expected {
+		return nil, fmt.Errorf("%w: path %q", ErrSubjectMismatch, expected)
+	}
+	p.Subject = normalizedSub
 	p.Method = MethodNodeJWT
 	if err := verifyRequestDPoP(r, token, p, a.DPoP); err != nil {
 		return nil, err

@@ -94,6 +94,8 @@ type poolPreemptionSnapshot struct {
 	initialized    bool
 	disabled       bool
 	ruleInput      ilb.RuleInput
+	systems        []ilb.SystemInput
+	profilesByID   map[string]domain.ExecutionProfile
 	candidates     []ilb.ActiveAttemptCandidate
 	genByJob       map[string]int64
 	candIdxByAttID map[string]int
@@ -204,6 +206,15 @@ func (s *backlogService) initPreemptionSnapshot(ctx context.Context, snap *poolP
 		snap.disabled = true
 		return nil
 	}
+	systems, err := s.svc.collectPoolSystemsWithPrune(ctx, snap.poolID, false)
+	if err != nil {
+		snap.disabled = true
+		return err
+	}
+	if len(systems) == 0 {
+		snap.disabled = true
+		return nil
+	}
 	candidates, genByJob, err := s.buildPreemptionCandidates(ctx, snap.poolID, snap.active)
 	if err != nil {
 		snap.disabled = true
@@ -212,6 +223,8 @@ func (s *backlogService) initPreemptionSnapshot(ctx context.Context, snap *poolP
 	_, maxPerJob := s.preemptionLimits()
 	idxByAtt, remaining := countPreemptibleCandidates(candidates, maxPerJob)
 	snap.ruleInput = ruleInput
+	snap.systems = systems
+	snap.profilesByID = make(map[string]domain.ExecutionProfile)
 	snap.candidates = candidates
 	snap.genByJob = genByJob
 	snap.candIdxByAttID = idxByAtt
@@ -250,17 +263,27 @@ func (s *backlogService) tryPreemptWithSnapshot(ctx context.Context, incoming do
 			return false, nil
 		}
 	}
+	profile, ok := snap.profilesByID[incoming.ProfileID]
+	if !ok {
+		var err error
+		profile, _, err = getEntity[domain.ExecutionProfile](ctx, s.svc, domain.KindExecutionProfile, incoming.ProfileID)
+		if err != nil {
+			return false, err
+		}
+		snap.profilesByID[incoming.ProfileID] = profile
+	}
+	incomingJob := toILBJob(incoming, profile)
+	eligibleSystemIDs := ilb.EligiblePreemptionSystemIDs(incomingJob, snap.systems)
+	if len(eligibleSystemIDs) == 0 {
+		return false, nil
+	}
 	nowMs := s.svc.nowUTC().UnixMilli()
 	minGraceMs, maxPerJob := s.preemptionLimits()
 	victim, found := ilb.SelectPreemptionVictim(ilb.PreemptionInput{
-		Incoming: ilb.JobInput{
-			ID:       incoming.ID,
-			PoolID:   incoming.PoolID,
-			TenantID: incoming.TenantID,
-			Priority: incoming.Priority,
-		},
+		Incoming:             incomingJob,
 		Rule:                 snap.ruleInput,
 		ActiveAttempts:       snap.candidates,
+		EligibleSystemIDs:    eligibleSystemIDs,
 		MaxPreemptionsPerJob: maxPerJob,
 		MinRuntimeGraceMs:    minGraceMs,
 		NowMs:                nowMs,
@@ -331,6 +354,19 @@ func (s *backlogService) tryPreemptForJob(ctx context.Context, incoming domain.J
 	if err != nil || !ruleInput.Preemption {
 		return false, err
 	}
+	profile, _, err := getEntity[domain.ExecutionProfile](ctx, s.svc, domain.KindExecutionProfile, incoming.ProfileID)
+	if err != nil {
+		return false, err
+	}
+	systems, err := s.svc.collectPoolSystemsWithPrune(ctx, incoming.PoolID, false)
+	if err != nil || len(systems) == 0 {
+		return false, err
+	}
+	incomingJob := toILBJob(incoming, profile)
+	eligibleSystemIDs := ilb.EligiblePreemptionSystemIDs(incomingJob, systems)
+	if len(eligibleSystemIDs) == 0 {
+		return false, nil
+	}
 	active, _, err := s.loadPoolActiveAttemptsWithJobs(ctx, incoming.PoolID)
 	if err != nil || len(active) == 0 {
 		return false, err
@@ -342,14 +378,10 @@ func (s *backlogService) tryPreemptForJob(ctx context.Context, incoming domain.J
 	nowMs := s.svc.nowUTC().UnixMilli()
 	minGraceMs, maxPerJob := s.preemptionLimits()
 	victim, found := ilb.SelectPreemptionVictim(ilb.PreemptionInput{
-		Incoming: ilb.JobInput{
-			ID:       incoming.ID,
-			PoolID:   incoming.PoolID,
-			TenantID: incoming.TenantID,
-			Priority: incoming.Priority,
-		},
+		Incoming:             incomingJob,
 		Rule:                 ruleInput,
 		ActiveAttempts:       candidates,
+		EligibleSystemIDs:    eligibleSystemIDs,
 		MaxPreemptionsPerJob: maxPerJob,
 		MinRuntimeGraceMs:    minGraceMs,
 		NowMs:                nowMs,
