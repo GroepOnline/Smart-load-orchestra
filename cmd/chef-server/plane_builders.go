@@ -184,16 +184,15 @@ func buildNodePlaneDependencies(cfg controlPlaneFile, contract offlineContract, 
 	if err := deps.PopulateCoreStores(writePin, cfg.NodeWSTicketTenant, cfg.EventShardCount); err != nil {
 		return nodeapi.Dependencies{}, nil, err
 	}
-	credBroker, artifactPresigner, closer, err := buildNodeBrokerAndPresigner(cfg, contract, pin, writePin, &deps.RuntimeSecrets)
+	credBroker, artifactPresigner, resolver, err := buildNodeBrokerAndPresigner(cfg, contract, pin, writePin, &deps.RuntimeSecrets)
 	if err != nil {
 		return nodeapi.Dependencies{}, nil, err
 	}
-	resolver, _ := closer.(*auth.Resolver)
 	cachePresigner, cacheCloser, err := nodeapi.NewStorageCachePresigner(nodeapi.StorageCachePresignerConfig{
 		Entities: entities, Resolver: resolver, FileRoot: os.Getenv("CHEF_SECRET_FILE_ROOT"), DefaultRegion: os.Getenv("CHEF_STORAGE_REGION"),
 		STSTimeout: time.Duration(cfg.Node.StorageSTSTimeoutMS) * time.Millisecond, MaxResponseBytes: cfg.SecretMaxBytes, Version: version,
 	})
-	allClosers := multiCloser{closer, cacheCloser}
+	allClosers := multiCloser{resolver, cacheCloser}
 	if err != nil {
 		_ = allClosers.Close()
 		return nodeapi.Dependencies{}, nil, err

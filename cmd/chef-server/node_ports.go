@@ -143,18 +143,15 @@ func (c staticAWSCreds) Retrieve(_ context.Context) (aws.Credentials, error) {
 	}, nil
 }
 
-func buildNodeBrokerAndPresigner(cfg controlPlaneFile, contract offlineContract, pin redisstore.SlotClientProvider, writePin redisstore.Pin, outRuntimeSecrets ...*nodeapi.RuntimeSecretBroker) (nodeapi.DynamicCredentialBroker, nodeapi.ArtifactPresigner, io.Closer, error) {
+func buildNodeBrokerAndPresigner(cfg controlPlaneFile, contract offlineContract, pin redisstore.SlotClientProvider, writePin redisstore.Pin, outRuntimeSecrets ...*nodeapi.RuntimeSecretBroker) (nodeapi.DynamicCredentialBroker, nodeapi.ArtifactPresigner, *auth.Resolver, error) {
 	broker, resolver, err := buildNodeCredentialBroker(cfg, contract, pin, writePin, outRuntimeSecrets...)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	presigner, err := buildNodeArtifactPresigner(cfg, contract)
 	if err != nil {
-		_ = (multiCloser{resolver}).Close()
+		_ = resolver.Close()
 		return nil, nil, nil, err
-	}
-	if resolver == nil {
-		return broker, presigner, nil, nil
 	}
 	return broker, presigner, resolver, nil
 }
