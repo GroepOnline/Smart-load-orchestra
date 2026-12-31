@@ -102,7 +102,9 @@ func (d *MobyRootlessDriver) newContainerSandboxSpec(containerID, imageDigest st
 }
 
 func (d *MobyRootlessDriver) executeContainer(ctx context.Context, containerID string, stdout, stderr io.Writer) (int, error) {
-	waitRes := d.api.ContainerWait(ctx, containerID, client.ContainerWaitOptions{
+	waitCtx, cancelWait := context.WithCancel(ctx)
+	defer cancelWait()
+	waitRes := d.api.ContainerWait(waitCtx, containerID, client.ContainerWaitOptions{
 		Condition: container.WaitConditionNextExit,
 	})
 	if _, err := d.api.ContainerStart(ctx, containerID, client.ContainerStartOptions{}); err != nil {
@@ -146,8 +148,9 @@ func (d *MobyRootlessDriver) executeContainer(ctx context.Context, containerID s
 		exitCode = 137
 		waitErr = ctx.Err()
 	}
-	if logErr := <-logsDone; logErr != nil && waitErr == nil {
-		waitErr = logErr
+	logsErr := <-logsDone
+	if waitErr == nil && logsErr != nil {
+		waitErr = fmt.Errorf("runtime: stream moby container logs: %w", logsErr)
 	}
 	return exitCode, waitErr
 }

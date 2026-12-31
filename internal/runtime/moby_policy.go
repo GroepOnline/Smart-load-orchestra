@@ -187,7 +187,7 @@ func BuildContainerMounts(workspace string, maskedRoots []MaskedRootBind, readOn
 			ReadOnly: false,
 		},
 	}
-	seenTargets := map[string]struct{}{wsClean: {}}
+	seenTargets := map[string]int{wsClean: 0}
 
 	validatedMasks, err := validateMaskedRootBinds(maskedRoots)
 	if err != nil {
@@ -201,7 +201,7 @@ func BuildContainerMounts(workspace string, maskedRoots []MaskedRootBind, readOn
 			if _, dup := seenTargets[allowed]; dup {
 				continue
 			}
-			seenTargets[allowed] = struct{}{}
+			seenTargets[allowed] = len(mounts)
 			mounts = append(mounts, mount.Mount{
 				Type:     mount.TypeBind,
 				Source:   allowed,
@@ -219,10 +219,11 @@ func BuildContainerMounts(workspace string, maskedRoots []MaskedRootBind, readOn
 		if err := ensureNotHidden("read-only mount", ro, hidden); err != nil {
 			return nil, err
 		}
-		if _, dup := seenTargets[ro]; dup {
+		if idx, dup := seenTargets[ro]; dup {
+			mounts[idx].ReadOnly = true
 			continue
 		}
-		seenTargets[ro] = struct{}{}
+		seenTargets[ro] = len(mounts)
 		mounts = append(mounts, mount.Mount{
 			Type:     mount.TypeBind,
 			Source:   ro,

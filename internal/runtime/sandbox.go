@@ -163,6 +163,7 @@ func (r *SandboxRegistry) CachedImageDigests(ctx context.Context) ([]string, err
 	}
 	seen := make(map[string]struct{})
 	out := make([]string, 0)
+	var errs []error
 	for _, drv := range r.drivers {
 		provider, ok := drv.(WarmImageProvider)
 		if !ok {
@@ -170,7 +171,7 @@ func (r *SandboxRegistry) CachedImageDigests(ctx context.Context) ([]string, err
 		}
 		digests, err := provider.CachedImageDigests(ctx)
 		if err != nil {
-			return nil, err
+			errs = append(errs, fmt.Errorf("runtime: cached image digests from %s driver: %w", drv.Name(), err))
 		}
 		for _, raw := range digests {
 			d := strings.ToLower(strings.TrimSpace(raw))
@@ -188,7 +189,7 @@ func (r *SandboxRegistry) CachedImageDigests(ctx context.Context) ([]string, err
 	if len(out) > heartbeatMaxCachedImages {
 		out = out[:heartbeatMaxCachedImages]
 	}
-	return out, nil
+	return out, errors.Join(errs...)
 }
 
 func validateAbsolutePaths(label string, paths []string) ([]string, error) {

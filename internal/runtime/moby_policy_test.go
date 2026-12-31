@@ -1,8 +1,10 @@
 package runtime
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -186,5 +188,91 @@ func TestCollectHiddenHostPathsAndHeartbeatCachedImagesValidation(t *testing.T) 
 	}
 	if err := hb.validate(); err == nil {
 		t.Fatal("expected >64 cached digests to fail heartbeat validation")
+	}
+}
+
+func TestBuildContainerMountsEnforcesReadOnlyOnCacheConflict(t *testing.T) {
+	t.Parallel()
+
+	conflictPath := "/var/cache/chef/repo-a/toolchain"
+	mounts, err := BuildContainerMounts(
+		"/tmp/ws/att1",
+		[]MaskedRootBind{
+			{
+				Root:         "/var/cache/chef",
+				AllowedPaths: []string{conflictPath, "/var/cache/chef/repo-a/go"},
+			},
+		},
+		[]string{conflictPath, "/opt/toolchains/go"},
+		nil,
+	)
+	if err != nil {
+		t.Fatalf("BuildContainerMounts: %v", err)
+	}
+	if len(mounts) != 4 {
+		t.Fatalf("len(mounts) = %d, want 4: %+v", len(mounts), mounts)
+	}
+	var matched int
+	for _, m := range mounts {
+		if m.Target == conflictPath {
+			matched++
+			if !m.ReadOnly {
+				t.Fatalf("conflicting mount %q stayed ReadOnly=false, want ReadOnly=true", conflictPath)
+			}
+		}
+	}
+	if matched != 1 {
+		t.Fatalf("expected exactly 1 mount for %q, got %d", conflictPath, matched)
+	}
+}
+
+type stubWarmImageDriver struct {
+	name    string
+	digests []string
+	err     error
+}
+
+func (s stubWarmImageDriver) Name() string         { return s.name }
+func (s stubWarmImageDriver) Supports(string) bool { return false }
+func (s stubWarmImageDriver) Prepare(context.Context, SandboxRequest) (*SandboxSpec, error) {
+	return nil, ErrUnsupportedIsolationClass
+}
+func (s stubWarmImageDriver) CachedImageDigests(context.Context) ([]string, error) {
+	return s.digests, s.err
+}
+
+func TestSandboxRegistryCachedImageDigestsPartialErrors(t *testing.T) {
+	t.Parallel()
+
+	const (
+		digestA = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		digestB = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	)
+	drvErr := errors.New("secondary daemon unreachable")
+
+	reg, err := NewSandboxRegistry(
+		stubWarmImageDriver{name: "drv-1", digests: []string{digestB}},
+		stubWarmImageDriver{name: "drv-2", err: drvErr},
+		stubWarmImageDriver{name: "drv-3", digests: []string{digestA, digestB}},
+	)
+	if err != nil {
+		t.Fatalf("NewSandboxRegistry: %v", err)
+	}
+
+	got, err := reg.CachedImageDigests(context.Background())
+	if !errors.Is(err, drvErr) {
+		t.Fatalf("CachedImageDigests err = %v, want errors.Is(_, %v)", err, drvErr)
+	}
+	want := []string{digestA, digestB}
+	if !slices.Equal(got, want) {
+		t.Fatalf("CachedImageDigests = %v, want %v", got, want)
+	}
+
+	hb := Heartbeat{}
+	if err := attachHeartbeatCachedImages(context.Background(), &hb, reg.CachedImageDigests, time.Second); !errors.Is(err, drvErr) {
+		t.Fatalf("attachHeartbeatCachedImages err = %v, want errors.Is(_, %v)", err, drvErr)
+	}
+	if !slices.Equal(hb.CachedImageDigests, want) {
+		t.Fatalf("hb.CachedImageDigests = %v, want %v", hb.CachedImageDigests, want)
 	}
 }

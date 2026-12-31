@@ -54,11 +54,8 @@ func attachHeartbeatCachedImages(ctx context.Context, hb *Heartbeat, provider fu
 		defer cancel()
 	}
 	rawDigests, err := provider(queryCtx)
-	if err != nil {
-		return err
-	}
 	if len(rawDigests) == 0 {
-		return nil
+		return err
 	}
 	seen := make(map[string]struct{}, len(rawDigests))
 	out := make([]string, 0, min(len(rawDigests), heartbeatMaxCachedImages))
@@ -80,7 +77,7 @@ func attachHeartbeatCachedImages(ctx context.Context, hb *Heartbeat, provider fu
 	if len(out) > 0 {
 		hb.CachedImageDigests = out
 	}
-	return nil
+	return err
 }
 
 func runDirectSandbox(
