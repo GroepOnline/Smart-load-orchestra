@@ -72,7 +72,8 @@ var (
 	ErrCursorExpired  = errors.New("telemetryapi: cursor expired")
 )
 
-type page[T any] struct {
+// Page represents a cursor-paginated slice of telemetry API items.
+type Page[T any] struct {
 	Items          []T
 	Next           *string
 	SequenceCursor *string
@@ -85,20 +86,20 @@ func convert[T any](raw json.RawMessage, out *T) error {
 	return nil
 }
 
-func listConvertedWithLimit[T any](ctx context.Context, s *Service, kind domain.EntityKind, cursor *string, limit int) (page[T], error) {
+func listConvertedWithLimit[T any](ctx context.Context, s *Service, kind domain.EntityKind, cursor *string, limit int) (Page[T], error) {
 	start := ""
 	if cursor != nil {
 		start = *cursor
 	}
 	raws, next, err := s.deps.Entities.Scan(ctx, kind, start, limit)
 	if err != nil {
-		return page[T]{}, err
+		return Page[T]{}, err
 	}
 	items := make([]T, 0, len(raws))
 	for _, raw := range raws {
 		var item T
 		if err := convert(raw, &item); err != nil {
-			return page[T]{}, err
+			return Page[T]{}, err
 		}
 		items = append(items, item)
 	}
@@ -106,7 +107,7 @@ func listConvertedWithLimit[T any](ctx context.Context, s *Service, kind domain.
 	if next != "" {
 		nextp = &next
 	}
-	return page[T]{Items: items, Next: nextp}, nil
+	return Page[T]{Items: items, Next: nextp}, nil
 }
 
 func (s *Service) StreamPollInterval() time.Duration { return s.cfg.StreamPollInterval }

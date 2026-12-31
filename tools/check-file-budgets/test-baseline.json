@@ -2,7 +2,7 @@
   "default_max_lines": 800,
   "files": {
     "cmd/chef-bridge/main_test.go": 1539,
-    "cmd/chef-cli/main_test.go": 1043,
+    "cmd/chef-cli/main_test.go": 1036,
     "cmd/chef-cli/overview_events_test.go": 935,
     "cmd/chef-runner/main_test.go": 934,
     "cmd/chef-server/control_plane_test.go": 1279,
