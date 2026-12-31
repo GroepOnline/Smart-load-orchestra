@@ -85,3 +85,23 @@ func (m *legacyWorkflowConcurrencyMigration) wrap(next http.Handler) http.Handle
 		next.ServeHTTP(w, r)
 	})
 }
+
+func migrateLegacyWorkflowConcurrencyWithConfig(ctx context.Context, cfg controlPlaneFile, pin redisstore.SlotClientProvider) (redisstore.JobConcurrencyMigrationReport, error) {
+	var report redisstore.JobConcurrencyMigrationReport
+	if pin == nil {
+		return report, fmt.Errorf("control plane requires a Valkey durability pin")
+	}
+	writePin := redisstore.Pin{Local: cfg.WaitAOF.Local, Replicas: cfg.WaitAOF.Replicas, Timeout: time.Duration(cfg.WaitAOF.TimeoutMS) * time.Millisecond}
+	entities, err := redisstore.NewEntityStore(pin, systemClock{}, writePin)
+	if err != nil {
+		return report, err
+	}
+	report, err = entities.MigrateLegacyJobConcurrency(ctx, cfg.WorkflowConcurrencyMigrationScanBatchSize)
+	if err != nil {
+		return report, err
+	}
+	if err := entities.BackfillControlPlaneSecondaryIndexes(ctx, cfg.WorkflowConcurrencyMigrationScanBatchSize); err != nil {
+		return report, err
+	}
+	return report, nil
+}

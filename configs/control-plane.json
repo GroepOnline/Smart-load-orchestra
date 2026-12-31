@@ -87,6 +87,12 @@
     "revocation_stale_threshold_ms": 10000,
     "revocation_store_timeout_ms": 1000
   },
+  "mcp": {
+    "cors": {
+      "allowed_origins": [],
+      "max_age_seconds": 600
+    }
+  },
   "ilb": {
     "ewma_decay": 0.85,
     "peak_decay": 0.95,

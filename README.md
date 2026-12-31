@@ -215,9 +215,12 @@ Public SDKs support OAuth 2.1 (`private_key_jwt` / `client_credentials`) with RF
 - **TypeScript SDK**: [`packages/orchestra-sdk`](packages/orchestra-sdk/README.md) (`@groeponline/orchestra-sdk`) — zero-dependency Node 22 Web Crypto ES256/Ed25519 DPoP signer, OAuth 2.1 token provider, typed read/write methods for all OpenAPI operations with `Idempotency-Key` support, and RFC 9457 Problem Details error fidelity.
 - **Full quickstart**: see [`docs/SDK-QUICKSTART.md`](docs/SDK-QUICKSTART.md) for complete Go, TypeScript, and `chef-runner`/`chef-cli` DPoP examples (`--oauth-dpop-key-file` / `CHEF_AUTH_DPOP_KEY_FILE`).
 
-## Local MCP server (`chef-cli mcp`)
+## MCP (`POST /mcp` & `chef-cli mcp`)
 
-`chef-cli mcp` runs a local stdio MCP `2025-06-18` server backed by CLI credentials with safety annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) and typed recovery errors:
+Smart-load-orchestra supports MCP `2025-06-18` with safety annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) and typed recovery errors over both remote Streamable HTTP and local stdio:
+
+- **Remote `/mcp` (`chef-server`)**: mounted when `--planes` includes `control`, with RFC 9728 discovery at `/.well-known/oauth-protected-resource/mcp`, OAuth 2.1 + DPoP authentication, fail-closed cookie rejection, and fail-closed browser CORS configured via `mcp.cors.allowed_origins` in `configs/control-plane.json` (or `CHEF_MCP_CORS_ALLOWED_ORIGINS`).
+- **Local stdio (`chef-cli mcp`)**: runs a local MCP server backed by `chef-cli` credentials (`CHEF_CONTROL_ENDPOINT`, optional `CHEF_TELEMETRY_ENDPOINT`, and `chef-cli login` or M2M auth env vars):
 
 ```bash
 chef-cli mcp --doctor --endpoint https://orchestra.chefgroep.online
@@ -225,7 +228,7 @@ chef-cli mcp --print-config --read-only --endpoint https://orchestra.chefgroep.o
 chef-cli mcp --read-only --endpoint https://orchestra.chefgroep.online
 ```
 
-See [`docs/runbooks/operator-cli.md`](docs/runbooks/operator-cli.md#local-mcp-server-chef-cli-mcp) for full setup, `--read-only`, `--doctor`, and `--print-config` examples.
+See [`docs/MCP-QUICKSTART.md`](docs/MCP-QUICKSTART.md) for full remote `/mcp` OAuth 2.1/DPoP + CORS setup and copy-paste `mcpServers` JSON snippets (and [`docs/runbooks/operator-cli.md`](docs/runbooks/operator-cli.md#local-mcp-server-chef-cli-mcp) for operator runbook details).
 
 ## Governance
 
