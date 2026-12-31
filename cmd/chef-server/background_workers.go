@@ -172,20 +172,16 @@ func startServeMaintenanceWorkers(ctx context.Context, logger *slog.Logger, hand
 	startILBPolicyWorkers(workers, logger, handlers)
 	startNodeReaperMaintenance(workers, logger, handlers)
 	startSnapshotPushMaintenance(workers, logger, handlers)
-	if s := handlers.retentionSweeper; s != nil && s.Ready(logger) {
+	if s := handlers.retentionSweeper; s != nil && (handlers.control != nil || handlers.controlService != nil || (handlers.node == nil && handlers.telemetry == nil)) && s.Ready(logger) {
 		s.Configure(logger, migCheck)
 		runLeasedPeriodicWorker(workers, "retention_maintenance", workerlease.KeyControlRetention, s.Interval(), handlers.workerLeaseWindow, handlers.workerLeaseStore, logger, s.RunPass)
 	}
 	return workers
 }
 
-func initSharedPlaneStores(handlers *planeHandlers, controlConfig string, pin redisstore.SlotClientProvider) error {
+func initSharedPlaneStores(handlers *planeHandlers, cfg controlPlaneFile, pin redisstore.SlotClientProvider, controlMounted bool) error {
 	if handlers == nil || pin == nil {
 		return nil
-	}
-	cfg, err := loadControlPlaneFile(controlConfig)
-	if err != nil {
-		return err
 	}
 	clock := systemClock{}
 	writePin := redisstore.Pin{Local: cfg.WaitAOF.Local, Replicas: cfg.WaitAOF.Replicas, Timeout: time.Duration(cfg.WaitAOF.TimeoutMS) * time.Millisecond}
@@ -206,7 +202,9 @@ func initSharedPlaneStores(handlers *planeHandlers, controlConfig string, pin re
 	handlers.snapshotEntityStore = entities
 	handlers.snapshotSeqAllocator = seqAlloc
 	handlers.controlMaxPageLimit = cfg.MaxPageLimit
-	handlers.retentionSweeper = retention.NewSweeper(entities, pin, writePin, cfg.Retention.WorkerConfig(), handlers.retentionMetrics, clock)
+	if controlMounted {
+		handlers.retentionSweeper = retention.NewSweeper(entities, pin, writePin, cfg.Retention.WorkerConfig(), handlers.retentionMetrics, clock)
+	}
 	return nil
 }
 
@@ -320,16 +318,7 @@ func startNodeReaperMaintenance(workers *backgroundWorkerGroup, logger *slog.Log
 			logger.Warn("node budget action pass failed", "error", err)
 		}
 	}
-	runLeasedPeriodicWorker(
-		workers,
-		"node_reaper_maintenance",
-		workerlease.KeyNodeReaper,
-		interval,
-		handlers.workerLeaseWindow,
-		handlers.workerLeaseStore,
-		logger,
-		runOnce,
-	)
+	runLeasedPeriodicWorker(workers, "node_reaper_maintenance", workerlease.KeyNodeReaper, interval, handlers.workerLeaseWindow, handlers.workerLeaseStore, logger, runOnce)
 }
 
 func startControlBacklogDispatcher(workers *backgroundWorkerGroup, logger *slog.Logger, handlers planeHandlers) {
@@ -341,6 +330,7 @@ func startControlBacklogDispatcher(workers *backgroundWorkerGroup, logger *slog.
 	if handlers.controlMaintenanceInterval >= time.Millisecond {
 		interval = handlers.controlMaintenanceInterval
 	}
+	workers.Go("control_backlog_wake_sync", svc.RunBacklogWakeSync)
 	runLeasedEventWorker(workers, "control_backlog_dispatcher", workerlease.KeyControlBacklog, interval, svc.BacklogWakeChan(), handlers.workerLeaseWindow, handlers.workerLeaseStore, logger, func(ctx context.Context) {
 		if handlers.controlMigration != nil && handlers.controlMigration.incompleteErr() != nil {
 			return

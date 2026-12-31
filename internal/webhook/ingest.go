@@ -177,18 +177,27 @@ func (h *IngestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	triggeredJobs := 0
-	if h.cfg.TriggerEvaluator != nil {
+	if h.cfg.TriggerEvaluator != nil || h.hasAuthorizedTriggerTenant(bearerTenant) {
 		tenantID, errStatus, errMsg := h.resolveAuthorizedTriggerTenant(ev, bearerTenant)
 		if errMsg != "" {
 			writeIngestError(w, errStatus, errMsg)
 			return
 		}
-		triggered, evalErr := h.cfg.TriggerEvaluator.EvaluateWebhookEvent(r.Context(), event.ID, event.Type, ev, tenantID)
-		if evalErr != nil {
-			writeIngestError(w, http.StatusServiceUnavailable, "event trigger evaluation failed")
-			return
+		event.Data[OutboxTriggerMetaKey] = OutboxTriggerMetadata{
+			AuthorizedTenantID: tenantID,
+			RawSource:          ev.Source,
+			RawType:            ev.Type,
+			Subject:            ev.Subject,
+			Label:              ev.Label,
 		}
-		triggeredJobs = triggered
+		if h.cfg.TriggerEvaluator != nil {
+			triggered, evalErr := h.cfg.TriggerEvaluator.EvaluateWebhookEvent(r.Context(), event.ID, event.Type, ev, tenantID)
+			if evalErr != nil {
+				writeIngestError(w, http.StatusServiceUnavailable, "event trigger evaluation failed")
+				return
+			}
+			triggeredJobs = triggered
+		}
 	}
 	if err := h.cfg.Outbox.Append(r.Context(), event); err != nil {
 		writeIngestError(w, http.StatusServiceUnavailable, "event outbox persistence failed")
@@ -201,6 +210,10 @@ func (h *IngestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Shard:         event.Shard,
 		TriggeredJobs: triggeredJobs,
 	})
+}
+
+func (h *IngestHandler) hasAuthorizedTriggerTenant(bearerTenant string) bool {
+	return strings.TrimSpace(bearerTenant) != "" || strings.TrimSpace(h.cfg.DefaultTenantID) != ""
 }
 
 func (h *IngestHandler) resolveAuthorizedTriggerTenant(ev IngestEvent, bearerTenant string) (string, int, string) {
@@ -311,6 +324,7 @@ func parseIngestEvent(rawBody []byte, header http.Header) (IngestEvent, map[stri
 	if err := json.Unmarshal(rawBody, &rawData); err != nil || rawData == nil {
 		return IngestEvent{}, nil, "invalid event payload"
 	}
+	delete(rawData, OutboxTriggerMetaKey)
 	rawData["source"] = ev.Source
 	rawData["type"] = ev.Type
 	return ev, rawData, ""

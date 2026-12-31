@@ -88,16 +88,19 @@ func (s *eventTriggerService) EvaluateEventTriggers(ctx context.Context, input T
 }
 
 // EvaluateInternalEvent evaluates matching internal_event EventTrigger rules
-// for one outbox domain.Event (including job.dependency_failed and terminal job
-// completion/failure/cancellation events).
+// for one outbox domain.Event (including job.dependency_failed, terminal job
+// completion/failure/cancellation events, and verified inbound webhook events).
 func (s *eventTriggerService) EvaluateInternalEvent(ctx context.Context, ev domain.Event) (TriggerEvalResult, error) {
+	if isTriggerableWebhookOutboxEvent(ev) {
+		return s.evaluateWebhookOutboxEvent(ctx, ev)
+	}
 	return s.evaluateInternalEventWithPrefetch(ctx, ev, nil, nil)
 }
 
-// EvaluateInternalEventsBatch evaluates a batch of internal events using
-// batched job and hop-depth prefetching, returning one outcome per input event.
-// A non-nil error indicates a batch-level prefetch failure that should be
-// retried without acknowledging the batch.
+// EvaluateInternalEventsBatch evaluates a batch of internal and verified
+// webhook outbox events using batched job and hop-depth prefetching, returning
+// one outcome per input event. A non-nil error indicates a batch-level prefetch
+// failure that should be retried without acknowledging the batch.
 func (s *eventTriggerService) EvaluateInternalEventsBatch(ctx context.Context, events []domain.Event) ([]InternalEventEvalOutcome, error) {
 	if len(events) == 0 {
 		return nil, nil
@@ -113,6 +116,12 @@ func (s *eventTriggerService) EvaluateInternalEventsBatch(ctx context.Context, e
 	outcomes := make([]InternalEventEvalOutcome, len(events))
 	for i, ev := range events {
 		outcomes[i].EventID = ev.ID
+		if isTriggerableWebhookOutboxEvent(ev) {
+			res, evalErr := s.evaluateWebhookOutboxEvent(ctx, ev)
+			outcomes[i].Result = res
+			outcomes[i].Err = evalErr
+			continue
+		}
 		if !isTriggerableInternalEvent(ev.Type) {
 			continue
 		}

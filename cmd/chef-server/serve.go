@@ -71,6 +71,7 @@ func serve(ctx context.Context, ln net.Listener, cfg serverConfig) error {
 	}
 
 	mux := http.NewServeMux()
+	mux.Handle("GET /{$}", observability.NewRootStatusHandler(observability.RootStatusConfig{Health: health, Planes: cfg.planes, Version: version}))
 	mux.HandleFunc("GET /healthz", health.Live)
 	mux.HandleFunc("GET /readyz", health.Ready)
 	mountLifecycleWebhook(mux, cfg.handlers)
