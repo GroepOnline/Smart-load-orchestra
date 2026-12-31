@@ -322,14 +322,6 @@ func readExisting(path string) ([]insight.ExistingIssue, error) {
 	return issues, nil
 }
 
-func splitRepo(repo string) (string, string, error) {
-	parts := strings.Split(strings.TrimSpace(repo), "/")
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-		return "", "", fmt.Errorf("--repo must be owner/name, got %q", repo)
-	}
-	return parts[0], parts[1], nil
-}
-
 func repoURL(repo string) string {
 	repo = strings.TrimSpace(repo)
 	if repo == "" {

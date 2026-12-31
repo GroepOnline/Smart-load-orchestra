@@ -250,12 +250,6 @@ func TestRunHelp(t *testing.T) {
 
 func TestHelpers(t *testing.T) {
 	t.Parallel()
-	if owner, name, err := splitRepo(" owner/repo "); err != nil || owner != "owner" || name != "repo" {
-		t.Fatalf("splitRepo = %q, %q, %v", owner, name, err)
-	}
-	if _, _, err := splitRepo("owner/repo/extra"); err == nil {
-		t.Fatal("extra path segment accepted")
-	}
 	if got := repoURL("owner/repo"); got != "https://github.com/owner/repo" {
 		t.Fatalf("repoURL = %q", got)
 	}
