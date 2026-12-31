@@ -26,43 +26,21 @@ type RenderBundleOptions struct {
 // compose.yaml, valkey.conf, users.acl, .env (with pinned @sha256 images), patched configs/control-plane.json,
 // patched configs/bootstrap/platform-policy.json, and schemas/.
 func RenderBundle(opts RenderBundleOptions) (EnvironmentProfile, error) {
-	if err := ValidateManifest(opts.Manifest); err != nil {
-		return EnvironmentProfile{}, err
-	}
-	profile, err := ProfileForEnvironment(opts.Environment)
+	profile, dispatchMode, color, err := resolveRenderOptions(opts)
 	if err != nil {
 		return EnvironmentProfile{}, err
-	}
-	dispatchMode := opts.DispatchMode
-	if strings.TrimSpace(dispatchMode) == "" {
-		dispatchMode = profile.DefaultDispatch
-	}
-	dispatchMode, err = ValidateDispatchMode(dispatchMode)
-	if err != nil {
-		return EnvironmentProfile{}, err
-	}
-	color := strings.ToLower(strings.TrimSpace(opts.Color))
-	if color == "" {
-		color = ColorBlue
-	}
-	if color != ColorBlue && color != ColorGreen {
-		return EnvironmentProfile{}, fmt.Errorf("invalid stack color %q (expected blue or green)", opts.Color)
 	}
 	if err := os.MkdirAll(opts.OutputDir, 0o750); err != nil {
 		return EnvironmentProfile{}, fmt.Errorf("create bundle dir %q: %w", opts.OutputDir, err)
 	}
+	outRoot, err := os.OpenRoot(opts.OutputDir)
+	if err != nil {
+		return EnvironmentProfile{}, fmt.Errorf("open bundle root %q: %w", opts.OutputDir, err)
+	}
+	defer func() { _ = outRoot.Close() }()
 
-	if err := copyFile(filepath.Join(opts.RepoRoot, filepath.FromSlash(profile.ComposeRelPath)), filepath.Join(opts.OutputDir, "compose.yaml"), 0o644); err != nil {
-		return EnvironmentProfile{}, fmt.Errorf("copy compose.yaml: %w", err)
-	}
-	if err := copyFile(filepath.Join(opts.RepoRoot, filepath.FromSlash(profile.ValkeyConfPath)), filepath.Join(opts.OutputDir, "valkey.conf"), 0o644); err != nil {
-		return EnvironmentProfile{}, fmt.Errorf("copy valkey.conf: %w", err)
-	}
-	if err := copyDir(filepath.Join(opts.RepoRoot, "configs", "bootstrap"), filepath.Join(opts.OutputDir, "configs", "bootstrap")); err != nil {
-		return EnvironmentProfile{}, fmt.Errorf("copy bootstrap configs: %w", err)
-	}
-	if err := copyDir(filepath.Join(opts.RepoRoot, "schemas"), filepath.Join(opts.OutputDir, "schemas")); err != nil {
-		return EnvironmentProfile{}, fmt.Errorf("copy schemas: %w", err)
+	if err := copyBundleAssets(outRoot, opts.RepoRoot, profile); err != nil {
+		return EnvironmentProfile{}, err
 	}
 
 	audience := defaultIfEmpty(opts.Audience, profile.Audience)
@@ -86,15 +64,57 @@ func RenderBundle(opts RenderBundleOptions) (EnvironmentProfile, error) {
 	if err != nil {
 		return EnvironmentProfile{}, err
 	}
-	if err := os.WriteFile(filepath.Join(opts.OutputDir, "users.acl"), []byte(aclContent), 0o600); err != nil {
+	if err := outRoot.WriteFile("users.acl", []byte(aclContent), 0o600); err != nil {
 		return EnvironmentProfile{}, fmt.Errorf("write users.acl: %w", err)
 	}
 
 	envContent := RenderDotEnv(profile, opts.Manifest, color, dispatchMode, audience, issuer)
-	if err := os.WriteFile(filepath.Join(opts.OutputDir, ".env"), []byte(envContent), 0o600); err != nil {
+	if err := outRoot.WriteFile(".env", []byte(envContent), 0o600); err != nil {
 		return EnvironmentProfile{}, fmt.Errorf("write .env: %w", err)
 	}
 	return profile, nil
+}
+
+func resolveRenderOptions(opts RenderBundleOptions) (EnvironmentProfile, string, string, error) {
+	if err := ValidateManifest(opts.Manifest); err != nil {
+		return EnvironmentProfile{}, "", "", err
+	}
+	profile, err := ProfileForEnvironment(opts.Environment)
+	if err != nil {
+		return EnvironmentProfile{}, "", "", err
+	}
+	dispatchMode := opts.DispatchMode
+	if strings.TrimSpace(dispatchMode) == "" {
+		dispatchMode = profile.DefaultDispatch
+	}
+	dispatchMode, err = ValidateDispatchMode(dispatchMode)
+	if err != nil {
+		return EnvironmentProfile{}, "", "", err
+	}
+	color := strings.ToLower(strings.TrimSpace(opts.Color))
+	if color == "" {
+		color = ColorBlue
+	}
+	if color != ColorBlue && color != ColorGreen {
+		return EnvironmentProfile{}, "", "", fmt.Errorf("invalid stack color %q (expected blue or green)", opts.Color)
+	}
+	return profile, dispatchMode, color, nil
+}
+
+func copyBundleAssets(outRoot *os.Root, repoRoot string, profile EnvironmentProfile) error {
+	if err := copyFileToRoot(outRoot, filepath.Join(repoRoot, filepath.FromSlash(profile.ComposeRelPath)), "compose.yaml", 0o644); err != nil {
+		return fmt.Errorf("copy compose.yaml: %w", err)
+	}
+	if err := copyFileToRoot(outRoot, filepath.Join(repoRoot, filepath.FromSlash(profile.ValkeyConfPath)), "valkey.conf", 0o644); err != nil {
+		return fmt.Errorf("copy valkey.conf: %w", err)
+	}
+	if err := copyDirToRoot(outRoot, filepath.Join(repoRoot, "configs", "bootstrap"), filepath.Join("configs", "bootstrap")); err != nil {
+		return fmt.Errorf("copy bootstrap configs: %w", err)
+	}
+	if err := copyDirToRoot(outRoot, filepath.Join(repoRoot, "schemas"), "schemas"); err != nil {
+		return fmt.Errorf("copy schemas: %w", err)
+	}
+	return nil
 }
 
 // RenderDotEnv builds the .env file pinning all four OCI images by immutable sha256 digest
@@ -152,18 +172,24 @@ func patchPlatformPolicyDispatch(path, dispatchMode string) error {
 	return writeJSONFile(path, doc)
 }
 
-func copyFile(src, dst string, mode fs.FileMode) error {
+func copyFileToRoot(root *os.Root, src, relDst string, mode fs.FileMode) error {
+	cleanDst := filepath.Clean(relDst)
+	if !filepath.IsLocal(cleanDst) {
+		return fmt.Errorf("destination path %q escapes bundle root", relDst)
+	}
 	raw, err := os.ReadFile(src) //nolint:gosec // copies controlled repo deploy files
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0o750); err != nil {
-		return err
+	if dir := filepath.Dir(cleanDst); dir != "." {
+		if err := root.MkdirAll(dir, 0o750); err != nil {
+			return err
+		}
 	}
-	return os.WriteFile(dst, raw, mode)
+	return root.WriteFile(cleanDst, raw, mode)
 }
 
-func copyDir(srcDir, dstDir string) error {
+func copyDirToRoot(root *os.Root, srcDir, relDstDir string) error {
 	return filepath.WalkDir(srcDir, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -172,10 +198,13 @@ func copyDir(srcDir, dstDir string) error {
 		if err != nil {
 			return err
 		}
-		target := filepath.Join(dstDir, rel)
-		if d.IsDir() {
-			return os.MkdirAll(target, 0o750)
+		target := filepath.Clean(filepath.Join(relDstDir, rel))
+		if !filepath.IsLocal(target) {
+			return fmt.Errorf("destination path %q escapes bundle root", target)
 		}
-		return copyFile(path, target, 0o644)
+		if d.IsDir() {
+			return root.MkdirAll(target, 0o750)
+		}
+		return copyFileToRoot(root, path, target, 0o644)
 	})
 }

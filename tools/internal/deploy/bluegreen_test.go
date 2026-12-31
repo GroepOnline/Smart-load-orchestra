@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -532,9 +533,7 @@ func TestVerifyStagingReportRejectsMissingProbesAndIdentityMismatch(t *testing.T
 		{"mismatched target SHA", func(r *RolloutReport) { r.TargetSHA = strings.Repeat("9", 40) }, "release identity"},
 		{"mismatched digest", func(r *RolloutReport) {
 			imgs := make(map[string]ImageRef, len(r.Images))
-			for k, v := range r.Images {
-				imgs[k] = v
-			}
+			maps.Copy(imgs, r.Images)
 			bad := imgs[ServiceServer]
 			bad.Digest = "sha256:" + strings.Repeat("0", 64)
 			imgs[ServiceServer] = bad

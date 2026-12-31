@@ -33,7 +33,7 @@ func TestRenderValkeyACLIncludesExecControlTelemetryAndRelay(t *testing.T) {
 	}
 
 	var serverLine, relayLine, healthLine string
-	for _, line := range strings.Split(strings.TrimSpace(rendered), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(rendered), "\n") {
 		switch {
 		case strings.HasPrefix(line, "user health "):
 			healthLine = line
