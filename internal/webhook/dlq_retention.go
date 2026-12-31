@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/redis/go-redis/v9"
 )
 
 // DLQRetentionConfig bounds per-subscription webhook dead-letter depth and age.
@@ -123,6 +124,33 @@ func parseDLQPutEvicted(reply any) int64 {
 	return evicted
 }
 
+func (q *redisDeadLetterQueue) hasReapEligibleEntry(ctx context.Context, depth int64, cfg DLQRetentionConfig, cutoff string) (bool, error) {
+	if depth == 0 {
+		return false, nil
+	}
+	if cfg.MaxEntries > 0 && depth > cfg.MaxEntries {
+		return true, nil
+	}
+	if cutoff == "" {
+		return false, nil
+	}
+	c, err := q.client(ctx)
+	if err != nil {
+		return false, err
+	}
+	oldest, err := c.ZRangeArgs(ctx, redis.ZRangeArgs{
+		Key:   q.idxKey,
+		Start: "-",
+		Stop:  "+",
+		ByLex: true,
+		Count: 1,
+	}).Result()
+	if err != nil {
+		return false, err
+	}
+	return len(oldest) > 0 && oldest[0] < cutoff+"|", nil
+}
+
 // ReapDeadLetterQueue atomically evicts up to limit expired or excess entries
 // from "{dlq:<subId>}" and "{dlq:<subId>}:idx" for an idle subscription.
 func ReapDeadLetterQueue(
@@ -156,17 +184,23 @@ func ReapDeadLetterQueue(
 	if err != nil {
 		return 0, err
 	}
-	if err := q.ensureIndexReady(ctx); err != nil {
+	depth, err := q.ensureIndexReady(ctx)
+	if err != nil {
 		return 0, err
 	}
 	if now.IsZero() {
 		now = clock.NowUTC()
 	}
+	cutoff := cfg.cutoffTimestamp(now)
+	eligible, err := q.hasReapEligibleEntry(ctx, depth, cfg, cutoff)
+	if err != nil || !eligible {
+		return 0, err
+	}
 	reply, err := slots.Run(
 		ctx,
 		redisstore.ControlWebhookDLQReap,
 		[]string{q.key, q.idxKey, q.readyKey},
-		[]any{cfg.MaxEntries, cfg.cutoffTimestamp(now), limit},
+		[]any{cfg.MaxEntries, cutoff, limit},
 		writePin,
 	)
 	if err != nil {

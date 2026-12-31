@@ -73,12 +73,16 @@ linters:
               desc: Edge binaries must not depend on server-side Valkey auth stores.
             - pkg: github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap/valkey
               desc: Edge binaries must not depend on server-side Valkey bootstrap writers.
-            - pkg: github.com/GroepOnline/Smart-load-orchestra/internal/observability
-              desc: Edge binaries must not pull server observability/Sentry stacks.
             - pkg: github.com/redis/go-redis/v9
               desc: Edge binaries must not depend on Valkey/Redis client libraries.
+        cli-binary:
+          files:
+            - "**/cmd/chef-cli/**/*.go"
+          deny:
+            - pkg: github.com/GroepOnline/Smart-load-orchestra/internal/observability
+              desc: CLI binary must not pull server observability/Sentry stacks.
             - pkg: github.com/getsentry/sentry-go
-              desc: Edge binaries must not depend on Sentry error tracking.
+              desc: CLI binary must not depend on Sentry error tracking.
         edge-auth:
           files:
             - "**/cmd/chef-runner/*.go"

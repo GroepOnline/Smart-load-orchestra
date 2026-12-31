@@ -267,6 +267,7 @@ type Job struct {
 	FailFast          *bool           `json:"fail_fast,omitempty"`
 	MaxParallel       *int64          `json:"max_parallel,omitempty"`
 	Impact            *JobImpact      `json:"impact,omitempty"`
+	TriggerContext    *TriggerContext `json:"trigger_context,omitempty"`
 }
 
 // ImpactDependency is one pinned input in a workload dependency closure.

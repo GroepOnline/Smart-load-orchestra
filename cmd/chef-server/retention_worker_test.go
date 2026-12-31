@@ -144,7 +144,7 @@ func TestStartRetentionMaintenanceRunsAndDrainsCleanly(t *testing.T) {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	workers := startServeMaintenanceWorkers(ctx, logger, handlers)
+	workers := startServeMaintenanceWorkers(ctx, logger, nil, handlers)
 
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {

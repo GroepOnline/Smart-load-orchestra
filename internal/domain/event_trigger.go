@@ -40,15 +40,16 @@ type EventTriggerFilter struct {
 // events to a single job or multi-step DAG workflow (trg_).
 type EventTrigger struct {
 	Envelope
-	Name             string              `json:"name,omitempty"`
-	TenantID         string              `json:"tenant_id"`
-	Enabled          bool                `json:"enabled"`
-	EventSource      EventTriggerSource  `json:"event_source"`
-	EventTypes       []string            `json:"event_types"`
-	Filter           *EventTriggerFilter `json:"filter,omitempty"`
-	MaxTriggerDepth  int                 `json:"max_trigger_depth,omitempty"`
-	JobTemplate      ScheduleJobTemplate `json:"job_template,omitzero"`
-	WorkflowTemplate *WorkflowTemplate   `json:"workflow_template,omitempty"`
+	Name                   string                  `json:"name,omitempty"`
+	TenantID               string                  `json:"tenant_id"`
+	Enabled                bool                    `json:"enabled"`
+	EventSource            EventTriggerSource      `json:"event_source"`
+	EventTypes             []string                `json:"event_types"`
+	Filter                 *EventTriggerFilter     `json:"filter,omitempty"`
+	MaxTriggerDepth        int                     `json:"max_trigger_depth,omitempty"`
+	TriggerContextBindings *TriggerContextBindings `json:"trigger_context_bindings,omitempty"`
+	JobTemplate            ScheduleJobTemplate     `json:"job_template,omitzero"`
+	WorkflowTemplate       *WorkflowTemplate       `json:"workflow_template,omitempty"`
 }
 
 // EffectiveMaxTriggerDepth returns the configured hop limit or the default bound.
@@ -96,7 +97,7 @@ func (t *EventTrigger) validateEventSpec() error {
 			}
 		}
 	}
-	return nil
+	return t.TriggerContextBindings.Validate(KindEventTrigger, "trigger_context_bindings")
 }
 
 func (t *EventTrigger) validateTargetTemplate() error {

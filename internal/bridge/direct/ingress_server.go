@@ -7,6 +7,7 @@ import (
 	bridgepolicy "github.com/GroepOnline/Smart-load-orchestra/internal/bridge/policy"
 	bridgeworkflow "github.com/GroepOnline/Smart-load-orchestra/internal/bridge/workflow"
 	githubbridge "github.com/GroepOnline/Smart-load-orchestra/internal/github"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
 	"io"
 	"net"
 	"net/http"
@@ -242,6 +243,16 @@ func CmdServeWebhook(args []string, stdout, stderr io.Writer) int {
 		controlTimeout:     opts.controlTimeout,
 		stderr:             stderr,
 	}
+	obsRuntime, err := observability.NewRuntimeFromEnv("bridge", bridgecontrol.Version(), "", stderr)
+	if err != nil {
+		bridgecontrol.Warn(stderr, "chef-bridge serve-webhook: observability: %v\n", err)
+		return 1
+	}
+	defer func() {
+		drainCtx, drainCancel := context.WithTimeout(context.Background(), opts.shutdownTimeout)
+		_ = obsRuntime.Shutdown(drainCtx)
+		drainCancel()
+	}()
 	mux := newWebhookMux(opts.path, handler)
 	var lc net.ListenConfig
 	listener, err := lc.Listen(context.Background(), "tcp", opts.listen)
@@ -249,7 +260,7 @@ func CmdServeWebhook(args []string, stdout, stderr io.Writer) int {
 		bridgecontrol.Warn(stderr, "chef-bridge serve-webhook: listen: %v\n", err)
 		return 1
 	}
-	server := newWebhookHTTPServer(mux, opts)
+	server := newWebhookHTTPServer(obsRuntime.WrapHTTP(mux), opts)
 	bridgecontrol.Warn(stdout, "chef-bridge webhook ingress listening on %s path=%s\n", listener.Addr(), opts.path)
 	return runWebhookHTTPServer(server, listener, opts.shutdownTimeout, stderr)
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -63,11 +62,12 @@ func run(ctx context.Context, args []string) (runErr error) {
 		defer func() { _ = valkeyClient.Close() }()
 	}
 
-	settings, err := runtimeObservabilitySettings(envOr(*level, "CHEF_LOG_LEVEL"))
+	settings, obsRuntime, err := initServerObservability(envOr(*level, "CHEF_LOG_LEVEL"))
 	if err != nil {
 		return err
 	}
-	logger := observability.NewLogger(settings.level, os.Stderr)
+	defer shutdownObservabilityRuntime(ctx, obsRuntime, settings.shutdown)
+	logger := obsRuntime.Logger
 	auth.SetUserContextHook(observability.SetUserContext)
 
 	controlConfigPath := defaultedControlPlaneConfigPath(envOr(*controlConfigFlag, "CHEF_CONTROL_CONFIG"))
@@ -75,7 +75,7 @@ func run(ctx context.Context, args []string) (runErr error) {
 	if err != nil {
 		return err
 	}
-	controlMigration, migrationWorkers := startLegacyMigrationWorker(ctx, controlCfg, valkeyClient.DurabilityPin(), logger)
+	controlMigration, migrationWorkers := startLegacyMigrationWorker(ctx, controlCfg, valkeyClient.DurabilityPin(), logger, obsRuntime.Tracker)
 	defer migrationWorkers.shutdownWithDrain(ctx, settings.shutdown, logger, &runErr)
 
 	listeners, err := openServingListeners(ctx, addr)
@@ -114,14 +114,11 @@ func run(ctx context.Context, args []string) (runErr error) {
 	return serve(ctx, listeners.api, serverConfig{
 		planes:       planeList,
 		handlers:     handlers,
-		level:        settings.level,
+		level:        settings.obs.LogLevel,
 		buckets:      settings.buckets,
 		timeouts:     settings.timeouts,
 		shutdown:     settings.shutdown,
-		otlp:         settings.otlp,
-		otlpTimeout:  settings.otlpTimeout,
-		sentry:       settings.sentry,
-		sentryFlush:  settings.sentryFlush,
+		obsRuntime:   obsRuntime,
 		contract:     contract,
 		snapshotPush: settings.snapshotPush,
 		valkeyCheck:  valkeyCheck,
@@ -147,21 +144,17 @@ func bootstrapWriteEnabled(flagValue bool) (bool, error) {
 }
 
 type observabilitySettings struct {
-	level        slog.Level
+	obs          observability.RuntimeConfig
 	buckets      []float64
 	timeouts     httpTimeouts
 	shutdown     time.Duration
-	otlp         string
-	otlpTimeout  time.Duration
-	sentry       observability.ErrorTrackingConfig
-	sentryFlush  time.Duration
 	snapshotPush snapshotPushConfig
 }
 
 func runtimeObservabilitySettings(levelValue string) (observabilitySettings, error) {
 	var settings observabilitySettings
 	var err error
-	settings.level, err = observability.ParseLevel(levelValue)
+	settings.obs, err = observability.RuntimeConfigFromEnv("server", version, levelValue, os.Stderr)
 	if err != nil {
 		return settings, err
 	}
@@ -174,18 +167,6 @@ func runtimeObservabilitySettings(levelValue string) (observabilitySettings, err
 		return settings, err
 	}
 	settings.shutdown, err = valkeyboot.ParseEnvMillis("CHEF_HTTP_SHUTDOWN_TIMEOUT_MS")
-	if err != nil {
-		return settings, err
-	}
-	settings.otlp = os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
-	settings.otlpTimeout, err = valkeyboot.ParseEnvMillis("CHEF_OTLP_EXPORT_TIMEOUT_MS")
-	if err != nil {
-		return settings, err
-	}
-	if settings.otlp != "" && settings.otlpTimeout <= 0 {
-		return settings, fmt.Errorf("OTEL_EXPORTER_OTLP_ENDPOINT requires positive CHEF_OTLP_EXPORT_TIMEOUT_MS")
-	}
-	settings.sentry, settings.sentryFlush, err = errorTrackingConfig()
 	if err != nil {
 		return settings, err
 	}
@@ -310,4 +291,16 @@ func servingDependencies(configDirFlag string) (offlineContract, observability.C
 		return offlineContract{}, observability.Check{}, nil, err
 	}
 	return contract, check, closer, nil
+}
+
+func initServerObservability(levelFlag string) (observabilitySettings, *observability.Runtime, error) {
+	settings, err := runtimeObservabilitySettings(levelFlag)
+	if err != nil {
+		return observabilitySettings{}, nil, err
+	}
+	obsRuntime, err := observability.NewRuntime(settings.obs)
+	if err != nil {
+		return observabilitySettings{}, nil, err
+	}
+	return settings, obsRuntime, nil
 }

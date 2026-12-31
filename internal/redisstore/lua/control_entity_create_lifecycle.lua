@@ -4,7 +4,7 @@
 -- KEYS[1] = {tenant:ctl-<kind>}:ent:<id>
 -- KEYS[2] = {tenant:ctl-<kind>}:idx
 -- KEYS[3] = {tenant:ctl-<kind>}:life:<id>
--- KEYS[4] = (optional) {tenant:ctl-attempt}:idx:job:<jobID>
+-- KEYS[4] = (optional) {tenant:ctl-attempt}:idx:job:<jobID> or {tenant:ctl-decision-trace}:idx:created
 -- ARGV[1] = now_ms
 -- ARGV[2] = id
 -- ARGV[3] = payload
@@ -24,10 +24,15 @@ local base = strip_suffix(KEYS[2], ':idx')
 if not base or not base:match('^%{[^{}]+%}$') or KEYS[1] ~= base .. ':ent:' .. id or KEYS[3] ~= base .. ':life:' .. id then
   return redis.error_reply('ERR_BAD_INPUT')
 end
+local created_idx = false
 if #KEYS >= 4 then
-  local prefix = base .. ':idx:job:'
-  if type(KEYS[4]) ~= 'string' or #KEYS[4] <= #prefix or string.sub(KEYS[4], 1, #prefix) ~= prefix then
-    return redis.error_reply('ERR_BAD_INPUT')
+  if KEYS[4] == base .. ':idx:created' then
+    created_idx = true
+  else
+    local prefix = base .. ':idx:job:'
+    if type(KEYS[4]) ~= 'string' or #KEYS[4] <= #prefix or string.sub(KEYS[4], 1, #prefix) ~= prefix then
+      return redis.error_reply('ERR_BAD_INPUT')
+    end
   end
 end
 
@@ -45,6 +50,10 @@ redis.call('HSET', KEYS[1],
   'updated_ms', now_ms)
 redis.call('ZADD', KEYS[2], 0, id)
 if #KEYS >= 4 then
-  redis.call('ZADD', KEYS[4], 0, id)
+  if created_idx then
+    redis.call('ZADD', KEYS[4], now_ms, id)
+  else
+    redis.call('ZADD', KEYS[4], 0, id)
+  end
 end
 return 1

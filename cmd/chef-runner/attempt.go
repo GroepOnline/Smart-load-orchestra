@@ -6,13 +6,11 @@ import (
 	"flag"
 	"fmt"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime"
 	"github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 	"io"
-	"os"
-	"os/signal"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -201,12 +199,11 @@ func runAttemptAction(fs *flag.FlagSet, stdin io.Reader, stdout, stderr io.Write
 		report(stderr, "chef-runner: %v\n", err)
 		return 2
 	}
-	in.psiRoot = psiRoot
-	tokens, err := buildRunnerTokenSource(in)
-	if err != nil {
-		report(stderr, "chef-runner: token source: %v\n", err)
+	in, tokens, obs, ok := setupRunnerRuntime(in, psiRoot, stderr)
+	if !ok {
 		return 2
 	}
+	defer func() { _ = obs.Shutdown(context.Background()) }()
 	runner, client, err := buildAttemptRunner(in, tokens)
 	if err != nil {
 		report(stderr, "chef-runner: %v\n", err)
@@ -214,30 +211,25 @@ func runAttemptAction(fs *flag.FlagSet, stdin io.Reader, stdout, stderr io.Write
 	}
 	ctx, stop := oneShotSignalContext(context.Background())
 	defer stop()
-	if discover {
-		conn, err := client.OpenOfferChannel(ctx)
-		if err != nil {
-			report(stderr, "chef-runner: discover attempt: %v\n", err)
-			return 1
-		}
-		attemptID, err = runtime.WaitOffer(ctx, conn)
-		if err != nil || ctx.Err() != nil {
-			_ = conn.CloseNow()
-			if err == nil {
-				err = ctx.Err()
+	var code int
+	err = obs.RunTracedWorker(ctx, "runner_attempt", "runner.attempt", func(wCtx context.Context) error {
+		if discover {
+			id, discErr := runtime.DiscoverAttempt(wCtx, client)
+			if discErr != nil {
+				return discErr
 			}
-			report(stderr, "chef-runner: discover attempt: %v\n", err)
-			return 1
+			attemptID = id
 		}
-		runtime.CloseWebSocketBounded(ctx, conn, "attempt discovered")
-		if ctx.Err() != nil {
-			report(stderr, "chef-runner: discover attempt: %v\n", ctx.Err())
-			return 1
-		}
-	}
-	code, err := runner.Run(ctx, attemptID)
+		observability.AddBreadcrumb(wCtx, "runner", "attempt execution started", map[string]any{"attempt_id": attemptID})
+		var runErr error
+		code, runErr = runner.Run(wCtx, attemptID)
+		return runErr
+	})
 	if err != nil {
 		report(stderr, "chef-runner: %v\n", err)
+		if discover && attemptID == "" {
+			return 1
+		}
 	}
 	result := struct {
 		AttemptID string `json:"attempt_id"`
@@ -255,39 +247,7 @@ func runAttemptAction(fs *flag.FlagSet, stdin io.Reader, stdout, stderr io.Write
 }
 
 func daemonSignalContexts(parent context.Context) (intakeCtx, attemptCtx context.Context, stop func()) {
-	intakeCtx, cancelIntake := context.WithCancel(parent)
-	attemptCtx, cancelAttempt := context.WithCancel(parent)
-	sigCh := make(chan os.Signal, 2)
-	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		defer signal.Stop(sigCh)
-		select {
-		case <-parent.Done():
-			cancelIntake()
-			cancelAttempt()
-			return
-		case <-attemptCtx.Done():
-			cancelIntake()
-			return
-		case <-sigCh:
-			cancelIntake()
-		}
-		select {
-		case <-parent.Done():
-			cancelAttempt()
-		case <-attemptCtx.Done():
-		case <-sigCh:
-			cancelAttempt()
-		}
-	}()
-	return intakeCtx, attemptCtx, func() {
-		signal.Stop(sigCh)
-		cancelIntake()
-		cancelAttempt()
-		<-done
-	}
+	return runtime.DaemonSignalContexts(parent)
 }
 
 func runDaemonAction(fs *flag.FlagSet, stdin io.Reader, stdout, stderr io.Writer,
@@ -304,12 +264,11 @@ func runDaemonAction(fs *flag.FlagSet, stdin io.Reader, stdout, stderr io.Writer
 		report(stderr, "chef-runner: %v\n", err)
 		return 2
 	}
-	in.psiRoot = psiRoot
-	tokens, err := buildRunnerTokenSource(in)
-	if err != nil {
-		report(stderr, "chef-runner: token source: %v\n", err)
+	in, tokens, obs, ok := setupRunnerRuntime(in, psiRoot, stderr)
+	if !ok {
 		return 2
 	}
+	defer func() { _ = obs.Shutdown(context.Background()) }()
 	daemon, err := buildDaemon(in, tokens, stdout, stderr)
 	if err != nil {
 		report(stderr, "chef-runner: %v\n", err)
@@ -317,9 +276,27 @@ func runDaemonAction(fs *flag.FlagSet, stdin io.Reader, stdout, stderr io.Writer
 	}
 	intakeCtx, attemptCtx, stop := daemonSignalContexts(context.Background())
 	defer stop()
-	if err := daemon.Run(intakeCtx, attemptCtx); err != nil {
+	if err := obs.RunTracedWorker(intakeCtx, "runner_daemon", "runner.daemon", func(wCtx context.Context) error {
+		observability.AddBreadcrumb(wCtx, "runner", "daemon loop started", map[string]any{"system_id": in.systemID})
+		return daemon.Run(wCtx, attemptCtx)
+	}); err != nil {
 		report(stderr, "chef-runner: daemon exited: %v\n", err)
 		return 1
 	}
 	return 0
+}
+
+func setupRunnerRuntime(in attemptCLIInput, psiRoot string, stderr io.Writer) (attemptCLIInput, auth.TokenSource, *observability.Runtime, bool) {
+	in.psiRoot = psiRoot
+	tokens, err := buildRunnerTokenSource(in)
+	if err != nil {
+		report(stderr, "chef-runner: token source: %v\n", err)
+		return in, nil, nil, false
+	}
+	obs, err := observability.NewRuntimeFromEnv("runner", version, "", stderr)
+	if err != nil {
+		report(stderr, "chef-runner: observability: %v\n", err)
+		return in, nil, nil, false
+	}
+	return in, tokens, obs, true
 }
