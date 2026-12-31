@@ -73,10 +73,27 @@ func NewJobImpactPrepareCommandWithOptions(opts JobImpactPrepareOptions) (Prepar
 	return p.prepare, nil
 }
 
-func executableEnvWithCache(workspace string, allow []string, lease *CacheLease) ([]string, error) {
+func executableEnvWithCacheAndTrigger(workspace string, allow []string, lease *CacheLease, triggerCtx *domain.TriggerContext) ([]string, error) {
+	var (
+		env []string
+		err error
+	)
 	if lease == nil {
-		return executableEnv(workspace, allow)
+		env, err = executableEnv(workspace, allow)
+	} else {
+		env, err = executableEnvForLease(workspace, allow, lease)
 	}
+	if err != nil {
+		return nil, err
+	}
+	triggerEnv, err := projectTriggerContextEnv(triggerCtx)
+	if err != nil {
+		return nil, err
+	}
+	return append(env, triggerEnv...), nil
+}
+
+func executableEnvForLease(workspace string, allow []string, lease *CacheLease) ([]string, error) {
 	home := filepath.Join(workspace, "home")
 	tmp := filepath.Join(workspace, "tmp")
 	artifacts := filepath.Join(workspace, "artifacts")

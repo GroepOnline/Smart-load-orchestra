@@ -140,6 +140,7 @@ func forbiddenEnvOverride(name string) bool {
 	upper := strings.ToUpper(name)
 	return upper == "HOME" || upper == "TMPDIR" || upper == "TEMP" || upper == "TMP" ||
 		upper == "CHEF_ARTIFACT_DIR" ||
+		strings.HasPrefix(upper, domain.TriggerEnvPrefix) ||
 		strings.Contains(upper, "CACHE") || upper == "GOPATH" || upper == "GOMODCACHE" ||
 		upper == "CARGO_HOME" || upper == "RUSTUP_HOME"
 }
@@ -428,7 +429,7 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 	cleanupPartial := func() {
 		cleanupPartialPrepared(runtimeSecrets.cleanup, lease, checkout)
 	}
-	env, err := executableEnvWithCache(checkout.Workspace, p.envAllow, lease)
+	env, err := executableEnvWithCacheAndTrigger(checkout.Workspace, p.envAllow, lease, job.TriggerContext)
 	if err != nil {
 		cleanupPartial()
 		return PreparedCommand{}, fmt.Errorf("runtime: prepare execution environment: %w", err)

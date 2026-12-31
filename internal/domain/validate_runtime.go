@@ -39,6 +39,9 @@ func (j *Job) Validate() error {
 	if err := validateJobImpactWithDependencies(kind, "impact", j.Impact, j.DependsOn, IsTrustedTier(j.TrustTier)); err != nil {
 		return err
 	}
+	if err := j.TriggerContext.Validate(kind, "trigger_context"); err != nil {
+		return err
+	}
 	if !j.State.Valid() || j.State == JobAwaitingApproval {
 		return invalid(kind, "state", fmt.Sprintf("invalid value %q", j.State))
 	}
