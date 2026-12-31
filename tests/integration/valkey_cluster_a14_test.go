@@ -414,7 +414,7 @@ func TestA14ACLLeastPrivilegeMatrix(t *testing.T) {
 					return c.HSet(ctx, authKey, "kid", "forbidden").Err()
 				},
 				func(ctx context.Context, c *redis.ClusterClient) error {
-					return c.XAdd(ctx, &redis.XAddArgs{Stream: eventKey, Values: map[string]any{"kind": "bad"}}).Err()
+					return c.XAdd(ctx, &redis.XAddArgs{Stream: dlqKey, Values: map[string]any{"kind": "bad"}}).Err()
 				},
 			},
 		},
