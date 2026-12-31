@@ -321,10 +321,8 @@ func canMaskSecretParentRoot(parent, workspace, workdir string) bool {
 	if ws := strings.TrimSpace(workspace); ws != "" && pathsOverlap(parent, ws) {
 		return false
 	}
-	if wd := strings.TrimSpace(workdir); wd != "" && pathsOverlap(parent, wd) {
-		return false
-	}
-	return true
+	wd := strings.TrimSpace(workdir)
+	return wd == "" || !pathsOverlap(parent, wd)
 }
 
 func appendMaskedRootAllowedPath(maskedRoots []MaskedRootBind, root, allowed string) []MaskedRootBind {

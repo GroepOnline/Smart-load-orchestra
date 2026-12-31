@@ -246,6 +246,31 @@ func closeAuthBackends(backends []auth.Backend) {
 	}
 }
 
+func buildCredentialResolver(cfg controlPlaneFile, timeout time.Duration) (*auth.Resolver, auth.SecretRef, error) {
+	custom, err := nodeapi.NewOptionalResolverBackendsFromEnv(version, timeout, cfg.SecretMaxBytes)
+	if err != nil {
+		return nil, auth.SecretRef{}, err
+	}
+	handleKeyRef, extraBackend, err := resolveHandleLedgerKeyConfig(cfg)
+	if err != nil {
+		closeAuthBackends(custom)
+		return nil, auth.SecretRef{}, err
+	}
+	if extraBackend != nil {
+		custom = append(custom, extraBackend)
+	}
+	resolver, err := auth.NewResolver(auth.ResolverConfig{
+		FileRoot:       os.Getenv("CHEF_SECRET_FILE_ROOT"),
+		MaxSecretBytes: cfg.SecretMaxBytes,
+		Custom:         custom,
+	})
+	if err != nil {
+		closeAuthBackends(custom)
+		return nil, auth.SecretRef{}, fmt.Errorf("node plane: secret resolver: %w", err)
+	}
+	return resolver, handleKeyRef, nil
+}
+
 func buildNodeCredentialBroker(cfg controlPlaneFile, contract offlineContract, pin redisstore.SlotClientProvider, writePin redisstore.Pin, outRuntimeSecrets ...*nodeapi.RuntimeSecretBroker) (nodeapi.DynamicCredentialBroker, *auth.Resolver, error) {
 	apiBaseURL := strings.TrimSpace(os.Getenv("CHEF_GITHUB_API_BASE_URL"))
 	if apiBaseURL == "" && !hasRuntimeSecretBrokerConfig() {
@@ -262,26 +287,9 @@ func buildNodeCredentialBroker(cfg controlPlaneFile, contract offlineContract, p
 		return nil, nil, fmt.Errorf("node plane: credential handle store: %w", err)
 	}
 	timeout := time.Duration(cfg.Node.CredentialMintTimeoutMS) * time.Millisecond
-	custom, err := nodeapi.NewOptionalResolverBackendsFromEnv(version, timeout, cfg.SecretMaxBytes)
+	resolver, handleKeyRef, err := buildCredentialResolver(cfg, timeout)
 	if err != nil {
 		return nil, nil, err
-	}
-	handleKeyRef, extraBackend, err := resolveHandleLedgerKeyConfig(cfg)
-	if err != nil {
-		closeAuthBackends(custom)
-		return nil, nil, err
-	}
-	if extraBackend != nil {
-		custom = append(custom, extraBackend)
-	}
-	resolver, err := auth.NewResolver(auth.ResolverConfig{
-		FileRoot:       os.Getenv("CHEF_SECRET_FILE_ROOT"),
-		MaxSecretBytes: cfg.SecretMaxBytes,
-		Custom:         custom,
-	})
-	if err != nil {
-		closeAuthBackends(custom)
-		return nil, nil, fmt.Errorf("node plane: secret resolver: %w", err)
 	}
 	rtBroker, err := auth.NewRuntimeSecretBroker(auth.RuntimeSecretBrokerConfig{
 		Resolver:     resolver,

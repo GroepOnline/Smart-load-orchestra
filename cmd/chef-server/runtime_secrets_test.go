@@ -87,7 +87,7 @@ func startFakeValkeyPin(t *testing.T) (*redistest.Server, redisstore.SlotClientP
 	return fake, redisstore.NewStandalonePin(client)
 }
 
-func saveTestEntity(t *testing.T, ctx context.Context, deps nodeapi.Dependencies, kind domain.EntityKind, entity any) {
+func saveTestEntity(ctx context.Context, t *testing.T, deps nodeapi.Dependencies, kind domain.EntityKind, entity any) {
 	t.Helper()
 	raw, err := json.Marshal(entity)
 	if err != nil {
@@ -99,8 +99,8 @@ func saveTestEntity(t *testing.T, ctx context.Context, deps nodeapi.Dependencies
 }
 
 func seedTrustedRuntimeSecretAttempt(
-	t *testing.T,
 	ctx context.Context,
+	t *testing.T,
 	deps nodeapi.Dependencies,
 	svc *nodeapi.Service,
 	secretRef domain.SecretRef,
@@ -130,22 +130,22 @@ func seedTrustedRuntimeSecretAttempt(
 		Capabilities:       []string{"linux"}, Labels: []string{"amd64"}, TrustPolicy: "trusted",
 		MaxConcurrency: 2, Status: domain.SystemOnline,
 	}
-	saveTestEntity(t, ctx, deps, domain.KindSystem, sys)
+	saveTestEntity(ctx, t, deps, domain.KindSystem, sys)
 	if err := deps.Entities.(*redisstore.EntityStore).SyncPoolSystem(ctx, sys, 1); err != nil {
 		t.Fatalf("sync pool system: %v", err)
 	}
-	saveTestEntity(t, ctx, deps, domain.KindSecretRef, secretRef)
-	saveTestEntity(t, ctx, deps, domain.KindSource, domain.Source{
+	saveTestEntity(ctx, t, deps, domain.KindSecretRef, secretRef)
+	saveTestEntity(ctx, t, deps, domain.KindSource, domain.Source{
 		ID: srcID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		TrustTier: "trusted", SecretRef: secretRef.ID, CronPriorityCap: 1, LabelMapping: map[string]string{},
 	})
-	saveTestEntity(t, ctx, deps, domain.KindExecutionProfile, domain.ExecutionProfile{
+	saveTestEntity(ctx, t, deps, domain.KindExecutionProfile, domain.ExecutionProfile{
 		ID: profileID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		PreferredIsolationOrder: []string{"moby-rootless"}, SpecsByIsolation: map[string]map[string]any{"moby-rootless": {}},
 		DefaultResources: domain.Resources{CPUMillis: 100, MemoryBytes: 1024}, TimeoutSec: 60,
 		CachePolicy: "none", AllowedSecretRefs: []string{secretRef.ID},
 	})
-	saveTestEntity(t, ctx, deps, domain.KindJob, domain.Job{
+	saveTestEntity(ctx, t, deps, domain.KindJob, domain.Job{
 		ID: jobID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
 		TenantID: "ten_1", PoolID: poolID, SourceID: srcID, ProfileID: profileID,
 		Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral,
@@ -267,7 +267,7 @@ func TestBuildNodePlaneDependenciesDecoupledRuntimeSecrets(t *testing.T) {
 			AllowedBindings: []string{cfg.Node.CredentialSecretBinding},
 		}
 		svc := newTestNodeService(t, cfg, contract, deps)
-		sysID, attID, fence := seedTrustedRuntimeSecretAttempt(t, ctx, deps, svc, secRef)
+		sysID, attID, fence := seedTrustedRuntimeSecretAttempt(ctx, t, deps, svc, secRef)
 		req := &nodeapi.CredentialsRequest{SecretRefs: []string{secRef.ID}, Delivery: "file"}
 		rawBody, _ := json.Marshal(req)
 		cred, status, _, err := svc.IssueAttemptCredentialsWithRequest(ctx, sysID, attID, fence, "idem-file-1", rawBody, req)
@@ -324,7 +324,7 @@ func TestBuildNodePlaneDependenciesDecoupledRuntimeSecrets(t *testing.T) {
 			AllowedBindings: []string{cfg.Node.CredentialSecretBinding},
 		}
 		svc := newTestNodeService(t, cfg, contract, deps)
-		sysID, attID, fence := seedTrustedRuntimeSecretAttempt(t, ctx, deps, svc, secRef)
+		sysID, attID, fence := seedTrustedRuntimeSecretAttempt(ctx, t, deps, svc, secRef)
 		req := &nodeapi.CredentialsRequest{SecretRefs: []string{secRef.ID}, Delivery: "file"}
 		rawBody, _ := json.Marshal(req)
 		cred, status, _, err := svc.IssueAttemptCredentialsWithRequest(ctx, sysID, attID, fence, "idem-vault-1", rawBody, req)
@@ -372,7 +372,7 @@ func TestBuildNodePlaneDependenciesDecoupledRuntimeSecrets(t *testing.T) {
 			AllowedBindings: []string{cfg.Node.CredentialSecretBinding},
 		}
 		svc := newTestNodeService(t, cfg, contract, deps)
-		sysID, attID, fence := seedTrustedRuntimeSecretAttempt(t, ctx, deps, svc, secRef)
+		sysID, attID, fence := seedTrustedRuntimeSecretAttempt(ctx, t, deps, svc, secRef)
 		req := &nodeapi.CredentialsRequest{SecretRefs: []string{secRef.ID}, Delivery: "env"}
 		rawBody, _ := json.Marshal(req)
 		cred, status, _, err := svc.IssueAttemptCredentialsWithRequest(ctx, sysID, attID, fence, "idem-kms-1", rawBody, req)

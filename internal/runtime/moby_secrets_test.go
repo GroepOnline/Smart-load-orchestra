@@ -172,9 +172,7 @@ func TestJobImpactPreparerThreadsSecretDirToSandboxRequest(t *testing.T) {
 			t.Fatal(err)
 		}
 		plane := &fakeSecretAttemptPlane{
-			fakeAttemptJobPlane: fakeAttemptJobPlane{
-				job: AttemptJob{JobID: "job_file", TrustTier: "trusted", Impact: makeImpact([]string{"sec_file"})},
-			},
+			job: AttemptJob{JobID: "job_file", TrustTier: "trusted", Impact: makeImpact([]string{"sec_file"})},
 			secrets: []RuntimeSecret{
 				{SecretRef: "sec_file", Name: "api.key", Value: "secret-file-body", Delivery: "file", ExpiresAt: time.Now().Add(time.Minute)},
 			},
@@ -224,9 +222,7 @@ func TestJobImpactPreparerThreadsSecretDirToSandboxRequest(t *testing.T) {
 			t.Fatal(err)
 		}
 		plane := &fakeSecretAttemptPlane{
-			fakeAttemptJobPlane: fakeAttemptJobPlane{
-				job: AttemptJob{JobID: "job_env", TrustTier: "trusted", Impact: makeImpact([]string{"sec_env"})},
-			},
+			job: AttemptJob{JobID: "job_env", TrustTier: "trusted", Impact: makeImpact([]string{"sec_env"})},
 			secrets: []RuntimeSecret{
 				{SecretRef: "sec_env", Name: "DEPLOY_TOKEN", Value: "secret-env-body", Delivery: "env", ExpiresAt: time.Now().Add(time.Minute)},
 			},
@@ -304,8 +300,8 @@ func TestLinuxSandboxDriverIsolatesSecretDir(t *testing.T) {
 	// Inspect the serialized sandbox payload to verify ReadOnlyBindPaths and MaskedRoots.
 	var cfgPath string
 	for _, kv := range spec.Env {
-		if strings.HasPrefix(kv, sandboxConfigEnvKey+"=") {
-			cfgPath = strings.TrimPrefix(kv, sandboxConfigEnvKey+"=")
+		if after, ok := strings.CutPrefix(kv, sandboxConfigEnvKey+"="); ok {
+			cfgPath = after
 		}
 	}
 	if cfgPath == "" {
@@ -366,7 +362,7 @@ func TestLinuxSandboxDriverIsolatesSecretDir(t *testing.T) {
 		t.Fatalf("Prepare live: %v", err)
 	}
 	defer func() { _ = liveSpec.Cleanup() }()
-	cmd := exec.Command(liveSpec.Argv[0], liveSpec.Argv[1:]...) //nolint:gosec // test executes self sandbox init
+	cmd := exec.Command(liveSpec.Argv[0], liveSpec.Argv[1:]...)
 	cmd.Dir = liveSpec.Dir
 	cmd.Env = liveSpec.Env
 	if err := liveSpec.ApplyCmd(cmd); err != nil {

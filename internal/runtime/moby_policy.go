@@ -212,6 +212,14 @@ func BuildContainerMounts(workspace string, maskedRoots []MaskedRootBind, readOn
 		}
 	}
 
+	mounts, err = appendReadOnlyMounts(mounts, seenTargets, hidden, readOnlyPaths)
+	if err != nil {
+		return nil, err
+	}
+	return appendSecretDirMount(mounts, seenTargets, hidden, secretDir)
+}
+
+func appendReadOnlyMounts(mounts []mount.Mount, seenTargets map[string]int, hidden, readOnlyPaths []string) ([]mount.Mount, error) {
 	roPaths, err := validateAbsolutePaths("read-only bind path", readOnlyPaths)
 	if err != nil {
 		return nil, err
@@ -232,31 +240,36 @@ func BuildContainerMounts(workspace string, maskedRoots []MaskedRootBind, readOn
 			ReadOnly: true,
 		})
 	}
-	if trimmedSecret := strings.TrimSpace(secretDir); trimmedSecret != "" {
-		validatedSecret, err := validateAbsolutePaths("secret mount", []string{trimmedSecret})
-		if err != nil {
-			return nil, err
-		}
-		secClean := validatedSecret[0]
-		if secClean == "/" || secClean == "/dev/shm" {
-			return nil, fmt.Errorf("runtime: secret mount must be a per-attempt subdirectory, not shared root %q", secClean)
-		}
-		if err := ensureNotHidden("secret mount", secClean, hidden); err != nil {
-			return nil, err
-		}
-		if idx, dup := seenTargets[secClean]; dup {
-			mounts[idx].ReadOnly = true
-		} else {
-			seenTargets[secClean] = len(mounts)
-			mounts = append(mounts, mount.Mount{
-				Type:     mount.TypeBind,
-				Source:   secClean,
-				Target:   secClean,
-				ReadOnly: true,
-			})
-		}
-	}
 	return mounts, nil
+}
+
+func appendSecretDirMount(mounts []mount.Mount, seenTargets map[string]int, hidden []string, secretDir string) ([]mount.Mount, error) {
+	trimmedSecret := strings.TrimSpace(secretDir)
+	if trimmedSecret == "" {
+		return mounts, nil
+	}
+	validatedSecret, err := validateAbsolutePaths("secret mount", []string{trimmedSecret})
+	if err != nil {
+		return nil, err
+	}
+	secClean := validatedSecret[0]
+	if secClean == "/" || secClean == "/dev/shm" {
+		return nil, fmt.Errorf("runtime: secret mount must be a per-attempt subdirectory, not shared root %q", secClean)
+	}
+	if err := ensureNotHidden("secret mount", secClean, hidden); err != nil {
+		return nil, err
+	}
+	if idx, dup := seenTargets[secClean]; dup {
+		mounts[idx].ReadOnly = true
+		return mounts, nil
+	}
+	seenTargets[secClean] = len(mounts)
+	return append(mounts, mount.Mount{
+		Type:     mount.TypeBind,
+		Source:   secClean,
+		Target:   secClean,
+		ReadOnly: true,
+	}), nil
 }
 
 type ociSeccompSyscall struct {
