@@ -20,18 +20,24 @@ type WorkflowStepDependency struct {
 // WorkflowStepTemplate defines one named DAG node inside a WorkflowTemplate.
 type WorkflowStepTemplate struct {
 	StepID            string                   `json:"step_id"`
+	Kind              JobKind                  `json:"kind,omitempty"`
 	TenantID          string                   `json:"tenant_id"`
-	PoolID            string                   `json:"pool_id"`
-	SourceID          string                   `json:"source_id"`
-	ProfileID         string                   `json:"profile_id"`
+	PoolID            string                   `json:"pool_id,omitempty"`
+	SourceID          string                   `json:"source_id,omitempty"`
+	ProfileID         string                   `json:"profile_id,omitempty"`
 	Priority          int64                    `json:"priority"`
 	TrustTier         string                   `json:"trust_tier"`
-	HandoffMode       HandoffMode              `json:"handoff_mode"`
-	EstimatedUnits    int64                    `json:"estimated_units"`
+	HandoffMode       HandoffMode              `json:"handoff_mode,omitempty"`
+	EstimatedUnits    int64                    `json:"estimated_units,omitempty"`
 	ResourcesOverride *Resources               `json:"resources_override,omitempty"`
 	BudgetID          *string                  `json:"budget_id,omitempty"`
 	DependsOn         []WorkflowStepDependency `json:"depends_on,omitempty"`
 	Impact            *JobImpact               `json:"impact,omitempty"`
+}
+
+// IsApprovalGate reports whether s declares a runner-less manual approval gate step.
+func (s WorkflowStepTemplate) IsApprovalGate() bool {
+	return s.Kind == JobKindApprovalGate
 }
 
 // JobTemplate returns the ScheduleJobTemplate projection of this workflow step.
@@ -78,8 +84,7 @@ func (w *WorkflowTemplate) Validate(kind EntityKind) error {
 			return invalid(kind, prefix+".step_id", fmt.Sprintf("duplicate step_id %q", step.StepID))
 		}
 		seenIDs[step.StepID] = i
-		tpl := step.JobTemplate()
-		if err := validateScheduleJobTemplate(kind, prefix, &tpl); err != nil {
+		if err := validateWorkflowStepTemplate(kind, prefix, step); err != nil {
 			return err
 		}
 		if tenantID == "" {
@@ -96,6 +101,56 @@ func (w *WorkflowTemplate) Validate(kind EntityKind) error {
 	}
 	if _, err := w.TopologicalOrder(); err != nil {
 		return invalid(kind, "workflow_template.steps", err.Error())
+	}
+	return nil
+}
+
+func validateWorkflowStepTemplate(kind EntityKind, prefix string, step *WorkflowStepTemplate) error {
+	if step.Kind != "" && !step.Kind.Valid() {
+		return invalid(kind, prefix+".kind", fmt.Sprintf("invalid value %q", step.Kind))
+	}
+	if !step.IsApprovalGate() {
+		tpl := step.JobTemplate()
+		return validateScheduleJobTemplate(kind, prefix, &tpl)
+	}
+	if err := checkNonEmpty(kind, prefix+".tenant_id", step.TenantID); err != nil {
+		return err
+	}
+	if err := checkNonEmpty(kind, prefix+".trust_tier", step.TrustTier); err != nil {
+		return err
+	}
+	if step.Priority < 0 || step.Priority > 100 {
+		return invalid(kind, prefix+".priority", "must be between 0 and 100")
+	}
+	if step.SourceID != "" {
+		if err := checkRef(kind, prefix+".source_id", step.SourceID, KindSource); err != nil {
+			return err
+		}
+	}
+	return validateApprovalGateStepRunnerless(kind, prefix, step)
+}
+
+func validateApprovalGateStepRunnerless(kind EntityKind, prefix string, step *WorkflowStepTemplate) error {
+	if step.PoolID != "" {
+		return invalid(kind, prefix+".pool_id", "must be omitted for approval_gate steps")
+	}
+	if step.ProfileID != "" {
+		return invalid(kind, prefix+".profile_id", "must be omitted for approval_gate steps")
+	}
+	if step.HandoffMode != "" {
+		return invalid(kind, prefix+".handoff_mode", "must be omitted for approval_gate steps")
+	}
+	if step.EstimatedUnits != 0 {
+		return invalid(kind, prefix+".estimated_units", "must be 0 or omitted for approval_gate steps")
+	}
+	if step.BudgetID != nil {
+		return invalid(kind, prefix+".budget_id", "must be omitted for approval_gate steps")
+	}
+	if step.ResourcesOverride != nil {
+		return invalid(kind, prefix+".resources_override", "must be omitted for approval_gate steps")
+	}
+	if step.Impact != nil {
+		return invalid(kind, prefix+".impact", "must be omitted for approval_gate steps")
 	}
 	return nil
 }

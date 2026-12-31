@@ -34,6 +34,14 @@
       "type": "string",
       "minLength": 1
     },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "workload",
+        "approval_gate"
+      ],
+      "description": "Optional DAG node kind. Defaults to workload when omitted; approval_gate declares a runner-less manual approval gate."
+    },
     "pool_id": {
       "type": "string",
       "minLength": 1,
@@ -98,6 +106,7 @@
       "type": "string",
       "enum": [
         "queued",
+        "awaiting_approval",
         "dispatching",
         "running",
         "reconciling",
@@ -117,7 +126,7 @@
     },
     "estimated_units": {
       "type": "integer",
-      "minimum": 1
+      "minimum": 0
     },
     "retry_of_job_id": {
       "type": "string",
@@ -684,13 +693,8 @@
     "created_at",
     "updated_at",
     "tenant_id",
-    "pool_id",
-    "source_id",
-    "profile_id",
     "priority",
     "trust_tier",
-    "handoff_mode",
-    "estimated_units",
     "idempotency_key",
     "state"
   ],

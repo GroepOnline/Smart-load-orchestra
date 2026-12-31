@@ -82,7 +82,7 @@ func controlJobsPageEndpoint(jobsEndpoint, cursor string) (string, error) {
 
 func DirectJobCancellationActive(state domain.JobState) bool {
 	switch state {
-	case domain.JobQueued, domain.JobDispatching, domain.JobRunning, domain.JobReconciling:
+	case domain.JobQueued, domain.JobAwaitingApproval, domain.JobDispatching, domain.JobRunning, domain.JobReconciling:
 		return true
 	default:
 		return false

@@ -36,7 +36,8 @@
         "systems:delete",
         "budgets:increase",
         "deploy:prod",
-        "dlq:replay"
+        "dlq:replay",
+        "job:approval_gate"
       ]
     },
     "resource_id": {

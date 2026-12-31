@@ -91,6 +91,9 @@ func (s *scheduleService) enforceTemplateConstraintsWithPrefetch(
 			)
 		}
 		for _, step := range wf.Steps {
+			if step.IsApprovalGate() && step.SourceID == "" {
+				continue
+			}
 			if err := s.enforceSourceCronPriorityCapWithPrefetch(ctx, step.SourceID, step.Priority, prefetch); err != nil {
 				return err
 			}
@@ -142,8 +145,10 @@ func (s *scheduleService) admitWorkflowOrJob(
 		}
 		stepKey := stepIdempotencyKey(baseIdemKey, step.StepID)
 		job := buildJobFromTemplate(step.JobTemplate(), stepKey, nil)
+		job.Kind = step.Kind
 		items = append(items, JobBatchItem{
 			Key:       step.StepID,
+			Kind:      step.Kind,
 			Job:       job,
 			DependsOn: deps,
 		})

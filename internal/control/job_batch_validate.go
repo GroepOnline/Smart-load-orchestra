@@ -20,6 +20,9 @@ func validateAndSortJobBatch(req JobBatchRequest, expectedTenant string) ([]JobB
 		if err := validateBatchItemKey(item.Key); err != nil {
 			return nil, "", err
 		}
+		if err := validateBatchItemKind(item); err != nil {
+			return nil, "", err
+		}
 		if _, dup := indexByKey[item.Key]; dup {
 			return nil, "", unprocessable(ErrCodeUnprocessable, fmt.Sprintf("duplicate batch item key %q", item.Key), nil)
 		}
@@ -51,6 +54,19 @@ func validateBatchItemKey(key string) error {
 		if r < 0x21 || r == 0x7f {
 			return unprocessable(ErrCodeUnprocessable, fmt.Sprintf("batch item key %q contains whitespace or control characters", key), nil)
 		}
+	}
+	return nil
+}
+
+func validateBatchItemKind(item JobBatchItem) error {
+	if item.Kind != "" && !item.Kind.Valid() {
+		return unprocessable(ErrCodeUnprocessable, fmt.Sprintf("batch item %q has invalid kind %q", item.Key, item.Kind), nil)
+	}
+	if item.Job.Kind != "" && !item.Job.Kind.Valid() {
+		return unprocessable(ErrCodeUnprocessable, fmt.Sprintf("batch item %q job has invalid kind %q", item.Key, item.Job.Kind), nil)
+	}
+	if item.Kind != "" && item.Job.Kind != "" && item.Kind != item.Job.Kind {
+		return unprocessable(ErrCodeUnprocessable, fmt.Sprintf("batch item %q kind %q does not match job.kind %q", item.Key, item.Kind, item.Job.Kind), nil)
 	}
 	return nil
 }

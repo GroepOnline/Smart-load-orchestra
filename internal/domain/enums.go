@@ -173,22 +173,36 @@ const (
 	ApprovalRejected = DecisionRejected
 )
 
+// JobKind distinguishes runner-executed workload jobs from control-plane-only
+// DAG nodes such as manual approval gates.
+type JobKind string
+
+const (
+	JobKindWorkload     JobKind = "workload"
+	JobKindApprovalGate JobKind = "approval_gate"
+)
+
+func (v JobKind) Valid() bool {
+	return slices.Contains([]JobKind{JobKindWorkload, JobKindApprovalGate}, v)
+}
+
 // JobState mirrors the Job schema enum.
 type JobState string
 
 const (
-	JobQueued      JobState = "queued"
-	JobDispatching JobState = "dispatching"
-	JobRunning     JobState = "running"
-	JobReconciling JobState = "reconciling"
-	JobSucceeded   JobState = "succeeded"
-	JobFailed      JobState = "failed"
-	JobCancelled   JobState = "cancelled"
+	JobQueued           JobState = "queued"
+	JobAwaitingApproval JobState = "awaiting_approval"
+	JobDispatching      JobState = "dispatching"
+	JobRunning          JobState = "running"
+	JobReconciling      JobState = "reconciling"
+	JobSucceeded        JobState = "succeeded"
+	JobFailed           JobState = "failed"
+	JobCancelled        JobState = "cancelled"
 )
 
 func (v JobState) Valid() bool {
 	return slices.Contains([]JobState{
-		JobQueued, JobDispatching, JobRunning, JobReconciling,
+		JobQueued, JobAwaitingApproval, JobDispatching, JobRunning, JobReconciling,
 		JobSucceeded, JobFailed, JobCancelled,
 	}, v)
 }
@@ -287,11 +301,12 @@ const (
 	ApprovalBudgetsIncrease ApprovalAction = "budgets:increase"
 	ApprovalDeployProd      ApprovalAction = "deploy:prod"
 	ApprovalDLQReplay       ApprovalAction = "dlq:replay"
+	ApprovalJobGate         ApprovalAction = "job:approval_gate"
 )
 
 func (v ApprovalAction) Valid() bool {
 	return slices.Contains([]ApprovalAction{
-		ApprovalSystemsDelete, ApprovalBudgetsIncrease, ApprovalDeployProd, ApprovalDLQReplay,
+		ApprovalSystemsDelete, ApprovalBudgetsIncrease, ApprovalDeployProd, ApprovalDLQReplay, ApprovalJobGate,
 	}, v)
 }
 

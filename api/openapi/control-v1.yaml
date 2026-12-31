@@ -2132,6 +2132,7 @@ paths:
             type: string
             enum:
               - queued
+              - awaiting_approval
               - dispatching
               - running
               - reconciling
@@ -2140,6 +2141,7 @@ paths:
               - cancelled
             x-enum-varnames:
               - ListJobStateQueued
+              - ListJobStateAwaitingApproval
               - ListJobStateDispatching
               - ListJobStateRunning
               - ListJobStateReconciling
@@ -6457,6 +6459,7 @@ components:
           type: string
           enum:
             - queued
+            - awaiting_approval
             - dispatching
             - running
             - reconciling
@@ -6465,6 +6468,7 @@ components:
             - cancelled
           x-enum-varnames:
             - BulkJobFilterStateQueued
+            - BulkJobFilterStateAwaitingApproval
             - BulkJobFilterStateDispatching
             - BulkJobFilterStateRunning
             - BulkJobFilterStateReconciling
@@ -7552,6 +7556,12 @@ components:
         tenant_id:
           type: string
           minLength: 1
+        kind:
+          description: Optional DAG node kind. Defaults to workload when omitted; approval_gate declares a runner-less manual approval gate.
+          type: string
+          enum:
+            - workload
+            - approval_gate
         pool_id:
           type: string
           minLength: 1
@@ -7578,7 +7588,7 @@ components:
             - cd
         estimated_units:
           type: integer
-          minimum: 1
+          minimum: 0
         resources_override:
           type: object
           properties:
@@ -7608,6 +7618,7 @@ components:
           type: string
           enum:
             - queued
+            - awaiting_approval
             - dispatching
             - running
             - reconciling
@@ -8055,13 +8066,8 @@ components:
         - created_at
         - updated_at
         - tenant_id
-        - pool_id
-        - source_id
-        - profile_id
         - priority
         - trust_tier
-        - handoff_mode
-        - estimated_units
         - idempotency_key
         - state
       additionalProperties: false
@@ -8072,6 +8078,12 @@ components:
         tenant_id:
           type: string
           minLength: 1
+        kind:
+          description: Optional DAG node kind. Defaults to workload when omitted; approval_gate declares a runner-less manual approval gate.
+          type: string
+          enum:
+            - workload
+            - approval_gate
         pool_id:
           type: string
           minLength: 1
@@ -8098,7 +8110,7 @@ components:
             - cd
         estimated_units:
           type: integer
-          minimum: 1
+          minimum: 0
         resources_override:
           type: object
           properties:
@@ -8541,13 +8553,8 @@ components:
           additionalProperties: false
       required:
         - tenant_id
-        - pool_id
-        - source_id
-        - profile_id
         - priority
         - trust_tier
-        - handoff_mode
-        - estimated_units
         - idempotency_key
       additionalProperties: false
     DecisionTrace:
@@ -9303,6 +9310,7 @@ components:
             - budgets:increase
             - deploy:prod
             - dlq:replay
+            - job:approval_gate
         resource_id:
           type: string
           minLength: 1
@@ -9669,6 +9677,12 @@ components:
           type: string
           minLength: 1
           maxLength: 128
+        kind:
+          description: Optional DAG node kind. Defaults to workload when omitted; approval_gate declares a runner-less manual approval gate.
+          type: string
+          enum:
+            - workload
+            - approval_gate
         job:
           $ref: '#/components/schemas/Job'
         depends_on:
@@ -9968,6 +9982,11 @@ components:
                     type: string
                   impact:
                     type: object
+                  kind:
+                    enum:
+                      - workload
+                      - approval_gate
+                    type: string
                   pool_id:
                     minLength: 1
                     pattern: ^polp_[0-7][0-9A-HJKMNP-TV-Z]{25}$
@@ -10018,13 +10037,8 @@ components:
                 required:
                   - step_id
                   - tenant_id
-                  - pool_id
-                  - source_id
-                  - profile_id
                   - priority
                   - trust_tier
-                  - handoff_mode
-                  - estimated_units
                 type: object
               maxItems: 64
               minItems: 1
@@ -10232,6 +10246,11 @@ components:
                     type: string
                   impact:
                     type: object
+                  kind:
+                    enum:
+                      - workload
+                      - approval_gate
+                    type: string
                   pool_id:
                     minLength: 1
                     pattern: ^polp_[0-7][0-9A-HJKMNP-TV-Z]{25}$
@@ -10282,13 +10301,8 @@ components:
                 required:
                   - step_id
                   - tenant_id
-                  - pool_id
-                  - source_id
-                  - profile_id
                   - priority
                   - trust_tier
-                  - handoff_mode
-                  - estimated_units
                 type: object
               maxItems: 64
               minItems: 1

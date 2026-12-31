@@ -93,3 +93,36 @@ func TestApprovalTransportDecisionEndpoints(t *testing.T) {
 		t.Fatalf("reject forwarded id=%q opts=%+v", stub.lastID, stub.lastOpts)
 	}
 }
+
+func TestApprovalTransportJobApprovalGateAction(t *testing.T) {
+	stub := &stubApprovalService{
+		item: domain.Approval{
+			Envelope:   domain.Envelope{ID: "apr_01J00000000000000000000010", Revision: 2},
+			Action:     domain.ApprovalJobGate,
+			ResourceID: "job_01J00000000000000000000010",
+			Status:     domain.ApprovalApproved,
+		},
+		rev: 2,
+	}
+	adapter := NewApprovalTransport(stub, 20)
+	res, err := adapter.ApproveApproval(context.Background(), ApproveApprovalRequestObject{
+		Id: "apr_01J00000000000000000000010",
+		Params: ApproveApprovalParams{
+			IdempotencyKey: "idem-gate-1",
+			IfMatch:        `"rev-1"`,
+		},
+	})
+	if err != nil {
+		t.Fatalf("ApproveApproval(job:approval_gate): %v", err)
+	}
+	okRes, ok := res.(ApproveApproval200JSONResponse)
+	if !ok {
+		t.Fatalf("response type=%T", res)
+	}
+	if okRes.Body.Action != JobApprovalGate {
+		t.Fatalf("action = %q, want %q", okRes.Body.Action, JobApprovalGate)
+	}
+	if okRes.Body.ResourceId != "job_01J00000000000000000000010" {
+		t.Fatalf("resource_id = %q, want job_01J00000000000000000000010", okRes.Body.ResourceId)
+	}
+}
