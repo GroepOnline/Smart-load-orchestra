@@ -7687,6 +7687,69 @@ components:
           type: integer
           minimum: 1
           maximum: 64
+        trigger_context:
+          type: object
+          description: Optional immutable trigger provenance metadata recorded when this job was admitted by an EventTrigger or Schedule.
+          properties:
+            source:
+              type: string
+              enum:
+                - webhook
+                - internal_event
+                - schedule
+            trigger_id:
+              type: string
+              minLength: 1
+              pattern: ^trg_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+            schedule_id:
+              type: string
+              minLength: 1
+              pattern: ^sch_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+            event_id:
+              type: string
+              maxLength: 512
+            event_type:
+              type: string
+              maxLength: 512
+            raw_source:
+              type: string
+              maxLength: 512
+            subject:
+              type: string
+              maxLength: 512
+            label:
+              type: string
+              maxLength: 512
+            hop_depth:
+              type: integer
+              minimum: 0
+              maximum: 8
+            labels:
+              type: object
+              maxProperties: 32
+              propertyNames:
+                minLength: 1
+                maxLength: 64
+              additionalProperties:
+                type: string
+                maxLength: 512
+            bindings:
+              type: object
+              properties:
+                expose_core_fields:
+                  type: boolean
+                allowed_labels:
+                  type: array
+                  maxItems: 32
+                  uniqueItems: true
+                  items:
+                    type: string
+                    minLength: 1
+                    maxLength: 64
+              additionalProperties: false
+          required:
+            - source
+          additionalProperties: false
         impact:
           type: object
           properties:
@@ -9938,6 +10001,20 @@ components:
             tenant_id:
               minLength: 1
               type: string
+            trigger_context_bindings:
+              additionalProperties: false
+              properties:
+                allowed_labels:
+                  items:
+                    maxLength: 64
+                    minLength: 1
+                    type: string
+                  maxItems: 32
+                  type: array
+                  uniqueItems: true
+                expose_core_fields:
+                  type: boolean
+              type: object
             trust_tier:
               minLength: 1
               type: string
@@ -9968,6 +10045,20 @@ components:
         tenant_id:
           minLength: 1
           type: string
+        trigger_context_bindings:
+          additionalProperties: false
+          properties:
+            allowed_labels:
+              items:
+                maxLength: 64
+                minLength: 1
+                type: string
+              maxItems: 32
+              type: array
+              uniqueItems: true
+            expose_core_fields:
+              type: boolean
+          type: object
         updated_at:
           format: date-time
           minLength: 1
@@ -9991,6 +10082,27 @@ components:
                       properties:
                         allow_failure:
                           type: boolean
+                        artifact_inputs:
+                          description: Optional upstream artifact paths or globs to stage into the workspace before execution.
+                          items:
+                            additionalProperties: false
+                            properties:
+                              dest:
+                                maxLength: 1024
+                                minLength: 1
+                                type: string
+                              path:
+                                maxLength: 1024
+                                minLength: 1
+                                type: string
+                              required:
+                                default: false
+                                type: boolean
+                            required:
+                              - path
+                            type: object
+                          maxItems: 32
+                          type: array
                         step_id:
                           maxLength: 64
                           minLength: 1
@@ -10062,6 +10174,20 @@ components:
                   tenant_id:
                     minLength: 1
                     type: string
+                  trigger_context_bindings:
+                    additionalProperties: false
+                    properties:
+                      allowed_labels:
+                        items:
+                          maxLength: 64
+                          minLength: 1
+                          type: string
+                        maxItems: 32
+                        type: array
+                        uniqueItems: true
+                      expose_core_fields:
+                        type: boolean
+                    type: object
                   trust_tier:
                     minLength: 1
                     type: string
@@ -10173,6 +10299,20 @@ components:
             tenant_id:
               minLength: 1
               type: string
+            trigger_context_bindings:
+              additionalProperties: false
+              properties:
+                allowed_labels:
+                  items:
+                    maxLength: 64
+                    minLength: 1
+                    type: string
+                  maxItems: 32
+                  type: array
+                  uniqueItems: true
+                expose_core_fields:
+                  type: boolean
+              type: object
             trust_tier:
               minLength: 1
               type: string
@@ -10255,6 +10395,27 @@ components:
                       properties:
                         allow_failure:
                           type: boolean
+                        artifact_inputs:
+                          description: Optional upstream artifact paths or globs to stage into the workspace before execution.
+                          items:
+                            additionalProperties: false
+                            properties:
+                              dest:
+                                maxLength: 1024
+                                minLength: 1
+                                type: string
+                              path:
+                                maxLength: 1024
+                                minLength: 1
+                                type: string
+                              required:
+                                default: false
+                                type: boolean
+                            required:
+                              - path
+                            type: object
+                          maxItems: 32
+                          type: array
                         step_id:
                           maxLength: 64
                           minLength: 1
@@ -10326,6 +10487,20 @@ components:
                   tenant_id:
                     minLength: 1
                     type: string
+                  trigger_context_bindings:
+                    additionalProperties: false
+                    properties:
+                      allowed_labels:
+                        items:
+                          maxLength: 64
+                          minLength: 1
+                          type: string
+                        maxItems: 32
+                        type: array
+                        uniqueItems: true
+                      expose_core_fields:
+                        type: boolean
+                    type: object
                   trust_tier:
                     minLength: 1
                     type: string

@@ -6292,11 +6292,11 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if EventTriggerEventSource("m0-invalid").Valid() {
 		t.Errorf("invalid EventTriggerEventSource should be rejected")
 	}
-	if !InternalEvent.Valid() {
-		t.Errorf("InternalEvent should be valid")
+	if !EventTriggerEventSourceInternalEvent.Valid() {
+		t.Errorf("EventTriggerEventSourceInternalEvent should be valid")
 	}
-	if !Webhook.Valid() {
-		t.Errorf("Webhook should be valid")
+	if !EventTriggerEventSourceWebhook.Valid() {
+		t.Errorf("EventTriggerEventSourceWebhook should be valid")
 	}
 	if EventTriggerJobTemplateHandoffMode("m0-invalid").Valid() {
 		t.Errorf("invalid EventTriggerJobTemplateHandoffMode should be rejected")
@@ -6534,6 +6534,18 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if !JobStateSucceeded.Valid() {
 		t.Errorf("JobStateSucceeded should be valid")
+	}
+	if JobTriggerContextSource("m0-invalid").Valid() {
+		t.Errorf("invalid JobTriggerContextSource should be rejected")
+	}
+	if !JobTriggerContextSourceInternalEvent.Valid() {
+		t.Errorf("JobTriggerContextSourceInternalEvent should be valid")
+	}
+	if !JobTriggerContextSourceSchedule.Valid() {
+		t.Errorf("JobTriggerContextSourceSchedule should be valid")
+	}
+	if !JobTriggerContextSourceWebhook.Valid() {
+		t.Errorf("JobTriggerContextSourceWebhook should be valid")
 	}
 	if JobAdmissionHandoffMode("m0-invalid").Valid() {
 		t.Errorf("invalid JobAdmissionHandoffMode should be rejected")

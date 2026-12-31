@@ -168,8 +168,47 @@ func (s *Span) TraceID() string {
 
 // SpanFromContext extracts the span placed by the Trace middleware.
 func SpanFromContext(ctx context.Context) *Span {
+	if ctx == nil {
+		return nil
+	}
 	span, _ := ctx.Value(spanContextKey{}).(*Span)
 	return span
+}
+
+// StartSpan creates a new child (or root) Span attached to ctx so outbound
+// httpclient calls propagate W3C traceparent and X-Request-Id headers.
+func StartSpan(ctx context.Context, name string) (context.Context, *Span) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var parent SpanContext
+	if existing := SpanFromContext(ctx); existing != nil {
+		parent = existing.Context()
+		parent.HasParent = true
+	}
+	span := &Span{
+		ctx:   newSpanContext(parent),
+		name:  name,
+		start: clock.Now(),
+	}
+	ctx = context.WithValue(ctx, spanContextKey{}, span)
+	if RequestIDFromContext(ctx) == "" {
+		ctx = WithRequestID(ctx, ResolveRequestID(""))
+	}
+	return ctx, span
+}
+
+// FinishSpan closes span with statusCode and enqueues it for OTLP export when
+// exporter is non-nil.
+func FinishSpan(span *Span, statusCode int, exporter *Exporter) {
+	if span == nil {
+		return
+	}
+	span.end = clock.Now()
+	span.statusCode = statusCode
+	if exporter != nil {
+		exporter.Export(span)
+	}
 }
 
 // decodeLowerHexNibble decodes one lowercase ASCII hex byte (0-9, a-f).
