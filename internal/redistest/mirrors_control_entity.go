@@ -1,9 +1,17 @@
 package redistest
 
 import (
+	"math"
 	"strconv"
 	"strings"
 )
+
+func safeAddExpiry(nowMs, ttlMs int64) (int64, bool) {
+	if ttlMs < 1 || nowMs > math.MaxInt64-ttlMs {
+		return 0, false
+	}
+	return nowMs + ttlMs, true
+}
 
 func mirrorControlEntityCreate(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) < 2 || len(args) < 3 {
@@ -112,21 +120,23 @@ func mirrorControlEntityRemove(f *Server, keys, args []string) (any, *ReplyError
 	return int64(1), nil
 }
 
-func validEntityJournalAt(base, mutationID, journal string, ttlMs int64, keys []string, at int) bool {
-	return len(keys) >= at+4 && mutationID != "" && journal != "" && ttlMs >= 1 &&
+func validEntityJournalAt(base, mutationID, journal string, nowMs, ttlMs int64, keys []string, at int) bool {
+	_, expOK := safeAddExpiry(nowMs, ttlMs)
+	return expOK && len(keys) >= at+4 && mutationID != "" && journal != "" &&
 		keys[at] == base+":outbox:items" && keys[at+1] == base+":outbox:pending" &&
 		keys[at+2] == base+":outbox:expires" && keys[at+3] == base+":outbox:meta"
 }
 
 func writeEntityJournalAt(f *Server, base, mutationID, journal string, nowMs, ttlMs int64, keys []string, at int) bool {
-	if !validEntityJournalAt(base, mutationID, journal, ttlMs, keys, at) {
+	expMs, expOK := safeAddExpiry(nowMs, ttlMs)
+	if !expOK || !validEntityJournalAt(base, mutationID, journal, nowMs, ttlMs, keys, at) {
 		return false
 	}
 	seq := atoi(f.Hash(keys[at+3])["seq"]) + 1
 	f.Hash(keys[at+3])["seq"] = strconv.FormatInt(seq, 10)
 	f.Hash(keys[at])[mutationID] = journal
 	f.ZSet(keys[at+1])[mutationID] = seq
-	f.ZSet(keys[at+2])[mutationID] = nowMs + ttlMs
+	f.ZSet(keys[at+2])[mutationID] = expMs
 	return true
 }
 
@@ -218,7 +228,7 @@ func mirrorControlEntitySaveJournal(f *Server, keys, args []string) (any, *Reply
 		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	base, ok := poolShapeBase(keys[1], ":idx")
-	if !ok || !validEntityJournalAt(base, args[4], args[5], atoi(args[6]), keys, 2) {
+	if !ok || !validEntityJournalAt(base, args[4], args[5], atoi(args[0]), atoi(args[6]), keys, 2) {
 		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	if !lifecycleMatches(f, keys[0], args[7]) {
@@ -239,7 +249,7 @@ func mirrorControlEntityRemoveJournal(f *Server, keys, args []string) (any, *Rep
 		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	base, ok := poolShapeBase(keys[1], ":idx")
-	if !ok || !validEntityJournalAt(base, args[3], args[4], atoi(args[5]), keys, 2) {
+	if !ok || !validEntityJournalAt(base, args[3], args[4], atoi(args[2]), atoi(args[5]), keys, 2) {
 		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	if !lifecycleMatches(f, keys[0], args[6]) {

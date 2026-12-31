@@ -236,6 +236,9 @@ func commitClaim(f *Server, keys []string, att map[string]string, now, exp int64
 }
 
 func mirrorRenew(f *Server, keys, args []string) (any, *ReplyError) {
+	if len(keys) < 4 || len(args) < 5 {
+		return nil, ErrReply("ERR_BAD_INPUT")
+	}
 	now, exp := atoi(args[0]), atoi(args[1])
 	fence, sysID, aid := args[2], args[3], args[4]
 	base, ok := poolShapeBase(keys[2], ":leases")
@@ -281,14 +284,18 @@ func validateActiveHolder(att map[string]string, fence, sysID string) (map[strin
 }
 
 func mirrorAppendAttemptLogs(f *Server, keys, args []string) (any, *ReplyError) {
+	if len(keys) < 3 || len(args) < 8 {
+		return nil, ErrReply("ERR_BAD_INPUT")
+	}
 	now, fence, sysID, aid := atoi(args[0]), args[1], args[2], args[3]
-	offset, count := atoi(args[4]), int(atoi(args[5]))
+	offset, count64 := atoi(args[4]), atoi(args[5])
 	maxTotal, ttl := atoi(args[6]), atoi(args[7])
 	base, ok := poolShapeBase(keys[1], ":att:"+aid)
-	if !ok || sysID == "" || aid == "" || offset < 0 || count < 1 || maxTotal < 1 || ttl < 1 || len(args) < 8+count ||
+	if !ok || sysID == "" || aid == "" || offset < 0 || count64 < 1 || count64 > int64(len(args)-8) || maxTotal < 1 || ttl < 1 ||
 		keys[0] != base+":sys:"+sysID || keys[2] != keys[1]+":logs" {
 		return nil, ErrReply("ERR_BAD_INPUT")
 	}
+	count := int(count64)
 	att, _, rerr := validateActiveHolder(f.DB[keys[1]], fence, sysID)
 	if rerr != nil {
 		return nil, rerr

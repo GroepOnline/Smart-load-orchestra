@@ -94,12 +94,9 @@ func mirrorControlJobConcurrencyActivateMigration(f *Server, keys, args []string
 	}
 	const completeSuffix = ":conc-id-migration-complete"
 	const activatedSuffix = ":conc-id-activated"
-	if !strings.HasSuffix(keys[0], completeSuffix) || !strings.HasSuffix(keys[1], activatedSuffix) {
-		return nil, ErrReply("ERR_BAD_INPUT")
-	}
-	completeBase := strings.TrimSuffix(keys[0], completeSuffix)
-	activatedBase := strings.TrimSuffix(keys[1], activatedSuffix)
-	if completeBase == "" || completeBase != activatedBase {
+	completeBase, ok0 := poolShapeBase(keys[0], completeSuffix)
+	activatedBase, ok1 := poolShapeBase(keys[1], activatedSuffix)
+	if !ok0 || !ok1 || completeBase != activatedBase {
 		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	f.Hash(keys[0])["__str__"] = "1"

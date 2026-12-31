@@ -188,10 +188,11 @@ func mirrorControlIdemBegin(f *Server, keys, args []string) (any, *ReplyError) {
 	}
 	nowMs, ttlMs := atoi(args[0]), atoi(args[1])
 	reqHash, resourceID, poolID := args[2], args[3], args[4]
-	if ttlMs < 1 || reqHash == "" {
+	newExpMs, expOK := safeAddExpiry(nowMs, ttlMs)
+	if !expOK || reqHash == "" {
 		return nil, ErrReply("ERR_BAD_INPUT")
 	}
-	if res, rerr, handled := checkExistingIdem(f.DB[keys[0]], nowMs, ttlMs, reqHash); handled {
+	if res, rerr, handled := checkExistingIdem(f.DB[keys[0]], nowMs, newExpMs, reqHash); handled {
 		return res, rerr
 	}
 	h := f.Hash(keys[0])
@@ -199,14 +200,14 @@ func mirrorControlIdemBegin(f *Server, keys, args []string) (any, *ReplyError) {
 	h["req_hash"] = reqHash
 	h["resource_id"] = resourceID
 	h["pool_id"] = poolID
-	h["exp_ms"] = strconv.FormatInt(nowMs+ttlMs, 10)
+	h["exp_ms"] = strconv.FormatInt(newExpMs, 10)
 	delete(h, "status")
 	delete(h, "etag")
 	delete(h, "body")
 	return []any{"STARTED", resourceID, poolID}, nil
 }
 
-func checkExistingIdem(cur map[string]string, nowMs, ttlMs int64, reqHash string) (any, *ReplyError, bool) {
+func checkExistingIdem(cur map[string]string, nowMs, newExpMs int64, reqHash string) (any, *ReplyError, bool) {
 	state, prevHash, expMs := cur["state"], cur["req_hash"], atoi(cur["exp_ms"])
 	if state == "DONE" && expMs > nowMs {
 		if prevHash != reqHash {
@@ -221,7 +222,7 @@ func checkExistingIdem(cur map[string]string, nowMs, ttlMs int64, reqHash string
 		return nil, ErrReply("ERR_IDEM_INFLIGHT"), true
 	}
 	if state == "IN_PROGRESS" && expMs <= nowMs && prevHash == reqHash && cur["resource_id"] != "" {
-		cur["exp_ms"] = strconv.FormatInt(nowMs+ttlMs, 10)
+		cur["exp_ms"] = strconv.FormatInt(newExpMs, 10)
 		return []any{"RECOVER", cur["resource_id"], cur["pool_id"]}, nil, true
 	}
 	return nil, nil, false
@@ -233,7 +234,8 @@ func mirrorControlIdemCommit(f *Server, keys, args []string) (any, *ReplyError) 
 	}
 	nowMs, ttlMs := atoi(args[0]), atoi(args[1])
 	reqHash, status, etag, body := args[2], args[3], args[4], args[5]
-	if ttlMs < 1 || reqHash == "" || status == "" {
+	newExpMs, expOK := safeAddExpiry(nowMs, ttlMs)
+	if !expOK || reqHash == "" || status == "" {
 		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	if prevHash, ok := fakeGet(f, keys[0], "req_hash"); ok && prevHash != reqHash {
@@ -245,7 +247,7 @@ func mirrorControlIdemCommit(f *Server, keys, args []string) (any, *ReplyError) 
 	h["status"] = status
 	h["etag"] = etag
 	h["body"] = body
-	h["exp_ms"] = strconv.FormatInt(nowMs+ttlMs, 10)
+	h["exp_ms"] = strconv.FormatInt(newExpMs, 10)
 	return int64(1), nil
 }
 
