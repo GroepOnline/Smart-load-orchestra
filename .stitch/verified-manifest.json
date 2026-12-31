@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "f4c4af417db367ecbc190aeccacd0173fc1d9b5f",
-  "base_tree_sha": "1b71f7225071e8558d7464e4fa44973ff0eaafb3",
-  "diff_digest_sha256": "48793ec20120f29f3a29c6d148f503dc9212a71a175b3f4be9980f58a5a91b9e",
+  "base_sha": "1a53570d280ba07e43e4a6bbab5384d375eb0b93",
+  "base_tree_sha": "f26d2a790fe189fcef5b16eb72f9b26862afc74c",
+  "diff_digest_sha256": "3f49c7fb5d46908d3c2246b07a8d6ab78ca1341484d1f5c1019a1182de3ddcd2",
   "checks": [
     "verify-gate"
   ],
@@ -130,7 +130,7 @@
     {
       "path": "internal/nodeapi/attempt_mutation.go",
       "status": "M",
-      "sha256": "7fbdc6bcaff2e7831e0e8d8a586ef71b35de01c1fc4254edce6fe537cedca6e4"
+      "sha256": "7c21556111b6c17c09f05400b74c35bf1b69d380e3e57716d14d03945c38b859"
     },
     {
       "path": "internal/nodeapi/cache_adapter.go",
@@ -150,7 +150,7 @@
     {
       "path": "internal/nodeapi/cache_security_test.go",
       "status": "A",
-      "sha256": "001ddbcecd7754d3d45029731396710653604f58bca02f82f0aa83bc1e257eef"
+      "sha256": "d6de2baefbf01977a29f255ac21ab03674b8891681b5bf2af029e983b0e12b80"
     },
     {
       "path": "internal/nodeapi/http.go",

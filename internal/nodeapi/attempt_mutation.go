@@ -406,8 +406,12 @@ func attemptCacheHitRatioMicro(ct *domain.AttemptCacheTelemetry, microScale int6
 	}
 	hi, lo := bits.Mul64(hits, uint64(microScale))
 	ratio, _ := bits.Div64(hi, lo, total)
-	if ratio > math.MaxInt64 || ratio > uint64(microScale) {
-		return microScale, true
+	return min(clampUint64ToInt64(ratio), microScale), true
+}
+
+func clampUint64ToInt64(v uint64) int64 {
+	if v > math.MaxInt64 {
+		return math.MaxInt64
 	}
-	return int64(ratio), true
+	return int64(v)
 }

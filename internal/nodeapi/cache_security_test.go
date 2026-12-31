@@ -218,3 +218,45 @@ func TestPresignCacheBatchFailsClosedOnMissingProfile(t *testing.T) {
 		t.Fatalf("expected 404 fail-closed when execution profile is missing, got %d body=%s", res.Code, res.Body.String())
 	}
 }
+
+func TestClampUint64ToInt64(t *testing.T) {
+	cases := []struct {
+		name string
+		in   uint64
+		want int64
+	}{
+		{name: "zero", in: 0, want: 0},
+		{name: "typical", in: 600_000, want: 600_000},
+		{name: "max_int64", in: math.MaxInt64, want: math.MaxInt64},
+		{name: "max_int64_plus_one", in: uint64(math.MaxInt64) + 1, want: math.MaxInt64},
+		{name: "max_uint64", in: math.MaxUint64, want: math.MaxInt64},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := clampUint64ToInt64(tc.in); got != tc.want {
+				t.Fatalf("clampUint64ToInt64(%d) = %d, want %d", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestReplayCachePresignBatchAndValidationEdgeCases(t *testing.T) {
+	body := []byte(`{"cache_store_id":"cs_01JTEST","items":[{"key":"gocache/v1/action/a","method":"GET","url":"https://example.invalid/obj"}]}`)
+	resp, status, raw, err := replayCachePresignBatch(redisstore.IdempotencyRecord{StatusCode: http.StatusOK, Body: body})
+	if err != nil || status != http.StatusOK || resp.CacheStoreID != "cs_01JTEST" || string(raw) != string(body) {
+		t.Fatalf("unexpected replay result: resp=%+v status=%d err=%v", resp, status, err)
+	}
+	if _, _, _, err := replayCachePresignBatch(redisstore.IdempotencyRecord{StatusCode: http.StatusOK, Body: []byte("{bad")}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("expected ErrConflict on corrupt replay JSON, got %v", err)
+	}
+	neg := int64(-1)
+	if err := validateCachePresignItems([]CachePresignItem{{Key: "gocache/v1/action/a", Method: http.MethodPut, SizeBytes: &neg}}); !errors.Is(err, ErrUnprocessable) {
+		t.Fatalf("expected ErrUnprocessable on negative size_bytes, got %v", err)
+	}
+	if err := validateCachePresignItems([]CachePresignItem{{Key: "gocache/v1/action/a", Method: http.MethodPut, SHA256: "not-hex"}}); !errors.Is(err, ErrUnprocessable) {
+		t.Fatalf("expected ErrUnprocessable on invalid sha256, got %v", err)
+	}
+	if err := validateCachePresignItems([]CachePresignItem{{Key: "gocache/v1/action/a", Method: http.MethodDelete}}); !errors.Is(err, ErrUnprocessable) {
+		t.Fatalf("expected ErrUnprocessable on invalid method, got %v", err)
+	}
+}
