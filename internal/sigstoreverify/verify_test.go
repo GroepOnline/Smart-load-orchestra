@@ -4,9 +4,12 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/json"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/sigstore/sigstore-go/pkg/bundle"
 )
 
 func TestIsValidSHA256DigestAndDecode(t *testing.T) {
@@ -39,6 +42,9 @@ func TestParseTrustedRootJSONErrorsAndLoadFile(t *testing.T) {
 	}
 	if _, err := ParseTrustedRootJSON([]byte("[]")); err == nil {
 		t.Fatal("expected empty array error")
+	}
+	if _, err := ParseTrustedRootJSON([]byte(`[{"mediaType":"invalid"}]`)); err == nil {
+		t.Fatal("expected invalid array element error")
 	}
 	if _, err := ParseTrustedRootJSON([]byte("{not-json")); err == nil {
 		t.Fatal("expected malformed JSON error")
@@ -83,5 +89,135 @@ func TestFulcioExtensionHelpersAndBundleInputGuards(t *testing.T) {
 	}
 	if _, err := VerifyOfflineBundle(json.RawMessage(`{}`), BundleOptions{}); err == nil {
 		t.Fatal("expected missing trusted material error")
+	}
+}
+
+func TestBuildVerificationPolicyAndHelpers(t *testing.T) {
+	t.Parallel()
+	if got := earliestVerifiedTimestamp(nil); !got.IsZero() {
+		t.Fatalf("earliestVerifiedTimestamp(nil) = %v, want zero", got)
+	}
+	if _, err := buildVerifierOptions(&bundle.Bundle{}); err == nil {
+		t.Fatal("expected error for empty bundle verifier options")
+	}
+	if _, err := extractVerifiedInTotoPayload(&bundle.Bundle{}); err == nil {
+		t.Fatal("expected error for empty bundle DSSE envelope")
+	}
+	if _, err := buildVerificationPolicy(BundleOptions{ExpectedDigest: "bad"}); err == nil {
+		t.Fatal("expected invalid digest error")
+	}
+	baseOpts := BundleOptions{
+		ExpectedDigest:         "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		ExpectedIssuer:         "https://token.actions.githubusercontent.com",
+		ExpectedSignerWorkflow: "GroepOnline/Smart-load-orchestra/.github/workflows/release.yml",
+	}
+	if _, err := buildVerificationPolicy(baseOpts); err != nil {
+		t.Fatalf("buildVerificationPolicy without ref failed: %v", err)
+	}
+	baseOpts.ExpectedSourceRef = "refs/tags/v0.2.0"
+	if _, err := buildVerificationPolicy(baseOpts); err != nil {
+		t.Fatalf("buildVerificationPolicy with ref failed: %v", err)
+	}
+}
+
+func TestVerifyFulcioIdentityAndSourceSHA(t *testing.T) {
+	t.Parallel()
+	const (
+		issuer   = "https://token.actions.githubusercontent.com"
+		repo     = "GroepOnline/Smart-load-orchestra"
+		workflow = "GroepOnline/Smart-load-orchestra/.github/workflows/release.yml"
+		sha      = "0123456789abcdef0123456789abcdef01234567"
+		ref      = "refs/tags/v0.2.0"
+	)
+	opts := BundleOptions{
+		ExpectedIssuer:         issuer,
+		ExpectedRepo:           repo,
+		ExpectedSignerWorkflow: workflow,
+		ExpectedSourceSHA:      sha,
+		ExpectedSourceRef:      ref,
+	}
+	parsedURI, err := url.Parse("https://github.com/" + workflow + "@" + ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherURI, err := url.Parse("https://github.com/other/repo/.github/workflows/ci.yml@refs/heads/main")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := verifyFulcioIdentity(&x509.Certificate{}, opts); err == nil {
+		t.Fatal("expected issuer mismatch error")
+	}
+
+	leaf := &x509.Certificate{
+		Extensions: []pkix.Extension{
+			{Id: OIDFulcioIssuerV2, Value: []byte(issuer)},
+		},
+	}
+	if err := verifyFulcioIdentity(leaf, opts); err == nil {
+		t.Fatal("expected repo mismatch error")
+	}
+
+	leaf.Extensions = append(leaf.Extensions, pkix.Extension{
+		Id:    OIDFulcioSourceRepoURIV2,
+		Value: []byte("https://github.com/" + repo + "/"),
+	})
+	if err := verifyFulcioIdentity(leaf, opts); err == nil {
+		t.Fatal("expected signer workflow mismatch error")
+	}
+
+	if matchesExpectedSignerWorkflow(&x509.Certificate{URIs: []*url.URL{otherURI}}, workflow, "") {
+		t.Fatal("expected unmatched SAN URI to return false")
+	}
+	if !matchesExpectedSignerWorkflow(&x509.Certificate{URIs: []*url.URL{parsedURI}}, workflow, "") {
+		t.Fatal("expected matching SAN URI prefix to return true")
+	}
+
+	leaf.URIs = []*url.URL{parsedURI}
+	if err := verifyFulcioIdentity(leaf, opts); err == nil {
+		t.Fatal("expected missing source repo digest error")
+	}
+
+	leaf.Extensions = append(leaf.Extensions, pkix.Extension{
+		Id:    OIDFulcioSourceRepoDigestV2,
+		Value: []byte("deadbeef"),
+	})
+	if err := verifyFulcioIdentity(leaf, opts); err == nil {
+		t.Fatal("expected mismatched source repo digest error")
+	}
+
+	leaf.Extensions[len(leaf.Extensions)-1].Value = []byte(sha)
+	if err := verifyFulcioIdentity(leaf, opts); err == nil {
+		t.Fatal("expected missing build signer digest error")
+	}
+
+	leaf.Extensions = append(leaf.Extensions, pkix.Extension{
+		Id:    OIDFulcioBuildSignerDigestV2,
+		Value: []byte("deadbeef"),
+	})
+	if err := verifyFulcioIdentity(leaf, opts); err == nil {
+		t.Fatal("expected mismatched build signer digest error")
+	}
+
+	leaf.Extensions[len(leaf.Extensions)-1].Value = []byte(sha)
+	if err := verifyFulcioIdentity(leaf, opts); err == nil {
+		t.Fatal("expected missing source repo ref error")
+	}
+
+	leaf.Extensions = append(leaf.Extensions, pkix.Extension{
+		Id:    OIDFulcioSourceRepoRefV2,
+		Value: []byte("refs/heads/main"),
+	})
+	if err := verifyFulcioIdentity(leaf, opts); err == nil {
+		t.Fatal("expected mismatched source repo ref error")
+	}
+
+	leaf.Extensions[len(leaf.Extensions)-1].Value = []byte(ref)
+	leaf.Extensions = append(leaf.Extensions, pkix.Extension{
+		Id:    OIDFulcioBuildSignerURIV2,
+		Value: []byte("https://github.com/" + workflow + "@" + ref),
+	})
+	if err := verifyFulcioIdentity(leaf, opts); err != nil {
+		t.Fatalf("expected valid Fulcio identity, got: %v", err)
 	}
 }
