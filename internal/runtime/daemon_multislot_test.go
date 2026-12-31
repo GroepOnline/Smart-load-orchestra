@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/coder/websocket"
 )
 
@@ -33,8 +34,17 @@ type multislotTestServer struct {
 	wsConnects      atomic.Int32
 	failRenewFor    string
 	leaseTTL        time.Duration
+	clock           domain.Clock
+	goodRenews      *countBarrier
 	completeNotify  chan string
 	heartbeatNotify chan recordedPSIHeartbeat
+}
+
+func (ms *multislotTestServer) now() time.Time {
+	if ms.clock != nil {
+		return ms.clock.Now()
+	}
+	return time.Now()
 }
 
 func newMultislotTestServer(t *testing.T, offerBuf int, leaseTTL time.Duration) (*multislotTestServer, *httptest.Server) {
@@ -105,7 +115,7 @@ func (ms *multislotTestServer) serveHTTP(w http.ResponseWriter, r *http.Request)
 		var req claimRequest
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		att := daemonTestAttempt(req.AttemptID)
-		att["lease_expires_at_ms"] = time.Now().Add(ms.leaseTTL).UnixMilli()
+		att["lease_expires_at_ms"] = ms.now().Add(ms.leaseTTL).UnixMilli()
 		_ = json.NewEncoder(w).Encode(att)
 	case strings.HasSuffix(r.URL.Path, "/lease/renew"):
 		attID := attemptIDFromPath(r.URL.Path, "/lease/renew")
@@ -117,7 +127,10 @@ func (ms *multislotTestServer) serveHTTP(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		att := daemonTestAttempt(attID)
-		att["lease_expires_at_ms"] = time.Now().Add(ms.leaseTTL).UnixMilli()
+		att["lease_expires_at_ms"] = ms.now().Add(ms.leaseTTL).UnixMilli()
+		if ms.goodRenews != nil {
+			ms.goodRenews.Inc()
+		}
 		_ = json.NewEncoder(w).Encode(att)
 	case strings.HasSuffix(r.URL.Path, "/logs"):
 		w.WriteHeader(http.StatusAccepted)
@@ -291,7 +304,10 @@ func TestDaemonFatalWorkerErrorUnblocksIdleOfferStream(t *testing.T) {
 }
 
 func TestDaemonMultislotIsolatedSelfFenceAndGracefulDrain(t *testing.T) {
+	clk := newFakeTimerClock(time.Time{})
 	ms, srv := newMultislotTestServer(t, 8, 180*time.Millisecond)
+	ms.clock = clk
+	ms.goodRenews = newCountBarrier()
 	ms.failRenewFor = "att_fence_bad"
 
 	workDir := t.TempDir()
@@ -303,6 +319,7 @@ func TestDaemonMultislotIsolatedSelfFenceAndGracefulDrain(t *testing.T) {
 
 	script := `touch "$1/p_$$"; while [ ! -f "$2" ]; do sleep 0.02; done`
 	client := newDaemonTestClient(t, []string{srv.URL})
+	fencedBarrier := newStageBarrier()
 	var fenced atomic.Int32
 	daemon, err := NewDaemon(client, DaemonConfig{
 		Runner: RunnerConfig{
@@ -310,13 +327,14 @@ func TestDaemonMultislotIsolatedSelfFenceAndGracefulDrain(t *testing.T) {
 			Capacity:       Capacity{CPUMillis: 4000, MemoryBytes: 4096 * 1024 * 1024},
 			AvailableSlots: 2,
 			Command:        []string{"/bin/sh", "-c", script, "worker", startedDir, gateFile},
-			Clock:          daemonTestClock{},
+			Clock:          clk,
 		},
-		Clock:  daemonTestClock{},
+		Clock:  clk,
 		Stdout: &syncBuffer{},
 		Stderr: &syncBuffer{},
 		OnFence: func(FenceEvent) {
 			fenced.Add(1)
+			fencedBarrier.Signal()
 		},
 	})
 	if err != nil {
@@ -330,19 +348,32 @@ func TestDaemonMultislotIsolatedSelfFenceAndGracefulDrain(t *testing.T) {
 	ms.offers <- "att_fence_bad"
 	ms.offers <- "att_fence_good"
 
-	waitForCondition(t, 3*time.Second, func() bool {
+	waitForCondition(t, harnessWaitTimeout, func() bool {
 		entries, err := os.ReadDir(startedDir)
 		return err == nil && len(entries) >= 2
 	}, "both fenced and healthy workers started")
+	clk.WaitForTickers(t, 3)
+	clk.WaitForTimers(t, 2)
 
-	// Wait for att_fence_bad to self-fence on lease renewal conflict.
-	waitForCondition(t, 3*time.Second, func() bool {
-		return fenced.Load() >= 1
-	}, "bad attempt self-fence callback")
+	// Step virtual time in heartbeat intervals: att_fence_good renews and rearms
+	// on every step while att_fence_bad fails renewal and self-fences at 175ms.
+	for range 10 {
+		if fenced.Load() >= 1 {
+			break
+		}
+		prevGood := ms.goodRenews.Load()
+		prevRearms := clk.AfterFuncCount()
+		clk.Advance(20 * time.Millisecond)
+		ms.goodRenews.WaitAtLeast(t, prevGood+1, "healthy sibling renewal")
+		clk.WaitForAfterFuncCount(t, prevRearms+1, "healthy sibling fence rearm")
+	}
+	fencedBarrier.Wait(t, "bad attempt self-fence callback")
 
 	// Trigger graceful drain while att_fence_good is still running.
 	cancelIntake()
-	time.Sleep(50 * time.Millisecond)
+	waitForCondition(t, harnessWaitTimeout, func() bool {
+		return daemon.draining.Load()
+	}, "daemon entered draining state")
 	if err := os.WriteFile(gateFile, []byte("go"), 0o600); err != nil {
 		t.Fatal(err)
 	}

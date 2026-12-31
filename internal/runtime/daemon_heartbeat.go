@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"context"
-	"time"
 )
 
 func (d *Daemon) reportedAvailableSlots() int64 {
@@ -40,7 +39,7 @@ func (d *Daemon) startHeartbeatLoop(ctx context.Context) <-chan struct{} {
 	go func() {
 		defer close(done)
 		d.sendCurrentHeartbeat(ctx)
-		ticker := time.NewTicker(interval)
+		ticker := newTicker(d.cfg.Clock, interval)
 		defer ticker.Stop()
 		for {
 			select {
@@ -48,7 +47,7 @@ func (d *Daemon) startHeartbeatLoop(ctx context.Context) <-chan struct{} {
 				return
 			case <-d.hbNotify:
 				d.sendCurrentHeartbeat(ctx)
-			case <-ticker.C:
+			case <-ticker.Chan():
 				d.sendCurrentHeartbeat(ctx)
 			}
 		}
@@ -79,7 +78,7 @@ func (d *Daemon) sendDrainHeartbeat(attemptCtx context.Context) {
 	if attemptCtx.Err() != nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(attemptCtx, msDuration(d.cfg.Runner.Policy.HeartbeatIntervalMs))
+	ctx, cancel := withTimeout(attemptCtx, d.cfg.Clock, msDuration(d.cfg.Runner.Policy.HeartbeatIntervalMs))
 	defer cancel()
 	d.sendHeartbeat(ctx, d.buildDaemonHeartbeat(0), "draining")
 }

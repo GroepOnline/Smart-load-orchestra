@@ -12,6 +12,9 @@ GO_RACE_FLAG ?= -race
 else
 GO_RACE_FLAG ?=
 endif
+COVERAGE_JOBS ?= 4
+SCOPED_COVERAGE_TEST_PKGS := ./cmd/chef-bridge ./cmd/chef-server ./internal/auth ./internal/bridge/... ./internal/control ./internal/domain ./internal/httpapi/control ./internal/nodeapi ./internal/redisstore ./internal/redistest ./internal/telemetryapi ./internal/workerlease ./internal/wsticket ./pkg/sdk
+SCOPED_COVERAGE_COVERPKG := ./cmd/chef-bridge,./cmd/chef-server,./internal/auth,./internal/bridge/...,./internal/control,./internal/domain,./internal/httpapi/control,./internal/nodeapi,./internal/redisstore,./internal/redistest,./internal/telemetryapi,./internal/workerlease,./internal/wsticket,./pkg/sdk,./pkg/sdk/control,./pkg/sdk/node,./pkg/sdk/telemetry
 GOLANGCI_VERSION := 2.15.0
 GOLANGCI_BIN := .bin/golangci-lint-$(GOLANGCI_VERSION)
 GOLANGCI_CACHE := $(CURDIR)/.bin/golangci-lint-cache
@@ -66,6 +69,7 @@ verify-lint: $(GOLANGCI_BIN)
 	go run ./tools/check-test-complexity
 	go run ./tools/check-domain-exports
 	go run ./tools/check-test-only-prod-funcs
+	go run ./tools/check-runtime-flake-guards
 	CGO_ENABLED=1 TMPDIR=$(GOLANGCI_TMP) GOLANGCI_LINT_CACHE=$(GOLANGCI_CACHE) $(GOLANGCI_BIN) run ./...
 	CGO_ENABLED=1 TMPDIR=$(GOLANGCI_TMP) GOLANGCI_LINT_CACHE=$(GOLANGCI_CACHE) $(GOLANGCI_BIN) run --build-tags integration ./tests/integration/...
 	go fix -diff ./...
@@ -78,9 +82,12 @@ verify-unit-pbt-cov: coverage-profile
 coverage-profile:
 	@set -euo pipefail; \
 	  tmp="$$(mktemp -d)"; trap 'rm -rf "$$tmp"' EXIT; \
-	  CGO_ENABLED=1 go test $(GO_RACE_FLAG) -count=1 -covermode=atomic -coverpkg=./... -coverprofile="$$tmp/root.out" ./...; \
-	  (cd third_party/auth-go && CGO_ENABLED=1 go test $(GO_RACE_FLAG) -count=1 -covermode=atomic -coverprofile="$$tmp/auth-go.out" ./...); \
-	  go run ./tools/check-coverage --merge=coverage.out "$$tmp/root.out" "$$tmp/auth-go.out"
+	  mapfile -t scoped_pkgs < <(go list $(SCOPED_COVERAGE_TEST_PKGS)); \
+	  mapfile -t local_pkgs < <(comm -23 <(go list ./... | sort) <(printf '%s\n' "$${scoped_pkgs[@]}" ./pkg/sdk/control ./pkg/sdk/node ./pkg/sdk/telemetry | xargs go list | sort)); \
+	  CGO_ENABLED=1 go test $(GO_RACE_FLAG) -p $(COVERAGE_JOBS) -count=1 -covermode=atomic -coverprofile="$$tmp/local.out" "$${local_pkgs[@]}"; \
+	  CGO_ENABLED=1 go test $(GO_RACE_FLAG) -p $(COVERAGE_JOBS) -count=1 -covermode=atomic -coverpkg="$(SCOPED_COVERAGE_COVERPKG)" -coverprofile="$$tmp/scoped.out" "$${scoped_pkgs[@]}"; \
+	  (cd third_party/auth-go && CGO_ENABLED=1 go test $(GO_RACE_FLAG) -p $(COVERAGE_JOBS) -count=1 -covermode=atomic -coverprofile="$$tmp/auth-go.out" ./...); \
+	  go run ./tools/check-coverage --merge=coverage.out "$$tmp/local.out" "$$tmp/scoped.out" "$$tmp/auth-go.out"
 
 test-race:
 	CGO_ENABLED=1 go test -race -count=1 ./...
@@ -110,6 +117,7 @@ verify-hygiene:
 	go run ./tools/check-test-complexity
 	go run ./tools/check-domain-exports
 	go run ./tools/check-test-only-prod-funcs
+	go run ./tools/check-runtime-flake-guards
 	tools/check-todo-debt.sh
 	tools/check-tooling-hygiene.sh
 	tools/check-hygiene.sh

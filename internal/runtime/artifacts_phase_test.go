@@ -244,11 +244,12 @@ func TestAttemptRunnerGrowingFileRespectsMaxBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	clk := newFakeTimerClock(time.Time{})
 	node := newArtifactFakeNodePlane(Attempt{
 		ID:               "att_grow",
 		JobID:            "job_grow",
 		FenceToken:       7,
-		LeaseExpiresAtMs: time.Now().Add(time.Minute).UnixMilli(),
+		LeaseExpiresAtMs: clk.Now().Add(time.Minute).UnixMilli(),
 	})
 	// While uploading a.txt (4 bytes), grow b.txt from 4 bytes to 10 bytes so total (14) exceeds MaxBytes (10).
 	node.uploadHook = func(_ context.Context, _ string, _ int64, artifactPath string, _ []byte) error {
@@ -267,6 +268,7 @@ func TestAttemptRunnerGrowingFileRespectsMaxBytes(t *testing.T) {
 	runner := newArtifactTestRunner(t, node, RunnerConfig{
 		Prepare:   prepare,
 		Artifacts: ArtifactConfig{MaxBytes: 10},
+		Clock:     clk,
 	})
 
 	code, err := runner.Run(context.Background(), node.attempt.ID)
