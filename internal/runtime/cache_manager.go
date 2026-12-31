@@ -2,28 +2,22 @@ package runtime
 
 import (
 	"cmp"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
 const (
-	// Class A metadata filename recording LRU last-access timestamp for a
-	// trust-tiered local cache partition.
-	// source: https://specifications.freedesktop.org/basedir-spec/latest/
-	// checked: 2026-12-28
-	cacheLRUMetaFile = ".lru-meta.json"
-
 	// Class A directory prefix marking cache partitions atomically staged for
 	// out-of-lock deletion during LRU eviction.
 	// source: https://specifications.freedesktop.org/basedir-spec/latest/
@@ -53,6 +47,7 @@ type LocalCacheManager struct {
 	inUse    map[string]int
 	leased   map[string]bool
 	evictSeq uint64
+	metaSeq  atomic.Uint64
 }
 
 // CacheLease binds one attempt to its GOCACHE, GOMODCACHE, and XDG_CACHE_HOME
@@ -141,7 +136,7 @@ func (m *LocalCacheManager) quotaForTier(tier string) int64 {
 
 func normalizeCacheKey(label, raw string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || trimmed == "." || trimmed == ".." || strings.HasPrefix(trimmed, cacheEvictingPrefix) {
+	if trimmed == "" || trimmed == "." || trimmed == ".." || trimmed == cacheMetaDirName || strings.HasPrefix(trimmed, cacheEvictingPrefix) {
 		return "", fmt.Errorf("runtime: invalid cache %s %q", label, raw)
 	}
 	if strings.ContainsAny(trimmed, "/\\\x00\r\n") {
@@ -194,7 +189,7 @@ func (m *LocalCacheManager) foreignCacheRoots(trustTier, sourceID string) []stri
 	}
 	out := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		if !entry.IsDir() || strings.HasPrefix(entry.Name(), cacheEvictingPrefix) {
+		if !entry.IsDir() || entry.Name() == cacheMetaDirName || strings.HasPrefix(entry.Name(), cacheEvictingPrefix) {
 			continue
 		}
 		if entry.Name() != trustTier {
@@ -210,7 +205,7 @@ func (m *LocalCacheManager) foreignCacheRoots(trustTier, sourceID string) []stri
 			continue
 		}
 		for _, sib := range siblings {
-			if !sib.IsDir() || sib.Name() == sourceID || strings.HasPrefix(sib.Name(), cacheEvictingPrefix) {
+			if !sib.IsDir() || sib.Name() == sourceID || sib.Name() == cacheMetaDirName || strings.HasPrefix(sib.Name(), cacheEvictingPrefix) {
 				continue
 			}
 			out = append(out, filepath.Join(tierDir, sib.Name()))
@@ -264,7 +259,7 @@ func (m *LocalCacheManager) Acquire(trustTier, sourceID, cachePolicy, workspace 
 			return nil, fmt.Errorf("runtime: create tiered cache partition: %w", err)
 		}
 	}
-	_ = m.touchMeta(partDir)
+	_ = m.touchMeta(tier, source)
 
 	var once sync.Once
 	var relErr error
@@ -278,7 +273,7 @@ func (m *LocalCacheManager) Acquire(trustTier, sourceID, cachePolicy, workspace 
 		ForeignTierRoots: m.foreignCacheRoots(tier, source),
 		release: func() error {
 			once.Do(func() {
-				_ = m.touchMeta(partDir)
+				_ = m.touchMeta(tier, source)
 				m.releasePartitionLock(partKey)
 				relErr = m.enforceTierQuota(tier)
 			})
@@ -299,15 +294,9 @@ func (m *LocalCacheManager) releasePartitionLock(partKey string) {
 	m.mu.Unlock()
 }
 
-func (m *LocalCacheManager) touchMeta(partDir string) error {
-	raw, err := json.Marshal(cachePartitionMeta{LastUsedUnixNano: m.now().UnixNano()})
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(partDir, cacheLRUMetaFile), raw, 0o600)
-}
-
 type cachePartitionEntry struct {
+	tier     string
+	source   string
 	key      string
 	path     string
 	lastUsed int64
@@ -344,16 +333,18 @@ func (m *LocalCacheManager) collectTierPartitions(tier, tierDir string, entries 
 	parts := make([]cachePartitionEntry, 0, len(entries))
 	var total int64
 	for _, entry := range entries {
-		if !entry.IsDir() || strings.HasPrefix(entry.Name(), cacheEvictingPrefix) {
+		if !entry.IsDir() || entry.Name() == cacheMetaDirName || strings.HasPrefix(entry.Name(), cacheEvictingPrefix) {
 			continue
 		}
 		partPath := filepath.Join(tierDir, entry.Name())
 		size := dirSizeBytes(partPath)
 		total += size
 		parts = append(parts, cachePartitionEntry{
+			tier:     tier,
+			source:   entry.Name(),
 			key:      tier + "/" + entry.Name(),
 			path:     partPath,
-			lastUsed: readPartitionLastUsed(partPath),
+			lastUsed: m.readPartitionLastUsed(tier, entry.Name(), partPath),
 			size:     size,
 		})
 	}
@@ -381,6 +372,7 @@ func (m *LocalCacheManager) stageEviction(part cachePartitionEntry) (string, boo
 		}
 		return "", false, fmt.Errorf("runtime: stage evict cache partition %q: %w", part.key, err)
 	}
+	_ = m.removeMeta(part.tier, part.source)
 	return tombstone, true, nil
 }
 
@@ -404,20 +396,6 @@ func (m *LocalCacheManager) evictTierPartitions(parts []cachePartitionEntry, tot
 		}
 	}
 	return errors.Join(errs...)
-}
-
-func readPartitionLastUsed(partPath string) int64 {
-	raw, err := os.ReadFile(filepath.Join(partPath, cacheLRUMetaFile)) //nolint:gosec // reads metadata from managed cache partition
-	if err == nil {
-		var meta cachePartitionMeta
-		if json.Unmarshal(raw, &meta) == nil && meta.LastUsedUnixNano > 0 {
-			return meta.LastUsedUnixNano
-		}
-	}
-	if info, err := os.Stat(partPath); err == nil {
-		return info.ModTime().UnixNano()
-	}
-	return 0
 }
 
 func dirSizeBytes(root string) int64 {
