@@ -127,7 +127,7 @@ func TestSplitPlaneRetentionGatedToControlPlaneOnly(t *testing.T) {
 		),
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	workers := startServeMaintenanceWorkers(ctx, nil, nonControl)
+	workers := startServeMaintenanceWorkers(ctx, nil, nil, nonControl)
 	time.Sleep(40 * time.Millisecond)
 	cancel()
 	drain, drainCancel := context.WithTimeout(context.Background(), time.Second)
