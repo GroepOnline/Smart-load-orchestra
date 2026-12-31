@@ -283,3 +283,81 @@ func TestSetUserContextHook(t *testing.T) {
 		t.Fatalf("hook got (%q, %q); want (%q, %q)", gotUser, gotMethod, "usr_hook", MethodIntrospection)
 	}
 }
+
+func TestNormalizeNodeSubject(t *testing.T) {
+	const validSys = "sys_01KE5Q8600V6EZPEFVZ0YEB8F0"
+	cases := []struct {
+		name   string
+		in     string
+		want   string
+		wantOK bool
+	}{
+		{name: "exact_sys_id", in: validSys, want: validSys, wantOK: true},
+		{name: "service_prefixed_sys_id", in: "service:" + validSys, want: validSys, wantOK: true},
+		{name: "non_ulid_service_other_not_stripped", in: "service:sys_OTHER", want: "service:sys_OTHER", wantOK: true},
+		{name: "unrelated_subject", in: "node-alpha", want: "node-alpha", wantOK: true},
+		{name: "empty_subject", in: "", want: "", wantOK: false},
+		{name: "whitespace_subject", in: "   ", want: "", wantOK: false},
+		{name: "bare_service_prefix", in: "service:", want: "", wantOK: false},
+		{name: "double_service_prefix", in: "service:service:" + validSys, want: "", wantOK: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := NormalizeNodeSubject(tc.in)
+			if got != tc.want || ok != tc.wantOK {
+				t.Fatalf("NormalizeNodeSubject(%q) = (%q, %v); want (%q, %v)", tc.in, got, ok, tc.want, tc.wantOK)
+			}
+		})
+	}
+}
+
+func TestNodeAuthenticatorServiceSubjectBinding(t *testing.T) {
+	const targetSys = "sys_01KE5Q8600V6EZPEFVZ0YEB8F0"
+	const otherSys = "sys_01KE5Q8600V6EZPEFVZ0YEB8F1"
+
+	jwks := newJWKS(t, makeSet(t, testPublic, jwa.EdDSA(), testKID))
+	v := newTestVerifier(t, newSource(t, jwks.URL))
+	a, err := NewNodeAuthenticator(v, PathValueSubject("sysId"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mux := http.NewServeMux()
+	mux.Handle("GET /v1/node/{sysId}/heartbeat", RequireAuthentication(a, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p, ok := PrincipalFromContext(r.Context())
+		if !ok || p.Subject != targetSys || p.Method != MethodNodeJWT {
+			t.Errorf("principal = %+v, %v; want subject %q", p, ok, targetSys)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})))
+
+	cases := []struct {
+		name       string
+		sub        string
+		pathSysID  string
+		wantStatus int
+	}{
+		{name: "exact_sys", sub: targetSys, pathSysID: targetSys, wantStatus: http.StatusNoContent},
+		{name: "service_sys", sub: "service:" + targetSys, pathSysID: targetSys, wantStatus: http.StatusNoContent},
+		{name: "service_other_sys", sub: "service:" + otherSys, pathSysID: targetSys, wantStatus: http.StatusForbidden},
+		{name: "service_non_ulid", sub: "service:sys_OTHER", pathSysID: "sys_OTHER", wantStatus: http.StatusForbidden},
+		{name: "bare_service", sub: "service:", pathSysID: targetSys, wantStatus: http.StatusForbidden},
+		{name: "double_service", sub: "service:service:" + targetSys, pathSysID: targetSys, wantStatus: http.StatusForbidden},
+		{name: "unrelated_sub", sub: "usr_someone", pathSysID: targetSys, wantStatus: http.StatusForbidden},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			claims := validClaims()
+			claims.sub = tc.sub
+			tok := signToken(t, claims)
+			req := httptest.NewRequest(http.MethodGet, "/v1/node/"+tc.pathSysID+"/heartbeat", nil)
+			req.Header.Set("Authorization", "Bearer "+tok)
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("sub=%q path=%q status=%d; want %d (body=%s)", tc.sub, tc.pathSysID, rec.Code, tc.wantStatus, rec.Body.String())
+			}
+		})
+	}
+}

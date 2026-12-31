@@ -40,18 +40,19 @@ jq -e '.default_dispatch_mode == "shadow"' "$bundle/configs/control-plane.json" 
 jq -e '.dispatch_mode == "shadow"' "$bundle/configs/bootstrap/platform-policy.json" >/dev/null
 
 # One chef-server process shares one Valkey user across its planes, so that user
-# is the union of the control and telemetry roles. Roles become selectors: each
-# keeps its own commands bound to its own keys.
+# is the union of the control, exec (node), and telemetry roles. Roles become
+# selectors: each keeps its own commands bound to its own keys and channels.
 jq -r '
   def words: gsub("\""; "");
-  def grants: "(\(.key_patterns | words) \(.commands | words))";
+  def grants: "(\([.key_patterns, .channel_patterns, .commands] | map(select(. != null and . != "") | words) | join(" ")))";
   def role($n): .roles[] | select(.name == $n) | [grants] + [(.selectors // [])[] | grants] | join(" ");
   "user default off",
   "user health on >health resetkeys resetchannels -@all +ping",
-  "user orchestra_server on #@SERVER_HASH@ resetkeys resetchannels -@all \(role("acl_control")) \(role("acl_telemetry"))",
+  "user orchestra_server on #@SERVER_HASH@ resetkeys resetchannels -@all \(role("acl_control")) \(role("acl_exec")) \(role("acl_telemetry"))",
   "user orchestra_relay on #@RELAY_HASH@ resetkeys resetchannels -@all \(role("acl_relay"))"
 ' "$bundle/configs/valkey-acl.json" >"$bundle/users.acl"
 chmod -R u=rwX,go=rX "$bundle"
+chmod 0644 "$bundle/users.acl"
 
 release="$version-${sha:0:12}"
 tar -C "$bundle" -czf - . | ssh -o BatchMode=yes "$target" "sudo bash -c '
@@ -69,6 +70,7 @@ tar -C "$bundle" -czf - . | ssh -o BatchMode=yes "$target" "sudo bash -c '
     hash=\$(sed -n s/^CHEF_REDIS_ACL_PASSWORD=//p \$file | tr -d \"\n\" | sha256sum | cut -d\" \" -f1)
     sed -i s/@\${role^^}_HASH@/\$hash/ \$dir.new/users.acl
   done
+  chmod 0644 \$dir.new/users.acl
   rm -rf \$dir && mv \$dir.new \$dir
   cd \$dir
   docker compose config --quiet

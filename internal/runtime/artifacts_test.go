@@ -60,16 +60,8 @@ func (f *artifactFakeNodePlane) UploadArtifact(ctx context.Context, attemptID st
 
 func newArtifactTestRunner(t *testing.T, node NodePlane, cfg RunnerConfig) *AttemptRunner {
 	t.Helper()
-	if cfg.Policy == (RuntimePolicy{}) {
-		cfg.Policy = runnerTestPolicy()
-	}
-	if cfg.Capacity == (Capacity{}) {
-		cfg.Capacity = Capacity{CPUMillis: 1000, MemoryBytes: 1 << 20, DiskBytes: 1 << 20}
-	}
-	if cfg.AvailableSlots == 0 {
-		cfg.AvailableSlots = 1
-	}
-	fence, err := NewSelfFence(cfg.Policy, realClock{}, func(FenceEvent) {})
+	clk := applyArtifactTestDefaults(&cfg)
+	fence, err := NewSelfFence(cfg.Policy, clk, func(FenceEvent) {})
 	if err != nil {
 		t.Fatal(err)
 	}
