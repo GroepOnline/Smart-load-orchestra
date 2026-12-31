@@ -247,22 +247,27 @@ func selectChosenAndWinners(evaluated []ScoredCandidate, chosenTier, chosenCount
 		return winners[0], winners
 	}
 	var counts budgetCounter
-	winners := make([]ScoredCandidate, 0, min(chosenCount, smallBudgetLimit))
+	var stackIdx [smallBudgetLimit]int
+	winIdx := stackIdx[:0]
 	for i := range evaluated {
 		candidate := &evaluated[i]
 		if candidate.Tier != chosenTier || len(candidate.RejectionReasons) != 0 {
 			continue
 		}
 		if counts.allow(candidate.BudgetRef, k) {
-			winners = append(winners, *candidate)
+			winIdx = append(winIdx, i)
 		}
 		remaining--
 		if remaining == 0 {
 			break
 		}
 	}
-	if len(winners) == 0 {
-		return ScoredCandidate{}, winners
+	if len(winIdx) == 0 {
+		return ScoredCandidate{}, []ScoredCandidate{}
+	}
+	winners := make([]ScoredCandidate, len(winIdx))
+	for i, idx := range winIdx {
+		winners[i] = evaluated[idx]
 	}
 	return winners[0], winners
 }

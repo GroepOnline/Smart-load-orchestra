@@ -222,7 +222,7 @@ func scorePoolInto(
 		Latency:        quantizeNonNeg(latency),
 		Health:         quantizeNonNeg(health),
 		Cost:           quantizeNonNeg(cost),
-		CacheWarmth:    quantizeNonNeg(cacheWarmth),
+		CacheWarmth:    int32(quantizeNonNeg(cacheWarmth)), //nolint:gosec // cacheWarmth is clamped to [0,1], quantized value is in [0,1_000_000]
 		hasCacheWarmth: w.CacheWarmth > 0,
 		Exploration:    bonus,
 		TierPenalty:    quantizeNonNeg(penalty),

@@ -407,11 +407,11 @@ type Subscores struct {
 	Latency        int64
 	Health         int64
 	Cost           int64
-	CacheWarmth    int64
-	hasCacheWarmth bool
 	Exploration    int64
 	TierPenalty    int64
 	Base           int64
+	CacheWarmth    int32
+	hasCacheWarmth bool
 }
 
 // Map materializes the trace subscores map for wire and domain encoding.
@@ -428,7 +428,7 @@ func (s Subscores) Map() map[string]int64 {
 		"base":         s.Base,
 	}
 	if s.hasCacheWarmth {
-		m["cache_warmth"] = s.CacheWarmth
+		m["cache_warmth"] = int64(s.CacheWarmth)
 	}
 	return m
 }
