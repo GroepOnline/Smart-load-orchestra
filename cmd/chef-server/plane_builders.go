@@ -420,6 +420,10 @@ func attachControlMCPHandler(handlers *planeHandlers) error {
 	if handlers.controlScoped == nil || handlers.controlMCPAuth == nil {
 		return nil
 	}
+	corsCfg, err := mcpadapter.ResolveCORSConfigFromEnv(handlers.controlMCPCORS, "CHEF_MCP_CORS_ALLOWED_ORIGINS")
+	if err != nil {
+		return err
+	}
 	srv := mcpadapter.NewServer(mcpadapter.ServerConfig{Version: version, Scopes: handlers.controlScopes})
 	mcpHandler, err := mcpadapter.NewHTTPHandler(mcpadapter.HTTPConfig{
 		Server:              srv,
@@ -429,6 +433,7 @@ func attachControlMCPHandler(handlers *planeHandlers) error {
 		TelemetryRequestFn:  handlers.telemetryMCPForwarder,
 		Scopes:              handlers.controlScopes,
 		ResourceMetadataURL: mcpadapter.MCPResourceMetadataURL(handlers.controlAudience),
+		CORS:                corsCfg,
 	})
 	if err != nil {
 		return err
