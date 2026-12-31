@@ -282,3 +282,167 @@ func TestPopulateCoreStoresPreservesExistingPorts(t *testing.T) {
 		t.Fatal("PopulateCoreStores did not initialize nil Idempotency/IDs ports")
 	}
 }
+
+func seedUpstreamJobWithArtifact(t *testing.T, env *nodeTestEnv, h http.Handler, poolID, sysID, tenantID, tier, artifactPath, idemPrefix string) string {
+	t.Helper()
+	ctx := context.Background()
+	jobID, _ := seedAttemptPolicyEntities(t, env, poolID, tenantID, tier, true, []string{"github-app"})
+	attID := env.id(t, domain.KindAttempt)
+	offerTestAttempt(t, env.store, poolID, sysID, attID, jobID)
+	claim := doJSON(t, h, http.MethodPost, "/v1/node/"+sysID+"/leases/claim", map[string]any{"attempt_id": attID}, map[string]string{"Idempotency-Key": idemPrefix + "-claim"})
+	if claim.Code != http.StatusOK {
+		t.Fatalf("claim %s status=%d body=%s", idemPrefix, claim.Code, claim.Body.String())
+	}
+	var att Attempt
+	if err := json.Unmarshal(claim.Body.Bytes(), &att); err != nil {
+		t.Fatal(err)
+	}
+	digestBytes := sha256.Sum256([]byte("canary-bytes"))
+	putBody, _ := json.Marshal(map[string]any{
+		"artifact_path": artifactPath,
+		"method":        "PUT",
+		"sha256":        hex.EncodeToString(digestBytes[:]),
+		"size_bytes":    12,
+	})
+	presigned, status, _, err := env.svc.PresignArtifact(ctx, sysID, attID, att.FenceToken, artifactPath, http.MethodPut, idemPrefix+"-put", putBody)
+	if err != nil || status != http.StatusOK {
+		t.Fatalf("PresignArtifact(%s)=(%d,%v), want 200", idemPrefix, status, err)
+	}
+	commitBody, _ := json.Marshal(map[string]any{"artifact_path": artifactPath, "upload_id": presigned.UploadID})
+	if _, status, _, err := env.svc.CommitArtifact(ctx, sysID, attID, att.FenceToken, artifactPath, presigned.UploadID, idemPrefix+"-commit", commitBody); err != nil || status != http.StatusOK {
+		t.Fatalf("CommitArtifact(%s)=(%d,%v), want 200", idemPrefix, status, err)
+	}
+	raw, rev, err := env.entities.Load(ctx, domain.KindJob, jobID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var job domain.Job
+	if err := json.Unmarshal(raw, &job); err != nil {
+		t.Fatal(err)
+	}
+	job.LatestAttemptID = &attID
+	job.Revision = rev + 1
+	updated, _ := json.Marshal(job)
+	if _, err := env.entities.Save(ctx, domain.KindJob, updated, rev); err != nil {
+		t.Fatal(err)
+	}
+	return jobID
+}
+
+func seedDownstreamAttemptWithDeps(t *testing.T, env *nodeTestEnv, h http.Handler, poolID, sysID, tenantID, tier string, deps []domain.JobDependency, idemKey string) (string, Attempt) {
+	t.Helper()
+	ctx := context.Background()
+	jobID, _ := seedAttemptPolicyEntities(t, env, poolID, tenantID, tier, true, []string{"github-app"})
+	raw, rev, err := env.entities.Load(ctx, domain.KindJob, jobID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var job domain.Job
+	if err := json.Unmarshal(raw, &job); err != nil {
+		t.Fatal(err)
+	}
+	job.DependsOn = deps
+	job.Revision = rev + 1
+	updated, _ := json.Marshal(job)
+	if _, err := env.entities.Save(ctx, domain.KindJob, updated, rev); err != nil {
+		t.Fatal(err)
+	}
+	attID := env.id(t, domain.KindAttempt)
+	offerTestAttempt(t, env.store, poolID, sysID, attID, jobID)
+	claim := doJSON(t, h, http.MethodPost, "/v1/node/"+sysID+"/leases/claim", map[string]any{"attempt_id": attID}, map[string]string{"Idempotency-Key": idemKey})
+	if claim.Code != http.StatusOK {
+		t.Fatalf("claim downstream %s status=%d body=%s", idemKey, claim.Code, claim.Body.String())
+	}
+	var att Attempt
+	if err := json.Unmarshal(claim.Body.Bytes(), &att); err != nil {
+		t.Fatal(err)
+	}
+	return attID, att
+}
+
+func TestPresignUpstreamArtifactsCrossTrustTierForbidden(t *testing.T) {
+	env := newNodeTestEnv(t)
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+	h := testHandler(t, env, sysID)
+
+	env.svc.deps.Presigner = &stubArtifactPresigner{
+		fn: func(_ context.Context, req ArtifactPresignRequest) (PresignedArtifact, error) {
+			headers := map[string]string{}
+			if req.HasSizeBytes {
+				headers["Content-Length"] = strconv.FormatInt(req.SizeBytes, 10)
+			}
+			if req.SHA256 != "" {
+				rawSum, _ := hex.DecodeString(req.SHA256)
+				headers["x-amz-checksum-sha256"] = base64.StdEncoding.EncodeToString(rawSum)
+			}
+			return PresignedArtifact{
+				URL:        "https://s3.local/put/" + req.ArtifactPath,
+				ExpiresAt:  env.clock.Now().UTC().Add(5 * time.Minute),
+				Headers:    headers,
+				StorageKey: req.TrustTier + "/" + req.TenantID + "/" + req.ArtifactPath,
+			}, nil
+		},
+	}
+	var downloadPresignCalls int
+	env.svc.deps.DownloadPresigner = &stubDownloadPresigner{
+		fn: func(_ context.Context, req telemetryapi.ArtifactDownloadRequest) (telemetryapi.PresignedArtifactDownload, error) {
+			downloadPresignCalls++
+			return telemetryapi.PresignedArtifactDownload{
+				URL:       "https://s3.local/get/" + req.TrustTier + "/" + req.ArtifactPath,
+				ExpiresAt: env.clock.Now().UTC().Add(5 * time.Minute),
+			}, nil
+		},
+	}
+
+	trustedUpID := seedUpstreamJobWithArtifact(t, env, h, poolID, sysID, "tenant-art", "trusted", "dist/canary.txt", "up-trusted")
+	untrustedUpID := seedUpstreamJobWithArtifact(t, env, h, poolID, sysID, "tenant-art", "untrusted", "dist/pr.txt", "up-untrusted")
+
+	downSysID := env.createSystemInPool(t, domain.SystemOnline, poolID)
+	downH := testHandler(t, env, downSysID)
+	untrustedDownAttID, untrustedDownAtt := seedDownstreamAttemptWithDeps(t, env, downH, poolID, downSysID, "tenant-art", "untrusted", []domain.JobDependency{
+		{JobID: trustedUpID},
+		{JobID: untrustedUpID},
+	}, "claim-down-untrusted")
+	trustedDownAttID, trustedDownAtt := seedDownstreamAttemptWithDeps(t, env, downH, poolID, downSysID, "tenant-art", "trusted", []domain.JobDependency{
+		{JobID: untrustedUpID},
+	}, "claim-down-trusted")
+
+	// Untrusted attempt requesting trusted upstream artifact -> HTTP 403, zero presign calls.
+	recU2T := doJSON(t, downH, http.MethodPost, "/v1/node/attempts/"+untrustedDownAttID+"/artifacts/upstream", map[string]any{
+		"upstream_job_id": trustedUpID,
+		"artifact_path":   "dist/canary.txt",
+	}, map[string]string{
+		"Idempotency-Key": "idem-cross-tier-u2t",
+		"X-Fence-Token":   strconv.FormatInt(untrustedDownAtt.FenceToken, 10),
+	})
+	if recU2T.Code != http.StatusForbidden {
+		t.Fatalf("untrusted -> trusted upstream status=%d body=%s, want 403", recU2T.Code, recU2T.Body.String())
+	}
+
+	// Trusted attempt requesting untrusted upstream artifact -> HTTP 403, zero presign calls.
+	recT2U := doJSON(t, downH, http.MethodPost, "/v1/node/attempts/"+trustedDownAttID+"/artifacts/upstream", map[string]any{
+		"upstream_job_id": untrustedUpID,
+		"artifact_path":   "dist/pr.txt",
+	}, map[string]string{
+		"Idempotency-Key": "idem-cross-tier-t2u",
+		"X-Fence-Token":   strconv.FormatInt(trustedDownAtt.FenceToken, 10),
+	})
+	if recT2U.Code != http.StatusForbidden {
+		t.Fatalf("trusted -> untrusted upstream status=%d body=%s, want 403", recT2U.Code, recT2U.Body.String())
+	}
+	if downloadPresignCalls != 0 {
+		t.Fatalf("downloadPresignCalls=%d after cross-tier rejections, want 0", downloadPresignCalls)
+	}
+
+	// Same-tier untrusted -> untrusted handoff succeeds.
+	recSame := doJSON(t, downH, http.MethodPost, "/v1/node/attempts/"+untrustedDownAttID+"/artifacts/upstream", map[string]any{
+		"upstream_job_id": untrustedUpID,
+		"artifact_path":   "dist/pr.txt",
+	}, map[string]string{
+		"Idempotency-Key": "idem-same-tier-u2u",
+		"X-Fence-Token":   strconv.FormatInt(untrustedDownAtt.FenceToken, 10),
+	})
+	if recSame.Code != http.StatusOK || downloadPresignCalls != 1 {
+		t.Fatalf("same-tier untrusted -> untrusted status=%d calls=%d body=%s, want 200 and 1 call", recSame.Code, downloadPresignCalls, recSame.Body.String())
+	}
+}

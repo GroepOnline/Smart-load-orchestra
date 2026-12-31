@@ -276,6 +276,7 @@ func TestJobDependenciesAllowFailureWithWorkflowConcurrency(t *testing.T) {
 	// Submit release job in same concurrency group depending on lint(allow_failure) and scan(required).
 	relImpact := controlConcurrencyImpact(h.clock.Now().UTC(), "release-prod", false)
 	releaseJob := controlImpactJob(poolID, sourceID, profileID, "release", relImpact)
+	releaseJob.TrustTier = lint.TrustTier
 	releaseJob.DependsOn = []domain.JobDependency{
 		{JobID: lint.ID, AllowFailure: true},
 		{JobID: scan.ID, AllowFailure: false},
@@ -468,4 +469,58 @@ func TestJobDependenciesMultiHopCycleAndCancelPropagationRegression(t *testing.T
 	if !foundCancelPayload {
 		t.Fatalf("missing job.dependency_failed payload for cancelled upstream %s -> %s", root.ID, left.ID)
 	}
+}
+
+func TestJobDependenciesTrustTierIsolationAndImmutability(t *testing.T) {
+	ctx := context.Background()
+	h, poolID, sourceID, profileID := setupJobDepsHarness(t)
+
+	newTierJob := func(tier, key string, deps []domain.JobDependency) domain.Job {
+		j := makeDepJob(poolID, sourceID, profileID, "tenant-a", key, deps)
+		j.TrustTier = tier
+		return j
+	}
+
+	trustedUp, trustedRev, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "k-tier-up-trusted", TenantID: "tenant-a"},
+		newTierJob("trusted", "up-trusted", nil))
+	if err != nil {
+		t.Fatalf("create trusted upstream: %v", err)
+	}
+	untrustedUp, untrustedRev, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "k-tier-up-untrusted", TenantID: "tenant-a"},
+		newTierJob("untrusted", "up-untrusted", nil))
+	if err != nil {
+		t.Fatalf("create untrusted upstream: %v", err)
+	}
+
+	// Cross-tier dependencies must be rejected in both directions with HTTP 422.
+	_, _, err = h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "k-down-untrusted", TenantID: "tenant-a"},
+		newTierJob("untrusted", "down-untrusted", []domain.JobDependency{{JobID: trustedUp.ID}}))
+	requireControlError422(t, err, "untrusted -> trusted dependency")
+
+	_, _, err = h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "k-down-trusted", TenantID: "tenant-a"},
+		newTierJob("trusted", "down-trusted", []domain.JobDependency{{JobID: untrustedUp.ID}}))
+	requireControlError422(t, err, "trusted -> untrusted dependency")
+
+	// Same-tier dependencies succeed unchanged.
+	if _, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "k-same-trusted", TenantID: "tenant-a"},
+		newTierJob("trusted", "same-trusted", []domain.JobDependency{{JobID: trustedUp.ID}})); err != nil {
+		t.Fatalf("trusted -> trusted dependency: %v", err)
+	}
+	if _, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "k-same-untrusted", TenantID: "tenant-a"},
+		newTierJob("untrusted", "same-untrusted", []domain.JobDependency{{JobID: untrustedUp.ID}})); err != nil {
+		t.Fatalf("untrusted -> untrusted dependency: %v", err)
+	}
+
+	// PutJob must reject TrustTier mutations in both directions with HTTP 422.
+	mutTrusted := trustedUp
+	mutTrusted.TrustTier = "untrusted"
+	etagTrusted := domain.ETag(trustedRev)
+	_, _, err = h.svc.PutJob(ctx, trustedUp.ID, MutateOptions{Precondition: Precondition{IfMatch: &etagTrusted}}, mutTrusted)
+	requireControlError422(t, err, "PutJob mutate trust_tier trusted -> untrusted")
+
+	mutUntrusted := untrustedUp
+	mutUntrusted.TrustTier = "trusted"
+	etagUntrusted := domain.ETag(untrustedRev)
+	_, _, err = h.svc.PutJob(ctx, untrustedUp.ID, MutateOptions{Precondition: Precondition{IfMatch: &etagUntrusted}}, mutUntrusted)
+	requireControlError422(t, err, "PutJob mutate trust_tier untrusted -> trusted")
 }

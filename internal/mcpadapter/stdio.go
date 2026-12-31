@@ -57,7 +57,18 @@ func (s *Server) handleStdioLine(ctx context.Context, line []byte) map[string]an
 	if _, hasID := msg["id"]; !hasID || strings.HasPrefix(method, "notifications/") {
 		return nil
 	}
-	return s.handleMessage(ctx, msg, nil)
+	return s.handleMessage(ctx, msg, s.stdioCallAuth())
+}
+
+func (s *Server) stdioCallAuth() *CallAuth {
+	if !s.readOnly {
+		return nil
+	}
+	return &CallAuth{
+		Subject:       "stdio-read-only",
+		Scopes:        s.scopes.Read,
+		EnforceScopes: true,
+	}
 }
 
 func writeStdioMessage(w io.Writer, msg map[string]any) error {

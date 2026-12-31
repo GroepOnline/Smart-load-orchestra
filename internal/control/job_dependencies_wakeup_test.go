@@ -166,6 +166,7 @@ func TestJobDependenciesSafetySweepConvergesConcurrencyUnblockAndLegacyWaiting(t
 	holder := createControlConcurrencyJob(t, h, poolID, sourceID, profileID, "sw-holder", "sw-group", false)
 	relImpact := controlConcurrencyImpact(h.clock.Now().UTC(), "sw-group", false)
 	relJob := controlImpactJob(poolID, sourceID, profileID, "sw-release", relImpact)
+	relJob.TrustTier = depUp.TrustTier
 	relJob.DependsOn = []domain.JobDependency{{JobID: depUp.ID}}
 	release, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "k-sw-rel", TenantID: "t-impact"}, relJob)
 	if err != nil {

@@ -20,7 +20,7 @@ GOLANGCI_ARCH = $(shell go env GOARCH)
 GOLANGCI_SHA_amd64 := 9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea
 GOLANGCI_SHA_arm64 := b4d8f17068b35ee6060cc2f69a16fb48740d706fbba81661c318649c114a6998
 
-.PHONY: build verify verify-openapi verify-codegen-clean verify-lint verify-unit-pbt-cov verify-cluster verify-security verify-deps verify-hygiene verify-gate verify-manifest verify-manifest-generate hooks-install review-receipt coverage-profile coverage-report test-race test-perf autoresearch-ilb
+.PHONY: build verify verify-openapi verify-codegen-clean verify-ts-sdk verify-lint verify-unit-pbt-cov verify-cluster verify-security verify-deps verify-hygiene verify-gate verify-manifest verify-manifest-generate hooks-install review-receipt coverage-profile coverage-report test-race test-perf autoresearch-ilb
 
 build:
 	CGO_ENABLED=0 go build ./cmd/...
@@ -31,12 +31,16 @@ verify-openapi:
 	set -e; for spec in api/openapi/*-v1.yaml; do go tool vacuum lint -d -e -r api/vacuum-ruleset.yaml "$$spec"; done
 	go generate ./internal/httpapi/...
 	$(MAKE) verify-codegen-clean
+	go run ./tools/cmd/gen-orchestra-ts-sdk --check
 
 verify-codegen-clean:
 	git diff --exit-code -- internal/httpapi/ pkg/sdk/
 	git diff --cached --exit-code HEAD -- internal/httpapi/ pkg/sdk/
 	@untracked="$$(git ls-files --others -- internal/httpapi/ pkg/sdk/)" && \
 	  { test -z "$$untracked" || { printf 'Untracked HTTP API or SDK output:\n%s\n' "$$untracked" >&2; exit 1; }; }
+
+verify-ts-sdk:
+	cd packages/orchestra-sdk && npm ci --ignore-scripts --no-audit --no-fund && npm test
 
 $(GOLANGCI_BIN):
 	@test -n "$(GOLANGCI_SHA_$(GOLANGCI_ARCH))" || { echo 'golangci-lint requires Linux amd64 or arm64' >&2; exit 1; }

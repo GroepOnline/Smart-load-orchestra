@@ -15,6 +15,7 @@ func jobTools() []ToolDef {
 			Name:        "get_job_dependencies",
 			Description: "Inspect upstream depends_on edges and downstream dependent jobs for a given job ID.",
 			Scope:       ScopeRead,
+			Annotations: readOnlyAnnotations(),
 			InputSchema: objectSchema(map[string]any{
 				"job_id": map[string]any{"type": "string", "description": "Job identifier (job_...)."},
 			}, "job_id"),
@@ -24,6 +25,7 @@ func jobTools() []ToolDef {
 			Name:        "create_job",
 			Description: "Create a control-plane job (supports depends_on DAG links, idempotency_key, dry_run, and expected_dispatch_mode).",
 			Scope:       ScopeWrite,
+			Annotations: writeAnnotations(false, false, false),
 			InputSchema: objectSchema(map[string]any{
 				"body":                   map[string]any{"type": "object", "description": "JobAdmission JSON payload including optional depends_on array."},
 				"idempotency_key":        map[string]any{"type": "string", "description": "Optional Idempotency-Key header."},
@@ -36,6 +38,7 @@ func jobTools() []ToolDef {
 			Name:        "cancel_job",
 			Description: "Cancel a control-plane job by ID.",
 			Scope:       ScopeWrite,
+			Annotations: writeAnnotations(true, true, false),
 			InputSchema: objectSchema(map[string]any{
 				"job_id":          map[string]any{"type": "string", "description": "Job identifier."},
 				"idempotency_key": map[string]any{"type": "string", "description": "Optional Idempotency-Key header."},
@@ -47,6 +50,7 @@ func jobTools() []ToolDef {
 			Name:        "retry_job",
 			Description: "Retry a failed or canceled control-plane job by ID with optional override payload.",
 			Scope:       ScopeWrite,
+			Annotations: writeAnnotations(false, false, false),
 			InputSchema: objectSchema(map[string]any{
 				"job_id":                 map[string]any{"type": "string", "description": "Job identifier."},
 				"body":                   map[string]any{"type": "object", "description": "Optional retry override JSON payload."},
@@ -56,8 +60,8 @@ func jobTools() []ToolDef {
 			}, "job_id"),
 			Handler: handleRetryJob,
 		},
-		bulkJobActionTool("bulk_cancel_jobs", "Cancel multiple jobs in one bulk control-plane request.", "/v1/control/jobs/bulk/cancel"),
-		bulkJobActionTool("bulk_retry_jobs", "Retry multiple jobs in one bulk control-plane request.", "/v1/control/jobs/bulk/retry"),
+		bulkJobActionTool("bulk_cancel_jobs", "Cancel multiple jobs in one bulk control-plane request.", "/v1/control/jobs/bulk/cancel", writeAnnotations(true, true, false)),
+		bulkJobActionTool("bulk_retry_jobs", "Retry multiple jobs in one bulk control-plane request.", "/v1/control/jobs/bulk/retry", writeAnnotations(false, false, false)),
 	}
 }
 
@@ -158,11 +162,12 @@ func handleRetryJob(ctx context.Context, do RequestFunc, args map[string]any) (a
 	})
 }
 
-func bulkJobActionTool(name, desc, path string) ToolDef {
+func bulkJobActionTool(name, desc, path string, annotations ToolAnnotations) ToolDef {
 	return ToolDef{
 		Name:        name,
 		Description: desc,
 		Scope:       ScopeWrite,
+		Annotations: annotations,
 		InputSchema: objectSchema(map[string]any{
 			"body":            map[string]any{"type": "object", "description": "Bulk job action request JSON payload."},
 			"idempotency_key": map[string]any{"type": "string", "description": "Optional Idempotency-Key header."},

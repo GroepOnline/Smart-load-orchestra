@@ -76,9 +76,16 @@ func TestToolsDispatchAllDomains(t *testing.T) {
 		{"list_systems", map[string]any{}, PlaneControl, http.MethodGet, "/v1/control/systems", "", ""},
 		{"get_system", map[string]any{"system_id": "sys_1"}, PlaneControl, http.MethodGet, "/v1/control/systems/sys_1", "", ""},
 		{"pause_system", map[string]any{"system_id": "sys_1"}, PlaneControl, http.MethodPost, "/v1/control/systems/sys_1/pause", "", ""},
+		{"resume_system", map[string]any{"system_id": "sys_1", "if_match": "rev-2", "idempotency_key": "res-1"}, PlaneControl, http.MethodPost, "/v1/control/systems/sys_1/resume", `"rev-2"`, "res-1"},
+		{"drain_system", map[string]any{"system_id": "sys_1", "if_match": "rev-2", "idempotency_key": "drn-1"}, PlaneControl, http.MethodPost, "/v1/control/systems/sys_1/drain", `"rev-2"`, "drn-1"},
+		{"test_system", map[string]any{"system_id": "sys_1", "idempotency_key": "tst-1"}, PlaneControl, http.MethodPost, "/v1/control/systems/sys_1/test", "", "tst-1"},
 		{"approve_system", map[string]any{"system_id": "sys_1"}, PlaneControl, http.MethodPost, "/v1/control/systems/sys_1/approve", "", ""},
 		{"reject_system", map[string]any{"system_id": "sys_1"}, PlaneControl, http.MethodPost, "/v1/control/systems/sys_1/reject", "", ""},
 		{"delete_system", map[string]any{"system_id": "sys_1", "if_match": "rev-1", "approval_id": "apr_1"}, PlaneControl, http.MethodDelete, "/v1/control/systems/sys_1", `"rev-1"`, ""},
+		{"list_registrations", map[string]any{"status": "pending", "limit": 10}, PlaneControl, http.MethodGet, "/v1/control/registrations?limit=10&status=pending", "", ""},
+		{"get_registration", map[string]any{"registration_id": "reg_1"}, PlaneControl, http.MethodGet, "/v1/control/registrations/reg_1", "", ""},
+		{"approve_registration", map[string]any{"registration_id": "reg_1", "system_id": "sys_1", "system_revision": 2, "if_match": "rev-1", "idempotency_key": "reg-app-1"}, PlaneControl, http.MethodPost, "/v1/control/registrations/reg_1/approve", `"rev-1"`, "reg-app-1"},
+		{"reject_registration", map[string]any{"registration_id": "reg_1", "if_match": "rev-1", "idempotency_key": "reg-rej-1"}, PlaneControl, http.MethodPost, "/v1/control/registrations/reg_1/reject", `"rev-1"`, "reg-rej-1"},
 		{"list_exclusive_leases", map[string]any{}, PlaneControl, http.MethodGet, "/v1/control/exclusive-leases", "", ""},
 		{"get_exclusive_lease", map[string]any{"lease_id": "lse_1"}, PlaneControl, http.MethodGet, "/v1/control/exclusive-leases/lse_1", "", ""},
 		{"acquire_exclusive_lease", map[string]any{"key": "worker:1", "holder_id": "h1", "ttl_ms": 5000}, PlaneControl, http.MethodPost, "/v1/control/exclusive-leases/acquire", "", ""},
@@ -100,9 +107,14 @@ func TestToolsDispatchAllDomains(t *testing.T) {
 		{"get_webhook", map[string]any{"webhook_id": "whk_1"}, PlaneControl, http.MethodGet, "/v1/control/webhooks/out/whk_1", "", ""},
 		{"test_webhook", map[string]any{"webhook_id": "whk_1"}, PlaneControl, http.MethodPost, "/v1/control/webhooks/out/whk_1/test", "", ""},
 		{"get_telemetry_overview", map[string]any{}, PlaneTelemetry, http.MethodGet, "/v1/telemetry/overview", "", ""},
+		{"list_active_attempts", map[string]any{"limit": 20}, PlaneTelemetry, http.MethodGet, "/v1/telemetry/attempts?limit=20", "", ""},
 		{"list_job_attempts", map[string]any{"job_id": "job_1"}, PlaneTelemetry, http.MethodGet, "/v1/telemetry/jobs/job_1/attempts", "", ""},
 		{"get_attempt", map[string]any{"attempt_id": "att_1"}, PlaneTelemetry, http.MethodGet, "/v1/telemetry/attempts/att_1", "", ""},
 		{"get_attempt_logs", map[string]any{"attempt_id": "att_1", "limit": 50}, PlaneTelemetry, http.MethodGet, "/v1/telemetry/attempts/att_1/logs?limit=50", "", ""},
+		{"list_attempt_artifacts", map[string]any{"attempt_id": "att_1", "cursor": "c1", "limit": 10}, PlaneTelemetry, http.MethodGet, "/v1/telemetry/attempts/att_1/artifacts?cursor=c1&limit=10", "", ""},
+		{"download_attempt_artifact", map[string]any{"attempt_id": "att_1", "path": "reports/junit.xml"}, PlaneTelemetry, http.MethodGet, "/v1/telemetry/attempts/att_1/artifacts/download?path=reports%2Fjunit.xml", "", ""},
+		{"list_ilb_insights", map[string]any{"cursor": "i1"}, PlaneTelemetry, http.MethodGet, "/v1/telemetry/ilb/insights?cursor=i1", "", ""},
+		{"list_audit_logs", map[string]any{"limit": 25}, PlaneTelemetry, http.MethodGet, "/v1/telemetry/audit?limit=25", "", ""},
 		{"list_events", map[string]any{"type": "job.created"}, PlaneTelemetry, http.MethodGet, "/v1/telemetry/events?type=job.created", "", ""},
 		{"list_dlq", map[string]any{"subscription_id": "sub_1"}, PlaneTelemetry, http.MethodGet, "/v1/telemetry/dlq/sub_1", "", ""},
 		{"replay_dlq", map[string]any{"subscription_id": "sub_1", "approval_id": "apr_2"}, PlaneTelemetry, http.MethodPost, "/v1/telemetry/dlq/sub_1/replay", "", ""},
@@ -152,6 +164,15 @@ func TestToolsDispatchAllDomains(t *testing.T) {
 			t.Fatalf("unexpected downstream = %v", downstream)
 		}
 	})
+}
+
+func TestToolsInvalidParamsAndRegistrationScope(t *testing.T) {
+	srv := NewServer(ServerConfig{
+		Version: "test",
+		DefaultRequestFn: func(_ context.Context, _ APIRequest) (APIResponse, error) {
+			return APIResponse{StatusCode: http.StatusOK, Headers: make(http.Header), Body: []byte(`{"ok":true}`)}, nil
+		},
+	})
 
 	t.Run("invalid parameter checks", func(t *testing.T) {
 		bad := callToolForTest(t, srv, "get_job", map[string]any{"job_id": "../evil"})
@@ -161,6 +182,42 @@ func TestToolsDispatchAllDomains(t *testing.T) {
 		badLimit := callToolForTest(t, srv, "list_jobs", map[string]any{"limit": 0})
 		if badLimit["error"].(map[string]any)["code"] != float64(codeInvalidParams) {
 			t.Fatalf("expected invalid params for limit=0, got %v", badLimit)
+		}
+		missingIfMatch := callToolForTest(t, srv, "approve_registration", map[string]any{
+			"registration_id": "reg_1",
+			"system_id":       "sys_1",
+			"system_revision": 1,
+			"idempotency_key": "k1",
+		})
+		if missingIfMatch["error"].(map[string]any)["code"] != float64(codeInvalidParams) {
+			t.Fatalf("expected invalid params for missing if_match, got %v", missingIfMatch)
+		}
+		missingIdem := callToolForTest(t, srv, "reject_registration", map[string]any{
+			"registration_id": "reg_1",
+			"if_match":        "rev-1",
+		})
+		if missingIdem["error"].(map[string]any)["code"] != float64(codeInvalidParams) {
+			t.Fatalf("expected invalid params for missing idempotency_key, got %v", missingIdem)
+		}
+	})
+
+	t.Run("registration approve and reject require ScopeApprove", func(t *testing.T) {
+		if srv.byName["approve_registration"].Scope != ScopeApprove {
+			t.Fatalf("approve_registration scope = %v, want ScopeApprove", srv.byName["approve_registration"].Scope)
+		}
+		if srv.byName["reject_registration"].Scope != ScopeApprove {
+			t.Fatalf("reject_registration scope = %v, want ScopeApprove", srv.byName["reject_registration"].Scope)
+		}
+		writeOnlyAuth := &CallAuth{
+			Subject:       "writer",
+			Scopes:        []string{"control:read", "control:write"},
+			EnforceScopes: true,
+			RequestFn:     srv.defaultRequestFn,
+		}
+		raw, _ := srv.HandleHTTPMessage(context.Background(), []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"approve_registration","arguments":{"registration_id":"reg_1","system_id":"sys_1","system_revision":1,"if_match":"rev-1","idempotency_key":"k1"}}}`), writeOnlyAuth)
+		res := decodeJSONMap(t, raw)["result"].(map[string]any)
+		if res["isError"] != true || res["structuredContent"].(map[string]any)["code"] != "insufficient_scope" {
+			t.Fatalf("expected insufficient_scope for approve_registration with control:write, got %v", res)
 		}
 	})
 }

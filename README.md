@@ -15,7 +15,7 @@ Binaries:
 | `cmd/chef-runner` | Job runner; supports host enrollment (`--enroll`), continuous daemon (`--daemon`), one-shot execution (`--run-next`, `--run-attempt`), and host/policy probes (`--check-psi`, `--validate-timers`) with M4 runtime, telemetry, and atomic dispatch placement wired via `#93`/`#106` |
 | `cmd/chef-bridge` | Bridge adapter with dry-run/canary inspection, explicit `dispatch-admission` and HMAC-verified `serve-webhook` ingress; the control plane remains the authoritative dispatcher |
 | `cmd/chef-relay` | Headless webhook relay worker; bridges sharded Valkey outbox events (`{ev:<shard>}`) into Valkey Streams (`{ev:<shard>}:stream`) consumer groups, delivers Standard Webhooks v1 signed payloads, isolates retryable failures in per-subscription DLQs (`{dlq:<subId>}`), and serves only `/healthz`, `/readyz`, and `/metrics`. Flags/env: `--config` (`CHEF_RELAY_CONFIG`, default `configs/relay.json`), `--listen` (`CHEF_LISTEN_ADDR`; empty validates config and exits), `--consumer` (`CHEF_RELAY_CONSUMER`), `--log-level` (`CHEF_LOG_LEVEL`); Valkey/secret env: `CHEF_REDIS_ADDR` or `CHEF_REDIS_CLUSTER_ADDRS`, `CHEF_REDIS_TLS_ENABLED`, `CHEF_REDIS_ACL_USER`, `CHEF_REDIS_ACL_PASSWORD`, `CHEF_REDIS_READINESS_TIMEOUT_MS`, `CHEF_SECRET_FILE_ROOT` |
-| `cmd/chef-cli` | Headless operator CLI with `version`, `login`, `logout`, `auth`, `whoami`, `apply`, `validate`, `validate-bootstrap`, `migrate-config`, `import-ci-runners`, `insight`, `register-toolchains`, `health`, `ready`, `job`, `attempt`, `system`, `enrollment`, `approval`, `logs`, `overview`, `events`, `artifacts`, `dlq`, `export-config`, `import-config` and `meta` commands; `insight` aggregates CI failures, Alertmanager alerts, Sentry issues and structured error logs into deduplicated GitHub issues (`docs/runbooks/error-to-insight.md`) |
+| `cmd/chef-cli` | Headless operator CLI with `version`, `login`, `logout`, `auth`, `whoami`, `apply`, `validate`, `validate-bootstrap`, `migrate-config`, `import-ci-runners`, `insight`, `register-toolchains`, `health`, `ready`, `job`, `attempt`, `system`, `enrollment`, `approval`, `logs`, `overview`, `events`, `artifacts`, `dlq`, `export-config`, `import-config`, `mcp` and `meta` commands; `insight` aggregates CI failures, Alertmanager alerts, Sentry issues and structured error logs into deduplicated GitHub issues (`docs/runbooks/error-to-insight.md`) |
 
 Primary store is Valkey 9.x (Redis 7.2+/8.2+ compatible; Redis 8.0 is avoided —
 EOL 1 Dec 2026). All policy, thresholds, timers and limits live as data (Class C);
@@ -214,6 +214,18 @@ Public SDKs support OAuth 2.1 (`private_key_jwt` / `client_credentials`) with RF
 - **Go SDK**: [`pkg/auth`](pkg/auth/) + [`pkg/sdk`](pkg/sdk/) + [`pkg/httpclient`](pkg/httpclient/) — typed Control, Node, and Telemetry clients with `auth.NewOAuthTokenSource` / `auth.NewTokenSourceFromEnv` and `sdk.Config.TokenSource`.
 - **TypeScript SDK**: [`packages/orchestra-sdk`](packages/orchestra-sdk/README.md) (`@groeponline/orchestra-sdk`) — zero-dependency Node 22 Web Crypto ES256/Ed25519 DPoP signer, OAuth 2.1 token provider, typed read/write methods for all OpenAPI operations with `Idempotency-Key` support, and RFC 9457 Problem Details error fidelity.
 - **Full quickstart**: see [`docs/SDK-QUICKSTART.md`](docs/SDK-QUICKSTART.md) for complete Go, TypeScript, and `chef-runner`/`chef-cli` DPoP examples (`--oauth-dpop-key-file` / `CHEF_AUTH_DPOP_KEY_FILE`).
+
+## Local MCP server (`chef-cli mcp`)
+
+`chef-cli mcp` runs a local stdio MCP `2025-06-18` server backed by CLI credentials with safety annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) and typed recovery errors:
+
+```bash
+chef-cli mcp --doctor --endpoint https://orchestra.chefgroep.online
+chef-cli mcp --print-config --read-only --endpoint https://orchestra.chefgroep.online
+chef-cli mcp --read-only --endpoint https://orchestra.chefgroep.online
+```
+
+See [`docs/runbooks/operator-cli.md`](docs/runbooks/operator-cli.md#local-mcp-server-chef-cli-mcp) for full setup, `--read-only`, `--doctor`, and `--print-config` examples.
 
 ## Governance
 

@@ -52,6 +52,13 @@ func validateJobDependsOnImmutable(prev, next domain.Job) error {
 	return nil
 }
 
+func validateJobTrustTierImmutable(prev, next domain.Job) error {
+	if prev.TrustTier != next.TrustTier {
+		return unprocessable(ErrCodeUnprocessable, "job trust_tier is immutable", nil)
+	}
+	return nil
+}
+
 func jobDependencyUpstreamIDs(deps []domain.JobDependency) []string {
 	if len(deps) == 0 {
 		return nil
@@ -63,8 +70,31 @@ func jobDependencyUpstreamIDs(deps []domain.JobDependency) []string {
 	return ids
 }
 
+func validateDirectUpstreamJob(job, upstream domain.Job, upstreamID string) error {
+	if upstream.TenantID != job.TenantID {
+		return unprocessable(ErrCodeUnprocessable, fmt.Sprintf("upstream dependency job %q belongs to a different tenant", upstreamID), nil)
+	}
+	if upstream.TrustTier != job.TrustTier {
+		return unprocessable(ErrCodeUnprocessable, fmt.Sprintf("upstream dependency job %q has trust_tier %q, expected %q", upstreamID, upstream.TrustTier, job.TrustTier), nil)
+	}
+	return nil
+}
+
+func appendUpstreamParents(jobID, upstreamID string, parents []domain.JobDependency, visited map[string]struct{}, nextFrontier []string) ([]string, error) {
+	for _, parent := range parents {
+		if parent.JobID == jobID {
+			return nil, unprocessable(ErrCodeUnprocessable, fmt.Sprintf("job %q dependency cycle detected via %q", jobID, upstreamID), nil)
+		}
+		if _, seen := visited[parent.JobID]; !seen {
+			visited[parent.JobID] = struct{}{}
+			nextFrontier = append(nextFrontier, parent.JobID)
+		}
+	}
+	return nextFrontier, nil
+}
+
 // validateJobDependencies verifies that every direct upstream job exists in the
-// same tenant and that adding job does not introduce a dependency cycle.
+// same tenant and trust tier and that adding job does not introduce a dependency cycle.
 func (s *jobGraphService) validateJobDependencies(ctx context.Context, job domain.Job) error {
 	if len(job.DependsOn) == 0 {
 		return nil
@@ -73,8 +103,7 @@ func (s *jobGraphService) validateJobDependencies(ctx context.Context, job domai
 		return unprocessable(ErrCodeUnprocessable, fmt.Sprintf("job depends_on exceeds maximum of %d entries", domain.MaxJobDependencies), nil)
 	}
 	frontier := jobDependencyUpstreamIDs(job.DependsOn)
-	visited := make(map[string]struct{})
-	visited[job.ID] = struct{}{}
+	visited := map[string]struct{}{job.ID: {}}
 	directLevel := true
 	for len(frontier) > 0 {
 		loaded, err := s.svc.deps.Aux.LoadJobsBatch(ctx, frontier)
@@ -97,18 +126,15 @@ func (s *jobGraphService) validateJobDependencies(ctx context.Context, job domai
 			if err := json.Unmarshal(entry.Payload, &upstream); err != nil {
 				return fmt.Errorf("control: decode upstream job %q: %w", upstreamID, err)
 			}
-			if directLevel && upstream.TenantID != job.TenantID {
-				return unprocessable(ErrCodeUnprocessable, fmt.Sprintf("upstream dependency job %q belongs to a different tenant", upstreamID), nil)
+			if directLevel {
+				if err := validateDirectUpstreamJob(job, upstream, upstreamID); err != nil {
+					return err
+				}
 			}
 			visited[upstreamID] = struct{}{}
-			for _, parent := range upstream.DependsOn {
-				if parent.JobID == job.ID {
-					return unprocessable(ErrCodeUnprocessable, fmt.Sprintf("job %q dependency cycle detected via %q", job.ID, upstreamID), nil)
-				}
-				if _, seen := visited[parent.JobID]; !seen {
-					visited[parent.JobID] = struct{}{}
-					nextFrontier = append(nextFrontier, parent.JobID)
-				}
+			nextFrontier, err = appendUpstreamParents(job.ID, upstreamID, upstream.DependsOn, visited, nextFrontier)
+			if err != nil {
+				return err
 			}
 		}
 		directLevel = false

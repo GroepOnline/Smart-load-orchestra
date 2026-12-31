@@ -1,0 +1,160 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestVerifyWorkflowIntegratesTypeScriptSDK(t *testing.T) {
+	t.Parallel()
+	root := repoRoot(t)
+
+	makefileBytes, err := os.ReadFile(filepath.Join(root, "GNUmakefile"))
+	if err != nil {
+		t.Fatalf("read GNUmakefile: %v", err)
+	}
+	makefile := string(makefileBytes)
+	if !strings.Contains(makefile, "go run ./tools/cmd/gen-orchestra-ts-sdk --check") {
+		t.Error("GNUmakefile verify-openapi must invoke gen-orchestra-ts-sdk --check")
+	}
+	if !strings.Contains(makefile, "verify-ts-sdk:\n\tcd packages/orchestra-sdk && npm ci --ignore-scripts --no-audit --no-fund && npm test") {
+		t.Error("GNUmakefile must define verify-ts-sdk running npm ci and npm test in packages/orchestra-sdk")
+	}
+
+	if _, err := os.Stat(filepath.Join(root, "packages/orchestra-sdk/package-lock.json")); err != nil {
+		t.Fatalf("packages/orchestra-sdk/package-lock.json must exist: %v", err)
+	}
+
+	vJobs := workflowJobs(t, loadWorkflowMap(t, ".github/workflows/verify.yml"))
+	tsJob, ok := vJobs["verify-ts-sdk"]
+	if !ok {
+		t.Fatal("verify.yml missing verify-ts-sdk job")
+	}
+	if tsJob["runs-on"] != "ubuntu-24.04" {
+		t.Errorf("verify-ts-sdk runs-on=%#v, want ubuntu-24.04", tsJob["runs-on"])
+	}
+	setupNode := findStepByUsesPrefix(t, jobSteps(t, tsJob), "actions/setup-node@")
+	withMap, _ := setupNode["with"].(map[string]any)
+	if withMap["cache"] != "npm" || withMap["cache-dependency-path"] != "packages/orchestra-sdk/package-lock.json" {
+		t.Errorf("verify-ts-sdk setup-node cache config=%#v, want cache=npm and cache-dependency-path=packages/orchestra-sdk/package-lock.json", withMap)
+	}
+	testStep := findStep(t, jobSteps(t, tsJob), "Build and test @groeponline/orchestra-sdk")
+	if run, _ := testStep["run"].(string); strings.TrimSpace(run) != "make verify-ts-sdk" {
+		t.Errorf("verify-ts-sdk run=%q, want make verify-ts-sdk", run)
+	}
+
+	verifyJob := vJobs["verify"]
+	needs := anyStrings(verifyJob["needs"])
+	if !slices.Contains(needs, "verify-ts-sdk") {
+		t.Errorf("verify.needs=%v, must include verify-ts-sdk", needs)
+	}
+	requireStep := findStep(t, jobSteps(t, verifyJob), "Require both architectures and both cluster lanes")
+	requireEnv, _ := requireStep["env"].(map[string]any)
+	if requireEnv["TS_SDK_RESULT"] != "${{ needs['verify-ts-sdk'].result }}" {
+		t.Errorf("verify require step TS_SDK_RESULT=%#v", requireEnv["TS_SDK_RESULT"])
+	}
+	if run, _ := requireStep["run"].(string); !strings.Contains(run, `test "$TS_SDK_RESULT" = success`) {
+		t.Errorf("verify require step must assert TS_SDK_RESULT == success, got %q", run)
+	}
+}
+
+func TestReleaseWorkflowChainsReleaseSDKs(t *testing.T) {
+	t.Parallel()
+	rJobs := workflowJobs(t, loadWorkflowMap(t, ".github/workflows/release.yml"))
+	pubSDKs, ok := rJobs["publish-sdks"]
+	if !ok {
+		t.Fatal("release.yml missing publish-sdks job")
+	}
+	if pubSDKs["uses"] != "./.github/workflows/release-sdks.yml" {
+		t.Errorf("publish-sdks uses=%#v, want ./.github/workflows/release-sdks.yml", pubSDKs["uses"])
+	}
+	needs := anyStrings(pubSDKs["needs"])
+	for _, want := range []string{"validate-and-build", "publish-github-release"} {
+		if !slices.Contains(needs, want) {
+			t.Errorf("publish-sdks needs=%v, missing %q", needs, want)
+		}
+	}
+	withMap, _ := pubSDKs["with"].(map[string]any)
+	if withMap["source_sha"] != "${{ needs.validate-and-build.outputs.target }}" {
+		t.Errorf("publish-sdks with.source_sha=%#v", withMap["source_sha"])
+	}
+	if withMap["release_tag"] != "${{ needs.validate-and-build.outputs.tag }}" {
+		t.Errorf("publish-sdks with.release_tag=%#v", withMap["release_tag"])
+	}
+	wantPerms := map[string]string{
+		"actions":      "read",
+		"attestations": "write",
+		"contents":     "read",
+		"id-token":     "write",
+		"packages":     "write",
+	}
+	perms, _ := pubSDKs["permissions"].(map[string]any)
+	if len(perms) != len(wantPerms) {
+		t.Errorf("publish-sdks permissions=%#v, want exact keys %#v", perms, wantPerms)
+	}
+	for k, want := range wantPerms {
+		if perms[k] != want {
+			t.Errorf("publish-sdks permissions.%s=%#v, want %q", k, perms[k], want)
+		}
+	}
+}
+
+func TestReleaseSDKsWorkflowSupportsTagsCachingAndNpmCI(t *testing.T) {
+	t.Parallel()
+	jobs := workflowJobs(t, loadWorkflowMap(t, ".github/workflows/release-sdks.yml"))
+	for _, jobID := range []string{"release-gate", "verify-sdks", "publish-npm-sdk"} {
+		job, ok := jobs[jobID]
+		if !ok {
+			t.Fatalf("release-sdks.yml missing job %q", jobID)
+		}
+		ifExpr, _ := job["if"].(string)
+		if !strings.Contains(ifExpr, "startsWith(github.ref, 'refs/tags/v')") || !strings.Contains(ifExpr, "github.ref == 'refs/heads/main'") {
+			t.Errorf("release-sdks.yml %s if=%q must allow refs/tags/v* and refs/heads/main", jobID, ifExpr)
+		}
+		steps := jobSteps(t, job)
+		checkout := findStepByUsesPrefix(t, steps, "actions/checkout@")
+		checkoutWith, _ := checkout["with"].(map[string]any)
+		if checkoutWith["ref"] != "${{ github.sha }}" {
+			t.Errorf("release-sdks.yml %s checkout ref=%#v, want ${{ github.sha }}", jobID, checkoutWith["ref"])
+		}
+		setupNode := findStepByUsesPrefix(t, steps, "actions/setup-node@")
+		nodeWith, _ := setupNode["with"].(map[string]any)
+		if jobID == "release-gate" {
+			if nodeWith["package-manager-cache"] != false {
+				t.Errorf("release-sdks.yml %s setup-node with=%#v, want package-manager-cache=false", jobID, nodeWith)
+			}
+		} else if nodeWith["cache"] != "npm" || nodeWith["cache-dependency-path"] != "packages/orchestra-sdk/package-lock.json" {
+			t.Errorf("release-sdks.yml %s setup-node with=%#v, want npm cache", jobID, nodeWith)
+		}
+		for _, step := range steps {
+			if run, ok := step["run"].(string); ok && strings.Contains(run, "npm install") {
+				t.Errorf("release-sdks.yml %s step %v must use npm ci instead of npm install", jobID, step["name"])
+			}
+		}
+	}
+	setupGo := findStepByUsesPrefix(t, jobSteps(t, jobs["verify-sdks"]), "actions/setup-go@")
+	goWith, _ := setupGo["with"].(map[string]any)
+	if goWith["cache"] != false {
+		t.Errorf("release-sdks.yml verify-sdks setup-go cache=%#v, want false", goWith["cache"])
+	}
+}
+
+func anyStrings(raw any) []string {
+	switch v := raw.(type) {
+	case string:
+		return []string{v}
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			if s, ok := item.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}

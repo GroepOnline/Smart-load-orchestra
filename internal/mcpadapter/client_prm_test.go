@@ -199,3 +199,94 @@ func TestProtectedResourceMetadata(t *testing.T) {
 		t.Fatalf("POST status=%d", postRec.Code)
 	}
 }
+
+type failingTokenSource struct {
+	err error
+}
+
+func (f failingTokenSource) Token(context.Context) (string, error) { return "", f.err }
+func (f failingTokenSource) Invalidate(string) bool                { return false }
+
+func TestRemoteRequestErrorClassificationAndRedaction(t *testing.T) {
+	const rawSecret = "secret-bearer-token-98765"
+
+	t.Run("missing telemetry endpoint returns telemetry_unavailable", func(t *testing.T) {
+		reqFn := NewRemoteRequestFunc(RemoteRequestConfig{
+			Client:          http.DefaultClient,
+			ControlEndpoint: "http://127.0.0.1:8080",
+		})
+		_, err := reqFn(context.Background(), APIRequest{Plane: PlaneTelemetry, Method: http.MethodGet, Path: "/v1/telemetry/overview"})
+		payload := classifyToolError(err)
+		if payload["code"] != "telemetry_unavailable" || payload["retryable"] != false || payload["hint"] == "" {
+			t.Fatalf("unexpected payload: %v", payload)
+		}
+	})
+
+	t.Run("token source failure returns auth_error without leaking secrets", func(t *testing.T) {
+		reqFn := NewRemoteRequestFunc(RemoteRequestConfig{
+			Client:          http.DefaultClient,
+			TokenSource:     failingTokenSource{err: errors.New("token exchange failed: Bearer " + rawSecret)},
+			ControlEndpoint: "http://127.0.0.1:8080",
+		})
+		_, err := reqFn(context.Background(), APIRequest{Plane: PlaneControl, Method: http.MethodGet, Path: "/v1/control/whoami"})
+		payload := classifyToolError(err)
+		if payload["code"] != "auth_error" || payload["retryable"] != false || payload["hint"] == "" {
+			t.Fatalf("unexpected payload: %v", payload)
+		}
+		if strings.Contains(payload["detail"].(string), rawSecret) {
+			t.Fatalf("secret leaked in auth_error detail: %v", payload)
+		}
+	})
+
+	t.Run("context deadline exceeded returns retryable timeout", func(t *testing.T) {
+		ctx, cancel := context.WithCancelCause(context.Background())
+		cancel(context.DeadlineExceeded)
+		reqFn := NewRemoteRequestFunc(RemoteRequestConfig{
+			Client:          http.DefaultClient,
+			TokenSource:     failingTokenSource{err: context.DeadlineExceeded},
+			ControlEndpoint: "http://127.0.0.1:8080",
+		})
+		_, err := reqFn(ctx, APIRequest{Plane: PlaneControl, Method: http.MethodGet, Path: "/v1/control/whoami"})
+		payload := classifyToolError(err)
+		if payload["code"] != "timeout" || payload["retryable"] != true || payload["hint"] == "" {
+			t.Fatalf("unexpected payload: %v", payload)
+		}
+	})
+
+	t.Run("unreachable endpoint returns retryable network_error without token leakage", func(t *testing.T) {
+		reqFn := NewRemoteRequestFunc(RemoteRequestConfig{
+			Client:          http.DefaultClient,
+			TokenSource:     auth.NewStaticTokenSource(rawSecret),
+			ControlEndpoint: "http://127.0.0.1:1",
+		})
+		_, err := reqFn(context.Background(), APIRequest{Plane: PlaneControl, Method: http.MethodGet, Path: "/v1/control/whoami"})
+		payload := classifyToolError(err)
+		if payload["code"] != "network_error" || payload["retryable"] != true || payload["hint"] == "" {
+			t.Fatalf("unexpected payload: %v", payload)
+		}
+		if strings.Contains(payload["detail"].(string), rawSecret) {
+			t.Fatalf("secret leaked in network_error detail: %v", payload)
+		}
+	})
+
+	t.Run("oversize remote response returns response_too_large", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"data":"ok"}`))
+		}))
+		defer srv.Close()
+
+		reqFn := NewRemoteRequestFunc(RemoteRequestConfig{
+			Client:          srv.Client(),
+			TokenSource:     auth.NewStaticTokenSource(rawSecret),
+			ControlEndpoint: srv.URL,
+			ReadBody: func(*http.Response) ([]byte, error) {
+				return nil, ErrResponseTooLarge
+			},
+		})
+		_, err := reqFn(context.Background(), APIRequest{Plane: PlaneControl, Method: http.MethodGet, Path: "/v1/control/whoami"})
+		payload := classifyToolError(err)
+		if payload["code"] != "response_too_large" || payload["retryable"] != false || payload["hint"] == "" {
+			t.Fatalf("unexpected payload: %v", payload)
+		}
+	})
+}
