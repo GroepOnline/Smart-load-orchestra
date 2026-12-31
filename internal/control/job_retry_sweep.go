@@ -138,7 +138,8 @@ func (s *jobRetryService) sweepOneDueRetryJob(ctx context.Context, job domain.Jo
 		report.Errors++
 		return
 	}
-	if _, err := s.svc.deps.Aux.SaveJobAdmission(ctx, raw, revision, next.TenantID, jobAdmissionClass(job.State), jobAdmissionClass(next.State)); err != nil {
+	newRev, err := s.svc.deps.Aux.SaveJobAdmission(ctx, raw, revision, next.TenantID, jobAdmissionClass(job.State), jobAdmissionClass(next.State))
+	if err != nil {
 		if errors.Is(err, redisstore.ErrRevisionMismatch) || errors.Is(err, redisstore.ErrNotFound) {
 			report.Skipped++
 			return
@@ -146,28 +147,81 @@ func (s *jobRetryService) sweepOneDueRetryJob(ctx context.Context, job domain.Jo
 		report.Errors++
 		return
 	}
-	if err := s.svc.deps.Aux.RemoveJobRetry(ctx, next.ID); err != nil {
-		slog.WarnContext(ctx, "control: remove claimed retry index entry failed", "job_id", next.ID, "error", err)
-	}
-	s.dispatchClaimedRetryJob(ctx, next, policy, report)
+	s.dispatchClaimedRetryJob(ctx, job, next, newRev, policy, now, report)
 }
 
-func (s *jobRetryService) dispatchClaimedRetryJob(ctx context.Context, next domain.Job, policy domain.PlatformPolicy, report *RetrySweepReport) {
+func (s *jobRetryService) dispatchClaimedRetryJob(ctx context.Context, orig, next domain.Job, queuedRev int64, policy domain.PlatformPolicy, now time.Time, report *RetrySweepReport) {
 	attemptNumber := max(next.AttemptCount+1, 1)
-	if _, err := s.svc.dispatchAcceptedJobForAttempt(ctx, next, policy, nil, attemptNumber); err != nil {
-		if isTransientCapacitySaturation(err) {
-			deferErr := s.svc.handleSaturatedAdmission(ctx, next, policy, err)
-			if deferErr == nil {
-				report.Deferred++
-				return
-			}
-			slog.WarnContext(ctx, "control: defer saturated retry job to backlog failed", "job_id", next.ID, "error", deferErr)
+	dispatched, err := s.svc.dispatchAcceptedJobForAttempt(ctx, next, policy, nil, attemptNumber)
+	if err == nil {
+		if dispatched || s.hasPersistedRetryAttempt(ctx, next.ID, attemptNumber) {
+			s.removeClaimedJobRetry(ctx, next.ID)
+			report.Dispatched++
+			return
 		}
-		if _, blErr := s.svc.deps.Aux.EnqueuePoolBacklog(ctx, next.PoolID, next.ID, next.TenantID, next.Priority, true); blErr != nil {
-			slog.WarnContext(ctx, "control: restore retry job to pool backlog failed", "job_id", next.ID, "pool_id", next.PoolID, "error", blErr)
+		_, blErr := s.svc.deps.Aux.EnqueuePoolBacklog(ctx, next.PoolID, next.ID, next.TenantID, next.Priority, true)
+		if blErr == nil {
+			s.removeClaimedJobRetry(ctx, next.ID)
+			report.Deferred++
+			return
 		}
+		slog.WarnContext(ctx, "control: enqueue declined retry job to pool backlog failed", "job_id", next.ID, "pool_id", next.PoolID, "error", blErr)
+		s.rollbackQueuedRetryToWait(ctx, orig, next, queuedRev, now)
 		report.Errors++
 		return
 	}
-	report.Dispatched++
+	if isTransientCapacitySaturation(err) {
+		deferErr := s.svc.handleSaturatedAdmission(ctx, next, policy, err)
+		if deferErr == nil {
+			s.removeClaimedJobRetry(ctx, next.ID)
+			report.Deferred++
+			return
+		}
+		slog.WarnContext(ctx, "control: defer saturated retry job to backlog failed", "job_id", next.ID, "error", deferErr)
+	}
+	_, blErr := s.svc.deps.Aux.EnqueuePoolBacklog(ctx, next.PoolID, next.ID, next.TenantID, next.Priority, true)
+	if blErr == nil {
+		s.removeClaimedJobRetry(ctx, next.ID)
+		report.Errors++
+		return
+	}
+	slog.WarnContext(ctx, "control: restore retry job to pool backlog failed", "job_id", next.ID, "pool_id", next.PoolID, "error", blErr)
+	s.rollbackQueuedRetryToWait(ctx, orig, next, queuedRev, now)
+	report.Errors++
+}
+
+func (s *jobRetryService) hasPersistedRetryAttempt(ctx context.Context, jobID string, attemptNumber int64) bool {
+	if s.svc.deps.Entities == nil {
+		return false
+	}
+	_, _, err := s.svc.deps.Entities.Load(ctx, domain.KindAttempt, dispatchAttemptID(jobID, attemptNumber))
+	return err == nil
+}
+
+func (s *jobRetryService) removeClaimedJobRetry(ctx context.Context, jobID string) {
+	if err := s.svc.deps.Aux.RemoveJobRetry(ctx, jobID); err != nil {
+		slog.WarnContext(ctx, "control: remove claimed retry index entry failed", "job_id", jobID, "error", err)
+	}
+}
+
+func (s *jobRetryService) rollbackQueuedRetryToWait(ctx context.Context, orig, queued domain.Job, queuedRev int64, now time.Time) {
+	restored := orig
+	if restored.NextRetryAt == nil {
+		t := now
+		restored.NextRetryAt = &t
+	}
+	restored.Revision = queuedRev + 1
+	restored.UpdatedAt = now
+	raw, err := json.Marshal(restored)
+	if err != nil {
+		slog.WarnContext(ctx, "control: marshal retry_wait rollback failed", "job_id", orig.ID, "error", err)
+		return
+	}
+	if _, err := s.svc.deps.Aux.SaveJobAdmission(ctx, raw, queuedRev, restored.TenantID, jobAdmissionClass(queued.State), jobAdmissionClass(restored.State)); err != nil {
+		slog.WarnContext(ctx, "control: rollback queued retry job to retry_wait failed", "job_id", orig.ID, "error", err)
+		return
+	}
+	if err := s.svc.deps.Aux.EnqueueJobRetry(ctx, restored.ID, *restored.NextRetryAt); err != nil {
+		slog.WarnContext(ctx, "control: restore retry index after rollback failed", "job_id", orig.ID, "error", err)
+	}
 }

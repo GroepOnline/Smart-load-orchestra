@@ -404,6 +404,7 @@ type flakyRetryAuxStore struct {
 	AuxStore
 	failRemove  bool
 	failEnqueue bool
+	failBacklog bool
 }
 
 func (f *flakyRetryAuxStore) RemoveJobRetry(ctx context.Context, jobID string) error {
@@ -418,6 +419,13 @@ func (f *flakyRetryAuxStore) EnqueueJobRetry(ctx context.Context, jobID string, 
 		return errors.New("injected enqueue retry error")
 	}
 	return f.AuxStore.EnqueueJobRetry(ctx, jobID, nextRetryAt)
+}
+
+func (f *flakyRetryAuxStore) EnqueuePoolBacklog(ctx context.Context, poolID, jobID, tenantID string, priority int64, frontOfTier bool) (bool, error) {
+	if f.failBacklog {
+		return false, errors.New("injected pool backlog enqueue error")
+	}
+	return f.AuxStore.EnqueuePoolBacklog(ctx, poolID, jobID, tenantID, priority, frontOfTier)
 }
 
 func TestSweepDueRetriesHandlesIndexErrorsAndSaturationDeferral(t *testing.T) {
@@ -500,5 +508,138 @@ func TestSweepDueRetriesHandlesIndexErrorsAndSaturationDeferral(t *testing.T) {
 	}
 	if satReport.Deferred != 1 || satReport.Errors != 0 {
 		t.Fatalf("expected saturated sweep to defer, got %+v", satReport)
+	}
+}
+
+func TestSweepDueRetriesDefersToBacklogWhenDispatchDeclined(t *testing.T) {
+	ctx := context.Background()
+	h := newTestControlHarness(t)
+	pol := seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+
+	jobInput := makeDepJob(pool.ID, src.ID, prf.ID, "t1", "shadow-declined-retry", nil)
+	jobInput.RetryPolicy = &domain.RetryPolicy{MaxAttempts: 3, InitialDelayMs: new(int64(1000))}
+	job, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "k-shadow-declined", TenantID: "t1"}, jobInput)
+	if err != nil {
+		t.Fatalf("CreateJob: %v", err)
+	}
+
+	// Transition to retry_wait with non-ephemeral handoff mode under shadow dispatch policy,
+	// so dispatchAcceptedJobForAttempt returns (false, nil).
+	nextRetryAt := h.clock.Now().UTC().Add(time.Second)
+	cur, rev, err := h.svc.GetJob(ctx, job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cur.State = domain.JobRetryWait
+	cur.HandoffMode = domain.HandoffExternalCI
+	cur.AttemptCount = 1
+	cur.NextRetryAt = &nextRetryAt
+	cur.Revision = rev + 1
+	cur.UpdatedAt = h.clock.Now().UTC()
+	raw, err := json.Marshal(cur)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.store.SaveJobAdmission(ctx, raw, rev, cur.TenantID, jobAdmissionClass(domain.JobDispatching), jobAdmissionClass(domain.JobRetryWait)); err != nil {
+		t.Fatalf("SaveJobAdmission retry_wait: %v", err)
+	}
+	if err := h.store.EnqueueJobRetry(ctx, cur.ID, nextRetryAt); err != nil {
+		t.Fatalf("EnqueueJobRetry: %v", err)
+	}
+	pol.DispatchMode = domain.DispatchShadow
+	polETag := domain.ETag(pol.Revision)
+	if _, _, err := h.svc.PutPlatformPolicy(ctx, MutateOptions{Precondition: Precondition{IfMatch: &polETag}}, pol); err != nil {
+		t.Fatalf("PutPlatformPolicy shadow: %v", err)
+	}
+	h.clock.Advance(2 * time.Second)
+
+	report, err := h.svc.SweepDueRetries(ctx, 10)
+	if err != nil {
+		t.Fatalf("SweepDueRetries: %v", err)
+	}
+	if report.Dispatched != 0 || report.Deferred != 1 || report.Errors != 0 {
+		t.Fatalf("sweep report=%+v, want dispatched=0 deferred=1 errors=0", report)
+	}
+	if _, _, err := getEntity[domain.Attempt](ctx, h.svc, domain.KindAttempt, dispatchAttemptID(job.ID, 2)); err == nil {
+		t.Fatal("expected no attempt 2 created when dispatch is declined")
+	}
+	got, _, err := h.svc.GetJob(ctx, job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != domain.JobQueued {
+		t.Fatalf("job state=%s, want queued", got.State)
+	}
+	entries, err := h.store.ListPoolBacklogCandidates(ctx, pool.ID, 10, 10)
+	if err != nil {
+		t.Fatalf("ListPoolBacklogCandidates: %v", err)
+	}
+	found := false
+	for _, e := range entries {
+		if e.JobID == job.ID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected declined retry job %q to be enqueued in pool backlog, entries=%+v", job.ID, entries)
+	}
+}
+
+func TestSweepDueRetriesRollsBackToRetryWaitWhenBacklogRestoreFails(t *testing.T) {
+	ctx := context.Background()
+	h := newTestControlHarness(t)
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+
+	jobInput := makeDepJob(pool.ID, src.ID, prf.ID, "t1", "backlog-fail-retry", nil)
+	jobInput.RetryPolicy = &domain.RetryPolicy{MaxAttempts: 3, InitialDelayMs: new(int64(1000))}
+	job, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "k-backlog-fail", TenantID: "t1"}, jobInput)
+	if err != nil {
+		t.Fatalf("CreateJob: %v", err)
+	}
+	nextRetryAt := h.clock.Now().UTC().Add(time.Second)
+	transitionJobToRetryWait(t, h, job.ID, 1, nextRetryAt)
+	h.clock.Advance(2 * time.Second)
+
+	// Inject both a dispatch error and a pool backlog enqueue failure.
+	savedAttempts := h.svc.deps.Attempts
+	savedAux := h.svc.deps.Aux
+	h.svc.deps.Attempts = nil
+	h.svc.deps.Aux = &flakyRetryAuxStore{AuxStore: savedAux, failBacklog: true}
+	report, err := h.svc.SweepDueRetries(ctx, 10)
+	h.svc.deps.Attempts = savedAttempts
+	h.svc.deps.Aux = savedAux
+	if err != nil {
+		t.Fatalf("SweepDueRetries: %v", err)
+	}
+	if report.Errors != 1 || report.Dispatched != 0 {
+		t.Fatalf("sweep report=%+v, want errors=1 dispatched=0", report)
+	}
+
+	// Job must be rolled back to retry_wait and remain indexed for the next sweep.
+	got, _, err := h.svc.GetJob(ctx, job.ID)
+	if err != nil {
+		t.Fatalf("GetJob: %v", err)
+	}
+	if got.State != domain.JobRetryWait || got.NextRetryAt == nil {
+		t.Fatalf("expected rollback to retry_wait, got state=%s next_retry_at=%v", got.State, got.NextRetryAt)
+	}
+	due, err := h.store.ListDueJobRetryIDs(ctx, h.clock.Now().UTC(), 10)
+	if err != nil {
+		t.Fatalf("ListDueJobRetryIDs: %v", err)
+	}
+	if len(due) != 1 || due[0] != job.ID {
+		t.Fatalf("expected job %q still indexed for retry, got %v", job.ID, due)
+	}
+
+	// Once stores recover, the next sweep dispatches attempt 2 cleanly.
+	recovered, err := h.svc.SweepDueRetries(ctx, 10)
+	if err != nil {
+		t.Fatalf("recovery SweepDueRetries: %v", err)
+	}
+	if recovered.Dispatched != 1 || recovered.Errors != 0 {
+		t.Fatalf("recovery sweep report=%+v, want dispatched=1 errors=0", recovered)
 	}
 }

@@ -262,3 +262,158 @@ func TestReconcileRetryableFailurePropagatesOutboxErrorAndRepublishesOnRetry(t *
 		t.Fatalf("retry reconciliation mutated job: rev %d->%d count %d->%d", saved.Revision, after.Revision, saved.AttemptCount, after.AttemptCount)
 	}
 }
+
+type flakyRetryIndexEntityStore struct {
+	domain.EntityStore
+	saver       jobAdmissionSaver
+	enqueuer    jobRetryIndexEnqueuer
+	failEnqueue bool
+}
+
+func (f *flakyRetryIndexEntityStore) SaveJobAdmission(ctx context.Context, payload json.RawMessage, ifMatch int64, tenantID, oldClass, newClass string) (int64, error) {
+	return f.saver.SaveJobAdmission(ctx, payload, ifMatch, tenantID, oldClass, newClass)
+}
+
+func (f *flakyRetryIndexEntityStore) EnqueueJobRetry(ctx context.Context, jobID string, nextRetryAt time.Time) error {
+	if f.failEnqueue {
+		return errors.New("injected retry index enqueue failure")
+	}
+	return f.enqueuer.EnqueueJobRetry(ctx, jobID, nextRetryAt)
+}
+
+func TestReconcileRetryableFailureRollsBackWhenRetryIndexEnqueueFails(t *testing.T) {
+	env := newNodeTestEnv(t)
+	ctx := context.Background()
+	flakyStore := &flakyRetryIndexEntityStore{
+		EntityStore: env.entities,
+		saver:       env.entities,
+		enqueuer:    env.entities,
+		failEnqueue: true,
+	}
+	env.svc.deps.Entities = flakyStore
+
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+	policy := &domain.RetryPolicy{
+		MaxAttempts:    3,
+		InitialDelayMs: new(int64(5000)),
+		JitterRatio:    new(0.0),
+	}
+	jobID, attemptID := seedJobAndAttemptForRetryReconcile(t, env, poolID, sysID, policy, 0)
+	offerTestAttempt(t, env.store, poolID, sysID, attemptID, jobID)
+	claimRaw := []byte(`{"attempt_id":"` + attemptID + `"}`)
+	claimed, _, _, err := env.svc.ClaimLease(ctx, sysID, "claim-"+attemptID, claimRaw, attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	completeRaw := []byte(`{"exit_code":1,"outcome_class":"infra_error","measured_usage":1}`)
+	measured := int64(1)
+	completed, _, _, err := env.svc.CompleteAttemptWithOutcomeClass(
+		ctx, sysID, attemptID, claimed.FenceToken, 1, string(domain.OutcomeClassInfraError), "", &measured, nil, nil, "complete-"+attemptID, completeRaw,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.svc.ReconcileBudgetActions(ctx, env.svc.cfg.SettlementRetryInterval); err != nil {
+		t.Fatalf("reconcile budget actions: %v", err)
+	}
+
+	// Failed retry index write must roll back the canonical job instead of stranding it in retry_wait.
+	if err := env.svc.reconcileTerminalAttempt(ctx, completed); err == nil {
+		t.Fatal("expected retry index enqueue failure to propagate")
+	}
+	rolledBack := loadCanonicalJob(t, env, jobID)
+	if rolledBack.State != domain.JobRunning || rolledBack.AttemptCount != 0 || rolledBack.NextRetryAt != nil {
+		t.Fatalf("expected job rolled back to running, got state=%s attempt_count=%d next_retry_at=%v", rolledBack.State, rolledBack.AttemptCount, rolledBack.NextRetryAt)
+	}
+
+	// Once the retry index recovers, replaying reconciliation commits retry_wait and indexes it.
+	flakyStore.failEnqueue = false
+	if err := env.svc.reconcileTerminalAttempt(ctx, completed); err != nil {
+		t.Fatalf("reconcile after retry index recovery failed: %v", err)
+	}
+	recovered := loadCanonicalJob(t, env, jobID)
+	if recovered.State != domain.JobRetryWait || recovered.NextRetryAt == nil {
+		t.Fatalf("expected retry_wait after recovery, got state=%s next_retry_at=%v", recovered.State, recovered.NextRetryAt)
+	}
+	due, err := env.entities.ListDueJobRetryIDs(ctx, recovered.NextRetryAt.Add(time.Second), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(due) != 1 || due[0] != jobID {
+		t.Fatalf("expected job %q in retry index after recovery, got %v", jobID, due)
+	}
+}
+
+func TestReconcileExistingRetryWaitPreservesOriginalDelayAfterUpdatedAtChanges(t *testing.T) {
+	env := newNodeTestEnv(t)
+	ctx := context.Background()
+	outbox := &flakyRetryOutbox{
+		EventOutbox:        env.svc.deps.Outbox,
+		failRetryScheduled: true,
+	}
+	env.svc.deps.Outbox = outbox
+
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+	policy := &domain.RetryPolicy{
+		MaxAttempts:    3,
+		InitialDelayMs: new(int64(5000)),
+		JitterRatio:    new(0.5),
+	}
+	jobID, attemptID := seedJobAndAttemptForRetryReconcile(t, env, poolID, sysID, policy, 0)
+	offerTestAttempt(t, env.store, poolID, sysID, attemptID, jobID)
+	claimRaw := []byte(`{"attempt_id":"` + attemptID + `"}`)
+	claimed, _, _, err := env.svc.ClaimLease(ctx, sysID, "claim-"+attemptID, claimRaw, attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	completeRaw := []byte(`{"exit_code":1,"outcome_class":"infra_error","measured_usage":1}`)
+	measured := int64(1)
+	completed, _, _, err := env.svc.CompleteAttemptWithOutcomeClass(
+		ctx, sysID, attemptID, claimed.FenceToken, 1, string(domain.OutcomeClassInfraError), "", &measured, nil, nil, "complete-"+attemptID, completeRaw,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.svc.ReconcileBudgetActions(ctx, env.svc.cfg.SettlementRetryInterval); err != nil {
+		t.Fatalf("reconcile budget actions: %v", err)
+	}
+	if err := env.svc.reconcileTerminalAttempt(ctx, completed); err == nil {
+		t.Fatal("expected outbox append error on first reconcile")
+	}
+
+	saved := loadCanonicalJob(t, env, jobID)
+	if saved.NextRetryAt == nil {
+		t.Fatal("expected next_retry_at set")
+	}
+	origDelayMs := saved.NextRetryAt.Sub(saved.UpdatedAt).Milliseconds()
+	if origDelayMs <= 0 {
+		t.Fatalf("expected positive original delay, got %d", origDelayMs)
+	}
+
+	// Simulate a later write advancing UpdatedAt past NextRetryAt without changing NextRetryAt.
+	mutated := saved
+	mutated.Revision = saved.Revision + 1
+	mutated.UpdatedAt = saved.NextRetryAt.Add(10 * time.Second)
+	rawMutated, err := json.Marshal(mutated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.entities.SaveJobAdmission(ctx, rawMutated, saved.Revision, mutated.TenantID, nodeJobAdmissionClass(domain.JobRetryWait), nodeJobAdmissionClass(domain.JobRetryWait)); err != nil {
+		t.Fatalf("save mutated UpdatedAt: %v", err)
+	}
+
+	outbox.failRetryScheduled = false
+	if err := env.svc.reconcileTerminalAttempt(ctx, completed); err != nil {
+		t.Fatalf("replay reconcile failed: %v", err)
+	}
+	if len(outbox.retryEvents) != 1 {
+		t.Fatalf("retryEvents=%d, want 1", len(outbox.retryEvents))
+	}
+	gotDelayMs, ok := outbox.retryEvents[0].Data["delay_ms"].(int64)
+	if !ok {
+		t.Fatalf("delay_ms type=%T, want int64", outbox.retryEvents[0].Data["delay_ms"])
+	}
+	if gotDelayMs != origDelayMs {
+		t.Fatalf("replayed delay_ms=%d, want originally scheduled %d", gotDelayMs, origDelayMs)
+	}
+}

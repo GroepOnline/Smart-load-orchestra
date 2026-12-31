@@ -2,9 +2,10 @@ package nodeapi
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
-	"math/rand/v2"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -31,8 +32,22 @@ func advanceJobRetryWaitLifecycle(job *domain.Job, att Attempt) error {
 	return job.Apply(domain.JobWaitRetry)
 }
 
-func defaultRetryRandFloat64() float64 {
-	return rand.Float64() //nolint:gosec // non-cryptographic jitter for retry backoff
+func deterministicRetryRandFloat64(jobID, attemptID string) func() float64 {
+	return func() float64 {
+		h := sha256.New()
+		_, _ = h.Write([]byte("nodeapi-retry-jitter-v1:"))
+		_, _ = h.Write([]byte(jobID))
+		_, _ = h.Write([]byte(":"))
+		_, _ = h.Write([]byte(attemptID))
+		var sum [32]byte
+		h.Sum(sum[:0])
+		bits := binary.BigEndian.Uint64(sum[:8]) >> 11
+		return float64(bits) / float64(uint64(1)<<53)
+	}
+}
+
+func scheduledRetryDelay(policy *domain.RetryPolicy, completedAttempts int64, jobID, attemptID string) time.Duration {
+	return policy.NextDelay(max(completedAttempts-1, 0), deterministicRetryRandFloat64(jobID, attemptID))
 }
 
 func (s *reconciliationService) maybeScheduleCanonicalJobRetry(ctx context.Context, job domain.Job, revision int64, att Attempt) (bool, error) {
@@ -49,12 +64,13 @@ func (s *reconciliationService) maybeScheduleCanonicalJobRetry(ctx context.Conte
 	if !job.RetryPolicy.ShouldRetry(*att.OutcomeClass) {
 		return false, nil
 	}
+	originalJob := job
 	oldAdmissionClass := nodeJobAdmissionClass(job.State)
 	if err := advanceJobRetryWaitLifecycle(&job, att); err != nil {
 		return true, fmt.Errorf("nodeapi: replay canonical job %q retry_wait lifecycle: %w", job.ID, err)
 	}
 	now := s.svc.deps.Clock.Now().UTC()
-	delay := job.RetryPolicy.NextDelay(completedAttempts-1, defaultRetryRandFloat64)
+	delay := scheduledRetryDelay(job.RetryPolicy, completedAttempts, job.ID, att.ID)
 	nextRetryAt := now.Add(delay).UTC()
 	job.AttemptCount = completedAttempts
 	job.NextRetryAt = &nextRetryAt
@@ -71,16 +87,31 @@ func (s *reconciliationService) maybeScheduleCanonicalJobRetry(ctx context.Conte
 	if !ok {
 		return true, fmt.Errorf("nodeapi: entity store does not support atomic job admission reconciliation")
 	}
-	if _, err := saver.SaveJobAdmission(ctx, updated, revision, job.TenantID, oldAdmissionClass, nodeJobAdmissionClass(domain.JobRetryWait)); err != nil {
+	newRev, err := saver.SaveJobAdmission(ctx, updated, revision, job.TenantID, oldAdmissionClass, nodeJobAdmissionClass(domain.JobRetryWait))
+	if err != nil {
 		return true, fmt.Errorf("nodeapi: save retry_wait canonical job %q: %w", job.ID, err)
 	}
 	if err := s.enqueueJobRetryIndex(ctx, job.ID, nextRetryAt); err != nil {
+		if rbErr := rollbackRetryWaitSave(ctx, saver, originalJob, newRev, oldAdmissionClass); rbErr != nil {
+			return true, fmt.Errorf("%w (rollback failed: %w)", err, rbErr)
+		}
 		return true, err
 	}
 	if err := s.emitJobRetryScheduled(ctx, job, att, nextRetryAt, delay); err != nil {
 		return true, err
 	}
 	return true, nil
+}
+
+func rollbackRetryWaitSave(ctx context.Context, saver jobAdmissionSaver, original domain.Job, currentRev int64, oldAdmissionClass string) error {
+	restored := original
+	restored.Revision = currentRev + 1
+	raw, err := json.Marshal(restored)
+	if err != nil {
+		return err
+	}
+	_, err = saver.SaveJobAdmission(ctx, raw, currentRev, restored.TenantID, nodeJobAdmissionClass(domain.JobRetryWait), oldAdmissionClass)
+	return err
 }
 
 func reconcileExistingRetryWait(ctx context.Context, s *reconciliationService, job domain.Job, att Attempt) error {
@@ -93,7 +124,7 @@ func reconcileExistingRetryWait(ctx context.Context, s *reconciliationService, j
 	if job.RetryPolicy == nil || att.OutcomeClass == nil {
 		return nil
 	}
-	delay := max(job.NextRetryAt.Sub(job.UpdatedAt), 0)
+	delay := scheduledRetryDelay(job.RetryPolicy, job.AttemptCount, job.ID, att.ID)
 	return s.emitJobRetryScheduled(ctx, job, att, *job.NextRetryAt, delay)
 }
 
