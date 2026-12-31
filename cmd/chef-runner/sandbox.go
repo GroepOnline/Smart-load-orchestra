@@ -17,9 +17,12 @@ func runnerCredentialPaths(in attemptCLIInput) []string {
 		in.tokenFile,
 		in.oauth.clientSecretFile,
 		in.oauth.privateKeyFile,
+		in.oauth.dpopKeyFile,
 		os.Getenv(auth.EnvAuthClientSecretFile),
 		os.Getenv(auth.EnvAuthPrivateKeyFile),
+		os.Getenv(auth.EnvAuthDPoPKeyFile),
 	}
+	seen := make(map[string]struct{}, len(candidates))
 	out := make([]string, 0, len(candidates))
 	for _, raw := range candidates {
 		trimmed := strings.TrimSpace(raw)
@@ -27,9 +30,14 @@ func runnerCredentialPaths(in attemptCLIInput) []string {
 			continue
 		}
 		abs, err := filepath.Abs(trimmed)
-		if err == nil {
-			out = append(out, abs)
+		if err != nil {
+			continue
 		}
+		if _, dup := seen[abs]; dup {
+			continue
+		}
+		seen[abs] = struct{}{}
+		out = append(out, abs)
 	}
 	return out
 }
