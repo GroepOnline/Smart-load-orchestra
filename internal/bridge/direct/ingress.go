@@ -13,6 +13,7 @@ import (
 	"time"
 
 	githubbridge "github.com/GroepOnline/Smart-load-orchestra/internal/github"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
 	"github.com/GroepOnline/Smart-load-orchestra/pkg/httpclient"
 )
 
@@ -127,7 +128,12 @@ func (h *webhookIngressHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 	}
 	payload, err := githubbridge.VerifyRequest(r, h.secret)
 	if err != nil {
-		h.writeIngressError(w, webhookVerificationStatus(err), "webhook_verification_failed")
+		status := webhookVerificationStatus(err)
+		observability.AddBreadcrumb(r.Context(), "bridge.webhook", "webhook verification failed", map[string]any{"status": status})
+		if status >= http.StatusInternalServerError {
+			observability.CaptureError(r.Context(), err)
+		}
+		h.writeIngressError(w, status, "webhook_verification_failed")
 		return
 	}
 	deliveryID := strings.TrimSpace(githubbridge.DeliveryID(r))

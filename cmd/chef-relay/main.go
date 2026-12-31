@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime/debug"
+	"strings"
 	"syscall"
 	"time"
 
@@ -108,11 +109,16 @@ func runWithOutput(ctx context.Context, args []string, stdout io.Writer) error {
 		return nil
 	}
 
-	level, err := observability.ParseLevel(envOr(*levelFlag, "CHEF_LOG_LEVEL"))
+	obsRuntime, err := observability.NewRuntimeFromEnv("relay", version, envOr(*levelFlag, "CHEF_LOG_LEVEL"), os.Stderr)
 	if err != nil {
 		return err
 	}
-	logger := observability.NewLogger(level, os.Stderr)
+	defer func() {
+		drainCtx, drainCancel := context.WithTimeout(context.WithoutCancel(ctx), workerCfg.HTTPShutdownTimeout)
+		_ = obsRuntime.Shutdown(drainCtx)
+		drainCancel()
+	}()
+	logger := obsRuntime.Logger
 
 	valkeyCheck, vk, err := valkeyboot.OpenReadinessFromEnv(valkeyboot.WithClusterConfig(workerCfg.ValkeyCluster))
 	if err != nil {
@@ -132,7 +138,7 @@ func runWithOutput(ctx context.Context, args []string, stdout io.Writer) error {
 	}
 	defer func() { _ = ln.Close() }()
 
-	return serveRelay(ctx, ln, valkeyCheck, workerCfg, worker, logger)
+	return serveRelay(ctx, ln, valkeyCheck, workerCfg, worker, logger, obsRuntime)
 }
 
 func buildWorker(cfg relay.Config, pin redisstore.SlotClientProvider, logger *slog.Logger) (*relay.Worker, *auth.Resolver, error) {
@@ -193,16 +199,27 @@ func buildWorker(cfg relay.Config, pin redisstore.SlotClientProvider, logger *sl
 	return worker, authResolver, nil
 }
 
-func serveRelay(ctx context.Context, ln net.Listener, valkeyCheck observability.Check, cfg relay.Config, worker *relay.Worker, logger *slog.Logger) error {
+func resolveRelayObservability(logger *slog.Logger, obs []*observability.Runtime) *observability.Runtime {
+	if len(obs) > 0 && obs[0] != nil {
+		return obs[0]
+	}
+	return &observability.Runtime{Logger: logger}
+}
+
+func serveRelay(ctx context.Context, ln net.Listener, valkeyCheck observability.Check, cfg relay.Config, worker *relay.Worker, logger *slog.Logger, obs ...*observability.Runtime) error {
+	obsRuntime := resolveRelayObservability(logger, obs)
 	health, err := observability.NewHealth([]string{"relay"}, []observability.Check{valkeyCheck})
 	if err != nil {
 		return err
 	}
 	metrics := observability.NewMetrics(observability.MetricsConfig{
-		Version:         version,
-		Planes:          []string{"relay"},
-		Readiness:       health.CheckAll,
-		ExtraExposition: worker.WriteMetrics,
+		Version:   version,
+		Planes:    []string{"relay"},
+		Readiness: health.CheckAll,
+		ExtraExposition: func(mCtx context.Context, out *strings.Builder) {
+			worker.WriteMetrics(mCtx, out)
+			obsRuntime.Exporter.WriteMetrics(mCtx, out)
+		},
 	})
 
 	mux := http.NewServeMux()
@@ -210,7 +227,7 @@ func serveRelay(ctx context.Context, ln net.Listener, valkeyCheck observability.
 	mux.HandleFunc("GET /readyz", health.Ready)
 	mux.Handle("GET /metrics", metrics.Handler())
 
-	handler := observability.LogRequests(logger)(metrics.Instrument(mux))
+	handler := obsRuntime.WrapHTTP(metrics.Instrument(mux))
 	srv := &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: cfg.HTTPReadHeaderTimeout,
@@ -220,12 +237,18 @@ func serveRelay(ctx context.Context, ln net.Listener, valkeyCheck observability.
 	defer cancel()
 
 	workerErr := make(chan error, 1)
-	go func() { workerErr <- worker.Run(runCtx) }()
+	go func() {
+		workerErr <- observability.RunWorkerErr(runCtx, obsRuntime.Tracker, logger, "relay_worker", worker.Run)
+	}()
 
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ln) }()
 
-	logger.LogAttrs(ctx, slog.LevelInfo, "chef-relay listening", slog.String("addr", ln.Addr().String()))
+	logger.LogAttrs(ctx, slog.LevelInfo, "chef-relay listening",
+		slog.String("addr", ln.Addr().String()),
+		slog.Bool("otlp", obsRuntime.Exporter != nil),
+		slog.Bool("sentry", obsRuntime.Tracker != nil),
+	)
 
 	var runErr error
 	workerDone := false
@@ -236,6 +259,9 @@ func serveRelay(ctx context.Context, ln net.Listener, valkeyCheck observability.
 	case err := <-serveErr:
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			runErr = fmt.Errorf("serve %s: %w", ln.Addr(), err)
+			errCtx, _ := obsRuntime.Tracker.ContextWithWorkerHub(ctx, "relay_http")
+			observability.AddBreadcrumb(errCtx, "relay", "http server exited with error", map[string]any{"addr": ln.Addr().String()})
+			observability.CaptureError(errCtx, runErr)
 		}
 	case <-ctx.Done():
 	}
@@ -256,6 +282,9 @@ func serveRelay(ctx context.Context, ln net.Listener, valkeyCheck observability.
 			if runErr == nil {
 				runErr = fmt.Errorf("relay: worker did not stop within %s", workerWait)
 			}
+			errCtx, _ := obsRuntime.Tracker.ContextWithWorkerHub(context.WithoutCancel(ctx), "relay_shutdown")
+			observability.AddBreadcrumb(errCtx, "relay", "worker shutdown exceeded budget", map[string]any{"timeout": workerWait.String()})
+			observability.CaptureError(errCtx, runErr)
 		}
 	}
 	drainCtx, drainCancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.HTTPShutdownTimeout)
