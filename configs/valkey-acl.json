@@ -5,7 +5,7 @@
       "name": "acl_control",
       "key_patterns": "\"%RW~{cfg}:*\" \"%RW~{tenant:*\" \"%RW~{pool:*\" \"%RW~{bud:*\" \"%RW~{ev:*\"",
       "channel_patterns": "\"&{tenant:ctl-ilb-policy}:*\" \"&{pool:*}:ch:*\" \"&{tenant:ctl-event}:ch:*\"",
-      "commands": "\"+ping\" \"+cluster|slots\" \"+cluster|shards\" \"+asking\" \"+command\" \"+set\" \"+get\" \"+getdel\" \"+del\" \"+exists\" \"+pexpire\" \"+evalsha\" \"+script|load\" \"+waitaof\" \"+hget\" \"+hgetall\" \"+hset\" \"+hmget\" \"+hincrby\" \"+hdel\" \"+hexists\" \"+hkeys\" \"+hlen\" \"+zadd\" \"+zrem\" \"+zscore\" \"+zrange\" \"+zrangebyscore\" \"+zcard\" \"+scan\" \"+publish\" \"+spublish\" \"+subscribe\" \"+unsubscribe\"",
+      "commands": "\"+ping\" \"+cluster|slots\" \"+cluster|shards\" \"+asking\" \"+command\" \"+set\" \"+get\" \"+getdel\" \"+del\" \"+exists\" \"+pexpire\" \"+evalsha\" \"+script|load\" \"+waitaof\" \"+hget\" \"+hgetall\" \"+hset\" \"+hmget\" \"+hincrby\" \"+hdel\" \"+hexists\" \"+hkeys\" \"+hlen\" \"+zadd\" \"+zrem\" \"+zscore\" \"+zrange\" \"+zrangebyscore\" \"+zcount\" \"+zcard\" \"+scan\" \"+publish\" \"+spublish\" \"+subscribe\" \"+unsubscribe\"",
       "selectors": [
         {
           "key_patterns": "\"%RW~{dpop:control:*}:*\"",

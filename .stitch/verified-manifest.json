@@ -5,82 +5,47 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "e3ad6a8effc9d88df126e42fc388af5c110e9a55",
-  "base_tree_sha": "38a4c64e314143723a8a144fa21f720bbb9532f6",
-  "diff_digest_sha256": "74677a0edc0fd673dac6de1af874c3e095136042637924c07f96ee5f2a127c5a",
+  "base_sha": "1ebff59be298c3d447ca1104ea6fac5eb3e384e2",
+  "base_tree_sha": "abc998c6d1d546cf1ced6a4ebc7e74cb886522b4",
+  "diff_digest_sha256": "a49357429ba53c00fa18b8b8eb722363c73c9804db27c8edd3931d7f18dc4805",
   "checks": [
     "verify-gate"
   ],
   "changed_files": [
     {
-      "path": "internal/control/approvals_list.go",
+      "path": "configs/valkey-acl.json",
       "status": "M",
-      "sha256": "66addbe975e4b2ffaf2ddd1069f595eceb32650a053e18364ffe44408a9b6ce8"
+      "sha256": "33008027ef0e52b6eed1cd112cbfc3de28dc03d619ba2cc9a19872668f18a670"
     },
     {
-      "path": "internal/control/dispatch.go",
+      "path": "internal/nodeapi/fake_redis_test.go",
       "status": "M",
-      "sha256": "c6703dd9e004a962249b1dd4e130bfe0f44035dabbd0b2d01072bdbc60f0ce7a"
+      "sha256": "203d993ba21cb6260bd71f195931ceaa2993d88d3de1ccc3b6095573cb3cabaa"
     },
     {
-      "path": "internal/control/job_cancellation.go",
-      "status": "M",
-      "sha256": "bb1de5e4f771f5d9eb9dc288dff1c2d1754db4e43ba79a64043130f1a29a00f3"
+      "path": "internal/nodeapi/fake_zcount_test.go",
+      "status": "A",
+      "sha256": "51ee8e1f20b2c07e8b99cab8545788c79d21feb08a409e9af09302cc3f413810"
     },
     {
-      "path": "internal/control/mutation_journal.go",
+      "path": "internal/redisstore/fake_test.go",
       "status": "M",
-      "sha256": "5d9da64e78728733740a4e00bd15d6e169b9466dc25899343d726ba5cc995229"
+      "sha256": "d459fa926cac3019d12859dfec5be096591cc62b6aa71ad8ace41e1feae55399"
     },
     {
-      "path": "internal/control/pull_request_cancellation.go",
+      "path": "internal/redisstore/pool_telemetry.go",
       "status": "M",
-      "sha256": "497cecb00e718cc32fe2d3b010a9db51ca9b65f05a8b51b4bcbe57234410cb7e"
+      "sha256": "f8e6f7113fb7de22a96a933acf452e13aabf4da028f93d54303f1102377c2bde"
     },
     {
-      "path": "internal/redisstore/control_keys.go",
-      "status": "M",
-      "sha256": "df331c27d83d81d82c34c111db0a6c323ac2eb80ccb1092b3c4e7edda5c4b719"
+      "path": "internal/redisstore/pool_telemetry_bench_test.go",
+      "status": "A",
+      "sha256": "a18b5fec2c2fe7cb65b9ed56f89ed53c4db975c119224a150bd6402e4aaa21c9"
     },
     {
-      "path": "internal/redisstore/pool_backlog.go",
+      "path": "internal/redisstore/pool_telemetry_test.go",
       "status": "M",
-      "sha256": "d31c371fe44c57ee649f195663405b3e2394f96cc4cb19847b229deeec0c0ad9"
-    },
-    {
-      "path": "internal/redisstore/store_lifecycle.go",
-      "status": "M",
-      "sha256": "159b6c4c90f3517a1751dc2a2e69797493642529ef7cca5f981ca6e365a99f68"
-    },
-    {
-      "path": "internal/telemetry/sse.go",
-      "status": "M",
-      "sha256": "f3fe1618050265198b313499333d24c29dc9954e6fe37a7d321da39268641473"
-    },
-    {
-      "path": "internal/telemetryapi/attempts.go",
-      "status": "M",
-      "sha256": "530969def0514b00ffba9c0fa50d3b59e646409b1628a08a09b78ae8b3cddeab"
-    },
-    {
-      "path": "tools/ilb-autoresearch/compare.go",
-      "status": "M",
-      "sha256": "c2e43373f9af7a0f1ef1ef0dee8b88313c80a87c5dec0290dbd005cefaa3afe2"
-    },
-    {
-      "path": "tools/ilb-autoresearch/compare_test.go",
-      "status": "M",
-      "sha256": "9af5f2f1f8c3046d47d1daa5aa390756c9fd0d6cd97649e73bc77b50bdb26f43"
-    },
-    {
-      "path": "tools/ilb-autoresearch/main.go",
-      "status": "M",
-      "sha256": "9d44a3a9e12e3cd5097d9da5d85b3649c7d377b7d63241e13d4908f3f42446f7"
-    },
-    {
-      "path": "tools/ilb-autoresearch/multiplane_bench.go",
-      "status": "M",
-      "sha256": "50b217f7309e49835daaeb4fddac32ef69291720260c56971e2e13860239c29c"
+      "sha256": "529b7bd898ec110db8ff73b63cacce079944a6d47273141658418cfd51142714"
     }
   ],
   "proof_artifacts": [

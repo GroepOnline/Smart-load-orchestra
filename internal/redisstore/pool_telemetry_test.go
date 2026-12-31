@@ -223,12 +223,12 @@ func TestDecodePoolTelemetryChunkReturnsBurstError(t *testing.T) {
 	ctx := context.Background()
 	sysCmd := redis.NewSliceCmd(ctx)
 	sysCmd.SetVal(make([]any, len(poolSystemTelemetryFields)))
-	burstCmd := redis.NewStringSliceCmd(ctx)
-	burstErr := errors.New("zrangebyscore boom")
+	burstCmd := redis.NewIntCmd(ctx)
+	burstErr := errors.New("zcount boom")
 	burstCmd.SetErr(burstErr)
 
 	dst := make([]PoolSystemTelemetry, 1)
-	err := decodePoolTelemetryChunk("pol_1", []string{"sys_1"}, []any{"0"}, []*redis.SliceCmd{sysCmd}, []*redis.StringSliceCmd{burstCmd}, dst)
+	err := decodePoolTelemetryChunk("pol_1", []string{"sys_1"}, []any{"0"}, []*redis.SliceCmd{sysCmd}, []*redis.IntCmd{burstCmd}, dst)
 	if !errors.Is(err, burstErr) {
 		t.Fatalf("decodePoolTelemetryChunk error=%v, want wrapped %v", err, burstErr)
 	}

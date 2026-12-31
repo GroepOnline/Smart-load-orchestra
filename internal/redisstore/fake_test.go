@@ -470,7 +470,7 @@ func (f *fakeServer) execLocked(name string, args []string) any {
 	case "KEYS":
 		return []any{}
 	}
-	return errReply("ERR unknown command '" + args[0] + "'")
+	return f.execExtraLocked(args)
 }
 
 func parseScoreBound(s string) (val float64, exclusive bool) {
