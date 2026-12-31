@@ -93,12 +93,10 @@ func newEventHub(svc *Service, ringCapacity, queueSize int) *eventHub {
 		queueSize:  queueSize,
 		maxSeenIDs: maxSeen,
 		maxSkipIDs: maxSkip,
-		eventRingState: eventRingState{
-			ring:      make([]rawEvent, ringCapacity),
-			ringIndex: make(map[string]uint64, min(ringCapacity, 256)),
-			seenIDs:   make(map[string]struct{}, min(ringCapacity, 256)),
-		},
-		subs: make(map[*eventSubscriber]struct{}),
+		ring:       make([]rawEvent, ringCapacity),
+		ringIndex:  make(map[string]uint64, min(ringCapacity, 256)),
+		seenIDs:    make(map[string]struct{}, min(ringCapacity, 256)),
+		subs:       make(map[*eventSubscriber]struct{}),
 	}
 	h.eventHubCatchup = eventHubCatchup{hub: h}
 	h.eventHubPoller = eventHubPoller{hub: h}

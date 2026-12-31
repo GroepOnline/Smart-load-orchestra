@@ -341,12 +341,10 @@ func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, contr
 	denylist := auth.NewRevocationDenylist(auth.DefaultDenylistMaxEntries, nil)
 	revocationMetrics := auth.NewRevocationMetrics()
 	handlers := planeHandlers{
-		revocationPlaneHandlers: revocationPlaneHandlers{
-			denylist:          denylist,
-			revocationMetrics: revocationMetrics,
-			dpopMetrics:       auth.NewDPoPReplayMetrics(planes...),
-		},
-		retentionMetrics: observability.NewRetentionMetrics(),
+		denylist:          denylist,
+		revocationMetrics: revocationMetrics,
+		dpopMetrics:       auth.NewDPoPReplayMetrics(planes...),
+		retentionMetrics:  observability.NewRetentionMetrics(),
 	}
 	ok := false
 	defer func() {

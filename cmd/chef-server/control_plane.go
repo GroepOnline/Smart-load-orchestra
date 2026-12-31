@@ -125,7 +125,7 @@ type controlPlaneFile struct {
 	DefaultDedupePolicy string `json:"default_dedupe_policy"`
 	controlPlaneApprovalConfig
 	Scopes authz.ScopePolicy `json:"scopes"`
-	WAF                       struct {
+	WAF    struct {
 		MaxBodyBytes      int64 `json:"max_body_bytes"`
 		RateLimitRequests int   `json:"rate_limit_requests"`
 		RateLimitWindowMS int64 `json:"rate_limit_window_ms"`
