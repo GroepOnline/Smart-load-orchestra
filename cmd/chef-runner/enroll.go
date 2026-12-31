@@ -36,17 +36,19 @@ type enrollFlags struct {
 	pollInterval   *time.Duration
 	waitTimeout    *time.Duration
 	requestTimeout *time.Duration
+	writeEnvFile   *string
 }
 
 func registerEnrollFlags(fs *flag.FlagSet) enrollFlags {
 	return enrollFlags{
 		enabled:        fs.Bool("enroll", false, "enroll this runner host on Plane 2 and print the registration JSON"),
-		capabilities:   fs.String("capabilities", "", "comma-separated runner capabilities advertised during --enroll"),
-		idempotencyKey: fs.String("idempotency-key", "", "optional replay-safe Idempotency-Key for --enroll (generated and printed to stderr when omitted)"),
-		wait:           fs.Bool("wait", false, "with --enroll, poll enrollment status until approved or rejected"),
-		pollInterval:   fs.Duration("poll-interval", 0, "polling interval for --enroll --wait (required with --wait)"),
-		waitTimeout:    fs.Duration("wait-timeout", 0, "maximum wait duration for --enroll --wait (required with --wait)"),
-		requestTimeout: fs.Duration("request-timeout", 0, "explicit per-request timeout for --enroll Plane 2 HTTP calls"),
+		capabilities:   fs.String("capabilities", "", "comma-separated runner capabilities advertised during --enroll (env: CHEF_RUNNER_CAPABILITIES)"),
+		idempotencyKey: fs.String("idempotency-key", "", "optional replay-safe Idempotency-Key for --enroll, generated and printed to stderr when omitted (env: CHEF_RUNNER_IDEMPOTENCY_KEY)"),
+		wait:           fs.Bool("wait", false, "with --enroll, poll enrollment status until approved or rejected (env: CHEF_RUNNER_WAIT)"),
+		pollInterval:   fs.Duration("poll-interval", 0, "polling interval for --enroll --wait, required with --wait (env: CHEF_RUNNER_POLL_INTERVAL)"),
+		waitTimeout:    fs.Duration("wait-timeout", 0, "maximum wait duration for --enroll --wait, required with --wait (env: CHEF_RUNNER_WAIT_TIMEOUT)"),
+		requestTimeout: fs.Duration("request-timeout", 0, "explicit per-request timeout for --enroll Plane 2 HTTP calls (env: CHEF_RUNNER_REQUEST_TIMEOUT)"),
+		writeEnvFile:   fs.String("write-env-file", "", "with --enroll --wait, write a mode 0640 runner env file populated with endpoints, capacity, and bound system_id after approval (env: CHEF_RUNNER_WRITE_ENV_FILE)"),
 	}
 }
 
@@ -55,9 +57,7 @@ type enrollCLIInput struct {
 	tokenFile        string
 	oauth            oauthCLIInput
 	capabilities     []string
-	cpuMillis        int64
-	memoryBytes      int64
-	diskBytes        int64
+	capacity         runtime.Capacity
 	maxResponseBytes int64
 	requestTimeout   time.Duration
 	idempotencyKey   string
@@ -65,6 +65,8 @@ type enrollCLIInput struct {
 	wait             bool
 	pollInterval     time.Duration
 	waitTimeout      time.Duration
+	writeEnvFile     string
+	envFileSpec      runtime.EnrollEnvFileSpec
 }
 
 func validateEnrollOnlyFlags(fs *flag.FlagSet, enrollMode bool) error {
@@ -74,7 +76,7 @@ func validateEnrollOnlyFlags(fs *flag.FlagSet, enrollMode bool) error {
 	var badFlag string
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
-		case "capabilities", "idempotency-key", "wait", "poll-interval", "wait-timeout", "request-timeout":
+		case "capabilities", "idempotency-key", "wait", "poll-interval", "wait-timeout", "request-timeout", "write-env-file":
 			if badFlag == "" {
 				badFlag = "--" + f.Name
 			}
@@ -86,28 +88,37 @@ func validateEnrollOnlyFlags(fs *flag.FlagSet, enrollMode bool) error {
 	return nil
 }
 
-func loadEnrollCLIInput(fs *flag.FlagSet, endpointsRaw, tokenFile string, oauth oauthCLIInput,
-	cpuMillis, memoryBytes, diskBytes, nodeResponseBytes int64, ef enrollFlags) (enrollCLIInput, error) {
+func loadEnrollCLIInput(envState runtime.RunnerEnvState, flags runnerFlags, oauth oauthCLIInput) (enrollCLIInput, error) {
+	ef := flags.enroll
 	in := enrollCLIInput{
-		endpoints:        endpointsFromCSV(endpointsRaw),
-		tokenFile:        tokenFile,
+		endpoints:        endpointsFromCSV(*flags.nodeEndpoints),
+		tokenFile:        *flags.tokenFile,
 		oauth:            oauth,
 		capabilities:     csvValues(*ef.capabilities),
-		cpuMillis:        cpuMillis,
-		memoryBytes:      memoryBytes,
-		diskBytes:        diskBytes,
-		maxResponseBytes: nodeResponseBytes,
+		capacity:         runtime.Capacity{CPUMillis: *flags.cpuMillis, MemoryBytes: *flags.memoryBytes, DiskBytes: *flags.diskBytes},
+		maxResponseBytes: *flags.nodeResponseBytes,
 		requestTimeout:   *ef.requestTimeout,
 		idempotencyKey:   *ef.idempotencyKey,
+		explicitKey:      envState.IsProvided("idempotency-key"),
 		wait:             *ef.wait,
 		pollInterval:     *ef.pollInterval,
 		waitTimeout:      *ef.waitTimeout,
+		writeEnvFile:     *ef.writeEnvFile,
+		envFileSpec: (runtime.EnrollEnvFileSpec{
+			AvailableSlots: *flags.availableSlots, TimersFile: *flags.timersFile, TokenFile: *flags.tokenFile,
+			OAuthTokenURL: oauth.tokenURL, OAuthClientID: oauth.clientID, OAuthMethod: oauth.authMethod,
+			OAuthPrivateKey: oauth.privateKeyFile, OAuthPrivateKeyID: oauth.privateKeyID, OAuthDPoPKey: oauth.dpopKeyFile,
+			OAuthSecretFile: oauth.clientSecretFile, OAuthResource: oauth.resource, OAuthScope: oauth.scope,
+			WorkspaceRoot: *flags.workspaceRoot, GitBaseURL: *flags.gitBaseURL,
+			RepoMaterializeMS: *flags.repoMaterializeMS, ToolchainProbeMS: *flags.toolchainProbeMS, ExecEnvAllow: *flags.execEnvAllow,
+		}).WithEnvOAuthFallback(),
 	}
-	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "idempotency-key" {
-			in.explicitKey = true
-		}
-	})
+	if strings.TrimSpace(in.envFileSpec.OAuthTokenURL) == "" && strings.TrimSpace(in.envFileSpec.TokenFile) == "" {
+		in.envFileSpec.AuthToken = strings.TrimSpace(os.Getenv(auth.EnvAuthToken))
+	}
+	if err := runtime.FillProbedCapacity(&in.capacity, envState.IsProvided("cpu-millis"), envState.IsProvided("memory-bytes"), envState.IsProvided("disk-bytes"), in.envFileSpec.WorkspaceRoot); err != nil {
+		return enrollCLIInput{}, err
+	}
 	if err := validateEnrollCLIInput(in); err != nil {
 		return enrollCLIInput{}, err
 	}
@@ -123,10 +134,10 @@ func validateEnrollCLIInput(in enrollCLIInput) error {
 	if len(in.capabilities) == 0 {
 		return errors.New("--capabilities requires at least one capability")
 	}
-	if in.cpuMillis < 1 || in.memoryBytes < 1 {
+	if in.capacity.CPUMillis < 1 || in.capacity.MemoryBytes < 1 {
 		return errors.New("--cpu-millis and --memory-bytes must be positive")
 	}
-	if in.diskBytes < 0 {
+	if in.capacity.DiskBytes < 0 {
 		return errors.New("--disk-bytes must be non-negative")
 	}
 	if in.requestTimeout <= 0 {
@@ -138,6 +149,9 @@ func validateEnrollCLIInput(in enrollCLIInput) error {
 	if in.explicitKey && strings.TrimSpace(in.idempotencyKey) == "" {
 		return errors.New("--idempotency-key must not be empty")
 	}
+	if err := runtime.ValidateEnvFilePath(in.writeEnvFile); err != nil {
+		return err
+	}
 	return validateEnrollWaitFlags(in)
 }
 
@@ -145,6 +159,9 @@ func validateEnrollWaitFlags(in enrollCLIInput) error {
 	if !in.wait {
 		if in.pollInterval != 0 || in.waitTimeout != 0 {
 			return errors.New("--poll-interval and --wait-timeout require --wait")
+		}
+		if in.writeEnvFile != "" {
+			return errors.New("--write-env-file requires --wait")
 		}
 		return nil
 	}
@@ -156,27 +173,15 @@ func validateEnrollWaitFlags(in enrollCLIInput) error {
 
 func buildEnrollTokenSource(in enrollCLIInput) (auth.TokenSource, error) {
 	return auth.NewTokenSourceFromEnv(auth.TokenSourceEnvOptions{
-		TokenURL:         in.oauth.tokenURL,
-		ClientID:         in.oauth.clientID,
-		ClientSecretFile: in.oauth.clientSecretFile,
-		PrivateKeyFile:   in.oauth.privateKeyFile,
-		PrivateKeyID:     in.oauth.privateKeyID,
-		DPoPKeyFile:      in.oauth.dpopKeyFile,
-		AuthMethod:       in.oauth.authMethod,
-		Resource:         in.oauth.resource,
-		Scope:            in.oauth.scope,
-		StaticTokenFile:  in.tokenFile,
-		RequireToken:     true,
-		Component:        "runner",
-		Version:          version,
-		Timeout:          in.requestTimeout,
+		TokenURL: in.oauth.tokenURL, ClientID: in.oauth.clientID, ClientSecretFile: in.oauth.clientSecretFile,
+		PrivateKeyFile: in.oauth.privateKeyFile, PrivateKeyID: in.oauth.privateKeyID, DPoPKeyFile: in.oauth.dpopKeyFile,
+		AuthMethod: in.oauth.authMethod, Resource: in.oauth.resource, Scope: in.oauth.scope,
+		StaticTokenFile: in.tokenFile, RequireToken: true, Component: "runner", Version: version, Timeout: in.requestTimeout,
 	})
 }
 
-func runEnrollAction(fs *flag.FlagSet, stdout, stderr io.Writer,
-	endpointsRaw, tokenFile string, oauth oauthCLIInput,
-	cpuMillis, memoryBytes, diskBytes, nodeResponseBytes int64, ef enrollFlags) int {
-	in, err := loadEnrollCLIInput(fs, endpointsRaw, tokenFile, oauth, cpuMillis, memoryBytes, diskBytes, nodeResponseBytes, ef)
+func runEnrollAction(envState runtime.RunnerEnvState, stdout, stderr io.Writer, flags runnerFlags, oauth oauthCLIInput) int {
+	in, err := loadEnrollCLIInput(envState, flags, oauth)
 	if err != nil {
 		report(stderr, "chef-runner: %v\n", err)
 		return 2
@@ -187,11 +192,8 @@ func runEnrollAction(fs *flag.FlagSet, stdout, stderr io.Writer,
 		return 2
 	}
 	client, err := runtime.NewEnrollmentClient(runtime.EnrollmentClientConfig{
-		Endpoints:        in.endpoints,
-		TokenSource:      tokens,
-		Version:          version,
-		MaxResponseBytes: in.maxResponseBytes,
-		RequestTimeout:   in.requestTimeout,
+		Endpoints: in.endpoints, TokenSource: tokens, Version: version,
+		MaxResponseBytes: in.maxResponseBytes, RequestTimeout: in.requestTimeout,
 	})
 	if err != nil {
 		report(stderr, "chef-runner: enrollment client: %v\n", err)
@@ -204,11 +206,7 @@ func runEnrollAction(fs *flag.FlagSet, stdout, stderr io.Writer,
 	}
 	reg, err := client.Enroll(context.Background(), runtime.EnrollmentRequest{
 		Capabilities: in.capabilities,
-		Resources: runtime.Capacity{
-			CPUMillis:   in.cpuMillis,
-			MemoryBytes: in.memoryBytes,
-			DiskBytes:   in.diskBytes,
-		},
+		Resources:    in.capacity,
 	}, key)
 	if err != nil {
 		report(stderr, "chef-runner: enroll: %v\n", err)
@@ -217,7 +215,7 @@ func runEnrollAction(fs *flag.FlagSet, stdout, stderr io.Writer,
 	if !in.wait {
 		return encodeRegistration(stdout, stderr, reg, 0)
 	}
-	return waitForEnrollmentDecision(context.Background(), client, reg, in.pollInterval, in.waitTimeout, stdout, stderr)
+	return waitForEnrollmentDecision(context.Background(), client, in, reg, stdout, stderr)
 }
 
 func resolveEnrollIdempotencyKey(in enrollCLIInput, stderr io.Writer) (string, error) {
@@ -232,15 +230,15 @@ func resolveEnrollIdempotencyKey(in enrollCLIInput, stderr io.Writer) (string, e
 	return key, nil
 }
 
-func waitForEnrollmentDecision(ctx context.Context, client *runtime.EnrollmentClient, initial runtime.Registration,
-	pollInterval, waitTimeout time.Duration, stdout, stderr io.Writer) int {
-	if code, done := finalizeEnrollmentStatus(initial, stdout, stderr); done {
+func waitForEnrollmentDecision(ctx context.Context, client *runtime.EnrollmentClient, in enrollCLIInput, initial runtime.Registration,
+	stdout, stderr io.Writer) int {
+	if code, done := finalizeEnrollmentStatus(in, initial, stdout, stderr); done {
 		return code
 	}
-	waitCtx, cancel := context.WithTimeout(ctx, waitTimeout)
+	waitCtx, cancel := context.WithTimeout(ctx, in.waitTimeout)
 	defer cancel()
 
-	ticker := time.NewTicker(pollInterval)
+	ticker := time.NewTicker(in.pollInterval)
 	defer ticker.Stop()
 
 	for {
@@ -258,19 +256,28 @@ func waitForEnrollmentDecision(ctx context.Context, client *runtime.EnrollmentCl
 				report(stderr, "chef-runner: poll enrollment %s: %v\n", initial.ID, err)
 				return 1
 			}
-			if code, done := finalizeEnrollmentStatus(current, stdout, stderr); done {
+			if code, done := finalizeEnrollmentStatus(in, current, stdout, stderr); done {
 				return code
 			}
 		}
 	}
 }
 
-func finalizeEnrollmentStatus(reg runtime.Registration, stdout, stderr io.Writer) (int, bool) {
+func finalizeEnrollmentStatus(in enrollCLIInput, reg runtime.Registration, stdout, stderr io.Writer) (int, bool) {
 	switch domain.RegistrationStatus(reg.Status) {
 	case domain.RegistrationApproved:
 		if reg.SystemID == nil || strings.TrimSpace(*reg.SystemID) == "" {
 			report(stderr, "chef-runner: enrollment %s approved without bound system_id\n", reg.ID)
 			return 1, true
+		}
+		if in.writeEnvFile != "" {
+			spec := in.envFileSpec
+			spec.Endpoints, spec.SystemID, spec.Capacity = in.endpoints, strings.TrimSpace(*reg.SystemID), in.capacity
+			if err := runtime.WriteEnrollEnvFile(in.writeEnvFile, spec); err != nil {
+				report(stderr, "chef-runner: write env file: %v\n", err)
+				return 1, true
+			}
+			report(stderr, "chef-runner: wrote runner env file: %s (mode 0640)\n", in.writeEnvFile)
 		}
 		return encodeRegistration(stdout, stderr, reg, 0), true
 	case domain.RegistrationRejected:

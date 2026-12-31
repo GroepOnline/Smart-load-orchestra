@@ -147,6 +147,21 @@ func appendFitReasonsWithPrep(
 	job *JobInput,
 	prep *preparedJobFilter,
 ) {
+	appendStaticFitReasonsWithPrep(dst, sys, job, prep)
+	if sys.MaxConcurrency > 0 && sys.InFlight >= sys.MaxConcurrency {
+		dst.add("at_capacity")
+	}
+}
+
+// appendStaticFitReasonsWithPrep appends non-capacity static placement
+// mismatches (online status, isolation, handoff mode, capabilities,
+// toolchains, and node resources) for one system.
+func appendStaticFitReasonsWithPrep(
+	dst *reasonSlab,
+	sys *SystemInput,
+	job *JobInput,
+	prep *preparedJobFilter,
+) {
 	if sys.Status != StatusOnline {
 		dst.add("system_not_online")
 	}
@@ -163,9 +178,6 @@ func appendFitReasonsWithPrep(
 		sys.Resources.MemoryBytes < job.Resources.MemoryBytes ||
 		sys.Resources.DiskBytes < job.Resources.DiskBytes {
 		dst.add("insufficient_resources")
-	}
-	if sys.MaxConcurrency > 0 && sys.InFlight >= sys.MaxConcurrency {
-		dst.add("at_capacity")
 	}
 }
 

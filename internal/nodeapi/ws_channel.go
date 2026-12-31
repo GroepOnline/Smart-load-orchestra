@@ -11,7 +11,6 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
 )
 
@@ -195,60 +194,31 @@ func startNodeAckReader(parent context.Context, conn *websocket.Conn) (context.C
 	}
 }
 
-func (t *transport) checkInitialDrain(ctx context.Context, conn *websocket.Conn, sysID string, sequence *int64, ioTimeout time.Duration) (bool, error) {
-	sys, err := t.svc.systemAndPool(ctx, sysID)
-	if err != nil {
-		return false, nil //nolint:nilerr // best-effort initial drain check; live channel continues if lookup fails
-	}
-	if sys.Status != domain.SystemDraining {
-		return false, nil
-	}
-	if err := writeTypedNodeFrame(ctx, conn, "drain", sequence, map[string]any{"reason": "system_draining"}, ioTimeout); err != nil {
-		return false, err
-	}
-	return true, nil
-}
-
 func (t *transport) handleNodeSignal(
 	ctx context.Context,
 	conn *websocket.Conn,
 	sysID string,
-	poolID *string,
-	sequence *int64,
-	sent map[string]int64,
-	drainSent *bool,
-	v2 bool,
+	state *nodeChannelState,
 	ioTimeout time.Duration,
 	msg nodeConnSignal,
 ) error {
 	if msg.overflow {
-		return writeOfferFrames(ctx, conn, t.svc, sysID, poolID, sequence, sent, ioTimeout)
+		return reconcileNodeChannel(ctx, conn, t.svc, sysID, state, ioTimeout)
 	}
 	switch msg.signal.Type {
 	case "cancel":
-		if !v2 || msg.signal.AttemptID == "" {
-			return nil
-		}
-		payload := map[string]any{"attempt_id": msg.signal.AttemptID}
-		if msg.signal.JobID != "" {
-			payload["job_id"] = msg.signal.JobID
-		}
-		return writeTypedNodeFrame(ctx, conn, "cancel", sequence, payload, ioTimeout)
+		return writeCancelFrameIfNew(ctx, conn, state, msg.signal.AttemptID, msg.signal.JobID, maxSentCancelEntries(t.svc), ioTimeout)
 	case "drain":
-		if !v2 || *drainSent {
-			return nil
+		return writeDrainFrameIfNew(ctx, conn, state, msg.signal.Reason, ioTimeout)
+	case "reconcile":
+		return reconcileNodeChannel(ctx, conn, t.svc, sysID, state, ioTimeout)
+	case "offer", "":
+		prevPoolID := state.poolID
+		err := writeOfferFrames(ctx, conn, t.svc, sysID, &state.poolID, &state.sequence, state.sentOffers, ioTimeout)
+		if state.poolID != prevPoolID {
+			clear(state.sentCancels)
 		}
-		reason := msg.signal.Reason
-		if reason == "" {
-			reason = "system_draining"
-		}
-		if err := writeTypedNodeFrame(ctx, conn, "drain", sequence, map[string]any{"reason": reason}, ioTimeout); err != nil {
-			return err
-		}
-		*drainSent = true
-		return nil
-	case "offer", "reconcile", "":
-		return writeOfferFrames(ctx, conn, t.svc, sysID, poolID, sequence, sent, ioTimeout)
+		return err
 	default:
 		return nil
 	}
@@ -309,19 +279,10 @@ func (t *transport) runNodeChannelLoop(ctx context.Context, conn *websocket.Conn
 
 	pollInterval := t.svc.ChannelPollInterval()
 	ioTimeout := nodeWSIOTimeout(pollInterval)
-	var sequence int64
-	sent := make(map[string]int64)
-	drainSent := false
+	state := newNodeChannelState(poolID, v2)
 
-	if err := writeOfferFrames(ctx, conn, t.svc, sysId, &poolID, &sequence, sent, ioTimeout); err != nil {
+	if err := reconcileNodeChannel(ctx, conn, t.svc, sysId, state, ioTimeout); err != nil {
 		return
-	}
-	if v2 {
-		sentDrain, err := t.checkInitialDrain(ctx, conn, sysId, &sequence, ioTimeout)
-		if err != nil {
-			return
-		}
-		drainSent = sentDrain
 	}
 
 	pingTicker := time.NewTicker(pollInterval)
@@ -330,12 +291,12 @@ func (t *transport) runNodeChannelLoop(ctx context.Context, conn *websocket.Conn
 	defer reconcileTicker.Stop()
 
 	resubscribeIfPoolChanged := func() {
-		if poolID == subPoolID {
+		if state.poolID == subPoolID {
 			return
 		}
 		sub.Close()
-		sub = t.hub.Subscribe(poolID, sysId)
-		subPoolID = poolID
+		sub = t.hub.Subscribe(state.poolID, sysId)
+		subPoolID = state.poolID
 	}
 
 	for {
@@ -346,7 +307,7 @@ func (t *transport) runNodeChannelLoop(ctx context.Context, conn *websocket.Conn
 			if !open {
 				return
 			}
-			if err := t.handleNodeSignal(ctx, conn, sysId, &poolID, &sequence, sent, &drainSent, v2, ioTimeout, msg); err != nil {
+			if err := t.handleNodeSignal(ctx, conn, sysId, state, ioTimeout, msg); err != nil {
 				return
 			}
 			resubscribeIfPoolChanged()
@@ -356,7 +317,7 @@ func (t *transport) runNodeChannelLoop(ctx context.Context, conn *websocket.Conn
 				return
 			}
 		case <-reconcileTicker.C:
-			if err := writeOfferFrames(ctx, conn, t.svc, sysId, &poolID, &sequence, sent, ioTimeout); err != nil {
+			if err := reconcileNodeChannel(ctx, conn, t.svc, sysId, state, ioTimeout); err != nil {
 				return
 			}
 			resubscribeIfPoolChanged()
