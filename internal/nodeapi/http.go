@@ -138,13 +138,20 @@ func decodeRaw[T any](raw []byte, out *T) error {
 
 func principalSubject(r *http.Request) (string, error) {
 	p, ok := auth.PrincipalFromContext(r.Context())
-	if !ok || p == nil || p.Subject == "" {
+	if !ok || p == nil {
 		return "", ErrForbidden
 	}
-	return p.Subject, nil
+	sub, valid := auth.NormalizeNodeSubject(p.Subject)
+	if !valid {
+		return "", ErrForbidden
+	}
+	return sub, nil
 }
 
 func requireSubject(r *http.Request, sysID string) error {
+	if sysID == "" {
+		return ErrForbidden
+	}
 	sub, err := principalSubject(r)
 	if err != nil {
 		return err

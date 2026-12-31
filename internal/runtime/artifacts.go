@@ -216,7 +216,7 @@ func (r *AttemptRunner) runArtifactUploadPhase(ctx context.Context, attemptID st
 	leaseCtx, leaseCancel := supervisor.LeaseContext(ctx)
 	defer leaseCancel()
 	uploadTimeout := r.artifactUploadTimeout()
-	uploadCtx, timeoutCancel := context.WithTimeout(leaseCtx, uploadTimeout)
+	uploadCtx, timeoutCancel := withTimeout(leaseCtx, runnerClock(r), uploadTimeout)
 	defer timeoutCancel()
 
 	collector := newArtifactCollector(r.cfg.Artifacts.MaxWalkEntries)
