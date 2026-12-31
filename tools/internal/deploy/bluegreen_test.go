@@ -559,3 +559,126 @@ func TestVerifyStagingReportRejectsMissingProbesAndIdentityMismatch(t *testing.T
 		})
 	}
 }
+
+func TestBlueGreenRolloutNormalizesProductionEnvironmentForStagingCheck(t *testing.T) {
+	t.Parallel()
+	m := sampleManifest()
+	tmp := t.TempDir()
+	dryStagingPath := filepath.Join(tmp, "staging-dry.json")
+	liveStagingPath := filepath.Join(tmp, "staging-live.json")
+
+	if _, err := (&BlueGreenDeployer{Verifier: okAttestationVerifier}).Rollout(context.Background(), RolloutConfig{
+		RepoRoot:         repoRootForTest(t),
+		Environment:      EnvStaging,
+		Manifest:         m,
+		OutputReportPath: dryStagingPath,
+		DryRun:           true,
+	}); err != nil {
+		t.Fatalf("dry staging rollout failed: %v", err)
+	}
+	if _, err := (&BlueGreenDeployer{
+		Runner:   &fakeCommandRunner{activeColor: ColorBlue},
+		Prober:   &fakeHTTPProber{},
+		Verifier: okAttestationVerifier,
+		Sleep:    func(time.Duration) {},
+	}).Rollout(context.Background(), RolloutConfig{
+		RepoRoot:         repoRootForTest(t),
+		Environment:      EnvStaging,
+		SSHTarget:        "ubuntu@staging-host",
+		Manifest:         m,
+		OutputReportPath: liveStagingPath,
+		ProbeAttempts:    1,
+		ProbeInterval:    time.Millisecond,
+	}); err != nil {
+		t.Fatalf("live staging rollout failed: %v", err)
+	}
+
+	for _, envInput := range []string{"PRODUCTION", " Production "} {
+		runner := &fakeCommandRunner{activeColor: ColorBlue}
+		prober := &fakeHTTPProber{}
+		d := &BlueGreenDeployer{Runner: runner, Prober: prober, Verifier: okAttestationVerifier, Sleep: func(time.Duration) {}}
+
+		if _, err := d.Rollout(context.Background(), RolloutConfig{
+			RepoRoot:            repoRootForTest(t),
+			Environment:         envInput,
+			DispatchMode:        DispatchActive,
+			SSHTarget:           "ubuntu@prod-host",
+			Manifest:            m,
+			ProductionAdmission: true,
+		}); err == nil || !strings.Contains(err.Error(), "staging verification report is required") {
+			t.Errorf("env=%q missing staging report: got %v, want staging report required error", envInput, err)
+		}
+
+		if _, err := d.Rollout(context.Background(), RolloutConfig{
+			RepoRoot:            repoRootForTest(t),
+			Environment:         envInput,
+			DispatchMode:        DispatchActive,
+			SSHTarget:           "ubuntu@prod-host",
+			Manifest:            m,
+			StagingReportPath:   dryStagingPath,
+			ProductionAdmission: true,
+		}); err == nil || !strings.Contains(err.Error(), "dry-run") {
+			t.Errorf("env=%q dry staging report: got %v, want dry-run rejection", envInput, err)
+		}
+		if len(runner.calls) != 0 || len(prober.called) != 0 {
+			t.Errorf("env=%q rejected promotion must not run SSH/probes: calls=%v probes=%v", envInput, runner.calls, prober.called)
+		}
+
+		report, err := d.Rollout(context.Background(), RolloutConfig{
+			RepoRoot:            repoRootForTest(t),
+			Environment:         envInput,
+			DispatchMode:        DispatchActive,
+			SSHTarget:           "ubuntu@prod-host",
+			Manifest:            m,
+			StagingReportPath:   liveStagingPath,
+			ProductionAdmission: true,
+			ProbeAttempts:       1,
+			ProbeInterval:       time.Millisecond,
+		})
+		if err != nil {
+			t.Fatalf("env=%q with valid live staging report failed: %v", envInput, err)
+		}
+		if report.Environment != EnvProduction || !report.ProductionAdmission {
+			t.Errorf("env=%q unexpected report: %+v", envInput, report)
+		}
+	}
+}
+
+func TestExecRunnerAndSSHFailurePaths(t *testing.T) {
+	t.Parallel()
+	out, err := (ExecRunner{}).Run(context.Background(), "sh", "-c", "printf hello")
+	if err != nil || out != "hello" {
+		t.Fatalf("ExecRunner.Run=%q err=%v, want hello nil", out, err)
+	}
+	if got := shortSHA("abc123"); got != "abc123" {
+		t.Errorf("shortSHA(short)=%q, want abc123", got)
+	}
+
+	profile, err := ProfileForEnvironment(EnvStaging)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dUnknown := &BlueGreenDeployer{Runner: &fakeCommandRunner{activeColor: "unexpected"}}
+	if color, err := dUnknown.detectActiveColor(context.Background(), "ubuntu@host", profile); err != nil || color != ColorBlue {
+		t.Errorf("detectActiveColor(unknown)=%q err=%v, want blue nil", color, err)
+	}
+
+	for _, failSub := range []string{"cat ", "mkdir -p", "scp ", "docker compose -p", "upstream.env.new"} {
+		d := &BlueGreenDeployer{
+			Runner:   &fakeCommandRunner{activeColor: ColorBlue, failOnSubstring: failSub, failErr: errors.New("boom")},
+			Prober:   &fakeHTTPProber{},
+			Verifier: okAttestationVerifier,
+			Sleep:    func(time.Duration) {},
+		}
+		if _, err := d.Rollout(context.Background(), RolloutConfig{
+			RepoRoot:      repoRootForTest(t),
+			Environment:   EnvStaging,
+			SSHTarget:     "ubuntu@staging-host",
+			Manifest:      sampleManifest(),
+			ProbeAttempts: 1,
+			ProbeInterval: time.Millisecond,
+		}); err == nil {
+			t.Errorf("failOnSubstring=%q: expected rollout error", failSub)
+		}
+	}
+}

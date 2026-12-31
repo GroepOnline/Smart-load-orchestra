@@ -100,3 +100,43 @@ func TestRenderBundleForStagingAndProduction(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderProductionComposePreservesValkeyStateAcrossColors(t *testing.T) {
+	t.Parallel()
+	root := repoRootForTest(t)
+	m := sampleManifest()
+
+	for _, color := range []string{ColorBlue, ColorGreen} {
+		outDir := filepath.Join(t.TempDir(), "prod-"+color)
+		if _, err := RenderBundle(RenderBundleOptions{
+			RepoRoot:     root,
+			OutputDir:    outDir,
+			Environment:  EnvProduction,
+			Color:        color,
+			DispatchMode: DispatchActive,
+			Manifest:     m,
+		}); err != nil {
+			t.Fatalf("RenderBundle(production, %s): %v", color, err)
+		}
+		composeRaw, err := os.ReadFile(filepath.Join(outDir, "compose.yaml"))
+		if err != nil {
+			t.Fatalf("read compose.yaml: %v", err)
+		}
+		text := string(composeRaw)
+		if strings.Contains(text, ":-valkey:6379") {
+			t.Errorf("production (%s) compose.yaml must not fall back to per-color local valkey:6379", color)
+		}
+		if strings.Contains(text, "orchestra-production-${ORCHESTRA_COLOR:-blue}-valkey-data") {
+			t.Errorf("production (%s) compose.yaml must not use a color-named Valkey volume", color)
+		}
+		for _, want := range []string{
+			"profiles: [local-valkey]",
+			"${ORCHESTRA_REDIS_ADDR:?",
+			"name: orchestra-production-valkey-data",
+		} {
+			if !strings.Contains(text, want) {
+				t.Errorf("production (%s) compose.yaml missing %q", color, want)
+			}
+		}
+	}
+}

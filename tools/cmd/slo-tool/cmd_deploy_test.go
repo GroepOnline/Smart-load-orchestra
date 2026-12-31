@@ -181,3 +181,46 @@ func writeJSONReport(t *testing.T, path string, report deploy.RolloutReport) {
 		t.Fatal(err)
 	}
 }
+
+func TestDeployCLIValidationAndOutputPaths(t *testing.T) {
+	t.Parallel()
+	var stdout, stderr bytes.Buffer
+
+	if rc := run([]string{"deploy"}, strings.NewReader(""), &stdout, &stderr); rc != 2 {
+		t.Errorf("deploy with no args rc=%d, want 2", rc)
+	}
+	if rc := run([]string{"deploy", "unknown-action"}, strings.NewReader(""), &stdout, &stderr); rc != 2 {
+		t.Errorf("deploy unknown-action rc=%d, want 2", rc)
+	}
+	if rc := run([]string{"deploy", "verify-images"}, strings.NewReader(""), &stdout, &stderr); rc != 2 {
+		t.Errorf("deploy verify-images missing --manifest rc=%d, want 2", rc)
+	}
+	if rc := run([]string{"deploy", "verify-images", "--manifest", filepath.Join(t.TempDir(), "missing.json")}, strings.NewReader(""), &stdout, &stderr); rc != 1 {
+		t.Errorf("deploy verify-images missing file rc=%d, want 1", rc)
+	}
+
+	tmp := t.TempDir()
+	aclOut := filepath.Join(tmp, "nested", "users.acl")
+	aclPath := filepath.Join(repoRoot(t), "configs", "valkey-acl.json")
+	stdout.Reset()
+	stderr.Reset()
+	if rc := run([]string{"deploy", "render-acl", "--acl-config", aclPath, "--output", aclOut}, strings.NewReader(""), &stdout, &stderr); rc != 0 {
+		t.Fatalf("deploy render-acl --output rc=%d, stderr=%s", rc, stderr.String())
+	}
+	if _, err := os.Stat(aclOut); err != nil {
+		t.Fatalf("expected rendered users.acl at %s: %v", aclOut, err)
+	}
+
+	if rc := run([]string{"deploy", "assemble-manifest"}, strings.NewReader(""), &stdout, &stderr); rc != 2 {
+		t.Errorf("deploy assemble-manifest missing flags rc=%d, want 2", rc)
+	}
+	if rc := run([]string{"deploy", "render-env"}, strings.NewReader(""), &stdout, &stderr); rc != 2 {
+		t.Errorf("deploy render-env missing flags rc=%d, want 2", rc)
+	}
+	if rc := run([]string{"deploy", "rollout"}, strings.NewReader(""), &stdout, &stderr); rc != 2 {
+		t.Errorf("deploy rollout missing --manifest rc=%d, want 2", rc)
+	}
+	if rc := run([]string{"deploy", "verify-staging"}, strings.NewReader(""), &stdout, &stderr); rc != 2 {
+		t.Errorf("deploy verify-staging missing flags rc=%d, want 2", rc)
+	}
+}

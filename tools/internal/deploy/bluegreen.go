@@ -121,7 +121,7 @@ func (d *BlueGreenDeployer) Rollout(ctx context.Context, cfg RolloutConfig) (Rol
 		}
 	}
 
-	if cfg.Environment == EnvProduction {
+	if profile.Name == EnvProduction {
 		if strings.TrimSpace(cfg.StagingReportPath) == "" {
 			return RolloutReport{}, errors.New("staging verification report is required for production promotion")
 		}

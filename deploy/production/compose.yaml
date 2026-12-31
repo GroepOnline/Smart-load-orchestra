@@ -3,12 +3,13 @@
 # attested multi-arch OCI images.
 #
 # Valkey state strategy:
-# - Default local bundled `valkey` uses an isolated per-color volume
-#   (`orchestra-production-${ORCHESTRA_COLOR:-blue}-valkey-data`) so blue and green
-#   stacks can run side-by-side during cutover without concurrent AOF/RDB corruption;
-#   local Valkey state is intentionally NOT carried across color cutovers.
-# - For stateful cutovers preserving Valkey state across blue/green slots, set
-#   `ORCHESTRA_REDIS_ADDR` to the shared external Valkey primary/cluster endpoint.
+# - Production blue-green cutovers MUST preserve state across colors and rollbacks,
+#   so `ORCHESTRA_REDIS_ADDR` is required (fail-closed) and connects both blue and
+#   green stacks to the shared external production Valkey primary/cluster.
+# - The optional bundled `valkey` service is gated behind `profiles: [local-valkey]`
+#   with a single shared volume (`orchestra-production-valkey-data`) so it is never
+#   auto-started per color during blue-green cutovers (avoiding empty-store cutovers,
+#   stale-state rollbacks, and concurrent AOF/RDB corruption).
 name: orchestra-production-${ORCHESTRA_COLOR:-blue}
 
 x-hardening: &hardening
@@ -23,6 +24,7 @@ x-hardening: &hardening
 services:
   valkey:
     <<: *hardening
+    profiles: [local-valkey]
     # valkey/valkey:9.1-alpine
     image: valkey/valkey@sha256:c2047d12bffb8c00e1aafbb2b64322250bc3ca09a3da7e0cb740d678969e94bc
     user: "999:1000"
@@ -47,8 +49,6 @@ services:
     <<: *hardening
     image: ${CHEF_SERVER_IMAGE:?set by slo-tool deploy}
     command: ["--planes=control,node,telemetry"]
-    depends_on:
-      valkey: { condition: service_healthy }
     env_file: [/opt/chefgroep/orchestra-production/secrets/server.env]
     environment:
       CHEF_LISTEN_ADDR: ":8080"
@@ -59,7 +59,7 @@ services:
       CHEF_BOOTSTRAP_OIDC_JWKS_URL: ${ORCHESTRA_OIDC_ISSUER:-https://auth.chefgroep.online}/.well-known/jwks.json
       CHEF_AUTH_DPOP_PUBLIC_BASE_URL: ${ORCHESTRA_AUDIENCE:-https://orchestra.chefgroep.online}
       CHEF_DISPATCH_MODE: ${ORCHESTRA_DISPATCH_MODE:-active}
-      CHEF_REDIS_ADDR: ${ORCHESTRA_REDIS_ADDR:-valkey:6379}
+      CHEF_REDIS_ADDR: ${ORCHESTRA_REDIS_ADDR:?set shared external production Valkey endpoint for stateful blue-green cutovers}
       CHEF_REDIS_READINESS_TIMEOUT_MS: "2000"
       CHEF_HTTP_READ_HEADER_TIMEOUT_MS: "5000"
       CHEF_HTTP_IDLE_TIMEOUT_MS: "60000"
@@ -83,13 +83,11 @@ services:
   chef-relay:
     <<: *hardening
     image: ${CHEF_RELAY_IMAGE:?set by slo-tool deploy}
-    depends_on:
-      valkey: { condition: service_healthy }
     env_file: [/opt/chefgroep/orchestra-production/secrets/relay.env]
     environment:
       CHEF_LISTEN_ADDR: ":8081"
       CHEF_RELAY_CONSUMER: orchestra-production-${ORCHESTRA_COLOR:-blue}
-      CHEF_REDIS_ADDR: ${ORCHESTRA_REDIS_ADDR:-valkey:6379}
+      CHEF_REDIS_ADDR: ${ORCHESTRA_REDIS_ADDR:?set shared external production Valkey endpoint for stateful blue-green cutovers}
       CHEF_REDIS_READINESS_TIMEOUT_MS: "2000"
     networks: [store, egress]
     ports: ["127.0.0.1:${ORCHESTRA_RELAY_PORT:-18910}:8081"]
@@ -153,7 +151,7 @@ networks:
   egress: {}
 
 volumes:
-  # Isolated per-color local Valkey volume (never shared concurrently across colors).
-  # Set ORCHESTRA_REDIS_ADDR to a shared external Valkey cluster for stateful cutovers.
+  # Shared production Valkey volume used only when explicitly invoking the
+  # `local-valkey` profile. Blue-green cutovers require ORCHESTRA_REDIS_ADDR.
   valkey-data:
-    name: orchestra-production-${ORCHESTRA_COLOR:-blue}-valkey-data
+    name: orchestra-production-valkey-data

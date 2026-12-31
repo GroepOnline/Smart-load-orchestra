@@ -180,11 +180,29 @@ func TestDeployComposeDefinitionsAndRetiredDeployScript(t *testing.T) {
 		for _, want := range []string{
 			"/run/secrets/valkey-health-password:ro",
 			"REDISCLI_AUTH=",
-			"${ORCHESTRA_REDIS_ADDR:-valkey:6379}",
 		} {
 			if !strings.Contains(text, want) {
 				t.Errorf("%s missing %q", rel, want)
 			}
+		}
+		if rel == "deploy/production/compose.yaml" {
+			if strings.Contains(text, ":-valkey:6379") {
+				t.Errorf("%s must fail closed on ORCHESTRA_REDIS_ADDR instead of falling back to local valkey:6379", rel)
+			}
+			if strings.Contains(text, "orchestra-production-${ORCHESTRA_COLOR:-blue}-valkey-data") {
+				t.Errorf("%s must not mount a color-named Valkey volume", rel)
+			}
+			for _, want := range []string{
+				"profiles: [local-valkey]",
+				"${ORCHESTRA_REDIS_ADDR:?",
+				"name: orchestra-production-valkey-data",
+			} {
+				if !strings.Contains(text, want) {
+					t.Errorf("%s missing %q", rel, want)
+				}
+			}
+		} else if !strings.Contains(text, "${ORCHESTRA_REDIS_ADDR:-valkey:6379}") {
+			t.Errorf("%s missing %q", rel, "${ORCHESTRA_REDIS_ADDR:-valkey:6379}")
 		}
 	}
 
