@@ -146,6 +146,7 @@ func forbiddenEnvOverride(name string) bool {
 	upper := strings.ToUpper(name)
 	return upper == "HOME" || upper == "TMPDIR" || upper == "TEMP" || upper == "TMP" ||
 		upper == "CHEF_ARTIFACT_DIR" ||
+		strings.HasPrefix(upper, domain.TriggerEnvPrefix) ||
 		strings.Contains(upper, "CACHE") || upper == "GOPATH" || upper == "GOMODCACHE" ||
 		upper == "CARGO_HOME" || upper == "RUSTUP_HOME"
 }

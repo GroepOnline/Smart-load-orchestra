@@ -195,7 +195,7 @@ func quoteGoArg(arg string) (string, error) {
 }
 
 func (p *jobImpactPreparer) prepareAttemptEnvAndCache(attempt Attempt, job AttemptJob, workspace string, lease *CacheLease) ([]string, *RemoteCacheBridge, []string, func() *domain.AttemptCacheTelemetry, error) {
-	env, err := executableEnvWithCache(workspace, p.envAllow, lease)
+	env, err := executableEnvWithCacheAndTrigger(workspace, p.envAllow, lease, job.TriggerContext)
 	if err != nil {
 		return nil, nil, nil, nil, fmt.Errorf("runtime: prepare execution environment: %w", err)
 	}
@@ -224,10 +224,27 @@ func (p *jobImpactPreparer) prepareAttemptEnvAndCache(attempt Attempt, job Attem
 	return env, bridge, extraRO, finalize, nil
 }
 
-func executableEnvWithCache(workspace string, allow []string, lease *CacheLease) ([]string, error) {
+func executableEnvWithCacheAndTrigger(workspace string, allow []string, lease *CacheLease, triggerCtx *domain.TriggerContext) ([]string, error) {
+	var (
+		env []string
+		err error
+	)
 	if lease == nil {
-		return executableEnv(workspace, allow)
+		env, err = executableEnv(workspace, allow)
+	} else {
+		env, err = executableEnvForLease(workspace, allow, lease)
 	}
+	if err != nil {
+		return nil, err
+	}
+	triggerEnv, err := projectTriggerContextEnv(triggerCtx)
+	if err != nil {
+		return nil, err
+	}
+	return append(env, triggerEnv...), nil
+}
+
+func executableEnvForLease(workspace string, allow []string, lease *CacheLease) ([]string, error) {
 	home := filepath.Join(workspace, "home")
 	tmp := filepath.Join(workspace, "tmp")
 	artifacts := filepath.Join(workspace, "artifacts")

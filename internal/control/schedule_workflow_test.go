@@ -130,7 +130,7 @@ func TestScheduleWorkflowTemplateExpansionIdempotencyAndDAGExecution(t *testing.
 	buildJob, testA, testB, deployJob := assertDiamondWorkflowJobs(t, h, created.ID, firstDue, after.LastRunJobIDs)
 
 	// Replaying fireScheduleInstance for the exact same scheduledAt is idempotent (zero duplicate jobs).
-	_, replayIDs, err := h.svc.admitWorkflowOrJob(ctx, after.JobTemplate, after.WorkflowTemplate, scheduleIdempotencyKey(created.ID, firstDue), false)
+	_, replayIDs, err := h.svc.admitWorkflowOrJobWithTrigger(ctx, after.JobTemplate, after.WorkflowTemplate, scheduleIdempotencyKey(created.ID, firstDue), false, buildScheduleTriggerContext(after, firstDue), nil)
 	if err != nil {
 		t.Fatalf("replay admitWorkflowOrJob: %v", err)
 	}
@@ -365,7 +365,7 @@ func TestAdmitWorkflowPartialFailureAdmitsZeroJobs(t *testing.T) {
 		},
 	}
 
-	_, ids, err := h.svc.admitWorkflowOrJob(ctx, domain.ScheduleJobTemplate{}, wf, "wf:partial-fail", false)
+	_, ids, err := h.svc.admitWorkflowOrJobWithTrigger(ctx, domain.ScheduleJobTemplate{}, wf, "wf:partial-fail", false, nil, nil)
 	if err == nil {
 		t.Fatalf("expected error on step-fail, got ids=%v", ids)
 	}

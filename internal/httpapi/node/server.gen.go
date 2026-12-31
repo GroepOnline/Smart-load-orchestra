@@ -734,6 +734,27 @@ func (e RuntimeSecretDelivery) Valid() bool {
 	}
 }
 
+// Defines values for TriggerContextSource.
+const (
+	InternalEvent TriggerContextSource = "internal_event"
+	Schedule      TriggerContextSource = "schedule"
+	Webhook       TriggerContextSource = "webhook"
+)
+
+// Valid indicates whether the value is a known member of the TriggerContextSource enum.
+func (e TriggerContextSource) Valid() bool {
+	switch e {
+	case InternalEvent:
+		return true
+	case Schedule:
+		return true
+	case Webhook:
+		return true
+	default:
+		return false
+	}
+}
+
 // Accepted Asynchronous operation acceptance acknowledgment.
 type Accepted struct {
 	Id    string `json:"id"`
@@ -969,7 +990,10 @@ type AttemptJob struct {
 		Version     string                               `json:"version"`
 		VersionSpec string                               `json:"version_spec"`
 	} `json:"toolchain_bindings,omitempty"`
-	TrustTier string `json:"trust_tier"`
+
+	// TriggerContext Immutable, bounded trigger provenance metadata attached to jobs admitted by an EventTrigger or Schedule.
+	TriggerContext *TriggerContext `json:"trigger_context,omitempty"`
+	TrustTier      string          `json:"trust_tier"`
 }
 
 // AttemptJobHandoffMode defines model for AttemptJob.HandoffMode.
@@ -1221,6 +1245,54 @@ type RuntimeSecretDelivery string
 type Ticket struct {
 	ExpiresAt time.Time `json:"expires_at"`
 	Ticket    string    `json:"ticket"`
+}
+
+// TriggerContext Immutable, bounded trigger provenance metadata attached to jobs admitted by an EventTrigger or Schedule.
+type TriggerContext struct {
+	// Bindings Opt-in bindings controlling which immutable TriggerContext core fields and label keys chef-runner injects as CHEF_TRIGGER_* environment variables.
+	Bindings *TriggerContextBindings `json:"bindings,omitempty"`
+
+	// EventId Verified inbound webhook or outbox event identifier.
+	EventId *string `json:"event_id,omitempty"`
+
+	// EventType Canonical event type that matched the trigger or schedule.
+	EventType *string `json:"event_type,omitempty"`
+
+	// HopDepth Bounded trigger hop depth for loop prevention.
+	HopDepth *int `json:"hop_depth,omitempty"`
+
+	// Label Optional event label string.
+	Label *string `json:"label,omitempty"`
+
+	// Labels Bounded key/value labels extracted from the triggering event or schedule fire.
+	Labels *map[string]string `json:"labels,omitempty"`
+
+	// RawSource Verified raw webhook source identifier, when applicable.
+	RawSource *string `json:"raw_source,omitempty"`
+
+	// ScheduleId Schedule identifier when admitted by a schedule fire.
+	ScheduleId *string `json:"schedule_id,omitempty"`
+
+	// Source Control-plane trigger source that admitted the job.
+	Source TriggerContextSource `json:"source"`
+
+	// Subject Event subject or schedule name.
+	Subject *string `json:"subject,omitempty"`
+
+	// TriggerId EventTrigger identifier when admitted by an event trigger.
+	TriggerId *string `json:"trigger_id,omitempty"`
+}
+
+// TriggerContextSource Control-plane trigger source that admitted the job.
+type TriggerContextSource string
+
+// TriggerContextBindings Opt-in bindings controlling which immutable TriggerContext core fields and label keys chef-runner injects as CHEF_TRIGGER_* environment variables.
+type TriggerContextBindings struct {
+	// AllowedLabels Allowlisted label keys from trigger_context.labels projected as CHEF_TRIGGER_LABEL_<KEY> environment variables.
+	AllowedLabels *[]string `json:"allowed_labels,omitempty"`
+
+	// ExposeCoreFields When true, injects core CHEF_TRIGGER_* metadata environment variables.
+	ExposeCoreFields *bool `json:"expose_core_fields,omitempty"`
 }
 
 // UpstreamArtifactDownload One matched upstream artifact with a short-lived read-only presigned GET URL and optional stored SHA-256 digest.

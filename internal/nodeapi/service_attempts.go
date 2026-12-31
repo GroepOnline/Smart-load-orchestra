@@ -224,6 +224,7 @@ func (s *attemptQueryService) GetAttemptJob(ctx context.Context, sysID, attemptI
 		DependsOn:             job.DependsOn,
 		Impact:                *job.Impact,
 		ToolchainBindings:     bindings,
+		TriggerContext:        job.TriggerContext.Clone(),
 	}, nil
 }
 

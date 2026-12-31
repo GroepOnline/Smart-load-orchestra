@@ -282,7 +282,7 @@ func (e *LogExporter) run() {
 		if err != nil {
 			continue
 		}
-		postJSON(e.ctx, e.timeout, e.client, e.endpoint, e.headers, payload)
+		_, _ = postJSON(e.ctx, e.timeout, e.client, e.endpoint, e.headers, payload)
 	}
 }
 
