@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
 // ReapExpiredLeases runs the durable failover boundary for every configured
@@ -75,25 +76,70 @@ func (s *reconciliationService) reapExpiredBudgetReservations(ctx context.Contex
 			passErr = errors.Join(passErr, fmt.Errorf("nodeapi: scan budgets for reaper: %w", err))
 			break
 		}
-		for _, raw := range items {
-			var budget domain.Budget
-			if err := json.Unmarshal(raw, &budget); err != nil {
-				passErr = errors.Join(passErr, fmt.Errorf("nodeapi: decode budget for reaper: %w", err))
-				continue
-			}
-			released, err := s.svc.deps.Store.ReapExpiredReservations(ctx, budget.ID, s.svc.cfg.ReaperBatchSize, s.svc.cfg.WritePin)
-			if err != nil {
-				passErr = errors.Join(passErr, fmt.Errorf("nodeapi: reap budget %q: %w", budget.ID, err))
-				continue
-			}
-			total += released
-		}
+		pageTotal, pageErr := s.reapExpiredBudgetPage(ctx, items)
+		total += pageTotal
+		passErr = errors.Join(passErr, pageErr)
 		if next == "" {
 			break
 		}
 		cursor = next
 	}
 	return total, passErr
+}
+
+func (s *reconciliationService) reapExpiredBudgetPage(ctx context.Context, items []json.RawMessage) (int64, error) {
+	var (
+		total   int64
+		pageErr error
+	)
+	budgetIDs := make([]string, 0, len(items))
+	for _, raw := range items {
+		var budget domain.Budget
+		if err := json.Unmarshal(raw, &budget); err != nil {
+			pageErr = errors.Join(pageErr, fmt.Errorf("nodeapi: decode budget for reaper: %w", err))
+			continue
+		}
+		budgetIDs = append(budgetIDs, budget.ID)
+	}
+	expiredIDs, probeErr := s.svc.deps.Store.FilterBudgetsWithExpiredReservations(ctx, budgetIDs)
+	if probeErr != nil {
+		pageErr = errors.Join(pageErr, wrapBudgetProbeErrors(probeErr))
+	}
+	for _, budgetID := range expiredIDs {
+		released, err := s.svc.deps.Store.ReapExpiredReservations(ctx, budgetID, s.svc.cfg.ReaperBatchSize, s.svc.cfg.WritePin)
+		if err != nil {
+			pageErr = errors.Join(pageErr, fmt.Errorf("nodeapi: reap budget %q: %w", budgetID, err))
+			continue
+		}
+		total += released
+	}
+	return total, pageErr
+}
+
+func wrapBudgetProbeErrors(err error) error {
+	if err == nil {
+		return nil
+	}
+	var wrapped error
+	var appendErr func(error)
+	appendErr = func(e error) {
+		if e == nil {
+			return
+		}
+		if joined, ok := e.(interface{ Unwrap() []error }); ok {
+			for _, sub := range joined.Unwrap() {
+				appendErr(sub)
+			}
+			return
+		}
+		if probeErr, ok := errors.AsType[*redisstore.BudgetExpiryProbeError](e); ok {
+			wrapped = errors.Join(wrapped, fmt.Errorf("nodeapi: reap budget %q: %w", probeErr.BudgetID, probeErr.Err))
+			return
+		}
+		wrapped = errors.Join(wrapped, fmt.Errorf("nodeapi: probe budgets for reaper: %w", e))
+	}
+	appendErr(err)
+	return wrapped
 }
 
 func (s *reconciliationService) releaseReapedAttemptBudgets(ctx context.Context, poolID string, reaped []string) error {
