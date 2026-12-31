@@ -28,6 +28,7 @@ type HTTPConfig struct {
 	Authenticator       auth.Authenticator
 	ControlHandler      http.Handler
 	TelemetryHandler    http.Handler
+	TelemetryRequestFn  RequestFunc
 	Scopes              authz.ScopePolicy
 	ResourceMetadataURL string
 	MaxRequestBytes     int64
@@ -37,14 +38,15 @@ type HTTPConfig struct {
 // HTTPHandler serves stateless Streamable HTTP POST /mcp with outer OAuth 2.1
 // + DPoP authentication and in-process dispatch to post-auth scoped handlers.
 type HTTPHandler struct {
-	server           *Server
-	authenticator    auth.Authenticator
-	controlHandler   http.Handler
-	telemetryHandler http.Handler
-	allControlScopes []string
-	resourceMetaURL  string
-	maxRequestBytes  int64
-	maxResponseBytes int64
+	server             *Server
+	authenticator      auth.Authenticator
+	controlHandler     http.Handler
+	telemetryHandler   http.Handler
+	telemetryRequestFn RequestFunc
+	allControlScopes   []string
+	resourceMetaURL    string
+	maxRequestBytes    int64
+	maxResponseBytes   int64
 }
 
 // NewHTTPHandler validates cfg and returns a stateless POST /mcp http.Handler.
@@ -67,14 +69,15 @@ func NewHTTPHandler(cfg HTTPConfig) (*HTTPHandler, error) {
 		maxResp = DefaultMaxResponseBytes
 	}
 	return &HTTPHandler{
-		server:           cfg.Server,
-		authenticator:    cfg.Authenticator,
-		controlHandler:   cfg.ControlHandler,
-		telemetryHandler: cfg.TelemetryHandler,
-		allControlScopes: collectAllScopes(cfg.Scopes),
-		resourceMetaURL:  strings.TrimSpace(cfg.ResourceMetadataURL),
-		maxRequestBytes:  maxReq,
-		maxResponseBytes: maxResp,
+		server:             cfg.Server,
+		authenticator:      cfg.Authenticator,
+		controlHandler:     cfg.ControlHandler,
+		telemetryHandler:   cfg.TelemetryHandler,
+		telemetryRequestFn: cfg.TelemetryRequestFn,
+		allControlScopes:   collectAllScopes(cfg.Scopes),
+		resourceMetaURL:    strings.TrimSpace(cfg.ResourceMetadataURL),
+		maxRequestBytes:    maxReq,
+		maxResponseBytes:   maxResp,
 	}, nil
 }
 
@@ -319,6 +322,9 @@ func (h *HTTPHandler) inProcessDispatch(principal *auth.Principal) RequestFunc {
 		targetHandler := h.controlHandler
 		if req.Plane == PlaneTelemetry {
 			if h.telemetryHandler == nil {
+				if h.telemetryRequestFn != nil {
+					return h.telemetryRequestFn(ctx, req)
+				}
 				return APIResponse{}, &toolFailureError{
 					Code:      errCodeTelemetryUnavailable,
 					Detail:    "telemetry plane is not mounted on this server",

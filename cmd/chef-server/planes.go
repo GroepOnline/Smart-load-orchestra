@@ -33,6 +33,13 @@ type nodeReaperConfig struct {
 	nodeReaperBatchSize int
 }
 
+type telemetryPlaneHandlers struct {
+	telemetry             http.Handler
+	telemetryScoped       http.Handler
+	telemetryMCPForwarder mcpadapter.RequestFunc
+	telemetryService      *telemetryapi.Service
+}
+
 type planeHandlers struct {
 	control                     http.Handler
 	controlScoped               http.Handler
@@ -41,8 +48,7 @@ type planeHandlers struct {
 	controlAudience             string
 	mcp                         http.Handler
 	node                        http.Handler
-	telemetry                   http.Handler
-	telemetryScoped             http.Handler
+	telemetryPlaneHandlers
 	protectedResource           *mcpadapter.ProtectedResourceMetadataHandler
 	lifecycleWebhook            http.Handler
 	denylist                    *auth.RevocationDenylist
@@ -63,7 +69,6 @@ type planeHandlers struct {
 	controlMaxPageLimit         int
 	nodeService                 *nodeapi.Service
 	nodeReaperConfig
-	telemetryService     *telemetryapi.Service
 	snapshotEntityStore  snapshot.EntityReader
 	snapshotSeqAllocator webhook.SequenceAllocator
 	snapshotEmitter      *webhook.SnapshotEmitter

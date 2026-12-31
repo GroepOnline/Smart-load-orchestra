@@ -318,6 +318,12 @@ func PoolBacklogWakePoolsKey() string {
 	return "{tenant:ctl-pool}:idx:backlog:wake"
 }
 
+// PoolBacklogWakeChannel returns the Valkey Pub/Sub channel used to notify the
+// control-plane backlog dispatcher immediately when node capacity opens.
+func PoolBacklogWakeChannel() string {
+	return "{tenant:ctl-pool}:ch:backlog:wake"
+}
+
 // BudgetSettledKey is the {bud:<bid>}:settled hash making settles idempotent.
 func BudgetSettledKey(budgetID string) (string, error) {
 	base, err := BudgetBase(budgetID)

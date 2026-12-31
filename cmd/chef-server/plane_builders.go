@@ -16,6 +16,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -306,7 +307,7 @@ func applyNodePlaneRuntime(handlers *planeHandlers, runtime nodePlaneRuntime) {
 
 func initValkeyRevocationMirror(
 	ctx context.Context,
-	controlConfig string,
+	cfg controlPlaneFile,
 	pin redisstore.SlotClientProvider,
 	denylist *auth.RevocationDenylist,
 	metrics *auth.RevocationMetrics,
@@ -315,15 +316,7 @@ func initValkeyRevocationMirror(
 	if pin == nil {
 		return nil, nil, nil
 	}
-	cfg, err := loadControlPlaneFile(controlConfig)
-	if err != nil {
-		return nil, nil, err
-	}
-	writePin := redisstore.Pin{
-		Local:    cfg.WaitAOF.Local,
-		Replicas: cfg.WaitAOF.Replicas,
-		Timeout:  time.Duration(cfg.WaitAOF.TimeoutMS) * time.Millisecond,
-	}
+	writePin := redisstore.Pin{Local: cfg.WaitAOF.Local, Replicas: cfg.WaitAOF.Replicas, Timeout: time.Duration(cfg.WaitAOF.TimeoutMS) * time.Millisecond}
 	store, err := authstore.NewValkeyRevocationStore(authstore.ValkeyRevocationConfig{
 		Slots:      pin,
 		WritePin:   writePin,
@@ -371,21 +364,21 @@ func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, contr
 	if schemaDir == "" {
 		schemaDir = "schemas"
 	}
+	cfg, err := loadControlPlaneFile(controlConfig)
+	if err != nil {
+		return planeHandlers{}, err
+	}
 	var contract offlineContract
 	if len(contracts) > 0 {
 		contract = contracts[0]
-		cfg, err := loadControlPlaneFile(controlConfig)
-		if err != nil {
-			return planeHandlers{}, err
-		}
 		if err := cfg.Retention.ValidateAgainstAcceptTTL(contract.AcceptTTLMS); err != nil {
 			return planeHandlers{}, err
 		}
 	}
-	if err := initSharedPlaneStores(&handlers, controlConfig, pin); err != nil {
+	if err := initSharedPlaneStores(&handlers, cfg, pin, slices.Contains(planes, domain.Control)); err != nil {
 		return planeHandlers{}, err
 	}
-	revocationStore, revocationSyncer, err := initValkeyRevocationMirror(ctx, controlConfig, pin, denylist, revocationMetrics, logger)
+	revocationStore, revocationSyncer, err := initValkeyRevocationMirror(ctx, cfg, pin, denylist, revocationMetrics, logger)
 	if err != nil {
 		return planeHandlers{}, err
 	}
@@ -402,6 +395,13 @@ func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, contr
 		if err := attachPlaneHandler(ctx, &handlers, plane, controlConfig, schemaDir, pin, logger, bootstrapWrite, contracts); err != nil {
 			return planeHandlers{}, err
 		}
+	}
+	if handlers.controlScoped != nil && handlers.telemetryScoped == nil && handlers.telemetryMCPForwarder == nil {
+		fwd, err := mcpadapter.NewRemoteTelemetryRequestFuncFromEnv(mcpadapter.RemoteTelemetryEnvConfig{EndpointURL: cfg.TelemetryPlaneURL, TimeoutMS: cfg.TelemetryPlaneTimeoutMS, Component: "server", Version: version})
+		if err != nil {
+			return planeHandlers{}, err
+		}
+		handlers.telemetryMCPForwarder = fwd
 	}
 	if err := attachControlMCPHandler(&handlers); err != nil {
 		return planeHandlers{}, err
@@ -423,6 +423,7 @@ func attachControlMCPHandler(handlers *planeHandlers) error {
 		Authenticator:       handlers.controlMCPAuth,
 		ControlHandler:      handlers.controlScoped,
 		TelemetryHandler:    handlers.telemetryScoped,
+		TelemetryRequestFn:  handlers.telemetryMCPForwarder,
 		Scopes:              handlers.controlScopes,
 		ResourceMetadataURL: mcpadapter.MCPResourceMetadataURL(handlers.controlAudience),
 	})
@@ -447,6 +448,7 @@ func attachPlaneHandler(ctx context.Context, handlers *planeHandlers, plane, con
 			return fmt.Errorf("node plane requires the offline contract")
 		}
 		nodeOpts := dpopOpts
+		nodeOpts.onPoolWake = redisstore.NewPoolCapacityWakeFunc(pin, systemClock{}, logger)
 		if handlers.controlService != nil {
 			nodeOpts.onPoolWake = handlers.controlService.NotifyPoolBacklogWake
 		}

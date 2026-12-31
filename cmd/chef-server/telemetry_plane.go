@@ -99,7 +99,7 @@ func buildTelemetryPlaneRuntimeWithControl(configPath string, pin redisstore.Slo
 		_ = authResolver.Close()
 		return telemetryPlaneRuntime{}, err
 	}
-	handler, closer, err := wrapTelemetryPlaneHandler(svc, authenticator, cfg, outbox, authResolver, controlsvc.NewWebhookEventTriggerEvaluator(controlSvc))
+	handler, closer, err := wrapTelemetryPlaneHandler(svc, authenticator, cfg, outbox, authResolver, nil)
 	if err != nil {
 		return telemetryPlaneRuntime{}, err
 	}
@@ -190,14 +190,13 @@ func buildSpoorEventIngest(cfg controlPlaneFile, outbox domain.EventOutbox, trig
 		return nil, fmt.Errorf("telemetry plane: invalid ingest signing secret: %w", err)
 	}
 	ingestTenantID := strings.TrimSpace(os.Getenv("CHEF_SPOOR_INGEST_TENANT_ID"))
-	var boundTriggerEval webhook.EventTriggerEvaluator
-	if ingestTenantID != "" {
-		boundTriggerEval = triggerEval
+	if ingestTenantID == "" {
+		triggerEval = nil
 	}
 	return webhook.NewIngestHandler(webhook.IngestConfig{
 		Outbox:           outbox,
 		EventShardCount:  cfg.EventShardCount,
-		TriggerEvaluator: boundTriggerEval,
+		TriggerEvaluator: triggerEval,
 		DefaultTenantID:  ingestTenantID,
 		Verifier:         verifier,
 		MaxBodyBytes:     cfg.WAF.MaxBodyBytes,
