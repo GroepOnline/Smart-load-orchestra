@@ -20,7 +20,7 @@ func TestLedgerRetentionConfigValidation(t *testing.T) {
 	if err := env.store.SetLedgerRetention(LedgerRetentionConfig{MaxEntries: -1}); !errors.Is(err, ErrBadInput) {
 		t.Fatalf("Store.SetLedgerRetention err=%v, want ErrBadInput", err)
 	}
-	entities, err := NewEntityStore(NewStandalonePin(newClient(t, env.fake.addr)), env.clock, Pin{})
+	entities, err := NewEntityStore(NewStandalonePin(newClient(t, env.fake.Addr)), env.clock, Pin{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,14 +70,14 @@ func TestBudgetSettleIndexesAndPrunesWithIdempotencyWindow(t *testing.T) {
 		}
 		env.clock.Advance(2 * time.Second)
 	}
-	if got := len(env.fake.zsets[idxKey]); got != 4 {
+	if got := len(env.fake.ZSets[idxKey]); got != 4 {
 		t.Fatalf("settled_idx len=%d, want 4 (protected by idempotency window)", got)
 	}
-	if got := len(env.fake.db[settledKey]); got != 4 {
+	if got := len(env.fake.DB[settledKey]); got != 4 {
 		t.Fatalf("settled hash len=%d, want 4", got)
 	}
 	wantFirstMember := fmt.Sprintf("%016d:r1", t0)
-	if score, ok := env.fake.zsets[idxKey][wantFirstMember]; !ok || score != 0 {
+	if score, ok := env.fake.ZSets[idxKey][wantFirstMember]; !ok || score != 0 {
 		t.Fatalf("missing or bad score for %q: ok=%v score=%d", wantFirstMember, ok, score)
 	}
 
@@ -86,7 +86,7 @@ func TestBudgetSettleIndexesAndPrunesWithIdempotencyWindow(t *testing.T) {
 	if err != nil || applied || spent != 40 {
 		t.Fatalf("replay r1: applied=%v spent=%d err=%v, want false/40/nil", applied, spent, err)
 	}
-	if got := len(env.fake.zsets[idxKey]); got != 4 {
+	if got := len(env.fake.ZSets[idxKey]); got != 4 {
 		t.Fatalf("settled_idx len after replay=%d, want 4", got)
 	}
 
@@ -96,19 +96,19 @@ func TestBudgetSettleIndexesAndPrunesWithIdempotencyWindow(t *testing.T) {
 	if !applied || spent != 50 {
 		t.Fatalf("r5: applied=%v spent=%d, want true/50", applied, spent)
 	}
-	if got := len(env.fake.zsets[idxKey]); got != 3 {
+	if got := len(env.fake.ZSets[idxKey]); got != 3 {
 		t.Fatalf("settled_idx len after prune=%d, want 3", got)
 	}
-	if got := len(env.fake.db[settledKey]); got != 3 {
+	if got := len(env.fake.DB[settledKey]); got != 3 {
 		t.Fatalf("settled hash len after prune=%d, want 3", got)
 	}
 	for _, pruned := range []string{"r1", "r2"} {
-		if _, ok := env.fake.db[settledKey][pruned]; ok {
+		if _, ok := env.fake.DB[settledKey][pruned]; ok {
 			t.Fatalf("expected %s to be pruned from settled hash", pruned)
 		}
 	}
 	for _, kept := range []string{"r3", "r4", "r5"} {
-		if _, ok := env.fake.db[settledKey][kept]; !ok {
+		if _, ok := env.fake.DB[settledKey][kept]; !ok {
 			t.Fatalf("expected %s to remain in settled hash", kept)
 		}
 	}
@@ -145,7 +145,7 @@ func TestBudgetSettlePruningIsBoundedPerWrite(t *testing.T) {
 		}
 		env.clock.Advance(10 * time.Millisecond)
 	}
-	if got := len(env.fake.zsets[idxKey]); got != 75 {
+	if got := len(env.fake.ZSets[idxKey]); got != 75 {
 		t.Fatalf("accumulated idx len=%d, want 75", got)
 	}
 
@@ -158,10 +158,10 @@ func TestBudgetSettlePruningIsBoundedPerWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 75 + 1 - 64 = 12 entries remaining after bounded batch of 64.
-	if got := len(env.fake.zsets[idxKey]); got != 12 {
+	if got := len(env.fake.ZSets[idxKey]); got != 12 {
 		t.Fatalf("idx len after first bounded prune=%d, want 12", got)
 	}
-	if got := len(env.fake.db[settledKey]); got != 12 {
+	if got := len(env.fake.DB[settledKey]); got != 12 {
 		t.Fatalf("settled hash len after first bounded prune=%d, want 12", got)
 	}
 
@@ -173,10 +173,10 @@ func TestBudgetSettlePruningIsBoundedPerWrite(t *testing.T) {
 	if _, _, err := env.entities.SettleBudget(ctx, "b2", "r_trigger_2", 1); err != nil {
 		t.Fatal(err)
 	}
-	if got := len(env.fake.zsets[idxKey]); got != 5 {
+	if got := len(env.fake.ZSets[idxKey]); got != 5 {
 		t.Fatalf("idx len after second prune=%d, want 5", got)
 	}
-	if got := len(env.fake.db[settledKey]); got != 5 {
+	if got := len(env.fake.DB[settledKey]); got != 5 {
 		t.Fatalf("settled hash len after second prune=%d, want 5", got)
 	}
 }
@@ -185,7 +185,7 @@ func TestEntityStoreSettleBudgetPopulatesIndexAndPrunes(t *testing.T) {
 	env := newEnv(t, nil)
 	ctx := context.Background()
 	env.seedBudget(t, "b3", 1000)
-	entities, err := NewEntityStore(NewStandalonePin(newClient(t, env.fake.addr)), env.clock, Pin{})
+	entities, err := NewEntityStore(NewStandalonePin(newClient(t, env.fake.Addr)), env.clock, Pin{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,13 +208,13 @@ func TestEntityStoreSettleBudgetPopulatesIndexAndPrunes(t *testing.T) {
 		}
 		env.clock.Advance(15 * time.Second)
 	}
-	if got := len(env.fake.zsets[idxKey]); got != 2 {
+	if got := len(env.fake.ZSets[idxKey]); got != 2 {
 		t.Fatalf("idx len=%d, want 2", got)
 	}
-	if got := len(env.fake.db[settledKey]); got != 2 {
+	if got := len(env.fake.DB[settledKey]); got != 2 {
 		t.Fatalf("settled len=%d, want 2", got)
 	}
-	if _, ok := env.fake.db[settledKey]["e1"]; ok {
+	if _, ok := env.fake.DB[settledKey]["e1"]; ok {
 		t.Fatalf("expected e1 to be pruned")
 	}
 }
@@ -223,7 +223,7 @@ func TestSetLedgerRetentionConcurrentSettle(t *testing.T) {
 	env := newEnv(t, nil)
 	ctx := context.Background()
 	env.seedBudget(t, "b_race", 100000)
-	entities, err := NewEntityStore(NewStandalonePin(newClient(t, env.fake.addr)), env.clock, Pin{})
+	entities, err := NewEntityStore(NewStandalonePin(newClient(t, env.fake.Addr)), env.clock, Pin{})
 	if err != nil {
 		t.Fatal(err)
 	}

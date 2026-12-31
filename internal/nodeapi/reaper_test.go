@@ -61,9 +61,9 @@ func seedReaperOfferWithBudget(t *testing.T, env *nodeTestEnv, poolID, sysID, bu
 	if err != nil {
 		t.Fatalf("PoolSystemOffersKey: %v", err)
 	}
-	env.fake.mu.Lock()
-	env.fake.zset(offersKey)[attemptID] = env.clock.Now().UnixMilli()
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	env.fake.ZSet(offersKey)[attemptID] = env.clock.Now().UnixMilli()
+	env.fake.Mu.Unlock()
 	return attemptID, jobID
 }
 
@@ -73,9 +73,9 @@ func offerPresentInZSet(t *testing.T, env *nodeTestEnv, poolID, sysID, attemptID
 	if err != nil {
 		t.Fatalf("PoolSystemOffersKey: %v", err)
 	}
-	env.fake.mu.Lock()
-	defer env.fake.mu.Unlock()
-	_, ok := env.fake.zsets[offersKey][attemptID]
+	env.fake.Mu.Lock()
+	defer env.fake.Mu.Unlock()
+	_, ok := env.fake.ZSets[offersKey][attemptID]
 	return ok
 }
 
@@ -99,9 +99,9 @@ func TestReleaseReapedAttemptBudgetsContinuesAfterReadAttemptError(t *testing.T)
 	if err != nil {
 		t.Fatalf("PoolAttemptKey: %v", err)
 	}
-	env.fake.mu.Lock()
-	env.fake.hash(att1Key)["cancel_requested"] = "invalid"
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	env.fake.Hash(att1Key)["cancel_requested"] = "invalid"
+	env.fake.Mu.Unlock()
 
 	err = env.svc.releaseReapedAttemptBudgets(ctx, poolID, []string{attempt1, attempt2})
 	if err == nil {
@@ -120,9 +120,9 @@ func TestReleaseReapedAttemptBudgetsContinuesAfterReadAttemptError(t *testing.T)
 		t.Fatalf("attempt2 %s offer was not pruned from runner ZSET", attempt2)
 	}
 	budgetKey := "{bud:" + budgetID + "}"
-	env.fake.mu.Lock()
-	reserved := env.fake.db[budgetKey]["reserved"]
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	reserved := env.fake.DB[budgetKey]["reserved"]
+	env.fake.Mu.Unlock()
 	if reserved != "1" {
 		t.Fatalf("budget reserved=%q, want 1 (attempt2 released, attempt1 unread)", reserved)
 	}
@@ -147,9 +147,9 @@ func TestReleaseReapedAttemptBudgetsContinuesAfterBudgetReleaseError(t *testing.
 	if err != nil {
 		t.Fatalf("PoolAttemptKey: %v", err)
 	}
-	env.fake.mu.Lock()
-	delete(env.fake.hash(att1Key), "budget_id")
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	delete(env.fake.Hash(att1Key), "budget_id")
+	env.fake.Mu.Unlock()
 
 	attempt2, _ := seedReaperOfferWithBudget(t, env, poolID, sysID, budgetID)
 
@@ -178,9 +178,9 @@ func TestReleaseReapedAttemptBudgetsContinuesAfterBudgetReleaseError(t *testing.
 		t.Fatalf("revoked=%v, want [%s %s]", broker.revoked, attempt1, attempt2)
 	}
 	budgetKey := "{bud:" + budgetID + "}"
-	env.fake.mu.Lock()
-	reserved := env.fake.db[budgetKey]["reserved"]
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	reserved := env.fake.DB[budgetKey]["reserved"]
+	env.fake.Mu.Unlock()
 	if reserved != "0" {
 		t.Fatalf("budget reserved=%q, want 0 after attempt2 budget release", reserved)
 	}
@@ -233,9 +233,9 @@ func TestReapExpiredLeasesIsolatesPoolAndBudgetFailures(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		env.fake.mu.Lock()
-		env.fake.hash(att1Key)["cancel_requested"] = "corrupt"
-		env.fake.mu.Unlock()
+		env.fake.Mu.Lock()
+		env.fake.Hash(att1Key)["cancel_requested"] = "corrupt"
+		env.fake.Mu.Unlock()
 
 		// Create a healthy budget with an expired reservation.
 		healthyBudgetID := env.id(t, domain.KindBudget)
@@ -312,9 +312,9 @@ func TestReapExpiredLeasesIsolatesPoolAndBudgetFailures(t *testing.T) {
 			t.Fatalf("revoked=%v, want both %s and %s", broker.revoked, attempt1, attempt2)
 		}
 		budgetKey := "{bud:" + healthyBudgetID + "}"
-		env.fake.mu.Lock()
-		reserved := env.fake.db[budgetKey]["reserved"]
-		env.fake.mu.Unlock()
+		env.fake.Mu.Lock()
+		reserved := env.fake.DB[budgetKey]["reserved"]
+		env.fake.Mu.Unlock()
 		if reserved != "0" {
 			t.Fatalf("healthy budget reserved=%q, want 0", reserved)
 		}

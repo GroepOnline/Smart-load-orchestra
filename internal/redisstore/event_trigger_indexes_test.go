@@ -162,10 +162,10 @@ func TestEventTriggerEnabledIndexPrune(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env.fake.mu.Lock()
-	env.fake.zset(idxKey)[disabledID] = 0
-	env.fake.zset(idxKey)[missingID] = 0
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	env.fake.ZSet(idxKey)[disabledID] = 0
+	env.fake.ZSet(idxKey)[missingID] = 0
+	env.fake.Mu.Unlock()
 
 	if err := env.entities.PruneEnabledEventTriggerIDs(ctx, domain.EventTriggerSourceWebhook, "tenant-a", liveID, disabledID, missingID); err != nil {
 		t.Fatalf("PruneEnabledEventTriggerIDs: %v", err)
@@ -191,9 +191,9 @@ func TestBackfillEventTriggerIndexesIdempotent(t *testing.T) {
 
 	// Wipe secondary index to simulate pre-existing legacy data before backfill.
 	idxKey, _ := EventTriggerEnabledIndexKey(domain.EventTriggerSourceWebhook, "tenant-a")
-	env.fake.mu.Lock()
-	delete(env.fake.zsets, idxKey)
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	delete(env.fake.ZSets, idxKey)
+	env.fake.Mu.Unlock()
 
 	done, err := env.entities.EventTriggerEnabledIndexBackfillCompleted(ctx)
 	if err != nil || done {
@@ -225,9 +225,9 @@ func TestBackfillEventTriggerIndexesIdempotent(t *testing.T) {
 	}
 
 	// Malformed completion marker fails closed with ErrBadInput.
-	env.fake.mu.Lock()
-	env.fake.hash(EventTriggerEnabledIndexBackfillCompleteKey())["__str__"] = "corrupt"
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	env.fake.Hash(EventTriggerEnabledIndexBackfillCompleteKey())["__str__"] = "corrupt"
+	env.fake.Mu.Unlock()
 	if _, err := env.entities.BackfillEventTriggerIndexes(ctx, 10); !errors.Is(err, ErrBadInput) {
 		t.Fatalf("malformed marker err=%v, want ErrBadInput", err)
 	}
@@ -298,9 +298,9 @@ func TestEventTriggerEnabledIndexValidationAndErrorPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env.fake.mu.Lock()
-	env.fake.hash(entKey)["payload"] = "{corrupt"
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	env.fake.Hash(entKey)["payload"] = "{corrupt"
+	env.fake.Mu.Unlock()
 	if rev, err := env.entities.Save(ctx, domain.KindEventTrigger, livePayload, 1); err != nil || rev != 2 {
 		t.Fatalf("Save after corrupt payload rev=%d err=%v, want rev=2 nil", rev, err)
 	}
@@ -348,9 +348,9 @@ func TestBackfillEventTriggerIndexesEdgeAndRetryCases(t *testing.T) {
 		t.Fatalf("Create(corruptID): %v", err)
 	}
 	corruptKey, _ := EntitySlotKey(domain.KindEventTrigger, corruptID)
-	env.fake.mu.Lock()
-	env.fake.hash(corruptKey)["payload"] = "{corrupt"
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	env.fake.Hash(corruptKey)["payload"] = "{corrupt"
+	env.fake.Mu.Unlock()
 	indexed, skipped, err = env.entities.backfillOneEventTriggerIndexEntry(ctx, corruptRaw)
 	if err != nil || indexed || !skipped {
 		t.Fatalf("corrupt stored payload backfill = (%v,%v,%v), want (false,true,nil)", indexed, skipped, err)
@@ -364,9 +364,9 @@ func TestBackfillEventTriggerIndexesEdgeAndRetryCases(t *testing.T) {
 		t.Fatalf("Create(retryID): %v", err)
 	}
 	newIdxKey, _ := EventTriggerEnabledIndexKey(domain.EventTriggerSourceInternalEvent, "tenant-new")
-	env.fake.mu.Lock()
-	delete(env.fake.zsets, newIdxKey)
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	delete(env.fake.ZSets, newIdxKey)
+	env.fake.Mu.Unlock()
 
 	indexed, skipped, err = env.entities.backfillOneEventTriggerIndexEntry(ctx, staleRaw)
 	if err != nil || !indexed || skipped {

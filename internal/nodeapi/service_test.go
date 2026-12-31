@@ -64,7 +64,7 @@ func TestBudgetSettlementRejectsMissingUsage(t *testing.T) {
 func newNodeTestEnv(t testing.TB) *nodeTestEnv {
 	t.Helper()
 	base := newControlTestEnv(t, 16)
-	pin := redisstore.NewStandalonePin(newClient(t, base.fake.addr))
+	pin := redisstore.NewStandalonePin(newClient(t, base.fake.Addr))
 	store, err := redisstore.NewStore(pin, base.clock)
 	if err != nil {
 		t.Fatal(err)

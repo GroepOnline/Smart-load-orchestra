@@ -23,12 +23,12 @@ func TestStandalonePinNOSCRIPTReload(t *testing.T) {
 	if _, _, err := env.claimWithTTL(ctx, "p1", "s1", "a1", time.Second, "", Pin{}); err != nil {
 		t.Fatal(err)
 	}
-	env.fake.mu.Lock()
-	before := env.fake.loads[ClaimAttempt.SHA]
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	before := env.fake.Loads[ClaimAttempt.SHA]
+	env.fake.Mu.Unlock()
 
 	// SCRIPT FLUSH wipes the script cache; the pin must reload and retry once.
-	client := newClient(t, env.fake.addr)
+	client := newClient(t, env.fake.Addr)
 	if err := client.ScriptFlush(ctx).Err(); err != nil {
 		t.Fatal(err)
 	}
@@ -36,9 +36,9 @@ func TestStandalonePinNOSCRIPTReload(t *testing.T) {
 	if _, _, err := env.claimWithTTL(ctx, "p1", "s1", "a2", time.Second, "", Pin{}); err != nil {
 		t.Fatalf("claim after flush: %v", err)
 	}
-	env.fake.mu.Lock()
-	after := env.fake.loads[ClaimAttempt.SHA]
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	after := env.fake.Loads[ClaimAttempt.SHA]
+	env.fake.Mu.Unlock()
 	if after != before+1 {
 		t.Fatalf("script loads=%d, want %d (one reload)", after, before+1)
 	}
@@ -50,12 +50,12 @@ func TestStandalonePinNOSCRIPTPropagates(t *testing.T) {
 	env.seedSystem(t, "p1", "s1", "online")
 	env.seedAttempt(t, "p1", "a1", "offered", "cd")
 
-	env.fake.mu.Lock()
-	env.fake.dropLoads = true
-	for sha := range env.fake.scripts {
-		delete(env.fake.scripts, sha)
+	env.fake.Mu.Lock()
+	env.fake.DropLoads = true
+	for sha := range env.fake.Scripts {
+		delete(env.fake.Scripts, sha)
 	}
-	env.fake.mu.Unlock()
+	env.fake.Mu.Unlock()
 
 	_, _, err := env.claimWithTTL(ctx, "p1", "s1", "a1", time.Second, "", Pin{})
 	if err == nil || !strings.Contains(err.Error(), "NOSCRIPT") {
@@ -70,11 +70,11 @@ func TestStandalonePinWaitAOF(t *testing.T) {
 	env.seedAttempt(t, "p1", "a1", "offered", "cd")
 
 	t.Run("acked", func(t *testing.T) {
-		env.fake.mu.Lock()
-		env.fake.waitAOF = func(local, replicas int, timeout int64) []int64 {
+		env.fake.Mu.Lock()
+		env.fake.WaitAOF = func(local, replicas int, timeout int64) []int64 {
 			return []int64{int64(local), int64(replicas)}
 		}
-		env.fake.mu.Unlock()
+		env.fake.Mu.Unlock()
 		_, _, err := env.claimWithTTL(ctx, "p1", "s1", "a1", time.Second, "",
 			Pin{Local: 1, Replicas: 0, Timeout: time.Second})
 		if err != nil {
@@ -83,9 +83,9 @@ func TestStandalonePinWaitAOF(t *testing.T) {
 	})
 
 	t.Run("shortfall", func(t *testing.T) {
-		env.fake.mu.Lock()
-		env.fake.waitAOF = func(_, _ int, _ int64) []int64 { return []int64{0, 0} }
-		env.fake.mu.Unlock()
+		env.fake.Mu.Lock()
+		env.fake.WaitAOF = func(_, _ int, _ int64) []int64 { return []int64{0, 0} }
+		env.fake.Mu.Unlock()
 		env.seedAttempt(t, "p1", "a2", "offered", "cd")
 		_, _, err := env.claimWithTTL(ctx, "p1", "s1", "a2", time.Second, "",
 			Pin{Local: 1, Timeout: time.Second})
@@ -95,10 +95,10 @@ func TestStandalonePinWaitAOF(t *testing.T) {
 	})
 
 	t.Run("error", func(t *testing.T) {
-		env.fake.mu.Lock()
-		env.fake.failWaitAOF = true
-		env.fake.waitAOF = nil
-		env.fake.mu.Unlock()
+		env.fake.Mu.Lock()
+		env.fake.FailWaitAOF = true
+		env.fake.WaitAOF = nil
+		env.fake.Mu.Unlock()
 		env.seedAttempt(t, "p1", "a3", "offered", "cd")
 		_, _, err := env.claimWithTTL(ctx, "p1", "s1", "a3", time.Second, "",
 			Pin{Local: 1, Timeout: time.Second})
@@ -135,21 +135,21 @@ func TestPinRejectsUnmeetableLocalBeforeWrite(t *testing.T) {
 		env.seedSystem(t, "p1", "s1", "online")
 		env.seedAttempt(t, "p1", "a1", "offered", "cd")
 		writes := 0
-		env.fake.mu.Lock()
-		env.fake.onCommand = func(args []string) {
+		env.fake.Mu.Lock()
+		env.fake.OnCommand = func(args []string) {
 			switch strings.ToUpper(args[0]) {
 			case "EVALSHA", "EVAL", "WAITAOF":
 				writes++
 			}
 		}
-		env.fake.mu.Unlock()
+		env.fake.Mu.Unlock()
 		_, _, err := env.claimWithTTL(ctx, "p1", "s1", "a1", time.Second, "", pin)
 		if !errors.Is(err, ErrPinConfig) {
 			t.Fatalf("err=%v, want ErrPinConfig", err)
 		}
-		env.fake.mu.Lock()
+		env.fake.Mu.Lock()
 		n := writes
-		env.fake.mu.Unlock()
+		env.fake.Mu.Unlock()
 		if n != 0 {
 			t.Fatalf("%d script/WAITAOF commands reached the server", n)
 		}
@@ -174,11 +174,11 @@ func TestClusterPin(t *testing.T) {
 	f := newFakeServer(t)
 	ctx := context.Background()
 	cluster := redis.NewClusterClient(&redis.ClusterOptions{
-		Addrs: []string{f.addr},
+		Addrs: []string{f.Addr},
 		ClusterSlots: func(context.Context) ([]redis.ClusterSlot, error) {
 			return []redis.ClusterSlot{{
 				Start: 0, End: 16383,
-				Nodes: []redis.ClusterNode{{ID: "n1", Addr: f.addr}},
+				Nodes: []redis.ClusterNode{{ID: "n1", Addr: f.Addr}},
 			}}, nil
 		},
 	})
@@ -221,19 +221,19 @@ func TestPinsRejectMixedSlots(t *testing.T) {
 	t.Run("standalone", func(t *testing.T) {
 		env := newEnv(t, nil)
 		evals := 0
-		env.fake.mu.Lock()
-		env.fake.onCommand = func(args []string) {
+		env.fake.Mu.Lock()
+		env.fake.OnCommand = func(args []string) {
 			if strings.EqualFold(args[0], "EVALSHA") || strings.EqualFold(args[0], "EVAL") {
 				evals++
 			}
 		}
-		env.fake.mu.Unlock()
+		env.fake.Mu.Unlock()
 		_, err := env.store.pin.Run(ctx, ReapExpiredLeases, []string{a, b}, []any{int64(1)}, Pin{})
 		if !errors.Is(err, ErrKey) {
 			t.Fatalf("err=%v, want ErrKey", err)
 		}
-		env.fake.mu.Lock()
-		defer env.fake.mu.Unlock()
+		env.fake.Mu.Lock()
+		defer env.fake.Mu.Unlock()
 		if evals != 0 {
 			t.Fatalf("script reached the server %d times", evals)
 		}
@@ -263,11 +263,11 @@ func TestRangeByScoreContracts(t *testing.T) {
 	if _, err := pin.RangeByScore(ctx, leases, 1, 1); err == nil || !strings.Contains(err.Error(), "resolve master") {
 		t.Fatalf("cluster resolver err=%v", err)
 	}
-	env.fake.mu.Lock()
-	env.fake.zset(leases)["a"] = 5
-	env.fake.zset(leases)["b"] = 7
-	env.fake.zset(leases)["c"] = 9
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	env.fake.ZSet(leases)["a"] = 5
+	env.fake.ZSet(leases)["b"] = 7
+	env.fake.ZSet(leases)["c"] = 9
+	env.fake.Mu.Unlock()
 	got, err := env.store.pin.RangeByScore(ctx, leases, 8, 1)
 	if err != nil || len(got) != 1 || got[0] != "a" {
 		t.Fatalf("range=%v err=%v, want [a]", got, err)
@@ -350,25 +350,25 @@ func TestClusterPinRunRecoversFromMOVED(t *testing.T) {
 	seedEnv.seedSystem(t, "p1", "s1", "online")
 	seedEnv.seedAttempt(t, "p1", "a1", "offered", "cd")
 
-	oldSrv.mu.Lock()
-	oldSrv.commandError = func(args []string) *replyError {
+	oldSrv.Mu.Lock()
+	oldSrv.CommandError = func(args []string) *replyError {
 		if strings.EqualFold(args[0], "EVALSHA") {
-			return errReply("MOVED 1234 " + newSrv.addr)
+			return errReply("MOVED 1234 " + newSrv.Addr)
 		}
 		return nil
 	}
-	oldSrv.mu.Unlock()
+	oldSrv.Mu.Unlock()
 
 	var waitAOFSeen atomic.Int32
-	newSrv.mu.Lock()
-	newSrv.waitAOF = func(local, replicas int, _ int64) []int64 {
+	newSrv.Mu.Lock()
+	newSrv.WaitAOF = func(local, replicas int, _ int64) []int64 {
 		waitAOFSeen.Add(1)
 		return []int64{int64(local), int64(replicas)}
 	}
-	newSrv.mu.Unlock()
+	newSrv.Mu.Unlock()
 
-	oldClient := newClient(t, oldSrv.addr)
-	newClientTarget := newClient(t, newSrv.addr)
+	oldClient := newClient(t, oldSrv.Addr)
+	newClientTarget := newClient(t, newSrv.Addr)
 	resolver := &switchableResolver{master: oldClient}
 	var reloads atomic.Int32
 	pin := &ClusterPin{
@@ -411,9 +411,9 @@ func TestClusterPinRunRecoversFromASKOnSingleConnection(t *testing.T) {
 	seedEnv.seedAttempt(t, "p1", "a1", "offered", "cd")
 
 	// Flush scripts on destination so ASK also proves ASKING is re-sent after NOSCRIPT+SCRIPT LOAD.
-	dstSrv.mu.Lock()
-	delete(dstSrv.scripts, ClaimAttempt.SHA)
-	dstSrv.waitAOF = func(local, replicas int, _ int64) []int64 {
+	dstSrv.Mu.Lock()
+	delete(dstSrv.Scripts, ClaimAttempt.SHA)
+	dstSrv.WaitAOF = func(local, replicas int, _ int64) []int64 {
 		return []int64{int64(local), int64(replicas)}
 	}
 	type connCmd struct {
@@ -421,26 +421,26 @@ func TestClusterPinRunRecoversFromASKOnSingleConnection(t *testing.T) {
 		name   string
 	}
 	var trace []connCmd
-	dstSrv.onConnCommand = func(connID int, args []string) {
+	dstSrv.OnConnCommand = func(connID int, args []string) {
 		name := strings.ToUpper(args[0])
 		switch name {
 		case "ASKING", "EVALSHA", "SCRIPT", "WAITAOF":
 			trace = append(trace, connCmd{connID: connID, name: name})
 		}
 	}
-	dstSrv.mu.Unlock()
+	dstSrv.Mu.Unlock()
 
-	srcSrv.mu.Lock()
-	srcSrv.commandError = func(args []string) *replyError {
+	srcSrv.Mu.Lock()
+	srcSrv.CommandError = func(args []string) *replyError {
 		if strings.EqualFold(args[0], "EVALSHA") {
-			return errReply("ASK 1234 " + dstSrv.addr)
+			return errReply("ASK 1234 " + dstSrv.Addr)
 		}
 		return nil
 	}
-	srcSrv.mu.Unlock()
+	srcSrv.Mu.Unlock()
 
 	var reloads atomic.Int32
-	resolver := &switchableResolver{master: newClient(t, srcSrv.addr)}
+	resolver := &switchableResolver{master: newClient(t, srcSrv.Addr)}
 	pin := &ClusterPin{
 		resolver:       resolver,
 		reload:         func(context.Context) { reloads.Add(1) },
@@ -463,9 +463,9 @@ func TestClusterPinRunRecoversFromASKOnSingleConnection(t *testing.T) {
 		t.Fatalf("ASK unexpectedly mutated topology via ReloadState (%d calls)", reloads.Load())
 	}
 
-	dstSrv.mu.Lock()
+	dstSrv.Mu.Lock()
 	gotTrace := append([]connCmd(nil), trace...)
-	dstSrv.mu.Unlock()
+	dstSrv.Mu.Unlock()
 	wantNames := []string{"ASKING", "EVALSHA", "SCRIPT", "ASKING", "EVALSHA", "WAITAOF"}
 	if len(gotTrace) != len(wantNames) {
 		t.Fatalf("dst trace=%v, want %v", gotTrace, wantNames)
@@ -499,17 +499,17 @@ func TestClusterPinRunRecoversFromTransientAndDeadNodeErrors(t *testing.T) {
 			seedEnv.seedSystem(t, "p1", "s1", "online")
 			seedEnv.seedAttempt(t, "p1", "a1", "offered", "cd")
 
-			oldSrv.mu.Lock()
-			oldSrv.commandError = func(args []string) *replyError {
+			oldSrv.Mu.Lock()
+			oldSrv.CommandError = func(args []string) *replyError {
 				if strings.EqualFold(args[0], "EVALSHA") {
 					return errReply(tc.reply)
 				}
 				return nil
 			}
-			oldSrv.mu.Unlock()
+			oldSrv.Mu.Unlock()
 
-			resolver := &switchableResolver{master: newClient(t, oldSrv.addr)}
-			newClientTarget := newClient(t, newSrv.addr)
+			resolver := &switchableResolver{master: newClient(t, oldSrv.Addr)}
+			newClientTarget := newClient(t, newSrv.Addr)
 			var reloads atomic.Int32
 			pin := &ClusterPin{
 				resolver: resolver,
@@ -554,7 +554,7 @@ func TestClusterPinRunRecoversFromTransientAndDeadNodeErrors(t *testing.T) {
 			DialTimeout: 200 * time.Millisecond,
 		})
 		t.Cleanup(func() { _ = deadClient.Close() })
-		newClientTarget := newClient(t, newSrv.addr)
+		newClientTarget := newClient(t, newSrv.Addr)
 
 		resolver := &switchableResolver{master: deadClient}
 		var reloads atomic.Int32
@@ -587,17 +587,17 @@ func TestClusterPinRunBoundsRetriesAndDoesNotReexecuteAfterEvalSha(t *testing.T)
 	t.Run("bounded by maxRedirects", func(t *testing.T) {
 		srv := newFakeServer(t)
 		var evals atomic.Int32
-		srv.mu.Lock()
-		srv.commandError = func(args []string) *replyError {
+		srv.Mu.Lock()
+		srv.CommandError = func(args []string) *replyError {
 			if strings.EqualFold(args[0], "EVALSHA") {
 				evals.Add(1)
 				return errReply("TRYAGAIN slot migrating")
 			}
 			return nil
 		}
-		srv.mu.Unlock()
+		srv.Mu.Unlock()
 
-		client := redis.NewClient(&redis.Options{Addr: srv.addr, MaxRetries: -1})
+		client := redis.NewClient(&redis.Options{Addr: srv.Addr, MaxRetries: -1})
 		t.Cleanup(func() { _ = client.Close() })
 		pin := &ClusterPin{
 			resolver:       &switchableResolver{master: client},
@@ -623,17 +623,17 @@ func TestClusterPinRunBoundsRetriesAndDoesNotReexecuteAfterEvalSha(t *testing.T)
 		seedEnv.seedAttempt(t, "p1", "a1", "offered", "cd")
 
 		var evals atomic.Int32
-		srv.mu.Lock()
-		srv.onCommand = func(args []string) {
+		srv.Mu.Lock()
+		srv.OnCommand = func(args []string) {
 			if strings.EqualFold(args[0], "EVALSHA") {
 				evals.Add(1)
 			}
 		}
-		srv.waitAOF = func(_, _ int, _ int64) []int64 { return []int64{0, 0} }
-		srv.mu.Unlock()
+		srv.WaitAOF = func(_, _ int, _ int64) []int64 { return []int64{0, 0} }
+		srv.Mu.Unlock()
 
 		pin := &ClusterPin{
-			resolver: &switchableResolver{master: newClient(t, srv.addr)},
+			resolver: &switchableResolver{master: newClient(t, srv.Addr)},
 			reload:   func(context.Context) {},
 			backoff:  func(int) time.Duration { return 0 },
 		}
@@ -659,20 +659,20 @@ func TestClusterPinRunBoundsRetriesAndDoesNotReexecuteAfterEvalSha(t *testing.T)
 		seedEnv.seedAttempt(t, "p1", "a1", "offered", "cd")
 
 		var evals atomic.Int32
-		srv.mu.Lock()
-		srv.onCommand = func(args []string) {
+		srv.Mu.Lock()
+		srv.OnCommand = func(args []string) {
 			if strings.EqualFold(args[0], "EVALSHA") {
 				evals.Add(1)
 			}
 		}
-		srv.dropOnCommand = func(args []string) bool {
+		srv.DropOnCommand = func(args []string) bool {
 			return strings.EqualFold(args[0], "WAITAOF")
 		}
-		srv.mu.Unlock()
+		srv.Mu.Unlock()
 
 		var reloads atomic.Int32
 		pin := &ClusterPin{
-			resolver: &switchableResolver{master: newClient(t, srv.addr)},
+			resolver: &switchableResolver{master: newClient(t, srv.Addr)},
 			reload:   func(context.Context) { reloads.Add(1) },
 			backoff:  func(int) time.Duration { return 0 },
 		}
@@ -696,18 +696,18 @@ func TestClusterPinRunBoundsRetriesAndDoesNotReexecuteAfterEvalSha(t *testing.T)
 	t.Run("mid-flight evalsha EOF does not re-execute script", func(t *testing.T) {
 		srv := newFakeServer(t)
 		var evals atomic.Int32
-		srv.mu.Lock()
-		srv.onCommand = func(args []string) {
+		srv.Mu.Lock()
+		srv.OnCommand = func(args []string) {
 			if strings.EqualFold(args[0], "EVALSHA") {
 				evals.Add(1)
 			}
 		}
-		srv.dropOnCommand = func(args []string) bool {
+		srv.DropOnCommand = func(args []string) bool {
 			return strings.EqualFold(args[0], "EVALSHA")
 		}
-		srv.mu.Unlock()
+		srv.Mu.Unlock()
 
-		client := redis.NewClient(&redis.Options{Addr: srv.addr, MaxRetries: -1})
+		client := redis.NewClient(&redis.Options{Addr: srv.Addr, MaxRetries: -1})
 		t.Cleanup(func() { _ = client.Close() })
 		var reloads atomic.Int32
 		pin := &ClusterPin{
@@ -739,25 +739,25 @@ func TestClusterPinReadsAndSlotScanRecoverAfterTopologyChange(t *testing.T) {
 	concKey1 := base + ":conc:one"
 	concKey2 := base + ":conc:two"
 
-	newSrv.mu.Lock()
-	newSrv.zset(leases)["a1"] = 5
-	newSrv.zset(leases)["a2"] = 8
-	newSrv.hash(concKey1)["holder"] = "job-1"
-	newSrv.hash(concKey2)["holder"] = "job-2"
-	newSrv.mu.Unlock()
+	newSrv.Mu.Lock()
+	newSrv.ZSet(leases)["a1"] = 5
+	newSrv.ZSet(leases)["a2"] = 8
+	newSrv.Hash(concKey1)["holder"] = "job-1"
+	newSrv.Hash(concKey2)["holder"] = "job-2"
+	newSrv.Mu.Unlock()
 
-	oldSrv.mu.Lock()
-	oldSrv.commandError = func(args []string) *replyError {
+	oldSrv.Mu.Lock()
+	oldSrv.CommandError = func(args []string) *replyError {
 		switch strings.ToUpper(args[0]) {
 		case "ZRANGE", "HGETALL", "SCAN":
-			return errReply("MOVED 1234 " + newSrv.addr)
+			return errReply("MOVED 1234 " + newSrv.Addr)
 		}
 		return nil
 	}
-	oldSrv.mu.Unlock()
+	oldSrv.Mu.Unlock()
 
 	var currentAddr atomic.Value
-	currentAddr.Store(oldSrv.addr)
+	currentAddr.Store(oldSrv.Addr)
 	cluster := newSingleSlotCluster(t, &currentAddr)
 	pin := NewClusterPin(cluster)
 
@@ -771,7 +771,7 @@ func TestClusterPinReadsAndSlotScanRecoverAfterTopologyChange(t *testing.T) {
 	}
 
 	// RangeByScore follows MOVED via ClusterClient.
-	currentAddr.Store(newSrv.addr)
+	currentAddr.Store(newSrv.Addr)
 	gotRange, err := pin.RangeByScore(ctx, leases, 10, 5)
 	if err != nil {
 		t.Fatalf("RangeByScore after MOVED: %v", err)
@@ -787,8 +787,8 @@ func TestClusterPinReadsAndSlotScanRecoverAfterTopologyChange(t *testing.T) {
 	}
 
 	// ScanSlot recovers from old primary returning MOVED and scans keys on new primary.
-	resolver := &switchableResolver{master: newClient(t, oldSrv.addr)}
-	newClientTarget := newClient(t, newSrv.addr)
+	resolver := &switchableResolver{master: newClient(t, oldSrv.Addr)}
+	newClientTarget := newClient(t, newSrv.Addr)
 	var reloads atomic.Int32
 	scanPin := &ClusterPin{
 		resolver: resolver,
@@ -821,7 +821,7 @@ func TestClusterPinHelpersAndEdgeCases(t *testing.T) {
 		if _, err := nilSP.ScanSlot(ctx, key, "*", 10); !errors.Is(err, ErrPinConfig) {
 			t.Fatalf("nil standalone ScanSlot err=%v", err)
 		}
-		sp := NewStandalonePin(newClient(t, newFakeServer(t).addr))
+		sp := NewStandalonePin(newClient(t, newFakeServer(t).Addr))
 		if _, err := sp.ScanSlot(ctx, key, "*", 0); !errors.Is(err, ErrBadInput) {
 			t.Fatalf("standalone ScanSlot count=0 err=%v", err)
 		}
@@ -840,19 +840,19 @@ func TestClusterPinHelpersAndEdgeCases(t *testing.T) {
 
 	t.Run("ScanSlot validation and transient retry", func(t *testing.T) {
 		srv := newFakeServer(t)
-		srv.mu.Lock()
-		srv.hash("{s}:k1")["a"] = "1"
+		srv.Mu.Lock()
+		srv.Hash("{s}:k1")["a"] = "1"
 		var calls atomic.Int32
-		srv.commandError = func(args []string) *replyError {
+		srv.CommandError = func(args []string) *replyError {
 			if strings.EqualFold(args[0], "SCAN") && calls.Add(1) == 1 {
 				return errReply("CLUSTERDOWN Hash slot not served")
 			}
 			return nil
 		}
-		srv.mu.Unlock()
+		srv.Mu.Unlock()
 
 		pin := &ClusterPin{
-			resolver:       &switchableResolver{master: newClient(t, srv.addr)},
+			resolver:       &switchableResolver{master: newClient(t, srv.Addr)},
 			reload:         func(context.Context) {},
 			maxRedirectCap: 3,
 			backoff:        func(int) time.Duration { return time.Millisecond },
@@ -882,17 +882,17 @@ func TestClusterPinHelpersAndEdgeCases(t *testing.T) {
 		// fallback while LazyReload runs, and ASK exercises nodeOptions(cluster).
 		var mode atomic.Value
 		mode.Store("MOVED")
-		oldSrv.mu.Lock()
-		oldSrv.commandError = func(args []string) *replyError {
+		oldSrv.Mu.Lock()
+		oldSrv.CommandError = func(args []string) *replyError {
 			if strings.EqualFold(args[0], "EVALSHA") {
-				return errReply(mode.Load().(string) + " 1234 " + newSrv.addr)
+				return errReply(mode.Load().(string) + " 1234 " + newSrv.Addr)
 			}
 			return nil
 		}
-		oldSrv.mu.Unlock()
+		oldSrv.Mu.Unlock()
 
 		var currentAddr atomic.Value
-		currentAddr.Store(oldSrv.addr)
+		currentAddr.Store(oldSrv.Addr)
 		cluster := newSingleSlotCluster(t, &currentAddr)
 		pin := NewClusterPin(cluster)
 		store, err := NewStore(pin, clock)

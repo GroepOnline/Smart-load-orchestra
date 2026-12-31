@@ -25,14 +25,14 @@ func seedClaimedPoolAttempts(tb testing.TB, env *nodeTestEnv, poolID string, cou
 	if err != nil {
 		tb.Fatal(err)
 	}
-	env.fake.mu.Lock()
-	env.fake.hash(sysKey)["max_concurrency"] = strconv.Itoa(count + 10)
-	env.fake.hash(sysKey)["available_slots"] = strconv.Itoa(count + 10)
-	env.fake.hash(sysKey)["capacity_cpu_millis"] = strconv.Itoa((count + 10) * 1000)
-	env.fake.hash(sysKey)["cpu_millis"] = strconv.Itoa((count + 10) * 1000)
-	env.fake.hash(sysKey)["capacity_memory_bytes"] = strconv.Itoa((count + 10) * 1024)
-	env.fake.hash(sysKey)["memory_bytes"] = strconv.Itoa((count + 10) * 1024)
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	env.fake.Hash(sysKey)["max_concurrency"] = strconv.Itoa(count + 10)
+	env.fake.Hash(sysKey)["available_slots"] = strconv.Itoa(count + 10)
+	env.fake.Hash(sysKey)["capacity_cpu_millis"] = strconv.Itoa((count + 10) * 1000)
+	env.fake.Hash(sysKey)["cpu_millis"] = strconv.Itoa((count + 10) * 1000)
+	env.fake.Hash(sysKey)["capacity_memory_bytes"] = strconv.Itoa((count + 10) * 1024)
+	env.fake.Hash(sysKey)["memory_bytes"] = strconv.Itoa((count + 10) * 1024)
+	env.fake.Mu.Unlock()
 
 	for i := range count {
 		attID := fmt.Sprintf("att_active_%03d", i)
@@ -57,8 +57,8 @@ func TestOfferedAttemptsIdleRunnerConstantValkeyRPCs(t *testing.T) {
 			seedClaimedPoolAttempts(t, env, poolID, activeCount)
 
 			var totalRPCs, zrangeRPCs, hgetallRPCs atomic.Int64
-			env.fake.mu.Lock()
-			env.fake.onCommand = func(args []string) {
+			env.fake.Mu.Lock()
+			env.fake.OnCommand = func(args []string) {
 				totalRPCs.Add(1)
 				switch strings.ToUpper(args[0]) {
 				case "ZRANGE", "ZRANGEBYSCORE":
@@ -67,7 +67,7 @@ func TestOfferedAttemptsIdleRunnerConstantValkeyRPCs(t *testing.T) {
 					hgetallRPCs.Add(1)
 				}
 			}
-			env.fake.mu.Unlock()
+			env.fake.Mu.Unlock()
 
 			attempts, err := env.svc.OfferedAttemptsInPool(ctx, poolID, idleSysID)
 			if err != nil {
@@ -131,11 +131,11 @@ func TestOfferedAttemptsPipelinedFetchAndStaleExpiredPruning(t *testing.T) {
 		t.Fatal(err)
 	}
 	futureExp := env.clock.Now().Add(time.Minute).UnixMilli()
-	env.fake.mu.Lock()
-	env.fake.zset(offersKey)[otherAttID] = futureExp
-	env.fake.zset(offersKey)[claimedAttID] = futureExp
-	env.fake.zset(offersKey)["att_missing_hash"] = futureExp
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	env.fake.ZSet(offersKey)[otherAttID] = futureExp
+	env.fake.ZSet(offersKey)[claimedAttID] = futureExp
+	env.fake.ZSet(offersKey)["att_missing_hash"] = futureExp
+	env.fake.Mu.Unlock()
 
 	attempts, err := env.svc.OfferedAttempts(ctx, sysID)
 	if err != nil {
@@ -146,18 +146,18 @@ func TestOfferedAttemptsPipelinedFetchAndStaleExpiredPruning(t *testing.T) {
 	}
 
 	// All 3 stale entries must have been pruned from the offer index.
-	env.fake.mu.Lock()
+	env.fake.Mu.Lock()
 	for _, stale := range []string{otherAttID, claimedAttID, "att_missing_hash"} {
-		if _, ok := env.fake.zsets[offersKey][stale]; ok {
-			env.fake.mu.Unlock()
+		if _, ok := env.fake.ZSets[offersKey][stale]; ok {
+			env.fake.Mu.Unlock()
 			t.Fatalf("stale entry %q was not pruned from %s", stale, offersKey)
 		}
 	}
-	if _, ok := env.fake.zsets[offersKey][validAttID]; !ok {
-		env.fake.mu.Unlock()
+	if _, ok := env.fake.ZSets[offersKey][validAttID]; !ok {
+		env.fake.Mu.Unlock()
 		t.Fatalf("valid offer %q was unexpectedly pruned", validAttID)
 	}
-	env.fake.mu.Unlock()
+	env.fake.Mu.Unlock()
 
 	// Expire the valid offer: poll omits it and ReapExpiredLeases prunes it.
 	env.clock.Advance(31 * time.Second)
@@ -169,9 +169,9 @@ func TestOfferedAttemptsPipelinedFetchAndStaleExpiredPruning(t *testing.T) {
 	if err != nil || reaped < 1 {
 		t.Fatalf("ReapExpiredLeases reaped=%d err=%v", reaped, err)
 	}
-	env.fake.mu.Lock()
-	_, stillPresent := env.fake.zsets[offersKey][validAttID]
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	_, stillPresent := env.fake.ZSets[offersKey][validAttID]
+	env.fake.Mu.Unlock()
 	if stillPresent {
 		t.Fatalf("expired offer %q was not pruned by ReapExpiredLeases", validAttID)
 	}
@@ -199,8 +199,8 @@ func TestOpenNodeChannelCachesPoolIDAcrossPollTicks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env.fake.mu.Lock()
-	env.fake.onCommand = func(args []string) {
+	env.fake.Mu.Lock()
+	env.fake.OnCommand = func(args []string) {
 		if len(args) < 2 {
 			return
 		}
@@ -212,7 +212,7 @@ func TestOpenNodeChannelCachesPoolIDAcrossPollTicks(t *testing.T) {
 			offerIndexScans.Add(1)
 		}
 	}
-	env.fake.mu.Unlock()
+	env.fake.Mu.Unlock()
 
 	srv := httptest.NewServer(h)
 	defer srv.Close()
@@ -298,9 +298,9 @@ func TestOfferedAttemptsReplayRepairsMissingIndex(t *testing.T) {
 	}
 
 	// Simulate a pre-deploy offer that exists in the attempt hash but not in :offers.
-	env.fake.mu.Lock()
-	delete(env.fake.zsets[offersKey], attID)
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	delete(env.fake.ZSets[offersKey], attID)
+	env.fake.Mu.Unlock()
 
 	before, err := env.svc.OfferedAttemptsInPool(ctx, poolID, sysID)
 	if err != nil {
@@ -339,14 +339,14 @@ func TestOfferedAttemptsScoreCursorPaginationMutationTolerant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env.fake.mu.Lock()
-	env.fake.hash(sysKey)["max_concurrency"] = "10"
-	env.fake.hash(sysKey)["available_slots"] = "10"
-	env.fake.hash(sysKey)["capacity_cpu_millis"] = "10000"
-	env.fake.hash(sysKey)["cpu_millis"] = "10000"
-	env.fake.hash(sysKey)["capacity_memory_bytes"] = "10240"
-	env.fake.hash(sysKey)["memory_bytes"] = "10240"
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	env.fake.Hash(sysKey)["max_concurrency"] = "10"
+	env.fake.Hash(sysKey)["available_slots"] = "10"
+	env.fake.Hash(sysKey)["capacity_cpu_millis"] = "10000"
+	env.fake.Hash(sysKey)["cpu_millis"] = "10000"
+	env.fake.Hash(sysKey)["capacity_memory_bytes"] = "10240"
+	env.fake.Hash(sysKey)["memory_bytes"] = "10240"
+	env.fake.Mu.Unlock()
 
 	// Seed 2 valid offers with distinct future scores on page 2.
 	page2First := env.id(t, domain.KindAttempt)
@@ -361,24 +361,24 @@ func TestOfferedAttemptsScoreCursorPaginationMutationTolerant(t *testing.T) {
 	baseMs := env.clock.Now().UnixMilli()
 	// Place two stale entries ahead of the valid offers so page 1 returns only stale
 	// entries and forces pagination to page 2.
-	env.fake.mu.Lock()
-	env.fake.zset(offersKey)["att_stale_1"] = baseMs + 1000
-	env.fake.zset(offersKey)["att_stale_2"] = baseMs + 2000
-	env.fake.zset(offersKey)[page2First] = baseMs + 3000
-	env.fake.zset(offersKey)[page2Second] = baseMs + 4000
+	env.fake.Mu.Lock()
+	env.fake.ZSet(offersKey)["att_stale_1"] = baseMs + 1000
+	env.fake.ZSet(offersKey)["att_stale_2"] = baseMs + 2000
+	env.fake.ZSet(offersKey)[page2First] = baseMs + 3000
+	env.fake.ZSet(offersKey)[page2Second] = baseMs + 4000
 
 	// Between page 1 and page 2 (intercepted right before the 2nd ZRANGE executes),
 	// remove the earlier-scored entry "att_stale_1". Under absolute-offset pagination
 	// this shifted page 2 and skipped page2First.
 	var zrangeCalls atomic.Int64
-	env.fake.onCommand = func(args []string) {
+	env.fake.OnCommand = func(args []string) {
 		if len(args) >= 2 && strings.EqualFold(args[0], "ZRANGE") && args[1] == offersKey {
 			if zrangeCalls.Add(1) == 2 {
-				delete(env.fake.zsets[offersKey], "att_stale_1")
+				delete(env.fake.ZSets[offersKey], "att_stale_1")
 			}
 		}
 	}
-	env.fake.mu.Unlock()
+	env.fake.Mu.Unlock()
 
 	got, err := env.svc.OfferedAttemptsInPool(ctx, poolID, sysID)
 	if err != nil {
@@ -395,9 +395,9 @@ func TestOfferedAttemptsScoreCursorPaginationMutationTolerant(t *testing.T) {
 	sameScore := baseMs + 5000
 	tieValid := env.id(t, domain.KindAttempt)
 	offerTestAttempt(t, env.store, poolID, sysID, tieValid, env.id(t, domain.KindJob))
-	env.fake.mu.Lock()
-	env.fake.onCommand = nil
-	env.fake.zsets[offersKey] = map[string]int64{
+	env.fake.Mu.Lock()
+	env.fake.OnCommand = nil
+	env.fake.ZSets[offersKey] = map[string]int64{
 		"att_000001": sameScore,
 		"att_000002": sameScore,
 		"att_000003": sameScore,
@@ -405,7 +405,7 @@ func TestOfferedAttemptsScoreCursorPaginationMutationTolerant(t *testing.T) {
 		"att_000005": sameScore,
 		tieValid:     sameScore,
 	}
-	env.fake.mu.Unlock()
+	env.fake.Mu.Unlock()
 
 	gotTie, err := env.svc.OfferedAttemptsInPool(ctx, poolID, sysID)
 	if err != nil {
@@ -475,14 +475,14 @@ func BenchmarkOfferedAttemptsIdleRunner(b *testing.B) {
 			seedClaimedPoolAttempts(b, env, poolID, activeCount)
 
 			var rpcs, hgetalls atomic.Int64
-			env.fake.mu.Lock()
-			env.fake.onCommand = func(args []string) {
+			env.fake.Mu.Lock()
+			env.fake.OnCommand = func(args []string) {
 				rpcs.Add(1)
 				if strings.EqualFold(args[0], "HGETALL") {
 					hgetalls.Add(1)
 				}
 			}
-			env.fake.mu.Unlock()
+			env.fake.Mu.Unlock()
 
 			b.ResetTimer()
 			for range b.N {
@@ -502,14 +502,14 @@ func BenchmarkOfferedAttemptsIdleRunner(b *testing.B) {
 			seedClaimedPoolAttempts(b, env, poolID, activeCount)
 
 			var rpcs, hgetalls atomic.Int64
-			env.fake.mu.Lock()
-			env.fake.onCommand = func(args []string) {
+			env.fake.Mu.Lock()
+			env.fake.OnCommand = func(args []string) {
 				rpcs.Add(1)
 				if strings.EqualFold(args[0], "HGETALL") {
 					hgetalls.Add(1)
 				}
 			}
-			env.fake.mu.Unlock()
+			env.fake.Mu.Unlock()
 
 			b.ResetTimer()
 			for range b.N {

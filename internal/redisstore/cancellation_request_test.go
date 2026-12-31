@@ -70,7 +70,7 @@ func TestRequestAttemptCancellationBoundaries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, exists := env.fake.db[attKey]; exists {
+	if _, exists := env.fake.DB[attKey]; exists {
 		t.Fatalf("missing cancellation created placeholder hash %q", attKey)
 	}
 
@@ -137,7 +137,7 @@ func TestCancellationActionRepeatDoesNotOverwriteDeferredRetry(t *testing.T) {
 	if state, err := env.store.ActivateAttemptCancellation(ctx, "p1", "a1", "j1", Pin{}); err != nil || state != string(domain.AttemptOffered) {
 		t.Fatalf("repeated offered activation state=%q err=%v", state, err)
 	}
-	if score := env.fake.zset(key)["a1"]; score != retryAt {
+	if score := env.fake.ZSet(key)["a1"]; score != retryAt {
 		t.Fatalf("repeated offered activation overwrote deferred score=%d, want %d", score, retryAt)
 	}
 }
@@ -155,9 +155,9 @@ func TestCleanupCancellationPlaceholderRemovesStatelessAndPreservesStateful(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	env.fake.hash(attKey)["job"] = "j-legacy"
-	env.fake.hash(attKey)["cancel_pending"] = "1"
-	env.fake.zset(cancelKey)["a-legacy"] = env.store.NowMs()
+	env.fake.Hash(attKey)["job"] = "j-legacy"
+	env.fake.Hash(attKey)["cancel_pending"] = "1"
+	env.fake.ZSet(cancelKey)["a-legacy"] = env.store.NowMs()
 
 	if active, err := env.store.HasPoolRuntimeState(ctx, "p1"); err != nil || !active {
 		t.Fatalf("pool runtime state before cleanup=%v err=%v, want true", active, err)
@@ -166,10 +166,10 @@ func TestCleanupCancellationPlaceholderRemovesStatelessAndPreservesStateful(t *t
 	if err != nil || !cleaned {
 		t.Fatalf("CleanupCancellationPlaceholder(legacy) cleaned=%v err=%v, want true", cleaned, err)
 	}
-	if _, exists := env.fake.db[attKey]; exists {
+	if _, exists := env.fake.DB[attKey]; exists {
 		t.Fatalf("legacy placeholder hash %q was not deleted", attKey)
 	}
-	if _, exists := env.fake.zset(cancelKey)["a-legacy"]; exists {
+	if _, exists := env.fake.ZSet(cancelKey)["a-legacy"]; exists {
 		t.Fatal("legacy cancel_actions entry was not acknowledged")
 	}
 	if active, err := env.store.HasPoolRuntimeState(ctx, "p1"); err != nil || active {
@@ -191,7 +191,7 @@ func TestCleanupCancellationPlaceholderRemovesStatelessAndPreservesStateful(t *t
 	if state, ok := env.attemptField(t, "p1", "a-live", "state"); !ok || state != "offered" {
 		t.Fatalf("stateful attempt state=%q ok=%v, want preserved offered", state, ok)
 	}
-	if _, exists := env.fake.zset(cancelKey)["a-live"]; !exists {
+	if _, exists := env.fake.ZSet(cancelKey)["a-live"]; !exists {
 		t.Fatal("stateful cancel_actions entry was unexpectedly removed")
 	}
 }

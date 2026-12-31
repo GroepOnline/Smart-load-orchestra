@@ -21,7 +21,7 @@ func TestHeartbeatWithPSIAndBatchTelemetryHydration(t *testing.T) {
 	ctx := context.Background()
 	fake := newFakeServer(t)
 	clock := newTestClock()
-	pin := NewStandalonePin(newClient(t, fake.addr))
+	pin := NewStandalonePin(newClient(t, fake.Addr))
 	store, err := NewStore(pin, clock)
 	if err != nil {
 		t.Fatal(err)
@@ -238,7 +238,7 @@ func TestHeartbeatWithoutPSIClearsStalePSIFields(t *testing.T) {
 	ctx := context.Background()
 	fake := newFakeServer(t)
 	clock := newTestClock()
-	pin := NewStandalonePin(newClient(t, fake.addr))
+	pin := NewStandalonePin(newClient(t, fake.Addr))
 	store, err := NewStore(pin, clock)
 	if err != nil {
 		t.Fatal(err)
@@ -299,7 +299,7 @@ func TestRecordPoolSystemAssignmentAndOutcomeConcurrentCAS(t *testing.T) {
 	ctx := context.Background()
 	fake := newFakeServer(t)
 	clock := newTestClock()
-	pin := NewStandalonePin(newClient(t, fake.addr))
+	pin := NewStandalonePin(newClient(t, fake.Addr))
 	entities, err := NewEntityStore(pin, clock, Pin{})
 	if err != nil {
 		t.Fatal(err)

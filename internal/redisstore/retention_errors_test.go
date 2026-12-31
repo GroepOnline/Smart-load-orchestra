@@ -51,7 +51,7 @@ func TestReapEventsErrorPaths(t *testing.T) {
 	}
 
 	// 2. ZRANGE error on arrival index.
-	env.fake.commandError = func(args []string) *replyError {
+	env.fake.CommandError = func(args []string) *replyError {
 		if len(args) >= 2 && strings.EqualFold(args[0], "ZRANGE") && args[1] == EventArrivalIndexKey() {
 			return errReply("ERR arrival scan failed")
 		}
@@ -66,7 +66,7 @@ func TestReapEventsErrorPaths(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EntityIndexKey: %v", err)
 	}
-	env.fake.commandError = func(args []string) *replyError {
+	env.fake.CommandError = func(args []string) *replyError {
 		if len(args) >= 2 && strings.EqualFold(args[0], "ZRANGE") && args[1] == idxKey {
 			return errReply("ERR canonical scan failed")
 		}
@@ -75,7 +75,7 @@ func TestReapEventsErrorPaths(t *testing.T) {
 	if _, err := env.entities.ReapEvents(ctx, EventRetentionConfig{MaxAge: time.Minute}, 5); err == nil {
 		t.Fatal("expected error when canonical index ZRANGE fails")
 	}
-	env.fake.commandError = nil
+	env.fake.CommandError = nil
 
 	// Seed one event for downstream error paths.
 	evID := "evt_00000000000000000000000010"
@@ -85,7 +85,7 @@ func TestReapEventsErrorPaths(t *testing.T) {
 	}
 
 	// 4. LoadEventsBatch error (HGET fails).
-	env.fake.commandError = func(args []string) *replyError {
+	env.fake.CommandError = func(args []string) *replyError {
 		if len(args) >= 1 && (strings.EqualFold(args[0], "HGET") || strings.EqualFold(args[0], "HMGET")) {
 			return errReply("ERR load batch failed")
 		}
@@ -94,7 +94,7 @@ func TestReapEventsErrorPaths(t *testing.T) {
 	if _, err := env.entities.ReapEvents(ctx, EventRetentionConfig{MaxAge: time.Minute}, 5); err == nil {
 		t.Fatal("expected error when LoadEventsBatch fails")
 	}
-	env.fake.commandError = nil
+	env.fake.CommandError = nil
 
 	// 5. pin.Run error on ControlEventReap.
 	runFailStore, err := NewEntityStore(&stubSlotClientProvider{
@@ -111,15 +111,15 @@ func TestReapEventsErrorPaths(t *testing.T) {
 	}
 
 	// 6. Invalid ID in arrival index triggers buildEventReapKeysAndArgs error.
-	env.fake.zset(EventArrivalIndexKey())["bad{id}"] = 0
+	env.fake.ZSet(EventArrivalIndexKey())["bad{id}"] = 0
 	if _, err := env.entities.ReapEvents(ctx, EventRetentionConfig{MaxAge: time.Minute}, 5); !errors.Is(err, ErrKey) {
 		t.Fatalf("invalid id reap error = %v, want ErrKey", err)
 	}
-	delete(env.fake.zset(EventArrivalIndexKey()), "bad{id}")
+	delete(env.fake.ZSet(EventArrivalIndexKey()), "bad{id}")
 
 	// 7. Corrupted JSON payload falls back to noop secondary index keys and still reaps.
 	entKey, _ := EntitySlotKey(domain.KindEvent, evID)
-	env.fake.hash(entKey)["payload"] = "{not-valid-json"
+	env.fake.Hash(entKey)["payload"] = "{not-valid-json"
 	env.clock.Advance(2 * time.Hour)
 	res, err := env.entities.ReapEvents(ctx, EventRetentionConfig{MaxAge: time.Minute}, 5)
 	if err != nil {
@@ -141,7 +141,7 @@ func TestReapDecisionTracesErrorPathsAndOrphanCleanup(t *testing.T) {
 	}
 
 	// 1. scanLexMembers error when ZRANGE fails.
-	env.fake.commandError = func(args []string) *replyError {
+	env.fake.CommandError = func(args []string) *replyError {
 		if len(args) >= 2 && strings.EqualFold(args[0], "ZRANGE") && args[1] == traceIdxKey {
 			return errReply("ERR trace scan failed")
 		}
@@ -150,14 +150,14 @@ func TestReapDecisionTracesErrorPathsAndOrphanCleanup(t *testing.T) {
 	if _, _, err := env.entities.ReapDecisionTraces(ctx, DecisionTraceRetentionConfig{MaxAge: time.Minute}, "", 5); err == nil {
 		t.Fatal("expected error when trace index ZRANGE fails")
 	}
-	env.fake.commandError = nil
+	env.fake.CommandError = nil
 
 	// 2. Invalid ID in trace index triggers EntitySlotKey error.
-	env.fake.zset(traceIdxKey)["bad{trace}"] = 0
+	env.fake.ZSet(traceIdxKey)["bad{trace}"] = 0
 	if _, _, err := env.entities.ReapDecisionTraces(ctx, DecisionTraceRetentionConfig{MaxAge: time.Minute}, "", 5); !errors.Is(err, ErrKey) {
 		t.Fatalf("invalid trace id err = %v, want ErrKey", err)
 	}
-	delete(env.fake.zset(traceIdxKey), "bad{trace}")
+	delete(env.fake.ZSet(traceIdxKey), "bad{trace}")
 
 	// Seed one valid trace and one orphan index entry.
 	traceID := "trc_00000000000000000000000020"
@@ -196,7 +196,7 @@ func TestReapDecisionTracesErrorPathsAndOrphanCleanup(t *testing.T) {
 
 	// 5. Orphan index entry (no entity hash) is cleaned up even before MinRetention.
 	orphanID := "trc_00000000000000000000000000"
-	env.fake.zset(traceIdxKey)[orphanID] = 0
+	env.fake.ZSet(traceIdxKey)[orphanID] = 0
 	reaped, _, err := env.entities.ReapDecisionTraces(ctx, DecisionTraceRetentionConfig{
 		MaxAge:       time.Hour,
 		MinRetention: 10 * time.Minute,
@@ -207,7 +207,7 @@ func TestReapDecisionTracesErrorPathsAndOrphanCleanup(t *testing.T) {
 	if reaped != 1 {
 		t.Fatalf("reaped = %d, want 1 orphan", reaped)
 	}
-	if _, exists := env.fake.zset(traceIdxKey)[orphanID]; exists {
+	if _, exists := env.fake.ZSet(traceIdxKey)[orphanID]; exists {
 		t.Fatalf("orphan trace id %s still present in :idx", orphanID)
 	}
 }
@@ -242,7 +242,7 @@ func TestEventArrivalIndexAndRetentionFloorErrorPaths(t *testing.T) {
 	}
 
 	// Command-level error paths on live fakeServer.
-	env.fake.commandError = func(args []string) *replyError {
+	env.fake.CommandError = func(args []string) *replyError {
 		if len(args) == 0 {
 			return nil
 		}
@@ -268,14 +268,14 @@ func TestEventArrivalIndexAndRetentionFloorErrorPaths(t *testing.T) {
 	if _, err := env.entities.LatestEventID(ctx); err == nil {
 		t.Fatal("expected error from LatestEventID on ZRANGE failure")
 	}
-	env.fake.commandError = nil
+	env.fake.CommandError = nil
 
 	// Malformed arrival seq in arrival:meta.
-	env.fake.hash(EventArrivalMetaKey())["seq"] = "not-a-seq"
+	env.fake.Hash(EventArrivalMetaKey())["seq"] = "not-a-seq"
 	if _, err := env.entities.LatestEventArrivalSeq(ctx); !errors.Is(err, ErrBadInput) {
 		t.Fatalf("malformed arrival seq err = %v, want ErrBadInput", err)
 	}
-	delete(env.fake.hash(EventArrivalMetaKey()), "seq")
+	delete(env.fake.Hash(EventArrivalMetaKey()), "seq")
 
 	// BackfillEventArrivalIndex error when entry or completion script fails.
 	evID := "evt_00000000000000000000000030"
@@ -373,7 +373,7 @@ func TestWebhookDLQPutAndReapBounds(t *testing.T) {
 	if evicted, err := int64Reply(items[1]); err != nil || evicted != 1 {
 		t.Fatalf("DLQPut(5-arg age) evicted = (%d, %v), want 1", evicted, err)
 	}
-	if _, exists := env.fake.hash(hashKey)["evt_1"]; exists {
+	if _, exists := env.fake.Hash(hashKey)["evt_1"]; exists {
 		t.Fatal("expected expired evt_1 to be evicted from DLQ hash")
 	}
 
@@ -395,7 +395,7 @@ func TestWebhookDLQPutAndReapBounds(t *testing.T) {
 	if evicted, err := int64Reply(items[1]); err != nil || evicted != 1 {
 		t.Fatalf("DLQPut(5-arg depth) evicted = (%d, %v), want 1", evicted, err)
 	}
-	if _, exists := env.fake.hash(hashKey)["evt_3"]; !exists {
+	if _, exists := env.fake.Hash(hashKey)["evt_3"]; !exists {
 		t.Fatal("expected newly inserted evt_3 to remain in DLQ hash")
 	}
 
@@ -411,10 +411,10 @@ func TestWebhookDLQPutAndReapBounds(t *testing.T) {
 	if evicted, err := int64Reply(reapReply); err != nil || evicted != 1 {
 		t.Fatalf("DLQReap evicted = (%d, %v), want 1", evicted, err)
 	}
-	if len(env.fake.hash(hashKey)) != 0 {
-		t.Fatalf("expected empty DLQ hash, got %d entries", len(env.fake.hash(hashKey)))
+	if len(env.fake.Hash(hashKey)) != 0 {
+		t.Fatalf("expected empty DLQ hash, got %d entries", len(env.fake.Hash(hashKey)))
 	}
-	if _, exists := env.fake.hash(readyKey)["v"]; exists {
+	if _, exists := env.fake.Hash(readyKey)["v"]; exists {
 		t.Fatal("expected :idx:ready marker to be cleared when DLQ becomes empty")
 	}
 

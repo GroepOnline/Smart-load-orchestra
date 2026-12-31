@@ -196,7 +196,7 @@ func TestBackfillJobSecondaryIndexesPopulatesFilterIndexesIncludingTerminalAndUp
 
 func TestBackfillJobSecondaryIndexesFailsOnRetryExhaustionWithoutMarker(t *testing.T) {
 	f := newFakeServer(t)
-	client := redis.NewClient(&redis.Options{Addr: f.addr})
+	client := redis.NewClient(&redis.Options{Addr: f.Addr})
 	t.Cleanup(func() { _ = client.Close() })
 	store, err := NewEntityStore(
 		NewStandalonePin(client),
@@ -218,8 +218,8 @@ func TestBackfillJobSecondaryIndexesFailsOnRetryExhaustionWithoutMarker(t *testi
 	}
 
 	var evalCount int
-	f.mu.Lock()
-	f.onCommand = func(args []string) {
+	f.Mu.Lock()
+	f.OnCommand = func(args []string) {
 		if len(args) < 14 {
 			return
 		}
@@ -232,11 +232,11 @@ func TestBackfillJobSecondaryIndexesFailsOnRetryExhaustionWithoutMarker(t *testi
 				mutated.State = domain.JobQueued
 			}
 			mutated.Revision = int64(evalCount + 1)
-			f.hash(entKey)["payload"] = string(mustMarshalJob(t, mutated))
-			f.hash(entKey)["rev"] = strconv.Itoa(evalCount + 1)
+			f.Hash(entKey)["payload"] = string(mustMarshalJob(t, mutated))
+			f.Hash(entKey)["rev"] = strconv.Itoa(evalCount + 1)
 		}
 	}
-	f.mu.Unlock()
+	f.Mu.Unlock()
 
 	_, err = store.BackfillJobSecondaryIndexes(ctx, 10)
 	if !errors.Is(err, ErrRevisionMismatch) {

@@ -211,9 +211,9 @@ func TestEventTriggerBackfillAndPruneFaultPaths(t *testing.T) {
 
 	// BackfillEventTriggerIndexes: corrupt payload increments report.Skipped.
 	corruptKey, _ := EntitySlotKey(domain.KindEventTrigger, liveID)
-	env.fake.mu.Lock()
-	env.fake.hash(corruptKey)["payload"] = "{corrupt"
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	env.fake.Hash(corruptKey)["payload"] = "{corrupt"
+	env.fake.Mu.Unlock()
 	report, err := env.entities.BackfillEventTriggerIndexes(ctx, 10)
 	if err != nil || report.Skipped != 1 {
 		t.Fatalf("BackfillEventTriggerIndexes corrupt report=%+v err=%v, want Skipped=1", report, err)
@@ -239,9 +239,9 @@ func TestBackfillControlPlaneSecondaryIndexesErrors(t *testing.T) {
 	for _, tc := range markers {
 		t.Run(tc.name, func(t *testing.T) {
 			env := newControlTestEnv(t, 4)
-			env.fake.mu.Lock()
-			env.fake.hash(tc.key)["__str__"] = "corrupt-marker"
-			env.fake.mu.Unlock()
+			env.fake.Mu.Lock()
+			env.fake.Hash(tc.key)["__str__"] = "corrupt-marker"
+			env.fake.Mu.Unlock()
 			if err := env.entities.BackfillControlPlaneSecondaryIndexes(ctx, 10); !errors.Is(err, ErrBadInput) {
 				t.Fatalf("BackfillControlPlaneSecondaryIndexes(%s) err=%v, want ErrBadInput", tc.name, err)
 			}
@@ -291,10 +291,10 @@ func TestEntityStoreAndJournalEdgeErrors(t *testing.T) {
 
 	// Corrupt revision on LoadWithLifecycle.
 	entKey, _ := EntitySlotKey(domain.KindEventTrigger, "trg_01J00000000000000000000060")
-	env.fake.mu.Lock()
-	env.fake.hash(entKey)["payload"] = `{}`
-	env.fake.hash(entKey)["rev"] = "not-a-number"
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	env.fake.Hash(entKey)["payload"] = `{}`
+	env.fake.Hash(entKey)["rev"] = "not-a-number"
+	env.fake.Mu.Unlock()
 	if _, _, _, err := env.entities.LoadWithLifecycle(ctx, domain.KindEventTrigger, "trg_01J00000000000000000000060"); err == nil {
 		t.Fatal("LoadWithLifecycle invalid rev expected error")
 	}
@@ -337,9 +337,9 @@ func TestEntityStoreAndJournalEdgeErrors(t *testing.T) {
 	}
 	// Dangling pending ID with missing hash entry skips cleanly.
 	pendingKey, _ := EntityOutboxPendingKey(domain.KindEventTrigger)
-	env.fake.mu.Lock()
-	env.fake.zset(pendingKey)["mut_orphan"] = 1
-	env.fake.mu.Unlock()
+	env.fake.Mu.Lock()
+	env.fake.ZSet(pendingKey)["mut_orphan"] = 1
+	env.fake.Mu.Unlock()
 	entries, err := env.entities.PendingEntityJournals(ctx, domain.KindEventTrigger, 5)
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("PendingEntityJournals orphan = %v err=%v, want empty nil", entries, err)
