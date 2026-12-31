@@ -21,6 +21,7 @@ type Service struct {
 	jobLifecycleService
 	jobAdmissionService
 	jobGraphService
+	jobMatrixService
 	dispatchService
 	schedulerService
 	scheduleService
@@ -79,6 +80,8 @@ type jobGraphService struct {
 	depsLastSweep   time.Time
 }
 
+type jobMatrixService struct{ svc *Service }
+
 type dispatchService struct{ svc *Service }
 
 type schedulerService struct {
@@ -113,6 +116,7 @@ func (s *Service) initCollaborators() {
 	s.jobLifecycleService = jobLifecycleService{svc: s}
 	s.jobAdmissionService = jobAdmissionService{svc: s}
 	s.jobGraphService = jobGraphService{svc: s}
+	s.jobMatrixService = jobMatrixService{svc: s}
 	s.dispatchService = dispatchService{svc: s}
 	s.schedulerService = schedulerService{svc: s}
 	s.scheduleService = scheduleService{svc: s}

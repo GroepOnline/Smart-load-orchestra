@@ -108,7 +108,7 @@ func (s *jobGraphService) ReconcileJobDependencies(ctx context.Context, limit in
 		return 0, badRequest("job dependency reconciliation limit must be positive", nil)
 	}
 	tick := newDepReconcileTick(s.svc, limit)
-	if matrixProcessed, err := s.ReconcileMatrixGroups(ctx, limit); err != nil {
+	if matrixProcessed, err := s.svc.ReconcileMatrixGroups(ctx, limit); err != nil {
 		tick.processed += matrixProcessed
 		tick.errors = append(tick.errors, err)
 	} else {
