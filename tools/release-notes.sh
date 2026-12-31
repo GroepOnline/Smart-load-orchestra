@@ -49,7 +49,7 @@ $milestone_line
 - Binary version stamp: \`$version\`
 - Build: Linux static binaries, \`CGO_ENABLED=0\`
 - Packages: \`chef-server\`, \`chef-runner\`, \`chef-bridge\`, \`chef-cli\`, \`chef-relay\`
-- OCI image: \`ghcr.io/groeponline/chef-relay:${version/+/_}\` (\`linux/amd64\`, \`linux/arm64\`)
+- OCI images: \`ghcr.io/groeponline/chef-server:${version/+/_}\`, \`ghcr.io/groeponline/chef-relay:${version/+/_}\`, \`ghcr.io/groeponline/chef-runner:${version/+/_}\`, \`ghcr.io/groeponline/chef-bridge:${version/+/_}\` (\`linux/amd64\`, \`linux/arm64\`)
 - Architectures: \`linux/amd64\`, \`linux/arm64\`
 
 ### Verification
