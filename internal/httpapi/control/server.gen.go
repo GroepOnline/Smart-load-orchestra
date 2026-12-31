@@ -64,6 +64,7 @@ const (
 	BudgetsIncrease ApprovalAction = "budgets:increase"
 	DeployProd      ApprovalAction = "deploy:prod"
 	DlqReplay       ApprovalAction = "dlq:replay"
+	JobApprovalGate ApprovalAction = "job:approval_gate"
 	SystemsDelete   ApprovalAction = "systems:delete"
 )
 
@@ -75,6 +76,8 @@ func (e ApprovalAction) Valid() bool {
 	case DeployProd:
 		return true
 	case DlqReplay:
+		return true
+	case JobApprovalGate:
 		return true
 	case SystemsDelete:
 		return true
@@ -199,18 +202,21 @@ func (e BulkJobActionReportAction) Valid() bool {
 
 // Defines values for BulkJobFilterState.
 const (
-	BulkJobFilterStateCancelled   BulkJobFilterState = "cancelled"
-	BulkJobFilterStateDispatching BulkJobFilterState = "dispatching"
-	BulkJobFilterStateFailed      BulkJobFilterState = "failed"
-	BulkJobFilterStateQueued      BulkJobFilterState = "queued"
-	BulkJobFilterStateReconciling BulkJobFilterState = "reconciling"
-	BulkJobFilterStateRunning     BulkJobFilterState = "running"
-	BulkJobFilterStateSucceeded   BulkJobFilterState = "succeeded"
+	BulkJobFilterStateAwaitingApproval BulkJobFilterState = "awaiting_approval"
+	BulkJobFilterStateCancelled        BulkJobFilterState = "cancelled"
+	BulkJobFilterStateDispatching      BulkJobFilterState = "dispatching"
+	BulkJobFilterStateFailed           BulkJobFilterState = "failed"
+	BulkJobFilterStateQueued           BulkJobFilterState = "queued"
+	BulkJobFilterStateReconciling      BulkJobFilterState = "reconciling"
+	BulkJobFilterStateRunning          BulkJobFilterState = "running"
+	BulkJobFilterStateSucceeded        BulkJobFilterState = "succeeded"
 )
 
 // Valid indicates whether the value is a known member of the BulkJobFilterState enum.
 func (e BulkJobFilterState) Valid() bool {
 	switch e {
+	case BulkJobFilterStateAwaitingApproval:
+		return true
 	case BulkJobFilterStateCancelled:
 		return true
 	case BulkJobFilterStateDispatching:
@@ -608,6 +614,24 @@ func (e EventTriggerWorkflowTemplateStepsHandoffMode) Valid() bool {
 	}
 }
 
+// Defines values for EventTriggerWorkflowTemplateStepsKind.
+const (
+	EventTriggerWorkflowTemplateStepsKindApprovalGate EventTriggerWorkflowTemplateStepsKind = "approval_gate"
+	EventTriggerWorkflowTemplateStepsKindWorkload     EventTriggerWorkflowTemplateStepsKind = "workload"
+)
+
+// Valid indicates whether the value is a known member of the EventTriggerWorkflowTemplateStepsKind enum.
+func (e EventTriggerWorkflowTemplateStepsKind) Valid() bool {
+	switch e {
+	case EventTriggerWorkflowTemplateStepsKindApprovalGate:
+		return true
+	case EventTriggerWorkflowTemplateStepsKindWorkload:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ExclusiveLeaseSchemaVersion.
 const (
 	ExclusiveLeaseSchemaVersionN10 ExclusiveLeaseSchemaVersion = "1.0"
@@ -866,6 +890,24 @@ func (e JobImpactToolchainRequirementsToolchain) Valid() bool {
 	}
 }
 
+// Defines values for JobKind.
+const (
+	JobKindApprovalGate JobKind = "approval_gate"
+	JobKindWorkload     JobKind = "workload"
+)
+
+// Valid indicates whether the value is a known member of the JobKind enum.
+func (e JobKind) Valid() bool {
+	switch e {
+	case JobKindApprovalGate:
+		return true
+	case JobKindWorkload:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for JobSchemaVersion.
 const (
 	JobSchemaVersionN10 JobSchemaVersion = "1.0"
@@ -883,18 +925,21 @@ func (e JobSchemaVersion) Valid() bool {
 
 // Defines values for JobState.
 const (
-	JobStateCancelled   JobState = "cancelled"
-	JobStateDispatching JobState = "dispatching"
-	JobStateFailed      JobState = "failed"
-	JobStateQueued      JobState = "queued"
-	JobStateReconciling JobState = "reconciling"
-	JobStateRunning     JobState = "running"
-	JobStateSucceeded   JobState = "succeeded"
+	JobStateAwaitingApproval JobState = "awaiting_approval"
+	JobStateCancelled        JobState = "cancelled"
+	JobStateDispatching      JobState = "dispatching"
+	JobStateFailed           JobState = "failed"
+	JobStateQueued           JobState = "queued"
+	JobStateReconciling      JobState = "reconciling"
+	JobStateRunning          JobState = "running"
+	JobStateSucceeded        JobState = "succeeded"
 )
 
 // Valid indicates whether the value is a known member of the JobState enum.
 func (e JobState) Valid() bool {
 	switch e {
+	case JobStateAwaitingApproval:
+		return true
 	case JobStateCancelled:
 		return true
 	case JobStateDispatching:
@@ -1142,6 +1187,24 @@ func (e JobAdmissionImpactToolchainRequirementsToolchain) Valid() bool {
 	}
 }
 
+// Defines values for JobAdmissionKind.
+const (
+	JobAdmissionKindApprovalGate JobAdmissionKind = "approval_gate"
+	JobAdmissionKindWorkload     JobAdmissionKind = "workload"
+)
+
+// Valid indicates whether the value is a known member of the JobAdmissionKind enum.
+func (e JobAdmissionKind) Valid() bool {
+	switch e {
+	case JobAdmissionKindApprovalGate:
+		return true
+	case JobAdmissionKindWorkload:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for JobAdmissionState.
 const (
 	JobAdmissionStateQueued JobAdmissionState = "queued"
@@ -1151,6 +1214,24 @@ const (
 func (e JobAdmissionState) Valid() bool {
 	switch e {
 	case JobAdmissionStateQueued:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobBatchItemKind.
+const (
+	JobBatchItemKindApprovalGate JobBatchItemKind = "approval_gate"
+	JobBatchItemKindWorkload     JobBatchItemKind = "workload"
+)
+
+// Valid indicates whether the value is a known member of the JobBatchItemKind enum.
+func (e JobBatchItemKind) Valid() bool {
+	switch e {
+	case JobBatchItemKindApprovalGate:
+		return true
+	case JobBatchItemKindWorkload:
 		return true
 	default:
 		return false
@@ -1607,6 +1688,24 @@ func (e ScheduleWorkflowTemplateStepsHandoffMode) Valid() bool {
 	}
 }
 
+// Defines values for ScheduleWorkflowTemplateStepsKind.
+const (
+	ScheduleWorkflowTemplateStepsKindApprovalGate ScheduleWorkflowTemplateStepsKind = "approval_gate"
+	ScheduleWorkflowTemplateStepsKindWorkload     ScheduleWorkflowTemplateStepsKind = "workload"
+)
+
+// Valid indicates whether the value is a known member of the ScheduleWorkflowTemplateStepsKind enum.
+func (e ScheduleWorkflowTemplateStepsKind) Valid() bool {
+	switch e {
+	case ScheduleWorkflowTemplateStepsKindApprovalGate:
+		return true
+	case ScheduleWorkflowTemplateStepsKindWorkload:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ScheduleBackfillRequestOverlapPolicy.
 const (
 	ScheduleBackfillRequestOverlapPolicyALLOW       ScheduleBackfillRequestOverlapPolicy = "ALLOW"
@@ -1930,18 +2029,21 @@ func (e ListApprovalParamsStatus) Valid() bool {
 
 // Defines values for ListJobParamsState.
 const (
-	ListJobStateCancelled   ListJobParamsState = "cancelled"
-	ListJobStateDispatching ListJobParamsState = "dispatching"
-	ListJobStateFailed      ListJobParamsState = "failed"
-	ListJobStateQueued      ListJobParamsState = "queued"
-	ListJobStateReconciling ListJobParamsState = "reconciling"
-	ListJobStateRunning     ListJobParamsState = "running"
-	ListJobStateSucceeded   ListJobParamsState = "succeeded"
+	ListJobStateAwaitingApproval ListJobParamsState = "awaiting_approval"
+	ListJobStateCancelled        ListJobParamsState = "cancelled"
+	ListJobStateDispatching      ListJobParamsState = "dispatching"
+	ListJobStateFailed           ListJobParamsState = "failed"
+	ListJobStateQueued           ListJobParamsState = "queued"
+	ListJobStateReconciling      ListJobParamsState = "reconciling"
+	ListJobStateRunning          ListJobParamsState = "running"
+	ListJobStateSucceeded        ListJobParamsState = "succeeded"
 )
 
 // Valid indicates whether the value is a known member of the ListJobParamsState enum.
 func (e ListJobParamsState) Valid() bool {
 	switch e {
+	case ListJobStateAwaitingApproval:
+		return true
 	case ListJobStateCancelled:
 		return true
 	case ListJobStateDispatching:
@@ -2502,21 +2604,22 @@ type EventTrigger struct {
 				AllowFailure *bool  `json:"allow_failure,omitempty"`
 				StepId       string `json:"step_id"`
 			} `json:"depends_on,omitempty"`
-			EstimatedUnits    int                                          `json:"estimated_units"`
-			HandoffMode       EventTriggerWorkflowTemplateStepsHandoffMode `json:"handoff_mode"`
-			Impact            *map[string]any                              `json:"impact,omitempty"`
-			PoolId            string                                       `json:"pool_id"`
-			Priority          int                                          `json:"priority"`
-			ProfileId         string                                       `json:"profile_id"`
+			EstimatedUnits    *int                                          `json:"estimated_units,omitempty"`
+			HandoffMode       *EventTriggerWorkflowTemplateStepsHandoffMode `json:"handoff_mode,omitempty"`
+			Impact            *map[string]any                               `json:"impact,omitempty"`
+			Kind              *EventTriggerWorkflowTemplateStepsKind        `json:"kind,omitempty"`
+			PoolId            *string                                       `json:"pool_id,omitempty"`
+			Priority          int                                           `json:"priority"`
+			ProfileId         *string                                       `json:"profile_id,omitempty"`
 			ResourcesOverride *struct {
 				CpuMillis   int  `json:"cpu_millis"`
 				DiskBytes   *int `json:"disk_bytes"`
 				MemoryBytes int  `json:"memory_bytes"`
 			} `json:"resources_override"`
-			SourceId  string `json:"source_id"`
-			StepId    string `json:"step_id"`
-			TenantId  string `json:"tenant_id"`
-			TrustTier string `json:"trust_tier"`
+			SourceId  *string `json:"source_id,omitempty"`
+			StepId    string  `json:"step_id"`
+			TenantId  string  `json:"tenant_id"`
+			TrustTier string  `json:"trust_tier"`
 		} `json:"steps"`
 	} `json:"workflow_template,omitempty"`
 }
@@ -2532,6 +2635,9 @@ type EventTriggerSchemaVersion string
 
 // EventTriggerWorkflowTemplateStepsHandoffMode defines model for EventTrigger.WorkflowTemplate.Steps.HandoffMode.
 type EventTriggerWorkflowTemplateStepsHandoffMode string
+
+// EventTriggerWorkflowTemplateStepsKind defines model for EventTrigger.WorkflowTemplate.Steps.Kind.
+type EventTriggerWorkflowTemplateStepsKind string
 
 // ExclusiveLease Exclusive serialization lock for a deployment target or singleton worker duty key.
 type ExclusiveLease struct {
@@ -2709,13 +2815,13 @@ type Job struct {
 		} `json:"artifact_inputs,omitempty"`
 		JobId string `json:"job_id"`
 	} `json:"depends_on,omitempty"`
-	EstimatedUnits int `json:"estimated_units"`
+	EstimatedUnits *int `json:"estimated_units,omitempty"`
 
 	// FailFast Optional matrix strategy flag; when true, terminal failure of any sibling cell cancels remaining non-terminal cells in the matrix group.
-	FailFast       *bool          `json:"fail_fast,omitempty"`
-	HandoffMode    JobHandoffMode `json:"handoff_mode"`
-	Id             string         `json:"id"`
-	IdempotencyKey string         `json:"idempotency_key"`
+	FailFast       *bool           `json:"fail_fast,omitempty"`
+	HandoffMode    *JobHandoffMode `json:"handoff_mode,omitempty"`
+	Id             string          `json:"id"`
+	IdempotencyKey string          `json:"idempotency_key"`
 	Impact         *struct {
 		// ArtifactFailurePolicy Policy applied when artifact collection or upload fails (defaults to warn).
 		ArtifactFailurePolicy *JobImpactArtifactFailurePolicy `json:"artifact_failure_policy,omitempty"`
@@ -2804,6 +2910,9 @@ type Job struct {
 		WorkloadVersion string `json:"workload_version"`
 	} `json:"impact,omitempty"`
 
+	// Kind Optional DAG node kind. Defaults to workload when omitted; approval_gate declares a runner-less manual approval gate.
+	Kind *JobKind `json:"kind,omitempty"`
+
 	// LatestAttemptId Optional identifier of the latest execution attempt recorded for this job. Omitted when the job has not been dispatched yet.
 	LatestAttemptId *string `json:"latest_attempt_id,omitempty"`
 
@@ -2811,10 +2920,10 @@ type Job struct {
 	MatrixGroupId *string `json:"matrix_group_id,omitempty"`
 
 	// MaxParallel Optional matrix strategy cap limiting how many sibling cells in the same matrix group may run concurrently.
-	MaxParallel       *int   `json:"max_parallel,omitempty"`
-	PoolId            string `json:"pool_id"`
-	Priority          int    `json:"priority"`
-	ProfileId         string `json:"profile_id"`
+	MaxParallel       *int    `json:"max_parallel,omitempty"`
+	PoolId            *string `json:"pool_id,omitempty"`
+	Priority          int     `json:"priority"`
+	ProfileId         *string `json:"profile_id,omitempty"`
 	ResourcesOverride *struct {
 		CpuMillis   int  `json:"cpu_millis"`
 		DiskBytes   *int `json:"disk_bytes,omitempty"`
@@ -2825,7 +2934,7 @@ type Job struct {
 	RetryOfJobId  *string          `json:"retry_of_job_id,omitempty"`
 	Revision      int              `json:"revision"`
 	SchemaVersion JobSchemaVersion `json:"schema_version"`
-	SourceId      string           `json:"source_id"`
+	SourceId      *string          `json:"source_id,omitempty"`
 	State         JobState         `json:"state"`
 	TenantId      string           `json:"tenant_id"`
 	TrustTier     string           `json:"trust_tier"`
@@ -2862,6 +2971,9 @@ type JobImpactToolchainRequirementsComponents string
 // JobImpactToolchainRequirementsToolchain defines model for Job.Impact.ToolchainRequirements.Toolchain.
 type JobImpactToolchainRequirementsToolchain string
 
+// JobKind Optional DAG node kind. Defaults to workload when omitted; approval_gate declares a runner-less manual approval gate.
+type JobKind string
+
 // JobSchemaVersion defines model for Job.SchemaVersion.
 type JobSchemaVersion string
 
@@ -2884,9 +2996,9 @@ type JobAdmission struct {
 		} `json:"artifact_inputs,omitempty"`
 		JobId string `json:"job_id"`
 	} `json:"depends_on,omitempty"`
-	EstimatedUnits int                     `json:"estimated_units"`
-	HandoffMode    JobAdmissionHandoffMode `json:"handoff_mode"`
-	IdempotencyKey string                  `json:"idempotency_key"`
+	EstimatedUnits *int                     `json:"estimated_units,omitempty"`
+	HandoffMode    *JobAdmissionHandoffMode `json:"handoff_mode,omitempty"`
+	IdempotencyKey string                   `json:"idempotency_key"`
 	Impact         *struct {
 		// ArtifactFailurePolicy Policy applied when artifact collection or upload fails (defaults to warn).
 		ArtifactFailurePolicy *JobAdmissionImpactArtifactFailurePolicy `json:"artifact_failure_policy,omitempty"`
@@ -2974,15 +3086,18 @@ type JobAdmission struct {
 		WorkloadId      string `json:"workload_id"`
 		WorkloadVersion string `json:"workload_version"`
 	} `json:"impact,omitempty"`
-	PoolId            string `json:"pool_id"`
-	Priority          int    `json:"priority"`
-	ProfileId         string `json:"profile_id"`
+
+	// Kind Optional DAG node kind. Defaults to workload when omitted; approval_gate declares a runner-less manual approval gate.
+	Kind              *JobAdmissionKind `json:"kind,omitempty"`
+	PoolId            *string           `json:"pool_id,omitempty"`
+	Priority          int               `json:"priority"`
+	ProfileId         *string           `json:"profile_id,omitempty"`
 	ResourcesOverride *struct {
 		CpuMillis   int  `json:"cpu_millis"`
 		DiskBytes   *int `json:"disk_bytes,omitempty"`
 		MemoryBytes int  `json:"memory_bytes"`
 	} `json:"resources_override,omitempty"`
-	SourceId string `json:"source_id"`
+	SourceId *string `json:"source_id,omitempty"`
 
 	// State Optional redundant initial lifecycle input. Create accepts only queued or omission; all lifecycle transitions remain control-plane owned.
 	State     *JobAdmissionState `json:"state,omitempty"`
@@ -3020,6 +3135,9 @@ type JobAdmissionImpactToolchainRequirementsComponents string
 // JobAdmissionImpactToolchainRequirementsToolchain defines model for JobAdmission.Impact.ToolchainRequirements.Toolchain.
 type JobAdmissionImpactToolchainRequirementsToolchain string
 
+// JobAdmissionKind Optional DAG node kind. Defaults to workload when omitted; approval_gate declares a runner-less manual approval gate.
+type JobAdmissionKind string
+
 // JobAdmissionState Optional redundant initial lifecycle input. Create accepts only queued or omission; all lifecycle transitions remain control-plane owned.
 type JobAdmissionState string
 
@@ -3049,9 +3167,15 @@ type JobBatchItem struct {
 	// Key Unique symbolic key within the batch used by downstream batch_key references.
 	Key string `json:"key"`
 
+	// Kind Optional DAG node kind. Defaults to workload when omitted; approval_gate declares a runner-less manual approval gate.
+	Kind *JobBatchItemKind `json:"kind,omitempty"`
+
 	// Matrix Optional multi-dimensional matrix expansion and strategy controls for a batch item.
 	Matrix *JobBatchMatrix `json:"matrix,omitempty"`
 }
+
+// JobBatchItemKind Optional DAG node kind. Defaults to workload when omitted; approval_gate declares a runner-less manual approval gate.
+type JobBatchItemKind string
 
 // JobBatchItemResult Maps one submitted symbolic batch key to its admitted Job.
 type JobBatchItemResult struct {
@@ -3380,21 +3504,22 @@ type Schedule struct {
 				AllowFailure *bool  `json:"allow_failure,omitempty"`
 				StepId       string `json:"step_id"`
 			} `json:"depends_on,omitempty"`
-			EstimatedUnits    int                                      `json:"estimated_units"`
-			HandoffMode       ScheduleWorkflowTemplateStepsHandoffMode `json:"handoff_mode"`
-			Impact            *map[string]any                          `json:"impact,omitempty"`
-			PoolId            string                                   `json:"pool_id"`
-			Priority          int                                      `json:"priority"`
-			ProfileId         string                                   `json:"profile_id"`
+			EstimatedUnits    *int                                      `json:"estimated_units,omitempty"`
+			HandoffMode       *ScheduleWorkflowTemplateStepsHandoffMode `json:"handoff_mode,omitempty"`
+			Impact            *map[string]any                           `json:"impact,omitempty"`
+			Kind              *ScheduleWorkflowTemplateStepsKind        `json:"kind,omitempty"`
+			PoolId            *string                                   `json:"pool_id,omitempty"`
+			Priority          int                                       `json:"priority"`
+			ProfileId         *string                                   `json:"profile_id,omitempty"`
 			ResourcesOverride *struct {
 				CpuMillis   int  `json:"cpu_millis"`
 				DiskBytes   *int `json:"disk_bytes"`
 				MemoryBytes int  `json:"memory_bytes"`
 			} `json:"resources_override"`
-			SourceId  string `json:"source_id"`
-			StepId    string `json:"step_id"`
-			TenantId  string `json:"tenant_id"`
-			TrustTier string `json:"trust_tier"`
+			SourceId  *string `json:"source_id,omitempty"`
+			StepId    string  `json:"step_id"`
+			TenantId  string  `json:"tenant_id"`
+			TrustTier string  `json:"trust_tier"`
 		} `json:"steps"`
 	} `json:"workflow_template,omitempty"`
 }
@@ -3410,6 +3535,9 @@ type ScheduleSchemaVersion string
 
 // ScheduleWorkflowTemplateStepsHandoffMode defines model for Schedule.WorkflowTemplate.Steps.HandoffMode.
 type ScheduleWorkflowTemplateStepsHandoffMode string
+
+// ScheduleWorkflowTemplateStepsKind defines model for Schedule.WorkflowTemplate.Steps.Kind.
+type ScheduleWorkflowTemplateStepsKind string
 
 // ScheduleBackfillRequest Bounded historical time range for BackfillSchedule.
 type ScheduleBackfillRequest struct {
