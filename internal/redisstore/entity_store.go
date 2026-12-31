@@ -25,6 +25,7 @@ type EntityStore struct {
 
 	approvalIndexStore
 	attemptIndexStore
+	decisionTraceIndexStore
 	eventIndexStore
 	eventTriggerIndexStore
 	jobIndexStore
@@ -127,6 +128,8 @@ func (s *EntityStore) Create(ctx context.Context, kind domain.EntityKind, payloa
 		return s.createEventTriggerDoc(ctx, entKey, idxKey, lifeKey, id, payload)
 	case domain.KindAttempt:
 		return s.createAttemptDoc(ctx, entKey, idxKey, lifeKey, id, payload)
+	case domain.KindDecisionTrace:
+		return s.createEntityDoc(ctx, entKey, idxKey, lifeKey, DecisionTraceCreatedIndexKey(), id, payload)
 	default:
 		return s.createEntityDoc(ctx, entKey, idxKey, lifeKey, "", id, payload)
 	}
@@ -192,6 +195,8 @@ func (s *EntityStore) Remove(ctx context.Context, kind domain.EntityKind, id str
 		return s.removeEventTriggerDoc(ctx, entKey, idxKey, id, ifMatch)
 	case domain.KindAttempt:
 		return s.removeAttemptDoc(ctx, entKey, idxKey, id, ifMatch)
+	case domain.KindDecisionTrace:
+		return s.removeDocWithAuxIndex(ctx, entKey, idxKey, DecisionTraceCreatedIndexKey(), id, ifMatch)
 	default:
 		return s.removeDocWithAuxIndex(ctx, entKey, idxKey, "", id, ifMatch)
 	}
