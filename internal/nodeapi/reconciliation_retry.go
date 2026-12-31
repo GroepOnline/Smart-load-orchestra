@@ -91,13 +91,13 @@ func (s *reconciliationService) maybeScheduleCanonicalJobRetry(ctx context.Conte
 	if err != nil {
 		return true, fmt.Errorf("nodeapi: save retry_wait canonical job %q: %w", job.ID, err)
 	}
-	if err := s.enqueueJobRetryIndex(ctx, job.ID, nextRetryAt); err != nil {
+	if err := enqueueJobRetryIndex(ctx, s, job.ID, nextRetryAt); err != nil {
 		if rbErr := rollbackRetryWaitSave(ctx, saver, originalJob, newRev, oldAdmissionClass); rbErr != nil {
 			return true, fmt.Errorf("%w (rollback failed: %w)", err, rbErr)
 		}
 		return true, err
 	}
-	if err := s.emitJobRetryScheduled(ctx, job, att, nextRetryAt, delay); err != nil {
+	if err := emitJobRetryScheduled(ctx, s, job, att, nextRetryAt, delay); err != nil {
 		return true, err
 	}
 	return true, nil
@@ -118,17 +118,17 @@ func reconcileExistingRetryWait(ctx context.Context, s *reconciliationService, j
 	if job.NextRetryAt == nil {
 		return nil
 	}
-	if err := s.enqueueJobRetryIndex(ctx, job.ID, *job.NextRetryAt); err != nil {
+	if err := enqueueJobRetryIndex(ctx, s, job.ID, *job.NextRetryAt); err != nil {
 		return err
 	}
 	if job.RetryPolicy == nil || att.OutcomeClass == nil {
 		return nil
 	}
 	delay := scheduledRetryDelay(job.RetryPolicy, job.AttemptCount, job.ID, att.ID)
-	return s.emitJobRetryScheduled(ctx, job, att, *job.NextRetryAt, delay)
+	return emitJobRetryScheduled(ctx, s, job, att, *job.NextRetryAt, delay)
 }
 
-func (s *reconciliationService) enqueueJobRetryIndex(ctx context.Context, jobID string, nextRetryAt time.Time) error {
+func enqueueJobRetryIndex(ctx context.Context, s *reconciliationService, jobID string, nextRetryAt time.Time) error {
 	enqueuer, ok := s.svc.deps.Entities.(jobRetryIndexEnqueuer)
 	if !ok {
 		return nil
@@ -139,7 +139,7 @@ func (s *reconciliationService) enqueueJobRetryIndex(ctx context.Context, jobID 
 	return nil
 }
 
-func (s *reconciliationService) emitJobRetryScheduled(ctx context.Context, job domain.Job, att Attempt, nextRetryAt time.Time, delay time.Duration) error {
+func emitJobRetryScheduled(ctx context.Context, s *reconciliationService, job domain.Job, att Attempt, nextRetryAt time.Time, delay time.Duration) error {
 	if s.svc.deps.Outbox == nil {
 		return nil
 	}
