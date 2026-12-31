@@ -13,10 +13,12 @@ import (
 // NodeFrame represents one decoded server-to-runner control or offer frame
 // received over the node WebSocket channel.
 type NodeFrame struct {
-	Type      string
-	Sequence  int64
-	AttemptID string
-	Reason    string
+	Type            string
+	Sequence        int64
+	AttemptID       string
+	Reason          string
+	DrainDeadlineAt *time.Time
+	Force           bool
 }
 
 // ReadNodeFrame reads and decodes one text frame from the node channel.
@@ -35,8 +37,10 @@ func ReadNodeFrame(ctx context.Context, conn *websocket.Conn) (NodeFrame, error)
 			Attempt struct {
 				ID string `json:"id"`
 			} `json:"attempt"`
-			AttemptID string `json:"attempt_id"`
-			Reason    string `json:"reason"`
+			AttemptID       string `json:"attempt_id"`
+			Reason          string `json:"reason"`
+			DrainDeadlineAt string `json:"drain_deadline_at"`
+			Force           bool   `json:"force"`
 		} `json:"payload"`
 	}
 	if err := json.Unmarshal(raw, &wire); err != nil {
@@ -46,6 +50,7 @@ func ReadNodeFrame(ctx context.Context, conn *websocket.Conn) (NodeFrame, error)
 	if attemptID == "" {
 		attemptID = wire.Payload.AttemptID
 	}
+	var drainDeadline *time.Time
 	switch wire.Type {
 	case "offer":
 		if attemptID == "" {
@@ -56,14 +61,24 @@ func ReadNodeFrame(ctx context.Context, conn *websocket.Conn) (NodeFrame, error)
 			return NodeFrame{}, errors.New("runtime: node channel cancel frame missing attempt id")
 		}
 	case "drain":
+		if wire.Payload.DrainDeadlineAt != "" {
+			ts, parseErr := time.Parse(time.RFC3339Nano, wire.Payload.DrainDeadlineAt)
+			if parseErr != nil {
+				return NodeFrame{}, fmt.Errorf("runtime: invalid drain_deadline_at %q: %w", wire.Payload.DrainDeadlineAt, parseErr)
+			}
+			utc := ts.UTC()
+			drainDeadline = &utc
+		}
 	default:
 		return NodeFrame{}, fmt.Errorf("runtime: unsupported node channel frame type %q", wire.Type)
 	}
 	return NodeFrame{
-		Type:      wire.Type,
-		Sequence:  wire.Sequence,
-		AttemptID: attemptID,
-		Reason:    wire.Payload.Reason,
+		Type:            wire.Type,
+		Sequence:        wire.Sequence,
+		AttemptID:       attemptID,
+		Reason:          wire.Payload.Reason,
+		DrainDeadlineAt: drainDeadline,
+		Force:           wire.Payload.Force,
 	}, nil
 }
 

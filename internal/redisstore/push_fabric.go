@@ -49,12 +49,14 @@ type PushFabric interface {
 // NodePushSignal is the compact JSON envelope published on PoolNotifyChannel
 // to wake connected runners in a pool for offers, cancellations, or drains.
 type NodePushSignal struct {
-	Type      string `json:"type"`
-	PoolID    string `json:"pool_id"`
-	SystemID  string `json:"system_id"`
-	AttemptID string `json:"attempt_id,omitempty"`
-	JobID     string `json:"job_id,omitempty"`
-	Reason    string `json:"reason,omitempty"`
+	Type            string `json:"type"`
+	PoolID          string `json:"pool_id"`
+	SystemID        string `json:"system_id"`
+	AttemptID       string `json:"attempt_id,omitempty"`
+	JobID           string `json:"job_id,omitempty"`
+	Reason          string `json:"reason,omitempty"`
+	DrainDeadlineAt string `json:"drain_deadline_at,omitempty"`
+	DrainForce      *bool  `json:"drain_force,omitempty"`
 }
 
 // AttemptLogPushSignal is the compact JSON envelope published on
