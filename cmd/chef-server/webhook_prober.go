@@ -111,7 +111,7 @@ func buildControlPlaneService(cfg controlPlaneFile, stores controlPlaneStores, v
 		MutationJournalTTL: time.Duration(cfg.MutationJournalTTLMS) * time.Millisecond, DefaultPageLimit: cfg.DefaultPageLimit, MaxPageLimit: cfg.MaxPageLimit,
 		EventShardCount: cfg.EventShardCount, DefaultDispatchMode: domain.DispatchMode(cfg.DefaultDispatchMode), DefaultDedupePolicy: domain.DedupePolicy(cfg.DefaultDedupePolicy),
 		ApprovalPolicy: controlsvc.ApprovalPolicy{Required: required, ReviewerScopes: cfg.ApprovalReviewerScopes, DeployKeyPrefixes: cfg.ApprovalDeployKeyPrefixes, ConsumeMaxRetries: cfg.ApprovalConsumeMaxRetries},
-		ILBPolicy:      controlILBPolicy(cfg), PullRequestCancellationBarrierTTL: time.Duration(cfg.PullRequestCancellationBarrierTTLMS) * time.Millisecond,
+		ILBPolicy:      cfg.ILB.ToPolicy(), PullRequestCancellationBarrierTTL: time.Duration(cfg.PullRequestCancellationBarrierTTLMS) * time.Millisecond,
 		JobCancellationMaxAttempts: cfg.jobCancellationMaxAttempts(), ScheduleBackfillMaxFires: *cfg.ScheduleBackfillMaxFires, ILBAutoresearch: cfg.ILBAutoresearch.ToConfig(),
 	}, controlsvc.Dependencies{
 		Entities: stores.entities, Aux: stores.entities, Leases: stores.leases, Outbox: stores.outbox,

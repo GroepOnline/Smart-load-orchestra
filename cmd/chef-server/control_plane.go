@@ -33,22 +33,6 @@ type systemClock struct{}
 
 func (systemClock) Now() time.Time { return clock.NowUTC() }
 
-type controlWeights struct {
-	Fit      float64 `json:"fit"`
-	Load     float64 `json:"load"`
-	Pressure float64 `json:"pressure"`
-	Latency  float64 `json:"latency"`
-	Health   float64 `json:"health"`
-	Cost     float64 `json:"cost"`
-}
-
-type controlPSILimits struct {
-	CPUAvg10MicroPct    int64 `json:"cpu_avg10_micro_pct"`
-	MemoryAvg10MicroPct int64 `json:"memory_avg10_micro_pct"`
-	IOAvg10MicroPct     int64 `json:"io_avg10_micro_pct"`
-	MaxAgeMs            int64 `json:"max_age_ms"`
-}
-
 const (
 	defaultJobCancellationMaxAttempts = 3
 	defaultScheduleTickMS             = 5000
@@ -90,24 +74,7 @@ type controlPlaneScheduleConfig struct {
 }
 
 type controlPlaneILBConfig struct {
-	ILB struct {
-		EWMADecay               float64          `json:"ewma_decay"`
-		PeakDecay               float64          `json:"peak_decay"`
-		UCB1Mu                  float64          `json:"ucb1_mu"`
-		DiscountGamma           float64          `json:"discount_gamma"`
-		Weights                 controlWeights   `json:"weights"`
-		PSILimits               controlPSILimits `json:"psi_limits"`
-		MaxErrorStreak          int64            `json:"max_error_streak"`
-		ErrorStreakCooldownMS   int64            `json:"error_streak_cooldown_ms"`
-		LatencySaturationMS     int64            `json:"latency_saturation_ms"`
-		CostSaturationUnits     float64          `json:"cost_saturation_units"`
-		FitSaturation           float64          `json:"fit_saturation"`
-		TierHysteresis          float64          `json:"tier_hysteresis"`
-		TopKPerBudget           int              `json:"top_k_per_budget"`
-		MaxBurstStartsPerMinute int64            `json:"max_burst_starts_per_minute"`
-		SourceClassCaps         map[string]int64 `json:"source_class_caps"`
-		MinEstimatedUnits       int64            `json:"min_estimated_units"`
-	} `json:"ilb"`
+	ILB             controlsvc.ILBPolicyFileConfig       `json:"ilb"`
 	ILBAutoresearch controlsvc.ILBAutoresearchFileConfig `json:"ilb_autoresearch"`
 }
 
@@ -222,7 +189,7 @@ func validateControlPlaneFile(cfg controlPlaneFile) error {
 	if cfg.WaitAOF.Local != 1 || cfg.WaitAOF.Replicas < 0 || cfg.WaitAOF.TimeoutMS <= 0 {
 		return fmt.Errorf("control plane config waitaof requires local=1, replicas >= 0 and timeout_ms > 0")
 	}
-	if err := controlILBPolicy(cfg).Validate(); err != nil {
+	if err := cfg.ILB.ToPolicy().Validate(); err != nil {
 		return fmt.Errorf("control plane config ilb: %w", err)
 	}
 	if err := mcpadapter.ValidateCORSConfig(cfg.MCP.CORS); err != nil {
