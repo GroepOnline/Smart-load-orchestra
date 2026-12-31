@@ -168,8 +168,8 @@ func TestAutoTaggerAndReleaseWorkflowContracts(t *testing.T) {
 	releaseDoc := loadYAMLMap(t, filepath.Join(root, ".github/workflows/release.yml"))
 	releaseJobs := releaseDoc["jobs"].(map[string]any)
 	for jobID, rawJob := range releaseJobs {
-		job := rawJob.(map[string]any)
-		for _, rawStep := range job["steps"].([]any) {
+		steps, _ := rawJob.(map[string]any)["steps"].([]any)
+		for _, rawStep := range steps {
 			step := rawStep.(map[string]any)
 			runScript, ok := step["run"].(string)
 			if !ok {

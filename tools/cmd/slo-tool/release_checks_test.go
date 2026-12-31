@@ -532,8 +532,8 @@ func TestReleaseWorkflowContract(t *testing.T) {
 		t.Fatalf("release.yml top-level permissions must be empty, got %#v", wf["permissions"])
 	}
 	jobs := workflowJobs(t, wf)
-	if len(jobs) != 4 {
-		t.Fatalf("expected 4 release jobs, got %d", len(jobs))
+	if len(jobs) != 5 {
+		t.Fatalf("expected 5 release jobs, got %d", len(jobs))
 	}
 	for _, jobID := range []string{"validate-and-build", "publish-github-release", "publish-oci-image", "stage-m4-release"} {
 		job, ok := jobs[jobID]
@@ -1033,7 +1033,7 @@ func TestWorkflowsDoNotHardPinEphemeralRunner(t *testing.T) {
 	}
 
 	statelessJobs := map[string][]string{
-		".github/workflows/verify.yml":             {"upload-coverage-go", "verify"},
+		".github/workflows/verify.yml":             {"upload-coverage-go", "verify-ts-sdk", "verify"},
 		".github/workflows/hygiene.yml":            {"hygiene"},
 		".github/workflows/auto-tag.yml":           {"auto-tag"},
 		".github/workflows/release.yml":            {"validate-and-build", "publish-github-release", "stage-m4-release"},
