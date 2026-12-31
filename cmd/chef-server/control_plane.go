@@ -65,6 +65,17 @@ type controlPlaneWebhookConfig struct {
 	WebhookSecretBinding         string `json:"webhook_secret_binding"`
 }
 
+type controlPlaneTelemetryConfig struct {
+	TelemetryWSTicketTTLMS               int64  `json:"telemetry_ws_ticket_ttl_ms"`
+	TelemetryWSTicketTenant              string `json:"telemetry_ws_ticket_tenant"`
+	TelemetryStreamPollMS                int64  `json:"telemetry_stream_poll_ms"`
+	TelemetryMaxFilteredEventScanBatches int    `json:"telemetry_max_filtered_event_scan_batches"`
+	TelemetryRingCapacity                int    `json:"telemetry_ring_capacity"`
+	TelemetrySubscriberQueueSize         int    `json:"telemetry_subscriber_queue_size"`
+	TelemetryPlaneURL                    string `json:"telemetry_plane_url,omitempty"`
+	TelemetryPlaneTimeoutMS              int64  `json:"telemetry_plane_timeout_ms,omitempty"`
+}
+
 type controlPlaneScheduleConfig struct {
 	ScheduleTickIntervalMS   *int64 `json:"schedule_tick_interval_ms"`
 	ScheduleTickBatchSize    *int   `json:"schedule_tick_batch_size"`
@@ -87,15 +98,10 @@ type controlPlaneFile struct {
 	DefaultPageLimit                          int    `json:"default_page_limit"`
 	BudgetLedgerMaxEntries                    int64  `json:"budget_ledger_max_entries"`
 	BudgetLedgerMinRetentionMS                int64  `json:"budget_ledger_min_retention_ms"`
-	TelemetryWSTicketTTLMS                    int64  `json:"telemetry_ws_ticket_ttl_ms"`
-	TelemetryWSTicketTenant                   string `json:"telemetry_ws_ticket_tenant"`
 	NodeWSTicketTTLMS                         int64  `json:"node_ws_ticket_ttl_ms"`
 	NodeWSTicketTenant                        string `json:"node_ws_ticket_tenant"`
 	NodeReaperBatchSize                       int    `json:"node_reaper_batch_size"`
-	TelemetryStreamPollMS                     int64  `json:"telemetry_stream_poll_ms"`
-	TelemetryMaxFilteredEventScanBatches      int    `json:"telemetry_max_filtered_event_scan_batches"`
-	TelemetryRingCapacity                     int    `json:"telemetry_ring_capacity"`
-	TelemetrySubscriberQueueSize              int    `json:"telemetry_subscriber_queue_size"`
+	controlPlaneTelemetryConfig
 	controlPlaneWebhookConfig
 	SecretMaxBytes            int64             `json:"secret_max_bytes"`
 	MaxPageLimit              int               `json:"max_page_limit"`
