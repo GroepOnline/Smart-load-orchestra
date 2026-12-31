@@ -222,6 +222,10 @@ func (s *jobAdmissionService) dispatchOrDeferAcceptedJob(ctx context.Context, jo
 	if err != nil || !allowed {
 		return err
 	}
+	matrixAllowed, err := s.svc.matrixMaxParallelDispatchAllowed(ctx, job)
+	if err != nil || !matrixAllowed {
+		return err
+	}
 	if err := s.svc.dispatchAcceptedJob(ctx, job, policy, impactDecision); err != nil {
 		if !isTransientCapacitySaturation(err) {
 			return err

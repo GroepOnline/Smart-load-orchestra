@@ -28,7 +28,7 @@ func (s *EntityStore) CreateJobBatchAdmission(ctx context.Context, tenantID stri
 	if tenantID == "" || maxQueued < 0 || maxActive < 0 || len(entries) == 0 || len(entries) > 64 {
 		return ErrBadInput
 	}
-	keys, items, err := buildJobBatchAdmissionInputs(entries)
+	keys, items, matrixGroups, err := buildJobBatchAdmissionInputs(entries)
 	if err != nil {
 		return err
 	}
@@ -36,14 +36,22 @@ func (s *EntityStore) CreateJobBatchAdmission(ctx context.Context, tenantID stri
 	if err != nil {
 		return fmt.Errorf("%w: encode batch items: %w", ErrBadInput, err)
 	}
-	_, err = s.pin.Run(ctx, ControlJobBatchAdmission, keys, []any{s.nowMs(), tenantID, maxQueued, maxActive, string(itemsJSON)}, s.writePin)
+	args := []any{s.nowMs(), tenantID, maxQueued, maxActive, string(itemsJSON)}
+	if len(matrixGroups) > 0 {
+		matrixJSON, err := json.Marshal(matrixGroups)
+		if err != nil {
+			return fmt.Errorf("%w: encode batch matrix groups: %w", ErrBadInput, err)
+		}
+		args = append(args, string(matrixJSON))
+	}
+	_, err = s.pin.Run(ctx, ControlJobBatchAdmission, keys, args, s.writePin)
 	return translateControl(err)
 }
 
-func buildJobBatchAdmissionInputs(entries []JobBatchAdmissionEntry) ([]string, []jobBatchScriptItem, error) {
+func buildJobBatchAdmissionInputs(entries []JobBatchAdmissionEntry) ([]string, []jobBatchScriptItem, []jobBatchMatrixScriptGroup, error) {
 	idxKey, err := EntityIndexKey(domain.KindJob)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	keys := make([]string, 0, 4+len(entries)*8)
 	keys = append(keys, idxKey, JobAdmissionCountersKey(), JobAdmissionMembersKey(), JobDepsWaitingIndexKey())
@@ -53,16 +61,20 @@ func buildJobBatchAdmissionInputs(entries []JobBatchAdmissionEntry) ([]string, [
 	var lineageKeys []string
 	items := make([]jobBatchScriptItem, 0, len(entries))
 	seenIDs := make(map[string]struct{}, len(entries))
+	matrixGroups, matrixKeys, err := collectJobBatchMatrixGroups(entries)
+	if err != nil {
+		return nil, nil, nil, err
+	}
 
 	for _, entry := range entries {
 		id, itemKeys, err := jobBatchEntryKeys(entry.Payload, seenIDs)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		keys = append(keys, itemKeys...)
 		itemDepKeys, err := resolveJobBatchDepKeys(id, entry.UpstreamJobIDs, depIndexByUpstream, &depKeys, &lineageKeys)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		items = append(items, jobBatchScriptItem{
 			ID:      id,
@@ -72,7 +84,75 @@ func buildJobBatchAdmissionInputs(entries []JobBatchAdmissionEntry) ([]string, [
 	}
 	keys = append(keys, depKeys...)
 	keys = append(keys, lineageKeys...)
-	return keys, items, nil
+	if len(matrixGroups) > 0 {
+		keys = append(keys, JobMatrixActiveIndexKey())
+		keys = append(keys, matrixKeys...)
+	}
+	return keys, items, matrixGroups, nil
+}
+
+func collectJobBatchMatrixGroups(entries []JobBatchAdmissionEntry) ([]jobBatchMatrixScriptGroup, []string, error) {
+	var order []string
+	byID := make(map[string]*jobBatchMatrixScriptGroup)
+	for _, entry := range entries {
+		var job domain.Job
+		if err := json.Unmarshal(entry.Payload, &job); err != nil {
+			return nil, nil, fmt.Errorf("%w: decode batch job matrix metadata: %w", ErrBadInput, err)
+		}
+		if job.MatrixGroupID == nil || *job.MatrixGroupID == "" {
+			continue
+		}
+		gid := *job.MatrixGroupID
+		failFast := 0
+		if job.FailFast != nil && *job.FailFast {
+			failFast = 1
+		}
+		var maxParallel int64
+		if job.MaxParallel != nil {
+			if *job.MaxParallel < 1 || *job.MaxParallel > 64 {
+				return nil, nil, fmt.Errorf("%w: invalid matrix max_parallel %d", ErrBadInput, *job.MaxParallel)
+			}
+			maxParallel = *job.MaxParallel
+		}
+		grp, exists := byID[gid]
+		if !exists {
+			grp = &jobBatchMatrixScriptGroup{
+				GroupID:     gid,
+				FailFast:    failFast,
+				MaxParallel: maxParallel,
+				Active:      []string{},
+				Pending:     []string{},
+			}
+			byID[gid] = grp
+			order = append(order, gid)
+		} else if grp.FailFast != failFast || grp.MaxParallel != maxParallel {
+			return nil, nil, fmt.Errorf("%w: inconsistent matrix strategy metadata for group %q", ErrBadInput, gid)
+		}
+		grp.Members = append(grp.Members, job.ID)
+	}
+	if len(order) == 0 {
+		return nil, nil, nil
+	}
+	groups := make([]jobBatchMatrixScriptGroup, 0, len(order))
+	groupKeys := make([]string, 0, len(order))
+	for _, gid := range order {
+		key, err := JobMatrixGroupKey(gid)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%w: %w", ErrBadInput, err)
+		}
+		grp := byID[gid]
+		if grp.MaxParallel > 0 {
+			limit := int(grp.MaxParallel)
+			if limit > len(grp.Members) {
+				limit = len(grp.Members)
+			}
+			grp.Active = append([]string{}, grp.Members[:limit]...)
+			grp.Pending = append([]string{}, grp.Members[limit:]...)
+		}
+		groups = append(groups, *grp)
+		groupKeys = append(groupKeys, key)
+	}
+	return groups, groupKeys, nil
 }
 
 func jobBatchEntryKeys(payload json.RawMessage, seenIDs map[string]struct{}) (string, []string, error) {

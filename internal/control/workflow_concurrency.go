@@ -334,6 +334,10 @@ func (s *jobGraphService) reconcileWorkflowConcurrencyHolder(ctx context.Context
 	if err != nil || !depsSatisfied {
 		return "", false, true, err
 	}
+	matrixAllowed, err := s.svc.matrixMaxParallelDispatchAllowed(ctx, job)
+	if err != nil || !matrixAllowed {
+		return "", false, true, err
+	}
 	ok, err := s.svc.dispatchWorkflowConcurrencyHolder(ctx, job)
 	return "", ok, true, err
 }

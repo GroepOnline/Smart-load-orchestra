@@ -59,6 +59,9 @@ func (s *jobLifecycleService) PutJob(ctx context.Context, id string, opts Mutate
 	if err := validateJobTrustTierImmutable(prev, j); err != nil {
 		return zero, 0, err
 	}
+	if err := validateJobMatrixImmutable(prev, j); err != nil {
+		return zero, 0, err
+	}
 	j.ID = id
 	j.SchemaVersion = domain.SchemaV1
 	j.Revision = curRev + 1
