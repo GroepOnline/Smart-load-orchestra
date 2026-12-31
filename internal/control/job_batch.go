@@ -27,9 +27,11 @@ type JobBatchDependency struct {
 
 // JobBatchItem describes a single job node in a CreateJobBatch request.
 type JobBatchItem struct {
-	Key       string               `json:"key"`
-	Job       domain.Job           `json:"job"`
-	DependsOn []JobBatchDependency `json:"depends_on,omitempty"`
+	Key             string               `json:"key"`
+	Job             domain.Job           `json:"job"`
+	DependsOn       []JobBatchDependency `json:"depends_on,omitempty"`
+	Matrix          *JobBatchMatrix      `json:"matrix,omitempty"`
+	matrixSourceKey string
 }
 
 // JobBatchRequest submits a DAG of jobs for atomic single-tenant admission.
@@ -153,15 +155,13 @@ func (s *Service) commitJobBatchAdmission(ctx context.Context, tenantID string, 
 }
 
 func validateAndSortJobBatch(req JobBatchRequest, expectedTenant string) ([]JobBatchItem, string, error) {
-	if len(req.Items) == 0 {
-		return nil, "", unprocessable(ErrCodeUnprocessable, "job batch must contain at least one item", nil)
+	items, err := expandJobBatchMatrices(req.Items)
+	if err != nil {
+		return nil, "", err
 	}
-	if len(req.Items) > MaxJobBatchSize {
-		return nil, "", unprocessable(ErrCodeUnprocessable, fmt.Sprintf("job batch exceeds maximum of %d items", MaxJobBatchSize), nil)
-	}
-	indexByKey := make(map[string]int, len(req.Items))
+	indexByKey := make(map[string]int, len(items))
 	var tenantID string
-	for i, item := range req.Items {
+	for i, item := range items {
 		if err := validateBatchItemKey(item.Key); err != nil {
 			return nil, "", err
 		}
@@ -181,23 +181,11 @@ func validateAndSortJobBatch(req JobBatchRequest, expectedTenant string) ([]JobB
 			return nil, "", unprocessable(ErrCodeUnprocessable, fmt.Sprintf("batch item %q tenant %q does not match request tenant %q", item.Key, item.Job.TenantID, expectedTenant), nil)
 		}
 	}
-	ordered, err := topoSortJobBatchItems(req.Items, indexByKey)
+	ordered, err := topoSortJobBatchItems(items, indexByKey)
 	if err != nil {
 		return nil, "", err
 	}
 	return ordered, tenantID, nil
-}
-
-func validateBatchItemKey(key string) error {
-	if key == "" || len(key) > 128 {
-		return unprocessable(ErrCodeUnprocessable, "batch item key must be 1..128 characters", nil)
-	}
-	for _, r := range key {
-		if r < 0x21 || r == 0x7f {
-			return unprocessable(ErrCodeUnprocessable, fmt.Sprintf("batch item key %q contains whitespace or control characters", key), nil)
-		}
-	}
-	return nil
 }
 
 func topoSortJobBatchItems(items []JobBatchItem, indexByKey map[string]int) ([]JobBatchItem, error) {
@@ -291,6 +279,10 @@ func (s *Service) prepareJobBatchItems(ctx context.Context, opts MutateOptions, 
 	for _, item := range ordered {
 		job := item.Job
 		job.ID = idByKey[item.Key]
+		if item.matrixSourceKey != "" {
+			gid := matrixGroupID(assignedID, item.matrixSourceKey)
+			job.MatrixGroupID = &gid
+		}
 		job.SchemaVersion = domain.SchemaV1
 		job.Revision = 1
 		job.CreatedAt = now

@@ -847,9 +847,9 @@ func TestValidateDirectWorkflowJobIfUnsupportedExpressionsFailClosed(t *testing.
 		"job context":          "job.status == 'success'",
 		"runner context":       "runner.os == 'Linux'",
 		"secrets context":      "secrets.X == 'true'",
-		"matrix context":       "matrix.os == 'linux'",
-		"needs context":        "needs.build.result == 'success'",
-		"strategy context":     "strategy.job-index == 0",
+		"malformed matrix":     "matrix. == 'linux'",
+		"malformed needs":      "needs..result == 'success'",
+		"malformed strategy":   "strategy.1bad == 'true'",
 		"numeric literal":      "1 == true",
 	} {
 		t.Run(name, func(t *testing.T) {

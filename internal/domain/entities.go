@@ -269,6 +269,9 @@ type Job struct {
 	RetryOfJobID      *string         `json:"retry_of_job_id,omitempty"`
 	LatestAttemptID   *string         `json:"latest_attempt_id,omitempty"`
 	DependsOn         []JobDependency `json:"depends_on,omitempty"`
+	MatrixGroupID     *string         `json:"matrix_group_id,omitempty"`
+	FailFast          *bool           `json:"fail_fast,omitempty"`
+	MaxParallel       *int64          `json:"max_parallel,omitempty"`
 	Impact            *JobImpact      `json:"impact,omitempty"`
 }
 
@@ -486,15 +489,4 @@ type Event struct {
 	FromSystemID *string        `json:"from_system_id"` // required, nullable
 	ToSystemID   *string        `json:"to_system_id"`   // required, nullable
 	Data         map[string]any `json:"data"`
-}
-
-// SyncProposal is the pending limit change returned by pricing sync and
-// resolved by the approve/reject endpoints.
-type SyncProposal struct {
-	ID            string        `json:"id"`
-	CurrentLimit  int64         `json:"current_limit"`
-	ProposedLimit int64         `json:"proposed_limit"`
-	Source        string        `json:"source"`
-	ObservedAt    time.Time     `json:"observed_at"`
-	State         ProposalState `json:"-"` // Internal FSM state; not part of the control API proposal.
 }

@@ -7346,6 +7346,20 @@ components:
             required:
               - job_id
             additionalProperties: false
+        matrix_group_id:
+          description: Optional server-assigned identifier grouping sibling jobs expanded from the same matrix item.
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: ^\S+$
+        fail_fast:
+          description: Optional matrix strategy flag; when true, terminal failure of any sibling cell cancels remaining non-terminal cells in the matrix group.
+          type: boolean
+        max_parallel:
+          description: Optional matrix strategy cap limiting how many sibling cells in the same matrix group may run concurrently.
+          type: integer
+          minimum: 1
+          maximum: 64
         impact:
           type: object
           properties:
@@ -9294,6 +9308,42 @@ components:
           items:
             $ref: '#/components/schemas/ArtifactInput'
       additionalProperties: false
+    JobBatchMatrix:
+      description: Optional multi-dimensional matrix expansion and strategy controls for a batch item.
+      type: object
+      properties:
+        dimensions:
+          description: Mapping of dimension name to non-empty list of scalar string values expanded as a deterministic Cartesian product.
+          type: object
+          additionalProperties:
+            type: array
+            minItems: 1
+            items:
+              type: string
+              minLength: 1
+        include:
+          description: Additional matrix cell combinations to merge into matching cells or append as new cells.
+          type: array
+          items:
+            type: object
+            additionalProperties:
+              type: string
+        exclude:
+          description: Partial cell matchers removed from the expanded Cartesian product.
+          type: array
+          items:
+            type: object
+            additionalProperties:
+              type: string
+        fail_fast:
+          description: When true (default), terminal failure of one sibling cell cancels remaining non-terminal siblings in the matrix group.
+          type: boolean
+        max_parallel:
+          description: Optional cap on the number of sibling cells in this matrix group that may execute concurrently.
+          type: integer
+          minimum: 1
+          maximum: 64
+      additionalProperties: false
     JobBatchItem:
       description: One symbolic job node in a CreateJobBatch request.
       type: object
@@ -9311,6 +9361,8 @@ components:
           maxItems: 32
           items:
             $ref: '#/components/schemas/JobBatchDependency'
+        matrix:
+          $ref: '#/components/schemas/JobBatchMatrix'
       required:
         - key
         - job

@@ -451,6 +451,7 @@ var ControlScripts = []*Script{
 	ControlJobDepsRegister,
 	ControlJobDepsPrune,
 	ControlJobBatchAdmission,
+	ControlJobMatrixReconcileSlots,
 	ControlEventReap,
 	ControlDecisionTraceReap,
 	ControlWebhookDLQReap,

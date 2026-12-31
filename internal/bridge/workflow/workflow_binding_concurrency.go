@@ -51,6 +51,9 @@ func ValidateDirectWorkflowJobIf(root *yaml.Node, jobID string, event policy.Dir
 	}
 	admit, err := evaluateWorkflowIfExpression(expression, event)
 	if err != nil {
+		if errors.Is(err, errWorkflowIfContextDeferred) {
+			return nil
+		}
 		return fmt.Errorf("workflow job %q if condition cannot be evaluated exactly for source event %q: %w", jobID, event.Event, err)
 	}
 	if !admit {

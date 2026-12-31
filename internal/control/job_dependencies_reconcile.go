@@ -108,6 +108,12 @@ func (s *jobGraphService) ReconcileJobDependencies(ctx context.Context, limit in
 		return 0, badRequest("job dependency reconciliation limit must be positive", nil)
 	}
 	tick := newDepReconcileTick(s.svc, limit)
+	if matrixProcessed, err := s.ReconcileMatrixGroups(ctx, limit); err != nil {
+		tick.processed += matrixProcessed
+		tick.errors = append(tick.errors, err)
+	} else {
+		tick.processed += matrixProcessed
+	}
 	if err := tick.drainDirtyUpstreams(ctx); err != nil {
 		tick.errors = append(tick.errors, err)
 		return tick.processed, errors.Join(tick.errors...)
@@ -396,6 +402,10 @@ func (t *depReconcileTick) reconcileOneWaitingDependentJob(ctx context.Context, 
 	case depEvalReady:
 		allowed, err := t.svc.workflowConcurrencyDispatchAllowed(ctx, job)
 		if err != nil || !allowed {
+			return false, false, err
+		}
+		matrixAllowed, err := t.svc.matrixMaxParallelDispatchAllowed(ctx, job)
+		if err != nil || !matrixAllowed {
 			return false, false, err
 		}
 		policy, err := t.admissionPolicy(ctx)

@@ -11,6 +11,51 @@ import (
 	"strings"
 )
 
+// NewGetExecutionProfileRequest constructs an http.Request for the GetExecutionProfile method
+func NewGetExecutionProfileRequest(server string, id string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/control/profiles/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewPutExecutionProfileRequest calls the generic PutExecutionProfile builder with application/json body
+func NewPutExecutionProfileRequest(server string, id string, params *PutExecutionProfileParams, body PutExecutionProfileJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPutExecutionProfileRequestWithBody(server, id, params, "application/json", bodyReader)
+}
+
 // NewPutExecutionProfileRequestWithBody constructs an http.Request for the PutExecutionProfile method, with any body, and a specified content type
 func NewPutExecutionProfileRequestWithBody(server string, id string, params *PutExecutionProfileParams, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
@@ -11965,33 +12010,4 @@ func (r CreateRuleResponse) GetApplicationproblemJSON503() *IntrospectionUnavail
 // GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
 func (r CreateRuleResponse) GetApplicationproblemJSONDefault() *UnexpectedError {
 	return r.ApplicationproblemJSONDefault
-}
-
-// GetBody returns the raw response body bytes
-func (r CreateRuleResponse) GetBody() []byte {
-	return r.Body
-}
-
-// Status returns HTTPResponse.Status
-func (r CreateRuleResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r CreateRuleResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r CreateRuleResponse) ContentType() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Header.Get("Content-Type")
-	}
-	return ""
 }

@@ -182,6 +182,23 @@
         "additionalProperties": false
       }
     },
+    "matrix_group_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^\\S+$",
+      "description": "Optional server-assigned identifier grouping sibling jobs expanded from the same matrix item."
+    },
+    "fail_fast": {
+      "type": "boolean",
+      "description": "Optional matrix strategy flag; when true, terminal failure of any sibling cell cancels remaining non-terminal cells in the matrix group."
+    },
+    "max_parallel": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 64,
+      "description": "Optional matrix strategy cap limiting how many sibling cells in the same matrix group may run concurrently."
+    },
     "impact": {
       "type": "object",
       "properties": {
