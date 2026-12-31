@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"io"
 	"log/slog"
 	"net"
@@ -52,7 +53,7 @@ func buildVersionLine() string {
 
 type systemClock struct{}
 
-func (systemClock) Now() time.Time { return time.Now().UTC() }
+func (systemClock) Now() time.Time { return clock.NowUTC() }
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

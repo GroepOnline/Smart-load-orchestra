@@ -114,7 +114,7 @@ func validateWorkflowBranchFilter(filter *workflowTriggerFilter, event policy.Di
 	}
 	branch, err := directEventBranch(event)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrWorkflowFilterBindingUnverified, err)
+		return fmt.Errorf("%w: %w", ErrWorkflowFilterBindingUnverified, err)
 	}
 	if branch == "" {
 		return errors.New("workflow branch filter does not apply to this exact source ref")

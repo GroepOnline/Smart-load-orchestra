@@ -195,7 +195,7 @@ func (t *depReconcileTick) reconcileUpstreamDependents(ctx context.Context, upst
 	clean := true
 	for {
 		if t.processed >= t.limit || ctx.Err() != nil {
-			return false, nil
+			return false, nil //nolint:nilerr // stop reconciliation cleanly on context cancellation
 		}
 		dependentIDs, nextCursor, err := t.svc.deps.Aux.ListDependentJobIDs(ctx, upstreamID, cursor, t.pageLimit)
 		if err != nil {
@@ -210,7 +210,7 @@ func (t *depReconcileTick) reconcileUpstreamDependents(ctx context.Context, upst
 				clean = false
 			}
 			if hitLimit || ctx.Err() != nil {
-				return false, nil
+				return false, nil //nolint:nilerr // stop reconciliation cleanly on context cancellation
 			}
 		}
 		if nextCursor == "" {
@@ -362,7 +362,7 @@ func (t *depReconcileTick) reconcileCandidateBatch(ctx context.Context, rawIDs [
 			t.errors = append(t.errors, fmt.Errorf("control: reconcile dependent job %q: %w", job.ID, recErr))
 			hadError = true
 			if ctx.Err() != nil {
-				return hadError, false, nil
+				return hadError, false, nil //nolint:nilerr // stop batch reconciliation cleanly on context cancellation
 			}
 			continue
 		}

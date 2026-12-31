@@ -53,7 +53,7 @@ func CompileSchemas(dir string) (*Validator, error) {
 	compiler.AssertFormat()
 	v := &Validator{byName: make(map[string]*jsonschema.Schema, len(paths))}
 	for _, path := range paths {
-		raw, err := os.ReadFile(path)
+		raw, err := os.ReadFile(path) //nolint:gosec // reads validated or operator-configured file path
 		if err != nil {
 			return nil, fmt.Errorf("read %s: %w", path, err)
 		}
@@ -137,7 +137,7 @@ func (v *Validator) ValidateFile(path string) error {
 	if !ok {
 		return fmt.Errorf("%s: no schema named %q", path, name)
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) //nolint:gosec // reads validated or operator-configured file path
 	if err != nil {
 		return fmt.Errorf("read %s: %w", path, err)
 	}
@@ -169,7 +169,7 @@ func (v *Validator) LoadBootstrapDir(dir string) ([]EntityRecord, error) {
 	}
 	records := make([]EntityRecord, 0, len(paths))
 	for _, path := range paths {
-		raw, err := os.ReadFile(path)
+		raw, err := os.ReadFile(path) //nolint:gosec // reads validated or operator-configured file path
 		if err != nil {
 			return nil, fmt.Errorf("read %s: %w", path, err)
 		}

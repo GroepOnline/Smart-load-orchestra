@@ -11,9 +11,8 @@ import (
 	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
-	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/authz"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/problem"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
 )
 
 const (
@@ -29,7 +28,7 @@ type HTTPConfig struct {
 	Authenticator       auth.Authenticator
 	ControlHandler      http.Handler
 	TelemetryHandler    http.Handler
-	Scopes              controlhttp.ScopePolicy
+	Scopes              authz.ScopePolicy
 	ResourceMetadataURL string
 	MaxRequestBytes     int64
 	MaxResponseBytes    int64
@@ -121,7 +120,7 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := auth.WithPrincipal(r.Context(), principal)
-	observability.SetUserContext(ctx, principal.Subject, string(principal.Method))
+	auth.TagUserContext(ctx, principal.Subject, string(principal.Method))
 
 	callAuth := &CallAuth{
 		Subject:       principal.Subject,
@@ -358,7 +357,7 @@ func (h *HTTPHandler) inProcessDispatch(principal *auth.Principal) RequestFunc {
 	}
 }
 
-func collectAllScopes(policy controlhttp.ScopePolicy) []string {
+func collectAllScopes(policy authz.ScopePolicy) []string {
 	groups := [][]string{
 		policy.Read,
 		policy.Write,

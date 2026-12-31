@@ -136,7 +136,7 @@ func populateJobFilterIndexKeys(job domain.Job, keys *jobSecondaryIndexKeys) err
 func jobSecondaryIndexKeysFromPayload(payload json.RawMessage) (jobSecondaryIndexKeys, error) {
 	var job domain.Job
 	if err := json.Unmarshal(payload, &job); err != nil {
-		return jobSecondaryIndexKeys{}, fmt.Errorf("%w: decode job secondary index payload: %v", ErrBadInput, err)
+		return jobSecondaryIndexKeys{}, fmt.Errorf("%w: decode job secondary index payload: %w", ErrBadInput, err)
 	}
 	return jobSecondaryIndexKeysFromJob(job)
 }

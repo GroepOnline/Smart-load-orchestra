@@ -5,25 +5,31 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap"
+	bootstrapvalkey "github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap/valkey"
 	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/authz"
 	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/retention"
 )
 
 type systemClock struct{}
 
-func (systemClock) Now() time.Time { return time.Now().UTC() }
+func (systemClock) Now() time.Time { return clock.NowUTC() }
 
 type controlWeights struct {
 	Fit      float64 `json:"fit"`
@@ -86,16 +92,16 @@ type controlPlaneFile struct {
 	TelemetryRingCapacity                     int    `json:"telemetry_ring_capacity"`
 	TelemetrySubscriberQueueSize              int    `json:"telemetry_subscriber_queue_size"`
 	controlPlaneWebhookConfig
-	SecretMaxBytes            int64                   `json:"secret_max_bytes"`
-	MaxPageLimit              int                     `json:"max_page_limit"`
-	EventShardCount           int                     `json:"event_shard_count"`
-	DefaultDispatchMode       string                  `json:"default_dispatch_mode"`
-	DefaultDedupePolicy       string                  `json:"default_dedupe_policy"`
-	ApprovalRequiredActions   []string                `json:"approval_required_actions"`
-	ApprovalReviewerScopes    []string                `json:"approval_reviewer_scopes"`
-	ApprovalDeployKeyPrefixes []string                `json:"approval_deploy_key_prefixes"`
-	ApprovalConsumeMaxRetries int                     `json:"approval_consume_max_retries"`
-	Scopes                    controlhttp.ScopePolicy `json:"scopes"`
+	SecretMaxBytes            int64             `json:"secret_max_bytes"`
+	MaxPageLimit              int               `json:"max_page_limit"`
+	EventShardCount           int               `json:"event_shard_count"`
+	DefaultDispatchMode       string            `json:"default_dispatch_mode"`
+	DefaultDedupePolicy       string            `json:"default_dedupe_policy"`
+	ApprovalRequiredActions   []string          `json:"approval_required_actions"`
+	ApprovalReviewerScopes    []string          `json:"approval_reviewer_scopes"`
+	ApprovalDeployKeyPrefixes []string          `json:"approval_deploy_key_prefixes"`
+	ApprovalConsumeMaxRetries int               `json:"approval_consume_max_retries"`
+	Scopes                    authz.ScopePolicy `json:"scopes"`
 	WAF                       struct {
 		MaxBodyBytes      int64 `json:"max_body_bytes"`
 		RateLimitRequests int   `json:"rate_limit_requests"`
@@ -240,7 +246,7 @@ func validateControlPlaneSchedule(cfg controlPlaneFile) error {
 
 func loadControlPlaneFile(path string) (controlPlaneFile, error) {
 	var cfg controlPlaneFile
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) //nolint:gosec // CLI/server reads operator-specified file path
 	if err != nil {
 		return cfg, fmt.Errorf("read control plane config %s: %w", path, err)
 	}
@@ -249,7 +255,7 @@ func loadControlPlaneFile(path string) (controlPlaneFile, error) {
 	if err := dec.Decode(&cfg); err != nil {
 		return cfg, fmt.Errorf("parse control plane config %s: %w", path, err)
 	}
-	if err := dec.Decode(&struct{}{}); err != io.EOF {
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 		return cfg, fmt.Errorf("parse control plane config %s: trailing JSON data", path)
 	}
 	if err := validateControlPlaneFile(cfg); err != nil {
@@ -283,9 +289,10 @@ type controlPlaneRuntime struct {
 	handler              http.Handler
 	scopedHandler        http.Handler
 	mcpAuthenticator     auth.Authenticator
-	scopes               controlhttp.ScopePolicy
+	scopes               authz.ScopePolicy
 	audience             string
 	service              *controlsvc.Service
+	bootstrapCheck       observability.CheckFunc
 	closer               io.Closer
 	maintenanceInterval  time.Duration
 	maintenanceBatch     int
@@ -303,18 +310,36 @@ type nodePlaneRuntime struct {
 	reaperBatchSize int
 }
 
-func writeInitialBootstrapConfig(ctx context.Context, entities *redisstore.EntityStore, validator *bootstrap.Validator, options controlPlaneBootstrapOptions, scanLimit int) error {
-	if !options.write {
-		return nil
+func runInitialBootstrapConfig(ctx context.Context, entities bootstrapvalkey.InitialConfigStore, validator *bootstrap.Validator, options controlPlaneBootstrapOptions, scanLimit int, probeTimeout time.Duration, logger *slog.Logger) error {
+	if !options.write && logger != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, probeTimeout)
+		defer cancel()
 	}
+	return writeInitialBootstrapConfig(ctx, entities, validator, options, scanLimit, logger)
+}
+
+func writeInitialBootstrapConfig(ctx context.Context, entities bootstrapvalkey.InitialConfigStore, validator *bootstrap.Validator, options controlPlaneBootstrapOptions, scanLimit int, logger *slog.Logger) error {
 	if options.dir == "" {
 		options.dir = "configs/bootstrap"
 	}
-	records, err := loadEffectiveBootstrapRecords(validator, options.dir, options.contract)
+	if !options.write {
+		if logger == nil {
+			return nil
+		}
+		if err := bootstrapvalkey.CheckInitialConfigSeeded(ctx, entities); errors.Is(err, bootstrapvalkey.ErrControlBootstrapUnseeded) {
+			logger.LogAttrs(ctx, slog.LevelWarn,
+				"control plane bootstrap config is not seeded in Valkey; run chef-server with --bootstrap-write or CHEF_BOOTSTRAP_WRITE=true to initialize",
+				slog.String("bootstrap_config_dir", options.dir),
+			)
+		}
+		return nil
+	}
+	records, err := bootstrap.LoadEffectiveBootstrapRecords(validator, options.dir, options.contract.policyOverrides())
 	if err != nil {
 		return fmt.Errorf("bootstrap first boot: %w", err)
 	}
-	if err := bootstrap.WriteInitialConfig(ctx, entities, records, scanLimit); err != nil {
+	if err := bootstrapvalkey.WriteInitialConfig(ctx, entities, records, scanLimit); err != nil {
 		return fmt.Errorf("bootstrap first boot: %w", err)
 	}
 	return nil
@@ -334,7 +359,7 @@ func migrateLegacyWorkflowConcurrencyWithConfig(ctx context.Context, cfg control
 	if err != nil {
 		return report, err
 	}
-	if err := backfillControlPlaneSecondaryIndexes(ctx, entities, cfg.WorkflowConcurrencyMigrationScanBatchSize); err != nil {
+	if err := entities.BackfillControlPlaneSecondaryIndexes(ctx, cfg.WorkflowConcurrencyMigrationScanBatchSize); err != nil {
 		return report, err
 	}
 	return report, nil
@@ -378,7 +403,7 @@ func buildControlPlaneStores(pin redisstore.SlotClientProvider, clock systemCloc
 	}, nil
 }
 
-func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string, pin redisstore.SlotClientProvider, bootstrapWrite controlPlaneBootstrapOptions, denylist *auth.RevocationDenylist, replayOpts ...dpopReplayOptions) (*controlPlaneRuntime, error) {
+func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string, pin redisstore.SlotClientProvider, logger *slog.Logger, bootstrapWrite controlPlaneBootstrapOptions, denylist *auth.RevocationDenylist, replayOpts ...dpopReplayOptions) (*controlPlaneRuntime, error) {
 	cfg, err := loadControlPlaneFile(configPath)
 	if err != nil {
 		return nil, err
@@ -396,7 +421,7 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 	if err != nil {
 		return nil, err
 	}
-	if err := writeInitialBootstrapConfig(ctx, stores.entities, validator, bootstrapWrite, cfg.MaxPageLimit); err != nil {
+	if err := runInitialBootstrapConfig(ctx, stores.entities, validator, bootstrapWrite, cfg.MaxPageLimit, writePin.Timeout, logger); err != nil {
 		return nil, err
 	}
 	ids, err := domain.NewULIDGenerator(clock, rand.Reader)
@@ -436,7 +461,7 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 	}, controlsvc.Dependencies{
 		Entities: stores.entities, Aux: stores.entities, Leases: stores.leases, Outbox: stores.outbox,
 		Idempotency: stores.idem, Validator: validator, Clock: clock, IDs: ids,
-		WebhookProber: webhookProber, Attempts: stores.attempts, AttemptPin: writePin,
+		WebhookProber: webhookProber, Attempts: stores.attempts, AttemptPin: writePin, Push: redisstore.NewPushFabric(pin),
 	})
 	if err != nil {
 		closeQuietly(proberCloser)
@@ -463,6 +488,7 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 		scopes:               cfg.Scopes,
 		audience:             cfg.Auth.Audience,
 		service:              svc,
+		bootstrapCheck:       func(ctx context.Context) error { return bootstrapvalkey.CheckInitialConfigSeeded(ctx, stores.entities) },
 		closer:               proberCloser,
 		maintenanceInterval:  time.Duration(cfg.MutationJournalIntervalMS) * time.Millisecond,
 		maintenanceBatch:     cfg.MutationJournalBatchSize,

@@ -161,7 +161,7 @@ func (s *approvalService) finalizeApprovalDecision(
 		// The approval decision is already committed and durably journaled.
 		// Leave the mutation journal pending so ReplayEntityMutationJournal
 		// reconciles the secondary status index once storage recovers.
-		return nil
+		return nil //nolint:nilerr // journal remains pending for replay reconciliation
 	}
 	pending, err := store.EntityJournalPending(ctx, domain.KindApproval, ev.ID)
 	if err != nil {
@@ -187,7 +187,7 @@ func (s *approvalService) recoverApprovalDecision(
 	}
 	preRev, err := strconv.ParseInt(parts[1], 10, 64)
 	if err != nil {
-		return out, false, nil
+		return out, false, nil //nolint:nilerr // unparseable replay token treated as not-found
 	}
 	cur, curRev, err := getEntity[domain.Approval](ctx, s.svc, domain.KindApproval, id)
 	if err != nil {

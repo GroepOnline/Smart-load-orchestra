@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"io"
 	"net"
 	"net/http"
@@ -132,14 +133,15 @@ func (v ValkeyInstance) Restart(t *testing.T) {
 		var err error
 		endpoint, err = discoverValkeyEndpoint(t.Context(), v.Container, valkeyContainerPort)
 		if err == nil {
-			conn, dialErr := net.DialTimeout("tcp", endpoint, 200*time.Millisecond)
+			dialer := net.Dialer{Timeout: 200 * time.Millisecond}
+			conn, dialErr := dialer.DialContext(t.Context(), "tcp", endpoint)
 			if dialErr == nil {
 				_ = conn.Close()
 				break
 			}
 			err = dialErr
 		}
-		if time.Now().After(deadline) {
+		if clock.Now().After(deadline) {
 			t.Fatalf("valkey did not listen after restart: %v", err)
 		}
 		time.Sleep(50 * time.Millisecond)
@@ -197,7 +199,7 @@ func StartControlPlanesWithEnv(t *testing.T, valkeyAddr, issuer, jwksURL, intros
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(t.Context(), bin, "--planes="+planes, "--listen=127.0.0.1:0", "--log-level=info")
+	cmd := exec.CommandContext(t.Context(), bin, "--planes="+planes, "--listen=127.0.0.1:0", "--log-level=info") //nolint:gosec // integration test harness launches test binary
 	cmd.Dir = root
 	cmd.Env = controlProcessEnv(valkeyAddr, issuer, jwksURL, introspectionURL, extraEnv)
 	cmd.Stdout = logFile
@@ -254,11 +256,16 @@ func awaitControlReady(t *testing.T, base, logPath string, stopped <-chan struct
 	for {
 		select {
 		case <-stopped:
-			data, _ := os.ReadFile(logPath)
+			data, _ := os.ReadFile(logPath) //nolint:gosec // test harness reads test fixture or log file
 			t.Fatalf("chef-server exited before readiness: %v\n%s", earlyExit(), data)
 		default:
 		}
-		res, err := client.Get(base + "/readyz")
+		req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodGet, base+"/readyz", nil)
+		var res *http.Response
+		err := reqErr
+		if err == nil {
+			res, err = client.Do(req)
+		}
 		if err == nil {
 			body, readErr := io.ReadAll(io.LimitReader(res.Body, 4096))
 			_ = res.Body.Close()
@@ -269,8 +276,8 @@ func awaitControlReady(t *testing.T, base, logPath string, stopped <-chan struct
 		} else {
 			last = err.Error()
 		}
-		if time.Now().After(deadline) {
-			data, _ := os.ReadFile(logPath)
+		if clock.Now().After(deadline) {
+			data, _ := os.ReadFile(logPath) //nolint:gosec // test harness reads test fixture or log file
 			t.Fatalf("chef-server did not become ready: %s\n%s", last, data)
 		}
 		time.Sleep(25 * time.Millisecond)
@@ -321,19 +328,19 @@ func controlProcessEnv(valkeyAddr, issuer, jwksURL, introspectionURL string, ext
 func AwaitControl(t *testing.T, logPath string, stopped <-chan struct{}, earlyExit func() error) string {
 	t.Helper()
 	timeout := ScaledTimeout(15 * time.Second)
-	deadline := time.Now().Add(timeout)
+	deadline := clock.Now().Add(timeout)
 	for {
 		select {
 		case <-stopped:
-			data, _ := os.ReadFile(logPath)
+			data, _ := os.ReadFile(logPath) //nolint:gosec // test harness reads test fixture or log file
 			t.Fatalf("chef-server exited during startup: %v\n%s", earlyExit(), data)
 		default:
 		}
-		if time.Now().After(deadline) {
-			data, _ := os.ReadFile(logPath)
+		if clock.Now().After(deadline) {
+			data, _ := os.ReadFile(logPath) //nolint:gosec // test harness reads test fixture or log file
 			t.Fatalf("chef-server did not report listening within %s\n%s", timeout, data)
 		}
-		if data, err := os.ReadFile(logPath); err == nil {
+		if data, err := os.ReadFile(logPath); err == nil { //nolint:gosec // test harness reads test fixture or log file
 			if addr := ListeningAddr(data); addr != "" {
 				host, port, err := net.SplitHostPort(addr)
 				if err != nil {

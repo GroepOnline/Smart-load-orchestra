@@ -231,7 +231,35 @@ func (t *DecisionTrace) Validate() error {
 			return err
 		}
 	}
-	return validateTraceImpact(kind, "impact", t.Impact)
+	if err := validateTracePolicyMeta(kind, t.PolicyRole, t.PolicyDigest); err != nil {
+		return err
+	}
+	if err := validateTraceImpact(kind, "impact", t.Impact); err != nil {
+		return err
+	}
+	return validateTraceScheduling(kind, "scheduling", t.Scheduling)
+}
+
+func validateTracePolicyMeta(kind EntityKind, role, digest string) error {
+	if role != "" && role != "active" && role != "canary" {
+		return invalid(kind, "policy_role", fmt.Sprintf("invalid value %q", role))
+	}
+	if digest != "" && !validTracePolicyDigest(digest) {
+		return invalid(kind, "policy_digest", "must be a 64-character lowercase hex SHA-256 digest")
+	}
+	return nil
+}
+
+func validTracePolicyDigest(v string) bool {
+	if len(v) != 64 {
+		return false
+	}
+	for _, r := range v {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 func (b *Budget) Validate() error {

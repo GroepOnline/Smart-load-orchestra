@@ -113,6 +113,17 @@
         "missing_evidence"
       ],
       "description": "Semantic terminal outcome classification. Optional for legacy terminal attempts and absent before completion."
+    },
+    "traceparent": {
+      "type": "string",
+      "minLength": 55,
+      "maxLength": 128,
+      "description": "Originating W3C Trace Context traceparent header for async distributed trace continuity."
+    },
+    "tracestate": {
+      "type": "string",
+      "maxLength": 512,
+      "description": "Originating sanitized W3C Trace Context tracestate header."
     }
   },
   "required": [

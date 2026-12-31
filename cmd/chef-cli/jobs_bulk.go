@@ -355,6 +355,7 @@ func executeJobActionHTTP(ctx context.Context, req jobActionRequest, payload []b
 		return withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey, req.dryRun)
 	}
 	body, err := readBody(res)
+	_ = res.Body.Close()
 	if err != nil {
 		return withGeneratedKeyHint(err, req.idempotencyKey, req.generatedKey, req.dryRun)
 	}

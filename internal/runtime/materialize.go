@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"net/url"
 	"os"
 	"os/exec"
@@ -255,7 +256,7 @@ var errMaterializeDeadline = errors.New("repository materialization deadline exc
 // Record whether exec asked the OS to kill Git. Looking only at ctx.Err
 // can mislabel an unrelated SIGKILL when a deadline expires later.
 func observedGitCommand(ctx context.Context, args ...string) (*exec.Cmd, *atomic.Bool) {
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := exec.CommandContext(ctx, "git", args...) //nolint:gosec // executes fixed git binary with validated arguments
 	configureProcessGroup(cmd)
 	var cancelAccepted atomic.Bool
 	cmd.Cancel = func() error {
@@ -292,7 +293,7 @@ func (m *ExactRepoMaterializer) runGit(ctx context.Context, env []string, args .
 	var output bytes.Buffer
 	cmd.Stdout = &output
 	cmd.Stderr = &output
-	started := time.Now()
+	started := clock.Now()
 	if err := cmd.Run(); err != nil {
 		if interrupted := gitInterruption(ctx, err, time.Since(started), observed.Load()); interrupted != nil {
 			return interrupted
@@ -312,7 +313,7 @@ func (m *ExactRepoMaterializer) runGit(ctx context.Context, env []string, args .
 func (m *ExactRepoMaterializer) gitOutput(ctx context.Context, env []string, args ...string) (string, error) {
 	cmd, observed := observedGitCommand(ctx, args...)
 	cmd.Env = env
-	started := time.Now()
+	started := clock.Now()
 	out, err := cmd.Output()
 	if err != nil {
 		if interrupted := gitInterruption(ctx, err, time.Since(started), observed.Load()); interrupted != nil {

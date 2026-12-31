@@ -440,6 +440,49 @@ paths:
           $ref: '#/components/responses/NotFound'
         default:
           $ref: '#/components/responses/UnexpectedError'
+  /v1/telemetry/attempts/{attId}/logs/stream:
+    get:
+      operationId: StreamAttemptLogs
+      summary: Stream Attempt Logs
+      description: Stream live attempt log lines over Server-Sent Events with Last-Event-ID or cursor resume and a terminal completion event.
+      tags:
+        - telemetry
+      parameters:
+        - name: attId
+          in: path
+          description: Identifier for attId.
+          required: true
+          schema:
+            type: string
+        - name: cursor
+          in: query
+          description: Exclusive log offset cursor to resume after.
+          required: false
+          schema:
+            type: string
+        - name: Last-Event-ID
+          in: header
+          description: Standard SSE resume header carrying the last received log offset.
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
   /v1/telemetry/attempts/{attId}/artifacts:
     get:
       operationId: ListAttemptArtifacts
@@ -1065,6 +1108,16 @@ components:
             additionalProperties: false
         tier_escalation:
           type: boolean
+        policy_role:
+          type: string
+          enum:
+            - active
+            - canary
+          description: ILB policy role that produced this placement decision.
+        policy_digest:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+          description: SHA-256 digest of the ILB policy that produced this placement decision.
         impact:
           type: object
           properties:
@@ -1474,6 +1527,54 @@ components:
           - reused_job_id
           - superseded_job_ids
           - reason
+          additionalProperties: false
+        traceparent:
+          description: Originating W3C Trace Context traceparent header for async distributed trace continuity.
+          type: string
+          minLength: 55
+          maxLength: 128
+        tracestate:
+          description: Originating sanitized W3C Trace Context tracestate header.
+          type: string
+          maxLength: 512
+        scheduling:
+          type: object
+          properties:
+            backlog_enqueued:
+              type: boolean
+            wait_ms:
+              type: integer
+              minimum: 0
+            effective_priority:
+              type: integer
+            tenant_in_flight:
+              type: integer
+              minimum: 0
+            fair_share_rank:
+              type: integer
+              minimum: 0
+            preemption_triggered:
+              type: boolean
+            preempted_attempt_id:
+              anyOf:
+                - type: string
+                  minLength: 1
+                  pattern: ^att_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+                - type: 'null'
+            preempted_job_id:
+              anyOf:
+                - type: string
+                  minLength: 1
+                  pattern: ^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+                - type: 'null'
+            victim_requeued:
+              type: boolean
+            attempt_generation:
+              type: integer
+              minimum: 0
+            reason:
+              type: string
+              minLength: 1
           additionalProperties: false
       required:
         - id

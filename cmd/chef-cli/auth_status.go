@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"io"
 	"os"
 	"strings"
@@ -314,7 +315,7 @@ func collectAuthStatus(ctx context.Context, issuer, storeMode, credFile string, 
 		rep.Hint = authStoreErrorHint(err, resolveCredentialStoreMode(storeMode))
 		return rep
 	}
-	expired := !creds.ExpiresAt.IsZero() && !time.Now().Before(creds.ExpiresAt)
+	expired := !creds.ExpiresAt.IsZero() && !clock.Now().Before(creds.ExpiresAt)
 	var expiresAt string
 	if !creds.ExpiresAt.IsZero() {
 		expiresAt = creds.ExpiresAt.UTC().Format(time.RFC3339)

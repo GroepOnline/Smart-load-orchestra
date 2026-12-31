@@ -82,12 +82,12 @@ func mulMicro(a, b int64) int64 {
 	negative := (a < 0) != (b < 0)
 	var ua, ub uint64
 	if a < 0 {
-		ua = uint64(-(a + 1)) + 1
+		ua = uint64(-(a + 1)) + 1 //nolint:gosec // range-checked deterministic integer arithmetic
 	} else {
 		ua = uint64(a)
 	}
 	if b < 0 {
-		ub = uint64(-(b + 1)) + 1
+		ub = uint64(-(b + 1)) + 1 //nolint:gosec // range-checked deterministic integer arithmetic
 	} else {
 		ub = uint64(b)
 	}
@@ -108,9 +108,9 @@ func mulMicro(a, b int64) int64 {
 		}
 	}
 	if negative {
-		return -int64(q)
+		return -int64(q) //nolint:gosec // range-checked deterministic integer arithmetic
 	}
-	return int64(q)
+	return int64(q) //nolint:gosec // range-checked deterministic integer arithmetic
 }
 
 // UpdateEWMA computes next = gamma*prev + (1-gamma)*sample with gamma already
@@ -196,7 +196,7 @@ func isqrt(n int64) int64 {
 	for (r+1)*(r+1) <= u {
 		r++
 	}
-	return int64(r)
+	return int64(r) //nolint:gosec // range-checked deterministic integer arithmetic
 }
 
 // sqrtMicro returns sqrt(x/microScale) in micro units, i.e. floor of the

@@ -16,7 +16,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	telemetryhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/telemetry"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbsim"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/replayschema"
 )
 
 // ReplayExportFilter constrains which production telemetry records are exported
@@ -84,7 +84,7 @@ func validateReplayExportFilter(filter ReplayExportFilter) (string, error) {
 	return filter.Salt, nil
 }
 
-func encodeReplayRecords(w io.Writer, records []ilbsim.ReplayRecord) error {
+func encodeReplayRecords(w io.Writer, records []replayschema.ReplayRecord) error {
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
 	for i := range records {
@@ -113,12 +113,12 @@ func (s *Service) ExportReplayBundle(ctx context.Context, w io.Writer, filter Re
 		snapTs = s.deps.Clock.Now().UTC().UnixMilli()
 	}
 
-	records := make([]ilbsim.ReplayRecord, 0, 64)
+	records := make([]replayschema.ReplayRecord, 0, 64)
 	var summary ReplayExportSummary
 	if len(snap.Pools) > 0 || len(snap.Systems) > 0 {
-		records = append(records, ilbsim.ReplayRecord{
-			SchemaVersion: ilbsim.ReplaySchemaVersion,
-			Kind:          ilbsim.ReplayKindSnapshot,
+		records = append(records, replayschema.ReplayRecord{
+			SchemaVersion: replayschema.ReplaySchemaVersion,
+			Kind:          replayschema.ReplayKindSnapshot,
 			Sequence:      0,
 			TimestampMs:   snapTs,
 			Snapshot:      &snap,
@@ -147,7 +147,7 @@ func (s *Service) ExportReplayBundle(ctx context.Context, w io.Writer, filter Re
 	summary.PSIRecords = len(psiRecs)
 	records = append(records, psiRecs...)
 
-	slices.SortStableFunc(records, func(a, b ilbsim.ReplayRecord) int {
+	slices.SortStableFunc(records, func(a, b replayschema.ReplayRecord) int {
 		return cmp.Or(
 			cmp.Compare(a.TimestampMs, b.TimestampMs),
 			cmp.Compare(a.Sequence, b.Sequence),
@@ -165,27 +165,27 @@ func (s *Service) ExportReplayBundle(ctx context.Context, w io.Writer, filter Re
 	return summary, nil
 }
 
-func (s *Service) buildAnonymizedSnapshot(ctx context.Context, salt string) (ilbsim.ReplaySnapshot, int64, error) {
+func (s *Service) buildAnonymizedSnapshot(ctx context.Context, salt string) (replayschema.ReplaySnapshot, int64, error) {
 	poolRaws, err := s.scanAllKind(ctx, domain.KindPool)
 	if err != nil {
-		return ilbsim.ReplaySnapshot{}, 0, err
+		return replayschema.ReplaySnapshot{}, 0, err
 	}
 	sysRaws, err := s.scanAllKind(ctx, domain.KindSystem)
 	if err != nil {
-		return ilbsim.ReplaySnapshot{}, 0, err
+		return replayschema.ReplaySnapshot{}, 0, err
 	}
-	var snap ilbsim.ReplaySnapshot
+	var snap replayschema.ReplaySnapshot
 	var minTs int64
 	for _, raw := range poolRaws {
 		var p domain.Pool
 		if err := convert(raw, &p); err != nil {
-			return ilbsim.ReplaySnapshot{}, 0, err
+			return replayschema.ReplaySnapshot{}, 0, err
 		}
 		tiers := make([]ilb.PoolTier, len(p.Tiers))
 		for i, t := range p.Tiers {
 			tiers[i] = ilb.PoolTier{Tier: int(t.Tier), Placement: string(t.Placement)}
 		}
-		snap.Pools = append(snap.Pools, ilbsim.ReplayPool{
+		snap.Pools = append(snap.Pools, replayschema.ReplayPool{
 			ID:    anonymizeID("pool", salt, p.ID),
 			Tiers: tiers,
 		})
@@ -194,17 +194,17 @@ func (s *Service) buildAnonymizedSnapshot(ctx context.Context, salt string) (ilb
 	for _, raw := range sysRaws {
 		var sys domain.System
 		if err := convert(raw, &sys); err != nil {
-			return ilbsim.ReplaySnapshot{}, 0, err
+			return replayschema.ReplaySnapshot{}, 0, err
 		}
 		snap.Systems = append(snap.Systems, anonymizeSystem(sys, salt))
 		minTs = earliestTimestamp(minTs, sys.CreatedAt.UnixMilli())
 	}
-	slices.SortFunc(snap.Pools, func(a, b ilbsim.ReplayPool) int { return cmp.Compare(a.ID, b.ID) })
-	slices.SortFunc(snap.Systems, func(a, b ilbsim.ReplaySystem) int { return cmp.Compare(a.ID, b.ID) })
+	slices.SortFunc(snap.Pools, func(a, b replayschema.ReplayPool) int { return cmp.Compare(a.ID, b.ID) })
+	slices.SortFunc(snap.Systems, func(a, b replayschema.ReplaySystem) int { return cmp.Compare(a.ID, b.ID) })
 	return snap, minTs, nil
 }
 
-func anonymizeSystem(sys domain.System, salt string) ilbsim.ReplaySystem {
+func anonymizeSystem(sys domain.System, salt string) replayschema.ReplaySystem {
 	res := ilb.Resources{CPUMillis: sys.Resources.CPUMillis, MemoryBytes: sys.Resources.MemoryBytes}
 	if sys.Resources.DiskBytes != nil {
 		res.DiskBytes = *sys.Resources.DiskBytes
@@ -239,7 +239,7 @@ func anonymizeSystem(sys domain.System, salt string) ilbsim.ReplaySystem {
 	if sys.MaxBurstStartsPerMinute != nil {
 		maxBurst = *sys.MaxBurstStartsPerMinute
 	}
-	return ilbsim.ReplaySystem{
+	return replayschema.ReplaySystem{
 		ID:                      anonymizeID("sys", salt, sys.ID),
 		PoolID:                  anonymizeID("pool", salt, sys.PoolID),
 		Tier:                    int(sys.Tier),
@@ -256,12 +256,12 @@ func anonymizeSystem(sys domain.System, salt string) ilbsim.ReplaySystem {
 	}
 }
 
-func (s *Service) collectReplayJobArrivals(ctx context.Context, salt string, filter ReplayExportFilter) ([]ilbsim.ReplayRecord, error) {
+func (s *Service) collectReplayJobArrivals(ctx context.Context, salt string, filter ReplayExportFilter) ([]replayschema.ReplayRecord, error) {
 	raws, err := s.scanAllKind(ctx, domain.KindJob)
 	if err != nil {
 		return nil, err
 	}
-	var out []ilbsim.ReplayRecord
+	var out []replayschema.ReplayRecord
 	for _, raw := range raws {
 		var job domain.Job
 		if err := convert(raw, &job); err != nil {
@@ -295,11 +295,11 @@ func (s *Service) collectReplayJobArrivals(ctx context.Context, salt string, fil
 				})
 			}
 		}
-		out = append(out, ilbsim.ReplayRecord{
-			SchemaVersion: ilbsim.ReplaySchemaVersion,
-			Kind:          ilbsim.ReplayKindJobArrival,
+		out = append(out, replayschema.ReplayRecord{
+			SchemaVersion: replayschema.ReplaySchemaVersion,
+			Kind:          replayschema.ReplayKindJobArrival,
 			TimestampMs:   ts,
-			JobArrival: &ilbsim.ReplayJobArrival{
+			JobArrival: &replayschema.ReplayJobArrival{
 				Job: ilb.JobInput{
 					ID:                 anonymizeID("job", salt, job.ID),
 					PoolID:             anonymizeID("pool", salt, job.PoolID),
@@ -318,12 +318,12 @@ func (s *Service) collectReplayJobArrivals(ctx context.Context, salt string, fil
 	return out, nil
 }
 
-func (s *Service) collectReplayAttemptOutcomes(ctx context.Context, salt string, filter ReplayExportFilter) ([]ilbsim.ReplayRecord, error) {
+func (s *Service) collectReplayAttemptOutcomes(ctx context.Context, salt string, filter ReplayExportFilter) ([]replayschema.ReplayRecord, error) {
 	raws, err := s.scanAllKind(ctx, domain.KindAttempt)
 	if err != nil {
 		return nil, err
 	}
-	var out []ilbsim.ReplayRecord
+	var out []replayschema.ReplayRecord
 	for _, raw := range raws {
 		var att domain.Attempt
 		if err := convert(raw, &att); err != nil {
@@ -338,11 +338,11 @@ func (s *Service) collectReplayAttemptOutcomes(ctx context.Context, salt string,
 		}
 		latMs := max(att.UpdatedAt.Sub(att.CreatedAt).Milliseconds(), 1)
 		cost := max(att.EstimatedUnits, 1) * 10_000
-		out = append(out, ilbsim.ReplayRecord{
-			SchemaVersion: ilbsim.ReplaySchemaVersion,
-			Kind:          ilbsim.ReplayKindOutcome,
+		out = append(out, replayschema.ReplayRecord{
+			SchemaVersion: replayschema.ReplaySchemaVersion,
+			Kind:          replayschema.ReplayKindOutcome,
 			TimestampMs:   ts,
-			Outcome: &ilbsim.ReplayOutcome{
+			Outcome: &replayschema.ReplayOutcome{
 				JobID:     anonymizeID("job", salt, att.JobID),
 				SystemID:  anonymizeID("sys", salt, att.SystemID),
 				LatencyMs: latMs,
@@ -354,12 +354,12 @@ func (s *Service) collectReplayAttemptOutcomes(ctx context.Context, salt string,
 	return out, nil
 }
 
-func (s *Service) collectReplayPSIEvents(ctx context.Context, salt string, filter ReplayExportFilter) ([]ilbsim.ReplayRecord, error) {
+func (s *Service) collectReplayPSIEvents(ctx context.Context, salt string, filter ReplayExportFilter) ([]replayschema.ReplayRecord, error) {
 	raws, err := s.scanAllKind(ctx, domain.KindEvent)
 	if err != nil {
 		return nil, err
 	}
-	var out []ilbsim.ReplayRecord
+	var out []replayschema.ReplayRecord
 	for _, raw := range raws {
 		var ev telemetryhttp.Event
 		if err := convert(raw, &ev); err != nil {
@@ -383,11 +383,11 @@ func (s *Service) collectReplayPSIEvents(ctx context.Context, salt string, filte
 			continue
 		}
 		status, _ := ev.Data["status"].(string)
-		out = append(out, ilbsim.ReplayRecord{
-			SchemaVersion: ilbsim.ReplaySchemaVersion,
-			Kind:          ilbsim.ReplayKindPSI,
+		out = append(out, replayschema.ReplayRecord{
+			SchemaVersion: replayschema.ReplaySchemaVersion,
+			Kind:          replayschema.ReplayKindPSI,
 			TimestampMs:   ts,
-			PSI: &ilbsim.ReplayPSIObservation{
+			PSI: &replayschema.ReplayPSIObservation{
 				SystemID:    anonymizeID("sys", salt, sysID),
 				Status:      status,
 				CPUAvg10:    cpu,

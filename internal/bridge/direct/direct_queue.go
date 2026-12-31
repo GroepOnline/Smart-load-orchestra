@@ -109,7 +109,7 @@ func decodeOneDirectQueueJSON(raw []byte, out any, strict bool) error {
 	if err := decoder.Decode(out); err != nil {
 		return err
 	}
-	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 		return errors.New("direct source queue envelope must contain exactly one JSON document")
 	}
 	return nil
@@ -120,7 +120,7 @@ func LoadDirectSourceQueueEvent(path string, stdin io.Reader) (bridgepolicy.Dire
 	if path == "-" {
 		reader = stdin
 	} else {
-		file, err := os.Open(path)
+		file, err := os.Open(path) //nolint:gosec // reads validated or operator-configured file path
 		if err != nil {
 			return bridgepolicy.DirectTriggerEvent{}, err
 		}
@@ -249,7 +249,7 @@ func decodeCloudflarePayload(raw json.RawMessage, out any) error {
 	if err := decoder.Decode(out); err != nil {
 		return fmt.Errorf("parse cloudflare github ingress payload: %w", err)
 	}
-	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 		return errors.New("cloudflare github ingress payload must contain exactly one JSON document")
 	}
 	return nil

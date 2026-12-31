@@ -58,9 +58,9 @@ func truncateStr(s string, maxLen int) string {
 func RotateOps(path string) error {
 	info, err := os.Stat(path)
 	if err != nil || info.Size() <= OpsMaxBytes {
-		return nil
+		return nil //nolint:nilerr // skip rotation when ops file is absent or unreadable
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) //nolint:gosec // internal tool reads workspace file path
 	if err != nil {
 		return err
 	}
@@ -68,12 +68,12 @@ func RotateOps(path string) error {
 	if len(lines) > OpsKeepLines {
 		lines = lines[len(lines)-OpsKeepLines:]
 	}
-	return os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+	return os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600) //nolint:gosec // internal tool operates on caller-specified workspace path
 }
 
 // AppendJSONL appends one compact JSON line to path under an exclusive file lock.
 func AppendJSONL(path string, row map[string]any) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return err
 	}
 	payload, err := json.Marshal(row)
@@ -81,7 +81,7 @@ func AppendJSONL(path string, row map[string]any) error {
 		return err
 	}
 	payload = append(payload, '\n')
-	lockFile, err := os.OpenFile(path+".lock", os.O_RDWR|os.O_CREATE, 0o600)
+	lockFile, err := os.OpenFile(path+".lock", os.O_RDWR|os.O_CREATE, 0o600) //nolint:gosec // internal tool reads workspace file path
 	if err != nil {
 		return err
 	}
@@ -91,7 +91,7 @@ func AppendJSONL(path string, row map[string]any) error {
 	}
 	defer func() { _ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN) }()
 
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600) //nolint:gosec // internal tool reads workspace file path
 	if err != nil {
 		return err
 	}
@@ -137,7 +137,7 @@ func ExternalPayload(row map[string]any) map[string]any {
 // EnqueueExternal atomically writes a queued webhook payload and enforces ExternalQueueCap.
 func EnqueueExternal(payload map[string]any) (string, error) {
 	queue := ExternalQueueDir()
-	if err := os.MkdirAll(queue, 0o755); err != nil {
+	if err := os.MkdirAll(queue, 0o750); err != nil {
 		return "", err
 	}
 	data, err := json.Marshal(payload)
@@ -152,7 +152,7 @@ func EnqueueExternal(payload map[string]any) (string, error) {
 	name := strings.ReplaceAll(ts, ":", "") + "-" + evID + ".json"
 	dest := filepath.Join(queue, name)
 	tmp := strings.TrimSuffix(dest, ".json") + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // internal tool reads workspace file path
 	if err != nil {
 		return "", err
 	}
@@ -212,10 +212,10 @@ func FlushExternal(ctx context.Context, limit int) (int, int) {
 	if targetURL == "" {
 		return 0, 0
 	}
-	if err := os.MkdirAll(queue, 0o755); err != nil {
+	if err := os.MkdirAll(queue, 0o750); err != nil {
 		return 0, 0
 	}
-	lockFile, err := os.OpenFile(filepath.Join(queue, ".flush.lock"), os.O_RDWR|os.O_CREATE, 0o600)
+	lockFile, err := os.OpenFile(filepath.Join(queue, ".flush.lock"), os.O_RDWR|os.O_CREATE, 0o600) //nolint:gosec // internal tool reads workspace file path
 	if err != nil {
 		return 0, countJSONFiles(queue)
 	}
@@ -245,7 +245,7 @@ func FlushExternal(ctx context.Context, limit int) (int, int) {
 }
 
 func sendOneWebhook(ctx context.Context, client *http.Client, targetURL, path string) bool {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) //nolint:gosec // internal tool reads workspace file path
 	if err != nil {
 		return false
 	}
@@ -269,7 +269,7 @@ func sendOneWebhook(ctx context.Context, client *http.Client, targetURL, path st
 	}
 	if resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != 408 && resp.StatusCode != 425 && resp.StatusCode != 429 {
 		dead := ExternalDeadDir()
-		if os.MkdirAll(dead, 0o755) == nil {
+		if os.MkdirAll(dead, 0o750) == nil {
 			_ = os.Rename(path, filepath.Join(dead, filepath.Base(path)))
 		}
 	}
@@ -370,7 +370,7 @@ func RunOpsShow(layer string, tail int, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
 	}
-	raw, err := os.ReadFile(p)
+	raw, err := os.ReadFile(p) //nolint:gosec // internal tool reads workspace file path
 	if err != nil {
 		if os.IsNotExist(err) {
 			_, _ = fmt.Fprintf(stdout, "no operations log at %s\n", p)

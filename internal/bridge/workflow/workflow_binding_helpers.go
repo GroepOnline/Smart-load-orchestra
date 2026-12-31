@@ -2,7 +2,7 @@ package workflow
 
 import (
 	"bytes"
-	"crypto/sha1"
+	"crypto/sha1" //nolint:gosec // Git blob object hashing requires SHA-1
 	"errors"
 	"fmt"
 	"io"
@@ -143,7 +143,7 @@ func exactPortableCommandString(command string) bool {
 }
 
 func gitBlobSHA1(content []byte) string {
-	sum := sha1.Sum(append([]byte(fmt.Sprintf("blob %d\x00", len(content))), content...))
+	sum := sha1.Sum(append([]byte(fmt.Sprintf("blob %d\x00", len(content))), content...)) //nolint:gosec // Git blob object hashing requires SHA-1
 	return fmt.Sprintf("%x", sum)
 }
 
@@ -154,7 +154,7 @@ func ParseWorkflowYAMLDocument(content []byte) (*yaml.Node, error) {
 		return nil, fmt.Errorf("parse workflow YAML: %w", err)
 	}
 	var trailing yaml.Node
-	if err := dec.Decode(&trailing); err != io.EOF {
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
 		if err == nil {
 			return nil, errors.New("workflow YAML contains a second document")
 		}

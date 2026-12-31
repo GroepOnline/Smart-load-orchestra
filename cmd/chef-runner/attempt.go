@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime"
 	"io"
 	"os"
@@ -17,7 +18,7 @@ import (
 
 type runnerClock struct{}
 
-func (runnerClock) Now() time.Time { return time.Now().UTC() }
+func (runnerClock) Now() time.Time { return clock.NowUTC() }
 
 type derivationCLIInput struct {
 	enabled                              bool
@@ -76,6 +77,7 @@ func buildRunnerTokenSource(in attemptCLIInput) (auth.TokenSource, error) {
 		ClientSecretFile: in.oauth.clientSecretFile,
 		PrivateKeyFile:   in.oauth.privateKeyFile,
 		PrivateKeyID:     in.oauth.privateKeyID,
+		DPoPKeyFile:      in.oauth.dpopKeyFile,
 		AuthMethod:       in.oauth.authMethod,
 		Resource:         in.oauth.resource,
 		Scope:            in.oauth.scope,

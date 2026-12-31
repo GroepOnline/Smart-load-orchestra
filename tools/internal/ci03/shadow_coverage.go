@@ -78,7 +78,7 @@ func CheckShadowCoverage(cohortPath, incumbentPath, orchestratorPath string, std
 }
 
 func loadJSONL(path string) ([]map[string]any, []string) {
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) //nolint:gosec // internal tool reads workspace file path
 	if err != nil {
 		return nil, []string{fmt.Sprintf("%s: unreadable input: %v", path, err)}
 	}

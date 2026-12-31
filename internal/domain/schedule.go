@@ -143,7 +143,7 @@ func (s *Schedule) Validate() error {
 		return fmt.Errorf("%w: timezone is required", ErrValidation)
 	}
 	if _, err := time.LoadLocation(s.Timezone); err != nil {
-		return fmt.Errorf("%w: invalid IANA timezone %q: %v", ErrValidation, s.Timezone, err)
+		return fmt.Errorf("%w: invalid IANA timezone %q: %w", ErrValidation, s.Timezone, err)
 	}
 	if err := s.validateTemplate(); err != nil {
 		return err
@@ -205,7 +205,7 @@ func (s *Schedule) NextFireAfter(after time.Time) (time.Time, error) {
 	}
 	loc, err := time.LoadLocation(s.Timezone)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("%w: invalid IANA timezone %q: %v", ErrValidation, s.Timezone, err)
+		return time.Time{}, fmt.Errorf("%w: invalid IANA timezone %q: %w", ErrValidation, s.Timezone, err)
 	}
 	return spec.Next(after, loc)
 }

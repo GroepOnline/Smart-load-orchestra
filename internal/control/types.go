@@ -13,6 +13,14 @@ import (
 	authgo "github.com/GroepOnline/chefgroep-auth/packages/auth-go"
 )
 
+// ILBPolicySyncConfig groups periodic ILB policy sync and canary watchdog intervals.
+type ILBPolicySyncConfig struct {
+	// ILBPolicySyncInterval sets the background Valkey ILB policy sync cadence (0 = 5s).
+	ILBPolicySyncInterval time.Duration
+	// ILBWatchdogInterval sets the background ILB canary SLO watchdog cadence (0 = 15s).
+	ILBWatchdogInterval time.Duration
+}
+
 // Config carries all non-hardcoded Control Plane tunables and defaults.
 type Config struct {
 	Planes              []string
@@ -41,6 +49,19 @@ type Config struct {
 	JobDepsSafetySweepInterval time.Duration
 	// MaxWorkflowSteps caps steps per workflow_template (0 = defaultMaxWorkflowSteps).
 	MaxWorkflowSteps int
+	// BacklogAgeStep is the wait duration per +1 anti-starvation priority boost (0 = 30s).
+	BacklogAgeStep time.Duration
+	// BacklogMaxAgeBoost caps the wait-age priority boost (0 = 100).
+	BacklogMaxAgeBoost int64
+	// BacklogPerTenantLimit caps candidates loaded per tenant per drain pass (0 = 16).
+	BacklogPerTenantLimit int
+	// BacklogBatchLimit caps total backlog candidates evaluated per pool drain pass (0 = 64).
+	BacklogBatchLimit int
+	// PreemptionMinRuntimeGrace protects recently started attempts from preemption (0 = 15s).
+	PreemptionMinRuntimeGrace time.Duration
+	// PreemptionMaxPerJob caps how many times one job may be preempted (0 = 3).
+	PreemptionMaxPerJob int64
+	ILBPolicySyncConfig
 }
 
 func (c Config) validateDurableTunables() error {
@@ -67,6 +88,16 @@ func (c Config) validateDurableTunables() error {
 	}
 	if c.MaxWorkflowSteps < 0 || c.MaxWorkflowSteps > domain.MaxWorkflowSteps {
 		return fmt.Errorf("control: MaxWorkflowSteps must be between 0 and %d", domain.MaxWorkflowSteps)
+	}
+	if c.ILBPolicySyncInterval < 0 || c.ILBWatchdogInterval < 0 {
+		return errors.New("control: ILBPolicySyncInterval and ILBWatchdogInterval must be >= 0")
+	}
+	return c.validateBacklogPreemptionTunables()
+}
+
+func (c Config) validateBacklogPreemptionTunables() error {
+	if c.BacklogAgeStep < 0 || c.BacklogMaxAgeBoost < 0 || c.BacklogPerTenantLimit < 0 || c.BacklogBatchLimit < 0 || c.PreemptionMinRuntimeGrace < 0 || c.PreemptionMaxPerJob < 0 {
+		return errors.New("control: backlog and preemption tunables must be >= 0")
 	}
 	return nil
 }
@@ -220,6 +251,27 @@ type AuxStore interface {
 	ClearScheduleBufferedWait(ctx context.Context, scheduleID string) error
 	WakeSchedulesForJob(ctx context.Context, jobID string) (int, error)
 	ScanBufferedWaitScheduleIDs(ctx context.Context, cursor string, limit int) ([]string, string, error)
+	EnqueuePoolBacklog(ctx context.Context, poolID, jobID, tenantID string, priority int64, frontOfTier bool) (bool, error)
+	RemovePoolBacklog(ctx context.Context, poolID, jobID, tenantID string) (bool, error)
+	ListPoolBacklogCandidates(ctx context.Context, poolID string, perTenantLimit, totalLimit int) ([]redisstore.PoolBacklogEntry, error)
+	ClearActiveBacklogPoolIfEmpty(ctx context.Context, poolID string) error
+	SignalPoolCapacityWake(ctx context.Context, poolID string) error
+	PopPoolCapacityWakes(ctx context.Context, limit int) ([]string, error)
+	ListActiveBacklogPools(ctx context.Context, limit int) ([]string, error)
+	RecordAttemptPreemption(ctx context.Context, poolID, attemptID string, rec redisstore.PreemptionRecord) (bool, error)
+	LoadAttemptPreemption(ctx context.Context, poolID, attemptID string) (redisstore.PreemptionRecord, bool, error)
+	ClearAttemptPreemption(ctx context.Context, poolID, attemptID string) error
+	CompleteAttemptPreemption(ctx context.Context, poolID, attemptID, jobID string, nextGen, preemptCount int64) error
+	LoadJobBacklogState(ctx context.Context, poolID, jobID string) (redisstore.JobBacklogState, error)
+	ListActiveAttempts(ctx context.Context, cursor string, limit int) ([]json.RawMessage, string, error)
+
+	LoadILBPolicyState(ctx context.Context) (json.RawMessage, int64, error)
+	CreateILBPolicyState(ctx context.Context, payload json.RawMessage) error
+	SaveILBPolicyState(ctx context.Context, payload json.RawMessage, ifMatch int64) (int64, error)
+	IncrILBCounters(ctx context.Context, digest string, deltas map[string]int64) error
+	LoadILBCounters(ctx context.Context, digest string) (map[string]int64, error)
+	PublishILBPolicyUpdate(ctx context.Context, payload string) error
+	SubscribeILBPolicyUpdates(ctx context.Context) (<-chan string, func() error, error)
 }
 
 // IdempotencyStore captures the 2-phase Idempotency-Key persistence operations;
@@ -283,6 +335,7 @@ type Dependencies struct {
 	WebhookProber WebhookProber
 	Attempts      AttemptOfferStore
 	AttemptPin    redisstore.Pin
+	Push          redisstore.PushPublisher
 }
 
 func (d Dependencies) validate() error {

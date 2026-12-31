@@ -137,9 +137,13 @@ const (
 	outcomeInconclusive
 )
 
-// NewBreaker builds a Breaker with production timing (time.Now).
+func systemNow() time.Time {
+	return time.Now() //nolint:forbidigo // default wall clock for pkg/httpclient circuit breaker
+}
+
+// NewBreaker builds a Breaker with production timing.
 func NewBreaker(cfg BreakerConfig) (*Breaker, error) {
-	return newBreaker(cfg, time.Now)
+	return newBreaker(cfg, systemNow)
 }
 
 func newBreaker(cfg BreakerConfig, now func() time.Time) (*Breaker, error) {

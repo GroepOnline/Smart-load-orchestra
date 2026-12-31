@@ -21,6 +21,7 @@ type EntityStore struct {
 	clock           domain.Clock
 	writePin        Pin
 	ledgerRetention atomicLedgerRetention
+	push            atomicPushPublisher
 
 	approvalIndexStore
 	attemptIndexStore
@@ -30,7 +31,9 @@ type EntityStore struct {
 	controlAuxStore
 	journalProjectionStore
 	poolScheduleIndexStore
+	poolBacklogStore
 	tenantQuotaIndexStore
+	ilbPolicyStore
 }
 
 // NewEntityStore constructs a Control Plane EntityStore backed by pin and clock.
@@ -45,8 +48,15 @@ func NewEntityStore(pin SlotClientProvider, clock domain.Clock, writePin Pin) (*
 		return nil, err
 	}
 	s := &EntityStore{pin: pin, clock: clock, writePin: writePin}
+	s.push.Set(NewPushFabric(pin))
 	s.initCollaborators()
 	return s, nil
+}
+
+// SetPushPublisher overrides the best-effort Valkey push publisher used by
+// EntityStore event writes (primarily for tests using MemoryPushFabric).
+func (s *EntityStore) SetPushPublisher(pub PushPublisher) {
+	s.push.Set(pub)
 }
 
 func (s *EntityStore) nowMs() int64 { return s.clock.Now().UnixMilli() }
@@ -114,8 +124,9 @@ func (s *EntityStore) Create(ctx context.Context, kind domain.EntityKind, payloa
 		return s.createEventDoc(ctx, entKey, idxKey, lifeKey, id, payload)
 	case domain.KindAttempt:
 		return s.createAttemptDoc(ctx, entKey, idxKey, lifeKey, id, payload)
+	default:
+		return s.createEntityDoc(ctx, entKey, idxKey, lifeKey, "", id, payload)
 	}
-	return s.createEntityDoc(ctx, entKey, idxKey, lifeKey, "", id, payload)
 }
 
 // Save updates an existing entity if its current revision equals ifMatch.
@@ -149,8 +160,9 @@ func (s *EntityStore) Save(ctx context.Context, kind domain.EntityKind, payload 
 		return s.saveEventDoc(ctx, entKey, idxKey, id, ifMatch, stamped)
 	case domain.KindAttempt:
 		return s.saveAttemptDoc(ctx, entKey, idxKey, id, ifMatch, stamped)
+	default:
+		return s.saveDoc(ctx, entKey, idxKey, id, ifMatch, stamped)
 	}
-	return s.saveDoc(ctx, entKey, idxKey, id, ifMatch, stamped)
 }
 
 // Remove deletes an entity if its current revision equals ifMatch.
@@ -173,8 +185,9 @@ func (s *EntityStore) Remove(ctx context.Context, kind domain.EntityKind, id str
 		return s.removeEventDoc(ctx, entKey, idxKey, id, ifMatch)
 	case domain.KindAttempt:
 		return s.removeAttemptDoc(ctx, entKey, idxKey, id, ifMatch)
+	default:
+		return s.removeDocWithAuxIndex(ctx, entKey, idxKey, "", id, ifMatch)
 	}
-	return s.removeDocWithAuxIndex(ctx, entKey, idxKey, "", id, ifMatch)
 }
 
 // Scan returns up to limit entities of kind ordered lexicographically after cursor.
@@ -396,7 +409,7 @@ func extractPayloadID(payload json.RawMessage) (string, error) {
 		ID string `json:"id"`
 	}
 	if err := json.Unmarshal(payload, &env); err != nil {
-		return "", fmt.Errorf("%w: invalid entity JSON: %v", ErrBadInput, err)
+		return "", fmt.Errorf("%w: invalid entity JSON: %w", ErrBadInput, err)
 	}
 	if err := checkID("entity", env.ID); err != nil {
 		return "", err

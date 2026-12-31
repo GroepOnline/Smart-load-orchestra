@@ -10,10 +10,11 @@ import (
 // for one service lane. Passwords stay Class-B secrets; only names, key
 // patterns and command families live in the Class-C ACL policy document.
 type ACLRole struct {
-	Name        string        `json:"name"`
-	KeyPatterns string        `json:"key_patterns"`
-	Commands    string        `json:"commands"`
-	Selectors   []ACLSelector `json:"selectors,omitempty"`
+	Name            string        `json:"name"`
+	KeyPatterns     string        `json:"key_patterns"`
+	ChannelPatterns string        `json:"channel_patterns,omitempty"`
+	Commands        string        `json:"commands"`
+	Selectors       []ACLSelector `json:"selectors,omitempty"`
 }
 
 // ACLSelector is one Valkey ACL selector: an additional command/key permission
@@ -51,7 +52,15 @@ func ACLSetUserRule(role ACLRole, password string) (string, error) {
 		return "", err
 	}
 	var rule strings.Builder
-	fmt.Fprintf(&rule, `reset on '>%s' resetkeys %s %s`, password, keyPatterns, commands)
+	fmt.Fprintf(&rule, `reset on '>%s' resetkeys %s`, password, keyPatterns)
+	if role.ChannelPatterns != "" {
+		channelPatterns, err := renderACLRuleTokens(role.ChannelPatterns)
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(&rule, ` resetchannels %s`, channelPatterns)
+	}
+	fmt.Fprintf(&rule, ` %s`, commands)
 	for _, selector := range role.Selectors {
 		rendered, err := renderACLSelector(selector)
 		if err != nil {
@@ -77,11 +86,11 @@ func renderACLRuleTokens(raw string) (string, error) {
 func renderACLSelector(selector ACLSelector) (string, error) {
 	keyTokens, err := aclRuleTokens(selector.KeyPatterns)
 	if err != nil {
-		return "", fmt.Errorf("%w: invalid selector key patterns: %v", ErrBadInput, err)
+		return "", fmt.Errorf("%w: invalid selector key patterns: %w", ErrBadInput, err)
 	}
 	commandTokens, err := aclRuleTokens(selector.Commands)
 	if err != nil {
-		return "", fmt.Errorf("%w: invalid selector commands: %v", ErrBadInput, err)
+		return "", fmt.Errorf("%w: invalid selector commands: %w", ErrBadInput, err)
 	}
 	parts := append(keyTokens, commandTokens...)
 	return "'(" + strings.Join(parts, " ") + ")'", nil
@@ -97,25 +106,36 @@ func ValidateACLRole(role ACLRole) error {
 	}
 	keyTokens, err := aclRuleTokens(role.KeyPatterns)
 	if err != nil {
-		return fmt.Errorf("%w: invalid ACL key patterns: %v", ErrBadInput, err)
+		return fmt.Errorf("%w: invalid ACL key patterns: %w", ErrBadInput, err)
 	}
 	for _, token := range keyTokens {
 		if err := validateACLKeyToken(token); err != nil {
-			return fmt.Errorf("%w: invalid ACL key token %q: %v", ErrBadInput, token, err)
+			return fmt.Errorf("%w: invalid ACL key token %q: %w", ErrBadInput, token, err)
+		}
+	}
+	if role.ChannelPatterns != "" {
+		channelTokens, err := aclRuleTokens(role.ChannelPatterns)
+		if err != nil {
+			return fmt.Errorf("%w: invalid ACL channel patterns: %w", ErrBadInput, err)
+		}
+		for _, token := range channelTokens {
+			if err := validateACLChannelToken(token); err != nil {
+				return fmt.Errorf("%w: invalid ACL channel token %q: %w", ErrBadInput, token, err)
+			}
 		}
 	}
 	commandTokens, err := aclRuleTokens(role.Commands)
 	if err != nil {
-		return fmt.Errorf("%w: invalid ACL commands: %v", ErrBadInput, err)
+		return fmt.Errorf("%w: invalid ACL commands: %w", ErrBadInput, err)
 	}
 	for _, token := range commandTokens {
 		if err := validateACLCommandToken(token); err != nil {
-			return fmt.Errorf("%w: invalid ACL command token %q: %v", ErrBadInput, token, err)
+			return fmt.Errorf("%w: invalid ACL command token %q: %w", ErrBadInput, token, err)
 		}
 	}
 	for i, selector := range role.Selectors {
 		if err := validateACLSelector(selector); err != nil {
-			return fmt.Errorf("%w: invalid ACL selector %d: %v", ErrBadInput, i, err)
+			return fmt.Errorf("%w: invalid ACL selector %d: %w", ErrBadInput, i, err)
 		}
 	}
 	return nil
@@ -124,20 +144,20 @@ func ValidateACLRole(role ACLRole) error {
 func validateACLSelector(selector ACLSelector) error {
 	keyTokens, err := aclRuleTokens(selector.KeyPatterns)
 	if err != nil {
-		return fmt.Errorf("invalid key patterns: %v", err)
+		return fmt.Errorf("invalid key patterns: %w", err)
 	}
 	for _, token := range keyTokens {
 		if err := validateACLKeyToken(token); err != nil {
-			return fmt.Errorf("invalid key token %q: %v", token, err)
+			return fmt.Errorf("invalid key token %q: %w", token, err)
 		}
 	}
 	commandTokens, err := aclRuleTokens(selector.Commands)
 	if err != nil {
-		return fmt.Errorf("invalid commands: %v", err)
+		return fmt.Errorf("invalid commands: %w", err)
 	}
 	for _, token := range commandTokens {
 		if err := validateACLCommandToken(token); err != nil {
-			return fmt.Errorf("invalid command token %q: %v", token, err)
+			return fmt.Errorf("invalid command token %q: %w", token, err)
 		}
 	}
 	return nil
@@ -194,6 +214,23 @@ func validateACLKeyToken(token string) error {
 	}
 	if !strings.HasPrefix(pattern, "{") || !strings.ContainsAny(pattern, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") {
 		return fmt.Errorf("pattern must name a tagged orchestrator keyspace")
+	}
+	return nil
+}
+
+func validateACLChannelToken(token string) error {
+	pattern, ok := strings.CutPrefix(token, "&")
+	if !ok || pattern == "" {
+		return fmt.Errorf("missing explicit & channel selector")
+	}
+	if pattern == "*" {
+		return fmt.Errorf("universal channel pattern is not a least-privilege lane")
+	}
+	if strings.ContainsAny(pattern, "\"'\\()") || strings.ContainsFunc(pattern, unicode.IsControl) {
+		return fmt.Errorf("channel pattern contains unsafe characters")
+	}
+	if !strings.HasPrefix(pattern, "{") || !strings.Contains(pattern, "}:") || !strings.ContainsAny(pattern, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") {
+		return fmt.Errorf("channel pattern must name a tagged orchestrator namespace")
 	}
 	return nil
 }

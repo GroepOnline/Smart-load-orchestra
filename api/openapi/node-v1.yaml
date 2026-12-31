@@ -947,6 +947,15 @@ components:
             - timed_out
             - infra_error
             - missing_evidence
+        traceparent:
+          description: Originating W3C Trace Context traceparent header for async distributed trace continuity.
+          type: string
+          minLength: 55
+          maxLength: 128
+        tracestate:
+          description: Originating sanitized W3C Trace Context tracestate header.
+          type: string
+          maxLength: 512
       required:
         - id
         - schema_version

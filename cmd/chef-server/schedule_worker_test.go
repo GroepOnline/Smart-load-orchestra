@@ -103,9 +103,11 @@ func TestStartScheduleTickerMaintenanceGuards(t *testing.T) {
 	// Invalid runtime config does not panic or spawn a worker.
 	workers2 := newBackgroundWorkerGroup(context.Background())
 	startScheduleTickerMaintenance(workers2, logger, planeHandlers{
-		scheduleTickInterval:  0,
-		scheduleTickBatchSize: 0,
-		scheduleLeaseWindow:   time.Second,
+		schedule: scheduleWorkerConfig{
+			tickInterval: 0,
+			tickBatch:    0,
+			leaseWindow:  time.Second,
+		},
 	})
 	if err := workers2.Shutdown(context.Background()); err != nil {
 		t.Fatalf("shutdown2: %v", err)

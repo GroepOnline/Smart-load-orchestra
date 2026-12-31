@@ -28,10 +28,11 @@ type supervisorSignals struct {
 // self-fence observation, and log-flush loop across preparation, process
 // startup, and workload execution.
 type attemptLeaseSupervisor struct {
-	runner     *AttemptRunner
-	attemptID  string
-	fenceToken int64
-	hb         Heartbeat
+	runner         *AttemptRunner
+	attemptID      string
+	fenceToken     int64
+	hb             Heartbeat
+	externalCancel <-chan struct{}
 
 	loopCtx    context.Context
 	loopCancel context.CancelFunc
@@ -49,6 +50,7 @@ func (r *AttemptRunner) startLeaseSupervisor(ctx context.Context, attemptID stri
 		attemptID:         attemptID,
 		fenceToken:        fenceToken,
 		hb:                hb,
+		externalCancel:    r.cfg.ExternalCancel,
 		loopCtx:           loopCtx,
 		loopCancel:        loopCancel,
 		done:              make(chan struct{}),
@@ -70,6 +72,16 @@ func (s *attemptLeaseSupervisor) run(fenceEpoch <-chan struct{}) {
 		return
 	}
 
+	extCancel := s.externalCancel
+	if extCancel != nil {
+		select {
+		case <-extCancel:
+			s.markCancelRequested(fenceEpoch)
+			extCancel = nil
+		default:
+		}
+	}
+
 	interval := msDuration(s.runner.cfg.Policy.HeartbeatIntervalMs)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -85,6 +97,9 @@ func (s *attemptLeaseSupervisor) run(fenceEpoch <-chan struct{}) {
 		case <-fenceEpoch:
 			s.markLeaseLost(fenceEpoch)
 			return
+		case <-extCancel:
+			s.markCancelRequested(fenceEpoch)
+			extCancel = nil
 		case <-ticker.C:
 			nextEpoch, nextOffset, fenced, cancelRequested := s.runner.tickLease(s.loopCtx, s.attemptID, s.fenceToken, s.hb, fenceEpoch, logOffset)
 			fenceEpoch = nextEpoch

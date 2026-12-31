@@ -62,25 +62,43 @@ func (s *Store) RequestAttemptCancellation(ctx context.Context, poolID, attemptI
 // runner-visible same-slot evidence. A missing future offer retains the active
 // marker so offer creation cannot erase the cancellation race evidence.
 func (s *Store) ActivateAttemptCancellation(ctx context.Context, poolID, attemptID, jobID string, pin Pin) (string, error) {
-	return s.attemptCancellationMode(ctx, poolID, attemptID, jobID, "active", pin)
+	state, err := s.attemptCancellationMode(ctx, poolID, attemptID, jobID, "active", pin)
+	if err != nil {
+		return "", err
+	}
+	if pub := s.push.Get(); pub != nil {
+		switch domain.AttemptState(state) {
+		case domain.AttemptOffered, domain.AttemptClaimed, domain.AttemptRunning, domain.AttemptReconciling:
+			if sysID := lookupAttemptSystemBestEffort(ctx, s.pin, poolID, attemptID); sysID != "" {
+				publishNodeSignalBestEffort(ctx, pub, NodePushSignal{
+					Type:      "cancel",
+					PoolID:    poolID,
+					SystemID:  sysID,
+					AttemptID: attemptID,
+					JobID:     jobID,
+				})
+			}
+		default:
+			// Terminal or unknown attempt states do not require live cancel push delivery.
+		}
+	}
+	return state, nil
 }
 
 func (s *Store) attemptCancellationMode(ctx context.Context, poolID, attemptID, jobID, mode string, pin Pin) (string, error) {
-	ctr, err := PoolCtrKey(poolID)
+	base, err := PoolBase(poolID)
 	if err != nil {
 		return "", err
 	}
-	att, err := PoolAttemptKey(poolID, attemptID)
-	if err != nil {
-		return "", err
-	}
-	cancelActions, err := PoolCancelActionsKey(poolID)
-	if err != nil {
+	if err := checkID("attempt", attemptID); err != nil {
 		return "", err
 	}
 	if err := checkID("job", jobID); err != nil {
 		return "", err
 	}
+	ctr := base + ":ctr"
+	att := base + ":att:" + attemptID
+	cancelActions := base + ":cancel_actions"
 	reply, err := s.pin.Run(ctx, RequestAttemptCancellation, []string{ctr, att, cancelActions}, []any{s.nowMs(), attemptID, jobID, mode}, pin)
 	if err != nil {
 		return "", translate(err)

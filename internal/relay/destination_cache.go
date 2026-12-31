@@ -3,6 +3,7 @@ package relay
 import (
 	"context"
 	"errors"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"maps"
 	"slices"
 	"sync"
@@ -39,7 +40,7 @@ type destinationCache struct {
 
 func newDestinationCache(ttl, refreshTimeout time.Duration, load func(context.Context) ([]domain.WebhookDestination, error), now func() time.Time) *destinationCache {
 	if now == nil {
-		now = time.Now
+		now = clock.Now
 	}
 	return &destinationCache{
 		ttl:            ttl,

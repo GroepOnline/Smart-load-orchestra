@@ -23,6 +23,7 @@ type (
 	BreakerTransportOption = pub.BreakerTransportOption
 	Client                 = pub.Client
 	Option                 = pub.Option
+	ContextHeaderInjector  = pub.ContextHeaderInjector
 )
 
 // Breaker state constants forwarding to pkg/httpclient.
@@ -53,6 +54,12 @@ func WithCircuitBreaker(cfg BreakerConfig) Option { return pub.WithCircuitBreake
 
 // WithoutCircuitBreaker forwards to pkg/httpclient.WithoutCircuitBreaker.
 func WithoutCircuitBreaker() Option { return pub.WithoutCircuitBreaker() }
+
+// WithHeaderInjector forwards to pkg/httpclient.WithHeaderInjector.
+func WithHeaderInjector(fn ContextHeaderInjector) Option { return pub.WithHeaderInjector(fn) }
+
+// RegisterContextHeaderInjector forwards to pkg/httpclient.RegisterContextHeaderInjector.
+func RegisterContextHeaderInjector(fn ContextHeaderInjector) { pub.RegisterContextHeaderInjector(fn) }
 
 // New forwards to pkg/httpclient.New.
 func New(component, version string, opts ...Option) (*http.Client, error) {

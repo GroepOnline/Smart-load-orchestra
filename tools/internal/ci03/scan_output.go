@@ -58,7 +58,7 @@ func WriteShardedCatalog(catalog map[string]any, outputPath string) error {
 	rows, _ := catalog["workloads"].([]map[string]any)
 	dir := filepath.Dir(outputPath)
 	stem := strings.TrimSuffix(filepath.Base(outputPath), filepath.Ext(outputPath))
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
 	}
 	files, shards, err := buildCatalogShards(rows, stem)
@@ -80,7 +80,7 @@ func WriteShardedCatalog(catalog map[string]any, outputPath string) error {
 
 	// Stage every shard before touching the published set, then swap them in.
 	for _, f := range files {
-		if err := os.WriteFile(filepath.Join(dir, f.name+".tmp"), f.body, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, f.name+".tmp"), f.body, 0o600); err != nil {
 			return err
 		}
 	}
@@ -92,7 +92,7 @@ func WriteShardedCatalog(catalog map[string]any, outputPath string) error {
 		keep[f.name] = struct{}{}
 	}
 	manifestTmp := outputPath + ".tmp"
-	if err := os.WriteFile(manifestTmp, manifestBytes, 0o644); err != nil {
+	if err := os.WriteFile(manifestTmp, manifestBytes, 0o600); err != nil {
 		return err
 	}
 	if err := os.Rename(manifestTmp, outputPath); err != nil {

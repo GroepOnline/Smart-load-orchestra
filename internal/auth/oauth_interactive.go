@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"io"
 	"net"
 	"net/http"
@@ -69,7 +70,7 @@ func (c InteractiveOAuthConfig) normalized() (InteractiveOAuthConfig, error) {
 		out.Timeout = defaultTokenRequestTimeout
 	}
 	if out.Clock == nil {
-		out.Clock = time.Now
+		out.Clock = clock.Now
 	}
 	if out.Rand == nil {
 		out.Rand = rand.Reader
@@ -106,7 +107,8 @@ func LoginPKCE(ctx context.Context, rawCfg InteractiveOAuthConfig) (*SessionCred
 		return nil, err
 	}
 
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	var lc net.ListenConfig
+	ln, err := lc.Listen(ctx, "tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, fmt.Errorf("auth: start loopback callback listener: %w", err)
 	}

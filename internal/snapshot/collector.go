@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"math"
 	"strconv"
 	"time"
@@ -59,7 +60,7 @@ type CollectorConfig struct {
 
 type utcClock struct{}
 
-func (utcClock) Now() time.Time { return time.Now().UTC() }
+func (utcClock) Now() time.Time { return clock.NowUTC() }
 
 // Collector reads fleet systems, pools, jobs, insights, active attempts, and
 // overview counts directly from Valkey EntityStore without requiring in-process

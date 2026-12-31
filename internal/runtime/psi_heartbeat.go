@@ -2,8 +2,8 @@ package runtime
 
 import (
 	"errors"
+	sysclock "github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"math"
-	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
@@ -56,7 +56,7 @@ func attachHeartbeatPSI(hb *Heartbeat, reader *PSIReader, clock domain.Clock) er
 	if clock != nil {
 		nowMs = clock.Now().UTC().UnixMilli()
 	} else {
-		nowMs = time.Now().UTC().UnixMilli()
+		nowMs = sysclock.NowUTC().UnixMilli()
 	}
 	if nowMs < 1 || nowMs > psiSafeInt64Max {
 		return nil

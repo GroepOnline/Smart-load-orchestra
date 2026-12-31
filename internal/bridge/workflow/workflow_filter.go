@@ -50,7 +50,7 @@ type CompareCommitFileResolver interface {
 func validateDirectWorkflowEventFilters(ctx context.Context, resolver policy.CommitTreeResolver, event policy.DirectTriggerEvent, root *yaml.Node, workflow *WorkflowClassificationWorkflow) error {
 	err := validateDirectWorkflowEventFiltersBound(ctx, resolver, event, root, workflow)
 	if err != nil && !errors.Is(err, ErrWorkflowFilterBindingUnverified) {
-		return fmt.Errorf("%w: %v", ErrWorkflowEventFilterInvalid, err)
+		return fmt.Errorf("%w: %w", ErrWorkflowEventFilterInvalid, err)
 	}
 	return err
 }
@@ -164,7 +164,7 @@ func validateWorkflowPathFilterBinding(ctx context.Context, resolver policy.Comm
 	}
 	files, err := resolveDirectChangedFiles(ctx, resolver, event)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrWorkflowFilterBindingUnverified, err)
+		return fmt.Errorf("%w: %w", ErrWorkflowFilterBindingUnverified, err)
 	}
 	if len(files) == 0 {
 		return errors.New("workflow paths filter has empty exact changed-file evidence")
@@ -193,6 +193,8 @@ func parseWorkflowEventFilter(root *yaml.Node, eventType string) (*workflowTrigg
 		}
 	case yaml.MappingNode:
 		return parseWorkflowEventMappingFilter(on, eventType)
+	default:
+		return nil, fmt.Errorf("workflow does not trigger on exact source event %q", eventType)
 	}
 	return nil, fmt.Errorf("workflow does not trigger on exact source event %q", eventType)
 }

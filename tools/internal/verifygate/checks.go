@@ -3,6 +3,7 @@ package verifygate
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -16,8 +17,13 @@ import (
 )
 
 var (
-	secretPattern   = regexp.MustCompile(`(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY( BLOCK)?-----|sk-[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|glpat-[A-Za-z0-9_-]{20,}`)
-	conflictPattern = regexp.MustCompile(`^(<{7} |={7}$|>{7} )`)
+	secretPattern        = regexp.MustCompile(`(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|glpat-[A-Za-z0-9_-]{20,}`)
+	pemPrivateKeyBegin   = regexp.MustCompile(`-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY( BLOCK)?-----`)
+	pemPrivateKeyEnd     = regexp.MustCompile(`-----END ([A-Z0-9]+ )*PRIVATE KEY( BLOCK)?-----`)
+	pemArmorHeaderLine   = regexp.MustCompile(`^[A-Za-z0-9-]+:\s*`)
+	pemBase64PayloadLine = regexp.MustCompile(`^[A-Za-z0-9+/]{16,}={0,2}$`)
+	pemEscapedNewlines   = strings.NewReplacer(`\r\n`, "\n", `\n`, "\n", `\r`, "\n")
+	conflictPattern      = regexp.MustCompile(`^(<{7} |={7}$|>{7} )`)
 )
 
 type domainProofSpec struct {
@@ -116,7 +122,7 @@ func checkGofmt(root string, env []string, stdout io.Writer) error {
 	}
 	files := splitNullSeparated(raw)
 	if len(files) > 0 {
-		cmd := exec.Command("gofmt", append([]string{"-l"}, files...)...)
+		cmd := exec.CommandContext(context.Background(), "gofmt", append([]string{"-l"}, files...)...) //nolint:gosec // internal developer tool invokes controlled subprocess
 		cmd.Dir = root
 		cmd.Env = env
 		out, runErr := cmd.CombinedOutput()
@@ -187,7 +193,7 @@ func scanFilesForPatterns(root string, files []string) error {
 }
 
 func scanSingleFile(absPath, relPath string) ([]string, []string, error) {
-	data, err := os.ReadFile(absPath)
+	data, err := os.ReadFile(absPath) //nolint:gosec // internal tool reads workspace file path
 	if err != nil || bytes.IndexByte(data, 0) >= 0 {
 		return nil, nil, err
 	}
@@ -195,11 +201,15 @@ func scanSingleFile(absPath, relPath string) ([]string, []string, error) {
 	scanner := bufio.NewScanner(bytes.NewReader(data))
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	lineNo := 0
+	var pemState pendingPEMBlock
 	for scanner.Scan() {
 		lineNo++
 		line := scanner.Text()
 		if secretPattern.MatchString(line) {
 			sHits = append(sHits, fmt.Sprintf("%s:%d:%s", relPath, lineNo, line))
+		}
+		if hit, ok := pemState.inspectLine(relPath, lineNo, line); ok {
+			sHits = append(sHits, hit)
 		}
 		if conflictPattern.MatchString(line) {
 			cHits = append(cHits, fmt.Sprintf("%s:%d:%s", relPath, lineNo, line))
@@ -209,6 +219,100 @@ func scanSingleFile(absPath, relPath string) ([]string, []string, error) {
 		return sHits, cHits, fmt.Errorf("scan lines: %w", err)
 	}
 	return sHits, cHits, nil
+}
+
+type pendingPEMBlock struct {
+	active     bool
+	headerLine int
+	headerText string
+}
+
+func (p *pendingPEMBlock) inspectLine(relPath string, lineNo int, line string) (string, bool) {
+	if loc := pemPrivateKeyBegin.FindStringIndex(line); loc != nil {
+		after := line[loc[1]:]
+		if hasInlinePEMKeyMaterial(after) {
+			p.active = false
+			return fmt.Sprintf("%s:%d:%s", relPath, lineNo, line), true
+		}
+		if pemPrivateKeyEnd.MatchString(after) {
+			p.active = false
+			return "", false
+		}
+		p.active = true
+		p.headerLine = lineNo
+		p.headerText = line
+		return "", false
+	}
+	if !p.active {
+		return "", false
+	}
+	candidate := line
+	hasEnd := false
+	if endLoc := pemPrivateKeyEnd.FindStringIndex(line); endLoc != nil {
+		candidate = line[:endLoc[0]]
+		hasEnd = true
+	}
+	norm := normalizePEMLine(candidate)
+	if norm == "" || pemArmorHeaderLine.MatchString(norm) {
+		if hasEnd {
+			p.active = false
+		}
+		return "", false
+	}
+	p.active = false
+	if pemBase64PayloadLine.MatchString(norm) {
+		return fmt.Sprintf("%s:%d:%s", relPath, p.headerLine, p.headerText), true
+	}
+	return "", false
+}
+
+func hasInlinePEMKeyMaterial(afterHeader string) bool {
+	body := afterHeader
+	if endLoc := pemPrivateKeyEnd.FindStringIndex(body); endLoc != nil {
+		body = body[:endLoc[0]]
+	}
+	for seg := range strings.SplitSeq(pemEscapedNewlines.Replace(body), "\n") {
+		seg = strings.TrimSpace(seg)
+		if seg == "" || pemArmorHeaderLine.MatchString(seg) {
+			continue
+		}
+		return pemBase64PayloadLine.MatchString(leadingPEMToken(seg))
+	}
+	return false
+}
+
+func leadingPEMToken(s string) string {
+	idx := strings.IndexAny(s, " \t\"'`")
+	if idx < 0 {
+		return s
+	}
+	return s[:idx]
+}
+
+func normalizePEMLine(line string) string {
+	s := strings.TrimSpace(line)
+	for _, prefix := range []string{"//", "#", "*"} {
+		if trimmed, ok := strings.CutPrefix(s, prefix); ok {
+			s = strings.TrimSpace(trimmed)
+			break
+		}
+	}
+	s = strings.TrimSpace(strings.TrimRight(s, "+,;"))
+	if len(s) >= 2 && ((s[0] == '"' && s[len(s)-1] == '"') ||
+		(s[0] == '\'' && s[len(s)-1] == '\'') ||
+		(s[0] == '`' && s[len(s)-1] == '`')) {
+		s = s[1 : len(s)-1]
+	}
+	for {
+		switch {
+		case strings.HasSuffix(s, `\n`):
+			s = strings.TrimSuffix(s, `\n`)
+		case strings.HasSuffix(s, `\r`):
+			s = strings.TrimSuffix(s, `\r`)
+		default:
+			return strings.TrimSpace(s)
+		}
+	}
 }
 
 func runOptionalHygieneScripts(root string, env []string, stdout, stderr io.Writer) error {
@@ -257,7 +361,7 @@ func validateRepoYAML(root string, stdout io.Writer) error {
 		return nil
 	}
 	for _, p := range paths {
-		raw, err := os.ReadFile(p)
+		raw, err := os.ReadFile(p) //nolint:gosec // internal tool reads workspace file path
 		if err != nil {
 			return fmt.Errorf("read yaml %s: %w", p, err)
 		}
@@ -272,7 +376,7 @@ func validateRepoYAML(root string, stdout io.Writer) error {
 
 func checkGovulncheck(root string, env []string, stdout, stderr io.Writer) error {
 	goModPath := filepath.Join(root, "go.mod")
-	if raw, err := os.ReadFile(goModPath); err == nil && strings.Contains(string(raw), "golang.org/x/vuln/cmd/govulncheck") {
+	if raw, err := os.ReadFile(goModPath); err == nil && strings.Contains(string(raw), "golang.org/x/vuln/cmd/govulncheck") { //nolint:gosec // internal tool reads workspace file path
 		if err := runStreaming(root, env, stdout, stderr, "go", "tool", "govulncheck", "./..."); err != nil {
 			return fmt.Errorf("govulncheck (go tool) failed: %w", err)
 		}
@@ -305,7 +409,7 @@ func checkDomainProof(root string, env []string, stdout, stderr io.Writer) error
 func runDomainProofSpecs(root string, env []string, specs []domainProofSpec, stdout, stderr io.Writer) error {
 	cgoEnv := append(append([]string{}, env...), "CGO_ENABLED=1")
 	for _, spec := range specs {
-		cmd := exec.Command("go", "test", "-v", "-race", "-count=1", spec.pkg, "-run", spec.pattern)
+		cmd := exec.CommandContext(context.Background(), "go", "test", "-v", "-race", "-count=1", spec.pkg, "-run", spec.pattern) //nolint:gosec // internal developer tool invokes controlled subprocess
 		cmd.Dir = root
 		cmd.Env = cgoEnv
 		out, err := cmd.CombinedOutput()

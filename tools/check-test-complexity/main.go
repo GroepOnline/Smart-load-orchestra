@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -46,7 +47,7 @@ func isCheckedTestFile(relPath string) bool {
 }
 
 func loadBaseline(path string) (map[string]int, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) //nolint:gosec // internal tool reads workspace file path
 	if err != nil {
 		return nil, fmt.Errorf("read baseline %s: %w", path, err)
 	}
@@ -66,7 +67,7 @@ func loadBaseline(path string) (map[string]int, error) {
 
 func listTrackedTestFiles(root string) ([]string, error) {
 	args := append([]string{"-C", root, "ls-files", "-z", "--"}, trackedGoRoots...)
-	cmd := exec.Command("git", args...)
+	cmd := exec.CommandContext(context.Background(), "git", args...) //nolint:gosec // internal developer tool invokes controlled subprocess
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("git ls-files in %s: %w", root, err)

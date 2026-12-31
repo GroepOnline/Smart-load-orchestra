@@ -92,7 +92,7 @@ func (s *jobIndexStore) backfillOneJobSecondaryIndexes(ctx context.Context, raw 
 	for attempt := range maxAttempts {
 		var job domain.Job
 		if err := json.Unmarshal(curRaw, &job); err != nil {
-			return fmt.Errorf("%w: decode job during secondary index backfill: %v", ErrBadInput, err)
+			return fmt.Errorf("%w: decode job during secondary index backfill: %w", ErrBadInput, err)
 		}
 		lastJobID = job.ID
 		idxKeys, err := jobSecondaryIndexKeysFromJob(job)

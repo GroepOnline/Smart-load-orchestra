@@ -3,6 +3,7 @@ package retention
 import (
 	"context"
 	"encoding/json"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"log/slog"
 	"time"
 
@@ -94,7 +95,7 @@ func (s *Sweeper) RunPass(ctx context.Context) {
 			return
 		}
 	}
-	start := time.Now()
+	start := clock.Now()
 	eventRes, eventErr := s.runEventsPass(ctx)
 	tracesPruned, traceErr := s.runDecisionTracesPass(ctx)
 	dlqEvicted, dlqErr := s.runWebhookDLQPass(ctx)
@@ -169,7 +170,7 @@ func (s *Sweeper) runWebhookDLQPass(ctx context.Context) (int64, bool) {
 }
 
 func (s *Sweeper) reapIdleWebhookDLQs(ctx context.Context) (int64, error) {
-	now := time.Now().UTC()
+	now := clock.NowUTC()
 	if s.clock != nil {
 		now = s.clock.Now().UTC()
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/authstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/mcpadapter"
@@ -77,10 +78,11 @@ func introspectorFromEnv(cfg controlPlaneFile, client auth.Doer, denylist *auth.
 }
 
 type dpopReplayOptions struct {
-	plane   string
-	pin     redisstore.SlotClientProvider
-	store   auth.DPoPReplayStore
-	metrics *auth.DPoPReplayMetrics
+	plane      string
+	pin        redisstore.SlotClientProvider
+	store      auth.DPoPReplayStore
+	metrics    *auth.DPoPReplayMetrics
+	onPoolWake func(context.Context, string)
 }
 
 func mergeDPoPReplayOptions(plane string, pin redisstore.SlotClientProvider, opts ...dpopReplayOptions) dpopReplayOptions {
@@ -106,7 +108,7 @@ func dpopReplayStoreFromConfig(cfg controlPlaneFile, opts ...dpopReplayOptions) 
 		return opt.store, nil
 	}
 	if opt.pin != nil {
-		return auth.NewRedisDPoPReplayStore(auth.RedisDPoPReplayConfig{
+		return authstore.NewRedisDPoPReplayStore(authstore.RedisDPoPReplayConfig{
 			Slots:   opt.pin,
 			Plane:   opt.plane,
 			TTL:     time.Duration(cfg.Auth.DPoPReplayTTLMS) * time.Millisecond,
@@ -219,7 +221,8 @@ func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider,
 	if pin == nil {
 		return nodePlaneRuntime{}, fmt.Errorf("node plane requires a Valkey durability pin")
 	}
-	authenticator, err := nodePlaneAuthenticator(cfg, contract, denylist, mergeDPoPReplayOptions(domain.Node, pin, opts...))
+	mergedOpts := mergeDPoPReplayOptions(domain.Node, pin, opts...)
+	authenticator, err := nodePlaneAuthenticator(cfg, contract, denylist, mergedOpts)
 	if err != nil {
 		return nodePlaneRuntime{}, err
 	}
@@ -229,6 +232,7 @@ func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider,
 	if err != nil {
 		return nodePlaneRuntime{}, err
 	}
+	deps.OnPoolCapacityWake = mergedOpts.onPoolWake
 	svc, err := nodeapi.NewService(nodeapi.Config{
 		AcceptLeaseTTL:          time.Duration(contract.AcceptTTLMS) * time.Millisecond,
 		RunningLeaseTTL:         time.Duration(contract.RunningLeaseTTLMS) * time.Millisecond,
@@ -256,7 +260,7 @@ func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider,
 		}
 		return nodePlaneRuntime{}, err
 	}
-	handler, err := wrapNodePlaneHandler(svc, authenticator, cfg)
+	handler, hubCloser, err := wrapNodePlaneHandler(svc, authenticator, cfg)
 	if err != nil {
 		if closer != nil {
 			_ = closer.Close()
@@ -266,7 +270,7 @@ func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider,
 	return nodePlaneRuntime{
 		handler:         handler,
 		service:         svc,
-		closer:          closer,
+		closer:          multiCloser{hubCloser, closer},
 		reaperInterval:  time.Duration(contract.ReaperIntervalMS) * time.Millisecond,
 		reaperBatchSize: cfg.NodeReaperBatchSize,
 	}, nil
@@ -306,7 +310,7 @@ func initValkeyRevocationMirror(
 	denylist *auth.RevocationDenylist,
 	metrics *auth.RevocationMetrics,
 	logger *slog.Logger,
-) (*auth.ValkeyRevocationStore, *auth.RevocationSyncer, error) {
+) (auth.RevocationStore, *auth.RevocationSyncer, error) {
 	if pin == nil {
 		return nil, nil, nil
 	}
@@ -319,7 +323,7 @@ func initValkeyRevocationMirror(
 		Replicas: cfg.WaitAOF.Replicas,
 		Timeout:  time.Duration(cfg.WaitAOF.TimeoutMS) * time.Millisecond,
 	}
-	store, err := auth.NewValkeyRevocationStore(auth.ValkeyRevocationConfig{
+	store, err := authstore.NewValkeyRevocationStore(authstore.ValkeyRevocationConfig{
 		Slots:      pin,
 		WritePin:   writePin,
 		MaxEntries: auth.DefaultDenylistMaxEntries,
@@ -432,7 +436,7 @@ func attachPlaneHandler(ctx context.Context, handlers *planeHandlers, plane, con
 	dpopOpts := dpopReplayOptions{plane: plane, pin: pin, metrics: handlers.dpopMetrics}
 	switch plane {
 	case domain.Control:
-		runtime, err := buildControlPlaneRuntime(ctx, controlConfig, schemaDir, pin, bootstrapWrite, handlers.denylist, dpopOpts)
+		runtime, err := buildControlPlaneRuntime(ctx, controlConfig, schemaDir, pin, logger, bootstrapWrite, handlers.denylist, dpopOpts)
 		if err != nil {
 			return err
 		}
@@ -441,7 +445,11 @@ func attachPlaneHandler(ctx context.Context, handlers *planeHandlers, plane, con
 		if len(contracts) == 0 {
 			return fmt.Errorf("node plane requires the offline contract")
 		}
-		runtime, err := buildNodePlaneRuntime(controlConfig, pin, contracts[0], logger, handlers.denylist, dpopOpts)
+		nodeOpts := dpopOpts
+		if handlers.controlService != nil {
+			nodeOpts.onPoolWake = handlers.controlService.NotifyPoolBacklogWake
+		}
+		runtime, err := buildNodePlaneRuntime(controlConfig, pin, contracts[0], logger, handlers.denylist, nodeOpts)
 		if err != nil {
 			return err
 		}

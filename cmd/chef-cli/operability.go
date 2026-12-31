@@ -48,6 +48,7 @@ func getPath(ctx context.Context, endpoint, path string, stdout io.Writer) error
 		return err
 	}
 	body, err := readBody(res)
+	_ = res.Body.Close()
 	if err != nil {
 		return err
 	}
@@ -218,6 +219,7 @@ func importConfigCmd(ctx context.Context, args []string, stdin io.Reader, stdout
 		return err
 	}
 	body, err := readBody(res)
+	_ = res.Body.Close()
 	if err != nil {
 		return err
 	}

@@ -8,7 +8,9 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/tools/internal/benchsuite"
 )
 
-func runMultiPlaneBenchmarks(filter, benchTime string) ([]BenchmarkMetric, error) {
+const defaultMultiPlaneBenchCount = 3
+
+func runMultiPlaneBenchmarks(filter, benchTime string, count int) ([]BenchmarkMetric, error) {
 	if strings.TrimSpace(filter) == "" || filter == "^Schedule128" {
 		filter = "."
 	}
@@ -16,10 +18,13 @@ func runMultiPlaneBenchmarks(filter, benchTime string) ([]BenchmarkMetric, error
 	if bt == "" {
 		bt = "100ms"
 	}
+	if count <= 0 {
+		count = defaultMultiPlaneBenchCount
+	}
 	suiteMetrics, err := benchsuite.Run(benchsuite.RunOptions{
 		Filter:    filter,
 		BenchTime: bt,
-		Count:     1,
+		Count:     count,
 	})
 	if err != nil {
 		return nil, err

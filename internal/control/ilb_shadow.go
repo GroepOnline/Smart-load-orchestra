@@ -5,102 +5,72 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
-	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
 )
 
+const (
+	defaultILBPolicySyncInterval = 5 * time.Second
+	defaultILBWatchdogInterval   = 5 * time.Second
+	ilbTelemetryWriteTimeout     = 250 * time.Millisecond
+	ilbTelemetryMaxInflight      = 64
+	ilbStartupHydrateTimeout     = 5 * time.Second
+
+	ilbPolicyRoleActive = "active"
+	ilbPolicyRoleCanary = "canary"
+)
+
+type ilbTelemetryLimiter struct {
+	inflight atomic.Int32
+}
+
+type ilbSyncTracker struct {
+	mu              sync.Mutex
+	lastSyncedAt    time.Time
+	syncSource      string
+	pubsubConnected atomic.Bool
+}
+
 type ilbSchedulerState struct {
-	active         ilb.Scheduler
-	activeRevision int64
-	activeDigest   string
-	previous       *ilb.Scheduler
-	previousRev    int64
-	previousDigest string
-	shadow         *ilb.Scheduler
-	shadowRevision int64
-	shadowDigest   string
-	shadowStagedAt time.Time
-	shadowMinObs   int64
-	shadowMinWin   time.Duration
+	policyRevision     int64
+	stateRevision      int64
+	active             ilb.Scheduler
+	activeRevision     int64
+	activeDigest       string
+	promotedAt         time.Time
+	previous           *ilb.Scheduler
+	previousRev        int64
+	previousDigest     string
+	shadow             *ilb.Scheduler
+	shadowRevision     int64
+	shadowDigest       string
+	shadowStagedAt     time.Time
+	shadowMinObs       int64
+	shadowMinWin       time.Duration
+	canaryWeightPct    int
+	canaryStartedAt    time.Time
+	sloGuardrails      ILBSLOGuardrails
+	lastRollbackReason string
+	lastRollbackAt     time.Time
 }
 
-type shadowCountersSnapshot struct {
-	observations   int64
-	divergences    int64
-	errors         int64
-	panics         int64
-	offlineAssigns int64
-	psiAssigns     int64
+// ILBSLOGuardrails defines regression thresholds enforced by the leased SLO watchdog.
+type ILBSLOGuardrails struct {
+	Enabled            bool    `json:"enabled"`
+	MaxErrorRatePct    float64 `json:"max_error_rate_pct,omitempty"`
+	MaxFailoverRatePct float64 `json:"max_failover_rate_pct,omitempty"`
+	MaxErrors          int64   `json:"max_errors,omitempty"`
+	MaxPSIBreaches     int64   `json:"max_psi_breaches,omitempty"`
+	MinSamples         int64   `json:"min_samples,omitempty"`
+	SoakWindowSec      int64   `json:"soak_window_sec,omitempty"`
 }
 
-type shadowCounters struct {
-	mu             sync.Mutex
-	observations   int64
-	divergences    int64
-	errors         int64
-	panics         int64
-	offlineAssigns int64
-	psiAssigns     int64
-}
-
-func (c *shadowCounters) reset() {
-	c.mu.Lock()
-	c.observations = 0
-	c.divergences = 0
-	c.errors = 0
-	c.panics = 0
-	c.offlineAssigns = 0
-	c.psiAssigns = 0
-	c.mu.Unlock()
-}
-
-func (c *shadowCounters) record(fn func(*shadowCounters)) {
-	c.mu.Lock()
-	fn(c)
-	c.mu.Unlock()
-}
-
-func (c *shadowCounters) recordOutcome(hasErr, diverged, offlineBreach, psiBreach bool) {
-	if !hasErr && !diverged && !offlineBreach && !psiBreach {
-		return
-	}
-	c.mu.Lock()
-	if hasErr {
-		c.errors++
-	}
-	if diverged {
-		c.divergences++
-	}
-	if offlineBreach {
-		c.offlineAssigns++
-	}
-	if psiBreach {
-		c.psiAssigns++
-	}
-	c.mu.Unlock()
-}
-
-func (c *shadowCounters) snapshot() shadowCountersSnapshot {
-	c.mu.Lock()
-	snap := shadowCountersSnapshot{
-		observations:   c.observations,
-		divergences:    c.divergences,
-		errors:         c.errors,
-		panics:         c.panics,
-		offlineAssigns: c.offlineAssigns,
-		psiAssigns:     c.psiAssigns,
-	}
-	c.mu.Unlock()
-	return snap
-}
-
-// ILBShadowStats captures live side-by-side shadow scheduler telemetry.
+// ILBShadowStats captures cluster-aggregated side-by-side shadow scheduler telemetry.
 type ILBShadowStats struct {
 	Observations          int64     `json:"observations"`
 	Divergences           int64     `json:"divergences"`
@@ -115,19 +85,49 @@ type ILBShadowStats struct {
 	ReadyToPromote        bool      `json:"ready_to_promote"`
 }
 
-// ILBPolicyStatus describes the active, previous, and optional shadow ILB schedulers.
+// ILBCanaryStats captures cluster-aggregated live canary or soak telemetry from Valkey.
+type ILBCanaryStats struct {
+	Observations     int64      `json:"observations"`
+	Errors           int64      `json:"errors"`
+	Panics           int64      `json:"panics"`
+	Failovers        int64      `json:"failovers"`
+	OfflineAssigns   int64      `json:"offline_assigns"`
+	PSIAssigns       int64      `json:"psi_assigns"`
+	SafetyViolations int64      `json:"safety_violations"`
+	ErrorRatePct     float64    `json:"error_rate_pct"`
+	FailoverRatePct  float64    `json:"failover_rate_pct"`
+	StartedAt        *time.Time `json:"started_at,omitempty"`
+}
+
+// ILBSyncStatus reports local replica synchronization state against Valkey.
+type ILBSyncStatus struct {
+	StateRevision   int64      `json:"state_revision"`
+	LastSyncedAt    *time.Time `json:"last_synced_at,omitempty"`
+	SyncSource      string     `json:"sync_source,omitempty"`
+	PubSubConnected bool       `json:"pubsub_connected"`
+}
+
+// ILBPolicyStatus describes the active, previous, shadow, and canary ILB schedulers.
 type ILBPolicyStatus struct {
-	PolicyRevision int64             `json:"policy_revision"`
-	ActiveRevision int64             `json:"active_revision"`
-	ActiveDigest   string            `json:"active_digest"`
-	ActivePolicy   ilb.PolicyConfig  `json:"active_policy"`
-	HasPrevious    bool              `json:"has_previous"`
-	PreviousDigest string            `json:"previous_digest,omitempty"`
-	HasShadow      bool              `json:"has_shadow"`
-	ShadowRevision int64             `json:"shadow_revision,omitempty"`
-	ShadowDigest   string            `json:"shadow_digest,omitempty"`
-	ShadowPolicy   *ilb.PolicyConfig `json:"shadow_policy,omitempty"`
-	ShadowStats    *ILBShadowStats   `json:"shadow_stats,omitempty"`
+	PolicyRevision     int64             `json:"policy_revision"`
+	ActiveRevision     int64             `json:"active_revision"`
+	ActiveDigest       string            `json:"active_digest"`
+	ActivePolicy       ilb.PolicyConfig  `json:"active_policy"`
+	PromotedAt         *time.Time        `json:"promoted_at,omitempty"`
+	HasPrevious        bool              `json:"has_previous"`
+	PreviousDigest     string            `json:"previous_digest,omitempty"`
+	HasShadow          bool              `json:"has_shadow"`
+	ShadowRevision     int64             `json:"shadow_revision,omitempty"`
+	ShadowDigest       string            `json:"shadow_digest,omitempty"`
+	ShadowPolicy       *ilb.PolicyConfig `json:"shadow_policy,omitempty"`
+	ShadowStats        *ILBShadowStats   `json:"shadow_stats,omitempty"`
+	CanaryWeightPct    int               `json:"canary_weight_pct"`
+	CanaryStats        *ILBCanaryStats   `json:"canary_stats,omitempty"`
+	ActiveStats        *ILBCanaryStats   `json:"active_stats,omitempty"`
+	SLOGuardrails      ILBSLOGuardrails  `json:"slo_guardrails"`
+	LastRollbackReason string            `json:"last_rollback_reason,omitempty"`
+	LastRollbackAt     *time.Time        `json:"last_rollback_at,omitempty"`
+	SyncStatus         ILBSyncStatus     `json:"sync_status"`
 }
 
 // StageShadowILBPolicyRequest stages a candidate ILB PolicyConfig for live shadow evaluation.
@@ -135,6 +135,17 @@ type StageShadowILBPolicyRequest struct {
 	Policy                ilb.PolicyConfig `json:"policy"`
 	MinObservations       int64            `json:"min_observations,omitempty"`
 	MinObservationWindowS int64            `json:"min_observation_window_sec,omitempty"`
+}
+
+// ConfigureILBCanaryRequest updates the deterministic weighted canary split and optional guardrails.
+type ConfigureILBCanaryRequest struct {
+	CanaryWeightPct int               `json:"canary_weight_pct"`
+	SLOGuardrails   *ILBSLOGuardrails `json:"slo_guardrails,omitempty"`
+}
+
+// UpdateILBSLOGuardrailsRequest updates SLO watchdog regression thresholds.
+type UpdateILBSLOGuardrailsRequest struct {
+	SLOGuardrails ILBSLOGuardrails `json:"slo_guardrails"`
 }
 
 // PromoteShadowILBPolicyRequest optionally overrides minimum gate thresholds at promotion time
@@ -155,6 +166,53 @@ func ilbPolicyDigest(pol ilb.PolicyConfig) string {
 
 func (s *ilbPolicyService) activeScheduler() ilb.Scheduler {
 	return s.ilbState.Load().active
+}
+
+func ilbSyncInterval(cfg Config) time.Duration {
+	if cfg.ILBPolicySyncInterval > 0 {
+		return cfg.ILBPolicySyncInterval
+	}
+	return defaultILBPolicySyncInterval
+}
+
+// ILBWatchdogInterval returns the configured or default SLO watchdog cadence.
+func (s *ilbPolicyService) ILBWatchdogInterval() time.Duration {
+	if s.svc.cfg.ILBWatchdogInterval > 0 {
+		return s.svc.cfg.ILBWatchdogInterval
+	}
+	return defaultILBWatchdogInterval
+}
+
+// recordILBCounters performs a bounded, non-blocking Valkey hash counter update
+// so transient telemetry failures never stall or fail live job placement.
+func (s *ilbPolicyService) recordILBCounters(ctx context.Context, digest string, deltas map[string]int64) {
+	if digest == "" || len(deltas) == 0 {
+		return
+	}
+	if s.ilbMetric.inflight.Add(1) > ilbTelemetryMaxInflight {
+		s.ilbMetric.inflight.Add(-1)
+		return
+	}
+	defer s.ilbMetric.inflight.Add(-1)
+	writeCtx, cancel := context.WithTimeout(ctx, ilbTelemetryWriteTimeout)
+	defer cancel()
+	if err := s.svc.deps.Aux.IncrILBCounters(writeCtx, digest, deltas); err != nil {
+		slog.WarnContext(ctx, "control: ILB Valkey counter update failed (non-fatal)", "digest", digest, "error", err)
+	}
+}
+
+func (s *ilbPolicyService) loadILBCounters(ctx context.Context, digest string) (map[string]int64, error) {
+	if digest == "" {
+		return map[string]int64{}, nil
+	}
+	readCtx, cancel := context.WithTimeout(ctx, ilbTelemetryWriteTimeout)
+	defer cancel()
+	counts, err := s.svc.deps.Aux.LoadILBCounters(readCtx, digest)
+	if err != nil {
+		slog.WarnContext(ctx, "control: load ILB Valkey counters failed", "digest", digest, "error", err)
+		return nil, err
+	}
+	return counts, nil
 }
 
 func cloneScheduleInputForShadow(in ilb.ScheduleInput) ilb.ScheduleInput {
@@ -180,55 +238,6 @@ func shadowExceedsPSILimits(psi ilb.PSI, limits ilb.PSILimits) bool {
 		(limits.IOAvg10 > 0 && psi.IOAvg10 > limits.IOAvg10)
 }
 
-// evaluateShadow executes the staged shadow scheduler side by side with live
-// placement. It is strictly fail-closed: panics, errors, or telemetry failures
-// are captured in counters and never block or mutate live job placement.
-func (s *ilbPolicyService) evaluateShadow(ctx context.Context, state *ilbSchedulerState, in ilb.ScheduleInput, liveDec ilb.Decision, liveErr error) {
-	if state == nil || state.shadow == nil {
-		return
-	}
-	shadowSched := *state.shadow
-	shadowIn := cloneScheduleInputForShadow(in)
-	s.ilbShadow.record(func(c *shadowCounters) { c.observations++ })
-
-	var (
-		shadowDec ilb.Decision
-		shadowErr error
-		panicked  bool
-	)
-	func() {
-		defer func() {
-			if rec := recover(); rec != nil {
-				panicked = true
-				s.ilbShadow.record(func(c *shadowCounters) { c.panics++ })
-				slog.WarnContext(ctx, "control: shadow scheduler panicked (isolated from live placement)", "panic", rec)
-			}
-		}()
-		shadowDec, shadowErr = shadowSched.Schedule(shadowIn)
-	}()
-
-	if panicked {
-		return
-	}
-
-	diverged := (liveErr == nil) != (shadowErr == nil) || (liveErr == nil && shadowErr == nil && shadowDec.Chosen.SystemID != liveDec.Chosen.SystemID)
-	offlineBreach, psiBreach := checkShadowSafety(shadowSched.Policy().PSILimits, shadowIn.Systems, shadowDec, shadowErr)
-	s.ilbShadow.recordOutcome(shadowErr != nil, diverged, offlineBreach, psiBreach)
-
-	// Best-effort shadow comparison telemetry; errors must never impact live dispatch.
-	_ = s.svc.emitEvent(ctx, "ilb.shadow_evaluated", in.Job.ID, nil, nil, map[string]any{
-		"job_id":           in.Job.ID,
-		"pool_id":          in.Pool.ID,
-		"live_system_id":   liveDec.Chosen.SystemID,
-		"shadow_system_id": shadowDec.Chosen.SystemID,
-		"shadow_digest":    state.shadowDigest,
-		"diverged":         diverged,
-		"shadow_error":     shadowErr != nil,
-		"offline_breach":   offlineBreach,
-		"psi_breach":       psiBreach,
-	})
-}
-
 func checkShadowSafety(limits ilb.PSILimits, systems []ilb.SystemInput, dec ilb.Decision, schedErr error) (offline, psi bool) {
 	if schedErr != nil || dec.Chosen.SystemID == "" {
 		return false, false
@@ -248,236 +257,63 @@ func checkShadowSafety(limits ilb.PSILimits, systems []ilb.SystemInput, dec ilb.
 	return false, false
 }
 
-func (s *ilbPolicyService) snapshotILBStatus(policyRev int64, st *ilbSchedulerState) ILBPolicyStatus {
-	out := ILBPolicyStatus{
-		PolicyRevision: policyRev,
-		ActiveRevision: st.activeRevision,
-		ActiveDigest:   st.activeDigest,
-		ActivePolicy:   st.active.Policy(),
-		HasPrevious:    st.previous != nil,
-		PreviousDigest: st.previousDigest,
-		HasShadow:      st.shadow != nil,
-		ShadowRevision: st.shadowRevision,
-		ShadowDigest:   st.shadowDigest,
+// evaluateShadow executes the staged shadow scheduler side by side with live
+// placement. It is strictly fail-closed: panics, errors, or telemetry failures
+// are captured in cluster-wide Valkey counters and never block or mutate live placement.
+func (s *ilbPolicyService) evaluateShadow(ctx context.Context, state *ilbSchedulerState, in ilb.ScheduleInput, liveDec ilb.Decision, liveErr error) {
+	if state == nil || state.shadow == nil {
+		return
 	}
-	if st.shadow != nil {
-		pol := st.shadow.Policy()
-		out.ShadowPolicy = &pol
-		snap := s.ilbShadow.snapshot()
-		safety := snap.offlineAssigns + snap.psiAssigns
-		elapsed := s.svc.nowUTC().Sub(st.shadowStagedAt)
-		ready := safety == 0 && snap.errors == 0 && snap.panics == 0 && snap.observations >= st.shadowMinObs && elapsed >= st.shadowMinWin
-		out.ShadowStats = &ILBShadowStats{
-			Observations:          snap.observations,
-			Divergences:           snap.divergences,
-			Errors:                snap.errors,
-			Panics:                snap.panics,
-			OfflineAssigns:        snap.offlineAssigns,
-			PSIAssigns:            snap.psiAssigns,
-			SafetyViolations:      safety,
-			StagedAt:              st.shadowStagedAt,
-			MinObservations:       st.shadowMinObs,
-			MinObservationWindowS: int64(st.shadowMinWin / time.Second),
-			ReadyToPromote:        ready,
-		}
-	}
-	return out
-}
+	shadowSched := *state.shadow
+	shadowIn := cloneScheduleInputForShadow(in)
+	deltas := map[string]int64{"observations": 1}
 
-// GetILBPolicyStatus returns the active, previous, and shadow ILB policy state
-// along with the current PlatformPolicy revision for If-Match preconditions.
-func (s *ilbPolicyService) GetILBPolicyStatus(ctx context.Context) (ILBPolicyStatus, int64, error) {
-	_, rev, err := s.svc.loadActivePolicy(ctx)
-	if err != nil {
-		return ILBPolicyStatus{}, 0, err
-	}
-	return s.snapshotILBStatus(rev, s.ilbState.Load()), rev, nil
-}
+	var (
+		shadowDec ilb.Decision
+		shadowErr error
+		panicked  bool
+	)
+	func() {
+		defer func() {
+			if rec := recover(); rec != nil {
+				panicked = true
+				deltas["panics"] = 1
+				slog.WarnContext(ctx, "control: shadow scheduler panicked (isolated from live placement)", "panic", rec)
+			}
+		}()
+		shadowDec, shadowErr = shadowSched.Schedule(shadowIn)
+	}()
 
-func (s *ilbPolicyService) bumpPlatformPolicyRevision(ctx context.Context, opts MutateOptions) (domain.PlatformPolicy, int64, error) {
-	var zero domain.PlatformPolicy
-	pre, err := parsePrecondition(opts.Precondition, false)
-	if err != nil {
-		return zero, 0, err
-	}
-	cur, curRev, err := s.svc.loadActivePolicy(ctx)
-	if err != nil {
-		return zero, 0, err
-	}
-	if curRev != pre.revision {
-		return zero, 0, preconditionFailed(fmt.Sprintf("policy revision %d != %d", curRev, pre.revision), nil)
-	}
-	cur.Revision = curRev + 1
-	cur.UpdatedAt = s.svc.nowUTC()
-	raw, err := json.Marshal(cur)
-	if err != nil {
-		return zero, 0, err
-	}
-	if err := s.svc.validateRawAndDomain(ctx, domain.KindPlatformPolicy, raw, cur.Validate); err != nil {
-		return zero, 0, err
-	}
-	if opts.DryRun {
-		return cur, curRev + 1, nil
-	}
-	newRev, err := s.svc.deps.Entities.Save(ctx, domain.KindPlatformPolicy, raw, pre.revision)
-	if err != nil {
-		return zero, 0, translateError(err)
-	}
-	return cur, newRev, nil
-}
-
-// StageShadowILBPolicy validates and stages a candidate ILB scheduler for
-// live side-by-side shadow evaluation, guarded by PlatformPolicy If-Match CAS
-// and supporting ?dry_run=true.
-func (s *ilbPolicyService) StageShadowILBPolicy(ctx context.Context, opts MutateOptions, req StageShadowILBPolicyRequest) (ILBPolicyStatus, int64, error) {
-	if req.MinObservations < 0 || req.MinObservationWindowS < 0 {
-		return ILBPolicyStatus{}, 0, badRequest("shadow minimum observations and window must be >= 0", nil)
-	}
-	sched, err := ilb.NewScheduler(req.Policy)
-	if err != nil {
-		return ILBPolicyStatus{}, 0, unprocessable(ErrCodeUnprocessable, fmt.Sprintf("invalid ILB policy: %v", err), err)
+	if panicked {
+		s.recordILBCounters(ctx, state.shadowDigest, deltas)
+		return
 	}
 
-	s.ilbMu.Lock()
-	defer s.ilbMu.Unlock()
+	diverged := (liveErr == nil) != (shadowErr == nil) || (liveErr == nil && shadowErr == nil && shadowDec.Chosen.SystemID != liveDec.Chosen.SystemID)
+	offlineBreach, psiBreach := checkShadowSafety(shadowSched.Policy().PSILimits, shadowIn.Systems, shadowDec, shadowErr)
+	if shadowErr != nil {
+		deltas["errors"] = 1
+	}
+	if diverged {
+		deltas["divergences"] = 1
+	}
+	if offlineBreach {
+		deltas["offline_assigns"] = 1
+	}
+	if psiBreach {
+		deltas["psi_assigns"] = 1
+	}
+	s.recordILBCounters(ctx, state.shadowDigest, deltas)
 
-	pol, newRev, err := s.bumpPlatformPolicyRevision(ctx, opts)
-	if err != nil {
-		return ILBPolicyStatus{}, 0, err
-	}
-	cur := s.ilbState.Load()
-	next := *cur
-	next.shadow = &sched
-	next.shadowRevision = newRev
-	next.shadowDigest = ilbPolicyDigest(sched.Policy())
-	next.shadowStagedAt = s.svc.nowUTC()
-	next.shadowMinObs = req.MinObservations
-	next.shadowMinWin = time.Duration(req.MinObservationWindowS) * time.Second
-
-	if opts.DryRun {
-		return s.snapshotILBStatus(newRev, &next), newRev, nil
-	}
-	s.ilbShadow.reset()
-	s.ilbState.Store(&next)
-	if err := s.svc.emitEvent(ctx, "ilb.shadow_staged", pol.ID, nil, nil, map[string]any{
-		"policy_id":        pol.ID,
-		"revision":         newRev,
-		"shadow_digest":    next.shadowDigest,
-		"min_observations": next.shadowMinObs,
-	}); err != nil {
-		return ILBPolicyStatus{}, 0, err
-	}
-	return s.snapshotILBStatus(newRev, &next), newRev, nil
-}
-
-// PromoteShadowILBPolicy atomically promotes the staged shadow scheduler to
-// active after verifying zero safety violations, zero errors/panics, and both
-// minimum observation count and window gates.
-func (s *ilbPolicyService) PromoteShadowILBPolicy(ctx context.Context, opts MutateOptions, req PromoteShadowILBPolicyRequest) (ILBPolicyStatus, int64, error) {
-	if req.MinObservations < 0 || req.MinObservationWindowS < 0 {
-		return ILBPolicyStatus{}, 0, badRequest("promotion thresholds must be >= 0", nil)
-	}
-
-	s.ilbMu.Lock()
-	defer s.ilbMu.Unlock()
-
-	cur := s.ilbState.Load()
-	if cur.shadow == nil {
-		return ILBPolicyStatus{}, 0, conflict(ErrCodeStateConflict, "no shadow ILB policy is currently staged", nil)
-	}
-	if err := s.verifyShadowPromotionGates(cur, req); err != nil {
-		return ILBPolicyStatus{}, 0, err
-	}
-
-	pol, newRev, err := s.bumpPlatformPolicyRevision(ctx, opts)
-	if err != nil {
-		return ILBPolicyStatus{}, 0, err
-	}
-	prev := cur.active
-	next := ilbSchedulerState{
-		active:         *cur.shadow,
-		activeRevision: newRev,
-		activeDigest:   cur.shadowDigest,
-		previous:       &prev,
-		previousRev:    cur.activeRevision,
-		previousDigest: cur.activeDigest,
-	}
-	if opts.DryRun {
-		return s.snapshotILBStatus(newRev, &next), newRev, nil
-	}
-	s.ilbShadow.reset()
-	s.ilbState.Store(&next)
-	if err := s.svc.emitEvent(ctx, "ilb.policy_promoted", pol.ID, nil, nil, map[string]any{
-		"policy_id":       pol.ID,
-		"revision":        newRev,
-		"active_digest":   next.activeDigest,
-		"previous_digest": next.previousDigest,
-	}); err != nil {
-		return ILBPolicyStatus{}, 0, err
-	}
-	return s.snapshotILBStatus(newRev, &next), newRev, nil
-}
-
-func (s *ilbPolicyService) verifyShadowPromotionGates(st *ilbSchedulerState, req PromoteShadowILBPolicyRequest) error {
-	snap := s.ilbShadow.snapshot()
-	if snap.offlineAssigns > 0 || snap.psiAssigns > 0 {
-		return conflict(ErrCodeStateConflict, fmt.Sprintf("shadow policy has safety violations (offline=%d psi=%d)", snap.offlineAssigns, snap.psiAssigns), nil)
-	}
-	if snap.errors > 0 || snap.panics > 0 {
-		return conflict(ErrCodeStateConflict, fmt.Sprintf("shadow policy has runtime failures (errors=%d panics=%d)", snap.errors, snap.panics), nil)
-	}
-	minObs := max(st.shadowMinObs, req.MinObservations)
-	if snap.observations < minObs {
-		return conflict(ErrCodeStateConflict, fmt.Sprintf("shadow policy observations %d below required minimum %d", snap.observations, minObs), nil)
-	}
-	minWin := max(st.shadowMinWin, time.Duration(req.MinObservationWindowS)*time.Second)
-	if elapsed := s.svc.nowUTC().Sub(st.shadowStagedAt); elapsed < minWin {
-		return conflict(ErrCodeStateConflict, fmt.Sprintf("shadow observation window %s below required %s", elapsed, minWin), nil)
-	}
-	return nil
-}
-
-// RollbackILBPolicy atomically restores the previous active ILB scheduler (or
-// clears a staged shadow when no previous active policy exists), guarded by
-// PlatformPolicy If-Match CAS and supporting ?dry_run=true.
-func (s *ilbPolicyService) RollbackILBPolicy(ctx context.Context, opts MutateOptions) (ILBPolicyStatus, int64, error) {
-	s.ilbMu.Lock()
-	defer s.ilbMu.Unlock()
-
-	cur := s.ilbState.Load()
-	if cur.previous == nil && cur.shadow == nil {
-		return ILBPolicyStatus{}, 0, conflict(ErrCodeStateConflict, "no previous or shadow ILB policy available for rollback", nil)
-	}
-	pol, newRev, err := s.bumpPlatformPolicyRevision(ctx, opts)
-	if err != nil {
-		return ILBPolicyStatus{}, 0, err
-	}
-
-	next := *cur
-	if cur.previous != nil {
-		next.active = *cur.previous
-		next.activeRevision = newRev
-		next.activeDigest = cur.previousDigest
-		next.previous = nil
-		next.previousRev = 0
-		next.previousDigest = ""
-	}
-	next.shadow = nil
-	next.shadowRevision = 0
-	next.shadowDigest = ""
-	next.shadowStagedAt = time.Time{}
-
-	if opts.DryRun {
-		return s.snapshotILBStatus(newRev, &next), newRev, nil
-	}
-	s.ilbShadow.reset()
-	s.ilbState.Store(&next)
-	if err := s.svc.emitEvent(ctx, "ilb.policy_rolled_back", pol.ID, nil, nil, map[string]any{
-		"policy_id":     pol.ID,
-		"revision":      newRev,
-		"active_digest": next.activeDigest,
-	}); err != nil {
-		return ILBPolicyStatus{}, 0, err
-	}
-	return s.snapshotILBStatus(newRev, &next), newRev, nil
+	_ = s.svc.emitEvent(ctx, "ilb.shadow_evaluated", in.Job.ID, nil, nil, map[string]any{
+		"job_id":           in.Job.ID,
+		"pool_id":          in.Pool.ID,
+		"live_system_id":   liveDec.Chosen.SystemID,
+		"shadow_system_id": shadowDec.Chosen.SystemID,
+		"shadow_digest":    state.shadowDigest,
+		"diverged":         diverged,
+		"shadow_error":     shadowErr != nil,
+		"offline_breach":   offlineBreach,
+		"psi_breach":       psiBreach,
+	})
 }

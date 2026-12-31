@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"net/http"
 	"net/url"
 	"strings"
@@ -42,7 +43,7 @@ type DPoPVerifierConfig struct {
 	// X-Forwarded-Proto and X-Forwarded-Host to reconstruct the external URL
 	// for htu validation.
 	TrustProxyHeaders bool
-	// Now returns the current time; nil uses time.Now.
+	// Now returns the current time; nil uses clock.Now.
 	Now func() time.Time
 }
 
@@ -71,7 +72,7 @@ func NewDPoPVerifier(cfg DPoPVerifierConfig) (*DPoPVerifier, error) {
 		publicBase = parsed
 	}
 	if cfg.Now == nil {
-		cfg.Now = time.Now
+		cfg.Now = clock.Now
 	}
 	return &DPoPVerifier{cfg: cfg, publicBase: publicBase}, nil
 }

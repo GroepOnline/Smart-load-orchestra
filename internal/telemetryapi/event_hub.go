@@ -393,7 +393,7 @@ func (h *eventHub) ringAfterLocked(cursor string) ([]rawEvent, bool) {
 }
 
 func (h *eventHub) oldestSeqLocked() uint64 {
-	return h.nextSeq - uint64(h.ringLen)
+	return h.nextSeq - uint64(h.ringLen) //nolint:gosec // ring buffer sequence arithmetic bounded by ring capacity
 }
 
 func (h *eventHub) copyRingRangeLocked(fromSeq uint64) []rawEvent {
@@ -404,10 +404,10 @@ func (h *eventHub) copyRingRangeLocked(fromSeq uint64) []rawEvent {
 	if fromSeq < oldest {
 		fromSeq = oldest
 	}
-	count := int(h.nextSeq - fromSeq)
+	count := int(h.nextSeq - fromSeq) //nolint:gosec // ring buffer sequence arithmetic bounded by ring capacity
 	out := make([]rawEvent, count)
 	capN := len(h.ring)
-	startOffset := int(fromSeq - oldest)
+	startOffset := int(fromSeq - oldest) //nolint:gosec // ring buffer sequence arithmetic bounded by ring capacity
 	for i := range count {
 		idx := (h.ringHead + startOffset + i) % capN
 		out[i] = h.ring[idx]

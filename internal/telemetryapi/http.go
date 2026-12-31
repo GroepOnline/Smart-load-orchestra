@@ -9,7 +9,7 @@ import (
 	"slices"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
-	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/authz"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/problem"
 	telemetryhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/telemetry"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
@@ -31,7 +31,7 @@ func WithEventIngest(h http.Handler) HandlerOption {
 	}
 }
 
-func NewHandler(service *Service, authenticator auth.Authenticator, streamCfg telemetry.Config, scopes controlhttp.ScopePolicy, opts ...HandlerOption) (http.Handler, error) {
+func NewHandler(service *Service, authenticator auth.Authenticator, streamCfg telemetry.Config, scopes authz.ScopePolicy, opts ...HandlerOption) (http.Handler, error) {
 	if service == nil {
 		return nil, fmt.Errorf("telemetryapi: nil service")
 	}
@@ -63,15 +63,15 @@ func NewHandler(service *Service, authenticator auth.Authenticator, streamCfg te
 	scoped := http.NewServeMux()
 	// Replay can redeliver to external systems. Use the configured operator
 	// approval scope instead of granting replay to ordinary control writers.
-	scoped.Handle("POST /v1/telemetry/dlq/{subId}/replay", controlhttp.RequireScopeAuthorization(controlhttp.ScopePolicy{Write: scopes.Approve}, core))
-	authorized := controlhttp.RequireScopeAuthorization(scopes, core)
+	scoped.Handle("POST /v1/telemetry/dlq/{subId}/replay", authz.RequireScopeAuthorization(authz.ScopePolicy{Write: scopes.Approve}, core))
+	authorized := authz.RequireScopeAuthorization(scopes, core)
 	// A ticket grants read access to the stream. Issuing it also requires
 	// the write scope used for telemetry mutations.
-	scoped.Handle("POST /v1/telemetry/ws-tickets", controlhttp.RequireScopeAuthorization(controlhttp.ScopePolicy{Write: scopes.Read}, authorized))
+	scoped.Handle("POST /v1/telemetry/ws-tickets", authz.RequireScopeAuthorization(authz.ScopePolicy{Write: scopes.Read}, authorized))
 	if hOpts.eventIngest != nil {
-		scoped.Handle("POST /v1/telemetry/events/ingest", controlhttp.RequireScopeAuthorization(controlhttp.ScopePolicy{Write: scopes.Write}, hOpts.eventIngest))
+		scoped.Handle("POST /v1/telemetry/events/ingest", authz.RequireScopeAuthorization(authz.ScopePolicy{Write: scopes.Write}, hOpts.eventIngest))
 	}
-	scoped.Handle("GET /v1/telemetry/replay-bundle", controlhttp.RequireScopeAuthorization(scopes, http.HandlerFunc(tr.handleExportReplayBundle)))
+	scoped.Handle("GET /v1/telemetry/replay-bundle", authz.RequireScopeAuthorization(scopes, http.HandlerFunc(tr.handleExportReplayBundle)))
 	scoped.Handle("/", authorized)
 	authed := auth.RequireAuthentication(authenticator, scoped)
 	root := http.NewServeMux()

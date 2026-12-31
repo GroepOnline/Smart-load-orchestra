@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"io"
 	"net/http"
 	"os"
@@ -143,7 +144,7 @@ func probeToolchainCapabilities(ctx context.Context, toolchains []string, timeou
 			return nil, err
 		}
 		probeCtx, cancel := context.WithTimeout(ctx, timeout)
-		cmd := exec.CommandContext(probeCtx, argv[0], argv[1:]...)
+		cmd := exec.CommandContext(probeCtx, argv[0], argv[1:]...) //nolint:gosec // CLI launches operator-requested subprocess
 		cmd.Env = env
 		out, err := cmd.Output()
 		cancel()
@@ -159,7 +160,7 @@ func probeToolchainCapabilities(ctx context.Context, toolchains []string, timeou
 			Toolchain:   toolchain,
 			Version:     version,
 			ProbeOutput: output,
-			ProbedAt:    time.Now().UTC(),
+			ProbedAt:    clock.NowUTC(),
 		}
 		if toolchain == domain.ToolchainRust {
 			for _, component := range rustComponents {
@@ -168,7 +169,7 @@ func probeToolchainCapabilities(ctx context.Context, toolchains []string, timeou
 					return nil, err
 				}
 				probeCtx, cancel := context.WithTimeout(ctx, timeout)
-				componentCmd := exec.CommandContext(probeCtx, componentArgv[0], componentArgv[1:]...)
+				componentCmd := exec.CommandContext(probeCtx, componentArgv[0], componentArgv[1:]...) //nolint:gosec // CLI launches operator-requested subprocess
 				componentCmd.Env = env
 				componentOut, err := componentCmd.Output()
 				cancel()
@@ -241,6 +242,7 @@ func getSystemForToolchainRegistration(ctx context.Context, endpoint, path strin
 		return system, "", err
 	}
 	body, err := readBody(res)
+	_ = res.Body.Close()
 	if err != nil {
 		return system, "", err
 	}
@@ -275,6 +277,7 @@ func putToolchainRegistration(ctx context.Context, endpointFlag, path string, sy
 		return err
 	}
 	putBody, err := readBody(putRes)
+	_ = putRes.Body.Close()
 	if err != nil {
 		return err
 	}

@@ -370,3 +370,79 @@ func TestLoadBaselineSkipsRevertedOptimizationRecords(t *testing.T) {
 		t.Fatal("expected loadBaseline to reject standalone reverted optimization record")
 	}
 }
+
+func makeSuiteBenchmarks(n int, ns, bytesVal, allocs int64) []BenchmarkMetric {
+	out := make([]BenchmarkMetric, n)
+	for i := range n {
+		out[i] = BenchmarkMetric{
+			Name:        "plane/Bench_" + string(rune('A'+i)),
+			Iterations:  1000,
+			NsPerOp:     ns,
+			BytesPerOp:  bytesVal,
+			AllocsPerOp: allocs,
+		}
+	}
+	return out
+}
+
+func TestCompareBenchmarksSuiteLatencyNormalization(t *testing.T) {
+	th := CompareThresholds{
+		MaxLatencyRegressionPct: 10,
+		MaxAllocsRegressionPct:  5,
+		MaxBytesRegressionPct:   5,
+	}
+	base := makeSuiteBenchmarks(12, 10000, 2000, 40)
+
+	t.Run("host_wide_contention_normalized", func(t *testing.T) {
+		cand := makeSuiteBenchmarks(12, 14000, 2000, 40) // uniform +40% ns/op
+		if failures := compareBenchmarks(base, cand, th); len(failures) != 0 {
+			t.Fatalf("expected uniform host contention to pass, got %v", failures)
+		}
+	})
+
+	t.Run("outlier_regression_still_caught_during_contention", func(t *testing.T) {
+		cand := makeSuiteBenchmarks(12, 14000, 2000, 40) // +40% suite median
+		cand[0].NsPerOp = 17000                          // +21.4% above host shift
+		failures := compareBenchmarks(base, cand, th)
+		if len(failures) != 1 || !strings.Contains(failures[0], "host-adjusted") {
+			t.Fatalf("got %v, want single host-adjusted latency failure", failures)
+		}
+	})
+
+	t.Run("isolated_regression_caught_strictly", func(t *testing.T) {
+		cand := makeSuiteBenchmarks(12, 10000, 2000, 40) // 0% suite median
+		cand[0].NsPerOp = 11500                          // +15%
+		cand[1].NsPerOp = 12000                          // +20%
+		failures := compareBenchmarks(base, cand, th)
+		if len(failures) != 2 {
+			t.Fatalf("got %v, want 2 isolated latency failures", failures)
+		}
+	})
+
+	t.Run("allocs_and_bytes_never_normalized", func(t *testing.T) {
+		cand := makeSuiteBenchmarks(12, 14000, 2000, 40) // +40% host shift
+		cand[3].AllocsPerOp = 44                         // +10%
+		cand[3].BytesPerOp = 2200                        // +10%
+		failures := compareBenchmarks(base, cand, th)
+		if len(failures) != 2 {
+			t.Fatalf("got %v, want 2 alloc/bytes failures even under host shift", failures)
+		}
+	})
+
+	t.Run("small_suite_not_normalized", func(t *testing.T) {
+		smallBase := makeSuiteBenchmarks(4, 10000, 2000, 40)
+		smallCand := makeSuiteBenchmarks(4, 14000, 2000, 40)
+		failures := compareBenchmarks(smallBase, smallCand, th)
+		if len(failures) != 4 {
+			t.Fatalf("got %d failures, want 4 for small suite", len(failures))
+		}
+	})
+
+	t.Run("faster_host_clamped_to_zero", func(t *testing.T) {
+		cand := makeSuiteBenchmarks(12, 8000, 2000, 40) // -20%
+		cand[0].NsPerOp = 10500                         // +5% (within 10% budget)
+		if failures := compareBenchmarks(base, cand, th); len(failures) != 0 {
+			t.Fatalf("expected faster host not to cause false positive, got %v", failures)
+		}
+	})
+}

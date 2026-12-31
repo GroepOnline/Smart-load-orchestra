@@ -36,7 +36,7 @@ func appendLine(path, line string) error {
 	if path == "" {
 		return nil
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600) //nolint:gosec // internal sync tool appends to configured metadata file
 	if err != nil {
 		return err
 	}
@@ -77,7 +77,7 @@ func stringField(m map[string]any, key string) string {
 
 // RunMeta extracts event summary, URL, and sorted unique 1GR-xxxx IDs into GITHUB_OUTPUT.
 func RunMeta(eventName, eventPath, githubSHA, githubOutput string, stderr io.Writer) int {
-	raw, err := os.ReadFile(eventPath)
+	raw, err := os.ReadFile(eventPath) //nolint:gosec // internal tool reads workspace file path
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "sync-meta: read event: %v\n", err)
 		return 1

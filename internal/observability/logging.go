@@ -3,81 +3,41 @@ package observability
 import (
 	"context"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"io"
 	"log/slog"
 	"net/http"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redact"
 	"github.com/getsentry/sentry-go"
 )
 
-const redactedValue = "[REDACTED]"
-
-// sensitiveFragments lists the normalized key fragments whose values must never
-// reach log output. Keys are normalized to lowercase with '_', '-', '.' and
-// spaces stripped before matching, so "api_key", "api-key" and "apiKey" all
-// match "apikey".
-var sensitiveFragments = []string{
-	"token",
-	"secret",
-	"password",
-	"passphrase",
-	"authorization",
-	"bearer",
-	"credential",
-	"apikey",
-	"dsn",
-	"privatekey",
-	"jwt",
-	"cookie",
-}
-
-var (
-	urlCredPattern = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s@:]*:[^/\s@]+)@`)
-	bearerPattern  = regexp.MustCompile(`(?i)\b(Bearer)(\s+)(\S+)`)
-	kvSecretRe     = regexp.MustCompile(`(?i)\b([a-z0-9_.-]*(?:password|passwd|passphrase|secret|token|api[_-]?key|dsn|private[_-]?key|jwt|cookie|credential)[a-z0-9_.-]*)(\s*[:=]\s*)([^\s,&;'"}\]]+)`)
-	jsonSecretRe   = regexp.MustCompile(`(?i)("(?:[a-z0-9_.-]*(?:password|passwd|passphrase|secret|token|api[_-]?key|dsn|private[_-]?key|jwt|cookie|credential)[a-z0-9_.-]*)"\s*:\s*")[^"]*(")`)
-)
+const redactedValue = redact.RedactedValue
 
 func normalizeKey(key string) string {
-	return strings.NewReplacer("_", "", "-", "", ".", "", " ", "").
-		Replace(strings.ToLower(key))
+	return redact.NormalizeKey(key)
 }
 
 // IsSensitiveKey reports whether a structured-log key names a secret-shaped
 // field. Matching is deliberately broad: an over-redacted field is harmless, a
 // leaked secret is not.
 func IsSensitiveKey(key string) bool {
-	normalized := normalizeKey(key)
-	for _, fragment := range sensitiveFragments {
-		if strings.Contains(normalized, fragment) {
-			return true
-		}
-	}
-	return false
+	return redact.IsSensitiveKey(key)
 }
 
 // ScrubString redacts inline credentials (URL userinfo, Bearer tokens, and
 // secret-shaped key=value pairs) from a free-form string without altering
 // non-sensitive text.
 func ScrubString(s string) string {
-	scrubbed, _ := scrubStringValue(s)
-	return scrubbed
+	return redact.ScrubString(s)
 }
 
 func scrubStringValue(s string) (string, bool) {
-	if s == "" {
-		return s, false
-	}
-	out := urlCredPattern.ReplaceAllString(s, "${1}"+redactedValue+"@")
-	out = bearerPattern.ReplaceAllString(out, "${1}${2}"+redactedValue)
-	out = kvSecretRe.ReplaceAllString(out, "${1}${2}"+redactedValue)
-	out = jsonSecretRe.ReplaceAllString(out, "${1}"+redactedValue+"${2}")
-	return out, out != s
+	return redact.ScrubStringValue(s)
 }
 
 func hasSensitiveGroup(groups []string) bool {
@@ -120,6 +80,8 @@ func scrubValue(v slog.Value) slog.Value {
 		if scrubbed, ok := scrubAny(v.Any()); ok {
 			return slog.AnyValue(scrubbed)
 		}
+	default:
+		return v
 	}
 	return v
 }
@@ -297,6 +259,8 @@ func scrubReflected(v any) (any, bool) {
 			}
 		}
 		return out, true
+	default:
+		return nil, false
 	}
 	return nil, false
 }
@@ -335,7 +299,7 @@ func NewLogger(level slog.Level, w io.Writer) *slog.Logger {
 func LogRequests(logger *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			start := time.Now()
+			start := clock.Now()
 			recorder := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 			defer func() {
 				recovered := recover()
@@ -349,7 +313,17 @@ func LogRequests(logger *slog.Logger) func(http.Handler) http.Handler {
 					slog.Duration("duration", time.Since(start)),
 				}
 				if span := SpanFromContext(r.Context()); span != nil {
-					attrs = append(attrs, slog.String("trace_id", span.TraceID()))
+					traceID := span.TraceID()
+					spanID := span.Context().SpanIDHex()
+					attrs = append(attrs,
+						slog.String("trace_id", traceID),
+						slog.String("span_id", spanID),
+						slog.String("dd.trace_id", traceID),
+						slog.String("dd.span_id", spanID),
+					)
+				}
+				if reqID := RequestIDFromContext(r.Context()); reqID != "" {
+					attrs = append(attrs, slog.String("request_id", reqID))
 				}
 				logger.LogAttrs(r.Context(), levelForStatus(recorder.status), "http request", attrs...)
 				if recovered != nil {

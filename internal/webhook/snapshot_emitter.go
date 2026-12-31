@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"io"
 	"net"
 	"net/http"
@@ -125,7 +126,7 @@ func NewSnapshotEmitter(cfg SnapshotEmitterConfig) (*SnapshotEmitter, error) {
 
 	nowFn := cfg.Now
 	if nowFn == nil {
-		nowFn = func() time.Time { return time.Now().UTC() }
+		nowFn = func() time.Time { return clock.NowUTC() }
 	}
 
 	return &SnapshotEmitter{
@@ -393,7 +394,7 @@ func (e *SnapshotEmitter) resolveSecrets(ctx context.Context) ([]string, error) 
 		}
 	}
 	for _, path := range e.secretFiles {
-		raw, err := os.ReadFile(path)
+		raw, err := os.ReadFile(path) //nolint:gosec // reads validated or operator-configured file path
 		if err != nil {
 			return nil, fmt.Errorf("webhook: read snapshot push secret file: %w", err)
 		}

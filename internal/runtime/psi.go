@@ -105,9 +105,9 @@ func (r *PSIReader) ReadResource(res PSIResource) (PSIStats, error) {
 	if goos != "linux" {
 		return PSIStats{}, fmt.Errorf("%w: %s is not Linux", ErrPSIUnavailable, goos)
 	}
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) //nolint:gosec // reads Linux procfs/cgroup PSI metrics path
 	if err != nil {
-		return PSIStats{}, fmt.Errorf("%w: %s: %v", ErrPSIUnavailable, path, err)
+		return PSIStats{}, fmt.Errorf("%w: %s: %w", ErrPSIUnavailable, path, err)
 	}
 	stats, err := parsePSI(data)
 	if err != nil {

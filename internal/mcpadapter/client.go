@@ -66,6 +66,7 @@ func NewRemoteRequestFunc(cfg RemoteRequestConfig) RequestFunc {
 		if err != nil {
 			return APIResponse{}, wrapErr(req.Method, usedToken, err)
 		}
+		defer func() { _ = res.Body.Close() }()
 		body, err := readBody(res)
 		if err != nil {
 			return APIResponse{}, err

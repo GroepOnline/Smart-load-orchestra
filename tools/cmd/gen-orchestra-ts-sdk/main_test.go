@@ -38,7 +38,7 @@ components:
 		t.Fatal("expected parameters not to be an HTTP method")
 	}
 
-	out := string(renderGeneratedTS(
+	out := string(renderGeneratedIndexTS(
 		[]contractDoc{{Name: "test-v1.yaml", Version: ver, SHA256: "abc", Operations: 2}},
 		append(ops, operation{Contract: "test-v1.yaml", Method: "GET", Path: "/skip"}),
 	))
@@ -47,6 +47,12 @@ components:
 	}
 	if strings.Contains(out, "/skip") {
 		t.Fatalf("expected operation without OperationID to be skipped:\n%s", out)
+	}
+	planeOut := string(renderPlaneTS("TEST_OPERATIONS", "TestOperations", "createTestOperations", []operation{
+		{Contract: "test-v1.yaml", Method: "POST", Path: "/v1/items/{id}", OperationID: "UpdateItem", PathParams: []string{"id"}, IsWrite: true},
+	}))
+	if !strings.Contains(planeOut, "updateItem<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions)") {
+		t.Fatalf("unexpected plane TS:\n%s", planeOut)
 	}
 }
 

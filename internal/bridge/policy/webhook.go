@@ -289,7 +289,7 @@ func ResolveJob(fs *flag.FlagSet, payloadPath string, repoFlag, labelsFlag, deli
 		if payloadPath == "-" {
 			data, err = io.ReadAll(stdin)
 		} else {
-			data, err = os.ReadFile(payloadPath)
+			data, err = os.ReadFile(payloadPath) //nolint:gosec // reads validated or operator-configured file path
 		}
 		if err != nil {
 			return job, fmt.Errorf("read webhook payload: %w", err)

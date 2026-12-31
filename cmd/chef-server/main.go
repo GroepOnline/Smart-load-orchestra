@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/mcpadapter"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
@@ -67,6 +68,7 @@ func run(ctx context.Context, args []string) (runErr error) {
 		return err
 	}
 	logger := observability.NewLogger(settings.level, os.Stderr)
+	auth.SetUserContextHook(observability.SetUserContext)
 
 	controlConfigPath := defaultedControlPlaneConfigPath(envOr(*controlConfigFlag, "CHEF_CONTROL_CONFIG"))
 	controlCfg, err := loadControlPlaneFile(controlConfigPath)

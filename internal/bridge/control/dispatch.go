@@ -25,7 +25,7 @@ const (
 	dispatchSchemaVersion = "1.1"
 	MaxResponseBodyBytes  = 4 << 20
 	EnvControlEndpoint    = "CHEF_CONTROL_ENDPOINT"
-	EnvAuthToken          = "CHEF_AUTH_TOKEN"
+	EnvAuthToken          = "CHEF_AUTH_TOKEN" //nolint:gosec // constant names an environment variable or OAuth URN, not a secret
 )
 
 // dispatchBody is the dry-run proposal the bridge POSTs to the configured

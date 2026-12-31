@@ -8,8 +8,8 @@
     ".github/workflows/error-to-insight.yml": "94d28c8e5c7b252d12685dbcdb053653ea539c8adb64b4c3e1b70fa92f9d9389"
   },
   "contract_scripts": {
-    "tools/internal/sentinel/trust.go": "3cc2eead367625a1441cc6ce747820b8f49f616ad1c429d2c8cfbee709bceb9b",
-    "tools/internal/sentinel/classify.go": "ab4687b19ddfe99b5eb5b2f8e28b63b881f6bc078637455142b626e5976476bc",
-    "tools/internal/sentinel/collect.go": "b88b9749fddfd67fbf23722c4f054479c6b74554045a46cbbed24de3e56c47e3"
+    "tools/internal/sentinel/trust.go": "a311151f525064ad4953d00efed33cd98ec6b517f66655c6eec8c603bec53905",
+    "tools/internal/sentinel/classify.go": "fc6318cc245a6afb06334ad0a075baa489fcd40ae53fc3d6a0a88d5d08881fa1",
+    "tools/internal/sentinel/collect.go": "e124cf734882acd20108e5f637669321955514d6e58e334a94420d5731cbdda4"
   }
 }

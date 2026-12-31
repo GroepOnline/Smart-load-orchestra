@@ -6,24 +6,51 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
-func (s *jobLifecycleService) syncCancelledJobProjection(ctx context.Context, next domain.Job) error {
-	if next.State != domain.JobCancelled || s.svc.deps.Attempts == nil {
+func (s *jobLifecycleService) syncCancelledJobProjection(ctx context.Context, prev *domain.Job, next domain.Job) error {
+	if next.State != domain.JobCancelled {
 		return nil
 	}
-	_, err := s.svc.deps.Attempts.ActivateAttemptCancellation(ctx, next.PoolID, dispatchAttemptID(next.ID), next.ID, s.svc.deps.AttemptPin)
+	if _, err := s.svc.deps.Aux.RemovePoolBacklog(ctx, next.PoolID, next.ID, next.TenantID); err != nil {
+		return translateError(err)
+	}
+	if s.svc.deps.Attempts == nil {
+		return nil
+	}
+	var attID string
+	if prev != nil && prev.State == domain.JobQueued && prev.Revision == 1 {
+		attID = dispatchAttemptID(next.ID)
+	} else {
+		attID = s.svc.cancellationAttemptID(ctx, next.ID)
+	}
+	_, err := s.svc.deps.Attempts.ActivateAttemptCancellation(ctx, next.PoolID, attID, next.ID, s.svc.deps.AttemptPin)
 	return translateError(err)
 }
 
+func (s *jobLifecycleService) cancellationAttemptID(ctx context.Context, jobID string) string {
+	if reader, ok := s.svc.deps.Aux.(interface {
+		LatestJobAttemptID(ctx context.Context, jobID string) (string, bool, error)
+	}); ok {
+		if latest, found, err := reader.LatestJobAttemptID(ctx, jobID); err == nil && found && latest != "" {
+			return latest
+		}
+	}
+	return dispatchAttemptID(jobID)
+}
+
 func (s *jobLifecycleService) syncJobTerminalProjections(ctx context.Context, next domain.Job) error {
-	if err := s.svc.syncCancelledJobProjection(ctx, next); err != nil {
+	return syncJobTerminalProjectionsWithPrev(ctx, s.svc, nil, next)
+}
+
+func syncJobTerminalProjectionsWithPrev(ctx context.Context, svc *Service, prev *domain.Job, next domain.Job) error {
+	if err := svc.syncCancelledJobProjection(ctx, prev, next); err != nil {
 		return err
 	}
 	if jobRetryableTerminal(next.State) {
-		if _, err := s.svc.deps.Aux.WakeSchedulesForJob(ctx, next.ID); err != nil {
+		if _, err := svc.deps.Aux.WakeSchedulesForJob(ctx, next.ID); err != nil {
 			return translateError(err)
 		}
 		if len(next.DependsOn) > 0 && !skipDepPruneFromContext(ctx) {
-			if _, err := s.svc.deps.Aux.PruneWaitingDependentJob(ctx, next.ID, jobDependencyUpstreamIDs(next.DependsOn), false); err != nil {
+			if _, err := svc.deps.Aux.PruneWaitingDependentJob(ctx, next.ID, jobDependencyUpstreamIDs(next.DependsOn), false); err != nil {
 				return translateError(err)
 			}
 		}
@@ -36,8 +63,8 @@ func (s *jobLifecycleService) wakeSchedulesForDeletedJob(ctx context.Context, jo
 	return translateError(err)
 }
 
-func (s *jobLifecycleService) afterJobPutSave(ctx context.Context, _, next domain.Job) error {
-	return s.svc.syncJobTerminalProjections(ctx, next)
+func (s *jobLifecycleService) afterJobPutSave(ctx context.Context, prev, next domain.Job) error {
+	return syncJobTerminalProjectionsWithPrev(ctx, s.svc, &prev, next)
 }
 
 func (s *jobLifecycleService) activateCommittedCancellation(ctx context.Context, job domain.Job) {

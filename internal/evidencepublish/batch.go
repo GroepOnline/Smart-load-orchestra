@@ -44,7 +44,7 @@ func decodeEvidenceCursor(raw string) (evidenceCursorState, error) {
 		return evidenceCursorState{}, errors.New("evidence cursor must be the versioned sequence cursor JSON written by this projector, a version 1 cursor, or a canonical legacy event id")
 	}
 	var trailing json.RawMessage
-	if err := decoder.Decode(&trailing); err != io.EOF {
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
 		return evidenceCursorState{}, errors.New("evidence cursor has trailing data")
 	}
 	switch state.Version {

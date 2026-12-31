@@ -123,7 +123,7 @@ func baseTierWithPool(baseTier int, tiers []PoolTier) int {
 }
 
 func elapsedBeyond(now, then, limit int64) bool {
-	return now > then && uint64(now)-uint64(then) > uint64(limit)
+	return now > then && uint64(now)-uint64(then) > uint64(limit) //nolint:gosec // range-checked deterministic integer arithmetic
 }
 
 func contains(list []string, want string) bool {
@@ -358,7 +358,12 @@ func (s Scheduler) Schedule(in ScheduleInput) (Decision, error) {
 	dec.Trace.Candidates = evaluated
 
 	if !foundTier {
-		return dec, &DeadSelectorError{JobID: in.Job.ID, PoolID: in.Pool.ID, Reasons: aggregateRejections(evaluated)}
+		return dec, &DeadSelectorError{
+			JobID:               in.Job.ID,
+			PoolID:              in.Pool.ID,
+			Reasons:             aggregateRejections(evaluated),
+			TransientSaturation: hasTransientSaturationCandidate(evaluated),
+		}
 	}
 
 	dec.Chosen, dec.Winners = selectChosenAndWinners(evaluated, chosenTier, chosenCount, policy.TopKPerBudget)

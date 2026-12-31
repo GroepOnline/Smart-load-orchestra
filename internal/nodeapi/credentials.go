@@ -49,7 +49,7 @@ func translateCredentialErr(err error) error {
 	case errors.Is(err, auth.ErrSecretNotFound):
 		return fmt.Errorf("%w: secret not found", ErrNotFound)
 	case errors.Is(err, auth.ErrInvalidSecretRef), errors.Is(err, auth.ErrUnknownSecretProvider):
-		return fmt.Errorf("%w: %v", ErrUnprocessable, err)
+		return fmt.Errorf("%w: %w", ErrUnprocessable, err)
 	default:
 		return err
 	}

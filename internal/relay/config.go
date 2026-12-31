@@ -3,6 +3,7 @@ package relay
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -104,7 +105,7 @@ type Config struct {
 // LoadFileConfig reads and strictly validates a Class-C relay configuration file.
 func LoadFileConfig(path string) (FileConfig, error) {
 	var cfg FileConfig
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) //nolint:gosec // reads validated or operator-configured file path
 	if err != nil {
 		return cfg, fmt.Errorf("relay: read config %s: %w", path, err)
 	}
@@ -113,7 +114,7 @@ func LoadFileConfig(path string) (FileConfig, error) {
 	if err := dec.Decode(&cfg); err != nil {
 		return cfg, fmt.Errorf("relay: parse config %s: %w", path, err)
 	}
-	if err := dec.Decode(&struct{}{}); err != io.EOF {
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 		return cfg, fmt.Errorf("relay: parse config %s: trailing JSON data", path)
 	}
 	if err := cfg.Validate(); err != nil {

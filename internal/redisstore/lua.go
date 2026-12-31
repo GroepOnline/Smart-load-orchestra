@@ -1,7 +1,7 @@
 package redisstore
 
 import (
-	"crypto/sha1"
+	"crypto/sha1" //nolint:gosec // Redis EVALSHA protocol requires SHA-1 script digest
 	_ "embed"
 	"encoding/hex"
 	"fmt"
@@ -17,7 +17,7 @@ type Script struct {
 }
 
 func newScript(name, src string) *Script {
-	sum := sha1.Sum([]byte(src))
+	sum := sha1.Sum([]byte(src)) //nolint:gosec // Redis EVALSHA protocol requires SHA-1 script digest
 	return &Script{Name: name, Src: src, SHA: hex.EncodeToString(sum[:])}
 }
 

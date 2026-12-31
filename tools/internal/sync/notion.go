@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"io"
 	"net/http"
 	"strings"
@@ -91,7 +93,7 @@ func preflightNotionWithRetry(ctx context.Context, client *http.Client, reqURL, 
 		if err == nil {
 			return nil
 		}
-		if _, isHTTP := err.(*notionHTTPError); isHTTP {
+		if _, ok := errors.AsType[*notionHTTPError](err); ok {
 			return err
 		}
 		lastErr = err
@@ -109,7 +111,7 @@ func preflightNotionWithRetry(ctx context.Context, client *http.Client, reqURL, 
 }
 
 func reportNotionError(err error, pageID string, stdout, stderr io.Writer) int {
-	if he, ok := err.(*notionHTTPError); ok {
+	if he, ok := errors.AsType[*notionHTTPError](err); ok {
 		hint, found := notionHTTPStatusHints[he.code]
 		if !found {
 			hint = "onverwachte Notion-respons"
@@ -138,7 +140,7 @@ func RunNotion(ctx context.Context, cfg NotionConfig, stdout, stderr io.Writer) 
 	}
 	nowFn := cfg.Now
 	if nowFn == nil {
-		nowFn = time.Now
+		nowFn = clock.Now
 	}
 
 	pageURL := fmt.Sprintf("%s/v1/pages/%s", base, cfg.PageID)

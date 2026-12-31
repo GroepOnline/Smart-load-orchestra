@@ -91,6 +91,7 @@ func buildTelemetryPlaneRuntimeWithControl(configPath string, pin redisstore.Slo
 		Idempotency:       idem,
 		Replayer:          dispatcher,
 		ArtifactPresigner: artifactPresigner,
+		Push:              redisstore.NewPushFabric(pin),
 		Clock:             clock,
 	})
 	if err != nil {
@@ -206,12 +207,20 @@ func readIngestSecretsFromEnv() ([]string, error) {
 	return webhook.LoadIngestSecrets(os.Getenv("CHEF_SPOOR_INGEST_SECRET"), os.Getenv("CHEF_SPOOR_INGEST_SECRET_FILE"))
 }
 
-func wrapNodePlaneHandler(svc *nodeapi.Service, authenticator auth.Authenticator, cfg controlPlaneFile) (http.Handler, error) {
-	handler, err := nodeapi.NewHandler(svc, authenticator)
+func wrapNodePlaneHandler(svc *nodeapi.Service, authenticator auth.Authenticator, cfg controlPlaneFile) (http.Handler, io.Closer, error) {
+	baseHandler, err := nodeapi.NewHandler(svc, authenticator)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return controlhttp.NewWAFMiddleware(planeWAFConfig(cfg), handler)
+	hubCloser, _ := baseHandler.(io.Closer)
+	handler, err := controlhttp.NewWAFMiddleware(planeWAFConfig(cfg), baseHandler)
+	if err != nil {
+		if hubCloser != nil {
+			_ = hubCloser.Close()
+		}
+		return nil, nil, err
+	}
+	return handler, hubCloser, nil
 }
 
 func planeWAFConfig(cfg controlPlaneFile) controlhttp.WAFConfig {

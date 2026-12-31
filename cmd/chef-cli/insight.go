@@ -185,7 +185,7 @@ func collect(inputs []string, stdin io.Reader, maxBytes int64) ([]insight.Event,
 }
 
 func readFileLimited(path string, maxBytes int64) ([]byte, error) {
-	file, err := os.Open(path)
+	file, err := os.Open(path) //nolint:gosec // CLI/server reads operator-specified file path
 	if err != nil {
 		return nil, err
 	}
@@ -208,7 +208,7 @@ func readExisting(path string) ([]insight.ExistingIssue, error) {
 	if strings.TrimSpace(path) == "" {
 		return nil, nil
 	}
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) //nolint:gosec // CLI/server reads operator-specified file path
 	if err != nil {
 		return nil, fmt.Errorf("read existing issues: %w", err)
 	}

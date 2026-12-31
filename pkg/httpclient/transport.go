@@ -5,21 +5,55 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"sync"
 
 	"github.com/coder/websocket"
 )
 
+// ContextHeaderInjector injects outbound propagation headers (such as W3C
+// traceparent, tracestate, and X-Request-Id) derived from ctx into h.
+type ContextHeaderInjector func(ctx context.Context, h http.Header)
+
+var (
+	defaultInjectorMu sync.RWMutex
+	defaultInjector   ContextHeaderInjector
+)
+
+// RegisterContextHeaderInjector installs the process-wide default header
+// injector invoked by agentTransport.RoundTrip when no per-client injector is
+// configured.
+func RegisterContextHeaderInjector(fn ContextHeaderInjector) {
+	defaultInjectorMu.Lock()
+	defaultInjector = fn
+	defaultInjectorMu.Unlock()
+}
+
+func currentDefaultInjector() ContextHeaderInjector {
+	defaultInjectorMu.RLock()
+	fn := defaultInjector
+	defaultInjectorMu.RUnlock()
+	return fn
+}
+
 var token = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*$`)
 
 type agentTransport struct {
-	base    http.RoundTripper
-	agent   string
-	breaker *Breaker
+	base     http.RoundTripper
+	agent    string
+	breaker  *Breaker
+	injector ContextHeaderInjector
 }
 
 func (t agentTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	req = req.Clone(req.Context())
 	req.Header.Set("User-Agent", t.agent)
+	injector := t.injector
+	if injector == nil {
+		injector = currentDefaultInjector()
+	}
+	if injector != nil {
+		injector(req.Context(), req.Header)
+	}
 	if t.breaker == nil {
 		return t.base.RoundTrip(req)
 	}
@@ -114,7 +148,17 @@ type Client = http.Client
 type Option func(*clientConfig) error
 
 type clientConfig struct {
-	breaker *Breaker
+	breaker  *Breaker
+	injector ContextHeaderInjector
+}
+
+// WithHeaderInjector overrides the outbound context header injector for this
+// client.
+func WithHeaderInjector(fn ContextHeaderInjector) Option {
+	return func(c *clientConfig) error {
+		c.injector = fn
+		return nil
+	}
 }
 
 // WithCircuitBreaker overrides the default resilience settings for outbound
@@ -162,9 +206,10 @@ func New(component, version string, opts ...Option) (*http.Client, error) {
 	}
 	return &http.Client{
 		Transport: agentTransport{
-			base:    base,
-			agent:   "chefgroep-exec-" + component + "/" + version,
-			breaker: cfg.breaker,
+			base:     base,
+			agent:    "chefgroep-exec-" + component + "/" + version,
+			breaker:  cfg.breaker,
+			injector: cfg.injector,
 		},
 	}, nil
 }

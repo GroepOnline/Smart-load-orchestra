@@ -85,6 +85,58 @@ func PoolAttemptKey(poolID, attemptID string) (string, error) {
 	return base + ":att:" + attemptID, nil
 }
 
+// PoolAttemptLogStreamKey is the {pool:<pid>}:att:<aid>:log_stream bounded
+// Valkey Stream in the same pool hash slot as {pool:<pid>}:att:<aid>:logs.
+func PoolAttemptLogStreamKey(poolID, attemptID string) (string, error) {
+	attKey, err := PoolAttemptKey(poolID, attemptID)
+	if err != nil {
+		return "", err
+	}
+	return attKey + ":log_stream", nil
+}
+
+// PoolNotifyChannel returns the slot-tagged Valkey Pub/Sub channel
+// "{pool:<pid>}:ch:node" shared by all runners connected to poolID.
+func PoolNotifyChannel(poolID string) (string, error) {
+	base, err := PoolBase(poolID)
+	if err != nil {
+		return "", err
+	}
+	return base + ":ch:node", nil
+}
+
+// PoolSystemNotifyChannel returns the slot-tagged Valkey Pub/Sub channel
+// "{pool:<pid>}:ch:sys:<sid>" for targeted system notifications.
+func PoolSystemNotifyChannel(poolID, sysID string) (string, error) {
+	base, err := PoolBase(poolID)
+	if err != nil {
+		return "", err
+	}
+	if err := checkID("system", sysID); err != nil {
+		return "", err
+	}
+	return base + ":ch:sys:" + sysID, nil
+}
+
+// PoolAttemptLogChannel returns the slot-tagged Valkey Pub/Sub channel
+// "{pool:<pid>}:ch:att:<aid>:logs" for live attempt log notifications.
+func PoolAttemptLogChannel(poolID, attemptID string) (string, error) {
+	base, err := PoolBase(poolID)
+	if err != nil {
+		return "", err
+	}
+	if err := checkID("attempt", attemptID); err != nil {
+		return "", err
+	}
+	return base + ":ch:att:" + attemptID + ":logs", nil
+}
+
+// EventNotifyChannel returns the slot-tagged Valkey Pub/Sub channel
+// "{tenant:ctl-event}:ch:arrivals" used to wake telemetry event hubs.
+func EventNotifyChannel() string {
+	return "{tenant:ctl-event}:ch:arrivals"
+}
+
 // PoolAttemptArtifactsKey is the {pool:<pid>}:att:<aid>:artifacts hash
 // indexing committed build artifacts for an attempt in the same pool slot.
 func PoolAttemptArtifactsKey(poolID, attemptID string) (string, error) {
@@ -198,6 +250,72 @@ func PoolCancelActionsKey(poolID string) (string, error) {
 		return "", err
 	}
 	return base + ":cancel_actions", nil
+}
+
+// PoolBacklogKey is the {pool:<pid>}:backlog sorted set indexing queued jobs
+// waiting on pool capacity in priority/enqueue order.
+func PoolBacklogKey(poolID string) (string, error) {
+	base, err := PoolBase(poolID)
+	if err != nil {
+		return "", err
+	}
+	return base + ":backlog", nil
+}
+
+// PoolBacklogEnqueuedKey is the {pool:<pid>}:backlog:enqueued hash mapping
+// queued job_id -> enqueue timestamp in milliseconds.
+func PoolBacklogEnqueuedKey(poolID string) (string, error) {
+	base, err := PoolBase(poolID)
+	if err != nil {
+		return "", err
+	}
+	return base + ":backlog:enqueued", nil
+}
+
+// PoolBacklogTenantsKey is the {pool:<pid>}:backlog:tenants hash mapping
+// tenant_id -> count of queued backlog jobs in the pool.
+func PoolBacklogTenantsKey(poolID string) (string, error) {
+	base, err := PoolBase(poolID)
+	if err != nil {
+		return "", err
+	}
+	return base + ":backlog:tenants", nil
+}
+
+// PoolBacklogTenantKey is the {pool:<pid>}:backlog:tenant:<tid> sorted set
+// indexing one tenant's queued jobs within the pool's hash slot.
+func PoolBacklogTenantKey(poolID, tenantID string) (string, error) {
+	base, err := PoolBase(poolID)
+	if err != nil {
+		return "", err
+	}
+	if err := checkID("tenant", tenantID); err != nil {
+		return "", err
+	}
+	return base + ":backlog:tenant:" + tenantID, nil
+}
+
+// PoolBacklogPreemptKey is the {pool:<pid>}:backlog:preempt hash storing
+// same-slot preemption tracking records (att:<aid>) and per-job attempt
+// generation / preemption counts (job:<jid>).
+func PoolBacklogPreemptKey(poolID string) (string, error) {
+	base, err := PoolBase(poolID)
+	if err != nil {
+		return "", err
+	}
+	return base + ":backlog:preempt", nil
+}
+
+// PoolBacklogActivePoolsKey returns the single-slot sorted set tracking pool
+// IDs that currently have queued backlog entries.
+func PoolBacklogActivePoolsKey() string {
+	return "{tenant:ctl-pool}:idx:backlog:active"
+}
+
+// PoolBacklogWakePoolsKey returns the single-slot sorted set tracking pool IDs
+// where capacity just opened and immediate backlog drain is requested.
+func PoolBacklogWakePoolsKey() string {
+	return "{tenant:ctl-pool}:idx:backlog:wake"
 }
 
 // BudgetSettledKey is the {bud:<bid>}:settled hash making settles idempotent.

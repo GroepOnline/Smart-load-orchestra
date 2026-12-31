@@ -143,7 +143,7 @@ func executeJobPutMutation(ctx context.Context, s *Service, id string, ifMatch, 
 		}
 		return zero, 0, translateError(err)
 	}
-	if err := s.syncJobTerminalProjections(ctx, next); err != nil {
+	if err := syncJobTerminalProjectionsWithPrev(ctx, s, &prev, next); err != nil {
 		return zero, 0, err
 	}
 	if err := publishJournalEvent(ctx, s, store, domain.KindJob, entityMutationJournal{MutationID: mutationID, Event: ev}); err != nil {

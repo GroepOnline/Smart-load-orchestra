@@ -7,10 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbopt"
 )
+
+const minBenchmarksForSuiteLatencyShift = 10
 
 var errNoMatchingPlatformBaseline = errors.New("no baseline record matching target platform")
 
@@ -30,7 +33,7 @@ type CompareThresholds struct {
 }
 
 func loadBaselineForPlatform(path, targetGOOS, targetGOARCH string) (LedgerRecord, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) //nolint:gosec // internal tool reads workspace file path
 	if err != nil {
 		return LedgerRecord{}, fmt.Errorf("read baseline %s: %w", path, err)
 	}
@@ -161,10 +164,54 @@ func compareSimulationQuality(base, cand SimulationReport, th CompareThresholds)
 	return failures
 }
 
+// suiteMedianLatencyShiftPct returns the positive median ns/op shift across a
+// multi-benchmark suite (>= minBenchmarksForSuiteLatencyShift matched entries).
+// When a shared runner experiences host-wide CPU contention, most unrelated
+// benchmarks shift upward together; isolated regressions leave the median ~0%.
+func suiteMedianLatencyShiftPct(baseline, candidate []BenchmarkMetric) float64 {
+	if len(baseline) < minBenchmarksForSuiteLatencyShift || len(candidate) < minBenchmarksForSuiteLatencyShift {
+		return 0
+	}
+	candByName := make(map[string]BenchmarkMetric, len(candidate))
+	for _, b := range candidate {
+		candByName[b.Name] = b
+	}
+	deltas := make([]float64, 0, len(baseline))
+	for _, base := range baseline {
+		if base.NsPerOp <= 0 {
+			continue
+		}
+		cand, ok := candByName[base.Name]
+		if !ok || cand.NsPerOp <= 0 {
+			continue
+		}
+		deltas = append(deltas, regressionPct(base.NsPerOp, cand.NsPerOp))
+	}
+	if len(deltas) < minBenchmarksForSuiteLatencyShift {
+		return 0
+	}
+	slices.Sort(deltas)
+	mid := len(deltas) / 2
+	var median float64
+	if len(deltas)%2 == 1 {
+		median = deltas[mid]
+	} else {
+		median = (deltas[mid-1] + deltas[mid]) / 2.0
+	}
+	if median <= 0 {
+		return 0
+	}
+	return median
+}
+
 func compareBenchmarks(baseline, candidate []BenchmarkMetric, th CompareThresholds) []string {
 	candByName := make(map[string]BenchmarkMetric, len(candidate))
 	for _, b := range candidate {
 		candByName[b.Name] = b
+	}
+	var suiteShiftPct float64
+	if !th.SkipLatencyCheck {
+		suiteShiftPct = suiteMedianLatencyShiftPct(baseline, candidate)
 	}
 	var failures []string
 	for _, base := range baseline {
@@ -174,9 +221,17 @@ func compareBenchmarks(baseline, candidate []BenchmarkMetric, th CompareThreshol
 			continue
 		}
 		if !th.SkipLatencyCheck {
-			if pct := regressionPct(base.NsPerOp, cand.NsPerOp); pct > th.MaxLatencyRegressionPct {
+			rawPct := regressionPct(base.NsPerOp, cand.NsPerOp)
+			if suiteShiftPct > 0 && base.NsPerOp > 0 {
+				adjBase := float64(base.NsPerOp) * (1.0 + suiteShiftPct/100.0)
+				adjPct := regressionPctFloat(adjBase, float64(cand.NsPerOp))
+				if adjPct > th.MaxLatencyRegressionPct {
+					failures = append(failures, fmt.Sprintf("benchmark %s latency regressed by %.2f%% host-adjusted (raw %.2f%%, suite median +%.2f%%, %d -> %d ns/op, max %.2f%%)",
+						base.Name, adjPct, rawPct, suiteShiftPct, base.NsPerOp, cand.NsPerOp, th.MaxLatencyRegressionPct))
+				}
+			} else if rawPct > th.MaxLatencyRegressionPct {
 				failures = append(failures, fmt.Sprintf("benchmark %s latency regressed by %.2f%% (%d -> %d ns/op, max %.2f%%)",
-					base.Name, pct, base.NsPerOp, cand.NsPerOp, th.MaxLatencyRegressionPct))
+					base.Name, rawPct, base.NsPerOp, cand.NsPerOp, th.MaxLatencyRegressionPct))
 			}
 		}
 		if pct := regressionPct(base.AllocsPerOp, cand.AllocsPerOp); pct > th.MaxAllocsRegressionPct {

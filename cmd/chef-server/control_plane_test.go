@@ -30,7 +30,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
-	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/authz"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbsim"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/valkeyboot"
@@ -794,7 +794,7 @@ func TestControlPlaneDualAudienceAndRequireScopeAuthorization(t *testing.T) {
 		t.Fatalf("controlAuthenticator: %v", err)
 	}
 
-	protected := controlhttp.RequireScopeAuthorization(cfg.Scopes, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	protected := authz.RequireScopeAuthorization(cfg.Scopes, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	now := time.Now()

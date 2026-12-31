@@ -114,9 +114,9 @@ func (s *ruleService) validateRuleOrderIDs(ctx context.Context, ids []string) er
 	if len(loaded) != len(ids) {
 		return fmt.Errorf("control: unexpected batch rule load count %d for %d ids", len(loaded), len(ids))
 	}
-	for i, entry := range loaded {
-		if !entry.Found {
-			return unprocessable(ErrCodeUnprocessable, fmt.Sprintf("unknown rule_id %q", ids[i]), redisstore.ErrNotFound)
+	for i, id := range ids {
+		if !loaded[i].Found {
+			return unprocessable(ErrCodeUnprocessable, fmt.Sprintf("unknown rule_id %q", id), redisstore.ErrNotFound)
 		}
 	}
 	return nil

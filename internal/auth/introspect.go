@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"io"
 	"net/http"
 	"net/url"
@@ -23,13 +24,6 @@ const (
 	// IntrospectAuthMethodPost sends client_id and client_secret in the form body.
 	IntrospectAuthMethodPost = "client_secret_post"
 )
-
-// Doer is the outbound HTTP contract this package consumes; callers must pass
-// a client from internal/httpclient.New so every request carries the
-// mandatory User-Agent header.
-type Doer interface {
-	Do(req *http.Request) (*http.Response, error)
-}
 
 // IntrospectorConfig carries the Class-B introspection settings plus the
 // Class-C limits the caller injects; no threshold is defaulted in code.
@@ -102,7 +96,7 @@ func NewIntrospector(cfg IntrospectorConfig) (*Introspector, error) {
 		cfg.Headers = cfg.Headers.Clone()
 	}
 	if cfg.Now == nil {
-		cfg.Now = time.Now
+		cfg.Now = clock.Now
 	}
 	return &Introspector{
 		cfg:              cfg,
@@ -289,7 +283,7 @@ func introspectionConfirmationJKT(raw json.RawMessage) (string, error) {
 	}
 	jkt, err := authgo.ParseConfirmationClaimJSON(raw)
 	if err != nil {
-		return "", fmt.Errorf("%w: %v", ErrToken, err)
+		return "", fmt.Errorf("%w: %w", ErrToken, err)
 	}
 	return jkt, nil
 }
@@ -300,7 +294,7 @@ func introspectionActClaim(raw json.RawMessage) (*ActorClaim, error) {
 	}
 	act, err := authgo.ParseActClaimJSON(raw)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrToken, err)
+		return nil, fmt.Errorf("%w: %w", ErrToken, err)
 	}
 	return act, nil
 }

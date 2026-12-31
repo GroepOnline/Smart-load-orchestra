@@ -1,6 +1,7 @@
 package control
 
 import (
+	"context"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -30,6 +31,7 @@ type Service struct {
 	pricingService
 	indexService
 	eventTriggerService
+	backlogService
 }
 
 // NewService validates cfg and deps and constructs a ready Control Plane Service.
@@ -46,7 +48,9 @@ func NewService(cfg Config, deps Dependencies) (*Service, error) {
 	}
 	s := &Service{cfg: cfg, deps: deps}
 	s.initCollaborators()
-	s.ilbState.Store(&ilbSchedulerState{active: sched, activeDigest: ilbPolicyDigest(sched.Policy())})
+	fallback := &ilbSchedulerState{active: sched, activeDigest: ilbPolicyDigest(sched.Policy())}
+	s.ilbState.Store(fallback)
+	s.hydrateILBStateOnStartup(context.Background())
 	return s, nil
 }
 
@@ -54,7 +58,8 @@ type ilbPolicyService struct {
 	svc       *Service
 	ilbState  atomic.Pointer[ilbSchedulerState]
 	ilbMu     sync.Mutex
-	ilbShadow shadowCounters
+	ilbSync   ilbSyncTracker
+	ilbMetric ilbTelemetryLimiter
 }
 
 type approvalService struct {
@@ -96,6 +101,11 @@ type eventTriggerService struct {
 	eventTriggerCursors eventTriggerOutboxCursors
 }
 
+type backlogService struct {
+	svc    *Service
+	wakeCh chan struct{}
+}
+
 func (s *Service) initCollaborators() {
 	s.ilbPolicyService = ilbPolicyService{svc: s}
 	s.approvalService = approvalService{svc: s}
@@ -113,4 +123,5 @@ func (s *Service) initCollaborators() {
 	s.pricingService = pricingService{svc: s}
 	s.indexService = indexService{svc: s}
 	s.eventTriggerService = eventTriggerService{svc: s}
+	s.backlogService = backlogService{svc: s, wakeCh: make(chan struct{}, 1)}
 }

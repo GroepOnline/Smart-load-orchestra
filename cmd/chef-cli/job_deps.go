@@ -161,6 +161,7 @@ func jobCreateCmd(ctx context.Context, args []string, stdin io.Reader, stdout, s
 		return withGeneratedKeyHint(err, effectiveKey, generatedKey, *dryRun)
 	}
 	body, err := readBody(res)
+	_ = res.Body.Close()
 	if err != nil {
 		return withGeneratedKeyHint(err, effectiveKey, generatedKey, *dryRun)
 	}
@@ -315,6 +316,7 @@ func fetchCLIJob(ctx context.Context, ep, jobID string) (cliJobRecord, bool, err
 		return cliJobRecord{}, false, err
 	}
 	body, err := readBody(res)
+	_ = res.Body.Close()
 	if err != nil {
 		return cliJobRecord{}, false, err
 	}
@@ -351,6 +353,7 @@ func fetchDownstreamDependents(ctx context.Context, ep, tenantID, targetJobID st
 			return nil, err
 		}
 		body, err := readBody(res)
+		_ = res.Body.Close()
 		if err != nil {
 			return nil, err
 		}

@@ -87,6 +87,27 @@ func TestACLRoleRejectsUnsafeSelector(t *testing.T) {
 	}
 }
 
+func TestACLRoleChannelPatterns(t *testing.T) {
+	role := ACLRole{
+		Name:            "acl_control",
+		KeyPatterns:     `"%RW~{tenant:*"`,
+		ChannelPatterns: `"&{tenant:ctl-ilb-policy}:*"`,
+		Commands:        `"+publish" "+subscribe" "+unsubscribe"`,
+	}
+	rule, err := ACLSetUserRule(role, "secret")
+	want := `reset on '>secret' resetkeys '%RW~{tenant:*' resetchannels '&{tenant:ctl-ilb-policy}:*' '+publish' '+subscribe' '+unsubscribe'`
+	if err != nil || rule != want {
+		t.Fatalf("rule=%q want=%q err=%v", rule, want, err)
+	}
+	for _, bad := range []string{`"&*"`, `"~{tenant:ctl-ilb-policy}:*"`, `"&plain:*"`, `"&{tenant:ctl-ilb-policy}:)"`} {
+		invalid := role
+		invalid.ChannelPatterns = bad
+		if err := ValidateACLRole(invalid); err == nil {
+			t.Fatalf("expected invalid channel pattern %s to be rejected", bad)
+		}
+	}
+}
+
 func TestBootstrapKey(t *testing.T) {
 	key, err := BootstrapKey("config", "pool", "pool_123")
 	if err != nil || key != "{cfg}:bootstrap:config:pool:pool_123" {
@@ -94,5 +115,26 @@ func TestBootstrapKey(t *testing.T) {
 	}
 	if _, err := BootstrapKey("bad{part"); err == nil {
 		t.Fatal("expected bad key error")
+	}
+}
+
+func TestACLSetUserRuleChannelPatternsAndValidation(t *testing.T) {
+	role := ACLRole{
+		Name:            "acl_control",
+		KeyPatterns:     `"%RW~{tenant:*"`,
+		ChannelPatterns: `"&{tenant:ctl-ilb-policy}:*"`,
+		Commands:        `"+publish" "+subscribe"`,
+	}
+	rule, err := ACLSetUserRule(role, "secret")
+	want := `reset on '>secret' resetkeys '%RW~{tenant:*' resetchannels '&{tenant:ctl-ilb-policy}:*' '+publish' '+subscribe'`
+	if err != nil || rule != want {
+		t.Fatalf("rule=%q want=%q err=%v", rule, want, err)
+	}
+	for _, bad := range []string{`"&*"`, `"{tenant:ctl-ilb-policy}:*"`, `"&untagged:*"`, `"&{}"`} {
+		badRole := role
+		badRole.ChannelPatterns = bad
+		if err := ValidateACLRole(badRole); err == nil {
+			t.Fatalf("expected channel pattern %q to be rejected", bad)
+		}
 	}
 }

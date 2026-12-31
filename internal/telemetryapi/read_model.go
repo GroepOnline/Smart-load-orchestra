@@ -135,7 +135,7 @@ func attemptLogMaxOffset(ctx context.Context, c redis.Cmdable, key string) (int6
 	}
 	maxOff, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil || maxOff < 0 {
-		return 0, false, nil
+		return 0, false, nil //nolint:nilerr // malformed cached offset treated as cache miss
 	}
 	return maxOff, true, nil
 }

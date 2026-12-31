@@ -2,7 +2,7 @@ package webhook
 
 import (
 	"context"
-	"crypto/sha1"
+	"crypto/sha1" //nolint:gosec // Redis EVALSHA protocol requires SHA-1 script digest
 	_ "embed"
 	"encoding/hex"
 	"errors"
@@ -19,7 +19,7 @@ import (
 var snapshotSequenceNextLua string
 
 var scriptSnapshotSequenceNext = func() *redisstore.Script {
-	sum := sha1.Sum([]byte(snapshotSequenceNextLua))
+	sum := sha1.Sum([]byte(snapshotSequenceNextLua)) //nolint:gosec // Redis EVALSHA protocol requires SHA-1 script digest
 	return &redisstore.Script{
 		Name: "snapshot_sequence_next",
 		Src:  snapshotSequenceNextLua,

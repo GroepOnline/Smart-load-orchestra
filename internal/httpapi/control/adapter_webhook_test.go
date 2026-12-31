@@ -9,6 +9,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/authz"
 )
 
 type stubWebhookTestService struct {
@@ -73,7 +74,7 @@ func TestWebhookTestTransportAdapter(t *testing.T) {
 
 func TestWebhookTestEndpointScopeAndHeaderContract(t *testing.T) {
 	t.Parallel()
-	policy := ScopePolicy{
+	policy := authz.ScopePolicy{
 		Read:        []string{"control:read"},
 		Write:       []string{"control:write"},
 		Approve:     []string{"control:approve"},
@@ -83,7 +84,7 @@ func TestWebhookTestEndpointScopeAndHeaderContract(t *testing.T) {
 
 	t.Run("requires write scope", func(t *testing.T) {
 		t.Parallel()
-		handler := RequireScopeAuthorization(policy, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		handler := authz.RequireScopeAuthorization(policy, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusOK)
 		}))
 

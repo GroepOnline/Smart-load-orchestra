@@ -85,31 +85,3 @@ func (m *legacyWorkflowConcurrencyMigration) wrap(next http.Handler) http.Handle
 		next.ServeHTTP(w, r)
 	})
 }
-
-func backfillControlPlaneSecondaryIndexes(ctx context.Context, entities *redisstore.EntityStore, batchSize int) error {
-	if _, err := entities.BackfillJobSecondaryIndexes(ctx, batchSize); err != nil {
-		return err
-	}
-	if _, err := entities.BackfillRegistrationStatusIndexes(ctx, batchSize); err != nil {
-		return err
-	}
-	if _, err := entities.BackfillPoolIndexes(ctx, batchSize); err != nil {
-		return err
-	}
-	if _, err := entities.BackfillApprovalSecondaryIndexes(ctx, batchSize); err != nil {
-		return err
-	}
-	if _, err := entities.BackfillTenantQuotaIndexes(ctx, batchSize); err != nil {
-		return err
-	}
-	if _, err := entities.BackfillEventSecondaryIndexes(ctx, batchSize); err != nil {
-		return err
-	}
-	if _, err := entities.BackfillAttemptJobIndexes(ctx, batchSize); err != nil {
-		return err
-	}
-	if _, err := entities.BackfillAttemptActiveIndex(ctx, batchSize); err != nil {
-		return err
-	}
-	return nil
-}

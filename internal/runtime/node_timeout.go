@@ -21,8 +21,13 @@ func websocketEndpoint(endpoint, path string) (string, error) {
 	default:
 		return "", fmt.Errorf("runtime: unsupported websocket endpoint scheme %q", u.Scheme)
 	}
+	rawQuery := ""
+	if base, query, ok := strings.Cut(path, "?"); ok {
+		path = base
+		rawQuery = query
+	}
 	u.Path = strings.TrimSuffix(u.Path, "/") + path
-	u.RawQuery = ""
+	u.RawQuery = rawQuery
 	u.Fragment = ""
 	return u.String(), nil
 }

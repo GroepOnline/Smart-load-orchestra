@@ -27,14 +27,14 @@ func readSecretFileChecked(envName, rawPath string) ([]byte, error) {
 		return nil, fmt.Errorf("%s must not contain path traversal segments", envName)
 	}
 	clean := filepath.Clean(trimmed)
-	info, err := os.Stat(clean)
+	info, err := os.Stat(clean) //nolint:gosec // server reads operator-configured webhook secret file
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", envName, err)
 	}
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s must reference a regular file", envName)
 	}
-	raw, err := os.ReadFile(clean)
+	raw, err := os.ReadFile(clean) //nolint:gosec // server reads operator-configured webhook secret file
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", envName, err)
 	}
@@ -141,7 +141,7 @@ func buildLifecycleWebhookHandlerFromPath(
 	controlConfig string,
 	contract offlineContract,
 	denylist *auth.RevocationDenylist,
-	store *auth.ValkeyRevocationStore,
+	store auth.RevocationStore,
 	metrics *auth.RevocationMetrics,
 	logger *slog.Logger,
 ) (http.Handler, error) {

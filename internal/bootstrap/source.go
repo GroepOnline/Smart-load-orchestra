@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -294,7 +295,7 @@ func (p CapacityPolicy) validateRouteDefinitions() error {
 
 // eof rejects trailing garbage after the top-level JSON document.
 func eof(dec *json.Decoder) error {
-	if _, err := dec.Token(); err != io.EOF {
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return fmt.Errorf("unexpected trailing data after JSON document")
 	}
 	return nil

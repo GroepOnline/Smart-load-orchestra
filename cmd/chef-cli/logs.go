@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetry"
 )
 
 const (
@@ -163,14 +164,48 @@ func attemptLogsPath(attemptID, cursor string) string {
 }
 
 func followAttemptLogs(ctx context.Context, req logsRequest, stdout io.Writer) error {
-	cursor := req.cursor
+	fallback, cursor, err := telemetry.FollowAttemptLogStream(ctx, telemetry.LogStreamClientOptions{
+		AttemptID:     req.attemptID,
+		InitialCursor: req.cursor,
+		RetryDelay:    req.pollInterval,
+		MaxRetries:    maxFollowRetries,
+		Open: func(callCtx context.Context, path string, hdr http.Header) (*http.Response, error) {
+			return apiDo(callCtx, http.MethodGet, req.endpoint+path, nil, hdr, false)
+		},
+		ReadBody: readBody,
+		HandleError: func(path string, res *http.Response, body []byte) error {
+			return annotateTelemetry404(responseError(http.MethodGet, path, res, body), req.controlFallback)
+		},
+		IsTransient: isTransientFollowError,
+		WrapReadError: func(path string, err error) error {
+			return &transportError{msg: fmt.Sprintf("read %s stream: %v", path, err), cause: sanitizedTransportCause(err)}
+		},
+		Backoff: followBackoff,
+		Sleep:   sleepWithContext,
+		OnRecord: func(rec telemetry.AttemptLogRecord) error {
+			_, emitErr := emitLogRecords(stdout, attemptLogsPage{
+				Items: []attemptLogRecord{{Offset: rec.Offset, Message: rec.Message}},
+			}, "", req.asJSON)
+			return emitErr
+		},
+	})
+	if err != nil {
+		return err
+	}
+	if !fallback {
+		return nil
+	}
+	return followAttemptLogsPolling(ctx, req, cursor, stdout)
+}
+
+func followAttemptLogsPolling(ctx context.Context, req logsRequest, cursor string, stdout io.Writer) error {
 	for {
 		page, err := callWithFollowRetry(ctx, req.pollInterval, func() (attemptLogsPage, error) {
 			return fetchAttemptLogsPage(ctx, req.endpoint, req.controlFallback, req.attemptID, cursor)
 		})
 		if err != nil {
 			if ctx.Err() != nil {
-				return nil
+				return nil //nolint:nilerr // graceful log follow stop on context cancellation
 			}
 			return err
 		}
@@ -181,7 +216,7 @@ func followAttemptLogs(ctx context.Context, req logsRequest, stdout io.Writer) e
 		}
 		if page.NextCursor != "" {
 			if ctx.Err() != nil {
-				return nil
+				return nil //nolint:nilerr // graceful log follow stop on context cancellation
 			}
 			continue
 		}
@@ -190,7 +225,7 @@ func followAttemptLogs(ctx context.Context, req logsRequest, stdout io.Writer) e
 		})
 		if err != nil {
 			if ctx.Err() != nil {
-				return nil
+				return nil //nolint:nilerr // graceful log follow stop on context cancellation
 			}
 			return err
 		}
@@ -210,7 +245,7 @@ func drainAttemptLogs(ctx context.Context, req logsRequest, cursor string, stdou
 		})
 		if err != nil {
 			if ctx.Err() != nil {
-				return nil
+				return nil //nolint:nilerr // graceful log follow stop on context cancellation
 			}
 			return err
 		}
@@ -219,7 +254,7 @@ func drainAttemptLogs(ctx context.Context, req logsRequest, cursor string, stdou
 			return err
 		}
 		if page.NextCursor == "" || ctx.Err() != nil {
-			return nil
+			return nil //nolint:nilerr // graceful log follow stop on context cancellation
 		}
 	}
 }
@@ -333,6 +368,7 @@ func getJSONBody(ctx context.Context, endpoint, path string) ([]byte, error) {
 		return nil, err
 	}
 	body, err := readBody(res)
+	_ = res.Body.Close()
 	if err != nil {
 		return nil, err
 	}

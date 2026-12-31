@@ -95,7 +95,14 @@ func (s *ruleService) persistDecisionTrace(ctx context.Context, opts MutateOptio
 }
 
 func (s *ruleService) emitDecisionTraceEvent(ctx context.Context, opts MutateOptions, traceID string, trace domain.DecisionTrace, jobID string) error {
-	return s.svc.emitEventWithID(ctx, deterministicEventID("control-rule-evaluated-v1", traceID), "rule.evaluated", traceID, trace.FromSystemID, trace.ToSystemID, map[string]any{"trace_id": traceID, "job_id": jobID})
+	data := map[string]any{"trace_id": traceID, "job_id": jobID}
+	if trace.PolicyRole != "" {
+		data["policy_role"] = trace.PolicyRole
+	}
+	if trace.PolicyDigest != "" {
+		data["policy_digest"] = trace.PolicyDigest
+	}
+	return s.svc.emitEventWithID(ctx, deterministicEventID("control-rule-evaluated-v1", traceID), "rule.evaluated", traceID, trace.FromSystemID, trace.ToSystemID, data)
 }
 
 func (s *ruleService) prepareEvalJob(ctx context.Context, job domain.Job) (domain.Job, error) {
@@ -256,6 +263,8 @@ func toILBJob(job domain.Job, profile domain.ExecutionProfile) ilb.JobInput {
 	return ilb.JobInput{
 		ID:                 job.ID,
 		PoolID:             job.PoolID,
+		TenantID:           job.TenantID,
+		Priority:           job.Priority,
 		SourceClass:        job.TrustTier,
 		RequiredIsolation:  iso,
 		RequiredToolchains: requiredToolchains,
@@ -271,6 +280,7 @@ func toILBRule(r domain.Rule) ilb.RuleInput {
 	out := ilb.RuleInput{
 		AllowedIsolation: slices.Clone(r.AllowedIsolation),
 		TierHysteresis:   &hyst,
+		Preemption:       r.Preemption,
 	}
 	if len(r.Weights) > 0 {
 		out.WeightOverrides = &ilb.Weights{

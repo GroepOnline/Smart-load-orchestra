@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"io"
 	"os"
 	"runtime"
@@ -61,6 +62,7 @@ type cliConfig struct {
 	benchFilter       string
 	multiPlane        bool
 	benchTime         string
+	benchCount        int
 	replayBundlePath  string
 	replayWeight      float64
 	ledgerPath        string
@@ -74,7 +76,7 @@ type cliConfig struct {
 
 type runtimeDeps struct {
 	runBench           func(policy ilb.PolicyConfig, filter string) ([]BenchmarkMetric, error)
-	runMultiPlaneBench func(filter, benchTime string) ([]BenchmarkMetric, error)
+	runMultiPlaneBench func(filter, benchTime string, count int) ([]BenchmarkMetric, error)
 	gitSHA             func() string
 	now                func() time.Time
 	goos               string
@@ -86,7 +88,7 @@ func defaultDeps() runtimeDeps {
 		runBench:           runBenchmarks,
 		runMultiPlaneBench: runMultiPlaneBenchmarks,
 		gitSHA:             resolveGitSHA,
-		now:                func() time.Time { return time.Now().UTC() },
+		now:                func() time.Time { return clock.NowUTC() },
 		goos:               runtime.GOOS,
 		goarch:             runtime.GOARCH,
 	}
@@ -125,6 +127,7 @@ func parseFlags(args []string, stderr io.Writer) (cliConfig, error) {
 	fs.StringVar(&cfg.benchFilter, "bench-filter", "^Schedule128", "regex selecting in-process benchmarks to execute")
 	fs.BoolVar(&cfg.multiPlane, "multi-plane", false, "run and baseline all Go benchmarks across every Orchestra plane")
 	fs.StringVar(&cfg.benchTime, "bench-time", "100ms", "benchmark duration/count passed to go test -benchtime in --multi-plane mode")
+	fs.IntVar(&cfg.benchCount, "bench-count", defaultMultiPlaneBenchCount, "number of benchmark samples per package passed to go test -count in --multi-plane mode (median aggregated)")
 	fs.StringVar(&cfg.replayBundlePath, "replay-bundle", "", "path to anonymized JSONL production telemetry replay bundle")
 	fs.Float64Var(&cfg.replayWeight, "replay-weight", 0.5, "composite score blend weight for replay bundle in [0, 1]")
 	fs.StringVar(&cfg.ledgerPath, "ledger", "", "append JSONL experiment record to file path instead of stdout")
@@ -150,6 +153,9 @@ func parseFlags(args []string, stderr io.Writer) (cliConfig, error) {
 	})
 	if !cfg.checkGoldenSet && strings.TrimSpace(cfg.policyPath) == "" {
 		cfg.checkGolden = true
+	}
+	if cfg.benchCount < 1 {
+		return cliConfig{}, fmt.Errorf("--bench-count must be >= 1")
 	}
 	if err := validateThresholds(cfg.thresholds); err != nil {
 		return cliConfig{}, err
@@ -220,7 +226,7 @@ func collectRunBenchmarks(cfg cliConfig, policy ilb.PolicyConfig, deps runtimeDe
 		if mpRun == nil {
 			mpRun = runMultiPlaneBenchmarks
 		}
-		mpBenches, mpErr := mpRun(cfg.benchFilter, cfg.benchTime)
+		mpBenches, mpErr := mpRun(cfg.benchFilter, cfg.benchTime, cfg.benchCount)
 		if mpErr != nil {
 			return nil, mpErr
 		}
@@ -295,6 +301,11 @@ func runWithDeps(cfg cliConfig, stdout, stderr io.Writer, deps runtimeDeps) erro
 	writeSummary(stderr, rec)
 	if baseline != nil {
 		writeBenchmarkDeltaReport(stderr, baseline.Benchmarks, rec.Benchmarks)
+		if !cfg.thresholds.SkipLatencyCheck {
+			if shiftPct := suiteMedianLatencyShiftPct(baseline.Benchmarks, rec.Benchmarks); shiftPct > 0 {
+				_, _ = fmt.Fprintf(stderr, "ilb-autoresearch: host-wide median ns/op shift +%.2f%% detected across suite; normalizing per-benchmark latency deltas (allocs/op and B/op remain strict)\n", shiftPct)
+			}
+		}
 	}
 
 	if failures := evaluateGates(cfg, rec, baseline); len(failures) > 0 {

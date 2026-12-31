@@ -353,6 +353,7 @@ func postDLQReplay(ctx context.Context, endpoint, subID, eventID, idemKey string
 		return 0, nil, withReplayHint(err, eventID, idemKey, generatedKey)
 	}
 	body, err := readBody(res)
+	_ = res.Body.Close()
 	if err != nil {
 		return 0, nil, withReplayHint(err, eventID, idemKey, generatedKey)
 	}

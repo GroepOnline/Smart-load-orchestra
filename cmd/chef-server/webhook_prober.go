@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"io"
 	"os"
 	"strings"
@@ -19,7 +20,7 @@ type dispatcherWebhookProber struct {
 }
 
 func (p *dispatcherWebhookProber) ProbeWebhook(ctx context.Context, sub domain.WebhookDestination, deliveryID string, payload []byte) (controlsvc.WebhookProbeResult, error) {
-	start := time.Now()
+	start := clock.Now()
 	res := p.dispatcher.Probe(ctx, webhook.Delivery{
 		ID:            deliveryID,
 		Revision:      sub.Revision,
@@ -80,11 +81,14 @@ func applyControlPlaneRuntime(handlers *planeHandlers, runtime *controlPlaneRunt
 	handlers.controlScopes = runtime.scopes
 	handlers.controlAudience = runtime.audience
 	handlers.controlService = runtime.service
+	handlers.controlBootstrapCheck = runtime.bootstrapCheck
 	handlers.controlMaintenanceInterval = runtime.maintenanceInterval
 	handlers.controlMaintenanceBatchSize = runtime.maintenanceBatch
-	handlers.scheduleTickInterval = runtime.scheduleTickInterval
-	handlers.scheduleTickBatchSize = runtime.scheduleTickBatch
-	handlers.scheduleLeaseWindow = runtime.scheduleLeaseWindow
+	handlers.schedule = scheduleWorkerConfig{
+		tickInterval: runtime.scheduleTickInterval,
+		tickBatch:    runtime.scheduleTickBatch,
+		leaseWindow:  runtime.scheduleLeaseWindow,
+	}
 	handlers.controlMaxPageLimit = runtime.maxPageLimit
 	if runtime.closer != nil {
 		handlers.closers = append(handlers.closers, runtime.closer)

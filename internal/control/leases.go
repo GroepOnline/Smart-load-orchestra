@@ -73,7 +73,7 @@ func (s *registrationLeaseService) AcquireWorkerLease(ctx context.Context, key, 
 	id, err := s.svc.deps.IDs.NewEntityID(domain.KindExclusiveLease)
 	if err != nil {
 		if releaseErr := s.svc.deps.Leases.Release(ctx, key, holderID, fence); releaseErr != nil {
-			return domain.ExclusiveLease{}, 0, fmt.Errorf("allocate worker lease entity id: %w; compensation release failed: %v", err, translateError(releaseErr))
+			return domain.ExclusiveLease{}, 0, fmt.Errorf("allocate worker lease entity id: %w; compensation release failed: %w", err, translateError(releaseErr))
 		}
 		return domain.ExclusiveLease{}, 0, fmt.Errorf("allocate worker lease entity id: %w", err)
 	}
@@ -88,7 +88,7 @@ func (s *registrationLeaseService) AcquireWorkerLease(ctx context.Context, key, 
 		func(v *domain.ExclusiveLease) *domain.Envelope { return &v.Envelope }, nil)
 	if err != nil {
 		if releaseErr := s.svc.deps.Leases.Release(ctx, key, holderID, fence); releaseErr != nil {
-			return domain.ExclusiveLease{}, 0, fmt.Errorf("persist worker lease entity: %w; compensation release failed: %v", err, translateError(releaseErr))
+			return domain.ExclusiveLease{}, 0, fmt.Errorf("persist worker lease entity: %w; compensation release failed: %w", err, translateError(releaseErr))
 		}
 		return domain.ExclusiveLease{}, 0, err
 	}

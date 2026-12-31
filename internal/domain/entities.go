@@ -379,6 +379,8 @@ type Attempt struct {
 	ExecutorDigest     *string       `json:"executor_digest,omitempty"`
 	State              AttemptState  `json:"state"`
 	OutcomeClass       *OutcomeClass `json:"outcome_class,omitempty"`
+	Traceparent        string        `json:"traceparent,omitempty"`
+	Tracestate         string        `json:"tracestate,omitempty"`
 }
 
 // TraceCandidate records one scored candidate in a DecisionTrace.
@@ -397,7 +399,12 @@ type DecisionTrace struct {
 	ToSystemID     *string          `json:"to_system_id"`   // required, nullable
 	Candidates     []TraceCandidate `json:"candidates"`
 	TierEscalation bool             `json:"tier_escalation"`
+	PolicyRole     string           `json:"policy_role,omitempty"`
+	PolicyDigest   string           `json:"policy_digest,omitempty"`
 	Impact         *TraceImpact     `json:"impact,omitempty"`
+	Traceparent    string           `json:"traceparent,omitempty"`
+	Tracestate     string           `json:"tracestate,omitempty"`
+	Scheduling     *TraceScheduling `json:"scheduling,omitempty"`
 }
 
 // TraceImpact records why impact-based execution selected a full run or

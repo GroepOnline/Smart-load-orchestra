@@ -3,10 +3,10 @@ package observability
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"log/slog"
 	"slices"
 	"strconv"
-	"time"
 )
 
 type datadogLogEntry struct {
@@ -19,13 +19,14 @@ type datadogLogEntry struct {
 	Timestamp  int64          `json:"timestamp"`
 	TraceID    string         `json:"dd.trace_id,omitempty"`
 	SpanID     string         `json:"dd.span_id,omitempty"`
+	RequestID  string         `json:"request_id,omitempty"`
 	Attributes map[string]any `json:"attributes,omitempty"`
 }
 
 func marshalDatadogLog(rec LogRecord, service, source, tags, hostname string) ([]byte, error) {
 	ts := rec.Time
 	if ts.IsZero() {
-		ts = time.Now().UTC()
+		ts = clock.NowUTC()
 	}
 	entry := datadogLogEntry{
 		DDSource:   source,
@@ -37,6 +38,7 @@ func marshalDatadogLog(rec LogRecord, service, source, tags, hostname string) ([
 		Timestamp:  ts.UnixMilli(),
 		TraceID:    rec.TraceID,
 		SpanID:     rec.SpanID,
+		RequestID:  rec.RequestID,
 		Attributes: rec.Attrs,
 	}
 	return json.Marshal([]datadogLogEntry{entry})
@@ -81,24 +83,37 @@ type otlpLogsPayload struct {
 	ResourceLogs []otlpResourceLogs `json:"resourceLogs"`
 }
 
-func marshalOTLPLog(rec LogRecord, serviceName, serviceVersion string) ([]byte, error) {
+func marshalOTLPLog(rec LogRecord, serviceName, serviceVersion, environment string) ([]byte, error) {
 	ts := rec.Time
 	if ts.IsZero() {
-		ts = time.Now().UTC()
+		ts = clock.NowUTC()
 	}
 	sevNum, sevText := otlpSeverityForLevel(rec.Level)
+	attrs := otlpAttrsFromMap(rec.Attrs)
+	if rec.RequestID != "" {
+		attrs = append(attrs, stringAttr("request_id", rec.RequestID))
+	}
+	if rec.TraceID != "" {
+		attrs = append(attrs, stringAttr("dd.trace_id", rec.TraceID))
+	}
+	if rec.SpanID != "" {
+		attrs = append(attrs, stringAttr("dd.span_id", rec.SpanID))
+	}
 	logRec := otlpLogRecord{
 		TimeUnixNano:   strconv.FormatInt(ts.UnixNano(), 10),
 		SeverityNumber: sevNum,
 		SeverityText:   sevText,
 		Body:           otlpAnyValue{StringValue: rec.Message},
-		Attributes:     otlpAttrsFromMap(rec.Attrs),
+		Attributes:     attrs,
 		TraceID:        rec.TraceID,
 		SpanID:         rec.SpanID,
 	}
 	resAttrs := []otlpAttribute{stringAttr("service.name", serviceName)}
 	if serviceVersion != "" {
 		resAttrs = append(resAttrs, stringAttr("service.version", serviceVersion))
+	}
+	if environment != "" {
+		resAttrs = append(resAttrs, stringAttr("deployment.environment.name", environment))
 	}
 	payload := otlpLogsPayload{ResourceLogs: []otlpResourceLogs{{
 		Resource:  otlpResource{Attributes: resAttrs},

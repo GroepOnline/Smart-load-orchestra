@@ -40,15 +40,25 @@ func probeLinuxSandboxInit() error {
 }
 
 func runLinuxSandboxInit() error {
-	cfgPath := os.Getenv(sandboxConfigEnvKey)
-	if cfgPath == "" {
+	rawCfgPath := strings.TrimSpace(os.Getenv(sandboxConfigEnvKey))
+	if rawCfgPath == "" {
 		return errors.New("missing sandbox config path")
 	}
-	raw, err := os.ReadFile(cfgPath)
+	cfgPath := filepath.Clean(rawCfgPath)
+	if !filepath.IsAbs(cfgPath) {
+		return errors.New("sandbox config path must be absolute")
+	}
+	cfgRoot, err := os.OpenRoot(filepath.Dir(cfgPath))
+	if err != nil {
+		return fmt.Errorf("open sandbox config dir: %w", err)
+	}
+	defer func() { _ = cfgRoot.Close() }()
+	cfgBase := filepath.Base(cfgPath)
+	raw, err := cfgRoot.ReadFile(cfgBase)
 	if err != nil {
 		return fmt.Errorf("read sandbox config: %w", err)
 	}
-	_ = os.Remove(cfgPath)
+	_ = cfgRoot.Remove(cfgBase)
 	var payload linuxSandboxPayload
 	if err := json.Unmarshal(raw, &payload); err != nil {
 		return fmt.Errorf("decode sandbox config: %w", err)
@@ -69,7 +79,7 @@ func runLinuxSandboxInit() error {
 	if err != nil {
 		return fmt.Errorf("resolve executable %q: %w", payload.Argv[0], err)
 	}
-	return syscall.Exec(binary, payload.Argv, env)
+	return syscall.Exec(binary, payload.Argv, env) //nolint:gosec // sandbox init executes the validated workload binary inside the isolated namespace
 }
 
 func setupLinuxMountNamespace(payload linuxSandboxPayload) error {
@@ -109,10 +119,14 @@ func createBindMountpoint(path string, isDir bool) error {
 	if isDir {
 		return os.MkdirAll(path, 0o700)
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	cleanPath := filepath.Clean(path)
+	if !filepath.IsAbs(cleanPath) {
+		return fmt.Errorf("bind mountpoint %q must be absolute", path)
+	}
+	if err := os.MkdirAll(filepath.Dir(cleanPath), 0o700); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(cleanPath, os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
@@ -215,7 +229,7 @@ func bindMountReadOnly(target string) error {
 	}
 	var st syscall.Statfs_t
 	remountFlags := uintptr(syscall.MS_BIND | syscall.MS_REMOUNT | syscall.MS_RDONLY | syscall.MS_REC)
-	if err := syscall.Statfs(target, &st); err == nil {
+	if err := syscall.Statfs(target, &st); err == nil && st.Flags >= 0 {
 		remountFlags |= preserveMountFlags(uint64(st.Flags))
 	}
 	if err := syscall.Mount("", target, "", remountFlags, ""); err != nil {

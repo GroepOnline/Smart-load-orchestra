@@ -7,13 +7,27 @@ import (
 	"sync"
 )
 
-func (d *Daemon) tryRegisterInFlight(attemptID string) bool {
+func (d *Daemon) tryRegisterInFlight(attemptID string) (<-chan struct{}, bool) {
 	d.inFlightMu.Lock()
 	defer d.inFlightMu.Unlock()
 	if _, exists := d.inFlight[attemptID]; exists {
+		return nil, false
+	}
+	entry := &inFlightAttempt{
+		cancelCh: make(chan struct{}),
+	}
+	d.inFlight[attemptID] = entry
+	return entry.cancelCh, true
+}
+
+func (d *Daemon) signalInFlightCancel(attemptID string) bool {
+	d.inFlightMu.Lock()
+	entry, exists := d.inFlight[attemptID]
+	d.inFlightMu.Unlock()
+	if !exists || entry == nil {
 		return false
 	}
-	d.inFlight[attemptID] = struct{}{}
+	entry.cancel()
 	return true
 }
 
@@ -43,12 +57,12 @@ func (d *Daemon) fatalError() error {
 	return d.fatalErr
 }
 
-func (d *Daemon) runWorkerSlot(attemptCtx context.Context, cancelWait context.CancelFunc, sem chan struct{}, wg *sync.WaitGroup, attemptID string) {
+func (d *Daemon) runWorkerSlot(attemptCtx context.Context, cancelWait context.CancelFunc, sem chan struct{}, wg *sync.WaitGroup, attemptID string, cancelCh <-chan struct{}) {
 	defer func() {
 		d.releaseSlot(sem, attemptID)
 		wg.Done()
 	}()
-	if err := d.executeAttempt(attemptCtx, attemptID); err != nil {
+	if err := d.executeAttempt(attemptCtx, attemptID, cancelCh); err != nil {
 		d.recordFatalErr(err)
 		if cancelWait != nil {
 			cancelWait()
@@ -56,7 +70,7 @@ func (d *Daemon) runWorkerSlot(attemptCtx context.Context, cancelWait context.Ca
 	}
 }
 
-func (d *Daemon) buildAttemptRunner() (*AttemptRunner, error) {
+func (d *Daemon) buildAttemptRunner(cancelCh <-chan struct{}) (*AttemptRunner, error) {
 	fence, err := NewSelfFence(d.cfg.Runner.Policy, d.cfg.Clock, d.onFence)
 	if err != nil {
 		return nil, fmt.Errorf("runtime: self fence: %w", err)
@@ -68,6 +82,7 @@ func (d *Daemon) buildAttemptRunner() (*AttemptRunner, error) {
 	attemptCfg := d.cfg.Runner
 	attemptCfg.AvailableSlots = 0
 	attemptCfg.DisableHeartbeats = true
+	attemptCfg.ExternalCancel = cancelCh
 	if attemptCfg.Clock == nil {
 		attemptCfg.Clock = d.cfg.Clock
 	}
@@ -84,8 +99,8 @@ func (d *Daemon) buildAttemptRunner() (*AttemptRunner, error) {
 	return NewAttemptRunner(d.node, attemptCfg, fence, logbuf)
 }
 
-func (d *Daemon) executeAttempt(attemptCtx context.Context, attemptID string) error {
-	runner, err := d.buildAttemptRunner()
+func (d *Daemon) executeAttempt(attemptCtx context.Context, attemptID string, cancelCh <-chan struct{}) error {
+	runner, err := d.buildAttemptRunner(cancelCh)
 	if err != nil {
 		return err
 	}

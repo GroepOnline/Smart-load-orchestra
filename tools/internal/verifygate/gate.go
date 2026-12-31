@@ -3,12 +3,12 @@ package verifygate
 import (
 	"errors"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 )
 
 // Run executes a verify-gate subcommand and returns an exit code.
@@ -162,7 +162,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := WriteVerifyReceipt(rdir, treeSHA, headSHA, branch, checks, time.Now()); err != nil {
+	if err := WriteVerifyReceipt(rdir, treeSHA, headSHA, branch, checks, clock.Now()); err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintf(stdout, "OK: wrote tree-bound verification receipt %s/verify.receipt (tree=%s)\n", rdir, treeSHA)
@@ -314,7 +314,7 @@ func cmdWriteReview(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := WriteReviewReceipt(rdir, targetTree, headSHA, reviewer, verdict, summary, time.Now()); err != nil {
+	if err := WriteReviewReceipt(rdir, targetTree, headSHA, reviewer, verdict, summary, clock.Now()); err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintf(stdout, "OK: wrote tree-bound review receipt %s/review.receipt (tree=%s reviewer=%s)\n", rdir, targetTree, reviewer)
@@ -327,11 +327,13 @@ func parseWriteReviewArgs(args []string) (string, string, string, string, error)
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--reviewer", "--verdict", "--summary", "--tree":
+			flag := args[i]
 			if i+1 >= len(args) {
-				return "", "", "", "", fmt.Errorf("%s requires a value", args[i])
+				return "", "", "", "", fmt.Errorf("%s requires a value", flag)
 			}
-			val := args[i+1]
-			switch args[i] {
+			i++
+			val := args[i] //nolint:gosec // slice index bounds checked on preceding line
+			switch flag {
 			case "--reviewer":
 				reviewer = val
 			case "--verdict":
@@ -341,7 +343,6 @@ func parseWriteReviewArgs(args []string) (string, string, string, string, error)
 			case "--tree":
 				targetTree = val
 			}
-			i++
 		default:
 			return "", "", "", "", fmt.Errorf("unknown option for write-review: %s", args[i])
 		}
@@ -384,8 +385,8 @@ func resolveTargetTree(root string, args []string) (string, error) {
 		if i+1 >= len(args) {
 			return "", errors.New("--tree requires a value")
 		}
-		targetTree = args[i+1]
 		i++
+		targetTree = args[i] //nolint:gosec // slice index bounds checked on preceding line
 	}
 	if targetTree == "" {
 		var err error

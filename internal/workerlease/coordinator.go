@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"log/slog"
 	"os"
 	"strings"
@@ -27,6 +28,10 @@ const (
 	KeySnapshotPush = "worker:snapshot:push"
 	// KeyControlRetention coordinates singleton leadership for periodic Valkey retention sweeping.
 	KeyControlRetention = "worker:control:retention"
+	// KeyControlBacklog coordinates singleton leadership for the event-driven pool backlog dispatcher.
+	KeyControlBacklog = "worker:control:backlog"
+	// KeyControlILBWatchdog coordinates singleton leadership for ILB SLO auto-rollback evaluation.
+	KeyControlILBWatchdog = "worker:control:ilb_watchdog"
 )
 
 // LeaseStore is the minimal Valkey exclusive-lease surface needed for worker
@@ -48,7 +53,7 @@ type Config struct {
 
 type utcClock struct{}
 
-func (utcClock) Now() time.Time { return time.Now().UTC() }
+func (utcClock) Now() time.Time { return clock.NowUTC() }
 
 // NewHolderID generates a process-unique holder identifier prefixed with prefix.
 func NewHolderID(prefix string) string {
@@ -229,4 +234,46 @@ func isLeaseLost(err error) bool {
 		errors.Is(err, redisstore.ErrNotHolder) ||
 		errors.Is(err, redisstore.ErrLeaseHeld) ||
 		errors.Is(err, domain.ErrLeaseExpired)
+}
+
+// RunEventLoop executes pass immediately and then on every wakeCh signal or
+// fallbackInterval tick until ctx is cancelled.
+func RunEventLoop(ctx context.Context, fallbackInterval time.Duration, wakeCh <-chan struct{}, pass func(context.Context)) {
+	if ctx.Err() != nil {
+		return
+	}
+	pass(ctx)
+	ticker := time.NewTicker(fallbackInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-wakeCh:
+			if ctx.Err() != nil {
+				return
+			}
+			pass(ctx)
+		case <-ticker.C:
+			if ctx.Err() != nil {
+				return
+			}
+			pass(ctx)
+		}
+	}
+}
+
+// RunEventLoop runs pass under leader election on every wakeCh signal or
+// fallbackInterval tick and releases the lease on exit.
+func (c *Coordinator) RunEventLoop(ctx context.Context, fallbackInterval time.Duration, wakeCh <-chan struct{}, pass func(context.Context)) {
+	defer func() {
+		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+		if err := c.Release(releaseCtx); err != nil && c.cfg.Logger != nil {
+			c.cfg.Logger.Warn("worker lease release failed", "lease_key", c.cfg.Key, "error", err)
+		}
+	}()
+	RunEventLoop(ctx, fallbackInterval, wakeCh, func(callCtx context.Context) {
+		c.RunIfLeader(callCtx, pass)
+	})
 }

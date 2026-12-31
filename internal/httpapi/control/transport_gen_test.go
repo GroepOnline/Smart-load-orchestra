@@ -5961,6 +5961,15 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !DecisionTraceImpactReuseDecisionSupersedeQueued.Valid() {
 		t.Errorf("DecisionTraceImpactReuseDecisionSupersedeQueued should be valid")
 	}
+	if DecisionTracePolicyRole("m0-invalid").Valid() {
+		t.Errorf("invalid DecisionTracePolicyRole should be rejected")
+	}
+	if !DecisionTracePolicyRoleActive.Valid() {
+		t.Errorf("DecisionTracePolicyRoleActive should be valid")
+	}
+	if !DecisionTracePolicyRoleCanary.Valid() {
+		t.Errorf("DecisionTracePolicyRoleCanary should be valid")
+	}
 	if DecisionTraceSchemaVersion("m0-invalid").Valid() {
 		t.Errorf("invalid DecisionTraceSchemaVersion should be rejected")
 	}
@@ -6351,14 +6360,14 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if PlatformPolicyDispatchMode("m0-invalid").Valid() {
 		t.Errorf("invalid PlatformPolicyDispatchMode should be rejected")
 	}
-	if !Canary.Valid() {
-		t.Errorf("Canary should be valid")
+	if !PlatformPolicyDispatchModeCanary.Valid() {
+		t.Errorf("PlatformPolicyDispatchModeCanary should be valid")
 	}
-	if !Live.Valid() {
-		t.Errorf("Live should be valid")
+	if !PlatformPolicyDispatchModeLive.Valid() {
+		t.Errorf("PlatformPolicyDispatchModeLive should be valid")
 	}
-	if !Shadow.Valid() {
-		t.Errorf("Shadow should be valid")
+	if !PlatformPolicyDispatchModeShadow.Valid() {
+		t.Errorf("PlatformPolicyDispatchModeShadow should be valid")
 	}
 	if PlatformPolicySchemaVersion("m0-invalid").Valid() {
 		t.Errorf("invalid PlatformPolicySchemaVersion should be rejected")
