@@ -220,33 +220,16 @@ func decodeCanonicalJSONObjectBody(dec *json.Decoder, depth int, insideDetail bo
 	seen := make(map[string]struct{})
 	out := make(map[string]any)
 	for dec.More() {
-		keyTok, err := dec.Token()
-		if err != nil {
-			return nil, "invalid json payload"
-		}
-		key, ok := keyTok.(string)
-		if !ok {
-			return nil, "invalid json payload"
-		}
-		if insideDetail {
-			if errMsg := checkIngestObjectKey(key, seen); errMsg != "" {
-				return nil, errMsg
-			}
-		} else {
-			folded := strings.ToLower(key)
-			if _, dup := seen[folded]; dup {
-				return nil, "duplicate or case-colliding json key"
-			}
-			seen[folded] = struct{}{}
+		key, errMsg := decodeCanonicalJSONObjectKey(dec, seen, insideDetail)
+		if errMsg != "" {
+			return nil, errMsg
 		}
 		val, errMsg := decodeCanonicalJSONValue(dec, depth, insideDetail)
 		if errMsg != "" {
 			return nil, errMsg
 		}
-		if insideDetail && depth == 1 && key == "tenant_id" && val != nil {
-			if _, ok := val.(string); !ok {
-				return nil, "invalid event detail tenant_id"
-			}
+		if errMsg := validateDetailEntryValue(key, val, depth, insideDetail); errMsg != "" {
+			return nil, errMsg
 		}
 		out[key] = val
 	}
@@ -258,6 +241,39 @@ func decodeCanonicalJSONObjectBody(dec *json.Decoder, depth int, insideDetail bo
 		return nil, "invalid json payload"
 	}
 	return out, ""
+}
+
+func decodeCanonicalJSONObjectKey(dec *json.Decoder, seen map[string]struct{}, insideDetail bool) (string, string) {
+	keyTok, err := dec.Token()
+	if err != nil {
+		return "", "invalid json payload"
+	}
+	key, ok := keyTok.(string)
+	if !ok {
+		return "", "invalid json payload"
+	}
+	if insideDetail {
+		if errMsg := checkIngestObjectKey(key, seen); errMsg != "" {
+			return "", errMsg
+		}
+		return key, ""
+	}
+	folded := strings.ToLower(key)
+	if _, dup := seen[folded]; dup {
+		return "", "duplicate or case-colliding json key"
+	}
+	seen[folded] = struct{}{}
+	return key, ""
+}
+
+func validateDetailEntryValue(key string, val any, depth int, insideDetail bool) string {
+	if !insideDetail || depth != 1 || key != "tenant_id" || val == nil {
+		return ""
+	}
+	if _, ok := val.(string); !ok {
+		return "invalid event detail tenant_id"
+	}
+	return ""
 }
 
 func decodeCanonicalJSONArrayBody(dec *json.Decoder, depth int, insideDetail bool) ([]any, string) {
