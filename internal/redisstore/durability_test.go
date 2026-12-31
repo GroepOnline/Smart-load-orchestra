@@ -3,7 +3,6 @@ package redisstore
 import (
 	"context"
 	"errors"
-	"net"
 	"slices"
 	"strings"
 	"sync"
@@ -535,21 +534,17 @@ func TestClusterPinRunRecoversFromTransientAndDeadNodeErrors(t *testing.T) {
 	}
 
 	t.Run("dead node dial error", func(t *testing.T) {
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		deadAddr := ln.Addr().String()
-		_ = ln.Close()
-
 		newSrv := newFakeServer(t)
 		clock := newTestClock()
 		seedEnv := &env{fake: newSrv, clock: clock}
 		seedEnv.seedSystem(t, "p1", "s1", "online")
 		seedEnv.seedAttempt(t, "p1", "a1", "offered", "cd")
 
+		// Port 0 cannot be bound by any listener, so dialing 127.0.0.1:0
+		// always returns a real TCP dial error and can never collide with
+		// newFakeServer(t) or concurrent tests via ephemeral port reuse.
 		deadClient := redis.NewClient(&redis.Options{
-			Addr:        deadAddr,
+			Addr:        "127.0.0.1:0",
 			MaxRetries:  -1,
 			DialTimeout: 200 * time.Millisecond,
 		})

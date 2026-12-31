@@ -21,7 +21,7 @@
     "internal/insight/workflow_contract_test.go": 1071,
     "internal/nodeapi/credentials_test.go": 1303,
     "internal/nodeapi/http_test.go": 801,
-    "internal/redisstore/durability_test.go": 926,
+    "internal/redisstore/durability_test.go": 921,
     "internal/redisstore/job_indexes_test.go": 1239,
     "internal/redisstore/pool_indexes_test.go": 827,
     "internal/redisstore/scripts_test.go": 980,
