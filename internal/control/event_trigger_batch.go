@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
@@ -117,7 +118,7 @@ func (s *eventTriggerService) prefetchJobsForInternalEvents(ctx context.Context,
 	seen := make(map[string]struct{}, len(events))
 	ids := make([]string, 0, len(events))
 	for _, ev := range events {
-		if !isTriggerableInternalEvent(ev.Type) {
+		if ev.Provenance != domain.EventProvenanceInternal || !isTriggerableInternalEvent(ev.Type) {
 			continue
 		}
 		jobID, _ := ev.Data["job_id"].(string)
@@ -371,34 +372,27 @@ func (s *eventTriggerService) evaluateInternalEventWithPrefetch(
 	prefetched *prefetchedJobBatch,
 	prefetchedHopDepths map[string]int,
 ) (TriggerEvalResult, error) {
-	if ev.ID == "" || ev.Type == "" {
+	if ev.ID == "" || ev.Type == "" || ev.Provenance != domain.EventProvenanceInternal || !isTriggerableInternalEvent(ev.Type) {
 		return TriggerEvalResult{}, nil
 	}
 	jobID, _ := ev.Data["job_id"].(string)
-	tenantID, _ := ev.Data["tenant_id"].(string)
+	tenantID, tenantValid := extractOptionalEventTenantID(ev.Data)
+	if !tenantValid {
+		return TriggerEvalResult{}, nil
+	}
 	hopDepth := 0
 	var additionalTypes []string
 	if jobID != "" && domain.ValidateEntityID(domain.KindJob, jobID) == nil {
-		var job *domain.Job
-		if prefetched != nil {
-			if decodeErr, failed := prefetched.decodeErrs[jobID]; failed {
-				return TriggerEvalResult{}, decodeErr
-			}
-			if cached, ok := prefetched.jobs[jobID]; ok {
-				job = cached
-			}
-		} else {
-			loaded, err := s.loadJobsBatchMap(ctx, []string{jobID})
-			if err != nil {
-				return TriggerEvalResult{}, err
-			}
-			if decodeErr, failed := loaded.decodeErrs[jobID]; failed {
-				return TriggerEvalResult{}, decodeErr
-			}
-			job = loaded.jobs[jobID]
+		job, err := s.resolvePrefetchedJob(ctx, jobID, prefetched)
+		if err != nil {
+			return TriggerEvalResult{}, err
 		}
 		if job != nil {
-			tenantID = job.TenantID
+			jobTenantID := strings.TrimSpace(job.TenantID)
+			if tenantID != "" && tenantID != jobTenantID {
+				return TriggerEvalResult{}, nil
+			}
+			tenantID = jobTenantID
 			if prefetchedHopDepths != nil {
 				hopDepth = prefetchedHopDepths[job.ID]
 			} else {
@@ -419,4 +413,40 @@ func (s *eventTriggerService) evaluateInternalEventWithPrefetch(
 		HopDepth:        hopDepth,
 	}
 	return s.EvaluateEventTriggers(ctx, input)
+}
+
+func extractOptionalEventTenantID(data map[string]any) (string, bool) {
+	if len(data) == 0 {
+		return "", true
+	}
+	raw, exists := data["tenant_id"]
+	if !exists || raw == nil {
+		return "", true
+	}
+	s, ok := raw.(string)
+	if !ok {
+		return "", false
+	}
+	return strings.TrimSpace(s), true
+}
+
+func (s *eventTriggerService) resolvePrefetchedJob(
+	ctx context.Context,
+	jobID string,
+	prefetched *prefetchedJobBatch,
+) (*domain.Job, error) {
+	if prefetched != nil {
+		if decodeErr, failed := prefetched.decodeErrs[jobID]; failed {
+			return nil, decodeErr
+		}
+		return prefetched.jobs[jobID], nil
+	}
+	loaded, err := s.loadJobsBatchMap(ctx, []string{jobID})
+	if err != nil {
+		return nil, err
+	}
+	if decodeErr, failed := loaded.decodeErrs[jobID]; failed {
+		return nil, decodeErr
+	}
+	return loaded.jobs[jobID], nil
 }

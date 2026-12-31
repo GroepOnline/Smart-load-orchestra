@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "88078bd1f7615a8ca138071ce94d1944719d63cb",
-  "base_tree_sha": "47ac74491c8a30b3afad0acd5649504a66f35ec9",
-  "diff_digest_sha256": "94163a76d835d21439eb36a60dbbb996056d2107699d66e07ae4b7fa1d2bc2a5",
+  "base_sha": "9d1c06328642ebf62524f08fa0b63fdd4b91fd96",
+  "base_tree_sha": "69fa721684e4b3e1db3dd958070b75cc6f88323e",
+  "diff_digest_sha256": "7bbe43b6bc9796e2108b0e13d084f91701593aa474fc19db410ea0b4bca743ca",
   "checks": [
     "verify-gate"
   ],
@@ -130,7 +130,7 @@
     {
       "path": "internal/mcpadapter/tools_webhooks_crud.gen.go",
       "status": "A",
-      "sha256": "e1b3f44b23e5b09da2a86baa316f199490b0155cdd8b81da0fd8865147fa52c2"
+      "sha256": "647331a9692059528c8721c5e03e4adb45d989789485f7ffebf2765af2d88f89"
     },
     {
       "path": "tools/cmd/slo-tool/cmd_surface.go",
@@ -203,7 +203,7 @@
     },
     {
       "path": "internal/mcpadapter/tools_webhooks_crud.gen.go",
-      "sha256": "e1b3f44b23e5b09da2a86baa316f199490b0155cdd8b81da0fd8865147fa52c2"
+      "sha256": "647331a9692059528c8721c5e03e4adb45d989789485f7ffebf2765af2d88f89"
     }
   ]
 }

@@ -13,6 +13,12 @@ const (
 	// MaxWebhookHeadersBytes bounds the combined header name and value bytes
 	// permitted on a WebhookDestination.
 	MaxWebhookHeadersBytes = 8192
+	// MaxWebhookConnectorTargetEntries bounds connector target map entries.
+	MaxWebhookConnectorTargetEntries = 16
+	// MaxWebhookConnectorFieldMapEntries bounds connector field_map entries.
+	MaxWebhookConnectorFieldMapEntries = 32
+	// MaxWebhookConnectorTemplateBytes bounds serialized connector target/field_map bytes.
+	MaxWebhookConnectorTemplateBytes = 4096
 )
 
 var reservedWebhookHeaders = map[string]struct{}{
@@ -184,6 +190,66 @@ func isHTTPHeaderToken(s string) bool {
 		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
 		isSymbol := strings.IndexByte("!#$%&'*+-.^_`|~", c) >= 0
 		if !isAlphaNum && !isSymbol {
+			return false
+		}
+	}
+	return true
+}
+
+func validateWebhookConnector(kind EntityKind, c *WebhookConnectorTemplate) error {
+	if c == nil {
+		return nil
+	}
+	switch c.Kind {
+	case WebhookConnectorKindGeneric, WebhookConnectorKindLinear, WebhookConnectorKindComposio:
+	default:
+		return invalid(kind, "connector.kind", fmt.Sprintf("invalid value %q", c.Kind))
+	}
+	if c.Kind != WebhookConnectorKindGeneric && strings.TrimSpace(c.Action) == "" {
+		return invalid(kind, "connector.action", "must be non-empty for linear and composio connectors")
+	}
+	if c.Action != "" {
+		if len(c.Action) > 128 || !isConnectorActionSlug(c.Action) {
+			return invalid(kind, "connector.action", fmt.Sprintf("invalid action identifier %q", c.Action))
+		}
+	}
+	if c.DedupeKey != "" {
+		if len(c.DedupeKey) > 256 || strings.ContainsAny(c.DedupeKey, "\r\n\x00") {
+			return invalid(kind, "connector.dedupe_key", "must be at most 256 bytes without CR, LF, or NUL")
+		}
+	}
+	if err := validateConnectorMap(kind, "connector.target", c.Target, MaxWebhookConnectorTargetEntries); err != nil {
+		return err
+	}
+	return validateConnectorMap(kind, "connector.field_map", c.FieldMap, MaxWebhookConnectorFieldMapEntries)
+}
+
+func validateConnectorMap(kind EntityKind, field string, m map[string]string, maxEntries int) error {
+	if len(m) > maxEntries {
+		return invalid(kind, field, fmt.Sprintf("must not exceed %d entries", maxEntries))
+	}
+	totalBytes := 0
+	for k, v := range m {
+		if k == "" || len(k) > 128 || !isConnectorActionSlug(k) {
+			return invalid(kind, field, fmt.Sprintf("invalid key %q", k))
+		}
+		if strings.ContainsAny(v, "\r\n\x00") {
+			return invalid(kind, field, fmt.Sprintf("value for %q must not contain CR, LF, or NUL", k))
+		}
+		totalBytes += len(k) + len(v)
+	}
+	if totalBytes > MaxWebhookConnectorTemplateBytes {
+		return invalid(kind, field, fmt.Sprintf("total size must not exceed %d bytes", MaxWebhookConnectorTemplateBytes))
+	}
+	return nil
+}
+
+func isConnectorActionSlug(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		isAllowed := c == '_' || c == '-' || c == '.' || c == ':' || c == '/'
+		if !isAlphaNum && !isAllowed {
 			return false
 		}
 	}
