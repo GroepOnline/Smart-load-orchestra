@@ -30,7 +30,7 @@ type SelfFence struct {
 	onFence func(FenceEvent)
 
 	mu          sync.Mutex
-	timer       *time.Timer
+	timer       runtimeTimer
 	gen         uint64
 	armed       bool
 	leaseExp    time.Time
@@ -98,7 +98,7 @@ func (w *SelfFence) Arm(leaseExpiresAtUnixMs int64) <-chan struct{} {
 	if w.timer != nil {
 		w.timer.Stop()
 	}
-	w.timer = time.AfterFunc(fenceIn, func() { w.fire(gen) })
+	w.timer = afterFunc(w.clock, fenceIn, func() { w.fire(gen) })
 	epoch := w.fenced
 	w.mu.Unlock()
 	return epoch
@@ -129,7 +129,7 @@ func (w *SelfFence) Rearm(expectedEpoch <-chan struct{}, leaseExpiresAtUnixMs in
 	if w.timer != nil {
 		w.timer.Stop()
 	}
-	w.timer = time.AfterFunc(fenceIn, func() { w.fire(gen) })
+	w.timer = afterFunc(w.clock, fenceIn, func() { w.fire(gen) })
 	epoch := w.fenced
 	w.mu.Unlock()
 	return epoch, true
