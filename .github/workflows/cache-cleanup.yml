@@ -13,9 +13,7 @@ on:
         default: '6'
         type: string
 
-permissions:
-  actions: write
-  contents: read
+permissions: {}
 
 concurrency:
   group: actions-cache-cleanup-${{ github.event.pull_request.number || 'scheduled' }}
@@ -23,9 +21,13 @@ concurrency:
 
 jobs:
   cleanup-pr-caches:
-    if: github.event_name == 'pull_request'
+    name: Delete closed PR caches
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      # Required to list and delete Actions caches for the closed pull request.
+      actions: write
     steps:
       - name: Delete caches for closed PR
         env:
@@ -34,19 +36,32 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
+          failed=0
           for ref in "refs/pull/${PR_NUMBER}/merge" "refs/pull/${PR_NUMBER}/head"; do
             echo "Checking caches for ${ref}..."
-            ids=$(gh api --paginate "repos/${REPO}/actions/caches?ref=${ref}&per_page=100" --jq '.actions_caches[].id' || true)
+            ids=$(gh api --paginate "repos/${REPO}/actions/caches?ref=${ref}&per_page=100" --jq '.actions_caches[].id')
             for id in $ids; do
               echo "Deleting cache ${id} (${ref})"
-              gh api --method DELETE "repos/${REPO}/actions/caches/${id}" >/dev/null || true
+              if ! err=$(gh api --method DELETE "repos/${REPO}/actions/caches/${id}" 2>&1 >/dev/null); then
+                if printf '%s' "$err" | grep -q '404'; then
+                  echo "Cache ${id} already absent (404)"
+                else
+                  echo "ERROR: failed to delete cache ${id}: ${err}" >&2
+                  failed=1
+                fi
+              fi
             done
           done
+          exit "$failed"
 
   prune-stale-caches:
+    name: Prune stale and over-cap caches
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      # Required to list and delete stale or over-ceiling Actions caches.
+      actions: write
     steps:
       - name: Prune stale PR caches and enforce cache ceiling
         env:
@@ -55,68 +70,91 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           MAX_GB: ${{ inputs.max_gb || '6' }}
         run: |
-          python3 - <<'PY'
-          import json, os, re, subprocess
-          from collections import defaultdict
-          from datetime import datetime, timezone, timedelta
+          set -euo pipefail
+          if ! [[ "${MAX_GB}" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+            echo "ERROR: MAX_GB must be a non-negative number, got '${MAX_GB}'" >&2
+            exit 1
+          fi
+          max_bytes=$(awk -v gb="${MAX_GB}" 'BEGIN { printf "%.0f", gb * 1073741824 }')
+          cutoff=$(date -u -d '24 hours ago' '+%Y-%m-%dT%H:%M:%SZ')
+          default_ref="refs/heads/${DEFAULT_BRANCH}"
 
-          repo = os.environ["REPO"]
-          default_ref = f"refs/heads/{os.environ['DEFAULT_BRANCH']}"
-          max_bytes = int(float(os.environ.get("MAX_GB", "6")) * (1024 ** 3))
-          cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
+          caches_json=$(gh api --paginate --slurp "repos/${REPO}/actions/caches?per_page=100" | jq '[.[].actions_caches[]?]')
+          total_count=$(printf '%s' "$caches_json" | jq 'length')
+          total_bytes=$(printf '%s' "$caches_json" | jq 'map(.size_in_bytes // 0) | add // 0')
+          echo "Found ${total_count} caches (${total_bytes} bytes) on ${REPO}"
 
-          raw = subprocess.check_output(
-              ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/actions/caches?per_page=100"],
-              text=True,
-          )
-          pages = json.loads(raw)
-          caches = [c for page in pages for c in page.get("actions_caches", [])]
-          total_bytes = sum(c.get("size_in_bytes", 0) for c in caches)
-          print(f"Found {len(caches)} caches ({total_bytes / (1024**3):.2f} GB) on {repo}")
+          delete_cache() {
+            local cid="$1"
+            local reason="$2"
+            echo "Deleting ${cid} (${reason})"
+            local err
+            if ! err=$(gh api --method DELETE "repos/${REPO}/actions/caches/${cid}" 2>&1 >/dev/null); then
+              if printf '%s' "$err" | grep -q '404'; then
+                echo "Cache ${cid} already absent (404)"
+                return 0
+              fi
+              echo "ERROR: failed to delete cache ${cid}: ${err}" >&2
+              return 1
+            fi
+          }
 
-          def delete_cache(cid, reason):
-              print(f"Deleting {cid} ({reason})")
-              subprocess.run(
-                  ["gh", "api", "--method", "DELETE", f"repos/{repo}/actions/caches/{cid}"],
-                  check=False,
-                  stdout=subprocess.DEVNULL,
-              )
+          failed=0
 
-          def key_family(key: str) -> str:
-              k = re.sub(r"-[0-9a-f]{7,}", "", key)
-              k = re.sub(r"-\d{6,}(-\d+)?$", "", k)
-              return k
+          # 1. Delete stale PR caches (>24h since last access)
+          stale_ids=$(printf '%s' "$caches_json" | jq -r --arg cutoff "$cutoff" '
+            .[]
+            | select((.ref // "") | startswith("refs/pull/"))
+            | select(((.last_accessed_at // .created_at // "") < $cutoff))
+            | .id
+          ')
+          deleted_ids="[]"
+          for cid in $stale_ids; do
+            if delete_cache "$cid" "stale PR >24h"; then
+              deleted_ids=$(printf '%s' "$deleted_ids" | jq --argjson id "$cid" '. + [$id]')
+            else
+              failed=1
+            fi
+          done
 
-          kept = []
-          for c in caches:
-              ref = c.get("ref") or ""
-              ts = datetime.fromisoformat((c.get("last_accessed_at") or c.get("created_at")).replace("Z", "+00:00"))
-              if ref.startswith("refs/pull/") and ts < cutoff:
-                  delete_cache(c["id"], f"stale PR {ref}")
-              else:
-                  kept.append(c)
+          # 2. Deduplicate default-branch caches per key family (keep newest by created_at)
+          kept_json=$(printf '%s' "$caches_json" | jq --argjson del "$deleted_ids" '[.[] | select(.id as $id | ($del | index($id)) | not)]')
+          dup_ids=$(printf '%s' "$kept_json" | jq -r --arg dref "$default_ref" '
+            [ .[] | select((.ref // "") == $dref)
+              | . + { fam: ((.key // "") | gsub("-[0-9a-f]{7,}"; "") | gsub("-[0-9]{6,}(-[0-9]+)?$"; "")) }
+            ]
+            | group_by(.fam)
+            | map(sort_by(.created_at // "") | reverse | .[1:][])
+            | .[].id
+          ')
+          for cid in $dup_ids; do
+            if delete_cache "$cid" "superseded default-branch family"; then
+              deleted_ids=$(printf '%s' "$deleted_ids" | jq --argjson id "$cid" '. + [$id]')
+            else
+              failed=1
+            fi
+          done
 
-          # Deduplicate default-branch caches per key family (keep newest 1)
-          primary = [c for c in kept if c.get("ref") == default_ref]
-          others = [c for c in kept if c.get("ref") != default_ref]
-          by_fam = defaultdict(list)
-          for c in primary:
-              by_fam[key_family(c.get("key", ""))].append(c)
+          # 3. Enforce ceiling by evicting least-recently-accessed surviving caches
+          survivors=$(printf '%s' "$caches_json" | jq --argjson del "$deleted_ids" '
+            [.[] | select(.id as $id | ($del | index($id)) | not)]
+            | sort_by([(.last_accessed_at // .created_at // ""), (.created_at // "")])
+          ')
+          cur_bytes=$(printf '%s' "$survivors" | jq 'map(.size_in_bytes // 0) | add // 0')
+          rem_count=$(printf '%s' "$survivors" | jq 'length')
 
-          survivors = list(others)
-          for fam, items in by_fam.items():
-              items.sort(key=lambda x: (x.get("last_accessed_at", ""), x.get("created_at", "")), reverse=True)
-              survivors.append(items[0])
-              for old in items[1:]:
-                  delete_cache(old["id"], f"superseded {fam}")
+          while IFS=$'\t' read -r cid size; do
+            [ -n "$cid" ] || continue
+            if [ "$cur_bytes" -le "$max_bytes" ]; then
+              break
+            fi
+            if delete_cache "$cid" "over ${MAX_GB} GB cap"; then
+              cur_bytes=$((cur_bytes - size))
+              rem_count=$((rem_count - 1))
+            else
+              failed=1
+            fi
+          done < <(printf '%s' "$survivors" | jq -r '.[] | "\(.id)\t\(.size_in_bytes // 0)"')
 
-          # Enforce ceiling by evicting least-recently-accessed caches
-          survivors.sort(key=lambda x: (x.get("last_accessed_at", ""), x.get("created_at", "")))
-          cur_bytes = sum(c.get("size_in_bytes", 0) for c in survivors)
-          while survivors and cur_bytes > max_bytes:
-              victim = survivors.pop(0)
-              cur_bytes -= victim.get("size_in_bytes", 0)
-              delete_cache(victim["id"], f"over {max_bytes / (1024**3):.1f} GB cap")
-
-          print(f"Remaining: {len(survivors)} caches ({cur_bytes / (1024**3):.2f} GB)")
-          PY
+          echo "Remaining: ${rem_count} caches (${cur_bytes} bytes)"
+          exit "$failed"
