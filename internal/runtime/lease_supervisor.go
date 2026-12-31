@@ -83,7 +83,7 @@ func (s *attemptLeaseSupervisor) run(fenceEpoch <-chan struct{}) {
 	}
 
 	interval := msDuration(s.runner.cfg.Policy.HeartbeatIntervalMs)
-	ticker := time.NewTicker(interval)
+	ticker := newTicker(runnerClock(s.runner), interval)
 	defer ticker.Stop()
 
 	var logOffset int64
@@ -100,7 +100,7 @@ func (s *attemptLeaseSupervisor) run(fenceEpoch <-chan struct{}) {
 		case <-extCancel:
 			s.markCancelRequested(fenceEpoch)
 			extCancel = nil
-		case <-ticker.C:
+		case <-ticker.Chan():
 			nextEpoch, nextOffset, fenced, cancelRequested := s.runner.tickLease(s.loopCtx, s.attemptID, s.fenceToken, s.hb, fenceEpoch, logOffset)
 			fenceEpoch = nextEpoch
 			logOffset = nextOffset
