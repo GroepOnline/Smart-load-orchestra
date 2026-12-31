@@ -117,12 +117,16 @@ func TestReleaseSDKsWorkflowSupportsTagsCachingAndNpmCI(t *testing.T) {
 		steps := jobSteps(t, job)
 		checkout := findStepByUsesPrefix(t, steps, "actions/checkout@")
 		checkoutWith, _ := checkout["with"].(map[string]any)
-		if checkoutWith["ref"] != "${{ inputs.source_sha }}" {
-			t.Errorf("release-sdks.yml %s checkout ref=%#v, want ${{ inputs.source_sha }}", jobID, checkoutWith["ref"])
+		if checkoutWith["ref"] != "${{ github.sha }}" {
+			t.Errorf("release-sdks.yml %s checkout ref=%#v, want ${{ github.sha }}", jobID, checkoutWith["ref"])
 		}
 		setupNode := findStepByUsesPrefix(t, steps, "actions/setup-node@")
 		nodeWith, _ := setupNode["with"].(map[string]any)
-		if nodeWith["cache"] != "npm" || nodeWith["cache-dependency-path"] != "packages/orchestra-sdk/package-lock.json" {
+		if jobID == "release-gate" {
+			if nodeWith["package-manager-cache"] != false {
+				t.Errorf("release-sdks.yml %s setup-node with=%#v, want package-manager-cache=false", jobID, nodeWith)
+			}
+		} else if nodeWith["cache"] != "npm" || nodeWith["cache-dependency-path"] != "packages/orchestra-sdk/package-lock.json" {
 			t.Errorf("release-sdks.yml %s setup-node with=%#v, want npm cache", jobID, nodeWith)
 		}
 		for _, step := range steps {
@@ -133,8 +137,8 @@ func TestReleaseSDKsWorkflowSupportsTagsCachingAndNpmCI(t *testing.T) {
 	}
 	setupGo := findStepByUsesPrefix(t, jobSteps(t, jobs["verify-sdks"]), "actions/setup-go@")
 	goWith, _ := setupGo["with"].(map[string]any)
-	if goWith["cache"] != true {
-		t.Errorf("release-sdks.yml verify-sdks setup-go cache=%#v, want true", goWith["cache"])
+	if goWith["cache"] != false {
+		t.Errorf("release-sdks.yml verify-sdks setup-go cache=%#v, want false", goWith["cache"])
 	}
 }
 
