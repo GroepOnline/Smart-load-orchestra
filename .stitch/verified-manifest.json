@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "bd302b5d39bc393e6ea0fb8fd5a52cd602a9ebf7",
-  "base_tree_sha": "158edbf909db51c2289fa390b25b436b8127b94b",
-  "diff_digest_sha256": "66ac2a86d203ae31b31e6c00e1fa6407fa13c85d0c9c1e508e6ff0669cfe6ff0",
+  "base_sha": "f4c4af417db367ecbc190aeccacd0173fc1d9b5f",
+  "base_tree_sha": "1b71f7225071e8558d7464e4fa44973ff0eaafb3",
+  "diff_digest_sha256": "48793ec20120f29f3a29c6d148f503dc9212a71a175b3f4be9980f58a5a91b9e",
   "checks": [
     "verify-gate"
   ],
@@ -30,7 +30,7 @@
     {
       "path": "cmd/chef-runner/main.go",
       "status": "M",
-      "sha256": "00232f25b33b95c84d8480381243276c063dfd69685936b584049027936e8e9c"
+      "sha256": "88e68c40ae7993f28219ffcb9c0a6a90e29ad05164e42787b3a36f87726ef428"
     },
     {
       "path": "cmd/chef-server/node_ports.go",
@@ -130,7 +130,7 @@
     {
       "path": "internal/nodeapi/attempt_mutation.go",
       "status": "M",
-      "sha256": "fc8319c0563f5067c9b1563a6eafe1e111f6c0930c7dc4f2b0b148a14d5f600d"
+      "sha256": "7fbdc6bcaff2e7831e0e8d8a586ef71b35de01c1fc4254edce6fe537cedca6e4"
     },
     {
       "path": "internal/nodeapi/cache_adapter.go",
@@ -200,7 +200,7 @@
     {
       "path": "internal/redisstore/store_lifecycle.go",
       "status": "M",
-      "sha256": "2ca24ac32b05baaa60598ae1ef97ae76484e41288eb72d6bd136d94271d6fa15"
+      "sha256": "017a4eb4fe2d8a7f36f6efe3084ddc124baf8c7cd524df883a812f67a6d423ca"
     },
     {
       "path": "internal/redistest/mirrors_core_attempt.go",
@@ -231,6 +231,11 @@
       "path": "internal/runtime/cacheprog_bridge_test.go",
       "status": "A",
       "sha256": "e8a065643c04a5053cf4d0d0e5bbd12b69834d303b81029dd28cecd8c46a2b57"
+    },
+    {
+      "path": "internal/runtime/cacheprog_helpers_test.go",
+      "status": "A",
+      "sha256": "f7dd19bcc3c02b06a3f97eaa4ee2a87569bf1d6a6c33674a67d36a311a0fdde2"
     },
     {
       "path": "internal/runtime/cacheprog_protocol.go",
