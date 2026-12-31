@@ -13,28 +13,20 @@ import (
 )
 
 const (
-	envMetaGateBin            = "CHEF_META_GATE_BIN"
-	envMetaGateMinVersion     = "CHEF_META_GATE_MIN_VERSION"
-	defaultMinMetaGateVersion = "v0.7.10"
+	envMetaGateBin        = metagate.EnvBin
+	envMetaGateMinVersion = metagate.EnvMinVersion
 )
 
 // metaCmd forwards to the shared ChefGroep meta-harness (meta-gate / harness).
 // The implementation lives in GroepOnline/chefgroep-meta-harness; chef-cli only
 // provides the unified entry point so operators do not need a second PATH lookup.
 func metaCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
-	binary := os.Getenv(envMetaGateBin)
-	if binary == "" {
-		found, err := exec.LookPath("meta-gate")
-		if err != nil {
-			if errors.Is(err, exec.ErrNotFound) {
-				return fmt.Errorf("meta-gate not found on PATH (install GroepOnline/chefgroep-meta-harness or set %s)", envMetaGateBin)
-			}
-			return fmt.Errorf("resolve meta-gate on PATH: %w (install GroepOnline/chefgroep-meta-harness or set %s)", err, envMetaGateBin)
-		}
-		binary = found
+	binary, err := metagate.ResolveBinary()
+	if err != nil {
+		return err
 	}
 	if !metagate.ShouldSkipVersionCheck(args) {
-		if err := metagate.VerifyMinVersion(ctx, binary, envMetaGateBin, envMetaGateMinVersion, defaultMinMetaGateVersion); err != nil {
+		if err := metagate.VerifyMinVersion(ctx, binary); err != nil {
 			return err
 		}
 	}

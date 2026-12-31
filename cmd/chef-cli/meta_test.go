@@ -73,4 +73,12 @@ func TestMetaCommandVersionGate(t *testing.T) {
 			t.Fatalf("got %v; want rejection against overridden v0.7.12 floor", err)
 		}
 	})
+
+	t.Run("rejects prerelease below release floor", func(t *testing.T) {
+		t.Setenv(envMetaGateBin, writeFakeMetaGate(t, "meta-gate v0.7.10-rc.1"))
+		_, _, err := runCLI(t, []string{"meta", "workflow-check"}, "")
+		if err == nil || !strings.Contains(err.Error(), "below minimum required v0.7.10") {
+			t.Fatalf("got %v; want prerelease rejection against v0.7.10 floor", err)
+		}
+	})
 }
