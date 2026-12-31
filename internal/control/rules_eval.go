@@ -280,18 +280,18 @@ func toILBJob(job domain.Job, profile domain.ExecutionProfile) ilb.JobInput {
 		}
 	}
 	return ilb.JobInput{
-		ID:                 job.ID,
-		PoolID:             job.PoolID,
-		TenantID:           job.TenantID,
-		Priority:           job.Priority,
+		ID:                  job.ID,
+		PoolID:              job.PoolID,
+		TenantID:            job.TenantID,
+		Priority:            job.Priority,
 		SourceClass:         job.TrustTier,
 		RequiredIsolation:   iso,
 		RequiredImageDigest: reqImageDigest,
 		RequiredToolchains:  requiredToolchains,
-		HandoffMode:        string(job.HandoffMode),
-		Resources:          ilbRes,
-		BudgetRef:          bud,
-		EstimatedUnits:     job.EstimatedUnits,
+		HandoffMode:         string(job.HandoffMode),
+		Resources:           ilbRes,
+		BudgetRef:           bud,
+		EstimatedUnits:      job.EstimatedUnits,
 	}
 }
 

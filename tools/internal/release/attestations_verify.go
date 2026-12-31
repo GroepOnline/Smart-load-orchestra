@@ -15,7 +15,6 @@ const (
 )
 
 var (
-	oidFulcioWorkflowRepoV1      = sigstoreverify.OIDFulcioWorkflowRepoV1
 	oidFulcioIssuerV2            = sigstoreverify.OIDFulcioIssuerV2
 	oidFulcioBuildSignerURIV2    = sigstoreverify.OIDFulcioBuildSignerURIV2
 	oidFulcioBuildSignerDigestV2 = sigstoreverify.OIDFulcioBuildSignerDigestV2

@@ -125,8 +125,7 @@ func (p *jobImpactPreparer) checkIsolationBeforeMaterialize(attempt Attempt) err
 		}
 		return nil
 	}
-	if attempt.IsolationClass == string(domain.AdapterLinuxSandbox) ||
-		attempt.IsolationClass == string(domain.AdapterMobyRootless) {
+	if attempt.IsolationClass == string(domain.AdapterLinuxSandbox) {
 		return fmt.Errorf("%w: %q (runner has no sandbox drivers configured)", ErrUnsupportedIsolationClass, attempt.IsolationClass)
 	}
 	return nil

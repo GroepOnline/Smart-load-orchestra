@@ -83,9 +83,10 @@ func attachHeartbeatCachedImages(ctx context.Context, hb *Heartbeat, provider fu
 	return nil
 }
 
-func (r *AttemptRunner) runDirectSandbox(
+func runDirectSandbox(
 	ctx context.Context,
 	runCtx context.Context,
+	r *AttemptRunner,
 	cancel context.CancelFunc,
 	attemptID string,
 	fenceToken int64,

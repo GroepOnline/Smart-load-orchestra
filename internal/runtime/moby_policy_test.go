@@ -188,4 +188,3 @@ func TestCollectHiddenHostPathsAndHeartbeatCachedImagesValidation(t *testing.T) 
 		t.Fatal("expected >64 cached digests to fail heartbeat validation")
 	}
 }
-

@@ -388,7 +388,7 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (exitCode int
 		return code, err
 	}
 	if prepared.Sandbox != nil && prepared.Sandbox.Execute != nil {
-		exitCode, completed, runErr = r.runDirectSandbox(ctx, runCtx, cancel, attemptID, att.FenceToken, prepared, supervisor, timeout, timeoutDeadline)
+		exitCode, completed, runErr = runDirectSandbox(ctx, runCtx, r, cancel, attemptID, att.FenceToken, prepared, supervisor, timeout, timeoutDeadline)
 		return exitCode, runErr
 	}
 	process, err := r.newPreparedProcess(runCtx, prepared)

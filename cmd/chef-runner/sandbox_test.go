@@ -285,4 +285,3 @@ func TestMobyRootlessCLIRegistrationAndStartupProbe(t *testing.T) {
 		t.Fatalf("buildRunnerConfig err=%v, want startup sandbox probe failure", err)
 	}
 }
-

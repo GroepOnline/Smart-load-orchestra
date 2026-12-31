@@ -405,15 +405,15 @@ type Subscores struct {
 	Latency     int64
 	Health      int64
 	Cost        int64
-	WarmImage   int64
 	Exploration int64
 	TierPenalty int64
 	Base        int64
 }
 
-// Map materializes the trace subscores map for wire and domain encoding.
+// Map materializes the 9-entry trace subscores map for wire and domain
+// encoding.
 func (s Subscores) Map() map[string]int64 {
-	m := map[string]int64{
+	return map[string]int64{
 		"fit":          s.Fit,
 		"load":         s.Load,
 		"pressure":     s.Pressure,
@@ -424,10 +424,6 @@ func (s Subscores) Map() map[string]int64 {
 		"tier_penalty": s.TierPenalty,
 		"base":         s.Base,
 	}
-	if s.WarmImage != 0 {
-		m["warm_image"] = s.WarmImage
-	}
-	return m
 }
 
 // ScoredCandidate is ScorePool's output: the quantized score, the per-factor

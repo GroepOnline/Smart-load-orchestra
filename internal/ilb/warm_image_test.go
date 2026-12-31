@@ -49,11 +49,11 @@ func TestWarmImageAffinityScoring(t *testing.T) {
 	if warmZero.ScoreMicro != coldZero.ScoreMicro {
 		t.Fatalf("WarmImage=0 changed score: warm=%d cold=%d", warmZero.ScoreMicro, coldZero.ScoreMicro)
 	}
-	if warmZero.Subscores.WarmImage != 1_000_000 || coldZero.Subscores.WarmImage != 0 {
-		t.Fatalf("unexpected warm subscores: warm=%d cold=%d", warmZero.Subscores.WarmImage, coldZero.Subscores.WarmImage)
+	if got := warmImageScore(&warmSys, &job); got != 1 {
+		t.Fatalf("warmImageScore(warm) = %v, want 1", got)
 	}
-	if warmZero.Subscores.Map()["warm_image"] != 1_000_000 {
-		t.Fatalf("expected warm_image in Subscores.Map(), got %+v", warmZero.Subscores.Map())
+	if got := warmImageScore(&coldSys, &job); got != 0 {
+		t.Fatalf("warmImageScore(cold) = %v, want 0", got)
 	}
 
 	// With WarmImage > 0, the warm system outscores the cold system and wins scheduling.

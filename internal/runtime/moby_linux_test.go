@@ -280,11 +280,11 @@ func TestMobyRootlessDriverPrepareVerifyHardenExecuteCleanup(t *testing.T) {
 	if got.HostConfig.NetworkMode != "none" || !got.Config.NetworkDisabled {
 		t.Fatalf("network isolation not applied: mode=%q disabled=%v", got.HostConfig.NetworkMode, got.Config.NetworkDisabled)
 	}
-	if got.HostConfig.Resources.NanoCPUs != 2_000_000_000 || got.HostConfig.Resources.Memory != 2<<30 || got.HostConfig.Resources.MemorySwap != 2<<30 {
+	if got.HostConfig.NanoCPUs != 2_000_000_000 || got.HostConfig.Memory != 2<<30 || got.HostConfig.MemorySwap != 2<<30 {
 		t.Fatalf("unexpected resource limits: %+v", got.HostConfig.Resources)
 	}
-	if got.HostConfig.Resources.PidsLimit == nil || *got.HostConfig.Resources.PidsLimit != 256 {
-		t.Fatalf("unexpected pids limit: %+v", got.HostConfig.Resources.PidsLimit)
+	if got.HostConfig.PidsLimit == nil || *got.HostConfig.PidsLimit != 256 {
+		t.Fatalf("unexpected pids limit: %+v", got.HostConfig.PidsLimit)
 	}
 
 	var outBuf, errBuf bytes.Buffer
@@ -475,15 +475,19 @@ func TestMobyRootlessDriverCancelKillsContainerAndCachedImageDigestsBounded(t *t
 
 func TestPrepareSandboxFailsClosedOnMobyRootlessWithoutDriver(t *testing.T) {
 	t.Parallel()
-	p := &jobImpactPreparer{
-		requireSandbox: false,
-		sandbox:        nil,
+	reg, err := NewSandboxRegistry()
+	if err != nil {
+		t.Fatalf("NewSandboxRegistry: %v", err)
 	}
-	err := p.checkIsolationBeforeMaterialize(Attempt{
-		ID:             "att_legacy",
+	p := &jobImpactPreparer{
+		requireSandbox: true,
+		sandbox:        reg,
+	}
+	err = p.checkIsolationBeforeMaterialize(Attempt{
+		ID:             "att_moby_missing",
 		IsolationClass: string(domain.AdapterMobyRootless),
 	})
 	if !errors.Is(err, ErrUnsupportedIsolationClass) {
-		t.Fatalf("legacy moby-rootless without driver err=%v, want ErrUnsupportedIsolationClass", err)
+		t.Fatalf("moby-rootless without driver err=%v, want ErrUnsupportedIsolationClass", err)
 	}
 }

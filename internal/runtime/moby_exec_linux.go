@@ -146,7 +146,9 @@ func (d *MobyRootlessDriver) executeContainer(ctx context.Context, containerID s
 		exitCode = 137
 		waitErr = ctx.Err()
 	}
-	<-logsDone
+	if logErr := <-logsDone; logErr != nil && waitErr == nil {
+		waitErr = logErr
+	}
 	return exitCode, waitErr
 }
 

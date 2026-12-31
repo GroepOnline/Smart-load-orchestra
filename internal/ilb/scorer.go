@@ -200,7 +200,6 @@ func scorePoolInto(
 	latency := latencyScore(sys.Learn, policy.LatencySaturationMs)
 	health := healthScore(sys.Learn)
 	cost := costScore(sys.Learn, policy.CostSaturationUnits)
-	warmImage := warmImageScore(sys, job)
 	w := prepared.weights
 	numerator := mul(w.Fit, fit)
 	numerator += mul(w.Load, load)
@@ -209,7 +208,7 @@ func scorePoolInto(
 	numerator += mul(w.Health, health)
 	numerator += mul(w.Cost, cost)
 	if w.WarmImage > 0 {
-		numerator += mul(w.WarmImage, warmImage)
+		numerator += mul(w.WarmImage, warmImageScore(sys, job))
 	}
 	var base float64
 	if prepared.denominator > 0 {
@@ -227,7 +226,6 @@ func scorePoolInto(
 		Latency:     quantizeNonNeg(latency),
 		Health:      quantizeNonNeg(health),
 		Cost:        quantizeNonNeg(cost),
-		WarmImage:   quantizeNonNeg(warmImage),
 		Exploration: bonus,
 		TierPenalty: quantizeNonNeg(penalty),
 		Base:        quantizeNonNeg(base),
