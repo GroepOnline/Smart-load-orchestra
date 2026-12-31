@@ -117,3 +117,18 @@ try {
 - **`chef-runner`**: pass `--oauth-dpop-key-file /etc/chef-runner/dpop-signing.pem` or set `CHEF_AUTH_DPOP_KEY_FILE` in `/etc/chef-runner/chef-runner.env` (see `configs/systemd/chef-runner.env.example`).
 - **`chef-cli` (interactive login)**: `chef-cli login` and `chef-cli login --device` automatically generate and store a per-session ES256 DPoP key pair with zero extra flags. Pass `--dpop-key-file /path/to/dpop-signing.pem` (or set `CHEF_AUTH_DPOP_KEY_FILE`) to bind to an existing PEM key, or pass `--no-dpop` for legacy Bearer-only issuers.
 - **`chef-cli` (M2M env vars)**: set `CHEF_AUTH_TOKEN_URL`, `CHEF_AUTH_CLIENT_ID`, `CHEF_AUTH_PRIVATE_KEY_FILE`, and `CHEF_AUTH_DPOP_KEY_FILE` (run `chef-cli help` for the complete environment list).
+
+## MCP (Remote `/mcp` & Local `chef-cli mcp`)
+
+Smart-load-orchestra exposes MCP `2025-06-18` over both remote Streamable HTTP and local stdio:
+
+- **Remote `/mcp` (browser & HTTP MCP clients)**: mounted on `chef-server` whenever `--planes` includes `control`, with RFC 9728 discovery at `GET /.well-known/oauth-protected-resource/mcp`, OAuth 2.1 + DPoP authentication, fail-closed cookie rejection, and fail-closed browser CORS configured via `mcp.cors.allowed_origins` in `configs/control-plane.json` or `CHEF_MCP_CORS_ALLOWED_ORIGINS`.
+- **Local `chef-cli mcp` (IDEs & local agents)**: runs a stdio MCP server using `CHEF_CONTROL_ENDPOINT`, optional `CHEF_TELEMETRY_ENDPOINT`, and your existing `chef-cli` credentials (`chef-cli login` or M2M env vars):
+
+  ```bash
+  chef-cli mcp --doctor --endpoint https://orchestra.example.internal
+  chef-cli mcp --print-config --read-only --endpoint https://orchestra.example.internal
+  ```
+
+See [`docs/MCP-QUICKSTART.md`](MCP-QUICKSTART.md) for the complete remote `/mcp` CORS/DPoP walkthrough, copy-paste `mcpServers` JSON snippets, and verified flag/environment tables.
+
