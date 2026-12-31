@@ -346,3 +346,57 @@ func TestTriggerContextBudgetTrimmingAndResolution(t *testing.T) {
 		t.Fatal("nil base context should resolve to nil")
 	}
 }
+
+func TestResolveJobTriggerContextPreservesAllowedLabelsWhenOverBudget(t *testing.T) {
+	rawVal := make([]byte, domain.MaxTriggerContextLabelValueBytes)
+	for i := range rawVal {
+		rawVal[i] = 'a'
+	}
+	bigVal := string(rawVal)
+
+	// Build a base TriggerContext that fits within the 8 KiB budget on its own,
+	// with an allowed label ("z_allowed") that sorts last alphabetically so
+	// unprioritized trimming would evict it first.
+	labels := make(map[string]string, 15)
+	for i := range 14 {
+		labels[fmt.Sprintf("a_noise_%02d", i)] = bigVal
+	}
+	labels["z_allowed"] = bigVal
+
+	base := &domain.TriggerContext{
+		Source:    domain.TriggerContextSourceWebhook,
+		TriggerID: "trg_01J00000000000000000000088",
+		EventID:   "evt_01J00000000000000000000088",
+		EventType: "ci.push",
+		Labels:    labels,
+	}
+	if err := base.Validate(domain.KindJob, "trigger_context"); err != nil {
+		t.Fatalf("base TriggerContext should fit budget before bindings: %v", err)
+	}
+
+	// Attaching bindings with enough allowed labels pushes the serialized payload
+	// over MaxTriggerContextPayloadBytes, triggering trimTriggerContextToBudget.
+	allowed := []string{"z_allowed"}
+	for i := range 25 {
+		allowed = append(allowed, fmt.Sprintf("extra_allowed_label_name_%02d_padding_for_budget", i))
+	}
+	bindings := &domain.TriggerContextBindings{
+		ExposeCoreFields: true,
+		AllowedLabels:    allowed,
+	}
+
+	resolved := resolveJobTriggerContext(base, bindings, nil, false)
+	if err := resolved.Validate(domain.KindJob, "trigger_context"); err != nil {
+		t.Fatalf("resolved TriggerContext failed Validate: %v", err)
+	}
+	if resolved.Labels["z_allowed"] != bigVal {
+		t.Fatalf("allowed label z_allowed was dropped during over-budget trim; remaining labels: %d", len(resolved.Labels))
+	}
+	if len(resolved.Labels) >= len(base.Labels) {
+		t.Fatalf("expected over-budget trim to drop at least one unrelated label; got %d, base had %d", len(resolved.Labels), len(base.Labels))
+	}
+	// Ensure base context labels were not mutated by trimming the resolved clone.
+	if len(base.Labels) != 15 {
+		t.Fatalf("base.Labels mutated: len=%d, want 15", len(base.Labels))
+	}
+}

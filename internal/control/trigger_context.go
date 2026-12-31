@@ -64,7 +64,14 @@ func resolveJobTriggerContext(
 	case fallbackBindings != nil:
 		cp.Bindings = fallbackBindings.Clone()
 	}
-	trimTriggerContextToBudget(cp, nil)
+	var priorityKeys map[string]struct{}
+	if cp.Bindings != nil && len(cp.Bindings.AllowedLabels) > 0 {
+		priorityKeys = make(map[string]struct{}, len(cp.Bindings.AllowedLabels))
+		for _, key := range cp.Bindings.AllowedLabels {
+			priorityKeys[key] = struct{}{}
+		}
+	}
+	trimTriggerContextToBudget(cp, priorityKeys)
 	return cp
 }
 
