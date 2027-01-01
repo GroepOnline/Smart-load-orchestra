@@ -18,7 +18,7 @@ func (m *ExactRepoMaterializer) prepareWorkspace(attemptID string) (string, stri
 		return "", "", nil, fmt.Errorf("runtime: create workspace root: %w", err)
 	}
 	m.activeMu.Lock()
-	m.sweepOrphanWorkspacesLocked()
+	_, _ = m.sweepOrphanWorkspacesLocked()
 	workspace, err := os.MkdirTemp(m.workspaceRoot, workspacePrefix(attemptID))
 	if err != nil {
 		m.activeMu.Unlock()

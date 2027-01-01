@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
 )
 
 // CgroupV2Config configures per-attempt cgroup v2 resource enforcement.
@@ -49,3 +50,8 @@ func (*CgroupLeaf) Kill() error { return nil }
 
 // Cleanup is a no-op on non-Linux hosts.
 func (*CgroupLeaf) Cleanup() error { return nil }
+
+// SweepOrphanLeaves is a no-op on non-Linux hosts.
+func (*CgroupV2Manager) SweepOrphanLeaves() (BoundaryReport, error) {
+	return BoundaryReport{Boundary: observability.OrphanBoundaryCgroups}, nil
+}
