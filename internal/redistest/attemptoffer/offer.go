@@ -38,7 +38,10 @@ func Parse(keys, args []string) (Input, string) {
 	if len(keys) != 5 || len(args) < 13 {
 		return Input{}, "ERR_BAD_INPUT"
 	}
-	capCount := int(atoi(args[11]))
+	capCount, err := strconv.Atoi(args[11])
+	if err != nil || capCount < 0 || capCount > len(args)-13 {
+		return Input{}, "ERR_BAD_INPUT"
+	}
 	in := Input{
 		Now: atoi(args[0]), LeaseExp: atoi(args[1]),
 		SysID: args[2], AID: args[3], JobID: args[4], Kind: args[5], Isolation: args[6],
