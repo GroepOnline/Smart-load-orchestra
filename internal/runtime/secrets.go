@@ -14,6 +14,14 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
+// Runtime-owned attempt secret directory prefix and flock(2) ownership marker.
+// source: https://man7.org/linux/man-pages/man2/flock.2.html
+// checked: 2026-12-31
+const (
+	secretDirPrefix    = "chef-secrets-"
+	secretLockFileName = ".chef-runner-secrets.lock"
+)
+
 // RuntimeSecret is one attempt-scoped secret material item returned by Plane 2
 // POST /v1/node/attempts/{attId}/credentials.
 type RuntimeSecret struct {
@@ -128,7 +136,7 @@ func resolveSecretTmpfsRoot(configured string) (string, error) {
 }
 
 func validateSecretFileName(name string) error {
-	if name == "" || name == "." || name == ".." {
+	if name == "" || name == "." || name == ".." || name == secretLockFileName || name == secretLockFileName+".pending" {
 		return fmt.Errorf("runtime: invalid secret file name %q", name)
 	}
 	if strings.ContainsAny(name, "/\\\x00") {
@@ -226,13 +234,21 @@ func zeroSecretValues(values [][]byte) {
 	}
 }
 
-func newSecretCleanupFunc(secretDir string, values [][]byte) func() error {
+func newSecretCleanupFunc(secretDir string, lock *workspaceLock, values [][]byte) func() error {
 	var once sync.Once
 	var cleanupErr error
 	return func() error {
 		once.Do(func() {
 			zeroSecretValues(values)
-			cleanupErr = zeroAndRemoveSecretDir(secretDir)
+			if lock != nil {
+				lock.releaseBeforeRemove()
+			}
+			rmErr := zeroAndRemoveSecretDir(secretDir)
+			var closeErr error
+			if lock != nil {
+				closeErr = lock.Close()
+			}
+			cleanupErr = errors.Join(rmErr, closeErr)
 		})
 		return cleanupErr
 	}
@@ -245,10 +261,11 @@ func materializeRuntimeSecrets(attemptID, tmpfsRoot, defaultDelivery string, sec
 	var (
 		envAdditions []string
 		secretDir    string
+		secretLock   *workspaceLock
 		values       [][]byte
 	)
 	fail := func(err error) (preparedRuntimeSecrets, error) {
-		_ = newSecretCleanupFunc(secretDir, values)()
+		_ = newSecretCleanupFunc(secretDir, secretLock, values)()
 		return preparedRuntimeSecrets{}, err
 	}
 	for _, s := range secrets {
@@ -259,7 +276,7 @@ func materializeRuntimeSecrets(attemptID, tmpfsRoot, defaultDelivery string, sec
 		if s.Value != "" {
 			values = append(values, []byte(s.Value))
 		}
-		envEntry, err := materializeSingleRuntimeSecret(attemptID, tmpfsRoot, resolveSecretDelivery(s.Delivery, defaultDelivery), name, s, &secretDir, &envAdditions)
+		envEntry, err := materializeSingleRuntimeSecret(attemptID, tmpfsRoot, resolveSecretDelivery(s.Delivery, defaultDelivery), name, s, &secretDir, &secretLock, &envAdditions)
 		if err != nil {
 			return fail(err)
 		}
@@ -269,7 +286,7 @@ func materializeRuntimeSecrets(attemptID, tmpfsRoot, defaultDelivery string, sec
 		envAdditions: envAdditions,
 		secretDir:    secretDir,
 		values:       values,
-		cleanup:      newSecretCleanupFunc(secretDir, values),
+		cleanup:      newSecretCleanupFunc(secretDir, secretLock, values),
 	}, nil
 }
 
@@ -283,7 +300,7 @@ func resolveSecretDelivery(secretDelivery, defaultDelivery string) string {
 	return "env"
 }
 
-func materializeSingleRuntimeSecret(attemptID, tmpfsRoot, delivery, name string, s RuntimeSecret, secretDir *string, envAdditions *[]string) (string, error) {
+func materializeSingleRuntimeSecret(attemptID, tmpfsRoot, delivery, name string, s RuntimeSecret, secretDir *string, secretLock **workspaceLock, envAdditions *[]string) (string, error) {
 	switch delivery {
 	case "env":
 		if err := validateSecretEnvName(name); err != nil {
@@ -294,7 +311,7 @@ func materializeSingleRuntimeSecret(attemptID, tmpfsRoot, delivery, name string,
 		if err := validateSecretFileName(name); err != nil {
 			return "", err
 		}
-		if err := ensureSecretAttemptDir(attemptID, tmpfsRoot, secretDir, envAdditions); err != nil {
+		if err := ensureSecretAttemptDir(attemptID, tmpfsRoot, secretDir, secretLock, envAdditions); err != nil {
 			return "", err
 		}
 		targetPath := filepath.Join(*secretDir, name)
@@ -307,7 +324,7 @@ func materializeSingleRuntimeSecret(attemptID, tmpfsRoot, delivery, name string,
 	}
 }
 
-func ensureSecretAttemptDir(attemptID, tmpfsRoot string, secretDir *string, envAdditions *[]string) error {
+func ensureSecretAttemptDir(attemptID, tmpfsRoot string, secretDir *string, secretLock **workspaceLock, envAdditions *[]string) error {
 	if *secretDir != "" {
 		return nil
 	}
@@ -315,7 +332,7 @@ func ensureSecretAttemptDir(attemptID, tmpfsRoot string, secretDir *string, envA
 	if err != nil {
 		return err
 	}
-	dir, err := os.MkdirTemp(root, "chef-secrets-"+sanitizeAttemptDirPrefix(attemptID)+"-")
+	dir, err := os.MkdirTemp(root, secretDirPrefix+sanitizeAttemptDirPrefix(attemptID)+"-")
 	if err != nil {
 		return fmt.Errorf("runtime: create per-attempt secret tmpfs directory: %w", err)
 	}
@@ -324,7 +341,15 @@ func ensureSecretAttemptDir(attemptID, tmpfsRoot string, secretDir *string, envA
 		_ = os.RemoveAll(dir)
 		return fmt.Errorf("runtime: chmod per-attempt secret tmpfs directory: %w", err)
 	}
+	lock, err := acquireDirLock(dir, secretLockFileName)
+	if err != nil {
+		_ = os.RemoveAll(dir)
+		return fmt.Errorf("runtime: lock per-attempt secret tmpfs directory: %w", err)
+	}
 	*secretDir = dir
+	if secretLock != nil {
+		*secretLock = lock
+	}
 	*envAdditions = append(*envAdditions, "CHEF_SECRET_DIR="+dir)
 	return nil
 }

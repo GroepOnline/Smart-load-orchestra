@@ -44,7 +44,7 @@ func TestVerifyLockedOrphanRejectsReplacedIdentity(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !verifyLockedOrphanWorkspace(workspace, root, dirInfo, lockInfo) {
+		if !verifyLockedOrphanDir(workspace, workspaceLockFileName, root, dirInfo, lockInfo) {
 			t.Fatal("valid identity rejected")
 		}
 		if err := os.Rename(marker, marker+".original"); err != nil {
@@ -53,7 +53,7 @@ func TestVerifyLockedOrphanRejectsReplacedIdentity(t *testing.T) {
 		if err := os.WriteFile(marker, []byte("replacement"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if verifyLockedOrphanWorkspace(workspace, root, dirInfo, lockInfo) {
+		if verifyLockedOrphanDir(workspace, workspaceLockFileName, root, dirInfo, lockInfo) {
 			t.Fatal("replacement marker accepted")
 		}
 	})
@@ -75,7 +75,7 @@ func TestVerifyLockedOrphanRejectsReplacedIdentity(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !verifyLockedOrphanWorkspace(workspace, root, dirInfo, lockInfo) {
+		if !verifyLockedOrphanDir(workspace, workspaceLockFileName, root, dirInfo, lockInfo) {
 			t.Fatal("valid identity rejected")
 		}
 		if err := os.Rename(workspace, workspace+".original"); err != nil {
@@ -87,7 +87,7 @@ func TestVerifyLockedOrphanRejectsReplacedIdentity(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(workspace, workspaceLockFileName), nil, 0600); err != nil {
 			t.Fatal(err)
 		}
-		if verifyLockedOrphanWorkspace(workspace, root, dirInfo, lockInfo) {
+		if verifyLockedOrphanDir(workspace, workspaceLockFileName, root, dirInfo, lockInfo) {
 			t.Fatal("replacement directory accepted")
 		}
 	})
