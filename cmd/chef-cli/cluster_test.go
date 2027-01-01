@@ -17,19 +17,14 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/mcpadapter"
 )
 
-func TestCLILoginEndpointDiscoveryAndEndToEndWorkflow(t *testing.T) {
-	isolateAuthEnv(t)
-	cfgPath := filepath.Join(t.TempDir(), "contexts.json")
-	credFile := filepath.Join(t.TempDir(), "creds.json")
-	t.Setenv(cluster.EnvConfigFile, cfgPath)
-	t.Setenv(cluster.EnvContext, "")
-	t.Setenv(envTelemetryEndpoint, "")
+type discoveryTestEnv struct {
+	ctrlURL      string
+	telURL       string
+	seenResource *string
+}
 
-	const (
-		accessTok  = "discovered-pkce-access-token-secret"
-		refreshTok = "discovered-pkce-refresh-token-secret"
-	)
-
+func setupDiscoveryTestServers(t *testing.T, accessTok, refreshTok string) discoveryTestEnv {
+	t.Helper()
 	var seenResource string
 	authSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
@@ -92,34 +87,16 @@ func TestCLILoginEndpointDiscoveryAndEndToEndWorkflow(t *testing.T) {
 		}()
 		return nil
 	}
+	return discoveryTestEnv{ctrlURL: ctrlSrv.URL, telURL: telSrv.URL, seenResource: &seenResource}
+}
 
-	// 1. Login with --endpoint, --telemetry-endpoint, --context.
-	stdout, stderr, err := runCLI(t, []string{
-		"login",
-		"--endpoint", ctrlSrv.URL,
-		"--telemetry-endpoint", telSrv.URL,
-		"--context", "staging",
-		"--no-dpop",
-		"--credential-store", "file",
-		"--credential-file", credFile,
-		"--json",
-	}, "")
-	if err != nil {
-		t.Fatalf("login --endpoint failed: %v (stderr=%s)", err, stderr)
-	}
-	if seenResource != ctrlSrv.URL {
-		t.Fatalf("discovered resource sent to /oauth/token = %q; want %q", seenResource, ctrlSrv.URL)
-	}
-	if !strings.Contains(stdout, `"context": "staging"`) {
-		t.Fatalf("login output missing context: %s", stdout)
-	}
-
-	// Verify contexts.json is 0600 and contains zero secrets.
+func assertContextsFileSafe(t *testing.T, cfgPath string, secrets []string) {
+	t.Helper()
 	rawCfg, err := os.ReadFile(cfgPath)
 	if err != nil {
 		t.Fatalf("read contexts.json: %v", err)
 	}
-	for _, secret := range []string{accessTok, refreshTok, "PRIVATE KEY"} {
+	for _, secret := range secrets {
 		if strings.Contains(string(rawCfg), secret) {
 			t.Fatalf("contexts.json leaked secret %q", secret)
 		}
@@ -130,23 +107,24 @@ func TestCLILoginEndpointDiscoveryAndEndToEndWorkflow(t *testing.T) {
 			t.Fatalf("contexts.json perm = %v (%v); want 0600", info.Mode().Perm(), err)
 		}
 	}
+}
 
-	// Point subsequent commands at the file credential store (no endpoint/issuer env vars!).
-	t.Setenv(auth.EnvAuthCredentialStore, "file")
-	t.Setenv(auth.EnvAuthCredentialFile, credFile)
-
-	// 2. whoami, overview, auth status, mcp --doctor, and top-level doctor all succeed with zero endpoint/issuer flags or env vars.
-	if out, stderr, err := runCLI(t, []string{"whoami"}, ""); err != nil || !strings.Contains(out, "operator@staging") {
-		t.Fatalf("whoami failed: %v (out=%s, err=%s)", err, out, stderr)
+func assertPostLoginCommands(t *testing.T, accessTok, refreshTok string) {
+	t.Helper()
+	checks := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"whoami"}, "operator@staging"},
+		{[]string{"overview", "--json"}, `"queued_jobs":3`},
+		{[]string{"auth", "status", "--json"}, `"authenticated": true`},
+		{[]string{"mcp", "--doctor"}, `"ok": true`},
 	}
-	if out, stderr, err := runCLI(t, []string{"overview", "--json"}, ""); err != nil || !strings.Contains(out, `"queued_jobs":3`) {
-		t.Fatalf("overview failed: %v (out=%s, err=%s)", err, out, stderr)
-	}
-	if out, stderr, err := runCLI(t, []string{"auth", "status", "--json"}, ""); err != nil || !strings.Contains(out, `"authenticated": true`) {
-		t.Fatalf("auth status failed: %v (out=%s, err=%s)", err, out, stderr)
-	}
-	if out, stderr, err := runCLI(t, []string{"mcp", "--doctor"}, ""); err != nil || !strings.Contains(out, `"ok": true`) {
-		t.Fatalf("mcp --doctor failed: %v (out=%s, err=%s)", err, out, stderr)
+	for _, tc := range checks {
+		out, stderr, err := runCLI(t, tc.args, "")
+		if err != nil || !strings.Contains(out, tc.want) {
+			t.Fatalf("%v failed: %v (out=%s, err=%s)", tc.args, err, out, stderr)
+		}
 	}
 	docOut, docErr, err := runCLI(t, []string{"doctor", "--json"}, "")
 	if err != nil {
@@ -161,6 +139,51 @@ func TestCLILoginEndpointDiscoveryAndEndToEndWorkflow(t *testing.T) {
 	if err := json.Unmarshal([]byte(docOut), &docReport); err != nil || !docReport.OK || docReport.Context != "staging" {
 		t.Fatalf("unexpected doctor report: %s (%v)", docOut, err)
 	}
+}
+
+func TestCLILoginEndpointDiscoveryAndEndToEndWorkflow(t *testing.T) {
+	isolateAuthEnv(t)
+	cfgPath := filepath.Join(t.TempDir(), "contexts.json")
+	credFile := filepath.Join(t.TempDir(), "creds.json")
+	t.Setenv(cluster.EnvConfigFile, cfgPath)
+	t.Setenv(cluster.EnvContext, "")
+	t.Setenv(envTelemetryEndpoint, "")
+
+	const (
+		accessTok  = "discovered-pkce-access-token-secret"
+		refreshTok = "discovered-pkce-refresh-token-secret"
+	)
+	env := setupDiscoveryTestServers(t, accessTok, refreshTok)
+
+	// 1. Login with --endpoint, --telemetry-endpoint, --context.
+	stdout, stderr, err := runCLI(t, []string{
+		"login",
+		"--endpoint", env.ctrlURL,
+		"--telemetry-endpoint", env.telURL,
+		"--context", "staging",
+		"--no-dpop",
+		"--credential-store", "file",
+		"--credential-file", credFile,
+		"--json",
+	}, "")
+	if err != nil {
+		t.Fatalf("login --endpoint failed: %v (stderr=%s)", err, stderr)
+	}
+	if *env.seenResource != env.ctrlURL {
+		t.Fatalf("discovered resource sent to /oauth/token = %q; want %q", *env.seenResource, env.ctrlURL)
+	}
+	if !strings.Contains(stdout, `"context": "staging"`) {
+		t.Fatalf("login output missing context: %s", stdout)
+	}
+
+	assertContextsFileSafe(t, cfgPath, []string{accessTok, refreshTok, "PRIVATE KEY"})
+
+	// Point subsequent commands at the file credential store (no endpoint/issuer env vars!).
+	t.Setenv(auth.EnvAuthCredentialStore, "file")
+	t.Setenv(auth.EnvAuthCredentialFile, credFile)
+
+	// 2. whoami, overview, auth status, mcp --doctor, and top-level doctor all succeed with zero endpoint/issuer flags or env vars.
+	assertPostLoginCommands(t, accessTok, refreshTok)
 }
 
 func TestCLIContextSwitchingAndEnvOverridePrecedence(t *testing.T) {

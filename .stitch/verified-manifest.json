@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "d34d1db91a32b4e77da75d7e4e8298be6cd8f4de",
   "base_tree_sha": "64c535ae48d92e0a043539572f667684ea7218c6",
-  "diff_digest_sha256": "66ddf96004b3414d42f8fbb3ccb9ae40cece1e16732743af1f2e5c2770947672",
+  "diff_digest_sha256": "faa02c677f1efa723ea90a0f779c3f26d84ab2c43a5a4d53946e49ff031182ac",
   "checks": [
     "verify-gate"
   ],
@@ -30,7 +30,7 @@
     {
       "path": "cmd/chef-cli/cluster_test.go",
       "status": "A",
-      "sha256": "3178c65f2c40d3f2e4e74cbc7ede3d7ff1837d79f820a7eafbe9f26ae0fe90aa"
+      "sha256": "695706aa755b43344d279a65cda0308d00da5eb9e10d59cdaefee96f90636442"
     },
     {
       "path": "cmd/chef-cli/main.go",
@@ -60,12 +60,12 @@
     {
       "path": "internal/cli/cluster/context_cmd_test.go",
       "status": "A",
-      "sha256": "f966fb2869b336cdfef6da554424e42992729540bbf89b0fe0506f1e9011f983"
+      "sha256": "bab867fa7c761998a69d50ec9ed053e9cf1106a476142cb54f4d1f4cec4ce2d3"
     },
     {
       "path": "internal/cli/cluster/contexts.go",
       "status": "A",
-      "sha256": "eab43e0c61e38d6b9073117d6ed410e6484f512acabb32e48a92df4fa1315d98"
+      "sha256": "205ea08644660ba8f885610a1c76fcd710b7eb13fb9adaf4d5cc8b856b520b58"
     },
     {
       "path": "internal/cli/cluster/contexts_test.go",
@@ -91,6 +91,11 @@
       "path": "internal/cli/cluster/doctor_test.go",
       "status": "A",
       "sha256": "9f9434e0cce88a8a3927f5fde8ebf5a02d8dbb6965c646555f170719bbb16dcf"
+    },
+    {
+      "path": "internal/cli/cluster/resolve.go",
+      "status": "A",
+      "sha256": "3e4021b08e5d432dbd35d5535af8fb964e8b35fb33f3062299b606f811c87d4c"
     },
     {
       "path": "internal/mcpadapter/cli_helpers.go",
