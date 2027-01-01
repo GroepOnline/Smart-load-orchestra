@@ -5,52 +5,43 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "183fc3eeed86102aecd178a37e347f5eaa70d9ec",
-  "base_tree_sha": "1f60ac0163a19a5fe6045d13b4fda8034994cbac",
-  "diff_digest_sha256": "9153272cb00224c46f5fe7b6bcd2e3cef5f2878e7ac10a9556590d2cc245a0a0",
+  "base_sha": "f76ce6a45a42d8ee81e83f8e3db49bb27415932b",
+  "base_tree_sha": "b752e35ff4c968156d8fb75f833e7b880501131a",
+  "diff_digest_sha256": "9f5e97bd8929fecf23f1d8806b38c164326587790a6a00df194bd5fb9c3594ef",
   "checks": [
-    "verify-gate"
+    "domain-proof",
+    "go-build",
+    "go-vet",
+    "gofmt",
+    "govulncheck",
+    "secret-hygiene",
+    "verify-unit-pbt-cov"
   ],
   "changed_files": [
     {
-      "path": ".github/workflows/verify.yml",
+      "path": "internal/runtime/cleanup.go",
       "status": "M",
-      "sha256": "761ae8f63fe8649f700c3a3ba1ddca36c008adce0ed32c15db004ce2851ac50a"
+      "sha256": "5f28ebb7c0eb2ae4e217c3513b5e3903f9f9eaf34ff45acd38089311b3fe88ae"
     },
     {
-      "path": "configs/sentinel-workflow-trust.json",
+      "path": "internal/runtime/cleanup_lock_unix.go",
       "status": "M",
-      "sha256": "8680bd0ed263576ee5b73a9f7dc4ae250cbebd7ed2ed3508a7a4660b708c7cc4"
+      "sha256": "8f1bef11c02a23d5073869335cd9f7a7509eeac9e856550ba5eb887c4ec11dad"
     },
     {
-      "path": "tools/cmd/slo-tool/verify_cache_contract_test.go",
+      "path": "internal/runtime/cleanup_test.go",
       "status": "M",
-      "sha256": "209529715fd3671738a3e0e581f8d73a7bf06fcc30a8c1249c0a8a4fbdad64ea"
+      "sha256": "b5925660c2864d4eecc0638dedb49b37d6b8b9d8140017658052e9e7c0d9804d"
     },
     {
-      "path": "tools/r2-ci-cache/archive.go",
-      "status": "A",
-      "sha256": "01b469422424f051de0a68af1f4cd9ede923c5a8b04fbf1c3b2111ba497a3190"
+      "path": "internal/runtime/reconcile_secrets_test.go",
+      "status": "M",
+      "sha256": "57d5d63a660733c5bc5f43c8cb8c77089c255f5b52561bdaa0dc954daf09fa3d"
     },
     {
-      "path": "tools/r2-ci-cache/main.go",
-      "status": "A",
-      "sha256": "68b2de54547fb750c4f736ba157f33d9119912a1f477b43d432b929c6f68e56a"
-    },
-    {
-      "path": "tools/r2-ci-cache/main_test.go",
-      "status": "A",
-      "sha256": "715d4e4eeec7fc58140c59e0dc266ebd9c2ecab7a838d6b414a6d24ef28462cc"
-    },
-    {
-      "path": "tools/r2-ci-cache/sigv4.go",
-      "status": "A",
-      "sha256": "6d1ed2720bc936eb0b641177b08c806a7378f0edb351127ef039b0a91d3aab28"
-    },
-    {
-      "path": "tools/r2-ci-cache/sigv4_test.go",
-      "status": "A",
-      "sha256": "b2dd68ed2d46176ae8f61ffcdea20256f8edfbacbd06e831b0bfbf5feb85a6b2"
+      "path": "internal/runtime/secrets.go",
+      "status": "M",
+      "sha256": "8f0fecf9c45ec80ec1d5d620947d50901d4fd746b8112d116c61bbbf91b553d8"
     }
   ],
   "proof_artifacts": [
