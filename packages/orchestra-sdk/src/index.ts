@@ -100,6 +100,7 @@ export {
   type OAuthTokenProviderOptions,
   type OrchestraOAuthTokenProvider,
 } from "./oauth.js";
+export * from "./telemetry-ws.js";
 
 export const DEFAULT_ORCHESTRA_TIMEOUT_MS = 8000;
 export const DEFAULT_ORCHESTRA_MAX_BYTES = 1024 * 1024;

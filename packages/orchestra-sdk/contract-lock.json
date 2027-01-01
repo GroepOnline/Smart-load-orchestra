@@ -4,8 +4,8 @@
     {
       "name": "control-v1.yaml",
       "version": "1.0.0",
-      "sha256": "2cf8af6ebcce0cf5606d3018ab69e3b2caa8dc3b651c0cbed8b8f201d36dfa52",
-      "operations": 131
+      "sha256": "b0deff85e9ac2b339333a5214beaa155fbc4dac35d9e91d905c554de25152dbc",
+      "operations": 133
     },
     {
       "name": "node-v1.yaml",
@@ -16,11 +16,11 @@
     {
       "name": "telemetry-v1.yaml",
       "version": "1.0.0",
-      "sha256": "e5043ceb86d7aee904b5b20e352684a87122fa44373a1406642f920bc1d4de14",
+      "sha256": "ca19bde118772db984655652c2879346866080eb4911f72b0d45c3e46a09591d",
       "operations": 17
     }
   ],
-  "uniqueDocumentedOperations": 163,
+  "uniqueDocumentedOperations": 165,
   "sdkOperations": [
     {
       "operationId": "AcquireExclusiveLease",
@@ -368,6 +368,11 @@
       "contract": "control-v1.yaml"
     },
     {
+      "operationId": "GetOnboardingStatus",
+      "route": "GET /v1/control/onboarding/status",
+      "contract": "control-v1.yaml"
+    },
+    {
       "operationId": "GetOverview",
       "route": "GET /v1/telemetry/overview",
       "contract": "telemetry-v1.yaml"
@@ -585,6 +590,11 @@
     {
       "operationId": "ListWebhookDestination",
       "route": "GET /v1/control/webhooks/out",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "OnboardCIRepository",
+      "route": "POST /v1/control/onboarding/ci-repository",
       "contract": "control-v1.yaml"
     },
     {

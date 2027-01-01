@@ -44,9 +44,9 @@ export {
 };
 
 export const ORCHESTRA_CONTRACT_DIGESTS = {
-  "control-v1.yaml": "2cf8af6ebcce0cf5606d3018ab69e3b2caa8dc3b651c0cbed8b8f201d36dfa52",
+  "control-v1.yaml": "b0deff85e9ac2b339333a5214beaa155fbc4dac35d9e91d905c554de25152dbc",
   "node-v1.yaml": "0d8267f4ffde52fb02004520b202750537a05746d57ba682b94384aaf6c9f020",
-  "telemetry-v1.yaml": "e5043ceb86d7aee904b5b20e352684a87122fa44373a1406642f920bc1d4de14",
+  "telemetry-v1.yaml": "ca19bde118772db984655652c2879346866080eb4911f72b0d45c3e46a09591d",
 } as const;
 
 export const ORCHESTRA_OPERATIONS = {
@@ -125,6 +125,7 @@ export const ORCHESTRA_PATHS = {
   GetIdentity: "/v1/control/whoami",
   GetJob: "/v1/control/jobs/{id}",
   GetJobGraph: "/v1/control/jobs/{id}/graph",
+  GetOnboardingStatus: "/v1/control/onboarding/status",
   GetOverview: "/v1/telemetry/overview",
   GetPlatformPolicy: "/v1/control/policy",
   GetPool: "/v1/control/pools/{id}",
@@ -169,6 +170,7 @@ export const ORCHESTRA_PATHS = {
   ListSystem: "/v1/control/systems",
   ListTenantQuota: "/v1/control/quotas",
   ListWebhookDestination: "/v1/control/webhooks/out",
+  OnboardCIRepository: "/v1/control/onboarding/ci-repository",
   OpenNodeChannel: "/v1/node/{sysId}/channel",
   OpenTelemetryChannel: "/v1/telemetry/ws",
   PauseSchedule: "/v1/control/schedules/{id}/pause",

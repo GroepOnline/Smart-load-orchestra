@@ -5,41 +5,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/control/centralconfig"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/control/onboarding"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
-var exportOrder = []domain.EntityKind{
-	domain.KindPlatformPolicy,
-	domain.KindAdapterType,
-	domain.KindPool,
-	domain.KindSystem,
-	domain.KindExecutionProfile,
-	domain.KindCacheStore,
-	domain.KindSecretRef,
-	domain.KindSource,
-	domain.KindRule,
-	domain.KindSchedule,
-	domain.KindEventTrigger,
-	domain.KindBudget,
-	domain.KindRateCard,
-	domain.KindTenantQuota,
-	domain.KindWebhookDestination,
-}
-
-// isImportAllowedKind restricts imports to the configuration kinds produced by
-// ExportConfig. An allowlist (instead of a denylist) keeps operational entities —
-// notably Approval records, which can bypass ApprovalPolicy gates — out of bundles.
 func isImportAllowedKind(kind domain.EntityKind) bool {
-	return slices.Contains(exportOrder, kind)
+	return centralconfig.IsImportAllowedKind(kind)
 }
 
 // ExportConfig exports all Control Plane configuration entities into a deterministic ConfigBundle.
 func (s *configPolicyService) ExportConfig(ctx context.Context) (ConfigBundle, error) {
 	resources := make([]json.RawMessage, 0)
-	for _, kind := range exportOrder {
+	for _, kind := range centralconfig.ExportOrder {
 		cursor := ""
 		for {
 			items, next, err := s.svc.deps.Entities.Scan(ctx, kind, cursor, s.svc.cfg.MaxPageLimit)
@@ -275,5 +255,140 @@ func (s *configPolicyService) advanceImportConfigRevision(ctx context.Context, c
 		return rev, nil
 	default:
 		return 0, preconditionFailed(fmt.Sprintf("config revision %d != %d", curRev, baseRev), nil)
+	}
+}
+
+func (s *configPolicyService) loadOptionalPolicy(ctx context.Context) (*domain.PlatformPolicy, error) {
+	active, _, err := s.svc.loadActivePolicy(ctx)
+	if err == nil {
+		return &active, nil
+	}
+	if isNotFoundControlError(err) {
+		return nil, nil
+	}
+	return nil, err
+}
+
+// GetOnboardingStatus returns active ConfigRevision ETag, bootstrapped pool/profile defaults, and readiness hints.
+func (s *configPolicyService) GetOnboardingStatus(ctx context.Context) (onboarding.Status, int64, error) {
+	rev, _, _, err := s.svc.currentConfigRevision(ctx)
+	if err != nil && !isNotFoundControlError(err) {
+		return onboarding.Status{}, 0, err
+	}
+	pol, err := s.loadOptionalPolicy(ctx)
+	if err != nil {
+		return onboarding.Status{}, 0, err
+	}
+	snap, err := onboarding.LoadSnapshot(ctx, s.svc.deps.Entities, s.svc.cfg.MaxPageLimit)
+	if err != nil {
+		return onboarding.Status{}, 0, translateError(err)
+	}
+	return onboarding.BuildStatus(rev, pol, snap), rev, nil
+}
+
+// OnboardCIRepository validates and atomically persists CI repository entities with If-Match and Idempotency-Key.
+func (s *configPolicyService) OnboardCIRepository(ctx context.Context, opts MutateOptions, req onboarding.CIRepositoryRequest) (onboarding.CIRepositoryResult, int64, error) {
+	var zero onboarding.CIRepositoryResult
+	pre, err := parsePrecondition(opts.Precondition, false)
+	if err != nil {
+		return zero, 0, err
+	}
+	if opts.IdempotencyKey == "" {
+		return zero, 0, badRequest("Idempotency-Key header is required", nil)
+	}
+	plan, items, err := s.prepareCIRepositoryPlan(ctx, req)
+	if err != nil {
+		return zero, 0, err
+	}
+	if opts.DryRun {
+		return s.onboardCIRepositoryDryRun(ctx, pre.revision, plan.Result)
+	}
+	return s.commitOnboardCIRepository(ctx, opts, pre.revision, req, plan, items)
+}
+
+func (s *configPolicyService) prepareCIRepositoryPlan(ctx context.Context, req onboarding.CIRepositoryRequest) (onboarding.Plan, []validatedBundleItem, error) {
+	snap, err := onboarding.LoadSnapshot(ctx, s.svc.deps.Entities, s.svc.cfg.MaxPageLimit)
+	if err != nil {
+		return onboarding.Plan{}, nil, translateError(err)
+	}
+	pol, err := s.loadOptionalPolicy(ctx)
+	if err != nil {
+		return onboarding.Plan{}, nil, err
+	}
+	plan, err := onboarding.PlanCIRepository(req, pol, snap, s.svc.nowUTC(), s.svc.deps.IDs.NewEntityID)
+	if err != nil {
+		return onboarding.Plan{}, nil, translateOnboardingError(err)
+	}
+	if plan.ExistingSecRef != "" {
+		if _, _, loadErr := s.svc.deps.Entities.Load(ctx, domain.KindSecretRef, plan.ExistingSecRef); loadErr != nil {
+			return onboarding.Plan{}, nil, translateError(loadErr)
+		}
+	}
+	items, err := s.svc.validateBundleItems(ctx, plan.Resources)
+	if err != nil {
+		return onboarding.Plan{}, nil, err
+	}
+	return plan, items, nil
+}
+
+func (s *configPolicyService) onboardCIRepositoryDryRun(ctx context.Context, wantRev int64, res onboarding.CIRepositoryResult) (onboarding.CIRepositoryResult, int64, error) {
+	curRev, _, _, err := s.svc.currentConfigRevision(ctx)
+	if err != nil {
+		return onboarding.CIRepositoryResult{}, 0, err
+	}
+	if curRev != wantRev {
+		return onboarding.CIRepositoryResult{}, 0, preconditionFailed(fmt.Sprintf("config revision %d != %d", curRev, wantRev), nil)
+	}
+	res.ConfigRevision, res.ETag, res.DryRun = curRev+1, domain.ETag(curRev+1), true
+	return res, curRev + 1, nil
+}
+
+func (s *configPolicyService) commitOnboardCIRepository(ctx context.Context, opts MutateOptions, wantRev int64, req onboarding.CIRepositoryRequest, plan onboarding.Plan, items []validatedBundleItem) (onboarding.CIRepositoryResult, int64, error) {
+	recoveryToken, err := canonicalRequestHash("onboarding-ci-repo-recovery", req.Repository, map[string]string{"tenant": idempotencyTenant(opts), "idempotency_key": opts.IdempotencyKey})
+	if err != nil {
+		return onboarding.CIRepositoryResult{}, 0, err
+	}
+	res, err := runIdempotent(ctx, s.svc, opts, "onboarding:ci-repository", req.Repository, req, recoveryToken, "",
+		func(ctx context.Context, token string, recovering bool) (idemOutcome[onboarding.CIRepositoryResult], error) {
+			curRev, revisionToken, fromConfigRev, revErr := s.svc.currentConfigRevision(ctx)
+			if revErr != nil {
+				return idemOutcome[onboarding.CIRepositoryResult]{}, revErr
+			}
+			if chkErr := checkImportRevision(curRev, wantRev, revisionToken, token, recovering); chkErr != nil {
+				return idemOutcome[onboarding.CIRepositoryResult]{}, beforeSideEffects(chkErr)
+			}
+			newRev, advErr := s.svc.advanceImportConfigRevision(ctx, curRev, wantRev, fromConfigRev, recovering, token)
+			if advErr != nil {
+				return idemOutcome[onboarding.CIRepositoryResult]{}, advErr
+			}
+			if persistErr := s.svc.persistBundleItems(ctx, items, recovering); persistErr != nil {
+				return idemOutcome[onboarding.CIRepositoryResult]{}, persistErr
+			}
+			if evErr := s.svc.emitEventWithID(ctx, sagaEventID(opts, "onboarding:ci-repository", req.Repository), "onboarding.ci_repository.registered", plan.Result.SourceID, nil, nil, map[string]any{"repository": plan.Result.Repository, "source_id": plan.Result.SourceID, "rule_id": plan.Result.RuleID, "revision": newRev}); evErr != nil {
+				return idemOutcome[onboarding.CIRepositoryResult]{}, evErr
+			}
+			out := plan.Result
+			out.ConfigRevision, out.ETag = newRev, domain.ETag(newRev)
+			return idemOutcome[onboarding.CIRepositoryResult]{Value: out, Revision: newRev, Status: 201}, nil
+		})
+	if err != nil {
+		return onboarding.CIRepositoryResult{}, 0, err
+	}
+	return res.Value, res.Revision, nil
+}
+
+func isNotFoundControlError(err error) bool {
+	ce, ok := errors.AsType[*ControlError](err)
+	return ok && ce.StatusHint == 404
+}
+
+func translateOnboardingError(err error) error {
+	switch {
+	case errors.Is(err, onboarding.ErrNotFound):
+		return notFound(err.Error(), err)
+	case errors.Is(err, onboarding.ErrValidation):
+		return unprocessable(ErrCodeUnprocessable, err.Error(), err)
+	default:
+		return translateError(err)
 	}
 }

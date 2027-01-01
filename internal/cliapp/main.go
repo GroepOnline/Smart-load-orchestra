@@ -15,6 +15,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/cli/cluster"
 	cliilb "github.com/GroepOnline/Smart-load-orchestra/internal/cli/ilb"
+	clionboard "github.com/GroepOnline/Smart-load-orchestra/internal/cli/onboard"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/cliapp/authcmd"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/cliapp/clibase"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/cliapp/offline"
@@ -44,6 +45,7 @@ var commands = map[string]commandFunc{
 	"auth":                authcmd.AuthCommand(),
 	"context":             cluster.Command(),
 	"doctor":              doctorCmd,
+	"onboard":             clionboard.Command(resolveEndpoint, apiDo),
 	"whoami":              whoamiCmd,
 	"apply":               applyCmd,
 	"validate":            validateCmd,
@@ -150,6 +152,7 @@ Commands:
   auth       Inspect active authentication status (auth status)
   context    Manage named cluster contexts (list, current, use, set, delete)
   doctor     Verify active context, RFC 9728 metadata, credentials, whoami, and telemetry reachability
+  onboard    Guided post-bootstrap onboarding wizard (first-job, github-ci)
   whoami     Call GET `+whoamiPath+` on the control plane
   apply      PUT a JSON document with ETag preconditions
   validate   Validate a JSON document against a JSON schema

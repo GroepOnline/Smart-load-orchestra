@@ -5,6 +5,7 @@ package node
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -457,11 +458,7 @@ func TestM4RuntimeProcessEvidence(t *testing.T) {
 		t.Fatalf("chef-cli unauthorized err=%v out=%s; want auth failure", err, out)
 	}
 
-	readOnly := harness.ControlToken(t, key, jwks.URL, "control:read")
-	status, body, _ = harness.Request(t, http.MethodPost, base+"/v1/telemetry/ws-tickets", readOnly, "", http.Header{"Idempotency-Key": {"telemetry-read-only-forbidden"}})
-	if status != http.StatusForbidden {
-		t.Fatalf("read-only ticket mutation status=%d body=%s", status, body)
-	}
+	assertWSTicketScopes(t, base, key, jwks.URL)
 
 	status, body, _ = harness.Request(t, http.MethodPost, base+"/v1/telemetry/ws-tickets", operator, "", http.Header{"Idempotency-Key": {"telemetry-ws-ticket"}})
 	if status != http.StatusOK {
@@ -761,6 +758,24 @@ func TestM4OfflineRecoveryDrainsBufferedLogs(t *testing.T) {
 	logs := waitForAttemptLog(t, base, operator, attemptID, "offline-line")
 	if !strings.Contains(logs, "post-resume") {
 		t.Fatalf("post-resume line missing after offline drain: %s", logs)
+	}
+}
+
+func assertWSTicketScopes(t *testing.T, base string, key ed25519.PrivateKey, issuer string) {
+	t.Helper()
+	for _, tc := range []struct {
+		scope string
+		key   string
+		want  int
+	}{
+		{scope: "control:read", key: "telemetry-read-only-ticket", want: http.StatusOK},
+		{scope: "control:write", key: "telemetry-write-only-forbidden", want: http.StatusForbidden},
+	} {
+		tok := harness.ControlToken(t, key, issuer, tc.scope)
+		status, body, _ := harness.Request(t, http.MethodPost, base+"/v1/telemetry/ws-tickets", tok, "", http.Header{"Idempotency-Key": {tc.key}})
+		if status != tc.want {
+			t.Fatalf("%s ticket status=%d want=%d body=%s", tc.scope, status, tc.want, body)
+		}
 	}
 }
 
