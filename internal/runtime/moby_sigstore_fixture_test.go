@@ -13,18 +13,173 @@ import (
 	"crypto/x509/pkix"
 	"encoding/asn1"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"math/big"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"context"
+
 	"github.com/GroepOnline/Smart-load-orchestra/internal/sigstoreverify"
 	"github.com/digitorus/timestamp"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/image"
+	"github.com/moby/moby/api/types/system"
+	"github.com/moby/moby/client"
 	"github.com/sigstore/sigstore-go/pkg/root"
 )
+
+type mobyTestClock struct{ now time.Time }
+
+func (c mobyTestClock) Now() time.Time { return c.now }
+
+type fakeMobyAPI struct {
+	mu           sync.Mutex
+	info         system.Info
+	infoErr      error
+	images       map[string]image.InspectResponse
+	imageList    []image.Summary
+	createdOpts  []client.ContainerCreateOptions
+	startedIDs   []string
+	killedIDs    []string
+	removedIDs   []string
+	stdoutData   string
+	stderrData   string
+	exitCode     int64
+	waitBlockCh  chan struct{}
+	waitErr      error
+	containerSeq int
+}
+
+func newHealthyRootlessFakeMoby() *fakeMobyAPI {
+	return &fakeMobyAPI{
+		info: system.Info{
+			OSType:          "linux",
+			CgroupVersion:   "2",
+			SecurityOptions: []string{"name=seccomp,profile=builtin", "name=rootless"},
+		},
+		images: make(map[string]image.InspectResponse),
+	}
+}
+
+func (f *fakeMobyAPI) Info(_ context.Context, _ client.InfoOptions) (client.SystemInfoResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.infoErr != nil {
+		return client.SystemInfoResult{}, f.infoErr
+	}
+	return client.SystemInfoResult{Info: f.info}, nil
+}
+
+func (f *fakeMobyAPI) ImageInspect(_ context.Context, imageID string, _ ...client.ImageInspectOption) (client.ImageInspectResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	resp, ok := f.images[imageID]
+	if !ok {
+		return client.ImageInspectResult{}, errors.New("image not found")
+	}
+	return client.ImageInspectResult{InspectResponse: resp}, nil
+}
+
+func (f *fakeMobyAPI) ImageList(_ context.Context, _ client.ImageListOptions) (client.ImageListResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return client.ImageListResult{Items: append([]image.Summary(nil), f.imageList...)}, nil
+}
+
+func (f *fakeMobyAPI) ImagePull(_ context.Context, _ string, _ client.ImagePullOptions) (client.ImagePullResponse, error) {
+	return nil, errors.New("unexpected image pull in offline test")
+}
+
+func (f *fakeMobyAPI) ContainerCreate(_ context.Context, opts client.ContainerCreateOptions) (client.ContainerCreateResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.containerSeq++
+	f.createdOpts = append(f.createdOpts, opts)
+	return client.ContainerCreateResult{ID: "ctr_" + string(rune('a'+f.containerSeq-1))}, nil
+}
+
+func (f *fakeMobyAPI) ContainerList(_ context.Context, _ client.ContainerListOptions) (client.ContainerListResult, error) {
+	return client.ContainerListResult{}, nil
+}
+
+func (f *fakeMobyAPI) ContainerStart(_ context.Context, containerID string, _ client.ContainerStartOptions) (client.ContainerStartResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.startedIDs = append(f.startedIDs, containerID)
+	return client.ContainerStartResult{}, nil
+}
+
+func (f *fakeMobyAPI) ContainerWait(ctx context.Context, _ string, _ client.ContainerWaitOptions) client.ContainerWaitResult {
+	resCh := make(chan container.WaitResponse, 1)
+	errCh := make(chan error, 1)
+	f.mu.Lock()
+	blockCh := f.waitBlockCh
+	code := f.exitCode
+	waitErr := f.waitErr
+	f.mu.Unlock()
+	go func() {
+		if blockCh != nil {
+			select {
+			case <-blockCh:
+			case <-ctx.Done():
+				errCh <- ctx.Err()
+				return
+			}
+		}
+		if waitErr != nil {
+			errCh <- waitErr
+			return
+		}
+		resCh <- container.WaitResponse{StatusCode: code}
+	}()
+	return client.ContainerWaitResult{Result: resCh, Error: errCh}
+}
+
+func writeDockerLogFrame(buf *bytes.Buffer, streamType byte, data string) {
+	if data == "" {
+		return
+	}
+	var hdr [8]byte
+	hdr[0] = streamType
+	binary.BigEndian.PutUint32(hdr[4:], uint32(len(data)))
+	buf.Write(hdr[:])
+	buf.WriteString(data)
+}
+
+func (f *fakeMobyAPI) ContainerLogs(_ context.Context, _ string, _ client.ContainerLogsOptions) (client.ContainerLogsResult, error) {
+	f.mu.Lock()
+	outText := f.stdoutData
+	errText := f.stderrData
+	f.mu.Unlock()
+	var buf bytes.Buffer
+	writeDockerLogFrame(&buf, 1, outText)
+	writeDockerLogFrame(&buf, 2, errText)
+	return io.NopCloser(&buf), nil
+}
+
+func (f *fakeMobyAPI) ContainerKill(_ context.Context, containerID string, _ client.ContainerKillOptions) (client.ContainerKillResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.killedIDs = append(f.killedIDs, containerID)
+	return client.ContainerKillResult{}, nil
+}
+
+func (f *fakeMobyAPI) ContainerRemove(_ context.Context, containerID string, _ client.ContainerRemoveOptions) (client.ContainerRemoveResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.removedIDs = append(f.removedIDs, containerID)
+	return client.ContainerRemoveResult{}, nil
+}
+
+func (f *fakeMobyAPI) Close() error { return nil }
 
 type mobyTestSigstoreCA struct {
 	rootCert    *x509.Certificate
@@ -159,11 +314,19 @@ func newMobyTestSigstoreCA(t *testing.T, baseTime time.Time) *mobyTestSigstoreCA
 
 func (ca *mobyTestSigstoreCA) signBundle(t *testing.T, digest, issuer, repo, workflow string, signTime time.Time) []byte {
 	t.Helper()
+	return ca.signBundleWithSource(t, digest, issuer, repo, workflow, "", "refs/heads/main", signTime)
+}
+
+func (ca *mobyTestSigstoreCA) signBundleWithSource(t *testing.T, digest, issuer, repo, workflow, sourceSHA, sourceRef string, signTime time.Time) []byte {
+	t.Helper()
 	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatalf("generate leaf key: %v", err)
 	}
-	signerURI, err := url.Parse("https://github.com/" + workflow + "@refs/heads/main")
+	if sourceRef == "" {
+		sourceRef = "refs/heads/main"
+	}
+	signerURI, err := url.Parse("https://github.com/" + workflow + "@" + sourceRef)
 	if err != nil {
 		t.Fatalf("parse signer uri: %v", err)
 	}
@@ -174,18 +337,26 @@ func (ca *mobyTestSigstoreCA) signBundle(t *testing.T, digest, issuer, repo, wor
 		}
 		return b
 	}
+	exts := []pkix.Extension{
+		{Id: sigstoreverify.OIDFulcioIssuerV2, Value: utf8ASN1(issuer)},
+		{Id: sigstoreverify.OIDFulcioSourceRepoURIV2, Value: utf8ASN1("https://github.com/" + repo)},
+		{Id: sigstoreverify.OIDFulcioBuildSignerURIV2, Value: utf8ASN1(signerURI.String())},
+		{Id: sigstoreverify.OIDFulcioSourceRepoRefV2, Value: utf8ASN1(sourceRef)},
+	}
+	if sourceSHA != "" {
+		exts = append(exts,
+			pkix.Extension{Id: sigstoreverify.OIDFulcioSourceRepoDigestV2, Value: utf8ASN1(sourceSHA)},
+			pkix.Extension{Id: sigstoreverify.OIDFulcioBuildSignerDigestV2, Value: utf8ASN1(sourceSHA)},
+		)
+	}
 	leafTmpl := &x509.Certificate{
-		SerialNumber: big.NewInt(100),
-		NotBefore:    signTime.Add(-5 * time.Minute),
-		NotAfter:     signTime.Add(5 * time.Minute),
-		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageCodeSigning},
-		URIs:         []*url.URL{signerURI},
-		ExtraExtensions: []pkix.Extension{
-			{Id: sigstoreverify.OIDFulcioIssuerV2, Value: utf8ASN1(issuer)},
-			{Id: sigstoreverify.OIDFulcioSourceRepoURIV2, Value: utf8ASN1("https://github.com/" + repo)},
-			{Id: sigstoreverify.OIDFulcioBuildSignerURIV2, Value: utf8ASN1(signerURI.String())},
-		},
+		SerialNumber:    big.NewInt(100),
+		NotBefore:       signTime.Add(-5 * time.Minute),
+		NotAfter:        signTime.Add(5 * time.Minute),
+		KeyUsage:        x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:     []x509.ExtKeyUsage{x509.ExtKeyUsageCodeSigning},
+		URIs:            []*url.URL{signerURI},
+		ExtraExtensions: exts,
 	}
 	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, ca.rootCert, &leafKey.PublicKey, ca.rootKey)
 	if err != nil {
