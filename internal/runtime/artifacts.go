@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	runtimeoutputs "github.com/GroepOnline/Smart-load-orchestra/internal/runtime/outputs"
 )
 
 // ArtifactDirEnvVar is the workload environment variable carrying the absolute
@@ -206,6 +207,15 @@ func (c *attemptArtifactCoordinator) finishSupervisedExecution(ctx context.Conte
 		return 125, false, nil
 	}
 	result.artifactFailed = artifactOutcome.failAttempt
+	if prepared.OutputFile != "" {
+		outputs, err := runtimeoutputs.Collect(prepared.Workspace, prepared.OutputFile, prepared.SecretValues)
+		if err != nil {
+			r.logArtifactLine("outputs: collection failed: %v", err)
+			result.outputFailed = true
+		} else if len(outputs) > 0 {
+			result.outputs = outputs
+		}
+	}
 	return r.completeCommandResult(ctx, attemptID, fenceToken, result, process.executorDigest, prepared.WallClockUsageStartedAt)
 }
 

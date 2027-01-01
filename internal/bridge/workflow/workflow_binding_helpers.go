@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"go.yaml.in/yaml/v3"
+
+	wfoutputs "github.com/GroepOnline/Smart-load-orchestra/internal/bridge/workflow/outputs"
 )
 
 func PortableWorkflowShellSequence(scripts []PortableWorkflowRunScript) string {
@@ -61,25 +63,8 @@ func writePortableWorkflowEnvPrefix(out *strings.Builder, script PortableWorkflo
 }
 
 func portableWorkflowEnvMapping(env *yaml.Node, scope string) (map[string]string, error) {
-	values := map[string]string{}
-	if env == nil {
-		return values, nil
-	}
-	if env.Kind != yaml.MappingNode {
-		return nil, fmt.Errorf("%s env must be a mapping", scope)
-	}
-	for i := 0; i+1 < len(env.Content); i += 2 {
-		key := env.Content[i]
-		value := env.Content[i+1]
-		if key.Kind != yaml.ScalarNode || key.Tag != "!!str" || !portableWorkflowEnvName(key.Value) {
-			return nil, fmt.Errorf("%s env contains an unsupported variable name", scope)
-		}
-		if value.Kind != yaml.ScalarNode || value.Tag != "!!str" || strings.ContainsRune(value.Value, '\x00') || strings.Contains(value.Value, "${{") {
-			return nil, fmt.Errorf("%s env variable %q is not an exact literal string", scope, key.Value)
-		}
-		values[key.Value] = value.Value
-	}
-	return values, nil
+	values, _, err := wfoutputs.ParseEnvWithNeeds(env, scope, nil, portableWorkflowEnvName)
+	return values, err
 }
 
 func portableWorkflowEnvName(name string) bool {
@@ -95,21 +80,11 @@ func portableWorkflowEnvName(name string) bool {
 	return true
 }
 
+var forbiddenWorkflowEnv = map[string]bool{"PATH": true, "CI": true, "GIT_TERMINAL_PROMPT": true, "CHEF_OUTPUT": true, "PWD": true, "OLDPWD": true, "SHLVL": true, "_": true, "HOME": true, "TMPDIR": true, "TEMP": true, "TMP": true, "GOPATH": true, "GOMODCACHE": true, "CARGO_HOME": true, "RUSTUP_HOME": true}
+
 func forbiddenPortableWorkflowEnvName(name string) bool {
-	upper := strings.ToUpper(name)
-	return forbiddenWorkflowRuntimeEnvName(upper) || forbiddenWorkflowShellStateEnvName(upper) || forbiddenWorkflowCacheHomeEnvName(upper)
-}
-
-func forbiddenWorkflowRuntimeEnvName(upper string) bool {
-	return upper == "PATH" || upper == "CI" || upper == "GIT_TERMINAL_PROMPT" || strings.HasPrefix(upper, "GITHUB_") || strings.HasPrefix(upper, "RUNNER_")
-}
-
-func forbiddenWorkflowShellStateEnvName(upper string) bool {
-	return upper == "PWD" || upper == "OLDPWD" || upper == "SHLVL" || upper == "_"
-}
-
-func forbiddenWorkflowCacheHomeEnvName(upper string) bool {
-	return upper == "HOME" || upper == "TMPDIR" || upper == "TEMP" || upper == "TMP" || strings.Contains(upper, "CACHE") || upper == "GOPATH" || upper == "GOMODCACHE" || upper == "CARGO_HOME" || upper == "RUSTUP_HOME"
+	u := strings.ToUpper(name)
+	return forbiddenWorkflowEnv[u] || strings.HasPrefix(u, "GITHUB_") || strings.HasPrefix(u, "RUNNER_") || strings.Contains(u, "CACHE")
 }
 
 func mergePortableWorkflowEnv(base, overlay map[string]string) map[string]string {
@@ -130,16 +105,20 @@ func portableShellQuote(value string) string {
 // occurrence of these runtime expansion forms therefore fails closed instead
 // of silently executing with empty or different values.
 func portableWorkflowRuntimeReference(script string) bool {
-	for _, pattern := range []string{"$0", "${0", "$BASH_SOURCE", "${BASH_SOURCE", "$GITHUB_", "${GITHUB_", "$RUNNER_", "${RUNNER_"} {
+	for _, pattern := range []string{"$0", "${0", "$BASH_SOURCE", "${BASH_SOURCE", "$RUNNER_", "${RUNNER_"} {
 		if strings.Contains(script, pattern) {
 			return true
 		}
 	}
-	return false
+	return wfoutputs.ContainsUnsupportedGitHubRef(script)
 }
 
 func exactPortableCommandString(command string) bool {
-	return command != "" && strings.TrimSpace(command) == command && !strings.ContainsAny(command, "\r\n\x00") && !strings.Contains(command, "${{") && !portableWorkflowRuntimeReference(command)
+	if command == "" || strings.TrimSpace(command) != command || strings.ContainsAny(command, "\r\n\x00") || portableWorkflowRuntimeReference(command) {
+		return false
+	}
+	_, ok := wfoutputs.ExtractNeedsRefs(command)
+	return ok
 }
 
 func gitBlobSHA1(content []byte) string {
@@ -218,7 +197,7 @@ func validatePortableWorkflowRootKeys(root *yaml.Node) error {
 
 func validatePortableWorkflowJobKeys(job *yaml.Node) error {
 	return validatePortableWorkflowKeys(job, map[string]bool{
-		"name": true, "if": true, "runs-on": true, "timeout-minutes": true, "env": true, "permissions": true, "steps": true, "strategy": true, "needs": true,
+		"name": true, "if": true, "runs-on": true, "timeout-minutes": true, "env": true, "permissions": true, "steps": true, "strategy": true, "needs": true, "outputs": true,
 	}, "job")
 }
 
@@ -247,7 +226,7 @@ func yamlMappingValue(mapping *yaml.Node, key string) *yaml.Node {
 func portableWorkflowStepShape(step *yaml.Node) bool {
 	for i := 0; i+1 < len(step.Content); i += 2 {
 		key := step.Content[i].Value
-		if key != "name" && key != "run" && key != "env" && key != "shell" && key != "working-directory" {
+		if key != "id" && key != "name" && key != "run" && key != "env" && key != "shell" && key != "working-directory" {
 			return false
 		}
 	}

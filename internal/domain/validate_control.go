@@ -7,48 +7,30 @@ import (
 	"unicode/utf8"
 )
 
+func firstErr(errs ...error) error {
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Validate mirrors platform-policy.schema.json including the policy invariant
 // running_lease_ttl_ms >= 3*heartbeat + failover and
 // accept_ttl_ms >= failover + heartbeat (overflow-safe comparisons).
 func (p *PlatformPolicy) Validate() error {
 	const kind = KindPlatformPolicy
-	if err := p.validateKind(kind); err != nil {
-		return err
-	}
-	for _, f := range []struct {
-		name string
-		v    int64
-	}{
-		{"heartbeat_interval_ms", p.HeartbeatIntervalMs},
-		{"accept_ttl_ms", p.AcceptTTLMs},
-		{"running_lease_ttl_ms", p.RunningLeaseTTLMs},
-		{"reaper_interval_ms", p.ReaperIntervalMs},
-		{"self_fence_margin_ms", p.SelfFenceMarginMs},
-		{"offline_log_buffer_bytes", p.OfflineLogBufferBytes},
-		{"node_jwt_max_ttl_sec", p.NodeJWTMaxTTLSec},
-		{"runner_image_max_age_days", p.RunnerImageMaxAgeDays},
-	} {
-		if err := checkPos(kind, f.name, f.v); err != nil {
-			return err
-		}
-	}
-	for _, f := range []struct {
-		name string
-		v    int64
-	}{
-		{"failover_budget_ms", p.FailoverBudgetMs},
-		{"max_burst_starts_per_minute", p.MaxBurstStartsPerMinute},
-		{"burst_hold_sec", p.BurstHoldSec},
-		{"burst_cooldown_sec", p.BurstCooldownSec},
-	} {
-		if err := checkNonNeg(kind, f.name, f.v); err != nil {
-			return err
-		}
-	}
-	if err := p.validateLeaseTiming(); err != nil {
-		return err
-	}
-	if err := validatePolicyLimits(p.Limits); err != nil {
+	if err := firstErr(
+		p.validateKind(kind),
+		checkPos(kind, "heartbeat_interval_ms", p.HeartbeatIntervalMs), checkPos(kind, "accept_ttl_ms", p.AcceptTTLMs),
+		checkPos(kind, "running_lease_ttl_ms", p.RunningLeaseTTLMs), checkPos(kind, "reaper_interval_ms", p.ReaperIntervalMs),
+		checkPos(kind, "self_fence_margin_ms", p.SelfFenceMarginMs), checkPos(kind, "offline_log_buffer_bytes", p.OfflineLogBufferBytes),
+		checkPos(kind, "node_jwt_max_ttl_sec", p.NodeJWTMaxTTLSec), checkPos(kind, "runner_image_max_age_days", p.RunnerImageMaxAgeDays),
+		checkNonNeg(kind, "failover_budget_ms", p.FailoverBudgetMs), checkNonNeg(kind, "max_burst_starts_per_minute", p.MaxBurstStartsPerMinute),
+		checkNonNeg(kind, "burst_hold_sec", p.BurstHoldSec), checkNonNeg(kind, "burst_cooldown_sec", p.BurstCooldownSec),
+		p.validateLeaseTiming(), validatePolicyLimits(p.Limits),
+	); err != nil {
 		return err
 	}
 	if p.ControlEndpoints == nil {
@@ -70,11 +52,9 @@ func (p *PlatformPolicy) Validate() error {
 
 func (p *PlatformPolicy) validateLeaseTiming() error {
 	const kind = KindPlatformPolicy
-	// Guard: accept_ttl >= failover + heartbeat (subtraction avoids overflow).
 	if p.AcceptTTLMs < p.FailoverBudgetMs || p.AcceptTTLMs-p.FailoverBudgetMs < p.HeartbeatIntervalMs {
 		return invalid(kind, "accept_ttl_ms", "must be >= failover_budget_ms + heartbeat_interval_ms")
 	}
-	// Guard: running_lease_ttl >= 3*heartbeat + failover.
 	if p.RunningLeaseTTLMs < p.FailoverBudgetMs || (p.RunningLeaseTTLMs-p.FailoverBudgetMs)/3 < p.HeartbeatIntervalMs {
 		return invalid(kind, "running_lease_ttl_ms", "must be >= 3*heartbeat_interval_ms + failover_budget_ms")
 	}
@@ -88,24 +68,16 @@ func validatePolicyLimits(limits []Limit) error {
 	}
 	for i, l := range limits {
 		field := fmt.Sprintf("limits[%d]", i)
-		if err := checkNonEmpty(kind, field+".name", l.Name); err != nil {
-			return err
-		}
-		if err := checkNonNeg(kind, field+".value", l.Value); err != nil {
-			return err
-		}
-		if err := checkNonEmpty(kind, field+".unit", l.Unit); err != nil {
+		if err := firstErr(checkNonEmpty(kind, field+".name", l.Name), checkNonNeg(kind, field+".value", l.Value), checkNonEmpty(kind, field+".unit", l.Unit)); err != nil {
 			return err
 		}
 		if l.SyncProposal != nil {
 			sp := l.SyncProposal
-			if err := checkNonNeg(kind, field+".sync_proposal.current_limit", sp.CurrentLimit); err != nil {
-				return err
-			}
-			if err := checkNonNeg(kind, field+".sync_proposal.proposed_limit", sp.ProposedLimit); err != nil {
-				return err
-			}
-			if err := checkURI(kind, field+".sync_proposal.source", sp.Source); err != nil {
+			if err := firstErr(
+				checkNonNeg(kind, field+".sync_proposal.current_limit", sp.CurrentLimit),
+				checkNonNeg(kind, field+".sync_proposal.proposed_limit", sp.ProposedLimit),
+				checkURI(kind, field+".sync_proposal.source", sp.Source),
+			); err != nil {
 				return err
 			}
 			if err := checkUTC(sp.ObservedAt); err != nil {
@@ -129,10 +101,7 @@ func (a *AdapterType) Validate() error {
 
 func (p *Pool) Validate() error {
 	const kind = KindPool
-	if err := p.validateKind(kind); err != nil {
-		return err
-	}
-	if err := checkNonEmpty(kind, "name", p.Name); err != nil {
+	if err := firstErr(p.validateKind(kind), checkNonEmpty(kind, "name", p.Name)); err != nil {
 		return err
 	}
 	if p.Tiers == nil {
@@ -151,46 +120,18 @@ func (p *Pool) Validate() error {
 }
 
 func (s *System) Validate() error {
-	const kind = KindSystem
-	if err := s.validateKind(kind); err != nil {
-		return err
-	}
-	if err := s.validateShape(); err != nil {
-		return err
-	}
-	if err := s.validateGovernance(); err != nil {
-		return err
-	}
-	return s.validateOverrides()
+	return firstErr(s.validateKind(KindSystem), s.validateShape(), s.validateGovernance(), s.validateOverrides())
 }
 
 func (s *System) validateShape() error {
 	const kind = KindSystem
-	if err := checkRef(kind, "adapter_type_id", s.AdapterTypeID, KindAdapterType); err != nil {
-		return err
-	}
-	if err := checkRef(kind, "pool_id", s.PoolID, KindPool); err != nil {
-		return err
-	}
-	if err := checkPos(kind, "tier", s.Tier); err != nil {
-		return err
-	}
-	if err := checkResources(kind, "resources", s.Resources); err != nil {
-		return err
-	}
-	for field, items := range map[string][]string{
-		"supported_isolation": s.SupportedIsolation,
-		"capabilities":        s.Capabilities,
-		"labels":              s.Labels,
-	} {
-		if err := checkStrings(kind, field, items); err != nil {
-			return err
-		}
-	}
-	if err := checkEnums(kind, "handoff_modes", s.HandoffModes, HandoffMode.Valid); err != nil {
-		return err
-	}
-	return validateToolchainCapabilities(kind, "toolchain_capabilities", s.ToolchainCapabilities)
+	return firstErr(
+		checkRef(kind, "adapter_type_id", s.AdapterTypeID, KindAdapterType), checkRef(kind, "pool_id", s.PoolID, KindPool),
+		checkPos(kind, "tier", s.Tier), checkResources(kind, "resources", s.Resources),
+		checkStrings(kind, "supported_isolation", s.SupportedIsolation), checkStrings(kind, "capabilities", s.Capabilities), checkStrings(kind, "labels", s.Labels),
+		checkEnums(kind, "handoff_modes", s.HandoffModes, HandoffMode.Valid),
+		validateToolchainCapabilities(kind, "toolchain_capabilities", s.ToolchainCapabilities),
+	)
 }
 
 func (s *System) validateGovernance() error {
