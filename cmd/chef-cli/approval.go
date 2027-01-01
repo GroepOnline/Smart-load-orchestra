@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/spf13/pflag"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/cli/approvalgate"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
@@ -323,35 +323,19 @@ func parseApprovalDecisionRequest(verb string, args []string, stderr io.Writer) 
 	}, nil
 }
 
-func printApprovalGatePreview(w io.Writer, a domain.Approval) error {
-	consumed := "no"
-	if a.Consumption != nil {
-		consumed = "yes"
+func approvalGateGetter(ep string) approvalgate.GetFunc {
+	return func(ctx context.Context, path string) (int, []byte, error) {
+		res, err := apiDo(ctx, http.MethodGet, ep+path, nil, nil, false)
+		if err != nil {
+			return 0, nil, err
+		}
+		body, err := readBody(res)
+		_ = res.Body.Close()
+		return res.StatusCode, body, err
 	}
-	_, err := fmt.Fprintf(w,
-		"Approval gate preview:\n  id:          %s\n  action:      %s\n  resource_id: %s\n  status:      %s\n  revision:    rev-%d\n  consumed:    %s\n",
-		a.ID, a.Action, a.ResourceID, a.Status, a.Revision, consumed,
-	)
-	return err
 }
 
-func confirmApprovalDecision(stdin io.Reader, stderr io.Writer, verb string, a domain.Approval) error {
-	titleVerb := strings.ToUpper(verb[:1]) + verb[1:]
-	if _, err := fmt.Fprintf(stderr, "%s approval %s (action=%s, resource_id=%s, rev-%d)? [y/N]: ", titleVerb, a.ID, a.Action, a.ResourceID, a.Revision); err != nil {
-		return err
-	}
-	line, err := bufio.NewReader(stdin).ReadString('\n')
-	if err != nil && !errors.Is(err, io.EOF) {
-		return fmt.Errorf("read confirmation: %w", err)
-	}
-	answer := strings.ToLower(strings.TrimSpace(line))
-	if answer != "y" && answer != "yes" {
-		return fmt.Errorf("approval %s aborted by operator", verb)
-	}
-	return nil
-}
-
-func prepareApprovalDecision(ctx context.Context, req approvalDecisionRequest, verb string, stdin io.Reader, stderr io.Writer) (string, error) {
+func prepareApprovalDecision(ctx context.Context, req approvalDecisionRequest, verb string, prefetchedJob *domain.Job, stdin io.Reader, stderr io.Writer) (string, error) {
 	var current domain.Approval
 	if err := getJSON(ctx, req.endpoint, req.getPath, &current); err != nil {
 		return "", err
@@ -361,9 +345,6 @@ func prepareApprovalDecision(ctx context.Context, req approvalDecisionRequest, v
 	}
 	etag := fmt.Sprintf(`"rev-%d"`, current.Revision)
 	if !req.generatedKey && !req.dryRun {
-		// Explicit --idempotency-key may be replaying a committed decision whose
-		// response was lost; let the request reach the server with the caller's
-		// --if-match precondition when provided.
 		if req.wantIfMatch != "" {
 			etag = req.wantIfMatch
 		}
@@ -378,19 +359,32 @@ func prepareApprovalDecision(ctx context.Context, req approvalDecisionRequest, v
 			return "", fmt.Errorf("approval %s has status %q, want %q", req.id, current.Status, domain.ApprovalPending)
 		}
 	}
-	if err := printApprovalGatePreview(stderr, current); err != nil {
+	if err := approvalgate.PreviewAndConfirm(ctx, approvalGateGetter(req.endpoint), verb, current, prefetchedJob, req.yes, req.dryRun, stdin, stderr); err != nil {
 		return "", err
-	}
-	if !req.yes && !req.dryRun {
-		if err := confirmApprovalDecision(stdin, stderr, verb, current); err != nil {
-			return "", err
-		}
 	}
 	return etag, nil
 }
 
 func approvalDecisionHintKey(key, etag string) string {
 	return key + " --if-match " + strings.Trim(etag, `"`)
+}
+
+func executeApprovalDecision(ctx context.Context, req approvalDecisionRequest, verb string, prefetchedJob *domain.Job, stdin io.Reader, stdout, stderr io.Writer) error {
+	etag, err := prepareApprovalDecision(ctx, req, verb, prefetchedJob, stdin, stderr)
+	if err != nil {
+		return err
+	}
+	rawurl := req.endpoint + req.actionPath
+	if req.dryRun {
+		rawurl += "?dry_run=true"
+	}
+	hdr := http.Header{"Idempotency-Key": {req.idempotencyKey}, "If-Match": {etag}}
+	hintKey := approvalDecisionHintKey(req.idempotencyKey, etag)
+	body, err := apiDoRead(ctx, http.MethodPost, rawurl, req.actionPath, nil, hdr, req.dryRun)
+	if err != nil {
+		return withGeneratedKeyHint(err, hintKey, req.generatedKey, req.dryRun)
+	}
+	return withCommittedWriteKeyHint(writeBody(stdout, body), hintKey, req.generatedKey, req.dryRun)
 }
 
 func approvalDecisionCmd(ctx context.Context, verb string, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
@@ -401,22 +395,21 @@ func approvalDecisionCmd(ctx context.Context, verb string, args []string, stdin 
 	if err != nil {
 		return err
 	}
-	etag, err := prepareApprovalDecision(ctx, req, verb, stdin, stderr)
+	return executeApprovalDecision(ctx, req, verb, nil, stdin, stdout, stderr)
+}
+
+func jobApprovalDecisionCmd(ctx context.Context, verb string, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	req, err := parseApprovalDecisionRequest(verb, args, stderr)
+	if errors.Is(err, errHelpShown) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	rawurl := req.endpoint + req.actionPath
-	if req.dryRun {
-		rawurl += "?dry_run=true"
-	}
-	hdr := http.Header{
-		"Idempotency-Key": {req.idempotencyKey},
-		"If-Match":        {etag},
-	}
-	hintKey := approvalDecisionHintKey(req.idempotencyKey, etag)
-	body, err := apiDoRead(ctx, http.MethodPost, rawurl, req.actionPath, nil, hdr, req.dryRun)
+	job, aprID, err := approvalgate.ResolveGateJobApproval(ctx, approvalGateGetter(req.endpoint), req.id)
 	if err != nil {
-		return withGeneratedKeyHint(err, hintKey, req.generatedKey, req.dryRun)
+		return err
 	}
-	return withCommittedWriteKeyHint(writeBody(stdout, body), hintKey, req.generatedKey, req.dryRun)
+	req.id, req.getPath, req.actionPath = aprID, "/v1/control/approvals/"+aprID, "/v1/control/approvals/"+aprID+"/"+verb
+	return executeApprovalDecision(ctx, req, verb, &job, stdin, stdout, stderr)
 }
