@@ -189,6 +189,7 @@ type memStore struct {
 	jobDepsDownstream            map[string]map[string]struct{}
 	jobDepsLineage               map[string]map[string]struct{}
 	jobDepsDirty                 map[string]struct{}
+	jobRetryIdx                  map[string]int64
 	jobMatrixGroups              map[string]redisstore.JobMatrixGroupState
 	jobMatrixActive              map[string]struct{}
 	beforeBatchAdmission         func(tenantID string, entries []redisstore.JobBatchAdmissionEntry) error
