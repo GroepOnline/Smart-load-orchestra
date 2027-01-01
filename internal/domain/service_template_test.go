@@ -225,3 +225,28 @@ func TestServiceSchemasValidateAndPreserveAdditionalPropertiesFalse(t *testing.T
 		t.Fatal("job.schema.json failed to reject unknown root property")
 	}
 }
+
+func TestExecutionProfileServiceTemplatesFirstErrorPrecedence(t *testing.T) {
+	p := baseExecutionProfile()
+	tpl := p.ServiceTemplates["postgres-16"]
+	tpl.Image = "unpinned"
+	tpl.Resources.CPUMillis = 0
+	tpl.Ports = nil
+	tpl.Env = map[string]string{"BAD-KEY": "1"}
+	p.ServiceTemplates = map[string]domain.ServiceTemplate{"postgres-16": tpl}
+	assertField := func(want string) {
+		t.Helper()
+		p.ServiceTemplates["postgres-16"] = tpl
+		err := p.Validate()
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("got %v, want field %q", err, want)
+		}
+	}
+	assertField("service_templates.postgres-16.image")
+	tpl.Image = testPostgresImg
+	assertField("service_templates.postgres-16.resources")
+	tpl.Resources.CPUMillis = 1000
+	assertField("service_templates.postgres-16.ports")
+	tpl.Ports = []int{5432}
+	assertField("service_templates.postgres-16.env")
+}
