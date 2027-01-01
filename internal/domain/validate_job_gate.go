@@ -7,12 +7,95 @@ import (
 	"unicode/utf8"
 )
 
-const (
-	maxOutputKeys = 64
-	maxOutputKeyB = 128
-	maxOutputValB = 8 * 1024
-	maxOutputTotB = 64 * 1024
-)
+const maxOutputKeys, maxOutputKeyB, maxOutputValB, maxOutputTotB = 64, 128, 8 * 1024, 64 * 1024
+
+// ServiceContainer declares an ephemeral OCI sidecar container on the attempt bridge network.
+type ServiceContainer struct {
+	Name      string                 `json:"name"`
+	Image     string                 `json:"image"`
+	Env       map[string]string      `json:"env,omitempty"`
+	Ports     []int32                `json:"ports,omitempty"`
+	Readiness *ServiceReadinessCheck `json:"readiness,omitempty"`
+	Resources *ServiceResources      `json:"resources,omitempty"`
+}
+
+// ServiceReadinessCheck configures bounded readiness polling for a sidecar container.
+type ServiceReadinessCheck struct {
+	TCPPort    int32 `json:"tcp_port,omitempty"`
+	TimeoutSec int64 `json:"timeout_sec,omitempty"`
+	IntervalMs int64 `json:"interval_ms,omitempty"`
+}
+
+// ServiceResources bounds per-sidecar CPU and memory limits.
+type ServiceResources struct {
+	CPUMillis   int64 `json:"cpu_millis,omitempty"`
+	MemoryBytes int64 `json:"memory_bytes,omitempty"`
+}
+
+func (j *Job) validateJobServices(primaryCPU, primaryMem int64) error {
+	if len(j.Services) > 8 {
+		return invalid(KindJob, "services", "must have at most 8 services")
+	}
+	seen, totalCPU, totalMem := make(map[string]struct{}, len(j.Services)), primaryCPU, primaryMem
+	for i, svc := range j.Services {
+		p := fmt.Sprintf("services[%d]", i)
+		if _, dup := seen[svc.Name]; dup || !validServiceDNS(svc.Name) {
+			return invalid(KindJob, p+".name", fmt.Sprintf("invalid or duplicate DNS alias %q", svc.Name))
+		}
+		seen[svc.Name] = struct{}{}
+		if err := validateServiceSpec(p, svc); err != nil {
+			return err
+		}
+		if r := svc.Resources; r != nil {
+			if r.CPUMillis > 64_000-totalCPU || r.MemoryBytes > (128<<30)-totalMem {
+				return invalid(KindJob, "services", "combined primary and sidecar resources exceed ceiling")
+			}
+			totalCPU, totalMem = totalCPU+r.CPUMillis, totalMem+r.MemoryBytes
+		}
+	}
+	return nil
+}
+
+func validServiceDNS(s string) bool {
+	alnum := func(c byte) bool { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') }
+	return s != "localhost" && validServiceIdent(s, 63, alnum, func(c byte) bool { return alnum(c) || c == '-' }) && s[len(s)-1] != '-'
+}
+
+func validateServiceSpec(p string, svc ServiceContainer) error {
+	if name, dg, ok := strings.Cut(svc.Image, "@"); len(svc.Image) == 0 || len(svc.Image) > 512 || strings.Contains(svc.Image, "${{") || strings.ContainsAny(svc.Image, " \t\r\n\x00") || !ok || strings.TrimSpace(name) == "" || !ValidSHA256Digest(dg) {
+		return invalid(KindJob, p+".image", "must be pinned by immutable @sha256:<64 lowercase hex> digest")
+	}
+	return firstErr(validateServiceEnvAndPorts(p, svc), validateServiceBounds(p, svc))
+}
+
+func validateServiceEnvAndPorts(p string, svc ServiceContainer) error {
+	if len(svc.Env) > 64 || len(svc.Ports) > 16 {
+		return invalid(KindJob, p, "exceeds maximum env entries (64) or ports (16)")
+	}
+	for k, v := range svc.Env {
+		if strings.ContainsRune(v, '\x00') || strings.Contains(v, "${{") || !validServiceEnvKey(k) {
+			return invalid(KindJob, p+".env", fmt.Sprintf("invalid environment variable entry %q", k))
+		}
+	}
+	seen := make(map[int32]struct{}, len(svc.Ports))
+	for _, port := range svc.Ports {
+		if _, dup := seen[port]; dup || port < 1 || port > 65535 {
+			return invalid(KindJob, p+".ports", "ports must be unique values between 1 and 65535")
+		}
+		seen[port] = struct{}{}
+	}
+	return nil
+}
+
+func validateServiceBounds(p string, svc ServiceContainer) error {
+	if r := svc.Readiness; r != nil && (r.TCPPort < 0 || r.TCPPort > 65535 || r.TimeoutSec < 0 || r.TimeoutSec > 300 || (r.IntervalMs != 0 && (r.IntervalMs < 50 || r.IntervalMs > 30_000))) {
+		return invalid(KindJob, p+".readiness", "readiness settings out of bounds")
+	}
+	if res := svc.Resources; res != nil && (res.CPUMillis < 0 || res.CPUMillis > 16_000 || res.MemoryBytes < 0 || res.MemoryBytes > 32<<30) {
+		return invalid(KindJob, p+".resources", "sidecar resource limits out of bounds")
+	}
+	return nil
+}
 
 // JobMatrixConfig groups optional matrix strategy fields on Job.
 type JobMatrixConfig struct {
@@ -50,16 +133,8 @@ func validOutputKey(k string) bool {
 var forbiddenOutputEnv = map[string]bool{"PATH": true, "CI": true, "GIT_TERMINAL_PROMPT": true, "CHEF_OUTPUT": true, "PWD": true, "OLDPWD": true, "SHLVL": true, "_": true, "HOME": true, "TMPDIR": true, "TEMP": true, "TMP": true, "GOPATH": true, "GOMODCACHE": true, "CARGO_HOME": true, "RUSTUP_HOME": true}
 
 func validOutputEnv(name string) bool {
-	if name == "" || len(name) > maxOutputKeyB {
-		return false
-	}
-	for i, r := range name {
-		if c := r | 0x20; r != '_' && (c < 'a' || c > 'z') && (i == 0 || r < '0' || r > '9') {
-			return false
-		}
-	}
 	u := strings.ToUpper(name)
-	return !forbiddenOutputEnv[u] && !strings.Contains(u, "CACHE") && !strings.HasPrefix(u, "GITHUB_") && !strings.HasPrefix(u, "RUNNER_") && !strings.HasPrefix(u, TriggerEnvPrefix)
+	return validServiceEnvKey(name) && !forbiddenOutputEnv[u] && !strings.Contains(u, "CACHE") && !strings.HasPrefix(u, "GITHUB_") && !strings.HasPrefix(u, "RUNNER_") && !strings.HasPrefix(u, TriggerEnvPrefix)
 }
 
 func validateOutputsKV(kind EntityKind, field string, m map[string]string, checkEnv bool) error {
@@ -104,16 +179,10 @@ func validateOutputInputs(kind EntityKind, field string, inputs []OutputInput) e
 }
 
 func (j *Job) validateJobOutputs() error {
-	if err := validateOutputsKV(KindJob, "outputs", j.Outputs, false); err != nil {
+	if err := validateOutputsKV(KindJob, "outputs", j.Outputs, false); err != nil || j.ResolvedOutputs == nil {
 		return err
 	}
-	if j.ResolvedOutputs == nil {
-		return nil
-	}
-	if err := validateOutputsKV(KindJob, "resolved_outputs.env", j.ResolvedOutputs.Env, true); err != nil {
-		return err
-	}
-	return validateOutputsKV(KindJob, "resolved_outputs.needs", j.ResolvedOutputs.Needs, false)
+	return firstErr(validateOutputsKV(KindJob, "resolved_outputs.env", j.ResolvedOutputs.Env, true), validateOutputsKV(KindJob, "resolved_outputs.needs", j.ResolvedOutputs.Needs, false))
 }
 
 func validateAttemptOutputs(kind EntityKind, a *Attempt, terminal bool) error {
@@ -135,10 +204,8 @@ func validateJobDependencyArtifactInputs(kind EntityKind, field string, inputs [
 		if err := validateArtifactPathPattern(input.Path); err != nil {
 			return invalid(kind, itemField+".path", err.Error())
 		}
-		if input.Dest != "" {
-			if err := ValidateArtifactDestPath(input.Dest); err != nil {
-				return invalid(kind, itemField+".dest", err.Error())
-			}
+		if err := ValidateArtifactDestPath(input.Dest); input.Dest != "" && err != nil {
+			return invalid(kind, itemField+".dest", err.Error())
 		}
 	}
 	return nil
@@ -162,24 +229,20 @@ func (j *Job) validateApprovalGate() error {
 			return err
 		}
 	}
-	for _, err := range []error{
+	if err := firstErr(
 		checkNonEmpty(kind, "tenant_id", j.TenantID), checkNonEmpty(kind, "trust_tier", j.TrustTier), checkNonEmpty(kind, "idempotency_key", j.IdempotencyKey),
 		j.validateApprovalGateRunnerless(), checkOptRef(kind, "retry_of_job_id", j.RetryOfJobID, KindJob),
 		checkOptRef(kind, "approval_id", j.ApprovalID, KindApproval), j.validateDependsOn(), j.TriggerContext.Validate(kind, "trigger_context"),
-	} {
-		if err != nil {
-			return err
-		}
+	); err != nil {
+		return err
 	}
 	if j.RetryOfJobID != nil && *j.RetryOfJobID == j.ID {
 		return invalid(kind, "retry_of_job_id", "must not reference the job itself")
 	}
-	switch j.State {
-	case JobQueued, JobAwaitingApproval, JobSucceeded, JobCancelled:
+	if j.State == JobQueued || j.State == JobAwaitingApproval || j.State == JobSucceeded || j.State == JobCancelled {
 		return nil
-	default:
-		return invalid(kind, "state", fmt.Sprintf("invalid approval_gate state %q", j.State))
 	}
+	return invalid(kind, "state", fmt.Sprintf("invalid approval_gate state %q", j.State))
 }
 
 func (j *Job) validateApprovalGateRunnerless() error {
@@ -188,10 +251,9 @@ func (j *Job) validateApprovalGateRunnerless() error {
 		bad        bool
 		field, msg string
 	}{
-		{j.PoolID != "", "pool_id", msg}, {j.ProfileID != "", "profile_id", msg},
-		{j.HandoffMode != "", "handoff_mode", msg}, {j.EstimatedUnits != 0, "estimated_units", "must be 0 or omitted for approval_gate jobs"},
-		{j.BudgetID != nil, "budget_id", msg}, {j.ResourcesOverride != nil, "resources_override", msg},
-		{len(j.ServiceRefs) > 0, "service_refs", msg},
+		{j.PoolID != "", "pool_id", msg}, {j.ProfileID != "", "profile_id", msg}, {j.HandoffMode != "", "handoff_mode", msg},
+		{j.EstimatedUnits != 0, "estimated_units", "must be 0 or omitted for approval_gate jobs"}, {j.BudgetID != nil, "budget_id", msg},
+		{j.ResourcesOverride != nil, "resources_override", msg}, {len(j.ServiceRefs) > 0, "service_refs", msg},
 		{j.LatestAttemptID != nil, "latest_attempt_id", msg}, {j.Impact != nil, "impact", msg},
 	} {
 		if c.bad {

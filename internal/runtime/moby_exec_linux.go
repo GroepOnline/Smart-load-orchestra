@@ -11,6 +11,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime/mobypod"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime/mobysidecar"
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/client"
 )
@@ -29,13 +30,17 @@ func (d *MobyRootlessDriver) buildPrimaryContainerCreateOptions(req SandboxReque
 	})
 }
 
+func (d *MobyRootlessDriver) buildSidecarPrimaryContainerCreateOptions(req SandboxRequest, imageRef string, mounts []mount.Mount, attemptNet *mobysidecar.AttemptNetwork, pidsLimit int64) client.ContainerCreateOptions {
+	opts := d.buildPrimaryContainerCreateOptions(req, imageRef, mounts, "")
+	if pidsLimit > 0 {
+		opts.HostConfig.PidsLimit = &pidsLimit
+	}
+	return mobysidecar.ApplyPrimaryNetwork(opts, attemptNet, d.networkIsolated || req.NetworkIsolated)
+}
+
 func (d *MobyRootlessDriver) baseContainerLabels(attemptID string) map[string]string {
 	ownerPID := d.ownerPID()
-	labels := map[string]string{
-		mobyLabelAttemptID: attemptID,
-		mobyLabelIsolation: string(domain.AdapterMobyRootless),
-		mobyLabelRunnerPID: strconv.Itoa(ownerPID),
-	}
+	labels := map[string]string{mobyLabelAttemptID: attemptID, mobyLabelIsolation: string(domain.AdapterMobyRootless), mobyLabelRunnerPID: strconv.Itoa(ownerPID)}
 	if startID, ok := d.processStartID(ownerPID); ok && startID != "" {
 		labels[mobyLabelRunnerStartID] = startID
 	}
@@ -45,21 +50,25 @@ func (d *MobyRootlessDriver) baseContainerLabels(attemptID string) map[string]st
 	return labels
 }
 
-func (d *MobyRootlessDriver) newContainerSandboxSpec(containerID, imageDigest string, req SandboxRequest) *SandboxSpec {
+func (d *MobyRootlessDriver) newContainerSandboxSpec(containerID, imageDigest string, req SandboxRequest, attemptNet *mobysidecar.AttemptNetwork, sidecars []mobysidecar.PreparedSidecar) *SandboxSpec {
 	digestCopy := imageDigest
 	var cleanupOnce sync.Once
 	var cleanupErr error
 	return &SandboxSpec{
-		Argv:           append([]string(nil), req.Argv...),
-		Dir:            req.Dir,
-		Env:            append([]string(nil), req.Env...),
-		ExecutorDigest: &digestCopy,
+		Argv: append([]string(nil), req.Argv...), Dir: req.Dir, Env: append([]string(nil), req.Env...), ExecutorDigest: &digestCopy,
 		Execute: func(ctx context.Context, stdout, stderr io.Writer) (int, error) {
-			return d.executeContainer(ctx, containerID, stdout, stderr)
+			if len(sidecars) == 0 {
+				return d.executeContainer(ctx, containerID, stdout, stderr)
+			}
+			return mobysidecar.Execute(ctx, d.api, d.dialTCP, mobyKillTimeout, containerID, sidecars, attemptNet, stdout, stderr)
 		},
 		Cleanup: func() error {
 			cleanupOnce.Do(func() {
-				cleanupErr = mobypod.RemoveContainersReverse(d.api, mobyCleanupTimeout, []string{containerID})
+				if len(sidecars) == 0 && attemptNet == nil {
+					cleanupErr = mobypod.RemoveContainersReverse(d.api, mobyCleanupTimeout, []string{containerID})
+					return
+				}
+				cleanupErr = mobysidecar.Cleanup(d.api, mobyCleanupTimeout, containerID, sidecars, attemptNet)
 			})
 			return cleanupErr
 		},

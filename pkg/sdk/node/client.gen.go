@@ -1020,7 +1020,10 @@ type AttemptJob struct {
 			MemoryBytes int64  `json:"memory_bytes"`
 		} `json:"resources"`
 	} `json:"service_templates,omitempty"`
-	SourceId          string `json:"source_id"`
+
+	// Services Optional ephemeral OCI sidecar service containers attached to an isolated per-attempt bridge network.
+	Services          *[]ServiceContainer `json:"services,omitempty"`
+	SourceId          string              `json:"source_id"`
 	ToolchainBindings *[]struct {
 		ComponentProbes *[]struct {
 			Component   AttemptJobToolchainBindingsComponentProbesComponent `json:"component"`
@@ -1300,6 +1303,42 @@ type RuntimeSecret struct {
 
 // RuntimeSecretDelivery defines model for RuntimeSecret.Delivery.
 type RuntimeSecretDelivery string
+
+// ServiceContainer Ephemeral OCI sidecar service container attached to an isolated per-attempt bridge network.
+type ServiceContainer struct {
+	// Env Literal environment variables passed to the sidecar container.
+	Env *map[string]string `json:"env,omitempty"`
+
+	// Image Digest-pinned OCI image reference verified via offline Sigstore attestation.
+	Image string `json:"image"`
+
+	// Name RFC 1123 lowercase DNS alias exposed to the primary container on the per-attempt bridge network.
+	Name string `json:"name"`
+
+	// Ports Container ports exposed on the per-attempt bridge network.
+	Ports *[]int32 `json:"ports,omitempty"`
+
+	// Readiness Optional readiness check configuration polled before starting the primary workload container.
+	Readiness *struct {
+		// IntervalMs Poll interval in milliseconds between readiness probes.
+		IntervalMs *int64 `json:"interval_ms,omitempty"`
+
+		// TcpPort Optional TCP port polled on the sidecar container address when no Docker healthcheck is configured.
+		TcpPort *int32 `json:"tcp_port,omitempty"`
+
+		// TimeoutSec Maximum seconds to wait for sidecar readiness before aborting the attempt.
+		TimeoutSec *int64 `json:"timeout_sec,omitempty"`
+	} `json:"readiness,omitempty"`
+
+	// Resources Optional per-sidecar CPU and memory resource caps.
+	Resources *struct {
+		// CpuMillis Maximum CPU allocation in millicores for this sidecar.
+		CpuMillis *int64 `json:"cpu_millis,omitempty"`
+
+		// MemoryBytes Maximum memory allocation in bytes for this sidecar.
+		MemoryBytes *int64 `json:"memory_bytes,omitempty"`
+	} `json:"resources,omitempty"`
+}
 
 // Ticket Short-lived WebSocket authentication ticket.
 type Ticket struct {
