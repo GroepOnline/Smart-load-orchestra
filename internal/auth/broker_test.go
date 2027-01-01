@@ -1223,9 +1223,9 @@ func TestGitHubAppBrokerRetainsKeysAcrossManyRotationsWithinTTL(t *testing.T) {
 	if err := broker.ValidateHandleKey(context.Background()); err != nil {
 		t.Fatalf("ValidateHandleKey after TTL expiry: %v", err)
 	}
-	broker.keyMu.RLock()
-	retainedCount := len(broker.retainedHandleKeys)
-	broker.keyMu.RUnlock()
+	broker.ledger.keyMu.RLock()
+	retainedCount := len(broker.ledger.retainedHandleKeys)
+	broker.ledger.keyMu.RUnlock()
 	if retainedCount != 1 {
 		t.Fatalf("retainedHandleKeys=%d after TTL expiry, want 1", retainedCount)
 	}
