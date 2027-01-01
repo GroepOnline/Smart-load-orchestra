@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/control/centralconfig"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/valkeyboot"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
@@ -60,6 +62,10 @@ func envOr(value, env string) string {
 // Class-C configuration data: missing files or invalid values fail startup
 // rather than falling back to hardcoded product limits.
 func loadOfflineContract(dir string) (offlineContract, error) {
+	return loadOfflineContractWithContext(context.Background(), dir)
+}
+
+func loadOfflineContractWithContext(ctx context.Context, dir string) (offlineContract, error) {
 	var zero offlineContract
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -97,16 +103,23 @@ func loadOfflineContract(dir string) (offlineContract, error) {
 	if !foundPolicy {
 		return zero, fmt.Errorf("bootstrap config dir %s lacks platform-policy.json", dir)
 	}
-	if err := applyOfflineContractEnv(&policy); err != nil {
-		return zero, err
-	}
-	if err := parseOfflineValkeyCluster(&policy); err != nil {
-		return zero, err
-	}
-	if err := validateOfflineContract(policy); err != nil {
+	if err := finalizeOfflineContract(ctx, &policy); err != nil {
 		return zero, err
 	}
 	return policy, nil
+}
+
+func finalizeOfflineContract(ctx context.Context, policy *offlineContract) error {
+	if err := applyOfflineContractCentralConfig(ctx, policy); err != nil {
+		return err
+	}
+	if err := applyOfflineContractEnv(policy); err != nil {
+		return err
+	}
+	if err := parseOfflineValkeyCluster(policy); err != nil {
+		return err
+	}
+	return validateOfflineContract(*policy)
 }
 
 func parseOfflineValkeyCluster(policy *offlineContract) error {
@@ -172,6 +185,26 @@ func validateOfflineLimit(limit offlineLimit, wantUnit string, maxValue int64, s
 		return fmt.Errorf("offline contract limit %q exceeds the maximum of %d %s, got %d", limit.Name, maxValue, wantUnit, limit.Value)
 	}
 	return nil
+}
+
+func applyOfflineContractCentralConfig(ctx context.Context, policy *offlineContract) error {
+	patch, ok, err := centralconfig.ResolveCentralConfigPatchFromEnv(ctx, os.Getenv)
+	if err != nil || !ok {
+		return err
+	}
+	return applyCentralConfigPatch(policy, patch)
+}
+
+func applyCentralConfigPatch(policy *offlineContract, patch centralconfig.CentralConfigPolicyPatch) error {
+	return patch.Apply(centralconfig.PolicyPatchTargets{
+		HeartbeatIntervalMS: &policy.HeartbeatIntervalMS,
+		AcceptTTLMS:         &policy.AcceptTTLMS,
+		RunningLeaseTTLMS:   &policy.RunningLeaseTTLMS,
+		ReaperIntervalMS:    &policy.ReaperIntervalMS,
+		FailoverBudgetMS:    &policy.FailoverBudgetMS,
+		SelfFenceMarginMS:   &policy.SelfFenceMarginMS,
+		NodeJWTMaxTTLSec:    &policy.NodeJWTMaxTTLSec,
+	})
 }
 
 func applyOfflineContractEnv(policy *offlineContract) error {
