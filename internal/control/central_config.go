@@ -1,0 +1,226 @@
+package control
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+
+	statussdk "github.com/GroepOnline/chefgroep-status/sdk/go"
+)
+
+// CentralConfigBindings holds environment bindings for the chefgroep-status
+// central-config API consumer.
+type CentralConfigBindings struct {
+	Enabled       bool
+	BaseURL       string
+	App           string
+	Environment   string
+	BearerToken   string
+	WebhookSecret string
+	TTL           time.Duration
+}
+
+// CentralConfigPolicyPatch contains typed policy values resolved from central
+// configuration. Zero values indicate the key was not present in the snapshot.
+type CentralConfigPolicyPatch struct {
+	HeartbeatIntervalMS int64
+	AcceptTTLMS         int64
+	RunningLeaseTTLMS   int64
+	ReaperIntervalMS    int64
+	FailoverBudgetMS    int64
+	SelfFenceMarginMS   int64
+	NodeJWTMaxTTLSec    int64
+	LogLevel            string
+	ControlOrigin       string
+	Revision            int
+}
+
+// ParseCentralConfigBindings parses CHEF_CENTRAL_CONFIG_* bindings and fails
+// closed whenever partial configuration is supplied. Never includes secret
+// values in error messages.
+func ParseCentralConfigBindings(getenv func(string) string) (CentralConfigBindings, error) {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	baseURL := strings.TrimSpace(getenv("CHEF_CENTRAL_CONFIG_URL"))
+	app := strings.TrimSpace(getenv("CHEF_CENTRAL_CONFIG_APP"))
+	environment := strings.TrimSpace(getenv("CHEF_CENTRAL_CONFIG_ENVIRONMENT"))
+	token := strings.TrimSpace(getenv("CHEF_CENTRAL_CONFIG_TOKEN"))
+	webhookSecret := strings.TrimSpace(getenv("CHEF_CENTRAL_CONFIG_WEBHOOK_SECRET"))
+
+	anySet := baseURL != "" || app != "" || environment != "" || token != "" || webhookSecret != ""
+	if !anySet {
+		return CentralConfigBindings{Enabled: false}, nil
+	}
+	missing := make([]string, 0, 4)
+	if baseURL == "" {
+		missing = append(missing, "CHEF_CENTRAL_CONFIG_URL")
+	}
+	if app == "" {
+		missing = append(missing, "CHEF_CENTRAL_CONFIG_APP")
+	}
+	if environment == "" {
+		missing = append(missing, "CHEF_CENTRAL_CONFIG_ENVIRONMENT")
+	}
+	if token == "" {
+		missing = append(missing, "CHEF_CENTRAL_CONFIG_TOKEN")
+	}
+	if len(missing) > 0 {
+		return CentralConfigBindings{}, fmt.Errorf(
+			"control: partial central-config bindings; missing required variables: %s",
+			strings.Join(missing, ", "),
+		)
+	}
+	parsed, err := url.Parse(baseURL)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return CentralConfigBindings{}, errors.New("control: CHEF_CENTRAL_CONFIG_URL must be a valid http(s) URL")
+	}
+	return CentralConfigBindings{
+		Enabled:       true,
+		BaseURL:       strings.TrimRight(baseURL, "/"),
+		App:           app,
+		Environment:   environment,
+		BearerToken:   token,
+		WebhookSecret: webhookSecret,
+		TTL:           statussdk.DefaultCentralConfigTTL,
+	}, nil
+}
+
+// CentralConfigSync wraps the generated chefgroep-status Go SDK cache and
+// Standard Webhooks verifier with last-known-good outage continuity.
+type CentralConfigSync struct {
+	bindings CentralConfigBindings
+	cache    *statussdk.CentralConfigCache
+}
+
+// NewCentralConfigSync constructs a CentralConfigSync from validated bindings.
+func NewCentralConfigSync(bindings CentralConfigBindings, httpClient *http.Client) (*CentralConfigSync, error) {
+	if !bindings.Enabled {
+		return nil, errors.New("control: central-config bindings are not enabled")
+	}
+	clientOpts := []statussdk.Option{
+		statussdk.WithTokenProvider(func(context.Context) (string, error) {
+			return bindings.BearerToken, nil
+		}),
+	}
+	if httpClient != nil {
+		clientOpts = append(clientOpts, statussdk.WithHTTPClient(httpClient))
+	}
+	client, err := statussdk.NewClient(bindings.BaseURL, clientOpts...)
+	if err != nil {
+		return nil, err
+	}
+	cacheOpts := make([]statussdk.CentralConfigCacheOption, 0, 1)
+	if bindings.TTL > 0 {
+		cacheOpts = append(cacheOpts, statussdk.WithCacheTTL(bindings.TTL))
+	}
+	cache, err := statussdk.NewCentralConfigCache(client, bindings.App, bindings.Environment, cacheOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return &CentralConfigSync{
+		bindings: bindings,
+		cache:    cache,
+	}, nil
+}
+
+// ResolvePatch fetches or returns the cached central-config snapshot (or LKG
+// during transient outages) and extracts typed Orchestra policy overrides.
+func (s *CentralConfigSync) ResolvePatch(ctx context.Context) (CentralConfigPolicyPatch, error) {
+	snap, err := s.cache.Get(ctx)
+	if err != nil {
+		return CentralConfigPolicyPatch{}, err
+	}
+	return ExtractCentralConfigPolicyPatch(snap)
+}
+
+// HandleWebhook verifies a Standard Webhooks v1 invalidation event and
+// refreshes the cached snapshot when it matches this app and environment.
+func (s *CentralConfigSync) HandleWebhook(
+	ctx context.Context,
+	msgID, timestamp, signature string,
+	rawBody []byte,
+	now time.Time,
+) (*statussdk.CentralConfigWebhookEvent, bool, error) {
+	if s.bindings.WebhookSecret == "" {
+		return nil, false, errors.New("control: CHEF_CENTRAL_CONFIG_WEBHOOK_SECRET is not configured")
+	}
+	ev, err := statussdk.VerifyStandardWebhook(
+		s.bindings.WebhookSecret,
+		msgID,
+		timestamp,
+		signature,
+		rawBody,
+		now,
+		statussdk.DefaultWebhookMaxSkew,
+	)
+	if err != nil {
+		return nil, false, err
+	}
+	if ev.App != s.bindings.App || ev.Environment != s.bindings.Environment {
+		return ev, false, nil
+	}
+	s.cache.Invalidate()
+	if _, err := s.cache.Refresh(ctx); err != nil {
+		return ev, false, err
+	}
+	return ev, true, nil
+}
+
+// ExtractCentralConfigPolicyPatch maps resolved central-config keys to typed
+// Orchestra policy overrides.
+func ExtractCentralConfigPolicyPatch(snap *statussdk.CentralConfigResolved) (CentralConfigPolicyPatch, error) {
+	if snap == nil {
+		return CentralConfigPolicyPatch{}, errors.New("control: nil central-config snapshot")
+	}
+	patch := CentralConfigPolicyPatch{
+		Revision: snap.Revision,
+	}
+	assignPositiveInt64(snap.Values, "policy.heartbeat_interval_ms", &patch.HeartbeatIntervalMS)
+	assignPositiveInt64(snap.Values, "policy.accept_ttl_ms", &patch.AcceptTTLMS)
+	assignPositiveInt64(snap.Values, "policy.running_lease_ttl_ms", &patch.RunningLeaseTTLMS)
+	assignPositiveInt64(snap.Values, "policy.reaper_interval_ms", &patch.ReaperIntervalMS)
+	assignPositiveInt64(snap.Values, "policy.failover_budget_ms", &patch.FailoverBudgetMS)
+	assignPositiveInt64(snap.Values, "policy.self_fence_margin_ms", &patch.SelfFenceMarginMS)
+	assignPositiveInt64(snap.Values, "policy.node_jwt_max_ttl_sec", &patch.NodeJWTMaxTTLSec)
+	assignString(snap.Values, "runtime.log_level", &patch.LogLevel)
+	assignString(snap.Values, "runtime.control_origin", &patch.ControlOrigin)
+	return patch, nil
+}
+
+func assignPositiveInt64(values map[string]any, key string, dst *int64) {
+	raw, ok := values[key]
+	if !ok {
+		return
+	}
+	switch v := raw.(type) {
+	case float64:
+		if v > 0 && v == math.Trunc(v) && v <= float64(math.MaxInt64) {
+			*dst = int64(v)
+		}
+	case int64:
+		if v > 0 {
+			*dst = v
+		}
+	case int:
+		if v > 0 {
+			*dst = int64(v)
+		}
+	}
+}
+
+func assignString(values map[string]any, key string, dst *string) {
+	raw, ok := values[key]
+	if !ok {
+		return
+	}
+	if s, ok := raw.(string); ok && strings.TrimSpace(s) != "" {
+		*dst = strings.TrimSpace(s)
+	}
+}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/valkeyboot"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
@@ -60,6 +62,10 @@ func envOr(value, env string) string {
 // Class-C configuration data: missing files or invalid values fail startup
 // rather than falling back to hardcoded product limits.
 func loadOfflineContract(dir string) (offlineContract, error) {
+	return loadOfflineContractWithContext(context.Background(), dir)
+}
+
+func loadOfflineContractWithContext(ctx context.Context, dir string) (offlineContract, error) {
 	var zero offlineContract
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -96,6 +102,9 @@ func loadOfflineContract(dir string) (offlineContract, error) {
 	}
 	if !foundPolicy {
 		return zero, fmt.Errorf("bootstrap config dir %s lacks platform-policy.json", dir)
+	}
+	if err := applyOfflineContractCentralConfig(ctx, &policy); err != nil {
+		return zero, err
 	}
 	if err := applyOfflineContractEnv(&policy); err != nil {
 		return zero, err
@@ -170,6 +179,46 @@ func validateOfflineLimit(limit offlineLimit, wantUnit string, maxValue int64, s
 	}
 	if limit.Value > maxValue {
 		return fmt.Errorf("offline contract limit %q exceeds the maximum of %d %s, got %d", limit.Name, maxValue, wantUnit, limit.Value)
+	}
+	return nil
+}
+
+func applyOfflineContractCentralConfig(ctx context.Context, policy *offlineContract) error {
+	bindings, err := control.ParseCentralConfigBindings(os.Getenv)
+	if err != nil {
+		return err
+	}
+	if !bindings.Enabled {
+		return nil
+	}
+	syncer, err := control.NewCentralConfigSync(bindings, nil)
+	if err != nil {
+		return err
+	}
+	patch, err := syncer.ResolvePatch(ctx)
+	if err != nil {
+		return err
+	}
+	if patch.HeartbeatIntervalMS > 0 {
+		policy.HeartbeatIntervalMS = patch.HeartbeatIntervalMS
+	}
+	if patch.AcceptTTLMS > 0 {
+		policy.AcceptTTLMS = patch.AcceptTTLMS
+	}
+	if patch.RunningLeaseTTLMS > 0 {
+		policy.RunningLeaseTTLMS = patch.RunningLeaseTTLMS
+	}
+	if patch.ReaperIntervalMS > 0 {
+		policy.ReaperIntervalMS = patch.ReaperIntervalMS
+	}
+	if patch.FailoverBudgetMS > 0 {
+		policy.FailoverBudgetMS = patch.FailoverBudgetMS
+	}
+	if patch.SelfFenceMarginMS > 0 {
+		policy.SelfFenceMarginMS = patch.SelfFenceMarginMS
+	}
+	if patch.NodeJWTMaxTTLSec > 0 {
+		policy.NodeJWTMaxTTLSec = patch.NodeJWTMaxTTLSec
 	}
 	return nil
 }

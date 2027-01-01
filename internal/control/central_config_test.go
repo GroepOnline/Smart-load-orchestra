@@ -1,0 +1,157 @@
+package control
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+)
+
+func signCentralWebhook(secret, msgID, ts string, body []byte) string {
+	rawKey, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(secret, "whsec_"))
+	if err != nil {
+		panic(err)
+	}
+	mac := hmac.New(sha256.New, rawKey)
+	mac.Write([]byte(msgID + "." + ts + "."))
+	mac.Write(body)
+	return "v1," + base64.StdEncoding.EncodeToString(mac.Sum(nil))
+}
+
+func TestParseCentralConfigBindingsFailClosedWithoutLeakingToken(t *testing.T) {
+	t.Parallel()
+	const leaked = "orch-super-secret-token"
+	env := map[string]string{
+		"CHEF_CENTRAL_CONFIG_URL":   "https://status.chefgroep.online",
+		"CHEF_CENTRAL_CONFIG_TOKEN": leaked,
+	}
+	_, err := ParseCentralConfigBindings(func(k string) string { return env[k] })
+	if err == nil {
+		t.Fatal("expected error for partial central-config bindings")
+	}
+	if strings.Contains(err.Error(), leaked) {
+		t.Fatalf("error message leaked bearer token: %v", err)
+	}
+}
+
+func TestCentralConfigSyncResolveWebhookRefreshAndLKG(t *testing.T) {
+	t.Parallel()
+
+	var revision atomic.Int32
+	revision.Store(1)
+	var failServer atomic.Bool
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/extensions/central-config/apps/smart-load-orchestra/resolved" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer orch-test-token" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if failServer.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		rev := int(revision.Load())
+		etag := fmt.Sprintf(`"smart-load-orchestra:production:%d"`, rev)
+		if r.Header.Get("If-None-Match") == etag {
+			w.Header().Set("ETag", etag)
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		hb := 5000
+		if rev == 2 {
+			hb = 6000
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("ETag", etag)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"app":         "smart-load-orchestra",
+			"displayName": "Smart Load Orchestra",
+			"environment": "production",
+			"revision":    rev,
+			"updatedAt":   "2026-12-31T16:30:00Z",
+			"values": map[string]any{
+				"policy.heartbeat_interval_ms": hb,
+				"policy.accept_ttl_ms":         26000,
+				"policy.running_lease_ttl_ms":  40000,
+				"policy.failover_budget_ms":    20000,
+				"runtime.log_level":            "warn",
+			},
+		})
+	}))
+	defer srv.Close()
+
+	webhookSecret := "whsec_" + base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef"))
+	syncer, err := NewCentralConfigSync(CentralConfigBindings{
+		Enabled:       true,
+		BaseURL:       srv.URL,
+		App:           "smart-load-orchestra",
+		Environment:   "production",
+		BearerToken:   "orch-test-token",
+		WebhookSecret: webhookSecret,
+		TTL:           time.Minute,
+	}, srv.Client())
+	if err != nil {
+		t.Fatalf("NewCentralConfigSync: %v", err)
+	}
+
+	patch1, err := syncer.ResolvePatch(context.Background())
+	if err != nil {
+		t.Fatalf("ResolvePatch initial: %v", err)
+	}
+	if patch1.HeartbeatIntervalMS != 5000 || patch1.LogLevel != "warn" {
+		t.Fatalf("unexpected initial patch: %+v", patch1)
+	}
+
+	policy := &domain.PlatformPolicy{HeartbeatIntervalMs: 4000}
+	ApplyCentralConfigPolicyPatch(policy, patch1)
+	if policy.HeartbeatIntervalMs != 5000 || policy.RunningLeaseTTLMs != 40000 {
+		t.Fatalf("unexpected overlaid policy: %+v", policy)
+	}
+
+	// Webhook invalidates cache and refreshes to revision 2
+	revision.Store(2)
+	now := time.Unix(1776000000, 0)
+	ts := strconv.FormatInt(now.Unix(), 10)
+	body := []byte(`{"type":"central_config.updated","app":"smart-load-orchestra","environment":"production","revision":2}`)
+	sig := signCentralWebhook(webhookSecret, "msg_orch_1", ts, body)
+	ev, refreshed, err := syncer.HandleWebhook(context.Background(), "msg_orch_1", ts, sig, body, now)
+	if err != nil {
+		t.Fatalf("HandleWebhook: %v", err)
+	}
+	if !refreshed || ev.Revision != 2 {
+		t.Fatalf("expected refreshed revision 2, got refreshed=%v ev=%+v", refreshed, ev)
+	}
+	patch2, err := syncer.ResolvePatch(context.Background())
+	if err != nil {
+		t.Fatalf("ResolvePatch after webhook: %v", err)
+	}
+	if patch2.HeartbeatIntervalMS != 6000 || patch2.Revision != 2 {
+		t.Fatalf("expected heartbeat 6000 rev 2, got %+v", patch2)
+	}
+
+	// Transient outage serves last-known-good snapshot
+	failServer.Store(true)
+	syncer.cache.Invalidate()
+	patchLKG, err := syncer.ResolvePatch(context.Background())
+	if err != nil {
+		t.Fatalf("ResolvePatch during outage should use LKG: %v", err)
+	}
+	if patchLKG.HeartbeatIntervalMS != 6000 {
+		t.Fatalf("expected LKG heartbeat 6000, got %+v", patchLKG)
+	}
+}

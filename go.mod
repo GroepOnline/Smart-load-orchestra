@@ -12,6 +12,7 @@ tool (
 
 require (
 	github.com/GroepOnline/chefgroep-auth/packages/auth-go v0.0.0
+	github.com/GroepOnline/chefgroep-status/sdk/go v0.0.0
 	github.com/actions/scaleset v0.5.0
 	github.com/aws/aws-sdk-go-v2 v1.51.2
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.119.3
@@ -244,3 +245,5 @@ require (
 )
 
 replace github.com/GroepOnline/chefgroep-auth/packages/auth-go => ./third_party/auth-go
+
+replace github.com/GroepOnline/chefgroep-status/sdk/go => ./third_party/status-go
