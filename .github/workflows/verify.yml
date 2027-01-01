@@ -41,6 +41,7 @@ jobs:
     timeout-minutes: 25
     env:
       EXPECTED_ARCH: amd64
+      CACHE_LANE: native
       VERIFY_RACE: "0"
     steps:
       - &checkout
@@ -55,8 +56,30 @@ jobs:
           TMPDIR: ${{ runner.temp }}
         with:
           go-version-file: go.mod
-          cache: ${{ runner.environment != 'self-hosted' }}
+          cache: ${{ runner.environment != 'self-hosted' && ((github.event_name != 'merge_group' && github.ref != 'refs/heads/main') || secrets.R2_CI_CACHE_ACCESS_KEY_ID == '' || secrets.R2_CI_CACHE_SECRET_ACCESS_KEY == '' || secrets.R2_CI_CACHE_ENDPOINT == '' || secrets.R2_CI_CACHE_BUCKET == '') }}
           cache-dependency-path: go.sum
+      - &r2-restore-cache
+        name: Restore Go caches from R2
+        if: runner.environment != 'self-hosted' && (github.event_name == 'merge_group' || github.ref == 'refs/heads/main')
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          GOTMPDIR: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}
+          R2_CI_CACHE_ENDPOINT: ${{ secrets.R2_CI_CACHE_ENDPOINT }}
+          R2_CI_CACHE_BUCKET: ${{ secrets.R2_CI_CACHE_BUCKET }}
+          R2_CI_CACHE_ACCESS_KEY_ID: ${{ secrets.R2_CI_CACHE_ACCESS_KEY_ID }}
+          R2_CI_CACHE_SECRET_ACCESS_KEY: ${{ secrets.R2_CI_CACHE_SECRET_ACCESS_KEY }}
+        run: |
+          if [ -z "${R2_CI_CACHE_ENDPOINT:-}" ] || [ -z "${R2_CI_CACHE_BUCKET:-}" ] || [ -z "${R2_CI_CACHE_ACCESS_KEY_ID:-}" ] || [ -z "${R2_CI_CACHE_SECRET_ACCESS_KEY:-}" ]; then
+            echo "R2 CI cache secrets not configured; skipping R2 restore"
+            exit 0
+          fi
+          go_ver="$(go env GOVERSION)"
+          gosum_hash="$(sha256sum go.sum | awk '{print $1}' | cut -c1-16)"
+          prefix="smart-load-orchestra/${EXPECTED_ARCH}/go-cache"
+          go run ./tools/r2-ci-cache restore-cache --prefix "$prefix" --key "mod-${go_ver}-${gosum_hash}.tar.gz" --dir "$(go env GOMODCACHE)"
+          go run ./tools/r2-ci-cache restore-cache --prefix "$prefix" --key "build-${go_ver}-${gosum_hash}-${CACHE_LANE}.tar.gz" --fallback-key "build-${go_ver}-latest-${CACHE_LANE}.tar.gz" --dir "$(go env GOCACHE)"
       - &resolve-profile
         name: Resolve active milestone verification profile
         id: verify_profile
@@ -226,6 +249,49 @@ jobs:
           name: coverage-report-go
           path: coverage.xml
           if-no-files-found: error
+      - name: Mirror coverage report to R2
+        if: steps.coverage_report.outcome == 'success' && (github.event_name == 'merge_group' || github.ref == 'refs/heads/main')
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GOTMPDIR: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}
+          HEAD_SHA: ${{ github.sha }}
+          R2_CI_CACHE_ENDPOINT: ${{ secrets.R2_CI_CACHE_ENDPOINT }}
+          R2_CI_CACHE_BUCKET: ${{ secrets.R2_CI_CACHE_BUCKET }}
+          R2_CI_CACHE_ACCESS_KEY_ID: ${{ secrets.R2_CI_CACHE_ACCESS_KEY_ID }}
+          R2_CI_CACHE_SECRET_ACCESS_KEY: ${{ secrets.R2_CI_CACHE_SECRET_ACCESS_KEY }}
+        run: |
+          if [ -z "${R2_CI_CACHE_ENDPOINT:-}" ] || [ -z "${R2_CI_CACHE_BUCKET:-}" ] || [ -z "${R2_CI_CACHE_ACCESS_KEY_ID:-}" ] || [ -z "${R2_CI_CACHE_SECRET_ACCESS_KEY:-}" ]; then
+            echo "R2 CI cache secrets not configured; skipping coverage mirror"
+            exit 0
+          fi
+          go run ./tools/r2-ci-cache upload-artifact \
+            --key "smart-load-orchestra/artifacts/${HEAD_SHA}/coverage.xml" \
+            --file coverage.xml \
+            --content-type application/xml
+      - &r2-save-cache
+        name: Save Go caches to R2
+        if: success() && runner.environment != 'self-hosted' && (github.event_name == 'merge_group' || github.ref == 'refs/heads/main')
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          GOTMPDIR: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}
+          R2_CI_CACHE_ENDPOINT: ${{ secrets.R2_CI_CACHE_ENDPOINT }}
+          R2_CI_CACHE_BUCKET: ${{ secrets.R2_CI_CACHE_BUCKET }}
+          R2_CI_CACHE_ACCESS_KEY_ID: ${{ secrets.R2_CI_CACHE_ACCESS_KEY_ID }}
+          R2_CI_CACHE_SECRET_ACCESS_KEY: ${{ secrets.R2_CI_CACHE_SECRET_ACCESS_KEY }}
+        run: |
+          if [ -z "${R2_CI_CACHE_ENDPOINT:-}" ] || [ -z "${R2_CI_CACHE_BUCKET:-}" ] || [ -z "${R2_CI_CACHE_ACCESS_KEY_ID:-}" ] || [ -z "${R2_CI_CACHE_SECRET_ACCESS_KEY:-}" ]; then
+            echo "R2 CI cache secrets not configured; skipping R2 save"
+            exit 0
+          fi
+          go_ver="$(go env GOVERSION)"
+          gosum_hash="$(sha256sum go.sum | awk '{print $1}' | cut -c1-16)"
+          prefix="smart-load-orchestra/${EXPECTED_ARCH}/go-cache"
+          go run ./tools/r2-ci-cache save-cache --skip-if-exists --prefix "$prefix" --key "mod-${go_ver}-${gosum_hash}.tar.gz" --dir "$(go env GOMODCACHE)"
+          go run ./tools/r2-ci-cache save-cache --prefix "$prefix" --key "build-${go_ver}-${gosum_hash}-${CACHE_LANE}.tar.gz" --also-key "build-${go_ver}-latest-${CACHE_LANE}.tar.gz" --dir "$(go env GOCACHE)"
       - &release-cache-lease
         name: Release shared host cache lease
         if: always() && runner.environment == 'self-hosted'
@@ -238,11 +304,13 @@ jobs:
     timeout-minutes: 35
     env:
       EXPECTED_ARCH: arm64
+      CACHE_LANE: native
       GOMAXPROCS: "4"
       VERIFY_RACE: "0"
     steps:
       - *checkout
       - *setup-go
+      - *r2-restore-cache
       - *resolve-profile
       - *scope-cache
       - *disk-budget
@@ -251,6 +319,7 @@ jobs:
       - *build
       - *non-cluster
       - *ilb-autoresearch
+      - *r2-save-cache
       - *release-cache-lease
 
   verify-cluster:
@@ -262,10 +331,12 @@ jobs:
     timeout-minutes: 35
     env:
       EXPECTED_ARCH: amd64
+      CACHE_LANE: cluster
       VERIFY_RACE: "0"
     steps:
       - *checkout
       - *setup-go
+      - *r2-restore-cache
       - *resolve-profile
       - *scope-cache
       - *disk-budget
@@ -322,6 +393,7 @@ jobs:
           else
             prune_post_cluster
           fi
+      - *r2-save-cache
       - *release-cache-lease
 
   verify-cluster-arm64:
@@ -335,11 +407,13 @@ jobs:
     timeout-minutes: 35
     env:
       EXPECTED_ARCH: arm64
+      CACHE_LANE: cluster
       GOMAXPROCS: "4"
       VERIFY_RACE: "0"
     steps:
       - *checkout
       - *setup-go
+      - *r2-restore-cache
       - *resolve-profile
       - *scope-cache
       - *disk-budget
@@ -347,6 +421,7 @@ jobs:
       - *cluster
       - *cluster-logs
       - *cluster-cleanup
+      - *r2-save-cache
       - *release-cache-lease
 
   upload-coverage-go:
@@ -428,7 +503,7 @@ jobs:
           TMPDIR: ${{ runner.temp }}
         with:
           go-version-file: go.mod
-          cache: true
+          cache: ${{ github.ref != 'refs/heads/main' || secrets.R2_CI_CACHE_ACCESS_KEY_ID == '' || secrets.R2_CI_CACHE_SECRET_ACCESS_KEY == '' || secrets.R2_CI_CACHE_ENDPOINT == '' || secrets.R2_CI_CACHE_BUCKET == '' }}
           cache-dependency-path: go.sum
       - name: Write milestone evidence
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
@@ -459,3 +534,24 @@ jobs:
           path: milestone-evidence/milestone-evidence.json
           if-no-files-found: error
           retention-days: 14
+      - name: Mirror milestone evidence to R2
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GOTMPDIR: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}
+          HEAD_SHA: ${{ github.sha }}
+          R2_CI_CACHE_ENDPOINT: ${{ secrets.R2_CI_CACHE_ENDPOINT }}
+          R2_CI_CACHE_BUCKET: ${{ secrets.R2_CI_CACHE_BUCKET }}
+          R2_CI_CACHE_ACCESS_KEY_ID: ${{ secrets.R2_CI_CACHE_ACCESS_KEY_ID }}
+          R2_CI_CACHE_SECRET_ACCESS_KEY: ${{ secrets.R2_CI_CACHE_SECRET_ACCESS_KEY }}
+        run: |
+          if [ -z "${R2_CI_CACHE_ENDPOINT:-}" ] || [ -z "${R2_CI_CACHE_BUCKET:-}" ] || [ -z "${R2_CI_CACHE_ACCESS_KEY_ID:-}" ] || [ -z "${R2_CI_CACHE_SECRET_ACCESS_KEY:-}" ]; then
+            echo "R2 CI cache secrets not configured; skipping milestone evidence mirror"
+            exit 0
+          fi
+          go run ./tools/r2-ci-cache upload-artifact \
+            --key "smart-load-orchestra/artifacts/${HEAD_SHA}/milestone-evidence.json" \
+            --file milestone-evidence/milestone-evidence.json \
+            --content-type application/json
