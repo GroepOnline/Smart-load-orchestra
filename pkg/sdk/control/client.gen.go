@@ -3163,10 +3163,13 @@ type ExclusiveLeaseRenewal struct {
 
 // ExecutionProfile Workload execution profile specifying isolation order, resources, and secrets.
 type ExecutionProfile struct {
-	AllowedSecretRefs []string  `json:"allowed_secret_refs"`
-	CachePolicy       string    `json:"cache_policy"`
-	CreatedAt         time.Time `json:"created_at"`
-	DefaultResources  struct {
+	AllowedSecretRefs []string `json:"allowed_secret_refs"`
+	CachePolicy       string   `json:"cache_policy"`
+
+	// CacheStoreId Optional CacheStore identifier overriding the pool-level remote build cache binding.
+	CacheStoreId     *string   `json:"cache_store_id,omitempty"`
+	CreatedAt        time.Time `json:"created_at"`
+	DefaultResources struct {
 		CpuMillis   int  `json:"cpu_millis"`
 		DiskBytes   *int `json:"disk_bytes,omitempty"`
 		MemoryBytes int  `json:"memory_bytes"`
@@ -4068,6 +4071,8 @@ type PolicyConfig struct {
 
 // Pool Runner capacity pool grouping systems into ordered placement tiers.
 type Pool struct {
+	// CacheStoreId Optional CacheStore identifier bound as the pool-level remote build cache default.
+	CacheStoreId  *string           `json:"cache_store_id,omitempty"`
 	CreatedAt     time.Time         `json:"created_at"`
 	Id            string            `json:"id"`
 	Name          string            `json:"name"`
@@ -11798,33 +11803,6 @@ func NewPutCacheStoreRequestWithBody(server string, id string, params *PutCacheS
 
 		req.Header.Set("If-Match", headerParam0)
 
-	}
-
-	return req, nil
-}
-
-// NewExportConfigRequest constructs an http.Request for the ExportConfig method
-func NewExportConfigRequest(server string) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/config/export"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
 	}
 
 	return req, nil

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "listen": "127.0.0.1:8081",
+  "path": "/github/workflow_job",
+  "policy_path": "canary-policy.json",
+  "read_timeout_ms": 5000,
+  "write_timeout_ms": 5000,
+  "idle_timeout_ms": 60000,
+  "control_timeout_ms": 15000,
+  "shutdown_timeout_ms": 10000
+}

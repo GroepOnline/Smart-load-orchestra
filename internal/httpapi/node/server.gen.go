@@ -128,6 +128,21 @@ func (e AttemptState) Valid() bool {
 	}
 }
 
+// Defines values for AttemptCacheConfigMode.
+const (
+	ReadWrite AttemptCacheConfigMode = "read_write"
+)
+
+// Valid indicates whether the value is a known member of the AttemptCacheConfigMode enum.
+func (e AttemptCacheConfigMode) Valid() bool {
+	switch e {
+	case ReadWrite:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AttemptJobHandoffMode.
 const (
 	AttemptJobHandoffModeCd           AttemptJobHandoffMode = "cd"
@@ -401,6 +416,24 @@ func (e AttemptJobToolchainBindingsToolchain) Valid() bool {
 	}
 }
 
+// Defines values for CachePresignItemMethod.
+const (
+	CachePresignItemMethodGET CachePresignItemMethod = "GET"
+	CachePresignItemMethodPUT CachePresignItemMethod = "PUT"
+)
+
+// Valid indicates whether the value is a known member of the CachePresignItemMethod enum.
+func (e CachePresignItemMethod) Valid() bool {
+	switch e {
+	case CachePresignItemMethodGET:
+		return true
+	case CachePresignItemMethodPUT:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CompletionOutcomeClass.
 const (
 	CompletionOutcomeClassCancelled       CompletionOutcomeClass = "cancelled"
@@ -460,16 +493,34 @@ func (e CredentialsRequestDelivery) Valid() bool {
 
 // Defines values for PresignRequestMethod.
 const (
-	GET PresignRequestMethod = "GET"
-	PUT PresignRequestMethod = "PUT"
+	PresignRequestMethodGET PresignRequestMethod = "GET"
+	PresignRequestMethodPUT PresignRequestMethod = "PUT"
 )
 
 // Valid indicates whether the value is a known member of the PresignRequestMethod enum.
 func (e PresignRequestMethod) Valid() bool {
 	switch e {
-	case GET:
+	case PresignRequestMethodGET:
 		return true
-	case PUT:
+	case PresignRequestMethodPUT:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PresignedCacheItemMethod.
+const (
+	PresignedCacheItemMethodGET PresignedCacheItemMethod = "GET"
+	PresignedCacheItemMethodPUT PresignedCacheItemMethod = "PUT"
+)
+
+// Valid indicates whether the value is a known member of the PresignedCacheItemMethod enum.
+func (e PresignedCacheItemMethod) Valid() bool {
+	switch e {
+	case PresignedCacheItemMethodGET:
+		return true
+	case PresignedCacheItemMethodPUT:
 		return true
 	default:
 		return false
@@ -730,6 +781,17 @@ type ArtifactInput struct {
 
 // Attempt Single execution attempt of a job on an assigned runner system.
 type Attempt struct {
+	// CacheTelemetry Per-attempt local and remote build cache hit/miss and transfer metrics reported at terminal completion.
+	CacheTelemetry *struct {
+		Hits                *int `json:"hits,omitempty"`
+		Misses              *int `json:"misses,omitempty"`
+		RemoteDownloadBytes *int `json:"remote_download_bytes,omitempty"`
+		RemoteHits          *int `json:"remote_hits,omitempty"`
+		RemoteLatencyMs     *int `json:"remote_latency_ms,omitempty"`
+		RemoteMisses        *int `json:"remote_misses,omitempty"`
+		RemoteUploadBytes   *int `json:"remote_upload_bytes,omitempty"`
+	} `json:"cache_telemetry,omitempty"`
+
 	// CancelRequested Canonical control-plane cancellation request visible to the current lease holder when this claim or renewal response was assembled. It is asynchronous propagation evidence, not proof that runner work has already stopped.
 	CancelRequested *bool     `json:"cancel_requested,omitempty"`
 	CreatedAt       time.Time `json:"created_at"`
@@ -781,8 +843,33 @@ type AttemptSchemaVersion string
 // AttemptState defines model for Attempt.State.
 type AttemptState string
 
+// AttemptCacheConfig Non-secret resolved remote build cache metadata for an active attempt.
+type AttemptCacheConfig struct {
+	CacheStoreId  string                 `json:"cache_store_id"`
+	Mode          AttemptCacheConfigMode `json:"mode"`
+	PartSizeBytes int64                  `json:"part_size_bytes"`
+	PresignTtlSec int64                  `json:"presign_ttl_sec"`
+}
+
+// AttemptCacheConfigMode defines model for AttemptCacheConfig.Mode.
+type AttemptCacheConfigMode string
+
+// AttemptCacheTelemetry Per-attempt local and remote build cache hit/miss and transfer metrics reported by the runner.
+type AttemptCacheTelemetry struct {
+	Hits                *int64 `json:"hits,omitempty"`
+	Misses              *int64 `json:"misses,omitempty"`
+	RemoteDownloadBytes *int64 `json:"remote_download_bytes,omitempty"`
+	RemoteHits          *int64 `json:"remote_hits,omitempty"`
+	RemoteLatencyMs     *int64 `json:"remote_latency_ms,omitempty"`
+	RemoteMisses        *int64 `json:"remote_misses,omitempty"`
+	RemoteUploadBytes   *int64 `json:"remote_upload_bytes,omitempty"`
+}
+
 // AttemptJob Canonical execution identity exposed to the current attempt holder. It is read-only job metadata needed for exact local command derivation and repository materialization.
 type AttemptJob struct {
+	// Cache Non-secret resolved remote build cache metadata for an active attempt.
+	Cache *AttemptCacheConfig `json:"cache,omitempty"`
+
 	// CachePolicy Execution profile cache policy governing local cache reuse for this attempt.
 	CachePolicy *string `json:"cache_policy,omitempty"`
 
@@ -989,6 +1076,28 @@ type AttemptJobToolchainBindingsComponentProbesComponent string
 // AttemptJobToolchainBindingsToolchain defines model for AttemptJob.ToolchainBindings.Toolchain.
 type AttemptJobToolchainBindingsToolchain string
 
+// CachePresignBatchRequest Batch request for lease-scoped remote cache presigned URLs.
+type CachePresignBatchRequest struct {
+	Items []CachePresignItem `json:"items"`
+}
+
+// CachePresignBatchResponse Batch of trust-tier-scoped presigned URLs minted for the active attempt.
+type CachePresignBatchResponse struct {
+	CacheStoreId string               `json:"cache_store_id"`
+	Items        []PresignedCacheItem `json:"items"`
+}
+
+// CachePresignItem One remote cache object key and HTTP method to presign.
+type CachePresignItem struct {
+	Key       string                 `json:"key"`
+	Method    CachePresignItemMethod `json:"method"`
+	Sha256    *string                `json:"sha256,omitempty"`
+	SizeBytes *int64                 `json:"size_bytes,omitempty"`
+}
+
+// CachePresignItemMethod defines model for CachePresignItem.Method.
+type CachePresignItemMethod string
+
 // CommitArtifactRequest Request to verify and commit a completed presigned PUT artifact upload into the attempt artifact index.
 type CommitArtifactRequest struct {
 	ArtifactPath string `json:"artifact_path"`
@@ -1005,7 +1114,9 @@ type CommittedArtifact struct {
 
 // Completion Attempt completion payload reporting process exit code, idempotency completion ID, measured consumed units, and optional exact wall-clock duration evidence. Omitted measured_usage settles estimated_units.
 type Completion struct {
-	CompletionId string `json:"completion_id"`
+	// CacheTelemetry Per-attempt local and remote build cache hit/miss and transfer metrics reported by the runner.
+	CacheTelemetry *AttemptCacheTelemetry `json:"cache_telemetry,omitempty"`
+	CompletionId   string                 `json:"completion_id"`
 
 	// ExecutorDigest SHA-256 digest of the exact executor binary that completed the process. Optional for legacy runners and required by downstream exact local evidence projection.
 	ExecutorDigest *string `json:"executor_digest,omitempty"`
@@ -1130,6 +1241,18 @@ type PresignRequest struct {
 
 // PresignRequestMethod defines model for PresignRequest.Method.
 type PresignRequestMethod string
+
+// PresignedCacheItem One time-bounded presigned URL for a trust-tier-scoped cache object.
+type PresignedCacheItem struct {
+	ExpiresAt time.Time                `json:"expires_at"`
+	Headers   *map[string]string       `json:"headers,omitempty"`
+	Key       string                   `json:"key"`
+	Method    PresignedCacheItemMethod `json:"method"`
+	Url       string                   `json:"url"`
+}
+
+// PresignedCacheItemMethod defines model for PresignedCacheItem.Method.
+type PresignedCacheItemMethod string
 
 // Problem RFC 9457 Problem Details error payload.
 type Problem struct {
@@ -1307,6 +1430,15 @@ type PresignUpstreamArtifactsParams struct {
 	XFenceToken int64 `json:"X-Fence-Token"`
 }
 
+// PresignCacheBatchParams defines parameters for PresignCacheBatch.
+type PresignCacheBatchParams struct {
+	// IdempotencyKey Replay-safe mutation key.
+	IdempotencyKey string `json:"Idempotency-Key"`
+
+	// XFenceToken Must equal the current attempt fence.
+	XFenceToken int64 `json:"X-Fence-Token"`
+}
+
 // CompleteAttemptParams defines parameters for CompleteAttempt.
 type CompleteAttemptParams struct {
 	// IdempotencyKey Replay-safe mutation key.
@@ -1381,6 +1513,9 @@ type PresignArtifactJSONRequestBody = PresignRequest
 // PresignUpstreamArtifactsJSONRequestBody defines body for PresignUpstreamArtifacts for application/json ContentType.
 type PresignUpstreamArtifactsJSONRequestBody = UpstreamArtifactRequest
 
+// PresignCacheBatchJSONRequestBody defines body for PresignCacheBatch for application/json ContentType.
+type PresignCacheBatchJSONRequestBody = CachePresignBatchRequest
+
 // CompleteAttemptJSONRequestBody defines body for CompleteAttempt for application/json ContentType.
 type CompleteAttemptJSONRequestBody = Completion
 
@@ -1410,6 +1545,9 @@ type ServerInterface interface {
 	// PresignUpstreamArtifacts Presign Upstream Artifacts
 	// (POST /v1/node/attempts/{attId}/artifacts/upstream)
 	PresignUpstreamArtifacts(w http.ResponseWriter, r *http.Request, attId string, params PresignUpstreamArtifactsParams)
+	// PresignCacheBatch Presign Remote Cache Batch
+	// (POST /v1/node/attempts/{attId}/cache/presign)
+	PresignCacheBatch(w http.ResponseWriter, r *http.Request, attId string, params PresignCacheBatchParams)
 	// CompleteAttempt Complete Attempt
 	// (POST /v1/node/attempts/{attId}/complete)
 	CompleteAttempt(w http.ResponseWriter, r *http.Request, attId string, params CompleteAttemptParams)
@@ -1676,6 +1814,83 @@ func (siw *ServerInterfaceWrapper) PresignUpstreamArtifacts(w http.ResponseWrite
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PresignUpstreamArtifacts(w, r, attId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PresignCacheBatch operation middleware
+func (siw *ServerInterfaceWrapper) PresignCacheBatch(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "attId" -------------
+	var attId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "attId", r.PathValue("attId"), &attId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "attId", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PresignCacheBatchParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-Fence-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Fence-Token")]; found {
+		var XFenceToken int64
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Fence-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Fence-Token", valueList[0], &XFenceToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "integer", Format: "int64"})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Fence-Token", Err: err})
+			return
+		}
+
+		params.XFenceToken = XFenceToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-Fence-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Fence-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PresignCacheBatch(w, r, attId, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2408,6 +2623,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/attempts/{attId}/lease/renew", wrapper.RenewLease)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/attempts/{attId}/credentials", wrapper.IssueAttemptCredentials)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/attempts/{attId}/artifacts/presign", wrapper.PresignArtifact)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/attempts/{attId}/cache/presign", wrapper.PresignCacheBatch)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/attempts/{attId}/artifacts/commit", wrapper.CommitArtifact)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/attempts/{attId}/artifacts/upstream", wrapper.PresignUpstreamArtifacts)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/attempts/{attId}/logs", wrapper.AppendAttemptLogs)
@@ -2830,6 +3046,143 @@ type PresignUpstreamArtifactsdefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response PresignUpstreamArtifactsdefaultApplicationProblemPlusJSONResponse) VisitPresignUpstreamArtifactsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PresignCacheBatchRequestObject struct {
+	AttId  string `json:"attId"`
+	Params PresignCacheBatchParams
+	Body   *PresignCacheBatchJSONRequestBody
+}
+
+type PresignCacheBatchResponseObject interface {
+	VisitPresignCacheBatchResponse(w http.ResponseWriter) error
+}
+
+type PresignCacheBatch200JSONResponse CachePresignBatchResponse
+
+func (response PresignCacheBatch200JSONResponse) VisitPresignCacheBatchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PresignCacheBatch400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response PresignCacheBatch400ApplicationProblemPlusJSONResponse) VisitPresignCacheBatchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PresignCacheBatch401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response PresignCacheBatch401ApplicationProblemPlusJSONResponse) VisitPresignCacheBatchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PresignCacheBatch403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response PresignCacheBatch403ApplicationProblemPlusJSONResponse) VisitPresignCacheBatchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PresignCacheBatch404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response PresignCacheBatch404ApplicationProblemPlusJSONResponse) VisitPresignCacheBatchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PresignCacheBatch409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response PresignCacheBatch409ApplicationProblemPlusJSONResponse) VisitPresignCacheBatchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PresignCacheBatch422ApplicationProblemPlusJSONResponse struct {
+	UnprocessableApplicationProblemPlusJSONResponse
+}
+
+func (response PresignCacheBatch422ApplicationProblemPlusJSONResponse) VisitPresignCacheBatchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PresignCacheBatchdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response PresignCacheBatchdefaultApplicationProblemPlusJSONResponse) VisitPresignCacheBatchResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -4280,6 +4633,9 @@ type StrictServerInterface interface {
 	// PresignUpstreamArtifacts Presign Upstream Artifacts
 	// (POST /v1/node/attempts/{attId}/artifacts/upstream)
 	PresignUpstreamArtifacts(ctx context.Context, request PresignUpstreamArtifactsRequestObject) (PresignUpstreamArtifactsResponseObject, error)
+	// PresignCacheBatch Presign Remote Cache Batch
+	// (POST /v1/node/attempts/{attId}/cache/presign)
+	PresignCacheBatch(ctx context.Context, request PresignCacheBatchRequestObject) (PresignCacheBatchResponseObject, error)
 	// CompleteAttempt Complete Attempt
 	// (POST /v1/node/attempts/{attId}/complete)
 	CompleteAttempt(ctx context.Context, request CompleteAttemptRequestObject) (CompleteAttemptResponseObject, error)
@@ -4452,6 +4808,40 @@ func (sh *strictHandler) PresignUpstreamArtifacts(w http.ResponseWriter, r *http
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PresignUpstreamArtifactsResponseObject); ok {
 		if err := validResponse.VisitPresignUpstreamArtifactsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PresignCacheBatch operation middleware
+func (sh *strictHandler) PresignCacheBatch(w http.ResponseWriter, r *http.Request, attId string, params PresignCacheBatchParams) {
+	var request PresignCacheBatchRequestObject
+
+	request.AttId = attId
+	request.Params = params
+
+	var body PresignCacheBatchJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PresignCacheBatch(ctx, request.(PresignCacheBatchRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PresignCacheBatch")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PresignCacheBatchResponseObject); ok {
+		if err := validResponse.VisitPresignCacheBatchResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

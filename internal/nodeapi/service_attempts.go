@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi/cachepresign"
 	domainoutputs "github.com/GroepOnline/Smart-load-orchestra/internal/outputs"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/svctpl"
@@ -121,19 +122,8 @@ func applyAttemptOptionalEvidence(fields map[string]string, attemptID string, ou
 	if err := applyAttemptCancellationMarker(fields, attemptID, out); err != nil {
 		return err
 	}
-	if fields["drain_reaped"] == "1" {
-		out.drainReaped = true
-	}
 	if value, ok := fields["budget_id"]; ok {
 		out.budgetID = &value
-	}
-	if v := fields["measured_usage"]; v != "" {
-		n := parseInt(v)
-		out.MeasuredUsage = &n
-	}
-	if v := fields["measured_duration_ms"]; v != "" {
-		n := parseInt(v)
-		out.MeasuredDurationMS = &n
 	}
 	if v := fields["log_complete"]; v != "" {
 		if v != "true" && v != "false" {
@@ -147,6 +137,13 @@ func applyAttemptOptionalEvidence(fields map[string]string, attemptID string, ou
 			return fmt.Errorf("nodeapi: attempt %q has invalid executor digest", attemptID)
 		}
 		out.ExecutorDigest = &v
+	}
+	if v := fields["cache_telemetry"]; v != "" {
+		ct, err := cachepresign.ParseAttemptCacheTelemetry(v, attemptID)
+		if err != nil {
+			return err
+		}
+		out.CacheTelemetry = ct
 	}
 	if v := fields["outcome_class"]; v != "" {
 		class := domain.OutcomeClass(v)
@@ -208,61 +205,71 @@ func (s *attemptQueryService) GetAttemptJob(ctx context.Context, sysID, attemptI
 	if err != nil {
 		return AttemptJob{}, fmt.Errorf("%w: bind system toolchain capabilities: %w", ErrUnprocessable, err)
 	}
-	out := AttemptJob{
-		JobID:             job.ID,
-		SourceID:          job.SourceID,
-		ProfileID:         job.ProfileID,
-		TrustTier:         job.TrustTier,
-		HandoffMode:       job.HandoffMode,
-		CancelRequested:   att.cancelRequested,
-		ServiceRefs:       slices.Clone(job.ServiceRefs),
-		DependsOn:         job.DependsOn,
-		ResolvedOutputs:   job.ResolvedOutputs.Clone(),
-		Impact:            *job.Impact,
-		ToolchainBindings: bindings,
-		TriggerContext:    job.TriggerContext.Clone(),
-	}
-	if err := s.svc.populateAttemptJobPolicy(ctx, job, att.IsolationClass, &out); err != nil {
+	pol, err := s.svc.resolveAttemptJobPolicy(ctx, sys.PoolID, job, att.IsolationClass)
+	if err != nil {
 		return AttemptJob{}, err
 	}
-	return out, nil
+	return AttemptJob{
+		JobID: job.ID, SourceID: job.SourceID, ProfileID: job.ProfileID, TrustTier: job.TrustTier, HandoffMode: job.HandoffMode,
+		CancelRequested: att.cancelRequested, Resources: pol.resources, CachePolicy: pol.cachePolicy, Cache: pol.cache,
+		IsolationSpec: pol.isolationSpec, RunnerImageMaxAgeDays: pol.imageMaxAgeDays,
+		ServiceRefs: slices.Clone(job.ServiceRefs), ServiceTemplates: pol.serviceTemplates, DependsOn: job.DependsOn,
+		ResolvedOutputs: job.ResolvedOutputs.Clone(), Impact: *job.Impact, ToolchainBindings: bindings, TriggerContext: job.TriggerContext.Clone(),
+	}, nil
 }
 
-func (s *attemptQueryService) populateAttemptJobPolicy(ctx context.Context, job domain.Job, isolationClass string, out *AttemptJob) error {
+type attemptJobPolicy struct {
+	resources        *domain.Resources
+	cachePolicy      string
+	cache            *AttemptCacheConfig
+	isolationSpec    map[string]any
+	imageMaxAgeDays  int64
+	serviceTemplates map[string]domain.ServiceTemplate
+}
+
+func (s *attemptQueryService) resolveAttemptJobPolicy(ctx context.Context, poolID string, job domain.Job, isolationClass string) (attemptJobPolicy, error) {
+	var pol attemptJobPolicy
+	var profile *domain.ExecutionProfile
 	raw, _, err := s.svc.deps.Entities.Load(ctx, domain.KindExecutionProfile, job.ProfileID)
 	if err != nil {
 		if !errors.Is(err, redisstore.ErrNotFound) {
-			return fmt.Errorf("nodeapi: load execution profile %q: %w", job.ProfileID, err)
+			return attemptJobPolicy{}, fmt.Errorf("nodeapi: load execution profile %q: %w", job.ProfileID, err)
 		}
 		if len(job.ServiceRefs) > 0 {
-			return fmt.Errorf("%w: execution profile %q not found for service_refs", ErrUnprocessable, job.ProfileID)
+			return attemptJobPolicy{}, fmt.Errorf("%w: execution profile %q not found for service_refs", ErrUnprocessable, job.ProfileID)
 		}
 	} else {
-		var profile domain.ExecutionProfile
-		if err := json.Unmarshal(raw, &profile); err != nil {
-			return fmt.Errorf("nodeapi: decode execution profile %q: %w", job.ProfileID, err)
+		var loaded domain.ExecutionProfile
+		if err := json.Unmarshal(raw, &loaded); err != nil {
+			return attemptJobPolicy{}, fmt.Errorf("nodeapi: decode execution profile %q: %w", job.ProfileID, err)
 		}
-		out.Resources = svctpl.CloneResources(profile.DefaultResources)
-		out.CachePolicy = profile.CachePolicy
-		if spec := profile.SpecsByIsolation[isolationClass]; len(spec) > 0 {
-			out.IsolationSpec = spec
+		profile = &loaded
+		pol.resources = svctpl.CloneResources(loaded.DefaultResources)
+		pol.cachePolicy = loaded.CachePolicy
+		if spec := loaded.SpecsByIsolation[isolationClass]; len(spec) > 0 {
+			pol.isolationSpec = spec
 		}
-		if resolved, err := svctpl.ResolveSelected(job.ServiceRefs, profile.ServiceTemplates); err != nil {
-			return fmt.Errorf("%w: %w", ErrUnprocessable, err)
+		if resolved, err := svctpl.ResolveSelected(job.ServiceRefs, loaded.ServiceTemplates); err != nil {
+			return attemptJobPolicy{}, fmt.Errorf("%w: %w", ErrUnprocessable, err)
 		} else if len(resolved) > 0 {
-			out.ServiceTemplates = resolved
+			pol.serviceTemplates = resolved
 		}
 	}
 	if job.ResourcesOverride != nil {
-		out.Resources = svctpl.CloneResources(*job.ResourcesOverride)
+		pol.resources = svctpl.CloneResources(*job.ResourcesOverride)
 	}
+	store, err := cachepresign.ResolveAttemptCacheStore(ctx, s.svc.deps.Entities, poolID, profile)
+	if err != nil {
+		return attemptJobPolicy{}, err
+	}
+	pol.cache = cachepresign.ConfigFromStore(store)
 	if rawPols, _, scanErr := s.svc.deps.Entities.Scan(ctx, domain.KindPlatformPolicy, "", 1); scanErr == nil && len(rawPols) > 0 {
-		var pol domain.PlatformPolicy
-		if json.Unmarshal(rawPols[0], &pol) == nil && pol.RunnerImageMaxAgeDays > 0 {
-			out.RunnerImageMaxAgeDays = pol.RunnerImageMaxAgeDays
+		var platPol domain.PlatformPolicy
+		if json.Unmarshal(rawPols[0], &platPol) == nil && platPol.RunnerImageMaxAgeDays > 0 {
+			pol.imageMaxAgeDays = platPol.RunnerImageMaxAgeDays
 		}
 	}
-	return nil
+	return pol, nil
 }
 
 // IssueTicket mints a one-time channel ticket for an online system under the

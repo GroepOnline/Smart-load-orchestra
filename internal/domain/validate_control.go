@@ -103,7 +103,7 @@ func (p *Pool) Validate() error {
 			return invalid(kind, field+".placement", fmt.Sprintf("invalid value %q", t.Placement))
 		}
 	}
-	return nil
+	return checkOptRef(kind, "cache_store_id", p.CacheStoreID, KindCacheStore)
 }
 
 func (s *System) Validate() error {
@@ -220,7 +220,8 @@ func (p *ExecutionProfile) Validate() error {
 	}
 	return firstErr(
 		checkResources(kind, "default_resources", p.DefaultResources), checkPos(kind, "timeout_sec", p.TimeoutSec),
-		checkNonEmpty(kind, "cache_policy", p.CachePolicy), checkIDSlice(kind, "allowed_secret_refs", p.AllowedSecretRefs, KindSecretRef),
+		checkNonEmpty(kind, "cache_policy", p.CachePolicy), checkOptRef(kind, "cache_store_id", p.CacheStoreID, KindCacheStore),
+		checkIDSlice(kind, "allowed_secret_refs", p.AllowedSecretRefs, KindSecretRef),
 		p.RetryPolicy.Validate(kind, "retry_policy"), validateServiceTemplates(kind, p.ServiceTemplates),
 	)
 }
@@ -399,4 +400,18 @@ func (r *Rule) Validate() error {
 		validateRulePsiThresholds(kind, r.PsiThresholds), checkNonNegFloat(kind, "tier_hysteresis", r.TierHysteresis),
 		checkOptRef(kind, "burst_budget_ref", r.BurstBudgetRef, KindBudget),
 	)
+}
+
+func (p *SyncProposal) Validate() error {
+	const kind = KindPlatformPolicy
+	if err := firstErr(checkNonEmpty(kind, "id", p.ID), checkNonNeg(kind, "current_limit", p.CurrentLimit), checkNonNeg(kind, "proposed_limit", p.ProposedLimit), checkURI(kind, "source", p.Source)); err != nil {
+		return err
+	}
+	if err := checkUTC(p.ObservedAt); err != nil {
+		return invalid(kind, "observed_at", err.Error())
+	}
+	if !p.State.Valid() {
+		return invalid(kind, "state", fmt.Sprintf("invalid value %q", p.State))
+	}
+	return nil
 }

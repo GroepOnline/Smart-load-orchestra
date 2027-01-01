@@ -139,3 +139,57 @@ func TestRuntimeConfigFromEnvRejectsInvalidOTLPLogHeaders(t *testing.T) {
 		t.Fatal("expected error for malformed OTEL_EXPORTER_OTLP_HEADERS")
 	}
 }
+
+func TestRuntimeConfigFromEnvWiresOTLPGatewayEndpoint(t *testing.T) {
+	var mu sync.Mutex
+	paths := map[string]int{}
+	var authHeader string
+	gwSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
+		mu.Lock()
+		paths[r.URL.Path]++
+		authHeader = r.Header.Get("Authorization")
+		mu.Unlock()
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer gwSrv.Close()
+
+	t.Setenv("CHEF_OTLP_GATEWAY_ENDPOINT", gwSrv.URL)
+	t.Setenv("CHEF_OTLP_GATEWAY_HEADERS", "Authorization=Bearer%20gw-tok")
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+	t.Setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "")
+	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "")
+	t.Setenv("OTEL_EXPORTER_OTLP_HEADERS", "")
+	t.Setenv("DD_API_KEY", "")
+	t.Setenv("POSTHOG_API_KEY", "")
+	t.Setenv("SENTRY_DSN", "")
+
+	cfg, err := RuntimeConfigFromEnv("server", "1.5.0", "info", &bytes.Buffer{})
+	if err != nil {
+		t.Fatalf("RuntimeConfigFromEnv: %v", err)
+	}
+	rt, err := NewRuntime(cfg)
+	if err != nil {
+		t.Fatalf("NewRuntime: %v", err)
+	}
+	if rt.Exporter == nil || rt.OTLPLogs == nil {
+		t.Fatalf("expected both trace exporter and OTLP logs wired from gateway endpoint: trace=%v logs=%v", rt.Exporter != nil, rt.OTLPLogs != nil)
+	}
+	rt.Logger.Info("gateway log test")
+	_, finish := rt.StartSpan(context.Background(), "gateway.span")
+	finish(http.StatusOK)
+
+	shutCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := rt.Shutdown(shutCtx); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if paths["/v1/logs"] == 0 || paths["/v1/traces"] == 0 {
+		t.Fatalf("expected both /v1/logs and /v1/traces delivered, got %v", paths)
+	}
+	if authHeader != "Bearer gw-tok" {
+		t.Fatalf("Authorization header = %q; want Bearer gw-tok", authHeader)
+	}
+}
