@@ -162,6 +162,9 @@ func (p *jobImpactPreparer) checkIsolationBeforeMaterialize(attempt Attempt) err
 }
 
 func (p *jobImpactPreparer) prepareSandboxSpec(ctx context.Context, attempt Attempt, job AttemptJob, checkout *ExactRepoCheckout, lease *CacheLease, argv, env []string, secretDir string) (*SandboxSpec, error) {
+	if len(job.Services) > 0 && isHostModeIsolationClass(attempt.IsolationClass) {
+		return nil, fmt.Errorf("%w: %q does not support sidecar services", ErrUnsupportedIsolationClass, attempt.IsolationClass)
+	}
 	if p.sandbox == nil && !p.requireSandbox {
 		if !isHostModeIsolationClass(attempt.IsolationClass) {
 			return nil, fmt.Errorf("%w: %q (runner has no sandbox drivers configured)", ErrUnsupportedIsolationClass, attempt.IsolationClass)
@@ -199,6 +202,7 @@ func (p *jobImpactPreparer) prepareSandboxSpec(ctx context.Context, attempt Atte
 		Workspace:             checkout.Workspace,
 		Env:                   env,
 		Resources:             job.Resources,
+		Services:              domain.CloneJobServices(job.Services),
 		HiddenHostPaths:       hidden,
 		ReadOnlyBindPaths:     p.toolchainRoots,
 		MaskedRoots:           maskedRoots,

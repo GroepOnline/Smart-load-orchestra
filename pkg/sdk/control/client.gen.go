@@ -3462,9 +3462,27 @@ type Job struct {
 	} `json:"retry_policy,omitempty"`
 	Revision      int              `json:"revision"`
 	SchemaVersion JobSchemaVersion `json:"schema_version"`
-	SourceId      *string          `json:"source_id,omitempty"`
-	State         JobState         `json:"state"`
-	TenantId      string           `json:"tenant_id"`
+
+	// Services Optional ephemeral sidecar service containers attached to the per-attempt isolated bridge network.
+	Services *[]struct {
+		Env       *map[string]string `json:"env,omitempty"`
+		Image     string             `json:"image"`
+		Name      string             `json:"name"`
+		Ports     *[]int             `json:"ports,omitempty"`
+		Readiness *struct {
+			IntervalSeconds    *int  `json:"interval_seconds,omitempty"`
+			TcpPort            *int  `json:"tcp_port,omitempty"`
+			TimeoutSeconds     *int  `json:"timeout_seconds,omitempty"`
+			UseContainerHealth *bool `json:"use_container_health,omitempty"`
+		} `json:"readiness,omitempty"`
+		Resources *struct {
+			CpuMillis   *int `json:"cpu_millis,omitempty"`
+			MemoryBytes *int `json:"memory_bytes,omitempty"`
+		} `json:"resources,omitempty"`
+	} `json:"services,omitempty"`
+	SourceId *string  `json:"source_id,omitempty"`
+	State    JobState `json:"state"`
+	TenantId string   `json:"tenant_id"`
 
 	// TriggerContext Optional immutable trigger provenance metadata recorded when this job was admitted by an EventTrigger or Schedule.
 	TriggerContext *struct {
@@ -3659,7 +3677,10 @@ type JobAdmission struct {
 		MaxDelayMs              *int                                              `json:"max_delay_ms,omitempty"`
 		RetryableOutcomeClasses *[]JobAdmissionRetryPolicyRetryableOutcomeClasses `json:"retryable_outcome_classes,omitempty"`
 	} `json:"retry_policy,omitempty"`
-	SourceId *string `json:"source_id,omitempty"`
+
+	// Services Optional ephemeral sidecar service containers attached to the per-attempt isolated bridge network.
+	Services *[]JobService `json:"services,omitempty"`
+	SourceId *string       `json:"source_id,omitempty"`
 
 	// State Optional redundant initial lifecycle input. Create accepts only queued or omission; all lifecycle transitions remain control-plane owned.
 	State     *JobAdmissionState `json:"state,omitempty"`
@@ -3897,6 +3918,45 @@ type JobGraphTriggerContextSummary struct {
 
 // JobGraphTriggerContextSummarySource Origin class that admitted the job.
 type JobGraphTriggerContextSummarySource string
+
+// JobService Declares one ephemeral sidecar service container attached to the per-attempt isolated bridge network.
+type JobService struct {
+	// Env Optional literal environment variables passed to the sidecar container.
+	Env *map[string]string `json:"env,omitempty"`
+
+	// Image Immutable digest-pinned OCI container image reference (@sha256:<64 lowercase hex>).
+	Image string `json:"image"`
+
+	// Name RFC 1123 lowercase DNS alias used by the primary job container to reach this sidecar.
+	Name string `json:"name"`
+
+	// Ports Optional TCP ports exposed by the sidecar container on the isolated attempt bridge network.
+	Ports *[]int32 `json:"ports,omitempty"`
+
+	// Readiness Optional startup readiness check settings polled before starting the primary job container.
+	Readiness *struct {
+		// IntervalSeconds Poll interval in seconds between readiness checks.
+		IntervalSeconds *int32 `json:"interval_seconds,omitempty"`
+
+		// TcpPort Optional TCP port probed on the sidecar container IP for readiness.
+		TcpPort *int32 `json:"tcp_port,omitempty"`
+
+		// TimeoutSeconds Maximum seconds to wait for sidecar readiness before aborting the attempt.
+		TimeoutSeconds *int32 `json:"timeout_seconds,omitempty"`
+
+		// UseContainerHealth When true, require the OCI container healthcheck to report healthy.
+		UseContainerHealth *bool `json:"use_container_health,omitempty"`
+	} `json:"readiness,omitempty"`
+
+	// Resources Optional per-sidecar CPU and memory resource caps.
+	Resources *struct {
+		// CpuMillis Maximum CPU allocation in millicores for this sidecar.
+		CpuMillis *int64 `json:"cpu_millis,omitempty"`
+
+		// MemoryBytes Maximum memory allocation in bytes for this sidecar.
+		MemoryBytes *int64 `json:"memory_bytes,omitempty"`
+	} `json:"resources,omitempty"`
+}
 
 // PlatformPolicy Global platform lease, fencing, retention, and payload limit policy.
 type PlatformPolicy struct {
@@ -11741,73 +11801,4 @@ func NewImportConfigRequest(server string, params *ImportConfigParams, body Impo
 	}
 	bodyReader = bytes.NewReader(buf)
 	return NewImportConfigRequestWithBody(server, params, "application/json", bodyReader)
-}
-
-// NewImportConfigRequestWithBody constructs an http.Request for the ImportConfig method, with any body, and a specified content type
-func NewImportConfigRequestWithBody(server string, params *ImportConfigParams, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/config/import"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.DryRun != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "dry_run", *params.DryRun, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("If-Match", headerParam0)
-
-	}
-
-	return req, nil
 }

@@ -214,6 +214,7 @@ func (s *attemptQueryService) GetAttemptJob(ctx context.Context, sysID, attemptI
 		IsolationSpec:         isolationSpec,
 		RunnerImageMaxAgeDays: imageMaxAgeDays,
 		DependsOn:             job.DependsOn,
+		Services:              domain.CloneJobServices(job.Services),
 		Impact:                *job.Impact,
 		ToolchainBindings:     bindings,
 		TriggerContext:        job.TriggerContext.Clone(),
@@ -221,14 +222,12 @@ func (s *attemptQueryService) GetAttemptJob(ctx context.Context, sysID, attemptI
 }
 
 func cloneResources(res domain.Resources) *domain.Resources {
-	copied := res
 	if res.DiskBytes != nil {
 		disk := *res.DiskBytes
-		copied.DiskBytes = &disk
+		res.DiskBytes = &disk
 	}
-	return &copied
+	return &res
 }
-
 func (s *attemptQueryService) resolveAttemptJobPolicy(ctx context.Context, job domain.Job, isolationClass string) (*domain.Resources, string, map[string]any, int64, error) {
 	var resources *domain.Resources
 	var cachePolicy string

@@ -169,7 +169,7 @@ func domainPorts(_ string, file *ast.File) []string {
 	var findings []string
 	for _, i := range file.Imports {
 		name, err := strconv.Unquote(i.Path.Value)
-		if err != nil || strings.Contains(strings.Split(name, "/")[0], ".") || name == "net/http" {
+		if err != nil || (strings.Contains(strings.Split(name, "/")[0], ".") && !strings.HasPrefix(name, "github.com/GroepOnline/Smart-load-orchestra/internal/domain/")) || name == "net/http" {
 			findings = append(findings, "domain ports must not depend on an adapter: "+name)
 		}
 	}

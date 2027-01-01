@@ -1,9 +1,6 @@
 package domain
 
-import (
-	"fmt"
-	"strings"
-)
+import "fmt"
 
 func (j *Job) Validate() error {
 	const kind = KindJob
@@ -21,7 +18,6 @@ func (j *Job) Validate() error {
 	}
 	return j.validateExecutionFields()
 }
-
 func (j *Job) validateExecutionFields() error {
 	const kind = KindJob
 	if err := checkNonEmpty(kind, "trust_tier", j.TrustTier); err != nil {
@@ -33,10 +29,8 @@ func (j *Job) validateExecutionFields() error {
 	if err := checkPos(kind, "estimated_units", j.EstimatedUnits); err != nil {
 		return err
 	}
-	if j.ResourcesOverride != nil {
-		if err := checkResources(kind, "resources_override", *j.ResourcesOverride); err != nil {
-			return err
-		}
+	if err := j.validateServices(); err != nil {
+		return err
 	}
 	if err := checkNonEmpty(kind, "idempotency_key", j.IdempotencyKey); err != nil {
 		return err
@@ -52,7 +46,6 @@ func (j *Job) validateExecutionFields() error {
 	}
 	return j.validateRetryFields(kind)
 }
-
 func (j *Job) validateRetryFields(kind EntityKind) error {
 	if err := j.RetryPolicy.Validate(kind, "retry_policy"); err != nil {
 		return err
@@ -72,7 +65,6 @@ func (j *Job) validateRetryFields(kind EntityKind) error {
 	}
 	return nil
 }
-
 func (j *Job) validateRefs() error {
 	const kind = KindJob
 	if err := checkNonEmpty(kind, "tenant_id", j.TenantID); err != nil {
@@ -419,15 +411,6 @@ func (l *ExclusiveLease) Validate() error {
 		return invalid(kind, "expires_at", err.Error())
 	}
 	return nil
-}
-
-func validExclusiveLeaseKey(key string) bool {
-	prefix, rest, ok := strings.Cut(key, ":")
-	if !ok || (prefix != "deploy" && prefix != "worker") {
-		return false
-	}
-	first, second, found := strings.Cut(rest, ":")
-	return found && first != "" && second != "" && !strings.Contains(second, ":")
 }
 
 func (w *WebhookDestination) Validate() error {

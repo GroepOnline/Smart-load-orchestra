@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/bridge/policy"
+	wfservices "github.com/GroepOnline/Smart-load-orchestra/internal/bridge/workflow/services"
 	"math"
 	"strconv"
 	"strings"
@@ -90,6 +91,7 @@ type PortableWorkflowExecutionBinding struct {
 	Concurrency             *domain.ImpactWorkflowConcurrency
 	Strategy                *PortableWorkflowStrategy
 	Needs                   []string
+	Services                []domain.JobService
 	ArtifactPaths           []string
 	ArtifactUploads         []PortableWorkflowArtifactUpload
 	ArtifactInputs          []domain.ArtifactInput
@@ -135,6 +137,10 @@ func derivePortableWorkflowExecutionBindingWithSecondaryResolver(content []byte,
 	if err != nil {
 		return nil, err
 	}
+	services, err := wfservices.ParseJobServices(root, jobID, portableWorkflowEnvMapping)
+	if err != nil {
+		return nil, err
+	}
 	derivation, err := portableWorkflowRunScripts(steps, command, inheritedEnv, fileResolver, secondaryResolver)
 	if err != nil {
 		return nil, err
@@ -147,6 +153,7 @@ func derivePortableWorkflowExecutionBindingWithSecondaryResolver(content []byte,
 		SecondaryCheckouts:      derivation.secondaryCheckouts,
 		Strategy:                strategy,
 		Needs:                   needs,
+		Services:                services,
 		ArtifactPaths:           derivation.artifactPaths,
 		ArtifactUploads:         derivation.artifactUploads,
 		ArtifactInputs:          derivation.artifactInputs,

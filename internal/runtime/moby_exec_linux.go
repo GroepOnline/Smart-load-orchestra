@@ -8,11 +8,10 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strconv"
 	"sync"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
-	"github.com/containerd/errdefs"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime/mobysidecar"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
@@ -20,95 +19,38 @@ import (
 )
 
 func (d *MobyRootlessDriver) buildContainerCreateOptions(req SandboxRequest, imageRef string, mounts []mount.Mount) client.ContainerCreateOptions {
-	netIsolated := d.networkIsolated || req.NetworkIsolated
-	pidsLimit := d.pidsMax
-	resources := container.Resources{
-		PidsLimit: &pidsLimit,
-	}
-	if req.Resources != nil {
-		if req.Resources.CPUMillis > 0 {
-			resources.NanoCPUs = req.Resources.CPUMillis * mobyNanoCPUsPerMilli
-		}
-		if req.Resources.MemoryBytes > 0 {
-			resources.Memory = req.Resources.MemoryBytes
-			resources.MemorySwap = req.Resources.MemoryBytes
-		}
-	}
-	hostCfg := &container.HostConfig{
-		ReadonlyRootfs: true,
-		Privileged:     false,
-		CapDrop:        []string{"ALL"},
-		SecurityOpt: []string{
-			"no-new-privileges:true",
-			"seccomp=" + d.seccompProfileJSON,
-		},
-		Resources: resources,
-		Mounts:    mounts,
-		Tmpfs: map[string]string{
-			"/tmp": mobyTmpfsOptions,
-		},
-	}
-	if netIsolated {
-		hostCfg.NetworkMode = "none"
-	}
 	ownerPID := d.ownerPID()
-	labels := map[string]string{
-		mobyLabelAttemptID: req.AttemptID,
-		mobyLabelIsolation: string(domain.AdapterMobyRootless),
-		mobyLabelRunnerPID: strconv.Itoa(ownerPID),
-	}
-	if startID, ok := d.processStartID(ownerPID); ok && startID != "" {
-		labels[mobyLabelRunnerStartID] = startID
-	}
-	if d.systemID != "" {
-		labels[mobyLabelSystemID] = d.systemID
-	}
-	cfg := &container.Config{
-		Image:           imageRef,
-		Cmd:             append([]string(nil), req.Argv...),
-		WorkingDir:      req.Dir,
-		Env:             append([]string(nil), req.Env...),
-		AttachStdout:    true,
-		AttachStderr:    true,
-		Tty:             false,
-		OpenStdin:       false,
-		NetworkDisabled: netIsolated,
-		Labels:          labels,
-	}
-	return client.ContainerCreateOptions{
-		Config:     cfg,
-		HostConfig: hostCfg,
-	}
+	startID, _ := d.processStartID(ownerPID)
+	labels := mobysidecar.BuildAttemptLabels(req.AttemptID, string(domain.AdapterMobyRootless), d.systemID, ownerPID, startID)
+	return mobysidecar.BuildPrimaryContainerOptions(mobysidecar.PrimaryContainerConfig{
+		ImageRef: imageRef, Argv: req.Argv, Dir: req.Dir, Env: req.Env, Mounts: mounts,
+		Resources: req.Resources, PidsMax: d.pidsMax,
+		NetworkIsolated:    d.networkIsolated || req.NetworkIsolated,
+		SeccompProfileJSON: d.seccompProfileJSON, TmpfsOptions: mobyTmpfsOptions, Labels: labels,
+	})
 }
 
-func (d *MobyRootlessDriver) newContainerSandboxSpec(containerID, imageDigest string, req SandboxRequest) *SandboxSpec {
+func (d *MobyRootlessDriver) newContainerSandboxSpec(containerID, imageDigest string, req SandboxRequest, sidecars *mobysidecar.Set) *SandboxSpec {
 	digestCopy := imageDigest
 	var cleanupOnce sync.Once
 	var cleanupErr error
 	cleanup := func() error {
-		cleanupOnce.Do(func() {
-			rmCtx, cancel := context.WithTimeout(context.Background(), mobyCleanupTimeout)
-			defer cancel()
-			_, err := d.api.ContainerRemove(rmCtx, containerID, client.ContainerRemoveOptions{
-				Force:         true,
-				RemoveVolumes: true,
-			})
-			if err != nil && !errdefs.IsNotFound(err) {
-				cleanupErr = fmt.Errorf("runtime: remove moby container %q: %w", containerID, err)
-			}
-		})
+		cleanupOnce.Do(func() { cleanupErr = mobysidecar.CleanupAttempt(d.api, sidecars, containerID) })
 		return cleanupErr
 	}
 	execute := func(ctx context.Context, stdout, stderr io.Writer) (int, error) {
+		if sidecars != nil {
+			if err := sidecars.StartAndWait(ctx, stderr); err != nil {
+				sidecars.KillBounded()
+				return 126, err
+			}
+			defer sidecars.KillBounded()
+		}
 		return d.executeContainer(ctx, containerID, stdout, stderr)
 	}
 	return &SandboxSpec{
-		Argv:           append([]string(nil), req.Argv...),
-		Dir:            req.Dir,
-		Env:            append([]string(nil), req.Env...),
-		Execute:        execute,
-		ExecutorDigest: &digestCopy,
-		Cleanup:        cleanup,
+		Argv: append([]string(nil), req.Argv...), Dir: req.Dir, Env: append([]string(nil), req.Env...),
+		Execute: execute, ExecutorDigest: &digestCopy, Cleanup: cleanup,
 	}
 }
 
@@ -124,9 +66,7 @@ func (d *MobyRootlessDriver) executeContainer(ctx context.Context, containerID s
 	logsDone := make(chan error, 1)
 	go func() {
 		logs, err := d.api.ContainerLogs(ctx, containerID, client.ContainerLogsOptions{
-			ShowStdout: true,
-			ShowStderr: true,
-			Follow:     true,
+			ShowStdout: true, ShowStderr: true, Follow: true,
 		})
 		if err != nil {
 			logsDone <- err
@@ -136,7 +76,6 @@ func (d *MobyRootlessDriver) executeContainer(ctx context.Context, containerID s
 		_, copyErr := stdcopy.StdCopy(stdout, stderr, logs)
 		logsDone <- copyErr
 	}()
-
 	var exitCode int
 	var waitErr error
 	select {
@@ -148,16 +87,13 @@ func (d *MobyRootlessDriver) executeContainer(ctx context.Context, containerID s
 	case err := <-waitRes.Error:
 		if ctx.Err() != nil {
 			d.killContainerBounded(containerID)
-			exitCode = 137
-			waitErr = ctx.Err()
+			exitCode, waitErr = 137, ctx.Err()
 		} else {
-			exitCode = 1
-			waitErr = err
+			exitCode, waitErr = 1, err
 		}
 	case <-ctx.Done():
 		d.killContainerBounded(containerID)
-		exitCode = 137
-		waitErr = ctx.Err()
+		exitCode, waitErr = 137, ctx.Err()
 	}
 	logsErr := <-logsDone
 	if waitErr == nil && logsErr != nil {

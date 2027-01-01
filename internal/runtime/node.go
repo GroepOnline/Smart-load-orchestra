@@ -273,6 +273,7 @@ type AttemptJob struct {
 	IsolationSpec         map[string]any            `json:"isolation_spec,omitempty"`
 	RunnerImageMaxAgeDays int64                     `json:"runner_image_max_age_days,omitempty"`
 	DependsOn             []domain.JobDependency    `json:"depends_on,omitempty"`
+	Services              []domain.JobService       `json:"services,omitempty"`
 	Impact                domain.JobImpact          `json:"impact"`
 	ToolchainBindings     []domain.ToolchainBinding `json:"toolchain_bindings,omitempty"`
 	TriggerContext        *domain.TriggerContext    `json:"trigger_context,omitempty"`

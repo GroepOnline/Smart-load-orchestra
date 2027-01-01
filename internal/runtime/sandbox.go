@@ -39,6 +39,7 @@ type SandboxRequest struct {
 	Workspace             string
 	Env                   []string
 	Resources             *domain.Resources
+	Services              []domain.JobService
 	HiddenHostPaths       []string
 	ReadOnlyBindPaths     []string
 	MaskedRoots           []MaskedRootBind

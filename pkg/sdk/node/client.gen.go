@@ -895,8 +895,11 @@ type AttemptJob struct {
 
 	// RunnerImageMaxAgeDays Platform policy maximum allowed age in days for container runner images.
 	RunnerImageMaxAgeDays *int64 `json:"runner_image_max_age_days,omitempty"`
-	SourceId              string `json:"source_id"`
-	ToolchainBindings     *[]struct {
+
+	// Services Optional ephemeral sidecar service containers attached to the per-attempt isolated bridge network.
+	Services          *[]JobService `json:"services,omitempty"`
+	SourceId          string        `json:"source_id"`
+	ToolchainBindings *[]struct {
 		ComponentProbes *[]struct {
 			Component   AttemptJobToolchainBindingsComponentProbesComponent `json:"component"`
 			ProbeOutput string                                              `json:"probe_output"`
@@ -1038,6 +1041,45 @@ type Heartbeat struct {
 
 	// MemoryAvg10Micro Optional Linux memory PSI avg10 in micro-percent (0-100000000).
 	MemoryAvg10Micro *int64 `json:"memory_avg10_micro,omitempty"`
+}
+
+// JobService Declares one ephemeral sidecar service container attached to the per-attempt isolated bridge network.
+type JobService struct {
+	// Env Optional literal environment variables passed to the sidecar container.
+	Env *map[string]string `json:"env,omitempty"`
+
+	// Image Immutable digest-pinned OCI container image reference (@sha256:<64 lowercase hex>).
+	Image string `json:"image"`
+
+	// Name RFC 1123 lowercase DNS alias used by the primary job container to reach this sidecar.
+	Name string `json:"name"`
+
+	// Ports Optional TCP ports exposed by the sidecar container on the isolated attempt bridge network.
+	Ports *[]int32 `json:"ports,omitempty"`
+
+	// Readiness Optional startup readiness check settings polled before starting the primary job container.
+	Readiness *struct {
+		// IntervalSeconds Poll interval in seconds between readiness checks.
+		IntervalSeconds *int32 `json:"interval_seconds,omitempty"`
+
+		// TcpPort Optional TCP port probed on the sidecar container IP for readiness.
+		TcpPort *int32 `json:"tcp_port,omitempty"`
+
+		// TimeoutSeconds Maximum seconds to wait for sidecar readiness before aborting the attempt.
+		TimeoutSeconds *int32 `json:"timeout_seconds,omitempty"`
+
+		// UseContainerHealth When true, require the OCI container healthcheck to report healthy.
+		UseContainerHealth *bool `json:"use_container_health,omitempty"`
+	} `json:"readiness,omitempty"`
+
+	// Resources Optional per-sidecar CPU and memory resource caps.
+	Resources *struct {
+		// CpuMillis Maximum CPU allocation in millicores for this sidecar.
+		CpuMillis *int64 `json:"cpu_millis,omitempty"`
+
+		// MemoryBytes Maximum memory allocation in bytes for this sidecar.
+		MemoryBytes *int64 `json:"memory_bytes,omitempty"`
+	} `json:"resources,omitempty"`
 }
 
 // LogBatch Ordered batch of runner log lines starting at a byte or line offset.

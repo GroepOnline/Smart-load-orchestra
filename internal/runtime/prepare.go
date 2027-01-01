@@ -315,6 +315,9 @@ func (p *jobImpactPreparer) validatedExecutionJob(ctx context.Context, attempt A
 	if err := validateImpactForLocalExecution(job.Impact, job.DependsOn, job.TrustTier); err != nil {
 		return AttemptJob{}, 0, err
 	}
+	if err := domain.ValidateJobServices(job.Services); err != nil {
+		return AttemptJob{}, 0, fmt.Errorf("runtime: invalid attempt services: %w", err)
+	}
 	if err := domain.ToolchainBindingsMatchRequirements(job.Impact.ToolchainRequirements, job.ToolchainBindings); err != nil {
 		return AttemptJob{}, 0, fmt.Errorf("runtime: invalid attempt toolchain bindings: %w", err)
 	}

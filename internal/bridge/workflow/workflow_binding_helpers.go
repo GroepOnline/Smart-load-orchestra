@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	wfservices "github.com/GroepOnline/Smart-load-orchestra/internal/bridge/workflow/services"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -218,7 +219,7 @@ func validatePortableWorkflowRootKeys(root *yaml.Node) error {
 
 func validatePortableWorkflowJobKeys(job *yaml.Node) error {
 	return validatePortableWorkflowKeys(job, map[string]bool{
-		"name": true, "if": true, "runs-on": true, "timeout-minutes": true, "env": true, "permissions": true, "steps": true, "strategy": true, "needs": true,
+		"name": true, "if": true, "runs-on": true, "timeout-minutes": true, "env": true, "permissions": true, "services": true, "steps": true, "strategy": true, "needs": true,
 	}, "job")
 }
 
@@ -233,15 +234,7 @@ func validatePortableWorkflowKeys(mapping *yaml.Node, allowed map[string]bool, s
 }
 
 func yamlMappingValue(mapping *yaml.Node, key string) *yaml.Node {
-	if mapping == nil || mapping.Kind != yaml.MappingNode {
-		return nil
-	}
-	for i := 0; i+1 < len(mapping.Content); i += 2 {
-		if mapping.Content[i].Value == key {
-			return mapping.Content[i+1]
-		}
-	}
-	return nil
+	return wfservices.YAMLMappingValue(mapping, key)
 }
 
 func portableWorkflowStepShape(step *yaml.Node) bool {

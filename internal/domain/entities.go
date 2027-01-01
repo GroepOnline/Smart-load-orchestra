@@ -268,6 +268,7 @@ type Job struct {
 	LatestAttemptID *string         `json:"latest_attempt_id,omitempty"`
 	ApprovalID      *string         `json:"approval_id,omitempty"`
 	DependsOn       []JobDependency `json:"depends_on,omitempty"`
+	Services        []JobService    `json:"services,omitempty"`
 	MatrixGroupID   *string         `json:"matrix_group_id,omitempty"`
 	FailFast        *bool           `json:"fail_fast,omitempty"`
 	MaxParallel     *int64          `json:"max_parallel,omitempty"`
