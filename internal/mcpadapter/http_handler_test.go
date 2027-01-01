@@ -80,6 +80,18 @@ func newHTTPHandlerTestFixture(t *testing.T) *httpHandlerTestFixture {
 	})
 
 	controlMux := http.NewServeMux()
+	controlMux.HandleFunc("GET /v1/control/jobs/{id}/graph", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" || r.Header.Get("DPoP") != "" {
+			t.Errorf("inner handler must not receive Authorization or DPoP headers")
+		}
+		p, ok := auth.PrincipalFromContext(r.Context())
+		if !ok || p.Subject != "agent-1" {
+			t.Errorf("inner handler missing verified principal")
+		}
+		id := r.PathValue("id")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"root_job_id":"` + id + `","direction":"both","max_depth":4,"max_nodes":100,"include_terminal":true,"nodes":[{"id":"job_up","tenant_id":"t1","kind":"workload","state":"succeeded","depth":-1},{"id":"` + id + `","tenant_id":"t1","kind":"workload","state":"succeeded","depth":0}],"edges":[{"from_job_id":"job_up","to_job_id":"` + id + `","allow_failure":false,"status":"satisfied"}],"truncated":false}`))
+	})
 	controlMux.HandleFunc("GET /v1/control/jobs/{id}", func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "" || r.Header.Get("DPoP") != "" {
 			t.Errorf("inner handler must not receive Authorization or DPoP headers")
