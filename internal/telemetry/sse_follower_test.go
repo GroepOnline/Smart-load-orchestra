@@ -320,3 +320,144 @@ func TestFollowAttemptLogStreamEOFFlushNonSSEFallbackAndNonStickyID(t *testing.T
 		}
 	})
 }
+
+type unreadCloseOnlyBody struct {
+	readCalled bool
+	closed     bool
+}
+
+func (b *unreadCloseOnlyBody) Read(_ []byte) (int, error) {
+	b.readCalled = true
+	return 0, io.EOF
+}
+
+func (b *unreadCloseOnlyBody) Close() error {
+	b.closed = true
+	return nil
+}
+
+func TestFollowSSEStreamBoundsImmediateStatusRetries(t *testing.T) {
+	t.Parallel()
+
+	var calls int
+	_, _, err := FollowSSEStream(context.Background(), SSEFollowOptions{
+		StreamName: "event",
+		MaxRetries: 0,
+		BuildPath:  func(string) string { return "/v1/telemetry/events/stream" },
+		Open: func(_ context.Context, _ string, _ http.Header) (*http.Response, error) {
+			calls++
+			return &http.Response{
+				StatusCode: http.StatusBadRequest,
+				Header:     http.Header{"Content-Type": []string{"application/problem+json"}},
+				Body:       io.NopCloser(strings.NewReader(`{"detail":"limit invalid"}`)),
+			}, nil
+		},
+		HandleStatus: func(_ string, _ *http.Response, _ []byte) (bool, bool, error) {
+			return true, false, nil
+		},
+		OnEvent: func(_ string, cursor string, _ SSEEvent) (SSEEventOutcome, error) {
+			return SSEEventOutcome{Cursor: cursor}, nil
+		},
+	})
+	if err == nil || !strings.Contains(err.Error(), "exceeded immediate status retry limit") {
+		t.Fatalf("err = %v, want exceeded immediate status retry limit error", err)
+	}
+	if calls != minImmediateStatusRetries+1 {
+		t.Fatalf("calls = %d, want %d", calls, minImmediateStatusRetries+1)
+	}
+}
+
+func TestFollowSSEStreamNonSSEClosesBodyWithoutReading(t *testing.T) {
+	t.Parallel()
+
+	body := &unreadCloseOnlyBody{}
+	fallback, _, err := FollowSSEStream(context.Background(), SSEFollowOptions{
+		StreamName: "event",
+		MaxRetries: 1,
+		BuildPath:  func(string) string { return "/v1/telemetry/events/stream" },
+		Open: func(_ context.Context, _ string, _ http.Header) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"text/html"}},
+				Body:       body,
+			}, nil
+		},
+		OnEvent: func(_ string, cursor string, _ SSEEvent) (SSEEventOutcome, error) {
+			return SSEEventOutcome{Cursor: cursor}, nil
+		},
+	})
+	if fallback {
+		t.Fatal("fallback = true, want false")
+	}
+	if err == nil || !strings.Contains(err.Error(), "text/event-stream") {
+		t.Fatalf("err = %v, want non-SSE error", err)
+	}
+	if body.readCalled {
+		t.Fatal("non-SSE response body was read; want immediate Close without draining")
+	}
+	if !body.closed {
+		t.Fatal("non-SSE response body was not closed")
+	}
+}
+
+func TestFollowSSEStreamClearsCursorOnExplicitEmptyID(t *testing.T) {
+	t.Parallel()
+
+	var (
+		calls      int
+		seenLastID []string
+		seenPaths  []string
+	)
+	streams := []string{
+		"id: cur_1\ndata: first\n\nid:\ndata: reset\n\n",
+		"data: after-reset\n\n",
+	}
+	_, finalCursor, err := FollowSSEStream(context.Background(), SSEFollowOptions{
+		StreamName: "event",
+		RetryDelay: time.Millisecond,
+		MaxRetries: 2,
+		BuildPath: func(cursor string) string {
+			if cursor == "" {
+				return "/v1/telemetry/events/stream"
+			}
+			return "/v1/telemetry/events/stream?cursor=" + cursor
+		},
+		Open: func(_ context.Context, path string, hdr http.Header) (*http.Response, error) {
+			seenPaths = append(seenPaths, path)
+			seenLastID = append(seenLastID, hdr.Get("Last-Event-ID"))
+			body := streams[calls]
+			calls++
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+				Body:       io.NopCloser(strings.NewReader(body)),
+			}, nil
+		},
+		Sleep: func(context.Context, time.Duration) bool { return true },
+		OnEvent: func(_ string, cursor string, ev SSEEvent) (SSEEventOutcome, error) {
+			cursorSet := false
+			if ev.HasID {
+				cursor = ev.ID
+				cursorSet = true
+			}
+			return SSEEventOutcome{
+				Cursor:     cursor,
+				CursorSet:  cursorSet,
+				Done:       string(ev.Data) == "after-reset",
+				Progressed: true,
+			}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("FollowSSEStream err = %v, want nil", err)
+	}
+	if finalCursor != "" {
+		t.Fatalf("finalCursor = %q, want empty after explicit empty id reset", finalCursor)
+	}
+	if len(seenLastID) != 2 || seenLastID[1] != "" {
+		t.Fatalf("seenLastID = %v, want empty Last-Event-ID on reconnect", seenLastID)
+	}
+	if len(seenPaths) != 2 || seenPaths[1] != "/v1/telemetry/events/stream" {
+		t.Fatalf("seenPaths = %v, want path without cursor on reconnect", seenPaths)
+	}
+}

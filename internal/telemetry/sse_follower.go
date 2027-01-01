@@ -11,10 +11,13 @@ import (
 	"time"
 )
 
+const minImmediateStatusRetries = 2
+
 // SSEEventOutcome describes how FollowSSEStream should update cursor, progress,
 // and completion state after handling one decoded SSEEvent.
 type SSEEventOutcome struct {
 	Cursor     string
+	CursorSet  bool
 	Done       bool
 	Progressed bool
 }
@@ -47,6 +50,7 @@ type sseAttemptResult struct {
 	fallback   bool
 	progressed bool
 	cursor     string
+	cursorSet  bool
 	retryDelay time.Duration
 	err        error
 }
@@ -60,7 +64,7 @@ func FollowSSEStream(ctx context.Context, opts SSEFollowOptions) (bool, string, 
 	consecutive := 0
 	for {
 		res := streamSSEOnce(ctx, opts, cursor)
-		if res.cursor != "" {
+		if res.cursorSet || res.cursor != "" {
 			cursor = res.cursor
 		}
 		if res.retryDelay > 0 {
@@ -93,9 +97,22 @@ func FollowSSEStream(ctx context.Context, opts SSEFollowOptions) (bool, string, 
 }
 
 func streamSSEOnce(ctx context.Context, opts SSEFollowOptions, cursor string) sseAttemptResult {
-	for {
+	limit := max(opts.MaxRetries, minImmediateStatusRetries)
+	for immediateRetries := 0; ; immediateRetries++ {
+		if ctx.Err() != nil {
+			return sseAttemptResult{done: true, cursor: cursor}
+		}
 		res, path, retryNow, fallback, err := openSSEAttempt(ctx, opts, cursor)
 		if retryNow {
+			if ctx.Err() != nil {
+				return sseAttemptResult{done: true, cursor: cursor}
+			}
+			if immediateRetries >= limit {
+				if err == nil {
+					err = fmt.Errorf("exceeded immediate status retry limit (%d) for %s", limit, path)
+				}
+				return sseAttemptResult{cursor: cursor, err: err}
+			}
 			continue
 		}
 		if fallback {
@@ -136,7 +153,7 @@ func openSSEAttempt(
 	}
 	rawCT := strings.TrimSpace(res.Header.Get("Content-Type"))
 	if !isSSEContentType(rawCT) {
-		_, _ = readSSEResponseBody(opts.ReadBody, res)
+		_ = res.Body.Close()
 		if opts.HandleNonSSE != nil {
 			fb, ctErr := opts.HandleNonSSE(path, rawCT)
 			return nil, path, false, fb, ctErr
@@ -154,38 +171,43 @@ func consumeSSEStream(
 	opts SSEFollowOptions,
 ) sseAttemptResult {
 	reader := NewSSEReader(body)
-	var progressed bool
+	var (
+		progressed bool
+		cursorSet  bool
+	)
 	for {
 		if ctx.Err() != nil {
-			return sseAttemptResult{done: true, progressed: progressed, cursor: cursor, retryDelay: reader.LastRetry()}
+			return sseAttemptResult{done: true, progressed: progressed, cursor: cursor, cursorSet: cursorSet, retryDelay: reader.LastRetry()}
 		}
 		ev, readErr := reader.Next()
 		if readErr != nil {
 			if ctx.Err() != nil {
-				return sseAttemptResult{done: true, progressed: progressed, cursor: cursor, retryDelay: reader.LastRetry()}
+				return sseAttemptResult{done: true, progressed: progressed, cursor: cursor, cursorSet: cursorSet, retryDelay: reader.LastRetry()}
 			}
 			if errors.Is(readErr, io.EOF) {
-				return sseAttemptResult{progressed: progressed, cursor: cursor, retryDelay: reader.LastRetry()}
+				return sseAttemptResult{progressed: progressed, cursor: cursor, cursorSet: cursorSet, retryDelay: reader.LastRetry()}
 			}
 			return sseAttemptResult{
 				progressed: progressed,
 				cursor:     cursor,
+				cursorSet:  cursorSet,
 				retryDelay: reader.LastRetry(),
 				err:        wrapSSEReadError(opts.WrapReadError, path, readErr),
 			}
 		}
 		outcome, emitErr := opts.OnEvent(path, cursor, ev)
-		if outcome.Cursor != "" {
+		if outcome.CursorSet || outcome.Cursor != "" {
 			cursor = outcome.Cursor
+			cursorSet = true
 		}
 		if outcome.Progressed {
 			progressed = true
 		}
 		if emitErr != nil {
-			return sseAttemptResult{progressed: progressed, cursor: cursor, retryDelay: reader.LastRetry(), err: emitErr}
+			return sseAttemptResult{progressed: progressed, cursor: cursor, cursorSet: cursorSet, retryDelay: reader.LastRetry(), err: emitErr}
 		}
 		if outcome.Done {
-			return sseAttemptResult{done: true, progressed: progressed, cursor: cursor, retryDelay: reader.LastRetry()}
+			return sseAttemptResult{done: true, progressed: progressed, cursor: cursor, cursorSet: cursorSet, retryDelay: reader.LastRetry()}
 		}
 	}
 }

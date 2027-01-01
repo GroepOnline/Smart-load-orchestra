@@ -327,15 +327,17 @@ func handleStreamEvent(
 	state *eventStreamState,
 	stdout io.Writer,
 ) (telemetry.SSEEventOutcome, error) {
-	if ev.ID != "" {
+	cursorSet := false
+	if ev.HasID {
 		cursor = ev.ID
+		cursorSet = true
 	}
 	if len(ev.Data) == 0 {
-		return telemetry.SSEEventOutcome{Cursor: cursor}, nil
+		return telemetry.SSEEventOutcome{Cursor: cursor, CursorSet: cursorSet}, nil
 	}
 	var parsed telemetryEvent
 	if err := json.Unmarshal(ev.Data, &parsed); err != nil {
-		return telemetry.SSEEventOutcome{Cursor: cursor}, fmt.Errorf("decode SSE event payload: %w", err)
+		return telemetry.SSEEventOutcome{Cursor: cursor, CursorSet: cursorSet}, fmt.Errorf("decode SSE event payload: %w", err)
 	}
 	if parsed.ID == "" && ev.ID != "" {
 		parsed.ID = ev.ID
@@ -345,16 +347,17 @@ func handleStreamEvent(
 	}
 	if parsed.ID != "" {
 		cursor = parsed.ID
+		cursorSet = true
 	}
 	if !matchesEventFilter(parsed, req.eventType, req.jobID) {
-		return telemetry.SSEEventOutcome{Cursor: cursor, Progressed: true}, nil
+		return telemetry.SSEEventOutcome{Cursor: cursor, CursorSet: cursorSet, Progressed: true}, nil
 	}
 	if err := emitStreamEvent(parsed, req, state, stdout); err != nil {
-		return telemetry.SSEEventOutcome{Cursor: cursor, Progressed: true}, err
+		return telemetry.SSEEventOutcome{Cursor: cursor, CursorSet: cursorSet, Progressed: true}, err
 	}
 	state.emitted++
 	done := req.hasLimit && state.emitted >= req.limit
-	return telemetry.SSEEventOutcome{Cursor: cursor, Done: done, Progressed: true}, nil
+	return telemetry.SSEEventOutcome{Cursor: cursor, CursorSet: cursorSet, Done: done, Progressed: true}, nil
 }
 
 func emitStreamEvent(ev telemetryEvent, req eventsRequest, state *eventStreamState, stdout io.Writer) error {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -167,7 +168,9 @@ func TestEventsFollowRetryBoundsAndOverflow(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			reader := telemetry.NewSSEReader(strings.NewReader(tc.line + "\n\n"))
-			_, _ = reader.Next()
+			if _, err := reader.Next(); !errors.Is(err, io.EOF) {
+				t.Fatalf("reader.Next() error = %v, want io.EOF", err)
+			}
 			retryDelay := defaultEventsRetryDelay
 			if nextRetry := reader.LastRetry(); nextRetry > 0 {
 				retryDelay = nextRetry
@@ -176,5 +179,65 @@ func TestEventsFollowRetryBoundsAndOverflow(t *testing.T) {
 				t.Fatalf("followBackoff(retryDelay, 1) = %v; want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestEventsFollowClearsResumeCursorOnEmptySSEID(t *testing.T) {
+	isolateEnv(t)
+
+	ev1 := makeTestEvent("evt_1", "2026-12-22T12:00:00Z", "job.queued", 1, "job_S")
+	ev2 := makeTestEvent("", "2026-12-22T12:00:01Z", "job.queued", 1, "job_S")
+	raw1, _ := json.Marshal(ev1)
+	raw2, _ := json.Marshal(ev2)
+
+	var (
+		mu         sync.Mutex
+		cursors    []string
+		lastIDs    []string
+		attemptNum int
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		attemptNum++
+		cur := attemptNum
+		cursors = append(cursors, r.URL.Query().Get("cursor"))
+		lastIDs = append(lastIDs, r.Header.Get("Last-Event-ID"))
+		mu.Unlock()
+
+		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		if cur == 1 {
+			_, _ = fmt.Fprintf(w, "id: evt_1\nevent: job.queued\ndata: %s\n\nid:\n\n", raw1)
+			return
+		}
+		_, _ = fmt.Fprintf(w, "event: job.queued\ndata: %s\n\n", raw2)
+	}))
+	defer srv.Close()
+
+	var stdout, stderr bytes.Buffer
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	err := followEvents(ctx, eventsRequest{
+		endpoint:   srv.URL,
+		follow:     true,
+		asJSON:     true,
+		hasLimit:   true,
+		limit:      2,
+		retryDelay: 5 * time.Millisecond,
+	}, &stdout, &stderr)
+	if err != nil {
+		t.Fatalf("followEvents failed: %v (stderr=%s)", err, stderr.String())
+	}
+
+	mu.Lock()
+	gotCursors := append([]string(nil), cursors...)
+	gotLastIDs := append([]string(nil), lastIDs...)
+	mu.Unlock()
+	if len(gotCursors) != 2 || gotCursors[0] != "" || gotCursors[1] != "" {
+		t.Fatalf("cursors = %v, want [\"\" \"\"] after empty id reset", gotCursors)
+	}
+	if len(gotLastIDs) != 2 || gotLastIDs[0] != "" || gotLastIDs[1] != "" {
+		t.Fatalf("Last-Event-ID = %v, want [\"\" \"\"] after empty id reset", gotLastIDs)
 	}
 }

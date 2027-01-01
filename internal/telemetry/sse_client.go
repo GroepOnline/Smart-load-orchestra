@@ -18,6 +18,7 @@ const (
 // SSEEvent represents one decoded Server-Sent Events dispatch block.
 type SSEEvent struct {
 	ID    string
+	HasID bool
 	Event string
 	Data  []byte
 	Retry time.Duration
@@ -97,6 +98,7 @@ func (r *SSEReader) applyLine(line string, ev *SSEEvent, dataBuf *bytes.Buffer, 
 			return false
 		}
 		ev.ID = value
+		ev.HasID = true
 		return true
 	case "event":
 		ev.Event = value
