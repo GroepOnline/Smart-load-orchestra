@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -164,12 +165,28 @@ func waitStdinCopy(done <-chan error, stdin io.Reader, drainWindow time.Duration
 	case <-timer.C:
 	}
 	if cancelStdinReader(stdin) {
-		_ = <-done
+		drainErr := <-done
+		if closeSeen && readOK {
+			return nil
+		}
+		return formatUnexpectedStdinDrainErr(drainErr)
 	}
 	if closeSeen && readOK {
 		return nil
 	}
 	return errors.New("cache bridge closed before stdin copy finished")
+}
+
+func formatUnexpectedStdinDrainErr(drainErr error) error {
+	base := errors.New("cache bridge closed before stdin copy finished")
+	if drainErr == nil ||
+		errors.Is(drainErr, net.ErrClosed) ||
+		errors.Is(drainErr, os.ErrDeadlineExceeded) ||
+		errors.Is(drainErr, os.ErrClosed) ||
+		errors.Is(drainErr, io.ErrClosedPipe) {
+		return base
+	}
+	return errors.Join(base, drainErr)
 }
 
 func normalizePostCloseWriteErr(writeErr error, closeSeen, readOK bool) error {

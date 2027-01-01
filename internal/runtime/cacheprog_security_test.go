@@ -254,14 +254,14 @@ func TestRunCacheProgClientPropagatesStdinErrorOnAllExitPaths(t *testing.T) {
 		}
 	}()
 
-	stdinErr := errors.New("injected stdin read failure")
+	errStdin := errors.New("injected stdin read failure")
 	var stdout bytes.Buffer
-	if err := RunCacheProgClient(sockPath, failingReader{err: stdinErr}, &stdout); !errors.Is(err, stdinErr) {
+	if err := RunCacheProgClient(sockPath, failingReader{err: errStdin}, &stdout); !errors.Is(err, errStdin) {
 		t.Fatalf("expected stdin error when host closes cleanly, got %v", err)
 	}
 
-	stdoutErr := errors.New("injected stdout write failure")
-	if err := RunCacheProgClient(sockPath, failingReader{err: stdinErr}, failingWriter{err: stdoutErr}); !errors.Is(err, stdoutErr) || !errors.Is(err, stdinErr) {
+	errStdout := errors.New("injected stdout write failure")
+	if err := RunCacheProgClient(sockPath, failingReader{err: errStdin}, failingWriter{err: errStdout}); !errors.Is(err, errStdout) || !errors.Is(err, errStdin) {
 		t.Fatalf("expected joined stdout and stdin errors, got %v", err)
 	}
 }

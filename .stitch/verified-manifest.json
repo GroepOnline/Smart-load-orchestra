@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "4eaa2b59ec8f8e2adf3b82fb8ab70bb60e940714",
-  "base_tree_sha": "8485882130138cb2ad832d5e678ed9839721405a",
-  "diff_digest_sha256": "99fdb6a7a2f3b20d0cfd25c51c7c835560bdacee7006a11398b19a8fcbea8ac6",
+  "base_sha": "009246dc0d0a4bb94b4651395b87ea260b242a77",
+  "base_tree_sha": "577b70ed29c859e2adae71d6904a8d933b612a06",
+  "diff_digest_sha256": "ba55b3dc6a6215e3425fd3eb5c19c14d84a2f2ee059d167df8c2686eb162e952",
   "checks": [
     "verify-gate"
   ],
@@ -35,7 +35,7 @@
     {
       "path": "cmd/chef-server/node_ports.go",
       "status": "M",
-      "sha256": "d034b8751fc4e2a046db1ee7476f3bd7754b1f3b103277142b5425697aa5e9d5"
+      "sha256": "2a5ef9a8f861da8da92790345e409418c5706d73314f835def333b36aea0b73c"
     },
     {
       "path": "cmd/chef-server/plane_builders.go",
@@ -250,17 +250,17 @@
     {
       "path": "internal/runtime/cacheprog_protocol.go",
       "status": "A",
-      "sha256": "f09143358e8e947e9f5bc783818c83ec7666229166edb92b191b7ae2f7041e86"
+      "sha256": "2ac7b4e80d5aa16fe31d50a7aefbc4e7d908d5a2ddcaf8caf060a987b9ba1eb4"
     },
     {
       "path": "internal/runtime/cacheprog_remote.go",
       "status": "A",
-      "sha256": "7ecea21ff46ea60e0f802c078bb97c9d1bba5adf044083541fdbbbffc476763b"
+      "sha256": "505e59d336c28dceabc68818fd8dab29ecc77c8519c1f44a9540024415e91e5e"
     },
     {
       "path": "internal/runtime/cacheprog_security_test.go",
       "status": "A",
-      "sha256": "c1166d0f0f964c06b8ca5c935605eef758a8662f37d7c79bedd0f2315b012668"
+      "sha256": "cf7e6a5f8a0bf7cf3a244e3d0e4856d8f16da33f3c298225a8467b983e4c5667"
     },
     {
       "path": "internal/runtime/node.go",
@@ -275,12 +275,12 @@
     {
       "path": "internal/runtime/prepare.go",
       "status": "M",
-      "sha256": "af2b530f0bc6d083ed2ff5288746e3693ff7beecec2aac2d7d9dff788a543158"
+      "sha256": "9c776cfe809508bfc97bda6a4c26cfff9a845905191391e425686d6b9722cc76"
     },
     {
       "path": "internal/runtime/prepare_sandbox.go",
       "status": "M",
-      "sha256": "2acd10f3e29f5565e6503ca232ded229121048a98037d7dc7589b76bb93578d1"
+      "sha256": "921dc2b2b76848e9a035896cfa168f6c15369a85cfa76621752f824382d7d0cd"
     },
     {
       "path": "internal/runtime/runner_completion.go",
