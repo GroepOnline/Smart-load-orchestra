@@ -750,7 +750,10 @@ type Attempt struct {
 	MeasuredUsage      *int   `json:"measured_usage,omitempty"`
 
 	// OutcomeClass Semantic terminal outcome classification. Optional for legacy terminal attempts and absent before completion.
-	OutcomeClass  *AttemptOutcomeClass `json:"outcome_class,omitempty"`
+	OutcomeClass *AttemptOutcomeClass `json:"outcome_class,omitempty"`
+
+	// Outputs Bounded structured key-value outputs emitted by the attempt via CHEF_OUTPUT or GITHUB_OUTPUT, with sensitive keys and inline secrets redacted.
+	Outputs       *map[string]string   `json:"outputs,omitempty"`
 	Revision      int                  `json:"revision"`
 	SchemaVersion AttemptSchemaVersion `json:"schema_version"`
 	State         AttemptState         `json:"state"`
@@ -791,6 +794,9 @@ type AttemptJob struct {
 		// ArtifactInputs Optional upstream artifact inputs to stage into the workspace before launching the workload.
 		ArtifactInputs *[]ArtifactInput `json:"artifact_inputs,omitempty"`
 		JobId          string           `json:"job_id"`
+
+		// OutputInputs Optional upstream output bindings to inject into the sandbox environment or needs expressions before launching the workload.
+		OutputInputs *[]OutputInput `json:"output_inputs,omitempty"`
 	} `json:"depends_on,omitempty"`
 	HandoffMode AttemptJobHandoffMode `json:"handoff_mode"`
 	Impact      struct {
@@ -885,6 +891,15 @@ type AttemptJob struct {
 	IsolationSpec *map[string]any `json:"isolation_spec,omitempty"`
 	JobId         string          `json:"job_id"`
 	ProfileId     string          `json:"profile_id"`
+
+	// ResolvedOutputs Upstream output values resolved by the control plane for this dependent job before launch.
+	ResolvedOutputs *struct {
+		// Env Resolved environment variable key-value bindings injected into the sandbox.
+		Env *map[string]string `json:"env,omitempty"`
+
+		// Needs Resolved needs.<job_id>.outputs.<key> expression values keyed by <job_id>.<key>.
+		Needs *map[string]string `json:"needs,omitempty"`
+	} `json:"resolved_outputs,omitempty"`
 
 	// Resources Admitted CPU, memory, and optional disk resource limits for this attempt.
 	Resources *struct {
@@ -1003,6 +1018,9 @@ type Completion struct {
 
 	// OutcomeClass Semantic terminal outcome classification. Omitted values derive passed from exit_code 0 and failed otherwise; non-passed classes never map to a succeeded attempt state.
 	OutcomeClass *CompletionOutcomeClass `json:"outcome_class,omitempty"`
+
+	// Outputs Optional bounded structured key-value outputs collected from CHEF_OUTPUT or GITHUB_OUTPUT (max 64 keys, 128 bytes per key, 8 KiB per value, 64 KiB total UTF-8). Sensitive keys and inline secrets are redacted before persistence.
+	Outputs *map[string]string `json:"outputs,omitempty"`
 }
 
 // CompletionOutcomeClass Semantic terminal outcome classification. Omitted values derive passed from exit_code 0 and failed otherwise; non-passed classes never map to a succeeded attempt state.
@@ -1067,6 +1085,21 @@ type Heartbeat struct {
 type LogBatch struct {
 	Messages []string `json:"messages"`
 	Offset   int      `json:"offset"`
+}
+
+// OutputInput Declares one upstream output key binding to inject as a downstream environment variable or needs.<job_id>.outputs.<key> expression.
+type OutputInput struct {
+	// Env Optional downstream environment variable name receiving the upstream output value.
+	Env *string `json:"env,omitempty"`
+
+	// Key Upstream output key name emitted via CHEF_OUTPUT or GITHUB_OUTPUT.
+	Key string `json:"key"`
+
+	// NeedsJobId Optional workflow job identifier used to resolve needs.<needs_job_id>.outputs.<key> expressions.
+	NeedsJobId *string `json:"needs_job_id,omitempty"`
+
+	// Required Whether a missing upstream output key fails promotion of the dependent job.
+	Required *bool `json:"required,omitempty"`
 }
 
 // Presign Pre-signed object-storage URL and UTC expiration timestamp.

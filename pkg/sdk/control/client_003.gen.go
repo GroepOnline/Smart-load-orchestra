@@ -2,11 +2,57 @@
 package control
 
 import (
+	"context"
 	"github.com/oapi-codegen/runtime"
 	"io"
 	"net/http"
 	"strings"
 )
+
+// PreviewWebhookDestinationWithResponse Preview Outbound Webhook Connector Template
+//
+// Render the declarative connector template envelope and flattened template variables for an outbound webhook destination without making an outbound HTTP request.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/webhooks/out/{id}/preview (the `PreviewWebhookDestination` operationId).
+func (c *ClientWithResponses) PreviewWebhookDestinationWithResponse(ctx context.Context, id string, body PreviewWebhookDestinationJSONRequestBody, reqEditors ...RequestEditorFn) (*PreviewWebhookDestinationResponse, error) {
+	rsp, err := c.PreviewWebhookDestination(ctx, id, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePreviewWebhookDestinationResponse(rsp)
+}
+
+// TestWebhookDestinationWithResponse Test Webhook Destination
+//
+// Send a synchronous signed webhook.ping probe to an outbound webhook destination without writing to the dead-letter queue.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/webhooks/out/{id}/test (the `TestWebhookDestination` operationId).
+func (c *ClientWithResponses) TestWebhookDestinationWithResponse(ctx context.Context, id string, params *TestWebhookDestinationParams, reqEditors ...RequestEditorFn) (*TestWebhookDestinationResponse, error) {
+	rsp, err := c.TestWebhookDestination(ctx, id, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseTestWebhookDestinationResponse(rsp)
+}
+
+// GetIdentityWithResponse Get Identity
+//
+// Get Identity.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/control/whoami (the `GetIdentity` operationId).
+func (c *ClientWithResponses) GetIdentityWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetIdentityResponse, error) {
+	rsp, err := c.GetIdentity(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetIdentityResponse(rsp)
+}
 
 // ParseGetAdapterTypeResponse parses an HTTP response from a GetAdapterTypeWithResponse call
 func ParseGetAdapterTypeResponse(rsp *http.Response) (*GetAdapterTypeResponse, error) {

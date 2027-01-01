@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	domainoutputs "github.com/GroepOnline/Smart-load-orchestra/internal/outputs"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/svctpl"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
@@ -154,6 +155,13 @@ func applyAttemptOptionalEvidence(fields map[string]string, attemptID string, ou
 		}
 		out.OutcomeClass = &class
 	}
+	if v := fields["outputs_json"]; v != "" {
+		outputs, err := domainoutputs.DecodeJSON(v)
+		if err != nil {
+			return fmt.Errorf("nodeapi: attempt %q has invalid outputs: %w", attemptID, err)
+		}
+		out.Outputs = outputs
+	}
 	return validateAttemptOutcomeEvidence(attemptID, out)
 }
 
@@ -201,17 +209,18 @@ func (s *attemptQueryService) GetAttemptJob(ctx context.Context, sysID, attemptI
 		return AttemptJob{}, fmt.Errorf("%w: bind system toolchain capabilities: %w", ErrUnprocessable, err)
 	}
 	out := AttemptJob{
-		JobID:           job.ID,
-		SourceID:        job.SourceID,
-		ProfileID:       job.ProfileID,
-		TrustTier:       job.TrustTier,
-		HandoffMode:     job.HandoffMode,
-		CancelRequested: att.cancelRequested,
-		ServiceRefs:     slices.Clone(job.ServiceRefs),
-		DependsOn:       job.DependsOn,
-		Impact:          *job.Impact,
+		JobID:             job.ID,
+		SourceID:          job.SourceID,
+		ProfileID:         job.ProfileID,
+		TrustTier:         job.TrustTier,
+		HandoffMode:       job.HandoffMode,
+		CancelRequested:   att.cancelRequested,
+		ServiceRefs:       slices.Clone(job.ServiceRefs),
+		DependsOn:         job.DependsOn,
+		ResolvedOutputs:   job.ResolvedOutputs.Clone(),
+		Impact:            *job.Impact,
 		ToolchainBindings: bindings,
-		TriggerContext:  job.TriggerContext.Clone(),
+		TriggerContext:    job.TriggerContext.Clone(),
 	}
 	if err := s.svc.populateAttemptJobPolicy(ctx, job, att.IsolationClass, &out); err != nil {
 		return AttemptJob{}, err

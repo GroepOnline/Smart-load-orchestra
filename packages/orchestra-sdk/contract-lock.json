@@ -4,13 +4,13 @@
     {
       "name": "control-v1.yaml",
       "version": "1.0.0",
-      "sha256": "27725ab4849235ae5b16576c412d883ae1e3e7cfd9bfa8357b8e03f1355eabac",
+      "sha256": "bf1df26cdd20e2ef3f38f2dfcbe6de78d90c3b029f6739d782604e6c2f1eabea",
       "operations": 131
     },
     {
       "name": "node-v1.yaml",
       "version": "1.0.0",
-      "sha256": "af4aa4db8453b15455662119448221a480f52b3d6e76c05e7457d97d2e30447c",
+      "sha256": "f6738b8f55596fa2ff3e4845b60a0ee555bf4315f97654742c1ad7af0634be32",
       "operations": 14
     },
     {

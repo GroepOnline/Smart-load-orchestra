@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	runtimeoutputs "github.com/GroepOnline/Smart-load-orchestra/internal/runtime/outputs"
 )
 
 // PreparedCommand is the exact local execution context for one attempt.
@@ -30,6 +31,8 @@ type PreparedCommand struct {
 	// from runner-side job preparation through direct workload process exit.
 	WallClockUsageStartedAt time.Time
 	ArtifactDir             string
+	Workspace               string
+	OutputFile              string
 	ArtifactPaths           []string
 	ArtifactFailurePolicy   domain.ArtifactFailurePolicy
 	StagedArtifacts         []StagedUpstreamArtifact
@@ -139,7 +142,7 @@ func validEnvNameRune(r rune, index int) bool {
 func forbiddenEnvOverride(name string) bool {
 	upper := strings.ToUpper(name)
 	return upper == "HOME" || upper == "TMPDIR" || upper == "TEMP" || upper == "TMP" ||
-		upper == "CHEF_ARTIFACT_DIR" ||
+		upper == "CHEF_ARTIFACT_DIR" || upper == "CHEF_OUTPUT" || upper == "GITHUB_OUTPUT" ||
 		strings.HasPrefix(upper, domain.TriggerEnvPrefix) ||
 		strings.Contains(upper, "CACHE") || upper == "GOPATH" || upper == "GOMODCACHE" ||
 		upper == "CARGO_HOME" || upper == "RUSTUP_HOME"
@@ -193,17 +196,18 @@ func appendModCacheRWFlag(existing string) string {
 	return strings.TrimSpace(existing) + " -modcacherw"
 }
 
-func executableEnv(workspace string, allow []string) ([]string, error) {
-	home := filepath.Join(workspace, "home")
-	cache := filepath.Join(workspace, "cache")
-	tmp := filepath.Join(workspace, "tmp")
-	artifacts := filepath.Join(workspace, "artifacts")
-	for _, dir := range []string{home, cache, filepath.Join(cache, "go-build"), filepath.Join(cache, "go-mod"), tmp, artifacts} {
+func buildWorkspaceBaseEnv(workspace string, allow []string, xdg, goBuild, goMod string, extraDirs ...string) ([]string, error) {
+	home, tmp, artifacts := filepath.Join(workspace, "home"), filepath.Join(workspace, "tmp"), filepath.Join(workspace, "artifacts")
+	for _, dir := range append([]string{home, tmp, artifacts}, extraDirs...) {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return nil, err
 		}
 	}
-	env := make([]string, 0, len(allow)+9)
+	outputFile, err := runtimeoutputs.PrepareFile(workspace)
+	if err != nil {
+		return nil, err
+	}
+	env := make([]string, 0, len(allow)+11)
 	var goflags string
 	for _, name := range allow {
 		value, ok := os.LookupEnv(name)
@@ -216,17 +220,17 @@ func executableEnv(workspace string, allow []string) ([]string, error) {
 		}
 		env = append(env, name+"="+value)
 	}
-	env = append(env,
-		"HOME="+home,
-		"XDG_CACHE_HOME="+cache,
-		"GOCACHE="+filepath.Join(cache, "go-build"),
-		"GOMODCACHE="+filepath.Join(cache, "go-mod"),
-		"GOFLAGS="+appendModCacheRWFlag(goflags),
-		"TMPDIR="+tmp,
-		"CHEF_ARTIFACT_DIR="+artifacts,
-		"GIT_TERMINAL_PROMPT=0",
-	)
-	return env, nil
+	return append(env,
+		"HOME="+home, "XDG_CACHE_HOME="+xdg, "GOCACHE="+goBuild, "GOMODCACHE="+goMod,
+		"GOFLAGS="+appendModCacheRWFlag(goflags), "TMPDIR="+tmp, "CHEF_ARTIFACT_DIR="+artifacts,
+		runtimeoutputs.ChefOutputEnvVar+"="+outputFile, runtimeoutputs.GitHubOutputEnvVar+"="+outputFile, "GIT_TERMINAL_PROMPT=0",
+	), nil
+}
+
+func executableEnv(workspace string, allow []string) ([]string, error) {
+	cache := filepath.Join(workspace, "cache")
+	goBuild, goMod := filepath.Join(cache, "go-build"), filepath.Join(cache, "go-mod")
+	return buildWorkspaceBaseEnv(workspace, allow, cache, goBuild, goMod, cache, goBuild, goMod)
 }
 
 func impactExecutionTimeout(seconds *int64) (time.Duration, error) {
@@ -430,6 +434,9 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 		cleanupPartialPrepared(runtimeSecrets.cleanup, lease, checkout)
 	}
 	env, err := executableEnvWithCacheAndTrigger(checkout.Workspace, p.envAllow, lease, job.TriggerContext)
+	if err == nil {
+		env, err = runtimeoutputs.InjectEnv(env, job.ResolvedOutputs, forbiddenEnvOverride, setEnvVar)
+	}
 	if err != nil {
 		cleanupPartial()
 		return PreparedCommand{}, fmt.Errorf("runtime: prepare execution environment: %w", err)
@@ -459,7 +466,7 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 		cleanupPartial()
 		return PreparedCommand{}, err
 	}
-	argv := []string{"sh", "-c", job.Impact.Command}
+	argv := []string{"sh", "-c", runtimeoutputs.ResolveNeedsExpr(job.Impact.Command, job.ResolvedOutputs)}
 	sandboxSpec, err := p.prepareSandboxSpec(executionCtx, attempt, job, checkout, lease, argv, env, runtimeSecrets.secretDir)
 	if err != nil {
 		cleanupPartial()
@@ -473,6 +480,8 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 		TimeoutDeadline:         deadline,
 		WallClockUsageStartedAt: prepareStarted,
 		ArtifactDir:             filepath.Join(checkout.Workspace, "artifacts"),
+		Workspace:               checkout.Workspace,
+		OutputFile:              runtimeoutputs.FilePath(checkout.Workspace),
 		ArtifactPaths:           append([]string(nil), job.Impact.ArtifactPaths...),
 		ArtifactFailurePolicy:   job.Impact.ArtifactFailurePolicy,
 		StagedArtifacts:         stagedArtifacts,

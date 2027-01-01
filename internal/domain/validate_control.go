@@ -14,20 +14,13 @@ func (p *PlatformPolicy) Validate() error {
 	const kind = KindPlatformPolicy
 	if err := firstErr(
 		p.validateKind(kind),
-		checkPos(kind, "heartbeat_interval_ms", p.HeartbeatIntervalMs),
-		checkPos(kind, "accept_ttl_ms", p.AcceptTTLMs),
-		checkPos(kind, "running_lease_ttl_ms", p.RunningLeaseTTLMs),
-		checkPos(kind, "reaper_interval_ms", p.ReaperIntervalMs),
-		checkPos(kind, "self_fence_margin_ms", p.SelfFenceMarginMs),
-		checkPos(kind, "offline_log_buffer_bytes", p.OfflineLogBufferBytes),
-		checkPos(kind, "node_jwt_max_ttl_sec", p.NodeJWTMaxTTLSec),
-		checkPos(kind, "runner_image_max_age_days", p.RunnerImageMaxAgeDays),
-		checkNonNeg(kind, "failover_budget_ms", p.FailoverBudgetMs),
-		checkNonNeg(kind, "max_burst_starts_per_minute", p.MaxBurstStartsPerMinute),
-		checkNonNeg(kind, "burst_hold_sec", p.BurstHoldSec),
-		checkNonNeg(kind, "burst_cooldown_sec", p.BurstCooldownSec),
-		p.validateLeaseTiming(),
-		validatePolicyLimits(p.Limits),
+		checkPos(kind, "heartbeat_interval_ms", p.HeartbeatIntervalMs), checkPos(kind, "accept_ttl_ms", p.AcceptTTLMs),
+		checkPos(kind, "running_lease_ttl_ms", p.RunningLeaseTTLMs), checkPos(kind, "reaper_interval_ms", p.ReaperIntervalMs),
+		checkPos(kind, "self_fence_margin_ms", p.SelfFenceMarginMs), checkPos(kind, "offline_log_buffer_bytes", p.OfflineLogBufferBytes),
+		checkPos(kind, "node_jwt_max_ttl_sec", p.NodeJWTMaxTTLSec), checkPos(kind, "runner_image_max_age_days", p.RunnerImageMaxAgeDays),
+		checkNonNeg(kind, "failover_budget_ms", p.FailoverBudgetMs), checkNonNeg(kind, "max_burst_starts_per_minute", p.MaxBurstStartsPerMinute),
+		checkNonNeg(kind, "burst_hold_sec", p.BurstHoldSec), checkNonNeg(kind, "burst_cooldown_sec", p.BurstCooldownSec),
+		p.validateLeaseTiming(), validatePolicyLimits(p.Limits),
 	); err != nil {
 		return err
 	}
@@ -50,11 +43,9 @@ func (p *PlatformPolicy) Validate() error {
 
 func (p *PlatformPolicy) validateLeaseTiming() error {
 	const kind = KindPlatformPolicy
-	// Guard: accept_ttl >= failover + heartbeat (subtraction avoids overflow).
 	if p.AcceptTTLMs < p.FailoverBudgetMs || p.AcceptTTLMs-p.FailoverBudgetMs < p.HeartbeatIntervalMs {
 		return invalid(kind, "accept_ttl_ms", "must be >= failover_budget_ms + heartbeat_interval_ms")
 	}
-	// Guard: running_lease_ttl >= 3*heartbeat + failover.
 	if p.RunningLeaseTTLMs < p.FailoverBudgetMs || (p.RunningLeaseTTLMs-p.FailoverBudgetMs)/3 < p.HeartbeatIntervalMs {
 		return invalid(kind, "running_lease_ttl_ms", "must be >= 3*heartbeat_interval_ms + failover_budget_ms")
 	}
@@ -68,20 +59,12 @@ func validatePolicyLimits(limits []Limit) error {
 	}
 	for i, l := range limits {
 		field := fmt.Sprintf("limits[%d]", i)
-		if err := firstErr(
-			checkNonEmpty(kind, field+".name", l.Name),
-			checkNonNeg(kind, field+".value", l.Value),
-			checkNonEmpty(kind, field+".unit", l.Unit),
-		); err != nil {
+		if err := firstErr(checkNonEmpty(kind, field+".name", l.Name), checkNonNeg(kind, field+".value", l.Value), checkNonEmpty(kind, field+".unit", l.Unit)); err != nil {
 			return err
 		}
 		if l.SyncProposal != nil {
 			sp := l.SyncProposal
-			if err := firstErr(
-				checkNonNeg(kind, field+".sync_proposal.current_limit", sp.CurrentLimit),
-				checkNonNeg(kind, field+".sync_proposal.proposed_limit", sp.ProposedLimit),
-				checkURI(kind, field+".sync_proposal.source", sp.Source),
-			); err != nil {
+			if err := firstErr(checkNonNeg(kind, field+".sync_proposal.current_limit", sp.CurrentLimit), checkNonNeg(kind, field+".sync_proposal.proposed_limit", sp.ProposedLimit), checkURI(kind, field+".sync_proposal.source", sp.Source)); err != nil {
 				return err
 			}
 			if err := checkUTC(sp.ObservedAt); err != nil {
@@ -105,10 +88,7 @@ func (a *AdapterType) Validate() error {
 
 func (p *Pool) Validate() error {
 	const kind = KindPool
-	if err := p.validateKind(kind); err != nil {
-		return err
-	}
-	if err := checkNonEmpty(kind, "name", p.Name); err != nil {
+	if err := firstErr(p.validateKind(kind), checkNonEmpty(kind, "name", p.Name)); err != nil {
 		return err
 	}
 	if p.Tiers == nil {
@@ -133,13 +113,9 @@ func (s *System) Validate() error {
 func (s *System) validateShape() error {
 	const kind = KindSystem
 	return firstErr(
-		checkRef(kind, "adapter_type_id", s.AdapterTypeID, KindAdapterType),
-		checkRef(kind, "pool_id", s.PoolID, KindPool),
-		checkPos(kind, "tier", s.Tier),
-		checkResources(kind, "resources", s.Resources),
-		checkStrings(kind, "supported_isolation", s.SupportedIsolation),
-		checkStrings(kind, "capabilities", s.Capabilities),
-		checkStrings(kind, "labels", s.Labels),
+		checkRef(kind, "adapter_type_id", s.AdapterTypeID, KindAdapterType), checkRef(kind, "pool_id", s.PoolID, KindPool),
+		checkPos(kind, "tier", s.Tier), checkResources(kind, "resources", s.Resources),
+		checkStrings(kind, "supported_isolation", s.SupportedIsolation), checkStrings(kind, "capabilities", s.Capabilities), checkStrings(kind, "labels", s.Labels),
 		checkEnums(kind, "handoff_modes", s.HandoffModes, HandoffMode.Valid),
 		validateToolchainCapabilities(kind, "toolchain_capabilities", s.ToolchainCapabilities),
 	)
@@ -148,10 +124,8 @@ func (s *System) validateShape() error {
 func (s *System) validateGovernance() error {
 	const kind = KindSystem
 	if err := firstErr(
-		checkNonEmpty(kind, "trust_policy", s.TrustPolicy),
-		checkOptRef(kind, "rate_card_ref", s.RateCardRef, KindRateCard),
-		checkOptRef(kind, "budget_ref", s.BudgetRef, KindBudget),
-		checkOptRef(kind, "secret_ref", s.SecretRef, KindSecretRef),
+		checkNonEmpty(kind, "trust_policy", s.TrustPolicy), checkOptRef(kind, "rate_card_ref", s.RateCardRef, KindRateCard),
+		checkOptRef(kind, "budget_ref", s.BudgetRef, KindBudget), checkOptRef(kind, "secret_ref", s.SecretRef, KindSecretRef),
 		checkPos(kind, "max_concurrency", s.MaxConcurrency),
 	); err != nil {
 		return err
@@ -172,11 +146,7 @@ func (s *System) validateOverrides() error {
 	for _, opt := range []struct {
 		name string
 		v    *int64
-	}{
-		{"max_burst_starts_per_minute", s.MaxBurstStartsPerMinute},
-		{"burst_hold_sec", s.BurstHoldSec},
-		{"burst_cooldown_sec", s.BurstCooldownSec},
-	} {
+	}{{"max_burst_starts_per_minute", s.MaxBurstStartsPerMinute}, {"burst_hold_sec", s.BurstHoldSec}, {"burst_cooldown_sec", s.BurstCooldownSec}} {
 		if opt.v != nil {
 			if err := checkNonNeg(kind, opt.name, *opt.v); err != nil {
 				return err
@@ -249,12 +219,9 @@ func (p *ExecutionProfile) Validate() error {
 		}
 	}
 	return firstErr(
-		checkResources(kind, "default_resources", p.DefaultResources),
-		checkPos(kind, "timeout_sec", p.TimeoutSec),
-		checkNonEmpty(kind, "cache_policy", p.CachePolicy),
-		checkIDSlice(kind, "allowed_secret_refs", p.AllowedSecretRefs, KindSecretRef),
-		p.RetryPolicy.Validate(kind, "retry_policy"),
-		validateServiceTemplates(kind, p.ServiceTemplates),
+		checkResources(kind, "default_resources", p.DefaultResources), checkPos(kind, "timeout_sec", p.TimeoutSec),
+		checkNonEmpty(kind, "cache_policy", p.CachePolicy), checkIDSlice(kind, "allowed_secret_refs", p.AllowedSecretRefs, KindSecretRef),
+		p.RetryPolicy.Validate(kind, "retry_policy"), validateServiceTemplates(kind, p.ServiceTemplates),
 	)
 }
 
@@ -275,7 +242,7 @@ func validateServiceTemplates(kind EntityKind, templates map[string]ServiceTempl
 }
 
 func validateServiceTemplate(kind EntityKind, field string, tpl ServiceTemplate) error {
-	if !validPinnedServiceImage(tpl.Image) {
+	if name, dig, ok := strings.Cut(tpl.Image, "@"); !ok || name == "" || strings.ContainsAny(name, " \t\r\n@") || !validSHA256Digest(dig) {
 		return invalid(kind, field+".image", "must be a digest-pinned OCI image reference (<name>@sha256:<64 lowercase hex>)")
 	}
 	if err := checkResources(kind, field+".resources", tpl.Resources); err != nil {
@@ -341,55 +308,34 @@ func validateServiceReadiness(kind EntityKind, field string, r *ServiceReadiness
 	return nil
 }
 
-func validServiceTemplateName(name string) bool {
-	if len(name) == 0 || len(name) > 63 {
+func validServiceIdent(s string, maxLen int, first, rest func(byte) bool) bool {
+	if len(s) == 0 || len(s) > maxLen {
 		return false
 	}
-	for i := range len(name) {
-		c := name[i]
-		alnum := (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
-		if i == 0 && !alnum {
-			return false
-		}
-		if !alnum && c != '.' && c != '_' && c != '-' {
+	for i := range len(s) {
+		if (i == 0 && !first(s[i])) || (i > 0 && !rest(s[i])) {
 			return false
 		}
 	}
 	return true
+}
+
+func validServiceTemplateName(name string) bool {
+	alnum := func(c byte) bool { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') }
+	return validServiceIdent(name, 63, alnum, func(c byte) bool { return alnum(c) || c == '.' || c == '_' || c == '-' })
 }
 
 func validServiceEnvKey(key string) bool {
-	if len(key) == 0 || len(key) > 128 {
-		return false
-	}
-	for i := range len(key) {
-		c := key[i]
-		alpha := (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_'
-		if i == 0 && !alpha {
-			return false
-		}
-		if !alpha && (c < '0' || c > '9') {
-			return false
-		}
-	}
-	return true
-}
-
-func validPinnedServiceImage(img string) bool {
-	name, digest, ok := strings.Cut(img, "@")
-	return ok && name != "" && !strings.ContainsAny(name, " \t\r\n@") && validSHA256Digest(digest)
+	alpha := func(c byte) bool { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_' }
+	return validServiceIdent(key, 128, alpha, func(c byte) bool { return alpha(c) || (c >= '0' && c <= '9') })
 }
 
 func (c *CacheStore) Validate() error {
 	const kind = KindCacheStore
 	return firstErr(
-		c.validateKind(kind),
-		checkURI(kind, "endpoint", c.Endpoint),
-		checkNonEmpty(kind, "bucket", c.Bucket),
-		checkRef(kind, "secret_ref", c.SecretRef, KindSecretRef),
-		checkPos(kind, "presign_ttl_sec", c.PresignTTLSec),
-		checkPos(kind, "part_size_bytes", c.PartSizeBytes),
-		checkNonEmpty(kind, "namespace_policy.trusted", c.NamespacePolicy.Trusted),
+		c.validateKind(kind), checkURI(kind, "endpoint", c.Endpoint), checkNonEmpty(kind, "bucket", c.Bucket),
+		checkRef(kind, "secret_ref", c.SecretRef, KindSecretRef), checkPos(kind, "presign_ttl_sec", c.PresignTTLSec),
+		checkPos(kind, "part_size_bytes", c.PartSizeBytes), checkNonEmpty(kind, "namespace_policy.trusted", c.NamespacePolicy.Trusted),
 		checkNonEmpty(kind, "namespace_policy.untrusted", c.NamespacePolicy.Untrusted),
 	)
 }
@@ -399,22 +345,12 @@ func (s *SecretRef) Validate() error {
 	if !s.Provider.Valid() {
 		return firstErr(s.validateKind(kind), invalid(kind, "provider", fmt.Sprintf("invalid value %q", s.Provider)))
 	}
-	return firstErr(
-		s.validateKind(kind),
-		checkNonEmpty(kind, "external_uri", s.ExternalURI),
-		checkPos(kind, "rotation_version", s.RotationVersion),
-		checkStrings(kind, "allowed_bindings", s.AllowedBindings),
-	)
+	return firstErr(s.validateKind(kind), checkNonEmpty(kind, "external_uri", s.ExternalURI), checkPos(kind, "rotation_version", s.RotationVersion), checkStrings(kind, "allowed_bindings", s.AllowedBindings))
 }
 
 func (s *Source) Validate() error {
 	const kind = KindSource
-	if err := firstErr(
-		s.validateKind(kind),
-		checkNonEmpty(kind, "trust_tier", s.TrustTier),
-		checkRef(kind, "secret_ref", s.SecretRef, KindSecretRef),
-		checkNonNeg(kind, "cron_priority_cap", s.CronPriorityCap),
-	); err != nil {
+	if err := firstErr(s.validateKind(kind), checkNonEmpty(kind, "trust_tier", s.TrustTier), checkRef(kind, "secret_ref", s.SecretRef, KindSecretRef), checkNonNeg(kind, "cron_priority_cap", s.CronPriorityCap)); err != nil {
 		return err
 	}
 	if s.LabelMapping == nil {
@@ -429,15 +365,11 @@ func (s *Source) Validate() error {
 }
 
 func validateRuleWeights(kind EntityKind, weights map[string]float64) error {
-	return validateCanonicalFloatMap(kind, "weights", weights, map[string]bool{
-		"fit": true, "load": true, "pressure": true, "latency": true, "health": true, "cost": true, "warm_image": true,
-	}, false)
+	return validateCanonicalFloatMap(kind, "weights", weights, map[string]bool{"fit": true, "load": true, "pressure": true, "latency": true, "health": true, "cost": true, "warm_image": true}, false)
 }
 
 func validateRulePsiThresholds(kind EntityKind, thresholds map[string]float64) error {
-	return validateCanonicalFloatMap(kind, "psi_thresholds", thresholds, map[string]bool{
-		"cpu_avg10_micro_pct": true, "memory_avg10_micro_pct": true, "io_avg10_micro_pct": true, "max_age_ms": true,
-	}, true)
+	return validateCanonicalFloatMap(kind, "psi_thresholds", thresholds, map[string]bool{"cpu_avg10_micro_pct": true, "memory_avg10_micro_pct": true, "io_avg10_micro_pct": true, "max_age_ms": true}, true)
 }
 
 func validateCanonicalFloatMap(kind EntityKind, field string, values map[string]float64, canonical map[string]bool, integer bool) error {
@@ -461,15 +393,10 @@ func validateCanonicalFloatMap(kind EntityKind, field string, values map[string]
 func (r *Rule) Validate() error {
 	const kind = KindRule
 	return firstErr(
-		r.validateKind(kind),
-		checkMap(kind, "when", r.When),
-		checkMap(kind, "then", r.Then),
-		checkRef(kind, "pool_id", r.PoolID, KindPool),
-		checkRef(kind, "apply_profile", r.ApplyProfile, KindExecutionProfile),
-		checkStrings(kind, "allowed_isolation", r.AllowedIsolation),
-		validateRuleWeights(kind, r.Weights),
-		validateRulePsiThresholds(kind, r.PsiThresholds),
-		checkNonNegFloat(kind, "tier_hysteresis", r.TierHysteresis),
+		r.validateKind(kind), checkMap(kind, "when", r.When), checkMap(kind, "then", r.Then),
+		checkRef(kind, "pool_id", r.PoolID, KindPool), checkRef(kind, "apply_profile", r.ApplyProfile, KindExecutionProfile),
+		checkStrings(kind, "allowed_isolation", r.AllowedIsolation), validateRuleWeights(kind, r.Weights),
+		validateRulePsiThresholds(kind, r.PsiThresholds), checkNonNegFloat(kind, "tier_hysteresis", r.TierHysteresis),
 		checkOptRef(kind, "burst_budget_ref", r.BurstBudgetRef, KindBudget),
 	)
 }
