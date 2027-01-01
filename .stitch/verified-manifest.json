@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "dec6aaee184214bd4232d0b9ea0785a89af875dc",
-  "base_tree_sha": "9c3b73206200f020d27e4a74ac1811d2cf9b203d",
-  "diff_digest_sha256": "1190d34fc25c61ea7afdbf0fa87711fa6d21f210a1e2083d5892c771c9c1c97a",
+  "base_sha": "83a7432cc331b44a8a85f6b9b577912f420eb545",
+  "base_tree_sha": "9ca67154a7773d2319a5ea79f943c9de14b6bf78",
+  "diff_digest_sha256": "6fd6f62002052f86da7dc91128f1c564110f29c3497a3a00a2da6ea62cfb9208",
   "checks": [
     "verify-gate"
   ],
@@ -28,24 +28,29 @@
       "sha256": "b1e907a44d27a6ca1103afd449bdcb6de2ca2f9bb4ed858da17f1f33a6dfa3bd"
     },
     {
-      "path": "internal/auth/dpop_proxy.go",
-      "status": "A",
-      "sha256": "4c21c3530ff35538b212b2a1454f90ea6878ced85b8c8530eb90621eed3bcbb3"
-    },
-    {
-      "path": "internal/auth/dpop_proxy_test.go",
-      "status": "A",
-      "sha256": "bc96647f63102b2972c2571c3dd69f9cbf206a0f7a9d82bd8fdf7b1b17d0dfe4"
-    },
-    {
       "path": "internal/auth/dpop_verify.go",
       "status": "M",
-      "sha256": "bacc6f40c8697ac80b52835d6c2b19000accd53d34ee9bd8317652f6578be25c"
+      "sha256": "d0f2bae86f5a92c8aefc782160293e9d418ed753adc34838d8c978cb1c2fe68a"
     },
     {
       "path": "internal/auth/dpop_verify_test.go",
       "status": "M",
       "sha256": "66f6ded9cace4be600efc40dbb74b60587d8584010baf61431ace97532ab7cb0"
+    },
+    {
+      "path": "internal/auth/dpopproxy/doc.go",
+      "status": "A",
+      "sha256": "5456aa15c3181a8ba86c74e8f6f7b95f9d75b8319636b305da73101f1edad9e3"
+    },
+    {
+      "path": "internal/auth/dpopproxy/dpop_proxy.go",
+      "status": "A",
+      "sha256": "0dbfc53676b2176def261a55710f1e378774f771fca863385eb6496c29040f17"
+    },
+    {
+      "path": "internal/auth/dpopproxy/dpop_proxy_test.go",
+      "status": "A",
+      "sha256": "e1324ee8ff92009bcdc5d122f3dab244e19e4b0a0260b3649146d061e2ff8784"
     },
     {
       "path": "third_party/auth-go/authgo_contract_test.go",
@@ -81,6 +86,11 @@
       "path": "third_party/auth-go/replay.go",
       "status": "M",
       "sha256": "6c7583d4c1c2ea00db3322ea88a2c58174087aa2d6e8cffec7360b60eefdf8fd"
+    },
+    {
+      "path": "tools/check-file-budgets/baseline.json",
+      "status": "M",
+      "sha256": "a5c2d9bc807b31c5ff068900fd8e2f60570767ba9979fa2da19cec837846664c"
     }
   ],
   "proof_artifacts": [

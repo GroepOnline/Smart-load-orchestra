@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth/dpopproxy"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"net/http"
 	"net/netip"
@@ -67,7 +68,7 @@ func NewDPoPVerifier(cfg DPoPVerifierConfig) (*DPoPVerifier, error) {
 	if cfg.ClockSkew <= 0 {
 		return nil, fmt.Errorf("auth: DPoP clock skew must be positive (Class-C policy)")
 	}
-	trustedProxies, err := parseTrustedProxyCIDRs(cfg.TrustedProxyCIDRs, cfg.TrustProxyHeaders)
+	trustedProxies, err := dpopproxy.ParseTrustedProxyCIDRs(cfg.TrustedProxyCIDRs, cfg.TrustProxyHeaders)
 	if err != nil {
 		return nil, err
 	}
@@ -310,7 +311,7 @@ func (v *DPoPVerifier) canonicalRequestHTU(r *http.Request) (string, error) {
 	if v.publicBase != nil {
 		return normalizeWithPublicBase(v.publicBase, reqPath)
 	}
-	scheme, host := resolveRequestSchemeAndHost(r, v.cfg.TrustProxyHeaders, v.trustedProxies)
+	scheme, host := dpopproxy.ResolveRequestSchemeAndHost(r, v.cfg.TrustProxyHeaders, v.trustedProxies)
 	if host == "" {
 		return "", fmt.Errorf("request host is empty")
 	}
@@ -327,39 +328,4 @@ func normalizeWithPublicBase(base *url.URL, reqPath string) (string, error) {
 		path = basePath + path
 	}
 	return pkgauth.NormalizeDPoPHTU(base.Scheme + "://" + base.Host + path)
-}
-
-func resolveRequestSchemeAndHost(r *http.Request, trustProxy bool, trustedProxies []netip.Prefix) (string, string) {
-	trusted := trustProxy && isTrustedProxyRemoteAddr(r.RemoteAddr, trustedProxies)
-
-	scheme := "http"
-	if r.TLS != nil {
-		scheme = "https"
-	} else {
-		if r.URL != nil && (strings.EqualFold(r.URL.Scheme, "http") || strings.EqualFold(r.URL.Scheme, "https")) {
-			scheme = strings.ToLower(r.URL.Scheme)
-		}
-		if trusted {
-			if tok, ok := rightmostHeaderToken(r.Header.Values("X-Forwarded-Proto")); ok {
-				switch strings.ToLower(tok) {
-				case "http", "https":
-					scheme = strings.ToLower(tok)
-				}
-			}
-		}
-	}
-
-	if trusted {
-		if tok, ok := rightmostHeaderToken(r.Header.Values("X-Forwarded-Host")); ok {
-			if normalized, valid := normalizeForwardedHost(scheme, tok); valid {
-				return scheme, normalized
-			}
-		}
-	}
-
-	host := strings.TrimSpace(r.Host)
-	if host == "" && r.URL != nil {
-		host = strings.TrimSpace(r.URL.Host)
-	}
-	return scheme, host
 }
