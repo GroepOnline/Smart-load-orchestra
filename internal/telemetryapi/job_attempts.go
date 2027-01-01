@@ -32,7 +32,8 @@ func (t *transport) ListJobAttempts(w http.ResponseWriter, r *http.Request, jobI
 }
 
 // ListJobAttempts returns ordered attempt summaries for jobID using cursor pagination.
-func (s *Service) ListJobAttempts(ctx context.Context, jobID string, cursor *string) (Page[telemetryhttp.RuntimeAttempt], error) {
+func (r *replayArtifactService) ListJobAttempts(ctx context.Context, jobID string, cursor *string) (Page[telemetryhttp.RuntimeAttempt], error) {
+	s := r.svc
 	if strings.TrimSpace(jobID) == "" {
 		return Page[telemetryhttp.RuntimeAttempt]{}, fmt.Errorf("%w: empty job_id", ErrBadRequest)
 	}
@@ -62,7 +63,8 @@ func (s *Service) ListJobAttempts(ctx context.Context, jobID string, cursor *str
 	return Page[telemetryhttp.RuntimeAttempt]{Items: items, Next: nextp}, nil
 }
 
-func (s *Service) loadJobAttemptsPage(ctx context.Context, jobID, cursor string) ([]domain.Attempt, string, error) {
+func (r *replayArtifactService) loadJobAttemptsPage(ctx context.Context, jobID, cursor string) ([]domain.Attempt, string, error) {
+	s := r.svc
 	if reader, ok := s.deps.Entities.(jobAttemptIndexReader); ok {
 		raws, next, err := reader.ListJobAttempts(ctx, jobID, cursor, s.cfg.PageLimit)
 		if err != nil {
@@ -84,7 +86,8 @@ func (s *Service) loadJobAttemptsPage(ctx context.Context, jobID, cursor string)
 	return s.scanJobAttemptsFallback(ctx, jobID, cursor)
 }
 
-func (s *Service) scanJobAttemptsFallback(ctx context.Context, jobID, cursor string) ([]domain.Attempt, string, error) {
+func (r *replayArtifactService) scanJobAttemptsFallback(ctx context.Context, jobID, cursor string) ([]domain.Attempt, string, error) {
+	s := r.svc
 	var matched []domain.Attempt
 	scanCursor := cursor
 	batchLimit := max(s.cfg.PageLimit, 256)
@@ -148,14 +151,16 @@ func projectRuntimeAttempts(ctx context.Context, s *Service, poolID string, atte
 	return items
 }
 
-func (s *Service) projectRuntimeAttempt(ctx context.Context, poolID string, att domain.Attempt) telemetryhttp.RuntimeAttempt {
+func (r *replayArtifactService) projectRuntimeAttempt(ctx context.Context, poolID string, att domain.Attempt) telemetryhttp.RuntimeAttempt {
+	s := r.svc
 	if live, ok := s.tryLiveRuntimeAttempt(ctx, poolID, att); ok {
 		return live
 	}
 	return runtimeAttemptFromDomain(att)
 }
 
-func (s *Service) tryLiveRuntimeAttempt(ctx context.Context, poolID string, att domain.Attempt) (telemetryhttp.RuntimeAttempt, bool) {
+func (r *replayArtifactService) tryLiveRuntimeAttempt(ctx context.Context, poolID string, att domain.Attempt) (telemetryhttp.RuntimeAttempt, bool) {
+	s := r.svc
 	if poolID == "" {
 		return telemetryhttp.RuntimeAttempt{}, false
 	}

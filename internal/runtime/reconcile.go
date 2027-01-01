@@ -121,6 +121,19 @@ func NewStartupReconciler(cfg StartupReconcilerConfig) *StartupReconciler {
 	return &StartupReconciler{cfg: cfg}
 }
 
+// ProbeSandboxWithTimeout probes reg with an optional bounded timeout.
+func ProbeSandboxWithTimeout(ctx context.Context, reg *SandboxRegistry, timeout time.Duration) error {
+	if reg == nil {
+		return nil
+	}
+	probeCtx, cancel := ctx, func() {}
+	if timeout > 0 {
+		probeCtx, cancel = context.WithTimeout(ctx, timeout)
+	}
+	defer cancel()
+	return reg.Probe(probeCtx)
+}
+
 // RunStartupReconcile wires sandbox, materializer, secret tmpfs, and
 // observability inputs into a StartupReconciler and executes it inside a traced
 // observability worker when obs is non-nil.

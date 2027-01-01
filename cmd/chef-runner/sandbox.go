@@ -78,40 +78,36 @@ func jobImpactPrepareOptionsFromCLI(
 	}
 }
 
-func newMaterializerFromCLI(in derivationCLIInput) (*runtime.ExactRepoMaterializer, error) {
-	return runtime.NewExactRepoMaterializer(runtime.ExactRepoMaterializerConfig{
-		WorkspaceRoot:      in.workspaceRoot,
-		RemoteBase:         in.gitBaseURL,
-		MirrorRoot:         in.gitMirrorRoot,
-		GitCAFile:          in.gitCAFile,
-		MaterializeTimeout: time.Duration(in.repoMaterializeMS) * time.Millisecond,
+func jobImpactPrepareFromAttemptCLI(client *runtime.NodeClient, in attemptCLIInput) (runtime.PrepareCommand, *runtime.SandboxRegistry, *runtime.ExactRepoMaterializer, error) {
+	materializer, err := runtime.NewExactRepoMaterializer(runtime.ExactRepoMaterializerConfig{
+		WorkspaceRoot:      in.derivation.workspaceRoot,
+		RemoteBase:         in.derivation.gitBaseURL,
+		MirrorRoot:         in.derivation.gitMirrorRoot,
+		GitCAFile:          in.derivation.gitCAFile,
+		MaterializeTimeout: time.Duration(in.derivation.repoMaterializeMS) * time.Millisecond,
 	})
-}
-
-func jobImpactPrepareFromAttemptCLI(client *runtime.NodeClient, in attemptCLIInput) (runtime.PrepareCommand, *runtime.SandboxRegistry, error) {
-	materializer, err := newMaterializerFromCLI(in.derivation)
 	if err != nil {
-		return nil, nil, fmt.Errorf("repository materializer: %w", err)
+		return nil, nil, nil, fmt.Errorf("repository materializer: %w", err)
 	}
 	sandboxReg, requireSandbox, err := buildSandboxRegistryFromCLI(in)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	cacheMgr, err := buildLocalCacheFromCLI(in.derivation)
 	if err != nil {
-		return nil, nil, fmt.Errorf("local cache manager: %w", err)
+		return nil, nil, nil, fmt.Errorf("local cache manager: %w", err)
 	}
 	opts := jobImpactPrepareOptionsFromCLI(client, materializer, sandboxReg, requireSandbox, cacheMgr, in)
 	if !requireSandbox && cacheMgr == nil && len(opts.ToolchainRoots) == 0 && opts.SecretDelivery == "" && opts.SecretTmpfsRoot == "" {
 		prepare, err := runtime.NewJobImpactPrepareCommand(client, materializer, opts.EnvAllow, opts.ProbeTimeout)
 		if err != nil {
-			return nil, nil, fmt.Errorf("job impact execution: %w", err)
+			return nil, nil, nil, fmt.Errorf("job impact execution: %w", err)
 		}
-		return prepare, nil, nil
+		return prepare, nil, materializer, nil
 	}
 	prepare, err := runtime.NewJobImpactPrepareCommandWithOptions(opts)
 	if err != nil {
-		return nil, nil, fmt.Errorf("job impact execution: %w", err)
+		return nil, nil, nil, fmt.Errorf("job impact execution: %w", err)
 	}
-	return prepare, sandboxReg, nil
+	return prepare, sandboxReg, materializer, nil
 }
