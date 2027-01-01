@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "637f94d5fec0d143afca9bd28921345c1e918ce7",
-  "base_tree_sha": "d2aff6365e795b662f8da6f3896f2b02377d6962",
-  "diff_digest_sha256": "13bba17479d37a893ea295a2f2f84a089a19cfa810fa264c5599abec1e28dd2e",
+  "base_sha": "5af0bd10d311ede89f3736ed72658e9421e3e13d",
+  "base_tree_sha": "d730831f414b172e47f43ff5a4a0aa4ba1d7a7c7",
+  "diff_digest_sha256": "5a64a892120f5126e25a0b2963a33452948074b4d23dafbd0ef92a661cb7b4d8",
   "checks": [
     "verify-gate"
   ],
@@ -499,6 +499,11 @@
     },
     {
       "path": "cmd/chef-server/admin_servers.go",
+      "status": "D",
+      "sha256": ""
+    },
+    {
+      "path": "cmd/chef-server/api_cors_test.go",
       "status": "D",
       "sha256": ""
     },
@@ -1258,6 +1263,11 @@
       "sha256": "bfe76accdf2bba7f57d916aed560b542eb1cf793d3e020c882760be38ae6823b"
     },
     {
+      "path": "internal/serverapp/api_cors_test.go",
+      "status": "A",
+      "sha256": "92403b159d25bf1f496ddc69a2228156274cbd4b4cd63cbdcedaa7e554acf42d"
+    },
+    {
       "path": "internal/serverapp/background_workers.go",
       "status": "A",
       "sha256": "51b49accd00c66a8c956e1064e4654807f43ac36d0d30ce12890db2c58669072"
@@ -1370,12 +1380,12 @@
     {
       "path": "internal/serverapp/plane_builders.go",
       "status": "A",
-      "sha256": "5e88e5779cd3b846a35e12157cc77175437ecdda485258820952a83ea836b9d1"
+      "sha256": "5237e934909cff4e57f20bcfc8be26cf3a88f4940628558a2db92a231a30a245"
     },
     {
       "path": "internal/serverapp/planes.go",
       "status": "A",
-      "sha256": "dfc5b3f49286230b69bb064578c14ae8e9531b72e179ed8e15b43f22cb80fc78"
+      "sha256": "42bdfc26c2c79cd6160da1bcdd19655f12d345c6d573b9d9d5bc81424c56b6ce"
     },
     {
       "path": "internal/serverapp/planes_test.go",
