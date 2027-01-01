@@ -50,6 +50,26 @@ func (j *Job) validateExecutionFields() error {
 	if !j.State.Valid() || j.State == JobAwaitingApproval {
 		return invalid(kind, "state", fmt.Sprintf("invalid value %q", j.State))
 	}
+	return j.validateRetryFields(kind)
+}
+
+func (j *Job) validateRetryFields(kind EntityKind) error {
+	if err := j.RetryPolicy.Validate(kind, "retry_policy"); err != nil {
+		return err
+	}
+	if j.AttemptCount < 0 || j.AttemptCount > MaxRetryAttempts {
+		return invalid(kind, "attempt_count", fmt.Sprintf("must be between 0 and %d", MaxRetryAttempts))
+	}
+	if j.NextRetryAt != nil {
+		if err := checkUTC(*j.NextRetryAt); err != nil {
+			return invalid(kind, "next_retry_at", err.Error())
+		}
+		if j.State != JobRetryWait {
+			return invalid(kind, "next_retry_at", "must only be set when state is retry_wait")
+		}
+	} else if j.State == JobRetryWait {
+		return invalid(kind, "next_retry_at", "must be set when state is retry_wait")
+	}
 	return nil
 }
 
