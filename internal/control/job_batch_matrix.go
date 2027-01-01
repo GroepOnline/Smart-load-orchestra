@@ -389,6 +389,7 @@ func rewriteExpandedBatchDependencies(items []JobBatchItem, expandedKeysBySource
 					BatchKey:       tk,
 					AllowFailure:   dep.AllowFailure,
 					ArtifactInputs: slices.Clone(dep.ArtifactInputs),
+					OutputInputs:   slices.Clone(dep.OutputInputs),
 				})
 			}
 		}
