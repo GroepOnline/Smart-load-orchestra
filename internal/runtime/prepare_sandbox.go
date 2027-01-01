@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -56,6 +57,10 @@ func NewJobImpactPrepareCommandWithOptions(opts JobImpactPrepareOptions) (Prepar
 	if err != nil {
 		return nil, err
 	}
+	secretDelivery := strings.TrimSpace(opts.SecretDelivery)
+	if secretDelivery != "" && secretDelivery != "file" && secretDelivery != "env" {
+		return nil, fmt.Errorf("runtime: unsupported secret delivery %q (must be \"file\" or \"env\")", opts.SecretDelivery)
+	}
 	p := &jobImpactPreparer{
 		plane:           opts.Plane,
 		materializer:    opts.Materializer,
@@ -67,8 +72,8 @@ func NewJobImpactPrepareCommandWithOptions(opts JobImpactPrepareOptions) (Prepar
 		hiddenHostPaths: hidden,
 		toolchainRoots:  toolchainRoots,
 		networkIsolated: opts.NetworkIsolated,
-		secretTmpfsRoot: opts.SecretTmpfsRoot,
-		secretDelivery:  opts.SecretDelivery,
+		secretTmpfsRoot: strings.TrimSpace(opts.SecretTmpfsRoot),
+		secretDelivery:  secretDelivery,
 	}
 	return p.prepare, nil
 }
@@ -152,7 +157,7 @@ func (p *jobImpactPreparer) checkIsolationBeforeMaterialize(attempt Attempt) err
 	return nil
 }
 
-func (p *jobImpactPreparer) prepareSandboxSpec(ctx context.Context, attempt Attempt, job AttemptJob, checkout *ExactRepoCheckout, lease *CacheLease, argv, env []string) (*SandboxSpec, error) {
+func (p *jobImpactPreparer) prepareSandboxSpec(ctx context.Context, attempt Attempt, job AttemptJob, checkout *ExactRepoCheckout, lease *CacheLease, argv, env []string, secretDir string) (*SandboxSpec, error) {
 	if p.sandbox == nil && !p.requireSandbox {
 		return nil, nil
 	}
@@ -190,6 +195,7 @@ func (p *jobImpactPreparer) prepareSandboxSpec(ctx context.Context, attempt Atte
 		HiddenHostPaths:       hidden,
 		ReadOnlyBindPaths:     p.toolchainRoots,
 		MaskedRoots:           maskedRoots,
+		SecretDir:             secretDir,
 		NetworkIsolated:       p.networkIsolated,
 	})
 }

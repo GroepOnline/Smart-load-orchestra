@@ -37,6 +37,8 @@ type derivationCLIInput struct {
 	mobyExpectedIssuer, mobyExpectedRepo string
 	mobyExpectedWorkflow                 string
 	mobyMaxCachedImages                  int
+	secretDelivery                       string
+	secretTmpfsRoot                      string
 }
 
 type attemptCLIInput struct {

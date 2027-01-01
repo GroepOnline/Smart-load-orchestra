@@ -33,6 +33,7 @@ type sandboxFlags struct {
 	mobySeccompProfile, mobyExpectedIssuer                *string
 	mobyExpectedRepo, mobyExpectedWorkflow                *string
 	mobyMaxCachedImages                                   *int
+	secretDelivery, secretTmpfsRoot                       *string
 }
 
 func registerSandboxFlags(fs *flag.FlagSet) sandboxFlags {
@@ -52,6 +53,8 @@ func registerSandboxFlags(fs *flag.FlagSet) sandboxFlags {
 		mobyExpectedRepo:     fs.String("moby-expected-repo", "", "expected source repository owner/repo for offline Sigstore image verification (env: CHEF_RUNNER_MOBY_EXPECTED_REPO)"),
 		mobyExpectedWorkflow: fs.String("moby-expected-signer-workflow", "", "optional expected signer workflow ref for offline Sigstore image verification (env: CHEF_RUNNER_MOBY_EXPECTED_SIGNER_WORKFLOW)"),
 		mobyMaxCachedImages:  fs.Int("moby-max-cached-images", 0, "max cached image digests reported per heartbeat, capped at 64 (env: CHEF_RUNNER_MOBY_MAX_CACHED_IMAGES)"),
+		secretDelivery:       fs.String("secret-delivery", "", "runtime secret delivery mode: file (default) or env (env: CHEF_RUNNER_SECRET_DELIVERY)"),
+		secretTmpfsRoot:      fs.String("secret-tmpfs-root", "", "optional absolute root directory for per-attempt tmpfs secret files (env: CHEF_RUNNER_SECRET_TMPFS_ROOT)"),
 	}
 }
 
@@ -108,6 +111,8 @@ func (f runnerFlags) derivationInput() derivationCLIInput {
 		mobyExpectedRepo:       *f.sandbox.mobyExpectedRepo,
 		mobyExpectedWorkflow:   *f.sandbox.mobyExpectedWorkflow,
 		mobyMaxCachedImages:    *f.sandbox.mobyMaxCachedImages,
+		secretDelivery:         *f.sandbox.secretDelivery,
+		secretTmpfsRoot:        *f.sandbox.secretTmpfsRoot,
 	}
 }
 
