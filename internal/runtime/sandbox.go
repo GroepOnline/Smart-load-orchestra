@@ -193,6 +193,35 @@ func (r *SandboxRegistry) CachedImageDigests(ctx context.Context) ([]string, err
 	return out, errors.Join(errs...)
 }
 
+// MobyDriver returns the registered MobyRootlessDriver, or nil when none is configured.
+func (r *SandboxRegistry) MobyDriver() *MobyRootlessDriver {
+	if r == nil {
+		return nil
+	}
+	for _, drv := range r.drivers {
+		if moby, ok := drv.(*MobyRootlessDriver); ok {
+			return moby
+		}
+	}
+	return nil
+}
+
+// CgroupManager returns the CgroupV2Manager attached to a registered
+// LinuxSandboxDriver, or nil when none is configured.
+func (r *SandboxRegistry) CgroupManager() *CgroupV2Manager {
+	if r == nil {
+		return nil
+	}
+	for _, drv := range r.drivers {
+		if linuxDrv, ok := drv.(*LinuxSandboxDriver); ok {
+			if cg := linuxDrv.Cgroups(); cg != nil {
+				return cg
+			}
+		}
+	}
+	return nil
+}
+
 func validateAbsolutePaths(label string, paths []string) ([]string, error) {
 	out := make([]string, 0, len(paths))
 	seen := make(map[string]struct{}, len(paths))

@@ -20,11 +20,11 @@ func openOrphanWorkspaceRoot(workspace string) (*os.Root, os.FileInfo, bool) {
 	return root, rootDirInfo, true
 }
 
-func verifyLockedOrphanWorkspace(workspace string, root *os.Root, rootDirInfo, lockFileInfo os.FileInfo) bool {
-	postDirInfo, err := os.Lstat(workspace)
+func verifyLockedOrphanDir(dir, lockFileName string, root *os.Root, rootDirInfo, lockFileInfo os.FileInfo) bool {
+	postDirInfo, err := os.Lstat(dir)
 	if err != nil || postDirInfo.Mode()&os.ModeSymlink != 0 || !postDirInfo.IsDir() || !os.SameFile(rootDirInfo, postDirInfo) {
 		return false
 	}
-	postLockInfo, err := root.Lstat(workspaceLockFileName)
+	postLockInfo, err := root.Lstat(lockFileName)
 	return err == nil && postLockInfo.Mode().IsRegular() && os.SameFile(lockFileInfo, postLockInfo)
 }
