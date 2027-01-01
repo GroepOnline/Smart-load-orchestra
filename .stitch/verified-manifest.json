@@ -5,17 +5,28 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "cdd423293c0eed194cdf5ca95bbf0e81663d6860",
-  "base_tree_sha": "ed77dc8f2b9126e6e5edc377d41050dd65e96b04",
-  "diff_digest_sha256": "3009152afd3c967561b1060873f546cd62f0177b967c6b2c1d715fcc5b60a8b4",
+  "base_sha": "7b99aca82ebddd27da1166c2f5791eb21638fa43",
+  "base_tree_sha": "3b1cde0024fb6aa06a9cbeb03916e64fa0bd0967",
+  "diff_digest_sha256": "1c481dd75a633c49ecba8aabda89c44a3074fd4ea64f07e6a4be58c1ecab627d",
   "checks": [
-    "verify-gate"
+    "domain-proof",
+    "go-build",
+    "go-vet",
+    "gofmt",
+    "govulncheck",
+    "ilb-autoresearch",
+    "secret-hygiene",
+    "verify-cluster",
+    "verify-lint",
+    "verify-openapi",
+    "verify-ts-sdk",
+    "verify-unit-pbt-cov"
   ],
   "changed_files": [
     {
       "path": "GNUmakefile",
       "status": "M",
-      "sha256": "d859d3117cf8b6df07c4801aedb0a498cd55d9d5e06b7669ec841f1d24fc768e"
+      "sha256": "526733e83d2a96f981eea3c27c1ec6f1519693174394767b94044a00929db2c0"
     },
     {
       "path": "api/openapi/control-surface-manifest.yaml",

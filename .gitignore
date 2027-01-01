@@ -32,3 +32,6 @@ __pycache__/
 /chef-bridge
 /chef-cli
 /chef-runner
+
+# Embedded mobile PWA dependencies
+web/mobile/node_modules/
