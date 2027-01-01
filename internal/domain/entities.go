@@ -74,8 +74,9 @@ type PoolTier struct {
 // Pool groups systems into tiered capacity (polp_).
 type Pool struct {
 	Envelope
-	Name  string     `json:"name"`
-	Tiers []PoolTier `json:"tiers"`
+	Name         string     `json:"name"`
+	Tiers        []PoolTier `json:"tiers"`
+	CacheStoreID *string    `json:"cache_store_id,omitempty"`
 }
 
 // ToolchainCapability is a declarative, probed language toolchain present on
@@ -179,6 +180,7 @@ type ExecutionProfile struct {
 	DefaultResources        Resources                 `json:"default_resources"`
 	TimeoutSec              int64                     `json:"timeout_sec"`
 	CachePolicy             string                    `json:"cache_policy"`
+	CacheStoreID            *string                   `json:"cache_store_id,omitempty"`
 	AllowedSecretRefs       []string                  `json:"allowed_secret_refs"`
 	RetryPolicy             *RetryPolicy              `json:"retry_policy,omitempty"`
 }
@@ -369,22 +371,23 @@ type JobImpact struct {
 // Attempt is one dispatch try of a Job on a System (att_).
 type Attempt struct {
 	Envelope
-	JobID              string            `json:"job_id"`
-	SystemID           string            `json:"system_id"`
-	FenceToken         int64             `json:"fence_token"`
-	LeaseExpiresAtMs   int64             `json:"lease_expires_at_ms"`
-	HandoffMode        HandoffMode       `json:"handoff_mode"`
-	IsolationClass     string            `json:"isolation_class"`
-	EstimatedUnits     int64             `json:"estimated_units"`
-	MeasuredUsage      *int64            `json:"measured_usage,omitempty"`
-	MeasuredDurationMS *int64            `json:"measured_duration_ms,omitempty"`
-	LogComplete        *bool             `json:"log_complete,omitempty"`
-	ExecutorDigest     *string           `json:"executor_digest,omitempty"`
-	State              AttemptState      `json:"state"`
-	OutcomeClass       *OutcomeClass     `json:"outcome_class,omitempty"`
-	Outputs            map[string]string `json:"outputs,omitempty"`
-	Traceparent        string            `json:"traceparent,omitempty"`
-	Tracestate         string            `json:"tracestate,omitempty"`
+	JobID              string                 `json:"job_id"`
+	SystemID           string                 `json:"system_id"`
+	FenceToken         int64                  `json:"fence_token"`
+	LeaseExpiresAtMs   int64                  `json:"lease_expires_at_ms"`
+	HandoffMode        HandoffMode            `json:"handoff_mode"`
+	IsolationClass     string                 `json:"isolation_class"`
+	EstimatedUnits     int64                  `json:"estimated_units"`
+	MeasuredUsage      *int64                 `json:"measured_usage,omitempty"`
+	MeasuredDurationMS *int64                 `json:"measured_duration_ms,omitempty"`
+	LogComplete        *bool                  `json:"log_complete,omitempty"`
+	ExecutorDigest     *string                `json:"executor_digest,omitempty"`
+	CacheTelemetry     *AttemptCacheTelemetry `json:"cache_telemetry,omitempty"`
+	State              AttemptState           `json:"state"`
+	OutcomeClass       *OutcomeClass          `json:"outcome_class,omitempty"`
+	Outputs            map[string]string      `json:"outputs,omitempty"`
+	Traceparent        string                 `json:"traceparent,omitempty"`
+	Tracestate         string                 `json:"tracestate,omitempty"`
 }
 
 // TraceCandidate records one scored candidate in a DecisionTrace.
