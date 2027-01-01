@@ -142,16 +142,16 @@ func TestHandleLedgerDeterministicSortedRevocationAndPartialFailure(t *testing.T
 	}
 
 	var visited []string
-	failErr := errors.New("upstream revoke error")
+	errUpstreamRevoke := errors.New("upstream revoke error")
 	outcome, err := ledger.RevokeAll(ctx, "att_sort", func(_ context.Context, p testLedgerPayload) error {
 		visited = append(visited, p.Value)
 		if p.Value == "hdl_b" {
-			return failErr
+			return errUpstreamRevoke
 		}
 		return nil
 	})
-	if outcome != RevocationOutcomeFailed || !errors.Is(err, failErr) {
-		t.Fatalf("RevokeAll=(%q,%v), want (failed,failErr)", outcome, err)
+	if outcome != RevocationOutcomeFailed || !errors.Is(err, errUpstreamRevoke) {
+		t.Fatalf("RevokeAll=(%q,%v), want (failed,errUpstreamRevoke)", outcome, err)
 	}
 	if !slices.Equal(visited, []string{"hdl_a", "hdl_b", "hdl_c"}) {
 		t.Fatalf("revocation order=%v, want [hdl_a hdl_b hdl_c]", visited)
@@ -397,5 +397,27 @@ func TestHandleLedgerByteLevelPayloadCompatibility(t *testing.T) {
 	outcome, err = rtBroker.RevokeRuntimeSecretsWithOutcome(ctx, "att_compat_rt")
 	if err != nil || outcome != RevocationOutcomeRevoked || revokedLease != "vault:lease_legacy_1" {
 		t.Fatalf("RevokeRuntimeSecretsWithOutcome legacy=(%q,%v,lease=%q)", outcome, err, revokedLease)
+	}
+}
+
+func TestOpenHandlePayloadWithKeysPreservesValidationError(t *testing.T) {
+	key1 := bytes.Repeat([]byte{0x11}, 32)
+	key2 := bytes.Repeat([]byte{0x22}, 32)
+	sealed, err := sealHandlePayload(key1, "scope:att_1", testLedgerPayload{Value: "bad"})
+	if err != nil {
+		t.Fatalf("sealHandlePayload: %v", err)
+	}
+
+	errPayloadInvalid := errors.New("payload failed validation")
+	validateCalls := 0
+	_, err = openHandlePayloadWithKeys([][]byte{key1, key2}, "scope:att_1", sealed, func(testLedgerPayload) error {
+		validateCalls++
+		return errPayloadInvalid
+	})
+	if !errors.Is(err, errPayloadInvalid) {
+		t.Fatalf("openHandlePayloadWithKeys err=%v, want %v", err, errPayloadInvalid)
+	}
+	if validateCalls != 1 {
+		t.Fatalf("validate calls=%d, want 1", validateCalls)
 	}
 }

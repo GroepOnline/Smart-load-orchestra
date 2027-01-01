@@ -413,11 +413,17 @@ func openHandlePayloadWithKeys[T any](keys [][]byte, aad string, sealed []byte, 
 	}
 	var lastErr error
 	for _, key := range keys {
-		payload, err := openHandlePayload(key, aad, sealed, validate)
-		if err == nil {
-			return payload, nil
+		payload, err := openHandlePayload[T](key, aad, sealed, nil)
+		if err != nil {
+			lastErr = err
+			continue
 		}
-		lastErr = err
+		if validate != nil {
+			if err := validate(payload); err != nil {
+				return zero, err
+			}
+		}
+		return payload, nil
 	}
 	return zero, lastErr
 }

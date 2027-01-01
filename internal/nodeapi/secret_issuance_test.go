@@ -51,10 +51,10 @@ func TestRuntimeSecretsCompensatingRevokeFailureLogsWarningMetricsAndAudit(t *te
 	reqCtx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	revokeErr := errors.New("vault lease revoke timeout")
+	errRevoke := errors.New("vault lease revoke timeout")
 	broker := &failingCompensateRuntimeBroker{
 		onIssue:   cancel,
-		revokeErr: revokeErr,
+		revokeErr: errRevoke,
 	}
 	env.svc.deps.RuntimeSecrets = broker
 
