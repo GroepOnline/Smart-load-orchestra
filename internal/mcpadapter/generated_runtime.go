@@ -1,5 +1,7 @@
 package mcpadapter
 
+//go:generate go run ../../tools/cmd/slo-tool generate-mcp-tools
+
 import (
 	"context"
 	"encoding/json"

@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "dec6aaee184214bd4232d0b9ea0785a89af875dc",
-  "base_tree_sha": "9c3b73206200f020d27e4a74ac1811d2cf9b203d",
-  "diff_digest_sha256": "4f9e1737ffceaadcfcc387c97bcd4eace1b35b81789bcdc5646268e707e7980e",
+  "base_sha": "83a7432cc331b44a8a85f6b9b577912f420eb545",
+  "base_tree_sha": "9ca67154a7773d2319a5ea79f943c9de14b6bf78",
+  "diff_digest_sha256": "e79b9e32655837e196984a9b7a31fc3a4006798fa2725c8981a228f07edd3aa3",
   "checks": [
     "verify-gate"
   ],
@@ -15,7 +15,7 @@
     {
       "path": "GNUmakefile",
       "status": "M",
-      "sha256": "81d110443d68f90906492606278cb173f3aaa1979582d4b4d491afc33025acf3"
+      "sha256": "297d4b411ac5bf1f9677198a2c18301eb4ac8e4ebc30e4329ff67902617ec27b"
     },
     {
       "path": "api/openapi/control-surface-manifest.yaml",
@@ -98,14 +98,9 @@
       "sha256": "e0dc4124fccdccb751d78ca7a1b7576e51cb23a8cd3e90c052c7dfab6ace3a20"
     },
     {
-      "path": "internal/httpapi/control/generate.go",
-      "status": "M",
-      "sha256": "44643c7f318c8a0f71c67ff8153ecc014b95bcc15cac70092f8e9b141229fb91"
-    },
-    {
       "path": "internal/mcpadapter/generated_runtime.go",
       "status": "A",
-      "sha256": "b2fc6a85057c81d483463e3a6cc5dbab6343a1af10a5ab635efe530c6d026444"
+      "sha256": "7ce2602700c2f34b79d34b2daf197144b752d3caa0a82ec151089156fed5a8f2"
     },
     {
       "path": "internal/mcpadapter/generated_tools_test.go",

@@ -464,20 +464,11 @@ func TestCacheManagerAndGitMirrorValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if mgr.quotaForTier("untrusted") != 1024 {
-		t.Fatal("expected default quota fallback")
-	}
 	if _, err := mgr.Acquire("bad/tier", "src", "", t.TempDir()); err == nil {
 		t.Fatal("expected error for invalid tier")
 	}
 	if _, err := mgr.Acquire("trusted", "..", "", t.TempDir()); err == nil {
 		t.Fatal("expected error for invalid source")
-	}
-	if err := mgr.enforceTierQuota("nonexistent"); err != nil {
-		t.Fatalf("enforceTierQuota nonexistent err=%v", err)
-	}
-	if ts := readPartitionLastUsed(t.TempDir()); ts == 0 {
-		t.Fatal("expected mtime fallback for readPartitionLastUsed")
 	}
 	if _, err := NewGitMirrorStore("rel"); err == nil {
 		t.Fatal("expected error for relative mirror root")

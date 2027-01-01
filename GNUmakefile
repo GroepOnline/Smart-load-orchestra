@@ -36,7 +36,7 @@ verify: verify-openapi verify-lint verify-unit-pbt-cov verify-cluster verify-sec
 
 verify-openapi:
 	set -e; for spec in api/openapi/*-v1.yaml; do go tool vacuum lint -d -e -r api/vacuum-ruleset.yaml "$$spec"; done
-	go generate ./internal/httpapi/...
+	go generate ./internal/httpapi/... ./internal/mcpadapter/...
 	$(MAKE) verify-codegen-clean
 	go run ./tools/cmd/slo-tool check-surface-parity
 	go run ./tools/cmd/gen-orchestra-ts-sdk --check
