@@ -46,6 +46,37 @@ func TestParseCentralConfigBindingsFailClosedWithoutLeakingToken(t *testing.T) {
 	}
 }
 
+func TestParseCentralConfigBindingsRejectsQueryOrFragmentURL(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		url  string
+	}{
+		{"query string", "https://status.chefgroep.online?env=prod"},
+		{"empty query", "https://status.chefgroep.online?"},
+		{"fragment", "https://status.chefgroep.online#section"},
+		{"query and fragment", "https://status.chefgroep.online/api?foo=bar#frag"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			env := map[string]string{
+				"CHEF_CENTRAL_CONFIG_URL":         tc.url,
+				"CHEF_CENTRAL_CONFIG_APP":         "smart-load-orchestra",
+				"CHEF_CENTRAL_CONFIG_ENVIRONMENT": "production",
+				"CHEF_CENTRAL_CONFIG_TOKEN":       "orch-test-token",
+			}
+			_, err := ParseCentralConfigBindings(func(k string) string { return env[k] })
+			if err == nil {
+				t.Fatalf("expected error for %s (%q), got nil", tc.name, tc.url)
+			}
+			if !strings.Contains(err.Error(), "query string or fragment") {
+				t.Fatalf("unexpected error for %s: %v", tc.name, err)
+			}
+		})
+	}
+}
+
 func TestCentralConfigSyncResolveWebhookRefreshAndLKG(t *testing.T) {
 	t.Parallel()
 

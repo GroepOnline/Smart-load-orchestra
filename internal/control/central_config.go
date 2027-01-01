@@ -104,6 +104,9 @@ func validateCentralConfigURL(raw string) error {
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
 		return errors.New("control: CHEF_CENTRAL_CONFIG_URL must be a valid http(s) URL")
 	}
+	if parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" {
+		return errors.New("control: CHEF_CENTRAL_CONFIG_URL must not include a query string or fragment")
+	}
 	return nil
 }
 
