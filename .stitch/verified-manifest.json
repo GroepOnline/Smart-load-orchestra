@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "54498167735107f8df0a5f5ad84a5ebca654215d",
-  "base_tree_sha": "f3bee96163ce756e28706ca92b9099d7327f9f21",
-  "diff_digest_sha256": "79e3fce9288991a1c50cf4c99fcbb49e80e44024c8a6f4b9574b7f1ef8e4a191",
+  "base_sha": "dec6aaee184214bd4232d0b9ea0785a89af875dc",
+  "base_tree_sha": "9c3b73206200f020d27e4a74ac1811d2cf9b203d",
+  "diff_digest_sha256": "4f9e1737ffceaadcfcc387c97bcd4eace1b35b81789bcdc5646268e707e7980e",
   "checks": [
     "verify-gate"
   ],
@@ -40,7 +40,7 @@
     {
       "path": "cmd/chef-cli/main.go",
       "status": "M",
-      "sha256": "53136fb25459f43a49d3841d4b533eb83ea09560c108f48381dbe39c73da90bf"
+      "sha256": "e1be47b92a365cabb2e58a507cb3e3c6057e3dce0c93e9dcf2194c8ee49c9646"
     },
     {
       "path": "cmd/chef-cli/schedule.go",
