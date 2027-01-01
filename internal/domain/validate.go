@@ -14,16 +14,7 @@ func (e *Envelope) validateKind(kind EntityKind) error {
 	if e.SchemaVersion != SchemaV1 {
 		return invalid(kind, "schema_version", fmt.Sprintf("must be %q", SchemaV1))
 	}
-	if e.Revision < 1 {
-		return invalid(kind, "revision", "must be >= 1")
-	}
-	if err := checkUTC(e.CreatedAt); err != nil {
-		return invalid(kind, "created_at", err.Error())
-	}
-	if err := checkUTC(e.UpdatedAt); err != nil {
-		return invalid(kind, "updated_at", err.Error())
-	}
-	return nil
+	return firstErr(checkPos(kind, "revision", e.Revision), checkUTCField(kind, "created_at", e.CreatedAt), checkUTCField(kind, "updated_at", e.UpdatedAt))
 }
 
 func checkUTC(t time.Time) error {
@@ -32,6 +23,20 @@ func checkUTC(t time.Time) error {
 	}
 	if _, offset := t.Zone(); offset != 0 {
 		return fmt.Errorf("must be UTC (Z suffix)")
+	}
+	return nil
+}
+
+func checkUTCField(kind EntityKind, field string, t time.Time) error {
+	if err := checkUTC(t); err != nil {
+		return invalid(kind, field, err.Error())
+	}
+	return nil
+}
+
+func checkEnum[T ~string](kind EntityKind, field string, v T, ok bool) error {
+	if !ok {
+		return invalid(kind, field, fmt.Sprintf("invalid value %q", v))
 	}
 	return nil
 }
