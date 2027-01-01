@@ -9,3 +9,15 @@ import _ "embed"
 //
 //go:embed ilb-optimizer.json
 var ILBOptimizerJSON []byte
+
+// BridgeWebhookTemplateJSON holds the Class-C starter webhook ingress config
+// template rendered by `chef-bridge init`.
+//
+//go:embed bridge-webhook.json
+var BridgeWebhookTemplateJSON []byte
+
+// BridgeCanaryTemplateJSON holds the Class-C starter canary policy template
+// rendered by `chef-bridge init`.
+//
+//go:embed bridge-canary-starter.json
+var BridgeCanaryTemplateJSON []byte

@@ -39,6 +39,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	commands := map[string]func() int{
 		"version":                   func() int { return cmdVersion(args[1:], stdout, stderr) },
+		"init":                      func() int { return direct.CmdInit(args[1:], stdout, stderr) },
 		"validate-canary":           func() int { return cmdValidateCanary(args[1:], stdout, stderr) },
 		"route-check":               func() int { return cmdRouteCheck(args[1:], stdin, stdout, stderr) },
 		"dispatch-dryrun":           func() int { return control.CmdDispatchDryRun(args[1:], stdin, stdout, stderr) },
@@ -77,6 +78,7 @@ func usage(w io.Writer) {
 
 Usage:
   chef-bridge version [--json]
+  chef-bridge init --repo <owner/repo> --labels <csv> [--out-dir <dir>] [--policy-out <path>] [--config-out <path>] [--selector-name <name>] [--listen <addr>] [--path <path>] [--webhook-secret-file <path>] [--endpoint <url>] [--force]
   chef-bridge validate-canary --policy <path>
   chef-bridge route-check --policy <path> (--payload <path|-> | --repo <name> --labels <csv> --delivery-id <id> --head-sha <sha> --current-head-sha <sha> [--workflow <name> --job <name>])
   chef-bridge dispatch-dryrun --policy <path> (--payload <path|-> | --repo <name> --labels <csv> --delivery-id <id> --head-sha <sha> --current-head-sha <sha> [--workflow <name> --job <name>]) (--endpoint <url> | CHEF_CONTROL_ENDPOINT)
@@ -84,7 +86,7 @@ Usage:
   chef-bridge dispatch-discovery --policy <path> --discovery <path|-> --github-api-url <url> --github-token-file <path> --route-inventory <path> --classifier-command <path> (--endpoint <url> | CHEF_CONTROL_ENDPOINT)
   chef-bridge dispatch-source-queue --policy <path> --queue <path|-> --github-api-url <url> --github-token-file <path> --route-inventory <path> --classifier-command <path> (--endpoint <url> | CHEF_CONTROL_ENDPOINT)
   chef-bridge poll-discovery --policy <path> --discovery-command <path> --github-api-url <url> --github-token-file <path> --route-inventory <path> --classifier-command <path> --interval <dur> --discovery-timeout <dur> --max-consecutive-failures <n> [--control-timeout <dur>] [--max-cycles <n>] (--endpoint <url> | CHEF_CONTROL_ENDPOINT)
-  chef-bridge serve-webhook --policy <path> --listen <addr> --path <path> --webhook-secret-file <path> --read-timeout <dur> --write-timeout <dur> --idle-timeout <dur> --control-timeout <dur> --shutdown-timeout <dur> (--endpoint <url> | CHEF_CONTROL_ENDPOINT) [--direct-trigger --github-api-url <url> --github-token-file <path> --route-inventory <path> --classifier-command <path>]
+  chef-bridge serve-webhook (--config <path> | CHEF_BRIDGE_CONFIG | --policy <path> --listen <addr> --path <path> --read-timeout <dur> --write-timeout <dur> --idle-timeout <dur> --control-timeout <dur> --shutdown-timeout <dur>) [--webhook-secret-file <path>] (--endpoint <url> | CHEF_CONTROL_ENDPOINT) [--direct-trigger --github-api-url <url> --github-token-file <path> --route-inventory <path> --classifier-command <path>]
   chef-bridge publish-local-evidence --control-url <url> --telemetry-url <url> --github-token-file <path> --cursor-file <path> --lease-key <key> --lease-holder-id <id> --lease-ttl <dur> --lease-renew-interval <dur> [--github-api-url <url>] [--max-events <n>] [--http-timeout <dur>]
   chef-bridge project-parity-evidence --control-url <url> --telemetry-url <url> --cohort <json> --output <jsonl> [--max-events <n>] [--stability-min-runs <n>] --window-start <rfc3339> --window-end <rfc3339> [--http-timeout <dur>]
   chef-bridge audit-workload-catalog --catalog <json> --github-api-url <url> --github-token-file <path> [--fit <bucket>] [--output <json>] [--http-timeout <dur>]

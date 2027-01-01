@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "58298b3a6101fcda43bdcc552e61dc9be20552b8",
-  "base_tree_sha": "8e3f16801f7393d8aeed144cecbc6ee733d2b6dd",
-  "diff_digest_sha256": "4afa8ee04706062591074faed0c79cfbfc9e14621f3129f875490758d12d48fc",
+  "base_sha": "032dde257a036c62a9b27d74ba910d633a5e0f84",
+  "base_tree_sha": "c6b8554d56ed1b22e790f0dc77f78f339f07365e",
+  "diff_digest_sha256": "13b52dc33f2551514f9b49f36a8a0a12fe073271554a6cf94e8481c93a176217",
   "checks": [
     "verify-gate"
   ],
@@ -30,7 +30,7 @@
     {
       "path": "cmd/chef-cli/job_attempts.go",
       "status": "M",
-      "sha256": "6f524c7990938a54b56862427a6060504079791302b8005b1dfcb77272759be6"
+      "sha256": "6d9975a110b8f063521d227e591201701c54ceec827ad4ef1849e6c80ee1f729"
     },
     {
       "path": "cmd/chef-cli/job_batch_test.go",
@@ -40,7 +40,7 @@
     {
       "path": "cmd/chef-cli/main.go",
       "status": "M",
-      "sha256": "e1be47b92a365cabb2e58a507cb3e3c6057e3dce0c93e9dcf2194c8ee49c9646"
+      "sha256": "7312cea906baef9952763002288443c8d4f698ccc059ea9514308560e8d0c3cb"
     },
     {
       "path": "cmd/chef-cli/schedule.go",
