@@ -1,9 +1,54 @@
 import {
+  type DPoPKeyPair,
+  normalizeDPoPHTU,
+  type OrchestraDPoPConfig,
+  parseDPoPNonceChallenge,
+  signDPoPProof,
+} from "./dpop.js";
+import { OrchestraClientError, parseErrorResponse, readBoundedBytes, redactAllValues } from "./errors.js";
+import {
+  createGeneratedOperations,
+  interpolatePath,
+  ORCHESTRA_OPERATIONS,
+  type OrchestraCollectionResponse,
+  type OrchestraGeneratedOperations,
+  type OrchestraJsonResult,
+  type OrchestraOperationDescriptor,
+  type OrchestraOperationId,
+  type OrchestraRequestOptions,
+  type OrchestraWriteOptions,
+} from "./generated.js";
+import {
+  normalizeMutationMethod,
+  type OrchestraMutationMethod,
+  type OrchestraMutationOptions,
+  resolveMutationIdempotencyKey,
+  resolveMutationPath,
+} from "./mutate.js";
+
+export {
+  type AuthorizeRequest,
+  type BrowserOAuthSession,
+  type BrowserOAuthTokenProviderOptions,
+  type BrowserSignOutOptions,
+  type BuildAuthorizeUrlOptions,
+  computePKCEChallengeS256,
+  createBrowserOAuthTokenProvider,
+  DEFAULT_BROWSER_CALLBACK_PATH,
+  generatePKCEPair,
+  generateRandomState,
+  type KeyValueStorage,
+  type OrchestraBrowserOAuthTokenProvider,
+  type PKCEPair,
+} from "./browser-oauth.js";
+export {
   computeAccessTokenHash,
   computeJwkThumbprint,
   type DPoPAlgorithm,
   type DPoPKeyPair,
+  type GenerateDPoPKeyPairOptions,
   generateDPoPKeyPair,
+  generateNonExtractableDPoPKeyPair,
   importDPoPPrivateKeyPem,
   normalizeDPoPHTU,
   type OrchestraDPoPConfig,
@@ -12,19 +57,23 @@ import {
   type SignDPoPProofOptions,
   signDPoPProof,
 } from "./dpop.js";
-import {
+export {
+  createIndexedDBDPoPKeyStore,
+  DEFAULT_DPOP_DB_NAME,
+  DEFAULT_DPOP_KEY_ID,
+  DEFAULT_DPOP_STORE_NAME,
+  type DPoPKeyStore,
+  type IndexedDBDPoPKeyStoreOptions,
+} from "./dpop-store.js";
+export {
   OrchestraClientError,
   type OrchestraClientErrorOptions,
   type OrchestraErrorCode,
   type OrchestraProblemDetails,
-  parseErrorResponse,
-  readBoundedBytes,
-  redactAllValues,
   redactBearerToken,
 } from "./errors.js";
-import {
+export {
   CONTROL_OPERATIONS,
-  createGeneratedOperations,
   interpolatePath,
   NODE_OPERATIONS,
   ORCHESTRA_CONTRACT_DIGESTS,
@@ -43,65 +92,14 @@ import {
   type OrchestraWriteOptions,
   TELEMETRY_OPERATIONS,
 } from "./generated.js";
-import {
-  normalizeMutationMethod,
-  type OrchestraMutationMethod,
-  type OrchestraMutationOptions,
-  resolveMutationIdempotencyKey,
-  resolveMutationPath,
-} from "./mutate.js";
-import {
+export type { OrchestraMutationMethod, OrchestraMutationOptions } from "./mutate.js";
+export {
   createOAuthTokenProvider,
   type OAuthAuthMethod,
   type OAuthClientSecretAuthMethod,
   type OAuthTokenProviderOptions,
   type OrchestraOAuthTokenProvider,
 } from "./oauth.js";
-
-export {
-  CONTROL_OPERATIONS,
-  computeAccessTokenHash,
-  computeJwkThumbprint,
-  createOAuthTokenProvider,
-  type DPoPAlgorithm,
-  type DPoPKeyPair,
-  generateDPoPKeyPair,
-  importDPoPPrivateKeyPem,
-  interpolatePath,
-  NODE_OPERATIONS,
-  normalizeDPoPHTU,
-  type OAuthAuthMethod,
-  type OAuthClientSecretAuthMethod,
-  type OAuthTokenProviderOptions,
-  ORCHESTRA_CONTRACT_DIGESTS,
-  ORCHESTRA_OPERATIONS,
-  ORCHESTRA_PATHS,
-  OrchestraClientError,
-  type OrchestraClientErrorOptions,
-  type OrchestraCollectionResponse,
-  type OrchestraControlOperations,
-  type OrchestraDPoPConfig,
-  type OrchestraDPoPProofInput,
-  type OrchestraErrorCode,
-  type OrchestraGeneratedOperations,
-  type OrchestraHttpMethod,
-  type OrchestraJsonResult,
-  type OrchestraMutationMethod,
-  type OrchestraMutationOptions,
-  type OrchestraNodeOperations,
-  type OrchestraOAuthTokenProvider,
-  type OrchestraOperationDescriptor,
-  type OrchestraOperationId,
-  type OrchestraProblemDetails,
-  type OrchestraRequestOptions,
-  type OrchestraTelemetryOperations,
-  type OrchestraWriteOptions,
-  parseDPoPNonceChallenge,
-  redactBearerToken,
-  type SignDPoPProofOptions,
-  signDPoPProof,
-  TELEMETRY_OPERATIONS,
-};
 
 export const DEFAULT_ORCHESTRA_TIMEOUT_MS = 8000;
 export const DEFAULT_ORCHESTRA_MAX_BYTES = 1024 * 1024;

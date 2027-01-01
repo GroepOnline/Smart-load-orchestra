@@ -64,19 +64,31 @@ function toPublicJwk(jwk: JsonWebKey, algorithm: DPoPAlgorithm): JsonWebKey {
   return { kty: "OKP", crv: "Ed25519", x: jwk.x, alg: "EdDSA" };
 }
 
-export async function generateDPoPKeyPair(algorithm: DPoPAlgorithm = "ES256"): Promise<DPoPKeyPair> {
+export interface GenerateDPoPKeyPairOptions {
+  extractable?: boolean;
+}
+
+export async function generateDPoPKeyPair(
+  algorithm: DPoPAlgorithm = "ES256",
+  options?: GenerateDPoPKeyPairOptions,
+): Promise<DPoPKeyPair> {
   const subtle = globalThis.crypto.subtle;
+  const extractable = options?.extractable ?? true;
   const genParams =
     algorithm === "ES256"
       ? ({ name: "ECDSA", namedCurve: "P-256" } as EcKeyGenParams)
       : ({ name: "Ed25519" } as AlgorithmIdentifier);
-  const generated = (await subtle.generateKey(genParams, true, ["sign", "verify"])) as CryptoKeyPair;
+  const generated = (await subtle.generateKey(genParams, extractable, ["sign", "verify"])) as CryptoKeyPair;
   const exported = await subtle.exportKey("jwk", generated.publicKey);
   return {
     algorithm,
     privateKey: generated.privateKey,
     publicJwk: toPublicJwk(exported, algorithm),
   };
+}
+
+export async function generateNonExtractableDPoPKeyPair(algorithm: DPoPAlgorithm = "ES256"): Promise<DPoPKeyPair> {
+  return generateDPoPKeyPair(algorithm, { extractable: false });
 }
 
 function parsePkcs8Pem(pem: string): Uint8Array {
