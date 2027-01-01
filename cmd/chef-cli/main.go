@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"os/signal"
 	"regexp"
@@ -19,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/cli/cluster"
 	cliilb "github.com/GroepOnline/Smart-load-orchestra/internal/cli/ilb"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/mcpadapter"
 	pkgauth "github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
@@ -49,6 +49,8 @@ var commands = map[string]commandFunc{
 	"login":               loginCmd,
 	"logout":              logoutCmd,
 	"auth":                authCmd,
+	"context":             cluster.Command(),
+	"doctor":              doctorCmd,
 	"whoami":              whoamiCmd,
 	"apply":               applyCmd,
 	"validate":            validateCmd,
@@ -111,6 +113,13 @@ func main() {
 }
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	ctxOverride, args, err := cluster.ExtractGlobalContextFlag(args)
+	if err != nil {
+		return err
+	}
+	if ctxOverride != "" {
+		defer cluster.SetContextOverride(ctxOverride)()
+	}
 	if len(args) == 0 {
 		usage(stderr)
 		return fmt.Errorf("missing command")
@@ -134,13 +143,15 @@ func usage(w io.Writer) {
 	_, _ = fmt.Fprint(w, `chef-cli — headless control client for the Smart Workload Orchestrator
 
 Usage:
-  chef-cli <command> [arguments]
+  chef-cli [--context <name>] <command> [arguments]
 
 Commands:
   version    Print binary version and build information
   login      Authenticate interactively via OAuth 2.1 PKCE (or --device) and store session in OS keychain
   logout     Revoke interactive OAuth tokens and remove stored keychain session
   auth       Inspect active authentication status (auth status)
+  context    Manage named cluster contexts (list, current, use, set, delete)
+  doctor     Verify active context, RFC 9728 metadata, credentials, whoami, and telemetry reachability
   whoami     Call GET `+whoamiPath+` on the control plane
   apply      PUT a JSON document with ETag preconditions
   validate   Validate a JSON document against a JSON schema
@@ -171,6 +182,8 @@ Commands:
   help       Show this help
 
 Environment:
+  CHEF_CONFIG_FILE         Optional path to contexts.json (default <UserConfigDir>/chef-cli/contexts.json)
+  CHEF_CONTEXT             Optional per-command context name override without mutating current_context
   CHEF_CONTROL_ENDPOINT    Default control plane base URL (--endpoint flag wins)
   CHEF_TELEMETRY_ENDPOINT  Default telemetry plane base URL for overview, events, attempt, logs, artifacts, and dlq (--endpoint overrides CHEF_TELEMETRY_ENDPOINT; falls back to CHEF_CONTROL_ENDPOINT)
   CHEF_AUTH_TOKEN_URL    Optional OAuth POST /oauth/token endpoint (private_key_jwt or client_credentials)
@@ -264,26 +277,12 @@ func cliVersion() string {
 	return "dev"
 }
 
-// resolveEndpoint returns the trimmed control-plane base URL. The endpoint
-// comes from the --endpoint flag or CHEF_CONTROL_ENDPOINT (Class B config);
-// it must be an absolute http(s) URL without embedded credentials.
 func resolveEndpoint(flagValue string) (string, error) {
-	endpoint := flagValue
-	if endpoint == "" {
-		endpoint = os.Getenv(envControlEndpoint)
-	}
-	if endpoint == "" {
-		return "", fmt.Errorf("no control endpoint: pass --endpoint or set %s", envControlEndpoint)
-	}
-	return validateEndpointURL("control", endpoint)
+	return cluster.ResolveControlEndpoint(flagValue, envControlEndpoint)
 }
 
 func validateEndpointURL(kind, raw string) (string, error) {
-	u, err := url.Parse(raw)
-	if err != nil || u.User != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-		return "", fmt.Errorf("invalid %s endpoint: want an absolute http(s) URL without credentials", kind)
-	}
-	return strings.TrimRight(raw, "/"), nil
+	return cluster.ValidateURL(kind, raw)
 }
 
 // apiDo performs one control-plane request through the User-Agent-enforcing
@@ -431,39 +430,61 @@ func writeBody(w io.Writer, body []byte) error {
 	return nil
 }
 
-func mcpCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
-	err := mcpadapter.RunCLIMCP(ctx, mcpadapter.CLIMCPConfig{
-		Args:             args,
-		Stdin:            stdin,
-		Stdout:           stdout,
-		Stderr:           stderr,
+func newRemoteRequestFunc(ctx context.Context, controlEP, telemetryEP string) (mcpadapter.RequestFunc, error) {
+	client, err := httpclient.New("cli", cliVersion())
+	if err != nil {
+		return nil, fmt.Errorf("init http client: %w", err)
+	}
+	ts, err := cliTokenSource(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("init auth token source: %w", err)
+	}
+	return mcpadapter.NewRemoteRequestFunc(mcpadapter.RemoteRequestConfig{
+		Client:            client,
+		TokenSource:       ts,
+		ControlEndpoint:   controlEP,
+		TelemetryEndpoint: telemetryEP,
+		ReadBody:          readBody,
+		WrapTransportErr: func(method, usedToken string, err error) error {
+			return &transportError{
+				msg:   fmt.Sprintf("%s request failed: %s", method, redactCredentialWith(ts, err.Error(), usedToken)),
+				cause: sanitizedTransportCause(err),
+			}
+		},
+	}), nil
+}
+
+func doctorCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	handler := cluster.DoctorCommand(cluster.DoctorDeps{
 		Version:          cliVersion(),
 		ControlEnvName:   envControlEndpoint,
 		TelemetryEnvName: envTelemetryEndpoint,
-		ValidateEndpoint: validateEndpointURL,
-		NewRequestFunc: func(ctx context.Context, controlEP, telemetryEP string) (mcpadapter.RequestFunc, error) {
-			client, err := httpclient.New("cli", cliVersion())
-			if err != nil {
-				return nil, fmt.Errorf("init http client: %w", err)
-			}
-			ts, err := cliTokenSource(ctx)
-			if err != nil {
-				return nil, fmt.Errorf("init auth token source: %w", err)
-			}
-			return mcpadapter.NewRemoteRequestFunc(mcpadapter.RemoteRequestConfig{
-				Client:            client,
-				TokenSource:       ts,
-				ControlEndpoint:   controlEP,
-				TelemetryEndpoint: telemetryEP,
-				ReadBody:          readBody,
-				WrapTransportErr: func(method, usedToken string, err error) error {
-					return &transportError{
-						msg:   fmt.Sprintf("%s request failed: %s", method, redactCredentialWith(ts, err.Error(), usedToken)),
-						cause: sanitizedTransportCause(err),
-					}
-				},
-			}), nil
+		CheckAuth: func(ctx context.Context, issuer, storeMode, credFile string, allowFileStore bool) cluster.AuthStatusSummary {
+			rep := collectAuthStatus(ctx, issuer, storeMode, credFile, allowFileStore)
+			return cluster.AuthStatusSummary{Source: rep.Source, Authenticated: rep.Authenticated, Backend: rep.Backend, Issuer: rep.Issuer, TokenType: rep.TokenType, DPoPEnabled: rep.DPoPEnabled, Error: rep.Error, Hint: rep.Hint}
 		},
+		NewRequestFunc: newRemoteRequestFunc,
+		Redact:         redactCredential,
+	})
+	err := handler(ctx, args, stdin, stdout, stderr)
+	if errors.Is(err, mcpadapter.ErrDoctorFailed) {
+		return &exitCodeError{code: 1, msg: err.Error(), silent: true}
+	}
+	return err
+}
+
+func mcpCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	err := mcpadapter.RunCLIMCP(ctx, mcpadapter.CLIMCPConfig{
+		Args:              args,
+		Stdin:             stdin,
+		Stdout:            stdout,
+		Stderr:            stderr,
+		Version:           cliVersion(),
+		ControlEnvName:    envControlEndpoint,
+		TelemetryEnvName:  envTelemetryEndpoint,
+		ValidateEndpoint:  validateEndpointURL,
+		FallbackEndpoints: cluster.ActiveFallbackEndpoints,
+		NewRequestFunc:    newRemoteRequestFunc,
 	})
 	if errors.Is(err, mcpadapter.ErrDoctorFailed) {
 		return &exitCodeError{code: 1, msg: err.Error(), silent: true}
