@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "cdd423293c0eed194cdf5ca95bbf0e81663d6860",
-  "base_tree_sha": "ed77dc8f2b9126e6e5edc377d41050dd65e96b04",
-  "diff_digest_sha256": "12a44532898c96e3b728495ce68501d8b22e38a234ba10d9ccfb6cadb23478c9",
+  "base_sha": "5af0bd10d311ede89f3736ed72658e9421e3e13d",
+  "base_tree_sha": "d730831f414b172e47f43ff5a4a0aa4ba1d7a7c7",
+  "diff_digest_sha256": "11cfedd880ce4078932ba36bb4deb874157d88fd1fc8ac9643941abc568bf311",
   "checks": [
     "domain-proof",
     "go-build",
@@ -48,7 +48,7 @@
     {
       "path": "cmd/chef-server/plane_builders.go",
       "status": "M",
-      "sha256": "33bd43715cde5af33a2adbc9cfbe3c3c7e927ab00999ea98323b6546c031fa49"
+      "sha256": "dd590444e517b7ba9d56c5c2a5fade9074e0c0594c1c57eee1f96c5fba429af6"
     },
     {
       "path": "cmd/chef-server/telemetry_plane.go",
