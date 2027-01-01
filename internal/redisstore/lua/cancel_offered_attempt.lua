@@ -13,13 +13,14 @@
 -- KEYS[4] = pool budget_actions zset
 -- KEYS[5] = pool cancel_actions zset
 -- KEYS[6] = pool sys:<sid>:offers zset
+-- KEYS[7] = pool sys:<sid>:leases zset
 -- ARGV[1] = now_ms caller-injected deterministic clock
 -- ARGV[2] = attempt_id
 -- ARGV[3] = job_id exact ownership evidence
 -- ARGV[4] = sys_id assigned system for offer index cleanup
 -- Returns the current state after the atomic decision.
 
-if #KEYS ~= 6 or #ARGV ~= 4 then
+if #KEYS ~= 7 or #ARGV ~= 4 then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 local now_ms = tonumber(ARGV[1])
@@ -34,7 +35,8 @@ local base = strip_suffix(KEYS[1], ':ctr')
 if not base or not base:match('^%{[^{}]+%}$') or aid == '' or job_id == '' or sys_id == ''
   or KEYS[2] ~= base .. ':att:' .. aid or KEYS[3] ~= base .. ':leases'
   or KEYS[4] ~= base .. ':budget_actions' or KEYS[5] ~= base .. ':cancel_actions'
-  or KEYS[6] ~= base .. ':sys:' .. sys_id .. ':offers' then
+  or KEYS[6] ~= base .. ':sys:' .. sys_id .. ':offers'
+  or KEYS[7] ~= base .. ':sys:' .. sys_id .. ':leases' then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
@@ -79,4 +81,5 @@ redis.call('ZREM', KEYS[3], aid)
 redis.call('ZADD', KEYS[4], now_ms, aid)
 redis.call('ZREM', KEYS[5], aid)
 redis.call('ZREM', KEYS[6], aid)
+redis.call('ZREM', KEYS[7], aid)
 return 'cancelled'

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -31,6 +32,7 @@ type Store struct {
 	clock           domain.Clock
 	ledgerRetention atomicLedgerRetention
 	push            atomicPushPublisher
+	sysLeasesReady  sync.Map
 
 	budgetActionStore
 }
@@ -184,6 +186,10 @@ func (s *Store) OfferAttempt(ctx context.Context, in OfferAttemptInput, pin Pin)
 	if err != nil {
 		return zero, err
 	}
+	sysLeases, err := PoolSystemLeasesKey(in.PoolID, in.SystemID)
+	if err != nil {
+		return zero, err
+	}
 	now := s.nowMs()
 	leaseExpiresAt := in.AcceptDeadlineMs
 	if leaseExpiresAt == 0 {
@@ -198,7 +204,7 @@ func (s *Store) OfferAttempt(ctx context.Context, in OfferAttemptInput, pin Pin)
 	if in.PolicyRole != "" || in.PolicyDigest != "" || in.PolicyEpoch > 0 {
 		args = append(args, in.PolicyRole, in.PolicyDigest, in.PolicyEpoch)
 	}
-	reply, err := s.pin.Run(ctx, OfferAttempt, []string{ctr, sys, att, leases, offers}, args, pin)
+	reply, err := s.pin.Run(ctx, OfferAttempt, []string{ctr, sys, att, leases, offers, sysLeases}, args, pin)
 	if err != nil {
 		return zero, translate(err)
 	}
@@ -249,8 +255,12 @@ func (s *Store) ClaimAttemptWithRecoveryAt(ctx context.Context, poolID, sysID, a
 	if err != nil {
 		return 0, 0, err
 	}
+	sysLeases, err := PoolSystemLeasesKey(poolID, sysID)
+	if err != nil {
+		return 0, 0, err
+	}
 	reply, err := s.pin.Run(ctx, ClaimAttempt,
-		[]string{ctr, sys, att, leases, actions, offers},
+		[]string{ctr, sys, att, leases, actions, offers, sysLeases},
 		[]any{s.nowMs(), leaseExpiresAt, sysID, attemptID, claimRequest},
 		pin)
 	if err != nil {
@@ -280,8 +290,12 @@ func (s *Store) RenewLeaseAt(ctx context.Context, poolID, sysID, attemptID strin
 	if err != nil {
 		return 0, err
 	}
+	sysLeases, err := PoolSystemLeasesKey(poolID, sysID)
+	if err != nil {
+		return 0, err
+	}
 	reply, err := s.pin.Run(ctx, RenewLease,
-		[]string{sys, att, leases, actions},
+		[]string{sys, att, leases, actions, sysLeases},
 		[]any{s.nowMs(), leaseExpiresAt, fence, sysID, attemptID},
 		pin)
 	if err != nil {

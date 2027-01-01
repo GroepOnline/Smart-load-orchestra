@@ -171,6 +171,10 @@ func TestCompleteAttemptRejectsInvalidOrOversizedCacheTelemetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	sysLeases, err := PoolSystemLeasesKey("p1", "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	for _, tc := range cases {
 		t.Run("store_"+tc.name, func(t *testing.T) {
@@ -181,7 +185,7 @@ func TestCompleteAttemptRejectsInvalidOrOversizedCacheTelemetry(t *testing.T) {
 		})
 		t.Run("script_"+tc.name, func(t *testing.T) {
 			_, err := env.store.pin.Run(ctx, CompleteAttempt,
-				[]string{ctr, att, leases, sys, actions, cancelActions},
+				[]string{ctr, att, leases, sys, actions, cancelActions, sysLeases},
 				[]any{env.store.nowMs(), fence, "s1", "a_bad_tel", string(OutcomeSucceeded), "0", 1, string(domain.OutcomeClassPassed), "", "", "", "", "", tc.raw},
 				Pin{})
 			if err == nil || !strings.Contains(err.Error(), "ERR_BAD_CACHE_TELEMETRY") {

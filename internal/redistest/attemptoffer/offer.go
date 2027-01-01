@@ -35,7 +35,7 @@ func atoi(s string) int64 {
 // Parse validates and decodes offer_attempt keys and arguments.
 // Returns an empty error code on success or the Lua error string on failure.
 func Parse(keys, args []string) (Input, string) {
-	if len(keys) != 5 || len(args) < 13 {
+	if len(keys) != 6 || len(args) < 13 {
 		return Input{}, "ERR_BAD_INPUT"
 	}
 	capCount, err := strconv.Atoi(args[11])
@@ -75,7 +75,8 @@ func ValidShape(keys, args []string, in Input, capCount int) bool {
 		return false
 	}
 	return keys[1] == base+":sys:"+in.SysID && keys[2] == base+":att:"+in.AID &&
-		keys[3] == base+":leases" && keys[4] == base+":sys:"+in.SysID+":offers"
+		keys[3] == base+":leases" && keys[4] == base+":sys:"+in.SysID+":offers" &&
+		keys[5] == base+":sys:"+in.SysID+":leases"
 }
 
 // CheckEligibility verifies system status, handoff mode, isolation, capabilities, and capacity.

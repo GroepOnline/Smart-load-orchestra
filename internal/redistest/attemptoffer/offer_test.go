@@ -9,6 +9,7 @@ func validOfferKeys() []string {
 		"{pool-1}:att:att-1",
 		"{pool-1}:leases",
 		"{pool-1}:sys:sys-1:offers",
+		"{pool-1}:sys:sys-1:leases",
 	}
 }
 
@@ -25,10 +26,10 @@ func validOfferArgs(capCount string, caps ...string) []string {
 func TestParseCapCountBoundsAndPolicyMeta(t *testing.T) {
 	keys := validOfferKeys()
 
-	if _, code := Parse(keys[:4], validOfferArgs("0")); code != "ERR_BAD_INPUT" {
+	if _, code := Parse(keys[:5], validOfferArgs("0")); code != "ERR_BAD_INPUT" {
 		t.Fatalf("short keys = %q, want ERR_BAD_INPUT", code)
 	}
-	if _, code := Parse([]string{"badkey", "a", "b", "c", "d"}, validOfferArgs("0")); code != "ERR_BAD_INPUT" {
+	if _, code := Parse([]string{"badkey", "a", "b", "c", "d", "e"}, validOfferArgs("0")); code != "ERR_BAD_INPUT" {
 		t.Fatalf("bad pool key = %q, want ERR_BAD_INPUT", code)
 	}
 
@@ -77,7 +78,7 @@ func TestParseCapCountBoundsAndPolicyMeta(t *testing.T) {
 }
 
 func TestParseCapCountRegressionFixtures(t *testing.T) {
-	keys := []string{"{p}:ctr", "{p}:sys:s", "{p}:att:a", "{p}:leases", "{p}:sys:s:offers"}
+	keys := []string{"{p}:ctr", "{p}:sys:s", "{p}:att:a", "{p}:leases", "{p}:sys:s:offers", "{p}:sys:s:leases"}
 	makeArgs := func(count string, caps []string, policy ...string) []string {
 		args := []string{"1", "2", "s", "a", "j", "kind", "iso", "1", "1", "1", "0", count}
 		args = append(args, caps...)
