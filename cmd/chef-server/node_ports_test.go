@@ -563,3 +563,32 @@ func TestBuildTelemetryArtifactPresigner(t *testing.T) {
 		t.Fatalf("StorageKey=%q, want %q", putRes.StorageKey, wantKey)
 	}
 }
+
+func TestBuildNodeBrokerAndPresignerReturnsErrorWhenBrokerDisabledAndPresignerInvalid(t *testing.T) {
+	cfg, err := loadControlPlaneFile("../../configs/control-plane.json")
+	if err != nil {
+		t.Fatalf("loadControlPlaneFile: %v", err)
+	}
+	for _, k := range []string{
+		"CHEF_GITHUB_API_BASE_URL",
+		"CHEF_SECRET_FILE_ROOT",
+		"CHEF_VAULT_ADDR",
+		"CHEF_KMS_ENVELOPE_MASTER_KEY",
+		"CHEF_CREDENTIAL_LEDGER_KEY",
+		"CHEF_CREDENTIAL_LEDGER_KEY_FILE",
+		"CHEF_CREDENTIAL_LEDGER_KEY_REF",
+	} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("CHEF_STORAGE_ENDPOINT", "http://127.0.0.1:9000")
+	cfg.Node.StorageSTSTimeoutMS = 5000
+	contract := offlineContract{RunningLeaseTTLMS: 5000}
+
+	broker, presigner, resolver, err := buildNodeBrokerAndPresigner(cfg, contract, nil, redisstore.Pin{})
+	if err == nil {
+		t.Fatal("expected storage presigner configuration error when broker is disabled")
+	}
+	if broker != nil || presigner != nil || resolver != nil {
+		t.Fatalf("expected nil outputs on error, got (%v, %v, %v)", broker, presigner, resolver)
+	}
+}

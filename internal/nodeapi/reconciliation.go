@@ -10,6 +10,7 @@ import (
 	"maps"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi/cachepresign"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
@@ -115,10 +116,12 @@ func (s *reconciliationService) reconcileCanonicalAttempt(ctx context.Context, a
 }
 
 func sameTerminalAttemptEvidence(canonical domain.Attempt, att Attempt) bool {
+	sameCache := (canonical.CacheTelemetry == nil && att.CacheTelemetry == nil) ||
+		(canonical.CacheTelemetry != nil && att.CacheTelemetry != nil && *canonical.CacheTelemetry == *att.CacheTelemetry)
 	return canonical.State == att.State && sameOutcomeClass(canonical.OutcomeClass, att.OutcomeClass) &&
 		sameInt64Ptr(canonical.MeasuredUsage, att.MeasuredUsage) && sameInt64Ptr(canonical.MeasuredDurationMS, att.MeasuredDurationMS) &&
 		sameBoolPtr(canonical.LogComplete, att.LogComplete) && sameStringPtr(canonical.ExecutorDigest, att.ExecutorDigest) &&
-		maps.Equal(canonical.Outputs, att.Outputs)
+		maps.Equal(canonical.Outputs, att.Outputs) && sameCache
 }
 
 func clonePtr[T any](p *T) *T {
@@ -134,6 +137,10 @@ func copyTerminalAttemptEvidence(canonical *domain.Attempt, att Attempt) {
 	canonical.MeasuredDurationMS, canonical.LogComplete, canonical.ExecutorDigest = clonePtr(att.MeasuredDurationMS), clonePtr(att.LogComplete), clonePtr(att.ExecutorDigest)
 	if len(att.Outputs) > 0 {
 		canonical.Outputs = maps.Clone(att.Outputs)
+	}
+	if att.CacheTelemetry != nil {
+		ct := *att.CacheTelemetry
+		canonical.CacheTelemetry = &ct
 	}
 }
 
@@ -400,27 +407,6 @@ func (s *reconciliationService) emitPreemptionRequeued(ctx context.Context, job 
 	_ = s.svc.deps.Outbox.Append(ctx, ev)
 }
 
-func (s *reconciliationService) wakeBufferedSchedulesForJob(ctx context.Context, jobID string) {
-	waker, ok := s.svc.deps.Entities.(scheduleBufferedWaitWaker)
-	if !ok {
-		return
-	}
-	if _, err := waker.WakeSchedulesForJob(ctx, jobID); err != nil && s.svc.cfg.Logger != nil {
-		s.svc.cfg.Logger.WarnContext(ctx, "nodeapi: wake buffered schedules deferred", "job_id", jobID, "error", err)
-	}
-}
-
-func nodeJobAdmissionClass(state domain.JobState) string {
-	switch state {
-	case domain.JobQueued, domain.JobRetryWait:
-		return "queued"
-	case domain.JobDispatching, domain.JobRunning, domain.JobReconciling:
-		return "active"
-	default:
-		return "none"
-	}
-}
-
 func (s *reconciliationService) shardFor(key string) int64 {
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(key))
@@ -441,6 +427,9 @@ func (s *reconciliationService) emitAttemptCompleted(ctx context.Context, att At
 	}
 	if att.ExecutorDigest != nil {
 		data["executor_digest"] = *att.ExecutorDigest
+	}
+	if att.CacheTelemetry != nil {
+		data["cache_telemetry"] = cachepresign.CacheTelemetryEventMap(att.CacheTelemetry)
 	}
 	event := domain.Event{
 		ID: domain.DeterministicEntityID(domain.KindEvent, "node-attempt-completed-v1", att.ID), SchemaVersion: domain.SchemaV1,

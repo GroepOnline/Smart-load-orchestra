@@ -277,6 +277,7 @@ type Dependencies struct {
 	Idempotency        *redisstore.IdempotencyStore
 	Tickets            wsticket.Store
 	Presigner          ArtifactPresigner
+	CachePresigner     CachePresigner
 	ArtifactVerifier   ArtifactVerifier
 	DownloadPresigner  telemetryapi.ArtifactDownloadPresigner
 	Credentials        DynamicCredentialBroker
@@ -427,6 +428,7 @@ type AttemptJob struct {
 	CancelRequested       bool                       `json:"cancel_requested,omitempty"`
 	Resources             *domain.Resources          `json:"resources,omitempty"`
 	CachePolicy           string                     `json:"cache_policy,omitempty"`
+	Cache                 *AttemptCacheConfig        `json:"cache,omitempty"`
 	IsolationSpec         map[string]any             `json:"isolation_spec,omitempty"`
 	RunnerImageMaxAgeDays int64                      `json:"runner_image_max_age_days,omitempty"`
 	DependsOn             []domain.JobDependency     `json:"depends_on,omitempty"`
@@ -448,27 +450,28 @@ type attemptState struct {
 
 type Attempt struct {
 	attemptState
-	ID                 string               `json:"id"`
-	JobID              string               `json:"job_id"`
-	SystemID           string               `json:"system_id"`
-	PoolID             string               `json:"-"`
-	FenceToken         int64                `json:"fence_token"`
-	LeaseExpiresAtMs   int64                `json:"lease_expires_at_ms"`
-	CancelRequested    *bool                `json:"cancel_requested,omitempty"`
-	HandoffMode        domain.HandoffMode   `json:"handoff_mode"`
-	IsolationClass     string               `json:"isolation_class"`
-	EstimatedUnits     int64                `json:"estimated_units"`
-	MeasuredUsage      *int64               `json:"measured_usage,omitempty"`
-	MeasuredDurationMS *int64               `json:"measured_duration_ms,omitempty"`
-	LogComplete        *bool                `json:"log_complete,omitempty"`
-	ExecutorDigest     *string              `json:"executor_digest,omitempty"`
-	State              domain.AttemptState  `json:"state"`
-	OutcomeClass       *domain.OutcomeClass `json:"outcome_class,omitempty"`
-	Outputs            map[string]string    `json:"outputs,omitempty"`
-	Revision           int64                `json:"revision"`
-	CreatedAt          time.Time            `json:"created_at"`
-	UpdatedAt          time.Time            `json:"updated_at"`
-	SchemaVersion      string               `json:"schema_version"`
+	ID                 string                        `json:"id"`
+	JobID              string                        `json:"job_id"`
+	SystemID           string                        `json:"system_id"`
+	PoolID             string                        `json:"-"`
+	FenceToken         int64                         `json:"fence_token"`
+	LeaseExpiresAtMs   int64                         `json:"lease_expires_at_ms"`
+	CancelRequested    *bool                         `json:"cancel_requested,omitempty"`
+	HandoffMode        domain.HandoffMode            `json:"handoff_mode"`
+	IsolationClass     string                        `json:"isolation_class"`
+	EstimatedUnits     int64                         `json:"estimated_units"`
+	MeasuredUsage      *int64                        `json:"measured_usage,omitempty"`
+	MeasuredDurationMS *int64                        `json:"measured_duration_ms,omitempty"`
+	LogComplete        *bool                         `json:"log_complete,omitempty"`
+	ExecutorDigest     *string                       `json:"executor_digest,omitempty"`
+	CacheTelemetry     *domain.AttemptCacheTelemetry `json:"cache_telemetry,omitempty"`
+	State              domain.AttemptState           `json:"state"`
+	OutcomeClass       *domain.OutcomeClass          `json:"outcome_class,omitempty"`
+	Outputs            map[string]string             `json:"outputs,omitempty"`
+	Revision           int64                         `json:"revision"`
+	CreatedAt          time.Time                     `json:"created_at"`
+	UpdatedAt          time.Time                     `json:"updated_at"`
+	SchemaVersion      string                        `json:"schema_version"`
 }
 
 func (s *Service) ChannelPollInterval() time.Duration { return s.cfg.ChannelPollInterval }
