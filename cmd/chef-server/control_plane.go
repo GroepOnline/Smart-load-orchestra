@@ -154,6 +154,7 @@ type controlPlaneFile struct {
 		DPoPReplayTimeoutMS        int64    `json:"dpop_replay_timeout_ms"`
 		DPoPPublicBaseURL          string   `json:"dpop_public_base_url,omitempty"`
 		DPoPTrustProxyHeaders      bool     `json:"dpop_trust_proxy_headers,omitempty"`
+		DPoPTrustedProxyCIDRs      []string `json:"dpop_trusted_proxy_cidrs,omitempty"`
 		RevocationSyncIntervalMS   int64    `json:"revocation_sync_interval_ms"`
 		RevocationStaleThresholdMS int64    `json:"revocation_stale_threshold_ms"`
 		RevocationStoreTimeoutMS   int64    `json:"revocation_store_timeout_ms"`

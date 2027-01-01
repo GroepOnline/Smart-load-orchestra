@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"math/big"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -26,19 +27,25 @@ type DPoPVerifierConfig struct {
 	ReplayStore       ReplayStore
 	PublicBaseURL     string
 	TrustProxyHeaders bool
+	TrustedProxyCIDRs []string
 	Now               func() time.Time
 }
 
 // DPoPVerifier verifies RFC 9449 DPoP proofs (ES256 and EdDSA only) using only stdlib crypto.
 type DPoPVerifier struct {
-	cfg        DPoPVerifierConfig
-	publicBase *url.URL
+	cfg            DPoPVerifierConfig
+	publicBase     *url.URL
+	trustedProxies []netip.Prefix
 }
 
 // NewDPoPVerifier validates cfg and returns a DPoPVerifier.
 func NewDPoPVerifier(cfg DPoPVerifierConfig) (*DPoPVerifier, error) {
 	if cfg.ClockSkew <= 0 {
 		cfg.ClockSkew = 60 * time.Second
+	}
+	trustedProxies, err := parseTrustedProxyCIDRs(cfg.TrustedProxyCIDRs, cfg.TrustProxyHeaders)
+	if err != nil {
+		return nil, err
 	}
 	var publicBase *url.URL
 	if trimmed := strings.TrimSpace(cfg.PublicBaseURL); trimmed != "" {
@@ -55,7 +62,11 @@ func NewDPoPVerifier(cfg DPoPVerifierConfig) (*DPoPVerifier, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now //nolint:forbidigo // fallback default clock when caller omits cfg.Now
 	}
-	return &DPoPVerifier{cfg: cfg, publicBase: publicBase}, nil
+	return &DPoPVerifier{
+		cfg:            cfg,
+		publicBase:     publicBase,
+		trustedProxies: trustedProxies,
+	}, nil
 }
 
 // VerifyProof validates a DPoP proof JWT against r, accessToken (ath), expectedJKT (cnf.jkt),
@@ -93,7 +104,7 @@ func (v *DPoPVerifier) VerifyProof(r *http.Request, proof, accessToken, expected
 	if v.cfg.ReplayStore == nil {
 		return nil
 	}
-	return checkReplayOutcome(r.Context(), v.cfg.ReplayStore, jti, thumbprint, v.cfg.ClockSkew+time.Second)
+	return checkReplayOutcome(r.Context(), v.cfg.ReplayStore, jti, thumbprint, 2*v.cfg.ClockSkew+time.Second)
 }
 
 func checkReplayOutcome(ctx context.Context, store ReplayStore, jti, thumbprint string, ttl time.Duration) error {
@@ -191,7 +202,7 @@ func parseECPublicJWK(raw map[string]any) (crypto.PublicKey, error) {
 	}
 	x := new(big.Int).SetBytes(xb)
 	y := new(big.Int).SetBytes(yb)
-	return &ecdsa.PublicKey{Curve: elliptic.P256(), X: x, Y: y}, nil //nolint:staticcheck // SA1019: auth-go targets go 1.24.3; ecdsa.ParseUncompressedPublicKey requires go 1.25+
+	return &ecdsa.PublicKey{Curve: elliptic.P256(), X: x, Y: y}, nil
 }
 
 func parseEd25519PublicJWK(raw map[string]any) (crypto.PublicKey, error) {
@@ -297,7 +308,7 @@ func (v *DPoPVerifier) canonicalRequestHTU(r *http.Request) (string, error) {
 	if v.publicBase != nil {
 		return canonicalPublicBaseHTU(v.publicBase, reqPath)
 	}
-	scheme, host := resolveRequestSchemeAndHost(r, v.cfg.TrustProxyHeaders)
+	scheme, host := resolveRequestSchemeAndHost(r, v.cfg.TrustProxyHeaders, v.trustedProxies)
 	if host == "" {
 		return "", errors.New("request host is empty")
 	}
@@ -316,32 +327,37 @@ func canonicalPublicBaseHTU(base *url.URL, reqPath string) (string, error) {
 	return NormalizeHTU(base.Scheme + "://" + base.Host + path)
 }
 
-func resolveRequestSchemeAndHost(r *http.Request, trustProxy bool) (string, string) {
+func resolveRequestSchemeAndHost(r *http.Request, trustProxy bool, trustedProxies []netip.Prefix) (string, string) {
+	trusted := trustProxy && isTrustedProxyRemoteAddr(r.RemoteAddr, trustedProxies)
+
 	scheme := "http"
-	if r.URL != nil && (strings.EqualFold(r.URL.Scheme, "http") || strings.EqualFold(r.URL.Scheme, "https")) {
-		scheme = strings.ToLower(r.URL.Scheme)
-	} else if r.TLS != nil {
+	if r.TLS != nil {
 		scheme = "https"
+	} else {
+		if r.URL != nil && (strings.EqualFold(r.URL.Scheme, "http") || strings.EqualFold(r.URL.Scheme, "https")) {
+			scheme = strings.ToLower(r.URL.Scheme)
+		}
+		if trusted {
+			if tok, ok := rightmostHeaderToken(r.Header.Values("X-Forwarded-Proto")); ok {
+				switch strings.ToLower(tok) {
+				case "http", "https":
+					scheme = strings.ToLower(tok)
+				}
+			}
+		}
 	}
+
+	if trusted {
+		if tok, ok := rightmostHeaderToken(r.Header.Values("X-Forwarded-Host")); ok {
+			if normalized, valid := normalizeForwardedHost(scheme, tok); valid {
+				return scheme, normalized
+			}
+		}
+	}
+
 	host := strings.TrimSpace(r.Host)
 	if host == "" && r.URL != nil {
 		host = strings.TrimSpace(r.URL.Host)
 	}
-	if trustProxy {
-		if proto := firstForwarded(r.Header.Get("X-Forwarded-Proto")); proto == "http" || proto == "https" {
-			scheme = proto
-		}
-		if fwdHost := firstForwarded(r.Header.Get("X-Forwarded-Host")); fwdHost != "" {
-			host = fwdHost
-		}
-	}
 	return scheme, host
-}
-
-func firstForwarded(raw string) string {
-	if raw == "" {
-		return ""
-	}
-	first, _, _ := strings.Cut(raw, ",")
-	return strings.ToLower(strings.TrimSpace(first))
 }
