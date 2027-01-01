@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "86ea16dc624498e7cff9cc937546f9fe4dedd964",
-  "base_tree_sha": "a15b5b73fa3af3d877bacc7ab51dc7f5adf49280",
-  "diff_digest_sha256": "ca7b921feb2772876a7772dbc1fab3cc6ff1de8c850f6ed76a0ed37b714315e6",
+  "base_sha": "1f3aff2f52ec53920610d6257168447ac6545f66",
+  "base_tree_sha": "4b16d5e46cca01318ffea3502e4bf92797833e20",
+  "diff_digest_sha256": "ed015dcd3cfc35c6153e38869f637daf66152f47854eae9828cec7f3fc2134be",
   "checks": [
     "domain-proof",
     "go-build",
@@ -16,7 +16,6 @@
     "govulncheck",
     "ilb-autoresearch",
     "secret-hygiene",
-    "verify-cluster",
     "verify-lint",
     "verify-openapi",
     "verify-ts-sdk",
@@ -26,7 +25,7 @@
     {
       "path": "AGENTS.md",
       "status": "M",
-      "sha256": "e5432ee58428fd903b2ea372acf2d882f8fc24856f083fb517790f0883afb249"
+      "sha256": "227c368e08bd99268be80c2a43b327bf14516d285df03f6338b684ec25af613e"
     },
     {
       "path": "tools/cmd/slo-tool/verify_gate_parity_contract_test.go",
@@ -36,7 +35,7 @@
     {
       "path": "tools/internal/verifygate/checks.go",
       "status": "M",
-      "sha256": "2b85cac0248a83c8bfd63960306e5b5cc625f136be70078b3abc1df801c5f460"
+      "sha256": "ce2beeefa43008aa027cb265b43058769169efbcef76d18a952f31e9bf754016"
     },
     {
       "path": "tools/internal/verifygate/domain_proof.go",
@@ -56,7 +55,7 @@
     {
       "path": "tools/internal/verifygate/gate.go",
       "status": "M",
-      "sha256": "ad5bed4d54803efddadac5244f1e6f0b65ee27793bb5a4edb35b511f669e775b"
+      "sha256": "ccdc17bb5fb21cbfc0c1971c9f252d1222bd5bbfe91cb0aa6b290b81fad74452"
     },
     {
       "path": "tools/internal/verifygate/parity_review_test.go",
