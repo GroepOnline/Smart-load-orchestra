@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "70859592bba910c1789838a4acf080d96f6ad9d4",
-  "base_tree_sha": "ad76a6f6be912a7d29c33b7cb78c11017360add5",
-  "diff_digest_sha256": "f36c3ce9afaf7ef9b213447b0f8132de330291466ec1fda7a2e51c9ffe5a1457",
+  "base_sha": "053e90f346147aff8e54703717c85335ea5ccbf9",
+  "base_tree_sha": "598dc6b0d8ca050063789b0e4ab976efc0791778",
+  "diff_digest_sha256": "c4058bd4efd2374bf7107f5d17c630c39dcd6d0b3705f1644a50580434f040f9",
   "checks": [
     "verify-gate"
   ],
@@ -60,7 +60,7 @@
     {
       "path": "configs/valkey-acl.json",
       "status": "M",
-      "sha256": "1613d786e41ebfecffce9ade22e66685eaf2f31f243ee6682356e26bdfdb6c87"
+      "sha256": "6206ce4dfd9c9bea1dea7cb6973603b1fb543868fccc99627d7e2ef5b7addafd"
     },
     {
       "path": "internal/bootstrap/valkey/acl_ilb_test.go",
@@ -165,7 +165,7 @@
     {
       "path": "internal/control/types.go",
       "status": "M",
-      "sha256": "91dff4c0e6ee8095782cbc2abbfac1ef967343eba88d12601a6caab22db49d2e"
+      "sha256": "b9f7f77cc3b340159b72a9ae6c2d81ab106d241a77ab9a56b466cc7052cc82e7"
     },
     {
       "path": "internal/httpapi/control/server.gen.go",
@@ -275,12 +275,12 @@
     {
       "path": "internal/redisstore/lua/offer_attempt.lua",
       "status": "M",
-      "sha256": "3a16ed070434c6c0129654f228d252648f5602ec0e7abbb63a35d30db3350ae7"
+      "sha256": "f3b281d7486bc0008b7cb2bac2276381c8d5b8cb481569accff0606c9a54eaa4"
     },
     {
       "path": "internal/redisstore/store.go",
       "status": "M",
-      "sha256": "8cc07fde2659098c1e45b4f931f4f02e0f76d1b66cffae2c0a663b8b9e6526ae"
+      "sha256": "666af5dc1f04d7421427b02159435adb9e408be499398303f2e9ec7116f3568f"
     },
     {
       "path": "internal/redistest/attemptoffer/doc.go",
@@ -290,17 +290,17 @@
     {
       "path": "internal/redistest/attemptoffer/offer.go",
       "status": "A",
-      "sha256": "e44c05ced11e00ba9e6548a35faf0b3b39bd4465668275d78626bf8bcb771d0a"
+      "sha256": "fc19fc3614887b7a2d436696063222ba5337deb33f3380cd8bca2c8527246cc2"
     },
     {
       "path": "internal/redistest/attemptoffer/offer_test.go",
       "status": "A",
-      "sha256": "87fe3c6f11d055dffab85b129a25cde1299a38a08d30db4a52eb1c79c6ee52a6"
+      "sha256": "019e1071732f184614d64376150faed3ff1455580a14fcf2fbd9ae819a862356"
     },
     {
       "path": "internal/redistest/mirrors_core_attempt.go",
       "status": "M",
-      "sha256": "f0dc1ba214d7c7fa960aad9d72efeaea9278fddf3bceb2271be21e1a53042cf4"
+      "sha256": "0e3e7bf4292e54e819e6d8c07a99c8ac2efa32001336fd89393e4a8b0c10732a"
     },
     {
       "path": "internal/workerlease/coordinator.go",
@@ -340,7 +340,7 @@
     {
       "path": "tools/check-file-budgets/baseline.json",
       "status": "M",
-      "sha256": "b5ef4991bafd9f9d9081abf9714202fde94bf07a47604f2420a83077cc4c1d7c"
+      "sha256": "961a601ebc7e5e9d443b9b3e662cca5b34536f49a83a0078c49462ff0cf4bbb1"
     }
   ],
   "proof_artifacts": [
