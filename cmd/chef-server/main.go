@@ -82,17 +82,9 @@ func run(ctx context.Context, args []string) (runErr error) {
 	}
 	defer listeners.Close()
 
-	bootstrapWrite, err := bootstrapWriteEnabled(*bootstrapWriteFlag)
+	bootstrapWrite, mobileUI, bootstrapDir, err := resolveBootstrapAndUIOptions(*bootstrapWriteFlag, *mobileUIFlag, *configDirFlag)
 	if err != nil {
 		return err
-	}
-	mobileUI, err := mobileui.Enabled(*mobileUIFlag)
-	if err != nil {
-		return err
-	}
-	bootstrapDir := envOr(*configDirFlag, "CHEF_BOOTSTRAP_CONFIG_DIR")
-	if bootstrapDir == "" {
-		bootstrapDir = "configs/bootstrap"
 	}
 	handlers, err := buildPlaneHandlersWithBootstrap(ctx, planeList, controlConfigPath, envOr(*schemaDirFlag, "CHEF_SCHEMA_DIR"), valkeyClient.DurabilityPin(), logger, controlPlaneBootstrapOptions{write: bootstrapWrite, dir: bootstrapDir, contract: contract}, contract)
 	if err != nil {
@@ -129,6 +121,22 @@ func run(ctx context.Context, args []string) (runErr error) {
 		metricsLn:    listeners.metrics,
 		mobileUI:     mobileUI,
 	})
+}
+
+func resolveBootstrapAndUIOptions(bootstrapWriteFlag, mobileUIFlag bool, configDirFlag string) (bool, bool, string, error) {
+	bootstrapWrite, err := bootstrapWriteEnabled(bootstrapWriteFlag)
+	if err != nil {
+		return false, false, "", err
+	}
+	mobileUI, err := mobileui.Enabled(mobileUIFlag)
+	if err != nil {
+		return false, false, "", err
+	}
+	bootstrapDir := envOr(configDirFlag, "CHEF_BOOTSTRAP_CONFIG_DIR")
+	if bootstrapDir == "" {
+		bootstrapDir = "configs/bootstrap"
+	}
+	return bootstrapWrite, mobileUI, bootstrapDir, nil
 }
 
 func bootstrapWriteEnabled(flagValue bool) (bool, error) {

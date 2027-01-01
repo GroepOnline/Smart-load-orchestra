@@ -112,7 +112,7 @@ func serveEmbeddedFile(w http.ResponseWriter, r *http.Request, assets fs.FS, nam
 	if r.Method == http.MethodHead {
 		return
 	}
-	_, _ = w.Write(data)
+	_, _ = w.Write(data) //nolint:gosec // G705: serves static bytes from compiled embed.FS with explicit Content-Type and CSP
 }
 
 func setSecurityHeaders(h http.Header, name string) {
