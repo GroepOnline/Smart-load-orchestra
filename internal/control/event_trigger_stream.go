@@ -1,194 +1,66 @@
 package control
 
-import (
-	"context"
-	"errors"
-	"log/slog"
-	"strconv"
+import "github.com/GroepOnline/Smart-load-orchestra/internal/control/triggers"
 
-	"github.com/redis/go-redis/v9"
+// TriggerEvalResult summarizes the outcome of evaluating EventTrigger rules.
+type TriggerEvalResult = triggers.TriggerEvalResult
 
-	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/streamworker"
+// InternalEventEvalOutcome captures the evaluation result for one event in a batch.
+type InternalEventEvalOutcome = triggers.InternalEventEvalOutcome
+
+// EventTriggerBootstrapPolicy controls the starting offset when initializing a
+// missing Valkey Streams consumer group on "{ev:<shard>}:stream".
+type EventTriggerBootstrapPolicy = triggers.EventTriggerBootstrapPolicy
+
+const (
+	// EventTriggerBootstrapTail starts new consumer groups at "$" (stream tail).
+	EventTriggerBootstrapTail = triggers.EventTriggerBootstrapTail
+	// EventTriggerBootstrapBoundedReplay starts new consumer groups at
+	// (now - bootstrap_replay_window_ms).
+	EventTriggerBootstrapBoundedReplay = triggers.EventTriggerBootstrapBoundedReplay
+
+	// TriggerEvalErrorMalformedPayload marks stream entries with missing or invalid JSON payloads.
+	TriggerEvalErrorMalformedPayload = triggers.TriggerEvalErrorMalformedPayload
+	// TriggerEvalErrorEvalFailed marks EvaluateInternalEvent failures.
+	TriggerEvalErrorEvalFailed = triggers.TriggerEvalErrorEvalFailed
+	// TriggerEvalErrorBatchPrefetch marks transient batch job prefetch failures.
+	TriggerEvalErrorBatchPrefetch = triggers.TriggerEvalErrorBatchPrefetch
+	// TriggerEvalErrorMaxDeliveryExceeded marks entries reclaimed past MaxDeliveryAttempts.
+	TriggerEvalErrorMaxDeliveryExceeded = triggers.TriggerEvalErrorMaxDeliveryExceeded
 )
 
+// EventTriggerStreamFileConfig is the Class-C JSON configuration block for the
+// internal event trigger stream consumer.
+type EventTriggerStreamFileConfig = triggers.EventTriggerStreamFileConfig
+
+// EventTriggerStreamConfig configures EventTriggerStreamConsumer.
+type EventTriggerStreamConfig = triggers.EventTriggerStreamConfig
+
 // EventTriggerOutbox is the subset of redisstore.OutboxStore required by
-// EventTriggerStreamConsumer to bridge outbox shards and dead-letter poison
-// entries under WAITAOF durability.
-type EventTriggerOutbox interface {
-	Pending(ctx context.Context, shard int64, afterID string, limit int) ([]domain.Event, error)
-	BridgeToStream(ctx context.Context, shard int, events []domain.Event, streamMaxLen int64) (int64, error)
-	DeadLetterTriggerEvent(ctx context.Context, shard int, group, messageID string, dlqMaxLen int64, eventID, eventType, payload, reason string, deliveryCount int64) (string, error)
-}
+// EventTriggerStreamConsumer.
+type EventTriggerOutbox = triggers.EventTriggerOutbox
 
 // InternalEventBatchEvaluator evaluates a batch of internal domain events
-// against persisted EventTrigger rules. *Service implements it.
-type InternalEventBatchEvaluator interface {
-	EvaluateInternalEventsBatch(ctx context.Context, events []domain.Event) ([]InternalEventEvalOutcome, error)
-}
+// against persisted EventTrigger rules.
+type InternalEventBatchEvaluator = triggers.InternalEventBatchEvaluator
 
-// EventTriggerStreamDeps wires Valkey stores, evaluator, clock, logger, and
-// metrics into EventTriggerStreamConsumer.
-type EventTriggerStreamDeps struct {
-	Slots      redisstore.SlotClientProvider
-	Outbox     EventTriggerOutbox
-	Evaluator  InternalEventBatchEvaluator
-	Clock      domain.Clock
-	Logger     *slog.Logger
-	Metrics    *EventTriggerStreamMetrics
-	BeforePass func() error
-}
+// EventTriggerStreamDeps wires dependencies into EventTriggerStreamConsumer.
+type EventTriggerStreamDeps = triggers.EventTriggerStreamDeps
 
-func (d EventTriggerStreamDeps) validate() error {
-	switch {
-	case d.Slots == nil:
-		return errors.New("control: nil slot client provider for event trigger stream consumer")
-	case d.Outbox == nil:
-		return errors.New("control: nil outbox store for event trigger stream consumer")
-	case d.Evaluator == nil:
-		return errors.New("control: nil evaluator for event trigger stream consumer")
-	case d.Clock == nil:
-		return errors.New("control: nil clock for event trigger stream consumer")
-	default:
-		return nil
-	}
-}
+// EventTriggerStreamConsumer bridges outbox shards into Valkey Streams and
+// evaluates internal event triggers.
+type EventTriggerStreamConsumer = triggers.EventTriggerStreamConsumer
 
-// EventTriggerStreamConsumer bridges outbox shards into "{ev:<shard>}:stream",
-// consumes entries through a dedicated Valkey Streams consumer group, reclaims
-// idle pending entries via XAUTOCLAIM, and dead-letters poison entries into
-// same-slot "{ev:<shard>}:trigger_dlq" streams.
-type EventTriggerStreamConsumer struct {
-	cfg     EventTriggerStreamConfig
-	deps    EventTriggerStreamDeps
-	engine  *streamworker.Engine
-	shards  []int
-	logger  *slog.Logger
-	metrics *EventTriggerStreamMetrics
-}
+// EventTriggerStreamMetrics tracks internal event trigger stream counters and
+// renders Prometheus metrics.
+type EventTriggerStreamMetrics = triggers.EventTriggerStreamMetrics
 
 // NewEventTriggerStreamConsumer validates cfg and deps and returns a ready consumer.
 func NewEventTriggerStreamConsumer(cfg EventTriggerStreamConfig, deps EventTriggerStreamDeps) (*EventTriggerStreamConsumer, error) {
-	if err := cfg.Validate(); err != nil {
-		return nil, err
-	}
-	if err := deps.validate(); err != nil {
-		return nil, err
-	}
-	logger := deps.Logger
-	if logger == nil {
-		logger = slog.Default()
-	}
-	metrics := deps.Metrics
-	if metrics == nil {
-		metrics = NewEventTriggerStreamMetrics()
-	}
-	swCfg := eventTriggerStreamWorkerConfig(cfg)
-	w := &EventTriggerStreamConsumer{
-		cfg:     cfg,
-		deps:    deps,
-		shards:  swCfg.ResolvedShards(),
-		logger:  logger,
-		metrics: metrics,
-	}
-	engine, err := streamworker.NewEngine(swCfg, streamworker.Options{
-		Component:         "control",
-		Slots:             deps.Slots,
-		Outbox:            deps.Outbox,
-		Logger:            logger,
-		ProcessBatch:      w.processStreamBatch,
-		BeforePass:        deps.BeforePass,
-		BootstrapStartID:  w.bootstrapStartID,
-		RetryEnsureGroups: true,
-		OnReclaimed:       metrics.RecordReclaimed,
-	})
-	if err != nil {
-		return nil, err
-	}
-	w.engine = engine
-	return w, nil
+	return triggers.NewEventTriggerStreamConsumer(cfg, deps)
 }
 
-// Metrics returns the consumer's Prometheus metrics tracker.
-func (w *EventTriggerStreamConsumer) Metrics() *EventTriggerStreamMetrics { return w.metrics }
-
-// Configure updates optional runtime logger and pre-pass readiness hook before Run.
-func (w *EventTriggerStreamConsumer) Configure(logger *slog.Logger, beforePass func() error) {
-	if w == nil {
-		return
-	}
-	if logger != nil {
-		w.logger = logger
-	}
-	w.deps.BeforePass = beforePass
-	w.engine.Configure(logger, beforePass)
-}
-
-// EnsureGroups creates missing consumer groups on every configured shard stream
-// using the configured bootstrap offset policy, tolerating BUSYGROUP.
-func (w *EventTriggerStreamConsumer) EnsureGroups(ctx context.Context) error {
-	return w.engine.EnsureGroups(ctx)
-}
-
-func (w *EventTriggerStreamConsumer) bootstrapStartID() string {
-	if w.cfg.BootstrapPolicy == EventTriggerBootstrapBoundedReplay {
-		cutoffMs := w.deps.Clock.Now().UnixMilli() - w.cfg.BootstrapReplayWindow.Milliseconds()
-		if cutoffMs <= 0 {
-			return "0"
-		}
-		return strconv.FormatInt(cutoffMs, 10) + "-0"
-	}
-	return "$"
-}
-
-// BridgeShard drains up to OutboxBatchSize pending records from shard's outbox
-// into "{ev:<shard>}:stream" using the atomic single-slot Lua bridge script.
-func (w *EventTriggerStreamConsumer) BridgeShard(ctx context.Context, shard int) (int64, error) {
-	return w.engine.BridgeShard(ctx, shard)
-}
-
-// ConsumeShard reads one batch of new messages from shard's consumer group,
-// evaluates internal event triggers, and acknowledges or dead-letters entries.
-func (w *EventTriggerStreamConsumer) ConsumeShard(ctx context.Context, shard int) (int, error) {
-	return w.engine.ConsumeShard(ctx, shard)
-}
-
-// ReclaimShard reclaims pending entries on shard that have been idle for at
-// least StreamClaimMinIdle via XAUTOCLAIM and processes or dead-letters them.
-func (w *EventTriggerStreamConsumer) ReclaimShard(ctx context.Context, shard int) (int, error) {
-	return w.engine.ReclaimShard(ctx, shard)
-}
-
-// Run ensures consumer groups exist and runs per-shard bridge and
-// consume/reclaim loops concurrently until ctx is canceled.
-func (w *EventTriggerStreamConsumer) Run(ctx context.Context) error {
-	return w.engine.Run(ctx)
-}
-
-// StreamLag reports pending + group lag per configured shard for Prometheus.
-func (w *EventTriggerStreamConsumer) StreamLag(ctx context.Context) (map[int]int64, error) {
-	return w.engine.StreamLag(ctx)
-}
-
-func (w *EventTriggerStreamConsumer) processStreamBatch(
-	pollCtx, drainCtx context.Context,
-	c redis.Cmdable,
-	shard int,
-	streamKey string,
-	msgs []redis.XMessage,
-	isReclaim bool,
-) (int, bool, error) {
-	if pollCtx.Err() != nil {
-		return 0, true, nil //nolint:nilerr // stop batch poll cleanly on context cancellation
-	}
-	var counts map[string]int64
-	if isReclaim {
-		counts = w.loadDeliveryCounts(drainCtx, c, streamKey, msgs)
-	}
-	processed, err := w.processMessages(drainCtx, c, shard, streamKey, msgs, counts)
-	if err != nil {
-		return processed, false, streamworker.DrainError{Err: err}
-	}
-	return processed, false, nil
+// NewEventTriggerStreamMetrics returns an empty metrics collector.
+func NewEventTriggerStreamMetrics() *EventTriggerStreamMetrics {
+	return triggers.NewEventTriggerStreamMetrics()
 }
