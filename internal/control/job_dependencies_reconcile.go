@@ -42,23 +42,19 @@ func (s *jobGraphService) loadDepsSweepCursor() string {
 
 func (s *jobGraphService) saveDepsSweepCursor(nextCursor string) {
 	s.depsSweepMu.Lock()
+	defer s.depsSweepMu.Unlock()
 	s.depsSweepCursor = nextCursor
-	s.depsSweepMu.Unlock()
 }
 
 type depReconcileTick struct {
-	svc                *Service
-	limit              int
-	pageLimit          int
-	processed          int
-	errors             []error
-	jobCache           map[string]*domain.Job
-	resolvedCandidates map[string]struct{}
-	handledUpstreams   map[string]struct{}
-	frontier           []string
-	frontierQueued     map[string]struct{}
-	policy             domain.PlatformPolicy
-	policyLoaded       bool
+	svc                                                  *Service
+	limit, pageLimit, processed                          int
+	errors                                               []error
+	jobCache                                             map[string]*domain.Job
+	resolvedCandidates, handledUpstreams, frontierQueued map[string]struct{}
+	frontier                                             []string
+	policy                                               domain.PlatformPolicy
+	policyLoaded                                         bool
 }
 
 func newDepReconcileTick(s *Service, limit int) *depReconcileTick {
@@ -67,13 +63,8 @@ func newDepReconcileTick(s *Service, limit int) *depReconcileTick {
 		pageLimit = limit
 	}
 	return &depReconcileTick{
-		svc:                s,
-		limit:              limit,
-		pageLimit:          pageLimit,
-		jobCache:           make(map[string]*domain.Job),
-		resolvedCandidates: make(map[string]struct{}),
-		handledUpstreams:   make(map[string]struct{}),
-		frontierQueued:     make(map[string]struct{}),
+		svc: s, limit: limit, pageLimit: pageLimit, jobCache: make(map[string]*domain.Job),
+		resolvedCandidates: make(map[string]struct{}), handledUpstreams: make(map[string]struct{}), frontierQueued: make(map[string]struct{}),
 	}
 }
 
@@ -85,17 +76,14 @@ func (t *depReconcileTick) admissionPolicy(ctx context.Context) (domain.Platform
 	if err != nil {
 		return domain.PlatformPolicy{}, err
 	}
-	t.policy = pol
-	t.policyLoaded = true
+	t.policy, t.policyLoaded = pol, true
 	return pol, nil
 }
 
 func (t *depReconcileTick) enqueueFrontier(jobID string) {
-	if _, ok := t.frontierQueued[jobID]; ok {
-		return
+	if _, ok := t.frontierQueued[jobID]; !ok {
+		t.frontierQueued[jobID], t.frontier = struct{}{}, append(t.frontier, jobID)
 	}
-	t.frontierQueued[jobID] = struct{}{}
-	t.frontier = append(t.frontier, jobID)
 }
 
 // ReconcileJobDependencies drains dirty upstream jobs from
@@ -108,11 +96,10 @@ func (s *jobGraphService) ReconcileJobDependencies(ctx context.Context, limit in
 		return 0, badRequest("job dependency reconciliation limit must be positive", nil)
 	}
 	tick := newDepReconcileTick(s.svc, limit)
-	if matrixProcessed, err := s.svc.ReconcileMatrixGroups(ctx, limit); err != nil {
-		tick.processed += matrixProcessed
+	matrixProcessed, err := s.svc.ReconcileMatrixGroups(ctx, limit)
+	tick.processed += matrixProcessed
+	if err != nil {
 		tick.errors = append(tick.errors, err)
-	} else {
-		tick.processed += matrixProcessed
 	}
 	if err := tick.drainDirtyUpstreams(ctx); err != nil {
 		tick.errors = append(tick.errors, err)
@@ -407,6 +394,17 @@ func (t *depReconcileTick) reconcileOneWaitingDependentJob(ctx context.Context, 
 }
 
 func (t *depReconcileTick) reconcileReadyWaitingDependentJob(ctx context.Context, job domain.Job) (madeProgress, resolved bool, err error) {
+	updated, cancelled, err := t.svc.resolveAndAttachJobOutputs(ctx, job, t.jobCache)
+	if err != nil {
+		return false, false, err
+	}
+	cp := updated
+	t.jobCache[job.ID] = &cp
+	if cancelled {
+		t.enqueueFrontier(job.ID)
+		return true, true, nil
+	}
+	job = updated
 	if job.IsApprovalGate() {
 		activated, err := t.svc.activateApprovalGate(ctx, job)
 		if err != nil {
