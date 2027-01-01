@@ -110,6 +110,7 @@ func TestRunDispatch(t *testing.T) {
 		{"dash h", []string{"-h"}, 0, "Usage"},
 		{"dash dash help", []string{"--help"}, 0, "Usage"},
 		{"version help flag", []string{"version", "-h"}, 0, "Usage"},
+		{"init help flag", []string{"init", "-h"}, 0, "Usage"},
 		{"version bad flag", []string{"version", "--bogus"}, 1, ""},
 		{"version extra arg", []string{"version", "x"}, 1, "unexpected arguments"},
 		{"dispatch-admission help", []string{"dispatch-admission", "-h"}, 0, "Usage"},
@@ -561,3 +562,21 @@ func TestRouteCheckPayload(t *testing.T) {
 }
 
 // dispatchRecorder captures requests for assertions.
+
+func TestInitAndValidateCanary(t *testing.T) {
+	dir := t.TempDir()
+	code, out, errb := invoke(t, []string{
+		"init",
+		"--repo", "GroepOnline/sample-repo",
+		"--labels", "self-hosted,linux",
+		"--out-dir", dir,
+	}, nil)
+	if code != 0 || !strings.Contains(out, "canary-policy.json") || !strings.Contains(out, "bridge-webhook.json") {
+		t.Fatalf("init failed: code=%d out=%q err=%q", code, out, errb)
+	}
+	policyPath := filepath.Join(dir, "canary-policy.json")
+	code, out, errb = invoke(t, []string{"validate-canary", "--policy", policyPath}, nil)
+	if code != 0 || !strings.Contains(out, "valid canary policy") {
+		t.Fatalf("validate-canary failed on init output: code=%d out=%q err=%q", code, out, errb)
+	}
+}
