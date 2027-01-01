@@ -171,3 +171,20 @@ func TestNormalizeForwardedHostRejectsInvalidInputs(t *testing.T) {
 		t.Fatalf("NormalizeForwardedHost(http, Example.COM:80) = (%q, %v), want (example.com, true)", got, ok)
 	}
 }
+
+func TestSplitTrustedProxyCIDRs(t *testing.T) {
+	t.Parallel()
+
+	fallback := []string{"127.0.0.1/32"}
+	if got := dpopproxy.SplitTrustedProxyCIDRs("  ", fallback); len(got) != 1 || got[0] != "127.0.0.1/32" {
+		t.Fatalf("blank input = %v, want fallback %v", got, fallback)
+	}
+	got := dpopproxy.SplitTrustedProxyCIDRs(" 10.0.0.0/8 , 192.168.1.1 ", fallback)
+	if len(got) != 2 || got[0] != "10.0.0.0/8" || got[1] != "192.168.1.1" {
+		t.Fatalf("split = %v, want [10.0.0.0/8 192.168.1.1]", got)
+	}
+	gotEmpty := dpopproxy.SplitTrustedProxyCIDRs("10.0.0.1,", nil)
+	if len(gotEmpty) != 2 || gotEmpty[0] != "10.0.0.1" || gotEmpty[1] != "" {
+		t.Fatalf("trailing comma split = %v, want [10.0.0.1 \"\"]", gotEmpty)
+	}
+}

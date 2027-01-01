@@ -16,6 +16,22 @@ var defaultTrustedProxyPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("::1/128"),
 }
 
+// SplitTrustedProxyCIDRs splits a comma-separated trusted proxy CIDR list
+// (such as an environment variable override) and trims each entry. When raw
+// is blank, it returns fallback unchanged.
+func SplitTrustedProxyCIDRs(raw string, fallback []string) []string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return fallback
+	}
+	parts := strings.Split(trimmed, ",")
+	out := make([]string, len(parts))
+	for i, part := range parts {
+		out[i] = strings.TrimSpace(part)
+	}
+	return out
+}
+
 // ParseTrustedProxyCIDRs parses configured trusted reverse-proxy IP/CIDR entries.
 // When cidrs is empty and trustProxy is true, it fails closed to loopback only.
 func ParseTrustedProxyCIDRs(cidrs []string, trustProxy bool) ([]netip.Prefix, error) {

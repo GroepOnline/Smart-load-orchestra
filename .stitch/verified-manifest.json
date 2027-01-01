@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "dd8f8c58913d91eb0bc61f68019e80168488182d",
   "base_tree_sha": "de432a0e7350e63504c36c4ae7e8f14369d805d3",
-  "diff_digest_sha256": "654e29ae2e178094e7dbe4c67774c836e34f0b01c8da62b5402087080a8fb6e3",
+  "diff_digest_sha256": "32c3bf71d9be6099a4addae2ed695c8ff9a75791d1238ec37c68eeba9e0c4154",
   "checks": [
     "verify-gate"
   ],
@@ -25,7 +25,7 @@
     {
       "path": "cmd/chef-server/plane_builders.go",
       "status": "M",
-      "sha256": "b1e907a44d27a6ca1103afd449bdcb6de2ca2f9bb4ed858da17f1f33a6dfa3bd"
+      "sha256": "6a82ceb20c0bd4d93b276b7719faec1a4118c5223038cb69fae0cf596fa41e90"
     },
     {
       "path": "internal/auth/dpop_verify.go",
@@ -45,12 +45,12 @@
     {
       "path": "internal/auth/dpopproxy/dpop_proxy.go",
       "status": "A",
-      "sha256": "0dbfc53676b2176def261a55710f1e378774f771fca863385eb6496c29040f17"
+      "sha256": "9b7f3122402ea7aa97dda2ae962c1576cab97c3bfb1b4326ad6661ff3145a517"
     },
     {
       "path": "internal/auth/dpopproxy/dpop_proxy_test.go",
       "status": "A",
-      "sha256": "e1324ee8ff92009bcdc5d122f3dab244e19e4b0a0260b3649146d061e2ff8784"
+      "sha256": "74ed68bdad28330759eaf785544f2826e9cee20c05c6cfdb0354f0beb4747aac"
     },
     {
       "path": "third_party/auth-go/authgo_contract_test.go",
