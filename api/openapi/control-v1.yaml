@@ -7956,6 +7956,35 @@ components:
                   required:
                     - path
                   additionalProperties: false
+              output_inputs:
+                description: Optional upstream output key bindings to inject as environment variables or needs expressions before execution.
+                type: array
+                maxItems: 64
+                items:
+                  type: object
+                  properties:
+                    key:
+                      description: Upstream output key name.
+                      type: string
+                      minLength: 1
+                      maxLength: 128
+                    env:
+                      description: Optional downstream environment variable name.
+                      type: string
+                      minLength: 1
+                      maxLength: 128
+                    needs_job_id:
+                      description: Optional workflow job identifier for needs expression resolution.
+                      type: string
+                      minLength: 1
+                      maxLength: 128
+                    required:
+                      description: Whether missing upstream output fails promotion.
+                      type: boolean
+                      default: false
+                  required:
+                    - key
+                  additionalProperties: false
             required:
               - job_id
             additionalProperties: false
@@ -8028,6 +8057,41 @@ components:
               - name
               - image
             additionalProperties: false
+        outputs:
+          description: Latest succeeded attempt outputs projected onto the canonical Job.
+          type: object
+          maxProperties: 64
+          propertyNames:
+            minLength: 1
+            maxLength: 128
+          additionalProperties:
+            type: string
+            maxLength: 8192
+        resolved_outputs:
+          description: Upstream output bindings resolved by the control plane when promoting this dependent job.
+          type: object
+          properties:
+            env:
+              description: Resolved environment variable bindings.
+              type: object
+              maxProperties: 64
+              propertyNames:
+                minLength: 1
+                maxLength: 128
+              additionalProperties:
+                type: string
+                maxLength: 8192
+            needs:
+              description: Resolved needs.<job_id>.outputs.<key> bindings.
+              type: object
+              maxProperties: 64
+              propertyNames:
+                minLength: 1
+                maxLength: 128
+              additionalProperties:
+                type: string
+                maxLength: 8192
+          additionalProperties: false
         matrix_group_id:
           description: Optional server-assigned identifier grouping sibling jobs expanded from the same matrix item.
           type: string
@@ -8632,15 +8696,107 @@ components:
                   required:
                     - path
                   additionalProperties: false
+              output_inputs:
+                description: Optional upstream output key bindings to inject as environment variables or needs expressions before execution.
+                type: array
+                maxItems: 64
+                items:
+                  type: object
+                  properties:
+                    key:
+                      description: Upstream output key name.
+                      type: string
+                      minLength: 1
+                      maxLength: 128
+                    env:
+                      description: Optional downstream environment variable name.
+                      type: string
+                      minLength: 1
+                      maxLength: 128
+                    needs_job_id:
+                      description: Optional workflow job identifier for needs expression resolution.
+                      type: string
+                      minLength: 1
+                      maxLength: 128
+                    required:
+                      description: Whether missing upstream output fails promotion.
+                      type: boolean
+                      default: false
+                  required:
+                    - key
+                  additionalProperties: false
             required:
               - job_id
             additionalProperties: false
         services:
-          description: Optional ephemeral sidecar service containers attached to the per-attempt isolated bridge network.
           type: array
           maxItems: 8
+          description: Optional ephemeral sidecar service containers attached to the per-attempt isolated bridge network.
           items:
-            $ref: '#/components/schemas/JobService'
+            type: object
+            properties:
+              name:
+                type: string
+                minLength: 1
+                maxLength: 63
+                pattern: ^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$
+              image:
+                type: string
+                minLength: 1
+                maxLength: 512
+                pattern: ^[^\s@]+@sha256:[0-9a-f]{64}$
+              env:
+                type: object
+                maxProperties: 64
+                propertyNames:
+                  minLength: 1
+                  maxLength: 128
+                  pattern: ^[A-Za-z_][A-Za-z0-9_]*$
+                additionalProperties:
+                  type: string
+                  maxLength: 4096
+              ports:
+                type: array
+                maxItems: 16
+                uniqueItems: true
+                items:
+                  type: integer
+                  minimum: 1
+                  maximum: 65535
+              readiness:
+                type: object
+                properties:
+                  tcp_port:
+                    type: integer
+                    minimum: 1
+                    maximum: 65535
+                  timeout_seconds:
+                    type: integer
+                    minimum: 1
+                    maximum: 300
+                  interval_seconds:
+                    type: integer
+                    minimum: 1
+                    maximum: 60
+                  use_container_health:
+                    type: boolean
+                additionalProperties: false
+              resources:
+                type: object
+                properties:
+                  cpu_millis:
+                    type: integer
+                    minimum: 1
+                    maximum: 4000
+                  memory_bytes:
+                    type: integer
+                    minimum: 1
+                    maximum: 8589934592
+                additionalProperties: false
+            required:
+              - name
+              - image
+            additionalProperties: false
         impact:
           type: object
           properties:
@@ -10100,86 +10256,6 @@ components:
       required:
         - path
       additionalProperties: false
-    JobService:
-      description: Declares one ephemeral sidecar service container attached to the per-attempt isolated bridge network.
-      type: object
-      properties:
-        name:
-          description: RFC 1123 lowercase DNS alias used by the primary job container to reach this sidecar.
-          type: string
-          minLength: 1
-          maxLength: 63
-          pattern: ^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$
-        image:
-          description: Immutable digest-pinned OCI container image reference (@sha256:<64 lowercase hex>).
-          type: string
-          minLength: 1
-          maxLength: 512
-          pattern: ^[^\s@]+@sha256:[0-9a-f]{64}$
-        env:
-          description: Optional literal environment variables passed to the sidecar container.
-          type: object
-          maxProperties: 64
-          additionalProperties:
-            type: string
-            maxLength: 4096
-        ports:
-          description: Optional TCP ports exposed by the sidecar container on the isolated attempt bridge network.
-          type: array
-          maxItems: 16
-          uniqueItems: true
-          items:
-            type: integer
-            format: int32
-            minimum: 1
-            maximum: 65535
-        readiness:
-          description: Optional startup readiness check settings polled before starting the primary job container.
-          type: object
-          properties:
-            tcp_port:
-              description: Optional TCP port probed on the sidecar container IP for readiness.
-              type: integer
-              format: int32
-              minimum: 1
-              maximum: 65535
-            timeout_seconds:
-              description: Maximum seconds to wait for sidecar readiness before aborting the attempt.
-              type: integer
-              format: int32
-              minimum: 1
-              maximum: 300
-            interval_seconds:
-              description: Poll interval in seconds between readiness checks.
-              type: integer
-              format: int32
-              minimum: 1
-              maximum: 60
-            use_container_health:
-              description: When true, require the OCI container healthcheck to report healthy.
-              type: boolean
-          additionalProperties: false
-        resources:
-          description: Optional per-sidecar CPU and memory resource caps.
-          type: object
-          properties:
-            cpu_millis:
-              description: Maximum CPU allocation in millicores for this sidecar.
-              type: integer
-              format: int64
-              minimum: 1
-              maximum: 4000
-            memory_bytes:
-              description: Maximum memory allocation in bytes for this sidecar.
-              type: integer
-              format: int64
-              minimum: 1
-              maximum: 8589934592
-          additionalProperties: false
-      required:
-        - name
-        - image
-      additionalProperties: false
     JobBatchDependency:
       description: Declares an upstream dependency for a batch job item referencing either another symbolic batch_key in the same batch or an existing job_id.
       type: object
@@ -10204,6 +10280,35 @@ components:
           maxItems: 32
           items:
             $ref: '#/components/schemas/ArtifactInput'
+        output_inputs:
+          description: Optional upstream output key bindings to inject into the downstream job before launch.
+          type: array
+          maxItems: 64
+          items:
+            type: object
+            properties:
+              key:
+                description: Upstream output key name.
+                type: string
+                minLength: 1
+                maxLength: 128
+              env:
+                description: Optional downstream environment variable name.
+                type: string
+                minLength: 1
+                maxLength: 128
+              needs_job_id:
+                description: Optional workflow job identifier for needs expression resolution.
+                type: string
+                minLength: 1
+                maxLength: 128
+              required:
+                description: Whether missing upstream output fails promotion.
+                type: boolean
+                default: false
+            required:
+              - key
+            additionalProperties: false
       additionalProperties: false
     JobBatchMatrix:
       description: Optional multi-dimensional matrix expansion and strategy controls for a batch item.
@@ -10479,6 +10584,35 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ArtifactInput'
+        output_inputs:
+          description: Optional upstream output bindings propagated along this edge.
+          type: array
+          maxItems: 64
+          items:
+            type: object
+            properties:
+              key:
+                description: Upstream output key name.
+                type: string
+                minLength: 1
+                maxLength: 128
+              env:
+                description: Optional downstream environment variable name.
+                type: string
+                minLength: 1
+                maxLength: 128
+              needs_job_id:
+                description: Optional workflow job identifier for needs expression resolution.
+                type: string
+                minLength: 1
+                maxLength: 128
+              required:
+                description: Whether missing upstream output fails promotion.
+                type: boolean
+                default: false
+            required:
+              - key
+            additionalProperties: false
         status:
           description: Computed satisfaction status of this dependency edge.
           type: string

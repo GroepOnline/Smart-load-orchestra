@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	domainoutputs "github.com/GroepOnline/Smart-load-orchestra/internal/outputs"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
 	"github.com/redis/go-redis/v9"
@@ -152,6 +153,13 @@ func applyAttemptOptionalEvidence(fields map[string]string, attemptID string, ou
 		}
 		out.OutcomeClass = &class
 	}
+	if v := fields["outputs_json"]; v != "" {
+		outputs, err := domainoutputs.DecodeJSON(v)
+		if err != nil {
+			return fmt.Errorf("nodeapi: attempt %q has invalid outputs: %w", attemptID, err)
+		}
+		out.Outputs = outputs
+	}
 	return validateAttemptOutcomeEvidence(attemptID, out)
 }
 
@@ -215,6 +223,7 @@ func (s *attemptQueryService) GetAttemptJob(ctx context.Context, sysID, attemptI
 		RunnerImageMaxAgeDays: imageMaxAgeDays,
 		DependsOn:             job.DependsOn,
 		Services:              domain.CloneJobServices(job.Services),
+		ResolvedOutputs:       job.ResolvedOutputs.Clone(),
 		Impact:                *job.Impact,
 		ToolchainBindings:     bindings,
 		TriggerContext:        job.TriggerContext.Clone(),

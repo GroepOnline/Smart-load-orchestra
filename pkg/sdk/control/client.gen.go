@@ -3329,6 +3329,21 @@ type Job struct {
 			Required *bool   `json:"required,omitempty"`
 		} `json:"artifact_inputs,omitempty"`
 		JobId string `json:"job_id"`
+
+		// OutputInputs Optional upstream output key bindings to inject as environment variables or needs expressions before execution.
+		OutputInputs *[]struct {
+			// Env Optional downstream environment variable name.
+			Env *string `json:"env,omitempty"`
+
+			// Key Upstream output key name.
+			Key string `json:"key"`
+
+			// NeedsJobId Optional workflow job identifier for needs expression resolution.
+			NeedsJobId *string `json:"needs_job_id,omitempty"`
+
+			// Required Whether missing upstream output fails promotion.
+			Required *bool `json:"required,omitempty"`
+		} `json:"output_inputs,omitempty"`
 	} `json:"depends_on,omitempty"`
 	EstimatedUnits *int `json:"estimated_units,omitempty"`
 
@@ -3438,10 +3453,22 @@ type Job struct {
 	MaxParallel *int `json:"max_parallel,omitempty"`
 
 	// NextRetryAt UTC timestamp when a job in retry_wait becomes eligible for its next retry attempt.
-	NextRetryAt       *time.Time `json:"next_retry_at,omitempty"`
-	PoolId            *string    `json:"pool_id,omitempty"`
-	Priority          int        `json:"priority"`
-	ProfileId         *string    `json:"profile_id,omitempty"`
+	NextRetryAt *time.Time `json:"next_retry_at,omitempty"`
+
+	// Outputs Latest succeeded attempt outputs projected onto the canonical Job.
+	Outputs   *map[string]string `json:"outputs,omitempty"`
+	PoolId    *string            `json:"pool_id,omitempty"`
+	Priority  int                `json:"priority"`
+	ProfileId *string            `json:"profile_id,omitempty"`
+
+	// ResolvedOutputs Upstream output bindings resolved by the control plane when promoting this dependent job.
+	ResolvedOutputs *struct {
+		// Env Resolved environment variable bindings.
+		Env *map[string]string `json:"env,omitempty"`
+
+		// Needs Resolved needs.<job_id>.outputs.<key> bindings.
+		Needs *map[string]string `json:"needs,omitempty"`
+	} `json:"resolved_outputs,omitempty"`
 	ResourcesOverride *struct {
 		CpuMillis   int  `json:"cpu_millis"`
 		DiskBytes   *int `json:"disk_bytes,omitempty"`
@@ -3565,6 +3592,21 @@ type JobAdmission struct {
 			Required *bool   `json:"required,omitempty"`
 		} `json:"artifact_inputs,omitempty"`
 		JobId string `json:"job_id"`
+
+		// OutputInputs Optional upstream output key bindings to inject as environment variables or needs expressions before execution.
+		OutputInputs *[]struct {
+			// Env Optional downstream environment variable name.
+			Env *string `json:"env,omitempty"`
+
+			// Key Upstream output key name.
+			Key string `json:"key"`
+
+			// NeedsJobId Optional workflow job identifier for needs expression resolution.
+			NeedsJobId *string `json:"needs_job_id,omitempty"`
+
+			// Required Whether missing upstream output fails promotion.
+			Required *bool `json:"required,omitempty"`
+		} `json:"output_inputs,omitempty"`
 	} `json:"depends_on,omitempty"`
 	EstimatedUnits *int                     `json:"estimated_units,omitempty"`
 	HandoffMode    *JobAdmissionHandoffMode `json:"handoff_mode,omitempty"`
@@ -3679,8 +3721,23 @@ type JobAdmission struct {
 	} `json:"retry_policy,omitempty"`
 
 	// Services Optional ephemeral sidecar service containers attached to the per-attempt isolated bridge network.
-	Services *[]JobService `json:"services,omitempty"`
-	SourceId *string       `json:"source_id,omitempty"`
+	Services *[]struct {
+		Env       *map[string]string `json:"env,omitempty"`
+		Image     string             `json:"image"`
+		Name      string             `json:"name"`
+		Ports     *[]int             `json:"ports,omitempty"`
+		Readiness *struct {
+			IntervalSeconds    *int  `json:"interval_seconds,omitempty"`
+			TcpPort            *int  `json:"tcp_port,omitempty"`
+			TimeoutSeconds     *int  `json:"timeout_seconds,omitempty"`
+			UseContainerHealth *bool `json:"use_container_health,omitempty"`
+		} `json:"readiness,omitempty"`
+		Resources *struct {
+			CpuMillis   *int `json:"cpu_millis,omitempty"`
+			MemoryBytes *int `json:"memory_bytes,omitempty"`
+		} `json:"resources,omitempty"`
+	} `json:"services,omitempty"`
+	SourceId *string `json:"source_id,omitempty"`
 
 	// State Optional redundant initial lifecycle input. Create accepts only queued or omission; all lifecycle transitions remain control-plane owned.
 	State     *JobAdmissionState `json:"state,omitempty"`
@@ -3740,6 +3797,21 @@ type JobBatchDependency struct {
 
 	// JobId Existing admitted upstream job identifier.
 	JobId *string `json:"job_id,omitempty"`
+
+	// OutputInputs Optional upstream output key bindings to inject into the downstream job before launch.
+	OutputInputs *[]struct {
+		// Env Optional downstream environment variable name.
+		Env *string `json:"env,omitempty"`
+
+		// Key Upstream output key name.
+		Key string `json:"key"`
+
+		// NeedsJobId Optional workflow job identifier for needs expression resolution.
+		NeedsJobId *string `json:"needs_job_id,omitempty"`
+
+		// Required Whether missing upstream output fails promotion.
+		Required *bool `json:"required,omitempty"`
+	} `json:"output_inputs,omitempty"`
 }
 
 // JobBatchItem One symbolic job node in a CreateJobBatch request.
@@ -3849,6 +3921,21 @@ type JobGraphEdge struct {
 	// FromJobId Upstream dependency job identifier.
 	FromJobId string `json:"from_job_id"`
 
+	// OutputInputs Optional upstream output bindings propagated along this edge.
+	OutputInputs *[]struct {
+		// Env Optional downstream environment variable name.
+		Env *string `json:"env,omitempty"`
+
+		// Key Upstream output key name.
+		Key string `json:"key"`
+
+		// NeedsJobId Optional workflow job identifier for needs expression resolution.
+		NeedsJobId *string `json:"needs_job_id,omitempty"`
+
+		// Required Whether missing upstream output fails promotion.
+		Required *bool `json:"required,omitempty"`
+	} `json:"output_inputs,omitempty"`
+
 	// Status Computed satisfaction status of this dependency edge.
 	Status JobGraphEdgeStatus `json:"status"`
 
@@ -3918,45 +4005,6 @@ type JobGraphTriggerContextSummary struct {
 
 // JobGraphTriggerContextSummarySource Origin class that admitted the job.
 type JobGraphTriggerContextSummarySource string
-
-// JobService Declares one ephemeral sidecar service container attached to the per-attempt isolated bridge network.
-type JobService struct {
-	// Env Optional literal environment variables passed to the sidecar container.
-	Env *map[string]string `json:"env,omitempty"`
-
-	// Image Immutable digest-pinned OCI container image reference (@sha256:<64 lowercase hex>).
-	Image string `json:"image"`
-
-	// Name RFC 1123 lowercase DNS alias used by the primary job container to reach this sidecar.
-	Name string `json:"name"`
-
-	// Ports Optional TCP ports exposed by the sidecar container on the isolated attempt bridge network.
-	Ports *[]int32 `json:"ports,omitempty"`
-
-	// Readiness Optional startup readiness check settings polled before starting the primary job container.
-	Readiness *struct {
-		// IntervalSeconds Poll interval in seconds between readiness checks.
-		IntervalSeconds *int32 `json:"interval_seconds,omitempty"`
-
-		// TcpPort Optional TCP port probed on the sidecar container IP for readiness.
-		TcpPort *int32 `json:"tcp_port,omitempty"`
-
-		// TimeoutSeconds Maximum seconds to wait for sidecar readiness before aborting the attempt.
-		TimeoutSeconds *int32 `json:"timeout_seconds,omitempty"`
-
-		// UseContainerHealth When true, require the OCI container healthcheck to report healthy.
-		UseContainerHealth *bool `json:"use_container_health,omitempty"`
-	} `json:"readiness,omitempty"`
-
-	// Resources Optional per-sidecar CPU and memory resource caps.
-	Resources *struct {
-		// CpuMillis Maximum CPU allocation in millicores for this sidecar.
-		CpuMillis *int64 `json:"cpu_millis,omitempty"`
-
-		// MemoryBytes Maximum memory allocation in bytes for this sidecar.
-		MemoryBytes *int64 `json:"memory_bytes,omitempty"`
-	} `json:"resources,omitempty"`
-}
 
 // PlatformPolicy Global platform lease, fencing, retention, and payload limit policy.
 type PlatformPolicy struct {
@@ -11763,42 +11811,4 @@ func NewPutCacheStoreRequestWithBody(server string, id string, params *PutCacheS
 	}
 
 	return req, nil
-}
-
-// NewExportConfigRequest constructs an http.Request for the ExportConfig method
-func NewExportConfigRequest(server string) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/config/export"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewImportConfigRequest calls the generic ImportConfig builder with application/json body
-func NewImportConfigRequest(server string, params *ImportConfigParams, body ImportConfigJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewImportConfigRequestWithBody(server, params, "application/json", bodyReader)
 }

@@ -111,7 +111,6 @@ func validateRetryDependsOnRemap(remap map[string]string) error {
 }
 
 func cloneJobForRetry(source domain.Job, idempotencyKey string) domain.Job {
-	sourceID := source.ID
 	cloned := domain.Job{
 		TenantID:       source.TenantID,
 		PoolID:         source.PoolID,
@@ -123,7 +122,8 @@ func cloneJobForRetry(source domain.Job, idempotencyKey string) domain.Job {
 		EstimatedUnits: source.EstimatedUnits,
 		IdempotencyKey: idempotencyKey,
 		State:          domain.JobQueued,
-		RetryOfJobID:   &sourceID,
+		RetryOfJobID:   &source.ID,
+		Services:       domain.CloneJobServices(source.Services),
 		Impact:         source.Impact,
 		TriggerContext: source.TriggerContext.Clone(),
 	}
@@ -210,6 +210,9 @@ func cloneJobDependencies(deps []domain.JobDependency) []domain.JobDependency {
 		out[i] = dep
 		if len(dep.ArtifactInputs) > 0 {
 			out[i].ArtifactInputs = append([]domain.ArtifactInput(nil), dep.ArtifactInputs...)
+		}
+		if len(dep.OutputInputs) > 0 {
+			out[i].OutputInputs = append([]domain.OutputInput(nil), dep.OutputInputs...)
 		}
 	}
 	return out
