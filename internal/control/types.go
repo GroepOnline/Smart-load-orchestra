@@ -243,6 +243,7 @@ type AuxStore interface {
 	PruneApprovalStatusIDs(ctx context.Context, status domain.ApprovalStatus, approvalIDs ...string) error
 	BackfillApprovalStatusIndexes(ctx context.Context, scanLimit int) (redisstore.ApprovalStatusIndexMigrationReport, error)
 	SyncSystemPoolIndex(ctx context.Context, id, prevPoolID, nextPoolID string) error
+	SyncSystemDrainingIndex(ctx context.Context, id string, status domain.SystemStatus, drainDeadlineAt *time.Time) error
 	ListSystemPoolIDs(ctx context.Context, poolID, cursor string, limit int) ([]string, string, error)
 	LoadSystemsBatch(ctx context.Context, ids []string) ([]redisstore.LoadedEntity, error)
 	LoadPoolSystemsTelemetryBatch(ctx context.Context, poolID string, systemIDs []string, nowMs int64) ([]redisstore.PoolSystemTelemetry, error)

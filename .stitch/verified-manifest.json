@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "70859592bba910c1789838a4acf080d96f6ad9d4",
-  "base_tree_sha": "ad76a6f6be912a7d29c33b7cb78c11017360add5",
-  "diff_digest_sha256": "ed8cefd95ba1f383b53c08be7d13918a3b5d435583364933bd8b60a902795e37",
+  "base_sha": "053e90f346147aff8e54703717c85335ea5ccbf9",
+  "base_tree_sha": "598dc6b0d8ca050063789b0e4ab976efc0791778",
+  "diff_digest_sha256": "79c12c170371655ea40133c02fa02b5bf03961315fec2182acbe2c94671380be",
   "checks": [
     "verify-gate"
   ],
@@ -55,17 +55,17 @@
     {
       "path": "internal/control/types.go",
       "status": "M",
-      "sha256": "1d994538904a5da188b0380b0ed568faf5b68badd57657c5276889f8c3abcd3e"
+      "sha256": "81284c4c992a97a3efe29aa1807e29a83197c4d70760b73b89c2d0e8248999fe"
     },
     {
       "path": "internal/redisstore/entity_collaborators.go",
       "status": "M",
-      "sha256": "f008c9a189f4fc50ff5707b4ab7271dd2bdc32a84f9a0eddc5a90ede7befb7a9"
+      "sha256": "ab6ae97666fc335ac06c8bed130c1bdd1cf9dd215b19779732961cfd082d75b6"
     },
     {
       "path": "internal/redisstore/entity_store.go",
       "status": "M",
-      "sha256": "6bea040a57ea1580899bafefbb02be348b2950b23127fd037cd42134928e983a"
+      "sha256": "02958ce39ec1475b50c8b4e882e6a8ce39be4d4b7a673b45bf356da01503ddd9"
     },
     {
       "path": "internal/redisstore/job_dependencies.go",
@@ -90,12 +90,12 @@
     {
       "path": "internal/runtime/secrets_test.go",
       "status": "M",
-      "sha256": "5983db88706334ded0a3d791fc095c659215cac0528e856fe0a84f0600e709f0"
+      "sha256": "ff2189e9c59083112f212780efbbbbb35a36daeeec205cc43a8847486a103012"
     },
     {
       "path": "tools/check-file-budgets/baseline.json",
       "status": "M",
-      "sha256": "0535ffbe4ce7173d8a4dbeb02c5a15e37cced71bcf50ee9ba0f4f6656125d5c7"
+      "sha256": "17d8c6812dc59ae6025a73d07c305009413ce4d71ae23f8cb256e106fdb0c9fa"
     }
   ],
   "proof_artifacts": [

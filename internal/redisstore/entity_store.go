@@ -35,6 +35,7 @@ type EntityStore struct {
 	controlAuxStore
 	journalProjectionStore
 	poolScheduleIndexStore
+	systemDrainingIndexStore
 	poolBacklogStore
 	tenantQuotaIndexStore
 	ilbPolicyStore

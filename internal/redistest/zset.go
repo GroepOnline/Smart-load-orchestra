@@ -2,6 +2,7 @@ package redistest
 
 import (
 	"cmp"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -176,4 +177,88 @@ func lexMatchMax(m, maxB string) bool {
 	default:
 		return false
 	}
+}
+
+func (f *Server) zscan(args []string) any {
+	cursor, pattern, count, rerr := parseZScanArgs(args)
+	if rerr != nil {
+		return rerr
+	}
+	var lastMember string
+	hasLast := false
+	if cursor != 0 {
+		var ok bool
+		lastMember, ok = f.zscanCursors[cursor]
+		delete(f.zscanCursors, cursor)
+		if !ok {
+			return []any{"0", []any{}}
+		}
+		hasLast = true
+	}
+	zs := f.ZSets[args[1]]
+	members, rerr := matchingZScanMembers(zs, pattern, lastMember, hasLast)
+	if rerr != nil {
+		return rerr
+	}
+	take := min(count, len(members))
+	items := make([]any, 0, take*2)
+	for _, m := range members[:take] {
+		items = append(items, m, strconv.FormatInt(zs[m], 10))
+	}
+	if take < len(members) {
+		f.nextZScanCursor++
+		nextCursor := f.nextZScanCursor
+		f.zscanCursors[nextCursor] = members[take-1]
+		return []any{strconv.FormatUint(nextCursor, 10), items}
+	}
+	return []any{"0", items}
+}
+
+func parseZScanArgs(args []string) (cursor uint64, pattern string, count int, rerr *ReplyError) {
+	if len(args) < 3 {
+		return 0, "", 0, ErrReply("ERR wrong number of arguments for 'zscan' command")
+	}
+	var err error
+	cursor, err = strconv.ParseUint(args[2], 10, 64)
+	if err != nil {
+		return 0, "", 0, ErrReply("ERR invalid cursor")
+	}
+	pattern = "*"
+	count = 10
+	for i := 3; i+1 < len(args); i += 2 {
+		switch strings.ToUpper(args[i]) {
+		case "MATCH":
+			pattern = args[i+1]
+		case "COUNT":
+			parsed, parseErr := strconv.Atoi(args[i+1])
+			if parseErr != nil {
+				return 0, "", 0, ErrReply("ERR fake: invalid ZSCAN count")
+			}
+			count = parsed
+		default:
+			return 0, "", 0, ErrReply("ERR fake: unhandled ZSCAN option")
+		}
+	}
+	if count < 1 {
+		return 0, "", 0, ErrReply("ERR fake: invalid ZSCAN count")
+	}
+	return cursor, pattern, count, nil
+}
+
+func matchingZScanMembers(zs map[string]int64, pattern, lastMember string, hasLast bool) ([]string, *ReplyError) {
+	members := make([]string, 0, len(zs))
+	for m := range zs {
+		if hasLast && m <= lastMember {
+			continue
+		}
+		matched, err := path.Match(pattern, m)
+		if err != nil {
+			return nil, ErrReply("ERR fake: invalid ZSCAN pattern")
+		}
+		if matched {
+			members = append(members, m)
+		}
+	}
+	slices.Sort(members)
+	return members, nil
 }

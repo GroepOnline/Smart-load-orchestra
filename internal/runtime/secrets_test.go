@@ -467,3 +467,63 @@ func TestSecrets_MaterializeAndCleanupEdgeCases(t *testing.T) {
 		t.Fatalf("cleanupPreparedSecrets err = %v, want %v", gotCleanupErr, errCleanup)
 	}
 }
+
+func TestRuntimeSecretsValidationAndResolutionErrors(t *testing.T) {
+	if _, err := requestedSecretRefs(AttemptJob{
+		TrustTier: "trusted",
+		Impact:    domain.JobImpact{SourceEvent: &domain.ImpactSourceEvent{Capabilities: &domain.ImpactWorkflowCapabilities{SecretsInherit: true}}},
+	}); err == nil {
+		t.Fatal("expected error for secrets_inherit=true")
+	}
+	if _, err := requestedSecretRefs(AttemptJob{
+		TrustTier: "untrusted",
+		Impact:    domain.JobImpact{SourceEvent: &domain.ImpactSourceEvent{Capabilities: &domain.ImpactWorkflowCapabilities{SecretReferences: []string{"sec_1"}}}},
+	}); err == nil {
+		t.Fatal("expected error for untrusted tier requesting secrets")
+	}
+	if refs, err := requestedSecretRefs(AttemptJob{
+		TrustTier: "trusted",
+		Impact:    domain.JobImpact{SourceEvent: &domain.ImpactSourceEvent{Capabilities: &domain.ImpactWorkflowCapabilities{}}},
+	}); err != nil || len(refs) != 0 {
+		t.Fatalf("expected empty refs, got refs=%v err=%v", refs, err)
+	}
+
+	for _, badFile := range []string{"", ".", "..", "a/b", `a\b`, "a\x00b"} {
+		if err := validateSecretFileName(badFile); err == nil {
+			t.Fatalf("expected validateSecretFileName(%q) error", badFile)
+		}
+	}
+	for _, badEnv := range []string{"", "1BAD", "PATH", "CHEF_SECRET_DIR", "CHEF_SECRET_FILE_DB"} {
+		if err := validateSecretEnvName(badEnv); err == nil {
+			t.Fatalf("expected validateSecretEnvName(%q) error", badEnv)
+		}
+	}
+	if got := resolveSecretDelivery("", ""); got != "env" {
+		t.Fatalf("resolveSecretDelivery default=%q, want env", got)
+	}
+	if got := resolveSecretDelivery("", " FILE "); got != "file" {
+		t.Fatalf("resolveSecretDelivery fallback=%q, want file", got)
+	}
+	if _, err := materializeRuntimeSecrets("att_1", t.TempDir(), "env", []RuntimeSecret{
+		{SecretRef: "sec_1", Name: "   ", Value: "v"},
+	}); err == nil {
+		t.Fatal("expected error for empty secret name")
+	}
+	if _, err := materializeRuntimeSecrets("att_1", t.TempDir(), "bogus", []RuntimeSecret{
+		{SecretRef: "sec_1", Name: "FOO", Value: "v"},
+	}); err == nil {
+		t.Fatal("expected error for unsupported secret delivery")
+	}
+	if root, err := resolveSecretTmpfsRoot(""); err != nil || root == "" {
+		t.Fatalf("resolveSecretTmpfsRoot(\"\") root=%q err=%v", root, err)
+	}
+
+	prep := &jobImpactPreparer{plane: &fakeCredentialJobPlane{}, secretDelivery: "env"}
+	jobWithSecret := AttemptJob{
+		TrustTier: "trusted",
+		Impact:    domain.JobImpact{SourceEvent: &domain.ImpactSourceEvent{Capabilities: &domain.ImpactWorkflowCapabilities{SecretReferences: []string{"sec_1"}}}},
+	}
+	if _, err := prep.resolveAttemptRuntimeSecrets(context.Background(), Attempt{ID: "att_1", FenceToken: 1}, jobWithSecret); err == nil {
+		t.Fatal("expected error when plane does not implement AttemptRuntimeSecretPlane")
+	}
+}

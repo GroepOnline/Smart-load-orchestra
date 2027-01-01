@@ -203,6 +203,7 @@ func TestMalformedRESPLengthsDoNotCrashServer(t *testing.T) {
 func TestScanLargeCountAndMirrorBoundsValidation(t *testing.T) {
 	specs := []redistest.ScriptSpec{
 		{Name: "renew_lease", SHA: testSHA("renew_lease")},
+		{Name: "reap_expired_leases", SHA: testSHA("reap_expired_leases")},
 		{Name: "append_attempt_logs", SHA: testSHA("append_attempt_logs")},
 		{Name: "control_idem_begin", SHA: testSHA("control_idem_begin")},
 		{Name: "control_idem_commit", SHA: testSHA("control_idem_commit")},
@@ -255,6 +256,11 @@ func TestScanLargeCountAndMirrorBoundsValidation(t *testing.T) {
 			"control_pool_sync_sys",
 			[]string{"{p}:sys:s1"},
 			[]any{"online", "1", "4", "8192", "10000", "0", maxStr, "0", "0", "0"},
+		},
+		{
+			"reap_expired_leases",
+			[]string{"{pool:p1}:ctr", "{pool:p1}:leases", "{pool:p1}:budget_actions"},
+			[]any{"1000", "4294967296"},
 		},
 		{
 			"control_job_concurrency_activate_migration",
