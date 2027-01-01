@@ -132,6 +132,7 @@ func TestRunAttemptWithArtifactDirUploadsToPresignedURL(t *testing.T) {
 				ID:               "att_cli_art",
 				JobID:            "job_cli_art",
 				FenceToken:       11,
+				IsolationClass:   "process",
 				LeaseExpiresAtMs: expires.UnixMilli(),
 			})
 		case "/v1/node/attempts/att_cli_art/logs":
