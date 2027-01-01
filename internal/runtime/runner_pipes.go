@@ -29,6 +29,8 @@ type attemptWaitResult struct {
 	processFinishedAt time.Time
 	fenceEpoch        <-chan struct{}
 	artifactFailed    bool
+	outputFailed      bool
+	outputs           map[string]string
 }
 
 type commandOutputPipes struct {

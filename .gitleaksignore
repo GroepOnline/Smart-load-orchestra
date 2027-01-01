@@ -1,3 +1,5 @@
 # Two immutable synthetic fixture findings in the original PR commit.
 43cc1d7011cf8351be9363c5af9bfb680e864977:internal/observability/bootstrap_sinks_test.go:generic-api-key:53
 43cc1d7011cf8351be9363c5af9bfb680e864977:internal/observability/bootstrap_sinks_test.go:generic-api-key:61
+# Immutable synthetic fixture finding in the original PR #596 commit (now built dynamically at runtime).
+f129c608670698f1289ba13fed44c1fa57c27bf9:internal/outputs/outputs_test.go:github-pat:68
