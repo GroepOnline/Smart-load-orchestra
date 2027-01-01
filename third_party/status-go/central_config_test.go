@@ -162,4 +162,7 @@ func TestVerifyStandardWebhook(t *testing.T) {
 	if _, err := VerifyStandardWebhook(secret, msgID, ts, "v1,AAAA", body, now, 300*time.Second); err == nil {
 		t.Fatal("expected tampered signature to fail")
 	}
+	if _, err := VerifyStandardWebhook(secret, msgID, "9223372036854775807", sig, body, now, 300*time.Second); err == nil {
+		t.Fatal("expected extreme int64 timestamp to fail skew check without overflow")
+	}
 }

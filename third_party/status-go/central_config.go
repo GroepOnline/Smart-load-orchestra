@@ -320,11 +320,15 @@ func VerifyStandardWebhook(
 	if maxSkew <= 0 {
 		maxSkew = DefaultWebhookMaxSkew
 	}
-	diff := now.Unix() - ts
-	if diff < 0 {
-		diff = -diff
+	maxSkewSec := uint64(maxSkew / time.Second)
+	nowUnix := now.Unix()
+	var diff uint64
+	if nowUnix >= ts {
+		diff = uint64(nowUnix) - uint64(ts)
+	} else {
+		diff = uint64(ts) - uint64(nowUnix)
 	}
-	if time.Duration(diff)*time.Second > maxSkew {
+	if diff > maxSkewSec {
 		return nil, errors.New("statussdk: webhook timestamp out of range")
 	}
 

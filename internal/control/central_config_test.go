@@ -155,3 +155,23 @@ func TestCentralConfigSyncResolveWebhookRefreshAndLKG(t *testing.T) {
 		t.Fatalf("expected LKG heartbeat 6000, got %+v", patchLKG)
 	}
 }
+
+func TestNewCentralConfigSyncDefaultHTTPClientAndDisabled(t *testing.T) {
+	t.Parallel()
+	if _, err := NewCentralConfigSync(CentralConfigBindings{Enabled: false}, nil); err == nil {
+		t.Fatal("expected error for disabled bindings")
+	}
+	syncer, err := NewCentralConfigSync(CentralConfigBindings{
+		Enabled:     true,
+		BaseURL:     "https://status.chefgroep.online",
+		App:         "smart-load-orchestra",
+		Environment: "production",
+		BearerToken: "orch-test-token",
+	}, nil)
+	if err != nil {
+		t.Fatalf("NewCentralConfigSync with nil httpClient: %v", err)
+	}
+	if _, _, err := syncer.HandleWebhook(context.Background(), "m1", "1700000000", "v1,AAAA", []byte(`{}`), time.Unix(1700000000, 0)); err == nil {
+		t.Fatal("expected error when webhook secret is not configured")
+	}
+}

@@ -5,12 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"net/http"
 	"net/url"
 	"os"
 	"strings"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/pkg/httpclient"
 	statussdk "github.com/GroepOnline/chefgroep-status/sdk/go"
 )
 
@@ -100,17 +100,22 @@ type CentralConfigSync struct {
 }
 
 // NewCentralConfigSync constructs a CentralConfigSync from validated bindings.
-func NewCentralConfigSync(bindings CentralConfigBindings, httpClient *http.Client) (*CentralConfigSync, error) {
+func NewCentralConfigSync(bindings CentralConfigBindings, httpClient *httpclient.Client) (*CentralConfigSync, error) {
 	if !bindings.Enabled {
 		return nil, errors.New("control: central-config bindings are not enabled")
+	}
+	if httpClient == nil {
+		var err error
+		httpClient, err = httpclient.New("control", "1.0")
+		if err != nil {
+			return nil, fmt.Errorf("control: build central-config http client: %w", err)
+		}
 	}
 	clientOpts := []statussdk.Option{
 		statussdk.WithTokenProvider(func(context.Context) (string, error) {
 			return bindings.BearerToken, nil
 		}),
-	}
-	if httpClient != nil {
-		clientOpts = append(clientOpts, statussdk.WithHTTPClient(httpClient))
+		statussdk.WithHTTPClient(httpClient),
 	}
 	client, err := statussdk.NewClient(bindings.BaseURL, clientOpts...)
 	if err != nil {
