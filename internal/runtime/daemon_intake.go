@@ -124,19 +124,19 @@ func (q *offerIntakeQueue) waitReady(ctx context.Context) bool {
 // popAndRegister pops the next queued offer and invokes register while holding
 // q.mu so concurrent cancelAttempt calls (which remove from q before checking
 // d.inFlight) never observe a gap between queue removal and in-flight registration.
-func (q *offerIntakeQueue) popAndRegister(register func(string) (<-chan struct{}, bool)) (string, <-chan struct{}, bool) {
+func (q *offerIntakeQueue) popAndRegister(register func(string) (inFlightSignals, bool)) (string, inFlightSignals, bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	for len(q.queue) > 0 {
 		attemptID := q.queue[0]
 		q.queue = q.queue[1:]
 		delete(q.pending, attemptID)
-		if cancelCh, ok := register(attemptID); ok {
+		if sigs, ok := register(attemptID); ok {
 			q.signalReadyLocked()
-			return attemptID, cancelCh, true
+			return attemptID, sigs, true
 		}
 	}
-	return "", nil, false
+	return "", inFlightSignals{}, false
 }
 
 func (d *Daemon) isInFlight(attemptID string) bool {
@@ -189,9 +189,9 @@ func (d *Daemon) runOfferDispatcher(
 			<-sem
 			return
 		}
-		attemptID, cancelCh, ok := intake.popAndRegister(func(id string) (<-chan struct{}, bool) {
+		attemptID, sigs, ok := intake.popAndRegister(func(id string) (inFlightSignals, bool) {
 			if waitCtx.Err() != nil || !d.canDispatchOffer(intakeCtx, attemptCtx) {
-				return nil, false
+				return inFlightSignals{}, false
 			}
 			return d.tryRegisterInFlight(id)
 		})
@@ -202,6 +202,6 @@ func (d *Daemon) runOfferDispatcher(
 		d.activeSlots.Add(1)
 		d.notifyHeartbeat()
 		wg.Add(1)
-		go d.runWorkerSlot(attemptCtx, cancelWait, sem, wg, attemptID, cancelCh)
+		go d.runWorkerSlot(attemptCtx, cancelWait, sem, wg, attemptID, sigs)
 	}
 }

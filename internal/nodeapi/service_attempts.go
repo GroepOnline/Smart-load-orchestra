@@ -118,6 +118,9 @@ func applyAttemptOptionalEvidence(fields map[string]string, attemptID string, ou
 	if err := applyAttemptCancellationMarker(fields, attemptID, out); err != nil {
 		return err
 	}
+	if fields["drain_reaped"] == "1" {
+		out.drainReaped = true
+	}
 	if value, ok := fields["budget_id"]; ok {
 		out.budgetID = &value
 	}
