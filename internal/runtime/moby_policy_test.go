@@ -121,6 +121,7 @@ func TestBuildContainerMountsAndCredentialHiding(t *testing.T) {
 		},
 		[]string{"/opt/toolchains/go"},
 		[]string{"/etc/chef-runner/node.jwt", "/etc/chef-runner/dpop.pem"},
+		"",
 	)
 	if err != nil {
 		t.Fatalf("BuildContainerMounts: %v", err)
@@ -139,11 +140,52 @@ func TestBuildContainerMountsAndCredentialHiding(t *testing.T) {
 	}
 
 	// Refuse mount overlapping a hidden credential path.
-	if _, err := BuildContainerMounts("/etc/chef-runner", nil, nil, []string{"/etc/chef-runner/node.jwt"}); err == nil {
+	if _, err := BuildContainerMounts("/etc/chef-runner", nil, nil, []string{"/etc/chef-runner/node.jwt"}, ""); err == nil {
 		t.Fatal("expected workspace overlapping hidden host path to fail")
 	}
-	if _, err := BuildContainerMounts("/tmp/ws/att1", nil, []string{"/etc/chef-runner"}, []string{"/etc/chef-runner/node.jwt"}); err == nil {
+	if _, err := BuildContainerMounts("/tmp/ws/att1", nil, []string{"/etc/chef-runner"}, []string{"/etc/chef-runner/node.jwt"}, ""); err == nil {
 		t.Fatal("expected read-only mount overlapping hidden host path to fail")
+	}
+}
+
+func TestBuildContainerMountsSecretDirReadOnlyAndValidation(t *testing.T) {
+	t.Parallel()
+
+	secretDir := "/dev/shm/chef-secrets-att1-abc123"
+	mounts, err := BuildContainerMounts(
+		"/tmp/ws/att1",
+		nil,
+		[]string{"/opt/toolchains/go"},
+		[]string{"/etc/chef-runner/node.jwt"},
+		secretDir,
+	)
+	if err != nil {
+		t.Fatalf("BuildContainerMounts with secretDir: %v", err)
+	}
+	if len(mounts) != 3 {
+		t.Fatalf("len(mounts) = %d, want 3: %+v", len(mounts), mounts)
+	}
+	secMount := mounts[2]
+	if secMount.Source != secretDir || secMount.Target != secretDir || !secMount.ReadOnly {
+		t.Fatalf("unexpected secretDir mount: %+v", secMount)
+	}
+
+	// Reject SecretDir overlapping HiddenHostPaths.
+	if _, err := BuildContainerMounts("/tmp/ws/att1", nil, nil, []string{"/etc/chef-runner/node.jwt"}, "/etc/chef-runner"); err == nil {
+		t.Fatal("expected secretDir overlapping hidden host path to fail")
+	}
+	if _, err := BuildContainerMounts("/tmp/ws/att1", nil, nil, []string{"/dev/shm/chef-secrets-att1-abc123/tok"}, secretDir); err == nil {
+		t.Fatal("expected secretDir containing hidden host path to fail")
+	}
+	// Reject shared parent tmpfs roots.
+	if _, err := BuildContainerMounts("/tmp/ws/att1", nil, nil, nil, "/dev/shm"); err == nil {
+		t.Fatal("expected shared /dev/shm secretDir to fail")
+	}
+	if _, err := BuildContainerMounts("/tmp/ws/att1", nil, nil, nil, "/"); err == nil {
+		t.Fatal("expected root / secretDir to fail")
+	}
+	if _, err := BuildContainerMounts("/tmp/ws/att1", nil, nil, nil, "relative/secrets"); err == nil {
+		t.Fatal("expected relative secretDir to fail")
 	}
 }
 
@@ -205,6 +247,7 @@ func TestBuildContainerMountsEnforcesReadOnlyOnCacheConflict(t *testing.T) {
 		},
 		[]string{conflictPath, "/opt/toolchains/go"},
 		nil,
+		"",
 	)
 	if err != nil {
 		t.Fatalf("BuildContainerMounts: %v", err)

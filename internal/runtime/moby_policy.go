@@ -165,9 +165,10 @@ func ensureNotHidden(label, candidate string, hidden []string) error {
 }
 
 // BuildContainerMounts constructs explicit bind mounts for workspace, allowed
-// trust-tiered cache directories, and read-only toolchain roots while refusing
-// any mount that would expose a hidden host credential or foreign cache path.
-func BuildContainerMounts(workspace string, maskedRoots []MaskedRootBind, readOnlyPaths, hiddenHostPaths []string) ([]mount.Mount, error) {
+// trust-tiered cache directories, read-only toolchain roots, and optional
+// per-attempt read-only secret directories while refusing any mount that would
+// expose a hidden host credential or foreign cache path.
+func BuildContainerMounts(workspace string, maskedRoots []MaskedRootBind, readOnlyPaths, hiddenHostPaths []string, secretDir string) ([]mount.Mount, error) {
 	wsClean := filepath.Clean(strings.TrimSpace(workspace))
 	if wsClean == "" || !filepath.IsAbs(wsClean) {
 		return nil, errors.New("runtime: moby-rootless requires an absolute workspace path")
@@ -211,6 +212,14 @@ func BuildContainerMounts(workspace string, maskedRoots []MaskedRootBind, readOn
 		}
 	}
 
+	mounts, err = appendReadOnlyMounts(mounts, seenTargets, hidden, readOnlyPaths)
+	if err != nil {
+		return nil, err
+	}
+	return appendSecretDirMount(mounts, seenTargets, hidden, secretDir)
+}
+
+func appendReadOnlyMounts(mounts []mount.Mount, seenTargets map[string]int, hidden, readOnlyPaths []string) ([]mount.Mount, error) {
 	roPaths, err := validateAbsolutePaths("read-only bind path", readOnlyPaths)
 	if err != nil {
 		return nil, err
@@ -232,6 +241,35 @@ func BuildContainerMounts(workspace string, maskedRoots []MaskedRootBind, readOn
 		})
 	}
 	return mounts, nil
+}
+
+func appendSecretDirMount(mounts []mount.Mount, seenTargets map[string]int, hidden []string, secretDir string) ([]mount.Mount, error) {
+	trimmedSecret := strings.TrimSpace(secretDir)
+	if trimmedSecret == "" {
+		return mounts, nil
+	}
+	validatedSecret, err := validateAbsolutePaths("secret mount", []string{trimmedSecret})
+	if err != nil {
+		return nil, err
+	}
+	secClean := validatedSecret[0]
+	if secClean == "/" || secClean == "/dev/shm" {
+		return nil, fmt.Errorf("runtime: secret mount must be a per-attempt subdirectory, not shared root %q", secClean)
+	}
+	if err := ensureNotHidden("secret mount", secClean, hidden); err != nil {
+		return nil, err
+	}
+	if idx, dup := seenTargets[secClean]; dup {
+		mounts[idx].ReadOnly = true
+		return mounts, nil
+	}
+	seenTargets[secClean] = len(mounts)
+	return append(mounts, mount.Mount{
+		Type:     mount.TypeBind,
+		Source:   secClean,
+		Target:   secClean,
+		ReadOnly: true,
+	}), nil
 }
 
 type ociSeccompSyscall struct {
