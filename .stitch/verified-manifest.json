@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "9c27d7a1716554afa9c952f0fe0dcf3db2a46cb6",
-  "base_tree_sha": "ab657a288402a7ed30b1eeed17db5cf069fddadc",
-  "diff_digest_sha256": "2d349bb352aff46379965e833b6762f6ef1aa590be5860ba84e9be74dc9de672",
+  "base_sha": "ee7d20f8e175f3b570803cc496667c609502edf3",
+  "base_tree_sha": "fddfe1d411402fc873ce77db2cda8a5ef64e033e",
+  "diff_digest_sha256": "6028bc9d60b01fa3c7e71c05e32b6ab824d59dd4ad278e1173561d700175fd0e",
   "checks": [
     "verify-gate"
   ],
@@ -26,21 +26,6 @@
       "path": "api/openapi/control-v1.yaml",
       "status": "M",
       "sha256": "b0deff85e9ac2b339333a5214beaa155fbc4dac35d9e91d905c554de25152dbc"
-    },
-    {
-      "path": "cmd/chef-cli/job_deps.go",
-      "status": "M",
-      "sha256": "9943a38291216da76178f40340050af75b369106a97fd245a9368fa752e14f4b"
-    },
-    {
-      "path": "cmd/chef-cli/main.go",
-      "status": "M",
-      "sha256": "04b2b23abfee47db3ca85e4d5131cc97206baaa7bdaca8c21e2905e41adcd021"
-    },
-    {
-      "path": "cmd/chef-cli/onboard_test.go",
-      "status": "A",
-      "sha256": "99af67e81ba10a0fc53235b73769aca6577f655df37da9692d3aac30dca86ba4"
     },
     {
       "path": "docs/FIRST-WORKLOAD-QUICKSTART.md",
@@ -76,6 +61,21 @@
       "path": "internal/cli/onboard/onboard_test.go",
       "status": "M",
       "sha256": "6bd5896057437fd330aa44cab7651f060be83eb1663ad78db171e3c8208a531d"
+    },
+    {
+      "path": "internal/cliapp/job_deps.go",
+      "status": "M",
+      "sha256": "148a6d7e48e4a6c29b586a3fef1844fd9000d7a91e23e4fd49e4a420519351e0"
+    },
+    {
+      "path": "internal/cliapp/main.go",
+      "status": "M",
+      "sha256": "724f962d252b15a236cba4db97f7ad54002bdbd88c85fea8b3a8ccaf94d4cdcb"
+    },
+    {
+      "path": "internal/cliapp/onboard_test.go",
+      "status": "A",
+      "sha256": "b47ce9c52e4a300c3d52e2d73c34054de3793b0c044bbb542e8a57468f5fc4eb"
     },
     {
       "path": "internal/control/centralconfig/bundle.go",
@@ -235,7 +235,7 @@
     {
       "path": "tools/check-file-budgets/test-baseline.json",
       "status": "M",
-      "sha256": "e7887cb7330d607966f2a5c3ec746b843537f61f17e176cf340e3cf7c179c891"
+      "sha256": "3c9286309a205f137aa71ac9d282f343a79729b62b1d9bcbfa6b7e332a82e09f"
     }
   ],
   "proof_artifacts": [
