@@ -299,16 +299,16 @@ func (e DecisionTraceSchemaVersion) Valid() bool {
 
 // Defines values for EventProvenance.
 const (
-	Internal EventProvenance = "internal"
-	Webhook  EventProvenance = "webhook"
+	EventProvenanceInternal EventProvenance = "internal"
+	EventProvenanceWebhook  EventProvenance = "webhook"
 )
 
 // Valid indicates whether the value is a known member of the EventProvenance enum.
 func (e EventProvenance) Valid() bool {
 	switch e {
-	case Internal:
+	case EventProvenanceInternal:
 		return true
-	case Webhook:
+	case EventProvenanceWebhook:
 		return true
 	default:
 		return false
@@ -561,6 +561,24 @@ func (e RuntimeAttemptState) Valid() bool {
 	}
 }
 
+// Defines values for ListEventsParamsProvenance.
+const (
+	ListEventsParamsProvenanceInternal ListEventsParamsProvenance = "internal"
+	ListEventsParamsProvenanceWebhook  ListEventsParamsProvenance = "webhook"
+)
+
+// Valid indicates whether the value is a known member of the ListEventsParamsProvenance enum.
+func (e ListEventsParamsProvenance) Valid() bool {
+	switch e {
+	case ListEventsParamsProvenanceInternal:
+		return true
+	case ListEventsParamsProvenanceWebhook:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ListEventsParamsOrder.
 const (
 	Lex ListEventsParamsOrder = "lex"
@@ -573,6 +591,24 @@ func (e ListEventsParamsOrder) Valid() bool {
 	case Lex:
 		return true
 	case Seq:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for StreamEventsParamsProvenance.
+const (
+	StreamEventsParamsProvenanceInternal StreamEventsParamsProvenance = "internal"
+	StreamEventsParamsProvenanceWebhook  StreamEventsParamsProvenance = "webhook"
+)
+
+// Valid indicates whether the value is a known member of the StreamEventsParamsProvenance enum.
+func (e StreamEventsParamsProvenance) Valid() bool {
+	switch e {
+	case StreamEventsParamsProvenanceInternal:
+		return true
+	case StreamEventsParamsProvenanceWebhook:
 		return true
 	default:
 		return false
@@ -1014,12 +1050,18 @@ type ListEventsParams struct {
 	// JobId Filter events by exact data.job_id value.
 	JobId *string `form:"job_id,omitempty" json:"job_id,omitempty"`
 
+	// Provenance Filter events by trusted origin provenance (internal or webhook).
+	Provenance *ListEventsParamsProvenance `form:"provenance,omitempty" json:"provenance,omitempty"`
+
 	// Limit Maximum number of matching events to return in one page (bounded by server page limits).
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
 
 	// Order Pagination ordering mode ("lex" for canonical event ID order, "seq" for monotonic server ingestion sequence order).
 	Order *ListEventsParamsOrder `form:"order,omitempty" json:"order,omitempty"`
 }
+
+// ListEventsParamsProvenance defines parameters for ListEvents.
+type ListEventsParamsProvenance string
 
 // ListEventsParamsOrder defines parameters for ListEvents.
 type ListEventsParamsOrder string
@@ -1035,9 +1077,15 @@ type StreamEventsParams struct {
 	// JobId Filter events by exact data.job_id value.
 	JobId *string `form:"job_id,omitempty" json:"job_id,omitempty"`
 
+	// Provenance Filter events by trusted origin provenance (internal or webhook).
+	Provenance *StreamEventsParamsProvenance `form:"provenance,omitempty" json:"provenance,omitempty"`
+
 	// Limit Maximum number of matching events to stream before closing the connection.
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
 }
+
+// StreamEventsParamsProvenance defines parameters for StreamEvents.
+type StreamEventsParamsProvenance string
 
 // ListILBInsightsParams defines parameters for ListILBInsights.
 type ListILBInsightsParams struct {
@@ -2181,6 +2229,18 @@ func NewListEventsRequest(server string, params *ListEventsParams) (*http.Reques
 
 		}
 
+		if params.Provenance != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "provenance", *params.Provenance, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
 		if params.Limit != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
@@ -2274,6 +2334,18 @@ func NewStreamEventsRequest(server string, params *StreamEventsParams) (*http.Re
 		if params.JobId != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "job_id", *params.JobId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Provenance != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "provenance", *params.Provenance, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
 				return nil, err
 			} else {
 				for _, qp := range strings.Split(queryFrag, "&") {

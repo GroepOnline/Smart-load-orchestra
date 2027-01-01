@@ -146,7 +146,11 @@ func TestOpenAPIPlaneInvariants(t *testing.T) {
 					// expired acquisition response as success would fabricate lock authority.
 					// Conditional renew/release and ILB promote/rollback use required strong
 					// ETags as their replay key.
+					// Side-effect-free dry-run evaluation and webhook template preview are
+					// read-only POST queries that perform zero mutations.
 					if path == "/v1/control/exclusive-leases/acquire" ||
+						path == "/v1/control/event-triggers/evaluate" ||
+						path == "/v1/control/webhooks/out/{id}/preview" ||
 						(postUsesETagInsteadOfIdempotency(op) &&
 							(strings.HasPrefix(path, "/v1/control/exclusive-leases/") ||
 								strings.HasPrefix(path, "/v1/control/policy/ilb/"))) {
@@ -171,8 +175,8 @@ func TestOpenAPIPostCoverage(t *testing.T) {
 			}
 		}
 	}
-	if posts != 62 {
-		t.Errorf("mutating POST count = %d, want 62 (the contract hardening covers every current POST)", posts)
+	if posts != 64 {
+		t.Errorf("mutating POST count = %d, want 64 (the contract hardening covers every current POST)", posts)
 	}
 }
 

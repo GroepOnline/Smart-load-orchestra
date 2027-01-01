@@ -3124,6 +3124,37 @@ paths:
           $ref: '#/components/responses/IntrospectionUnavailable'
         default:
           $ref: '#/components/responses/UnexpectedError'
+  /v1/control/event-triggers/evaluate:
+    post:
+      operationId: EvaluateEventTriggers
+      summary: Dry-Run Evaluate Event Triggers
+      description: Side-effect-free dry-run evaluation of EventTrigger rules for a sample internal or webhook event within the caller's tenant.
+      tags:
+        - control
+      requestBody:
+        description: Sample event payload to evaluate against EventTrigger rules without admitting jobs.
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EventTriggerEvaluateRequest'
+      responses:
+        '200':
+          description: Successful dry-run evaluation response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventTriggerEvaluateResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
   /v1/control/event-triggers/{id}:
     get:
       operationId: GetEventTrigger
@@ -5234,6 +5265,46 @@ paths:
           $ref: '#/components/responses/PreconditionRequired'
         '503':
           $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/webhooks/out/{id}/preview:
+    post:
+      operationId: PreviewWebhookDestination
+      summary: Preview Outbound Webhook Connector Template
+      description: Render the declarative connector template envelope and flattened template variables for an outbound webhook destination without making an outbound HTTP request.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+      requestBody:
+        description: Optional sample event payload to render against the destination's connector template.
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebhookPreviewRequest'
+      responses:
+        '200':
+          description: Successful connector template preview response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookPreviewResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
         default:
           $ref: '#/components/responses/UnexpectedError'
   /v1/control/webhooks/out/{id}/test:
@@ -10055,6 +10126,217 @@ components:
         - root_source_job_id
         - root_job_id
         - items
+      additionalProperties: false
+    WebhookPreviewRequest:
+      description: Optional sample event payload for rendering an outbound webhook connector template without sending an HTTP request.
+      type: object
+      properties:
+        event_id:
+          type: string
+          minLength: 1
+        event_type:
+          type: string
+          minLength: 1
+        payload:
+          type: object
+          additionalProperties: true
+      additionalProperties: false
+    WebhookPreviewResponse:
+      description: Rendered outbound webhook connector envelope and flattened template variables without outbound network calls or secret material.
+      type: object
+      properties:
+        webhook_id:
+          type: string
+          minLength: 1
+        endpoint:
+          type: string
+          minLength: 1
+        connector_kind:
+          type: string
+          enum:
+            - generic
+            - linear
+            - composio
+        event_id:
+          type: string
+          minLength: 1
+        event_type:
+          type: string
+          minLength: 1
+        event_type_matched:
+          type: boolean
+        variables:
+          type: object
+          additionalProperties:
+            type: string
+        rendered_payload:
+          type: object
+          additionalProperties: true
+      required:
+        - webhook_id
+        - endpoint
+        - connector_kind
+        - event_id
+        - event_type
+        - event_type_matched
+        - variables
+        - rendered_payload
+      additionalProperties: false
+    EventTriggerEvaluateRequest:
+      description: Sample event input for side-effect-free EventTrigger dry-run evaluation.
+      type: object
+      properties:
+        event_id:
+          type: string
+          minLength: 1
+        provenance:
+          type: string
+          enum:
+            - internal
+            - webhook
+        tenant_id:
+          type: string
+          minLength: 1
+        event_type:
+          type: string
+          minLength: 1
+        additional_types:
+          type: array
+          items:
+            type: string
+            minLength: 1
+        raw_source:
+          type: string
+        subject:
+          type: string
+        label:
+          type: string
+        labels:
+          type: object
+          additionalProperties:
+            type: string
+        hop_depth:
+          type: integer
+          minimum: 0
+        trigger_ids:
+          type: array
+          items:
+            type: string
+            minLength: 1
+      required:
+        - provenance
+        - tenant_id
+        - event_type
+      additionalProperties: false
+    EventTriggerCandidateSummary:
+      description: Summary of the job or workflow that a matched EventTrigger would admit.
+      type: object
+      properties:
+        kind:
+          type: string
+          enum:
+            - job
+            - workflow
+        idempotency_key:
+          type: string
+          minLength: 1
+        pool_id:
+          type: string
+        source_id:
+          type: string
+        profile_id:
+          type: string
+        priority:
+          type: integer
+        step_count:
+          type: integer
+          minimum: 1
+        step_ids:
+          type: array
+          items:
+            type: string
+      required:
+        - kind
+        - idempotency_key
+      additionalProperties: false
+    EventTriggerEvaluateDecision:
+      description: Per-trigger dry-run evaluation outcome with match status, skip reason, and candidate plan summary.
+      type: object
+      properties:
+        trigger_id:
+          type: string
+          minLength: 1
+        trigger_name:
+          type: string
+        event_source:
+          type: string
+          enum:
+            - webhook
+            - internal_event
+        enabled:
+          type: boolean
+        matched:
+          type: boolean
+        skip_reason:
+          type: string
+          enum:
+            - provenance
+            - disabled
+            - tenant
+            - event_type
+            - filter
+            - hop_depth
+            - constraint
+        skip_detail:
+          type: string
+        candidate:
+          $ref: '#/components/schemas/EventTriggerCandidateSummary'
+      required:
+        - trigger_id
+        - event_source
+        - enabled
+        - matched
+      additionalProperties: false
+    EventTriggerEvaluateResponse:
+      description: Deterministic dry-run evaluation decisions across triggers in the requested tenant.
+      type: object
+      properties:
+        event_id:
+          type: string
+          minLength: 1
+        provenance:
+          type: string
+          enum:
+            - internal
+            - webhook
+        tenant_id:
+          type: string
+          minLength: 1
+        event_type:
+          type: string
+          minLength: 1
+        evaluated_count:
+          type: integer
+          minimum: 0
+        matched_count:
+          type: integer
+          minimum: 0
+        skipped_count:
+          type: integer
+          minimum: 0
+        decisions:
+          type: array
+          items:
+            $ref: '#/components/schemas/EventTriggerEvaluateDecision'
+      required:
+        - event_id
+        - provenance
+        - tenant_id
+        - event_type
+        - evaluated_count
+        - matched_count
+        - skipped_count
+        - decisions
       additionalProperties: false
     WebhookTestResult:
       description: Outcome of a synchronous outbound webhook test ping delivery.
