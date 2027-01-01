@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "54498167735107f8df0a5f5ad84a5ebca654215d",
-  "base_tree_sha": "f3bee96163ce756e28706ca92b9099d7327f9f21",
-  "diff_digest_sha256": "6e34ddfe67c605141c576ac2fbf111d07fe7adbbe8f2e2752e65696675f774fe",
+  "base_sha": "dec6aaee184214bd4232d0b9ea0785a89af875dc",
+  "base_tree_sha": "9c3b73206200f020d27e4a74ac1811d2cf9b203d",
+  "diff_digest_sha256": "862c54b913449ae6f7c00b994ab83b22ae4c15b5a869230a645803d754f9f7d4",
   "checks": [
     "verify-lint",
     "verify-unit-pbt-cov"
@@ -70,6 +70,11 @@
     },
     {
       "path": "cmd/chef-cli/auth_test.go",
+      "status": "D",
+      "sha256": ""
+    },
+    {
+      "path": "cmd/chef-cli/cluster_test.go",
       "status": "D",
       "sha256": ""
     },
@@ -736,7 +741,7 @@
     {
       "path": "internal/cliapp/auth.go",
       "status": "A",
-      "sha256": "e377b2103937740b5fcd2f852f6b457a41d29ac9dc0f0630f808517a930405ee"
+      "sha256": "64d0722a4a47bce039bbd7c128388d190bac63ad1f599ede2be754dc80ccf758"
     },
     {
       "path": "internal/cliapp/auth_dpop_test.go",
@@ -746,7 +751,7 @@
     {
       "path": "internal/cliapp/auth_status.go",
       "status": "A",
-      "sha256": "40dc7811a8fbf15a323f8d69e4b66da3ef74856d978acacf92ebd78de159f4cd"
+      "sha256": "caff7396f9f18b94f4dbacfe248e59f2d954c1c5d3e81a55f5c4c4c01cefd124"
     },
     {
       "path": "internal/cliapp/auth_status_test.go",
@@ -756,7 +761,12 @@
     {
       "path": "internal/cliapp/auth_test.go",
       "status": "A",
-      "sha256": "4b6b3aa43a6287651abc0aa9e9dd5be17c8fcd82089490024b36d53d03f18cdb"
+      "sha256": "61161726b56f0aeaed7e9e0c7cb28deb52c2c65ddbf8f797b8d38791cec9c4cc"
+    },
+    {
+      "path": "internal/cliapp/cluster_test.go",
+      "status": "A",
+      "sha256": "0af30333d8d491d97645ffb64bcccc890e22284a45fbd7aa68bcf99b5c3c0fe9"
     },
     {
       "path": "internal/cliapp/commands.go",
@@ -936,7 +946,7 @@
     {
       "path": "internal/cliapp/main.go",
       "status": "A",
-      "sha256": "b338f9eb5ad9d60b93302b816e6acecb7ee1e82160af0633512a4abf003f7235"
+      "sha256": "25965c60fbac7fd15850cee56673f6881bca17a12b824da7ecaebb1b45f7f497"
     },
     {
       "path": "internal/cliapp/main_test.go",
@@ -1016,7 +1026,7 @@
     {
       "path": "internal/cliapp/telemetry_endpoint.go",
       "status": "A",
-      "sha256": "ab8a6aa88d67f3ef46426b37da4a1cfcb09e636b7b01f03a1ba21ca2a377665f"
+      "sha256": "0e8830569c8044103483bc17706fb7d3cb941425574f1e8d7704e6163e6e3df5"
     },
     {
       "path": "internal/cliapp/telemetry_endpoint_test.go",
