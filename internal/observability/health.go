@@ -4,11 +4,30 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
+	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/problem"
 )
 
 var healthMarshalFallback = []byte(`{"status":"error"}`)
+
+// DeploymentIdentity identifies the deployed blue-green color slot and release build.
+type DeploymentIdentity struct {
+	Color     string
+	Version   string
+	TargetSHA string
+}
+
+// DeploymentIdentityFromEnv reads deployment identity from ORCHESTRA_COLOR,
+// ORCHESTRA_VERSION, and ORCHESTRA_TARGET_SHA environment variables.
+func DeploymentIdentityFromEnv() DeploymentIdentity {
+	return DeploymentIdentity{
+		Color:     strings.TrimSpace(os.Getenv("ORCHESTRA_COLOR")),
+		Version:   strings.TrimSpace(os.Getenv("ORCHESTRA_VERSION")),
+		TargetSHA: strings.TrimSpace(os.Getenv("ORCHESTRA_TARGET_SHA")),
+	}
+}
 
 // CheckFunc probes one readiness dependency; a nil error means the check
 // passes. Checks run on every /readyz request (and optionally at /metrics
@@ -23,8 +42,9 @@ type Check struct {
 
 // Health serves the /healthz liveness and /readyz readiness endpoints.
 type Health struct {
-	planes []string
-	checks []Check
+	planes   []string
+	checks   []Check
+	identity DeploymentIdentity
 }
 
 // NewHealth validates the plane list and check configuration.
@@ -46,9 +66,20 @@ func NewHealth(planes []string, checks []Check) (*Health, error) {
 		seen[check.Name] = true
 	}
 	return &Health{
-		planes: append([]string(nil), planes...),
-		checks: append([]Check(nil), checks...),
+		planes:   append([]string(nil), planes...),
+		checks:   append([]Check(nil), checks...),
+		identity: DeploymentIdentityFromEnv(),
 	}, nil
+}
+
+// WithDeploymentIdentity overrides the deployment identity reported by /readyz.
+func (h *Health) WithDeploymentIdentity(id DeploymentIdentity) *Health {
+	h.identity = DeploymentIdentity{
+		Color:     strings.TrimSpace(id.Color),
+		Version:   strings.TrimSpace(id.Version),
+		TargetSHA: strings.TrimSpace(id.TargetSHA),
+	}
+	return h
 }
 
 // Live implements GET /healthz: the process answers 200 OK with its configured
@@ -79,8 +110,11 @@ func (h *Health) Ready(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	problem.WriteJSONFallback(w, code, map[string]any{
-		"status": status,
-		"checks": detail,
+		"status":     status,
+		"checks":     detail,
+		"color":      h.identity.Color,
+		"version":    h.identity.Version,
+		"target_sha": h.identity.TargetSHA,
 	}, http.StatusInternalServerError, healthMarshalFallback)
 }
 

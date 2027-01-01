@@ -102,9 +102,12 @@ func TestRenderValkeyACLIncludesExecControlTelemetryAndRelay(t *testing.T) {
 func TestRenderValkeyACLPerPlaneUsersAndErrors(t *testing.T) {
 	t.Parallel()
 	aclPath := filepath.Join(repoRootForTest(t), "configs", "valkey-acl.json")
-	rendered, err := RenderValkeyACLFromFile(aclPath, ValkeyACLOptions{PerPlaneUsers: true})
+	rendered, err := RenderValkeyACLFromFile(aclPath, ValkeyACLOptions{
+		PerPlaneUsers:     true,
+		AllowPlaceholders: true,
+	})
 	if err != nil {
-		t.Fatalf("RenderValkeyACLFromFile(PerPlaneUsers): %v", err)
+		t.Fatalf("RenderValkeyACLFromFile(PerPlaneUsers, AllowPlaceholders): %v", err)
 	}
 	for _, user := range []string{
 		"user health on #@HEALTH_HASH@",
@@ -121,14 +124,46 @@ func TestRenderValkeyACLPerPlaneUsersAndErrors(t *testing.T) {
 	if strings.Contains(rendered, ">health") {
 		t.Error("default ACL output must not contain plaintext >health password")
 	}
+	if err := ValidateRenderedValkeyACL(rendered); err == nil {
+		t.Error("ValidateRenderedValkeyACL must reject rendered output containing placeholders")
+	}
 
-	if _, err := RenderValkeyACL([]byte(`{"schema_version":1,"roles":[]}`), ValkeyACLOptions{}); err == nil {
+	// Strict mode (AllowPlaceholders=false) rejects empty or non-64-hex hashes.
+	if _, err := RenderValkeyACLFromFile(aclPath, ValkeyACLOptions{}); err == nil {
+		t.Error("expected strict mode error when required hashes are empty")
+	}
+	if _, err := RenderValkeyACLFromFile(aclPath, ValkeyACLOptions{
+		ServerPasswordHash: "not-a-sha256",
+		RelayPasswordHash:  strings.Repeat("b", 64),
+		HealthPasswordHash: strings.Repeat("c", 64),
+	}); err == nil || strings.Contains(err.Error(), "not-a-sha256") {
+		t.Errorf("expected sanitized invalid hash error, got %v", err)
+	}
+	// Uppercase hex is accepted and normalized.
+	upperOut, err := RenderValkeyACLFromFile(aclPath, ValkeyACLOptions{
+		ServerPasswordHash: strings.Repeat("A", 64),
+		RelayPasswordHash:  strings.Repeat("B", 64),
+		HealthPasswordHash: strings.Repeat("C", 64),
+	})
+	if err != nil {
+		t.Fatalf("RenderValkeyACLFromFile(uppercase hex): %v", err)
+	}
+	if err := ValidateRenderedValkeyACL(upperOut); err != nil {
+		t.Fatalf("ValidateRenderedValkeyACL(valid): %v", err)
+	}
+
+	validOpts := ValkeyACLOptions{
+		ServerPasswordHash: strings.Repeat("a", 64),
+		RelayPasswordHash:  strings.Repeat("b", 64),
+		HealthPasswordHash: strings.Repeat("c", 64),
+	}
+	if _, err := RenderValkeyACL([]byte(`{"schema_version":1,"roles":[]}`), validOpts); err == nil {
 		t.Error("expected error for unsupported schema_version")
 	}
-	if _, err := RenderValkeyACL([]byte(`{"schema_version":2,"roles":[{"name":"acl_control","key_patterns":"%R~a","commands":"+get"}]}`), ValkeyACLOptions{}); err == nil {
+	if _, err := RenderValkeyACL([]byte(`{"schema_version":2,"roles":[{"name":"acl_control","key_patterns":"%R~a","commands":"+get"}]}`), validOpts); err == nil {
 		t.Error("expected error when acl_exec is missing")
 	}
-	if _, err := RenderValkeyACLFromFile(filepath.Join(t.TempDir(), "missing.json"), ValkeyACLOptions{}); !os.IsNotExist(err) && err == nil {
+	if _, err := RenderValkeyACLFromFile(filepath.Join(t.TempDir(), "missing.json"), validOpts); !os.IsNotExist(err) && err == nil {
 		t.Error("expected error for missing ACL file")
 	}
 }
