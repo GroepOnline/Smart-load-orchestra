@@ -308,9 +308,25 @@ func loadOTLPConfigFromEnv(cfg *RuntimeConfig) error {
 	cfg.OTLPLogsEndpoint = strings.TrimSpace(os.Getenv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"))
 	cfg.OTLPHeaders = os.Getenv("OTEL_EXPORTER_OTLP_HEADERS")
 
+	gatewayEndpoint := strings.TrimRight(strings.TrimSpace(os.Getenv("CHEF_OTLP_GATEWAY_ENDPOINT")), "/")
+	if gatewayEndpoint != "" {
+		if cfg.OTLPEndpoint == "" && cfg.OTLPTracesEndpoint == "" {
+			cfg.OTLPTracesEndpoint = gatewayEndpoint + "/v1/traces"
+		}
+		if cfg.OTLPLogsEndpoint == "" {
+			cfg.OTLPLogsEndpoint = gatewayEndpoint + "/v1/logs"
+		}
+		if strings.TrimSpace(cfg.OTLPHeaders) == "" {
+			cfg.OTLPHeaders = os.Getenv("CHEF_OTLP_GATEWAY_HEADERS")
+		}
+	}
+
 	var err error
 	if cfg.OTLPTimeout, err = parseEnvMillis("CHEF_OTLP_EXPORT_TIMEOUT_MS"); err != nil {
 		return err
+	}
+	if gatewayEndpoint != "" && cfg.OTLPTimeout <= 0 {
+		cfg.OTLPTimeout = defaultSinkExportTimeout
 	}
 	if cfg.OTLPBatchSize, err = parseEnvInt("CHEF_OTLP_BATCH_SIZE"); err != nil {
 		return err
