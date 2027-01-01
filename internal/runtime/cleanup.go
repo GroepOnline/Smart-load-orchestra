@@ -18,6 +18,11 @@ const (
 	workspaceLockFileName = ".chef-runner-workspace.lock"
 )
 
+func isPendingLockFile(name, lockFileName string) bool {
+	pending := lockFileName + ".pending"
+	return name == pending || strings.HasPrefix(name, pending+".")
+}
+
 func workspacePrefix(attemptID string) string {
 	var b strings.Builder
 	for _, r := range attemptID {
