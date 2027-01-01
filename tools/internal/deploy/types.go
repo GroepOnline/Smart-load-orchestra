@@ -93,11 +93,14 @@ type ImageManifest struct {
 
 // ProbeResult captures the outcome of a readiness or post-cutover smoke probe.
 type ProbeResult struct {
-	Name       string `json:"name"`
-	URL        string `json:"url"`
-	StatusCode int    `json:"status_code"`
-	Passed     bool   `json:"passed"`
-	Error      string `json:"error,omitempty"`
+	Name              string `json:"name"`
+	URL               string `json:"url"`
+	StatusCode        int    `json:"status_code"`
+	Passed            bool   `json:"passed"`
+	Error             string `json:"error,omitempty"`
+	VerifiedColor     string `json:"verified_color,omitempty"`
+	VerifiedVersion   string `json:"verified_version,omitempty"`
+	VerifiedTargetSHA string `json:"verified_target_sha,omitempty"`
 }
 
 // RolloutReport captures verifiable evidence of a blue-green staging or production rollout.

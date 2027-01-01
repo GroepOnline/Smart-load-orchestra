@@ -129,6 +129,22 @@ func mirrorControlExlRenew(f *Server, keys, args []string) (any, *ReplyError) {
 	return int64(1), nil
 }
 
+func mirrorControlExlVerify(f *Server, keys, args []string) (any, *ReplyError) {
+	if len(keys) < 1 || len(args) < 4 {
+		return nil, ErrReply("ERR_BAD_INPUT")
+	}
+	nowMs, key, holderID, fence := atoi(args[0]), args[1], args[2], atoi(args[3])
+	base, ok := poolShapeBase(keys[0], ":lease:"+key)
+	if !ok || base == "" || key == "" || holderID == "" || fence < 1 {
+		return nil, ErrReply("ERR_BAD_INPUT")
+	}
+	h := f.DB[keys[0]]
+	if _, rerr := validateHeldExl(h, holderID, fence, nowMs); rerr != nil {
+		return nil, rerr
+	}
+	return int64(1), nil
+}
+
 func mirrorControlExlRelease(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) < 2 || len(args) < 4 {
 		return nil, ErrReply("ERR_BAD_INPUT")

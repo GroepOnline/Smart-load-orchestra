@@ -11,6 +11,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetryapi"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/workerlease"
 	pkgauth "github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/pkg/httpclient"
 	"io"
@@ -346,10 +347,11 @@ func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, contr
 	denylist := auth.NewRevocationDenylist(auth.DefaultDenylistMaxEntries, nil)
 	revocationMetrics := auth.NewRevocationMetrics()
 	handlers := planeHandlers{
-		denylist:          denylist,
-		revocationMetrics: revocationMetrics,
-		dpopMetrics:       auth.NewDPoPReplayMetrics(planes...),
-		retentionMetrics:  observability.NewRetentionMetrics(),
+		denylist:           denylist,
+		revocationMetrics:  revocationMetrics,
+		dpopMetrics:        auth.NewDPoPReplayMetrics(planes...),
+		retentionMetrics:   observability.NewRetentionMetrics(),
+		workerLeaseMetrics: workerlease.NewMetrics(),
 	}
 	ok := false
 	defer func() {

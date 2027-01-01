@@ -46,11 +46,13 @@ type LeaseStore interface {
 
 // Config configures one fenced worker lease Coordinator.
 type Config struct {
-	Key         string
-	HolderID    string
-	LeaseWindow time.Duration
-	Clock       domain.Clock
-	Logger      *slog.Logger
+	Key          string
+	HolderID     string
+	LeaseWindow  time.Duration
+	SafetyMargin time.Duration
+	Clock        domain.Clock
+	Logger       *slog.Logger
+	Metrics      *Metrics
 }
 
 type utcClock struct{}
@@ -84,13 +86,22 @@ func ValidKey(key string) bool {
 
 // Coordinator manages fenced Valkey leader election for one periodic background worker.
 type Coordinator struct {
-	store LeaseStore
-	cfg   Config
-	clock domain.Clock
+	store        LeaseStore
+	cfg          Config
+	clock        domain.Clock
+	useMonoClock bool
+	renewEvery   time.Duration
+	safetyMargin time.Duration
 
-	mu    sync.Mutex
-	held  bool
-	fence int64
+	mu                  sync.Mutex
+	held                bool
+	fence               int64
+	expiresAt           time.Time
+	localDeadline       time.Time
+	deadlineGen         uint64
+	deadlineTimer       Timer
+	activePass          *passGuard
+	loopHeartbeatActive bool
 }
 
 // New validates cfg and returns a plane-agnostic worker lease Coordinator.
@@ -107,14 +118,22 @@ func New(store LeaseStore, cfg Config) (*Coordinator, error) {
 	if cfg.LeaseWindow < time.Millisecond {
 		return nil, fmt.Errorf("workerlease: lease window must be >= 1ms")
 	}
-	clock := cfg.Clock
-	if clock == nil {
-		clock = utcClock{}
+	safetyMargin, err := resolveSafetyMargin(cfg.LeaseWindow, cfg.SafetyMargin)
+	if err != nil {
+		return nil, err
+	}
+	useMonoClock := cfg.Clock == nil
+	clk := cfg.Clock
+	if clk == nil {
+		clk = utcClock{}
 	}
 	return &Coordinator{
-		store: store,
-		cfg:   cfg,
-		clock: clock,
+		store:        store,
+		cfg:          cfg,
+		clock:        clk,
+		useMonoClock: useMonoClock,
+		renewEvery:   resolveRenewPeriod(cfg.LeaseWindow),
+		safetyMargin: safetyMargin,
 	}, nil
 }
 
@@ -134,6 +153,21 @@ func (c *Coordinator) FenceToken() int64 {
 	return c.fence
 }
 
+// Fence returns the active Fence metadata and true when this replica currently holds the lease.
+func (c *Coordinator) Fence() (Fence, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.held || c.fence < 1 {
+		return Fence{}, false
+	}
+	return Fence{
+		Key:       c.cfg.Key,
+		HolderID:  c.cfg.HolderID,
+		Token:     c.fence,
+		ExpiresAt: c.expiresAt,
+	}, true
+}
+
 // EnsureLeadership renews an already-held lease or attempts to acquire the
 // lease when unheld, returning true only when this replica holds a valid fence.
 func (c *Coordinator) EnsureLeadership(ctx context.Context) bool {
@@ -143,39 +177,78 @@ func (c *Coordinator) EnsureLeadership(ctx context.Context) bool {
 	c.mu.Unlock()
 
 	if held && fence > 0 {
-		expiresAt := c.clock.Now().UTC().Add(c.cfg.LeaseWindow)
-		err := c.store.Renew(ctx, c.cfg.Key, c.cfg.HolderID, fence, expiresAt)
-		if err == nil {
+		ok, lost := c.tryRenewExisting(ctx, fence)
+		if ok {
 			return true
 		}
-		if !isLeaseLost(err) {
-			if ctx.Err() == nil && c.cfg.Logger != nil {
-				c.cfg.Logger.Warn("worker lease renewal failed transiently; preserving lease handle",
-					"lease_key", c.cfg.Key,
-					"holder_id", c.cfg.HolderID,
-					"fence_token", fence,
-					"error", err,
-				)
-			}
+		if !lost {
 			return false
 		}
+	}
+
+	return c.tryAcquireNext(ctx)
+}
+
+func (c *Coordinator) tryRenewExisting(ctx context.Context, fence int64) (ok, lost bool) {
+	now := c.clock.Now().UTC()
+	monoNow := clock.Now()
+	expiresAt := now.Add(c.cfg.LeaseWindow)
+	err := c.store.Renew(ctx, c.cfg.Key, c.cfg.HolderID, fence, expiresAt)
+	if err == nil {
 		c.mu.Lock()
-		if c.fence == fence {
-			c.held = false
-			c.fence = 0
+		if c.held && c.fence == fence {
+			c.expiresAt = expiresAt
+			c.localDeadline = c.computeLocalDeadline(monoNow, expiresAt)
+			if c.loopHeartbeatActive || c.activePass != nil {
+				c.armDeadlineTimerLocked()
+			}
 		}
 		c.mu.Unlock()
+		c.cfg.Metrics.RecordRenewal(c.cfg.Key, "ok")
+		return true, false
+	}
+	if !isLeaseLost(err) {
+		c.cfg.Metrics.RecordRenewal(c.cfg.Key, "transient_error")
 		if ctx.Err() == nil && c.cfg.Logger != nil {
-			c.cfg.Logger.Warn("worker lease lost; retrying acquisition",
+			c.cfg.Logger.Warn("worker lease renewal failed transiently; preserving lease handle",
 				"lease_key", c.cfg.Key,
 				"holder_id", c.cfg.HolderID,
 				"fence_token", fence,
 				"error", err,
 			)
 		}
+		return false, false
 	}
+	c.cfg.Metrics.RecordRenewal(c.cfg.Key, "lost")
+	c.mu.Lock()
+	if c.fence == fence {
+		c.held = false
+		c.fence = 0
+		c.expiresAt = time.Time{}
+		c.localDeadline = time.Time{}
+		c.stopDeadlineTimerLocked()
+		if c.activePass != nil {
+			c.activePass.cancel(fmt.Errorf("%w: %w", ErrLeaseLost, err))
+			c.activePass = nil
+		}
+	}
+	c.mu.Unlock()
+	c.cfg.Metrics.RecordFailoverTransition(c.cfg.Key, "lost")
+	if ctx.Err() == nil && c.cfg.Logger != nil {
+		c.cfg.Logger.Warn("worker lease lost; retrying acquisition",
+			"lease_key", c.cfg.Key,
+			"holder_id", c.cfg.HolderID,
+			"fence_token", fence,
+			"error", err,
+		)
+	}
+	return false, true
+}
 
-	expiresAt := c.clock.Now().UTC().Add(c.cfg.LeaseWindow)
+func (c *Coordinator) tryAcquireNext(ctx context.Context) bool {
+	now := c.clock.Now().UTC()
+	monoNow := clock.Now()
+	expiresAt := now.Add(c.cfg.LeaseWindow)
 	allocated, err := c.store.AcquireNext(ctx, c.cfg.Key, c.cfg.HolderID, expiresAt)
 	if err != nil {
 		if !isLeaseContention(err) && ctx.Err() == nil && c.cfg.Logger != nil {
@@ -190,19 +263,73 @@ func (c *Coordinator) EnsureLeadership(ctx context.Context) bool {
 	c.mu.Lock()
 	c.held = true
 	c.fence = allocated
+	c.expiresAt = expiresAt
+	c.localDeadline = c.computeLocalDeadline(monoNow, expiresAt)
+	if c.loopHeartbeatActive || c.activePass != nil {
+		c.armDeadlineTimerLocked()
+	}
 	c.mu.Unlock()
+	c.cfg.Metrics.RecordFailoverTransition(c.cfg.Key, "acquired")
+	if c.cfg.Logger != nil {
+		c.cfg.Logger.Info("worker lease acquired",
+			"lease_key", c.cfg.Key,
+			"holder_id", c.cfg.HolderID,
+			"fence_token", allocated,
+			"expires_at", expiresAt,
+		)
+	}
 	return true
 }
 
-// RunIfLeader ensures this replica holds its worker lease and executes pass
-// only when leadership is active.
+// RunIfLeader ensures this replica holds its worker lease, attaches the active
+// Fence to a self-fencing derived context, renews the lease in the background
+// while pass executes, and cancels pass with ErrLeaseLost if leadership is lost
+// or the local safety deadline is reached.
 func (c *Coordinator) RunIfLeader(ctx context.Context, pass func(context.Context)) bool {
 	if !c.EnsureLeadership(ctx) {
 		return false
 	}
-	if pass != nil {
-		pass(ctx)
+	if pass == nil {
+		return true
 	}
+
+	passCtx, cancelPass := context.WithCancelCause(ctx)
+	defer cancelPass(nil)
+
+	c.mu.Lock()
+	if !c.held || c.fence < 1 {
+		c.mu.Unlock()
+		return false
+	}
+	fence := Fence{
+		Key:       c.cfg.Key,
+		HolderID:  c.cfg.HolderID,
+		Token:     c.fence,
+		ExpiresAt: c.expiresAt,
+	}
+	guard := &passGuard{fence: fence.Token, cancel: cancelPass}
+	c.activePass = guard
+	needScopedHB := !c.loopHeartbeatActive
+	c.armDeadlineTimerLocked()
+	c.mu.Unlock()
+
+	defer func() {
+		c.mu.Lock()
+		if c.activePass == guard {
+			c.activePass = nil
+		}
+		if !c.loopHeartbeatActive {
+			c.stopDeadlineTimerLocked()
+		}
+		c.mu.Unlock()
+	}()
+
+	if needScopedHB {
+		stopHB := c.startHeartbeat(passCtx)
+		defer stopHB()
+	}
+
+	pass(WithFence(passCtx, fence))
 	return true
 }
 
@@ -214,6 +341,13 @@ func (c *Coordinator) Release(ctx context.Context) error {
 	fence := c.fence
 	c.held = false
 	c.fence = 0
+	c.expiresAt = time.Time{}
+	c.localDeadline = time.Time{}
+	c.stopDeadlineTimerLocked()
+	if c.activePass != nil {
+		c.activePass.cancel(ErrLeaseLost)
+		c.activePass = nil
+	}
 	c.mu.Unlock()
 
 	if !held || fence < 1 {
@@ -221,7 +355,18 @@ func (c *Coordinator) Release(ctx context.Context) error {
 	}
 	err := c.store.Release(ctx, c.cfg.Key, c.cfg.HolderID, fence)
 	if err != nil && isLeaseLost(err) {
+		c.cfg.Metrics.RecordFailoverTransition(c.cfg.Key, "lost")
 		return nil
+	}
+	if err == nil {
+		c.cfg.Metrics.RecordFailoverTransition(c.cfg.Key, "released")
+		if c.cfg.Logger != nil {
+			c.cfg.Logger.Info("worker lease released",
+				"lease_key", c.cfg.Key,
+				"holder_id", c.cfg.HolderID,
+				"fence_token", fence,
+			)
+		}
 	}
 	return err
 }
@@ -266,9 +411,19 @@ func RunEventLoop(ctx context.Context, fallbackInterval time.Duration, wakeCh <-
 }
 
 // RunEventLoop runs pass under leader election on every wakeCh signal or
-// fallbackInterval tick and releases the lease on exit.
+// fallbackInterval tick, maintains lease liveness in the background between and
+// during passes, stops the heartbeat cleanly on exit, and releases the lease.
 func (c *Coordinator) RunEventLoop(ctx context.Context, fallbackInterval time.Duration, wakeCh <-chan struct{}, pass func(context.Context)) {
+	c.mu.Lock()
+	c.loopHeartbeatActive = true
+	c.mu.Unlock()
+
+	stopHB := c.startHeartbeat(ctx)
 	defer func() {
+		stopHB()
+		c.mu.Lock()
+		c.loopHeartbeatActive = false
+		c.mu.Unlock()
 		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 		defer cancel()
 		if err := c.Release(releaseCtx); err != nil && c.cfg.Logger != nil {
