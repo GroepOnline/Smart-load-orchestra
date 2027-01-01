@@ -86,6 +86,21 @@ func HasAnyScope(granted, required []string) bool {
 	return false
 }
 
+func isReadOnlyControlPost(method, path string) bool {
+	if method != http.MethodPost {
+		return false
+	}
+	if path == "/v1/control/event-triggers/evaluate" {
+		return true
+	}
+	rest, ok := strings.CutPrefix(path, "/v1/control/webhooks/out/")
+	if !ok {
+		return false
+	}
+	id, ok := strings.CutSuffix(rest, "/preview")
+	return ok && id != "" && !strings.Contains(id, "/")
+}
+
 // RequiredScopes returns the scope family required for r under policy.
 func RequiredScopes(policy ScopePolicy, r *http.Request) []string {
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
@@ -96,6 +111,9 @@ func RequiredScopes(policy ScopePolicy, r *http.Request) []string {
 			scopes := append([]string{}, policy.Read...)
 			return append(scopes, policy.Write...)
 		}
+		return policy.Read
+	}
+	if isReadOnlyControlPost(r.Method, r.URL.Path) {
 		return policy.Read
 	}
 	if isApprovalDecision(r.Method, r.URL.Path) {

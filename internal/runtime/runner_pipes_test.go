@@ -89,6 +89,7 @@ wait
 			}, nil
 		}
 		policy := runnerTestPolicy()
+		policy.OutputDrainTimeoutMs = 1000
 		policy.OfflineLogBufferBytes = 1 << 20
 		fence, err := NewSelfFence(policy, realClock{}, func(FenceEvent) {})
 		if err != nil {

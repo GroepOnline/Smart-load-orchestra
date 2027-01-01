@@ -235,14 +235,19 @@ func (t *transport) catchUpAndAttach(
 }
 
 func (t *transport) StreamEvents(w http.ResponseWriter, r *http.Request, params telemetryhttp.StreamEventsParams) {
-	eventFilter := EventFilter{Type: params.Type, JobID: params.JobId, Limit: params.Limit}
+	var provenance *string
+	if params.Provenance != nil {
+		raw := string(*params.Provenance)
+		provenance = &raw
+	}
+	eventFilter := EventFilter{Type: params.Type, JobID: params.JobId, Provenance: provenance, Limit: params.Limit}
 	validated, err := t.svc.validateEventFilter(eventFilter)
 	if err != nil {
 		writeProblem(w, err)
 		return
 	}
 	var catchUpFilter *validatedEventFilter
-	if validated.eventType != "" || validated.jobID != "" {
+	if validated.eventType != "" || validated.jobID != "" || validated.provenance != "" {
 		catchUpFilter = &validated
 	}
 	rc := http.NewResponseController(w)
@@ -458,13 +463,7 @@ func (t *transport) OpenTelemetryChannel(w http.ResponseWriter, r *http.Request,
 	t.streamLiveWS(ctx, conn, sub, pollInterval, ioTimeout)
 }
 
-func (t *transport) streamLiveWS(
-	ctx context.Context,
-	conn *websocket.Conn,
-	sub *eventSubscriber,
-	pollInterval time.Duration,
-	ioTimeout time.Duration,
-) {
+func (t *transport) streamLiveWS(ctx context.Context, conn *websocket.Conn, sub *eventSubscriber, pollInterval, ioTimeout time.Duration) {
 	ping := time.NewTicker(pollInterval)
 	defer ping.Stop()
 	for {

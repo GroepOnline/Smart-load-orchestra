@@ -629,6 +629,111 @@ func (e EventTriggerWorkflowTemplateStepsKind) Valid() bool {
 	}
 }
 
+// Defines values for EventTriggerCandidateSummaryKind.
+const (
+	EventTriggerCandidateSummaryKindJob      EventTriggerCandidateSummaryKind = "job"
+	EventTriggerCandidateSummaryKindWorkflow EventTriggerCandidateSummaryKind = "workflow"
+)
+
+// Valid indicates whether the value is a known member of the EventTriggerCandidateSummaryKind enum.
+func (e EventTriggerCandidateSummaryKind) Valid() bool {
+	switch e {
+	case EventTriggerCandidateSummaryKindJob:
+		return true
+	case EventTriggerCandidateSummaryKindWorkflow:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EventTriggerEvaluateDecisionEventSource.
+const (
+	EventTriggerEvaluateDecisionEventSourceInternalEvent EventTriggerEvaluateDecisionEventSource = "internal_event"
+	EventTriggerEvaluateDecisionEventSourceWebhook       EventTriggerEvaluateDecisionEventSource = "webhook"
+)
+
+// Valid indicates whether the value is a known member of the EventTriggerEvaluateDecisionEventSource enum.
+func (e EventTriggerEvaluateDecisionEventSource) Valid() bool {
+	switch e {
+	case EventTriggerEvaluateDecisionEventSourceInternalEvent:
+		return true
+	case EventTriggerEvaluateDecisionEventSourceWebhook:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EventTriggerEvaluateDecisionSkipReason.
+const (
+	Constraint EventTriggerEvaluateDecisionSkipReason = "constraint"
+	Disabled   EventTriggerEvaluateDecisionSkipReason = "disabled"
+	EventType  EventTriggerEvaluateDecisionSkipReason = "event_type"
+	Filter     EventTriggerEvaluateDecisionSkipReason = "filter"
+	HopDepth   EventTriggerEvaluateDecisionSkipReason = "hop_depth"
+	Provenance EventTriggerEvaluateDecisionSkipReason = "provenance"
+	Tenant     EventTriggerEvaluateDecisionSkipReason = "tenant"
+)
+
+// Valid indicates whether the value is a known member of the EventTriggerEvaluateDecisionSkipReason enum.
+func (e EventTriggerEvaluateDecisionSkipReason) Valid() bool {
+	switch e {
+	case Constraint:
+		return true
+	case Disabled:
+		return true
+	case EventType:
+		return true
+	case Filter:
+		return true
+	case HopDepth:
+		return true
+	case Provenance:
+		return true
+	case Tenant:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EventTriggerEvaluateRequestProvenance.
+const (
+	EventTriggerEvaluateRequestProvenanceInternal EventTriggerEvaluateRequestProvenance = "internal"
+	EventTriggerEvaluateRequestProvenanceWebhook  EventTriggerEvaluateRequestProvenance = "webhook"
+)
+
+// Valid indicates whether the value is a known member of the EventTriggerEvaluateRequestProvenance enum.
+func (e EventTriggerEvaluateRequestProvenance) Valid() bool {
+	switch e {
+	case EventTriggerEvaluateRequestProvenanceInternal:
+		return true
+	case EventTriggerEvaluateRequestProvenanceWebhook:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EventTriggerEvaluateResponseProvenance.
+const (
+	EventTriggerEvaluateResponseProvenanceInternal EventTriggerEvaluateResponseProvenance = "internal"
+	EventTriggerEvaluateResponseProvenanceWebhook  EventTriggerEvaluateResponseProvenance = "webhook"
+)
+
+// Valid indicates whether the value is a known member of the EventTriggerEvaluateResponseProvenance enum.
+func (e EventTriggerEvaluateResponseProvenance) Valid() bool {
+	switch e {
+	case EventTriggerEvaluateResponseProvenanceInternal:
+		return true
+	case EventTriggerEvaluateResponseProvenanceWebhook:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ExclusiveLeaseSchemaVersion.
 const (
 	ExclusiveLeaseSchemaVersionN10 ExclusiveLeaseSchemaVersion = "1.0"
@@ -2071,19 +2176,19 @@ func (e WebhookDestinationAuthMode) Valid() bool {
 
 // Defines values for WebhookDestinationConnectorKind.
 const (
-	Composio WebhookDestinationConnectorKind = "composio"
-	Generic  WebhookDestinationConnectorKind = "generic"
-	Linear   WebhookDestinationConnectorKind = "linear"
+	WebhookDestinationConnectorKindComposio WebhookDestinationConnectorKind = "composio"
+	WebhookDestinationConnectorKindGeneric  WebhookDestinationConnectorKind = "generic"
+	WebhookDestinationConnectorKindLinear   WebhookDestinationConnectorKind = "linear"
 )
 
 // Valid indicates whether the value is a known member of the WebhookDestinationConnectorKind enum.
 func (e WebhookDestinationConnectorKind) Valid() bool {
 	switch e {
-	case Composio:
+	case WebhookDestinationConnectorKindComposio:
 		return true
-	case Generic:
+	case WebhookDestinationConnectorKindGeneric:
 		return true
-	case Linear:
+	case WebhookDestinationConnectorKindLinear:
 		return true
 	default:
 		return false
@@ -2099,6 +2204,27 @@ const (
 func (e WebhookDestinationSchemaVersion) Valid() bool {
 	switch e {
 	case WebhookDestinationSchemaVersionN10:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WebhookPreviewResponseConnectorKind.
+const (
+	WebhookPreviewResponseConnectorKindComposio WebhookPreviewResponseConnectorKind = "composio"
+	WebhookPreviewResponseConnectorKindGeneric  WebhookPreviewResponseConnectorKind = "generic"
+	WebhookPreviewResponseConnectorKindLinear   WebhookPreviewResponseConnectorKind = "linear"
+)
+
+// Valid indicates whether the value is a known member of the WebhookPreviewResponseConnectorKind enum.
+func (e WebhookPreviewResponseConnectorKind) Valid() bool {
+	switch e {
+	case WebhookPreviewResponseConnectorKindComposio:
+		return true
+	case WebhookPreviewResponseConnectorKindGeneric:
+		return true
+	case WebhookPreviewResponseConnectorKindLinear:
 		return true
 	default:
 		return false
@@ -2774,6 +2900,73 @@ type EventTriggerWorkflowTemplateStepsHandoffMode string
 
 // EventTriggerWorkflowTemplateStepsKind defines model for EventTrigger.WorkflowTemplate.Steps.Kind.
 type EventTriggerWorkflowTemplateStepsKind string
+
+// EventTriggerCandidateSummary Summary of the job or workflow that a matched EventTrigger would admit.
+type EventTriggerCandidateSummary struct {
+	IdempotencyKey string                           `json:"idempotency_key"`
+	Kind           EventTriggerCandidateSummaryKind `json:"kind"`
+	PoolId         *string                          `json:"pool_id,omitempty"`
+	Priority       *int                             `json:"priority,omitempty"`
+	ProfileId      *string                          `json:"profile_id,omitempty"`
+	SourceId       *string                          `json:"source_id,omitempty"`
+	StepCount      *int                             `json:"step_count,omitempty"`
+	StepIds        *[]string                        `json:"step_ids,omitempty"`
+}
+
+// EventTriggerCandidateSummaryKind defines model for EventTriggerCandidateSummary.Kind.
+type EventTriggerCandidateSummaryKind string
+
+// EventTriggerEvaluateDecision Per-trigger dry-run evaluation outcome with match status, skip reason, and candidate plan summary.
+type EventTriggerEvaluateDecision struct {
+	// Candidate Summary of the job or workflow that a matched EventTrigger would admit.
+	Candidate   *EventTriggerCandidateSummary           `json:"candidate,omitempty"`
+	Enabled     bool                                    `json:"enabled"`
+	EventSource EventTriggerEvaluateDecisionEventSource `json:"event_source"`
+	Matched     bool                                    `json:"matched"`
+	SkipDetail  *string                                 `json:"skip_detail,omitempty"`
+	SkipReason  *EventTriggerEvaluateDecisionSkipReason `json:"skip_reason,omitempty"`
+	TriggerId   string                                  `json:"trigger_id"`
+	TriggerName *string                                 `json:"trigger_name,omitempty"`
+}
+
+// EventTriggerEvaluateDecisionEventSource defines model for EventTriggerEvaluateDecision.EventSource.
+type EventTriggerEvaluateDecisionEventSource string
+
+// EventTriggerEvaluateDecisionSkipReason defines model for EventTriggerEvaluateDecision.SkipReason.
+type EventTriggerEvaluateDecisionSkipReason string
+
+// EventTriggerEvaluateRequest Sample event input for side-effect-free EventTrigger dry-run evaluation.
+type EventTriggerEvaluateRequest struct {
+	AdditionalTypes *[]string                             `json:"additional_types,omitempty"`
+	EventId         *string                               `json:"event_id,omitempty"`
+	EventType       string                                `json:"event_type"`
+	HopDepth        *int                                  `json:"hop_depth,omitempty"`
+	Label           *string                               `json:"label,omitempty"`
+	Labels          *map[string]string                    `json:"labels,omitempty"`
+	Provenance      EventTriggerEvaluateRequestProvenance `json:"provenance"`
+	RawSource       *string                               `json:"raw_source,omitempty"`
+	Subject         *string                               `json:"subject,omitempty"`
+	TenantId        string                                `json:"tenant_id"`
+	TriggerIds      *[]string                             `json:"trigger_ids,omitempty"`
+}
+
+// EventTriggerEvaluateRequestProvenance defines model for EventTriggerEvaluateRequest.Provenance.
+type EventTriggerEvaluateRequestProvenance string
+
+// EventTriggerEvaluateResponse Deterministic dry-run evaluation decisions across triggers in the requested tenant.
+type EventTriggerEvaluateResponse struct {
+	Decisions      []EventTriggerEvaluateDecision         `json:"decisions"`
+	EvaluatedCount int                                    `json:"evaluated_count"`
+	EventId        string                                 `json:"event_id"`
+	EventType      string                                 `json:"event_type"`
+	MatchedCount   int                                    `json:"matched_count"`
+	Provenance     EventTriggerEvaluateResponseProvenance `json:"provenance"`
+	SkippedCount   int                                    `json:"skipped_count"`
+	TenantId       string                                 `json:"tenant_id"`
+}
+
+// EventTriggerEvaluateResponseProvenance defines model for EventTriggerEvaluateResponse.Provenance.
+type EventTriggerEvaluateResponseProvenance string
 
 // ExclusiveLease Exclusive serialization lock for a deployment target or singleton worker duty key.
 type ExclusiveLease struct {
@@ -3993,6 +4186,28 @@ type WebhookDestinationConnectorKind string
 // WebhookDestinationSchemaVersion defines model for WebhookDestination.SchemaVersion.
 type WebhookDestinationSchemaVersion string
 
+// WebhookPreviewRequest Optional sample event payload for rendering an outbound webhook connector template without sending an HTTP request.
+type WebhookPreviewRequest struct {
+	EventId   *string         `json:"event_id,omitempty"`
+	EventType *string         `json:"event_type,omitempty"`
+	Payload   *map[string]any `json:"payload,omitempty"`
+}
+
+// WebhookPreviewResponse Rendered outbound webhook connector envelope and flattened template variables without outbound network calls or secret material.
+type WebhookPreviewResponse struct {
+	ConnectorKind    WebhookPreviewResponseConnectorKind `json:"connector_kind"`
+	Endpoint         string                              `json:"endpoint"`
+	EventId          string                              `json:"event_id"`
+	EventType        string                              `json:"event_type"`
+	EventTypeMatched bool                                `json:"event_type_matched"`
+	RenderedPayload  map[string]any                      `json:"rendered_payload"`
+	Variables        map[string]string                   `json:"variables"`
+	WebhookId        string                              `json:"webhook_id"`
+}
+
+// WebhookPreviewResponseConnectorKind defines model for WebhookPreviewResponse.ConnectorKind.
+type WebhookPreviewResponseConnectorKind string
+
 // WebhookTestResult Outcome of a synchronous outbound webhook test ping delivery.
 type WebhookTestResult struct {
 	DeliveryId      string                     `json:"delivery_id"`
@@ -4937,6 +5152,9 @@ type ImportConfigJSONRequestBody = ConfigBundle
 // CreateEventTriggerJSONRequestBody defines body for CreateEventTrigger for application/json ContentType.
 type CreateEventTriggerJSONRequestBody = EventTrigger
 
+// EvaluateEventTriggersJSONRequestBody defines body for EvaluateEventTriggers for application/json ContentType.
+type EvaluateEventTriggersJSONRequestBody = EventTriggerEvaluateRequest
+
 // PutEventTriggerJSONRequestBody defines body for PutEventTrigger for application/json ContentType.
 type PutEventTriggerJSONRequestBody = EventTrigger
 
@@ -5071,6 +5289,9 @@ type CreateWebhookDestinationJSONRequestBody = WebhookDestination
 
 // PutWebhookDestinationJSONRequestBody defines body for PutWebhookDestination for application/json ContentType.
 type PutWebhookDestinationJSONRequestBody = WebhookDestination
+
+// PreviewWebhookDestinationJSONRequestBody defines body for PreviewWebhookDestination for application/json ContentType.
+type PreviewWebhookDestinationJSONRequestBody = WebhookPreviewRequest
 
 // RequestEditorFn is the function signature for the RequestEditor callback function
 type RequestEditorFn func(ctx context.Context, req *http.Request) error
@@ -5387,6 +5608,24 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /v1/control/event-triggers (the `CreateEventTrigger` operationId).
 	CreateEventTrigger(ctx context.Context, params *CreateEventTriggerParams, body CreateEventTriggerJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// EvaluateEventTriggersWithBody Dry-Run Evaluate Event Triggers
+	//
+	// Side-effect-free dry-run evaluation of EventTrigger rules for a sample internal or webhook event within the caller's tenant.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/control/event-triggers/evaluate (the `EvaluateEventTriggers` operationId).
+	EvaluateEventTriggersWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// EvaluateEventTriggers Dry-Run Evaluate Event Triggers
+	//
+	// Side-effect-free dry-run evaluation of EventTrigger rules for a sample internal or webhook event within the caller's tenant.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/control/event-triggers/evaluate (the `EvaluateEventTriggers` operationId).
+	EvaluateEventTriggers(ctx context.Context, body EvaluateEventTriggersJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// DeleteEventTrigger Delete Event Trigger
 	//
@@ -6611,6 +6850,24 @@ type ClientInterface interface {
 	// Corresponds with PUT /v1/control/webhooks/out/{id} (the `PutWebhookDestination` operationId).
 	PutWebhookDestination(ctx context.Context, id string, params *PutWebhookDestinationParams, body PutWebhookDestinationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// PreviewWebhookDestinationWithBody Preview Outbound Webhook Connector Template
+	//
+	// Render the declarative connector template envelope and flattened template variables for an outbound webhook destination without making an outbound HTTP request.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/control/webhooks/out/{id}/preview (the `PreviewWebhookDestination` operationId).
+	PreviewWebhookDestinationWithBody(ctx context.Context, id string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PreviewWebhookDestination Preview Outbound Webhook Connector Template
+	//
+	// Render the declarative connector template envelope and flattened template variables for an outbound webhook destination without making an outbound HTTP request.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/control/webhooks/out/{id}/preview (the `PreviewWebhookDestination` operationId).
+	PreviewWebhookDestination(ctx context.Context, id string, body PreviewWebhookDestinationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// TestWebhookDestination Test Webhook Destination
 	//
 	// Send a synchronous signed webhook.ping probe to an outbound webhook destination without writing to the dead-letter queue.
@@ -7158,6 +7415,44 @@ func (c *Client) CreateEventTriggerWithBody(ctx context.Context, params *CreateE
 // Corresponds with POST /v1/control/event-triggers (the `CreateEventTrigger` operationId).
 func (c *Client) CreateEventTrigger(ctx context.Context, params *CreateEventTriggerParams, body CreateEventTriggerJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCreateEventTriggerRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// EvaluateEventTriggersWithBody Dry-Run Evaluate Event Triggers
+//
+// Side-effect-free dry-run evaluation of EventTrigger rules for a sample internal or webhook event within the caller's tenant.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/control/event-triggers/evaluate (the `EvaluateEventTriggers` operationId).
+func (c *Client) EvaluateEventTriggersWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewEvaluateEventTriggersRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// EvaluateEventTriggers Dry-Run Evaluate Event Triggers
+//
+// Side-effect-free dry-run evaluation of EventTrigger rules for a sample internal or webhook event within the caller's tenant.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/control/event-triggers/evaluate (the `EvaluateEventTriggers` operationId).
+func (c *Client) EvaluateEventTriggers(ctx context.Context, body EvaluateEventTriggersJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewEvaluateEventTriggersRequest(c.Server, body)
 	if err != nil {
 		return nil, err
 	}
@@ -9881,6 +10176,44 @@ func (c *Client) PutWebhookDestination(ctx context.Context, id string, params *P
 	return c.Client.Do(req)
 }
 
+// PreviewWebhookDestinationWithBody Preview Outbound Webhook Connector Template
+//
+// Render the declarative connector template envelope and flattened template variables for an outbound webhook destination without making an outbound HTTP request.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/control/webhooks/out/{id}/preview (the `PreviewWebhookDestination` operationId).
+func (c *Client) PreviewWebhookDestinationWithBody(ctx context.Context, id string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPreviewWebhookDestinationRequestWithBody(c.Server, id, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PreviewWebhookDestination Preview Outbound Webhook Connector Template
+//
+// Render the declarative connector template envelope and flattened template variables for an outbound webhook destination without making an outbound HTTP request.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/control/webhooks/out/{id}/preview (the `PreviewWebhookDestination` operationId).
+func (c *Client) PreviewWebhookDestination(ctx context.Context, id string, body PreviewWebhookDestinationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPreviewWebhookDestinationRequest(c.Server, id, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // TestWebhookDestination Test Webhook Destination
 //
 // Send a synchronous signed webhook.ping probe to an outbound webhook destination without writing to the dead-letter queue.
@@ -11286,6 +11619,46 @@ func NewCreateEventTriggerRequestWithBody(server string, params *CreateEventTrig
 	return req, nil
 }
 
+// NewEvaluateEventTriggersRequest calls the generic EvaluateEventTriggers builder with application/json body
+func NewEvaluateEventTriggersRequest(server string, body EvaluateEventTriggersJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewEvaluateEventTriggersRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewEvaluateEventTriggersRequestWithBody constructs an http.Request for the EvaluateEventTriggers method, with any body, and a specified content type
+func NewEvaluateEventTriggersRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/control/event-triggers/evaluate"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewDeleteEventTriggerRequest constructs an http.Request for the DeleteEventTrigger method
 func NewDeleteEventTriggerRequest(server string, id string, params *DeleteEventTriggerParams) (*http.Request, error) {
 	var err error
@@ -11517,513 +11890,4 @@ func NewCreateExclusiveLeaseRequest(server string, params *CreateExclusiveLeaseP
 	}
 	bodyReader = bytes.NewReader(buf)
 	return NewCreateExclusiveLeaseRequestWithBody(server, params, "application/json", bodyReader)
-}
-
-// NewCreateExclusiveLeaseRequestWithBody constructs an http.Request for the CreateExclusiveLease method, with any body, and a specified content type
-func NewCreateExclusiveLeaseRequestWithBody(server string, params *CreateExclusiveLeaseParams, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/exclusive-leases"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.DryRun != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "dry_run", *params.DryRun, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("Idempotency-Key", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewAcquireExclusiveLeaseRequest calls the generic AcquireExclusiveLease builder with application/json body
-func NewAcquireExclusiveLeaseRequest(server string, body AcquireExclusiveLeaseJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewAcquireExclusiveLeaseRequestWithBody(server, "application/json", bodyReader)
-}
-
-// NewAcquireExclusiveLeaseRequestWithBody constructs an http.Request for the AcquireExclusiveLease method, with any body, and a specified content type
-func NewAcquireExclusiveLeaseRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/exclusive-leases/acquire"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	return req, nil
-}
-
-// NewDeleteExclusiveLeaseRequest constructs an http.Request for the DeleteExclusiveLease method
-func NewDeleteExclusiveLeaseRequest(server string, id string, params *DeleteExclusiveLeaseParams) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/exclusive-leases/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("If-Match", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewGetExclusiveLeaseRequest constructs an http.Request for the GetExclusiveLease method
-func NewGetExclusiveLeaseRequest(server string, id string) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/exclusive-leases/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewPutExclusiveLeaseRequest calls the generic PutExclusiveLease builder with application/json body
-func NewPutExclusiveLeaseRequest(server string, id string, params *PutExclusiveLeaseParams, body PutExclusiveLeaseJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewPutExclusiveLeaseRequestWithBody(server, id, params, "application/json", bodyReader)
-}
-
-// NewPutExclusiveLeaseRequestWithBody constructs an http.Request for the PutExclusiveLease method, with any body, and a specified content type
-func NewPutExclusiveLeaseRequestWithBody(server string, id string, params *PutExclusiveLeaseParams, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/exclusive-leases/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.DryRun != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "dry_run", *params.DryRun, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("If-Match", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewReleaseExclusiveLeaseRequest constructs an http.Request for the ReleaseExclusiveLease method
-func NewReleaseExclusiveLeaseRequest(server string, id string, params *ReleaseExclusiveLeaseParams) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/exclusive-leases/" + pathParam0 + "/release"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("If-Match", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewRenewExclusiveLeaseRequest calls the generic RenewExclusiveLease builder with application/json body
-func NewRenewExclusiveLeaseRequest(server string, id string, params *RenewExclusiveLeaseParams, body RenewExclusiveLeaseJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewRenewExclusiveLeaseRequestWithBody(server, id, params, "application/json", bodyReader)
-}
-
-// NewRenewExclusiveLeaseRequestWithBody constructs an http.Request for the RenewExclusiveLease method, with any body, and a specified content type
-func NewRenewExclusiveLeaseRequestWithBody(server string, id string, params *RenewExclusiveLeaseParams, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/exclusive-leases/" + pathParam0 + "/renew"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("If-Match", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewListJobRequest constructs an http.Request for the ListJob method
-func NewListJobRequest(server string, params *ListJobParams) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/jobs"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.Cursor != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if params.State != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "state", *params.State, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if params.TenantId != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "tenant_id", *params.TenantId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if params.RepositoryId != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "repository_id", *params.RepositoryId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: "int64"}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if params.PoolId != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "pool_id", *params.PoolId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if params.Limit != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewCreateJobRequest calls the generic CreateJob builder with application/json body
-func NewCreateJobRequest(server string, params *CreateJobParams, body CreateJobJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewCreateJobRequestWithBody(server, params, "application/json", bodyReader)
 }

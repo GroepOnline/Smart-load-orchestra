@@ -292,17 +292,18 @@ func (d *Daemon) pumpOfferConn(
 		receivedFrame = true
 		switch frame.Type {
 		case "drain":
-			_ = WriteNodeAck(attemptCtx, conn, frame.Sequence, frame.Type, d.initialBackoff())
 			d.draining.Store(true)
-			d.logErr("chef-runner: remote drain requested; draining active attempts\n")
-			d.notifyHeartbeat()
+			intake.clear()
 			if cancelWait != nil {
 				cancelWait()
 			}
+			d.logErr("chef-runner: remote drain requested; draining active attempts\n")
+			d.notifyHeartbeat()
+			_ = WriteNodeAck(attemptCtx, conn, frame.Sequence, frame.Type, d.initialBackoff())
 			return receivedFrame, frame, nil
 		case "cancel":
-			_ = WriteNodeAck(attemptCtx, conn, frame.Sequence, frame.Type, d.initialBackoff())
 			d.cancelAttempt(intake, frame.AttemptID)
+			_ = WriteNodeAck(attemptCtx, conn, frame.Sequence, frame.Type, d.initialBackoff())
 		case "offer":
 			if waitCtx.Err() == nil && !d.draining.Load() {
 				_ = d.enqueueOfferFrame(intakeCtx, attemptCtx, intake, frame.AttemptID)
