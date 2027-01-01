@@ -155,12 +155,12 @@ Commands:
   validate   Validate a JSON document against a JSON schema
   validate-bootstrap   Validate bootstrap config semantics and lease invariants
   migrate-config   Upgrade a config document to the current schema version (dry-run only)
-  import-ci-runners  Map source inventory documents into entities (dry-run only)
+  import-ci-runners  Map source inventory documents into entities (--dry-run or --apply)
   insight      Aggregate error signals into deduplicated GitHub issue plans
   register-toolchains  Probe node/python/rust/go exactly and update one System with ETag CAS
   health       Read GET /healthz
   ready        Read GET /readyz
-  job          List, inspect, list attempts for, cancel, or retry control-plane jobs
+  job          List, inspect, create, template, list attempts for, cancel, or retry control-plane jobs
   schedule     List, inspect, create, pause, resume, trigger, backfill, or delete schedules
   event-trigger  List, inspect, create, update, delete, or dry-run evaluate event triggers
   attempt      Inspect one live runtime attempt

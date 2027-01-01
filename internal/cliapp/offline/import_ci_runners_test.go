@@ -2,6 +2,9 @@ package offline
 
 import (
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -179,16 +182,106 @@ func repeatString(value string, count int) []string {
 	return out
 }
 
-func TestImportCIRunnersRejectsNonDryRun(t *testing.T) {
+func TestImportCIRunnersRejectsMissingOrConflictingMode(t *testing.T) {
 	isolateEnv(t)
 	_, stderr, err := runCLI(t, []string{
 		"import-ci-runners", "--at", testAt, testRouting, testPolicy, testMapping,
 	}, "")
 	if err == nil {
-		t.Fatal("import without --dry-run succeeded; want error")
+		t.Fatal("import without --dry-run or --apply succeeded; want error")
 	}
-	if !strings.Contains(stderr+err.Error(), "only supports --dry-run") {
-		t.Errorf("error missing dry-run contract: %v", err)
+	if !strings.Contains(stderr+err.Error(), "requires either --dry-run or --apply") {
+		t.Errorf("error missing mode contract: %v", err)
+	}
+
+	_, stderr, err = runCLI(t, []string{
+		"import-ci-runners", "--dry-run", "--apply", "--at", testAt, testRouting, testPolicy, testMapping,
+	}, "")
+	if err == nil || !strings.Contains(stderr+err.Error(), "only one of --dry-run or --apply") {
+		t.Errorf("expected conflict error for --dry-run + --apply, got %v", err)
+	}
+}
+
+func TestImportCIRunnersApplySubmitsBundleWithIfMatch(t *testing.T) {
+	isolateEnv(t)
+	var gotExportCalls, gotImportCalls int
+	var gotIfMatch string
+	var gotBundle struct {
+		Resources []json.RawMessage `json:"resources"`
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/control/config/export":
+			gotExportCalls++
+			w.Header().Set("ETag", `"rev-7"`)
+			_, _ = w.Write([]byte(`{"resources":[]}`))
+		case r.Method == http.MethodPut && r.URL.Path == "/v1/control/config/import":
+			gotImportCalls++
+			gotIfMatch = r.Header.Get("If-Match")
+			raw, _ := io.ReadAll(r.Body)
+			_ = json.Unmarshal(raw, &gotBundle)
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = w.Write([]byte(`{"id":"config-import","state":"accepted"}`))
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	stdout, stderr, err := runCLI(t, []string{
+		"import-ci-runners", "--apply", "--endpoint", srv.URL, testRouting, testPolicy, testMapping,
+	}, "")
+	if err != nil {
+		t.Fatalf("import-ci-runners --apply err=%v stderr=%s", err, stderr)
+	}
+	if gotExportCalls != 1 || gotImportCalls != 1 {
+		t.Fatalf("calls export=%d import=%d, want 1/1", gotExportCalls, gotImportCalls)
+	}
+	if gotIfMatch != `"rev-7"` {
+		t.Fatalf("If-Match = %q, want \"rev-7\"", gotIfMatch)
+	}
+	if len(gotBundle.Resources) != 25 {
+		t.Fatalf("imported bundle resources = %d, want 25", len(gotBundle.Resources))
+	}
+	if !strings.Contains(stdout, `"accepted"`) {
+		t.Fatalf("stdout missing accepted response: %s", stdout)
+	}
+}
+
+func TestImportCIRunnersApplyPolicyRevisionFallbackAndIfMatchOverride(t *testing.T) {
+	isolateEnv(t)
+	var gotIfMatch string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/control/config/export":
+			_, _ = w.Write([]byte(`{"resources":[{"id":"pol_00000000000000000000000000","revision":2}]}`))
+		case r.Method == http.MethodPut && r.URL.Path == "/v1/control/config/import":
+			gotIfMatch = r.Header.Get("If-Match")
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = w.Write([]byte(`{"id":"config-import","state":"accepted"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	if _, _, err := runCLI(t, []string{
+		"import-ci-runners", "--apply", "--endpoint", srv.URL, "--at", testAt, testRouting, testPolicy, testMapping,
+	}, ""); err != nil {
+		t.Fatalf("fallback apply err=%v", err)
+	}
+	if gotIfMatch != `"rev-2"` {
+		t.Fatalf("fallback If-Match = %q, want \"rev-2\"", gotIfMatch)
+	}
+
+	if _, _, err := runCLI(t, []string{
+		"import-ci-runners", "--apply", "--endpoint", srv.URL, "--if-match", "rev-9", testRouting, testPolicy, testMapping,
+	}, ""); err != nil {
+		t.Fatalf("override apply err=%v", err)
+	}
+	if gotIfMatch != `"rev-9"` {
+		t.Fatalf("override If-Match = %q, want \"rev-9\"", gotIfMatch)
 	}
 }
 
