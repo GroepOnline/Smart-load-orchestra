@@ -7,71 +7,90 @@
   "base_ref": "origin/main",
   "base_sha": "05d764f72b6a00fee79c29c38fa37728ba328388",
   "base_tree_sha": "98979e23a7fc9db9eaa86b8a30aeb47396b75ba7",
-  "diff_digest_sha256": "8a7c0d922315420fe2d40f9feb3aad4fb6e22ab40b8892dfe321330465838900",
+  "diff_digest_sha256": "42efc76e4d94afe93cfc9129133efb7c2ca3398082b82c517fc8e3d7aba729e5",
   "checks": [
-    "domain-proof",
-    "go-build",
-    "go-vet",
-    "gofmt",
-    "govulncheck",
-    "ilb-autoresearch",
-    "secret-hygiene",
-    "verify-cluster",
-    "verify-lint",
-    "verify-openapi",
-    "verify-ts-sdk",
-    "verify-unit-pbt-cov"
+    "verify-gate"
   ],
   "changed_files": [
     {
-      "path": "AGENTS.md",
+      "path": "cmd/chef-server/control_plane.go",
       "status": "M",
-      "sha256": "227c368e08bd99268be80c2a43b327bf14516d285df03f6338b684ec25af613e"
+      "sha256": "e303a74dc8d231300617ec15b590f684916de1f42cacd9f6cb6b7b9cdbf50f53"
     },
     {
-      "path": "tools/cmd/slo-tool/verify_gate_parity_contract_test.go",
+      "path": "cmd/chef-server/node_auth_test.go",
+      "status": "M",
+      "sha256": "dbe4f8a568967259854a8e8d72a6f409360966fbbd31feb8dde4366ed4527d54"
+    },
+    {
+      "path": "cmd/chef-server/plane_builders.go",
+      "status": "M",
+      "sha256": "6a82ceb20c0bd4d93b276b7719faec1a4118c5223038cb69fae0cf596fa41e90"
+    },
+    {
+      "path": "internal/auth/dpop_verify.go",
+      "status": "M",
+      "sha256": "d0f2bae86f5a92c8aefc782160293e9d418ed753adc34838d8c978cb1c2fe68a"
+    },
+    {
+      "path": "internal/auth/dpop_verify_test.go",
+      "status": "M",
+      "sha256": "66f6ded9cace4be600efc40dbb74b60587d8584010baf61431ace97532ab7cb0"
+    },
+    {
+      "path": "internal/auth/dpopproxy/doc.go",
       "status": "A",
-      "sha256": "b18085a1d29b4717c3b22c12c6c426088a856423b1c1e20804047f788bf0a973"
+      "sha256": "5456aa15c3181a8ba86c74e8f6f7b95f9d75b8319636b305da73101f1edad9e3"
     },
     {
-      "path": "tools/internal/verifygate/checks.go",
-      "status": "M",
-      "sha256": "8742c2831bf4ecb42a55d6eb610c78d3d7204803e3ffdaaeb457213bd472e81d"
-    },
-    {
-      "path": "tools/internal/verifygate/domain_proof.go",
+      "path": "internal/auth/dpopproxy/dpop_proxy.go",
       "status": "A",
-      "sha256": "b126896be81894c339562c87b729095b21d30432b6116782495c76e6d26c9c87"
+      "sha256": "9b7f3122402ea7aa97dda2ae962c1576cab97c3bfb1b4326ad6661ff3145a517"
     },
     {
-      "path": "tools/internal/verifygate/domain_proof_test.go",
+      "path": "internal/auth/dpopproxy/dpop_proxy_test.go",
       "status": "A",
-      "sha256": "5c384bbd9dc12532a01538b9b8c330951d4ab8cee6ffc3100393a75f966e0f97"
+      "sha256": "74ed68bdad28330759eaf785544f2826e9cee20c05c6cfdb0354f0beb4747aac"
     },
     {
-      "path": "tools/internal/verifygate/exec.go",
+      "path": "third_party/auth-go/authgo_contract_test.go",
       "status": "M",
-      "sha256": "bd6e01dd96f45e0f0a5dd856e8ac6855ab6fd4878601e973d68cdabc15bf9a5b"
+      "sha256": "f2c36b27ac467f81beb3536648b50360c3701c90d2cec1060c14def281be5092"
     },
     {
-      "path": "tools/internal/verifygate/gate.go",
+      "path": "third_party/auth-go/conformance_test.go",
       "status": "M",
-      "sha256": "6cf90a772ccdb96a1930b0e4707c9d69572b5c4703a27d2c761193af3cb2593d"
+      "sha256": "ce7b3d0fdd12ffda4a8f3bc17e86c1e16bfb657e2ef5581d1beedd82cac617a2"
     },
     {
-      "path": "tools/internal/verifygate/parity_review_test.go",
+      "path": "third_party/auth-go/dpop_proxy.go",
       "status": "A",
-      "sha256": "6cf1ee5b5682fade6fcb03958c83c5d7405ce2026d73508d19f4569246d6da8d"
+      "sha256": "d7e00c1d79d7bde48047d633aac010432d4acfce996377bf2147bc5175a50b60"
     },
     {
-      "path": "tools/internal/verifygate/receipts.go",
+      "path": "third_party/auth-go/dpop_verify.go",
       "status": "M",
-      "sha256": "30fea9af011e401a8a68e3a084c673bc125196d07474477338564b41279c9454"
+      "sha256": "cc3990e6a18b0423f58b6e00c0fb4d6986f8325a6e77cffdbc987f983f2c3e3a"
     },
     {
-      "path": "tools/internal/verifygate/verifygate_regression_test.go",
+      "path": "third_party/auth-go/dpop_verify_test.go",
+      "status": "A",
+      "sha256": "b210b8c53a0e65e3dbdbb0ada0899ab5d5395ee9798ba4b694c7754db896560b"
+    },
+    {
+      "path": "third_party/auth-go/go.mod",
       "status": "M",
-      "sha256": "bdce095d509151a50b02b06a99b1c4ae3e4d013a9790f7713ae41fde00230602"
+      "sha256": "a0babdfe1abedf4427deedc836657cf2d662f282b96258685c4c14e5ceb97759"
+    },
+    {
+      "path": "third_party/auth-go/replay.go",
+      "status": "M",
+      "sha256": "6c7583d4c1c2ea00db3322ea88a2c58174087aa2d6e8cffec7360b60eefdf8fd"
+    },
+    {
+      "path": "tools/check-file-budgets/baseline.json",
+      "status": "M",
+      "sha256": "ec4240c80828e53ce00558534df59e682be8680aa68be3e7ce6698f1d7e82e1a"
     }
   ],
   "proof_artifacts": [
