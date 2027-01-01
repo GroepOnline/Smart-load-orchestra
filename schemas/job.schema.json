@@ -246,6 +246,43 @@
               ],
               "additionalProperties": false
             }
+          },
+          "output_inputs": {
+            "type": "array",
+            "maxItems": 64,
+            "description": "Optional upstream output key bindings to inject as environment variables or needs expressions before execution.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "description": "Upstream output key name.",
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "env": {
+                  "description": "Optional downstream environment variable name.",
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "needs_job_id": {
+                  "description": "Optional workflow job identifier for needs expression resolution.",
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "required": {
+                  "description": "Whether missing upstream output fails promotion.",
+                  "type": "boolean",
+                  "default": false
+                }
+              },
+              "required": [
+                "key"
+              ],
+              "additionalProperties": false
+            }
           }
         },
         "required": [
@@ -253,6 +290,52 @@
         ],
         "additionalProperties": false
       }
+    },
+    "outputs": {
+      "type": "object",
+      "description": "Latest succeeded attempt outputs projected onto the canonical Job.",
+      "maxProperties": 64,
+      "propertyNames": {
+        "minLength": 1,
+        "maxLength": 128
+      },
+      "additionalProperties": {
+        "type": "string",
+        "maxLength": 8192
+      }
+    },
+    "resolved_outputs": {
+      "type": "object",
+      "description": "Upstream output bindings resolved by the control plane when promoting this dependent job.",
+      "properties": {
+        "env": {
+          "description": "Resolved environment variable bindings.",
+          "type": "object",
+          "maxProperties": 64,
+          "propertyNames": {
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "additionalProperties": {
+            "type": "string",
+            "maxLength": 8192
+          }
+        },
+        "needs": {
+          "description": "Resolved needs.<job_id>.outputs.<key> bindings.",
+          "type": "object",
+          "maxProperties": 64,
+          "propertyNames": {
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "additionalProperties": {
+            "type": "string",
+            "maxLength": 8192
+          }
+        }
+      },
+      "additionalProperties": false
     },
     "matrix_group_id": {
       "type": "string",

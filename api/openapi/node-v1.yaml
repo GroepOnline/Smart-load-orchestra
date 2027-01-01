@@ -954,6 +954,16 @@ components:
             - timed_out
             - infra_error
             - missing_evidence
+        outputs:
+          description: Bounded structured key-value outputs emitted by the attempt via CHEF_OUTPUT or GITHUB_OUTPUT, with sensitive keys and inline secrets redacted.
+          type: object
+          maxProperties: 64
+          propertyNames:
+            minLength: 1
+            maxLength: 128
+          additionalProperties:
+            type: string
+            maxLength: 8192
         traceparent:
           description: Originating W3C Trace Context traceparent header for async distributed trace continuity.
           type: string
@@ -1060,9 +1070,40 @@ components:
                 maxItems: 32
                 items:
                   $ref: '#/components/schemas/ArtifactInput'
+              output_inputs:
+                description: Optional upstream output bindings to inject into the sandbox environment or needs expressions before launching the workload.
+                type: array
+                maxItems: 64
+                items:
+                  $ref: '#/components/schemas/OutputInput'
             required:
               - job_id
             additionalProperties: false
+        resolved_outputs:
+          description: Upstream output values resolved by the control plane for this dependent job before launch.
+          type: object
+          properties:
+            env:
+              description: Resolved environment variable key-value bindings injected into the sandbox.
+              type: object
+              maxProperties: 64
+              propertyNames:
+                minLength: 1
+                maxLength: 128
+              additionalProperties:
+                type: string
+                maxLength: 8192
+            needs:
+              description: Resolved needs.<job_id>.outputs.<key> expression values keyed by <job_id>.<key>.
+              type: object
+              maxProperties: 64
+              propertyNames:
+                minLength: 1
+                maxLength: 128
+              additionalProperties:
+                type: string
+                maxLength: 8192
+          additionalProperties: false
         impact:
           type: object
           properties:
@@ -1732,6 +1773,16 @@ components:
             - timed_out
             - infra_error
             - missing_evidence
+        outputs:
+          description: Optional bounded structured key-value outputs collected from CHEF_OUTPUT or GITHUB_OUTPUT (max 64 keys, 128 bytes per key, 8 KiB per value, 64 KiB total UTF-8). Sensitive keys and inline secrets are redacted before persistence.
+          type: object
+          maxProperties: 64
+          propertyNames:
+            minLength: 1
+            maxLength: 128
+          additionalProperties:
+            type: string
+            maxLength: 8192
       required:
         - exit_code
         - completion_id
@@ -1843,6 +1894,32 @@ components:
           default: false
       required:
         - path
+      additionalProperties: false
+    OutputInput:
+      description: Declares one upstream output key binding to inject as a downstream environment variable or needs.<job_id>.outputs.<key> expression.
+      type: object
+      properties:
+        key:
+          description: Upstream output key name emitted via CHEF_OUTPUT or GITHUB_OUTPUT.
+          type: string
+          minLength: 1
+          maxLength: 128
+        env:
+          description: Optional downstream environment variable name receiving the upstream output value.
+          type: string
+          minLength: 1
+          maxLength: 128
+        needs_job_id:
+          description: Optional workflow job identifier used to resolve needs.<needs_job_id>.outputs.<key> expressions.
+          type: string
+          minLength: 1
+          maxLength: 128
+        required:
+          description: Whether a missing upstream output key fails promotion of the dependent job.
+          type: boolean
+          default: false
+      required:
+        - key
       additionalProperties: false
     UpstreamArtifactRequest:
       description: Requests lease-fenced read-only download URLs for artifacts produced by a direct upstream dependency job.

@@ -141,6 +141,12 @@ func prepareJobCreateState(job *domain.Job) error {
 	if job.NextRetryAt != nil {
 		return unprocessable(ErrCodeUnprocessable, "job next_retry_at on create must be omitted", nil)
 	}
+	if len(job.Outputs) > 0 {
+		return unprocessable(ErrCodeUnprocessable, "job outputs on create must be omitted", nil)
+	}
+	if job.ResolvedOutputs != nil {
+		return unprocessable(ErrCodeUnprocessable, "job resolved_outputs on create must be omitted", nil)
+	}
 	job.State = domain.JobQueued
 	return nil
 }
@@ -265,6 +271,13 @@ func (s *jobAdmissionService) dispatchOrDeferAcceptedJob(ctx context.Context, jo
 	depsSatisfied, err := s.svc.jobDependenciesSatisfied(ctx, job)
 	if err != nil || !depsSatisfied {
 		return err
+	}
+	if len(job.DependsOn) > 0 {
+		updated, cancelled, err := s.svc.resolveAndAttachJobOutputs(ctx, job, nil)
+		if err != nil || cancelled {
+			return err
+		}
+		job = updated
 	}
 	if job.IsApprovalGate() {
 		return s.activateAcceptedApprovalGate(ctx, job)

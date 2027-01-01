@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/bridge/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/bridge/policy"
+	wfoutputs "github.com/GroepOnline/Smart-load-orchestra/internal/bridge/workflow/outputs"
 	"io"
 	"os"
 	"path/filepath"
@@ -102,11 +103,11 @@ func AuditPortableWorkflowJobWithSecondaryResolver(content []byte, jobID string,
 	if len(content) == 0 || len(content) > maxWorkflowBindingBlobBytes {
 		return PortableWorkflowJobAudit{}, errors.New("workflow blob content is empty or exceeds the bounded workflow size")
 	}
-	_, steps, inheritedEnv, timeoutSec, err := parsePortableWorkflowJob(content, jobID)
+	_, steps, inheritedEnv, timeoutSec, _, needs, _, _, err := parsePortableWorkflowJob(content, jobID)
 	if err != nil {
 		return PortableWorkflowJobAudit{}, err
 	}
-	derivation, err := derivePortableWorkflowRunScripts(steps, inheritedEnv, fileResolver, secondaryResolver)
+	derivation, err := derivePortableWorkflowRunScripts(steps, inheritedEnv, wfoutputs.AllowedNeedsSet(needs), fileResolver, secondaryResolver)
 	if err != nil {
 		return PortableWorkflowJobAudit{}, err
 	}

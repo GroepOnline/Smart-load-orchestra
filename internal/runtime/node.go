@@ -254,8 +254,9 @@ type Attempt struct {
 	MeasuredUsage      int64   `json:"measured_usage"`
 	MeasuredDurationMS *int64  `json:"measured_duration_ms,omitempty"`
 	LogComplete        *bool   `json:"log_complete,omitempty"`
-	ExecutorDigest     *string `json:"executor_digest,omitempty"`
-	State              string  `json:"state"`
+	ExecutorDigest     *string           `json:"executor_digest,omitempty"`
+	Outputs            map[string]string `json:"outputs,omitempty"`
+	State              string            `json:"state"`
 }
 
 // AttemptJob is the exact execution identity exposed for a live claimed or
@@ -275,7 +276,8 @@ type AttemptJob struct {
 	DependsOn             []domain.JobDependency    `json:"depends_on,omitempty"`
 	Impact                domain.JobImpact          `json:"impact"`
 	ToolchainBindings     []domain.ToolchainBinding `json:"toolchain_bindings,omitempty"`
-	TriggerContext        *domain.TriggerContext    `json:"trigger_context,omitempty"`
+	TriggerContext        *domain.TriggerContext     `json:"trigger_context,omitempty"`
+	ResolvedOutputs       *domain.ResolvedJobOutputs `json:"resolved_outputs,omitempty"`
 }
 
 // Credentials mirrors the node Credentials schema returned by
@@ -333,7 +335,8 @@ type Completion struct {
 	MeasuredDurationMS *int64  `json:"measured_duration_ms,omitempty"`
 	LogComplete        *bool   `json:"log_complete,omitempty"`
 	ExecutorDigest     *string `json:"executor_digest,omitempty"`
-	OutcomeClass       *string `json:"outcome_class,omitempty"`
+	OutcomeClass       *string           `json:"outcome_class,omitempty"`
+	Outputs            map[string]string `json:"outputs,omitempty"`
 }
 
 type claimRequest struct {

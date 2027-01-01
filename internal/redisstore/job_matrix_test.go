@@ -36,9 +36,11 @@ func TestCreateJobBatchAdmissionPersistsMatrixGroupAndReconcilesSlots(t *testing
 			EstimatedUnits: 1,
 			IdempotencyKey: "matrix-cell-" + id,
 			State:          domain.JobQueued,
-			MatrixGroupID:  &groupID,
-			FailFast:       &failFast,
-			MaxParallel:    &maxParallel,
+			JobMatrixConfig: domain.JobMatrixConfig{
+				MatrixGroupID: &groupID,
+				FailFast:      &failFast,
+				MaxParallel:   &maxParallel,
+			},
 		})
 		if err != nil {
 			t.Fatalf("marshal %s: %v", id, err)

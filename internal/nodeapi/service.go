@@ -428,8 +428,9 @@ type AttemptJob struct {
 	CachePolicy           string                    `json:"cache_policy,omitempty"`
 	IsolationSpec         map[string]any            `json:"isolation_spec,omitempty"`
 	RunnerImageMaxAgeDays int64                     `json:"runner_image_max_age_days,omitempty"`
-	DependsOn             []domain.JobDependency    `json:"depends_on,omitempty"`
-	Impact                domain.JobImpact          `json:"impact"`
+	DependsOn             []domain.JobDependency     `json:"depends_on,omitempty"`
+	ResolvedOutputs       *domain.ResolvedJobOutputs `json:"resolved_outputs,omitempty"`
+	Impact                domain.JobImpact           `json:"impact"`
 	ToolchainBindings     []domain.ToolchainBinding `json:"toolchain_bindings,omitempty"`
 	TriggerContext        *domain.TriggerContext    `json:"trigger_context,omitempty"`
 }
@@ -461,6 +462,7 @@ type Attempt struct {
 	ExecutorDigest     *string              `json:"executor_digest,omitempty"`
 	State              domain.AttemptState  `json:"state"`
 	OutcomeClass       *domain.OutcomeClass `json:"outcome_class,omitempty"`
+	Outputs            map[string]string    `json:"outputs,omitempty"`
 	Revision           int64                `json:"revision"`
 	CreatedAt          time.Time            `json:"created_at"`
 	UpdatedAt          time.Time            `json:"updated_at"`

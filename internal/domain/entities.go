@@ -269,11 +269,11 @@ type Job struct {
 	NextRetryAt       *time.Time      `json:"next_retry_at,omitempty"`
 	RetryOfJobID      *string         `json:"retry_of_job_id,omitempty"`
 	LatestAttemptID   *string         `json:"latest_attempt_id,omitempty"`
-	DependsOn         []JobDependency `json:"depends_on,omitempty"`
-	MatrixGroupID     *string         `json:"matrix_group_id,omitempty"`
-	FailFast          *bool           `json:"fail_fast,omitempty"`
-	MaxParallel       *int64          `json:"max_parallel,omitempty"`
-	Impact            *JobImpact      `json:"impact,omitempty"`
+	DependsOn         []JobDependency     `json:"depends_on,omitempty"`
+	JobMatrixConfig
+	Outputs           map[string]string   `json:"outputs,omitempty"`
+	ResolvedOutputs   *ResolvedJobOutputs `json:"resolved_outputs,omitempty"`
+	Impact            *JobImpact          `json:"impact,omitempty"`
 	TriggerContext    *TriggerContext `json:"trigger_context,omitempty"`
 }
 
@@ -382,9 +382,10 @@ type Attempt struct {
 	MeasuredDurationMS *int64        `json:"measured_duration_ms,omitempty"`
 	LogComplete        *bool         `json:"log_complete,omitempty"`
 	ExecutorDigest     *string       `json:"executor_digest,omitempty"`
-	State              AttemptState  `json:"state"`
-	OutcomeClass       *OutcomeClass `json:"outcome_class,omitempty"`
-	Traceparent        string        `json:"traceparent,omitempty"`
+	State              AttemptState      `json:"state"`
+	OutcomeClass       *OutcomeClass     `json:"outcome_class,omitempty"`
+	Outputs            map[string]string `json:"outputs,omitempty"`
+	Traceparent        string            `json:"traceparent,omitempty"`
 	Tracestate         string        `json:"tracestate,omitempty"`
 }
 

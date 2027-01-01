@@ -6,19 +6,14 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/control/depoutputs"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
 type skipDepPruneKey struct{}
 
-func withSkipDepPrune(ctx context.Context) context.Context {
-	return context.WithValue(ctx, skipDepPruneKey{}, true)
-}
-
-func skipDepPruneFromContext(ctx context.Context) bool {
-	skip, _ := ctx.Value(skipDepPruneKey{}).(bool)
-	return skip
-}
+func withSkipDepPrune(ctx context.Context) context.Context { return context.WithValue(ctx, skipDepPruneKey{}, true) }
+func skipDepPruneFromContext(ctx context.Context) bool       { skip, _ := ctx.Value(skipDepPruneKey{}).(bool); return skip }
 
 type depEvalState int
 
@@ -29,25 +24,17 @@ const (
 )
 
 type depEvaluation struct {
-	state               depEvalState
-	failedUpstreamID    string
-	failedUpstreamState string
+	state                                 depEvalState
+	failedUpstreamID, failedUpstreamState string
 }
 
 func jobDependencyEqual(a, b domain.JobDependency) bool {
-	return a.JobID == b.JobID &&
-		a.AllowFailure == b.AllowFailure &&
-		slices.Equal(a.ArtifactInputs, b.ArtifactInputs)
+	return a.JobID == b.JobID && a.AllowFailure == b.AllowFailure && slices.Equal(a.ArtifactInputs, b.ArtifactInputs) && slices.Equal(a.OutputInputs, b.OutputInputs)
 }
 
 func validateJobDependsOnImmutable(prev, next domain.Job) error {
-	if len(prev.DependsOn) != len(next.DependsOn) {
+	if !slices.EqualFunc(prev.DependsOn, next.DependsOn, jobDependencyEqual) {
 		return unprocessable(ErrCodeUnprocessable, "job depends_on is immutable", nil)
-	}
-	for i := range prev.DependsOn {
-		if !jobDependencyEqual(prev.DependsOn[i], next.DependsOn[i]) {
-			return unprocessable(ErrCodeUnprocessable, "job depends_on is immutable", nil)
-		}
 	}
 	return nil
 }
@@ -93,8 +80,6 @@ func appendUpstreamParents(jobID, upstreamID string, parents []domain.JobDepende
 	return nextFrontier, nil
 }
 
-// validateJobDependencies verifies that every direct upstream job exists in the
-// same tenant and trust tier and that adding job does not introduce a dependency cycle.
 func (s *jobGraphService) validateJobDependencies(ctx context.Context, job domain.Job) error {
 	if len(job.DependsOn) == 0 {
 		return nil
@@ -102,9 +87,7 @@ func (s *jobGraphService) validateJobDependencies(ctx context.Context, job domai
 	if len(job.DependsOn) > domain.MaxJobDependencies {
 		return unprocessable(ErrCodeUnprocessable, fmt.Sprintf("job depends_on exceeds maximum of %d entries", domain.MaxJobDependencies), nil)
 	}
-	frontier := jobDependencyUpstreamIDs(job.DependsOn)
-	visited := map[string]struct{}{job.ID: {}}
-	directLevel := true
+	frontier, visited, directLevel := jobDependencyUpstreamIDs(job.DependsOn), map[string]struct{}{job.ID: {}}, true
 	for len(frontier) > 0 {
 		loaded, err := s.svc.deps.Aux.LoadJobsBatch(ctx, frontier)
 		if err != nil {
@@ -132,13 +115,11 @@ func (s *jobGraphService) validateJobDependencies(ctx context.Context, job domai
 				}
 			}
 			visited[upstreamID] = struct{}{}
-			nextFrontier, err = appendUpstreamParents(job.ID, upstreamID, upstream.DependsOn, visited, nextFrontier)
-			if err != nil {
+			if nextFrontier, err = appendUpstreamParents(job.ID, upstreamID, upstream.DependsOn, visited, nextFrontier); err != nil {
 				return err
 			}
 		}
-		directLevel = false
-		frontier = nextFrontier
+		directLevel, frontier = false, nextFrontier
 	}
 	return nil
 }
@@ -147,24 +128,18 @@ func (s *jobGraphService) registerJobDependencies(ctx context.Context, job domai
 	if len(job.DependsOn) == 0 {
 		return nil
 	}
-	if err := s.svc.deps.Aux.RegisterJobDependencies(ctx, job.ID, jobDependencyUpstreamIDs(job.DependsOn)); err != nil {
-		return translateError(err)
-	}
-	return nil
+	return translateError(s.svc.deps.Aux.RegisterJobDependencies(ctx, job.ID, jobDependencyUpstreamIDs(job.DependsOn)))
 }
 
 func (s *jobGraphService) loadJobsIntoCache(ctx context.Context, ids []string, cache map[string]*domain.Job) error {
 	var missing []string
 	seen := make(map[string]struct{}, len(ids))
 	for _, id := range ids {
-		if _, cached := cache[id]; cached {
-			continue
+		if _, cached := cache[id]; !cached {
+			if _, queued := seen[id]; !queued {
+				seen[id], missing = struct{}{}, append(missing, id)
+			}
 		}
-		if _, queued := seen[id]; queued {
-			continue
-		}
-		seen[id] = struct{}{}
-		missing = append(missing, id)
 	}
 	if len(missing) == 0 {
 		return nil
@@ -185,8 +160,7 @@ func (s *jobGraphService) loadJobsIntoCache(ctx context.Context, ids []string, c
 		if err := json.Unmarshal(entry.Payload, &upstream); err != nil {
 			return fmt.Errorf("control: decode upstream job %q: %w", missing[i], err)
 		}
-		cp := upstream
-		cache[missing[i]] = &cp
+		cache[missing[i]] = &upstream
 	}
 	return nil
 }
@@ -206,11 +180,7 @@ func (s *jobGraphService) evaluateJobDependencies(ctx context.Context, job domai
 		upstream := cache[dep.JobID]
 		if upstream == nil {
 			if !dep.AllowFailure {
-				return depEvaluation{
-					state:               depEvalFailed,
-					failedUpstreamID:    dep.JobID,
-					failedUpstreamState: "missing",
-				}, nil
+				return depEvaluation{state: depEvalFailed, failedUpstreamID: dep.JobID, failedUpstreamState: "missing"}, nil
 			}
 			continue
 		}
@@ -219,11 +189,7 @@ func (s *jobGraphService) evaluateJobDependencies(ctx context.Context, job domai
 			continue
 		case domain.JobFailed, domain.JobCancelled:
 			if !dep.AllowFailure {
-				return depEvaluation{
-					state:               depEvalFailed,
-					failedUpstreamID:    dep.JobID,
-					failedUpstreamState: string(upstream.State),
-				}, nil
+				return depEvaluation{state: depEvalFailed, failedUpstreamID: dep.JobID, failedUpstreamState: string(upstream.State)}, nil
 			}
 		default:
 			hasPending = true
@@ -240,48 +206,32 @@ func (s *jobGraphService) jobDependenciesSatisfied(ctx context.Context, job doma
 		return true, nil
 	}
 	eval, err := s.svc.evaluateJobDependencies(ctx, job, nil)
-	if err != nil {
-		return false, err
-	}
-	return eval.state == depEvalReady, nil
+	return eval.state == depEvalReady, err
 }
 
 func (s *jobGraphService) dispatchAllowedByPolicy(job domain.Job, policy domain.PlatformPolicy) bool {
-	return policy.DispatchMode == domain.DispatchLive ||
-		policy.DispatchMode == domain.DispatchCanary ||
+	return policy.DispatchMode == domain.DispatchLive || policy.DispatchMode == domain.DispatchCanary ||
 		(policy.DispatchMode == domain.DispatchShadow && job.HandoffMode == domain.HandoffJITEphemeral)
 }
 
 func (s *jobGraphService) dispatchWaitingDependentJob(ctx context.Context, job domain.Job, policy domain.PlatformPolicy) (dispatched, shouldPrune bool, err error) {
 	decision, err := s.svc.recoverWorkflowAdmissionDecision(ctx, job)
-	if err != nil {
+	if err != nil || !s.svc.dispatchAllowedByPolicy(job, policy) {
 		return false, false, err
-	}
-	if !s.svc.dispatchAllowedByPolicy(job, policy) {
-		return false, false, nil
 	}
 	ok, err := s.svc.dispatchAcceptedJobNewly(ctx, job, policy, decision)
-	if err != nil {
-		return false, false, err
-	}
-	return ok, true, nil
+	return ok, err == nil, err
 }
 
 func (s *jobGraphService) emitDependencyFailedEvent(ctx context.Context, job domain.Job, eval depEvaluation) error {
 	evID := deterministicEntityID(domain.KindEvent, "dep-failed", job.ID, eval.failedUpstreamID)
 	return s.svc.emitEventWithID(ctx, evID, "job.dependency_failed", job.ID, nil, nil, map[string]any{
-		"job_id":          job.ID,
-		"upstream_job_id": eval.failedUpstreamID,
-		"upstream_state":  eval.failedUpstreamState,
-		"reason":          "upstream_dependency_failed",
+		"job_id": job.ID, "upstream_job_id": eval.failedUpstreamID, "upstream_state": eval.failedUpstreamState, "reason": "upstream_dependency_failed",
 	})
 }
 
 func (s *jobGraphService) cancelFailedDependentJob(ctx context.Context, job domain.Job, eval depEvaluation) (domain.Job, error) {
-	cancelled, _, err := s.svc.CancelJob(withSkipDepPrune(ctx), MutateOptions{
-		IdempotencyKey: "dep-cancel:" + job.ID,
-		TenantID:       job.TenantID,
-	}, job.ID)
+	cancelled, _, err := s.svc.CancelJob(withSkipDepPrune(ctx), MutateOptions{IdempotencyKey: "dep-cancel:" + job.ID, TenantID: job.TenantID}, job.ID)
 	if err != nil {
 		return domain.Job{}, err
 	}
@@ -292,4 +242,31 @@ func (s *jobGraphService) cancelFailedDependentJob(ctx context.Context, job doma
 		return domain.Job{}, translateError(err)
 	}
 	return cancelled, nil
+}
+
+func (s *jobGraphService) resolveAndAttachJobOutputs(ctx context.Context, job domain.Job, cache map[string]*domain.Job) (domain.Job, bool, error) {
+	if depoutputs.HasInputs(job.DependsOn) {
+		if cache == nil {
+			cache = make(map[string]*domain.Job, len(job.DependsOn))
+		}
+		if err := s.svc.loadJobsIntoCache(ctx, jobDependencyUpstreamIDs(job.DependsOn), cache); err != nil {
+			return job, false, err
+		}
+	}
+	return depoutputs.ResolveAndAttach(ctx, job, cache, depoutputs.AttachOps{
+		LoadJob:     func(ctx context.Context, id string) (domain.Job, error) { j, _, err := s.svc.GetJob(ctx, id); return j, err },
+		IsNotFound:  func(err error) bool { ce, ok := AsControlError(err); return ok && ce.Code == ErrCodeNotFound },
+		IsRetryable: retryableJobCancellationError,
+		PutJob: func(ctx context.Context, current, next domain.Job) (domain.Job, error) {
+			ifMatch := domain.ETag(current.Revision)
+			u, _, err := s.svc.PutJob(ctx, current.ID, MutateOptions{Precondition: Precondition{IfMatch: &ifMatch}}, next)
+			return u, err
+		},
+		CancelJob: func(ctx context.Context, job domain.Job, fail depoutputs.Failure) (domain.Job, error) {
+			return s.svc.cancelFailedDependentJob(ctx, job, depEvaluation{state: depEvalFailed, failedUpstreamID: fail.UpstreamID, failedUpstreamState: fail.Reason})
+		},
+		Exhausted: func(jobID string) error {
+			return conflict(ErrCodeStateConflict, fmt.Sprintf("control job %q resolved outputs attachment exhausted revision retry budget", jobID), nil)
+		},
+	})
 }
