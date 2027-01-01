@@ -450,6 +450,7 @@ var ControlScripts = []*Script{
 	ControlAttemptActiveIndexPrune,
 	ControlJobDepsRegister,
 	ControlJobDepsPrune,
+	ControlJobRetryPrune,
 	ControlJobBatchAdmission,
 	ControlJobMatrixReconcileSlots,
 	ControlEventReap,

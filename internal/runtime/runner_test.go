@@ -20,18 +20,15 @@ import (
 )
 
 type fakeNodePlane struct {
-	mu               sync.Mutex
-	attempt          Attempt
-	heartbeats       int
-	renews           int
-	logs             []string
-	completed        *Completion
-	claimErr         error
-	appendErr        error
-	renewErr         error
-	disableRenew     bool
-	cancelAfterRenew int
-	cancelAfterLog   string
+	mu                                   sync.Mutex
+	attempt                              Attempt
+	heartbeats, renews                   int
+	logs                                 []string
+	completed                            *Completion
+	claimErr, appendErr, renewErr        error
+	disableRenew, preserveEmptyIsolation bool
+	cancelAfterRenew                     int
+	cancelAfterLog                       string
 }
 
 func (f *fakeNodePlane) hasLogLocked(want string) bool {
@@ -42,7 +39,6 @@ func (f *fakeNodePlane) hasLogLocked(want string) bool {
 	}
 	return false
 }
-
 func (f *fakeNodePlane) Heartbeat(context.Context, Heartbeat) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -53,7 +49,11 @@ func (f *fakeNodePlane) ClaimLease(context.Context, string) (Attempt, error) {
 	if f.claimErr != nil {
 		return Attempt{}, f.claimErr
 	}
-	return f.attempt, nil
+	att := f.attempt
+	if att.IsolationClass == "" && !f.preserveEmptyIsolation {
+		att.IsolationClass = "process"
+	}
+	return att, nil
 }
 func (f *fakeNodePlane) RenewLease(_ context.Context, _ string, fence int64) (Attempt, error) {
 	f.mu.Lock()
