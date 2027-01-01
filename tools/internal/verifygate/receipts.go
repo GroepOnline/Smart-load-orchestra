@@ -195,3 +195,42 @@ func emptyLabel(s string) string {
 	}
 	return s
 }
+
+func cmdWriteManifest(args []string, stdout, stderr io.Writer) error {
+	root, err := repoRoot()
+	if err != nil {
+		return err
+	}
+	if !isFilePath(filepath.Join(root, "tools/verify-manifest/main.go")) {
+		return errors.New("tools/verify-manifest/main.go is missing")
+	}
+	targetTree, err := gitOutput(root, "rev-parse", "HEAD^{tree}")
+	if err != nil {
+		return errors.New("cannot resolve HEAD^{tree}")
+	}
+	rdir, err := receiptDir(root)
+	if err != nil {
+		return err
+	}
+	if err := ValidateVerifyReceipt(rdir, targetTree, nil); err != nil {
+		return err
+	}
+	checks, _ := readField(filepath.Join(rdir, "verify.receipt"), "checks")
+	if checks == "" {
+		checks = "verify-gate"
+	}
+	cmdArgs := append([]string{"run", "./tools/verify-manifest", "generate", "--checks", checks}, args...)
+	return runStreaming(root, os.Environ(), stdout, stderr, "go", cmdArgs...)
+}
+
+func cmdCheckManifest(args []string, stdout, stderr io.Writer) error {
+	root, err := repoRoot()
+	if err != nil {
+		return err
+	}
+	if !isFilePath(filepath.Join(root, "tools/verify-manifest/main.go")) {
+		return errors.New("tools/verify-manifest/main.go is missing")
+	}
+	cmdArgs := append([]string{"run", "./tools/verify-manifest", "verify"}, args...)
+	return runStreaming(root, os.Environ(), stdout, stderr, "go", cmdArgs...)
+}
