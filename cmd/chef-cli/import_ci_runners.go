@@ -6,10 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/cli/onboard"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"github.com/spf13/pflag"
 )
 
@@ -31,29 +34,36 @@ type importReport struct {
 	Result            json.RawMessage `json:"result"`
 }
 
-// importCIRunnersCmd implements the offline `import-ci-runners --dry-run`
-// pipeline: read the three source inventory documents (workflow routing,
-// capacity policy, bootstrap mapping), map them into Layer-1 domain entities
-// with the bootstrap.Import atom, and report what an import would produce.
-// The command performs no network and no write operations: --dry-run is the
-// only mode and the source inventory is only ever read.
-func importCIRunnersCmd(_ context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+// importCIRunnersCmd maps the three source inventory documents (workflow
+// routing, capacity policy, bootstrap mapping) into Layer-1 domain entities
+// with bootstrap.Import. In --dry-run mode it runs completely offline with an
+// explicit --at timestamp; in --apply mode it builds the ConfigBundle, fetches
+// the active ETag from /v1/control/config/export, and submits PUT
+// /v1/control/config/import with If-Match.
+func importCIRunnersCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	fs := pflag.NewFlagSet("import-ci-runners", pflag.ContinueOnError)
 	fs.SetOutput(stderr)
-	at := fs.String("at", "", "import timestamp (RFC 3339, must be UTC; required for deterministic output)")
+	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+", used with --apply)")
+	ifMatch := fs.String("if-match", "", "optional revision precondition override for --apply (default: read from /v1/control/config/export)")
+	at := fs.String("at", "", "import timestamp (RFC 3339, must be UTC; required for --dry-run, defaults to UTC now for --apply)")
 	asJSON := fs.Bool("json", false, "emit a machine-readable dry-run report")
 	bundleOutput := fs.String("config-bundle-output", "", "write canonical ConfigBundle JSON to a new 0600 file")
-	dryRun := fs.Bool("dry-run", false, "required: run the import without persisting anything")
+	dryRun := fs.Bool("dry-run", false, "run the import offline without persisting anything")
+	apply := fs.Bool("apply", false, "build ConfigBundle and apply it via PUT /v1/control/config/import with If-Match")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
 			return nil
 		}
 		return err
 	}
-	if err := checkImportFlags(fs, *dryRun, *at); err != nil {
+	if err := checkImportFlags(fs, *dryRun, *apply, *at); err != nil {
 		return err
 	}
-	importAt, err := parseImportAt(*at)
+	atValue := *at
+	if *apply && atValue == "" {
+		atValue = clock.NowUTC().Truncate(time.Second).Format(time.RFC3339)
+	}
+	importAt, err := parseImportAt(atValue)
 	if err != nil {
 		return err
 	}
@@ -66,23 +76,41 @@ func importCIRunnersCmd(_ context.Context, args []string, stdin io.Reader, stdou
 	if err != nil {
 		return err
 	}
-	if *bundleOutput != "" {
-		bundle, err := marshalImportConfigBundle(result)
-		if err != nil {
-			return err
-		}
-		if err := writeNewImportEvidenceFile(*bundleOutput, bundle); err != nil {
-			return err
+	bundle, err := maybeWriteImportBundle(result, *bundleOutput, *apply)
+	if err != nil {
+		return err
+	}
+	if *apply {
+		return applyImportConfigBundle(ctx, *endpoint, *ifMatch, bundle, stdout)
+	}
+	return renderDryRunImportOutput(stdout, paths, atValue, *asJSON, result)
+}
+
+func maybeWriteImportBundle(result bootstrap.Result, bundleOutput string, apply bool) ([]byte, error) {
+	if bundleOutput == "" && !apply {
+		return nil, nil
+	}
+	bundle, err := marshalImportConfigBundle(result)
+	if err != nil {
+		return nil, err
+	}
+	if bundleOutput != "" {
+		if err := writeNewImportEvidenceFile(bundleOutput, bundle); err != nil {
+			return nil, err
 		}
 	}
+	return bundle, nil
+}
+
+func renderDryRunImportOutput(stdout io.Writer, paths []string, atValue string, asJSON bool, result bootstrap.Result) error {
 	entities, err := result.Marshal()
 	if err != nil {
 		return fmt.Errorf("marshal import result: %w", err)
 	}
-	if *asJSON {
+	if asJSON {
 		return encodeImportReport(stdout, importReport{
 			DryRun:            true,
-			At:                *at,
+			At:                atValue,
 			Routing:           paths[0],
 			Policy:            paths[1],
 			Mapping:           paths[2],
@@ -94,20 +122,63 @@ func importCIRunnersCmd(_ context.Context, args []string, stdin io.Reader, stdou
 			Result:            entities,
 		})
 	}
-	return printImportReport(stdout, paths, *at, result, entities)
+	return printImportReport(stdout, paths, atValue, result, entities)
+}
+
+func applyImportConfigBundle(ctx context.Context, endpointFlag, ifMatchFlag string, bundle []byte, stdout io.Writer) error {
+	ep, err := resolveEndpoint(endpointFlag)
+	if err != nil {
+		return err
+	}
+	etag, err := resolveImportConfigETag(ctx, ep, ifMatchFlag)
+	if err != nil {
+		return err
+	}
+	hdr := http.Header{"If-Match": {etag}}
+	body, err := apiDoRead(ctx, http.MethodPut, ep+"/v1/control/config/import", "/v1/control/config/import", bundle, hdr, false)
+	if err != nil {
+		return err
+	}
+	return writeBody(stdout, body)
+}
+
+func resolveImportConfigETag(ctx context.Context, ep, ifMatchFlag string) (string, error) {
+	if ifMatchFlag != "" {
+		return normalizeIfMatch(ifMatchFlag)
+	}
+	res, err := apiDo(ctx, http.MethodGet, ep+"/v1/control/config/export", nil, nil, false)
+	if err != nil {
+		return "", err
+	}
+	body, err := readBody(res)
+	_ = res.Body.Close()
+	if err != nil {
+		return "", err
+	}
+	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
+		return "", responseError(http.MethodGet, "/v1/control/config/export", res, body)
+	}
+	rawETag, err := onboard.ExtractConfigExportETag(res.Header.Get("ETag"), body)
+	if err != nil {
+		return "", err
+	}
+	return normalizeIfMatch(rawETag)
 }
 
 // checkImportFlags enforces the command's argument contract: exactly three
-// source documents (routing, policy, mapping), dry-run as the only mode, and
-// an explicit import timestamp.
-func checkImportFlags(fs *pflag.FlagSet, dryRun bool, at string) error {
+// source documents (routing, policy, mapping), an explicit mode (--dry-run or
+// --apply), and an explicit import timestamp when running in --dry-run mode.
+func checkImportFlags(fs *pflag.FlagSet, dryRun, apply bool, at string) error {
 	if fs.NArg() != 3 {
 		return fmt.Errorf("import-ci-runners requires exactly three source documents (routing, policy, mapping), got %d", fs.NArg())
 	}
-	if !dryRun {
-		return fmt.Errorf("import-ci-runners only supports --dry-run; there is no write mode")
+	if dryRun && apply {
+		return fmt.Errorf("import-ci-runners accepts only one of --dry-run or --apply")
 	}
-	if at == "" {
+	if !dryRun && !apply {
+		return fmt.Errorf("import-ci-runners requires either --dry-run or --apply")
+	}
+	if dryRun && at == "" {
 		return fmt.Errorf("--at is required: bootstrap output must be reproducible, never wall-clock derived")
 	}
 	return nil

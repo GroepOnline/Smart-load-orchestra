@@ -458,3 +458,84 @@ func TestJobCreateFileAndInlineFlagsContract(t *testing.T) {
 		})
 	}
 }
+
+func TestTopLevelHelpListsJobCreate(t *testing.T) {
+	isolateEnv(t)
+	stdout, _, err := runCLI(t, []string{"--help"}, "")
+	if err != nil {
+		t.Fatalf("--help err=%v", err)
+	}
+	for line := range strings.SplitSeq(stdout, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "job ") {
+			if !strings.Contains(line, "create") || !strings.Contains(line, "template") {
+				t.Fatalf("job help line missing create/template: %q", line)
+			}
+			return
+		}
+	}
+	t.Fatalf("job command line not found in --help:\n%s", stdout)
+}
+
+func TestJobCreateResolveDefaultsAndTemplate(t *testing.T) {
+	isolateEnv(t)
+	const (
+		poolID    = "polp_01KE5Q86002G7PT7N53C4F5A0S"
+		profileID = "prf_01KE5Q8600YP1F1M7WM20HANKA"
+		sourceID  = "src_01KE5Q86002G7PT7N53C4F5A0S"
+	)
+	var postedBody map[string]any
+	var postedDryRun string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/control/whoami":
+			_, _ = w.Write([]byte(`{"subject":"bootstrap-operator","scopes":["control:write"]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/control/pools":
+			_, _ = w.Write([]byte(`{"items":[{"id":"` + poolID + `","name":"oci_arc_generic"}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/control/profiles":
+			_, _ = w.Write([]byte(`{"items":[{"id":"` + profileID + `"}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/control/sources":
+			_, _ = w.Write([]byte(`{"items":[{"id":"` + sourceID + `","trust_tier":"standard"}]}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/control/jobs":
+			postedDryRun = r.URL.Query().Get("dry_run")
+			raw, _ := io.ReadAll(r.Body)
+			_ = json.Unmarshal(raw, &postedBody)
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"id":"job_01KE5Q86002G7PT7N53C4F5A0S","state":"queued"}`))
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	stdout, stderr, err := runCLI(t, []string{"job", "create", "--resolve-defaults", "--dry-run", "--endpoint", srv.URL}, "")
+	if err != nil {
+		t.Fatalf("job create --resolve-defaults --dry-run err=%v stderr=%s", err, stderr)
+	}
+	if postedDryRun != "true" || postedBody["tenant_id"] != "bootstrap-operator" ||
+		postedBody["pool_id"] != poolID || postedBody["profile_id"] != profileID || postedBody["source_id"] != sourceID {
+		t.Fatalf("unexpected resolved create request: dry_run=%q body=%+v", postedDryRun, postedBody)
+	}
+	if !strings.Contains(stdout, "job_01KE5Q86002G7PT7N53C4F5A0S") {
+		t.Fatalf("unexpected stdout: %s", stdout)
+	}
+
+	// Reject combining --file and --resolve-defaults.
+	if _, _, err := runCLI(t, []string{"job", "create", "--file", "-", "--resolve-defaults", "--endpoint", srv.URL}, `{}`); err == nil || !strings.Contains(err.Error(), "cannot combine --file with --resolve-defaults") {
+		t.Fatalf("expected --file + --resolve-defaults error, got %v", err)
+	}
+
+	// job template outputs valid JobAdmission JSON.
+	tplOut, tplErr, err := runCLI(t, []string{"job", "template", "--endpoint", srv.URL}, "")
+	if err != nil {
+		t.Fatalf("job template err=%v stderr=%s", err, tplErr)
+	}
+	var tpl map[string]any
+	if err := json.Unmarshal([]byte(tplOut), &tpl); err != nil {
+		t.Fatalf("job template invalid JSON: %v\n%s", err, tplOut)
+	}
+	if tpl["tenant_id"] != "bootstrap-operator" || tpl["pool_id"] != poolID ||
+		tpl["profile_id"] != profileID || tpl["source_id"] != sourceID {
+		t.Fatalf("unexpected job template: %+v", tpl)
+	}
+}
