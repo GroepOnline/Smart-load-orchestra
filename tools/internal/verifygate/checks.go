@@ -315,35 +315,32 @@ func normalizePEMLine(line string) string {
 	}
 }
 
+var hygieneScripts = []string{
+	"tools/check-agents-md.sh",
+	"tools/check-large-files.sh",
+	"tools/check-todo-debt.sh",
+	"tools/check-tooling-hygiene.sh",
+	"tools/check-hygiene.sh",
+}
+
 func runOptionalHygieneScripts(root string, env []string, stdout, stderr io.Writer) error {
-	for _, script := range []string{
-		"tools/check-agents-md.sh",
-		"tools/check-large-files.sh",
-		"tools/check-todo-debt.sh",
-	} {
+	for _, script := range hygieneScripts {
 		full := filepath.Join(root, script)
-		if isExecutable(full) {
-			if err := runStreaming(root, env, stdout, stderr, full); err != nil {
-				return fmt.Errorf("%s failed: %w", script, err)
+		info, err := os.Stat(full)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
 			}
+			return fmt.Errorf("stat %s: %w", script, err)
 		}
-	}
-	hygieneScript := filepath.Join(root, "tools/check-tooling-hygiene.sh")
-	if info, err := os.Stat(hygieneScript); err == nil && !info.IsDir() {
+		if info.IsDir() {
+			continue
+		}
 		if info.Mode()&0o111 == 0 {
-			return errors.New("tools/check-tooling-hygiene.sh exists but is not executable (chmod +x)")
+			return fmt.Errorf("%s exists but is not executable (chmod +x)", script)
 		}
-		if err := runStreaming(root, env, stdout, stderr, hygieneScript); err != nil {
-			return fmt.Errorf("tools/check-tooling-hygiene.sh failed: %w", err)
-		}
-	}
-	sharedHygieneScript := filepath.Join(root, "tools/check-hygiene.sh")
-	if info, err := os.Stat(sharedHygieneScript); err == nil && !info.IsDir() {
-		if info.Mode()&0o111 == 0 {
-			return errors.New("tools/check-hygiene.sh exists but is not executable (chmod +x)")
-		}
-		if err := runStreaming(root, env, stdout, stderr, sharedHygieneScript); err != nil {
-			return fmt.Errorf("tools/check-hygiene.sh failed: %w", err)
+		if err := runStreaming(root, env, stdout, stderr, full); err != nil {
+			return fmt.Errorf("%s failed: %w", script, err)
 		}
 	}
 	return nil

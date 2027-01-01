@@ -188,26 +188,22 @@ func executeGateChecks(root string, env []string, opts runOptions, stdout, stder
 		return "", err
 	}
 	hasMakefile := isFilePath(filepath.Join(root, "GNUmakefile"))
-	if hasMakefile {
-		if err := runStreaming(root, env, stdout, stderr, "make", "verify-unit-pbt-cov"); err != nil {
-			return "", fmt.Errorf("make verify-unit-pbt-cov failed: %w", err)
-		}
-		checks = append(checks, "verify-unit-pbt-cov")
-		_, _ = fmt.Fprintln(stdout, "PASS: verify-unit-pbt-cov")
-	} else {
-		cgoEnv := append(append([]string{}, env...), "CGO_ENABLED=1")
-		if err := runStreaming(root, cgoEnv, stdout, stderr, "go", "test", "-race", "-count=1", "./..."); err != nil {
-			return "", fmt.Errorf("go test -race failed: %w", err)
-		}
-		checks = append(checks, "go-test-race")
-		_, _ = fmt.Fprintln(stdout, "PASS: go-test-race")
+	unitCheck, err := runUnitChecks(root, env, hasMakefile, stdout, stderr)
+	if err != nil {
+		return "", err
 	}
+	checks = append(checks, unitCheck)
 
 	if isDirPath(filepath.Join(root, "internal/ilb")) && isDirPath(filepath.Join(root, "internal/bootstrap")) && isDirPath(filepath.Join(root, "tests")) {
 		if err := checkDomainProof(root, env, stdout, stderr); err != nil {
 			return "", err
 		}
 		checks = append(checks, "domain-proof")
+	}
+	if ran, err := runILBAutoresearch(root, env, stdout, stderr); err != nil {
+		return "", err
+	} else if ran {
+		checks = append(checks, "ilb-autoresearch")
 	}
 	if err := checkGovulncheck(root, env, stdout, stderr); err != nil {
 		return "", err
@@ -225,6 +221,33 @@ func executeGateChecks(root string, env []string, opts runOptions, stdout, stder
 		checks = append(checks, extra...)
 	}
 	return strings.Join(checks, ","), nil
+}
+
+func runUnitChecks(root string, env []string, hasMakefile bool, stdout, stderr io.Writer) (string, error) {
+	if hasMakefile {
+		if err := runStreaming(root, env, stdout, stderr, "make", "verify-unit-pbt-cov"); err != nil {
+			return "", fmt.Errorf("make verify-unit-pbt-cov failed: %w", err)
+		}
+		_, _ = fmt.Fprintln(stdout, "PASS: verify-unit-pbt-cov")
+		return "verify-unit-pbt-cov", nil
+	}
+	cgoEnv := append(append([]string{}, env...), "CGO_ENABLED=1")
+	if err := runStreaming(root, cgoEnv, stdout, stderr, "go", "test", "-race", "-count=1", "./..."); err != nil {
+		return "", fmt.Errorf("go test -race failed: %w", err)
+	}
+	_, _ = fmt.Fprintln(stdout, "PASS: go-test-race")
+	return "go-test-race", nil
+}
+
+func runILBAutoresearch(root string, env []string, stdout, stderr io.Writer) (bool, error) {
+	if !isDirPath(filepath.Join(root, "tools/ilb-autoresearch")) || !isFilePath(filepath.Join(root, "configs/ilb-autoresearch-baseline.jsonl")) {
+		return false, nil
+	}
+	if err := runStreaming(root, env, stdout, stderr, "go", "run", "./tools/ilb-autoresearch", "--deterministic-only", "--baseline", "configs/ilb-autoresearch-baseline.jsonl"); err != nil {
+		return false, fmt.Errorf("ilb-autoresearch failed: %w", err)
+	}
+	_, _ = fmt.Fprintln(stdout, "PASS: ilb-autoresearch")
+	return true, nil
 }
 
 func runGoBuilds(root string, env []string, stdout, stderr io.Writer) error {
@@ -260,6 +283,13 @@ func runMakefilePhases(root string, env []string, opts runOptions, stdout, stder
 			return nil, fmt.Errorf("make verify-lint failed: %w", err)
 		}
 		extra = append(extra, "verify-lint")
+	}
+	if isFilePath(filepath.Join(root, "GNUmakefile")) && isFilePath(filepath.Join(root, "packages/orchestra-sdk/package.json")) {
+		if err := runStreaming(root, env, stdout, stderr, "make", "verify-ts-sdk"); err != nil {
+			return nil, fmt.Errorf("make verify-ts-sdk failed: %w", err)
+		}
+		extra = append(extra, "verify-ts-sdk")
+		_, _ = fmt.Fprintln(stdout, "PASS: verify-ts-sdk")
 	}
 	if !opts.skipCluster {
 		if dockerReachable(env) {
