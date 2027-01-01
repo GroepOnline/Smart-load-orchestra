@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "bca73dd03912212e712791a0e1e5f4783f926b4a",
   "base_tree_sha": "e48c597886df2ed4a2782f377a95fa627c7cf366",
-  "diff_digest_sha256": "0961c830d42db0e3798f7cc3442a1881e34c13fed8b8b93a116d043648ed0e4e",
+  "diff_digest_sha256": "5fb6720895adaec590d857bfe65dfb8c56c2d8918aa8920f8ee00adcd9544df9",
   "checks": [
     "verify-gate"
   ],
@@ -35,7 +35,12 @@
     {
       "path": "cmd/chef-server/node_ports.go",
       "status": "M",
-      "sha256": "2a5ef9a8f861da8da92790345e409418c5706d73314f835def333b36aea0b73c"
+      "sha256": "bf71a9970c6414a899e0ce59523a189a649c3d8a1276c43ee66b8f7c2e3e4923"
+    },
+    {
+      "path": "cmd/chef-server/node_ports_test.go",
+      "status": "M",
+      "sha256": "73f4c9d111c6d46cf4e4cec9c4d296b72595effebd6cc1e34863dbfc1c19af4a"
     },
     {
       "path": "cmd/chef-server/plane_builders.go",
@@ -255,7 +260,7 @@
     {
       "path": "internal/runtime/cacheprog_protocol.go",
       "status": "A",
-      "sha256": "2ac7b4e80d5aa16fe31d50a7aefbc4e7d908d5a2ddcaf8caf060a987b9ba1eb4"
+      "sha256": "c7c643e3562b537b1b1d10dd5673994c6daabcc34ff1821c5a53d330e718b93e"
     },
     {
       "path": "internal/runtime/cacheprog_remote.go",

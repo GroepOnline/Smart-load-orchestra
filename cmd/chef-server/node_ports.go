@@ -150,7 +150,9 @@ func buildNodeBrokerAndPresigner(cfg controlPlaneFile, contract offlineContract,
 	}
 	presigner, err := buildNodeArtifactPresigner(cfg, contract)
 	if err != nil {
-		_ = resolver.Close()
+		if resolver != nil {
+			_ = resolver.Close()
+		}
 		return nil, nil, nil, err
 	}
 	return broker, presigner, resolver, nil

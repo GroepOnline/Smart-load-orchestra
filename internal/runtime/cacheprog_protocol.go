@@ -174,19 +174,20 @@ func waitStdinCopy(done <-chan error, stdin io.Reader, drainWindow time.Duration
 	if closeSeen && readOK {
 		return nil
 	}
-	return errors.New("cache bridge closed before stdin copy finished")
+	return errCacheBridgeClosedBeforeStdin
 }
 
+var errCacheBridgeClosedBeforeStdin = errors.New("cache bridge closed before stdin copy finished")
+
 func formatUnexpectedStdinDrainErr(drainErr error) error {
-	base := errors.New("cache bridge closed before stdin copy finished")
 	if drainErr == nil ||
 		errors.Is(drainErr, net.ErrClosed) ||
 		errors.Is(drainErr, os.ErrDeadlineExceeded) ||
 		errors.Is(drainErr, os.ErrClosed) ||
 		errors.Is(drainErr, io.ErrClosedPipe) {
-		return base
+		return errCacheBridgeClosedBeforeStdin
 	}
-	return errors.Join(base, drainErr)
+	return errors.Join(errCacheBridgeClosedBeforeStdin, drainErr)
 }
 
 func normalizePostCloseWriteErr(writeErr error, closeSeen, readOK bool) error {
