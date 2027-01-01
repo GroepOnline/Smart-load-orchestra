@@ -440,3 +440,42 @@ jobs:
 		t.Fatalf("expected 0 violations for GitHub-hosted runner, got %v", errs)
 	}
 }
+
+func TestEnsureGHRejectsActualChecksumMismatchBeforeInstall(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ machine, arch string }{{"x86_64", "amd64"}, {"aarch64", "arm64"}} {
+		t.Run(tc.arch, func(t *testing.T) {
+			h := setupEnsureGHHarness(t, tc.machine, tc.arch)
+			if err := os.Remove(filepath.Join(h.fakeBin, "sha256sum")); err != nil {
+				t.Fatal(err)
+			}
+			linkSystemTools(t, h.fakeBin, []string{"sha256sum"})
+			out, err := runEnsureGHScript(t, h)
+			if err == nil || !strings.Contains(string(out), "FAILED") {
+				t.Fatalf("want real checksum failure for fake archive, got err=%v output=%s", err, out)
+			}
+			if _, err := os.Stat(filepath.Join(h.runnerTemp, "bin", "gh")); !os.IsNotExist(err) {
+				t.Fatalf("unexpected install after invalid hash: %v", err)
+			}
+			if got, err := os.ReadFile(h.githubPath); err != nil || len(got) != 0 {
+				t.Fatalf("GITHUB_PATH changed after invalid hash: %q, err=%v", got, err)
+			}
+		})
+	}
+}
+
+func TestEnsureGHUsesPreinstalledWithoutDownloading(t *testing.T) {
+	t.Parallel()
+	h := setupEnsureGHHarness(t, "riscv64", "")
+	writeEnsureGHStub(t, filepath.Join(h.fakeBin, "gh"), "#!/usr/bin/env bash\necho 'gh version 2.106.0 (preinstalled)'\n")
+	out, err := runEnsureGHScript(t, h)
+	if err != nil || !strings.Contains(string(out), "gh version 2.106.0 (preinstalled)") {
+		t.Fatalf("want existing gh, got err=%v output=%s", err, out)
+	}
+	if _, err := os.Stat(h.curlLog); !os.IsNotExist(err) {
+		t.Fatalf("existing gh unexpectedly downloaded: %v", err)
+	}
+	if got, err := os.ReadFile(h.githubPath); err != nil || len(got) != 0 {
+		t.Fatalf("existing gh changed GITHUB_PATH: %q, err=%v", got, err)
+	}
+}
