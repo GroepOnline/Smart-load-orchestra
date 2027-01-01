@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "ab556733388a9e1cd3a6cb04b7febe58ef5a3239",
-  "base_tree_sha": "a13cee851f838767697d79c0dcd743b00b850e9a",
-  "diff_digest_sha256": "6b717efffb13a264cf4b8675d6075cb73b6f51dc9da5c275cfd853dddd6fcc46",
+  "base_sha": "12b46e9f27c81ee436c279e4d2cc84bc4a5874e3",
+  "base_tree_sha": "08d455ed78a2ad1fd047d2dd14d67695aefbd147",
+  "diff_digest_sha256": "0b46a18d9d589e9355d374af8afd83c10562bc79c8da93ef08783df42aed6c4b",
   "checks": [
     "verify-gate"
   ],
@@ -35,7 +35,7 @@
     {
       "path": "cmd/chef-cli/main.go",
       "status": "M",
-      "sha256": "3d6422bf0465e39c5dcf6ba6396669f773b04440be45b6bd218a3b5ef7b82e86"
+      "sha256": "7c3e912d0acdfb990440408b127027d4032669daf18f3541613dc42d57069c4e"
     },
     {
       "path": "cmd/chef-cli/telemetry_endpoint.go",

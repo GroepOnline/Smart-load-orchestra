@@ -13,17 +13,19 @@ import (
 
 // EventFilter narrows telemetry event listing and streaming.
 type EventFilter struct {
-	Type  *string
-	JobID *string
-	Limit *int
-	Order *string
+	Type       *string
+	JobID      *string
+	Provenance *string
+	Limit      *int
+	Order      *string
 }
 
 type validatedEventFilter struct {
-	eventType string
-	jobID     string
-	limit     int
-	order     string
+	eventType  string
+	jobID      string
+	provenance string
+	limit      int
+	order      string
 }
 
 type eventIndexReader interface {
@@ -101,6 +103,13 @@ func (q *eventQueryService) validateEventFilter(filter EventFilter) (validatedEv
 		}
 		out.jobID = trimmed
 	}
+	if filter.Provenance != nil {
+		trimmed := strings.TrimSpace(*filter.Provenance)
+		if !domain.EventProvenance(trimmed).Valid() {
+			return validatedEventFilter{}, badRequestDetail("provenance must be internal or webhook")
+		}
+		out.provenance = trimmed
+	}
 	if filter.Order != nil {
 		trimmed := strings.TrimSpace(*filter.Order)
 		switch trimmed {
@@ -152,11 +161,19 @@ func eventDataJobID(ev telemetryhttp.Event) string {
 	return jobID
 }
 
-func eventMatchesFilter(ev telemetryhttp.Event, eventType, jobID string) bool {
+func eventMatchesFilter(ev telemetryhttp.Event, eventType, jobID, provenance string) bool {
 	if eventType != "" && ev.Type != eventType {
 		return false
 	}
-	return jobID == "" || eventDataJobID(ev) == jobID
+	if jobID != "" && eventDataJobID(ev) != jobID {
+		return false
+	}
+	if provenance != "" {
+		if ev.Provenance == nil || string(*ev.Provenance) != provenance {
+			return false
+		}
+	}
+	return true
 }
 
 func primaryEventIndex(f validatedEventFilter) redisstore.EventFilterIndex {
@@ -206,16 +223,18 @@ func (q *eventQueryService) listEventsWithWatermark(ctx context.Context, cursor 
 	if err != nil {
 		return Page[telemetryhttp.Event]{}, "", err
 	}
-	if f.eventType == "" && f.jobID == "" {
+	if f.eventType == "" && f.jobID == "" && f.provenance == "" {
 		return s.listUnfilteredEvents(ctx, start, f.limit)
 	}
-	if reader, ok := s.deps.Entities.(eventIndexReader); ok {
-		ready, readyErr := reader.EventSecondaryIndexBackfillCompleted(ctx)
-		if readyErr != nil {
-			return Page[telemetryhttp.Event]{}, "", translateError(readyErr)
-		}
-		if ready {
-			return s.listEventsIndexed(ctx, reader, start, f)
+	if f.eventType != "" || f.jobID != "" {
+		if reader, ok := s.deps.Entities.(eventIndexReader); ok {
+			ready, readyErr := reader.EventSecondaryIndexBackfillCompleted(ctx)
+			if readyErr != nil {
+				return Page[telemetryhttp.Event]{}, "", translateError(readyErr)
+			}
+			if ready {
+				return s.listEventsIndexed(ctx, reader, start, f)
+			}
 		}
 	}
 	return s.listFilteredEvents(ctx, start, f)
@@ -275,7 +294,7 @@ func collectIndexedEventBatch(
 			staleIDs = append(staleIDs, ent.ID)
 			continue
 		}
-		if !eventMatchesFilter(ev, f.eventType, f.jobID) {
+		if !eventMatchesFilter(ev, f.eventType, f.jobID, f.provenance) {
 			if ev.Id != "" {
 				watermark = ev.Id
 			}
@@ -358,7 +377,7 @@ func appendMatchingEvents(items []telemetryhttp.Event, raws []json.RawMessage, f
 		if ev.Id != "" {
 			watermark = ev.Id
 		}
-		if !eventMatchesFilter(ev, f.eventType, f.jobID) {
+		if !eventMatchesFilter(ev, f.eventType, f.jobID, f.provenance) {
 			continue
 		}
 		items = append(items, ev)
