@@ -59,11 +59,26 @@ type goTestJSONEvent struct {
 	Output  string `json:"Output"`
 }
 
+var domainProofDirs = []string{"internal/ilb", "internal/bootstrap", "tests"}
+
+func hasAnyDomainProofDir(root string) bool {
+	for _, rel := range domainProofDirs {
+		if isDirPath(filepath.Join(root, rel)) {
+			return true
+		}
+	}
+	return false
+}
+
 func checkDomainProof(root string, env []string, stdout, stderr io.Writer) error {
-	if !isDirPath(filepath.Join(root, "internal/ilb")) ||
-		!isDirPath(filepath.Join(root, "internal/bootstrap")) ||
-		!isDirPath(filepath.Join(root, "tests")) {
-		return nil
+	var missing []string
+	for _, rel := range domainProofDirs {
+		if !isDirPath(filepath.Join(root, rel)) {
+			missing = append(missing, rel)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("required domain proof directories are missing: %s", strings.Join(missing, ", "))
 	}
 	return runDomainProofSpecs(root, env, domainProofSpecs, stdout, stderr)
 }

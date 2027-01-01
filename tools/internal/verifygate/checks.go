@@ -354,3 +354,21 @@ func checkGovulncheck(root string, env []string, stdout, stderr io.Writer) error
 	}
 	return errors.New("govulncheck is not installed or configured in go.mod")
 }
+
+func runTSSDKDirect(root string, env []string, stdout, stderr io.Writer) (bool, error) {
+	sdkDir := filepath.Join(root, "packages/orchestra-sdk")
+	if !isDirPath(sdkDir) {
+		return false, nil
+	}
+	if !isFilePath(filepath.Join(sdkDir, "package.json")) {
+		return false, errors.New("packages/orchestra-sdk/package.json is required for verify-ts-sdk")
+	}
+	if err := runStreaming(sdkDir, env, stdout, stderr, "npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"); err != nil {
+		return false, fmt.Errorf("verify-ts-sdk npm ci failed: %w", err)
+	}
+	if err := runStreaming(sdkDir, env, stdout, stderr, "npm", "test"); err != nil {
+		return false, fmt.Errorf("verify-ts-sdk npm test failed: %w", err)
+	}
+	_, _ = fmt.Fprintln(stdout, "PASS: verify-ts-sdk")
+	return true, nil
+}

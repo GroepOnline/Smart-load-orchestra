@@ -170,6 +170,47 @@ func TestVerifyDomainProofJSON(t *testing.T) {
 	}
 }
 
+func TestCheckDomainProofFailsClosedWhenDirsMissing(t *testing.T) {
+	t.Run("direct_call_all_missing", func(t *testing.T) {
+		root := t.TempDir()
+		var stdout, stderr bytes.Buffer
+		err := checkDomainProof(root, os.Environ(), &stdout, &stderr)
+		if err == nil || !strings.Contains(err.Error(), "required domain proof directories are missing") {
+			t.Fatalf("expected missing directories error, got %v", err)
+		}
+		for _, want := range []string{"internal/ilb", "internal/bootstrap", "tests"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("expected error to mention %q, got %v", want, err)
+			}
+		}
+	})
+
+	t.Run("direct_call_partial_missing", func(t *testing.T) {
+		root := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(root, "internal", "ilb"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		var stdout, stderr bytes.Buffer
+		err := checkDomainProof(root, os.Environ(), &stdout, &stderr)
+		if err == nil || !strings.Contains(err.Error(), "internal/bootstrap") || !strings.Contains(err.Error(), "tests") {
+			t.Fatalf("expected error naming missing bootstrap and tests dirs, got %v", err)
+		}
+	})
+
+	t.Run("execute_gate_checks_fails_when_partial_dir_present", func(t *testing.T) {
+		dir, _ := initTempGitRepo(t)
+		writeTempModuleFile(t, dir, "internal/ilb/placeholder.go", "package ilb\n")
+		commitTempRepoChanges(t, dir, "add partial domain proof dir")
+		t.Setenv("SLO_GATE_ALLOW_MISSING_GOVULNCHECK", "1")
+
+		var stdout, stderr bytes.Buffer
+		_, err := executeGateChecks(dir, os.Environ(), runOptions{skipOpenAPI: true, skipLint: true, skipCluster: true}, &stdout, &stderr)
+		if err == nil || !strings.Contains(err.Error(), "required domain proof directories are missing") {
+			t.Fatalf("expected fail-closed error in executeGateChecks when domain proof dirs are partially missing, got %v", err)
+		}
+	})
+}
+
 func writeTempModuleFile(t *testing.T, root, rel, content string) {
 	t.Helper()
 	full := filepath.Join(root, rel)

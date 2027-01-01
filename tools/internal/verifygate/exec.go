@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 )
 
@@ -112,9 +113,22 @@ func makefileHasTarget(makefilePath, target string) bool {
 	if err != nil {
 		return false
 	}
-	prefix := target + ":"
 	for line := range strings.SplitSeq(string(raw), "\n") {
-		if strings.HasPrefix(line, prefix) {
+		if strings.HasPrefix(line, "\t") {
+			continue
+		}
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		targets, after, ok := strings.Cut(trimmed, ":")
+		if !ok || strings.ContainsAny(targets, "=#") {
+			continue
+		}
+		if strings.HasPrefix(after, "=") || strings.HasPrefix(after, ":=") || strings.HasPrefix(after, "::=") {
+			continue
+		}
+		if slices.Contains(strings.Fields(targets), target) {
 			return true
 		}
 	}

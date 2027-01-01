@@ -194,7 +194,7 @@ func executeGateChecks(root string, env []string, opts runOptions, stdout, stder
 	}
 	checks = append(checks, unitCheck)
 
-	if isDirPath(filepath.Join(root, "internal/ilb")) && isDirPath(filepath.Join(root, "internal/bootstrap")) && isDirPath(filepath.Join(root, "tests")) {
+	if hasAnyDomainProofDir(root) {
 		if err := checkDomainProof(root, env, stdout, stderr); err != nil {
 			return "", err
 		}
@@ -219,6 +219,10 @@ func executeGateChecks(root string, env []string, opts runOptions, stdout, stder
 			return "", err
 		}
 		checks = append(checks, extra...)
+	} else if ran, err := runTSSDKDirect(root, env, stdout, stderr); err != nil {
+		return "", err
+	} else if ran {
+		checks = append(checks, "verify-ts-sdk")
 	}
 	return strings.Join(checks, ","), nil
 }
