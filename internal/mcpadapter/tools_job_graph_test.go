@@ -187,3 +187,34 @@ func TestGetJobDependenciesMissingNeighborNode(t *testing.T) {
 		t.Fatalf("expected truncated=true reason=missing_node, got %v", sc)
 	}
 }
+
+func TestGetJobDependenciesMissingRootNode(t *testing.T) {
+	srv := NewServer(ServerConfig{
+		Version: "test",
+		DefaultRequestFn: func(_ context.Context, _ APIRequest) (APIResponse, error) {
+			return APIResponse{
+				StatusCode: http.StatusOK,
+				Headers:    make(http.Header),
+				Body: []byte(`{
+					"root_job_id": "job_missing_root",
+					"direction": "both",
+					"max_depth": 4,
+					"max_nodes": 100,
+					"include_terminal": true,
+					"nodes": [],
+					"edges": [],
+					"truncated": false
+				}`),
+			}, nil
+		},
+	})
+	resp := callToolForTest(t, srv, "get_job_dependencies", map[string]any{"job_id": "job_missing_root"})
+	result := resp["result"].(map[string]any)
+	if result["isError"] != false {
+		t.Fatalf("expected isError=false, got %v", result)
+	}
+	sc := result["structuredContent"].(map[string]any)
+	if sc["truncated"] != true || sc["truncation_reason"] != "missing_node" {
+		t.Fatalf("expected truncated=true reason=missing_node for missing root, got %v", sc)
+	}
+}

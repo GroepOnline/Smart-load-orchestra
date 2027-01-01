@@ -237,4 +237,19 @@ func TestJobDepsNotFoundDistinguishesMissingJobFromMissingRoute(t *testing.T) {
 			t.Fatalf("err = %v, want 404 Not Found diagnostic", err)
 		}
 	})
+
+	t.Run("non-2xx error includes direction and depth query in path", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`internal error`))
+		}))
+		defer srv.Close()
+
+		var stdout, stderr bytes.Buffer
+		err := run([]string{"job", "deps", jobID, "--direction", "upstream", "--depth", "2", "--endpoint", srv.URL}, strings.NewReader(""), &stdout, &stderr)
+		wantPath := "/v1/control/jobs/" + jobID + "/graph?direction=upstream&max_depth=2"
+		if err == nil || !strings.Contains(err.Error(), wantPath) {
+			t.Fatalf("err = %v, want error containing %q", err, wantPath)
+		}
+	})
 }

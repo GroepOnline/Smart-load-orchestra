@@ -284,7 +284,7 @@ func fetchJobGraph(ctx context.Context, ep, jobID, direction string, depth int) 
 		return jobgraph.Graph{}, false, nil
 	}
 	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
-		return jobgraph.Graph{}, false, responseError(http.MethodGet, "/v1/control/jobs/"+jobID+"/graph", res, body)
+		return jobgraph.Graph{}, false, responseError(http.MethodGet, path, res, body)
 	}
 	var graph jobgraph.Graph
 	if err := json.Unmarshal(body, &graph); err != nil {

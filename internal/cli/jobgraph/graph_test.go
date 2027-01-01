@@ -188,6 +188,9 @@ func TestTreeAvoidsExponentialDiamondExpansion(t *testing.T) {
 	if got := strings.Count(out, "job_leaf (queued)"); got != 1 {
 		t.Fatalf("expected shared subtree leaf expanded only once, got %d:\n%s", got, out)
 	}
+	if !strings.Contains(out, "job_shared (queued) (already shown)") {
+		t.Fatalf("expected repeated shared node marked as already shown:\n%s", out)
+	}
 }
 
 func TestRenderEmptySectionsAndPlainEdges(t *testing.T) {
@@ -248,5 +251,36 @@ func TestIsNotFoundProblemAndMermaidEscaping(t *testing.T) {
 	want := `job_a -->|"satisfied; artifacts: dist/&quot;a&#124;b&quot;.tar->out /dir"| job_b`
 	if !strings.Contains(out, want) {
 		t.Fatalf("mermaid output did not escape label:\ngot:\n%s\nwant substring:\n%s", out, want)
+	}
+}
+
+func TestMissingNodesFallbackInReportAndTree(t *testing.T) {
+	g := Graph{
+		RootJobID: "job_root",
+		Nodes:     []Node{},
+		Edges: []Edge{
+			{FromJobID: "job_up_missing", ToJobID: "job_root", Status: "waiting"},
+			{FromJobID: "job_root", ToJobID: "job_down_missing", Status: "waiting"},
+		},
+	}
+	report := BuildReport(g)
+	if report.State != "missing" || !report.Truncated || report.TruncationReason != "missing_node" {
+		t.Fatalf("unexpected missing-root report: %+v", report)
+	}
+	if len(report.Upstream) != 1 || report.Upstream[0].State != "missing" {
+		t.Fatalf("unexpected missing upstream row: %+v", report.Upstream)
+	}
+	if len(report.Downstream) != 1 || report.Downstream[0].State != "missing" {
+		t.Fatalf("unexpected missing downstream row: %+v", report.Downstream)
+	}
+	var treeBuf bytes.Buffer
+	if err := Render(&treeBuf, g, "tree"); err != nil {
+		t.Fatalf("tree render with missing nodes: %v", err)
+	}
+	out := treeBuf.String()
+	for _, want := range []string{"job_root (missing)", "job_up_missing (missing)", "job_down_missing (missing)"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("tree output missing %q:\n%s", want, out)
+		}
 	}
 }

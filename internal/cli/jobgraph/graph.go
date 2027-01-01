@@ -159,15 +159,31 @@ func Render(w io.Writer, graph Graph, format string) error {
 	}
 }
 
+func lookupGraphNode(byID map[string]Node, id string, markMissing func()) Node {
+	if n, ok := byID[id]; ok {
+		return n
+	}
+	markMissing()
+	return Node{ID: id, State: "missing"}
+}
+
 // BuildReport projects a Graph into a backward-compatible DepsReport.
 func BuildReport(graph Graph) DepsReport {
 	byID := indexNodes(graph.Nodes)
-	root := byID[graph.RootJobID]
+	truncated := graph.Truncated
+	truncationReason := graph.TruncationReason
+	markMissing := func() {
+		truncated = true
+		if truncationReason == "" {
+			truncationReason = "missing_node"
+		}
+	}
+	root := lookupGraphNode(byID, graph.RootJobID, markMissing)
 	upstream := make([]DepEdgeView, 0)
 	downstream := make([]DepEdgeView, 0)
 	for _, edge := range graph.Edges {
 		if edge.ToJobID == graph.RootJobID {
-			upNode := byID[edge.FromJobID]
+			upNode := lookupGraphNode(byID, edge.FromJobID, markMissing)
 			upstream = append(upstream, DepEdgeView{
 				JobID:          edge.FromJobID,
 				Kind:           upNode.Kind,
@@ -178,7 +194,7 @@ func BuildReport(graph Graph) DepsReport {
 			})
 		}
 		if edge.FromJobID == graph.RootJobID {
-			downNode := byID[edge.ToJobID]
+			downNode := lookupGraphNode(byID, edge.ToJobID, markMissing)
 			downstream = append(downstream, DepEdgeView{
 				JobID:          edge.ToJobID,
 				Kind:           downNode.Kind,
@@ -198,8 +214,8 @@ func BuildReport(graph Graph) DepsReport {
 		Downstream:       downstream,
 		Nodes:            graph.Nodes,
 		Edges:            graph.Edges,
-		Truncated:        graph.Truncated,
-		TruncationReason: graph.TruncationReason,
+		Truncated:        truncated,
+		TruncationReason: truncationReason,
 	}
 }
 

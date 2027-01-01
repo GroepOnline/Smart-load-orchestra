@@ -10,7 +10,10 @@ import (
 
 func writeTree(w io.Writer, graph Graph) error {
 	byID := indexNodes(graph.Nodes)
-	root := byID[graph.RootJobID]
+	root, ok := byID[graph.RootJobID]
+	if !ok {
+		root = Node{ID: graph.RootJobID, State: "missing"}
+	}
 	if _, err := fmt.Fprintln(w, formatTreeNodeLabel(root)); err != nil {
 		return err
 	}
@@ -63,8 +66,14 @@ func renderTreeChildren(w io.Writer, edges []Edge, adj map[string][]Edge, byID m
 		if upstream {
 			targetID = edge.FromJobID
 		}
-		node := byID[targetID]
+		node, ok := byID[targetID]
+		if !ok {
+			node = Node{ID: targetID, State: "missing"}
+		}
 		line := prefix + connector + formatTreeNodeLabel(node) + formatTreeEdgeMeta(edge)
+		if expanded[targetID] {
+			line += " (already shown)"
+		}
 		if _, err := fmt.Fprintln(w, line); err != nil {
 			return err
 		}

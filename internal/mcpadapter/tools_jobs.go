@@ -340,15 +340,18 @@ func projectGraphDeps(graph *mcpJobGraph) (mcpGraphNode, []jobDepEdge, []jobDepE
 	for _, n := range graph.Nodes {
 		byID[n.ID] = n
 	}
-	root := byID[graph.RootJobID]
-	upstream := make([]jobDepEdge, 0)
-	downstream := make([]jobDepEdge, 0)
 	markMissing := func() {
 		graph.Truncated = true
 		if graph.TruncationReason == "" {
 			graph.TruncationReason = "missing_node"
 		}
 	}
+	root, ok := byID[graph.RootJobID]
+	if !ok {
+		markMissing()
+	}
+	upstream := make([]jobDepEdge, 0)
+	downstream := make([]jobDepEdge, 0)
 	for _, e := range graph.Edges {
 		if e.ToJobID == graph.RootJobID {
 			up, ok := byID[e.FromJobID]
