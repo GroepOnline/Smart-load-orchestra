@@ -36,6 +36,9 @@ func (*LinuxSandboxDriver) Supports(isolationClass string) bool {
 	return isolationClass == string(domain.AdapterLinuxSandbox)
 }
 
+// Cgroups returns nil on non-Linux hosts.
+func (*LinuxSandboxDriver) Cgroups() *CgroupV2Manager { return nil }
+
 // Probe fails closed on non-Linux hosts.
 func (*LinuxSandboxDriver) Probe(context.Context) error {
 	return errors.New("runtime: linux-sandbox requires linux")

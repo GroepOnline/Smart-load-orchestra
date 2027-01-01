@@ -632,6 +632,111 @@ func (e EventTriggerWorkflowTemplateStepsKind) Valid() bool {
 	}
 }
 
+// Defines values for EventTriggerCandidateSummaryKind.
+const (
+	EventTriggerCandidateSummaryKindJob      EventTriggerCandidateSummaryKind = "job"
+	EventTriggerCandidateSummaryKindWorkflow EventTriggerCandidateSummaryKind = "workflow"
+)
+
+// Valid indicates whether the value is a known member of the EventTriggerCandidateSummaryKind enum.
+func (e EventTriggerCandidateSummaryKind) Valid() bool {
+	switch e {
+	case EventTriggerCandidateSummaryKindJob:
+		return true
+	case EventTriggerCandidateSummaryKindWorkflow:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EventTriggerEvaluateDecisionEventSource.
+const (
+	EventTriggerEvaluateDecisionEventSourceInternalEvent EventTriggerEvaluateDecisionEventSource = "internal_event"
+	EventTriggerEvaluateDecisionEventSourceWebhook       EventTriggerEvaluateDecisionEventSource = "webhook"
+)
+
+// Valid indicates whether the value is a known member of the EventTriggerEvaluateDecisionEventSource enum.
+func (e EventTriggerEvaluateDecisionEventSource) Valid() bool {
+	switch e {
+	case EventTriggerEvaluateDecisionEventSourceInternalEvent:
+		return true
+	case EventTriggerEvaluateDecisionEventSourceWebhook:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EventTriggerEvaluateDecisionSkipReason.
+const (
+	Constraint EventTriggerEvaluateDecisionSkipReason = "constraint"
+	Disabled   EventTriggerEvaluateDecisionSkipReason = "disabled"
+	EventType  EventTriggerEvaluateDecisionSkipReason = "event_type"
+	Filter     EventTriggerEvaluateDecisionSkipReason = "filter"
+	HopDepth   EventTriggerEvaluateDecisionSkipReason = "hop_depth"
+	Provenance EventTriggerEvaluateDecisionSkipReason = "provenance"
+	Tenant     EventTriggerEvaluateDecisionSkipReason = "tenant"
+)
+
+// Valid indicates whether the value is a known member of the EventTriggerEvaluateDecisionSkipReason enum.
+func (e EventTriggerEvaluateDecisionSkipReason) Valid() bool {
+	switch e {
+	case Constraint:
+		return true
+	case Disabled:
+		return true
+	case EventType:
+		return true
+	case Filter:
+		return true
+	case HopDepth:
+		return true
+	case Provenance:
+		return true
+	case Tenant:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EventTriggerEvaluateRequestProvenance.
+const (
+	EventTriggerEvaluateRequestProvenanceInternal EventTriggerEvaluateRequestProvenance = "internal"
+	EventTriggerEvaluateRequestProvenanceWebhook  EventTriggerEvaluateRequestProvenance = "webhook"
+)
+
+// Valid indicates whether the value is a known member of the EventTriggerEvaluateRequestProvenance enum.
+func (e EventTriggerEvaluateRequestProvenance) Valid() bool {
+	switch e {
+	case EventTriggerEvaluateRequestProvenanceInternal:
+		return true
+	case EventTriggerEvaluateRequestProvenanceWebhook:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EventTriggerEvaluateResponseProvenance.
+const (
+	EventTriggerEvaluateResponseProvenanceInternal EventTriggerEvaluateResponseProvenance = "internal"
+	EventTriggerEvaluateResponseProvenanceWebhook  EventTriggerEvaluateResponseProvenance = "webhook"
+)
+
+// Valid indicates whether the value is a known member of the EventTriggerEvaluateResponseProvenance enum.
+func (e EventTriggerEvaluateResponseProvenance) Valid() bool {
+	switch e {
+	case EventTriggerEvaluateResponseProvenanceInternal:
+		return true
+	case EventTriggerEvaluateResponseProvenanceWebhook:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ExclusiveLeaseSchemaVersion.
 const (
 	ExclusiveLeaseSchemaVersionN10 ExclusiveLeaseSchemaVersion = "1.0"
@@ -2218,19 +2323,19 @@ func (e WebhookDestinationAuthMode) Valid() bool {
 
 // Defines values for WebhookDestinationConnectorKind.
 const (
-	Composio WebhookDestinationConnectorKind = "composio"
-	Generic  WebhookDestinationConnectorKind = "generic"
-	Linear   WebhookDestinationConnectorKind = "linear"
+	WebhookDestinationConnectorKindComposio WebhookDestinationConnectorKind = "composio"
+	WebhookDestinationConnectorKindGeneric  WebhookDestinationConnectorKind = "generic"
+	WebhookDestinationConnectorKindLinear   WebhookDestinationConnectorKind = "linear"
 )
 
 // Valid indicates whether the value is a known member of the WebhookDestinationConnectorKind enum.
 func (e WebhookDestinationConnectorKind) Valid() bool {
 	switch e {
-	case Composio:
+	case WebhookDestinationConnectorKindComposio:
 		return true
-	case Generic:
+	case WebhookDestinationConnectorKindGeneric:
 		return true
-	case Linear:
+	case WebhookDestinationConnectorKindLinear:
 		return true
 	default:
 		return false
@@ -2246,6 +2351,27 @@ const (
 func (e WebhookDestinationSchemaVersion) Valid() bool {
 	switch e {
 	case WebhookDestinationSchemaVersionN10:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WebhookPreviewResponseConnectorKind.
+const (
+	WebhookPreviewResponseConnectorKindComposio WebhookPreviewResponseConnectorKind = "composio"
+	WebhookPreviewResponseConnectorKindGeneric  WebhookPreviewResponseConnectorKind = "generic"
+	WebhookPreviewResponseConnectorKindLinear   WebhookPreviewResponseConnectorKind = "linear"
+)
+
+// Valid indicates whether the value is a known member of the WebhookPreviewResponseConnectorKind enum.
+func (e WebhookPreviewResponseConnectorKind) Valid() bool {
+	switch e {
+	case WebhookPreviewResponseConnectorKindComposio:
+		return true
+	case WebhookPreviewResponseConnectorKindGeneric:
+		return true
+	case WebhookPreviewResponseConnectorKindLinear:
 		return true
 	default:
 		return false
@@ -2942,6 +3068,73 @@ type EventTriggerWorkflowTemplateStepsHandoffMode string
 
 // EventTriggerWorkflowTemplateStepsKind defines model for EventTrigger.WorkflowTemplate.Steps.Kind.
 type EventTriggerWorkflowTemplateStepsKind string
+
+// EventTriggerCandidateSummary Summary of the job or workflow that a matched EventTrigger would admit.
+type EventTriggerCandidateSummary struct {
+	IdempotencyKey string                           `json:"idempotency_key"`
+	Kind           EventTriggerCandidateSummaryKind `json:"kind"`
+	PoolId         *string                          `json:"pool_id,omitempty"`
+	Priority       *int                             `json:"priority,omitempty"`
+	ProfileId      *string                          `json:"profile_id,omitempty"`
+	SourceId       *string                          `json:"source_id,omitempty"`
+	StepCount      *int                             `json:"step_count,omitempty"`
+	StepIds        *[]string                        `json:"step_ids,omitempty"`
+}
+
+// EventTriggerCandidateSummaryKind defines model for EventTriggerCandidateSummary.Kind.
+type EventTriggerCandidateSummaryKind string
+
+// EventTriggerEvaluateDecision Per-trigger dry-run evaluation outcome with match status, skip reason, and candidate plan summary.
+type EventTriggerEvaluateDecision struct {
+	// Candidate Summary of the job or workflow that a matched EventTrigger would admit.
+	Candidate   *EventTriggerCandidateSummary           `json:"candidate,omitempty"`
+	Enabled     bool                                    `json:"enabled"`
+	EventSource EventTriggerEvaluateDecisionEventSource `json:"event_source"`
+	Matched     bool                                    `json:"matched"`
+	SkipDetail  *string                                 `json:"skip_detail,omitempty"`
+	SkipReason  *EventTriggerEvaluateDecisionSkipReason `json:"skip_reason,omitempty"`
+	TriggerId   string                                  `json:"trigger_id"`
+	TriggerName *string                                 `json:"trigger_name,omitempty"`
+}
+
+// EventTriggerEvaluateDecisionEventSource defines model for EventTriggerEvaluateDecision.EventSource.
+type EventTriggerEvaluateDecisionEventSource string
+
+// EventTriggerEvaluateDecisionSkipReason defines model for EventTriggerEvaluateDecision.SkipReason.
+type EventTriggerEvaluateDecisionSkipReason string
+
+// EventTriggerEvaluateRequest Sample event input for side-effect-free EventTrigger dry-run evaluation.
+type EventTriggerEvaluateRequest struct {
+	AdditionalTypes *[]string                             `json:"additional_types,omitempty"`
+	EventId         *string                               `json:"event_id,omitempty"`
+	EventType       string                                `json:"event_type"`
+	HopDepth        *int                                  `json:"hop_depth,omitempty"`
+	Label           *string                               `json:"label,omitempty"`
+	Labels          *map[string]string                    `json:"labels,omitempty"`
+	Provenance      EventTriggerEvaluateRequestProvenance `json:"provenance"`
+	RawSource       *string                               `json:"raw_source,omitempty"`
+	Subject         *string                               `json:"subject,omitempty"`
+	TenantId        string                                `json:"tenant_id"`
+	TriggerIds      *[]string                             `json:"trigger_ids,omitempty"`
+}
+
+// EventTriggerEvaluateRequestProvenance defines model for EventTriggerEvaluateRequest.Provenance.
+type EventTriggerEvaluateRequestProvenance string
+
+// EventTriggerEvaluateResponse Deterministic dry-run evaluation decisions across triggers in the requested tenant.
+type EventTriggerEvaluateResponse struct {
+	Decisions      []EventTriggerEvaluateDecision         `json:"decisions"`
+	EvaluatedCount int                                    `json:"evaluated_count"`
+	EventId        string                                 `json:"event_id"`
+	EventType      string                                 `json:"event_type"`
+	MatchedCount   int                                    `json:"matched_count"`
+	Provenance     EventTriggerEvaluateResponseProvenance `json:"provenance"`
+	SkippedCount   int                                    `json:"skipped_count"`
+	TenantId       string                                 `json:"tenant_id"`
+}
+
+// EventTriggerEvaluateResponseProvenance defines model for EventTriggerEvaluateResponse.Provenance.
+type EventTriggerEvaluateResponseProvenance string
 
 // ExclusiveLease Exclusive serialization lock for a deployment target or singleton worker duty key.
 type ExclusiveLease struct {
@@ -4278,6 +4471,28 @@ type WebhookDestinationConnectorKind string
 // WebhookDestinationSchemaVersion defines model for WebhookDestination.SchemaVersion.
 type WebhookDestinationSchemaVersion string
 
+// WebhookPreviewRequest Optional sample event payload for rendering an outbound webhook connector template without sending an HTTP request.
+type WebhookPreviewRequest struct {
+	EventId   *string         `json:"event_id,omitempty"`
+	EventType *string         `json:"event_type,omitempty"`
+	Payload   *map[string]any `json:"payload,omitempty"`
+}
+
+// WebhookPreviewResponse Rendered outbound webhook connector envelope and flattened template variables without outbound network calls or secret material.
+type WebhookPreviewResponse struct {
+	ConnectorKind    WebhookPreviewResponseConnectorKind `json:"connector_kind"`
+	Endpoint         string                              `json:"endpoint"`
+	EventId          string                              `json:"event_id"`
+	EventType        string                              `json:"event_type"`
+	EventTypeMatched bool                                `json:"event_type_matched"`
+	RenderedPayload  map[string]any                      `json:"rendered_payload"`
+	Variables        map[string]string                   `json:"variables"`
+	WebhookId        string                              `json:"webhook_id"`
+}
+
+// WebhookPreviewResponseConnectorKind defines model for WebhookPreviewResponse.ConnectorKind.
+type WebhookPreviewResponseConnectorKind string
+
 // WebhookTestResult Outcome of a synchronous outbound webhook test ping delivery.
 type WebhookTestResult struct {
 	DeliveryId      string                     `json:"delivery_id"`
@@ -5240,6 +5455,9 @@ type ImportConfigJSONRequestBody = ConfigBundle
 // CreateEventTriggerJSONRequestBody defines body for CreateEventTrigger for application/json ContentType.
 type CreateEventTriggerJSONRequestBody = EventTrigger
 
+// EvaluateEventTriggersJSONRequestBody defines body for EvaluateEventTriggers for application/json ContentType.
+type EvaluateEventTriggersJSONRequestBody = EventTriggerEvaluateRequest
+
 // PutEventTriggerJSONRequestBody defines body for PutEventTrigger for application/json ContentType.
 type PutEventTriggerJSONRequestBody = EventTrigger
 
@@ -5375,6 +5593,9 @@ type CreateWebhookDestinationJSONRequestBody = WebhookDestination
 // PutWebhookDestinationJSONRequestBody defines body for PutWebhookDestination for application/json ContentType.
 type PutWebhookDestinationJSONRequestBody = WebhookDestination
 
+// PreviewWebhookDestinationJSONRequestBody defines body for PreviewWebhookDestination for application/json ContentType.
+type PreviewWebhookDestinationJSONRequestBody = WebhookPreviewRequest
+
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
 	// GetAdapterType Get Adapter Type
@@ -5443,6 +5664,9 @@ type ServerInterface interface {
 	// CreateEventTrigger Create Event Trigger
 	// (POST /v1/control/event-triggers)
 	CreateEventTrigger(w http.ResponseWriter, r *http.Request, params CreateEventTriggerParams)
+	// EvaluateEventTriggers Dry-Run Evaluate Event Triggers
+	// (POST /v1/control/event-triggers/evaluate)
+	EvaluateEventTriggers(w http.ResponseWriter, r *http.Request)
 	// DeleteEventTrigger Delete Event Trigger
 	// (DELETE /v1/control/event-triggers/{id})
 	DeleteEventTrigger(w http.ResponseWriter, r *http.Request, id string, params DeleteEventTriggerParams)
@@ -5758,6 +5982,9 @@ type ServerInterface interface {
 	// PutWebhookDestination Put Webhook Destination
 	// (PUT /v1/control/webhooks/out/{id})
 	PutWebhookDestination(w http.ResponseWriter, r *http.Request, id string, params PutWebhookDestinationParams)
+	// PreviewWebhookDestination Preview Outbound Webhook Connector Template
+	// (POST /v1/control/webhooks/out/{id}/preview)
+	PreviewWebhookDestination(w http.ResponseWriter, r *http.Request, id string)
 	// TestWebhookDestination Test Webhook Destination
 	// (POST /v1/control/webhooks/out/{id}/test)
 	TestWebhookDestination(w http.ResponseWriter, r *http.Request, id string, params TestWebhookDestinationParams)
@@ -6875,6 +7102,20 @@ func (siw *ServerInterfaceWrapper) CreateEventTrigger(w http.ResponseWriter, r *
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CreateEventTrigger(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// EvaluateEventTriggers operation middleware
+func (siw *ServerInterfaceWrapper) EvaluateEventTriggers(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.EvaluateEventTriggers(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -12368,6 +12609,32 @@ func (siw *ServerInterfaceWrapper) PutWebhookDestination(w http.ResponseWriter, 
 	handler.ServeHTTP(w, r)
 }
 
+// PreviewWebhookDestination operation middleware
+func (siw *ServerInterfaceWrapper) PreviewWebhookDestination(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewWebhookDestination(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // TestWebhookDestination operation middleware
 func (siw *ServerInterfaceWrapper) TestWebhookDestination(w http.ResponseWriter, r *http.Request) {
 
@@ -12620,6 +12887,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/control/sources/{id}", wrapper.PutSource)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/control/event-triggers", wrapper.ListEventTrigger)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/event-triggers", wrapper.CreateEventTrigger)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/event-triggers/evaluate", wrapper.EvaluateEventTriggers)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/control/event-triggers/{id}", wrapper.DeleteEventTrigger)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/control/event-triggers/{id}", wrapper.GetEventTrigger)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/control/event-triggers/{id}", wrapper.PutEventTrigger)
@@ -12662,6 +12930,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/control/webhooks/out/{id}", wrapper.DeleteWebhookDestination)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/control/webhooks/out/{id}", wrapper.GetWebhookDestination)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/control/webhooks/out/{id}", wrapper.PutWebhookDestination)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/webhooks/out/{id}/preview", wrapper.PreviewWebhookDestination)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/webhooks/out/{id}/test", wrapper.TestWebhookDestination)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/systems/{id}/pause", wrapper.PauseSystem)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/systems/{id}/approve", wrapper.ApproveSystem)
@@ -15885,6 +16154,109 @@ type CreateEventTriggerdefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response CreateEventTriggerdefaultApplicationProblemPlusJSONResponse) VisitCreateEventTriggerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EvaluateEventTriggersRequestObject struct {
+	Body *EvaluateEventTriggersJSONRequestBody
+}
+
+type EvaluateEventTriggersResponseObject interface {
+	VisitEvaluateEventTriggersResponse(w http.ResponseWriter) error
+}
+
+type EvaluateEventTriggers200JSONResponse EventTriggerEvaluateResponse
+
+func (response EvaluateEventTriggers200JSONResponse) VisitEvaluateEventTriggersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EvaluateEventTriggers400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response EvaluateEventTriggers400ApplicationProblemPlusJSONResponse) VisitEvaluateEventTriggersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EvaluateEventTriggers401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response EvaluateEventTriggers401ApplicationProblemPlusJSONResponse) VisitEvaluateEventTriggersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EvaluateEventTriggers403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response EvaluateEventTriggers403ApplicationProblemPlusJSONResponse) VisitEvaluateEventTriggersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EvaluateEventTriggers422ApplicationProblemPlusJSONResponse struct {
+	UnprocessableApplicationProblemPlusJSONResponse
+}
+
+func (response EvaluateEventTriggers422ApplicationProblemPlusJSONResponse) VisitEvaluateEventTriggersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EvaluateEventTriggersdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response EvaluateEventTriggersdefaultApplicationProblemPlusJSONResponse) VisitEvaluateEventTriggersResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -31394,6 +31766,126 @@ func (response PutWebhookDestinationdefaultApplicationProblemPlusJSONResponse) V
 	return err
 }
 
+type PreviewWebhookDestinationRequestObject struct {
+	Id   string `json:"id"`
+	Body *PreviewWebhookDestinationJSONRequestBody
+}
+
+type PreviewWebhookDestinationResponseObject interface {
+	VisitPreviewWebhookDestinationResponse(w http.ResponseWriter) error
+}
+
+type PreviewWebhookDestination200JSONResponse WebhookPreviewResponse
+
+func (response PreviewWebhookDestination200JSONResponse) VisitPreviewWebhookDestinationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewWebhookDestination400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response PreviewWebhookDestination400ApplicationProblemPlusJSONResponse) VisitPreviewWebhookDestinationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewWebhookDestination401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response PreviewWebhookDestination401ApplicationProblemPlusJSONResponse) VisitPreviewWebhookDestinationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewWebhookDestination403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response PreviewWebhookDestination403ApplicationProblemPlusJSONResponse) VisitPreviewWebhookDestinationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewWebhookDestination404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response PreviewWebhookDestination404ApplicationProblemPlusJSONResponse) VisitPreviewWebhookDestinationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewWebhookDestination422ApplicationProblemPlusJSONResponse struct {
+	UnprocessableApplicationProblemPlusJSONResponse
+}
+
+func (response PreviewWebhookDestination422ApplicationProblemPlusJSONResponse) VisitPreviewWebhookDestinationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewWebhookDestinationdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response PreviewWebhookDestinationdefaultApplicationProblemPlusJSONResponse) VisitPreviewWebhookDestinationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type TestWebhookDestinationRequestObject struct {
 	Id     string `json:"id"`
 	Params TestWebhookDestinationParams
@@ -31716,6 +32208,9 @@ type StrictServerInterface interface {
 	// CreateEventTrigger Create Event Trigger
 	// (POST /v1/control/event-triggers)
 	CreateEventTrigger(ctx context.Context, request CreateEventTriggerRequestObject) (CreateEventTriggerResponseObject, error)
+	// EvaluateEventTriggers Dry-Run Evaluate Event Triggers
+	// (POST /v1/control/event-triggers/evaluate)
+	EvaluateEventTriggers(ctx context.Context, request EvaluateEventTriggersRequestObject) (EvaluateEventTriggersResponseObject, error)
 	// DeleteEventTrigger Delete Event Trigger
 	// (DELETE /v1/control/event-triggers/{id})
 	DeleteEventTrigger(ctx context.Context, request DeleteEventTriggerRequestObject) (DeleteEventTriggerResponseObject, error)
@@ -32031,6 +32526,9 @@ type StrictServerInterface interface {
 	// PutWebhookDestination Put Webhook Destination
 	// (PUT /v1/control/webhooks/out/{id})
 	PutWebhookDestination(ctx context.Context, request PutWebhookDestinationRequestObject) (PutWebhookDestinationResponseObject, error)
+	// PreviewWebhookDestination Preview Outbound Webhook Connector Template
+	// (POST /v1/control/webhooks/out/{id}/preview)
+	PreviewWebhookDestination(ctx context.Context, request PreviewWebhookDestinationRequestObject) (PreviewWebhookDestinationResponseObject, error)
 	// TestWebhookDestination Test Webhook Destination
 	// (POST /v1/control/webhooks/out/{id}/test)
 	TestWebhookDestination(ctx context.Context, request TestWebhookDestinationRequestObject) (TestWebhookDestinationResponseObject, error)
@@ -32708,6 +33206,37 @@ func (sh *strictHandler) CreateEventTrigger(w http.ResponseWriter, r *http.Reque
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CreateEventTriggerResponseObject); ok {
 		if err := validResponse.VisitCreateEventTriggerResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// EvaluateEventTriggers operation middleware
+func (sh *strictHandler) EvaluateEventTriggers(w http.ResponseWriter, r *http.Request) {
+	var request EvaluateEventTriggersRequestObject
+
+	var body EvaluateEventTriggersJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.EvaluateEventTriggers(ctx, request.(EvaluateEventTriggersRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "EvaluateEventTriggers")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(EvaluateEventTriggersResponseObject); ok {
+		if err := validResponse.VisitEvaluateEventTriggersResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -35809,6 +36338,42 @@ func (sh *strictHandler) PutWebhookDestination(w http.ResponseWriter, r *http.Re
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PutWebhookDestinationResponseObject); ok {
 		if err := validResponse.VisitPutWebhookDestinationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewWebhookDestination operation middleware
+func (sh *strictHandler) PreviewWebhookDestination(w http.ResponseWriter, r *http.Request, id string) {
+	var request PreviewWebhookDestinationRequestObject
+
+	request.Id = id
+
+	var body PreviewWebhookDestinationJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+			return
+		}
+	} else {
+		request.Body = &body
+	}
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewWebhookDestination(ctx, request.(PreviewWebhookDestinationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewWebhookDestination")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewWebhookDestinationResponseObject); ok {
+		if err := validResponse.VisitPreviewWebhookDestinationResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

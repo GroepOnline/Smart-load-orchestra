@@ -4,8 +4,8 @@
     {
       "name": "control-v1.yaml",
       "version": "1.0.0",
-      "sha256": "4438459961b957dcd4dafadd1e6247871956dd6e9b3a3ed3cbacba57c7131bbc",
-      "operations": 129
+      "sha256": "6114fbd0ed01dd212d6f5bb8aee7d022945a7540e0370a775bbf4a26baba509c",
+      "operations": 131
     },
     {
       "name": "node-v1.yaml",
@@ -16,11 +16,11 @@
     {
       "name": "telemetry-v1.yaml",
       "version": "1.0.0",
-      "sha256": "50f77becdf32e64e000d842e2d87d9cb2bf7bbb10a2b41dd377a91222bd7b929",
+      "sha256": "f202c4eaba98ff48c165c17d554b48fa30c1cec1a72b15d1371617c4d2c4b7e0",
       "operations": 17
     }
   ],
-  "uniqueDocumentedOperations": 160,
+  "uniqueDocumentedOperations": 162,
   "sdkOperations": [
     {
       "operationId": "AcquireExclusiveLease",
@@ -271,6 +271,11 @@
       "operationId": "EnrollNode",
       "route": "POST /v1/node/enroll",
       "contract": "node-v1.yaml"
+    },
+    {
+      "operationId": "EvaluateEventTriggers",
+      "route": "POST /v1/control/event-triggers/evaluate",
+      "contract": "control-v1.yaml"
     },
     {
       "operationId": "EvaluateRule",
@@ -611,6 +616,11 @@
       "operationId": "PresignUpstreamArtifacts",
       "route": "POST /v1/node/attempts/{attId}/artifacts/upstream",
       "contract": "node-v1.yaml"
+    },
+    {
+      "operationId": "PreviewWebhookDestination",
+      "route": "POST /v1/control/webhooks/out/{id}/preview",
+      "contract": "control-v1.yaml"
     },
     {
       "operationId": "PromoteShadowILBPolicy",

@@ -77,7 +77,7 @@ func TestJobImpactPrepareMaterializesExactTreeAndSanitizesEnvironment(t *testing
 	prepare, workspaceRoot := newTestJobImpactPrepare(t, remoteBase, job)
 
 	beforePrepare := time.Now()
-	prepared, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test"})
+	prepared, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test", IsolationClass: "process"})
 	afterPrepare := time.Now()
 	if err != nil {
 		t.Fatal(err)
@@ -115,13 +115,13 @@ func TestJobImpactPrepareFailsClosedOnIdentityOrPlatformMismatch(t *testing.T) {
 	remoteBase, sha, tree := createExactGitRemote(t)
 	job := AttemptJob{JobID: "job_test", Impact: validPrepareImpact(sha, tree, "true")}
 	prepare, workspaceRoot := newTestJobImpactPrepare(t, remoteBase, job)
-	if _, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_other"}); err == nil {
+	if _, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_other", IsolationClass: "process"}); err == nil {
 		t.Fatal("job identity mismatch accepted")
 	}
 
 	job.Impact.Platform = "other/os"
 	prepare, _ = newTestJobImpactPrepare(t, remoteBase, job)
-	if _, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test"}); err == nil {
+	if _, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test", IsolationClass: "process"}); err == nil {
 		t.Fatal("platform mismatch accepted")
 	}
 	entries, err := os.ReadDir(workspaceRoot)
@@ -148,7 +148,7 @@ func TestJobImpactPreparePropagatesReadFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	beforePrepare := time.Now()
-	_, err = prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test"})
+	_, err = prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test", IsolationClass: "process"})
 	if !errors.Is(err, want) {
 		t.Fatalf("err=%v, want read failure", err)
 	}
@@ -291,7 +291,7 @@ func TestJobImpactPrepareCarriesExactExecutionTimeout(t *testing.T) {
 	job := AttemptJob{JobID: "job_test", Impact: impact}
 	prepare, _ := newTestJobImpactPrepare(t, remoteBase, job)
 
-	prepared, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test"})
+	prepared, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test", IsolationClass: "process"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -314,7 +314,7 @@ func TestJobImpactPrepareRejectsInvalidExecutionTimeout(t *testing.T) {
 		impact.ExecutionTimeoutSec = &timeoutSec
 		job := AttemptJob{JobID: "job_test", Impact: impact}
 		prepare, _ := newTestJobImpactPrepare(t, remoteBase, job)
-		if _, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test"}); err == nil {
+		if _, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test", IsolationClass: "process"}); err == nil {
 			t.Fatalf("execution timeout %d accepted", timeoutSec)
 		}
 	}
@@ -333,7 +333,7 @@ func TestJobImpactPrepareProbesExactToolchainReadback(t *testing.T) {
 	impact.ToolchainRequirements = []domain.ImpactToolchainRequirement{{Toolchain: domain.ToolchainNode, VersionSpec: "22", Action: "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020"}}
 	job := AttemptJob{JobID: "job_test", Impact: impact, ToolchainBindings: []domain.ToolchainBinding{{Toolchain: domain.ToolchainNode, VersionSpec: "22", Version: "22.23.2", ProbeOutput: "v22.23.2", ProbedAt: time.Unix(1700000000, 0).UTC()}}}
 	prepare, _ := newTestJobImpactPrepare(t, remoteBase, job)
-	prepared, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test"})
+	prepared, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test", IsolationClass: "process"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -344,7 +344,7 @@ func TestJobImpactPrepareProbesExactToolchainReadback(t *testing.T) {
 	job.ToolchainBindings[0].Version = "24.22.3"
 	job.ToolchainBindings[0].ProbeOutput = "v24.22.3"
 	prepare, _ = newTestJobImpactPrepare(t, remoteBase, job)
-	if _, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test"}); err == nil {
+	if _, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test", IsolationClass: "process"}); err == nil {
 		t.Fatal("mismatched toolchain probe readback accepted")
 	}
 }
@@ -362,7 +362,7 @@ func TestJobImpactPrepareProbesExactUVToolchainReadback(t *testing.T) {
 	impact.ToolchainRequirements = []domain.ImpactToolchainRequirement{{Toolchain: domain.ToolchainUV, VersionSpec: "0.13.15", Action: "astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951"}}
 	job := AttemptJob{JobID: "job_test", Impact: impact, ToolchainBindings: []domain.ToolchainBinding{{Toolchain: domain.ToolchainUV, VersionSpec: "0.13.15", Version: "0.13.15", ProbeOutput: "uv 0.13.15 (x86_64-unknown-linux-gnu)", ProbedAt: time.Unix(1700000000, 0).UTC()}}}
 	prepare, _ := newTestJobImpactPrepare(t, remoteBase, job)
-	prepared, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test"})
+	prepared, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test", IsolationClass: "process"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -372,7 +372,7 @@ func TestJobImpactPrepareProbesExactUVToolchainReadback(t *testing.T) {
 
 	job.ToolchainBindings[0].ProbeOutput = "uv 0.13.14 (x86_64-unknown-linux-gnu)"
 	prepare, _ = newTestJobImpactPrepare(t, remoteBase, job)
-	if _, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test"}); err == nil {
+	if _, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test", IsolationClass: "process"}); err == nil {
 		t.Fatal("mismatched uv toolchain probe readback accepted")
 	}
 }
@@ -383,7 +383,7 @@ func TestJobImpactPrepareRejectsMissingOrExtraToolchainBindings(t *testing.T) {
 	impact.ToolchainRequirements = []domain.ImpactToolchainRequirement{{Toolchain: domain.ToolchainNode, VersionSpec: "22", Action: "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020"}}
 	job := AttemptJob{JobID: "job_test", Impact: impact}
 	prepare, _ := newTestJobImpactPrepare(t, remoteBase, job)
-	if _, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test"}); err == nil {
+	if _, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test", IsolationClass: "process"}); err == nil {
 		t.Fatal("missing toolchain binding accepted")
 	}
 }
@@ -458,7 +458,7 @@ func TestJobImpactPrepareStopsBeforeStartWhenCancellationArrives(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	prepared, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test"})
+	prepared, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test", IsolationClass: "process"})
 	if !errors.Is(err, errCancellationRequested) {
 		t.Fatalf("prepare err=%v, want cancellation requested", err)
 	}
@@ -490,7 +490,7 @@ func TestJobImpactPrepareRejectsCancellationBeforeMaterialization(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test"})
+	_, err = prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test", IsolationClass: "process"})
 	if !errors.Is(err, errCancellationRequested) {
 		t.Fatalf("prepare err=%v, want cancellation requested", err)
 	}
@@ -525,7 +525,7 @@ func TestJobImpactPrepareProbesExactRustComponentReadback(t *testing.T) {
 		ComponentProbes: []domain.ToolchainComponentProbe{{Component: domain.ToolchainComponentClippy, ProbeOutput: "clippy 0.1.98 (0123456789 2026-01-01)"}, {Component: domain.ToolchainComponentRustfmt, ProbeOutput: "rustfmt 1.8.0-stable (0123456789 2026-01-01)"}},
 	}}}
 	prepare, _ := newTestJobImpactPrepare(t, remoteBase, job)
-	prepared, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test"})
+	prepared, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test", IsolationClass: "process"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -535,7 +535,7 @@ func TestJobImpactPrepareProbesExactRustComponentReadback(t *testing.T) {
 
 	job.ToolchainBindings[0].ComponentProbes[1].ProbeOutput = "rustfmt 1.9.0-stable (0123456789 2026-01-01)"
 	prepare, _ = newTestJobImpactPrepare(t, remoteBase, job)
-	if _, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test"}); err == nil {
+	if _, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test", IsolationClass: "process"}); err == nil {
 		t.Fatal("mismatched rustfmt component probe readback accepted")
 	}
 }

@@ -48,6 +48,7 @@ type SandboxRegistryConfig struct {
 	MobyExpectedRepo       string
 	MobyExpectedWorkflow   string
 	MobyMaxCachedImages    int
+	SystemID               string
 	Clock                  domain.Clock
 }
 
@@ -98,6 +99,7 @@ func BuildSandboxRegistry(cfg SandboxRegistryConfig) (*SandboxRegistry, bool, er
 				HiddenHostPaths:        cfg.HiddenHostPaths,
 				ReadOnlyBindPaths:      cfg.ToolchainRoots,
 				MaxCachedImages:        cfg.MobyMaxCachedImages,
+				SystemID:               cfg.SystemID,
 				Clock:                  cfg.Clock,
 			})
 			if err != nil {

@@ -74,6 +74,10 @@ func TestRequireScopeAuthorization(t *testing.T) {
 		{name: "exclusive lease create requires lease_write", method: http.MethodPost, path: "/v1/control/exclusive-leases", scopes: []string{"control:lease:write"}, wantStatus: http.StatusNoContent},
 		{name: "exclusive lease delete requires lease_write", method: http.MethodDelete, path: "/v1/control/exclusive-leases/el_1", scopes: []string{"control:lease:write"}, wantStatus: http.StatusNoContent},
 		{name: "exclusive lease delete denied with write", method: http.MethodDelete, path: "/v1/control/exclusive-leases/el_1", scopes: []string{"control:write"}, wantStatus: http.StatusForbidden},
+		{name: "event trigger evaluate allowed with read", method: http.MethodPost, path: "/v1/control/event-triggers/evaluate", scopes: []string{"control:read"}, wantStatus: http.StatusNoContent},
+		{name: "event trigger evaluate denied with write only", method: http.MethodPost, path: "/v1/control/event-triggers/evaluate", scopes: []string{"control:write"}, wantStatus: http.StatusForbidden},
+		{name: "webhook preview allowed with read", method: http.MethodPost, path: "/v1/control/webhooks/out/sub_1/preview", scopes: []string{"control:read"}, wantStatus: http.StatusNoContent},
+		{name: "webhook preview denied with write only", method: http.MethodPost, path: "/v1/control/webhooks/out/sub_1/preview", scopes: []string{"control:write"}, wantStatus: http.StatusForbidden},
 	}
 
 	for _, tc := range cases {
