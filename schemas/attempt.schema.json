@@ -115,6 +115,19 @@
       ],
       "description": "Semantic terminal outcome classification. Optional for legacy terminal attempts and absent before completion."
     },
+    "outputs": {
+      "type": "object",
+      "description": "Bounded structured key-value outputs emitted by the attempt via CHEF_OUTPUT or GITHUB_OUTPUT, with sensitive keys and inline secrets redacted.",
+      "maxProperties": 64,
+      "propertyNames": {
+        "minLength": 1,
+        "maxLength": 128
+      },
+      "additionalProperties": {
+        "type": "string",
+        "maxLength": 8192
+      }
+    },
     "traceparent": {
       "type": "string",
       "minLength": 55,

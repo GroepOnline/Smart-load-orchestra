@@ -1,13 +1,6 @@
 package domain
 
-import (
-	"time"
-
-	"github.com/GroepOnline/Smart-load-orchestra/internal/domain/sidecar"
-)
-
-// ServiceContainer aliases sidecar.ServiceContainer for Job contracts.
-type ServiceContainer = sidecar.ServiceContainer
+import "time"
 
 // Envelope carries the five fields every schema-bound entity shares. Timestamps
 // are RFC 3339 UTC ("Z" suffix), revision renders as ETag "rev-<n>".
@@ -272,12 +265,12 @@ type Job struct {
 	LatestAttemptID *string         `json:"latest_attempt_id,omitempty"`
 	ApprovalID      *string         `json:"approval_id,omitempty"`
 	DependsOn       []JobDependency `json:"depends_on,omitempty"`
-	MatrixGroupID   *string         `json:"matrix_group_id,omitempty"`
-	FailFast        *bool           `json:"fail_fast,omitempty"`
-	MaxParallel     *int64          `json:"max_parallel,omitempty"`
-	Impact          *JobImpact         `json:"impact,omitempty"`
-	TriggerContext  *TriggerContext    `json:"trigger_context,omitempty"`
-	Services        []ServiceContainer `json:"services,omitempty"`
+	JobMatrixConfig
+	Outputs         map[string]string   `json:"outputs,omitempty"`
+	ResolvedOutputs *ResolvedJobOutputs `json:"resolved_outputs,omitempty"`
+	Impact          *JobImpact          `json:"impact,omitempty"`
+	TriggerContext  *TriggerContext     `json:"trigger_context,omitempty"`
+	Services        []ServiceContainer  `json:"services,omitempty"`
 }
 
 // ImpactDependency is one pinned input in a workload dependency closure.
@@ -374,21 +367,22 @@ type JobImpact struct {
 // Attempt is one dispatch try of a Job on a System (att_).
 type Attempt struct {
 	Envelope
-	JobID              string        `json:"job_id"`
-	SystemID           string        `json:"system_id"`
-	FenceToken         int64         `json:"fence_token"`
-	LeaseExpiresAtMs   int64         `json:"lease_expires_at_ms"`
-	HandoffMode        HandoffMode   `json:"handoff_mode"`
-	IsolationClass     string        `json:"isolation_class"`
-	EstimatedUnits     int64         `json:"estimated_units"`
-	MeasuredUsage      *int64        `json:"measured_usage,omitempty"`
-	MeasuredDurationMS *int64        `json:"measured_duration_ms,omitempty"`
-	LogComplete        *bool         `json:"log_complete,omitempty"`
-	ExecutorDigest     *string       `json:"executor_digest,omitempty"`
-	State              AttemptState  `json:"state"`
-	OutcomeClass       *OutcomeClass `json:"outcome_class,omitempty"`
-	Traceparent        string        `json:"traceparent,omitempty"`
-	Tracestate         string        `json:"tracestate,omitempty"`
+	JobID              string            `json:"job_id"`
+	SystemID           string            `json:"system_id"`
+	FenceToken         int64             `json:"fence_token"`
+	LeaseExpiresAtMs   int64             `json:"lease_expires_at_ms"`
+	HandoffMode        HandoffMode       `json:"handoff_mode"`
+	IsolationClass     string            `json:"isolation_class"`
+	EstimatedUnits     int64             `json:"estimated_units"`
+	MeasuredUsage      *int64            `json:"measured_usage,omitempty"`
+	MeasuredDurationMS *int64            `json:"measured_duration_ms,omitempty"`
+	LogComplete        *bool             `json:"log_complete,omitempty"`
+	ExecutorDigest     *string           `json:"executor_digest,omitempty"`
+	State              AttemptState      `json:"state"`
+	OutcomeClass       *OutcomeClass     `json:"outcome_class,omitempty"`
+	Outputs            map[string]string `json:"outputs,omitempty"`
+	Traceparent        string            `json:"traceparent,omitempty"`
+	Tracestate         string            `json:"tracestate,omitempty"`
 }
 
 // TraceCandidate records one scored candidate in a DecisionTrace.

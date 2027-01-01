@@ -13,6 +13,7 @@ import (
 	"golang.org/x/mod/modfile"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/bridge/policy"
+	wfoutputs "github.com/GroepOnline/Smart-load-orchestra/internal/bridge/workflow/outputs"
 	workflowservices "github.com/GroepOnline/Smart-load-orchestra/internal/bridge/workflow/services"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
@@ -87,6 +88,8 @@ type PortableWorkflowExecutionBinding struct {
 	Concurrency             *domain.ImpactWorkflowConcurrency
 	Strategy                *PortableWorkflowStrategy
 	Needs                   []string
+	Outputs                 map[string]string
+	OutputInputsByNeed      map[string][]domain.OutputInput
 	ArtifactPaths           []string
 	ArtifactUploads         []PortableWorkflowArtifactUpload
 	ArtifactInputs          []domain.ArtifactInput
@@ -121,15 +124,15 @@ func PortableWorkflowSecondaryResolverForGitHub(ctx context.Context, resolver po
 
 type portableWorkflowFileResolver func(path string) ([]byte, string, error)
 
+// BuildWorkflowDependsOn translates workflow job needs and extracted output
+// bindings into canonical domain.JobDependency entries.
+var BuildWorkflowDependsOn = wfoutputs.BuildDependsOn
+
 func derivePortableWorkflowExecutionBindingWithSecondaryResolver(content []byte, blobSHA, jobID, command string, fileResolver portableWorkflowFileResolver, secondaryResolver PortableWorkflowSecondaryResolver) (*PortableWorkflowExecutionBinding, error) {
 	if err := validateWorkflowBindingInputs(content, blobSHA, command); err != nil {
 		return nil, err
 	}
-	root, steps, inheritedEnv, timeoutSec, err := parsePortableWorkflowJob(content, jobID)
-	if err != nil {
-		return nil, err
-	}
-	strategy, needs, err := parsePortableWorkflowJobStrategyAndNeeds(root, jobID)
+	root, steps, inheritedEnv, timeoutSec, strategy, needs, jobOutputs, jobOutputInputs, err := parsePortableWorkflowJob(content, jobID)
 	if err != nil {
 		return nil, err
 	}
@@ -137,41 +140,45 @@ func derivePortableWorkflowExecutionBindingWithSecondaryResolver(content []byte,
 	if err != nil {
 		return nil, err
 	}
-	derivation, err := portableWorkflowRunScripts(steps, command, inheritedEnv, fileResolver, secondaryResolver)
+	derivation, err := portableWorkflowRunScripts(steps, command, inheritedEnv, wfoutputs.AllowedNeedsSet(needs), fileResolver, secondaryResolver)
 	if err != nil {
 		return nil, err
 	}
+	outputInputsByNeed := wfoutputs.MergeByNeed(jobOutputInputs, derivation.outputInputsByNeed)
 	return &PortableWorkflowExecutionBinding{
-		Command:                 PortableWorkflowShellSequence(derivation.scripts),
-		ExecutionTimeoutSec:     timeoutSec,
-		ToolchainRequirements:   derivation.requirements,
-		CheckoutFetchDepth:      derivation.checkoutFetchDepth,
-		SecondaryCheckouts:      derivation.secondaryCheckouts,
-		Strategy:                strategy,
-		Needs:                   needs,
-		ArtifactPaths:           derivation.artifactPaths,
-		ArtifactUploads:         derivation.artifactUploads,
-		ArtifactInputs:          derivation.artifactInputs,
-		ArtifactDownloads:       derivation.artifactDownloads,
+		Command: PortableWorkflowShellSequence(derivation.scripts), ExecutionTimeoutSec: timeoutSec,
+		ToolchainRequirements: derivation.requirements, CheckoutFetchDepth: derivation.checkoutFetchDepth,
+		SecondaryCheckouts: derivation.secondaryCheckouts, Strategy: strategy, Needs: needs,
+		Outputs: jobOutputs, OutputInputsByNeed: outputInputsByNeed,
+		ArtifactPaths: derivation.artifactPaths, ArtifactUploads: derivation.artifactUploads,
+		ArtifactInputs: derivation.artifactInputs, ArtifactDownloads: derivation.artifactDownloads,
 		MappedArtifactStepCount: derivation.mappedArtifactSteps,
 		Services:                services,
 	}, nil
 }
 
-func parsePortableWorkflowJob(content []byte, jobID string) (*yaml.Node, *yaml.Node, map[string]string, *int64, error) {
+func parsePortableWorkflowJob(content []byte, jobID string) (*yaml.Node, *yaml.Node, map[string]string, *int64, *PortableWorkflowStrategy, []string, map[string]string, map[string][]domain.OutputInput, error) {
 	root, err := ParseWorkflowYAMLDocument(content)
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, nil, nil, nil, err
 	}
 	workflowEnv, err := portableWorkflowEnvMapping(yamlMappingValue(root, "env"), "workflow")
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, nil, nil, nil, err
 	}
-	steps, jobEnv, timeoutSec, err := portableWorkflowJobSteps(root, jobID)
+	strategy, needs, err := parsePortableWorkflowJobStrategyAndNeeds(root, jobID)
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, nil, nil, nil, err
 	}
-	return root, steps, mergePortableWorkflowEnv(workflowEnv, jobEnv), timeoutSec, nil
+	steps, jobEnv, timeoutSec, jobOutputInputs, err := portableWorkflowJobSteps(root, jobID, wfoutputs.AllowedNeedsSet(needs))
+	if err != nil {
+		return nil, nil, nil, nil, nil, nil, nil, nil, err
+	}
+	jobOutputs, err := wfoutputs.ParseJobOutputs(root, jobID)
+	if err != nil {
+		return nil, nil, nil, nil, nil, nil, nil, nil, err
+	}
+	return root, steps, mergePortableWorkflowEnv(workflowEnv, jobEnv), timeoutSec, strategy, needs, jobOutputs, jobOutputInputs, nil
 }
 
 func validateWorkflowBindingInputs(content []byte, blobSHA, command string) error {
@@ -187,37 +194,37 @@ func validateWorkflowBindingInputs(content []byte, blobSHA, command string) erro
 	return nil
 }
 
-func portableWorkflowJobSteps(root *yaml.Node, jobID string) (*yaml.Node, map[string]string, *int64, error) {
+func portableWorkflowJobSteps(root *yaml.Node, jobID string, allowedNeeds map[string]bool) (*yaml.Node, map[string]string, *int64, map[string][]domain.OutputInput, error) {
 	if err := validatePortableWorkflowRootKeys(root); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	jobs := yamlMappingValue(root, "jobs")
 	if jobs == nil || jobs.Kind != yaml.MappingNode {
-		return nil, nil, nil, errors.New("workflow jobs mapping is missing")
+		return nil, nil, nil, nil, errors.New("workflow jobs mapping is missing")
 	}
 	job := yamlMappingValue(jobs, jobID)
 	if job == nil || job.Kind != yaml.MappingNode {
-		return nil, nil, nil, fmt.Errorf("workflow job %q is missing", jobID)
+		return nil, nil, nil, nil, fmt.Errorf("workflow job %q is missing", jobID)
 	}
 	if err := validatePortableWorkflowJobKeys(job); err != nil {
-		return nil, nil, nil, fmt.Errorf("workflow job %q is not portable: %w", jobID, err)
+		return nil, nil, nil, nil, fmt.Errorf("workflow job %q is not portable: %w", jobID, err)
 	}
 	if err := validatePortableWorkflowJobIfShape(job, jobID); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
-	jobEnv, err := portableWorkflowEnvMapping(yamlMappingValue(job, "env"), fmt.Sprintf("workflow job %q", jobID))
+	jobEnv, outputInputs, err := wfoutputs.ParseEnvWithNeeds(yamlMappingValue(job, "env"), fmt.Sprintf("workflow job %q", jobID), allowedNeeds, portableWorkflowEnvName)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	timeoutSec, err := portableWorkflowJobTimeoutSeconds(job, jobID)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	steps := yamlMappingValue(job, "steps")
 	if steps == nil || steps.Kind != yaml.SequenceNode || len(steps.Content) == 0 {
-		return nil, nil, nil, fmt.Errorf("workflow job %q has no steps", jobID)
+		return nil, nil, nil, nil, fmt.Errorf("workflow job %q has no steps", jobID)
 	}
-	return steps, jobEnv, timeoutSec, nil
+	return steps, jobEnv, timeoutSec, outputInputs, nil
 }
 
 func portableWorkflowJobTimeoutSeconds(job *yaml.Node, jobID string) (*int64, error) {
@@ -237,14 +244,13 @@ func portableWorkflowJobTimeoutSeconds(job *yaml.Node, jobID string) (*int64, er
 }
 
 type PortableWorkflowRunScript struct {
-	Script           string
-	env              map[string]string
-	workingDirectory string
-	explicitBash     bool
+	Script, workingDirectory string
+	env                      map[string]string
+	explicitBash             bool
 }
 
-func portableWorkflowRunScripts(steps *yaml.Node, command string, inheritedEnv map[string]string, fileResolver portableWorkflowFileResolver, secondaryResolver PortableWorkflowSecondaryResolver) (*portableWorkflowDerivation, error) {
-	derivation, err := derivePortableWorkflowRunScripts(steps, inheritedEnv, fileResolver, secondaryResolver)
+func portableWorkflowRunScripts(steps *yaml.Node, command string, inheritedEnv map[string]string, allowedNeeds map[string]bool, fileResolver portableWorkflowFileResolver, secondaryResolver PortableWorkflowSecondaryResolver) (*portableWorkflowDerivation, error) {
+	derivation, err := derivePortableWorkflowRunScripts(steps, inheritedEnv, allowedNeeds, fileResolver, secondaryResolver)
 	if err != nil {
 		return nil, err
 	}
@@ -254,10 +260,10 @@ func portableWorkflowRunScripts(steps *yaml.Node, command string, inheritedEnv m
 			matches++
 		}
 	}
-	if matches == 0 {
-		return nil, errors.New("workflow job does not contain the exact portable selector command")
-	}
 	if matches != 1 {
+		if matches == 0 {
+			return nil, errors.New("workflow job does not contain the exact portable selector command")
+		}
 		return nil, errors.New("workflow job contains the exact portable selector command more than once")
 	}
 	return derivation, nil
@@ -279,6 +285,7 @@ type portableWorkflowDerivation struct {
 	artifactInputs      []domain.ArtifactInput
 	artifactDownloads   []PortableWorkflowArtifactDownload
 	mappedArtifactSteps int64
+	outputInputsByNeed  map[string][]domain.OutputInput
 }
 
 func newPortableWorkflowDerivation(stepCount int) *portableWorkflowDerivation {
@@ -310,6 +317,7 @@ func (d *portableWorkflowDerivation) addStep(result portableWorkflowStepResult, 
 	if !d.checkoutSeen {
 		return fmt.Errorf("workflow run step %d precedes pinned checkout materialization", index)
 	}
+	d.outputInputsByNeed = wfoutputs.MergeByNeed(d.outputInputsByNeed, result.outputInputsByNeed)
 	d.scripts = append(d.scripts, result.script)
 	return nil
 }
@@ -357,10 +365,10 @@ func (d *portableWorkflowDerivation) addToolchain(result portableWorkflowStepRes
 	return nil
 }
 
-func derivePortableWorkflowRunScripts(steps *yaml.Node, inheritedEnv map[string]string, fileResolver portableWorkflowFileResolver, secondaryResolver PortableWorkflowSecondaryResolver) (*portableWorkflowDerivation, error) {
+func derivePortableWorkflowRunScripts(steps *yaml.Node, inheritedEnv map[string]string, allowedNeeds map[string]bool, fileResolver portableWorkflowFileResolver, secondaryResolver PortableWorkflowSecondaryResolver) (*portableWorkflowDerivation, error) {
 	derivation := newPortableWorkflowDerivation(len(steps.Content))
 	for index, step := range steps.Content {
-		result, err := portableWorkflowStep(index, step, inheritedEnv)
+		result, err := portableWorkflowStep(index, step, inheritedEnv, allowedNeeds)
 		if err != nil {
 			return nil, err
 		}

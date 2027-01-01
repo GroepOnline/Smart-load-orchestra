@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/GroepOnline/Smart-load-orchestra/internal/domain/sidecar"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/sidecar"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"

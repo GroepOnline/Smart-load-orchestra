@@ -4,7 +4,7 @@ import (
 	"fmt"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/domain/sidecar"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/sidecar"
 )
 
 // RetryJobResourcesOverride holds optional resource overrides for RetryJob.
@@ -207,6 +207,9 @@ func cloneJobDependencies(deps []domain.JobDependency) []domain.JobDependency {
 		out[i] = dep
 		if len(dep.ArtifactInputs) > 0 {
 			out[i].ArtifactInputs = append([]domain.ArtifactInput(nil), dep.ArtifactInputs...)
+		}
+		if len(dep.OutputInputs) > 0 {
+			out[i].OutputInputs = append([]domain.OutputInput(nil), dep.OutputInputs...)
 		}
 	}
 	return out

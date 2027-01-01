@@ -238,45 +238,47 @@ func validateFenceToken(fenceToken int64) error {
 // Attempt mirrors the node Attempt schema returned by claim, renew and
 // complete.
 type Attempt struct {
-	ID                 string  `json:"id"`
-	SchemaVersion      string  `json:"schema_version"`
-	Revision           int64   `json:"revision"`
-	CreatedAt          string  `json:"created_at"`
-	UpdatedAt          string  `json:"updated_at"`
-	JobID              string  `json:"job_id"`
-	SystemID           string  `json:"system_id"`
-	FenceToken         int64   `json:"fence_token"`
-	LeaseExpiresAtMs   int64   `json:"lease_expires_at_ms"`
-	CancelRequested    bool    `json:"cancel_requested,omitempty"`
-	HandoffMode        string  `json:"handoff_mode"`
-	IsolationClass     string  `json:"isolation_class"`
-	EstimatedUnits     int64   `json:"estimated_units"`
-	MeasuredUsage      int64   `json:"measured_usage"`
-	MeasuredDurationMS *int64  `json:"measured_duration_ms,omitempty"`
-	LogComplete        *bool   `json:"log_complete,omitempty"`
-	ExecutorDigest     *string `json:"executor_digest,omitempty"`
-	State              string  `json:"state"`
+	ID                 string            `json:"id"`
+	SchemaVersion      string            `json:"schema_version"`
+	Revision           int64             `json:"revision"`
+	CreatedAt          string            `json:"created_at"`
+	UpdatedAt          string            `json:"updated_at"`
+	JobID              string            `json:"job_id"`
+	SystemID           string            `json:"system_id"`
+	FenceToken         int64             `json:"fence_token"`
+	LeaseExpiresAtMs   int64             `json:"lease_expires_at_ms"`
+	CancelRequested    bool              `json:"cancel_requested,omitempty"`
+	HandoffMode        string            `json:"handoff_mode"`
+	IsolationClass     string            `json:"isolation_class"`
+	EstimatedUnits     int64             `json:"estimated_units"`
+	MeasuredUsage      int64             `json:"measured_usage"`
+	MeasuredDurationMS *int64            `json:"measured_duration_ms,omitempty"`
+	LogComplete        *bool             `json:"log_complete,omitempty"`
+	ExecutorDigest     *string           `json:"executor_digest,omitempty"`
+	Outputs            map[string]string `json:"outputs,omitempty"`
+	State              string            `json:"state"`
 }
 
 // AttemptJob is the exact execution identity exposed for a live claimed or
 // running attempt. It is input provenance for local derivation, never a
 // credential or result.
 type AttemptJob struct {
-	JobID                 string                    `json:"job_id"`
-	SourceID              string                    `json:"source_id"`
-	ProfileID             string                    `json:"profile_id"`
-	TrustTier             string                    `json:"trust_tier"`
-	HandoffMode           string                    `json:"handoff_mode"`
-	CancelRequested       bool                      `json:"cancel_requested,omitempty"`
-	Resources             *domain.Resources         `json:"resources,omitempty"`
-	CachePolicy           string                    `json:"cache_policy,omitempty"`
-	IsolationSpec         map[string]any            `json:"isolation_spec,omitempty"`
-	RunnerImageMaxAgeDays int64                     `json:"runner_image_max_age_days,omitempty"`
-	DependsOn             []domain.JobDependency    `json:"depends_on,omitempty"`
-	Impact                domain.JobImpact          `json:"impact"`
-	ToolchainBindings     []domain.ToolchainBinding `json:"toolchain_bindings,omitempty"`
-	TriggerContext        *domain.TriggerContext    `json:"trigger_context,omitempty"`
-	Services              []domain.ServiceContainer `json:"services,omitempty"`
+	JobID                 string                     `json:"job_id"`
+	SourceID              string                     `json:"source_id"`
+	ProfileID             string                     `json:"profile_id"`
+	TrustTier             string                     `json:"trust_tier"`
+	HandoffMode           string                     `json:"handoff_mode"`
+	CancelRequested       bool                       `json:"cancel_requested,omitempty"`
+	Resources             *domain.Resources          `json:"resources,omitempty"`
+	CachePolicy           string                     `json:"cache_policy,omitempty"`
+	IsolationSpec         map[string]any             `json:"isolation_spec,omitempty"`
+	RunnerImageMaxAgeDays int64                      `json:"runner_image_max_age_days,omitempty"`
+	DependsOn             []domain.JobDependency     `json:"depends_on,omitempty"`
+	Impact                domain.JobImpact           `json:"impact"`
+	ToolchainBindings     []domain.ToolchainBinding  `json:"toolchain_bindings,omitempty"`
+	TriggerContext        *domain.TriggerContext     `json:"trigger_context,omitempty"`
+	ResolvedOutputs       *domain.ResolvedJobOutputs `json:"resolved_outputs,omitempty"`
+	Services              []domain.ServiceContainer  `json:"services,omitempty"`
 }
 
 // Credentials mirrors the node Credentials schema returned by
@@ -328,13 +330,14 @@ type Presign struct {
 
 // Completion is the POST /v1/node/attempts/{attId}/complete request body.
 type Completion struct {
-	ExitCode           int64   `json:"exit_code"`
-	CompletionID       string  `json:"completion_id"`
-	MeasuredUsage      *int64  `json:"measured_usage,omitempty"`
-	MeasuredDurationMS *int64  `json:"measured_duration_ms,omitempty"`
-	LogComplete        *bool   `json:"log_complete,omitempty"`
-	ExecutorDigest     *string `json:"executor_digest,omitempty"`
-	OutcomeClass       *string `json:"outcome_class,omitempty"`
+	ExitCode           int64             `json:"exit_code"`
+	CompletionID       string            `json:"completion_id"`
+	MeasuredUsage      *int64            `json:"measured_usage,omitempty"`
+	MeasuredDurationMS *int64            `json:"measured_duration_ms,omitempty"`
+	LogComplete        *bool             `json:"log_complete,omitempty"`
+	ExecutorDigest     *string           `json:"executor_digest,omitempty"`
+	OutcomeClass       *string           `json:"outcome_class,omitempty"`
+	Outputs            map[string]string `json:"outputs,omitempty"`
 }
 
 type claimRequest struct {

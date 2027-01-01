@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/GroepOnline/Smart-load-orchestra/internal/domain/sidecar"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/sidecar"
 )
 
 const testPinnedPGImage = "ghcr.io/groeponline/postgres@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"

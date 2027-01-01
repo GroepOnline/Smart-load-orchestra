@@ -4,13 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/domain/sidecar"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/sidecar"
 )
 
 // JobImpactPrepareOptions configures impact-derived execution with optional
@@ -100,38 +98,7 @@ func executableEnvWithCacheAndTrigger(workspace string, allow []string, lease *C
 }
 
 func executableEnvForLease(workspace string, allow []string, lease *CacheLease) ([]string, error) {
-	home := filepath.Join(workspace, "home")
-	tmp := filepath.Join(workspace, "tmp")
-	artifacts := filepath.Join(workspace, "artifacts")
-	for _, dir := range []string{home, tmp, artifacts} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return nil, err
-		}
-	}
-	env := make([]string, 0, len(allow)+9)
-	var goflags string
-	for _, name := range allow {
-		value, ok := os.LookupEnv(name)
-		if !ok {
-			continue
-		}
-		if name == "GOFLAGS" {
-			goflags = value
-			continue
-		}
-		env = append(env, name+"="+value)
-	}
-	env = append(env,
-		"HOME="+home,
-		"XDG_CACHE_HOME="+lease.XDGDir,
-		"GOCACHE="+lease.GoBuildDir,
-		"GOMODCACHE="+lease.GoModDir,
-		"GOFLAGS="+appendModCacheRWFlag(goflags),
-		"TMPDIR="+tmp,
-		"CHEF_ARTIFACT_DIR="+artifacts,
-		"GIT_TERMINAL_PROMPT=0",
-	)
-	return env, nil
+	return buildWorkspaceBaseEnv(workspace, allow, lease.XDGDir, lease.GoBuildDir, lease.GoModDir)
 }
 
 func (p *jobImpactPreparer) acquireAttemptCache(job AttemptJob, workspace string) (*CacheLease, error) {
@@ -163,8 +130,17 @@ func (p *jobImpactPreparer) checkIsolationBeforeMaterialize(attempt Attempt) err
 }
 
 func (p *jobImpactPreparer) prepareSandboxSpec(ctx context.Context, attempt Attempt, job AttemptJob, checkout *ExactRepoCheckout, lease *CacheLease, argv, env []string, secretDir string) (*SandboxSpec, error) {
-	if len(job.Services) > 0 && isHostModeIsolationClass(attempt.IsolationClass) {
-		return nil, fmt.Errorf("%w: %q does not support sidecar services", ErrUnsupportedIsolationClass, attempt.IsolationClass)
+	if len(job.Services) > 0 {
+		var primaryCPU, primaryMem int64
+		if job.Resources != nil {
+			primaryCPU, primaryMem = job.Resources.CPUMillis, job.Resources.MemoryBytes
+		}
+		if err := sidecar.ValidateServiceContainers(job.Services, primaryCPU, primaryMem); err != nil {
+			return nil, fmt.Errorf("runtime: invalid attempt services: %w", err)
+		}
+		if isHostModeIsolationClass(attempt.IsolationClass) {
+			return nil, fmt.Errorf("%w: %q does not support sidecar services", ErrUnsupportedIsolationClass, attempt.IsolationClass)
+		}
 	}
 	if p.sandbox == nil && !p.requireSandbox {
 		if !isHostModeIsolationClass(attempt.IsolationClass) {

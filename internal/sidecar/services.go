@@ -5,6 +5,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
 const (
@@ -23,30 +25,14 @@ const (
 	maxCombinedAttemptMemoryBytes = 128 << 30
 )
 
-// ServiceContainer declares an ephemeral OCI sidecar container attached to the
-// attempt's isolated per-attempt bridge network under Name as its DNS alias.
-type ServiceContainer struct {
-	Name      string                 `json:"name"`
-	Image     string                 `json:"image"`
-	Env       map[string]string      `json:"env,omitempty"`
-	Ports     []int32                `json:"ports,omitempty"`
-	Readiness *ServiceReadinessCheck `json:"readiness,omitempty"`
-	Resources *ServiceResources      `json:"resources,omitempty"`
-}
+// ServiceContainer aliases domain.ServiceContainer.
+type ServiceContainer = domain.ServiceContainer
 
-// ServiceReadinessCheck configures bounded readiness polling for a sidecar
-// container before the primary workload container starts.
-type ServiceReadinessCheck struct {
-	TCPPort    int32 `json:"tcp_port,omitempty"`
-	TimeoutSec int64 `json:"timeout_sec,omitempty"`
-	IntervalMs int64 `json:"interval_ms,omitempty"`
-}
+// ServiceReadinessCheck aliases domain.ServiceReadinessCheck.
+type ServiceReadinessCheck = domain.ServiceReadinessCheck
 
-// ServiceResources bounds per-sidecar CPU and memory limits.
-type ServiceResources struct {
-	CPUMillis   int64 `json:"cpu_millis,omitempty"`
-	MemoryBytes int64 `json:"memory_bytes,omitempty"`
-}
+// ServiceResources aliases domain.ServiceResources.
+type ServiceResources = domain.ServiceResources
 
 // CloneServiceContainers returns a deep copy of services.
 func CloneServiceContainers(services []ServiceContainer) []ServiceContainer {

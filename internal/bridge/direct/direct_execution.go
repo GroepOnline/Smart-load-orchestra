@@ -9,7 +9,7 @@ import (
 	"io"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/domain/sidecar"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/sidecar"
 	"github.com/GroepOnline/Smart-load-orchestra/pkg/httpclient"
 )
 

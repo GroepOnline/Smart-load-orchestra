@@ -141,6 +141,12 @@ func prepareJobCreateState(job *domain.Job) error {
 	if job.NextRetryAt != nil {
 		return unprocessable(ErrCodeUnprocessable, "job next_retry_at on create must be omitted", nil)
 	}
+	if len(job.Outputs) > 0 {
+		return unprocessable(ErrCodeUnprocessable, "job outputs on create must be omitted", nil)
+	}
+	if job.ResolvedOutputs != nil {
+		return unprocessable(ErrCodeUnprocessable, "job resolved_outputs on create must be omitted", nil)
+	}
 	job.State = domain.JobQueued
 	return nil
 }
@@ -262,28 +268,25 @@ func (s *jobAdmissionService) finalizeAcceptedJob(ctx context.Context, eventID s
 }
 
 func (s *jobAdmissionService) dispatchOrDeferAcceptedJob(ctx context.Context, job domain.Job, policy domain.PlatformPolicy, impactDecision *impactDedupeDecision) error {
-	depsSatisfied, err := s.svc.jobDependenciesSatisfied(ctx, job)
-	if err != nil || !depsSatisfied {
+	if depsSatisfied, err := s.svc.jobDependenciesSatisfied(ctx, job); err != nil || !depsSatisfied {
 		return err
 	}
+	updated, cancelled, err := s.svc.resolveAndAttachJobOutputs(ctx, job, nil)
+	if err != nil || cancelled {
+		return err
+	}
+	job = updated
 	if job.IsApprovalGate() {
 		return s.activateAcceptedApprovalGate(ctx, job)
 	}
-	allowed, err := s.svc.workflowConcurrencyDispatchAllowed(ctx, job)
-	if err != nil || !allowed {
+	if allowed, err := s.svc.workflowConcurrencyDispatchAllowed(ctx, job); err != nil || !allowed {
 		return err
 	}
-	matrixAllowed, err := s.svc.matrixMaxParallelDispatchAllowed(ctx, job)
-	if err != nil || !matrixAllowed {
+	if matrixAllowed, err := s.svc.matrixMaxParallelDispatchAllowed(ctx, job); err != nil || !matrixAllowed {
 		return err
 	}
-	if err := s.svc.dispatchAcceptedJob(ctx, job, policy, impactDecision); err != nil {
-		if !isTransientCapacitySaturation(err) {
-			return err
-		}
-		if deferErr := s.svc.handleSaturatedAdmission(ctx, job, policy, err); deferErr != nil {
-			return deferErr
-		}
+	if err := dispatchOrHandleSaturation(ctx, s.svc, job, policy, impactDecision); err != nil {
+		return err
 	}
 	if len(job.DependsOn) > 0 && s.svc.dispatchAllowedByPolicy(job, policy) {
 		if _, err := s.svc.deps.Aux.PruneWaitingDependentJob(ctx, job.ID, jobDependencyUpstreamIDs(job.DependsOn), true); err != nil {
@@ -291,6 +294,14 @@ func (s *jobAdmissionService) dispatchOrDeferAcceptedJob(ctx context.Context, jo
 		}
 	}
 	return nil
+}
+
+func dispatchOrHandleSaturation(ctx context.Context, svc *Service, job domain.Job, policy domain.PlatformPolicy, impactDecision *impactDedupeDecision) error {
+	err := svc.dispatchAcceptedJob(ctx, job, policy, impactDecision)
+	if err == nil || !isTransientCapacitySaturation(err) {
+		return err
+	}
+	return svc.handleSaturatedAdmission(ctx, job, policy, err)
 }
 
 func (s *jobAdmissionService) activateAcceptedApprovalGate(ctx context.Context, job domain.Job) error {
