@@ -264,9 +264,10 @@ func TestDPoPVerifierTrustProxyHeadersEnvOverride(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	const accessTok = "proxy-override-token"
-	makeProxiedReq := func(t *testing.T) (*http.Request, string) {
+	makeProxiedReq := func(t *testing.T, remoteAddr string) (*http.Request, string) {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodGet, "http://10.0.0.5:8080/v1/control/pools", nil)
+		req.RemoteAddr = remoteAddr
 		req.Header.Set("X-Forwarded-Proto", "https")
 		req.Header.Set("X-Forwarded-Host", "orchestra.chefgroep.online")
 		proof, signErr := pkgauth.SignDPoPProof(dpopKey, http.MethodGet, "https://orchestra.chefgroep.online/v1/control/pools", accessTok, "", now, rand.Reader)
@@ -282,29 +283,35 @@ func TestDPoPVerifierTrustProxyHeadersEnvOverride(t *testing.T) {
 		c.Auth.DPoPTrustProxyHeaders = true
 		t.Setenv("CHEF_AUTH_DPOP_PUBLIC_BASE_URL", "")
 		t.Setenv("CHEF_AUTH_DPOP_TRUST_PROXY_HEADERS", "false")
+		t.Setenv("CHEF_AUTH_DPOP_TRUSTED_PROXY_CIDRS", "")
 		v, err := dpopVerifierFromConfig(c)
 		if err != nil {
 			t.Fatalf("dpopVerifierFromConfig: %v", err)
 		}
-		req, proof := makeProxiedReq(t)
+		req, proof := makeProxiedReq(t, "127.0.0.1:54321")
 		if err := v.VerifyProof(req, proof, accessTok, jkt); err == nil {
 			t.Fatal("VerifyProof accepted forwarded headers when CHEF_AUTH_DPOP_TRUST_PROXY_HEADERS=false")
 		}
 	})
 
-	// Explicit "true" env var overrides cfg.Auth.DPoPTrustProxyHeaders = false.
+	// Explicit "true" env var overrides cfg.Auth.DPoPTrustProxyHeaders = false (loopback peer only by default).
 	t.Run("env true overrides config false", func(t *testing.T) {
 		c := cfg
 		c.Auth.DPoPTrustProxyHeaders = false
 		t.Setenv("CHEF_AUTH_DPOP_PUBLIC_BASE_URL", "")
 		t.Setenv("CHEF_AUTH_DPOP_TRUST_PROXY_HEADERS", "true")
+		t.Setenv("CHEF_AUTH_DPOP_TRUSTED_PROXY_CIDRS", "")
 		v, err := dpopVerifierFromConfig(c)
 		if err != nil {
 			t.Fatalf("dpopVerifierFromConfig: %v", err)
 		}
-		req, proof := makeProxiedReq(t)
+		req, proof := makeProxiedReq(t, "127.0.0.1:54321")
 		if err := v.VerifyProof(req, proof, accessTok, jkt); err != nil {
 			t.Fatalf("VerifyProof rejected forwarded headers when CHEF_AUTH_DPOP_TRUST_PROXY_HEADERS=true: %v", err)
+		}
+		untrustedReq, untrustedProof := makeProxiedReq(t, "198.51.100.10:54321")
+		if err := v.VerifyProof(untrustedReq, untrustedProof, accessTok, jkt); err == nil {
+			t.Fatal("VerifyProof accepted forwarded headers from non-loopback peer without TrustedProxyCIDRs")
 		}
 	})
 
@@ -314,13 +321,43 @@ func TestDPoPVerifierTrustProxyHeadersEnvOverride(t *testing.T) {
 		c.Auth.DPoPTrustProxyHeaders = true
 		t.Setenv("CHEF_AUTH_DPOP_PUBLIC_BASE_URL", "")
 		t.Setenv("CHEF_AUTH_DPOP_TRUST_PROXY_HEADERS", "")
+		t.Setenv("CHEF_AUTH_DPOP_TRUSTED_PROXY_CIDRS", "")
 		v, err := dpopVerifierFromConfig(c)
 		if err != nil {
 			t.Fatalf("dpopVerifierFromConfig: %v", err)
 		}
-		req, proof := makeProxiedReq(t)
+		req, proof := makeProxiedReq(t, "127.0.0.1:54321")
 		if err := v.VerifyProof(req, proof, accessTok, jkt); err != nil {
 			t.Fatalf("VerifyProof rejected forwarded headers with config true and empty env: %v", err)
+		}
+	})
+
+	// CHEF_AUTH_DPOP_TRUSTED_PROXY_CIDRS env override authorizes configured proxy subnet.
+	t.Run("trusted proxy CIDRs env override", func(t *testing.T) {
+		c := cfg
+		c.Auth.DPoPTrustProxyHeaders = true
+		t.Setenv("CHEF_AUTH_DPOP_PUBLIC_BASE_URL", "")
+		t.Setenv("CHEF_AUTH_DPOP_TRUST_PROXY_HEADERS", "true")
+		t.Setenv("CHEF_AUTH_DPOP_TRUSTED_PROXY_CIDRS", "10.20.0.0/16, 127.0.0.1/32")
+		v, err := dpopVerifierFromConfig(c)
+		if err != nil {
+			t.Fatalf("dpopVerifierFromConfig: %v", err)
+		}
+		req, proof := makeProxiedReq(t, "10.20.1.9:54321")
+		if err := v.VerifyProof(req, proof, accessTok, jkt); err != nil {
+			t.Fatalf("VerifyProof rejected trusted CIDR peer: %v", err)
+		}
+	})
+
+	// Invalid CIDR fails closed.
+	t.Run("invalid trusted proxy CIDR fails closed", func(t *testing.T) {
+		c := cfg
+		c.Auth.DPoPTrustProxyHeaders = true
+		t.Setenv("CHEF_AUTH_DPOP_PUBLIC_BASE_URL", "")
+		t.Setenv("CHEF_AUTH_DPOP_TRUST_PROXY_HEADERS", "true")
+		t.Setenv("CHEF_AUTH_DPOP_TRUSTED_PROXY_CIDRS", "not-a-cidr")
+		if _, err := dpopVerifierFromConfig(c); err == nil {
+			t.Fatal("dpopVerifierFromConfig accepted invalid CHEF_AUTH_DPOP_TRUSTED_PROXY_CIDRS")
 		}
 	})
 
@@ -328,6 +365,7 @@ func TestDPoPVerifierTrustProxyHeadersEnvOverride(t *testing.T) {
 	t.Run("invalid env fails closed", func(t *testing.T) {
 		t.Setenv("CHEF_AUTH_DPOP_PUBLIC_BASE_URL", "")
 		t.Setenv("CHEF_AUTH_DPOP_TRUST_PROXY_HEADERS", "not-a-bool")
+		t.Setenv("CHEF_AUTH_DPOP_TRUSTED_PROXY_CIDRS", "")
 		if _, err := dpopVerifierFromConfig(cfg); err == nil {
 			t.Fatal("dpopVerifierFromConfig accepted invalid CHEF_AUTH_DPOP_TRUST_PROXY_HEADERS")
 		}
