@@ -363,19 +363,23 @@ func TestPrepareSandboxOptionsCacheAndLegacyIsolation(t *testing.T) {
 		t.Fatal("expected error for relative ToolchainRoots")
 	}
 
-	// Legacy mode (no sandbox configured): moby-rootless is allowed, linux-sandbox fails closed.
+	// Host-only mode (no sandbox configured): allow only process and node-daemon; fail closed on all others.
 	legacyPrep, err := NewJobImpactPrepareCommand(plane, mat, []string{"PATH"}, time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := legacyPrep(context.Background(), Attempt{ID: "att_ls", JobID: "job_1", IsolationClass: string(domain.AdapterLinuxSandbox)}); !errors.Is(err, ErrUnsupportedIsolationClass) {
-		t.Fatalf("legacy linux-sandbox err=%v, want ErrUnsupportedIsolationClass", err)
+	for _, rejected := range []string{string(domain.AdapterLinuxSandbox), string(domain.AdapterMobyRootless), "", "unknown-class"} {
+		if _, err := legacyPrep(context.Background(), Attempt{ID: "att_rej", JobID: "job_1", IsolationClass: rejected}); !errors.Is(err, ErrUnsupportedIsolationClass) {
+			t.Fatalf("host-only %q err=%v, want ErrUnsupportedIsolationClass", rejected, err)
+		}
 	}
-	cmdLegacy, err := legacyPrep(context.Background(), Attempt{ID: "att_moby", JobID: "job_1", IsolationClass: string(domain.AdapterMobyRootless)})
-	if err != nil {
-		t.Fatalf("legacy moby-rootless failed: %v", err)
+	for _, allowed := range []string{"process", string(domain.AdapterNodeDaemon)} {
+		if cmdLegacy, err := legacyPrep(context.Background(), Attempt{ID: "att_ok", JobID: "job_1", IsolationClass: allowed}); err != nil {
+			t.Fatalf("host-only %q failed: %v", allowed, err)
+		} else {
+			_ = cmdLegacy.Cleanup()
+		}
 	}
-	_ = cmdLegacy.Cleanup()
 
 	// With fake sandbox driver + LocalCacheManager + GOFLAGS allowlist: verifies full prepareSandboxSpec & composePreparedCleanup without userns.
 	cacheRoot := filepath.Join(t.TempDir(), "cache")

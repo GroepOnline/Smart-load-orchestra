@@ -3,6 +3,7 @@ package authgo
 import (
 	"context"
 	"crypto"
+	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
@@ -52,7 +53,7 @@ func NewDPoPVerifier(cfg DPoPVerifierConfig) (*DPoPVerifier, error) {
 		publicBase = parsed
 	}
 	if cfg.Now == nil {
-		cfg.Now = time.Now
+		cfg.Now = time.Now //nolint:forbidigo // fallback default clock when caller omits cfg.Now
 	}
 	return &DPoPVerifier{cfg: cfg, publicBase: publicBase}, nil
 }
@@ -181,13 +182,16 @@ func parseECPublicJWK(raw map[string]any) (crypto.PublicKey, error) {
 	if err != nil || len(yb) != 32 {
 		return nil, fmt.Errorf("%w: invalid EC y coordinate", ErrInvalidDPoPProof)
 	}
-	x := new(big.Int).SetBytes(xb)
-	y := new(big.Int).SetBytes(yb)
-	curve := elliptic.P256()
-	if !curve.IsOnCurve(x, y) {
+	uncompressed := make([]byte, 1+32+32)
+	uncompressed[0] = 0x04
+	copy(uncompressed[1:33], xb)
+	copy(uncompressed[33:65], yb)
+	if _, err := ecdh.P256().NewPublicKey(uncompressed); err != nil {
 		return nil, fmt.Errorf("%w: EC point not on P-256", ErrInvalidDPoPProof)
 	}
-	return &ecdsa.PublicKey{Curve: curve, X: x, Y: y}, nil
+	x := new(big.Int).SetBytes(xb)
+	y := new(big.Int).SetBytes(yb)
+	return &ecdsa.PublicKey{Curve: elliptic.P256(), X: x, Y: y}, nil //nolint:staticcheck // SA1019: auth-go targets go 1.24.3; ecdsa.ParseUncompressedPublicKey requires go 1.25+
 }
 
 func parseEd25519PublicJWK(raw map[string]any) (crypto.PublicKey, error) {

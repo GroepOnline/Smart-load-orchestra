@@ -18,11 +18,11 @@ import (
 
 const (
 	// TokenExchangeGrantType is the RFC 8693 OAuth 2.0 Token Exchange grant type.
-	TokenExchangeGrantType = "urn:ietf:params:oauth:grant-type:token-exchange"
+	TokenExchangeGrantType = "urn:ietf:params:oauth:grant-type:token-exchange" //nolint:gosec // RFC 8693 OAuth grant-type URN, not a credential
 	// AccessTokenType is the RFC 8693 token type identifier for access tokens.
-	AccessTokenType = "urn:ietf:params:oauth:token-type:access_token"
+	AccessTokenType = "urn:ietf:params:oauth:token-type:access_token" //nolint:gosec // RFC 8693 OAuth token-type URN, not a credential
 	// JWTBearerClientAssertionType is the RFC 7523 client assertion type.
-	JWTBearerClientAssertionType = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
+	JWTBearerClientAssertionType = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer" //nolint:gosec // RFC 7523 OAuth assertion-type URN, not a credential
 
 	defaultMaxResponseBytes = 64 * 1024
 )
@@ -80,7 +80,7 @@ func ExchangeDelegatedToken(ctx context.Context, req TokenExchangeRequest) (Toke
 		return TokenExchangeResult{}, errors.New("authgo: token exchange requires subject_token")
 	}
 	if req.Now == nil {
-		req.Now = time.Now
+		req.Now = time.Now //nolint:forbidigo // fallback default clock when caller omits req.Now
 	}
 	if req.MaxBodyBytes <= 0 {
 		req.MaxBodyBytes = defaultMaxResponseBytes

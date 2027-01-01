@@ -86,7 +86,7 @@ func TestJobImpactPrepare_DeliversEnvAndTmpfsFileSecretsAndCleansUp(t *testing.T
 		t.Fatal(err)
 	}
 
-	prepared, err := prepare(context.Background(), Attempt{ID: "att_sec", JobID: "job_sec", FenceToken: 7})
+	prepared, err := prepare(context.Background(), Attempt{ID: "att_sec", JobID: "job_sec", FenceToken: 7, IsolationClass: "process"})
 	if err != nil {
 		t.Fatalf("prepare failed: %v", err)
 	}

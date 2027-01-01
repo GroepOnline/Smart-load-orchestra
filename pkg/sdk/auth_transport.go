@@ -117,10 +117,14 @@ func (rt *oauthRoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 	if err != nil {
 		return nil, err
 	}
+	var tokenSource auth.TokenSource = rt.ts
+	if subj, hasDelegation := auth.SubjectTokenFromContext(req.Context()); hasDelegation {
+		tokenSource = rt.ts.DelegatedTokenSource(subj)
+	}
 	var lastDPoPProof string
 	res, usedToken, err := auth.DoWithAuthRetry(
 		req.Context(),
-		rt.ts,
+		tokenSource,
 		func(tok string) (*http.Request, error) {
 			clone, cloneErr := cloneRequestWithBody(req, bodyBytes, hasBufferedBody)
 			if cloneErr != nil {
@@ -139,7 +143,7 @@ func (rt *oauthRoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 		},
 	)
 	if err != nil {
-		return nil, redactTransportError(rt.ts, err, usedToken, lastDPoPProof)
+		return nil, redactTransportError(tokenSource, err, usedToken, lastDPoPProof)
 	}
 	return res, nil
 }
