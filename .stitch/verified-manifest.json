@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "1f3aff2f52ec53920610d6257168447ac6545f66",
-  "base_tree_sha": "4b16d5e46cca01318ffea3502e4bf92797833e20",
-  "diff_digest_sha256": "295f2d16a023afdf9dceccf07cc446a5ecd9eb9df489aa0631726f7a1b5ccc13",
+  "base_sha": "bca73dd03912212e712791a0e1e5f4783f926b4a",
+  "base_tree_sha": "e48c597886df2ed4a2782f377a95fa627c7cf366",
+  "diff_digest_sha256": "205b3a4683b8c1b6469bf9f451273c0505b4464268d8cac12b24867cdfdb552c",
   "checks": [
     "go-build",
     "go-vet",
@@ -170,17 +170,17 @@
     {
       "path": "internal/ilbreplayopt/optimizer.go",
       "status": "A",
-      "sha256": "4b829f3e543a7f0bb4d7f2c7c0b537da045b0ca98781499a61b218f496bfb712"
+      "sha256": "dc5e2516e074b322bfe927dab36704e9a132e2d36cea26e49b13fd60fb75783e"
     },
     {
       "path": "internal/ilbreplayopt/optimizer_test.go",
       "status": "A",
-      "sha256": "d14538580f0051ed4d29d8872cae48c44c68433b1e9f1d70395ddc532be9f547"
+      "sha256": "6f4f9229472154265135375072ead5f88329aa5de9bad908a4496a85e9783e5e"
     },
     {
       "path": "internal/ilbreplayopt/replay.go",
       "status": "A",
-      "sha256": "86e460d44c206ee04feb2c0d7fd0cc76f7186af29b1dd925fc33a88a7a2734ed"
+      "sha256": "881debfd7973b82ed99868ee31fd63c40cb78718427fd8167ae8d0e0eb43afce"
     },
     {
       "path": "internal/nodeapi/attempt_mutation.go",
