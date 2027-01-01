@@ -277,9 +277,7 @@ type jobFilterIndexCardinalityReader interface {
 }
 
 func (q *eventQueryService) scanCount(ctx context.Context, kind domain.EntityKind, match func(json.RawMessage) bool) (int, error) {
-	count := 0
-	cursor := ""
-	pageLimit := max(q.svc.cfg.PageLimit, 256)
+	count, cursor, pageLimit := 0, "", max(q.svc.cfg.PageLimit, 256)
 	for {
 		raws, next, err := q.svc.deps.Entities.Scan(ctx, kind, cursor, pageLimit)
 		if err != nil {
@@ -319,10 +317,12 @@ func (q *eventQueryService) countOverviewJobs(ctx context.Context) (int, int, er
 	_, err := q.svc.scanCount(ctx, domain.KindJob, func(raw json.RawMessage) bool {
 		var job domain.Job
 		if json.Unmarshal(raw, &job) == nil {
-			if job.State == domain.JobQueued {
+			switch job.State {
+			case domain.JobQueued:
 				queued++
-			} else if job.State == domain.JobAwaitingApproval {
+			case domain.JobAwaitingApproval:
 				awaiting++
+			default:
 			}
 		}
 		return false
