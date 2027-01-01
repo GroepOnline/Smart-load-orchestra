@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "ab556733388a9e1cd3a6cb04b7febe58ef5a3239",
-  "base_tree_sha": "a13cee851f838767697d79c0dcd743b00b850e9a",
-  "diff_digest_sha256": "5c30646d57cc375fd3b2713a8334b65f3422767a2259405b10fac6dfd03f90b7",
+  "base_sha": "7650be94160f8d91999ec66e56fbb5a8d6c36e07",
+  "base_tree_sha": "633ddaa7c96f7117fbc3d5602b8afe92ef3dc931",
+  "diff_digest_sha256": "685ba565747b81fa18f2760ce0008c7cc99aa2c89ab911aee4b50f86cb88d813",
   "checks": [
     "verify-lint",
     "verify-unit-pbt-cov"
@@ -114,6 +114,11 @@
       "sha256": ""
     },
     {
+      "path": "cmd/chef-cli/event_trigger_test.go",
+      "status": "D",
+      "sha256": ""
+    },
+    {
       "path": "cmd/chef-cli/events.go",
       "status": "D",
       "sha256": ""
@@ -130,6 +135,11 @@
     },
     {
       "path": "cmd/chef-cli/events_limit.go",
+      "status": "D",
+      "sha256": ""
+    },
+    {
+      "path": "cmd/chef-cli/events_provenance_test.go",
       "status": "D",
       "sha256": ""
     },
@@ -741,7 +751,7 @@
     {
       "path": "internal/cliapp/commands.go",
       "status": "A",
-      "sha256": "ad9d40c3692d5e413a5ded3fcdba330c839dafd4a730af338a5ae473f22d561d"
+      "sha256": "4dacf22d3f22c439af0e8ca23efa6c9c83753892a597e504c1c68c2f4c98b533"
     },
     {
       "path": "internal/cliapp/dlq.go",
@@ -779,9 +789,14 @@
       "sha256": "6b9a71106b6d1e96ccad3a86338db32ff402ccfc1e56f34566a14e54253a5c45"
     },
     {
+      "path": "internal/cliapp/event_trigger_test.go",
+      "status": "A",
+      "sha256": "0008f8d64a52dddb9a2f8e55448f5e6ecb6ccb9afe36929b183b311f2cb76c9e"
+    },
+    {
       "path": "internal/cliapp/events.go",
       "status": "A",
-      "sha256": "e915e661bfa3bfeecc1b7c091d58f34c2d914230016b34facd531db4a6d1bb35"
+      "sha256": "6d781d6a339b075842a13d9a3e920c3f9fb85aec64441c7c43e6cb4ccb589856"
     },
     {
       "path": "internal/cliapp/events_filter_test.go",
@@ -791,12 +806,17 @@
     {
       "path": "internal/cliapp/events_format.go",
       "status": "A",
-      "sha256": "1661b060c5b6bef822a58bec90ca38d1579d430b024e75e7fbf4bd7cb5623da7"
+      "sha256": "d451f2abc954047e4babd79ef08effd5363c4f5ab2ed5dfbb7ee10d65d90046a"
     },
     {
       "path": "internal/cliapp/events_limit.go",
       "status": "A",
       "sha256": "c42926eb9e8facb44da7e8d717b64c34131f4083e65bbdf8adc7fce7b7415d71"
+    },
+    {
+      "path": "internal/cliapp/events_provenance_test.go",
+      "status": "A",
+      "sha256": "647381331b5f8d075cb4e1d6d5e6083639aded8bb8659db1a019b83034c4bad0"
     },
     {
       "path": "internal/cliapp/ilb_test.go",
@@ -896,7 +916,7 @@
     {
       "path": "internal/cliapp/main.go",
       "status": "A",
-      "sha256": "079735b503b7a08a25f6cc4c25bd380c9f5916282931a8422f6596ef2ac39f97"
+      "sha256": "b338f9eb5ad9d60b93302b816e6acecb7ee1e82160af0633512a4abf003f7235"
     },
     {
       "path": "internal/cliapp/main_test.go",
@@ -951,7 +971,7 @@
     {
       "path": "internal/cliapp/schedule.go",
       "status": "A",
-      "sha256": "cd481292d14e9f12e12d2ce564373c2927a6b52b5b1b949705cf9c36664514bb"
+      "sha256": "7a0d695ee6c6b38eca53db27a13dbfcac8b674dcd28f56abb3eadd7418ffba6a"
     },
     {
       "path": "internal/cliapp/schedule_test.go",
@@ -1001,12 +1021,12 @@
     {
       "path": "internal/cliapp/webhook.go",
       "status": "A",
-      "sha256": "58a5adb7481fe6defe6b3350bbcfb840b8e4ac516135b5584f11305c521a53d1"
+      "sha256": "3b1182a52bf443bab86c156915a72d54171ee924d3c84ce104dc552dde80d0df"
     },
     {
       "path": "internal/cliapp/webhook_test.go",
       "status": "A",
-      "sha256": "d3f32fa9f7276fee209ad2d576633bc89ab4caadf3202d0edb8363416ba9904c"
+      "sha256": "9aca7a7f828fd3274eb9d79154039852cdd66a39264d6ff8a618ece30f72f259"
     },
     {
       "path": "internal/runnerapp/artifacts.go",
