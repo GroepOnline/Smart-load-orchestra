@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/cli/controlcmd"
 	clitrigger "github.com/GroepOnline/Smart-load-orchestra/internal/cli/eventtrigger"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/cliapp/authcmd"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/cliapp/clibase"
@@ -50,6 +51,8 @@ var (
 	telemetryGetJSONBody     = clibase.TelemetryGetJSONBody
 )
 
+var controlRunner = controlcmd.NewRunner(resolveEndpoint, apiDo, controlcmd.WithRedactor(redactCredential))
+
 func telemetryIDGetCmd(name, template string) commandFunc {
 	return clibase.TelemetryIDGetCmd(name, template)
 }
@@ -81,6 +84,30 @@ func eventTriggerCmd(ctx context.Context, args []string, stdin io.Reader, stdout
 	return clitrigger.Command(controlTriggerDeps())(ctx, args, stdin, stdout, stderr)
 }
 
+func isWebhookSubcommand(arg string) bool {
+	switch arg {
+	case "list", "get", "create", "update", "delete", "preview", "test":
+		return true
+	default:
+		return false
+	}
+}
+
+func webhookCommandFlagTakesValue(flag string) bool {
+	switch flag {
+	case "--endpoint", "--idempotency-key", "--cursor", "--file", "-f", "--event-id", "--event-type", "--if-match":
+		return true
+	default:
+		return false
+	}
+}
+
 func webhookCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	if action, _, ok := extractCommandAction(args, webhookCommandFlagTakesValue, isWebhookSubcommand); ok {
+		switch action {
+		case "create", "update", "delete":
+			return controlRunner.WebhookCommand()(ctx, args, stdin, stdout, stderr)
+		}
+	}
 	return clitrigger.WebhookCommand(controlTriggerDeps())(ctx, args, stdin, stdout, stderr)
 }
