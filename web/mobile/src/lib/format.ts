@@ -17,13 +17,13 @@ export function formatRemaining(iso: string | undefined, nowMs = Date.now()): {
   label: string;
   shortLabel: string;
   percent: number;
-  expired: boolean;
+  isExpired: boolean;
 } {
-  if (!iso) return { label: "expired", shortLabel: "0m", percent: 0, expired: true };
+  if (!iso) return { label: "expired", shortLabel: "0m", percent: 0, isExpired: true };
   const target = Date.parse(iso);
-  if (Number.isNaN(target)) return { label: "expired", shortLabel: "0m", percent: 0, expired: true };
+  if (Number.isNaN(target)) return { label: "expired", shortLabel: "0m", percent: 0, isExpired: true };
   const remSec = Math.max(0, Math.floor((target - nowMs) / 1000));
-  if (remSec <= 0) return { label: "expired", shortLabel: "0m", percent: 0, expired: true };
+  if (remSec <= 0) return { label: "expired", shortLabel: "0m", percent: 0, isExpired: true };
   const mins = Math.floor(remSec / 60);
   const secs = remSec % 60;
   const pct = Math.min(100, Math.max(5, Math.round((remSec / (20 * 60)) * 100)));
@@ -32,7 +32,7 @@ export function formatRemaining(iso: string | undefined, nowMs = Date.now()): {
     label: mins > 0 ? `${mins}m ${padSec}s remaining` : `${secs}s remaining`,
     shortLabel: mins > 0 ? `${mins}m left` : `${secs}s left`,
     percent: pct,
-    expired: false,
+    isExpired: false,
   };
 }
 
