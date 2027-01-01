@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "2f963153676d77f204626511a15f90d854d73249",
   "base_tree_sha": "f95aa473f69718f806f2da9d08064e9279b994ce",
-  "diff_digest_sha256": "3efbaeb47a3723d67d1c2adf9fc77cbea02179eab6eec5cef09ddb8d2d69ddf5",
+  "diff_digest_sha256": "c2a1b30d5e9f8f3ebbd1e5cb0a5546af7771ec67e551d5aa084efa6674c5d291",
   "checks": [
     "verify-gate"
   ],
@@ -45,7 +45,7 @@
     {
       "path": "internal/bridge/workflow/workflow_binding.go",
       "status": "M",
-      "sha256": "644ee3c809b35018ec3c1db80ee54316c8065f3ce0fe2a476874b8133bc14262"
+      "sha256": "68a5587dbba44c08ee834f14342d5ca3539380e1b42842ce863c1e0f9dc09876"
     },
     {
       "path": "internal/bridge/workflow/workflow_binding_helpers.go",
@@ -60,7 +60,7 @@
     {
       "path": "internal/control/jobs_admission.go",
       "status": "M",
-      "sha256": "d7c89b68f35ffbabe176fa15fff74321c17d4d69b99f4401c8cc54cf53c4b606"
+      "sha256": "64f28f8507d441491741c4a7b53ee641416bb5bd86c5a74ba9aaa1761b8a583f"
     },
     {
       "path": "internal/control/jobs_service_refs_admission_test.go",
@@ -70,7 +70,7 @@
     {
       "path": "internal/domain/entities.go",
       "status": "M",
-      "sha256": "091f68414944d719519f15b7a465d391e5f2d0ee0c166eed5e4a52b5712d78f7"
+      "sha256": "5cc8e92ac88acf61df7337a2b5f91a593a4389a658cf86037e27227019edd0e7"
     },
     {
       "path": "internal/domain/impact.go",
@@ -90,7 +90,7 @@
     {
       "path": "internal/domain/validate_control.go",
       "status": "M",
-      "sha256": "db6514b9ddfbf2c52d362cb55e06588bbbb172df362d2011bd2102c238d8aae9"
+      "sha256": "fac6d917a8d7a74ee94c1ef0dd4485ef6fbf12f08b84c3ebdb3d85b179dda18c"
     },
     {
       "path": "internal/domain/validate_job_gate.go",
@@ -135,7 +135,7 @@
     {
       "path": "internal/runtime/moby_linux.go",
       "status": "M",
-      "sha256": "2ba37a2c4839b06d61a9065d5a80a1d9450f4171fb0a66dde42a7d4a746ab791"
+      "sha256": "8e8d11c19e6d8fe368af4822b6fa32bf1ae07904135318d94bfa56b1172b301c"
     },
     {
       "path": "internal/runtime/moby_other.go",
@@ -163,6 +163,11 @@
       "sha256": "400e09c62533469ddfcc09d496e1e32139efd0364e82140cc19cf828aee8c490"
     },
     {
+      "path": "internal/runtime/mobypod/pod_linux_test.go",
+      "status": "A",
+      "sha256": "4787babfd89812edf0c3871a21883ab5f26339d248a972d0ce2e8c8770ba32a2"
+    },
+    {
       "path": "internal/runtime/node.go",
       "status": "M",
       "sha256": "0833b6d1a84033f4cd5476067440d2fba13a1c914a2b0c586b158759c1fe07e9"
@@ -186,6 +191,11 @@
       "path": "internal/svctpl/svctpl.go",
       "status": "A",
       "sha256": "4990a8471ede94a5d36a8c06d4ac2522b4c0043af423ee007ea4b51751d0e077"
+    },
+    {
+      "path": "internal/svctpl/svctpl_test.go",
+      "status": "A",
+      "sha256": "9d741feb48269c6235402558ad66cc816882e269a328e7e71ab4645d533e47a3"
     },
     {
       "path": "packages/orchestra-sdk/contract-lock.json",
@@ -230,7 +240,7 @@
     {
       "path": "tools/check-file-budgets/baseline.json",
       "status": "M",
-      "sha256": "f16bad445aa204d9a7a854b3e31dfbd2b3faff1ad0c52c9b777366df5f23935d"
+      "sha256": "48e6cfa9a3231b81ec740659a335605dc4ea19106c0d609fab6d6925910094ae"
     }
   ],
   "proof_artifacts": [

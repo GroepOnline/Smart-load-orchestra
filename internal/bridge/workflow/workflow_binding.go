@@ -59,19 +59,18 @@ func ValidateDirectWorkflowCommandBinding(ctx context.Context, resolver policy.C
 	if err := ValidateDirectWorkflowJobIf(root, trigger.JobID, event); err != nil {
 		return nil, err
 	}
-	fileResolver := func(path string) ([]byte, string, error) { return resolver.GetFileContent(ctx, owner, repo, path, event.ExecutionHeadSHA()) }
-	var approved map[string]domain.ServiceTemplate
+	approved := map[string]domain.ServiceTemplate(nil)
 	if len(approvedServices) > 0 {
 		approved = approvedServices[0]
 	}
-	binding, err := derivePortableWorkflowExecutionBindingWithServices(content, blobSHA, trigger.JobID, trigger.Command, fileResolver, PortableWorkflowSecondaryResolverForGitHub(ctx, resolver), approved)
+	binding, err := derivePortableWorkflowExecutionBindingWithServices(content, blobSHA, trigger.JobID, trigger.Command, func(path string) ([]byte, string, error) {
+		return resolver.GetFileContent(ctx, owner, repo, path, event.ExecutionHeadSHA())
+	}, PortableWorkflowSecondaryResolverForGitHub(ctx, resolver), approved)
 	if err != nil {
 		return nil, err
-	}
-	if err := validateDirectWorkflowEventFilters(ctx, resolver, event, root, workflow); err != nil {
+	} else if err := validateDirectWorkflowEventFilters(ctx, resolver, event, root, workflow); err != nil {
 		return nil, err
-	}
-	if binding.Concurrency, err = evaluatePortableWorkflowConcurrency(root, trigger.WorkflowPath, event); err != nil {
+	} else if binding.Concurrency, err = evaluatePortableWorkflowConcurrency(root, trigger.WorkflowPath, event); err != nil {
 		return nil, err
 	}
 	return binding, nil

@@ -340,17 +340,17 @@ func (d *MobyRootlessDriver) preparePod(ctx context.Context, req SandboxRequest,
 		CleanupTimeout:     mobyCleanupTimeout,
 		KillTimeout:        mobyKillTimeout,
 		BaseLabels:         func() map[string]string { return d.baseContainerLabels(req.AttemptID) },
-		PrimaryOptions:     func(pauseID string) client.ContainerCreateOptions { return d.buildPrimaryContainerCreateOptions(req, primaryImageRef, primaryMounts, pauseID) },
-		Services:           svcs,
-		ReadinessProbe:     d.readinessProbe,
+		PrimaryOptions: func(pauseID string) client.ContainerCreateOptions {
+			return d.buildPrimaryContainerCreateOptions(req, primaryImageRef, primaryMounts, pauseID)
+		},
+		Services:       svcs,
+		ReadinessProbe: d.readinessProbe,
 	})
 	if err != nil {
 		return nil, err
 	}
-	digestCopy := primaryImageDigest
 	return &SandboxSpec{
-		Argv: append([]string(nil), req.Argv...), Dir: req.Dir, Env: append([]string(nil), req.Env...),
-		ExecutorDigest: &digestCopy, Cleanup: pod.Cleanup,
+		Argv: append([]string(nil), req.Argv...), Dir: req.Dir, Env: append([]string(nil), req.Env...), ExecutorDigest: &primaryImageDigest, Cleanup: pod.Cleanup,
 		Execute: func(runCtx context.Context, stdout, stderr io.Writer) (int, error) {
 			return pod.Execute(runCtx, func(primaryCtx context.Context, primaryID string) (int, error) {
 				return mobypod.ExecuteContainer(primaryCtx, d.api, mobyKillTimeout, primaryID, stdout, stderr)

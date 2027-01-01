@@ -245,43 +245,47 @@ func validateServiceTemplate(kind EntityKind, field string, tpl ServiceTemplate)
 	if name, dig, ok := strings.Cut(tpl.Image, "@"); !ok || name == "" || strings.ContainsAny(name, " \t\r\n@") || !validSHA256Digest(dig) {
 		return invalid(kind, field+".image", "must be a digest-pinned OCI image reference (<name>@sha256:<64 lowercase hex>)")
 	}
-	if err := checkResources(kind, field+".resources", tpl.Resources); err != nil {
+	ports, err := validateServicePorts(kind, field, tpl.Ports)
+	if err != nil {
 		return err
+	} else if tpl.PidsLimit != nil && *tpl.PidsLimit < 1 {
+		return invalid(kind, field+".pids_limit", "must be >= 1")
 	}
-	if len(tpl.Ports) == 0 || len(tpl.Ports) > 16 {
-		return invalid(kind, field+".ports", "must declare between 1 and 16 loopback ports")
+	return firstErr(checkResources(kind, field+".resources", tpl.Resources), validateServiceEnvCmd(kind, field, tpl.Env, tpl.Cmd), validateServiceReadiness(kind, field+".readiness", tpl.Readiness, ports))
+}
+
+func validateServicePorts(kind EntityKind, field string, raw []int) (map[int]struct{}, error) {
+	if len(raw) == 0 || len(raw) > 16 {
+		return nil, invalid(kind, field+".ports", "must declare between 1 and 16 loopback ports")
 	}
-	ports := make(map[int]struct{}, len(tpl.Ports))
-	for i, port := range tpl.Ports {
+	ports := make(map[int]struct{}, len(raw))
+	for i, port := range raw {
 		if port < 1 || port > 65535 {
-			return invalid(kind, fmt.Sprintf("%s.ports[%d]", field, i), fmt.Sprintf("port %d must be between 1 and 65535", port))
-		}
-		if _, dup := ports[port]; dup {
-			return invalid(kind, fmt.Sprintf("%s.ports[%d]", field, i), fmt.Sprintf("duplicate port %d", port))
+			return nil, invalid(kind, fmt.Sprintf("%s.ports[%d]", field, i), fmt.Sprintf("port %d must be between 1 and 65535", port))
+		} else if _, dup := ports[port]; dup {
+			return nil, invalid(kind, fmt.Sprintf("%s.ports[%d]", field, i), fmt.Sprintf("duplicate port %d", port))
 		}
 		ports[port] = struct{}{}
 	}
-	if len(tpl.Env) > 64 {
+	return ports, nil
+}
+
+func validateServiceEnvCmd(kind EntityKind, field string, env map[string]string, cmd []string) error {
+	if len(env) > 64 {
 		return invalid(kind, field+".env", "must define at most 64 environment entries")
 	}
-	for k := range tpl.Env {
+	for k := range env {
 		if !validServiceEnvKey(k) {
 			return invalid(kind, field+".env."+k, "invalid environment variable name")
 		}
 	}
-	if err := validateServiceReadiness(kind, field+".readiness", tpl.Readiness, ports); err != nil {
-		return err
-	}
-	if len(tpl.Cmd) > 64 {
+	if len(cmd) > 64 {
 		return invalid(kind, field+".cmd", "must define at most 64 arguments")
 	}
-	for i, arg := range tpl.Cmd {
+	for i, arg := range cmd {
 		if arg == "" {
 			return invalid(kind, fmt.Sprintf("%s.cmd[%d]", field, i), "must not be empty")
 		}
-	}
-	if tpl.PidsLimit != nil && *tpl.PidsLimit < 1 {
-		return invalid(kind, field+".pids_limit", "must be >= 1")
 	}
 	return nil
 }
@@ -292,17 +296,13 @@ func validateServiceReadiness(kind EntityKind, field string, r *ServiceReadiness
 	}
 	if r.Port < 1 || r.Port > 65535 {
 		return invalid(kind, field+".port", "port must be between 1 and 65535")
-	}
-	if _, ok := ports[r.Port]; !ok {
+	} else if _, ok := ports[r.Port]; !ok {
 		return invalid(kind, field+".port", fmt.Sprintf("port %d must be declared in template ports", r.Port))
-	}
-	if r.InitialDelayMs < 0 || r.InitialDelayMs > 300_000 {
+	} else if r.InitialDelayMs < 0 || r.InitialDelayMs > 300_000 {
 		return invalid(kind, field+".initial_delay_ms", "must be between 0 and 300000")
-	}
-	if r.IntervalMs != 0 && (r.IntervalMs < 100 || r.IntervalMs > 60_000) {
+	} else if r.IntervalMs != 0 && (r.IntervalMs < 100 || r.IntervalMs > 60_000) {
 		return invalid(kind, field+".interval_ms", "must be between 100 and 60000")
-	}
-	if r.TimeoutMs != 0 && (r.TimeoutMs < 100 || r.TimeoutMs > 300_000) {
+	} else if r.TimeoutMs != 0 && (r.TimeoutMs < 100 || r.TimeoutMs > 300_000) {
 		return invalid(kind, field+".timeout_ms", "must be between 100 and 300000")
 	}
 	return nil

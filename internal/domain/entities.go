@@ -172,11 +172,11 @@ type Registration struct {
 // ExecutionProfile declares how a job wants to run (prf_).
 type ExecutionProfile struct {
 	Envelope
-	PreferredIsolationOrder []string                  `json:"preferred_isolation_order"`
-	SpecsByIsolation        map[string]map[string]any `json:"specs_by_isolation"`
-	DefaultResources        Resources                 `json:"default_resources"`
-	TimeoutSec              int64                     `json:"timeout_sec"`
-	CachePolicy             string                    `json:"cache_policy"`
+	PreferredIsolationOrder []string                   `json:"preferred_isolation_order"`
+	SpecsByIsolation        map[string]map[string]any  `json:"specs_by_isolation"`
+	DefaultResources        Resources                  `json:"default_resources"`
+	TimeoutSec              int64                      `json:"timeout_sec"`
+	CachePolicy             string                     `json:"cache_policy"`
 	AllowedSecretRefs       []string                   `json:"allowed_secret_refs"`
 	RetryPolicy             *RetryPolicy               `json:"retry_policy,omitempty"`
 	ServiceTemplates        map[string]ServiceTemplate `json:"service_templates,omitempty"`
