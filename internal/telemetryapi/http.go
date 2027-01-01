@@ -213,11 +213,17 @@ func (t *transport) ListEvents(w http.ResponseWriter, r *http.Request, params te
 		raw := string(*params.Order)
 		order = &raw
 	}
+	var provenance *string
+	if params.Provenance != nil {
+		raw := string(*params.Provenance)
+		provenance = &raw
+	}
 	filter := EventFilter{
-		Type:  params.Type,
-		JobID: params.JobId,
-		Limit: params.Limit,
-		Order: order,
+		Type:       params.Type,
+		JobID:      params.JobId,
+		Provenance: provenance,
+		Limit:      params.Limit,
+		Order:      order,
 	}
 	page, err := t.svc.ListEvents(r.Context(), params.Cursor, filter)
 	if err != nil {

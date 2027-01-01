@@ -23,6 +23,7 @@ type Transport struct {
 	*WebhookDestinationTransport
 	*BulkJobTransport
 	*JobBatchTransport
+	*EventTriggerEvalTransport
 	*WebhookTestTransport
 	*ILBPolicyTransport
 	*CustomTransport
@@ -47,6 +48,7 @@ func NewTransport(svc *controlsvc.Service, defaultLimit int) *Transport {
 		WebhookDestinationTransport: NewWebhookDestinationTransport(svc, defaultLimit),
 		BulkJobTransport:            NewBulkJobTransport(svc),
 		JobBatchTransport:           NewJobBatchTransport(svc),
+		EventTriggerEvalTransport:   NewEventTriggerEvalTransport(svc),
 		WebhookTestTransport:        NewWebhookTestTransport(svc),
 		ILBPolicyTransport:          NewILBPolicyTransport(svc),
 		CustomTransport:             NewCustomTransport(svc, defaultLimit),

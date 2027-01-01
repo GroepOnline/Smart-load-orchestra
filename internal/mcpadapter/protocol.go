@@ -100,6 +100,7 @@ func NewServer(cfg ServerConfig) *Server {
 	}
 	s.registerTools(jobTools())
 	s.registerTools(scheduleTools())
+	s.registerTools(eventTriggerTools())
 	s.registerTools(systemAndLeaseTools())
 	s.registerTools(registrationTools())
 	s.registerTools(governanceTools())
