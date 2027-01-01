@@ -5,57 +5,68 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "12b46e9f27c81ee436c279e4d2cc84bc4a5874e3",
-  "base_tree_sha": "08d455ed78a2ad1fd047d2dd14d67695aefbd147",
-  "diff_digest_sha256": "5a85fe003dba599837005c3d3a4f9b9a07ea41e46caa77f9ab882e8b5a96bfba",
+  "base_sha": "5042adf3332e61f712f88e126a6666586303e6e6",
+  "base_tree_sha": "c22c18857362ecc621907a0dc856b165b55b1aec",
+  "diff_digest_sha256": "e49c519cdb0d0a33839da29b5af4b66e96d6822e8f8b2260afcd0286acd91535",
   "checks": [
-    "verify-gate"
+    "domain-proof",
+    "go-build",
+    "go-vet",
+    "gofmt",
+    "govulncheck",
+    "ilb-autoresearch",
+    "secret-hygiene",
+    "verify-cluster",
+    "verify-lint",
+    "verify-openapi",
+    "verify-ts-sdk",
+    "verify-unit-pbt-cov"
   ],
   "changed_files": [
     {
-      "path": "cmd/chef-cli/events.go",
+      "path": "AGENTS.md",
       "status": "M",
-      "sha256": "b6c748b717ba5c1401d1ef87758714dc0f47a41cf331c5f48af86f2cdcf13a30"
+      "sha256": "227c368e08bd99268be80c2a43b327bf14516d285df03f6338b684ec25af613e"
     },
     {
-      "path": "cmd/chef-cli/events_follow_test.go",
+      "path": "tools/cmd/slo-tool/verify_gate_parity_contract_test.go",
       "status": "A",
-      "sha256": "7a19b59910606d87b78ccec724d310086531a32e00242c500fc5503862ddb32b"
+      "sha256": "b18085a1d29b4717c3b22c12c6c426088a856423b1c1e20804047f788bf0a973"
     },
     {
-      "path": "cmd/chef-cli/overview_events_test.go",
+      "path": "tools/internal/verifygate/checks.go",
       "status": "M",
-      "sha256": "22923c9784451df3b42f37571060d28912fe07bb02f416dab94d7a58d6cb05ca"
+      "sha256": "ce2beeefa43008aa027cb265b43058769169efbcef76d18a952f31e9bf754016"
     },
     {
-      "path": "internal/telemetry/log_stream_client.go",
-      "status": "M",
-      "sha256": "e85098484c22cf039f30caee8ac61557ad781cea64cedfa8cfb6431ff59dcc5f"
-    },
-    {
-      "path": "internal/telemetry/sse_client.go",
-      "status": "M",
-      "sha256": "06da145a20888250fb527e9e5f48e82478f5e2bde4daec90155070d74673f96a"
-    },
-    {
-      "path": "internal/telemetry/sse_client_test.go",
-      "status": "M",
-      "sha256": "1e673420146d78661c508366bf149f772c718de6ae23bbacab25892be03d3b27"
-    },
-    {
-      "path": "internal/telemetry/sse_follower.go",
+      "path": "tools/internal/verifygate/domain_proof.go",
       "status": "A",
-      "sha256": "0a466c7ea78125c5fd5f684e9c6855d3a490651169483a51393df268dbaced5d"
+      "sha256": "b126896be81894c339562c87b729095b21d30432b6116782495c76e6d26c9c87"
     },
     {
-      "path": "internal/telemetry/sse_follower_test.go",
+      "path": "tools/internal/verifygate/domain_proof_test.go",
       "status": "A",
-      "sha256": "3dfdfa9d310dbdaef70cb1759771a3cfeac2a20f2bfd075a3d23d9ca4ace57bd"
+      "sha256": "5c384bbd9dc12532a01538b9b8c330951d4ab8cee6ffc3100393a75f966e0f97"
     },
     {
-      "path": "tools/check-file-budgets/test-baseline.json",
+      "path": "tools/internal/verifygate/exec.go",
       "status": "M",
-      "sha256": "d32c6228121f3829856d31d9010d1d1593d5d20c18699452f41f1b4bccc800d0"
+      "sha256": "bd6e01dd96f45e0f0a5dd856e8ac6855ab6fd4878601e973d68cdabc15bf9a5b"
+    },
+    {
+      "path": "tools/internal/verifygate/gate.go",
+      "status": "M",
+      "sha256": "ccdc17bb5fb21cbfc0c1971c9f252d1222bd5bbfe91cb0aa6b290b81fad74452"
+    },
+    {
+      "path": "tools/internal/verifygate/parity_review_test.go",
+      "status": "A",
+      "sha256": "6cf1ee5b5682fade6fcb03958c83c5d7405ce2026d73508d19f4569246d6da8d"
+    },
+    {
+      "path": "tools/internal/verifygate/verifygate_regression_test.go",
+      "status": "M",
+      "sha256": "bdce095d509151a50b02b06a99b1c4ae3e4d013a9790f7713ae41fde00230602"
     }
   ],
   "proof_artifacts": [
