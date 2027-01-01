@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "86ea16dc624498e7cff9cc937546f9fe4dedd964",
   "base_tree_sha": "a15b5b73fa3af3d877bacc7ab51dc7f5adf49280",
-  "diff_digest_sha256": "a1ced99fdd8d9a3ce4eafc1faad9d3c6772c3e2f901a3dc50e9e8e8484e447a0",
+  "diff_digest_sha256": "adaa1eff712e2f98c6ed72bf6eb75de564b52ba7f0f4d5be7066133d310500d9",
   "checks": [
     "go-build",
     "go-vet",
@@ -86,7 +86,7 @@
     {
       "path": "internal/streamworker/engine_test.go",
       "status": "A",
-      "sha256": "bd18bce1f1025d1a20a73a6b164f69c3cebc74e895527c9690d729481f01b9ff"
+      "sha256": "45b3fa443eb8b9386f75fc2e112b2372d8d79086dfd0c889bef903ec7c8675a6"
     },
     {
       "path": "internal/streamworker/group.go",
@@ -96,7 +96,7 @@
     {
       "path": "internal/streamworker/test_helpers_test.go",
       "status": "A",
-      "sha256": "890e98157b15b56f88e65c074b3233ee4e22c181b9cbbd13fa2ac4c65511cbaf"
+      "sha256": "63835bf4800de3dfbd2fd0b5c1946e457927e6721075aa3e9b3f8689191892fe"
     }
   ],
   "proof_artifacts": [
