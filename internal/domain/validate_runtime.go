@@ -5,6 +5,44 @@ import (
 	"strings"
 )
 
+// ValidateJobServiceRefs cross-validates service_refs against profile templates.
+func ValidateJobServiceRefs(serviceRefs []string, templates map[string]ServiceTemplate) error {
+	if err := validateServiceRefs(KindJob, serviceRefs); err != nil {
+		return err
+	}
+	portOwner := make(map[int]string)
+	for i, ref := range serviceRefs {
+		tpl, ok := templates[ref]
+		if !ok {
+			return invalid(KindJob, fmt.Sprintf("service_refs[%d]", i), fmt.Sprintf("unknown service template %q", ref))
+		}
+		for _, port := range tpl.Ports {
+			if prev, exists := portOwner[port]; exists {
+				return invalid(KindJob, fmt.Sprintf("service_refs[%d]", i), fmt.Sprintf("loopback port %d collides with service %q", port, prev))
+			}
+			portOwner[port] = ref
+		}
+	}
+	return nil
+}
+
+func validateServiceRefs(kind EntityKind, refs []string) error {
+	if len(refs) > 16 {
+		return invalid(kind, "service_refs", "must select at most 16 services")
+	}
+	seen := make(map[string]struct{}, len(refs))
+	for i, ref := range refs {
+		if !validServiceTemplateName(ref) {
+			return invalid(kind, fmt.Sprintf("service_refs[%d]", i), "must match ^[a-z0-9][a-z0-9._-]{0,62}$")
+		}
+		if _, dup := seen[ref]; dup {
+			return invalid(kind, fmt.Sprintf("service_refs[%d]", i), fmt.Sprintf("duplicate service reference %q", ref))
+		}
+		seen[ref] = struct{}{}
+	}
+	return nil
+}
+
 func (j *Job) Validate() error {
 	const kind = KindJob
 	if err := j.validateKind(kind); err != nil {
@@ -16,29 +54,24 @@ func (j *Job) Validate() error {
 	if j.IsApprovalGate() {
 		return j.validateApprovalGate()
 	}
-	if err := j.validateRefs(); err != nil {
-		return err
-	}
-	return j.validateExecutionFields()
+	return firstErr(j.validateRefs(), j.validateExecutionFields())
 }
 
 func (j *Job) validateExecutionFields() error {
 	const kind = KindJob
-	for _, err := range []error{
+	if err := firstErr(
 		checkNonEmpty(kind, "trust_tier", j.TrustTier), checkPos(kind, "estimated_units", j.EstimatedUnits),
-		checkNonEmpty(kind, "idempotency_key", j.IdempotencyKey),
+		checkNonEmpty(kind, "idempotency_key", j.IdempotencyKey), validateServiceRefs(kind, j.ServiceRefs),
 		validateJobImpactWithDependencies(kind, "impact", j.Impact, j.DependsOn, IsTrustedTier(j.TrustTier)),
 		j.TriggerContext.Validate(kind, "trigger_context"), j.validateJobOutputs(),
-	} {
-		if err != nil {
-			return err
-		}
+	); err != nil {
+		return err
 	}
 	if !j.HandoffMode.Valid() {
 		return invalid(kind, "handoff_mode", fmt.Sprintf("invalid value %q", j.HandoffMode))
 	}
 	if j.ResourcesOverride != nil {
-		if err := checkResources(kind, "resources_override", *j.ResourcesOverride); err != nil {
+		if err := firstErr(checkPos(kind, "estimated_units", j.EstimatedUnits), checkResources(kind, "resources_override", *j.ResourcesOverride)); err != nil {
 			return err
 		}
 	}
@@ -72,29 +105,13 @@ func (j *Job) validateRetryFields(kind EntityKind) error {
 
 func (j *Job) validateRefs() error {
 	const kind = KindJob
-	if err := checkNonEmpty(kind, "tenant_id", j.TenantID); err != nil {
+	if err := firstErr(
+		checkNonEmpty(kind, "tenant_id", j.TenantID), checkRef(kind, "pool_id", j.PoolID, KindPool),
+		checkRef(kind, "source_id", j.SourceID, KindSource), checkRef(kind, "profile_id", j.ProfileID, KindExecutionProfile),
+		checkOptRef(kind, "budget_id", j.BudgetID, KindBudget), checkOptRef(kind, "retry_of_job_id", j.RetryOfJobID, KindJob),
+		checkOptRef(kind, "latest_attempt_id", j.LatestAttemptID, KindAttempt),
+	); err != nil {
 		return err
-	}
-	for _, r := range []struct {
-		field, id string
-		target    EntityKind
-	}{
-		{"pool_id", j.PoolID, KindPool}, {"source_id", j.SourceID, KindSource}, {"profile_id", j.ProfileID, KindExecutionProfile},
-	} {
-		if err := checkRef(kind, r.field, r.id, r.target); err != nil {
-			return err
-		}
-	}
-	for _, r := range []struct {
-		field  string
-		id     *string
-		target EntityKind
-	}{
-		{"budget_id", j.BudgetID, KindBudget}, {"retry_of_job_id", j.RetryOfJobID, KindJob}, {"latest_attempt_id", j.LatestAttemptID, KindAttempt},
-	} {
-		if err := checkOptRef(kind, r.field, r.id, r.target); err != nil {
-			return err
-		}
 	}
 	if j.RetryOfJobID != nil && *j.RetryOfJobID == j.ID {
 		return invalid(kind, "retry_of_job_id", "must not reference the job itself")
@@ -169,11 +186,7 @@ func validateOptionalMeasuredEvidence(kind EntityKind, field string, value *int6
 
 func validateAttemptTerminalEvidence(kind EntityKind, a *Attempt) error {
 	terminal := terminalAttemptState(a.State)
-	if err := firstErr(
-		validateOptionalMeasuredEvidence(kind, "measured_usage", a.MeasuredUsage, false, terminal),
-		validateOptionalMeasuredEvidence(kind, "measured_duration_ms", a.MeasuredDurationMS, true, terminal),
-		validateAttemptOutputs(kind, a, terminal),
-	); err != nil {
+	if err := firstErr(validateOptionalMeasuredEvidence(kind, "measured_usage", a.MeasuredUsage, false, terminal), validateOptionalMeasuredEvidence(kind, "measured_duration_ms", a.MeasuredDurationMS, true, terminal), validateAttemptOutputs(kind, a, terminal)); err != nil {
 		return err
 	}
 	if a.LogComplete != nil && !terminal {
@@ -221,12 +234,7 @@ func terminalAttemptState(state AttemptState) bool {
 
 func (t *DecisionTrace) Validate() error {
 	const kind = KindDecisionTrace
-	if err := firstErr(
-		t.validateKind(kind),
-		checkRef(kind, "job_id", t.JobID, KindJob),
-		checkOptRef(kind, "from_system_id", t.FromSystemID, KindSystem),
-		checkOptRef(kind, "to_system_id", t.ToSystemID, KindSystem),
-	); err != nil {
+	if err := firstErr(t.validateKind(kind), checkRef(kind, "job_id", t.JobID, KindJob), checkOptRef(kind, "from_system_id", t.FromSystemID, KindSystem), checkOptRef(kind, "to_system_id", t.ToSystemID, KindSystem)); err != nil {
 		return err
 	}
 	if t.Candidates == nil {
@@ -244,11 +252,7 @@ func (t *DecisionTrace) Validate() error {
 			return err
 		}
 	}
-	return firstErr(
-		validateTracePolicyMeta(kind, t.PolicyRole, t.PolicyDigest),
-		validateTraceImpact(kind, "impact", t.Impact),
-		validateTraceScheduling(kind, "scheduling", t.Scheduling),
-	)
+	return firstErr(validateTracePolicyMeta(kind, t.PolicyRole, t.PolicyDigest), validateTraceImpact(kind, "impact", t.Impact), validateTraceScheduling(kind, "scheduling", t.Scheduling))
 }
 
 func validateTracePolicyMeta(kind EntityKind, role, digest string) error {
@@ -304,14 +308,11 @@ func (q *TenantQuota) Validate() error {
 
 func (a *Approval) Validate() error {
 	const kind = KindApproval
-	if err := a.validateKind(kind); err != nil {
+	if err := firstErr(a.validateKind(kind), checkNonEmpty(kind, "resource_id", a.ResourceID)); err != nil {
 		return err
 	}
 	if !a.Action.Valid() {
 		return invalid(kind, "action", fmt.Sprintf("invalid value %q", a.Action))
-	}
-	if err := checkNonEmpty(kind, "resource_id", a.ResourceID); err != nil {
-		return err
 	}
 	if a.Action == ApprovalJobGate {
 		if err := checkRef(kind, "resource_id", a.ResourceID, KindJob); err != nil {
@@ -364,13 +365,9 @@ func validExclusiveLeaseKey(key string) bool {
 func (w *WebhookDestination) Validate() error {
 	const kind = KindWebhookDestination
 	return firstErr(
-		w.validateKind(kind),
-		checkURI(kind, "endpoint", w.Endpoint),
-		checkIDSlice(kind, "secret_refs", w.SecretRefs, KindSecretRef),
-		checkStrings(kind, "event_types", w.EventTypes),
-		validateWebhookAuth(kind, w.Auth),
-		validateWebhookHeaders(kind, w.Headers, w.SecretHeaders),
-		validateWebhookConnector(kind, w.Connector),
+		w.validateKind(kind), checkURI(kind, "endpoint", w.Endpoint),
+		checkIDSlice(kind, "secret_refs", w.SecretRefs, KindSecretRef), checkStrings(kind, "event_types", w.EventTypes),
+		validateWebhookAuth(kind, w.Auth), validateWebhookHeaders(kind, w.Headers, w.SecretHeaders), validateWebhookConnector(kind, w.Connector),
 	)
 }
 
@@ -385,11 +382,7 @@ func (e *Event) Validate() error {
 	if e.Shard < int64(EventShardMin) || e.Shard > int64(EventShardMax) {
 		return invalid(kind, "shard", fmt.Sprintf("must be in [%d, %d]", EventShardMin, EventShardMax))
 	}
-	return firstErr(
-		checkOptRef(kind, "from_system_id", e.FromSystemID, KindSystem),
-		checkOptRef(kind, "to_system_id", e.ToSystemID, KindSystem),
-		checkMap(kind, "data", e.Data),
-	)
+	return firstErr(checkOptRef(kind, "from_system_id", e.FromSystemID, KindSystem), checkOptRef(kind, "to_system_id", e.ToSystemID, KindSystem), checkMap(kind, "data", e.Data))
 }
 
 // AttemptCacheTelemetry records per-attempt local and remote build cache outcomes.
@@ -409,12 +402,9 @@ func (t *AttemptCacheTelemetry) Validate(kind EntityKind) error {
 		return nil
 	}
 	return firstErr(
-		checkNonNeg(kind, "cache_telemetry.hits", t.Hits),
-		checkNonNeg(kind, "cache_telemetry.misses", t.Misses),
-		checkNonNeg(kind, "cache_telemetry.remote_hits", t.RemoteHits),
-		checkNonNeg(kind, "cache_telemetry.remote_misses", t.RemoteMisses),
-		checkNonNeg(kind, "cache_telemetry.remote_download_bytes", t.RemoteDownloadBytes),
-		checkNonNeg(kind, "cache_telemetry.remote_upload_bytes", t.RemoteUploadBytes),
+		checkNonNeg(kind, "cache_telemetry.hits", t.Hits), checkNonNeg(kind, "cache_telemetry.misses", t.Misses),
+		checkNonNeg(kind, "cache_telemetry.remote_hits", t.RemoteHits), checkNonNeg(kind, "cache_telemetry.remote_misses", t.RemoteMisses),
+		checkNonNeg(kind, "cache_telemetry.remote_download_bytes", t.RemoteDownloadBytes), checkNonNeg(kind, "cache_telemetry.remote_upload_bytes", t.RemoteUploadBytes),
 		checkNonNeg(kind, "cache_telemetry.remote_latency_ms", t.RemoteLatencyMS),
 	)
 }

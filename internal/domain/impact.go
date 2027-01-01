@@ -385,8 +385,7 @@ func validLowerHexToken(token string, minLength, maxLength int) bool {
 		return false
 	}
 	for i := range len(token) {
-		c := token[i]
-		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+		if (token[i] < '0' || token[i] > '9') && (token[i] < 'a' || token[i] > 'f') {
 			return false
 		}
 	}
