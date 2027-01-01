@@ -3,6 +3,9 @@ package runtime
 import (
 	"context"
 	"encoding/base64"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -290,5 +293,202 @@ func TestAttemptRunner_SelfFenceWipesTmpfsSecrets(t *testing.T) {
 	}
 	if _, err := os.Stat(mat.secretDir); !os.IsNotExist(err) {
 		t.Fatalf("expected tmpfs secret dir %q removed on SelfFence", mat.secretDir)
+	}
+}
+
+func TestNodeClient_IssueAttemptRuntimeSecrets(t *testing.T) {
+	t.Parallel()
+	ts := &testServer{
+		respond: func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if r.URL.Path == "/v1/node/attempts/att_err/credentials" {
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte(`{"type":"about:blank","title":"forbidden","status":403}`))
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"runtime_secrets":[{"secret_ref":"sec_1","name":"API_KEY","value":"s3cr3t","delivery":"env"}]}`))
+		},
+	}
+	srv := httptest.NewServer(ts.handler(t))
+	defer srv.Close()
+	client := newTestClient(t, srv)
+
+	if _, err := client.IssueAttemptRuntimeSecrets(context.Background(), "", 1, []string{"sec_1"}, "env"); err == nil {
+		t.Fatal("expected error for empty attemptID")
+	}
+	if _, err := client.IssueAttemptRuntimeSecrets(context.Background(), "att_1", 0, []string{"sec_1"}, "env"); err == nil {
+		t.Fatal("expected error for invalid fenceToken")
+	}
+	if _, err := client.IssueAttemptRuntimeSecrets(context.Background(), "att_1", 1, nil, "env"); err == nil {
+		t.Fatal("expected error for empty secretRefs")
+	}
+	if _, err := client.IssueAttemptRuntimeSecrets(context.Background(), "att_err", 2, []string{"sec_1"}, "file"); err == nil {
+		t.Fatal("expected error for 403 response")
+	}
+	got, err := client.IssueAttemptRuntimeSecrets(context.Background(), "att_ok", 7, []string{"sec_1"}, " env ")
+	if err != nil {
+		t.Fatalf("IssueAttemptRuntimeSecrets failed: %v", err)
+	}
+	if len(got) != 1 || got[0].Name != "API_KEY" || got[0].Value != "s3cr3t" {
+		t.Fatalf("unexpected runtime secrets: %+v", got)
+	}
+	req := lastRequest(t, ts)
+	if req.Method != http.MethodPost || req.Path != "/v1/node/attempts/att_ok/credentials" || req.Fence != "7" {
+		t.Fatalf("unexpected request: %+v", req)
+	}
+}
+
+func TestRequestedSecretRefsAndResolveErrors(t *testing.T) {
+	t.Parallel()
+	inheritJob := AttemptJob{
+		TrustTier: "trusted",
+		Impact: domain.JobImpact{
+			SourceEvent: &domain.ImpactSourceEvent{
+				Capabilities: &domain.ImpactWorkflowCapabilities{SecretsInherit: true},
+			},
+		},
+	}
+	if _, err := requestedSecretRefs(inheritJob); err == nil {
+		t.Fatal("expected error for secrets_inherit=true")
+	}
+
+	emptyJob := AttemptJob{
+		TrustTier: "trusted",
+		Impact: domain.JobImpact{
+			SourceEvent: &domain.ImpactSourceEvent{
+				Capabilities: &domain.ImpactWorkflowCapabilities{},
+			},
+		},
+	}
+	if refs, err := requestedSecretRefs(emptyJob); err != nil || len(refs) != 0 {
+		t.Fatalf("expected empty refs, got %v err=%v", refs, err)
+	}
+
+	untrustedJob := AttemptJob{
+		TrustTier: "untrusted",
+		Impact: domain.JobImpact{
+			SourceEvent: &domain.ImpactSourceEvent{
+				Capabilities: &domain.ImpactWorkflowCapabilities{SecretReferences: []string{"sec_1"}},
+			},
+		},
+	}
+	if _, err := requestedSecretRefs(untrustedJob); err == nil {
+		t.Fatal("expected error for untrusted tier")
+	}
+
+	trustedJob := AttemptJob{
+		TrustTier: "trusted",
+		Impact: domain.JobImpact{
+			SourceEvent: &domain.ImpactSourceEvent{
+				Capabilities: &domain.ImpactWorkflowCapabilities{SecretReferences: []string{"sec_1"}},
+			},
+		},
+	}
+	pNoBroker := &jobImpactPreparer{plane: &fakeAttemptJobPlane{}}
+	if _, err := pNoBroker.resolveAttemptRuntimeSecrets(context.Background(), Attempt{ID: "att_1", FenceToken: 1}, trustedJob); err == nil {
+		t.Fatal("expected error when plane does not implement AttemptRuntimeSecretPlane")
+	}
+
+	pErr := &jobImpactPreparer{plane: &fakeSecretAttemptPlane{err: errors.New("broker down")}}
+	if _, err := pErr.resolveAttemptRuntimeSecrets(context.Background(), Attempt{ID: "att_1", FenceToken: 1}, trustedJob); err == nil {
+		t.Fatal("expected error when broker returns error")
+	}
+
+	ctx, cancel := context.WithCancelCause(context.Background())
+	cancel(errImpactExecutionTimeout)
+	if _, err := pErr.resolveAttemptRuntimeSecrets(ctx, Attempt{ID: "att_1", FenceToken: 1}, trustedJob); !errors.Is(err, errImpactExecutionTimeout) {
+		t.Fatalf("expected errImpactExecutionTimeout, got %v", err)
+	}
+}
+
+func TestRuntimeSecretValidationAndHelpers(t *testing.T) {
+	t.Parallel()
+	for _, bad := range []string{"", ".", "..", secretLockFileName, "a/b", "a\\b"} {
+		if err := validateSecretFileName(bad); err == nil {
+			t.Fatalf("expected invalid secret file name %q", bad)
+		}
+	}
+	for _, bad := range []string{"1BAD", "PATH", "CHEF_SECRET_DIR", "CHEF_SECRET_FILE_FOO"} {
+		if err := validateSecretEnvName(bad); err == nil {
+			t.Fatalf("expected invalid secret env name %q", bad)
+		}
+	}
+	if got := resolveSecretDelivery("", "FILE"); got != "file" {
+		t.Fatalf("expected fallback to default delivery 'file', got %q", got)
+	}
+	if got := resolveSecretDelivery("", ""); got != "env" {
+		t.Fatalf("expected fallback to 'env', got %q", got)
+	}
+	if got := sanitizeAttemptDirPrefix("!!!"); got != "att" {
+		t.Fatalf("expected 'att' fallback, got %q", got)
+	}
+	if got := sanitizeAttemptDirPrefix(strings.Repeat("a", 40)); len(got) != 24 {
+		t.Fatalf("expected 24-char prefix, got %d", len(got))
+	}
+	if got := collectPreparedSecretValues(nil, "tok"); len(got) != 1 || string(got[0]) != "tok" {
+		t.Fatalf("expected gitToken appended, got %v", got)
+	}
+	var cleaned bool
+	cleanupPartialPrepared(func() error { cleaned = true; return nil }, nil, nil)
+	if !cleaned {
+		t.Fatal("expected cleanupPartialPrepared to invoke secretCleanup")
+	}
+	var captured error
+	cleanupPreparedSecrets(PreparedCommand{
+		SecretValues:  [][]byte{[]byte("val")},
+		SecretCleanup: func() error { return errors.New("boom") },
+	}, func(err error) { captured = err })
+	if captured == nil {
+		t.Fatal("expected onError to be called")
+	}
+	cleanupPreparedSecrets(PreparedCommand{}, nil)
+}
+
+func TestMaterializeRuntimeSecretsEdgeCases(t *testing.T) {
+	t.Parallel()
+	if prep, err := materializeRuntimeSecrets("att_0", t.TempDir(), "env", nil); err != nil || prep.secretDir != "" {
+		t.Fatalf("expected empty prepared secrets, got %+v err=%v", prep, err)
+	}
+	if _, err := materializeRuntimeSecrets("att_1", t.TempDir(), "env", []RuntimeSecret{{SecretRef: "s1", Name: "   "}}); err == nil {
+		t.Fatal("expected error for empty secret name")
+	}
+	if _, err := materializeRuntimeSecrets("att_2", t.TempDir(), "bogus", []RuntimeSecret{{SecretRef: "s1", Name: "FOO", Value: "bar"}}); err == nil {
+		t.Fatal("expected error for unsupported delivery")
+	}
+	if _, err := materializeRuntimeSecrets("att_3", t.TempDir(), "env", []RuntimeSecret{{SecretRef: "s1", Name: "PATH", Value: "bar"}}); err == nil {
+		t.Fatal("expected error for reserved env name")
+	}
+	if _, err := materializeRuntimeSecrets("att_4", t.TempDir(), "file", []RuntimeSecret{{SecretRef: "s1", Name: "../escape", Value: "bar"}}); err == nil {
+		t.Fatal("expected error for invalid file name")
+	}
+	// Two file secrets reuse the same attempt directory; duplicate name fails O_EXCL and cleans up.
+	if _, err := materializeRuntimeSecrets("att_5", t.TempDir(), "file", []RuntimeSecret{
+		{SecretRef: "s1", Name: "dup.txt", Value: "one"},
+		{SecretRef: "s2", Name: "dup.txt", Value: "two"},
+	}); err == nil {
+		t.Fatal("expected error for duplicate secret file name")
+	}
+	// Configured root that is a regular file fails MkdirAll.
+	blocker := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resolveSecretTmpfsRoot(blocker); err == nil {
+		t.Fatal("expected error when tmpfs root is a regular file")
+	}
+	if root, err := resolveSecretTmpfsRoot(""); err != nil || root == "" {
+		t.Fatalf("expected non-empty default tmpfs root, got %q err=%v", root, err)
+	}
+	// zeroAndRemoveSecretDir handles empty string and subdirectories cleanly.
+	if err := zeroAndRemoveSecretDir(""); err != nil {
+		t.Fatalf("expected nil for empty dir, got %v", err)
+	}
+	subDir := filepath.Join(t.TempDir(), "secdir")
+	if err := os.MkdirAll(filepath.Join(subDir, "nested"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := zeroAndRemoveSecretDir(subDir); err != nil {
+		t.Fatalf("zeroAndRemoveSecretDir failed: %v", err)
 	}
 }

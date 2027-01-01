@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "7b99aca82ebddd27da1166c2f5791eb21638fa43",
   "base_tree_sha": "3b1cde0024fb6aa06a9cbeb03916e64fa0bd0967",
-  "diff_digest_sha256": "970001a5460e453b9fc40ab2da71acfdc572cb5922ff083d110cf9be05faecde",
+  "diff_digest_sha256": "48ed57f08c3b68c468d0bea21067cba2325cf2a321c7dbc888911346e00a4917",
   "checks": [
     "verify-gate"
   ],
@@ -181,6 +181,11 @@
       "path": "internal/httpapi/control/transport_gen_test.go",
       "status": "M",
       "sha256": "63f8894ea9b03726cd5b812f5c9396fef1155f0656150a128680e76fa1e13e63"
+    },
+    {
+      "path": "internal/runtime/secrets_test.go",
+      "status": "M",
+      "sha256": "aeca5b7ef7522bbe84bf058f5a1c21ac2b95ce994091245d74d0d6442e833012"
     },
     {
       "path": "packages/orchestra-sdk/contract-lock.json",
