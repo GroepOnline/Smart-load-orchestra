@@ -246,10 +246,7 @@ func (d *Daemon) dispatchOfferStream(intakeCtx, attemptCtx context.Context, wg *
 	maxDelay := d.maxBackoff()
 
 	for drainDoneCtx.Err() == nil && d.fatalError() == nil {
-		connCtx := waitCtx
-		if d.draining.Load() {
-			connCtx = drainDoneCtx
-		}
+		connCtx := offerStreamCtx(waitCtx, drainDoneCtx, d)
 		if connCtx.Err() != nil {
 			return
 		}
@@ -270,20 +267,13 @@ func (d *Daemon) dispatchOfferStream(intakeCtx, attemptCtx context.Context, wg *
 		if receivedFrame {
 			backoff = d.initialBackoff()
 		}
-		if drainDoneCtx.Err() != nil || d.fatalError() != nil {
-			return
-		}
-		if waitCtx.Err() != nil && !d.draining.Load() {
+		if shouldStopOfferStream(waitCtx, drainDoneCtx, d) {
 			return
 		}
 		if connErr != nil {
 			d.logErr("chef-runner: offer channel disconnected: %v\n", connErr)
 		}
-		sleepCtx := waitCtx
-		if d.draining.Load() {
-			sleepCtx = drainDoneCtx
-		}
-		if !waitBackoff(sleepCtx, backoff) {
+		if !waitBackoff(offerStreamCtx(waitCtx, drainDoneCtx, d), backoff) {
 			return
 		}
 		backoff = nextBackoff(backoff, maxDelay)
@@ -318,7 +308,7 @@ func (d *Daemon) pumpOfferConn(
 		switch frame.Type {
 		case "drain":
 			_ = WriteNodeAck(attemptCtx, conn, frame.Sequence, frame.Type, d.initialBackoff())
-			handleDrainFrame(d, attemptCtx, cancelWait, drainCtrl, frame)
+			handleDrainFrame(attemptCtx, d, cancelWait, drainCtrl, frame)
 			if drainDoneCtx.Err() != nil {
 				return receivedFrame, nil
 			}

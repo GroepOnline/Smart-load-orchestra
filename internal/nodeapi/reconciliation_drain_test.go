@@ -185,7 +185,7 @@ func TestReconcileDrainEvictedPreservesUserCancellationPrecedence(t *testing.T) 
 		outcome := domain.OutcomeClassEvicted
 		measured := int64(0)
 		att := Attempt{
-			attemptState: attemptState{cancelRequested: true},
+			cancelRequested: true,
 			ID:              attID,
 			PoolID:          poolID,
 			JobID:           jobID,

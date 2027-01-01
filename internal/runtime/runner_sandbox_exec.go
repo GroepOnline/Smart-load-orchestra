@@ -100,17 +100,7 @@ func runDirectSandbox(
 	done := make(chan commandWaitResult, 1)
 	go func() {
 		code, err := prepared.Sandbox.Execute(runCtx, stdout, stderr)
-		var waitErr error
-		if err != nil {
-			if code != 0 {
-				waitErr = &containerExitError{code: code, err: err}
-			} else {
-				waitErr = err
-			}
-		} else if code != 0 {
-			waitErr = &containerExitError{code: code}
-		}
-		done <- commandWaitResult{err: waitErr, processFinishedAt: clock.Now()}
+		done <- commandWaitResult{err: sandboxWaitErr(code, err), processFinishedAt: clock.Now()}
 	}()
 
 	var waitRes attemptWaitResult
@@ -171,4 +161,17 @@ func runDirectSandbox(
 		executorDigest: prepared.Sandbox.ExecutorDigest,
 	}
 	return r.finishSupervisedExecution(ctx, attemptID, fenceToken, prepared, proc, supervisor, waitRes)
+}
+
+func sandboxWaitErr(code int, err error) error {
+	if err != nil {
+		if code != 0 {
+			return &containerExitError{code: code, err: err}
+		}
+		return err
+	}
+	if code != 0 {
+		return &containerExitError{code: code}
+	}
+	return nil
 }

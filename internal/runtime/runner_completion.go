@@ -113,13 +113,7 @@ func (r *AttemptRunner) flushAndComplete(ctx context.Context, attemptID string, 
 	// has no trustworthy unit evidence and keeps the node API's estimate fallback.
 	completion.MeasuredUsage = measuredWallClockUsage(usageStartedAt, result.processFinishedAt)
 	completion.MeasuredDurationMS = measuredWallClockDurationMS(usageStartedAt, result.processFinishedAt)
-	if result.cancelRequested {
-		completion.OutcomeClass = ptrOutcomeClass(domain.OutcomeClassCancelled)
-	} else if result.evictRequested {
-		completion.OutcomeClass = ptrOutcomeClass(domain.OutcomeClassEvicted)
-	} else if result.timedOut {
-		completion.OutcomeClass = ptrOutcomeClass(domain.OutcomeClassTimedOut)
-	}
+	completion.OutcomeClass = outcomeClassForWaitResult(result)
 	for {
 		if fenceFired(result.fenceEpoch) {
 			return errFlush, errComplete
@@ -153,6 +147,19 @@ func (r *AttemptRunner) flushAndComplete(ctx context.Context, attemptID string, 
 			return errFlush, errComplete
 		case <-timer.C:
 		}
+	}
+}
+
+func outcomeClassForWaitResult(result attemptWaitResult) *string {
+	switch {
+	case result.cancelRequested:
+		return ptrOutcomeClass(domain.OutcomeClassCancelled)
+	case result.evictRequested:
+		return ptrOutcomeClass(domain.OutcomeClassEvicted)
+	case result.timedOut:
+		return ptrOutcomeClass(domain.OutcomeClassTimedOut)
+	default:
+		return nil
 	}
 }
 

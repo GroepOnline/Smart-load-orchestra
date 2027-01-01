@@ -17,19 +17,7 @@ func (s *Store) ReapDrainingSystemLeases(ctx context.Context, poolID, sysID stri
 	if batch < 1 {
 		return nil, ErrBadInput
 	}
-	ctr, err := PoolCtrKey(poolID)
-	if err != nil {
-		return nil, err
-	}
-	leases, err := PoolLeasesKey(poolID)
-	if err != nil {
-		return nil, err
-	}
-	actions, err := PoolBudgetActionsKey(poolID)
-	if err != nil {
-		return nil, err
-	}
-	sysKey, err := PoolSystemKey(poolID, sysID)
+	ctr, leases, actions, sysKey, err := drainReapKeys(poolID, sysID)
 	if err != nil {
 		return nil, err
 	}
@@ -48,10 +36,38 @@ func (s *Store) ReapDrainingSystemLeases(ctx context.Context, poolID, sysID stri
 	if len(candidates) == 0 {
 		return []string{}, nil
 	}
+	keys, args := buildDrainReapScriptArgs(poolID, sysID, s.nowMs(), ctr, leases, actions, sysKey, candidates)
+	if len(keys) == 4 {
+		return []string{}, nil
+	}
+	reply, err := s.pin.Run(ctx, ReapDrainingSystemLeases, keys, args, pin)
+	if err != nil {
+		return nil, translate(err)
+	}
+	return decodeDrainReapReply(reply)
+}
+
+func drainReapKeys(poolID, sysID string) (ctr, leases, actions, sysKey string, err error) {
+	if ctr, err = PoolCtrKey(poolID); err != nil {
+		return "", "", "", "", err
+	}
+	if leases, err = PoolLeasesKey(poolID); err != nil {
+		return "", "", "", "", err
+	}
+	if actions, err = PoolBudgetActionsKey(poolID); err != nil {
+		return "", "", "", "", err
+	}
+	if sysKey, err = PoolSystemKey(poolID, sysID); err != nil {
+		return "", "", "", "", err
+	}
+	return ctr, leases, actions, sysKey, nil
+}
+
+func buildDrainReapScriptArgs(poolID, sysID string, nowMs int64, ctr, leases, actions, sysKey string, candidates []string) ([]string, []any) {
 	keys := make([]string, 0, len(candidates)+4)
 	keys = append(keys, ctr, leases, actions, sysKey)
 	args := make([]any, 0, len(candidates)+2)
-	args = append(args, s.nowMs(), sysID)
+	args = append(args, nowMs, sysID)
 	for _, aid := range candidates {
 		attKey, keyErr := PoolAttemptKey(poolID, aid)
 		if keyErr != nil {
@@ -60,13 +76,10 @@ func (s *Store) ReapDrainingSystemLeases(ctx context.Context, poolID, sysID stri
 		keys = append(keys, attKey)
 		args = append(args, aid)
 	}
-	if len(keys) == 4 {
-		return []string{}, nil
-	}
-	reply, err := s.pin.Run(ctx, ReapDrainingSystemLeases, keys, args, pin)
-	if err != nil {
-		return nil, translate(err)
-	}
+	return keys, args
+}
+
+func decodeDrainReapReply(reply any) ([]string, error) {
 	items, ok := reply.([]any)
 	if !ok {
 		return nil, fmt.Errorf("redisstore: malformed drain reap reply %T", reply)

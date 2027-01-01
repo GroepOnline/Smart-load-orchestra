@@ -57,26 +57,18 @@ type attemptLeaseSupervisor struct {
 func (r *AttemptRunner) startLeaseSupervisor(ctx context.Context, attemptID string, fenceToken int64, hb Heartbeat, fenceEpoch <-chan struct{}) *attemptLeaseSupervisor {
 	loopCtx, loopCancel := context.WithCancel(ctx)
 	s := &attemptLeaseSupervisor{
-		runner:     r,
-		attemptID:  attemptID,
-		fenceToken: fenceToken,
-		hb:         hb,
-		supervisorExternal: supervisorExternal{
-			externalCancel: r.cfg.ExternalCancel,
-			externalEvict:  r.cfg.ExternalEvict,
-		},
-		loopCtx:    loopCtx,
-		loopCancel: loopCancel,
-		supervisorLifecycle: supervisorLifecycle{
-			done: make(chan struct{}),
-		},
-		supervisorSignals: supervisorSignals{
-			leaseLostCh:       make(chan struct{}),
-			cancelRequestedCh: make(chan struct{}),
-			evictSignal: evictSignal{
-				evictRequestedCh: make(chan struct{}),
-			},
-		},
+		runner:            r,
+		attemptID:         attemptID,
+		fenceToken:        fenceToken,
+		hb:                hb,
+		externalCancel:    r.cfg.ExternalCancel,
+		externalEvict:     r.cfg.ExternalEvict,
+		loopCtx:           loopCtx,
+		loopCancel:        loopCancel,
+		done:              make(chan struct{}),
+		leaseLostCh:       make(chan struct{}),
+		cancelRequestedCh: make(chan struct{}),
+		evictRequestedCh:  make(chan struct{}),
 		state: leaseSupervisorState{
 			fenceEpoch: fenceEpoch,
 		},
@@ -85,14 +77,7 @@ func (r *AttemptRunner) startLeaseSupervisor(ctx context.Context, attemptID stri
 	return s
 }
 
-func (s *attemptLeaseSupervisor) run(fenceEpoch <-chan struct{}) {
-	defer close(s.done)
-
-	if fenceFired(fenceEpoch) {
-		s.markLeaseLost(fenceEpoch)
-		return
-	}
-
+func (s *attemptLeaseSupervisor) drainInitialExternalSignals(fenceEpoch <-chan struct{}) (<-chan struct{}, <-chan struct{}) {
 	extCancel := s.externalCancel
 	if extCancel != nil {
 		select {
@@ -111,6 +96,18 @@ func (s *attemptLeaseSupervisor) run(fenceEpoch <-chan struct{}) {
 		default:
 		}
 	}
+	return extCancel, extEvict
+}
+
+func (s *attemptLeaseSupervisor) run(fenceEpoch <-chan struct{}) {
+	defer close(s.done)
+
+	if fenceFired(fenceEpoch) {
+		s.markLeaseLost(fenceEpoch)
+		return
+	}
+
+	extCancel, extEvict := s.drainInitialExternalSignals(fenceEpoch)
 
 	interval := msDuration(s.runner.cfg.Policy.HeartbeatIntervalMs)
 	ticker := newTicker(runnerClock(s.runner), interval)

@@ -140,9 +140,23 @@ func (c *drainController) Stop() {
 	c.mu.Unlock()
 }
 
+func offerStreamCtx(waitCtx, drainDoneCtx context.Context, d *Daemon) context.Context {
+	if d.draining.Load() {
+		return drainDoneCtx
+	}
+	return waitCtx
+}
+
+func shouldStopOfferStream(waitCtx, drainDoneCtx context.Context, d *Daemon) bool {
+	if drainDoneCtx.Err() != nil || d.fatalError() != nil {
+		return true
+	}
+	return waitCtx.Err() != nil && !d.draining.Load()
+}
+
 func handleDrainFrame(
-	d *Daemon,
 	attemptCtx context.Context,
+	d *Daemon,
 	cancelWait context.CancelFunc,
 	drainCtrl *drainController,
 	frame NodeFrame,

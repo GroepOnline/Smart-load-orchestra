@@ -23,15 +23,15 @@ type escalationRecordedCompletion struct {
 }
 
 type escalationPushServer struct {
-	mu           sync.Mutex
-	frames       chan map[string]any
-	dropConn     chan struct{}
-	connCount    atomic.Int32
-	connected    chan int32
-	acks         chan map[string]any
-	claimed      chan string
-	completions  []escalationRecordedCompletion
-	completeCh   chan escalationRecordedCompletion
+	mu          sync.Mutex
+	frames      chan map[string]any
+	dropConn    chan struct{}
+	connCount   atomic.Int32
+	connected   chan int32
+	acks        chan map[string]any
+	claimed     chan string
+	completions []escalationRecordedCompletion
+	completeCh  chan escalationRecordedCompletion
 }
 
 func newEscalationPushServer(t *testing.T) (*escalationPushServer, *httptest.Server) {
@@ -166,6 +166,7 @@ func startEscalationDaemon(t *testing.T, srvURL string, cmd []string) (context.C
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	t.Cleanup(cancel)
 	done := make(chan error, 1)
 	go func() {
 		done <- daemon.Run(ctx, ctx)
