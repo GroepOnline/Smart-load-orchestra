@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "0fa82ba390801f3c9a4cc86df662e013ae8a1293",
-  "base_tree_sha": "870cb03b0e09c51b28e3eff8e1f14e3bf4d39f1a",
-  "diff_digest_sha256": "b1f337330ee3149f3bc8f57b2daa24ad87dd9336e827c21eb2d67e2f27edbd58",
+  "base_sha": "12b46e9f27c81ee436c279e4d2cc84bc4a5874e3",
+  "base_tree_sha": "08d455ed78a2ad1fd047d2dd14d67695aefbd147",
+  "diff_digest_sha256": "db4f58ca2d5087495a515b5d665cdd261e870306f1c831f2e69dcb4460833aeb",
   "checks": [
     "verify-gate"
   ],
@@ -60,7 +60,7 @@
     {
       "path": "cmd/chef-server/config.go",
       "status": "M",
-      "sha256": "bb128e8bd7a0525d5356576a646d8f2438dec026c7ed25e1ab6d38ebf21af61f"
+      "sha256": "4cd6ee29b7898d30fdb9f97083db01b65ab9a2591045d75bdb00b44810d95c7e"
     },
     {
       "path": "go.mod",
@@ -70,12 +70,12 @@
     {
       "path": "internal/control/central_config.go",
       "status": "A",
-      "sha256": "ce85297910c2872d56453e696c4c2b486d0a0b231c5150cc17ba388b8fe61c75"
+      "sha256": "33c8fc8b250b163587a404f5088a376306e129ef0ae185a51ff912432aefd426"
     },
     {
       "path": "internal/control/central_config_test.go",
       "status": "A",
-      "sha256": "34180287aac01d23466a8450a26c8f2f0f57eda5a83305190bb20f4279f2ca6c"
+      "sha256": "9f30cb889a2d35117358d96fd4f89936b442ef5c0a64e98043f9b60556c15fb0"
     },
     {
       "path": "internal/control/config.go",

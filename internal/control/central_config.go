@@ -282,3 +282,64 @@ func assignString(values map[string]any, key string, dst *string) {
 		*dst = strings.TrimSpace(s)
 	}
 }
+
+// PolicyPatchTargets holds pointers to numeric policy fields updated by a patch.
+type PolicyPatchTargets struct {
+	HeartbeatIntervalMS *int64
+	AcceptTTLMS         *int64
+	RunningLeaseTTLMS   *int64
+	ReaperIntervalMS    *int64
+	FailoverBudgetMS    *int64
+	SelfFenceMarginMS   *int64
+	NodeJWTMaxTTLSec    *int64
+}
+
+// ResolveCentralConfigPatchFromEnv parses central-config bindings from getenv
+// and resolves the active policy patch when enabled.
+func ResolveCentralConfigPatchFromEnv(
+	ctx context.Context,
+	getenv func(string) string,
+) (CentralConfigPolicyPatch, bool, error) {
+	bindings, err := ParseCentralConfigBindings(getenv)
+	if err != nil {
+		return CentralConfigPolicyPatch{}, false, err
+	}
+	if !bindings.Enabled {
+		return CentralConfigPolicyPatch{}, false, nil
+	}
+	syncer, err := NewCentralConfigSync(bindings, nil)
+	if err != nil {
+		return CentralConfigPolicyPatch{}, false, err
+	}
+	patch, err := syncer.ResolvePatch(ctx)
+	if err != nil {
+		return CentralConfigPolicyPatch{}, false, err
+	}
+	return patch, true, nil
+}
+
+// Apply writes positive numeric policy overrides into targets and rejects
+// negative values.
+func (p CentralConfigPolicyPatch) Apply(targets PolicyPatchTargets) error {
+	for _, field := range []struct {
+		name  string
+		value int64
+		dst   *int64
+	}{
+		{"heartbeat_interval_ms", p.HeartbeatIntervalMS, targets.HeartbeatIntervalMS},
+		{"accept_ttl_ms", p.AcceptTTLMS, targets.AcceptTTLMS},
+		{"running_lease_ttl_ms", p.RunningLeaseTTLMS, targets.RunningLeaseTTLMS},
+		{"reaper_interval_ms", p.ReaperIntervalMS, targets.ReaperIntervalMS},
+		{"failover_budget_ms", p.FailoverBudgetMS, targets.FailoverBudgetMS},
+		{"self_fence_margin_ms", p.SelfFenceMarginMS, targets.SelfFenceMarginMS},
+		{"node_jwt_max_ttl_sec", p.NodeJWTMaxTTLSec, targets.NodeJWTMaxTTLSec},
+	} {
+		if field.value < 0 {
+			return fmt.Errorf("central config %s must be positive, got %d", field.name, field.value)
+		}
+		if field.value > 0 && field.dst != nil {
+			*field.dst = field.value
+		}
+	}
+	return nil
+}

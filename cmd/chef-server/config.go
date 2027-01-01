@@ -188,46 +188,23 @@ func validateOfflineLimit(limit offlineLimit, wantUnit string, maxValue int64, s
 }
 
 func applyOfflineContractCentralConfig(ctx context.Context, policy *offlineContract) error {
-	bindings, err := control.ParseCentralConfigBindings(os.Getenv)
-	if err != nil {
-		return err
-	}
-	if !bindings.Enabled {
-		return nil
-	}
-	syncer, err := control.NewCentralConfigSync(bindings, nil)
-	if err != nil {
-		return err
-	}
-	patch, err := syncer.ResolvePatch(ctx)
-	if err != nil {
+	patch, ok, err := control.ResolveCentralConfigPatchFromEnv(ctx, os.Getenv)
+	if err != nil || !ok {
 		return err
 	}
 	return applyCentralConfigPatch(policy, patch)
 }
 
 func applyCentralConfigPatch(policy *offlineContract, patch control.CentralConfigPolicyPatch) error {
-	for _, field := range []struct {
-		name  string
-		value int64
-		dst   *int64
-	}{
-		{"heartbeat_interval_ms", patch.HeartbeatIntervalMS, &policy.HeartbeatIntervalMS},
-		{"accept_ttl_ms", patch.AcceptTTLMS, &policy.AcceptTTLMS},
-		{"running_lease_ttl_ms", patch.RunningLeaseTTLMS, &policy.RunningLeaseTTLMS},
-		{"reaper_interval_ms", patch.ReaperIntervalMS, &policy.ReaperIntervalMS},
-		{"failover_budget_ms", patch.FailoverBudgetMS, &policy.FailoverBudgetMS},
-		{"self_fence_margin_ms", patch.SelfFenceMarginMS, &policy.SelfFenceMarginMS},
-		{"node_jwt_max_ttl_sec", patch.NodeJWTMaxTTLSec, &policy.NodeJWTMaxTTLSec},
-	} {
-		if field.value < 0 {
-			return fmt.Errorf("central config %s must be positive, got %d", field.name, field.value)
-		}
-		if field.value > 0 {
-			*field.dst = field.value
-		}
-	}
-	return nil
+	return patch.Apply(control.PolicyPatchTargets{
+		HeartbeatIntervalMS: &policy.HeartbeatIntervalMS,
+		AcceptTTLMS:         &policy.AcceptTTLMS,
+		RunningLeaseTTLMS:   &policy.RunningLeaseTTLMS,
+		ReaperIntervalMS:    &policy.ReaperIntervalMS,
+		FailoverBudgetMS:    &policy.FailoverBudgetMS,
+		SelfFenceMarginMS:   &policy.SelfFenceMarginMS,
+		NodeJWTMaxTTLSec:    &policy.NodeJWTMaxTTLSec,
+	})
 }
 
 func applyOfflineContractEnv(policy *offlineContract) error {

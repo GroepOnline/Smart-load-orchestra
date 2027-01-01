@@ -329,3 +329,39 @@ func TestCentralConfigSyncHandleWebhookFailsWhenRefreshStaysStale(t *testing.T) 
 		t.Fatalf("expected webhook refresh to succeed after recovery, got refreshed=%v err=%v", refreshed, err)
 	}
 }
+
+func TestResolveCentralConfigPatchFromEnvAndApply(t *testing.T) {
+	t.Parallel()
+
+	// Disabled when env is empty.
+	_, ok, err := ResolveCentralConfigPatchFromEnv(context.Background(), func(string) string { return "" })
+	if err != nil || ok {
+		t.Fatalf("expected disabled with empty env, got ok=%v err=%v", ok, err)
+	}
+
+	// Partial bindings fail closed.
+	_, _, err = ResolveCentralConfigPatchFromEnv(context.Background(), func(k string) string {
+		if k == "CHEF_CENTRAL_CONFIG_URL" {
+			return "https://status.chefgroep.online"
+		}
+		return ""
+	})
+	if err == nil {
+		t.Fatal("expected error for partial env bindings")
+	}
+
+	// Apply positive values and reject negative values.
+	var hb, lease int64 = 1000, 2000
+	err = (CentralConfigPolicyPatch{HeartbeatIntervalMS: 5000}).Apply(PolicyPatchTargets{
+		HeartbeatIntervalMS: &hb,
+		RunningLeaseTTLMS:   &lease,
+	})
+	if err != nil || hb != 5000 || lease != 2000 {
+		t.Fatalf("unexpected Apply result: hb=%d lease=%d err=%v", hb, lease, err)
+	}
+	if err := (CentralConfigPolicyPatch{RunningLeaseTTLMS: -1}).Apply(PolicyPatchTargets{
+		RunningLeaseTTLMS: &lease,
+	}); err == nil {
+		t.Fatal("expected error for negative patch field")
+	}
+}
