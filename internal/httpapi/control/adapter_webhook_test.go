@@ -13,16 +13,24 @@ import (
 )
 
 type stubWebhookTestService struct {
-	lastOpts controlsvc.MutateOptions
-	lastID   string
-	result   controlsvc.WebhookProbeResult
-	err      error
+	lastOpts      controlsvc.MutateOptions
+	lastID        string
+	lastPreview   controlsvc.WebhookPreviewInput
+	result        controlsvc.WebhookProbeResult
+	previewResult controlsvc.WebhookPreviewResult
+	err           error
 }
 
 func (s *stubWebhookTestService) TestWebhookDestination(_ context.Context, opts controlsvc.MutateOptions, id string) (controlsvc.WebhookProbeResult, error) {
 	s.lastOpts = opts
 	s.lastID = id
 	return s.result, s.err
+}
+
+func (s *stubWebhookTestService) PreviewWebhookDestination(_ context.Context, id string, input controlsvc.WebhookPreviewInput) (controlsvc.WebhookPreviewResult, error) {
+	s.lastID = id
+	s.lastPreview = input
+	return s.previewResult, s.err
 }
 
 func TestWebhookTestTransportAdapter(t *testing.T) {
@@ -143,4 +151,44 @@ func TestWebhookTestEndpointScopeAndHeaderContract(t *testing.T) {
 			t.Fatalf("unexpected problem code: %v", prob.Code)
 		}
 	})
+}
+
+func TestWebhookPreviewTransportAdapter(t *testing.T) {
+	t.Parallel()
+	svc := &stubWebhookTestService{
+		previewResult: controlsvc.WebhookPreviewResult{
+			WebhookID:        "sub_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+			Endpoint:         "https://hooks.example.test/linear",
+			ConnectorKind:    "linear",
+			EventID:          "evt_1",
+			EventType:        "job.failed",
+			EventTypeMatched: true,
+			Variables:        map[string]string{"event.id": "evt_1"},
+			RenderedPayload:  map[string]any{"connector": "linear", "dedupe_key": "job:1"},
+		},
+	}
+	tr := NewWebhookTestTransport(svc)
+	evID := "evt_1"
+	evType := "job.failed"
+	resp, err := tr.PreviewWebhookDestination(context.Background(), PreviewWebhookDestinationRequestObject{
+		Id:   "sub_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+		Body: &PreviewWebhookDestinationJSONRequestBody{EventId: &evID, EventType: &evType},
+	})
+	if err != nil {
+		t.Fatalf("PreviewWebhookDestination: %v", err)
+	}
+	rec := httptest.NewRecorder()
+	if err := resp.VisitPreviewWebhookDestinationResponse(rec); err != nil {
+		t.Fatalf("visit: %v", err)
+	}
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d; want 200", rec.Code)
+	}
+	var got WebhookPreviewResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if got.ConnectorKind != "linear" || !got.EventTypeMatched || got.WebhookId != "sub_01ARZ3NDEKTSV4RRFFQ69G5FAV" {
+		t.Fatalf("unexpected preview response: %+v", got)
+	}
 }

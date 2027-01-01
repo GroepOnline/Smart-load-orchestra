@@ -201,6 +201,9 @@ func (f strictFixture) ListEventTrigger(_ context.Context, _ ListEventTriggerReq
 func (f strictFixture) CreateEventTrigger(_ context.Context, _ CreateEventTriggerRequestObject) (CreateEventTriggerResponseObject, error) {
 	return nil, f.err
 }
+func (f strictFixture) EvaluateEventTriggers(_ context.Context, _ EvaluateEventTriggersRequestObject) (EvaluateEventTriggersResponseObject, error) {
+	return nil, f.err
+}
 func (f strictFixture) DeleteEventTrigger(_ context.Context, _ DeleteEventTriggerRequestObject) (DeleteEventTriggerResponseObject, error) {
 	return nil, f.err
 }
@@ -325,6 +328,9 @@ func (f strictFixture) GetWebhookDestination(_ context.Context, _ GetWebhookDest
 	return nil, f.err
 }
 func (f strictFixture) PutWebhookDestination(_ context.Context, _ PutWebhookDestinationRequestObject) (PutWebhookDestinationResponseObject, error) {
+	return nil, f.err
+}
+func (f strictFixture) PreviewWebhookDestination(_ context.Context, _ PreviewWebhookDestinationRequestObject) (PreviewWebhookDestinationResponseObject, error) {
 	return nil, f.err
 }
 func (f strictFixture) TestWebhookDestination(_ context.Context, _ TestWebhookDestinationRequestObject) (TestWebhookDestinationResponseObject, error) {
@@ -1281,6 +1287,36 @@ func TestStrictTransportResponses(t *testing.T) {
 		{"POST", "/v1/control/event-triggers", "CreateEventTrigger", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return CreateEventTriggerdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"POST", "/v1/control/event-triggers/evaluate", "EvaluateEventTriggers", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return EvaluateEventTriggers200JSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/event-triggers/evaluate", "EvaluateEventTriggers", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return EvaluateEventTriggers400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/event-triggers/evaluate", "EvaluateEventTriggers", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return EvaluateEventTriggers401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/event-triggers/evaluate", "EvaluateEventTriggers", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return EvaluateEventTriggers403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/event-triggers/evaluate", "EvaluateEventTriggers", 422, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return EvaluateEventTriggers422ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/event-triggers/evaluate", "EvaluateEventTriggers", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return EvaluateEventTriggersdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
 			}
 		}},
 		{"DELETE", "/v1/control/event-triggers/m0", "DeleteEventTrigger", 204, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
@@ -5583,6 +5619,41 @@ func TestStrictTransportResponses(t *testing.T) {
 				return PutWebhookDestinationdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
 			}
 		}},
+		{"POST", "/v1/control/webhooks/out/m0/preview", "PreviewWebhookDestination", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PreviewWebhookDestination200JSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/webhooks/out/m0/preview", "PreviewWebhookDestination", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PreviewWebhookDestination400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/webhooks/out/m0/preview", "PreviewWebhookDestination", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PreviewWebhookDestination401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/webhooks/out/m0/preview", "PreviewWebhookDestination", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PreviewWebhookDestination403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/webhooks/out/m0/preview", "PreviewWebhookDestination", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PreviewWebhookDestination404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/webhooks/out/m0/preview", "PreviewWebhookDestination", 422, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PreviewWebhookDestination422ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/webhooks/out/m0/preview", "PreviewWebhookDestination", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PreviewWebhookDestinationdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
 		{"POST", "/v1/control/webhooks/out/m0/test", "TestWebhookDestination", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return TestWebhookDestination200JSONResponse{}, nil
@@ -5827,6 +5898,7 @@ func TestStrictTransportRejectsInvalidRequests(t *testing.T) {
 		{"CreateEventTrigger/malformed_json", "POST", "/v1/control/event-triggers", "{", "", ""},
 		{"CreateEventTrigger/duplicate_Idempotency-Key", "POST", "/v1/control/event-triggers", "{}", "Idempotency-Key", ""},
 		{"CreateEventTrigger/missing_Idempotency-Key", "POST", "/v1/control/event-triggers", "{}", "", "Idempotency-Key"},
+		{"EvaluateEventTriggers/malformed_json", "POST", "/v1/control/event-triggers/evaluate", "{", "", ""},
 		{"DeleteEventTrigger/duplicate_If-Match", "DELETE", "/v1/control/event-triggers/m0", "{}", "If-Match", ""},
 		{"DeleteEventTrigger/missing_If-Match", "DELETE", "/v1/control/event-triggers/m0", "{}", "", "If-Match"},
 		{"PutEventTrigger/malformed_json", "PUT", "/v1/control/event-triggers/m0", "{", "", ""},
@@ -5911,6 +5983,7 @@ func TestStrictTransportRejectsInvalidRequests(t *testing.T) {
 		{"PutWebhookDestination/malformed_json", "PUT", "/v1/control/webhooks/out/m0", "{", "", ""},
 		{"PutWebhookDestination/duplicate_If-Match", "PUT", "/v1/control/webhooks/out/m0", "{}", "If-Match", ""},
 		{"PutWebhookDestination/missing_If-Match", "PUT", "/v1/control/webhooks/out/m0", "{}", "", "If-Match"},
+		{"PreviewWebhookDestination/malformed_json", "POST", "/v1/control/webhooks/out/m0/preview", "{", "", ""},
 		{"TestWebhookDestination/duplicate_Idempotency-Key", "POST", "/v1/control/webhooks/out/m0/test", "{}", "Idempotency-Key", ""},
 		{"TestWebhookDestination/missing_Idempotency-Key", "POST", "/v1/control/webhooks/out/m0/test", "{}", "", "Idempotency-Key"},
 		{"PauseSystem/malformed_json", "POST", "/v1/control/systems/m0/pause", "{", "", ""},
@@ -6344,6 +6417,66 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if !EventTriggerWorkflowTemplateStepsKindWorkload.Valid() {
 		t.Errorf("EventTriggerWorkflowTemplateStepsKindWorkload should be valid")
+	}
+	if EventTriggerCandidateSummaryKind("m0-invalid").Valid() {
+		t.Errorf("invalid EventTriggerCandidateSummaryKind should be rejected")
+	}
+	if !EventTriggerCandidateSummaryKindJob.Valid() {
+		t.Errorf("EventTriggerCandidateSummaryKindJob should be valid")
+	}
+	if !EventTriggerCandidateSummaryKindWorkflow.Valid() {
+		t.Errorf("EventTriggerCandidateSummaryKindWorkflow should be valid")
+	}
+	if EventTriggerEvaluateDecisionEventSource("m0-invalid").Valid() {
+		t.Errorf("invalid EventTriggerEvaluateDecisionEventSource should be rejected")
+	}
+	if !EventTriggerEvaluateDecisionEventSourceInternalEvent.Valid() {
+		t.Errorf("EventTriggerEvaluateDecisionEventSourceInternalEvent should be valid")
+	}
+	if !EventTriggerEvaluateDecisionEventSourceWebhook.Valid() {
+		t.Errorf("EventTriggerEvaluateDecisionEventSourceWebhook should be valid")
+	}
+	if EventTriggerEvaluateDecisionSkipReason("m0-invalid").Valid() {
+		t.Errorf("invalid EventTriggerEvaluateDecisionSkipReason should be rejected")
+	}
+	if !Constraint.Valid() {
+		t.Errorf("Constraint should be valid")
+	}
+	if !Disabled.Valid() {
+		t.Errorf("Disabled should be valid")
+	}
+	if !EventType.Valid() {
+		t.Errorf("EventType should be valid")
+	}
+	if !Filter.Valid() {
+		t.Errorf("Filter should be valid")
+	}
+	if !HopDepth.Valid() {
+		t.Errorf("HopDepth should be valid")
+	}
+	if !Provenance.Valid() {
+		t.Errorf("Provenance should be valid")
+	}
+	if !Tenant.Valid() {
+		t.Errorf("Tenant should be valid")
+	}
+	if EventTriggerEvaluateRequestProvenance("m0-invalid").Valid() {
+		t.Errorf("invalid EventTriggerEvaluateRequestProvenance should be rejected")
+	}
+	if !EventTriggerEvaluateRequestProvenanceInternal.Valid() {
+		t.Errorf("EventTriggerEvaluateRequestProvenanceInternal should be valid")
+	}
+	if !EventTriggerEvaluateRequestProvenanceWebhook.Valid() {
+		t.Errorf("EventTriggerEvaluateRequestProvenanceWebhook should be valid")
+	}
+	if EventTriggerEvaluateResponseProvenance("m0-invalid").Valid() {
+		t.Errorf("invalid EventTriggerEvaluateResponseProvenance should be rejected")
+	}
+	if !EventTriggerEvaluateResponseProvenanceInternal.Valid() {
+		t.Errorf("EventTriggerEvaluateResponseProvenanceInternal should be valid")
+	}
+	if !EventTriggerEvaluateResponseProvenanceWebhook.Valid() {
+		t.Errorf("EventTriggerEvaluateResponseProvenanceWebhook should be valid")
 	}
 	if ExclusiveLeaseSchemaVersion("m0-invalid").Valid() {
 		t.Errorf("invalid ExclusiveLeaseSchemaVersion should be rejected")
@@ -7182,20 +7315,32 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if WebhookDestinationConnectorKind("m0-invalid").Valid() {
 		t.Errorf("invalid WebhookDestinationConnectorKind should be rejected")
 	}
-	if !Composio.Valid() {
-		t.Errorf("Composio should be valid")
+	if !WebhookDestinationConnectorKindComposio.Valid() {
+		t.Errorf("WebhookDestinationConnectorKindComposio should be valid")
 	}
-	if !Generic.Valid() {
-		t.Errorf("Generic should be valid")
+	if !WebhookDestinationConnectorKindGeneric.Valid() {
+		t.Errorf("WebhookDestinationConnectorKindGeneric should be valid")
 	}
-	if !Linear.Valid() {
-		t.Errorf("Linear should be valid")
+	if !WebhookDestinationConnectorKindLinear.Valid() {
+		t.Errorf("WebhookDestinationConnectorKindLinear should be valid")
 	}
 	if WebhookDestinationSchemaVersion("m0-invalid").Valid() {
 		t.Errorf("invalid WebhookDestinationSchemaVersion should be rejected")
 	}
 	if !WebhookDestinationSchemaVersionN10.Valid() {
 		t.Errorf("WebhookDestinationSchemaVersionN10 should be valid")
+	}
+	if WebhookPreviewResponseConnectorKind("m0-invalid").Valid() {
+		t.Errorf("invalid WebhookPreviewResponseConnectorKind should be rejected")
+	}
+	if !WebhookPreviewResponseConnectorKindComposio.Valid() {
+		t.Errorf("WebhookPreviewResponseConnectorKindComposio should be valid")
+	}
+	if !WebhookPreviewResponseConnectorKindGeneric.Valid() {
+		t.Errorf("WebhookPreviewResponseConnectorKindGeneric should be valid")
+	}
+	if !WebhookPreviewResponseConnectorKindLinear.Valid() {
+		t.Errorf("WebhookPreviewResponseConnectorKindLinear should be valid")
 	}
 	if WebhookTestResultEventType("m0-invalid").Valid() {
 		t.Errorf("invalid WebhookTestResultEventType should be rejected")

@@ -880,11 +880,11 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if EventProvenance("m0-invalid").Valid() {
 		t.Errorf("invalid EventProvenance should be rejected")
 	}
-	if !Internal.Valid() {
-		t.Errorf("Internal should be valid")
+	if !EventProvenanceInternal.Valid() {
+		t.Errorf("EventProvenanceInternal should be valid")
 	}
-	if !Webhook.Valid() {
-		t.Errorf("Webhook should be valid")
+	if !EventProvenanceWebhook.Valid() {
+		t.Errorf("EventProvenanceWebhook should be valid")
 	}
 	if EventSchemaVersion("m0-invalid").Valid() {
 		t.Errorf("invalid EventSchemaVersion should be rejected")
@@ -1087,6 +1087,15 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !RuntimeAttemptStateSucceeded.Valid() {
 		t.Errorf("RuntimeAttemptStateSucceeded should be valid")
 	}
+	if ListEventsParamsProvenance("m0-invalid").Valid() {
+		t.Errorf("invalid ListEventsParamsProvenance should be rejected")
+	}
+	if !ListEventsParamsProvenanceInternal.Valid() {
+		t.Errorf("ListEventsParamsProvenanceInternal should be valid")
+	}
+	if !ListEventsParamsProvenanceWebhook.Valid() {
+		t.Errorf("ListEventsParamsProvenanceWebhook should be valid")
+	}
 	if ListEventsParamsOrder("m0-invalid").Valid() {
 		t.Errorf("invalid ListEventsParamsOrder should be rejected")
 	}
@@ -1095,5 +1104,14 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if !Seq.Valid() {
 		t.Errorf("Seq should be valid")
+	}
+	if StreamEventsParamsProvenance("m0-invalid").Valid() {
+		t.Errorf("invalid StreamEventsParamsProvenance should be rejected")
+	}
+	if !StreamEventsParamsProvenanceInternal.Valid() {
+		t.Errorf("StreamEventsParamsProvenanceInternal should be valid")
+	}
+	if !StreamEventsParamsProvenanceWebhook.Valid() {
+		t.Errorf("StreamEventsParamsProvenanceWebhook should be valid")
 	}
 }

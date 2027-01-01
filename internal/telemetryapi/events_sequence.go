@@ -86,7 +86,7 @@ func collectSequenceEventBatch(
 		if err := convert(ent.Payload, &ev); err != nil {
 			return nil, 0, false, err
 		}
-		if !eventMatchesFilter(ev, f.eventType, f.jobID) {
+		if !eventMatchesFilter(ev, f.eventType, f.jobID, f.provenance) {
 			watermarkSeq = seq
 			continue
 		}

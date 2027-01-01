@@ -48,10 +48,11 @@ func compareEventIDs(a, b string) int {
 }
 
 type rawEvent struct {
-	ID    string
-	Type  string
-	JobID string
-	Raw   []byte
+	ID         string
+	Type       string
+	Provenance string
+	JobID      string
+	Raw        []byte
 }
 
 type rawEventPage struct {
@@ -61,9 +62,10 @@ type rawEventPage struct {
 
 func parseRawEventMeta(raw json.RawMessage) (rawEvent, error) {
 	var meta struct {
-		ID   string `json:"id"`
-		Type string `json:"type"`
-		Data struct {
+		ID         string `json:"id"`
+		Type       string `json:"type"`
+		Provenance string `json:"provenance"`
+		Data       struct {
 			JobID any `json:"job_id"`
 		} `json:"data"`
 	}
@@ -71,7 +73,7 @@ func parseRawEventMeta(raw json.RawMessage) (rawEvent, error) {
 		return rawEvent{}, fmt.Errorf("telemetryapi: decode event metadata: %w", err)
 	}
 	jobID, _ := meta.Data.JobID.(string)
-	return rawEvent{ID: meta.ID, Type: meta.Type, JobID: jobID, Raw: raw}, nil
+	return rawEvent{ID: meta.ID, Type: meta.Type, Provenance: meta.Provenance, JobID: jobID, Raw: raw}, nil
 }
 
 func (s *Service) scanRawEvents(ctx context.Context, cursor string) (rawEventPage, error) {
@@ -95,13 +97,15 @@ func (s *Service) scanRawEvents(ctx context.Context, cursor string) (rawEventPag
 // index with one batch per call; otherwise it falls back to a bounded
 // sequential scan of the canonical index, mirroring listFilteredEvents.
 func (s *Service) scanFilteredRawEvents(ctx context.Context, cursor string, f validatedEventFilter) (rawEventPage, error) {
-	if reader, ok := s.deps.Entities.(eventIndexReader); ok {
-		ready, err := reader.EventSecondaryIndexBackfillCompleted(ctx)
-		if err != nil {
-			return rawEventPage{}, translateError(err)
-		}
-		if ready {
-			return s.scanFilteredRawEventsIndexed(ctx, reader, cursor, f)
+	if f.eventType != "" || f.jobID != "" {
+		if reader, ok := s.deps.Entities.(eventIndexReader); ok {
+			ready, err := reader.EventSecondaryIndexBackfillCompleted(ctx)
+			if err != nil {
+				return rawEventPage{}, translateError(err)
+			}
+			if ready {
+				return s.scanFilteredRawEventsIndexed(ctx, reader, cursor, f)
+			}
 		}
 	}
 	return s.scanFilteredRawEventsScan(ctx, cursor, f)
@@ -122,7 +126,10 @@ func matchesValidatedEventFilter(ev rawEvent, f validatedEventFilter) bool {
 	if f.eventType != "" && ev.Type != f.eventType {
 		return false
 	}
-	return f.jobID == "" || ev.JobID == f.jobID
+	if f.jobID != "" && ev.JobID != f.jobID {
+		return false
+	}
+	return f.provenance == "" || ev.Provenance == f.provenance
 }
 
 func (s *Service) scanFilteredRawEventsIndexed(ctx context.Context, reader eventIndexReader, cursor string, f validatedEventFilter) (rawEventPage, error) {
@@ -182,10 +189,7 @@ func (s *Service) scanFilteredRawEventsScan(ctx context.Context, cursor string, 
 			if ev.ID != "" {
 				watermark = ev.ID
 			}
-			if f.eventType != "" && ev.Type != f.eventType {
-				continue
-			}
-			if f.jobID != "" && ev.JobID != f.jobID {
+			if !matchesValidatedEventFilter(ev, f) {
 				continue
 			}
 			items = append(items, ev)
@@ -203,10 +207,11 @@ func (s *Service) scanFilteredRawEventsScan(ctx context.Context, cursor string, 
 }
 
 type sseStreamFilter struct {
-	eventType string
-	jobID     string
-	hasLimit  bool
-	remaining int
+	eventType  string
+	jobID      string
+	provenance string
+	hasLimit   bool
+	remaining  int
 }
 
 func newSSEStreamFilter(params telemetryhttp.StreamEventsParams) sseStreamFilter {
@@ -216,6 +221,9 @@ func newSSEStreamFilter(params telemetryhttp.StreamEventsParams) sseStreamFilter
 	}
 	if params.JobId != nil {
 		f.jobID = strings.TrimSpace(*params.JobId)
+	}
+	if params.Provenance != nil {
+		f.provenance = strings.TrimSpace(string(*params.Provenance))
 	}
 	if params.Limit != nil {
 		f.hasLimit = true
@@ -228,7 +236,10 @@ func (f *sseStreamFilter) matches(ev rawEvent) bool {
 	if f.eventType != "" && ev.Type != f.eventType {
 		return false
 	}
-	return f.jobID == "" || ev.JobID == f.jobID
+	if f.jobID != "" && ev.JobID != f.jobID {
+		return false
+	}
+	return f.provenance == "" || ev.Provenance == f.provenance
 }
 
 func (f *sseStreamFilter) done() bool {
