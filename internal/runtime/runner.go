@@ -400,17 +400,7 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (exitCode int
 		exitCode, completed, runErr = runDirectSandbox(ctx, runCtx, r, cancel, attemptID, att.FenceToken, prepared, supervisor, timeout, timeoutDeadline)
 		return exitCode, runErr
 	}
-	if prepared.Sandbox == nil && !isHostModeIsolationClass(att.IsolationClass) {
-		return r.handlePreStartFailure(
-			ctx,
-			attemptID,
-			att.FenceToken,
-			supervisor,
-			fmt.Errorf("%w: %q (refusing unsandboxed host execution)", ErrUnsupportedIsolationClass, att.IsolationClass),
-			prepared.WallClockUsageStartedAt,
-		)
-	}
-	process, err := r.newPreparedProcess(runCtx, prepared)
+	process, err := newValidatedPreparedProcess(runCtx, r, att.IsolationClass, prepared)
 	if err != nil {
 		return r.handlePreStartFailure(ctx, attemptID, att.FenceToken, supervisor, err, prepared.WallClockUsageStartedAt)
 	}
@@ -430,4 +420,11 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (exitCode int
 	})
 	exitCode, completed, runErr = r.finishSupervisedExecution(ctx, attemptID, att.FenceToken, prepared, process, supervisor, result)
 	return exitCode, runErr
+}
+
+func newValidatedPreparedProcess(ctx context.Context, r *AttemptRunner, isolationClass string, prepared PreparedCommand) (*preparedProcess, error) {
+	if prepared.Sandbox == nil && !isHostModeIsolationClass(isolationClass) {
+		return nil, fmt.Errorf("%w: %q (refusing unsandboxed host execution)", ErrUnsupportedIsolationClass, isolationClass)
+	}
+	return r.newPreparedProcess(ctx, prepared)
 }
