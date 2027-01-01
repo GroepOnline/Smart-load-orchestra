@@ -54,6 +54,8 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Ensure GitHub CLI
+        run: bash tools/ensure-gh.sh
       - name: Detect preinstalled Node
         id: node_check
         run: |
