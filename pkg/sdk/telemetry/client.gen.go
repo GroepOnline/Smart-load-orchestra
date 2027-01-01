@@ -905,6 +905,16 @@ type ProblemCode string
 
 // RuntimeAttempt Live runtime projection of one execution attempt of a job on an assigned runner system.
 type RuntimeAttempt struct {
+	// CacheTelemetry Per-attempt local and remote build cache hit/miss and transfer metrics reported at terminal completion.
+	CacheTelemetry *struct {
+		Hits                *int64 `json:"hits,omitempty"`
+		Misses              *int64 `json:"misses,omitempty"`
+		RemoteDownloadBytes *int64 `json:"remote_download_bytes,omitempty"`
+		RemoteHits          *int64 `json:"remote_hits,omitempty"`
+		RemoteLatencyMs     *int64 `json:"remote_latency_ms,omitempty"`
+		RemoteMisses        *int64 `json:"remote_misses,omitempty"`
+		RemoteUploadBytes   *int64 `json:"remote_upload_bytes,omitempty"`
+	} `json:"cache_telemetry,omitempty"`
 	CreatedAt      time.Time `json:"created_at"`
 	EstimatedUnits int64     `json:"estimated_units"`
 

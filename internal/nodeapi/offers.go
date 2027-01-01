@@ -16,26 +16,37 @@ func decodeAttemptFields(poolID, attemptID string, fields map[string]string) (At
 		return Attempt{}, fmt.Errorf("%w: attempt %q", ErrNotFound, attemptID)
 	}
 	out := Attempt{
-		SchemaVersion:    string(domain.SchemaV1),
-		ID:               attemptID,
-		budgetAction:     fields["budget_action"],
-		claimedAtMs:      parseInt(fields["claimed_ms"]),
-		renewedAtMs:      parseInt(fields["renewed_ms"]),
-		reconciledAtMs:   parseInt(fields["reconciled_ms"]),
-		PoolID:           poolID,
-		JobID:            fields["job"],
-		SystemID:         fields["sys"],
-		FenceToken:       parseInt(fields["fence"]),
-		LeaseExpiresAtMs: parseInt(fields["lease_exp"]),
-		HandoffMode:      domain.HandoffMode(fields["kind"]),
-		IsolationClass:   fields["isolation"],
-		EstimatedUnits:   parseInt(fields["estimated_units"]),
-		State:            domain.AttemptState(fields["state"]),
-		Revision:         parseInt(fields["revision"]),
-		CreatedAt:        msTime(parseInt(fields["created_ms"])),
-		UpdatedAt:        msTime(parseInt(fields["updated_ms"])),
+		SchemaVersion:      string(domain.SchemaV1),
+		ID:                 attemptID,
+		budgetAction:       fields["budget_action"],
+		claimedAtMs:        parseInt(fields["claimed_ms"]),
+		renewedAtMs:        parseInt(fields["renewed_ms"]),
+		reconciledAtMs:     parseInt(fields["reconciled_ms"]),
+		PoolID:             poolID,
+		JobID:              fields["job"],
+		SystemID:           fields["sys"],
+		FenceToken:         parseInt(fields["fence"]),
+		LeaseExpiresAtMs:   parseInt(fields["lease_exp"]),
+		HandoffMode:        domain.HandoffMode(fields["kind"]),
+		IsolationClass:     fields["isolation"],
+		EstimatedUnits:     parseInt(fields["estimated_units"]),
+		State:              domain.AttemptState(fields["state"]),
+		Revision:           parseInt(fields["revision"]),
+		CreatedAt:          msTime(parseInt(fields["created_ms"])),
+		UpdatedAt:          msTime(parseInt(fields["updated_ms"])),
+		drainReaped:        fields["drain_reaped"] == "1",
+		MeasuredUsage:      parseOptionalInt(fields["measured_usage"]),
+		MeasuredDurationMS: parseOptionalInt(fields["measured_duration_ms"]),
 	}
 	return out, applyAttemptOptionalEvidence(fields, attemptID, &out)
+}
+
+func parseOptionalInt(v string) *int64 {
+	if v == "" {
+		return nil
+	}
+	n := parseInt(v)
+	return &n
 }
 
 // ResolveSystemPool loads the system entity and returns its assigned pool ID.

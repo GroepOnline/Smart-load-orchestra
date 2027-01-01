@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redistest/cachemirror"
 )
 
 type reapLeasesInput struct {
@@ -347,25 +349,10 @@ func mirrorCleanupCancellationPlaceholder(f *Server, keys, args []string) (any, 
 }
 
 func writeCompletedAttempt(att map[string]string, in completeInput) {
-	att["state"] = in.outcome
-	att["completed_ms"] = strconv.FormatInt(in.now, 10)
-	att["outcome_reason"] = in.reason
-	att["outcome_class"] = in.outcomeClass
-	att["measured_usage"] = strconv.FormatInt(in.measured, 10)
-	if in.executorDigest != "" {
-		att["executor_digest"] = in.executorDigest
-	}
-	if in.measuredDurationRaw != "" {
-		att["measured_duration_ms"] = in.measuredDurationRaw
-	}
-	if in.logComplete != "" {
-		att["log_complete"] = in.logComplete
-	}
+	cachemirror.WriteCompletedAttempt(att, strconv.FormatInt(in.now, 10), in.outcome, in.reason, in.outcomeClass, strconv.FormatInt(in.measured, 10), in.executorDigest, in.measuredDurationRaw, in.logComplete, in.cacheTelemetry, strconv.FormatInt(atoi(att["revision"])+1, 10))
 	if in.outputsJSON != "" {
 		att["outputs_json"] = in.outputsJSON
 	}
-	att["revision"] = strconv.FormatInt(atoi(att["revision"])+1, 10)
-	delete(att, "lease_exp")
 }
 
 func releaseCompleteCounters(f *Server, keys []string, att map[string]string, in completeInput) {
