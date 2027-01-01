@@ -169,6 +169,11 @@ func prepareBundleFiles(repoRoot *os.Root, resolved resolvedRenderOptions, opts 
 	if err != nil {
 		return nil, err
 	}
+	if !opts.ACLOptions.AllowPlaceholders {
+		if err := ValidateRenderedValkeyACL(aclContent); err != nil {
+			return nil, err
+		}
+	}
 	envContent := RenderDotEnv(profile, opts.Manifest, resolved.color, resolved.dispatchMode, audience, issuer, resolved.redisAddr, resolved.canaryPolicy)
 
 	files := make([]stagedBundleFile, 0, len(bootstrapFiles)+len(canaryFiles)+len(schemaFiles)+5)
@@ -233,6 +238,7 @@ func RenderDotEnv(profile EnvironmentProfile, m ImageManifest, color, dispatchMo
 		"ORCHESTRA_COLOR=" + color,
 		"ORCHESTRA_DISPATCH_MODE=" + dispatchMode,
 		"ORCHESTRA_VERSION=" + m.Version,
+		"ORCHESTRA_TARGET_SHA=" + m.TargetSHA,
 		"ORCHESTRA_AUDIENCE=" + audience,
 		"ORCHESTRA_OIDC_ISSUER=" + issuer,
 		"ORCHESTRA_CANARY_POLICY=" + policyName,

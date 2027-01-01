@@ -46,10 +46,18 @@ func (f *fakeCommandRunner) Run(_ context.Context, name string, args ...string) 
 	return "ok", nil
 }
 
+const testProxyReloadCmd = "sudo systemctl reload caddy"
+
 type fakeHTTPProber struct {
-	responses map[string]int
-	errURLs   map[string]error
-	called    []string
+	responses   map[string]int
+	bodies      map[string][]byte
+	defaultBody []byte
+	errURLs     map[string]error
+	called      []string
+}
+
+func readyzBodyFor(color string, m ImageManifest) []byte {
+	return []byte(`{"status":"ok","color":"` + color + `","version":"` + m.Version + `","target_sha":"` + m.TargetSHA + `"}`)
 }
 
 func (p *fakeHTTPProber) Get(_ context.Context, targetURL string) (int, error) {
@@ -61,6 +69,20 @@ func (p *fakeHTTPProber) Get(_ context.Context, targetURL string) (int, error) {
 		return code, nil
 	}
 	return http.StatusOK, nil
+}
+
+func (p *fakeHTTPProber) GetBody(ctx context.Context, targetURL string) (int, []byte, error) {
+	code, err := p.Get(ctx, targetURL)
+	if err != nil {
+		return code, nil, err
+	}
+	if body, ok := p.bodies[targetURL]; ok {
+		return code, body, nil
+	}
+	if len(p.defaultBody) > 0 {
+		return code, p.defaultBody, nil
+	}
+	return code, readyzBodyFor(ColorGreen, sampleManifest()), nil
 }
 
 func okAttestationVerifier(_ context.Context, _ release.AttestationConfig, _ io.Writer) int {
@@ -82,17 +104,19 @@ func TestBlueGreenRolloutZeroDowntimeCutover(t *testing.T) {
 	reportPath := filepath.Join(t.TempDir(), "staging-verification.json")
 	summaryPath := filepath.Join(t.TempDir(), "summary.md")
 	report, err := deployer.Rollout(context.Background(), RolloutConfig{
-		RepoRoot:         repoRootForTest(t),
-		Environment:      EnvStaging,
-		DispatchMode:     DispatchShadow,
-		SSHTarget:        "ubuntu@staging-host",
-		ProbeHost:        "http://127.0.0.1",
-		LiveProbeURL:     "http://127.0.0.1:18799/readyz",
-		Manifest:         sampleManifest(),
-		OutputReportPath: reportPath,
-		SummaryPath:      summaryPath,
-		ProbeAttempts:    2,
-		ProbeInterval:    time.Millisecond,
+		RepoRoot:           repoRootForTest(t),
+		Environment:        EnvStaging,
+		DispatchMode:       DispatchShadow,
+		SSHTarget:          "ubuntu@staging-host",
+		ProbeHost:          "http://127.0.0.1",
+		LiveProbeURL:       "http://127.0.0.1:18799/readyz",
+		ProxyReloadCommand: testProxyReloadCmd,
+		Manifest:           sampleManifest(),
+		ACLOptions:         sampleACLOptions(),
+		OutputReportPath:   reportPath,
+		SummaryPath:        summaryPath,
+		ProbeAttempts:      2,
+		ProbeInterval:      time.Millisecond,
 	})
 	if err != nil {
 		t.Fatalf("Rollout failed: %v", err)
@@ -135,12 +159,14 @@ func TestBlueGreenRolloutStandbyProbeFailureLeavesActiveUntouched(t *testing.T) 
 	}
 
 	report, err := deployer.Rollout(context.Background(), RolloutConfig{
-		RepoRoot:      repoRootForTest(t),
-		Environment:   EnvStaging,
-		SSHTarget:     "ubuntu@staging-host",
-		Manifest:      sampleManifest(),
-		ProbeAttempts: 2,
-		ProbeInterval: time.Millisecond,
+		RepoRoot:           repoRootForTest(t),
+		Environment:        EnvStaging,
+		SSHTarget:          "ubuntu@staging-host",
+		ProxyReloadCommand: testProxyReloadCmd,
+		Manifest:           sampleManifest(),
+		ACLOptions:         sampleACLOptions(),
+		ProbeAttempts:      2,
+		ProbeInterval:      time.Millisecond,
 	})
 	if err == nil || !strings.Contains(err.Error(), "standby green readiness probe failed") {
 		t.Fatalf("expected standby readiness error, got %v", err)
@@ -176,13 +202,15 @@ func TestBlueGreenRolloutPostCutoverFailureTriggersAutomaticRollback(t *testing.
 	}
 
 	report, err := deployer.Rollout(context.Background(), RolloutConfig{
-		RepoRoot:      repoRootForTest(t),
-		Environment:   EnvStaging,
-		SSHTarget:     "ubuntu@staging-host",
-		LiveProbeURL:  "http://127.0.0.1:18799/readyz",
-		Manifest:      sampleManifest(),
-		ProbeAttempts: 2,
-		ProbeInterval: time.Millisecond,
+		RepoRoot:           repoRootForTest(t),
+		Environment:        EnvStaging,
+		SSHTarget:          "ubuntu@staging-host",
+		LiveProbeURL:       "http://127.0.0.1:18799/readyz",
+		ProxyReloadCommand: testProxyReloadCmd,
+		Manifest:           sampleManifest(),
+		ACLOptions:         sampleACLOptions(),
+		ProbeAttempts:      2,
+		ProbeInterval:      time.Millisecond,
 	})
 	if err == nil || !strings.Contains(err.Error(), "automatically rolled back upstream to blue") {
 		t.Fatalf("expected automatic rollback error, got %v", err)
@@ -229,13 +257,15 @@ func TestBlueGreenRolloutFailedRollbackPreservesServingStack(t *testing.T) {
 	}
 
 	report, err := deployer.Rollout(context.Background(), RolloutConfig{
-		RepoRoot:      repoRootForTest(t),
-		Environment:   EnvStaging,
-		SSHTarget:     "ubuntu@staging-host",
-		LiveProbeURL:  "http://127.0.0.1:18799/readyz",
-		Manifest:      sampleManifest(),
-		ProbeAttempts: 1,
-		ProbeInterval: time.Millisecond,
+		RepoRoot:           repoRootForTest(t),
+		Environment:        EnvStaging,
+		SSHTarget:          "ubuntu@staging-host",
+		LiveProbeURL:       "http://127.0.0.1:18799/readyz",
+		ProxyReloadCommand: testProxyReloadCmd,
+		Manifest:           sampleManifest(),
+		ACLOptions:         sampleACLOptions(),
+		ProbeAttempts:      1,
+		ProbeInterval:      time.Millisecond,
 	})
 	if err == nil || !strings.Contains(err.Error(), "rollback to blue failed") {
 		t.Fatalf("expected rollback failure error, got %v", err)
@@ -287,14 +317,16 @@ func TestProductionPromotionVerifiesStagingEvidenceAndSetsAdmissionTrue(t *testi
 		Stderr:   &bytes.Buffer{},
 	}
 	if _, err := stagingDeployer.Rollout(context.Background(), RolloutConfig{
-		RepoRoot:         repoRootForTest(t),
-		Environment:      EnvStaging,
-		DispatchMode:     DispatchShadow,
-		SSHTarget:        "ubuntu@staging-host",
-		Manifest:         m,
-		OutputReportPath: stagingReportPath,
-		ProbeAttempts:    1,
-		ProbeInterval:    time.Millisecond,
+		RepoRoot:           repoRootForTest(t),
+		Environment:        EnvStaging,
+		DispatchMode:       DispatchShadow,
+		SSHTarget:          "ubuntu@staging-host",
+		ProxyReloadCommand: testProxyReloadCmd,
+		Manifest:           m,
+		ACLOptions:         sampleACLOptions(),
+		OutputReportPath:   stagingReportPath,
+		ProbeAttempts:      1,
+		ProbeInterval:      time.Millisecond,
 	}); err != nil {
 		t.Fatalf("live staging rollout failed: %v", err)
 	}
@@ -303,7 +335,7 @@ func TestProductionPromotionVerifiesStagingEvidenceAndSetsAdmissionTrue(t *testi
 	}
 
 	runner := &fakeCommandRunner{activeColor: ColorGreen}
-	prober := &fakeHTTPProber{}
+	prober := &fakeHTTPProber{defaultBody: readyzBodyFor(ColorBlue, m)}
 	deployer := &BlueGreenDeployer{
 		Runner:   runner,
 		Prober:   prober,
@@ -319,7 +351,9 @@ func TestProductionPromotionVerifiesStagingEvidenceAndSetsAdmissionTrue(t *testi
 		RedisAddr:           "valkey.prod.internal:6379",
 		SSHTarget:           "ubuntu@prod-host",
 		LiveProbeURL:        "https://orchestra.chefgroep.online/readyz",
+		ProxyReloadCommand:  testProxyReloadCmd,
 		Manifest:            m,
+		ACLOptions:          sampleACLOptions(),
 		StagingReportPath:   stagingReportPath,
 		OutputReportPath:    prodReportPath,
 		ProductionAdmission: true,
@@ -431,13 +465,15 @@ func TestPromotionFourCaseDryLiveMatrix(t *testing.T) {
 		Sleep:    func(time.Duration) {},
 	}
 	if _, err := liveStagingDeployer.Rollout(context.Background(), RolloutConfig{
-		RepoRoot:         repoRootForTest(t),
-		Environment:      EnvStaging,
-		SSHTarget:        "ubuntu@staging-host",
-		Manifest:         m,
-		OutputReportPath: liveStagingPath,
-		ProbeAttempts:    1,
-		ProbeInterval:    time.Millisecond,
+		RepoRoot:           repoRootForTest(t),
+		Environment:        EnvStaging,
+		SSHTarget:          "ubuntu@staging-host",
+		ProxyReloadCommand: testProxyReloadCmd,
+		Manifest:           m,
+		ACLOptions:         sampleACLOptions(),
+		OutputReportPath:   liveStagingPath,
+		ProbeAttempts:      1,
+		ProbeInterval:      time.Millisecond,
 	}); err != nil {
 		t.Fatalf("live staging rollout failed: %v", err)
 	}
@@ -530,13 +566,15 @@ func TestBlueGreenRolloutNormalizesProductionEnvironmentForStagingCheck(t *testi
 		Verifier: okAttestationVerifier,
 		Sleep:    func(time.Duration) {},
 	}).Rollout(context.Background(), RolloutConfig{
-		RepoRoot:         repoRootForTest(t),
-		Environment:      EnvStaging,
-		SSHTarget:        "ubuntu@staging-host",
-		Manifest:         m,
-		OutputReportPath: liveStagingPath,
-		ProbeAttempts:    1,
-		ProbeInterval:    time.Millisecond,
+		RepoRoot:           repoRootForTest(t),
+		Environment:        EnvStaging,
+		SSHTarget:          "ubuntu@staging-host",
+		ProxyReloadCommand: testProxyReloadCmd,
+		Manifest:           m,
+		ACLOptions:         sampleACLOptions(),
+		OutputReportPath:   liveStagingPath,
+		ProbeAttempts:      1,
+		ProbeInterval:      time.Millisecond,
 	}); err != nil {
 		t.Fatalf("live staging rollout failed: %v", err)
 	}
@@ -579,7 +617,9 @@ func TestBlueGreenRolloutNormalizesProductionEnvironmentForStagingCheck(t *testi
 			RedisAddr:           "valkey.prod.internal:6379",
 			SSHTarget:           "ubuntu@prod-host",
 			LiveProbeURL:        "https://orchestra.chefgroep.online/readyz",
+			ProxyReloadCommand:  testProxyReloadCmd,
 			Manifest:            m,
+			ACLOptions:          sampleACLOptions(),
 			StagingReportPath:   liveStagingPath,
 			ProductionAdmission: true,
 			ProbeAttempts:       1,
@@ -621,12 +661,14 @@ func TestExecRunnerAndSSHFailurePaths(t *testing.T) {
 			Sleep:    func(time.Duration) {},
 		}
 		if _, err := d.Rollout(context.Background(), RolloutConfig{
-			RepoRoot:      repoRootForTest(t),
-			Environment:   EnvStaging,
-			SSHTarget:     "ubuntu@staging-host",
-			Manifest:      sampleManifest(),
-			ProbeAttempts: 1,
-			ProbeInterval: time.Millisecond,
+			RepoRoot:           repoRootForTest(t),
+			Environment:        EnvStaging,
+			SSHTarget:          "ubuntu@staging-host",
+			ProxyReloadCommand: testProxyReloadCmd,
+			Manifest:           sampleManifest(),
+			ACLOptions:         sampleACLOptions(),
+			ProbeAttempts:      1,
+			ProbeInterval:      time.Millisecond,
 		}); err == nil {
 			t.Errorf("failOnSubstring=%q: expected rollout error", failSub)
 		}
@@ -663,6 +705,7 @@ func TestBlueGreenReloadHooksSymlinkRollbackDrainAndFourServiceProbes(t *testing
 			ProxyReloadTimeout: 3 * time.Second,
 			DrainDelay:         7 * time.Second,
 			Manifest:           sampleManifest(),
+			ACLOptions:         sampleACLOptions(),
 			ProbeAttempts:      1,
 			ProbeInterval:      time.Millisecond,
 		})
@@ -703,6 +746,7 @@ func TestBlueGreenReloadHooksSymlinkRollbackDrainAndFourServiceProbes(t *testing
 			LiveProbeURL:       "https://orchestra-staging.chefgroep.online/readyz",
 			ProxyReloadCommand: reloadCmd,
 			Manifest:           sampleManifest(),
+			ACLOptions:         sampleACLOptions(),
 			ProbeAttempts:      1,
 			ProbeInterval:      time.Millisecond,
 		})
@@ -735,6 +779,7 @@ func TestBlueGreenReloadHooksSymlinkRollbackDrainAndFourServiceProbes(t *testing
 			LiveProbeURL:       "https://orchestra-staging.chefgroep.online/readyz",
 			ProxyReloadCommand: reloadCmd,
 			Manifest:           sampleManifest(),
+			ACLOptions:         sampleACLOptions(),
 			ProbeAttempts:      1,
 			ProbeInterval:      time.Millisecond,
 		})
@@ -755,7 +800,7 @@ func TestBlueGreenFourServiceProbesAndProductionLiveURL(t *testing.T) {
 	dRunner := &BlueGreenDeployer{Runner: runnerUnhealthy, Prober: &fakeHTTPProber{}, Verifier: okAttestationVerifier, Sleep: func(time.Duration) {}}
 	if _, err := dRunner.Rollout(context.Background(), RolloutConfig{
 		RepoRoot: repoRootForTest(t), Environment: EnvStaging, SSHTarget: "ubuntu@staging-host",
-		Manifest: sampleManifest(), ProbeAttempts: 1, ProbeInterval: time.Millisecond,
+		ProxyReloadCommand: testProxyReloadCmd, Manifest: sampleManifest(), ACLOptions: sampleACLOptions(), ProbeAttempts: 1, ProbeInterval: time.Millisecond,
 	}); err == nil || !strings.Contains(err.Error(), "standby green readiness probe failed") {
 		t.Fatalf("expected runner unhealthy probe failure, got %v", err)
 	}
@@ -764,7 +809,7 @@ func TestBlueGreenFourServiceProbesAndProductionLiveURL(t *testing.T) {
 	dBridge := &BlueGreenDeployer{Runner: &fakeCommandRunner{activeColor: ColorBlue}, Prober: proberBridgeFail, Verifier: okAttestationVerifier, Sleep: func(time.Duration) {}}
 	if _, err := dBridge.Rollout(context.Background(), RolloutConfig{
 		RepoRoot: repoRootForTest(t), Environment: EnvStaging, SSHTarget: "ubuntu@staging-host",
-		Manifest: sampleManifest(), ProbeAttempts: 1, ProbeInterval: time.Millisecond,
+		ProxyReloadCommand: testProxyReloadCmd, Manifest: sampleManifest(), ACLOptions: sampleACLOptions(), ProbeAttempts: 1, ProbeInterval: time.Millisecond,
 	}); err == nil || !strings.Contains(err.Error(), "standby green readiness probe failed") {
 		t.Fatalf("expected bridge 503 probe failure, got %v", err)
 	}
@@ -774,14 +819,14 @@ func TestBlueGreenFourServiceProbesAndProductionLiveURL(t *testing.T) {
 	m := sampleManifest()
 	if _, err := (&BlueGreenDeployer{Runner: &fakeCommandRunner{activeColor: ColorBlue}, Prober: &fakeHTTPProber{}, Verifier: okAttestationVerifier, Sleep: func(time.Duration) {}}).Rollout(context.Background(), RolloutConfig{
 		RepoRoot: repoRootForTest(t), Environment: EnvStaging, SSHTarget: "ubuntu@staging-host",
-		Manifest: m, OutputReportPath: stagingPath, ProbeAttempts: 1, ProbeInterval: time.Millisecond,
+		ProxyReloadCommand: testProxyReloadCmd, Manifest: m, ACLOptions: sampleACLOptions(), OutputReportPath: stagingPath, ProbeAttempts: 1, ProbeInterval: time.Millisecond,
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := (&BlueGreenDeployer{Verifier: okAttestationVerifier}).Rollout(context.Background(), RolloutConfig{
 		RepoRoot: repoRootForTest(t), Environment: EnvProduction, DispatchMode: DispatchActive,
-		RedisAddr: "valkey.prod.internal:6379", SSHTarget: "ubuntu@prod-host",
-		Manifest: m, StagingReportPath: stagingPath,
+		RedisAddr: "valkey.prod.internal:6379", SSHTarget: "ubuntu@prod-host", ProxyReloadCommand: testProxyReloadCmd,
+		Manifest: m, ACLOptions: sampleACLOptions(), StagingReportPath: stagingPath,
 	}); err == nil || !strings.Contains(err.Error(), "live probe URL is required") {
 		t.Fatalf("expected production LiveProbeURL requirement error, got %v", err)
 	}

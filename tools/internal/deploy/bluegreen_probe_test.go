@@ -58,7 +58,7 @@ func TestStagingDefaultPostCutoverTargetsLiveListenerForBothColors(t *testing.T)
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			runner := &fakeCommandRunner{activeColor: tc.activeColor}
-			prober := &fakeHTTPProber{}
+			prober := &fakeHTTPProber{defaultBody: readyzBodyFor(OppositeColor(tc.activeColor), m)}
 			reportPath := filepath.Join(t.TempDir(), "staging.json")
 			d := &BlueGreenDeployer{
 				Runner:   runner,
@@ -67,14 +67,16 @@ func TestStagingDefaultPostCutoverTargetsLiveListenerForBothColors(t *testing.T)
 				Sleep:    func(time.Duration) {},
 			}
 			report, err := d.Rollout(context.Background(), RolloutConfig{
-				RepoRoot:         repoRootForTest(t),
-				Environment:      EnvStaging,
-				SSHTarget:        "ubuntu@staging-host",
-				ProbeHost:        tc.probeHost,
-				Manifest:         m,
-				OutputReportPath: reportPath,
-				ProbeAttempts:    1,
-				ProbeInterval:    time.Millisecond,
+				RepoRoot:           repoRootForTest(t),
+				Environment:        EnvStaging,
+				SSHTarget:          "ubuntu@staging-host",
+				ProbeHost:          tc.probeHost,
+				ProxyReloadCommand: testProxyReloadCmd,
+				Manifest:           m,
+				ACLOptions:         sampleACLOptions(),
+				OutputReportPath:   reportPath,
+				ProbeAttempts:      1,
+				ProbeInterval:      time.Millisecond,
 			})
 			if err != nil {
 				t.Fatalf("Rollout failed: %v", err)
@@ -100,13 +102,15 @@ func TestRolloutRejectsInvalidLiveProbeURLBeforeSSH(t *testing.T) {
 		Verifier: okAttestationVerifier,
 		Sleep:    func(time.Duration) {},
 	}).Rollout(context.Background(), RolloutConfig{
-		RepoRoot:         repoRootForTest(t),
-		Environment:      EnvStaging,
-		SSHTarget:        "ubuntu@staging-host",
-		Manifest:         m,
-		OutputReportPath: stagingPath,
-		ProbeAttempts:    1,
-		ProbeInterval:    time.Millisecond,
+		RepoRoot:           repoRootForTest(t),
+		Environment:        EnvStaging,
+		SSHTarget:          "ubuntu@staging-host",
+		ProxyReloadCommand: testProxyReloadCmd,
+		Manifest:           m,
+		ACLOptions:         sampleACLOptions(),
+		OutputReportPath:   stagingPath,
+		ProbeAttempts:      1,
+		ProbeInterval:      time.Millisecond,
 	}); err != nil {
 		t.Fatalf("seed staging report: %v", err)
 	}
@@ -147,14 +151,16 @@ func TestRolloutRejectsInvalidLiveProbeURLBeforeSSH(t *testing.T) {
 				Sleep:    func(time.Duration) {},
 			}
 			cfg := RolloutConfig{
-				RepoRoot:      repoRootForTest(t),
-				Environment:   tc.env,
-				SSHTarget:     "ubuntu@target-host",
-				ProbeHost:     tc.probeHost,
-				LiveProbeURL:  tc.liveProbeURL,
-				Manifest:      m,
-				ProbeAttempts: 1,
-				ProbeInterval: time.Millisecond,
+				RepoRoot:           repoRootForTest(t),
+				Environment:        tc.env,
+				SSHTarget:          "ubuntu@target-host",
+				ProbeHost:          tc.probeHost,
+				LiveProbeURL:       tc.liveProbeURL,
+				ProxyReloadCommand: testProxyReloadCmd,
+				Manifest:           m,
+				ACLOptions:         sampleACLOptions(),
+				ProbeAttempts:      1,
+				ProbeInterval:      time.Millisecond,
 			}
 			if tc.env == EnvProduction {
 				cfg.DispatchMode = DispatchActive

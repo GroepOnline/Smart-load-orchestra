@@ -24,7 +24,18 @@ func TestDeployCLIHelpAndRenderACL(t *testing.T) {
 	stdout.Reset()
 	stderr.Reset()
 	aclPath := filepath.Join(repoRoot(t), "configs", "valkey-acl.json")
-	if rc := run([]string{"deploy", "render-acl", "--acl-config", aclPath}, strings.NewReader(""), &stdout, &stderr); rc != 0 {
+	if rc := run([]string{"deploy", "render-acl", "--acl-config", aclPath}, strings.NewReader(""), &stdout, &stderr); rc == 0 {
+		t.Fatalf("deploy render-acl without hashes or --allow-placeholders must fail closed, stdout=%s", stdout.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if rc := run([]string{
+		"deploy", "render-acl",
+		"--acl-config", aclPath,
+		"--server-hash", strings.Repeat("a", 64),
+		"--relay-hash", strings.Repeat("b", 64),
+		"--health-hash", strings.Repeat("c", 64),
+	}, strings.NewReader(""), &stdout, &stderr); rc != 0 {
 		t.Fatalf("deploy render-acl rc=%d, stderr=%s", rc, stderr.String())
 	}
 	if !strings.Contains(stdout.String(), "{tenant:exl}:lease:worker:node:*") {
@@ -92,6 +103,9 @@ func TestDeployCLIAssembleManifestAndRenderEnv(t *testing.T) {
 		"--dispatch-mode", "shadow",
 		"--redis-addr", "valkey.staging.internal:6379",
 		"--canary-policy", "chefgroep-status.json",
+		"--server-hash", strings.Repeat("a", 64),
+		"--relay-hash", strings.Repeat("b", 64),
+		"--health-hash", strings.Repeat("c", 64),
 	}, strings.NewReader(""), &stdout, &stderr)
 	if rc != 0 {
 		t.Fatalf("deploy render-env rc=%d, stderr=%s", rc, stderr.String())
@@ -168,7 +182,15 @@ func TestDeployCLIAssembleManifestAndRenderEnv(t *testing.T) {
 			{Name: "chef-bridge-readyz", URL: "http://127.0.0.1:19001/readyz", StatusCode: 200, Passed: true},
 			{Name: "chef-runner-health", URL: "compose://orchestra-staging-green/chef-runner", StatusCode: 200, Passed: true},
 		},
-		PostCutoverProbes: []deploy.ProbeResult{{Name: "live-cutover-readyz", URL: "http://127.0.0.1:18799/readyz", StatusCode: 200, Passed: true}},
+		PostCutoverProbes: []deploy.ProbeResult{{
+			Name:              "live-cutover-readyz",
+			URL:               "http://127.0.0.1:18799/readyz",
+			StatusCode:        200,
+			Passed:            true,
+			VerifiedColor:     deploy.ColorGreen,
+			VerifiedVersion:   manifest.Version,
+			VerifiedTargetSHA: manifest.TargetSHA,
+		}},
 	})
 	stdout.Reset()
 	stderr.Reset()
@@ -229,7 +251,7 @@ func TestDeployCLIValidationAndOutputPaths(t *testing.T) {
 	aclPath := filepath.Join(repoRoot(t), "configs", "valkey-acl.json")
 	stdout.Reset()
 	stderr.Reset()
-	if rc := run([]string{"deploy", "render-acl", "--acl-config", aclPath, "--output", aclOut}, strings.NewReader(""), &stdout, &stderr); rc != 0 {
+	if rc := run([]string{"deploy", "render-acl", "--acl-config", aclPath, "--allow-placeholders", "--output", aclOut}, strings.NewReader(""), &stdout, &stderr); rc != 0 {
 		t.Fatalf("deploy render-acl --output rc=%d, stderr=%s", rc, stderr.String())
 	}
 	if _, err := os.Stat(aclOut); err != nil {

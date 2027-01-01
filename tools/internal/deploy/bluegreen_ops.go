@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -84,7 +85,7 @@ func buildUpstreamPointerCmd(profile EnvironmentProfile, color, releaseDir strin
 func (d *BlueGreenDeployer) runProxyReload(ctx context.Context, target, reloadCmd string, timeout time.Duration) error {
 	trimmed := strings.TrimSpace(reloadCmd)
 	if trimmed == "" {
-		return nil
+		return errors.New("proxy reload command is required")
 	}
 	if timeout <= 0 {
 		timeout = defaultProxyReloadTimeout
