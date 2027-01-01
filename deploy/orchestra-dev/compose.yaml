@@ -63,6 +63,9 @@ services:
       CHEF_HTTP_READ_HEADER_TIMEOUT_MS: "5000"
       CHEF_HTTP_IDLE_TIMEOUT_MS: "60000"
       CHEF_HTTP_SHUTDOWN_TIMEOUT_MS: "10000"
+      ORCHESTRA_COLOR: ${ORCHESTRA_COLOR:-blue}
+      ORCHESTRA_VERSION: ${ORCHESTRA_VERSION:-dev}
+      ORCHESTRA_TARGET_SHA: ${ORCHESTRA_TARGET_SHA:-unknown}
     volumes:
       - ./configs:/opt/orchestra/configs:ro
       - ./schemas:/opt/orchestra/schemas:ro
@@ -112,13 +115,18 @@ services:
     env_file: [/opt/chefgroep/orchestra-dev/secrets/runner.env]
     environment:
       CHEF_DISPATCH_MODE: ${ORCHESTRA_DISPATCH_MODE:-shadow}
+      CHEF_RUNNER_WORKSPACE_ROOT: /var/lib/chef-runner/workspaces
+    tmpfs:
+      - /tmp:rw,nosuid,nodev
+    volumes:
+      - runner-workspaces:/var/lib/chef-runner/workspaces
     networks: [egress]
     mem_limit: 256m
     cpus: 0.5
     pids_limit: 128
     stop_grace_period: 30s
     healthcheck:
-      test: ["CMD-SHELL", "kill -0 1 && wget -q -O /dev/null http://chef-server:8080/readyz"]
+      test: ["CMD-SHELL", "kill -0 1 && test -w /var/lib/chef-runner/workspaces && /usr/local/bin/chef-runner --version >/dev/null"]
       interval: 10s
       timeout: 3s
       retries: 6
@@ -140,6 +148,7 @@ services:
       - "--shutdown-timeout=10s"
     depends_on:
       chef-server: { condition: service_healthy }
+    env_file: [/opt/chefgroep/orchestra-dev/secrets/bridge.env]
     environment:
       CHEF_CONTROL_ENDPOINT: http://chef-server:8080
       CHEF_DISPATCH_MODE: ${ORCHESTRA_DISPATCH_MODE:-shadow}
@@ -168,3 +177,5 @@ volumes:
   # Set ORCHESTRA_REDIS_ADDR to a shared external Valkey cluster for stateful cutovers.
   valkey-data:
     name: orchestra-dev-${ORCHESTRA_COLOR:-blue}-valkey-data
+  runner-workspaces:
+    name: orchestra-dev-${ORCHESTRA_COLOR:-blue}-runner-workspaces

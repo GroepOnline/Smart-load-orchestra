@@ -132,6 +132,30 @@ func TestReadyzNoChecks(t *testing.T) {
 	}
 }
 
+func TestReadyzIncludesDeploymentIdentityFromEnv(t *testing.T) {
+	t.Setenv("ORCHESTRA_COLOR", "green")
+	t.Setenv("ORCHESTRA_VERSION", "0.42.0")
+	t.Setenv("ORCHESTRA_TARGET_SHA", "abcdef0123456789abcdef0123456789abcdef01")
+
+	h := newTestHealth(t, Check{Name: "planes", Func: func(context.Context) error { return nil }})
+	rec := httptest.NewRecorder()
+	h.Ready(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	res := rec.Result()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d; want 200", res.StatusCode)
+	}
+	body := decode(t, res)
+	if body["color"] != "green" {
+		t.Errorf("color = %v; want green", body["color"])
+	}
+	if body["version"] != "0.42.0" {
+		t.Errorf("version = %v; want 0.42.0", body["version"])
+	}
+	if body["target_sha"] != "abcdef0123456789abcdef0123456789abcdef01" {
+		t.Errorf("target_sha = %v; want target sha", body["target_sha"])
+	}
+}
+
 func TestCheckAllContext(t *testing.T) {
 	type ctxKey struct{}
 	var seen any

@@ -2,7 +2,6 @@ package ilb
 
 import (
 	"cmp"
-	"slices"
 )
 
 // ActiveAttemptCandidate describes one live attempt in the target pool that may
@@ -47,13 +46,13 @@ type PreemptionVictim struct {
 // specified, isolation class, handoff mode, capabilities, toolchains, and node
 // resources) while ignoring transient at_capacity saturation.
 func EligiblePreemptionSystemIDs(job JobInput, systems []SystemInput) map[string]bool {
-	eligible := make(map[string]bool, len(systems))
 	if len(systems) == 0 {
-		return eligible
+		return map[string]bool{}
 	}
 	var prep preparedJobFilter
 	prep.init(&job)
-	var slab reasonSlab
+	var stackIDs [stackRankLimit]string
+	matched := stackIDs[:0]
 	for i := range systems {
 		sys := &systems[i]
 		if sys.ID == "" {
@@ -62,11 +61,16 @@ func EligiblePreemptionSystemIDs(job JobInput, systems []SystemInput) map[string
 		if job.PoolID != "" && sys.PoolID != job.PoolID {
 			continue
 		}
-		slab.buf = slab.buf[:0]
-		appendStaticFitReasonsWithPrep(&slab, sys, &job, &prep)
-		if len(slab.buf) == 0 {
-			eligible[sys.ID] = true
+		if systemSatisfiesStaticFit(sys, &job, &prep) {
+			matched = append(matched, sys.ID)
 		}
+	}
+	if len(matched) == 0 {
+		return map[string]bool{}
+	}
+	eligible := make(map[string]bool, len(matched))
+	for _, id := range matched {
+		eligible[id] = true
 	}
 	return eligible
 }
@@ -82,40 +86,42 @@ func SelectPreemptionVictim(in PreemptionInput) (PreemptionVictim, bool) {
 		!contains(in.Rule.AllowedIsolation, in.Incoming.RequiredIsolation) {
 		return PreemptionVictim{}, false
 	}
-	eligible := make([]ActiveAttemptCandidate, 0, len(in.ActiveAttempts))
-	for _, cand := range in.ActiveAttempts {
-		if !isPreemptibleCandidate(cand, in) {
+	var best *ActiveAttemptCandidate
+	for i := range in.ActiveAttempts {
+		cand := &in.ActiveAttempts[i]
+		if !isPreemptibleCandidateGuard(cand, &in) {
 			continue
 		}
-		eligible = append(eligible, cand)
+		if best != nil && comparePreemptionCandidatePtrs(cand, best) >= 0 {
+			continue
+		}
+		if !in.EligibleSystemIDs[cand.SystemID] {
+			continue
+		}
+		best = cand
 	}
-	if len(eligible) == 0 {
+	if best == nil {
 		return PreemptionVictim{}, false
 	}
-	slices.SortStableFunc(eligible, comparePreemptionCandidates)
-	chosen := eligible[0]
 	return PreemptionVictim{
-		AttemptID:       chosen.AttemptID,
-		JobID:           chosen.JobID,
-		SystemID:        chosen.SystemID,
-		TenantID:        chosen.TenantID,
-		Priority:        chosen.Priority,
-		PreemptionCount: chosen.PreemptionCount,
-		StartedAtMs:     chosen.StartedAtMs,
+		AttemptID:       best.AttemptID,
+		JobID:           best.JobID,
+		SystemID:        best.SystemID,
+		TenantID:        best.TenantID,
+		Priority:        best.Priority,
+		PreemptionCount: best.PreemptionCount,
+		StartedAtMs:     best.StartedAtMs,
 	}, true
 }
 
-func isPreemptibleCandidate(cand ActiveAttemptCandidate, in PreemptionInput) bool {
+func isPreemptibleCandidateGuard(cand *ActiveAttemptCandidate, in *PreemptionInput) bool {
+	if cand.AlreadyCancelling || cand.Priority >= in.Incoming.Priority {
+		return false
+	}
 	if cand.AttemptID == "" || cand.JobID == "" || cand.JobID == in.Incoming.ID {
 		return false
 	}
-	if cand.AlreadyCancelling {
-		return false
-	}
 	if cand.HandoffMode == HandoffCD {
-		return false
-	}
-	if cand.Priority >= in.Incoming.Priority {
 		return false
 	}
 	if in.MaxPreemptionsPerJob > 0 && cand.PreemptionCount >= in.MaxPreemptionsPerJob {
@@ -124,13 +130,10 @@ func isPreemptibleCandidate(cand ActiveAttemptCandidate, in PreemptionInput) boo
 	if in.MinRuntimeGraceMs > 0 && cand.StartedAtMs > 0 && in.NowMs-cand.StartedAtMs < in.MinRuntimeGraceMs {
 		return false
 	}
-	if !in.EligibleSystemIDs[cand.SystemID] {
-		return false
-	}
 	return true
 }
 
-func comparePreemptionCandidates(a, b ActiveAttemptCandidate) int {
+func comparePreemptionCandidatePtrs(a, b *ActiveAttemptCandidate) int {
 	if c := cmp.Compare(a.Priority, b.Priority); c != 0 {
 		return c
 	}
