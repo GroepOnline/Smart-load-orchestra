@@ -20,15 +20,16 @@ var ErrDoctorFailed = errors.New("mcp doctor checks failed")
 // CLIMCPConfig injects CLI-owned endpoint validation and transport builders
 // into the reusable RunCLIMCP entry point.
 type CLIMCPConfig struct {
-	Args             []string
-	Stdin            io.Reader
-	Stdout           io.Writer
-	Stderr           io.Writer
-	Version          string
-	ControlEnvName   string
-	TelemetryEnvName string
-	ValidateEndpoint func(kind, raw string) (string, error)
-	NewRequestFunc   func(ctx context.Context, controlEP, telemetryEP string) (RequestFunc, error)
+	Args              []string
+	Stdin             io.Reader
+	Stdout            io.Writer
+	Stderr            io.Writer
+	Version           string
+	ControlEnvName    string
+	TelemetryEnvName  string
+	ValidateEndpoint  func(kind, raw string) (string, error)
+	FallbackEndpoints func() (controlEP, telemetryEP string, err error)
+	NewRequestFunc    func(ctx context.Context, controlEP, telemetryEP string) (RequestFunc, error)
 }
 
 // RunCLIMCP parses chef-cli mcp flags and executes --print-config, --doctor,
@@ -93,8 +94,24 @@ func RunCLIMCP(ctx context.Context, cfg CLIMCPConfig) error {
 
 func resolveCLIEndpoints(cfg CLIMCPConfig, controlFlag, telemetryFlag string) (string, string, error) {
 	rawControl := strings.TrimSpace(controlFlag)
+	controlFromExplicit := rawControl != ""
 	if rawControl == "" {
 		rawControl = strings.TrimSpace(os.Getenv(cfg.ControlEnvName))
+		controlFromExplicit = rawControl != ""
+	}
+	rawTelemetry := strings.TrimSpace(telemetryFlag)
+	if rawTelemetry == "" {
+		rawTelemetry = strings.TrimSpace(os.Getenv(cfg.TelemetryEnvName))
+	}
+	if !controlFromExplicit && cfg.FallbackEndpoints != nil {
+		fbControl, fbTelemetry, err := cfg.FallbackEndpoints()
+		if err != nil {
+			return "", "", err
+		}
+		rawControl = strings.TrimSpace(fbControl)
+		if rawTelemetry == "" {
+			rawTelemetry = strings.TrimSpace(fbTelemetry)
+		}
 	}
 	if rawControl == "" {
 		return "", "", fmt.Errorf("no control endpoint: pass --endpoint or set %s", cfg.ControlEnvName)
@@ -102,10 +119,6 @@ func resolveCLIEndpoints(cfg CLIMCPConfig, controlFlag, telemetryFlag string) (s
 	controlEP, err := cfg.ValidateEndpoint("control", rawControl)
 	if err != nil {
 		return "", "", err
-	}
-	rawTelemetry := strings.TrimSpace(telemetryFlag)
-	if rawTelemetry == "" {
-		rawTelemetry = strings.TrimSpace(os.Getenv(cfg.TelemetryEnvName))
 	}
 	telemetryEP := controlEP
 	if rawTelemetry != "" {
@@ -119,8 +132,24 @@ func resolveCLIEndpoints(cfg CLIMCPConfig, controlFlag, telemetryFlag string) (s
 
 func runPrintConfig(cfg CLIMCPConfig, controlFlag, telemetryFlag string, readOnly bool) error {
 	rawControl := strings.TrimSpace(controlFlag)
+	controlFromExplicit := rawControl != ""
 	if rawControl == "" {
 		rawControl = strings.TrimSpace(os.Getenv(cfg.ControlEnvName))
+		controlFromExplicit = rawControl != ""
+	}
+	rawTelemetry := strings.TrimSpace(telemetryFlag)
+	if rawTelemetry == "" {
+		rawTelemetry = strings.TrimSpace(os.Getenv(cfg.TelemetryEnvName))
+	}
+	if !controlFromExplicit && cfg.FallbackEndpoints != nil {
+		fbControl, fbTelemetry, err := cfg.FallbackEndpoints()
+		if err != nil {
+			return err
+		}
+		rawControl = strings.TrimSpace(fbControl)
+		if rawTelemetry == "" {
+			rawTelemetry = strings.TrimSpace(fbTelemetry)
+		}
 	}
 	controlEP := ""
 	if rawControl != "" {
@@ -129,10 +158,6 @@ func runPrintConfig(cfg CLIMCPConfig, controlFlag, telemetryFlag string, readOnl
 		if err != nil {
 			return err
 		}
-	}
-	rawTelemetry := strings.TrimSpace(telemetryFlag)
-	if rawTelemetry == "" {
-		rawTelemetry = strings.TrimSpace(os.Getenv(cfg.TelemetryEnvName))
 	}
 	telemetryEP := ""
 	if rawTelemetry != "" {
