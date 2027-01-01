@@ -172,3 +172,51 @@ func TestApprovalGateToolsLegacyFallbackAndErrors(t *testing.T) {
 		t.Fatalf("read-only tool list: hasInspect=%t hasDecide=%t", hasInspect, hasDecide)
 	}
 }
+
+func TestResolveApprovalIDForJobScopesFallbackToJobTenant(t *testing.T) {
+	const (
+		gateID     = "job_01J00000000000000000000080"
+		wrongAprID = "apr_01J00000000000000000000081"
+		rightAprID = "apr_01J00000000000000000000082"
+	)
+	var seenPaths []string
+	do := func(_ context.Context, req APIRequest) (APIResponse, error) {
+		seenPaths = append(seenPaths, req.Path)
+		body := `{"items":[` +
+			`{"id":"` + wrongAprID + `","tenant_id":"t-other","action":"job:approval_gate","resource_id":"` + gateID + `","status":"pending","revision":1},` +
+			`{"id":"` + rightAprID + `","tenant_id":"t-alpha","action":"job:approval_gate","resource_id":"` + gateID + `","status":"pending","revision":1}` +
+			`]}`
+		return APIResponse{StatusCode: http.StatusOK, Headers: make(http.Header), Body: []byte(body)}, nil
+	}
+
+	got, truncated, err := resolveApprovalIDForJob(context.Background(), do, approvalGateJobRecord{
+		ID:       gateID,
+		TenantID: "t-alpha",
+		State:    "awaiting_approval",
+	})
+	if err != nil || truncated {
+		t.Fatalf("resolveApprovalIDForJob err=%v truncated=%t", err, truncated)
+	}
+	if got != rightAprID {
+		t.Fatalf("resolved approval_id = %q, want %q (must skip cross-tenant approval)", got, rightAprID)
+	}
+	if len(seenPaths) != 1 || !strings.Contains(seenPaths[0], "tenant_id=t-alpha") {
+		t.Fatalf("expected fallback scan path to include tenant_id=t-alpha, got %v", seenPaths)
+	}
+
+	onlyOtherDo := func(_ context.Context, _ APIRequest) (APIResponse, error) {
+		body := `{"items":[{"id":"` + wrongAprID + `","tenant_id":"t-other","action":"job:approval_gate","resource_id":"` + gateID + `","status":"pending","revision":1}]}`
+		return APIResponse{StatusCode: http.StatusOK, Headers: make(http.Header), Body: []byte(body)}, nil
+	}
+	gotOther, _, err := resolveApprovalIDForJob(context.Background(), onlyOtherDo, approvalGateJobRecord{
+		ID:       gateID,
+		TenantID: "t-alpha",
+		State:    "awaiting_approval",
+	})
+	if err != nil {
+		t.Fatalf("resolveApprovalIDForJob(onlyOther) err=%v", err)
+	}
+	if gotOther != "" {
+		t.Fatalf("expected empty approval_id when only cross-tenant record exists, got %q", gotOther)
+	}
+}

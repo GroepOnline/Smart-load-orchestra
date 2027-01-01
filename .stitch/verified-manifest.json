@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "1f3aff2f52ec53920610d6257168447ac6545f66",
   "base_tree_sha": "4b16d5e46cca01318ffea3502e4bf92797833e20",
-  "diff_digest_sha256": "37d728745eef9adbce09accb855d80e84e173a6140d95d1ce562ab6ce589dcc3",
+  "diff_digest_sha256": "ed8d6fe9c2ba1032c713f990a09b7928b68005c88fc7376aa28d1615476d828e",
   "checks": [
     "verify-gate"
   ],
@@ -60,12 +60,12 @@
     {
       "path": "internal/control/job_approval_gate.go",
       "status": "M",
-      "sha256": "fa547c98ef6b2a22181255f695e22c723238ef92611a5dc3fa242c95336b3beb"
+      "sha256": "bd0fcf155b8b7915d76f9c382e7dc8e1cb99361268fef3fd46f513920aa2349c"
     },
     {
       "path": "internal/control/job_approval_gate_test.go",
       "status": "M",
-      "sha256": "3f3d7420da6d82d11e2507c317d746ba94228174af1d2ec0bc7875b72deafd0c"
+      "sha256": "74651ff84ea89fe8f572608a736c2feb5873abdd9ba4ebcdc716307533931aa9"
     },
     {
       "path": "internal/domain/entities.go",
@@ -75,7 +75,7 @@
     {
       "path": "internal/domain/job_approval_gate_test.go",
       "status": "M",
-      "sha256": "97e2e360df342f4800ca82a4fe8ede20c25dc962409ebf52ec87243c565c761c"
+      "sha256": "4aa22e82de4dcff806cc19afcf245884a89f6af987222fa3ac7ab5ca8012a689"
     },
     {
       "path": "internal/domain/retry_policy.go",
@@ -115,12 +115,12 @@
     {
       "path": "internal/mcpadapter/tools_approval_gate.go",
       "status": "A",
-      "sha256": "0ff7e7279faca454622ae09fdf4f41edf6da8cda1581d3281eb710891c2dd295"
+      "sha256": "37e7b77c367b53ad5cce8adddd3315c4883b6f3799acb7fdf24b81e40ff4741a"
     },
     {
       "path": "internal/mcpadapter/tools_approval_gate_test.go",
       "status": "A",
-      "sha256": "8889790e6a0faad1db1a6cb42de02e09832742584cd5afe4cbf0918961e50a67"
+      "sha256": "575728f11ea5776e1654230e47904d2860c67ec47f74ea4d999d3bee310b44a1"
     },
     {
       "path": "internal/mcpadapter/tools_governance.go",

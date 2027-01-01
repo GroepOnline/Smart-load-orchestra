@@ -38,23 +38,29 @@ func validateJobKindImmutable(prev, next domain.Job) error {
 	return nil
 }
 
-// activateApprovalGate transitions a ready approval_gate Job from queued to
-// awaiting_approval, creates its deterministic pending Approval record, and
+// activateApprovalGate creates the deterministic pending Approval record before
+// transitioning a ready approval_gate Job from queued to awaiting_approval, and
 // emits job.awaiting_approval without dispatching to any runner pool.
 func (s *approvalGateService) activateApprovalGate(ctx context.Context, job domain.Job) (bool, error) {
 	if !job.IsApprovalGate() {
 		return false, nil
 	}
-	current, transitioned, err := s.svc.transitionApprovalGateToAwaiting(ctx, job)
+	if job.State != domain.JobQueued && job.State != domain.JobAwaitingApproval {
+		return false, nil
+	}
+	approvalID, err := s.svc.ensureApprovalGatePendingApproval(ctx, job.ID)
+	if err != nil {
+		return false, err
+	}
+	current, transitioned, err := s.svc.transitionApprovalGateToAwaiting(ctx, job, approvalID)
 	if err != nil {
 		return false, err
 	}
 	if current.State != domain.JobAwaitingApproval {
+		if invalidateErr := s.svc.invalidateApprovalGatePendingApproval(ctx, current.ID); invalidateErr != nil {
+			return false, invalidateErr
+		}
 		return false, nil
-	}
-	approvalID, err := s.svc.ensureApprovalGatePendingApproval(ctx, current.ID)
-	if err != nil {
-		return transitioned, err
 	}
 	evID := deterministicEventID("job-awaiting-approval-v1", current.ID)
 	if err := s.svc.emitEventWithID(ctx, evID, "job.awaiting_approval", current.ID, nil, nil, map[string]any{
@@ -67,7 +73,7 @@ func (s *approvalGateService) activateApprovalGate(ctx context.Context, job doma
 	return transitioned, nil
 }
 
-func (s *approvalGateService) transitionApprovalGateToAwaiting(ctx context.Context, job domain.Job) (domain.Job, bool, error) {
+func (s *approvalGateService) transitionApprovalGateToAwaiting(ctx context.Context, job domain.Job, approvalID string) (domain.Job, bool, error) {
 	if job.State != domain.JobQueued {
 		return job, false, nil
 	}
@@ -75,7 +81,6 @@ func (s *approvalGateService) transitionApprovalGateToAwaiting(ctx context.Conte
 	if err := next.Apply(domain.JobAwaitApproval); err != nil {
 		return domain.Job{}, false, translateError(err)
 	}
-	approvalID := approvalGateApprovalID(job.ID)
 	next.ApprovalID = &approvalID
 	ifMatch := domain.ETag(job.Revision)
 	updated, _, err := s.svc.PutJob(ctx, job.ID, MutateOptions{

@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -436,5 +437,107 @@ func TestWorkflowTemplateExpansionWithApprovalGate(t *testing.T) {
 	}
 	if !gateJob.IsApprovalGate() || gateJob.PoolID != "" || len(gateJob.DependsOn) != 1 || gateJob.DependsOn[0].JobID != jobIDs[0] {
 		t.Fatalf("unexpected expanded gate job: %+v", gateJob)
+	}
+}
+
+type failingApprovalCreateStore struct {
+	domain.EntityStore
+	failCreate bool
+}
+
+func (f *failingApprovalCreateStore) Create(ctx context.Context, kind domain.EntityKind, raw json.RawMessage) error {
+	if f.failCreate && kind == domain.KindApproval {
+		return errors.New("injected approval create failure")
+	}
+	return f.EntityStore.Create(ctx, kind, raw)
+}
+
+func TestActivateApprovalGateDoesNotLinkWhenApprovalCreateFails(t *testing.T) {
+	ctx := context.Background()
+	h, _, _, _ := setupJobDepsHarness(t)
+
+	res, err := h.svc.CreateJobBatch(ctx, MutateOptions{IdempotencyKey: "batch-fail-apr", TenantID: "tenant-a"}, JobBatchRequest{
+		Items: []JobBatchItem{
+			{Key: "gate", Kind: domain.JobKindApprovalGate, Job: makeApprovalGateJob("tenant-a", "fail-apr-gate", nil)},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateJobBatch: %v", err)
+	}
+	gateID := res.Items[0].Job.ID
+
+	depGate, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "gate-fail-direct", TenantID: "tenant-a"}, makeApprovalGateJob("tenant-a", "gate-fail-direct", []domain.JobDependency{{JobID: gateID}}))
+	if err != nil {
+		t.Fatalf("CreateJob(depGate): %v", err)
+	}
+	origEntities := h.svc.deps.Entities
+	h.svc.deps.Entities = &failingApprovalCreateStore{EntityStore: origEntities, failCreate: true}
+	if _, err := h.svc.activateApprovalGate(ctx, depGate); err == nil {
+		t.Fatal("expected activateApprovalGate to fail when approval creation fails")
+	}
+	h.svc.deps.Entities = origEntities
+
+	reloaded, _, err := h.svc.GetJob(ctx, depGate.ID)
+	if err != nil {
+		t.Fatalf("GetJob(depGate): %v", err)
+	}
+	if reloaded.State != domain.JobQueued || reloaded.ApprovalID != nil {
+		t.Fatalf("job must remain queued with nil ApprovalID on approval create failure; got state=%q approval_id=%v", reloaded.State, reloaded.ApprovalID)
+	}
+	depAprID := approvalGateApprovalID(depGate.ID)
+	if _, _, err := h.svc.GetApproval(ctx, depAprID); controlErrorCode(err) != ErrCodeNotFound {
+		t.Fatalf("expected missing approval %s after create failure, got err=%v", depAprID, err)
+	}
+
+	// Clearing the fault and retrying activation creates the approval and links the job cleanly.
+	transitioned, err := h.svc.activateApprovalGate(ctx, reloaded)
+	if err != nil || !transitioned {
+		t.Fatalf("retry activateApprovalGate: transitioned=%t err=%v", transitioned, err)
+	}
+	activated, _, err := h.svc.GetJob(ctx, depGate.ID)
+	if err != nil {
+		t.Fatalf("GetJob(activated): %v", err)
+	}
+	if activated.State != domain.JobAwaitingApproval || activated.ApprovalID == nil || *activated.ApprovalID != depAprID {
+		t.Fatalf("expected awaiting_approval with ApprovalID=%q, got state=%q approval_id=%v", depAprID, activated.State, activated.ApprovalID)
+	}
+	if apr, _, err := h.svc.GetApproval(ctx, depAprID); err != nil || apr.Status != domain.ApprovalPending {
+		t.Fatalf("expected pending approval %s, got %+v err=%v", depAprID, apr, err)
+	}
+}
+
+func TestActivateApprovalGateInvalidatesApprovalOnConcurrentCancel(t *testing.T) {
+	ctx := context.Background()
+	h, _, _, _ := setupJobDepsHarness(t)
+
+	res, err := h.svc.CreateJobBatch(ctx, MutateOptions{IdempotencyKey: "batch-race-cancel", TenantID: "tenant-a"}, JobBatchRequest{
+		Items: []JobBatchItem{
+			{Key: "upstream", Kind: domain.JobKindApprovalGate, Job: makeApprovalGateJob("tenant-a", "race-up", nil)},
+			{Key: "gate", Kind: domain.JobKindApprovalGate, Job: makeApprovalGateJob("tenant-a", "race-gate", nil), DependsOn: []JobBatchDependency{{BatchKey: "upstream"}}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateJobBatch: %v", err)
+	}
+	staleGate := res.Items[1].Job
+	if staleGate.State != domain.JobQueued {
+		t.Fatalf("expected queued gate, got %q", staleGate.State)
+	}
+
+	// Concurrently cancel the gate before activateApprovalGate commits PutJob with stale revision.
+	if _, _, err := h.svc.CancelJob(ctx, MutateOptions{IdempotencyKey: "cancel-race", TenantID: "tenant-a"}, staleGate.ID); err != nil {
+		t.Fatalf("CancelJob: %v", err)
+	}
+	transitioned, err := h.svc.activateApprovalGate(ctx, staleGate)
+	if err != nil || transitioned {
+		t.Fatalf("activateApprovalGate on concurrently cancelled job: transitioned=%t err=%v", transitioned, err)
+	}
+	aprID := approvalGateApprovalID(staleGate.ID)
+	apr, _, err := h.svc.GetApproval(ctx, aprID)
+	if err != nil {
+		t.Fatalf("GetApproval(%s): %v", aprID, err)
+	}
+	if apr.Status != domain.ApprovalRejected {
+		t.Fatalf("expected pre-created approval to be invalidated to rejected on concurrent cancel, got %q", apr.Status)
 	}
 }

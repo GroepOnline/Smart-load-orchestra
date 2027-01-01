@@ -58,10 +58,17 @@ type approvalGateJobRecord struct {
 
 type approvalRecordLite struct {
 	ID         string `json:"id"`
+	TenantID   string `json:"tenant_id,omitempty"`
 	Action     string `json:"action"`
 	ResourceID string `json:"resource_id"`
 	Status     string `json:"status"`
 	Revision   int64  `json:"revision"`
+}
+
+func approvalMatchesJobTenant(approvalTenantID, jobTenantID string) bool {
+	approvalTenantID = strings.TrimSpace(approvalTenantID)
+	jobTenantID = strings.TrimSpace(jobTenantID)
+	return approvalTenantID == "" || jobTenantID == "" || approvalTenantID == jobTenantID
 }
 
 type approvalListPageLite struct {
@@ -97,6 +104,9 @@ func resolveApprovalIDForJob(ctx context.Context, do RequestFunc, job approvalGa
 	for range maxMCPPendingApprovalScanPages {
 		q := url.Values{}
 		q.Set("status", "pending")
+		if job.TenantID != "" {
+			q.Set("tenant_id", job.TenantID)
+		}
 		q.Set("limit", strconv.Itoa(mcpPendingApprovalScanPageLimit))
 		if cursor != "" {
 			q.Set("cursor", cursor)
@@ -117,7 +127,7 @@ func resolveApprovalIDForJob(ctx context.Context, do RequestFunc, job approvalGa
 			return "", false, err
 		}
 		for _, item := range page.Items {
-			if item.Action == "job:approval_gate" && item.ResourceID == job.ID {
+			if item.Action == "job:approval_gate" && item.ResourceID == job.ID && approvalMatchesJobTenant(item.TenantID, job.TenantID) {
 				return item.ID, false, nil
 			}
 		}
