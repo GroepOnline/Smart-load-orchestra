@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "05d764f72b6a00fee79c29c38fa37728ba328388",
-  "base_tree_sha": "98979e23a7fc9db9eaa86b8a30aeb47396b75ba7",
-  "diff_digest_sha256": "258bfb6ce66b65ce0d21baa2553bf87d15b6e015f83134f22e969ba68b42c751",
+  "base_sha": "17e3f403d5312055e39150b63f6d91d0c61b99bb",
+  "base_tree_sha": "0630103e4395e49bc9953bae8385318082af3074",
+  "diff_digest_sha256": "17afd230675f48f1f5bbdb13494dbcf6f2f2b5f1afd8c331d9c2f40b4baccafd",
   "checks": [
     "verify-lint",
     "verify-unit-pbt-cov"
@@ -1291,7 +1291,7 @@
     {
       "path": "internal/serverapp/control_plane_types.go",
       "status": "A",
-      "sha256": "5dc03b15ace7eb6bb19995617dc008220f2fa60f177cd65480addb928a6b05b0"
+      "sha256": "6858619dda382b68174b06b5eb8b1ae02bf1fb0f31b794ad0ba48ac8a1a2cd48"
     },
     {
       "path": "internal/serverapp/dpop_replay_test.go",
@@ -1331,7 +1331,7 @@
     {
       "path": "internal/serverapp/node_auth_test.go",
       "status": "A",
-      "sha256": "71d4d2b5475749c4777db12177322062682f812ef64f05fce66da6282c981fb1"
+      "sha256": "18d2f1dd516ad7d3c1c9b5c50a9852b39a64539a8069830ff3448bc5e707f78d"
     },
     {
       "path": "internal/serverapp/node_ports.go",
@@ -1351,7 +1351,7 @@
     {
       "path": "internal/serverapp/plane_builders.go",
       "status": "A",
-      "sha256": "63f78386458e3af895e9beab887c1f6f04fb0939d0909e133cdc85a0dbbd13e7"
+      "sha256": "d14f9b890bb574f72c7e399804504ccf50f5d120faf2446c9a9339bee5debc56"
     },
     {
       "path": "internal/serverapp/planes.go",
