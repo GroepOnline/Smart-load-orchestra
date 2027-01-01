@@ -89,11 +89,7 @@ type jobListPageLite struct {
 }
 
 func fetchApprovalGateJob(ctx context.Context, do RequestFunc, escapedJobID string) (approvalGateJobRecord, error) {
-	resp, err := do(ctx, APIRequest{
-		Plane:  PlaneControl,
-		Method: http.MethodGet,
-		Path:   "/v1/control/jobs/" + escapedJobID,
-	})
+	resp, err := do(ctx, APIRequest{Plane: PlaneControl, Method: http.MethodGet, Path: "/v1/control/jobs/" + escapedJobID})
 	if err != nil {
 		return approvalGateJobRecord{}, err
 	}
@@ -117,11 +113,7 @@ func fetchPendingApprovalPage(ctx context.Context, do RequestFunc, tenantID, cur
 	if cursor != "" {
 		q.Set("cursor", cursor)
 	}
-	resp, err := do(ctx, APIRequest{
-		Plane:  PlaneControl,
-		Method: http.MethodGet,
-		Path:   buildPathWithQuery("/v1/control/approvals", q),
-	})
+	resp, err := do(ctx, APIRequest{Plane: PlaneControl, Method: http.MethodGet, Path: buildPathWithQuery("/v1/control/approvals", q)})
 	if err != nil {
 		return approvalListPageLite{}, err
 	}
@@ -168,11 +160,7 @@ func resolveApprovalIDForJob(ctx context.Context, do RequestFunc, job approvalGa
 }
 
 func fetchApprovalDetails(ctx context.Context, do RequestFunc, approvalID string) (map[string]any, string, error) {
-	resp, err := do(ctx, APIRequest{
-		Plane:  PlaneControl,
-		Method: http.MethodGet,
-		Path:   "/v1/control/approvals/" + url.PathEscape(approvalID),
-	})
+	resp, err := do(ctx, APIRequest{Plane: PlaneControl, Method: http.MethodGet, Path: "/v1/control/approvals/" + url.PathEscape(approvalID)})
 	if err != nil {
 		return nil, "", err
 	}

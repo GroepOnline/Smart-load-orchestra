@@ -4,7 +4,55 @@
   "max_struct_fields": 25,
   "max_struct_sync": 2,
   "max_type_methods": 30,
+  "max_internal_pkg_files": 20,
+  "max_internal_pkg_lines": 5000,
   "files": {},
   "functions": {},
-  "structs": {}
+  "structs": {},
+  "internal_packages": {
+    "internal/auth": {
+      "files": 38,
+      "lines": 8331
+    },
+    "internal/bridge/workflow": {
+      "files": 16,
+      "lines": 5116
+    },
+    "internal/control": {
+      "files": 69,
+      "lines": 18985
+    },
+    "internal/domain": {
+      "files": 30,
+      "lines": 6997
+    },
+    "internal/httpapi/control": {
+      "files": 21,
+      "lines": 2105
+    },
+    "internal/nodeapi": {
+      "files": 23,
+      "lines": 6642
+    },
+    "internal/observability": {
+      "files": 19,
+      "lines": 5054
+    },
+    "internal/redisstore": {
+      "files": 68,
+      "lines": 15291
+    },
+    "internal/redistest": {
+      "files": 18,
+      "lines": 6901
+    },
+    "internal/runtime": {
+      "files": 62,
+      "lines": 12743
+    },
+    "internal/telemetryapi": {
+      "files": 22,
+      "lines": 6273
+    }
+  }
 }

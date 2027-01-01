@@ -222,26 +222,19 @@ func (q *eventQueryService) GetAttempt(ctx context.Context, attemptID string) (t
 }
 
 func applyRuntimeAttemptOptionalEvidence(fields map[string]string, out *telemetryhttp.RuntimeAttempt) error {
-	lease, err := optionalRuntimeInt(fields, "lease_exp", 1)
-	if err != nil {
+	var err error
+	if out.LeaseExpiresAtMs, err = optionalRuntimeInt(fields, "lease_exp", 1); err != nil {
 		return err
 	}
-	out.LeaseExpiresAtMs = lease
-	measured, err := optionalRuntimeInt(fields, "measured_usage", 0)
-	if err != nil {
+	if out.MeasuredUsage, err = optionalRuntimeInt(fields, "measured_usage", 0); err != nil {
 		return err
 	}
-	out.MeasuredUsage = measured
-	measuredDuration, err := optionalRuntimeInt(fields, "measured_duration_ms", 0)
-	if err != nil {
+	if out.MeasuredDurationMs, err = optionalRuntimeInt(fields, "measured_duration_ms", 0); err != nil {
 		return err
 	}
-	out.MeasuredDurationMs = measuredDuration
-	logComplete, err := optionalRuntimeBool(fields, "log_complete")
-	if err != nil {
+	if out.LogComplete, err = optionalRuntimeBool(fields, "log_complete"); err != nil {
 		return err
 	}
-	out.LogComplete = logComplete
 	if digest := fields["executor_digest"]; digest != "" {
 		if !domain.ValidSHA256Digest(digest) {
 			return fmt.Errorf("telemetryapi: runtime attempt invalid executor_digest")
@@ -284,12 +277,11 @@ type jobFilterIndexCardinalityReader interface {
 }
 
 func (q *eventQueryService) scanCount(ctx context.Context, kind domain.EntityKind, match func(json.RawMessage) bool) (int, error) {
-	s := q.svc
 	count := 0
 	cursor := ""
-	pageLimit := max(s.cfg.PageLimit, 256)
+	pageLimit := max(q.svc.cfg.PageLimit, 256)
 	for {
-		raws, next, err := s.deps.Entities.Scan(ctx, kind, cursor, pageLimit)
+		raws, next, err := q.svc.deps.Entities.Scan(ctx, kind, cursor, pageLimit)
 		if err != nil {
 			return 0, err
 		}
@@ -313,8 +305,7 @@ func decodeOverviewJobCardinalities(counts []int64) (int, int, error) {
 }
 
 func (q *eventQueryService) countOverviewJobs(ctx context.Context) (int, int, error) {
-	s := q.svc
-	if reader, ok := s.deps.Entities.(jobFilterIndexCardinalityReader); ok {
+	if reader, ok := q.svc.deps.Entities.(jobFilterIndexCardinalityReader); ok {
 		counts, err := reader.JobFilterIndexCardinalities(ctx, []redisstore.JobFilterIndex{
 			{Kind: redisstore.JobFilterState, State: domain.JobQueued},
 			{Kind: redisstore.JobFilterState, State: domain.JobAwaitingApproval},
@@ -324,45 +315,30 @@ func (q *eventQueryService) countOverviewJobs(ctx context.Context) (int, int, er
 		}
 		return decodeOverviewJobCardinalities(counts)
 	}
-	queued := 0
-	awaiting := 0
-	cursor := ""
-	pageLimit := max(s.cfg.PageLimit, 256)
-	for {
-		raws, next, err := s.deps.Entities.Scan(ctx, domain.KindJob, cursor, pageLimit)
-		if err != nil {
-			return 0, 0, err
-		}
-		for _, raw := range raws {
-			var job domain.Job
-			if json.Unmarshal(raw, &job) != nil {
-				continue
-			}
-			switch job.State {
-			case domain.JobQueued:
+	queued, awaiting := 0, 0
+	_, err := q.svc.scanCount(ctx, domain.KindJob, func(raw json.RawMessage) bool {
+		var job domain.Job
+		if json.Unmarshal(raw, &job) == nil {
+			if job.State == domain.JobQueued {
 				queued++
-			case domain.JobAwaitingApproval:
+			} else if job.State == domain.JobAwaitingApproval {
 				awaiting++
-			default:
 			}
 		}
-		if next == "" {
-			return queued, awaiting, nil
-		}
-		cursor = next
-	}
+		return false
+	})
+	return queued, awaiting, err
 }
 
 func (q *eventQueryService) Overview(ctx context.Context) (telemetryhttp.Overview, error) {
-	s := q.svc
-	systems, err := s.scanCount(ctx, domain.KindSystem, func(raw json.RawMessage) bool {
+	systems, err := q.svc.scanCount(ctx, domain.KindSystem, func(raw json.RawMessage) bool {
 		var sys domain.System
 		return json.Unmarshal(raw, &sys) == nil && sys.Status == domain.SystemOnline
 	})
 	if err != nil {
 		return telemetryhttp.Overview{}, err
 	}
-	queued, awaitingApproval, err := s.countOverviewJobs(ctx)
+	queued, awaitingApproval, err := q.svc.countOverviewJobs(ctx)
 	if err != nil {
 		return telemetryhttp.Overview{}, err
 	}
@@ -370,13 +346,12 @@ func (q *eventQueryService) Overview(ctx context.Context) (telemetryhttp.Overvie
 		AwaitingApprovalJobs: awaitingApproval,
 		QueuedJobs:           queued,
 		Systems:              systems,
-		SnapshotCursor:       strconv.FormatInt(s.deps.Clock.Now().UnixMilli(), 10),
+		SnapshotCursor:       strconv.FormatInt(q.svc.deps.Clock.Now().UnixMilli(), 10),
 	}, nil
 }
 
 func (q *eventQueryService) ListLedger(ctx context.Context, cursor *string) (Page[telemetryhttp.LedgerRecord], error) {
-	s := q.svc
-	return s.listLedger(ctx, cursor)
+	return q.svc.listLedger(ctx, cursor)
 }
 
 func translateError(err error) error {
@@ -399,25 +374,21 @@ func requestHash(parts ...string) string {
 }
 
 func (q *eventQueryService) beginIdem(ctx context.Context, scope, key, reqHash string) (redisstore.IdempotencyRecord, error) {
-	s := q.svc
-	return s.deps.Idempotency.Begin(ctx, s.cfg.TicketTenant, scope+"/"+key, reqHash, scope, "", s.cfg.TicketTTL)
+	return q.svc.deps.Idempotency.Begin(ctx, q.svc.cfg.TicketTenant, scope+"/"+key, reqHash, scope, "", q.svc.cfg.TicketTTL)
 }
 
 func (q *eventQueryService) commitIdem(ctx context.Context, scope, key, reqHash string, status int, body []byte) error {
-	s := q.svc
-	return s.deps.Idempotency.Commit(ctx, s.cfg.TicketTenant, scope+"/"+key, reqHash, status, "", body, s.cfg.TicketTTL)
+	return q.svc.deps.Idempotency.Commit(ctx, q.svc.cfg.TicketTenant, scope+"/"+key, reqHash, status, "", body, q.svc.cfg.TicketTTL)
 }
 
 const idemAbortTimeout = 5 * time.Second
 
 func (q *eventQueryService) abortIdem(ctx context.Context, scope, key, reqHash string) {
-	s := q.svc
-	s.abortIdemKey(ctx, scope+"/"+key, reqHash)
+	q.svc.abortIdemKey(ctx, scope+"/"+key, reqHash)
 }
 
 func (q *eventQueryService) abortIdemKey(ctx context.Context, scopedKey, reqHash string) {
-	s := q.svc
 	abortCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), idemAbortTimeout)
 	defer cancel()
-	_ = s.deps.Idempotency.Abort(abortCtx, s.cfg.TicketTenant, scopedKey, reqHash)
+	_ = q.svc.deps.Idempotency.Abort(abortCtx, q.svc.cfg.TicketTenant, scopedKey, reqHash)
 }

@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "dec6aaee184214bd4232d0b9ea0785a89af875dc",
-  "base_tree_sha": "9c3b73206200f020d27e4a74ac1811d2cf9b203d",
-  "diff_digest_sha256": "ceb634c81b4483e4a407c42d6e7628523361b15c18a5a1145ec23a4437872448",
+  "base_sha": "83a7432cc331b44a8a85f6b9b577912f420eb545",
+  "base_tree_sha": "9ca67154a7773d2319a5ea79f943c9de14b6bf78",
+  "diff_digest_sha256": "75bac589a8c447dd28e90373f045c9a2833769fec0be93e48c79d70410aba375",
   "checks": [
     "verify-gate"
   ],
@@ -60,7 +60,7 @@
     {
       "path": "internal/control/job_approval_gate.go",
       "status": "M",
-      "sha256": "bd0fcf155b8b7915d76f9c382e7dc8e1cb99361268fef3fd46f513920aa2349c"
+      "sha256": "71b28dcb88d84b22637d5612b9a92ce4e0141df748aaf6c3fc2242ea8add3afc"
     },
     {
       "path": "internal/control/job_approval_gate_test.go",
@@ -80,12 +80,12 @@
     {
       "path": "internal/domain/retry_policy.go",
       "status": "M",
-      "sha256": "e70f162b545a9eb8f450d1cd388986a3ca102c81d98eb44c350471513dd8952f"
+      "sha256": "292db9f361a3103ed077e65daa671d6028cf762b20a6d83fcebfcdf3957a4f65"
     },
     {
       "path": "internal/domain/validate_job_gate.go",
       "status": "M",
-      "sha256": "e09e25b76d8bbe275b2916f0ab0a1a1e321e9af76672323fecddae8e83ee8e95"
+      "sha256": "fe3aef907da2568b64d95f2e015ebd22d867ff57ff9941345110db4edac31dff"
     },
     {
       "path": "internal/domain/validate_runtime.go",
@@ -115,7 +115,7 @@
     {
       "path": "internal/mcpadapter/tools_approval_gate.go",
       "status": "A",
-      "sha256": "a0743ac9f44e0464c21f5bbbfc9a90c02e12539b571ca4913bbe22b3e7c9d9e7"
+      "sha256": "fd583acada6872314ef120967a7bb752c49f3ea44773f59d8320f4ad9681cf1a"
     },
     {
       "path": "internal/mcpadapter/tools_approval_gate_test.go",
@@ -135,7 +135,7 @@
     {
       "path": "internal/telemetryapi/events_audit.go",
       "status": "M",
-      "sha256": "7ccaa07f197d7d115c922b071dedfc11321ace8b60c7a4788c761ba8969359eb"
+      "sha256": "c0f0709323e85e7b00e748ca21f982759a8a941c6c05419e2be0031cacbfe1ef"
     },
     {
       "path": "internal/telemetryapi/service_overview_events_test.go",

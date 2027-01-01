@@ -62,12 +62,8 @@ func (s *approvalGateService) activateApprovalGate(ctx context.Context, job doma
 		}
 		return false, nil
 	}
-	evID := deterministicEventID("job-awaiting-approval-v1", current.ID)
-	if err := s.svc.emitEventWithID(ctx, evID, "job.awaiting_approval", current.ID, nil, nil, map[string]any{
-		"job_id":      current.ID,
-		"approval_id": approvalID,
-		"tenant_id":   current.TenantID,
-	}); err != nil {
+	payload := map[string]any{"job_id": current.ID, "approval_id": approvalID, "tenant_id": current.TenantID}
+	if err := s.svc.emitEventWithID(ctx, deterministicEventID("job-awaiting-approval-v1", current.ID), "job.awaiting_approval", current.ID, nil, nil, payload); err != nil {
 		return transitioned, err
 	}
 	return transitioned, nil
@@ -94,11 +90,8 @@ func (s *approvalGateService) transitionApprovalGateToAwaiting(ctx context.Conte
 	if controlErrorCode(err) != ErrCodePreconditionFailed {
 		return domain.Job{}, false, err
 	}
-	reloaded, _, reloadErr := s.svc.GetJob(ctx, job.ID)
-	if reloadErr != nil {
-		return domain.Job{}, false, reloadErr
-	}
-	return reloaded, false, nil
+	reloaded, _, err := s.svc.GetJob(ctx, job.ID)
+	return reloaded, false, err
 }
 
 func (s *approvalGateService) ensureApprovalGatePendingApproval(ctx context.Context, jobID string) (string, error) {
