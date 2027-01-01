@@ -336,8 +336,7 @@ func sanitizeCacheTransferError(err error, rawURL string) error {
 	if err == nil {
 		return nil
 	}
-	var urlErr *url.Error
-	if errors.As(err, &urlErr) {
+	if urlErr, ok := errors.AsType[*url.Error](err); ok {
 		return &url.Error{
 			Op:  urlErr.Op,
 			URL: redactPresignedURL(urlErr.URL),

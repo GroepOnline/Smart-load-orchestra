@@ -164,7 +164,7 @@ func waitStdinCopy(done <-chan error, stdin io.Reader, drainWindow time.Duration
 	case <-timer.C:
 	}
 	if cancelStdinReader(stdin) {
-		<-done
+		_ = <-done
 	}
 	if closeSeen && readOK {
 		return nil
