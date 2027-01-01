@@ -20,7 +20,7 @@
     },
     "internal/control": {
       "files": 68,
-      "lines": 18976
+      "lines": 18968
     },
     "internal/domain": {
       "files": 30,
@@ -28,7 +28,7 @@
     },
     "internal/nodeapi": {
       "files": 25,
-      "lines": 7006
+      "lines": 7002
     },
     "internal/observability": {
       "files": 19,
@@ -36,11 +36,11 @@
     },
     "internal/redisstore": {
       "files": 70,
-      "lines": 16147
+      "lines": 16045
     },
     "internal/redistest": {
       "files": 19,
-      "lines": 7242
+      "lines": 7150
     },
     "internal/runtime": {
       "files": 63,

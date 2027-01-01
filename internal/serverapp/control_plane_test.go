@@ -63,7 +63,7 @@ func TestControlPlaneConfigDecodesCanonicalILBKeys(t *testing.T) {
 		len(cfg.Scopes.WorkerLease) != 1 || cfg.Scopes.WorkerLease[0] != "control:lease:worker" {
 		t.Fatalf("lease scopes decoded as %+v", cfg.Scopes)
 	}
-	policy := controlILBPolicy(cfg)
+	policy := cfg.ILB.ToPolicy()
 	if err := policy.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestControlPlaneILBPolicyPassesSimulationAndRejectsInvertedDecay(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	suite, err := ilbsim.RunAll(controlILBPolicy(cfg))
+	suite, err := ilbsim.RunAll(cfg.ILB.ToPolicy())
 	if err != nil {
 		t.Fatalf("ilbsim.RunAll failed for production ILB policy: %v", err)
 	}

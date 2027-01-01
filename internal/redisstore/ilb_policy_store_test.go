@@ -18,21 +18,31 @@ import (
 
 func TestILBPolicyKeysSameSlotAndValidation(t *testing.T) {
 	digest := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-	cKey, err := ILBPolicyCountersKey(digest)
+	cKey, err := ILBPolicyCountersKey(digest, 0)
 	if err != nil {
-		t.Fatalf("ILBPolicyCountersKey: %v", err)
+		t.Fatalf("ILBPolicyCountersKey(0): %v", err)
 	}
 	if cKey != "{tenant:ctl-ilb-policy}:shadow:"+digest {
-		t.Fatalf("ILBPolicyCountersKey = %q, want canonical :shadow:<digest>", cKey)
+		t.Fatalf("ILBPolicyCountersKey(0) = %q, want canonical :shadow:<digest>", cKey)
+	}
+	eKey, err := ILBPolicyCountersKey(digest, 4)
+	if err != nil {
+		t.Fatalf("ILBPolicyCountersKey(4): %v", err)
+	}
+	if eKey != "{tenant:ctl-ilb-policy}:shadow:"+digest+":e4" {
+		t.Fatalf("ILBPolicyCountersKey(4) = %q, want canonical :shadow:<digest>:e4", eKey)
 	}
 	if ILBPolicyRevisionChannel() != "{tenant:ctl-ilb-policy}:rev" {
 		t.Fatalf("ILBPolicyRevisionChannel = %q, want canonical :rev", ILBPolicyRevisionChannel())
 	}
-	if err := AssertSameSlot([]string{ILBPolicyStateKey(), ILBPolicyIndexKey(), cKey, ILBPolicyRevisionChannel()}); err != nil {
+	if err := AssertSameSlot([]string{ILBPolicyStateKey(), ILBPolicyIndexKey(), cKey, eKey, ILBPolicyRevisionChannel()}); err != nil {
 		t.Fatalf("ILB policy keys must share one hash slot: %v", err)
 	}
+	if _, err := ILBPolicyCountersKey(digest, -1); !errors.Is(err, ErrKey) {
+		t.Fatalf("expected ErrKey for negative epoch, got %v", err)
+	}
 	for _, bad := range []string{"", "bad:digest", "bad{tag}", "space digest"} {
-		if _, err := ILBPolicyCountersKey(bad); !errors.Is(err, ErrKey) {
+		if _, err := ILBPolicyCountersKey(bad, 1); !errors.Is(err, ErrKey) {
 			t.Fatalf("expected ErrKey for %q, got %v", bad, err)
 		}
 	}
@@ -80,37 +90,49 @@ func TestILBCountersIncrAndLoad(t *testing.T) {
 	ctx := context.Background()
 	digest := "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
 
-	empty, err := es.LoadILBCounters(ctx, digest)
+	empty, err := es.LoadILBCounters(ctx, digest, 1)
 	if err != nil || len(empty) != 0 {
 		t.Fatalf("initial LoadILBCounters = (%v, %v)", empty, err)
 	}
-	if err := es.IncrILBCounters(ctx, digest, nil); err != nil {
+	if err := es.IncrILBCounters(ctx, digest, 1, nil); err != nil {
 		t.Fatalf("nil IncrILBCounters: %v", err)
 	}
-	if err := es.IncrILBCounters(ctx, digest, map[string]int64{
+	if err := es.IncrILBCounters(ctx, digest, 1, map[string]int64{
 		"shadow_observations": 3,
 		"shadow_divergences":  1,
 		"zero_ignored":        0,
 	}); err != nil {
 		t.Fatalf("IncrILBCounters 1: %v", err)
 	}
-	if err := es.IncrILBCounters(ctx, digest, map[string]int64{
+	if err := es.IncrILBCounters(ctx, digest, 1, map[string]int64{
 		"shadow_observations": 2,
 		"canary_errors":       1,
 	}); err != nil {
 		t.Fatalf("IncrILBCounters 2: %v", err)
 	}
-	got, err := es.LoadILBCounters(ctx, digest)
+	got, err := es.LoadILBCounters(ctx, digest, 1)
 	if err != nil {
 		t.Fatalf("LoadILBCounters: %v", err)
 	}
 	if got["shadow_observations"] != 5 || got["shadow_divergences"] != 1 || got["canary_errors"] != 1 {
 		t.Fatalf("unexpected counters: %+v", got)
 	}
-	if err := es.IncrILBCounters(ctx, "bad:digest", map[string]int64{"a": 1}); !errors.Is(err, ErrKey) {
+	// A new rollout epoch for the same digest must start with zero counters.
+	epoch2, err := es.LoadILBCounters(ctx, digest, 2)
+	if err != nil || len(epoch2) != 0 {
+		t.Fatalf("expected empty counters for epoch 2, got (%v, %v)", epoch2, err)
+	}
+	if err := IncrILBCounters(ctx, es.pin, digest, 2, map[string]int64{"canary_exec_completed": 1}); err != nil {
+		t.Fatalf("package-level IncrILBCounters: %v", err)
+	}
+	epoch2, err = es.LoadILBCounters(ctx, digest, 2)
+	if err != nil || epoch2["canary_exec_completed"] != 1 || epoch2["canary_errors"] != 0 {
+		t.Fatalf("unexpected epoch 2 counters: %+v err=%v", epoch2, err)
+	}
+	if err := es.IncrILBCounters(ctx, "bad:digest", 1, map[string]int64{"a": 1}); !errors.Is(err, ErrKey) {
 		t.Fatalf("expected ErrKey on invalid digest incr, got %v", err)
 	}
-	if _, err := es.LoadILBCounters(ctx, "bad:digest"); !errors.Is(err, ErrKey) {
+	if _, err := es.LoadILBCounters(ctx, "bad:digest", 1); !errors.Is(err, ErrKey) {
 		t.Fatalf("expected ErrKey on invalid digest load, got %v", err)
 	}
 	if err := es.PublishILBPolicyUpdate(ctx, `{"policy_revision":2}`); err != nil {
@@ -154,10 +176,10 @@ func TestILBPolicyStoreEdgeCases(t *testing.T) {
 	ctx := context.Background()
 	digest := "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
 
-	if err := es.IncrILBCounters(ctx, digest, map[string]int64{"": 5, "zero": 0}); err != nil {
+	if err := es.IncrILBCounters(ctx, digest, 0, map[string]int64{"": 5, "zero": 0}); err != nil {
 		t.Fatalf("all-noop IncrILBCounters: %v", err)
 	}
-	key, err := ILBPolicyCountersKey(digest)
+	key, err := ILBPolicyCountersKey(digest, 0)
 	if err != nil {
 		t.Fatalf("ILBPolicyCountersKey: %v", err)
 	}
@@ -168,7 +190,7 @@ func TestILBPolicyStoreEdgeCases(t *testing.T) {
 	if err := c.HSet(ctx, key, "valid", "7", "corrupt", "not-an-int").Err(); err != nil {
 		t.Fatalf("HSet: %v", err)
 	}
-	got, err := es.LoadILBCounters(ctx, digest)
+	got, err := es.LoadILBCounters(ctx, digest, 0)
 	if err != nil {
 		t.Fatalf("LoadILBCounters: %v", err)
 	}
@@ -184,10 +206,10 @@ func TestILBPolicyStoreEdgeCases(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewEntityStore(fail): %v", err)
 	}
-	if err := failStore.IncrILBCounters(ctx, digest, map[string]int64{"a": 1}); !errors.Is(err, errSlotUnavailable) {
+	if err := failStore.IncrILBCounters(ctx, digest, 0, map[string]int64{"a": 1}); !errors.Is(err, errSlotUnavailable) {
 		t.Fatalf("IncrILBCounters err = %v, want %v", err, errSlotUnavailable)
 	}
-	if _, err := failStore.LoadILBCounters(ctx, digest); !errors.Is(err, errSlotUnavailable) {
+	if _, err := failStore.LoadILBCounters(ctx, digest, 0); !errors.Is(err, errSlotUnavailable) {
 		t.Fatalf("LoadILBCounters err = %v, want %v", err, errSlotUnavailable)
 	}
 	if err := failStore.PublishILBPolicyUpdate(ctx, "rev"); !errors.Is(err, errSlotUnavailable) {

@@ -104,6 +104,9 @@ type OfferAttemptInput struct {
 	AttemptID            string
 	JobID                string
 	BudgetID             string // Original reservation owner; empty means no reservation.
+	PolicyRole           string // Optional ILB policy role ("active" or "canary").
+	PolicyDigest         string // Optional ILB policy digest for execution SLO attribution.
+	PolicyEpoch          int64  // Optional monotonic ILB rollout epoch (>= 0).
 	HandoffMode          domain.HandoffMode
 	Isolation            string
 	EstimatedUnits       int64
@@ -133,7 +136,7 @@ func stringAt(reply any, i int) (string, error) {
 }
 
 func validateOfferAttemptInput(in OfferAttemptInput) (int64, error) {
-	if in.JobID == "" || in.Isolation == "" || in.EstimatedUnits < 1 || in.AcceptTTL < time.Millisecond || in.Resources.CPUMillis < 1 || in.Resources.MemoryBytes < 1 || in.AcceptDeadlineMs < 0 {
+	if in.JobID == "" || in.Isolation == "" || in.EstimatedUnits < 1 || in.AcceptTTL < time.Millisecond || in.Resources.CPUMillis < 1 || in.Resources.MemoryBytes < 1 || in.AcceptDeadlineMs < 0 || in.PolicyEpoch < 0 {
 		return 0, ErrBadInput
 	}
 	disk := int64(0)
@@ -192,12 +195,15 @@ func (s *Store) OfferAttempt(ctx context.Context, in OfferAttemptInput, pin Pin)
 	if leaseExpiresAt == 0 {
 		leaseExpiresAt = now + in.AcceptTTL.Milliseconds()
 	}
-	args := make([]any, 0, 13+len(in.RequiredCapabilities))
+	args := make([]any, 0, 16+len(in.RequiredCapabilities))
 	args = append(args, now, leaseExpiresAt, in.SystemID, in.AttemptID, in.JobID, string(in.HandoffMode), in.Isolation, in.EstimatedUnits, in.Resources.CPUMillis, in.Resources.MemoryBytes, disk, len(in.RequiredCapabilities))
 	for _, capability := range in.RequiredCapabilities {
 		args = append(args, capability)
 	}
 	args = append(args, in.BudgetID)
+	if in.PolicyRole != "" || in.PolicyDigest != "" || in.PolicyEpoch > 0 {
+		args = append(args, in.PolicyRole, in.PolicyDigest, in.PolicyEpoch)
+	}
 	reply, err := s.pin.Run(ctx, OfferAttempt, []string{ctr, sys, att, leases, offers, sysLeases}, args, pin)
 	if err != nil {
 		return zero, translate(err)

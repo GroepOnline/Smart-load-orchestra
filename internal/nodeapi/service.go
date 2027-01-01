@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi/ilbexec"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetryapi"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
@@ -17,27 +18,28 @@ import (
 // Config carries Class-C node-plane policy. No operational timer or limit is
 // defaulted here; chef-server injects bootstrap/policy values explicitly.
 type Config struct {
-	AcceptLeaseTTL          time.Duration
-	RunningLeaseTTL         time.Duration
-	IdempotencyTTL          time.Duration
-	IdempotencyTenant       string
-	TicketTTL               time.Duration
-	TicketTenant            string
-	ChannelPollInterval     time.Duration
-	SettlementRetryInterval time.Duration
-	SettlementScanPageSize  int
-	ChannelPageLimit        int
-	ReaperBatchSize         int
-	MaxBodyBytes            int64
-	MaxLogMessages          int
-	MaxLogMessageBytes      int64
-	MaxStoredLogLines       int64
-	LogRetentionTTL         time.Duration
-	EventShardCount         int
-	LearnEWMADecay          float64
-	LearnPeakDecay          float64
-	WritePin                redisstore.Pin
-	Logger                  *slog.Logger
+	AcceptLeaseTTL            time.Duration
+	RunningLeaseTTL           time.Duration
+	IdempotencyTTL            time.Duration
+	IdempotencyTenant         string
+	TicketTTL                 time.Duration
+	TicketTenant              string
+	ChannelPollInterval       time.Duration
+	SettlementRetryInterval   time.Duration
+	SettlementScanPageSize    int
+	ChannelPageLimit          int
+	ReaperBatchSize           int
+	MaxBodyBytes              int64
+	MaxLogMessages            int
+	MaxLogMessageBytes        int64
+	MaxStoredLogLines         int64
+	LogRetentionTTL           time.Duration
+	EventShardCount           int
+	LearnEWMADecay            float64
+	LearnPeakDecay            float64
+	ILBExecLatencyThresholdMS int64
+	WritePin                  redisstore.Pin
+	Logger                    *slog.Logger
 }
 
 func (c Config) validate() error {
@@ -286,6 +288,7 @@ type Dependencies struct {
 	Clock              domain.Clock
 	IDs                *domain.ULIDGenerator
 	OnPoolCapacityWake func(ctx context.Context, poolID string)
+	ILBCounters        ILBCounterRecorder
 }
 
 // PopulateCoreStores initializes any unset standard Valkey-backed Idempotency,
@@ -360,10 +363,14 @@ func (d Dependencies) validate() error {
 	}
 }
 
+// ILBCounterRecorder writes epoch-scoped ILB execution counters to Valkey.
+type ILBCounterRecorder = ilbexec.CounterRecorder
+
 // Service is the transport-neutral plane-2 application service.
 type Service struct {
-	cfg  Config
-	deps Dependencies
+	cfg           Config
+	deps          Dependencies
+	ilbExecMetric ilbexec.Limiter
 
 	enrollmentService
 	credentialService
@@ -453,6 +460,7 @@ type attemptState struct {
 
 type Attempt struct {
 	attemptState
+	policyMeta         ilbexec.PolicyMeta
 	ID                 string                        `json:"id"`
 	JobID              string                        `json:"job_id"`
 	SystemID           string                        `json:"system_id"`

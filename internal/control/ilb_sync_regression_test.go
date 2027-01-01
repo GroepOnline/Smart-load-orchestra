@@ -69,11 +69,12 @@ func TestILBTwoReplicaWriteObserveRevisionAndIdenticalCounters(t *testing.T) {
 	replicaA.evaluateShadow(ctx, replicaA.ilbState.Load(), in, liveDec, liveErr)
 	replicaB.evaluateShadow(ctx, replicaB.ilbState.Load(), in, liveDec, liveErr)
 
-	countsA, err := replicaA.loadILBCounters(ctx, staged.ShadowDigest)
+	shadowEpoch := replicaA.ilbState.Load().epochs.shadow
+	countsA, err := replicaA.loadILBCounters(ctx, staged.ShadowDigest, shadowEpoch)
 	if err != nil {
 		t.Fatalf("replicaA loadILBCounters: %v", err)
 	}
-	countsB, err := replicaB.loadILBCounters(ctx, staged.ShadowDigest)
+	countsB, err := replicaB.loadILBCounters(ctx, staged.ShadowDigest, curB.epochs.shadow)
 	if err != nil {
 		t.Fatalf("replicaB loadILBCounters: %v", err)
 	}
@@ -197,7 +198,7 @@ func TestILBPromotionPreservesRollbackHistoryAndWatchdogChecksSoakWithActiveCana
 		t.Fatalf("canary v2: %v", err)
 	}
 	// Trigger canary auto-rollback so LastRollbackReason / LastRollbackAt are populated.
-	if err := h.store.IncrILBCounters(ctx, ilbPolicyDigest(v2), map[string]int64{"canary_errors": 1}); err != nil {
+	if err := h.store.IncrILBCounters(ctx, ilbPolicyDigest(v2), h.svc.ilbState.Load().epochs.shadow, map[string]int64{"canary_errors": 1}); err != nil {
 		t.Fatalf("IncrILBCounters canary_errors: %v", err)
 	}
 	rolledBack, reason, err := h.svc.EvaluateILBSLOWatchdog(ctx)
@@ -235,7 +236,7 @@ func TestILBPromotionPreservesRollbackHistoryAndWatchdogChecksSoakWithActiveCana
 		t.Fatalf("canary v4: %v", err)
 	}
 	// Inject an active soak error on v3 while v4 canary is healthy.
-	if err := h.store.IncrILBCounters(ctx, promoted.ActiveDigest, map[string]int64{"active_errors": 1}); err != nil {
+	if err := h.store.IncrILBCounters(ctx, promoted.ActiveDigest, h.svc.ilbState.Load().epochs.active, map[string]int64{"active_errors": 1}); err != nil {
 		t.Fatalf("IncrILBCounters active_errors: %v", err)
 	}
 	soakRolledBack, soakReason, err := h.svc.EvaluateILBSLOWatchdog(ctx)
@@ -311,7 +312,7 @@ func TestILBReconcileRejectsMismatchedDigestsWithoutSwappingSnapshot(t *testing.
 	if err := h.svc.ReconcileILBPolicy(ctx); err != nil {
 		t.Fatalf("initial ReconcileILBPolicy(valid A): %v", err)
 	}
-	if err := h.store.IncrILBCounters(ctx, digestShadow, map[string]int64{"observations": 5}); err != nil {
+	if err := h.store.IncrILBCounters(ctx, digestShadow, h.svc.ilbState.Load().epochs.shadow, map[string]int64{"observations": 5}); err != nil {
 		t.Fatalf("IncrILBCounters(shadow): %v", err)
 	}
 	liveBefore := h.svc.ilbState.Load()

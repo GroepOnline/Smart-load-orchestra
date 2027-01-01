@@ -51,8 +51,9 @@ func (m *memStore) SaveILBPolicyState(_ context.Context, payload json.RawMessage
 	return m.ilbState.rev, nil
 }
 
-func (m *memStore) IncrILBCounters(_ context.Context, digest string, deltas map[string]int64) error {
-	if _, err := redisstore.ILBPolicyCountersKey(digest); err != nil {
+func (m *memStore) IncrILBCounters(_ context.Context, digest string, epoch int64, deltas map[string]int64) error {
+	key, err := redisstore.ILBPolicyCountersKey(digest, epoch)
+	if err != nil {
 		return err
 	}
 	m.mu.Lock()
@@ -60,10 +61,10 @@ func (m *memStore) IncrILBCounters(_ context.Context, digest string, deltas map[
 	if m.ilbCounters == nil {
 		m.ilbCounters = make(map[string]map[string]int64)
 	}
-	bucket := m.ilbCounters[digest]
+	bucket := m.ilbCounters[key]
 	if bucket == nil {
 		bucket = make(map[string]int64)
-		m.ilbCounters[digest] = bucket
+		m.ilbCounters[key] = bucket
 	}
 	for k, v := range deltas {
 		if k == "" || v == 0 {
@@ -75,8 +76,9 @@ func (m *memStore) IncrILBCounters(_ context.Context, digest string, deltas map[
 	return nil
 }
 
-func (m *memStore) LoadILBCounters(_ context.Context, digest string) (map[string]int64, error) {
-	if _, err := redisstore.ILBPolicyCountersKey(digest); err != nil {
+func (m *memStore) LoadILBCounters(_ context.Context, digest string, epoch int64) (map[string]int64, error) {
+	key, err := redisstore.ILBPolicyCountersKey(digest, epoch)
+	if err != nil {
 		return nil, err
 	}
 	m.mu.Lock()
@@ -86,7 +88,7 @@ func (m *memStore) LoadILBCounters(_ context.Context, digest string) (map[string
 	}
 	out := make(map[string]int64)
 	if m.ilbCounters != nil {
-		maps.Copy(out, m.ilbCounters[digest])
+		maps.Copy(out, m.ilbCounters[key])
 	}
 	return out, nil
 }
