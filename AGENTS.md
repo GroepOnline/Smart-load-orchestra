@@ -48,10 +48,12 @@ Activeer bij een verse clone of worktree eerst de repository-hooks met `make hoo
 | Fase | Bewijs |
 | --- | --- |
 | verify-openapi | Geen Vacuum-fouten of gewijzigde, gestagede of nieuwe codegen-output |
-| verify-lint | Skillcontroles, beide golangci-lint-runs en Revive |
-| verify-unit-pbt-cov | Racetests, architectuur, Python en dekking van minimaal 85% voor domain, ilb en redisstore, 80% elders |
+| verify-lint | Skillcontroles, beide golangci-lint-runs, `go fix -diff` en Revive (incl. `third_party/auth-go`) |
+| verify-unit-pbt-cov | Racetests, architectuur, Python en dekking van minimaal 85% voor domain, ilb en redisstore, 80% elders (incl. `third_party/auth-go`) |
 | verify-cluster | Actieve cumulatieve suite met echte Valkey-containers |
-| verify-security | govulncheck |
+| verify-security | `govulncheck` op root `./...` en nested module `-C third_party/auth-go ./...` |
+
+Geneste lokale `replace`-modules (zoals `third_party/auth-go`) worden expliciet meegetest door `make verify-lint verify-security`, `scripts/verify-gate.sh run`, `.githooks/pre-commit` en `go test ./tools/cmd/slo-tool/...` (module-discovery contracttest); PR CI (`verify.yml`) houdt `VERIFY_RACE=0` en draait `-race` alleen lokaal en in `flaky-nightly.yml`.
 
 Voor lokale pre-push CI-pariteit draait `make verify-gate` (`slo-tool verify-gate run`) naast deze fasen ook deterministische `ilb-autoresearch` (`go run ./tools/ilb-autoresearch --deterministic-only --baseline configs/ilb-autoresearch-baseline.jsonl`), `make verify-ts-sdk` en alle vijf hygiënescripts fail-closed (ontbrekende uitvoeringsrechten blokkeren met `chmod +x`) voordat `verify.receipt` wordt geschreven.
 
