@@ -149,6 +149,14 @@ func dpopVerifierFromConfig(cfg controlPlaneFile, opts ...dpopReplayOptions) (*a
 		}
 		trustProxy = parsed
 	}
+	trustedProxyCIDRs := cfg.Auth.DPoPTrustedProxyCIDRs
+	if rawCIDRs := strings.TrimSpace(os.Getenv("CHEF_AUTH_DPOP_TRUSTED_PROXY_CIDRS")); rawCIDRs != "" {
+		parts := strings.Split(rawCIDRs, ",")
+		trustedProxyCIDRs = make([]string, len(parts))
+		for i, part := range parts {
+			trustedProxyCIDRs[i] = strings.TrimSpace(part)
+		}
+	}
 	return auth.NewDPoPVerifier(auth.DPoPVerifierConfig{
 		ClockSkew:         time.Duration(cfg.Auth.DPoPClockSkewMS) * time.Millisecond,
 		ReplayStore:       replayStore,
@@ -156,6 +164,7 @@ func dpopVerifierFromConfig(cfg controlPlaneFile, opts ...dpopReplayOptions) (*a
 		Plane:             opt.plane,
 		PublicBaseURL:     publicBaseURL,
 		TrustProxyHeaders: trustProxy,
+		TrustedProxyCIDRs: trustedProxyCIDRs,
 	})
 }
 
