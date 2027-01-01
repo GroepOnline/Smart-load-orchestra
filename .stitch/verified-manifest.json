@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "54498167735107f8df0a5f5ad84a5ebca654215d",
-  "base_tree_sha": "f3bee96163ce756e28706ca92b9099d7327f9f21",
-  "diff_digest_sha256": "95ac9c3025cb3b2a713fb792c61b28e0180501711d58074072a91a255b414e7c",
+  "base_sha": "dec6aaee184214bd4232d0b9ea0785a89af875dc",
+  "base_tree_sha": "9c3b73206200f020d27e4a74ac1811d2cf9b203d",
+  "diff_digest_sha256": "165d105573ac6b9d4614983b12672312d6c297b66a102e8c50a0979a78e1c879",
   "checks": [
     "verify-gate"
   ],
@@ -25,7 +25,7 @@
     {
       "path": "internal/redact/redact_bench_test.go",
       "status": "A",
-      "sha256": "902eddecd4318da47fba575bc7402aa1a763b7460ae7cd4efea18af09c6f096a"
+      "sha256": "13b21157b04dd6d2dfd62bc6e11fbd9c0f3553206ad009c52e0e12065551dd2c"
     },
     {
       "path": "internal/redact/redact_hotpath_test.go",

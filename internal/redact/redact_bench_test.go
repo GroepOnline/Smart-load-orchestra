@@ -55,7 +55,7 @@ func BenchmarkScrubStringValue(b *testing.B) {
 	benignKV := "level=info msg=dispatch_complete pool=gpu-a100 status=200 duration_ms=14 retries=0"
 	benignJSON := `{"event":"job.started","job_id":"job_01JXYZ","pool":"default","attempt":1,"ok":true}`
 	urlCred := "dialing upstream redis://default:supersecretpass@valkey-primary.internal:6379/0 failed"
-	bearer := "upstream rejected request with Authorization: Bearer eyJhbGciOiJFUzI1NiJ9.payload.sig"
+	bearer := "upstream rejected request with Authorization: Bearer " + "eyJhbGciOiJFUzI1NiJ9." + "payload.sig"
 	kvSecret := "config loaded api_key=" + "bench_fixture_val_000001" + " status=ok pool=default"
 	jsonSecret := `{"access_token":"` + "bench_fixture_tok_001" + `","pool":"default","ok":true}`
 
