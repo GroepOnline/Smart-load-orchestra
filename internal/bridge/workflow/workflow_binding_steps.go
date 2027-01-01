@@ -3,6 +3,7 @@ package workflow
 import (
 	"fmt"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/bridge/policy"
+	wfoutputs "github.com/GroepOnline/Smart-load-orchestra/internal/bridge/workflow/outputs"
 	"strconv"
 	"strings"
 
@@ -26,43 +27,49 @@ type portableWorkflowStepResult struct {
 	toolchain            *domain.ImpactToolchainRequirement
 	toolchainVersionFile string
 	artifact             *portableWorkflowArtifactStep
+	outputInputsByNeed   map[string][]domain.OutputInput
 }
 
-func portableWorkflowStep(index int, step *yaml.Node, inheritedEnv map[string]string) (portableWorkflowStepResult, error) {
+func portableWorkflowStep(index int, step *yaml.Node, inheritedEnv map[string]string, allowedNeeds map[string]bool) (portableWorkflowStepResult, error) {
 	if step == nil || step.Kind != yaml.MappingNode {
 		return portableWorkflowStepResult{}, fmt.Errorf("workflow step %d is not a mapping", index)
 	}
 	run := yamlMappingValue(step, "run")
 	if run != nil {
-		script, checkout, err := portableWorkflowRunStep(index, step, run, inheritedEnv)
-		return portableWorkflowStepResult{script: script, checkout: checkout}, err
+		script, checkout, outputInputs, err := portableWorkflowRunStep(index, step, run, inheritedEnv, allowedNeeds)
+		return portableWorkflowStepResult{script: script, checkout: checkout, outputInputsByNeed: outputInputs}, err
 	}
 	return portableWorkflowUsesStep(index, step)
 }
 
-func portableWorkflowRunStep(index int, step, run *yaml.Node, inheritedEnv map[string]string) (PortableWorkflowRunScript, bool, error) {
+func portableWorkflowRunStep(index int, step, run *yaml.Node, inheritedEnv map[string]string, allowedNeeds map[string]bool) (PortableWorkflowRunScript, bool, map[string][]domain.OutputInput, error) {
 	if yamlMappingValue(step, "uses") != nil {
-		return PortableWorkflowRunScript{}, false, fmt.Errorf("workflow step %d mixes run and uses", index)
+		return PortableWorkflowRunScript{}, false, nil, fmt.Errorf("workflow step %d mixes run and uses", index)
 	}
 	if !portableWorkflowStepShape(step) {
-		return PortableWorkflowRunScript{}, false, fmt.Errorf("workflow run step %d has unsupported modifiers", index)
+		return PortableWorkflowRunScript{}, false, nil, fmt.Errorf("workflow run step %d has unsupported modifiers", index)
 	}
-	if run.Kind != yaml.ScalarNode || run.Tag != "!!str" || run.Value == "" || strings.ContainsRune(run.Value, '\x00') || strings.Contains(run.Value, "${{") || portableWorkflowRuntimeReference(run.Value) {
-		return PortableWorkflowRunScript{}, false, fmt.Errorf("workflow run step %d is not an exact portable shell script", index)
+	if run.Kind != yaml.ScalarNode || run.Tag != "!!str" || run.Value == "" || strings.ContainsRune(run.Value, '\x00') || portableWorkflowRuntimeReference(run.Value) {
+		return PortableWorkflowRunScript{}, false, nil, fmt.Errorf("workflow run step %d is not an exact portable shell script", index)
+	}
+	runOutputInputs, err := wfoutputs.ExtractRunNeeds(run.Value, allowedNeeds)
+	if err != nil {
+		return PortableWorkflowRunScript{}, false, nil, fmt.Errorf("workflow run step %d is not an exact portable shell script: %w", index, err)
 	}
 	explicitBash, err := portableWorkflowStepShell(step, index)
 	if err != nil {
-		return PortableWorkflowRunScript{}, false, err
+		return PortableWorkflowRunScript{}, false, nil, err
 	}
 	workingDirectory, err := portableWorkflowStepWorkingDirectory(step, index)
 	if err != nil {
-		return PortableWorkflowRunScript{}, false, err
+		return PortableWorkflowRunScript{}, false, nil, err
 	}
-	stepEnv, err := portableWorkflowEnvMapping(yamlMappingValue(step, "env"), fmt.Sprintf("workflow run step %d", index))
+	stepEnv, envOutputInputs, err := wfoutputs.ParseEnvWithNeeds(yamlMappingValue(step, "env"), fmt.Sprintf("workflow run step %d", index), allowedNeeds, portableWorkflowEnvName)
 	if err != nil {
-		return PortableWorkflowRunScript{}, false, err
+		return PortableWorkflowRunScript{}, false, nil, err
 	}
-	return PortableWorkflowRunScript{Script: run.Value, env: mergePortableWorkflowEnv(inheritedEnv, stepEnv), workingDirectory: workingDirectory, explicitBash: explicitBash}, false, nil
+	mergedOutputs := wfoutputs.MergeByNeed(envOutputInputs, runOutputInputs)
+	return PortableWorkflowRunScript{Script: run.Value, env: mergePortableWorkflowEnv(inheritedEnv, stepEnv), workingDirectory: workingDirectory, explicitBash: explicitBash}, false, mergedOutputs, nil
 }
 
 func portableWorkflowStepShell(step *yaml.Node, index int) (bool, error) {

@@ -390,7 +390,11 @@ func (t *transport) CompleteAttempt(w http.ResponseWriter, r *http.Request, attI
 	if body.ExecutorDigest != nil {
 		executorDigest = *body.ExecutorDigest
 	}
-	_, status, out, err := t.svc.CompleteAttemptWithOutcomeClass(r.Context(), sub, attId, params.XFenceToken, int64(body.ExitCode), outcomeClass, executorDigest, measuredUsage, measuredDurationMS, body.LogComplete, params.IdempotencyKey, raw)
+	var outputs map[string]string
+	if body.Outputs != nil {
+		outputs = *body.Outputs
+	}
+	_, status, out, err := t.svc.CompleteAttemptWithOutputs(r.Context(), sub, attId, params.XFenceToken, int64(body.ExitCode), outcomeClass, executorDigest, measuredUsage, measuredDurationMS, body.LogComplete, outputs, params.IdempotencyKey, raw)
 	if err != nil {
 		writeProblem(w, err)
 		return
