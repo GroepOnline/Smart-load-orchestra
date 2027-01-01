@@ -17,6 +17,8 @@ type countingRetrySubgraphAux struct {
 
 	mu                  sync.Mutex
 	lineagePages        int
+	indexBatchCalls     int
+	dependentCalls      int
 	maxLineageLimit     int
 	loadBatchCalls      int
 	maxLoadBatchSize    int
@@ -35,11 +37,20 @@ func (c *countingRetrySubgraphAux) resetCounters() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.lineagePages = 0
+	c.indexBatchCalls = 0
+	c.dependentCalls = 0
 	c.maxLineageLimit = 0
 	c.loadBatchCalls = 0
 	c.maxLoadBatchSize = 0
 	c.loadedByID = make(map[string]int)
 	c.batchAdmissionCalls = 0
+}
+
+func (c *countingRetrySubgraphAux) ListDependentJobIDs(ctx context.Context, upstreamJobID, cursor string, limit int) ([]string, string, error) {
+	c.mu.Lock()
+	c.dependentCalls++
+	c.mu.Unlock()
+	return c.memStore.ListDependentJobIDs(ctx, upstreamJobID, cursor, limit)
 }
 
 func (c *countingRetrySubgraphAux) ListJobDependencyLineage(ctx context.Context, upstreamJobID, cursor string, limit int) ([]string, string, error) {
@@ -54,6 +65,44 @@ func (c *countingRetrySubgraphAux) ListJobDependencyLineage(ctx context.Context,
 		return override(upstreamJobID, cursor, limit)
 	}
 	return c.memStore.ListJobDependencyLineage(ctx, upstreamJobID, cursor, limit)
+}
+
+func (c *countingRetrySubgraphAux) ListJobDependencyIndexBatch(ctx context.Context, reqs []redisstore.JobDependencyScanRequest) ([]redisstore.JobDependencyScanPage, error) {
+	c.mu.Lock()
+	c.indexBatchCalls++
+	for _, req := range reqs {
+		switch req.Kind {
+		case redisstore.JobDependencyIndexLineage:
+			c.lineagePages++
+			if req.Limit > c.maxLineageLimit {
+				c.maxLineageLimit = req.Limit
+			}
+		case redisstore.JobDependencyIndexDownstream:
+			c.dependentCalls++
+		}
+	}
+	override := c.overrideLineage
+	c.mu.Unlock()
+	if override == nil {
+		return c.memStore.ListJobDependencyIndexBatch(ctx, reqs)
+	}
+	pages := make([]redisstore.JobDependencyScanPage, len(reqs))
+	for i, req := range reqs {
+		if req.Kind == redisstore.JobDependencyIndexLineage {
+			members, next, err := override(req.UpstreamJobID, req.Cursor, req.Limit)
+			if err != nil {
+				return nil, err
+			}
+			pages[i] = redisstore.JobDependencyScanPage{Members: members, NextCursor: next}
+			continue
+		}
+		members, next, err := c.memStore.ListDependentJobIDs(ctx, req.UpstreamJobID, req.Cursor, req.Limit)
+		if err != nil {
+			return nil, err
+		}
+		pages[i] = redisstore.JobDependencyScanPage{Members: members, NextCursor: next}
+	}
+	return pages, nil
 }
 
 func (c *countingRetrySubgraphAux) LoadJobsBatch(ctx context.Context, jobIDs []string) ([]redisstore.LoadedEntity, error) {
@@ -343,5 +392,47 @@ func TestRetryJobSubgraphOverflowPageLimitZeroWrites(t *testing.T) {
 	h.store.mu.Unlock()
 	if jobsAfter != jobsBefore {
 		t.Fatalf("job count changed from %d to %d on overflow; want zero writes", jobsBefore, jobsAfter)
+	}
+}
+
+func TestRetryJobSubgraph64JobBatchedRoundTrips(t *testing.T) {
+	ctx := context.Background()
+	h, poolID, sourceID, profileID := setupJobDepsHarness(t)
+	counters := wrapCountingRetrySubgraphAux(h)
+
+	// 1 + 3 + 12 + 24 + 24 = 64 jobs across 4 downstream hops.
+	root, wantNodes := seedFanoutDAG(t, h, poolID, sourceID, profileID, "retry-64", domain.JobFailed, domain.JobCancelled, []int{3, 12, 24, 24})
+
+	// Verify collectCancelledDownstreamSubgraph issues O(depth) lineage-batch and LoadJobsBatch calls.
+	counters.resetCounters()
+	collected, err := h.svc.collectCancelledDownstreamSubgraph(ctx, root)
+	if err != nil {
+		t.Fatalf("collectCancelledDownstreamSubgraph(64-job): %v", err)
+	}
+	if len(collected) != wantNodes {
+		t.Fatalf("len(collected) = %d, want %d", len(collected), wantNodes)
+	}
+	// 4 hops + 1 leaf-confirmation level = 5 batched lineage calls; 4 levels with children = 4 LoadJobsBatch calls.
+	if counters.indexBatchCalls != 5 {
+		t.Fatalf("collect indexBatchCalls = %d, want 5 (O(depth) batched lineage scans)", counters.indexBatchCalls)
+	}
+	if counters.loadBatchCalls != 4 {
+		t.Fatalf("collect loadBatchCalls = %d, want 4 (one LoadJobsBatch per depth level)", counters.loadBatchCalls)
+	}
+
+	// Verify end-to-end RetryJobSubgraph admits all 64 replacement jobs in 1 batch admission.
+	counters.resetCounters()
+	res, err := h.svc.RetryJobSubgraph(ctx, MutateOptions{IdempotencyKey: "retry-64-batched", TenantID: "tenant-a"}, root.ID)
+	if err != nil {
+		t.Fatalf("RetryJobSubgraph(64-job): %v", err)
+	}
+	if len(res.Items) != wantNodes {
+		t.Fatalf("len(items) = %d, want %d", len(res.Items), wantNodes)
+	}
+	if counters.indexBatchCalls != 5 {
+		t.Fatalf("RetryJobSubgraph indexBatchCalls = %d, want 5 (O(depth) batched lineage scans)", counters.indexBatchCalls)
+	}
+	if counters.batchAdmissionCalls != 1 {
+		t.Fatalf("batchAdmissionCalls = %d, want 1", counters.batchAdmissionCalls)
 	}
 }
