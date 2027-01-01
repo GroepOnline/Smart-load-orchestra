@@ -1,4 +1,4 @@
-package auth
+package credstore
 
 import (
 	"context"
@@ -11,6 +11,11 @@ import (
 	"sync"
 	"testing"
 	"time"
+)
+
+const (
+	DefaultAuthIssuer   = "https://auth.chefgroep.online"
+	DefaultAuthResource = "https://orchestra.chefgroep.online"
 )
 
 func TestFileCredentialStoreRoundTripAndPermissions(t *testing.T) {

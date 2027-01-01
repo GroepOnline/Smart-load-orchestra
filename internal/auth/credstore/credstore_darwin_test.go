@@ -1,6 +1,6 @@
 //go:build darwin
 
-package auth
+package credstore
 
 import (
 	"context"
