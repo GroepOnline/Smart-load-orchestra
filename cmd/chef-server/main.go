@@ -82,10 +82,15 @@ func run(ctx context.Context, args []string) (runErr error) {
 	}
 	defer listeners.Close()
 
-	bootstrapWrite, mobileUI, bootstrapDir, err := resolveBootstrapAndUIOptions(*bootstrapWriteFlag, *mobileUIFlag, *configDirFlag)
+	bootstrapWrite, err := bootstrapWriteEnabled(*bootstrapWriteFlag)
 	if err != nil {
 		return err
 	}
+	mobileUI, err := mobileui.Enabled(*mobileUIFlag)
+	if err != nil {
+		return err
+	}
+	bootstrapDir := defaultedBootstrapConfigDir(*configDirFlag)
 	handlers, err := buildPlaneHandlersWithBootstrap(ctx, planeList, controlConfigPath, envOr(*schemaDirFlag, "CHEF_SCHEMA_DIR"), valkeyClient.DurabilityPin(), logger, controlPlaneBootstrapOptions{write: bootstrapWrite, dir: bootstrapDir, contract: contract}, contract)
 	if err != nil {
 		return err
@@ -123,20 +128,11 @@ func run(ctx context.Context, args []string) (runErr error) {
 	})
 }
 
-func resolveBootstrapAndUIOptions(bootstrapWriteFlag, mobileUIFlag bool, configDirFlag string) (bool, bool, string, error) {
-	bootstrapWrite, err := bootstrapWriteEnabled(bootstrapWriteFlag)
-	if err != nil {
-		return false, false, "", err
+func defaultedBootstrapConfigDir(flagValue string) string {
+	if dir := envOr(flagValue, "CHEF_BOOTSTRAP_CONFIG_DIR"); dir != "" {
+		return dir
 	}
-	mobileUI, err := mobileui.Enabled(mobileUIFlag)
-	if err != nil {
-		return false, false, "", err
-	}
-	bootstrapDir := envOr(configDirFlag, "CHEF_BOOTSTRAP_CONFIG_DIR")
-	if bootstrapDir == "" {
-		bootstrapDir = "configs/bootstrap"
-	}
-	return bootstrapWrite, mobileUI, bootstrapDir, nil
+	return "configs/bootstrap"
 }
 
 func bootstrapWriteEnabled(flagValue bool) (bool, error) {
@@ -289,11 +285,7 @@ func parsePlaneList(flags *flag.FlagSet, raw string) ([]string, error) {
 }
 
 func servingDependencies(configDirFlag string) (offlineContract, observability.Check, valkeyboot.Connection, error) {
-	configDir := envOr(configDirFlag, "CHEF_BOOTSTRAP_CONFIG_DIR")
-	if configDir == "" {
-		configDir = "configs/bootstrap"
-	}
-	contract, err := loadOfflineContract(configDir)
+	contract, err := loadOfflineContract(defaultedBootstrapConfigDir(configDirFlag))
 	if err != nil {
 		return offlineContract{}, observability.Check{}, nil, err
 	}
