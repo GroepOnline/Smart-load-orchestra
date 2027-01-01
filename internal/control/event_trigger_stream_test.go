@@ -15,6 +15,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/streamworker"
 )
 
 type fakeTriggerStreamStore struct {
@@ -468,6 +469,12 @@ func TestEventTriggerStreamConfigValidationErrors(t *testing.T) {
 		}, 60000},
 		{"bad_ttl", func(*EventTriggerStreamFileConfig) {}, 0},
 		{"replay_exceeds_ttl", func(c *EventTriggerStreamFileConfig) { c.BootstrapReplayWindowMS = 70000 }, 60000},
+		{"poll_overflow", func(c *EventTriggerStreamFileConfig) { c.OutboxPollIntervalMS = streamworker.MaxDurationMillis + 1 }, 60000},
+		{"read_block_overflow", func(c *EventTriggerStreamFileConfig) { c.StreamReadBlockMS = streamworker.MaxDurationMillis + 1 }, 60000},
+		{"claim_idle_overflow", func(c *EventTriggerStreamFileConfig) { c.StreamClaimMinIdleMS = streamworker.MaxDurationMillis + 1 }, 60000},
+		{"claim_interval_overflow", func(c *EventTriggerStreamFileConfig) { c.StreamClaimIntervalMS = streamworker.MaxDurationMillis + 1 }, 60000},
+		{"shutdown_overflow", func(c *EventTriggerStreamFileConfig) { c.WorkerShutdownTimeoutMS = streamworker.MaxDurationMillis + 1 }, 60000},
+		{"replay_window_overflow", func(c *EventTriggerStreamFileConfig) { c.BootstrapReplayWindowMS = streamworker.MaxDurationMillis + 1 }, streamworker.MaxDurationMillis + 1},
 	}
 	for _, tc := range fileCases {
 		cfg := baseFile
@@ -548,11 +555,11 @@ func TestEventTriggerStreamDecodeBatchErrorAndHelpers(t *testing.T) {
 	if len(store.dlqEntries[0]) != 4 {
 		t.Fatalf("dlq entries = %d, want 4", len(store.dlqEntries[0]))
 	}
-	if !isNoGroupErr(errors.New("NOGROUP No such key")) || isNoGroupErr(nil) || isNoGroupErr(errors.New("other")) {
-		t.Fatal("unexpected isNoGroupErr classification")
+	if !streamworker.IsNoGroupError(errors.New("NOGROUP No such key")) || streamworker.IsNoGroupError(nil) || streamworker.IsNoGroupError(errors.New("other")) {
+		t.Fatal("unexpected IsNoGroupError classification")
 	}
 	parent, cancel := context.WithCancel(ctx)
-	drainCtx, stopDrain := newTriggerDrainContext(parent, 50*time.Millisecond)
+	drainCtx, stopDrain := streamworker.NewDrainContext(parent, 50*time.Millisecond)
 	cancel()
 	select {
 	case <-drainCtx.Done():
