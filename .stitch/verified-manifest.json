@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "83a7432cc331b44a8a85f6b9b577912f420eb545",
   "base_tree_sha": "9ca67154a7773d2319a5ea79f943c9de14b6bf78",
-  "diff_digest_sha256": "c238d6ef9f6257f347aa7d1b92e63db9a137f20ae747caeeb7b49741c089fa4e",
+  "diff_digest_sha256": "1853105476929f67d31d55bd144b528593291aff40f29d1436a7c54bd69b738f",
   "checks": [
     "verify-gate"
   ],
@@ -110,7 +110,7 @@
     {
       "path": "internal/control/ilb_shadow.go",
       "status": "M",
-      "sha256": "edb0a317442f161822a197cc15e5904f9d0b0fffa4578a2bb7166ccfc87994bb"
+      "sha256": "26381b4b8125f4590e5f71d3500f842142d20c234f719f3628049be1699f582c"
     },
     {
       "path": "internal/control/ilb_sync.go",
@@ -220,7 +220,7 @@
     {
       "path": "internal/nodeapi/offers.go",
       "status": "M",
-      "sha256": "f5cff02b69069a2fa979dbad099ce293c2af25a6bbcc803a31907139560ae94c"
+      "sha256": "06fdffc91bffc89a58eb050bef129475b837c014cbebe37be956094400b4116d"
     },
     {
       "path": "internal/nodeapi/service.go",

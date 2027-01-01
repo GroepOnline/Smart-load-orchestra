@@ -36,26 +36,26 @@ type ilbRolloutEpochs struct {
 }
 
 type ilbSchedulerState struct {
-	policyRevision, stateRevision      int64
-	epochs                             ilbRolloutEpochs
-	active                             ilb.Scheduler
-	activeRevision                     int64
-	activeDigest                       string
-	promotedAt                         time.Time
-	previous                           *ilb.Scheduler
-	previousRev                        int64
-	previousDigest                     string
-	shadow                             *ilb.Scheduler
-	shadowRevision                     int64
-	shadowDigest                       string
-	shadowStagedAt                     time.Time
-	shadowMinObs                       int64
-	shadowMinWin                       time.Duration
-	canaryWeightPct                    int
-	canaryStartedAt                    time.Time
-	sloGuardrails                      ILBSLOGuardrails
-	lastRollbackReason                 string
-	lastRollbackAt                     time.Time
+	policyRevision, stateRevision int64
+	epochs                        ilbRolloutEpochs
+	active                        ilb.Scheduler
+	activeRevision                int64
+	activeDigest                  string
+	promotedAt                    time.Time
+	previous                      *ilb.Scheduler
+	previousRev                   int64
+	previousDigest                string
+	shadow                        *ilb.Scheduler
+	shadowRevision                int64
+	shadowDigest                  string
+	shadowStagedAt                time.Time
+	shadowMinObs                  int64
+	shadowMinWin                  time.Duration
+	canaryWeightPct               int
+	canaryStartedAt               time.Time
+	sloGuardrails                 ILBSLOGuardrails
+	lastRollbackReason            string
+	lastRollbackAt                time.Time
 }
 
 // Type aliases re-exported from internal/control/ilbpolicy to preserve the
