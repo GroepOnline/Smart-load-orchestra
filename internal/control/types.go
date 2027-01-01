@@ -343,6 +343,11 @@ type AttemptOfferStore interface {
 	HasPoolRuntimeState(ctx context.Context, poolID string) (bool, error)
 }
 
+// FeatureFlagEvaluator evaluates boolean rollout flags locally and fails open.
+type FeatureFlagEvaluator interface {
+	EvaluateBoolFlag(flagKey, distinctID string, defaultValue bool) bool
+}
+
 // Dependencies bundles all ports and adapters required by Service.
 type Dependencies struct {
 	Entities           domain.EntityStore
@@ -359,6 +364,7 @@ type Dependencies struct {
 	Attempts           AttemptOfferStore
 	AttemptPin         redisstore.Pin
 	Push               redisstore.PushPublisher
+	FeatureFlags       FeatureFlagEvaluator
 	ILBReplayExporter  ILBReplayExporter
 	ILBPolicyOptimizer ILBPolicyOptimizer
 }

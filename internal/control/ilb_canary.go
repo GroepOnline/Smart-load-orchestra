@@ -21,14 +21,22 @@ func canaryBucketForJob(jobID string) int {
 	return int(binary.BigEndian.Uint64(sum[:8]) % 100)
 }
 
+const ilbCanaryRolloutFlagKey = "orchestra_ilb_canary_enabled"
+
 // placeJobWithILB executes deterministic weighted canary routing with fail-closed
 // isolation: any canary error or panic is counted in Valkey and falls back to the
 // active scheduler so live job placement is never disrupted by a bad candidate.
 func (s *ilbPolicyService) placeJobWithILB(ctx context.Context, jobID string, in ilb.ScheduleInput) (ilbPlacementResult, error) {
 	state := s.ilbState.Load()
 	if state.shadow != nil && state.canaryWeightPct > 0 && canaryBucketForJob(jobID) < state.canaryWeightPct {
-		if res, ok := s.tryCanaryPlacement(ctx, state, in); ok {
-			return res, nil
+		canaryEnabled := true
+		if s.svc != nil && s.svc.deps.FeatureFlags != nil {
+			canaryEnabled = s.svc.deps.FeatureFlags.EvaluateBoolFlag(ilbCanaryRolloutFlagKey, jobID, true)
+		}
+		if canaryEnabled {
+			if res, ok := s.tryCanaryPlacement(ctx, state, in); ok {
+				return res, nil
+			}
 		}
 	}
 
