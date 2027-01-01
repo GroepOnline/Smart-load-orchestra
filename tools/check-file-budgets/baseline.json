@@ -12,7 +12,7 @@
   "internal_packages": {
     "internal/auth": {
       "files": 38,
-      "lines": 8331
+      "lines": 8306
     },
     "internal/bridge/workflow": {
       "files": 16,

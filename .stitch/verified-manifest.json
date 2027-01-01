@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "05d764f72b6a00fee79c29c38fa37728ba328388",
-  "base_tree_sha": "98979e23a7fc9db9eaa86b8a30aeb47396b75ba7",
-  "diff_digest_sha256": "7537eff1b0c77ebd4d2ab1fa198520b51233f1e4711d5a9028f43d7049d20597",
+  "base_sha": "17e3f403d5312055e39150b63f6d91d0c61b99bb",
+  "base_tree_sha": "0630103e4395e49bc9953bae8385318082af3074",
+  "diff_digest_sha256": "4cb3c73ba243e6f598b657cc2d45e7f138be3e7a779e7942cd6892f397515e75",
   "checks": [
     "verify-gate"
   ],
@@ -45,7 +45,7 @@
     {
       "path": "cmd/chef-server/plane_builders.go",
       "status": "M",
-      "sha256": "70727ede45df4fb1c490d72c3bf6f20dc5ad5db311093f6cdf3938c94aa1f9af"
+      "sha256": "71cd905c5f4030e3a3f83d1b68cda20c133810fb09df3a30b8fbc17f02572e90"
     },
     {
       "path": "internal/control/cache_store_binding_test.go",
@@ -440,7 +440,7 @@
     {
       "path": "tools/check-file-budgets/baseline.json",
       "status": "M",
-      "sha256": "2a5da0a95bd2507aa52891402cb67bbc1a8db90a463904605edae6fdbd6a0006"
+      "sha256": "f60042a8df38a6f907c2a09239e6a8c1f4afc1038bb8149ae12dd84c2f4b5444"
     }
   ],
   "proof_artifacts": [
