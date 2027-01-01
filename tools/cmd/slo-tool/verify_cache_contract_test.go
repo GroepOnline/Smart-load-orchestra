@@ -1,15 +1,21 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestVerifyWorkflowHostedGoCachingContract(t *testing.T) {
 	t.Parallel()
 	jobs := workflowJobs(t, loadWorkflowMap(t, ".github/workflows/verify.yml"))
 
 	const (
-		hostedCacheExpr = "${{ runner.environment != 'self-hosted' }}"
+		hostedCacheExpr = "${{ runner.environment != 'self-hosted' && (secrets.R2_CI_CACHE_ACCESS_KEY_ID == '' || secrets.R2_CI_CACHE_SECRET_ACCESS_KEY == '' || secrets.R2_CI_CACHE_ENDPOINT == '' || secrets.R2_CI_CACHE_BUCKET == '') }}"
+		verifyCacheExpr = "${{ secrets.R2_CI_CACHE_ACCESS_KEY_ID == '' || secrets.R2_CI_CACHE_SECRET_ACCESS_KEY == '' || secrets.R2_CI_CACHE_ENDPOINT == '' || secrets.R2_CI_CACHE_BUCKET == '' }}"
 		selfHostedOnly  = "runner.environment == 'self-hosted'"
 		selfHostedClean = "always() && runner.environment == 'self-hosted'"
+		hostedOnly      = "runner.environment != 'self-hosted'"
+		hostedSuccess   = "success() && runner.environment != 'self-hosted'"
 	)
 
 	for _, key := range []string{"native-amd64", "native-arm64", "verify-cluster", "verify-cluster-arm64"} {
@@ -22,6 +28,25 @@ func TestVerifyWorkflowHostedGoCachingContract(t *testing.T) {
 		}
 		if got := withMap["cache-dependency-path"]; got != "go.sum" {
 			t.Errorf("%s actions/setup-go cache-dependency-path=%#v, want %q", key, got, "go.sum")
+		}
+
+		restoreR2 := findStep(t, steps, "Restore Go caches from R2")
+		if got := restoreR2["if"]; got != hostedOnly {
+			t.Errorf("%s r2-restore-cache if=%#v, want %q", key, got, hostedOnly)
+		}
+		if got, _ := restoreR2["continue-on-error"].(bool); !got {
+			t.Errorf("%s r2-restore-cache continue-on-error=%#v, want true", key, restoreR2["continue-on-error"])
+		}
+		if runText, _ := restoreR2["run"].(string); !strings.Contains(runText, "smart-load-orchestra/${EXPECTED_ARCH}/go-cache") {
+			t.Errorf("%s r2-restore-cache missing expected R2 prefix", key)
+		}
+
+		saveR2 := findStep(t, steps, "Save Go caches to R2")
+		if got := saveR2["if"]; got != hostedSuccess {
+			t.Errorf("%s r2-save-cache if=%#v, want %q", key, got, hostedSuccess)
+		}
+		if got, _ := saveR2["continue-on-error"].(bool); !got {
+			t.Errorf("%s r2-save-cache continue-on-error=%#v, want true", key, saveR2["continue-on-error"])
 		}
 
 		scopeCache := findStep(t, steps, "Scope Go caches to shared host cache")
@@ -40,16 +65,35 @@ func TestVerifyWorkflowHostedGoCachingContract(t *testing.T) {
 		}
 	}
 
+	// Best-effort coverage.xml R2 mirror in native-amd64.
+	covMirror := findStep(t, jobSteps(t, jobs["native-amd64"]), "Mirror coverage report to R2")
+	if got, _ := covMirror["continue-on-error"].(bool); !got {
+		t.Errorf("native-amd64 coverage mirror continue-on-error=%#v, want true", covMirror["continue-on-error"])
+	}
+	if runText, _ := covMirror["run"].(string); !strings.Contains(runText, "smart-load-orchestra/artifacts/${HEAD_SHA}/coverage.xml") {
+		t.Errorf("native-amd64 coverage mirror missing expected artifact key")
+	}
+
 	verifyJob := jobs["verify"]
 	if got := verifyJob["runs-on"]; got != "ubuntu-24.04" {
 		t.Errorf("verify runs-on=%#v, want %q", got, "ubuntu-24.04")
 	}
-	verifySetupGo := findStepByUsesPrefix(t, jobSteps(t, verifyJob), "actions/setup-go@")
+	verifySteps := jobSteps(t, verifyJob)
+	verifySetupGo := findStepByUsesPrefix(t, verifySteps, "actions/setup-go@")
 	verifyWith, _ := verifySetupGo["with"].(map[string]any)
-	if got, ok := verifyWith["cache"].(bool); !ok || !got {
-		t.Errorf("verify actions/setup-go cache=%#v, want true", verifyWith["cache"])
+	if got := verifyWith["cache"]; got != verifyCacheExpr {
+		t.Errorf("verify actions/setup-go cache=%#v, want %q", got, verifyCacheExpr)
 	}
 	if got := verifyWith["cache-dependency-path"]; got != "go.sum" {
 		t.Errorf("verify actions/setup-go cache-dependency-path=%#v, want %q", got, "go.sum")
+	}
+
+	// Best-effort milestone-evidence.json R2 mirror in verify.
+	evidenceMirror := findStep(t, verifySteps, "Mirror milestone evidence to R2")
+	if got, _ := evidenceMirror["continue-on-error"].(bool); !got {
+		t.Errorf("verify milestone evidence mirror continue-on-error=%#v, want true", evidenceMirror["continue-on-error"])
+	}
+	if runText, _ := evidenceMirror["run"].(string); !strings.Contains(runText, "smart-load-orchestra/artifacts/${HEAD_SHA}/milestone-evidence.json") {
+		t.Errorf("verify milestone evidence mirror missing expected artifact key")
 	}
 }
