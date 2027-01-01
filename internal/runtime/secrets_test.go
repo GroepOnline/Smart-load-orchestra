@@ -292,3 +292,76 @@ func TestAttemptRunner_SelfFenceWipesTmpfsSecrets(t *testing.T) {
 		t.Fatalf("expected tmpfs secret dir %q removed on SelfFence", mat.secretDir)
 	}
 }
+
+func TestRuntimeSecretValidationAndDeliveryHelpers(t *testing.T) {
+	if got := resolveSecretDelivery(" FILE ", "env"); got != "file" {
+		t.Fatalf("resolveSecretDelivery explicit = %q, want file", got)
+	}
+	if got := resolveSecretDelivery("", " File "); got != "file" {
+		t.Fatalf("resolveSecretDelivery default = %q, want file", got)
+	}
+	if got := resolveSecretDelivery("", ""); got != "env" {
+		t.Fatalf("resolveSecretDelivery fallback = %q, want env", got)
+	}
+
+	for _, badEnv := range []string{"PATH", "CHEF_SECRET_DIR", "CHEF_SECRET_FILE_FOO", "BAD-NAME"} {
+		if err := validateSecretEnvName(badEnv); err == nil {
+			t.Fatalf("expected validateSecretEnvName(%q) to fail", badEnv)
+		}
+	}
+	for _, badFile := range []string{"", ".", "..", secretLockFileName, secretLockFileName + ".pending", "a/b", "a\\b"} {
+		if err := validateSecretFileName(badFile); err == nil {
+			t.Fatalf("expected validateSecretFileName(%q) to fail", badFile)
+		}
+	}
+
+	if got := sanitizeAttemptDirPrefix("!!!"); got != "att" {
+		t.Fatalf("sanitizeAttemptDirPrefix(symbols) = %q, want att", got)
+	}
+	longID := strings.Repeat("a", 40)
+	if got := sanitizeAttemptDirPrefix(longID); len(got) != 24 {
+		t.Fatalf("sanitizeAttemptDirPrefix(long) len = %d, want 24", len(got))
+	}
+}
+
+func TestMaterializeAndCleanupRuntimeSecretsEdgeCases(t *testing.T) {
+	empty, err := materializeRuntimeSecrets("att_empty", t.TempDir(), "env", nil)
+	if err != nil || len(empty.envAdditions) != 0 || empty.cleanup != nil {
+		t.Fatalf("empty materialize = %+v, err=%v", empty, err)
+	}
+
+	tmpRoot := filepath.Join(t.TempDir(), "secrets")
+	if _, err := materializeRuntimeSecrets("att_bad", tmpRoot, "env", []RuntimeSecret{
+		{SecretRef: "sec_1", Name: " ", Value: "v"},
+	}); err == nil {
+		t.Fatal("expected error for empty secret name")
+	}
+	if _, err := materializeRuntimeSecrets("att_bad2", tmpRoot, "env", []RuntimeSecret{
+		{SecretRef: "sec_file", Name: "ok.pem", Value: "material", Delivery: "file"},
+		{SecretRef: "sec_bad", Name: "BAD", Value: "v", Delivery: "unsupported"},
+	}); err == nil {
+		t.Fatal("expected error for unsupported delivery")
+	}
+	entries, err := os.ReadDir(tmpRoot)
+	if err != nil {
+		t.Fatalf("readdir %q: %v", tmpRoot, err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("expected partial failure to clean up secret dir, remaining=%d", len(entries))
+	}
+
+	var gotErr error
+	val := []byte("sensitive")
+	cleanupPreparedSecrets(PreparedCommand{
+		SecretValues:  [][]byte{val},
+		SecretCleanup: func() error { return os.ErrPermission },
+	}, func(err error) { gotErr = err })
+	if gotErr == nil || !strings.Contains(gotErr.Error(), "cleanup attempt secrets") {
+		t.Fatalf("expected cleanup error callback, got %v", gotErr)
+	}
+	for _, b := range val {
+		if b != 0 {
+			t.Fatalf("expected secret bytes zeroed, got %q", string(val))
+		}
+	}
+}

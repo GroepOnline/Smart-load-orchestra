@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "637f94d5fec0d143afca9bd28921345c1e918ce7",
   "base_tree_sha": "d2aff6365e795b662f8da6f3896f2b02377d6962",
-  "diff_digest_sha256": "c72b5247ec495beae179dfb03c8605440ecaea6143bfd5a638f83d545c13baaa",
+  "diff_digest_sha256": "13bba17479d37a893ea295a2f2f84a089a19cfa810fa264c5599abec1e28dd2e",
   "checks": [
     "verify-gate"
   ],
@@ -1241,6 +1241,16 @@
       "path": "internal/runnerapp/validate.go",
       "status": "A",
       "sha256": "43c153807c8cf8aa50bf92cc7320f329a8b6da75bfbe42f0e31c22b146d4c661"
+    },
+    {
+      "path": "internal/runtime/credentials_presign_test.go",
+      "status": "M",
+      "sha256": "ddae48d9c0aa8b113e513980ae731e77cbd93dc3f216fab12d8d9df8aaa279b4"
+    },
+    {
+      "path": "internal/runtime/secrets_test.go",
+      "status": "M",
+      "sha256": "fd446ecfa267e6683af9f78eeaef5decbb5231e892d6044a7500b22c0fc469c4"
     },
     {
       "path": "internal/serverapp/admin_servers.go",
