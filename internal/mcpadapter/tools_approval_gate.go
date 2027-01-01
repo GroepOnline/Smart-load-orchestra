@@ -95,6 +95,43 @@ func fetchApprovalGateJob(ctx context.Context, do RequestFunc, escapedJobID stri
 	return job, nil
 }
 
+func fetchPendingApprovalPage(ctx context.Context, do RequestFunc, tenantID, cursor string) (approvalListPageLite, error) {
+	q := url.Values{}
+	q.Set("status", "pending")
+	if tenantID != "" {
+		q.Set("tenant_id", tenantID)
+	}
+	q.Set("limit", strconv.Itoa(mcpPendingApprovalScanPageLimit))
+	if cursor != "" {
+		q.Set("cursor", cursor)
+	}
+	resp, err := do(ctx, APIRequest{
+		Plane:  PlaneControl,
+		Method: http.MethodGet,
+		Path:   buildPathWithQuery("/v1/control/approvals", q),
+	})
+	if err != nil {
+		return approvalListPageLite{}, err
+	}
+	if resp.StatusCode >= http.StatusBadRequest {
+		return approvalListPageLite{}, &backendHTTPError{Status: resp.StatusCode, Body: resp.Body, ETag: resp.Headers.Get("ETag")}
+	}
+	var page approvalListPageLite
+	if err := json.Unmarshal(resp.Body, &page); err != nil {
+		return approvalListPageLite{}, err
+	}
+	return page, nil
+}
+
+func findMatchingApprovalID(items []approvalRecordLite, job approvalGateJobRecord) (string, bool) {
+	for _, item := range items {
+		if item.Action == "job:approval_gate" && item.ResourceID == job.ID && approvalMatchesJobTenant(item.TenantID, job.TenantID) {
+			return item.ID, true
+		}
+	}
+	return "", false
+}
+
 func resolveApprovalIDForJob(ctx context.Context, do RequestFunc, job approvalGateJobRecord) (string, bool, error) {
 	if job.ApprovalID != nil && strings.TrimSpace(*job.ApprovalID) != "" {
 		return strings.TrimSpace(*job.ApprovalID), false, nil
@@ -102,34 +139,12 @@ func resolveApprovalIDForJob(ctx context.Context, do RequestFunc, job approvalGa
 	cursor := ""
 	seen := map[string]bool{}
 	for range maxMCPPendingApprovalScanPages {
-		q := url.Values{}
-		q.Set("status", "pending")
-		if job.TenantID != "" {
-			q.Set("tenant_id", job.TenantID)
-		}
-		q.Set("limit", strconv.Itoa(mcpPendingApprovalScanPageLimit))
-		if cursor != "" {
-			q.Set("cursor", cursor)
-		}
-		resp, err := do(ctx, APIRequest{
-			Plane:  PlaneControl,
-			Method: http.MethodGet,
-			Path:   buildPathWithQuery("/v1/control/approvals", q),
-		})
+		page, err := fetchPendingApprovalPage(ctx, do, job.TenantID, cursor)
 		if err != nil {
 			return "", false, err
 		}
-		if resp.StatusCode >= http.StatusBadRequest {
-			return "", false, &backendHTTPError{Status: resp.StatusCode, Body: resp.Body, ETag: resp.Headers.Get("ETag")}
-		}
-		var page approvalListPageLite
-		if err := json.Unmarshal(resp.Body, &page); err != nil {
-			return "", false, err
-		}
-		for _, item := range page.Items {
-			if item.Action == "job:approval_gate" && item.ResourceID == job.ID && approvalMatchesJobTenant(item.TenantID, job.TenantID) {
-				return item.ID, false, nil
-			}
+		if approvalID, ok := findMatchingApprovalID(page.Items, job); ok {
+			return approvalID, false, nil
 		}
 		if page.NextCursor == "" || page.NextCursor == cursor || seen[page.NextCursor] {
 			return "", false, nil
