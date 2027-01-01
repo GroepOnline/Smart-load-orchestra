@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "9c27d7a1716554afa9c952f0fe0dcf3db2a46cb6",
-  "base_tree_sha": "ab657a288402a7ed30b1eeed17db5cf069fddadc",
-  "diff_digest_sha256": "e974a7d7e8e008e49b4e551eeeedc1148ac63888ac0d4b9cb8c28b158e16983a",
+  "base_sha": "ee7d20f8e175f3b570803cc496667c609502edf3",
+  "base_tree_sha": "fddfe1d411402fc873ce77db2cda8a5ef64e033e",
+  "diff_digest_sha256": "bdb660880ff35302e460fafe1fdda8cc3a6393e9b1c52bdb02f0e102df247fc2",
   "checks": [
     "verify-gate"
   ],
@@ -15,42 +15,12 @@
     {
       "path": "GNUmakefile",
       "status": "M",
-      "sha256": "526733e83d2a96f981eea3c27c1ec6f1519693174394767b94044a00929db2c0"
+      "sha256": "f0bb0cc802d0cf2895806684a2434e5e74563d553387cbc8a2fb1bea027daf9f"
     },
     {
       "path": "api/openapi/control-surface-manifest.yaml",
       "status": "A",
       "sha256": "40cd0f5e95a17470fb155dbc3431ed082664bf92e4278cdb29ee846c330d7523"
-    },
-    {
-      "path": "cmd/chef-cli/job_actions.go",
-      "status": "M",
-      "sha256": "1826b04c39fafe910ffc6524b03ecdf0fc7a976e9b1dacadfd0de5adefaecf9d"
-    },
-    {
-      "path": "cmd/chef-cli/job_attempts.go",
-      "status": "M",
-      "sha256": "6d9975a110b8f063521d227e591201701c54ceec827ad4ef1849e6c80ee1f729"
-    },
-    {
-      "path": "cmd/chef-cli/job_batch_test.go",
-      "status": "M",
-      "sha256": "5562082e97ca3e803c7ee72608ad7327d380851ceb62088bd4a0ff584f688074"
-    },
-    {
-      "path": "cmd/chef-cli/main.go",
-      "status": "M",
-      "sha256": "7312cea906baef9952763002288443c8d4f698ccc059ea9514308560e8d0c3cb"
-    },
-    {
-      "path": "cmd/chef-cli/schedule.go",
-      "status": "M",
-      "sha256": "41b46db9b7e191a9cb6a99eb6bac12b4938b51412f9880f57c0a45bc8962cf35"
-    },
-    {
-      "path": "cmd/chef-cli/webhook.go",
-      "status": "M",
-      "sha256": "ef94b8444e77bb95c210da4e447083c05aee0c4ff66fceddf150d158d452cb28"
     },
     {
       "path": "internal/cli/controlcmd/client.go",
@@ -96,6 +66,36 @@
       "path": "internal/cli/eventtrigger/webhook.go",
       "status": "M",
       "sha256": "e0dc4124fccdccb751d78ca7a1b7576e51cb23a8cd3e90c052c7dfab6ace3a20"
+    },
+    {
+      "path": "internal/cliapp/job_actions.go",
+      "status": "M",
+      "sha256": "a8d4ca50538b00e3f36ac2a5bc764bbd02bb109bed4d2c54fc4c2a38a77f0f1f"
+    },
+    {
+      "path": "internal/cliapp/job_attempts.go",
+      "status": "M",
+      "sha256": "0f07af34d0f6a8616756b1db576b795d8c11f4a04a1128543b7ecdde910aa332"
+    },
+    {
+      "path": "internal/cliapp/job_batch_test.go",
+      "status": "M",
+      "sha256": "1eb9e4ee59ab50f50ec02c71918d3cc639fd5085b2afa38164d2f23cbbbdc4e1"
+    },
+    {
+      "path": "internal/cliapp/main.go",
+      "status": "M",
+      "sha256": "88ec6bbf7e8a84a58d8a57ed0164217c40015455bfa1b42397c885c0c92999c1"
+    },
+    {
+      "path": "internal/cliapp/schedule.go",
+      "status": "M",
+      "sha256": "61362ffd8890eabca1f41c0565ebb935c2554bf6e3edb853e4cc14d88fb39d4d"
+    },
+    {
+      "path": "internal/cliapp/webhook.go",
+      "status": "M",
+      "sha256": "f4dc376a5095108e7724dbd4fd1300bd3d76cb4fa9f6f1b7943e23b676a3e911"
     },
     {
       "path": "internal/mcpadapter/generated_tools_test.go",
@@ -185,7 +185,7 @@
     {
       "path": "tools/internal/codegen/surface_parity.go",
       "status": "A",
-      "sha256": "52af41291bd18a5d40ba46974ac5fa2a595ebb0747e6174d9180b4c56494466c"
+      "sha256": "1086bf0f67b51c32009312821bb6e3bdb2c9a27d02f940759d1a1be23983a0a8"
     }
   ],
   "proof_artifacts": [

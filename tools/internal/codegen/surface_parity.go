@@ -91,7 +91,7 @@ func evaluateOperationParity(opID string, op resolvedOperation, manifest Surface
 	if cliName != "" {
 		report.CoveredCLI++
 		if !cliCmds[cliName] {
-			report.Violations = append(report.Violations, fmt.Sprintf("uncovered operationId %s: CLI command %q not registered in cmd/chef-cli or internal/cli", opID, cliName))
+			report.Violations = append(report.Violations, fmt.Sprintf("uncovered operationId %s: CLI command %q not registered in internal/cliapp or internal/cli", opID, cliName))
 		}
 	}
 }
@@ -218,9 +218,9 @@ func discoverCLICommands(repoRoot string) (map[string]bool, error) {
 	cmds := map[string]bool{}
 	fset := token.NewFileSet()
 
-	mainFile, err := parser.ParseFile(fset, filepath.Join(repoRoot, "cmd", "chef-cli", "main.go"), nil, 0)
+	mainFile, err := parser.ParseFile(fset, filepath.Join(repoRoot, "internal", "cliapp", "main.go"), nil, 0)
 	if err != nil {
-		return nil, fmt.Errorf("parse cmd/chef-cli/main.go: %w", err)
+		return nil, fmt.Errorf("parse internal/cliapp/main.go: %w", err)
 	}
 	collectTopLevelCLICommands(mainFile, cmds)
 
@@ -229,14 +229,14 @@ func discoverCLICommands(repoRoot string) (map[string]bool, error) {
 		relPath  string
 		funcName string
 	}{
-		{"job", "cmd/chef-cli/job_attempts.go", "isJobSubcommand"},
-		{"schedule", "cmd/chef-cli/schedule.go", "isScheduleSubcommand"},
-		{"system", "cmd/chef-cli/system.go", "isSystemSubcommand"},
-		{"enrollment", "cmd/chef-cli/enrollment.go", "isEnrollmentSubcommand"},
-		{"approval", "cmd/chef-cli/approval.go", "isApprovalSubcommand"},
+		{"job", "internal/cliapp/job_attempts.go", "isJobSubcommand"},
+		{"schedule", "internal/cliapp/schedule.go", "isScheduleSubcommand"},
+		{"system", "internal/cliapp/system.go", "isSystemSubcommand"},
+		{"enrollment", "internal/cliapp/ops/enrollment.go", "isEnrollmentSubcommand"},
+		{"approval", "internal/cliapp/ops/approval.go", "isApprovalSubcommand"},
 		{"ilb", "internal/cli/ilb/ilb.go", "isILBSubcommand"},
 		{"event-trigger", "internal/cli/eventtrigger/event_trigger.go", "isEventTriggerSubcommand"},
-		{"webhook", "cmd/chef-cli/webhook.go", "isWebhookSubcommand"},
+		{"webhook", "internal/cliapp/webhook.go", "isWebhookSubcommand"},
 	}
 	for _, src := range subcommandSources {
 		if !cmds[src.prefix] {
