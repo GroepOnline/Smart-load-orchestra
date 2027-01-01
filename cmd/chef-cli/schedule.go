@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"strings"
 	"text/tabwriter"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/spf13/pflag"
 
+	clitrigger "github.com/GroepOnline/Smart-load-orchestra/internal/cli/eventtrigger"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
@@ -82,50 +82,12 @@ func scheduleCmd(ctx context.Context, args []string, stdin io.Reader, stdout, st
 }
 
 func scheduleListCmd(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	fs := pflag.NewFlagSet("schedule list", pflag.ContinueOnError)
-	fs.SetOutput(stderr)
-	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
-	cursor := fs.String("cursor", "", "exclusive cursor from the previous page")
-	table := fs.Bool("table", false, "render schedules as a human-readable table instead of JSON")
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, pflag.ErrHelp) {
-			return nil
-		}
-		return err
-	}
-	if fs.NArg() != 0 {
-		return fmt.Errorf("schedule list does not accept positional arguments: %v", fs.Args())
-	}
-	ep, err := resolveEndpoint(*endpoint)
-	if err != nil {
-		return err
-	}
-	path := "/v1/control/schedules"
-	if fs.Changed("cursor") {
-		c := strings.TrimSpace(*cursor)
-		if c == "" {
-			return fmt.Errorf("--cursor must not be empty")
-		}
-		path += "?" + url.Values{"cursor": []string{c}}.Encode()
-	}
-	if !*table {
-		return getPath(ctx, ep, path, stdout)
-	}
-	var page struct {
-		Items      []domain.Schedule `json:"items"`
-		NextCursor string            `json:"next_cursor,omitempty"`
-	}
-	if err := getJSON(ctx, ep, path, &page); err != nil {
-		return err
-	}
-	if err := writeSchedulesTable(stdout, page.Items); err != nil {
-		return err
-	}
-	if page.NextCursor != "" {
-		_, err = fmt.Fprintf(stderr, "next_cursor: %s\n", page.NextCursor)
-		return err
-	}
-	return nil
+	return clitrigger.RunPagedList(ctx, controlTriggerDeps(), clitrigger.PagedListSpec[domain.Schedule]{
+		CmdName:    "schedule list",
+		TableHelp:  "render schedules as a human-readable table instead of JSON",
+		APIPath:    "/v1/control/schedules",
+		WriteTable: writeSchedulesTable,
+	}, args, stdout, stderr)
 }
 
 func writeSchedulesTable(w io.Writer, items []domain.Schedule) error {
@@ -419,55 +381,13 @@ func previewScheduleDelete(ctx context.Context, ep, id, rawIfMatch string, hasIf
 }
 
 func scheduleDeleteCmd(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	fs := pflag.NewFlagSet("schedule delete", pflag.ContinueOnError)
-	fs.SetOutput(stderr)
-	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
-	ifMatch := fs.String("if-match", "", "expected revision ETag (auto-fetched when omitted)")
-	yes := fs.Bool("yes", false, "confirm deletion of the schedule")
-	dryRun := fs.Bool("dry-run", false, "preview the target schedule without sending DELETE")
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, pflag.ErrHelp) {
-			return nil
-		}
-		return err
-	}
-	if fs.NArg() != 1 {
-		return fmt.Errorf("schedule delete requires exactly one schedule id")
-	}
-	id, err := resourceID(fs.Arg(0), "schedule id")
-	if err != nil {
-		return err
-	}
-	if !*yes && !*dryRun {
-		return fmt.Errorf("schedule delete requires --yes or --dry-run")
-	}
-	ep, err := resolveEndpoint(*endpoint)
-	if err != nil {
-		return err
-	}
-	if *dryRun {
-		return previewScheduleDelete(ctx, ep, id, *ifMatch, fs.Changed("if-match"), stdout)
-	}
-	etag, err := resolveScheduleETag(ctx, ep, id, *ifMatch, fs.Changed("if-match"))
-	if err != nil {
-		return err
-	}
-	apiPath := "/v1/control/schedules/" + id
-	res, err := apiDo(ctx, http.MethodDelete, ep+apiPath, nil, http.Header{"If-Match": []string{etag}}, false)
-	if err != nil {
-		return err
-	}
-	body, err := readBody(res)
-	_ = res.Body.Close()
-	if err != nil {
-		return err
-	}
-	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
-		return responseError(http.MethodDelete, apiPath, res, body)
-	}
-	if len(body) == 0 {
-		_, err = fmt.Fprintf(stdout, "deleted %s\n", id)
-		return err
-	}
-	return writeBody(stdout, body)
+	return clitrigger.RunETagDelete(ctx, controlTriggerDeps(), clitrigger.ETagDeleteSpec{
+		CmdName:     "schedule delete",
+		Noun:        "schedule",
+		ArgLabel:    "schedule id",
+		IDLabel:     "schedule id",
+		APIPrefix:   "/v1/control/schedules/",
+		ResolveETag: resolveScheduleETag,
+		PreviewFn:   previewScheduleDelete,
+	}, args, stdout, stderr)
 }

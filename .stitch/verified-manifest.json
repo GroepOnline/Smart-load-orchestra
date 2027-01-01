@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "23d332def605bcbe60acaac377145aa240628c70",
-  "base_tree_sha": "105dbed7ee82018298f48e1144632c560b88f753",
-  "diff_digest_sha256": "6549c8dc690eefb4ab223d3b6157f8da2fcb54a4035d91e1401b9d38227f4962",
+  "base_sha": "7650be94160f8d91999ec66e56fbb5a8d6c36e07",
+  "base_tree_sha": "633ddaa7c96f7117fbc3d5602b8afe92ef3dc931",
+  "diff_digest_sha256": "851857ee5a99dec6824e4dd0d2f0e18cbb5f0fc7b436a312f827d9c056e5aa37",
   "checks": [
     "verify-gate"
   ],
@@ -20,7 +20,7 @@
     {
       "path": "api/openapi/control-surface-manifest.yaml",
       "status": "A",
-      "sha256": "a524ba36f4cf830df71504ba642a7e0b7416fd8ef21f70b31c90d63d6d339caa"
+      "sha256": "f80dfd21ab3e418dfe32516e4c16adfabe8925cde5bf16368d35062536e1f9d3"
     },
     {
       "path": "cmd/chef-cli/job_actions.go",
@@ -40,17 +40,17 @@
     {
       "path": "cmd/chef-cli/main.go",
       "status": "M",
-      "sha256": "bd830378131426e95643d8c1c153cb0fb597078d5a0d70341b64f2037b387d90"
+      "sha256": "53136fb25459f43a49d3841d4b533eb83ea09560c108f48381dbe39c73da90bf"
     },
     {
       "path": "cmd/chef-cli/schedule.go",
       "status": "M",
-      "sha256": "bea2c365de49569deb593c5a369e418510f79bb6de0d8d25ecdce01098c0dc27"
+      "sha256": "41b46db9b7e191a9cb6a99eb6bac12b4938b51412f9880f57c0a45bc8962cf35"
     },
     {
       "path": "cmd/chef-cli/webhook.go",
       "status": "M",
-      "sha256": "06361561e7d318fa161427fe5d01ba0f9b772ce4adc3e63048b6c6321adb74eb"
+      "sha256": "ef94b8444e77bb95c210da4e447083c05aee0c4ff66fceddf150d158d452cb28"
     },
     {
       "path": "internal/cli/controlcmd/client.go",
@@ -93,6 +93,11 @@
       "sha256": "f18bc693efb455f71e10281e77eff58eee986d9122ad0d66575adf180844cf04"
     },
     {
+      "path": "internal/cli/eventtrigger/webhook.go",
+      "status": "M",
+      "sha256": "e0dc4124fccdccb751d78ca7a1b7576e51cb23a8cd3e90c052c7dfab6ace3a20"
+    },
+    {
       "path": "internal/httpapi/control/generate.go",
       "status": "M",
       "sha256": "44643c7f318c8a0f71c67ff8153ecc014b95bcc15cac70092f8e9b141229fb91"
@@ -110,12 +115,22 @@
     {
       "path": "internal/mcpadapter/protocol.go",
       "status": "M",
-      "sha256": "346ed11ed7554d29b28083b55179c1203a78ef92061db1e4c7954560b8279639"
+      "sha256": "078629a55b49b3ac304a61d7e173786a47051b8820161aea00392b53b9515221"
     },
     {
       "path": "internal/mcpadapter/tools_event_triggers.gen.go",
       "status": "A",
       "sha256": "1ad7d822633938c4d904284cd5b81a7cf26e6e2cced2f48277df313f2b618d2d"
+    },
+    {
+      "path": "internal/mcpadapter/tools_event_triggers.go",
+      "status": "M",
+      "sha256": "ce20dd6bf9ad828b6654748b0198e2b2064936533ababe2a47f3525a3fe1c73e"
+    },
+    {
+      "path": "internal/mcpadapter/tools_event_triggers_test.go",
+      "status": "M",
+      "sha256": "c3fd3cce59de1d8ce8c7decc1e08b9e96f3b408104de3b79594233ae544fd8ce"
     },
     {
       "path": "internal/mcpadapter/tools_jobs_dag.gen.go",
@@ -165,13 +180,13 @@
     {
       "path": "tools/internal/codegen/surface_parity.go",
       "status": "A",
-      "sha256": "fb8e696311d5bcff23f4f83e801defe30afa9ea7fa45ef26efb06bb4d1bfb708"
+      "sha256": "52af41291bd18a5d40ba46974ac5fa2a595ebb0747e6174d9180b4c56494466c"
     }
   ],
   "proof_artifacts": [
     {
       "path": "api/openapi/control-surface-manifest.yaml",
-      "sha256": "a524ba36f4cf830df71504ba642a7e0b7416fd8ef21f70b31c90d63d6d339caa"
+      "sha256": "f80dfd21ab3e418dfe32516e4c16adfabe8925cde5bf16368d35062536e1f9d3"
     },
     {
       "path": "internal/bootstrap/testdata/bootstrap-mapping.json",

@@ -341,6 +341,9 @@ operations:
   DeleteEventTrigger:
     mcp_tool: delete_event_trigger
     cli_command: event-trigger delete
+  EvaluateEventTriggers:
+    mcp_tool: evaluate_event_triggers
+    cli_command: event-trigger evaluate
 
   # Schedules CRUD & lifecycle
   ListSchedule:
@@ -444,6 +447,9 @@ operations:
   DeleteWebhookDestination:
     mcp_tool: delete_webhook
     cli_command: webhook delete
+  PreviewWebhookDestination:
+    mcp_tool: preview_webhook
+    cli_command: webhook preview
   TestWebhookDestination:
     mcp_tool: test_webhook
     cli_command: webhook test

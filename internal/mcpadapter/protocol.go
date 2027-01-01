@@ -103,6 +103,7 @@ func NewServer(cfg ServerConfig) *Server {
 	s.registerTools(generatedEventTriggerTools())
 	s.registerTools(scheduleTools())
 	s.registerTools(generatedScheduleCRUDTools())
+	s.registerTools(eventTriggerTools())
 	s.registerTools(systemAndLeaseTools())
 	s.registerTools(registrationTools())
 	s.registerTools(governanceTools())

@@ -235,8 +235,8 @@ func discoverCLICommands(repoRoot string) (map[string]bool, error) {
 		{"enrollment", "cmd/chef-cli/enrollment.go", "isEnrollmentSubcommand"},
 		{"approval", "cmd/chef-cli/approval.go", "isApprovalSubcommand"},
 		{"ilb", "internal/cli/ilb/ilb.go", "isILBSubcommand"},
-		{"event-trigger", "internal/cli/controlcmd/event_trigger.go", "isEventTriggerSubcommand"},
-		{"webhook", "internal/cli/controlcmd/webhook.go", "isWebhookSubcommand"},
+		{"event-trigger", "internal/cli/eventtrigger/event_trigger.go", "isEventTriggerSubcommand"},
+		{"webhook", "cmd/chef-cli/webhook.go", "isWebhookSubcommand"},
 	}
 	for _, src := range subcommandSources {
 		if !cmds[src.prefix] {

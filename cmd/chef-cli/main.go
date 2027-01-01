@@ -60,8 +60,8 @@ var commands = map[string]commandFunc{
 	"health":              fixedGetCmd("/healthz"),
 	"ready":               fixedGetCmd("/readyz"),
 	"job":                 jobCmd,
-	"event-trigger":       controlRunner.EventTriggerCommand(),
 	"schedule":            scheduleCmd,
+	"event-trigger":       eventTriggerCmd,
 	"attempt":             telemetryIDGetCmd("attempt", "/v1/telemetry/attempts/{id}"),
 	"system":              systemCmd,
 	"enrollment":          enrollmentCmd,
@@ -153,8 +153,8 @@ Commands:
   health       Read GET /healthz
   ready        Read GET /readyz
   job          List, inspect, submit batch/retry-subgraph, list attempts for, cancel, or retry control-plane jobs
-  event-trigger  List, inspect, create, update, or delete control-plane event triggers
   schedule     List, inspect, create, update, pause, resume, trigger, backfill, or delete schedules
+  event-trigger  List, inspect, create, update, delete, or dry-run evaluate event triggers
   attempt      Inspect one live runtime attempt
   system       Inspect, list, pause, resume, drain, approve, reject, or test a system
   enrollment   List, inspect, approve (with optional --preflight), or reject node enrollments
@@ -164,7 +164,7 @@ Commands:
   events       List or stream (--follow) telemetry events
   artifacts    List or download build artifacts (by attempt ID or --job)
   dlq          List dead-lettered webhook deliveries or replay them
-  webhook      List, inspect, create, update, delete, or test outbound webhook destinations
+  webhook      List, inspect, create, update, delete, preview connector templates, or test outbound webhook destinations
   ilb          Inspect and manage ILB policy rollouts (status, shadow, canary, guardrails, promote, rollback)
   export-config  Export the control config bundle
   import-config  Import a config bundle with an ETag precondition
