@@ -11,6 +11,7 @@ import (
 	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/authz"
+	apicors "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/cors"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/problem"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/mcpadapter"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
@@ -67,6 +68,7 @@ type planeHandlers struct {
 	control, controlScoped, mcp, node, lifecycleWebhook http.Handler
 	controlMCPAuth                                      auth.Authenticator
 	controlMCPCORS                                      mcpadapter.CORSConfig
+	apiCORS                                             apicors.Config
 	controlScopes                                       authz.ScopePolicy
 	controlAudience                                     string
 	telemetryPlaneHandlers
@@ -101,6 +103,10 @@ func mountPlanes(mux *http.ServeMux, planes []string, handlers planeHandlers) er
 	if err := domain.ValidatePlanes(planes); err != nil {
 		return err
 	}
+	apiCORSMiddleware, err := apicors.NewMiddleware(handlers.apiCORS)
+	if err != nil {
+		return err
+	}
 	for _, plane := range planes {
 		var handler http.Handler
 		switch plane {
@@ -117,23 +123,15 @@ func mountPlanes(mux *http.ServeMux, planes []string, handlers planeHandlers) er
 			return fmt.Errorf("unknown plane %q", plane)
 		}
 		if handler == nil {
-			handler = unavailablePlaneHandler(plane)
+			handler = problem.UnavailableHandler(fmt.Sprintf("%s plane module unavailable", plane))
+		}
+		if plane == domain.Control || plane == domain.Telemetry {
+			handler = apiCORSMiddleware(handler)
 		}
 		mux.Handle("/v1/"+plane+"/", handler)
 	}
 	handlers.protectedResource.Mount(mux)
 	return nil
-}
-
-func unavailablePlaneHandler(plane string) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		problem.WriteForRequest(w, r, problem.Problem{
-			Status: http.StatusServiceUnavailable,
-			Title:  http.StatusText(http.StatusServiceUnavailable),
-			Detail: fmt.Sprintf("%s plane module unavailable", plane),
-			Code:   "ERR_SERVICE_UNAVAILABLE",
-		})
-	})
 }
 
 func defaultedControlPlaneConfigPath(controlConfig string) string {
