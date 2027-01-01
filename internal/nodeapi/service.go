@@ -434,13 +434,18 @@ type AttemptJob struct {
 	TriggerContext        *domain.TriggerContext    `json:"trigger_context,omitempty"`
 }
 
+type attemptInternal struct {
+	budgetAction    string
+	cancelRequested bool
+	drainReaped     bool
+	budgetID        *string // Nil denotes a legacy attempt without reservation ownership.
+	claimedAtMs     int64
+	renewedAtMs     int64
+	reconciledAtMs  int64
+}
+
 type Attempt struct {
-	budgetAction       string
-	cancelRequested    bool
-	budgetID           *string // Nil denotes a legacy attempt without reservation ownership.
-	claimedAtMs        int64
-	renewedAtMs        int64
-	reconciledAtMs     int64
+	attemptInternal
 	ID                 string               `json:"id"`
 	JobID              string               `json:"job_id"`
 	SystemID           string               `json:"system_id"`

@@ -262,6 +262,7 @@ var SystemFSM = newStateMachine(
 		{string(SystemPaused), string(SystemDrain), string(SystemDraining)},
 		{string(SystemUnhealthy), string(SystemRecover), string(SystemOnline)},
 		{string(SystemUnhealthy), string(SystemDrain), string(SystemDraining)},
+		{string(SystemDraining), string(SystemDrain), string(SystemDraining)},
 		{string(SystemDraining), string(SystemDecommission), string(SystemDecommissioned)},
 		{string(SystemRejected), string(SystemDecommission), string(SystemDecommissioned)},
 	},

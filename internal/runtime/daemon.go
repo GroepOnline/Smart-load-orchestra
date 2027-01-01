@@ -62,19 +62,18 @@ type daemonSlotState struct {
 }
 
 type inFlightAttempt struct {
-	cancelCh   chan struct{}
-	cancelOnce sync.Once
+	cancelSig onceSignal
+	evictSig  onceSignal
 }
 
 func (a *inFlightAttempt) cancel() {
-	a.cancelOnce.Do(func() {
-		close(a.cancelCh)
-	})
+	a.cancelSig.trigger()
 }
 
 type daemonInFlight struct {
 	inFlightMu sync.Mutex
 	inFlight   map[string]*inFlightAttempt
+	evicted    bool
 }
 
 type daemonFatalErr struct {
@@ -160,14 +159,15 @@ func (d *Daemon) Run(intakeCtx, attemptCtx context.Context) error {
 
 	stopDrainWatch := d.watchIntakeCancel(intakeCtx)
 	var wg sync.WaitGroup
-	drainFrame := d.dispatchOfferStream(intakeCtx, attemptCtx, &wg)
+	drainCtrl := newDrainController(attemptCtx, d.cfg.Clock, &d.daemonInFlight)
+	defer drainCtrl.Stop()
+	d.dispatchOfferStream(intakeCtx, attemptCtx, &wg, drainCtrl)
 	stopDrainWatch()
 
 	d.draining.Store(true)
 	d.notifyHeartbeat()
-	stopDrainTimer := enforceDrainDeadline(attemptCtx, d.cfg.Clock, &d.daemonInFlight, drainFrame)
 	wg.Wait()
-	stopDrainTimer()
+	drainCtrl.Stop()
 
 	stopHB()
 	<-hbDone
@@ -180,6 +180,7 @@ func (d *Daemon) resetRunState() {
 	d.activeSlots.Store(0)
 	d.inFlightMu.Lock()
 	clear(d.inFlight)
+	d.evicted = false
 	d.inFlightMu.Unlock()
 	d.fatalErrMu.Lock()
 	d.fatalErr = nil
@@ -206,7 +207,7 @@ func (d *Daemon) watchIntakeCancel(intakeCtx context.Context) func() {
 	}
 }
 
-func (d *Daemon) dispatchOfferStream(intakeCtx, attemptCtx context.Context, wg *sync.WaitGroup) NodeFrame {
+func (d *Daemon) dispatchOfferStream(intakeCtx, attemptCtx context.Context, wg *sync.WaitGroup, drainCtrl *drainController) {
 	waitCtx, cancelWait := context.WithCancel(intakeCtx)
 	stopAfter := context.AfterFunc(attemptCtx, cancelWait)
 	defer func() {
@@ -217,7 +218,7 @@ func (d *Daemon) dispatchOfferStream(intakeCtx, attemptCtx context.Context, wg *
 	totalSlots := d.cfg.Runner.AvailableSlots
 	if totalSlots <= 0 {
 		<-waitCtx.Done()
-		return NodeFrame{}
+		return
 	}
 	sem := make(chan struct{}, totalSlots)
 	intake := newOfferIntakeQueue(offerIntakeCapacity(totalSlots))
@@ -226,80 +227,101 @@ func (d *Daemon) dispatchOfferStream(intakeCtx, attemptCtx context.Context, wg *
 		defer close(dispatchDone)
 		d.runOfferDispatcher(waitCtx, intakeCtx, attemptCtx, cancelWait, sem, intake, wg)
 	}()
+	drainDoneCtx, cancelDrainDone := context.WithCancel(attemptCtx)
+	drainWatcherDone := make(chan struct{})
+	go func() {
+		defer close(drainWatcherDone)
+		<-dispatchDone
+		wg.Wait()
+		cancelDrainDone()
+	}()
 	defer func() {
 		cancelWait()
 		<-dispatchDone
+		cancelDrainDone()
+		<-drainWatcherDone
 	}()
 
 	backoff := d.initialBackoff()
 	maxDelay := d.maxBackoff()
 
-	for waitCtx.Err() == nil && d.fatalError() == nil && !d.draining.Load() {
-		conn, err := d.node.OpenOfferChannel(waitCtx)
+	for drainDoneCtx.Err() == nil && d.fatalError() == nil {
+		connCtx := waitCtx
+		if d.draining.Load() {
+			connCtx = drainDoneCtx
+		}
+		if connCtx.Err() != nil {
+			return
+		}
+		conn, err := d.node.OpenOfferChannel(connCtx)
 		if err != nil {
-			if waitCtx.Err() != nil || d.draining.Load() {
-				return NodeFrame{}
+			if connCtx.Err() != nil || d.fatalError() != nil {
+				return
 			}
 			d.logErr("chef-runner: open offer channel: %v\n", err)
-			if !waitBackoff(waitCtx, backoff) {
-				return NodeFrame{}
+			if !waitBackoff(connCtx, backoff) {
+				return
 			}
 			backoff = nextBackoff(backoff, maxDelay)
 			continue
 		}
-		receivedFrame, drainFrame, connErr := d.pumpOfferConn(waitCtx, intakeCtx, attemptCtx, cancelWait, conn, intake)
+		receivedFrame, connErr := d.pumpOfferConn(waitCtx, drainDoneCtx, intakeCtx, attemptCtx, cancelWait, conn, intake, drainCtrl)
 		_ = conn.CloseNow()
 		if receivedFrame {
 			backoff = d.initialBackoff()
 		}
-		if waitCtx.Err() != nil || d.fatalError() != nil || d.draining.Load() {
-			return drainFrame
+		if drainDoneCtx.Err() != nil || d.fatalError() != nil {
+			return
+		}
+		if waitCtx.Err() != nil && !d.draining.Load() {
+			return
 		}
 		if connErr != nil {
 			d.logErr("chef-runner: offer channel disconnected: %v\n", connErr)
 		}
-		if !waitBackoff(waitCtx, backoff) {
-			return NodeFrame{}
+		sleepCtx := waitCtx
+		if d.draining.Load() {
+			sleepCtx = drainDoneCtx
+		}
+		if !waitBackoff(sleepCtx, backoff) {
+			return
 		}
 		backoff = nextBackoff(backoff, maxDelay)
 	}
-	return NodeFrame{}
 }
 
 func (d *Daemon) pumpOfferConn(
-	waitCtx, intakeCtx, attemptCtx context.Context,
+	waitCtx, drainDoneCtx, intakeCtx, attemptCtx context.Context,
 	cancelWait context.CancelFunc,
 	conn *websocket.Conn,
 	intake *offerIntakeQueue,
-) (bool, NodeFrame, error) {
+	drainCtrl *drainController,
+) (bool, error) {
 	receivedFrame := false
 	readCtx, cancelRead := context.WithCancel(attemptCtx)
 	defer cancelRead()
-	stopReadWatch := watchDrainReadGrace(waitCtx, readCtx, cancelRead, d.initialBackoff())
+	stopReadWatch := watchDrainReadGrace(drainDoneCtx, readCtx, cancelRead, d.initialBackoff())
 	defer stopReadWatch()
 
 	for {
 		if d.fatalError() != nil || attemptCtx.Err() != nil {
-			return receivedFrame, NodeFrame{}, nil
+			return receivedFrame, nil
 		}
 		frame, err := ReadNodeFrame(readCtx, conn)
 		if err != nil {
-			if isCleanDrainReadStop(waitCtx, attemptCtx, d.draining.Load(), d.fatalError()) {
-				return receivedFrame, NodeFrame{}, nil
+			if isCleanDrainReadStop(drainDoneCtx, attemptCtx, d.fatalError()) {
+				return receivedFrame, nil
 			}
-			return receivedFrame, NodeFrame{}, err
+			return receivedFrame, err
 		}
 		receivedFrame = true
 		switch frame.Type {
 		case "drain":
 			_ = WriteNodeAck(attemptCtx, conn, frame.Sequence, frame.Type, d.initialBackoff())
-			d.draining.Store(true)
-			d.logErr("chef-runner: remote drain requested; draining active attempts\n")
-			d.notifyHeartbeat()
-			if cancelWait != nil {
-				cancelWait()
+			d.handleDrainFrame(attemptCtx, cancelWait, drainCtrl, frame)
+			if drainDoneCtx.Err() != nil {
+				return receivedFrame, nil
 			}
-			return receivedFrame, frame, nil
 		case "cancel":
 			_ = WriteNodeAck(attemptCtx, conn, frame.Sequence, frame.Type, d.initialBackoff())
 			d.cancelAttempt(intake, frame.AttemptID)
@@ -311,8 +333,8 @@ func (d *Daemon) pumpOfferConn(
 	}
 }
 
-func isCleanDrainReadStop(waitCtx, attemptCtx context.Context, draining bool, fatalErr error) bool {
-	return waitCtx.Err() != nil || draining || fatalErr != nil || attemptCtx.Err() != nil
+func isCleanDrainReadStop(drainDoneCtx, attemptCtx context.Context, fatalErr error) bool {
+	return drainDoneCtx.Err() != nil || fatalErr != nil || attemptCtx.Err() != nil
 }
 
 func watchDrainReadGrace(waitCtx, readCtx context.Context, cancelRead context.CancelFunc, initialBackoff time.Duration) func() {

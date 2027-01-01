@@ -222,6 +222,9 @@ func (s *reconciliationService) reconcileCanonicalJob(ctx context.Context, att A
 		if handled, err := s.svc.maybeRequeuePreemptedVictim(ctx, job, revision, att); handled || err != nil {
 			return err
 		}
+		if handled, err := s.svc.maybeRequeueDrainEvictedJob(ctx, job, revision, att); handled || err != nil {
+			return err
+		}
 	}
 	return s.persistTerminalCanonicalJob(ctx, job, revision, att)
 }

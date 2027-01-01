@@ -27,11 +27,6 @@
       "sync_primitives": 0,
       "methods": 33
     },
-    "internal/nodeapi:Attempt": {
-      "fields": 26,
-      "sync_primitives": 0,
-      "methods": 0
-    },
     "internal/relay:Config": {
       "fields": 29,
       "sync_primitives": 0,

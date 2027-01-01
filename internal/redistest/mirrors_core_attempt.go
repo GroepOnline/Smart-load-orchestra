@@ -392,6 +392,7 @@ var validOutcomeClasses = map[string]string{
 	"missing_evidence": "failed",
 	"skipped":          "cancelled",
 	"cancelled":        "cancelled",
+	"evicted":          "cancelled",
 	"superseded":       "cancelled",
 }
 

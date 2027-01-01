@@ -12,6 +12,7 @@ type leaseSupervisorState struct {
 	logOffset       int64
 	leaseLost       bool
 	cancelRequested bool
+	evictRequested  bool
 }
 
 type supervisorLifecycle struct {
@@ -19,20 +20,30 @@ type supervisorLifecycle struct {
 	stopOnce sync.Once
 }
 
+type evictSignal struct {
+	evictRequestedCh chan struct{}
+}
+
 type supervisorSignals struct {
 	leaseLostCh       chan struct{}
 	cancelRequestedCh chan struct{}
+	evictSignal
+}
+
+type supervisorExternal struct {
+	externalCancel <-chan struct{}
+	externalEvict  <-chan struct{}
 }
 
 // attemptLeaseSupervisor maintains a single attempt-scoped renewal, heartbeat,
 // self-fence observation, and log-flush loop across preparation, process
 // startup, and workload execution.
 type attemptLeaseSupervisor struct {
-	runner         *AttemptRunner
-	attemptID      string
-	fenceToken     int64
-	hb             Heartbeat
-	externalCancel <-chan struct{}
+	runner     *AttemptRunner
+	attemptID  string
+	fenceToken int64
+	hb         Heartbeat
+	supervisorExternal
 
 	loopCtx    context.Context
 	loopCancel context.CancelFunc
@@ -46,16 +57,26 @@ type attemptLeaseSupervisor struct {
 func (r *AttemptRunner) startLeaseSupervisor(ctx context.Context, attemptID string, fenceToken int64, hb Heartbeat, fenceEpoch <-chan struct{}) *attemptLeaseSupervisor {
 	loopCtx, loopCancel := context.WithCancel(ctx)
 	s := &attemptLeaseSupervisor{
-		runner:            r,
-		attemptID:         attemptID,
-		fenceToken:        fenceToken,
-		hb:                hb,
-		externalCancel:    r.cfg.ExternalCancel,
-		loopCtx:           loopCtx,
-		loopCancel:        loopCancel,
-		done:              make(chan struct{}),
-		leaseLostCh:       make(chan struct{}),
-		cancelRequestedCh: make(chan struct{}),
+		runner:     r,
+		attemptID:  attemptID,
+		fenceToken: fenceToken,
+		hb:         hb,
+		supervisorExternal: supervisorExternal{
+			externalCancel: r.cfg.ExternalCancel,
+			externalEvict:  r.cfg.ExternalEvict,
+		},
+		loopCtx:    loopCtx,
+		loopCancel: loopCancel,
+		supervisorLifecycle: supervisorLifecycle{
+			done: make(chan struct{}),
+		},
+		supervisorSignals: supervisorSignals{
+			leaseLostCh:       make(chan struct{}),
+			cancelRequestedCh: make(chan struct{}),
+			evictSignal: evictSignal{
+				evictRequestedCh: make(chan struct{}),
+			},
+		},
 		state: leaseSupervisorState{
 			fenceEpoch: fenceEpoch,
 		},
@@ -81,6 +102,15 @@ func (s *attemptLeaseSupervisor) run(fenceEpoch <-chan struct{}) {
 		default:
 		}
 	}
+	extEvict := s.externalEvict
+	if extEvict != nil {
+		select {
+		case <-extEvict:
+			s.markEvictRequested(fenceEpoch)
+			extEvict = nil
+		default:
+		}
+	}
 
 	interval := msDuration(s.runner.cfg.Policy.HeartbeatIntervalMs)
 	ticker := newTicker(runnerClock(s.runner), interval)
@@ -100,6 +130,9 @@ func (s *attemptLeaseSupervisor) run(fenceEpoch <-chan struct{}) {
 		case <-extCancel:
 			s.markCancelRequested(fenceEpoch)
 			extCancel = nil
+		case <-extEvict:
+			s.markEvictRequested(fenceEpoch)
+			extEvict = nil
 		case <-ticker.Chan():
 			nextEpoch, nextOffset, fenced, cancelRequested := s.runner.tickLease(s.loopCtx, s.attemptID, s.fenceToken, s.hb, fenceEpoch, logOffset)
 			fenceEpoch = nextEpoch
@@ -143,6 +176,16 @@ func (s *attemptLeaseSupervisor) markCancelRequested(fenceEpoch <-chan struct{})
 	s.mu.Unlock()
 }
 
+func (s *attemptLeaseSupervisor) markEvictRequested(fenceEpoch <-chan struct{}) {
+	s.mu.Lock()
+	s.state.fenceEpoch = fenceEpoch
+	if !s.state.evictRequested {
+		s.state.evictRequested = true
+		close(s.evictRequestedCh)
+	}
+	s.mu.Unlock()
+}
+
 // Stop cancels the supervisor loop, waits for its goroutine to exit, and
 // returns the final observed lease state and flushed log offset.
 func (s *attemptLeaseSupervisor) Stop() leaseSupervisorState {
@@ -167,6 +210,10 @@ func (s *attemptLeaseSupervisor) CancelRequestedChan() <-chan struct{} {
 	return s.cancelRequestedCh
 }
 
+func (s *attemptLeaseSupervisor) EvictRequestedChan() <-chan struct{} {
+	return s.evictRequestedCh
+}
+
 func (s *attemptLeaseSupervisor) LeaseLost() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -179,12 +226,18 @@ func (s *attemptLeaseSupervisor) CancelRequested() bool {
 	return s.state.cancelRequested
 }
 
+func (s *attemptLeaseSupervisor) EvictRequested() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.state.evictRequested
+}
+
 // Context derives a child context that is cancelled immediately when the
-// supervisor observes lease loss (self-fence or conflict) or canonical
-// cancellation.
+// supervisor observes lease loss (self-fence or conflict), canonical
+// cancellation, or drain eviction.
 func (s *attemptLeaseSupervisor) Context(ctx context.Context) (context.Context, context.CancelFunc) {
 	childCtx, cancel := context.WithCancel(ctx)
-	if s.LeaseLost() || s.CancelRequested() {
+	if s.LeaseLost() || s.CancelRequested() || s.EvictRequested() {
 		cancel()
 		return childCtx, cancel
 	}
@@ -193,6 +246,8 @@ func (s *attemptLeaseSupervisor) Context(ctx context.Context) (context.Context, 
 		case <-s.leaseLostCh:
 			cancel()
 		case <-s.cancelRequestedCh:
+			cancel()
+		case <-s.evictRequestedCh:
 			cancel()
 		case <-childCtx.Done():
 		}
@@ -233,6 +288,9 @@ func mergeLeaseSupervisorState(result attemptWaitResult, state leaseSupervisorSt
 	}
 	if state.cancelRequested {
 		result.cancelRequested = true
+	}
+	if state.evictRequested {
+		result.evictRequested = true
 	}
 	return result
 }
@@ -283,17 +341,24 @@ func (r *AttemptRunner) handlePreStartFailure(ctx context.Context, attemptID str
 	if errors.Is(err, errCancellationRequested) || state.cancelRequested {
 		return r.completeCancellationBeforeStart(ctx, attemptID, fenceToken, state.fenceEpoch, usageStartedAt)
 	}
+	if state.evictRequested {
+		return completeEvictionBeforeStart(ctx, r, attemptID, fenceToken, state.fenceEpoch, usageStartedAt)
+	}
 	return r.completeStartFailure(ctx, attemptID, fenceToken, state.fenceEpoch, err, usageStartedAt)
 }
 
 func (r *AttemptRunner) abortBeforeStart(ctx context.Context, attemptID string, fenceToken int64, supervisor *attemptLeaseSupervisor, usageStartedAt time.Time) (int, bool, error) {
-	if !supervisor.LeaseLost() && !supervisor.CancelRequested() {
+	if !supervisor.LeaseLost() && !supervisor.CancelRequested() && !supervisor.EvictRequested() {
 		return 0, false, nil
 	}
 	state := supervisor.Stop()
 	if state.leaseLost || fenceFired(state.fenceEpoch) {
 		return 125, true, nil
 	}
-	code, err := r.completeCancellationBeforeStart(ctx, attemptID, fenceToken, state.fenceEpoch, usageStartedAt)
+	if state.cancelRequested {
+		code, err := r.completeCancellationBeforeStart(ctx, attemptID, fenceToken, state.fenceEpoch, usageStartedAt)
+		return code, true, err
+	}
+	code, err := completeEvictionBeforeStart(ctx, r, attemptID, fenceToken, state.fenceEpoch, usageStartedAt)
 	return code, true, err
 }

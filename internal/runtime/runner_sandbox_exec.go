@@ -137,6 +137,18 @@ func runDirectSandbox(
 		finished := <-done
 		waitRes.waitErr = finished.err
 		waitRes.processFinishedAt = finished.processFinishedAt
+	case <-supervisor.EvictRequestedChan():
+		waitRes.evictRequested = true
+		cancel()
+		finished := <-done
+		waitRes.waitErr = finished.err
+		waitRes.processFinishedAt = finished.processFinishedAt
+	case <-r.cfg.ExternalEvict:
+		waitRes.evictRequested = true
+		cancel()
+		finished := <-done
+		waitRes.waitErr = finished.err
+		waitRes.processFinishedAt = finished.processFinishedAt
 	case <-timeout:
 		waitRes.timedOut = true
 		cancel()

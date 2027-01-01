@@ -49,6 +49,7 @@ type RunnerConfig struct {
 	Clock             domain.Clock
 	DisableHeartbeats bool
 	ExternalCancel    <-chan struct{}
+	ExternalEvict     <-chan struct{}
 }
 
 func (c RunnerConfig) validate() error {
