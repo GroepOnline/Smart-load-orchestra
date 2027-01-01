@@ -56,28 +56,28 @@ func TestDelegatedTokenCacheEvictionAndOverwrite(t *testing.T) {
 
 	// Overwriting an existing key at capacity must not evict the other live entry.
 	cache.set("k2", TokenExchangeResult{AccessToken: "tok-2b"}, now.Add(2*time.Minute), now.Add(2*time.Second))
-	if res, ok := cache.get("k1", now.Add(2*time.Second)); !ok || res.AccessToken != "tok-1" {
+	if res, ok := cache.get("k1", now.Add(2*time.Second), time.Time{}); !ok || res.AccessToken != "tok-1" {
 		t.Fatalf("expected k1 to survive overwrite of k2, got ok=%v res=%+v", ok, res)
 	}
-	if res, ok := cache.get("k2", now.Add(2*time.Second)); !ok || res.AccessToken != "tok-2b" {
+	if res, ok := cache.get("k2", now.Add(2*time.Second), time.Time{}); !ok || res.AccessToken != "tok-2b" {
 		t.Fatalf("expected updated k2, got ok=%v res=%+v", ok, res)
 	}
 
 	// Inserting a third key evicts the oldest entry (k1).
 	cache.set("k3", TokenExchangeResult{AccessToken: "tok-3"}, now.Add(2*time.Minute), now.Add(3*time.Second))
-	if _, ok := cache.get("k1", now.Add(3*time.Second)); ok {
+	if _, ok := cache.get("k1", now.Add(3*time.Second), time.Time{}); ok {
 		t.Fatal("expected oldest entry k1 to be evicted at capacity")
 	}
-	if res, ok := cache.get("k3", now.Add(3*time.Second)); !ok || res.AccessToken != "tok-3" {
+	if res, ok := cache.get("k3", now.Add(3*time.Second), time.Time{}); !ok || res.AccessToken != "tok-3" {
 		t.Fatalf("expected k3 in cache, got ok=%v res=%+v", ok, res)
 	}
 
 	// Expired entries are purged on get and set.
-	if _, ok := cache.get("k3", now.Add(3*time.Minute)); ok {
+	if _, ok := cache.get("k3", now.Add(3*time.Minute), time.Time{}); ok {
 		t.Fatal("expected expired entry k3 to miss")
 	}
 	cache.set("k-expired", TokenExchangeResult{AccessToken: "tok-exp"}, now, now)
-	if _, ok := cache.get("k-expired", now); ok {
+	if _, ok := cache.get("k-expired", now, time.Time{}); ok {
 		t.Fatal("non-future refreshAt must not be cached")
 	}
 
@@ -95,7 +95,7 @@ func TestDelegatedTokenCacheEvictionAndOverwrite(t *testing.T) {
 
 	// Nil cache methods are safe no-ops.
 	var nilCache *delegatedTokenCache
-	if _, ok := nilCache.get("k", now); ok {
+	if _, ok := nilCache.get("k", now, time.Time{}); ok {
 		t.Fatal("nil cache get should return false")
 	}
 	nilCache.set("k", TokenExchangeResult{AccessToken: "t"}, now.Add(time.Minute), now)
@@ -140,8 +140,8 @@ func TestEffectiveDelegatedRefreshAtEdges(t *testing.T) {
 		t.Fatalf("expected zero refreshAt for expired subject, got %v", got)
 	}
 	capped := effectiveDelegatedRefreshAt(now, time.Hour, time.Time{}, 10*time.Second)
-	if capped.After(now.Add(defaultDelegatedTokenMaxTTL)) {
-		t.Fatalf("expected refreshAt capped by defaultDelegatedTokenMaxTTL, got %v", capped)
+	if capped.IsZero() || !capped.After(now) || capped.After(now.Add(defaultDelegatedTokenMaxTTL)) {
+		t.Fatalf("expected non-zero future refreshAt capped by defaultDelegatedTokenMaxTTL, got %v", capped)
 	}
 }
 
@@ -340,5 +340,84 @@ func TestExchangeTokenCachedTTLAndFailClosed(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), failSubj) {
 		t.Fatalf("error leaked raw subject_token: %v", err)
+	}
+}
+
+func TestExchangeTokenCachedClampsEarlierSubjectExpiry(t *testing.T) {
+	var (
+		mu          sync.Mutex
+		issuedCount int
+	)
+	now := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		issuedCount++
+		n := issuedCount
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"access_token": fmt.Sprintf("exchanged-clamp-%d", n),
+			"token_type":   "Bearer",
+			"expires_in":   300,
+		})
+	}))
+	defer srv.Close()
+
+	ts, err := NewOAuthTokenSource(OAuthTokenSourceConfig{
+		TokenURL:     srv.URL + "/oauth/token",
+		ClientID:     "svc-orchestra-sdk",
+		ClientSecret: "secret-orch-client-123",
+		Resource:     "https://orchestra.chefgroep.online",
+		Client:       srv.Client(),
+		Clock:        func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatalf("NewOAuthTokenSource: %v", err)
+	}
+
+	req := TokenExchangeRequest{SubjectToken: "subject-clamp-jwt"}
+
+	// First caller caches with no subject expiry (cached up to 300s minus lead).
+	res1, err := ts.ExchangeTokenCached(context.Background(), req, time.Time{})
+	if err != nil {
+		t.Fatalf("first ExchangeTokenCached: %v", err)
+	}
+	if res1.AccessToken != "exchanged-clamp-1" {
+		t.Fatalf("unexpected first token: %q", res1.AccessToken)
+	}
+
+	// Second caller reports an earlier expiry (now+60s): still valid right now,
+	// so it hits cache while clamping the entry's refresh deadline.
+	earlierExp := now.Add(60 * time.Second)
+	res2, err := ts.ExchangeTokenCached(context.Background(), req, earlierExp)
+	if err != nil {
+		t.Fatalf("second ExchangeTokenCached: %v", err)
+	}
+	if res2.AccessToken != res1.AccessToken {
+		t.Fatalf("expected cache hit while earlier expiry is still valid, got %q", res2.AccessToken)
+	}
+
+	// Advance past the clamped refresh deadline (still well before original 300s TTL):
+	// cached entry must not outlive the earlier reported subject expiry.
+	now = now.Add(55 * time.Second)
+	res3, err := ts.ExchangeTokenCached(context.Background(), req, time.Time{})
+	if err != nil {
+		t.Fatalf("third ExchangeTokenCached after clamped deadline: %v", err)
+	}
+	if res3.AccessToken != "exchanged-clamp-2" {
+		t.Fatalf("expected fresh exchange after clamped deadline, got %q", res3.AccessToken)
+	}
+
+	// Reporting an already-expired subject token fails closed and evicts the cache entry.
+	if _, err := ts.ExchangeTokenCached(context.Background(), req, now); err == nil {
+		t.Fatal("expected expired subject token to fail closed")
+	}
+	res4, err := ts.ExchangeTokenCached(context.Background(), req, time.Time{})
+	if err != nil {
+		t.Fatalf("fourth ExchangeTokenCached after expired eviction: %v", err)
+	}
+	if res4.AccessToken != "exchanged-clamp-3" {
+		t.Fatalf("expected evicted cache entry to trigger fresh exchange, got %q", res4.AccessToken)
 	}
 }

@@ -63,7 +63,7 @@ func delegatedTokenCacheKey(req TokenExchangeRequest, defaultResource string) st
 		actorType
 }
 
-func (c *delegatedTokenCache) get(key string, now time.Time) (TokenExchangeResult, bool) {
+func (c *delegatedTokenCache) get(key string, now, maxRefreshAt time.Time) (TokenExchangeResult, bool) {
 	if c == nil {
 		return TokenExchangeResult{}, false
 	}
@@ -72,6 +72,10 @@ func (c *delegatedTokenCache) get(key string, now time.Time) (TokenExchangeResul
 	entry, ok := c.entries[key]
 	if !ok {
 		return TokenExchangeResult{}, false
+	}
+	if !maxRefreshAt.IsZero() && entry.refreshAt.After(maxRefreshAt) {
+		entry.refreshAt = maxRefreshAt
+		c.entries[key] = entry
 	}
 	if !entry.refreshAt.After(now) {
 		delete(c.entries, key)
@@ -168,11 +172,16 @@ func (s *OAuthTokenSource) ExchangeTokenCached(
 		return TokenExchangeResult{}, errors.New("auth: token exchange requires subject_token")
 	}
 	now := s.clock()
+	cacheKey := delegatedTokenCacheKey(req, s.resource)
 	if !subjectExpiresAt.IsZero() && !subjectExpiresAt.After(now) {
+		s.delegated.invalidate(cacheKey, "")
 		return TokenExchangeResult{}, errors.New("auth: delegated subject token expired")
 	}
-	cacheKey := delegatedTokenCacheKey(req, s.resource)
-	if cached, ok := s.delegated.get(cacheKey, now); ok {
+	var maxRefreshAt time.Time
+	if !subjectExpiresAt.IsZero() {
+		maxRefreshAt = tokenlifecycle.ComputeRefreshAt(now, subjectExpiresAt, s.refreshSkew)
+	}
+	if cached, ok := s.delegated.get(cacheKey, now, maxRefreshAt); ok {
 		return cached, nil
 	}
 	res, err := s.ExchangeToken(ctx, req)
