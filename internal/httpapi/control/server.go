@@ -82,12 +82,21 @@ func isSystemActionPath(path string) bool {
 	return id != "" && !strings.Contains(id, "/")
 }
 
+func isWebhookPreviewPath(path string) bool {
+	rest, ok := strings.CutPrefix(path, "/v1/control/webhooks/out/")
+	if !ok {
+		return false
+	}
+	id, ok := strings.CutSuffix(rest, "/preview")
+	return ok && id != "" && !strings.Contains(id, "/")
+}
+
 func matchSingleJSONBodyRoute(method, path string) (matched, optionalBody bool) {
 	if method == http.MethodPost {
-		if path == "/v1/control/jobs" || path == "/v1/control/jobs/batch" {
+		if path == "/v1/control/jobs" || path == "/v1/control/jobs/batch" || path == "/v1/control/event-triggers/evaluate" {
 			return true, false
 		}
-		if isJobRetryPath(path) || isSystemActionPath(path) {
+		if isJobRetryPath(path) || isSystemActionPath(path) || isWebhookPreviewPath(path) {
 			return true, true
 		}
 	}

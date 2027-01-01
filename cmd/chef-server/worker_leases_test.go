@@ -207,10 +207,14 @@ func TestSinglePlaneServeStartsCleanlyWithSnapshotPushEnabled(t *testing.T) {
 					contract:     validTestContract(),
 					snapshotPush: pushCfg,
 					handlers: planeHandlers{
-						snapshotEntityStore: &stubSnapshotEntityReader{},
-						controlMaxPageLimit: 100,
-						workerLeaseStore:    newMemLeaseStore(),
-						workerLeaseWindow:   time.Second,
+						snapshotPlaneHandlers: snapshotPlaneHandlers{
+							snapshotEntityStore: &stubSnapshotEntityReader{},
+						},
+						controlMaintenanceHandlers: controlMaintenanceHandlers{
+							controlMaxPageLimit: 100,
+							workerLeaseStore:    newMemLeaseStore(),
+							workerLeaseWindow:   time.Second,
+						},
 					},
 				})
 			}()

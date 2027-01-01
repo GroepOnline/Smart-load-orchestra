@@ -1,0 +1,215 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/redis/go-redis/v9"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redistest"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/retention"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/workerlease"
+)
+
+func TestResolveWorkerLeaseWindowBoundedFailoverTTL(t *testing.T) {
+	defaultTTL := time.Duration(defaultScheduleLeaseWindowMS) * time.Millisecond
+	if got := resolveWorkerLeaseWindow(10*time.Minute, defaultTTL); got != defaultTTL {
+		t.Fatalf("resolveWorkerLeaseWindow(10m, 15s) = %v; want %v", got, defaultTTL)
+	}
+	if got := resolveWorkerLeaseWindow(10*time.Minute, 0); got != defaultTTL {
+		t.Fatalf("resolveWorkerLeaseWindow(10m, 0) = %v; want %v", got, defaultTTL)
+	}
+	if got := resolveWorkerLeaseWindow(10*time.Minute, 5*time.Second); got != 5*time.Second {
+		t.Fatalf("resolveWorkerLeaseWindow(10m, 5s) = %v; want 5s", got)
+	}
+}
+
+func TestSlowIntervalLeaderCrashFailsOverWithinOneTTL(t *testing.T) {
+	store := newMemLeaseStore()
+	leaseWindow := 120 * time.Millisecond
+	slowInterval := 10 * time.Minute
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	// Leader A acquires with a 10-minute interval and bounded 120ms failover TTL,
+	// then "crashes" without calling Release.
+	coordA, err := workerlease.New(store, workerlease.Config{
+		Key:         workerlease.KeyControlRetention,
+		HolderID:    "leader-a",
+		LeaseWindow: resolveWorkerLeaseWindow(slowInterval, leaseWindow),
+		Clock:       systemClock{},
+		Logger:      logger,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !coordA.EnsureLeadership(context.Background()) {
+		t.Fatal("leader-a failed to acquire initial lease")
+	}
+
+	// Standby B polls and must take over within one bounded TTL (well under slowInterval).
+	var standbyRan atomic.Bool
+	standbyGroup := newBackgroundWorkerGroup(context.Background())
+	start := time.Now()
+	runLeasedPeriodicWorker(standbyGroup, "retention_maintenance", workerlease.KeyControlRetention, 15*time.Millisecond, leaseWindow, store, logger, func(context.Context) {
+		standbyRan.Store(true)
+	})
+	defer func() { _ = standbyGroup.Shutdown(context.Background()) }()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && !standbyRan.Load() {
+		time.Sleep(10 * time.Millisecond)
+	}
+	elapsed := time.Since(start)
+	if !standbyRan.Load() {
+		t.Fatal("standby failed to take over after leader crash")
+	}
+	if elapsed > time.Second {
+		t.Fatalf("failover took %v; expected bounded failover near %v", elapsed, leaseWindow)
+	}
+}
+
+type staticClock struct {
+	now time.Time
+}
+
+func (c *staticClock) Now() time.Time { return c.now }
+
+type countingReaper struct {
+	eventCalls atomic.Int32
+	traceCalls atomic.Int32
+}
+
+func (r *countingReaper) ReapEvents(_ context.Context, _ redisstore.EventRetentionConfig, _ int) (redisstore.EventReapResult, error) {
+	r.eventCalls.Add(1)
+	return redisstore.EventReapResult{}, nil
+}
+
+func (r *countingReaper) ReapDecisionTraces(_ context.Context, _ redisstore.DecisionTraceRetentionConfig, _ string, _ int) (int64, string, error) {
+	r.traceCalls.Add(1)
+	return 0, "", nil
+}
+
+func (r *countingReaper) Scan(_ context.Context, _ domain.EntityKind, _ string, _ int) ([]json.RawMessage, string, error) {
+	return nil, "", nil
+}
+
+func TestStaleWorkerFenceRejectedInMaintenanceAndSnapshotPush(t *testing.T) {
+	specs := make([]redistest.ScriptSpec, 0, len(redisstore.Scripts)+len(redisstore.ControlScripts))
+	for _, s := range redisstore.Scripts {
+		specs = append(specs, redistest.ScriptSpec{Name: s.Name, SHA: s.SHA})
+	}
+	for _, s := range redisstore.ControlScripts {
+		specs = append(specs, redistest.ScriptSpec{Name: s.Name, SHA: s.SHA})
+	}
+	srv := redistest.NewServer(t, specs...)
+	client := redis.NewClient(&redis.Options{Addr: srv.Addr})
+	t.Cleanup(func() { _ = client.Close() })
+
+	clk := &staticClock{now: time.Now().UTC()}
+	pin := redisstore.NewStandalonePin(client)
+	leaseStore, err := redisstore.NewExclusiveLeaseStore(pin, clk, redisstore.Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	metrics := workerlease.NewMetrics()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	ctx := context.Background()
+
+	// Acquire fence N=1 for leader-a on retention, expire it, then let leader-b acquire N+1=2.
+	fence1, err := leaseStore.AcquireNext(ctx, workerlease.KeyControlRetention, "leader-a", clk.Now().Add(15*time.Second))
+	if err != nil || fence1 != 1 {
+		t.Fatalf("AcquireNext(retention, a) = (%d, %v)", fence1, err)
+	}
+	staleRetentionCtx := workerlease.WithFence(ctx, workerlease.Fence{
+		Key:       workerlease.KeyControlRetention,
+		HolderID:  "leader-a",
+		Token:     fence1,
+		ExpiresAt: clk.Now().Add(time.Minute),
+	})
+	clk.now = clk.now.Add(20 * time.Second)
+	fence2, err := leaseStore.AcquireNext(ctx, workerlease.KeyControlRetention, "leader-b", clk.Now().Add(15*time.Second))
+	if err != nil || fence2 != 2 {
+		t.Fatalf("AcquireNext(retention, b) = (%d, %v)", fence2, err)
+	}
+
+	reaper := &countingReaper{}
+	sweeper := retention.NewSweeper(reaper, nil, redisstore.Pin{}, retention.WorkerConfig{
+		Interval:  time.Second,
+		BatchSize: 10,
+	}, observability.NewRetentionMetrics(), clk)
+	sweeper.Configure(logger, nil)
+	sweeper.SetFenceGuard(workerlease.NewFenceGuard(leaseStore, metrics, logger, "retention_maintenance"))
+	sweeper.RunPass(staleRetentionCtx)
+
+	if reaper.eventCalls.Load() != 0 || reaper.traceCalls.Load() != 0 {
+		t.Fatalf("stale retention worker executed writes: events=%d traces=%d", reaper.eventCalls.Load(), reaper.traceCalls.Load())
+	}
+
+	// Same check for snapshot_push: stale fence N=1 rejected before sequence allocation & HTTP egress.
+	snapFence1, err := leaseStore.AcquireNext(ctx, workerlease.KeySnapshotPush, "leader-a", clk.Now().Add(15*time.Second))
+	if err != nil || snapFence1 != 1 {
+		t.Fatalf("AcquireNext(snapshot, a) = (%d, %v)", snapFence1, err)
+	}
+	staleSnapCtx := workerlease.WithFence(ctx, workerlease.Fence{
+		Key:       workerlease.KeySnapshotPush,
+		HolderID:  "leader-a",
+		Token:     snapFence1,
+		ExpiresAt: clk.Now().Add(time.Minute),
+	})
+	clk.now = clk.now.Add(20 * time.Second)
+	if _, err := leaseStore.AcquireNext(ctx, workerlease.KeySnapshotPush, "leader-b", clk.Now().Add(15*time.Second)); err != nil {
+		t.Fatalf("AcquireNext(snapshot, b): %v", err)
+	}
+
+	var httpCalls atomic.Int32
+	httpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		httpCalls.Add(1)
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer httpSrv.Close()
+
+	emitter, err := newSnapshotEmitterWithFence(snapshotPushConfig{
+		Enabled:               true,
+		Endpoint:              httpSrv.URL + "/v1/projects/prod/provider-snapshots",
+		ScopeKey:              "prod",
+		Secrets:               []string{testSnapshotSigningSecret("stale-fence-snapshot-secret-32b!")},
+		Timeout:               time.Second,
+		AllowInsecureLoopback: true,
+	}, &sharedMonotonicSeqAlloc{}, workerlease.NewFenceGuard(leaseStore, metrics, logger, "snapshot_push"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := emitter.Push(staleSnapCtx, map[string]any{"ok": true}); !errors.Is(err, workerlease.ErrLeaseLost) {
+		t.Fatalf("stale snapshot Push err = %v; want ErrLeaseLost", err)
+	}
+	if httpCalls.Load() != 0 {
+		t.Fatalf("stale snapshot worker sent %d HTTP requests", httpCalls.Load())
+	}
+
+	// Verify Prometheus exposition includes both fence rejection series.
+	var prom strings.Builder
+	metrics.WritePrometheus(ctx, &prom)
+	body := prom.String()
+	for _, want := range []string{
+		`chef_orchestrator_worker_lease_fence_rejections_total{lease_key="worker:control:retention",boundary="retention_maintenance"}`,
+		`chef_orchestrator_worker_lease_fence_rejections_total{lease_key="worker:snapshot:push",boundary="snapshot_push"} 1`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("missing metric %q in:\n%s", want, body)
+		}
+	}
+}
