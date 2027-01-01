@@ -61,11 +61,6 @@ type controlPlaneTelemetryConfig struct {
 	TelemetryPlaneTimeoutMS              int64  `json:"telemetry_plane_timeout_ms,omitempty"`
 }
 
-type controlPlaneNodeWSConfig struct {
-	NodeWSTicketTTLMS  int64  `json:"node_ws_ticket_ttl_ms"`
-	NodeWSTicketTenant string `json:"node_ws_ticket_tenant"`
-}
-
 type controlPlaneScheduleConfig struct {
 	ScheduleTickIntervalMS   *int64 `json:"schedule_tick_interval_ms"`
 	ScheduleTickBatchSize    *int   `json:"schedule_tick_batch_size"`
@@ -78,8 +73,7 @@ type controlPlaneILBConfig struct {
 	ILBAutoresearch controlsvc.ILBAutoresearchFileConfig `json:"ilb_autoresearch"`
 }
 
-type controlPlaneFile struct {
-	SchemaVersion                       int   `json:"schema_version"`
+type controlPlaneIdempotencyConfig struct {
 	IdempotencyInflightTTLMS            int64 `json:"idempotency_inflight_ttl_ms"`
 	PullRequestCancellationBarrierTTLMS int64 `json:"pull_request_cancellation_barrier_ttl_ms"`
 	JobCancellationMaxAttempts          *int  `json:"job_cancellation_max_attempts"`
@@ -87,27 +81,41 @@ type controlPlaneFile struct {
 	MutationJournalTTLMS                int64 `json:"mutation_journal_ttl_ms"`
 	MutationJournalIntervalMS           int64 `json:"mutation_journal_maintenance_interval_ms"`
 	MutationJournalBatchSize            int   `json:"mutation_journal_maintenance_batch_size"`
+}
+
+type controlPlaneMaintenanceConfig struct {
+	WorkflowConcurrencyMigrationScanBatchSize int    `json:"workflow_concurrency_migration_scan_batch_size"`
+	WorkflowConcurrencyMigrationRetryMS       int64  `json:"workflow_concurrency_migration_retry_ms"`
+	BudgetLedgerMaxEntries                    int64  `json:"budget_ledger_max_entries"`
+	BudgetLedgerMinRetentionMS                int64  `json:"budget_ledger_min_retention_ms"`
+	NodeWSTicketTTLMS                         int64  `json:"node_ws_ticket_ttl_ms"`
+	NodeWSTicketTenant                        string `json:"node_ws_ticket_tenant"`
+	NodeReaperBatchSize                       int    `json:"node_reaper_batch_size"`
+}
+
+type controlPlaneApprovalConfig struct {
+	ApprovalRequiredActions   []string `json:"approval_required_actions"`
+	ApprovalReviewerScopes    []string `json:"approval_reviewer_scopes"`
+	ApprovalDeployKeyPrefixes []string `json:"approval_deploy_key_prefixes"`
+	ApprovalConsumeMaxRetries int      `json:"approval_consume_max_retries"`
+}
+
+type controlPlaneFile struct {
+	SchemaVersion int `json:"schema_version"`
+	controlPlaneIdempotencyConfig
 	controlPlaneScheduleConfig
-	WorkflowConcurrencyMigrationScanBatchSize int   `json:"workflow_concurrency_migration_scan_batch_size"`
-	WorkflowConcurrencyMigrationRetryMS       int64 `json:"workflow_concurrency_migration_retry_ms"`
-	DefaultPageLimit                          int   `json:"default_page_limit"`
-	BudgetLedgerMaxEntries                    int64 `json:"budget_ledger_max_entries"`
-	BudgetLedgerMinRetentionMS                int64 `json:"budget_ledger_min_retention_ms"`
-	controlPlaneNodeWSConfig
-	NodeReaperBatchSize int `json:"node_reaper_batch_size"`
+	controlPlaneMaintenanceConfig
 	controlPlaneTelemetryConfig
 	controlPlaneWebhookConfig
-	SecretMaxBytes            int64             `json:"secret_max_bytes"`
-	MaxPageLimit              int               `json:"max_page_limit"`
-	EventShardCount           int               `json:"event_shard_count"`
-	DefaultDispatchMode       string            `json:"default_dispatch_mode"`
-	DefaultDedupePolicy       string            `json:"default_dedupe_policy"`
-	ApprovalRequiredActions   []string          `json:"approval_required_actions"`
-	ApprovalReviewerScopes    []string          `json:"approval_reviewer_scopes"`
-	ApprovalDeployKeyPrefixes []string          `json:"approval_deploy_key_prefixes"`
-	ApprovalConsumeMaxRetries int               `json:"approval_consume_max_retries"`
-	Scopes                    authz.ScopePolicy `json:"scopes"`
-	WAF                       struct {
+	controlPlaneApprovalConfig
+	DefaultPageLimit    int               `json:"default_page_limit"`
+	SecretMaxBytes      int64             `json:"secret_max_bytes"`
+	MaxPageLimit        int               `json:"max_page_limit"`
+	EventShardCount     int               `json:"event_shard_count"`
+	DefaultDispatchMode string            `json:"default_dispatch_mode"`
+	DefaultDedupePolicy string            `json:"default_dedupe_policy"`
+	Scopes              authz.ScopePolicy `json:"scopes"`
+	WAF                 struct {
 		MaxBodyBytes      int64 `json:"max_body_bytes"`
 		RateLimitRequests int   `json:"rate_limit_requests"`
 		RateLimitWindowMS int64 `json:"rate_limit_window_ms"`
@@ -277,22 +285,18 @@ type controlPlaneBootstrapOptions struct {
 }
 
 type controlPlaneRuntime struct {
-	handler              http.Handler
-	scopedHandler        http.Handler
-	mcpAuthenticator     auth.Authenticator
-	mcpCORS              mcpadapter.CORSConfig
-	scopes               authz.ScopePolicy
-	audience             string
-	service              *controlsvc.Service
-	eventTriggerConsumer *controlsvc.EventTriggerStreamConsumer
-	bootstrapCheck       observability.CheckFunc
-	closer               io.Closer
-	maintenanceInterval  time.Duration
-	maintenanceBatch     int
-	scheduleTickInterval time.Duration
-	scheduleTickBatch    int
-	scheduleLeaseWindow  time.Duration
-	maxPageLimit         int
+	handler, scopedHandler                            http.Handler
+	mcpAuthenticator                                  auth.Authenticator
+	mcpCORS                                           mcpadapter.CORSConfig
+	scopes                                            authz.ScopePolicy
+	audience                                          string
+	service                                           *controlsvc.Service
+	eventTriggerConsumer                              *controlsvc.EventTriggerStreamConsumer
+	bootstrapCheck                                    observability.CheckFunc
+	closer                                            io.Closer
+	maintenanceInterval, scheduleTickInterval         time.Duration
+	scheduleLeaseWindow                               time.Duration
+	maintenanceBatch, scheduleTickBatch, maxPageLimit int
 }
 
 type nodePlaneRuntime struct {
@@ -435,21 +439,12 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 		return nil, err
 	}
 	return &controlPlaneRuntime{
-		handler:              handler,
-		scopedHandler:        scopedHandler,
-		mcpAuthenticator:     mcpAuth,
-		mcpCORS:              cfg.MCP.CORS,
-		scopes:               cfg.Scopes,
-		audience:             cfg.Auth.Audience,
-		service:              svc,
-		eventTriggerConsumer: eventTriggerConsumer,
-		bootstrapCheck:       func(ctx context.Context) error { return bootstrapvalkey.CheckInitialConfigSeeded(ctx, stores.entities) },
-		closer:               proberCloser,
-		maintenanceInterval:  time.Duration(cfg.MutationJournalIntervalMS) * time.Millisecond,
-		maintenanceBatch:     cfg.MutationJournalBatchSize,
-		scheduleTickInterval: time.Duration(*cfg.ScheduleTickIntervalMS) * time.Millisecond,
-		scheduleTickBatch:    *cfg.ScheduleTickBatchSize,
-		scheduleLeaseWindow:  time.Duration(*cfg.ScheduleLeaseTTLMS) * time.Millisecond,
-		maxPageLimit:         cfg.MaxPageLimit,
+		handler: handler, scopedHandler: scopedHandler, mcpAuthenticator: mcpAuth, mcpCORS: cfg.MCP.CORS,
+		scopes: cfg.Scopes, audience: cfg.Auth.Audience, service: svc, eventTriggerConsumer: eventTriggerConsumer,
+		bootstrapCheck:      func(ctx context.Context) error { return bootstrapvalkey.CheckInitialConfigSeeded(ctx, stores.entities) },
+		closer:              proberCloser,
+		maintenanceInterval: time.Duration(cfg.MutationJournalIntervalMS) * time.Millisecond, maintenanceBatch: cfg.MutationJournalBatchSize,
+		scheduleTickInterval: time.Duration(*cfg.ScheduleTickIntervalMS) * time.Millisecond, scheduleTickBatch: *cfg.ScheduleTickBatchSize,
+		scheduleLeaseWindow: time.Duration(*cfg.ScheduleLeaseTTLMS) * time.Millisecond, maxPageLimit: cfg.MaxPageLimit,
 	}, nil
 }

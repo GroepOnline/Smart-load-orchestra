@@ -25,12 +25,6 @@ type attemptPolicyMeta struct {
 	epoch  int64
 }
 
-type attemptLeaseTimes struct {
-	claimedAtMs    int64
-	renewedAtMs    int64
-	reconciledAtMs int64
-}
-
 // ILBCounterRecorder writes epoch-scoped ILB execution counters to Valkey.
 // When nil on Dependencies, nodeapi writes directly via redisstore.IncrILBCounters.
 type ILBCounterRecorder interface {

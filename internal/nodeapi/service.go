@@ -437,11 +437,17 @@ type AttemptJob struct {
 	TriggerContext        *domain.TriggerContext    `json:"trigger_context,omitempty"`
 }
 
-type Attempt struct {
+type attemptState struct {
 	budgetAction    string
 	cancelRequested bool
 	budgetID        *string // Nil denotes a legacy attempt without reservation ownership.
-	attemptLeaseTimes
+	claimedAtMs     int64
+	renewedAtMs     int64
+	reconciledAtMs  int64
+}
+
+type Attempt struct {
+	attemptState
 	policyMeta         attemptPolicyMeta
 	ID                 string               `json:"id"`
 	JobID              string               `json:"job_id"`
