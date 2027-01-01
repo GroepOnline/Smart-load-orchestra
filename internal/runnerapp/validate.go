@@ -147,6 +147,9 @@ func validateDerivationViolations(in derivationCLIInput) []string {
 	if in.toolchainProbeMS < 0 || (in.toolchainProbeMS > 0 && !validDurationMillis(in.toolchainProbeMS)) {
 		violations = append(violations, "--toolchain-probe-timeout-ms must be positive")
 	}
+	if d := strings.TrimSpace(in.secretDelivery); d != "" && d != "file" && d != "env" {
+		violations = append(violations, fmt.Sprintf("--secret-delivery must be \"file\" or \"env\" (got %q)", in.secretDelivery))
+	}
 	return violations
 }
 
@@ -159,7 +162,8 @@ func (in derivationCLIInput) hasMobyFlags() bool {
 func (in derivationCLIInput) hasSandboxOrCacheFlags() bool {
 	return in.gitMirrorRoot != "" || in.sandboxIsolation != "" || in.cgroupRoot != "" ||
 		in.sandboxPidsMax != 0 || in.sandboxNetworkIsolated || in.sandboxToolchainRoots != "" ||
-		in.localCacheRoot != "" || in.localCacheQuotaBytes != 0 || in.hasMobyFlags()
+		in.localCacheRoot != "" || in.localCacheQuotaBytes != 0 || in.secretDelivery != "" ||
+		in.secretTmpfsRoot != "" || in.hasMobyFlags()
 }
 
 func validateDerivationMode(in derivationCLIInput) error {

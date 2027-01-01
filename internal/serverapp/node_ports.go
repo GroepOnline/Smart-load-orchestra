@@ -226,7 +226,16 @@ func resolveHandleLedgerKeyConfig(cfg controlPlaneFile) (auth.SecretRef, auth.Ba
 			AllowedBindings: []string{binding},
 		}, ledgerFileBackend{provider: "ledger-file", inner: fb}, nil
 	}
-	return auth.SecretRef{}, nil, fmt.Errorf("node plane: CHEF_GITHUB_API_BASE_URL requires CHEF_CREDENTIAL_LEDGER_KEY, CHEF_CREDENTIAL_LEDGER_KEY_FILE, or CHEF_CREDENTIAL_LEDGER_KEY_REF")
+	return auth.SecretRef{}, nil, fmt.Errorf("node plane: credential brokering requires CHEF_CREDENTIAL_LEDGER_KEY, CHEF_CREDENTIAL_LEDGER_KEY_FILE, or CHEF_CREDENTIAL_LEDGER_KEY_REF")
+}
+
+func hasRuntimeSecretBrokerConfig() bool {
+	return strings.TrimSpace(os.Getenv("CHEF_SECRET_FILE_ROOT")) != "" ||
+		strings.TrimSpace(os.Getenv("CHEF_VAULT_ADDR")) != "" ||
+		strings.TrimSpace(os.Getenv("CHEF_KMS_ENVELOPE_MASTER_KEY")) != "" ||
+		strings.TrimSpace(os.Getenv("CHEF_CREDENTIAL_LEDGER_KEY")) != "" ||
+		strings.TrimSpace(os.Getenv("CHEF_CREDENTIAL_LEDGER_KEY_FILE")) != "" ||
+		strings.TrimSpace(os.Getenv("CHEF_CREDENTIAL_LEDGER_KEY_REF")) != ""
 }
 
 func closeAuthBackends(backends []auth.Backend) {
@@ -237,30 +246,15 @@ func closeAuthBackends(backends []auth.Backend) {
 	}
 }
 
-func buildNodeCredentialBroker(cfg controlPlaneFile, contract offlineContract, pin redisstore.SlotClientProvider, writePin redisstore.Pin, outRuntimeSecrets ...*nodeapi.RuntimeSecretBroker) (nodeapi.DynamicCredentialBroker, *auth.Resolver, error) {
-	apiBaseURL := strings.TrimSpace(os.Getenv("CHEF_GITHUB_API_BASE_URL"))
-	if apiBaseURL == "" {
-		return nil, nil, nil
-	}
-	if cfg.Node.CredentialMintTimeoutMS <= 0 || cfg.Node.CredentialMintTimeoutMS >= contract.RunningLeaseTTLMS {
-		return nil, nil, fmt.Errorf("node plane: credential_mint_timeout_ms must be positive and shorter than running_lease_ttl_ms")
-	}
-	if pin == nil {
-		return nil, nil, fmt.Errorf("node plane: github app broker requires a Valkey handle store")
-	}
-	handleStore, err := redisstore.NewCredentialHandleStore(pin, writePin)
-	if err != nil {
-		return nil, nil, fmt.Errorf("node plane: credential handle store: %w", err)
-	}
-	timeout := time.Duration(cfg.Node.CredentialMintTimeoutMS) * time.Millisecond
+func buildCredentialResolver(cfg controlPlaneFile, timeout time.Duration) (*auth.Resolver, auth.SecretRef, error) {
 	custom, err := nodeapi.NewOptionalResolverBackendsFromEnv(version, timeout, cfg.SecretMaxBytes)
 	if err != nil {
-		return nil, nil, err
+		return nil, auth.SecretRef{}, err
 	}
 	handleKeyRef, extraBackend, err := resolveHandleLedgerKeyConfig(cfg)
 	if err != nil {
 		closeAuthBackends(custom)
-		return nil, nil, err
+		return nil, auth.SecretRef{}, err
 	}
 	if extraBackend != nil {
 		custom = append(custom, extraBackend)
@@ -272,37 +266,69 @@ func buildNodeCredentialBroker(cfg controlPlaneFile, contract offlineContract, p
 	})
 	if err != nil {
 		closeAuthBackends(custom)
-		return nil, nil, fmt.Errorf("node plane: secret resolver: %w", err)
+		return nil, auth.SecretRef{}, fmt.Errorf("node plane: secret resolver: %w", err)
 	}
-	broker, err := auth.NewGitHubAppBroker(auth.GitHubAppBrokerConfig{
-		Resolver:         resolver,
-		APIBaseURL:       apiBaseURL,
-		Binding:          cfg.Node.CredentialSecretBinding,
-		Version:          version,
-		Timeout:          timeout,
-		MaxResponseBytes: cfg.SecretMaxBytes,
-		HandleStore:      handleStore,
-		HandleKeyRef:     handleKeyRef,
+	return resolver, handleKeyRef, nil
+}
+
+func buildNodeCredentialBroker(cfg controlPlaneFile, contract offlineContract, pin redisstore.SlotClientProvider, writePin redisstore.Pin, outRuntimeSecrets ...*nodeapi.RuntimeSecretBroker) (nodeapi.DynamicCredentialBroker, *auth.Resolver, error) {
+	apiBaseURL := strings.TrimSpace(os.Getenv("CHEF_GITHUB_API_BASE_URL"))
+	if apiBaseURL == "" && !hasRuntimeSecretBrokerConfig() {
+		return nil, nil, nil
+	}
+	if cfg.Node.CredentialMintTimeoutMS <= 0 || cfg.Node.CredentialMintTimeoutMS >= contract.RunningLeaseTTLMS {
+		return nil, nil, fmt.Errorf("node plane: credential_mint_timeout_ms must be positive and shorter than running_lease_ttl_ms")
+	}
+	if pin == nil {
+		return nil, nil, fmt.Errorf("node plane: credential broker requires a Valkey handle store")
+	}
+	handleStore, err := redisstore.NewCredentialHandleStore(pin, writePin)
+	if err != nil {
+		return nil, nil, fmt.Errorf("node plane: credential handle store: %w", err)
+	}
+	timeout := time.Duration(cfg.Node.CredentialMintTimeoutMS) * time.Millisecond
+	resolver, handleKeyRef, err := buildCredentialResolver(cfg, timeout)
+	if err != nil {
+		return nil, nil, err
+	}
+	rtBroker, err := auth.NewRuntimeSecretBroker(auth.RuntimeSecretBrokerConfig{
+		Resolver:     resolver,
+		Binding:      cfg.Node.CredentialSecretBinding,
+		HandleStore:  handleStore,
+		HandleKeyRef: handleKeyRef,
 	})
 	if err != nil {
 		_ = resolver.Close()
-		return nil, nil, fmt.Errorf("node plane: github app broker: %w", err)
+		return nil, nil, fmt.Errorf("node plane: runtime secret broker: %w", err)
 	}
 	validateCtx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	if err := broker.ValidateHandleKey(validateCtx); err != nil {
+	if err := rtBroker.ValidateHandleKey(validateCtx); err != nil {
 		_ = resolver.Close()
 		return nil, nil, fmt.Errorf("node plane: validate handle ledger encryption key: %w", err)
 	}
-	if len(outRuntimeSecrets) > 0 && outRuntimeSecrets[0] != nil {
-		rt, err := nodeapi.NewRuntimeSecretBrokerFromResolver(resolver, cfg.Node.CredentialSecretBinding, handleStore, handleKeyRef)
+	var dynBroker nodeapi.DynamicCredentialBroker
+	if apiBaseURL != "" {
+		broker, err := auth.NewGitHubAppBroker(auth.GitHubAppBrokerConfig{
+			Resolver:         resolver,
+			APIBaseURL:       apiBaseURL,
+			Binding:          cfg.Node.CredentialSecretBinding,
+			Version:          version,
+			Timeout:          timeout,
+			MaxResponseBytes: cfg.SecretMaxBytes,
+			HandleStore:      handleStore,
+			HandleKeyRef:     handleKeyRef,
+		})
 		if err != nil {
 			_ = resolver.Close()
-			return nil, nil, err
+			return nil, nil, fmt.Errorf("node plane: github app broker: %w", err)
 		}
-		*outRuntimeSecrets[0] = rt
+		dynBroker = githubBrokerAdapter{broker: broker}
 	}
-	return githubBrokerAdapter{broker: broker}, resolver, nil
+	if len(outRuntimeSecrets) > 0 && outRuntimeSecrets[0] != nil {
+		*outRuntimeSecrets[0] = nodeapi.NewAuthRuntimeSecretBrokerAdapter(rtBroker)
+	}
+	return dynBroker, resolver, nil
 }
 
 func buildStoragePresigner(cfg controlPlaneFile, maxSTSTimeoutMS int64, planeLabel string) (*storage.Presigner, error) {
