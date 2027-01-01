@@ -997,8 +997,31 @@ type AttemptJob struct {
 
 	// RunnerImageMaxAgeDays Platform policy maximum allowed age in days for container runner images.
 	RunnerImageMaxAgeDays *int64 `json:"runner_image_max_age_days,omitempty"`
-	SourceId              string `json:"source_id"`
-	ToolchainBindings     *[]struct {
+
+	// ServiceRefs Optional list of approved service template names selected by the job from its bound execution profile.
+	ServiceRefs *[]string `json:"service_refs,omitempty"`
+
+	// ServiceTemplates Resolved operator-approved sidecar service templates corresponding to service_refs from the bound execution profile.
+	ServiceTemplates *map[string]struct {
+		Cmd       *[]string          `json:"cmd,omitempty"`
+		Env       *map[string]string `json:"env,omitempty"`
+		Image     string             `json:"image"`
+		PidsLimit *int64             `json:"pids_limit,omitempty"`
+		Ports     []int              `json:"ports"`
+		Readiness *struct {
+			InitialDelayMs *int64 `json:"initial_delay_ms,omitempty"`
+			IntervalMs     *int64 `json:"interval_ms,omitempty"`
+			Port           int    `json:"port"`
+			TimeoutMs      *int64 `json:"timeout_ms,omitempty"`
+		} `json:"readiness,omitempty"`
+		Resources struct {
+			CpuMillis   int64  `json:"cpu_millis"`
+			DiskBytes   *int64 `json:"disk_bytes,omitempty"`
+			MemoryBytes int64  `json:"memory_bytes"`
+		} `json:"resources"`
+	} `json:"service_templates,omitempty"`
+	SourceId          string `json:"source_id"`
+	ToolchainBindings *[]struct {
 		ComponentProbes *[]struct {
 			Component   AttemptJobToolchainBindingsComponentProbesComponent `json:"component"`
 			ProbeOutput string                                              `json:"probe_output"`
