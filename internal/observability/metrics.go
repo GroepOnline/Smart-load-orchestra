@@ -42,6 +42,7 @@ type MetricsConfig struct {
 	DurationBuckets        []float64
 	Readiness              func(ctx context.Context) map[string]error
 	BudgetSettlementCounts func() (settled, failed uint64)
+	OrphanReconcile        *OrphanReconcileMetrics
 	ExtraExposition        func(ctx context.Context, out *strings.Builder)
 }
 
@@ -251,6 +252,9 @@ func (m *Metrics) writeStaticExposition(ctx context.Context, out *strings.Builde
 		out.WriteString("{result=\"failed\"} ")
 		out.Write(strconv.AppendUint(numBuf[:0], failed, 10))
 		out.WriteByte('\n')
+	}
+	if m.cfg.OrphanReconcile != nil {
+		m.cfg.OrphanReconcile.WritePrometheus(ctx, out)
 	}
 	if m.cfg.ExtraExposition != nil {
 		m.cfg.ExtraExposition(ctx, out)

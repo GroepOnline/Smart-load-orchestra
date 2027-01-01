@@ -50,6 +50,7 @@ type attemptCLIInput struct {
 	command                                           []string
 	derivation                                        derivationCLIInput
 	artifacts                                         artifactCLIInput
+	obs                                               *observability.Runtime
 }
 
 func endpointsFromCSV(raw string) []string {
@@ -121,26 +122,26 @@ func buildRunnerConfig(client *runtime.NodeClient, in attemptCLIInput) (runtime.
 		PSI:            runtime.NewPSIReader(in.psiRoot),
 		Clock:          runnerClock{},
 	}
+	var sandboxReg *runtime.SandboxRegistry
+	var mat *runtime.ExactRepoMaterializer
 	if in.derivation.enabled {
-		prepare, sandboxReg, err := jobImpactPrepareFromAttemptCLI(client, in)
+		var prepare runtime.PrepareCommand
+		var err error
+		prepare, sandboxReg, mat, err = jobImpactPrepareFromAttemptCLI(client, in)
 		if err != nil {
 			return runtime.RunnerConfig{}, err
 		}
+		if err := runtime.ProbeSandboxWithTimeout(context.Background(), sandboxReg, runnerTokenRequestTimeout(in.policy)); err != nil {
+			return runtime.RunnerConfig{}, fmt.Errorf("sandbox probe: %w", err)
+		}
 		if sandboxReg != nil {
-			probeCtx, cancel := context.Background(), func() {}
-			if timeout := runnerTokenRequestTimeout(in.policy); timeout > 0 {
-				probeCtx, cancel = context.WithTimeout(probeCtx, timeout)
-			}
-			err = sandboxReg.Probe(probeCtx)
-			cancel()
-			if err != nil {
-				return runtime.RunnerConfig{}, fmt.Errorf("sandbox probe: %w", err)
-			}
 			runnerConfig.CachedImages = sandboxReg.CachedImageDigests
 		}
 		runnerConfig.Command = nil
 		runnerConfig.Prepare = prepare
 	}
+	secretRoot := strings.TrimSpace(in.derivation.secretTmpfsRoot)
+	runtime.RunStartupReconcile(context.Background(), sandboxReg, mat, in.derivation.enabled || secretRoot != "", secretRoot, runnerClock{}, in.obs)
 	return runnerConfig, nil
 }
 func buildAttemptRunner(in attemptCLIInput, tokens auth.TokenSource) (*runtime.AttemptRunner, *runtime.NodeClient, error) {
@@ -300,5 +301,6 @@ func setupRunnerRuntime(in attemptCLIInput, psiRoot string, stderr io.Writer) (a
 		report(stderr, "chef-runner: observability: %v\n", err)
 		return in, nil, nil, false
 	}
+	in.obs = obs
 	return in, tokens, obs, true
 }

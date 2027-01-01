@@ -38,6 +38,7 @@ func buildSandboxRegistryFromCLI(in attemptCLIInput) (*runtime.SandboxRegistry, 
 		MobyExpectedRepo:       in.derivation.mobyExpectedRepo,
 		MobyExpectedWorkflow:   in.derivation.mobyExpectedWorkflow,
 		MobyMaxCachedImages:    in.derivation.mobyMaxCachedImages,
+		SystemID:               in.systemID,
 		Clock:                  runnerClock{},
 	})
 }
@@ -77,7 +78,7 @@ func jobImpactPrepareOptionsFromCLI(
 	}
 }
 
-func jobImpactPrepareFromAttemptCLI(client *runtime.NodeClient, in attemptCLIInput) (runtime.PrepareCommand, *runtime.SandboxRegistry, error) {
+func jobImpactPrepareFromAttemptCLI(client *runtime.NodeClient, in attemptCLIInput) (runtime.PrepareCommand, *runtime.SandboxRegistry, *runtime.ExactRepoMaterializer, error) {
 	materializer, err := runtime.NewExactRepoMaterializer(runtime.ExactRepoMaterializerConfig{
 		WorkspaceRoot:      in.derivation.workspaceRoot,
 		RemoteBase:         in.derivation.gitBaseURL,
@@ -86,27 +87,20 @@ func jobImpactPrepareFromAttemptCLI(client *runtime.NodeClient, in attemptCLIInp
 		MaterializeTimeout: time.Duration(in.derivation.repoMaterializeMS) * time.Millisecond,
 	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("repository materializer: %w", err)
+		return nil, nil, nil, fmt.Errorf("repository materializer: %w", err)
 	}
 	sandboxReg, requireSandbox, err := buildSandboxRegistryFromCLI(in)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	cacheMgr, err := buildLocalCacheFromCLI(in.derivation)
 	if err != nil {
-		return nil, nil, fmt.Errorf("local cache manager: %w", err)
+		return nil, nil, nil, fmt.Errorf("local cache manager: %w", err)
 	}
 	opts := jobImpactPrepareOptionsFromCLI(client, materializer, sandboxReg, requireSandbox, cacheMgr, in)
-	if !requireSandbox && cacheMgr == nil && len(opts.ToolchainRoots) == 0 && opts.SecretDelivery == "" && opts.SecretTmpfsRoot == "" {
-		prepare, err := runtime.NewJobImpactPrepareCommand(client, materializer, opts.EnvAllow, opts.ProbeTimeout)
-		if err != nil {
-			return nil, nil, fmt.Errorf("job impact execution: %w", err)
-		}
-		return prepare, nil, nil
-	}
 	prepare, err := runtime.NewJobImpactPrepareCommandWithOptions(opts)
 	if err != nil {
-		return nil, nil, fmt.Errorf("job impact execution: %w", err)
+		return nil, nil, nil, fmt.Errorf("job impact execution: %w", err)
 	}
-	return prepare, sandboxReg, nil
+	return prepare, sandboxReg, materializer, nil
 }

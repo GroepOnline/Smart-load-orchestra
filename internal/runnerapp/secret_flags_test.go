@@ -134,7 +134,7 @@ func TestSecretDeliveryValidationRejectsUnsupportedModes(t *testing.T) {
 	}
 	badIn := attemptCLIInput{derivation: base}
 	badIn.derivation.secretDelivery = "unsupported"
-	if _, _, err := jobImpactPrepareFromAttemptCLI(client, badIn); err == nil {
+	if _, _, _, err := jobImpactPrepareFromAttemptCLI(client, badIn); err == nil {
 		t.Fatal("expected non-sandbox jobImpactPrepareFromAttemptCLI to reject unsupported secret delivery")
 	}
 }

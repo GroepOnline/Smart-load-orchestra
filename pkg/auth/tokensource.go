@@ -191,6 +191,7 @@ type OAuthTokenSource struct {
 	mu                         sync.Mutex
 	cachedTokenType, dpopNonce string
 	resourceDPoPNonces         map[string]string
+	delegated                  *delegatedTokenCache
 }
 
 // NewOAuthTokenSource validates cfg and constructs an OAuthTokenSource.
@@ -255,6 +256,7 @@ func NewOAuthTokenSource(cfg OAuthTokenSourceConfig) (*OAuthTokenSource, error) 
 		client:                 client,
 		clock:                  clock,
 		rng:                    rng,
+		delegated:              newDelegatedTokenCache(defaultDelegatedCacheMaxEntries),
 	}
 	src.initSecretRing(cfg.PrivateKeyPEM, cfg.DPoPKeyPEM)
 	return src, nil
