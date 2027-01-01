@@ -11,8 +11,8 @@
   "structs": {},
   "internal_packages": {
     "internal/auth": {
-      "files": 46,
-      "lines": 9351
+      "files": 38,
+      "lines": 8331
     },
     "internal/bridge/workflow": {
       "files": 16,
