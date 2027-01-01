@@ -13,7 +13,7 @@ else
 GO_RACE_FLAG ?=
 endif
 COVERAGE_JOBS ?= 4
-SCOPED_COVERAGE_TEST_PKGS := ./cmd/chef-bridge ./cmd/chef-server ./internal/auth ./internal/bridge/... ./internal/control ./internal/domain ./internal/httpapi/control ./internal/nodeapi ./internal/redisstore ./internal/redistest ./internal/telemetryapi ./internal/workerlease ./internal/wsticket ./pkg/sdk
+SCOPED_COVERAGE_TEST_PKGS := ./cmd/chef-bridge ./internal/auth ./internal/bridge/... ./internal/control ./internal/domain ./internal/httpapi/control ./internal/nodeapi ./internal/redisstore ./internal/redistest ./internal/serverapp ./internal/telemetryapi ./internal/workerlease ./internal/wsticket ./pkg/sdk
 SCOPED_COVERAGE_EXTRA_COVER_PKGS := ./pkg/sdk/control ./pkg/sdk/node ./pkg/sdk/telemetry
 SCOPED_COVERAGE_COMMA := ,
 SCOPED_COVERAGE_EMPTY :=

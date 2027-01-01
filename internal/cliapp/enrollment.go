@@ -1,0 +1,301 @@
+package cliapp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"github.com/spf13/pflag"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+)
+
+func isEnrollmentSubcommand(arg string) bool {
+	switch arg {
+	case "list", "approve", "reject":
+		return true
+	default:
+		return false
+	}
+}
+
+func enrollmentFlagTakesValue(flag string) bool {
+	switch flag {
+	case "--endpoint", "--status", "--cursor", "--limit",
+		"--system-id", "--system-revision", "--if-match", "--idempotency-key":
+		return true
+	default:
+		return false
+	}
+}
+
+func enrollmentUsage(w io.Writer) {
+	_, _ = fmt.Fprint(w, `Usage:
+  chef-cli enrollment <registrationId> [--endpoint <url>]
+  chef-cli enrollment list [--status <pending|approved|rejected>] [--cursor <cursor>] [--limit <n>] [--endpoint <url>]
+  chef-cli enrollment approve <registrationId> --system-id <systemId> [--if-match <rev> --system-revision <n> | --preflight [--dry-run] [--yes] | --dry-run] [--idempotency-key <key>] [--endpoint <url>]
+  chef-cli enrollment reject <registrationId> --if-match <rev> [--idempotency-key <key>] [--endpoint <url>]
+`)
+}
+
+func enrollmentCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	if len(args) == 0 {
+		enrollmentUsage(stderr)
+		return fmt.Errorf("enrollment requires a subcommand or registration id")
+	}
+	if action, remaining, ok := extractCommandAction(args, enrollmentFlagTakesValue, isEnrollmentSubcommand); ok {
+		switch action {
+		case "list":
+			return enrollmentListCmd(ctx, remaining, stdout, stderr)
+		case "approve":
+			return enrollmentApproveCmd(ctx, remaining, stdin, stdout, stderr)
+		case "reject":
+			return enrollmentRejectCmd(ctx, remaining, stdout, stderr)
+		}
+	}
+	if scanCommandHelpArg(args, enrollmentFlagTakesValue, true) {
+		enrollmentUsage(stdout)
+		return nil
+	}
+	return idGetCmd("enrollment", "/v1/control/registrations/{id}")(ctx, args, stdin, stdout, stderr)
+}
+
+func enrollmentListCmd(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	fs := pflag.NewFlagSet("enrollment list", pflag.ContinueOnError)
+	fs.SetOutput(stderr)
+	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
+	status := fs.String("status", "", "filter by registration status (pending, approved, rejected)")
+	cursor := fs.String("cursor", "", "exclusive pagination cursor from the previous page")
+	limit := fs.Int("limit", 0, "maximum number of registrations to return (>= 1; server enforces max_page_limit)")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, pflag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("enrollment list does not accept positional arguments: %v", fs.Args())
+	}
+	ep, err := resolveEndpoint(*endpoint)
+	if err != nil {
+		return err
+	}
+	query, err := buildEnrollmentListQuery(fs, *status, *cursor, *limit)
+	if err != nil {
+		return err
+	}
+	path := "/v1/control/registrations"
+	if encoded := query.Encode(); encoded != "" {
+		path += "?" + encoded
+	}
+	return getPath(ctx, ep, path, stdout)
+}
+
+func buildEnrollmentListQuery(fs *pflag.FlagSet, status, cursor string, limit int) (url.Values, error) {
+	query := url.Values{}
+	if fs.Changed("status") {
+		s := domain.RegistrationStatus(strings.TrimSpace(status))
+		if !s.Valid() {
+			return nil, fmt.Errorf("invalid --status %q", status)
+		}
+		query.Set("status", string(s))
+	}
+	if fs.Changed("cursor") {
+		v := strings.TrimSpace(cursor)
+		if v == "" {
+			return nil, fmt.Errorf("--cursor must not be empty")
+		}
+		query.Set("cursor", v)
+	}
+	if fs.Changed("limit") {
+		if limit < 1 {
+			return nil, fmt.Errorf("--limit must be a positive integer")
+		}
+		query.Set("limit", strconv.Itoa(limit))
+	}
+	return query, nil
+}
+
+func enrollmentRejectCmd(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	fs := pflag.NewFlagSet("enrollment reject", pflag.ContinueOnError)
+	fs.SetOutput(stderr)
+	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
+	ifMatch := fs.String("if-match", "", "registration revision precondition, e.g. rev-1 (required)")
+	idempotencyKey := fs.String("idempotency-key", "", "replay-safe Idempotency-Key header (randomly generated with replay hint when omitted)")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, pflag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if fs.NArg() != 1 {
+		return fmt.Errorf("enrollment reject requires exactly one registration id")
+	}
+	id, err := resourceID(fs.Arg(0), "registration id")
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(*ifMatch) == "" {
+		return fmt.Errorf("enrollment reject requires --if-match <rev>")
+	}
+	etag, err := normalizeIfMatch(*ifMatch)
+	if err != nil {
+		return err
+	}
+	explicitKey := fs.Changed("idempotency-key")
+	key, err := resolveIdempotencyKey("enrollment-reject", id, false, *idempotencyKey, explicitKey)
+	if err != nil {
+		return err
+	}
+	ep, err := resolveEndpoint(*endpoint)
+	if err != nil {
+		return err
+	}
+	return postEnrollmentMutation(ctx, ep, "/v1/control/registrations/"+id+"/reject", nil, etag, key, !explicitKey, stdout)
+}
+
+type enrollmentApproveOptions struct {
+	endpoint       string
+	regID          string
+	systemID       string
+	ifMatchRaw     string
+	ifMatchSet     bool
+	systemRevision int64
+	systemRevSet   bool
+	preflight      bool
+	dryRun         bool
+	yes            bool
+	idempotencyKey string
+	generatedKey   bool
+}
+
+func parseEnrollmentApproveOptions(args []string, stderr io.Writer) (enrollmentApproveOptions, error) {
+	var zero enrollmentApproveOptions
+	fs := pflag.NewFlagSet("enrollment approve", pflag.ContinueOnError)
+	fs.SetOutput(stderr)
+	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
+	systemID := fs.String("system-id", "", "target pending node-daemon system id (required)")
+	ifMatch := fs.String("if-match", "", "registration revision precondition, e.g. rev-1 (required unless --preflight)")
+	systemRev := fs.Int64("system-revision", 0, "reviewed target system revision >= 1 (required unless --preflight)")
+	preflight := fs.Bool("preflight", false, "fetch registration and system, check compatibility, display revisions, and confirm before approving")
+	dryRun := fs.Bool("dry-run", false, "run preflight compatibility checks and print evidence without approving")
+	yes := fs.Bool("yes", false, "confirm --preflight approval non-interactively after printing reviewed revisions")
+	idempotencyKey := fs.String("idempotency-key", "", "replay-safe Idempotency-Key header (randomly generated with replay hint when omitted)")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, pflag.ErrHelp) {
+			return zero, errHelpShown
+		}
+		return zero, err
+	}
+	if fs.NArg() != 1 {
+		return zero, fmt.Errorf("enrollment approve requires exactly one registration id")
+	}
+	regID, err := resourceID(fs.Arg(0), "registration id")
+	if err != nil {
+		return zero, err
+	}
+	if strings.TrimSpace(*systemID) == "" {
+		return zero, fmt.Errorf("enrollment approve requires --system-id <sys_id>")
+	}
+	sysID, err := resourceID(*systemID, "system id")
+	if err != nil {
+		return zero, err
+	}
+	ep, err := resolveEndpoint(*endpoint)
+	if err != nil {
+		return zero, err
+	}
+	explicitKey := fs.Changed("idempotency-key")
+	key, err := resolveIdempotencyKey("enrollment-approve", regID, false, *idempotencyKey, explicitKey)
+	if err != nil {
+		return zero, err
+	}
+	return enrollmentApproveOptions{
+		endpoint:       ep,
+		regID:          regID,
+		systemID:       sysID,
+		ifMatchRaw:     *ifMatch,
+		ifMatchSet:     fs.Changed("if-match"),
+		systemRevision: *systemRev,
+		systemRevSet:   fs.Changed("system-revision"),
+		preflight:      *preflight,
+		dryRun:         *dryRun,
+		yes:            *yes,
+		idempotencyKey: key,
+		generatedKey:   !explicitKey,
+	}, nil
+}
+
+func enrollmentApproveCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	opts, err := parseEnrollmentApproveOptions(args, stderr)
+	if errors.Is(err, errHelpShown) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	etag, sysRev, err := resolveEnrollmentApprovalProof(ctx, opts, stdin, stderr)
+	if err != nil {
+		return err
+	}
+	if opts.dryRun {
+		return nil
+	}
+	payload, err := json.Marshal(struct {
+		SystemID       string `json:"system_id"`
+		SystemRevision int64  `json:"system_revision"`
+	}{
+		SystemID:       opts.systemID,
+		SystemRevision: sysRev,
+	})
+	if err != nil {
+		return fmt.Errorf("encode approval payload: %w", err)
+	}
+	return postEnrollmentMutation(ctx, opts.endpoint, "/v1/control/registrations/"+opts.regID+"/approve", payload, etag, opts.idempotencyKey, opts.generatedKey, stdout)
+}
+
+func resolveEnrollmentApprovalProof(ctx context.Context, opts enrollmentApproveOptions, stdin io.Reader, stderr io.Writer) (string, int64, error) {
+	if !opts.preflight && !opts.dryRun {
+		if strings.TrimSpace(opts.ifMatchRaw) == "" {
+			return "", 0, fmt.Errorf("enrollment approve requires --if-match <rev> (or use --preflight)")
+		}
+		etag, err := normalizeIfMatch(opts.ifMatchRaw)
+		if err != nil {
+			return "", 0, err
+		}
+		if opts.systemRevision < 1 {
+			return "", 0, fmt.Errorf("enrollment approve requires --system-revision >= 1 (or use --preflight)")
+		}
+		return etag, opts.systemRevision, nil
+	}
+	return runEnrollmentPreflight(ctx, opts, stdin, stderr)
+}
+
+func getJSON(ctx context.Context, endpoint, path string, dst any) error {
+	body, err := apiDoRead(ctx, http.MethodGet, endpoint+path, path, nil, nil, false)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(body, dst); err != nil {
+		return fmt.Errorf("decode %s response: %w", path, err)
+	}
+	return nil
+}
+
+func postEnrollmentMutation(ctx context.Context, endpoint, path string, payload []byte, etag, key string, generated bool, stdout io.Writer) error {
+	hdr := http.Header{
+		"Idempotency-Key": {key},
+		"If-Match":        {etag},
+	}
+	body, err := apiDoRead(ctx, http.MethodPost, endpoint+path, path, payload, hdr, false)
+	if err != nil {
+		return withGeneratedKeyHint(err, key, generated, false)
+	}
+	return withCommittedWriteKeyHint(writeBody(stdout, body), key, generated, false)
+}

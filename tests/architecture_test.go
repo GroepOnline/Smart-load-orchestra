@@ -260,14 +260,10 @@ const (
 )
 
 // cmdPackageBaselines freezes legacy heavy binaries so no new production Go
-// files or lines are added to package main. cmd/chef-relay, refactored
-// cmd/chef-bridge, and any new cmd/* binary must stay within the default
-// thin-entrypoint cap (2 production files and 500 lines).
-var cmdPackageBaselines = map[string]cmdPackageBudget{
-	"chef-cli":    {maxFiles: 31, maxLines: 8585},
-	"chef-runner": {maxFiles: 10, maxLines: 1780},
-	"chef-server": {maxFiles: 17, maxLines: 4102},
-}
+// files or lines are added to package main. Every cmd/* binary now satisfies
+// the default thin-entrypoint cap (2 production files and 500 lines), so this
+// map stays empty.
+var cmdPackageBaselines = map[string]cmdPackageBudget{}
 
 func TestCmdPackageRatchet(t *testing.T) {
 	findings, err := auditCmdPackages(filepath.Join("..", "cmd"), cmdPackageBaselines)
@@ -317,6 +313,29 @@ func TestCmdPackageRatchet(t *testing.T) {
 	}, legacyBaselines,
 		"cmd/chef-legacy: 4 production Go files exceeds ratchet ceiling of 3; move reusable logic under internal/",
 		"cmd/chef-legacy: 610 production Go lines exceeds ratchet ceiling of 600; move reusable logic under internal/",
+	)
+
+	assertCmdRatchetFixture(t, "legacy-loose-files-baseline", func(cmdRoot string) {
+		writeRatchetFile(t, cmdRoot, "chef-legacy/a.go", repeatGoLines("main", 300))
+		writeRatchetFile(t, cmdRoot, "chef-legacy/b.go", repeatGoLines("main", 300))
+	}, legacyBaselines,
+		"cmd/chef-legacy: 2 production Go files is below ratchet ceiling of 3; lower maxFiles to 2 in cmdPackageBaselines",
+	)
+
+	assertCmdRatchetFixture(t, "legacy-loose-lines-baseline", func(cmdRoot string) {
+		writeRatchetFile(t, cmdRoot, "chef-legacy/a.go", repeatGoLines("main", 200))
+		writeRatchetFile(t, cmdRoot, "chef-legacy/b.go", repeatGoLines("main", 200))
+		writeRatchetFile(t, cmdRoot, "chef-legacy/c.go", repeatGoLines("main", 150))
+	}, legacyBaselines,
+		"cmd/chef-legacy: 550 production Go lines is below ratchet ceiling of 600; lower maxLines to 550 in cmdPackageBaselines",
+	)
+
+	assertCmdRatchetFixture(t, "legacy-loose-both-baseline", func(cmdRoot string) {
+		writeRatchetFile(t, cmdRoot, "chef-legacy/a.go", repeatGoLines("main", 260))
+		writeRatchetFile(t, cmdRoot, "chef-legacy/b.go", repeatGoLines("main", 260))
+	}, legacyBaselines,
+		"cmd/chef-legacy: 2 production Go files is below ratchet ceiling of 3; lower maxFiles to 2 in cmdPackageBaselines",
+		"cmd/chef-legacy: 520 production Go lines is below ratchet ceiling of 600; lower maxLines to 520 in cmdPackageBaselines",
 	)
 
 	assertCmdRatchetFixture(t, "stale-baseline-entries", func(cmdRoot string) {
@@ -454,9 +473,13 @@ func checkCmdPackageBudget(name string, files, lines int, baselines map[string]c
 	}
 	if files > ceiling.maxFiles {
 		findings = append(findings, fmt.Sprintf("cmd/%s: %d production Go files exceeds ratchet ceiling of %d; move reusable logic under internal/", name, files, ceiling.maxFiles))
+	} else if files < ceiling.maxFiles {
+		findings = append(findings, fmt.Sprintf("cmd/%s: %d production Go files is below ratchet ceiling of %d; lower maxFiles to %d in cmdPackageBaselines", name, files, ceiling.maxFiles, files))
 	}
 	if lines > ceiling.maxLines {
 		findings = append(findings, fmt.Sprintf("cmd/%s: %d production Go lines exceeds ratchet ceiling of %d; move reusable logic under internal/", name, lines, ceiling.maxLines))
+	} else if lines < ceiling.maxLines {
+		findings = append(findings, fmt.Sprintf("cmd/%s: %d production Go lines is below ratchet ceiling of %d; lower maxLines to %d in cmdPackageBaselines", name, lines, ceiling.maxLines, lines))
 	}
 	return findings
 }
@@ -476,6 +499,8 @@ var packageLayeringRules = []layeringRule{
 			repoModulePath + "/cmd/chef-cli",
 			repoModulePath + "/cmd/chef-runner",
 			repoModulePath + "/cmd/chef-bridge",
+			repoModulePath + "/internal/cliapp",
+			repoModulePath + "/internal/runnerapp",
 		},
 		forbidden: []string{
 			repoModulePath + "/internal/redisstore",
@@ -488,6 +513,7 @@ var packageLayeringRules = []layeringRule{
 		name: "cli-binary",
 		roots: []string{
 			repoModulePath + "/cmd/chef-cli",
+			repoModulePath + "/internal/cliapp",
 		},
 		forbidden: []string{
 			repoModulePath + "/internal/observability",
@@ -506,8 +532,11 @@ var packageLayeringRules = []layeringRule{
 		},
 	},
 	{
-		name:  "server-binary",
-		roots: []string{repoModulePath + "/cmd/chef-server"},
+		name: "server-binary",
+		roots: []string{
+			repoModulePath + "/cmd/chef-server",
+			repoModulePath + "/internal/serverapp",
+		},
 		forbidden: []string{
 			repoModulePath + "/internal/runtime",
 			repoModulePath + "/internal/ilbsim",
@@ -532,14 +561,17 @@ func TestPackageLayeringBoundaries(t *testing.T) {
 	}
 
 	cleanGraph := map[string][]string{
-		repoModulePath + "/cmd/chef-cli":             {repoModulePath + "/internal/auth", repoModulePath + "/internal/bootstrap", repoModulePath + "/internal/insight"},
-		repoModulePath + "/cmd/chef-runner":          {repoModulePath + "/internal/auth", repoModulePath + "/internal/runtime"},
+		repoModulePath + "/cmd/chef-cli":             {repoModulePath + "/internal/cliapp"},
+		repoModulePath + "/internal/cliapp":          {repoModulePath + "/internal/auth", repoModulePath + "/internal/bootstrap", repoModulePath + "/internal/insight"},
+		repoModulePath + "/cmd/chef-runner":          {repoModulePath + "/internal/runnerapp"},
+		repoModulePath + "/internal/runnerapp":       {repoModulePath + "/internal/auth", repoModulePath + "/internal/runtime"},
 		repoModulePath + "/cmd/chef-bridge":          {repoModulePath + "/internal/auth"},
 		repoModulePath + "/internal/auth":            {repoModulePath + "/internal/httpapi/problem"},
 		repoModulePath + "/internal/bootstrap":       {},
 		repoModulePath + "/internal/insight":         {repoModulePath + "/internal/redact"},
 		repoModulePath + "/internal/httpapi/control": {repoModulePath + "/internal/httpapi/authz", repoModulePath + "/internal/httpapi/problem", repoModulePath + "/internal/control"},
-		repoModulePath + "/cmd/chef-server":          {repoModulePath + "/internal/httpapi/control", repoModulePath + "/internal/telemetryapi", repoModulePath + "/internal/authstore", repoModulePath + "/internal/storage"},
+		repoModulePath + "/cmd/chef-server":          {repoModulePath + "/internal/serverapp"},
+		repoModulePath + "/internal/serverapp":       {repoModulePath + "/internal/httpapi/control", repoModulePath + "/internal/telemetryapi", repoModulePath + "/internal/authstore", repoModulePath + "/internal/storage"},
 		repoModulePath + "/internal/telemetryapi":    {repoModulePath + "/internal/httpapi/authz", repoModulePath + "/internal/replayschema", repoModulePath + "/internal/redisstore"},
 	}
 	if got := evaluateLayeringBoundaries(cleanGraph, packageLayeringRules); len(got) != 0 {
@@ -547,8 +579,10 @@ func TestPackageLayeringBoundaries(t *testing.T) {
 	}
 
 	brokenGraph := map[string][]string{
-		repoModulePath + "/cmd/chef-cli":             {repoModulePath + "/internal/auth", repoModulePath + "/internal/bootstrap"},
-		repoModulePath + "/cmd/chef-runner":          {repoModulePath + "/internal/auth"},
+		repoModulePath + "/cmd/chef-cli":             {repoModulePath + "/internal/cliapp"},
+		repoModulePath + "/internal/cliapp":          {repoModulePath + "/internal/auth", repoModulePath + "/internal/bootstrap"},
+		repoModulePath + "/cmd/chef-runner":          {repoModulePath + "/internal/runnerapp"},
+		repoModulePath + "/internal/runnerapp":       {repoModulePath + "/internal/auth"},
 		repoModulePath + "/cmd/chef-bridge":          {repoModulePath + "/internal/auth"},
 		repoModulePath + "/internal/auth":            {repoModulePath + "/internal/redisstore", repoModulePath + "/internal/observability"},
 		repoModulePath + "/internal/redisstore":      {"github.com/redis/go-redis/v9"},
@@ -557,18 +591,23 @@ func TestPackageLayeringBoundaries(t *testing.T) {
 		repoModulePath + "/internal/httpapi/control": {repoModulePath + "/internal/runtime"},
 		repoModulePath + "/internal/runtime":         {repoModulePath + "/internal/storage"},
 		repoModulePath + "/internal/storage":         {"github.com/aws/aws-sdk-go-v2/aws/signer/v4"},
-		repoModulePath + "/cmd/chef-server":          {repoModulePath + "/internal/ilbsim"},
+		repoModulePath + "/cmd/chef-server":          {repoModulePath + "/internal/serverapp"},
+		repoModulePath + "/internal/serverapp":       {repoModulePath + "/internal/ilbsim"},
 		repoModulePath + "/internal/telemetryapi":    {repoModulePath + "/internal/httpapi/control", repoModulePath + "/internal/ilbsim"},
 	}
 	violations := evaluateLayeringBoundaries(brokenGraph, packageLayeringRules)
 	for _, wantSubstr := range []string{
 		"edge-binaries: " + repoModulePath + "/cmd/chef-cli -> " + repoModulePath + "/internal/redisstore",
+		"edge-binaries: " + repoModulePath + "/internal/cliapp -> " + repoModulePath + "/internal/redisstore",
+		"edge-binaries: " + repoModulePath + "/internal/runnerapp -> " + repoModulePath + "/internal/redisstore",
 		"edge-binaries: " + repoModulePath + "/cmd/chef-cli -> github.com/redis/go-redis/v9",
 		"cli-binary: " + repoModulePath + "/cmd/chef-cli -> github.com/getsentry/sentry-go",
+		"cli-binary: " + repoModulePath + "/internal/cliapp -> github.com/getsentry/sentry-go",
 		"edge-binaries: " + repoModulePath + "/cmd/chef-cli -> " + repoModulePath + "/internal/bootstrap/valkey",
 		"control-plane: " + repoModulePath + "/internal/httpapi/control -> " + repoModulePath + "/internal/runtime",
 		"control-plane: " + repoModulePath + "/internal/httpapi/control -> github.com/aws/aws-sdk-go-v2/aws/signer/v4",
 		"server-binary: " + repoModulePath + "/cmd/chef-server -> " + repoModulePath + "/internal/ilbsim",
+		"server-binary: " + repoModulePath + "/internal/serverapp -> " + repoModulePath + "/internal/ilbsim",
 		"telemetry-plane: " + repoModulePath + "/internal/telemetryapi -> " + repoModulePath + "/internal/httpapi/control",
 		"telemetry-plane: " + repoModulePath + "/internal/telemetryapi -> " + repoModulePath + "/internal/ilbsim",
 	} {
