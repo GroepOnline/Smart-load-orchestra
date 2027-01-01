@@ -12,8 +12,13 @@ import (
 
 type skipDepPruneKey struct{}
 
-func withSkipDepPrune(ctx context.Context) context.Context { return context.WithValue(ctx, skipDepPruneKey{}, true) }
-func skipDepPruneFromContext(ctx context.Context) bool       { skip, _ := ctx.Value(skipDepPruneKey{}).(bool); return skip }
+func withSkipDepPrune(ctx context.Context) context.Context {
+	return context.WithValue(ctx, skipDepPruneKey{}, true)
+}
+func skipDepPruneFromContext(ctx context.Context) bool {
+	skip, _ := ctx.Value(skipDepPruneKey{}).(bool)
+	return skip
+}
 
 type depEvalState int
 
@@ -245,21 +250,16 @@ func (s *jobGraphService) cancelFailedDependentJob(ctx context.Context, job doma
 }
 
 func (s *jobGraphService) resolveAndAttachJobOutputs(ctx context.Context, job domain.Job, cache map[string]*domain.Job) (domain.Job, bool, error) {
-	if depoutputs.HasInputs(job.DependsOn) {
-		if cache == nil {
-			cache = make(map[string]*domain.Job, len(job.DependsOn))
-		}
-		if err := s.svc.loadJobsIntoCache(ctx, jobDependencyUpstreamIDs(job.DependsOn), cache); err != nil {
-			return job, false, err
-		}
-	}
 	return depoutputs.ResolveAndAttach(ctx, job, cache, depoutputs.AttachOps{
-		LoadJob:     func(ctx context.Context, id string) (domain.Job, error) { j, _, err := s.svc.GetJob(ctx, id); return j, err },
+		Preload: s.svc.loadJobsIntoCache,
+		LoadJob: func(ctx context.Context, id string) (domain.Job, error) {
+			j, _, err := s.svc.GetJob(ctx, id)
+			return j, err
+		},
 		IsNotFound:  func(err error) bool { ce, ok := AsControlError(err); return ok && ce.Code == ErrCodeNotFound },
 		IsRetryable: retryableJobCancellationError,
 		PutJob: func(ctx context.Context, current, next domain.Job) (domain.Job, error) {
-			ifMatch := domain.ETag(current.Revision)
-			u, _, err := s.svc.PutJob(ctx, current.ID, MutateOptions{Precondition: Precondition{IfMatch: &ifMatch}}, next)
+			u, _, err := s.svc.PutJob(ctx, current.ID, MutateOptions{Precondition: Precondition{IfMatch: new(domain.ETag(current.Revision))}}, next)
 			return u, err
 		},
 		CancelJob: func(ctx context.Context, job domain.Job, fail depoutputs.Failure) (domain.Job, error) {

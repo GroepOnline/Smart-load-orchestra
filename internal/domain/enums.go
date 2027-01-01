@@ -50,6 +50,7 @@ const (
 	OutcomeClassFailed          OutcomeClass = "failed"
 	OutcomeClassSkipped         OutcomeClass = "skipped"
 	OutcomeClassCancelled       OutcomeClass = "cancelled"
+	OutcomeClassEvicted         OutcomeClass = "evicted"
 	OutcomeClassSuperseded      OutcomeClass = "superseded"
 	OutcomeClassTimedOut        OutcomeClass = "timed_out"
 	OutcomeClassInfraError      OutcomeClass = "infra_error"
@@ -59,7 +60,8 @@ const (
 func (v OutcomeClass) Valid() bool {
 	return slices.Contains([]OutcomeClass{
 		OutcomeClassPassed, OutcomeClassFailed, OutcomeClassSkipped, OutcomeClassCancelled,
-		OutcomeClassSuperseded, OutcomeClassTimedOut, OutcomeClassInfraError, OutcomeClassMissingEvidence,
+		OutcomeClassEvicted, OutcomeClassSuperseded, OutcomeClassTimedOut, OutcomeClassInfraError,
+		OutcomeClassMissingEvidence,
 	}, v)
 }
 
@@ -69,7 +71,7 @@ func (v OutcomeClass) TerminalAttemptState() AttemptState {
 	switch v {
 	case OutcomeClassPassed:
 		return AttemptSucceeded
-	case OutcomeClassSkipped, OutcomeClassCancelled, OutcomeClassSuperseded:
+	case OutcomeClassSkipped, OutcomeClassCancelled, OutcomeClassEvicted, OutcomeClassSuperseded:
 		return AttemptCancelled
 	default:
 		return AttemptFailed

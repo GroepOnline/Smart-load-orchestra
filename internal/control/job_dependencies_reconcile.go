@@ -47,14 +47,14 @@ func (s *jobGraphService) saveDepsSweepCursor(nextCursor string) {
 }
 
 type depReconcileTick struct {
-	svc                                              *Service
-	limit, pageLimit, processed                      int
-	errors                                           []error
-	jobCache                                         map[string]*domain.Job
+	svc                                                  *Service
+	limit, pageLimit, processed                          int
+	errors                                               []error
+	jobCache                                             map[string]*domain.Job
 	resolvedCandidates, handledUpstreams, frontierQueued map[string]struct{}
-	frontier                                         []string
-	policy                                           domain.PlatformPolicy
-	policyLoaded                                     bool
+	frontier                                             []string
+	policy                                               domain.PlatformPolicy
+	policyLoaded                                         bool
 }
 
 func newDepReconcileTick(s *Service, limit int) *depReconcileTick {

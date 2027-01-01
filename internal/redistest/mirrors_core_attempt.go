@@ -386,7 +386,7 @@ func validateCompleteKeys(keys []string, sysID, aid string) *ReplyError {
 
 var validOutcomeClasses = map[string]string{
 	"passed": "succeeded", "failed": "failed", "timed_out": "failed", "infra_error": "failed",
-	"missing_evidence": "failed", "skipped": "cancelled", "cancelled": "cancelled", "superseded": "cancelled",
+	"missing_evidence": "failed", "skipped": "cancelled", "cancelled": "cancelled", "evicted": "cancelled", "superseded": "cancelled",
 }
 
 func validateCompleteOutcome(outcome, outcomeClass string) *ReplyError {

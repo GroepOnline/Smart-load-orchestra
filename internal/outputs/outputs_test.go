@@ -65,7 +65,7 @@ func TestSanitizeOutputsRedactsSecrets(t *testing.T) {
 	raw := map[string]string{
 		"deployment_url": "https://preview.example.com",
 		"api_token":      "super-secret-value",
-		"note":           "Authorization: Bearer ghp_123456789012345678901234567890123456",
+		"note":           "Authorization: Bearer " + "ghp_" + strings.Repeat("1", 36),
 	}
 	got, err := SanitizeMap(raw)
 	if err != nil {
@@ -77,7 +77,7 @@ func TestSanitizeOutputsRedactsSecrets(t *testing.T) {
 	if got["api_token"] != redact.RedactedValue {
 		t.Fatalf("api_token=%q, want %q", got["api_token"], redact.RedactedValue)
 	}
-	if strings.Contains(got["note"], "ghp_1234567890") {
+	if strings.Contains(got["note"], "ghp_1111") {
 		t.Fatalf("note leaked secret: %q", got["note"])
 	}
 }
@@ -104,5 +104,56 @@ func TestValidateOutputInputsAndResolvedOutputs(t *testing.T) {
 	}
 	if _, err := ValidateResolved(&Resolved{Env: map[string]string{"GITHUB_OUTPUT": "/tmp/x"}}, domain.TriggerEnvPrefix); err == nil {
 		t.Fatal("expected reserved resolved env to be rejected")
+	}
+	if _, err := ValidateResolved(nil, domain.TriggerEnvPrefix); err != nil {
+		t.Fatalf("nil resolved should pass: %v", err)
+	}
+	if _, err := ValidateResolved(&Resolved{Needs: map[string]string{"bad=key": "v"}}, domain.TriggerEnvPrefix); err == nil {
+		t.Fatal("expected invalid resolved needs key to be rejected")
+	}
+	if _, err := ValidateResolved(&Resolved{Env: map[string]string{"OK_ENV": "bad\x00val"}}, domain.TriggerEnvPrefix); err == nil {
+		t.Fatal("expected null byte in resolved env value to be rejected")
+	}
+	if _, err := ValidateInputs([]Input{{Key: "k", Env: "1INVALID"}}, domain.TriggerEnvPrefix); err == nil {
+		t.Fatal("expected invalid env identifier to be rejected")
+	}
+	if _, err := ValidateInputs([]Input{{Key: "k", NeedsJobID: "bad.id"}}, domain.TriggerEnvPrefix); err == nil {
+		t.Fatal("expected invalid needs_job_id to be rejected")
+	}
+	if _, err := ValidateInputs([]Input{{Key: "bad-key"}}, domain.TriggerEnvPrefix); err == nil {
+		t.Fatal("expected non-env key without env/needs_job_id to be rejected")
+	}
+}
+
+func TestEncodeSanitizedJSONAndDecodeJSON(t *testing.T) {
+	empty, err := EncodeSanitizedJSON(nil)
+	if err != nil || empty != "" {
+		t.Fatalf("empty encode got (%q, %v)", empty, err)
+	}
+	if _, err := EncodeSanitizedJSON(map[string]string{"bad=key": "v"}); err == nil {
+		t.Fatal("expected invalid key error")
+	}
+	encoded, err := EncodeSanitizedJSON(map[string]string{
+		"url":       "https://example.com",
+		"api_token": "secret",
+	})
+	if err != nil || encoded == "" {
+		t.Fatalf("EncodeSanitizedJSON: (%q, %v)", encoded, err)
+	}
+	decoded, err := DecodeJSON(encoded)
+	if err != nil {
+		t.Fatalf("DecodeJSON: %v", err)
+	}
+	if decoded["url"] != "https://example.com" || decoded["api_token"] != redact.RedactedValue {
+		t.Fatalf("decoded=%#v", decoded)
+	}
+	if got, err := DecodeJSON(""); err != nil || got != nil {
+		t.Fatalf("empty decode got (%#v, %v)", got, err)
+	}
+	if _, err := DecodeJSON("{not-json"); err == nil {
+		t.Fatal("expected JSON syntax error")
+	}
+	if _, err := DecodeJSON(`{"bad=key":"v"}`); err == nil {
+		t.Fatal("expected validation error on decoded invalid key")
 	}
 }

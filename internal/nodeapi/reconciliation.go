@@ -137,14 +137,13 @@ func copyTerminalAttemptEvidence(canonical *domain.Attempt, att Attempt) {
 	}
 }
 
+var terminalJobEvents = map[domain.AttemptState]domain.JobEvent{
+	domain.AttemptSucceeded: domain.JobSucceed, domain.AttemptFailed: domain.JobFail, domain.AttemptCancelled: domain.JobCancel,
+}
+
 func terminalJobEvent(state domain.AttemptState) (domain.JobEvent, error) {
-	switch state {
-	case domain.AttemptSucceeded:
-		return domain.JobSucceed, nil
-	case domain.AttemptFailed:
-		return domain.JobFail, nil
-	case domain.AttemptCancelled:
-		return domain.JobCancel, nil
+	if ev, ok := terminalJobEvents[state]; ok {
+		return ev, nil
 	}
 	return "", fmt.Errorf("nodeapi: attempt state %q is not terminal", state)
 }
@@ -214,6 +213,9 @@ func (s *reconciliationService) reconcileCanonicalJob(ctx context.Context, att A
 	}
 	if att.State == domain.AttemptCancelled {
 		if handled, err := s.svc.maybeRequeuePreemptedVictim(ctx, job, revision, att); handled || err != nil {
+			return err
+		}
+		if handled, err := s.svc.maybeRequeueDrainEvictedJob(ctx, job, revision, att); handled || err != nil {
 			return err
 		}
 	}
@@ -414,8 +416,9 @@ func nodeJobAdmissionClass(state domain.JobState) string {
 		return "queued"
 	case domain.JobDispatching, domain.JobRunning, domain.JobReconciling:
 		return "active"
+	default:
+		return "none"
 	}
-	return "none"
 }
 
 func (s *reconciliationService) shardFor(key string) int64 {

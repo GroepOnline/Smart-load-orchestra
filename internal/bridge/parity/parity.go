@@ -392,7 +392,7 @@ func validateParityOutcomeMapping(record parityRecord) error {
 		if record.Outcome != "timed_out" {
 			return fmt.Errorf("outcome_class %q requires outcome timed_out", record.OutcomeClass)
 		}
-	case domain.OutcomeClassSkipped, domain.OutcomeClassCancelled, domain.OutcomeClassSuperseded:
+	case domain.OutcomeClassSkipped, domain.OutcomeClassCancelled, domain.OutcomeClassEvicted, domain.OutcomeClassSuperseded:
 		if record.Outcome != "cancelled" {
 			return fmt.Errorf("outcome_class %q requires outcome cancelled", record.OutcomeClass)
 		}

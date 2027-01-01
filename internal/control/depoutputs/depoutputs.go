@@ -114,12 +114,69 @@ func Equal(a, b *domain.ResolvedJobOutputs) bool {
 // AttachOps provides the control-plane callbacks needed to resolve and persist
 // server-attached dependency outputs onto a queued job.
 type AttachOps struct {
+	Preload     func(ctx context.Context, ids []string, cache map[string]*domain.Job) error
 	LoadJob     func(ctx context.Context, id string) (domain.Job, error)
 	IsNotFound  func(err error) bool
 	PutJob      func(ctx context.Context, current, next domain.Job) (domain.Job, error)
 	IsRetryable func(err error) bool
 	CancelJob   func(ctx context.Context, job domain.Job, fail Failure) (domain.Job, error)
 	Exhausted   func(jobID string) error
+}
+
+func loadUpstreamCache(ctx context.Context, job domain.Job, cache map[string]*domain.Job, ops AttachOps) (map[string]*domain.Job, error) {
+	if cache == nil {
+		cache = make(map[string]*domain.Job, len(job.DependsOn))
+	}
+	if ops.Preload != nil {
+		ids := make([]string, len(job.DependsOn))
+		for i, dep := range job.DependsOn {
+			ids[i] = dep.JobID
+		}
+		if err := ops.Preload(ctx, ids, cache); err != nil {
+			return nil, err
+		}
+	}
+	for _, dep := range job.DependsOn {
+		if len(dep.OutputInputs) == 0 {
+			continue
+		}
+		if _, ok := cache[dep.JobID]; ok {
+			continue
+		}
+		upstream, err := ops.LoadJob(ctx, dep.JobID)
+		if err != nil {
+			if ops.IsNotFound(err) {
+				cache[dep.JobID] = nil
+				continue
+			}
+			return nil, err
+		}
+		u := upstream
+		cache[dep.JobID] = &u
+	}
+	return cache, nil
+}
+
+func persistResolvedOutputs(ctx context.Context, job domain.Job, resolved *domain.ResolvedJobOutputs, ops AttachOps) (domain.Job, error) {
+	current := job
+	for attempt := range 3 {
+		if current.State != domain.JobQueued || Equal(current.ResolvedOutputs, resolved) {
+			return current, nil
+		}
+		next := current
+		next.ResolvedOutputs = resolved.Clone()
+		updated, err := ops.PutJob(ctx, current, next)
+		if err == nil {
+			return updated, nil
+		}
+		if !ops.IsRetryable(err) || attempt+1 >= 3 {
+			return domain.Job{}, err
+		}
+		if current, err = ops.LoadJob(ctx, current.ID); err != nil {
+			return domain.Job{}, err
+		}
+	}
+	return domain.Job{}, ops.Exhausted(job.ID)
 }
 
 // ResolveAndAttach resolves upstream outputs for job, cancels job fail-closed
@@ -129,27 +186,11 @@ func ResolveAndAttach(ctx context.Context, job domain.Job, cache map[string]*dom
 	if !HasInputs(job.DependsOn) {
 		return job, false, nil
 	}
-	if cache == nil {
-		cache = make(map[string]*domain.Job, len(job.DependsOn))
+	loaded, err := loadUpstreamCache(ctx, job, cache, ops)
+	if err != nil {
+		return job, false, err
 	}
-	for _, dep := range job.DependsOn {
-		if len(dep.OutputInputs) == 0 {
-			continue
-		}
-		if _, ok := cache[dep.JobID]; !ok {
-			upstream, err := ops.LoadJob(ctx, dep.JobID)
-			if err != nil {
-				if ops.IsNotFound(err) {
-					cache[dep.JobID] = nil
-					continue
-				}
-				return job, false, err
-			}
-			u := upstream
-			cache[dep.JobID] = &u
-		}
-	}
-	resolved, fail := Resolve(job, cache)
+	resolved, fail := Resolve(job, loaded)
 	if fail != nil {
 		cancelled, err := ops.CancelJob(ctx, job, *fail)
 		return cancelled, true, err
@@ -157,23 +198,6 @@ func ResolveAndAttach(ctx context.Context, job domain.Job, cache map[string]*dom
 	if resolved == nil || Equal(job.ResolvedOutputs, resolved) {
 		return job, false, nil
 	}
-	current := job
-	for attempt := range 3 {
-		if current.State != domain.JobQueued || Equal(current.ResolvedOutputs, resolved) {
-			return current, false, nil
-		}
-		next := current
-		next.ResolvedOutputs = resolved.Clone()
-		updated, err := ops.PutJob(ctx, current, next)
-		if err == nil {
-			return updated, false, nil
-		}
-		if !ops.IsRetryable(err) || attempt+1 >= 3 {
-			return domain.Job{}, false, err
-		}
-		if current, err = ops.LoadJob(ctx, current.ID); err != nil {
-			return domain.Job{}, false, err
-		}
-	}
-	return domain.Job{}, false, ops.Exhausted(job.ID)
+	updated, err := persistResolvedOutputs(ctx, job, resolved, ops)
+	return updated, false, err
 }

@@ -113,11 +113,7 @@ func (r *AttemptRunner) flushAndComplete(ctx context.Context, attemptID string, 
 	// has no trustworthy unit evidence and keeps the node API's estimate fallback.
 	completion.MeasuredUsage = measuredWallClockUsage(usageStartedAt, result.processFinishedAt)
 	completion.MeasuredDurationMS = measuredWallClockDurationMS(usageStartedAt, result.processFinishedAt)
-	if result.cancelRequested {
-		completion.OutcomeClass = ptrOutcomeClass(domain.OutcomeClassCancelled)
-	} else if result.timedOut {
-		completion.OutcomeClass = ptrOutcomeClass(domain.OutcomeClassTimedOut)
-	}
+	completion.OutcomeClass = outcomeClassForWaitResult(result)
 	for {
 		if fenceFired(result.fenceEpoch) {
 			return errFlush, errComplete
@@ -154,6 +150,19 @@ func (r *AttemptRunner) flushAndComplete(ctx context.Context, attemptID string, 
 	}
 }
 
+func outcomeClassForWaitResult(result attemptWaitResult) *string {
+	switch {
+	case result.cancelRequested:
+		return ptrOutcomeClass(domain.OutcomeClassCancelled)
+	case result.evictRequested:
+		return ptrOutcomeClass(domain.OutcomeClassEvicted)
+	case result.timedOut:
+		return ptrOutcomeClass(domain.OutcomeClassTimedOut)
+	default:
+		return nil
+	}
+}
+
 // finishError composes the terminal Run error after flushAndComplete: a
 // rejected completion dominates, with a flush failure joined alongside it; a
 // flush failure alone is still reported even when completion succeeded.
@@ -172,6 +181,14 @@ func finishError(errFlush, errComplete error) error {
 }
 
 func (r *AttemptRunner) completeCancellationBeforeStart(ctx context.Context, attemptID string, fenceToken int64, fenceEpoch <-chan struct{}, usageStartedAt time.Time) (int, error) {
+	return completeOutcomeBeforeStart(ctx, r, attemptID, fenceToken, fenceEpoch, usageStartedAt, domain.OutcomeClassCancelled, ":cancel", "cancellation")
+}
+
+func completeEvictionBeforeStart(ctx context.Context, r *AttemptRunner, attemptID string, fenceToken int64, fenceEpoch <-chan struct{}, usageStartedAt time.Time) (int, error) {
+	return completeOutcomeBeforeStart(ctx, r, attemptID, fenceToken, fenceEpoch, usageStartedAt, domain.OutcomeClassEvicted, ":evict", "eviction")
+}
+
+func completeOutcomeBeforeStart(ctx context.Context, r *AttemptRunner, attemptID string, fenceToken int64, fenceEpoch <-chan struct{}, usageStartedAt time.Time, class domain.OutcomeClass, suffix, label string) (int, error) {
 	if fenceFired(fenceEpoch) {
 		return 125, nil
 	}
@@ -184,11 +201,11 @@ func (r *AttemptRunner) completeCancellationBeforeStart(ctx context.Context, att
 	}
 	logStats := r.logbuf.Stats()
 	logComplete := logStats.DroppedBytes == 0 && logStats.DroppedChunks == 0
-	completion := Completion{ExitCode: 125, CompletionID: attemptID + ":cancel", MeasuredUsage: measuredUsage, MeasuredDurationMS: measuredDurationMS, LogComplete: new(logComplete), OutcomeClass: ptrOutcomeClass(domain.OutcomeClassCancelled)}
+	completion := Completion{ExitCode: 125, CompletionID: attemptID + suffix, MeasuredUsage: measuredUsage, MeasuredDurationMS: measuredDurationMS, LogComplete: new(logComplete), OutcomeClass: ptrOutcomeClass(class)}
 	if fenced, errComplete := r.completeBeforeStartWithRetry(ctx, attemptID, fenceToken, fenceEpoch, completion); fenced {
 		return 125, nil
 	} else if errComplete != nil {
-		return 125, fmt.Errorf("runtime: complete cancellation: %w", errComplete)
+		return 125, fmt.Errorf("runtime: complete %s: %w", label, errComplete)
 	}
 	return 125, nil
 }
@@ -224,7 +241,7 @@ func (r *AttemptRunner) completeStartFailure(ctx context.Context, attemptID stri
 func (r *AttemptRunner) completeCommandResult(ctx context.Context, attemptID string, fenceToken int64, result attemptWaitResult, executorDigest *string, usageStartedAt time.Time) (int, bool, error) {
 	finalCtx, finalCancel := contextUntilFence(ctx, result.fenceEpoch)
 	defer finalCancel()
-	exitCode := commandExitCode(result.waitErr, result.cancelRequested, result.timedOut)
+	exitCode := commandExitCode(result.waitErr, result.cancelRequested || result.evictRequested, result.timedOut)
 	if (result.artifactFailed || result.outputFailed) && exitCode == 0 {
 		exitCode = 1
 	}

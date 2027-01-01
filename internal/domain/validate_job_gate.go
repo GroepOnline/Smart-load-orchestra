@@ -8,10 +8,10 @@ import (
 )
 
 const (
-	maxOutputKeys  = 64
-	maxOutputKeyB  = 128
-	maxOutputValB  = 8 * 1024
-	maxOutputTotB  = 64 * 1024
+	maxOutputKeys = 64
+	maxOutputKeyB = 128
+	maxOutputValB = 8 * 1024
+	maxOutputTotB = 64 * 1024
 )
 
 // JobMatrixConfig groups optional matrix strategy fields on Job.
@@ -47,19 +47,19 @@ func validOutputKey(k string) bool {
 	return k != "" && len(k) <= maxOutputKeyB && utf8.ValidString(k) && !strings.ContainsAny(k, "=\r\n\x00 \t")
 }
 
+var forbiddenOutputEnv = map[string]bool{"PATH": true, "CI": true, "GIT_TERMINAL_PROMPT": true, "CHEF_OUTPUT": true, "PWD": true, "OLDPWD": true, "SHLVL": true, "_": true, "HOME": true, "TMPDIR": true, "TEMP": true, "TMP": true, "GOPATH": true, "GOMODCACHE": true, "CARGO_HOME": true, "RUSTUP_HOME": true}
+
 func validOutputEnv(name string) bool {
 	if name == "" || len(name) > maxOutputKeyB {
 		return false
 	}
 	for i, r := range name {
-		if !(r == '_' || (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || (i > 0 && r >= '0' && r <= '9')) {
+		if c := r | 0x20; r != '_' && (c < 'a' || c > 'z') && (i == 0 || r < '0' || r > '9') {
 			return false
 		}
 	}
 	u := strings.ToUpper(name)
-	return !(u == "PATH" || u == "CI" || u == "GIT_TERMINAL_PROMPT" || u == "CHEF_OUTPUT" || u == "PWD" || u == "OLDPWD" || u == "SHLVL" || u == "_" ||
-		u == "HOME" || u == "TMPDIR" || u == "TEMP" || u == "TMP" || u == "GOPATH" || u == "GOMODCACHE" || u == "CARGO_HOME" || u == "RUSTUP_HOME" ||
-		strings.Contains(u, "CACHE") || strings.HasPrefix(u, "GITHUB_") || strings.HasPrefix(u, "RUNNER_") || strings.HasPrefix(u, TriggerEnvPrefix))
+	return !forbiddenOutputEnv[u] && !strings.Contains(u, "CACHE") && !strings.HasPrefix(u, "GITHUB_") && !strings.HasPrefix(u, "RUNNER_") && !strings.HasPrefix(u, TriggerEnvPrefix)
 }
 
 func validateOutputsKV(kind EntityKind, field string, m map[string]string, checkEnv bool) error {

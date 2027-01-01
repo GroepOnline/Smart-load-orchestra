@@ -23,6 +23,7 @@ type attemptWaitResult struct {
 	waitErr           error
 	cancelledByFence  bool
 	cancelRequested   bool
+	evictRequested    bool
 	timedOut          bool
 	logOffset         int64
 	processFinishedAt time.Time
@@ -202,6 +203,12 @@ func (r *AttemptRunner) waitForSupervisedCommand(ctx context.Context, cancel con
 		out.processFinishedAt = result.processFinishedAt
 	case <-supervisor.CancelRequestedChan():
 		out.cancelRequested = true
+		cancel()
+		result := <-done
+		out.waitErr = result.err
+		out.processFinishedAt = result.processFinishedAt
+	case <-supervisor.EvictRequestedChan():
+		out.evictRequested = true
 		cancel()
 		result := <-done
 		out.waitErr = result.err

@@ -80,11 +80,11 @@ func portableWorkflowEnvName(name string) bool {
 	return true
 }
 
+var forbiddenWorkflowEnv = map[string]bool{"PATH": true, "CI": true, "GIT_TERMINAL_PROMPT": true, "CHEF_OUTPUT": true, "PWD": true, "OLDPWD": true, "SHLVL": true, "_": true, "HOME": true, "TMPDIR": true, "TEMP": true, "TMP": true, "GOPATH": true, "GOMODCACHE": true, "CARGO_HOME": true, "RUSTUP_HOME": true}
+
 func forbiddenPortableWorkflowEnvName(name string) bool {
 	u := strings.ToUpper(name)
-	return u == "PATH" || u == "CI" || u == "GIT_TERMINAL_PROMPT" || u == "CHEF_OUTPUT" || strings.HasPrefix(u, "GITHUB_") || strings.HasPrefix(u, "RUNNER_") ||
-		u == "PWD" || u == "OLDPWD" || u == "SHLVL" || u == "_" ||
-		u == "HOME" || u == "TMPDIR" || u == "TEMP" || u == "TMP" || strings.Contains(u, "CACHE") || u == "GOPATH" || u == "GOMODCACHE" || u == "CARGO_HOME" || u == "RUSTUP_HOME"
+	return forbiddenWorkflowEnv[u] || strings.HasPrefix(u, "GITHUB_") || strings.HasPrefix(u, "RUNNER_") || strings.Contains(u, "CACHE")
 }
 
 func mergePortableWorkflowEnv(base, overlay map[string]string) map[string]string {

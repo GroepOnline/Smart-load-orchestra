@@ -44,6 +44,7 @@ func (e AttemptHandoffMode) Valid() bool {
 // Defines values for AttemptOutcomeClass.
 const (
 	AttemptOutcomeClassCancelled       AttemptOutcomeClass = "cancelled"
+	AttemptOutcomeClassEvicted         AttemptOutcomeClass = "evicted"
 	AttemptOutcomeClassFailed          AttemptOutcomeClass = "failed"
 	AttemptOutcomeClassInfraError      AttemptOutcomeClass = "infra_error"
 	AttemptOutcomeClassMissingEvidence AttemptOutcomeClass = "missing_evidence"
@@ -57,6 +58,8 @@ const (
 func (e AttemptOutcomeClass) Valid() bool {
 	switch e {
 	case AttemptOutcomeClassCancelled:
+		return true
+	case AttemptOutcomeClassEvicted:
 		return true
 	case AttemptOutcomeClassFailed:
 		return true
@@ -401,6 +404,7 @@ func (e AttemptJobToolchainBindingsToolchain) Valid() bool {
 // Defines values for CompletionOutcomeClass.
 const (
 	CompletionOutcomeClassCancelled       CompletionOutcomeClass = "cancelled"
+	CompletionOutcomeClassEvicted         CompletionOutcomeClass = "evicted"
 	CompletionOutcomeClassFailed          CompletionOutcomeClass = "failed"
 	CompletionOutcomeClassInfraError      CompletionOutcomeClass = "infra_error"
 	CompletionOutcomeClassMissingEvidence CompletionOutcomeClass = "missing_evidence"
@@ -414,6 +418,8 @@ const (
 func (e CompletionOutcomeClass) Valid() bool {
 	switch e {
 	case CompletionOutcomeClassCancelled:
+		return true
+	case CompletionOutcomeClassEvicted:
 		return true
 	case CompletionOutcomeClassFailed:
 		return true
