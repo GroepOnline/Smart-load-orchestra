@@ -25,14 +25,17 @@ const (
 var trackedGoRoots = []string{"cmd", "internal", "tools", "tests"}
 
 type baselineFile struct {
-	DefaultMaxLines int                     `json:"default_max_lines,omitempty"`
-	MaxFuncLines    int                     `json:"max_func_lines,omitempty"`
-	MaxStructFields int                     `json:"max_struct_fields,omitempty"`
-	MaxStructSync   int                     `json:"max_struct_sync,omitempty"`
-	MaxTypeMethods  int                     `json:"max_type_methods,omitempty"`
-	Files           map[string]int          `json:"files"`
-	Functions       map[string]int          `json:"functions,omitempty"`
-	Structs         map[string]structBudget `json:"structs,omitempty"`
+	DefaultMaxLines     int                              `json:"default_max_lines,omitempty"`
+	MaxFuncLines        int                              `json:"max_func_lines,omitempty"`
+	MaxStructFields     int                              `json:"max_struct_fields,omitempty"`
+	MaxStructSync       int                              `json:"max_struct_sync,omitempty"`
+	MaxTypeMethods      int                              `json:"max_type_methods,omitempty"`
+	MaxInternalPkgFiles int                              `json:"max_internal_pkg_files,omitempty"`
+	MaxInternalPkgLines int                              `json:"max_internal_pkg_lines,omitempty"`
+	Files               map[string]int                   `json:"files"`
+	Functions           map[string]int                   `json:"functions,omitempty"`
+	Structs             map[string]structBudget          `json:"structs,omitempty"`
+	InternalPackages    map[string]internalPackageBudget `json:"internal_packages,omitempty"`
 }
 
 func isUnderTrackedGoRoot(p string) bool {
@@ -130,6 +133,11 @@ func loadBaselineFile(path string) (baselineFile, error) {
 	if parsed.Structs == nil {
 		parsed.Structs = map[string]structBudget{}
 	}
+	normalizedPkgs := make(map[string]internalPackageBudget, len(parsed.InternalPackages))
+	for pkg, budget := range parsed.InternalPackages {
+		normalizedPkgs[filepath.ToSlash(strings.TrimPrefix(pkg, "./"))] = budget
+	}
+	parsed.InternalPackages = normalizedPkgs
 	return parsed, nil
 }
 
@@ -272,16 +280,18 @@ func countByKind(names []string) fileKindCounts {
 	return c
 }
 
-func validateAll(out io.Writer, counts map[string]int, astScanned astScanResult, b baselineFile, maxLines int) error {
+func validateAll(out io.Writer, counts map[string]int, astScanned astScanResult, internalPkgs map[string]internalPackageBudget, b baselineFile, maxLines int) error {
 	names, violations := collectFileViolations(counts, b.Files, maxLines)
 	violations = append(violations, validateASTBudgets(astScanned, b)...)
+	violations = append(violations, validateInternalPackageBudgets(internalPkgs, b)...)
 	if len(violations) > 0 {
 		return writeViolations(out, violations, "budget")
 	}
 	kinds := countByKind(names)
-	_, err := fmt.Fprintf(out, "OK: %d tracked files (%d Go, %d shell, %d Lua, %d TS) within %d-line budget (%d ratcheted); %d funcs (%d ratcheted), %d types (%d ratcheted)\n",
+	_, err := fmt.Fprintf(out, "OK: %d tracked files (%d Go, %d shell, %d Lua, %d TS) within %d-line budget (%d ratcheted); %d funcs (%d ratcheted), %d types (%d ratcheted), %d internal pkgs (%d ratcheted)\n",
 		len(counts), kinds.goCount, kinds.shCount, kinds.luaCount, kinds.tsCount, maxLines, len(b.Files),
-		len(astScanned.Funcs), len(b.Functions), len(astScanned.Structs), len(b.Structs))
+		len(astScanned.Funcs), len(b.Functions), len(astScanned.Structs), len(b.Structs),
+		len(internalPkgs), len(b.InternalPackages))
 	return err
 }
 
@@ -340,7 +350,11 @@ func run(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	prodErr := validateAll(out, prodCounts, astScanned, baseline, *maxLines)
+	internalPkgs, err := scanInternalPackages(*root, prodFiles)
+	if err != nil {
+		return err
+	}
+	prodErr := validateAll(out, prodCounts, astScanned, internalPkgs, baseline, *maxLines)
 	testErr := validateTests(out, testCounts, testBaseline.Files, *testMaxLines)
 	if prodErr != nil {
 		return prodErr

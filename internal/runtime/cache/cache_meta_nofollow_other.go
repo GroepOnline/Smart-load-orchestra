@@ -1,6 +1,6 @@
 //go:build !unix
 
-package runtime
+package cache
 
 // Class A non-Unix fallback open flag where O_NOFOLLOW is unavailable; regular
 // file verification via os.Root.Lstat and os.SameFile still enforces no-follow.

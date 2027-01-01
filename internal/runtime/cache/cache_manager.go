@@ -1,4 +1,4 @@
-package runtime
+package cache
 
 import (
 	"cmp"
@@ -31,6 +31,7 @@ type LocalCacheConfig struct {
 	DefaultQuotaBytes int64
 	TierQuotaBytes    map[string]int64
 	Clock             domain.Clock
+	RemoveDirFn       func(string) error
 }
 
 // LocalCacheManager manages persistent host-local GOCACHE, GOMODCACHE, and
@@ -107,6 +108,7 @@ func NewLocalCacheManager(cfg LocalCacheConfig) (*LocalCacheManager, error) {
 		defaultQuota: cfg.DefaultQuotaBytes,
 		tierQuotas:   quotas,
 		clock:        cfg.Clock,
+		removeDirFn:  cfg.RemoveDirFn,
 		inUse:        make(map[string]int),
 		leased:       make(map[string]bool),
 	}, nil
@@ -355,7 +357,7 @@ func (m *LocalCacheManager) removePartitionDir(path string) error {
 	if m.removeDirFn != nil {
 		return m.removeDirFn(path)
 	}
-	return removeAllWritable(path)
+	return os.RemoveAll(path)
 }
 
 func (m *LocalCacheManager) stageEviction(part cachePartitionEntry) (string, bool, error) {

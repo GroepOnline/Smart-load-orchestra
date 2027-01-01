@@ -1,4 +1,4 @@
-package control
+package triggers
 
 import (
 	"context"
@@ -17,6 +17,12 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/streamworker"
 )
+
+type testClock struct {
+	now time.Time
+}
+
+func (c *testClock) Now() time.Time { return c.now }
 
 type fakeTriggerStreamStore struct {
 	redisstore.SlotClientProvider
