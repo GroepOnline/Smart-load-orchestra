@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/bridge/policy"
-	wfoutputs "github.com/GroepOnline/Smart-load-orchestra/internal/bridge/workflow/outputs"
 	"math"
 	"strconv"
 	"strings"
@@ -14,6 +12,9 @@ import (
 	"go.yaml.in/yaml/v3"
 	"golang.org/x/mod/modfile"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/bridge/policy"
+	wfoutputs "github.com/GroepOnline/Smart-load-orchestra/internal/bridge/workflow/outputs"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/bridge/workflow/services"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
@@ -29,14 +30,8 @@ var (
 	ErrRepositoryIdentityResolverMissing = errors.New("immutable repository identity resolver is missing")
 )
 
-// validateDirectWorkflowCommandBinding binds the selector command and all
-// portable run steps to the exact workflow file content at the admitted
-// immutable execution commit (the push head or verified pull_request merge
-// commit). It deliberately supports only the portable subset Smart can
-// execute exactly: pinned checkout materialization plus ordered, isolated
-// shell run steps. Unsupported workflow semantics fail closed instead of being
-// approximated.
-func ValidateDirectWorkflowCommandBinding(ctx context.Context, resolver policy.CommitTreeResolver, event policy.DirectTriggerEvent, trigger *policy.DirectTrigger, workflow *WorkflowClassificationWorkflow) (*PortableWorkflowExecutionBinding, error) {
+// ValidateDirectWorkflowCommandBinding binds selector command and portable run steps.
+func ValidateDirectWorkflowCommandBinding(ctx context.Context, resolver policy.CommitTreeResolver, event policy.DirectTriggerEvent, trigger *policy.DirectTrigger, workflow *WorkflowClassificationWorkflow, approvedServices ...map[string]domain.ServiceTemplate) (*PortableWorkflowExecutionBinding, error) {
 	if resolver == nil {
 		return nil, policy.ErrTreeResolverMissing
 	}
@@ -64,21 +59,20 @@ func ValidateDirectWorkflowCommandBinding(ctx context.Context, resolver policy.C
 	if err := ValidateDirectWorkflowJobIf(root, trigger.JobID, event); err != nil {
 		return nil, err
 	}
-	fileResolver := func(path string) ([]byte, string, error) {
+	approved := map[string]domain.ServiceTemplate(nil)
+	if len(approvedServices) > 0 {
+		approved = approvedServices[0]
+	}
+	binding, err := derivePortableWorkflowExecutionBindingWithServices(content, blobSHA, trigger.JobID, trigger.Command, func(path string) ([]byte, string, error) {
 		return resolver.GetFileContent(ctx, owner, repo, path, event.ExecutionHeadSHA())
-	}
-	binding, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(content, blobSHA, trigger.JobID, trigger.Command, fileResolver, PortableWorkflowSecondaryResolverForGitHub(ctx, resolver))
+	}, PortableWorkflowSecondaryResolverForGitHub(ctx, resolver), approved)
 	if err != nil {
 		return nil, err
-	}
-	if err := validateDirectWorkflowEventFilters(ctx, resolver, event, root, workflow); err != nil {
+	} else if err := validateDirectWorkflowEventFilters(ctx, resolver, event, root, workflow); err != nil {
+		return nil, err
+	} else if binding.Concurrency, err = evaluatePortableWorkflowConcurrency(root, trigger.WorkflowPath, event); err != nil {
 		return nil, err
 	}
-	concurrency, err := evaluatePortableWorkflowConcurrency(root, trigger.WorkflowPath, event)
-	if err != nil {
-		return nil, err
-	}
-	binding.Concurrency = concurrency
 	return binding, nil
 }
 
@@ -91,6 +85,7 @@ type PortableWorkflowExecutionBinding struct {
 	Concurrency             *domain.ImpactWorkflowConcurrency
 	Strategy                *PortableWorkflowStrategy
 	Needs                   []string
+	ServiceRefs             []string
 	Outputs                 map[string]string
 	OutputInputsByNeed      map[string][]domain.OutputInput
 	ArtifactPaths           []string
@@ -126,15 +121,18 @@ func PortableWorkflowSecondaryResolverForGitHub(ctx context.Context, resolver po
 
 type portableWorkflowFileResolver func(path string) ([]byte, string, error)
 
-// BuildWorkflowDependsOn translates workflow job needs and extracted output
-// bindings into canonical domain.JobDependency entries.
+// BuildWorkflowDependsOn translates workflow job needs and output bindings.
 var BuildWorkflowDependsOn = wfoutputs.BuildDependsOn
 
-func derivePortableWorkflowExecutionBindingWithSecondaryResolver(content []byte, blobSHA, jobID, command string, fileResolver portableWorkflowFileResolver, secondaryResolver PortableWorkflowSecondaryResolver) (*PortableWorkflowExecutionBinding, error) {
+func derivePortableWorkflowExecutionBindingWithServices(content []byte, blobSHA, jobID, command string, fileResolver portableWorkflowFileResolver, secondaryResolver PortableWorkflowSecondaryResolver, approvedServices map[string]domain.ServiceTemplate) (*PortableWorkflowExecutionBinding, error) {
 	if err := validateWorkflowBindingInputs(content, blobSHA, command); err != nil {
 		return nil, err
 	}
-	_, steps, inheritedEnv, timeoutSec, strategy, needs, jobOutputs, jobOutputInputs, err := parsePortableWorkflowJob(content, jobID)
+	root, steps, inheritedEnv, timeoutSec, strategy, needs, jobOutputs, jobOutputInputs, err := parsePortableWorkflowJob(content, jobID)
+	if err != nil {
+		return nil, err
+	}
+	serviceRefs, err := services.ParseJobServices(root, jobID, approvedServices)
 	if err != nil {
 		return nil, err
 	}
@@ -146,7 +144,7 @@ func derivePortableWorkflowExecutionBindingWithSecondaryResolver(content []byte,
 	return &PortableWorkflowExecutionBinding{
 		Command: PortableWorkflowShellSequence(derivation.scripts), ExecutionTimeoutSec: timeoutSec,
 		ToolchainRequirements: derivation.requirements, CheckoutFetchDepth: derivation.checkoutFetchDepth,
-		SecondaryCheckouts: derivation.secondaryCheckouts, Strategy: strategy, Needs: needs,
+		SecondaryCheckouts: derivation.secondaryCheckouts, Strategy: strategy, Needs: needs, ServiceRefs: serviceRefs,
 		Outputs: jobOutputs, OutputInputsByNeed: outputInputsByNeed,
 		ArtifactPaths: derivation.artifactPaths, ArtifactUploads: derivation.artifactUploads,
 		ArtifactInputs: derivation.artifactInputs, ArtifactDownloads: derivation.artifactDownloads,

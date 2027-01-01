@@ -3,23 +3,27 @@
 package runtime
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime/mobypod"
 	"github.com/containerd/errdefs"
+	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 )
 
 // Class A Moby container label keys identifying chef-runner attempt containers and owner metadata.
 // source: https://docs.docker.com/engine/manage-resources/labels/
-// checked: 2026-12-31
+// checked: 2027-01-01
 const (
 	mobyLabelAttemptID     = "chefgroep.attempt_id"
 	mobyLabelIsolation     = "chefgroep.isolation"
@@ -119,19 +123,27 @@ func (d *MobyRootlessDriver) SweepOrphanContainers(ctx context.Context) (Boundar
 		return report, report.Err
 	}
 
-	var errs []error
+	var deadOrphans []container.Summary
 	for _, ctr := range res.Items {
-		if err := ctx.Err(); err != nil {
-			report.Failed++
-			errs = append(errs, fmt.Errorf("runtime: sweep orphan moby containers aborted: %w", err))
-			break
-		}
 		if !isMobyAttemptContainer(ctr.Labels) {
 			continue
 		}
 		if !d.isOrphanContainerOwnerDead(ctr.Labels) {
 			report.Skipped++
 			continue
+		}
+		deadOrphans = append(deadOrphans, ctr)
+	}
+	slices.SortStableFunc(deadOrphans, func(a, b container.Summary) int {
+		return cmp.Compare(mobypod.RoleRemovalRank(a.Labels[mobypod.LabelPodRole]), mobypod.RoleRemovalRank(b.Labels[mobypod.LabelPodRole]))
+	})
+
+	var errs []error
+	for _, ctr := range deadOrphans {
+		if err := ctx.Err(); err != nil {
+			report.Failed++
+			errs = append(errs, fmt.Errorf("runtime: sweep orphan moby containers aborted: %w", err))
+			break
 		}
 		_, rmErr := d.api.ContainerRemove(ctx, ctr.ID, client.ContainerRemoveOptions{
 			Force:         true,
