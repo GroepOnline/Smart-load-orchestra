@@ -109,3 +109,74 @@ func TestValidateSecretFileNameRejectsLockFile(t *testing.T) {
 		t.Fatal("expected pending lock file name to be rejected")
 	}
 }
+
+func TestAcquireDirLockDoesNotOverwriteExistingLiveLock(t *testing.T) {
+	dir := t.TempDir()
+	first, err := acquireDirLock(dir, secretLockFileName)
+	if err != nil {
+		t.Fatalf("first acquireDirLock: %v", err)
+	}
+	defer func() { _ = first.Close() }()
+
+	second, err := acquireDirLock(dir, secretLockFileName)
+	if err == nil {
+		_ = second.Close()
+		t.Fatal("expected second acquireDirLock on already-locked directory to fail")
+	}
+	if !errors.Is(err, os.ErrExist) {
+		t.Fatalf("expected os.ErrExist, got %v", err)
+	}
+	// Pending file must be cleaned up on failure.
+	if _, statErr := os.Stat(filepath.Join(dir, secretLockFileName+".pending")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("expected pending lock file cleaned up after conflict, stat err=%v", statErr)
+	}
+	// First lock must remain held so orphan sweeper still skips the directory.
+	if orphanLock, ok := tryLockOrphanDir(dir, secretLockFileName); ok {
+		_ = orphanLock.Close()
+		t.Fatal("expected original lock holder to remain locked after failed second acquire")
+	}
+}
+
+func TestAcquireDirLockRecoversFromStalePendingAndSweepReapsStalePending(t *testing.T) {
+	// 1. Stale unlocked .pending file must not block subsequent acquireDirLock.
+	dir := t.TempDir()
+	pendingPath := filepath.Join(dir, secretLockFileName+".pending")
+	if err := os.WriteFile(pendingPath, []byte("pid=99999\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := acquireDirLock(dir, secretLockFileName)
+	if err != nil {
+		t.Fatalf("acquireDirLock should recover from stale .pending: %v", err)
+	}
+	defer func() { _ = lock.Close() }()
+	if _, statErr := os.Stat(filepath.Join(dir, secretLockFileName)); statErr != nil {
+		t.Fatalf("expected lock file published after stale .pending recovery: %v", statErr)
+	}
+
+	// 2. Orphan secret dir with only a stale unlocked .pending file is reaped by SweepOrphanSecretDirs.
+	tmpfsRoot := filepath.Join(t.TempDir(), "shm")
+	if err := os.MkdirAll(tmpfsRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stalePendingDir, err := os.MkdirTemp(tmpfsRoot, secretDirPrefix+"stale-pending-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stalePendingDir, secretLockFileName+".pending"), []byte("pid=99999\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stalePendingDir, "token.txt"), []byte("secret-value"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	report, err := SweepOrphanSecretDirs(tmpfsRoot)
+	if err != nil {
+		t.Fatalf("SweepOrphanSecretDirs: %v", err)
+	}
+	if report.Reaped != 1 || report.Failed != 0 {
+		t.Fatalf("got report=%+v, want Reaped=1 Failed=0", report)
+	}
+	if _, statErr := os.Stat(stalePendingDir); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("expected stale-pending orphan dir removed, stat err=%v", statErr)
+	}
+}

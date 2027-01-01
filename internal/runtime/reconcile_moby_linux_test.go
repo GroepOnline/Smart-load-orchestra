@@ -161,7 +161,13 @@ func TestMobyBuildContainerCreateOptionsIncludesOwnershipLabels(t *testing.T) {
 		Host:      "unix:///run/user/1000/docker.sock",
 		SystemID:  "sys_node_42",
 		runnerPID: 7777,
-		api:       newReconcileFakeMobyAPI(),
+		pidStartID: func(pid int) (string, bool) {
+			if pid == 7777 {
+				return "boot-uuid-1:98765", true
+			}
+			return "", false
+		},
+		api: newReconcileFakeMobyAPI(),
 	})
 	if err != nil {
 		t.Fatalf("NewMobyRootlessDriver: %v", err)
@@ -183,5 +189,105 @@ func TestMobyBuildContainerCreateOptionsIncludesOwnershipLabels(t *testing.T) {
 	}
 	if labels[mobyLabelRunnerPID] != strconv.Itoa(7777) {
 		t.Fatalf("runner_pid label=%q, want 7777", labels[mobyLabelRunnerPID])
+	}
+	if labels[mobyLabelRunnerStartID] != "boot-uuid-1:98765" {
+		t.Fatalf("runner_start_id label=%q, want boot-uuid-1:98765", labels[mobyLabelRunnerStartID])
+	}
+}
+
+func TestMobySweepOrphanContainersSkipsOtherSystemWhenDriverSystemIDEmpty(t *testing.T) {
+	api := newReconcileFakeMobyAPI()
+	api.containers = []container.Summary{
+		{
+			ID: "ctr_other_sys_dead_pid",
+			Labels: map[string]string{
+				mobyLabelIsolation: string(domain.AdapterMobyRootless),
+				mobyLabelAttemptID: "att_other",
+				mobyLabelSystemID:  "sys_other_node",
+				mobyLabelRunnerPID: "41099",
+			},
+		},
+	}
+	drv, err := NewMobyRootlessDriver(MobyRootlessConfig{
+		Host:     "unix:///run/user/1000/docker.sock",
+		SystemID: "",
+		api:      api,
+		pidAlive: func(int) bool { return false },
+	})
+	if err != nil {
+		t.Fatalf("NewMobyRootlessDriver: %v", err)
+	}
+
+	report, err := drv.SweepOrphanContainers(context.Background())
+	if err != nil {
+		t.Fatalf("SweepOrphanContainers unexpected error: %v", err)
+	}
+	if report.Reaped != 0 || report.Skipped != 1 || len(api.removed) != 0 {
+		t.Fatalf("expected other-system container skipped when driver systemID is empty, got report=%+v removed=%v", report, api.removed)
+	}
+}
+
+func TestMobySweepOrphanContainersReapsReusedPIDWithMismatchedStartID(t *testing.T) {
+	api := newReconcileFakeMobyAPI()
+	api.containers = []container.Summary{
+		{
+			ID: "ctr_reused_pid",
+			Labels: map[string]string{
+				mobyLabelIsolation:     string(domain.AdapterMobyRootless),
+				mobyLabelAttemptID:     "att_reused",
+				mobyLabelSystemID:      "sys_runner_a",
+				mobyLabelRunnerPID:     "50001",
+				mobyLabelRunnerStartID: "boot-old:1111",
+			},
+		},
+		{
+			ID: "ctr_live_matching_start",
+			Labels: map[string]string{
+				mobyLabelIsolation:     string(domain.AdapterMobyRootless),
+				mobyLabelAttemptID:     "att_live_match",
+				mobyLabelSystemID:      "sys_runner_a",
+				mobyLabelRunnerPID:     "50002",
+				mobyLabelRunnerStartID: "boot-new:2222",
+			},
+		},
+	}
+	drv, err := NewMobyRootlessDriver(MobyRootlessConfig{
+		Host:     "unix:///run/user/1000/docker.sock",
+		SystemID: "sys_runner_a",
+		api:      api,
+		pidAlive: func(int) bool { return true },
+		pidStartID: func(pid int) (string, bool) {
+			switch pid {
+			case 50001:
+				return "boot-new:9999", true
+			case 50002:
+				return "boot-new:2222", true
+			default:
+				return "", false
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewMobyRootlessDriver: %v", err)
+	}
+
+	report, err := drv.SweepOrphanContainers(context.Background())
+	if err != nil {
+		t.Fatalf("SweepOrphanContainers unexpected error: %v", err)
+	}
+	if report.Reaped != 1 || report.Skipped != 1 || !slices.Equal(api.removed, []string{"ctr_reused_pid"}) {
+		t.Fatalf("got report=%+v removed=%v, want Reaped=1 Skipped=1 removed=[ctr_reused_pid]", report, api.removed)
+	}
+
+	// Verify /proc/<pid>/stat parser handles spaces and nested parens in comm.
+	statLine := "42 (chef (runner) v1) S 1 42 42 0 -1 4194304 10 0 0 0 1 2 0 0 20 0 4 0 123456789 100 20"
+	if got, ok := parseProcStatStartTime(statLine); !ok || got != "123456789" {
+		t.Fatalf("parseProcStatStartTime=%q ok=%v, want 123456789 true", got, ok)
+	}
+	if _, ok := parseProcStatStartTime("malformed"); ok {
+		t.Fatal("expected malformed stat line to fail")
+	}
+	if id, ok := readProcessStartID(1); !ok && id != "" {
+		t.Fatalf("unexpected non-empty id %q when ok=false", id)
 	}
 }

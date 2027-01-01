@@ -51,10 +51,14 @@ func (d *MobyRootlessDriver) buildContainerCreateOptions(req SandboxRequest, ima
 	if netIsolated {
 		hostCfg.NetworkMode = "none"
 	}
+	ownerPID := d.ownerPID()
 	labels := map[string]string{
 		mobyLabelAttemptID: req.AttemptID,
 		mobyLabelIsolation: string(domain.AdapterMobyRootless),
-		mobyLabelRunnerPID: strconv.Itoa(d.ownerPID()),
+		mobyLabelRunnerPID: strconv.Itoa(ownerPID),
+	}
+	if startID, ok := d.processStartID(ownerPID); ok && startID != "" {
+		labels[mobyLabelRunnerStartID] = startID
 	}
 	if d.systemID != "" {
 		labels[mobyLabelSystemID] = d.systemID

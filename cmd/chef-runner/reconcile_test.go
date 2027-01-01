@@ -186,6 +186,43 @@ func TestCLIModeStartupReconcileRunsBeforeAttemptDiscoveryAndClaim(t *testing.T)
 	}
 }
 
+func TestJobImpactPrepareFromAttemptCLIPreservesNetworkIsolationAndHiddenPaths(t *testing.T) {
+	wsRoot := filepath.Join(t.TempDir(), "ws")
+	tokenFile := filepath.Join(t.TempDir(), "runner.token")
+	if err := os.WriteFile(tokenFile, []byte("tok\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	in := attemptCLIInput{
+		tokenFile: tokenFile,
+		derivation: derivationCLIInput{
+			enabled:                true,
+			workspaceRoot:          wsRoot,
+			gitBaseURL:             "https://example.invalid/repos",
+			execEnvAllow:           "PATH",
+			repoMaterializeMS:      10000,
+			toolchainProbeMS:       1000,
+			sandboxNetworkIsolated: true,
+		},
+	}
+	prepare, sandboxReg, mat, err := jobImpactPrepareFromAttemptCLI(nil, in)
+	if err != nil {
+		t.Fatalf("jobImpactPrepareFromAttemptCLI: %v", err)
+	}
+	if prepare == nil || mat == nil {
+		t.Fatalf("expected non-nil prepare and materializer, got prepare=%v mat=%v", prepare, mat)
+	}
+	if sandboxReg != nil {
+		t.Fatalf("expected nil sandboxReg when no isolation classes configured, got %v", sandboxReg)
+	}
+	opts := jobImpactPrepareOptionsFromCLI(nil, mat, sandboxReg, false, nil, in)
+	if !opts.NetworkIsolated {
+		t.Fatal("expected NetworkIsolated=true in options")
+	}
+	if len(opts.HiddenHostPaths) == 0 {
+		t.Fatal("expected HiddenHostPaths to include runner token file")
+	}
+}
+
 func validRunnerTestPolicy() runtime.RuntimePolicy {
 	return runtime.RuntimePolicy{
 		HeartbeatIntervalMs:   int64((5 * time.Second) / time.Millisecond),

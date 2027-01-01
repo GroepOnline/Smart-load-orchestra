@@ -98,13 +98,6 @@ func jobImpactPrepareFromAttemptCLI(client *runtime.NodeClient, in attemptCLIInp
 		return nil, nil, nil, fmt.Errorf("local cache manager: %w", err)
 	}
 	opts := jobImpactPrepareOptionsFromCLI(client, materializer, sandboxReg, requireSandbox, cacheMgr, in)
-	if !requireSandbox && cacheMgr == nil && len(opts.ToolchainRoots) == 0 && opts.SecretDelivery == "" && opts.SecretTmpfsRoot == "" {
-		prepare, err := runtime.NewJobImpactPrepareCommand(client, materializer, opts.EnvAllow, opts.ProbeTimeout)
-		if err != nil {
-			return nil, nil, nil, fmt.Errorf("job impact execution: %w", err)
-		}
-		return prepare, nil, materializer, nil
-	}
 	prepare, err := runtime.NewJobImpactPrepareCommandWithOptions(opts)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("job impact execution: %w", err)

@@ -78,6 +78,7 @@ type MobyRootlessConfig struct {
 	api                    mobyAPI
 	runnerPID              int
 	pidAlive               func(int) bool
+	pidStartID             func(int) (string, bool)
 }
 
 // MobyRootlessDriver implements SandboxDriver for the "moby-rootless" adapter
@@ -100,6 +101,7 @@ type MobyRootlessDriver struct {
 	systemID               string
 	runnerPID              int
 	pidAlive               func(int) bool
+	pidStartID             func(int) (string, bool)
 	clock                  domain.Clock
 }
 
@@ -161,6 +163,7 @@ func NewMobyRootlessDriver(cfg MobyRootlessConfig) (*MobyRootlessDriver, error) 
 		systemID:               strings.TrimSpace(cfg.SystemID),
 		runnerPID:              cfg.runnerPID,
 		pidAlive:               cfg.pidAlive,
+		pidStartID:             cfg.pidStartID,
 		clock:                  cfg.Clock,
 	}, nil
 }

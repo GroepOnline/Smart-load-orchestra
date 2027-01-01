@@ -34,21 +34,11 @@ func tryLockOrphanWorkspace(workspace string) (*workspaceLock, bool) {
 	return tryLockOrphanDir(workspace, workspaceLockFileName)
 }
 
-func tryLockOrphanDir(dir, lockFileName string) (*workspaceLock, bool) {
-	root, rootDirInfo, ok := openOrphanWorkspaceRoot(dir)
-	if !ok {
-		return nil, false
-	}
-	defer func() { _ = root.Close() }()
-
-	info, err := root.Lstat(lockFileName)
-	if err != nil || !info.Mode().IsRegular() {
-		return nil, false
-	}
-	if !verifyLockedOrphanDir(dir, lockFileName, root, rootDirInfo, info) {
-		return nil, false
-	}
-	return &workspaceLock{}, true
+// tryLockOrphanDir fails closed on non-Unix builds because no advisory flock(2)
+// probe is available to distinguish an active sibling runner's marker file from
+// an orphaned one. Skipping prevents wiping live runner workspaces or secrets.
+func tryLockOrphanDir(_, _ string) (*workspaceLock, bool) {
+	return nil, false
 }
 
 func (l *workspaceLock) releaseBeforeRemove() {

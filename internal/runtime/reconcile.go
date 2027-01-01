@@ -232,7 +232,7 @@ func (r *StartupReconciler) Reconcile(ctx context.Context) ReconcileReport {
 	}
 
 	// Phase 3: Plaintext secret directories on tmpfs.
-	if r.cfg.SweepSecrets || r.cfg.SecretTmpfsRoot != "" {
+	if r.cfg.SweepSecrets {
 		report.Secrets = r.runPhaseWithContext(sweepCtx, observability.OrphanBoundarySecrets, func() (BoundaryReport, error) {
 			return SweepOrphanSecretDirs(r.cfg.SecretTmpfsRoot)
 		})
@@ -249,6 +249,13 @@ func (r *StartupReconciler) Reconcile(ctx context.Context) ReconcileReport {
 }
 
 func (r *StartupReconciler) runContainersPhase(ctx context.Context) BoundaryReport {
+	if err := ctx.Err(); err != nil {
+		return BoundaryReport{
+			Boundary: observability.OrphanBoundaryContainers,
+			Failed:   1,
+			Err:      err,
+		}
+	}
 	res, err := r.cfg.Containers.SweepOrphanContainers(ctx)
 	if res.Boundary == "" {
 		res.Boundary = observability.OrphanBoundaryContainers

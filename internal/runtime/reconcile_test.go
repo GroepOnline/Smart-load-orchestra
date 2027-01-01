@@ -299,3 +299,52 @@ func TestRunStartupReconcileWithSandboxRegistryAndObservability(t *testing.T) {
 		t.Fatalf("expected log entry from RunStartupReconcile, got %q", logBuf.String())
 	}
 }
+
+func TestStartupReconcilerSkipsSecretsWhenSweepSecretsFalseEvenWithRootSet(t *testing.T) {
+	tmpfsRoot := filepath.Join(t.TempDir(), "shm")
+	if err := os.MkdirAll(tmpfsRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	orphanSecretDir, err := os.MkdirTemp(tmpfsRoot, secretDirPrefix+"att_disabled-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, err := acquireDirLock(orphanSecretDir, secretLockFileName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = lock.Close()
+
+	report := NewStartupReconciler(StartupReconcilerConfig{
+		SweepSecrets:    false,
+		SecretTmpfsRoot: tmpfsRoot,
+	}).Reconcile(context.Background())
+
+	if report.Secrets.Reaped != 0 || report.Secrets.Skipped != 0 || report.Secrets.Failed != 0 {
+		t.Fatalf("expected secrets phase skipped when SweepSecrets=false, got %+v", report.Secrets)
+	}
+	if _, err := os.Stat(orphanSecretDir); err != nil {
+		t.Fatalf("expected orphan secret dir untouched when SweepSecrets=false, stat err=%v", err)
+	}
+}
+
+func TestStartupReconcilerSkipsContainersPhaseWhenContextAlreadyCanceled(t *testing.T) {
+	var mu sync.Mutex
+	var order []string
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	report := NewStartupReconciler(StartupReconcilerConfig{
+		Containers: &orderedContainerSweeper{
+			mu:    &mu,
+			order: &order,
+		},
+	}).Reconcile(ctx)
+
+	if len(order) != 0 {
+		t.Fatalf("expected container sweeper not invoked on canceled ctx, got order=%v", order)
+	}
+	if report.Containers.Failed != 1 || !errors.Is(report.Containers.Err, context.Canceled) {
+		t.Fatalf("got containers report=%+v, want Failed=1 Err=context.Canceled", report.Containers)
+	}
+}
