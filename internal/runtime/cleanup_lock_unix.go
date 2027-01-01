@@ -6,8 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sync/atomic"
 	"syscall"
 )
+
+var dirLockTmpSeq atomic.Uint64
 
 type workspaceLock struct {
 	file *os.File
@@ -48,34 +51,31 @@ func acquireDirLock(dir, lockFileName string) (*workspaceLock, error) {
 	}
 	defer func() { _ = root.Close() }()
 
-	// Sweepers act on the marker name (or unlocked stale .pending), so acquire
-	// the flock before publishing lockFileName without replacing an existing lock.
-	pending := lockFileName + ".pending"
-	f, err := root.OpenFile(pending, os.O_CREATE|os.O_RDWR|os.O_EXCL, 0o600)
-	if errors.Is(err, os.ErrExist) && removeStalePendingLock(root, pending) {
-		f, err = root.OpenFile(pending, os.O_CREATE|os.O_RDWR|os.O_EXCL, 0o600)
-	}
+	// Sweepers act on lockFileName (and legacy unlocked .pending), so create and
+	// flock a private per-call staging file first, then atomically publish
+	// lockFileName via Link without replacing an existing lock.
+	tmpName := fmt.Sprintf("%s.tmp.%d.%d", lockFileName, os.Getpid(), dirLockTmpSeq.Add(1))
+	f, err := root.OpenFile(tmpName, os.O_CREATE|os.O_RDWR|os.O_EXCL, 0o600)
 	if err != nil {
 		return nil, err
 	}
 	if errLock := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); errLock != nil {
-		if !errors.Is(errLock, syscall.EWOULDBLOCK) && !errors.Is(errLock, syscall.EAGAIN) {
-			_ = root.Remove(pending)
-		}
+		_ = root.Remove(tmpName)
 		_ = f.Close()
 		return nil, errLock
 	}
 	_, _ = fmt.Fprintf(f, "pid=%d\n", os.Getpid())
-	if err := root.Link(pending, lockFileName); err != nil {
-		_ = root.Remove(pending)
+	if err := root.Link(tmpName, lockFileName); err != nil {
+		_ = root.Remove(tmpName)
 		_ = f.Close()
 		return nil, err
 	}
-	if err := root.Remove(pending); err != nil {
+	if err := root.Remove(tmpName); err != nil {
 		_ = root.Remove(lockFileName)
 		_ = f.Close()
 		return nil, err
 	}
+	_ = removeStalePendingLock(root, lockFileName+".pending")
 	return &workspaceLock{file: f}, nil
 }
 
