@@ -43,15 +43,16 @@ verify: verify-openapi verify-lint verify-unit-pbt-cov verify-cluster verify-sec
 
 verify-openapi:
 	set -e; for spec in api/openapi/*-v1.yaml; do go tool vacuum lint -d -e -r api/vacuum-ruleset.yaml "$$spec"; done
-	go generate ./internal/httpapi/...
+	go generate ./internal/httpapi/... ./internal/mcpadapter/...
 	$(MAKE) verify-codegen-clean
+	go run ./tools/cmd/slo-tool check-surface-parity
 	go run ./tools/cmd/gen-orchestra-ts-sdk --check
 
 verify-codegen-clean:
-	git diff --exit-code -- internal/httpapi/ pkg/sdk/
-	git diff --cached --exit-code HEAD -- internal/httpapi/ pkg/sdk/
-	@untracked="$$(git ls-files --others -- internal/httpapi/ pkg/sdk/)" && \
-	  { test -z "$$untracked" || { printf 'Untracked HTTP API or SDK output:\n%s\n' "$$untracked" >&2; exit 1; }; }
+	git diff --exit-code -- internal/httpapi/ pkg/sdk/ internal/mcpadapter/
+	git diff --cached --exit-code HEAD -- internal/httpapi/ pkg/sdk/ internal/mcpadapter/
+	@untracked="$$(git ls-files --others -- internal/httpapi/ pkg/sdk/ internal/mcpadapter/)" && \
+	  { test -z "$$untracked" || { printf 'Untracked HTTP API, SDK, or MCP codegen output:\n%s\n' "$$untracked" >&2; exit 1; }; }
 
 verify-ts-sdk:
 	cd packages/orchestra-sdk && npm ci --ignore-scripts --no-audit --no-fund && npm test

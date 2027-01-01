@@ -75,20 +75,6 @@ func jobTools() []ToolDef {
 			}, "job_id"),
 			Handler: handleRetryJob,
 		},
-		{
-			Name:        "retry_job_subgraph",
-			Description: "Atomically retry a terminal root job and its cancelled same-tenant downstream DAG subgraph with optional override payload.",
-			Scope:       ScopeWrite,
-			Annotations: writeAnnotations(false, false, false),
-			InputSchema: objectSchema(map[string]any{
-				"job_id":                 map[string]any{"type": "string", "description": "Root terminal job identifier."},
-				"body":                   map[string]any{"type": "object", "description": "Optional retry override JSON payload applied to the retried root."},
-				"idempotency_key":        map[string]any{"type": "string", "description": "Optional Idempotency-Key header."},
-				"expected_dispatch_mode": map[string]any{"type": "string", "description": "Optional rollout guard (shadow|canary|live)."},
-				"dry_run":                map[string]any{"type": "boolean", "description": "Validate without mutating."},
-			}, "job_id"),
-			Handler: handleRetryJobSubgraph,
-		},
 		bulkJobActionTool("bulk_cancel_jobs", "Cancel multiple jobs in one bulk control-plane request.", "/v1/control/jobs/bulk/cancel", writeAnnotations(true, true, false)),
 		bulkJobActionTool("bulk_retry_jobs", "Retry multiple jobs in one bulk control-plane request.", "/v1/control/jobs/bulk/retry", writeAnnotations(false, false, false)),
 	}
@@ -152,14 +138,6 @@ func handleCancelJob(ctx context.Context, do RequestFunc, args map[string]any) (
 }
 
 func handleRetryJob(ctx context.Context, do RequestFunc, args map[string]any) (any, error) {
-	return dispatchJobRetry(ctx, do, args, "/retry")
-}
-
-func handleRetryJobSubgraph(ctx context.Context, do RequestFunc, args map[string]any) (any, error) {
-	return dispatchJobRetry(ctx, do, args, "/retry-subgraph")
-}
-
-func dispatchJobRetry(ctx context.Context, do RequestFunc, args map[string]any, suffix string) (any, error) {
 	id, err := reqIDArg(args, "job_id")
 	if err != nil {
 		return nil, err
@@ -193,7 +171,7 @@ func dispatchJobRetry(ctx context.Context, do RequestFunc, args map[string]any, 
 	return dispatchJSON(ctx, do, APIRequest{
 		Plane:   PlaneControl,
 		Method:  http.MethodPost,
-		Path:    buildPathWithQuery("/v1/control/jobs/"+id+suffix, query),
+		Path:    buildPathWithQuery("/v1/control/jobs/"+id+"/retry", query),
 		Body:    raw,
 		Headers: hdr,
 	})

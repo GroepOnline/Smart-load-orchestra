@@ -4,6 +4,8 @@
 // validation, approval, and persistence invariants to the existing planes.
 package mcpadapter
 
+//go:generate go run ../../tools/cmd/slo-tool generate-mcp-tools
+
 import (
 	"context"
 	"encoding/json"
@@ -13,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/authz"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/mcpadapter/genops"
 )
 
 const (
@@ -99,11 +102,15 @@ func NewServer(cfg ServerConfig) *Server {
 		readOnly:         cfg.ReadOnly,
 	}
 	s.registerTools(jobTools())
+	s.registerTools(generatedJobDAGTools())
+	s.registerTools(generatedEventTriggerTools())
 	s.registerTools(scheduleTools())
+	s.registerTools(generatedScheduleCRUDTools())
 	s.registerTools(eventTriggerTools())
 	s.registerTools(systemAndLeaseTools())
 	s.registerTools(registrationTools())
 	s.registerTools(governanceTools())
+	s.registerTools(generatedWebhookCRUDTools())
 	s.registerTools(approvalGateTools())
 	s.registerTools(ilbTools())
 	s.registerTools(telemetryTools())
@@ -117,6 +124,30 @@ func defaultScopePolicy() authz.ScopePolicy {
 		Approve:     []string{"control:approve"},
 		LeaseWrite:  []string{"control:lease:deploy"},
 		WorkerLease: []string{"control:lease:worker"},
+	}
+}
+
+type pathParamSpec = genops.PathParamSpec
+type generatedOpSpec = genops.OpSpec
+
+func mustDecodeSchema(raw string) map[string]any { return genops.MustDecodeSchema(raw) }
+
+func generatedToolHandler(spec generatedOpSpec) toolHandler {
+	return func(ctx context.Context, do RequestFunc, args map[string]any) (any, error) {
+		built, err := genops.BuildRequest(spec, args)
+		if err != nil {
+			if inv, ok := errors.AsType[*genops.InvalidParamsError](err); ok {
+				return nil, &invalidParamsError{msg: inv.Msg}
+			}
+			return nil, err
+		}
+		return dispatchJSON(ctx, do, APIRequest{
+			Plane:   PlaneControl,
+			Method:  built.Method,
+			Path:    built.Path,
+			Body:    built.Body,
+			Headers: built.Headers,
+		})
 	}
 }
 

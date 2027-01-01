@@ -42,6 +42,8 @@ var subcommands = map[string]subcommandFunc{
 	"bench-report":                       func(a []string, _ io.Reader, o, e io.Writer) int { return runBenchReport(a, o, e) },
 	"generate-httpapi-tests":             func(a []string, _ io.Reader, o, e io.Writer) int { return runGenerateHTTPAPITests(a, o, e) },
 	"generate-control-crud-adapters":     func(a []string, _ io.Reader, o, e io.Writer) int { return runGenerateControlCRUDAdapters(a, o, e) },
+	"generate-mcp-tools":                 func(a []string, _ io.Reader, o, e io.Writer) int { return runGenerateMCPTools(a, o, e) },
+	"check-surface-parity":               func(a []string, _ io.Reader, o, e io.Writer) int { return runCheckSurfaceParity(a, o, e) },
 	"bench-dispatch-truncated":           func(a []string, _ io.Reader, o, e io.Writer) int { return runBenchDispatchTruncated(a, o, e) },
 	"ci03-workload-scan":                 func(a []string, _ io.Reader, o, e io.Writer) int { return runCI03WorkloadScan(a, o, e) },
 	"check-ci03-catalog":                 func(a []string, _ io.Reader, o, e io.Writer) int { return runCheckCI03Catalog(a, o, e) },
@@ -102,6 +104,8 @@ func printUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "  bench-report                   Run Go benchmarks across Orchestra planes and summarize ns/op, B/op, allocs/op")
 	_, _ = fmt.Fprintln(w, "  generate-httpapi-tests         Generate HTTP API server wrapper tests")
 	_, _ = fmt.Fprintln(w, "  generate-control-crud-adapters Generate control plane CRUD adapters and tests")
+	_, _ = fmt.Fprintln(w, "  generate-mcp-tools             Generate modular MCP tool registrations from OpenAPI and surface manifest")
+	_, _ = fmt.Fprintln(w, "  check-surface-parity           Verify OpenAPI control operations against MCP and chef-cli coverage")
 	_, _ = fmt.Fprintln(w, "  bench-dispatch-truncated       Measure median wall time for dispatch truncation test")
 	_, _ = fmt.Fprintln(w, "  ci03-workload-scan             Scan candidate repos for CI-03 workload catalog")
 	_, _ = fmt.Fprintln(w, "  check-ci03-catalog             Validate CI-03 sharded workload catalog")
