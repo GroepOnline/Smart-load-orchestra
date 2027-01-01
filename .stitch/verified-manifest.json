@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "5f62effa005e585e8a7e91ad435b599896c8dbb3",
   "base_tree_sha": "0b3f76dd0d026c320fdac4d40d2d337aa2aa3c83",
-  "diff_digest_sha256": "0bc257d85c79a2a6904bf40d6573d7a4b9efad32c1b8e8ba6c24750f43d6115b",
+  "diff_digest_sha256": "bc926b846d43a48490b5ab7a7952f79f01d8b014bd54e32dcbaeadfba99315b9",
   "checks": [
     "verify-gate"
   ],
@@ -143,6 +143,11 @@
       "sha256": "a10b1e6b736b5abf04224900bb5ea9e0f7b310859cfaba373baa1d869a559b26"
     },
     {
+      "path": "internal/control/ilbpolicy/coverage_test.go",
+      "status": "A",
+      "sha256": "8bfac6062ab77255114977053427b0222f7b78078c8da8e2cff18e32d3ee5507"
+    },
+    {
       "path": "internal/control/ilbpolicy/doc.go",
       "status": "A",
       "sha256": "a16fab5f1a7ca4f7a245802351a6400b2517f9322c6233d8efc067c01046dbef"
@@ -213,6 +218,11 @@
       "sha256": "19a8dc0869b0bd81f9baa299a0b7cc889e81b99409e17587602c5bf7c98ff09f"
     },
     {
+      "path": "internal/nodeapi/ilbexec/counters_test.go",
+      "status": "A",
+      "sha256": "fad4a2df7a94d77d26399f3c4d2debb47db62a96ed2fb6c8edd210e68fb887d2"
+    },
+    {
       "path": "internal/nodeapi/ilbexec/doc.go",
       "status": "A",
       "sha256": "17b164b7b6e0e74fb1f7b6b3ea610067688fafc7cbfadef35f5a4858bbd46583"
@@ -248,9 +258,19 @@
       "sha256": "37e79ae3c4d466c9461e5c7684bab996eaf17aab193aaa3aa22ed46fcc94de23"
     },
     {
+      "path": "internal/redisstore/ilbpolicy/pubsub_test.go",
+      "status": "A",
+      "sha256": "453218b027d810285843dc3f6d78bfe038508f7437bebbbe8af81700b6f6143d"
+    },
+    {
       "path": "internal/redisstore/ilbpolicy/store.go",
       "status": "A",
       "sha256": "1b8068fd12180e926758175da3fb25c8f31cf1871c5358bbb9a98eedcdce93d8"
+    },
+    {
+      "path": "internal/redisstore/ilbpolicy/store_test.go",
+      "status": "A",
+      "sha256": "b7df8f0298848bce7a3f282f8bc2dad9d37226df3d4e84a72081382d7d6734dc"
     },
     {
       "path": "internal/redisstore/lua/offer_attempt.lua",
