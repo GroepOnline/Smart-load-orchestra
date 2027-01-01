@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "12b46e9f27c81ee436c279e4d2cc84bc4a5874e3",
-  "base_tree_sha": "08d455ed78a2ad1fd047d2dd14d67695aefbd147",
-  "diff_digest_sha256": "a2429d4bc3ba967cfbf2ccc43e2baaa4cb3ecde7dcee2eb956a259a517880f4a",
+  "base_sha": "5042adf3332e61f712f88e126a6666586303e6e6",
+  "base_tree_sha": "c22c18857362ecc621907a0dc856b165b55b1aec",
+  "diff_digest_sha256": "1d10e30026019cf74cb32cf0b911ec8c40a68f677aadcb62078525742d3f3c27",
   "checks": [
     "verify-lint",
     "verify-unit-pbt-cov"
@@ -125,6 +125,11 @@
     },
     {
       "path": "cmd/chef-cli/events_filter_test.go",
+      "status": "D",
+      "sha256": ""
+    },
+    {
+      "path": "cmd/chef-cli/events_follow_test.go",
       "status": "D",
       "sha256": ""
     },
@@ -796,12 +801,17 @@
     {
       "path": "internal/cliapp/events.go",
       "status": "A",
-      "sha256": "6d781d6a339b075842a13d9a3e920c3f9fb85aec64441c7c43e6cb4ccb589856"
+      "sha256": "232d09e23dc1bc01cc88e43b2de29bd4eb7f00cb81b94859d5043bba1e30ab0a"
     },
     {
       "path": "internal/cliapp/events_filter_test.go",
       "status": "A",
       "sha256": "aafbf6a0f8f40b86bc78f013874978c5727e88fe99c90938197c243faa5830e0"
+    },
+    {
+      "path": "internal/cliapp/events_follow_test.go",
+      "status": "A",
+      "sha256": "bfb9937989ca2b2517d8b8ed867618701929742216a4e2883abc79f819f195b4"
     },
     {
       "path": "internal/cliapp/events_format.go",
@@ -966,7 +976,7 @@
     {
       "path": "internal/cliapp/overview_events_test.go",
       "status": "A",
-      "sha256": "68dc4401cc6f8486e8de5bbf3b274c51f3cb9c47cda04b6bbc6ec6f9c2b5b1a4"
+      "sha256": "087019dcc30fe29a42836b923f83bbee0d8b07d3a90e3767716303dfa22d6a23"
     },
     {
       "path": "internal/cliapp/schedule.go",
@@ -1386,7 +1396,7 @@
     {
       "path": "tools/check-file-budgets/test-baseline.json",
       "status": "M",
-      "sha256": "787feba1bb3ff86f63f2b4696070eb3d65c0adaf403b81fc08b40d974f84f166"
+      "sha256": "078ba46404d61f3721a1b2f8cb83cac99a7dbcde9dcacf22d0ebbde45530c1d1"
     },
     {
       "path": "tools/check-test-complexity/baseline.json",
