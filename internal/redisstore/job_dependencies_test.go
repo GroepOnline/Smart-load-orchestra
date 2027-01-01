@@ -288,3 +288,119 @@ func TestJobDependencyDirtyUpstreamAtomicEnqueue(t *testing.T) {
 		t.Fatalf("dirty after unchanged terminal saves = (%v, %v), want empty", remaining, err)
 	}
 }
+
+func seedBatchDepJobs(ctx context.Context, t *testing.T, env *controlTestEnv, ids []string) {
+	t.Helper()
+	for _, id := range ids {
+		raw, err := json.Marshal(map[string]any{"id": id, "tenant_id": "t1", "state": string(domain.JobQueued)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := env.entities.Create(ctx, domain.KindJob, raw); err != nil {
+			t.Fatalf("create %s: %v", id, err)
+		}
+	}
+}
+
+func assertBatchPage(t *testing.T, label string, got JobDependencyScanPage, wantMembers []string, wantCursor string) {
+	t.Helper()
+	if got.NextCursor != wantCursor || len(got.Members) != len(wantMembers) {
+		t.Fatalf("%s = %+v, want (%v, %q)", label, got, wantMembers, wantCursor)
+	}
+	for i := range wantMembers {
+		if got.Members[i] != wantMembers[i] {
+			t.Fatalf("%s = %+v, want (%v, %q)", label, got, wantMembers, wantCursor)
+		}
+	}
+}
+
+func TestListJobDependencyIndexBatchPagination(t *testing.T) {
+	ctx := context.Background()
+	env := newControlTestEnv(t, 4)
+
+	if pages, err := env.entities.ListJobDependencyIndexBatch(ctx, nil); err != nil || pages != nil {
+		t.Fatalf("empty batch = (%v, %v), want (nil, nil)", pages, err)
+	}
+
+	up1 := "job_01J00000000000000000000101"
+	up2 := "job_01J00000000000000000000102"
+	c1 := "job_01J00000000000000000000103"
+	c2 := "job_01J00000000000000000000104"
+	c3 := "job_01J00000000000000000000105"
+	seedBatchDepJobs(ctx, t, env, []string{up1, up2, c1, c2, c3})
+	for _, dep := range []struct {
+		child string
+		ups   []string
+	}{
+		{c1, []string{up1, up2}},
+		{c2, []string{up1}},
+		{c3, []string{up1}},
+	} {
+		if err := env.entities.RegisterJobDependencies(ctx, dep.child, dep.ups); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := env.entities.PruneWaitingDependentJob(ctx, c1, []string{up1, up2}, true); err != nil {
+		t.Fatal(err)
+	}
+
+	pages, err := env.entities.ListJobDependencyIndexBatch(ctx, []JobDependencyScanRequest{
+		{Kind: JobDependencyIndexLineage, UpstreamJobID: up1, Limit: 2},
+		{Kind: JobDependencyIndexDownstream, UpstreamJobID: up1, Limit: 1},
+		{Kind: JobDependencyIndexLineage, UpstreamJobID: up2, Limit: 10},
+		{Kind: JobDependencyIndexDownstream, UpstreamJobID: up2, Limit: 10},
+	})
+	if err != nil || len(pages) != 4 {
+		t.Fatalf("ListJobDependencyIndexBatch page 1 = (%d pages, %v)", len(pages), err)
+	}
+	assertBatchPage(t, "up1 lineage p1", pages[0], []string{c1, c2}, c2)
+	assertBatchPage(t, "up1 downstream p1", pages[1], []string{c2}, c2)
+	assertBatchPage(t, "up2 lineage", pages[2], []string{c1}, "")
+	assertBatchPage(t, "up2 downstream", pages[3], nil, "")
+
+	cont, err := env.entities.ListJobDependencyIndexBatch(ctx, []JobDependencyScanRequest{
+		{Kind: JobDependencyIndexLineage, UpstreamJobID: up1, Cursor: pages[0].NextCursor, Limit: 2},
+		{Kind: JobDependencyIndexDownstream, UpstreamJobID: up1, Cursor: pages[1].NextCursor, Limit: 2},
+	})
+	if err != nil || len(cont) != 2 {
+		t.Fatalf("ListJobDependencyIndexBatch page 2 = (%d pages, %v)", len(cont), err)
+	}
+	assertBatchPage(t, "up1 lineage p2", cont[0], []string{c3}, "")
+	assertBatchPage(t, "up1 downstream p2", cont[1], []string{c3}, "")
+}
+
+func TestListJobDependencyIndexBatchChunkingAndValidation(t *testing.T) {
+	ctx := context.Background()
+	env := newControlTestEnv(t, 4)
+
+	up1 := "job_01J00000000000000000000111"
+	c1 := "job_01J00000000000000000000112"
+	seedBatchDepJobs(ctx, t, env, []string{up1, c1})
+	if err := env.entities.RegisterJobDependencies(ctx, c1, []string{up1}); err != nil {
+		t.Fatal(err)
+	}
+
+	largeReqs := make([]JobDependencyScanRequest, maxJobBatchLoadChunk+5)
+	for i := range largeReqs {
+		largeReqs[i] = JobDependencyScanRequest{Kind: JobDependencyIndexLineage, UpstreamJobID: up1, Limit: 10}
+	}
+	largePages, err := env.entities.ListJobDependencyIndexBatch(ctx, largeReqs)
+	if err != nil || len(largePages) != len(largeReqs) {
+		t.Fatalf("large batch = (%d pages, %v), want (%d, nil)", len(largePages), err, len(largeReqs))
+	}
+	assertBatchPage(t, "last chunk page", largePages[len(largePages)-1], []string{c1}, "")
+
+	for _, tc := range []struct {
+		name string
+		req  JobDependencyScanRequest
+	}{
+		{"zero_limit", JobDependencyScanRequest{Kind: JobDependencyIndexLineage, UpstreamJobID: up1, Limit: 0}},
+		{"invalid_kind", JobDependencyScanRequest{Kind: 99, UpstreamJobID: up1, Limit: 10}},
+		{"invalid_upstream_id", JobDependencyScanRequest{Kind: JobDependencyIndexLineage, UpstreamJobID: "bad{id", Limit: 10}},
+		{"invalid_cursor", JobDependencyScanRequest{Kind: JobDependencyIndexDownstream, UpstreamJobID: up1, Cursor: "bad{cur", Limit: 10}},
+	} {
+		if _, err := env.entities.ListJobDependencyIndexBatch(ctx, []JobDependencyScanRequest{tc.req}); !errors.Is(err, ErrBadInput) {
+			t.Fatalf("%s: err = %v, want ErrBadInput", tc.name, err)
+		}
+	}
+}

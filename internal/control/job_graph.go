@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/control/dagwalk"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
 const (
@@ -227,7 +229,7 @@ func (w *jobGraphWalker) walkUpstream(ctx context.Context) error {
 		if len(candidateSet) == 0 {
 			return nil
 		}
-		candidates := sortedMapKeys(candidateSet)
+		candidates := dagwalk.SortedMapKeys(candidateSet)
 		if err := w.svc.loadJobsIntoCache(ctx, candidates, w.cache); err != nil {
 			return err
 		}
@@ -244,15 +246,9 @@ func (w *jobGraphWalker) walkUpstream(ctx context.Context) error {
 			w.markTruncated(JobGraphTruncationMaxDepth)
 			return nil
 		}
-		var nextFrontier []string
-		for _, job := range eligible {
-			if len(w.included) >= w.opts.maxNodes {
-				w.markTruncated(JobGraphTruncationMaxNodes)
-				return nil
-			}
-			w.included[job.ID] = job
-			w.depths[job.ID] = depth - 1
-			nextFrontier = append(nextFrontier, job.ID)
+		nextFrontier := w.admitLevel(eligible, depth-1)
+		if nextFrontier == nil {
+			return nil
 		}
 		frontier = nextFrontier
 		depth--
@@ -264,46 +260,33 @@ func (w *jobGraphWalker) walkDownstream(ctx context.Context) error {
 	frontier := []string{w.root.ID}
 	depth := 0
 	for len(frontier) > 0 {
-		eligibleMap := make(map[string]domain.Job)
-		for _, upstreamID := range frontier {
-			childIDs, err := w.scanDownstreamChildren(ctx, upstreamID)
-			if err != nil {
-				return err
-			}
-			if len(childIDs) == 0 {
-				continue
-			}
-			if err := w.svc.loadJobsIntoCache(ctx, childIDs, w.cache); err != nil {
-				return err
-			}
-			for _, childID := range childIDs {
-				if _, already := w.included[childID]; already {
-					continue
-				}
-				child := w.cache[childID]
-				if !w.eligibleNeighbor(child) || !jobDependsOn(*child, upstreamID) {
-					continue
-				}
-				eligibleMap[child.ID] = *child
+		candidateUpstreams, err := w.scanDownstreamFrontier(ctx, frontier)
+		if err != nil {
+			return err
+		}
+		if len(candidateUpstreams) == 0 {
+			return nil
+		}
+		candidates := dagwalk.SortedMapKeys(candidateUpstreams)
+		if err := w.svc.loadJobsIntoCache(ctx, candidates, w.cache); err != nil {
+			return err
+		}
+		var eligible []domain.Job
+		for _, childID := range candidates {
+			if child := w.cache[childID]; w.eligibleNeighbor(child) && dagwalk.JobDependsOnAny(*child, candidateUpstreams[childID]) {
+				eligible = append(eligible, *child)
 			}
 		}
-		if len(eligibleMap) == 0 {
+		if len(eligible) == 0 {
 			return nil
 		}
 		if depth >= w.opts.maxDepth {
 			w.markTruncated(JobGraphTruncationMaxDepth)
 			return nil
 		}
-		nextIDs := sortedMapKeys(eligibleMap)
-		var nextFrontier []string
-		for _, id := range nextIDs {
-			if len(w.included) >= w.opts.maxNodes {
-				w.markTruncated(JobGraphTruncationMaxNodes)
-				return nil
-			}
-			w.included[id] = eligibleMap[id]
-			w.depths[id] = depth + 1
-			nextFrontier = append(nextFrontier, id)
+		nextFrontier := w.admitLevel(eligible, depth+1)
+		if nextFrontier == nil {
+			return nil
 		}
 		frontier = nextFrontier
 		depth++
@@ -311,59 +294,61 @@ func (w *jobGraphWalker) walkDownstream(ctx context.Context) error {
 	return nil
 }
 
-func (w *jobGraphWalker) scanDownstreamChildren(ctx context.Context, upstreamID string) ([]string, error) {
-	seen := make(map[string]struct{})
-	var out []string
-	if err := w.scanIndexPages(ctx, upstreamID, w.svc.deps.Aux.ListJobDependencyLineage, seen, &out); err != nil {
-		return nil, err
+func (w *jobGraphWalker) admitLevel(eligible []domain.Job, nextDepth int) []string {
+	nextFrontier := make([]string, 0, len(eligible))
+	for _, job := range eligible {
+		if len(w.included) >= w.opts.maxNodes {
+			w.markTruncated(JobGraphTruncationMaxNodes)
+			return nil
+		}
+		w.included[job.ID] = job
+		w.depths[job.ID] = nextDepth
+		nextFrontier = append(nextFrontier, job.ID)
 	}
-	if err := w.scanIndexPages(ctx, upstreamID, w.svc.deps.Aux.ListDependentJobIDs, seen, &out); err != nil {
-		return nil, err
-	}
-	slices.Sort(out)
-	return out, nil
+	return nextFrontier
 }
 
-func (w *jobGraphWalker) scanIndexPages(ctx context.Context, upstreamID string, listFn func(context.Context, string, string, int) ([]string, string, error), seen map[string]struct{}, out *[]string) error {
-	cursor := ""
-	for {
-		if w.pages >= maxJobGraphLineagePages {
-			w.markTruncated(JobGraphTruncationMaxLineagePages)
-			return nil
-		}
-		w.pages++
-		page, next, err := listFn(ctx, upstreamID, cursor, jobGraphLineagePageSize)
-		if err != nil {
-			return translateError(err)
-		}
-		for _, id := range page {
+func (w *jobGraphWalker) scanDownstreamFrontier(ctx context.Context, frontier []string) (map[string][]string, error) {
+	active := dagwalk.BuildRequests(frontier, jobGraphLineagePageSize, redisstore.JobDependencyIndexLineage, redisstore.JobDependencyIndexDownstream)
+	candidates := make(map[string][]string)
+	hitPageCap, err := dagwalk.ScanFrontier(ctx, active, maxJobGraphLineagePages, &w.pages, w.svc.deps.Aux.ListJobDependencyIndexBatch,
+		func(reqs []redisstore.JobDependencyScanRequest, pages []redisstore.JobDependencyScanPage) ([]redisstore.JobDependencyScanRequest, bool, error) {
+			nextActive, stopped := w.consumeDownstreamScanPages(reqs, pages, candidates)
+			return nextActive, stopped, nil
+		})
+	if err != nil {
+		return nil, translateError(err)
+	}
+	if hitPageCap {
+		w.markTruncated(JobGraphTruncationMaxLineagePages)
+	}
+	return candidates, nil
+}
+
+func (w *jobGraphWalker) consumeDownstreamScanPages(reqs []redisstore.JobDependencyScanRequest, pages []redisstore.JobDependencyScanPage, candidates map[string][]string) ([]redisstore.JobDependencyScanRequest, bool) {
+	var nextActive []redisstore.JobDependencyScanRequest
+	for i, page := range pages {
+		req := reqs[i]
+		for _, id := range page.Members {
 			if w.scannedIDs >= maxJobGraphScannedLineageIDs {
 				w.markTruncated(JobGraphTruncationMaxScannedLineageIDs)
-				return nil
+				return nil, true
 			}
 			w.scannedIDs++
-			if _, already := w.included[id]; already {
-				continue
+			if _, already := w.included[id]; !already {
+				candidates[id] = append(candidates[id], req.UpstreamJobID)
 			}
-			if _, dup := seen[id]; dup {
-				continue
+		}
+		if page.NextCursor != "" {
+			if w.scannedIDs >= maxJobGraphScannedLineageIDs {
+				w.markTruncated(JobGraphTruncationMaxScannedLineageIDs)
+				return nil, true
 			}
-			seen[id] = struct{}{}
-			*out = append(*out, id)
+			req.Cursor = page.NextCursor
+			nextActive = append(nextActive, req)
 		}
-		if next == "" {
-			return nil
-		}
-		if w.scannedIDs >= maxJobGraphScannedLineageIDs {
-			w.markTruncated(JobGraphTruncationMaxScannedLineageIDs)
-			return nil
-		}
-		if w.pages >= maxJobGraphLineagePages {
-			w.markTruncated(JobGraphTruncationMaxLineagePages)
-			return nil
-		}
-		cursor = next
 	}
+	return nextActive, false
 }
 
 func (w *jobGraphWalker) buildResult() JobGraph {
@@ -471,22 +456,4 @@ func computeJobGraphEdgeStatus(upstreamState domain.JobState, allowFailure bool)
 
 func isTerminalJobState(state domain.JobState) bool {
 	return state == domain.JobSucceeded || state == domain.JobFailed || state == domain.JobCancelled
-}
-
-func jobDependsOn(job domain.Job, upstreamID string) bool {
-	for _, dep := range job.DependsOn {
-		if dep.JobID == upstreamID {
-			return true
-		}
-	}
-	return false
-}
-
-func sortedMapKeys[V any](m map[string]V) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	slices.Sort(out)
-	return out
 }
