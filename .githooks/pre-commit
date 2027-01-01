@@ -175,6 +175,12 @@ if [ -f "${repo_root}/go.mod" ]; then
       exit 1
     fi
   fi
+  if [ -f "${repo_root}/third_party/status-go/go.mod" ]; then
+    if ! (cd "${repo_root}/third_party/status-go" || exit 1; go vet ./...); then
+      echo "BLOCKED: go vet ./... failed in third_party/status-go." >&2
+      exit 1
+    fi
+  fi
   if [ -d "${repo_root}/tools/check-file-budgets" ]; then
     if ! (cd "$repo_root" || exit 1; go run ./tools/check-file-budgets); then
       echo "BLOCKED: Go file line-budget check failed." >&2
