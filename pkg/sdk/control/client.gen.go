@@ -1436,6 +1436,150 @@ func (e JobBatchItemKind) Valid() bool {
 	}
 }
 
+// Defines values for JobGraphDirection.
+const (
+	JobGraphDirectionBoth       JobGraphDirection = "both"
+	JobGraphDirectionDownstream JobGraphDirection = "downstream"
+	JobGraphDirectionUpstream   JobGraphDirection = "upstream"
+)
+
+// Valid indicates whether the value is a known member of the JobGraphDirection enum.
+func (e JobGraphDirection) Valid() bool {
+	switch e {
+	case JobGraphDirectionBoth:
+		return true
+	case JobGraphDirectionDownstream:
+		return true
+	case JobGraphDirectionUpstream:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobGraphTruncationReason.
+const (
+	JobGraphTruncationMaxDepth             JobGraphTruncationReason = "max_depth"
+	JobGraphTruncationMaxLineagePages      JobGraphTruncationReason = "max_lineage_pages"
+	JobGraphTruncationMaxNodes             JobGraphTruncationReason = "max_nodes"
+	JobGraphTruncationMaxScannedLineageIDs JobGraphTruncationReason = "max_scanned_lineage_ids"
+)
+
+// Valid indicates whether the value is a known member of the JobGraphTruncationReason enum.
+func (e JobGraphTruncationReason) Valid() bool {
+	switch e {
+	case JobGraphTruncationMaxDepth:
+		return true
+	case JobGraphTruncationMaxLineagePages:
+		return true
+	case JobGraphTruncationMaxNodes:
+		return true
+	case JobGraphTruncationMaxScannedLineageIDs:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobGraphEdgeStatus.
+const (
+	JobGraphEdgeStatusBlocking              JobGraphEdgeStatus = "blocking"
+	JobGraphEdgeStatusSatisfied             JobGraphEdgeStatus = "satisfied"
+	JobGraphEdgeStatusSatisfiedAllowFailure JobGraphEdgeStatus = "satisfied_allow_failure"
+	JobGraphEdgeStatusWaiting               JobGraphEdgeStatus = "waiting"
+)
+
+// Valid indicates whether the value is a known member of the JobGraphEdgeStatus enum.
+func (e JobGraphEdgeStatus) Valid() bool {
+	switch e {
+	case JobGraphEdgeStatusBlocking:
+		return true
+	case JobGraphEdgeStatusSatisfied:
+		return true
+	case JobGraphEdgeStatusSatisfiedAllowFailure:
+		return true
+	case JobGraphEdgeStatusWaiting:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobGraphNodeKind.
+const (
+	JobGraphNodeKindApprovalGate JobGraphNodeKind = "approval_gate"
+	JobGraphNodeKindWorkload     JobGraphNodeKind = "workload"
+)
+
+// Valid indicates whether the value is a known member of the JobGraphNodeKind enum.
+func (e JobGraphNodeKind) Valid() bool {
+	switch e {
+	case JobGraphNodeKindApprovalGate:
+		return true
+	case JobGraphNodeKindWorkload:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobGraphNodeState.
+const (
+	JobGraphNodeStateAwaitingApproval JobGraphNodeState = "awaiting_approval"
+	JobGraphNodeStateCancelled        JobGraphNodeState = "cancelled"
+	JobGraphNodeStateDispatching      JobGraphNodeState = "dispatching"
+	JobGraphNodeStateFailed           JobGraphNodeState = "failed"
+	JobGraphNodeStateQueued           JobGraphNodeState = "queued"
+	JobGraphNodeStateReconciling      JobGraphNodeState = "reconciling"
+	JobGraphNodeStateRunning          JobGraphNodeState = "running"
+	JobGraphNodeStateSucceeded        JobGraphNodeState = "succeeded"
+)
+
+// Valid indicates whether the value is a known member of the JobGraphNodeState enum.
+func (e JobGraphNodeState) Valid() bool {
+	switch e {
+	case JobGraphNodeStateAwaitingApproval:
+		return true
+	case JobGraphNodeStateCancelled:
+		return true
+	case JobGraphNodeStateDispatching:
+		return true
+	case JobGraphNodeStateFailed:
+		return true
+	case JobGraphNodeStateQueued:
+		return true
+	case JobGraphNodeStateReconciling:
+		return true
+	case JobGraphNodeStateRunning:
+		return true
+	case JobGraphNodeStateSucceeded:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobGraphTriggerContextSummarySource.
+const (
+	JobGraphTriggerSourceInternalEvent JobGraphTriggerContextSummarySource = "internal_event"
+	JobGraphTriggerSourceSchedule      JobGraphTriggerContextSummarySource = "schedule"
+	JobGraphTriggerSourceWebhook       JobGraphTriggerContextSummarySource = "webhook"
+)
+
+// Valid indicates whether the value is a known member of the JobGraphTriggerContextSummarySource enum.
+func (e JobGraphTriggerContextSummarySource) Valid() bool {
+	switch e {
+	case JobGraphTriggerSourceInternalEvent:
+		return true
+	case JobGraphTriggerSourceSchedule:
+		return true
+	case JobGraphTriggerSourceWebhook:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PlatformPolicyDedupePolicy.
 const (
 	PlatformPolicyDedupePolicyDropIfQueued    PlatformPolicyDedupePolicy = "drop_if_queued"
@@ -2363,6 +2507,27 @@ func (e BulkRetryJobsParamsExpectedDispatchMode) Valid() bool {
 	case BulkRetryJobsExpectedDispatchModeLive:
 		return true
 	case BulkRetryJobsExpectedDispatchModeShadow:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for GetJobGraphParamsDirection.
+const (
+	GetJobGraphDirectionBoth       GetJobGraphParamsDirection = "both"
+	GetJobGraphDirectionDownstream GetJobGraphParamsDirection = "downstream"
+	GetJobGraphDirectionUpstream   GetJobGraphParamsDirection = "upstream"
+)
+
+// Valid indicates whether the value is a known member of the GetJobGraphParamsDirection enum.
+func (e GetJobGraphParamsDirection) Valid() bool {
+	switch e {
+	case GetJobGraphDirectionBoth:
+		return true
+	case GetJobGraphDirectionDownstream:
+		return true
+	case GetJobGraphDirectionUpstream:
 		return true
 	default:
 		return false
@@ -3616,6 +3781,123 @@ type JobBatchResult struct {
 	Items []JobBatchItemResult `json:"items"`
 }
 
+// JobGraph Bounded multi-hop DAG graph centered on a root job.
+type JobGraph struct {
+	// Direction Effective traversal direction.
+	Direction JobGraphDirection `json:"direction"`
+
+	// Edges Directed dependency edges between included nodes sorted by from_job_id then to_job_id.
+	Edges []JobGraphEdge `json:"edges"`
+
+	// IncludeTerminal Whether non-root terminal jobs were included in traversal.
+	IncludeTerminal bool `json:"include_terminal"`
+
+	// MaxDepth Effective maximum hop depth applied during traversal.
+	MaxDepth int `json:"max_depth"`
+
+	// MaxNodes Effective maximum node count applied during traversal.
+	MaxNodes int `json:"max_nodes"`
+
+	// Nodes Same-tenant job vertices sorted by depth then ID.
+	Nodes []JobGraphNode `json:"nodes"`
+
+	// RootJobId Focal root job identifier.
+	RootJobId string `json:"root_job_id"`
+
+	// Truncated True when traversal stopped early due to depth, node, or lineage scan caps.
+	Truncated bool `json:"truncated"`
+
+	// TruncationReason Reason traversal was truncated when truncated is true.
+	TruncationReason *JobGraphTruncationReason `json:"truncation_reason,omitempty"`
+}
+
+// JobGraphDirection Effective traversal direction.
+type JobGraphDirection string
+
+// JobGraphTruncationReason Reason traversal was truncated when truncated is true.
+type JobGraphTruncationReason string
+
+// JobGraphEdge Directed dependency edge from an upstream job to a downstream dependent job.
+type JobGraphEdge struct {
+	// AllowFailure Whether failure or cancellation of from_job_id still satisfies this dependency edge.
+	AllowFailure bool `json:"allow_failure"`
+
+	// ArtifactInputs Optional upstream artifact inputs staged along this edge.
+	ArtifactInputs *[]ArtifactInput `json:"artifact_inputs,omitempty"`
+
+	// FromJobId Upstream dependency job identifier.
+	FromJobId string `json:"from_job_id"`
+
+	// Status Computed satisfaction status of this dependency edge.
+	Status JobGraphEdgeStatus `json:"status"`
+
+	// ToJobId Downstream dependent job identifier.
+	ToJobId string `json:"to_job_id"`
+}
+
+// JobGraphEdgeStatus Computed satisfaction status of this dependency edge.
+type JobGraphEdgeStatus string
+
+// JobGraphNode One job vertex in a multi-hop DAG graph.
+type JobGraphNode struct {
+	// Depth Signed hop distance from the root job (negative for upstream ancestors, 0 for root, positive for downstream descendants).
+	Depth int `json:"depth"`
+
+	// Id Job identifier.
+	Id string `json:"id"`
+
+	// Kind Job execution kind.
+	Kind JobGraphNodeKind `json:"kind"`
+
+	// State Current job lifecycle state.
+	State JobGraphNodeState `json:"state"`
+
+	// TenantId Owning tenant identifier.
+	TenantId string `json:"tenant_id"`
+
+	// TriggerContext Concise trigger provenance summary for a job node in a DAG graph.
+	TriggerContext *JobGraphTriggerContextSummary `json:"trigger_context,omitempty"`
+}
+
+// JobGraphNodeKind Job execution kind.
+type JobGraphNodeKind string
+
+// JobGraphNodeState Current job lifecycle state.
+type JobGraphNodeState string
+
+// JobGraphTriggerContextSummary Concise trigger provenance summary for a job node in a DAG graph.
+type JobGraphTriggerContextSummary struct {
+	// EventId Originating event identifier.
+	EventId *string `json:"event_id,omitempty"`
+
+	// EventType Originating event type.
+	EventType *string `json:"event_type,omitempty"`
+
+	// HopDepth Event trigger chaining hop depth.
+	HopDepth *int `json:"hop_depth,omitempty"`
+
+	// Label Trigger label summary.
+	Label *string `json:"label,omitempty"`
+
+	// RawSource Originating source system name.
+	RawSource *string `json:"raw_source,omitempty"`
+
+	// ScheduleId Schedule identifier when admitted by a schedule.
+	ScheduleId *string `json:"schedule_id,omitempty"`
+
+	// Source Origin class that admitted the job.
+	Source JobGraphTriggerContextSummarySource `json:"source"`
+
+	// Subject Trigger subject summary.
+	Subject *string `json:"subject,omitempty"`
+
+	// TriggerId EventTrigger identifier when admitted by a trigger.
+	TriggerId *string `json:"trigger_id,omitempty"`
+}
+
+// JobGraphTriggerContextSummarySource Origin class that admitted the job.
+type JobGraphTriggerContextSummarySource string
+
 // PlatformPolicy Global platform lease, fencing, retention, and payload limit policy.
 type PlatformPolicy struct {
 	AcceptTtlMs      int                        `json:"accept_ttl_ms"`
@@ -4563,6 +4845,24 @@ type CancelJobParams struct {
 	// IdempotencyKey Replay-safe mutation key.
 	IdempotencyKey string `json:"Idempotency-Key"`
 }
+
+// GetJobGraphParams defines parameters for GetJobGraph.
+type GetJobGraphParams struct {
+	// Direction Traversal direction relative to the root job.
+	Direction *GetJobGraphParamsDirection `form:"direction,omitempty" json:"direction,omitempty"`
+
+	// MaxDepth Maximum hop distance from the root job in each requested direction.
+	MaxDepth *int `form:"max_depth,omitempty" json:"max_depth,omitempty"`
+
+	// MaxNodes Maximum total nodes returned in the graph including the root job.
+	MaxNodes *int `form:"max_nodes,omitempty" json:"max_nodes,omitempty"`
+
+	// IncludeTerminal Whether to include non-root terminal jobs (succeeded, failed, cancelled) in traversal results.
+	IncludeTerminal *bool `form:"include_terminal,omitempty" json:"include_terminal,omitempty"`
+}
+
+// GetJobGraphParamsDirection defines parameters for GetJobGraph.
+type GetJobGraphParamsDirection string
 
 // RetryJobParams defines parameters for RetryJob.
 type RetryJobParams struct {
@@ -5881,6 +6181,13 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /v1/control/jobs/{id}/cancel (the `CancelJob` operationId).
 	CancelJob(ctx context.Context, id string, params *CancelJobParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetJobGraph Get Job Dependency Graph
+	//
+	// Returns a bounded multi-hop upstream and/or downstream DAG topology for a job using Valkey reverse dependency indexes, with strict tenant isolation and explicit truncation metadata.
+	//
+	// Corresponds with GET /v1/control/jobs/{id}/graph (the `GetJobGraph` operationId).
+	GetJobGraph(ctx context.Context, id string, params *GetJobGraphParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// RetryJobWithBody Retry Job
 	//
@@ -8008,6 +8315,23 @@ func (c *Client) PutJob(ctx context.Context, id string, params *PutJobParams, bo
 // Corresponds with POST /v1/control/jobs/{id}/cancel (the `CancelJob` operationId).
 func (c *Client) CancelJob(ctx context.Context, id string, params *CancelJobParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCancelJobRequest(c.Server, id, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetJobGraph Get Job Dependency Graph
+//
+// Returns a bounded multi-hop upstream and/or downstream DAG topology for a job using Valkey reverse dependency indexes, with strict tenant isolation and explicit truncation metadata.
+//
+// Corresponds with GET /v1/control/jobs/{id}/graph (the `GetJobGraph` operationId).
+func (c *Client) GetJobGraph(ctx context.Context, id string, params *GetJobGraphParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetJobGraphRequest(c.Server, id, params)
 	if err != nil {
 		return nil, err
 	}
@@ -11488,411 +11812,4 @@ func NewImportConfigRequestWithBody(server string, params *ImportConfigParams, c
 	}
 
 	return req, nil
-}
-
-// NewListEventTriggerRequest constructs an http.Request for the ListEventTrigger method
-func NewListEventTriggerRequest(server string, params *ListEventTriggerParams) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/event-triggers"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.Cursor != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewCreateEventTriggerRequest calls the generic CreateEventTrigger builder with application/json body
-func NewCreateEventTriggerRequest(server string, params *CreateEventTriggerParams, body CreateEventTriggerJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewCreateEventTriggerRequestWithBody(server, params, "application/json", bodyReader)
-}
-
-// NewCreateEventTriggerRequestWithBody constructs an http.Request for the CreateEventTrigger method, with any body, and a specified content type
-func NewCreateEventTriggerRequestWithBody(server string, params *CreateEventTriggerParams, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/event-triggers"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.DryRun != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "dry_run", *params.DryRun, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("Idempotency-Key", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewEvaluateEventTriggersRequest calls the generic EvaluateEventTriggers builder with application/json body
-func NewEvaluateEventTriggersRequest(server string, body EvaluateEventTriggersJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewEvaluateEventTriggersRequestWithBody(server, "application/json", bodyReader)
-}
-
-// NewEvaluateEventTriggersRequestWithBody constructs an http.Request for the EvaluateEventTriggers method, with any body, and a specified content type
-func NewEvaluateEventTriggersRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/event-triggers/evaluate"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	return req, nil
-}
-
-// NewDeleteEventTriggerRequest constructs an http.Request for the DeleteEventTrigger method
-func NewDeleteEventTriggerRequest(server string, id string, params *DeleteEventTriggerParams) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/event-triggers/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("If-Match", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewGetEventTriggerRequest constructs an http.Request for the GetEventTrigger method
-func NewGetEventTriggerRequest(server string, id string) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/event-triggers/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewPutEventTriggerRequest calls the generic PutEventTrigger builder with application/json body
-func NewPutEventTriggerRequest(server string, id string, params *PutEventTriggerParams, body PutEventTriggerJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewPutEventTriggerRequestWithBody(server, id, params, "application/json", bodyReader)
-}
-
-// NewPutEventTriggerRequestWithBody constructs an http.Request for the PutEventTrigger method, with any body, and a specified content type
-func NewPutEventTriggerRequestWithBody(server string, id string, params *PutEventTriggerParams, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/event-triggers/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.DryRun != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "dry_run", *params.DryRun, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("If-Match", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewListExclusiveLeaseRequest constructs an http.Request for the ListExclusiveLease method
-func NewListExclusiveLeaseRequest(server string, params *ListExclusiveLeaseParams) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/exclusive-leases"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.Cursor != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewCreateExclusiveLeaseRequest calls the generic CreateExclusiveLease builder with application/json body
-func NewCreateExclusiveLeaseRequest(server string, params *CreateExclusiveLeaseParams, body CreateExclusiveLeaseJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewCreateExclusiveLeaseRequestWithBody(server, params, "application/json", bodyReader)
 }

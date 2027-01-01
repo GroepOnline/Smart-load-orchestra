@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "f76ce6a45a42d8ee81e83f8e3db49bb27415932b",
-  "base_tree_sha": "b752e35ff4c968156d8fb75f833e7b880501131a",
-  "diff_digest_sha256": "59800ba2c29c0a288fef4871ddd16214e927e6063391650f022dc576bec7670d",
+  "base_sha": "539be0791e28fcd86fd2f344a55d231293682c27",
+  "base_tree_sha": "4c389d2cd99bdd70684204159bb5e278621d6dbd",
+  "diff_digest_sha256": "a07560771b44bb88b5d13ecd5ac84d3196b9598845d6d195b5131d1778cf02ef",
   "checks": [
     "verify-gate"
   ],
@@ -15,7 +15,7 @@
     {
       "path": "api/openapi/control-v1.yaml",
       "status": "M",
-      "sha256": "29cad58d12c5cb8f512e5d2de11cce6cbea86db4fbe0ca8114722e080e168f1e"
+      "sha256": "1f187379bf50d3abfd001e46d4f231db4fa29fe2ea11b3956e157c18a5d3263b"
     },
     {
       "path": "api/openapi/node-v1.yaml",
@@ -85,7 +85,7 @@
     {
       "path": "internal/httpapi/control/server.gen.go",
       "status": "M",
-      "sha256": "0dff90c759c23c357ebfc7366c1a2e8f47078308f52b6dcd025b6a0e759014e6"
+      "sha256": "b2383158bf244123df8ab66e46d37786e7c9763f2db45c51f7e7037a05f46afe"
     },
     {
       "path": "internal/httpapi/node/server.gen.go",
@@ -320,7 +320,7 @@
     {
       "path": "packages/orchestra-sdk/contract-lock.json",
       "status": "M",
-      "sha256": "a6aba5cecc08bbb887859bc01254b1f3589a44035472f3afa6fd98efc4ab4d2a"
+      "sha256": "3af947b5346c1b273f889aec209575a99ed1c3855e2adb92d7fa3b001308dab2"
     },
     {
       "path": "packages/orchestra-sdk/src/generated-node.ts",
@@ -330,12 +330,27 @@
     {
       "path": "packages/orchestra-sdk/src/generated.ts",
       "status": "M",
-      "sha256": "d9323ea5dac10a8f93200cc36461aa8ffebd1ce03ad56c8cbdd9c6d44c0c9e10"
+      "sha256": "6f2067d7e21448dd3036c4e4f12c747538267a81812c486301d656735b051ef6"
     },
     {
       "path": "pkg/sdk/control/client.gen.go",
       "status": "M",
-      "sha256": "18f20e7c8c971545af829a1eb5a96636aedea467472585958f91a93660728c59"
+      "sha256": "d9245392c1a9d6b9db06a82879356f34a16ed0e72f3a11574c6b2059643d33b4"
+    },
+    {
+      "path": "pkg/sdk/control/client_001.gen.go",
+      "status": "M",
+      "sha256": "f5a31e76c6d00c74d79c1129b431d3a2356848764705a3456d599a7efd05e435"
+    },
+    {
+      "path": "pkg/sdk/control/client_002.gen.go",
+      "status": "M",
+      "sha256": "6655d6d8c6ce8baf0021c870460e955531b7d8991e11f9b86c50f55a42e5dcde"
+    },
+    {
+      "path": "pkg/sdk/control/client_003.gen.go",
+      "status": "M",
+      "sha256": "51671d9898b356cb016d8eabec0012b1a003104f7943d20361304d3f6bb078f5"
     },
     {
       "path": "pkg/sdk/node/client.gen.go",
@@ -371,7 +386,7 @@
   "proof_artifacts": [
     {
       "path": "api/openapi/control-v1.yaml",
-      "sha256": "29cad58d12c5cb8f512e5d2de11cce6cbea86db4fbe0ca8114722e080e168f1e"
+      "sha256": "1f187379bf50d3abfd001e46d4f231db4fa29fe2ea11b3956e157c18a5d3263b"
     },
     {
       "path": "api/openapi/node-v1.yaml",
@@ -399,7 +414,7 @@
     },
     {
       "path": "internal/httpapi/control/server.gen.go",
-      "sha256": "0dff90c759c23c357ebfc7366c1a2e8f47078308f52b6dcd025b6a0e759014e6"
+      "sha256": "b2383158bf244123df8ab66e46d37786e7c9763f2db45c51f7e7037a05f46afe"
     },
     {
       "path": "internal/httpapi/node/server.gen.go",
@@ -411,7 +426,19 @@
     },
     {
       "path": "pkg/sdk/control/client.gen.go",
-      "sha256": "18f20e7c8c971545af829a1eb5a96636aedea467472585958f91a93660728c59"
+      "sha256": "d9245392c1a9d6b9db06a82879356f34a16ed0e72f3a11574c6b2059643d33b4"
+    },
+    {
+      "path": "pkg/sdk/control/client_001.gen.go",
+      "sha256": "f5a31e76c6d00c74d79c1129b431d3a2356848764705a3456d599a7efd05e435"
+    },
+    {
+      "path": "pkg/sdk/control/client_002.gen.go",
+      "sha256": "6655d6d8c6ce8baf0021c870460e955531b7d8991e11f9b86c50f55a42e5dcde"
+    },
+    {
+      "path": "pkg/sdk/control/client_003.gen.go",
+      "sha256": "51671d9898b356cb016d8eabec0012b1a003104f7943d20361304d3f6bb078f5"
     },
     {
       "path": "pkg/sdk/node/client.gen.go",

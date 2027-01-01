@@ -44,7 +44,7 @@ export {
 };
 
 export const ORCHESTRA_CONTRACT_DIGESTS = {
-  "control-v1.yaml": "29cad58d12c5cb8f512e5d2de11cce6cbea86db4fbe0ca8114722e080e168f1e",
+  "control-v1.yaml": "1f187379bf50d3abfd001e46d4f231db4fa29fe2ea11b3956e157c18a5d3263b",
   "node-v1.yaml": "7d3587f9aa68ea0b425c089ce5f9622a68f7e84629db952917b01d0a07a617a5",
   "telemetry-v1.yaml": "ac3a2dc16e081209d7556f1ae0fcb5ba58bd7bfddcf417d320cf2cefa1da10b7",
 } as const;
@@ -124,6 +124,7 @@ export const ORCHESTRA_PATHS = {
   GetILBPolicyStatus: "/v1/control/policy/ilb",
   GetIdentity: "/v1/control/whoami",
   GetJob: "/v1/control/jobs/{id}",
+  GetJobGraph: "/v1/control/jobs/{id}/graph",
   GetOverview: "/v1/telemetry/overview",
   GetPlatformPolicy: "/v1/control/policy",
   GetPool: "/v1/control/pools/{id}",

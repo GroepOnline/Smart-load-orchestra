@@ -4,8 +4,8 @@
     {
       "name": "control-v1.yaml",
       "version": "1.0.0",
-      "sha256": "29cad58d12c5cb8f512e5d2de11cce6cbea86db4fbe0ca8114722e080e168f1e",
-      "operations": 130
+      "sha256": "1f187379bf50d3abfd001e46d4f231db4fa29fe2ea11b3956e157c18a5d3263b",
+      "operations": 131
     },
     {
       "name": "node-v1.yaml",
@@ -20,7 +20,7 @@
       "operations": 17
     }
   ],
-  "uniqueDocumentedOperations": 162,
+  "uniqueDocumentedOperations": 163,
   "sdkOperations": [
     {
       "operationId": "AcquireExclusiveLease",
@@ -360,6 +360,11 @@
     {
       "operationId": "GetJob",
       "route": "GET /v1/control/jobs/{id}",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "GetJobGraph",
+      "route": "GET /v1/control/jobs/{id}/graph",
       "contract": "control-v1.yaml"
     },
     {

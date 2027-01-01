@@ -1439,6 +1439,150 @@ func (e JobBatchItemKind) Valid() bool {
 	}
 }
 
+// Defines values for JobGraphDirection.
+const (
+	JobGraphDirectionBoth       JobGraphDirection = "both"
+	JobGraphDirectionDownstream JobGraphDirection = "downstream"
+	JobGraphDirectionUpstream   JobGraphDirection = "upstream"
+)
+
+// Valid indicates whether the value is a known member of the JobGraphDirection enum.
+func (e JobGraphDirection) Valid() bool {
+	switch e {
+	case JobGraphDirectionBoth:
+		return true
+	case JobGraphDirectionDownstream:
+		return true
+	case JobGraphDirectionUpstream:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobGraphTruncationReason.
+const (
+	JobGraphTruncationMaxDepth             JobGraphTruncationReason = "max_depth"
+	JobGraphTruncationMaxLineagePages      JobGraphTruncationReason = "max_lineage_pages"
+	JobGraphTruncationMaxNodes             JobGraphTruncationReason = "max_nodes"
+	JobGraphTruncationMaxScannedLineageIDs JobGraphTruncationReason = "max_scanned_lineage_ids"
+)
+
+// Valid indicates whether the value is a known member of the JobGraphTruncationReason enum.
+func (e JobGraphTruncationReason) Valid() bool {
+	switch e {
+	case JobGraphTruncationMaxDepth:
+		return true
+	case JobGraphTruncationMaxLineagePages:
+		return true
+	case JobGraphTruncationMaxNodes:
+		return true
+	case JobGraphTruncationMaxScannedLineageIDs:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobGraphEdgeStatus.
+const (
+	JobGraphEdgeStatusBlocking              JobGraphEdgeStatus = "blocking"
+	JobGraphEdgeStatusSatisfied             JobGraphEdgeStatus = "satisfied"
+	JobGraphEdgeStatusSatisfiedAllowFailure JobGraphEdgeStatus = "satisfied_allow_failure"
+	JobGraphEdgeStatusWaiting               JobGraphEdgeStatus = "waiting"
+)
+
+// Valid indicates whether the value is a known member of the JobGraphEdgeStatus enum.
+func (e JobGraphEdgeStatus) Valid() bool {
+	switch e {
+	case JobGraphEdgeStatusBlocking:
+		return true
+	case JobGraphEdgeStatusSatisfied:
+		return true
+	case JobGraphEdgeStatusSatisfiedAllowFailure:
+		return true
+	case JobGraphEdgeStatusWaiting:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobGraphNodeKind.
+const (
+	JobGraphNodeKindApprovalGate JobGraphNodeKind = "approval_gate"
+	JobGraphNodeKindWorkload     JobGraphNodeKind = "workload"
+)
+
+// Valid indicates whether the value is a known member of the JobGraphNodeKind enum.
+func (e JobGraphNodeKind) Valid() bool {
+	switch e {
+	case JobGraphNodeKindApprovalGate:
+		return true
+	case JobGraphNodeKindWorkload:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobGraphNodeState.
+const (
+	JobGraphNodeStateAwaitingApproval JobGraphNodeState = "awaiting_approval"
+	JobGraphNodeStateCancelled        JobGraphNodeState = "cancelled"
+	JobGraphNodeStateDispatching      JobGraphNodeState = "dispatching"
+	JobGraphNodeStateFailed           JobGraphNodeState = "failed"
+	JobGraphNodeStateQueued           JobGraphNodeState = "queued"
+	JobGraphNodeStateReconciling      JobGraphNodeState = "reconciling"
+	JobGraphNodeStateRunning          JobGraphNodeState = "running"
+	JobGraphNodeStateSucceeded        JobGraphNodeState = "succeeded"
+)
+
+// Valid indicates whether the value is a known member of the JobGraphNodeState enum.
+func (e JobGraphNodeState) Valid() bool {
+	switch e {
+	case JobGraphNodeStateAwaitingApproval:
+		return true
+	case JobGraphNodeStateCancelled:
+		return true
+	case JobGraphNodeStateDispatching:
+		return true
+	case JobGraphNodeStateFailed:
+		return true
+	case JobGraphNodeStateQueued:
+		return true
+	case JobGraphNodeStateReconciling:
+		return true
+	case JobGraphNodeStateRunning:
+		return true
+	case JobGraphNodeStateSucceeded:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobGraphTriggerContextSummarySource.
+const (
+	JobGraphTriggerSourceInternalEvent JobGraphTriggerContextSummarySource = "internal_event"
+	JobGraphTriggerSourceSchedule      JobGraphTriggerContextSummarySource = "schedule"
+	JobGraphTriggerSourceWebhook       JobGraphTriggerContextSummarySource = "webhook"
+)
+
+// Valid indicates whether the value is a known member of the JobGraphTriggerContextSummarySource enum.
+func (e JobGraphTriggerContextSummarySource) Valid() bool {
+	switch e {
+	case JobGraphTriggerSourceInternalEvent:
+		return true
+	case JobGraphTriggerSourceSchedule:
+		return true
+	case JobGraphTriggerSourceWebhook:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PlatformPolicyDedupePolicy.
 const (
 	PlatformPolicyDedupePolicyDropIfQueued    PlatformPolicyDedupePolicy = "drop_if_queued"
@@ -2366,6 +2510,27 @@ func (e BulkRetryJobsParamsExpectedDispatchMode) Valid() bool {
 	case BulkRetryJobsExpectedDispatchModeLive:
 		return true
 	case BulkRetryJobsExpectedDispatchModeShadow:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for GetJobGraphParamsDirection.
+const (
+	GetJobGraphDirectionBoth       GetJobGraphParamsDirection = "both"
+	GetJobGraphDirectionDownstream GetJobGraphParamsDirection = "downstream"
+	GetJobGraphDirectionUpstream   GetJobGraphParamsDirection = "upstream"
+)
+
+// Valid indicates whether the value is a known member of the GetJobGraphParamsDirection enum.
+func (e GetJobGraphParamsDirection) Valid() bool {
+	switch e {
+	case GetJobGraphDirectionBoth:
+		return true
+	case GetJobGraphDirectionDownstream:
+		return true
+	case GetJobGraphDirectionUpstream:
 		return true
 	default:
 		return false
@@ -3619,6 +3784,123 @@ type JobBatchResult struct {
 	Items []JobBatchItemResult `json:"items"`
 }
 
+// JobGraph Bounded multi-hop DAG graph centered on a root job.
+type JobGraph struct {
+	// Direction Effective traversal direction.
+	Direction JobGraphDirection `json:"direction"`
+
+	// Edges Directed dependency edges between included nodes sorted by from_job_id then to_job_id.
+	Edges []JobGraphEdge `json:"edges"`
+
+	// IncludeTerminal Whether non-root terminal jobs were included in traversal.
+	IncludeTerminal bool `json:"include_terminal"`
+
+	// MaxDepth Effective maximum hop depth applied during traversal.
+	MaxDepth int `json:"max_depth"`
+
+	// MaxNodes Effective maximum node count applied during traversal.
+	MaxNodes int `json:"max_nodes"`
+
+	// Nodes Same-tenant job vertices sorted by depth then ID.
+	Nodes []JobGraphNode `json:"nodes"`
+
+	// RootJobId Focal root job identifier.
+	RootJobId string `json:"root_job_id"`
+
+	// Truncated True when traversal stopped early due to depth, node, or lineage scan caps.
+	Truncated bool `json:"truncated"`
+
+	// TruncationReason Reason traversal was truncated when truncated is true.
+	TruncationReason *JobGraphTruncationReason `json:"truncation_reason,omitempty"`
+}
+
+// JobGraphDirection Effective traversal direction.
+type JobGraphDirection string
+
+// JobGraphTruncationReason Reason traversal was truncated when truncated is true.
+type JobGraphTruncationReason string
+
+// JobGraphEdge Directed dependency edge from an upstream job to a downstream dependent job.
+type JobGraphEdge struct {
+	// AllowFailure Whether failure or cancellation of from_job_id still satisfies this dependency edge.
+	AllowFailure bool `json:"allow_failure"`
+
+	// ArtifactInputs Optional upstream artifact inputs staged along this edge.
+	ArtifactInputs *[]ArtifactInput `json:"artifact_inputs,omitempty"`
+
+	// FromJobId Upstream dependency job identifier.
+	FromJobId string `json:"from_job_id"`
+
+	// Status Computed satisfaction status of this dependency edge.
+	Status JobGraphEdgeStatus `json:"status"`
+
+	// ToJobId Downstream dependent job identifier.
+	ToJobId string `json:"to_job_id"`
+}
+
+// JobGraphEdgeStatus Computed satisfaction status of this dependency edge.
+type JobGraphEdgeStatus string
+
+// JobGraphNode One job vertex in a multi-hop DAG graph.
+type JobGraphNode struct {
+	// Depth Signed hop distance from the root job (negative for upstream ancestors, 0 for root, positive for downstream descendants).
+	Depth int `json:"depth"`
+
+	// Id Job identifier.
+	Id string `json:"id"`
+
+	// Kind Job execution kind.
+	Kind JobGraphNodeKind `json:"kind"`
+
+	// State Current job lifecycle state.
+	State JobGraphNodeState `json:"state"`
+
+	// TenantId Owning tenant identifier.
+	TenantId string `json:"tenant_id"`
+
+	// TriggerContext Concise trigger provenance summary for a job node in a DAG graph.
+	TriggerContext *JobGraphTriggerContextSummary `json:"trigger_context,omitempty"`
+}
+
+// JobGraphNodeKind Job execution kind.
+type JobGraphNodeKind string
+
+// JobGraphNodeState Current job lifecycle state.
+type JobGraphNodeState string
+
+// JobGraphTriggerContextSummary Concise trigger provenance summary for a job node in a DAG graph.
+type JobGraphTriggerContextSummary struct {
+	// EventId Originating event identifier.
+	EventId *string `json:"event_id,omitempty"`
+
+	// EventType Originating event type.
+	EventType *string `json:"event_type,omitempty"`
+
+	// HopDepth Event trigger chaining hop depth.
+	HopDepth *int `json:"hop_depth,omitempty"`
+
+	// Label Trigger label summary.
+	Label *string `json:"label,omitempty"`
+
+	// RawSource Originating source system name.
+	RawSource *string `json:"raw_source,omitempty"`
+
+	// ScheduleId Schedule identifier when admitted by a schedule.
+	ScheduleId *string `json:"schedule_id,omitempty"`
+
+	// Source Origin class that admitted the job.
+	Source JobGraphTriggerContextSummarySource `json:"source"`
+
+	// Subject Trigger subject summary.
+	Subject *string `json:"subject,omitempty"`
+
+	// TriggerId EventTrigger identifier when admitted by a trigger.
+	TriggerId *string `json:"trigger_id,omitempty"`
+}
+
+// JobGraphTriggerContextSummarySource Origin class that admitted the job.
+type JobGraphTriggerContextSummarySource string
+
 // PlatformPolicy Global platform lease, fencing, retention, and payload limit policy.
 type PlatformPolicy struct {
 	AcceptTtlMs      int                        `json:"accept_ttl_ms"`
@@ -4567,6 +4849,24 @@ type CancelJobParams struct {
 	IdempotencyKey string `json:"Idempotency-Key"`
 }
 
+// GetJobGraphParams defines parameters for GetJobGraph.
+type GetJobGraphParams struct {
+	// Direction Traversal direction relative to the root job.
+	Direction *GetJobGraphParamsDirection `form:"direction,omitempty" json:"direction,omitempty"`
+
+	// MaxDepth Maximum hop distance from the root job in each requested direction.
+	MaxDepth *int `form:"max_depth,omitempty" json:"max_depth,omitempty"`
+
+	// MaxNodes Maximum total nodes returned in the graph including the root job.
+	MaxNodes *int `form:"max_nodes,omitempty" json:"max_nodes,omitempty"`
+
+	// IncludeTerminal Whether to include non-root terminal jobs (succeeded, failed, cancelled) in traversal results.
+	IncludeTerminal *bool `form:"include_terminal,omitempty" json:"include_terminal,omitempty"`
+}
+
+// GetJobGraphParamsDirection defines parameters for GetJobGraph.
+type GetJobGraphParamsDirection string
+
 // RetryJobParams defines parameters for RetryJob.
 type RetryJobParams struct {
 	// DryRun Validate without persisting the operation.
@@ -5432,6 +5732,9 @@ type ServerInterface interface {
 	// CancelJob Cancel Job
 	// (POST /v1/control/jobs/{id}/cancel)
 	CancelJob(w http.ResponseWriter, r *http.Request, id string, params CancelJobParams)
+	// GetJobGraph Get Job Dependency Graph
+	// (GET /v1/control/jobs/{id}/graph)
+	GetJobGraph(w http.ResponseWriter, r *http.Request, id string, params GetJobGraphParams)
 	// RetryJob Retry Job
 	// (POST /v1/control/jobs/{id}/retry)
 	RetryJob(w http.ResponseWriter, r *http.Request, id string, params RetryJobParams)
@@ -7908,6 +8211,87 @@ func (siw *ServerInterfaceWrapper) CancelJob(w http.ResponseWriter, r *http.Requ
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CancelJob(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetJobGraph operation middleware
+func (siw *ServerInterfaceWrapper) GetJobGraph(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetJobGraphParams
+
+	// ------------- Optional query parameter "direction" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "direction", r.URL.Query(), &params.Direction, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "direction"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "direction", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "max_depth" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "max_depth", r.URL.Query(), &params.MaxDepth, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "max_depth"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "max_depth", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "max_nodes" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "max_nodes", r.URL.Query(), &params.MaxNodes, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "max_nodes"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "max_nodes", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "include_terminal" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "include_terminal", r.URL.Query(), &params.IncludeTerminal, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "include_terminal"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "include_terminal", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetJobGraph(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -12500,6 +12884,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/jobs/{id}/retry", wrapper.RetryJob)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/jobs/batch", wrapper.CreateJobBatch)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/jobs/{id}/retry-subgraph", wrapper.RetryJobSubgraph)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/control/jobs/{id}/graph", wrapper.GetJobGraph)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/control/sources", wrapper.ListSource)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/sources", wrapper.CreateSource)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/control/sources/{id}", wrapper.DeleteSource)
@@ -18849,6 +19234,110 @@ type CancelJobdefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response CancelJobdefaultApplicationProblemPlusJSONResponse) VisitCancelJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetJobGraphRequestObject struct {
+	Id     string `json:"id"`
+	Params GetJobGraphParams
+}
+
+type GetJobGraphResponseObject interface {
+	VisitGetJobGraphResponse(w http.ResponseWriter) error
+}
+
+type GetJobGraph200JSONResponse JobGraph
+
+func (response GetJobGraph200JSONResponse) VisitGetJobGraphResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetJobGraph400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response GetJobGraph400ApplicationProblemPlusJSONResponse) VisitGetJobGraphResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetJobGraph401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response GetJobGraph401ApplicationProblemPlusJSONResponse) VisitGetJobGraphResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetJobGraph403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response GetJobGraph403ApplicationProblemPlusJSONResponse) VisitGetJobGraphResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetJobGraph404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response GetJobGraph404ApplicationProblemPlusJSONResponse) VisitGetJobGraphResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetJobGraphdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetJobGraphdefaultApplicationProblemPlusJSONResponse) VisitGetJobGraphResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -31787,6 +32276,9 @@ type StrictServerInterface interface {
 	// CancelJob Cancel Job
 	// (POST /v1/control/jobs/{id}/cancel)
 	CancelJob(ctx context.Context, request CancelJobRequestObject) (CancelJobResponseObject, error)
+	// GetJobGraph Get Job Dependency Graph
+	// (GET /v1/control/jobs/{id}/graph)
+	GetJobGraph(ctx context.Context, request GetJobGraphRequestObject) (GetJobGraphResponseObject, error)
 	// RetryJob Retry Job
 	// (POST /v1/control/jobs/{id}/retry)
 	RetryJob(ctx context.Context, request RetryJobRequestObject) (RetryJobResponseObject, error)
@@ -33347,6 +33839,33 @@ func (sh *strictHandler) CancelJob(w http.ResponseWriter, r *http.Request, id st
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CancelJobResponseObject); ok {
 		if err := validResponse.VisitCancelJobResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetJobGraph operation middleware
+func (sh *strictHandler) GetJobGraph(w http.ResponseWriter, r *http.Request, id string, params GetJobGraphParams) {
+	var request GetJobGraphRequestObject
+
+	request.Id = id
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetJobGraph(ctx, request.(GetJobGraphRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetJobGraph")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetJobGraphResponseObject); ok {
+		if err := validResponse.VisitGetJobGraphResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
