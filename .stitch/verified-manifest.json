@@ -5,48 +5,68 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "ff806e598fceacfe4b4367ea13174c30c0972a3b",
-  "base_tree_sha": "992145ca9c87264f265dfdd579b87b252fb579a8",
-  "diff_digest_sha256": "b54e8b3ee9d609ebb2322cf5929833df59e4422ac2fe921f46e7e28e5e77fe21",
+  "base_sha": "54498167735107f8df0a5f5ad84a5ebca654215d",
+  "base_tree_sha": "f3bee96163ce756e28706ca92b9099d7327f9f21",
+  "diff_digest_sha256": "e7ceb883a4afb3effb5dbbfd181498ddb5697916045618b7b8390cca8ee1147a",
   "checks": [
     "domain-proof",
     "go-build",
     "go-vet",
     "gofmt",
     "govulncheck",
+    "ilb-autoresearch",
     "secret-hygiene",
+    "verify-cluster",
+    "verify-lint",
+    "verify-openapi",
+    "verify-ts-sdk",
     "verify-unit-pbt-cov"
   ],
   "changed_files": [
     {
-      "path": "internal/domain/cron.go",
+      "path": "AGENTS.md",
       "status": "M",
-      "sha256": "3055c57a7432b1b69a75201e4711bfb0ce6862a329372f8b677e70a37e55a748"
+      "sha256": "227c368e08bd99268be80c2a43b327bf14516d285df03f6338b684ec25af613e"
     },
     {
-      "path": "internal/domain/domain_hotpath_bench_test.go",
+      "path": "tools/cmd/slo-tool/verify_gate_parity_contract_test.go",
       "status": "A",
-      "sha256": "9c30b568daa2a38daa154c1881b3ef2e4acf6cf12c562d43df036ede2063448c"
+      "sha256": "b18085a1d29b4717c3b22c12c6c426088a856423b1c1e20804047f788bf0a973"
     },
     {
-      "path": "internal/domain/domain_hotpath_test.go",
+      "path": "tools/internal/verifygate/checks.go",
+      "status": "M",
+      "sha256": "ce2beeefa43008aa027cb265b43058769169efbcef76d18a952f31e9bf754016"
+    },
+    {
+      "path": "tools/internal/verifygate/domain_proof.go",
       "status": "A",
-      "sha256": "81c64c43c44a15db1c4d58e13c52110a65e2da749994837054870a1c358ddce6"
+      "sha256": "b126896be81894c339562c87b729095b21d30432b6116782495c76e6d26c9c87"
     },
     {
-      "path": "internal/domain/impact.go",
-      "status": "M",
-      "sha256": "be293324001300de9f765b6ae48b7d894a70412d4c10a2ccb3e4bed236993c84"
+      "path": "tools/internal/verifygate/domain_proof_test.go",
+      "status": "A",
+      "sha256": "5c384bbd9dc12532a01538b9b8c330951d4ab8cee6ffc3100393a75f966e0f97"
     },
     {
-      "path": "internal/domain/kinds.go",
+      "path": "tools/internal/verifygate/exec.go",
       "status": "M",
-      "sha256": "9c5a492ce1ba2eb040888ecb46d6f92998238d2550d4e8091581bf78e47325db"
+      "sha256": "bd6e01dd96f45e0f0a5dd856e8ac6855ab6fd4878601e973d68cdabc15bf9a5b"
     },
     {
-      "path": "internal/domain/ulid.go",
+      "path": "tools/internal/verifygate/gate.go",
       "status": "M",
-      "sha256": "d12b4eb16cb7259ec3660760bf516700107e3303f1c2fec84643d9d778846149"
+      "sha256": "ccdc17bb5fb21cbfc0c1971c9f252d1222bd5bbfe91cb0aa6b290b81fad74452"
+    },
+    {
+      "path": "tools/internal/verifygate/parity_review_test.go",
+      "status": "A",
+      "sha256": "6cf1ee5b5682fade6fcb03958c83c5d7405ce2026d73508d19f4569246d6da8d"
+    },
+    {
+      "path": "tools/internal/verifygate/verifygate_regression_test.go",
+      "status": "M",
+      "sha256": "bdce095d509151a50b02b06a99b1c4ae3e4d013a9790f7713ae41fde00230602"
     }
   ],
   "proof_artifacts": [
