@@ -75,6 +75,16 @@ func validServiceDNS(s string) bool {
 }
 
 func validateServiceSpec(p string, svc ServiceContainer) error {
+	if name, dg, ok := strings.Cut(svc.Image, "@"); len(svc.Image) == 0 || len(svc.Image) > 512 || strings.Contains(svc.Image, "${{") || strings.ContainsAny(svc.Image, " \t\r\n\x00") || !ok || strings.TrimSpace(name) == "" || !ValidSHA256Digest(dg) {
+		return invalid(KindJob, p+".image", "must be pinned by immutable @sha256:<64 lowercase hex> digest")
+	}
+	if err := validateServiceEnvAndPorts(p, svc); err != nil {
+		return err
+	}
+	return validateServiceBounds(p, svc)
+}
+
+func validateServiceEnvAndPorts(p string, svc ServiceContainer) error {
 	if len(svc.Env) > 64 || len(svc.Ports) > 16 {
 		return invalid(KindJob, p, "exceeds maximum env entries (64) or ports (16)")
 	}
@@ -83,18 +93,8 @@ func validateServiceSpec(p string, svc ServiceContainer) error {
 			return invalid(KindJob, p+".env", fmt.Sprintf("invalid environment variable entry %q", k))
 		}
 	}
-	if err := validateServiceImageAndPorts(p, svc.Image, svc.Ports); err != nil {
-		return err
-	}
-	return validateServiceBounds(p, svc)
-}
-
-func validateServiceImageAndPorts(p, image string, ports []int32) error {
-	if name, dg, ok := strings.Cut(image, "@"); len(image) == 0 || len(image) > 512 || strings.Contains(image, "${{") || strings.ContainsAny(image, " \t\r\n\x00") || !ok || strings.TrimSpace(name) == "" || !ValidSHA256Digest(dg) {
-		return invalid(KindJob, p+".image", "must be pinned by immutable @sha256:<64 lowercase hex> digest")
-	}
-	seen := make(map[int32]struct{}, len(ports))
-	for _, port := range ports {
+	seen := make(map[int32]struct{}, len(svc.Ports))
+	for _, port := range svc.Ports {
 		if _, dup := seen[port]; dup || port < 1 || port > 65535 {
 			return invalid(KindJob, p+".ports", "ports must be unique values between 1 and 65535")
 		}

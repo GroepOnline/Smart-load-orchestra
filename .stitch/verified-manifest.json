@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "6c38bcd9b5f82239ef9683b80232b157bd2a498f",
   "base_tree_sha": "cb1226ca74629b6bfbab59e5872136c1ca01d3e8",
-  "diff_digest_sha256": "10dcdf26c593327de0f195e99a90042de035bcbdbe272061d1d72781df409102",
+  "diff_digest_sha256": "3bf6424c74905b375f9ab99cf2b2892f7faa0c1ed60bcdb6248f6fbb6f0289ca",
   "checks": [
     "verify-gate"
   ],
@@ -68,6 +68,11 @@
       "sha256": "dc0310f76144cf2114d38ae3cfe3ba9cd9cc9ecd54588c96ff23d8c1e0f4faa1"
     },
     {
+      "path": "internal/domain/service_spec_precedence_test.go",
+      "status": "A",
+      "sha256": "73a7ab357177e9769f43194c8a9f5bc1c8897743c2eb35a1725069d5b4fb1b80"
+    },
+    {
       "path": "internal/domain/validate_control.go",
       "status": "M",
       "sha256": "68c8e96fcb75d6c4248b52e6df53f04f901f870ccc4513665dd748927495d68f"
@@ -75,7 +80,7 @@
     {
       "path": "internal/domain/validate_job_gate.go",
       "status": "M",
-      "sha256": "741e23955250959264c6061d4d77d4ed343d2fc0ff9035284a283a0faa718343"
+      "sha256": "bbdc9cd2902d9b836d74474c3fe7927cd4d7606a510ed260c692f004588ecaff"
     },
     {
       "path": "internal/domain/validate_job_services_test.go",
