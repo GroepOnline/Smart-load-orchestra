@@ -3,14 +3,14 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { describe, it } from "node:test";
 import {
-  ORCHESTRA_OPERATIONS,
-  OrchestraClientError,
   computeAccessTokenHash,
   computeJwkThumbprint,
   createOAuthTokenProvider,
   createOrchestraClient,
   generateDPoPKeyPair,
   importDPoPPrivateKeyPem,
+  ORCHESTRA_OPERATIONS,
+  OrchestraClientError,
   signDPoPProof,
 } from "../dist/index.js";
 
@@ -41,14 +41,8 @@ function decodeJwtParts(jwt) {
 async function verifyProofSignature(jwt) {
   const { header, payload, signingInput, signature } = decodeJwtParts(jwt);
   assert.equal(header.typ, "dpop+jwt");
-  const importParams =
-    header.alg === "ES256"
-      ? { name: "ECDSA", namedCurve: "P-256" }
-      : { name: "Ed25519" };
-  const verifyParams =
-    header.alg === "ES256"
-      ? { name: "ECDSA", hash: "SHA-256" }
-      : { name: "Ed25519" };
+  const importParams = header.alg === "ES256" ? { name: "ECDSA", namedCurve: "P-256" } : { name: "Ed25519" };
+  const verifyParams = header.alg === "ES256" ? { name: "ECDSA", hash: "SHA-256" } : { name: "Ed25519" };
   const pubKey = await globalThis.crypto.subtle.importKey("jwk", header.jwk, importParams, false, ["verify"]);
   const valid = await globalThis.crypto.subtle.verify(verifyParams, pubKey, signature, signingInput);
   assert.equal(valid, true, `DPoP ${header.alg} signature must verify`);
@@ -182,10 +176,7 @@ describe("@groeponline/orchestra-sdk DPoP, writes, and RFC 9457 errors", () => {
       );
       assert.equal(canceled.data.id, "job_01J00000000000000000000000");
 
-      const deleted = await client.deletePool(
-        { id: "pool_1" },
-        { idempotencyKey: "idem-del-1", ifMatch: '"rev-2"' },
-      );
+      const deleted = await client.deletePool({ id: "pool_1" }, { idempotencyKey: "idem-del-1", ifMatch: '"rev-2"' });
       assert.equal(deleted.data, undefined);
 
       assert.equal(tokenCalls, 2);
@@ -210,31 +201,61 @@ describe("@groeponline/orchestra-sdk DPoP, writes, and RFC 9457 errors", () => {
         status: 401,
         expectedCode: "orchestra_auth_failed",
         headers: { "www-authenticate": 'DPoP error="invalid_token", algs="ES256 EdDSA"' },
-        problem: { type: "https://orchestra.example/problems/dpop-required", title: "Unauthorized", status: 401, detail: "DPoP proof required", code: "dpop_required" },
+        problem: {
+          type: "https://orchestra.example/problems/dpop-required",
+          title: "Unauthorized",
+          status: 401,
+          detail: "DPoP proof required",
+          code: "dpop_required",
+        },
       },
       {
         status: 403,
         expectedCode: "orchestra_forbidden",
         headers: {},
-        problem: { type: "https://orchestra.example/problems/forbidden", title: "Forbidden", status: 403, detail: "missing scope jobs:write", code: "insufficient_scope" },
+        problem: {
+          type: "https://orchestra.example/problems/forbidden",
+          title: "Forbidden",
+          status: 403,
+          detail: "missing scope jobs:write",
+          code: "insufficient_scope",
+        },
       },
       {
         status: 404,
         expectedCode: "orchestra_not_found",
         headers: {},
-        problem: { type: "https://orchestra.example/problems/not-found", title: "Not Found", status: 404, detail: "job not found", code: "not_found" },
+        problem: {
+          type: "https://orchestra.example/problems/not-found",
+          title: "Not Found",
+          status: 404,
+          detail: "job not found",
+          code: "not_found",
+        },
       },
       {
         status: 409,
         expectedCode: "orchestra_conflict",
         headers: {},
-        problem: { type: "https://orchestra.example/problems/conflict", title: "Conflict", status: 409, detail: "idempotency key reused with different payload", code: "ERR_IDEMPOTENCY_CONFLICT" },
+        problem: {
+          type: "https://orchestra.example/problems/conflict",
+          title: "Conflict",
+          status: 409,
+          detail: "idempotency key reused with different payload",
+          code: "ERR_IDEMPOTENCY_CONFLICT",
+        },
       },
       {
         status: 429,
         expectedCode: "orchestra_rate_limited",
         headers: { "retry-after": "15" },
-        problem: { type: "https://orchestra.example/problems/rate-limited", title: "Too Many Requests", status: 429, detail: "rate limit exceeded", code: "rate_limited" },
+        problem: {
+          type: "https://orchestra.example/problems/rate-limited",
+          title: "Too Many Requests",
+          status: 429,
+          detail: "rate limit exceeded",
+          code: "rate_limited",
+        },
       },
     ];
 
@@ -292,6 +313,69 @@ describe("@groeponline/orchestra-sdk DPoP, writes, and RFC 9457 errors", () => {
       assert.ok(ORCHESTRA_OPERATIONS[op.operationId], `missing descriptor for ${op.operationId}`);
       const fnName = op.operationId[0].toLowerCase() + op.operationId.slice(1);
       assert.equal(typeof client[fnName], "function", `missing client method ${fnName} for ${op.operationId}`);
+    }
+  });
+
+  it("fails closed with orchestra_credential_unavailable when a DPoP token provider returns no proof", async () => {
+    let requests = 0;
+    const srv = await startServer((_req, res) => {
+      requests++;
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ items: [] }));
+    });
+
+    try {
+      const emptyProofProvider = Object.assign(async () => "tok-dpop-only", {
+        getTokenType: () => "DPoP",
+        signDPoPProof: async () => undefined,
+      });
+      const client = createOrchestraClient({
+        baseUrl: srv.baseUrl,
+        getAccessToken: emptyProofProvider,
+      });
+
+      await assert.rejects(
+        () => client.listPools(),
+        (err) => {
+          assert.ok(err instanceof OrchestraClientError);
+          assert.equal(err.code, "orchestra_credential_unavailable");
+          assert.equal(err.status, 503);
+          return true;
+        },
+      );
+      assert.equal(requests, 0);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it("uppercases lowercase HTTP methods before calling tokenProvider.signDPoPProof", async () => {
+    const seenMethods = [];
+    const srv = await startServer((req, res) => {
+      assert.equal(req.headers.authorization, "DPoP tok-dpop-case");
+      assert.equal(req.headers.dpop, "proof.header.sig");
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ items: [] }));
+    });
+
+    try {
+      const tokenProvider = Object.assign(async () => "tok-dpop-case", {
+        getTokenType: () => "DPoP",
+        signDPoPProof: async (method) => {
+          seenMethods.push(method);
+          return "proof.header.sig";
+        },
+      });
+      const client = createOrchestraClient({
+        baseUrl: srv.baseUrl,
+        getAccessToken: tokenProvider,
+      });
+
+      const res = await client.requestJson("get", "/v1/control/pools");
+      assert.deepEqual(res.data, { items: [] });
+      assert.deepEqual(seenMethods, ["GET"]);
+    } finally {
+      await srv.close();
     }
   });
 });
