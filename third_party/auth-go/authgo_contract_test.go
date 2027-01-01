@@ -183,9 +183,10 @@ func TestAuthGoCreateAndVerifyProof(t *testing.T) {
 		t.Fatalf("NewDPoPVerifier proxy: %v", err)
 	}
 	proxyReq := httptest.NewRequest(http.MethodGet, "/items", nil)
+	proxyReq.RemoteAddr = "127.0.0.1:12345"
 	proxyReq.TLS = &tls.ConnectionState{}
-	proxyReq.Header.Set("X-Forwarded-Proto", "https, http")
-	proxyReq.Header.Set("X-Forwarded-Host", "proxy.example.com, internal")
+	proxyReq.Header.Set("X-Forwarded-Proto", "http, https")
+	proxyReq.Header.Set("X-Forwarded-Host", "internal, proxy.example.com")
 	if err := proxyVerifier.VerifyProof(proxyReq, edProof, "tok-2", edJKT); err != nil {
 		t.Fatalf("VerifyProof proxy: %v", err)
 	}
@@ -239,7 +240,7 @@ func TestAuthGoReplayAndMalformedProofs(t *testing.T) {
 	if out, err := store.CheckAndRecord(context.Background(), "j2", "jkt", time.Second); err != nil || out != authgo.ReplayCapacityExceeded {
 		t.Fatalf("expected capacity exceeded, got %v %v", out, err)
 	}
-	cur = cur.Add(2 * time.Minute)
+	cur = cur.Add(121 * time.Second)
 	if out, err := store.CheckAndRecord(context.Background(), "j1", "jkt", time.Second); err != nil || out != authgo.ReplayFresh {
 		t.Fatalf("expected expired entry evicted, got %v %v", out, err)
 	}

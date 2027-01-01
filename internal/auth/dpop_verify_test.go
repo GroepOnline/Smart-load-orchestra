@@ -334,7 +334,7 @@ func TestDPoPVerifierReverseProxyHTUNormalization(t *testing.T) {
 		t.Fatalf("PublicBaseURL VerifyProof: %v", err)
 	}
 
-	// 2. TrustProxyHeaders honors X-Forwarded-Proto and X-Forwarded-Host.
+	// 2. TrustProxyHeaders honors rightmost X-Forwarded-Proto and X-Forwarded-Host from loopback by default.
 	vProxy, err := NewDPoPVerifier(DPoPVerifierConfig{
 		ClockSkew:         time.Minute,
 		TrustProxyHeaders: true,
@@ -344,11 +344,42 @@ func TestDPoPVerifierReverseProxyHTUNormalization(t *testing.T) {
 		t.Fatal(err)
 	}
 	reqProxied := httptest.NewRequest(http.MethodGet, "http://10.0.0.5:8080/v1/telemetry/events?limit=5", nil)
-	reqProxied.Header.Set("X-Forwarded-Proto", "https, http")
-	reqProxied.Header.Set("X-Forwarded-Host", "orchestra.chefgroep.online, internal.local")
+	reqProxied.RemoteAddr = "127.0.0.1:54321"
+	reqProxied.Header.Set("X-Forwarded-Proto", "http, https")
+	reqProxied.Header.Set("X-Forwarded-Host", "internal.local, orchestra.chefgroep.online")
 	proofProxied, _ := pkgauth.SignDPoPProof(edKey, http.MethodGet, "https://orchestra.chefgroep.online/v1/telemetry/events", accessTok, "", now, rand.Reader)
 	if err := vProxy.VerifyProof(reqProxied, proofProxied, accessTok, jkt); err != nil {
 		t.Fatalf("TrustProxyHeaders VerifyProof: %v", err)
+	}
+
+	// 2b. Non-loopback peer fails closed unless explicitly included in TrustedProxyCIDRs.
+	reqSpoofed := httptest.NewRequest(http.MethodGet, "http://10.0.0.5:8080/v1/telemetry/events?limit=5", nil)
+	reqSpoofed.RemoteAddr = "198.51.100.25:43210"
+	reqSpoofed.Header.Set("X-Forwarded-Proto", "https")
+	reqSpoofed.Header.Set("X-Forwarded-Host", "orchestra.chefgroep.online")
+	if err := vProxy.VerifyProof(reqSpoofed, proofProxied, accessTok, jkt); !errors.Is(err, ErrInvalidDPoPProof) {
+		t.Fatalf("untrusted peer with TrustProxyHeaders err = %v; want ErrInvalidDPoPProof", err)
+	}
+
+	// 2c. Explicit TrustedProxyCIDRs allows matching peer and rejects invalid CIDRs.
+	vCIDR, err := NewDPoPVerifier(DPoPVerifierConfig{
+		ClockSkew:         time.Minute,
+		TrustProxyHeaders: true,
+		TrustedProxyCIDRs: []string{"198.51.100.0/24"},
+		Now:               func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := vCIDR.VerifyProof(reqSpoofed, proofProxied, accessTok, jkt); err != nil {
+		t.Fatalf("explicit TrustedProxyCIDRs VerifyProof: %v", err)
+	}
+	if _, err := NewDPoPVerifier(DPoPVerifierConfig{
+		ClockSkew:         time.Minute,
+		TrustProxyHeaders: true,
+		TrustedProxyCIDRs: []string{"not-a-cidr"},
+	}); err == nil {
+		t.Fatal("expected error for invalid TrustedProxyCIDRs")
 	}
 
 	// 3. Untrusted proxy headers are ignored (fail closed).

@@ -10,8 +10,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth/dpopproxy"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -42,9 +44,13 @@ type DPoPVerifierConfig struct {
 	// reverse proxy.
 	PublicBaseURL string
 	// TrustProxyHeaders, when true and PublicBaseURL is empty, uses
-	// X-Forwarded-Proto and X-Forwarded-Host to reconstruct the external URL
-	// for htu validation.
+	// X-Forwarded-Proto and X-Forwarded-Host from trusted reverse proxies to
+	// reconstruct the external URL for htu validation.
 	TrustProxyHeaders bool
+	// TrustedProxyCIDRs restricts which direct peer IP addresses/CIDRs may
+	// supply forwarded proxy headers when TrustProxyHeaders is true. Empty
+	// defaults fail-closed to loopback (127.0.0.1/32 and ::1/128).
+	TrustedProxyCIDRs []string
 	// Now returns the current time; nil uses clock.Now.
 	Now func() time.Time
 }
@@ -52,14 +58,19 @@ type DPoPVerifierConfig struct {
 // DPoPVerifier verifies RFC 9449 DPoP proof JWTs (ES256 and EdDSA only) and
 // enforces cnf.jkt key-binding and replay protection.
 type DPoPVerifier struct {
-	cfg        DPoPVerifierConfig
-	publicBase *url.URL
+	cfg            DPoPVerifierConfig
+	publicBase     *url.URL
+	trustedProxies []netip.Prefix
 }
 
 // NewDPoPVerifier validates cfg and returns a DPoPVerifier.
 func NewDPoPVerifier(cfg DPoPVerifierConfig) (*DPoPVerifier, error) {
 	if cfg.ClockSkew <= 0 {
 		return nil, fmt.Errorf("auth: DPoP clock skew must be positive (Class-C policy)")
+	}
+	trustedProxies, err := dpopproxy.ParseTrustedProxyCIDRs(cfg.TrustedProxyCIDRs, cfg.TrustProxyHeaders)
+	if err != nil {
+		return nil, err
 	}
 	var publicBase *url.URL
 	if trimmed := strings.TrimSpace(cfg.PublicBaseURL); trimmed != "" {
@@ -76,7 +87,11 @@ func NewDPoPVerifier(cfg DPoPVerifierConfig) (*DPoPVerifier, error) {
 	if cfg.Now == nil {
 		cfg.Now = clock.Now
 	}
-	return &DPoPVerifier{cfg: cfg, publicBase: publicBase}, nil
+	return &DPoPVerifier{
+		cfg:            cfg,
+		publicBase:     publicBase,
+		trustedProxies: trustedProxies,
+	}, nil
 }
 
 // VerifyProof validates an RFC 9449 DPoP proof JWT against request r,
@@ -296,16 +311,7 @@ func (v *DPoPVerifier) canonicalRequestHTU(r *http.Request) (string, error) {
 	if v.publicBase != nil {
 		return normalizeWithPublicBase(v.publicBase, reqPath)
 	}
-	scheme := directRequestScheme(r)
-	host := directRequestHost(r)
-	if v.cfg.TrustProxyHeaders {
-		if proto := firstForwardedValue(r.Header.Get("X-Forwarded-Proto")); proto == "http" || proto == "https" {
-			scheme = proto
-		}
-		if fwdHost := firstForwardedValue(r.Header.Get("X-Forwarded-Host")); fwdHost != "" {
-			host = fwdHost
-		}
-	}
+	scheme, host := dpopproxy.ResolveRequestSchemeAndHost(r, v.cfg.TrustProxyHeaders, v.trustedProxies)
 	if host == "" {
 		return "", fmt.Errorf("request host is empty")
 	}
@@ -322,35 +328,4 @@ func normalizeWithPublicBase(base *url.URL, reqPath string) (string, error) {
 		path = basePath + path
 	}
 	return pkgauth.NormalizeDPoPHTU(base.Scheme + "://" + base.Host + path)
-}
-
-func directRequestScheme(r *http.Request) string {
-	if r.URL != nil {
-		switch strings.ToLower(r.URL.Scheme) {
-		case "http", "https":
-			return strings.ToLower(r.URL.Scheme)
-		}
-	}
-	if r.TLS != nil {
-		return "https"
-	}
-	return "http"
-}
-
-func directRequestHost(r *http.Request) string {
-	if h := strings.TrimSpace(r.Host); h != "" {
-		return h
-	}
-	if r.URL != nil {
-		return strings.TrimSpace(r.URL.Host)
-	}
-	return ""
-}
-
-func firstForwardedValue(raw string) string {
-	if raw == "" {
-		return ""
-	}
-	first, _, _ := strings.Cut(raw, ",")
-	return strings.ToLower(strings.TrimSpace(first))
 }
