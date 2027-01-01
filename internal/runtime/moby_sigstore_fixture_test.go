@@ -106,6 +106,18 @@ func (f *fakeMobyAPI) ContainerCreate(_ context.Context, opts client.ContainerCr
 	return client.ContainerCreateResult{ID: "ctr_" + string(rune('a'+f.containerSeq-1))}, nil
 }
 
+func (f *fakeMobyAPI) ContainerInspect(_ context.Context, containerID string, _ client.ContainerInspectOptions) (client.ContainerInspectResult, error) {
+	return client.ContainerInspectResult{
+		Container: container.InspectResponse{
+			ID: containerID,
+			State: &container.State{
+				Running: true,
+				Status:  container.StateRunning,
+			},
+		},
+	}, nil
+}
+
 func (f *fakeMobyAPI) ContainerList(_ context.Context, _ client.ContainerListOptions) (client.ContainerListResult, error) {
 	return client.ContainerListResult{}, nil
 }

@@ -9,6 +9,21 @@ import (
 	"strings"
 )
 
+// PreviewWebhookDestinationWithBodyWithResponse Preview Outbound Webhook Connector Template
+//
+// Render the declarative connector template envelope and flattened template variables for an outbound webhook destination without making an outbound HTTP request.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/webhooks/out/{id}/preview (the `PreviewWebhookDestination` operationId).
+func (c *ClientWithResponses) PreviewWebhookDestinationWithBodyWithResponse(ctx context.Context, id string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PreviewWebhookDestinationResponse, error) {
+	rsp, err := c.PreviewWebhookDestinationWithBody(ctx, id, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePreviewWebhookDestinationResponse(rsp)
+}
+
 // PreviewWebhookDestinationWithResponse Preview Outbound Webhook Connector Template
 //
 // Render the declarative connector template envelope and flattened template variables for an outbound webhook destination without making an outbound HTTP request.

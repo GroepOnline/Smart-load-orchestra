@@ -420,22 +420,24 @@ type Enrollment struct {
 // holder. It deliberately carries no secret material and no execution result;
 // it is input provenance only.
 type AttemptJob struct {
-	JobID                 string                     `json:"job_id"`
-	SourceID              string                     `json:"source_id"`
-	ProfileID             string                     `json:"profile_id"`
-	TrustTier             string                     `json:"trust_tier"`
-	HandoffMode           domain.HandoffMode         `json:"handoff_mode"`
-	CancelRequested       bool                       `json:"cancel_requested,omitempty"`
-	Resources             *domain.Resources          `json:"resources,omitempty"`
-	CachePolicy           string                     `json:"cache_policy,omitempty"`
-	Cache                 *AttemptCacheConfig        `json:"cache,omitempty"`
-	IsolationSpec         map[string]any             `json:"isolation_spec,omitempty"`
-	RunnerImageMaxAgeDays int64                      `json:"runner_image_max_age_days,omitempty"`
-	DependsOn             []domain.JobDependency     `json:"depends_on,omitempty"`
-	ResolvedOutputs       *domain.ResolvedJobOutputs `json:"resolved_outputs,omitempty"`
-	Impact                domain.JobImpact           `json:"impact"`
-	ToolchainBindings     []domain.ToolchainBinding  `json:"toolchain_bindings,omitempty"`
-	TriggerContext        *domain.TriggerContext     `json:"trigger_context,omitempty"`
+	JobID                 string                            `json:"job_id"`
+	SourceID              string                            `json:"source_id"`
+	ProfileID             string                            `json:"profile_id"`
+	TrustTier             string                            `json:"trust_tier"`
+	HandoffMode           domain.HandoffMode                `json:"handoff_mode"`
+	CancelRequested       bool                              `json:"cancel_requested,omitempty"`
+	Resources             *domain.Resources                 `json:"resources,omitempty"`
+	CachePolicy           string                            `json:"cache_policy,omitempty"`
+	Cache                 *AttemptCacheConfig               `json:"cache,omitempty"`
+	IsolationSpec         map[string]any                    `json:"isolation_spec,omitempty"`
+	RunnerImageMaxAgeDays int64                             `json:"runner_image_max_age_days,omitempty"`
+	ServiceRefs           []string                          `json:"service_refs,omitempty"`
+	ServiceTemplates      map[string]domain.ServiceTemplate `json:"service_templates,omitempty"`
+	DependsOn             []domain.JobDependency            `json:"depends_on,omitempty"`
+	ResolvedOutputs       *domain.ResolvedJobOutputs        `json:"resolved_outputs,omitempty"`
+	Impact                domain.JobImpact                  `json:"impact"`
+	ToolchainBindings     []domain.ToolchainBinding         `json:"toolchain_bindings,omitempty"`
+	TriggerContext        *domain.TriggerContext            `json:"trigger_context,omitempty"`
 }
 
 type attemptState struct {
