@@ -229,3 +229,32 @@ func TestDoctorCheckFromHTTPProblemDetailAndScopeHints(t *testing.T) {
 		t.Fatalf("control 403 hint = %q, want control-plane hint", ctrlCheck.Hint)
 	}
 }
+
+func TestResolveCLIEndpointsFallbackPrecedence(t *testing.T) {
+	t.Setenv("TEST_MCP_CONTROL", "")
+	t.Setenv("TEST_MCP_TELEMETRY", "")
+	cfg := CLIMCPConfig{
+		ControlEnvName:   "TEST_MCP_CONTROL",
+		TelemetryEnvName: "TEST_MCP_TELEMETRY",
+		ValidateEndpoint: func(_, raw string) (string, error) { return strings.TrimRight(raw, "/"), nil },
+		FallbackEndpoints: func() (string, string, error) {
+			return "https://ctx-ctrl.internal", "https://ctx-tel.internal", nil
+		},
+	}
+
+	ctrl, tel, err := resolveCLIEndpoints(cfg, "", "")
+	if err != nil || ctrl != "https://ctx-ctrl.internal" || tel != "https://ctx-tel.internal" {
+		t.Fatalf("context fallback = %q, %q, %v", ctrl, tel, err)
+	}
+
+	t.Setenv("TEST_MCP_CONTROL", "https://env-ctrl.internal")
+	ctrl, tel, err = resolveCLIEndpoints(cfg, "", "")
+	if err != nil || ctrl != "https://env-ctrl.internal" || tel != "https://env-ctrl.internal" {
+		t.Fatalf("env override = %q, %q, %v", ctrl, tel, err)
+	}
+
+	ctrl, tel, err = resolveCLIEndpoints(cfg, "https://flag-ctrl.internal", "https://flag-tel.internal")
+	if err != nil || ctrl != "https://flag-ctrl.internal" || tel != "https://flag-tel.internal" {
+		t.Fatalf("flag override = %q, %q, %v", ctrl, tel, err)
+	}
+}
