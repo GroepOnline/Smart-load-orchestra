@@ -119,7 +119,7 @@ func (c *Collector) Collect(ctx context.Context) (any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("collect pools: %w", err)
 	}
-	jobs, queuedJobs, jobTotal, jobTrunc, err := c.collectJobs(ctx)
+	jobs, queuedJobs, awaitingApprovalJobs, jobTotal, jobTrunc, err := c.collectJobs(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("collect jobs: %w", err)
 	}
@@ -133,9 +133,10 @@ func (c *Collector) Collect(ctx context.Context) (any, error) {
 	}
 
 	snap.Overview = telemetryhttp.Overview{
-		SnapshotCursor: strconv.FormatInt(cursorMS, 10),
-		Systems:        onlineSystems,
-		QueuedJobs:     queuedJobs,
+		SnapshotCursor:       strconv.FormatInt(cursorMS, 10),
+		Systems:              onlineSystems,
+		QueuedJobs:           queuedJobs,
+		AwaitingApprovalJobs: awaitingApprovalJobs,
 	}
 	snap.Systems = systems
 	snap.Pools = pools
@@ -174,43 +175,90 @@ func (c *Collector) collectSystems(ctx context.Context) ([]domain.System, int, i
 	return items, online, total, truncated, nil
 }
 
-func (c *Collector) collectJobs(ctx context.Context) ([]domain.Job, int, int, bool, error) {
+func decodeOverviewJobCardinalities(counts []int64) (int, int, error) {
+	if len(counts) != 2 || counts[0] < 0 || counts[0] > math.MaxInt || counts[1] < 0 || counts[1] > math.MaxInt {
+		return 0, 0, fmt.Errorf("invalid overview job cardinality response")
+	}
+	return int(counts[0]), int(counts[1]), nil
+}
+
+func (c *Collector) collectJobs(ctx context.Context) ([]domain.Job, int, int, int, bool, error) {
 	items, total, truncated, nextCursor, err := scanDecodedKind[domain.Job](ctx, c.entities, domain.KindJob, c.maxItems, c.pageLimit)
 	if err != nil {
-		return nil, 0, 0, false, err
+		return nil, 0, 0, 0, false, err
 	}
 	if reader, ok := c.entities.(jobFilterIndexCardinalityReader); ok {
 		counts, err := reader.JobFilterIndexCardinalities(ctx, []redisstore.JobFilterIndex{
 			{Kind: redisstore.JobFilterState, State: domain.JobQueued},
+			{Kind: redisstore.JobFilterState, State: domain.JobAwaitingApproval},
 		})
 		if err != nil {
-			return nil, 0, 0, false, err
+			return nil, 0, 0, 0, false, err
 		}
-		if len(counts) != 1 || counts[0] < 0 || counts[0] > math.MaxInt {
-			return nil, 0, 0, false, fmt.Errorf("invalid queued job cardinality response")
+		queued, awaiting, err := decodeOverviewJobCardinalities(counts)
+		if err != nil {
+			return nil, 0, 0, 0, false, err
 		}
-		return items, int(counts[0]), total, truncated, nil
+		return items, queued, awaiting, total, truncated, nil
 	}
 	queued := 0
+	awaiting := 0
 	for i := range items {
-		if items[i].State == domain.JobQueued {
+		switch items[i].State {
+		case domain.JobQueued:
 			queued++
+		case domain.JobAwaitingApproval:
+			awaiting++
+		default:
 		}
 	}
 	if truncated && nextCursor != "" {
-		extra, err := c.countRemaining(ctx, domain.KindJob, nextCursor, func(raw json.RawMessage) (bool, error) {
+		extraQueued, extraAwaiting, err := c.countRemainingOverviewJobs(ctx, nextCursor)
+		if err != nil {
+			return nil, 0, 0, 0, false, err
+		}
+		queued += extraQueued
+		awaiting += extraAwaiting
+	}
+	return items, queued, awaiting, total, truncated, nil
+}
+
+func (c *Collector) countRemainingOverviewJobs(ctx context.Context, startCursor string) (int, int, error) {
+	queued := 0
+	awaiting := 0
+	cursor := startCursor
+	seen := map[string]struct{}{"": {}, startCursor: {}}
+	batch := max(c.pageLimit, 256)
+	for {
+		if err := ctx.Err(); err != nil {
+			return 0, 0, err
+		}
+		raws, next, err := c.entities.Scan(ctx, domain.KindJob, cursor, batch)
+		if err != nil {
+			return 0, 0, err
+		}
+		for _, raw := range raws {
 			var job domain.Job
 			if err := json.Unmarshal(raw, &job); err != nil {
-				return false, err
+				return 0, 0, err
 			}
-			return job.State == domain.JobQueued, nil
-		})
-		if err != nil {
-			return nil, 0, 0, false, err
+			switch job.State {
+			case domain.JobQueued:
+				queued++
+			case domain.JobAwaitingApproval:
+				awaiting++
+			default:
+			}
 		}
-		queued += extra
+		if next == "" {
+			return queued, awaiting, nil
+		}
+		if _, dup := seen[next]; dup {
+			return 0, 0, fmt.Errorf("scan %s cursor did not advance (%q)", domain.KindJob, next)
+		}
+		seen[next] = struct{}{}
+		cursor = next
 	}
-	return items, queued, total, truncated, nil
 }
 
 func (c *Collector) countRemaining(

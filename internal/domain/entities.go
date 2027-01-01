@@ -251,25 +251,23 @@ type ArtifactInput struct {
 // Job is a unit of ephemeral work or a control-plane DAG node (job_).
 type Job struct {
 	Envelope
-	Kind              JobKind         `json:"kind,omitempty"`
-	TenantID          string          `json:"tenant_id"`
-	PoolID            string          `json:"pool_id,omitempty"`
-	SourceID          string          `json:"source_id,omitempty"`
-	ProfileID         string          `json:"profile_id,omitempty"`
-	Priority          int64           `json:"priority"`
-	TrustTier         string          `json:"trust_tier"`
-	HandoffMode       HandoffMode     `json:"handoff_mode,omitempty"`
-	EstimatedUnits    int64           `json:"estimated_units,omitempty"`
-	ResourcesOverride *Resources      `json:"resources_override,omitempty"`
-	IdempotencyKey    string          `json:"idempotency_key"`
-	BudgetID          *string         `json:"budget_id,omitempty"`
-	State             JobState        `json:"state"`
-	RetryPolicy       *RetryPolicy    `json:"retry_policy,omitempty"`
-	AttemptCount      int64           `json:"attempt_count,omitempty"`
-	NextRetryAt       *time.Time      `json:"next_retry_at,omitempty"`
-	RetryOfJobID      *string         `json:"retry_of_job_id,omitempty"`
-	LatestAttemptID   *string         `json:"latest_attempt_id,omitempty"`
-	DependsOn         []JobDependency `json:"depends_on,omitempty"`
+	Kind              JobKind     `json:"kind,omitempty"`
+	TenantID          string      `json:"tenant_id"`
+	PoolID            string      `json:"pool_id,omitempty"`
+	SourceID          string      `json:"source_id,omitempty"`
+	ProfileID         string      `json:"profile_id,omitempty"`
+	Priority          int64       `json:"priority"`
+	TrustTier         string      `json:"trust_tier"`
+	HandoffMode       HandoffMode `json:"handoff_mode,omitempty"`
+	EstimatedUnits    int64       `json:"estimated_units,omitempty"`
+	ResourcesOverride *Resources  `json:"resources_override,omitempty"`
+	IdempotencyKey    string      `json:"idempotency_key"`
+	BudgetID          *string     `json:"budget_id,omitempty"`
+	State             JobState    `json:"state"`
+	JobRetryState
+	LatestAttemptID *string         `json:"latest_attempt_id,omitempty"`
+	ApprovalID      *string         `json:"approval_id,omitempty"`
+	DependsOn       []JobDependency `json:"depends_on,omitempty"`
 	JobMatrixConfig
 	Outputs         map[string]string   `json:"outputs,omitempty"`
 	ResolvedOutputs *ResolvedJobOutputs `json:"resolved_outputs,omitempty"`

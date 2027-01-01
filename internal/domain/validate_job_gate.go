@@ -157,30 +157,22 @@ func (j Job) IsApprovalGate() bool { return j.Kind == JobKindApprovalGate }
 
 func (j *Job) validateApprovalGate() error {
 	const kind = KindJob
-	for _, f := range []struct{ name, val string }{{"tenant_id", j.TenantID}, {"trust_tier", j.TrustTier}, {"idempotency_key", j.IdempotencyKey}} {
-		if err := checkNonEmpty(kind, f.name, f.val); err != nil {
-			return err
-		}
-	}
 	if j.SourceID != "" {
 		if err := checkRef(kind, "source_id", j.SourceID, KindSource); err != nil {
 			return err
 		}
 	}
-	if err := j.validateApprovalGateRunnerless(); err != nil {
-		return err
-	}
-	if err := checkOptRef(kind, "retry_of_job_id", j.RetryOfJobID, KindJob); err != nil {
-		return err
+	for _, err := range []error{
+		checkNonEmpty(kind, "tenant_id", j.TenantID), checkNonEmpty(kind, "trust_tier", j.TrustTier), checkNonEmpty(kind, "idempotency_key", j.IdempotencyKey),
+		j.validateApprovalGateRunnerless(), checkOptRef(kind, "retry_of_job_id", j.RetryOfJobID, KindJob),
+		checkOptRef(kind, "approval_id", j.ApprovalID, KindApproval), j.validateDependsOn(), j.TriggerContext.Validate(kind, "trigger_context"),
+	} {
+		if err != nil {
+			return err
+		}
 	}
 	if j.RetryOfJobID != nil && *j.RetryOfJobID == j.ID {
 		return invalid(kind, "retry_of_job_id", "must not reference the job itself")
-	}
-	if err := j.validateDependsOn(); err != nil {
-		return err
-	}
-	if err := j.TriggerContext.Validate(kind, "trigger_context"); err != nil {
-		return err
 	}
 	switch j.State {
 	case JobQueued, JobAwaitingApproval, JobSucceeded, JobCancelled:

@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 )
@@ -78,6 +79,35 @@ func TestJobApprovalGateValidationRejectsRunnerFields(t *testing.T) {
 	att := "att_01J00000000000000000000001"
 	selfRetry := "job_01J00000000000000000000011"
 	badRetry := "not-a-job-id"
+	badApproval := "not-an-approval-id"
+	validApproval := "apr_01J00000000000000000000011"
+	withApproval := base()
+	withApproval.State = JobAwaitingApproval
+	withApproval.ApprovalID = &validApproval
+	if err := withApproval.Validate(); err != nil {
+		t.Fatalf("valid approval_gate with approval_id failed validation: %v", err)
+	}
+	workloadWithApproval := Job{
+		ID:             "job_01J00000000000000000000012",
+		SchemaVersion:  SchemaV1,
+		Revision:       1,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+		TenantID:       "t-1",
+		PoolID:         "polp_01J00000000000000000000001",
+		SourceID:       "src_01J00000000000000000000001",
+		ProfileID:      "prf_01J00000000000000000000001",
+		Priority:       10,
+		TrustTier:      "trusted",
+		HandoffMode:    HandoffJITEphemeral,
+		EstimatedUnits: 1,
+		IdempotencyKey: "wl-approval-id",
+		State:          JobQueued,
+		ApprovalID:     &validApproval,
+	}
+	if err := workloadWithApproval.Validate(); err == nil {
+		t.Fatal("expected workload job with approval_id to fail validation")
+	}
 	cases := []struct {
 		name   string
 		mutate func(*Job)
@@ -96,6 +126,7 @@ func TestJobApprovalGateValidationRejectsRunnerFields(t *testing.T) {
 		{"impact", func(j *Job) { j.Impact = &JobImpact{} }},
 		{"bad_retry_ref", func(j *Job) { j.RetryOfJobID = &badRetry }},
 		{"self_retry_ref", func(j *Job) { j.RetryOfJobID = &selfRetry }},
+		{"bad_approval_id", func(j *Job) { j.ApprovalID = &badApproval }},
 		{"bad_depends_on", func(j *Job) { j.DependsOn = []JobDependency{{JobID: "bad"}} }},
 		{"invalid_state", func(j *Job) { j.State = JobRunning }},
 		{"invalid_kind", func(j *Job) { j.Kind = JobKind("mystery") }},
@@ -189,5 +220,49 @@ func TestWorkflowTemplateApprovalGateStepValidation(t *testing.T) {
 				t.Fatalf("expected approval_gate workflow step %s to fail validation", tc.name)
 			}
 		})
+	}
+}
+
+func TestJobCompositeLiteralSupportsPromotedRetryFields(t *testing.T) {
+	now := time.Date(2026, 4, 10, 12, 0, 0, 0, time.UTC)
+	nextRetry := now.Add(5 * time.Second)
+	retryOf := "job_01J00000000000000000000001"
+	aprID := "apr_01J00000000000000000000002"
+	job := Job{
+		ID:             "job_01J00000000000000000000002",
+		SchemaVersion:  SchemaV1,
+		Revision:       1,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+		TenantID:       "t-1",
+		Priority:       10,
+		TrustTier:      "trusted",
+		IdempotencyKey: "retry-literal-1",
+		State:          JobRetryWait,
+		RetryPolicy:    &RetryPolicy{MaxAttempts: 3},
+		AttemptCount:   2,
+		NextRetryAt:    &nextRetry,
+		RetryOfJobID:   &retryOf,
+		ApprovalID:     &aprID,
+	}
+	raw, err := json.Marshal(job)
+	if err != nil {
+		t.Fatalf("marshal job: %v", err)
+	}
+	var flat map[string]any
+	if err := json.Unmarshal(raw, &flat); err != nil {
+		t.Fatalf("unmarshal flat map: %v", err)
+	}
+	for _, key := range []string{"retry_policy", "attempt_count", "next_retry_at", "retry_of_job_id", "approval_id"} {
+		if _, ok := flat[key]; !ok {
+			t.Fatalf("expected top-level JSON key %q in %s", key, string(raw))
+		}
+	}
+	var decoded Job
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("unmarshal job: %v", err)
+	}
+	if decoded.RetryPolicy == nil || decoded.RetryPolicy.MaxAttempts != 3 || decoded.AttemptCount != 2 || decoded.NextRetryAt == nil || !decoded.NextRetryAt.Equal(nextRetry) || decoded.RetryOfJobID == nil || *decoded.RetryOfJobID != retryOf || decoded.ApprovalID == nil || *decoded.ApprovalID != aprID {
+		t.Fatalf("round-trip mismatch: %+v", decoded)
 	}
 }
