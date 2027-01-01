@@ -7,16 +7,9 @@
   "base_ref": "origin/main",
   "base_sha": "86ea16dc624498e7cff9cc937546f9fe4dedd964",
   "base_tree_sha": "a15b5b73fa3af3d877bacc7ab51dc7f5adf49280",
-  "diff_digest_sha256": "df89ffeff996481b6c3a709c9ff2cfe90415a903d2ce3a892d8feadb7f3b6ad3",
+  "diff_digest_sha256": "7becd8c80a1d92df09a741781320543e9735c4e98d9602790639151b4c9ec212",
   "checks": [
-    "domain-proof",
-    "go-build",
-    "go-vet",
-    "gofmt",
-    "govulncheck",
-    "secret-hygiene",
-    "verify-lint",
-    "verify-unit-pbt-cov"
+    "verify-gate"
   ],
   "changed_files": [
     {
@@ -27,7 +20,7 @@
     {
       "path": "cmd/chef-cli/events_follow_test.go",
       "status": "A",
-      "sha256": "2da4eef5b0cd7f2be82baa1398d5d4bd93ab6f64e7f80c143e6f81e78b87369d"
+      "sha256": "7a19b59910606d87b78ccec724d310086531a32e00242c500fc5503862ddb32b"
     },
     {
       "path": "cmd/chef-cli/overview_events_test.go",
@@ -42,7 +35,12 @@
     {
       "path": "internal/telemetry/sse_client.go",
       "status": "M",
-      "sha256": "0f123bb9d42944ccd91f0f29fca63e640f3806b298c72d1e55d66a230f6ded63"
+      "sha256": "06da145a20888250fb527e9e5f48e82478f5e2bde4daec90155070d74673f96a"
+    },
+    {
+      "path": "internal/telemetry/sse_client_test.go",
+      "status": "M",
+      "sha256": "1e673420146d78661c508366bf149f772c718de6ae23bbacab25892be03d3b27"
     },
     {
       "path": "internal/telemetry/sse_follower.go",

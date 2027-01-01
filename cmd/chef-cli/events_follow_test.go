@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,8 +13,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetry"
 )
 
 func TestEventsFollowLastEventIDEOFFlushAndNonStickyIDs(t *testing.T) {
@@ -151,7 +148,20 @@ func TestEventsFollowRejectsNonSSEContentType(t *testing.T) {
 	}
 }
 
+type cancelOnWriteWriter struct {
+	buf    bytes.Buffer
+	cancel context.CancelFunc
+}
+
+func (w *cancelOnWriteWriter) Write(p []byte) (int, error) {
+	n, err := w.buf.Write(p)
+	w.cancel()
+	return n, err
+}
+
 func TestEventsFollowRetryBoundsAndOverflow(t *testing.T) {
+	isolateEnv(t)
+
 	cases := []struct {
 		name string
 		line string
@@ -167,16 +177,33 @@ func TestEventsFollowRetryBoundsAndOverflow(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			reader := telemetry.NewSSEReader(strings.NewReader(tc.line + "\n\n"))
-			if _, err := reader.Next(); !errors.Is(err, io.EOF) {
-				t.Fatalf("reader.Next() error = %v, want io.EOF", err)
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+				w.WriteHeader(http.StatusOK)
+				_, _ = io.WriteString(w, tc.line+"\n\n")
+			}))
+			defer srv.Close()
+
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+
+			var stdout bytes.Buffer
+			stderr := &cancelOnWriteWriter{cancel: cancel}
+			err := followEvents(ctx, eventsRequest{
+				endpoint: srv.URL,
+				follow:   true,
+			}, &stdout, stderr)
+			if err != nil {
+				t.Fatalf("followEvents failed: %v (stderr=%q)", err, stderr.buf.String())
 			}
-			retryDelay := defaultEventsRetryDelay
-			if nextRetry := reader.LastRetry(); nextRetry > 0 {
-				retryDelay = nextRetry
+			wantNotice := fmt.Sprintf("reconnecting (1/%d) in %s ", maxFollowRetries, tc.want)
+			if !strings.Contains(stderr.buf.String(), wantNotice) {
+				t.Fatalf("stderr = %q, want substring %q", stderr.buf.String(), wantNotice)
 			}
-			if got := followBackoff(retryDelay, 1); got != tc.want {
-				t.Fatalf("followBackoff(retryDelay, 1) = %v; want %v", got, tc.want)
+			if got := calls.Load(); got != 1 {
+				t.Fatalf("calls = %d, want 1", got)
 			}
 		})
 	}

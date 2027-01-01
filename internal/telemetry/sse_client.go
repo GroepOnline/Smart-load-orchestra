@@ -27,8 +27,10 @@ type SSEEvent struct {
 // SSEReader incrementally parses Server-Sent Events from an io.Reader with a
 // bounded per-line scanner buffer.
 type SSEReader struct {
-	scanner   *bufio.Scanner
-	lastRetry time.Duration
+	scanner        *bufio.Scanner
+	lastRetry      time.Duration
+	lastEventID    string
+	hasLastEventID bool
 }
 
 // NewSSEReader returns a bounded SSE stream reader over r.
@@ -83,6 +85,8 @@ func (r *SSEReader) finalizeEvent(ev SSEEvent, dataBuf *bytes.Buffer, dataLines 
 	if dataLines > 0 {
 		ev.Data = append([]byte(nil), dataBuf.Bytes()...)
 	}
+	ev.ID = r.lastEventID
+	ev.HasID = r.hasLastEventID
 	ev.Retry = r.lastRetry
 	return ev
 }
@@ -97,8 +101,8 @@ func (r *SSEReader) applyLine(line string, ev *SSEEvent, dataBuf *bytes.Buffer, 
 		if strings.ContainsRune(value, '\x00') {
 			return false
 		}
-		ev.ID = value
-		ev.HasID = true
+		r.lastEventID = value
+		r.hasLastEventID = true
 		return true
 	case "event":
 		ev.Event = value
