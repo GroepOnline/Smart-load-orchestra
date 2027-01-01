@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "ff806e598fceacfe4b4367ea13174c30c0972a3b",
-  "base_tree_sha": "992145ca9c87264f265dfdd579b87b252fb579a8",
-  "diff_digest_sha256": "72f3a84c56fd71a678c38f0faa88a1d5d6563ec8dfac28a6fc58b48d3d652349",
+  "base_sha": "539be0791e28fcd86fd2f344a55d231293682c27",
+  "base_tree_sha": "4c389d2cd99bdd70684204159bb5e278621d6dbd",
+  "diff_digest_sha256": "482491af3af5858457e2e5bc12536c2aa3e7a458268b46353ebf7af9d58cc523",
   "checks": [
     "go-build",
     "go-vet",
@@ -228,12 +228,12 @@
     {
       "path": "packages/orchestra-sdk/contract-lock.json",
       "status": "M",
-      "sha256": "ccfc6fbf195f8ca588dc7b975492ce91a83894a73ce252cbadf9d0aa577e1301"
+      "sha256": "1e82ce5026fa0e278e6c5abbdbdf1c4dc26c11a6ff656eb7c0099dbfb0355703"
     },
     {
       "path": "packages/orchestra-sdk/src/generated.ts",
       "status": "M",
-      "sha256": "ceca45ccaf6b5fab115b0ae16e3fa19ce09d3cd087e6b7a5162588c75d972f82"
+      "sha256": "733dcdafcac0b7b7a14b7aa7ec91539b0f29368e37eefd203ed4d881a3ffd833"
     },
     {
       "path": "pkg/sdk/node/client.gen.go",
