@@ -1,0 +1,270 @@
+package tests
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const (
+	ensureGHVersion    = "2.106.0"
+	ensureGHAMD64SHA   = "a476449fa9625413c54a3734eded62e9e480e49f421ff08e7f3b3879c059a033"
+	ensureGHARM64SHA   = "5e8a0c51e1a8345f36bd0b8bb88604b6a5388df16f3ab3e3b9b6d794fa223a67"
+	ensureGHBinaryBody = "#!/usr/bin/env bash\necho \"gh version %s (test-%s)\"\n"
+)
+
+type ensureGHHarness struct {
+	fakeBin     string
+	runnerTemp  string
+	githubPath  string
+	curlLog     string
+	shaLog      string
+	archivePath string
+}
+
+func setupEnsureGHHarness(t *testing.T, unameMachine, archiveArch string) ensureGHHarness {
+	t.Helper()
+	tmp := t.TempDir()
+	h := ensureGHHarness{
+		fakeBin:     filepath.Join(tmp, "bin"),
+		runnerTemp:  filepath.Join(tmp, "runner-temp"),
+		githubPath:  filepath.Join(tmp, "github-path"),
+		curlLog:     filepath.Join(tmp, "curl.log"),
+		shaLog:      filepath.Join(tmp, "sha256sum.log"),
+		archivePath: filepath.Join(tmp, "fixture.tar.gz"),
+	}
+	if err := os.MkdirAll(h.fakeBin, 0o755); err != nil {
+		t.Fatalf("mkdir fakeBin: %v", err)
+	}
+	if err := os.MkdirAll(h.runnerTemp, 0o755); err != nil {
+		t.Fatalf("mkdir runnerTemp: %v", err)
+	}
+	if err := os.WriteFile(h.githubPath, nil, 0o600); err != nil {
+		t.Fatalf("create githubPath: %v", err)
+	}
+
+	linkSystemTools(t, h.fakeBin, []string{
+		"bash", "mktemp", "rm", "grep", "tar", "gzip", "mkdir", "install", "head", "cp", "cat", "env",
+	})
+	writeEnsureGHStub(t, filepath.Join(h.fakeBin, "uname"), fmt.Sprintf("#!/usr/bin/env bash\necho %q\n", unameMachine))
+
+	if archiveArch != "" {
+		writeFakeGHArchive(t, h.archivePath, archiveArch)
+	}
+	curlScript := fmt.Sprintf(`#!/usr/bin/env bash
+if [ "${1:-}" = "--help" ]; then
+  echo "--retry-all-errors"
+  exit 0
+fi
+printf '%%s\n' "$*" >> %q
+while [ $# -gt 0 ]; do
+  if [ "$1" = "-o" ]; then
+    cp %q "$2"
+    exit 0
+  fi
+  shift
+done
+exit 1
+`, h.curlLog, h.archivePath)
+	writeEnsureGHStub(t, filepath.Join(h.fakeBin, "curl"), curlScript)
+
+	shaScript := fmt.Sprintf(`#!/usr/bin/env bash
+cat >> %q
+exit 0
+`, h.shaLog)
+	writeEnsureGHStub(t, filepath.Join(h.fakeBin, "sha256sum"), shaScript)
+	return h
+}
+
+func linkSystemTools(t *testing.T, dstDir string, names []string) {
+	t.Helper()
+	for _, name := range names {
+		src, err := exec.LookPath(name)
+		if err != nil {
+			t.Fatalf("look up required system tool %q: %v", name, err)
+		}
+		if err := os.Symlink(src, filepath.Join(dstDir, name)); err != nil {
+			t.Fatalf("symlink %q: %v", name, err)
+		}
+	}
+}
+
+func writeEnsureGHStub(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+		t.Fatalf("write stub %s: %v", path, err)
+	}
+}
+
+func writeFakeGHArchive(t *testing.T, dstPath, arch string) {
+	t.Helper()
+	f, err := os.Create(dstPath)
+	if err != nil {
+		t.Fatalf("create archive %s: %v", dstPath, err)
+	}
+	defer func() { _ = f.Close() }()
+
+	gz := gzip.NewWriter(f)
+	tw := tar.NewWriter(gz)
+	payload := []byte(fmt.Sprintf(ensureGHBinaryBody, ensureGHVersion, arch))
+	hdr := &tar.Header{
+		Name: fmt.Sprintf("gh_%s_linux_%s/bin/gh", ensureGHVersion, arch),
+		Mode: 0o755,
+		Size: int64(len(payload)),
+	}
+	if err := tw.WriteHeader(hdr); err != nil {
+		t.Fatalf("write tar header: %v", err)
+	}
+	if _, err := tw.Write(payload); err != nil {
+		t.Fatalf("write tar payload: %v", err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatalf("close tar writer: %v", err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatalf("close gzip writer: %v", err)
+	}
+}
+
+func runEnsureGHScript(t *testing.T, h ensureGHHarness) ([]byte, error) {
+	t.Helper()
+	root, err := filepath.Abs("..")
+	if err != nil {
+		t.Fatalf("resolve repo root: %v", err)
+	}
+	cmd := exec.Command(filepath.Join(h.fakeBin, "bash"), filepath.Join(root, "tools", "ensure-gh.sh"))
+	cmd.Dir = root
+	cmd.Env = []string{
+		"PATH=" + h.fakeBin,
+		"RUNNER_TEMP=" + h.runnerTemp,
+		"GITHUB_PATH=" + h.githubPath,
+	}
+	return cmd.CombinedOutput()
+}
+
+func TestEnsureGHMultiArchSupported(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		uname    string
+		wantArch string
+		wantSHA  string
+	}{
+		{uname: "x86_64", wantArch: "amd64", wantSHA: ensureGHAMD64SHA},
+		{uname: "amd64", wantArch: "amd64", wantSHA: ensureGHAMD64SHA},
+		{uname: "aarch64", wantArch: "arm64", wantSHA: ensureGHARM64SHA},
+		{uname: "arm64", wantArch: "arm64", wantSHA: ensureGHARM64SHA},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.uname, func(t *testing.T) {
+			t.Parallel()
+			h := setupEnsureGHHarness(t, tc.uname, tc.wantArch)
+			out, err := runEnsureGHScript(t, h)
+			if err != nil {
+				t.Fatalf("ensure-gh.sh failed for %s: %v\n%s", tc.uname, err, out)
+			}
+
+			wantVersion := fmt.Sprintf("gh version %s (test-%s)", ensureGHVersion, tc.wantArch)
+			if !strings.Contains(string(out), wantVersion) {
+				t.Fatalf("expected output to contain %q, got %q", wantVersion, string(out))
+			}
+
+			curlArgs, err := os.ReadFile(h.curlLog)
+			if err != nil {
+				t.Fatalf("read curl log: %v", err)
+			}
+			wantAsset := fmt.Sprintf("gh_%s_linux_%s.tar.gz", ensureGHVersion, tc.wantArch)
+			for _, token := range []string{
+				"https://github.com/cli/cli/releases/download/v" + ensureGHVersion + "/" + wantAsset,
+				"--retry 5",
+				"--retry-delay 2",
+				"--connect-timeout 15",
+				"--max-time 120",
+			} {
+				if !strings.Contains(string(curlArgs), token) {
+					t.Errorf("curl invocation missing %q; got: %s", token, string(curlArgs))
+				}
+			}
+
+			shaInput, err := os.ReadFile(h.shaLog)
+			if err != nil {
+				t.Fatalf("read sha256sum log: %v", err)
+			}
+			if !strings.HasPrefix(string(shaInput), tc.wantSHA+"  ") || !strings.Contains(string(shaInput), wantAsset) {
+				t.Errorf("unexpected sha256sum input: got %q, want prefix %q and asset %q", string(shaInput), tc.wantSHA, wantAsset)
+			}
+
+			installedGH := filepath.Join(h.runnerTemp, "bin", "gh")
+			if info, err := os.Stat(installedGH); err != nil || info.Mode()&0o111 == 0 {
+				t.Errorf("expected executable %s to be installed (err=%v)", installedGH, err)
+			}
+
+			gotPath, err := os.ReadFile(h.githubPath)
+			if err != nil {
+				t.Fatalf("read GITHUB_PATH: %v", err)
+			}
+			if strings.TrimSpace(string(gotPath)) != filepath.Join(h.runnerTemp, "bin") {
+				t.Errorf("GITHUB_PATH = %q, want %q", strings.TrimSpace(string(gotPath)), filepath.Join(h.runnerTemp, "bin"))
+			}
+		})
+	}
+}
+
+func TestEnsureGHFailsClosedOnUnsupportedArch(t *testing.T) {
+	t.Parallel()
+	for _, uname := range []string{"s390x", "riscv64", "armv7l"} {
+		t.Run(uname, func(t *testing.T) {
+			t.Parallel()
+			h := setupEnsureGHHarness(t, uname, "")
+			out, err := runEnsureGHScript(t, h)
+			if err == nil {
+				t.Fatalf("expected ensure-gh.sh to fail closed for %s, but succeeded:\n%s", uname, out)
+			}
+			if !strings.Contains(string(out), "unsupported host architecture") || !strings.Contains(string(out), uname) {
+				t.Errorf("expected clear unsupported-arch error mentioning %q, got: %s", uname, string(out))
+			}
+			if _, statErr := os.Stat(h.curlLog); !os.IsNotExist(statErr) {
+				t.Errorf("expected curl not to be invoked for unsupported arch %s", uname)
+			}
+		})
+	}
+}
+
+func TestEnsureScriptsMultiArchPolicy(t *testing.T) {
+	t.Parallel()
+	root, err := filepath.Abs("..")
+	if err != nil {
+		t.Fatalf("resolve repo root: %v", err)
+	}
+	matches, err := filepath.Glob(filepath.Join(root, "tools", "ensure-*.sh"))
+	if err != nil {
+		t.Fatalf("glob tools/ensure-*.sh: %v", err)
+	}
+	if len(matches) == 0 {
+		t.Fatal("expected at least one tools/ensure-*.sh script")
+	}
+
+	for _, path := range matches {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		text := string(raw)
+		rel, _ := filepath.Rel(root, path)
+		for _, forbidden := range []string{"linux_amd64", "linux-amd64"} {
+			if strings.Contains(text, forbidden) {
+				t.Errorf("%s contains hardcoded single-arch token %q; must support both amd64 and arm64", rel, forbidden)
+			}
+		}
+		for _, required := range []string{"uname -m", "x86_64", "aarch64", "amd64", "arm64", "sha256sum -c"} {
+			if !strings.Contains(text, required) {
+				t.Errorf("%s missing required multi-arch/verification token %q", rel, required)
+			}
+		}
+	}
+}
