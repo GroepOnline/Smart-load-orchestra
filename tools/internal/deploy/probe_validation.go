@@ -142,12 +142,12 @@ func resolveLiveProbeURL(cfg RolloutConfig, profile EnvironmentProfile) (string,
 	return liveURL, nil
 }
 
-func validateRolloutProbeEvidence(report RolloutReport, profile EnvironmentProfile) error {
+func validateRolloutProbeEvidence(report RolloutReport, profile EnvironmentProfile, manifest ImageManifest) error {
 	standbyHost, standbyURLs, err := validateStandbyProbeEvidence(report.StandbyProbes, profile, report.ActiveColor)
 	if err != nil {
 		return err
 	}
-	return validatePostCutoverProbeEvidence(report.PostCutoverProbes, profile, standbyHost, standbyURLs)
+	return validatePostCutoverProbeEvidence(report.PostCutoverProbes, profile, standbyHost, standbyURLs, report.ActiveColor, manifest)
 }
 
 func validateStandbyProbeEvidence(probes []ProbeResult, profile EnvironmentProfile, activeColor string) (probeAuthority, map[string]struct{}, error) {
@@ -217,7 +217,14 @@ func validateHTTPStandbyProbe(p ProbeResult, wantPort int, envName, activeColor 
 	return standbyHost, nil
 }
 
-func validatePostCutoverProbeEvidence(probes []ProbeResult, profile EnvironmentProfile, standbyHost probeAuthority, standbyURLs map[string]struct{}) error {
+func validatePostCutoverProbeEvidence(
+	probes []ProbeResult,
+	profile EnvironmentProfile,
+	standbyHost probeAuthority,
+	standbyURLs map[string]struct{},
+	activeColor string,
+	manifest ImageManifest,
+) error {
 	if len(probes) == 0 {
 		return errors.New("missing post-cutover readiness probe evidence")
 	}
@@ -234,7 +241,19 @@ func validatePostCutoverProbeEvidence(probes []ProbeResult, profile EnvironmentP
 	if _, reused := standbyURLs[p.URL]; reused {
 		return fmt.Errorf("post-cutover probe URL %q reuses a standby probe URL", p.URL)
 	}
-	return validateLiveProbeURL(p.URL, profile, standbyHost)
+	if err := validateLiveProbeURL(p.URL, profile, standbyHost); err != nil {
+		return err
+	}
+	if !strings.EqualFold(strings.TrimSpace(p.VerifiedColor), strings.TrimSpace(activeColor)) {
+		return fmt.Errorf("post-cutover probe verified_color %q != active_color %q", p.VerifiedColor, activeColor)
+	}
+	if !strings.EqualFold(strings.TrimSpace(p.VerifiedTargetSHA), strings.TrimSpace(manifest.TargetSHA)) {
+		return fmt.Errorf("post-cutover probe verified_target_sha %q != manifest target_sha %q", p.VerifiedTargetSHA, manifest.TargetSHA)
+	}
+	if v := strings.TrimSpace(p.VerifiedVersion); v != strings.TrimSpace(manifest.Version) {
+		return fmt.Errorf("post-cutover probe verified_version %q != manifest version %q", v, manifest.Version)
+	}
+	return nil
 }
 
 func validatePassedProbeRecord(p ProbeResult, phase string) error {

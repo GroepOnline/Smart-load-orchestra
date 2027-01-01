@@ -33,7 +33,15 @@ func validStagingReportFixture(m ImageManifest, prevColor, activeColor, liveURL 
 			{Name: probeNameRunnerHealth, URL: "compose://orchestra-staging-" + activeColor + "/chef-runner", StatusCode: http.StatusOK, Passed: true},
 		},
 		PostCutoverProbes: []ProbeResult{
-			{Name: probeNameLiveCutover, URL: liveURL, StatusCode: http.StatusOK, Passed: true},
+			{
+				Name:              probeNameLiveCutover,
+				URL:               liveURL,
+				StatusCode:        http.StatusOK,
+				Passed:            true,
+				VerifiedColor:     activeColor,
+				VerifiedVersion:   m.Version,
+				VerifiedTargetSHA: m.TargetSHA,
+			},
 		},
 	}
 }
@@ -87,6 +95,10 @@ func TestVerifyStagingReportRejectsMissingProbesAndIdentityMismatch(t *testing.T
 			r.PostCutoverProbes[0].URL = "https://orchestra-staging.chefgroep.online/login"
 		}, "exact /readyz path"},
 		{"failed standby probe", func(r *RolloutReport) { r.StandbyProbes[0].Passed = false }, "did not pass"},
+		{"missing post-cutover verified color", func(r *RolloutReport) { r.PostCutoverProbes[0].VerifiedColor = "" }, "verified_color"},
+		{"mismatched post-cutover verified color", func(r *RolloutReport) { r.PostCutoverProbes[0].VerifiedColor = ColorBlue }, "verified_color"},
+		{"missing post-cutover verified target SHA", func(r *RolloutReport) { r.PostCutoverProbes[0].VerifiedTargetSHA = "" }, "verified_target_sha"},
+		{"mismatched post-cutover verified target SHA", func(r *RolloutReport) { r.PostCutoverProbes[0].VerifiedTargetSHA = strings.Repeat("9", 40) }, "verified_target_sha"},
 		{"mismatched tag", func(r *RolloutReport) { r.Tag = "v9.9.9" }, "release identity"},
 		{"mismatched target SHA", func(r *RolloutReport) { r.TargetSHA = strings.Repeat("9", 40) }, "release identity"},
 		{"mismatched digest", func(r *RolloutReport) {
@@ -145,7 +157,15 @@ func TestVerifyProductionReportEnforcesFourServiceAndLiveRoutingProofs(t *testin
 			{Name: probeNameRunnerHealth, URL: "compose://orchestra-production-blue/chef-runner", StatusCode: http.StatusOK, Passed: true},
 		},
 		PostCutoverProbes: []ProbeResult{
-			{Name: probeNameLiveCutover, URL: "https://orchestra.chefgroep.online/readyz", StatusCode: http.StatusOK, Passed: true},
+			{
+				Name:              probeNameLiveCutover,
+				URL:               "https://orchestra.chefgroep.online/readyz",
+				StatusCode:        http.StatusOK,
+				Passed:            true,
+				VerifiedColor:     ColorBlue,
+				VerifiedVersion:   m.Version,
+				VerifiedTargetSHA: m.TargetSHA,
+			},
 		},
 	}
 
@@ -158,7 +178,15 @@ func TestVerifyProductionReportEnforcesFourServiceAndLiveRoutingProofs(t *testin
 	}
 
 	validLocal := base
-	validLocal.PostCutoverProbes = []ProbeResult{{Name: probeNameLiveCutover, URL: "http://127.0.0.1:18809/readyz", StatusCode: http.StatusOK, Passed: true}}
+	validLocal.PostCutoverProbes = []ProbeResult{{
+		Name:              probeNameLiveCutover,
+		URL:               "http://127.0.0.1:18809/readyz",
+		StatusCode:        http.StatusOK,
+		Passed:            true,
+		VerifiedColor:     ColorBlue,
+		VerifiedVersion:   m.Version,
+		VerifiedTargetSHA: m.TargetSHA,
+	}}
 	validLocalPath := filepath.Join(tmp, "prod_local.json")
 	if err := writeJSONFile(validLocalPath, validLocal); err != nil {
 		t.Fatal(err)
@@ -168,12 +196,38 @@ func TestVerifyProductionReportEnforcesFourServiceAndLiveRoutingProofs(t *testin
 	}
 
 	badLive := base
-	badLive.PostCutoverProbes = []ProbeResult{{Name: probeNameLiveCutover, URL: "http://127.0.0.1:18811/readyz", StatusCode: http.StatusOK, Passed: true}}
+	badLive.PostCutoverProbes = []ProbeResult{{
+		Name:              probeNameLiveCutover,
+		URL:               "http://127.0.0.1:18811/readyz",
+		StatusCode:        http.StatusOK,
+		Passed:            true,
+		VerifiedColor:     ColorBlue,
+		VerifiedVersion:   m.Version,
+		VerifiedTargetSHA: m.TargetSHA,
+	}}
 	badLivePath := filepath.Join(tmp, "prod_color_port.json")
 	if err := writeJSONFile(badLivePath, badLive); err != nil {
 		t.Fatal(err)
 	}
 	if err := VerifyProductionReport(badLivePath, m); err == nil || !strings.Contains(err.Error(), "color port") {
 		t.Fatalf("expected color port rejection, got %v", err)
+	}
+
+	emptyVersion := base
+	emptyVersion.PostCutoverProbes = []ProbeResult{{
+		Name:              probeNameLiveCutover,
+		URL:               "https://orchestra.chefgroep.online/readyz",
+		StatusCode:        http.StatusOK,
+		Passed:            true,
+		VerifiedColor:     ColorBlue,
+		VerifiedVersion:   "",
+		VerifiedTargetSHA: m.TargetSHA,
+	}}
+	emptyVersionPath := filepath.Join(tmp, "prod_empty_version.json")
+	if err := writeJSONFile(emptyVersionPath, emptyVersion); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyProductionReport(emptyVersionPath, m); err == nil || !strings.Contains(err.Error(), "verified_version") {
+		t.Fatalf("expected empty verified_version rejection, got %v", err)
 	}
 }

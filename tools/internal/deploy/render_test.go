@@ -8,6 +8,14 @@ import (
 	"testing"
 )
 
+func sampleACLOptions() ValkeyACLOptions {
+	return ValkeyACLOptions{
+		ServerPasswordHash: strings.Repeat("a", 64),
+		RelayPasswordHash:  strings.Repeat("b", 64),
+		HealthPasswordHash: strings.Repeat("c", 64),
+	}
+}
+
 func TestRenderBundleForStagingAndProduction(t *testing.T) {
 	t.Parallel()
 	root := repoRootForTest(t)
@@ -34,6 +42,7 @@ func TestRenderBundleForStagingAndProduction(t *testing.T) {
 			DispatchMode: tc.dispatchMode,
 			RedisAddr:    tc.redisAddr,
 			Manifest:     m,
+			ACLOptions:   sampleACLOptions(),
 		}); err != nil {
 			t.Fatalf("RenderBundle(%s): %v", tc.env, err)
 		}
@@ -47,6 +56,7 @@ func TestRenderBundleForStagingAndProduction(t *testing.T) {
 			"ORCHESTRA_ENV=" + tc.env,
 			"ORCHESTRA_COLOR=" + tc.color,
 			"ORCHESTRA_DISPATCH_MODE=" + tc.wantMode,
+			"ORCHESTRA_TARGET_SHA=" + m.TargetSHA,
 			"ORCHESTRA_CANARY_POLICY=" + DefaultCanaryPolicy,
 			tc.wantPort,
 			"CHEF_SERVER_IMAGE=" + m.Images[ServiceServer].PinnedRef(),
@@ -126,6 +136,7 @@ func TestRenderProductionComposePreservesValkeyStateAcrossColors(t *testing.T) {
 			DispatchMode: DispatchActive,
 			RedisAddr:    "valkey.prod.internal:6379",
 			Manifest:     m,
+			ACLOptions:   sampleACLOptions(),
 		}); err != nil {
 			t.Fatalf("RenderBundle(production, %s): %v", color, err)
 		}
@@ -200,6 +211,7 @@ func TestRenderBundleConfinementRejectsSourceAndDestinationSymlinks(t *testing.T
 			Color:        ColorBlue,
 			DispatchMode: DispatchShadow,
 			Manifest:     m,
+			ACLOptions:   sampleACLOptions(),
 		}); err != nil {
 			t.Fatalf("RenderBundle normal fixture: %v", err)
 		}
@@ -259,6 +271,7 @@ func TestRenderBundleConfinementRejectsSourceAndDestinationSymlinks(t *testing.T
 				Color:        ColorBlue,
 				DispatchMode: DispatchShadow,
 				Manifest:     m,
+				ACLOptions:   sampleACLOptions(),
 			}); err == nil {
 				t.Fatalf("expected RenderBundle to reject source symlink %s", relTarget)
 			}
@@ -292,6 +305,7 @@ func TestRenderBundleConfinementRejectsSourceAndDestinationSymlinks(t *testing.T
 			Color:        ColorBlue,
 			DispatchMode: DispatchShadow,
 			Manifest:     m,
+			ACLOptions:   sampleACLOptions(),
 		}); err == nil {
 			t.Fatal("expected RenderBundle to reject source directory symlink")
 		}
@@ -324,6 +338,7 @@ func TestRenderBundleConfinementRejectsSourceAndDestinationSymlinks(t *testing.T
 				Color:        ColorBlue,
 				DispatchMode: DispatchShadow,
 				Manifest:     m,
+				ACLOptions:   sampleACLOptions(),
 			}); err == nil {
 				t.Fatalf("expected RenderBundle to reject destination symlink %s", dstRel)
 			}
@@ -393,6 +408,7 @@ func TestRenderBundlePreservesCompatibilityAudiences(t *testing.T) {
 			DispatchMode: DispatchShadow,
 			Audience:     "https://custom-staging.chefgroep.online",
 			Manifest:     m,
+			ACLOptions:   sampleACLOptions(),
 		}); err != nil {
 			t.Fatalf("RenderBundle: %v", err)
 		}
@@ -434,6 +450,7 @@ func TestRenderBundlePreservesCompatibilityAudiences(t *testing.T) {
 			DispatchMode: DispatchActive,
 			Audience:     "https://new.example",
 			Manifest:     m,
+			ACLOptions:   sampleACLOptions(),
 		}); err != nil {
 			t.Fatalf("RenderBundle: %v", err)
 		}
@@ -511,6 +528,7 @@ func TestRenderBundleValkeyACLFailureLeavesExistingBundleUntouched(t *testing.T)
 					Color:        ColorBlue,
 					DispatchMode: DispatchShadow,
 					Manifest:     m,
+					ACLOptions:   sampleACLOptions(),
 				}); err != nil {
 					t.Fatalf("initial RenderBundle: %v", err)
 				}
@@ -544,6 +562,7 @@ func TestRenderBundleValkeyACLFailureLeavesExistingBundleUntouched(t *testing.T)
 				Color:        ColorGreen,
 				DispatchMode: DispatchActive,
 				Manifest:     m,
+				ACLOptions:   sampleACLOptions(),
 			}); err == nil {
 				t.Fatal("expected RenderBundle to fail when valkey-acl.json cannot be read/parsed")
 			}
@@ -579,6 +598,7 @@ func TestRenderBundlePatchedConfigModesAre0644(t *testing.T) {
 		DispatchMode: DispatchActive,
 		RedisAddr:    "valkey.prod.internal:6379",
 		Manifest:     sampleManifest(),
+		ACLOptions:   sampleACLOptions(),
 	}); err != nil {
 		t.Fatalf("RenderBundle: %v", err)
 	}
