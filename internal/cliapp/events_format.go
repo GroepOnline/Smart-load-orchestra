@@ -9,10 +9,11 @@ import (
 )
 
 const (
-	streamColCreatedAtWidth = 30
-	streamColIDWidth        = 30
-	streamColTypeWidth      = 24
-	streamColShardWidth     = 5
+	streamColCreatedAtWidth  = 30
+	streamColIDWidth         = 30
+	streamColTypeWidth       = 24
+	streamColProvenanceWidth = 10
+	streamColShardWidth      = 5
 )
 
 func writeEventsTable(w io.Writer, items []telemetryEvent) error {
@@ -29,22 +30,23 @@ func writeEventsTable(w io.Writer, items []telemetryEvent) error {
 }
 
 func writeEventTableHeader(w io.Writer) error {
-	_, err := fmt.Fprintln(w, "CREATED_AT\tID\tTYPE\tSHARD\tJOB_ID")
+	_, err := fmt.Fprintln(w, "CREATED_AT\tID\tTYPE\tPROVENANCE\tSHARD\tJOB_ID")
 	return err
 }
 
 func writeEventTableRow(w io.Writer, ev telemetryEvent) error {
-	_, err := fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\n", ev.CreatedAt, ev.ID, ev.Type, ev.Shard, displayEventJobID(ev))
+	_, err := fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%s\n", ev.CreatedAt, ev.ID, ev.Type, displayEventProvenance(ev), ev.Shard, displayEventJobID(ev))
 	return err
 }
 
 func writeStreamEventHeader(w io.Writer) error {
 	_, err := fmt.Fprintf(
 		w,
-		"%-*s  %-*s  %-*s  %-*s  %s\n",
+		"%-*s  %-*s  %-*s  %-*s  %-*s  %s\n",
 		streamColCreatedAtWidth, "CREATED_AT",
 		streamColIDWidth, "ID",
 		streamColTypeWidth, "TYPE",
+		streamColProvenanceWidth, "PROVENANCE",
 		streamColShardWidth, "SHARD",
 		"JOB_ID",
 	)
@@ -54,14 +56,22 @@ func writeStreamEventHeader(w io.Writer) error {
 func writeStreamEventRow(w io.Writer, ev telemetryEvent) error {
 	_, err := fmt.Fprintf(
 		w,
-		"%-*s  %-*s  %-*s  %-*d  %s\n",
+		"%-*s  %-*s  %-*s  %-*s  %-*d  %s\n",
 		streamColCreatedAtWidth, ev.CreatedAt,
 		streamColIDWidth, ev.ID,
 		streamColTypeWidth, ev.Type,
+		streamColProvenanceWidth, displayEventProvenance(ev),
 		streamColShardWidth, ev.Shard,
 		displayEventJobID(ev),
 	)
 	return err
+}
+
+func displayEventProvenance(ev telemetryEvent) string {
+	if p := strings.TrimSpace(ev.Provenance); p != "" {
+		return p
+	}
+	return "-"
 }
 
 func displayEventJobID(ev telemetryEvent) string {

@@ -44,9 +44,9 @@ export {
 };
 
 export const ORCHESTRA_CONTRACT_DIGESTS = {
-  "control-v1.yaml": "8354e3c9daf583647e8120804b68e43042b5e79f97ae2a58ac7d01eeb1a6522f",
+  "control-v1.yaml": "4239ae71dbc17e7ca8447973615df3bac1cd8a4fb977de3656e76b5957f58619",
   "node-v1.yaml": "b04a2567b5dc7598f7dc06257a7827d6fcc997ad9f7c746be6acbf28c2d5aa7e",
-  "telemetry-v1.yaml": "50f77becdf32e64e000d842e2d87d9cb2bf7bbb10a2b41dd377a91222bd7b929",
+  "telemetry-v1.yaml": "f202c4eaba98ff48c165c17d554b48fa30c1cec1a72b15d1371617c4d2c4b7e0",
 } as const;
 
 export const ORCHESTRA_OPERATIONS = {
@@ -106,6 +106,7 @@ export const ORCHESTRA_PATHS = {
   DownloadAttemptArtifact: "/v1/telemetry/attempts/{attId}/artifacts/download",
   DrainSystem: "/v1/control/systems/{id}/drain",
   EnrollNode: "/v1/node/enroll",
+  EvaluateEventTriggers: "/v1/control/event-triggers/evaluate",
   EvaluateRule: "/v1/control/rules/evaluate",
   ExportConfig: "/v1/control/config/export",
   GetAdapterType: "/v1/control/adapter-types/{type}",
@@ -173,6 +174,7 @@ export const ORCHESTRA_PATHS = {
   PauseSystem: "/v1/control/systems/{id}/pause",
   PresignArtifact: "/v1/node/attempts/{attId}/artifacts/presign",
   PresignUpstreamArtifacts: "/v1/node/attempts/{attId}/artifacts/upstream",
+  PreviewWebhookDestination: "/v1/control/webhooks/out/{id}/preview",
   PromoteShadowILBPolicy: "/v1/control/policy/ilb/promote",
   PutApproval: "/v1/control/approvals/{id}",
   PutBudget: "/v1/control/budgets/{id}",

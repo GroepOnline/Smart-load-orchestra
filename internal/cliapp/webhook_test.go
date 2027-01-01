@@ -139,3 +139,53 @@ func TestWebhookCommandValidationAndHelp(t *testing.T) {
 		}
 	}
 }
+
+func TestWebhookListGetPreviewCommands(t *testing.T) {
+	isolateEnv(t)
+	var lastMethod, lastPath, lastBody string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		lastMethod = r.Method
+		lastPath = r.URL.RequestURI()
+		lastBody = string(raw)
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/control/webhooks/out":
+			_, _ = io.WriteString(w, `{"items":[{"id":"sub_01ARZ3NDEKTSV4RRFFQ69G5FAV","endpoint":"https://hooks.example.test/linear","event_types":["job.failed"],"connector":{"kind":"linear"},"revision":2}]}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/control/webhooks/out/sub_01ARZ3NDEKTSV4RRFFQ69G5FAV":
+			_, _ = io.WriteString(w, `{"id":"sub_01ARZ3NDEKTSV4RRFFQ69G5FAV","endpoint":"https://hooks.example.test/linear","revision":2}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/control/webhooks/out/sub_01ARZ3NDEKTSV4RRFFQ69G5FAV/preview":
+			_, _ = io.WriteString(w, `{"webhook_id":"sub_01ARZ3NDEKTSV4RRFFQ69G5FAV","connector_kind":"linear","event_type_matched":true,"rendered_payload":{"connector":"linear"}}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	// list --table
+	out, _, err := runCLI(t, []string{"webhook", "list", "--table", "--endpoint", server.URL}, "")
+	if err != nil {
+		t.Fatalf("webhook list --table: %v", err)
+	}
+	if !strings.Contains(out, "CONNECTOR") || !strings.Contains(out, "linear") || !strings.Contains(out, "rev-2") {
+		t.Fatalf("unexpected webhook list table:\n%s", out)
+	}
+
+	// get
+	out, _, err = runCLI(t, []string{"webhook", "get", "sub_01ARZ3NDEKTSV4RRFFQ69G5FAV", "--endpoint", server.URL}, "")
+	if err != nil || !strings.Contains(out, "sub_01ARZ3NDEKTSV4RRFFQ69G5FAV") {
+		t.Fatalf("webhook get: err=%v out=%q", err, out)
+	}
+
+	// preview with --file -
+	out, _, err = runCLI(t, []string{"webhook", "preview", "sub_01ARZ3NDEKTSV4RRFFQ69G5FAV", "--file", "-", "--endpoint", server.URL}, `{"id":"evt_1","type":"job.failed","data":{"job_id":"job_1"}}`)
+	if err != nil {
+		t.Fatalf("webhook preview: %v", err)
+	}
+	if lastMethod != http.MethodPost || lastPath != "/v1/control/webhooks/out/sub_01ARZ3NDEKTSV4RRFFQ69G5FAV/preview" || !strings.Contains(lastBody, `"event_type":"job.failed"`) {
+		t.Fatalf("unexpected preview request: %s %s body=%s", lastMethod, lastPath, lastBody)
+	}
+	if !strings.Contains(out, `"connector_kind":"linear"`) {
+		t.Fatalf("unexpected preview output: %q", out)
+	}
+}
