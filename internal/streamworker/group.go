@@ -61,6 +61,10 @@ func (e *Engine) recoverMissingGroup(ctx context.Context, c redis.Cmdable, shard
 		slog.String("group", e.cfg.StreamGroup),
 		slog.String("op", op),
 		slog.String("error", cause.Error()))
+	// Recreate missing groups from "0" rather than bootstrapStartID(): bootstrap
+	// policies such as "$" apply only to initial group creation, whereas NOGROUP
+	// recovery after startup must replay existing stream entries instead of
+	// silently dropping them (enforced by TestEventTriggerStreamRecoverMissingGroupReplaysExistingEntries).
 	if err := e.ensureStreamGroup(ctx, c, streamKey, "0"); err != nil {
 		return errors.Join(err, cause)
 	}

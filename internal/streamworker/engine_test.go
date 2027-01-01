@@ -3,6 +3,7 @@ package streamworker
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
@@ -380,5 +381,132 @@ func TestEngineErrorPathsAndReclaimCursorAdvanceOnError(t *testing.T) {
 	}
 	if got := e.ReclaimCursor(0); got != "0-0" {
 		t.Fatalf("ReclaimCursor(0) = %q, want 0-0", got)
+	}
+}
+
+func TestNoGroupRecoveryReplaysFromZeroEvenWithBootstrapStartID(t *testing.T) {
+	ctx := context.Background()
+	store := newFakeStore()
+	store.readErrs = []error{errors.New("NOGROUP missing on read")}
+	store.claimErrs = []error{errors.New("NOGROUP missing on claim")}
+
+	e, err := NewEngine(validConfig(), Options{
+		Component:        "control",
+		Slots:            store,
+		Outbox:           store,
+		Logger:           discardLogger(),
+		BootstrapStartID: func() string { return "$" },
+		ProcessBatch: func(context.Context, context.Context, redis.Cmdable, int, string, []redis.XMessage, bool) (int, bool, error) {
+			return 0, false, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	e.SetReclaimCursor(0, "9-0")
+	if _, err := e.ConsumeShard(ctx, 0); err != nil {
+		t.Fatalf("ConsumeShard NOGROUP recovery: %v", err)
+	}
+	if got := store.groups["{ev:0}:stream"]["chef-workers"]; got != "0" {
+		t.Fatalf("recreated group startID after XREADGROUP = %q, want 0", got)
+	}
+	if got := e.ReclaimCursor(0); got != "0-0" {
+		t.Fatalf("ReclaimCursor(0) = %q, want 0-0", got)
+	}
+
+	delete(store.groups["{ev:0}:stream"], "chef-workers")
+	e.SetReclaimCursor(0, "12-0")
+	if _, err := e.ReclaimShard(ctx, 0); err != nil {
+		t.Fatalf("ReclaimShard NOGROUP recovery: %v", err)
+	}
+	if got := store.groups["{ev:0}:stream"]["chef-workers"]; got != "0" {
+		t.Fatalf("recreated group startID after XAUTOCLAIM = %q, want 0", got)
+	}
+	if len(store.createStarts) != 2 || store.createStarts[0] != "0" || store.createStarts[1] != "0" {
+		t.Fatalf("createStarts = %v, want [0 0]", store.createStarts)
+	}
+}
+
+func TestBoundedBatchingAndReclaimCursorProgression(t *testing.T) {
+	ctx := context.Background()
+	store := newFakeStore()
+	for i := range 12 {
+		store.outboxPending[0] = append(store.outboxPending[0], domain.Event{
+			ID:    fmt.Sprintf("evt_%d", i),
+			Shard: 0,
+		})
+	}
+
+	cfg := validConfig()
+	cfg.OutboxBatchSize = 11
+	cfg.StreamReadBatchSize = 4
+	cfg.StreamClaimBatchSize = 2
+
+	var batchSizes []int
+	var claimedIDs []string
+	e, err := NewEngine(cfg, Options{
+		Component: "control",
+		Slots:     store,
+		Outbox:    store,
+		Logger:    discardLogger(),
+		ProcessBatch: func(_ context.Context, _ context.Context, _ redis.Cmdable, _ int, _ string, msgs []redis.XMessage, isReclaim bool) (int, bool, error) {
+			if isReclaim {
+				for _, m := range msgs {
+					claimedIDs = append(claimedIDs, m.ID)
+				}
+			} else {
+				batchSizes = append(batchSizes, len(msgs))
+			}
+			return len(msgs), false, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Partial bridge keeps remaining outbox events and formats numeric stream IDs past index 9.
+	if n, err := e.BridgeShard(ctx, 0); err != nil || n != 11 {
+		t.Fatalf("first BridgeShard = %d, %v; want 11, nil", n, err)
+	}
+	if len(store.outboxPending[0]) != 1 || store.outboxPending[0][0].ID != "evt_11" {
+		t.Fatalf("remaining outboxPending = %+v, want [evt_11]", store.outboxPending[0])
+	}
+	if got := store.streams["{ev:0}:stream"][10].ID; got != "1-10" {
+		t.Fatalf("11th bridged stream ID = %q, want 1-10", got)
+	}
+	if n, err := e.BridgeShard(ctx, 0); err != nil || n != 1 {
+		t.Fatalf("second BridgeShard = %d, %v; want 1, nil", n, err)
+	}
+
+	// XREADGROUP honors Count=4 across 3 calls.
+	for i := range 3 {
+		if n, err := e.ConsumeShard(ctx, 0); err != nil || n != 4 {
+			t.Fatalf("ConsumeShard call %d = %d, %v; want 4, nil", i, n, err)
+		}
+	}
+	if len(batchSizes) != 3 || batchSizes[0] != 4 || batchSizes[1] != 4 || batchSizes[2] != 4 {
+		t.Fatalf("batchSizes = %v, want [4 4 4]", batchSizes)
+	}
+
+	// XAUTOCLAIM honors Start and Count=2 and advances cursor numerically.
+	e.SetReclaimCursor(0, "1-9")
+	if n, err := e.ReclaimShard(ctx, 0); err != nil || n != 2 {
+		t.Fatalf("first ReclaimShard = %d, %v; want 2, nil", n, err)
+	}
+	if got := e.ReclaimCursor(0); got != "1-11" {
+		t.Fatalf("ReclaimCursor(0) after first reclaim = %q, want 1-11", got)
+	}
+	if n, err := e.ReclaimShard(ctx, 0); err != nil || n != 1 {
+		t.Fatalf("second ReclaimShard = %d, %v; want 1, nil", n, err)
+	}
+	if got := e.ReclaimCursor(0); got != "0-0" {
+		t.Fatalf("ReclaimCursor(0) after final reclaim = %q, want 0-0", got)
+	}
+	if strings.Join(claimedIDs, ",") != "1-9,1-10,1-11" {
+		t.Fatalf("claimedIDs = %v, want [1-9 1-10 1-11]", claimedIDs)
+	}
+	if len(store.pending["{ev:0}:stream"]) != 9 {
+		t.Fatalf("remaining pending len = %d, want 9 skipped entries", len(store.pending["{ev:0}:stream"]))
 	}
 }

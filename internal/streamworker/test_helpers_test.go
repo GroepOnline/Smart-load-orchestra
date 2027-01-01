@@ -2,10 +2,14 @@ package streamworker
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/redis/go-redis/v9"
@@ -47,6 +51,7 @@ type fakeStore struct {
 	createStarts  []string
 	claimStarts   []string
 	claimNext     string
+	streamSeq     int
 	createCallCnt int
 	readCallCnt   int
 	claimCallCnt  int
@@ -58,7 +63,6 @@ func newFakeStore() *fakeStore {
 		streams:       make(map[string][]redis.XMessage),
 		pending:       make(map[string][]redis.XMessage),
 		outboxPending: make(map[int64][]domain.Event),
-		claimNext:     "0-0",
 	}
 }
 
@@ -89,13 +93,20 @@ func (s *fakeStore) BridgeToStream(_ context.Context, shard int, events []domain
 	if err != nil {
 		return 0, err
 	}
-	for i, ev := range events {
+	for _, ev := range events {
+		id := fmt.Sprintf("1-%d", s.streamSeq)
+		s.streamSeq++
 		s.streams[key] = append(s.streams[key], redis.XMessage{
-			ID:     "1-0" + string(rune('0'+i)),
+			ID:     id,
 			Values: map[string]any{"event_id": ev.ID},
 		})
 	}
-	s.outboxPending[int64(shard)] = nil
+	pending := s.outboxPending[int64(shard)]
+	if len(events) < len(pending) {
+		s.outboxPending[int64(shard)] = append([]domain.Event(nil), pending[len(events):]...)
+	} else {
+		s.outboxPending[int64(shard)] = nil
+	}
 	return int64(len(events)), nil
 }
 
@@ -149,9 +160,18 @@ func (c *fakeCmdable) XReadGroup(_ context.Context, a *redis.XReadGroupArgs) *re
 		cmd.SetErr(redis.Nil)
 		return cmd
 	}
-	c.store.streams[stream] = nil
-	c.store.pending[stream] = append(c.store.pending[stream], msgs...)
-	cmd.SetVal([]redis.XStream{{Stream: stream, Messages: msgs}})
+	n := len(msgs)
+	if a.Count > 0 && int(a.Count) < n {
+		n = int(a.Count)
+	}
+	batch := append([]redis.XMessage(nil), msgs[:n]...)
+	if n < len(msgs) {
+		c.store.streams[stream] = append([]redis.XMessage(nil), msgs[n:]...)
+	} else {
+		c.store.streams[stream] = nil
+	}
+	c.store.pending[stream] = append(c.store.pending[stream], batch...)
+	cmd.SetVal([]redis.XStream{{Stream: stream, Messages: batch}})
 	return cmd
 }
 
@@ -170,9 +190,47 @@ func (c *fakeCmdable) XAutoClaim(_ context.Context, a *redis.XAutoClaimArgs) *re
 		}
 	}
 	msgs := c.store.pending[a.Stream]
-	c.store.pending[a.Stream] = nil
-	cmd.SetVal(msgs, c.store.claimNext)
+	var claimed, remaining []redis.XMessage
+	next := "0-0"
+	for _, msg := range msgs {
+		if a.Start != "" && compareStreamID(msg.ID, a.Start) < 0 {
+			remaining = append(remaining, msg)
+			continue
+		}
+		if a.Count > 0 && len(claimed) >= int(a.Count) {
+			if next == "0-0" {
+				next = msg.ID
+			}
+			remaining = append(remaining, msg)
+			continue
+		}
+		claimed = append(claimed, msg)
+	}
+	c.store.pending[a.Stream] = remaining
+	if c.store.claimNext != "" {
+		next = c.store.claimNext
+	}
+	cmd.SetVal(claimed, next)
 	return cmd
+}
+
+func parseStreamID(id string) (uint64, uint64) {
+	msStr, seqStr, ok := strings.Cut(id, "-")
+	ms, _ := strconv.ParseUint(msStr, 10, 64)
+	if !ok {
+		return ms, 0
+	}
+	seq, _ := strconv.ParseUint(seqStr, 10, 64)
+	return ms, seq
+}
+
+func compareStreamID(a, b string) int {
+	aMS, aSeq := parseStreamID(a)
+	bMS, bSeq := parseStreamID(b)
+	if aMS != bMS {
+		return cmp.Compare(aMS, bMS)
+	}
+	return cmp.Compare(aSeq, bSeq)
 }
 
 func (c *fakeCmdable) XInfoGroups(ctx context.Context, stream string) *redis.XInfoGroupsCmd {
