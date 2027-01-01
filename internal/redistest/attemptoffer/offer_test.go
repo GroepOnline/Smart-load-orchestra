@@ -40,21 +40,69 @@ func TestParseCapCountBoundsAndPolicyMeta(t *testing.T) {
 		t.Fatalf("unexpected parsed caps/budget: caps=%v budget=%q", in.Caps, in.BudgetID)
 	}
 
-	for _, bad := range []string{"-1", "not-a-number", "3", "9223372036854775807", "99999999999999999999"} {
+	for _, bad := range []string{
+		"",
+		"bad",
+		"1.5",
+		"-1",
+		"not-a-number",
+		"2",
+		"3",
+		"4294967296",
+		"-4294967296",
+		"9223372036854775807",
+		"9223372036854775808",
+		"99999999999999999999",
+	} {
 		if _, got := Parse(keys, validOfferArgs(bad)); got != "ERR_BAD_INPUT" {
 			t.Fatalf("Parse(capCount=%q) = %q, want ERR_BAD_INPUT", bad, got)
 		}
 	}
 
+	inZero, code := Parse(keys, validOfferArgs("0"))
+	if code != "" || len(inZero.Caps) != 0 || inZero.BudgetID != "budget-1" {
+		t.Fatalf("canonical zero parse = (%+v, %q), want empty caps and budget-1", inZero, code)
+	}
+
 	withPolicy := append(validOfferArgs("1", "gpu"), "canary", "sha256:abc", "7")
 	in, code = Parse(keys, withPolicy)
-	if code != "" || in.PolicyRole != "canary" || in.PolicyDigest != "sha256:abc" || in.PolicyEpoch != 7 {
-		t.Fatalf("policy parse = (%+v, %q), want canary/sha256:abc/7", in, code)
+	if code != "" || len(in.Caps) != 1 || in.Caps[0] != "gpu" || in.PolicyRole != "canary" || in.PolicyDigest != "sha256:abc" || in.PolicyEpoch != 7 {
+		t.Fatalf("policy parse = (%+v, %q), want 1 cap + canary/sha256:abc/7", in, code)
 	}
 
 	badPolicy := append(validOfferArgs("0"), "canary", "sha256:abc", "-1")
 	if _, code := Parse(keys, badPolicy); code != "ERR_BAD_INPUT" {
 		t.Fatalf("negative policy epoch = %q, want ERR_BAD_INPUT", code)
+	}
+}
+
+func TestParseCapCountRegressionFixtures(t *testing.T) {
+	keys := []string{"{p}:ctr", "{p}:sys:s", "{p}:att:a", "{p}:leases", "{p}:sys:s:offers"}
+	makeArgs := func(count string, caps []string, policy ...string) []string {
+		args := []string{"1", "2", "s", "a", "j", "kind", "iso", "1", "1", "1", "0", count}
+		args = append(args, caps...)
+		args = append(args, "budget")
+		args = append(args, policy...)
+		return args
+	}
+
+	for _, bad := range []string{"", "bad", "1.5", "-1", "4294967296", "-4294967296", "9223372036854775807", "9223372036854775808", "2"} {
+		if _, got := Parse(keys, makeArgs(bad, nil)); got != "ERR_BAD_INPUT" {
+			t.Fatalf("Parse(count=%q) = %q, want ERR_BAD_INPUT", bad, got)
+		}
+	}
+
+	inZero, got := Parse(keys, makeArgs("0", nil))
+	if got != "" || len(inZero.Caps) != 0 || inZero.BudgetID != "budget" {
+		t.Fatalf("canonical zero = (%+v, %q), want success", inZero, got)
+	}
+
+	inOne, got := Parse(keys, makeArgs("1", []string{"cap1"}, "canary", "sha256:digest", "4"))
+	if got != "" || len(inOne.Caps) != 1 || inOne.Caps[0] != "cap1" || inOne.BudgetID != "budget" {
+		t.Fatalf("one capability = (%+v, %q), want success", inOne, got)
+	}
+	if inOne.PolicyRole != "canary" || inOne.PolicyDigest != "sha256:digest" || inOne.PolicyEpoch != 4 {
+		t.Fatalf("policy meta = (%q, %q, %d), want canary/sha256:digest/4", inOne.PolicyRole, inOne.PolicyDigest, inOne.PolicyEpoch)
 	}
 }
 

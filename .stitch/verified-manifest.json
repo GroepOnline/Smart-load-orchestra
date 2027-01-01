@@ -7,13 +7,9 @@
   "base_ref": "origin/main",
   "base_sha": "83a7432cc331b44a8a85f6b9b577912f420eb545",
   "base_tree_sha": "9ca67154a7773d2319a5ea79f943c9de14b6bf78",
-  "diff_digest_sha256": "5841cf0d0a1306a1c2420370d49f6f1c9520426362791df9a385e58bd36f74f5",
+  "diff_digest_sha256": "c238d6ef9f6257f347aa7d1b92e63db9a137f20ae747caeeb7b49741c089fa4e",
   "checks": [
-    "go-build",
-    "go-vet",
-    "revive",
-    "verify-hygiene",
-    "verify-openapi"
+    "verify-gate"
   ],
   "changed_files": [
     {
@@ -274,12 +270,12 @@
     {
       "path": "internal/redistest/attemptoffer/offer.go",
       "status": "A",
-      "sha256": "212e5f18ebceb7dfd30fb16bb77a30808c76c90b0993bbea464cf09168ddc49e"
+      "sha256": "e44c05ced11e00ba9e6548a35faf0b3b39bd4465668275d78626bf8bcb771d0a"
     },
     {
       "path": "internal/redistest/attemptoffer/offer_test.go",
       "status": "A",
-      "sha256": "01d227171115de17da33f33f59e50155537d0e463dc7ac472070accecd974d33"
+      "sha256": "87fe3c6f11d055dffab85b129a25cde1299a38a08d30db4a52eb1c79c6ee52a6"
     },
     {
       "path": "internal/redistest/mirrors_core_attempt.go",

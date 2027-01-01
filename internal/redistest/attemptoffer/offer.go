@@ -52,7 +52,7 @@ func Parse(keys, args []string) (Input, string) {
 	}
 	in.Caps = args[12 : 12+capCount]
 	in.BudgetID = args[12+capCount]
-	if len(args) == 16+capCount {
+	if len(args)-capCount == 16 {
 		epoch, err := strconv.ParseInt(args[15+capCount], 10, 64)
 		if err != nil || epoch < 0 {
 			return Input{}, "ERR_BAD_INPUT"
@@ -71,7 +71,7 @@ func ValidFields(in Input) bool {
 // ValidShape verifies key structure and argument arity for offer_attempt.
 func ValidShape(keys, args []string, in Input, capCount int) bool {
 	base, ok := PoolShapeBase(keys[0], ":ctr")
-	if !ok || capCount < 0 || (len(args) != 13+capCount && len(args) != 16+capCount) || !ValidFields(in) {
+	if !ok || capCount < 0 || (len(args)-capCount != 13 && len(args)-capCount != 16) || !ValidFields(in) {
 		return false
 	}
 	return keys[1] == base+":sys:"+in.SysID && keys[2] == base+":att:"+in.AID &&
