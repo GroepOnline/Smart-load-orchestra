@@ -13,6 +13,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	nodehttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/node"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/problem"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi/cachepresign"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
@@ -330,139 +331,53 @@ func (t *transport) GetAttemptJob(w http.ResponseWriter, r *http.Request, attId 
 }
 
 func (t *transport) RenewLease(w http.ResponseWriter, r *http.Request, attId string, params nodehttp.RenewLeaseParams) {
-	sub, err := principalSubject(r)
-	if err != nil {
-		writeProblem(w, err)
-		return
-	}
-	raw, err := readBody(r, t.svc.MaxBodyBytes())
-	if err != nil {
-		writeProblem(w, err)
-		return
-	}
-	_, status, out, err := t.svc.RenewLease(r.Context(), sub, attId, params.XFenceToken, params.IdempotencyKey, raw)
-	if err != nil {
-		writeProblem(w, err)
-		return
-	}
-	writeRaw(w, status, out)
+	serveAuthRaw(t, w, r, func(sub string, raw []byte) (int, []byte, error) {
+		_, status, out, err := t.svc.RenewLease(r.Context(), sub, attId, params.XFenceToken, params.IdempotencyKey, raw)
+		return status, out, err
+	})
 }
 
 func (t *transport) CompleteAttempt(w http.ResponseWriter, r *http.Request, attId string, params nodehttp.CompleteAttemptParams) {
-	sub, err := principalSubject(r)
-	if err != nil {
-		writeProblem(w, err)
-		return
-	}
-	raw, err := readBody(r, t.svc.MaxBodyBytes())
-	if err != nil {
-		writeProblem(w, err)
-		return
-	}
-	var body nodehttp.Completion
-	if err := decodeRaw(raw, &body); err != nil {
-		writeProblem(w, err)
-		return
-	}
-	var measuredUsage *int64
-	if body.MeasuredUsage != nil {
-		v := int64(*body.MeasuredUsage)
-		if v > 1<<53-1 {
-			writeProblem(w, ErrUnprocessable)
-			return
+	serveAuthJSON(t, w, r, func(sub string, raw []byte, body nodehttp.Completion) (int, []byte, error) {
+		in, err := cachepresign.DecodeCompletionBody(body, ErrUnprocessable)
+		if err != nil {
+			return 0, nil, err
 		}
-		measuredUsage = &v
-	}
-	var measuredDurationMS *int64
-	if body.MeasuredDurationMs != nil {
-		v := *body.MeasuredDurationMs
-		if v < 0 || v > 1<<53-1 {
-			writeProblem(w, ErrUnprocessable)
-			return
-		}
-		measuredDurationMS = &v
-	}
-	outcomeClass := ""
-	if body.OutcomeClass != nil {
-		outcomeClass = string(*body.OutcomeClass)
-	}
-	executorDigest := ""
-	if body.ExecutorDigest != nil {
-		executorDigest = *body.ExecutorDigest
-	}
-	var outputs map[string]string
-	if body.Outputs != nil {
-		outputs = *body.Outputs
-	}
-	_, status, out, err := t.svc.CompleteAttemptWithOutputs(r.Context(), sub, attId, params.XFenceToken, int64(body.ExitCode), outcomeClass, executorDigest, measuredUsage, measuredDurationMS, body.LogComplete, outputs, params.IdempotencyKey, raw)
-	if err != nil {
-		writeProblem(w, err)
-		return
-	}
-	writeRaw(w, status, out)
+		_, status, out, err := t.svc.CompleteAttemptWithOutputsAndTelemetry(r.Context(), sub, attId, params.XFenceToken, int64(body.ExitCode), in.OutcomeClass, in.ExecutorDigest, in.MeasuredUsage, in.MeasuredDurationMS, body.LogComplete, in.Outputs, in.CacheTelemetry, params.IdempotencyKey, raw)
+		return status, out, err
+	})
 }
 
 func (t *transport) AppendAttemptLogs(w http.ResponseWriter, r *http.Request, attId string, params nodehttp.AppendAttemptLogsParams) {
-	sub, err := principalSubject(r)
-	if err != nil {
-		writeProblem(w, err)
-		return
-	}
-	raw, err := readBody(r, t.svc.MaxBodyBytes())
-	if err != nil {
-		writeProblem(w, err)
-		return
-	}
-	var body nodehttp.LogBatch
-	if err := decodeRaw(raw, &body); err != nil {
-		writeProblem(w, err)
-		return
-	}
-	if err := t.svc.AppendAttemptLogs(r.Context(), sub, attId, params.XFenceToken, int64(body.Offset), body.Messages, params.IdempotencyKey, raw); err != nil {
-		writeProblem(w, err)
-		return
-	}
-	problem.WriteJSON(w, http.StatusAccepted, nodehttp.Accepted{Id: attId, State: "accepted"})
+	serveAuthJSON(t, w, r, func(sub string, raw []byte, body nodehttp.LogBatch) (int, []byte, error) {
+		if err := t.svc.AppendAttemptLogs(r.Context(), sub, attId, params.XFenceToken, int64(body.Offset), body.Messages, params.IdempotencyKey, raw); err != nil {
+			return 0, nil, err
+		}
+		out, err := json.Marshal(nodehttp.Accepted{Id: attId, State: "accepted"})
+		return http.StatusAccepted, out, err
+	})
 }
 
 func (t *transport) IssueAttemptCredentials(w http.ResponseWriter, r *http.Request, attId string, params nodehttp.IssueAttemptCredentialsParams) {
-	sub, err := principalSubject(r)
-	if err != nil {
-		writeProblem(w, err)
-		return
-	}
-	raw, err := readBody(r, t.svc.MaxBodyBytes())
-	if err != nil {
-		writeProblem(w, err)
-		return
-	}
-	if len(strings.TrimSpace(string(raw))) == 0 {
-		_, status, out, err := t.svc.IssueAttemptCredentials(r.Context(), sub, attId, params.XFenceToken, params.IdempotencyKey, []byte("creds:"+attId))
-		if err != nil {
-			writeProblem(w, err)
-			return
+	serveAuthRaw(t, w, r, func(sub string, raw []byte) (int, []byte, error) {
+		if len(strings.TrimSpace(string(raw))) == 0 {
+			_, status, out, err := t.svc.IssueAttemptCredentials(r.Context(), sub, attId, params.XFenceToken, params.IdempotencyKey, []byte("creds:"+attId))
+			return status, out, err
 		}
-		writeRaw(w, status, out)
-		return
-	}
-	var body nodehttp.CredentialsRequest
-	if err := decodeRaw(raw, &body); err != nil {
-		writeProblem(w, err)
-		return
-	}
-	req := &CredentialsRequest{}
-	if body.SecretRefs != nil {
-		req.SecretRefs = append([]string(nil), (*body.SecretRefs)...)
-	}
-	if body.Delivery != nil {
-		req.Delivery = string(*body.Delivery)
-	}
-	_, status, out, err := t.svc.IssueAttemptCredentialsWithRequest(r.Context(), sub, attId, params.XFenceToken, params.IdempotencyKey, raw, req)
-	if err != nil {
-		writeProblem(w, err)
-		return
-	}
-	writeRaw(w, status, out)
+		var body nodehttp.CredentialsRequest
+		if err := decodeRaw(raw, &body); err != nil {
+			return 0, nil, err
+		}
+		req := &CredentialsRequest{}
+		if body.SecretRefs != nil {
+			req.SecretRefs = append([]string(nil), (*body.SecretRefs)...)
+		}
+		if body.Delivery != nil {
+			req.Delivery = string(*body.Delivery)
+		}
+		_, status, out, err := t.svc.IssueAttemptCredentialsWithRequest(r.Context(), sub, attId, params.XFenceToken, params.IdempotencyKey, raw, req)
+		return status, out, err
+	})
 }
 func (t *transport) IssueNodeTicket(w http.ResponseWriter, r *http.Request, sysId string, params nodehttp.IssueNodeTicketParams) {
 	if err := requireSubject(r, sysId); err != nil {

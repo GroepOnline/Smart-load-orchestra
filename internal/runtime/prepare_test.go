@@ -12,7 +12,12 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime/cache"
 )
+
+func executableEnv(workspace string, allow []string) ([]string, error) {
+	return cache.ExecutableEnv(workspace, allow, nil)
+}
 
 type fakeAttemptJobPlane struct {
 	job       AttemptJob
