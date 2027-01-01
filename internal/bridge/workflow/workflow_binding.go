@@ -13,6 +13,7 @@ import (
 	"go.yaml.in/yaml/v3"
 	"golang.org/x/mod/modfile"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/bridge/workflow/services"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
@@ -28,14 +29,14 @@ var (
 	ErrRepositoryIdentityResolverMissing = errors.New("immutable repository identity resolver is missing")
 )
 
-// validateDirectWorkflowCommandBinding binds the selector command and all
-// portable run steps to the exact workflow file content at the admitted
-// immutable execution commit (the push head or verified pull_request merge
-// commit). It deliberately supports only the portable subset Smart can
-// execute exactly: pinned checkout materialization plus ordered, isolated
-// shell run steps. Unsupported workflow semantics fail closed instead of being
-// approximated.
-func ValidateDirectWorkflowCommandBinding(ctx context.Context, resolver policy.CommitTreeResolver, event policy.DirectTriggerEvent, trigger *policy.DirectTrigger, workflow *WorkflowClassificationWorkflow) (*PortableWorkflowExecutionBinding, error) {
+// ValidateDirectWorkflowCommandBinding binds the selector command and portable
+// run steps to the exact workflow file at the admitted execution commit.
+// Unsupported workflow semantics fail closed.
+func ValidateDirectWorkflowCommandBinding(ctx context.Context, resolver policy.CommitTreeResolver, event policy.DirectTriggerEvent, trigger *policy.DirectTrigger, workflow *WorkflowClassificationWorkflow, approvedServices ...map[string]domain.ServiceTemplate) (*PortableWorkflowExecutionBinding, error) {
+	var approved map[string]domain.ServiceTemplate
+	if len(approvedServices) > 0 {
+		approved = approvedServices[0]
+	}
 	if resolver == nil {
 		return nil, policy.ErrTreeResolverMissing
 	}
@@ -66,7 +67,7 @@ func ValidateDirectWorkflowCommandBinding(ctx context.Context, resolver policy.C
 	fileResolver := func(path string) ([]byte, string, error) {
 		return resolver.GetFileContent(ctx, owner, repo, path, event.ExecutionHeadSHA())
 	}
-	binding, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(content, blobSHA, trigger.JobID, trigger.Command, fileResolver, PortableWorkflowSecondaryResolverForGitHub(ctx, resolver))
+	binding, err := derivePortableWorkflowExecutionBindingWithServices(content, blobSHA, trigger.JobID, trigger.Command, fileResolver, PortableWorkflowSecondaryResolverForGitHub(ctx, resolver), approved)
 	if err != nil {
 		return nil, err
 	}
@@ -90,6 +91,7 @@ type PortableWorkflowExecutionBinding struct {
 	Concurrency             *domain.ImpactWorkflowConcurrency
 	Strategy                *PortableWorkflowStrategy
 	Needs                   []string
+	ServiceRefs             []string
 	ArtifactPaths           []string
 	ArtifactUploads         []PortableWorkflowArtifactUpload
 	ArtifactInputs          []domain.ArtifactInput
@@ -123,7 +125,7 @@ func PortableWorkflowSecondaryResolverForGitHub(ctx context.Context, resolver po
 
 type portableWorkflowFileResolver func(path string) ([]byte, string, error)
 
-func derivePortableWorkflowExecutionBindingWithSecondaryResolver(content []byte, blobSHA, jobID, command string, fileResolver portableWorkflowFileResolver, secondaryResolver PortableWorkflowSecondaryResolver) (*PortableWorkflowExecutionBinding, error) {
+func derivePortableWorkflowExecutionBindingWithServices(content []byte, blobSHA, jobID, command string, fileResolver portableWorkflowFileResolver, secondaryResolver PortableWorkflowSecondaryResolver, approvedServices map[string]domain.ServiceTemplate) (*PortableWorkflowExecutionBinding, error) {
 	if err := validateWorkflowBindingInputs(content, blobSHA, command); err != nil {
 		return nil, err
 	}
@@ -135,22 +137,20 @@ func derivePortableWorkflowExecutionBindingWithSecondaryResolver(content []byte,
 	if err != nil {
 		return nil, err
 	}
+	serviceRefs, err := services.ParseJobServices(root, jobID, approvedServices)
+	if err != nil {
+		return nil, err
+	}
 	derivation, err := portableWorkflowRunScripts(steps, command, inheritedEnv, fileResolver, secondaryResolver)
 	if err != nil {
 		return nil, err
 	}
 	return &PortableWorkflowExecutionBinding{
-		Command:                 PortableWorkflowShellSequence(derivation.scripts),
-		ExecutionTimeoutSec:     timeoutSec,
-		ToolchainRequirements:   derivation.requirements,
-		CheckoutFetchDepth:      derivation.checkoutFetchDepth,
-		SecondaryCheckouts:      derivation.secondaryCheckouts,
-		Strategy:                strategy,
-		Needs:                   needs,
-		ArtifactPaths:           derivation.artifactPaths,
-		ArtifactUploads:         derivation.artifactUploads,
-		ArtifactInputs:          derivation.artifactInputs,
-		ArtifactDownloads:       derivation.artifactDownloads,
+		Command: PortableWorkflowShellSequence(derivation.scripts), ExecutionTimeoutSec: timeoutSec,
+		ToolchainRequirements: derivation.requirements, CheckoutFetchDepth: derivation.checkoutFetchDepth,
+		SecondaryCheckouts: derivation.secondaryCheckouts, Strategy: strategy, Needs: needs, ServiceRefs: serviceRefs,
+		ArtifactPaths: derivation.artifactPaths, ArtifactUploads: derivation.artifactUploads,
+		ArtifactInputs: derivation.artifactInputs, ArtifactDownloads: derivation.artifactDownloads,
 		MappedArtifactStepCount: derivation.mappedArtifactSteps,
 	}, nil
 }

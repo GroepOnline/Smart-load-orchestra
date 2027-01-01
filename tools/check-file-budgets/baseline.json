@@ -32,7 +32,7 @@
     },
     "internal/nodeapi": {
       "files": 25,
-      "lines": 6912
+      "lines": 6908
     },
     "internal/observability": {
       "files": 19,
@@ -48,7 +48,7 @@
     },
     "internal/runtime": {
       "files": 63,
-      "lines": 12990
+      "lines": 12988
     },
     "internal/telemetryapi": {
       "files": 22,

@@ -7483,6 +7483,93 @@ components:
           required:
             - max_attempts
           additionalProperties: false
+        service_templates:
+          description: Optional map of operator-approved, digest-pinned sidecar service templates selectable by jobs targeting this execution profile.
+          type: object
+          maxProperties: 16
+          propertyNames:
+            type: string
+            minLength: 1
+            maxLength: 63
+            pattern: ^[a-z0-9][a-z0-9._-]{0,62}$
+          additionalProperties:
+            type: object
+            properties:
+              image:
+                type: string
+                minLength: 1
+                pattern: ^[^\s@]+@sha256:[0-9a-f]{64}$
+              env:
+                type: object
+                maxProperties: 64
+                propertyNames:
+                  type: string
+                  minLength: 1
+                  maxLength: 128
+                  pattern: ^[A-Za-z_][A-Za-z0-9_]*$
+                additionalProperties:
+                  type: string
+              ports:
+                type: array
+                minItems: 1
+                maxItems: 16
+                uniqueItems: true
+                items:
+                  type: integer
+                  minimum: 1
+                  maximum: 65535
+              readiness:
+                type: object
+                properties:
+                  port:
+                    type: integer
+                    minimum: 1
+                    maximum: 65535
+                  initial_delay_ms:
+                    type: integer
+                    minimum: 0
+                    maximum: 300000
+                  interval_ms:
+                    type: integer
+                    minimum: 100
+                    maximum: 60000
+                  timeout_ms:
+                    type: integer
+                    minimum: 100
+                    maximum: 300000
+                required:
+                  - port
+                additionalProperties: false
+              resources:
+                type: object
+                properties:
+                  cpu_millis:
+                    type: integer
+                    minimum: 1
+                  memory_bytes:
+                    type: integer
+                    minimum: 1
+                  disk_bytes:
+                    type: integer
+                    minimum: 0
+                required:
+                  - cpu_millis
+                  - memory_bytes
+                additionalProperties: false
+              cmd:
+                type: array
+                maxItems: 64
+                items:
+                  type: string
+                  minLength: 1
+              pids_limit:
+                type: integer
+                minimum: 1
+            required:
+              - image
+              - ports
+              - resources
+            additionalProperties: false
       required:
         - id
         - schema_version
@@ -7915,6 +8002,16 @@ components:
           type: string
           minLength: 1
           pattern: ^att_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        service_refs:
+          description: Optional list of approved service template names from the bound execution profile to attach as loopback sidecars.
+          type: array
+          maxItems: 16
+          uniqueItems: true
+          items:
+            type: string
+            minLength: 1
+            maxLength: 63
+            pattern: ^[a-z0-9][a-z0-9._-]{0,62}$
         approval_id:
           description: Optional read-only identifier of the linked approval record for an approval_gate job once activated.
           type: string
@@ -8528,6 +8625,16 @@ components:
           required:
             - max_attempts
           additionalProperties: false
+        service_refs:
+          description: Optional list of approved service template names from the bound execution profile to attach as loopback sidecars.
+          type: array
+          maxItems: 16
+          uniqueItems: true
+          items:
+            type: string
+            minLength: 1
+            maxLength: 63
+            pattern: ^[a-z0-9][a-z0-9._-]{0,62}$
         depends_on:
           description: Optional upstream job dependencies that must reach terminal satisfaction before this job is dispatched.
           type: array

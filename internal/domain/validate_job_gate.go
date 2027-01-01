@@ -63,6 +63,7 @@ func (j *Job) validateApprovalGateRunnerless() error {
 		{j.EstimatedUnits != 0, "estimated_units", "must be 0 or omitted for approval_gate jobs"},
 		{j.BudgetID != nil, "budget_id", "must be omitted for approval_gate jobs"},
 		{j.ResourcesOverride != nil, "resources_override", "must be omitted for approval_gate jobs"},
+		{len(j.ServiceRefs) > 0, "service_refs", "must be omitted for approval_gate jobs"},
 		{j.LatestAttemptID != nil, "latest_attempt_id", "must be omitted for approval_gate jobs"},
 		{j.Impact != nil, "impact", "must be omitted for approval_gate jobs"},
 	} {

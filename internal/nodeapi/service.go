@@ -428,8 +428,10 @@ type AttemptJob struct {
 	Resources             *domain.Resources         `json:"resources,omitempty"`
 	CachePolicy           string                    `json:"cache_policy,omitempty"`
 	IsolationSpec         map[string]any            `json:"isolation_spec,omitempty"`
-	RunnerImageMaxAgeDays int64                     `json:"runner_image_max_age_days,omitempty"`
-	DependsOn             []domain.JobDependency    `json:"depends_on,omitempty"`
+	RunnerImageMaxAgeDays int64                             `json:"runner_image_max_age_days,omitempty"`
+	ServiceRefs           []string                          `json:"service_refs,omitempty"`
+	ServiceTemplates      map[string]domain.ServiceTemplate `json:"service_templates,omitempty"`
+	DependsOn             []domain.JobDependency            `json:"depends_on,omitempty"`
 	Impact                domain.JobImpact          `json:"impact"`
 	ToolchainBindings     []domain.ToolchainBinding `json:"toolchain_bindings,omitempty"`
 	TriggerContext        *domain.TriggerContext    `json:"trigger_context,omitempty"`

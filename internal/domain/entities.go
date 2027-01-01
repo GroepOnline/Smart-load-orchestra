@@ -12,8 +12,6 @@ type Envelope struct {
 	UpdatedAt     time.Time     `json:"updated_at"`
 }
 
-// Resources is the shared cpu_millis/memory_bytes[/disk_bytes] shape used by
-// System, Registration, ExecutionProfile and Job.
 type Resources struct {
 	CPUMillis   int64  `json:"cpu_millis"`
 	MemoryBytes int64  `json:"memory_bytes"`
@@ -179,8 +177,9 @@ type ExecutionProfile struct {
 	DefaultResources        Resources                 `json:"default_resources"`
 	TimeoutSec              int64                     `json:"timeout_sec"`
 	CachePolicy             string                    `json:"cache_policy"`
-	AllowedSecretRefs       []string                  `json:"allowed_secret_refs"`
-	RetryPolicy             *RetryPolicy              `json:"retry_policy,omitempty"`
+	AllowedSecretRefs       []string                   `json:"allowed_secret_refs"`
+	RetryPolicy             *RetryPolicy               `json:"retry_policy,omitempty"`
+	ServiceTemplates        map[string]ServiceTemplate `json:"service_templates,omitempty"`
 }
 
 // NamespacePolicy separates trusted from untrusted cache namespaces.
@@ -266,6 +265,7 @@ type Job struct {
 	State             JobState    `json:"state"`
 	JobRetryState
 	LatestAttemptID *string         `json:"latest_attempt_id,omitempty"`
+	ServiceRefs     []string        `json:"service_refs,omitempty"`
 	ApprovalID      *string         `json:"approval_id,omitempty"`
 	DependsOn       []JobDependency `json:"depends_on,omitempty"`
 	MatrixGroupID   *string         `json:"matrix_group_id,omitempty"`

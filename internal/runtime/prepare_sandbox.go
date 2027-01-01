@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/svctpl"
 )
 
 // JobImpactPrepareOptions configures impact-derived execution with optional
@@ -189,6 +190,10 @@ func (p *jobImpactPreparer) prepareSandboxSpec(ctx context.Context, attempt Atte
 			})
 		}
 	}
+	services, err := resolveSandboxServices(job.ServiceRefs, job.ServiceTemplates)
+	if err != nil {
+		return nil, err
+	}
 	spec, err := p.sandbox.Prepare(ctx, SandboxRequest{
 		AttemptID:             attempt.ID,
 		IsolationClass:        attempt.IsolationClass,
@@ -199,6 +204,7 @@ func (p *jobImpactPreparer) prepareSandboxSpec(ctx context.Context, attempt Atte
 		Workspace:             checkout.Workspace,
 		Env:                   env,
 		Resources:             job.Resources,
+		Services:              services,
 		HiddenHostPaths:       hidden,
 		ReadOnlyBindPaths:     p.toolchainRoots,
 		MaskedRoots:           maskedRoots,
@@ -214,28 +220,37 @@ func (p *jobImpactPreparer) prepareSandboxSpec(ctx context.Context, attempt Atte
 	return spec, nil
 }
 
+func resolveSandboxServices(refs []string, templates map[string]domain.ServiceTemplate) ([]SandboxService, error) {
+	ordered, err := svctpl.OrderedSelected(refs, templates)
+	if err != nil {
+		return nil, fmt.Errorf("runtime: invalid attempt service_refs: %w", err)
+	}
+	out := make([]SandboxService, len(ordered))
+	for i, item := range ordered {
+		out[i] = SandboxService{Name: item.Name, Template: item.Template}
+	}
+	return out, nil
+}
+
 func composePreparedCleanup(secretCleanup func() error, sandbox *SandboxSpec, lease *CacheLease, checkout *ExactRepoCheckout) func() error {
 	return func() error {
 		var errs []error
-		if secretCleanup != nil {
-			if err := secretCleanup(); err != nil {
+		run := func(fn func() error) {
+			if err := fn(); err != nil {
 				errs = append(errs, err)
 			}
+		}
+		if secretCleanup != nil {
+			run(secretCleanup)
 		}
 		if sandbox != nil && sandbox.Cleanup != nil {
-			if err := sandbox.Cleanup(); err != nil {
-				errs = append(errs, err)
-			}
+			run(sandbox.Cleanup)
 		}
 		if lease != nil {
-			if err := lease.Release(); err != nil {
-				errs = append(errs, err)
-			}
+			run(lease.Release)
 		}
 		if checkout != nil {
-			if err := checkout.Cleanup(); err != nil {
-				errs = append(errs, err)
-			}
+			run(checkout.Cleanup)
 		}
 		return errors.Join(errs...)
 	}
