@@ -41,7 +41,7 @@ func NewMemoryReplayStore(maxEntries int, now func() time.Time) *MemoryReplaySto
 		maxEntries = 10000
 	}
 	if now == nil {
-		now = time.Now
+		now = time.Now //nolint:forbidigo // fallback default clock when caller omits now
 	}
 	return &MemoryReplayStore{
 		maxEntries: maxEntries,
