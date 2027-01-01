@@ -6,7 +6,6 @@ import (
 	"io"
 	"log/slog"
 	"maps"
-	"math"
 	"testing"
 	"time"
 
@@ -138,16 +137,22 @@ func TestLimiterRecordsAndReleasesCapacity(t *testing.T) {
 	}
 }
 
-func TestRecordOutcomeLearningIsBestEffortAndIgnoresNonterminal(t *testing.T) {
+func TestLimiterRecordTerminalIsBestEffort(t *testing.T) {
 	ctx := context.Background()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	attempt := validAttempt()
-	attempt.State = domain.AttemptState("offered")
-	RecordOutcomeLearning(ctx, nil, logger, "pool", "sys", attempt, 100, 0.5, 0.8)
-	attempt.State = domain.AttemptSucceeded
-	attempt.MeasuredUsage = new(int64(math.MaxInt64))
-	RecordOutcomeLearning(ctx, nil, logger, "pool", "sys", attempt, 100, 0.5, 0.8)
-	attempt.State = domain.AttemptFailed
-	attempt.MeasuredUsage = new(int64(-1))
-	RecordOutcomeLearning(ctx, nil, logger, "pool", "sys", attempt, 100, 0, 1)
+	rec := &testRecorder{}
+	var limiter Limiter
+
+	nonTerminal := validAttempt()
+	nonTerminal.State = domain.AttemptState("offered")
+	limiter.RecordTerminal(ctx, rec, nil, logger, "pool", "sys", nonTerminal, 100, 100, 0.25, 0.5)
+	if rec.calls != 0 {
+		t.Fatalf("non-terminal calls = %d, want 0", rec.calls)
+	}
+
+	terminal := validAttempt()
+	limiter.RecordTerminal(ctx, rec, nil, logger, "pool", "sys", terminal, 100, 100, 0.25, 0.5)
+	if rec.calls != 1 {
+		t.Fatalf("terminal calls = %d, want 1", rec.calls)
+	}
 }

@@ -4,23 +4,23 @@
     {
       "name": "control-v1.yaml",
       "version": "1.0.0",
-      "sha256": "b0e7776e32193440b4dd7eb6513c42737ad06bf5287646bc8214e6e01409bc7b",
+      "sha256": "6a06b407561754a6067f4c016a10b072d60e689eedd64a2ac12de0dbbd9047e1",
       "operations": 131
     },
     {
       "name": "node-v1.yaml",
       "version": "1.0.0",
-      "sha256": "2f47721375868d7cb2f907e3c5c96b4c85a3cbc5998b77b4246f9f8ab1cc05cf",
-      "operations": 14
+      "sha256": "afb74f71a221db5237f4efe094c9cc6c301a389a07fdf94e9d41d7efc3f0d721",
+      "operations": 15
     },
     {
       "name": "telemetry-v1.yaml",
       "version": "1.0.0",
-      "sha256": "d49c91ba851d70865bd14c4f3e42ebc60b8a905aeef0862d35bd4f872ac98d7c",
+      "sha256": "e5043ceb86d7aee904b5b20e352684a87122fa44373a1406642f920bc1d4de14",
       "operations": 17
     }
   ],
-  "uniqueDocumentedOperations": 162,
+  "uniqueDocumentedOperations": 163,
   "sdkOperations": [
     {
       "operationId": "AcquireExclusiveLease",
@@ -610,6 +610,11 @@
     {
       "operationId": "PresignArtifact",
       "route": "POST /v1/node/attempts/{attId}/artifacts/presign",
+      "contract": "node-v1.yaml"
+    },
+    {
+      "operationId": "PresignCacheBatch",
+      "route": "POST /v1/node/attempts/{attId}/cache/presign",
       "contract": "node-v1.yaml"
     },
     {

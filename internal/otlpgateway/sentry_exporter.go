@@ -1,0 +1,175 @@
+package otlpgateway
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
+)
+
+type parsedSentryDSN struct {
+	dsn         string
+	envelopeURL string
+	authHeader  string
+}
+
+func parseSentryDSN(raw string) (parsedSentryDSN, error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return parsedSentryDSN{}, fmt.Errorf("malformed URL: %w", err)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return parsedSentryDSN{}, fmt.Errorf("scheme must be http or https")
+	}
+	if u.User == nil || u.User.Username() == "" {
+		return parsedSentryDSN{}, fmt.Errorf("missing public key in DSN")
+	}
+	projectID := strings.Trim(u.Path, "/")
+	if projectID == "" {
+		return parsedSentryDSN{}, fmt.Errorf("missing project ID in DSN")
+	}
+	if _, err := strconv.ParseInt(projectID, 10, 64); err != nil {
+		return parsedSentryDSN{}, fmt.Errorf("project ID must be numeric")
+	}
+	key := u.User.Username()
+	envelopeURL := fmt.Sprintf("%s://%s/api/%s/envelope/", u.Scheme, u.Host, projectID)
+	authHeader := fmt.Sprintf("Sentry sentry_version=7, sentry_client=chef-otlp-gateway/1.0, sentry_key=%s", key)
+	return parsedSentryDSN{
+		dsn:         raw,
+		envelopeURL: envelopeURL,
+		authHeader:  authHeader,
+	}, nil
+}
+
+type sentryRouter struct {
+	projects map[string]parsedSentryDSN
+	client   observability.Doer
+	timeout  time.Duration
+}
+
+func newSentryRouter(cfg SentryConfig, client observability.Doer, timeout time.Duration) (*sentryRouter, error) {
+	projects := make(map[string]parsedSentryDSN, len(cfg.ProjectDSNs))
+	for slug, raw := range cfg.ProjectDSNs {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		parsed, err := parseSentryDSN(trimmed)
+		if err != nil {
+			return nil, err
+		}
+		projects[slug] = parsed
+	}
+	if len(projects) == 0 {
+		return nil, nil
+	}
+	return &sentryRouter{
+		projects: projects,
+		client:   client,
+		timeout:  timeout,
+	}, nil
+}
+
+func (s *sentryRouter) send(ctx context.Context, rec normalizedLog) bool {
+	if s == nil {
+		return false
+	}
+	project := SentryProjectForService(rec.Service)
+	target, ok := s.projects[project]
+	if !ok {
+		return false
+	}
+	envelope, err := buildSentryEnvelope(target.dsn, rec)
+	if err != nil {
+		return false
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, s.timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, target.envelopeURL, bytes.NewReader(envelope))
+	if err != nil {
+		return false
+	}
+	req.Header.Set("Content-Type", "application/x-sentry-envelope")
+	req.Header.Set("X-Sentry-Auth", target.authHeader)
+	res, err := s.client.Do(req)
+	if err != nil {
+		return false
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4096))
+	_ = res.Body.Close()
+	return res.StatusCode >= 200 && res.StatusCode < 300
+}
+
+func buildSentryEnvelope(dsn string, rec normalizedLog) ([]byte, error) {
+	eventID := randomHex16()
+	now := clock.NowUTC().Format(time.RFC3339)
+
+	envHeader, err := json.Marshal(map[string]any{
+		"event_id": eventID,
+		"sent_at":  now,
+		"dsn":      dsn,
+	})
+	if err != nil {
+		return nil, err
+	}
+	itemHeader := []byte(`{"type":"event","content_type":"application/json"}`)
+
+	tags := map[string]string{
+		"service":     rec.Service,
+		"environment": rec.Environment,
+	}
+	if rec.TraceID != "" {
+		tags["trace_id"] = rec.TraceID
+	}
+	if rec.SpanID != "" {
+		tags["span_id"] = rec.SpanID
+	}
+	eventPayload := map[string]any{
+		"event_id":    eventID,
+		"timestamp":   rec.Timestamp.UTC().Format(time.RFC3339),
+		"platform":    "other",
+		"level":       "error",
+		"environment": rec.Environment,
+		"message":     map[string]any{"formatted": rec.Message},
+		"tags":        tags,
+		"extra":       rec.Attributes,
+	}
+	if rec.TraceID != "" {
+		eventPayload["contexts"] = map[string]any{
+			"trace": map[string]any{
+				"trace_id": rec.TraceID,
+				"span_id":  rec.SpanID,
+			},
+		}
+	}
+	body, err := json.Marshal(eventPayload)
+	if err != nil {
+		return nil, err
+	}
+
+	var buf bytes.Buffer
+	buf.Write(envHeader)
+	buf.WriteByte('\n')
+	buf.Write(itemHeader)
+	buf.WriteByte('\n')
+	buf.Write(body)
+	buf.WriteByte('\n')
+	return buf.Bytes(), nil
+}
+
+func randomHex16() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}

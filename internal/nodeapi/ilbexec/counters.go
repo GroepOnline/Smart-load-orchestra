@@ -3,13 +3,12 @@ package ilbexec
 import (
 	"context"
 	"log/slog"
-	"math"
 	"strconv"
 	"sync/atomic"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi/cachepresign"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
@@ -55,6 +54,7 @@ type AttemptInput struct {
 	OutcomeClass       *domain.OutcomeClass
 	MeasuredDurationMS *int64
 	MeasuredUsage      *int64
+	CacheTelemetry     *domain.AttemptCacheTelemetry
 	ClaimedAtMs        int64
 	PolicyMeta         PolicyMeta
 }
@@ -115,36 +115,25 @@ func applyOutcomeDelta(att AttemptInput, prefix string, deltas map[string]int64)
 	}
 }
 
-// RecordOutcomeLearning records EWMA latency and cost learning for a terminal attempt.
-func RecordOutcomeLearning(
+// RecordTerminal records both EWMA outcome learning (with cache telemetry) and
+// epoch-scoped ILB execution counters for a terminal attempt.
+func (l *Limiter) RecordTerminal(
 	ctx context.Context,
+	recorder CounterRecorder,
 	slots redisstore.SlotClientProvider,
 	logger *slog.Logger,
 	poolID, sysID string,
 	att AttemptInput,
-	nowMs int64,
+	nowMs, latencyThresholdMs int64,
 	learnEWMADecay, learnPeakDecay float64,
 ) {
-	if att.State != domain.AttemptSucceeded && att.State != domain.AttemptFailed {
-		return
+	if att.State == domain.AttemptSucceeded || att.State == domain.AttemptFailed {
+		learn := cachepresign.BuildOutcomeLearning(att.MeasuredDurationMS, att.ClaimedAtMs, nowMs, att.MeasuredUsage, learnEWMADecay, learnPeakDecay, att.CacheTelemetry)
+		if err := redisstore.RecordPoolSystemOutcomeWithCache(ctx, slots, poolID, sysID, att.ID, learn.LatencyMS, learn.CostMicro, att.State == domain.AttemptFailed, learn.CacheHitRatioMicro, learn.HasCacheOutcome, learn.GammaMicro, learn.PeakGammaMicro, nowMs); err != nil {
+			logger.WarnContext(ctx, "record system outcome learning failed", "pool_id", poolID, "system_id", sysID, "attempt_id", att.ID, "error", err)
+		}
 	}
-	latencyMs := ExecutionLatencyMS(att.MeasuredDurationMS, att.ClaimedAtMs, nowMs)
-	var usage int64
-	if att.MeasuredUsage != nil && *att.MeasuredUsage > 0 {
-		usage = *att.MeasuredUsage
-	}
-	const microScale int64 = 1_000_000
-	costMicro := min(usage, math.MaxInt64/microScale) * microScale
-	var gammaMicro, peakGammaMicro int64
-	if learnEWMADecay > 0 && learnEWMADecay < 1 {
-		gammaMicro = ilb.Quantize(learnEWMADecay)
-	}
-	if learnPeakDecay > 0 && learnPeakDecay < 1 {
-		peakGammaMicro = ilb.Quantize(learnPeakDecay)
-	}
-	if err := redisstore.RecordPoolSystemOutcome(ctx, slots, poolID, sysID, att.ID, latencyMs, costMicro, att.State == domain.AttemptFailed, gammaMicro, peakGammaMicro, nowMs); err != nil {
-		logger.WarnContext(ctx, "record system outcome learning failed", "pool_id", poolID, "system_id", sysID, "attempt_id", att.ID, "error", err)
-	}
+	l.Record(ctx, recorder, slots, logger, att, nowMs, latencyThresholdMs)
 }
 
 // Record performs a bounded, best-effort single-slot Valkey pipeline write

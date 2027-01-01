@@ -3,6 +3,7 @@ package direct
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	bridgecontrol "github.com/GroepOnline/Smart-load-orchestra/internal/bridge/control"
 	bridgepolicy "github.com/GroepOnline/Smart-load-orchestra/internal/bridge/policy"
@@ -89,16 +90,17 @@ func validateServeWebhookOptions(opts serveWebhookOptions) error {
 func parseServeWebhookOptions(args []string, stderr io.Writer) (serveWebhookOptions, int) {
 	fs := bridgecontrol.NewFlagSet("serve-webhook", stderr)
 	opts := serveWebhookOptions{}
-	listen := fs.String("listen", "", "TCP listen address for the webhook ingress (required)")
-	path := fs.String("path", "", "exact webhook URL path, for example /github/workflow_job (required)")
-	policyPath := fs.String("policy", "", "path to the Class-C canary selector policy JSON (required)")
-	secretFile := fs.String("webhook-secret-file", "", "path to the GitHub webhook HMAC secret file (required)")
-	endpointFlag := fs.String("endpoint", "", "control-plane base or jobs endpoint URL (overrides "+bridgecontrol.EnvControlEndpoint+")")
-	readTimeout := fs.Duration("read-timeout", 0, "ingress header/body read timeout (required)")
-	writeTimeout := fs.Duration("write-timeout", 0, "response write budget after bounded read and control time (required)")
-	idleTimeout := fs.Duration("idle-timeout", 0, "keep-alive idle timeout (required)")
-	controlTimeout := fs.Duration("control-timeout", 0, "total upstream admission timeout, including direct commit-tree resolution (required)")
-	shutdownTimeout := fs.Duration("shutdown-timeout", 0, "graceful shutdown timeout (required)")
+	configPath := fs.String("config", "", "path to Class-C webhook bridge JSON config (env "+EnvBridgeConfig+")")
+	listen := fs.String("listen", "", "TCP listen address for the webhook ingress (required unless set in --config)")
+	path := fs.String("path", "", "exact webhook URL path, for example /github/workflow_job (required unless set in --config)")
+	policyPath := fs.String("policy", "", "path to the Class-C canary selector policy JSON (required unless set in --config)")
+	secretFile := fs.String("webhook-secret-file", "", "path to the GitHub webhook HMAC secret file (required unless set in --config)")
+	endpointFlag := fs.String("endpoint", "", "control-plane base or jobs endpoint URL (overrides --config and "+bridgecontrol.EnvControlEndpoint+")")
+	readTimeout := fs.Duration("read-timeout", 0, "ingress header/body read timeout (required unless set in --config)")
+	writeTimeout := fs.Duration("write-timeout", 0, "response write budget after bounded read and control time (required unless set in --config)")
+	idleTimeout := fs.Duration("idle-timeout", 0, "keep-alive idle timeout (required unless set in --config)")
+	controlTimeout := fs.Duration("control-timeout", 0, "total upstream admission timeout, including direct commit-tree resolution (required unless set in --config)")
+	shutdownTimeout := fs.Duration("shutdown-timeout", 0, "graceful shutdown timeout (required unless set in --config)")
 	directTrigger := fs.Bool("direct-trigger", false, "enable signed push/pull_request/merge_group admission for artifact/cache-free local evidence")
 	githubAPIURL := fs.String("github-api-url", "", "GitHub REST API base URL used to resolve exact commit trees for direct triggers")
 	githubTokenFile := fs.String("github-token-file", "", "file containing the GitHub API token used for direct commit-tree resolution")
@@ -111,15 +113,29 @@ func parseServeWebhookOptions(args []string, stderr io.Writer) (serveWebhookOpti
 		bridgecontrol.Warn(stderr, "chef-bridge serve-webhook: unexpected arguments: %v\n", fs.Args())
 		return opts, 1
 	}
-	opts.listen = strings.TrimSpace(*listen)
-	opts.path = strings.TrimSpace(*path)
-	opts.policyPath = strings.TrimSpace(*policyPath)
-	opts.secretFile = strings.TrimSpace(*secretFile)
-	opts.readTimeout = *readTimeout
-	opts.writeTimeout = *writeTimeout
-	opts.idleTimeout = *idleTimeout
-	opts.controlTimeout = *controlTimeout
-	opts.shutdownTimeout = *shutdownTimeout
+	endpoint := ""
+	effectiveConfig := strings.TrimSpace(*configPath)
+	if effectiveConfig == "" {
+		effectiveConfig = strings.TrimSpace(os.Getenv(EnvBridgeConfig))
+	}
+	if effectiveConfig != "" {
+		fileCfg, err := LoadWebhookFileConfig(effectiveConfig)
+		if err != nil {
+			bridgecontrol.Warn(stderr, "chef-bridge serve-webhook: %v\n", err)
+			return opts, 1
+		}
+		fileCfg.applyDefaults(&opts, &endpoint)
+	}
+	visited := visitedFlags(fs)
+	overrideString(visited, "listen", *listen, &opts.listen)
+	overrideString(visited, "path", *path, &opts.path)
+	overrideString(visited, "policy", *policyPath, &opts.policyPath)
+	overrideString(visited, "webhook-secret-file", *secretFile, &opts.secretFile)
+	overrideDuration(visited, "read-timeout", *readTimeout, &opts.readTimeout)
+	overrideDuration(visited, "write-timeout", *writeTimeout, &opts.writeTimeout)
+	overrideDuration(visited, "idle-timeout", *idleTimeout, &opts.idleTimeout)
+	overrideDuration(visited, "control-timeout", *controlTimeout, &opts.controlTimeout)
+	overrideDuration(visited, "shutdown-timeout", *shutdownTimeout, &opts.shutdownTimeout)
 	opts.directTrigger = *directTrigger
 	opts.githubAPIURL = strings.TrimSpace(*githubAPIURL)
 	opts.githubTokenFile = strings.TrimSpace(*githubTokenFile)
@@ -129,12 +145,14 @@ func parseServeWebhookOptions(args []string, stderr io.Writer) (serveWebhookOpti
 		bridgecontrol.Warn(stderr, "chef-bridge serve-webhook: %v\n", err)
 		return opts, 1
 	}
-	endpoint := strings.TrimSpace(*endpointFlag)
+	if visited["endpoint"] {
+		endpoint = strings.TrimSpace(*endpointFlag)
+	}
 	if endpoint == "" {
 		endpoint = os.Getenv(bridgecontrol.EnvControlEndpoint)
 	}
 	if endpoint == "" {
-		bridgecontrol.Warn(stderr, "chef-bridge serve-webhook: endpoint is required (set --endpoint or %s)\n", bridgecontrol.EnvControlEndpoint)
+		bridgecontrol.Warn(stderr, "chef-bridge serve-webhook: endpoint is required (set --endpoint, config endpoint, or %s)\n", bridgecontrol.EnvControlEndpoint)
 		return opts, 1
 	}
 	target, err := bridgecontrol.ControlEndpointURL(endpoint, false)
@@ -147,6 +165,26 @@ func parseServeWebhookOptions(args []string, stderr io.Writer) (serveWebhookOpti
 	}
 	opts.target = target
 	return opts, -1
+}
+
+func visitedFlags(fs *flag.FlagSet) map[string]bool {
+	visited := make(map[string]bool)
+	fs.Visit(func(f *flag.Flag) {
+		visited[f.Name] = true
+	})
+	return visited
+}
+
+func overrideString(visited map[string]bool, name, value string, dst *string) {
+	if visited[name] {
+		*dst = strings.TrimSpace(value)
+	}
+}
+
+func overrideDuration(visited map[string]bool, name string, value time.Duration, dst *time.Duration) {
+	if visited[name] {
+		*dst = value
+	}
 }
 
 const (

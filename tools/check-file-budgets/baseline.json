@@ -24,7 +24,7 @@
     },
     "internal/domain": {
       "files": 30,
-      "lines": 6999
+      "lines": 6998
     },
     "internal/httpapi/control": {
       "files": 21,
@@ -32,7 +32,7 @@
     },
     "internal/nodeapi": {
       "files": 25,
-      "lines": 6909
+      "lines": 6906
     },
     "internal/observability": {
       "files": 19,
@@ -40,7 +40,7 @@
     },
     "internal/redisstore": {
       "files": 69,
-      "lines": 15361
+      "lines": 15351
     },
     "internal/redistest": {
       "files": 19,
@@ -48,7 +48,7 @@
     },
     "internal/runtime": {
       "files": 63,
-      "lines": 12981
+      "lines": 12979
     },
     "internal/telemetryapi": {
       "files": 22,
