@@ -48,6 +48,7 @@ type authPlaneHandlers struct {
 type controlMaintenanceHandlers struct {
 	workerLeaseStore            workerlease.LeaseStore
 	workerLeaseWindow           time.Duration
+	workerLeaseMetrics          *workerlease.Metrics
 	controlMigration            *legacyWorkflowConcurrencyMigration
 	controlMaintenanceInterval  time.Duration
 	controlMaintenanceBatchSize int

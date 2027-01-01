@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -94,6 +95,7 @@ type RolloutConfig struct {
 	ProxyReloadTimeout   time.Duration
 	DrainDelay           time.Duration
 	Manifest             ImageManifest
+	ACLOptions           ValkeyACLOptions
 	Attestation          release.AttestationConfig
 	StagingReportPath    string
 	OutputReportPath     string
@@ -198,6 +200,8 @@ func (d *BlueGreenDeployer) executeLiveCutover(
 	}
 	defer func() { _ = os.RemoveAll(tmpDir) }()
 
+	aclOpts := cfg.ACLOptions
+	aclOpts.AllowPlaceholders = false
 	if _, err := RenderBundle(RenderBundleOptions{
 		RepoRoot:     cfg.RepoRoot,
 		OutputDir:    tmpDir,
@@ -207,7 +211,15 @@ func (d *BlueGreenDeployer) executeLiveCutover(
 		RedisAddr:    cfg.RedisAddr,
 		CanaryPolicy: cfg.CanaryPolicy,
 		Manifest:     cfg.Manifest,
+		ACLOptions:   aclOpts,
 	}); err != nil {
+		return report, err
+	}
+	aclBytes, err := os.ReadFile(filepath.Join(tmpDir, "users.acl")) //nolint:gosec // reads freshly rendered temp bundle
+	if err != nil {
+		return report, fmt.Errorf("read rendered users.acl before sync: %w", err)
+	}
+	if err := ValidateRenderedValkeyACL(string(aclBytes)); err != nil {
 		return report, err
 	}
 
@@ -230,7 +242,7 @@ func (d *BlueGreenDeployer) executeLiveCutover(
 		return report, fmt.Errorf("switch upstream to %s: %w", standbyColor, err)
 	}
 
-	postProbes, postOK := d.probePostCutover(ctx, cfg, profile)
+	postProbes, postOK := d.probePostCutover(ctx, cfg, profile, standbyColor)
 	report.PostCutoverProbes = postProbes
 	if !postOK {
 		rollbackErr := d.rollbackToPrevious(ctx, cfg, profile, activeColor, previousReleaseDir, standbyColor)
@@ -287,6 +299,15 @@ func validateLiveCutoverInputs(cfg RolloutConfig, profile EnvironmentProfile) er
 	if strings.TrimSpace(cfg.SSHTarget) == "" {
 		return errors.New("ssh target is required when not running in --dry-run mode")
 	}
+	if strings.TrimSpace(cfg.ProxyReloadCommand) == "" {
+		return errors.New("proxy reload command (--proxy-reload-cmd) is required for non-dry-run cutovers")
+	}
+	if cfg.ACLOptions.AllowPlaceholders {
+		return errors.New("valkey acl placeholders are not permitted for non-dry-run cutovers")
+	}
+	if err := ValidateValkeyACLOptions(cfg.ACLOptions); err != nil {
+		return err
+	}
 	if _, err := resolveLiveProbeURL(cfg, profile); err != nil {
 		return err
 	}
@@ -320,26 +341,6 @@ func (d *BlueGreenDeployer) probeStandby(ctx context.Context, cfg RolloutConfig,
 	runnerRes := d.probeRunnerHealth(ctx, cfg, profile, color)
 	results = append(results, runnerRes)
 	return results, httpOK && runnerRes.Passed
-}
-
-func (d *BlueGreenDeployer) probePostCutover(ctx context.Context, cfg RolloutConfig, profile EnvironmentProfile) ([]ProbeResult, bool) {
-	liveURL, err := resolveLiveProbeURL(cfg, profile)
-	if err != nil {
-		return []ProbeResult{{
-			Name:       probeNameLiveCutover,
-			URL:        strings.TrimSpace(cfg.LiveProbeURL),
-			StatusCode: 0,
-			Passed:     false,
-			Error:      err.Error(),
-		}}, false
-	}
-	targets := []struct {
-		name string
-		url  string
-	}{
-		{name: probeNameLiveCutover, url: liveURL},
-	}
-	return d.runProbes(ctx, cfg, targets)
 }
 
 func (d *BlueGreenDeployer) runProbes(ctx context.Context, cfg RolloutConfig, targets []struct{ name, url string }) ([]ProbeResult, bool) {

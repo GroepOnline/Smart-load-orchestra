@@ -70,6 +70,9 @@ type SnapshotEmitterConfig struct {
 	Client                httpDoer
 	Now                   func() time.Time
 	SequenceAllocator     SequenceAllocator
+	// FenceValidator, when set, validates that the caller's lease fence in ctx
+	// is still authoritative before allocating a sequence ID or sending a push.
+	FenceValidator func(ctx context.Context) error
 }
 
 // SnapshotPushResult summarizes one signed snapshot push operation.
@@ -103,6 +106,7 @@ type SnapshotEmitter struct {
 	client           httpDoer
 	now              func() time.Time
 	seqAllocator     SequenceAllocator
+	fenceValidator   func(ctx context.Context) error
 	pushGate         chan struct{}
 	lastSeq          atomic.Int64
 }
@@ -151,6 +155,7 @@ func NewSnapshotEmitter(cfg SnapshotEmitterConfig) (*SnapshotEmitter, error) {
 		client:           client,
 		now:              nowFn,
 		seqAllocator:     cfg.SequenceAllocator,
+		fenceValidator:   cfg.FenceValidator,
 		pushGate:         make(chan struct{}, 1),
 	}, nil
 }
@@ -266,6 +271,10 @@ func (e *SnapshotEmitter) Push(ctx context.Context, snapshot any) (SnapshotPushR
 	}
 	defer e.releasePushSlot()
 
+	if err := e.validateFence(ctx); err != nil {
+		return SnapshotPushResult{Err: err}, err
+	}
+
 	observedAt := e.now().UTC()
 	seqID, err := e.allocateSequenceID(ctx, observedAt)
 	if err != nil {
@@ -288,8 +297,23 @@ func (e *SnapshotEmitter) Push(ctx context.Context, snapshot any) (SnapshotPushR
 	}
 
 	msgID := newSnapshotMessageID(observedAt)
+	lastResult := e.deliverWithRetries(ctx, signer, prep, msgID, body, seqID)
+	return lastResult, lastResult.Err
+}
+
+func (e *SnapshotEmitter) deliverWithRetries(
+	ctx context.Context,
+	signer *Signer,
+	prep *preparedSnapshotAuth,
+	msgID string,
+	body []byte,
+	seqID int64,
+) SnapshotPushResult {
 	var lastResult SnapshotPushResult
 	for attempt := 0; attempt < e.maxAttempts; attempt++ {
+		if err := e.validateFence(ctx); err != nil {
+			return SnapshotPushResult{MessageID: msgID, SequenceID: seqID, Attempts: attempt, Err: err}
+		}
 		attemptTime := e.now().UTC()
 		res, retryable, retryAfter := e.deliverAttempt(ctx, signer, prep, msgID, attemptTime, body, seqID)
 		res.Attempts = attempt + 1
@@ -303,7 +327,7 @@ func (e *SnapshotEmitter) Push(ctx context.Context, snapshot any) (SnapshotPushR
 			break
 		}
 	}
-	return lastResult, lastResult.Err
+	return lastResult
 }
 
 func (e *SnapshotEmitter) acquirePushSlot(ctx context.Context) error {
@@ -352,6 +376,13 @@ func (e *SnapshotEmitter) allocateSequenceID(ctx context.Context, now time.Time)
 		return e.seqAllocator.NextSequence(ctx, e.provider, e.scopeKey, now)
 	}
 	return e.nextSequenceID(now), nil
+}
+
+func (e *SnapshotEmitter) validateFence(ctx context.Context) error {
+	if e.fenceValidator == nil {
+		return nil
+	}
+	return e.fenceValidator(ctx)
 }
 
 func (e *SnapshotEmitter) nextSequenceID(now time.Time) int64 {
