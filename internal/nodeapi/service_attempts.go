@@ -15,6 +15,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi/cachepresign"
 	domainoutputs "github.com/GroepOnline/Smart-load-orchestra/internal/outputs"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/sidecar"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/svctpl"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
 	"github.com/redis/go-redis/v9"
@@ -29,11 +30,7 @@ func (s *attemptQueryService) beginIdem(ctx context.Context, scope, key string, 
 	if key == "" {
 		return redisstore.IdempotencyRecord{}, fmt.Errorf("%w: Idempotency-Key is required", ErrBadRequest)
 	}
-	rec, err := s.svc.deps.Idempotency.Begin(ctx, s.svc.cfg.IdempotencyTenant, scope+":"+key, hashRequest(raw), "", "", s.svc.cfg.IdempotencyTTL)
-	if err != nil {
-		return rec, err
-	}
-	return rec, nil
+	return s.svc.deps.Idempotency.Begin(ctx, s.svc.cfg.IdempotencyTenant, scope+":"+key, hashRequest(raw), "", "", s.svc.cfg.IdempotencyTTL)
 }
 
 func (s *attemptQueryService) commitIdem(ctx context.Context, scope, key string, raw []byte, status int, body []byte) error {
@@ -214,7 +211,8 @@ func (s *attemptQueryService) GetAttemptJob(ctx context.Context, sysID, attemptI
 		CancelRequested: att.cancelRequested, Resources: pol.resources, CachePolicy: pol.cachePolicy, Cache: pol.cache,
 		IsolationSpec: pol.isolationSpec, RunnerImageMaxAgeDays: pol.imageMaxAgeDays,
 		ServiceRefs: slices.Clone(job.ServiceRefs), ServiceTemplates: pol.serviceTemplates, DependsOn: job.DependsOn,
-		ResolvedOutputs: job.ResolvedOutputs.Clone(), Impact: *job.Impact, ToolchainBindings: bindings, TriggerContext: job.TriggerContext.Clone(),
+		ResolvedOutputs: job.ResolvedOutputs.Clone(), Impact: *job.Impact, ToolchainBindings: bindings,
+		TriggerContext: job.TriggerContext.Clone(), Services: sidecar.CloneServiceContainers(job.Services),
 	}, nil
 }
 

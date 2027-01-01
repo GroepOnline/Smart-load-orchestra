@@ -12,8 +12,10 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime/mobysidecar"
 	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
 )
 
@@ -295,5 +297,67 @@ func TestMobySweepOrphanContainersReapsReusedPIDWithMismatchedStartID(t *testing
 	}
 	if id, ok := readProcessStartID(1); !ok && id != "" {
 		t.Fatalf("unexpected non-empty id %q when ok=false", id)
+	}
+}
+
+func TestMobySweepOrphanContainersReapsSidecarsAndAttemptNetworks(t *testing.T) {
+	api := newReconcileFakeMobyAPI()
+	deadLabels := map[string]string{
+		mobyLabelIsolation:     string(domain.AdapterMobyRootless),
+		mobyLabelAttemptID:     "att_dead_sidecar",
+		mobyLabelSystemID:      "sys_runner_a",
+		mobyLabelRunnerPID:     "61001",
+		mobyLabelRunnerStartID: "boot-old:100",
+	}
+	liveLabels := map[string]string{
+		mobyLabelIsolation:     string(domain.AdapterMobyRootless),
+		mobyLabelAttemptID:     "att_live_sidecar",
+		mobyLabelSystemID:      "sys_runner_a",
+		mobyLabelRunnerPID:     "61002",
+		mobyLabelRunnerStartID: "boot-cur:200",
+	}
+	sidecarLabels := map[string]string{
+		mobyLabelIsolation:           string(domain.AdapterMobyRootless),
+		mobyLabelAttemptID:           "att_dead_sidecar",
+		mobyLabelSystemID:            "sys_runner_a",
+		mobyLabelRunnerPID:           "61001",
+		mobyLabelRunnerStartID:       "boot-old:100",
+		mobysidecar.LabelRole:        "sidecar",
+		mobysidecar.LabelServiceName: "postgres",
+	}
+	api.containers = []container.Summary{
+		{ID: "ctr_primary_dead", Labels: deadLabels},
+		{ID: "ctr_sidecar_dead", Labels: sidecarLabels},
+	}
+	api.networkList = []network.Summary{
+		{ID: "net_dead_attempt", Name: "chefgroep-att-att_dead_sidecar", Labels: deadLabels},
+		{ID: "net_live_attempt", Name: "chefgroep-att-att_live_sidecar", Labels: liveLabels},
+	}
+	cfg := newReconcileMobyConfig(t, api)
+	cfg.SystemID = "sys_runner_a"
+	cfg.pidAlive = func(pid int) bool { return pid == 61002 }
+	cfg.pidStartID = func(pid int) (string, bool) {
+		if pid == 61002 {
+			return "boot-cur:200", true
+		}
+		return "", false
+	}
+	drv, err := NewMobyRootlessDriver(cfg)
+	if err != nil {
+		t.Fatalf("NewMobyRootlessDriver: %v", err)
+	}
+
+	report, err := drv.SweepOrphanContainers(context.Background())
+	if err != nil {
+		t.Fatalf("SweepOrphanContainers: %v", err)
+	}
+	if report.Reaped != 3 || report.Skipped != 1 || report.Failed != 0 {
+		t.Fatalf("report=%+v, want Reaped=3 Skipped=1 Failed=0", report)
+	}
+	if !slices.Equal(api.removed, []string{"ctr_primary_dead", "ctr_sidecar_dead"}) {
+		t.Fatalf("removed containers=%v, want [ctr_primary_dead ctr_sidecar_dead]", api.removed)
+	}
+	if !slices.Equal(api.removedNetIDs, []string{"net_dead_attempt"}) {
+		t.Fatalf("removed networks=%v, want [net_dead_attempt]", api.removedNetIDs)
 	}
 }

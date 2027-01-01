@@ -52,6 +52,7 @@ type SandboxRequest struct {
 	MaskedRoots           []MaskedRootBind
 	SecretDir             string
 	NetworkIsolated       bool
+	SidecarServices       []domain.ServiceContainer
 }
 
 // SandboxSpec describes how AttemptRunner launches, confines, kills, and
