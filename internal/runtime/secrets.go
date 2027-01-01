@@ -136,7 +136,7 @@ func resolveSecretTmpfsRoot(configured string) (string, error) {
 }
 
 func validateSecretFileName(name string) error {
-	if name == "" || name == "." || name == ".." || name == secretLockFileName || name == secretLockFileName+".pending" {
+	if name == "" || name == "." || name == ".." || name == secretLockFileName || isPendingLockFile(name, secretLockFileName) {
 		return fmt.Errorf("runtime: invalid secret file name %q", name)
 	}
 	if strings.ContainsAny(name, "/\\\x00") {
