@@ -170,6 +170,7 @@ type memStore struct {
 	configRevToken               string
 	poolSys                      map[string]string
 	poolSysRev                   map[string]int64
+	sysDrainingIdx               map[string]int64
 	scheduleDueIdx               map[string]int64
 	scheduleWaitJobBySched       map[string]string
 	scheduleWaitByJob            map[string]map[string]struct{}

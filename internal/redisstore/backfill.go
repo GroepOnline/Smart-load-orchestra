@@ -14,6 +14,12 @@ func (s *EntityStore) BackfillControlPlaneSecondaryIndexes(ctx context.Context, 
 	if _, err := s.BackfillPoolIndexes(ctx, batchSize); err != nil {
 		return err
 	}
+	if _, err := s.BackfillSystemDrainingIndex(ctx, batchSize); err != nil {
+		return err
+	}
+	if err := s.BackfillAllPoolSystemLeases(ctx, batchSize); err != nil {
+		return err
+	}
 	if _, err := s.BackfillApprovalSecondaryIndexes(ctx, batchSize); err != nil {
 		return err
 	}

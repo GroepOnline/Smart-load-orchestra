@@ -19,7 +19,10 @@ func (s *indexService) syncSystemProjection(ctx context.Context, prevPoolID stri
 	if err := translateError(s.svc.deps.Aux.SyncPoolSystem(ctx, sys, sys.Revision)); err != nil {
 		return err
 	}
-	return translateError(s.svc.deps.Aux.SyncSystemPoolIndex(ctx, sys.ID, prevPoolID, sys.PoolID))
+	if err := translateError(s.svc.deps.Aux.SyncSystemPoolIndex(ctx, sys.ID, prevPoolID, sys.PoolID)); err != nil {
+		return err
+	}
+	return translateError(s.svc.deps.Aux.SyncSystemDrainingIndex(ctx, sys.ID, sys.Status, sys.DrainDeadlineAt))
 }
 
 func (s *indexService) syncDeletedSystemProjection(ctx context.Context, sys domain.System) error {
@@ -27,7 +30,10 @@ func (s *indexService) syncDeletedSystemProjection(ctx context.Context, sys doma
 	if err := translateError(s.svc.deps.Aux.SyncPoolSystem(ctx, sys, sys.Revision)); err != nil {
 		return err
 	}
-	return translateError(s.svc.deps.Aux.SyncSystemPoolIndex(ctx, sys.ID, sys.PoolID, ""))
+	if err := translateError(s.svc.deps.Aux.SyncSystemPoolIndex(ctx, sys.ID, sys.PoolID, "")); err != nil {
+		return err
+	}
+	return translateError(s.svc.deps.Aux.SyncSystemDrainingIndex(ctx, sys.ID, domain.SystemDecommissioned, nil))
 }
 
 func (s *indexService) recordRuleVersionProjection(ctx context.Context, r domain.Rule) error {
@@ -94,6 +100,9 @@ func (s *indexService) syncBundleItemProjections(ctx context.Context, it validat
 			return translateError(err)
 		}
 		if err := s.svc.deps.Aux.SyncSystemPoolIndex(ctx, it.poolSys.ID, prevPoolID, it.poolSys.PoolID); err != nil {
+			return translateError(err)
+		}
+		if err := s.svc.deps.Aux.SyncSystemDrainingIndex(ctx, it.poolSys.ID, it.poolSys.Status, it.poolSys.DrainDeadlineAt); err != nil {
 			return translateError(err)
 		}
 	}

@@ -97,6 +97,8 @@ func (f *Server) execFlush() any {
 	f.PTTL = map[string]int64{}
 	f.ZSets = map[string]map[string]int64{}
 	f.Streams = map[string][]map[string]string{}
+	f.zscanCursors = map[uint64]string{}
+	f.nextZScanCursor = 0
 	return okReply
 }
 
@@ -211,25 +213,9 @@ func (f *Server) execHDel(key string, fields []string) int64 {
 func (f *Server) execZSet(name string, args []string) (any, bool) {
 	switch name {
 	case "ZADD":
-		z := f.ZSet(args[1])
-		var n int64
-		for i := 2; i+1 < len(args); i += 2 {
-			if _, ok := z[args[i+1]]; !ok {
-				n++
-			}
-			z[args[i+1]] = atoi(args[i])
-		}
-		return n, true
+		return execZAdd(f, args), true
 	case "ZREM":
-		z := f.ZSets[args[1]]
-		var n int64
-		for _, m := range args[2:] {
-			if _, ok := z[m]; ok {
-				delete(z, m)
-				n++
-			}
-		}
-		return n, true
+		return execZRem(f, args), true
 	case "ZCARD":
 		return int64(len(f.ZSets[args[1]])), true
 	case "ZSCORE":
@@ -245,9 +231,35 @@ func (f *Server) execZSet(name string, args []string) (any, bool) {
 		return f.zrangeLex(args), true
 	case "ZRANGE":
 		return f.zrangeByScore(args), true
+	case "ZSCAN":
+		return f.zscan(args), true
 	default:
 		return nil, false
 	}
+}
+
+func execZAdd(f *Server, args []string) int64 {
+	z := f.ZSet(args[1])
+	var n int64
+	for i := 2; i+1 < len(args); i += 2 {
+		if _, ok := z[args[i+1]]; !ok {
+			n++
+		}
+		z[args[i+1]] = atoi(args[i])
+	}
+	return n
+}
+
+func execZRem(f *Server, args []string) int64 {
+	z := f.ZSets[args[1]]
+	var n int64
+	for _, m := range args[2:] {
+		if _, ok := z[m]; ok {
+			delete(z, m)
+			n++
+		}
+	}
+	return n
 }
 
 func (f *Server) execAdmin(name string, args []string) any {
