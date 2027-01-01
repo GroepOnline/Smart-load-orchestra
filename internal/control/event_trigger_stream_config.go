@@ -3,10 +3,10 @@ package control
 import (
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/streamworker"
 )
 
 // EventTriggerBootstrapPolicy controls the starting offset when initializing a
@@ -50,29 +50,16 @@ type EventTriggerStreamFileConfig struct {
 
 // Validate checks every field fail-closed against idempotencyDoneTTLMS.
 func (f EventTriggerStreamFileConfig) Validate(idempotencyDoneTTLMS int64) error {
-	if err := validateStreamToken("stream_group", f.StreamGroup); err != nil {
+	if err := eventTriggerFileStreamConfig(f).Validate("event_trigger_stream"); err != nil {
 		return err
 	}
-	if err := f.validatePositiveBounds(); err != nil {
+	if err := streamworker.ValidateMillisBounds("event_trigger_stream", f.BootstrapReplayWindowMS); err != nil {
 		return err
+	}
+	if f.MaxDeliveryAttempts < 1 || f.DLQMaxLen < 1 {
+		return errors.New("event_trigger_stream max_delivery_attempts and dlq_max_len must be positive")
 	}
 	return f.validateBootstrap(idempotencyDoneTTLMS)
-}
-
-func (f EventTriggerStreamFileConfig) validatePositiveBounds() error {
-	if f.OutboxPollIntervalMS < 1 || f.OutboxBatchSize < 1 || f.StreamMaxLen < 1 {
-		return errors.New("event_trigger_stream outbox_poll_interval_ms, outbox_batch_size, and stream_max_len must be positive")
-	}
-	if f.StreamReadBlockMS < 1 || f.StreamReadBatchSize < 1 {
-		return errors.New("event_trigger_stream stream_read_block_ms and stream_read_batch_size must be positive")
-	}
-	if f.StreamClaimMinIdleMS < 1 || f.StreamClaimIntervalMS < 1 || f.StreamClaimBatchSize < 1 {
-		return errors.New("event_trigger_stream stream_claim_min_idle_ms, stream_claim_interval_ms, and stream_claim_batch_size must be positive")
-	}
-	if f.MaxDeliveryAttempts < 1 || f.DLQMaxLen < 1 || f.WorkerShutdownTimeoutMS < 1 {
-		return errors.New("event_trigger_stream max_delivery_attempts, dlq_max_len, and worker_shutdown_timeout_ms must be positive")
-	}
-	return nil
 }
 
 func (f EventTriggerStreamFileConfig) validateBootstrap(idempotencyDoneTTLMS int64) error {
@@ -97,6 +84,16 @@ func (f EventTriggerStreamFileConfig) validateBootstrap(idempotencyDoneTTLMS int
 
 // RuntimeConfig converts a validated file config into an EventTriggerStreamConfig.
 func (f EventTriggerStreamFileConfig) RuntimeConfig(eventShardCount int, consumerName string, idempotencyDoneTTL time.Duration) (EventTriggerStreamConfig, error) {
+	if err := streamworker.ValidateMillisBounds("event_trigger_stream",
+		f.OutboxPollIntervalMS,
+		f.StreamReadBlockMS,
+		f.StreamClaimMinIdleMS,
+		f.StreamClaimIntervalMS,
+		f.WorkerShutdownTimeoutMS,
+		f.BootstrapReplayWindowMS,
+	); err != nil {
+		return EventTriggerStreamConfig{}, err
+	}
 	cfg := EventTriggerStreamConfig{
 		EventShardCount:       eventShardCount,
 		StreamGroup:           f.StreamGroup,
@@ -159,35 +156,13 @@ func (c EventTriggerStreamConfig) Validate() error {
 	if !domain.ValidEventShardCount(c.EventShardCount) {
 		return fmt.Errorf("control: EventShardCount %d must be between 1 and %d", c.EventShardCount, domain.EventShardCount)
 	}
-	if err := validateStreamToken("StreamGroup", c.StreamGroup); err != nil {
+	if err := eventTriggerStreamWorkerConfig(c).Validate(); err != nil {
 		return fmt.Errorf("control: %w", err)
 	}
-	if err := validateStreamToken("ConsumerName", c.ConsumerName); err != nil {
-		return fmt.Errorf("control: %w", err)
+	if c.MaxDeliveryAttempts < 1 || c.DLQMaxLen < 1 {
+		return errors.New("control: max delivery attempts >= 1 and dlq max len >= 1 required")
 	}
-	if err := c.validateTimingsAndBounds(); err != nil {
-		return err
-	}
-	if err := c.validateBootstrap(); err != nil {
-		return err
-	}
-	return c.validateShards()
-}
-
-func (c EventTriggerStreamConfig) validateTimingsAndBounds() error {
-	if c.OutboxPollInterval < time.Millisecond || c.OutboxBatchSize < 1 || c.StreamMaxLen < 1 {
-		return errors.New("control: outbox poll interval >= 1ms, outbox batch size >= 1, and stream max len >= 1 required")
-	}
-	if c.StreamReadBlock < time.Millisecond || c.StreamReadBatchSize < 1 {
-		return errors.New("control: stream read block >= 1ms and stream read batch size >= 1 required")
-	}
-	if c.StreamClaimMinIdle < time.Millisecond || c.StreamClaimInterval < time.Millisecond || c.StreamClaimBatchSize < 1 {
-		return errors.New("control: stream claim idle/interval >= 1ms and claim batch size >= 1 required")
-	}
-	if c.MaxDeliveryAttempts < 1 || c.DLQMaxLen < 1 || c.WorkerShutdownTimeout < time.Millisecond {
-		return errors.New("control: max delivery attempts >= 1, dlq max len >= 1, and worker shutdown timeout >= 1ms required")
-	}
-	return nil
+	return c.validateBootstrap()
 }
 
 func (c EventTriggerStreamConfig) validateBootstrap() error {
@@ -209,28 +184,35 @@ func (c EventTriggerStreamConfig) validateBootstrap() error {
 	return nil
 }
 
-func (c EventTriggerStreamConfig) validateShards() error {
-	seen := make(map[int]struct{}, len(c.Shards))
-	for _, shard := range c.Shards {
-		if shard < 0 || shard >= c.EventShardCount {
-			return fmt.Errorf("control: shard %d out of [0, %d)", shard, c.EventShardCount)
-		}
-		if _, dup := seen[shard]; dup {
-			return fmt.Errorf("control: duplicate shard %d", shard)
-		}
-		seen[shard] = struct{}{}
+func eventTriggerFileStreamConfig(f EventTriggerStreamFileConfig) streamworker.FileConfig {
+	return streamworker.FileConfig{
+		StreamGroup:             f.StreamGroup,
+		OutboxPollIntervalMS:    f.OutboxPollIntervalMS,
+		OutboxBatchSize:         f.OutboxBatchSize,
+		StreamMaxLen:            f.StreamMaxLen,
+		StreamReadBlockMS:       f.StreamReadBlockMS,
+		StreamReadBatchSize:     f.StreamReadBatchSize,
+		StreamClaimMinIdleMS:    f.StreamClaimMinIdleMS,
+		StreamClaimIntervalMS:   f.StreamClaimIntervalMS,
+		StreamClaimBatchSize:    f.StreamClaimBatchSize,
+		WorkerShutdownTimeoutMS: f.WorkerShutdownTimeoutMS,
 	}
-	return nil
 }
 
-func validateStreamToken(name, val string) error {
-	if val == "" || strings.TrimSpace(val) != val {
-		return fmt.Errorf("%s must be non-empty without surrounding whitespace", name)
+func eventTriggerStreamWorkerConfig(c EventTriggerStreamConfig) streamworker.Config {
+	return streamworker.Config{
+		EventShardCount:       c.EventShardCount,
+		Shards:                c.Shards,
+		StreamGroup:           c.StreamGroup,
+		ConsumerName:          c.ConsumerName,
+		OutboxPollInterval:    c.OutboxPollInterval,
+		OutboxBatchSize:       c.OutboxBatchSize,
+		StreamMaxLen:          c.StreamMaxLen,
+		StreamReadBlock:       c.StreamReadBlock,
+		StreamReadBatchSize:   c.StreamReadBatchSize,
+		StreamClaimMinIdle:    c.StreamClaimMinIdle,
+		StreamClaimInterval:   c.StreamClaimInterval,
+		StreamClaimBatchSize:  c.StreamClaimBatchSize,
+		WorkerShutdownTimeout: c.WorkerShutdownTimeout,
 	}
-	for _, r := range val {
-		if r <= 0x20 || r >= 0x7f {
-			return fmt.Errorf("%s contains invalid whitespace or control character", name)
-		}
-	}
-	return nil
 }
