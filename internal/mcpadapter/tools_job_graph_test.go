@@ -141,3 +141,49 @@ func TestJobGraphAndRetrySubgraphTools(t *testing.T) {
 		}
 	})
 }
+
+func TestGetJobDependenciesMissingNeighborNode(t *testing.T) {
+	truncSrv := NewServer(ServerConfig{
+		Version: "test",
+		DefaultRequestFn: func(_ context.Context, _ APIRequest) (APIResponse, error) {
+			return APIResponse{
+				StatusCode: http.StatusOK,
+				Headers:    make(http.Header),
+				Body: []byte(`{
+					"root_job_id": "job_mid",
+					"direction": "both",
+					"max_depth": 4,
+					"max_nodes": 2,
+					"include_terminal": true,
+					"nodes": [
+						{"id":"job_mid","tenant_id":"t1","kind":"workload","state":"queued","depth":0},
+						{"id":"job_up_ok","tenant_id":"t1","kind":"workload","state":"succeeded","depth":-1}
+					],
+					"edges": [
+						{"from_job_id":"job_up_ok","to_job_id":"job_mid","allow_failure":false,"status":"satisfied"},
+						{"from_job_id":"job_up_missing","to_job_id":"job_mid","allow_failure":false,"status":"waiting"},
+						{"from_job_id":"job_mid","to_job_id":"job_down_missing","allow_failure":false,"status":"waiting"}
+					],
+					"truncated": false
+				}`),
+			}, nil
+		},
+	})
+	resp := callToolForTest(t, truncSrv, "get_job_dependencies", map[string]any{"job_id": "job_mid"})
+	result := resp["result"].(map[string]any)
+	if result["isError"] != false {
+		t.Fatalf("expected isError=false, got %v", result)
+	}
+	sc := result["structuredContent"].(map[string]any)
+	upstream := sc["upstream"].([]any)
+	downstream := sc["downstream"].([]any)
+	if len(upstream) != 1 || upstream[0].(map[string]any)["job_id"] != "job_up_ok" {
+		t.Fatalf("expected only present upstream node, got %v", upstream)
+	}
+	if len(downstream) != 0 {
+		t.Fatalf("expected missing downstream node omitted, got %v", downstream)
+	}
+	if sc["truncated"] != true || sc["truncation_reason"] != "missing_node" {
+		t.Fatalf("expected truncated=true reason=missing_node, got %v", sc)
+	}
+}

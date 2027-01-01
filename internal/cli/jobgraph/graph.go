@@ -110,6 +110,23 @@ func ValidateDirection(raw string) (string, error) {
 	}
 }
 
+// IsNotFoundProblem reports whether an HTTP 404 response body is a structured
+// Control Plane not-found problem rather than a missing route or proxy 404.
+func IsNotFoundProblem(contentType string, body []byte) bool {
+	var problem struct {
+		Code   string `json:"code"`
+		Status int    `json:"status"`
+	}
+	if err := json.Unmarshal(body, &problem); err != nil {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(problem.Code)) {
+	case "err_not_found", "not_found":
+		return true
+	}
+	return strings.Contains(strings.ToLower(contentType), "application/problem+json") && problem.Status == 404
+}
+
 // BuildPath builds the Control Plane graph API path with optional query params.
 func BuildPath(jobID, direction string, depth int) string {
 	q := url.Values{}

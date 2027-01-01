@@ -216,3 +216,37 @@ func TestRenderEmptySectionsAndPlainEdges(t *testing.T) {
 		t.Fatalf("missing plain mermaid edge:\n%s", mermaidBuf.String())
 	}
 }
+
+func TestIsNotFoundProblemAndMermaidEscaping(t *testing.T) {
+	if !IsNotFoundProblem("application/problem+json", []byte(`{"code":"ERR_NOT_FOUND","status":404}`)) {
+		t.Fatal("expected ERR_NOT_FOUND problem to match")
+	}
+	if !IsNotFoundProblem("application/problem+json; charset=utf-8", []byte(`{"status":404}`)) {
+		t.Fatal("expected problem+json status 404 to match")
+	}
+	if IsNotFoundProblem("text/plain; charset=utf-8", []byte("404 page not found\n")) {
+		t.Fatal("plain text 404 must not match job-not-found problem")
+	}
+
+	g := Graph{
+		RootJobID: "job_a",
+		Nodes:     []Node{{ID: "job_a", State: "succeeded"}, {ID: "job_b", State: "queued"}},
+		Edges: []Edge{{
+			FromJobID: "job_a",
+			ToJobID:   "job_b",
+			Status:    "satisfied",
+			ArtifactInputs: []domain.ArtifactInput{
+				{Path: `dist/"a|b".tar`, Dest: "out\n/dir"},
+			},
+		}},
+	}
+	var mermaidBuf bytes.Buffer
+	if err := Render(&mermaidBuf, g, "mermaid"); err != nil {
+		t.Fatalf("mermaid escaping render: %v", err)
+	}
+	out := mermaidBuf.String()
+	want := `job_a -->|"satisfied; artifacts: dist/&quot;a&#124;b&quot;.tar->out /dir"| job_b`
+	if !strings.Contains(out, want) {
+		t.Fatalf("mermaid output did not escape label:\ngot:\n%s\nwant substring:\n%s", out, want)
+	}
+}

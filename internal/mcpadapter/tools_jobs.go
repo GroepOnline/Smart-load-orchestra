@@ -335,6 +335,55 @@ func handleGetJobGraph(ctx context.Context, do RequestFunc, args map[string]any)
 	})
 }
 
+func projectGraphDeps(graph *mcpJobGraph) (mcpGraphNode, []jobDepEdge, []jobDepEdge) {
+	byID := make(map[string]mcpGraphNode, len(graph.Nodes))
+	for _, n := range graph.Nodes {
+		byID[n.ID] = n
+	}
+	root := byID[graph.RootJobID]
+	upstream := make([]jobDepEdge, 0)
+	downstream := make([]jobDepEdge, 0)
+	markMissing := func() {
+		graph.Truncated = true
+		if graph.TruncationReason == "" {
+			graph.TruncationReason = "missing_node"
+		}
+	}
+	for _, e := range graph.Edges {
+		if e.ToJobID == graph.RootJobID {
+			up, ok := byID[e.FromJobID]
+			if !ok {
+				markMissing()
+				continue
+			}
+			upstream = append(upstream, jobDepEdge{
+				JobID:          e.FromJobID,
+				Kind:           up.Kind,
+				State:          up.State,
+				AllowFailure:   e.AllowFailure,
+				Status:         e.Status,
+				ArtifactInputs: e.ArtifactInputs,
+			})
+		}
+		if e.FromJobID == graph.RootJobID {
+			down, ok := byID[e.ToJobID]
+			if !ok {
+				markMissing()
+				continue
+			}
+			downstream = append(downstream, jobDepEdge{
+				JobID:          e.ToJobID,
+				Kind:           down.Kind,
+				State:          down.State,
+				AllowFailure:   e.AllowFailure,
+				Status:         e.Status,
+				ArtifactInputs: e.ArtifactInputs,
+			})
+		}
+	}
+	return root, upstream, downstream
+}
+
 func handleGetJobDependencies(ctx context.Context, do RequestFunc, args map[string]any) (any, error) {
 	id, err := reqIDArg(args, "job_id")
 	if err != nil {
@@ -355,37 +404,7 @@ func handleGetJobDependencies(ctx context.Context, do RequestFunc, args map[stri
 	if err := json.Unmarshal(resp.Body, &graph); err != nil {
 		return nil, err
 	}
-	byID := make(map[string]mcpGraphNode, len(graph.Nodes))
-	for _, n := range graph.Nodes {
-		byID[n.ID] = n
-	}
-	root := byID[graph.RootJobID]
-	upstream := make([]jobDepEdge, 0)
-	downstream := make([]jobDepEdge, 0)
-	for _, e := range graph.Edges {
-		if e.ToJobID == graph.RootJobID {
-			up := byID[e.FromJobID]
-			upstream = append(upstream, jobDepEdge{
-				JobID:          e.FromJobID,
-				Kind:           up.Kind,
-				State:          up.State,
-				AllowFailure:   e.AllowFailure,
-				Status:         e.Status,
-				ArtifactInputs: e.ArtifactInputs,
-			})
-		}
-		if e.FromJobID == graph.RootJobID {
-			down := byID[e.ToJobID]
-			downstream = append(downstream, jobDepEdge{
-				JobID:          e.ToJobID,
-				Kind:           down.Kind,
-				State:          down.State,
-				AllowFailure:   e.AllowFailure,
-				Status:         e.Status,
-				ArtifactInputs: e.ArtifactInputs,
-			})
-		}
-	}
+	root, upstream, downstream := projectGraphDeps(&graph)
 	out := map[string]any{
 		"job_id":     graph.RootJobID,
 		"state":      root.State,

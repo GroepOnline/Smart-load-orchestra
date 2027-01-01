@@ -200,3 +200,41 @@ func TestJobDepsFormatsAndQueryFlags(t *testing.T) {
 		}
 	})
 }
+
+func TestJobDepsNotFoundDistinguishesMissingJobFromMissingRoute(t *testing.T) {
+	jobID := "job_01J00000000000000000000099"
+
+	t.Run("structured control plane problem 404 reports job not found", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"status":404,"code":"ERR_NOT_FOUND","title":"Not Found","detail":"job not found"}`))
+		}))
+		defer srv.Close()
+
+		var stdout, stderr bytes.Buffer
+		err := run([]string{"job", "deps", jobID, "--endpoint", srv.URL}, strings.NewReader(""), &stdout, &stderr)
+		if err == nil || !strings.Contains(err.Error(), "job "+jobID+" not found") {
+			t.Fatalf("err = %v, want job %s not found", err, jobID)
+		}
+	})
+
+	t.Run("plain 404 from missing route or wrong endpoint surfaces HTTP status error", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.NotFound(w, nil)
+		}))
+		defer srv.Close()
+
+		var stdout, stderr bytes.Buffer
+		err := run([]string{"job", "deps", jobID, "--endpoint", srv.URL}, strings.NewReader(""), &stdout, &stderr)
+		if err == nil {
+			t.Fatal("expected error for plain 404 route")
+		}
+		if strings.Contains(err.Error(), "job "+jobID+" not found") {
+			t.Fatalf("plain 404 was misreported as missing job: %v", err)
+		}
+		if !strings.Contains(err.Error(), "404 Not Found") {
+			t.Fatalf("err = %v, want 404 Not Found diagnostic", err)
+		}
+	})
+}

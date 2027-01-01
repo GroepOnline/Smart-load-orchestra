@@ -133,13 +133,26 @@ func writeMermaid(w io.Writer, graph Graph) error {
 	return nil
 }
 
+func escapeMermaidLabel(s string) string {
+	r := strings.NewReplacer(
+		"\r\n", " ",
+		"\r", " ",
+		"\n", " ",
+		"\"", "&quot;",
+		"|", "&#124;",
+	)
+	return r.Replace(s)
+}
+
 func writeMermaidNode(w io.Writer, n Node) error {
+	id := escapeMermaidLabel(n.ID)
+	state := escapeMermaidLabel(n.State)
 	if n.Kind == string(domain.JobKindApprovalGate) {
-		label := fmt.Sprintf("%s\\napproval_gate (%s)", n.ID, n.State)
+		label := fmt.Sprintf("%s\\napproval_gate (%s)", id, state)
 		_, err := fmt.Fprintf(w, "  %s{\"%s\"}\n", n.ID, label)
 		return err
 	}
-	label := fmt.Sprintf("%s\\n%s", n.ID, n.State)
+	label := fmt.Sprintf("%s\\n%s", id, state)
 	_, err := fmt.Fprintf(w, "  %s[\"%s\"]\n", n.ID, label)
 	return err
 }
@@ -157,7 +170,8 @@ func writeMermaidEdge(w io.Writer, e Edge) error {
 		parts = append(parts, "artifacts: "+arts)
 	}
 	if len(parts) > 0 {
-		_, err := fmt.Fprintf(w, "  %s %s|\"%s\"| %s\n", e.FromJobID, arrow, strings.Join(parts, "; "), e.ToJobID)
+		label := escapeMermaidLabel(strings.Join(parts, "; "))
+		_, err := fmt.Fprintf(w, "  %s %s|\"%s\"| %s\n", e.FromJobID, arrow, label, e.ToJobID)
 		return err
 	}
 	_, err := fmt.Fprintf(w, "  %s %s %s\n", e.FromJobID, arrow, e.ToJobID)

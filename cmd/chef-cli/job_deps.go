@@ -280,7 +280,7 @@ func fetchJobGraph(ctx context.Context, ep, jobID, direction string, depth int) 
 	if err != nil {
 		return jobgraph.Graph{}, false, err
 	}
-	if res.StatusCode == http.StatusNotFound {
+	if res.StatusCode == http.StatusNotFound && jobgraph.IsNotFoundProblem(res.Header.Get("Content-Type"), body) {
 		return jobgraph.Graph{}, false, nil
 	}
 	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
