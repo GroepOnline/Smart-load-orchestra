@@ -45,7 +45,7 @@ func readReply(t *testing.T, addr string) string {
 		t.Fatalf("dial %s: %v", addr, err)
 	}
 	defer func() { _ = conn.Close() }()
-	if err := conn.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+	if err := conn.SetReadDeadline(TestDeadline(2 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	data, err := io.ReadAll(conn)
@@ -114,7 +114,7 @@ func TestTCPProxyPauseClosesConnectionAcceptedDuringDial(t *testing.T) {
 	proxy.Pause()
 	close(releaseDial)
 
-	if err := client.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+	if err := client.SetReadDeadline(TestDeadline(2 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	data, err := io.ReadAll(client)
