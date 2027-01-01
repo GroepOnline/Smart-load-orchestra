@@ -35,8 +35,7 @@ jobs:
     if: >-
       github.repository == 'GroepOnline/Smart-load-orchestra' &&
       (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main')
-    runs-on:
-      group: company-ci
+    runs-on: ["self-hosted", "Linux", "ARM64", "slo-arm64", "lanes-arm64"]
     timeout-minutes: 10
     permissions:
       contents: read
@@ -129,8 +128,7 @@ jobs:
       needs.release-gate.outputs.publish == 'true' &&
       github.repository == 'GroepOnline/Smart-load-orchestra' &&
       (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main')
-    runs-on:
-      group: company-ci
+    runs-on: ["self-hosted", "Linux", "ARM64", "slo-arm64", "lanes-arm64"]
     timeout-minutes: 15
     permissions:
       contents: read
@@ -194,8 +192,7 @@ jobs:
       needs.release-gate.outputs.publish == 'true' &&
       github.repository == 'GroepOnline/Smart-load-orchestra' &&
       (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main')
-    runs-on:
-      group: company-ci
+    runs-on: ["self-hosted", "Linux", "ARM64", "slo-arm64", "lanes-arm64"]
     timeout-minutes: 15
     permissions:
       contents: read

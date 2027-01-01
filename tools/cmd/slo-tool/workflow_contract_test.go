@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -810,9 +811,9 @@ func TestSyncLinearNotionPRIsolationContract(t *testing.T) {
 		t.Errorf("merged pull_request events must not duplicate the push writes, got %q", jobIf)
 	}
 
-	// 2. Runs on self-hosted company-ci runner group (no GitHub-hosted ubuntu-24.04).
-	if !isCompanyCIRunner(syncJob["runs-on"]) {
-		t.Errorf("sync job runs-on must use group company-ci, got %#v", syncJob["runs-on"])
+	// 2. Routes PR/merge_group to ubuntu-24.04 and push/dispatch to self-hosted ARM64.
+	if !isSLORunner(syncJob["runs-on"], true) {
+		t.Errorf("sync job runs-on must use PR/self-hosted ARM64 routing, got %#v", syncJob["runs-on"])
 	}
 
 	// 3. No secrets at job-level env.
@@ -1003,10 +1004,9 @@ func TestSyncLinearNotionMissingCredentialsReportedAsSkipped(t *testing.T) {
 	}
 }
 
-// isCompanyCIRunner reports whether runsOn targets the self-hosted company-ci runner group.
-func isCompanyCIRunner(runsOn any) bool {
-	m, _ := runsOn.(map[string]any)
-	return m["group"] == "company-ci"
+// isSLORunner reports whether runsOn matches the expected SLO PR-hybrid or ARM64 self-hosted runner.
+func isSLORunner(runsOn any, prHybrid bool) bool {
+	return (prHybrid && runsOn == `${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["ubuntu-24.04"]' || '["self-hosted","Linux","ARM64","slo-arm64","lanes-arm64"]') }}`) || (!prHybrid && reflect.DeepEqual(runsOn, []any{"self-hosted", "Linux", "ARM64", "slo-arm64", "lanes-arm64"}))
 }
 
 func TestHygieneWorkflowUsesHostedRunner(t *testing.T) {
@@ -1019,8 +1019,8 @@ func TestHygieneWorkflowUsesHostedRunner(t *testing.T) {
 		t.Fatal("hygiene.yml missing hygiene job")
 	}
 
-	if !isCompanyCIRunner(hygieneJob["runs-on"]) {
-		t.Errorf("hygiene job runs-on = %#v, want self-hosted group company-ci", hygieneJob["runs-on"])
+	if !isSLORunner(hygieneJob["runs-on"], true) {
+		t.Errorf("hygiene job runs-on = %#v, want PR/self-hosted ARM64 routing", hygieneJob["runs-on"])
 	}
 }
 
@@ -1089,8 +1089,8 @@ func TestErrorToInsightIsolationContract(t *testing.T) {
 			t.Errorf("%s job if: must not reference secrets.*, got %q", spec.name, jobIf)
 		}
 
-		if !isCompanyCIRunner(spec.job["runs-on"]) {
-			t.Errorf("%s job runs-on must use group company-ci, got %#v", spec.name, spec.job["runs-on"])
+		if !isSLORunner(spec.job["runs-on"], false) {
+			t.Errorf("%s job runs-on must use self-hosted ARM64 labels, got %#v", spec.name, spec.job["runs-on"])
 		}
 
 		if jobEnv, ok := spec.job["env"].(map[string]any); ok {

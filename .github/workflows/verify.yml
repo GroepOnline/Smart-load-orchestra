@@ -451,8 +451,7 @@ jobs:
     # run for the target SHA. The coverage threshold is still enforced,
     # hard, inside verify-unit-pbt-cov (native-amd64/native-arm64).
     continue-on-error: true
-    runs-on:
-      group: company-ci
+    runs-on: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["ubuntu-24.04"]' || '["self-hosted","Linux","ARM64","slo-arm64","lanes-arm64"]') }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -471,8 +470,7 @@ jobs:
   verify-ts-sdk:
     name: verify-ts-sdk
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
-    runs-on:
-      group: company-ci
+    runs-on: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["ubuntu-24.04"]' || '["self-hosted","Linux","ARM64","slo-arm64","lanes-arm64"]') }}
     timeout-minutes: 10
     steps:
       - *checkout
@@ -495,8 +493,7 @@ jobs:
 
   verify:
     name: verify
-    runs-on:
-      group: company-ci
+    runs-on: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["ubuntu-24.04"]' || '["self-hosted","Linux","ARM64","slo-arm64","lanes-arm64"]') }}
     timeout-minutes: 15
     # Failed and draft dependencies must still produce a terminal red aggregate:
     # a skipped required check is never exact-head evidence. Do not re-enter the

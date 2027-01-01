@@ -29,8 +29,7 @@ jobs:
       contents: read
       # Read workflow run metadata and job summaries for sentinel classification.
       actions: read
-    runs-on:
-      group: company-ci
+    runs-on: ["self-hosted", "Linux", "ARM64", "slo-arm64", "lanes-arm64"]
     timeout-minutes: 10
     if: >-
       github.event_name == 'workflow_run' &&
@@ -100,8 +99,7 @@ jobs:
       actions: read
       # Open or update deduplicated insight issues via chef-cli insight.
       issues: write
-    runs-on:
-      group: company-ci
+    runs-on: ["self-hosted", "Linux", "ARM64", "slo-arm64", "lanes-arm64"]
     timeout-minutes: 20
     if: >-
       !cancelled() &&

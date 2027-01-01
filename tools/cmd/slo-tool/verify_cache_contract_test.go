@@ -73,8 +73,8 @@ func TestVerifyWorkflowHostedGoCachingContract(t *testing.T) {
 	}
 
 	verifyJob := jobs["verify"]
-	if !isCompanyCIRunner(verifyJob["runs-on"]) {
-		t.Errorf("verify runs-on=%#v, want group company-ci", verifyJob["runs-on"])
+	if !isSLORunner(verifyJob["runs-on"], true) {
+		t.Errorf("verify runs-on=%#v, want PR/self-hosted ARM64 routing", verifyJob["runs-on"])
 	}
 	verifySteps := jobSteps(t, verifyJob)
 	verifySetupGo := findStepByUsesPrefix(t, verifySteps, "actions/setup-go@")

@@ -649,7 +649,7 @@ func TestErrorToInsightWorkflowSentinelWiringRejectsDrift(t *testing.T) {
 		{
 			name: "classify pre-job requests issues permission",
 			mutate: func(value string) string {
-				return strings.Replace(value, "      actions: read\n    runs-on:\n      group: company-ci\n    timeout-minutes: 10", "      actions: read\n      issues: write\n    runs-on:\n      group: company-ci\n    timeout-minutes: 10", 1)
+				return strings.Replace(value, "      actions: read\n    runs-on: [\"self-hosted\", \"Linux\", \"ARM64\", \"slo-arm64\", \"lanes-arm64\"]\n    timeout-minutes: 10", "      actions: read\n      issues: write\n    runs-on: [\"self-hosted\", \"Linux\", \"ARM64\", \"slo-arm64\", \"lanes-arm64\"]\n    timeout-minutes: 10", 1)
 			},
 		},
 		{

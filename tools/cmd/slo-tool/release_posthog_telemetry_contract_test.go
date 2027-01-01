@@ -30,8 +30,8 @@ func TestReleaseWorkflowPostHogTelemetryContract(t *testing.T) {
 	}
 
 	job := jobs["notify-posthog-release"]
-	if !isCompanyCIRunner(job["runs-on"]) {
-		t.Errorf("notify-posthog-release runs-on=%#v, want group company-ci", job["runs-on"])
+	if !isSLORunner(job["runs-on"], false) {
+		t.Errorf("notify-posthog-release runs-on=%#v, want self-hosted ARM64 labels", job["runs-on"])
 	}
 	if perms, ok := job["permissions"].(map[string]any); !ok || len(perms) != 0 {
 		t.Errorf("notify-posthog-release permissions=%#v, want empty map", job["permissions"])

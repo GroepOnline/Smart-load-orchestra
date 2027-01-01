@@ -36,8 +36,7 @@ jobs:
       legacy_retry: ${{ steps.validate.outputs.legacy_retry }}
       milestone_profile: ${{ steps.validate.outputs.milestone_profile }}
       milestone_run_url: ${{ steps.validate.outputs.milestone_run_url }}
-    runs-on:
-      group: company-ci
+    runs-on: ["self-hosted", "Linux", "ARM64", "slo-arm64", "lanes-arm64"]
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -284,8 +283,7 @@ jobs:
       contents: write
       id-token: write
       attestations: write
-    runs-on:
-      group: company-ci
+    runs-on: ["self-hosted", "Linux", "ARM64", "slo-arm64", "lanes-arm64"]
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -890,8 +888,7 @@ jobs:
     if: needs.validate-and-build.outputs.milestone_profile == 'm4'
     outputs:
       staging_verified: ${{ steps.staging_deploy.outputs.staging_verified }}
-    runs-on:
-      group: company-ci
+    runs-on: ["self-hosted", "Linux", "ARM64", "slo-arm64", "lanes-arm64"]
     timeout-minutes: 20
     permissions:
       attestations: read
@@ -1046,8 +1043,7 @@ jobs:
       - stage-m4-release
     if: needs.validate-and-build.outputs.milestone_profile == 'm4' && needs.stage-m4-release.outputs.staging_verified == 'true'
     environment: production
-    runs-on:
-      group: company-ci
+    runs-on: ["self-hosted", "Linux", "ARM64", "slo-arm64", "lanes-arm64"]
     timeout-minutes: 20
     permissions:
       attestations: read
@@ -1186,8 +1182,7 @@ jobs:
       - validate-and-build
       - publish-github-release
       - publish-oci-image
-    runs-on:
-      group: company-ci
+    runs-on: ["self-hosted", "Linux", "ARM64", "slo-arm64", "lanes-arm64"]
     timeout-minutes: 5
     permissions: {}
     steps:
