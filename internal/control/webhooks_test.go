@@ -212,4 +212,38 @@ func TestWebhookDestinationPreview(t *testing.T) {
 	if strings.Contains(string(encoded), "sec_01ARZ3NDEKTSV4RRFFQ69G5FAV") {
 		t.Fatalf("preview response must never expose secret_refs: %s", encoded)
 	}
+
+	// Wildcard-only destination must fall back to concrete webhook.ping instead of literal "order.*".
+	wildSub, _, err := h.svc.CreateWebhookDestination(ctx, MutateOptions{IdempotencyKey: "sub-preview-wild"}, domain.WebhookDestination{
+		Endpoint:   "https://hooks.example.test/orders",
+		SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FAV"},
+		EventTypes: []string{"order.*"},
+	})
+	if err != nil {
+		t.Fatalf("CreateWebhookDestination wild: %v", err)
+	}
+	wildPreview, err := h.svc.PreviewWebhookDestination(ctx, wildSub.ID, WebhookPreviewInput{})
+	if err != nil {
+		t.Fatalf("PreviewWebhookDestination wild: %v", err)
+	}
+	if wildPreview.EventType != webhookPingEventType || wildPreview.EventTypeMatched {
+		t.Fatalf("wildcard-only preview = (type=%q matched=%v); want (%q, false)", wildPreview.EventType, wildPreview.EventTypeMatched, webhookPingEventType)
+	}
+
+	// Mixed wildcard + concrete destination picks the first concrete event type.
+	mixedSub, _, err := h.svc.CreateWebhookDestination(ctx, MutateOptions{IdempotencyKey: "sub-preview-mixed"}, domain.WebhookDestination{
+		Endpoint:   "https://hooks.example.test/mixed",
+		SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FAV"},
+		EventTypes: []string{"order.*", "job.completed"},
+	})
+	if err != nil {
+		t.Fatalf("CreateWebhookDestination mixed: %v", err)
+	}
+	mixedPreview, err := h.svc.PreviewWebhookDestination(ctx, mixedSub.ID, WebhookPreviewInput{})
+	if err != nil {
+		t.Fatalf("PreviewWebhookDestination mixed: %v", err)
+	}
+	if mixedPreview.EventType != "job.completed" || !mixedPreview.EventTypeMatched {
+		t.Fatalf("mixed preview = (type=%q matched=%v); want (job.completed, true)", mixedPreview.EventType, mixedPreview.EventTypeMatched)
+	}
 }

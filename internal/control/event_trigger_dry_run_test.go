@@ -232,6 +232,68 @@ func TestDryRunEvaluateEventTriggersValidationAndTenantClassifier(t *testing.T) 
 	}); err == nil {
 		t.Fatal("expected error when hop_depth is negative")
 	}
+	if _, err := h.svc.DryRunEvaluateEventTriggers(ctx, TriggerDryRunRequest{
+		Provenance: domain.EventProvenanceWebhook,
+		TenantID:   "tenant-a",
+		EventType:  "spoor.alert",
+		TriggerIDs: []string{"   "},
+	}); err == nil {
+		t.Fatal("expected error when trigger_ids contains blank entries")
+	}
+
+	// Verify constraint skip vs non-constraint error propagation.
+	poolID, sourceID, profileID := seedSchedulePrereqs(t, h, 50)
+	cappedTrg, _, err := h.svc.CreateEventTrigger(ctx, MutateOptions{IdempotencyKey: "dr-constraint-1"}, domain.EventTrigger{
+		Name:        "capped-trigger",
+		TenantID:    "tenant-a",
+		Enabled:     true,
+		EventSource: domain.EventTriggerSourceWebhook,
+		EventTypes:  []string{"spoor.alert"},
+		JobTemplate: domain.ScheduleJobTemplate{
+			TenantID:       "tenant-a",
+			PoolID:         poolID,
+			SourceID:       sourceID,
+			ProfileID:      profileID,
+			Priority:       20,
+			TrustTier:      "trusted",
+			HandoffMode:    domain.HandoffJITEphemeral,
+			EstimatedUnits: 1,
+		},
+	})
+	if err != nil {
+		t.Fatalf("create capped trigger: %v", err)
+	}
+	canceledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := h.svc.evaluateTriggerDryRun(canceledCtx, cappedTrg, domain.EventProvenanceWebhook, TriggerEventInput{
+		EventID:   "evt_cancel",
+		Source:    domain.EventTriggerSourceWebhook,
+		TenantID:  "tenant-a",
+		EventType: "spoor.alert",
+	}); err == nil {
+		t.Fatal("expected cancelled context error in evaluateTriggerDryRun to propagate instead of returning constraint skip")
+	}
+
+	// Lower source cron_priority_cap below trigger job priority (20) to exercise real constraint skip.
+	src, srcRev, err := h.svc.GetSource(ctx, sourceID)
+	if err != nil {
+		t.Fatalf("GetSource: %v", err)
+	}
+	src.CronPriorityCap = 10
+	srcETag := domain.ETag(srcRev)
+	if _, _, err := h.svc.PutSource(ctx, sourceID, MutateOptions{
+		IdempotencyKey: "dr-src-cap",
+		Precondition:   Precondition{IfMatch: &srcETag},
+	}, src); err != nil {
+		t.Fatalf("PutSource: %v", err)
+	}
+	capRes := mustDryRunEval(t, h.svc, TriggerDryRunRequest{
+		Provenance: domain.EventProvenanceWebhook,
+		TenantID:   "tenant-a",
+		EventType:  "spoor.alert",
+		TriggerIDs: []string{cappedTrg.ID},
+	})
+	assertSingleSkipReason(t, capRes, TriggerSkipConstraint)
 
 	// Direct classifier test for tenant skip reason.
 	trg := domain.EventTrigger{

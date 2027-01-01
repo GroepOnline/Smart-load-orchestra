@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"text/tabwriter"
 
@@ -336,6 +337,9 @@ func eventTriggerEvaluateCmd(ctx context.Context, deps Deps, args []string, stdi
 	if fs.NArg() != 0 {
 		return fmt.Errorf("event-trigger evaluate does not accept positional arguments: %v", fs.Args())
 	}
+	if strings.TrimSpace(*filePath) != "" && hasInlineEvaluateFlag(fs) {
+		return fmt.Errorf("--file cannot be combined with inline evaluate options")
+	}
 	payload, err := buildEvaluatePayload(deps, *filePath, stdin, *eventID, *provenance, *tenantID, *eventType, *rawSource, *subject, *label, *hopDepth, *additionalTypes, *labelKVs, *triggerIDs)
 	if err != nil {
 		return err
@@ -432,6 +436,13 @@ func setOptionalTrimmed(doc map[string]any, key, value string) {
 	}
 }
 
+func hasInlineEvaluateFlag(fs *pflag.FlagSet) bool {
+	return slices.ContainsFunc([]string{
+		"event-id", "provenance", "tenant-id", "event-type", "additional-type",
+		"raw-source", "subject", "label", "label-kv", "hop-depth", "trigger-id",
+	}, fs.Changed)
+}
+
 func parseKeyValuePairs(pairs []string) (map[string]string, error) {
 	out := make(map[string]string, len(pairs))
 	for _, raw := range pairs {
@@ -439,6 +450,9 @@ func parseKeyValuePairs(pairs []string) (map[string]string, error) {
 		k = strings.TrimSpace(k)
 		if !ok || k == "" {
 			return nil, fmt.Errorf("invalid --label-kv %q (expected key=value)", raw)
+		}
+		if _, exists := out[k]; exists {
+			return nil, fmt.Errorf("duplicate --label-kv key %q", k)
 		}
 		out[k] = v
 	}

@@ -123,11 +123,7 @@ func (s *registrationLeaseService) PreviewWebhookDestination(ctx context.Context
 	}
 	eventType := strings.TrimSpace(input.EventType)
 	if eventType == "" {
-		if len(sub.EventTypes) > 0 && strings.TrimSpace(sub.EventTypes[0]) != "" && sub.EventTypes[0] != "*" {
-			eventType = sub.EventTypes[0]
-		} else {
-			eventType = webhookPingEventType
-		}
+		eventType = defaultPreviewEventType(sub.EventTypes)
 	}
 	payloadDoc := input.Payload
 	if payloadDoc == nil {
@@ -162,6 +158,17 @@ func (s *registrationLeaseService) PreviewWebhookDestination(ctx context.Context
 		Variables:        preview.Variables,
 		RenderedPayload:  rendered,
 	}, nil
+}
+
+func defaultPreviewEventType(patterns []string) string {
+	for _, p := range patterns {
+		trimmed := strings.TrimSpace(p)
+		if trimmed == "" || trimmed == "*" || strings.HasSuffix(trimmed, ".*") {
+			continue
+		}
+		return trimmed
+	}
+	return webhookPingEventType
 }
 
 func webhookDestinationMatchesEventType(patterns []string, eventType string) bool {

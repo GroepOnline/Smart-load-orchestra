@@ -99,6 +99,10 @@ func (s *eventTriggerService) DryRunEvaluateEventTriggers(ctx context.Context, r
 	if req.HopDepth < 0 {
 		return zero, badRequest("hop_depth must be non-negative", nil)
 	}
+	triggerIDFilter, err := parseTriggerIDFilter(req.TriggerIDs)
+	if err != nil {
+		return zero, err
+	}
 	eventID := strings.TrimSpace(req.EventID)
 	if eventID == "" {
 		eventID = defaultDryRunEventID
@@ -126,17 +130,6 @@ func (s *eventTriggerService) DryRunEvaluateEventTriggers(ctx context.Context, r
 		return cmp.Compare(a.ID, b.ID)
 	})
 
-	var triggerIDFilter map[string]struct{}
-	if len(req.TriggerIDs) > 0 {
-		triggerIDFilter = make(map[string]struct{}, len(req.TriggerIDs))
-		for _, id := range req.TriggerIDs {
-			trimmed := strings.TrimSpace(id)
-			if trimmed != "" {
-				triggerIDFilter[trimmed] = struct{}{}
-			}
-		}
-	}
-
 	out := TriggerDryRunResult{
 		EventID:    eventID,
 		Provenance: req.Provenance,
@@ -145,6 +138,9 @@ func (s *eventTriggerService) DryRunEvaluateEventTriggers(ctx context.Context, r
 		Decisions:  make([]TriggerDryRunDecision, 0),
 	}
 	for _, trg := range triggers {
+		if err := ctx.Err(); err != nil {
+			return zero, err
+		}
 		// Fail closed on tenant isolation: never expose or evaluate triggers
 		// outside the requested tenant.
 		if trg.TenantID != tenantID {
@@ -155,7 +151,10 @@ func (s *eventTriggerService) DryRunEvaluateEventTriggers(ctx context.Context, r
 				continue
 			}
 		}
-		decision := s.evaluateTriggerDryRun(ctx, trg, req.Provenance, input)
+		decision, err := s.evaluateTriggerDryRun(ctx, trg, req.Provenance, input)
+		if err != nil {
+			return zero, err
+		}
 		out.Decisions = append(out.Decisions, decision)
 		out.EvaluatedCount++
 		if decision.Matched {
@@ -165,6 +164,21 @@ func (s *eventTriggerService) DryRunEvaluateEventTriggers(ctx context.Context, r
 		}
 	}
 	return out, nil
+}
+
+func parseTriggerIDFilter(ids []string) (map[string]struct{}, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	filter := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		trimmed := strings.TrimSpace(id)
+		if trimmed == "" {
+			return nil, badRequest("trigger_ids entries must be non-empty", nil)
+		}
+		filter[trimmed] = struct{}{}
+	}
+	return filter, nil
 }
 
 func eventTriggerSourceForProvenance(p domain.EventProvenance) domain.EventTriggerSource {
@@ -179,19 +193,28 @@ func (s *eventTriggerService) evaluateTriggerDryRun(
 	trg domain.EventTrigger,
 	provenance domain.EventProvenance,
 	input TriggerEventInput,
-) TriggerDryRunDecision {
+) (TriggerDryRunDecision, error) {
+	if err := ctx.Err(); err != nil {
+		return TriggerDryRunDecision{}, err
+	}
 	decision := classifyTriggerDryRun(trg, provenance, input)
 	if !decision.Matched {
-		return decision
+		return decision, nil
 	}
 	if err := s.svc.enforceTemplateConstraintsWithPrefetch(ctx, trg.JobTemplate, trg.WorkflowTemplate, nil); err != nil {
-		decision.Matched = false
-		decision.SkipReason = TriggerSkipConstraint
-		decision.SkipDetail = err.Error()
-		return decision
+		if ce, ok := AsControlError(err); ok && ce.Code == ErrCodeUnprocessable {
+			decision.Matched = false
+			decision.SkipReason = TriggerSkipConstraint
+			decision.SkipDetail = ce.Detail
+			if decision.SkipDetail == "" {
+				decision.SkipDetail = ce.Title
+			}
+			return decision, nil
+		}
+		return TriggerDryRunDecision{}, err
 	}
 	decision.Candidate = buildDryRunCandidate(trg, input.EventID)
-	return decision
+	return decision, nil
 }
 
 func classifyTriggerDryRun(

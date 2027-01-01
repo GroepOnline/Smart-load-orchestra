@@ -303,6 +303,9 @@ func TestEventTriggerAndWebhookErrorPaths(t *testing.T) {
 		{"evaluate", "--provenance", "webhook", "--tenant-id", "t1", "--event-type", ""},
 		{"evaluate", "--provenance", "webhook", "--tenant-id", "t1", "--event-type", "e", "--hop-depth", "-1"},
 		{"evaluate", "--provenance", "webhook", "--tenant-id", "t1", "--event-type", "e", "--label-kv", "bad"},
+		{"evaluate", "--provenance", "webhook", "--tenant-id", "t1", "--event-type", "e", "--label-kv", "env=prod", "--label-kv", "env=staging"},
+		{"evaluate", "--file", "-", "--tenant-id", "t1"},
+		{"evaluate", "--file", "-", "--hop-depth", "0"},
 	} {
 		if _, _, err := runTestCmd(etCmd, "", args...); err == nil {
 			t.Fatalf("expected error for event-trigger %v", args)
