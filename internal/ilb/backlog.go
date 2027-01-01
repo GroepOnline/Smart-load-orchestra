@@ -1,8 +1,7 @@
 package ilb
 
 import (
-	"cmp"
-	"slices"
+	"math/bits"
 )
 
 // BacklogOrderConfig parameterizes deterministic backlog effective-priority
@@ -71,40 +70,186 @@ func OrderBacklogCandidates(candidates []BacklogCandidate, cfg BacklogOrderConfi
 		return nil
 	}
 	ranked := make([]RankedBacklogCandidate, len(candidates))
-	for i, c := range candidates {
+	for i := range candidates {
+		c := &candidates[i]
 		eff, waitMs := EffectivePriority(c.Priority, c.EnqueuedAtMs, nowMs, cfg)
 		ranked[i] = RankedBacklogCandidate{
-			BacklogCandidate:  c,
+			BacklogCandidate:  *c,
 			WaitMs:            waitMs,
 			EffectivePriority: eff,
 			FairShareScore:    fairShareScoreMicro(eff, max(int64(0), c.TenantInFlight)),
 		}
 	}
-	slices.SortStableFunc(ranked, compareRankedBacklog)
+	sortRankedBacklog(ranked)
 	for i := range ranked {
 		ranked[i].Rank = i + 1
 	}
 	return ranked
 }
 
-func compareRankedBacklog(a, b RankedBacklogCandidate) int {
-	if c := cmp.Compare(b.FairShareScore, a.FairShareScore); c != 0 {
-		return c
+type backlogRankKey struct {
+	score int64
+	index int
+}
+
+func backlogRankKeyLess(a, b backlogRankKey, ranked []RankedBacklogCandidate) bool {
+	if a.score != b.score {
+		return a.score > b.score
 	}
-	if c := cmp.Compare(b.EffectivePriority, a.EffectivePriority); c != 0 {
-		return c
+	return backlogTieBreakLess(&ranked[a.index], &ranked[b.index], a.index, b.index)
+}
+
+func backlogTieBreakLess(ea, eb *RankedBacklogCandidate, idxA, idxB int) bool {
+	if ea.EffectivePriority != eb.EffectivePriority {
+		return ea.EffectivePriority > eb.EffectivePriority
 	}
-	if a.FrontOfTier != b.FrontOfTier {
-		if a.FrontOfTier {
-			return -1
+	if ea.FrontOfTier != eb.FrontOfTier {
+		return ea.FrontOfTier
+	}
+	if ea.TenantInFlight != eb.TenantInFlight {
+		return ea.TenantInFlight < eb.TenantInFlight
+	}
+	if ea.EnqueuedAtMs != eb.EnqueuedAtMs {
+		return ea.EnqueuedAtMs < eb.EnqueuedAtMs
+	}
+	if ea.JobID != eb.JobID {
+		return ea.JobID < eb.JobID
+	}
+	return idxA < idxB
+}
+
+func insertionSortBacklogKeys(keys []backlogRankKey, ranked []RankedBacklogCandidate) {
+	for i := 1; i < len(keys); i++ {
+		cur := keys[i]
+		j := i - 1
+		for j >= 0 && backlogRankKeyLess(cur, keys[j], ranked) {
+			keys[j+1] = keys[j]
+			j--
 		}
-		return 1
+		keys[j+1] = cur
 	}
-	if c := cmp.Compare(a.TenantInFlight, b.TenantInFlight); c != 0 {
-		return c
+}
+
+func siftDownBacklogKeys(keys []backlogRankKey, root, limit int, ranked []RankedBacklogCandidate) {
+	for {
+		child := 2*root + 1
+		if child >= limit {
+			return
+		}
+		if child+1 < limit && backlogRankKeyLess(keys[child], keys[child+1], ranked) {
+			child++
+		}
+		if !backlogRankKeyLess(keys[root], keys[child], ranked) {
+			return
+		}
+		keys[root], keys[child] = keys[child], keys[root]
+		root = child
 	}
-	if c := cmp.Compare(a.EnqueuedAtMs, b.EnqueuedAtMs); c != 0 {
-		return c
+}
+
+func heapSortBacklogKeys(keys []backlogRankKey, ranked []RankedBacklogCandidate) {
+	n := len(keys)
+	for i := n/2 - 1; i >= 0; i-- {
+		siftDownBacklogKeys(keys, i, n, ranked)
 	}
-	return cmp.Compare(a.JobID, b.JobID)
+	for i := n - 1; i > 0; i-- {
+		keys[0], keys[i] = keys[i], keys[0]
+		siftDownBacklogKeys(keys, 0, i, ranked)
+	}
+}
+
+func partitionBacklogKeys(keys []backlogRankKey, ranked []RankedBacklogCandidate) int {
+	n := len(keys)
+	mid := n >> 1
+	if backlogRankKeyLess(keys[mid], keys[0], ranked) {
+		keys[0], keys[mid] = keys[mid], keys[0]
+	}
+	if backlogRankKeyLess(keys[n-1], keys[mid], ranked) {
+		keys[mid], keys[n-1] = keys[n-1], keys[mid]
+		if backlogRankKeyLess(keys[mid], keys[0], ranked) {
+			keys[0], keys[mid] = keys[mid], keys[0]
+		}
+	}
+	pivot := keys[mid]
+	i, j := 0, n-1
+	for {
+		for {
+			i++
+			if !backlogRankKeyLess(keys[i], pivot, ranked) {
+				break
+			}
+		}
+		for {
+			j--
+			if !backlogRankKeyLess(pivot, keys[j], ranked) {
+				break
+			}
+		}
+		if i >= j {
+			return j
+		}
+		keys[i], keys[j] = keys[j], keys[i]
+	}
+}
+
+func introSortBacklogKeys(keys []backlogRankKey, ranked []RankedBacklogCandidate, maxDepth int) {
+	for len(keys) > insertionSortCutoff {
+		if maxDepth == 0 {
+			heapSortBacklogKeys(keys, ranked)
+			return
+		}
+		maxDepth--
+		j := partitionBacklogKeys(keys, ranked)
+		left := keys[:j+1]
+		right := keys[j+1:]
+		if len(left) < len(right) {
+			introSortBacklogKeys(left, ranked, maxDepth)
+			keys = right
+		} else {
+			introSortBacklogKeys(right, ranked, maxDepth)
+			keys = left
+		}
+	}
+	insertionSortBacklogKeys(keys, ranked)
+}
+
+const backlogStackRankLimit = 256
+
+func sortRankedBacklog(ranked []RankedBacklogCandidate) {
+	if len(ranked) < 2 {
+		return
+	}
+	var stackKeys [backlogStackRankLimit]backlogRankKey
+	var keys []backlogRankKey
+	if len(ranked) <= backlogStackRankLimit {
+		keys = stackKeys[:len(ranked)]
+	} else {
+		keys = make([]backlogRankKey, len(ranked))
+	}
+	for i := range ranked {
+		keys[i] = backlogRankKey{score: ranked[i].FairShareScore, index: i}
+	}
+	introSortBacklogKeys(keys, ranked, 2*bits.Len(uint(len(keys))))
+	permuteRankedBacklog(ranked, keys)
+}
+
+func permuteRankedBacklog(ranked []RankedBacklogCandidate, keys []backlogRankKey) {
+	for i := range keys {
+		src := keys[i].index
+		if src < 0 || src == i {
+			keys[i].index = -1
+			continue
+		}
+		saved := ranked[i]
+		for cur := i; ; {
+			next := keys[cur].index
+			keys[cur].index = -1
+			if next == i {
+				ranked[cur] = saved
+				break
+			}
+			ranked[cur] = ranked[next]
+			cur = next
+		}
+	}
 }
