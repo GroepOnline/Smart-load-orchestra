@@ -3310,6 +3310,9 @@ type Identity struct {
 
 // Job Queued or dispatched workload request targeting a pool and execution profile.
 type Job struct {
+	// ApprovalId Optional read-only identifier of the linked approval record for an approval_gate job once activated.
+	ApprovalId *string `json:"approval_id,omitempty"`
+
 	// AttemptCount Number of execution attempts completed for this canonical job.
 	AttemptCount *int      `json:"attempt_count,omitempty"`
 	BudgetId     *string   `json:"budget_id"`
@@ -11804,60 +11807,6 @@ func NewImportConfigRequestWithBody(server string, params *ImportConfigParams, c
 
 		req.Header.Set("If-Match", headerParam0)
 
-	}
-
-	return req, nil
-}
-
-// NewListEventTriggerRequest constructs an http.Request for the ListEventTrigger method
-func NewListEventTriggerRequest(server string, params *ListEventTriggerParams) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/event-triggers"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.Cursor != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
 	}
 
 	return req, nil

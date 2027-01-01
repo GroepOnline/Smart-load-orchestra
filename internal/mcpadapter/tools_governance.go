@@ -27,11 +27,11 @@ func governanceTools() []ToolDef {
 		getByIDTool("get_approval", "Get a single approval gate by ID, including its ETag.", PlaneControl, "/v1/control/approvals/", "approval_id"),
 		{
 			Name:        "create_approval",
-			Description: "Create an approval request for a guarded action (systems:delete, budgets:increase, deploy:prod, dlq:replay).",
+			Description: "Create an approval request for a guarded action (systems:delete, budgets:increase, deploy:prod, dlq:replay, job:approval_gate).",
 			Scope:       ScopeWrite,
 			Annotations: writeAnnotations(false, false, false),
 			InputSchema: objectSchema(map[string]any{
-				"action":          map[string]any{"type": "string", "description": "Approval action name (e.g. systems:delete, dlq:replay)."},
+				"action":          map[string]any{"type": "string", "description": "Approval action name (e.g. systems:delete, budgets:increase, deploy:prod, dlq:replay, job:approval_gate)."},
 				"resource_id":     map[string]any{"type": "string", "description": "Target resource identifier."},
 				"idempotency_key": map[string]any{"type": "string", "description": "Optional Idempotency-Key header."},
 				"dry_run":         map[string]any{"type": "boolean", "description": "Validate without persisting."},
