@@ -17,7 +17,7 @@ import (
 )
 
 // MaxDurationMillis is the largest whole millisecond interval representable by time.Duration.
-const MaxDurationMillis int64 = math.MaxInt64 / int64(time.Millisecond)
+const MaxDurationMillis int64 = redisstore.MaxDurationMillis
 
 // WaitAOFConfig holds the Class-C durability pin settings for Valkey writes.
 type WaitAOFConfig struct {
@@ -131,8 +131,8 @@ func (c FileConfig) Validate() error {
 	if !domain.ValidEventShardCount(c.EventShardCount) {
 		return fmt.Errorf("relay: event_shard_count %d must be between 1 and %d", c.EventShardCount, domain.EventShardCount)
 	}
-	if c.StreamGroup == "" {
-		return fmt.Errorf("relay: stream_group is required")
+	if err := redisstore.ValidateStreamToken("stream_group", c.StreamGroup); err != nil {
+		return fmt.Errorf("relay: %w", err)
 	}
 	if err := c.validateTimersAndBatches(); err != nil {
 		return err
@@ -158,13 +158,15 @@ func (c FileConfig) validateValkeyCluster() error {
 }
 
 func (c FileConfig) validateTimersAndBatches() error {
-	if max(c.OutboxPollIntervalMS, c.StreamReadBlockMS, c.StreamClaimMinIdleMS,
+	if err := redisstore.ValidateDurationMillisBounds(
+		c.OutboxPollIntervalMS, c.StreamReadBlockMS, c.StreamClaimMinIdleMS,
 		c.StreamClaimIntervalMS, c.WebhookDeliveryTimeoutMS, c.RetryInitialBackoffMS,
 		c.RetryMaxBackoffMS, c.RetryMaxRetryAfterMS, c.DestinationCacheTTLMS,
 		c.HTTPReadHeaderTimeoutMS, c.HTTPShutdownTimeoutMS, c.WorkerShutdownTimeoutMS,
 		c.WaitAOF.TimeoutMS, c.ValkeyCluster.StateReloadIntervalMS,
-		c.ValkeyCluster.RetryMinBackoffMS, c.ValkeyCluster.RetryMaxBackoffMS) > MaxDurationMillis {
-		return fmt.Errorf("relay: millisecond durations must not exceed %d", MaxDurationMillis)
+		c.ValkeyCluster.RetryMinBackoffMS, c.ValkeyCluster.RetryMaxBackoffMS,
+	); err != nil {
+		return fmt.Errorf("relay: %w", err)
 	}
 	if c.OutboxPollIntervalMS < 1 || c.OutboxBatchSize < 1 {
 		return fmt.Errorf("relay: outbox_poll_interval_ms and outbox_batch_size must be positive")
@@ -223,8 +225,8 @@ func (c FileConfig) RuntimeConfig(consumerName string) (Config, error) {
 	if err := c.Validate(); err != nil {
 		return Config{}, err
 	}
-	if consumerName == "" {
-		return Config{}, fmt.Errorf("relay: consumer name is required")
+	if err := redisstore.ValidateStreamToken("consumer_name", consumerName); err != nil {
+		return Config{}, fmt.Errorf("relay: %w", err)
 	}
 	shards := make([]int, c.EventShardCount)
 	for i := range shards {
@@ -345,8 +347,11 @@ func (c Config) validateTimeoutsAndSecrets() error {
 }
 
 func (c Config) validateStreamSettings() error {
-	if c.StreamGroup == "" || c.ConsumerName == "" {
-		return fmt.Errorf("relay: stream group and consumer name are required")
+	if err := redisstore.ValidateStreamToken("StreamGroup", c.StreamGroup); err != nil {
+		return fmt.Errorf("relay: %w", err)
+	}
+	if err := redisstore.ValidateStreamToken("ConsumerName", c.ConsumerName); err != nil {
+		return fmt.Errorf("relay: %w", err)
 	}
 	if c.OutboxPollInterval < time.Millisecond || c.OutboxBatchSize < 1 {
 		return fmt.Errorf("relay: outbox poll interval and batch size must be positive")

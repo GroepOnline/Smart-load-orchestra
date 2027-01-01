@@ -145,6 +145,27 @@ func TestFileConfigMillisecondBounds(t *testing.T) {
 			},
 		},
 	})
+
+	for _, bad := range []string{"bad group", "bad\nname", " leading", "trailing ", "ctl\x7f"} {
+		fc := cfg
+		fc.StreamGroup = bad
+		if err := fc.Validate(); err == nil {
+			t.Fatalf("FileConfig.Validate accepted invalid stream_group %q", bad)
+		}
+		if _, err := cfg.RuntimeConfig(bad); err == nil {
+			t.Fatalf("FileConfig.RuntimeConfig accepted invalid consumer_name %q", bad)
+		}
+		rc := runtimeCfg
+		rc.StreamGroup = bad
+		if err := rc.Validate(); err == nil {
+			t.Fatalf("Config.Validate accepted invalid StreamGroup %q", bad)
+		}
+		rc = runtimeCfg
+		rc.ConsumerName = bad
+		if err := rc.Validate(); err == nil {
+			t.Fatalf("Config.Validate accepted invalid ConsumerName %q", bad)
+		}
+	}
 }
 
 type retryBudgetBoundCase[T any] struct {

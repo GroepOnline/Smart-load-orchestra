@@ -216,12 +216,14 @@ func (w *EventTriggerStreamConsumer) deadLetter(ctx context.Context, shard int, 
 }
 
 // Run ensures consumer groups exist and runs per-shard bridge and
-// consume/reclaim loops concurrently until ctx is canceled.
+// consume/reclaim loops concurrently until ctx is canceled. Per-shard goroutine
+// orchestration remains local here while Valkey stream commands are delegated
+// to stateless helpers in internal/redisstore.
 func (w *EventTriggerStreamConsumer) Run(ctx context.Context) error {
 	if err := w.ensureGroupsUntilReady(ctx); err != nil {
 		return err
 	}
-	drainCtx, cancelDrain := newTriggerDrainContext(ctx, w.cfg.WorkerShutdownTimeout)
+	drainCtx, cancelDrain := redisstore.NewDrainContext(ctx, w.cfg.WorkerShutdownTimeout)
 	defer cancelDrain()
 
 	var wg sync.WaitGroup
@@ -286,6 +288,24 @@ func (w *EventTriggerStreamConsumer) runBridgeLoop(ctx context.Context, shard in
 	}
 }
 
+type triggerDrainError struct{ err error }
+
+func (e triggerDrainError) Error() string { return e.err.Error() }
+func (e triggerDrainError) Unwrap() error { return e.err }
+
+func (w *EventTriggerStreamConsumer) logShardError(pollCtx, drainCtx context.Context, shard int, msg string, err error) {
+	var dErr triggerDrainError
+	if pollCtx.Err() != nil && !errors.As(err, &dErr) {
+		return
+	}
+	logCtx := pollCtx
+	if pollCtx.Err() != nil {
+		logCtx = drainCtx
+	}
+	w.logger.LogAttrs(logCtx, slog.LevelWarn, msg,
+		slog.Int("shard", shard), slog.String("error", err.Error()))
+}
+
 func (w *EventTriggerStreamConsumer) runShardLoop(pollCtx, drainCtx context.Context, shard int) {
 	reclaimTicker := time.NewTicker(w.cfg.StreamClaimInterval)
 	defer reclaimTicker.Stop()
@@ -296,18 +316,16 @@ func (w *EventTriggerStreamConsumer) runShardLoop(pollCtx, drainCtx context.Cont
 		case <-pollCtx.Done():
 			return
 		case <-reclaimTicker.C:
-			if _, err := w.reclaimShard(pollCtx, drainCtx, shard); err != nil && pollCtx.Err() == nil {
-				w.logger.LogAttrs(pollCtx, slog.LevelWarn, "control event trigger shard reclaim error",
-					slog.Int("shard", shard), slog.String("error", err.Error()))
+			if _, err := w.reclaimShard(pollCtx, drainCtx, shard); err != nil {
+				w.logShardError(pollCtx, drainCtx, shard, "control event trigger shard reclaim error", err)
 			}
 			if pollCtx.Err() != nil {
 				return
 			}
 		case <-pollTimer.C:
 			consumed, err := w.consumeShard(pollCtx, drainCtx, shard)
-			if err != nil && pollCtx.Err() == nil {
-				w.logger.LogAttrs(pollCtx, slog.LevelWarn, "control event trigger shard consume error",
-					slog.Int("shard", shard), slog.String("error", err.Error()))
+			if err != nil {
+				w.logShardError(pollCtx, drainCtx, shard, "control event trigger shard consume error", err)
 			}
 			if pollCtx.Err() != nil {
 				return
@@ -326,7 +344,7 @@ func (w *EventTriggerStreamConsumer) StreamLag(ctx context.Context) (map[int]int
 	out := make(map[int]int64, len(w.shards))
 	var errs []error
 	for _, shard := range w.shards {
-		lag, err := w.shardLag(ctx, shard)
+		lag, err := redisstore.ShardStreamLag(ctx, w.deps.Slots, shard, w.cfg.StreamGroup)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("shard %d lag: %w", shard, err))
 			continue
@@ -334,31 +352,6 @@ func (w *EventTriggerStreamConsumer) StreamLag(ctx context.Context) (map[int]int
 		out[shard] = lag
 	}
 	return out, errors.Join(errs...)
-}
-
-func (w *EventTriggerStreamConsumer) shardLag(ctx context.Context, shard int) (int64, error) {
-	streamKey, err := redisstore.OutboxStreamKey(shard)
-	if err != nil {
-		return 0, err
-	}
-	c, err := w.deps.Slots.Cmdable(ctx, streamKey)
-	if err != nil {
-		return 0, err
-	}
-	groups, err := c.XInfoGroups(ctx, streamKey).Result()
-	if err != nil {
-		return 0, err
-	}
-	for _, g := range groups {
-		if g.Name == w.cfg.StreamGroup {
-			lag := g.Pending
-			if g.Lag > 0 {
-				lag += g.Lag
-			}
-			return lag, nil
-		}
-	}
-	return 0, fmt.Errorf("stream group %s missing", w.cfg.StreamGroup)
 }
 
 // DLQDepths reports the current "{ev:<shard>}:trigger_dlq" stream length per shard.
@@ -411,26 +404,4 @@ func (w *EventTriggerStreamConsumer) setReclaimCursor(shard int, next string) {
 	w.reclaimMu.Lock()
 	w.reclaimStarts[shard] = next
 	w.reclaimMu.Unlock()
-}
-
-func newTriggerDrainContext(runCtx context.Context, budget time.Duration) (context.Context, context.CancelFunc) {
-	drainCtx, drainCancel := context.WithCancel(context.WithoutCancel(runCtx))
-	stop := context.AfterFunc(runCtx, func() {
-		timer := time.AfterFunc(budget, drainCancel)
-		context.AfterFunc(drainCtx, func() {
-			timer.Stop()
-		})
-	})
-	return drainCtx, func() {
-		stop()
-		drainCancel()
-	}
-}
-
-func isBusyGroupErr(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "BUSYGROUP")
-}
-
-func isNoGroupErr(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "NOGROUP")
 }

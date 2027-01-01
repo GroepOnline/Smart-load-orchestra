@@ -3,10 +3,10 @@ package control
 import (
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
 // EventTriggerBootstrapPolicy controls the starting offset when initializing a
@@ -50,8 +50,19 @@ type EventTriggerStreamFileConfig struct {
 
 // Validate checks every field fail-closed against idempotencyDoneTTLMS.
 func (f EventTriggerStreamFileConfig) Validate(idempotencyDoneTTLMS int64) error {
-	if err := validateStreamToken("stream_group", f.StreamGroup); err != nil {
+	if err := redisstore.ValidateStreamToken("stream_group", f.StreamGroup); err != nil {
 		return err
+	}
+	if err := redisstore.ValidateDurationMillisBounds(
+		f.OutboxPollIntervalMS,
+		f.StreamReadBlockMS,
+		f.StreamClaimMinIdleMS,
+		f.StreamClaimIntervalMS,
+		f.BootstrapReplayWindowMS,
+		f.WorkerShutdownTimeoutMS,
+		idempotencyDoneTTLMS,
+	); err != nil {
+		return fmt.Errorf("event_trigger_stream %w", err)
 	}
 	if err := f.validatePositiveBounds(); err != nil {
 		return err
@@ -159,10 +170,10 @@ func (c EventTriggerStreamConfig) Validate() error {
 	if !domain.ValidEventShardCount(c.EventShardCount) {
 		return fmt.Errorf("control: EventShardCount %d must be between 1 and %d", c.EventShardCount, domain.EventShardCount)
 	}
-	if err := validateStreamToken("StreamGroup", c.StreamGroup); err != nil {
+	if err := redisstore.ValidateStreamToken("StreamGroup", c.StreamGroup); err != nil {
 		return fmt.Errorf("control: %w", err)
 	}
-	if err := validateStreamToken("ConsumerName", c.ConsumerName); err != nil {
+	if err := redisstore.ValidateStreamToken("ConsumerName", c.ConsumerName); err != nil {
 		return fmt.Errorf("control: %w", err)
 	}
 	if err := c.validateTimingsAndBounds(); err != nil {
@@ -219,18 +230,6 @@ func (c EventTriggerStreamConfig) validateShards() error {
 			return fmt.Errorf("control: duplicate shard %d", shard)
 		}
 		seen[shard] = struct{}{}
-	}
-	return nil
-}
-
-func validateStreamToken(name, val string) error {
-	if val == "" || strings.TrimSpace(val) != val {
-		return fmt.Errorf("%s must be non-empty without surrounding whitespace", name)
-	}
-	for _, r := range val {
-		if r <= 0x20 || r >= 0x7f {
-			return fmt.Errorf("%s contains invalid whitespace or control character", name)
-		}
 	}
 	return nil
 }

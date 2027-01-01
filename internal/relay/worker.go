@@ -116,22 +116,35 @@ func NewWorker(cfg Config, deps Dependencies) (*Worker, error) {
 // Metrics returns the worker's delivery metrics tracker.
 func (w *Worker) Metrics() *Metrics { return w.metrics }
 
+// EnsureGroups creates the Valkey Streams consumer group on every configured
+// shard stream ("{ev:<shard>}:stream"), tolerating already-existing groups.
+func (w *Worker) EnsureGroups(ctx context.Context) error {
+	var errs []error
+	for _, shard := range w.shards {
+		if err := w.ensureShardGroup(ctx, shard); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (w *Worker) ensureShardGroup(ctx context.Context, shard int) error {
+	streamKey, err := redisstore.OutboxStreamKey(shard)
+	if err != nil {
+		return err
+	}
+	c, err := w.deps.Slots.Cmdable(ctx, streamKey)
+	if err != nil {
+		return err
+	}
+	return redisstore.EnsureStreamGroup(ctx, c, streamKey, w.cfg.StreamGroup, "0")
+}
+
 // BridgeShard drains up to OutboxBatchSize pending records from shard's
 // OutboxStore into "{ev:<shard>}:stream". The store performs stream insertion
 // and outbox removal in one pinned single-slot Valkey script.
 func (w *Worker) BridgeShard(ctx context.Context, shard int) (int64, error) {
-	events, err := w.deps.Outbox.Pending(ctx, int64(shard), "", w.cfg.OutboxBatchSize)
-	if err != nil {
-		return 0, fmt.Errorf("relay: pending outbox shard %d: %w", shard, err)
-	}
-	if len(events) == 0 {
-		return 0, nil
-	}
-	bridged, err := w.deps.Outbox.BridgeToStream(ctx, shard, events, w.cfg.StreamMaxLen)
-	if err != nil {
-		return 0, fmt.Errorf("relay: bridge outbox shard %d: %w", shard, err)
-	}
-	return bridged, nil
+	return redisstore.BridgeOutboxShard(ctx, w.deps.Outbox, shard, w.cfg.OutboxBatchSize, w.cfg.StreamMaxLen)
 }
 
 // ConsumeShard reads one batch of new messages from shard's consumer group,
@@ -149,7 +162,19 @@ func (w *Worker) consumeShard(pollCtx, drainCtx context.Context, shard int) (int
 	if err != nil {
 		return 0, err
 	}
-	streams, err := w.readShardGroup(pollCtx, c, shard, streamKey)
+	streams, recovered, err := redisstore.ReadShardGroup(pollCtx, c, redisstore.ShardGroupReadArgs{
+		Logger:     w.logger,
+		LogMessage: "relay recreating missing stream consumer group",
+		Shard:      shard,
+		StreamKey:  streamKey,
+		Group:      w.cfg.StreamGroup,
+		Consumer:   w.cfg.ConsumerName,
+		BatchSize:  w.cfg.StreamReadBatchSize,
+		Block:      w.cfg.StreamReadBlock,
+	})
+	if recovered {
+		w.setReclaimCursor(shard, "0-0")
+	}
 	if err != nil {
 		if errors.Is(err, redis.Nil) {
 			return 0, nil
@@ -162,36 +187,6 @@ func (w *Worker) consumeShard(pollCtx, drainCtx context.Context, shard int) (int
 	}
 	processed, _, err := w.processBatch(pollCtx, drainCtx, c, streamKey, msgs)
 	return processed, err
-}
-
-func (w *Worker) readShardGroup(ctx context.Context, c redis.Cmdable, shard int, streamKey string) ([]redis.XStream, error) {
-	args := &redis.XReadGroupArgs{
-		Group:    w.cfg.StreamGroup,
-		Consumer: w.cfg.ConsumerName,
-		Streams:  []string{streamKey, ">"},
-		Count:    int64(w.cfg.StreamReadBatchSize),
-		Block:    w.cfg.StreamReadBlock,
-	}
-	streams, err := c.XReadGroup(ctx, args).Result()
-	if err == nil {
-		return streams, nil
-	}
-	if errors.Is(err, redis.Nil) {
-		return nil, redis.Nil
-	}
-	if isNoGroupError(err) {
-		if recErr := w.recoverMissingGroup(ctx, c, shard, streamKey, "xreadgroup", err); recErr != nil {
-			return nil, recErr
-		}
-		streams, err = c.XReadGroup(ctx, args).Result()
-		if err == nil {
-			return streams, nil
-		}
-		if errors.Is(err, redis.Nil) {
-			return nil, redis.Nil
-		}
-	}
-	return nil, fmt.Errorf("relay: xreadgroup %q: %w", streamKey, err)
 }
 
 // ReclaimShard recovers pending entries on shard that have been idle for at
@@ -211,29 +206,27 @@ func (w *Worker) reclaimShard(pollCtx, drainCtx context.Context, shard int) (int
 	}
 	w.reclaimMu.Lock()
 	start := w.reclaimStarts[shard]
-	if start == "" {
-		start = "0-0"
-	}
 	w.reclaimMu.Unlock()
-	msgs, next, err := c.XAutoClaim(pollCtx, &redis.XAutoClaimArgs{
-		Stream:   streamKey,
-		Group:    w.cfg.StreamGroup,
-		Consumer: w.cfg.ConsumerName,
-		MinIdle:  w.cfg.StreamClaimMinIdle,
-		Start:    start,
-		Count:    int64(w.cfg.StreamClaimBatchSize),
-	}).Result()
+	msgs, next, recovered, err := redisstore.AutoClaimShard(pollCtx, c, redisstore.AutoClaimShardArgs{
+		Logger:     w.logger,
+		LogMessage: "relay recreating missing stream consumer group",
+		Shard:      shard,
+		StreamKey:  streamKey,
+		Group:      w.cfg.StreamGroup,
+		Consumer:   w.cfg.ConsumerName,
+		MinIdle:    w.cfg.StreamClaimMinIdle,
+		Start:      start,
+		BatchSize:  w.cfg.StreamClaimBatchSize,
+	})
+	if recovered {
+		w.setReclaimCursor(shard, "0-0")
+		return 0, nil
+	}
 	if err != nil {
 		if errors.Is(err, redis.Nil) {
 			return 0, nil
 		}
-		if isNoGroupError(err) {
-			if recErr := w.recoverMissingGroup(pollCtx, c, shard, streamKey, "xautoclaim", err); recErr != nil {
-				return 0, recErr
-			}
-			return 0, nil
-		}
-		return 0, fmt.Errorf("relay: xautoclaim %q: %w", streamKey, err)
+		return 0, err
 	}
 	processed, canceled, err := w.processBatch(pollCtx, drainCtx, c, streamKey, msgs)
 	if err != nil {
@@ -312,32 +305,17 @@ func (w *Worker) scanDestinations(ctx context.Context) ([]domain.WebhookDestinat
 	}
 }
 
-// newDrainContext returns a context that remains active after runCtx is
-// canceled for up to budget, bounding in-flight message processing during
-// graceful shutdown without starting a timer before cancellation.
-func newDrainContext(runCtx context.Context, budget time.Duration) (context.Context, context.CancelFunc) {
-	drainCtx, drainCancel := context.WithCancel(context.WithoutCancel(runCtx))
-	stop := context.AfterFunc(runCtx, func() {
-		timer := time.AfterFunc(budget, drainCancel)
-		context.AfterFunc(drainCtx, func() {
-			timer.Stop()
-		})
-	})
-	return drainCtx, func() {
-		stop()
-		drainCancel()
-	}
-}
-
 // Run ensures consumer groups exist and runs per-shard bridge, consume, and
 // idle-reclaim loops concurrently until ctx is canceled. On cancellation, new
 // polling stops immediately while active processMessage calls finish within
-// WorkerShutdownTimeout.
+// WorkerShutdownTimeout. Per-shard goroutine orchestration remains local here
+// while Valkey stream commands are delegated to stateless helpers in
+// internal/redisstore.
 func (w *Worker) Run(ctx context.Context) error {
 	if err := w.EnsureGroups(ctx); err != nil {
 		return err
 	}
-	drainCtx, cancelDrain := newDrainContext(ctx, w.cfg.WorkerShutdownTimeout)
+	drainCtx, cancelDrain := redisstore.NewDrainContext(ctx, w.cfg.WorkerShutdownTimeout)
 	defer cancelDrain()
 
 	var wg sync.WaitGroup
@@ -415,7 +393,7 @@ func (w *Worker) StreamLag(ctx context.Context) (map[int]int64, error) {
 	out := make(map[int]int64, len(w.shards))
 	var errs []error
 	for _, shard := range w.shards {
-		lag, err := w.shardLag(ctx, shard)
+		lag, err := redisstore.ShardStreamLag(ctx, w.deps.Slots, shard, w.cfg.StreamGroup)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("shard %d lag: %w", shard, err))
 			continue
@@ -423,31 +401,6 @@ func (w *Worker) StreamLag(ctx context.Context) (map[int]int64, error) {
 		out[shard] = lag
 	}
 	return out, errors.Join(errs...)
-}
-
-func (w *Worker) shardLag(ctx context.Context, shard int) (int64, error) {
-	streamKey, err := redisstore.OutboxStreamKey(shard)
-	if err != nil {
-		return 0, err
-	}
-	c, err := w.deps.Slots.Cmdable(ctx, streamKey)
-	if err != nil {
-		return 0, err
-	}
-	groups, err := c.XInfoGroups(ctx, streamKey).Result()
-	if err != nil {
-		return 0, err
-	}
-	for _, g := range groups {
-		if g.Name == w.cfg.StreamGroup {
-			lag := g.Pending
-			if g.Lag > 0 {
-				lag += g.Lag
-			}
-			return lag, nil
-		}
-	}
-	return 0, fmt.Errorf("stream group %s missing", w.cfg.StreamGroup)
 }
 
 // DLQDepths reports the current "{dlq:<subId>}" entry count for every

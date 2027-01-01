@@ -548,11 +548,11 @@ func TestEventTriggerStreamDecodeBatchErrorAndHelpers(t *testing.T) {
 	if len(store.dlqEntries[0]) != 4 {
 		t.Fatalf("dlq entries = %d, want 4", len(store.dlqEntries[0]))
 	}
-	if !isNoGroupErr(errors.New("NOGROUP No such key")) || isNoGroupErr(nil) || isNoGroupErr(errors.New("other")) {
-		t.Fatal("unexpected isNoGroupErr classification")
+	if !redisstore.IsNoGroupError(errors.New("NOGROUP No such key")) || redisstore.IsNoGroupError(nil) || redisstore.IsNoGroupError(errors.New("other")) {
+		t.Fatal("unexpected IsNoGroupError classification")
 	}
 	parent, cancel := context.WithCancel(ctx)
-	drainCtx, stopDrain := newTriggerDrainContext(parent, 50*time.Millisecond)
+	drainCtx, stopDrain := redisstore.NewDrainContext(parent, 50*time.Millisecond)
 	cancel()
 	select {
 	case <-drainCtx.Done():

@@ -3,7 +3,6 @@ package control
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"slices"
 	"strconv"
@@ -150,46 +149,13 @@ func (w *EventTriggerStreamConsumer) ensureShardGroup(ctx context.Context, shard
 	if err != nil {
 		return err
 	}
-	return w.ensureStreamGroup(ctx, c, streamKey, w.bootstrapStartID())
-}
-
-func (w *EventTriggerStreamConsumer) ensureStreamGroup(ctx context.Context, c redis.Cmdable, streamKey, startID string) error {
-	err := c.XGroupCreateMkStream(ctx, streamKey, w.cfg.StreamGroup, startID).Err()
-	if err != nil && !isBusyGroupErr(err) {
-		return fmt.Errorf("control: create trigger stream group %q on %q: %w", w.cfg.StreamGroup, streamKey, err)
-	}
-	return nil
-}
-
-func (w *EventTriggerStreamConsumer) recoverMissingGroup(ctx context.Context, c redis.Cmdable, shard int, streamKey, op string, cause error) error {
-	w.logger.LogAttrs(ctx, slog.LevelWarn, "control recreating missing event trigger stream consumer group",
-		slog.Int("shard", shard),
-		slog.String("stream", streamKey),
-		slog.String("group", w.cfg.StreamGroup),
-		slog.String("op", op),
-		slog.String("error", cause.Error()))
-	if err := w.ensureStreamGroup(ctx, c, streamKey, "0"); err != nil {
-		return errors.Join(err, cause)
-	}
-	w.setReclaimCursor(shard, "0-0")
-	return nil
+	return redisstore.EnsureStreamGroup(ctx, c, streamKey, w.cfg.StreamGroup, w.bootstrapStartID())
 }
 
 // BridgeShard drains up to OutboxBatchSize pending records from shard's outbox
 // into "{ev:<shard>}:stream" using the atomic single-slot Lua bridge script.
 func (w *EventTriggerStreamConsumer) BridgeShard(ctx context.Context, shard int) (int64, error) {
-	events, err := w.deps.Outbox.Pending(ctx, int64(shard), "", w.cfg.OutboxBatchSize)
-	if err != nil {
-		return 0, fmt.Errorf("control: pending outbox shard %d: %w", shard, err)
-	}
-	if len(events) == 0 {
-		return 0, nil
-	}
-	bridged, err := w.deps.Outbox.BridgeToStream(ctx, shard, events, w.cfg.StreamMaxLen)
-	if err != nil {
-		return 0, fmt.Errorf("control: bridge outbox shard %d: %w", shard, err)
-	}
-	return bridged, nil
+	return redisstore.BridgeOutboxShard(ctx, w.deps.Outbox, shard, w.cfg.OutboxBatchSize, w.cfg.StreamMaxLen)
 }
 
 // ConsumeShard reads one batch of new messages from shard's consumer group,
@@ -214,7 +180,19 @@ func (w *EventTriggerStreamConsumer) consumeShard(pollCtx, drainCtx context.Cont
 	if err != nil {
 		return 0, err
 	}
-	streams, err := w.readShardGroup(pollCtx, c, shard, streamKey)
+	streams, recovered, err := redisstore.ReadShardGroup(pollCtx, c, redisstore.ShardGroupReadArgs{
+		Logger:     w.logger,
+		LogMessage: "control recreating missing event trigger stream consumer group",
+		Shard:      shard,
+		StreamKey:  streamKey,
+		Group:      w.cfg.StreamGroup,
+		Consumer:   w.cfg.ConsumerName,
+		BatchSize:  w.cfg.StreamReadBatchSize,
+		Block:      w.cfg.StreamReadBlock,
+	})
+	if recovered {
+		w.setReclaimCursor(shard, "0-0")
+	}
 	if err != nil {
 		if errors.Is(err, redis.Nil) {
 			return 0, nil
@@ -228,37 +206,11 @@ func (w *EventTriggerStreamConsumer) consumeShard(pollCtx, drainCtx context.Cont
 	if len(msgs) == 0 {
 		return 0, nil
 	}
-	return w.processMessages(drainCtx, c, shard, streamKey, msgs, nil)
-}
-
-func (w *EventTriggerStreamConsumer) readShardGroup(ctx context.Context, c redis.Cmdable, shard int, streamKey string) ([]redis.XStream, error) {
-	args := &redis.XReadGroupArgs{
-		Group:    w.cfg.StreamGroup,
-		Consumer: w.cfg.ConsumerName,
-		Streams:  []string{streamKey, ">"},
-		Count:    int64(w.cfg.StreamReadBatchSize),
-		Block:    w.cfg.StreamReadBlock,
+	processed, err := w.processMessages(drainCtx, c, shard, streamKey, msgs, nil)
+	if err != nil {
+		return processed, triggerDrainError{err: err}
 	}
-	streams, err := c.XReadGroup(ctx, args).Result()
-	if err == nil {
-		return streams, nil
-	}
-	if errors.Is(err, redis.Nil) {
-		return nil, redis.Nil
-	}
-	if isNoGroupErr(err) {
-		if recErr := w.recoverMissingGroup(ctx, c, shard, streamKey, "xreadgroup", err); recErr != nil {
-			return nil, recErr
-		}
-		streams, err = c.XReadGroup(ctx, args).Result()
-		if err == nil {
-			return streams, nil
-		}
-		if errors.Is(err, redis.Nil) {
-			return nil, redis.Nil
-		}
-	}
-	return nil, fmt.Errorf("control: xreadgroup %q: %w", streamKey, err)
+	return processed, nil
 }
 
 // ReclaimShard reclaims pending entries on shard that have been idle for at
@@ -279,34 +231,47 @@ func (w *EventTriggerStreamConsumer) reclaimShard(pollCtx, drainCtx context.Cont
 	if err != nil {
 		return 0, err
 	}
-	start := w.getReclaimCursor(shard)
-	msgs, next, err := c.XAutoClaim(pollCtx, &redis.XAutoClaimArgs{
-		Stream:   streamKey,
-		Group:    w.cfg.StreamGroup,
-		Consumer: w.cfg.ConsumerName,
-		MinIdle:  w.cfg.StreamClaimMinIdle,
-		Start:    start,
-		Count:    int64(w.cfg.StreamClaimBatchSize),
-	}).Result()
+	msgs, next, recovered, err := redisstore.AutoClaimShard(pollCtx, c, redisstore.AutoClaimShardArgs{
+		Logger:     w.logger,
+		LogMessage: "control recreating missing event trigger stream consumer group",
+		Shard:      shard,
+		StreamKey:  streamKey,
+		Group:      w.cfg.StreamGroup,
+		Consumer:   w.cfg.ConsumerName,
+		MinIdle:    w.cfg.StreamClaimMinIdle,
+		Start:      w.getReclaimCursor(shard),
+		BatchSize:  w.cfg.StreamClaimBatchSize,
+	})
+	if recovered {
+		w.setReclaimCursor(shard, "0-0")
+		return 0, nil
+	}
 	if err != nil {
 		if errors.Is(err, redis.Nil) {
 			return 0, nil
 		}
-		if isNoGroupErr(err) {
-			if recErr := w.recoverMissingGroup(pollCtx, c, shard, streamKey, "xautoclaim", err); recErr != nil {
-				return 0, recErr
-			}
-			return 0, nil
-		}
-		return 0, fmt.Errorf("control: xautoclaim %q: %w", streamKey, err)
+		return 0, err
 	}
 	if len(msgs) == 0 {
-		w.setReclaimCursor(shard, next)
+		if pollCtx.Err() == nil {
+			w.setReclaimCursor(shard, next)
+		}
 		return 0, nil
+	}
+	if pollCtx.Err() != nil {
+		return 0, nil //nolint:nilerr // stop reclaim pass cleanly on context cancellation
 	}
 	w.metrics.RecordReclaimed(shard, len(msgs))
 	counts := w.loadDeliveryCounts(drainCtx, c, streamKey, msgs)
 	processed, err := w.processMessages(drainCtx, c, shard, streamKey, msgs, counts)
-	w.setReclaimCursor(shard, next)
-	return processed, err
+	if err != nil {
+		if drainCtx.Err() == nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+			w.setReclaimCursor(shard, next)
+		}
+		return processed, triggerDrainError{err: err}
+	}
+	if pollCtx.Err() == nil {
+		w.setReclaimCursor(shard, next)
+	}
+	return processed, nil
 }
