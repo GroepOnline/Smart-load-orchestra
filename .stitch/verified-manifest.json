@@ -7,11 +7,16 @@
   "base_ref": "origin/main",
   "base_sha": "05d764f72b6a00fee79c29c38fa37728ba328388",
   "base_tree_sha": "98979e23a7fc9db9eaa86b8a30aeb47396b75ba7",
-  "diff_digest_sha256": "cdcc6759ef08a7005e8b2cd9127e31087914049b0703d4fd0e1b623948ec64a5",
+  "diff_digest_sha256": "6fb71bbad6ac84f97a44503ffb2dcd3380d9c56cd080289bf19179558cf60948",
   "checks": [
     "verify-gate"
   ],
   "changed_files": [
+    {
+      "path": ".gitleaksignore",
+      "status": "M",
+      "sha256": "52087aff9f95d2c52be7c030083cb60a7d4915cae02ffe3b7d79bec24624ecdb"
+    },
     {
       "path": "api/openapi/control-v1.yaml",
       "status": "M",
