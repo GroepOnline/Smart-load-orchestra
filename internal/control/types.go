@@ -231,6 +231,7 @@ type AuxStore interface {
 	ScanWaitingDependentJobIDs(ctx context.Context, cursor string, limit int) ([]string, string, error)
 	ListDependentJobIDs(ctx context.Context, upstreamJobID, cursor string, limit int) ([]string, string, error)
 	ListJobDependencyLineage(ctx context.Context, upstreamJobID, cursor string, limit int) ([]string, string, error)
+	ListJobDependencyIndexBatch(ctx context.Context, reqs []redisstore.JobDependencyScanRequest) ([]redisstore.JobDependencyScanPage, error)
 	ScanDirtyDependencyUpstreamIDs(ctx context.Context, cursor string, limit int) ([]string, string, error)
 	ClearDirtyDependencyUpstreamIDs(ctx context.Context, upstreamJobIDs ...string) error
 	EnqueueJobRetry(ctx context.Context, jobID string, nextRetryAt time.Time) error
