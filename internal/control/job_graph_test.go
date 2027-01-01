@@ -10,12 +10,12 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
-func seedGraphJob(t *testing.T, h *testControlHarness, job domain.Job) domain.Job {
-	t.Helper()
+func seedGraphJob(tb testing.TB, h *testControlHarness, job domain.Job) domain.Job {
+	tb.Helper()
 	if job.ID == "" {
 		id, err := h.svc.deps.IDs.NewEntityID(domain.KindJob)
 		if err != nil {
-			t.Fatalf("NewEntityID: %v", err)
+			tb.Fatalf("NewEntityID: %v", err)
 		}
 		job.ID = id
 	}
@@ -25,7 +25,7 @@ func seedGraphJob(t *testing.T, h *testControlHarness, job domain.Job) domain.Jo
 	job.UpdatedAt = h.clock.Now()
 	raw, err := json.Marshal(job)
 	if err != nil {
-		t.Fatalf("marshal job %s: %v", job.ID, err)
+		tb.Fatalf("marshal job %s: %v", job.ID, err)
 	}
 	h.store.mu.Lock()
 	if h.store.entities[domain.KindJob] == nil {

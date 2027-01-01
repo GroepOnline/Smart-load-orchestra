@@ -153,13 +153,13 @@ func scanChunk(ctx context.Context, c redis.Cmdable, chunk []Request, dst []Page
 	if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
 		return fmt.Errorf("redisstore: pipeline job dependency index scans: %w", err)
 	}
-	for i, cmd := range cmds {
-		members, err := cmd.Result()
+	for i, req := range chunk {
+		members, err := cmds[i].Result()
 		if err != nil {
-			return fmt.Errorf("redisstore: scan secondary index %q: %w", chunk[i].Key, err)
+			return fmt.Errorf("redisstore: scan secondary index %q: %w", req.Key, err)
 		}
-		if len(members) > chunk[i].Limit {
-			page := members[:chunk[i].Limit]
+		if len(members) > req.Limit {
+			page := members[:req.Limit]
 			dst[i] = Page{Members: page, NextCursor: page[len(page)-1]}
 			continue
 		}

@@ -112,25 +112,25 @@ func TestScanFrontierContinuationCapAndErrors(t *testing.T) {
 		t.Fatal("expected mismatched page count error")
 	}
 	pagesUsed = 0
-	wantErr := errors.New("list failed")
+	errListFailed := errors.New("list failed")
 	if _, err := ScanFrontier(ctx, initial, 10, &pagesUsed,
 		func(_ context.Context, _ []redisstore.JobDependencyScanRequest) ([]redisstore.JobDependencyScanPage, error) {
-			return nil, wantErr
+			return nil, errListFailed
 		},
 		nil,
-	); !errors.Is(err, wantErr) {
-		t.Fatalf("list err = %v, want %v", err, wantErr)
+	); !errors.Is(err, errListFailed) {
+		t.Fatalf("list err = %v, want %v", err, errListFailed)
 	}
 	pagesUsed = 0
-	wantConsumeErr := errors.New("consume failed")
+	errConsumeFailed := errors.New("consume failed")
 	if _, err := ScanFrontier(ctx, initial, 10, &pagesUsed,
 		func(_ context.Context, _ []redisstore.JobDependencyScanRequest) ([]redisstore.JobDependencyScanPage, error) {
 			return []redisstore.JobDependencyScanPage{{}, {}}, nil
 		},
 		func(_ []redisstore.JobDependencyScanRequest, _ []redisstore.JobDependencyScanPage) ([]redisstore.JobDependencyScanRequest, bool, error) {
-			return nil, false, wantConsumeErr
+			return nil, false, errConsumeFailed
 		},
-	); !errors.Is(err, wantConsumeErr) {
-		t.Fatalf("consume err = %v, want %v", err, wantConsumeErr)
+	); !errors.Is(err, errConsumeFailed) {
+		t.Fatalf("consume err = %v, want %v", err, errConsumeFailed)
 	}
 }

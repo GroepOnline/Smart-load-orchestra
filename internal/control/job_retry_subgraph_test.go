@@ -71,12 +71,13 @@ func (c *countingRetrySubgraphAux) ListJobDependencyIndexBatch(ctx context.Conte
 	c.mu.Lock()
 	c.indexBatchCalls++
 	for _, req := range reqs {
-		if req.Kind == redisstore.JobDependencyIndexLineage {
+		switch req.Kind {
+		case redisstore.JobDependencyIndexLineage:
 			c.lineagePages++
 			if req.Limit > c.maxLineageLimit {
 				c.maxLineageLimit = req.Limit
 			}
-		} else if req.Kind == redisstore.JobDependencyIndexDownstream {
+		case redisstore.JobDependencyIndexDownstream:
 			c.dependentCalls++
 		}
 	}

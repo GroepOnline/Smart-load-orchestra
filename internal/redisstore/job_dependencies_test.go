@@ -289,7 +289,7 @@ func TestJobDependencyDirtyUpstreamAtomicEnqueue(t *testing.T) {
 	}
 }
 
-func seedBatchDepJobs(t *testing.T, ctx context.Context, env *controlTestEnv, ids []string) {
+func seedBatchDepJobs(ctx context.Context, t *testing.T, env *controlTestEnv, ids []string) {
 	t.Helper()
 	for _, id := range ids {
 		raw, err := json.Marshal(map[string]any{"id": id, "tenant_id": "t1", "state": string(domain.JobQueued)})
@@ -327,7 +327,7 @@ func TestListJobDependencyIndexBatchPagination(t *testing.T) {
 	c1 := "job_01J00000000000000000000103"
 	c2 := "job_01J00000000000000000000104"
 	c3 := "job_01J00000000000000000000105"
-	seedBatchDepJobs(t, ctx, env, []string{up1, up2, c1, c2, c3})
+	seedBatchDepJobs(ctx, t, env, []string{up1, up2, c1, c2, c3})
 	for _, dep := range []struct {
 		child string
 		ups   []string
@@ -375,7 +375,7 @@ func TestListJobDependencyIndexBatchChunkingAndValidation(t *testing.T) {
 
 	up1 := "job_01J00000000000000000000111"
 	c1 := "job_01J00000000000000000000112"
-	seedBatchDepJobs(t, ctx, env, []string{up1, c1})
+	seedBatchDepJobs(ctx, t, env, []string{up1, c1})
 	if err := env.entities.RegisterJobDependencies(ctx, c1, []string{up1}); err != nil {
 		t.Fatal(err)
 	}

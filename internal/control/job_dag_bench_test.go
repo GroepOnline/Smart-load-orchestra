@@ -2,56 +2,11 @@ package control
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"testing"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
-
-func seedBenchGraphJob(tb testing.TB, h *testControlHarness, job domain.Job) domain.Job {
-	tb.Helper()
-	if job.ID == "" {
-		id, err := h.svc.deps.IDs.NewEntityID(domain.KindJob)
-		if err != nil {
-			tb.Fatalf("NewEntityID: %v", err)
-		}
-		job.ID = id
-	}
-	job.SchemaVersion = domain.SchemaV1
-	job.Revision = 1
-	job.CreatedAt = h.clock.Now()
-	job.UpdatedAt = h.clock.Now()
-	raw, err := json.Marshal(job)
-	if err != nil {
-		tb.Fatalf("marshal job %s: %v", job.ID, err)
-	}
-	h.store.mu.Lock()
-	if h.store.entities[domain.KindJob] == nil {
-		h.store.entities[domain.KindJob] = make(map[string]memEntry)
-	}
-	h.store.entities[domain.KindJob][job.ID] = memEntry{rev: 1, payload: raw}
-	if h.store.jobDepsLineage == nil {
-		h.store.jobDepsLineage = make(map[string]map[string]struct{})
-	}
-	if h.store.jobDepsDownstream == nil {
-		h.store.jobDepsDownstream = make(map[string]map[string]struct{})
-	}
-	for _, dep := range job.DependsOn {
-		if h.store.jobDepsLineage[dep.JobID] == nil {
-			h.store.jobDepsLineage[dep.JobID] = make(map[string]struct{})
-		}
-		h.store.jobDepsLineage[dep.JobID][job.ID] = struct{}{}
-		if job.State == domain.JobQueued {
-			if h.store.jobDepsDownstream[dep.JobID] == nil {
-				h.store.jobDepsDownstream[dep.JobID] = make(map[string]struct{})
-			}
-			h.store.jobDepsDownstream[dep.JobID][job.ID] = struct{}{}
-		}
-	}
-	h.store.mu.Unlock()
-	return job
-}
 
 // seedFanoutDAG seeds a multi-hop fan-out DAG rooted at a single job:
 // depth 0: 1 root, depth 1..depth: levelSizes[d] jobs per level with fan-out
@@ -60,7 +15,7 @@ func seedFanoutDAG(tb testing.TB, h *testControlHarness, poolID, sourceID, profi
 	tb.Helper()
 	rootJob := makeDepJob(poolID, sourceID, profileID, "tenant-a", prefix+"-root", nil)
 	rootJob.State = rootState
-	root := seedBenchGraphJob(tb, h, rootJob)
+	root := seedGraphJob(tb, h, rootJob)
 	prev := []string{root.ID}
 	total := 1
 	for d, count := range levelSizes {
@@ -69,7 +24,7 @@ func seedFanoutDAG(tb testing.TB, h *testControlHarness, poolID, sourceID, profi
 			parentID := prev[i%len(prev)]
 			j := makeDepJob(poolID, sourceID, profileID, "tenant-a", fmt.Sprintf("%s-d%d-%03d", prefix, d+1, i), []domain.JobDependency{{JobID: parentID}})
 			j.State = childState
-			seeded := seedBenchGraphJob(tb, h, j)
+			seeded := seedGraphJob(tb, h, j)
 			next = append(next, seeded.ID)
 			total++
 		}

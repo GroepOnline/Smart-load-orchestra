@@ -92,7 +92,7 @@ func TestScanEmptyChunkedAndErrors(t *testing.T) {
 }
 
 func TestPrepareValidationAndResolution(t *testing.T) {
-	badErr := errors.New("bad input")
+	errBad := errors.New("bad input")
 	resolveKey := func(kind IndexKind, upID string) (string, error) {
 		if upID == "bad" {
 			return "", errors.New("bad id")
@@ -107,7 +107,7 @@ func TestPrepareValidationAndResolution(t *testing.T) {
 	}
 	batchCount := func(limit int) (int64, error) {
 		if limit < 1 {
-			return 0, badErr
+			return 0, errBad
 		}
 		return int64(limit + 1), nil
 	}
@@ -115,23 +115,23 @@ func TestPrepareValidationAndResolution(t *testing.T) {
 	got, err := Prepare([]ScanRequest{
 		{Kind: IndexLineage, UpstreamJobID: "j1", Limit: 5},
 		{Kind: IndexDownstream, UpstreamJobID: "j2", Cursor: "c1", Limit: 3},
-	}, resolveKey, checkCur, batchCount, badErr)
+	}, resolveKey, checkCur, batchCount, errBad)
 	if err != nil || len(got) != 2 || got[0].Start != "-" || got[1].Start != "(c1" || got[1].Batch != 4 {
 		t.Fatalf("Prepare valid = (%+v, %v)", got, err)
 	}
-	if _, err := Prepare([]ScanRequest{{Kind: IndexLineage, UpstreamJobID: "j1", Limit: 0}}, resolveKey, checkCur, batchCount, badErr); !errors.Is(err, badErr) {
+	if _, err := Prepare([]ScanRequest{{Kind: IndexLineage, UpstreamJobID: "j1", Limit: 0}}, resolveKey, checkCur, batchCount, errBad); !errors.Is(err, errBad) {
 		t.Fatalf("bad limit err = %v", err)
 	}
-	if _, err := Prepare([]ScanRequest{{Kind: IndexLineage, UpstreamJobID: "j1", Cursor: "badcur", Limit: 1}}, resolveKey, checkCur, batchCount, badErr); !errors.Is(err, badErr) {
+	if _, err := Prepare([]ScanRequest{{Kind: IndexLineage, UpstreamJobID: "j1", Cursor: "badcur", Limit: 1}}, resolveKey, checkCur, batchCount, errBad); !errors.Is(err, errBad) {
 		t.Fatalf("bad cursor err = %v", err)
 	}
-	if _, err := Prepare([]ScanRequest{{Kind: IndexLineage, UpstreamJobID: "bad", Limit: 1}}, resolveKey, checkCur, batchCount, badErr); !errors.Is(err, badErr) {
+	if _, err := Prepare([]ScanRequest{{Kind: IndexLineage, UpstreamJobID: "bad", Limit: 1}}, resolveKey, checkCur, batchCount, errBad); !errors.Is(err, errBad) {
 		t.Fatalf("bad key err = %v", err)
 	}
 }
 
 func TestBuildDependencyKeys(t *testing.T) {
-	badErr := errors.New("bad")
+	errBad := errors.New("bad")
 	downFn := func(id string) (string, error) {
 		if id == "bad-down" {
 			return "", errors.New("down")
@@ -144,11 +144,11 @@ func TestBuildDependencyKeys(t *testing.T) {
 		}
 		return "l:" + id, nil
 	}
-	got, err := BuildDependencyKeys([]string{"b0"}, "j0", []string{"u1", "u2"}, 4, true, true, downFn, linFn, badErr)
+	got, err := BuildDependencyKeys([]string{"b0"}, "j0", []string{"u1", "u2"}, 4, true, true, downFn, linFn, errBad)
 	if err != nil || len(got) != 5 || got[1] != "d:u1" || got[4] != "l:u2" {
 		t.Fatalf("BuildDependencyKeys = (%v, %v)", got, err)
 	}
-	gotDedup, err := BuildDependencyKeys([]string{"b0"}, "j0", []string{"u1", "u1"}, 4, false, false, downFn, nil, badErr)
+	gotDedup, err := BuildDependencyKeys([]string{"b0"}, "j0", []string{"u1", "u1"}, 4, false, false, downFn, nil, errBad)
 	if err != nil || len(gotDedup) != 2 {
 		t.Fatalf("BuildDependencyKeys dedup = (%v, %v)", gotDedup, err)
 	}
@@ -162,8 +162,8 @@ func TestBuildDependencyKeys(t *testing.T) {
 		{"bad_down", []string{"bad-down"}},
 		{"bad_lin", []string{"bad-lin"}},
 	} {
-		if _, err := BuildDependencyKeys([]string{"b0"}, "j0", tc.ups, 4, true, true, downFn, linFn, badErr); !errors.Is(err, badErr) {
-			t.Fatalf("%s: err = %v, want %v", tc.name, err, badErr)
+		if _, err := BuildDependencyKeys([]string{"b0"}, "j0", tc.ups, 4, true, true, downFn, linFn, errBad); !errors.Is(err, errBad) {
+			t.Fatalf("%s: err = %v, want %v", tc.name, err, errBad)
 		}
 	}
 }
