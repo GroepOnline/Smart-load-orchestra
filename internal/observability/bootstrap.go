@@ -45,6 +45,7 @@ type Runtime struct {
 	Logger             *slog.Logger
 	Tracker            *ErrorTracker
 	Exporter           *Exporter
+	OrphanReconcile    *OrphanReconcileMetrics
 	SentryFlushTimeout time.Duration
 }
 
@@ -132,6 +133,7 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 		Logger:             logger,
 		Tracker:            tracker,
 		Exporter:           exporter,
+		OrphanReconcile:    NewOrphanReconcileMetrics(),
 		SentryFlushTimeout: cfg.SentryFlushTimeout,
 	}, nil
 }

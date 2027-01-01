@@ -38,6 +38,7 @@ func buildSandboxRegistryFromCLI(in attemptCLIInput) (*runtime.SandboxRegistry, 
 		MobyExpectedRepo:       in.derivation.mobyExpectedRepo,
 		MobyExpectedWorkflow:   in.derivation.mobyExpectedWorkflow,
 		MobyMaxCachedImages:    in.derivation.mobyMaxCachedImages,
+		SystemID:               in.systemID,
 		Clock:                  runnerClock{},
 	})
 }
@@ -77,14 +78,18 @@ func jobImpactPrepareOptionsFromCLI(
 	}
 }
 
-func jobImpactPrepareFromAttemptCLI(client *runtime.NodeClient, in attemptCLIInput) (runtime.PrepareCommand, *runtime.SandboxRegistry, error) {
-	materializer, err := runtime.NewExactRepoMaterializer(runtime.ExactRepoMaterializerConfig{
-		WorkspaceRoot:      in.derivation.workspaceRoot,
-		RemoteBase:         in.derivation.gitBaseURL,
-		MirrorRoot:         in.derivation.gitMirrorRoot,
-		GitCAFile:          in.derivation.gitCAFile,
-		MaterializeTimeout: time.Duration(in.derivation.repoMaterializeMS) * time.Millisecond,
+func newMaterializerFromCLI(in derivationCLIInput) (*runtime.ExactRepoMaterializer, error) {
+	return runtime.NewExactRepoMaterializer(runtime.ExactRepoMaterializerConfig{
+		WorkspaceRoot:      in.workspaceRoot,
+		RemoteBase:         in.gitBaseURL,
+		MirrorRoot:         in.gitMirrorRoot,
+		GitCAFile:          in.gitCAFile,
+		MaterializeTimeout: time.Duration(in.repoMaterializeMS) * time.Millisecond,
 	})
+}
+
+func jobImpactPrepareFromAttemptCLI(client *runtime.NodeClient, in attemptCLIInput) (runtime.PrepareCommand, *runtime.SandboxRegistry, error) {
+	materializer, err := newMaterializerFromCLI(in.derivation)
 	if err != nil {
 		return nil, nil, fmt.Errorf("repository materializer: %w", err)
 	}

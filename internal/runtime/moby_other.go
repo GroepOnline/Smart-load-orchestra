@@ -7,6 +7,7 @@ import (
 	"errors"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
 	"github.com/sigstore/sigstore-go/pkg/root"
 )
 
@@ -25,6 +26,7 @@ type MobyRootlessConfig struct {
 	HiddenHostPaths        []string
 	ReadOnlyBindPaths      []string
 	MaxCachedImages        int
+	SystemID               string
 	Clock                  domain.Clock
 }
 
@@ -57,4 +59,9 @@ func (*MobyRootlessDriver) Prepare(context.Context, SandboxRequest) (*SandboxSpe
 // CachedImageDigests returns nil on non-Linux hosts.
 func (*MobyRootlessDriver) CachedImageDigests(context.Context) ([]string, error) {
 	return nil, nil
+}
+
+// SweepOrphanContainers is a no-op on non-Linux hosts.
+func (*MobyRootlessDriver) SweepOrphanContainers(context.Context) (BoundaryReport, error) {
+	return BoundaryReport{Boundary: observability.OrphanBoundaryContainers}, nil
 }

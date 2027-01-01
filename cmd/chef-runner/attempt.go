@@ -50,6 +50,7 @@ type attemptCLIInput struct {
 	command                                           []string
 	derivation                                        derivationCLIInput
 	artifacts                                         artifactCLIInput
+	obs                                               *observability.Runtime
 }
 
 func endpointsFromCSV(raw string) []string {
@@ -121,8 +122,11 @@ func buildRunnerConfig(client *runtime.NodeClient, in attemptCLIInput) (runtime.
 		PSI:            runtime.NewPSIReader(in.psiRoot),
 		Clock:          runnerClock{},
 	}
+	var sandboxReg *runtime.SandboxRegistry
 	if in.derivation.enabled {
-		prepare, sandboxReg, err := jobImpactPrepareFromAttemptCLI(client, in)
+		var prepare runtime.PrepareCommand
+		var err error
+		prepare, sandboxReg, err = jobImpactPrepareFromAttemptCLI(client, in)
 		if err != nil {
 			return runtime.RunnerConfig{}, err
 		}
@@ -141,6 +145,15 @@ func buildRunnerConfig(client *runtime.NodeClient, in attemptCLIInput) (runtime.
 		runnerConfig.Command = nil
 		runnerConfig.Prepare = prepare
 	}
+	var mat *runtime.ExactRepoMaterializer
+	if in.derivation.enabled && strings.TrimSpace(in.derivation.workspaceRoot) != "" {
+		mat, _ = newMaterializerFromCLI(in.derivation)
+	}
+	runtime.RunStartupReconcile(
+		context.Background(), sandboxReg, mat,
+		in.derivation.enabled || strings.TrimSpace(in.derivation.secretTmpfsRoot) != "",
+		strings.TrimSpace(in.derivation.secretTmpfsRoot), runnerClock{}, in.obs,
+	)
 	return runnerConfig, nil
 }
 func buildAttemptRunner(in attemptCLIInput, tokens auth.TokenSource) (*runtime.AttemptRunner, *runtime.NodeClient, error) {
@@ -300,5 +313,6 @@ func setupRunnerRuntime(in attemptCLIInput, psiRoot string, stderr io.Writer) (a
 		report(stderr, "chef-runner: observability: %v\n", err)
 		return in, nil, nil, false
 	}
+	in.obs = obs
 	return in, tokens, obs, true
 }

@@ -1,0 +1,187 @@
+//go:build linux
+
+package runtime
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strconv"
+	"sync"
+	"testing"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/containerd/errdefs"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
+)
+
+type reconcileFakeMobyAPI struct {
+	*fakeMobyAPI
+	mu         sync.Mutex
+	containers []container.Summary
+	listErr    error
+	listOpts   []client.ContainerListOptions
+	removeErr  map[string]error
+	removed    []string
+	listHook   func(ctx context.Context) error
+}
+
+func newReconcileFakeMobyAPI() *reconcileFakeMobyAPI {
+	return &reconcileFakeMobyAPI{
+		fakeMobyAPI: newHealthyRootlessFakeMoby(),
+		removeErr:   make(map[string]error),
+	}
+}
+
+func (f *reconcileFakeMobyAPI) ContainerList(ctx context.Context, opts client.ContainerListOptions) (client.ContainerListResult, error) {
+	if f.listHook != nil {
+		if err := f.listHook(ctx); err != nil {
+			return client.ContainerListResult{}, err
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.listOpts = append(f.listOpts, opts)
+	if f.listErr != nil {
+		return client.ContainerListResult{}, f.listErr
+	}
+	return client.ContainerListResult{Items: append([]container.Summary(nil), f.containers...)}, nil
+}
+
+func (f *reconcileFakeMobyAPI) ContainerRemove(_ context.Context, containerID string, _ client.ContainerRemoveOptions) (client.ContainerRemoveResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err, ok := f.removeErr[containerID]; ok {
+		return client.ContainerRemoveResult{}, err
+	}
+	f.removed = append(f.removed, containerID)
+	return client.ContainerRemoveResult{}, nil
+}
+
+func TestMobySweepOrphanContainersReapsDeadAndSkipsLiveSiblings(t *testing.T) {
+	api := newReconcileFakeMobyAPI()
+	api.containers = []container.Summary{
+		{
+			ID: "ctr_orphan_dead",
+			Labels: map[string]string{
+				mobyLabelIsolation: string(domain.AdapterMobyRootless),
+				mobyLabelAttemptID: "att_dead_1",
+				mobyLabelSystemID:  "sys_runner_a",
+				mobyLabelRunnerPID: "41001",
+			},
+		},
+		{
+			ID: "ctr_orphan_already_gone",
+			Labels: map[string]string{
+				mobyLabelIsolation: string(domain.AdapterMobyRootless),
+				mobyLabelAttemptID: "att_dead_2",
+				mobyLabelSystemID:  "sys_runner_a",
+				mobyLabelRunnerPID: "41002",
+			},
+		},
+		{
+			ID: "ctr_live_sibling",
+			Labels: map[string]string{
+				mobyLabelIsolation: string(domain.AdapterMobyRootless),
+				mobyLabelAttemptID: "att_live_1",
+				mobyLabelSystemID:  "sys_runner_a",
+				mobyLabelRunnerPID: "42000",
+			},
+		},
+		{
+			ID: "ctr_other_system",
+			Labels: map[string]string{
+				mobyLabelIsolation: string(domain.AdapterMobyRootless),
+				mobyLabelAttemptID: "att_other_sys",
+				mobyLabelSystemID:  "sys_runner_b",
+				mobyLabelRunnerPID: "41003",
+			},
+		},
+		{
+			ID: "ctr_missing_pid",
+			Labels: map[string]string{
+				mobyLabelIsolation: string(domain.AdapterMobyRootless),
+				mobyLabelAttemptID: "att_no_pid",
+				mobyLabelSystemID:  "sys_runner_a",
+			},
+		},
+		{
+			ID: "ctr_unrelated_host",
+			Labels: map[string]string{
+				"com.example.app": "unrelated",
+			},
+		},
+		{
+			ID: "ctr_remove_error",
+			Labels: map[string]string{
+				mobyLabelIsolation: string(domain.AdapterMobyRootless),
+				mobyLabelAttemptID: "att_fail_rm",
+				mobyLabelSystemID:  "sys_runner_a",
+				mobyLabelRunnerPID: "41004",
+			},
+		},
+	}
+	api.removeErr["ctr_orphan_already_gone"] = errdefs.ErrNotFound
+	api.removeErr["ctr_remove_error"] = errors.New("daemon busy")
+
+	drv, err := NewMobyRootlessDriver(MobyRootlessConfig{
+		Host:     "unix:///run/user/1000/docker.sock",
+		SystemID: "sys_runner_a",
+		api:      api,
+		pidAlive: func(pid int) bool { return pid == 42000 },
+	})
+	if err != nil {
+		t.Fatalf("NewMobyRootlessDriver: %v", err)
+	}
+
+	report, err := drv.SweepOrphanContainers(context.Background())
+	if err == nil {
+		t.Fatal("expected partial error from ctr_remove_error, got nil")
+	}
+	if report.Reaped != 2 {
+		t.Fatalf("reaped=%d, want 2", report.Reaped)
+	}
+	if report.Skipped != 3 {
+		t.Fatalf("skipped=%d, want 3 (live sibling + other system + missing pid)", report.Skipped)
+	}
+	if report.Failed != 1 {
+		t.Fatalf("failed=%d, want 1", report.Failed)
+	}
+	if !slices.Equal(api.removed, []string{"ctr_orphan_dead"}) {
+		t.Fatalf("removed=%v, want [ctr_orphan_dead]", api.removed)
+	}
+	if len(api.listOpts) != 1 || !api.listOpts[0].All {
+		t.Fatalf("expected ContainerList(All=true), got %+v", api.listOpts)
+	}
+}
+
+func TestMobyBuildContainerCreateOptionsIncludesOwnershipLabels(t *testing.T) {
+	drv, err := NewMobyRootlessDriver(MobyRootlessConfig{
+		Host:      "unix:///run/user/1000/docker.sock",
+		SystemID:  "sys_node_42",
+		runnerPID: 7777,
+		api:       newReconcileFakeMobyAPI(),
+	})
+	if err != nil {
+		t.Fatalf("NewMobyRootlessDriver: %v", err)
+	}
+	opts := drv.buildContainerCreateOptions(SandboxRequest{
+		AttemptID: "att_label_check",
+		Argv:      []string{"true"},
+	}, "ghcr.io/groeponline/runner@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", nil)
+
+	labels := opts.Config.Labels
+	if labels[mobyLabelAttemptID] != "att_label_check" {
+		t.Fatalf("attempt_id label=%q", labels[mobyLabelAttemptID])
+	}
+	if labels[mobyLabelIsolation] != string(domain.AdapterMobyRootless) {
+		t.Fatalf("isolation label=%q", labels[mobyLabelIsolation])
+	}
+	if labels[mobyLabelSystemID] != "sys_node_42" {
+		t.Fatalf("system_id label=%q, want sys_node_42", labels[mobyLabelSystemID])
+	}
+	if labels[mobyLabelRunnerPID] != strconv.Itoa(7777) {
+		t.Fatalf("runner_pid label=%q, want 7777", labels[mobyLabelRunnerPID])
+	}
+}

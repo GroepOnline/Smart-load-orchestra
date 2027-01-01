@@ -49,6 +49,7 @@ type mobyAPI interface {
 	ImageList(ctx context.Context, options client.ImageListOptions) (client.ImageListResult, error)
 	ImagePull(ctx context.Context, refStr string, options client.ImagePullOptions) (client.ImagePullResponse, error)
 	ContainerCreate(ctx context.Context, options client.ContainerCreateOptions) (client.ContainerCreateResult, error)
+	ContainerList(ctx context.Context, options client.ContainerListOptions) (client.ContainerListResult, error)
 	ContainerStart(ctx context.Context, containerID string, options client.ContainerStartOptions) (client.ContainerStartResult, error)
 	ContainerWait(ctx context.Context, containerID string, options client.ContainerWaitOptions) client.ContainerWaitResult
 	ContainerLogs(ctx context.Context, containerID string, options client.ContainerLogsOptions) (client.ContainerLogsResult, error)
@@ -72,8 +73,11 @@ type MobyRootlessConfig struct {
 	HiddenHostPaths        []string
 	ReadOnlyBindPaths      []string
 	MaxCachedImages        int
+	SystemID               string
 	Clock                  domain.Clock
 	api                    mobyAPI
+	runnerPID              int
+	pidAlive               func(int) bool
 }
 
 // MobyRootlessDriver implements SandboxDriver for the "moby-rootless" adapter
@@ -93,6 +97,9 @@ type MobyRootlessDriver struct {
 	hiddenHostPaths        []string
 	readOnlyBindPaths      []string
 	maxCachedImages        int
+	systemID               string
+	runnerPID              int
+	pidAlive               func(int) bool
 	clock                  domain.Clock
 }
 
@@ -151,6 +158,9 @@ func NewMobyRootlessDriver(cfg MobyRootlessConfig) (*MobyRootlessDriver, error) 
 		hiddenHostPaths:        hidden,
 		readOnlyBindPaths:      roBinds,
 		maxCachedImages:        maxCached,
+		systemID:               strings.TrimSpace(cfg.SystemID),
+		runnerPID:              cfg.runnerPID,
+		pidAlive:               cfg.pidAlive,
 		clock:                  cfg.Clock,
 	}, nil
 }
