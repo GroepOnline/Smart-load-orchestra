@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "dd8f8c58913d91eb0bc61f68019e80168488182d",
-  "base_tree_sha": "de432a0e7350e63504c36c4ae7e8f14369d805d3",
-  "diff_digest_sha256": "6a9c946b5c2b522d55b9aef4cbeee03c4572d664e2541409130589091d26a5a7",
+  "base_sha": "05d764f72b6a00fee79c29c38fa37728ba328388",
+  "base_tree_sha": "98979e23a7fc9db9eaa86b8a30aeb47396b75ba7",
+  "diff_digest_sha256": "258bfb6ce66b65ce0d21baa2553bf87d15b6e015f83134f22e969ba68b42c751",
   "checks": [
     "verify-lint",
     "verify-unit-pbt-cov"
@@ -185,6 +185,11 @@
     },
     {
       "path": "cmd/chef-cli/job_actions.go",
+      "status": "D",
+      "sha256": ""
+    },
+    {
+      "path": "cmd/chef-cli/job_approval_test.go",
       "status": "D",
       "sha256": ""
     },
@@ -849,9 +854,14 @@
       "sha256": "648fce79d4c8aaa2894ac64a05bbff813be5c5708edd4f646ecf7eac86c7b972"
     },
     {
+      "path": "internal/cliapp/job_approval_test.go",
+      "status": "A",
+      "sha256": "5ea61d4e8a7669281ba06c7a6f4c240d51a6eaa6bcc2e34def42c3533c64ab20"
+    },
+    {
       "path": "internal/cliapp/job_attempts.go",
       "status": "A",
-      "sha256": "2dfc40d64d2ee085a44a52701d59d370d132d641fa891e63915fd162e7db03bf"
+      "sha256": "eee0986ed70bed8885f05018d51bb1ce5942fc29460d9aa305da75bce0ebc2be"
     },
     {
       "path": "internal/cliapp/job_attempts_test.go",
@@ -996,7 +1006,7 @@
     {
       "path": "internal/cliapp/ops/approval.go",
       "status": "A",
-      "sha256": "98e6cecf6924c1bf5b8712ebf2a7c9f144307bd52ae1ab9caa968b0c6fe27508"
+      "sha256": "2c686230b9a179795c4fc448e3912222119952584c60178299f39789f59c9c4d"
     },
     {
       "path": "internal/cliapp/ops/approval_test.go",
@@ -1041,7 +1051,7 @@
     {
       "path": "internal/cliapp/ops/ops.go",
       "status": "A",
-      "sha256": "682ad958b63920c91af6a2f04121a36186398243ca3061cc973c013d68629016"
+      "sha256": "3ebc08abd570eb50f9988f1444a7b6153ccdfdc7ff594e5a9926e7b066f2c7f5"
     },
     {
       "path": "internal/cliapp/ops/toolchains.go",
@@ -1056,12 +1066,12 @@
     {
       "path": "internal/cliapp/overview.go",
       "status": "A",
-      "sha256": "25ae40e2e00b661b576944e48543818c5784f8ad4627c126a151540e4ddafd44"
+      "sha256": "b15728ea9b14e87189b8a0cb2e0ca691b64ad9ec9967e33436fe382433acf85b"
     },
     {
       "path": "internal/cliapp/overview_events_test.go",
       "status": "A",
-      "sha256": "087019dcc30fe29a42836b923f83bbee0d8b07d3a90e3767716303dfa22d6a23"
+      "sha256": "1ce97b5f5960e566f7e781f2d4c07cb5b6b7875a31172430481419c5e976ad07"
     },
     {
       "path": "internal/cliapp/schedule.go",
