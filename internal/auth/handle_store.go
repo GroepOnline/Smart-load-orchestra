@@ -2,12 +2,9 @@ package auth
 
 import (
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	sysclock "github.com/GroepOnline/Smart-load-orchestra/internal/clock"
@@ -252,64 +249,11 @@ func generateEphemeralHandleKey() ([]byte, error) {
 	return key, nil
 }
 
-func sealTokenHandle(key []byte, attemptID string, payload sealedHandlePayload) ([]byte, error) {
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, fmt.Errorf("auth: create handle cipher: %w", err)
+func validateSealedTokenPayload(payload sealedHandlePayload) error {
+	if strings.TrimSpace(payload.Token) == "" {
+		return errors.New("auth: decrypted handle payload is malformed")
 	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return nil, fmt.Errorf("auth: create handle gcm: %w", err)
-	}
-	nonce := make([]byte, gcm.NonceSize())
-	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
-		return nil, fmt.Errorf("auth: generate handle nonce: %w", err)
-	}
-	plain, err := json.Marshal(payload)
-	if err != nil {
-		return nil, fmt.Errorf("auth: marshal handle payload: %w", err)
-	}
-	return gcm.Seal(nonce, nonce, plain, []byte(attemptID)), nil
-}
-
-func openTokenHandle(key []byte, attemptID string, sealed []byte) (sealedHandlePayload, error) {
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return sealedHandlePayload{}, fmt.Errorf("auth: create handle cipher: %w", err)
-	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return sealedHandlePayload{}, fmt.Errorf("auth: create handle gcm: %w", err)
-	}
-	minLen := gcm.NonceSize() + gcm.Overhead()
-	if len(sealed) < minLen {
-		return sealedHandlePayload{}, errors.New("auth: sealed handle ciphertext truncated")
-	}
-	nonce, ciphertext := sealed[:gcm.NonceSize()], sealed[gcm.NonceSize():]
-	plain, err := gcm.Open(nil, nonce, ciphertext, []byte(attemptID))
-	if err != nil {
-		return sealedHandlePayload{}, fmt.Errorf("auth: decrypt handle payload: %w", err)
-	}
-	var payload sealedHandlePayload
-	if err := json.Unmarshal(plain, &payload); err != nil || strings.TrimSpace(payload.Token) == "" {
-		return sealedHandlePayload{}, errors.New("auth: decrypted handle payload is malformed")
-	}
-	return payload, nil
-}
-
-func openTokenHandleWithKeys(keys [][]byte, attemptID string, sealed []byte) (sealedHandlePayload, error) {
-	if len(keys) == 0 {
-		return sealedHandlePayload{}, errors.New("auth: no handle decryption keys available")
-	}
-	var lastErr error
-	for _, key := range keys {
-		payload, err := openTokenHandle(key, attemptID, sealed)
-		if err == nil {
-			return payload, nil
-		}
-		lastErr = err
-	}
-	return sealedHandlePayload{}, lastErr
+	return nil
 }
 
 func generateHandleID() (string, error) {
