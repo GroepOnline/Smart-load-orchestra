@@ -140,7 +140,8 @@ func (c *drainController) Stop() {
 	c.mu.Unlock()
 }
 
-func (d *Daemon) handleDrainFrame(
+func handleDrainFrame(
+	d *Daemon,
 	attemptCtx context.Context,
 	cancelWait context.CancelFunc,
 	drainCtrl *drainController,

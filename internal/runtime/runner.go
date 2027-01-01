@@ -84,6 +84,7 @@ type AttemptRunner struct {
 	fence           *SelfFence
 	logbuf          *LogBuffer
 	cleanupFailures atomic.Int64
+	attemptArtifactCoordinator
 }
 
 func NewAttemptRunner(node NodePlane, cfg RunnerConfig, fence *SelfFence, logbuf *LogBuffer) (*AttemptRunner, error) {
@@ -99,7 +100,9 @@ func NewAttemptRunner(node NodePlane, cfg RunnerConfig, fence *SelfFence, logbuf
 	if logbuf == nil {
 		return nil, errors.New("runtime: nil log buffer")
 	}
-	return &AttemptRunner{node: node, cfg: cfg, fence: fence, logbuf: logbuf}, nil
+	r := &AttemptRunner{node: node, cfg: cfg, fence: fence, logbuf: logbuf}
+	r.attemptArtifactCoordinator = attemptArtifactCoordinator{runner: r}
+	return r, nil
 }
 
 type lineWriter struct {

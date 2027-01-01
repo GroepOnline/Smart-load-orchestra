@@ -64,6 +64,9 @@ var luaLibExtractConsumedToken string
 //go:embed lua/lib/has_prefix.lua
 var luaLibHasPrefix string
 
+//go:embed lua/lib/concurrency_identity.lua
+var luaLibConcurrencyIdentity string
+
 //go:embed lua/offer_attempt.lua
 var offerAttemptLua string
 

@@ -10,7 +10,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
-func (s *reconciliationService) reapDrainingSystemLeases(ctx context.Context) (int64, error) {
+func (s *drainReconciliationService) reapDrainingSystemLeases(ctx context.Context) (int64, error) {
 	var (
 		total   int64
 		passErr error
@@ -34,7 +34,7 @@ func (s *reconciliationService) reapDrainingSystemLeases(ctx context.Context) (i
 	return total, passErr
 }
 
-func (s *reconciliationService) reapDrainingSystemPage(ctx context.Context, items []json.RawMessage, now time.Time) (int64, error) {
+func (s *drainReconciliationService) reapDrainingSystemPage(ctx context.Context, items []json.RawMessage, now time.Time) (int64, error) {
 	var (
 		total   int64
 		pageErr error
@@ -65,9 +65,9 @@ func (s *reconciliationService) reapDrainingSystemPage(ctx context.Context, item
 	return total, pageErr
 }
 
-func (s *reconciliationService) reconcileDrainReapedAttempts(ctx context.Context, poolID string, reaped []string) error {
-	reads := s.readReapedAttemptsBatch(ctx, poolID, reaped)
-	s.pruneReapedOffersBatch(ctx, poolID, reads)
+func (s *drainReconciliationService) reconcileDrainReapedAttempts(ctx context.Context, poolID string, reaped []string) error {
+	reads := s.svc.readReapedAttemptsBatch(ctx, poolID, reaped)
+	s.svc.pruneReapedOffersBatch(ctx, poolID, reads)
 	var passErr error
 	for i, attemptID := range reaped {
 		if reads[i].err != nil {
@@ -95,7 +95,7 @@ func (s *reconciliationService) reconcileDrainReapedAttempts(ctx context.Context
 	return passErr
 }
 
-func (s *reconciliationService) reconcileOneDrainReapedAttempt(ctx context.Context, att Attempt) error {
+func (s *drainReconciliationService) reconcileOneDrainReapedAttempt(ctx context.Context, att Attempt) error {
 	if terminalAttemptState(att.State) {
 		return s.svc.reconcileTerminalAttempt(ctx, att)
 	}
@@ -105,7 +105,7 @@ func (s *reconciliationService) reconcileOneDrainReapedAttempt(ctx context.Conte
 	return s.svc.requeueDrainReapedJob(ctx, att)
 }
 
-func (s *reconciliationService) ackDrainReapedAction(ctx context.Context, poolID string, att Attempt) error {
+func (s *drainReconciliationService) ackDrainReapedAction(ctx context.Context, poolID string, att Attempt) error {
 	if att.budgetAction == "" && !terminalAttemptState(att.State) {
 		_, err := s.svc.deps.Store.AckLifecycleAction(ctx, poolID, att.ID, string(att.State), s.svc.cfg.WritePin)
 		return err

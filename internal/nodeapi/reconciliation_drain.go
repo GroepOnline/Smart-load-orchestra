@@ -14,7 +14,7 @@ type poolBacklogEnqueuer interface {
 	EnqueuePoolBacklog(ctx context.Context, poolID, jobID, tenantID string, priority int64, frontOfTier bool) (bool, error)
 }
 
-func (s *reconciliationService) maybeRequeueDrainEvictedJob(ctx context.Context, job domain.Job, revision int64, att Attempt) (bool, error) {
+func (s *drainReconciliationService) maybeRequeueDrainEvictedJob(ctx context.Context, job domain.Job, revision int64, att Attempt) (bool, error) {
 	if att.OutcomeClass == nil || *att.OutcomeClass != domain.OutcomeClassEvicted {
 		return false, nil
 	}
@@ -25,7 +25,7 @@ func (s *reconciliationService) maybeRequeueDrainEvictedJob(ctx context.Context,
 	return s.svc.requeueDrainJob(ctx, job, revision, att, "drain_eviction")
 }
 
-func (s *reconciliationService) requeueDrainReapedJob(ctx context.Context, att Attempt) error {
+func (s *drainReconciliationService) requeueDrainReapedJob(ctx context.Context, att Attempt) error {
 	if att.cancelRequested {
 		return nil
 	}
@@ -50,7 +50,7 @@ func (s *reconciliationService) requeueDrainReapedJob(ctx context.Context, att A
 	return err
 }
 
-func (s *reconciliationService) requeueDrainJob(ctx context.Context, job domain.Job, revision int64, att Attempt, reason string) (bool, error) {
+func (s *drainReconciliationService) requeueDrainJob(ctx context.Context, job domain.Job, revision int64, att Attempt, reason string) (bool, error) {
 	enqueuer, ok := s.svc.deps.Entities.(poolBacklogEnqueuer)
 	if !ok {
 		return false, nil
@@ -93,7 +93,7 @@ func (s *reconciliationService) requeueDrainJob(ctx context.Context, job domain.
 	return true, nil
 }
 
-func (s *reconciliationService) emitDrainRequeued(ctx context.Context, job domain.Job, att Attempt, poolID, reason string) {
+func (s *drainReconciliationService) emitDrainRequeued(ctx context.Context, job domain.Job, att Attempt, poolID, reason string) {
 	if s.svc.deps.Outbox == nil {
 		return
 	}

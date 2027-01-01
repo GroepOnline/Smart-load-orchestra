@@ -369,6 +369,7 @@ type Service struct {
 	attemptLifecycleService
 	attemptQueryService
 	reconciliationService
+	drainReconciliationService
 }
 
 func NewService(cfg Config, deps Dependencies) (*Service, error) {
@@ -434,7 +435,7 @@ type AttemptJob struct {
 	TriggerContext        *domain.TriggerContext    `json:"trigger_context,omitempty"`
 }
 
-type attemptInternal struct {
+type attemptState struct {
 	budgetAction    string
 	cancelRequested bool
 	drainReaped     bool
@@ -445,7 +446,7 @@ type attemptInternal struct {
 }
 
 type Attempt struct {
-	attemptInternal
+	attemptState
 	ID                 string               `json:"id"`
 	JobID              string               `json:"job_id"`
 	SystemID           string               `json:"system_id"`

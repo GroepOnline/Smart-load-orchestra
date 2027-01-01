@@ -34,7 +34,7 @@ func newDrainReconcileHarness(now time.Time) (*Service, *mapEntityStore, *preemp
 			},
 		},
 	}
-	svc.reconciliationService = reconciliationService{svc: svc}
+	svc.initCollaborators()
 	return svc, base, store, outbox, &wokenPools
 }
 
@@ -66,7 +66,7 @@ func seedCanonicalDrainJob(t *testing.T, base *mapEntityStore, now time.Time, po
 	}
 }
 
-func loadCanonicalJob(t *testing.T, base *mapEntityStore, jobID string) domain.Job {
+func loadDrainCanonicalJob(t *testing.T, base *mapEntityStore, jobID string) domain.Job {
 	t.Helper()
 	raw, _, err := base.Load(t.Context(), domain.KindJob, jobID)
 	if err != nil {
@@ -108,7 +108,7 @@ func TestReconcileDrainEvictedJobRequeuesAtFrontOfTier(t *testing.T) {
 				t.Fatalf("reconcileTerminalAttempt: %v", err)
 			}
 
-			after := loadCanonicalJob(t, base, jobID)
+			after := loadDrainCanonicalJob(t, base, jobID)
 			if after.State != domain.JobQueued {
 				t.Fatalf("job state=%q; want queued", after.State)
 			}
@@ -159,7 +159,7 @@ func TestReconcileDrainEvictedPreservesUserCancellationPrecedence(t *testing.T) 
 		if err := svc.reconcileTerminalAttempt(ctx, att); err != nil {
 			t.Fatalf("reconcileTerminalAttempt: %v", err)
 		}
-		if after := loadCanonicalJob(t, base, jobID); after.State != domain.JobCancelled {
+		if after := loadDrainCanonicalJob(t, base, jobID); after.State != domain.JobCancelled {
 			t.Fatalf("job state=%q; want cancelled", after.State)
 		}
 		if len(store.enqueued) != 0 {
@@ -185,7 +185,7 @@ func TestReconcileDrainEvictedPreservesUserCancellationPrecedence(t *testing.T) 
 		outcome := domain.OutcomeClassEvicted
 		measured := int64(0)
 		att := Attempt{
-			attemptInternal: attemptInternal{cancelRequested: true},
+			attemptState: attemptState{cancelRequested: true},
 			ID:              attID,
 			PoolID:          poolID,
 			JobID:           jobID,
@@ -197,7 +197,7 @@ func TestReconcileDrainEvictedPreservesUserCancellationPrecedence(t *testing.T) 
 		if err := svc.reconcileTerminalAttempt(ctx, att); err != nil {
 			t.Fatalf("reconcileTerminalAttempt: %v", err)
 		}
-		if after := loadCanonicalJob(t, base, jobID); after.State != domain.JobCancelled {
+		if after := loadDrainCanonicalJob(t, base, jobID); after.State != domain.JobCancelled {
 			t.Fatalf("job state=%q; want cancelled", after.State)
 		}
 		if len(store.enqueued) != 0 {
@@ -229,7 +229,7 @@ func TestReconcileDrainEvictedPreservesUserCancellationPrecedence(t *testing.T) 
 		if err := svc.reconcileTerminalAttempt(ctx, att); err != nil {
 			t.Fatalf("reconcileTerminalAttempt: %v", err)
 		}
-		if after := loadCanonicalJob(t, base, jobID); after.State != domain.JobCancelled {
+		if after := loadDrainCanonicalJob(t, base, jobID); after.State != domain.JobCancelled {
 			t.Fatalf("legacy cancelled job state=%q; want cancelled", after.State)
 		}
 		if len(store.enqueued) != 0 {

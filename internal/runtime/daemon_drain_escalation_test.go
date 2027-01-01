@@ -207,188 +207,192 @@ func TestDrainControllerDynamicEscalation(t *testing.T) {
 }
 
 func TestDaemonKeepsPushSocketOpenDuringDrainForEscalationAndCancel(t *testing.T) {
-	t.Run("graceful_drain_rejects_offer_then_force_drain_evicts_with_evicted_outcome", func(t *testing.T) {
-		ps, srv := newEscalationPushServer(t)
-		cancel, done := startEscalationDaemon(t, srv.URL, []string{"/bin/sh", "-c", "sleep 30"})
-		defer cancel()
+	t.Run("graceful_drain_rejects_offer_then_force_drain_evicts_with_evicted_outcome", testDaemonGracefulDrainRejectsOfferThenForceEvicts)
+	t.Run("user_cancel_during_graceful_drain_reports_cancelled", testDaemonUserCancelDuringGracefulDrain)
+	t.Run("reconnects_during_drain_and_receives_escalated_force_drain", testDaemonReconnectsDuringDrainForForceEscalation)
+}
 
-		<-ps.connected
-		ps.frames <- map[string]any{"type": "offer", "sequence": 1, "payload": map[string]any{"attempt_id": "att_esc_1"}}
+func testDaemonGracefulDrainRejectsOfferThenForceEvicts(t *testing.T) {
+	ps, srv := newEscalationPushServer(t)
+	cancel, done := startEscalationDaemon(t, srv.URL, []string{"/bin/sh", "-c", "sleep 30"})
+	defer cancel()
+
+	<-ps.connected
+	ps.frames <- map[string]any{"type": "offer", "sequence": 1, "payload": map[string]any{"attempt_id": "att_esc_1"}}
+	select {
+	case got := <-ps.claimed:
+		if got != "att_esc_1" {
+			t.Fatalf("claimed=%q; want att_esc_1", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for claim")
+	}
+
+	// Graceful drain without force and long deadline.
+	ps.frames <- map[string]any{
+		"type":     "drain",
+		"sequence": 2,
+		"payload": map[string]any{
+			"reason":            "rolling maintenance",
+			"drain_deadline_at": time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
+			"force":             false,
+		},
+	}
+	// Offer sent during drain must not be claimed.
+	ps.frames <- map[string]any{"type": "offer", "sequence": 3, "payload": map[string]any{"attempt_id": "att_rejected_during_drain"}}
+	// Escalate drain over the same open push WebSocket.
+	ps.frames <- map[string]any{
+		"type":     "drain",
+		"sequence": 4,
+		"payload": map[string]any{
+			"reason": "urgent escalation",
+			"force":  true,
+		},
+	}
+
+	select {
+	case rec := <-ps.completeCh:
+		if rec.AttemptID != "att_esc_1" || rec.OutcomeClass != string(domain.OutcomeClassEvicted) {
+			t.Fatalf("completion=%+v; want att_esc_1 with outcome_class=evicted", rec)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for evicted completion")
+	}
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("daemon.Run err=%v; want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for daemon exit after drain")
+	}
+
+	// Ensure the offer sent during drain was never claimed.
+	select {
+	case extra := <-ps.claimed:
+		t.Fatalf("unexpected claim during drain: %s", extra)
+	default:
+	}
+}
+
+func testDaemonUserCancelDuringGracefulDrain(t *testing.T) {
+	ps, srv := newEscalationPushServer(t)
+	cancel, done := startEscalationDaemon(t, srv.URL, []string{"/bin/sh", "-c", "sleep 30"})
+	defer cancel()
+
+	<-ps.connected
+	ps.frames <- map[string]any{"type": "offer", "sequence": 1, "payload": map[string]any{"attempt_id": "att_user_cancel"}}
+	select {
+	case <-ps.claimed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for claim")
+	}
+
+	ps.frames <- map[string]any{
+		"type":     "drain",
+		"sequence": 2,
+		"payload": map[string]any{
+			"reason":            "planned maint",
+			"drain_deadline_at": time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
+		},
+	}
+	ps.frames <- map[string]any{
+		"type":     "cancel",
+		"sequence": 3,
+		"payload":  map[string]any{"attempt_id": "att_user_cancel"},
+	}
+
+	select {
+	case rec := <-ps.completeCh:
+		if rec.AttemptID != "att_user_cancel" || rec.OutcomeClass != string(domain.OutcomeClassCancelled) {
+			t.Fatalf("completion=%+v; want att_user_cancel with outcome_class=cancelled", rec)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for cancelled completion")
+	}
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("daemon.Run err=%v; want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for daemon exit")
+	}
+}
+
+func testDaemonReconnectsDuringDrainForForceEscalation(t *testing.T) {
+	ps, srv := newEscalationPushServer(t)
+	cancel, done := startEscalationDaemon(t, srv.URL, []string{"/bin/sh", "-c", "sleep 30"})
+	defer cancel()
+
+	<-ps.connected
+	ps.frames <- map[string]any{"type": "offer", "sequence": 1, "payload": map[string]any{"attempt_id": "att_reconn"}}
+	select {
+	case <-ps.claimed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for claim")
+	}
+
+	ps.frames <- map[string]any{
+		"type":     "drain",
+		"sequence": 2,
+		"payload": map[string]any{
+			"reason":            "graceful maint",
+			"drain_deadline_at": time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
+		},
+	}
+	// Wait for drain ack before dropping socket.
+	deadline := time.After(5 * time.Second)
+	for {
 		select {
-		case got := <-ps.claimed:
-			if got != "att_esc_1" {
-				t.Fatalf("claimed=%q; want att_esc_1", got)
+		case ack := <-ps.acks:
+			if payload, ok := ack["payload"].(map[string]any); ok && payload["ack_type"] == "drain" {
+				goto dropSocket
 			}
-		case <-time.After(5 * time.Second):
-			t.Fatal("timed out waiting for claim")
-		}
-
-		// Graceful drain without force and long deadline.
-		ps.frames <- map[string]any{
-			"type":     "drain",
-			"sequence": 2,
-			"payload": map[string]any{
-				"reason":            "rolling maintenance",
-				"drain_deadline_at": time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
-				"force":             false,
-			},
-		}
-		// Offer sent during drain must not be claimed.
-		ps.frames <- map[string]any{"type": "offer", "sequence": 3, "payload": map[string]any{"attempt_id": "att_rejected_during_drain"}}
-		// Escalate drain over the same open push WebSocket.
-		ps.frames <- map[string]any{
-			"type":     "drain",
-			"sequence": 4,
-			"payload": map[string]any{
-				"reason": "urgent escalation",
-				"force":  true,
-			},
-		}
-
-		select {
-		case rec := <-ps.completeCh:
-			if rec.AttemptID != "att_esc_1" || rec.OutcomeClass != string(domain.OutcomeClassEvicted) {
-				t.Fatalf("completion=%+v; want att_esc_1 with outcome_class=evicted", rec)
+			if ack["ack_type"] == "drain" {
+				goto dropSocket
 			}
-		case <-time.After(5 * time.Second):
-			t.Fatal("timed out waiting for evicted completion")
+		case <-deadline:
+			t.Fatal("timed out waiting for drain ack")
 		}
+	}
+dropSocket:
+	ps.dropConn <- struct{}{}
 
-		select {
-		case err := <-done:
-			if err != nil {
-				t.Fatalf("daemon.Run err=%v; want nil", err)
-			}
-		case <-time.After(5 * time.Second):
-			t.Fatal("timed out waiting for daemon exit after drain")
+	// Wait for daemon to reconnect while att_reconn is still running.
+	select {
+	case n := <-ps.connected:
+		if n < 2 {
+			t.Fatalf("connCount=%d; want >= 2", n)
 		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for daemon reconnect during drain")
+	}
 
-		// Ensure the offer sent during drain was never claimed.
-		select {
-		case extra := <-ps.claimed:
-			t.Fatalf("unexpected claim during drain: %s", extra)
-		default:
-		}
-	})
+	// Send escalated force drain on the reconnected socket.
+	ps.frames <- map[string]any{
+		"type":     "drain",
+		"sequence": 3,
+		"payload":  map[string]any{"force": true},
+	}
 
-	t.Run("user_cancel_during_graceful_drain_reports_cancelled", func(t *testing.T) {
-		ps, srv := newEscalationPushServer(t)
-		cancel, done := startEscalationDaemon(t, srv.URL, []string{"/bin/sh", "-c", "sleep 30"})
-		defer cancel()
+	select {
+	case rec := <-ps.completeCh:
+		if rec.AttemptID != "att_reconn" || rec.OutcomeClass != string(domain.OutcomeClassEvicted) {
+			t.Fatalf("completion=%+v; want att_reconn with outcome_class=evicted", rec)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for evicted completion after reconnect")
+	}
 
-		<-ps.connected
-		ps.frames <- map[string]any{"type": "offer", "sequence": 1, "payload": map[string]any{"attempt_id": "att_user_cancel"}}
-		select {
-		case <-ps.claimed:
-		case <-time.After(5 * time.Second):
-			t.Fatal("timed out waiting for claim")
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("daemon.Run err=%v; want nil", err)
 		}
-
-		ps.frames <- map[string]any{
-			"type":     "drain",
-			"sequence": 2,
-			"payload": map[string]any{
-				"reason":            "planned maint",
-				"drain_deadline_at": time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
-			},
-		}
-		ps.frames <- map[string]any{
-			"type":     "cancel",
-			"sequence": 3,
-			"payload":  map[string]any{"attempt_id": "att_user_cancel"},
-		}
-
-		select {
-		case rec := <-ps.completeCh:
-			if rec.AttemptID != "att_user_cancel" || rec.OutcomeClass != string(domain.OutcomeClassCancelled) {
-				t.Fatalf("completion=%+v; want att_user_cancel with outcome_class=cancelled", rec)
-			}
-		case <-time.After(5 * time.Second):
-			t.Fatal("timed out waiting for cancelled completion")
-		}
-
-		select {
-		case err := <-done:
-			if err != nil {
-				t.Fatalf("daemon.Run err=%v; want nil", err)
-			}
-		case <-time.After(5 * time.Second):
-			t.Fatal("timed out waiting for daemon exit")
-		}
-	})
-
-	t.Run("reconnects_during_drain_and_receives_escalated_force_drain", func(t *testing.T) {
-		ps, srv := newEscalationPushServer(t)
-		cancel, done := startEscalationDaemon(t, srv.URL, []string{"/bin/sh", "-c", "sleep 30"})
-		defer cancel()
-
-		<-ps.connected
-		ps.frames <- map[string]any{"type": "offer", "sequence": 1, "payload": map[string]any{"attempt_id": "att_reconn"}}
-		select {
-		case <-ps.claimed:
-		case <-time.After(5 * time.Second):
-			t.Fatal("timed out waiting for claim")
-		}
-
-		ps.frames <- map[string]any{
-			"type":     "drain",
-			"sequence": 2,
-			"payload": map[string]any{
-				"reason":            "graceful maint",
-				"drain_deadline_at": time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
-			},
-		}
-		// Wait for drain ack before dropping socket.
-		deadline := time.After(5 * time.Second)
-		for {
-			select {
-			case ack := <-ps.acks:
-				if payload, ok := ack["payload"].(map[string]any); ok && payload["ack_type"] == "drain" {
-					goto dropSocket
-				}
-				if ack["ack_type"] == "drain" {
-					goto dropSocket
-				}
-			case <-deadline:
-				t.Fatal("timed out waiting for drain ack")
-			}
-		}
-	dropSocket:
-		ps.dropConn <- struct{}{}
-
-		// Wait for daemon to reconnect while att_reconn is still running.
-		select {
-		case n := <-ps.connected:
-			if n < 2 {
-				t.Fatalf("connCount=%d; want >= 2", n)
-			}
-		case <-time.After(5 * time.Second):
-			t.Fatal("timed out waiting for daemon reconnect during drain")
-		}
-
-		// Send escalated force drain on the reconnected socket.
-		ps.frames <- map[string]any{
-			"type":     "drain",
-			"sequence": 3,
-			"payload":  map[string]any{"force": true},
-		}
-
-		select {
-		case rec := <-ps.completeCh:
-			if rec.AttemptID != "att_reconn" || rec.OutcomeClass != string(domain.OutcomeClassEvicted) {
-				t.Fatalf("completion=%+v; want att_reconn with outcome_class=evicted", rec)
-			}
-		case <-time.After(5 * time.Second):
-			t.Fatal("timed out waiting for evicted completion after reconnect")
-		}
-
-		select {
-		case err := <-done:
-			if err != nil {
-				t.Fatalf("daemon.Run err=%v; want nil", err)
-			}
-		case <-time.After(5 * time.Second):
-			t.Fatal("timed out waiting for daemon exit")
-		}
-	})
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for daemon exit")
+	}
 }

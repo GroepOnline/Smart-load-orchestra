@@ -318,7 +318,7 @@ func (d *Daemon) pumpOfferConn(
 		switch frame.Type {
 		case "drain":
 			_ = WriteNodeAck(attemptCtx, conn, frame.Sequence, frame.Type, d.initialBackoff())
-			d.handleDrainFrame(attemptCtx, cancelWait, drainCtrl, frame)
+			handleDrainFrame(d, attemptCtx, cancelWait, drainCtrl, frame)
 			if drainDoneCtx.Err() != nil {
 				return receivedFrame, nil
 			}

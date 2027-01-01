@@ -197,6 +197,7 @@ const (
 	JobDispatching      JobState = "dispatching"
 	JobRunning          JobState = "running"
 	JobReconciling      JobState = "reconciling"
+	JobRetryWait        JobState = "retry_wait"
 	JobSucceeded        JobState = "succeeded"
 	JobFailed           JobState = "failed"
 	JobCancelled        JobState = "cancelled"
@@ -204,7 +205,7 @@ const (
 
 func (v JobState) Valid() bool {
 	return slices.Contains([]JobState{
-		JobQueued, JobAwaitingApproval, JobDispatching, JobRunning, JobReconciling,
+		JobQueued, JobAwaitingApproval, JobDispatching, JobRunning, JobReconciling, JobRetryWait,
 		JobSucceeded, JobFailed, JobCancelled,
 	}, v)
 }

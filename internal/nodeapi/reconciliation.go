@@ -226,6 +226,11 @@ func (s *reconciliationService) reconcileCanonicalJob(ctx context.Context, att A
 			return err
 		}
 	}
+	if att.State == domain.AttemptFailed {
+		if handled, err := s.svc.maybeScheduleCanonicalJobRetry(ctx, job, revision, att); handled || err != nil {
+			return err
+		}
+	}
 	return s.persistTerminalCanonicalJob(ctx, job, revision, att)
 }
 
@@ -238,6 +243,10 @@ func (s *reconciliationService) persistTerminalCanonicalJob(ctx context.Context,
 	if job.State != expected {
 		return fmt.Errorf("nodeapi: canonical job %q terminal lifecycle reached %q, want %q", job.ID, job.State, expected)
 	}
+	if (att.State == domain.AttemptSucceeded || att.State == domain.AttemptFailed) && job.AttemptCount < domain.MaxRetryAttempts {
+		job.AttemptCount++
+	}
+	job.NextRetryAt = nil
 	job.Revision = revision + 1
 	job.UpdatedAt = s.svc.deps.Clock.Now().UTC()
 	if err := job.Validate(); err != nil {
@@ -407,7 +416,7 @@ func (s *reconciliationService) wakeBufferedSchedulesForJob(ctx context.Context,
 
 func nodeJobAdmissionClass(state domain.JobState) string {
 	switch state {
-	case domain.JobQueued:
+	case domain.JobQueued, domain.JobRetryWait:
 		return "queued"
 	case domain.JobDispatching, domain.JobRunning, domain.JobReconciling:
 		return "active"
