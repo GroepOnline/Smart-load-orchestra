@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"strconv"
 )
 
 func jobTools() []ToolDef {
@@ -13,13 +14,27 @@ func jobTools() []ToolDef {
 		getByIDTool("get_job", "Get a single control-plane job by ID, including its depends_on DAG links and ETag.", PlaneControl, "/v1/control/jobs/", "job_id"),
 		{
 			Name:        "get_job_dependencies",
-			Description: "Inspect upstream depends_on edges and downstream dependent jobs for a given job ID.",
+			Description: "Inspect upstream depends_on edges, downstream dependent jobs, and multi-hop DAG topology for a given job ID via the server graph endpoint.",
 			Scope:       ScopeRead,
 			Annotations: readOnlyAnnotations(),
 			InputSchema: objectSchema(map[string]any{
 				"job_id": map[string]any{"type": "string", "description": "Job identifier (job_...)."},
 			}, "job_id"),
 			Handler: handleGetJobDependencies,
+		},
+		{
+			Name:        "get_job_graph",
+			Description: "Get a bounded multi-hop upstream and/or downstream DAG graph for a job, including approval gates, artifact inputs, trigger context, and truncation metadata.",
+			Scope:       ScopeRead,
+			Annotations: readOnlyAnnotations(),
+			InputSchema: objectSchema(map[string]any{
+				"job_id":           map[string]any{"type": "string", "description": "Root job identifier (job_...)."},
+				"direction":        map[string]any{"type": "string", "description": "Optional traversal direction (both|upstream|downstream)."},
+				"max_depth":        map[string]any{"type": "integer", "description": "Optional maximum hop depth per direction (1..16)."},
+				"max_nodes":        map[string]any{"type": "integer", "description": "Optional maximum total nodes including root (1..200)."},
+				"include_terminal": map[string]any{"type": "boolean", "description": "Optional flag to include non-root terminal jobs (default true)."},
+			}, "job_id"),
+			Handler: handleGetJobGraph,
 		},
 		{
 			Name:        "create_job",
@@ -204,22 +219,150 @@ func bulkJobActionTool(name, desc, path string, annotations ToolAnnotations) Too
 	}
 }
 
+type mcpGraphNode struct {
+	ID             string         `json:"id"`
+	TenantID       string         `json:"tenant_id"`
+	Kind           string         `json:"kind"`
+	State          string         `json:"state"`
+	Depth          int            `json:"depth"`
+	TriggerContext map[string]any `json:"trigger_context,omitempty"`
+}
+
+type mcpGraphEdge struct {
+	FromJobID      string           `json:"from_job_id"`
+	ToJobID        string           `json:"to_job_id"`
+	AllowFailure   bool             `json:"allow_failure"`
+	ArtifactInputs []map[string]any `json:"artifact_inputs,omitempty"`
+	Status         string           `json:"status"`
+}
+
+type mcpJobGraph struct {
+	RootJobID        string         `json:"root_job_id"`
+	Direction        string         `json:"direction"`
+	MaxDepth         int            `json:"max_depth"`
+	MaxNodes         int            `json:"max_nodes"`
+	IncludeTerminal  bool           `json:"include_terminal"`
+	Nodes            []mcpGraphNode `json:"nodes"`
+	Edges            []mcpGraphEdge `json:"edges"`
+	Truncated        bool           `json:"truncated"`
+	TruncationReason string         `json:"truncation_reason,omitempty"`
+}
+
 type jobDepEdge struct {
-	JobID        string `json:"job_id"`
-	State        string `json:"state,omitempty"`
-	AllowFailure bool   `json:"allow_failure"`
+	JobID          string           `json:"job_id"`
+	Kind           string           `json:"kind,omitempty"`
+	State          string           `json:"state,omitempty"`
+	AllowFailure   bool             `json:"allow_failure"`
+	Status         string           `json:"status,omitempty"`
+	ArtifactInputs []map[string]any `json:"artifact_inputs,omitempty"`
 }
 
-type jobRecordLite struct {
-	ID        string       `json:"id"`
-	TenantID  string       `json:"tenant_id"`
-	State     string       `json:"state"`
-	DependsOn []jobDepEdge `json:"depends_on"`
+func buildJobGraphQuery(args map[string]any) (url.Values, error) {
+	query := url.Values{}
+	dir, err := optStringArg(args, "direction")
+	if err != nil {
+		return nil, err
+	}
+	if dir != "" {
+		switch dir {
+		case "both", "upstream", "downstream":
+			query.Set("direction", dir)
+		default:
+			return nil, &invalidParamsError{msg: "direction must be both, upstream, or downstream"}
+		}
+	}
+	if maxDepth, ok, err := optIntArg(args, "max_depth"); err != nil {
+		return nil, err
+	} else if ok {
+		if maxDepth < 1 {
+			return nil, &invalidParamsError{msg: "max_depth must be >= 1"}
+		}
+		query.Set("max_depth", strconv.Itoa(maxDepth))
+	}
+	if maxNodes, ok, err := optIntArg(args, "max_nodes"); err != nil {
+		return nil, err
+	} else if ok {
+		if maxNodes < 1 {
+			return nil, &invalidParamsError{msg: "max_nodes must be >= 1"}
+		}
+		query.Set("max_nodes", strconv.Itoa(maxNodes))
+	}
+	if rawTerm, exists := args["include_terminal"]; exists && rawTerm != nil {
+		incTerm, err := optBoolArg(args, "include_terminal")
+		if err != nil {
+			return nil, err
+		}
+		query.Set("include_terminal", strconv.FormatBool(incTerm))
+	}
+	return query, nil
 }
 
-type jobListPageLite struct {
-	Items      []jobRecordLite `json:"items"`
-	NextCursor string          `json:"next_cursor"`
+func handleGetJobGraph(ctx context.Context, do RequestFunc, args map[string]any) (any, error) {
+	id, err := reqIDArg(args, "job_id")
+	if err != nil {
+		return nil, err
+	}
+	query, err := buildJobGraphQuery(args)
+	if err != nil {
+		return nil, err
+	}
+	return dispatchJSON(ctx, do, APIRequest{
+		Plane:  PlaneControl,
+		Method: http.MethodGet,
+		Path:   buildPathWithQuery("/v1/control/jobs/"+id+"/graph", query),
+	})
+}
+
+func projectGraphDeps(graph *mcpJobGraph) (mcpGraphNode, []jobDepEdge, []jobDepEdge) {
+	byID := make(map[string]mcpGraphNode, len(graph.Nodes))
+	for _, n := range graph.Nodes {
+		byID[n.ID] = n
+	}
+	markMissing := func() {
+		graph.Truncated = true
+		if graph.TruncationReason == "" {
+			graph.TruncationReason = "missing_node"
+		}
+	}
+	root, ok := byID[graph.RootJobID]
+	if !ok {
+		markMissing()
+	}
+	upstream := make([]jobDepEdge, 0)
+	downstream := make([]jobDepEdge, 0)
+	for _, e := range graph.Edges {
+		if e.ToJobID == graph.RootJobID {
+			up, ok := byID[e.FromJobID]
+			if !ok {
+				markMissing()
+				continue
+			}
+			upstream = append(upstream, jobDepEdge{
+				JobID:          e.FromJobID,
+				Kind:           up.Kind,
+				State:          up.State,
+				AllowFailure:   e.AllowFailure,
+				Status:         e.Status,
+				ArtifactInputs: e.ArtifactInputs,
+			})
+		}
+		if e.FromJobID == graph.RootJobID {
+			down, ok := byID[e.ToJobID]
+			if !ok {
+				markMissing()
+				continue
+			}
+			downstream = append(downstream, jobDepEdge{
+				JobID:          e.ToJobID,
+				Kind:           down.Kind,
+				State:          down.State,
+				AllowFailure:   e.AllowFailure,
+				Status:         e.Status,
+				ArtifactInputs: e.ArtifactInputs,
+			})
+		}
+	}
+	return root, upstream, downstream
 }
 
 func handleGetJobDependencies(ctx context.Context, do RequestFunc, args map[string]any) (any, error) {
@@ -230,7 +373,7 @@ func handleGetJobDependencies(ctx context.Context, do RequestFunc, args map[stri
 	resp, err := do(ctx, APIRequest{
 		Plane:  PlaneControl,
 		Method: http.MethodGet,
-		Path:   "/v1/control/jobs/" + id,
+		Path:   "/v1/control/jobs/" + id + "/graph",
 	})
 	if err != nil {
 		return nil, err
@@ -238,75 +381,28 @@ func handleGetJobDependencies(ctx context.Context, do RequestFunc, args map[stri
 	if resp.StatusCode >= http.StatusBadRequest {
 		return nil, &backendHTTPError{Status: resp.StatusCode, Body: resp.Body, ETag: resp.Headers.Get("ETag")}
 	}
-	var target jobRecordLite
-	if err := json.Unmarshal(resp.Body, &target); err != nil {
+	var graph mcpJobGraph
+	if err := json.Unmarshal(resp.Body, &graph); err != nil {
 		return nil, err
 	}
-	upstream := resolveUpstreamStates(ctx, do, target.DependsOn)
-	downstream, err := resolveDownstreamJobs(ctx, do, target.ID, target.TenantID)
-	if err != nil {
-		return nil, err
-	}
-	return map[string]any{
-		"job_id":     target.ID,
-		"state":      target.State,
+	root, upstream, downstream := projectGraphDeps(&graph)
+	out := map[string]any{
+		"job_id":     graph.RootJobID,
+		"state":      root.State,
 		"upstream":   upstream,
 		"downstream": downstream,
-	}, nil
-}
-
-func resolveUpstreamStates(ctx context.Context, do RequestFunc, deps []jobDepEdge) []jobDepEdge {
-	out := make([]jobDepEdge, 0, len(deps))
-	for _, dep := range deps {
-		edge := dep
-		resp, err := do(ctx, APIRequest{
-			Plane:  PlaneControl,
-			Method: http.MethodGet,
-			Path:   "/v1/control/jobs/" + url.PathEscape(dep.JobID),
-		})
-		if err == nil && resp.StatusCode == http.StatusOK {
-			var up jobRecordLite
-			if json.Unmarshal(resp.Body, &up) == nil {
-				edge.State = up.State
-			}
-		}
-		out = append(out, edge)
+		"nodes":      graph.Nodes,
+		"edges":      graph.Edges,
+		"truncated":  graph.Truncated,
 	}
-	return out
-}
-
-func resolveDownstreamJobs(ctx context.Context, do RequestFunc, targetID, tenantID string) ([]jobDepEdge, error) {
-	query := url.Values{}
-	if tenantID != "" {
-		query.Set("tenant_id", tenantID)
+	if root.Kind != "" {
+		out["kind"] = root.Kind
 	}
-	resp, err := do(ctx, APIRequest{
-		Plane:  PlaneControl,
-		Method: http.MethodGet,
-		Path:   buildPathWithQuery("/v1/control/jobs", query),
-	})
-	if err != nil {
-		return nil, err
+	if root.TriggerContext != nil {
+		out["trigger_context"] = root.TriggerContext
 	}
-	if resp.StatusCode >= http.StatusBadRequest {
-		return nil, &backendHTTPError{Status: resp.StatusCode, Body: resp.Body}
+	if graph.TruncationReason != "" {
+		out["truncation_reason"] = graph.TruncationReason
 	}
-	var page jobListPageLite
-	if err := json.Unmarshal(resp.Body, &page); err != nil {
-		return nil, err
-	}
-	downstream := make([]jobDepEdge, 0)
-	for _, item := range page.Items {
-		for _, dep := range item.DependsOn {
-			if dep.JobID == targetID {
-				downstream = append(downstream, jobDepEdge{
-					JobID:        item.ID,
-					State:        item.State,
-					AllowFailure: dep.AllowFailure,
-				})
-				break
-			}
-		}
-	}
-	return downstream, nil
+	return out, nil
 }

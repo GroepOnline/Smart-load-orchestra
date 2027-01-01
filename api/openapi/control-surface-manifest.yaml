@@ -302,6 +302,9 @@ operations:
   GetJob:
     mcp_tool: get_job
     cli_command: job
+  GetJobGraph:
+    mcp_tool: get_job_graph
+    cli_command: job deps
   PutJob:
     cli_command: apply
   DeleteJob:

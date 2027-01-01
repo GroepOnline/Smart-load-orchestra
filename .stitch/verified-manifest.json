@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "f76ce6a45a42d8ee81e83f8e3db49bb27415932b",
-  "base_tree_sha": "b752e35ff4c968156d8fb75f833e7b880501131a",
-  "diff_digest_sha256": "db527e781a17e9800af5f151d27ca163bae6ee526c5240c8e5a5fea10fa9f3ec",
+  "base_sha": "539be0791e28fcd86fd2f344a55d231293682c27",
+  "base_tree_sha": "4c389d2cd99bdd70684204159bb5e278621d6dbd",
+  "diff_digest_sha256": "dcc7e2666e6b937ec5c70a88c30ad714279a2d86fdb1ae2d1703f2a2bf745691",
   "checks": [
     "verify-gate"
   ],
@@ -20,7 +20,7 @@
     {
       "path": "api/openapi/control-surface-manifest.yaml",
       "status": "A",
-      "sha256": "f80dfd21ab3e418dfe32516e4c16adfabe8925cde5bf16368d35062536e1f9d3"
+      "sha256": "40cd0f5e95a17470fb155dbc3431ed082664bf92e4278cdb29ee846c330d7523"
     },
     {
       "path": "cmd/chef-cli/job_actions.go",
@@ -30,7 +30,7 @@
     {
       "path": "cmd/chef-cli/job_attempts.go",
       "status": "M",
-      "sha256": "8ab4636693eaf8e9b7baef135b3fc73aaa438c2b46e40e43e7c4a71415db7804"
+      "sha256": "24cead3f188c87957620eb81f77f70eb58c705175e90c318cfff5da1845bddce"
     },
     {
       "path": "cmd/chef-cli/job_batch_test.go",
@@ -133,6 +133,11 @@
       "sha256": "c3fd3cce59de1d8ce8c7decc1e08b9e96f3b408104de3b79594233ae544fd8ce"
     },
     {
+      "path": "internal/mcpadapter/tools_jobs.go",
+      "status": "M",
+      "sha256": "0208c73384cc2ac19069bab900b264318b455efad1e2d8b80b2f40433851304e"
+    },
+    {
       "path": "internal/mcpadapter/tools_jobs_dag.gen.go",
       "status": "A",
       "sha256": "f59b5ea08661881757dc7c333742b9e3c8a411b42f4c88e31215e8a1a6ea9dee"
@@ -186,7 +191,7 @@
   "proof_artifacts": [
     {
       "path": "api/openapi/control-surface-manifest.yaml",
-      "sha256": "f80dfd21ab3e418dfe32516e4c16adfabe8925cde5bf16368d35062536e1f9d3"
+      "sha256": "40cd0f5e95a17470fb155dbc3431ed082664bf92e4278cdb29ee846c330d7523"
     },
     {
       "path": "internal/bootstrap/testdata/bootstrap-mapping.json",
