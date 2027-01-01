@@ -182,6 +182,7 @@ type ExecutionProfile struct {
 	CachePolicy             string                    `json:"cache_policy"`
 	CacheStoreID            *string                   `json:"cache_store_id,omitempty"`
 	AllowedSecretRefs       []string                  `json:"allowed_secret_refs"`
+	RetryPolicy             *RetryPolicy              `json:"retry_policy,omitempty"`
 }
 
 // NamespacePolicy separates trusted from untrusted cache namespaces.
@@ -265,6 +266,9 @@ type Job struct {
 	IdempotencyKey    string          `json:"idempotency_key"`
 	BudgetID          *string         `json:"budget_id,omitempty"`
 	State             JobState        `json:"state"`
+	RetryPolicy       *RetryPolicy    `json:"retry_policy,omitempty"`
+	AttemptCount      int64           `json:"attempt_count,omitempty"`
+	NextRetryAt       *time.Time      `json:"next_retry_at,omitempty"`
 	RetryOfJobID      *string         `json:"retry_of_job_id,omitempty"`
 	LatestAttemptID   *string         `json:"latest_attempt_id,omitempty"`
 	DependsOn         []JobDependency `json:"depends_on,omitempty"`

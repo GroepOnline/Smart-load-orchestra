@@ -301,7 +301,10 @@ func (p *ExecutionProfile) Validate() error {
 	if err := checkOptRef(kind, "cache_store_id", p.CacheStoreID, KindCacheStore); err != nil {
 		return err
 	}
-	return checkIDSlice(kind, "allowed_secret_refs", p.AllowedSecretRefs, KindSecretRef)
+	if err := checkIDSlice(kind, "allowed_secret_refs", p.AllowedSecretRefs, KindSecretRef); err != nil {
+		return err
+	}
+	return p.RetryPolicy.Validate(kind, "retry_policy")
 }
 
 func (c *CacheStore) Validate() error {
@@ -437,4 +440,27 @@ func (r *Rule) Validate() error {
 		return err
 	}
 	return checkOptRef(kind, "burst_budget_ref", r.BurstBudgetRef, KindBudget)
+}
+
+func (p *SyncProposal) Validate() error {
+	const kind = KindPlatformPolicy
+	if err := checkNonEmpty(kind, "id", p.ID); err != nil {
+		return err
+	}
+	if err := checkNonNeg(kind, "current_limit", p.CurrentLimit); err != nil {
+		return err
+	}
+	if err := checkNonNeg(kind, "proposed_limit", p.ProposedLimit); err != nil {
+		return err
+	}
+	if err := checkURI(kind, "source", p.Source); err != nil {
+		return err
+	}
+	if err := checkUTC(p.ObservedAt); err != nil {
+		return invalid(kind, "observed_at", err.Error())
+	}
+	if !p.State.Valid() {
+		return invalid(kind, "state", fmt.Sprintf("invalid value %q", p.State))
+	}
+	return nil
 }

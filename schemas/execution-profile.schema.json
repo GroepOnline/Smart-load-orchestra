@@ -86,6 +86,55 @@
         "minLength": 1,
         "pattern": "^sec_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
       }
+    },
+    "retry_policy": {
+      "type": "object",
+      "description": "Optional default automatic retry policy inherited by jobs targeting this execution profile unless overridden per job.",
+      "properties": {
+        "max_attempts": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        },
+        "initial_delay_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3600000
+        },
+        "backoff_multiplier": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 10
+        },
+        "max_delay_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3600000
+        },
+        "jitter_ratio": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "retryable_outcome_classes": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "failed",
+              "timed_out",
+              "infra_error",
+              "missing_evidence"
+            ]
+          }
+        }
+      },
+      "required": [
+        "max_attempts"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [

@@ -230,6 +230,11 @@ func (s *reconciliationService) reconcileCanonicalJob(ctx context.Context, att A
 			return err
 		}
 	}
+	if att.State == domain.AttemptFailed {
+		if handled, err := s.svc.maybeScheduleCanonicalJobRetry(ctx, job, revision, att); handled || err != nil {
+			return err
+		}
+	}
 	return s.persistTerminalCanonicalJob(ctx, job, revision, att)
 }
 
@@ -242,6 +247,10 @@ func (s *reconciliationService) persistTerminalCanonicalJob(ctx context.Context,
 	if job.State != expected {
 		return fmt.Errorf("nodeapi: canonical job %q terminal lifecycle reached %q, want %q", job.ID, job.State, expected)
 	}
+	if (att.State == domain.AttemptSucceeded || att.State == domain.AttemptFailed) && job.AttemptCount < domain.MaxRetryAttempts {
+		job.AttemptCount++
+	}
+	job.NextRetryAt = nil
 	job.Revision = revision + 1
 	job.UpdatedAt = s.svc.deps.Clock.Now().UTC()
 	if err := job.Validate(); err != nil {
@@ -397,27 +406,6 @@ func (s *reconciliationService) emitPreemptionRequeued(ctx context.Context, job 
 		},
 	}
 	_ = s.svc.deps.Outbox.Append(ctx, ev)
-}
-
-func (s *reconciliationService) wakeBufferedSchedulesForJob(ctx context.Context, jobID string) {
-	waker, ok := s.svc.deps.Entities.(scheduleBufferedWaitWaker)
-	if !ok {
-		return
-	}
-	if _, err := waker.WakeSchedulesForJob(ctx, jobID); err != nil && s.svc.cfg.Logger != nil {
-		s.svc.cfg.Logger.WarnContext(ctx, "nodeapi: wake buffered schedules deferred", "job_id", jobID, "error", err)
-	}
-}
-
-func nodeJobAdmissionClass(state domain.JobState) string {
-	switch state {
-	case domain.JobQueued:
-		return "queued"
-	case domain.JobDispatching, domain.JobRunning, domain.JobReconciling:
-		return "active"
-	default:
-		return "none"
-	}
 }
 
 func (s *reconciliationService) shardFor(key string) int64 {

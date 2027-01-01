@@ -48,10 +48,12 @@ Activeer bij een verse clone of worktree eerst de repository-hooks met `make hoo
 | Fase | Bewijs |
 | --- | --- |
 | verify-openapi | Geen Vacuum-fouten of gewijzigde, gestagede of nieuwe codegen-output |
-| verify-lint | Skillcontroles, beide golangci-lint-runs en Revive |
-| verify-unit-pbt-cov | Racetests, architectuur, Python en dekking van minimaal 85% voor domain, ilb en redisstore, 80% elders |
+| verify-lint | Skillcontroles, beide golangci-lint-runs, `go fix -diff` en Revive (incl. `third_party/auth-go`) |
+| verify-unit-pbt-cov | Racetests, architectuur, Python en dekking van minimaal 85% voor domain, ilb en redisstore, 80% elders (incl. `third_party/auth-go`) |
 | verify-cluster | Actieve cumulatieve suite met echte Valkey-containers |
-| verify-security | govulncheck |
+| verify-security | `govulncheck` op root `./...` en nested module `-C third_party/auth-go ./...` |
+
+Geneste lokale `replace`-modules (zoals `third_party/auth-go`) worden expliciet meegetest door `make verify-lint verify-security`, `scripts/verify-gate.sh run`, `.githooks/pre-commit` en `go test ./tools/cmd/slo-tool/...` (module-discovery contracttest); PR CI (`verify.yml`) houdt `VERIFY_RACE=0` en draait `-race` alleen lokaal en in `flaky-nightly.yml`.
 
 `tools/verify-cluster-profile.sh` bouwt `./cmd/{chef-server,chef-runner,chef-cli,chef-bridge}` eenmalig met `CGO_ENABLED=0` onder `${TMPDIR:-/tmp}` en exporteert `SLO_INTEGRATION_BIN_DIR` (hergebruikt bestaande uitvoerbare binaries wanneer gezet; faalt direct bij ontbrekende of niet-uitvoerbare binaries). Voor directe `go test -tags=integration`-runs gebruikt de harness-fallback standaard `SLO_INTEGRATION_BUILD_TIMEOUT=8m` (`time.ParseDuration`, strikt positief).
 
