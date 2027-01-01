@@ -3,6 +3,8 @@
 package runtime
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -10,7 +12,7 @@ import (
 	"syscall"
 )
 
-var dirLockTmpSeq atomic.Uint64
+var pendingLockSeq atomic.Uint64
 
 type workspaceLock struct {
 	file *os.File
@@ -20,28 +22,10 @@ func acquireWorkspaceLock(workspace string) (*workspaceLock, error) {
 	return acquireDirLock(workspace, workspaceLockFileName)
 }
 
-func removeStalePendingLock(root *os.Root, pending string) bool {
-	info, err := root.Lstat(pending)
-	if err != nil || !info.Mode().IsRegular() {
-		return false
-	}
-	f, err := root.Open(pending)
-	if err != nil {
-		return false
-	}
-	defer func() { _ = f.Close() }()
-	fInfo, err := f.Stat()
-	if err != nil || !fInfo.Mode().IsRegular() || !os.SameFile(info, fInfo) {
-		return false
-	}
-	if errLock := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); errLock != nil {
-		return false
-	}
-	postInfo, err := root.Lstat(pending)
-	if err != nil || !postInfo.Mode().IsRegular() || !os.SameFile(fInfo, postInfo) {
-		return false
-	}
-	return root.Remove(pending) == nil
+func uniquePendingLockName(lockFileName string) string {
+	var randBuf [8]byte
+	_, _ = rand.Read(randBuf[:])
+	return fmt.Sprintf("%s.pending.%d.%d.%s", lockFileName, os.Getpid(), pendingLockSeq.Add(1), hex.EncodeToString(randBuf[:]))
 }
 
 func acquireDirLock(dir, lockFileName string) (*workspaceLock, error) {
@@ -51,31 +35,36 @@ func acquireDirLock(dir, lockFileName string) (*workspaceLock, error) {
 	}
 	defer func() { _ = root.Close() }()
 
-	// Sweepers act on lockFileName (and legacy unlocked .pending), so create and
-	// flock a private per-call staging file first, then atomically publish
-	// lockFileName via Link without replacing an existing lock.
-	tmpName := fmt.Sprintf("%s.tmp.%d.%d", lockFileName, os.Getpid(), dirLockTmpSeq.Add(1))
-	f, err := root.OpenFile(tmpName, os.O_CREATE|os.O_RDWR|os.O_EXCL, 0o600)
+	// Create a per-call pending file (0 bytes, ignored by sweepers until
+	// written), acquire flock(2) before writing non-zero bytes, then atomically
+	// publish lockFileName via linkat so sweepers never observe an unlocked
+	// marker or collide on a shared .pending name.
+	pending := uniquePendingLockName(lockFileName)
+	f, err := root.OpenFile(pending, os.O_CREATE|os.O_RDWR|os.O_EXCL, 0o600)
 	if err != nil {
 		return nil, err
 	}
-	if errLock := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); errLock != nil {
-		_ = root.Remove(tmpName)
+	cleanupPending := func() {
+		_ = root.Remove(pending)
 		_ = f.Close()
+	}
+	if errLock := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); errLock != nil {
+		cleanupPending()
 		return nil, errLock
 	}
-	_, _ = fmt.Fprintf(f, "pid=%d\n", os.Getpid())
-	if err := root.Link(tmpName, lockFileName); err != nil {
-		_ = root.Remove(tmpName)
-		_ = f.Close()
-		return nil, err
+	if _, errWrite := fmt.Fprintf(f, "pid=%d\n", os.Getpid()); errWrite != nil {
+		cleanupPending()
+		return nil, errWrite
 	}
-	if err := root.Remove(tmpName); err != nil {
+	if errLink := root.Link(pending, lockFileName); errLink != nil {
+		cleanupPending()
+		return nil, errLink
+	}
+	if errRemove := root.Remove(pending); errRemove != nil {
 		_ = root.Remove(lockFileName)
 		_ = f.Close()
-		return nil, err
+		return nil, errRemove
 	}
-	_ = removeStalePendingLock(root, lockFileName+".pending")
 	return &workspaceLock{file: f}, nil
 }
 
@@ -83,7 +72,7 @@ func tryLockOrphanWorkspace(workspace string) (*workspaceLock, bool) {
 	return tryLockOrphanDir(workspace, workspaceLockFileName)
 }
 
-func tryLockOrphanMarker(dir, markerName string, root *os.Root, rootDirInfo os.FileInfo) (*workspaceLock, bool, bool) {
+func tryLockOrphanMarker(dir, markerName string, root *os.Root, rootDirInfo os.FileInfo, requireNonEmpty bool) (*workspaceLock, bool, bool) {
 	info, err := root.Lstat(markerName)
 	if err != nil {
 		return nil, false, errors.Is(err, os.ErrNotExist)
@@ -91,12 +80,15 @@ func tryLockOrphanMarker(dir, markerName string, root *os.Root, rootDirInfo os.F
 	if !info.Mode().IsRegular() {
 		return nil, false, false
 	}
+	if requireNonEmpty && info.Size() == 0 {
+		return nil, false, false
+	}
 	f, err := root.Open(markerName)
 	if err != nil {
 		return nil, false, errors.Is(err, os.ErrNotExist)
 	}
 	fInfo, err := f.Stat()
-	if err != nil || !fInfo.Mode().IsRegular() || !os.SameFile(info, fInfo) {
+	if err != nil || !fInfo.Mode().IsRegular() || !os.SameFile(info, fInfo) || (requireNonEmpty && fInfo.Size() == 0) {
 		_ = f.Close()
 		return nil, false, false
 	}
@@ -111,6 +103,51 @@ func tryLockOrphanMarker(dir, markerName string, root *os.Root, rootDirInfo os.F
 	return &workspaceLock{file: f}, true, false
 }
 
+func tryLockOrphanPendingMarkers(dir, lockFileName string, root *os.Root, rootDirInfo os.FileInfo) (*workspaceLock, bool) {
+	dirFile, err := root.Open(".")
+	if err != nil {
+		return nil, false
+	}
+	entries, err := dirFile.ReadDir(-1)
+	_ = dirFile.Close()
+	if err != nil {
+		return nil, false
+	}
+	var pendingNames []string
+	for _, entry := range entries {
+		if isPendingLockFile(entry.Name(), lockFileName) {
+			pendingNames = append(pendingNames, entry.Name())
+		}
+	}
+	if len(pendingNames) == 0 {
+		return nil, false
+	}
+	locks := make([]*workspaceLock, 0, len(pendingNames))
+	closeAll := func() {
+		for _, lock := range locks {
+			_ = lock.Close()
+		}
+	}
+	for _, name := range pendingNames {
+		lock, locked, _ := tryLockOrphanMarker(dir, name, root, rootDirInfo, true)
+		if !locked {
+			closeAll()
+			return nil, false
+		}
+		locks = append(locks, lock)
+	}
+	// Re-check canonical marker after locking pending files so we never reap a
+	// directory whose creator published lockFileName concurrently.
+	if _, err := root.Lstat(lockFileName); !errors.Is(err, os.ErrNotExist) {
+		closeAll()
+		return nil, false
+	}
+	for _, extra := range locks[1:] {
+		_ = extra.Close()
+	}
+	return locks[0], true
+}
+
 func tryLockOrphanDir(dir, lockFileName string) (*workspaceLock, bool) {
 	root, rootDirInfo, ok := openOrphanWorkspaceRoot(dir)
 	if !ok {
@@ -118,15 +155,16 @@ func tryLockOrphanDir(dir, lockFileName string) (*workspaceLock, bool) {
 	}
 	defer func() { _ = root.Close() }()
 
-	if lock, locked, notExist := tryLockOrphanMarker(dir, lockFileName, root, rootDirInfo); locked {
+	if lock, locked, notExist := tryLockOrphanMarker(dir, lockFileName, root, rootDirInfo, false); locked {
 		return lock, true
 	} else if !notExist {
 		return nil, false
 	}
-	// Recover directories whose creator crashed after creating .pending but
-	// before publishing lockFileName; live creators hold flock on .pending.
-	lock, locked, _ := tryLockOrphanMarker(dir, lockFileName+".pending", root, rootDirInfo)
-	return lock, locked
+	// Recover directories whose creator crashed after flocking and writing a
+	// pending marker but before publishing lockFileName. Live creators hold
+	// flock(2) before writing non-zero bytes, so 0-byte or locked pending files
+	// are skipped without racing acquireDirLock.
+	return tryLockOrphanPendingMarkers(dir, lockFileName, root, rootDirInfo)
 }
 
 func (l *workspaceLock) releaseBeforeRemove() {}
