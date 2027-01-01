@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "58298b3a6101fcda43bdcc552e61dc9be20552b8",
-  "base_tree_sha": "8e3f16801f7393d8aeed144cecbc6ee733d2b6dd",
-  "diff_digest_sha256": "19fdda904498c6c8442e5f761694d80b2d84f478486896095da3965df0268769",
+  "base_sha": "032dde257a036c62a9b27d74ba910d633a5e0f84",
+  "base_tree_sha": "c6b8554d56ed1b22e790f0dc77f78f339f07365e",
+  "diff_digest_sha256": "d280df9b38f4199d15515351b982e35768700681e07c2e602942e252c4f34613",
   "checks": [
     "verify-gate"
   ],
@@ -20,7 +20,7 @@
     {
       "path": "README.md",
       "status": "M",
-      "sha256": "28e91645d9d4beb585da86e91db85b44c48492d7807fbd27ad1c98563115ef4b"
+      "sha256": "a92b6079ed4f0432d1d9cd0e639ac1581a8f7e8ef3761855c11fbe1505d47a56"
     },
     {
       "path": "api/openapi/control-v1.yaml",
@@ -28,19 +28,14 @@
       "sha256": "eb5b86361b5651037870acbfa09dfe791f81d32fb77ad9db4a493bb27462512f"
     },
     {
-      "path": "cmd/chef-bridge/main.go",
-      "status": "M",
-      "sha256": "b5b2737610a7280203bb4647ecc2bc5910f4536b1e2eae59b833b2dddd3cd7ec"
-    },
-    {
       "path": "cmd/chef-cli/job_deps.go",
       "status": "M",
-      "sha256": "2ed3b45deeab05c6b58a5a49f304991dbdf6f79c3844034d4c8d5a2162539e47"
+      "sha256": "9943a38291216da76178f40340050af75b369106a97fd245a9368fa752e14f4b"
     },
     {
       "path": "cmd/chef-cli/main.go",
       "status": "M",
-      "sha256": "dde0d792a78ea3955d3e2033b10191966077d47da4ecf547e1b1903eacff32d7"
+      "sha256": "04b2b23abfee47db3ca85e4d5131cc97206baaa7bdaca8c21e2905e41adcd021"
     },
     {
       "path": "cmd/chef-cli/onboard_test.go",
@@ -48,43 +43,38 @@
       "sha256": "99af67e81ba10a0fc53235b73769aca6577f655df37da9692d3aac30dca86ba4"
     },
     {
-      "path": "configs/bridge-webhook.example.json",
-      "status": "A",
-      "sha256": "055e00296575d639e2fec6f7002ce34b1e32fb18e68cc50b058ad59f73ef2d47"
-    },
-    {
       "path": "docs/FIRST-WORKLOAD-QUICKSTART.md",
-      "status": "A",
-      "sha256": "f7901db9fcc1ebdb9d87b47559a3befd8111a001b671c491154b70b8d2f20203"
-    },
-    {
-      "path": "internal/bridge/direct/ingress_config.go",
-      "status": "A",
-      "sha256": "62f972054040d67c32e3e932118bcda6e258ab79e3d1043bb58d323b0212c431"
+      "status": "M",
+      "sha256": "4f3904ef914511818855bc820124ea8dd0f3b10225650fd35d34bbfd1d43a68f"
     },
     {
       "path": "internal/bridge/direct/ingress_config_test.go",
       "status": "A",
-      "sha256": "903f55d6809ac9f3ce02df3d16d63a4cccf20145e1ad18c02068de0eaa3692f2"
+      "sha256": "ea8418dfc1dcedbf6a55776647e29abe4d86019af54c0758960836b657e3fb2a"
     },
     {
-      "path": "internal/bridge/direct/ingress_server.go",
-      "status": "M",
-      "sha256": "d7d20e28caec2c1db40407bfa62b4a06febd2a7ba92acc73d73625fc38ace135"
+      "path": "internal/cli/onboard/defaults.go",
+      "status": "A",
+      "sha256": "14268f6d0210129799f389c7388a6f2b11fe7ec418ec83c0a43bce02e094d4a3"
+    },
+    {
+      "path": "internal/cli/onboard/defaults_test.go",
+      "status": "A",
+      "sha256": "b18623168ee1eef0fdb4b1335efbdb02c3408b5a18b58b473219e0d1b58a83da"
     },
     {
       "path": "internal/cli/onboard/github_ci.go",
       "status": "A",
-      "sha256": "27150a439e36f40dc96938a72a813cec60f303150656ba617225064cb2415aa8"
+      "sha256": "5c64c48aaab36df9ebe19dc705ef40aa772191a1c95c0c505b6a2014f54334da"
     },
     {
       "path": "internal/cli/onboard/onboard.go",
-      "status": "A",
-      "sha256": "78616063094f005a2bd90aa58a85e62e8b5c11d248b48d3244e8d53db4877b70"
+      "status": "M",
+      "sha256": "db19e58f688cb17287974b9ccc170021f63eb914a87018a6267a599c3d9688bf"
     },
     {
       "path": "internal/cli/onboard/onboard_test.go",
-      "status": "A",
+      "status": "M",
       "sha256": "6bd5896057437fd330aa44cab7651f060be83eb1663ad78db171e3c8208a531d"
     },
     {

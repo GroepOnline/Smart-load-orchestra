@@ -13,18 +13,18 @@ import (
 func TestParseServeWebhookOptionsFromConfig(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "bridge-webhook.json")
-	cfg := ServeWebhookConfig{
+	cfg := WebhookFileConfig{
 		SchemaVersion:     1,
 		Listen:            "127.0.0.1:0",
 		Path:              "/github/workflow_job",
-		Policy:            filepath.Join(dir, "canary-policy.json"),
+		PolicyPath:        filepath.Join(dir, "canary-policy.json"),
 		WebhookSecretFile: filepath.Join(dir, "webhook.secret"),
 		Endpoint:          "http://127.0.0.1:8080",
-		ReadTimeoutMs:     5000,
-		WriteTimeoutMs:    6000,
-		IdleTimeoutMs:     30000,
-		ControlTimeoutMs:  7000,
-		ShutdownTimeoutMs: 4000,
+		ReadTimeoutMS:     5000,
+		WriteTimeoutMS:    6000,
+		IdleTimeoutMS:     30000,
+		ControlTimeoutMS:  7000,
+		ShutdownTimeoutMS: 4000,
 	}
 	raw, err := json.Marshal(cfg)
 	if err != nil {

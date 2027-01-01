@@ -40,7 +40,7 @@ type bridgeWebhookFileConfig struct {
 	SchemaVersion     int    `json:"schema_version"`
 	Listen            string `json:"listen"`
 	Path              string `json:"path"`
-	Policy            string `json:"policy"`
+	PolicyPath        string `json:"policy_path"`
 	WebhookSecretFile string `json:"webhook_secret_file"`
 	Endpoint          string `json:"endpoint"`
 	ReadTimeoutMs     int64  `json:"read_timeout_ms"`
@@ -311,7 +311,7 @@ func writeBridgeArtifacts(bridgeCfgPath, policyPath, endpoint string, o githubCI
 		SchemaVersion:     1,
 		Listen:            strings.TrimSpace(o.listen),
 		Path:              strings.TrimSpace(o.webhookPath),
-		Policy:            policyPath,
+		PolicyPath:        policyPath,
 		WebhookSecretFile: strings.TrimSpace(o.webhookSecretFile),
 		Endpoint:          strings.TrimRight(endpoint, "/"),
 		ReadTimeoutMs:     o.readTimeout.Milliseconds(),

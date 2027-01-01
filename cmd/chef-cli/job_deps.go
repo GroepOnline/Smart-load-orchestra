@@ -12,7 +12,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/cli/jobgraph"
-	clionboard "github.com/GroepOnline/Smart-load-orchestra/internal/cli/onboard"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/cli/onboard"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
@@ -87,6 +87,7 @@ func jobCreateCmd(ctx context.Context, args []string, stdin io.Reader, stdout, s
 	idemKey := fs.String("idempotency-key", "", "Idempotency-Key header value (default: generated)")
 	expectedMode := fs.String("expected-dispatch-mode", "", "optional rollout-mode guard (shadow|canary|live)")
 	useDefaults := fs.Bool("use-defaults", false, "resolve missing pool/profile/source/tenant defaults from /v1/control/onboarding/status")
+	resolveDefaults := fs.Bool("resolve-defaults", false, "resolve omitted pool, profile, source, and tenant IDs from /v1/control/*")
 	dryRun := fs.Bool("dry-run", false, "validate without persisting the job")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
@@ -101,7 +102,7 @@ func jobCreateCmd(ctx context.Context, args []string, stdin io.Reader, stdout, s
 	if err != nil {
 		return err
 	}
-	flags := jobCreateFlags{
+	flags, err := resolveJobCreateDefaults(ctx, fs, ep, *file, *resolveDefaults, *useDefaults, jobCreateFlags{
 		tenantID:       *tenantID,
 		poolID:         *poolID,
 		sourceID:       *sourceID,
@@ -112,11 +113,9 @@ func jobCreateCmd(ctx context.Context, args []string, stdin io.Reader, stdout, s
 		estimatedUnits: *estimatedUnits,
 		budgetID:       *budgetID,
 		dependsOn:      *dependsOn,
-	}
-	if *useDefaults {
-		if err := applyOnboardingDefaults(ctx, ep, *file, &flags); err != nil {
-			return err
-		}
+	})
+	if err != nil {
+		return err
 	}
 	key, err := resolveIdempotencyKey("create", "", *dryRun, *idemKey, fs.Changed("idempotency-key"))
 	if err != nil {
@@ -135,29 +134,61 @@ func jobCreateCmd(ctx context.Context, args []string, stdin io.Reader, stdout, s
 	if err != nil {
 		return err
 	}
+	return submitJobCreateRequest(ctx, rawurl, payload, effectiveKey, generatedKey, *dryRun, stdout)
+}
+
+func resolveJobCreateDefaults(ctx context.Context, fs *pflag.FlagSet, ep, file string, resolveDefaults, useDefaults bool, flags jobCreateFlags) (jobCreateFlags, error) {
+	if resolveDefaults && file != "" {
+		return jobCreateFlags{}, fmt.Errorf("cannot combine --file with --resolve-defaults")
+	}
+	if useDefaults && resolveDefaults {
+		return jobCreateFlags{}, fmt.Errorf("cannot combine --use-defaults with --resolve-defaults")
+	}
+	if useDefaults {
+		if err := applyOnboardingDefaults(ctx, ep, file, &flags); err != nil {
+			return jobCreateFlags{}, err
+		}
+		return flags, nil
+	}
+	if !resolveDefaults {
+		return flags, nil
+	}
+	resolved, err := onboard.ResolveJobDefaults(ctx, controlReadFunc(ep), jobDefaultInputs(fs, flags))
+	if err != nil {
+		return jobCreateFlags{}, err
+	}
+	flags.tenantID = resolved.TenantID
+	flags.poolID = resolved.PoolID
+	flags.sourceID = resolved.SourceID
+	flags.profileID = resolved.ProfileID
+	flags.trustTier = resolved.TrustTier
+	return flags, nil
+}
+
+func submitJobCreateRequest(ctx context.Context, rawurl string, payload []byte, effectiveKey string, generatedKey, dryRun bool, stdout io.Writer) error {
 	hdr := make(http.Header)
 	hdr.Set("Content-Type", "application/json")
 	hdr.Set("Idempotency-Key", effectiveKey)
-	res, err := apiDo(ctx, http.MethodPost, rawurl, payload, hdr, *dryRun)
+	res, err := apiDo(ctx, http.MethodPost, rawurl, payload, hdr, dryRun)
 	if err != nil {
-		return withGeneratedKeyHint(err, effectiveKey, generatedKey, *dryRun)
+		return withGeneratedKeyHint(err, effectiveKey, generatedKey, dryRun)
 	}
 	body, err := readBody(res)
 	_ = res.Body.Close()
 	if err != nil {
-		return withGeneratedKeyHint(err, effectiveKey, generatedKey, *dryRun)
+		return withGeneratedKeyHint(err, effectiveKey, generatedKey, dryRun)
 	}
 	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
-		return withGeneratedKeyHint(responseError(http.MethodPost, "/v1/control/jobs", res, body), effectiveKey, generatedKey, *dryRun)
+		return withGeneratedKeyHint(responseError(http.MethodPost, "/v1/control/jobs", res, body), effectiveKey, generatedKey, dryRun)
 	}
-	return withCommittedWriteKeyHint(writeBody(stdout, body), effectiveKey, generatedKey, *dryRun)
+	return withCommittedWriteKeyHint(writeBody(stdout, body), effectiveKey, generatedKey, dryRun)
 }
 
 func applyOnboardingDefaults(ctx context.Context, endpoint, file string, f *jobCreateFlags) error {
 	if file != "" {
 		return errors.New("cannot combine --use-defaults with --file")
 	}
-	st, err := clionboard.FetchStatus(ctx, endpoint, apiDo)
+	st, err := onboard.FetchStatus(ctx, endpoint, apiDo)
 	if err != nil {
 		return err
 	}
@@ -174,7 +205,7 @@ func applyOnboardingDefaults(ctx context.Context, endpoint, file string, f *jobC
 		if st.DefaultSourceID != "" {
 			f.sourceID = st.DefaultSourceID
 		} else {
-			srcID, genErr := clionboard.GenerateSourceID()
+			srcID, genErr := onboard.GenerateSourceID()
 			if genErr != nil {
 				return genErr
 			}
@@ -306,6 +337,70 @@ func buildJobCreatePayload(fs *pflag.FlagSet, stdin io.Reader, filePath string, 
 		return nil, "", false, err
 	}
 	return encoded, effectiveKey, generatedKey, nil
+}
+
+func controlReadFunc(ep string) onboard.ReadFunc {
+	return func(ctx context.Context, path string) ([]byte, error) {
+		return apiDoRead(ctx, http.MethodGet, ep+path, path, nil, nil, false)
+	}
+}
+
+func jobDefaultInputs(fs *pflag.FlagSet, f jobCreateFlags) onboard.JobDefaultInputs {
+	return onboard.JobDefaultInputs{
+		TenantID:         f.tenantID,
+		PoolID:           f.poolID,
+		SourceID:         f.sourceID,
+		ProfileID:        f.profileID,
+		Priority:         f.priority,
+		TrustTier:        f.trustTier,
+		TrustTierChanged: fs.Changed("trust-tier"),
+		HandoffMode:      f.handoffMode,
+		EstimatedUnits:   f.estimatedUnits,
+		BudgetID:         f.budgetID,
+	}
+}
+
+func jobTemplateCmd(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	fs := pflag.NewFlagSet("job template", pflag.ContinueOnError)
+	fs.SetOutput(stderr)
+	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
+	tenantID := fs.String("tenant-id", "", "tenant identifier (default: resolved from /v1/control/whoami)")
+	poolID := fs.String("pool-id", "", "target pool id (default: resolved from /v1/control/pools)")
+	sourceID := fs.String("source-id", "", "source id (default: resolved from /v1/control/sources)")
+	profileID := fs.String("profile-id", "", "execution profile id (default: resolved from /v1/control/profiles)")
+	priority := fs.Int64("priority", 0, "job scheduling priority")
+	trustTier := fs.String("trust-tier", "standard", "job trust tier")
+	handoffMode := fs.String("handoff-mode", "jit_ephemeral", "handoff mode (jit_ephemeral|external-ci|http-burst|cd)")
+	estimatedUnits := fs.Int64("estimated-units", 1, "estimated execution units")
+	budgetID := fs.String("budget-id", "", "optional budget id (bud_...)")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, pflag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("job template takes no positional arguments, got %v", fs.Args())
+	}
+	ep, err := resolveEndpoint(*endpoint)
+	if err != nil {
+		return err
+	}
+	rendered, err := onboard.BuildJobTemplate(ctx, controlReadFunc(ep), jobDefaultInputs(fs, jobCreateFlags{
+		tenantID:       *tenantID,
+		poolID:         *poolID,
+		sourceID:       *sourceID,
+		profileID:      *profileID,
+		priority:       *priority,
+		trustTier:      *trustTier,
+		handoffMode:    *handoffMode,
+		estimatedUnits: *estimatedUnits,
+		budgetID:       *budgetID,
+	}))
+	if err != nil {
+		return err
+	}
+	return writeBody(stdout, rendered)
 }
 
 func fetchJobGraph(ctx context.Context, ep, jobID, direction string, depth int) (jobgraph.Graph, bool, error) {

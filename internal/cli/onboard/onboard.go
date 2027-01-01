@@ -1,5 +1,6 @@
 // Package onboard implements the `chef-cli onboard` wizard (`first-job` and
-// `github-ci`) and shared onboarding-status default resolution for `job create`.
+// `github-ci`), live control-plane default resolution, job template rendering,
+// and config-export ETag extraction for guided chef-cli onboarding.
 package onboard
 
 import (

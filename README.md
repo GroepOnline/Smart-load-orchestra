@@ -90,7 +90,9 @@ ready-to-run `chef-bridge` Class-C config:
 ```
 
 See [`docs/FIRST-WORKLOAD-QUICKSTART.md`](docs/FIRST-WORKLOAD-QUICKSTART.md) for the
-complete `--bootstrap-write` to live webhook ingress walkthrough.
+complete walkthrough covering `chef-cli onboard`, `job create --resolve-defaults` /
+`--use-defaults`, `job template`, `import-ci-runners --apply`, `chef-bridge init`,
+and `chef-bridge serve-webhook --config`.
 
 ## Verification — `make verify`
 
