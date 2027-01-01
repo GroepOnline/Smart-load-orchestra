@@ -346,10 +346,10 @@ func workflowSentinelWiringErrors(raw []byte) []string {
 
 	classifyCheckoutIdx, checkoutErrs := validateTrustedCheckout(classifySteps, "classify")
 	errors = append(errors, checkoutErrs...)
-	classifyIndex := -1
-	classifyCount := 0
+	classifyIndex, classifyCount := -1, 0
 	allowedPreSentinelSteps := map[string]bool{
 		"Checkout default branch": true,
+		"Detect preinstalled Go":  true,
 		"Set up Go":               true,
 		"Build slo-tool":          true,
 	}
@@ -649,7 +649,7 @@ func TestErrorToInsightWorkflowSentinelWiringRejectsDrift(t *testing.T) {
 		{
 			name: "classify pre-job requests issues permission",
 			mutate: func(value string) string {
-				return strings.Replace(value, "      actions: read\n    runs-on: ubuntu-24.04\n    timeout-minutes: 10", "      actions: read\n      issues: write\n    runs-on: ubuntu-24.04\n    timeout-minutes: 10", 1)
+				return strings.Replace(value, "      actions: read\n    runs-on: [\"self-hosted\", \"Linux\", \"ARM64\", \"slo-arm64\", \"lanes-arm64\"]\n    timeout-minutes: 10", "      actions: read\n      issues: write\n    runs-on: [\"self-hosted\", \"Linux\", \"ARM64\", \"slo-arm64\", \"lanes-arm64\"]\n    timeout-minutes: 10", 1)
 			},
 		},
 		{
