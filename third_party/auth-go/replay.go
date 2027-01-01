@@ -56,7 +56,7 @@ func (s *MemoryReplayStore) CheckAndRecord(_ context.Context, jti, thumbprint st
 		return ReplayUnavailable, ErrInvalidDPoPProof
 	}
 	if ttl <= 0 {
-		ttl = 61 * time.Second
+		ttl = 121 * time.Second
 	}
 	now := s.now()
 	key := thumbprint + "\x00" + jti
