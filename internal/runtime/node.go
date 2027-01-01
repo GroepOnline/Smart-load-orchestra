@@ -276,6 +276,7 @@ type AttemptJob struct {
 	Impact                domain.JobImpact          `json:"impact"`
 	ToolchainBindings     []domain.ToolchainBinding `json:"toolchain_bindings,omitempty"`
 	TriggerContext        *domain.TriggerContext    `json:"trigger_context,omitempty"`
+	Services              []domain.ServiceContainer `json:"services,omitempty"`
 }
 
 // Credentials mirrors the node Credentials schema returned by

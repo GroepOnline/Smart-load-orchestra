@@ -30,8 +30,9 @@ type ControlJobBody struct {
 	EstimatedUnits    int64             `json:"estimated_units"`
 	ResourcesOverride *domain.Resources `json:"resources_override,omitempty"`
 	BudgetID          *string           `json:"budget_id,omitempty"`
-	IdempotencyKey    string            `json:"idempotency_key"`
-	Impact            *domain.JobImpact `json:"impact,omitempty"`
+	IdempotencyKey    string                    `json:"idempotency_key"`
+	Impact            *domain.JobImpact         `json:"impact,omitempty"`
+	Services          []domain.ServiceContainer `json:"services,omitempty"`
 }
 
 // admissionReport is the machine-readable result of dispatch-admission.

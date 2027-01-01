@@ -3465,9 +3465,12 @@ type Job struct {
 	} `json:"retry_policy,omitempty"`
 	Revision      int              `json:"revision"`
 	SchemaVersion JobSchemaVersion `json:"schema_version"`
-	SourceId      *string          `json:"source_id,omitempty"`
-	State         JobState         `json:"state"`
-	TenantId      string           `json:"tenant_id"`
+
+	// Services Optional ephemeral OCI sidecar service containers attached to an isolated per-attempt bridge network.
+	Services *[]ServiceContainer `json:"services,omitempty"`
+	SourceId *string             `json:"source_id,omitempty"`
+	State    JobState            `json:"state"`
+	TenantId string              `json:"tenant_id"`
 
 	// TriggerContext Optional immutable trigger provenance metadata recorded when this job was admitted by an EventTrigger or Schedule.
 	TriggerContext *struct {
@@ -3662,7 +3665,10 @@ type JobAdmission struct {
 		MaxDelayMs              *int                                              `json:"max_delay_ms,omitempty"`
 		RetryableOutcomeClasses *[]JobAdmissionRetryPolicyRetryableOutcomeClasses `json:"retryable_outcome_classes,omitempty"`
 	} `json:"retry_policy,omitempty"`
-	SourceId *string `json:"source_id,omitempty"`
+
+	// Services Optional ephemeral OCI sidecar service containers attached to an isolated per-attempt bridge network.
+	Services *[]ServiceContainer `json:"services,omitempty"`
+	SourceId *string             `json:"source_id,omitempty"`
 
 	// State Optional redundant initial lifecycle input. Create accepts only queued or omission; all lifecycle transitions remain control-plane owned.
 	State     *JobAdmissionState `json:"state,omitempty"`
@@ -4289,6 +4295,42 @@ type SecretRefProvider string
 
 // SecretRefSchemaVersion defines model for SecretRef.SchemaVersion.
 type SecretRefSchemaVersion string
+
+// ServiceContainer Ephemeral OCI sidecar service container attached to an isolated per-attempt bridge network.
+type ServiceContainer struct {
+	// Env Literal environment variables passed to the sidecar container.
+	Env *map[string]string `json:"env,omitempty"`
+
+	// Image Digest-pinned OCI image reference verified via offline Sigstore attestation.
+	Image string `json:"image"`
+
+	// Name RFC 1123 lowercase DNS alias exposed to the primary container on the per-attempt bridge network.
+	Name string `json:"name"`
+
+	// Ports Container ports exposed on the per-attempt bridge network.
+	Ports *[]int32 `json:"ports,omitempty"`
+
+	// Readiness Optional readiness check configuration polled before starting the primary workload container.
+	Readiness *struct {
+		// IntervalMs Poll interval in milliseconds between readiness probes.
+		IntervalMs *int64 `json:"interval_ms,omitempty"`
+
+		// TcpPort Optional TCP port polled on the sidecar container address when no Docker healthcheck is configured.
+		TcpPort *int32 `json:"tcp_port,omitempty"`
+
+		// TimeoutSec Maximum seconds to wait for sidecar readiness before aborting the attempt.
+		TimeoutSec *int64 `json:"timeout_sec,omitempty"`
+	} `json:"readiness,omitempty"`
+
+	// Resources Optional per-sidecar CPU and memory resource caps.
+	Resources *struct {
+		// CpuMillis Maximum CPU allocation in millicores for this sidecar.
+		CpuMillis *int64 `json:"cpu_millis,omitempty"`
+
+		// MemoryBytes Maximum memory allocation in bytes for this sidecar.
+		MemoryBytes *int64 `json:"memory_bytes,omitempty"`
+	} `json:"resources,omitempty"`
+}
 
 // Source Inbound event or webhook source with trust tier and label mapping.
 type Source struct {

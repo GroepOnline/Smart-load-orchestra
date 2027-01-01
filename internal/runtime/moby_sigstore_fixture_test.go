@@ -31,6 +31,7 @@ import (
 	"github.com/digitorus/timestamp"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/image"
+	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/api/types/system"
 	"github.com/moby/moby/client"
 	"github.com/sigstore/sigstore-go/pkg/root"
@@ -46,16 +47,33 @@ type fakeMobyAPI struct {
 	infoErr      error
 	images       map[string]image.InspectResponse
 	imageList    []image.Summary
-	createdOpts  []client.ContainerCreateOptions
-	startedIDs   []string
-	killedIDs    []string
-	removedIDs   []string
-	stdoutData   string
-	stderrData   string
-	exitCode     int64
-	waitBlockCh  chan struct{}
-	waitErr      error
-	containerSeq int
+	createdOpts     []client.ContainerCreateOptions
+	startedIDs      []string
+	killedIDs       []string
+	removedIDs      []string
+	createdNets     []fakeCreatedNetwork
+	removedNetIDs   []string
+	networkList     []network.Summary
+	networkListErr  error
+	networkCreateEr error
+	networkRemoveEr map[string]error
+	createErrOnSeq  int
+	createErr       error
+	inspectHook     func(containerID string) (container.InspectResponse, error)
+	logsByContainer map[string]string
+	stdoutData      string
+	stderrData      string
+	exitCode        int64
+	waitBlockCh     chan struct{}
+	waitErr         error
+	containerSeq    int
+	networkSeq      int
+}
+
+type fakeCreatedNetwork struct {
+	name string
+	opts client.NetworkCreateOptions
+	id   string
 }
 
 func newHealthyRootlessFakeMoby() *fakeMobyAPI {
@@ -102,8 +120,27 @@ func (f *fakeMobyAPI) ContainerCreate(_ context.Context, opts client.ContainerCr
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.containerSeq++
+	if f.createErrOnSeq > 0 && f.containerSeq == f.createErrOnSeq {
+		return client.ContainerCreateResult{}, f.createErr
+	}
 	f.createdOpts = append(f.createdOpts, opts)
 	return client.ContainerCreateResult{ID: "ctr_" + string(rune('a'+f.containerSeq-1))}, nil
+}
+
+func (f *fakeMobyAPI) ContainerInspect(_ context.Context, containerID string, _ client.ContainerInspectOptions) (client.ContainerInspectResult, error) {
+	f.mu.Lock()
+	hook := f.inspectHook
+	f.mu.Unlock()
+	if hook != nil {
+		resp, err := hook(containerID)
+		return client.ContainerInspectResult{Container: resp}, err
+	}
+	return client.ContainerInspectResult{
+		Container: container.InspectResponse{
+			ID:    containerID,
+			State: &container.State{Status: container.StateRunning, Running: true},
+		},
+	}, nil
 }
 
 func (f *fakeMobyAPI) ContainerList(_ context.Context, _ client.ContainerListOptions) (client.ContainerListResult, error) {
@@ -154,10 +191,14 @@ func writeDockerLogFrame(buf *bytes.Buffer, streamType byte, data string) {
 	buf.WriteString(data)
 }
 
-func (f *fakeMobyAPI) ContainerLogs(_ context.Context, _ string, _ client.ContainerLogsOptions) (client.ContainerLogsResult, error) {
+func (f *fakeMobyAPI) ContainerLogs(_ context.Context, containerID string, _ client.ContainerLogsOptions) (client.ContainerLogsResult, error) {
 	f.mu.Lock()
 	outText := f.stdoutData
 	errText := f.stderrData
+	if msg, ok := f.logsByContainer[containerID]; ok {
+		outText = msg
+		errText = ""
+	}
 	f.mu.Unlock()
 	var buf bytes.Buffer
 	writeDockerLogFrame(&buf, 1, outText)
@@ -177,6 +218,37 @@ func (f *fakeMobyAPI) ContainerRemove(_ context.Context, containerID string, _ c
 	defer f.mu.Unlock()
 	f.removedIDs = append(f.removedIDs, containerID)
 	return client.ContainerRemoveResult{}, nil
+}
+
+func (f *fakeMobyAPI) NetworkCreate(_ context.Context, name string, opts client.NetworkCreateOptions) (client.NetworkCreateResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.networkCreateEr != nil {
+		return client.NetworkCreateResult{}, f.networkCreateEr
+	}
+	f.networkSeq++
+	id := fmt.Sprintf("net_%d", f.networkSeq)
+	f.createdNets = append(f.createdNets, fakeCreatedNetwork{name: name, opts: opts, id: id})
+	return client.NetworkCreateResult{ID: id}, nil
+}
+
+func (f *fakeMobyAPI) NetworkRemove(_ context.Context, networkID string, _ client.NetworkRemoveOptions) (client.NetworkRemoveResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err, ok := f.networkRemoveEr[networkID]; ok {
+		return client.NetworkRemoveResult{}, err
+	}
+	f.removedNetIDs = append(f.removedNetIDs, networkID)
+	return client.NetworkRemoveResult{}, nil
+}
+
+func (f *fakeMobyAPI) NetworkList(_ context.Context, _ client.NetworkListOptions) (client.NetworkListResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.networkListErr != nil {
+		return client.NetworkListResult{}, f.networkListErr
+	}
+	return client.NetworkListResult{Items: append([]network.Summary(nil), f.networkList...)}, nil
 }
 
 func (f *fakeMobyAPI) Close() error { return nil }

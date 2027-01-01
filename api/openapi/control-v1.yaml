@@ -7973,6 +7973,12 @@ components:
           type: integer
           minimum: 1
           maximum: 64
+        services:
+          description: Optional ephemeral OCI sidecar service containers attached to an isolated per-attempt bridge network.
+          type: array
+          maxItems: 8
+          items:
+            $ref: '#/components/schemas/ServiceContainer'
         trigger_context:
           type: object
           description: Optional immutable trigger provenance metadata recorded when this job was admitted by an EventTrigger or Schedule.
@@ -8566,6 +8572,12 @@ components:
             required:
               - job_id
             additionalProperties: false
+        services:
+          description: Optional ephemeral OCI sidecar service containers attached to an isolated per-attempt bridge network.
+          type: array
+          maxItems: 8
+          items:
+            $ref: '#/components/schemas/ServiceContainer'
         impact:
           type: object
           properties:
@@ -9958,6 +9970,82 @@ components:
         - endpoint
         - secret_refs
         - event_types
+      additionalProperties: false
+    ServiceContainer:
+      description: Ephemeral OCI sidecar service container attached to an isolated per-attempt bridge network.
+      type: object
+      properties:
+        name:
+          description: RFC 1123 lowercase DNS alias exposed to the primary container on the per-attempt bridge network.
+          type: string
+          minLength: 1
+          maxLength: 63
+          pattern: ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$
+        image:
+          description: Digest-pinned OCI image reference verified via offline Sigstore attestation.
+          type: string
+          minLength: 1
+          maxLength: 512
+          pattern: ^[^\s@]+@sha256:[0-9a-f]{64}$
+        env:
+          description: Literal environment variables passed to the sidecar container.
+          type: object
+          maxProperties: 64
+          additionalProperties:
+            type: string
+        ports:
+          description: Container ports exposed on the per-attempt bridge network.
+          type: array
+          maxItems: 16
+          uniqueItems: true
+          items:
+            type: integer
+            format: int32
+            minimum: 1
+            maximum: 65535
+        readiness:
+          description: Optional readiness check configuration polled before starting the primary workload container.
+          type: object
+          properties:
+            tcp_port:
+              description: Optional TCP port polled on the sidecar container address when no Docker healthcheck is configured.
+              type: integer
+              format: int32
+              minimum: 1
+              maximum: 65535
+            timeout_sec:
+              description: Maximum seconds to wait for sidecar readiness before aborting the attempt.
+              type: integer
+              format: int64
+              minimum: 1
+              maximum: 300
+            interval_ms:
+              description: Poll interval in milliseconds between readiness probes.
+              type: integer
+              format: int64
+              minimum: 50
+              maximum: 30000
+          additionalProperties: false
+        resources:
+          description: Optional per-sidecar CPU and memory resource caps.
+          type: object
+          properties:
+            cpu_millis:
+              description: Maximum CPU allocation in millicores for this sidecar.
+              type: integer
+              format: int64
+              minimum: 1
+              maximum: 16000
+            memory_bytes:
+              description: Maximum memory allocation in bytes for this sidecar.
+              type: integer
+              format: int64
+              minimum: 1
+              maximum: 34359738368
+          additionalProperties: false
+      required:
+        - name
+        - image
       additionalProperties: false
     RetryJobResourcesOverride:
       description: Optional resource overrides applied when retrying a terminal job. Partial updates merge with the source job's existing resources_override and must yield positive cpu_millis and memory_bytes.

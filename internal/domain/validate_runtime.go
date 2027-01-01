@@ -3,6 +3,8 @@ package domain
 import (
 	"fmt"
 	"strings"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain/sidecar"
 )
 
 func (j *Job) Validate() error {
@@ -33,10 +35,12 @@ func (j *Job) validateExecutionFields() error {
 	if err := checkPos(kind, "estimated_units", j.EstimatedUnits); err != nil {
 		return err
 	}
+	var primaryCPU, primaryMem int64
 	if j.ResourcesOverride != nil {
 		if err := checkResources(kind, "resources_override", *j.ResourcesOverride); err != nil {
 			return err
 		}
+		primaryCPU, primaryMem = j.ResourcesOverride.CPUMillis, j.ResourcesOverride.MemoryBytes
 	}
 	if err := checkNonEmpty(kind, "idempotency_key", j.IdempotencyKey); err != nil {
 		return err
@@ -46,6 +50,9 @@ func (j *Job) validateExecutionFields() error {
 	}
 	if err := j.TriggerContext.Validate(kind, "trigger_context"); err != nil {
 		return err
+	}
+	if err := sidecar.ValidateServiceContainers(j.Services, primaryCPU, primaryMem); err != nil {
+		return invalid(kind, "services", err.Error())
 	}
 	if !j.State.Valid() || j.State == JobAwaitingApproval {
 		return invalid(kind, "state", fmt.Sprintf("invalid value %q", j.State))
@@ -281,22 +288,10 @@ func validateTracePolicyMeta(kind EntityKind, role, digest string) error {
 	if role != "" && role != "active" && role != "canary" {
 		return invalid(kind, "policy_role", fmt.Sprintf("invalid value %q", role))
 	}
-	if digest != "" && !validTracePolicyDigest(digest) {
+	if digest != "" && !validSHA256Digest("sha256:"+digest) {
 		return invalid(kind, "policy_digest", "must be a 64-character lowercase hex SHA-256 digest")
 	}
 	return nil
-}
-
-func validTracePolicyDigest(v string) bool {
-	if len(v) != 64 {
-		return false
-	}
-	for _, r := range v {
-		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
-			return false
-		}
-	}
-	return true
 }
 
 func (b *Budget) Validate() error {

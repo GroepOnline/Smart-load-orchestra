@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/bridge/policy"
 	"math"
 	"strconv"
 	"strings"
@@ -13,6 +12,8 @@ import (
 	"go.yaml.in/yaml/v3"
 	"golang.org/x/mod/modfile"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/bridge/policy"
+	workflowservices "github.com/GroepOnline/Smart-load-orchestra/internal/bridge/workflow/services"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
@@ -28,13 +29,9 @@ var (
 	ErrRepositoryIdentityResolverMissing = errors.New("immutable repository identity resolver is missing")
 )
 
-// validateDirectWorkflowCommandBinding binds the selector command and all
-// portable run steps to the exact workflow file content at the admitted
-// immutable execution commit (the push head or verified pull_request merge
-// commit). It deliberately supports only the portable subset Smart can
-// execute exactly: pinned checkout materialization plus ordered, isolated
-// shell run steps. Unsupported workflow semantics fail closed instead of being
-// approximated.
+// ValidateDirectWorkflowCommandBinding binds the selector command and portable
+// run steps to the exact workflow file at the admitted commit, failing closed
+// on unsupported workflow semantics.
 func ValidateDirectWorkflowCommandBinding(ctx context.Context, resolver policy.CommitTreeResolver, event policy.DirectTriggerEvent, trigger *policy.DirectTrigger, workflow *WorkflowClassificationWorkflow) (*PortableWorkflowExecutionBinding, error) {
 	if resolver == nil {
 		return nil, policy.ErrTreeResolverMissing
@@ -95,6 +92,7 @@ type PortableWorkflowExecutionBinding struct {
 	ArtifactInputs          []domain.ArtifactInput
 	ArtifactDownloads       []PortableWorkflowArtifactDownload
 	MappedArtifactStepCount int64
+	Services                []domain.ServiceContainer
 }
 
 type PortableWorkflowSecondaryResolver func(owner, repo, headSHA string) (repositoryID int64, visibility, treeSHA string, err error)
@@ -135,6 +133,10 @@ func derivePortableWorkflowExecutionBindingWithSecondaryResolver(content []byte,
 	if err != nil {
 		return nil, err
 	}
+	services, err := workflowservices.ParseJobServices(root, jobID, portableWorkflowEnvMapping)
+	if err != nil {
+		return nil, err
+	}
 	derivation, err := portableWorkflowRunScripts(steps, command, inheritedEnv, fileResolver, secondaryResolver)
 	if err != nil {
 		return nil, err
@@ -152,6 +154,7 @@ func derivePortableWorkflowExecutionBindingWithSecondaryResolver(content []byte,
 		ArtifactInputs:          derivation.artifactInputs,
 		ArtifactDownloads:       derivation.artifactDownloads,
 		MappedArtifactStepCount: derivation.mappedArtifactSteps,
+		Services:                services,
 	}, nil
 }
 
@@ -226,11 +229,8 @@ func portableWorkflowJobTimeoutSeconds(job *yaml.Node, jobID string) (*int64, er
 		return nil, fmt.Errorf("workflow job %q timeout-minutes is not an exact integer", jobID)
 	}
 	minutes, err := strconv.ParseInt(timeout.Value, 10, 64)
-	if err != nil || minutes <= 0 {
-		return nil, fmt.Errorf("workflow job %q timeout-minutes is not a positive integer", jobID)
-	}
-	if minutes > math.MaxInt64/(60*int64(time.Second)) {
-		return nil, fmt.Errorf("workflow job %q timeout-minutes exceeds the supported exact duration range", jobID)
+	if err != nil || minutes <= 0 || minutes > math.MaxInt64/(60*int64(time.Second)) {
+		return nil, fmt.Errorf("workflow job %q timeout-minutes is invalid or out of supported range", jobID)
 	}
 	seconds := minutes * 60
 	return &seconds, nil

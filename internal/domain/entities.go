@@ -1,6 +1,13 @@
 package domain
 
-import "time"
+import (
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain/sidecar"
+)
+
+// ServiceContainer aliases sidecar.ServiceContainer for Job contracts.
+type ServiceContainer = sidecar.ServiceContainer
 
 // Envelope carries the five fields every schema-bound entity shares. Timestamps
 // are RFC 3339 UTC ("Z" suffix), revision renders as ETag "rev-<n>".
@@ -90,17 +97,14 @@ type ToolchainCapability struct {
 }
 
 // ToolchainComponentProbe is exact version-probe readback evidence for one
-// optional toolchain component. Components are environment capabilities only;
-// Smart never installs or emulates them.
+// optional toolchain component (environment capability only).
 type ToolchainComponentProbe struct {
 	Component   string `json:"component"`
 	ProbeOutput string `json:"probe_output"`
 }
 
 // ImpactToolchainRequirement is the exact portable setup-action input a
-// workflow job requires from its execution environment. It never asks Smart
-// to emulate or install the setup action; it only binds a declarative system
-// capability.
+// workflow job requires from its execution environment.
 type ImpactToolchainRequirement struct {
 	Toolchain   string   `json:"toolchain"`
 	VersionSpec string   `json:"version_spec"`
@@ -271,8 +275,9 @@ type Job struct {
 	MatrixGroupID   *string         `json:"matrix_group_id,omitempty"`
 	FailFast        *bool           `json:"fail_fast,omitempty"`
 	MaxParallel     *int64          `json:"max_parallel,omitempty"`
-	Impact          *JobImpact      `json:"impact,omitempty"`
-	TriggerContext  *TriggerContext `json:"trigger_context,omitempty"`
+	Impact          *JobImpact         `json:"impact,omitempty"`
+	TriggerContext  *TriggerContext    `json:"trigger_context,omitempty"`
+	Services        []ServiceContainer `json:"services,omitempty"`
 }
 
 // ImpactDependency is one pinned input in a workload dependency closure.

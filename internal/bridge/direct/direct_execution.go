@@ -9,6 +9,7 @@ import (
 	"io"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain/sidecar"
 	"github.com/GroepOnline/Smart-load-orchestra/pkg/httpclient"
 )
 
@@ -339,6 +340,9 @@ func executeDirectAdmissionSelector(execution directAdmissionExecution, route *b
 	report.IdempotencyKey = key
 	body := bridgecontrol.AdmissionJobBody(selector.Admission, key)
 	body.Impact = directJobImpact(event, trigger, selector.Admission, execution.classification, classifiedJob, classifiedWorkflow, executionBinding)
+	if len(executionBinding.Services) > 0 {
+		body.Services = sidecar.CloneServiceContainers(executionBinding.Services)
+	}
 	if len(executionBinding.ArtifactPaths) > 0 {
 		body.Impact.ArtifactPaths = append(body.Impact.ArtifactPaths, executionBinding.ArtifactPaths...)
 	}

@@ -3462,9 +3462,12 @@ type Job struct {
 	} `json:"retry_policy,omitempty"`
 	Revision      int              `json:"revision"`
 	SchemaVersion JobSchemaVersion `json:"schema_version"`
-	SourceId      *string          `json:"source_id,omitempty"`
-	State         JobState         `json:"state"`
-	TenantId      string           `json:"tenant_id"`
+
+	// Services Optional ephemeral OCI sidecar service containers attached to an isolated per-attempt bridge network.
+	Services *[]ServiceContainer `json:"services,omitempty"`
+	SourceId *string             `json:"source_id,omitempty"`
+	State    JobState            `json:"state"`
+	TenantId string              `json:"tenant_id"`
 
 	// TriggerContext Optional immutable trigger provenance metadata recorded when this job was admitted by an EventTrigger or Schedule.
 	TriggerContext *struct {
@@ -3659,7 +3662,10 @@ type JobAdmission struct {
 		MaxDelayMs              *int                                              `json:"max_delay_ms,omitempty"`
 		RetryableOutcomeClasses *[]JobAdmissionRetryPolicyRetryableOutcomeClasses `json:"retryable_outcome_classes,omitempty"`
 	} `json:"retry_policy,omitempty"`
-	SourceId *string `json:"source_id,omitempty"`
+
+	// Services Optional ephemeral OCI sidecar service containers attached to an isolated per-attempt bridge network.
+	Services *[]ServiceContainer `json:"services,omitempty"`
+	SourceId *string             `json:"source_id,omitempty"`
 
 	// State Optional redundant initial lifecycle input. Create accepts only queued or omission; all lifecycle transitions remain control-plane owned.
 	State     *JobAdmissionState `json:"state,omitempty"`
@@ -4286,6 +4292,42 @@ type SecretRefProvider string
 
 // SecretRefSchemaVersion defines model for SecretRef.SchemaVersion.
 type SecretRefSchemaVersion string
+
+// ServiceContainer Ephemeral OCI sidecar service container attached to an isolated per-attempt bridge network.
+type ServiceContainer struct {
+	// Env Literal environment variables passed to the sidecar container.
+	Env *map[string]string `json:"env,omitempty"`
+
+	// Image Digest-pinned OCI image reference verified via offline Sigstore attestation.
+	Image string `json:"image"`
+
+	// Name RFC 1123 lowercase DNS alias exposed to the primary container on the per-attempt bridge network.
+	Name string `json:"name"`
+
+	// Ports Container ports exposed on the per-attempt bridge network.
+	Ports *[]int32 `json:"ports,omitempty"`
+
+	// Readiness Optional readiness check configuration polled before starting the primary workload container.
+	Readiness *struct {
+		// IntervalMs Poll interval in milliseconds between readiness probes.
+		IntervalMs *int64 `json:"interval_ms,omitempty"`
+
+		// TcpPort Optional TCP port polled on the sidecar container address when no Docker healthcheck is configured.
+		TcpPort *int32 `json:"tcp_port,omitempty"`
+
+		// TimeoutSec Maximum seconds to wait for sidecar readiness before aborting the attempt.
+		TimeoutSec *int64 `json:"timeout_sec,omitempty"`
+	} `json:"readiness,omitempty"`
+
+	// Resources Optional per-sidecar CPU and memory resource caps.
+	Resources *struct {
+		// CpuMillis Maximum CPU allocation in millicores for this sidecar.
+		CpuMillis *int64 `json:"cpu_millis,omitempty"`
+
+		// MemoryBytes Maximum memory allocation in bytes for this sidecar.
+		MemoryBytes *int64 `json:"memory_bytes,omitempty"`
+	} `json:"resources,omitempty"`
+}
 
 // Source Inbound event or webhook source with trust tier and label mapping.
 type Source struct {
@@ -11741,73 +11783,4 @@ func NewImportConfigRequest(server string, params *ImportConfigParams, body Impo
 	}
 	bodyReader = bytes.NewReader(buf)
 	return NewImportConfigRequestWithBody(server, params, "application/json", bodyReader)
-}
-
-// NewImportConfigRequestWithBody constructs an http.Request for the ImportConfig method, with any body, and a specified content type
-func NewImportConfigRequestWithBody(server string, params *ImportConfigParams, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/config/import"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.DryRun != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "dry_run", *params.DryRun, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("If-Match", headerParam0)
-
-	}
-
-	return req, nil
 }
