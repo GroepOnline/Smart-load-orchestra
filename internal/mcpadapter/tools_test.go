@@ -37,12 +37,8 @@ func TestToolsDispatchAllDomains(t *testing.T) {
 			seen = append(seen, req)
 			hdr := http.Header{"ETag": []string{`"rev-4"`}}
 			switch {
-			case req.Path == "/v1/control/jobs/job_mid":
-				return APIResponse{StatusCode: http.StatusOK, Headers: hdr, Body: []byte(`{"id":"job_mid","tenant_id":"t1","state":"queued","depends_on":[{"job_id":"job_up","allow_failure":false}]}`)}, nil
-			case req.Path == "/v1/control/jobs/job_up":
-				return APIResponse{StatusCode: http.StatusOK, Headers: hdr, Body: []byte(`{"id":"job_up","tenant_id":"t1","state":"succeeded"}`)}, nil
-			case strings.HasPrefix(req.Path, "/v1/control/jobs?tenant_id=t1"):
-				return APIResponse{StatusCode: http.StatusOK, Headers: hdr, Body: []byte(`{"items":[{"id":"job_down","tenant_id":"t1","state":"queued","depends_on":[{"job_id":"job_mid","allow_failure":true}]}]}`)}, nil
+			case req.Path == "/v1/control/jobs/job_mid/graph":
+				return APIResponse{StatusCode: http.StatusOK, Headers: hdr, Body: []byte(`{"root_job_id":"job_mid","direction":"both","max_depth":4,"max_nodes":100,"include_terminal":true,"nodes":[{"id":"job_up","tenant_id":"t1","kind":"workload","state":"succeeded","depth":-1},{"id":"job_mid","tenant_id":"t1","kind":"workload","state":"queued","depth":0},{"id":"job_down","tenant_id":"t1","kind":"workload","state":"queued","depth":1}],"edges":[{"from_job_id":"job_up","to_job_id":"job_mid","allow_failure":false,"status":"satisfied"},{"from_job_id":"job_mid","to_job_id":"job_down","allow_failure":true,"status":"waiting"}],"truncated":false}`)}, nil
 			case req.Method == http.MethodDelete || strings.HasSuffix(req.Path, "/release"):
 				return APIResponse{StatusCode: http.StatusNoContent, Headers: make(http.Header)}, nil
 			default:
@@ -62,9 +58,11 @@ func TestToolsDispatchAllDomains(t *testing.T) {
 	}{
 		{"list_jobs", map[string]any{"state": "failed", "limit": 10}, PlaneControl, http.MethodGet, "/v1/control/jobs?limit=10&state=failed", "", ""},
 		{"get_job", map[string]any{"job_id": "job_1"}, PlaneControl, http.MethodGet, "/v1/control/jobs/job_1", "", ""},
+		{"get_job_graph", map[string]any{"job_id": "job_1", "direction": "upstream", "max_depth": 2}, PlaneControl, http.MethodGet, "/v1/control/jobs/job_1/graph?direction=upstream&max_depth=2", "", ""},
 		{"create_job", map[string]any{"body": map[string]any{"tenant_id": "t1"}, "idempotency_key": "k1", "dry_run": true, "expected_dispatch_mode": "live"}, PlaneControl, http.MethodPost, "/v1/control/jobs?dry_run=true&expected_dispatch_mode=live", "", "k1"},
 		{"cancel_job", map[string]any{"job_id": "job_1", "idempotency_key": "k2"}, PlaneControl, http.MethodPost, "/v1/control/jobs/job_1/cancel", "", "k2"},
 		{"retry_job", map[string]any{"job_id": "job_1", "body": map[string]any{"priority": 5}}, PlaneControl, http.MethodPost, "/v1/control/jobs/job_1/retry", "", ""},
+		{"retry_job_subgraph", map[string]any{"job_id": "job_1", "body": map[string]any{"priority": 5}, "idempotency_key": "k3", "expected_dispatch_mode": "live", "dry_run": true}, PlaneControl, http.MethodPost, "/v1/control/jobs/job_1/retry-subgraph?dry_run=true&expected_dispatch_mode=live", "", "k3"},
 		{"bulk_cancel_jobs", map[string]any{"body": map[string]any{"job_ids": []string{"job_1"}}}, PlaneControl, http.MethodPost, "/v1/control/jobs/bulk/cancel", "", ""},
 		{"bulk_retry_jobs", map[string]any{"body": map[string]any{"job_ids": []string{"job_1"}}}, PlaneControl, http.MethodPost, "/v1/control/jobs/bulk/retry", "", ""},
 		{"list_schedules", map[string]any{}, PlaneControl, http.MethodGet, "/v1/control/schedules", "", ""},

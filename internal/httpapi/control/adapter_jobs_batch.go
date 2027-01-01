@@ -10,6 +10,7 @@ import (
 type jobBatchControlService interface {
 	CreateJobBatch(ctx context.Context, opts controlsvc.MutateOptions, req controlsvc.JobBatchRequest) (controlsvc.JobBatchResult, error)
 	RetryJobSubgraph(ctx context.Context, opts controlsvc.MutateOptions, rootJobID string, overrides ...controlsvc.RetryJobOverrides) (controlsvc.RetrySubgraphResult, error)
+	GetJobGraph(ctx context.Context, jobID string, opts controlsvc.JobGraphOptions) (controlsvc.JobGraph, error)
 }
 
 var _ jobBatchControlService = (*controlsvc.Service)(nil)
@@ -67,4 +68,37 @@ func (a *JobBatchTransport) RetryJobSubgraph(ctx context.Context, request RetryJ
 		return nil, err
 	}
 	return RetryJobSubgraph201JSONResponse(body), nil
+}
+
+// GetJobGraph handles GET /v1/control/jobs/{id}/graph.
+func (a *JobBatchTransport) GetJobGraph(ctx context.Context, request GetJobGraphRequestObject) (GetJobGraphResponseObject, error) {
+	var opts controlsvc.JobGraphOptions
+	if request.Params.Direction != nil {
+		opts.Direction = controlsvc.JobGraphDirection(string(*request.Params.Direction))
+	}
+	if request.Params.MaxDepth != nil {
+		if *request.Params.MaxDepth < 1 {
+			return nil, transportBadRequest("max_depth must be >= 1")
+		}
+		opts.MaxDepth = *request.Params.MaxDepth
+	}
+	if request.Params.MaxNodes != nil {
+		if *request.Params.MaxNodes < 1 {
+			return nil, transportBadRequest("max_nodes must be >= 1")
+		}
+		opts.MaxNodes = *request.Params.MaxNodes
+	}
+	if request.Params.IncludeTerminal != nil {
+		includeTerminal := *request.Params.IncludeTerminal
+		opts.IncludeTerminal = &includeTerminal
+	}
+	graph, err := a.svc.GetJobGraph(ctx, request.Id, opts)
+	if err != nil {
+		return nil, err
+	}
+	body, err := convertJSON[controlsvc.JobGraph, JobGraph](graph)
+	if err != nil {
+		return nil, err
+	}
+	return GetJobGraph200JSONResponse(body), nil
 }
