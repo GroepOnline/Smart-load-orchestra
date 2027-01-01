@@ -1,6 +1,6 @@
 //go:build !windows && !linux && !darwin && !freebsd && !openbsd && !netbsd && !dragonfly
 
-package auth
+package credstore
 
 import (
 	"context"

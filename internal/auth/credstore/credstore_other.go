@@ -1,6 +1,6 @@
 //go:build !linux && !darwin && !windows
 
-package auth
+package credstore
 
 import "fmt"
 
