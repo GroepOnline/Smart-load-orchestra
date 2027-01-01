@@ -5,48 +5,37 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "ff806e598fceacfe4b4367ea13174c30c0972a3b",
-  "base_tree_sha": "992145ca9c87264f265dfdd579b87b252fb579a8",
-  "diff_digest_sha256": "b54e8b3ee9d609ebb2322cf5929833df59e4422ac2fe921f46e7e28e5e77fe21",
+  "base_sha": "54498167735107f8df0a5f5ad84a5ebca654215d",
+  "base_tree_sha": "f3bee96163ce756e28706ca92b9099d7327f9f21",
+  "diff_digest_sha256": "95ac9c3025cb3b2a713fb792c61b28e0180501711d58074072a91a255b414e7c",
   "checks": [
-    "domain-proof",
-    "go-build",
-    "go-vet",
-    "gofmt",
-    "govulncheck",
-    "secret-hygiene",
-    "verify-unit-pbt-cov"
+    "verify-gate"
   ],
   "changed_files": [
     {
-      "path": "internal/domain/cron.go",
-      "status": "M",
-      "sha256": "3055c57a7432b1b69a75201e4711bfb0ce6862a329372f8b677e70a37e55a748"
-    },
-    {
-      "path": "internal/domain/domain_hotpath_bench_test.go",
+      "path": "internal/redact/matcher.go",
       "status": "A",
-      "sha256": "9c30b568daa2a38daa154c1881b3ef2e4acf6cf12c562d43df036ede2063448c"
+      "sha256": "7f9ff60140db36cfd1c8a7ef03970fcc9789c2cbafb4e805966645f39d03af34"
     },
     {
-      "path": "internal/domain/domain_hotpath_test.go",
+      "path": "internal/redact/redact.go",
+      "status": "M",
+      "sha256": "e89a2754e887f2bece460fe84c7180480518574a482d2bb70bc907bea3a7f93b"
+    },
+    {
+      "path": "internal/redact/redact_bench_test.go",
       "status": "A",
-      "sha256": "81c64c43c44a15db1c4d58e13c52110a65e2da749994837054870a1c358ddce6"
+      "sha256": "902eddecd4318da47fba575bc7402aa1a763b7460ae7cd4efea18af09c6f096a"
     },
     {
-      "path": "internal/domain/impact.go",
-      "status": "M",
-      "sha256": "be293324001300de9f765b6ae48b7d894a70412d4c10a2ccb3e4bed236993c84"
+      "path": "internal/redact/redact_hotpath_test.go",
+      "status": "A",
+      "sha256": "26ab8169b34070d84e2c8cceb706ad0f2afe869366b963d042cfbdec46fe13cd"
     },
     {
-      "path": "internal/domain/kinds.go",
+      "path": "internal/redact/stream.go",
       "status": "M",
-      "sha256": "9c5a492ce1ba2eb040888ecb46d6f92998238d2550d4e8091581bf78e47325db"
-    },
-    {
-      "path": "internal/domain/ulid.go",
-      "status": "M",
-      "sha256": "d12b4eb16cb7259ec3660760bf516700107e3303f1c2fec84643d9d778846149"
+      "sha256": "d0123e18ccc95da6336218b1aa230112d717449f92e3cc10b59de85cc5732076"
     }
   ],
   "proof_artifacts": [
