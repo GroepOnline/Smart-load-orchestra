@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/cli/cluster"
 	pkgauth "github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 )
 
@@ -78,12 +79,13 @@ func cliOAuthTokenSource(tokenURL string) (pkgauth.TokenSource, error) {
 }
 
 func cliExecTokenSource(helper string) (pkgauth.TokenSource, error) {
+	ep, _ := cluster.ResolveControlEndpoint("", envControlEndpoint)
 	key := cliTokenCacheKey{
 		kind:     "exec",
 		helper:   helper,
 		resource: strings.TrimSpace(os.Getenv(pkgauth.EnvAuthResource)),
 		scope:    strings.TrimSpace(os.Getenv(pkgauth.EnvAuthScope)),
-		endpoint: strings.TrimSpace(os.Getenv(envControlEndpoint)),
+		endpoint: ep,
 	}
 	return getOrCreateCLITokenSource(key, func() (pkgauth.TokenSource, error) {
 		return auth.NewExecTokenSource(auth.ExecTokenSourceConfig{
@@ -207,6 +209,7 @@ func authCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 func authStatusCmd(ctx context.Context, args []string, _ io.Reader, stdout, stderr io.Writer) error {
 	fs := pflag.NewFlagSet("auth status", pflag.ContinueOnError)
 	fs.SetOutput(stderr)
+	contextFlag := fs.String("context", "", "named cluster context to inspect (env "+cluster.EnvContext+")")
 	issuerFlag := fs.String("issuer", "", "OAuth 2.1 issuer URL (env "+auth.EnvAuthIssuer+", default "+auth.DefaultAuthIssuer+")")
 	storeMode := fs.String("credential-store", "", "credential store backend: auto, keychain, or file (env "+auth.EnvAuthCredentialStore+")")
 	allowFileStore := fs.Bool("allow-file-store", false, "explicitly allow 0600 file fallback on headless hosts without an OS keychain")
@@ -222,7 +225,7 @@ func authStatusCmd(ctx context.Context, args []string, _ io.Reader, stdout, stde
 		return fmt.Errorf("auth status does not accept positional arguments: %v", fs.Args())
 	}
 
-	report := collectAuthStatus(ctx, resolveAuthIssuer(*issuerFlag), *storeMode, *credFile, *allowFileStore)
+	report := collectAuthStatus(ctx, cluster.ResolveAuthIssuer(*issuerFlag, *contextFlag), *storeMode, *credFile, *allowFileStore)
 	if *asJSON {
 		raw, err := json.MarshalIndent(report, "", "  ")
 		if err != nil {

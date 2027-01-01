@@ -39,6 +39,8 @@ func isolateAuthEnv(t *testing.T) {
 	t.Setenv(auth.EnvAuthIssuer, "")
 	t.Setenv(auth.EnvAuthCredentialStore, "")
 	t.Setenv(auth.EnvAuthCredentialFile, "")
+	t.Setenv("CHEF_CONFIG_FILE", filepath.Join(t.TempDir(), "contexts.json"))
+	t.Setenv("CHEF_CONTEXT", "")
 	resetCLITokenCache()
 	t.Cleanup(resetCLITokenCache)
 }

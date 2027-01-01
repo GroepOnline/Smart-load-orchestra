@@ -6,10 +6,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"strings"
 
 	"github.com/spf13/pflag"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/cli/cluster"
 )
 
 const (
@@ -22,36 +23,12 @@ type resolvedEndpoint struct {
 	controlFallback bool
 }
 
-// resolveTelemetryEndpoint returns the trimmed telemetry-plane base URL.
-// Precedence is strict: --endpoint flag first, CHEF_TELEMETRY_ENDPOINT second,
-// and CHEF_CONTROL_ENDPOINT third. controlFallback is true only when neither
-// --endpoint nor CHEF_TELEMETRY_ENDPOINT was provided and CHEF_CONTROL_ENDPOINT
-// was used.
 func resolveTelemetryEndpoint(flagValue string) (resolvedEndpoint, error) {
-	endpoint := flagValue
-	controlFallback := false
-	if endpoint == "" {
-		endpoint = os.Getenv(envTelemetryEndpoint)
-	}
-	if endpoint == "" {
-		endpoint = os.Getenv(envControlEndpoint)
-		controlFallback = endpoint != ""
-	}
-	if endpoint == "" {
-		return resolvedEndpoint{}, fmt.Errorf(
-			"no telemetry endpoint: pass --endpoint, set %s, or set %s",
-			envTelemetryEndpoint,
-			envControlEndpoint,
-		)
-	}
-	normalized, err := validateEndpointURL("telemetry", endpoint)
+	baseURL, controlFallback, err := cluster.ResolveTelemetryEndpoint(flagValue, envTelemetryEndpoint, envControlEndpoint)
 	if err != nil {
 		return resolvedEndpoint{}, err
 	}
-	return resolvedEndpoint{
-		baseURL:         normalized,
-		controlFallback: controlFallback,
-	}, nil
+	return resolvedEndpoint{baseURL: baseURL, controlFallback: controlFallback}, nil
 }
 
 // annotateTelemetry404 appends split-plane routing guidance when a telemetry
