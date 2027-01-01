@@ -110,6 +110,14 @@ func (*LinuxSandboxDriver) Supports(isolationClass string) bool {
 	return isolationClass == string(domain.AdapterLinuxSandbox)
 }
 
+// Cgroups returns the configured cgroup v2 manager, or nil when cgroups are not enabled.
+func (d *LinuxSandboxDriver) Cgroups() *CgroupV2Manager {
+	if d == nil {
+		return nil
+	}
+	return d.cgroups
+}
+
 // Probe verifies that the host kernel permits creating unprivileged user,
 // mount, PID, and IPC namespaces and (when configured) cgroup v2 leaves.
 func (d *LinuxSandboxDriver) Probe(ctx context.Context) error {

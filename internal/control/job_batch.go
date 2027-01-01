@@ -185,6 +185,9 @@ func (s *Service) prepareJobBatchItems(ctx context.Context, opts MutateOptions, 
 		if err := prepareJobCreateState(&job); err != nil {
 			return nil, err
 		}
+		if _, err := s.resolveEffectiveJobRetryPolicy(ctx, &job); err != nil {
+			return nil, err
+		}
 		if strings.TrimSpace(job.IdempotencyKey) == "" {
 			job.IdempotencyKey = batchItemIdempotencyKey(opts.IdempotencyKey, assignedID, item.Key)
 		}

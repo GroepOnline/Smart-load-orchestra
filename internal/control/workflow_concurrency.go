@@ -29,7 +29,7 @@ func workflowConcurrencyKey(repositoryID int64, group string) string {
 }
 
 func workflowConcurrencyNonterminal(state domain.JobState) bool {
-	return state == domain.JobQueued || state == domain.JobAwaitingApproval || state == domain.JobDispatching || state == domain.JobRunning || state == domain.JobReconciling
+	return state == domain.JobQueued || state == domain.JobAwaitingApproval || state == domain.JobDispatching || state == domain.JobRunning || state == domain.JobReconciling || state == domain.JobRetryWait
 }
 
 func collectWorkflowConcurrencyOccupantID(toLoad []string, seen map[string]struct{}, id string, admitted domain.Job) ([]string, error) {
