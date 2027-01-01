@@ -9,7 +9,20 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
+
+type recordingDrainPush struct {
+	signals []redisstore.NodePushSignal
+}
+
+func (p *recordingDrainPush) Publish(_ context.Context, _ string, payload string) error {
+	sig, err := redisstore.DecodeNodePushSignal(payload)
+	if err == nil {
+		p.signals = append(p.signals, sig)
+	}
+	return nil
+}
 
 func TestSystemDrainMetadataAndAuditEvents(t *testing.T) {
 	t.Parallel()
@@ -277,7 +290,7 @@ func TestApplySystemActionMetadataDrainClearsStaleAndPausePreservesDrain(t *test
 			DrainDeadlineAt:   new(existingDeadline),
 			DrainForce:        new(existingForce),
 		}
-		applySystemActionMetadata(&sys, domain.SystemDrain, normalizedSystemAction{}, now.Add(time.Minute))
+		applySystemActionMetadataForTransition(&sys, sys.Status, domain.SystemDrain, normalizedSystemAction{}, now.Add(time.Minute))
 		if sys.MaintenanceReason != nil {
 			t.Fatalf("MaintenanceReason=%q; want nil", *sys.MaintenanceReason)
 		}
@@ -296,7 +309,7 @@ func TestApplySystemActionMetadataDrainClearsStaleAndPausePreservesDrain(t *test
 			DrainDeadlineAt:   new(existingDeadline),
 			DrainForce:        new(true),
 		}
-		applySystemActionMetadata(&sys, domain.SystemDrain, normalizedSystemAction{force: new(false)}, now.Add(time.Minute))
+		applySystemActionMetadataForTransition(&sys, sys.Status, domain.SystemDrain, normalizedSystemAction{force: new(false)}, now.Add(time.Minute))
 		if sys.MaintenanceReason != nil {
 			t.Fatalf("MaintenanceReason=%q; want nil", *sys.MaintenanceReason)
 		}
@@ -315,7 +328,7 @@ func TestApplySystemActionMetadataDrainClearsStaleAndPausePreservesDrain(t *test
 			DrainDeadlineAt:   new(existingDeadline),
 			DrainForce:        new(existingForce),
 		}
-		applySystemActionMetadata(&sys, domain.SystemPause, normalizedSystemAction{reason: "paused for inspection"}, now.Add(time.Minute))
+		applySystemActionMetadataForTransition(&sys, sys.Status, domain.SystemPause, normalizedSystemAction{reason: "paused for inspection"}, now.Add(time.Minute))
 		if sys.MaintenanceReason == nil || *sys.MaintenanceReason != "paused for inspection" {
 			t.Fatalf("MaintenanceReason=%v; want 'paused for inspection'", sys.MaintenanceReason)
 		}
@@ -326,4 +339,84 @@ func TestApplySystemActionMetadataDrainClearsStaleAndPausePreservesDrain(t *test
 			t.Fatalf("DrainForce=%v; want preserved true", sys.DrainForce)
 		}
 	})
+}
+
+func TestSystemDrainEscalationPreservesReasonAndNotifiesRunner(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	h := newTestControlHarness(t)
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	_, sys, _, _, _ := seedBasicInfra(t, h)
+
+	push := &recordingDrainPush{}
+	h.svc.deps.Push = push
+
+	initialDeadline := int64(300)
+	forceFalse := false
+	if _, err := h.svc.DrainSystem(ctx, MutateOptions{IdempotencyKey: "drain-esc-1"}, sys.ID, SystemActionOptions{
+		Reason:          "planned kernel upgrade",
+		DeadlineSeconds: &initialDeadline,
+		Force:           &forceFalse,
+	}); err != nil {
+		t.Fatalf("initial DrainSystem: %v", err)
+	}
+
+	// Escalate while already draining: tighten deadline without re-specifying reason.
+	shorterDeadline := int64(30)
+	res2, err := h.svc.DrainSystem(ctx, MutateOptions{IdempotencyKey: "drain-esc-2"}, sys.ID, SystemActionOptions{
+		DeadlineSeconds: &shorterDeadline,
+	})
+	if err != nil || res2.State != string(domain.SystemDraining) {
+		t.Fatalf("tighten DrainSystem=%+v err=%v", res2, err)
+	}
+	mid, _, err := h.svc.GetSystem(ctx, sys.ID)
+	if err != nil {
+		t.Fatalf("GetSystem after tighten: %v", err)
+	}
+	if mid.MaintenanceReason == nil || *mid.MaintenanceReason != "planned kernel upgrade" {
+		t.Fatalf("MaintenanceReason=%v; want preserved 'planned kernel upgrade'", mid.MaintenanceReason)
+	}
+	wantTightened := mid.UpdatedAt.Add(30 * time.Second)
+	if mid.DrainDeadlineAt == nil || !mid.DrainDeadlineAt.Equal(wantTightened) {
+		t.Fatalf("DrainDeadlineAt=%v; want %v", mid.DrainDeadlineAt, wantTightened)
+	}
+	if mid.DrainForce == nil || *mid.DrainForce {
+		t.Fatalf("DrainForce=%v; want preserved false", mid.DrainForce)
+	}
+
+	// Escalate again to force=true without reason.
+	forceTrue := true
+	res3, err := h.svc.DrainSystem(ctx, MutateOptions{IdempotencyKey: "drain-esc-3"}, sys.ID, SystemActionOptions{
+		Force: &forceTrue,
+	})
+	if err != nil || res3.State != string(domain.SystemDraining) {
+		t.Fatalf("force DrainSystem=%+v err=%v", res3, err)
+	}
+	forced, _, err := h.svc.GetSystem(ctx, sys.ID)
+	if err != nil {
+		t.Fatalf("GetSystem after force: %v", err)
+	}
+	if forced.MaintenanceReason == nil || *forced.MaintenanceReason != "planned kernel upgrade" {
+		t.Fatalf("MaintenanceReason=%v; want preserved 'planned kernel upgrade'", forced.MaintenanceReason)
+	}
+	if forced.DrainForce == nil || !*forced.DrainForce {
+		t.Fatalf("DrainForce=%v; want true", forced.DrainForce)
+	}
+	if forced.DrainDeadlineAt == nil || !forced.DrainDeadlineAt.Equal(forced.UpdatedAt) {
+		t.Fatalf("DrainDeadlineAt=%v; want immediate %v", forced.DrainDeadlineAt, forced.UpdatedAt)
+	}
+
+	events := h.store.outboxEvents("system.drain")
+	if len(events) != 3 {
+		t.Fatalf("system.drain audit events=%d; want 3", len(events))
+	}
+	if len(push.signals) != 3 {
+		t.Fatalf("pushed drain frames=%d; want 3", len(push.signals))
+	}
+	if push.signals[2].DrainForce == nil || !*push.signals[2].DrainForce {
+		t.Fatalf("last pushed DrainForce=%v; want true", push.signals[2].DrainForce)
+	}
+	if push.signals[2].Reason != "planned kernel upgrade" {
+		t.Fatalf("last pushed Reason=%q; want 'planned kernel upgrade'", push.signals[2].Reason)
+	}
 }

@@ -1,0 +1,96 @@
+package redistest
+
+import "strconv"
+
+func mirrorReapDrainingSystemLeases(f *Server, keys, args []string) (any, *ReplyError) {
+	n := len(keys) - 4
+	if n < 0 || len(args) != n+2 {
+		return nil, ErrReply("ERR_BAD_INPUT")
+	}
+	now := atoi(args[0])
+	sysID := args[1]
+	base, ok := poolShapeBase(keys[1], ":leases")
+	if !ok || !validID(sysID) || keys[0] != base+":ctr" || keys[2] != base+":budget_actions" || keys[3] != base+":sys:"+sysID {
+		return nil, ErrReply("ERR_BAD_INPUT")
+	}
+	aids := args[2:]
+	for i, aid := range aids {
+		if !validID(aid) || keys[i+4] != base+":att:"+aid {
+			return nil, ErrReply("ERR_BAD_INPUT")
+		}
+	}
+	if f.Hash(keys[3])["status"] != "draining" {
+		return []any{}, nil
+	}
+	reaped := []any{}
+	for i, aid := range aids {
+		if reapOneDrainingLease(f, keys, keys[i+4], sysID, aid, now) {
+			reaped = append(reaped, aid)
+		}
+	}
+	return reaped, nil
+}
+
+func reapOneDrainingLease(f *Server, keys []string, attKey, sysID, aid string, now int64) bool {
+	if _, ok := f.ZSets[keys[1]][aid]; !ok {
+		return false
+	}
+	att := f.Hash(attKey)
+	if att["sys"] != sysID {
+		return false
+	}
+	oldState := att["state"]
+	switch oldState {
+	case "offered":
+		outcomeClass := "evicted"
+		if att["cancel_requested"] == "1" {
+			outcomeClass = "cancelled"
+		}
+		att["state"] = "cancelled"
+		att["completed_ms"] = strconv.FormatInt(now, 10)
+		att["outcome_reason"] = "drain_deadline_exceeded"
+		att["outcome_class"] = outcomeClass
+		att["measured_usage"] = "0"
+		att["drain_reaped"] = "1"
+		att["budget_action"] = "release"
+		att["revision"] = strconv.FormatInt(atoi(att["revision"])+1, 10)
+		delete(att, "lease_exp")
+		releaseDrainingCapacityReserved(f, keys[0], att, sysID)
+		f.ZSet(keys[2])[aid] = now
+		delete(f.ZSet(keys[1]), aid)
+		return true
+	case "claimed", "running":
+		ctr := f.Hash(keys[0])
+		fence := atoi(ctr["seq"]) + 1
+		ctr["seq"] = strconv.FormatInt(fence, 10)
+		att["state"] = "reconciling"
+		att["fence"] = strconv.FormatInt(fence, 10)
+		att["reconciled_ms"] = strconv.FormatInt(now, 10)
+		att["drain_reaped"] = "1"
+		delete(att, "lease_exp")
+		releaseDrainingCapacityReserved(f, keys[0], att, sysID)
+		if atoi(ctr["inflight"]) > 0 {
+			ctr["inflight"] = strconv.FormatInt(atoi(ctr["inflight"])-1, 10)
+		}
+		if att["budget_id"] != "" {
+			att["budget_action"] = "release"
+		}
+		f.ZSet(keys[2])[aid] = now
+		delete(f.ZSet(keys[1]), aid)
+		return true
+	default:
+		return false
+	}
+}
+
+func releaseDrainingCapacityReserved(f *Server, ctrKey string, att map[string]string, sysID string) {
+	if att["capacity_reserved"] != "1" {
+		return
+	}
+	ctr := f.Hash(ctrKey)
+	reservedField := "reserved:" + sysID
+	if atoi(ctr[reservedField]) > 0 {
+		ctr[reservedField] = strconv.FormatInt(atoi(ctr[reservedField])-1, 10)
+	}
+	delete(att, "capacity_reserved")
+}
