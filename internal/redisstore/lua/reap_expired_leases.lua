@@ -18,10 +18,13 @@
 -- KEYS[1]   = {pool:<pid>}:ctr          hash: seq, inflight
 -- KEYS[2]   = {pool:<pid>}:leases       zset: attempt_id -> lease_exp_ms
 -- KEYS[3]   = {pool:<pid>}:budget_actions durable release work
--- KEYS[3+i] = {pool:<pid>}:att:<aid_i>  hash for the attempt in ARGV[1+i]
+-- KEYS[3+i] = {pool:<pid>}:att:<aid_i>  hash for the attempt in ARGV[2+i]
+-- KEYS[3+n+k] = {pool:<pid>}:sys:<sid_k>:leases zset for holder sid_k in ARGV[2+n+k]
 -- ARGV[1]   = now_ms
--- ARGV[1+i] = aid_i                     candidate attempt id, i = 1..#KEYS-3
--- ARGV[#KEYS-2+j] = member_j            unaddressable lease member to drop
+-- ARGV[2]   = n                         number of candidate attempts
+-- ARGV[2+i] = aid_i                     candidate attempt id, i = 1..n
+-- ARGV[2+n+k] = sid_k                   declared holder system id, k = 1..#KEYS-3-n
+-- ARGV[#KEYS-1+j] = member_j            unaddressable lease member to drop
 -- Returns array of reaped attempt ids.
 
 local now_ms = tonumber(ARGV[1])
@@ -34,8 +37,12 @@ local function bad_id(id)
   return id == '' or string.find(id, '[{}]') ~= nil
 end
 
-local n = #KEYS - 3
-if n < 0 or #ARGV < n + 1 then
+local n = tonumber(ARGV[2])
+if not n or n < 0 or n % 1 ~= 0 or #KEYS < 3 + n then
+  return redis.error_reply('ERR_BAD_INPUT')
+end
+local m = #KEYS - 3 - n
+if #ARGV < 2 + n + m then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 local base = strip_suffix(KEYS[2], ':leases')
@@ -43,12 +50,20 @@ if not base or not base:match('^%{[^{}]+%}$') or (KEYS[1] ~= base .. ':ctr' or K
   return redis.error_reply('ERR_BAD_INPUT')
 end
 for i = 1, n do
-  local aid = ARGV[i + 1]
+  local aid = ARGV[i + 2]
   if bad_id(aid) or KEYS[i + 3] ~= base .. ':att:' .. aid then
     return redis.error_reply('ERR_BAD_INPUT')
   end
 end
-for j = n + 2, #ARGV do
+local sys_leases_idx = {}
+for k = 1, m do
+  local sid = ARGV[2 + n + k]
+  if bad_id(sid) or KEYS[3 + n + k] ~= base .. ':sys:' .. sid .. ':leases' then
+    return redis.error_reply('ERR_BAD_INPUT')
+  end
+  sys_leases_idx[sid] = 3 + n + k
+end
+for j = 3 + n + m, #ARGV do
   if not bad_id(ARGV[j]) then
     return redis.error_reply('ERR_BAD_INPUT')
   end
@@ -56,10 +71,11 @@ end
 
 local reaped = {}
 for i = 1, n do
-  local aid = ARGV[i + 1]
+  local aid = ARGV[i + 2]
   local lease_exp = tonumber(redis.call('ZSCORE', KEYS[2], aid))
   if lease_exp and lease_exp <= now_ms then
     local state = redis.call('HGET', KEYS[i + 3], 'state')
+    local holder = redis.call('HGET', KEYS[i + 3], 'sys')
     if state == 'offered' then
       redis.call('HSET', KEYS[i + 3],
         'state', 'cancelled',
@@ -70,7 +86,6 @@ for i = 1, n do
       redis.call('HINCRBY', KEYS[i + 3], 'revision', 1)
       redis.call('HDEL', KEYS[i + 3], 'lease_exp')
       if redis.call('HGET', KEYS[i + 3], 'capacity_reserved') == '1' then
-        local holder = redis.call('HGET', KEYS[i + 3], 'sys')
         if holder and holder ~= '' then
           local reserved_slots = tonumber(redis.call('HGET', KEYS[1], 'reserved:' .. holder)) or 0
           if reserved_slots > 0 then
@@ -105,9 +120,15 @@ for i = 1, n do
       redis.call('ZADD', KEYS[3], now_ms, aid)
     end
     redis.call('ZREM', KEYS[2], aid)
+    if holder and holder ~= '' then
+      local sys_idx = sys_leases_idx[holder]
+      if sys_idx then
+        redis.call('ZREM', KEYS[sys_idx], aid)
+      end
+    end
   end
 end
-for j = n + 2, #ARGV do
+for j = 3 + n + m, #ARGV do
   local lease_exp = tonumber(redis.call('ZSCORE', KEYS[2], ARGV[j]))
   if lease_exp and lease_exp <= now_ms then
     redis.call('ZREM', KEYS[2], ARGV[j])

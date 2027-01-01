@@ -44,7 +44,8 @@ type reconciliationService struct {
 }
 
 type drainReconciliationService struct {
-	svc *Service
+	svc                *Service
+	drainingIndexReady atomic.Bool
 }
 
 func (s *Service) initCollaborators() {
@@ -53,5 +54,5 @@ func (s *Service) initCollaborators() {
 	s.attemptLifecycleService = attemptLifecycleService{svc: s}
 	s.attemptQueryService = attemptQueryService{svc: s}
 	s.reconciliationService = reconciliationService{svc: s}
-	s.drainReconciliationService = drainReconciliationService{svc: s}
+	s.drainReconciliationService.svc = s
 }

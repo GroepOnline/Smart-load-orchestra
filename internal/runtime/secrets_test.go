@@ -404,17 +404,17 @@ func TestRequestedSecretRefsAndResolveErrors(t *testing.T) {
 
 func TestRuntimeSecretValidationAndHelpers(t *testing.T) {
 	t.Parallel()
-	for _, bad := range []string{"", ".", "..", secretLockFileName, "a/b", "a\\b"} {
+	for _, bad := range []string{"", ".", "..", secretLockFileName, "a/b", "a\\b", "a\x00b"} {
 		if err := validateSecretFileName(bad); err == nil {
 			t.Fatalf("expected invalid secret file name %q", bad)
 		}
 	}
-	for _, bad := range []string{"1BAD", "PATH", "CHEF_SECRET_DIR", "CHEF_SECRET_FILE_FOO"} {
+	for _, bad := range []string{"", "1BAD", "PATH", "CHEF_SECRET_DIR", "CHEF_SECRET_FILE_FOO"} {
 		if err := validateSecretEnvName(bad); err == nil {
 			t.Fatalf("expected invalid secret env name %q", bad)
 		}
 	}
-	if got := resolveSecretDelivery("", "FILE"); got != "file" {
+	if got := resolveSecretDelivery("", " FILE "); got != "file" {
 		t.Fatalf("expected fallback to default delivery 'file', got %q", got)
 	}
 	if got := resolveSecretDelivery("", ""); got != "env" {
