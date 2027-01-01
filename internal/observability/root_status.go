@@ -115,7 +115,7 @@ footer{margin-top:1.5rem;color:var(--muted);font-size:.82rem;display:flex;flex-w
 </section>
 <footer>
 <span>Public status overview — no credentials or tenant data exposed.</span>
-<span>JSON: <code>Accept: application/json</code></span>
+<span><a href="/app">Mobile App (/app)</a> · JSON: <code>Accept: application/json</code></span>
 </footer>
 </main>
 </body>

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="ChefGroep Smart Load Orchestra">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#1e293b"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#34d399"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <circle cx="256" cy="256" r="152" fill="none" stroke="url(#ring)" stroke-width="26"/>
+  <circle cx="256" cy="256" r="88" fill="none" stroke="#38bdf8" stroke-opacity="0.45" stroke-width="14"/>
+  <circle cx="256" cy="256" r="34" fill="#34d399"/>
+  <circle cx="256" cy="104" r="24" fill="#38bdf8"/>
+  <circle cx="388" cy="332" r="24" fill="#38bdf8"/>
+  <circle cx="124" cy="332" r="24" fill="#38bdf8"/>
+</svg>

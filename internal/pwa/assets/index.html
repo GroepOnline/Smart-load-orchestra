@@ -1,0 +1,375 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Orchestra">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f8fafc">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0b1120">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+<link rel="icon" type="image/svg+xml" href="/icons/icon.svg">
+<title>ChefGroep Smart Load Orchestra</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #f8fafc;
+  --card: #ffffff;
+  --fg: #0f172a;
+  --muted: #475569;
+  --border: #e2e8f0;
+  --ok-bg: #dcfce7;
+  --ok-fg: #166534;
+  --deg-bg: #fef3c7;
+  --deg-fg: #92400e;
+  --warn-bg: #fef2f2;
+  --warn-fg: #991b1b;
+  --warn-border: #fecaca;
+  --code: #f1f5f9;
+  --accent: #0369a1;
+  --accent-bg: #e0f2fe;
+  --header-h: 64px;
+  --nav-h: 64px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0b1120;
+    --card: #111827;
+    --fg: #f1f5f9;
+    --muted: #94a3b8;
+    --border: #1e293b;
+    --ok-bg: #052e16;
+    --ok-fg: #86efac;
+    --deg-bg: #451a03;
+    --deg-fg: #fcd34d;
+    --warn-bg: #450a0a;
+    --warn-fg: #fca5a5;
+    --warn-border: #7f1d1d;
+    --code: #1e293b;
+    --accent: #38bdf8;
+    --accent-bg: #0c4a6e;
+  }
+}
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, Segoe UI, Roboto, sans-serif;
+  line-height: 1.5;
+  -webkit-text-size-adjust: 100%;
+}
+a, button {
+  min-width: 44px;
+  min-height: 44px;
+  font: inherit;
+  touch-action: manipulation;
+}
+.app-header {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  background: var(--card);
+  border-bottom: 1px solid var(--border);
+  padding-top: calc(0.6rem + env(safe-area-inset-top));
+  padding-right: calc(1rem + env(safe-area-inset-right));
+  padding-bottom: 0.6rem;
+  padding-left: calc(1rem + env(safe-area-inset-left));
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  min-width: 0;
+}
+.brand img {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  flex-shrink: 0;
+}
+.brand-title {
+  font-size: 1rem;
+  font-weight: 700;
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.brand-sub {
+  font-size: 0.75rem;
+  color: var(--muted);
+  margin: 0;
+}
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 0.9rem;
+  border-radius: 0.65rem;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--fg);
+  font-weight: 600;
+  font-size: 0.88rem;
+  cursor: pointer;
+  text-decoration: none;
+}
+.btn-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+.btn:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+.app-main {
+  max-width: 720px;
+  margin: 0 auto;
+  padding-top: calc(var(--header-h) + 1rem + env(safe-area-inset-top));
+  padding-right: calc(1rem + env(safe-area-inset-right));
+  padding-bottom: calc(var(--nav-h) + 1.5rem + env(safe-area-inset-bottom));
+  padding-left: calc(1rem + env(safe-area-inset-left));
+}
+.offline-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+  padding: 0.85rem 1rem;
+  border-radius: 0.75rem;
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+  border: 1px solid var(--warn-border);
+  font-size: 0.9rem;
+}
+.offline-banner[hidden] { display: none; }
+.card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 0.85rem;
+  padding: 1.15rem 1.25rem;
+  margin-bottom: 1rem;
+}
+.card h2 {
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  margin: 0 0 0.85rem;
+}
+.status-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.6rem;
+}
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.3rem 0.75rem;
+  border-radius: 999px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  border: 1px solid var(--border);
+}
+.badge-ok { background: var(--ok-bg); color: var(--ok-fg); border-color: transparent; }
+.badge-degraded { background: var(--deg-bg); color: var(--deg-fg); border-color: transparent; }
+.badge-version { background: var(--bg); color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.dot { width: 0.5rem; height: 0.5rem; border-radius: 50%; background: currentColor; display: inline-block; }
+.muted { color: var(--muted); font-size: 0.88rem; margin: 0; }
+.meta-list {
+  display: grid;
+  gap: 0.55rem;
+  margin: 0.75rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+.meta-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-size: 0.88rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--border);
+}
+.planes-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0.75rem;
+}
+.plane-card {
+  border: 1px solid var(--border);
+  border-radius: 0.65rem;
+  padding: 0.85rem;
+  background: var(--bg);
+}
+.plane-name {
+  font-weight: 700;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.92rem;
+}
+.plane-desc {
+  color: var(--muted);
+  font-size: 0.84rem;
+  margin-top: 0.25rem;
+}
+.endpoints-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+.endpoint-item {
+  padding: 0.65rem 0.8rem;
+  border-radius: 0.55rem;
+  background: var(--code);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.86rem;
+  word-break: break-all;
+}
+.quick-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-top: 0.85rem;
+}
+.steps {
+  margin: 0;
+  padding-left: 1.25rem;
+  display: grid;
+  gap: 0.5rem;
+  font-size: 0.92rem;
+}
+.bottom-nav {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.25rem;
+  background: var(--card);
+  border-top: 1px solid var(--border);
+  padding-top: 0.35rem;
+  padding-right: calc(0.5rem + env(safe-area-inset-right));
+  padding-bottom: calc(0.35rem + env(safe-area-inset-bottom));
+  padding-left: calc(0.5rem + env(safe-area-inset-left));
+}
+.nav-item {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0.35rem 0.25rem;
+  border: 0;
+  border-radius: 0.6rem;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.nav-item.is-active {
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+</style>
+</head>
+<body>
+<header class="app-header">
+  <div class="brand">
+    <img src="/icons/icon.svg" alt="" width="32" height="32">
+    <div>
+      <h1 class="brand-title">Smart Load Orchestra</h1>
+      <p class="brand-sub">Mobile Operator Shell</p>
+    </div>
+  </div>
+  <button id="refresh-btn" class="btn" type="button" aria-label="Refresh cluster readiness">Refresh</button>
+</header>
+
+<main class="app-main">
+  <div id="offline-banner" class="offline-banner" role="status" aria-live="polite" hidden>
+    <span id="offline-message">You are offline. Showing last known readiness state.</span>
+    <button id="reconnect-btn" class="btn btn-primary" type="button">Reconnect</button>
+  </div>
+
+  <section class="card" data-tab-panel="overview" aria-labelledby="overview-heading">
+    <h2 id="overview-heading">Cluster Readiness</h2>
+    <div class="status-row">
+      <span id="status-badge" class="badge badge-degraded" role="status">
+        <span class="dot" aria-hidden="true"></span>
+        <span id="status-text">Readiness: checking…</span>
+      </span>
+      <span id="version-badge" class="badge badge-version" hidden></span>
+    </div>
+    <p id="last-updated" class="muted">Connecting to chef-server…</p>
+    <ul class="meta-list">
+      <li><span>Display mode</span><strong id="standalone-state">Checking…</strong></li>
+      <li><span>Offline shell</span><strong id="sw-state">Initializing…</strong></li>
+    </ul>
+    <div class="quick-links">
+      <a class="btn" href="/">Static Status (/)</a>
+      <a class="btn" href="/healthz">Liveness</a>
+      <a class="btn" href="/readyz">Readiness</a>
+    </div>
+  </section>
+
+  <section class="card" data-tab-panel="planes" aria-labelledby="planes-heading" hidden>
+    <h2 id="planes-heading">Active Planes</h2>
+    <div id="planes-list" class="planes-grid">
+      <p class="muted">Loading configured planes…</p>
+    </div>
+  </section>
+
+  <section class="card" data-tab-panel="endpoints" aria-labelledby="endpoints-heading" hidden>
+    <h2 id="endpoints-heading">Public Endpoints</h2>
+    <ul id="endpoints-list" class="endpoints-list">
+      <li class="endpoint-item muted">Loading endpoints…</li>
+    </ul>
+  </section>
+
+  <section class="card" data-tab-panel="install" aria-labelledby="install-heading" hidden>
+    <h2 id="install-heading">Install on iOS Safari</h2>
+    <ol class="steps">
+      <li>Open <code>/app</code> in Safari on iPhone or iPad.</li>
+      <li>Tap the Share button in the Safari toolbar.</li>
+      <li>Select <strong>Add to Home Screen</strong> and tap <strong>Add</strong>.</li>
+      <li>Launch <strong>Orchestra</strong> from the home screen for full-screen standalone mode.</li>
+    </ol>
+  </section>
+</main>
+
+<nav class="bottom-nav" aria-label="Primary navigation">
+  <button type="button" class="nav-item is-active" data-tab-target="overview" aria-current="page">Overview</button>
+  <button type="button" class="nav-item" data-tab-target="planes">Planes</button>
+  <button type="button" class="nav-item" data-tab-target="endpoints">Endpoints</button>
+  <button type="button" class="nav-item" data-tab-target="install">Install</button>
+</nav>
+
+<script src="/app/app.js" defer></script>
+</body>
+</html>
