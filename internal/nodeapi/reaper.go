@@ -23,8 +23,9 @@ type reaperEntityID struct {
 // malformed or failing entity cannot starve remaining pools or budgets.
 func (s *reconciliationService) ReapExpiredLeases(ctx context.Context) (int64, error) {
 	poolTotal, poolErr := s.svc.reapExpiredPoolLeases(ctx)
+	drainTotal, drainErr := s.svc.reapDrainingSystemLeases(ctx)
 	budgetTotal, budgetErr := s.svc.reapExpiredBudgetReservations(ctx)
-	return poolTotal + budgetTotal, errors.Join(poolErr, budgetErr)
+	return poolTotal + drainTotal + budgetTotal, errors.Join(poolErr, drainErr, budgetErr)
 }
 
 func (s *reconciliationService) reapExpiredPoolLeases(ctx context.Context) (int64, error) {

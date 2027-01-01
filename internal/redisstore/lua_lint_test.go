@@ -15,7 +15,7 @@ import (
 func TestLuaSourceInvariants(t *testing.T) {
 	needsClock := map[string]bool{
 		"claim_attempt": true, "renew_lease": true, "complete_attempt": true,
-		"reap_expired_leases": true, "budget_reserve": true,
+		"reap_expired_leases": true, "reap_draining_system_leases": true, "budget_reserve": true,
 		"reap_expired_reservations": true,
 	}
 	for _, s := range Scripts {
@@ -112,6 +112,7 @@ func TestLuaRequiredErrorReplies(t *testing.T) {
 		"request_attempt_cancellation": {"ERR_ATTEMPT_CONFLICT", "ERR_ATTEMPT_STATE"},
 		"append_attempt_logs":          {"ERR_NO_ATTEMPT", "ERR_NO_LEASE", "ERR_FENCE_MISMATCH", "ERR_NOT_HOLDER", "ERR_ATTEMPT_STATE", "ERR_LOG_LIMIT"},
 		"reap_expired_leases":          {"reconciling"},
+		"reap_draining_system_leases":  {"reconciling", "draining", "drain_reaped"},
 		"budget_reserve":               {"ERR_BAD_EST", "ERR_DUP_RESERVATION", "ERR_BUDGET_EXCEEDED"},
 		"budget_extend_reservation":    {"ERR_NO_RESERVATION"},
 		"budget_protect_reservation":   {"ERR_NO_RESERVATION"},
@@ -130,8 +131,8 @@ func TestLuaRequiredErrorReplies(t *testing.T) {
 }
 
 func TestScriptRegistry(t *testing.T) {
-	if len(Scripts) != 24 {
-		t.Fatalf("len(Scripts)=%d, want 24", len(Scripts))
+	if len(Scripts) != 25 {
+		t.Fatalf("len(Scripts)=%d, want 25", len(Scripts))
 	}
 	for _, s := range Scripts {
 		if ScriptBySHA(s.SHA) != s {

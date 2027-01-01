@@ -22,6 +22,7 @@ var coreScriptImpls = map[string]scriptImpl{
 	"pool_system_outcome_cas":          mirrorPoolSystemOutcomeCAS,
 	"append_attempt_logs":              mirrorAppendAttemptLogs,
 	"reap_expired_leases":              mirrorReapLeases,
+	"reap_draining_system_leases":      mirrorReapDrainingSystemLeases,
 	"budget_reserve":                   mirrorReserve,
 	"budget_extend_reservation":        mirrorExtendReservation,
 	"budget_protect_reservation":       mirrorProtectReservation,

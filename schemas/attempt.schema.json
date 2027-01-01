@@ -121,6 +121,7 @@
         "failed",
         "skipped",
         "cancelled",
+        "evicted",
         "superseded",
         "timed_out",
         "infra_error",

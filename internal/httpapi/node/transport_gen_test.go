@@ -805,6 +805,9 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !AttemptOutcomeClassCancelled.Valid() {
 		t.Errorf("AttemptOutcomeClassCancelled should be valid")
 	}
+	if !AttemptOutcomeClassEvicted.Valid() {
+		t.Errorf("AttemptOutcomeClassEvicted should be valid")
+	}
 	if !AttemptOutcomeClassFailed.Valid() {
 		t.Errorf("AttemptOutcomeClassFailed should be valid")
 	}
@@ -1041,6 +1044,9 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if !CompletionOutcomeClassCancelled.Valid() {
 		t.Errorf("CompletionOutcomeClassCancelled should be valid")
+	}
+	if !CompletionOutcomeClassEvicted.Valid() {
+		t.Errorf("CompletionOutcomeClassEvicted should be valid")
 	}
 	if !CompletionOutcomeClassFailed.Valid() {
 		t.Errorf("CompletionOutcomeClassFailed should be valid")

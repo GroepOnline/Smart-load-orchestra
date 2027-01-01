@@ -43,10 +43,15 @@ type reconciliationService struct {
 	budgetAction budgetActionCursorState
 }
 
+type drainReconciliationService struct {
+	svc *Service
+}
+
 func (s *Service) initCollaborators() {
 	s.enrollmentService = enrollmentService{svc: s}
 	s.credentialService = credentialService{svc: s}
 	s.attemptLifecycleService = attemptLifecycleService{svc: s}
 	s.attemptQueryService = attemptQueryService{svc: s}
 	s.reconciliationService = reconciliationService{svc: s}
+	s.drainReconciliationService = drainReconciliationService{svc: s}
 }
