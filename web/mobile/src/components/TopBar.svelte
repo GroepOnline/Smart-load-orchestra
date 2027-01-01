@@ -9,6 +9,9 @@
   let { store }: Props = $props();
 
   let statusText = $derived.by(() => {
+    if (store.authBusy) {
+      return "Signing in…";
+    }
     switch (store.streamMode) {
       case "sse":
         return "Live · SSE";
@@ -17,7 +20,7 @@
       case "reconnecting":
         return "Reconnecting…";
       default:
-        return store.hasToken ? "Offline · Cached" : "Token Required";
+        return store.hasToken ? "Offline · Cached" : "Sign in required";
     }
   });
 
@@ -37,7 +40,7 @@
       <button
         type="button"
         class="icon-btn"
-        aria-label="Operator token settings"
+        aria-label="Account and sign-in"
         onclick={() => (store.sheet = { kind: "auth" })}
       >
         <Icon name="key" size={20} />

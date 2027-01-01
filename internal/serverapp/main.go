@@ -40,6 +40,7 @@ func run(ctx context.Context, args []string) (runErr error) {
 	schemaDirFlag := flags.String("schema-dir", "", "domain schema directory (env CHEF_SCHEMA_DIR)")
 	level := flags.String("log-level", "", "log level: debug, info, warn or error (env CHEF_LOG_LEVEL)")
 	mobileUIFlag := flags.Bool("mobile-ui", false, "enable embedded mobile PWA at /app (env CHEF_MOBILE_UI_ENABLED)")
+	mobileUIClientIDFlag := flags.String("mobile-ui-client-id", "", "OAuth 2.1 public client_id for the mobile PWA (env CHEF_MOBILE_UI_CLIENT_ID)")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -126,7 +127,17 @@ func run(ctx context.Context, args []string) (runErr error) {
 		pprofLn:      listeners.pprof,
 		metricsLn:    listeners.metrics,
 		mobileUI:     mobileUI,
+		mobileUIAuth: mobileUIAuthConfig(*mobileUIClientIDFlag, controlCfg),
 	})
+}
+
+func mobileUIAuthConfig(clientIDFlag string, controlCfg controlPlaneFile) mobileui.AuthConfig {
+	return mobileui.AuthConfig{
+		Issuer:   os.Getenv("CHEF_BOOTSTRAP_OIDC_ISSUER"),
+		ClientID: mobileui.ResolveClientID(clientIDFlag),
+		Resource: controlCfg.Auth.Audience,
+		Scopes:   mobileui.ScopesFromPolicy(controlCfg.Scopes),
+	}
 }
 
 func defaultedBootstrapConfigDir(flagValue string) string {

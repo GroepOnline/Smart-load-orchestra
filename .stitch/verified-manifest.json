@@ -5,244 +5,115 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "ee7d20f8e175f3b570803cc496667c609502edf3",
-  "base_tree_sha": "fddfe1d411402fc873ce77db2cda8a5ef64e033e",
-  "diff_digest_sha256": "6028bc9d60b01fa3c7e71c05e32b6ab824d59dd4ad278e1173561d700175fd0e",
+  "base_sha": "39f63e2ad495ea88fd7b2844b636f5bf563b3b38",
+  "base_tree_sha": "af5cc6326f4d5e62bcb2503e03930b9cad3d664b",
+  "diff_digest_sha256": "5d393dfbee0e39e1f9f0adcbc5f11db22cbba2de12bf390b533e97f2d5ce2302",
   "checks": [
     "verify-gate"
   ],
   "changed_files": [
     {
-      "path": ".gitleaks.toml",
-      "status": "M",
-      "sha256": "af1964b8e485adc58ce2246511f5e7ae45ec52755021a01f1820670ec48abaac"
-    },
-    {
-      "path": "README.md",
-      "status": "M",
-      "sha256": "a92b6079ed4f0432d1d9cd0e639ac1581a8f7e8ef3761855c11fbe1505d47a56"
-    },
-    {
-      "path": "api/openapi/control-v1.yaml",
-      "status": "M",
-      "sha256": "b0deff85e9ac2b339333a5214beaa155fbc4dac35d9e91d905c554de25152dbc"
-    },
-    {
-      "path": "docs/FIRST-WORKLOAD-QUICKSTART.md",
-      "status": "M",
-      "sha256": "4f3904ef914511818855bc820124ea8dd0f3b10225650fd35d34bbfd1d43a68f"
-    },
-    {
-      "path": "internal/bridge/direct/ingress_config_test.go",
+      "path": "internal/mobileui/auth_config.go",
       "status": "A",
-      "sha256": "ea8418dfc1dcedbf6a55776647e29abe4d86019af54c0758960836b657e3fb2a"
+      "sha256": "e0830ec988b29da928381b2279e8349b69d5994137483e972e588ae3725b3ffc"
     },
     {
-      "path": "internal/cli/onboard/defaults.go",
+      "path": "internal/mobileui/dist/assets/index-B_h_PQiu.css",
       "status": "A",
-      "sha256": "14268f6d0210129799f389c7388a6f2b11fe7ec418ec83c0a43bce02e094d4a3"
+      "sha256": "2b69c927dcd3bbff574aa1ee8f2ede43e5d1da6d9b5b409c566d0c28983f0ea3"
     },
     {
-      "path": "internal/cli/onboard/defaults_test.go",
-      "status": "A",
-      "sha256": "b18623168ee1eef0fdb4b1335efbdb02c3408b5a18b58b473219e0d1b58a83da"
-    },
-    {
-      "path": "internal/cli/onboard/github_ci.go",
-      "status": "A",
-      "sha256": "5c64c48aaab36df9ebe19dc705ef40aa772191a1c95c0c505b6a2014f54334da"
-    },
-    {
-      "path": "internal/cli/onboard/onboard.go",
-      "status": "M",
-      "sha256": "db19e58f688cb17287974b9ccc170021f63eb914a87018a6267a599c3d9688bf"
-    },
-    {
-      "path": "internal/cli/onboard/onboard_test.go",
-      "status": "M",
-      "sha256": "6bd5896057437fd330aa44cab7651f060be83eb1663ad78db171e3c8208a531d"
-    },
-    {
-      "path": "internal/cliapp/job_deps.go",
-      "status": "M",
-      "sha256": "148a6d7e48e4a6c29b586a3fef1844fd9000d7a91e23e4fd49e4a420519351e0"
-    },
-    {
-      "path": "internal/cliapp/main.go",
-      "status": "M",
-      "sha256": "724f962d252b15a236cba4db97f7ad54002bdbd88c85fea8b3a8ccaf94d4cdcb"
-    },
-    {
-      "path": "internal/cliapp/onboard_test.go",
-      "status": "A",
-      "sha256": "b47ce9c52e4a300c3d52e2d73c34054de3793b0c044bbb542e8a57468f5fc4eb"
-    },
-    {
-      "path": "internal/control/centralconfig/bundle.go",
-      "status": "A",
-      "sha256": "f3f03afee86ae73c70177fe1c2efec0f7cdab0bbe56b9c99763759a34cda306f"
-    },
-    {
-      "path": "internal/control/centralconfig/bundle_test.go",
-      "status": "A",
-      "sha256": "7ef17f208c8829a1f9241731df7b59209c2a41b5ea5c258f8c377e9432b2a329"
-    },
-    {
-      "path": "internal/control/centralconfig/validators.go",
-      "status": "A",
-      "sha256": "a3aef5ad900b4c98b8217df8454decccd7e5fdf36f871f719fc8874c7dbf1cdd"
-    },
-    {
-      "path": "internal/control/config.go",
-      "status": "M",
-      "sha256": "facd70914d1da96d1eac59f3b29e57be97a03a2910318d2a389c9527564ac63a"
-    },
-    {
-      "path": "internal/control/config_bundle.go",
-      "status": "M",
-      "sha256": "bd02c602f0b6e6cf3bd012a401fef6b47c28791ed45b0fd167a9caa02df66904"
-    },
-    {
-      "path": "internal/control/config_validators.go",
+      "path": "internal/mobileui/dist/assets/index-BnFht9Ou.js",
       "status": "D",
       "sha256": ""
     },
     {
-      "path": "internal/control/control_ordering_regression_test.go",
-      "status": "M",
-      "sha256": "ef093369fd3d596f77cca665bee708e6afa11f9c4a74030ddf2cdb17a1d21e5c"
-    },
-    {
-      "path": "internal/control/onboarding/helpers.go",
-      "status": "A",
-      "sha256": "2f3640dc1a47c5659531ea45f181be02e9bceaa9337387986df65bcbb290b50c"
-    },
-    {
-      "path": "internal/control/onboarding/onboarding.go",
-      "status": "A",
-      "sha256": "44bcf493f4acc232d0b1ed3dce32b4483b89ebc5926262ba3c9a51186b0998f2"
-    },
-    {
-      "path": "internal/control/onboarding/onboarding_test.go",
-      "status": "A",
-      "sha256": "6c87ae6558b8c68dcba0baa21cc5487f7e94a79408a95135c544bf02f820322f"
-    },
-    {
-      "path": "internal/control/onboarding_test.go",
-      "status": "A",
-      "sha256": "a69099489b336c8ee6e64ea99f2ddf593cb871a8bebbd9fd3c1907d4e03cc000"
-    },
-    {
-      "path": "internal/control/pool_indexes.go",
-      "status": "M",
-      "sha256": "79aeab5663ce6df2cf8c857152c4efc778299a5930e04776eeeb3c6c4f0be776"
-    },
-    {
-      "path": "internal/control/tenant_quota_indexes.go",
-      "status": "M",
-      "sha256": "de2f4446857c91ca547317735bfefb4499035b088bf46cb19528705a88e1373a"
-    },
-    {
-      "path": "internal/httpapi/control/adapter_custom.go",
-      "status": "M",
-      "sha256": "539b92576dcedecbae56a07a0b16a10bc2144d3a25ed7861b708327486715709"
-    },
-    {
-      "path": "internal/httpapi/control/adapter_custom_test.go",
-      "status": "M",
-      "sha256": "3a8e37f94390f3b6c078edb729d712b77a5702e69e326ced40bc13b884e5fde9"
-    },
-    {
-      "path": "internal/httpapi/control/adapter_shared.go",
+      "path": "internal/mobileui/dist/assets/index-BynsSDGO.css",
       "status": "D",
       "sha256": ""
     },
     {
-      "path": "internal/httpapi/control/convert.go",
-      "status": "M",
-      "sha256": "f915c9bdb5816d2f6e5860139590286a90d240fa4940f38bbe67ed71fc1b0270"
-    },
-    {
-      "path": "internal/httpapi/control/onboarding_test.go",
+      "path": "internal/mobileui/dist/assets/index-D5kPr8UU.js",
       "status": "A",
-      "sha256": "8da98ed1dde60871e70ca0ef70dbf6ea03e5484e8f66e4a956049d8d4a441ede"
+      "sha256": "d25b74bed2fe9dfc5386f93f9ecadc069f46d0e48741f51b012162dcbd8be433"
     },
     {
-      "path": "internal/httpapi/control/server.gen.go",
+      "path": "internal/mobileui/dist/index.html",
       "status": "M",
-      "sha256": "92e9ee593e1aab65bbc102b45b1e7fcfa3b19aec62fe6ad102749b7e9369050f"
+      "sha256": "1ae0bc532a0d66b3fd7a82341e714d1ae5d25ac5f5ded2b2ef8c0268ff88b466"
     },
     {
-      "path": "internal/httpapi/control/server.go",
+      "path": "internal/mobileui/dist/sw.js",
       "status": "M",
-      "sha256": "f7013ce279609471640dec185538ad17d7f278f88b4c0eb5a01d1093b7bd1357"
+      "sha256": "816276e22776fc79c5c1443eb6ab3412c0d4f8e455706a8d934d48f61c5e7786"
     },
     {
-      "path": "internal/httpapi/control/transport_gen_test.go",
+      "path": "internal/mobileui/handler.go",
       "status": "M",
-      "sha256": "63f8894ea9b03726cd5b812f5c9396fef1155f0656150a128680e76fa1e13e63"
+      "sha256": "89822cf994325620506813caaf394ccc3b34d58b346a086a8d17a4ff446d5c50"
     },
     {
-      "path": "packages/orchestra-sdk/contract-lock.json",
+      "path": "internal/mobileui/handler_test.go",
       "status": "M",
-      "sha256": "c036572b82b2b1c73b69911e784656fa9e955db3c0e309dc09be0ee07b7d7da0"
+      "sha256": "e0608954d9ceb2c67bb3ac078a9ec5ce3aee17b5245c787918b73cb6852a7a1b"
     },
     {
-      "path": "packages/orchestra-sdk/src/generated-control.ts",
+      "path": "internal/serverapp/main.go",
       "status": "M",
-      "sha256": "45455a8cdcbd9eb35c6f89ae15365f7cbedf3748fd4ab256625a168777a478d2"
+      "sha256": "2062cec53622cfbbc950ebb546d0ed56faf856c016f2d637ea04d748fcebd3af"
     },
     {
-      "path": "packages/orchestra-sdk/src/generated.ts",
+      "path": "internal/serverapp/serve.go",
       "status": "M",
-      "sha256": "3a10e73833c3c23f5e32b7c283a1a46f51281a855b9d27231f9443bd940adea2"
+      "sha256": "62eb6270f47799f078b89e79643c731c74724b916ba051989a14c0034bc21b2e"
     },
     {
-      "path": "pkg/sdk/control/client.gen.go",
+      "path": "web/mobile/public/sw.js",
       "status": "M",
-      "sha256": "589211394f6a843a98fe42814ffd9f72ee2a2e928fe25752d09af052fc9867d2"
+      "sha256": "816276e22776fc79c5c1443eb6ab3412c0d4f8e455706a8d934d48f61c5e7786"
     },
     {
-      "path": "pkg/sdk/control/client_001.gen.go",
+      "path": "web/mobile/src/components/AuthSheet.svelte",
       "status": "M",
-      "sha256": "d7a5dfb3fcb66beaec1746eeafb1212ccfa147d7002a16dd78a0c7d78de63ae1"
+      "sha256": "a1c3e759aae2c3595bac2d77325fd8a80c4b67fe9e3d06b11b3e18363c743bf7"
     },
     {
-      "path": "pkg/sdk/control/client_002.gen.go",
+      "path": "web/mobile/src/components/ReconnectBanner.svelte",
       "status": "M",
-      "sha256": "9880a5e8cb8ef219f45684ac4dd71d7e5a161392d1c9e6a9c4c6f7276cc6e2e6"
+      "sha256": "6dfad369900a4e96c501c161a52ee951544e79db7fd883bd7a55e407169a6ef7"
     },
     {
-      "path": "pkg/sdk/control/client_003.gen.go",
+      "path": "web/mobile/src/components/TopBar.svelte",
       "status": "M",
-      "sha256": "a519a25ba5c3e9f057e8d005ceb6abfbb1a3b310edc357f1ac2cd600ca01be46"
+      "sha256": "6d4a39885dd9f1350d11964e11fa46489cae0e3865aa05eb323905734c4afd93"
     },
     {
-      "path": "tests/contract_invariants_test.go",
+      "path": "web/mobile/src/lib/api.ts",
       "status": "M",
-      "sha256": "5ae8e9110835fe572aad0d885cae52b56093055bb2532aa6c8893251657d2907"
+      "sha256": "b9b22a2df29f2b17350e3e7070230d10077dfe5e917fc3445a5f65a697111c9c"
     },
     {
-      "path": "tests/integration/control/onboarding_test.go",
+      "path": "web/mobile/src/lib/store.svelte.ts",
+      "status": "M",
+      "sha256": "49faa3b8e0b0f6bbbb012dff31339a42005da3ae4e92469326eba14a8df4c5c7"
+    },
+    {
+      "path": "web/mobile/src/lib/stream.ts",
+      "status": "M",
+      "sha256": "d2c7a4c962d099fb97eedc78640b54e414fe92a506aced5902f788f4a16108c0"
+    },
+    {
+      "path": "web/mobile/src/lib/types.ts",
+      "status": "M",
+      "sha256": "152dbf73953c4b51c0a27ea6b72a07b7e62ca86d8e22ba858aca8f68e4c9ff38"
+    },
+    {
+      "path": "web/mobile/tests/auth-dpop.test.mjs",
       "status": "A",
-      "sha256": "de179d3cb66ff7e852469cc9c82792bb6b67400d2a1daafe71432361d3282bb7"
-    },
-    {
-      "path": "tools/check-file-budgets/baseline.json",
-      "status": "M",
-      "sha256": "ea3bd74f521e4ffb9021158c9a15db585baa0fd8f807ac306d95a44524b4b39f"
-    },
-    {
-      "path": "tools/check-file-budgets/test-baseline.json",
-      "status": "M",
-      "sha256": "3c9286309a205f137aa71ac9d282f343a79729b62b1d9bcbfa6b7e332a82e09f"
+      "sha256": "49325eae803addd3fa48c590d9c763bb602c40ce03a52f46a7f72ced7d3e7335"
     }
   ],
   "proof_artifacts": [
-    {
-      "path": "api/openapi/control-v1.yaml",
-      "sha256": "b0deff85e9ac2b339333a5214beaa155fbc4dac35d9e91d905c554de25152dbc"
-    },
     {
       "path": "internal/bootstrap/testdata/bootstrap-mapping.json",
       "sha256": "9316913d534aa0ca0928b5f7da3cc428c6d22cee8c08debf22ab26fb73828f8b"
@@ -258,26 +129,6 @@
     {
       "path": "internal/bootstrap/testdata/workflow-routing.json",
       "sha256": "c13c1f2789306ee1f2bfec3ee126b68d749c69e75cf0e00e698299735b51b040"
-    },
-    {
-      "path": "internal/httpapi/control/server.gen.go",
-      "sha256": "92e9ee593e1aab65bbc102b45b1e7fcfa3b19aec62fe6ad102749b7e9369050f"
-    },
-    {
-      "path": "pkg/sdk/control/client.gen.go",
-      "sha256": "589211394f6a843a98fe42814ffd9f72ee2a2e928fe25752d09af052fc9867d2"
-    },
-    {
-      "path": "pkg/sdk/control/client_001.gen.go",
-      "sha256": "d7a5dfb3fcb66beaec1746eeafb1212ccfa147d7002a16dd78a0c7d78de63ae1"
-    },
-    {
-      "path": "pkg/sdk/control/client_002.gen.go",
-      "sha256": "9880a5e8cb8ef219f45684ac4dd71d7e5a161392d1c9e6a9c4c6f7276cc6e2e6"
-    },
-    {
-      "path": "pkg/sdk/control/client_003.gen.go",
-      "sha256": "a519a25ba5c3e9f057e8d005ceb6abfbb1a3b310edc357f1ac2cd600ca01be46"
     }
   ]
 }
