@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/mcpadapter/genops"
 )
 
 func TestGeneratedAutomationToolsDispatch(t *testing.T) {
@@ -182,17 +184,17 @@ func TestResolveGeneratedPathMultipleParams(t *testing.T) {
 			{Placeholder: "attempt_id", ArgName: "attempt_id"},
 		},
 	}
-	got, err := resolveGeneratedPath(spec, map[string]any{
+	got, err := genops.ResolvePath(spec, map[string]any{
 		"job_id":     "job_123",
 		"attempt_id": "att_456",
 	})
 	if err != nil {
-		t.Fatalf("resolveGeneratedPath: %v", err)
+		t.Fatalf("genops.ResolvePath: %v", err)
 	}
 	if got != "/v1/control/jobs/job_123/attempts/att_456" {
-		t.Fatalf("resolveGeneratedPath = %q, want /v1/control/jobs/job_123/attempts/att_456", got)
+		t.Fatalf("genops.ResolvePath = %q, want /v1/control/jobs/job_123/attempts/att_456", got)
 	}
-	if _, err := resolveGeneratedPath(spec, map[string]any{"job_id": "job_123"}); err == nil {
+	if _, err := genops.ResolvePath(spec, map[string]any{"job_id": "job_123"}); err == nil {
 		t.Fatal("expected error when second path param is missing")
 	}
 }

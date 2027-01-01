@@ -18,7 +18,7 @@ type jobAttemptSummary struct {
 
 func isJobSubcommand(arg string) bool {
 	switch arg {
-	case "list", "cancel", "retry", "retry-subgraph", "attempts", "create", "batch", "deps":
+	case "list", "cancel", "retry", "retry-subgraph", "attempts", "create", "batch", "deps", "approve", "reject":
 		return true
 	default:
 		return false
@@ -27,7 +27,7 @@ func isJobSubcommand(arg string) bool {
 
 func jobFlagTakesValue(flag string) bool {
 	switch flag {
-	case "--endpoint", "--idempotency-key", "--expected-dispatch-mode",
+	case "--endpoint", "--idempotency-key", "--if-match", "--expected-dispatch-mode",
 		"--state", "--tenant-id", "--repository-id", "--pool-id", "--cursor", "--limit",
 		"--profile-id", "--priority", "--cpu-millis", "--memory-bytes", "--disk-bytes", "--budget-id",
 		"--ids", "--reason", "--depends-on", "--file", "-f", "--source-id", "--trust-tier",
@@ -45,6 +45,8 @@ func jobUsage(w io.Writer) {
   chef-cli job batch --file <path|-> [--idempotency-key <key>] [--dry-run] [--expected-dispatch-mode <shadow|canary|live>] [--endpoint <url>]
   chef-cli job retry-subgraph <jobId> [--file <path|->] [--idempotency-key <key>] [--dry-run] [--expected-dispatch-mode <shadow|canary|live>] [--endpoint <url>]
   chef-cli job deps <jobId> [--format table|tree|mermaid|json] [--depth <n>] [--direction both|upstream|downstream] [--json] [--endpoint <url>]
+  chef-cli job approve <jobId> [--if-match <rev>] [--idempotency-key <key>] [--yes] [--dry-run] [--endpoint <url>]
+  chef-cli job reject <jobId> [--if-match <rev>] [--idempotency-key <key>] [--yes] [--dry-run] [--endpoint <url>]
   chef-cli job list [--state <state>] [--tenant-id <id>] [--repository-id <id>] [--pool-id <id>] [--cursor <cursor>] [--limit <n>] [--endpoint <url>]
   chef-cli job attempts <jobId> [--cursor <cursor>] [--endpoint <url>]
   chef-cli job cancel <jobId> [--idempotency-key <key>] [--dry-run] [--endpoint <url>]
@@ -69,6 +71,8 @@ func jobCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 			return controlRunner.JobRetrySubgraph(ctx, remaining, stdin, stdout, stderr)
 		case "deps":
 			return jobDepsCmd(ctx, remaining, stdout, stderr)
+		case "approve", "reject":
+			return jobApprovalDecisionCmd(ctx, action, remaining, stdin, stdout, stderr)
 		case "list":
 			return jobListCmd(ctx, remaining, stdout, stderr)
 		case "attempts":

@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "dd8f8c58913d91eb0bc61f68019e80168488182d",
-  "base_tree_sha": "de432a0e7350e63504c36c4ae7e8f14369d805d3",
-  "diff_digest_sha256": "6af8759fa70a37c17d81d32fc103a875d6ee22e2bc6fd3ce98b9dca57dab2bed",
+  "base_sha": "05d764f72b6a00fee79c29c38fa37728ba328388",
+  "base_tree_sha": "98979e23a7fc9db9eaa86b8a30aeb47396b75ba7",
+  "diff_digest_sha256": "263397238bf6081ad0210293b182ffd35189e9b02857c43398afabed4b3c93e5",
   "checks": [
     "verify-gate"
   ],
@@ -30,7 +30,7 @@
     {
       "path": "cmd/chef-cli/job_attempts.go",
       "status": "M",
-      "sha256": "24cead3f188c87957620eb81f77f70eb58c705175e90c318cfff5da1845bddce"
+      "sha256": "6f524c7990938a54b56862427a6060504079791302b8005b1dfcb77272759be6"
     },
     {
       "path": "cmd/chef-cli/job_batch_test.go",
@@ -98,19 +98,24 @@
       "sha256": "e0dc4124fccdccb751d78ca7a1b7576e51cb23a8cd3e90c052c7dfab6ace3a20"
     },
     {
-      "path": "internal/mcpadapter/generated_runtime.go",
-      "status": "A",
-      "sha256": "7ce2602700c2f34b79d34b2daf197144b752d3caa0a82ec151089156fed5a8f2"
-    },
-    {
       "path": "internal/mcpadapter/generated_tools_test.go",
       "status": "A",
-      "sha256": "187968295409ee66c9203ac071bfbf52fb314f1b845f8e20b18695478533e5cb"
+      "sha256": "03facc92d07830c607e273d96bd90c7f05ea79f56433b4b1a8a0612e2d61c648"
+    },
+    {
+      "path": "internal/mcpadapter/genops/runtime.go",
+      "status": "A",
+      "sha256": "dd87b724b0b269bf865305742d61aa4bd6d47abfa208f518080023cda629e300"
+    },
+    {
+      "path": "internal/mcpadapter/genops/runtime_test.go",
+      "status": "A",
+      "sha256": "e4a7091b4c5a82c777ede146dac91f668eb6997f8ec50f13966739a82de21cdb"
     },
     {
       "path": "internal/mcpadapter/protocol.go",
       "status": "M",
-      "sha256": "078629a55b49b3ac304a61d7e173786a47051b8820161aea00392b53b9515221"
+      "sha256": "3d63f5f6375b592b3ecdb93388cf997f090b251a774ebd62c3bf49b6a046d831"
     },
     {
       "path": "internal/mcpadapter/tools_event_triggers.gen.go",
@@ -135,7 +140,7 @@
     {
       "path": "internal/mcpadapter/tools_jobs_dag.gen.go",
       "status": "A",
-      "sha256": "f59b5ea08661881757dc7c333742b9e3c8a411b42f4c88e31215e8a1a6ea9dee"
+      "sha256": "ce316b77a69451ebc8a1a14a82e56e6229b5f7a930c53bcca95b004c8f9cf9bb"
     },
     {
       "path": "internal/mcpadapter/tools_schedules_crud.gen.go",
@@ -210,7 +215,7 @@
     },
     {
       "path": "internal/mcpadapter/tools_jobs_dag.gen.go",
-      "sha256": "f59b5ea08661881757dc7c333742b9e3c8a411b42f4c88e31215e8a1a6ea9dee"
+      "sha256": "ce316b77a69451ebc8a1a14a82e56e6229b5f7a930c53bcca95b004c8f9cf9bb"
     },
     {
       "path": "internal/mcpadapter/tools_schedules_crud.gen.go",
