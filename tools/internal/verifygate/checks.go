@@ -26,45 +26,6 @@ var (
 	conflictPattern      = regexp.MustCompile(`^(<{7} |={7}$|>{7} )`)
 )
 
-type domainProofSpec struct {
-	label   string
-	pkg     string
-	pattern string
-}
-
-var domainProofSpecs = []domainProofSpec{
-	{
-		label:   "ilb-simulation-determinism",
-		pkg:     "./internal/ilb",
-		pattern: `^Test(SimulatorDeterminism|SimulatorLearningAndSafety|DeterministicRepeat|ScorePoolDeterministicRepeat|ScheduleOptimizedEquivalence)$`,
-	},
-	{
-		label:   "bootstrap-golden-determinism",
-		pkg:     "./internal/bootstrap",
-		pattern: `^Test(GoldenFixtures|ImportIsDeterministic)$`,
-	},
-	{
-		label:   "ilb-numeric-boundaries",
-		pkg:     "./internal/ilb",
-		pattern: `^Test(DeterministicNumericBoundaries|ISqrtBoundaries|ScorePoolSingleRoundingBoundary|ScorePoolSaturatedBonus|TopKPerBudgetRefEdgeCases)$`,
-	},
-	{
-		label:   "contract-timer-byte-boundaries",
-		pkg:     "./tests",
-		pattern: `^Test(LeaseTimerBoundaries|BootstrapByteLimits)$`,
-	},
-	{
-		label:   "config-schema-fallback-parity",
-		pkg:     "./internal/bootstrap",
-		pattern: `^Test(BootstrapConfigsValidateAgainstSchemas|DefaultPoolFallbackAndPoolMetadataSource|DeploymentContractAcceptsCanonicalBootstrap|LoadBootstrapDir)$`,
-	},
-	{
-		label:   "contract-schema-hardcode-parity",
-		pkg:     "./tests",
-		pattern: `^Test(BootstrapConfigsValidateAgainstSchemas|OpenAPISchemaParity|ControlSchemaWriteContract|ZeroHardcodeCompliance|CI03ShadowFixtures)$`,
-	},
-}
-
 func setupSafeTmpdir(root string) (string, func(), error) {
 	noop := func() {}
 	curTmp := os.Getenv("TMPDIR")
@@ -392,39 +353,4 @@ func checkGovulncheck(root string, env []string, stdout, stderr io.Writer) error
 		return nil
 	}
 	return errors.New("govulncheck is not installed or configured in go.mod")
-}
-
-func checkDomainProof(root string, env []string, stdout, stderr io.Writer) error {
-	if !isDirPath(filepath.Join(root, "internal/ilb")) ||
-		!isDirPath(filepath.Join(root, "internal/bootstrap")) ||
-		!isDirPath(filepath.Join(root, "tests")) {
-		return nil
-	}
-	return runDomainProofSpecs(root, env, domainProofSpecs, stdout, stderr)
-}
-
-func runDomainProofSpecs(root string, env []string, specs []domainProofSpec, stdout, stderr io.Writer) error {
-	cgoEnv := append(append([]string{}, env...), "CGO_ENABLED=1")
-	for _, spec := range specs {
-		cmd := exec.CommandContext(context.Background(), "go", "test", "-v", "-race", "-count=1", spec.pkg, "-run", spec.pattern) //nolint:gosec // internal developer tool invokes controlled subprocess
-		cmd.Dir = root
-		cmd.Env = cgoEnv
-		out, err := cmd.CombinedOutput()
-		text := string(out)
-		if err != nil {
-			_, _ = io.WriteString(stderr, text)
-			return fmt.Errorf("domain proof (%s) failed", spec.label)
-		}
-		if strings.Contains(text, "[no tests to run]") {
-			_, _ = io.WriteString(stderr, text)
-			return fmt.Errorf("domain proof (%s) matched zero tests", spec.label)
-		}
-		if strings.Contains(text, "--- SKIP:") {
-			_, _ = io.WriteString(stderr, text)
-			return fmt.Errorf("domain proof (%s) had skipped tests (skipped=0 required)", spec.label)
-		}
-		_, _ = fmt.Fprintf(stdout, "PASS: domain-proof (%s)\n", spec.label)
-	}
-	_, _ = fmt.Fprintln(stdout, "PASS: domain-proof")
-	return nil
 }

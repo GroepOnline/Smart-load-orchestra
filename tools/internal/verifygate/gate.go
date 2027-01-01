@@ -240,8 +240,13 @@ func runUnitChecks(root string, env []string, hasMakefile bool, stdout, stderr i
 }
 
 func runILBAutoresearch(root string, env []string, stdout, stderr io.Writer) (bool, error) {
-	if !isDirPath(filepath.Join(root, "tools/ilb-autoresearch")) || !isFilePath(filepath.Join(root, "configs/ilb-autoresearch-baseline.jsonl")) {
+	hasTool := isDirPath(filepath.Join(root, "tools/ilb-autoresearch"))
+	hasBaseline := isFilePath(filepath.Join(root, "configs/ilb-autoresearch-baseline.jsonl"))
+	if !hasTool && !hasBaseline {
 		return false, nil
+	}
+	if !hasTool || !hasBaseline {
+		return false, errors.New("ilb-autoresearch requires both tools/ilb-autoresearch and configs/ilb-autoresearch-baseline.jsonl")
 	}
 	if err := runStreaming(root, env, stdout, stderr, "go", "run", "./tools/ilb-autoresearch", "--deterministic-only", "--baseline", "configs/ilb-autoresearch-baseline.jsonl"); err != nil {
 		return false, fmt.Errorf("ilb-autoresearch failed: %w", err)
@@ -284,7 +289,13 @@ func runMakefilePhases(root string, env []string, opts runOptions, stdout, stder
 		}
 		extra = append(extra, "verify-lint")
 	}
-	if isFilePath(filepath.Join(root, "GNUmakefile")) && isFilePath(filepath.Join(root, "packages/orchestra-sdk/package.json")) {
+	makefilePath := filepath.Join(root, "GNUmakefile")
+	sdkDir := filepath.Join(root, "packages/orchestra-sdk")
+	sdkManifest := filepath.Join(sdkDir, "package.json")
+	if isFilePath(makefilePath) && (isDirPath(sdkDir) || makefileHasTarget(makefilePath, "verify-ts-sdk")) {
+		if !isFilePath(sdkManifest) {
+			return nil, errors.New("packages/orchestra-sdk/package.json is required for verify-ts-sdk")
+		}
 		if err := runStreaming(root, env, stdout, stderr, "make", "verify-ts-sdk"); err != nil {
 			return nil, fmt.Errorf("make verify-ts-sdk failed: %w", err)
 		}

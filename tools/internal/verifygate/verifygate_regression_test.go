@@ -375,6 +375,63 @@ func TestRunMakefilePhasesRunsVerifyTSSDK(t *testing.T) {
 	}
 }
 
+func TestRunILBAutoresearchFailsClosedWhenPartiallyMissing(t *testing.T) {
+	t.Run("tool_without_baseline", func(t *testing.T) {
+		root := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(root, "tools", "ilb-autoresearch"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		var stdout, stderr bytes.Buffer
+		if _, err := runILBAutoresearch(root, os.Environ(), &stdout, &stderr); err == nil || !strings.Contains(err.Error(), "ilb-autoresearch requires both") {
+			t.Fatalf("expected fail-closed error when baseline is missing, got %v", err)
+		}
+	})
+
+	t.Run("baseline_without_tool", func(t *testing.T) {
+		root := t.TempDir()
+		baseline := filepath.Join(root, "configs", "ilb-autoresearch-baseline.jsonl")
+		if err := os.MkdirAll(filepath.Dir(baseline), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(baseline, []byte("{}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var stdout, stderr bytes.Buffer
+		if _, err := runILBAutoresearch(root, os.Environ(), &stdout, &stderr); err == nil || !strings.Contains(err.Error(), "ilb-autoresearch requires both") {
+			t.Fatalf("expected fail-closed error when tool dir is missing, got %v", err)
+		}
+	})
+}
+
+func TestRunMakefilePhasesFailsClosedWhenSDKManifestMissing(t *testing.T) {
+	t.Run("makefile_target_without_manifest", func(t *testing.T) {
+		dir, _ := initTempGitRepo(t)
+		makefile := ".PHONY: verify-ts-sdk\nverify-ts-sdk:\n\t@echo ok\n"
+		if err := os.WriteFile(filepath.Join(dir, "GNUmakefile"), []byte(makefile), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var stdout, stderr bytes.Buffer
+		if _, err := runMakefilePhases(dir, os.Environ(), runOptions{skipOpenAPI: true, skipLint: true, skipCluster: true}, &stdout, &stderr); err == nil || !strings.Contains(err.Error(), "packages/orchestra-sdk/package.json is required") {
+			t.Fatalf("expected fail-closed error when manifest is missing, got %v", err)
+		}
+	})
+
+	t.Run("sdk_dir_without_manifest", func(t *testing.T) {
+		dir, _ := initTempGitRepo(t)
+		makefile := ".PHONY: verify-lint\nverify-lint:\n\t@echo ok\n"
+		if err := os.WriteFile(filepath.Join(dir, "GNUmakefile"), []byte(makefile), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(dir, "packages", "orchestra-sdk"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		var stdout, stderr bytes.Buffer
+		if _, err := runMakefilePhases(dir, os.Environ(), runOptions{skipOpenAPI: true, skipLint: true, skipCluster: true}, &stdout, &stderr); err == nil || !strings.Contains(err.Error(), "packages/orchestra-sdk/package.json is required") {
+			t.Fatalf("expected fail-closed error when sdk dir exists without manifest, got %v", err)
+		}
+	})
+}
+
 func commitTempRepoChanges(t *testing.T, dir, msg string) {
 	t.Helper()
 	for _, args := range [][]string{{"add", "."}, {"commit", "-m", msg}} {

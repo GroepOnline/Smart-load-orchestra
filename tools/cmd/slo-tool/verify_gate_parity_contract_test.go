@@ -1,10 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/GroepOnline/Smart-load-orchestra/tools/internal/verifygate"
 )
 
 func TestVerifyGateMatchesRequiredWorkflowChecks(t *testing.T) {
@@ -23,7 +27,8 @@ func TestVerifyGateMatchesRequiredWorkflowChecks(t *testing.T) {
 		`"ilb-autoresearch"`,
 		`"make", "verify-ts-sdk"`,
 		`"verify-ts-sdk"`,
-		"packages/orchestra-sdk/package.json",
+		"packages/orchestra-sdk",
+		"package.json",
 	} {
 		if !strings.Contains(gateSrc, token) {
 			t.Errorf("tools/internal/verifygate/gate.go missing required CI parity wiring %q", token)
@@ -36,11 +41,51 @@ func TestVerifyGateMatchesRequiredWorkflowChecks(t *testing.T) {
 			t.Errorf("tools/internal/verifygate/checks.go missing required hygiene script %q", script)
 		}
 	}
-	if strings.Contains(checksSrc, "isExecutable(") {
-		t.Error("tools/internal/verifygate/checks.go must not silently skip hygiene scripts with isExecutable()")
+}
+
+func TestVerifyGateFailsClosedOnNonExecutableHygieneScript(t *testing.T) {
+	dir := t.TempDir()
+	receiptDir := filepath.Join(t.TempDir(), "receipts")
+
+	writeFile := func(rel, content string, mode os.FileMode) {
+		t.Helper()
+		full := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), mode); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if !strings.Contains(checksSrc, "info.Mode()&0o111 == 0") || !strings.Contains(checksSrc, "chmod +x") {
-		t.Error("tools/internal/verifygate/checks.go must fail closed with chmod +x guidance on non-executable hygiene scripts")
+	writeFile("go.mod", "module example.com/hygienecontract\n\ngo 1.24\n", 0o644)
+	writeFile("main.go", "package main\n\nfunc main() {}\n", 0o644)
+	writeFile("tools/check-agents-md.sh", "#!/bin/sh\nexit 0\n", 0o644)
+
+	for _, args := range [][]string{
+		{"init", "-b", "main"},
+		{"config", "user.name", "Test Bot"},
+		{"config", "user.email", "test@example.invalid"},
+		{"add", "."},
+		{"commit", "-m", "initial"},
+	} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+
+	t.Setenv("SLO_GATE_RECEIPT_DIR", receiptDir)
+	t.Setenv("SLO_GATE_ALLOW_MISSING_GOVULNCHECK", "1")
+	t.Chdir(dir)
+
+	var stdout, stderr bytes.Buffer
+	rc := verifygate.Run([]string{"run", "--skip-openapi", "--skip-lint", "--skip-cluster"}, &stdout, &stderr)
+	if rc == 0 {
+		t.Fatalf("expected verify-gate run to fail closed on non-executable hygiene script, stdout=%s", stdout.String())
+	}
+	if !strings.Contains(stderr.String(), "tools/check-agents-md.sh") || !strings.Contains(stderr.String(), "chmod +x") {
+		t.Fatalf("expected chmod +x error for tools/check-agents-md.sh, got stderr=%q", stderr.String())
 	}
 }
 

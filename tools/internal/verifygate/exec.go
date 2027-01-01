@@ -106,3 +106,17 @@ func isDirPath(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.IsDir()
 }
+
+func makefileHasTarget(makefilePath, target string) bool {
+	raw, err := os.ReadFile(makefilePath) //nolint:gosec // internal tool reads workspace file path
+	if err != nil {
+		return false
+	}
+	prefix := target + ":"
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		if strings.HasPrefix(line, prefix) {
+			return true
+		}
+	}
+	return false
+}
