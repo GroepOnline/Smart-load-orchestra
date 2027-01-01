@@ -79,6 +79,11 @@ from `CHEF_BOOTSTRAP_CONFIG_DIR` (default `configs/bootstrap`) and initializes
 `ConfigRevision` `rev-1`. Leave it `false` for normal restarts and existing
 clusters.
 
+Once the cluster is bootstrapped, follow [`docs/FIRST-WORKLOAD-QUICKSTART.md`](docs/FIRST-WORKLOAD-QUICKSTART.md)
+to verify the control plane, submit your first job with `--resolve-defaults` or
+`job template`, apply a CI runner inventory with `import-ci-runners --apply`,
+and start `chef-bridge serve-webhook --config`.
+
 ## Verification — `make verify`
 
 Run `tools/verify-candidate.sh` from a clean commit before publishing a PR.
