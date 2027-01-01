@@ -47,6 +47,19 @@ func governanceTools() []ToolDef {
 		listTool("list_webhooks", "List outbound webhook destinations.", PlaneControl, "/v1/control/webhooks/out", nil),
 		getByIDTool("get_webhook", "Get a single outbound webhook destination by ID.", PlaneControl, "/v1/control/webhooks/out/", "webhook_id"),
 		{
+			Name:        "preview_webhook",
+			Description: "Render the declarative connector template envelope and template variables for an outbound webhook destination without sending an HTTP request.",
+			Scope:       ScopeRead,
+			Annotations: readOnlyAnnotations(),
+			InputSchema: objectSchema(map[string]any{
+				"webhook_id": map[string]any{"type": "string", "description": "Webhook destination identifier."},
+				"event_id":   map[string]any{"type": "string", "description": "Optional sample event identifier."},
+				"event_type": map[string]any{"type": "string", "description": "Optional sample event type."},
+				"payload":    map[string]any{"type": "object", "description": "Optional sample event payload object."},
+			}, "webhook_id"),
+			Handler: handlePreviewWebhook,
+		},
+		{
 			Name:        "test_webhook",
 			Description: "Send a signed webhook.ping test delivery to an outbound webhook destination.",
 			Scope:       ScopeWrite,
@@ -126,6 +139,42 @@ func approvalDecisionTool(name, desc, decision string, annotations ToolAnnotatio
 			})
 		},
 	}
+}
+
+func handlePreviewWebhook(ctx context.Context, do RequestFunc, args map[string]any) (any, error) {
+	id, err := reqIDArg(args, "webhook_id")
+	if err != nil {
+		return nil, err
+	}
+	reqBody := map[string]any{}
+	if eventID, err := optStringArg(args, "event_id"); err != nil {
+		return nil, err
+	} else if eventID != "" {
+		reqBody["event_id"] = eventID
+	}
+	if eventType, err := optStringArg(args, "event_type"); err != nil {
+		return nil, err
+	} else if eventType != "" {
+		reqBody["event_type"] = eventType
+	}
+	if payload, err := optObjectArg(args, "payload"); err != nil {
+		return nil, err
+	} else if payload != nil {
+		reqBody["payload"] = payload
+	}
+	var raw []byte
+	if len(reqBody) > 0 {
+		raw, err = json.Marshal(reqBody)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return dispatchJSON(ctx, do, APIRequest{
+		Plane:  PlaneControl,
+		Method: http.MethodPost,
+		Path:   "/v1/control/webhooks/out/" + id + "/preview",
+		Body:   raw,
+	})
 }
 
 func handleTestWebhook(ctx context.Context, do RequestFunc, args map[string]any) (any, error) {

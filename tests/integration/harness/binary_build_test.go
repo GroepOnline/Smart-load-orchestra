@@ -162,7 +162,7 @@ func TestRunCommandWithGroupCleanupKillsChildProcessesOnTimeout(t *testing.T) {
 	}
 
 	// Poll briefly to allow the kernel to reap the killed background child.
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := TestDeadline(2 * time.Second)
 	for {
 		sigErr := syscall.Kill(childPID, 0)
 		if errors.Is(sigErr, syscall.ESRCH) {

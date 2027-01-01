@@ -301,16 +301,16 @@ func (e DecisionTraceSchemaVersion) Valid() bool {
 
 // Defines values for EventProvenance.
 const (
-	Internal EventProvenance = "internal"
-	Webhook  EventProvenance = "webhook"
+	EventProvenanceInternal EventProvenance = "internal"
+	EventProvenanceWebhook  EventProvenance = "webhook"
 )
 
 // Valid indicates whether the value is a known member of the EventProvenance enum.
 func (e EventProvenance) Valid() bool {
 	switch e {
-	case Internal:
+	case EventProvenanceInternal:
 		return true
-	case Webhook:
+	case EventProvenanceWebhook:
 		return true
 	default:
 		return false
@@ -563,6 +563,24 @@ func (e RuntimeAttemptState) Valid() bool {
 	}
 }
 
+// Defines values for ListEventsParamsProvenance.
+const (
+	ListEventsParamsProvenanceInternal ListEventsParamsProvenance = "internal"
+	ListEventsParamsProvenanceWebhook  ListEventsParamsProvenance = "webhook"
+)
+
+// Valid indicates whether the value is a known member of the ListEventsParamsProvenance enum.
+func (e ListEventsParamsProvenance) Valid() bool {
+	switch e {
+	case ListEventsParamsProvenanceInternal:
+		return true
+	case ListEventsParamsProvenanceWebhook:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ListEventsParamsOrder.
 const (
 	Lex ListEventsParamsOrder = "lex"
@@ -575,6 +593,24 @@ func (e ListEventsParamsOrder) Valid() bool {
 	case Lex:
 		return true
 	case Seq:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for StreamEventsParamsProvenance.
+const (
+	StreamEventsParamsProvenanceInternal StreamEventsParamsProvenance = "internal"
+	StreamEventsParamsProvenanceWebhook  StreamEventsParamsProvenance = "webhook"
+)
+
+// Valid indicates whether the value is a known member of the StreamEventsParamsProvenance enum.
+func (e StreamEventsParamsProvenance) Valid() bool {
+	switch e {
+	case StreamEventsParamsProvenanceInternal:
+		return true
+	case StreamEventsParamsProvenanceWebhook:
 		return true
 	default:
 		return false
@@ -1008,12 +1044,18 @@ type ListEventsParams struct {
 	// JobId Filter events by exact data.job_id value.
 	JobId *string `form:"job_id,omitempty" json:"job_id,omitempty"`
 
+	// Provenance Filter events by trusted origin provenance (internal or webhook).
+	Provenance *ListEventsParamsProvenance `form:"provenance,omitempty" json:"provenance,omitempty"`
+
 	// Limit Maximum number of matching events to return in one page (bounded by server page limits).
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
 
 	// Order Pagination ordering mode ("lex" for canonical event ID order, "seq" for monotonic server ingestion sequence order).
 	Order *ListEventsParamsOrder `form:"order,omitempty" json:"order,omitempty"`
 }
+
+// ListEventsParamsProvenance defines parameters for ListEvents.
+type ListEventsParamsProvenance string
 
 // ListEventsParamsOrder defines parameters for ListEvents.
 type ListEventsParamsOrder string
@@ -1029,9 +1071,15 @@ type StreamEventsParams struct {
 	// JobId Filter events by exact data.job_id value.
 	JobId *string `form:"job_id,omitempty" json:"job_id,omitempty"`
 
+	// Provenance Filter events by trusted origin provenance (internal or webhook).
+	Provenance *StreamEventsParamsProvenance `form:"provenance,omitempty" json:"provenance,omitempty"`
+
 	// Limit Maximum number of matching events to stream before closing the connection.
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
 }
+
+// StreamEventsParamsProvenance defines parameters for StreamEvents.
+type StreamEventsParamsProvenance string
 
 // ListILBInsightsParams defines parameters for ListILBInsights.
 type ListILBInsightsParams struct {
@@ -1568,6 +1616,19 @@ func (siw *ServerInterfaceWrapper) ListEvents(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	// ------------- Optional query parameter "provenance" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "provenance", r.URL.Query(), &params.Provenance, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "provenance"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "provenance", Err: err})
+		}
+		return
+	}
+
 	// ------------- Optional query parameter "limit" -------------
 
 	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
@@ -1649,6 +1710,19 @@ func (siw *ServerInterfaceWrapper) StreamEvents(w http.ResponseWriter, r *http.R
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "job_id"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "job_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "provenance" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "provenance", r.URL.Query(), &params.Provenance, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "provenance"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "provenance", Err: err})
 		}
 		return
 	}

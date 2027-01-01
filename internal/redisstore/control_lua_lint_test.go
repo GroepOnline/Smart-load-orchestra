@@ -37,6 +37,7 @@ func TestControlLuaSourceInvariants(t *testing.T) {
 		"control_exl_acquire":                    true,
 		"control_exl_acquire_next":               true,
 		"control_exl_renew":                      true,
+		"control_exl_verify":                     true,
 		"control_exl_release":                    true,
 		"control_exl_reap":                       true,
 		"control_idem_begin":                     true,
@@ -74,8 +75,8 @@ func TestControlLuaSourceInvariants(t *testing.T) {
 }
 
 func TestControlScriptRegistry(t *testing.T) {
-	if len(ControlScripts) != 100 {
-		t.Fatalf("len(ControlScripts)=%d, want 100", len(ControlScripts))
+	if len(ControlScripts) != 101 {
+		t.Fatalf("len(ControlScripts)=%d, want 101", len(ControlScripts))
 	}
 	for _, s := range ControlScripts {
 		if ControlScriptBySHA(s.SHA) != s {

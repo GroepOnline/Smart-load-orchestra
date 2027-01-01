@@ -155,3 +155,53 @@ func TestExclusiveLeaseStoreAcquireNextAtomicFenceLifecycle(t *testing.T) {
 		t.Fatalf("empty key AcquireNext err=%v", err)
 	}
 }
+
+func TestExclusiveLeaseStoreVerify(t *testing.T) {
+	env := newControlTestEnv(t, 16)
+	ctx := context.Background()
+	key := "worker:control:maintenance"
+	exp := env.clock.Now().Add(10 * time.Second)
+
+	if err := env.leases.Verify(ctx, key, "", 1); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("empty holder Verify err=%v", err)
+	}
+	if err := env.leases.Verify(ctx, key, "holder-a", 0); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("zero fence Verify err=%v", err)
+	}
+	if err := env.leases.Verify(ctx, "bad{k", "holder-a", 1); !errors.Is(err, ErrKey) {
+		t.Fatalf("bad key Verify err=%v", err)
+	}
+	if err := env.leases.Verify(ctx, key, "holder-a", 1); !errors.Is(err, ErrNoLease) {
+		t.Fatalf("unheld Verify err=%v, want ErrNoLease", err)
+	}
+
+	fence1, err := env.leases.AcquireNext(ctx, key, "holder-a", exp)
+	if err != nil || fence1 != 1 {
+		t.Fatalf("AcquireNext fence=%d err=%v", fence1, err)
+	}
+	if err := env.leases.Verify(ctx, key, "holder-a", fence1); err != nil {
+		t.Fatalf("valid Verify err=%v", err)
+	}
+	if err := env.leases.Verify(ctx, key, "holder-b", fence1); !errors.Is(err, ErrNotHolder) {
+		t.Fatalf("wrong holder Verify err=%v, want ErrNotHolder", err)
+	}
+	if err := env.leases.Verify(ctx, key, "holder-a", fence1+1); !errors.Is(err, ErrFenceMismatch) {
+		t.Fatalf("wrong fence Verify err=%v, want ErrFenceMismatch", err)
+	}
+
+	// Expire and let holder-b take over with fence 2: stale holder-a with fence 1 must fail.
+	env.clock.Advance(11 * time.Second)
+	if err := env.leases.Verify(ctx, key, "holder-a", fence1); !errors.Is(err, domain.ErrLeaseExpired) {
+		t.Fatalf("expired Verify err=%v, want ErrLeaseExpired", err)
+	}
+	fence2, err := env.leases.AcquireNext(ctx, key, "holder-b", env.clock.Now().Add(10*time.Second))
+	if err != nil || fence2 != 2 {
+		t.Fatalf("takeover AcquireNext fence=%d err=%v", fence2, err)
+	}
+	if err := env.leases.Verify(ctx, key, "holder-a", fence1); !errors.Is(err, ErrFenceMismatch) {
+		t.Fatalf("stale fence Verify err=%v, want ErrFenceMismatch", err)
+	}
+	if err := env.leases.Verify(ctx, key, "holder-b", fence2); err != nil {
+		t.Fatalf("new leader Verify err=%v", err)
+	}
+}

@@ -241,4 +241,151 @@ func TestPumpOfferConnReadsPendingDrainFrameAfterLocalIntakeCancel(t *testing.T)
 	})
 }
 
+func TestPumpOfferConnAppliesDrainAndCancelBeforeAck(t *testing.T) {
+	t.Parallel()
+
+	t.Run("drain_sets_draining_cancels_wait_and_clears_intake_before_ack", func(t *testing.T) {
+		t.Parallel()
+		attemptCtx, cancelAttempt := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancelAttempt()
+		intakeCtx := attemptCtx
+		waitCtx, cancelWait := context.WithCancel(intakeCtx)
+		defer cancelWait()
+
+		policy := daemonTestPolicy(4096)
+		policy.HeartbeatIntervalMs = 50
+		d := &Daemon{
+			cfg:      DaemonConfig{Runner: RunnerConfig{Policy: policy}},
+			stderr:   &syncBuffer{},
+			hbNotify: make(chan struct{}, 1),
+			inFlight: make(map[string]*inFlightAttempt),
+		}
+		intake := newOfferIntakeQueue(4)
+		intake.enqueue("att_queued", nil)
+
+		ackCheckErr := make(chan string, 1)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			conn, err := websocket.Accept(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer func() { _ = conn.CloseNow() }()
+			if err := conn.Write(r.Context(), websocket.MessageText, []byte(`{"type":"drain","sequence":1,"payload":{"reason":"operator_drain"}}`)); err != nil {
+				return
+			}
+			_, raw, err := conn.Read(r.Context())
+			if err != nil {
+				ackCheckErr <- "failed reading drain ack: " + err.Error()
+				return
+			}
+			if !strings.Contains(string(raw), `"ack_type":"drain"`) {
+				ackCheckErr <- "unexpected ack: " + string(raw)
+				return
+			}
+			if !d.draining.Load() {
+				ackCheckErr <- "draining was false when drain ack was received"
+				return
+			}
+			if waitCtx.Err() == nil {
+				ackCheckErr <- "waitCtx was not cancelled when drain ack was received"
+				return
+			}
+			if intake.remove("att_queued") {
+				ackCheckErr <- "queued offer was not cleared before drain ack was received"
+				return
+			}
+			ackCheckErr <- ""
+		}))
+		defer srv.Close()
+
+		conn, _, err := websocket.Dial(attemptCtx, "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+		if err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+		defer func() { _ = conn.CloseNow() }()
+
+		received, drainFrame, err := d.pumpOfferConn(waitCtx, intakeCtx, attemptCtx, cancelWait, conn, intake)
+		if err != nil || !received || drainFrame.Type != "drain" {
+			t.Fatalf("pumpOfferConn = (%v, %+v, %v), want drain frame with nil err", received, drainFrame, err)
+		}
+		if msg := <-ackCheckErr; msg != "" {
+			t.Fatal(msg)
+		}
+	})
+
+	t.Run("cancel_removes_queued_and_signals_in_flight_before_ack", func(t *testing.T) {
+		t.Parallel()
+		attemptCtx, cancelAttempt := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancelAttempt()
+		intakeCtx := attemptCtx
+		waitCtx, cancelWait := context.WithCancel(intakeCtx)
+		defer cancelWait()
+
+		policy := daemonTestPolicy(4096)
+		policy.HeartbeatIntervalMs = 50
+		d := &Daemon{
+			cfg:      DaemonConfig{Runner: RunnerConfig{Policy: policy}},
+			stderr:   &syncBuffer{},
+			hbNotify: make(chan struct{}, 1),
+			inFlight: make(map[string]*inFlightAttempt),
+		}
+		intake := newOfferIntakeQueue(4)
+		intake.enqueue("att_queued", nil)
+		inFlightCancelCh, ok := d.tryRegisterInFlight("att_running")
+		if !ok {
+			t.Fatal("failed to register in-flight attempt")
+		}
+
+		ackCheckErr := make(chan string, 1)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			conn, err := websocket.Accept(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer func() { _ = conn.CloseNow() }()
+			if err := conn.Write(r.Context(), websocket.MessageText, []byte(`{"type":"cancel","sequence":1,"payload":{"attempt_id":"att_queued"}}`)); err != nil {
+				return
+			}
+			if _, _, err := conn.Read(r.Context()); err != nil {
+				ackCheckErr <- "failed reading first cancel ack: " + err.Error()
+				return
+			}
+			if intake.remove("att_queued") {
+				ackCheckErr <- "queued attempt was still present when cancel ack was received"
+				return
+			}
+			if err := conn.Write(r.Context(), websocket.MessageText, []byte(`{"type":"cancel","sequence":2,"payload":{"attempt_id":"att_running"}}`)); err != nil {
+				return
+			}
+			if _, _, err := conn.Read(r.Context()); err != nil {
+				ackCheckErr <- "failed reading second cancel ack: " + err.Error()
+				return
+			}
+			select {
+			case <-inFlightCancelCh:
+			default:
+				ackCheckErr <- "in-flight cancel channel was not closed when cancel ack was received"
+				return
+			}
+			ackCheckErr <- ""
+			_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"type":"drain","sequence":3,"payload":{"reason":"done"}}`))
+			_, _, _ = conn.Read(r.Context())
+		}))
+		defer srv.Close()
+
+		conn, _, err := websocket.Dial(attemptCtx, "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+		if err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+		defer func() { _ = conn.CloseNow() }()
+
+		if _, _, err := d.pumpOfferConn(waitCtx, intakeCtx, attemptCtx, cancelWait, conn, intake); err != nil {
+			t.Fatalf("pumpOfferConn err=%v; want nil", err)
+		}
+		if msg := <-ackCheckErr; msg != "" {
+			t.Fatal(msg)
+		}
+	})
+}
+
 var _ domain.Clock = fixedTestClock{}

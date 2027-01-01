@@ -232,7 +232,7 @@ func StartControlPlanesWithEnv(t *testing.T, valkeyAddr, issuer, jwksURL, intros
 	t.Cleanup(func() {
 		select {
 		case <-stopped:
-		case <-time.After(10 * time.Second):
+		case <-time.After(ScaledTimeout(10 * time.Second)):
 			t.Error("chef-server cleanup did not finish in time")
 		}
 		if err := logFile.Close(); err != nil {
