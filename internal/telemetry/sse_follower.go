@@ -11,7 +11,10 @@ import (
 	"time"
 )
 
-const minImmediateStatusRetries = 2
+const (
+	minImmediateStatusRetries = 2
+	maxSSEErrorBodyBytes      = 1 << 20
+)
 
 // SSEEventOutcome describes how FollowSSEStream should update cursor, progress,
 // and completion state after handling one decoded SSEEvent.
@@ -234,7 +237,7 @@ func readSSEResponseBody(readBody func(*http.Response) ([]byte, error), res *htt
 		return body, err
 	}
 	defer func() { _ = res.Body.Close() }()
-	return io.ReadAll(res.Body)
+	return io.ReadAll(io.LimitReader(res.Body, maxSSEErrorBodyBytes))
 }
 
 func isTransientSSEError(fn func(error) bool, err error) bool {
