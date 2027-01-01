@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/control"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/control/centralconfig"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/valkeyboot"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
@@ -188,15 +188,15 @@ func validateOfflineLimit(limit offlineLimit, wantUnit string, maxValue int64, s
 }
 
 func applyOfflineContractCentralConfig(ctx context.Context, policy *offlineContract) error {
-	patch, ok, err := control.ResolveCentralConfigPatchFromEnv(ctx, os.Getenv)
+	patch, ok, err := centralconfig.ResolveCentralConfigPatchFromEnv(ctx, os.Getenv)
 	if err != nil || !ok {
 		return err
 	}
 	return applyCentralConfigPatch(policy, patch)
 }
 
-func applyCentralConfigPatch(policy *offlineContract, patch control.CentralConfigPolicyPatch) error {
-	return patch.Apply(control.PolicyPatchTargets{
+func applyCentralConfigPatch(policy *offlineContract, patch centralconfig.CentralConfigPolicyPatch) error {
+	return patch.Apply(centralconfig.PolicyPatchTargets{
 		HeartbeatIntervalMS: &policy.HeartbeatIntervalMS,
 		AcceptTTLMS:         &policy.AcceptTTLMS,
 		RunningLeaseTTLMS:   &policy.RunningLeaseTTLMS,

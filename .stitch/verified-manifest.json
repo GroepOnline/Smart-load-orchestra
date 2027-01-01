@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "dec6aaee184214bd4232d0b9ea0785a89af875dc",
-  "base_tree_sha": "9c3b73206200f020d27e4a74ac1811d2cf9b203d",
-  "diff_digest_sha256": "8219ab6cef1bf6c5448c8512c5543ccd251272d31ba41de5d0a896b2f3ef19fb",
+  "base_sha": "83a7432cc331b44a8a85f6b9b577912f420eb545",
+  "base_tree_sha": "9ca67154a7773d2319a5ea79f943c9de14b6bf78",
+  "diff_digest_sha256": "0edc27b73beb616aa6b1065c53c83043e2d767e56de082fc796294f3e8fe7a6a",
   "checks": [
     "verify-gate"
   ],
@@ -55,12 +55,12 @@
     {
       "path": "cmd/chef-server/central_config_test.go",
       "status": "A",
-      "sha256": "104f08b352419ab9b2fae9994f86e58b4bd2be079e25873c485274bce2758383"
+      "sha256": "b200a6569fcdab7e06560509db0e989958eda2cf6914a3196130559ae49efdbf"
     },
     {
       "path": "cmd/chef-server/config.go",
       "status": "M",
-      "sha256": "4cd6ee29b7898d30fdb9f97083db01b65ab9a2591045d75bdb00b44810d95c7e"
+      "sha256": "201c6ad51cc84463a84dc7cf90364fe83560073c3cb67a6eb7191da7333e88aa"
     },
     {
       "path": "go.mod",
@@ -68,19 +68,19 @@
       "sha256": "ccfebfb92aac9c2a97d86ea5760b5aa2a7b91330a6b75acefe59d29186fc35be"
     },
     {
-      "path": "internal/control/central_config.go",
+      "path": "internal/control/centralconfig/central_config.go",
       "status": "A",
-      "sha256": "33c8fc8b250b163587a404f5088a376306e129ef0ae185a51ff912432aefd426"
+      "sha256": "b4a53e6d5c790c940f8d4df68310c4eb40f16f7780215503c5886294b3b01518"
     },
     {
-      "path": "internal/control/central_config_test.go",
+      "path": "internal/control/centralconfig/central_config_test.go",
       "status": "A",
-      "sha256": "9f30cb889a2d35117358d96fd4f89936b442ef5c0a64e98043f9b60556c15fb0"
+      "sha256": "9ec8e85c8ab468d4fa124c221b5cc40b22a6abce9ff53e1bb5986f1e0b17430e"
     },
     {
-      "path": "internal/control/config.go",
-      "status": "M",
-      "sha256": "f74a0ff35a6726e867fa9f1332df4586e269590872c2a788eb445f07878f9eb6"
+      "path": "internal/control/centralconfig/doc.go",
+      "status": "A",
+      "sha256": "2d3232a180602c4b5dcee6d0f09b3601b0c20d242c17f9cea1adef86e4a25c1a"
     },
     {
       "path": "third_party/status-go/central_config.go",

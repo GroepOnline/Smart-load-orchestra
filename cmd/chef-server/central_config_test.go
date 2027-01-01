@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/GroepOnline/Smart-load-orchestra/internal/control"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/control/centralconfig"
 )
 
 func TestLoadOfflineContractCentralConfigOverlayAndFailClosed(t *testing.T) {
@@ -131,7 +131,7 @@ func TestLoadOfflineContractRejectsNonPositiveCentralConfigValues(t *testing.T) 
 func TestApplyCentralConfigPatchRejectsNegativeValue(t *testing.T) {
 	t.Parallel()
 	policy := &offlineContract{HeartbeatIntervalMS: 5000}
-	err := applyCentralConfigPatch(policy, control.CentralConfigPolicyPatch{
+	err := applyCentralConfigPatch(policy, centralconfig.CentralConfigPolicyPatch{
 		HeartbeatIntervalMS: -10,
 	})
 	if err == nil {

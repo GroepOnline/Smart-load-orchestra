@@ -1,4 +1,4 @@
-package control
+package centralconfig
 
 import (
 	"context"
@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/pkg/httpclient"
 	statussdk "github.com/GroepOnline/chefgroep-status/sdk/go"
 )
@@ -342,4 +343,34 @@ func (p CentralConfigPolicyPatch) Apply(targets PolicyPatchTargets) error {
 		}
 	}
 	return nil
+}
+
+// ApplyCentralConfigPolicyPatch overlays non-zero policy fields from a
+// central-config snapshot onto a target PlatformPolicy without mutating
+// unrelated fields.
+func ApplyCentralConfigPolicyPatch(policy *domain.PlatformPolicy, patch CentralConfigPolicyPatch) {
+	if policy == nil {
+		return
+	}
+	if patch.HeartbeatIntervalMS > 0 {
+		policy.HeartbeatIntervalMs = patch.HeartbeatIntervalMS
+	}
+	if patch.AcceptTTLMS > 0 {
+		policy.AcceptTTLMs = patch.AcceptTTLMS
+	}
+	if patch.RunningLeaseTTLMS > 0 {
+		policy.RunningLeaseTTLMs = patch.RunningLeaseTTLMS
+	}
+	if patch.ReaperIntervalMS > 0 {
+		policy.ReaperIntervalMs = patch.ReaperIntervalMS
+	}
+	if patch.FailoverBudgetMS > 0 {
+		policy.FailoverBudgetMs = patch.FailoverBudgetMS
+	}
+	if patch.SelfFenceMarginMS > 0 {
+		policy.SelfFenceMarginMs = patch.SelfFenceMarginMS
+	}
+	if patch.NodeJWTMaxTTLSec > 0 {
+		policy.NodeJWTMaxTTLSec = patch.NodeJWTMaxTTLSec
+	}
 }
