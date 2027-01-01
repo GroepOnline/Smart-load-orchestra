@@ -46,6 +46,24 @@ func TestMakefileHasTarget(t *testing.T) {
 			want:     false,
 		},
 		{
+			name:     "spaced_simple_variable_assignment",
+			makefile: "verify-ts-sdk := npm test\n",
+			target:   "verify-ts-sdk",
+			want:     false,
+		},
+		{
+			name:     "append_variable_assignment",
+			makefile: "verify-ts-sdk += foo: bar\n",
+			target:   "verify-ts-sdk",
+			want:     false,
+		},
+		{
+			name:     "conditional_variable_assignment",
+			makefile: "verify-ts-sdk ?= foo: bar\n",
+			target:   "verify-ts-sdk",
+			want:     false,
+		},
+		{
 			name:     "posix_variable_assignment",
 			makefile: "verify-ts-sdk::=npm test\n",
 			target:   "verify-ts-sdk",
