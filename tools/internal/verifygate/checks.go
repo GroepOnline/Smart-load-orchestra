@@ -376,14 +376,16 @@ func validateRepoYAML(root string, stdout io.Writer) error {
 
 func checkGovulncheck(root string, env []string, stdout, stderr io.Writer) error {
 	goModPath := filepath.Join(root, "go.mod")
-	hasAuthGo := isFilePath(filepath.Join(root, "third_party", "auth-go", "go.mod"))
+	nestedMods := []string{"third_party/auth-go", "third_party/status-go"}
 	if raw, err := os.ReadFile(goModPath); err == nil && strings.Contains(string(raw), "golang.org/x/vuln/cmd/govulncheck") { //nolint:gosec // internal tool reads workspace file path
 		if err := runStreaming(root, env, stdout, stderr, "go", "tool", "govulncheck", "./..."); err != nil {
 			return fmt.Errorf("govulncheck (go tool) failed: %w", err)
 		}
-		if hasAuthGo {
-			if err := runStreaming(root, env, stdout, stderr, "go", "tool", "govulncheck", "-C", "third_party/auth-go", "./..."); err != nil {
-				return fmt.Errorf("govulncheck (go tool, third_party/auth-go) failed: %w", err)
+		for _, rel := range nestedMods {
+			if isFilePath(filepath.Join(root, filepath.FromSlash(rel), "go.mod")) {
+				if err := runStreaming(root, env, stdout, stderr, "go", "tool", "govulncheck", "-C", rel, "./..."); err != nil {
+					return fmt.Errorf("govulncheck (go tool, %s) failed: %w", rel, err)
+				}
 			}
 		}
 		_, _ = fmt.Fprintln(stdout, "PASS: govulncheck (go tool)")
@@ -393,9 +395,11 @@ func checkGovulncheck(root string, env []string, stdout, stderr io.Writer) error
 		if err := runStreaming(root, env, stdout, stderr, "govulncheck", "./..."); err != nil {
 			return fmt.Errorf("govulncheck failed: %w", err)
 		}
-		if hasAuthGo {
-			if err := runStreaming(root, env, stdout, stderr, "govulncheck", "-C", "third_party/auth-go", "./..."); err != nil {
-				return fmt.Errorf("govulncheck (third_party/auth-go) failed: %w", err)
+		for _, rel := range nestedMods {
+			if isFilePath(filepath.Join(root, filepath.FromSlash(rel), "go.mod")) {
+				if err := runStreaming(root, env, stdout, stderr, "govulncheck", "-C", rel, "./..."); err != nil {
+					return fmt.Errorf("govulncheck (%s) failed: %w", rel, err)
+				}
 			}
 		}
 		_, _ = fmt.Fprintln(stdout, "PASS: govulncheck")
