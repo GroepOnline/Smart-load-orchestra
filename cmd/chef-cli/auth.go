@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"encoding/json"
+	"crypto"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/cli/cluster"
 	pkgauth "github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 )
 
@@ -26,33 +27,7 @@ var (
 )
 
 func resolveAuthIssuer(flagValue string) string {
-	if v := strings.TrimSpace(flagValue); v != "" {
-		return strings.TrimRight(v, "/")
-	}
-	if v := strings.TrimSpace(os.Getenv(auth.EnvAuthIssuer)); v != "" {
-		return strings.TrimRight(v, "/")
-	}
-	return auth.DefaultAuthIssuer
-}
-
-func resolveAuthClientID(flagValue string) string {
-	if v := strings.TrimSpace(flagValue); v != "" {
-		return v
-	}
-	if v := strings.TrimSpace(os.Getenv(pkgauth.EnvAuthClientID)); v != "" {
-		return v
-	}
-	return auth.DefaultAuthClientID
-}
-
-func resolveAuthResource(flagValue string) string {
-	if v := strings.TrimSpace(flagValue); v != "" {
-		return v
-	}
-	if v := strings.TrimSpace(os.Getenv(pkgauth.EnvAuthResource)); v != "" {
-		return v
-	}
-	return auth.DefaultAuthResource
+	return cluster.ResolveAuthIssuer(flagValue, "")
 }
 
 func resolveAuthScope(flagValue string) string {
@@ -145,6 +120,9 @@ func openCredentialStoreForCLI(mode, filePath string, allowFileFallback bool) (a
 func loginCmd(ctx context.Context, args []string, _ io.Reader, stdout, stderr io.Writer) error {
 	fs := pflag.NewFlagSet("login", pflag.ContinueOnError)
 	fs.SetOutput(stderr)
+	endpointFlag := fs.String("endpoint", "", "control plane base URL for RFC 9728 OAuth discovery and context profile")
+	telemetryFlag := fs.String("telemetry-endpoint", "", "optional telemetry plane base URL to save in the context profile")
+	contextFlag := fs.String("context", "", "named cluster context to create/update and activate")
 	issuerFlag := fs.String("issuer", "", "OAuth 2.1 issuer URL (env "+auth.EnvAuthIssuer+", default "+auth.DefaultAuthIssuer+")")
 	clientIDFlag := fs.String("client-id", "", "OAuth client ID (env "+pkgauth.EnvAuthClientID+", default "+auth.DefaultAuthClientID+")")
 	resourceFlag := fs.String("resource", "", "RFC 8707 resource audience (env "+pkgauth.EnvAuthResource+", default "+auth.DefaultAuthResource+")")
@@ -167,6 +145,19 @@ func loginCmd(ctx context.Context, args []string, _ io.Reader, stdout, stderr io
 		return fmt.Errorf("login does not accept positional arguments: %v", fs.Args())
 	}
 
+	target, err := cluster.PrepareLoginTarget(ctx, cluster.LoginTargetInput{
+		Endpoint:          *endpointFlag,
+		TelemetryEndpoint: *telemetryFlag,
+		ContextName:       *contextFlag,
+		Issuer:            *issuerFlag,
+		Resource:          *resourceFlag,
+		ClientID:          *clientIDFlag,
+		Version:           cliVersion(),
+	})
+	if err != nil {
+		return err
+	}
+
 	dpopSigner, dpopKeySource, err := auth.ResolveLoginDPoPSigner(*dpopKeyFile, *noDPoP)
 	if err != nil {
 		return err
@@ -177,19 +168,60 @@ func loginCmd(ctx context.Context, args []string, _ io.Reader, stdout, stderr io
 		return err
 	}
 
-	issuer := resolveAuthIssuer(*issuerFlag)
-	oauthCfg := auth.InteractiveOAuthConfig{
-		Issuer:        issuer,
-		ClientID:      resolveAuthClientID(*clientIDFlag),
-		Resource:      resolveAuthResource(*resourceFlag),
-		Scope:         resolveAuthScope(*scopeFlag),
+	oauthCfg := buildInteractiveOAuthConfig(target, resolveAuthScope(*scopeFlag), dpopSigner, dpopKeySource, *noBrowser, stderr)
+
+	loginCtx, cancel := context.WithTimeout(ctx, defaultInteractiveLoginTimeout)
+	defer cancel()
+
+	var creds *auth.SessionCredentials
+	if *deviceFlow {
+		creds, err = auth.LoginDevice(loginCtx, oauthCfg)
+	} else {
+		creds, err = auth.LoginPKCE(loginCtx, oauthCfg)
+	}
+	if err != nil {
+		return err
+	}
+	if err := store.Save(ctx, target.Issuer, creds); err != nil {
+		return fmt.Errorf("save credentials to %s store: %w", store.Backend(), err)
+	}
+	savedCtx := ""
+	if target.ControlEndpoint != "" {
+		savedCtx, err = cluster.SaveLoginContext(target.ContextName, cluster.ContextProfile{
+			ControlEndpoint:   target.ControlEndpoint,
+			TelemetryEndpoint: target.TelemetryEndpoint,
+			Issuer:            target.Issuer,
+			Resource:          target.Resource,
+			ClientID:          target.ClientID,
+		})
+		if err != nil {
+			return fmt.Errorf("save cluster context: %w", err)
+		}
+	}
+	resetCLITokenCache()
+	return cluster.WriteLoginOutput(stdout, *jsonOut, store.Backend(), credentialStorePath(store), savedCtx, target.ControlEndpoint, creds)
+}
+
+func buildInteractiveOAuthConfig(
+	target *cluster.LoginTarget,
+	scope string,
+	dpopSigner crypto.Signer,
+	dpopKeySource string,
+	noBrowser bool,
+	stderr io.Writer,
+) auth.InteractiveOAuthConfig {
+	return auth.InteractiveOAuthConfig{
+		Issuer:        target.Issuer,
+		ClientID:      target.ClientID,
+		Resource:      target.Resource,
+		Scope:         scope,
 		Component:     "cli",
 		Version:       cliVersion(),
 		DPoPSigner:    dpopSigner,
 		DPoPKeySource: dpopKeySource,
 		OnAuthURL: func(authURL string) error {
 			_, _ = fmt.Fprintf(stderr, "Open this URL in your browser to authenticate:\n  %s\n", authURL)
-			if !*noBrowser {
+			if !noBrowser {
 				if openErr := openBrowserFunc(authURL); openErr != nil {
 					_, _ = fmt.Fprintf(stderr, "Could not open browser automatically (%v); open the URL manually.\n", openErr)
 				}
@@ -204,79 +236,12 @@ func loginCmd(ctx context.Context, args []string, _ io.Reader, stdout, stderr io
 			return nil
 		},
 	}
-
-	loginCtx, cancel := context.WithTimeout(ctx, defaultInteractiveLoginTimeout)
-	defer cancel()
-
-	var creds *auth.SessionCredentials
-	if *deviceFlow {
-		creds, err = auth.LoginDevice(loginCtx, oauthCfg)
-	} else {
-		creds, err = auth.LoginPKCE(loginCtx, oauthCfg)
-	}
-	if err != nil {
-		return err
-	}
-	if err := store.Save(ctx, issuer, creds); err != nil {
-		return fmt.Errorf("save credentials to %s store: %w", store.Backend(), err)
-	}
-	resetCLITokenCache()
-	return writeLoginOutput(stdout, *jsonOut, store.Backend(), credentialStorePath(store), creds)
-}
-
-func writeLoginOutput(stdout io.Writer, asJSON bool, backend, credPath string, creds *auth.SessionCredentials) error {
-	tokenType := strings.TrimSpace(creds.TokenType)
-	if tokenType == "" {
-		tokenType = "Bearer"
-	}
-	dpopEnabled := strings.EqualFold(tokenType, "DPoP")
-	if asJSON {
-		summary := struct {
-			Issuer         string    `json:"issuer"`
-			ClientID       string    `json:"client_id"`
-			Backend        string    `json:"backend"`
-			CredentialFile string    `json:"credential_file,omitempty"`
-			TokenType      string    `json:"token_type"`
-			DPoPEnabled    bool      `json:"dpop_enabled"`
-			DPoPThumbprint string    `json:"dpop_thumbprint,omitempty"`
-			DPoPKeySource  string    `json:"dpop_key_source,omitempty"`
-			ExpiresAt      time.Time `json:"expires_at"`
-			Scope          string    `json:"scope,omitempty"`
-		}{
-			Issuer:         creds.Issuer,
-			ClientID:       creds.ClientID,
-			Backend:        backend,
-			CredentialFile: credPath,
-			TokenType:      tokenType,
-			DPoPEnabled:    dpopEnabled,
-			DPoPThumbprint: creds.DPoPThumbprint,
-			DPoPKeySource:  creds.DPoPKeySource,
-			ExpiresAt:      creds.ExpiresAt.UTC(),
-			Scope:          creds.Scope,
-		}
-		raw, err := json.MarshalIndent(summary, "", "  ")
-		if err != nil {
-			return err
-		}
-		return writeBody(stdout, raw)
-	}
-	dpopMeta := ""
-	if dpopEnabled {
-		dpopMeta = fmt.Sprintf(", token_type %s, dpop_thumbprint %s, dpop_key_source %s", tokenType, creds.DPoPThumbprint, creds.DPoPKeySource)
-	}
-	if credPath != "" {
-		_, err := fmt.Fprintf(stdout, "Logged in to %s (stored in %s at %s%s, expires %s)\n",
-			creds.Issuer, backend, credPath, dpopMeta, creds.ExpiresAt.UTC().Format(time.RFC3339))
-		return err
-	}
-	_, err := fmt.Fprintf(stdout, "Logged in to %s (stored in %s%s, expires %s)\n",
-		creds.Issuer, backend, dpopMeta, creds.ExpiresAt.UTC().Format(time.RFC3339))
-	return err
 }
 
 func logoutCmd(ctx context.Context, args []string, _ io.Reader, stdout, stderr io.Writer) error {
 	fs := pflag.NewFlagSet("logout", pflag.ContinueOnError)
 	fs.SetOutput(stderr)
+	contextFlag := fs.String("context", "", "named cluster context to resolve issuer from (env "+cluster.EnvContext+")")
 	issuerFlag := fs.String("issuer", "", "OAuth 2.1 issuer URL (env "+auth.EnvAuthIssuer+", default "+auth.DefaultAuthIssuer+")")
 	storeMode := fs.String("credential-store", "", "credential store backend: auto, keychain, or file (env "+auth.EnvAuthCredentialStore+")")
 	allowFileStore := fs.Bool("allow-file-store", false, "explicitly allow 0600 file fallback on headless hosts without an OS keychain")
@@ -292,7 +257,7 @@ func logoutCmd(ctx context.Context, args []string, _ io.Reader, stdout, stderr i
 		return fmt.Errorf("logout does not accept positional arguments: %v", fs.Args())
 	}
 
-	issuer := resolveAuthIssuer(*issuerFlag)
+	issuer := cluster.ResolveAuthIssuer(*issuerFlag, *contextFlag)
 	store, creds, loadErr := loadSessionWithAutoFileFallback(ctx, issuer, *storeMode, *credFile, *allowFileStore)
 	if loadErr != nil && (store == nil || errors.Is(loadErr, auth.ErrKeychainUnavailable)) {
 		if errors.Is(loadErr, auth.ErrKeychainUnavailable) {
