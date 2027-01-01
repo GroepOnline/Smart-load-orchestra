@@ -151,14 +151,6 @@ func (b *RuntimeSecretBroker) ValidateHandleKey(ctx context.Context) error {
 	return b.ledger.ValidateKeys(ctx)
 }
 
-// ValidateHandleKey verifies that the configured handle ledger encryption key
-// (and any PreviousHandleKeyRefs) resolves via auth.Resolver and decodes to
-// valid 256-bit AES keys.
-func (b *RuntimeSecretBroker) ValidateHandleKey(ctx context.Context) error {
-	_, err := b.resolveHandleKeys(ctx)
-	return err
-}
-
 type structuredRuntimeSecret struct {
 	Value    string `json:"value"`
 	Name     string `json:"name,omitempty"`
