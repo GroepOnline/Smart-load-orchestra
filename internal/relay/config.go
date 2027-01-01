@@ -13,11 +13,12 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/streamworker"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/valkeyboot"
 )
 
 // MaxDurationMillis is the largest whole millisecond interval representable by time.Duration.
-const MaxDurationMillis int64 = math.MaxInt64 / int64(time.Millisecond)
+const MaxDurationMillis int64 = streamworker.MaxDurationMillis
 
 // WaitAOFConfig holds the Class-C durability pin settings for Valkey writes.
 type WaitAOFConfig struct {
@@ -131,8 +132,8 @@ func (c FileConfig) Validate() error {
 	if !domain.ValidEventShardCount(c.EventShardCount) {
 		return fmt.Errorf("relay: event_shard_count %d must be between 1 and %d", c.EventShardCount, domain.EventShardCount)
 	}
-	if c.StreamGroup == "" {
-		return fmt.Errorf("relay: stream_group is required")
+	if err := relayFileStreamConfig(c).Validate("relay"); err != nil {
+		return err
 	}
 	if err := c.validateTimersAndBatches(); err != nil {
 		return err
@@ -158,22 +159,14 @@ func (c FileConfig) validateValkeyCluster() error {
 }
 
 func (c FileConfig) validateTimersAndBatches() error {
-	if max(c.OutboxPollIntervalMS, c.StreamReadBlockMS, c.StreamClaimMinIdleMS,
-		c.StreamClaimIntervalMS, c.WebhookDeliveryTimeoutMS, c.RetryInitialBackoffMS,
+	if err := streamworker.ValidateMillisBounds("relay",
+		c.WebhookDeliveryTimeoutMS, c.RetryInitialBackoffMS,
 		c.RetryMaxBackoffMS, c.RetryMaxRetryAfterMS, c.DestinationCacheTTLMS,
-		c.HTTPReadHeaderTimeoutMS, c.HTTPShutdownTimeoutMS, c.WorkerShutdownTimeoutMS,
+		c.HTTPReadHeaderTimeoutMS, c.HTTPShutdownTimeoutMS,
 		c.WaitAOF.TimeoutMS, c.ValkeyCluster.StateReloadIntervalMS,
-		c.ValkeyCluster.RetryMinBackoffMS, c.ValkeyCluster.RetryMaxBackoffMS) > MaxDurationMillis {
-		return fmt.Errorf("relay: millisecond durations must not exceed %d", MaxDurationMillis)
-	}
-	if c.OutboxPollIntervalMS < 1 || c.OutboxBatchSize < 1 {
-		return fmt.Errorf("relay: outbox_poll_interval_ms and outbox_batch_size must be positive")
-	}
-	if c.StreamReadBlockMS < 1 || c.StreamReadBatchSize < 1 || c.StreamMaxLen < 1 {
-		return fmt.Errorf("relay: stream_read_block_ms, stream_read_batch_size, and stream_max_len must be positive")
-	}
-	if c.StreamClaimMinIdleMS < 1 || c.StreamClaimIntervalMS < 1 || c.StreamClaimBatchSize < 1 {
-		return fmt.Errorf("relay: stream claim idle, interval, and batch size must be positive")
+		c.ValkeyCluster.RetryMinBackoffMS, c.ValkeyCluster.RetryMaxBackoffMS,
+	); err != nil {
+		return err
 	}
 	if c.MaxDeliveryAttempts < 1 || c.WebhookDeliveryTimeoutMS < 1 || c.DestinationScanPageLimit < 1 {
 		return fmt.Errorf("relay: delivery attempts, timeout, and destination scan page limit must be positive")
@@ -223,8 +216,8 @@ func (c FileConfig) RuntimeConfig(consumerName string) (Config, error) {
 	if err := c.Validate(); err != nil {
 		return Config{}, err
 	}
-	if consumerName == "" {
-		return Config{}, fmt.Errorf("relay: consumer name is required")
+	if err := streamworker.ValidateStreamToken("consumer_name", consumerName); err != nil {
+		return Config{}, fmt.Errorf("relay: %w", err)
 	}
 	shards := make([]int, c.EventShardCount)
 	for i := range shards {
@@ -295,11 +288,6 @@ func (c Config) Validate() error {
 	if !c.WritePin.Required() {
 		return fmt.Errorf("relay: write durability pin must require WAITAOF")
 	}
-	for _, shard := range c.Shards {
-		if shard < 0 || shard >= c.EventShardCount {
-			return fmt.Errorf("relay: shard %d out of [0, %d)", shard, c.EventShardCount)
-		}
-	}
 	return nil
 }
 
@@ -345,19 +333,43 @@ func (c Config) validateTimeoutsAndSecrets() error {
 }
 
 func (c Config) validateStreamSettings() error {
-	if c.StreamGroup == "" || c.ConsumerName == "" {
-		return fmt.Errorf("relay: stream group and consumer name are required")
-	}
-	if c.OutboxPollInterval < time.Millisecond || c.OutboxBatchSize < 1 {
-		return fmt.Errorf("relay: outbox poll interval and batch size must be positive")
-	}
-	if c.StreamReadBlock < time.Millisecond || c.StreamReadBatchSize < 1 || c.StreamMaxLen < 1 {
-		return fmt.Errorf("relay: stream read block, batch size, and stream max len must be positive")
-	}
-	if c.StreamClaimMinIdle < time.Millisecond || c.StreamClaimInterval < time.Millisecond || c.StreamClaimBatchSize < 1 {
-		return fmt.Errorf("relay: stream claim min idle, interval, and batch size must be positive")
+	if err := relayStreamWorkerConfig(c).Validate(); err != nil {
+		return fmt.Errorf("relay: %w", err)
 	}
 	return nil
+}
+
+func relayFileStreamConfig(c FileConfig) streamworker.FileConfig {
+	return streamworker.FileConfig{
+		StreamGroup:             c.StreamGroup,
+		OutboxPollIntervalMS:    c.OutboxPollIntervalMS,
+		OutboxBatchSize:         c.OutboxBatchSize,
+		StreamMaxLen:            c.StreamMaxLen,
+		StreamReadBlockMS:       c.StreamReadBlockMS,
+		StreamReadBatchSize:     c.StreamReadBatchSize,
+		StreamClaimMinIdleMS:    c.StreamClaimMinIdleMS,
+		StreamClaimIntervalMS:   c.StreamClaimIntervalMS,
+		StreamClaimBatchSize:    c.StreamClaimBatchSize,
+		WorkerShutdownTimeoutMS: c.WorkerShutdownTimeoutMS,
+	}
+}
+
+func relayStreamWorkerConfig(c Config) streamworker.Config {
+	return streamworker.Config{
+		EventShardCount:       c.EventShardCount,
+		Shards:                c.Shards,
+		StreamGroup:           c.StreamGroup,
+		ConsumerName:          c.ConsumerName,
+		OutboxPollInterval:    c.OutboxPollInterval,
+		OutboxBatchSize:       c.OutboxBatchSize,
+		StreamMaxLen:          c.StreamMaxLen,
+		StreamReadBlock:       c.StreamReadBlock,
+		StreamReadBatchSize:   c.StreamReadBatchSize,
+		StreamClaimMinIdle:    c.StreamClaimMinIdle,
+		StreamClaimInterval:   c.StreamClaimInterval,
+		StreamClaimBatchSize:  c.StreamClaimBatchSize,
+		WorkerShutdownTimeout: c.WorkerShutdownTimeout,
+	}
 }
 
 func validateConcurrencyLimits(maxDeliveries, maxPerDest, maxShardMsgs int) error {
