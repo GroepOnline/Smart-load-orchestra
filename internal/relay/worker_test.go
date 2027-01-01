@@ -1189,7 +1189,7 @@ func TestConsumeShardRecoversMissingGroupAndResetsReclaimCursor(t *testing.T) {
 		}
 		var logs syncBuffer
 		w := newTestNoGroupWorker(t, cmd, &logs)
-		w.setReclaimCursor(0, "9-0")
+		w.engine.SetReclaimCursor(0, "9-0")
 
 		n, err := w.ConsumeShard(context.Background(), 0)
 		if err != nil || n != 1 {
@@ -1201,7 +1201,7 @@ func TestConsumeShardRecoversMissingGroupAndResetsReclaimCursor(t *testing.T) {
 		if len(cmd.createStartIDs) != 1 || cmd.createStartIDs[0] != "0" {
 			t.Fatalf("createStartIDs=%v, want [0]", cmd.createStartIDs)
 		}
-		if got := w.reclaimStarts[0]; got != "0-0" {
+		if got := w.engine.ReclaimCursor(0); got != "0-0" {
 			t.Fatalf("reclaimStarts[0]=%q, want 0-0", got)
 		}
 		if !strings.Contains(logs.String(), "relay recreating missing stream consumer group") {
@@ -1256,7 +1256,7 @@ func TestConsumeShardRecoversMissingGroupAndResetsReclaimCursor(t *testing.T) {
 		}
 		var logs syncBuffer
 		w := newTestNoGroupWorker(t, cmd, &logs)
-		w.setReclaimCursor(0, "8-0")
+		w.engine.SetReclaimCursor(0, "8-0")
 
 		n, err := w.ConsumeShard(context.Background(), 0)
 		if err == nil || !errors.Is(err, errCreate) || !errors.Is(err, errNoGroup) || n != 0 {
@@ -1265,7 +1265,7 @@ func TestConsumeShardRecoversMissingGroupAndResetsReclaimCursor(t *testing.T) {
 		if cmd.createCalls != 1 || cmd.readCalls != 1 {
 			t.Fatalf("createCalls=%d readCalls=%d, want 1 and 1", cmd.createCalls, cmd.readCalls)
 		}
-		if got := w.reclaimStarts[0]; got != "8-0" {
+		if got := w.engine.ReclaimCursor(0); got != "8-0" {
 			t.Fatalf("reclaimStarts[0]=%q, want 8-0 unchanged on failed recreation", got)
 		}
 	})
@@ -1282,7 +1282,7 @@ func TestReclaimShardRecoversMissingGroupAndResetsCursor(t *testing.T) {
 		}
 		var logs syncBuffer
 		w := newTestNoGroupWorker(t, cmd, &logs)
-		w.setReclaimCursor(0, "5-0")
+		w.engine.SetReclaimCursor(0, "5-0")
 
 		n, err := w.ReclaimShard(context.Background(), 0)
 		if err != nil || n != 0 {
@@ -1311,13 +1311,13 @@ func TestReclaimShardRecoversMissingGroupAndResetsCursor(t *testing.T) {
 		}
 		var logs syncBuffer
 		w := newTestNoGroupWorker(t, cmd, &logs)
-		w.setReclaimCursor(0, "7-0")
+		w.engine.SetReclaimCursor(0, "7-0")
 
 		n, err := w.ReclaimShard(context.Background(), 0)
 		if err != nil || n != 0 {
 			t.Fatalf("ReclaimShard n=%d err=%v, want 0 nil", n, err)
 		}
-		if got := w.reclaimStarts[0]; got != "0-0" {
+		if got := w.engine.ReclaimCursor(0); got != "0-0" {
 			t.Fatalf("reclaimStarts[0]=%q, want 0-0", got)
 		}
 	})
@@ -1332,13 +1332,13 @@ func TestReclaimShardRecoversMissingGroupAndResetsCursor(t *testing.T) {
 		}
 		var logs syncBuffer
 		w := newTestNoGroupWorker(t, cmd, &logs)
-		w.setReclaimCursor(0, "6-0")
+		w.engine.SetReclaimCursor(0, "6-0")
 
 		n, err := w.ReclaimShard(context.Background(), 0)
 		if err == nil || !errors.Is(err, errCreate) || !errors.Is(err, errNoGroup) || n != 0 {
 			t.Fatalf("ReclaimShard n=%d err=%v, want 0 and wrapped errCreate+errNoGroup", n, err)
 		}
-		if got := w.reclaimStarts[0]; got != "6-0" {
+		if got := w.engine.ReclaimCursor(0); got != "6-0" {
 			t.Fatalf("reclaimStarts[0]=%q, want 6-0 unchanged on failed recreation", got)
 		}
 	})
