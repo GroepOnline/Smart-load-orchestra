@@ -238,9 +238,6 @@ func runDeployRollout(args []string, promote bool, stdout, stderr io.Writer) int
 	proxyReloadCmd := fs.String("proxy-reload-cmd", "", "Remote SSH command executed to reload the ingress proxy on cutover and rollback (required for live cutovers)")
 	proxyReloadTimeout := fs.Duration("proxy-reload-timeout", 15*time.Second, "Timeout for the ingress proxy reload command")
 	drainDelay := fs.Duration("drain-delay", 5*time.Second, "Graceful drain delay after post-cutover verification before stopping the previous stack")
-	valkeyServerHash := fs.String("valkey-server-hash", "", "SHA-256 hex password hash for orchestra_server (required for live cutovers; or ORCHESTRA_VALKEY_SERVER_HASH)")
-	valkeyRelayHash := fs.String("valkey-relay-hash", "", "SHA-256 hex password hash for orchestra_relay (required for live cutovers; or ORCHESTRA_VALKEY_RELAY_HASH)")
-	valkeyHealthHash := fs.String("valkey-health-hash", "", "SHA-256 hex password hash for health check user (required for live cutovers; or ORCHESTRA_VALKEY_HEALTH_HASH)")
 	stagingReport := fs.String("staging-report", "", "Path to verified staging rollout report (required for production promotion)")
 	outputReport := fs.String("output", "", "Optional output JSON path for rollout verification report")
 	summaryPath := fs.String("summary-file", os.Getenv("GITHUB_STEP_SUMMARY"), "Optional Markdown workflow summary file")
@@ -280,9 +277,9 @@ func runDeployRollout(args []string, promote bool, stdout, stderr io.Writer) int
 		DrainDelay:         *drainDelay,
 		Manifest:           manifest,
 		ACLOptions: deploy.ValkeyACLOptions{
-			ServerPasswordHash: stringOrEnv(*valkeyServerHash, "ORCHESTRA_VALKEY_SERVER_HASH"),
-			RelayPasswordHash:  stringOrEnv(*valkeyRelayHash, "ORCHESTRA_VALKEY_RELAY_HASH"),
-			HealthPasswordHash: stringOrEnv(*valkeyHealthHash, "ORCHESTRA_VALKEY_HEALTH_HASH"),
+			ServerPasswordHash: os.Getenv("ORCHESTRA_VALKEY_SERVER_HASH"),
+			RelayPasswordHash:  os.Getenv("ORCHESTRA_VALKEY_RELAY_HASH"),
+			HealthPasswordHash: os.Getenv("ORCHESTRA_VALKEY_HEALTH_HASH"),
 		},
 		Attestation:         buildDeployAttestationConfig(manifest, *signerWorkflow, *allowLegacy, *trustedRoot, *apiURL),
 		StagingReportPath:   *stagingReport,

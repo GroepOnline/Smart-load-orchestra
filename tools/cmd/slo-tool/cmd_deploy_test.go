@@ -331,3 +331,28 @@ func TestDeployCLIHelpDoesNotLeakValkeyHashEnv(t *testing.T) {
 		t.Fatalf("rendered users.acl failed validation: %v", err)
 	}
 }
+
+func TestDeployRolloutRejectsValkeyHashCLIFlags(t *testing.T) {
+	t.Parallel()
+	hash := strings.Repeat("a", 64)
+	for _, action := range []string{"rollout", "promote"} {
+		var helpOut, helpErr bytes.Buffer
+		_ = run([]string{"deploy", action, "-h"}, strings.NewReader(""), &helpOut, &helpErr)
+		helpText := helpOut.String() + helpErr.String()
+		for _, flagName := range []string{"--valkey-server-hash", "--valkey-relay-hash", "--valkey-health-hash"} {
+			if strings.Contains(helpText, flagName) {
+				t.Errorf("deploy %s -h must not expose %s", action, flagName)
+			}
+			var stdout, stderr bytes.Buffer
+			rc := run([]string{
+				"deploy", action,
+				"--manifest", filepath.Join(t.TempDir(), "missing.json"),
+				"--staging-report", filepath.Join(t.TempDir(), "missing-report.json"),
+				flagName, hash,
+			}, strings.NewReader(""), &stdout, &stderr)
+			if rc != 2 {
+				t.Errorf("deploy %s %s rc=%d, want 2 (flag must not be accepted on argv; stderr=%q)", action, flagName, rc, stderr.String())
+			}
+		}
+	}
+}
