@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "0fa82ba390801f3c9a4cc86df662e013ae8a1293",
-  "base_tree_sha": "870cb03b0e09c51b28e3eff8e1f14e3bf4d39f1a",
-  "diff_digest_sha256": "549478525a9fed0e8061d99e436c2a504d332a4fe62f3d927532d2aab53ff146",
+  "base_sha": "12b46e9f27c81ee436c279e4d2cc84bc4a5874e3",
+  "base_tree_sha": "08d455ed78a2ad1fd047d2dd14d67695aefbd147",
+  "diff_digest_sha256": "9360133d73eca44ec82fee6977cf9da8f49101350a238d4076bd85f5d998efba",
   "checks": [
     "verify-gate"
   ],
@@ -25,7 +25,7 @@
     {
       "path": "cmd/chef-server/plane_builders.go",
       "status": "M",
-      "sha256": "b8fda5605eac5f43fb27f9e4bb53480cecd6ddfecb9e12f026e44117d4f3f44c"
+      "sha256": "b1e907a44d27a6ca1103afd449bdcb6de2ca2f9bb4ed858da17f1f33a6dfa3bd"
     },
     {
       "path": "internal/auth/dpop_proxy.go",

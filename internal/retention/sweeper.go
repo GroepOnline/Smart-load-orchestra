@@ -32,6 +32,7 @@ type Sweeper struct {
 	logger         *slog.Logger
 	clock          domain.Clock
 	migrationCheck func() error
+	fenceGuard     func(context.Context) error
 
 	traceCursor string
 	dlqCursor   string
@@ -82,6 +83,19 @@ func (s *Sweeper) Configure(logger *slog.Logger, migrationCheck func() error) {
 	s.migrationCheck = migrationCheck
 }
 
+// SetFenceGuard sets an optional worker lease epoch guard invoked before each
+// Valkey maintenance write pass.
+func (s *Sweeper) SetFenceGuard(guard func(context.Context) error) {
+	s.fenceGuard = guard
+}
+
+func (s *Sweeper) checkFence(ctx context.Context) bool {
+	if s.fenceGuard == nil {
+		return true
+	}
+	return s.fenceGuard(ctx) == nil
+}
+
 // RunPass executes one bounded retention pass across events, decision traces,
 // and idle webhook DLQs.
 func (s *Sweeper) RunPass(ctx context.Context) {
@@ -117,6 +131,9 @@ func (s *Sweeper) RunPass(ctx context.Context) {
 }
 
 func (s *Sweeper) runEventsPass(ctx context.Context) (redisstore.EventReapResult, bool) {
+	if !s.checkFence(ctx) {
+		return redisstore.EventReapResult{}, false
+	}
 	eventRes, err := s.reaper.ReapEvents(ctx, s.cfg.Events, s.cfg.BatchSize)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -132,7 +149,7 @@ func (s *Sweeper) runEventsPass(ctx context.Context) (redisstore.EventReapResult
 }
 
 func (s *Sweeper) runDecisionTracesPass(ctx context.Context) (int64, bool) {
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || !s.checkFence(ctx) {
 		return 0, false
 	}
 	pruned, nextTrace, err := s.reaper.ReapDecisionTraces(ctx, s.cfg.DecisionTrace, s.traceCursor, s.cfg.BatchSize)
@@ -151,7 +168,7 @@ func (s *Sweeper) runDecisionTracesPass(ctx context.Context) (int64, bool) {
 }
 
 func (s *Sweeper) runWebhookDLQPass(ctx context.Context) (int64, bool) {
-	if ctx.Err() != nil || s.slots == nil || !s.writePin.Required() {
+	if ctx.Err() != nil || s.slots == nil || !s.writePin.Required() || !s.checkFence(ctx) {
 		return 0, false
 	}
 	evicted, err := s.reapIdleWebhookDLQs(ctx)

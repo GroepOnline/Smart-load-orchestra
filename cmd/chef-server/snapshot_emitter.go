@@ -26,12 +26,16 @@ func shouldWireSnapshotPush(planes []string, ownerPlane string) bool {
 }
 
 func newSnapshotEmitterFromConfig(cfg snapshotPushConfig, allocs ...webhook.SequenceAllocator) (*webhook.SnapshotEmitter, error) {
-	if !cfg.Enabled {
-		return webhook.NewSnapshotEmitter(webhook.SnapshotEmitterConfig{Enabled: false})
-	}
 	var seqAlloc webhook.SequenceAllocator
 	if len(allocs) > 0 {
 		seqAlloc = allocs[0]
+	}
+	return newSnapshotEmitterWithFence(cfg, seqAlloc, nil)
+}
+
+func newSnapshotEmitterWithFence(cfg snapshotPushConfig, seqAlloc webhook.SequenceAllocator, fenceValidator func(context.Context) error) (*webhook.SnapshotEmitter, error) {
+	if !cfg.Enabled {
+		return webhook.NewSnapshotEmitter(webhook.SnapshotEmitterConfig{Enabled: false})
 	}
 	tokenSource, err := webhook.BuildSnapshotPushTokenSource(cfg.OAuth, version, cfg.Timeout)
 	if err != nil {
@@ -54,6 +58,7 @@ func newSnapshotEmitterFromConfig(cfg snapshotPushConfig, allocs ...webhook.Sequ
 		Version:               version,
 		AllowInsecureLoopback: cfg.AllowInsecureLoopback,
 		SequenceAllocator:     seqAlloc,
+		FenceValidator:        fenceValidator,
 	})
 }
 
@@ -72,7 +77,8 @@ func wireSnapshotPush(handlers *planeHandlers, planes []string, cfg snapshotPush
 			return fmt.Errorf("snapshot collector requires positive control max_page_limit")
 		}
 	}
-	emitter, err := newSnapshotEmitterFromConfig(cfg, handlers.snapshotSeqAllocator)
+	fenceValidator := workerlease.NewFenceGuard(handlers.workerLeaseStore, handlers.workerLeaseMetrics, nil, "snapshot_push")
+	emitter, err := newSnapshotEmitterWithFence(cfg, handlers.snapshotSeqAllocator, fenceValidator)
 	if err != nil {
 		return err
 	}
@@ -112,7 +118,11 @@ func startSnapshotPushMaintenance(workers *backgroundWorkerGroup, logger *slog.L
 		}
 		return
 	}
+	validateFence := workerlease.NewFenceGuard(handlers.workerLeaseStore, handlers.workerLeaseMetrics, logger, "snapshot_push")
 	runOnce := func(ctx context.Context) {
+		if !workerlease.CheckGuard(ctx, validateFence) {
+			return
+		}
 		res, err := emitter.PushFromCollector(ctx, collect)
 		if err != nil {
 			if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
@@ -136,5 +146,6 @@ func startSnapshotPushMaintenance(workers *backgroundWorkerGroup, logger *slog.L
 		handlers.workerLeaseStore,
 		logger,
 		runOnce,
+		handlers.workerLeaseMetrics,
 	)
 }
