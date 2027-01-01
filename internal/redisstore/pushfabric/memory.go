@@ -1,4 +1,4 @@
-package redisstore
+package pushfabric
 
 import (
 	"context"
@@ -14,18 +14,20 @@ type MemoryPushFabric struct {
 	mu                 sync.Mutex
 	subs               map[string]map[*memPushSubscription]struct{}
 	bufSize            int
+	errs               ErrorSentinels
 	totalSubscriptions int64
 	activeCount        int64
 }
 
 // NewMemoryPushFabric returns an in-memory PushFabric with bounded subscriber queues.
-func NewMemoryPushFabric(bufSize int) *MemoryPushFabric {
+func NewMemoryPushFabric(bufSize int, errs ErrorSentinels) *MemoryPushFabric {
 	if bufSize < 1 {
 		bufSize = defaultPushSubscriptionBuffer
 	}
 	return &MemoryPushFabric{
 		subs:    make(map[string]map[*memPushSubscription]struct{}),
 		bufSize: bufSize,
+		errs:    errs,
 	}
 }
 
@@ -49,7 +51,7 @@ func (m *MemoryPushFabric) Publish(ctx context.Context, channel, payload string)
 		return err
 	}
 	if channel == "" {
-		return fmt.Errorf("%w: empty channel", ErrBadInput)
+		return fmt.Errorf("%w: empty channel", m.errs.badInput())
 	}
 	m.mu.Lock()
 	targets := make([]*memPushSubscription, 0, len(m.subs[channel]))
@@ -70,7 +72,7 @@ func (m *MemoryPushFabric) Subscribe(ctx context.Context, channels ...string) (P
 		return nil, err
 	}
 	if len(channels) == 0 {
-		return nil, fmt.Errorf("%w: at least one channel is required", ErrBadInput)
+		return nil, fmt.Errorf("%w: at least one channel is required", m.errs.badInput())
 	}
 	sub := &memPushSubscription{
 		fabric:   m,
