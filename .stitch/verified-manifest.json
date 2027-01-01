@@ -5,101 +5,57 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "0fa82ba390801f3c9a4cc86df662e013ae8a1293",
-  "base_tree_sha": "870cb03b0e09c51b28e3eff8e1f14e3bf4d39f1a",
-  "diff_digest_sha256": "8e11328711922b3805fa4fd579bd5bafab0036b5433e0ea1b43426e0e6a9f4bc",
+  "base_sha": "12b46e9f27c81ee436c279e4d2cc84bc4a5874e3",
+  "base_tree_sha": "08d455ed78a2ad1fd047d2dd14d67695aefbd147",
+  "diff_digest_sha256": "5a85fe003dba599837005c3d3a4f9b9a07ea41e46caa77f9ab882e8b5a96bfba",
   "checks": [
-    "domain-proof",
-    "go-build",
-    "go-vet",
-    "gofmt",
-    "govulncheck",
-    "secret-hygiene",
-    "verify-cluster",
-    "verify-lint",
-    "verify-openapi",
-    "verify-unit-pbt-cov"
+    "verify-gate"
   ],
   "changed_files": [
     {
-      "path": ".github/workflows/verify.yml",
+      "path": "cmd/chef-cli/events.go",
       "status": "M",
-      "sha256": "43d8486553cddec2e42b9ae39c521977e76d3a009a1e0f13763fc287d82ddf74"
+      "sha256": "b6c748b717ba5c1401d1ef87758714dc0f47a41cf331c5f48af86f2cdcf13a30"
     },
     {
-      "path": "configs/sentinel-workflow-trust.json",
-      "status": "M",
-      "sha256": "cba73908e1536e885f7bfa854cff45773dbd2fe090ab352a53d57bd478d509c4"
-    },
-    {
-      "path": "internal/runtime/runner_pipes_test.go",
-      "status": "M",
-      "sha256": "2615e50684ccccc57a22f04a5f31fd03ac9a323256d4da37ceda148bb4786da5"
-    },
-    {
-      "path": "tests/integration/control/job_concurrency_supersede_test.go",
-      "status": "M",
-      "sha256": "73994ed4f121d0316cb11bdb7a8eb1b3d152ed293389b7893ac8a76555669d9d"
-    },
-    {
-      "path": "tests/integration/harness/binary_build_test.go",
-      "status": "M",
-      "sha256": "2088d08c772502d693cf9d199012ee58816c3d1c503803e50b98d869612478b1"
-    },
-    {
-      "path": "tests/integration/harness/harness.go",
-      "status": "M",
-      "sha256": "6688833155f329e2119ee616bfd9f1c055bcddab4bb097dbcaad4caa48686576"
-    },
-    {
-      "path": "tests/integration/harness/harness_test.go",
-      "status": "M",
-      "sha256": "28e25c04ee9846998006b815fca54bbb0ff5e0eedfdfe08b7d8922bf7e9ea588"
-    },
-    {
-      "path": "tests/integration/node/local_evidence_fake_github_test.go",
-      "status": "M",
-      "sha256": "d70e2ecbd78993dbb77bbd139352b44b210dff898496c56fae568e72587a4ae6"
-    },
-    {
-      "path": "tests/integration/node/local_evidence_git_fixture_test.go",
-      "status": "M",
-      "sha256": "69c6cc79e92bd712c97f3b4a8c8295a905c31cf21d49343ad75c18aab9e24b49"
-    },
-    {
-      "path": "tests/integration/node/local_evidence_timeout_test.go",
+      "path": "cmd/chef-cli/events_follow_test.go",
       "status": "A",
-      "sha256": "e230d0b9d91f11548374b83c0c17912d44c091bf0094bb6a73ce753e26e4d87b"
+      "sha256": "7a19b59910606d87b78ccec724d310086531a32e00242c500fc5503862ddb32b"
     },
     {
-      "path": "tests/integration/node/runtime_resilience_test.go",
+      "path": "cmd/chef-cli/overview_events_test.go",
       "status": "M",
-      "sha256": "796cf0870b110fef4106a101041402fb0e92d229b349a13c20b23fe092d5466e"
+      "sha256": "22923c9784451df3b42f37571060d28912fe07bb02f416dab94d7a58d6cb05ca"
     },
     {
-      "path": "tests/integration/revocation_mirror_acl_test.go",
+      "path": "internal/telemetry/log_stream_client.go",
       "status": "M",
-      "sha256": "0ba4fb38023e971bac42ad4c43b693b8b32aa16a5e975a700c4ff6eb3dc7a0ed"
+      "sha256": "e85098484c22cf039f30caee8ac61557ad781cea64cedfa8cfb6431ff59dcc5f"
     },
     {
-      "path": "tests/integration/valkey_cluster_event_triggers_test.go",
+      "path": "internal/telemetry/sse_client.go",
       "status": "M",
-      "sha256": "c66ddaff9989856f6b8e78e97044e692ddb094077a5cd870346f1dcc4f5bd859"
+      "sha256": "06da145a20888250fb527e9e5f48e82478f5e2bde4daec90155070d74673f96a"
     },
     {
-      "path": "tools/check-runtime-flake-guards/integration_timeout_guard.go",
+      "path": "internal/telemetry/sse_client_test.go",
+      "status": "M",
+      "sha256": "1e673420146d78661c508366bf149f772c718de6ae23bbacab25892be03d3b27"
+    },
+    {
+      "path": "internal/telemetry/sse_follower.go",
       "status": "A",
-      "sha256": "947b7c48304f222308f665dd38109a0be35a8ab57691161039f9b0b07f8ae015"
+      "sha256": "0a466c7ea78125c5fd5f684e9c6855d3a490651169483a51393df268dbaced5d"
     },
     {
-      "path": "tools/check-runtime-flake-guards/integration_timeout_guard_test.go",
+      "path": "internal/telemetry/sse_follower_test.go",
       "status": "A",
-      "sha256": "df3d82f92161c94e881e16924ed2bb765b487f318e22cac5b79e409f2e97223c"
+      "sha256": "3dfdfa9d310dbdaef70cb1759771a3cfeac2a20f2bfd075a3d23d9ca4ace57bd"
     },
     {
-      "path": "tools/check-runtime-flake-guards/main.go",
+      "path": "tools/check-file-budgets/test-baseline.json",
       "status": "M",
-      "sha256": "8ee7ebb5e2be89d3bf1245735faf13966ae498a32a81bf5e106b2332eebcdbb4"
+      "sha256": "d32c6228121f3829856d31d9010d1d1593d5d20c18699452f41f1b4bccc800d0"
     }
   ],
   "proof_artifacts": [
