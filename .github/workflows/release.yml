@@ -889,6 +889,11 @@ jobs:
           STAGING_SSH_TARGET: ${{ vars.STAGING_DEPLOY_TARGET }}
           STAGING_PROBE_HOST: ${{ vars.STAGING_PROBE_HOST }}
           STAGING_LIVE_PROBE_URL: ${{ vars.STAGING_LIVE_PROBE_URL }}
+          STAGING_REDIS_ADDR: ${{ vars.STAGING_REDIS_ADDR }}
+          STAGING_CANARY_POLICY: ${{ vars.STAGING_CANARY_POLICY }}
+          STAGING_PROXY_RELOAD_CMD: ${{ vars.STAGING_PROXY_RELOAD_CMD }}
+          STAGING_PROXY_RELOAD_TIMEOUT: ${{ vars.STAGING_PROXY_RELOAD_TIMEOUT }}
+          STAGING_DRAIN_DELAY: ${{ vars.STAGING_DRAIN_DELAY }}
         run: |
           set -euo pipefail
           if [ -z "$TAG" ] || [ -z "$VERSION" ] || [ -z "$TARGET" ]; then
@@ -931,6 +936,21 @@ jobs:
             fi
             if [ -n "$STAGING_LIVE_PROBE_URL" ]; then
               rollout_args+=(--live-probe-url "$STAGING_LIVE_PROBE_URL")
+            fi
+            if [ -n "${STAGING_REDIS_ADDR:-}" ]; then
+              rollout_args+=(--redis-addr "$STAGING_REDIS_ADDR")
+            fi
+            if [ -n "${STAGING_CANARY_POLICY:-}" ]; then
+              rollout_args+=(--canary-policy "$STAGING_CANARY_POLICY")
+            fi
+            if [ -n "${STAGING_PROXY_RELOAD_CMD:-}" ]; then
+              rollout_args+=(--proxy-reload-cmd "$STAGING_PROXY_RELOAD_CMD")
+            fi
+            if [ -n "${STAGING_PROXY_RELOAD_TIMEOUT:-}" ]; then
+              rollout_args+=(--proxy-reload-timeout "$STAGING_PROXY_RELOAD_TIMEOUT")
+            fi
+            if [ -n "${STAGING_DRAIN_DELAY:-}" ]; then
+              rollout_args+=(--drain-delay "$STAGING_DRAIN_DELAY")
             fi
             slo-tool deploy rollout "${rollout_args[@]}"
             slo-tool deploy verify-staging \
@@ -1004,6 +1024,11 @@ jobs:
           PROD_SSH_TARGET: ${{ vars.PRODUCTION_DEPLOY_TARGET }}
           PROD_PROBE_HOST: ${{ vars.PRODUCTION_PROBE_HOST }}
           PROD_LIVE_PROBE_URL: ${{ vars.PRODUCTION_LIVE_PROBE_URL }}
+          PROD_REDIS_ADDR: ${{ vars.PRODUCTION_REDIS_ADDR }}
+          PROD_CANARY_POLICY: ${{ vars.PRODUCTION_CANARY_POLICY }}
+          PROD_PROXY_RELOAD_CMD: ${{ vars.PRODUCTION_PROXY_RELOAD_CMD }}
+          PROD_PROXY_RELOAD_TIMEOUT: ${{ vars.PRODUCTION_PROXY_RELOAD_TIMEOUT }}
+          PROD_DRAIN_DELAY: ${{ vars.PRODUCTION_DRAIN_DELAY }}
         run: |
           set -euo pipefail
           if [ -z "$PROD_SSH_TARGET" ]; then
@@ -1030,6 +1055,21 @@ jobs:
           fi
           if [ -n "$PROD_LIVE_PROBE_URL" ]; then
             promote_args+=(--live-probe-url "$PROD_LIVE_PROBE_URL")
+          fi
+          if [ -n "${PROD_REDIS_ADDR:-}" ]; then
+            promote_args+=(--redis-addr "$PROD_REDIS_ADDR")
+          fi
+          if [ -n "${PROD_CANARY_POLICY:-}" ]; then
+            promote_args+=(--canary-policy "$PROD_CANARY_POLICY")
+          fi
+          if [ -n "${PROD_PROXY_RELOAD_CMD:-}" ]; then
+            promote_args+=(--proxy-reload-cmd "$PROD_PROXY_RELOAD_CMD")
+          fi
+          if [ -n "${PROD_PROXY_RELOAD_TIMEOUT:-}" ]; then
+            promote_args+=(--proxy-reload-timeout "$PROD_PROXY_RELOAD_TIMEOUT")
+          fi
+          if [ -n "${PROD_DRAIN_DELAY:-}" ]; then
+            promote_args+=(--drain-delay "$PROD_DRAIN_DELAY")
           fi
           slo-tool deploy promote "${promote_args[@]}"
           slo-tool deploy verify-production \

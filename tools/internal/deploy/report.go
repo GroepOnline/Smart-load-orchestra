@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -90,28 +89,14 @@ func validateLiveReportCore(report RolloutReport, wantEnv string, manifest Image
 	if !isValidColor(report.PreviousColor) || !isValidColor(report.ActiveColor) || report.PreviousColor == report.ActiveColor {
 		return fmt.Errorf("invalid blue-green cutover colors %q -> %q", report.PreviousColor, report.ActiveColor)
 	}
-	if err := validateProbeEvidence(report.StandbyProbes, "standby"); err != nil {
+	profile, err := ProfileForEnvironment(wantEnv)
+	if err != nil {
 		return err
 	}
-	if err := validateProbeEvidence(report.PostCutoverProbes, "post-cutover"); err != nil {
+	if err := validateRolloutProbeEvidence(report, profile); err != nil {
 		return err
 	}
 	return validateReportReleaseIdentity(report, manifest)
-}
-
-func validateProbeEvidence(probes []ProbeResult, phase string) error {
-	if len(probes) == 0 {
-		return fmt.Errorf("missing %s readiness probe evidence", phase)
-	}
-	for _, p := range probes {
-		if strings.TrimSpace(p.Name) == "" || strings.TrimSpace(p.URL) == "" {
-			return fmt.Errorf("%s probe record missing name or URL", phase)
-		}
-		if !p.Passed || p.StatusCode != http.StatusOK || strings.TrimSpace(p.Error) != "" {
-			return fmt.Errorf("%s probe %q did not pass (status=%d passed=%t err=%q)", phase, p.Name, p.StatusCode, p.Passed, p.Error)
-		}
-	}
-	return nil
 }
 
 func validateReportReleaseIdentity(report RolloutReport, manifest ImageManifest) error {

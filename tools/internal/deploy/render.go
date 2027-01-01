@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	bridgepolicy "github.com/GroepOnline/Smart-load-orchestra/internal/bridge/policy"
 )
 
 // RenderBundleOptions configures generation of a self-contained deployment bundle directory.
@@ -19,8 +21,18 @@ type RenderBundleOptions struct {
 	DispatchMode string
 	Audience     string
 	OIDCIssuer   string
+	RedisAddr    string
+	CanaryPolicy string
 	Manifest     ImageManifest
 	ACLOptions   ValkeyACLOptions
+}
+
+type resolvedRenderOptions struct {
+	profile      EnvironmentProfile
+	dispatchMode string
+	color        string
+	redisAddr    string
+	canaryPolicy string
 }
 
 type stagedBundleFile struct {
@@ -31,11 +43,11 @@ type stagedBundleFile struct {
 
 // RenderBundle writes a complete, tarball-free deployment bundle for the target environment and color:
 // compose.yaml, valkey.conf, users.acl, .env (with pinned @sha256 images), patched configs/control-plane.json,
-// patched configs/bootstrap/platform-policy.json, and schemas/.
+// patched configs/bootstrap/platform-policy.json, configs/canary/, and schemas/.
 // All source inputs are read, validated, and rendered before OutputDir is modified so a failure
-// (for example while reading valkey-acl.json) never leaves a partially updated bundle on disk.
+// (for example while reading valkey-acl.json or validating canary policy) never leaves a partially updated bundle on disk.
 func RenderBundle(opts RenderBundleOptions) (EnvironmentProfile, error) {
-	profile, dispatchMode, color, err := resolveRenderOptions(opts)
+	resolved, err := resolveRenderOptions(opts)
 	if err != nil {
 		return EnvironmentProfile{}, err
 	}
@@ -45,23 +57,23 @@ func RenderBundle(opts RenderBundleOptions) (EnvironmentProfile, error) {
 	}
 	defer func() { _ = repoRoot.Close() }()
 
-	files, err := prepareBundleFiles(repoRoot, profile, opts, dispatchMode, color)
+	files, err := prepareBundleFiles(repoRoot, resolved, opts)
 	if err != nil {
 		return EnvironmentProfile{}, err
 	}
 	if err := writeStagedBundle(opts.OutputDir, files); err != nil {
 		return EnvironmentProfile{}, err
 	}
-	return profile, nil
+	return resolved.profile, nil
 }
 
-func resolveRenderOptions(opts RenderBundleOptions) (EnvironmentProfile, string, string, error) {
+func resolveRenderOptions(opts RenderBundleOptions) (resolvedRenderOptions, error) {
 	if err := ValidateManifest(opts.Manifest); err != nil {
-		return EnvironmentProfile{}, "", "", err
+		return resolvedRenderOptions{}, err
 	}
 	profile, err := ProfileForEnvironment(opts.Environment)
 	if err != nil {
-		return EnvironmentProfile{}, "", "", err
+		return resolvedRenderOptions{}, err
 	}
 	dispatchMode := opts.DispatchMode
 	if strings.TrimSpace(dispatchMode) == "" {
@@ -69,19 +81,46 @@ func resolveRenderOptions(opts RenderBundleOptions) (EnvironmentProfile, string,
 	}
 	dispatchMode, err = ValidateDispatchMode(dispatchMode)
 	if err != nil {
-		return EnvironmentProfile{}, "", "", err
+		return resolvedRenderOptions{}, err
 	}
 	color := strings.ToLower(strings.TrimSpace(opts.Color))
 	if color == "" {
 		color = ColorBlue
 	}
 	if color != ColorBlue && color != ColorGreen {
-		return EnvironmentProfile{}, "", "", fmt.Errorf("invalid stack color %q (expected blue or green)", opts.Color)
+		return resolvedRenderOptions{}, fmt.Errorf("invalid stack color %q (expected blue or green)", opts.Color)
 	}
-	return profile, dispatchMode, color, nil
+	redisAddr := strings.TrimSpace(opts.RedisAddr)
+	if profile.Name == EnvProduction && redisAddr == "" {
+		return resolvedRenderOptions{}, errors.New("redis address (ORCHESTRA_REDIS_ADDR) is required for production bundle rendering")
+	}
+	canaryPolicy, err := resolveCanaryPolicyName(opts.CanaryPolicy)
+	if err != nil {
+		return resolvedRenderOptions{}, err
+	}
+	return resolvedRenderOptions{
+		profile:      profile,
+		dispatchMode: dispatchMode,
+		color:        color,
+		redisAddr:    redisAddr,
+		canaryPolicy: canaryPolicy,
+	}, nil
 }
 
-func prepareBundleFiles(repoRoot *os.Root, profile EnvironmentProfile, opts RenderBundleOptions, dispatchMode, color string) ([]stagedBundleFile, error) {
+func resolveCanaryPolicyName(raw string) (string, error) {
+	name := strings.TrimSpace(raw)
+	if name == "" {
+		return DefaultCanaryPolicy, nil
+	}
+	clean := filepath.Clean(name)
+	if !filepath.IsLocal(clean) || filepath.Base(clean) != clean || strings.ContainsAny(name, `/\`) {
+		return "", fmt.Errorf("invalid canary policy filename %q (expected a filename under configs/canary/)", raw)
+	}
+	return clean, nil
+}
+
+func prepareBundleFiles(repoRoot *os.Root, resolved resolvedRenderOptions, opts RenderBundleOptions) ([]stagedBundleFile, error) {
+	profile := resolved.profile
 	composeRaw, err := readRegularFileFromRoot(repoRoot, filepath.FromSlash(profile.ComposeRelPath))
 	if err != nil {
 		return nil, fmt.Errorf("copy compose.yaml: %w", err)
@@ -94,6 +133,17 @@ func prepareBundleFiles(repoRoot *os.Root, profile EnvironmentProfile, opts Rend
 	if err != nil {
 		return nil, fmt.Errorf("copy bootstrap configs: %w", err)
 	}
+	canaryFiles, err := collectDirFromRoot(repoRoot, filepath.Join("configs", "canary"), filepath.Join("configs", "canary"))
+	if err != nil {
+		return nil, fmt.Errorf("copy canary configs: %w", err)
+	}
+	canaryPolicyRel := filepath.Join("configs", "canary", resolved.canaryPolicy)
+	if _, err := readRegularFileFromRoot(repoRoot, canaryPolicyRel); err != nil {
+		return nil, fmt.Errorf("read canary policy %s: %w", filepath.ToSlash(canaryPolicyRel), err)
+	}
+	if _, err := bridgepolicy.LoadCanaryPolicy(filepath.Join(opts.RepoRoot, canaryPolicyRel)); err != nil {
+		return nil, fmt.Errorf("validate canary policy %s: %w", filepath.ToSlash(canaryPolicyRel), err)
+	}
 	schemaFiles, err := collectDirFromRoot(repoRoot, "schemas", "schemas")
 	if err != nil {
 		return nil, fmt.Errorf("copy schemas: %w", err)
@@ -101,12 +151,12 @@ func prepareBundleFiles(repoRoot *os.Root, profile EnvironmentProfile, opts Rend
 
 	audience := defaultIfEmpty(opts.Audience, profile.Audience)
 	issuer := defaultIfEmpty(opts.OIDCIssuer, profile.OIDCIssuer)
-	cpRaw, err := prepareControlPlaneConfig(repoRoot, audience, dispatchMode)
+	cpRaw, err := prepareControlPlaneConfig(repoRoot, audience, resolved.dispatchMode)
 	if err != nil {
 		return nil, err
 	}
 	policyRel := filepath.Join("configs", "bootstrap", "platform-policy.json")
-	policyRaw, err := preparePlatformPolicyConfig(repoRoot, policyRel, dispatchMode)
+	policyRaw, err := preparePlatformPolicyConfig(repoRoot, policyRel, resolved.dispatchMode)
 	if err != nil {
 		return nil, err
 	}
@@ -119,9 +169,9 @@ func prepareBundleFiles(repoRoot *os.Root, profile EnvironmentProfile, opts Rend
 	if err != nil {
 		return nil, err
 	}
-	envContent := RenderDotEnv(profile, opts.Manifest, color, dispatchMode, audience, issuer)
+	envContent := RenderDotEnv(profile, opts.Manifest, resolved.color, resolved.dispatchMode, audience, issuer, resolved.redisAddr, resolved.canaryPolicy)
 
-	files := make([]stagedBundleFile, 0, len(bootstrapFiles)+len(schemaFiles)+5)
+	files := make([]stagedBundleFile, 0, len(bootstrapFiles)+len(canaryFiles)+len(schemaFiles)+5)
 	files = append(files,
 		stagedBundleFile{relPath: "compose.yaml", data: composeRaw, mode: 0o644},
 		stagedBundleFile{relPath: "valkey.conf", data: valkeyConfRaw, mode: 0o644},
@@ -132,6 +182,7 @@ func prepareBundleFiles(repoRoot *os.Root, profile EnvironmentProfile, opts Rend
 		}
 		files = append(files, bf)
 	}
+	files = append(files, canaryFiles...)
 	files = append(files, schemaFiles...)
 	files = append(files,
 		stagedBundleFile{relPath: filepath.Join("configs", "control-plane.json"), data: cpRaw, mode: 0o644},
@@ -173,9 +224,10 @@ func writeStagedBundle(outputDir string, files []stagedBundleFile) error {
 }
 
 // RenderDotEnv builds the .env file pinning all four OCI images by immutable sha256 digest
-// and setting blue-green color ports and dispatch mode.
-func RenderDotEnv(profile EnvironmentProfile, m ImageManifest, color, dispatchMode, audience, issuer string) string {
+// and setting blue-green color ports, canary policy, Valkey address, and dispatch mode.
+func RenderDotEnv(profile EnvironmentProfile, m ImageManifest, color, dispatchMode, audience, issuer, redisAddr, canaryPolicy string) string {
 	serverPort, relayPort, bridgePort := profile.PortsForColor(color)
+	policyName := defaultIfEmpty(canaryPolicy, DefaultCanaryPolicy)
 	lines := []string{
 		"ORCHESTRA_ENV=" + profile.Name,
 		"ORCHESTRA_COLOR=" + color,
@@ -183,14 +235,20 @@ func RenderDotEnv(profile EnvironmentProfile, m ImageManifest, color, dispatchMo
 		"ORCHESTRA_VERSION=" + m.Version,
 		"ORCHESTRA_AUDIENCE=" + audience,
 		"ORCHESTRA_OIDC_ISSUER=" + issuer,
+		"ORCHESTRA_CANARY_POLICY=" + policyName,
+	}
+	if addr := strings.TrimSpace(redisAddr); addr != "" {
+		lines = append(lines, "ORCHESTRA_REDIS_ADDR="+addr)
+	}
+	lines = append(lines,
 		fmt.Sprintf("ORCHESTRA_SERVER_PORT=%d", serverPort),
 		fmt.Sprintf("ORCHESTRA_RELAY_PORT=%d", relayPort),
 		fmt.Sprintf("ORCHESTRA_BRIDGE_PORT=%d", bridgePort),
-		"CHEF_SERVER_IMAGE=" + m.Images[ServiceServer].PinnedRef(),
-		"CHEF_RELAY_IMAGE=" + m.Images[ServiceRelay].PinnedRef(),
-		"CHEF_RUNNER_IMAGE=" + m.Images[ServiceRunner].PinnedRef(),
-		"CHEF_BRIDGE_IMAGE=" + m.Images[ServiceBridge].PinnedRef(),
-	}
+		"CHEF_SERVER_IMAGE="+m.Images[ServiceServer].PinnedRef(),
+		"CHEF_RELAY_IMAGE="+m.Images[ServiceRelay].PinnedRef(),
+		"CHEF_RUNNER_IMAGE="+m.Images[ServiceRunner].PinnedRef(),
+		"CHEF_BRIDGE_IMAGE="+m.Images[ServiceBridge].PinnedRef(),
+	)
 	return strings.Join(lines, "\n") + "\n"
 }
 

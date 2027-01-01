@@ -330,6 +330,11 @@ type AttemptOfferStore interface {
 }
 
 // Dependencies bundles all ports and adapters required by Service.
+// FeatureFlagEvaluator evaluates boolean rollout flags locally and fails open.
+type FeatureFlagEvaluator interface {
+	EvaluateBoolFlag(flagKey, distinctID string, defaultValue bool) bool
+}
+
 type Dependencies struct {
 	Entities      domain.EntityStore
 	Aux           AuxStore
@@ -345,6 +350,7 @@ type Dependencies struct {
 	Attempts      AttemptOfferStore
 	AttemptPin    redisstore.Pin
 	Push          redisstore.PushPublisher
+	FeatureFlags  FeatureFlagEvaluator
 }
 
 func (d Dependencies) validate() error {

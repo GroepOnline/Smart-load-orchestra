@@ -16,12 +16,14 @@ import (
 )
 
 const (
-	defaultProbeTimeout  = 5 * time.Second
-	defaultProbeAttempts = 6
-	defaultProbeInterval = 2 * time.Second
-	sloDeployUserAgent   = "chefgroep-exec-slo-tool/0.1.0"
-	activeColorStateFile = "active-color"
-	upstreamTargetFile   = "upstream.env"
+	defaultProbeTimeout       = 5 * time.Second
+	defaultProbeAttempts      = 6
+	defaultProbeInterval      = 2 * time.Second
+	defaultProxyReloadTimeout = 15 * time.Second
+	defaultDrainDelay         = 5 * time.Second
+	sloDeployUserAgent        = "chefgroep-exec-slo-tool/0.1.0"
+	activeColorStateFile      = "active-color"
+	upstreamTargetFile        = "upstream.env"
 )
 
 // CommandRunner executes local or remote (SSH) deployment commands.
@@ -47,17 +49,24 @@ func (ExecRunner) Run(ctx context.Context, name string, args ...string) (string,
 	return strings.TrimSpace(buf.String()), err
 }
 
-// DefaultHTTPProber performs HTTP GET requests with explicit timeout and User-Agent.
+// DefaultHTTPProber performs HTTP GET requests with explicit timeout, no redirects, and User-Agent.
 type DefaultHTTPProber struct {
 	Client *http.Client
 }
 
-// Get sends a GET request and returns the HTTP status code.
+func noRedirect(_ *http.Request, _ []*http.Request) error {
+	return http.ErrUseLastResponse
+}
+
+// Get sends a GET request without following redirects and returns the HTTP status code.
 func (p DefaultHTTPProber) Get(ctx context.Context, targetURL string) (int, error) {
-	client := p.Client
-	if client == nil {
-		client = &http.Client{Timeout: defaultProbeTimeout}
+	var client http.Client
+	if p.Client != nil {
+		client = *p.Client
+	} else {
+		client.Timeout = defaultProbeTimeout
 	}
+	client.CheckRedirect = noRedirect
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 	if err != nil {
 		return 0, err
@@ -76,9 +85,14 @@ type RolloutConfig struct {
 	RepoRoot             string
 	Environment          string
 	DispatchMode         string
+	RedisAddr            string
+	CanaryPolicy         string
 	SSHTarget            string
 	ProbeHost            string
 	LiveProbeURL         string
+	ProxyReloadCommand   string
+	ProxyReloadTimeout   time.Duration
+	DrainDelay           time.Duration
 	Manifest             ImageManifest
 	Attestation          release.AttestationConfig
 	StagingReportPath    string
@@ -104,10 +118,10 @@ type BlueGreenDeployer struct {
 // 1. Fail-closed SLSA provenance verification for all four OCI images.
 // 2. Detect active color and prepare standby color bundle.
 // 3. Pull pinned images and start standby Compose stack.
-// 4. Verify standby /readyz probes; abort and clean up standby on failure.
-// 5. Switch upstream traffic to standby color.
-// 6. Verify post-cutover /readyz probes; automatically roll back on failure.
-// 7. Stop previous color stack and emit verified RolloutReport.
+// 4. Verify standby probes for all four services; abort and clean up standby on failure.
+// 5. Switch upstream traffic to standby color and reload ingress proxy.
+// 6. Verify post-cutover /readyz probes; automatically roll back and reload proxy on failure.
+// 7. Wait for drain delay, stop previous color stack, and emit verified RolloutReport.
 func (d *BlueGreenDeployer) Rollout(ctx context.Context, cfg RolloutConfig) (RolloutReport, error) {
 	profile, dispatchMode, err := validateRolloutInputs(cfg)
 	if err != nil {
@@ -153,8 +167,8 @@ func (d *BlueGreenDeployer) Rollout(ctx context.Context, cfg RolloutConfig) (Rol
 		return report, nil
 	}
 
-	if strings.TrimSpace(cfg.SSHTarget) == "" {
-		return report, errors.New("ssh target is required when not running in --dry-run mode")
+	if err := validateLiveCutoverInputs(cfg, profile); err != nil {
+		return report, err
 	}
 	return d.executeLiveCutover(ctx, cfg, profile, dispatchMode, report)
 }
@@ -167,6 +181,10 @@ func (d *BlueGreenDeployer) executeLiveCutover(
 	report RolloutReport,
 ) (RolloutReport, error) {
 	activeColor, err := d.detectActiveColor(ctx, cfg.SSHTarget, profile)
+	if err != nil {
+		return report, err
+	}
+	previousReleaseDir, err := d.detectCurrentReleaseDir(ctx, cfg.SSHTarget, profile)
 	if err != nil {
 		return report, err
 	}
@@ -186,6 +204,8 @@ func (d *BlueGreenDeployer) executeLiveCutover(
 		Environment:  profile.Name,
 		Color:        standbyColor,
 		DispatchMode: dispatchMode,
+		RedisAddr:    cfg.RedisAddr,
+		CanaryPolicy: cfg.CanaryPolicy,
 		Manifest:     cfg.Manifest,
 	}); err != nil {
 		return report, err
@@ -204,16 +224,16 @@ func (d *BlueGreenDeployer) executeLiveCutover(
 		return report, fmt.Errorf("standby %s readiness probe failed; active %s stack left untouched", standbyColor, activeColor)
 	}
 
-	if err := d.switchUpstream(ctx, cfg.SSHTarget, profile, standbyColor, releaseDir); err != nil {
+	if err := d.switchUpstream(ctx, cfg, profile, activeColor, previousReleaseDir, standbyColor, releaseDir); err != nil {
 		_ = d.stopColorStack(ctx, cfg.SSHTarget, profile, standbyColor)
 		report.ActiveColor = activeColor
 		return report, fmt.Errorf("switch upstream to %s: %w", standbyColor, err)
 	}
 
-	postProbes, postOK := d.probePostCutover(ctx, cfg, profile, standbyColor)
+	postProbes, postOK := d.probePostCutover(ctx, cfg, profile)
 	report.PostCutoverProbes = postProbes
 	if !postOK {
-		rollbackErr := d.rollbackToPrevious(ctx, cfg.SSHTarget, profile, activeColor, standbyColor)
+		rollbackErr := d.rollbackToPrevious(ctx, cfg, profile, activeColor, previousReleaseDir, standbyColor)
 		if rollbackErr != nil {
 			report.RolledBack = false
 			return report, fmt.Errorf("post-cutover probe failed and rollback to %s failed: %w", activeColor, rollbackErr)
@@ -222,6 +242,12 @@ func (d *BlueGreenDeployer) executeLiveCutover(
 		report.ActiveColor = activeColor
 		return report, fmt.Errorf("post-cutover probe failed; automatically rolled back upstream to %s", activeColor)
 	}
+
+	drainDelay := cfg.DrainDelay
+	if drainDelay == 0 {
+		drainDelay = defaultDrainDelay
+	}
+	d.sleep(drainDelay)
 
 	_ = d.stopColorStack(ctx, cfg.SSHTarget, profile, activeColor)
 	report.ZeroDowntimeCutover = true
@@ -248,109 +274,70 @@ func validateRolloutInputs(cfg RolloutConfig) (EnvironmentProfile, string, error
 	if err != nil {
 		return EnvironmentProfile{}, "", err
 	}
+	if cfg.ProxyReloadTimeout < 0 {
+		return EnvironmentProfile{}, "", errors.New("proxy reload timeout must not be negative")
+	}
+	if cfg.DrainDelay < 0 {
+		return EnvironmentProfile{}, "", errors.New("drain delay must not be negative")
+	}
 	return profile, mode, nil
 }
 
-func (d *BlueGreenDeployer) detectActiveColor(ctx context.Context, target string, profile EnvironmentProfile) (string, error) {
-	cmd := fmt.Sprintf("cat %s/%s 2>/dev/null || echo %s", profile.BaseDir, activeColorStateFile, ColorBlue)
-	out, err := d.runner().Run(ctx, "ssh", "-o", "BatchMode=yes", target, cmd)
-	if err != nil {
-		return "", fmt.Errorf("detect active color on %s: %w (%s)", target, err, out)
+func validateLiveCutoverInputs(cfg RolloutConfig, profile EnvironmentProfile) error {
+	if strings.TrimSpace(cfg.SSHTarget) == "" {
+		return errors.New("ssh target is required when not running in --dry-run mode")
 	}
-	color := strings.ToLower(strings.TrimSpace(out))
-	if color != ColorBlue && color != ColorGreen {
-		return ColorBlue, nil
+	if _, err := resolveLiveProbeURL(cfg, profile); err != nil {
+		return err
 	}
-	return color, nil
-}
-
-func (d *BlueGreenDeployer) syncAndStartStandby(ctx context.Context, target string, profile EnvironmentProfile, standbyColor, localDir, releaseDir string) error {
-	project := fmt.Sprintf("orchestra-%s-%s", profile.Name, standbyColor)
-	if out, err := d.runner().Run(ctx, "ssh", "-o", "BatchMode=yes", target, fmt.Sprintf("mkdir -p %s %s/secrets", releaseDir, profile.BaseDir)); err != nil {
-		return fmt.Errorf("prepare remote release dir: %w (%s)", err, out)
-	}
-	if out, err := d.runner().Run(ctx, "scp", "-q", "-r", localDir+"/.", target+":"+releaseDir+"/"); err != nil {
-		return fmt.Errorf("copy deployment bundle to %s: %w (%s)", target, err, out)
-	}
-	remoteScript := strings.Join([]string{
-		"set -euo pipefail",
-		fmt.Sprintf("cd %s", releaseDir),
-		"docker compose config --quiet",
-		"docker compose pull --quiet",
-		fmt.Sprintf("docker compose -p %s up -d --remove-orphans --wait --wait-timeout 120", project),
-	}, " && ")
-	if out, err := d.runner().Run(ctx, "ssh", "-o", "BatchMode=yes", target, remoteScript); err != nil {
-		return fmt.Errorf("start standby %s stack: %w (%s)", standbyColor, err, out)
+	if profile.Name == EnvProduction && strings.TrimSpace(cfg.RedisAddr) == "" {
+		return errors.New("redis address (ORCHESTRA_REDIS_ADDR) is required for non-dry-run production cutovers")
 	}
 	return nil
-}
-
-func (d *BlueGreenDeployer) switchUpstream(ctx context.Context, target string, profile EnvironmentProfile, standbyColor, releaseDir string) error {
-	serverPort, relayPort, bridgePort := profile.PortsForColor(standbyColor)
-	remoteCmd := fmt.Sprintf(
-		"set -euo pipefail && printf 'ACTIVE_COLOR=%s\\nACTIVE_SERVER_PORT=%d\\nACTIVE_RELAY_PORT=%d\\nACTIVE_BRIDGE_PORT=%d\\n' > %s/%s.new && mv %s/%s.new %s/%s && printf '%s\\n' > %s/%s && ln -sfn %s %s/current",
-		standbyColor, serverPort, relayPort, bridgePort,
-		profile.BaseDir, upstreamTargetFile,
-		profile.BaseDir, upstreamTargetFile,
-		profile.BaseDir, upstreamTargetFile,
-		standbyColor, profile.BaseDir, activeColorStateFile,
-		releaseDir, profile.BaseDir,
-	)
-	if out, err := d.runner().Run(ctx, "ssh", "-o", "BatchMode=yes", target, remoteCmd); err != nil {
-		return fmt.Errorf("update remote upstream pointer: %w (%s)", err, out)
-	}
-	return nil
-}
-
-func (d *BlueGreenDeployer) rollbackToPrevious(ctx context.Context, target string, profile EnvironmentProfile, previousColor, failedColor string) error {
-	serverPort, relayPort, bridgePort := profile.PortsForColor(previousColor)
-	remoteCmd := fmt.Sprintf(
-		"set -euo pipefail && printf 'ACTIVE_COLOR=%s\\nACTIVE_SERVER_PORT=%d\\nACTIVE_RELAY_PORT=%d\\nACTIVE_BRIDGE_PORT=%d\\n' > %s/%s.new && mv %s/%s.new %s/%s && printf '%s\\n' > %s/%s",
-		previousColor, serverPort, relayPort, bridgePort,
-		profile.BaseDir, upstreamTargetFile,
-		profile.BaseDir, upstreamTargetFile,
-		profile.BaseDir, upstreamTargetFile,
-		previousColor, profile.BaseDir, activeColorStateFile,
-	)
-	if out, err := d.runner().Run(ctx, "ssh", "-o", "BatchMode=yes", target, remoteCmd); err != nil {
-		return fmt.Errorf("restore upstream pointer to %s: %w (%s)", previousColor, err, out)
-	}
-	_ = d.stopColorStack(ctx, target, profile, failedColor)
-	return nil
-}
-
-func (d *BlueGreenDeployer) stopColorStack(ctx context.Context, target string, profile EnvironmentProfile, color string) error {
-	project := fmt.Sprintf("orchestra-%s-%s", profile.Name, color)
-	_, err := d.runner().Run(ctx, "ssh", "-o", "BatchMode=yes", target, fmt.Sprintf("docker compose -p %s down --remove-orphans || true", project))
-	return err
 }
 
 func (d *BlueGreenDeployer) probeStandby(ctx context.Context, cfg RolloutConfig, profile EnvironmentProfile, color string) ([]ProbeResult, bool) {
-	host := defaultIfEmpty(cfg.ProbeHost, "http://127.0.0.1")
-	host = strings.TrimRight(host, "/")
-	serverPort, relayPort, _ := profile.PortsForColor(color)
+	host, err := parseProbeHost(cfg.ProbeHost)
+	if err != nil {
+		return []ProbeResult{{
+			Name:       probeNameServerReadyz,
+			URL:        strings.TrimSpace(cfg.ProbeHost),
+			StatusCode: 0,
+			Passed:     false,
+			Error:      err.Error(),
+		}}, false
+	}
+	serverPort, relayPort, bridgePort := profile.PortsForColor(color)
 	targets := []struct {
 		name string
 		url  string
 	}{
-		{name: "chef-server-readyz", url: fmt.Sprintf("%s:%d/readyz", host, serverPort)},
-		{name: "chef-relay-readyz", url: fmt.Sprintf("%s:%d/readyz", host, relayPort)},
+		{name: probeNameServerReadyz, url: buildHostPortURL(host, serverPort, probePathReadyz)},
+		{name: probeNameRelayReadyz, url: buildHostPortURL(host, relayPort, probePathReadyz)},
+		{name: probeNameBridgeReadyz, url: buildHostPortURL(host, bridgePort, probePathReadyz)},
 	}
-	return d.runProbes(ctx, cfg, targets)
+	results, httpOK := d.runProbes(ctx, cfg, targets)
+	runnerRes := d.probeRunnerHealth(ctx, cfg, profile, color)
+	results = append(results, runnerRes)
+	return results, httpOK && runnerRes.Passed
 }
 
-func (d *BlueGreenDeployer) probePostCutover(ctx context.Context, cfg RolloutConfig, profile EnvironmentProfile, color string) ([]ProbeResult, bool) {
-	liveURL := strings.TrimSpace(cfg.LiveProbeURL)
-	if liveURL == "" {
-		host := strings.TrimRight(defaultIfEmpty(cfg.ProbeHost, "http://127.0.0.1"), "/")
-		serverPort, _, _ := profile.PortsForColor(color)
-		liveURL = fmt.Sprintf("%s:%d/readyz", host, serverPort)
+func (d *BlueGreenDeployer) probePostCutover(ctx context.Context, cfg RolloutConfig, profile EnvironmentProfile) ([]ProbeResult, bool) {
+	liveURL, err := resolveLiveProbeURL(cfg, profile)
+	if err != nil {
+		return []ProbeResult{{
+			Name:       probeNameLiveCutover,
+			URL:        strings.TrimSpace(cfg.LiveProbeURL),
+			StatusCode: 0,
+			Passed:     false,
+			Error:      err.Error(),
+		}}, false
 	}
 	targets := []struct {
 		name string
 		url  string
 	}{
-		{name: "live-cutover-readyz", url: liveURL},
+		{name: probeNameLiveCutover, url: liveURL},
 	}
 	return d.runProbes(ctx, cfg, targets)
 }
