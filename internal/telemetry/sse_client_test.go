@@ -85,6 +85,58 @@ func TestSSEReaderIgnoresOverflowingRetry(t *testing.T) {
 	}
 }
 
+func TestSSEReaderPersistsLastEventIDAndRespectsEmptyReset(t *testing.T) {
+	t.Parallel()
+
+	stream := strings.Join([]string{
+		"data: before-id",
+		"",
+		"id: evt_1",
+		"data: first",
+		"",
+		"data: inherits-evt-1",
+		"",
+		"id: bad\x00id",
+		"data: nul-ignored-keeps-evt-1",
+		"",
+		"id:",
+		"data: cleared",
+		"",
+		"data: stays-cleared",
+		"",
+	}, "\n")
+
+	reader := NewSSEReader(strings.NewReader(stream))
+
+	want := []struct {
+		data  string
+		id    string
+		hasID bool
+	}{
+		{data: "before-id", id: "", hasID: false},
+		{data: "first", id: "evt_1", hasID: true},
+		{data: "inherits-evt-1", id: "evt_1", hasID: true},
+		{data: "nul-ignored-keeps-evt-1", id: "evt_1", hasID: true},
+		{data: "cleared", id: "", hasID: true},
+		{data: "stays-cleared", id: "", hasID: true},
+	}
+
+	for i, tc := range want {
+		ev, err := reader.Next()
+		if err != nil {
+			t.Fatalf("event %d (%s): Next() err = %v", i, tc.data, err)
+		}
+		if string(ev.Data) != tc.data || ev.ID != tc.id || ev.HasID != tc.hasID {
+			t.Fatalf("event %d = {Data:%q ID:%q HasID:%v}, want {Data:%q ID:%q HasID:%v}",
+				i, string(ev.Data), ev.ID, ev.HasID, tc.data, tc.id, tc.hasID)
+		}
+	}
+
+	if _, err := reader.Next(); !errors.Is(err, io.EOF) {
+		t.Fatalf("final Next() err = %v, want io.EOF", err)
+	}
+}
+
 func TestFollowAttemptLogStreamPreservesCursorOnMissingOrInvalidID(t *testing.T) {
 	t.Parallel()
 
