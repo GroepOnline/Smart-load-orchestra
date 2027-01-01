@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "053e90f346147aff8e54703717c85335ea5ccbf9",
   "base_tree_sha": "598dc6b0d8ca050063789b0e4ab976efc0791778",
-  "diff_digest_sha256": "8583077bd04807db48239ebd727287c9d04ad6198769b62f02ba22c046201b36",
+  "diff_digest_sha256": "b562ac811551f827896a31c980539e69f86fd138b63d7c73ffafa08ef9cb34bb",
   "checks": [
     "verify-gate"
   ],
@@ -145,7 +145,7 @@
     {
       "path": "internal/runtime/mobysidecar/sidecar_linux_test.go",
       "status": "A",
-      "sha256": "716ddb7ba6fdd51efc5ff2ec9fa8a2af92bbdbaaa7ce4a2d83c2642cdae6afc3"
+      "sha256": "16ab56c77fdb869e8d089b45d32d0bfd71a38307ce4063064a61db668f97c537"
     },
     {
       "path": "internal/runtime/node.go",

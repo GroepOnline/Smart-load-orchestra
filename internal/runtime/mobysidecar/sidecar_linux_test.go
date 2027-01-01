@@ -8,34 +8,41 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"net"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/sidecar"
+	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/image"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
 )
 
 type fakeSidecarAPI struct {
-	netCreateErr error
-	createErrAt  int
-	createCount  int
-	startErrID   string
-	inspectFn    func(id string) (client.ContainerInspectResult, error)
-	logsPayload  map[string][]byte
-	waitStatus   int64
-	waitErr      error
-	netList      []network.Summary
-	netListErr   error
-	netRemoveErr error
-	removedCtrs  []string
-	removedNets  []string
-	killedCtrs   []string
-	startedCtrs  []string
-	createdOpts  []client.ContainerCreateOptions
+	netCreateErr  error
+	createErrAt   int
+	createCount   int
+	startErrID    string
+	inspectFn     func(id string) (client.ContainerInspectResult, error)
+	logsPayload   map[string][]byte
+	logsErr       error
+	waitStatus    int64
+	waitStatusErr string
+	waitErr       error
+	ctrRemoveErr  error
+	netList       []network.Summary
+	netListErr    error
+	netRemoveErr  error
+	removedCtrs   []string
+	removedNets   []string
+	killedCtrs    []string
+	startedCtrs   []string
+	createdOpts   []client.ContainerCreateOptions
 }
 
 func (f *fakeSidecarAPI) ContainerCreate(_ context.Context, opts client.ContainerCreateOptions) (client.ContainerCreateResult, error) {
@@ -70,12 +77,19 @@ func (f *fakeSidecarAPI) ContainerWait(_ context.Context, _ string, _ client.Con
 	if f.waitErr != nil {
 		errCh <- f.waitErr
 	} else {
-		resCh <- container.WaitResponse{StatusCode: f.waitStatus}
+		resp := container.WaitResponse{StatusCode: f.waitStatus}
+		if f.waitStatusErr != "" {
+			resp.Error = &container.WaitExitError{Message: f.waitStatusErr}
+		}
+		resCh <- resp
 	}
 	return client.ContainerWaitResult{Result: resCh, Error: errCh}
 }
 
 func (f *fakeSidecarAPI) ContainerLogs(_ context.Context, id string, _ client.ContainerLogsOptions) (client.ContainerLogsResult, error) {
+	if f.logsErr != nil {
+		return nil, f.logsErr
+	}
 	return io.NopCloser(bytes.NewReader(f.logsPayload[id])), nil
 }
 
@@ -85,6 +99,9 @@ func (f *fakeSidecarAPI) ContainerKill(_ context.Context, id string, _ client.Co
 }
 
 func (f *fakeSidecarAPI) ContainerRemove(_ context.Context, id string, _ client.ContainerRemoveOptions) (client.ContainerRemoveResult, error) {
+	if f.ctrRemoveErr != nil {
+		return client.ContainerRemoveResult{}, f.ctrRemoveErr
+	}
 	f.removedCtrs = append(f.removedCtrs, id)
 	return client.ContainerRemoveResult{}, nil
 }
@@ -318,5 +335,182 @@ func TestPrepareErrorPaths(t *testing.T) {
 		CreatePrimary:  noopPrimary,
 	}); err == nil || len(apiCreateErr.removedNets) != 1 {
 		t.Fatalf("expected ContainerCreate rollback: err=%v removedNets=%v", err, apiCreateErr.removedNets)
+	}
+}
+
+func TestCollectCachedImageDigests(t *testing.T) {
+	const (
+		d1 = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		d2 = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+		d3 = "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+	)
+	items := []image.Summary{
+		{RepoDigests: []string{"no-at-sign", "repo@sha256:not-valid", "ghcr.io/o/b@" + strings.ToUpper(d2)}},
+		{RepoDigests: []string{"ghcr.io/o/a@" + d1, "ghcr.io/o/a-dup@" + d1, "ghcr.io/o/c@" + d3}},
+	}
+	got := CollectCachedImageDigests(items, 2)
+	want := []string{d1, d2}
+	if !slices.Equal(got, want) {
+		t.Fatalf("CollectCachedImageDigests = %v, want %v", got, want)
+	}
+}
+
+func TestResolveVerifiedBuildTime(t *testing.T) {
+	errExpired := errors.New("expired")
+	tEarly := time.Date(2027, 1, 1, 10, 0, 0, 0, time.UTC)
+	tLate := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+
+	if _, err := ResolveVerifiedBuildTime("not-a-time", time.Time{}, errExpired); !errors.Is(err, errExpired) {
+		t.Fatalf("invalid timestamp err = %v, want %v", err, errExpired)
+	}
+	if _, err := ResolveVerifiedBuildTime("", time.Time{}, errExpired); !errors.Is(err, errExpired) {
+		t.Fatalf("empty timestamps err = %v, want %v", err, errExpired)
+	}
+	if got, err := ResolveVerifiedBuildTime("", tLate, errExpired); err != nil || !got.Equal(tLate) {
+		t.Fatalf("attested only = (%v, %v), want %v", got, err, tLate)
+	}
+	if got, err := ResolveVerifiedBuildTime(tEarly.Format(time.RFC3339Nano), tLate, errExpired); err != nil || !got.Equal(tEarly) {
+		t.Fatalf("created earlier = (%v, %v), want %v", got, err, tEarly)
+	}
+	if got, err := ResolveVerifiedBuildTime(tLate.Format(time.RFC3339Nano), tEarly, errExpired); err != nil || !got.Equal(tEarly) {
+		t.Fatalf("attested earlier = (%v, %v), want %v", got, err, tEarly)
+	}
+}
+
+func TestApplyPrimaryNetwork(t *testing.T) {
+	base := client.ContainerCreateOptions{
+		Config:     &container.Config{},
+		HostConfig: &container.HostConfig{},
+	}
+	attached := ApplyPrimaryNetwork(base, &AttemptNetwork{ID: "net_1", Name: "chefgroep-att-1"}, true)
+	if attached.Config.NetworkDisabled || attached.NetworkingConfig == nil || attached.HostConfig.NetworkMode != "chefgroep-att-1" {
+		t.Fatalf("attached opts unexpected: disabled=%v mode=%q cfg=%v", attached.Config.NetworkDisabled, attached.HostConfig.NetworkMode, attached.NetworkingConfig)
+	}
+	isolated := ApplyPrimaryNetwork(client.ContainerCreateOptions{
+		Config:     &container.Config{},
+		HostConfig: &container.HostConfig{},
+	}, nil, true)
+	if !isolated.Config.NetworkDisabled || isolated.NetworkingConfig != nil || isolated.HostConfig.NetworkMode != "none" {
+		t.Fatalf("isolated opts unexpected: disabled=%v mode=%q cfg=%v", isolated.Config.NetworkDisabled, isolated.HostConfig.NetworkMode, isolated.NetworkingConfig)
+	}
+}
+
+func TestNetworkIPAndDialSidecarTCP(t *testing.T) {
+	if got := networkIP(nil, "att"); got != "" {
+		t.Fatalf("networkIP(nil) = %q, want empty", got)
+	}
+	settings := &container.NetworkSettings{
+		Networks: map[string]*network.EndpointSettings{
+			"other": {IPAddress: netip.MustParseAddr("172.22.0.9")},
+		},
+	}
+	if got := networkIP(settings, "att"); got != "172.22.0.9" {
+		t.Fatalf("networkIP fallback = %q, want 172.22.0.9", got)
+	}
+	if got := networkIP(&container.NetworkSettings{
+		Networks: map[string]*network.EndpointSettings{"att": {}},
+	}, "att"); got != "" {
+		t.Fatalf("networkIP invalid addr = %q, want empty", got)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("net.Listen: %v", err)
+	}
+	addr := ln.Addr().String()
+	if err := dialSidecarTCP(context.Background(), nil, addr); err != nil {
+		_ = ln.Close()
+		t.Fatalf("dialSidecarTCP open port: %v", err)
+	}
+	_ = ln.Close()
+	if err := dialSidecarTCP(context.Background(), nil, addr); err == nil {
+		t.Fatal("expected dialSidecarTCP error on closed port")
+	}
+}
+
+func TestProbeOnceAndExecuteContainerEdges(t *testing.T) {
+	sc := PreparedSidecar{Name: "db", ContainerID: "ctr_sc"}
+	if _, err := probeOnce(context.Background(), &fakeSidecarAPI{
+		inspectFn: func(string) (client.ContainerInspectResult, error) {
+			return client.ContainerInspectResult{}, errors.New("inspect fail")
+		},
+	}, nil, sc, "net", 0); err == nil {
+		t.Fatal("expected inspect error")
+	}
+	if ready, err := probeOnce(context.Background(), &fakeSidecarAPI{
+		inspectFn: func(string) (client.ContainerInspectResult, error) { return client.ContainerInspectResult{}, nil },
+	}, nil, sc, "net", 0); err != nil || ready {
+		t.Fatalf("nil state = (%v, %v), want (false, nil)", ready, err)
+	}
+	if ready, err := probeOnce(context.Background(), &fakeSidecarAPI{
+		inspectFn: func(string) (client.ContainerInspectResult, error) {
+			return client.ContainerInspectResult{Container: container.InspectResponse{
+				State: &container.State{Running: false, Status: container.StateCreated},
+			}}, nil
+		},
+	}, nil, sc, "net", 0); err != nil || ready {
+		t.Fatalf("not running = (%v, %v), want (false, nil)", ready, err)
+	}
+	if ready, err := probeOnce(context.Background(), &fakeSidecarAPI{
+		inspectFn: func(string) (client.ContainerInspectResult, error) {
+			return client.ContainerInspectResult{Container: container.InspectResponse{
+				State: &container.State{Running: true, Health: &container.Health{Status: container.Starting}},
+			}}, nil
+		},
+	}, nil, sc, "net", 0); err != nil || ready {
+		t.Fatalf("starting health = (%v, %v), want (false, nil)", ready, err)
+	}
+	if ready, err := probeOnce(context.Background(), &fakeSidecarAPI{
+		inspectFn: func(string) (client.ContainerInspectResult, error) {
+			return client.ContainerInspectResult{Container: container.InspectResponse{
+				State: &container.State{Running: true, Health: &container.Health{Status: container.Healthy}},
+			}}, nil
+		},
+	}, nil, sc, "net", 0); err != nil || !ready {
+		t.Fatalf("healthy = (%v, %v), want (true, nil)", ready, err)
+	}
+	if ready, err := probeOnce(context.Background(), &fakeSidecarAPI{}, nil, sc, "net", 5432); err != nil || ready {
+		t.Fatalf("tcp port without IP = (%v, %v), want (false, nil)", ready, err)
+	}
+	var out, errBuf bytes.Buffer
+	if code, err := ExecuteContainer(context.Background(), &fakeSidecarAPI{startErrID: "ctr_p"}, "ctr_p", time.Second, &out, &errBuf); code != 126 || err == nil {
+		t.Fatalf("start error = (%d, %v), want (126, err)", code, err)
+	}
+	if code, err := ExecuteContainer(context.Background(), &fakeSidecarAPI{waitStatus: 2, waitStatusErr: "boom"}, "ctr_p", time.Second, &out, &errBuf); code != 2 || err == nil {
+		t.Fatalf("status error = (%d, %v), want (2, err)", code, err)
+	}
+	if code, err := ExecuteContainer(context.Background(), &fakeSidecarAPI{waitErr: errors.New("wait fail")}, "ctr_p", time.Second, &out, &errBuf); code != 1 || err == nil {
+		t.Fatalf("wait error = (%d, %v), want (1, err)", code, err)
+	}
+	if code, err := ExecuteContainer(context.Background(), &fakeSidecarAPI{logsErr: errors.New("logs fail")}, "ctr_p", time.Second, &out, &errBuf); code != 0 || err == nil {
+		t.Fatalf("logs error = (%d, %v), want (0, err)", code, err)
+	}
+	if got := captureLogs(&fakeSidecarAPI{logsErr: errors.New("logs fail")}, "ctr_sc"); got != "" {
+		t.Fatalf("captureLogs error = %q, want empty", got)
+	}
+}
+
+func TestCleanupAndSweepErrorEdges(t *testing.T) {
+	errAPI := &fakeSidecarAPI{
+		ctrRemoveErr: errors.New("rm ctr fail"),
+		netRemoveErr: errors.New("rm net fail"),
+	}
+	if err := Cleanup(errAPI, time.Second, "ctr_p", []PreparedSidecar{{ContainerID: "ctr_sc"}}, &AttemptNetwork{ID: "net_1"}); err == nil {
+		t.Fatal("expected Cleanup error")
+	}
+	notFoundAPI := &fakeSidecarAPI{
+		ctrRemoveErr: errdefs.ErrNotFound,
+		netRemoveErr: errdefs.ErrNotFound,
+	}
+	if err := Cleanup(notFoundAPI, time.Second, "ctr_p", []PreparedSidecar{{ContainerID: "ctr_sc"}}, &AttemptNetwork{ID: "net_1"}); err != nil {
+		t.Fatalf("Cleanup(NotFound) = %v, want nil", err)
+	}
+	cancelCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if reaped, skipped, failed, errs := SweepOrphanNetworks(cancelCtx, &fakeSidecarAPI{}, client.Filters{}, nil, nil); reaped != 0 || skipped != 0 || failed != 0 || len(errs) != 0 {
+		t.Fatalf("SweepOrphanNetworks(cancelled) = (%d,%d,%d,%v)", reaped, skipped, failed, errs)
+	}
+	nonAttemptAPI := &fakeSidecarAPI{netList: []network.Summary{{ID: "net_other"}}}
+	if reaped, skipped, failed, errs := SweepOrphanNetworks(context.Background(), nonAttemptAPI, client.Filters{}, func(map[string]string) bool { return false }, nil); reaped != 0 || skipped != 0 || failed != 0 || len(errs) != 0 {
+		t.Fatalf("SweepOrphanNetworks(non-attempt) = (%d,%d,%d,%v)", reaped, skipped, failed, errs)
 	}
 }
