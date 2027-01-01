@@ -16,7 +16,7 @@
     },
     "internal/bridge/workflow": {
       "files": 16,
-      "lines": 5111
+      "lines": 5109
     },
     "internal/control": {
       "files": 68,
@@ -24,11 +24,11 @@
     },
     "internal/domain": {
       "files": 30,
-      "lines": 6998
+      "lines": 6997
     },
     "internal/nodeapi": {
       "files": 25,
-      "lines": 6910
+      "lines": 6903
     },
     "internal/observability": {
       "files": 19,
@@ -44,7 +44,7 @@
     },
     "internal/runtime": {
       "files": 63,
-      "lines": 12979
+      "lines": 12965
     },
     "internal/telemetryapi": {
       "files": 22,

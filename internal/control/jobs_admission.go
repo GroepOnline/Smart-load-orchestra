@@ -154,56 +154,62 @@ func prepareJobCreateState(job *domain.Job) error {
 func (s *jobAdmissionService) validateJobAdmission(ctx context.Context, raw json.RawMessage, job domain.Job) error {
 	if err := s.svc.validateRawAndDomain(ctx, domain.KindJob, raw, job.Validate); err != nil {
 		return err
-	}
-	if err := validateJobSecretAdmission(ctx, s.svc, job); err != nil {
+	} else if err := validateJobProfileAdmission(ctx, s.svc, job); err != nil {
 		return err
-	}
-	if jobConcurrencyEvidence(job.Impact) != nil && (job.Impact == nil || job.Impact.RepositoryID <= 0) {
+	} else if jobConcurrencyEvidence(job.Impact) != nil && (job.Impact == nil || job.Impact.RepositoryID <= 0) {
 		return unprocessable(ErrCodeUnprocessable, "workflow concurrency admission requires a positive exact repository id", nil)
 	}
 	return validateCDFreshness(job)
 }
 
-func validateJobSecretAdmission(ctx context.Context, svc *Service, job domain.Job) error {
-	if job.Impact == nil || job.Impact.SourceEvent == nil || job.Impact.SourceEvent.Capabilities == nil {
-		return nil
-	}
-	caps := job.Impact.SourceEvent.Capabilities
-	if caps.SecretsInherit {
-		return unprocessable(ErrCodeUnprocessable, "secrets_inherit is forbidden for workload admission", nil)
-	}
-	if len(caps.SecretReferences) == 0 {
-		return nil
-	}
-	if !domain.IsTrustedTier(job.TrustTier) || job.Impact.SourceEvent.TargetUntrustedEphemeral {
-		return unprocessable(ErrCodeUnprocessable, "runtime secret_references require a trusted job trust_tier", nil)
-	}
-	rawProfile, _, err := svc.deps.Entities.Load(ctx, domain.KindExecutionProfile, job.ProfileID)
-	if err != nil {
-		if errors.Is(err, redisstore.ErrNotFound) {
-			return unprocessable(ErrCodeUnprocessable, fmt.Sprintf("execution profile %q not found for secret_references admission", job.ProfileID), nil)
+func validateJobProfileAdmission(ctx context.Context, svc *Service, job domain.Job) error {
+	var secretRefs []string
+	if job.Impact != nil && job.Impact.SourceEvent != nil && job.Impact.SourceEvent.Capabilities != nil {
+		caps := job.Impact.SourceEvent.Capabilities
+		if caps.SecretsInherit {
+			return unprocessable(ErrCodeUnprocessable, "secrets_inherit is forbidden for workload admission", nil)
+		} else if len(caps.SecretReferences) > 0 && (!domain.IsTrustedTier(job.TrustTier) || job.Impact.SourceEvent.TargetUntrustedEphemeral) {
+			return unprocessable(ErrCodeUnprocessable, "runtime secret_references require a trusted job trust_tier", nil)
 		}
-		return translateError(err)
+		secretRefs = caps.SecretReferences
 	}
-	var profile domain.ExecutionProfile
-	if err := json.Unmarshal(rawProfile, &profile); err != nil {
-		return fmt.Errorf("control: decode execution profile %q: %w", job.ProfileID, err)
+	if len(secretRefs) == 0 && len(job.ServiceRefs) == 0 {
+		return nil
 	}
-	for _, ref := range caps.SecretReferences {
+	profile, err := loadAdmissionExecutionProfile(ctx, svc, job.ProfileID)
+	if err != nil {
+		return err
+	}
+	for _, ref := range secretRefs {
 		if !slices.Contains(profile.AllowedSecretRefs, ref) {
 			return unprocessable(ErrCodeUnprocessable, fmt.Sprintf("secret reference %q is not allowed by execution profile %q", ref, job.ProfileID), nil)
 		}
 	}
+	if err := domain.ValidateJobServiceRefs(job.ServiceRefs, profile.ServiceTemplates); err != nil {
+		return unprocessable(ErrCodeUnprocessable, err.Error(), nil)
+	}
 	return nil
 }
 
-func validateJobConcurrencyImmutable(prev, next domain.Job) error {
-	prevConcurrency := jobConcurrencyEvidence(prev.Impact)
-	nextConcurrency := jobConcurrencyEvidence(next.Impact)
-	if prevConcurrency == nil && nextConcurrency == nil {
-		return nil
+func loadAdmissionExecutionProfile(ctx context.Context, svc *Service, profileID string) (domain.ExecutionProfile, error) {
+	if profile, ok := resolvedExecutionProfileFromContext(ctx, profileID); ok {
+		return profile, nil
 	}
-	if !sameJobConcurrencyIdentity(prev.Impact, prevConcurrency, next.Impact, nextConcurrency) {
+	var profile domain.ExecutionProfile
+	rawProfile, _, err := svc.deps.Entities.Load(ctx, domain.KindExecutionProfile, profileID)
+	if errors.Is(err, redisstore.ErrNotFound) {
+		return profile, unprocessable(ErrCodeUnprocessable, fmt.Sprintf("execution profile %q not found for job admission", profileID), nil)
+	} else if err != nil {
+		return profile, translateError(err)
+	} else if err := json.Unmarshal(rawProfile, &profile); err != nil {
+		return profile, fmt.Errorf("control: decode execution profile %q: %w", profileID, err)
+	}
+	return profile, nil
+}
+
+func validateJobConcurrencyImmutable(prev, next domain.Job) error {
+	p, n := jobConcurrencyEvidence(prev.Impact), jobConcurrencyEvidence(next.Impact)
+	if (p != nil || n != nil) && !sameJobConcurrencyIdentity(prev.Impact, p, next.Impact, n) {
 		return unprocessable(ErrCodeUnprocessable, "workflow concurrency identity is immutable", nil)
 	}
 	return nil
@@ -217,12 +223,8 @@ func jobConcurrencyEvidence(impact *domain.JobImpact) *domain.ImpactWorkflowConc
 }
 
 func sameJobConcurrencyIdentity(prevImpact *domain.JobImpact, prevConcurrency *domain.ImpactWorkflowConcurrency, nextImpact *domain.JobImpact, nextConcurrency *domain.ImpactWorkflowConcurrency) bool {
-	if prevConcurrency == nil || nextConcurrency == nil || prevImpact == nil || nextImpact == nil {
-		return false
-	}
-	return prevImpact.RepositoryID == nextImpact.RepositoryID &&
-		prevConcurrency.Group == nextConcurrency.Group &&
-		prevConcurrency.CancelInProgress == nextConcurrency.CancelInProgress
+	return prevConcurrency != nil && nextConcurrency != nil && prevImpact != nil && nextImpact != nil &&
+		prevImpact.RepositoryID == nextImpact.RepositoryID && prevConcurrency.Group == nextConcurrency.Group && prevConcurrency.CancelInProgress == nextConcurrency.CancelInProgress
 }
 
 func validateCDFreshness(job domain.Job) error {
@@ -231,11 +233,9 @@ func validateCDFreshness(job domain.Job) error {
 	}
 	if job.Impact == nil {
 		return unprocessable(ErrCodeUnprocessable, "cd jobs require impact freshness evidence", nil)
-	}
-	if job.Impact.CurrentHeadSHA == "" {
+	} else if job.Impact.CurrentHeadSHA == "" {
 		return unprocessable(ErrCodeUnprocessable, "cd jobs require current_head_sha freshness evidence", nil)
-	}
-	if job.Impact.HeadSHA != job.Impact.CurrentHeadSHA {
+	} else if job.Impact.HeadSHA != job.Impact.CurrentHeadSHA {
 		return unprocessable(ErrCodeUnprocessable, "stale commit does not match current deployment head", nil)
 	}
 	return nil

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi/cachepresign"
 	domainoutputs "github.com/GroepOnline/Smart-load-orchestra/internal/outputs"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/svctpl"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
 	"github.com/redis/go-redis/v9"
 )
@@ -208,40 +210,21 @@ func (s *attemptQueryService) GetAttemptJob(ctx context.Context, sysID, attemptI
 		return AttemptJob{}, err
 	}
 	return AttemptJob{
-		JobID:                 job.ID,
-		SourceID:              job.SourceID,
-		ProfileID:             job.ProfileID,
-		TrustTier:             job.TrustTier,
-		HandoffMode:           job.HandoffMode,
-		CancelRequested:       att.cancelRequested,
-		Resources:             pol.resources,
-		CachePolicy:           pol.cachePolicy,
-		Cache:                 pol.cache,
-		IsolationSpec:         pol.isolationSpec,
-		RunnerImageMaxAgeDays: pol.imageMaxAgeDays,
-		DependsOn:             job.DependsOn,
-		ResolvedOutputs:       job.ResolvedOutputs.Clone(),
-		Impact:                *job.Impact,
-		ToolchainBindings:     bindings,
-		TriggerContext:        job.TriggerContext.Clone(),
+		JobID: job.ID, SourceID: job.SourceID, ProfileID: job.ProfileID, TrustTier: job.TrustTier, HandoffMode: job.HandoffMode,
+		CancelRequested: att.cancelRequested, Resources: pol.resources, CachePolicy: pol.cachePolicy, Cache: pol.cache,
+		IsolationSpec: pol.isolationSpec, RunnerImageMaxAgeDays: pol.imageMaxAgeDays,
+		ServiceRefs: slices.Clone(job.ServiceRefs), ServiceTemplates: pol.serviceTemplates, DependsOn: job.DependsOn,
+		ResolvedOutputs: job.ResolvedOutputs.Clone(), Impact: *job.Impact, ToolchainBindings: bindings, TriggerContext: job.TriggerContext.Clone(),
 	}, nil
 }
 
-func cloneResources(res domain.Resources) *domain.Resources {
-	copied := res
-	if res.DiskBytes != nil {
-		disk := *res.DiskBytes
-		copied.DiskBytes = &disk
-	}
-	return &copied
-}
-
 type attemptJobPolicy struct {
-	resources       *domain.Resources
-	cachePolicy     string
-	cache           *AttemptCacheConfig
-	isolationSpec   map[string]any
-	imageMaxAgeDays int64
+	resources        *domain.Resources
+	cachePolicy      string
+	cache            *AttemptCacheConfig
+	isolationSpec    map[string]any
+	imageMaxAgeDays  int64
+	serviceTemplates map[string]domain.ServiceTemplate
 }
 
 func (s *attemptQueryService) resolveAttemptJobPolicy(ctx context.Context, poolID string, job domain.Job, isolationClass string) (attemptJobPolicy, error) {
@@ -252,20 +235,28 @@ func (s *attemptQueryService) resolveAttemptJobPolicy(ctx context.Context, poolI
 		if !errors.Is(err, redisstore.ErrNotFound) {
 			return attemptJobPolicy{}, fmt.Errorf("nodeapi: load execution profile %q: %w", job.ProfileID, err)
 		}
+		if len(job.ServiceRefs) > 0 {
+			return attemptJobPolicy{}, fmt.Errorf("%w: execution profile %q not found for service_refs", ErrUnprocessable, job.ProfileID)
+		}
 	} else {
 		var loaded domain.ExecutionProfile
 		if err := json.Unmarshal(raw, &loaded); err != nil {
 			return attemptJobPolicy{}, fmt.Errorf("nodeapi: decode execution profile %q: %w", job.ProfileID, err)
 		}
 		profile = &loaded
-		pol.resources = cloneResources(loaded.DefaultResources)
+		pol.resources = svctpl.CloneResources(loaded.DefaultResources)
 		pol.cachePolicy = loaded.CachePolicy
 		if spec := loaded.SpecsByIsolation[isolationClass]; len(spec) > 0 {
 			pol.isolationSpec = spec
 		}
+		if resolved, err := svctpl.ResolveSelected(job.ServiceRefs, loaded.ServiceTemplates); err != nil {
+			return attemptJobPolicy{}, fmt.Errorf("%w: %w", ErrUnprocessable, err)
+		} else if len(resolved) > 0 {
+			pol.serviceTemplates = resolved
+		}
 	}
 	if job.ResourcesOverride != nil {
-		pol.resources = cloneResources(*job.ResourcesOverride)
+		pol.resources = svctpl.CloneResources(*job.ResourcesOverride)
 	}
 	store, err := cachepresign.ResolveAttemptCacheStore(ctx, s.svc.deps.Entities, poolID, profile)
 	if err != nil {

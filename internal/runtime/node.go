@@ -26,32 +26,18 @@ type doer interface {
 // node bearer JWT (a Class-B trust root): it is sent on every request and
 // never logged or embedded in URLs.
 type NodeClientConfig struct {
-	// Endpoints is the ordered Class-C control_endpoints[] list: the first
-	// endpoint that answers wins, and only a transport failure (no HTTP
-	// response at all) falls through to the next one. A status response —
-	// including 5xx — is authoritative and is never retried elsewhere, so a
-	// fence mismatch or a validation error is reported instead of hidden.
-	// RequestTimeout is a budget for the whole call, so the fallback cannot
-	// multiply it by the number of endpoints.
+	// Endpoints is the ordered Class-C control_endpoints[] list; only transport
+	// failures fall through to the next endpoint. RequestTimeout bounds the call.
 	Endpoints   []string
 	SystemID    string
 	Token       string
 	TokenSource auth.TokenSource
 	Version     string
-	// MaxResponseBytes bounds every node-plane response body the client
-	// reads. node-v1.yaml defines no response-size limit, so the bound is
-	// Class-C data (PlatformPolicy limits[] "node_response_body") and must be
-	// supplied by the caller.
+	// MaxResponseBytes bounds every node-plane response body (Class-C limit).
 	MaxResponseBytes int64
-	// MaxArtifactUploadBytes optionally bounds artifact spooling before upload
-	// (0 disables the client-side spool cap; negative values are rejected).
+	// MaxArtifactUploadBytes optionally bounds artifact spooling (0 disables).
 	MaxArtifactUploadBytes int64
-	// RequestTimeout bounds the whole node-plane call, including every
-	// endpoint attempt and reading the response body, so a stalled control
-	// plane cannot hang a heartbeat or lease renewal past the self-fence
-	// window even when the caller's context carries no deadline. It is
-	// Class-C timer data (derived from the RuntimePolicy heartbeat/self-fence
-	// budget) and must be supplied by the caller.
+	// RequestTimeout bounds the entire node-plane call (Class-C timer).
 	RequestTimeout time.Duration
 }
 
@@ -263,22 +249,24 @@ type Attempt struct {
 // running attempt. It is input provenance for local derivation, never a
 // credential or result.
 type AttemptJob struct {
-	JobID                 string                     `json:"job_id"`
-	SourceID              string                     `json:"source_id"`
-	ProfileID             string                     `json:"profile_id"`
-	TrustTier             string                     `json:"trust_tier"`
-	HandoffMode           string                     `json:"handoff_mode"`
-	CancelRequested       bool                       `json:"cancel_requested,omitempty"`
-	Resources             *domain.Resources          `json:"resources,omitempty"`
-	CachePolicy           string                     `json:"cache_policy,omitempty"`
-	Cache                 *AttemptCacheConfig        `json:"cache,omitempty"`
-	IsolationSpec         map[string]any             `json:"isolation_spec,omitempty"`
-	RunnerImageMaxAgeDays int64                      `json:"runner_image_max_age_days,omitempty"`
-	DependsOn             []domain.JobDependency     `json:"depends_on,omitempty"`
-	Impact                domain.JobImpact           `json:"impact"`
-	ToolchainBindings     []domain.ToolchainBinding  `json:"toolchain_bindings,omitempty"`
-	TriggerContext        *domain.TriggerContext     `json:"trigger_context,omitempty"`
-	ResolvedOutputs       *domain.ResolvedJobOutputs `json:"resolved_outputs,omitempty"`
+	JobID                 string                            `json:"job_id"`
+	SourceID              string                            `json:"source_id"`
+	ProfileID             string                            `json:"profile_id"`
+	TrustTier             string                            `json:"trust_tier"`
+	HandoffMode           string                            `json:"handoff_mode"`
+	CancelRequested       bool                              `json:"cancel_requested,omitempty"`
+	Resources             *domain.Resources                 `json:"resources,omitempty"`
+	CachePolicy           string                            `json:"cache_policy,omitempty"`
+	Cache                 *AttemptCacheConfig               `json:"cache,omitempty"`
+	IsolationSpec         map[string]any                    `json:"isolation_spec,omitempty"`
+	RunnerImageMaxAgeDays int64                             `json:"runner_image_max_age_days,omitempty"`
+	ServiceRefs           []string                          `json:"service_refs,omitempty"`
+	ServiceTemplates      map[string]domain.ServiceTemplate `json:"service_templates,omitempty"`
+	DependsOn             []domain.JobDependency            `json:"depends_on,omitempty"`
+	Impact                domain.JobImpact                  `json:"impact"`
+	ToolchainBindings     []domain.ToolchainBinding         `json:"toolchain_bindings,omitempty"`
+	TriggerContext        *domain.TriggerContext            `json:"trigger_context,omitempty"`
+	ResolvedOutputs       *domain.ResolvedJobOutputs        `json:"resolved_outputs,omitempty"`
 }
 
 // Credentials mirrors the node Credentials schema returned by

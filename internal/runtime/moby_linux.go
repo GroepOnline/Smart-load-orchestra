@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,8 +16,10 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime/mobypod"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/sigstoreverify"
 	"github.com/containerd/errdefs"
+	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/client"
 	"github.com/sigstore/sigstore-go/pkg/root"
 )
@@ -49,6 +52,7 @@ type mobyAPI interface {
 	ImageList(ctx context.Context, options client.ImageListOptions) (client.ImageListResult, error)
 	ImagePull(ctx context.Context, refStr string, options client.ImagePullOptions) (client.ImagePullResponse, error)
 	ContainerCreate(ctx context.Context, options client.ContainerCreateOptions) (client.ContainerCreateResult, error)
+	ContainerInspect(ctx context.Context, containerID string, options client.ContainerInspectOptions) (client.ContainerInspectResult, error)
 	ContainerList(ctx context.Context, options client.ContainerListOptions) (client.ContainerListResult, error)
 	ContainerStart(ctx context.Context, containerID string, options client.ContainerStartOptions) (client.ContainerStartResult, error)
 	ContainerWait(ctx context.Context, containerID string, options client.ContainerWaitOptions) client.ContainerWaitResult
@@ -69,6 +73,7 @@ type MobyRootlessConfig struct {
 	ExpectedRepo                 string
 	ExpectedSignerWorkflow       string
 	AllowInlineAttestationBundle bool
+	PauseImage                   string
 	PidsMax                      int64
 	NetworkIsolated              bool
 	HiddenHostPaths              []string
@@ -89,6 +94,7 @@ type MobyRootlessDriver struct {
 	host               string
 	api                mobyAPI
 	sigstore           mobySigstorePolicy
+	pauseImage         string
 	seccompProfileJSON string
 	pidsMax            int64
 	networkIsolated    bool
@@ -99,6 +105,7 @@ type MobyRootlessDriver struct {
 	runnerPID          int
 	pidAlive           func(int) bool
 	pidStartID         func(int) (string, bool)
+	readinessProbe     func(ctx context.Context, containerID string, port int) error
 	clock              domain.Clock
 }
 
@@ -158,6 +165,7 @@ func NewMobyRootlessDriver(cfg MobyRootlessConfig) (*MobyRootlessDriver, error) 
 		host:               host,
 		api:                api,
 		sigstore:           sigstorePolicy,
+		pauseImage:         strings.TrimSpace(cfg.PauseImage),
 		seccompProfileJSON: seccompJSON,
 		pidsMax:            pidsMax,
 		networkIsolated:    cfg.NetworkIsolated,
@@ -281,23 +289,8 @@ func (d *MobyRootlessDriver) Prepare(ctx context.Context, req SandboxRequest) (*
 		return nil, errors.New("runtime: sandbox command argv is required")
 	}
 	imageRaw, _ := req.IsolationSpec["image"].(string)
-	imageRef, imageDigest, err := ParsePinnedImageRef(imageRaw)
+	imageRef, imageDigest, err := d.verifyAndEnsureImage(ctx, req.IsolationSpec, imageRaw, req.RunnerImageMaxAgeDays)
 	if err != nil {
-		return nil, err
-	}
-	verified, err := d.sigstore.verifyImageAttestationOffline(req.IsolationSpec, imageDigest)
-	if err != nil {
-		return nil, err
-	}
-	inspectRes, err := d.ensureImageAvailable(ctx, imageRef)
-	if err != nil {
-		return nil, err
-	}
-	buildTime, err := resolveVerifiedBuildTime(inspectRes.Created, verified.VerifiedTime)
-	if err != nil {
-		return nil, err
-	}
-	if err := ValidateImageAge(buildTime, req.RunnerImageMaxAgeDays, d.now()); err != nil {
 		return nil, err
 	}
 	hiddenPaths, err := mergeUniquePaths(d.hiddenHostPaths, req.HiddenHostPaths)
@@ -312,12 +305,81 @@ func (d *MobyRootlessDriver) Prepare(ctx context.Context, req SandboxRequest) (*
 	if err != nil {
 		return nil, err
 	}
+	if len(req.Services) > 0 {
+		return d.preparePod(ctx, req, imageRef, imageDigest, mounts)
+	}
 	createOpts := d.buildContainerCreateOptions(req, imageRef, mounts)
 	created, err := d.api.ContainerCreate(ctx, createOpts)
 	if err != nil {
 		return nil, fmt.Errorf("runtime: create moby-rootless container: %w", err)
 	}
 	return d.newContainerSandboxSpec(created.ID, imageDigest, req), nil
+}
+
+func (d *MobyRootlessDriver) preparePod(ctx context.Context, req SandboxRequest, primaryImageRef, primaryImageDigest string, primaryMounts []mount.Mount) (*SandboxSpec, error) {
+	pauseImg := d.pauseImage
+	if raw, ok := req.IsolationSpec["pause_image"].(string); ok && strings.TrimSpace(raw) != "" {
+		pauseImg = strings.TrimSpace(raw)
+	}
+	svcs := make([]mobypod.Service, len(req.Services))
+	for i, svc := range req.Services {
+		svcs[i] = mobypod.Service{Name: svc.Name, Template: svc.Template}
+	}
+	pod, err := mobypod.Prepare(ctx, mobypod.PrepareConfig{
+		API:           d.api,
+		PauseImageRaw: pauseImg,
+		VerifyImage: func(verifyCtx context.Context, raw string) (string, error) {
+			ref, _, verifyErr := d.verifyAndEnsureImage(verifyCtx, nil, raw, req.RunnerImageMaxAgeDays)
+			return ref, verifyErr
+		},
+		NetworkIsolated:    d.networkIsolated || req.NetworkIsolated,
+		PidsMax:            d.pidsMax,
+		NanoCPUsPerMilli:   mobyNanoCPUsPerMilli,
+		SeccompProfileJSON: d.seccompProfileJSON,
+		TmpfsOptions:       mobyTmpfsOptions,
+		CleanupTimeout:     mobyCleanupTimeout,
+		KillTimeout:        mobyKillTimeout,
+		BaseLabels:         func() map[string]string { return d.baseContainerLabels(req.AttemptID) },
+		PrimaryOptions: func(pauseID string) client.ContainerCreateOptions {
+			return d.buildPrimaryContainerCreateOptions(req, primaryImageRef, primaryMounts, pauseID)
+		},
+		Services:       svcs,
+		ReadinessProbe: d.readinessProbe,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &SandboxSpec{
+		Argv: append([]string(nil), req.Argv...), Dir: req.Dir, Env: append([]string(nil), req.Env...), ExecutorDigest: &primaryImageDigest, Cleanup: pod.Cleanup,
+		Execute: func(runCtx context.Context, stdout, stderr io.Writer) (int, error) {
+			return pod.Execute(runCtx, func(primaryCtx context.Context, primaryID string) (int, error) {
+				return mobypod.ExecuteContainer(primaryCtx, d.api, mobyKillTimeout, primaryID, stdout, stderr)
+			})
+		},
+	}, nil
+}
+
+func (d *MobyRootlessDriver) verifyAndEnsureImage(ctx context.Context, spec map[string]any, imageRaw string, maxAgeDays int64) (string, string, error) {
+	imageRef, imageDigest, err := ParsePinnedImageRef(imageRaw)
+	if err != nil {
+		return "", "", err
+	}
+	verified, err := d.sigstore.verifyImageAttestationOffline(spec, imageDigest)
+	if err != nil {
+		return "", "", err
+	}
+	inspectRes, err := d.ensureImageAvailable(ctx, imageRef)
+	if err != nil {
+		return "", "", err
+	}
+	buildTime, err := resolveVerifiedBuildTime(inspectRes.Created, verified.VerifiedTime)
+	if err != nil {
+		return "", "", err
+	}
+	if err := ValidateImageAge(buildTime, maxAgeDays, d.now()); err != nil {
+		return "", "", err
+	}
+	return imageRef, imageDigest, nil
 }
 
 func (d *MobyRootlessDriver) ensureImageAvailable(ctx context.Context, imageRef string) (client.ImageInspectResult, error) {
