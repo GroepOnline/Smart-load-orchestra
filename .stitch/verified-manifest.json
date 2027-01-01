@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "ff806e598fceacfe4b4367ea13174c30c0972a3b",
-  "base_tree_sha": "992145ca9c87264f265dfdd579b87b252fb579a8",
-  "diff_digest_sha256": "cb579469a1df029abe6d48553b0590e2975bf3443843a05b1202fe6f5c54ef64",
+  "base_sha": "539be0791e28fcd86fd2f344a55d231293682c27",
+  "base_tree_sha": "4c389d2cd99bdd70684204159bb5e278621d6dbd",
+  "diff_digest_sha256": "1e23c34b2aeb1654ca9df122e2b861adf56a7d142b674b62037ff6187bc20c71",
   "checks": [
     "verify-lint",
     "verify-unit-pbt-cov"
@@ -200,6 +200,11 @@
     },
     {
       "path": "cmd/chef-cli/job_deps.go",
+      "status": "D",
+      "sha256": ""
+    },
+    {
+      "path": "cmd/chef-cli/job_deps_graph_test.go",
       "status": "D",
       "sha256": ""
     },
@@ -866,7 +871,7 @@
     {
       "path": "internal/cliapp/job_attempts.go",
       "status": "A",
-      "sha256": "b87a29dd5315e9c015a5c349f16225de827fd37e0717ee2e02b980dfbe77b5ac"
+      "sha256": "8af8048ee2795b3528df858136068137c66485a940374e264e6303fc7ace8d58"
     },
     {
       "path": "internal/cliapp/job_attempts_test.go",
@@ -881,12 +886,17 @@
     {
       "path": "internal/cliapp/job_deps.go",
       "status": "A",
-      "sha256": "e8be6625b554aebcbbc140e4dc16df2a492097efa6f88e800aed3b8dfca6e549"
+      "sha256": "12f1a0076f5bd5741d4cacc51c6c1f534acc174baf4eefa1665329f6b40249ac"
+    },
+    {
+      "path": "internal/cliapp/job_deps_graph_test.go",
+      "status": "A",
+      "sha256": "4e42c372c36d8ea76279fdd12501ff9fcfd39c795cb6b2f67aa40e96792cf553"
     },
     {
       "path": "internal/cliapp/job_deps_test.go",
       "status": "A",
-      "sha256": "32e5ed26f3140094bb124382c7fae29680d56edba26d1d7a0717c6975a86f202"
+      "sha256": "20a9b9cd4a34aa145807d274063ac3fe845d916bdc02f85899e16be295817361"
     },
     {
       "path": "internal/cliapp/job_retry.go",
