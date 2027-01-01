@@ -181,6 +181,44 @@ func appendStaticFitReasonsWithPrep(
 	}
 }
 
+// systemSatisfiesStaticFit reports whether sys satisfies all non-capacity
+// static placement predicates for job, short-circuiting on the first mismatch
+// without allocating rejection reason slices or formatted strings.
+func systemSatisfiesStaticFit(sys *SystemInput, job *JobInput, prep *preparedJobFilter) bool {
+	if sys.Status != StatusOnline {
+		return false
+	}
+	if sys.Resources.CPUMillis < job.Resources.CPUMillis ||
+		sys.Resources.MemoryBytes < job.Resources.MemoryBytes ||
+		sys.Resources.DiskBytes < job.Resources.DiskBytes {
+		return false
+	}
+	if job.RequiredIsolation != "" && !contains(sys.SupportedIsolation, job.RequiredIsolation) {
+		return false
+	}
+	if job.HandoffMode != "" && !contains(sys.HandoffModes, job.HandoffMode) {
+		return false
+	}
+	return systemSatisfiesCapabilitiesAndToolchains(sys, job, prep)
+}
+
+func systemSatisfiesCapabilitiesAndToolchains(sys *SystemInput, job *JobInput, prep *preparedJobFilter) bool {
+	if prep == nil {
+		return true
+	}
+	for _, capability := range job.RequiredCapabilities {
+		if !contains(sys.Capabilities, capability) {
+			return false
+		}
+	}
+	for i := range prep.toolchainsLen {
+		if !systemSatisfiesPreparedToolchain(sys, prep.toolchainAt(i)) {
+			return false
+		}
+	}
+	return true
+}
+
 func appendCapabilityAndToolchainReasons(
 	dst *reasonSlab,
 	sys *SystemInput,
