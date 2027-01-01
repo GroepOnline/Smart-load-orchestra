@@ -55,68 +55,77 @@ func TestReadNodeFrameDecodesDrainDeadlineAndForce(t *testing.T) {
 	}
 }
 
-func TestEnforceDrainDeadlineForceAndExpiryCancelInFlight(t *testing.T) {
+func TestEnforceDrainDeadlineForceAndExpiryEvictInFlight(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
-	newDaemonWithAttempt := func(t *testing.T) (*Daemon, <-chan struct{}) {
+	newDaemonWithAttempt := func(t *testing.T) (*Daemon, inFlightSignals) {
 		t.Helper()
 		d := &Daemon{
 			cfg:      DaemonConfig{Clock: fixedTestClock{now: now}},
 			inFlight: make(map[string]*inFlightAttempt),
 		}
-		cancelCh, ok := d.tryRegisterInFlight("att_1")
+		sigs, ok := d.tryRegisterInFlight("att_1")
 		if !ok {
 			t.Fatal("failed to register in-flight attempt")
 		}
-		return d, cancelCh
+		return d, sigs
 	}
 
-	t.Run("force_cancels_immediately", func(t *testing.T) {
+	t.Run("force_evicts_immediately_without_user_cancel", func(t *testing.T) {
 		t.Parallel()
-		d, cancelCh := newDaemonWithAttempt(t)
-		stop := enforceDrainDeadline(context.Background(), d.cfg.Clock, &d.daemonInFlight, NodeFrame{Type: "drain", Force: true})
-		defer stop()
+		d, sigs := newDaemonWithAttempt(t)
+		ctrl := newDrainController(context.Background(), d.cfg.Clock, &d.daemonInFlight)
+		defer ctrl.Stop()
+		ctrl.Apply(NodeFrame{Type: "drain", Force: true})
 		select {
-		case <-cancelCh:
+		case <-sigs.evictCh:
 		default:
-			t.Fatal("expected force drain to cancel in-flight attempt immediately")
+			t.Fatal("expected force drain to evict in-flight attempt immediately")
+		}
+		select {
+		case <-sigs.cancelCh:
+			t.Fatal("force drain must not signal user cancellation")
+		default:
 		}
 	})
 
-	t.Run("expired_deadline_cancels_immediately", func(t *testing.T) {
+	t.Run("expired_deadline_evicts_immediately", func(t *testing.T) {
 		t.Parallel()
-		d, cancelCh := newDaemonWithAttempt(t)
+		d, sigs := newDaemonWithAttempt(t)
 		expired := now.Add(-time.Second)
-		stop := enforceDrainDeadline(context.Background(), d.cfg.Clock, &d.daemonInFlight, NodeFrame{Type: "drain", DrainDeadlineAt: &expired})
-		defer stop()
+		ctrl := newDrainController(context.Background(), d.cfg.Clock, &d.daemonInFlight)
+		defer ctrl.Stop()
+		ctrl.Apply(NodeFrame{Type: "drain", DrainDeadlineAt: &expired})
 		select {
-		case <-cancelCh:
+		case <-sigs.evictCh:
 		default:
-			t.Fatal("expected expired drain deadline to cancel in-flight attempt immediately")
+			t.Fatal("expected expired drain deadline to evict in-flight attempt immediately")
 		}
 	})
 
-	t.Run("future_deadline_cancels_on_expiry", func(t *testing.T) {
+	t.Run("future_deadline_evicts_on_expiry", func(t *testing.T) {
 		t.Parallel()
-		d, cancelCh := newDaemonWithAttempt(t)
+		d, sigs := newDaemonWithAttempt(t)
 		soon := now.Add(25 * time.Millisecond)
-		stop := enforceDrainDeadline(context.Background(), d.cfg.Clock, &d.daemonInFlight, NodeFrame{Type: "drain", DrainDeadlineAt: &soon})
-		defer stop()
+		ctrl := newDrainController(context.Background(), d.cfg.Clock, &d.daemonInFlight)
+		defer ctrl.Stop()
+		ctrl.Apply(NodeFrame{Type: "drain", DrainDeadlineAt: &soon})
 		select {
-		case <-cancelCh:
+		case <-sigs.evictCh:
 		case <-time.After(time.Second):
-			t.Fatal("expected future drain deadline to cancel in-flight attempt upon expiry")
+			t.Fatal("expected future drain deadline to evict in-flight attempt upon expiry")
 		}
 	})
 
-	t.Run("plain_drain_does_not_cancel_in_flight", func(t *testing.T) {
+	t.Run("plain_drain_does_not_evict_in_flight", func(t *testing.T) {
 		t.Parallel()
-		d, cancelCh := newDaemonWithAttempt(t)
-		stop := enforceDrainDeadline(context.Background(), d.cfg.Clock, &d.daemonInFlight, NodeFrame{Type: "drain"})
-		defer stop()
+		d, sigs := newDaemonWithAttempt(t)
+		ctrl := newDrainController(context.Background(), d.cfg.Clock, &d.daemonInFlight)
+		defer ctrl.Stop()
+		ctrl.Apply(NodeFrame{Type: "drain"})
 		select {
-		case <-cancelCh:
-			t.Fatal("plain drain without force or deadline must not cancel in-flight attempts")
+		case <-sigs.evictCh:
+			t.Fatal("plain drain without force or deadline must not evict in-flight attempts")
 		default:
 		}
 	})
@@ -162,6 +171,7 @@ func TestPumpOfferConnReadsPendingDrainFrameAfterLocalIntakeCancel(t *testing.T)
 		policy.HeartbeatIntervalMs = 50
 		d := &Daemon{
 			cfg: DaemonConfig{
+				Clock: fixedTestClock{now: wantDeadline.Add(-time.Minute)},
 				Runner: RunnerConfig{
 					Policy: policy,
 				},
@@ -171,16 +181,24 @@ func TestPumpOfferConnReadsPendingDrainFrameAfterLocalIntakeCancel(t *testing.T)
 			inFlight: make(map[string]*inFlightAttempt),
 		}
 		d.draining.Store(true)
+		sigs, ok := d.tryRegisterInFlight("att_pending_drain")
+		if !ok {
+			t.Fatal("failed to register in-flight attempt")
+		}
+		drainCtrl := newDrainController(attemptCtx, d.cfg.Clock, &d.daemonInFlight)
+		defer drainCtrl.Stop()
 
-		received, drainFrame, err := d.pumpOfferConn(waitCtx, intakeCtx, attemptCtx, cancelWait, conn, newOfferIntakeQueue(4))
+		received, err := d.pumpOfferConn(waitCtx, waitCtx, intakeCtx, attemptCtx, cancelWait, conn, newOfferIntakeQueue(4), drainCtrl)
 		if err != nil {
 			t.Fatalf("pumpOfferConn err=%v; want nil", err)
 		}
-		if !received || drainFrame.Type != "drain" || !drainFrame.Force || drainFrame.Reason != "urgent maint" {
-			t.Fatalf("received=%v drainFrame=%+v; want force drain frame", received, drainFrame)
+		if !received {
+			t.Fatalf("received=%v; want true for force drain frame", received)
 		}
-		if drainFrame.DrainDeadlineAt == nil || !drainFrame.DrainDeadlineAt.Equal(wantDeadline) {
-			t.Fatalf("DrainDeadlineAt=%v; want %v", drainFrame.DrainDeadlineAt, wantDeadline)
+		select {
+		case <-sigs.evictCh:
+		default:
+			t.Fatal("expected pending force drain frame to evict in-flight attempt")
 		}
 		select {
 		case ack := <-ackCh:
@@ -231,12 +249,12 @@ func TestPumpOfferConnReadsPendingDrainFrameAfterLocalIntakeCancel(t *testing.T)
 		}
 		d.draining.Store(true)
 
-		received, drainFrame, err := d.pumpOfferConn(waitCtx, intakeCtx, attemptCtx, cancelWait, conn, newOfferIntakeQueue(4))
+		received, err := d.pumpOfferConn(waitCtx, waitCtx, intakeCtx, attemptCtx, cancelWait, conn, newOfferIntakeQueue(4), nil)
 		if err != nil {
 			t.Fatalf("pumpOfferConn err=%v; want nil", err)
 		}
-		if received || drainFrame.Type != "" {
-			t.Fatalf("received=%v drainFrame=%+v; want empty clean shutdown", received, drainFrame)
+		if received {
+			t.Fatalf("received=%v; want false for empty clean shutdown", received)
 		}
 	})
 }
@@ -304,9 +322,9 @@ func TestPumpOfferConnAppliesDrainAndCancelBeforeAck(t *testing.T) {
 		}
 		defer func() { _ = conn.CloseNow() }()
 
-		received, drainFrame, err := d.pumpOfferConn(waitCtx, intakeCtx, attemptCtx, cancelWait, conn, intake)
-		if err != nil || !received || drainFrame.Type != "drain" {
-			t.Fatalf("pumpOfferConn = (%v, %+v, %v), want drain frame with nil err", received, drainFrame, err)
+		received, err := d.pumpOfferConn(waitCtx, waitCtx, intakeCtx, attemptCtx, cancelWait, conn, intake, nil)
+		if err != nil || !received {
+			t.Fatalf("pumpOfferConn = (%v, %v), want (true, nil)", received, err)
 		}
 		if msg := <-ackCheckErr; msg != "" {
 			t.Fatal(msg)
@@ -331,7 +349,7 @@ func TestPumpOfferConnAppliesDrainAndCancelBeforeAck(t *testing.T) {
 		}
 		intake := newOfferIntakeQueue(4)
 		intake.enqueue("att_queued", nil)
-		inFlightCancelCh, ok := d.tryRegisterInFlight("att_running")
+		inFlightSigs, ok := d.tryRegisterInFlight("att_running")
 		if !ok {
 			t.Fatal("failed to register in-flight attempt")
 		}
@@ -362,7 +380,7 @@ func TestPumpOfferConnAppliesDrainAndCancelBeforeAck(t *testing.T) {
 				return
 			}
 			select {
-			case <-inFlightCancelCh:
+			case <-inFlightSigs.cancelCh:
 			default:
 				ackCheckErr <- "in-flight cancel channel was not closed when cancel ack was received"
 				return
@@ -379,7 +397,7 @@ func TestPumpOfferConnAppliesDrainAndCancelBeforeAck(t *testing.T) {
 		}
 		defer func() { _ = conn.CloseNow() }()
 
-		if _, _, err := d.pumpOfferConn(waitCtx, intakeCtx, attemptCtx, cancelWait, conn, intake); err != nil {
+		if _, err := d.pumpOfferConn(waitCtx, waitCtx, intakeCtx, attemptCtx, cancelWait, conn, intake, nil); err != nil {
 			t.Fatalf("pumpOfferConn err=%v; want nil", err)
 		}
 		if msg := <-ackCheckErr; msg != "" {

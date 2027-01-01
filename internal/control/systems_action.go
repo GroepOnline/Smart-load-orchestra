@@ -68,7 +68,7 @@ func normalizeSystemActionOptions(event domain.SystemEvent, actionOpts []SystemA
 	return out, nil
 }
 
-func applySystemActionMetadata(sys *domain.System, event domain.SystemEvent, action normalizedSystemAction, now time.Time) {
+func applySystemActionMetadataForTransition(sys *domain.System, prevStatus domain.SystemStatus, event domain.SystemEvent, action normalizedSystemAction, now time.Time) {
 	switch event {
 	case domain.SystemPause:
 		if action.reason != "" {
@@ -76,16 +76,17 @@ func applySystemActionMetadata(sys *domain.System, event domain.SystemEvent, act
 			sys.MaintenanceReason = &r
 		}
 	case domain.SystemDrain:
+		escalating := prevStatus == domain.SystemDraining
 		if action.reason != "" {
 			r := action.reason
 			sys.MaintenanceReason = &r
-		} else {
+		} else if !escalating {
 			sys.MaintenanceReason = nil
 		}
 		if action.force != nil {
 			f := *action.force
 			sys.DrainForce = &f
-		} else {
+		} else if !escalating {
 			sys.DrainForce = nil
 		}
 		if action.deadlineSeconds != nil {
@@ -94,7 +95,7 @@ func applySystemActionMetadata(sys *domain.System, event domain.SystemEvent, act
 		} else if action.force != nil && *action.force {
 			deadline := now
 			sys.DrainDeadlineAt = &deadline
-		} else {
+		} else if !escalating || action.force != nil {
 			sys.DrainDeadlineAt = nil
 		}
 	case domain.SystemResume, domain.SystemRecover:

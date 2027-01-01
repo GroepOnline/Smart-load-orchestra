@@ -370,3 +370,19 @@ func TestLeaseRenewalRejectsNonUTC(t *testing.T) {
 		t.Fatalf("renewal: %+v, %v", l, err)
 	}
 }
+
+func TestSystemFSMAllowsDrainEscalationAndEvictedOutcomeClass(t *testing.T) {
+	sys := &System{Status: SystemDraining}
+	if err := sys.Apply(SystemDrain); err != nil {
+		t.Fatalf("SystemDraining --drain: %v", err)
+	}
+	if sys.Status != SystemDraining {
+		t.Fatalf("status=%s; want draining", sys.Status)
+	}
+	if !OutcomeClassEvicted.Valid() {
+		t.Fatal("OutcomeClassEvicted should be valid")
+	}
+	if state := OutcomeClassEvicted.TerminalAttemptState(); state != AttemptCancelled {
+		t.Fatalf("TerminalAttemptState=%s; want cancelled", state)
+	}
+}
