@@ -400,6 +400,16 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (exitCode int
 		exitCode, completed, runErr = runDirectSandbox(ctx, runCtx, r, cancel, attemptID, att.FenceToken, prepared, supervisor, timeout, timeoutDeadline)
 		return exitCode, runErr
 	}
+	if prepared.Sandbox == nil && !isHostModeIsolationClass(att.IsolationClass) {
+		return r.handlePreStartFailure(
+			ctx,
+			attemptID,
+			att.FenceToken,
+			supervisor,
+			fmt.Errorf("%w: %q (refusing unsandboxed host execution)", ErrUnsupportedIsolationClass, att.IsolationClass),
+			prepared.WallClockUsageStartedAt,
+		)
+	}
 	process, err := r.newPreparedProcess(runCtx, prepared)
 	if err != nil {
 		return r.handlePreStartFailure(ctx, attemptID, att.FenceToken, supervisor, err, prepared.WallClockUsageStartedAt)
