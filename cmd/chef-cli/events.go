@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,14 +13,14 @@ import (
 	"time"
 
 	"github.com/spf13/pflag"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetry"
 )
 
 const (
 	telemetryEventsPath       = "/v1/telemetry/events"
 	telemetryEventsStreamPath = "/v1/telemetry/events/stream"
 	defaultEventsRetryDelay   = time.Second
-	initialSSEBufferBytes     = 64 << 10
-	maxSSELineBytes           = 1 << 20
 )
 
 type telemetryEvent struct {
@@ -277,12 +276,11 @@ func eventJobID(ev telemetryEvent) string {
 }
 
 type eventStreamState struct {
-	cursor         string
-	retryDelay     time.Duration
-	emitted        int
-	serverMaxLimit int
-	omitLimit      bool
-	headerWrote    bool
+	emitted         int
+	serverMaxLimit  int
+	omitLimit       bool
+	lastStreamLimit int
+	headerWrote     bool
 }
 
 func followEvents(ctx context.Context, req eventsRequest, stdout, stderr io.Writer) error {
@@ -290,182 +288,90 @@ func followEvents(ctx context.Context, req eventsRequest, stdout, stderr io.Writ
 	if retryDelay <= 0 {
 		retryDelay = defaultEventsRetryDelay
 	}
-	state := &eventStreamState{
-		cursor:     req.cursor,
-		retryDelay: retryDelay,
-	}
-	consecutive := 0
-	for {
-		done, progressed, err := streamEventsOnce(ctx, req, state, stdout)
-		if done {
-			return nil
-		}
-		if ctx.Err() != nil {
-			return nil //nolint:nilerr // graceful stream stop on context cancellation
-		}
-		if progressed {
-			consecutive = 0
-		}
-		if err != nil && !isTransientFollowError(err) {
-			return err
-		}
-		consecutive++
-		if consecutive > maxFollowRetries {
-			if err != nil {
-				return err
-			}
-			return fmt.Errorf("event stream closed unexpectedly after %d retries", maxFollowRetries)
-		}
-		delay := followBackoff(state.retryDelay, consecutive)
-		writeFollowReconnectNotice(stderr, consecutive, maxFollowRetries, delay, state.cursor, err)
-		if !sleepWithContext(ctx, delay) {
-			return nil
-		}
-	}
-}
-
-func streamEventsOnce(ctx context.Context, req eventsRequest, state *eventStreamState, stdout io.Writer) (bool, bool, error) {
-	for {
-		streamLimit := boundedEventPageLimit(req, state.emitted, state.serverMaxLimit, state.omitLimit)
-		path := eventsQueryPath(telemetryEventsStreamPath, state.cursor, req.eventType, req.jobID, req.provenance, streamLimit)
-		hdr := http.Header{"Accept": []string{"text/event-stream"}}
-		res, err := apiDo(ctx, http.MethodGet, req.endpoint+path, nil, hdr, false)
-		if err != nil {
-			return false, false, err
-		}
-		if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
-			body, readErr := readBody(res)
-			if readErr != nil {
-				return false, false, readErr
-			}
+	state := &eventStreamState{}
+	_, _, err := telemetry.FollowSSEStream(ctx, telemetry.SSEFollowOptions{
+		StreamName:    "event",
+		InitialCursor: req.cursor,
+		RetryDelay:    retryDelay,
+		MaxRetries:    maxFollowRetries,
+		BuildPath: func(cursor string) string {
+			streamLimit := boundedEventPageLimit(req, state.emitted, state.serverMaxLimit, state.omitLimit)
+			state.lastStreamLimit = streamLimit
+			return eventsQueryPath(telemetryEventsStreamPath, cursor, req.eventType, req.jobID, req.provenance, streamLimit)
+		},
+		Open: func(callCtx context.Context, path string, hdr http.Header) (*http.Response, error) {
+			return apiDo(callCtx, http.MethodGet, req.endpoint+path, nil, hdr, false)
+		},
+		ReadBody: readBody,
+		HandleStatus: func(path string, res *http.Response, body []byte) (bool, bool, error) {
 			respErr := responseError(http.MethodGet, path, res, body)
-			if nextMax, adapted := adaptEventRequestLimit(respErr, streamLimit); adapted {
+			if nextMax, adapted := adaptEventRequestLimit(respErr, state.lastStreamLimit); adapted {
 				if nextMax > 0 {
 					state.serverMaxLimit = nextMax
 				} else {
 					state.omitLimit = true
 				}
-				continue
+				return true, false, nil
 			}
 			return false, false, annotateTelemetry404(respErr, req.controlFallback)
-		}
-		defer func() { _ = res.Body.Close() }()
-		return consumeSSEStream(ctx, res.Body, req, state, stdout)
-	}
-}
-
-type sseFrame struct {
-	id        string
-	event     string
-	dataLines []string
-	hasData   bool
-}
-
-func consumeSSEStream(ctx context.Context, body io.Reader, req eventsRequest, state *eventStreamState, stdout io.Writer) (bool, bool, error) {
-	scanner := bufio.NewScanner(body)
-	scanner.Buffer(make([]byte, 0, initialSSEBufferBytes), maxSSELineBytes)
-	var (
-		frame      sseFrame
-		progressed bool
-	)
-	for scanner.Scan() {
-		if ctx.Err() != nil {
-			return true, progressed, nil //nolint:nilerr // graceful SSE stop on context cancellation
-		}
-		line := scanner.Text()
-		if line == "" {
-			done, ok, err := dispatchSSEFrame(&frame, req, state, stdout)
-			if ok {
-				progressed = true
+		},
+		IsTransient: isTransientFollowError,
+		WrapReadError: func(_ string, err error) error {
+			return &transportError{
+				msg:   fmt.Sprintf("read event stream: %s", redactCredential(err.Error())),
+				cause: sanitizedTransportCause(err),
 			}
-			if err != nil || done {
-				return done, progressed, err
-			}
-			continue
-		}
-		parseSSELine(line, &frame, state)
-	}
-	if ctx.Err() != nil {
-		return true, progressed, nil //nolint:nilerr // graceful SSE stop on context cancellation
-	}
-	if err := scanner.Err(); err != nil {
-		return false, progressed, &transportError{
-			msg:   fmt.Sprintf("read event stream: %s", redactCredential(err.Error())),
-			cause: sanitizedTransportCause(err),
-		}
-	}
-	return false, progressed, nil
+		},
+		Backoff: followBackoff,
+		Sleep:   sleepWithContext,
+		OnReconnect: func(attempt, maxRetries int, delay time.Duration, cursor string, err error) {
+			writeFollowReconnectNotice(stderr, attempt, maxRetries, delay, cursor, err)
+		},
+		OnEvent: func(_ string, cursor string, ev telemetry.SSEEvent) (telemetry.SSEEventOutcome, error) {
+			return handleStreamEvent(cursor, ev, req, state, stdout)
+		},
+	})
+	return err
 }
 
-func parseSSELine(line string, frame *sseFrame, state *eventStreamState) {
-	if strings.HasPrefix(line, ":") {
-		return
+func handleStreamEvent(
+	cursor string,
+	ev telemetry.SSEEvent,
+	req eventsRequest,
+	state *eventStreamState,
+	stdout io.Writer,
+) (telemetry.SSEEventOutcome, error) {
+	cursorSet := false
+	if ev.HasID {
+		cursor = ev.ID
+		cursorSet = true
 	}
-	field, value, found := strings.Cut(line, ":")
-	if !found {
-		field = line
-		value = ""
-	} else if strings.HasPrefix(value, " ") {
-		value = value[1:]
+	if len(ev.Data) == 0 {
+		return telemetry.SSEEventOutcome{Cursor: cursor, CursorSet: cursorSet}, nil
 	}
-	switch field {
-	case "id":
-		if !strings.ContainsRune(value, '\x00') {
-			frame.id = value
-			state.cursor = value
-		}
-	case "event":
-		frame.event = value
-	case "data":
-		frame.dataLines = append(frame.dataLines, value)
-		frame.hasData = true
-	case "retry":
-		if ms, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64); err == nil && ms > 0 {
-			const maxRetryMS = int64(maxFollowBackoff / time.Millisecond)
-			if ms >= maxRetryMS {
-				state.retryDelay = maxFollowBackoff
-			} else {
-				state.retryDelay = time.Duration(ms) * time.Millisecond
-			}
-		}
+	var parsed telemetryEvent
+	if err := json.Unmarshal(ev.Data, &parsed); err != nil {
+		return telemetry.SSEEventOutcome{Cursor: cursor, CursorSet: cursorSet}, fmt.Errorf("decode SSE event payload: %w", err)
 	}
-}
-
-func dispatchSSEFrame(frame *sseFrame, req eventsRequest, state *eventStreamState, stdout io.Writer) (bool, bool, error) {
-	hasData := frame.hasData
-	dataPayload := strings.Join(frame.dataLines, "\n")
-	frameID := frame.id
-	frameEvent := frame.event
-	frame.event = ""
-	frame.dataLines = frame.dataLines[:0]
-	frame.hasData = false
-	if !hasData {
-		return false, false, nil
+	if parsed.ID == "" && ev.ID != "" {
+		parsed.ID = ev.ID
 	}
-	var ev telemetryEvent
-	if err := json.Unmarshal([]byte(dataPayload), &ev); err != nil {
-		return false, false, fmt.Errorf("decode SSE event payload: %w", err)
+	if parsed.Type == "" && ev.Event != "" {
+		parsed.Type = ev.Event
 	}
-	if ev.ID == "" && frameID != "" {
-		ev.ID = frameID
+	if parsed.ID != "" {
+		cursor = parsed.ID
+		cursorSet = true
 	}
-	if ev.Type == "" && frameEvent != "" {
-		ev.Type = frameEvent
+	if !matchesEventFilter(parsed, req.eventType, req.jobID, req.provenance) {
+		return telemetry.SSEEventOutcome{Cursor: cursor, CursorSet: cursorSet, Progressed: true}, nil
 	}
-	if ev.ID != "" {
-		state.cursor = ev.ID
-	}
-	if !matchesEventFilter(ev, req.eventType, req.jobID, req.provenance) {
-		return false, true, nil
-	}
-	if err := emitStreamEvent(ev, req, state, stdout); err != nil {
-		return false, true, err
+	if err := emitStreamEvent(parsed, req, state, stdout); err != nil {
+		return telemetry.SSEEventOutcome{Cursor: cursor, CursorSet: cursorSet, Progressed: true}, err
 	}
 	state.emitted++
-	if req.hasLimit && state.emitted >= req.limit {
-		return true, true, nil
-	}
-	return false, true, nil
+	done := req.hasLimit && state.emitted >= req.limit
+	return telemetry.SSEEventOutcome{Cursor: cursor, CursorSet: cursorSet, Done: done, Progressed: true}, nil
 }
 
 func emitStreamEvent(ev telemetryEvent, req eventsRequest, state *eventStreamState, stdout io.Writer) error {

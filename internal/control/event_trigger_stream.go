@@ -3,16 +3,14 @@ package control
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
-	"slices"
 	"strconv"
-	"sync"
 
 	"github.com/redis/go-redis/v9"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/streamworker"
 )
 
 // EventTriggerOutbox is the subset of redisstore.OutboxStore required by
@@ -62,13 +60,12 @@ func (d EventTriggerStreamDeps) validate() error {
 // idle pending entries via XAUTOCLAIM, and dead-letters poison entries into
 // same-slot "{ev:<shard>}:trigger_dlq" streams.
 type EventTriggerStreamConsumer struct {
-	cfg           EventTriggerStreamConfig
-	deps          EventTriggerStreamDeps
-	shards        []int
-	logger        *slog.Logger
-	metrics       *EventTriggerStreamMetrics
-	reclaimMu     sync.Mutex
-	reclaimStarts map[int]string
+	cfg     EventTriggerStreamConfig
+	deps    EventTriggerStreamDeps
+	engine  *streamworker.Engine
+	shards  []int
+	logger  *slog.Logger
+	metrics *EventTriggerStreamMetrics
 }
 
 // NewEventTriggerStreamConsumer validates cfg and deps and returns a ready consumer.
@@ -79,13 +76,6 @@ func NewEventTriggerStreamConsumer(cfg EventTriggerStreamConfig, deps EventTrigg
 	if err := deps.validate(); err != nil {
 		return nil, err
 	}
-	shards := slices.Clone(cfg.Shards)
-	if len(shards) == 0 {
-		shards = make([]int, cfg.EventShardCount)
-		for i := range shards {
-			shards[i] = i
-		}
-	}
 	logger := deps.Logger
 	if logger == nil {
 		logger = slog.Default()
@@ -94,14 +84,30 @@ func NewEventTriggerStreamConsumer(cfg EventTriggerStreamConfig, deps EventTrigg
 	if metrics == nil {
 		metrics = NewEventTriggerStreamMetrics()
 	}
-	return &EventTriggerStreamConsumer{
-		cfg:           cfg,
-		deps:          deps,
-		shards:        shards,
-		logger:        logger,
-		metrics:       metrics,
-		reclaimStarts: make(map[int]string, len(shards)),
-	}, nil
+	swCfg := eventTriggerStreamWorkerConfig(cfg)
+	w := &EventTriggerStreamConsumer{
+		cfg:     cfg,
+		deps:    deps,
+		shards:  swCfg.ResolvedShards(),
+		logger:  logger,
+		metrics: metrics,
+	}
+	engine, err := streamworker.NewEngine(swCfg, streamworker.Options{
+		Component:         "control",
+		Slots:             deps.Slots,
+		Outbox:            deps.Outbox,
+		Logger:            logger,
+		ProcessBatch:      w.processStreamBatch,
+		BeforePass:        deps.BeforePass,
+		BootstrapStartID:  w.bootstrapStartID,
+		RetryEnsureGroups: true,
+		OnReclaimed:       metrics.RecordReclaimed,
+	})
+	if err != nil {
+		return nil, err
+	}
+	w.engine = engine
+	return w, nil
 }
 
 // Metrics returns the consumer's Prometheus metrics tracker.
@@ -116,18 +122,13 @@ func (w *EventTriggerStreamConsumer) Configure(logger *slog.Logger, beforePass f
 		w.logger = logger
 	}
 	w.deps.BeforePass = beforePass
+	w.engine.Configure(logger, beforePass)
 }
 
 // EnsureGroups creates missing consumer groups on every configured shard stream
 // using the configured bootstrap offset policy, tolerating BUSYGROUP.
 func (w *EventTriggerStreamConsumer) EnsureGroups(ctx context.Context) error {
-	var errs []error
-	for _, shard := range w.shards {
-		if err := w.ensureShardGroup(ctx, shard); err != nil {
-			errs = append(errs, err)
-		}
-	}
-	return errors.Join(errs...)
+	return w.engine.EnsureGroups(ctx)
 }
 
 func (w *EventTriggerStreamConsumer) bootstrapStartID() string {
@@ -141,172 +142,53 @@ func (w *EventTriggerStreamConsumer) bootstrapStartID() string {
 	return "$"
 }
 
-func (w *EventTriggerStreamConsumer) ensureShardGroup(ctx context.Context, shard int) error {
-	streamKey, err := redisstore.OutboxStreamKey(shard)
-	if err != nil {
-		return err
-	}
-	c, err := w.deps.Slots.Cmdable(ctx, streamKey)
-	if err != nil {
-		return err
-	}
-	return w.ensureStreamGroup(ctx, c, streamKey, w.bootstrapStartID())
-}
-
-func (w *EventTriggerStreamConsumer) ensureStreamGroup(ctx context.Context, c redis.Cmdable, streamKey, startID string) error {
-	err := c.XGroupCreateMkStream(ctx, streamKey, w.cfg.StreamGroup, startID).Err()
-	if err != nil && !isBusyGroupErr(err) {
-		return fmt.Errorf("control: create trigger stream group %q on %q: %w", w.cfg.StreamGroup, streamKey, err)
-	}
-	return nil
-}
-
-func (w *EventTriggerStreamConsumer) recoverMissingGroup(ctx context.Context, c redis.Cmdable, shard int, streamKey, op string, cause error) error {
-	w.logger.LogAttrs(ctx, slog.LevelWarn, "control recreating missing event trigger stream consumer group",
-		slog.Int("shard", shard),
-		slog.String("stream", streamKey),
-		slog.String("group", w.cfg.StreamGroup),
-		slog.String("op", op),
-		slog.String("error", cause.Error()))
-	if err := w.ensureStreamGroup(ctx, c, streamKey, "0"); err != nil {
-		return errors.Join(err, cause)
-	}
-	w.setReclaimCursor(shard, "0-0")
-	return nil
-}
-
 // BridgeShard drains up to OutboxBatchSize pending records from shard's outbox
 // into "{ev:<shard>}:stream" using the atomic single-slot Lua bridge script.
 func (w *EventTriggerStreamConsumer) BridgeShard(ctx context.Context, shard int) (int64, error) {
-	events, err := w.deps.Outbox.Pending(ctx, int64(shard), "", w.cfg.OutboxBatchSize)
-	if err != nil {
-		return 0, fmt.Errorf("control: pending outbox shard %d: %w", shard, err)
-	}
-	if len(events) == 0 {
-		return 0, nil
-	}
-	bridged, err := w.deps.Outbox.BridgeToStream(ctx, shard, events, w.cfg.StreamMaxLen)
-	if err != nil {
-		return 0, fmt.Errorf("control: bridge outbox shard %d: %w", shard, err)
-	}
-	return bridged, nil
+	return w.engine.BridgeShard(ctx, shard)
 }
 
 // ConsumeShard reads one batch of new messages from shard's consumer group,
 // evaluates internal event triggers, and acknowledges or dead-letters entries.
 func (w *EventTriggerStreamConsumer) ConsumeShard(ctx context.Context, shard int) (int, error) {
-	return w.consumeShard(ctx, ctx, shard)
-}
-
-func (w *EventTriggerStreamConsumer) shouldSkipPass() bool {
-	return w.deps.BeforePass != nil && w.deps.BeforePass() != nil
-}
-
-func (w *EventTriggerStreamConsumer) consumeShard(pollCtx, drainCtx context.Context, shard int) (int, error) {
-	if w.shouldSkipPass() {
-		return 0, nil
-	}
-	streamKey, err := redisstore.OutboxStreamKey(shard)
-	if err != nil {
-		return 0, err
-	}
-	c, err := w.deps.Slots.Cmdable(pollCtx, streamKey)
-	if err != nil {
-		return 0, err
-	}
-	streams, err := w.readShardGroup(pollCtx, c, shard, streamKey)
-	if err != nil {
-		if errors.Is(err, redis.Nil) {
-			return 0, nil
-		}
-		return 0, err
-	}
-	var msgs []redis.XMessage
-	for _, stream := range streams {
-		msgs = append(msgs, stream.Messages...)
-	}
-	if len(msgs) == 0 {
-		return 0, nil
-	}
-	return w.processMessages(drainCtx, c, shard, streamKey, msgs, nil)
-}
-
-func (w *EventTriggerStreamConsumer) readShardGroup(ctx context.Context, c redis.Cmdable, shard int, streamKey string) ([]redis.XStream, error) {
-	args := &redis.XReadGroupArgs{
-		Group:    w.cfg.StreamGroup,
-		Consumer: w.cfg.ConsumerName,
-		Streams:  []string{streamKey, ">"},
-		Count:    int64(w.cfg.StreamReadBatchSize),
-		Block:    w.cfg.StreamReadBlock,
-	}
-	streams, err := c.XReadGroup(ctx, args).Result()
-	if err == nil {
-		return streams, nil
-	}
-	if errors.Is(err, redis.Nil) {
-		return nil, redis.Nil
-	}
-	if isNoGroupErr(err) {
-		if recErr := w.recoverMissingGroup(ctx, c, shard, streamKey, "xreadgroup", err); recErr != nil {
-			return nil, recErr
-		}
-		streams, err = c.XReadGroup(ctx, args).Result()
-		if err == nil {
-			return streams, nil
-		}
-		if errors.Is(err, redis.Nil) {
-			return nil, redis.Nil
-		}
-	}
-	return nil, fmt.Errorf("control: xreadgroup %q: %w", streamKey, err)
+	return w.engine.ConsumeShard(ctx, shard)
 }
 
 // ReclaimShard reclaims pending entries on shard that have been idle for at
 // least StreamClaimMinIdle via XAUTOCLAIM and processes or dead-letters them.
 func (w *EventTriggerStreamConsumer) ReclaimShard(ctx context.Context, shard int) (int, error) {
-	return w.reclaimShard(ctx, ctx, shard)
+	return w.engine.ReclaimShard(ctx, shard)
 }
 
-func (w *EventTriggerStreamConsumer) reclaimShard(pollCtx, drainCtx context.Context, shard int) (int, error) {
-	if w.shouldSkipPass() {
-		return 0, nil
+// Run ensures consumer groups exist and runs per-shard bridge and
+// consume/reclaim loops concurrently until ctx is canceled.
+func (w *EventTriggerStreamConsumer) Run(ctx context.Context) error {
+	return w.engine.Run(ctx)
+}
+
+// StreamLag reports pending + group lag per configured shard for Prometheus.
+func (w *EventTriggerStreamConsumer) StreamLag(ctx context.Context) (map[int]int64, error) {
+	return w.engine.StreamLag(ctx)
+}
+
+func (w *EventTriggerStreamConsumer) processStreamBatch(
+	pollCtx, drainCtx context.Context,
+	c redis.Cmdable,
+	shard int,
+	streamKey string,
+	msgs []redis.XMessage,
+	isReclaim bool,
+) (int, bool, error) {
+	if pollCtx.Err() != nil {
+		return 0, true, nil //nolint:nilerr // stop batch poll cleanly on context cancellation
 	}
-	streamKey, err := redisstore.OutboxStreamKey(shard)
-	if err != nil {
-		return 0, err
+	var counts map[string]int64
+	if isReclaim {
+		counts = w.loadDeliveryCounts(drainCtx, c, streamKey, msgs)
 	}
-	c, err := w.deps.Slots.Cmdable(pollCtx, streamKey)
-	if err != nil {
-		return 0, err
-	}
-	start := w.getReclaimCursor(shard)
-	msgs, next, err := c.XAutoClaim(pollCtx, &redis.XAutoClaimArgs{
-		Stream:   streamKey,
-		Group:    w.cfg.StreamGroup,
-		Consumer: w.cfg.ConsumerName,
-		MinIdle:  w.cfg.StreamClaimMinIdle,
-		Start:    start,
-		Count:    int64(w.cfg.StreamClaimBatchSize),
-	}).Result()
-	if err != nil {
-		if errors.Is(err, redis.Nil) {
-			return 0, nil
-		}
-		if isNoGroupErr(err) {
-			if recErr := w.recoverMissingGroup(pollCtx, c, shard, streamKey, "xautoclaim", err); recErr != nil {
-				return 0, recErr
-			}
-			return 0, nil
-		}
-		return 0, fmt.Errorf("control: xautoclaim %q: %w", streamKey, err)
-	}
-	if len(msgs) == 0 {
-		w.setReclaimCursor(shard, next)
-		return 0, nil
-	}
-	w.metrics.RecordReclaimed(shard, len(msgs))
-	counts := w.loadDeliveryCounts(drainCtx, c, streamKey, msgs)
 	processed, err := w.processMessages(drainCtx, c, shard, streamKey, msgs, counts)
-	w.setReclaimCursor(shard, next)
-	return processed, err
+	if err != nil {
+		return processed, false, streamworker.DrainError{Err: err}
+	}
+	return processed, false, nil
 }
