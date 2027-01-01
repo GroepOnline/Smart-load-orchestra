@@ -25,6 +25,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/relay"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
+	"github.com/GroepOnline/Smart-load-orchestra/tests/integration/harness"
 )
 
 type recordingTriggerEvaluator struct {
@@ -324,7 +325,7 @@ func TestEventTriggerStreamClusterConcurrentWithRelay(t *testing.T) {
 		appendClusterTriggerEvent(ctx, t, controlOutbox, clock.Now(), id, eventType, shard)
 	}
 
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := harness.TestDeadline(10 * time.Second)
 	for time.Now().Before(deadline) {
 		hookMu.Lock()
 		hooksOK := len(hookSeen) == len(eventIDs)

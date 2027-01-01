@@ -306,7 +306,7 @@ func startLocalEvidenceWebhook(t *testing.T, bridgeBin, controlBase, policyPath,
 		"--read-timeout", "2s",
 		"--write-timeout", "2s",
 		"--idle-timeout", "2s",
-		"--control-timeout", "5s",
+		"--control-timeout", harness.ScaledTimeout(5*time.Second).String(),
 		"--shutdown-timeout", "2s",
 		"--direct-trigger",
 		"--github-api-url", githubURL,
@@ -333,7 +333,7 @@ func startLocalEvidenceWebhook(t *testing.T, bridgeBin, controlBase, policyPath,
 		cancel()
 		select {
 		case <-stopped:
-		case <-time.After(10 * time.Second):
+		case <-time.After(harness.ScaledTimeout(10 * time.Second)):
 			t.Error("chef-bridge webhook cleanup did not finish in time")
 		}
 		if t.Failed() {
@@ -345,7 +345,7 @@ func startLocalEvidenceWebhook(t *testing.T, bridgeBin, controlBase, policyPath,
 			t.Errorf("close chef-bridge webhook log: %v", err)
 		}
 	})
-	deadline := time.Now().Add(15 * time.Second)
+	deadline := harness.TestDeadline(15 * time.Second)
 	const marker = "listening on "
 	for {
 		data, _ := os.ReadFile(logFile.Name())

@@ -16,6 +16,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/tests/integration/harness"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -480,7 +481,7 @@ func TestControlWorkflowConcurrencyEndToEnd(t *testing.T) {
 		}
 	}
 	thirdAttemptID := domain.DeterministicEntityID(domain.KindAttempt, "dispatch", "attempt", thirdID)
-	deadline := time.Now().Add(12 * time.Second)
+	deadline := harness.TestDeadline(12 * time.Second)
 	for {
 		_, _, err := entities.Load(ctx, domain.KindAttempt, thirdAttemptID)
 		if err == nil {

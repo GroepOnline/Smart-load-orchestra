@@ -172,7 +172,7 @@ func offeredAttemptIDForJob(t *testing.T, base, operator, jobID string) string {
 
 func waitForFile(t *testing.T, path string, timeout time.Duration) bool {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
+	deadline := harness.TestDeadline(timeout)
 	for {
 		if _, err := os.Stat(path); err == nil {
 			return true
@@ -538,7 +538,7 @@ func TestM7PartitionSelfFencesWithinPolicyDeadline(t *testing.T) {
 		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 125 {
 			t.Fatalf("partitioned runner exit=%v, want self-fence exit code 125: %s", err, output.String())
 		}
-	case <-time.After(1500 * time.Millisecond):
+	case <-time.After(1500 * time.Millisecond): // flake-guard:allow asserts policy self-fence deadline after partition
 		cancel()
 		waitErr := <-waited
 		t.Fatalf("runner did not self-fence within lease+margin budget after partition; waitErr=%v out=%s", waitErr, output.String())
