@@ -16,14 +16,10 @@ func (j Job) IsApprovalGate() bool {
 
 func (j *Job) validateApprovalGate() error {
 	const kind = KindJob
-	if err := checkNonEmpty(kind, "tenant_id", j.TenantID); err != nil {
-		return err
-	}
-	if err := checkNonEmpty(kind, "trust_tier", j.TrustTier); err != nil {
-		return err
-	}
-	if err := checkNonEmpty(kind, "idempotency_key", j.IdempotencyKey); err != nil {
-		return err
+	for _, req := range [][2]string{{"tenant_id", j.TenantID}, {"trust_tier", j.TrustTier}, {"idempotency_key", j.IdempotencyKey}} {
+		if err := checkNonEmpty(kind, req[0], req[1]); err != nil {
+			return err
+		}
 	}
 	if j.SourceID != "" {
 		if err := checkRef(kind, "source_id", j.SourceID, KindSource); err != nil {
@@ -38,6 +34,9 @@ func (j *Job) validateApprovalGate() error {
 	}
 	if j.RetryOfJobID != nil && *j.RetryOfJobID == j.ID {
 		return invalid(kind, "retry_of_job_id", "must not reference the job itself")
+	}
+	if err := checkOptRef(kind, "approval_id", j.ApprovalID, KindApproval); err != nil {
+		return err
 	}
 	if err := j.validateDependsOn(); err != nil {
 		return err
@@ -54,30 +53,22 @@ func (j *Job) validateApprovalGate() error {
 }
 
 func (j *Job) validateApprovalGateRunnerless() error {
-	const kind = KindJob
-	if j.PoolID != "" {
-		return invalid(kind, "pool_id", "must be omitted for approval_gate jobs")
-	}
-	if j.ProfileID != "" {
-		return invalid(kind, "profile_id", "must be omitted for approval_gate jobs")
-	}
-	if j.HandoffMode != "" {
-		return invalid(kind, "handoff_mode", "must be omitted for approval_gate jobs")
-	}
-	if j.EstimatedUnits != 0 {
-		return invalid(kind, "estimated_units", "must be 0 or omitted for approval_gate jobs")
-	}
-	if j.BudgetID != nil {
-		return invalid(kind, "budget_id", "must be omitted for approval_gate jobs")
-	}
-	if j.ResourcesOverride != nil {
-		return invalid(kind, "resources_override", "must be omitted for approval_gate jobs")
-	}
-	if j.LatestAttemptID != nil {
-		return invalid(kind, "latest_attempt_id", "must be omitted for approval_gate jobs")
-	}
-	if j.Impact != nil {
-		return invalid(kind, "impact", "must be omitted for approval_gate jobs")
+	for _, check := range []struct {
+		bad        bool
+		field, msg string
+	}{
+		{j.PoolID != "", "pool_id", "must be omitted for approval_gate jobs"},
+		{j.ProfileID != "", "profile_id", "must be omitted for approval_gate jobs"},
+		{j.HandoffMode != "", "handoff_mode", "must be omitted for approval_gate jobs"},
+		{j.EstimatedUnits != 0, "estimated_units", "must be 0 or omitted for approval_gate jobs"},
+		{j.BudgetID != nil, "budget_id", "must be omitted for approval_gate jobs"},
+		{j.ResourcesOverride != nil, "resources_override", "must be omitted for approval_gate jobs"},
+		{j.LatestAttemptID != nil, "latest_attempt_id", "must be omitted for approval_gate jobs"},
+		{j.Impact != nil, "impact", "must be omitted for approval_gate jobs"},
+	} {
+		if check.bad {
+			return invalid(KindJob, check.field, check.msg)
+		}
 	}
 	return nil
 }
