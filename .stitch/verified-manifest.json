@@ -5,17 +5,27 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "5f62effa005e585e8a7e91ad435b599896c8dbb3",
-  "base_tree_sha": "0b3f76dd0d026c320fdac4d40d2d337aa2aa3c83",
-  "diff_digest_sha256": "b61fee5d4fcc53965294b600d02bf5b2fe3009040e58cacdb061103cded35266",
+  "base_sha": "dd8f8c58913d91eb0bc61f68019e80168488182d",
+  "base_tree_sha": "de432a0e7350e63504c36c4ae7e8f14369d805d3",
+  "diff_digest_sha256": "558c660f47c73ce5d0224f5e9dd006ab59a4df7f9a3bfd3fe4b3f9093814b4d3",
   "checks": [
     "verify-gate"
   ],
   "changed_files": [
     {
+      "path": ".github/workflows/cache-cleanup.yml",
+      "status": "M",
+      "sha256": "a60ffa904e96e7244573da547f30040543c7ed029e5a036f53267ac857a2f85c"
+    },
+    {
+      "path": ".github/workflows/release-sdks.yml",
+      "status": "M",
+      "sha256": "1dc3263e94a1289dc4bf980a2b402dcc7fc4ee60df3e92becea3ef8baed157be"
+    },
+    {
       "path": "tests/ensure_gh_test.go",
       "status": "A",
-      "sha256": "a5ff7fc6091be751ef77feb6327bea0d370b19111e20cc1b9967d0a343e950e5"
+      "sha256": "7ee30a540a940276067ed01aef9eba43ef2cbbfa8bfaeac5594dc2006664934d"
     },
     {
       "path": "tools/ensure-gh.sh",

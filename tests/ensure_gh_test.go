@@ -7,8 +7,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
+
+	"go.yaml.in/yaml/v3"
 )
 
 const (
@@ -266,5 +270,173 @@ func TestEnsureScriptsMultiArchPolicy(t *testing.T) {
 				t.Errorf("%s missing required multi-arch/verification token %q", rel, required)
 			}
 		}
+	}
+}
+
+type ensureGHWorkflowDoc struct {
+	Jobs map[string]ensureGHWorkflowJob `yaml:"jobs"`
+}
+
+type ensureGHWorkflowJob struct {
+	RunsOn   any                    `yaml:"runs-on"`
+	Strategy *ensureGHWorkflowStrat `yaml:"strategy"`
+	Steps    []ensureGHWorkflowStep `yaml:"steps"`
+}
+
+type ensureGHWorkflowStrat struct {
+	Matrix any `yaml:"matrix"`
+}
+
+type ensureGHWorkflowStep struct {
+	Name string `yaml:"name"`
+	Uses string `yaml:"uses"`
+	Run  string `yaml:"run"`
+}
+
+var (
+	ghSubcmdRE = regexp.MustCompile(`(?:^|[;&|(` + "`" + `\s])gh\s+(?:api|release|run|workflow|attestation|label|pr|issue|repo|auth|cache|version|"\$\{)`)
+	ghExecRE   = regexp.MustCompile(`["']gh["']\s*,\s*\[`)
+)
+
+func jobCanRunSelfHosted(job ensureGHWorkflowJob) bool {
+	if raw, err := yaml.Marshal(job.RunsOn); err == nil && strings.Contains(string(raw), "self-hosted") {
+		return true
+	}
+	if job.Strategy != nil && job.Strategy.Matrix != nil {
+		if raw, err := yaml.Marshal(job.Strategy.Matrix); err == nil && strings.Contains(string(raw), "self-hosted") {
+			return true
+		}
+	}
+	return false
+}
+
+func stepInvokesGHCLI(run string) bool {
+	if strings.Contains(run, "tools/ensure-gh.sh") {
+		return false
+	}
+	for line := range strings.SplitSeq(run, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		if ghSubcmdRE.MatchString(trimmed) || ghExecRE.MatchString(trimmed) {
+			return true
+		}
+	}
+	return false
+}
+
+func validateSelfHostedWorkflowEnsureGH(rel string, raw []byte) []string {
+	var doc ensureGHWorkflowDoc
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return []string{fmt.Sprintf("%s: parse YAML: %v", rel, err)}
+	}
+	jobNames := make([]string, 0, len(doc.Jobs))
+	for name := range doc.Jobs {
+		jobNames = append(jobNames, name)
+	}
+	slices.Sort(jobNames)
+
+	var errs []string
+	for _, name := range jobNames {
+		job := doc.Jobs[name]
+		if !jobCanRunSelfHosted(job) {
+			continue
+		}
+		checkoutIdx, ensureIdx, firstGHIdx := -1, -1, -1
+		for i, step := range job.Steps {
+			if checkoutIdx == -1 && strings.HasPrefix(step.Uses, "actions/checkout@") {
+				checkoutIdx = i
+			}
+			if ensureIdx == -1 && strings.Contains(step.Run, "tools/ensure-gh.sh") {
+				ensureIdx = i
+			}
+			if firstGHIdx == -1 && stepInvokesGHCLI(step.Run) {
+				firstGHIdx = i
+			}
+		}
+		if firstGHIdx == -1 {
+			continue
+		}
+		if ensureIdx == -1 || ensureIdx > firstGHIdx {
+			errs = append(errs, fmt.Sprintf("%s job %q invokes gh on a self-hosted runner without running tools/ensure-gh.sh beforehand", rel, name))
+			continue
+		}
+		if checkoutIdx == -1 || checkoutIdx > ensureIdx {
+			errs = append(errs, fmt.Sprintf("%s job %q runs tools/ensure-gh.sh without checking out the repository beforehand", rel, name))
+		}
+	}
+	return errs
+}
+
+func TestWorkflowsEnsureGHOnSelfHostedRunners(t *testing.T) {
+	t.Parallel()
+	root, err := filepath.Abs("..")
+	if err != nil {
+		t.Fatalf("resolve repo root: %v", err)
+	}
+	var workflows []string
+	for _, pattern := range []string{"*.yml", "*.yaml"} {
+		matches, globErr := filepath.Glob(filepath.Join(root, ".github", "workflows", pattern))
+		if globErr != nil {
+			t.Fatalf("glob workflows %s: %v", pattern, globErr)
+		}
+		workflows = append(workflows, matches...)
+	}
+	slices.Sort(workflows)
+	if len(workflows) == 0 {
+		t.Fatal("expected at least one workflow under .github/workflows/")
+	}
+
+	for _, path := range workflows {
+		raw, readErr := os.ReadFile(path)
+		if readErr != nil {
+			t.Fatalf("read %s: %v", path, readErr)
+		}
+		rel, _ := filepath.Rel(root, path)
+		for _, violation := range validateSelfHostedWorkflowEnsureGH(rel, raw) {
+			t.Error(violation)
+		}
+	}
+}
+
+func TestValidateSelfHostedWorkflowEnsureGHDetectsMissingGuard(t *testing.T) {
+	t.Parallel()
+	badMissingEnsure := []byte(`
+jobs:
+  prune:
+    runs-on: ["self-hosted", "Linux", "ARM64", "slo-arm64", "lanes-arm64"]
+    steps:
+      - name: Call gh api
+        run: gh api repos/org/repo/actions/caches
+`)
+	if errs := validateSelfHostedWorkflowEnsureGH("bad.yml", badMissingEnsure); len(errs) != 1 {
+		t.Fatalf("expected 1 violation for missing ensure-gh.sh, got %v", errs)
+	}
+
+	badMissingCheckout := []byte(`
+jobs:
+  prune:
+    runs-on: ["self-hosted", "Linux", "ARM64", "slo-arm64", "lanes-arm64"]
+    steps:
+      - name: Ensure gh
+        run: bash tools/ensure-gh.sh
+      - name: Call gh api
+        run: gh api repos/org/repo/actions/caches
+`)
+	if errs := validateSelfHostedWorkflowEnsureGH("bad.yml", badMissingCheckout); len(errs) != 1 {
+		t.Fatalf("expected 1 violation for missing checkout, got %v", errs)
+	}
+
+	goodHostedOnly := []byte(`
+jobs:
+  hosted:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Call gh api
+        run: gh api repos/org/repo/actions/caches
+`)
+	if errs := validateSelfHostedWorkflowEnsureGH("good.yml", goodHostedOnly); len(errs) != 0 {
+		t.Fatalf("expected 0 violations for GitHub-hosted runner, got %v", errs)
 	}
 }
