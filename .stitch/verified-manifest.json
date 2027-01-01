@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "d34d1db91a32b4e77da75d7e4e8298be6cd8f4de",
-  "base_tree_sha": "64c535ae48d92e0a043539572f667684ea7218c6",
-  "diff_digest_sha256": "2bf6b4d99c4443bc05e3a0ab091fef2c1fccec9b45947df82ef86d8e571a4377",
+  "base_sha": "83d68fc57365a0e174d55f6a94065c06fce51338",
+  "base_tree_sha": "9e288dd1aee7def8ec6206e3344e13fb9d52d479",
+  "diff_digest_sha256": "6d4c0f27f10fe07a3d77e5b80e290be752c554a2ac0e714c773d8a455e82698f",
   "checks": [
     "domain-proof",
     "go-build",
@@ -19,64 +19,29 @@
   ],
   "changed_files": [
     {
-      "path": "internal/auth/broker.go",
+      "path": "internal/runtime/cleanup.go",
       "status": "M",
-      "sha256": "f1e13e6977cf214ef352e5197a2e886c088b8534cd4a24cf1439dbcbe89f52e6"
+      "sha256": "5f28ebb7c0eb2ae4e217c3513b5e3903f9f9eaf34ff45acd38089311b3fe88ae"
     },
     {
-      "path": "internal/auth/broker_test.go",
+      "path": "internal/runtime/cleanup_lock_unix.go",
       "status": "M",
-      "sha256": "178e87506956e79c414ff87f7bd24eb811fca67e6c61e29d7473dcb9d2e032a9"
+      "sha256": "8f1bef11c02a23d5073869335cd9f7a7509eeac9e856550ba5eb887c4ec11dad"
     },
     {
-      "path": "internal/auth/broker_tokens.go",
+      "path": "internal/runtime/cleanup_test.go",
       "status": "M",
-      "sha256": "b250ee08148252a8ebe4f67ba5cd2e47a9c334ed40b6c7ff6d75968300268b8c"
+      "sha256": "b5925660c2864d4eecc0638dedb49b37d6b8b9d8140017658052e9e7c0d9804d"
     },
     {
-      "path": "internal/auth/handle_ledger.go",
-      "status": "A",
-      "sha256": "a8463f2e65f23d5b9ab0b3809152ea887c7c19fca695602e004067fbe7b25f38"
-    },
-    {
-      "path": "internal/auth/handle_ledger_test.go",
-      "status": "A",
-      "sha256": "dc8346ffdc24207eccb120d4d51bfd74297e2eaebd4ee935a5b90533367eec12"
-    },
-    {
-      "path": "internal/auth/handle_store.go",
+      "path": "internal/runtime/reconcile_secrets_test.go",
       "status": "M",
-      "sha256": "f3c060f2dc8607d8f00fe6b9aea8bc6bfadfe52c93d4aacc47bb826c7c1f31b6"
+      "sha256": "57d5d63a660733c5bc5f43c8cb8c77089c255f5b52561bdaa0dc954daf09fa3d"
     },
     {
-      "path": "internal/auth/runtime_secret_broker.go",
+      "path": "internal/runtime/secrets.go",
       "status": "M",
-      "sha256": "1907f688d4a8a5e00b9fac17f0167deb353207dd5816148a9d33bbcad9b82fdc"
-    },
-    {
-      "path": "internal/auth/runtime_secret_seal.go",
-      "status": "D",
-      "sha256": ""
-    },
-    {
-      "path": "internal/nodeapi/credentials.go",
-      "status": "M",
-      "sha256": "bcbb971b649c35bac81affc750b0eea74af6093df9cd027fb57546075e9b601d"
-    },
-    {
-      "path": "internal/nodeapi/runtime_secrets.go",
-      "status": "M",
-      "sha256": "d76a393b32607bfbca809cb307764d4fc783841bda05a4157b5a371d8652a0dc"
-    },
-    {
-      "path": "internal/nodeapi/secret_issuance.go",
-      "status": "A",
-      "sha256": "8609dfe9ade75306abfc816079c9969e9755e08c02d2e6f1087e918479da0f5a"
-    },
-    {
-      "path": "internal/nodeapi/secret_issuance_test.go",
-      "status": "A",
-      "sha256": "9b63c35b8a13220f426d748903b0621033c8097e33676925cdfe80e5a8303f70"
+      "sha256": "8f0fecf9c45ec80ec1d5d620947d50901d4fd746b8112d116c61bbbf91b553d8"
     }
   ],
   "proof_artifacts": [
