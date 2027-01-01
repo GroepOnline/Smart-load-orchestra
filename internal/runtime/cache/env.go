@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	runtimeoutputs "github.com/GroepOnline/Smart-load-orchestra/internal/runtime/outputs"
 )
 
 // AppendModCacheRWFlag ensures -modcacherw is present in GOFLAGS so Go module
@@ -45,7 +47,11 @@ func ExecutableEnv(workspace string, allow []string, lease *CacheLease) ([]strin
 			return nil, err
 		}
 	}
-	env := make([]string, 0, len(allow)+9)
+	outputFile, err := runtimeoutputs.PrepareFile(workspace)
+	if err != nil {
+		return nil, err
+	}
+	env := make([]string, 0, len(allow)+11)
 	var goflags string
 	for _, name := range allow {
 		value, ok := os.LookupEnv(name)
@@ -66,6 +72,8 @@ func ExecutableEnv(workspace string, allow []string, lease *CacheLease) ([]strin
 		"GOFLAGS="+AppendModCacheRWFlag(goflags),
 		"TMPDIR="+tmp,
 		"CHEF_ARTIFACT_DIR="+artifacts,
+		runtimeoutputs.ChefOutputEnvVar+"="+outputFile,
+		runtimeoutputs.GitHubOutputEnvVar+"="+outputFile,
 		"GIT_TERMINAL_PROMPT=0",
 	)
 	return env, nil

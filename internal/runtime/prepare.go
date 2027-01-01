@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	runtimeoutputs "github.com/GroepOnline/Smart-load-orchestra/internal/runtime/outputs"
 )
 
 // PreparedCommand is the exact local execution context for one attempt.
@@ -30,6 +31,8 @@ type PreparedCommand struct {
 	// from runner-side job preparation through direct workload process exit.
 	WallClockUsageStartedAt time.Time
 	ArtifactDir             string
+	Workspace               string
+	OutputFile              string
 	ArtifactPaths           []string
 	ArtifactFailurePolicy   domain.ArtifactFailurePolicy
 	StagedArtifacts         []StagedUpstreamArtifact
@@ -144,7 +147,7 @@ func validEnvNameRune(r rune, index int) bool {
 func forbiddenEnvOverride(name string) bool {
 	upper := strings.ToUpper(name)
 	return upper == "HOME" || upper == "TMPDIR" || upper == "TEMP" || upper == "TMP" ||
-		upper == "CHEF_ARTIFACT_DIR" ||
+		upper == "CHEF_ARTIFACT_DIR" || upper == "CHEF_OUTPUT" || upper == "GITHUB_OUTPUT" ||
 		strings.HasPrefix(upper, domain.TriggerEnvPrefix) ||
 		strings.Contains(upper, "CACHE") || upper == "GOPATH" || upper == "GOMODCACHE" ||
 		upper == "CARGO_HOME" || upper == "RUSTUP_HOME"
@@ -396,6 +399,11 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 		}
 		cleanupPartial()
 	}
+	env, err = runtimeoutputs.InjectEnv(env, job.ResolvedOutputs, forbiddenEnvOverride, setEnvVar)
+	if err != nil {
+		cleanupWithBridge()
+		return PreparedCommand{}, err
+	}
 	if err := p.probeToolchains(executionCtx, job.ToolchainBindings, env); err != nil {
 		cleanupWithBridge()
 		return PreparedCommand{}, err
@@ -421,27 +429,19 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 		cleanupWithBridge()
 		return PreparedCommand{}, err
 	}
-	argv := []string{"sh", "-c", job.Impact.Command}
+	argv := []string{"sh", "-c", runtimeoutputs.ResolveNeedsExpr(job.Impact.Command, job.ResolvedOutputs)}
 	sandboxSpec, err := p.prepareSandboxSpec(executionCtx, attempt, job, checkout, lease, extraRO, argv, env, runtimeSecrets.secretDir)
 	if err != nil {
 		cleanupWithBridge()
 		return PreparedCommand{}, err
 	}
 	return PreparedCommand{
-		Argv:                    argv,
-		Dir:                     checkout.Dir,
-		Env:                     env,
-		Timeout:                 remaining,
-		TimeoutDeadline:         deadline,
-		WallClockUsageStartedAt: prepareStarted,
-		ArtifactDir:             filepath.Join(checkout.Workspace, "artifacts"),
-		ArtifactPaths:           append([]string(nil), job.Impact.ArtifactPaths...),
-		ArtifactFailurePolicy:   job.Impact.ArtifactFailurePolicy,
-		StagedArtifacts:         stagedArtifacts,
-		Sandbox:                 sandboxSpec,
-		FinalizeCache:           finalizeCache,
-		SecretValues:            secretValues,
-		SecretCleanup:           runtimeSecrets.cleanup,
-		Cleanup:                 composePreparedCleanup(runtimeSecrets.cleanup, sandboxSpec, cacheBridge, lease, checkout),
+		Argv: argv, Dir: checkout.Dir, Env: env, Timeout: remaining, TimeoutDeadline: deadline,
+		WallClockUsageStartedAt: prepareStarted, ArtifactDir: filepath.Join(checkout.Workspace, "artifacts"),
+		Workspace: checkout.Workspace, OutputFile: runtimeoutputs.FilePath(checkout.Workspace),
+		ArtifactPaths: append([]string(nil), job.Impact.ArtifactPaths...), ArtifactFailurePolicy: job.Impact.ArtifactFailurePolicy,
+		StagedArtifacts: stagedArtifacts, Sandbox: sandboxSpec, FinalizeCache: finalizeCache,
+		SecretValues: secretValues, SecretCleanup: runtimeSecrets.cleanup,
+		Cleanup: composePreparedCleanup(runtimeSecrets.cleanup, sandboxSpec, cacheBridge, lease, checkout),
 	}, nil
 }

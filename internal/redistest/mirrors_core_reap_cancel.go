@@ -310,6 +310,9 @@ func mirrorCleanupCancellationPlaceholder(f *Server, keys, args []string) (any, 
 
 func writeCompletedAttempt(att map[string]string, in completeInput) {
 	cachemirror.WriteCompletedAttempt(att, strconv.FormatInt(in.now, 10), in.outcome, in.reason, in.outcomeClass, strconv.FormatInt(in.measured, 10), in.executorDigest, in.measuredDurationRaw, in.logComplete, in.cacheTelemetry, strconv.FormatInt(atoi(att["revision"])+1, 10))
+	if in.outputsJSON != "" {
+		att["outputs_json"] = in.outputsJSON
+	}
 }
 
 func releaseCompleteCounters(f *Server, keys []string, att map[string]string, in completeInput) {

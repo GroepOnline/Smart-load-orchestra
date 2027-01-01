@@ -32,6 +32,8 @@ type attemptWaitResult struct {
 	fenceEpoch        <-chan struct{}
 	artifactFailed    bool
 	cacheTelemetry    *domain.AttemptCacheTelemetry
+	outputFailed      bool
+	outputs           map[string]string
 }
 
 type commandOutputPipes struct {

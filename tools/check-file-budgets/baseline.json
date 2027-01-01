@@ -16,11 +16,11 @@
     },
     "internal/bridge/workflow": {
       "files": 16,
-      "lines": 5116
+      "lines": 5111
     },
     "internal/control": {
       "files": 69,
-      "lines": 18987
+      "lines": 18985
     },
     "internal/domain": {
       "files": 30,
@@ -40,15 +40,15 @@
     },
     "internal/redisstore": {
       "files": 69,
-      "lines": 15459
+      "lines": 15453
     },
     "internal/redistest": {
       "files": 19,
-      "lines": 6999
+      "lines": 6996
     },
     "internal/runtime": {
       "files": 63,
-      "lines": 12985
+      "lines": 12979
     },
     "internal/telemetryapi": {
       "files": 22,

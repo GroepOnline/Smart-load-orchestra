@@ -332,22 +332,25 @@ type completeInput struct {
 	now, measured                                     int64
 	fence, sysID, aid, outcome, reason, outcomeClass  string
 	legacyBudget, executorDigest, measuredDurationRaw string
-	logComplete, cacheTelemetry                       string
+	logComplete, outputsJSON, cacheTelemetry          string
 }
 
 func parseCompleteInput(keys, args []string) (completeInput, *ReplyError) {
-	if len(keys) != 6 || (len(args) != 12 && len(args) != 13) {
+	if len(keys) != 6 || (len(args) != 12 && len(args) != 13 && len(args) != 14) {
 		return completeInput{}, ErrReply("ERR_BAD_INPUT")
 	}
-	cacheTelemetry := ""
-	if len(args) == 13 {
-		cacheTelemetry = args[12]
+	outputsJSON, cacheTelemetry := "", ""
+	if len(args) >= 13 {
+		outputsJSON = args[12]
+	}
+	if len(args) >= 14 {
+		cacheTelemetry = args[13]
 	}
 	in := completeInput{
 		now: atoi(args[0]), fence: args[1], sysID: args[2], aid: args[3],
 		outcome: args[4], reason: args[5], outcomeClass: args[7],
 		legacyBudget: args[8], executorDigest: args[9], logComplete: args[11],
-		cacheTelemetry: cacheTelemetry,
+		outputsJSON: outputsJSON, cacheTelemetry: cacheTelemetry,
 	}
 	if rerr := parseCompleteMetrics(&in, args[6], args[10]); rerr != nil {
 		return completeInput{}, rerr
@@ -384,25 +387,15 @@ func parseCompleteMetrics(in *completeInput, measuredRaw, durationRaw string) *R
 }
 
 func validateCompleteKeys(keys []string, sysID, aid string) *ReplyError {
-	base, ok := poolShapeBase(keys[0], ":ctr")
-	if !ok || sysID == "" || aid == "" || keys[1] != base+":att:"+aid ||
-		keys[2] != base+":leases" || keys[3] != base+":sys:"+sysID ||
-		keys[4] != base+":budget_actions" || keys[5] != base+":cancel_actions" {
+	if base, ok := poolShapeBase(keys[0], ":ctr"); !ok || sysID == "" || aid == "" || keys[1] != base+":att:"+aid || keys[2] != base+":leases" || keys[3] != base+":sys:"+sysID || keys[4] != base+":budget_actions" || keys[5] != base+":cancel_actions" {
 		return ErrReply("ERR_BAD_INPUT")
 	}
 	return nil
 }
 
 var validOutcomeClasses = map[string]string{
-	"passed":           "succeeded",
-	"failed":           "failed",
-	"timed_out":        "failed",
-	"infra_error":      "failed",
-	"missing_evidence": "failed",
-	"skipped":          "cancelled",
-	"cancelled":        "cancelled",
-	"evicted":          "cancelled",
-	"superseded":       "cancelled",
+	"passed": "succeeded", "failed": "failed", "timed_out": "failed", "infra_error": "failed",
+	"missing_evidence": "failed", "skipped": "cancelled", "cancelled": "cancelled", "evicted": "cancelled", "superseded": "cancelled",
 }
 
 func validateCompleteOutcome(outcome, outcomeClass string) *ReplyError {
@@ -430,6 +423,7 @@ func isIdempotentComplete(att map[string]string, state string, in completeInput)
 		att["measured_duration_ms"] == in.measuredDurationRaw &&
 		(in.logComplete == "" || att["log_complete"] == in.logComplete) &&
 		(in.executorDigest == "" || att["executor_digest"] == in.executorDigest) &&
+		att["outputs_json"] == in.outputsJSON &&
 		(in.cacheTelemetry == "" || att["cache_telemetry"] == in.cacheTelemetry)
 }
 

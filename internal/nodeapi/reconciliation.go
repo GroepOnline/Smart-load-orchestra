@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"maps"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi/cachepresign"
@@ -117,32 +118,25 @@ func (s *reconciliationService) reconcileCanonicalAttempt(ctx context.Context, a
 func sameTerminalAttemptEvidence(canonical domain.Attempt, att Attempt) bool {
 	sameCache := (canonical.CacheTelemetry == nil && att.CacheTelemetry == nil) ||
 		(canonical.CacheTelemetry != nil && att.CacheTelemetry != nil && *canonical.CacheTelemetry == *att.CacheTelemetry)
-	return canonical.State == att.State &&
-		sameOutcomeClass(canonical.OutcomeClass, att.OutcomeClass) &&
-		sameInt64Ptr(canonical.MeasuredUsage, att.MeasuredUsage) &&
-		sameInt64Ptr(canonical.MeasuredDurationMS, att.MeasuredDurationMS) &&
-		sameBoolPtr(canonical.LogComplete, att.LogComplete) &&
-		sameStringPtr(canonical.ExecutorDigest, att.ExecutorDigest) &&
-		sameCache
+	return canonical.State == att.State && sameOutcomeClass(canonical.OutcomeClass, att.OutcomeClass) &&
+		sameInt64Ptr(canonical.MeasuredUsage, att.MeasuredUsage) && sameInt64Ptr(canonical.MeasuredDurationMS, att.MeasuredDurationMS) &&
+		sameBoolPtr(canonical.LogComplete, att.LogComplete) && sameStringPtr(canonical.ExecutorDigest, att.ExecutorDigest) &&
+		maps.Equal(canonical.Outputs, att.Outputs) && sameCache
+}
+
+func clonePtr[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
 }
 
 func copyTerminalAttemptEvidence(canonical *domain.Attempt, att Attempt) {
-	canonical.State = att.State
-	class := *att.OutcomeClass
-	canonical.OutcomeClass = &class
-	measured := *att.MeasuredUsage
-	canonical.MeasuredUsage = &measured
-	if att.MeasuredDurationMS != nil {
-		duration := *att.MeasuredDurationMS
-		canonical.MeasuredDurationMS = &duration
-	}
-	if att.LogComplete != nil {
-		logComplete := *att.LogComplete
-		canonical.LogComplete = &logComplete
-	}
-	if att.ExecutorDigest != nil {
-		digest := *att.ExecutorDigest
-		canonical.ExecutorDigest = &digest
+	canonical.State, canonical.OutcomeClass, canonical.MeasuredUsage = att.State, clonePtr(att.OutcomeClass), clonePtr(att.MeasuredUsage)
+	canonical.MeasuredDurationMS, canonical.LogComplete, canonical.ExecutorDigest = clonePtr(att.MeasuredDurationMS), clonePtr(att.LogComplete), clonePtr(att.ExecutorDigest)
+	if len(att.Outputs) > 0 {
+		canonical.Outputs = maps.Clone(att.Outputs)
 	}
 	if att.CacheTelemetry != nil {
 		ct := *att.CacheTelemetry
@@ -150,17 +144,15 @@ func copyTerminalAttemptEvidence(canonical *domain.Attempt, att Attempt) {
 	}
 }
 
+var terminalJobEvents = map[domain.AttemptState]domain.JobEvent{
+	domain.AttemptSucceeded: domain.JobSucceed, domain.AttemptFailed: domain.JobFail, domain.AttemptCancelled: domain.JobCancel,
+}
+
 func terminalJobEvent(state domain.AttemptState) (domain.JobEvent, error) {
-	switch state {
-	case domain.AttemptSucceeded:
-		return domain.JobSucceed, nil
-	case domain.AttemptFailed:
-		return domain.JobFail, nil
-	case domain.AttemptCancelled:
-		return domain.JobCancel, nil
-	default:
-		return "", fmt.Errorf("nodeapi: attempt state %q is not terminal", state)
+	if ev, ok := terminalJobEvents[state]; ok {
+		return ev, nil
 	}
+	return "", fmt.Errorf("nodeapi: attempt state %q is not terminal", state)
 }
 
 func advanceJobTerminalLifecycle(job *domain.Job, att Attempt) error {
@@ -253,6 +245,9 @@ func (s *reconciliationService) persistTerminalCanonicalJob(ctx context.Context,
 	}
 	if (att.State == domain.AttemptSucceeded || att.State == domain.AttemptFailed) && job.AttemptCount < domain.MaxRetryAttempts {
 		job.AttemptCount++
+	}
+	if att.State == domain.AttemptSucceeded && len(att.Outputs) > 0 {
+		job.Outputs = maps.Clone(att.Outputs)
 	}
 	job.NextRetryAt = nil
 	job.Revision = revision + 1
@@ -420,14 +415,9 @@ func (s *reconciliationService) shardFor(key string) int64 {
 
 func (s *reconciliationService) emitAttemptCompleted(ctx context.Context, att Attempt) error {
 	now := s.svc.deps.Clock.Now().UTC()
-	id := domain.DeterministicEntityID(domain.KindEvent, "node-attempt-completed-v1", att.ID)
 	data := map[string]any{
-		"attempt_id":     att.ID,
-		"job_id":         att.JobID,
-		"system_id":      att.SystemID,
-		"state":          string(att.State),
-		"outcome_class":  string(*att.OutcomeClass),
-		"measured_usage": *att.MeasuredUsage,
+		"attempt_id": att.ID, "job_id": att.JobID, "system_id": att.SystemID,
+		"state": string(att.State), "outcome_class": string(*att.OutcomeClass), "measured_usage": *att.MeasuredUsage,
 	}
 	if att.MeasuredDurationMS != nil {
 		data["measured_duration_ms"] = *att.MeasuredDurationMS
@@ -442,17 +432,9 @@ func (s *reconciliationService) emitAttemptCompleted(ctx context.Context, att At
 		data["cache_telemetry"] = cachepresign.CacheTelemetryEventMap(att.CacheTelemetry)
 	}
 	event := domain.Event{
-		ID:            id,
-		SchemaVersion: domain.SchemaV1,
-		Revision:      1,
-		CreatedAt:     now,
-		UpdatedAt:     now,
-		Type:          "attempt.completed",
-		Provenance:    domain.EventProvenanceInternal,
-		Shard:         s.svc.shardFor(att.ID),
-		FromSystemID:  &att.SystemID,
-		ToSystemID:    nil,
-		Data:          data,
+		ID: domain.DeterministicEntityID(domain.KindEvent, "node-attempt-completed-v1", att.ID), SchemaVersion: domain.SchemaV1,
+		Revision: 1, CreatedAt: now, UpdatedAt: now, Type: "attempt.completed", Provenance: domain.EventProvenanceInternal,
+		Shard: s.svc.shardFor(att.ID), FromSystemID: &att.SystemID, Data: data,
 	}
 	if err := event.Validate(); err != nil {
 		return fmt.Errorf("nodeapi: completion event for attempt %q is invalid: %w", att.ID, err)

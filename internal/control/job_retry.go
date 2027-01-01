@@ -211,6 +211,9 @@ func cloneJobDependencies(deps []domain.JobDependency) []domain.JobDependency {
 		if len(dep.ArtifactInputs) > 0 {
 			out[i].ArtifactInputs = append([]domain.ArtifactInput(nil), dep.ArtifactInputs...)
 		}
+		if len(dep.OutputInputs) > 0 {
+			out[i].OutputInputs = append([]domain.OutputInput(nil), dep.OutputInputs...)
+		}
 	}
 	return out
 }

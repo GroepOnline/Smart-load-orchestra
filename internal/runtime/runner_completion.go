@@ -107,7 +107,7 @@ func (r *AttemptRunner) flushAndComplete(ctx context.Context, attemptID string, 
 	interval := msDuration(r.cfg.Policy.HeartbeatIntervalMs)
 	logOffset := result.logOffset
 	var permanentFlushErr error
-	completion := Completion{ExitCode: int64(exitCode), CompletionID: attemptID + ":complete", ExecutorDigest: executorDigest, CacheTelemetry: result.cacheTelemetry}
+	completion := Completion{ExitCode: int64(exitCode), CompletionID: attemptID + ":complete", ExecutorDigest: executorDigest, CacheTelemetry: result.cacheTelemetry, Outputs: result.outputs}
 	// CI-03 impact-derived execution measures integer wall-clock seconds from
 	// job preparation through direct workload process exit. Legacy argv execution
 	// has no trustworthy unit evidence and keeps the node API's estimate fallback.
@@ -242,7 +242,7 @@ func (r *AttemptRunner) completeCommandResult(ctx context.Context, attemptID str
 	finalCtx, finalCancel := contextUntilFence(ctx, result.fenceEpoch)
 	defer finalCancel()
 	exitCode := commandExitCode(result.waitErr, result.cancelRequested || result.evictRequested, result.timedOut)
-	if result.artifactFailed && exitCode == 0 {
+	if (result.artifactFailed || result.outputFailed) && exitCode == 0 {
 		exitCode = 1
 	}
 	errFlush, errComplete := r.flushAndComplete(finalCtx, attemptID, fenceToken, result, exitCode, executorDigest, usageStartedAt)

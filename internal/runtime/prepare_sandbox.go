@@ -67,22 +67,12 @@ func NewJobImpactPrepareCommandWithOptions(opts JobImpactPrepareOptions) (Prepar
 		return nil, fmt.Errorf("runtime: unsupported secret delivery %q (must be \"file\" or \"env\")", opts.SecretDelivery)
 	}
 	p := &jobImpactPreparer{
-		plane:                  opts.Plane,
-		materializer:           opts.Materializer,
-		envAllow:               append([]string(nil), opts.EnvAllow...),
-		probeTimeout:           opts.ProbeTimeout,
-		sandbox:                opts.Sandbox,
-		requireSandbox:         opts.RequireSandbox,
-		cache:                  opts.Cache,
-		hiddenHostPaths:        hidden,
-		toolchainRoots:         toolchainRoots,
-		networkIsolated:        opts.NetworkIsolated,
-		cacheProgBinary:        strings.TrimSpace(opts.CacheProgBinary),
-		cacheRequestTimeout:    opts.CacheRequestTimeout,
-		cacheUploadConcurrency: opts.CacheUploadConcurrency,
-		cacheLogger:            opts.CacheLogger,
-		secretTmpfsRoot:        strings.TrimSpace(opts.SecretTmpfsRoot),
-		secretDelivery:         secretDelivery,
+		plane: opts.Plane, materializer: opts.Materializer, envAllow: append([]string(nil), opts.EnvAllow...),
+		probeTimeout: opts.ProbeTimeout, sandbox: opts.Sandbox, requireSandbox: opts.RequireSandbox,
+		cache: opts.Cache, hiddenHostPaths: hidden, toolchainRoots: toolchainRoots, networkIsolated: opts.NetworkIsolated,
+		cacheProgBinary: strings.TrimSpace(opts.CacheProgBinary), cacheRequestTimeout: opts.CacheRequestTimeout,
+		cacheUploadConcurrency: opts.CacheUploadConcurrency, cacheLogger: opts.CacheLogger,
+		secretTmpfsRoot: strings.TrimSpace(opts.SecretTmpfsRoot), secretDelivery: secretDelivery,
 	}
 	return p.prepare, nil
 }
@@ -111,11 +101,10 @@ func (p *jobImpactPreparer) prepareAttemptEnvAndCache(attempt Attempt, job Attem
 	if goCacheProg != "" {
 		env = append(env, cacheprog.GoCacheProgEnvVarName+"="+goCacheProg)
 	}
-	var extraRO []string
 	if cacheProgBin != "" {
-		extraRO = []string{cacheProgBin}
+		return env, bridge, []string{cacheProgBin}, finalize, nil
 	}
-	return env, bridge, extraRO, finalize, nil
+	return env, bridge, nil, finalize, nil
 }
 
 func executableEnvWithCacheAndTrigger(workspace string, allow []string, lease *CacheLease, triggerCtx *domain.TriggerContext) ([]string, error) {
@@ -178,20 +167,10 @@ func (p *jobImpactPreparer) prepareSandboxSpec(ctx context.Context, attempt Atte
 		maskedRoots = []MaskedRootBind{{Root: maskedRoot, AllowedPaths: allowed}}
 	}
 	spec, err := p.sandbox.Prepare(ctx, SandboxRequest{
-		AttemptID:             attempt.ID,
-		IsolationClass:        attempt.IsolationClass,
-		IsolationSpec:         job.IsolationSpec,
-		RunnerImageMaxAgeDays: job.RunnerImageMaxAgeDays,
-		Argv:                  argv,
-		Dir:                   checkout.Dir,
-		Workspace:             checkout.Workspace,
-		Env:                   env,
-		Resources:             job.Resources,
-		HiddenHostPaths:       hidden,
-		ReadOnlyBindPaths:     roPaths,
-		MaskedRoots:           maskedRoots,
-		SecretDir:             secretDir,
-		NetworkIsolated:       p.networkIsolated,
+		AttemptID: attempt.ID, IsolationClass: attempt.IsolationClass, IsolationSpec: job.IsolationSpec,
+		RunnerImageMaxAgeDays: job.RunnerImageMaxAgeDays, Argv: argv, Dir: checkout.Dir, Workspace: checkout.Workspace,
+		Env: env, Resources: job.Resources, HiddenHostPaths: hidden, ReadOnlyBindPaths: roPaths,
+		MaskedRoots: maskedRoots, SecretDir: secretDir, NetworkIsolated: p.networkIsolated,
 	})
 	if err != nil {
 		return nil, err
@@ -203,18 +182,18 @@ func (p *jobImpactPreparer) prepareSandboxSpec(ctx context.Context, attempt Atte
 }
 
 func composePreparedCleanup(secretCleanup func() error, sandbox *SandboxSpec, bridge *RemoteCacheBridge, lease *CacheLease, checkout *ExactRepoCheckout) func() error {
-	var bridgeFn, sandboxFn, leaseFn, checkoutFn func() error
+	fns := []func() error{secretCleanup}
 	if bridge != nil {
-		bridgeFn = func() error { _ = bridge.Close(0); return nil }
+		fns = append(fns, func() error { _ = bridge.Close(0); return nil })
 	}
 	if sandbox != nil {
-		sandboxFn = sandbox.Cleanup
+		fns = append(fns, sandbox.Cleanup)
 	}
 	if lease != nil {
-		leaseFn = lease.Release
+		fns = append(fns, lease.Release)
 	}
 	if checkout != nil {
-		checkoutFn = checkout.Cleanup
+		fns = append(fns, checkout.Cleanup)
 	}
-	return cacheprog.JoinCleanup(secretCleanup, bridgeFn, sandboxFn, leaseFn, checkoutFn)
+	return cacheprog.JoinCleanup(fns...)
 }

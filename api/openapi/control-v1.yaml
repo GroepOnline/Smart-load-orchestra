@@ -7966,9 +7966,73 @@ components:
                   required:
                     - path
                   additionalProperties: false
+              output_inputs:
+                description: Optional upstream output key bindings to inject as environment variables or needs expressions before execution.
+                type: array
+                maxItems: 64
+                items:
+                  type: object
+                  properties:
+                    key:
+                      description: Upstream output key name.
+                      type: string
+                      minLength: 1
+                      maxLength: 128
+                    env:
+                      description: Optional downstream environment variable name.
+                      type: string
+                      minLength: 1
+                      maxLength: 128
+                    needs_job_id:
+                      description: Optional workflow job identifier for needs expression resolution.
+                      type: string
+                      minLength: 1
+                      maxLength: 128
+                    required:
+                      description: Whether missing upstream output fails promotion.
+                      type: boolean
+                      default: false
+                  required:
+                    - key
+                  additionalProperties: false
             required:
               - job_id
             additionalProperties: false
+        outputs:
+          description: Latest succeeded attempt outputs projected onto the canonical Job.
+          type: object
+          maxProperties: 64
+          propertyNames:
+            minLength: 1
+            maxLength: 128
+          additionalProperties:
+            type: string
+            maxLength: 8192
+        resolved_outputs:
+          description: Upstream output bindings resolved by the control plane when promoting this dependent job.
+          type: object
+          properties:
+            env:
+              description: Resolved environment variable bindings.
+              type: object
+              maxProperties: 64
+              propertyNames:
+                minLength: 1
+                maxLength: 128
+              additionalProperties:
+                type: string
+                maxLength: 8192
+            needs:
+              description: Resolved needs.<job_id>.outputs.<key> bindings.
+              type: object
+              maxProperties: 64
+              propertyNames:
+                minLength: 1
+                maxLength: 128
+              additionalProperties:
+                type: string
+                maxLength: 8192
+          additionalProperties: false
         matrix_group_id:
           description: Optional server-assigned identifier grouping sibling jobs expanded from the same matrix item.
           type: string
@@ -8572,6 +8636,35 @@ components:
                       default: false
                   required:
                     - path
+                  additionalProperties: false
+              output_inputs:
+                description: Optional upstream output key bindings to inject as environment variables or needs expressions before execution.
+                type: array
+                maxItems: 64
+                items:
+                  type: object
+                  properties:
+                    key:
+                      description: Upstream output key name.
+                      type: string
+                      minLength: 1
+                      maxLength: 128
+                    env:
+                      description: Optional downstream environment variable name.
+                      type: string
+                      minLength: 1
+                      maxLength: 128
+                    needs_job_id:
+                      description: Optional workflow job identifier for needs expression resolution.
+                      type: string
+                      minLength: 1
+                      maxLength: 128
+                    required:
+                      description: Whether missing upstream output fails promotion.
+                      type: boolean
+                      default: false
+                  required:
+                    - key
                   additionalProperties: false
             required:
               - job_id
@@ -10059,6 +10152,35 @@ components:
           maxItems: 32
           items:
             $ref: '#/components/schemas/ArtifactInput'
+        output_inputs:
+          description: Optional upstream output key bindings to inject into the downstream job before launch.
+          type: array
+          maxItems: 64
+          items:
+            type: object
+            properties:
+              key:
+                description: Upstream output key name.
+                type: string
+                minLength: 1
+                maxLength: 128
+              env:
+                description: Optional downstream environment variable name.
+                type: string
+                minLength: 1
+                maxLength: 128
+              needs_job_id:
+                description: Optional workflow job identifier for needs expression resolution.
+                type: string
+                minLength: 1
+                maxLength: 128
+              required:
+                description: Whether missing upstream output fails promotion.
+                type: boolean
+                default: false
+            required:
+              - key
+            additionalProperties: false
       additionalProperties: false
     JobBatchMatrix:
       description: Optional multi-dimensional matrix expansion and strategy controls for a batch item.
@@ -10334,6 +10456,35 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ArtifactInput'
+        output_inputs:
+          description: Optional upstream output bindings propagated along this edge.
+          type: array
+          maxItems: 64
+          items:
+            type: object
+            properties:
+              key:
+                description: Upstream output key name.
+                type: string
+                minLength: 1
+                maxLength: 128
+              env:
+                description: Optional downstream environment variable name.
+                type: string
+                minLength: 1
+                maxLength: 128
+              needs_job_id:
+                description: Optional workflow job identifier for needs expression resolution.
+                type: string
+                minLength: 1
+                maxLength: 128
+              required:
+                description: Whether missing upstream output fails promotion.
+                type: boolean
+                default: false
+            required:
+              - key
+            additionalProperties: false
         status:
           description: Computed satisfaction status of this dependency edge.
           type: string

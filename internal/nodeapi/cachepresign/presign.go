@@ -387,6 +387,7 @@ type CompletionInput struct {
 	MeasuredDurationMS *int64
 	OutcomeClass       string
 	ExecutorDigest     string
+	Outputs            map[string]string
 	CacheTelemetry     *domain.AttemptCacheTelemetry
 }
 
@@ -412,6 +413,9 @@ func DecodeCompletionBody(body nodehttp.Completion, errUnprocessable error) (Com
 	}
 	if body.ExecutorDigest != nil {
 		out.ExecutorDigest = *body.ExecutorDigest
+	}
+	if body.Outputs != nil {
+		out.Outputs = *body.Outputs
 	}
 	out.CacheTelemetry = DecodeCacheTelemetry(body.CacheTelemetry)
 	return out, nil

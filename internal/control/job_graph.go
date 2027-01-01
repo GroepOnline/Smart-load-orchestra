@@ -85,6 +85,7 @@ type JobGraphEdge struct {
 	ToJobID        string                 `json:"to_job_id"`
 	AllowFailure   bool                   `json:"allow_failure"`
 	ArtifactInputs []domain.ArtifactInput `json:"artifact_inputs,omitempty"`
+	OutputInputs   []domain.OutputInput   `json:"output_inputs,omitempty"`
 	Status         JobGraphEdgeStatus     `json:"status"`
 }
 
@@ -388,11 +389,16 @@ func (w *jobGraphWalker) buildResult() JobGraph {
 			if len(dep.ArtifactInputs) > 0 {
 				inputs = append([]domain.ArtifactInput(nil), dep.ArtifactInputs...)
 			}
+			var outputInputs []domain.OutputInput
+			if len(dep.OutputInputs) > 0 {
+				outputInputs = append([]domain.OutputInput(nil), dep.OutputInputs...)
+			}
 			edges = append(edges, JobGraphEdge{
 				FromJobID:      fromJob.ID,
 				ToJobID:        toJob.ID,
 				AllowFailure:   dep.AllowFailure,
 				ArtifactInputs: inputs,
+				OutputInputs:   outputInputs,
 				Status:         computeJobGraphEdgeStatus(fromJob.State, dep.AllowFailure),
 			})
 		}

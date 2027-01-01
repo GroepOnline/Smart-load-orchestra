@@ -8,6 +8,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi/cachepresign"
+	domainoutputs "github.com/GroepOnline/Smart-load-orchestra/internal/outputs"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
@@ -254,7 +255,7 @@ func (s *attemptLifecycleService) logDeferredSettlement(ctx context.Context, att
 }
 
 func (s *attemptLifecycleService) CompleteAttempt(ctx context.Context, sysID, attemptID string, fence int64, exitCode int64, measuredUsage *int64, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
-	return s.svc.CompleteAttemptWithTelemetry(ctx, sysID, attemptID, fence, exitCode, "", "", measuredUsage, nil, nil, nil, idemKey, rawBody)
+	return s.svc.CompleteAttemptWithOutputs(ctx, sysID, attemptID, fence, exitCode, "", "", measuredUsage, nil, nil, nil, idemKey, rawBody)
 }
 
 func validateEvictedSystemStatus(class domain.OutcomeClass, status domain.SystemStatus) error {
@@ -265,10 +266,14 @@ func validateEvictedSystemStatus(class domain.OutcomeClass, status domain.System
 }
 
 func (s *attemptLifecycleService) CompleteAttemptWithOutcomeClass(ctx context.Context, sysID, attemptID string, fence int64, exitCode int64, outcomeClassRaw string, executorDigest string, measuredUsage *int64, measuredDurationMS *int64, logComplete *bool, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
-	return s.svc.CompleteAttemptWithTelemetry(ctx, sysID, attemptID, fence, exitCode, outcomeClassRaw, executorDigest, measuredUsage, measuredDurationMS, logComplete, nil, idemKey, rawBody)
+	return s.svc.CompleteAttemptWithOutputs(ctx, sysID, attemptID, fence, exitCode, outcomeClassRaw, executorDigest, measuredUsage, measuredDurationMS, logComplete, nil, idemKey, rawBody)
 }
 
-func (s *attemptLifecycleService) CompleteAttemptWithTelemetry(ctx context.Context, sysID, attemptID string, fence int64, exitCode int64, outcomeClassRaw string, executorDigest string, measuredUsage *int64, measuredDurationMS *int64, logComplete *bool, cacheTelemetry *domain.AttemptCacheTelemetry, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
+func (s *attemptLifecycleService) CompleteAttemptWithOutputs(ctx context.Context, sysID, attemptID string, fence int64, exitCode int64, outcomeClassRaw string, executorDigest string, measuredUsage *int64, measuredDurationMS *int64, logComplete *bool, outputs map[string]string, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
+	return s.svc.CompleteAttemptWithOutputsAndTelemetry(ctx, sysID, attemptID, fence, exitCode, outcomeClassRaw, executorDigest, measuredUsage, measuredDurationMS, logComplete, outputs, nil, idemKey, rawBody)
+}
+
+func (s *attemptLifecycleService) CompleteAttemptWithOutputsAndTelemetry(ctx context.Context, sysID, attemptID string, fence int64, exitCode int64, outcomeClassRaw string, executorDigest string, measuredUsage *int64, measuredDurationMS *int64, logComplete *bool, outputs map[string]string, cacheTelemetry *domain.AttemptCacheTelemetry, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
 	m := attemptMutation{scope: "complete/" + attemptID, key: idemKey, raw: rawBody}
 	rec, err := s.svc.beginAttemptMutation(ctx, &m, sysID, attemptID, false)
 	if err != nil {
@@ -280,32 +285,34 @@ func (s *attemptLifecycleService) CompleteAttemptWithTelemetry(ctx context.Conte
 		}
 		return Attempt{}, rec.StatusCode, rec.Body, nil
 	}
-	outcomeClass, measured, measuredDuration, err := validateCompletionInputs(m.before, m.sysStatus, exitCode, outcomeClassRaw, executorDigest, measuredUsage, measuredDurationMS, cacheTelemetry)
-	if err != nil {
+	abort := func(err error) (Attempt, int, []byte, error) {
 		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
 		return Attempt{}, 0, nil, err
+	}
+	outcomeClass, measured, measuredDuration, err := validateCompletionInputs(m.before, m.sysStatus, exitCode, outcomeClassRaw, executorDigest, measuredUsage, measuredDurationMS, cacheTelemetry)
+	if err != nil {
+		return abort(err)
 	}
 	cacheTelemetryJSON, err := cachepresign.EncodeOptionalCacheTelemetry(cacheTelemetry)
 	if err != nil {
-		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
-		return Attempt{}, 0, nil, err
+		return abort(err)
 	}
-	// Legacy ownership lives in a different slot. Resolve it before the
-	// fenced completion records both the snapshot and the settlement intent.
+	outputsJSON, err := domainoutputs.EncodeSanitizedJSON(outputs)
+	if err != nil {
+		return abort(fmt.Errorf("%w: %w", ErrUnprocessable, err))
+	}
+	// Resolve legacy budget ownership before fenced completion records snapshot + settlement intent.
 	legacyBudgetID, err := s.svc.legacyCompletionBudget(ctx, m.before, sysID, fence)
 	if err != nil {
-		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
-		return Attempt{}, 0, nil, err
+		return abort(err)
 	}
-	if err := s.svc.deps.Store.CompleteAttemptWithCacheTelemetry(ctx, m.poolID, sysID, attemptID, fence, redisstore.Outcome(outcomeClass.TerminalAttemptState()), outcomeClass, strconv.FormatInt(exitCode, 10), executorDigest, measured, measuredDuration, logComplete, cacheTelemetryJSON, legacyBudgetID, s.svc.cfg.WritePin); err != nil {
+	if err := s.svc.deps.Store.CompleteAttemptWithOutputsAndTelemetry(ctx, m.poolID, sysID, attemptID, fence, redisstore.Outcome(outcomeClass.TerminalAttemptState()), outcomeClass, strconv.FormatInt(exitCode, 10), executorDigest, measured, measuredDuration, logComplete, outputsJSON, cacheTelemetryJSON, legacyBudgetID, s.svc.cfg.WritePin); err != nil {
 		return Attempt{}, 0, nil, s.svc.translateLeaseFailure(ctx, m.scope, m.key, m.raw, err)
 	}
 	att, err := s.svc.readAttempt(ctx, m.poolID, attemptID)
 	if err != nil {
-		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
-		return Attempt{}, 0, nil, err
+		return abort(err)
 	}
-	// Terminal replays must settle the amount stored by the first completion.
 	s.svc.logDeferredSettlement(ctx, att, s.svc.settleAttemptBudget(ctx, att))
 	s.svc.revokeAttemptCredentials(ctx, att, "attempt_completed")
 	committed, status, body, err := s.svc.commitAttemptMutation(ctx, m, att)
