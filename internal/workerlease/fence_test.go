@@ -64,9 +64,9 @@ func TestFenceContextAndVerification(t *testing.T) {
 	}
 
 	// Transient store error propagates without wrapping ErrLeaseLost.
-	transient := errors.New("valkey timeout")
-	err = workerlease.VerifyContextFence(ctx, stubFenceVerifier{err: transient}, now)
-	if !errors.Is(err, transient) || errors.Is(err, workerlease.ErrLeaseLost) {
+	errTransient := errors.New("valkey timeout")
+	err = workerlease.VerifyContextFence(ctx, stubFenceVerifier{err: errTransient}, now)
+	if !errors.Is(err, errTransient) || errors.Is(err, workerlease.ErrLeaseLost) {
 		t.Fatalf("transient err = %v; want transient only", err)
 	}
 

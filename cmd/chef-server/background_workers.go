@@ -243,6 +243,22 @@ func runPeriodicWorker(ctx context.Context, interval time.Duration, pass func(co
 	workerlease.RunEventLoop(ctx, interval, nil, pass)
 }
 
+type guardedMaintenanceStep struct {
+	failMsg string
+	run     func(context.Context) error
+}
+
+func runGuardedMaintenanceSteps(ctx context.Context, validateFence func(context.Context) error, logger *slog.Logger, steps []guardedMaintenanceStep) {
+	for _, step := range steps {
+		if !workerlease.CheckGuard(ctx, validateFence) {
+			return
+		}
+		if err := step.run(ctx); err != nil {
+			logger.Warn(step.failMsg, "error", err)
+		}
+	}
+}
+
 func startMutationJournalMaintenance(workers *backgroundWorkerGroup, logger *slog.Logger, handlers planeHandlers) {
 	svc := handlers.controlService
 	if svc == nil || workers == nil {
@@ -255,6 +271,14 @@ func startMutationJournalMaintenance(workers *backgroundWorkerGroup, logger *slo
 		return
 	}
 	validateFence := workerlease.NewFenceGuard(handlers.workerLeaseStore, handlers.workerLeaseMetrics, logger, "mutation_journal_maintenance")
+	steps := []guardedMaintenanceStep{
+		{failMsg: "mutation journal publish pass failed", run: func(ctx context.Context) error { _, err := svc.PublishMutationJournals(ctx, batch); return err }},
+		{failMsg: "mutation journal reap pass failed", run: func(ctx context.Context) error { _, err := svc.ReapMutationJournals(ctx, batch); return err }},
+		{failMsg: "workflow concurrency reconciliation pass failed", run: func(ctx context.Context) error { _, err := svc.ReconcileWorkflowConcurrency(ctx, batch); return err }},
+		{failMsg: "matrix group reconciliation pass failed", run: func(ctx context.Context) error { _, err := svc.ReconcileMatrixGroups(ctx, batch); return err }},
+		{failMsg: "job dependency reconciliation pass failed", run: func(ctx context.Context) error { _, err := svc.ReconcileJobDependencies(ctx, batch); return err }},
+		{failMsg: "job retry sweep pass failed", run: func(ctx context.Context) error { _, err := svc.SweepDueRetries(ctx, batch); return err }},
+	}
 	runOnce := func(ctx context.Context) {
 		if handlers.controlMigration != nil {
 			if err := handlers.controlMigration.incompleteErr(); err != nil {
@@ -262,46 +286,7 @@ func startMutationJournalMaintenance(workers *backgroundWorkerGroup, logger *slo
 				return
 			}
 		}
-		if workerlease.CheckGuard(ctx, validateFence) {
-			if _, err := svc.PublishMutationJournals(ctx, batch); err != nil {
-				logger.Warn("mutation journal publish pass failed", "error", err)
-			}
-		} else {
-			return
-		}
-		if workerlease.CheckGuard(ctx, validateFence) {
-			if _, err := svc.ReapMutationJournals(ctx, batch); err != nil {
-				logger.Warn("mutation journal reap pass failed", "error", err)
-			}
-		} else {
-			return
-		}
-		if workerlease.CheckGuard(ctx, validateFence) {
-			if _, err := svc.ReconcileWorkflowConcurrency(ctx, batch); err != nil {
-				logger.Warn("workflow concurrency reconciliation pass failed", "error", err)
-			}
-		} else {
-			return
-		}
-		if workerlease.CheckGuard(ctx, validateFence) {
-			if _, err := svc.ReconcileMatrixGroups(ctx, batch); err != nil {
-				logger.Warn("matrix group reconciliation pass failed", "error", err)
-			}
-		} else {
-			return
-		}
-		if workerlease.CheckGuard(ctx, validateFence) {
-			if _, err := svc.ReconcileJobDependencies(ctx, batch); err != nil {
-				logger.Warn("job dependency reconciliation pass failed", "error", err)
-			}
-		} else {
-			return
-		}
-		if workerlease.CheckGuard(ctx, validateFence) {
-			if _, err := svc.SweepDueRetries(ctx, batch); err != nil {
-				logger.Warn("job retry sweep pass failed", "error", err)
-			}
-		}
+		runGuardedMaintenanceSteps(ctx, validateFence, logger, steps)
 	}
 	runLeasedPeriodicWorker(workers, "mutation_journal_maintenance", workerlease.KeyControlMaintenance, interval, handlers.workerLeaseWindow, handlers.workerLeaseStore, logger, runOnce, handlers.workerLeaseMetrics)
 }

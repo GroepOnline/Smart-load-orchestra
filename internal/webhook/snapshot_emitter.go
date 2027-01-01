@@ -297,11 +297,22 @@ func (e *SnapshotEmitter) Push(ctx context.Context, snapshot any) (SnapshotPushR
 	}
 
 	msgID := newSnapshotMessageID(observedAt)
+	lastResult := e.deliverWithRetries(ctx, signer, prep, msgID, body, seqID)
+	return lastResult, lastResult.Err
+}
+
+func (e *SnapshotEmitter) deliverWithRetries(
+	ctx context.Context,
+	signer *Signer,
+	prep *preparedSnapshotAuth,
+	msgID string,
+	body []byte,
+	seqID int64,
+) SnapshotPushResult {
 	var lastResult SnapshotPushResult
 	for attempt := 0; attempt < e.maxAttempts; attempt++ {
 		if err := e.validateFence(ctx); err != nil {
-			lastResult = SnapshotPushResult{MessageID: msgID, SequenceID: seqID, Attempts: attempt, Err: err}
-			break
+			return SnapshotPushResult{MessageID: msgID, SequenceID: seqID, Attempts: attempt, Err: err}
 		}
 		attemptTime := e.now().UTC()
 		res, retryable, retryAfter := e.deliverAttempt(ctx, signer, prep, msgID, attemptTime, body, seqID)
@@ -316,7 +327,7 @@ func (e *SnapshotEmitter) Push(ctx context.Context, snapshot any) (SnapshotPushR
 			break
 		}
 	}
-	return lastResult, lastResult.Err
+	return lastResult
 }
 
 func (e *SnapshotEmitter) acquirePushSlot(ctx context.Context) error {

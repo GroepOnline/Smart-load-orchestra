@@ -318,15 +318,11 @@ func TestSnapshotPushFailoverEmitsStrictlyIncreasingSequenceWithLaggingClock(t *
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	workersA := newBackgroundWorkerGroup(context.Background())
 	startSnapshotPushMaintenance(workersA, logger, planeHandlers{
-		snapshotPlaneHandlers: snapshotPlaneHandlers{
-			snapshotEmitter:      emitterA,
-			snapshotCollector:    collect,
-			snapshotPushInterval: 5 * time.Millisecond,
-		},
-		controlMaintenanceHandlers: controlMaintenanceHandlers{
-			workerLeaseStore:  store,
-			workerLeaseWindow: 500 * time.Millisecond,
-		},
+		snapshotEmitter:      emitterA,
+		snapshotCollector:    collect,
+		snapshotPushInterval: 5 * time.Millisecond,
+		workerLeaseStore:     store,
+		workerLeaseWindow:    500 * time.Millisecond,
 	})
 
 	select {
@@ -341,15 +337,11 @@ func TestSnapshotPushFailoverEmitsStrictlyIncreasingSequenceWithLaggingClock(t *
 
 	workersB := newBackgroundWorkerGroup(context.Background())
 	startSnapshotPushMaintenance(workersB, logger, planeHandlers{
-		snapshotPlaneHandlers: snapshotPlaneHandlers{
-			snapshotEmitter:      emitterB,
-			snapshotCollector:    collect,
-			snapshotPushInterval: 5 * time.Millisecond,
-		},
-		controlMaintenanceHandlers: controlMaintenanceHandlers{
-			workerLeaseStore:  store,
-			workerLeaseWindow: 500 * time.Millisecond,
-		},
+		snapshotEmitter:      emitterB,
+		snapshotCollector:    collect,
+		snapshotPushInterval: 5 * time.Millisecond,
+		workerLeaseStore:     store,
+		workerLeaseWindow:    500 * time.Millisecond,
 	})
 	select {
 	case <-secondDone:

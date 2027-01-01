@@ -181,25 +181,32 @@ func (c *Coordinator) renewHeld(ctx context.Context) {
 	newExpiresAt := now.Add(c.cfg.LeaseWindow)
 	err := c.store.Renew(ctx, c.cfg.Key, c.cfg.HolderID, fence, newExpiresAt)
 	if err == nil {
-		c.mu.Lock()
-		if c.held && c.fence == fence {
-			c.expiresAt = newExpiresAt
-			c.localDeadline = c.computeLocalDeadline(monoNow, newExpiresAt)
-			c.armDeadlineTimerLocked()
-		}
-		c.mu.Unlock()
-		c.cfg.Metrics.RecordRenewal(c.cfg.Key, "ok")
-		if c.cfg.Logger != nil {
-			c.cfg.Logger.Debug("worker lease renewed",
-				"lease_key", c.cfg.Key,
-				"holder_id", c.cfg.HolderID,
-				"fence_token", fence,
-				"expires_at", newExpiresAt,
-			)
-		}
+		c.recordRenewalSuccess(fence, monoNow, newExpiresAt)
 		return
 	}
+	c.handleRenewalError(ctx, fence, err)
+}
 
+func (c *Coordinator) recordRenewalSuccess(fence int64, monoNow, newExpiresAt time.Time) {
+	c.mu.Lock()
+	if c.held && c.fence == fence {
+		c.expiresAt = newExpiresAt
+		c.localDeadline = c.computeLocalDeadline(monoNow, newExpiresAt)
+		c.armDeadlineTimerLocked()
+	}
+	c.mu.Unlock()
+	c.cfg.Metrics.RecordRenewal(c.cfg.Key, "ok")
+	if c.cfg.Logger != nil {
+		c.cfg.Logger.Debug("worker lease renewed",
+			"lease_key", c.cfg.Key,
+			"holder_id", c.cfg.HolderID,
+			"fence_token", fence,
+			"expires_at", newExpiresAt,
+		)
+	}
+}
+
+func (c *Coordinator) handleRenewalError(ctx context.Context, fence int64, err error) {
 	if isLeaseLost(err) {
 		c.cfg.Metrics.RecordRenewal(c.cfg.Key, "lost")
 		c.mu.Lock()
