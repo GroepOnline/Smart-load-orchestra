@@ -59,7 +59,7 @@ func TestOverviewTableAndJSON(t *testing.T) {
 		mu       sync.Mutex
 		gotPath  string
 		gotAuth  string
-		response = `{"snapshot_cursor":"evt_01J00000000000000000000001","systems":4,"queued_jobs":7}`
+		response = `{"snapshot_cursor":"evt_01J00000000000000000000001","systems":4,"queued_jobs":7,"awaiting_approval_jobs":2}`
 	)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
@@ -77,7 +77,7 @@ func TestOverviewTableAndJSON(t *testing.T) {
 	if err != nil {
 		t.Fatalf("overview table: %v", err)
 	}
-	for _, want := range []string{"SYSTEMS", "QUEUED_JOBS", "SNAPSHOT_CURSOR", "4", "7", "evt_01J00000000000000000000001"} {
+	for _, want := range []string{"SYSTEMS", "QUEUED_JOBS", "AWAITING_APPROVAL", "SNAPSHOT_CURSOR", "4", "7", "2", "evt_01J00000000000000000000001"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("overview table missing %q:\n%s", want, out)
 		}
@@ -90,7 +90,7 @@ func TestOverviewTableAndJSON(t *testing.T) {
 		mu.Unlock()
 		t.Fatalf("got path=%q auth=%q; want %q and Bearer token", gotPath, gotAuth, telemetryOverviewPath)
 	}
-	response = `{"snapshot_cursor":"","systems":0,"queued_jobs":0}`
+	response = `{"snapshot_cursor":"","systems":0,"queued_jobs":0,"awaiting_approval_jobs":0}`
 	mu.Unlock()
 
 	// Empty cursor renders as "-".
@@ -104,7 +104,7 @@ func TestOverviewTableAndJSON(t *testing.T) {
 
 	// JSON output.
 	mu.Lock()
-	response = `{"snapshot_cursor":"evt_01J00000000000000000000002","systems":2,"queued_jobs":3}`
+	response = `{"snapshot_cursor":"evt_01J00000000000000000000002","systems":2,"queued_jobs":3,"awaiting_approval_jobs":5}`
 	mu.Unlock()
 	outJSON, _, err := runCLI(t, []string{"overview", "--endpoint", server.URL, "--json"}, "")
 	if err != nil {
@@ -114,7 +114,7 @@ func TestOverviewTableAndJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(outJSON), &doc); err != nil {
 		t.Fatalf("unmarshal overview --json: %v\n%s", err, outJSON)
 	}
-	if doc.Systems != 2 || doc.QueuedJobs != 3 || doc.SnapshotCursor != "evt_01J00000000000000000000002" {
+	if doc.Systems != 2 || doc.QueuedJobs != 3 || doc.AwaitingApprovalJobs != 5 || doc.SnapshotCursor != "evt_01J00000000000000000000002" {
 		t.Fatalf("unexpected overviewDoc: %+v", doc)
 	}
 }

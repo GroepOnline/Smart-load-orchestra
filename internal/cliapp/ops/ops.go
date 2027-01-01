@@ -4,6 +4,7 @@ package ops
 
 import (
 	"context"
+	"io"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/cliapp/clibase"
 )
@@ -59,3 +60,8 @@ func RegisterToolchainsCommand() clibase.CommandFunc { return registerToolchains
 
 // BatchCancelCause returns the cancellation cause for a batch operation step.
 func BatchCancelCause(ctx context.Context, err error) error { return batchCancelCause(ctx, err) }
+
+// JobApprovalDecision executes `chef-cli job approve` or `chef-cli job reject`.
+func JobApprovalDecision(ctx context.Context, verb string, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	return jobApprovalDecisionCmd(ctx, verb, args, stdin, stdout, stderr)
+}
