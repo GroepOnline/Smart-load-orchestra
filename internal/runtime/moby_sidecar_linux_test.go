@@ -329,6 +329,7 @@ func TestNonMobyIsolationClassesRejectSidecarServicesFailClosed(t *testing.T) {
 			AttemptJob{Services: services},
 			&ExactRepoCheckout{Dir: "/tmp/ws", Workspace: "/tmp/ws"},
 			nil,
+			nil,
 			[]string{"true"},
 			nil,
 			"",

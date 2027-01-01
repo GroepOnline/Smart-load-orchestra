@@ -470,6 +470,63 @@ paths:
           $ref: '#/components/responses/Unprocessable'
         default:
           $ref: '#/components/responses/UnexpectedError'
+  /v1/node/attempts/{attId}/cache/presign:
+    post:
+      operationId: PresignCacheBatch
+      summary: Presign Remote Cache Batch
+      description: Validates the live attempt lease and fencing token, resolves the effective trust-tier-scoped CacheStore, and mints short-lived presigned GET or PUT URLs for a batch of cache object keys.
+      tags:
+        - node
+      parameters:
+        - name: attId
+          in: path
+          description: Identifier for attId.
+          required: true
+          schema:
+            type: string
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
+        - name: X-Fence-Token
+          in: header
+          description: Must equal the current attempt fence.
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+      requestBody:
+        description: Batch of cache object keys and HTTP methods to presign.
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CachePresignBatchRequest'
+      responses:
+        '200':
+          description: Scoped presigned cache URLs for the requested batch.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CachePresignBatchResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
   /v1/node/attempts/{attId}/artifacts/commit:
     post:
       operationId: CommitArtifact
@@ -932,6 +989,32 @@ components:
           description: SHA-256 digest of the exact executor binary reported at terminal completion. Optional for legacy terminal attempts and absent before completion.
           type: string
           pattern: ^sha256:[0-9a-f]{64}$
+        cache_telemetry:
+          type: object
+          description: Per-attempt local and remote build cache hit/miss and transfer metrics reported at terminal completion.
+          properties:
+            hits:
+              type: integer
+              minimum: 0
+            misses:
+              type: integer
+              minimum: 0
+            remote_hits:
+              type: integer
+              minimum: 0
+            remote_misses:
+              type: integer
+              minimum: 0
+            remote_download_bytes:
+              type: integer
+              minimum: 0
+            remote_upload_bytes:
+              type: integer
+              minimum: 0
+            remote_latency_ms:
+              type: integer
+              minimum: 0
+          additionalProperties: false
         state:
           type: string
           enum:
@@ -1042,6 +1125,8 @@ components:
           description: Execution profile cache policy governing local cache reuse for this attempt.
           type: string
           minLength: 1
+        cache:
+          $ref: '#/components/schemas/AttemptCacheConfig'
         isolation_spec:
           description: Execution profile configuration map for the attempt's selected isolation class.
           type: object
@@ -1844,6 +1929,8 @@ components:
           description: SHA-256 digest of the exact executor binary that completed the process. Optional for legacy runners and required by downstream exact local evidence projection.
           type: string
           pattern: ^sha256:[0-9a-f]{64}$
+        cache_telemetry:
+          $ref: '#/components/schemas/AttemptCacheTelemetry'
         outcome_class:
           description: Semantic terminal outcome classification. Omitted values derive passed from exit_code 0 and failed otherwise; non-passed classes never map to a succeeded attempt state.
           type: string
@@ -2143,6 +2230,146 @@ components:
       required:
         - offset
         - messages
+      additionalProperties: false
+    AttemptCacheConfig:
+      description: Non-secret resolved remote build cache metadata for an active attempt.
+      type: object
+      properties:
+        cache_store_id:
+          type: string
+          minLength: 1
+          pattern: ^csh_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        presign_ttl_sec:
+          type: integer
+          format: int64
+          minimum: 1
+        part_size_bytes:
+          type: integer
+          format: int64
+          minimum: 1
+        mode:
+          type: string
+          enum:
+            - read_write
+      required:
+        - cache_store_id
+        - presign_ttl_sec
+        - part_size_bytes
+        - mode
+      additionalProperties: false
+    AttemptCacheTelemetry:
+      description: Per-attempt local and remote build cache hit/miss and transfer metrics reported by the runner.
+      type: object
+      properties:
+        hits:
+          type: integer
+          format: int64
+          minimum: 0
+        misses:
+          type: integer
+          format: int64
+          minimum: 0
+        remote_hits:
+          type: integer
+          format: int64
+          minimum: 0
+        remote_misses:
+          type: integer
+          format: int64
+          minimum: 0
+        remote_download_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+        remote_upload_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+        remote_latency_ms:
+          type: integer
+          format: int64
+          minimum: 0
+      additionalProperties: false
+    CachePresignItem:
+      description: One remote cache object key and HTTP method to presign.
+      type: object
+      properties:
+        key:
+          type: string
+          minLength: 1
+        method:
+          type: string
+          enum:
+            - GET
+            - PUT
+        sha256:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+        size_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+      required:
+        - key
+        - method
+      additionalProperties: false
+    CachePresignBatchRequest:
+      description: Batch request for lease-scoped remote cache presigned URLs.
+      type: object
+      properties:
+        items:
+          type: array
+          minItems: 1
+          maxItems: 64
+          items:
+            $ref: '#/components/schemas/CachePresignItem'
+      required:
+        - items
+      additionalProperties: false
+    PresignedCacheItem:
+      description: One time-bounded presigned URL for a trust-tier-scoped cache object.
+      type: object
+      properties:
+        key:
+          type: string
+          minLength: 1
+        method:
+          type: string
+          enum:
+            - GET
+            - PUT
+        url:
+          type: string
+          format: uri
+        expires_at:
+          type: string
+          format: date-time
+          pattern: Z$
+        headers:
+          type: object
+          additionalProperties:
+            type: string
+      required:
+        - key
+        - method
+        - url
+        - expires_at
+      additionalProperties: false
+    CachePresignBatchResponse:
+      description: Batch of trust-tier-scoped presigned URLs minted for the active attempt.
+      type: object
+      properties:
+        cache_store_id:
+          type: string
+          minLength: 1
+          pattern: ^csh_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PresignedCacheItem'
+      required:
+        - cache_store_id
+        - items
       additionalProperties: false
   responses:
     BadRequest:

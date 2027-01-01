@@ -27,31 +27,19 @@ type doer interface {
 // never logged or embedded in URLs.
 type NodeClientConfig struct {
 	// Endpoints is the ordered Class-C control_endpoints[] list: the first
-	// endpoint that answers wins, and only a transport failure (no HTTP
-	// response at all) falls through to the next one. A status response —
-	// including 5xx — is authoritative and is never retried elsewhere, so a
-	// fence mismatch or a validation error is reported instead of hidden.
-	// RequestTimeout is a budget for the whole call, so the fallback cannot
-	// multiply it by the number of endpoints.
+	// endpoint that answers wins; only transport failures fall through to the
+	// next endpoint, while any HTTP status (including 5xx) is authoritative.
+	// RequestTimeout bounds the whole call across all endpoint attempts.
 	Endpoints   []string
 	SystemID    string
 	Token       string
 	TokenSource auth.TokenSource
 	Version     string
-	// MaxResponseBytes bounds every node-plane response body the client
-	// reads. node-v1.yaml defines no response-size limit, so the bound is
-	// Class-C data (PlatformPolicy limits[] "node_response_body") and must be
-	// supplied by the caller.
+	// MaxResponseBytes bounds every node-plane response body (Class-C PlatformPolicy limit).
 	MaxResponseBytes int64
-	// MaxArtifactUploadBytes optionally bounds artifact spooling before upload
-	// (0 disables the client-side spool cap; negative values are rejected).
+	// MaxArtifactUploadBytes optionally bounds artifact spooling before upload (0 disables).
 	MaxArtifactUploadBytes int64
-	// RequestTimeout bounds the whole node-plane call, including every
-	// endpoint attempt and reading the response body, so a stalled control
-	// plane cannot hang a heartbeat or lease renewal past the self-fence
-	// window even when the caller's context carries no deadline. It is
-	// Class-C timer data (derived from the RuntimePolicy heartbeat/self-fence
-	// budget) and must be supplied by the caller.
+	// RequestTimeout bounds the whole node-plane call across all endpoint attempts (Class-C timer).
 	RequestTimeout time.Duration
 }
 
@@ -271,6 +259,7 @@ type AttemptJob struct {
 	CancelRequested       bool                       `json:"cancel_requested,omitempty"`
 	Resources             *domain.Resources          `json:"resources,omitempty"`
 	CachePolicy           string                     `json:"cache_policy,omitempty"`
+	Cache                 *AttemptCacheConfig        `json:"cache,omitempty"`
 	IsolationSpec         map[string]any             `json:"isolation_spec,omitempty"`
 	RunnerImageMaxAgeDays int64                      `json:"runner_image_max_age_days,omitempty"`
 	DependsOn             []domain.JobDependency     `json:"depends_on,omitempty"`
@@ -330,14 +319,15 @@ type Presign struct {
 
 // Completion is the POST /v1/node/attempts/{attId}/complete request body.
 type Completion struct {
-	ExitCode           int64             `json:"exit_code"`
-	CompletionID       string            `json:"completion_id"`
-	MeasuredUsage      *int64            `json:"measured_usage,omitempty"`
-	MeasuredDurationMS *int64            `json:"measured_duration_ms,omitempty"`
-	LogComplete        *bool             `json:"log_complete,omitempty"`
-	ExecutorDigest     *string           `json:"executor_digest,omitempty"`
-	OutcomeClass       *string           `json:"outcome_class,omitempty"`
-	Outputs            map[string]string `json:"outputs,omitempty"`
+	ExitCode           int64                         `json:"exit_code"`
+	CompletionID       string                        `json:"completion_id"`
+	MeasuredUsage      *int64                        `json:"measured_usage,omitempty"`
+	MeasuredDurationMS *int64                        `json:"measured_duration_ms,omitempty"`
+	LogComplete        *bool                         `json:"log_complete,omitempty"`
+	ExecutorDigest     *string                       `json:"executor_digest,omitempty"`
+	OutcomeClass       *string                       `json:"outcome_class,omitempty"`
+	CacheTelemetry     *domain.AttemptCacheTelemetry `json:"cache_telemetry,omitempty"`
+	Outputs            map[string]string             `json:"outputs,omitempty"`
 }
 
 type claimRequest struct {

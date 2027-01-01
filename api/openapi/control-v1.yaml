@@ -7152,6 +7152,11 @@ components:
               - tier
               - placement
             additionalProperties: false
+        cache_store_id:
+          description: Optional CacheStore identifier bound as the pool-level remote build cache default.
+          type: string
+          minLength: 1
+          pattern: ^csh_[0-7][0-9A-HJKMNP-TV-Z]{25}$
       required:
         - id
         - schema_version
@@ -7439,6 +7444,11 @@ components:
         cache_policy:
           type: string
           minLength: 1
+        cache_store_id:
+          description: Optional CacheStore identifier overriding the pool-level remote build cache binding.
+          type: string
+          minLength: 1
+          pattern: ^csh_[0-7][0-9A-HJKMNP-TV-Z]{25}$
         allowed_secret_refs:
           type: array
           items:

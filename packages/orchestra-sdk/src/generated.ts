@@ -44,9 +44,9 @@ export {
 };
 
 export const ORCHESTRA_CONTRACT_DIGESTS = {
-  "control-v1.yaml": "bc0af001c67a7046f0bd3ec5e4132054a4f29aa9dd4ebd1d27d4d2e9e29b23b4",
-  "node-v1.yaml": "6ec5c865ce3caf228701a14cf539b45922624b9b81493482305ca107c156eee9",
-  "telemetry-v1.yaml": "d49c91ba851d70865bd14c4f3e42ebc60b8a905aeef0862d35bd4f872ac98d7c",
+  "control-v1.yaml": "b6c0944b172c578e905f89898516876ee78c66157bdaa4de112b9ec4af2f0808",
+  "node-v1.yaml": "df2085f87e5bce462056eb12c03e22b52a711d7dcd88e1618c320ef80d2e3133",
+  "telemetry-v1.yaml": "e5043ceb86d7aee904b5b20e352684a87122fa44373a1406642f920bc1d4de14",
 } as const;
 
 export const ORCHESTRA_OPERATIONS = {
@@ -174,6 +174,7 @@ export const ORCHESTRA_PATHS = {
   PauseSchedule: "/v1/control/schedules/{id}/pause",
   PauseSystem: "/v1/control/systems/{id}/pause",
   PresignArtifact: "/v1/node/attempts/{attId}/artifacts/presign",
+  PresignCacheBatch: "/v1/node/attempts/{attId}/cache/presign",
   PresignUpstreamArtifacts: "/v1/node/attempts/{attId}/artifacts/upstream",
   PreviewWebhookDestination: "/v1/control/webhooks/out/{id}/preview",
   PromoteShadowILBPolicy: "/v1/control/policy/ilb/promote",

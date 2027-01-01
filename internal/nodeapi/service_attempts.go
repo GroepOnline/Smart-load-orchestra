@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi/cachepresign"
 	domainoutputs "github.com/GroepOnline/Smart-load-orchestra/internal/outputs"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/sidecar"
@@ -116,19 +117,8 @@ func applyAttemptOptionalEvidence(fields map[string]string, attemptID string, ou
 	if err := applyAttemptCancellationMarker(fields, attemptID, out); err != nil {
 		return err
 	}
-	if fields["drain_reaped"] == "1" {
-		out.drainReaped = true
-	}
 	if value, ok := fields["budget_id"]; ok {
 		out.budgetID = &value
-	}
-	if v := fields["measured_usage"]; v != "" {
-		n := parseInt(v)
-		out.MeasuredUsage = &n
-	}
-	if v := fields["measured_duration_ms"]; v != "" {
-		n := parseInt(v)
-		out.MeasuredDurationMS = &n
 	}
 	if v := fields["log_complete"]; v != "" {
 		if v != "true" && v != "false" {
@@ -142,6 +132,13 @@ func applyAttemptOptionalEvidence(fields map[string]string, attemptID string, ou
 			return fmt.Errorf("nodeapi: attempt %q has invalid executor digest", attemptID)
 		}
 		out.ExecutorDigest = &v
+	}
+	if v := fields["cache_telemetry"]; v != "" {
+		ct, err := cachepresign.ParseAttemptCacheTelemetry(v, attemptID)
+		if err != nil {
+			return err
+		}
+		out.CacheTelemetry = ct
 	}
 	if v := fields["outcome_class"]; v != "" {
 		class := domain.OutcomeClass(v)
@@ -203,7 +200,7 @@ func (s *attemptQueryService) GetAttemptJob(ctx context.Context, sysID, attemptI
 	if err != nil {
 		return AttemptJob{}, fmt.Errorf("%w: bind system toolchain capabilities: %w", ErrUnprocessable, err)
 	}
-	resources, cachePolicy, isolationSpec, imageMaxAgeDays, err := s.svc.resolveAttemptJobPolicy(ctx, job, att.IsolationClass)
+	pol, err := s.svc.resolveAttemptJobPolicy(ctx, sys.PoolID, job, att.IsolationClass)
 	if err != nil {
 		return AttemptJob{}, err
 	}
@@ -214,10 +211,11 @@ func (s *attemptQueryService) GetAttemptJob(ctx context.Context, sysID, attemptI
 		TrustTier:             job.TrustTier,
 		HandoffMode:           job.HandoffMode,
 		CancelRequested:       att.cancelRequested,
-		Resources:             resources,
-		CachePolicy:           cachePolicy,
-		IsolationSpec:         isolationSpec,
-		RunnerImageMaxAgeDays: imageMaxAgeDays,
+		Resources:             pol.resources,
+		CachePolicy:           pol.cachePolicy,
+		Cache:                 pol.cache,
+		IsolationSpec:         pol.isolationSpec,
+		RunnerImageMaxAgeDays: pol.imageMaxAgeDays,
 		DependsOn:             job.DependsOn,
 		ResolvedOutputs:       job.ResolvedOutputs.Clone(),
 		Impact:                *job.Impact,
@@ -236,37 +234,49 @@ func cloneResources(res domain.Resources) *domain.Resources {
 	return &copied
 }
 
-func (s *attemptQueryService) resolveAttemptJobPolicy(ctx context.Context, job domain.Job, isolationClass string) (*domain.Resources, string, map[string]any, int64, error) {
-	var resources *domain.Resources
-	var cachePolicy string
-	var isolationSpec map[string]any
+type attemptJobPolicy struct {
+	resources       *domain.Resources
+	cachePolicy     string
+	cache           *AttemptCacheConfig
+	isolationSpec   map[string]any
+	imageMaxAgeDays int64
+}
+
+func (s *attemptQueryService) resolveAttemptJobPolicy(ctx context.Context, poolID string, job domain.Job, isolationClass string) (attemptJobPolicy, error) {
+	var pol attemptJobPolicy
+	var profile *domain.ExecutionProfile
 	raw, _, err := s.svc.deps.Entities.Load(ctx, domain.KindExecutionProfile, job.ProfileID)
 	if err != nil {
 		if !errors.Is(err, redisstore.ErrNotFound) {
-			return nil, "", nil, 0, fmt.Errorf("nodeapi: load execution profile %q: %w", job.ProfileID, err)
+			return attemptJobPolicy{}, fmt.Errorf("nodeapi: load execution profile %q: %w", job.ProfileID, err)
 		}
 	} else {
-		var profile domain.ExecutionProfile
-		if err := json.Unmarshal(raw, &profile); err != nil {
-			return nil, "", nil, 0, fmt.Errorf("nodeapi: decode execution profile %q: %w", job.ProfileID, err)
+		var loaded domain.ExecutionProfile
+		if err := json.Unmarshal(raw, &loaded); err != nil {
+			return attemptJobPolicy{}, fmt.Errorf("nodeapi: decode execution profile %q: %w", job.ProfileID, err)
 		}
-		resources = cloneResources(profile.DefaultResources)
-		cachePolicy = profile.CachePolicy
-		if spec := profile.SpecsByIsolation[isolationClass]; len(spec) > 0 {
-			isolationSpec = spec
+		profile = &loaded
+		pol.resources = cloneResources(loaded.DefaultResources)
+		pol.cachePolicy = loaded.CachePolicy
+		if spec := loaded.SpecsByIsolation[isolationClass]; len(spec) > 0 {
+			pol.isolationSpec = spec
 		}
 	}
 	if job.ResourcesOverride != nil {
-		resources = cloneResources(*job.ResourcesOverride)
+		pol.resources = cloneResources(*job.ResourcesOverride)
 	}
-	var imageMaxAgeDays int64
+	store, err := cachepresign.ResolveAttemptCacheStore(ctx, s.svc.deps.Entities, poolID, profile)
+	if err != nil {
+		return attemptJobPolicy{}, err
+	}
+	pol.cache = cachepresign.ConfigFromStore(store)
 	if rawPols, _, scanErr := s.svc.deps.Entities.Scan(ctx, domain.KindPlatformPolicy, "", 1); scanErr == nil && len(rawPols) > 0 {
-		var pol domain.PlatformPolicy
-		if json.Unmarshal(rawPols[0], &pol) == nil && pol.RunnerImageMaxAgeDays > 0 {
-			imageMaxAgeDays = pol.RunnerImageMaxAgeDays
+		var platPol domain.PlatformPolicy
+		if json.Unmarshal(rawPols[0], &platPol) == nil && platPol.RunnerImageMaxAgeDays > 0 {
+			pol.imageMaxAgeDays = platPol.RunnerImageMaxAgeDays
 		}
 	}
-	return resources, cachePolicy, isolationSpec, imageMaxAgeDays, nil
+	return pol, nil
 }
 
 // IssueTicket mints a one-time channel ticket for an online system under the

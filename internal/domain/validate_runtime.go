@@ -166,6 +166,14 @@ func validateAttemptTerminalEvidence(kind EntityKind, a *Attempt) error {
 	if a.LogComplete != nil && !terminal {
 		return invalid(kind, "log_complete", "must be absent before a terminal outcome")
 	}
+	if a.CacheTelemetry != nil {
+		if err := a.CacheTelemetry.Validate(kind); err != nil {
+			return err
+		}
+		if !terminal {
+			return invalid(kind, "cache_telemetry", "must be absent before a terminal outcome")
+		}
+	}
 	if a.ExecutorDigest == nil {
 		return nil
 	}
@@ -339,13 +347,8 @@ func (w *WebhookDestination) Validate() error {
 
 func (e *Event) Validate() error {
 	const kind = KindEvent
-	for _, err := range []error{
-		e.validateKind(kind), checkNonEmpty(kind, "type", e.Type),
-		checkOptRef(kind, "from_system_id", e.FromSystemID, KindSystem), checkOptRef(kind, "to_system_id", e.ToSystemID, KindSystem), checkMap(kind, "data", e.Data),
-	} {
-		if err != nil {
-			return err
-		}
+	if err := firstErr(e.validateKind(kind), checkNonEmpty(kind, "type", e.Type)); err != nil {
+		return err
 	}
 	if e.Provenance != "" && !e.Provenance.Valid() {
 		return invalid(kind, "provenance", fmt.Sprintf("invalid value %q", e.Provenance))
@@ -353,24 +356,29 @@ func (e *Event) Validate() error {
 	if e.Shard < int64(EventShardMin) || e.Shard > int64(EventShardMax) {
 		return invalid(kind, "shard", fmt.Sprintf("must be in [%d, %d]", EventShardMin, EventShardMax))
 	}
-	return nil
+	return firstErr(checkOptRef(kind, "from_system_id", e.FromSystemID, KindSystem), checkOptRef(kind, "to_system_id", e.ToSystemID, KindSystem), checkMap(kind, "data", e.Data))
 }
 
-func (p *SyncProposal) Validate() error {
-	const kind = KindPlatformPolicy
-	for _, err := range []error{
-		checkNonEmpty(kind, "id", p.ID), checkNonNeg(kind, "current_limit", p.CurrentLimit),
-		checkNonNeg(kind, "proposed_limit", p.ProposedLimit), checkURI(kind, "source", p.Source),
-	} {
-		if err != nil {
-			return err
-		}
+// AttemptCacheTelemetry records per-attempt local and remote build cache outcomes.
+type AttemptCacheTelemetry struct {
+	Hits                int64 `json:"hits"`
+	Misses              int64 `json:"misses"`
+	RemoteHits          int64 `json:"remote_hits"`
+	RemoteMisses        int64 `json:"remote_misses"`
+	RemoteDownloadBytes int64 `json:"remote_download_bytes"`
+	RemoteUploadBytes   int64 `json:"remote_upload_bytes"`
+	RemoteLatencyMS     int64 `json:"remote_latency_ms"`
+}
+
+// Validate enforces non-negative bounds on every counter in AttemptCacheTelemetry.
+func (t *AttemptCacheTelemetry) Validate(kind EntityKind) error {
+	if t == nil {
+		return nil
 	}
-	if err := checkUTC(p.ObservedAt); err != nil {
-		return invalid(kind, "observed_at", err.Error())
-	}
-	if !p.State.Valid() {
-		return invalid(kind, "state", fmt.Sprintf("invalid value %q", p.State))
-	}
-	return nil
+	return firstErr(
+		checkNonNeg(kind, "cache_telemetry.hits", t.Hits), checkNonNeg(kind, "cache_telemetry.misses", t.Misses),
+		checkNonNeg(kind, "cache_telemetry.remote_hits", t.RemoteHits), checkNonNeg(kind, "cache_telemetry.remote_misses", t.RemoteMisses),
+		checkNonNeg(kind, "cache_telemetry.remote_download_bytes", t.RemoteDownloadBytes), checkNonNeg(kind, "cache_telemetry.remote_upload_bytes", t.RemoteUploadBytes),
+		checkNonNeg(kind, "cache_telemetry.remote_latency_ms", t.RemoteLatencyMS),
+	)
 }

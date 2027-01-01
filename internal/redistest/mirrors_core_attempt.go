@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redistest/cachemirror"
 )
 
 var poolBasePattern = regexp.MustCompile(`^\{[^{}]+\}$`)
@@ -331,20 +332,25 @@ type completeInput struct {
 	now, measured                                     int64
 	fence, sysID, aid, outcome, reason, outcomeClass  string
 	legacyBudget, executorDigest, measuredDurationRaw string
-	logComplete, outputsJSON                          string
+	logComplete, outputsJSON, cacheTelemetry          string
 }
 
 func parseCompleteInput(keys, args []string) (completeInput, *ReplyError) {
-	if len(keys) != 6 || (len(args) != 12 && len(args) != 13) {
+	if len(keys) != 6 || (len(args) != 12 && len(args) != 13 && len(args) != 14) {
 		return completeInput{}, ErrReply("ERR_BAD_INPUT")
+	}
+	outputsJSON, cacheTelemetry := "", ""
+	if len(args) >= 13 {
+		outputsJSON = args[12]
+	}
+	if len(args) >= 14 {
+		cacheTelemetry = args[13]
 	}
 	in := completeInput{
 		now: atoi(args[0]), fence: args[1], sysID: args[2], aid: args[3],
 		outcome: args[4], reason: args[5], outcomeClass: args[7],
 		legacyBudget: args[8], executorDigest: args[9], logComplete: args[11],
-	}
-	if len(args) == 13 {
-		in.outputsJSON = args[12]
+		outputsJSON: outputsJSON, cacheTelemetry: cacheTelemetry,
 	}
 	if rerr := parseCompleteMetrics(&in, args[6], args[10]); rerr != nil {
 		return completeInput{}, rerr
@@ -373,6 +379,9 @@ func parseCompleteMetrics(in *completeInput, measuredRaw, durationRaw string) *R
 	}
 	if in.logComplete != "" && in.logComplete != "true" && in.logComplete != "false" {
 		return ErrReply("ERR_BAD_LOG_COMPLETE")
+	}
+	if !cachemirror.ValidateJSON(in.cacheTelemetry) {
+		return ErrReply("ERR_BAD_CACHE_TELEMETRY")
 	}
 	return nil
 }
@@ -414,7 +423,8 @@ func isIdempotentComplete(att map[string]string, state string, in completeInput)
 		att["measured_duration_ms"] == in.measuredDurationRaw &&
 		(in.logComplete == "" || att["log_complete"] == in.logComplete) &&
 		(in.executorDigest == "" || att["executor_digest"] == in.executorDigest) &&
-		att["outputs_json"] == in.outputsJSON
+		att["outputs_json"] == in.outputsJSON &&
+		(in.cacheTelemetry == "" || att["cache_telemetry"] == in.cacheTelemetry)
 }
 
 func mirrorComplete(f *Server, keys, args []string) (any, *ReplyError) {
