@@ -6,56 +6,5 @@
   "max_type_methods": 30,
   "files": {},
   "functions": {},
-  "structs": {
-    "cmd/chef-runner:runnerFlags": {
-      "fields": 37,
-      "sync_primitives": 0,
-      "methods": 2
-    },
-    "cmd/chef-server:controlPlaneFile": {
-      "fields": 36,
-      "sync_primitives": 0,
-      "methods": 1
-    },
-    "cmd/chef-server:planeHandlers": {
-      "fields": 34,
-      "sync_primitives": 0,
-      "methods": 1
-    },
-    "internal/httpapi/control:CustomTransport": {
-      "fields": 2,
-      "sync_primitives": 0,
-      "methods": 33
-    },
-    "internal/nodeapi:Attempt": {
-      "fields": 26,
-      "sync_primitives": 0,
-      "methods": 0
-    },
-    "internal/relay:Config": {
-      "fields": 29,
-      "sync_primitives": 0,
-      "methods": 4
-    },
-    "internal/relay:FileConfig": {
-      "fields": 28,
-      "sync_primitives": 0,
-      "methods": 6
-    },
-    "internal/runtime:AttemptRunner": {
-      "fields": 5,
-      "sync_primitives": 1,
-      "methods": 32
-    },
-    "internal/telemetryapi:Service": {
-      "fields": 2,
-      "sync_primitives": 0,
-      "methods": 56
-    },
-    "internal/telemetryapi:eventHub": {
-      "fields": 26,
-      "sync_primitives": 4,
-      "methods": 46
-    }
-  }
+  "structs": {}
 }
