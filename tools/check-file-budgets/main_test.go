@@ -174,7 +174,7 @@ func TestValidate(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var buf bytes.Buffer
-			err := validateAll(&buf, tc.counts, astScanResult{}, baselineFile{Files: tc.baseline}, 500)
+			err := validateAll(&buf, tc.counts, astScanResult{}, nil, baselineFile{Files: tc.baseline}, 500)
 			checkError(t, err, tc.wantErr)
 			if tc.wantOut != "" && !strings.Contains(buf.String(), tc.wantOut) {
 				t.Fatalf("output = %q; want substring %q", buf.String(), tc.wantOut)
@@ -182,8 +182,8 @@ func TestValidate(t *testing.T) {
 		})
 	}
 
-	checkError(t, validateAll(failingWriter{}, map[string]int{"internal/a/a.go": 10}, astScanResult{}, baselineFile{}, 500), "write failed")
-	checkError(t, validateAll(failingWriter{}, map[string]int{"internal/a/a.go": 501}, astScanResult{}, baselineFile{}, 500), "write failed")
+	checkError(t, validateAll(failingWriter{}, map[string]int{"internal/a/a.go": 10}, astScanResult{}, nil, baselineFile{}, 500), "write failed")
+	checkError(t, validateAll(failingWriter{}, map[string]int{"internal/a/a.go": 501}, astScanResult{}, nil, baselineFile{}, 500), "write failed")
 }
 
 func TestRunEndToEnd(t *testing.T) {

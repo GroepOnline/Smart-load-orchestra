@@ -106,7 +106,7 @@ func (c Config) validateILBTunables() error {
 	if c.ILBPolicySyncInterval < 0 || c.ILBWatchdogInterval < 0 || c.ILBPubSubReconnectInitial < 0 || c.ILBPubSubReconnectMax < 0 {
 		return errors.New("control: ILB sync, watchdog, and reconnect intervals must be >= 0")
 	}
-	return c.ILBAutoresearch.validate()
+	return c.ILBAutoresearch.Validate()
 }
 
 func (c Config) validateBacklogPreemptionTunables() error {

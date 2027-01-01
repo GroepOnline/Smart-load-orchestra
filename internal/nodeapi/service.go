@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi/ilbexec"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetryapi"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
@@ -361,11 +362,14 @@ func (d Dependencies) validate() error {
 	}
 }
 
+// ILBCounterRecorder writes epoch-scoped ILB execution counters to Valkey.
+type ILBCounterRecorder = ilbexec.CounterRecorder
+
 // Service is the transport-neutral plane-2 application service.
 type Service struct {
 	cfg           Config
 	deps          Dependencies
-	ilbExecMetric ilbExecCounterLimiter
+	ilbExecMetric ilbexec.Limiter
 
 	enrollmentService
 	credentialService
@@ -448,7 +452,7 @@ type attemptState struct {
 
 type Attempt struct {
 	attemptState
-	policyMeta         attemptPolicyMeta
+	policyMeta         ilbexec.PolicyMeta
 	ID                 string               `json:"id"`
 	JobID              string               `json:"job_id"`
 	SystemID           string               `json:"system_id"`

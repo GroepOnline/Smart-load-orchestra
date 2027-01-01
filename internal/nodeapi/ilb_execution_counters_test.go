@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi/ilbexec"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
@@ -96,7 +97,7 @@ func TestCompleteAttemptRecordsEpochScopedILBExecutionCounters(t *testing.T) {
 		if err != nil || status != 200 {
 			t.Fatalf("%s ClaimLease status=%d err=%v", tc.name, status, err)
 		}
-		if claimed.policyMeta.role != "canary" || claimed.policyMeta.digest != digest || claimed.policyMeta.epoch != epoch {
+		if claimed.policyMeta.Role != "canary" || claimed.policyMeta.Digest != digest || claimed.policyMeta.Epoch != epoch {
 			t.Fatalf("%s decoded policyMeta=%+v, want canary/%s/%d", tc.name, claimed.policyMeta, digest, epoch)
 		}
 		dur := tc.durationMS
@@ -174,8 +175,8 @@ func TestCompleteAttemptILBExecutionCountersAreNonBlockingOnErrorAndInflightCap(
 	// Exhaust inflight cap and verify best-effort drop is counted and logged without invoking recorder.
 	var logBuf bytes.Buffer
 	env.svc.cfg.Logger = slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
-	env.svc.ilbExecMetric.inflight.Store(ilbExecMaxInflight)
-	t.Cleanup(func() { env.svc.ilbExecMetric.inflight.Store(0) })
+	env.svc.ilbExecMetric.Inflight.Store(ilbexec.MaxInflight)
+	t.Cleanup(func() { env.svc.ilbExecMetric.Inflight.Store(0) })
 	attemptID2 := offerAttributedAttemptForTest(t, env, poolID, sysID, "active", "deadbeef01234567", 3)
 	claimed2, status, _, err := env.svc.ClaimLease(ctx, sysID, "claim-cap", []byte(`{"attempt_id":"`+attemptID2+`"}`), attemptID2)
 	if err != nil || status != 200 {
@@ -190,7 +191,7 @@ func TestCompleteAttemptILBExecutionCountersAreNonBlockingOnErrorAndInflightCap(
 	if rec.calls != 1 {
 		t.Fatalf("expected dropped write under inflight cap (calls still 1), got %d", rec.calls)
 	}
-	if got := env.svc.ilbExecMetric.dropped.Load(); got != 1 {
+	if got := env.svc.ilbExecMetric.Dropped.Load(); got != 1 {
 		t.Fatalf("expected dropped counter == 1, got %d", got)
 	}
 	if !strings.Contains(logBuf.String(), "inflight limit reached") {

@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/control/ilbpolicy"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbopt"
@@ -278,7 +280,10 @@ func TestILBAutoresearchEnforcesMemoryCapAndSafetyViolations(t *testing.T) {
 		BestPolicy:       unsafeCand,
 		SafetyViolations: []string{"safety: offline_assigns > 0"},
 	}
-	res, err := stageAutoresearchCandidate(ctx, &h.svc.ilbPolicyService, st, 1, h.svc.cfg.ILBAutoresearch.effective(), unsafeResult, ILBAutoresearchPassResult{})
+	res, err := ilbpolicy.StageCandidate(ctx, ilbpolicy.AutoresearchPassInput{
+		ActiveDigest: st.activeDigest,
+		BaseRev:      1,
+	}, h.svc.cfg.ILBAutoresearch.Effective(), unsafeResult, ILBAutoresearchPassResult{})
 	if err != nil {
 		t.Fatalf("stageAutoresearchCandidate(unsafe): %v", err)
 	}
@@ -345,7 +350,15 @@ func TestILBAutoresearchCASRejectsConcurrentPolicyChangeDuringPass(t *testing.T)
 
 	// Autoresearch attempting to stage against the pre-optimization baseRev must fail with precondition mismatch.
 	autoresearchCand := candidateILBPolicy(concurrentCand)
-	_, err = stageVerifiedShadowPolicyCAS(ctx, &h.svc.ilbPolicyService, baseRev, autoresearchCand, h.svc.cfg.ILBAutoresearch.effective(), ILBAutoresearchPassResult{})
+	staleETag := fmt.Sprintf(`"rev-%d"`, baseRev)
+	cfg := h.svc.cfg.ILBAutoresearch.Effective()
+	_, _, err = h.svc.StageShadowILBPolicy(ctx, MutateOptions{
+		Precondition: Precondition{IfMatch: &staleETag},
+	}, StageShadowILBPolicyRequest{
+		Policy:                autoresearchCand,
+		MinObservations:       cfg.MinObservations,
+		MinObservationWindowS: cfg.MinObservationWindowS,
+	})
 	if ce, ok := AsControlError(err); !ok || ce.Code != ErrCodePreconditionFailed {
 		t.Fatalf("expected ErrCodePreconditionFailed on stale baseRev, got %v", err)
 	}

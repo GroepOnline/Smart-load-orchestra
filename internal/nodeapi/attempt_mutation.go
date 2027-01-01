@@ -4,11 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math"
 	"strconv"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi/ilbexec"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
@@ -336,31 +335,18 @@ func (s *attemptLifecycleService) publishAttemptTerminalLogSignal(ctx context.Co
 }
 
 func (s *attemptLifecycleService) recordAttemptOutcomeLearning(ctx context.Context, poolID, sysID string, att Attempt) {
-	if att.State != domain.AttemptSucceeded && att.State != domain.AttemptFailed {
-		return
+	in := ilbexec.AttemptInput{
+		ID: att.ID, State: att.State, OutcomeClass: att.OutcomeClass,
+		MeasuredDurationMS: att.MeasuredDurationMS, MeasuredUsage: att.MeasuredUsage,
+		ClaimedAtMs: att.claimedAtMs, PolicyMeta: att.policyMeta,
 	}
-	nowMs := s.svc.deps.Store.NowMs()
-	var latencyMs int64
-	switch {
-	case att.MeasuredDurationMS != nil && *att.MeasuredDurationMS >= 0:
-		latencyMs = *att.MeasuredDurationMS
-	case att.claimedAtMs > 0 && nowMs >= att.claimedAtMs:
-		latencyMs = nowMs - att.claimedAtMs
+	ilbexec.RecordOutcomeLearning(ctx, s.svc.deps.Slots, s.svc.cfg.Logger, poolID, sysID, in, s.svc.deps.Store.NowMs(), s.svc.cfg.LearnEWMADecay, s.svc.cfg.LearnPeakDecay)
+}
+
+func (s *attemptLifecycleService) recordAttemptILBExecutionCounters(ctx context.Context, att Attempt) {
+	in := ilbexec.AttemptInput{
+		ID: att.ID, State: att.State, OutcomeClass: att.OutcomeClass,
+		MeasuredDurationMS: att.MeasuredDurationMS, ClaimedAtMs: att.claimedAtMs, PolicyMeta: att.policyMeta,
 	}
-	var usage int64
-	if att.MeasuredUsage != nil && *att.MeasuredUsage > 0 {
-		usage = *att.MeasuredUsage
-	}
-	const microScale int64 = 1_000_000
-	costMicro := min(usage, math.MaxInt64/microScale) * microScale
-	var gammaMicro, peakGammaMicro int64
-	if s.svc.cfg.LearnEWMADecay > 0 && s.svc.cfg.LearnEWMADecay < 1 {
-		gammaMicro = ilb.Quantize(s.svc.cfg.LearnEWMADecay)
-	}
-	if s.svc.cfg.LearnPeakDecay > 0 && s.svc.cfg.LearnPeakDecay < 1 {
-		peakGammaMicro = ilb.Quantize(s.svc.cfg.LearnPeakDecay)
-	}
-	if err := redisstore.RecordPoolSystemOutcome(ctx, s.svc.deps.Slots, poolID, sysID, att.ID, latencyMs, costMicro, att.State == domain.AttemptFailed, gammaMicro, peakGammaMicro, nowMs); err != nil {
-		s.svc.cfg.Logger.WarnContext(ctx, "record system outcome learning failed", "pool_id", poolID, "system_id", sysID, "attempt_id", att.ID, "error", err)
-	}
+	s.svc.ilbExecMetric.Record(ctx, s.svc.deps.ILBCounters, s.svc.deps.Slots, s.svc.cfg.Logger, in, s.svc.deps.Store.NowMs(), s.svc.cfg.ILBExecLatencyThresholdMS)
 }

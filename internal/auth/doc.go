@@ -12,4 +12,9 @@
 // Every outbound call goes through an internal/httpclient client so the
 // mandatory User-Agent is always set. All thresholds arrive through config
 // structs — nothing is hardcoded.
+//
+// Subpackage boundaries:
+//   - internal/auth/credstore: interactive OAuth session persistence (OS
+//     keychain and opt-in 0600 file store), re-exported at the root facade.
+//   - Planned extractions behind root facades: dpop, revocation, oauth, secrets.
 package auth

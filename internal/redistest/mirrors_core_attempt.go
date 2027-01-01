@@ -1,76 +1,25 @@
 package redistest
 
 import (
-	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redistest/attemptoffer"
 )
 
-var poolBasePattern = regexp.MustCompile(`^\{[^{}]+\}$`)
+var poolBasePattern = attemptoffer.PoolBasePattern
 
 func poolShapeBase(key, suffix string) (string, bool) {
-	base, ok := strings.CutSuffix(key, suffix)
-	if !ok || base == "" || !poolBasePattern.MatchString(base) {
-		return "", false
-	}
-	return base, true
+	return attemptoffer.PoolShapeBase(key, suffix)
 }
 
 func validID(id string) bool {
 	return id != "" && !strings.ContainsAny(id, "{}")
 }
 
-type offerInput struct {
-	now, leaseExp, estimated, cpuNeed, memNeed, diskNeed int64
-	policyEpoch                                          int64
-	sysID, aid, jobID, kind, isolation, budgetID         string
-	policyRole, policyDigest                             string
-	caps                                                 []string
-}
-
-func parseOfferInput(keys, args []string) (offerInput, *ReplyError) {
-	if len(keys) != 5 || len(args) < 13 {
-		return offerInput{}, ErrReply("ERR_BAD_INPUT")
-	}
-	capCount := int(atoi(args[11]))
-	in := offerInput{
-		now: atoi(args[0]), leaseExp: atoi(args[1]),
-		sysID: args[2], aid: args[3], jobID: args[4], kind: args[5], isolation: args[6],
-		estimated: atoi(args[7]), cpuNeed: atoi(args[8]), memNeed: atoi(args[9]), diskNeed: atoi(args[10]),
-	}
-	if !validOfferShape(keys, args, in, capCount) {
-		return offerInput{}, ErrReply("ERR_BAD_INPUT")
-	}
-	in.caps = args[12 : 12+capCount]
-	in.budgetID = args[12+capCount]
-	if len(args) == 16+capCount {
-		epoch, err := strconv.ParseInt(args[15+capCount], 10, 64)
-		if err != nil || epoch < 0 {
-			return offerInput{}, ErrReply("ERR_BAD_INPUT")
-		}
-		in.policyRole, in.policyDigest, in.policyEpoch = args[13+capCount], args[14+capCount], epoch
-	}
-	return in, nil
-}
-
-func validOfferFields(in offerInput) bool {
-	return in.sysID != "" && in.aid != "" && in.jobID != "" && in.kind != "" && in.isolation != "" &&
-		in.estimated >= 1 && in.cpuNeed >= 1 && in.memNeed >= 1 && in.diskNeed >= 0
-}
-
-func validOfferShape(keys, args []string, in offerInput, capCount int) bool {
-	base, ok := poolShapeBase(keys[0], ":ctr")
-	if !ok || capCount < 0 || (len(args) != 13+capCount && len(args) != 16+capCount) || !validOfferFields(in) {
-		return false
-	}
-	return keys[1] == base+":sys:"+in.sysID && keys[2] == base+":att:"+in.aid &&
-		keys[3] == base+":leases" && keys[4] == base+":sys:"+in.sysID+":offers"
-}
-
-func replayExistingOffer(f *Server, att map[string]string, keys []string, in offerInput) (any, *ReplyError) {
-	if att["job"] != in.jobID {
+func replayExistingOffer(f *Server, att map[string]string, keys []string, in attemptoffer.Input) (any, *ReplyError) {
+	if att["job"] != in.JobID {
 		return nil, ErrReply("ERR_ATTEMPT_CONFLICT")
 	}
 	existingLeaseExp := atoi(att["lease_exp"])
@@ -81,105 +30,46 @@ func replayExistingOffer(f *Server, att map[string]string, keys []string, in off
 	if att["sys"] == "" || atoi(att["fence"]) < 1 || exp == 0 {
 		return nil, ErrReply("ERR_ATTEMPT_CONFLICT")
 	}
-	if att["state"] == "offered" && att["sys"] == in.sysID {
+	if att["state"] == "offered" && att["sys"] == in.SysID {
 		repairExp := existingLeaseExp
 		if repairExp == 0 {
 			repairExp = exp
 		}
-		f.ZSet(keys[4])[in.aid] = repairExp
+		f.ZSet(keys[4])[in.AID] = repairExp
 	}
-	if in.policyRole != "" && in.policyDigest != "" && att["policy_digest"] == "" {
-		att["policy_role"] = in.policyRole
-		att["policy_digest"] = in.policyDigest
-		att["policy_epoch"] = strconv.FormatInt(in.policyEpoch, 10)
+	if att["policy_digest"] == "" {
+		attemptoffer.ApplyPolicyMeta(att, in)
 	}
 	return []any{att["sys"], atoi(att["fence"]), exp}, nil
 }
 
-func checkOfferEligibility(sys, ctr map[string]string, in offerInput) *ReplyError {
-	if sys["status"] != "online" {
-		return ErrReply("ERR_SYSTEM_NOT_ONLINE")
-	}
-	if sys["hm:"+in.kind] != "1" || sys["iso:"+in.isolation] != "1" {
-		return ErrReply("ERR_SYSTEM_NOT_ELIGIBLE")
-	}
-	for _, capability := range in.caps {
-		if capability == "" || sys["cap:"+capability] != "1" {
-			return ErrReply("ERR_SYSTEM_NOT_ELIGIBLE")
-		}
-	}
-	return checkOfferCapacity(sys, ctr, in)
-}
-
-func checkOfferCapacity(sys, ctr map[string]string, in offerInput) *ReplyError {
-	maxConcurrency := atoi(sys["max_concurrency"])
-	reservedSlots := atoi(ctr["reserved:"+in.sysID])
-	if maxConcurrency < 1 || reservedSlots < 0 || reservedSlots >= maxConcurrency {
-		return ErrReply("ERR_SYSTEM_AT_CAPACITY")
-	}
-	if slots, ok := sys["available_slots"]; ok && atoi(slots) < 1 {
-		return ErrReply("ERR_SYSTEM_AT_CAPACITY")
-	}
-	if atoi(sys["capacity_cpu_millis"]) < in.cpuNeed || atoi(sys["capacity_memory_bytes"]) < in.memNeed || atoi(sys["capacity_disk_bytes"]) < in.diskNeed {
-		return ErrReply("ERR_SYSTEM_NOT_ELIGIBLE")
-	}
-	if (sys["cpu_millis"] != "" && atoi(sys["cpu_millis"]) < in.cpuNeed) ||
-		(sys["memory_bytes"] != "" && atoi(sys["memory_bytes"]) < in.memNeed) ||
-		(sys["disk_bytes"] != "" && atoi(sys["disk_bytes"]) < in.diskNeed) {
-		return ErrReply("ERR_SYSTEM_AT_CAPACITY")
-	}
-	return nil
-}
-
 func mirrorOffer(f *Server, keys, args []string) (any, *ReplyError) {
-	in, rerr := parseOfferInput(keys, args)
-	if rerr != nil {
-		return nil, rerr
+	in, code := attemptoffer.Parse(keys, args)
+	if code != "" {
+		return nil, ErrReply(code)
 	}
 	att := f.Hash(keys[2])
 	if _, exists := att["state"]; exists {
 		return replayExistingOffer(f, att, keys, in)
 	}
-	if pendingJob, exists := att["job"]; exists && pendingJob != in.jobID {
+	if pendingJob, exists := att["job"]; exists && pendingJob != in.JobID {
 		return nil, ErrReply("ERR_ATTEMPT_CONFLICT")
 	}
-	if in.leaseExp <= in.now {
+	if in.LeaseExp <= in.Now {
 		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	ctr := f.Hash(keys[0])
-	if rerr := checkOfferEligibility(f.DB[keys[1]], ctr, in); rerr != nil {
-		return nil, rerr
+	if code := attemptoffer.CheckEligibility(f.DB[keys[1]], ctr, in); code != "" {
+		return nil, ErrReply(code)
 	}
 	fence := atoi(ctr["seq"]) + 1
 	ctr["seq"] = strconv.FormatInt(fence, 10)
-	writeOfferedAttempt(att, in, fence)
-	f.ZSet(keys[3])[in.aid] = in.leaseExp
-	f.ZSet(keys[4])[in.aid] = in.leaseExp
-	reservedField := "reserved:" + in.sysID
+	attemptoffer.WriteAttempt(att, in, fence)
+	f.ZSet(keys[3])[in.AID] = in.LeaseExp
+	f.ZSet(keys[4])[in.AID] = in.LeaseExp
+	reservedField := "reserved:" + in.SysID
 	ctr[reservedField] = strconv.FormatInt(atoi(ctr[reservedField])+1, 10)
-	return []any{in.sysID, fence, in.leaseExp}, nil
-}
-
-func writeOfferedAttempt(att map[string]string, in offerInput, fence int64) {
-	att["state"] = "offered"
-	att["kind"] = in.kind
-	att["sys"] = in.sysID
-	att["job"] = in.jobID
-	att["budget_id"] = in.budgetID
-	att["isolation"] = in.isolation
-	att["estimated_units"] = strconv.FormatInt(in.estimated, 10)
-	att["revision"] = "0"
-	att["created_ms"] = strconv.FormatInt(in.now, 10)
-	att["updated_ms"] = strconv.FormatInt(in.now, 10)
-	att["fence"] = strconv.FormatInt(fence, 10)
-	att["lease_exp"] = strconv.FormatInt(in.leaseExp, 10)
-	att["accept_lease_exp"] = strconv.FormatInt(in.leaseExp, 10)
-	att["capacity_reserved"] = "1"
-	if in.policyRole != "" && in.policyDigest != "" {
-		att["policy_role"] = in.policyRole
-		att["policy_digest"] = in.policyDigest
-		att["policy_epoch"] = strconv.FormatInt(in.policyEpoch, 10)
-	}
+	return []any{in.SysID, fence, in.LeaseExp}, nil
 }
 
 func validClaimKeys(keys []string, sysID, aid string) bool {
