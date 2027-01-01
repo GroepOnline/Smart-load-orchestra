@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "83a7432cc331b44a8a85f6b9b577912f420eb545",
-  "base_tree_sha": "9ca67154a7773d2319a5ea79f943c9de14b6bf78",
-  "diff_digest_sha256": "1853105476929f67d31d55bd144b528593291aff40f29d1436a7c54bd69b738f",
+  "base_sha": "5f62effa005e585e8a7e91ad435b599896c8dbb3",
+  "base_tree_sha": "0b3f76dd0d026c320fdac4d40d2d337aa2aa3c83",
+  "diff_digest_sha256": "0bc257d85c79a2a6904bf40d6573d7a4b9efad32c1b8e8ba6c24750f43d6115b",
   "checks": [
     "verify-gate"
   ],
@@ -200,7 +200,7 @@
     {
       "path": "internal/nodeapi/attempt_mutation.go",
       "status": "M",
-      "sha256": "ea98664d5fe907e0abefba4dc5524127bbd72dc1885b0cc2b8401d7ff7336914"
+      "sha256": "293636e8746d1af6f2145d1e94980731afede2424bec255919efa475834fd92f"
     },
     {
       "path": "internal/nodeapi/ilb_execution_counters_test.go",
@@ -225,7 +225,7 @@
     {
       "path": "internal/nodeapi/service.go",
       "status": "M",
-      "sha256": "7f2dd902c2cc222de298335d25c3800367202835c98350072e61b19afc6d52b2"
+      "sha256": "59fdfd7129942d7fbd6f1ed835d006f2ea5722355eae02225dc71b9e065d8b06"
     },
     {
       "path": "internal/redisstore/dispatch_offer_test.go",
@@ -280,7 +280,7 @@
     {
       "path": "internal/redistest/mirrors_core_attempt.go",
       "status": "M",
-      "sha256": "556b4b04caf2def88ed6169999792029549d522f53062f899bebdfa805138af4"
+      "sha256": "6785596914c88cc11722328508f78cbc47071c0641dd3de035942f4819b0f35f"
     },
     {
       "path": "internal/workerlease/coordinator.go",
@@ -290,12 +290,12 @@
     {
       "path": "packages/orchestra-sdk/contract-lock.json",
       "status": "M",
-      "sha256": "333329d998c8d07a4c01f56062c18433d0f4e2cef1c6b6c4b6507dacba609837"
+      "sha256": "d1c6ba114e2f7ee5a1870c91f0c4abc00ab4db290f5ff82514769191b103b175"
     },
     {
       "path": "packages/orchestra-sdk/src/generated.ts",
       "status": "M",
-      "sha256": "91f5e479816f7ea05d03fe9009a9077ebb7d8ce7f40b40cfc5f96ef528b1b5e7"
+      "sha256": "277af03d933bffc0b14f3549d131939cea94b024b6d3dbd59bd4cb9e79f395bf"
     },
     {
       "path": "pkg/sdk/control/client.gen.go",
@@ -320,7 +320,7 @@
     {
       "path": "tools/check-file-budgets/baseline.json",
       "status": "M",
-      "sha256": "18e9cd23aea64be1f4a4279c4ebe9a0f2774b625426805bfeac22dd5d154ea3f"
+      "sha256": "065ea96c94ac8cd9f1053beaad3b83a7eaa71dcf94e18d6cf5032bfd04b21b71"
     }
   ],
   "proof_artifacts": [
