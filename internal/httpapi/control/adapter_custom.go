@@ -6,6 +6,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/control/onboarding"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
@@ -13,6 +14,8 @@ type customControlService interface {
 	GetAdapterType(ctx context.Context, idOrName string) (domain.AdapterType, int64, error)
 	ExportConfig(ctx context.Context) (controlsvc.ConfigBundle, error)
 	ImportConfig(ctx context.Context, opts controlsvc.MutateOptions, bundle controlsvc.ConfigBundle) (controlsvc.AcceptedResult, int64, error)
+	GetOnboardingStatus(ctx context.Context) (onboarding.Status, int64, error)
+	OnboardCIRepository(ctx context.Context, opts controlsvc.MutateOptions, req onboarding.CIRepositoryRequest) (onboarding.CIRepositoryResult, int64, error)
 	GetCapabilities(ctx context.Context) controlsvc.CapabilitiesInfo
 	GetIdentity(ctx context.Context, principal *auth.Principal) (controlsvc.IdentityInfo, error)
 	GetPlatformPolicy(ctx context.Context) (domain.PlatformPolicy, int64, error)
@@ -121,6 +124,44 @@ func (a *CustomTransport) ImportConfig(ctx context.Context, request ImportConfig
 		return nil, err
 	}
 	return ImportConfig202JSONResponse{Body: acceptedBody(result), Headers: ImportConfig202ResponseHeaders{ETag: revisionETag(rev)}}, nil
+}
+
+func (a *CustomTransport) GetOnboardingStatus(ctx context.Context, _ GetOnboardingStatusRequestObject) (GetOnboardingStatusResponseObject, error) {
+	status, rev, err := a.svc.GetOnboardingStatus(ctx)
+	if err != nil {
+		return nil, err
+	}
+	body, err := convertJSON[onboarding.Status, OnboardingStatus](status)
+	if err != nil {
+		return nil, err
+	}
+	return GetOnboardingStatus200JSONResponse{
+		Body:    body,
+		Headers: GetOnboardingStatus200ResponseHeaders{ETag: revisionETag(rev)},
+	}, nil
+}
+
+func (a *CustomTransport) OnboardCIRepository(ctx context.Context, request OnboardCIRepositoryRequestObject) (OnboardCIRepositoryResponseObject, error) {
+	if request.Body == nil {
+		return nil, transportBadRequest("onboard ci-repository body is required")
+	}
+	req, err := convertJSON[OnboardCIRepositoryRequest, onboarding.CIRepositoryRequest](OnboardCIRepositoryRequest(*request.Body))
+	if err != nil {
+		return nil, err
+	}
+	opts := conditionalMutationOptionsWithKey(ctx, request.Params.IdempotencyKey, request.Params.IfMatch, request.Params.DryRun)
+	result, rev, err := a.svc.OnboardCIRepository(ctx, opts, req)
+	if err != nil {
+		return nil, err
+	}
+	body, err := convertJSON[onboarding.CIRepositoryResult, OnboardCIRepositoryResult](result)
+	if err != nil {
+		return nil, err
+	}
+	return OnboardCIRepository201JSONResponse{
+		Body:    body,
+		Headers: OnboardCIRepository201ResponseHeaders{ETag: revisionETag(rev)},
+	}, nil
 }
 
 func (a *CustomTransport) GetCapabilities(ctx context.Context, _ GetCapabilitiesRequestObject) (GetCapabilitiesResponseObject, error) {

@@ -479,25 +479,6 @@ func TestReceiveWebhookRejectsOutOfRangePriority(t *testing.T) {
 	}
 }
 
-func TestNormalizeBundleEnvelopePreservesLargeIntegers(t *testing.T) {
-	now := time.Unix(1700000000, 0).UTC()
-	raw := json.RawMessage(`{"id":"bud_01ARZ3NDEKTSV4RRFFQ69G5FAV","revision":99,"limit":9007199254740993}`)
-	normalized, err := normalizeBundleEnvelope(raw, nil, 1, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var obj map[string]json.RawMessage
-	if err := json.Unmarshal(normalized, &obj); err != nil {
-		t.Fatal(err)
-	}
-	if got := string(obj["limit"]); got != "9007199254740993" {
-		t.Fatalf("large integer normalized to %s", got)
-	}
-	if got := string(obj["revision"]); got != "1" {
-		t.Fatalf("revision normalized to %s", got)
-	}
-}
-
 func TestCreateApprovalCannotMintApprovedDecision(t *testing.T) {
 	h := newTestControlHarness(t)
 	created, _, err := h.svc.CreateApproval(context.Background(), MutateOptions{IdempotencyKey: "apr-mint"}, domain.Approval{

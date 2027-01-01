@@ -9,6 +9,651 @@ import (
 	"strings"
 )
 
+// DeleteSchemaWithResponse Delete Schema
+//
+// Delete Schema.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /v1/control/schemas/{kind} (the `DeleteSchema` operationId).
+func (c *ClientWithResponses) DeleteSchemaWithResponse(ctx context.Context, kind string, params *DeleteSchemaParams, reqEditors ...RequestEditorFn) (*DeleteSchemaResponse, error) {
+	rsp, err := c.DeleteSchema(ctx, kind, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteSchemaResponse(rsp)
+}
+
+// GetSchemaWithResponse Get Schema
+//
+// Get Schema.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/control/schemas/{kind} (the `GetSchema` operationId).
+func (c *ClientWithResponses) GetSchemaWithResponse(ctx context.Context, kind string, reqEditors ...RequestEditorFn) (*GetSchemaResponse, error) {
+	rsp, err := c.GetSchema(ctx, kind, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetSchemaResponse(rsp)
+}
+
+// PutSchemaWithBodyWithResponse Put Schema
+//
+// Register a new schema with If-None-Match set to '*' (201), or replace a schema using its current revision in If-Match (200). Supply exactly one precondition header. Neither header returns 428; both headers return 400. A supplied precondition that is not met returns 412.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/control/schemas/{kind} (the `PutSchema` operationId).
+func (c *ClientWithResponses) PutSchemaWithBodyWithResponse(ctx context.Context, kind string, params *PutSchemaParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutSchemaResponse, error) {
+	rsp, err := c.PutSchemaWithBody(ctx, kind, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutSchemaResponse(rsp)
+}
+
+// PutSchemaWithResponse Put Schema
+//
+// Register a new schema with If-None-Match set to '*' (201), or replace a schema using its current revision in If-Match (200). Supply exactly one precondition header. Neither header returns 428; both headers return 400. A supplied precondition that is not met returns 412.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/control/schemas/{kind} (the `PutSchema` operationId).
+func (c *ClientWithResponses) PutSchemaWithResponse(ctx context.Context, kind string, params *PutSchemaParams, body PutSchemaJSONRequestBody, reqEditors ...RequestEditorFn) (*PutSchemaResponse, error) {
+	rsp, err := c.PutSchema(ctx, kind, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutSchemaResponse(rsp)
+}
+
+// ListSecretRefWithResponse List Secret Ref
+//
+// List Secret Ref.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/control/secret-refs (the `ListSecretRef` operationId).
+func (c *ClientWithResponses) ListSecretRefWithResponse(ctx context.Context, params *ListSecretRefParams, reqEditors ...RequestEditorFn) (*ListSecretRefResponse, error) {
+	rsp, err := c.ListSecretRef(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListSecretRefResponse(rsp)
+}
+
+// CreateSecretRefWithBodyWithResponse Create Secret Ref
+//
+// Create Secret Ref.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/secret-refs (the `CreateSecretRef` operationId).
+func (c *ClientWithResponses) CreateSecretRefWithBodyWithResponse(ctx context.Context, params *CreateSecretRefParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateSecretRefResponse, error) {
+	rsp, err := c.CreateSecretRefWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateSecretRefResponse(rsp)
+}
+
+// CreateSecretRefWithResponse Create Secret Ref
+//
+// Create Secret Ref.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/secret-refs (the `CreateSecretRef` operationId).
+func (c *ClientWithResponses) CreateSecretRefWithResponse(ctx context.Context, params *CreateSecretRefParams, body CreateSecretRefJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateSecretRefResponse, error) {
+	rsp, err := c.CreateSecretRef(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateSecretRefResponse(rsp)
+}
+
+// DeleteSecretRefWithResponse Delete Secret Ref
+//
+// Delete Secret Ref.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /v1/control/secret-refs/{id} (the `DeleteSecretRef` operationId).
+func (c *ClientWithResponses) DeleteSecretRefWithResponse(ctx context.Context, id string, params *DeleteSecretRefParams, reqEditors ...RequestEditorFn) (*DeleteSecretRefResponse, error) {
+	rsp, err := c.DeleteSecretRef(ctx, id, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteSecretRefResponse(rsp)
+}
+
+// GetSecretRefWithResponse Get Secret Ref
+//
+// Get Secret Ref.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/control/secret-refs/{id} (the `GetSecretRef` operationId).
+func (c *ClientWithResponses) GetSecretRefWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*GetSecretRefResponse, error) {
+	rsp, err := c.GetSecretRef(ctx, id, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetSecretRefResponse(rsp)
+}
+
+// PutSecretRefWithBodyWithResponse Put Secret Ref
+//
+// Put Secret Ref.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/control/secret-refs/{id} (the `PutSecretRef` operationId).
+func (c *ClientWithResponses) PutSecretRefWithBodyWithResponse(ctx context.Context, id string, params *PutSecretRefParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutSecretRefResponse, error) {
+	rsp, err := c.PutSecretRefWithBody(ctx, id, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutSecretRefResponse(rsp)
+}
+
+// PutSecretRefWithResponse Put Secret Ref
+//
+// Put Secret Ref.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/control/secret-refs/{id} (the `PutSecretRef` operationId).
+func (c *ClientWithResponses) PutSecretRefWithResponse(ctx context.Context, id string, params *PutSecretRefParams, body PutSecretRefJSONRequestBody, reqEditors ...RequestEditorFn) (*PutSecretRefResponse, error) {
+	rsp, err := c.PutSecretRef(ctx, id, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutSecretRefResponse(rsp)
+}
+
+// ListSourceWithResponse List Source
+//
+// List Source.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/control/sources (the `ListSource` operationId).
+func (c *ClientWithResponses) ListSourceWithResponse(ctx context.Context, params *ListSourceParams, reqEditors ...RequestEditorFn) (*ListSourceResponse, error) {
+	rsp, err := c.ListSource(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListSourceResponse(rsp)
+}
+
+// CreateSourceWithBodyWithResponse Create Source
+//
+// Create Source.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/sources (the `CreateSource` operationId).
+func (c *ClientWithResponses) CreateSourceWithBodyWithResponse(ctx context.Context, params *CreateSourceParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateSourceResponse, error) {
+	rsp, err := c.CreateSourceWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateSourceResponse(rsp)
+}
+
+// CreateSourceWithResponse Create Source
+//
+// Create Source.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/sources (the `CreateSource` operationId).
+func (c *ClientWithResponses) CreateSourceWithResponse(ctx context.Context, params *CreateSourceParams, body CreateSourceJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateSourceResponse, error) {
+	rsp, err := c.CreateSource(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateSourceResponse(rsp)
+}
+
+// DeleteSourceWithResponse Delete Source
+//
+// Delete Source.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /v1/control/sources/{id} (the `DeleteSource` operationId).
+func (c *ClientWithResponses) DeleteSourceWithResponse(ctx context.Context, id string, params *DeleteSourceParams, reqEditors ...RequestEditorFn) (*DeleteSourceResponse, error) {
+	rsp, err := c.DeleteSource(ctx, id, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteSourceResponse(rsp)
+}
+
+// GetSourceWithResponse Get Source
+//
+// Get Source.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/control/sources/{id} (the `GetSource` operationId).
+func (c *ClientWithResponses) GetSourceWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*GetSourceResponse, error) {
+	rsp, err := c.GetSource(ctx, id, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetSourceResponse(rsp)
+}
+
+// PutSourceWithBodyWithResponse Put Source
+//
+// Put Source.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/control/sources/{id} (the `PutSource` operationId).
+func (c *ClientWithResponses) PutSourceWithBodyWithResponse(ctx context.Context, id string, params *PutSourceParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutSourceResponse, error) {
+	rsp, err := c.PutSourceWithBody(ctx, id, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutSourceResponse(rsp)
+}
+
+// PutSourceWithResponse Put Source
+//
+// Put Source.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/control/sources/{id} (the `PutSource` operationId).
+func (c *ClientWithResponses) PutSourceWithResponse(ctx context.Context, id string, params *PutSourceParams, body PutSourceJSONRequestBody, reqEditors ...RequestEditorFn) (*PutSourceResponse, error) {
+	rsp, err := c.PutSource(ctx, id, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutSourceResponse(rsp)
+}
+
+// GetSyncProposalWithResponse Get Sync Proposal
+//
+// Get Sync Proposal.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/control/sync-proposals/{id} (the `GetSyncProposal` operationId).
+func (c *ClientWithResponses) GetSyncProposalWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*GetSyncProposalResponse, error) {
+	rsp, err := c.GetSyncProposal(ctx, id, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetSyncProposalResponse(rsp)
+}
+
+// ApproveSyncProposalWithResponse Approve Sync Proposal
+//
+// Approve Sync Proposal.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/sync-proposals/{id}/approve (the `ApproveSyncProposal` operationId).
+func (c *ClientWithResponses) ApproveSyncProposalWithResponse(ctx context.Context, id string, params *ApproveSyncProposalParams, reqEditors ...RequestEditorFn) (*ApproveSyncProposalResponse, error) {
+	rsp, err := c.ApproveSyncProposal(ctx, id, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseApproveSyncProposalResponse(rsp)
+}
+
+// RejectSyncProposalWithResponse Reject Sync Proposal
+//
+// Reject Sync Proposal.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/sync-proposals/{id}/reject (the `RejectSyncProposal` operationId).
+func (c *ClientWithResponses) RejectSyncProposalWithResponse(ctx context.Context, id string, params *RejectSyncProposalParams, reqEditors ...RequestEditorFn) (*RejectSyncProposalResponse, error) {
+	rsp, err := c.RejectSyncProposal(ctx, id, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRejectSyncProposalResponse(rsp)
+}
+
+// ListSystemWithResponse List System
+//
+// List System.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/control/systems (the `ListSystem` operationId).
+func (c *ClientWithResponses) ListSystemWithResponse(ctx context.Context, params *ListSystemParams, reqEditors ...RequestEditorFn) (*ListSystemResponse, error) {
+	rsp, err := c.ListSystem(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListSystemResponse(rsp)
+}
+
+// CreateSystemWithBodyWithResponse Create System
+//
+// Create System.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/systems (the `CreateSystem` operationId).
+func (c *ClientWithResponses) CreateSystemWithBodyWithResponse(ctx context.Context, params *CreateSystemParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateSystemResponse, error) {
+	rsp, err := c.CreateSystemWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateSystemResponse(rsp)
+}
+
+// CreateSystemWithResponse Create System
+//
+// Create System.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/systems (the `CreateSystem` operationId).
+func (c *ClientWithResponses) CreateSystemWithResponse(ctx context.Context, params *CreateSystemParams, body CreateSystemJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateSystemResponse, error) {
+	rsp, err := c.CreateSystem(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateSystemResponse(rsp)
+}
+
+// DeleteSystemWithResponse Delete System
+//
+// Delete System.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /v1/control/systems/{id} (the `DeleteSystem` operationId).
+func (c *ClientWithResponses) DeleteSystemWithResponse(ctx context.Context, id string, params *DeleteSystemParams, reqEditors ...RequestEditorFn) (*DeleteSystemResponse, error) {
+	rsp, err := c.DeleteSystem(ctx, id, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteSystemResponse(rsp)
+}
+
+// GetSystemWithResponse Get System
+//
+// Get System.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/control/systems/{id} (the `GetSystem` operationId).
+func (c *ClientWithResponses) GetSystemWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*GetSystemResponse, error) {
+	rsp, err := c.GetSystem(ctx, id, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetSystemResponse(rsp)
+}
+
+// PutSystemWithBodyWithResponse Put System
+//
+// Put System.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/control/systems/{id} (the `PutSystem` operationId).
+func (c *ClientWithResponses) PutSystemWithBodyWithResponse(ctx context.Context, id string, params *PutSystemParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutSystemResponse, error) {
+	rsp, err := c.PutSystemWithBody(ctx, id, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutSystemResponse(rsp)
+}
+
+// PutSystemWithResponse Put System
+//
+// Put System.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/control/systems/{id} (the `PutSystem` operationId).
+func (c *ClientWithResponses) PutSystemWithResponse(ctx context.Context, id string, params *PutSystemParams, body PutSystemJSONRequestBody, reqEditors ...RequestEditorFn) (*PutSystemResponse, error) {
+	rsp, err := c.PutSystem(ctx, id, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutSystemResponse(rsp)
+}
+
+// ApproveSystemWithResponse Approve System
+//
+// Approve a pending System as online capacity, bound to the exact reviewed revision.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/systems/{id}/approve (the `ApproveSystem` operationId).
+func (c *ClientWithResponses) ApproveSystemWithResponse(ctx context.Context, id string, params *ApproveSystemParams, reqEditors ...RequestEditorFn) (*ApproveSystemResponse, error) {
+	rsp, err := c.ApproveSystem(ctx, id, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseApproveSystemResponse(rsp)
+}
+
+// DrainSystemWithBodyWithResponse Drain System
+//
+// Drain System.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/systems/{id}/drain (the `DrainSystem` operationId).
+func (c *ClientWithResponses) DrainSystemWithBodyWithResponse(ctx context.Context, id string, params *DrainSystemParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DrainSystemResponse, error) {
+	rsp, err := c.DrainSystemWithBody(ctx, id, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDrainSystemResponse(rsp)
+}
+
+// DrainSystemWithResponse Drain System
+//
+// Drain System.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/systems/{id}/drain (the `DrainSystem` operationId).
+func (c *ClientWithResponses) DrainSystemWithResponse(ctx context.Context, id string, params *DrainSystemParams, body DrainSystemJSONRequestBody, reqEditors ...RequestEditorFn) (*DrainSystemResponse, error) {
+	rsp, err := c.DrainSystem(ctx, id, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDrainSystemResponse(rsp)
+}
+
+// PauseSystemWithBodyWithResponse Pause System
+//
+// Pause System.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/systems/{id}/pause (the `PauseSystem` operationId).
+func (c *ClientWithResponses) PauseSystemWithBodyWithResponse(ctx context.Context, id string, params *PauseSystemParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PauseSystemResponse, error) {
+	rsp, err := c.PauseSystemWithBody(ctx, id, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePauseSystemResponse(rsp)
+}
+
+// PauseSystemWithResponse Pause System
+//
+// Pause System.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/systems/{id}/pause (the `PauseSystem` operationId).
+func (c *ClientWithResponses) PauseSystemWithResponse(ctx context.Context, id string, params *PauseSystemParams, body PauseSystemJSONRequestBody, reqEditors ...RequestEditorFn) (*PauseSystemResponse, error) {
+	rsp, err := c.PauseSystem(ctx, id, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePauseSystemResponse(rsp)
+}
+
+// GetSystemPricingWithResponse Get System Pricing
+//
+// Get System Pricing.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/control/systems/{id}/pricing (the `GetSystemPricing` operationId).
+func (c *ClientWithResponses) GetSystemPricingWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*GetSystemPricingResponse, error) {
+	rsp, err := c.GetSystemPricing(ctx, id, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetSystemPricingResponse(rsp)
+}
+
+// RejectSystemWithResponse Reject System
+//
+// Reject a pending System as capacity, bound to the exact reviewed revision.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/systems/{id}/reject (the `RejectSystem` operationId).
+func (c *ClientWithResponses) RejectSystemWithResponse(ctx context.Context, id string, params *RejectSystemParams, reqEditors ...RequestEditorFn) (*RejectSystemResponse, error) {
+	rsp, err := c.RejectSystem(ctx, id, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRejectSystemResponse(rsp)
+}
+
+// ResumeSystemWithResponse Resume System
+//
+// Resume System.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/systems/{id}/resume (the `ResumeSystem` operationId).
+func (c *ClientWithResponses) ResumeSystemWithResponse(ctx context.Context, id string, params *ResumeSystemParams, reqEditors ...RequestEditorFn) (*ResumeSystemResponse, error) {
+	rsp, err := c.ResumeSystem(ctx, id, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseResumeSystemResponse(rsp)
+}
+
+// TestSystemWithResponse Test System
+//
+// Test System.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/systems/{id}/test (the `TestSystem` operationId).
+func (c *ClientWithResponses) TestSystemWithResponse(ctx context.Context, id string, params *TestSystemParams, reqEditors ...RequestEditorFn) (*TestSystemResponse, error) {
+	rsp, err := c.TestSystem(ctx, id, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseTestSystemResponse(rsp)
+}
+
+// ReceiveWebhookWithBodyWithResponse Receive Webhook
+//
+// Receive Webhook.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/webhooks/in/{sourceId} (the `ReceiveWebhook` operationId).
+func (c *ClientWithResponses) ReceiveWebhookWithBodyWithResponse(ctx context.Context, sourceId string, params *ReceiveWebhookParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ReceiveWebhookResponse, error) {
+	rsp, err := c.ReceiveWebhookWithBody(ctx, sourceId, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseReceiveWebhookResponse(rsp)
+}
+
+// ReceiveWebhookWithResponse Receive Webhook
+//
+// Receive Webhook.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/webhooks/in/{sourceId} (the `ReceiveWebhook` operationId).
+func (c *ClientWithResponses) ReceiveWebhookWithResponse(ctx context.Context, sourceId string, params *ReceiveWebhookParams, body ReceiveWebhookJSONRequestBody, reqEditors ...RequestEditorFn) (*ReceiveWebhookResponse, error) {
+	rsp, err := c.ReceiveWebhook(ctx, sourceId, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseReceiveWebhookResponse(rsp)
+}
+
+// ListWebhookDestinationWithResponse List Webhook Destination
+//
+// List Webhook Destination.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/control/webhooks/out (the `ListWebhookDestination` operationId).
+func (c *ClientWithResponses) ListWebhookDestinationWithResponse(ctx context.Context, params *ListWebhookDestinationParams, reqEditors ...RequestEditorFn) (*ListWebhookDestinationResponse, error) {
+	rsp, err := c.ListWebhookDestination(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListWebhookDestinationResponse(rsp)
+}
+
+// CreateWebhookDestinationWithBodyWithResponse Create Webhook Destination
+//
+// Create Webhook Destination.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/webhooks/out (the `CreateWebhookDestination` operationId).
+func (c *ClientWithResponses) CreateWebhookDestinationWithBodyWithResponse(ctx context.Context, params *CreateWebhookDestinationParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateWebhookDestinationResponse, error) {
+	rsp, err := c.CreateWebhookDestinationWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateWebhookDestinationResponse(rsp)
+}
+
+// CreateWebhookDestinationWithResponse Create Webhook Destination
+//
+// Create Webhook Destination.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/webhooks/out (the `CreateWebhookDestination` operationId).
+func (c *ClientWithResponses) CreateWebhookDestinationWithResponse(ctx context.Context, params *CreateWebhookDestinationParams, body CreateWebhookDestinationJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateWebhookDestinationResponse, error) {
+	rsp, err := c.CreateWebhookDestination(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateWebhookDestinationResponse(rsp)
+}
+
+// DeleteWebhookDestinationWithResponse Delete Webhook Destination
+//
+// Delete Webhook Destination.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /v1/control/webhooks/out/{id} (the `DeleteWebhookDestination` operationId).
+func (c *ClientWithResponses) DeleteWebhookDestinationWithResponse(ctx context.Context, id string, params *DeleteWebhookDestinationParams, reqEditors ...RequestEditorFn) (*DeleteWebhookDestinationResponse, error) {
+	rsp, err := c.DeleteWebhookDestination(ctx, id, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteWebhookDestinationResponse(rsp)
+}
+
 // GetWebhookDestinationWithResponse Get Webhook Destination
 //
 // Get Webhook Destination.
@@ -3963,6 +4608,189 @@ func ParseGetCapabilitiesResponse(rsp *http.Response) (*GetCapabilitiesResponse,
 		}
 		response.ApplicationproblemJSONDefault = &dest
 
+	}
+
+	return response, nil
+}
+
+// ParseOnboardCIRepositoryResponse parses an HTTP response from a OnboardCIRepositoryWithResponse call
+func ParseOnboardCIRepositoryResponse(rsp *http.Response) (*OnboardCIRepositoryResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &OnboardCIRepositoryResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest OnboardCIRepositoryResult
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 412:
+		var dest PreconditionFailed
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON412 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest Unprocessable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 428:
+		var dest PreconditionRequired
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON428 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest IntrospectionUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest UnexpectedError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 201:
+		var headers OnboardCIRepositoryResponse201Headers
+		if values := rsp.Header.Values("ETag"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "ETag", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.ETag = &value
+		}
+		response.Headers201 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseGetOnboardingStatusResponse parses an HTTP response from a GetOnboardingStatusWithResponse call
+func ParseGetOnboardingStatusResponse(rsp *http.Response) (*GetOnboardingStatusResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetOnboardingStatusResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest OnboardingStatus
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest UnexpectedError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 200:
+		var headers GetOnboardingStatusResponse200Headers
+		if values := rsp.Header.Values("ETag"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "ETag", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.ETag = &value
+		}
+		response.Headers200 = &headers
 	}
 
 	return response, nil

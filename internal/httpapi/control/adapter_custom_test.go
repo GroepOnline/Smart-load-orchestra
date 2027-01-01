@@ -7,6 +7,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/control/onboarding"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
@@ -30,6 +31,39 @@ func (s *customStubService) ExportConfig(context.Context) (controlsvc.ConfigBund
 func (s *customStubService) ImportConfig(_ context.Context, opts controlsvc.MutateOptions, _ controlsvc.ConfigBundle) (controlsvc.AcceptedResult, int64, error) {
 	s.lastOpts = opts
 	return controlsvc.AcceptedResult{ID: "config-import", State: "accepted"}, 2, nil
+}
+func (s *customStubService) GetOnboardingStatus(context.Context) (onboarding.Status, int64, error) {
+	return onboarding.Status{
+		Bootstrapped:     true,
+		ConfigRevision:   1,
+		ETag:             `"rev-1"`,
+		DispatchMode:     "shadow",
+		DefaultPoolID:    "polp_01KE5Q86002G7PT7N53C4F5A0S",
+		DefaultProfileID: "prf_01KE5Q8600YP1F1M7WM20HANKA",
+		Pools:            []onboarding.PoolSummary{{ID: "polp_01KE5Q86002G7PT7N53C4F5A0S", Name: "oci_arc_generic"}},
+		Profiles:         []onboarding.ProfileSummary{{ID: "prf_01KE5Q8600YP1F1M7WM20HANKA", TimeoutSec: 3600, CachePolicy: "none"}},
+		ReadinessHints:   []string{"ready"},
+	}, 1, nil
+}
+func (s *customStubService) OnboardCIRepository(_ context.Context, opts controlsvc.MutateOptions, req onboarding.CIRepositoryRequest) (onboarding.CIRepositoryResult, int64, error) {
+	s.lastOpts = opts
+	return onboarding.CIRepositoryResult{
+		Repository:     req.Repository,
+		TenantID:       "acme",
+		Labels:         req.Labels,
+		SourceID:       "src_01KE5Q86002G7PT7N53C4F5A0S",
+		SecretRefID:    "sec_01KE5Q86002G7PT7N53C4F5A0S",
+		RuleID:         "rul_01KE5Q86002G7PT7N53C4F5A0S",
+		PoolID:         "polp_01KE5Q86002G7PT7N53C4F5A0S",
+		PoolName:       "oci_arc_generic",
+		ProfileID:      "prf_01KE5Q8600YP1F1M7WM20HANKA",
+		TrustTier:      "standard",
+		DispatchMode:   "shadow",
+		CanaryPercent:  0,
+		ConfigRevision: 2,
+		ETag:           `"rev-2"`,
+		DryRun:         opts.DryRun,
+	}, 2, nil
 }
 func (s *customStubService) GetCapabilities(context.Context) controlsvc.CapabilitiesInfo {
 	return controlsvc.CapabilitiesInfo{SchemaCount: 20, Planes: []string{"control"}}

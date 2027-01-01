@@ -93,7 +93,7 @@ func isWebhookPreviewPath(path string) bool {
 
 func matchSingleJSONBodyRoute(method, path string) (matched, optionalBody bool) {
 	if method == http.MethodPost {
-		if path == "/v1/control/jobs" || path == "/v1/control/jobs/batch" || path == "/v1/control/event-triggers/evaluate" {
+		if path == "/v1/control/jobs" || path == "/v1/control/jobs/batch" || path == "/v1/control/event-triggers/evaluate" || path == "/v1/control/onboarding/ci-repository" {
 			return true, false
 		}
 		if isJobRetryPath(path) || isSystemActionPath(path) || isWebhookPreviewPath(path) {

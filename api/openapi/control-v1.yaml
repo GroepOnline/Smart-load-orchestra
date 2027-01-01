@@ -6467,6 +6467,105 @@ paths:
           $ref: '#/components/responses/IntrospectionUnavailable'
         default:
           $ref: '#/components/responses/UnexpectedError'
+  /v1/control/onboarding/status:
+    get:
+      operationId: GetOnboardingStatus
+      summary: Get Onboarding Status
+      description: Return active ConfigRevision ETag, bootstrapped pool and execution profile IDs, registered source count, and operator readiness hints.
+      tags:
+        - control
+      responses:
+        '200':
+          description: Current cluster onboarding status and resolved defaults.
+          headers:
+            ETag:
+              description: Active ConfigRevision strong ETag.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OnboardingStatus'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/onboarding/ci-repository:
+    post:
+      operationId: OnboardCIRepository
+      summary: Onboard CI Repository
+      description: Atomically register a GitHub CI repository source, secret reference (when omitted), and routing rule bound to the target pool and execution profile with If-Match and Idempotency-Key enforcement.
+      tags:
+        - control
+      parameters:
+        - name: dry_run
+          in: query
+          description: Validate without persisting onboarding entities.
+          required: false
+          schema:
+            type: boolean
+        - name: If-Match
+          in: header
+          description: Strong ConfigRevision ETag precondition.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+        - name: Idempotency-Key
+          in: header
+          description: Client-supplied idempotency key for atomic repository onboarding.
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
+      requestBody:
+        description: Repository metadata, runner labels, and target pool/profile bindings for CI onboarding.
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OnboardCIRepositoryRequest'
+      responses:
+        '201':
+          description: Repository onboarding entities validated or persisted atomically.
+          headers:
+            ETag:
+              description: Updated ConfigRevision strong ETag.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OnboardCIRepositoryResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
 components:
   securitySchemes:
     BearerJWT:
@@ -12161,6 +12260,226 @@ components:
           type: integer
           format: int64
           minimum: 0
+      additionalProperties: false
+    OnboardingPoolSummary:
+      type: object
+      description: Compact summary of a configured execution pool available for onboarding.
+      properties:
+        id:
+          type: string
+          pattern: ^polp_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        name:
+          type: string
+          minLength: 1
+      required:
+        - id
+        - name
+      additionalProperties: false
+    OnboardingProfileSummary:
+      type: object
+      description: Compact summary of a configured execution profile available for onboarding.
+      properties:
+        id:
+          type: string
+          pattern: ^prf_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        timeout_sec:
+          type: integer
+          format: int64
+          minimum: 1
+        cache_policy:
+          type: string
+          minLength: 1
+      required:
+        - id
+        - timeout_sec
+        - cache_policy
+      additionalProperties: false
+    OnboardingStatus:
+      type: object
+      description: Cluster onboarding readiness status, active ConfigRevision ETag, and resolved bootstrap defaults.
+      properties:
+        bootstrapped:
+          type: boolean
+        config_revision:
+          type: integer
+          format: int64
+          minimum: 0
+        etag:
+          type: string
+          pattern: ^"rev-[0-9]+"$
+        dispatch_mode:
+          type: string
+          enum:
+            - shadow
+            - canary
+            - live
+        default_pool_id:
+          type: string
+        default_profile_id:
+          type: string
+        default_source_id:
+          type: string
+        pools:
+          type: array
+          items:
+            $ref: '#/components/schemas/OnboardingPoolSummary'
+        profiles:
+          type: array
+          items:
+            $ref: '#/components/schemas/OnboardingProfileSummary'
+        source_count:
+          type: integer
+          format: int64
+          minimum: 0
+        system_count:
+          type: integer
+          format: int64
+          minimum: 0
+        online_system_count:
+          type: integer
+          format: int64
+          minimum: 0
+        rule_count:
+          type: integer
+          format: int64
+          minimum: 0
+        readiness_hints:
+          type: array
+          items:
+            type: string
+      required:
+        - bootstrapped
+        - config_revision
+        - etag
+        - dispatch_mode
+        - pools
+        - profiles
+        - source_count
+        - system_count
+        - online_system_count
+        - rule_count
+        - readiness_hints
+      additionalProperties: false
+    OnboardCIRepositoryRequest:
+      type: object
+      description: Request payload for atomic GitHub CI repository onboarding.
+      properties:
+        repository:
+          type: string
+          minLength: 3
+          pattern: ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$
+        labels:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            minLength: 1
+        tenant_id:
+          type: string
+          minLength: 1
+        pool:
+          type: string
+          minLength: 1
+        profile:
+          type: string
+          minLength: 1
+        trust_tier:
+          type: string
+          minLength: 1
+        secret_ref_id:
+          type: string
+          pattern: ^sec_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        webhook_secret_uri:
+          type: string
+          minLength: 1
+        dispatch_mode:
+          type: string
+          enum:
+            - shadow
+            - canary
+            - live
+        canary_percent:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 100
+      required:
+        - repository
+        - labels
+      additionalProperties: false
+    OnboardCIRepositoryResult:
+      type: object
+      description: Result of atomic GitHub CI repository onboarding including generated entity IDs and updated ConfigRevision ETag.
+      properties:
+        repository:
+          type: string
+          minLength: 3
+        tenant_id:
+          type: string
+          minLength: 1
+        labels:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            minLength: 1
+        source_id:
+          type: string
+          pattern: ^src_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        secret_ref_id:
+          type: string
+          pattern: ^sec_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        rule_id:
+          type: string
+          pattern: ^rul_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        pool_id:
+          type: string
+          pattern: ^polp_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        pool_name:
+          type: string
+          minLength: 1
+        profile_id:
+          type: string
+          pattern: ^prf_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        trust_tier:
+          type: string
+          minLength: 1
+        dispatch_mode:
+          type: string
+          enum:
+            - shadow
+            - canary
+            - live
+        canary_percent:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 100
+        config_revision:
+          type: integer
+          format: int64
+          minimum: 1
+        etag:
+          type: string
+          pattern: ^"rev-[0-9]+"$
+        dry_run:
+          type: boolean
+      required:
+        - repository
+        - tenant_id
+        - labels
+        - source_id
+        - secret_ref_id
+        - rule_id
+        - pool_id
+        - pool_name
+        - profile_id
+        - trust_tier
+        - dispatch_mode
+        - canary_percent
+        - config_revision
+        - etag
+        - dry_run
       additionalProperties: false
   responses:
     BadRequest:
