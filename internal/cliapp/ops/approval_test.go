@@ -1,4 +1,4 @@
-package cliapp
+package ops
 
 import (
 	"encoding/json"

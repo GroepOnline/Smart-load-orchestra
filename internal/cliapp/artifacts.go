@@ -127,8 +127,8 @@ func parseArtifactsListRequest(args []string, stderr io.Writer) (artifactsListRe
 		return zero, err
 	}
 	return artifactsListRequest{
-		endpoint:        ep.baseURL,
-		controlFallback: ep.controlFallback,
+		endpoint:        ep.BaseURL,
+		controlFallback: ep.ControlFallback,
 		attemptID:       attID,
 		jobID:           jobID,
 		cursor:          strings.TrimSpace(*cursor),
@@ -242,8 +242,8 @@ func parseArtifactsDownloadRequest(args []string, stderr io.Writer) (artifactsDo
 		return zero, err
 	}
 	return artifactsDownloadRequest{
-		endpoint:        ep.baseURL,
-		controlFallback: ep.controlFallback,
+		endpoint:        ep.BaseURL,
+		controlFallback: ep.ControlFallback,
 		attemptID:       attID,
 		jobID:           jobID,
 		artifactPath:    *artifactPath,

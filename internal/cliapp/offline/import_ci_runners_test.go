@@ -1,4 +1,4 @@
-package cliapp
+package offline
 
 import (
 	"encoding/json"
@@ -13,9 +13,9 @@ import (
 // as command inputs adds no unpublished data to this candidate.
 
 const (
-	testRouting = "../../internal/bootstrap/testdata/workflow-routing.json"
-	testPolicy  = "../../internal/bootstrap/testdata/dynamic-ci-capacity-policy.json"
-	testMapping = "../../internal/bootstrap/testdata/bootstrap-mapping.json"
+	testRouting = "../../../internal/bootstrap/testdata/workflow-routing.json"
+	testPolicy  = "../../../internal/bootstrap/testdata/dynamic-ci-capacity-policy.json"
+	testMapping = "../../../internal/bootstrap/testdata/bootstrap-mapping.json"
 	testAt      = "2026-01-05T00:00:00Z"
 )
 

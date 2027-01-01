@@ -117,8 +117,8 @@ func parseLogsRequest(args []string, stderr io.Writer) (logsRequest, error) {
 		interval = minLogPollInterval
 	}
 	return logsRequest{
-		endpoint:        ep.baseURL,
-		controlFallback: ep.controlFallback,
+		endpoint:        ep.BaseURL,
+		controlFallback: ep.ControlFallback,
 		attemptID:       attID,
 		jobID:           jobID,
 		cursor:          parsedCursor,
@@ -178,7 +178,7 @@ func followAttemptLogs(ctx context.Context, req logsRequest, stdout io.Writer) e
 		},
 		IsTransient: isTransientFollowError,
 		WrapReadError: func(path string, err error) error {
-			return &transportError{msg: fmt.Sprintf("read %s stream: %v", path, err), cause: sanitizedTransportCause(err)}
+			return &transportError{Msg: fmt.Sprintf("read %s stream: %v", path, err), Cause: sanitizedTransportCause(err)}
 		},
 		Backoff: followBackoff,
 		Sleep:   sleepWithContext,
@@ -284,7 +284,7 @@ func isTransientFollowError(err error) bool {
 		return false
 	}
 	if statusErr, ok := errors.AsType[*httpStatusError](err); ok {
-		return isRetryableHTTPStatus(statusErr.statusCode)
+		return isRetryableHTTPStatus(statusErr.StatusCode)
 	}
 	var transErr *transportError
 	return errors.As(err, &transErr)
@@ -360,22 +360,6 @@ func isAttemptTerminal(ctx context.Context, endpoint string, controlFallback boo
 	default:
 		return false, nil
 	}
-}
-
-func getJSONBody(ctx context.Context, endpoint, path string) ([]byte, error) {
-	res, err := apiDo(ctx, http.MethodGet, endpoint+path, nil, nil, false)
-	if err != nil {
-		return nil, err
-	}
-	body, err := readBody(res)
-	_ = res.Body.Close()
-	if err != nil {
-		return nil, err
-	}
-	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
-		return nil, responseError(http.MethodGet, path, res, body)
-	}
-	return body, nil
 }
 
 func sleepWithContext(ctx context.Context, d time.Duration) bool {

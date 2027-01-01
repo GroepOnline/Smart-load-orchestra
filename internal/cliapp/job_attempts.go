@@ -118,7 +118,7 @@ func jobAttemptsCmd(ctx context.Context, args []string, stdout, stderr io.Writer
 	if err != nil {
 		return err
 	}
-	return telemetryGetPath(ctx, ep.baseURL, ep.controlFallback, jobAttemptsPath(jobID, strings.TrimSpace(*cursor)), stdout)
+	return telemetryGetPath(ctx, ep.BaseURL, ep.ControlFallback, jobAttemptsPath(jobID, strings.TrimSpace(*cursor)), stdout)
 }
 
 func parseAttemptOrJobTarget(fs *pflag.FlagSet, jobFlag, commandName, argLabel string) (string, string, error) {

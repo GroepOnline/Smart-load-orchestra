@@ -1,4 +1,4 @@
-package cliapp
+package ops
 
 import (
 	"context"
@@ -275,17 +275,6 @@ func resolveEnrollmentApprovalProof(ctx context.Context, opts enrollmentApproveO
 		return etag, opts.systemRevision, nil
 	}
 	return runEnrollmentPreflight(ctx, opts, stdin, stderr)
-}
-
-func getJSON(ctx context.Context, endpoint, path string, dst any) error {
-	body, err := apiDoRead(ctx, http.MethodGet, endpoint+path, path, nil, nil, false)
-	if err != nil {
-		return err
-	}
-	if err := json.Unmarshal(body, dst); err != nil {
-		return fmt.Errorf("decode %s response: %w", path, err)
-	}
-	return nil
 }
 
 func postEnrollmentMutation(ctx context.Context, endpoint, path string, payload []byte, etag, key string, generated bool, stdout io.Writer) error {

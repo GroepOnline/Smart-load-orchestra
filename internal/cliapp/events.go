@@ -115,8 +115,8 @@ func parseEventsRequest(args []string, stderr io.Writer) (eventsRequest, error) 
 		return zero, err
 	}
 	return eventsRequest{
-		endpoint:        ep.baseURL,
-		controlFallback: ep.controlFallback,
+		endpoint:        ep.BaseURL,
+		controlFallback: ep.ControlFallback,
 		cursor:          strings.TrimSpace(*cursor),
 		eventType:       strings.TrimSpace(*eventType),
 		jobID:           strings.TrimSpace(*jobID),
@@ -318,8 +318,8 @@ func followEvents(ctx context.Context, req eventsRequest, stdout, stderr io.Writ
 		IsTransient: isTransientFollowError,
 		WrapReadError: func(_ string, err error) error {
 			return &transportError{
-				msg:   fmt.Sprintf("read event stream: %s", redactCredential(err.Error())),
-				cause: sanitizedTransportCause(err),
+				Msg:   fmt.Sprintf("read event stream: %s", redactCredential(err.Error())),
+				Cause: sanitizedTransportCause(err),
 			}
 		},
 		Backoff: followBackoff,

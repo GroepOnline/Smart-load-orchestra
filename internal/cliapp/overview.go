@@ -67,8 +67,8 @@ func parseOverviewRequest(args []string, stderr io.Writer) (overviewRequest, err
 		return zero, err
 	}
 	return overviewRequest{
-		endpoint:        ep.baseURL,
-		controlFallback: ep.controlFallback,
+		endpoint:        ep.BaseURL,
+		controlFallback: ep.ControlFallback,
 		asJSON:          *asJSON,
 	}, nil
 }

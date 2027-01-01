@@ -33,10 +33,10 @@ func adaptEventRequestLimit(err error, requested int) (int, bool) {
 		return 0, false
 	}
 	var statusErr *httpStatusError
-	if !errors.As(err, &statusErr) || statusErr.statusCode != http.StatusBadRequest {
+	if !errors.As(err, &statusErr) || statusErr.StatusCode != http.StatusBadRequest {
 		return 0, false
 	}
-	if serverMax := parseServerMaxPageLimit(statusErr.msg); serverMax >= 1 && serverMax < requested {
+	if serverMax := parseServerMaxPageLimit(statusErr.Msg); serverMax >= 1 && serverMax < requested {
 		return serverMax, true
 	}
 	return 0, true

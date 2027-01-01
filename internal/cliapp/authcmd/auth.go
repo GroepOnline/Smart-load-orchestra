@@ -1,4 +1,4 @@
-package cliapp
+package authcmd
 
 import (
 	"context"

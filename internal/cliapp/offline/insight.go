@@ -1,4 +1,4 @@
-package cliapp
+package offline
 
 import (
 	"context"
@@ -54,7 +54,7 @@ type insightOptions struct {
 	conn                insight.ConnectorOverrides
 }
 
-func parseInsightFlags(args []string, stderr io.Writer) (insightOptions, error) {
+func parseInsightFlags(args []string, cliVersion func() string, stderr io.Writer) (insightOptions, error) {
 	flags := flag.NewFlagSet("chef-cli insight", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	var opts insightOptions
@@ -95,8 +95,8 @@ func parseInsightFlags(args []string, stderr io.Writer) (insightOptions, error) 
 	return opts, nil
 }
 
-func insightCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
-	opts, err := parseInsightFlags(args, stderr)
+func runInsightCmd(ctx context.Context, cliVersion func() string, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	opts, err := parseInsightFlags(args, cliVersion, stderr)
 	if err != nil {
 		return err
 	}

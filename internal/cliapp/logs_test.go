@@ -697,7 +697,7 @@ func TestIsTransientFollowErrorUnifiedHTTPStatus(t *testing.T) {
 		http.StatusServiceUnavailable,
 		http.StatusGatewayTimeout,
 	} {
-		if !isTransientFollowError(&httpStatusError{statusCode: status, msg: http.StatusText(status)}) {
+		if !isTransientFollowError(&httpStatusError{StatusCode: status, Msg: http.StatusText(status)}) {
 			t.Errorf("isTransientFollowError(%d) = false; want true", status)
 		}
 	}
@@ -709,7 +709,7 @@ func TestIsTransientFollowErrorUnifiedHTTPStatus(t *testing.T) {
 		http.StatusNotImplemented,
 		http.StatusHTTPVersionNotSupported,
 	} {
-		if isTransientFollowError(&httpStatusError{statusCode: status, msg: http.StatusText(status)}) {
+		if isTransientFollowError(&httpStatusError{StatusCode: status, Msg: http.StatusText(status)}) {
 			t.Errorf("isTransientFollowError(%d) = true; want false", status)
 		}
 	}

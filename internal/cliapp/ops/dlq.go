@@ -1,4 +1,4 @@
-package cliapp
+package ops
 
 import (
 	"context"
@@ -157,8 +157,8 @@ func parseDLQListRequest(args []string, stderr io.Writer) (dlqListRequest, error
 		return zero, err
 	}
 	return dlqListRequest{
-		endpoint:        ep.baseURL,
-		controlFallback: ep.controlFallback,
+		endpoint:        ep.BaseURL,
+		controlFallback: ep.ControlFallback,
 		subID:           subID,
 		cursor:          strings.TrimSpace(*cursor),
 		limit:           *limit,
@@ -274,8 +274,8 @@ func parseDLQReplayRequest(args []string, stderr io.Writer) (dlqReplayRequest, e
 	if err != nil {
 		return zero, err
 	}
-	req.endpoint = ep.baseURL
-	req.controlFallback = ep.controlFallback
+	req.endpoint = ep.BaseURL
+	req.controlFallback = ep.ControlFallback
 	return req, nil
 }
 
@@ -446,12 +446,4 @@ func executeDLQBatchReplay(ctx context.Context, req dlqReplayRequest, entries []
 		return err
 	}
 	return runErr
-}
-
-func writeJSONLine(w io.Writer, v any) error {
-	raw, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-	return writeBody(w, raw)
 }

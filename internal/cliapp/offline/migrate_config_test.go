@@ -1,4 +1,4 @@
-package cliapp
+package offline
 
 import (
 	"encoding/json"
@@ -11,9 +11,9 @@ import (
 )
 
 const (
-	migrateBootstrapPolicy = "../../configs/bootstrap/platform-policy.json"
-	migratePolicySchema    = "../../schemas/platform-policy.schema.json"
-	migrateJobSchema       = "../../schemas/job.schema.json"
+	migrateBootstrapPolicy = "../../../configs/bootstrap/platform-policy.json"
+	migratePolicySchema    = "../../../schemas/platform-policy.schema.json"
+	migrateJobSchema       = "../../../schemas/job.schema.json"
 )
 
 func bootstrapPolicy(t *testing.T) string {

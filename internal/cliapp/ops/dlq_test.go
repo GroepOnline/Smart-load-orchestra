@@ -1,4 +1,4 @@
-package cliapp
+package ops
 
 import (
 	"bytes"
@@ -585,7 +585,7 @@ func TestDLQReplayDeliveryDeadlineDoesNotCancelBatch(t *testing.T) {
 		replayFn: func(_ context.Context, _, _, eventID, idemKey string, generatedKey bool) (int, []byte, error) {
 			attempted = append(attempted, eventID)
 			if eventID == "evt_2" {
-				err := &transportError{msg: "POST request failed: client timeout", cause: context.DeadlineExceeded}
+				err := &transportError{Msg: "POST request failed: client timeout", Cause: context.DeadlineExceeded}
 				return 0, nil, withReplayHint(err, eventID, idemKey, generatedKey)
 			}
 			return http.StatusAccepted, []byte(`{"state":"accepted"}`), nil
@@ -662,7 +662,7 @@ func TestDLQReplayPermanent4xxRacingWithCancelAndListCursorCycle(t *testing.T) {
 			stderr: &stderr,
 			replayFn: func(_ context.Context, _, _, _, _ string, _ bool) (int, []byte, error) {
 				cancel()
-				return http.StatusUnprocessableEntity, nil, &httpStatusError{statusCode: http.StatusUnprocessableEntity, msg: "422 Unprocessable Entity"}
+				return http.StatusUnprocessableEntity, nil, &httpStatusError{StatusCode: http.StatusUnprocessableEntity, Msg: "422 Unprocessable Entity"}
 			},
 		}
 		report, err := ctrl.run(ctx, entries)

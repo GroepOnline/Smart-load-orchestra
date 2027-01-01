@@ -14,8 +14,21 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/cli/cluster"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/cliapp/authcmd"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/mcpadapter"
 )
+
+func isolateAuthEnv(t *testing.T) {
+	t.Helper()
+	isolateEnv(t)
+	authcmd.ResetTokenCache()
+	for _, key := range []string{
+		auth.EnvAuthIssuer, auth.EnvAuthCredentialStore, auth.EnvAuthCredentialFile, auth.EnvAuthCredentialHelper,
+		"CHEF_AUTH_TOKEN_URL", "CHEF_AUTH_CLIENT_ID", "CHEF_AUTH_CLIENT_SECRET", "CHEF_AUTH_DPOP_KEY_FILE",
+	} {
+		t.Setenv(key, "")
+	}
+}
 
 type discoveryTestEnv struct {
 	ctrlURL      string
@@ -71,9 +84,7 @@ func setupDiscoveryTestServers(t *testing.T, accessTok, refreshTok string) disco
 	ctrlURL = ctrlSrv.URL
 	t.Cleanup(ctrlSrv.Close)
 
-	origOpen := openBrowserFunc
-	t.Cleanup(func() { openBrowserFunc = origOpen })
-	openBrowserFunc = func(authURL string) error {
+	t.Cleanup(authcmd.SetOpenBrowserForTest(func(authURL string) error {
 		u, err := url.Parse(authURL)
 		if err != nil {
 			return err
@@ -86,7 +97,7 @@ func setupDiscoveryTestServers(t *testing.T, accessTok, refreshTok string) disco
 			}
 		}()
 		return nil
-	}
+	}))
 	return discoveryTestEnv{ctrlURL: ctrlSrv.URL, telURL: telSrv.URL, seenResource: &seenResource}
 }
 

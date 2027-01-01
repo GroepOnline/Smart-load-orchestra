@@ -178,8 +178,8 @@ func sanitizePresignedTransportError(artifactPath, rawURL string, err error) err
 		msg = fmt.Sprintf("download artifact %q failed: %s", artifactPath, stripURLQueriesInString(rawURL, err.Error()))
 	}
 	return &transportError{
-		msg:   msg,
-		cause: sanitizedTransportCause(err),
+		Msg:   msg,
+		Cause: sanitizedTransportCause(err),
 	}
 }
 
@@ -224,14 +224,14 @@ func downloadPresignedFileOnce(ctx context.Context, client *httpclient.Client, a
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode == http.StatusNotFound {
 		return 0, &httpStatusError{
-			statusCode: http.StatusNotFound,
-			msg:        fmt.Sprintf("artifact %q not found in object storage (HTTP 404)", artifactPath),
+			StatusCode: http.StatusNotFound,
+			Msg:        fmt.Sprintf("artifact %q not found in object storage (HTTP 404)", artifactPath),
 		}
 	}
 	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
 		return 0, &httpStatusError{
-			statusCode: res.StatusCode,
-			msg:        fmt.Sprintf("download artifact %q failed: object storage returned %s", artifactPath, res.Status),
+			StatusCode: res.StatusCode,
+			Msg:        fmt.Sprintf("download artifact %q failed: object storage returned %s", artifactPath, res.Status),
 		}
 	}
 	tr := &trackingReader{r: res.Body}
