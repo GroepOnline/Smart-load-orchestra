@@ -84,12 +84,77 @@ func EntityKinds() []EntityKind {
 
 // Valid reports whether kind is one of the 22 schema-bound kinds.
 func (k EntityKind) Valid() bool {
-	_, ok := kindPrefix[k]
-	return ok
+	return k.Prefix() != ""
 }
 
 // Prefix returns the fixed ULID text prefix of the kind (e.g. "polp" for Pool).
-func (k EntityKind) Prefix() string { return kindPrefix[k] }
+func (k EntityKind) Prefix() string {
+	if len(k) == 0 {
+		return ""
+	}
+	if k[0] < 'p' {
+		return k.prefixAM()
+	}
+	return k.prefixPZ()
+}
+
+func (k EntityKind) prefixAM() string {
+	switch k {
+	case KindAdapterType:
+		return "adt"
+	case KindApproval:
+		return "apr"
+	case KindAttempt:
+		return "att"
+	case KindBudget:
+		return "bud"
+	case KindCacheStore:
+		return "csh"
+	case KindDecisionTrace:
+		return "trc"
+	case KindEvent:
+		return "evt"
+	case KindEventTrigger:
+		return "trg"
+	case KindExclusiveLease:
+		return "exl"
+	case KindExecutionProfile:
+		return "prf"
+	case KindJob:
+		return "job"
+	default:
+		return ""
+	}
+}
+
+func (k EntityKind) prefixPZ() string {
+	switch k {
+	case KindPlatformPolicy:
+		return "pol"
+	case KindPool:
+		return "polp"
+	case KindRateCard:
+		return "prc"
+	case KindRegistration:
+		return "reg"
+	case KindRule:
+		return "rul"
+	case KindSchedule:
+		return "sch"
+	case KindSecretRef:
+		return "sec"
+	case KindSource:
+		return "src"
+	case KindSystem:
+		return "sys"
+	case KindTenantQuota:
+		return "qta"
+	case KindWebhookDestination:
+		return "sub"
+	default:
+		return ""
+	}
+}
 
 // SchemaName returns the schema file stem (identical to the kind value).
 func (k EntityKind) SchemaName() string { return string(k) }
@@ -124,7 +189,11 @@ const SchemaV1 SchemaVersion = "1.0"
 
 // ETag renders the strong revision validator: rev-<n> inside HTTP quotes.
 func ETag(revision int64) string {
-	return `"rev-` + strconv.FormatInt(revision, 10) + `"`
+	var buf [32]byte
+	out := append(buf[:0], `"rev-`...)
+	out = strconv.AppendInt(out, revision, 10)
+	out = append(out, '"')
+	return string(out)
 }
 
 // ParseETag accepts the strong quoted revision validator "rev-<n>".
@@ -173,17 +242,17 @@ func normalizeVersion(v SchemaVersion) (SchemaVersion, error) {
 }
 
 func parseVersion(v SchemaVersion) (versionPair, error) {
-	parts := strings.Split(string(v), ".")
-	if len(parts) < 1 || len(parts) > 2 {
+	majorStr, minorStr, hasDot := strings.Cut(string(v), ".")
+	if hasDot && strings.IndexByte(minorStr, '.') >= 0 {
 		return versionPair{}, fmt.Errorf("%w %q", ErrSchemaVersion, v)
 	}
 	var p versionPair
 	var err error
-	if p.major, err = strconv.ParseInt(parts[0], 10, 64); err != nil || p.major < 0 {
+	if p.major, err = strconv.ParseInt(majorStr, 10, 64); err != nil || p.major < 0 {
 		return versionPair{}, fmt.Errorf("%w %q", ErrSchemaVersion, v)
 	}
-	if len(parts) == 2 {
-		if p.minor, err = strconv.ParseInt(parts[1], 10, 64); err != nil || p.minor < 0 {
+	if hasDot {
+		if p.minor, err = strconv.ParseInt(minorStr, 10, 64); err != nil || p.minor < 0 {
 			return versionPair{}, fmt.Errorf("%w %q", ErrSchemaVersion, v)
 		}
 	}
