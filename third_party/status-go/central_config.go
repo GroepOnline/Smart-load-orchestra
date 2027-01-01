@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -103,7 +104,7 @@ func (c *Client) GetCentralConfigResolved(
 	if err != nil {
 		return nil, "", false, sanitizeTransportError(err, token)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	etag := strings.TrimSpace(resp.Header.Get("ETag"))
 	if resp.StatusCode == http.StatusNotModified {
@@ -195,7 +196,7 @@ func NewCentralConfigCache(client *Client, app, environment string, opts ...Cent
 		app:         app,
 		environment: environment,
 		ttl:         DefaultCentralConfigTTL,
-		now:         time.Now,
+		now:         time.Now, //nolint:forbidigo // fallback default clock when caller omits WithCacheClock
 		dirty:       true,
 	}
 	for _, opt := range opts {
@@ -275,9 +276,7 @@ func cloneCentralConfigResolved(src *CentralConfigResolved) *CentralConfigResolv
 		return nil
 	}
 	values := make(map[string]any, len(src.Values))
-	for k, v := range src.Values {
-		values[k] = v
-	}
+	maps.Copy(values, src.Values)
 	return &CentralConfigResolved{
 		App:         src.App,
 		DisplayName: src.DisplayName,
@@ -299,6 +298,25 @@ func VerifyStandardWebhook(
 	now time.Time,
 	maxSkew time.Duration,
 ) (*CentralConfigWebhookEvent, error) {
+	keyBytes, err := decodeWebhookSecret(secret)
+	if err != nil {
+		return nil, err
+	}
+	msgID = strings.TrimSpace(msgID)
+	timestampHeader = strings.TrimSpace(timestampHeader)
+	if msgID == "" || len(msgID) > 256 {
+		return nil, errors.New("statussdk: invalid webhook-id")
+	}
+	if err := validateWebhookTimestamp(timestampHeader, now, maxSkew); err != nil {
+		return nil, err
+	}
+	if !verifyWebhookHMAC(keyBytes, msgID, timestampHeader, signatureHeader, rawBody) {
+		return nil, errors.New("statussdk: invalid webhook signature")
+	}
+	return decodeCentralConfigWebhookEvent(rawBody)
+}
+
+func decodeWebhookSecret(secret string) ([]byte, error) {
 	trimmedSecret := strings.TrimSpace(secret)
 	if trimmedSecret == "" {
 		return nil, errors.New("statussdk: missing webhook signing secret")
@@ -308,30 +326,32 @@ func VerifyStandardWebhook(
 	if err != nil || len(keyBytes) == 0 {
 		return nil, errors.New("statussdk: invalid webhook signing secret")
 	}
-	msgID = strings.TrimSpace(msgID)
-	timestampHeader = strings.TrimSpace(timestampHeader)
-	if msgID == "" || len(msgID) > 256 {
-		return nil, errors.New("statussdk: invalid webhook-id")
-	}
+	return keyBytes, nil
+}
+
+func validateWebhookTimestamp(timestampHeader string, now time.Time, maxSkew time.Duration) error {
 	ts, err := strconv.ParseInt(timestampHeader, 10, 64)
 	if err != nil || ts <= 0 {
-		return nil, errors.New("statussdk: invalid webhook-timestamp")
+		return errors.New("statussdk: invalid webhook-timestamp")
 	}
 	if maxSkew <= 0 {
 		maxSkew = DefaultWebhookMaxSkew
 	}
-	maxSkewSec := uint64(maxSkew / time.Second)
+	maxSkewSec := int64(maxSkew / time.Second)
 	nowUnix := now.Unix()
-	var diff uint64
 	if nowUnix >= ts {
-		diff = uint64(nowUnix) - uint64(ts)
-	} else {
-		diff = uint64(ts) - uint64(nowUnix)
+		if nowUnix-ts > maxSkewSec {
+			return errors.New("statussdk: webhook timestamp out of range")
+		}
+		return nil
 	}
-	if diff > maxSkewSec {
-		return nil, errors.New("statussdk: webhook timestamp out of range")
+	if nowUnix < 0 || ts-nowUnix > maxSkewSec {
+		return errors.New("statussdk: webhook timestamp out of range")
 	}
+	return nil
+}
 
+func verifyWebhookHMAC(keyBytes []byte, msgID, timestampHeader, signatureHeader string, rawBody []byte) bool {
 	mac := hmac.New(sha256.New, keyBytes)
 	_, _ = mac.Write([]byte(msgID))
 	_, _ = mac.Write([]byte("."))
@@ -340,8 +360,7 @@ func VerifyStandardWebhook(
 	_, _ = mac.Write(rawBody)
 	expected := mac.Sum(nil)
 
-	matched := false
-	for _, token := range strings.Fields(signatureHeader) {
+	for token := range strings.FieldsSeq(signatureHeader) {
 		version, sig, ok := strings.Cut(token, ",")
 		if !ok || version != "v1" || sig == "" || len(sig) > 256 {
 			continue
@@ -351,14 +370,13 @@ func VerifyStandardWebhook(
 			continue
 		}
 		if len(candidate) == len(expected) && subtle.ConstantTimeCompare(candidate, expected) == 1 {
-			matched = true
-			break
+			return true
 		}
 	}
-	if !matched {
-		return nil, errors.New("statussdk: invalid webhook signature")
-	}
+	return false
+}
 
+func decodeCentralConfigWebhookEvent(rawBody []byte) (*CentralConfigWebhookEvent, error) {
 	var event CentralConfigWebhookEvent
 	if err := json.Unmarshal(rawBody, &event); err != nil {
 		return nil, errors.New("statussdk: invalid webhook payload")

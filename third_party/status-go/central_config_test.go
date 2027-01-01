@@ -166,3 +166,61 @@ func TestVerifyStandardWebhook(t *testing.T) {
 		t.Fatal("expected extreme int64 timestamp to fail skew check without overflow")
 	}
 }
+
+func TestCentralConfigEdgeCases(t *testing.T) {
+	if _, err := NewCentralConfigCache(nil, "spoor", "production"); err == nil {
+		t.Fatal("expected nil client to fail")
+	}
+	client, err := NewClient("http://127.0.0.1:1")
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	if _, err := NewCentralConfigCache(client, "BAD APP!", "production"); err == nil {
+		t.Fatal("expected invalid app slug to fail")
+	}
+	cache, err := NewCentralConfigCache(client, "spoor", "production")
+	if err != nil {
+		t.Fatalf("NewCentralConfigCache: %v", err)
+	}
+	if cache.LastKnownGood() != nil {
+		t.Fatal("expected nil LastKnownGood on cold cache")
+	}
+	if err := validateCentralConfigResolved(&CentralConfigResolved{
+		App: "spoor", Environment: "production", Revision: 1, Values: map[string]any{},
+	}, "spoor", "production"); err == nil {
+		t.Fatal("expected empty displayName to fail")
+	}
+	if err := validateCentralConfigResolved(&CentralConfigResolved{
+		App: "spoor", DisplayName: "Spoor", Environment: "production", Revision: 1, UpdatedAt: "not-a-date", Values: map[string]any{},
+	}, "spoor", "production"); err == nil {
+		t.Fatal("expected invalid updatedAt to fail")
+	}
+
+	rawKey := []byte("0123456789abcdef0123456789abcdef")
+	secret := "whsec_" + base64.StdEncoding.EncodeToString(rawKey)
+	now := time.Unix(1700000010, 0)
+	if _, err := VerifyStandardWebhook("", "msg_1", "1700000000", "v1,AAAA", []byte(`{}`), now, 0); err == nil {
+		t.Fatal("expected empty secret to fail")
+	}
+	if _, err := VerifyStandardWebhook("whsec_!!!", "msg_1", "1700000000", "v1,AAAA", []byte(`{}`), now, 0); err == nil {
+		t.Fatal("expected invalid base64 secret to fail")
+	}
+	if _, err := VerifyStandardWebhook(secret, "", "1700000000", "v1,AAAA", []byte(`{}`), now, 0); err == nil {
+		t.Fatal("expected empty msgID to fail")
+	}
+	if _, err := VerifyStandardWebhook(secret, "msg_1", "not-a-ts", "v1,AAAA", []byte(`{}`), now, 0); err == nil {
+		t.Fatal("expected non-numeric timestamp to fail")
+	}
+	if _, err := VerifyStandardWebhook(secret, "msg_1", "1699990000", "v1,AAAA", []byte(`{}`), now, 300*time.Second); err == nil {
+		t.Fatal("expected stale past timestamp to fail")
+	}
+	if err := validateWebhookTimestamp("1700000000", time.Unix(-10, 0), 300*time.Second); err == nil {
+		t.Fatal("expected negative nowUnix to fail")
+	}
+	if _, err := decodeCentralConfigWebhookEvent([]byte(`not-json`)); err == nil {
+		t.Fatal("expected invalid json payload to fail")
+	}
+	if _, err := decodeCentralConfigWebhookEvent([]byte(`{"type":"other","app":"spoor","environment":"production","revision":1}`)); err == nil {
+		t.Fatal("expected unsupported event type to fail")
+	}
+}

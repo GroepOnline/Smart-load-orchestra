@@ -5,13 +5,23 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "6b448a24c8da1aa9ad166658342347163b70e323",
-  "base_tree_sha": "930d2090c8cfa897b13eab3f08b62f5ffcecf93a",
-  "diff_digest_sha256": "26255218e940a2e89513e49f3a839d7b6b9fc3f1fe22f8b11e7c5b474c047ad6",
+  "base_sha": "83d68fc57365a0e174d55f6a94065c06fce51338",
+  "base_tree_sha": "9e288dd1aee7def8ec6206e3344e13fb9d52d479",
+  "diff_digest_sha256": "765bcdc4a3c3bf18a26ec306cbbc4319cab07af5e737ed354e6f7b8fd3b9e421",
   "checks": [
     "verify-gate"
   ],
   "changed_files": [
+    {
+      "path": ".githooks/pre-commit",
+      "status": "M",
+      "sha256": "dc565188ac7929f045a0d1a88c3758dfe20607b24e7d15e6c89ce26944ae656d"
+    },
+    {
+      "path": ".github/workflows/flaky-nightly.yml",
+      "status": "M",
+      "sha256": "5fa51141666391dcc8aee35c414f4dfccc199040544d19c449721a5b1db25525"
+    },
     {
       "path": ".gitleaks.toml",
       "status": "M",
@@ -36,6 +46,11 @@
       "path": "Dockerfile.chef-server",
       "status": "M",
       "sha256": "60f0ba5226b28693cbdee1ffc8bb3847aafbc7a01537992e32ad32807306fd0e"
+    },
+    {
+      "path": "GNUmakefile",
+      "status": "M",
+      "sha256": "a243647245bf1f7dcc51cb35bd6d0853211925750992a2f16839e09fba32d0ab"
     },
     {
       "path": "cmd/chef-server/central_config_test.go",
@@ -70,17 +85,17 @@
     {
       "path": "third_party/status-go/central_config.go",
       "status": "A",
-      "sha256": "9c171cd2fd47662bf1883ca69c25a283ce4658233c5a0e00b0e0398fa6babdec"
+      "sha256": "ac7f29d89325c559fafcfa62c03e6277257ffd420f415125b5f5dc088c139e5a"
     },
     {
       "path": "third_party/status-go/central_config_test.go",
       "status": "A",
-      "sha256": "3681ad81a3db799c4bc5cb4ae1753579556b91968c204b141df41d72f3ef38d8"
+      "sha256": "7a6a49a61a460885aebb6874496444bc01f2f0675648c50bd67dfe746b65d219"
     },
     {
       "path": "third_party/status-go/client.go",
       "status": "A",
-      "sha256": "cab62cc3e873ead269453a0d4e0e23086dc023ba91c96053997a6804323d4aa8"
+      "sha256": "1e86c41ce51814cfb3e133e36ab56b6b3eb354ab7499322e852f5feefbaf3622"
     },
     {
       "path": "third_party/status-go/client_test.go",
@@ -96,6 +111,16 @@
       "path": "third_party/status-go/routes.gen.go",
       "status": "A",
       "sha256": "29f042b7c7e3d733102b41d8bf6e88336c42f1f2189975357d2e098383d9ba90"
+    },
+    {
+      "path": "tools/internal/verifygate/checks.go",
+      "status": "M",
+      "sha256": "2c0fdc4fddf7ea114c8e6fd8e430255bb759d506f5a05baca7fb43972da9040a"
+    },
+    {
+      "path": "tools/internal/verifygate/gate.go",
+      "status": "M",
+      "sha256": "f21ee994be5b43e1cfe5c7a7c49595832c58c412249dd53000595730b251d9b4"
     }
   ],
   "proof_artifacts": [

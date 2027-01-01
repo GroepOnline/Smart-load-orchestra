@@ -64,14 +64,8 @@ func sanitizeTransportError(err error, token string) error {
 		}
 	}
 	for _, s := range transportSentinels {
-		if err == s {
-			return s
-		}
-	}
-	var matched []error
-	for _, s := range transportSentinels {
 		if errors.Is(err, s) {
-			matched = append(matched, s)
+			return s
 		}
 	}
 	var timeout bool
@@ -79,9 +73,8 @@ func sanitizeTransportError(err error, token string) error {
 		timeout = netErr.Timeout()
 	}
 	return &redactedError{
-		msg:       RedactToken(err.Error(), token),
-		sentinels: matched,
-		timeout:   timeout,
+		msg:     RedactToken(err.Error(), token),
+		timeout: timeout,
 	}
 }
 
@@ -208,36 +201,14 @@ func RedactToken(text, token string) string {
 
 // DoJSON sends a JSON HTTP request to path, enforces maxBytes, and decodes the response into out.
 func (c *Client) DoJSON(ctx context.Context, method, path string, body any, out any) error {
-	var bodyReader io.Reader
-	if body != nil {
-		raw, err := json.Marshal(body)
-		if err != nil {
-			return fmt.Errorf("statussdk: marshal request: %w", err)
-		}
-		bodyReader = bytes.NewReader(raw)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, bodyReader)
+	req, err := c.buildJSONRequest(ctx, method, path, body)
 	if err != nil {
-		return fmt.Errorf("statussdk: build request: %w", err)
+		return err
 	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", c.userAgent)
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+	token, err := c.applyBearerToken(ctx, req)
+	if err != nil {
+		return err
 	}
-
-	var token string
-	if c.tokenProvider != nil {
-		tok, err := c.tokenProvider(ctx)
-		if err != nil {
-			return ErrTokenUnavailable
-		}
-		token = tok
-		if token != "" {
-			req.Header.Set("Authorization", "Bearer "+token)
-		}
-	}
-
 	client := *c.httpClient
 	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
 		return http.ErrUseLastResponse
@@ -246,25 +217,67 @@ func (c *Client) DoJSON(ctx context.Context, method, path string, body any, out 
 	if err != nil {
 		return sanitizeTransportError(err, token)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		errReadLimit := max(c.maxBytes+int64(len(token)), c.maxBytes)
-		errRaw, err := io.ReadAll(io.LimitReader(resp.Body, errReadLimit))
-		if err != nil {
-			return sanitizeTransportError(err, token)
-		}
-		msg := RedactToken(strings.TrimSpace(string(errRaw)), token)
-		if int64(len(msg)) > c.maxBytes {
-			msg = msg[:c.maxBytes]
-		}
-		return &APIError{
-			StatusCode: resp.StatusCode,
-			Message:    msg,
-		}
+		return c.readAPIError(resp, token)
 	}
+	return c.readJSONResponse(resp.Body, token, out)
+}
 
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, c.maxBytes+1))
+func (c *Client) buildJSONRequest(ctx context.Context, method, path string, body any) (*http.Request, error) {
+	var bodyReader io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return nil, fmt.Errorf("statussdk: marshal request: %w", err)
+		}
+		bodyReader = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, bodyReader)
+	if err != nil {
+		return nil, fmt.Errorf("statussdk: build request: %w", err)
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", c.userAgent)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	return req, nil
+}
+
+func (c *Client) applyBearerToken(ctx context.Context, req *http.Request) (string, error) {
+	if c.tokenProvider == nil {
+		return "", nil
+	}
+	token, err := c.tokenProvider(ctx)
+	if err != nil {
+		return "", ErrTokenUnavailable
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	return token, nil
+}
+
+func (c *Client) readAPIError(resp *http.Response, token string) error {
+	errReadLimit := max(c.maxBytes+int64(len(token)), c.maxBytes)
+	errRaw, err := io.ReadAll(io.LimitReader(resp.Body, errReadLimit))
+	if err != nil {
+		return sanitizeTransportError(err, token)
+	}
+	msg := RedactToken(strings.TrimSpace(string(errRaw)), token)
+	if int64(len(msg)) > c.maxBytes {
+		msg = msg[:c.maxBytes]
+	}
+	return &APIError{
+		StatusCode: resp.StatusCode,
+		Message:    msg,
+	}
+}
+
+func (c *Client) readJSONResponse(body io.Reader, token string, out any) error {
+	raw, err := io.ReadAll(io.LimitReader(body, c.maxBytes+1))
 	if err != nil {
 		return sanitizeTransportError(err, token)
 	}
