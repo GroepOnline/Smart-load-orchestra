@@ -33,10 +33,10 @@ func (r *inspectingCommandRunner) Run(_ context.Context, name string, args ...st
 	r.calls = append(r.calls, line)
 	if name == "scp" && len(args) >= 3 {
 		localBundle := strings.TrimSuffix(args[len(args)-2], "/.")
-		if raw, err := os.ReadFile(filepath.Join(localBundle, "users.acl")); err == nil { //nolint:gosec // test reads temp bundle
+		if raw, err := os.ReadFile(filepath.Join(localBundle, "users.acl")); err == nil {
 			r.capturedACL = string(raw)
 		}
-		if raw, err := os.ReadFile(filepath.Join(localBundle, ".env")); err == nil { //nolint:gosec // test reads temp bundle
+		if raw, err := os.ReadFile(filepath.Join(localBundle, ".env")); err == nil {
 			r.capturedDotEnv = string(raw)
 		}
 		return "ok", nil
@@ -361,7 +361,7 @@ func TestComposeManifestHardeningAndAuthInvariants(t *testing.T) {
 	for _, env := range envs {
 		t.Run(env.rel, func(t *testing.T) {
 			t.Parallel()
-			raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(env.rel))) //nolint:gosec // test reads checked-in compose manifest
+			raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(env.rel)))
 			if err != nil {
 				t.Fatalf("read %s: %v", env.rel, err)
 			}
