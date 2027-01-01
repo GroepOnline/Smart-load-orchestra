@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "0fa82ba390801f3c9a4cc86df662e013ae8a1293",
-  "base_tree_sha": "870cb03b0e09c51b28e3eff8e1f14e3bf4d39f1a",
-  "diff_digest_sha256": "07862c38f5951a65921bc2df3d615316c6313a0be35cf2b120c2e468989ea5ac",
+  "base_sha": "12b46e9f27c81ee436c279e4d2cc84bc4a5874e3",
+  "base_tree_sha": "08d455ed78a2ad1fd047d2dd14d67695aefbd147",
+  "diff_digest_sha256": "5a85fe003dba599837005c3d3a4f9b9a07ea41e46caa77f9ab882e8b5a96bfba",
   "checks": [
     "verify-gate"
   ],
@@ -15,7 +15,7 @@
     {
       "path": "cmd/chef-cli/events.go",
       "status": "M",
-      "sha256": "cf94786eb3a9db6b67fb28ffd54b95cdd31230cbd06c464a85696077e9962989"
+      "sha256": "b6c748b717ba5c1401d1ef87758714dc0f47a41cf331c5f48af86f2cdcf13a30"
     },
     {
       "path": "cmd/chef-cli/events_follow_test.go",

@@ -68,7 +68,7 @@ func (s localEvidenceScenario) discoveryControlTimeout() string {
 	if s.controlTimeout != "" {
 		return s.controlTimeout
 	}
-	return "5s"
+	return harness.ScaledTimeout(5 * time.Second).String()
 }
 
 func (s localEvidenceScenario) pullBaseRef() string {
@@ -669,19 +669,50 @@ func localCompletionEventTimeout(t *testing.T) time.Duration {
 	}
 	timeout := min(baseTimeout*time.Duration(scale), maxTimeout)
 	if testDeadline, ok := t.Deadline(); ok {
-		if remaining := time.Until(testDeadline) - time.Second; remaining > 0 && remaining < timeout {
-			timeout = remaining
-		}
+		return clampTimeoutToRemaining(timeout, time.Until(testDeadline), true)
 	}
 	return timeout
 }
 
+func clampTimeoutToRemaining(timeout, remaining time.Duration, hasDeadline bool) time.Duration {
+	if !hasDeadline {
+		return timeout
+	}
+	if remaining <= 0 {
+		return 0
+	}
+	slack := min(time.Second, remaining/2)
+	return min(timeout, remaining-slack)
+}
+
 func waitForLocalCompletionEvent(t *testing.T, base, operator, attemptID string) domain.Event {
 	t.Helper()
-	deadline := time.Now().Add(localCompletionEventTimeout(t))
+	event, err := waitForLocalCompletionEventWithTimeout(
+		localCompletionEventTimeout(t),
+		attemptID,
+		func() (int, []byte) {
+			status, body, _ := harness.Request(t, http.MethodGet, base+"/v1/telemetry/events", operator, "", nil)
+			return status, body
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return event
+}
+
+func waitForLocalCompletionEventWithTimeout(
+	timeout time.Duration,
+	attemptID string,
+	fetch func() (int, []byte),
+) (domain.Event, error) {
+	if timeout <= 0 {
+		return domain.Event{}, fmt.Errorf("test deadline expired before waiting for attempt.completed event for %q", attemptID)
+	}
+	deadline := time.Now().Add(timeout) // flake-guard:allow timeout is scaled and clamped by localCompletionEventTimeout
 	var lastBody []byte
 	for {
-		status, body, _ := harness.Request(t, http.MethodGet, base+"/v1/telemetry/events", operator, "", nil)
+		status, body := fetch()
 		lastBody = body
 		if status == http.StatusOK {
 			var page struct {
@@ -693,13 +724,13 @@ func waitForLocalCompletionEvent(t *testing.T, base, operator, attemptID string)
 						continue
 					}
 					if digest, _ := event.Data["executor_digest"].(string); strings.HasPrefix(digest, "sha256:") {
-						return event
+						return event, nil
 					}
 				}
 			}
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("attempt.completed with executor digest missing for %q; last events status=%d body=%s", attemptID, status, lastBody)
+			return domain.Event{}, fmt.Errorf("attempt.completed with executor digest missing for %q; last events status=%d body=%s", attemptID, status, lastBody)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}

@@ -119,18 +119,26 @@ func runDeployRenderACL(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("deploy render-acl", stderr)
 	aclConfig := fs.String("acl-config", "configs/valkey-acl.json", "Path to configs/valkey-acl.json")
 	output := fs.String("output", "", "Optional output path for users.acl (prints to stdout if empty)")
-	serverHash := fs.String("server-hash", "", "Optional SHA-256 hex password hash for orchestra_server")
-	relayHash := fs.String("relay-hash", "", "Optional SHA-256 hex password hash for orchestra_relay")
-	healthHash := fs.String("health-hash", "", "Optional SHA-256 hex password hash for health check user")
+	serverHash := fs.String("server-hash", "", "SHA-256 hex password hash for orchestra_server (required unless --allow-placeholders)")
+	relayHash := fs.String("relay-hash", "", "SHA-256 hex password hash for orchestra_relay (required unless --allow-placeholders)")
+	healthHash := fs.String("health-hash", "", "SHA-256 hex password hash for health check user (required unless --allow-placeholders)")
+	controlHash := fs.String("control-hash", "", "SHA-256 hex password hash for orchestra_control (when --per-plane-users)")
+	nodeHash := fs.String("node-hash", "", "SHA-256 hex password hash for orchestra_node (when --per-plane-users)")
+	telemetryHash := fs.String("telemetry-hash", "", "SHA-256 hex password hash for orchestra_telemetry (when --per-plane-users)")
 	perPlane := fs.Bool("per-plane-users", false, "Also emit dedicated orchestra_control, orchestra_node, and orchestra_telemetry users")
+	allowPlaceholders := fs.Bool("allow-placeholders", false, "Allow template-only @*_HASH@ placeholders when password hashes are empty")
 	if rc, ok := parseFlags(fs, args); !ok {
 		return rc
 	}
 	rendered, err := deploy.RenderValkeyACLFromFile(*aclConfig, deploy.ValkeyACLOptions{
-		ServerPasswordHash: *serverHash,
-		RelayPasswordHash:  *relayHash,
-		HealthPasswordHash: *healthHash,
-		PerPlaneUsers:      *perPlane,
+		ServerPasswordHash:    *serverHash,
+		RelayPasswordHash:     *relayHash,
+		HealthPasswordHash:    *healthHash,
+		PerPlaneUsers:         *perPlane,
+		ControlPasswordHash:   *controlHash,
+		NodePasswordHash:      *nodeHash,
+		TelemetryPasswordHash: *telemetryHash,
+		AllowPlaceholders:     *allowPlaceholders,
 	})
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "deploy render-acl: %v\n", err)
@@ -166,6 +174,10 @@ func runDeployRenderEnv(args []string, stdout, stderr io.Writer) int {
 	oidcIssuer := fs.String("oidc-issuer", "", "Optional OIDC issuer override")
 	redisAddr := fs.String("redis-addr", "", "External Valkey/Redis address emitted as ORCHESTRA_REDIS_ADDR (required for production)")
 	canaryPolicy := fs.String("canary-policy", deploy.DefaultCanaryPolicy, "Canary policy filename under configs/canary/")
+	serverHash := fs.String("server-hash", "", "SHA-256 hex password hash for orchestra_server (or ORCHESTRA_VALKEY_SERVER_HASH)")
+	relayHash := fs.String("relay-hash", "", "SHA-256 hex password hash for orchestra_relay (or ORCHESTRA_VALKEY_RELAY_HASH)")
+	healthHash := fs.String("health-hash", "", "SHA-256 hex password hash for health check user (or ORCHESTRA_VALKEY_HEALTH_HASH)")
+	allowPlaceholders := fs.Bool("allow-placeholders", false, "Allow template-only @*_HASH@ placeholders when password hashes are empty")
 	if rc, ok := parseFlags(fs, args); !ok {
 		return rc
 	}
@@ -189,6 +201,12 @@ func runDeployRenderEnv(args []string, stdout, stderr io.Writer) int {
 		RedisAddr:    *redisAddr,
 		CanaryPolicy: *canaryPolicy,
 		Manifest:     manifest,
+		ACLOptions: deploy.ValkeyACLOptions{
+			ServerPasswordHash: stringOrEnv(*serverHash, "ORCHESTRA_VALKEY_SERVER_HASH"),
+			RelayPasswordHash:  stringOrEnv(*relayHash, "ORCHESTRA_VALKEY_RELAY_HASH"),
+			HealthPasswordHash: stringOrEnv(*healthHash, "ORCHESTRA_VALKEY_HEALTH_HASH"),
+			AllowPlaceholders:  *allowPlaceholders,
+		},
 	})
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "deploy render-env: %v\n", err)
@@ -217,7 +235,7 @@ func runDeployRollout(args []string, promote bool, stdout, stderr io.Writer) int
 	sshTarget := fs.String("ssh-target", "", "Remote SSH target (e.g. ubuntu@host)")
 	probeHost := fs.String("probe-host", "http://127.0.0.1", "Base URL host for standby readiness probes")
 	liveProbeURL := fs.String("live-probe-url", "", "Explicit URL for post-cutover live readiness probe (required for production)")
-	proxyReloadCmd := fs.String("proxy-reload-cmd", "", "Remote SSH command executed to reload the ingress proxy on cutover and rollback")
+	proxyReloadCmd := fs.String("proxy-reload-cmd", "", "Remote SSH command executed to reload the ingress proxy on cutover and rollback (required for live cutovers)")
 	proxyReloadTimeout := fs.Duration("proxy-reload-timeout", 15*time.Second, "Timeout for the ingress proxy reload command")
 	drainDelay := fs.Duration("drain-delay", 5*time.Second, "Graceful drain delay after post-cutover verification before stopping the previous stack")
 	stagingReport := fs.String("staging-report", "", "Path to verified staging rollout report (required for production promotion)")
@@ -246,18 +264,23 @@ func runDeployRollout(args []string, promote bool, stdout, stderr io.Writer) int
 	}
 	deployer := &deploy.BlueGreenDeployer{Stderr: stderr}
 	report, err := deployer.Rollout(context.Background(), deploy.RolloutConfig{
-		RepoRoot:            *repoRoot,
-		Environment:         *envName,
-		DispatchMode:        *dispatchMode,
-		RedisAddr:           *redisAddr,
-		CanaryPolicy:        *canaryPolicy,
-		SSHTarget:           *sshTarget,
-		ProbeHost:           *probeHost,
-		LiveProbeURL:        *liveProbeURL,
-		ProxyReloadCommand:  *proxyReloadCmd,
-		ProxyReloadTimeout:  *proxyReloadTimeout,
-		DrainDelay:          *drainDelay,
-		Manifest:            manifest,
+		RepoRoot:           *repoRoot,
+		Environment:        *envName,
+		DispatchMode:       *dispatchMode,
+		RedisAddr:          *redisAddr,
+		CanaryPolicy:       *canaryPolicy,
+		SSHTarget:          *sshTarget,
+		ProbeHost:          *probeHost,
+		LiveProbeURL:       *liveProbeURL,
+		ProxyReloadCommand: *proxyReloadCmd,
+		ProxyReloadTimeout: *proxyReloadTimeout,
+		DrainDelay:         *drainDelay,
+		Manifest:           manifest,
+		ACLOptions: deploy.ValkeyACLOptions{
+			ServerPasswordHash: os.Getenv("ORCHESTRA_VALKEY_SERVER_HASH"),
+			RelayPasswordHash:  os.Getenv("ORCHESTRA_VALKEY_RELAY_HASH"),
+			HealthPasswordHash: os.Getenv("ORCHESTRA_VALKEY_HEALTH_HASH"),
+		},
 		Attestation:         buildDeployAttestationConfig(manifest, *signerWorkflow, *allowLegacy, *trustedRoot, *apiURL),
 		StagingReportPath:   *stagingReport,
 		OutputReportPath:    *outputReport,
@@ -325,4 +348,11 @@ func buildDeployAttestationConfig(m deploy.ImageManifest, signerWorkflow string,
 		Token:              token,
 		APIBaseURL:         apiURL,
 	}
+}
+
+func stringOrEnv(flagVal, envKey string) string {
+	if strings.TrimSpace(flagVal) != "" {
+		return flagVal
+	}
+	return os.Getenv(envKey)
 }

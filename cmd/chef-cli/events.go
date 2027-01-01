@@ -30,6 +30,7 @@ type telemetryEvent struct {
 	CreatedAt     string         `json:"created_at"`
 	UpdatedAt     string         `json:"updated_at,omitempty"`
 	Type          string         `json:"type"`
+	Provenance    string         `json:"provenance,omitempty"`
 	Shard         int            `json:"shard"`
 	FromSystemID  *string        `json:"from_system_id"`
 	ToSystemID    *string        `json:"to_system_id"`
@@ -47,6 +48,7 @@ type eventsRequest struct {
 	cursor          string
 	eventType       string
 	jobID           string
+	provenance      string
 	limit           int
 	hasLimit        bool
 	all             bool
@@ -79,6 +81,7 @@ func parseEventsRequest(args []string, stderr io.Writer) (eventsRequest, error) 
 	cursor := fs.String("cursor", "", "exclusive event cursor to start after")
 	eventType := fs.String("type", "", "filter events by exact event type")
 	jobID := fs.String("job-id", "", "filter events by exact data.job_id")
+	provenance := fs.String("provenance", "", "filter events by provenance (internal or webhook)")
 	follow := fs.Bool("follow", false, "stream live events over SSE until interrupted")
 	asJSON := fs.Bool("json", false, "emit JSON page in one-shot mode or NDJSON lines when --follow is set")
 	if err := fs.Parse(args); err != nil {
@@ -103,6 +106,10 @@ func parseEventsRequest(args []string, stderr io.Writer) (eventsRequest, error) 
 		}
 		hasLimit = true
 	}
+	prov := strings.TrimSpace(*provenance)
+	if prov != "" && prov != "internal" && prov != "webhook" {
+		return zero, fmt.Errorf("--provenance must be internal or webhook")
+	}
 	ep, err := resolveTelemetryEndpoint(*endpoint)
 	if err != nil {
 		return zero, err
@@ -113,6 +120,7 @@ func parseEventsRequest(args []string, stderr io.Writer) (eventsRequest, error) 
 		cursor:          strings.TrimSpace(*cursor),
 		eventType:       strings.TrimSpace(*eventType),
 		jobID:           strings.TrimSpace(*jobID),
+		provenance:      prov,
 		limit:           *limit,
 		hasLimit:        hasLimit,
 		all:             *all,
@@ -122,7 +130,7 @@ func parseEventsRequest(args []string, stderr io.Writer) (eventsRequest, error) 
 	}, nil
 }
 
-func eventsQueryPath(basePath, cursor, eventType, jobID string, limit int) string {
+func eventsQueryPath(basePath, cursor, eventType, jobID, provenance string, limit int) string {
 	q := url.Values{}
 	if cursor != "" {
 		q.Set("cursor", cursor)
@@ -132,6 +140,9 @@ func eventsQueryPath(basePath, cursor, eventType, jobID string, limit int) strin
 	}
 	if jobID != "" {
 		q.Set("job_id", jobID)
+	}
+	if provenance != "" {
+		q.Set("provenance", provenance)
 	}
 	if limit > 0 {
 		q.Set("limit", strconv.Itoa(limit))
@@ -161,7 +172,7 @@ func listEventsOnce(ctx context.Context, req eventsRequest, stdout, stderr io.Wr
 	for {
 		pageLimit := boundedEventPageLimit(req, len(matched), serverMaxLimit, omitLimit)
 		page, err := callWithFollowRetry(ctx, retryDelay, func() (telemetryEventsPage, error) {
-			return fetchEventsPage(ctx, req.endpoint, req.controlFallback, cursor, req.eventType, req.jobID, pageLimit)
+			return fetchEventsPage(ctx, req.endpoint, req.controlFallback, cursor, req.eventType, req.jobID, req.provenance, pageLimit)
 		})
 		if err != nil {
 			if nextMax, adapted := adaptEventRequestLimit(err, pageLimit); adapted {
@@ -201,12 +212,12 @@ func appendFilteredEvents(dst []telemetryEvent, page telemetryEventsPage, req ev
 		if ev.ID != "" {
 			lastID = ev.ID
 		}
-		if !matchesEventFilter(ev, req.eventType, req.jobID) {
+		if !matchesEventFilter(ev, req.eventType, req.jobID, req.provenance) {
 			continue
 		}
 		dst = append(dst, ev)
 		if req.hasLimit && len(dst) >= req.limit {
-			if i+1 < len(page.Items) && hasMatchingEvent(page.Items[i+1:], req.eventType, req.jobID) {
+			if i+1 < len(page.Items) && hasMatchingEvent(page.Items[i+1:], req.eventType, req.jobID, req.provenance) {
 				if lastID != "" {
 					return dst, lastID, true
 				}
@@ -218,17 +229,17 @@ func appendFilteredEvents(dst []telemetryEvent, page telemetryEventsPage, req ev
 	return dst, page.NextCursor, false
 }
 
-func hasMatchingEvent(items []telemetryEvent, eventType, jobID string) bool {
+func hasMatchingEvent(items []telemetryEvent, eventType, jobID, provenance string) bool {
 	for _, ev := range items {
-		if matchesEventFilter(ev, eventType, jobID) {
+		if matchesEventFilter(ev, eventType, jobID, provenance) {
 			return true
 		}
 	}
 	return false
 }
 
-func fetchEventsPage(ctx context.Context, endpoint string, controlFallback bool, cursor, eventType, jobID string, limit int) (telemetryEventsPage, error) {
-	path := eventsQueryPath(telemetryEventsPath, cursor, eventType, jobID, limit)
+func fetchEventsPage(ctx context.Context, endpoint string, controlFallback bool, cursor, eventType, jobID, provenance string, limit int) (telemetryEventsPage, error) {
+	path := eventsQueryPath(telemetryEventsPath, cursor, eventType, jobID, provenance, limit)
 	body, err := telemetryGetJSONBody(ctx, endpoint, controlFallback, path)
 	if err != nil {
 		return telemetryEventsPage{}, err
@@ -240,11 +251,14 @@ func fetchEventsPage(ctx context.Context, endpoint string, controlFallback bool,
 	return page, nil
 }
 
-func matchesEventFilter(ev telemetryEvent, eventType, jobID string) bool {
+func matchesEventFilter(ev telemetryEvent, eventType, jobID, provenance string) bool {
 	if eventType != "" && ev.Type != eventType {
 		return false
 	}
-	return jobID == "" || eventJobID(ev) == jobID
+	if jobID != "" && eventJobID(ev) != jobID {
+		return false
+	}
+	return provenance == "" || ev.Provenance == provenance
 }
 
 func eventJobID(ev telemetryEvent) string {
@@ -283,7 +297,7 @@ func followEvents(ctx context.Context, req eventsRequest, stdout, stderr io.Writ
 		BuildPath: func(cursor string) string {
 			streamLimit := boundedEventPageLimit(req, state.emitted, state.serverMaxLimit, state.omitLimit)
 			state.lastStreamLimit = streamLimit
-			return eventsQueryPath(telemetryEventsStreamPath, cursor, req.eventType, req.jobID, streamLimit)
+			return eventsQueryPath(telemetryEventsStreamPath, cursor, req.eventType, req.jobID, req.provenance, streamLimit)
 		},
 		Open: func(callCtx context.Context, path string, hdr http.Header) (*http.Response, error) {
 			return apiDo(callCtx, http.MethodGet, req.endpoint+path, nil, hdr, false)
@@ -349,7 +363,7 @@ func handleStreamEvent(
 		cursor = parsed.ID
 		cursorSet = true
 	}
-	if !matchesEventFilter(parsed, req.eventType, req.jobID) {
+	if !matchesEventFilter(parsed, req.eventType, req.jobID, req.provenance) {
 		return telemetry.SSEEventOutcome{Cursor: cursor, CursorSet: cursorSet, Progressed: true}, nil
 	}
 	if err := emitStreamEvent(parsed, req, state, stdout); err != nil {
