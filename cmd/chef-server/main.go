@@ -16,6 +16,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/mcpadapter"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/mobileui"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/valkeyboot"
 )
@@ -41,6 +42,7 @@ func run(ctx context.Context, args []string) (runErr error) {
 	controlConfigFlag := flags.String("control-config", "", "control plane config file (env CHEF_CONTROL_CONFIG)")
 	schemaDirFlag := flags.String("schema-dir", "", "domain schema directory (env CHEF_SCHEMA_DIR)")
 	level := flags.String("log-level", "", "log level: debug, info, warn or error (env CHEF_LOG_LEVEL)")
+	mobileUIFlag := flags.Bool("mobile-ui", false, "enable embedded mobile PWA at /app (env CHEF_MOBILE_UI_ENABLED)")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -48,12 +50,10 @@ func run(ctx context.Context, args []string) (runErr error) {
 	if err != nil {
 		return err
 	}
-
 	addr := envOr(*listen, "CHEF_LISTEN_ADDR")
 	if addr == "" {
 		return nil
 	}
-
 	contract, valkeyCheck, valkeyClient, err := servingDependencies(*configDirFlag)
 	if err != nil {
 		return err
@@ -61,7 +61,6 @@ func run(ctx context.Context, args []string) (runErr error) {
 	if valkeyClient != nil {
 		defer func() { _ = valkeyClient.Close() }()
 	}
-
 	settings, obsRuntime, err := initServerObservability(envOr(*level, "CHEF_LOG_LEVEL"))
 	if err != nil {
 		return err
@@ -69,7 +68,6 @@ func run(ctx context.Context, args []string) (runErr error) {
 	defer shutdownObservabilityRuntime(ctx, obsRuntime, settings.shutdown)
 	logger := obsRuntime.Logger
 	auth.SetUserContextHook(observability.SetUserContext)
-
 	controlConfigPath := defaultedControlPlaneConfigPath(envOr(*controlConfigFlag, "CHEF_CONTROL_CONFIG"))
 	controlCfg, err := loadControlPlaneFile(controlConfigPath)
 	if err != nil {
@@ -85,6 +83,10 @@ func run(ctx context.Context, args []string) (runErr error) {
 	defer listeners.Close()
 
 	bootstrapWrite, err := bootstrapWriteEnabled(*bootstrapWriteFlag)
+	if err != nil {
+		return err
+	}
+	mobileUI, err := mobileui.Enabled(*mobileUIFlag)
 	if err != nil {
 		return err
 	}
@@ -125,6 +127,7 @@ func run(ctx context.Context, args []string) (runErr error) {
 		profiler:     listeners.profiler,
 		pprofLn:      listeners.pprof,
 		metricsLn:    listeners.metrics,
+		mobileUI:     mobileUI,
 	})
 }
 
