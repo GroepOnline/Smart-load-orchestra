@@ -9,7 +9,7 @@
     "internal/bootstrap/import_test.go": 1005,
     "internal/bridge/workflow/workflow_binding_test.go": 1436,
     "internal/cliapp/main_test.go": 1035,
-    "internal/cliapp/overview_events_test.go": 935,
+    "internal/cliapp/overview_events_test.go": 909,
     "internal/control/control_edge_test.go": 1442,
     "internal/control/control_ordering_regression_test.go": 807,
     "internal/control/job_cancel_retry_test.go": 873,

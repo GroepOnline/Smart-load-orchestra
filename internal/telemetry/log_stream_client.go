@@ -3,9 +3,7 @@ package telemetry
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -52,108 +50,43 @@ func AttemptLogsStreamPath(attemptID, cursor string) string {
 // when the server responds with HTTP 404, 501, or a non-SSE Content-Type so
 // callers can transparently fall back to HTTP polling.
 func FollowAttemptLogStream(ctx context.Context, opts LogStreamClientOptions) (bool, string, error) {
-	cursor := opts.InitialCursor
-	retryDelay := opts.RetryDelay
-	consecutive := 0
-	for {
-		done, fallback, progressed, nextCursor, nextRetry, err := streamAttemptLogsOnce(ctx, opts, cursor)
-		if nextCursor != "" {
-			cursor = nextCursor
-		}
-		if nextRetry > 0 {
-			retryDelay = nextRetry
-		}
-		if fallback {
-			return true, cursor, nil
-		}
-		if done || ctx.Err() != nil {
-			return false, cursor, nil //nolint:nilerr // clean stream termination on completion or caller cancellation
-		}
-		if progressed {
-			consecutive = 0
-		}
-		if err != nil && !opts.IsTransient(err) {
-			return false, cursor, err
-		}
-		consecutive++
-		if consecutive > opts.MaxRetries {
-			if err != nil {
-				return false, cursor, err
+	return FollowSSEStream(ctx, SSEFollowOptions{
+		StreamName:    "attempt log",
+		InitialCursor: opts.InitialCursor,
+		RetryDelay:    opts.RetryDelay,
+		MaxRetries:    opts.MaxRetries,
+		BuildPath: func(cursor string) string {
+			return AttemptLogsStreamPath(opts.AttemptID, cursor)
+		},
+		Open:     opts.Open,
+		ReadBody: opts.ReadBody,
+		HandleStatus: func(path string, res *http.Response, body []byte) (bool, bool, error) {
+			if res.StatusCode == http.StatusNotFound || res.StatusCode == http.StatusNotImplemented {
+				return false, true, nil
 			}
-			return false, cursor, fmt.Errorf("attempt log stream closed unexpectedly after %d retries", opts.MaxRetries)
-		}
-		if !opts.Sleep(ctx, opts.Backoff(retryDelay, consecutive)) {
-			return false, cursor, nil
-		}
-	}
-}
-
-func streamAttemptLogsOnce(
-	ctx context.Context,
-	opts LogStreamClientOptions,
-	cursor string,
-) (done bool, fallback bool, progressed bool, nextCursor string, retryDelay time.Duration, err error) {
-	path := AttemptLogsStreamPath(opts.AttemptID, cursor)
-	hdr := http.Header{"Accept": []string{"text/event-stream"}}
-	if cursor != "" {
-		hdr.Set("Last-Event-ID", cursor)
-	}
-	res, err := opts.Open(ctx, path, hdr)
-	if err != nil {
-		return false, false, false, cursor, 0, err
-	}
-	if res.StatusCode == http.StatusNotFound || res.StatusCode == http.StatusNotImplemented {
-		_, _ = opts.ReadBody(res)
-		return false, true, false, cursor, 0, nil
-	}
-	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
-		body, readErr := opts.ReadBody(res)
-		if readErr != nil {
-			return false, false, false, cursor, 0, readErr
-		}
-		return false, false, false, cursor, 0, opts.HandleError(path, res, body)
-	}
-	contentType := strings.ToLower(strings.TrimSpace(res.Header.Get("Content-Type")))
-	if !strings.HasPrefix(contentType, "text/event-stream") {
-		_, _ = opts.ReadBody(res)
-		return false, true, false, cursor, 0, nil
-	}
-	defer func() { _ = res.Body.Close() }()
-	return consumeAttemptLogStream(ctx, path, cursor, res.Body, opts)
-}
-
-func consumeAttemptLogStream(
-	ctx context.Context,
-	path string,
-	cursor string,
-	body io.Reader,
-	opts LogStreamClientOptions,
-) (done bool, fallback bool, progressed bool, nextCursor string, retryDelay time.Duration, err error) {
-	reader := NewSSEReader(body)
-	for {
-		if ctx.Err() != nil {
-			return true, false, progressed, cursor, reader.LastRetry(), nil //nolint:nilerr // clean stream stop on caller context cancellation
-		}
-		ev, readErr := reader.Next()
-		if readErr != nil {
-			if errors.Is(readErr, io.EOF) {
-				return false, false, progressed, cursor, reader.LastRetry(), nil
+			return false, false, opts.HandleError(path, res, body)
+		},
+		HandleNonSSE: func(_, _ string) (bool, error) {
+			return true, nil
+		},
+		IsTransient:   opts.IsTransient,
+		WrapReadError: opts.WrapReadError,
+		Backoff:       opts.Backoff,
+		Sleep:         opts.Sleep,
+		OnEvent: func(path, cursor string, ev SSEEvent) (SSEEventOutcome, error) {
+			if ev.Event == "terminal" {
+				return SSEEventOutcome{Cursor: cursor, Done: true, Progressed: true}, nil
 			}
-			return false, false, progressed, cursor, reader.LastRetry(), opts.WrapReadError(path, readErr)
-		}
-		if ev.Event == "terminal" {
-			return true, false, true, cursor, reader.LastRetry(), nil
-		}
-		if (ev.Event != "" && ev.Event != "log") || len(ev.Data) == 0 {
-			continue
-		}
-		updated, emitErr := handleAttemptLogEvent(path, cursor, ev, opts.OnRecord)
-		if emitErr != nil {
-			return false, false, progressed, cursor, reader.LastRetry(), emitErr
-		}
-		cursor = updated
-		progressed = true
-	}
+			if (ev.Event != "" && ev.Event != "log") || len(ev.Data) == 0 {
+				return SSEEventOutcome{Cursor: cursor}, nil
+			}
+			updated, emitErr := handleAttemptLogEvent(path, cursor, ev, opts.OnRecord)
+			if emitErr != nil {
+				return SSEEventOutcome{Cursor: cursor}, emitErr
+			}
+			return SSEEventOutcome{Cursor: updated, Progressed: true}, nil
+		},
+	})
 }
 
 type rawAttemptLogRecord struct {
