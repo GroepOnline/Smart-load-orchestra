@@ -21,6 +21,10 @@ const (
 	testLockDigest          = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
 )
 
+func derivePortableWorkflowExecutionBindingWithSecondaryResolver(content []byte, blobSHA, jobID, command string, fileResolver portableWorkflowFileResolver, secondaryResolver PortableWorkflowSecondaryResolver) (*PortableWorkflowExecutionBinding, error) {
+	return derivePortableWorkflowExecutionBindingWithServices(content, blobSHA, jobID, command, fileResolver, secondaryResolver, nil)
+}
+
 func directWorkflowBlobSHAForTests() string {
 	return gitBlobSHA1(directWorkflowBlobForTests())
 }

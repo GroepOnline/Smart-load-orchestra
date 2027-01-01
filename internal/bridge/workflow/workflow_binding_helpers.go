@@ -197,7 +197,7 @@ func validatePortableWorkflowRootKeys(root *yaml.Node) error {
 
 func validatePortableWorkflowJobKeys(job *yaml.Node) error {
 	return validatePortableWorkflowKeys(job, map[string]bool{
-		"name": true, "if": true, "runs-on": true, "timeout-minutes": true, "env": true, "permissions": true, "steps": true, "strategy": true, "needs": true, "outputs": true,
+		"name": true, "if": true, "runs-on": true, "timeout-minutes": true, "env": true, "permissions": true, "steps": true, "strategy": true, "needs": true, "outputs": true, "services": true,
 	}, "job")
 }
 

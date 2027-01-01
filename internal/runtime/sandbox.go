@@ -27,6 +27,13 @@ type MaskedRootBind struct {
 	AllowedPaths []string `json:"allowed_paths,omitempty"`
 }
 
+// SandboxService pairs a resolved ExecutionProfile service template name with
+// its operator-approved template specification.
+type SandboxService struct {
+	Name     string
+	Template domain.ServiceTemplate
+}
+
 // SandboxRequest carries the validated execution inputs and isolation policy
 // for one attempt.
 type SandboxRequest struct {
@@ -39,6 +46,7 @@ type SandboxRequest struct {
 	Workspace             string
 	Env                   []string
 	Resources             *domain.Resources
+	Services              []SandboxService
 	HiddenHostPaths       []string
 	ReadOnlyBindPaths     []string
 	MaskedRoots           []MaskedRootBind

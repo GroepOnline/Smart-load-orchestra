@@ -11,6 +11,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime/cache"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime/cacheprog"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/svctpl"
 )
 
 // JobImpactPrepareOptions configures impact-derived execution with optional
@@ -166,10 +167,14 @@ func (p *jobImpactPreparer) prepareSandboxSpec(ctx context.Context, attempt Atte
 	if maskedRoot != "" {
 		maskedRoots = []MaskedRootBind{{Root: maskedRoot, AllowedPaths: allowed}}
 	}
+	services, err := resolveSandboxServices(job.ServiceRefs, job.ServiceTemplates)
+	if err != nil {
+		return nil, err
+	}
 	spec, err := p.sandbox.Prepare(ctx, SandboxRequest{
 		AttemptID: attempt.ID, IsolationClass: attempt.IsolationClass, IsolationSpec: job.IsolationSpec,
 		RunnerImageMaxAgeDays: job.RunnerImageMaxAgeDays, Argv: argv, Dir: checkout.Dir, Workspace: checkout.Workspace,
-		Env: env, Resources: job.Resources, HiddenHostPaths: hidden, ReadOnlyBindPaths: roPaths,
+		Env: env, Resources: job.Resources, Services: services, HiddenHostPaths: hidden, ReadOnlyBindPaths: roPaths,
 		MaskedRoots: maskedRoots, SecretDir: secretDir, NetworkIsolated: p.networkIsolated,
 	})
 	if err != nil {
@@ -179,6 +184,18 @@ func (p *jobImpactPreparer) prepareSandboxSpec(ctx context.Context, attempt Atte
 		return nil, fmt.Errorf("%w: %q (sandbox driver returned nil specification)", ErrUnsupportedIsolationClass, attempt.IsolationClass)
 	}
 	return spec, nil
+}
+
+func resolveSandboxServices(refs []string, templates map[string]domain.ServiceTemplate) ([]SandboxService, error) {
+	ordered, err := svctpl.OrderedSelected(refs, templates)
+	if err != nil {
+		return nil, fmt.Errorf("runtime: invalid attempt service_refs: %w", err)
+	}
+	out := make([]SandboxService, len(ordered))
+	for i, item := range ordered {
+		out[i] = SandboxService{Name: item.Name, Template: item.Template}
+	}
+	return out, nil
 }
 
 func composePreparedCleanup(secretCleanup func() error, sandbox *SandboxSpec, bridge *RemoteCacheBridge, lease *CacheLease, checkout *ExactRepoCheckout) func() error {
