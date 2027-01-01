@@ -128,7 +128,7 @@ func TestJobImpactPrepareInjectsTriggerContextWithoutRewritingCommand(t *testing
 		},
 	}
 	prepare, _ := newTestJobImpactPrepare(t, remoteBase, job)
-	prepared, err := prepare(context.Background(), Attempt{ID: "att_01J00000000000000000000010", JobID: job.JobID})
+	prepared, err := prepare(context.Background(), Attempt{ID: "att_01J00000000000000000000010", JobID: job.JobID, IsolationClass: "process"})
 	if err != nil {
 		t.Fatalf("prepare: %v", err)
 	}
