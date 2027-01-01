@@ -22,6 +22,7 @@ export const NODE_OPERATIONS = {
   IssueNodeTicket: { operationId: "IssueNodeTicket", method: "POST", path: "/v1/node/{sysId}/ws-ticket", contract: "node-v1.yaml", pathParams: ["sysId"] as const, isWrite: true },
   OpenNodeChannel: { operationId: "OpenNodeChannel", method: "GET", path: "/v1/node/{sysId}/channel", contract: "node-v1.yaml", pathParams: ["sysId"] as const, isWrite: false },
   PresignArtifact: { operationId: "PresignArtifact", method: "POST", path: "/v1/node/attempts/{attId}/artifacts/presign", contract: "node-v1.yaml", pathParams: ["attId"] as const, isWrite: true },
+  PresignCacheBatch: { operationId: "PresignCacheBatch", method: "POST", path: "/v1/node/attempts/{attId}/cache/presign", contract: "node-v1.yaml", pathParams: ["attId"] as const, isWrite: true },
   PresignUpstreamArtifacts: { operationId: "PresignUpstreamArtifacts", method: "POST", path: "/v1/node/attempts/{attId}/artifacts/upstream", contract: "node-v1.yaml", pathParams: ["attId"] as const, isWrite: true },
   RenewLease: { operationId: "RenewLease", method: "POST", path: "/v1/node/attempts/{attId}/lease/renew", contract: "node-v1.yaml", pathParams: ["attId"] as const, isWrite: true },
 } as const satisfies Record<string, OrchestraOperationDescriptor>;
@@ -39,6 +40,7 @@ export interface OrchestraNodeOperations {
   issueNodeTicket<T = Record<string, unknown>>(params: { sysId: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   openNodeChannel<T = Record<string, unknown>>(params: { sysId: string }, options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<T>>;
   presignArtifact<T = Record<string, unknown>>(params: { attId: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
+  presignCacheBatch<T = Record<string, unknown>>(params: { attId: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   presignUpstreamArtifacts<T = Record<string, unknown>>(params: { attId: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   renewLease<T = Record<string, unknown>>(params: { attId: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
 }
@@ -57,6 +59,7 @@ export function createNodeOperations(exec: OrchestraOperationExecutor): Orchestr
     issueNodeTicket: <T = Record<string, unknown>>(params: { sysId: string }, options?: OrchestraWriteOptions) => exec<T>(NODE_OPERATIONS.IssueNodeTicket, params, options),
     openNodeChannel: <T = Record<string, unknown>>(params: { sysId: string }, options?: OrchestraRequestOptions) => exec<T>(NODE_OPERATIONS.OpenNodeChannel, params, options),
     presignArtifact: <T = Record<string, unknown>>(params: { attId: string }, options?: OrchestraWriteOptions) => exec<T>(NODE_OPERATIONS.PresignArtifact, params, options),
+    presignCacheBatch: <T = Record<string, unknown>>(params: { attId: string }, options?: OrchestraWriteOptions) => exec<T>(NODE_OPERATIONS.PresignCacheBatch, params, options),
     presignUpstreamArtifacts: <T = Record<string, unknown>>(params: { attId: string }, options?: OrchestraWriteOptions) => exec<T>(NODE_OPERATIONS.PresignUpstreamArtifacts, params, options),
     renewLease: <T = Record<string, unknown>>(params: { attId: string }, options?: OrchestraWriteOptions) => exec<T>(NODE_OPERATIONS.RenewLease, params, options),
   };

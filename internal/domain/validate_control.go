@@ -116,7 +116,7 @@ func (p *Pool) Validate() error {
 			return invalid(kind, field+".placement", fmt.Sprintf("invalid value %q", t.Placement))
 		}
 	}
-	return nil
+	return checkOptRef(kind, "cache_store_id", p.CacheStoreID, KindCacheStore)
 }
 
 func (s *System) Validate() error {
@@ -239,6 +239,9 @@ func (p *ExecutionProfile) Validate() error {
 	if err := checkNonEmpty(kind, "cache_policy", p.CachePolicy); err != nil {
 		return err
 	}
+	if err := checkOptRef(kind, "cache_store_id", p.CacheStoreID, KindCacheStore); err != nil {
+		return err
+	}
 	if err := checkIDSlice(kind, "allowed_secret_refs", p.AllowedSecretRefs, KindSecretRef); err != nil {
 		return err
 	}
@@ -350,32 +353,35 @@ func validateCanonicalFloatMap(kind EntityKind, field string, values map[string]
 
 func (r *Rule) Validate() error {
 	const kind = KindRule
-	if err := r.validateKind(kind); err != nil {
+	return firstErr(
+		r.validateKind(kind),
+		checkMap(kind, "when", r.When),
+		checkMap(kind, "then", r.Then),
+		checkRef(kind, "pool_id", r.PoolID, KindPool),
+		checkRef(kind, "apply_profile", r.ApplyProfile, KindExecutionProfile),
+		checkStrings(kind, "allowed_isolation", r.AllowedIsolation),
+		validateRuleWeights(kind, r.Weights),
+		validateRulePsiThresholds(kind, r.PsiThresholds),
+		checkNonNegFloat(kind, "tier_hysteresis", r.TierHysteresis),
+		checkOptRef(kind, "burst_budget_ref", r.BurstBudgetRef, KindBudget),
+	)
+}
+
+func (p *SyncProposal) Validate() error {
+	const kind = KindPlatformPolicy
+	if err := firstErr(
+		checkNonEmpty(kind, "id", p.ID),
+		checkNonNeg(kind, "current_limit", p.CurrentLimit),
+		checkNonNeg(kind, "proposed_limit", p.ProposedLimit),
+		checkURI(kind, "source", p.Source),
+	); err != nil {
 		return err
 	}
-	if err := checkMap(kind, "when", r.When); err != nil {
-		return err
+	if err := checkUTC(p.ObservedAt); err != nil {
+		return invalid(kind, "observed_at", err.Error())
 	}
-	if err := checkMap(kind, "then", r.Then); err != nil {
-		return err
+	if !p.State.Valid() {
+		return invalid(kind, "state", fmt.Sprintf("invalid value %q", p.State))
 	}
-	if err := checkRef(kind, "pool_id", r.PoolID, KindPool); err != nil {
-		return err
-	}
-	if err := checkRef(kind, "apply_profile", r.ApplyProfile, KindExecutionProfile); err != nil {
-		return err
-	}
-	if err := checkStrings(kind, "allowed_isolation", r.AllowedIsolation); err != nil {
-		return err
-	}
-	if err := validateRuleWeights(kind, r.Weights); err != nil {
-		return err
-	}
-	if err := validateRulePsiThresholds(kind, r.PsiThresholds); err != nil {
-		return err
-	}
-	if err := checkNonNegFloat(kind, "tier_hysteresis", r.TierHysteresis); err != nil {
-		return err
-	}
-	return checkOptRef(kind, "burst_budget_ref", r.BurstBudgetRef, KindBudget)
+	return nil
 }

@@ -4,28 +4,35 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime/cache"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime/cacheprog"
 )
 
 // JobImpactPrepareOptions configures impact-derived execution with optional
 // sandbox isolation, trust-tiered local caching, hidden host credential paths,
 // and read-only toolchain bind roots.
 type JobImpactPrepareOptions struct {
-	Plane           AttemptJobPlane
-	Materializer    *ExactRepoMaterializer
-	EnvAllow        []string
-	ProbeTimeout    time.Duration
-	Sandbox         *SandboxRegistry
-	RequireSandbox  bool
-	Cache           *LocalCacheManager
-	HiddenHostPaths []string
-	ToolchainRoots  []string
-	NetworkIsolated bool
-	SecretTmpfsRoot string
-	SecretDelivery  string
+	Plane                  AttemptJobPlane
+	Materializer           *ExactRepoMaterializer
+	EnvAllow               []string
+	ProbeTimeout           time.Duration
+	Sandbox                *SandboxRegistry
+	RequireSandbox         bool
+	Cache                  *LocalCacheManager
+	HiddenHostPaths        []string
+	ToolchainRoots         []string
+	NetworkIsolated        bool
+	CacheProgBinary        string
+	CacheRequestTimeout    time.Duration
+	CacheUploadConcurrency int
+	CacheLogger            *slog.Logger
+	SecretTmpfsRoot        string
+	SecretDelivery         string
 }
 
 // NewJobImpactPrepareCommandWithOptions validates opts and builds a
@@ -60,32 +67,48 @@ func NewJobImpactPrepareCommandWithOptions(opts JobImpactPrepareOptions) (Prepar
 		return nil, fmt.Errorf("runtime: unsupported secret delivery %q (must be \"file\" or \"env\")", opts.SecretDelivery)
 	}
 	p := &jobImpactPreparer{
-		plane:           opts.Plane,
-		materializer:    opts.Materializer,
-		envAllow:        append([]string(nil), opts.EnvAllow...),
-		probeTimeout:    opts.ProbeTimeout,
-		sandbox:         opts.Sandbox,
-		requireSandbox:  opts.RequireSandbox,
-		cache:           opts.Cache,
-		hiddenHostPaths: hidden,
-		toolchainRoots:  toolchainRoots,
-		networkIsolated: opts.NetworkIsolated,
-		secretTmpfsRoot: strings.TrimSpace(opts.SecretTmpfsRoot),
-		secretDelivery:  secretDelivery,
+		plane: opts.Plane, materializer: opts.Materializer, envAllow: append([]string(nil), opts.EnvAllow...),
+		probeTimeout: opts.ProbeTimeout, sandbox: opts.Sandbox, requireSandbox: opts.RequireSandbox,
+		cache: opts.Cache, hiddenHostPaths: hidden, toolchainRoots: toolchainRoots, networkIsolated: opts.NetworkIsolated,
+		cacheProgBinary: strings.TrimSpace(opts.CacheProgBinary), cacheRequestTimeout: opts.CacheRequestTimeout,
+		cacheUploadConcurrency: opts.CacheUploadConcurrency, cacheLogger: opts.CacheLogger,
+		secretTmpfsRoot: strings.TrimSpace(opts.SecretTmpfsRoot), secretDelivery: secretDelivery,
 	}
 	return p.prepare, nil
 }
 
-func executableEnvWithCacheAndTrigger(workspace string, allow []string, lease *CacheLease, triggerCtx *domain.TriggerContext) ([]string, error) {
-	var (
-		env []string
-		err error
-	)
-	if lease == nil {
-		env, err = executableEnv(workspace, allow)
-	} else {
-		env, err = executableEnvForLease(workspace, allow, lease)
+func (p *jobImpactPreparer) prepareAttemptEnvAndCache(attempt Attempt, job AttemptJob, workspace string, lease *CacheLease) ([]string, *RemoteCacheBridge, []string, func() *domain.AttemptCacheTelemetry, error) {
+	env, err := executableEnvWithCacheAndTrigger(workspace, p.envAllow, lease, job.TriggerContext)
+	if err != nil {
+		return nil, nil, nil, nil, fmt.Errorf("runtime: prepare execution environment: %w", err)
 	}
+	presignPlane, ok := p.plane.(AttemptCachePresignPlane)
+	if !ok {
+		return env, nil, nil, nil, nil
+	}
+	leaseDir := ""
+	if lease != nil {
+		leaseDir = lease.GoBuildDir
+	}
+	bridge, goCacheProg, cacheProgBin, finalize, err := cacheprog.PrepareAttemptBridge(cacheprog.AttemptBridgeStartParams{
+		CacheConfig: job.Cache, CachePolicy: job.CachePolicy, Plane: presignPlane, CacheProgBinary: p.cacheProgBinary,
+		Workspace: workspace, LeaseGoBuildDir: leaseDir, AttemptID: attempt.ID, FenceToken: attempt.FenceToken,
+		RequestTimeout: p.cacheRequestTimeout, FallbackTimeout: p.probeTimeout, UploadConcurrency: p.cacheUploadConcurrency, Logger: p.cacheLogger,
+	})
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	if goCacheProg != "" {
+		env = append(env, cacheprog.GoCacheProgEnvVarName+"="+goCacheProg)
+	}
+	if cacheProgBin != "" {
+		return env, bridge, []string{cacheProgBin}, finalize, nil
+	}
+	return env, bridge, nil, finalize, nil
+}
+
+func executableEnvWithCacheAndTrigger(workspace string, allow []string, lease *CacheLease, triggerCtx *domain.TriggerContext) ([]string, error) {
+	env, err := cache.ExecutableEnv(workspace, allow, lease)
 	if err != nil {
 		return nil, err
 	}
@@ -94,10 +117,6 @@ func executableEnvWithCacheAndTrigger(workspace string, allow []string, lease *C
 		return nil, err
 	}
 	return append(env, triggerEnv...), nil
-}
-
-func executableEnvForLease(workspace string, allow []string, lease *CacheLease) ([]string, error) {
-	return buildWorkspaceBaseEnv(workspace, allow, lease.XDGDir, lease.GoBuildDir, lease.GoModDir)
 }
 
 func (p *jobImpactPreparer) acquireAttemptCache(job AttemptJob, workspace string) (*CacheLease, error) {
@@ -110,7 +129,6 @@ func (p *jobImpactPreparer) acquireAttemptCache(job AttemptJob, workspace string
 	}
 	return lease, nil
 }
-
 func isHostModeIsolationClass(class string) bool {
 	return class == "process" || class == string(domain.AdapterNodeDaemon)
 }
@@ -128,7 +146,7 @@ func (p *jobImpactPreparer) checkIsolationBeforeMaterialize(attempt Attempt) err
 	return nil
 }
 
-func (p *jobImpactPreparer) prepareSandboxSpec(ctx context.Context, attempt Attempt, job AttemptJob, checkout *ExactRepoCheckout, lease *CacheLease, argv, env []string, secretDir string) (*SandboxSpec, error) {
+func (p *jobImpactPreparer) prepareSandboxSpec(ctx context.Context, attempt Attempt, job AttemptJob, checkout *ExactRepoCheckout, lease *CacheLease, extraROPaths, argv, env []string, secretDir string) (*SandboxSpec, error) {
 	if p.sandbox == nil && !p.requireSandbox {
 		if !isHostModeIsolationClass(attempt.IsolationClass) {
 			return nil, fmt.Errorf("%w: %q (runner has no sandbox drivers configured)", ErrUnsupportedIsolationClass, attempt.IsolationClass)
@@ -136,41 +154,23 @@ func (p *jobImpactPreparer) prepareSandboxSpec(ctx context.Context, attempt Atte
 		return nil, nil
 	}
 	hidden := append([]string(nil), p.hiddenHostPaths...)
-	var maskedRoots []MaskedRootBind
-	if lease != nil {
-		if len(lease.ForeignTierRoots) > 0 {
-			hidden = append(hidden, lease.ForeignTierRoots...)
-		}
-		if lease.CacheRoot != "" {
-			var allowed []string
-			if lease.Persistent {
-				for _, dir := range []string{lease.GoBuildDir, lease.GoModDir, lease.XDGDir} {
-					if dir != "" {
-						allowed = append(allowed, dir)
-					}
-				}
-			}
-			maskedRoots = append(maskedRoots, MaskedRootBind{
-				Root:         lease.CacheRoot,
-				AllowedPaths: allowed,
-			})
+	roPaths := append([]string(nil), p.toolchainRoots...)
+	for _, extra := range extraROPaths {
+		if extra != "" {
+			roPaths = append(roPaths, extra)
 		}
 	}
+	extraHidden, maskedRoot, allowed := cache.SandboxMountPaths(lease)
+	hidden = append(hidden, extraHidden...)
+	var maskedRoots []MaskedRootBind
+	if maskedRoot != "" {
+		maskedRoots = []MaskedRootBind{{Root: maskedRoot, AllowedPaths: allowed}}
+	}
 	spec, err := p.sandbox.Prepare(ctx, SandboxRequest{
-		AttemptID:             attempt.ID,
-		IsolationClass:        attempt.IsolationClass,
-		IsolationSpec:         job.IsolationSpec,
-		RunnerImageMaxAgeDays: job.RunnerImageMaxAgeDays,
-		Argv:                  argv,
-		Dir:                   checkout.Dir,
-		Workspace:             checkout.Workspace,
-		Env:                   env,
-		Resources:             job.Resources,
-		HiddenHostPaths:       hidden,
-		ReadOnlyBindPaths:     p.toolchainRoots,
-		MaskedRoots:           maskedRoots,
-		SecretDir:             secretDir,
-		NetworkIsolated:       p.networkIsolated,
+		AttemptID: attempt.ID, IsolationClass: attempt.IsolationClass, IsolationSpec: job.IsolationSpec,
+		RunnerImageMaxAgeDays: job.RunnerImageMaxAgeDays, Argv: argv, Dir: checkout.Dir, Workspace: checkout.Workspace,
+		Env: env, Resources: job.Resources, HiddenHostPaths: hidden, ReadOnlyBindPaths: roPaths,
+		MaskedRoots: maskedRoots, SecretDir: secretDir, NetworkIsolated: p.networkIsolated,
 	})
 	if err != nil {
 		return nil, err
@@ -181,29 +181,19 @@ func (p *jobImpactPreparer) prepareSandboxSpec(ctx context.Context, attempt Atte
 	return spec, nil
 }
 
-func composePreparedCleanup(secretCleanup func() error, sandbox *SandboxSpec, lease *CacheLease, checkout *ExactRepoCheckout) func() error {
-	return func() error {
-		var errs []error
-		if secretCleanup != nil {
-			if err := secretCleanup(); err != nil {
-				errs = append(errs, err)
-			}
-		}
-		if sandbox != nil && sandbox.Cleanup != nil {
-			if err := sandbox.Cleanup(); err != nil {
-				errs = append(errs, err)
-			}
-		}
-		if lease != nil {
-			if err := lease.Release(); err != nil {
-				errs = append(errs, err)
-			}
-		}
-		if checkout != nil {
-			if err := checkout.Cleanup(); err != nil {
-				errs = append(errs, err)
-			}
-		}
-		return errors.Join(errs...)
+func composePreparedCleanup(secretCleanup func() error, sandbox *SandboxSpec, bridge *RemoteCacheBridge, lease *CacheLease, checkout *ExactRepoCheckout) func() error {
+	fns := []func() error{secretCleanup}
+	if bridge != nil {
+		fns = append(fns, func() error { _ = bridge.Close(0); return nil })
 	}
+	if sandbox != nil {
+		fns = append(fns, sandbox.Cleanup)
+	}
+	if lease != nil {
+		fns = append(fns, lease.Release)
+	}
+	if checkout != nil {
+		fns = append(fns, checkout.Cleanup)
+	}
+	return cacheprog.JoinCleanup(fns...)
 }

@@ -2,22 +2,27 @@ package control
 
 import (
 	"context"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/control/cacheguard"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
-// --- Standard CRUD Operations (Pool, ExecutionProfile, CacheStore, SecretRef, Source, TenantQuota, WebhookDestination) ---
-
+func requireCacheStoreGuard(svc *Service, cacheStoreID *string) func(context.Context) error {
+	return cacheguard.RequireExists(svc.deps.Entities, cacheStoreID, func(msg string, err error) error {
+		return unprocessable(ErrCodeUnprocessable, msg, err)
+	}, translateError)
+}
 func (s *catalogCRUDService) ListPools(ctx context.Context, cursor string, limit int) (ListPage[domain.Pool], error) {
 	return listEntities[domain.Pool](ctx, s.svc, domain.KindPool, cursor, limit)
 }
 func (s *catalogCRUDService) CreatePool(ctx context.Context, opts MutateOptions, p domain.Pool) (domain.Pool, int64, error) {
-	return createEntity(ctx, s.svc, domain.KindPool, opts, p, func(v *domain.Pool) *domain.Envelope { return &v.Envelope }, nil)
+	return createEntity(ctx, s.svc, domain.KindPool, opts, p, func(v *domain.Pool) *domain.Envelope { return &v.Envelope }, nil, requireCacheStoreGuard(s.svc, p.CacheStoreID))
 }
 func (s *catalogCRUDService) GetPool(ctx context.Context, id string) (domain.Pool, int64, error) {
 	return getEntity[domain.Pool](ctx, s.svc, domain.KindPool, id)
 }
 func (s *catalogCRUDService) PutPool(ctx context.Context, id string, opts MutateOptions, p domain.Pool) (domain.Pool, int64, error) {
-	return putEntity(ctx, s.svc, domain.KindPool, id, opts, p, func(v *domain.Pool) *domain.Envelope { return &v.Envelope }, nil)
+	return putEntity(ctx, s.svc, domain.KindPool, id, opts, p, func(v *domain.Pool) *domain.Envelope { return &v.Envelope }, nil, requireCacheStoreGuard(s.svc, p.CacheStoreID))
 }
 func (s *catalogCRUDService) DeletePool(ctx context.Context, id string, opts MutateOptions) error {
 	guard := func(ctx context.Context, _ string) error {
@@ -35,23 +40,21 @@ func (s *catalogCRUDService) DeletePool(ctx context.Context, id string, opts Mut
 	}
 	return deleteEntity(ctx, s.svc, domain.KindPool, id, opts, nil, guard)
 }
-
 func (s *catalogCRUDService) ListExecutionProfiles(ctx context.Context, cursor string, limit int) (ListPage[domain.ExecutionProfile], error) {
 	return listEntities[domain.ExecutionProfile](ctx, s.svc, domain.KindExecutionProfile, cursor, limit)
 }
 func (s *catalogCRUDService) CreateExecutionProfile(ctx context.Context, opts MutateOptions, p domain.ExecutionProfile) (domain.ExecutionProfile, int64, error) {
-	return createEntity(ctx, s.svc, domain.KindExecutionProfile, opts, p, func(v *domain.ExecutionProfile) *domain.Envelope { return &v.Envelope }, nil)
+	return createEntity(ctx, s.svc, domain.KindExecutionProfile, opts, p, func(v *domain.ExecutionProfile) *domain.Envelope { return &v.Envelope }, nil, requireCacheStoreGuard(s.svc, p.CacheStoreID))
 }
 func (s *catalogCRUDService) GetExecutionProfile(ctx context.Context, id string) (domain.ExecutionProfile, int64, error) {
 	return getEntity[domain.ExecutionProfile](ctx, s.svc, domain.KindExecutionProfile, id)
 }
 func (s *catalogCRUDService) PutExecutionProfile(ctx context.Context, id string, opts MutateOptions, p domain.ExecutionProfile) (domain.ExecutionProfile, int64, error) {
-	return putEntity(ctx, s.svc, domain.KindExecutionProfile, id, opts, p, func(v *domain.ExecutionProfile) *domain.Envelope { return &v.Envelope }, nil)
+	return putEntity(ctx, s.svc, domain.KindExecutionProfile, id, opts, p, func(v *domain.ExecutionProfile) *domain.Envelope { return &v.Envelope }, nil, requireCacheStoreGuard(s.svc, p.CacheStoreID))
 }
 func (s *catalogCRUDService) DeleteExecutionProfile(ctx context.Context, id string, opts MutateOptions) error {
 	return deleteEntity(ctx, s.svc, domain.KindExecutionProfile, id, opts, nil)
 }
-
 func (s *catalogCRUDService) ListCacheStores(ctx context.Context, cursor string, limit int) (ListPage[domain.CacheStore], error) {
 	return listEntities[domain.CacheStore](ctx, s.svc, domain.KindCacheStore, cursor, limit)
 }
@@ -67,7 +70,6 @@ func (s *catalogCRUDService) PutCacheStore(ctx context.Context, id string, opts 
 func (s *catalogCRUDService) DeleteCacheStore(ctx context.Context, id string, opts MutateOptions) error {
 	return deleteEntity(ctx, s.svc, domain.KindCacheStore, id, opts, nil)
 }
-
 func (s *catalogCRUDService) ListSecretRefs(ctx context.Context, cursor string, limit int) (ListPage[domain.SecretRef], error) {
 	return listEntities[domain.SecretRef](ctx, s.svc, domain.KindSecretRef, cursor, limit)
 }
@@ -83,7 +85,6 @@ func (s *catalogCRUDService) PutSecretRef(ctx context.Context, id string, opts M
 func (s *catalogCRUDService) DeleteSecretRef(ctx context.Context, id string, opts MutateOptions) error {
 	return deleteEntity(ctx, s.svc, domain.KindSecretRef, id, opts, nil)
 }
-
 func (s *catalogCRUDService) ListSources(ctx context.Context, cursor string, limit int) (ListPage[domain.Source], error) {
 	return listEntities[domain.Source](ctx, s.svc, domain.KindSource, cursor, limit)
 }
@@ -99,7 +100,6 @@ func (s *catalogCRUDService) PutSource(ctx context.Context, id string, opts Muta
 func (s *catalogCRUDService) DeleteSource(ctx context.Context, id string, opts MutateOptions) error {
 	return deleteEntity(ctx, s.svc, domain.KindSource, id, opts, nil)
 }
-
 func (s *catalogCRUDService) ListWebhookDestinations(ctx context.Context, cursor string, limit int) (ListPage[domain.WebhookDestination], error) {
 	return listEntities[domain.WebhookDestination](ctx, s.svc, domain.KindWebhookDestination, cursor, limit)
 }

@@ -88,6 +88,20 @@
       "pattern": "^sha256:[0-9a-f]{64}$",
       "description": "SHA-256 digest of the exact executor binary reported at terminal completion. Optional for legacy terminal attempts and absent before completion."
     },
+    "cache_telemetry": {
+      "type": "object",
+      "description": "Per-attempt local and remote build cache hit/miss and transfer metrics reported at terminal completion.",
+      "properties": {
+        "hits": { "type": "integer", "minimum": 0 },
+        "misses": { "type": "integer", "minimum": 0 },
+        "remote_hits": { "type": "integer", "minimum": 0 },
+        "remote_misses": { "type": "integer", "minimum": 0 },
+        "remote_download_bytes": { "type": "integer", "minimum": 0 },
+        "remote_upload_bytes": { "type": "integer", "minimum": 0 },
+        "remote_latency_ms": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
     "state": {
       "type": "string",
       "enum": [

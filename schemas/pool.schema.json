@@ -57,6 +57,12 @@
         ],
         "additionalProperties": false
       }
+    },
+    "cache_store_id": {
+      "description": "Optional CacheStore identifier bound as the pool-level remote build cache default.",
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^csh_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
     }
   },
   "required": [
