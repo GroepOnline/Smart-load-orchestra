@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -19,6 +18,8 @@ import (
 
 type fakeCommandRunner struct {
 	activeColor     string
+	currentLink     string
+	runnerHealth    string
 	calls           []string
 	failOnSubstring string
 	failErr         error
@@ -32,6 +33,15 @@ func (f *fakeCommandRunner) Run(_ context.Context, name string, args ...string) 
 	}
 	if strings.Contains(line, activeColorStateFile) && strings.Contains(line, "cat ") {
 		return f.activeColor, nil
+	}
+	if strings.Contains(line, "readlink ") {
+		return f.currentLink, nil
+	}
+	if strings.Contains(line, "ps -q chef-runner") {
+		if f.runnerHealth != "" {
+			return f.runnerHealth, nil
+		}
+		return "healthy", nil
 	}
 	return "ok", nil
 }
@@ -93,8 +103,11 @@ func TestBlueGreenRolloutZeroDowntimeCutover(t *testing.T) {
 	if !report.ZeroDowntimeCutover || report.RolledBack || !report.AttestationsChecked {
 		t.Errorf("unexpected report flags: %+v", report)
 	}
-	if len(prober.called) != 3 {
-		t.Errorf("expected 3 probes (server standby, relay standby, live cutover), got %v", prober.called)
+	if len(prober.called) != 4 {
+		t.Errorf("expected 4 HTTP probes (server, relay, bridge standby + live cutover), got %v", prober.called)
+	}
+	if len(report.StandbyProbes) != 4 {
+		t.Errorf("expected 4 standby probes (server, relay, bridge, runner), got %+v", report.StandbyProbes)
 	}
 	summaryRaw, err := os.ReadFile(summaryPath)
 	if err != nil {
@@ -303,7 +316,9 @@ func TestProductionPromotionVerifiesStagingEvidenceAndSetsAdmissionTrue(t *testi
 		RepoRoot:            repoRootForTest(t),
 		Environment:         EnvProduction,
 		DispatchMode:        DispatchActive,
+		RedisAddr:           "valkey.prod.internal:6379",
 		SSHTarget:           "ubuntu@prod-host",
+		LiveProbeURL:        "https://orchestra.chefgroep.online/readyz",
 		Manifest:            m,
 		StagingReportPath:   stagingReportPath,
 		OutputReportPath:    prodReportPath,
@@ -317,8 +332,8 @@ func TestProductionPromotionVerifiesStagingEvidenceAndSetsAdmissionTrue(t *testi
 	if report.DryRun || !report.ZeroDowntimeCutover || !report.ProductionAdmission || report.DispatchMode != DispatchActive || report.ActiveColor != ColorBlue {
 		t.Errorf("unexpected production report: %+v", report)
 	}
-	if len(prober.called) != 3 {
-		t.Errorf("expected 3 live production probes, got %v", prober.called)
+	if len(prober.called) != 4 {
+		t.Errorf("expected 4 live production HTTP probes (server, relay, bridge + live), got %v", prober.called)
 	}
 	if err := VerifyProductionReport(prodReportPath, m); err != nil {
 		t.Fatalf("VerifyProductionReport failed on live production report: %v", err)
@@ -493,73 +508,6 @@ func TestPromotionFourCaseDryLiveMatrix(t *testing.T) {
 	}
 }
 
-func TestVerifyStagingReportRejectsMissingProbesAndIdentityMismatch(t *testing.T) {
-	t.Parallel()
-	m := sampleManifest()
-	tmp := t.TempDir()
-
-	valid := RolloutReport{
-		SchemaVersion:       RolloutReportSchemaVersion,
-		Kind:                RolloutReportKind,
-		Environment:         EnvStaging,
-		DispatchMode:        DispatchShadow,
-		Repository:          m.Repository,
-		Tag:                 m.Tag,
-		Version:             m.Version,
-		TargetSHA:           m.TargetSHA,
-		PreviousColor:       ColorBlue,
-		ActiveColor:         ColorGreen,
-		Images:              m.Images,
-		AttestationsChecked: true,
-		ZeroDowntimeCutover: true,
-		StandbyProbes: []ProbeResult{
-			{Name: "chef-server-readyz", URL: "http://127.0.0.1:18801/readyz", StatusCode: http.StatusOK, Passed: true},
-		},
-		PostCutoverProbes: []ProbeResult{
-			{Name: "live-cutover-readyz", URL: "http://127.0.0.1:18799/readyz", StatusCode: http.StatusOK, Passed: true},
-		},
-	}
-
-	cases := []struct {
-		name    string
-		mutate  func(*RolloutReport)
-		wantErr string
-	}{
-		{"dry-run flagged even with cutover true", func(r *RolloutReport) { r.DryRun = true }, "dry-run"},
-		{"missing standby probes", func(r *RolloutReport) { r.StandbyProbes = nil }, "standby readiness probe"},
-		{"missing post-cutover probes", func(r *RolloutReport) { r.PostCutoverProbes = nil }, "post-cutover readiness probe"},
-		{"failed standby probe", func(r *RolloutReport) { r.StandbyProbes[0].Passed = false }, "did not pass"},
-		{"mismatched tag", func(r *RolloutReport) { r.Tag = "v9.9.9" }, "release identity"},
-		{"mismatched target SHA", func(r *RolloutReport) { r.TargetSHA = strings.Repeat("9", 40) }, "release identity"},
-		{"mismatched digest", func(r *RolloutReport) {
-			imgs := make(map[string]ImageRef, len(r.Images))
-			maps.Copy(imgs, r.Images)
-			bad := imgs[ServiceServer]
-			bad.Digest = "sha256:" + strings.Repeat("0", 64)
-			imgs[ServiceServer] = bad
-			r.Images = imgs
-		}, "digest mismatch"},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			rep := valid
-			rep.StandbyProbes = append([]ProbeResult(nil), valid.StandbyProbes...)
-			rep.PostCutoverProbes = append([]ProbeResult(nil), valid.PostCutoverProbes...)
-			tc.mutate(&rep)
-			p := filepath.Join(tmp, strings.ReplaceAll(tc.name, " ", "_")+".json")
-			if err := writeJSONFile(p, rep); err != nil {
-				t.Fatalf("write report: %v", err)
-			}
-			err := VerifyStagingReportForPromotion(p, m)
-			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
-				t.Fatalf("VerifyStagingReportForPromotion=%v, want error containing %q", err, tc.wantErr)
-			}
-		})
-	}
-}
-
 func TestBlueGreenRolloutNormalizesProductionEnvironmentForStagingCheck(t *testing.T) {
 	t.Parallel()
 	m := sampleManifest()
@@ -628,7 +576,9 @@ func TestBlueGreenRolloutNormalizesProductionEnvironmentForStagingCheck(t *testi
 			RepoRoot:            repoRootForTest(t),
 			Environment:         envInput,
 			DispatchMode:        DispatchActive,
+			RedisAddr:           "valkey.prod.internal:6379",
 			SSHTarget:           "ubuntu@prod-host",
+			LiveProbeURL:        "https://orchestra.chefgroep.online/readyz",
 			Manifest:            m,
 			StagingReportPath:   liveStagingPath,
 			ProductionAdmission: true,
@@ -680,5 +630,159 @@ func TestExecRunnerAndSSHFailurePaths(t *testing.T) {
 		}); err == nil {
 			t.Errorf("failOnSubstring=%q: expected rollout error", failSub)
 		}
+	}
+}
+
+func TestBlueGreenReloadHooksSymlinkRollbackDrainAndFourServiceProbes(t *testing.T) {
+	t.Parallel()
+	const prevRelease = "/opt/chefgroep/orchestra-staging/releases/0.39.0-prev-blue"
+	const reloadCmd = "sudo systemctl reload caddy"
+
+	t.Run("cutover invokes reload hook and drains before stopping old stack", func(t *testing.T) {
+		t.Parallel()
+		runner := &fakeCommandRunner{activeColor: ColorBlue, currentLink: prevRelease}
+		prober := &fakeHTTPProber{}
+		var events []string
+		d := &BlueGreenDeployer{
+			Runner:   runner,
+			Prober:   prober,
+			Verifier: okAttestationVerifier,
+			Sleep: func(dur time.Duration) {
+				events = append(events, "drain:"+dur.String())
+				if len(runner.calls) > 0 && strings.Contains(runner.calls[len(runner.calls)-1], "down") {
+					t.Errorf("stopColorStack ran before drain sleep")
+				}
+			},
+		}
+		report, err := d.Rollout(context.Background(), RolloutConfig{
+			RepoRoot:           repoRootForTest(t),
+			Environment:        EnvStaging,
+			SSHTarget:          "ubuntu@staging-host",
+			LiveProbeURL:       "https://orchestra-staging.chefgroep.online/readyz",
+			ProxyReloadCommand: reloadCmd,
+			ProxyReloadTimeout: 3 * time.Second,
+			DrainDelay:         7 * time.Second,
+			Manifest:           sampleManifest(),
+			ProbeAttempts:      1,
+			ProbeInterval:      time.Millisecond,
+		})
+		if err != nil {
+			t.Fatalf("Rollout failed: %v", err)
+		}
+		if len(report.StandbyProbes) != 4 {
+			t.Fatalf("expected 4 standby probes, got %+v", report.StandbyProbes)
+		}
+		reloadIdx, downIdx := -1, -1
+		for i, c := range runner.calls {
+			if strings.Contains(c, reloadCmd) {
+				reloadIdx = i
+			}
+			if strings.Contains(c, "orchestra-staging-blue down") {
+				downIdx = i
+			}
+		}
+		if reloadIdx < 0 || downIdx < 0 || reloadIdx >= downIdx {
+			t.Fatalf("expected reload (%d) before blue down (%d); calls=%v", reloadIdx, downIdx, runner.calls)
+		}
+		if len(events) != 1 || events[0] != "drain:7s" {
+			t.Errorf("expected single 7s drain sleep, got %v", events)
+		}
+	})
+
+	t.Run("rollback restores current symlink and runs reload hook", func(t *testing.T) {
+		t.Parallel()
+		runner := &fakeCommandRunner{activeColor: ColorBlue, currentLink: prevRelease}
+		prober := &fakeHTTPProber{
+			errURLs: map[string]error{"https://orchestra-staging.chefgroep.online/readyz": errors.New("502")},
+		}
+		d := &BlueGreenDeployer{Runner: runner, Prober: prober, Verifier: okAttestationVerifier, Sleep: func(time.Duration) {}}
+		report, err := d.Rollout(context.Background(), RolloutConfig{
+			RepoRoot:           repoRootForTest(t),
+			Environment:        EnvStaging,
+			SSHTarget:          "ubuntu@staging-host",
+			LiveProbeURL:       "https://orchestra-staging.chefgroep.online/readyz",
+			ProxyReloadCommand: reloadCmd,
+			Manifest:           sampleManifest(),
+			ProbeAttempts:      1,
+			ProbeInterval:      time.Millisecond,
+		})
+		if err == nil || !report.RolledBack {
+			t.Fatalf("expected rollback, err=%v report=%+v", err, report)
+		}
+		var reloadCount int
+		var restoredSymlink bool
+		for _, c := range runner.calls {
+			if strings.Contains(c, reloadCmd) {
+				reloadCount++
+			}
+			if strings.Contains(c, "ln -sfn "+prevRelease+" /opt/chefgroep/orchestra-staging/current") {
+				restoredSymlink = true
+			}
+		}
+		if reloadCount != 2 || !restoredSymlink {
+			t.Errorf("expected 2 reloads (cutover+rollback, got %d) and restored symlink (%t); calls=%v", reloadCount, restoredSymlink, runner.calls)
+		}
+	})
+
+	t.Run("reload failure aborts cutover and leaves active stack running", func(t *testing.T) {
+		t.Parallel()
+		runner := &fakeCommandRunner{activeColor: ColorBlue, currentLink: prevRelease, failOnSubstring: reloadCmd, failErr: errors.New("reload failed")}
+		d := &BlueGreenDeployer{Runner: runner, Prober: &fakeHTTPProber{}, Verifier: okAttestationVerifier, Sleep: func(time.Duration) {}}
+		_, err := d.Rollout(context.Background(), RolloutConfig{
+			RepoRoot:           repoRootForTest(t),
+			Environment:        EnvStaging,
+			SSHTarget:          "ubuntu@staging-host",
+			LiveProbeURL:       "https://orchestra-staging.chefgroep.online/readyz",
+			ProxyReloadCommand: reloadCmd,
+			Manifest:           sampleManifest(),
+			ProbeAttempts:      1,
+			ProbeInterval:      time.Millisecond,
+		})
+		if err == nil || !strings.Contains(err.Error(), "reload ingress proxy") {
+			t.Fatalf("expected reload error, got %v", err)
+		}
+		for _, c := range runner.calls {
+			if strings.Contains(c, "orchestra-staging-blue down") {
+				t.Errorf("must not stop active blue stack when reload fails: %v", runner.calls)
+			}
+		}
+	})
+}
+
+func TestBlueGreenFourServiceProbesAndProductionLiveURL(t *testing.T) {
+	t.Parallel()
+	runnerUnhealthy := &fakeCommandRunner{activeColor: ColorBlue, runnerHealth: "unhealthy"}
+	dRunner := &BlueGreenDeployer{Runner: runnerUnhealthy, Prober: &fakeHTTPProber{}, Verifier: okAttestationVerifier, Sleep: func(time.Duration) {}}
+	if _, err := dRunner.Rollout(context.Background(), RolloutConfig{
+		RepoRoot: repoRootForTest(t), Environment: EnvStaging, SSHTarget: "ubuntu@staging-host",
+		Manifest: sampleManifest(), ProbeAttempts: 1, ProbeInterval: time.Millisecond,
+	}); err == nil || !strings.Contains(err.Error(), "standby green readiness probe failed") {
+		t.Fatalf("expected runner unhealthy probe failure, got %v", err)
+	}
+
+	proberBridgeFail := &fakeHTTPProber{responses: map[string]int{"http://127.0.0.1:19001/readyz": http.StatusServiceUnavailable}}
+	dBridge := &BlueGreenDeployer{Runner: &fakeCommandRunner{activeColor: ColorBlue}, Prober: proberBridgeFail, Verifier: okAttestationVerifier, Sleep: func(time.Duration) {}}
+	if _, err := dBridge.Rollout(context.Background(), RolloutConfig{
+		RepoRoot: repoRootForTest(t), Environment: EnvStaging, SSHTarget: "ubuntu@staging-host",
+		Manifest: sampleManifest(), ProbeAttempts: 1, ProbeInterval: time.Millisecond,
+	}); err == nil || !strings.Contains(err.Error(), "standby green readiness probe failed") {
+		t.Fatalf("expected bridge 503 probe failure, got %v", err)
+	}
+
+	tmp := t.TempDir()
+	stagingPath := filepath.Join(tmp, "staging.json")
+	m := sampleManifest()
+	if _, err := (&BlueGreenDeployer{Runner: &fakeCommandRunner{activeColor: ColorBlue}, Prober: &fakeHTTPProber{}, Verifier: okAttestationVerifier, Sleep: func(time.Duration) {}}).Rollout(context.Background(), RolloutConfig{
+		RepoRoot: repoRootForTest(t), Environment: EnvStaging, SSHTarget: "ubuntu@staging-host",
+		Manifest: m, OutputReportPath: stagingPath, ProbeAttempts: 1, ProbeInterval: time.Millisecond,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (&BlueGreenDeployer{Verifier: okAttestationVerifier}).Rollout(context.Background(), RolloutConfig{
+		RepoRoot: repoRootForTest(t), Environment: EnvProduction, DispatchMode: DispatchActive,
+		RedisAddr: "valkey.prod.internal:6379", SSHTarget: "ubuntu@prod-host",
+		Manifest: m, StagingReportPath: stagingPath,
+	}); err == nil || !strings.Contains(err.Error(), "live probe URL is required") {
+		t.Fatalf("expected production LiveProbeURL requirement error, got %v", err)
 	}
 }

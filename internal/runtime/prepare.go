@@ -472,7 +472,7 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 		return PreparedCommand{}, err
 	}
 	argv := []string{"sh", "-c", job.Impact.Command}
-	sandboxSpec, err := p.prepareSandboxSpec(executionCtx, attempt, job, checkout, lease, extraRO, argv, env)
+	sandboxSpec, err := p.prepareSandboxSpec(executionCtx, attempt, job, checkout, lease, extraRO, argv, env, runtimeSecrets.secretDir)
 	if err != nil {
 		cleanupWithBridge()
 		return PreparedCommand{}, err

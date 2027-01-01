@@ -297,7 +297,7 @@ func (d *MobyRootlessDriver) Prepare(ctx context.Context, req SandboxRequest) (*
 	if err != nil {
 		return nil, err
 	}
-	mounts, err := BuildContainerMounts(req.Workspace, req.MaskedRoots, roBinds, hiddenPaths)
+	mounts, err := BuildContainerMounts(req.Workspace, req.MaskedRoots, roBinds, hiddenPaths, req.SecretDir)
 	if err != nil {
 		return nil, err
 	}
