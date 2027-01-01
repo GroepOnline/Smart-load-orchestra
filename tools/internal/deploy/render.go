@@ -161,11 +161,7 @@ func prepareBundleFiles(repoRoot *os.Root, resolved resolvedRenderOptions, opts 
 		return nil, err
 	}
 
-	aclRaw, err := readRegularFileFromRoot(repoRoot, filepath.Join("configs", "valkey-acl.json"))
-	if err != nil {
-		return nil, fmt.Errorf("read valkey acl config: %w", err)
-	}
-	aclContent, err := RenderValkeyACL(aclRaw, opts.ACLOptions)
+	aclContent, err := prepareValkeyACL(repoRoot, opts.ACLOptions)
 	if err != nil {
 		return nil, err
 	}
@@ -191,6 +187,23 @@ func prepareBundleFiles(repoRoot *os.Root, resolved resolvedRenderOptions, opts 
 		stagedBundleFile{relPath: ".env", data: []byte(envContent), mode: 0o600},
 	)
 	return files, nil
+}
+
+func prepareValkeyACL(repoRoot *os.Root, opts ValkeyACLOptions) (string, error) {
+	aclRaw, err := readRegularFileFromRoot(repoRoot, filepath.Join("configs", "valkey-acl.json"))
+	if err != nil {
+		return "", fmt.Errorf("read valkey acl config: %w", err)
+	}
+	aclContent, err := RenderValkeyACL(aclRaw, opts)
+	if err != nil {
+		return "", err
+	}
+	if !opts.AllowPlaceholders {
+		if err := ValidateRenderedValkeyACL(aclContent); err != nil {
+			return "", err
+		}
+	}
+	return aclContent, nil
 }
 
 func writeStagedBundle(outputDir string, files []stagedBundleFile) error {
@@ -233,6 +246,7 @@ func RenderDotEnv(profile EnvironmentProfile, m ImageManifest, color, dispatchMo
 		"ORCHESTRA_COLOR=" + color,
 		"ORCHESTRA_DISPATCH_MODE=" + dispatchMode,
 		"ORCHESTRA_VERSION=" + m.Version,
+		"ORCHESTRA_TARGET_SHA=" + m.TargetSHA,
 		"ORCHESTRA_AUDIENCE=" + audience,
 		"ORCHESTRA_OIDC_ISSUER=" + issuer,
 		"ORCHESTRA_CANARY_POLICY=" + policyName,
