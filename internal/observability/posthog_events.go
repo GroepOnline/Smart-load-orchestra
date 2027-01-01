@@ -24,6 +24,10 @@ const (
 	EventScheduleTriggered = "schedule_triggered"
 	EventApprovalDecided   = "approval_decided"
 	EventLeaseExpired      = "lease_expired"
+	EventFeatureFlagCalled = "$feature_flag_called"
+	EventAIGeneration      = "$ai_generation"
+	EventAISpan            = "$ai_span"
+	EventAITrace           = "$ai_trace"
 )
 
 var allowedOperationalEvents = map[string]struct{}{
@@ -34,6 +38,10 @@ var allowedOperationalEvents = map[string]struct{}{
 	EventScheduleTriggered: {},
 	EventApprovalDecided:   {},
 	EventLeaseExpired:      {},
+	EventFeatureFlagCalled: {},
+	EventAIGeneration:      {},
+	EventAISpan:            {},
+	EventAITrace:           {},
 }
 
 var (
@@ -74,14 +82,18 @@ func IsAllowedOperationalEvent(name string) bool {
 // PostHogConfig configures opt-in, privacy-safe PostHog EU operational event
 // capture. Leaving APIKey empty disables the integration cleanly (returns nil, nil).
 type PostHogConfig struct {
-	APIKey         string
-	Host           string
-	DistinctID     string
-	Environment    string
-	ServiceVersion string
-	Client         Doer
-	Buffer         int
-	ExportTimeout  time.Duration
+	APIKey             string
+	PersonalAPIKey     string
+	Host               string
+	DistinctID         string
+	ServiceName        string
+	Environment        string
+	ServiceVersion     string
+	Client             Doer
+	Buffer             int
+	ExportTimeout      time.Duration
+	FlagPollInterval   time.Duration
+	FlagRequestTimeout time.Duration
 }
 
 type postHogEvent struct {
@@ -91,20 +103,29 @@ type postHogEvent struct {
 }
 
 // PostHogExporter asynchronously delivers allowlisted, privacy-scrubbed
-// operational lifecycle events to PostHog EU with $process_person_profile=false.
+// operational lifecycle events to PostHog EU with $process_person_profile=false
+// and optionally polls local feature-flag definitions for fail-open evaluation.
 // A nil receiver is a safe zero-cost no-op.
 type PostHogExporter struct {
-	apiKey         string
-	endpoint       string
-	distinctID     string
-	environment    string
-	serviceVersion string
-	client         Doer
-	timeout        time.Duration
-	queue          chan postHogEvent
-	ctx            context.Context
-	cancel         context.CancelFunc
-	worker         sync.WaitGroup
+	apiKey             string
+	personalAPIKey     string
+	host               string
+	endpoint           string
+	distinctID         string
+	serviceName        string
+	environment        string
+	serviceVersion     string
+	client             Doer
+	timeout            time.Duration
+	flagPollInterval   time.Duration
+	flagRequestTimeout time.Duration
+	flagSnapshot       atomic.Pointer[postHogFlagSnapshot]
+	queue              chan postHogEvent
+	ctx                context.Context
+	cancel             context.CancelFunc
+	flagCtx            context.Context
+	flagCancel         context.CancelFunc
+	worker             sync.WaitGroup
 	exporterCloseState
 	dropped atomic.Int64
 }
@@ -129,32 +150,57 @@ func NewPostHogExporter(cfg PostHogConfig) (*PostHogExporter, error) {
 	if host == "" {
 		host = defaultPostHogHost
 	}
-	if _, err := validateHTTPURL(host); err != nil {
-		return nil, fmt.Errorf("observability: invalid PostHog host %q", cfg.Host)
+	cleanHost, err := validatePostHogHost(host)
+	if err != nil {
+		return nil, fmt.Errorf("observability: invalid PostHog host %q: %w", cfg.Host, err)
+	}
+	personalAPIKey := strings.TrimSpace(cfg.PersonalAPIKey)
+	if personalAPIKey != "" && !isValidHeaderValue(personalAPIKey) {
+		return nil, fmt.Errorf("observability: invalid PostHog personal API key")
 	}
 	distinctID := strings.TrimSpace(cfg.DistinctID)
 	if distinctID == "" {
 		distinctID = defaultPostHogDistinctID
 	}
+	serviceName := strings.TrimSpace(cfg.ServiceName)
+	if serviceName == "" {
+		serviceName = defaultPostHogDistinctID
+	}
 	buffer := cfg.Buffer
 	if buffer <= 0 {
 		buffer = defaultExportBuffer
 	}
+	flagTimeout := cfg.FlagRequestTimeout
+	if flagTimeout <= 0 {
+		flagTimeout = cfg.ExportTimeout
+	}
 	ctx, cancel := context.WithCancel(context.Background())
+	flagCtx, flagCancel := context.WithCancel(context.Background())
 	e := &PostHogExporter{
-		apiKey:         apiKey,
-		endpoint:       strings.TrimRight(host, "/") + "/capture/",
-		distinctID:     distinctID,
-		environment:    strings.TrimSpace(cfg.Environment),
-		serviceVersion: strings.TrimSpace(cfg.ServiceVersion),
-		client:         cfg.Client,
-		timeout:        cfg.ExportTimeout,
-		queue:          make(chan postHogEvent, buffer),
-		ctx:            ctx,
-		cancel:         cancel,
+		apiKey:             apiKey,
+		personalAPIKey:     personalAPIKey,
+		host:               cleanHost,
+		endpoint:           cleanHost + "/capture/",
+		distinctID:         distinctID,
+		serviceName:        serviceName,
+		environment:        strings.TrimSpace(cfg.Environment),
+		serviceVersion:     strings.TrimSpace(cfg.ServiceVersion),
+		client:             cfg.Client,
+		timeout:            cfg.ExportTimeout,
+		flagPollInterval:   cfg.FlagPollInterval,
+		flagRequestTimeout: flagTimeout,
+		queue:              make(chan postHogEvent, buffer),
+		ctx:                ctx,
+		cancel:             cancel,
+		flagCtx:            flagCtx,
+		flagCancel:         flagCancel,
 	}
 	e.worker.Add(1)
 	go e.run()
+	if personalAPIKey != "" && cfg.FlagPollInterval > 0 {
+		e.worker.Add(1)
+		go e.runFlagPoller()
+	}
 	return e, nil
 }
 
@@ -170,6 +216,9 @@ func (e *PostHogExporter) Capture(event string, properties map[string]any) {
 		return
 	}
 	props := scrubPostHogProperties(properties)
+	if e.serviceName != "" {
+		props["service"] = e.serviceName
+	}
 	if e.environment != "" {
 		props["environment"] = e.environment
 	}
@@ -219,6 +268,9 @@ func (e *PostHogExporter) Shutdown(ctx context.Context) error {
 	e.closed = true
 	close(e.queue)
 	e.mu.Unlock()
+	if e.flagCancel != nil {
+		e.flagCancel()
+	}
 
 	done := make(chan struct{})
 	go func() {

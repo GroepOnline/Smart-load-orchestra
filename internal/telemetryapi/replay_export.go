@@ -53,7 +53,8 @@ func anonymizeID(prefix, salt, raw string) string {
 	return prefix + "_" + hex.EncodeToString(sum[:6])
 }
 
-func (s *Service) scanAllKind(ctx context.Context, kind domain.EntityKind) ([]json.RawMessage, error) {
+func (r *replayArtifactService) scanAllKind(ctx context.Context, kind domain.EntityKind) ([]json.RawMessage, error) {
+	s := r.svc
 	var all []json.RawMessage
 	cursor := ""
 	limit := max(s.cfg.MaxPageLimit, s.cfg.PageLimit, 100)
@@ -99,7 +100,8 @@ func encodeReplayRecords(w io.Writer, records []replayschema.ReplayRecord) error
 // ExportReplayBundle writes a deterministic, anonymized JSONL replay bundle
 // containing fleet snapshots, PSI observations, job arrivals, and outcome
 // latencies. All tenant secrets, credentials, and raw payloads are stripped.
-func (s *Service) ExportReplayBundle(ctx context.Context, w io.Writer, filter ReplayExportFilter) (ReplayExportSummary, error) {
+func (r *replayArtifactService) ExportReplayBundle(ctx context.Context, w io.Writer, filter ReplayExportFilter) (ReplayExportSummary, error) {
+	s := r.svc
 	salt, err := validateReplayExportFilter(filter)
 	if err != nil {
 		return ReplayExportSummary{}, err
@@ -165,7 +167,8 @@ func (s *Service) ExportReplayBundle(ctx context.Context, w io.Writer, filter Re
 	return summary, nil
 }
 
-func (s *Service) buildAnonymizedSnapshot(ctx context.Context, salt string) (replayschema.ReplaySnapshot, int64, error) {
+func (r *replayArtifactService) buildAnonymizedSnapshot(ctx context.Context, salt string) (replayschema.ReplaySnapshot, int64, error) {
+	s := r.svc
 	poolRaws, err := s.scanAllKind(ctx, domain.KindPool)
 	if err != nil {
 		return replayschema.ReplaySnapshot{}, 0, err
@@ -256,7 +259,8 @@ func anonymizeSystem(sys domain.System, salt string) replayschema.ReplaySystem {
 	}
 }
 
-func (s *Service) collectReplayJobArrivals(ctx context.Context, salt string, filter ReplayExportFilter) ([]replayschema.ReplayRecord, error) {
+func (r *replayArtifactService) collectReplayJobArrivals(ctx context.Context, salt string, filter ReplayExportFilter) ([]replayschema.ReplayRecord, error) {
+	s := r.svc
 	raws, err := s.scanAllKind(ctx, domain.KindJob)
 	if err != nil {
 		return nil, err
@@ -318,7 +322,8 @@ func (s *Service) collectReplayJobArrivals(ctx context.Context, salt string, fil
 	return out, nil
 }
 
-func (s *Service) collectReplayAttemptOutcomes(ctx context.Context, salt string, filter ReplayExportFilter) ([]replayschema.ReplayRecord, error) {
+func (r *replayArtifactService) collectReplayAttemptOutcomes(ctx context.Context, salt string, filter ReplayExportFilter) ([]replayschema.ReplayRecord, error) {
+	s := r.svc
 	raws, err := s.scanAllKind(ctx, domain.KindAttempt)
 	if err != nil {
 		return nil, err
@@ -354,7 +359,8 @@ func (s *Service) collectReplayAttemptOutcomes(ctx context.Context, salt string,
 	return out, nil
 }
 
-func (s *Service) collectReplayPSIEvents(ctx context.Context, salt string, filter ReplayExportFilter) ([]replayschema.ReplayRecord, error) {
+func (r *replayArtifactService) collectReplayPSIEvents(ctx context.Context, salt string, filter ReplayExportFilter) ([]replayschema.ReplayRecord, error) {
+	s := r.svc
 	raws, err := s.scanAllKind(ctx, domain.KindEvent)
 	if err != nil {
 		return nil, err

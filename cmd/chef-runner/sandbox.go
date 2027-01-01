@@ -53,6 +53,30 @@ func buildLocalCacheFromCLI(in derivationCLIInput) (*runtime.LocalCacheManager, 
 	})
 }
 
+func jobImpactPrepareOptionsFromCLI(
+	client runtime.AttemptJobPlane,
+	materializer *runtime.ExactRepoMaterializer,
+	sandboxReg *runtime.SandboxRegistry,
+	requireSandbox bool,
+	cacheMgr *runtime.LocalCacheManager,
+	in attemptCLIInput,
+) runtime.JobImpactPrepareOptions {
+	return runtime.JobImpactPrepareOptions{
+		Plane:           client,
+		Materializer:    materializer,
+		EnvAllow:        csvValues(in.derivation.execEnvAllow),
+		ProbeTimeout:    time.Duration(in.derivation.toolchainProbeMS) * time.Millisecond,
+		Sandbox:         sandboxReg,
+		RequireSandbox:  requireSandbox,
+		Cache:           cacheMgr,
+		HiddenHostPaths: runnerCredentialPaths(in),
+		ToolchainRoots:  csvValues(in.derivation.sandboxToolchainRoots),
+		NetworkIsolated: in.derivation.sandboxNetworkIsolated,
+		SecretTmpfsRoot: strings.TrimSpace(in.derivation.secretTmpfsRoot),
+		SecretDelivery:  strings.TrimSpace(in.derivation.secretDelivery),
+	}
+}
+
 func jobImpactPrepareFromAttemptCLI(client *runtime.NodeClient, in attemptCLIInput) (runtime.PrepareCommand, *runtime.SandboxRegistry, error) {
 	materializer, err := runtime.NewExactRepoMaterializer(runtime.ExactRepoMaterializerConfig{
 		WorkspaceRoot:      in.derivation.workspaceRoot,
@@ -72,25 +96,15 @@ func jobImpactPrepareFromAttemptCLI(client *runtime.NodeClient, in attemptCLIInp
 	if err != nil {
 		return nil, nil, fmt.Errorf("local cache manager: %w", err)
 	}
-	if !requireSandbox && cacheMgr == nil && len(csvValues(in.derivation.sandboxToolchainRoots)) == 0 {
-		prepare, err := runtime.NewJobImpactPrepareCommand(client, materializer, csvValues(in.derivation.execEnvAllow), time.Duration(in.derivation.toolchainProbeMS)*time.Millisecond)
+	opts := jobImpactPrepareOptionsFromCLI(client, materializer, sandboxReg, requireSandbox, cacheMgr, in)
+	if !requireSandbox && cacheMgr == nil && len(opts.ToolchainRoots) == 0 && opts.SecretDelivery == "" && opts.SecretTmpfsRoot == "" {
+		prepare, err := runtime.NewJobImpactPrepareCommand(client, materializer, opts.EnvAllow, opts.ProbeTimeout)
 		if err != nil {
 			return nil, nil, fmt.Errorf("job impact execution: %w", err)
 		}
 		return prepare, nil, nil
 	}
-	prepare, err := runtime.NewJobImpactPrepareCommandWithOptions(runtime.JobImpactPrepareOptions{
-		Plane:           client,
-		Materializer:    materializer,
-		EnvAllow:        csvValues(in.derivation.execEnvAllow),
-		ProbeTimeout:    time.Duration(in.derivation.toolchainProbeMS) * time.Millisecond,
-		Sandbox:         sandboxReg,
-		RequireSandbox:  requireSandbox,
-		Cache:           cacheMgr,
-		HiddenHostPaths: runnerCredentialPaths(in),
-		ToolchainRoots:  csvValues(in.derivation.sandboxToolchainRoots),
-		NetworkIsolated: in.derivation.sandboxNetworkIsolated,
-	})
+	prepare, err := runtime.NewJobImpactPrepareCommandWithOptions(opts)
 	if err != nil {
 		return nil, nil, fmt.Errorf("job impact execution: %w", err)
 	}
