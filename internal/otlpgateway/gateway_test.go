@@ -41,60 +41,118 @@ func TestConfigValidationAndEUDefaults(t *testing.T) {
 	if validCfg.PostHog.Host != "https://eu.i.posthog.com" {
 		t.Fatalf("default PostHog host = %q; want https://eu.i.posthog.com", validCfg.PostHog.Host)
 	}
+
+	t.Setenv("CHEF_OTLP_GATEWAY_EXPORT_TIMEOUT_MS", "9223372036854775")
+	if _, err := parseOptionalMillis("CHEF_OTLP_GATEWAY_EXPORT_TIMEOUT_MS"); err == nil {
+		t.Fatal("expected overflow error for excessive CHEF_OTLP_GATEWAY_EXPORT_TIMEOUT_MS")
+	}
 }
 
-func TestGatewayAuthAndFanOutEndToEnd(t *testing.T) {
-	var mu sync.Mutex
-	var ddPayloads []string
-	var ddKeys []string
-	var phPayloads []map[string]any
-	var otlpPaths []string
-	var otlpAuths []string
-	var sentryPaths []string
-	var sentryBodies []string
+type fanOutCapture struct {
+	mu           sync.Mutex
+	ddPayloads   []string
+	ddKeys       []string
+	phPayloads   []map[string]any
+	otlpPaths    []string
+	otlpAuths    []string
+	sentryPaths  []string
+	sentryBodies []string
+	ddURL        string
+	phURL        string
+	otlpURL      string
+	sentryURL    string
+}
 
+func startFanOutBackends(t *testing.T) *fanOutCapture {
+	t.Helper()
+	capture := &fanOutCapture{}
 	ddSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		mu.Lock()
-		ddKeys = append(ddKeys, r.Header.Get("DD-API-KEY"))
-		ddPayloads = append(ddPayloads, string(body))
-		mu.Unlock()
+		capture.mu.Lock()
+		capture.ddKeys = append(capture.ddKeys, r.Header.Get("DD-API-KEY"))
+		capture.ddPayloads = append(capture.ddPayloads, string(body))
+		capture.mu.Unlock()
 		w.WriteHeader(http.StatusAccepted)
 	}))
-	defer ddSrv.Close()
+	t.Cleanup(ddSrv.Close)
 
 	phSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		var decoded map[string]any
 		_ = json.Unmarshal(body, &decoded)
-		mu.Lock()
-		phPayloads = append(phPayloads, decoded)
-		mu.Unlock()
+		capture.mu.Lock()
+		capture.phPayloads = append(capture.phPayloads, decoded)
+		capture.mu.Unlock()
 		w.WriteHeader(http.StatusOK)
 	}))
-	defer phSrv.Close()
+	t.Cleanup(phSrv.Close)
 
 	otlpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.ReadAll(r.Body)
-		mu.Lock()
-		otlpPaths = append(otlpPaths, r.URL.Path)
-		otlpAuths = append(otlpAuths, r.Header.Get("Authorization"))
-		mu.Unlock()
+		capture.mu.Lock()
+		capture.otlpPaths = append(capture.otlpPaths, r.URL.Path)
+		capture.otlpAuths = append(capture.otlpAuths, r.Header.Get("Authorization"))
+		capture.mu.Unlock()
 		w.WriteHeader(http.StatusOK)
 	}))
-	defer otlpSrv.Close()
+	t.Cleanup(otlpSrv.Close)
 
 	sentrySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		mu.Lock()
-		sentryPaths = append(sentryPaths, r.URL.Path)
-		sentryBodies = append(sentryBodies, string(body))
-		mu.Unlock()
+		capture.mu.Lock()
+		capture.sentryPaths = append(capture.sentryPaths, r.URL.Path)
+		capture.sentryBodies = append(capture.sentryBodies, string(body))
+		capture.mu.Unlock()
 		w.WriteHeader(http.StatusOK)
 	}))
-	defer sentrySrv.Close()
+	t.Cleanup(sentrySrv.Close)
 
-	sentryHost := strings.TrimPrefix(sentrySrv.URL, "http://")
+	capture.ddURL = ddSrv.URL
+	capture.phURL = phSrv.URL
+	capture.otlpURL = otlpSrv.URL
+	capture.sentryURL = sentrySrv.URL
+	return capture
+}
+
+func assertFanOutDelivery(t *testing.T, capture *fanOutCapture) {
+	t.Helper()
+	capture.mu.Lock()
+	defer capture.mu.Unlock()
+	if len(capture.ddPayloads) != 5 {
+		t.Fatalf("Datadog payloads = %d; want 5", len(capture.ddPayloads))
+	}
+	for _, body := range capture.ddPayloads {
+		if strings.Contains(body, "aa:bb:cc:dd:ee:ff") || strings.Contains(body, "192.168.1.42") || strings.Contains(body, "alice@example.com") || strings.Contains(body, "secret-host.lan") {
+			t.Fatalf("Datadog payload leaked PII: %s", body)
+		}
+	}
+	if len(capture.sentryPaths) != 5 {
+		t.Fatalf("Sentry envelopes = %d; want 5 (%v)", len(capture.sentryPaths), capture.sentryPaths)
+	}
+	var sawProdKey, sawDevKey bool
+	for _, p := range capture.phPayloads {
+		props, _ := p["properties"].(map[string]any)
+		if props["$process_person_profile"] != false {
+			t.Fatalf("PostHog missing $process_person_profile=false: %+v", p)
+		}
+		if p["api_key"] == "ph-prod-key" {
+			sawProdKey = true
+		}
+		if p["api_key"] == "ph-dev-key" {
+			sawDevKey = true
+		}
+	}
+	if !sawProdKey || !sawDevKey {
+		t.Fatalf("expected isolated prod and dev PostHog keys; sawProd=%v sawDev=%v", sawProdKey, sawDevKey)
+	}
+	if len(capture.otlpPaths) < 2 || capture.otlpAuths[0] != "Bearer downstream-tok" {
+		t.Fatalf("unexpected downstream OTLP forward: paths=%v auths=%v", capture.otlpPaths, capture.otlpAuths)
+	}
+}
+
+func TestGatewayAuthAndFanOutEndToEnd(t *testing.T) {
+	capture := startFanOutBackends(t)
+	sentryHost := strings.TrimPrefix(capture.sentryURL, "http://")
 	gw, err := New(Config{
 		Client: http.DefaultClient,
 		Auth: AuthConfig{
@@ -104,15 +162,15 @@ func TestGatewayAuthAndFanOutEndToEnd(t *testing.T) {
 		},
 		Datadog: DatadogConfig{
 			APIKey:    "dd-eu-key-123456",
-			IntakeURL: ddSrv.URL,
+			IntakeURL: capture.ddURL,
 		},
 		PostHog: PostHogConfig{
 			ProdAPIKey: "ph-prod-key",
 			DevAPIKey:  "ph-dev-key",
-			Host:       phSrv.URL,
+			Host:       capture.phURL,
 		},
 		OTLPForward: OTLPForwardConfig{
-			Endpoint:   otlpSrv.URL,
+			Endpoint:   capture.otlpURL,
 			RawHeaders: "Authorization=Bearer%20downstream-tok",
 		},
 		Sentry: SentryConfig{
@@ -242,39 +300,7 @@ func TestGatewayAuthAndFanOutEndToEnd(t *testing.T) {
 	if snap.ActivePairs != 15 || snap.TotalPairs != 15 {
 		t.Fatalf("parity = %d/%d; want 15/15 (pairs=%+v)", snap.ActivePairs, snap.TotalPairs, snap.Pairs)
 	}
-
-	mu.Lock()
-	defer mu.Unlock()
-	if len(ddPayloads) != 5 {
-		t.Fatalf("Datadog payloads = %d; want 5", len(ddPayloads))
-	}
-	for _, body := range ddPayloads {
-		if strings.Contains(body, "aa:bb:cc:dd:ee:ff") || strings.Contains(body, "192.168.1.42") || strings.Contains(body, "alice@example.com") || strings.Contains(body, "secret-host.lan") {
-			t.Fatalf("Datadog payload leaked PII: %s", body)
-		}
-	}
-	if len(sentryPaths) != 5 {
-		t.Fatalf("Sentry envelopes = %d; want 5 (%v)", len(sentryPaths), sentryPaths)
-	}
-	var sawProdKey, sawDevKey bool
-	for _, p := range phPayloads {
-		props, _ := p["properties"].(map[string]any)
-		if props["$process_person_profile"] != false {
-			t.Fatalf("PostHog missing $process_person_profile=false: %+v", p)
-		}
-		if p["api_key"] == "ph-prod-key" {
-			sawProdKey = true
-		}
-		if p["api_key"] == "ph-dev-key" {
-			sawDevKey = true
-		}
-	}
-	if !sawProdKey || !sawDevKey {
-		t.Fatalf("expected isolated prod and dev PostHog keys; sawProd=%v sawDev=%v", sawProdKey, sawDevKey)
-	}
-	if len(otlpPaths) < 2 || otlpAuths[0] != "Bearer downstream-tok" {
-		t.Fatalf("unexpected downstream OTLP forward: paths=%v auths=%v", otlpPaths, otlpAuths)
-	}
+	assertFanOutDelivery(t, capture)
 }
 
 func TestSynthetic1GR2931ExcludedFromParity(t *testing.T) {

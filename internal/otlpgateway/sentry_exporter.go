@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
 )
 
@@ -112,7 +113,7 @@ func (s *sentryRouter) send(ctx context.Context, rec normalizedLog) bool {
 
 func buildSentryEnvelope(dsn string, rec normalizedLog) ([]byte, error) {
 	eventID := randomHex16()
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := clock.NowUTC().Format(time.RFC3339)
 
 	envHeader, err := json.Marshal(map[string]any{
 		"event_id": eventID,

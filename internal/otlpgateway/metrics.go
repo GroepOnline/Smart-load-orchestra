@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 )
 
 const (
@@ -45,13 +44,12 @@ type ParitySnapshot struct {
 // Metrics tracks gateway health, queue depth, drop counters, and non-synthetic
 // 15-pair live parity across core services and platforms.
 type Metrics struct {
-	ingested       atomic.Int64
-	exported       atomic.Int64
-	dropped        atomic.Int64
-	spilloverBytes atomic.Int64
-
-	mu    sync.RWMutex
-	pairs map[string]map[string]bool
+	mu             sync.RWMutex
+	ingested       int64
+	exported       int64
+	dropped        int64
+	spilloverBytes int64
+	pairs          map[string]map[string]bool
 }
 
 // NewMetrics initializes zeroed gateway metrics and 15-pair parity tracking.
@@ -68,43 +66,49 @@ func NewMetrics() *Metrics {
 }
 
 func (m *Metrics) recordIngested(n int64) {
-	m.ingested.Add(n)
+	m.mu.Lock()
+	m.ingested += n
+	m.mu.Unlock()
 }
 
 func (m *Metrics) recordExported(service, platform string, synthetic bool) {
-	m.exported.Add(1)
-	if synthetic {
-		return
-	}
-	canonical := NormalizeServiceName(service)
 	m.mu.Lock()
-	if row, ok := m.pairs[canonical]; ok {
-		if _, knownPlatform := row[platform]; knownPlatform {
-			row[platform] = true
+	m.exported++
+	if !synthetic {
+		canonical := NormalizeServiceName(service)
+		if row, ok := m.pairs[canonical]; ok {
+			if _, knownPlatform := row[platform]; knownPlatform {
+				row[platform] = true
+			}
 		}
 	}
 	m.mu.Unlock()
 }
 
 func (m *Metrics) recordDropped(n int64) {
-	m.dropped.Add(n)
+	m.mu.Lock()
+	m.dropped += n
+	m.mu.Unlock()
 }
 
 func (m *Metrics) setSpilloverBytes(n int64) {
-	m.spilloverBytes.Store(n)
+	m.mu.Lock()
+	m.spilloverBytes = n
+	m.mu.Unlock()
 }
 
 // Snapshot returns the current parity and health metrics.
 func (m *Metrics) Snapshot(queueDepth int) ParitySnapshot {
-	ingested := m.ingested.Load()
-	exported := m.exported.Load()
-	dropped := m.dropped.Load()
+	m.mu.RLock()
+	ingested := m.ingested
+	exported := m.exported
+	dropped := m.dropped
+	spilloverBytes := m.spilloverBytes
 	var dropRate float64
 	if ingested > 0 {
 		dropRate = float64(dropped) / float64(ingested)
 	}
 
-	m.mu.RLock()
 	pairsCopy := make(map[string]map[string]bool, len(m.pairs))
 	active := 0
 	total := 0
@@ -130,7 +134,7 @@ func (m *Metrics) Snapshot(queueDepth int) ParitySnapshot {
 		DroppedTotal:   dropped,
 		DropRate:       dropRate,
 		QueueDepth:     queueDepth,
-		SpilloverBytes: m.spilloverBytes.Load(),
+		SpilloverBytes: spilloverBytes,
 		Pairs:          pairsCopy,
 	}
 }

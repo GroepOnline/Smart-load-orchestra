@@ -6,6 +6,7 @@ package otlpgateway
 
 import (
 	"fmt"
+	"math"
 	"net/url"
 	"os"
 	"strconv"
@@ -285,6 +286,9 @@ func parseOptionalMillis(name string) (time.Duration, error) {
 	ms, err := parseOptionalInt64(name)
 	if err != nil || ms == 0 {
 		return 0, err
+	}
+	if ms > math.MaxInt64/int64(time.Millisecond) {
+		return 0, fmt.Errorf("otlpgateway: %s %d overflows duration", name, ms)
 	}
 	return time.Duration(ms) * time.Millisecond, nil
 }

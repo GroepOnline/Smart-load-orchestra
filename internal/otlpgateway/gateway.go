@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 )
 
 // Gateway is the stdlib Go OTLP/HTTP fan-out gateway.
@@ -338,7 +340,7 @@ func decodeEventBatch(body []byte) ([]normalizedEvent, error) {
 		if evName == "" {
 			continue
 		}
-		ts := time.Now().UTC()
+		ts := clock.NowUTC()
 		if parsed, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(raw.Timestamp)); err == nil {
 			ts = parsed.UTC()
 		}
@@ -443,7 +445,7 @@ func parseUnixNano(raw string) time.Time {
 	if ns, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64); err == nil && ns > 0 {
 		return time.Unix(0, ns).UTC()
 	}
-	return time.Now().UTC()
+	return clock.NowUTC()
 }
 
 func scrubRawOTLPJSON(raw []byte) json.RawMessage {

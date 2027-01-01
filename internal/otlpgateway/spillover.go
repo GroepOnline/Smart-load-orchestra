@@ -110,11 +110,11 @@ func (s *spilloverBuffer) rewriteLocked(lines [][]byte) {
 		s.size = 0
 		return
 	}
-	tmp := s.path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	f, err := os.CreateTemp(filepath.Dir(s.path), "spillover-*.tmp")
 	if err != nil {
 		return
 	}
+	tmp := f.Name()
 	var total int64
 	for _, line := range lines {
 		n, err := f.Write(append(line, '\n'))

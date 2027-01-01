@@ -89,17 +89,12 @@ func RuntimeConfigFromEnv(component, version, logLevelOverride string, logWriter
 	cfg.LogLevel = level
 	cfg.Environment = resolveDeploymentEnvironment()
 
-	if err := loadOTLPConfigFromEnv(&cfg); err != nil {
-		return cfg, err
-	}
-	if err := loadDatadogConfigFromEnv(&cfg); err != nil {
-		return cfg, err
-	}
-	if err := loadPostHogConfigFromEnv(&cfg); err != nil {
-		return cfg, err
-	}
-	if err := loadSentryConfigFromEnv(&cfg); err != nil {
-		return cfg, err
+	for _, load := range []func(*RuntimeConfig) error{
+		loadOTLPConfigFromEnv, loadDatadogConfigFromEnv, loadPostHogConfigFromEnv, loadSentryConfigFromEnv,
+	} {
+		if err := load(&cfg); err != nil {
+			return cfg, err
+		}
 	}
 	return cfg, nil
 }
@@ -258,36 +253,20 @@ func (r *Runtime) Shutdown(ctx context.Context) error {
 		ctx = context.Background()
 	}
 	var errs []error
-	if r.DatadogLogs != nil {
-		if err := r.DatadogLogs.Shutdown(ctx); err != nil {
-			errs = append(errs, err)
-		}
-	}
-	if r.OTLPLogs != nil {
-		if err := r.OTLPLogs.Shutdown(ctx); err != nil {
-			errs = append(errs, err)
-		}
-	}
-	if r.PostHog != nil {
-		if err := r.PostHog.Shutdown(ctx); err != nil {
-			errs = append(errs, err)
-		}
-	}
-	if r.Exporter != nil {
-		if err := r.Exporter.Shutdown(ctx); err != nil {
+	for _, fn := range []func(context.Context) error{
+		r.DatadogLogs.Shutdown, r.OTLPLogs.Shutdown, r.PostHog.Shutdown, r.Exporter.Shutdown,
+	} {
+		if err := fn(ctx); err != nil {
 			errs = append(errs, err)
 		}
 	}
 	if r.Tracker != nil {
-		flushCtx := ctx
-		var cancel context.CancelFunc
+		flushCtx, cancel := ctx, context.CancelFunc(func() {})
 		if r.SentryFlushTimeout > 0 {
 			flushCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), r.SentryFlushTimeout)
 		}
 		_ = r.Tracker.Flush(flushCtx)
-		if cancel != nil {
-			cancel()
-		}
+		cancel()
 		r.Tracker.Close()
 	}
 	return errors.Join(errs...)
@@ -302,30 +281,35 @@ func resolveDeploymentEnvironment() string {
 	return ""
 }
 
+func applyOTLPGatewayDefaults(cfg *RuntimeConfig) bool {
+	gatewayEndpoint := strings.TrimRight(strings.TrimSpace(os.Getenv("CHEF_OTLP_GATEWAY_ENDPOINT")), "/")
+	if gatewayEndpoint == "" {
+		return false
+	}
+	if cfg.OTLPEndpoint == "" && cfg.OTLPTracesEndpoint == "" {
+		cfg.OTLPTracesEndpoint = gatewayEndpoint + "/v1/traces"
+	}
+	if cfg.OTLPLogsEndpoint == "" {
+		cfg.OTLPLogsEndpoint = gatewayEndpoint + "/v1/logs"
+	}
+	if strings.TrimSpace(cfg.OTLPHeaders) == "" {
+		cfg.OTLPHeaders = os.Getenv("CHEF_OTLP_GATEWAY_HEADERS")
+	}
+	return true
+}
+
 func loadOTLPConfigFromEnv(cfg *RuntimeConfig) error {
 	cfg.OTLPEndpoint = strings.TrimSpace(os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"))
 	cfg.OTLPTracesEndpoint = strings.TrimSpace(os.Getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"))
 	cfg.OTLPLogsEndpoint = strings.TrimSpace(os.Getenv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"))
 	cfg.OTLPHeaders = os.Getenv("OTEL_EXPORTER_OTLP_HEADERS")
-
-	gatewayEndpoint := strings.TrimRight(strings.TrimSpace(os.Getenv("CHEF_OTLP_GATEWAY_ENDPOINT")), "/")
-	if gatewayEndpoint != "" {
-		if cfg.OTLPEndpoint == "" && cfg.OTLPTracesEndpoint == "" {
-			cfg.OTLPTracesEndpoint = gatewayEndpoint + "/v1/traces"
-		}
-		if cfg.OTLPLogsEndpoint == "" {
-			cfg.OTLPLogsEndpoint = gatewayEndpoint + "/v1/logs"
-		}
-		if strings.TrimSpace(cfg.OTLPHeaders) == "" {
-			cfg.OTLPHeaders = os.Getenv("CHEF_OTLP_GATEWAY_HEADERS")
-		}
-	}
+	hasGateway := applyOTLPGatewayDefaults(cfg)
 
 	var err error
 	if cfg.OTLPTimeout, err = parseEnvMillis("CHEF_OTLP_EXPORT_TIMEOUT_MS"); err != nil {
 		return err
 	}
-	if gatewayEndpoint != "" && cfg.OTLPTimeout <= 0 {
+	if hasGateway && cfg.OTLPTimeout <= 0 {
 		cfg.OTLPTimeout = defaultSinkExportTimeout
 	}
 	if cfg.OTLPBatchSize, err = parseEnvInt("CHEF_OTLP_BATCH_SIZE"); err != nil {
