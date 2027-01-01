@@ -236,3 +236,209 @@ func TestScanFilesForPatternsPEMPrivateKeyDetection(t *testing.T) {
 		})
 	}
 }
+
+func TestRunOptionalHygieneScriptsFailsClosedWhenNonExecutable(t *testing.T) {
+	scripts := []string{
+		"tools/check-agents-md.sh",
+		"tools/check-large-files.sh",
+		"tools/check-todo-debt.sh",
+		"tools/check-tooling-hygiene.sh",
+		"tools/check-hygiene.sh",
+	}
+	for _, script := range scripts {
+		t.Run(filepath.Base(script), func(t *testing.T) {
+			root := t.TempDir()
+			full := filepath.Join(root, script)
+			if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(full, []byte("#!/bin/sh\necho RAN_"+filepath.Base(script)+"\nexit 0\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			var out, errBuf bytes.Buffer
+			err := runOptionalHygieneScripts(root, os.Environ(), &out, &errBuf)
+			if err == nil || !strings.Contains(err.Error(), script) || !strings.Contains(err.Error(), "chmod +x") {
+				t.Fatalf("expected fail-closed chmod +x error for %s, got %v", script, err)
+			}
+
+			if err := os.Chmod(full, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			out.Reset()
+			if err := runOptionalHygieneScripts(root, os.Environ(), &out, &errBuf); err != nil {
+				t.Fatalf("expected executable %s to succeed, got %v", script, err)
+			}
+			if !strings.Contains(out.String(), "RAN_"+filepath.Base(script)) {
+				t.Fatalf("expected %s to execute, stdout=%q", script, out.String())
+			}
+
+			if err := os.WriteFile(full, []byte("#!/bin/sh\nexit 2\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := runOptionalHygieneScripts(root, os.Environ(), &out, &errBuf); err == nil || !strings.Contains(err.Error(), script+" failed") {
+				t.Fatalf("expected failure error for %s, got %v", script, err)
+			}
+		})
+	}
+}
+
+func TestExecuteGateChecksRunsILBAutoresearch(t *testing.T) {
+	dir, _ := initTempGitRepo(t)
+	stub := `package main
+
+import (
+	"fmt"
+	"os"
+	"strings"
+)
+
+func main() {
+	joined := strings.Join(os.Args[1:], " ")
+	if joined != "--deterministic-only --baseline configs/ilb-autoresearch-baseline.jsonl" {
+		fmt.Fprintf(os.Stderr, "unexpected args: %q\n", joined)
+		os.Exit(2)
+	}
+	fmt.Println("STUB_ILB_AUTORESEARCH_OK")
+}
+`
+	stubPath := filepath.Join(dir, "tools", "ilb-autoresearch", "main.go")
+	if err := os.MkdirAll(filepath.Dir(stubPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stubPath, []byte(stub), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	baselinePath := filepath.Join(dir, "configs", "ilb-autoresearch-baseline.jsonl")
+	if err := os.MkdirAll(filepath.Dir(baselinePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(baselinePath, []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	commitTempRepoChanges(t, dir, "add ilb-autoresearch stub")
+
+	t.Setenv("SLO_GATE_ALLOW_MISSING_GOVULNCHECK", "1")
+	var stdout, stderr bytes.Buffer
+	checks, err := executeGateChecks(dir, os.Environ(), runOptions{skipOpenAPI: true, skipLint: true, skipCluster: true}, &stdout, &stderr)
+	if err != nil {
+		t.Fatalf("executeGateChecks: %v\nstdout=%s\nstderr=%s", err, stdout.String(), stderr.String())
+	}
+	if !strings.Contains(checks, "ilb-autoresearch") {
+		t.Fatalf("expected ilb-autoresearch in checks, got %q", checks)
+	}
+	if !strings.Contains(stdout.String(), "STUB_ILB_AUTORESEARCH_OK") || !strings.Contains(stdout.String(), "PASS: ilb-autoresearch") {
+		t.Fatalf("expected ilb-autoresearch output in stdout, got:\n%s", stdout.String())
+	}
+
+	failStub := "package main\n\nimport \"os\"\n\nfunc main() {\n\tos.Exit(1)\n}\n"
+	if err := os.WriteFile(stubPath, []byte(failStub), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	commitTempRepoChanges(t, dir, "make ilb-autoresearch fail")
+	if _, err := executeGateChecks(dir, os.Environ(), runOptions{skipOpenAPI: true, skipLint: true, skipCluster: true}, &stdout, &stderr); err == nil || !strings.Contains(err.Error(), "ilb-autoresearch failed") {
+		t.Fatalf("expected ilb-autoresearch failure, got %v", err)
+	}
+}
+
+func TestRunMakefilePhasesRunsVerifyTSSDK(t *testing.T) {
+	dir, _ := initTempGitRepo(t)
+	makefile := ".PHONY: verify-ts-sdk\nverify-ts-sdk:\n\t@echo STUB_TS_SDK_OK\n"
+	if err := os.WriteFile(filepath.Join(dir, "GNUmakefile"), []byte(makefile), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pkgPath := filepath.Join(dir, "packages", "orchestra-sdk", "package.json")
+	if err := os.MkdirAll(filepath.Dir(pkgPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(pkgPath, []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	extra, err := runMakefilePhases(dir, os.Environ(), runOptions{skipOpenAPI: true, skipLint: true, skipCluster: true}, &stdout, &stderr)
+	if err != nil {
+		t.Fatalf("runMakefilePhases: %v\nstdout=%s\nstderr=%s", err, stdout.String(), stderr.String())
+	}
+	if len(extra) != 1 || extra[0] != "verify-ts-sdk" {
+		t.Fatalf("expected extra=[verify-ts-sdk], got %v", extra)
+	}
+	if !strings.Contains(stdout.String(), "STUB_TS_SDK_OK") || !strings.Contains(stdout.String(), "PASS: verify-ts-sdk") {
+		t.Fatalf("expected verify-ts-sdk output in stdout, got:\n%s", stdout.String())
+	}
+
+	failMakefile := ".PHONY: verify-ts-sdk\nverify-ts-sdk:\n\t@exit 1\n"
+	if err := os.WriteFile(filepath.Join(dir, "GNUmakefile"), []byte(failMakefile), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runMakefilePhases(dir, os.Environ(), runOptions{skipOpenAPI: true, skipLint: true, skipCluster: true}, &stdout, &stderr); err == nil || !strings.Contains(err.Error(), "make verify-ts-sdk failed") {
+		t.Fatalf("expected make verify-ts-sdk failure, got %v", err)
+	}
+}
+
+func TestRunILBAutoresearchFailsClosedWhenPartiallyMissing(t *testing.T) {
+	t.Run("tool_without_baseline", func(t *testing.T) {
+		root := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(root, "tools", "ilb-autoresearch"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		var stdout, stderr bytes.Buffer
+		if _, err := runILBAutoresearch(root, os.Environ(), &stdout, &stderr); err == nil || !strings.Contains(err.Error(), "ilb-autoresearch requires both") {
+			t.Fatalf("expected fail-closed error when baseline is missing, got %v", err)
+		}
+	})
+
+	t.Run("baseline_without_tool", func(t *testing.T) {
+		root := t.TempDir()
+		baseline := filepath.Join(root, "configs", "ilb-autoresearch-baseline.jsonl")
+		if err := os.MkdirAll(filepath.Dir(baseline), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(baseline, []byte("{}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var stdout, stderr bytes.Buffer
+		if _, err := runILBAutoresearch(root, os.Environ(), &stdout, &stderr); err == nil || !strings.Contains(err.Error(), "ilb-autoresearch requires both") {
+			t.Fatalf("expected fail-closed error when tool dir is missing, got %v", err)
+		}
+	})
+}
+
+func TestRunMakefilePhasesFailsClosedWhenSDKManifestMissing(t *testing.T) {
+	t.Run("makefile_target_without_manifest", func(t *testing.T) {
+		dir, _ := initTempGitRepo(t)
+		makefile := ".PHONY: verify-ts-sdk\nverify-ts-sdk:\n\t@echo ok\n"
+		if err := os.WriteFile(filepath.Join(dir, "GNUmakefile"), []byte(makefile), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var stdout, stderr bytes.Buffer
+		if _, err := runMakefilePhases(dir, os.Environ(), runOptions{skipOpenAPI: true, skipLint: true, skipCluster: true}, &stdout, &stderr); err == nil || !strings.Contains(err.Error(), "packages/orchestra-sdk/package.json is required") {
+			t.Fatalf("expected fail-closed error when manifest is missing, got %v", err)
+		}
+	})
+
+	t.Run("sdk_dir_without_manifest", func(t *testing.T) {
+		dir, _ := initTempGitRepo(t)
+		makefile := ".PHONY: verify-lint\nverify-lint:\n\t@echo ok\n"
+		if err := os.WriteFile(filepath.Join(dir, "GNUmakefile"), []byte(makefile), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(dir, "packages", "orchestra-sdk"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		var stdout, stderr bytes.Buffer
+		if _, err := runMakefilePhases(dir, os.Environ(), runOptions{skipOpenAPI: true, skipLint: true, skipCluster: true}, &stdout, &stderr); err == nil || !strings.Contains(err.Error(), "packages/orchestra-sdk/package.json is required") {
+			t.Fatalf("expected fail-closed error when sdk dir exists without manifest, got %v", err)
+		}
+	})
+}
+
+func commitTempRepoChanges(t *testing.T, dir, msg string) {
+	t.Helper()
+	for _, args := range [][]string{{"add", "."}, {"commit", "-m", msg}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+}
