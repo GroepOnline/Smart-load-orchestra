@@ -23,9 +23,8 @@ import (
 )
 
 type scheduleWorkerConfig struct {
-	tickInterval time.Duration
-	tickBatch    int
-	leaseWindow  time.Duration
+	tickInterval, leaseWindow time.Duration
+	tickBatch                 int
 }
 
 type nodeReaperConfig struct {
@@ -33,33 +32,10 @@ type nodeReaperConfig struct {
 	nodeReaperBatchSize int
 }
 
-type controlMaintenanceConfig struct {
-	controlMaintenanceInterval  time.Duration
-	controlMaintenanceBatchSize int
-}
-
 type telemetryPlaneHandlers struct {
-	telemetry             http.Handler
-	telemetryScoped       http.Handler
-	telemetryMCPForwarder mcpadapter.RequestFunc
-	telemetryService      *telemetryapi.Service
-}
-
-type controlPlaneHandlers struct {
-	control               http.Handler
-	controlScoped         http.Handler
-	controlMCPAuth        auth.Authenticator
-	controlMCPCORS        mcpadapter.CORSConfig
-	controlScopes         authz.ScopePolicy
-	controlAudience       string
-	mcp                   http.Handler
-	controlService        *controlsvc.Service
-	eventTriggerConsumer  *controlsvc.EventTriggerStreamConsumer
-	controlBootstrapCheck observability.CheckFunc
-	controlMigration      *legacyWorkflowConcurrencyMigration
-	controlMaxPageLimit   int
-	controlMaintenanceConfig
-	schedule scheduleWorkerConfig
+	telemetry, telemetryScoped http.Handler
+	telemetryMCPForwarder      mcpadapter.RequestFunc
+	telemetryService           *telemetryapi.Service
 }
 
 type authPlaneHandlers struct {
@@ -69,11 +45,13 @@ type authPlaneHandlers struct {
 	dpopMetrics       *auth.DPoPReplayMetrics
 }
 
-type retentionPlaneHandlers struct {
-	retentionMetrics  *observability.RetentionMetrics
-	retentionSweeper  *retention.Sweeper
-	workerLeaseStore  workerlease.LeaseStore
-	workerLeaseWindow time.Duration
+type controlMaintenanceHandlers struct {
+	workerLeaseStore            workerlease.LeaseStore
+	workerLeaseWindow           time.Duration
+	controlMigration            *legacyWorkflowConcurrencyMigration
+	controlMaintenanceInterval  time.Duration
+	controlMaintenanceBatchSize int
+	controlMaxPageLimit         int
 }
 
 type snapshotPlaneHandlers struct {
@@ -85,15 +63,23 @@ type snapshotPlaneHandlers struct {
 }
 
 type planeHandlers struct {
-	controlPlaneHandlers
-	node        http.Handler
-	nodeService *nodeapi.Service
-	nodeReaperConfig
+	control, controlScoped, mcp, node, lifecycleWebhook http.Handler
+	controlMCPAuth                                      auth.Authenticator
+	controlMCPCORS                                      mcpadapter.CORSConfig
+	controlScopes                                       authz.ScopePolicy
+	controlAudience                                     string
 	telemetryPlaneHandlers
 	protectedResource *mcpadapter.ProtectedResourceMetadataHandler
-	lifecycleWebhook  http.Handler
 	authPlaneHandlers
-	retentionPlaneHandlers
+	retentionMetrics      *observability.RetentionMetrics
+	retentionSweeper      *retention.Sweeper
+	controlService        *controlsvc.Service
+	eventTriggerConsumer  *controlsvc.EventTriggerStreamConsumer
+	controlBootstrapCheck observability.CheckFunc
+	controlMaintenanceHandlers
+	schedule    scheduleWorkerConfig
+	nodeService *nodeapi.Service
+	nodeReaperConfig
 	snapshotPlaneHandlers
 	closers []io.Closer
 }

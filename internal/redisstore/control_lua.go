@@ -241,7 +241,7 @@ var (
 	// EntityJournalQuarantine removes a malformed mutation journal from pending while retaining its payload.
 	EntityJournalQuarantine = newScript("entity_journal_quarantine", composeLua(entityJournalQuarantineLua, luaLibStripSuffix))
 	// ControlJobAdmissionCreate atomically admits and creates a Job with tenant quota counters.
-	ControlJobAdmissionCreate = newScript("control_job_admission_create", composeLua(controlJobAdmissionCreateLua, luaLibStripSuffix, luaLibDecodePending, luaLibRemovePending, luaLibValidSHA256OrNone, luaLibValidStateOrNone, luaLibValidRepoOrNone))
+	ControlJobAdmissionCreate = newScript("control_job_admission_create", composeLua(controlJobAdmissionCreateLua, luaLibStripSuffix, luaLibDecodePending, luaLibRemovePending, luaLibValidSHA256OrNone, luaLibValidStateOrNone, luaLibValidRepoOrNone, luaLibConcurrencyIdentity))
 	// ControlJobSave atomically saves a Job and moves its tenant admission counters.
 	ControlJobSave = newScript("control_job_save", composeLua(controlJobSaveLua, luaLibValidClass, luaLibStripSuffix, luaLibDecodePending, luaLibRemovePending, luaLibValidSHA256OrNone, luaLibValidStateOrNone, luaLibValidRepoOrNone))
 	// ControlJobRemove atomically deletes a Job and releases its tenant admission counter.
@@ -450,6 +450,7 @@ var ControlScripts = []*Script{
 	ControlAttemptActiveIndexPrune,
 	ControlJobDepsRegister,
 	ControlJobDepsPrune,
+	ControlJobRetryPrune,
 	ControlJobBatchAdmission,
 	ControlJobMatrixReconcileSlots,
 	ControlEventReap,

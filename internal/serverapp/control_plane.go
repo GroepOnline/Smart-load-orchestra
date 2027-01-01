@@ -156,22 +156,18 @@ type controlPlaneBootstrapOptions struct {
 }
 
 type controlPlaneRuntime struct {
-	handler              http.Handler
-	scopedHandler        http.Handler
-	mcpAuthenticator     auth.Authenticator
-	mcpCORS              mcpadapter.CORSConfig
-	scopes               authz.ScopePolicy
-	audience             string
-	service              *controlsvc.Service
-	eventTriggerConsumer *controlsvc.EventTriggerStreamConsumer
-	bootstrapCheck       observability.CheckFunc
-	closer               io.Closer
-	maintenanceInterval  time.Duration
-	maintenanceBatch     int
-	scheduleTickInterval time.Duration
-	scheduleTickBatch    int
-	scheduleLeaseWindow  time.Duration
-	maxPageLimit         int
+	handler, scopedHandler                            http.Handler
+	mcpAuthenticator                                  auth.Authenticator
+	mcpCORS                                           mcpadapter.CORSConfig
+	scopes                                            authz.ScopePolicy
+	audience                                          string
+	service                                           *controlsvc.Service
+	eventTriggerConsumer                              *controlsvc.EventTriggerStreamConsumer
+	bootstrapCheck                                    observability.CheckFunc
+	closer                                            io.Closer
+	maintenanceInterval, scheduleTickInterval         time.Duration
+	scheduleLeaseWindow                               time.Duration
+	maintenanceBatch, scheduleTickBatch, maxPageLimit int
 }
 
 type nodePlaneRuntime struct {
@@ -215,26 +211,6 @@ func writeInitialBootstrapConfig(ctx context.Context, entities bootstrapvalkey.I
 		return fmt.Errorf("bootstrap first boot: %w", err)
 	}
 	return nil
-}
-
-func migrateLegacyWorkflowConcurrencyWithConfig(ctx context.Context, cfg controlPlaneFile, pin redisstore.SlotClientProvider) (redisstore.JobConcurrencyMigrationReport, error) {
-	var report redisstore.JobConcurrencyMigrationReport
-	if pin == nil {
-		return report, fmt.Errorf("control plane requires a Valkey durability pin")
-	}
-	writePin := redisstore.Pin{Local: cfg.WaitAOF.Local, Replicas: cfg.WaitAOF.Replicas, Timeout: time.Duration(cfg.WaitAOF.TimeoutMS) * time.Millisecond}
-	entities, err := redisstore.NewEntityStore(pin, systemClock{}, writePin)
-	if err != nil {
-		return report, err
-	}
-	report, err = entities.MigrateLegacyJobConcurrency(ctx, cfg.WorkflowConcurrencyMigrationScanBatchSize)
-	if err != nil {
-		return report, err
-	}
-	if err := entities.BackfillControlPlaneSecondaryIndexes(ctx, cfg.WorkflowConcurrencyMigrationScanBatchSize); err != nil {
-		return report, err
-	}
-	return report, nil
 }
 
 type controlPlaneStores struct {
@@ -334,21 +310,12 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 		return nil, err
 	}
 	return &controlPlaneRuntime{
-		handler:              handler,
-		scopedHandler:        scopedHandler,
-		mcpAuthenticator:     mcpAuth,
-		mcpCORS:              cfg.MCP.CORS,
-		scopes:               cfg.Scopes,
-		audience:             cfg.Auth.Audience,
-		service:              svc,
-		eventTriggerConsumer: eventTriggerConsumer,
-		bootstrapCheck:       func(ctx context.Context) error { return bootstrapvalkey.CheckInitialConfigSeeded(ctx, stores.entities) },
-		closer:               proberCloser,
-		maintenanceInterval:  time.Duration(cfg.MutationJournalIntervalMS) * time.Millisecond,
-		maintenanceBatch:     cfg.MutationJournalBatchSize,
-		scheduleTickInterval: time.Duration(*cfg.ScheduleTickIntervalMS) * time.Millisecond,
-		scheduleTickBatch:    *cfg.ScheduleTickBatchSize,
-		scheduleLeaseWindow:  time.Duration(*cfg.ScheduleLeaseTTLMS) * time.Millisecond,
-		maxPageLimit:         cfg.MaxPageLimit,
+		handler: handler, scopedHandler: scopedHandler, mcpAuthenticator: mcpAuth, mcpCORS: cfg.MCP.CORS,
+		scopes: cfg.Scopes, audience: cfg.Auth.Audience, service: svc, eventTriggerConsumer: eventTriggerConsumer,
+		bootstrapCheck:      func(ctx context.Context) error { return bootstrapvalkey.CheckInitialConfigSeeded(ctx, stores.entities) },
+		closer:              proberCloser,
+		maintenanceInterval: time.Duration(cfg.MutationJournalIntervalMS) * time.Millisecond, maintenanceBatch: cfg.MutationJournalBatchSize,
+		scheduleTickInterval: time.Duration(*cfg.ScheduleTickIntervalMS) * time.Millisecond, scheduleTickBatch: *cfg.ScheduleTickBatchSize,
+		scheduleLeaseWindow: time.Duration(*cfg.ScheduleLeaseTTLMS) * time.Millisecond, maxPageLimit: cfg.MaxPageLimit,
 	}, nil
 }

@@ -6,9 +6,8 @@ import (
 )
 
 type oauthFlags struct {
-	tokenURL, clientID, clientSecretFile, privateKeyFile *string
-	privateKeyID, dpopKeyFile, authMethod, resource      *string
-	scope                                                *string
+	tokenURL, clientID, clientSecretFile, privateKeyFile, privateKeyID *string
+	dpopKeyFile, authMethod, resource, scope                           *string
 }
 
 func registerOAuthFlags(fs *flag.FlagSet) oauthFlags {
