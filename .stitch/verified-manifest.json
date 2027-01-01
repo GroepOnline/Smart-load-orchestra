@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "5f62effa005e585e8a7e91ad435b599896c8dbb3",
-  "base_tree_sha": "0b3f76dd0d026c320fdac4d40d2d337aa2aa3c83",
-  "diff_digest_sha256": "077b4ccc69c1b50da4c5ac887ab6fdccbcf8b9d2bd91575291e7191eb607bfee",
+  "base_sha": "dd8f8c58913d91eb0bc61f68019e80168488182d",
+  "base_tree_sha": "de432a0e7350e63504c36c4ae7e8f14369d805d3",
+  "diff_digest_sha256": "830cd8edda8b115921739516e609d88c89ef3674abc87355030c19579544e390",
   "checks": [
     "domain-proof",
     "go-build",
@@ -36,7 +36,7 @@
     {
       "path": "tools/internal/verifygate/checks.go",
       "status": "M",
-      "sha256": "ce2beeefa43008aa027cb265b43058769169efbcef76d18a952f31e9bf754016"
+      "sha256": "8742c2831bf4ecb42a55d6eb610c78d3d7204803e3ffdaaeb457213bd472e81d"
     },
     {
       "path": "tools/internal/verifygate/domain_proof.go",
@@ -56,12 +56,17 @@
     {
       "path": "tools/internal/verifygate/gate.go",
       "status": "M",
-      "sha256": "ccdc17bb5fb21cbfc0c1971c9f252d1222bd5bbfe91cb0aa6b290b81fad74452"
+      "sha256": "6cf90a772ccdb96a1930b0e4707c9d69572b5c4703a27d2c761193af3cb2593d"
     },
     {
       "path": "tools/internal/verifygate/parity_review_test.go",
       "status": "A",
       "sha256": "6cf1ee5b5682fade6fcb03958c83c5d7405ce2026d73508d19f4569246d6da8d"
+    },
+    {
+      "path": "tools/internal/verifygate/receipts.go",
+      "status": "M",
+      "sha256": "30fea9af011e401a8a68e3a084c673bc125196d07474477338564b41279c9454"
     },
     {
       "path": "tools/internal/verifygate/verifygate_regression_test.go",
