@@ -106,7 +106,7 @@
     "tests/integration/node/local_evidence_polling_test.go:TestLocalDiscoveryPollingPullRequestStaleHeadSupersedesExactOccupantEndToEnd": 35,
     "tests/integration/node/local_evidence_polling_test.go:TestLocalDiscoveryPollingReconcilesAbsentPullRequestEndToEnd": 39,
     "tests/integration/node/runtime_cancel_test.go:TestM4RunnerCooperativeCancellationEvidence": 33,
-    "tests/integration/node/runtime_test.go:TestM4RuntimeProcessEvidence": 78,
+    "tests/integration/node/runtime_test.go:TestM4RuntimeProcessEvidence": 77,
     "tests/integration/revocation_mirror_acl_test.go:TestValkeyClusterRevocationMirrorAndACLs": 37,
     "tests/integration/valkey_cluster_a14_test.go:TestA14ACLLeastPrivilegeMatrix": 35,
     "tests/integration/valkey_cluster_a14_test.go:TestA14ScriptsDurabilityPinAndFencing": 63,

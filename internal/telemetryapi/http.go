@@ -65,9 +65,9 @@ func NewHandler(service *Service, authenticator auth.Authenticator, streamCfg te
 	// approval scope instead of granting replay to ordinary control writers.
 	scoped.Handle("POST /v1/telemetry/dlq/{subId}/replay", authz.RequireScopeAuthorization(authz.ScopePolicy{Write: scopes.Approve}, core))
 	authorized := authz.RequireScopeAuthorization(scopes, core)
-	// A ticket grants read access to the stream. Issuing it also requires
-	// the write scope used for telemetry mutations.
-	scoped.Handle("POST /v1/telemetry/ws-tickets", authz.RequireScopeAuthorization(authz.ScopePolicy{Write: scopes.Read}, authorized))
+	// A ticket grants read-only access to the telemetry WebSocket stream, so
+	// issuing one requires scopes.Read without widening write permissions.
+	scoped.Handle("POST /v1/telemetry/ws-tickets", authz.RequireScopeAuthorization(authz.ScopePolicy{Write: scopes.Read}, core))
 	if hOpts.eventIngest != nil {
 		scoped.Handle("POST /v1/telemetry/events/ingest", authz.RequireScopeAuthorization(authz.ScopePolicy{Write: scopes.Write}, hOpts.eventIngest))
 	}

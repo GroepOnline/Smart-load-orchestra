@@ -1583,6 +1583,69 @@ func (e JobGraphTriggerContextSummarySource) Valid() bool {
 	}
 }
 
+// Defines values for OnboardCIRepositoryRequestDispatchMode.
+const (
+	OnboardCIRepositoryRequestDispatchModeCanary OnboardCIRepositoryRequestDispatchMode = "canary"
+	OnboardCIRepositoryRequestDispatchModeLive   OnboardCIRepositoryRequestDispatchMode = "live"
+	OnboardCIRepositoryRequestDispatchModeShadow OnboardCIRepositoryRequestDispatchMode = "shadow"
+)
+
+// Valid indicates whether the value is a known member of the OnboardCIRepositoryRequestDispatchMode enum.
+func (e OnboardCIRepositoryRequestDispatchMode) Valid() bool {
+	switch e {
+	case OnboardCIRepositoryRequestDispatchModeCanary:
+		return true
+	case OnboardCIRepositoryRequestDispatchModeLive:
+		return true
+	case OnboardCIRepositoryRequestDispatchModeShadow:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OnboardCIRepositoryResultDispatchMode.
+const (
+	OnboardCIRepositoryResultDispatchModeCanary OnboardCIRepositoryResultDispatchMode = "canary"
+	OnboardCIRepositoryResultDispatchModeLive   OnboardCIRepositoryResultDispatchMode = "live"
+	OnboardCIRepositoryResultDispatchModeShadow OnboardCIRepositoryResultDispatchMode = "shadow"
+)
+
+// Valid indicates whether the value is a known member of the OnboardCIRepositoryResultDispatchMode enum.
+func (e OnboardCIRepositoryResultDispatchMode) Valid() bool {
+	switch e {
+	case OnboardCIRepositoryResultDispatchModeCanary:
+		return true
+	case OnboardCIRepositoryResultDispatchModeLive:
+		return true
+	case OnboardCIRepositoryResultDispatchModeShadow:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OnboardingStatusDispatchMode.
+const (
+	OnboardingStatusDispatchModeCanary OnboardingStatusDispatchMode = "canary"
+	OnboardingStatusDispatchModeLive   OnboardingStatusDispatchMode = "live"
+	OnboardingStatusDispatchModeShadow OnboardingStatusDispatchMode = "shadow"
+)
+
+// Valid indicates whether the value is a known member of the OnboardingStatusDispatchMode enum.
+func (e OnboardingStatusDispatchMode) Valid() bool {
+	switch e {
+	case OnboardingStatusDispatchModeCanary:
+		return true
+	case OnboardingStatusDispatchModeLive:
+		return true
+	case OnboardingStatusDispatchModeShadow:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PlatformPolicyDedupePolicy.
 const (
 	PlatformPolicyDedupePolicyDropIfQueued    PlatformPolicyDedupePolicy = "drop_if_queued"
@@ -4041,6 +4104,79 @@ type JobGraphTriggerContextSummary struct {
 // JobGraphTriggerContextSummarySource Origin class that admitted the job.
 type JobGraphTriggerContextSummarySource string
 
+// OnboardCIRepositoryRequest Request payload for atomic GitHub CI repository onboarding.
+type OnboardCIRepositoryRequest struct {
+	CanaryPercent    *int64                                  `json:"canary_percent,omitempty"`
+	DispatchMode     *OnboardCIRepositoryRequestDispatchMode `json:"dispatch_mode,omitempty"`
+	Labels           []string                                `json:"labels"`
+	Pool             *string                                 `json:"pool,omitempty"`
+	Profile          *string                                 `json:"profile,omitempty"`
+	Repository       string                                  `json:"repository"`
+	SecretRefId      *string                                 `json:"secret_ref_id,omitempty"`
+	TenantId         *string                                 `json:"tenant_id,omitempty"`
+	TrustTier        *string                                 `json:"trust_tier,omitempty"`
+	WebhookSecretUri *string                                 `json:"webhook_secret_uri,omitempty"`
+}
+
+// OnboardCIRepositoryRequestDispatchMode defines model for OnboardCIRepositoryRequest.DispatchMode.
+type OnboardCIRepositoryRequestDispatchMode string
+
+// OnboardCIRepositoryResult Result of atomic GitHub CI repository onboarding including generated entity IDs and updated ConfigRevision ETag.
+type OnboardCIRepositoryResult struct {
+	CanaryPercent  int64                                 `json:"canary_percent"`
+	ConfigRevision int64                                 `json:"config_revision"`
+	DispatchMode   OnboardCIRepositoryResultDispatchMode `json:"dispatch_mode"`
+	DryRun         bool                                  `json:"dry_run"`
+	Etag           string                                `json:"etag"`
+	Labels         []string                              `json:"labels"`
+	PoolId         string                                `json:"pool_id"`
+	PoolName       string                                `json:"pool_name"`
+	ProfileId      string                                `json:"profile_id"`
+	Repository     string                                `json:"repository"`
+	RuleId         string                                `json:"rule_id"`
+	SecretRefId    string                                `json:"secret_ref_id"`
+	SourceId       string                                `json:"source_id"`
+	TenantId       string                                `json:"tenant_id"`
+	TrustTier      string                                `json:"trust_tier"`
+}
+
+// OnboardCIRepositoryResultDispatchMode defines model for OnboardCIRepositoryResult.DispatchMode.
+type OnboardCIRepositoryResultDispatchMode string
+
+// OnboardingPoolSummary Compact summary of a configured execution pool available for onboarding.
+type OnboardingPoolSummary struct {
+	Id   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// OnboardingProfileSummary Compact summary of a configured execution profile available for onboarding.
+type OnboardingProfileSummary struct {
+	CachePolicy string `json:"cache_policy"`
+	Id          string `json:"id"`
+	TimeoutSec  int64  `json:"timeout_sec"`
+}
+
+// OnboardingStatus Cluster onboarding readiness status, active ConfigRevision ETag, and resolved bootstrap defaults.
+type OnboardingStatus struct {
+	Bootstrapped      bool                         `json:"bootstrapped"`
+	ConfigRevision    int64                        `json:"config_revision"`
+	DefaultPoolId     *string                      `json:"default_pool_id,omitempty"`
+	DefaultProfileId  *string                      `json:"default_profile_id,omitempty"`
+	DefaultSourceId   *string                      `json:"default_source_id,omitempty"`
+	DispatchMode      OnboardingStatusDispatchMode `json:"dispatch_mode"`
+	Etag              string                       `json:"etag"`
+	OnlineSystemCount int64                        `json:"online_system_count"`
+	Pools             []OnboardingPoolSummary      `json:"pools"`
+	Profiles          []OnboardingProfileSummary   `json:"profiles"`
+	ReadinessHints    []string                     `json:"readiness_hints"`
+	RuleCount         int64                        `json:"rule_count"`
+	SourceCount       int64                        `json:"source_count"`
+	SystemCount       int64                        `json:"system_count"`
+}
+
+// OnboardingStatusDispatchMode defines model for OnboardingStatus.DispatchMode.
+type OnboardingStatusDispatchMode string
+
 // PlatformPolicy Global platform lease, fencing, retention, and payload limit policy.
 type PlatformPolicy struct {
 	AcceptTtlMs      int                        `json:"accept_ttl_ms"`
@@ -5037,6 +5173,18 @@ type RetryJobSubgraphParams struct {
 // RetryJobSubgraphParamsExpectedDispatchMode defines parameters for RetryJobSubgraph.
 type RetryJobSubgraphParamsExpectedDispatchMode string
 
+// OnboardCIRepositoryParams defines parameters for OnboardCIRepository.
+type OnboardCIRepositoryParams struct {
+	// DryRun Validate without persisting onboarding entities.
+	DryRun *bool `form:"dry_run,omitempty" json:"dry_run,omitempty"`
+
+	// IfMatch Strong ConfigRevision ETag precondition.
+	IfMatch string `json:"If-Match"`
+
+	// IdempotencyKey Client-supplied idempotency key for atomic repository onboarding.
+	IdempotencyKey string `json:"Idempotency-Key"`
+}
+
 // PutPlatformPolicyParams defines parameters for PutPlatformPolicy.
 type PutPlatformPolicyParams struct {
 	// DryRun Validate without persisting the operation.
@@ -5639,6 +5787,9 @@ type RetryJobJSONRequestBody = RetryJobRequest
 // RetryJobSubgraphJSONRequestBody defines body for RetryJobSubgraph for application/json ContentType.
 type RetryJobSubgraphJSONRequestBody = RetryJobRequest
 
+// OnboardCIRepositoryJSONRequestBody defines body for OnboardCIRepository for application/json ContentType.
+type OnboardCIRepositoryJSONRequestBody = OnboardCIRepositoryRequest
+
 // PutPlatformPolicyJSONRequestBody defines body for PutPlatformPolicy for application/json ContentType.
 type PutPlatformPolicyJSONRequestBody = PlatformPolicy
 
@@ -5884,6 +6035,12 @@ type ServerInterface interface {
 	// GetCapabilities Get Capabilities
 	// (GET /v1/control/meta/capabilities)
 	GetCapabilities(w http.ResponseWriter, r *http.Request)
+	// OnboardCIRepository Onboard CI Repository
+	// (POST /v1/control/onboarding/ci-repository)
+	OnboardCIRepository(w http.ResponseWriter, r *http.Request, params OnboardCIRepositoryParams)
+	// GetOnboardingStatus Get Onboarding Status
+	// (GET /v1/control/onboarding/status)
+	GetOnboardingStatus(w http.ResponseWriter, r *http.Request)
 	// GetPlatformPolicy Get Platform Policy
 	// (GET /v1/control/policy)
 	GetPlatformPolicy(w http.ResponseWriter, r *http.Request)
@@ -8606,6 +8763,101 @@ func (siw *ServerInterfaceWrapper) GetCapabilities(w http.ResponseWriter, r *htt
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetCapabilities(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// OnboardCIRepository operation middleware
+func (siw *ServerInterfaceWrapper) OnboardCIRepository(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params OnboardCIRepositoryParams
+
+	// ------------- Optional query parameter "dry_run" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "dry_run", r.URL.Query(), &params.DryRun, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "dry_run"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "dry_run", Err: err})
+		}
+		return
+	}
+
+	headers := r.Header
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.OnboardCIRepository(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetOnboardingStatus operation middleware
+func (siw *ServerInterfaceWrapper) GetOnboardingStatus(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetOnboardingStatus(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -13099,6 +13351,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/webhooks/in/{sourceId}", wrapper.ReceiveWebhook)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/control/config/export", wrapper.ExportConfig)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/control/config/import", wrapper.ImportConfig)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/control/onboarding/status", wrapper.GetOnboardingStatus)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/onboarding/ci-repository", wrapper.OnboardCIRepository)
 
 	return m
 }
@@ -19902,6 +20156,324 @@ type GetCapabilitiesdefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response GetCapabilitiesdefaultApplicationProblemPlusJSONResponse) VisitGetCapabilitiesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type OnboardCIRepositoryRequestObject struct {
+	Params OnboardCIRepositoryParams
+	Body   *OnboardCIRepositoryJSONRequestBody
+}
+
+type OnboardCIRepositoryResponseObject interface {
+	VisitOnboardCIRepositoryResponse(w http.ResponseWriter) error
+}
+
+type OnboardCIRepository201ResponseHeaders struct {
+	ETag *string
+}
+
+type OnboardCIRepository201JSONResponse struct {
+	Body    OnboardCIRepositoryResult
+	Headers OnboardCIRepository201ResponseHeaders
+}
+
+func (response OnboardCIRepository201JSONResponse) VisitOnboardCIRepositoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.ETag != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "ETag", *response.Headers.ETag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header ETag: %w", err)
+			}
+			w.Header().Set("ETag", v)
+		}
+	}
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type OnboardCIRepository400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response OnboardCIRepository400ApplicationProblemPlusJSONResponse) VisitOnboardCIRepositoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type OnboardCIRepository401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response OnboardCIRepository401ApplicationProblemPlusJSONResponse) VisitOnboardCIRepositoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type OnboardCIRepository403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response OnboardCIRepository403ApplicationProblemPlusJSONResponse) VisitOnboardCIRepositoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type OnboardCIRepository404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response OnboardCIRepository404ApplicationProblemPlusJSONResponse) VisitOnboardCIRepositoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type OnboardCIRepository409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response OnboardCIRepository409ApplicationProblemPlusJSONResponse) VisitOnboardCIRepositoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type OnboardCIRepository412ApplicationProblemPlusJSONResponse struct {
+	PreconditionFailedApplicationProblemPlusJSONResponse
+}
+
+func (response OnboardCIRepository412ApplicationProblemPlusJSONResponse) VisitOnboardCIRepositoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreconditionFailedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(412)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type OnboardCIRepository422ApplicationProblemPlusJSONResponse struct {
+	UnprocessableApplicationProblemPlusJSONResponse
+}
+
+func (response OnboardCIRepository422ApplicationProblemPlusJSONResponse) VisitOnboardCIRepositoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type OnboardCIRepository428ApplicationProblemPlusJSONResponse struct {
+	PreconditionRequiredApplicationProblemPlusJSONResponse
+}
+
+func (response OnboardCIRepository428ApplicationProblemPlusJSONResponse) VisitOnboardCIRepositoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreconditionRequiredApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(428)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type OnboardCIRepository503ApplicationProblemPlusJSONResponse struct {
+	IntrospectionUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response OnboardCIRepository503ApplicationProblemPlusJSONResponse) VisitOnboardCIRepositoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.IntrospectionUnavailableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type OnboardCIRepositorydefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response OnboardCIRepositorydefaultApplicationProblemPlusJSONResponse) VisitOnboardCIRepositoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOnboardingStatusRequestObject struct {
+}
+
+type GetOnboardingStatusResponseObject interface {
+	VisitGetOnboardingStatusResponse(w http.ResponseWriter) error
+}
+
+type GetOnboardingStatus200ResponseHeaders struct {
+	ETag *string
+}
+
+type GetOnboardingStatus200JSONResponse struct {
+	Body    OnboardingStatus
+	Headers GetOnboardingStatus200ResponseHeaders
+}
+
+func (response GetOnboardingStatus200JSONResponse) VisitGetOnboardingStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.ETag != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "ETag", *response.Headers.ETag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header ETag: %w", err)
+			}
+			w.Header().Set("ETag", v)
+		}
+	}
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOnboardingStatus400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response GetOnboardingStatus400ApplicationProblemPlusJSONResponse) VisitGetOnboardingStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOnboardingStatus401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response GetOnboardingStatus401ApplicationProblemPlusJSONResponse) VisitGetOnboardingStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOnboardingStatus403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response GetOnboardingStatus403ApplicationProblemPlusJSONResponse) VisitGetOnboardingStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOnboardingStatus404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response GetOnboardingStatus404ApplicationProblemPlusJSONResponse) VisitGetOnboardingStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOnboardingStatusdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetOnboardingStatusdefaultApplicationProblemPlusJSONResponse) VisitGetOnboardingStatusResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -32428,6 +33000,12 @@ type StrictServerInterface interface {
 	// GetCapabilities Get Capabilities
 	// (GET /v1/control/meta/capabilities)
 	GetCapabilities(ctx context.Context, request GetCapabilitiesRequestObject) (GetCapabilitiesResponseObject, error)
+	// OnboardCIRepository Onboard CI Repository
+	// (POST /v1/control/onboarding/ci-repository)
+	OnboardCIRepository(ctx context.Context, request OnboardCIRepositoryRequestObject) (OnboardCIRepositoryResponseObject, error)
+	// GetOnboardingStatus Get Onboarding Status
+	// (GET /v1/control/onboarding/status)
+	GetOnboardingStatus(ctx context.Context, request GetOnboardingStatusRequestObject) (GetOnboardingStatusResponseObject, error)
 	// GetPlatformPolicy Get Platform Policy
 	// (GET /v1/control/policy)
 	GetPlatformPolicy(ctx context.Context, request GetPlatformPolicyRequestObject) (GetPlatformPolicyResponseObject, error)
@@ -34104,6 +34682,63 @@ func (sh *strictHandler) GetCapabilities(w http.ResponseWriter, r *http.Request)
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetCapabilitiesResponseObject); ok {
 		if err := validResponse.VisitGetCapabilitiesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// OnboardCIRepository operation middleware
+func (sh *strictHandler) OnboardCIRepository(w http.ResponseWriter, r *http.Request, params OnboardCIRepositoryParams) {
+	var request OnboardCIRepositoryRequestObject
+
+	request.Params = params
+
+	var body OnboardCIRepositoryJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.OnboardCIRepository(ctx, request.(OnboardCIRepositoryRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "OnboardCIRepository")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(OnboardCIRepositoryResponseObject); ok {
+		if err := validResponse.VisitOnboardCIRepositoryResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetOnboardingStatus operation middleware
+func (sh *strictHandler) GetOnboardingStatus(w http.ResponseWriter, r *http.Request) {
+	var request GetOnboardingStatusRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetOnboardingStatus(ctx, request.(GetOnboardingStatusRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetOnboardingStatus")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetOnboardingStatusResponseObject); ok {
+		if err := validResponse.VisitGetOnboardingStatusResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

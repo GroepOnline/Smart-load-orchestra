@@ -552,11 +552,11 @@ func TestTelemetryScopeAuthorizationFailClosed(t *testing.T) {
 	}
 	req := httptest.NewRequest("POST", "/v1/telemetry/ws-tickets", nil)
 	req.Header.Set("Authorization", "Bearer ok")
-	req.Header.Set("Idempotency-Key", "scope-test")
+	req.Header.Set("Idempotency-Key", "scope-read-only-ticket")
 	rec := httptest.NewRecorder()
 	readOnly.ServeHTTP(rec, req)
-	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "ERR_FORBIDDEN") {
-		t.Fatalf("read-only mutation status=%d body=%s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusOK {
+		t.Fatalf("read-only ws-ticket status=%d body=%s", rec.Code, rec.Body.String())
 	}
 
 	writeOnly, err := NewHandler(svc, scopedPrincipal("control:write"), telemetry.Config{}, policy)

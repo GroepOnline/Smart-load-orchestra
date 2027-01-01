@@ -1580,6 +1580,69 @@ func (e JobGraphTriggerContextSummarySource) Valid() bool {
 	}
 }
 
+// Defines values for OnboardCIRepositoryRequestDispatchMode.
+const (
+	OnboardCIRepositoryRequestDispatchModeCanary OnboardCIRepositoryRequestDispatchMode = "canary"
+	OnboardCIRepositoryRequestDispatchModeLive   OnboardCIRepositoryRequestDispatchMode = "live"
+	OnboardCIRepositoryRequestDispatchModeShadow OnboardCIRepositoryRequestDispatchMode = "shadow"
+)
+
+// Valid indicates whether the value is a known member of the OnboardCIRepositoryRequestDispatchMode enum.
+func (e OnboardCIRepositoryRequestDispatchMode) Valid() bool {
+	switch e {
+	case OnboardCIRepositoryRequestDispatchModeCanary:
+		return true
+	case OnboardCIRepositoryRequestDispatchModeLive:
+		return true
+	case OnboardCIRepositoryRequestDispatchModeShadow:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OnboardCIRepositoryResultDispatchMode.
+const (
+	OnboardCIRepositoryResultDispatchModeCanary OnboardCIRepositoryResultDispatchMode = "canary"
+	OnboardCIRepositoryResultDispatchModeLive   OnboardCIRepositoryResultDispatchMode = "live"
+	OnboardCIRepositoryResultDispatchModeShadow OnboardCIRepositoryResultDispatchMode = "shadow"
+)
+
+// Valid indicates whether the value is a known member of the OnboardCIRepositoryResultDispatchMode enum.
+func (e OnboardCIRepositoryResultDispatchMode) Valid() bool {
+	switch e {
+	case OnboardCIRepositoryResultDispatchModeCanary:
+		return true
+	case OnboardCIRepositoryResultDispatchModeLive:
+		return true
+	case OnboardCIRepositoryResultDispatchModeShadow:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OnboardingStatusDispatchMode.
+const (
+	OnboardingStatusDispatchModeCanary OnboardingStatusDispatchMode = "canary"
+	OnboardingStatusDispatchModeLive   OnboardingStatusDispatchMode = "live"
+	OnboardingStatusDispatchModeShadow OnboardingStatusDispatchMode = "shadow"
+)
+
+// Valid indicates whether the value is a known member of the OnboardingStatusDispatchMode enum.
+func (e OnboardingStatusDispatchMode) Valid() bool {
+	switch e {
+	case OnboardingStatusDispatchModeCanary:
+		return true
+	case OnboardingStatusDispatchModeLive:
+		return true
+	case OnboardingStatusDispatchModeShadow:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PlatformPolicyDedupePolicy.
 const (
 	PlatformPolicyDedupePolicyDropIfQueued    PlatformPolicyDedupePolicy = "drop_if_queued"
@@ -4038,6 +4101,79 @@ type JobGraphTriggerContextSummary struct {
 // JobGraphTriggerContextSummarySource Origin class that admitted the job.
 type JobGraphTriggerContextSummarySource string
 
+// OnboardCIRepositoryRequest Request payload for atomic GitHub CI repository onboarding.
+type OnboardCIRepositoryRequest struct {
+	CanaryPercent    *int64                                  `json:"canary_percent,omitempty"`
+	DispatchMode     *OnboardCIRepositoryRequestDispatchMode `json:"dispatch_mode,omitempty"`
+	Labels           []string                                `json:"labels"`
+	Pool             *string                                 `json:"pool,omitempty"`
+	Profile          *string                                 `json:"profile,omitempty"`
+	Repository       string                                  `json:"repository"`
+	SecretRefId      *string                                 `json:"secret_ref_id,omitempty"`
+	TenantId         *string                                 `json:"tenant_id,omitempty"`
+	TrustTier        *string                                 `json:"trust_tier,omitempty"`
+	WebhookSecretUri *string                                 `json:"webhook_secret_uri,omitempty"`
+}
+
+// OnboardCIRepositoryRequestDispatchMode defines model for OnboardCIRepositoryRequest.DispatchMode.
+type OnboardCIRepositoryRequestDispatchMode string
+
+// OnboardCIRepositoryResult Result of atomic GitHub CI repository onboarding including generated entity IDs and updated ConfigRevision ETag.
+type OnboardCIRepositoryResult struct {
+	CanaryPercent  int64                                 `json:"canary_percent"`
+	ConfigRevision int64                                 `json:"config_revision"`
+	DispatchMode   OnboardCIRepositoryResultDispatchMode `json:"dispatch_mode"`
+	DryRun         bool                                  `json:"dry_run"`
+	Etag           string                                `json:"etag"`
+	Labels         []string                              `json:"labels"`
+	PoolId         string                                `json:"pool_id"`
+	PoolName       string                                `json:"pool_name"`
+	ProfileId      string                                `json:"profile_id"`
+	Repository     string                                `json:"repository"`
+	RuleId         string                                `json:"rule_id"`
+	SecretRefId    string                                `json:"secret_ref_id"`
+	SourceId       string                                `json:"source_id"`
+	TenantId       string                                `json:"tenant_id"`
+	TrustTier      string                                `json:"trust_tier"`
+}
+
+// OnboardCIRepositoryResultDispatchMode defines model for OnboardCIRepositoryResult.DispatchMode.
+type OnboardCIRepositoryResultDispatchMode string
+
+// OnboardingPoolSummary Compact summary of a configured execution pool available for onboarding.
+type OnboardingPoolSummary struct {
+	Id   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// OnboardingProfileSummary Compact summary of a configured execution profile available for onboarding.
+type OnboardingProfileSummary struct {
+	CachePolicy string `json:"cache_policy"`
+	Id          string `json:"id"`
+	TimeoutSec  int64  `json:"timeout_sec"`
+}
+
+// OnboardingStatus Cluster onboarding readiness status, active ConfigRevision ETag, and resolved bootstrap defaults.
+type OnboardingStatus struct {
+	Bootstrapped      bool                         `json:"bootstrapped"`
+	ConfigRevision    int64                        `json:"config_revision"`
+	DefaultPoolId     *string                      `json:"default_pool_id,omitempty"`
+	DefaultProfileId  *string                      `json:"default_profile_id,omitempty"`
+	DefaultSourceId   *string                      `json:"default_source_id,omitempty"`
+	DispatchMode      OnboardingStatusDispatchMode `json:"dispatch_mode"`
+	Etag              string                       `json:"etag"`
+	OnlineSystemCount int64                        `json:"online_system_count"`
+	Pools             []OnboardingPoolSummary      `json:"pools"`
+	Profiles          []OnboardingProfileSummary   `json:"profiles"`
+	ReadinessHints    []string                     `json:"readiness_hints"`
+	RuleCount         int64                        `json:"rule_count"`
+	SourceCount       int64                        `json:"source_count"`
+	SystemCount       int64                        `json:"system_count"`
+}
+
+// OnboardingStatusDispatchMode defines model for OnboardingStatus.DispatchMode.
+type OnboardingStatusDispatchMode string
+
 // PlatformPolicy Global platform lease, fencing, retention, and payload limit policy.
 type PlatformPolicy struct {
 	AcceptTtlMs      int                        `json:"accept_ttl_ms"`
@@ -5034,6 +5170,18 @@ type RetryJobSubgraphParams struct {
 // RetryJobSubgraphParamsExpectedDispatchMode defines parameters for RetryJobSubgraph.
 type RetryJobSubgraphParamsExpectedDispatchMode string
 
+// OnboardCIRepositoryParams defines parameters for OnboardCIRepository.
+type OnboardCIRepositoryParams struct {
+	// DryRun Validate without persisting onboarding entities.
+	DryRun *bool `form:"dry_run,omitempty" json:"dry_run,omitempty"`
+
+	// IfMatch Strong ConfigRevision ETag precondition.
+	IfMatch string `json:"If-Match"`
+
+	// IdempotencyKey Client-supplied idempotency key for atomic repository onboarding.
+	IdempotencyKey string `json:"Idempotency-Key"`
+}
+
 // PutPlatformPolicyParams defines parameters for PutPlatformPolicy.
 type PutPlatformPolicyParams struct {
 	// DryRun Validate without persisting the operation.
@@ -5635,6 +5783,9 @@ type RetryJobJSONRequestBody = RetryJobRequest
 
 // RetryJobSubgraphJSONRequestBody defines body for RetryJobSubgraph for application/json ContentType.
 type RetryJobSubgraphJSONRequestBody = RetryJobRequest
+
+// OnboardCIRepositoryJSONRequestBody defines body for OnboardCIRepository for application/json ContentType.
+type OnboardCIRepositoryJSONRequestBody = OnboardCIRepositoryRequest
 
 // PutPlatformPolicyJSONRequestBody defines body for PutPlatformPolicy for application/json ContentType.
 type PutPlatformPolicyJSONRequestBody = PlatformPolicy
@@ -6371,6 +6522,31 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /v1/control/meta/capabilities (the `GetCapabilities` operationId).
 	GetCapabilities(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// OnboardCIRepositoryWithBody Onboard CI Repository
+	//
+	// Atomically register a GitHub CI repository source, secret reference (when omitted), and routing rule bound to the target pool and execution profile with If-Match and Idempotency-Key enforcement.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/control/onboarding/ci-repository (the `OnboardCIRepository` operationId).
+	OnboardCIRepositoryWithBody(ctx context.Context, params *OnboardCIRepositoryParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// OnboardCIRepository Onboard CI Repository
+	//
+	// Atomically register a GitHub CI repository source, secret reference (when omitted), and routing rule bound to the target pool and execution profile with If-Match and Idempotency-Key enforcement.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/control/onboarding/ci-repository (the `OnboardCIRepository` operationId).
+	OnboardCIRepository(ctx context.Context, params *OnboardCIRepositoryParams, body OnboardCIRepositoryJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetOnboardingStatus Get Onboarding Status
+	//
+	// Return active ConfigRevision ETag, bootstrapped pool and execution profile IDs, registered source count, and operator readiness hints.
+	//
+	// Corresponds with GET /v1/control/onboarding/status (the `GetOnboardingStatus` operationId).
+	GetOnboardingStatus(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetPlatformPolicy Get Platform Policy
 	//
@@ -8565,6 +8741,61 @@ func (c *Client) RetryJobSubgraph(ctx context.Context, id string, params *RetryJ
 // Corresponds with GET /v1/control/meta/capabilities (the `GetCapabilities` operationId).
 func (c *Client) GetCapabilities(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetCapabilitiesRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// OnboardCIRepositoryWithBody Onboard CI Repository
+//
+// Atomically register a GitHub CI repository source, secret reference (when omitted), and routing rule bound to the target pool and execution profile with If-Match and Idempotency-Key enforcement.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/control/onboarding/ci-repository (the `OnboardCIRepository` operationId).
+func (c *Client) OnboardCIRepositoryWithBody(ctx context.Context, params *OnboardCIRepositoryParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewOnboardCIRepositoryRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// OnboardCIRepository Onboard CI Repository
+//
+// Atomically register a GitHub CI repository source, secret reference (when omitted), and routing rule bound to the target pool and execution profile with If-Match and Idempotency-Key enforcement.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/control/onboarding/ci-repository (the `OnboardCIRepository` operationId).
+func (c *Client) OnboardCIRepository(ctx context.Context, params *OnboardCIRepositoryParams, body OnboardCIRepositoryJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewOnboardCIRepositoryRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetOnboardingStatus Get Onboarding Status
+//
+// Return active ConfigRevision ETag, bootstrapped pool and execution profile IDs, registered source count, and operator readiness hints.
+//
+// Corresponds with GET /v1/control/onboarding/status (the `GetOnboardingStatus` operationId).
+func (c *Client) GetOnboardingStatus(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetOnboardingStatusRequest(c.Server)
 	if err != nil {
 		return nil, err
 	}
@@ -11375,398 +11606,4 @@ func NewCreateBudgetRequestWithBody(server string, params *CreateBudgetParams, c
 	}
 
 	return req, nil
-}
-
-// NewDeleteBudgetRequest constructs an http.Request for the DeleteBudget method
-func NewDeleteBudgetRequest(server string, id string, params *DeleteBudgetParams) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/budgets/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("If-Match", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewGetBudgetRequest constructs an http.Request for the GetBudget method
-func NewGetBudgetRequest(server string, id string) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/budgets/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewPutBudgetRequest calls the generic PutBudget builder with application/json body
-func NewPutBudgetRequest(server string, id string, params *PutBudgetParams, body PutBudgetJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewPutBudgetRequestWithBody(server, id, params, "application/json", bodyReader)
-}
-
-// NewPutBudgetRequestWithBody constructs an http.Request for the PutBudget method, with any body, and a specified content type
-func NewPutBudgetRequestWithBody(server string, id string, params *PutBudgetParams, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/budgets/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.DryRun != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "dry_run", *params.DryRun, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("If-Match", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewListCacheStoreRequest constructs an http.Request for the ListCacheStore method
-func NewListCacheStoreRequest(server string, params *ListCacheStoreParams) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/cache-stores"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.Cursor != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewCreateCacheStoreRequest calls the generic CreateCacheStore builder with application/json body
-func NewCreateCacheStoreRequest(server string, params *CreateCacheStoreParams, body CreateCacheStoreJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewCreateCacheStoreRequestWithBody(server, params, "application/json", bodyReader)
-}
-
-// NewCreateCacheStoreRequestWithBody constructs an http.Request for the CreateCacheStore method, with any body, and a specified content type
-func NewCreateCacheStoreRequestWithBody(server string, params *CreateCacheStoreParams, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/cache-stores"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.DryRun != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "dry_run", *params.DryRun, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("Idempotency-Key", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewDeleteCacheStoreRequest constructs an http.Request for the DeleteCacheStore method
-func NewDeleteCacheStoreRequest(server string, id string, params *DeleteCacheStoreParams) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/cache-stores/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("If-Match", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewGetCacheStoreRequest constructs an http.Request for the GetCacheStore method
-func NewGetCacheStoreRequest(server string, id string) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/cache-stores/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewPutCacheStoreRequest calls the generic PutCacheStore builder with application/json body
-func NewPutCacheStoreRequest(server string, id string, params *PutCacheStoreParams, body PutCacheStoreJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewPutCacheStoreRequestWithBody(server, id, params, "application/json", bodyReader)
 }

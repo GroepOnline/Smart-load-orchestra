@@ -881,13 +881,41 @@ type LogRecord struct {
 	Offset  int    `json:"offset"`
 }
 
-// Overview Telemetry summary snapshot with cursor, active systems, queued job count, and awaiting-approval gate count.
+// Overview Telemetry summary snapshot with cursor, active systems, runner status counts, job state counts, active leases, and pending approvals.
 type Overview struct {
+	// ActiveLeases Count of active exclusive leases expiring after the snapshot timestamp.
+	ActiveLeases *int `json:"active_leases,omitempty"`
+
 	// AwaitingApprovalJobs Count of approval_gate jobs currently paused in awaiting_approval.
-	AwaitingApprovalJobs int    `json:"awaiting_approval_jobs"`
-	QueuedJobs           int    `json:"queued_jobs"`
-	SnapshotCursor       string `json:"snapshot_cursor"`
-	Systems              int    `json:"systems"`
+	AwaitingApprovalJobs int `json:"awaiting_approval_jobs"`
+
+	// JobStateCounts Breakdown of workload job states for dashboard summary cards.
+	JobStateCounts *OverviewJobStateCounts `json:"job_state_counts,omitempty"`
+
+	// PendingApprovals Count of approval records currently in pending status.
+	PendingApprovals *int `json:"pending_approvals,omitempty"`
+	QueuedJobs       int  `json:"queued_jobs"`
+
+	// RunnerStatusCounts Breakdown of registered systems by operational health bucket.
+	RunnerStatusCounts *OverviewRunnerStatusCounts `json:"runner_status_counts,omitempty"`
+	SnapshotCursor     string                      `json:"snapshot_cursor"`
+	Systems            int                         `json:"systems"`
+}
+
+// OverviewJobStateCounts Breakdown of workload job states for dashboard summary cards.
+type OverviewJobStateCounts struct {
+	FailedRecent int `json:"failed_recent"`
+	Queued       int `json:"queued"`
+	Running      int `json:"running"`
+}
+
+// OverviewRunnerStatusCounts Breakdown of registered systems by operational health bucket.
+type OverviewRunnerStatusCounts struct {
+	Degraded int `json:"degraded"`
+	Draining int `json:"draining"`
+	Offline  int `json:"offline"`
+	Online   int `json:"online"`
+	Paused   int `json:"paused"`
 }
 
 // Problem RFC 9457 Problem Details error payload.

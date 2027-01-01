@@ -19,16 +19,12 @@
       "lines": 5109
     },
     "internal/control": {
-      "files": 69,
-      "lines": 18991
+      "files": 68,
+      "lines": 18968
     },
     "internal/domain": {
       "files": 30,
       "lines": 6991
-    },
-    "internal/httpapi/control": {
-      "files": 21,
-      "lines": 2105
     },
     "internal/nodeapi": {
       "files": 25,
@@ -52,7 +48,7 @@
     },
     "internal/telemetryapi": {
       "files": 22,
-      "lines": 6273
+      "lines": 6199
     }
   }
 }
