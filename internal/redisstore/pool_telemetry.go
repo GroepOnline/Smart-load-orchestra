@@ -12,6 +12,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore/cachetelemetry"
 )
 
 const (
@@ -34,6 +35,8 @@ var poolSystemTelemetryFields = []string{
 	"learn_cost_micro",
 	"learn_has_outcome",
 	"learn_last_outcome_ms",
+	"learn_cache_hit_ratio_micro",
+	"learn_has_cache_outcome",
 	"cached_image_digests",
 }
 
@@ -57,6 +60,8 @@ var poolSystemLearnReadFields = []string{
 	"learn_last_assign_attempt",
 	"learn_last_outcome_attempt",
 	"learn_ver",
+	"learn_cache_hit_ratio_micro",
+	"learn_has_cache_outcome",
 }
 
 // PoolSystemTelemetry carries the live per-system runtime metrics hydrated
@@ -193,8 +198,8 @@ func applyPoolSystemHashTelemetry(tel *PoolSystemTelemetry, vals []any) {
 			AsOfMs:      asOf,
 		}
 	}
-	tel.Learn = decodeLearnState(vals[5:13])
-	if rawImages, ok := stringAtSlice(vals, 13); ok {
+	tel.Learn = decodeLearnState(vals[5:15])
+	if rawImages, ok := stringAtSlice(vals, 15); ok {
 		parts := strings.Split(rawImages, ",")
 		out := make([]string, 0, len(parts))
 		for _, p := range parts {
@@ -235,6 +240,7 @@ func decodeLearnState(vals []any) ilb.LearnState {
 	if v, ok := parseOptionalInt64(vals[7]); ok {
 		st.LastOutcomeMs = v
 	}
+	st.CacheHitRatioMicro, st.HasCacheOutcome = cachetelemetry.DecodeLearnCache(vals, parseNonNegativeInt64)
 	return st
 }
 
@@ -344,37 +350,24 @@ func resolveOutcomeDecay(vals []any, gammaMicro, peakGammaMicro int64) (int64, i
 	return gammaMicro, peakGammaMicro
 }
 
-func applyOutcomeToLearnState(
-	st ilb.LearnState,
-	latencyMs, costMicro int64,
-	failed bool,
-	gammaMicro, peakGammaMicro, nowMs int64,
-) ilb.LearnState {
-	// On a cold tracker, UpdateOnOutcome initializes EWMAs directly without
-	// needing decay rates. On a warm tracker without configured decay rates,
-	// preserve existing EWMAs while still updating error streak and timestamp.
-	if !st.HasOutcome || (gammaMicro > 0 && peakGammaMicro > 0) {
-		return ilb.UpdateOnOutcome(st, latencyMs, costMicro, failed, gammaMicro, peakGammaMicro, nowMs)
-	}
-	if failed {
-		st.ErrStreak++
-	} else {
-		st.ErrStreak = 0
-	}
-	st.LastOutcomeMs = nowMs
-	return st
-}
-
 // RecordPoolSystemOutcome folds one terminal attempt outcome into the system's
 // fixed-point ilb.LearnState stored in {pool:<pid>}:sys:<sid> (idempotent per
 // attemptID). When gammaMicro or peakGammaMicro is 0, the decay rates stored
 // by the control plane on offer assignment are reused.
-func RecordPoolSystemOutcome(
+func RecordPoolSystemOutcome(ctx context.Context, slots SlotClientProvider, poolID, sysID, attemptID string, latencyMs, costMicro int64, failed bool, gammaMicro, peakGammaMicro, nowMs int64) error {
+	return RecordPoolSystemOutcomeWithCache(ctx, slots, poolID, sysID, attemptID, latencyMs, costMicro, failed, 0, false, gammaMicro, peakGammaMicro, nowMs)
+}
+
+// RecordPoolSystemOutcomeWithCache folds one terminal attempt outcome and
+// optional cache hit ratio sample into {pool:<pid>}:sys:<sid>.
+func RecordPoolSystemOutcomeWithCache(
 	ctx context.Context,
 	slots SlotClientProvider,
 	poolID, sysID, attemptID string,
 	latencyMs, costMicro int64,
 	failed bool,
+	cacheHitRatioMicro int64,
+	hasCacheSample bool,
 	gammaMicro, peakGammaMicro, nowMs int64,
 ) error {
 	if slots == nil || attemptID == "" {
@@ -398,21 +391,9 @@ func RecordPoolSystemOutcome(
 		}
 		expectedVer := parseNonNegativeInt64(valueAtSlice(vals, 12))
 		effGamma, effPeakGamma := resolveOutcomeDecay(vals, gammaMicro, peakGammaMicro)
-		st := applyOutcomeToLearnState(decodeLearnState(vals), latencyMs, costMicro, failed, effGamma, effPeakGamma, nowMs)
-		hasOutcomeRaw := "0"
-		if st.HasOutcome {
-			hasOutcomeRaw = "1"
-		}
-		args := []any{
-			strconv.FormatInt(expectedVer, 10),
-			strconv.FormatInt(st.ErrStreak, 10),
-			strconv.FormatInt(st.LatencyMicro, 10),
-			strconv.FormatInt(st.LatencyPeakMicro, 10),
-			strconv.FormatInt(st.CostMicro, 10),
-			hasOutcomeRaw,
-			strconv.FormatInt(st.LastOutcomeMs, 10),
-			attemptID,
-		}
+		learnVals := append(append([]any(nil), vals[:8]...), valueAtSlice(vals, 13), valueAtSlice(vals, 14))
+		st := cachetelemetry.ApplyOutcome(decodeLearnState(learnVals), latencyMs, costMicro, failed, cacheHitRatioMicro, hasCacheSample, effGamma, effPeakGamma, nowMs)
+		args := cachetelemetry.BuildOutcomeCASArgs(expectedVer, st, attemptID)
 		res, err := slots.Run(ctx, PoolSystemOutcomeCAS, []string{sysKey}, args, Pin{})
 		if err != nil {
 			return fmt.Errorf("redisstore: persist system %q outcome learn state: %w", sysID, err)
