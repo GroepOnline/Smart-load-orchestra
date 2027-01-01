@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "032dde257a036c62a9b27d74ba910d633a5e0f84",
-  "base_tree_sha": "c6b8554d56ed1b22e790f0dc77f78f339f07365e",
-  "diff_digest_sha256": "b10f669f1fa9a8cdfb861f938e7528c42b8610b805c1ea0c9b963002ae3267db",
+  "base_sha": "cdd423293c0eed194cdf5ca95bbf0e81663d6860",
+  "base_tree_sha": "ed77dc8f2b9126e6e5edc377d41050dd65e96b04",
+  "diff_digest_sha256": "25b9ffa80ef870a7f49c792c2dbbfb306de2eb42fa922f4bc29223139ab8b56a",
   "checks": [
     "verify-gate"
   ],
@@ -1175,7 +1175,7 @@
     {
       "path": "internal/runnerapp/main.go",
       "status": "A",
-      "sha256": "ab7b2c887f4d6d594dd883ab6d5352a9ddaa9ce478487ae75750c58d61a2cbb3"
+      "sha256": "69f690333e20ab328f5cf3c1bf0fa89fadbe5f34188a6e1eb39aeb9918c86387"
     },
     {
       "path": "internal/runnerapp/main_test.go",
@@ -1335,12 +1335,12 @@
     {
       "path": "internal/serverapp/node_ports.go",
       "status": "A",
-      "sha256": "9537561140e58905beaaceb11ec422c471340ef4b3c96d8eb2e9f2bb6848025c"
+      "sha256": "8367051fb6def0018b78919e3f53c641df578558a12975ee77de103c659f5346"
     },
     {
       "path": "internal/serverapp/node_ports_test.go",
       "status": "A",
-      "sha256": "d44bdc1fc5600b77be2674a109af852fb163d9510c597690d81c359abbcbdf30"
+      "sha256": "207346e317f01d55730ae185d672cf205290d785ba97fd032a39d0452cc08ef5"
     },
     {
       "path": "internal/serverapp/observability_metrics_test.go",
@@ -1350,7 +1350,7 @@
     {
       "path": "internal/serverapp/plane_builders.go",
       "status": "A",
-      "sha256": "d14f9b890bb574f72c7e399804504ccf50f5d120faf2446c9a9339bee5debc56"
+      "sha256": "5e88e5779cd3b846a35e12157cc77175437ecdda485258820952a83ea836b9d1"
     },
     {
       "path": "internal/serverapp/planes.go",

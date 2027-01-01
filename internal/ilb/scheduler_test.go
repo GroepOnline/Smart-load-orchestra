@@ -564,6 +564,28 @@ func TestScheduleOptimizedEquivalence(t *testing.T) {
 	}
 }
 
+func TestSelectBudgetedWinnersContinuesPastFullBudgetRef(t *testing.T) {
+	evaluated := []ScoredCandidate{
+		{SystemID: "sys_a1", Tier: 1, BudgetRef: "bud_a", ScoreMicro: 900_000},
+		{SystemID: "sys_a2", Tier: 1, BudgetRef: "bud_a", ScoreMicro: 850_000},
+		{SystemID: "sys_b1", Tier: 1, BudgetRef: "bud_b", ScoreMicro: 800_000},
+		{SystemID: "sys_c1", Tier: 1, BudgetRef: "bud_c", ScoreMicro: 750_000},
+	}
+	chosen, winners := selectBudgetedWinners(evaluated, 1, 3, 1)
+	if chosen.SystemID != "sys_a1" {
+		t.Fatalf("chosen = %q, want sys_a1", chosen.SystemID)
+	}
+	if len(winners) != 3 {
+		t.Fatalf("winners = %d (%+v), want 3", len(winners), winners)
+	}
+	want := []string{"sys_a1", "sys_b1", "sys_c1"}
+	for i, id := range want {
+		if winners[i].SystemID != id {
+			t.Fatalf("winners[%d] = %q, want %q", i, winners[i].SystemID, id)
+		}
+	}
+}
+
 func TestSortEvaluatedEquivalenceAndHeapFallback(t *testing.T) {
 	refCompare := func(a, b ScoredCandidate) int {
 		if c := cmp.Compare(b.ScoreMicro, a.ScoreMicro); c != 0 {

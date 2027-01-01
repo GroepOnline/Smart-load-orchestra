@@ -8,6 +8,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redact"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime/cache"
 	runtimeoutputs "github.com/GroepOnline/Smart-load-orchestra/internal/runtime/outputs"
 )
 
@@ -48,9 +49,9 @@ func TestExecutableEnvInjectsChefAndGitHubOutput(t *testing.T) {
 		GoBuildDir: filepath.Join(leaseWS, "gobuild"),
 		GoModDir:   filepath.Join(leaseWS, "gomod"),
 	}
-	leaseEnv, err := executableEnvForLease(leaseWS, []string{"PATH"}, lease)
+	leaseEnv, err := cache.ExecutableEnv(leaseWS, []string{"PATH"}, lease)
 	if err != nil {
-		t.Fatalf("executableEnvForLease: %v", err)
+		t.Fatalf("cache.ExecutableEnv: %v", err)
 	}
 	lm := envMapFromSlice(leaseEnv)
 	if lm[runtimeoutputs.ChefOutputEnvVar] == "" || lm[runtimeoutputs.ChefOutputEnvVar] != lm[runtimeoutputs.GitHubOutputEnvVar] {

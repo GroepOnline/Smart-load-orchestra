@@ -143,7 +143,7 @@ func (c staticAWSCreds) Retrieve(_ context.Context) (aws.Credentials, error) {
 	}, nil
 }
 
-func buildNodeBrokerAndPresigner(cfg controlPlaneFile, contract offlineContract, pin redisstore.SlotClientProvider, writePin redisstore.Pin, outRuntimeSecrets ...*nodeapi.RuntimeSecretBroker) (nodeapi.DynamicCredentialBroker, nodeapi.ArtifactPresigner, io.Closer, error) {
+func buildNodeBrokerAndPresigner(cfg controlPlaneFile, contract offlineContract, pin redisstore.SlotClientProvider, writePin redisstore.Pin, outRuntimeSecrets ...*nodeapi.RuntimeSecretBroker) (nodeapi.DynamicCredentialBroker, nodeapi.ArtifactPresigner, *auth.Resolver, error) {
 	broker, resolver, err := buildNodeCredentialBroker(cfg, contract, pin, writePin, outRuntimeSecrets...)
 	if err != nil {
 		return nil, nil, nil, err
@@ -155,11 +155,7 @@ func buildNodeBrokerAndPresigner(cfg controlPlaneFile, contract offlineContract,
 		}
 		return nil, nil, nil, err
 	}
-	var closer io.Closer
-	if resolver != nil {
-		closer = resolver
-	}
-	return broker, presigner, closer, nil
+	return broker, presigner, resolver, nil
 }
 
 var readVaultTokenFromEnv = nodeapi.ReadVaultTokenFromEnv

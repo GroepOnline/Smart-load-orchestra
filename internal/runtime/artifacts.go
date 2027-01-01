@@ -207,6 +207,9 @@ func (c *attemptArtifactCoordinator) finishSupervisedExecution(ctx context.Conte
 		return 125, false, nil
 	}
 	result.artifactFailed = artifactOutcome.failAttempt
+	if prepared.FinalizeCache != nil {
+		result.cacheTelemetry = prepared.FinalizeCache()
+	}
 	if prepared.OutputFile != "" {
 		outputs, err := runtimeoutputs.Collect(prepared.Workspace, prepared.OutputFile, prepared.SecretValues)
 		if err != nil {
