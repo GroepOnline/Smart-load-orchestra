@@ -43,7 +43,7 @@ func TestSubjectTokenContextRedactsFormattingAndJSON(t *testing.T) {
 	if _, ok := SubjectTokenFromContext(WithSubjectToken(context.Background(), "  ", time.Now().Add(time.Minute))); ok {
 		t.Fatal("blank token should not attach to context")
 	}
-	if _, ok := SubjectTokenFromContext(context.TODO()); ok {
+	if _, ok := SubjectTokenFromContext(context.Background()); ok {
 		t.Fatal("empty context should not contain subject token")
 	}
 }
