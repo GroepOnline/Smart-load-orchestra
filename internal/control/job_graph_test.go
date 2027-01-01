@@ -311,3 +311,74 @@ func TestGetJobGraphLineagePageCapAndValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestGetJobGraphDownstreamBatchedRoundTripsAndMultiPage(t *testing.T) {
+	ctx := context.Background()
+	h, poolID, sourceID, profileID := setupJobDepsHarness(t)
+	counters := wrapCountingRetrySubgraphAux(h)
+
+	// 1 + 4 + 12 + 16 = 33 nodes across 3 downstream hops.
+	root, wantNodes := seedFanoutDAG(t, h, poolID, sourceID, profileID, "graph-rt", domain.JobSucceeded, domain.JobQueued, []int{4, 12, 16})
+
+	counters.resetCounters()
+	graph, err := h.svc.GetJobGraph(ctx, root.ID, JobGraphOptions{
+		Direction: JobGraphDirectionDownstream,
+		MaxDepth:  4,
+		MaxNodes:  100,
+	})
+	if err != nil {
+		t.Fatalf("GetJobGraph: %v", err)
+	}
+	if len(graph.Nodes) != wantNodes || len(graph.Edges) != wantNodes-1 || graph.Truncated {
+		t.Fatalf("got %d nodes, %d edges, truncated=%t; want %d, %d, false", len(graph.Nodes), len(graph.Edges), graph.Truncated, wantNodes, wantNodes-1)
+	}
+	// 3 hops + 1 leaf-confirmation level = 4 batched index scans; 3 levels with children = 3 LoadJobsBatch calls.
+	if counters.indexBatchCalls != 4 {
+		t.Fatalf("indexBatchCalls = %d, want 4 (O(depth) batched scans)", counters.indexBatchCalls)
+	}
+	if counters.loadBatchCalls != 3 {
+		t.Fatalf("loadBatchCalls = %d, want 3 (one LoadJobsBatch per depth level)", counters.loadBatchCalls)
+	}
+
+	// Multi-page frontier continuation across 2 parallel fan-out nodes (each > jobGraphLineagePageSize).
+	// Seed 60 terminal + 10 active children per branch and traverse with IncludeTerminal=false so both
+	// branches require 2 pipelined pages while depth-2 leaf confirmation stays within maxJobGraphLineagePages.
+	mpRoot := seedGraphJob(t, h, makeDepJob(poolID, sourceID, profileID, "tenant-a", "mp-graph-root", nil))
+	branchA := seedGraphJob(t, h, makeDepJob(poolID, sourceID, profileID, "tenant-a", "mp-graph-a", []domain.JobDependency{{JobID: mpRoot.ID}}))
+	branchB := seedGraphJob(t, h, makeDepJob(poolID, sourceID, profileID, "tenant-a", "mp-graph-b", []domain.JobDependency{{JobID: mpRoot.ID}}))
+	const perBranch = jobGraphLineagePageSize + 6
+	const activePerBranch = 10
+	for i := range perBranch {
+		for idx, parent := range []string{branchA.ID, branchB.ID} {
+			child := makeDepJob(poolID, sourceID, profileID, "tenant-a", fmt.Sprintf("mp-b%d-%03d", idx, i), []domain.JobDependency{{JobID: parent}})
+			if i < activePerBranch {
+				child.State = domain.JobQueued
+			} else {
+				child.State = domain.JobSucceeded
+			}
+			seedGraphJob(t, h, child)
+		}
+	}
+	counters.resetCounters()
+	includeTerm := false
+	mpGraph, err := h.svc.GetJobGraph(ctx, mpRoot.ID, JobGraphOptions{
+		Direction:       JobGraphDirectionDownstream,
+		MaxDepth:        2,
+		MaxNodes:        200,
+		IncludeTerminal: &includeTerm,
+	})
+	if err != nil {
+		t.Fatalf("GetJobGraph multi-page: %v", err)
+	}
+	wantMPNodes := 1 + 2 + activePerBranch*2
+	if len(mpGraph.Nodes) != wantMPNodes || mpGraph.Truncated {
+		t.Fatalf("multi-page graph got %d nodes (truncated=%t, reason=%q), want %d", len(mpGraph.Nodes), mpGraph.Truncated, mpGraph.TruncationReason, wantMPNodes)
+	}
+	// Level 0 (root): 1 batch; Level 1 (branchA+branchB): 2 pipelined batches (page 1 + continuation); Level 2 (20 leaves): 1 batch.
+	if counters.indexBatchCalls != 4 {
+		t.Fatalf("multi-page indexBatchCalls = %d, want 4", counters.indexBatchCalls)
+	}
+	if counters.loadBatchCalls != 2 {
+		t.Fatalf("multi-page loadBatchCalls = %d, want 2 (one LoadJobsBatch per level)", counters.loadBatchCalls)
+	}
+}

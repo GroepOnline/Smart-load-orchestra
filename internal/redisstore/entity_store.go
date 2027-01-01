@@ -29,6 +29,7 @@ type EntityStore struct {
 	eventIndexStore
 	eventTriggerIndexStore
 	jobIndexStore
+	jobDependencyStore
 	jobRetryIndexStore
 	jobAdmissionStore
 	controlAuxStore

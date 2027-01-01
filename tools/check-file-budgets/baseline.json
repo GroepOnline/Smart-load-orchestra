@@ -20,7 +20,7 @@
     },
     "internal/control": {
       "files": 69,
-      "lines": 18985
+      "lines": 18979
     },
     "internal/domain": {
       "files": 30,
@@ -40,7 +40,7 @@
     },
     "internal/redisstore": {
       "files": 69,
-      "lines": 15463
+      "lines": 15462
     },
     "internal/redistest": {
       "files": 19,
