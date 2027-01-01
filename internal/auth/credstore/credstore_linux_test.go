@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -87,7 +89,102 @@ func TestLinuxSecretServiceStoreMockedRunner(t *testing.T) {
 	lb.limit = 5
 	_, _ = lb.Write([]byte("1234"))
 	_, _ = lb.Write([]byte("5678"))
+	_, _ = lb.Write([]byte("90"))
 	if !lb.overflow || string(lb.Bytes()) != "12345" {
 		t.Fatalf("limitedBuffer overflow=%v bytes=%q", lb.overflow, string(lb.Bytes()))
+	}
+}
+
+func TestNewOSKeychainStoreLinux(t *testing.T) {
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "")
+	if _, err := newOSKeychainStore(defaultKeychainService); !errors.Is(err, ErrKeychainUnavailable) {
+		t.Fatalf("missing DBUS = %v; want ErrKeychainUnavailable", err)
+	}
+
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/tmp/fake-dbus")
+	t.Setenv("PATH", t.TempDir())
+	if _, err := newOSKeychainStore(defaultKeychainService); !errors.Is(err, ErrKeychainUnavailable) {
+		t.Fatalf("missing secret-tool = %v; want ErrKeychainUnavailable", err)
+	}
+	if _, err := OpenCredentialStore(CredentialStoreOptions{Mode: CredentialStoreModeAuto}); !errors.Is(err, ErrKeychainUnavailable) {
+		t.Fatalf("OpenCredentialStore auto without fallback = %v; want ErrKeychainUnavailable", err)
+	}
+
+	binDir := t.TempDir()
+	fakeTool := filepath.Join(binDir, "secret-tool")
+	if err := os.WriteFile(fakeTool, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir)
+	store, err := OpenCredentialStore(CredentialStoreOptions{Mode: CredentialStoreModeKeychain})
+	if err != nil || store == nil || store.Backend() != "linux-secret-service" {
+		t.Fatalf("OpenCredentialStore keychain = (%v, %v); want linux-secret-service", store, err)
+	}
+	autoStore, err := OpenCredentialStore(CredentialStoreOptions{Mode: CredentialStoreModeAuto})
+	if err != nil || autoStore == nil || autoStore.Backend() != "linux-secret-service" {
+		t.Fatalf("OpenCredentialStore auto = (%v, %v); want linux-secret-service", autoStore, err)
+	}
+}
+
+func TestLinuxSecretServiceStoreErrorPaths(t *testing.T) {
+	ctx := t.Context()
+	errBoom := errors.New("exit status 1")
+	validCreds := &SessionCredentials{
+		Issuer:      DefaultAuthIssuer,
+		ClientID:    "chef-cli",
+		AccessToken: "tok",
+		ExpiresAt:   time.Date(2026, 6, 1, 13, 0, 0, 0, time.UTC),
+	}
+
+	emptyStore := &linuxSecretServiceStore{
+		service: defaultKeychainService,
+		binPath: "/usr/bin/secret-tool",
+		run: func(_ context.Context, _ string, _ []string, _ []byte) ([]byte, []byte, int, error) {
+			return []byte("   "), nil, 0, nil
+		},
+	}
+	if _, err := emptyStore.Load(ctx, DefaultAuthIssuer); !errors.Is(err, ErrCredentialsNotFound) {
+		t.Fatalf("Load empty stdout = %v; want ErrCredentialsNotFound", err)
+	}
+	if _, err := emptyStore.Load(ctx, "   "); err == nil {
+		t.Fatal("expected error for blank Load key")
+	}
+	if err := emptyStore.Save(ctx, "   ", validCreds); err == nil {
+		t.Fatal("expected error for blank Save key")
+	}
+	if err := emptyStore.Save(ctx, DefaultAuthIssuer, nil); err == nil {
+		t.Fatal("expected error for nil Save creds")
+	}
+	if err := emptyStore.Delete(ctx, "   "); err == nil {
+		t.Fatal("expected error for blank Delete key")
+	}
+
+	failStore := &linuxSecretServiceStore{
+		service: defaultKeychainService,
+		binPath: "/usr/bin/secret-tool",
+		run: func(_ context.Context, _ string, args []string, _ []byte) ([]byte, []byte, int, error) {
+			if len(args) > 0 && args[0] == "lookup" {
+				raw, _ := encodeSessionPayload(validCreds)
+				return raw, nil, 0, nil
+			}
+			return nil, []byte("secret service locked"), 1, errBoom
+		},
+	}
+	if err := failStore.Save(ctx, DefaultAuthIssuer, validCreds); !errors.Is(err, ErrKeychainUnavailable) {
+		t.Fatalf("Save error = %v; want ErrKeychainUnavailable", err)
+	}
+	if err := failStore.Delete(ctx, DefaultAuthIssuer); !errors.Is(err, ErrKeychainUnavailable) {
+		t.Fatalf("Delete clear error = %v; want ErrKeychainUnavailable", err)
+	}
+
+	lookupFailStore := &linuxSecretServiceStore{
+		service: defaultKeychainService,
+		binPath: "/usr/bin/secret-tool",
+		run: func(_ context.Context, _ string, _ []string, _ []byte) ([]byte, []byte, int, error) {
+			return nil, []byte("unexpected failure"), 2, errBoom
+		},
+	}
+	if _, err := lookupFailStore.Load(ctx, DefaultAuthIssuer); err == nil || errors.Is(err, ErrCredentialsNotFound) {
+		t.Fatalf("Load command error = %v; want non-not-found error", err)
 	}
 }
