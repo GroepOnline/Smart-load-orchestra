@@ -176,3 +176,34 @@ func runRetryBudgetBoundCases[T any](t *testing.T, base T, validate func(T) erro
 		})
 	}
 }
+
+func TestRelayConfigRejectsInvalidStreamTokens(t *testing.T) {
+	cfg, err := LoadFileConfig("../../configs/relay.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"", " lead", "trail ", "bad group", "bad\tgroup", "bad\ngroup", "bad\x7fgroup"} {
+		c := cfg
+		c.StreamGroup = bad
+		if err := c.Validate(); err == nil {
+			t.Fatalf("FileConfig.Validate accepted invalid stream_group %q", bad)
+		}
+		if _, err := cfg.RuntimeConfig(bad); err == nil {
+			t.Fatalf("FileConfig.RuntimeConfig accepted invalid consumer_name %q", bad)
+		}
+		rt, err := cfg.RuntimeConfig("relay-valid-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rtBadGroup := rt
+		rtBadGroup.StreamGroup = bad
+		if err := rtBadGroup.Validate(); err == nil {
+			t.Fatalf("Config.Validate accepted invalid StreamGroup %q", bad)
+		}
+		rtBadConsumer := rt
+		rtBadConsumer.ConsumerName = bad
+		if err := rtBadConsumer.Validate(); err == nil {
+			t.Fatalf("Config.Validate accepted invalid ConsumerName %q", bad)
+		}
+	}
+}
