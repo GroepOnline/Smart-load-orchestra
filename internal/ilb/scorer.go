@@ -127,6 +127,15 @@ func costScore(st LearnState, saturationUnits float64) float64 {
 	return clamp01(float64(1) - Dequantize(st.CostMicro)/saturationUnits)
 }
 
+// cacheWarmthScore converts the EWMA cache hit ratio into [0,1]. Cold trackers
+// score optimistically so unexplored systems are not starved.
+func cacheWarmthScore(st LearnState) float64 {
+	if !st.HasCacheOutcome {
+		return 1
+	}
+	return clamp01(Dequantize(st.CacheHitRatioMicro))
+}
+
 // warmImageScore returns 1 when the job requests a pinned container image
 // digest that is already present in the candidate system's warm cache, and 0
 // otherwise.
@@ -149,20 +158,21 @@ type preparedScorePolicy struct {
 func prepareScorePolicy(policy PolicyConfig) preparedScorePolicy {
 	w := policy.Weights
 	// Rescale only when the sum could overflow; preserve ordinary rounding.
-	if largest := max(w.Fit, w.Load, w.Pressure, w.Latency, w.Health, w.Cost, w.WarmImage); largest > math.MaxFloat64/7 {
+	if largest := max(w.Fit, w.Load, w.Pressure, w.Latency, w.Health, w.Cost, w.CacheWarmth, w.WarmImage); largest > math.MaxFloat64/8 {
 		w = Weights{
-			Fit:       w.Fit / largest,
-			Load:      w.Load / largest,
-			Pressure:  w.Pressure / largest,
-			Latency:   w.Latency / largest,
-			Health:    w.Health / largest,
-			Cost:      w.Cost / largest,
-			WarmImage: w.WarmImage / largest,
+			Fit:         w.Fit / largest,
+			Load:        w.Load / largest,
+			Pressure:    w.Pressure / largest,
+			Latency:     w.Latency / largest,
+			Health:      w.Health / largest,
+			Cost:        w.Cost / largest,
+			CacheWarmth: w.CacheWarmth / largest,
+			WarmImage:   w.WarmImage / largest,
 		}
 	}
 	return preparedScorePolicy{
 		weights:     w,
-		denominator: w.Fit + w.Load + w.Pressure + w.Latency + w.Health + w.Cost + w.WarmImage,
+		denominator: w.Fit + w.Load + w.Pressure + w.Latency + w.Health + w.Cost + w.CacheWarmth + w.WarmImage,
 		muMicro:     Quantize(policy.UCB1Mu),
 	}
 }
@@ -200,6 +210,7 @@ func scorePoolInto(
 	latency := latencyScore(sys.Learn, policy.LatencySaturationMs)
 	health := healthScore(sys.Learn)
 	cost := costScore(sys.Learn, policy.CostSaturationUnits)
+	cacheWarmth := cacheWarmthScore(sys.Learn)
 	w := prepared.weights
 	numerator := mul(w.Fit, fit)
 	numerator += mul(w.Load, load)
@@ -207,6 +218,9 @@ func scorePoolInto(
 	numerator += mul(w.Latency, latency)
 	numerator += mul(w.Health, health)
 	numerator += mul(w.Cost, cost)
+	if w.CacheWarmth > 0 {
+		numerator += mul(w.CacheWarmth, cacheWarmth)
+	}
 	if w.WarmImage > 0 {
 		numerator += mul(w.WarmImage, warmImageScore(sys, job))
 	}
@@ -220,15 +234,17 @@ func scorePoolInto(
 	out.BudgetRef = sys.BudgetRef
 	out.Tier = sys.Tier
 	out.Subscores = Subscores{
-		Fit:         quantizeNonNeg(fit),
-		Load:        quantizeNonNeg(load),
-		Pressure:    quantizeNonNeg(pressure),
-		Latency:     quantizeNonNeg(latency),
-		Health:      quantizeNonNeg(health),
-		Cost:        quantizeNonNeg(cost),
-		Exploration: bonus,
-		TierPenalty: quantizeNonNeg(penalty),
-		Base:        quantizeNonNeg(base),
+		Fit:            quantizeNonNeg(fit),
+		Load:           quantizeNonNeg(load),
+		Pressure:       quantizeNonNeg(pressure),
+		Latency:        quantizeNonNeg(latency),
+		Health:         quantizeNonNeg(health),
+		Cost:           quantizeNonNeg(cost),
+		CacheWarmth:    int32(quantizeNonNeg(cacheWarmth)), //nolint:gosec // cacheWarmth is clamped to [0,1], quantized value is in [0,1_000_000]
+		hasCacheWarmth: w.CacheWarmth > 0,
+		Exploration:    bonus,
+		TierPenalty:    quantizeNonNeg(penalty),
+		Base:           quantizeNonNeg(base),
 	}
 	if reasons := filterReasonsWithPrep(sys, job, policy, nowMs, filterPrep, slab); len(reasons) > 0 {
 		out.RejectionReasons = reasons

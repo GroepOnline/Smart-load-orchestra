@@ -3,9 +3,13 @@ package redisstore
 import (
 	"context"
 	"fmt"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"strconv"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore/cachetelemetry"
 )
+
+const maxCacheTelemetryJSONBytes = 4096
 
 // CancelOfferedAttempt atomically cancels a never-claimed offer owned by the
 // exact job. It returns the state after the atomic decision: terminal states
@@ -113,12 +117,13 @@ func (s *Store) attemptCancellationMode(ctx context.Context, poolID, attemptID, 
 // CompleteAttemptWithLegacyBudgetEvidence additionally records exact terminal
 // log-completeness evidence when the caller can attest it.
 func (s *Store) CompleteAttemptWithLegacyBudgetEvidence(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, outcomeClass domain.OutcomeClass, reason string, executorDigest string, measuredUsage int64, measuredDurationMS *int64, logComplete *bool, budgetID string, pin Pin) error {
-	return s.completeAttempt(ctx, poolID, sysID, attemptID, fence, outcome, outcomeClass, reason, executorDigest, measuredUsage, measuredDurationMS, logComplete, "", &budgetID, pin)
+	return s.completeAttempt(ctx, poolID, sysID, attemptID, fence, outcome, outcomeClass, reason, executorDigest, measuredUsage, measuredDurationMS, logComplete, "", "", &budgetID, pin)
 }
 
-// CompleteAttemptWithOutputs records a terminal attempt with optional JSON-encoded outputs.
-func (s *Store) CompleteAttemptWithOutputs(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, outcomeClass domain.OutcomeClass, reason string, executorDigest string, measuredUsage int64, measuredDurationMS *int64, logComplete *bool, outputsJSON string, budgetID string, pin Pin) error {
-	return s.completeAttempt(ctx, poolID, sysID, attemptID, fence, outcome, outcomeClass, reason, executorDigest, measuredUsage, measuredDurationMS, logComplete, outputsJSON, &budgetID, pin)
+// CompleteAttemptWithOutputsAndTelemetry atomically settles an attempt and persists
+// optional JSON-encoded outputs and AttemptCacheTelemetry in the same Lua transition.
+func (s *Store) CompleteAttemptWithOutputsAndTelemetry(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, outcomeClass domain.OutcomeClass, reason string, executorDigest string, measuredUsage int64, measuredDurationMS *int64, logComplete *bool, outputsJSON, cacheTelemetryJSON string, budgetID string, pin Pin) error {
+	return s.completeAttempt(ctx, poolID, sysID, attemptID, fence, outcome, outcomeClass, reason, executorDigest, measuredUsage, measuredDurationMS, logComplete, outputsJSON, cacheTelemetryJSON, &budgetID, pin)
 }
 
 func validateCompletionEvidence(measuredUsage int64, measuredDurationMS *int64, outcome Outcome, outcomeClass domain.OutcomeClass, executorDigest string, legacyBudgetID *string) error {
@@ -136,8 +141,11 @@ func validateCompletionEvidence(measuredUsage int64, measuredDurationMS *int64, 
 	return nil
 }
 
-func (s *Store) completeAttempt(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, outcomeClass domain.OutcomeClass, reason string, executorDigest string, measuredUsage int64, measuredDurationMS *int64, logComplete *bool, outputsJSON string, legacyBudgetID *string, pin Pin) error {
+func (s *Store) completeAttempt(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, outcomeClass domain.OutcomeClass, reason string, executorDigest string, measuredUsage int64, measuredDurationMS *int64, logComplete *bool, outputsJSON, cacheTelemetryJSON string, legacyBudgetID *string, pin Pin) error {
 	if err := validateCompletionEvidence(measuredUsage, measuredDurationMS, outcome, outcomeClass, executorDigest, legacyBudgetID); err != nil {
+		return err
+	}
+	if err := cachetelemetry.ValidateJSON(cacheTelemetryJSON, maxCacheTelemetryJSONBytes, ErrBadInput); err != nil {
 		return err
 	}
 	ctr, sys, att, leases, err := poolKeys(poolID, sysID, attemptID)
@@ -164,7 +172,7 @@ func (s *Store) completeAttempt(ctx context.Context, poolID, sysID, attemptID st
 	}
 	_, err = s.pin.Run(ctx, CompleteAttempt,
 		[]string{ctr, att, leases, sys, actions, cancelActions},
-		[]any{s.nowMs(), fence, sysID, attemptID, string(outcome), reason, measuredUsage, string(outcomeClass), legacyBudget, executorDigest, measuredDuration, logCompleteRaw, outputsJSON},
+		[]any{s.nowMs(), fence, sysID, attemptID, string(outcome), reason, measuredUsage, string(outcomeClass), legacyBudget, executorDigest, measuredDuration, logCompleteRaw, outputsJSON, cacheTelemetryJSON},
 		pin)
 	return translate(err)
 }

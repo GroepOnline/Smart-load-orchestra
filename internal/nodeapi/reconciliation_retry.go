@@ -170,3 +170,24 @@ func emitJobRetryScheduled(ctx context.Context, s *reconciliationService, job do
 	}
 	return nil
 }
+
+func (s *reconciliationService) wakeBufferedSchedulesForJob(ctx context.Context, jobID string) {
+	waker, ok := s.svc.deps.Entities.(scheduleBufferedWaitWaker)
+	if !ok {
+		return
+	}
+	if _, err := waker.WakeSchedulesForJob(ctx, jobID); err != nil && s.svc.cfg.Logger != nil {
+		s.svc.cfg.Logger.WarnContext(ctx, "nodeapi: wake buffered schedules deferred", "job_id", jobID, "error", err)
+	}
+}
+
+func nodeJobAdmissionClass(state domain.JobState) string {
+	switch state {
+	case domain.JobQueued, domain.JobRetryWait:
+		return "queued"
+	case domain.JobDispatching, domain.JobRunning, domain.JobReconciling:
+		return "active"
+	default:
+		return "none"
+	}
+}

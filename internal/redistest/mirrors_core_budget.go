@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redistest/cachemirror"
 )
 
 var coreScriptImpls = map[string]scriptImpl{
@@ -209,6 +211,7 @@ func mirrorPoolSystemOutcomeCAS(f *Server, keys, args []string) (any, *ReplyErro
 	h["learn_has_outcome"] = args[5]
 	h["learn_last_outcome_ms"] = args[6]
 	h["learn_last_outcome_attempt"] = args[7]
+	cachemirror.ApplyOutcomeCAS(h, args)
 	return int64(1), nil
 }
 
