@@ -265,6 +265,50 @@ func TestUnpackRejectsTarSlipAndUnsafeSymlink(t *testing.T) {
 	if _, err := unpackArchiveToDir(badLinkArchive, t.TempDir()); err == nil {
 		t.Fatal("expected escaping symlink to fail")
 	}
+
+	// Chained symlink escape: a/b -> .. (resolves to dstDir), then a/b/evildir -> ..
+	// (resolves to parent of dstDir), then a/b/evildir/pwned.txt writes outside dstDir.
+	parentDir := t.TempDir()
+	dstDir := filepath.Join(parentDir, "extract")
+	var chainBuf bytes.Buffer
+	gz := gzip.NewWriter(&chainBuf)
+	tw := tar.NewWriter(gz)
+	for _, entry := range []struct {
+		hdr  tar.Header
+		body []byte
+	}{
+		{hdr: tar.Header{Name: "a/b", Typeflag: tar.TypeSymlink, Linkname: ".."}},
+		{hdr: tar.Header{Name: "a/b/evildir", Typeflag: tar.TypeSymlink, Linkname: ".."}},
+		{hdr: tar.Header{Name: "a/b/evildir/pwned.txt", Typeflag: tar.TypeReg, Mode: 0o644, Size: 5}, body: []byte("pwned")},
+	} {
+		if err := tw.WriteHeader(&entry.hdr); err != nil {
+			t.Fatal(err)
+		}
+		if len(entry.body) > 0 {
+			if _, err := tw.Write(entry.body); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	_ = tw.Close()
+	_ = gz.Close()
+	if _, err := unpackArchiveToDir(bytes.NewReader(chainBuf.Bytes()), dstDir); err == nil {
+		t.Fatal("expected chained symlink escape to fail")
+	}
+	if _, err := os.Stat(filepath.Join(parentDir, "pwned.txt")); err == nil {
+		t.Fatal("chained symlink escape wrote file outside destination directory")
+	}
+
+	// Decompression bomb / extraction budget enforcement.
+	bombArchive := makeTarGz(&tar.Header{
+		Name:     "big.bin",
+		Typeflag: tar.TypeReg,
+		Mode:     0o644,
+		Size:     1024,
+	}, bytes.Repeat([]byte("A"), 1024))
+	if _, err := unpackArchiveToDirWithLimit(bombArchive, t.TempDir(), 256); err == nil {
+		t.Fatal("expected archive exceeding max extracted bytes to fail")
+	}
 }
 
 func TestSaveCacheEmptyMissingAndMaxBytes(t *testing.T) {
