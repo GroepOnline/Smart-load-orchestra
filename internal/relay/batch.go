@@ -2,12 +2,12 @@ package relay
 
 import (
 	"context"
-	"log/slog"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/redis/go-redis/v9"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/streamworker"
 )
 
 // processBatch processes stream messages concurrently up to
@@ -29,7 +29,7 @@ func (w *Worker) processBatch(
 			return 0, true, nil //nolint:nilerr // stop batch poll cleanly on context cancellation
 		}
 		if err := w.processMessage(drainCtx, c, streamKey, msgs[0]); err != nil {
-			return 0, false, drainError{err: err}
+			return 0, false, streamworker.DrainError{Err: err}
 		}
 		return 1, false, nil
 	}
@@ -81,36 +81,7 @@ dispatchLoop:
 
 	wg.Wait()
 	if firstErr != nil {
-		return int(processed.Load()), canceled, drainError{err: firstErr}
+		return int(processed.Load()), canceled, streamworker.DrainError{Err: firstErr}
 	}
 	return int(processed.Load()), canceled, nil
-}
-
-// runBridgeLoop drains shard's OutboxStore into its Valkey Stream on an
-// independent goroutine so slow webhook deliveries in consumeShard/reclaimShard
-// cannot stall outbox bridging.
-func (w *Worker) runBridgeLoop(pollCtx context.Context, shard int) {
-	bridgeTimer := time.NewTimer(0)
-	defer bridgeTimer.Stop()
-
-	for {
-		select {
-		case <-pollCtx.Done():
-			return
-		case <-bridgeTimer.C:
-			bridged, err := w.BridgeShard(pollCtx, shard)
-			if err != nil && pollCtx.Err() == nil {
-				w.logger.LogAttrs(pollCtx, slog.LevelWarn, "relay shard bridge error",
-					slog.Int("shard", shard), slog.String("error", err.Error()))
-			}
-			if pollCtx.Err() != nil {
-				return
-			}
-			if bridged > 0 {
-				bridgeTimer.Reset(time.Millisecond)
-			} else {
-				bridgeTimer.Reset(w.cfg.OutboxPollInterval)
-			}
-		}
-	}
 }
