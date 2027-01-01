@@ -7,6 +7,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth/dpopproxy"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/authstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	apicors "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/cors"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/mcpadapter"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
@@ -366,6 +367,9 @@ func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, contr
 	}
 	cfg, err := loadControlPlaneFile(controlConfig)
 	if err != nil {
+		return planeHandlers{}, err
+	}
+	if handlers.apiCORS, err = apicors.ResolveConfigFromEnv(apicors.Config{}, apicors.EnvAllowedOrigins); err != nil {
 		return planeHandlers{}, err
 	}
 	var contract offlineContract
