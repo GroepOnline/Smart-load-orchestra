@@ -5,28 +5,17 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "7b99aca82ebddd27da1166c2f5791eb21638fa43",
-  "base_tree_sha": "3b1cde0024fb6aa06a9cbeb03916e64fa0bd0967",
-  "diff_digest_sha256": "2eeb7bb218c284e283f7ad7dbda8c7cb17cd88c66e15ee0b9329e25e276035b1",
+  "base_sha": "70859592bba910c1789838a4acf080d96f6ad9d4",
+  "base_tree_sha": "ad76a6f6be912a7d29c33b7cb78c11017360add5",
+  "diff_digest_sha256": "f36c3ce9afaf7ef9b213447b0f8132de330291466ec1fda7a2e51c9ffe5a1457",
   "checks": [
-    "domain-proof",
-    "go-build",
-    "go-vet",
-    "gofmt",
-    "govulncheck",
-    "ilb-autoresearch",
-    "secret-hygiene",
-    "verify-cluster",
-    "verify-lint",
-    "verify-openapi",
-    "verify-ts-sdk",
-    "verify-unit-pbt-cov"
+    "verify-gate"
   ],
   "changed_files": [
     {
       "path": "api/openapi/control-v1.yaml",
       "status": "M",
-      "sha256": "6a06b407561754a6067f4c016a10b072d60e689eedd64a2ac12de0dbbd9047e1"
+      "sha256": "78a6def0eb732fa6df5e924d66202616258c11582a7861da5d1b181763e45568"
     },
     {
       "path": "cmd/chef-server/background_workers.go",
@@ -181,7 +170,7 @@
     {
       "path": "internal/httpapi/control/server.gen.go",
       "status": "M",
-      "sha256": "30c02a00c087aeb5a8c4f4758dd7009bde9dfee311082e136c639f3307b4e21e"
+      "sha256": "18bc7a718851d94671d9ee4588a735f1a4f14878d92eb226290e79648a469a37"
     },
     {
       "path": "internal/ilbopt/optimizer.go",
@@ -246,7 +235,7 @@
     {
       "path": "internal/nodeapi/service.go",
       "status": "M",
-      "sha256": "3262a1c701735004b8d0a5ae50362a645eff399cc37ff78e638dd1512f9cbd27"
+      "sha256": "c652ec354505dd27d0844cc3e111b6fec7abe2eac19816511dc02b1c487618a4"
     },
     {
       "path": "internal/redisstore/dispatch_offer_test.go",
@@ -321,28 +310,43 @@
     {
       "path": "packages/orchestra-sdk/contract-lock.json",
       "status": "M",
-      "sha256": "f032a207a239549037110c0856d6b2b6656adbda7bf06da3d5c5fc6dc5d2ac14"
+      "sha256": "881ce09b58df022b6c722f5716093d996481191b58acee4956637c84e003d870"
     },
     {
       "path": "packages/orchestra-sdk/src/generated.ts",
       "status": "M",
-      "sha256": "2b53e2296182c6e078c136197ee5b6a53b1e8679ae1bc830a2adbc51d7621d0c"
+      "sha256": "3a2dee67b33365458025a0a53eb57bc3fb7c5bec867bd9764cfc91ef6d045d71"
     },
     {
       "path": "pkg/sdk/control/client.gen.go",
       "status": "M",
-      "sha256": "8ac64f455c42fc41a260266d4a45d9e79476ef64c7424a21264a34cf83583229"
+      "sha256": "46148369d097d3b31723567e7bd1f2116219a2590403c9923b9d3c8ed16738b0"
+    },
+    {
+      "path": "pkg/sdk/control/client_001.gen.go",
+      "status": "M",
+      "sha256": "03832913afe3fa44183c865c3de3b88710048331f9a20be162b4da28dd1ec6f2"
+    },
+    {
+      "path": "pkg/sdk/control/client_002.gen.go",
+      "status": "M",
+      "sha256": "a8e8168c8059bd804f4a151ad9b3e6b13b49f7f4ecd52f169f60fe64959b0ec5"
+    },
+    {
+      "path": "pkg/sdk/control/client_003.gen.go",
+      "status": "M",
+      "sha256": "52a05e9569e0adaeb8535b1e89d0651fb3346eaefb50a788463a5d8cd4bfbb9c"
     },
     {
       "path": "tools/check-file-budgets/baseline.json",
       "status": "M",
-      "sha256": "3f46d0c67dc86efcc82b91a9b5d7f8c10598f4b5a09239667f5fa42cac4f21a7"
+      "sha256": "b5ef4991bafd9f9d9081abf9714202fde94bf07a47604f2420a83077cc4c1d7c"
     }
   ],
   "proof_artifacts": [
     {
       "path": "api/openapi/control-v1.yaml",
-      "sha256": "6a06b407561754a6067f4c016a10b072d60e689eedd64a2ac12de0dbbd9047e1"
+      "sha256": "78a6def0eb732fa6df5e924d66202616258c11582a7861da5d1b181763e45568"
     },
     {
       "path": "internal/bootstrap/testdata/bootstrap-mapping.json",
@@ -362,11 +366,23 @@
     },
     {
       "path": "internal/httpapi/control/server.gen.go",
-      "sha256": "30c02a00c087aeb5a8c4f4758dd7009bde9dfee311082e136c639f3307b4e21e"
+      "sha256": "18bc7a718851d94671d9ee4588a735f1a4f14878d92eb226290e79648a469a37"
     },
     {
       "path": "pkg/sdk/control/client.gen.go",
-      "sha256": "8ac64f455c42fc41a260266d4a45d9e79476ef64c7424a21264a34cf83583229"
+      "sha256": "46148369d097d3b31723567e7bd1f2116219a2590403c9923b9d3c8ed16738b0"
+    },
+    {
+      "path": "pkg/sdk/control/client_001.gen.go",
+      "sha256": "03832913afe3fa44183c865c3de3b88710048331f9a20be162b4da28dd1ec6f2"
+    },
+    {
+      "path": "pkg/sdk/control/client_002.gen.go",
+      "sha256": "a8e8168c8059bd804f4a151ad9b3e6b13b49f7f4ecd52f169f60fe64959b0ec5"
+    },
+    {
+      "path": "pkg/sdk/control/client_003.gen.go",
+      "sha256": "52a05e9569e0adaeb8535b1e89d0651fb3346eaefb50a788463a5d8cd4bfbb9c"
     }
   ]
 }
