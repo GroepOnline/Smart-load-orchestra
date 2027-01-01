@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "7b99aca82ebddd27da1166c2f5791eb21638fa43",
-  "base_tree_sha": "3b1cde0024fb6aa06a9cbeb03916e64fa0bd0967",
-  "diff_digest_sha256": "30dd32a2283ad79e1b89b979d26ff16eb638dbf9013216c7cf0f05101e0d6289",
+  "base_sha": "70859592bba910c1789838a4acf080d96f6ad9d4",
+  "base_tree_sha": "ad76a6f6be912a7d29c33b7cb78c11017360add5",
+  "diff_digest_sha256": "9f38cda9a20f194af14b78cc9ae04adbbadd17dd19c68b81390c9a0460993802",
   "checks": [
     "verify-gate"
   ],
@@ -283,9 +283,29 @@
       "sha256": "76ee44837345c9fe43dcbd3db8afc34ca7d022eedc6ef3cf0c44dc8893228bd1"
     },
     {
+      "path": "internal/runtime/credentials_presign_test.go",
+      "status": "M",
+      "sha256": "85fe4a6d7431f6ed99fa168b4adab59c4b83540312dac239a00c542df774f759"
+    },
+    {
+      "path": "internal/runtime/enrollment_test.go",
+      "status": "M",
+      "sha256": "abe3acd2c5c33c53b1416648d0ce20ff526f56bc4504e926b26711e039e081bc"
+    },
+    {
+      "path": "internal/runtime/host_capacity_test.go",
+      "status": "M",
+      "sha256": "bb3f00fbe7111d058ee0babfc6dffa8f620fdf23417af53162dc2f08d87beaee"
+    },
+    {
+      "path": "internal/runtime/secrets_test.go",
+      "status": "M",
+      "sha256": "11922c5483e7f1db410d6964fdf609b12a8f80ecc5cd1db958809edbcbd3f64c"
+    },
+    {
       "path": "tools/check-file-budgets/baseline.json",
       "status": "M",
-      "sha256": "8ccad9389b95e92b0fa4a40754dd92478ef66bee4064b6e119317db8a00c2bab"
+      "sha256": "7e05b3f03475bc477d554afca0bfc38525efbfb0dc047e8171d545d87bc10184"
     }
   ],
   "proof_artifacts": [

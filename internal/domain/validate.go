@@ -122,17 +122,21 @@ func checkEnums[T ~string](kind EntityKind, field string, items []T, ok func(T) 
 	return nil
 }
 
-func checkResources(kind EntityKind, field string, r Resources) error {
-	if err := checkPos(kind, field+".cpu_millis", r.CPUMillis); err != nil {
-		return err
+func firstErr(errs ...error) error {
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
 	}
-	if err := checkPos(kind, field+".memory_bytes", r.MemoryBytes); err != nil {
+	return nil
+}
+
+func checkResources(kind EntityKind, field string, r Resources) error {
+	if err := firstErr(checkPos(kind, field+".cpu_millis", r.CPUMillis), checkPos(kind, field+".memory_bytes", r.MemoryBytes)); err != nil {
 		return err
 	}
 	if r.DiskBytes != nil {
-		if err := checkNonNeg(kind, field+".disk_bytes", *r.DiskBytes); err != nil {
-			return err
-		}
+		return checkNonNeg(kind, field+".disk_bytes", *r.DiskBytes)
 	}
 	return nil
 }

@@ -12,8 +12,6 @@ type Envelope struct {
 	UpdatedAt     time.Time     `json:"updated_at"`
 }
 
-// Resources is the shared cpu_millis/memory_bytes[/disk_bytes] shape used by
-// System, Registration, ExecutionProfile and Job.
 type Resources struct {
 	CPUMillis   int64  `json:"cpu_millis"`
 	MemoryBytes int64  `json:"memory_bytes"`
@@ -79,9 +77,7 @@ type Pool struct {
 	CacheStoreID *string    `json:"cache_store_id,omitempty"`
 }
 
-// ToolchainCapability is a declarative, probed language toolchain present on
-// one System. Version is the exact semantic version while ProbeOutput is the
-// exact first-line version readback observed when the system was admitted.
+// ToolchainCapability is a declarative, probed language toolchain on one System.
 type ToolchainCapability struct {
 	Toolchain       string                    `json:"toolchain"`
 	Version         string                    `json:"version"`
@@ -90,18 +86,13 @@ type ToolchainCapability struct {
 	ComponentProbes []ToolchainComponentProbe `json:"component_probes,omitempty"`
 }
 
-// ToolchainComponentProbe is exact version-probe readback evidence for one
-// optional toolchain component. Components are environment capabilities only;
-// Smart never installs or emulates them.
+// ToolchainComponentProbe is exact version-probe readback for one optional component.
 type ToolchainComponentProbe struct {
 	Component   string `json:"component"`
 	ProbeOutput string `json:"probe_output"`
 }
 
-// ImpactToolchainRequirement is the exact portable setup-action input a
-// workflow job requires from its execution environment. It never asks Smart
-// to emulate or install the setup action; it only binds a declarative system
-// capability.
+// ImpactToolchainRequirement is the declarative setup-action toolchain requirement.
 type ImpactToolchainRequirement struct {
 	Toolchain   string   `json:"toolchain"`
 	VersionSpec string   `json:"version_spec"`
@@ -109,11 +100,8 @@ type ImpactToolchainRequirement struct {
 	Components  []string `json:"components,omitempty"`
 }
 
-// ImpactSecondaryCheckout is one exact supplementary repository tree that a
-// portable workflow materializes at a checkout-relative path before the first
-// run step. RepositoryID binds the admission-time GitHub repository identity;
-// HeadSHA and TreeSHA bind the immutable content. Smart materializes the tree
-// itself and never executes actions/checkout.
+// ImpactSecondaryCheckout is one exact supplementary repository tree materialized
+// at a checkout-relative path before the first run step.
 type ImpactSecondaryCheckout struct {
 	Repository   string `json:"repository"`
 	RepositoryID int64  `json:"repository_id"`
@@ -123,9 +111,7 @@ type ImpactSecondaryCheckout struct {
 	FetchDepth   int64  `json:"fetch_depth"`
 }
 
-// ToolchainBinding is the exact System capability selected for one toolchain
-// requirement. ProbeOutput and ProbedAt are admission evidence; runtime
-// execution repeats the probe and compares the exact readback before start.
+// ToolchainBinding is the exact System capability selected for one toolchain requirement.
 type ToolchainBinding struct {
 	Toolchain       string                    `json:"toolchain"`
 	VersionSpec     string                    `json:"version_spec"`
@@ -175,14 +161,15 @@ type Registration struct {
 // ExecutionProfile declares how a job wants to run (prf_).
 type ExecutionProfile struct {
 	Envelope
-	PreferredIsolationOrder []string                  `json:"preferred_isolation_order"`
-	SpecsByIsolation        map[string]map[string]any `json:"specs_by_isolation"`
-	DefaultResources        Resources                 `json:"default_resources"`
-	TimeoutSec              int64                     `json:"timeout_sec"`
-	CachePolicy             string                    `json:"cache_policy"`
-	CacheStoreID            *string                   `json:"cache_store_id,omitempty"`
-	AllowedSecretRefs       []string                  `json:"allowed_secret_refs"`
-	RetryPolicy             *RetryPolicy              `json:"retry_policy,omitempty"`
+	PreferredIsolationOrder []string                   `json:"preferred_isolation_order"`
+	SpecsByIsolation        map[string]map[string]any  `json:"specs_by_isolation"`
+	DefaultResources        Resources                  `json:"default_resources"`
+	TimeoutSec              int64                      `json:"timeout_sec"`
+	CachePolicy             string                     `json:"cache_policy"`
+	CacheStoreID            *string                    `json:"cache_store_id,omitempty"`
+	AllowedSecretRefs       []string                   `json:"allowed_secret_refs"`
+	RetryPolicy             *RetryPolicy               `json:"retry_policy,omitempty"`
+	ServiceTemplates        map[string]ServiceTemplate `json:"service_templates,omitempty"`
 }
 
 // NamespacePolicy separates trusted from untrusted cache namespaces.
@@ -268,6 +255,7 @@ type Job struct {
 	State             JobState    `json:"state"`
 	JobRetryState
 	LatestAttemptID *string         `json:"latest_attempt_id,omitempty"`
+	ServiceRefs     []string        `json:"service_refs,omitempty"`
 	ApprovalID      *string         `json:"approval_id,omitempty"`
 	DependsOn       []JobDependency `json:"depends_on,omitempty"`
 	JobMatrixConfig
@@ -283,9 +271,7 @@ type ImpactDependency struct {
 	Digest string `json:"digest"`
 }
 
-// ImpactWorkflowCapabilities is the lane-independent static capability input
-// reported for a workflow job. It is evidence for admission policy, not
-// permission to execute.
+// ImpactWorkflowCapabilities is static capability evidence for admission policy.
 type ImpactWorkflowCapabilities struct {
 	WritePermissions            []string `json:"write_permissions"`
 	PermissionResolution        string   `json:"permission_resolution"`
@@ -300,26 +286,19 @@ type ImpactWorkflowCapabilities struct {
 	ProvenanceAttestation       bool     `json:"provenance_attestation"`
 }
 
-// ImpactWorkflowSelector is the exact static runs-on evidence for the original
-// workflow lane. It is audit evidence, not permission or a Smart scheduling lane.
+// ImpactWorkflowSelector is static runs-on audit evidence for a workflow lane.
 type ImpactWorkflowSelector struct {
 	Group  *string  `json:"group"`
 	Labels []string `json:"labels"`
 }
 
-// ImpactWorkflowConcurrency is the evaluated workflow concurrency evidence for
-// one concrete source event. Group is the exact printable-ASCII concurrency key
-// text; matching semantics are case-insensitive, but admission evidence keeps
-// the original evaluated casing.
+// ImpactWorkflowConcurrency is evaluated workflow concurrency evidence.
 type ImpactWorkflowConcurrency struct {
 	Group            string `json:"group"`
 	CancelInProgress bool   `json:"cancel_in_progress"`
 }
 
-// ImpactSourceEvent is the exact direct-source workflow manifest for a local
-// private/internal admission. Repo, head SHA and tree SHA remain on JobImpact;
-// this nested object carries the source-event and workflow classification
-// inputs that are not part of legacy workflow_job compatibility admissions.
+// ImpactSourceEvent is the direct-source workflow manifest for local admission.
 type ImpactSourceEvent struct {
 	EventType                   string                      `json:"event_type"`
 	Ref                         string                      `json:"ref"`
@@ -414,9 +393,7 @@ type DecisionTrace struct {
 	Scheduling     *TraceScheduling `json:"scheduling,omitempty"`
 }
 
-// TraceImpact records why impact-based execution selected a full run or
-// reused/superseded queued work. Inputs are copied so later Job mutation cannot
-// rewrite the audit explanation.
+// TraceImpact records why impact-based execution ran or reused/superseded queued work.
 type TraceImpact struct {
 	IdentitySHA256   string              `json:"identity_sha256"`
 	Inputs           JobImpact           `json:"inputs"`
@@ -458,9 +435,7 @@ type TenantQuota struct {
 	MaxActiveWSStreams  int64   `json:"max_active_ws_streams"`
 }
 
-// ApprovalConsumption records the single mutation saga that spent an
-// approved Approval. The token is deterministic for that mutation so crash
-// recovery can finish without authorizing a different mutation.
+// ApprovalConsumption records the single mutation saga that spent an approved Approval.
 type ApprovalConsumption struct {
 	Token      string    `json:"token"`
 	ConsumedAt time.Time `json:"consumed_at"`

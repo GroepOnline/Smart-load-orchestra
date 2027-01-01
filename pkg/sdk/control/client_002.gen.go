@@ -7,6 +7,31 @@ import (
 	"net/http"
 )
 
+// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
+func (r CancelJobResponse) GetApplicationproblemJSON401() *Unauthorized {
+	return r.ApplicationproblemJSON401
+}
+
+// GetApplicationproblemJSON403 returns the response for an HTTP 403 `application/problem+json` response
+func (r CancelJobResponse) GetApplicationproblemJSON403() *Forbidden {
+	return r.ApplicationproblemJSON403
+}
+
+// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
+func (r CancelJobResponse) GetApplicationproblemJSON404() *NotFound {
+	return r.ApplicationproblemJSON404
+}
+
+// GetApplicationproblemJSON409 returns the response for an HTTP 409 `application/problem+json` response
+func (r CancelJobResponse) GetApplicationproblemJSON409() *Conflict {
+	return r.ApplicationproblemJSON409
+}
+
+// GetApplicationproblemJSON503 returns the response for an HTTP 503 `application/problem+json` response
+func (r CancelJobResponse) GetApplicationproblemJSON503() *IntrospectionUnavailable {
+	return r.ApplicationproblemJSON503
+}
+
 // GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
 func (r CancelJobResponse) GetApplicationproblemJSONDefault() *UnexpectedError {
 	return r.ApplicationproblemJSONDefault
@@ -11112,19 +11137,4 @@ func (c *ClientWithResponses) PutWebhookDestinationWithResponse(ctx context.Cont
 		return nil, err
 	}
 	return ParsePutWebhookDestinationResponse(rsp)
-}
-
-// PreviewWebhookDestinationWithBodyWithResponse Preview Outbound Webhook Connector Template
-//
-// Render the declarative connector template envelope and flattened template variables for an outbound webhook destination without making an outbound HTTP request.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/control/webhooks/out/{id}/preview (the `PreviewWebhookDestination` operationId).
-func (c *ClientWithResponses) PreviewWebhookDestinationWithBodyWithResponse(ctx context.Context, id string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PreviewWebhookDestinationResponse, error) {
-	rsp, err := c.PreviewWebhookDestinationWithBody(ctx, id, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParsePreviewWebhookDestinationResponse(rsp)
 }
