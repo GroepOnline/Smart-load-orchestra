@@ -5,37 +5,101 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "bca73dd03912212e712791a0e1e5f4783f926b4a",
-  "base_tree_sha": "e48c597886df2ed4a2782f377a95fa627c7cf366",
-  "diff_digest_sha256": "083fb3f2a914dcae1ea065309d820db1f33baed10112e692b6bf1a81c0d6e558",
+  "base_sha": "0fa82ba390801f3c9a4cc86df662e013ae8a1293",
+  "base_tree_sha": "870cb03b0e09c51b28e3eff8e1f14e3bf4d39f1a",
+  "diff_digest_sha256": "8e11328711922b3805fa4fd579bd5bafab0036b5433e0ea1b43426e0e6a9f4bc",
   "checks": [
-    "verify-gate"
+    "domain-proof",
+    "go-build",
+    "go-vet",
+    "gofmt",
+    "govulncheck",
+    "secret-hygiene",
+    "verify-cluster",
+    "verify-lint",
+    "verify-openapi",
+    "verify-unit-pbt-cov"
   ],
   "changed_files": [
     {
-      "path": "internal/ilb/backlog.go",
+      "path": ".github/workflows/verify.yml",
       "status": "M",
-      "sha256": "dd0aece06f3a8e5acb937f1c7d17771c2667b76e0bb65c7b16c80305eaf5d24e"
+      "sha256": "43d8486553cddec2e42b9ae39c521977e76d3a009a1e0f13763fc287d82ddf74"
     },
     {
-      "path": "internal/ilb/backlog_preemption_bench_test.go",
+      "path": "configs/sentinel-workflow-trust.json",
+      "status": "M",
+      "sha256": "cba73908e1536e885f7bfa854cff45773dbd2fe090ab352a53d57bd478d509c4"
+    },
+    {
+      "path": "internal/runtime/runner_pipes_test.go",
+      "status": "M",
+      "sha256": "2615e50684ccccc57a22f04a5f31fd03ac9a323256d4da37ceda148bb4786da5"
+    },
+    {
+      "path": "tests/integration/control/job_concurrency_supersede_test.go",
+      "status": "M",
+      "sha256": "73994ed4f121d0316cb11bdb7a8eb1b3d152ed293389b7893ac8a76555669d9d"
+    },
+    {
+      "path": "tests/integration/harness/binary_build_test.go",
+      "status": "M",
+      "sha256": "2088d08c772502d693cf9d199012ee58816c3d1c503803e50b98d869612478b1"
+    },
+    {
+      "path": "tests/integration/harness/harness.go",
+      "status": "M",
+      "sha256": "6688833155f329e2119ee616bfd9f1c055bcddab4bb097dbcaad4caa48686576"
+    },
+    {
+      "path": "tests/integration/harness/harness_test.go",
+      "status": "M",
+      "sha256": "28e25c04ee9846998006b815fca54bbb0ff5e0eedfdfe08b7d8922bf7e9ea588"
+    },
+    {
+      "path": "tests/integration/node/local_evidence_fake_github_test.go",
+      "status": "M",
+      "sha256": "d70e2ecbd78993dbb77bbd139352b44b210dff898496c56fae568e72587a4ae6"
+    },
+    {
+      "path": "tests/integration/node/local_evidence_git_fixture_test.go",
+      "status": "M",
+      "sha256": "69c6cc79e92bd712c97f3b4a8c8295a905c31cf21d49343ad75c18aab9e24b49"
+    },
+    {
+      "path": "tests/integration/node/local_evidence_timeout_test.go",
       "status": "A",
-      "sha256": "348154261ac4d9e60d22bed9400a71e7bcfb7a2c0e7f5e3c52e1840bd5dbca46"
+      "sha256": "e230d0b9d91f11548374b83c0c17912d44c091bf0094bb6a73ce753e26e4d87b"
     },
     {
-      "path": "internal/ilb/backlog_preemption_test.go",
+      "path": "tests/integration/node/runtime_resilience_test.go",
       "status": "M",
-      "sha256": "b4647f4b079a62aa757ae69e1fdefc6fd4f74a4330018626be9de1578a9f6c61"
+      "sha256": "796cf0870b110fef4106a101041402fb0e92d229b349a13c20b23fe092d5466e"
     },
     {
-      "path": "internal/ilb/filter_prep.go",
+      "path": "tests/integration/revocation_mirror_acl_test.go",
       "status": "M",
-      "sha256": "ecef943411c6943256fe1bae7e733b4357afb7a389ef43ebaa8203cf2bc2021d"
+      "sha256": "0ba4fb38023e971bac42ad4c43b693b8b32aa16a5e975a700c4ff6eb3dc7a0ed"
     },
     {
-      "path": "internal/ilb/preemption.go",
+      "path": "tests/integration/valkey_cluster_event_triggers_test.go",
       "status": "M",
-      "sha256": "e662d230de90b6f1ea6b918e16bb38df87ad554c958c847e841d6fb7314f1a7f"
+      "sha256": "c66ddaff9989856f6b8e78e97044e692ddb094077a5cd870346f1dcc4f5bd859"
+    },
+    {
+      "path": "tools/check-runtime-flake-guards/integration_timeout_guard.go",
+      "status": "A",
+      "sha256": "947b7c48304f222308f665dd38109a0be35a8ab57691161039f9b0b07f8ae015"
+    },
+    {
+      "path": "tools/check-runtime-flake-guards/integration_timeout_guard_test.go",
+      "status": "A",
+      "sha256": "df3d82f92161c94e881e16924ed2bb765b487f318e22cac5b79e409f2e97223c"
+    },
+    {
+      "path": "tools/check-runtime-flake-guards/main.go",
+      "status": "M",
+      "sha256": "8ee7ebb5e2be89d3bf1245735faf13966ae498a32a81bf5e106b2332eebcdbb4"
     }
   ],
   "proof_artifacts": [
