@@ -175,7 +175,7 @@ func TestEnsureStreamGroupAndRecoverMissingGroup(t *testing.T) {
 	}
 
 	var logs streamHelperSyncBuf
-	cause := errors.New("NOGROUP missing")
+	errCause := errors.New("NOGROUP missing")
 	recCmd := &fakeStreamCmdable{}
 	err := RecoverMissingGroup(ctx, recCmd, StreamGroupRecovery{
 		Logger:    slog.New(slog.NewTextHandler(&logs, nil)),
@@ -183,7 +183,7 @@ func TestEnsureStreamGroupAndRecoverMissingGroup(t *testing.T) {
 		StreamKey: "{ev:2}:stream",
 		Group:     "g",
 		Op:        "xreadgroup",
-		Cause:     cause,
+		Cause:     errCause,
 	})
 	if err != nil {
 		t.Fatalf("RecoverMissingGroup: %v", err)
@@ -195,16 +195,16 @@ func TestEnsureStreamGroupAndRecoverMissingGroup(t *testing.T) {
 		t.Fatalf("missing default recovery log: %s", logs.String())
 	}
 
-	createErr := errors.New("CLUSTERDOWN")
-	failCmd := &fakeStreamCmdable{createErrs: []error{createErr}}
+	errCreate := errors.New("CLUSTERDOWN")
+	failCmd := &fakeStreamCmdable{createErrs: []error{errCreate}}
 	err = RecoverMissingGroup(ctx, failCmd, StreamGroupRecovery{
 		StreamKey: "{ev:2}:stream",
 		Group:     "g",
 		Op:        "xautoclaim",
-		Cause:     cause,
+		Cause:     errCause,
 	})
-	if !errors.Is(err, createErr) || !errors.Is(err, cause) {
-		t.Fatalf("expected joined createErr + cause, got %v", err)
+	if !errors.Is(err, errCreate) || !errors.Is(err, errCause) {
+		t.Fatalf("expected joined errCreate + errCause, got %v", err)
 	}
 }
 
@@ -365,12 +365,12 @@ func TestNewDrainContextAndStreamConfigValidation(t *testing.T) {
 		t.Fatal("drainCtx did not cancel after drain budget")
 	}
 
-	for _, valid := range []string{"relay", "chef-event-triggers", "worker_1:a.b"} {
+	for _, valid := range []string{"relay", "chef-event-triggers", "worker_1:a.b", "worker-ü", "group-日本"} {
 		if err := ValidateStreamToken("group", valid); err != nil {
 			t.Fatalf("ValidateStreamToken(%q) failed: %v", valid, err)
 		}
 	}
-	for _, invalid := range []string{"", " ", " a", "a ", "bad group", "bad\nname", "bad\x7fname"} {
+	for _, invalid := range []string{"", " ", " a", "a ", "bad group", "bad\nname", "bad\x7fname", "bad\u0085name", "bad\u00a0name"} {
 		if err := ValidateStreamToken("group", invalid); err == nil {
 			t.Fatalf("ValidateStreamToken(%q) unexpectedly succeeded", invalid)
 		}

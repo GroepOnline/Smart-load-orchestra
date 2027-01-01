@@ -36,19 +36,25 @@ func (b *triggerSyncBuf) String() string {
 
 type triggerReclaimCursorCmdable struct {
 	redis.Cmdable
-	mu      sync.Mutex
-	starts  []string
-	pending []redis.XMessage
-	nextID  string
+	mu          sync.Mutex
+	starts      []string
+	pending     []redis.XMessage
+	nextID      string
+	onAutoClaim func()
 }
 
 func (c *triggerReclaimCursorCmdable) XAutoClaim(_ context.Context, a *redis.XAutoClaimArgs) *redis.XAutoClaimCmd {
 	cmd := redis.NewXAutoClaimCmd(context.Background())
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.starts = append(c.starts, a.Start)
 	msgs := append([]redis.XMessage(nil), c.pending...)
-	cmd.SetVal(msgs, c.nextID)
+	nextID := c.nextID
+	hook := c.onAutoClaim
+	c.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	cmd.SetVal(msgs, nextID)
 	return cmd
 }
 
@@ -138,7 +144,7 @@ func TestEventTriggerStreamReclaimPreservesCursorOnCancellation(t *testing.T) {
 		}
 	})
 
-	t.Run("does not advance cursor when pollCtx is already canceled", func(t *testing.T) {
+	t.Run("does not claim or advance cursor when pollCtx is already canceled", func(t *testing.T) {
 		pollCtx, cancelPoll := context.WithCancel(context.Background())
 		cancelPoll()
 		w, err := NewEventTriggerStreamConsumer(validTriggerStreamConfig(), EventTriggerStreamDeps{
@@ -154,30 +160,65 @@ func TestEventTriggerStreamReclaimPreservesCursorOnCancellation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if n, err := w.reclaimShard(pollCtx, context.Background(), 0); err != nil || n != 0 {
-			t.Fatalf("reclaimShard n=%d err=%v, want 0 nil", n, err)
+		if n, err := w.reclaimShard(pollCtx, context.Background(), 0); !errors.Is(err, context.Canceled) || n != 0 {
+			t.Fatalf("reclaimShard n=%d err=%v, want 0 context.Canceled", n, err)
 		}
 		if got := w.getReclaimCursor(0); got != "0-0" {
 			t.Fatalf("reclaim cursor=%q, want 0-0 unchanged when pollCtx canceled", got)
 		}
 	})
 
+	t.Run("processes claimed entries and advances cursor when pollCtx cancels right after XAUTOCLAIM", func(t *testing.T) {
+		pollCtx, cancelPoll := context.WithCancel(context.Background())
+		defer cancelPoll()
+		claimCmd := &triggerReclaimCursorCmdable{
+			Cmdable:     &fakeTriggerStreamCmdable{store: store},
+			pending:     []redis.XMessage{{ID: "1-0", Values: map[string]any{"payload": string(rawEv)}}},
+			nextID:      "2-0",
+			onAutoClaim: cancelPoll,
+		}
+		evaluated := 0
+		w, err := NewEventTriggerStreamConsumer(validTriggerStreamConfig(), EventTriggerStreamDeps{
+			Slots:  triggerStaticSlots{cmd: claimCmd},
+			Outbox: store,
+			Clock:  clk,
+			Logger: logger,
+			Evaluator: stubBatchEvaluator{fn: func(_ context.Context, evs []domain.Event) ([]InternalEventEvalOutcome, error) {
+				evaluated += len(evs)
+				return []InternalEventEvalOutcome{{EventID: evs[0].ID}}, nil
+			}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		n, err := w.reclaimShard(pollCtx, context.Background(), 0)
+		if err != nil || n != 1 {
+			t.Fatalf("reclaimShard n=%d err=%v, want 1 nil", n, err)
+		}
+		if evaluated != 1 {
+			t.Fatalf("evaluated=%d, want 1 claimed event processed before shutdown", evaluated)
+		}
+		if got := w.getReclaimCursor(0); got != "2-0" {
+			t.Fatalf("reclaim cursor=%q, want 2-0 advanced after processing claimed batch", got)
+		}
+	})
+
 	t.Run("advances cursor on non-cancellation processing error", func(t *testing.T) {
-		evalErr := errors.New("eval failed")
+		errEval := errors.New("eval failed")
 		w, err := NewEventTriggerStreamConsumer(validTriggerStreamConfig(), EventTriggerStreamDeps{
 			Slots:  triggerStaticSlots{cmd: cmd},
 			Outbox: store,
 			Clock:  clk,
 			Logger: logger,
 			Evaluator: stubBatchEvaluator{fn: func(_ context.Context, _ []domain.Event) ([]InternalEventEvalOutcome, error) {
-				return nil, evalErr
+				return nil, errEval
 			}},
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := w.reclaimShard(context.Background(), context.Background(), 0); !errors.Is(err, evalErr) {
-			t.Fatalf("reclaimShard err=%v, want evalErr", err)
+		if _, err := w.reclaimShard(context.Background(), context.Background(), 0); !errors.Is(err, errEval) {
+			t.Fatalf("reclaimShard err=%v, want errEval", err)
 		}
 		if got := w.getReclaimCursor(0); got != "2-0" {
 			t.Fatalf("reclaim cursor=%q, want 2-0 on non-cancellation error", got)

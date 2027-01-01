@@ -223,6 +223,9 @@ func (w *EventTriggerStreamConsumer) reclaimShard(pollCtx, drainCtx context.Cont
 	if w.shouldSkipPass() {
 		return 0, nil
 	}
+	if err := pollCtx.Err(); err != nil {
+		return 0, err
+	}
 	streamKey, err := redisstore.OutboxStreamKey(shard)
 	if err != nil {
 		return 0, err
@@ -258,9 +261,6 @@ func (w *EventTriggerStreamConsumer) reclaimShard(pollCtx, drainCtx context.Cont
 		}
 		return 0, nil
 	}
-	if pollCtx.Err() != nil {
-		return 0, nil //nolint:nilerr // stop reclaim pass cleanly on context cancellation
-	}
 	w.metrics.RecordReclaimed(shard, len(msgs))
 	counts := w.loadDeliveryCounts(drainCtx, c, streamKey, msgs)
 	processed, err := w.processMessages(drainCtx, c, shard, streamKey, msgs, counts)
@@ -270,8 +270,6 @@ func (w *EventTriggerStreamConsumer) reclaimShard(pollCtx, drainCtx context.Cont
 		}
 		return processed, triggerDrainError{err: err}
 	}
-	if pollCtx.Err() == nil {
-		w.setReclaimCursor(shard, next)
-	}
+	w.setReclaimCursor(shard, next)
 	return processed, nil
 }
