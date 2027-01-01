@@ -54,22 +54,15 @@ func ParseCentralConfigBindings(getenv func(string) string) (CentralConfigBindin
 	token := strings.TrimSpace(getenv("CHEF_CENTRAL_CONFIG_TOKEN"))
 	webhookSecret := strings.TrimSpace(getenv("CHEF_CENTRAL_CONFIG_WEBHOOK_SECRET"))
 
-	anySet := baseURL != "" || app != "" || environment != "" || token != "" || webhookSecret != ""
-	if !anySet {
+	required := []namedBinding{
+		{"CHEF_CENTRAL_CONFIG_URL", baseURL},
+		{"CHEF_CENTRAL_CONFIG_APP", app},
+		{"CHEF_CENTRAL_CONFIG_ENVIRONMENT", environment},
+		{"CHEF_CENTRAL_CONFIG_TOKEN", token},
+	}
+	missing := missingCentralConfigBindings(required)
+	if len(missing) == len(required) && webhookSecret == "" {
 		return CentralConfigBindings{Enabled: false}, nil
-	}
-	missing := make([]string, 0, 4)
-	if baseURL == "" {
-		missing = append(missing, "CHEF_CENTRAL_CONFIG_URL")
-	}
-	if app == "" {
-		missing = append(missing, "CHEF_CENTRAL_CONFIG_APP")
-	}
-	if environment == "" {
-		missing = append(missing, "CHEF_CENTRAL_CONFIG_ENVIRONMENT")
-	}
-	if token == "" {
-		missing = append(missing, "CHEF_CENTRAL_CONFIG_TOKEN")
 	}
 	if len(missing) > 0 {
 		return CentralConfigBindings{}, fmt.Errorf(
@@ -77,9 +70,8 @@ func ParseCentralConfigBindings(getenv func(string) string) (CentralConfigBindin
 			strings.Join(missing, ", "),
 		)
 	}
-	parsed, err := url.Parse(baseURL)
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-		return CentralConfigBindings{}, errors.New("control: CHEF_CENTRAL_CONFIG_URL must be a valid http(s) URL")
+	if err := validateCentralConfigURL(baseURL); err != nil {
+		return CentralConfigBindings{}, err
 	}
 	return CentralConfigBindings{
 		Enabled:       true,
@@ -90,6 +82,29 @@ func ParseCentralConfigBindings(getenv func(string) string) (CentralConfigBindin
 		WebhookSecret: webhookSecret,
 		TTL:           statussdk.DefaultCentralConfigTTL,
 	}, nil
+}
+
+type namedBinding struct {
+	name  string
+	value string
+}
+
+func missingCentralConfigBindings(required []namedBinding) []string {
+	missing := make([]string, 0, len(required))
+	for _, b := range required {
+		if b.value == "" {
+			missing = append(missing, b.name)
+		}
+	}
+	return missing
+}
+
+func validateCentralConfigURL(raw string) error {
+	parsed, err := url.Parse(raw)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return errors.New("control: CHEF_CENTRAL_CONFIG_URL must be a valid http(s) URL")
+	}
+	return nil
 }
 
 // CentralConfigSync wraps the generated chefgroep-status Go SDK cache and

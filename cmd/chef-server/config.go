@@ -103,19 +103,23 @@ func loadOfflineContractWithContext(ctx context.Context, dir string) (offlineCon
 	if !foundPolicy {
 		return zero, fmt.Errorf("bootstrap config dir %s lacks platform-policy.json", dir)
 	}
-	if err := applyOfflineContractCentralConfig(ctx, &policy); err != nil {
-		return zero, err
-	}
-	if err := applyOfflineContractEnv(&policy); err != nil {
-		return zero, err
-	}
-	if err := parseOfflineValkeyCluster(&policy); err != nil {
-		return zero, err
-	}
-	if err := validateOfflineContract(policy); err != nil {
+	if err := finalizeOfflineContract(ctx, &policy); err != nil {
 		return zero, err
 	}
 	return policy, nil
+}
+
+func finalizeOfflineContract(ctx context.Context, policy *offlineContract) error {
+	if err := applyOfflineContractCentralConfig(ctx, policy); err != nil {
+		return err
+	}
+	if err := applyOfflineContractEnv(policy); err != nil {
+		return err
+	}
+	if err := parseOfflineValkeyCluster(policy); err != nil {
+		return err
+	}
+	return validateOfflineContract(*policy)
 }
 
 func parseOfflineValkeyCluster(policy *offlineContract) error {
