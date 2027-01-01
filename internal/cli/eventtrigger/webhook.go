@@ -28,6 +28,9 @@ func webhookUsage(w io.Writer) {
 	_, _ = fmt.Fprint(w, `Usage:
   chef-cli webhook list [--cursor <cursor>] [--table] [--endpoint URL]
   chef-cli webhook get <id> [--endpoint URL]
+  chef-cli webhook create --file <path|-> [--idempotency-key KEY] [--dry-run] [--endpoint URL]
+  chef-cli webhook update <id> --file <path|-> [--if-match <rev>] [--dry-run] [--endpoint URL]
+  chef-cli webhook delete <id> (--yes | --dry-run) [--if-match <rev>] [--endpoint URL]
   chef-cli webhook preview <id> [--file <path|->] [--event-id <id>] [--event-type <type>] [--endpoint URL]
   chef-cli webhook test <id> [--endpoint URL] [--idempotency-key KEY]
 `)
@@ -43,7 +46,7 @@ func WebhookCommand(deps Deps) func(ctx context.Context, args []string, stdin io
 func runWebhook(ctx context.Context, deps Deps, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
 		webhookUsage(stderr)
-		return fmt.Errorf("webhook requires a subcommand (list, get, preview, test)")
+		return fmt.Errorf("webhook requires a subcommand (list, get, create, update, delete, preview, test)")
 	}
 	if deps.HasCommandHelpArg(args, webhookFlagTakesValue) {
 		webhookUsage(stdout)
@@ -52,7 +55,7 @@ func runWebhook(ctx context.Context, deps Deps, args []string, stdin io.Reader, 
 	action, remaining, ok := deps.ExtractCommandAction(args, webhookFlagTakesValue, nil)
 	if !ok {
 		webhookUsage(stderr)
-		return fmt.Errorf("webhook requires a subcommand (list, get, preview, test)")
+		return fmt.Errorf("webhook requires a subcommand (list, get, create, update, delete, preview, test)")
 	}
 	switch action {
 	case "list":
@@ -65,7 +68,7 @@ func runWebhook(ctx context.Context, deps Deps, args []string, stdin io.Reader, 
 		return webhookTestCmd(ctx, deps, remaining, stdout, stderr)
 	default:
 		webhookUsage(stderr)
-		return fmt.Errorf("unknown webhook subcommand %q (supported: list, get, preview, test)", action)
+		return fmt.Errorf("unknown webhook subcommand %q (supported: list, get, create, update, delete, preview, test)", action)
 	}
 }
 

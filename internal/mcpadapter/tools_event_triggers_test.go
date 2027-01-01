@@ -55,7 +55,7 @@ func TestEventTriggerAndWebhookPreviewMCPTools(t *testing.T) {
 
 	// 3. create_event_trigger
 	_ = callTool("create_event_trigger", map[string]any{
-		"trigger": map[string]any{"tenant_id": "tenant-a", "event_source": "webhook"},
+		"body":    map[string]any{"tenant_id": "tenant-a", "event_source": "webhook"},
 		"dry_run": true,
 	}, nil)
 	if lastReq.Method != http.MethodPost || lastReq.Path != "/v1/control/event-triggers?dry_run=true" {
@@ -65,7 +65,7 @@ func TestEventTriggerAndWebhookPreviewMCPTools(t *testing.T) {
 	// 4. update_event_trigger
 	_ = callTool("update_event_trigger", map[string]any{
 		"trigger_id": "trg_1",
-		"trigger":    map[string]any{"tenant_id": "tenant-a"},
+		"body":       map[string]any{"tenant_id": "tenant-a"},
 		"if_match":   "rev-1",
 	}, nil)
 	if lastReq.Method != http.MethodPut || lastReq.Path != "/v1/control/event-triggers/trg_1" || lastReq.Headers.Get("If-Match") != `"rev-1"` {

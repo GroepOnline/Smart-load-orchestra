@@ -115,3 +115,46 @@ func TestJobBatchCommandValidationErrors(t *testing.T) {
 		t.Fatalf("empty items err = %v, want non-empty items error", err)
 	}
 }
+
+func TestAutomationCLICommandsEndToEnd(t *testing.T) {
+	var seen []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Method+" "+r.URL.RequestURI())
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("ETag", `"rev-3"`)
+		switch r.Method {
+		case http.MethodDelete:
+			w.WriteHeader(http.StatusNoContent)
+		case http.MethodPost:
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":"ok","revision":1}`))
+		default:
+			_, _ = w.Write([]byte(`{"id":"ok","revision":3}`))
+		}
+	}))
+	defer srv.Close()
+
+	var stdout, stderr bytes.Buffer
+	for _, tc := range []struct {
+		args  []string
+		stdin string
+		want  string
+	}{
+		{[]string{"job", "retry-subgraph", "job_1", "--dry-run", "--endpoint", srv.URL}, "", "POST /v1/control/jobs/job_1/retry-subgraph?dry_run=true"},
+		{[]string{"schedule", "update", "sch_1", "-f", "-", "--if-match", "rev-3", "--endpoint", srv.URL}, `{"cron_expression":"0 * * * *"}`, "PUT /v1/control/schedules/sch_1"},
+		{[]string{"event-trigger", "create", "-f", "-", "--dry-run", "--endpoint", srv.URL}, `{"event_source":"webhook"}`, "POST /v1/control/event-triggers?dry_run=true"},
+		{[]string{"event-trigger", "delete", "trg_1", "--yes", "--if-match", "rev-3", "--endpoint", srv.URL}, "", "DELETE /v1/control/event-triggers/trg_1"},
+		{[]string{"webhook", "create", "-f", "-", "--dry-run", "--endpoint", srv.URL}, `{"endpoint":"https://example.test"}`, "POST /v1/control/webhooks/out?dry_run=true"},
+		{[]string{"webhook", "delete", "sub_1", "--yes", "--if-match", "rev-3", "--endpoint", srv.URL}, "", "DELETE /v1/control/webhooks/out/sub_1"},
+	} {
+		seen = nil
+		stdout.Reset()
+		stderr.Reset()
+		if err := run(tc.args, strings.NewReader(tc.stdin), &stdout, &stderr); err != nil {
+			t.Fatalf("%v err=%v stderr=%s", tc.args, err, stderr.String())
+		}
+		if len(seen) == 0 || seen[len(seen)-1] != tc.want {
+			t.Fatalf("%v requests=%v, want last %q", tc.args, seen, tc.want)
+		}
+	}
+}
