@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"strconv"
 	"sync"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -49,6 +51,18 @@ func (d *MobyRootlessDriver) buildContainerCreateOptions(req SandboxRequest, ima
 	if netIsolated {
 		hostCfg.NetworkMode = "none"
 	}
+	ownerPID := d.ownerPID()
+	labels := map[string]string{
+		mobyLabelAttemptID: req.AttemptID,
+		mobyLabelIsolation: string(domain.AdapterMobyRootless),
+		mobyLabelRunnerPID: strconv.Itoa(ownerPID),
+	}
+	if startID, ok := d.processStartID(ownerPID); ok && startID != "" {
+		labels[mobyLabelRunnerStartID] = startID
+	}
+	if d.systemID != "" {
+		labels[mobyLabelSystemID] = d.systemID
+	}
 	cfg := &container.Config{
 		Image:           imageRef,
 		Cmd:             append([]string(nil), req.Argv...),
@@ -59,10 +73,7 @@ func (d *MobyRootlessDriver) buildContainerCreateOptions(req SandboxRequest, ima
 		Tty:             false,
 		OpenStdin:       false,
 		NetworkDisabled: netIsolated,
-		Labels: map[string]string{
-			"chefgroep.attempt_id": req.AttemptID,
-			"chefgroep.isolation":  string(domain.AdapterMobyRootless),
-		},
+		Labels:          labels,
 	}
 	return client.ContainerCreateOptions{
 		Config:     cfg,
@@ -153,6 +164,13 @@ func (d *MobyRootlessDriver) executeContainer(ctx context.Context, containerID s
 		waitErr = fmt.Errorf("runtime: stream moby container logs: %w", logsErr)
 	}
 	return exitCode, waitErr
+}
+
+func (d *MobyRootlessDriver) ownerPID() int {
+	if d != nil && d.runnerPID > 0 {
+		return d.runnerPID
+	}
+	return os.Getpid()
 }
 
 func (d *MobyRootlessDriver) killContainerBounded(containerID string) {
