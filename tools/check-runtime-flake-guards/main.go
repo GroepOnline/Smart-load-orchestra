@@ -272,7 +272,12 @@ func run(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return validateCounts(out, scanned, baseline, socketViolations)
+	integrationViolations, err := scanIntegrationTimeoutGuards(*root)
+	if err != nil {
+		return err
+	}
+	extraViolations := append(socketViolations, integrationViolations...)
+	return validateCounts(out, scanned, baseline, extraViolations)
 }
 
 func main() {

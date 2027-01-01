@@ -68,7 +68,7 @@ func (s localEvidenceScenario) discoveryControlTimeout() string {
 	if s.controlTimeout != "" {
 		return s.controlTimeout
 	}
-	return "5s"
+	return harness.ScaledTimeout(5 * time.Second).String()
 }
 
 func (s localEvidenceScenario) pullBaseRef() string {
@@ -678,7 +678,7 @@ func localCompletionEventTimeout(t *testing.T) time.Duration {
 
 func waitForLocalCompletionEvent(t *testing.T, base, operator, attemptID string) domain.Event {
 	t.Helper()
-	deadline := time.Now().Add(localCompletionEventTimeout(t))
+	deadline := time.Now().Add(localCompletionEventTimeout(t)) // flake-guard:allow localCompletionEventTimeout scales and clamps to t.Deadline()
 	var lastBody []byte
 	for {
 		status, body, _ := harness.Request(t, http.MethodGet, base+"/v1/telemetry/events", operator, "", nil)
