@@ -55,14 +55,16 @@ type Server struct {
 	Scripts   map[string]ScriptImpl
 	shaToName map[string]string
 
-	CommandError  func(args []string) *ReplyError
-	FailWaitAOF   bool
-	WaitAOF       func(numLocal, numReplicas int, timeout int64) []int64
-	DropLoads     bool
-	OnCommand     func(args []string)
-	OnConnCommand func(connID int, args []string)
-	DropOnCommand func(args []string) bool
-	nextConnID    int
+	CommandError    func(args []string) *ReplyError
+	FailWaitAOF     bool
+	WaitAOF         func(numLocal, numReplicas int, timeout int64) []int64
+	DropLoads       bool
+	OnCommand       func(args []string)
+	OnConnCommand   func(connID int, args []string)
+	DropOnCommand   func(args []string) bool
+	nextConnID      int
+	zscanCursors    map[uint64]string
+	nextZScanCursor uint64
 }
 
 // NewServer starts an in-process RESP2 server bound to 127.0.0.1:0 and
@@ -75,15 +77,16 @@ func NewServer(tb testing.TB, specs ...ScriptSpec) *Server {
 		tb.Fatal(err)
 	}
 	f := &Server{
-		ln:        ln,
-		Addr:      ln.Addr().String(),
-		DB:        map[string]map[string]string{},
-		PTTL:      map[string]int64{},
-		ZSets:     map[string]map[string]int64{},
-		Streams:   map[string][]map[string]string{},
-		Loads:     map[string]int{},
-		Scripts:   map[string]ScriptImpl{},
-		shaToName: map[string]string{},
+		ln:           ln,
+		Addr:         ln.Addr().String(),
+		DB:           map[string]map[string]string{},
+		PTTL:         map[string]int64{},
+		ZSets:        map[string]map[string]int64{},
+		Streams:      map[string][]map[string]string{},
+		Loads:        map[string]int{},
+		Scripts:      map[string]ScriptImpl{},
+		shaToName:    map[string]string{},
+		zscanCursors: map[uint64]string{},
 	}
 	for _, s := range specs {
 		impl := lookupMirror(s.Name)

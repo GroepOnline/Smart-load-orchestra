@@ -75,6 +75,83 @@ func poolMemberMatches(f *Server, key, id, poolID string) bool {
 	return json.Unmarshal([]byte(raw), &decoded) == nil && decoded.ID == id && decoded.PoolID == poolID
 }
 
+func mirrorControlSystemDrainingIndexBackfillEntry(f *Server, keys, args []string) (any, *ReplyError) {
+	if len(keys) != 2 || len(args) != 3 || args[0] == "" || args[1] == "" {
+		return nil, ErrReply("ERR_BAD_INPUT")
+	}
+	id, expectedDeadline := args[0], args[1]
+	deadlineMs := atoi(args[2])
+	base, ok := poolShapeBase(keys[0], ":ent:"+id)
+	if !ok || keys[1] != base+":idx:draining" {
+		return nil, ErrReply("ERR_BAD_INPUT")
+	}
+	raw, exists := fakeGet(f, keys[0], "payload")
+	if !exists || raw == "" {
+		return int64(0), nil
+	}
+	var decoded struct {
+		ID              string `json:"id"`
+		Status          string `json:"status"`
+		DrainDeadlineAt string `json:"drain_deadline_at"`
+	}
+	if err := json.Unmarshal([]byte(raw), &decoded); err != nil || decoded.ID != id {
+		return int64(3), nil //nolint:nilerr // Lua mirror returns sentinel 3 for corrupt payload
+	}
+	if decoded.Status != "draining" || decoded.DrainDeadlineAt == "" {
+		return int64(0), nil
+	}
+	if decoded.DrainDeadlineAt != expectedDeadline {
+		return int64(2), nil
+	}
+	f.ZSet(keys[1])[id] = deadlineMs
+	return int64(1), nil
+}
+
+func pruneControlIndex(f *Server, keys, args []string, minKeys int, suffix string, keep func(*Server, string, string) bool) (any, *ReplyError) {
+	if len(keys) < minKeys || len(args) != len(keys)-1 {
+		return nil, ErrReply("ERR_BAD_INPUT")
+	}
+	base, ok := poolShapeBase(keys[0], suffix)
+	if !ok {
+		return nil, ErrReply("ERR_BAD_INPUT")
+	}
+	for i := 1; i < len(keys); i++ {
+		if args[i-1] == "" || keys[i] != base+":ent:"+args[i-1] {
+			return nil, ErrReply("ERR_BAD_INPUT")
+		}
+	}
+	var pruned int64
+	z := f.ZSet(keys[0])
+	for i := 1; i < len(keys); i++ {
+		id := args[i-1]
+		if keep(f, keys[i], id) {
+			continue
+		}
+		if _, present := z[id]; present {
+			delete(z, id)
+			pruned++
+		}
+	}
+	return pruned, nil
+}
+
+func mirrorControlSystemDrainingIndexPrune(f *Server, keys, args []string) (any, *ReplyError) {
+	return pruneControlIndex(f, keys, args, 2, ":idx:draining", systemIsStillDraining)
+}
+
+func systemIsStillDraining(f *Server, key, id string) bool {
+	raw, exists := fakeGet(f, key, "payload")
+	if !exists || raw == "" {
+		return false
+	}
+	var decoded struct {
+		ID              string `json:"id"`
+		Status          string `json:"status"`
+		DrainDeadlineAt string `json:"drain_deadline_at"`
+	}
+	return json.Unmarshal([]byte(raw), &decoded) == nil && decoded.ID == id && decoded.Status == "draining" && decoded.DrainDeadlineAt != ""
+}
+
 func mirrorControlTenantQuotaIndexSync(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) != 2 || len(args) != 1 {
 		return nil, ErrReply("ERR_BAD_INPUT")
@@ -304,31 +381,7 @@ func mirrorAttemptRemoveCommon(f *Server, keys, args []string, baseKeyCount, bas
 }
 
 func mirrorControlAttemptActiveIndexPrune(f *Server, keys, args []string) (any, *ReplyError) {
-	if len(keys) < 1 || len(args) != len(keys)-1 {
-		return nil, ErrReply("ERR_BAD_INPUT")
-	}
-	base, ok := poolShapeBase(keys[0], ":idx:active")
-	if !ok {
-		return nil, ErrReply("ERR_BAD_INPUT")
-	}
-	for i := 1; i < len(keys); i++ {
-		if args[i-1] == "" || keys[i] != base+":ent:"+args[i-1] {
-			return nil, ErrReply("ERR_BAD_INPUT")
-		}
-	}
-	var pruned int64
-	z := f.ZSet(keys[0])
-	for i := 1; i < len(keys); i++ {
-		id := args[i-1]
-		if attemptEntityIsActive(f, keys[i], id) {
-			continue
-		}
-		if _, present := z[id]; present {
-			delete(z, id)
-			pruned++
-		}
-	}
-	return pruned, nil
+	return pruneControlIndex(f, keys, args, 1, ":idx:active", attemptEntityIsActive)
 }
 
 func attemptEntityIsActive(f *Server, key, id string) bool {

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func newTestEnrollmentClient(t *testing.T, srv *httptest.Server) *EnrollmentClient {
@@ -258,4 +259,24 @@ func (s *rotatingTokenSource) Invalidate(failed string) bool {
 		return true
 	}
 	return false
+}
+
+func TestNewEnrollmentIdempotencyKeyAndProbeSandboxWithTimeout(t *testing.T) {
+	k1, err := NewEnrollmentIdempotencyKey()
+	if err != nil || k1 == "" {
+		t.Fatalf("NewEnrollmentIdempotencyKey #1: key=%q err=%v", k1, err)
+	}
+	k2, err := NewEnrollmentIdempotencyKey()
+	if err != nil || k2 == "" || k1 == k2 {
+		t.Fatalf("NewEnrollmentIdempotencyKey #2: k1=%q k2=%q err=%v", k1, k2, err)
+	}
+	if err := ProbeSandboxWithTimeout(context.Background(), nil, time.Second); err != nil {
+		t.Fatalf("ProbeSandboxWithTimeout(nil): %v", err)
+	}
+	parent, cancel := context.WithCancel(context.Background())
+	intakeCtx, attemptCtx, stop := DaemonSignalContexts(parent)
+	cancel()
+	<-intakeCtx.Done()
+	<-attemptCtx.Done()
+	stop()
 }

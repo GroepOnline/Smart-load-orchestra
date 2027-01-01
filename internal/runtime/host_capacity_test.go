@@ -255,3 +255,20 @@ func TestHostCapacityProberFillMissingProbesOnlyUnsetFields(t *testing.T) {
 		}
 	})
 }
+
+func TestFillProbedCapacityAllProvidedAndMissing(t *testing.T) {
+	cap := Capacity{CPUMillis: 2000, MemoryBytes: 4096, DiskBytes: 8192}
+	if err := FillProbedCapacity(&cap, true, true, true, t.TempDir()); err != nil {
+		t.Fatalf("FillProbedCapacity all provided: %v", err)
+	}
+	if cap.CPUMillis != 2000 || cap.MemoryBytes != 4096 || cap.DiskBytes != 8192 {
+		t.Fatalf("unexpected mutation: %+v", cap)
+	}
+	var probed Capacity
+	if err := FillProbedCapacity(&probed, false, false, false, t.TempDir()); err != nil {
+		t.Fatalf("FillProbedCapacity auto-probe: %v", err)
+	}
+	if probed.CPUMillis <= 0 || probed.MemoryBytes <= 0 || probed.DiskBytes <= 0 {
+		t.Fatalf("expected positive probed capacity, got %+v", probed)
+	}
+}
