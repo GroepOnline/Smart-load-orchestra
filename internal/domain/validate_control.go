@@ -298,7 +298,10 @@ func (p *ExecutionProfile) Validate() error {
 	if err := checkNonEmpty(kind, "cache_policy", p.CachePolicy); err != nil {
 		return err
 	}
-	return checkIDSlice(kind, "allowed_secret_refs", p.AllowedSecretRefs, KindSecretRef)
+	if err := checkIDSlice(kind, "allowed_secret_refs", p.AllowedSecretRefs, KindSecretRef); err != nil {
+		return err
+	}
+	return p.RetryPolicy.Validate(kind, "retry_policy")
 }
 
 func (c *CacheStore) Validate() error {

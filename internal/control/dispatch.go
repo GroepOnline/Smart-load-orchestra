@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -50,18 +51,27 @@ func dispatchAllowedForPolicy(job domain.Job, policy domain.PlatformPolicy) bool
 		(policy.DispatchMode == domain.DispatchShadow && job.HandoffMode == domain.HandoffJITEphemeral)
 }
 
+func (s *dispatchService) dispatchAcceptedJobForAttempt(ctx context.Context, job domain.Job, policy domain.PlatformPolicy, impactDecision *impactDedupeDecision, attemptNumber int64) (bool, error) {
+	return s.svc.dispatchAcceptedJobForAttemptAndGeneration(ctx, job, policy, impactDecision, attemptNumber, 0, nil)
+}
+
 func (s *dispatchService) dispatchAcceptedJobForGeneration(ctx context.Context, job domain.Job, policy domain.PlatformPolicy, impactDecision *impactDedupeDecision, generation int64, schedMeta *domain.TraceScheduling) (bool, error) {
+	attemptNumber := max(job.AttemptCount+1, 1)
+	return s.svc.dispatchAcceptedJobForAttemptAndGeneration(ctx, job, policy, impactDecision, attemptNumber, generation, schedMeta)
+}
+
+func (s *dispatchService) dispatchAcceptedJobForAttemptAndGeneration(ctx context.Context, job domain.Job, policy domain.PlatformPolicy, impactDecision *impactDedupeDecision, attemptNumber, generation int64, schedMeta *domain.TraceScheduling) (bool, error) {
 	if !dispatchAllowedForPolicy(job, policy) {
 		return false, nil
 	}
 	if policy.ID == "" {
 		return false, notFound("platform policy not configured", redisstore.ErrNotFound)
 	}
-	attemptID, err := dispatchAttemptIDForGeneration(job.ID, generation)
+	attemptID, err := dispatchAttemptIDForAttemptAndGeneration(job.ID, attemptNumber, generation)
 	if err != nil {
 		return false, translateError(err)
 	}
-	traceID := dispatchTraceIDForGeneration(job.ID, generation)
+	traceID := dispatchTraceIDForAttemptAndGeneration(job.ID, attemptNumber, generation)
 	if recovered, ok, err := s.svc.recoverDispatchPlanForGeneration(ctx, job.ID, attemptID, traceID); err != nil {
 		return false, err
 	} else if ok {
@@ -70,12 +80,7 @@ func (s *dispatchService) dispatchAcceptedJobForGeneration(ctx context.Context, 
 	if s.svc.deps.Attempts == nil {
 		return false, fmt.Errorf("control: dispatch requires an attempt offer store")
 	}
-	var plan dispatchPlan
-	if generation == 0 && schedMeta == nil {
-		plan, err = s.svc.prepareDispatch(ctx, job, policy, impactDecision)
-	} else {
-		plan, err = s.svc.prepareDispatchForGeneration(ctx, job, policy, impactDecision, generation, schedMeta)
-	}
+	plan, err := s.svc.prepareDispatchPlan(ctx, job, policy, impactDecision, attemptNumber, generation, schedMeta)
 	if err != nil {
 		return false, err
 	}
@@ -88,23 +93,63 @@ func (s *dispatchService) dispatchAcceptedJobForGeneration(ctx context.Context, 
 	return true, nil
 }
 
-func dispatchTraceID(jobID string) string {
-	return deterministicEntityID(domain.KindDecisionTrace, "dispatch", "trace", jobID)
+func (s *dispatchService) prepareDispatchPlan(ctx context.Context, job domain.Job, policy domain.PlatformPolicy, impactDecision *impactDedupeDecision, attemptNumber, generation int64, schedMeta *domain.TraceScheduling) (dispatchPlan, error) {
+	if attemptNumber <= 1 && generation == 0 && schedMeta == nil {
+		return s.svc.prepareDispatch(ctx, job, policy, impactDecision)
+	}
+	return s.svc.prepareDispatchForAttemptAndGeneration(ctx, job, policy, impactDecision, attemptNumber, generation, schedMeta)
 }
 
-func dispatchAttemptID(jobID string) string {
-	return deterministicEntityID(domain.KindAttempt, "dispatch", "attempt", jobID)
+func dispatchTraceID(jobID string, attemptNumber ...int64) string {
+	seq := int64(1)
+	if len(attemptNumber) > 0 && attemptNumber[0] > 1 {
+		seq = attemptNumber[0]
+	}
+	return domain.DeterministicNumberedEntityID(domain.KindDecisionTrace, seq, "dispatch", "trace", jobID)
+}
+
+func dispatchAttemptID(jobID string, attemptNumber ...int64) string {
+	seq := int64(1)
+	if len(attemptNumber) > 0 && attemptNumber[0] > 1 {
+		seq = attemptNumber[0]
+	}
+	return domain.DeterministicNumberedEntityID(domain.KindAttempt, seq, "dispatch", "attempt", jobID)
+}
+
+func dispatchTraceIDForAttemptAndGeneration(jobID string, attemptNumber, generation int64) string {
+	if generation <= 0 {
+		return dispatchTraceID(jobID, attemptNumber)
+	}
+	if attemptNumber <= 1 {
+		return dispatchTraceIDForGeneration(jobID, generation)
+	}
+	return domain.DeterministicNumberedEntityID(domain.KindDecisionTrace, attemptNumber, "dispatch", "trace", jobID, "gen", strconv.FormatInt(generation, 10))
+}
+
+func dispatchAttemptIDForAttemptAndGeneration(jobID string, attemptNumber, generation int64) (string, error) {
+	if generation <= 0 {
+		return dispatchAttemptID(jobID, attemptNumber), nil
+	}
+	if attemptNumber <= 1 {
+		return dispatchAttemptIDForGeneration(jobID, generation)
+	}
+	baseID := dispatchAttemptID(jobID, attemptNumber)
+	return domain.DeterministicGenerationEntityID(domain.KindAttempt, baseID, generation, "dispatch", "attempt", jobID)
 }
 
 func (s *dispatchService) prepareDispatch(ctx context.Context, job domain.Job, policy domain.PlatformPolicy, impact *impactDedupeDecision) (dispatchPlan, error) {
-	return s.svc.prepareDispatchForGeneration(ctx, job, policy, impact, 0, nil)
+	return s.svc.prepareDispatchForAttemptAndGeneration(ctx, job, policy, impact, 1, 0, nil)
 }
 
-func (s *dispatchService) prepareDispatchForGeneration(ctx context.Context, job domain.Job, policy domain.PlatformPolicy, impact *impactDedupeDecision, generation int64, schedMeta *domain.TraceScheduling) (dispatchPlan, error) {
+func (s *dispatchService) prepareDispatchForAttemptAndGeneration(ctx context.Context, job domain.Job, policy domain.PlatformPolicy, impact *impactDedupeDecision, attemptNumber, generation int64, schedMeta *domain.TraceScheduling) (dispatchPlan, error) {
 	var plan dispatchPlan
-	profile, _, err := getEntity[domain.ExecutionProfile](ctx, s.svc, domain.KindExecutionProfile, job.ProfileID)
-	if err != nil {
-		return plan, err
+	profile, ok := resolvedExecutionProfileFromContext(ctx, job.ProfileID)
+	if !ok {
+		var err error
+		profile, _, err = getEntity[domain.ExecutionProfile](ctx, s.svc, domain.KindExecutionProfile, job.ProfileID)
+		if err != nil {
+			return plan, err
+		}
 	}
 	if len(profile.PreferredIsolationOrder) == 0 || profile.PreferredIsolationOrder[0] == "" {
 		return plan, unprocessable(ErrCodeUnprocessable, "execution profile has no preferred isolation", nil)
@@ -113,13 +158,14 @@ func (s *dispatchService) prepareDispatchForGeneration(ctx context.Context, job 
 	if plan.resources.CPUMillis < 1 || plan.resources.MemoryBytes < 1 {
 		return plan, unprocessable(ErrCodeUnprocessable, "execution profile resource shape is empty", nil)
 	}
-	trace, raw, updateRev, systemID, policyEpoch, err := s.svc.prepareDispatchTraceForGeneration(ctx, job, profile, impact, generation, schedMeta)
+	traceID := dispatchTraceIDForAttemptAndGeneration(job.ID, attemptNumber, generation)
+	trace, raw, updateRev, systemID, policyEpoch, err := s.svc.prepareDispatchTraceByID(ctx, job, profile, impact, traceID, schedMeta)
 	if err != nil {
 		return plan, err
 	}
 	plan.trace, plan.traceRaw, plan.traceUpdateRev, plan.policyEpoch = trace, raw, updateRev, policyEpoch
 	plan.acceptTTL = time.Duration(policy.AcceptTTLMs) * time.Millisecond
-	attemptID, err := dispatchAttemptIDForGeneration(job.ID, generation)
+	attemptID, err := dispatchAttemptIDForAttemptAndGeneration(job.ID, attemptNumber, generation)
 	if err != nil {
 		return plan, translateError(err)
 	}
@@ -164,8 +210,7 @@ func (s *dispatchService) loadDispatchTraceByID(ctx context.Context, jobID, id s
 	return trace, nil
 }
 
-func (s *dispatchService) prepareDispatchTraceForGeneration(ctx context.Context, job domain.Job, profile domain.ExecutionProfile, impactDecision *impactDedupeDecision, generation int64, schedMeta *domain.TraceScheduling) (domain.DecisionTrace, json.RawMessage, int64, string, int64, error) {
-	traceID := dispatchTraceIDForGeneration(job.ID, generation)
+func (s *dispatchService) prepareDispatchTraceByID(ctx context.Context, job domain.Job, profile domain.ExecutionProfile, impactDecision *impactDedupeDecision, traceID string, schedMeta *domain.TraceScheduling) (domain.DecisionTrace, json.RawMessage, int64, string, int64, error) {
 	var updateRev int64
 	if existing, err := s.svc.loadDispatchTraceByID(ctx, job.ID, traceID); err == nil {
 		if schedMeta == nil {
