@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "f76ce6a45a42d8ee81e83f8e3db49bb27415932b",
   "base_tree_sha": "b752e35ff4c968156d8fb75f833e7b880501131a",
-  "diff_digest_sha256": "25423c8eefff88991c21da9f8b700232c2eb91f55d6f4078e5d868a66299adfa",
+  "diff_digest_sha256": "23797ccc70f70f7038afffed1dedd556a24510b0dc0c9dcc456e4638563bd526",
   "checks": [
     "go-build",
     "go-vet",
@@ -236,6 +236,11 @@
       "path": "internal/redistest/mirrors_core_attempt.go",
       "status": "M",
       "sha256": "af9d52bbcaa9b1b9a7eec5fc07c5d534afd1f749adb8ad51f595a69f27af8fbc"
+    },
+    {
+      "path": "internal/runtime/cleanup_lock_unix.go",
+      "status": "M",
+      "sha256": "c90ed0c985916b20ca593a0f8833c170d46dc383769dc1936e0f404f3fddde5c"
     },
     {
       "path": "internal/workerlease/coordinator.go",
