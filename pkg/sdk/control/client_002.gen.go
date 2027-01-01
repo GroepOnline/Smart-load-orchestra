@@ -7,6 +7,60 @@ import (
 	"net/http"
 )
 
+// StatusCode returns HTTPResponse.StatusCode
+func (r PutJobResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PutJobResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// CancelJobResponse200Headers the declared response headers of an HTTP 200 response for CancelJob
+type CancelJobResponse200Headers struct {
+	ETag *string
+}
+
+type CancelJobResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Job
+	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
+	ApplicationproblemJSON400 *BadRequest
+	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
+	ApplicationproblemJSON401 *Unauthorized
+	// ApplicationproblemJSON403 the response for an HTTP 403 `application/problem+json` response
+	ApplicationproblemJSON403 *Forbidden
+	// ApplicationproblemJSON404 the response for an HTTP 404 `application/problem+json` response
+	ApplicationproblemJSON404 *NotFound
+	// ApplicationproblemJSON409 the response for an HTTP 409 `application/problem+json` response
+	ApplicationproblemJSON409 *Conflict
+	// ApplicationproblemJSON503 the response for an HTTP 503 `application/problem+json` response
+	ApplicationproblemJSON503 *IntrospectionUnavailable
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *UnexpectedError
+	// Headers200 the parsed response headers for an HTTP 200 response
+	Headers200 *CancelJobResponse200Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r CancelJobResponse) GetJSON200() *Job {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
+func (r CancelJobResponse) GetApplicationproblemJSON400() *BadRequest {
+	return r.ApplicationproblemJSON400
+}
+
 // GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
 func (r CancelJobResponse) GetApplicationproblemJSON401() *Unauthorized {
 	return r.ApplicationproblemJSON401
@@ -11092,49 +11146,4 @@ func (c *ClientWithResponses) DeleteWebhookDestinationWithResponse(ctx context.C
 		return nil, err
 	}
 	return ParseDeleteWebhookDestinationResponse(rsp)
-}
-
-// GetWebhookDestinationWithResponse Get Webhook Destination
-//
-// Get Webhook Destination.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/control/webhooks/out/{id} (the `GetWebhookDestination` operationId).
-func (c *ClientWithResponses) GetWebhookDestinationWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*GetWebhookDestinationResponse, error) {
-	rsp, err := c.GetWebhookDestination(ctx, id, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetWebhookDestinationResponse(rsp)
-}
-
-// PutWebhookDestinationWithBodyWithResponse Put Webhook Destination
-//
-// Put Webhook Destination.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /v1/control/webhooks/out/{id} (the `PutWebhookDestination` operationId).
-func (c *ClientWithResponses) PutWebhookDestinationWithBodyWithResponse(ctx context.Context, id string, params *PutWebhookDestinationParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutWebhookDestinationResponse, error) {
-	rsp, err := c.PutWebhookDestinationWithBody(ctx, id, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParsePutWebhookDestinationResponse(rsp)
-}
-
-// PutWebhookDestinationWithResponse Put Webhook Destination
-//
-// Put Webhook Destination.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /v1/control/webhooks/out/{id} (the `PutWebhookDestination` operationId).
-func (c *ClientWithResponses) PutWebhookDestinationWithResponse(ctx context.Context, id string, params *PutWebhookDestinationParams, body PutWebhookDestinationJSONRequestBody, reqEditors ...RequestEditorFn) (*PutWebhookDestinationResponse, error) {
-	rsp, err := c.PutWebhookDestination(ctx, id, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParsePutWebhookDestinationResponse(rsp)
 }

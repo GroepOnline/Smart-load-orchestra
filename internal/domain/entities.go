@@ -263,6 +263,7 @@ type Job struct {
 	ResolvedOutputs *ResolvedJobOutputs `json:"resolved_outputs,omitempty"`
 	Impact          *JobImpact          `json:"impact,omitempty"`
 	TriggerContext  *TriggerContext     `json:"trigger_context,omitempty"`
+	Services        []ServiceContainer  `json:"services,omitempty"`
 }
 
 // ImpactDependency is one pinned input in a workload dependency closure.
