@@ -44,12 +44,7 @@ export class OrchestraClientError extends Error {
   readonly wwwAuthenticate?: string;
   readonly retryAfter?: string;
 
-  constructor(
-    code: OrchestraErrorCode,
-    status: number,
-    message?: string,
-    details?: OrchestraClientErrorOptions,
-  ) {
+  constructor(code: OrchestraErrorCode, status: number, message?: string, details?: OrchestraClientErrorOptions) {
     super(message ?? details?.detail ?? details?.title ?? code);
     this.name = "OrchestraClientError";
     this.code = code;
@@ -167,7 +162,9 @@ export async function parseErrorResponse(
           ...obj,
           ...(typeof obj.type === "string" ? { type: redactAllValues(obj.type, redactFn, token, dpopProof) } : {}),
           ...(typeof obj.title === "string" ? { title: redactAllValues(obj.title, redactFn, token, dpopProof) } : {}),
-          ...(typeof obj.detail === "string" ? { detail: redactAllValues(obj.detail, redactFn, token, dpopProof) } : {}),
+          ...(typeof obj.detail === "string"
+            ? { detail: redactAllValues(obj.detail, redactFn, token, dpopProof) }
+            : {}),
           ...(typeof obj.code === "string" ? { code: redactAllValues(obj.code, redactFn, token, dpopProof) } : {}),
         };
       }

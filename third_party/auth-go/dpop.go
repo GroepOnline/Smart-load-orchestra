@@ -55,22 +55,9 @@ func ExtractAuthCredential(r *http.Request) (AuthCredential, error) {
 	if r == nil {
 		return AuthCredential{}, ErrMissingAuthHeader
 	}
-	authValues := r.Header.Values("Authorization")
-	if len(authValues) == 0 || (len(authValues) == 1 && strings.TrimSpace(authValues[0]) == "") {
-		return AuthCredential{}, ErrMissingAuthHeader
-	}
-	if len(authValues) > 1 {
-		return AuthCredential{}, ErrMalformedAuthHeader
-	}
-	trimmed := strings.TrimSpace(authValues[0])
-	sep := strings.IndexAny(trimmed, " \t")
-	if sep <= 0 {
-		return AuthCredential{}, ErrMalformedAuthHeader
-	}
-	scheme := trimmed[:sep]
-	token := strings.TrimSpace(trimmed[sep+1:])
-	if token == "" || strings.ContainsAny(token, " \t\r\n") {
-		return AuthCredential{}, ErrMalformedAuthHeader
+	scheme, token, err := parseAuthorizationHeader(r.Header.Values("Authorization"))
+	if err != nil {
+		return AuthCredential{}, err
 	}
 	dpopValues := r.Header.Values("DPoP")
 	if len(dpopValues) > 1 {
@@ -80,20 +67,48 @@ func ExtractAuthCredential(r *http.Request) (AuthCredential, error) {
 	case strings.EqualFold(scheme, AuthSchemeBearer):
 		return AuthCredential{Scheme: AuthSchemeBearer, Token: token}, nil
 	case strings.EqualFold(scheme, AuthSchemeDPoP):
-		if len(dpopValues) == 0 {
-			return AuthCredential{}, ErrMissingDPoPProof
-		}
-		proof := strings.TrimSpace(dpopValues[0])
-		if proof == "" {
-			return AuthCredential{}, ErrMissingDPoPProof
-		}
-		if strings.ContainsAny(proof, " \t\r\n,") {
-			return AuthCredential{}, ErrInvalidDPoPProof
+		proof, err := parseDPoPProofHeader(dpopValues)
+		if err != nil {
+			return AuthCredential{}, err
 		}
 		return AuthCredential{Scheme: AuthSchemeDPoP, Token: token, DPoPProof: proof}, nil
 	default:
 		return AuthCredential{}, ErrMalformedAuthHeader
 	}
+}
+
+func parseAuthorizationHeader(authValues []string) (string, string, error) {
+	if len(authValues) == 0 || (len(authValues) == 1 && strings.TrimSpace(authValues[0]) == "") {
+		return "", "", ErrMissingAuthHeader
+	}
+	if len(authValues) > 1 {
+		return "", "", ErrMalformedAuthHeader
+	}
+	trimmed := strings.TrimSpace(authValues[0])
+	sep := strings.IndexAny(trimmed, " \t")
+	if sep <= 0 {
+		return "", "", ErrMalformedAuthHeader
+	}
+	scheme := trimmed[:sep]
+	token := strings.TrimSpace(trimmed[sep+1:])
+	if token == "" || strings.ContainsAny(token, " \t\r\n") {
+		return "", "", ErrMalformedAuthHeader
+	}
+	return scheme, token, nil
+}
+
+func parseDPoPProofHeader(dpopValues []string) (string, error) {
+	if len(dpopValues) == 0 {
+		return "", ErrMissingDPoPProof
+	}
+	proof := strings.TrimSpace(dpopValues[0])
+	if proof == "" {
+		return "", ErrMissingDPoPProof
+	}
+	if strings.ContainsAny(proof, " \t\r\n,") {
+		return "", ErrInvalidDPoPProof
+	}
+	return proof, nil
 }
 
 // EnforceSchemeParity rejects DPoP-bound tokens presented as Bearer and unbound
@@ -146,11 +161,10 @@ func JWKThumbprint(pub crypto.PublicKey) (string, error) {
 	var canonical string
 	switch k := pub.(type) {
 	case *ecdsa.PublicKey:
-		if k == nil || k.Curve != elliptic.P256() || k.X == nil || k.Y == nil {
+		x, y, err := p256Coords(k)
+		if err != nil {
 			return "", errors.New("ES256 thumbprint requires P-256 ECDSA public key")
 		}
-		x := base64.RawURLEncoding.EncodeToString(k.X.FillBytes(make([]byte, 32)))
-		y := base64.RawURLEncoding.EncodeToString(k.Y.FillBytes(make([]byte, 32)))
 		canonical = fmt.Sprintf(`{"crv":"P-256","kty":"EC","x":%q,"y":%q}`, x, y)
 	case ed25519.PublicKey:
 		if len(k) != ed25519.PublicKeySize {
@@ -184,7 +198,7 @@ func CreateProof(signer crypto.Signer, method, rawURL, accessToken, nonce string
 		return "", err
 	}
 	if now.IsZero() {
-		now = time.Now()
+		now = time.Now() //nolint:forbidigo // fallback default clock when caller omits explicit timestamp
 	}
 	var jtiBuf [16]byte
 	if _, err := rand.Read(jtiBuf[:]); err != nil {
@@ -226,14 +240,15 @@ func CreateProof(signer crypto.Signer, method, rawURL, accessToken, nonce string
 func dpopSignerAlgAndJWK(pub crypto.PublicKey) (string, map[string]string, error) {
 	switch k := pub.(type) {
 	case *ecdsa.PublicKey:
-		if k.Curve != elliptic.P256() {
+		x, y, err := p256Coords(k)
+		if err != nil {
 			return "", nil, errors.New("authgo: ES256 requires P-256 key")
 		}
 		return "ES256", map[string]string{
 			"kty": "EC",
 			"crv": "P-256",
-			"x":   base64.RawURLEncoding.EncodeToString(k.X.FillBytes(make([]byte, 32))),
-			"y":   base64.RawURLEncoding.EncodeToString(k.Y.FillBytes(make([]byte, 32))),
+			"x":   x,
+			"y":   y,
 		}, nil
 	case ed25519.PublicKey:
 		if len(k) != ed25519.PublicKeySize {
@@ -247,6 +262,23 @@ func dpopSignerAlgAndJWK(pub crypto.PublicKey) (string, map[string]string, error
 	default:
 		return "", nil, errors.New("authgo: unsupported DPoP signer algorithm")
 	}
+}
+
+func p256Coords(k *ecdsa.PublicKey) (string, string, error) {
+	if k == nil || k.Curve != elliptic.P256() {
+		return "", "", errors.New("authgo: P-256 ECDSA public key required")
+	}
+	ecdhPub, err := k.ECDH()
+	if err != nil {
+		return "", "", err
+	}
+	raw := ecdhPub.Bytes()
+	if len(raw) != 65 || raw[0] != 0x04 {
+		return "", "", errors.New("authgo: unexpected P-256 public key encoding")
+	}
+	return base64.RawURLEncoding.EncodeToString(raw[1:33]),
+		base64.RawURLEncoding.EncodeToString(raw[33:65]),
+		nil
 }
 
 func signDPoPInput(signer crypto.Signer, signingInput string) ([]byte, error) {
