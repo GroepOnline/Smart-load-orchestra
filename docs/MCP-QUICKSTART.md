@@ -104,11 +104,16 @@ curl -i -X POST \
 
 Choose one authentication method:
 
-- **Interactive operator session (recommended for local workstations)**:
+- **Interactive operator session with automatic RFC 9728 discovery (recommended for local workstations)**:
   ```bash
   chef-cli login --endpoint https://orchestra.example.internal
+  # Optional split-plane telemetry URL and explicit context name:
+  chef-cli login --endpoint https://orchestra.example.internal \
+    --telemetry-endpoint https://telemetry.example.internal \
+    --context staging
   ```
-  `chef-cli login` (and `chef-cli login --device`) automatically generates and stores a per-session ES256 DPoP key pair in the OS keychain (or configured file credential store).
+  `chef-cli login --endpoint` fetches `/.well-known/oauth-protected-resource`, discovers the OAuth issuer and resource audience (unless overridden via `--issuer`/`--resource`), automatically generates and stores a per-session ES256 DPoP key pair in the OS keychain (or configured file credential store), and saves a non-secret named profile in `contexts.json` (`0600`) so subsequent commands (`whoami`, `overview`, `doctor`, `mcp`) work without exporting `CHEF_CONTROL_ENDPOINT`.
+  Manage saved profiles with `chef-cli context {list,current,use,set,delete}` (supports `--json`), or override per invocation via `chef-cli --context <name> ...` or `CHEF_CONTEXT=<name>`.
 - **Machine-to-machine OAuth 2.1 + DPoP environment variables**:
   ```bash
   export CHEF_CONTROL_ENDPOINT=https://orchestra.example.internal
@@ -119,11 +124,20 @@ Choose one authentication method:
   ```
 - **External credential helper or static bearer fallback**: set `CHEF_AUTH_CREDENTIAL_HELPER` (explicit absolute path to a JSON credential helper) or `CHEF_AUTH_TOKEN` when `CHEF_AUTH_TOKEN_URL` and `CHEF_AUTH_CREDENTIAL_HELPER` are unset.
 
-### Run Preflight Diagnostics (`--doctor`)
+### Run Preflight Diagnostics (`chef-cli doctor` / `chef-cli mcp --doctor`)
 
-Before connecting an IDE or agent host, verify endpoints, credentials, `/v1/control/whoami`, and Telemetry Plane `/v1/telemetry/overview`:
+Verify the active cluster context, RFC 9728 metadata discovery, stored credentials, `/v1/control/whoami`, and Telemetry Plane `/v1/telemetry/overview` at the top level:
 
 ```bash
+chef-cli doctor
+chef-cli doctor --json
+```
+
+Or run the MCP-specific preflight check before connecting an IDE or agent host:
+
+```bash
+chef-cli mcp --doctor
+# Or with explicit endpoint overrides:
 chef-cli mcp --doctor --endpoint https://orchestra.example.internal
 ```
 
@@ -203,7 +217,9 @@ Omit `--read-only` only when you intentionally authorize mutating control-plane 
 
 | Variable | Applies to | Description |
 | --- | --- | --- |
-| `CHEF_CONTROL_ENDPOINT` | `chef-cli mcp` | Default Control Plane base URL (`--endpoint` wins). |
+| `CHEF_CONFIG_FILE` | `chef-cli` | Optional path to `contexts.json` (defaults to `<UserConfigDir>/chef-cli/contexts.json`). |
+| `CHEF_CONTEXT` | `chef-cli` | Per-command named context override without mutating `current_context` on disk. |
+| `CHEF_CONTROL_ENDPOINT` | `chef-cli mcp` | Default Control Plane base URL (`--endpoint` wins; overrides active context). |
 | `CHEF_TELEMETRY_ENDPOINT` | `chef-cli mcp` | Default Telemetry Plane base URL (`--telemetry-endpoint` wins; falls back to control endpoint). |
 | `CHEF_AUTH_TOKEN_URL` | `chef-cli mcp` | Optional OAuth `POST /oauth/token` endpoint (`private_key_jwt` or `client_credentials`). |
 | `CHEF_AUTH_CLIENT_ID` | `chef-cli mcp` | OAuth client ID for `CHEF_AUTH_TOKEN_URL` M2M authentication. |
