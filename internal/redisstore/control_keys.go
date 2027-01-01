@@ -376,6 +376,18 @@ func SystemPoolIndexBackfillCompleteKey() string {
 	return "{tenant:ctl-system}:idx-pool-backfill-complete"
 }
 
+// SystemDrainingIndexKey returns the same-slot sorted set
+// "{tenant:ctl-system}:idx:draining" mapping draining system IDs to drain_deadline_ms.
+func SystemDrainingIndexKey() string {
+	return "{tenant:ctl-system}:idx:draining"
+}
+
+// SystemDrainingIndexBackfillCompleteKey returns the same-slot durable completion
+// marker for the one-time draining system index startup backfill.
+func SystemDrainingIndexBackfillCompleteKey() string {
+	return "{tenant:ctl-system}:idx-draining-backfill-complete"
+}
+
 // RulePoolIndexKey returns the same-slot per-pool sorted set
 // "{tenant:ctl-rule}:idx:pool:<poolID>" tracking rule IDs in poolID.
 func RulePoolIndexKey(poolID string) (string, error) {

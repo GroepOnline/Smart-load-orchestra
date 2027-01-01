@@ -10,6 +10,7 @@
 -- KEYS[4] = {pool:<pid>}:sys:<sid>  hash: err_streak
 -- KEYS[5] = {pool:<pid>}:budget_actions zset: attempt_id -> due_ms for budget accounting
 -- KEYS[6] = {pool:<pid>}:cancel_actions zset: attempt_id -> cancellation propagation due_ms
+-- KEYS[7] = {pool:<pid>}:sys:<sid>:leases zset: attempt_id -> lease_exp_ms
 -- ARGV[1] = now_ms
 -- ARGV[2] = fence          fence token presented by the lease holder
 -- ARGV[3] = sys_id         expected holder system
@@ -26,7 +27,7 @@
 -- ARGV[13] = outputs_json optional canonical JSON object string ('' means none)
 -- Returns the outcome string or redis.error_reply.
 
-if #KEYS ~= 6 or (#ARGV ~= 12 and #ARGV ~= 13) then
+if #KEYS ~= 7 or (#ARGV ~= 12 and #ARGV ~= 13) then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 local now_ms = tonumber(ARGV[1])
@@ -69,7 +70,8 @@ local base = strip_suffix(KEYS[1], ':ctr')
 if not base or not base:match('^%{[^{}]+%}$') or not sys_id or sys_id == '' or not aid or aid == ''
   or KEYS[2] ~= base .. ':att:' .. aid or KEYS[3] ~= base .. ':leases'
   or KEYS[4] ~= base .. ':sys:' .. sys_id or KEYS[5] ~= base .. ':budget_actions'
-  or KEYS[6] ~= base .. ':cancel_actions' then
+  or KEYS[6] ~= base .. ':cancel_actions'
+  or KEYS[7] ~= base .. ':sys:' .. sys_id .. ':leases' then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
@@ -163,6 +165,7 @@ end
 redis.call('HINCRBY', KEYS[2], 'revision', 1)
 redis.call('HDEL', KEYS[2], 'lease_exp')
 redis.call('ZREM', KEYS[3], aid)
+redis.call('ZREM', KEYS[7], aid)
 queue_settlement()
 if redis.call('HGET', KEYS[2], 'capacity_reserved') == '1' then
   local reserved_slots = tonumber(redis.call('HGET', KEYS[1], 'reserved:' .. sys_id)) or 0

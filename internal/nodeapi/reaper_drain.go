@@ -8,61 +8,61 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	reaperdrainindex "github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi/reaper_drain_index"
 )
 
+// reapDrainingSystemLeases reconciles leases held by systems whose drain deadline elapsed.
 func (s *drainReconciliationService) reapDrainingSystemLeases(ctx context.Context) (int64, error) {
-	var (
-		total   int64
-		passErr error
-	)
 	now := s.svc.deps.Clock.Now().UTC()
-	cursor := ""
-	for {
+	if idx, ok := s.svc.deps.Entities.(reaperdrainindex.IndexReader); ok {
+		ready, err := idx.SystemDrainingIndexBackfillCompleted(ctx)
+		if err != nil {
+			return 0, fmt.Errorf("nodeapi: check draining system index backfill: %w", err)
+		}
+		if ready {
+			return reaperdrainindex.Run(ctx, now, s.svc.cfg.ChannelPageLimit, idx, nil, s.reapOneDrainingSystem)
+		}
+	}
+	return s.reapDrainingSystemLeasesScan(ctx, now)
+}
+
+func (s *drainReconciliationService) reapDrainingSystemLeasesScan(ctx context.Context, now time.Time) (int64, error) {
+	var total int64
+	var passErr error
+	for cursor := ""; ; {
 		items, next, err := s.svc.deps.Entities.Scan(ctx, domain.KindSystem, cursor, s.svc.cfg.ChannelPageLimit)
 		if err != nil {
-			passErr = errors.Join(passErr, fmt.Errorf("nodeapi: scan systems for drain reaper: %w", err))
-			break
+			return total, errors.Join(passErr, fmt.Errorf("nodeapi: scan systems for drain reaper: %w", err))
 		}
-		pageTotal, pageErr := s.reapDrainingSystemPage(ctx, items, now)
-		total += pageTotal
-		passErr = errors.Join(passErr, pageErr)
+		for _, raw := range items {
+			var sys domain.System
+			if err := json.Unmarshal(raw, &sys); err != nil {
+				passErr = errors.Join(passErr, fmt.Errorf("nodeapi: decode system for drain reaper: %w", err))
+				continue
+			}
+			if sys.Status == domain.SystemDraining && sys.DrainDeadlineAt != nil && !now.Before(*sys.DrainDeadlineAt) && sys.PoolID != "" && sys.ID != "" {
+				reaped, err := s.reapOneDrainingSystem(ctx, sys)
+				total, passErr = total+reaped, errors.Join(passErr, err)
+			}
+		}
 		if next == "" {
-			break
+			return total, passErr
 		}
 		cursor = next
 	}
-	return total, passErr
 }
 
-func (s *drainReconciliationService) reapDrainingSystemPage(ctx context.Context, items []json.RawMessage, now time.Time) (int64, error) {
-	var (
-		total   int64
-		pageErr error
-	)
-	for _, raw := range items {
-		var sys domain.System
-		if err := json.Unmarshal(raw, &sys); err != nil {
-			pageErr = errors.Join(pageErr, fmt.Errorf("nodeapi: decode system for drain reaper: %w", err))
-			continue
-		}
-		if sys.Status != domain.SystemDraining || sys.DrainDeadlineAt == nil || now.Before(*sys.DrainDeadlineAt) || sys.PoolID == "" || sys.ID == "" {
-			continue
-		}
-		reaped, err := s.svc.deps.Store.ReapDrainingSystemLeases(ctx, sys.PoolID, sys.ID, s.svc.cfg.ReaperBatchSize, s.svc.cfg.WritePin)
-		if err != nil {
-			pageErr = errors.Join(pageErr, fmt.Errorf("nodeapi: reap draining system %q in pool %q: %w", sys.ID, sys.PoolID, err))
-			continue
-		}
-		if len(reaped) == 0 {
-			continue
-		}
-		total += int64(len(reaped))
-		if err := s.reconcileDrainReapedAttempts(ctx, sys.PoolID, reaped); err != nil {
-			pageErr = errors.Join(pageErr, err)
-		}
-		s.svc.wakePoolCapacity(ctx, sys.PoolID)
+func (s *drainReconciliationService) reapOneDrainingSystem(ctx context.Context, sys domain.System) (int64, error) {
+	reaped, err := s.svc.deps.Store.ReapDrainingSystemLeases(ctx, sys.PoolID, sys.ID, s.svc.cfg.ReaperBatchSize, s.svc.cfg.WritePin)
+	if err != nil {
+		return 0, fmt.Errorf("nodeapi: reap draining system %q in pool %q: %w", sys.ID, sys.PoolID, err)
 	}
-	return total, pageErr
+	if len(reaped) == 0 {
+		return 0, nil
+	}
+	sysErr := s.reconcileDrainReapedAttempts(ctx, sys.PoolID, reaped)
+	s.svc.wakePoolCapacity(ctx, sys.PoolID)
+	return int64(len(reaped)), sysErr
 }
 
 func (s *drainReconciliationService) reconcileDrainReapedAttempts(ctx context.Context, poolID string, reaped []string) error {

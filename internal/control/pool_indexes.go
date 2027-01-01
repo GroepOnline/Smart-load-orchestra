@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
@@ -13,21 +14,32 @@ import (
 
 const poolIndexBatchLimit = 256
 
+type drainingSystemIndexer interface {
+	SyncSystemDrainingIndex(ctx context.Context, id string, status domain.SystemStatus, drainDeadlineAt *time.Time) error
+}
+
 // Post-commit pool projections are kept as named methods so the inline
 // recovery path and maintenance journal replay apply the exact same side effect.
-func (s *indexService) syncSystemProjection(ctx context.Context, prevPoolID string, sys domain.System) error {
-	if err := translateError(s.svc.deps.Aux.SyncPoolSystem(ctx, sys, sys.Revision)); err != nil {
+func (s *indexService) syncSystemProjectionCore(ctx context.Context, prevPoolID, nextPoolID string, sys domain.System, rev int64) error {
+	if err := translateError(s.svc.deps.Aux.SyncPoolSystem(ctx, sys, rev)); err != nil {
 		return err
 	}
-	return translateError(s.svc.deps.Aux.SyncSystemPoolIndex(ctx, sys.ID, prevPoolID, sys.PoolID))
+	if err := translateError(s.svc.deps.Aux.SyncSystemPoolIndex(ctx, sys.ID, prevPoolID, nextPoolID)); err != nil {
+		return err
+	}
+	if idx, ok := s.svc.deps.Aux.(drainingSystemIndexer); ok {
+		return translateError(idx.SyncSystemDrainingIndex(ctx, sys.ID, sys.Status, sys.DrainDeadlineAt))
+	}
+	return nil
+}
+
+func (s *indexService) syncSystemProjection(ctx context.Context, prevPoolID string, sys domain.System) error {
+	return s.syncSystemProjectionCore(ctx, prevPoolID, sys.PoolID, sys, sys.Revision)
 }
 
 func (s *indexService) syncDeletedSystemProjection(ctx context.Context, sys domain.System) error {
 	sys.Status = domain.SystemDecommissioned
-	if err := translateError(s.svc.deps.Aux.SyncPoolSystem(ctx, sys, sys.Revision)); err != nil {
-		return err
-	}
-	return translateError(s.svc.deps.Aux.SyncSystemPoolIndex(ctx, sys.ID, sys.PoolID, ""))
+	return s.syncSystemProjectionCore(ctx, sys.PoolID, "", sys, sys.Revision)
 }
 
 func (s *indexService) recordRuleVersionProjection(ctx context.Context, r domain.Rule) error {
@@ -76,13 +88,10 @@ func (s *indexService) replayRuleDeleteJournal(ctx context.Context, journal enti
 }
 
 func bundleExistingPoolID(existing json.RawMessage) string {
-	if len(existing) == 0 {
-		return ""
-	}
 	var rec struct {
 		PoolID string `json:"pool_id"`
 	}
-	if json.Unmarshal(existing, &rec) != nil {
+	if len(existing) == 0 || json.Unmarshal(existing, &rec) != nil {
 		return ""
 	}
 	return rec.PoolID
@@ -90,11 +99,8 @@ func bundleExistingPoolID(existing json.RawMessage) string {
 
 func (s *indexService) syncBundleItemProjections(ctx context.Context, it validatedBundleItem, prevPoolID, prevTenantID string, entityRev int64) error {
 	if it.poolSys != nil {
-		if err := s.svc.deps.Aux.SyncPoolSystem(ctx, *it.poolSys, entityRev); err != nil {
-			return translateError(err)
-		}
-		if err := s.svc.deps.Aux.SyncSystemPoolIndex(ctx, it.poolSys.ID, prevPoolID, it.poolSys.PoolID); err != nil {
-			return translateError(err)
+		if err := s.syncSystemProjectionCore(ctx, prevPoolID, it.poolSys.PoolID, *it.poolSys, entityRev); err != nil {
+			return err
 		}
 	}
 	if it.rule != nil {
@@ -119,8 +125,7 @@ func (s *indexService) collectPoolSystemsWithPrune(ctx context.Context, poolID s
 	batchSize := max(s.svc.cfg.MaxPageLimit, poolIndexBatchLimit)
 	var out []ilb.SystemInput
 	var staleIDs []string
-	cursor := ""
-	seenCursors := map[string]bool{"": true}
+	cursor, seenCursors := "", map[string]bool{"": true}
 	for {
 		ids, nextCursor, err := s.svc.deps.Aux.ListSystemPoolIDs(ctx, poolID, cursor, batchSize)
 		if err != nil {
@@ -130,20 +135,17 @@ func (s *indexService) collectPoolSystemsWithPrune(ctx context.Context, poolID s
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, batchSystems...)
-		staleIDs = append(staleIDs, batchStale...)
+		out, staleIDs = append(out, batchSystems...), append(staleIDs, batchStale...)
 		if nextCursor == "" {
 			break
 		}
 		if seenCursors[nextCursor] {
 			return nil, conflict(ErrCodeStateConflict, "system pool index cursor did not make progress", nil)
 		}
-		seenCursors[nextCursor] = true
-		cursor = nextCursor
+		seenCursors[nextCursor], cursor = true, nextCursor
 	}
 	if pruneStale && len(staleIDs) > 0 {
-		// Best-effort lazy pruning: stale members are already excluded from the
-		// schedule input, so a transient prune failure must not fail dispatch.
+		// Best-effort lazy pruning: stale members are already excluded from schedule input.
 		_ = s.svc.deps.Aux.PruneSystemPoolIDs(ctx, poolID, staleIDs...)
 	}
 	return out, nil
@@ -227,8 +229,7 @@ func (s *indexService) matchRuleForPoolWithPrune(ctx context.Context, poolID str
 		staleIDs = append(staleIDs, fallbackStale...)
 	}
 	if pruneStale && len(staleIDs) > 0 {
-		// Best-effort lazy pruning: stale members are already skipped, so a
-		// transient prune failure must not fail rule matching.
+		// Best-effort lazy pruning: stale members are already skipped.
 		_ = s.svc.deps.Aux.PruneRulePoolIDs(ctx, poolID, staleIDs...)
 	}
 	if !found {
@@ -269,11 +270,10 @@ func partitionPoolRuleCandidates(orderRuleIDs, poolRuleIDs []string) (ordered, f
 		if _, inPool := poolSet[rid]; !inPool {
 			continue
 		}
-		if _, dup := seenOrdered[rid]; dup {
-			continue
+		if _, dup := seenOrdered[rid]; !dup {
+			ordered = append(ordered, rid)
+			seenOrdered[rid] = struct{}{}
 		}
-		ordered = append(ordered, rid)
-		seenOrdered[rid] = struct{}{}
 	}
 	for _, id := range poolRuleIDs {
 		if _, inOrdered := seenOrdered[id]; !inOrdered {

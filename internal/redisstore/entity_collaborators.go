@@ -1,5 +1,7 @@
 package redisstore
 
+import "sync/atomic"
+
 type approvalIndexStore struct{ store *EntityStore }
 type attemptIndexStore struct{ store *EntityStore }
 type decisionTraceIndexStore struct{ store *EntityStore }
@@ -11,7 +13,10 @@ type jobAdmissionStore struct{ store *EntityStore }
 type controlAuxStore struct{ store *EntityStore }
 type journalProjectionStore struct{ store *EntityStore }
 type poolScheduleIndexStore struct{ store *EntityStore }
-type poolBacklogStore struct{ store *EntityStore }
+type poolBacklogStore struct {
+	store                 *EntityStore
+	drainingBackfillReady atomic.Bool
+}
 type tenantQuotaIndexStore struct{ store *EntityStore }
 
 func (s *EntityStore) initCollaborators() {

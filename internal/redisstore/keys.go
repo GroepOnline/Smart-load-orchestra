@@ -63,6 +63,27 @@ func PoolSystemOffersKey(poolID, sysID string) (string, error) {
 	return sysKey + ":offers", nil
 }
 
+// PoolSystemLeasesKey is the {pool:<pid>}:sys:<sid>:leases zset indexing
+// active leases held by a single system (attempt_id -> lease expiry).
+func PoolSystemLeasesKey(poolID, sysID string) (string, error) {
+	sysKey, err := PoolSystemKey(poolID, sysID)
+	if err != nil {
+		return "", err
+	}
+	return sysKey + ":leases", nil
+}
+
+// PoolSystemLeasesBackfillCompleteKey returns the same-slot durable completion
+// marker "{pool:<pid>}:idx:sys-leases-backfill-complete" for one-time per-system
+// lease index backfill.
+func PoolSystemLeasesBackfillCompleteKey(poolID string) (string, error) {
+	base, err := PoolBase(poolID)
+	if err != nil {
+		return "", err
+	}
+	return base + ":idx:sys-leases-backfill-complete", nil
+}
+
 // PoolSystemBurstStartsKey is the {pool:<pid>}:sys:<sid>:burst_starts zset
 // indexing recent http-burst attempt assignments (attempt_id -> assigned_ms).
 func PoolSystemBurstStartsKey(poolID, sysID string) (string, error) {

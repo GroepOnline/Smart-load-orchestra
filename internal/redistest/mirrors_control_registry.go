@@ -108,6 +108,7 @@ var controlScriptImpls = map[string]scriptImpl{
 	"pool_backlog_enqueue":                             mirrorPoolBacklogEnqueue,
 	"pool_backlog_remove":                              mirrorPoolBacklogRemove,
 	"pool_backlog_preempt":                             mirrorPoolBacklogPreempt,
+	"control_system_draining_index_prune":              mirrorControlSystemDrainingIndexPrune,
 }
 
 type jobConcurrencyPendingEntry struct {

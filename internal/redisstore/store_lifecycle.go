@@ -3,8 +3,10 @@ package redisstore
 import (
 	"context"
 	"fmt"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"strconv"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore/drainindex"
 )
 
 // CancelOfferedAttempt atomically cancels a never-claimed offer owned by the
@@ -36,10 +38,14 @@ func (s *Store) CancelOfferedAttempt(ctx context.Context, poolID, sysID, attempt
 	if err != nil {
 		return "", err
 	}
+	sysLeases, err := PoolSystemLeasesKey(poolID, sysID)
+	if err != nil {
+		return "", err
+	}
 	if err := checkID("job", jobID); err != nil {
 		return "", err
 	}
-	reply, err := s.pin.Run(ctx, CancelOfferedAttempt, []string{ctr, att, leases, actions, cancelActions, offers}, []any{s.nowMs(), attemptID, jobID, sysID}, pin)
+	reply, err := s.pin.Run(ctx, CancelOfferedAttempt, []string{ctr, att, leases, actions, cancelActions, offers, sysLeases}, []any{s.nowMs(), attemptID, jobID, sysID}, pin)
 	if err != nil {
 		return "", translate(err)
 	}
@@ -152,6 +158,10 @@ func (s *Store) completeAttempt(ctx context.Context, poolID, sysID, attemptID st
 	if err != nil {
 		return err
 	}
+	sysLeases, err := PoolSystemLeasesKey(poolID, sysID)
+	if err != nil {
+		return err
+	}
 	legacyBudget, measuredDuration, logCompleteRaw := "", "", ""
 	if legacyBudgetID != nil {
 		legacyBudget = *legacyBudgetID
@@ -163,7 +173,7 @@ func (s *Store) completeAttempt(ctx context.Context, poolID, sysID, attemptID st
 		logCompleteRaw = strconv.FormatBool(*logComplete)
 	}
 	_, err = s.pin.Run(ctx, CompleteAttempt,
-		[]string{ctr, att, leases, sys, actions, cancelActions},
+		[]string{ctr, att, leases, sys, actions, cancelActions, sysLeases},
 		[]any{s.nowMs(), fence, sysID, attemptID, string(outcome), reason, measuredUsage, string(outcomeClass), legacyBudget, executorDigest, measuredDuration, logCompleteRaw, outputsJSON},
 		pin)
 	return translate(err)
@@ -205,6 +215,7 @@ func (s *Store) ReapExpiredLeases(ctx context.Context, poolID string, batch int,
 	args := make([]any, 0, len(expired)+1)
 	args = append(args, now)
 	var unaddressable []any
+	var attKeys []string
 	for _, aid := range expired {
 		// poolID is already validated, so only the member's id can fail here.
 		att, err := PoolAttemptKey(poolID, aid)
@@ -213,8 +224,14 @@ func (s *Store) ReapExpiredLeases(ctx context.Context, poolID string, batch int,
 			continue
 		}
 		keys = append(keys, att)
+		attKeys = append(attKeys, att)
 		args = append(args, aid)
 	}
+	sysLeaseKeys, err := s.resolveExpiredAttemptSystemLeaseKeys(ctx, poolID, leases, attKeys)
+	if err != nil {
+		return nil, err
+	}
+	keys = append(keys, sysLeaseKeys...)
 	args = append(args, unaddressable...)
 	reply, err := s.pin.Run(ctx, ReapExpiredLeases, keys, args, pin)
 	if err != nil {
@@ -331,4 +348,19 @@ func poolKeys(poolID, sysID, attemptID string) (ctr, sys, att, leases string, er
 		return "", "", "", "", err
 	}
 	return ctr, sys, att, leases, nil
+}
+
+func (s *Store) resolveExpiredAttemptSystemLeaseKeys(ctx context.Context, poolID, leasesKey string, attKeys []string) ([]string, error) {
+	if len(attKeys) == 0 {
+		return nil, nil
+	}
+	slots, ok := s.pin.(SlotClientProvider)
+	if !ok || slots == nil {
+		return nil, nil
+	}
+	c, err := slots.Cmdable(ctx, leasesKey)
+	if err != nil {
+		return nil, err
+	}
+	return drainindex.ResolveExpiredAttemptSystemLeaseKeys(ctx, c, poolID, attKeys, PoolSystemLeasesKey)
 }

@@ -7,12 +7,15 @@ import (
 )
 
 func mirrorReapLeases(f *Server, keys, args []string) (any, *ReplyError) {
-	n := len(keys) - 3
-	if n < 0 {
+	if len(keys) < 3 || len(args) < 1 {
 		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	base, ok := poolShapeBase(keys[1], ":leases")
-	if !ok || len(args) < n+1 || keys[0] != base+":ctr" || keys[2] != base+":budget_actions" {
+	if !ok || keys[0] != base+":ctr" || keys[2] != base+":budget_actions" {
+		return nil, ErrReply("ERR_BAD_INPUT")
+	}
+	n, sysLeaseKeys, rerr := parseReapLeaseKeys(base, keys)
+	if rerr != nil || len(args) < n+1 {
 		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	now, aids, unaddressable := atoi(args[0]), args[1:n+1], args[n+1:]
@@ -21,7 +24,7 @@ func mirrorReapLeases(f *Server, keys, args []string) (any, *ReplyError) {
 	}
 	reaped := []any{}
 	for i, aid := range aids {
-		if reapOneLease(f, keys, keys[i+3], aid, now) {
+		if reapOneLease(f, keys, keys[i+3], aid, now, sysLeaseKeys) {
 			reaped = append(reaped, aid)
 		}
 	}
@@ -31,6 +34,29 @@ func mirrorReapLeases(f *Server, keys, args []string) (any, *ReplyError) {
 		}
 	}
 	return reaped, nil
+}
+
+func parseReapLeaseKeys(base string, keys []string) (int, map[string]string, *ReplyError) {
+	attPrefix, sysPrefix := base+":att:", base+":sys:"
+	n, inSysSection := 0, false
+	sysLeaseKeys := make(map[string]string)
+	for _, key := range keys[3:] {
+		if !inSysSection && strings.HasPrefix(key, attPrefix) {
+			n++
+			continue
+		}
+		inSysSection = true
+		withoutSuffix, hasSuffix := strings.CutSuffix(key, ":leases")
+		if !hasSuffix || !strings.HasPrefix(withoutSuffix, sysPrefix) {
+			return 0, nil, ErrReply("ERR_BAD_INPUT")
+		}
+		sid := strings.TrimPrefix(withoutSuffix, sysPrefix)
+		if !validID(sid) {
+			return 0, nil, ErrReply("ERR_BAD_INPUT")
+		}
+		sysLeaseKeys[sid] = key
+	}
+	return n, sysLeaseKeys, nil
 }
 
 func validateReapLeaseIDs(base string, keys, aids, unaddressable []string) *ReplyError {
@@ -45,13 +71,14 @@ func validateReapLeaseIDs(base string, keys, aids, unaddressable []string) *Repl
 	return nil
 }
 
-func reapOneLease(f *Server, keys []string, attKey, aid string, now int64) bool {
+func reapOneLease(f *Server, keys []string, attKey, aid string, now int64, sysLeaseKeys map[string]string) bool {
 	exp, ok := f.ZSets[keys[1]][aid]
 	if !ok || exp > now {
 		return false
 	}
 	att := f.Hash(attKey)
 	oldState := att["state"]
+	holder := att["sys"]
 	reaped := false
 	switch oldState {
 	case "offered":
@@ -68,6 +95,9 @@ func reapOneLease(f *Server, keys []string, attKey, aid string, now int64) bool 
 		f.ZSet(keys[2])[aid] = now
 	}
 	delete(f.ZSet(keys[1]), aid)
+	if sysLeaseKey, ok := sysLeaseKeys[holder]; ok {
+		delete(f.ZSet(sysLeaseKey), aid)
+	}
 	return reaped
 }
 
@@ -175,7 +205,7 @@ func markCancellationFlags(att map[string]string, mode string) bool {
 }
 
 func mirrorCancelOfferedAttempt(f *Server, keys, args []string) (any, *ReplyError) {
-	if len(keys) != 6 || len(args) != 4 {
+	if len(keys) != 7 || len(args) != 4 {
 		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	now, aid, jobID, sysID := atoi(args[0]), args[1], args[2], args[3]
@@ -205,7 +235,8 @@ func validCancelOfferedKeys(keys []string, aid, jobID, sysID string) bool {
 	return ok && aid != "" && jobID != "" && sysID != "" &&
 		keys[1] == base+":att:"+aid && keys[2] == base+":leases" &&
 		keys[3] == base+":budget_actions" && keys[4] == base+":cancel_actions" &&
-		keys[5] == base+":sys:"+sysID+":offers"
+		keys[5] == base+":sys:"+sysID+":offers" &&
+		keys[6] == base+":sys:"+sysID+":leases"
 }
 
 func commitCancelOfferedAttempt(f *Server, keys []string, att map[string]string, now int64, aid string) {
@@ -231,6 +262,7 @@ func commitCancelOfferedAttempt(f *Server, keys []string, att map[string]string,
 	f.ZSet(keys[3])[aid] = now
 	delete(f.ZSet(keys[4]), aid)
 	delete(f.ZSets[keys[5]], aid)
+	delete(f.ZSets[keys[6]], aid)
 }
 
 func mirrorAckLifecycleAction(f *Server, keys, args []string) (any, *ReplyError) {

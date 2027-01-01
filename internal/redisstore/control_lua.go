@@ -5,6 +5,9 @@ import (
 	"fmt"
 )
 
+//go:embed lua/control_system_draining_index_prune.lua
+var controlSystemDrainingIndexPruneLua string
+
 //go:embed lua/control_entity_create.lua
 var controlEntityCreateLua string
 
@@ -366,6 +369,7 @@ var (
 	ControlEventArrivalBackfillEntry = newScript("control_event_arrival_backfill_entry", composeLua(controlEventArrivalBackfillEntryLua, luaLibStripSuffix))
 	// ControlEventArrivalBackfillComplete atomically publishes the event arrival-sequence backfill completion marker.
 	ControlEventArrivalBackfillComplete = newScript("control_event_arrival_backfill_complete", controlEventArrivalBackfillCompleteLua)
+	ControlSystemDrainingIndexPrune     = newScript("control_system_draining_index_prune", controlSystemDrainingIndexPruneLua)
 )
 
 // ControlScripts lists every Control Plane embedded Lua script in a stable order.
@@ -471,6 +475,7 @@ var ControlScripts = []*Script{
 	ControlEventTriggerIndexBackfillEntry,
 	ControlEventTriggerIndexBackfillComplete,
 	ControlEventTriggerDLQ,
+	ControlSystemDrainingIndexPrune,
 }
 
 var controlScriptBySHA = func() map[string]*Script {

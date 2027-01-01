@@ -446,7 +446,7 @@ func TestReapDeclaresAttemptKeys(t *testing.T) {
 	leases, _ := PoolLeasesKey("p1")
 	att1, _ := PoolAttemptKey("p1", "a1")
 	att2, _ := PoolAttemptKey("p1", "a2")
-	want := []string{ReapExpiredLeases.SHA, "5", ctr, leases, strings.TrimSuffix(ctr, ":ctr") + ":budget_actions", att1, att2,
+	want := []string{ReapExpiredLeases.SHA, "6", ctr, leases, strings.TrimSuffix(ctr, ":ctr") + ":budget_actions", att1, att2, strings.TrimSuffix(ctr, ":ctr") + ":sys:s1:leases",
 		itoa(env.clock.Now().UnixMilli()), "a1", "a2"}
 	env.fake.Mu.Lock()
 	defer env.fake.Mu.Unlock()
