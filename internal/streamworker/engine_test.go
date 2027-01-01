@@ -375,6 +375,7 @@ func TestEngineErrorPathsAndReclaimCursorAdvanceOnError(t *testing.T) {
 	}
 
 	// Empty ReclaimShard advances cursor to next.
+	store.pending["{ev:0}:stream"] = nil
 	store.claimNext = "0-0"
 	if n, err := e.ReclaimShard(ctx, 0); err != nil || n != 0 {
 		t.Fatalf("empty ReclaimShard = %d, %v; want 0, nil", n, err)
@@ -506,7 +507,93 @@ func TestBoundedBatchingAndReclaimCursorProgression(t *testing.T) {
 	if strings.Join(claimedIDs, ",") != "1-9,1-10,1-11" {
 		t.Fatalf("claimedIDs = %v, want [1-9 1-10 1-11]", claimedIDs)
 	}
-	if len(store.pending["{ev:0}:stream"]) != 9 {
-		t.Fatalf("remaining pending len = %d, want 9 skipped entries", len(store.pending["{ev:0}:stream"]))
+	if len(store.pending["{ev:0}:stream"]) != 12 {
+		t.Fatalf("pending len after unacked reclaim = %d, want 12 entries still pending until XACK", len(store.pending["{ev:0}:stream"]))
+	}
+}
+
+func TestReclaimKeepsPendingEntriesUntilAck(t *testing.T) {
+	ctx := context.Background()
+	store := newFakeStore()
+	const streamKey = "{ev:0}:stream"
+	store.pending[streamKey] = []redis.XMessage{
+		{ID: "1-0"},
+		{ID: "1-1"},
+		{ID: "1-2"},
+	}
+	store.pendingOwners[streamKey] = map[string]string{
+		"1-0": "worker-a",
+		"1-1": "worker-a",
+		"1-2": "worker-a",
+	}
+
+	cfg := validConfig()
+	cfg.ConsumerName = "worker-b"
+	cfg.StreamClaimBatchSize = 2
+
+	ackReclaimed := false
+	e, err := NewEngine(cfg, Options{
+		Component: "control",
+		Slots:     store,
+		Outbox:    store,
+		Logger:    discardLogger(),
+		ProcessBatch: func(_ context.Context, drainCtx context.Context, c redis.Cmdable, _ int, stream string, msgs []redis.XMessage, _ bool) (int, bool, error) {
+			if ackReclaimed {
+				ids := make([]string, len(msgs))
+				for i, m := range msgs {
+					ids[i] = m.ID
+				}
+				if err := c.XAck(drainCtx, stream, cfg.StreamGroup, ids...).Err(); err != nil {
+					return 0, false, err
+				}
+			}
+			return len(msgs), false, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.EnsureGroups(ctx); err != nil {
+		t.Fatalf("EnsureGroups: %v", err)
+	}
+
+	// Reclaim without XACK: pending count stays 3 and ownership moves to worker-b.
+	if n, err := e.ReclaimShard(ctx, 0); err != nil || n != 2 {
+		t.Fatalf("ReclaimShard (no ack) = %d, %v; want 2, nil", n, err)
+	}
+	lags, err := e.StreamLag(ctx)
+	if err != nil {
+		t.Fatalf("StreamLag after unacked reclaim: %v", err)
+	}
+	if lags[0] != 3 {
+		t.Fatalf("lags[0] after unacked reclaim = %d, want 3", lags[0])
+	}
+	if store.pendingOwners[streamKey]["1-0"] != "worker-b" || store.pendingOwners[streamKey]["1-1"] != "worker-b" || store.pendingOwners[streamKey]["1-2"] != "worker-a" {
+		t.Fatalf("unexpected pendingOwners after reclaim: %+v", store.pendingOwners[streamKey])
+	}
+
+	// Reclaim with XACK removes only the acked entry from pending.
+	ackReclaimed = true
+	if n, err := e.ReclaimShard(ctx, 0); err != nil || n != 1 {
+		t.Fatalf("ReclaimShard (with ack) = %d, %v; want 1, nil", n, err)
+	}
+	lags, err = e.StreamLag(ctx)
+	if err != nil {
+		t.Fatalf("StreamLag after partial ack: %v", err)
+	}
+	if lags[0] != 2 {
+		t.Fatalf("lags[0] after partial ack = %d, want 2", lags[0])
+	}
+
+	// Acking the remaining reclaimed entries drains pending to 0.
+	if n, err := e.ReclaimShard(ctx, 0); err != nil || n != 2 {
+		t.Fatalf("ReclaimShard (drain ack) = %d, %v; want 2, nil", n, err)
+	}
+	lags, err = e.StreamLag(ctx)
+	if err != nil {
+		t.Fatalf("StreamLag after full ack: %v", err)
+	}
+	if lags[0] != 0 {
+		t.Fatalf("lags[0] after full ack = %d, want 0", lags[0])
 	}
 }

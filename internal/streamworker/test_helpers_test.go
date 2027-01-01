@@ -41,6 +41,7 @@ type fakeStore struct {
 	groups        map[string]map[string]string
 	streams       map[string][]redis.XMessage
 	pending       map[string][]redis.XMessage
+	pendingOwners map[string]map[string]string
 	outboxPending map[int64][]domain.Event
 	createErrs    []error
 	readErrs      []error
@@ -62,6 +63,7 @@ func newFakeStore() *fakeStore {
 		groups:        make(map[string]map[string]string),
 		streams:       make(map[string][]redis.XMessage),
 		pending:       make(map[string][]redis.XMessage),
+		pendingOwners: make(map[string]map[string]string),
 		outboxPending: make(map[int64][]domain.Event),
 	}
 }
@@ -171,6 +173,12 @@ func (c *fakeCmdable) XReadGroup(_ context.Context, a *redis.XReadGroupArgs) *re
 		c.store.streams[stream] = nil
 	}
 	c.store.pending[stream] = append(c.store.pending[stream], batch...)
+	if c.store.pendingOwners[stream] == nil {
+		c.store.pendingOwners[stream] = make(map[string]string)
+	}
+	for _, msg := range batch {
+		c.store.pendingOwners[stream][msg.ID] = a.Consumer
+	}
 	cmd.SetVal([]redis.XStream{{Stream: stream, Messages: batch}})
 	return cmd
 }
@@ -190,27 +198,56 @@ func (c *fakeCmdable) XAutoClaim(_ context.Context, a *redis.XAutoClaimArgs) *re
 		}
 	}
 	msgs := c.store.pending[a.Stream]
-	var claimed, remaining []redis.XMessage
+	var claimed []redis.XMessage
 	next := "0-0"
+	if c.store.pendingOwners[a.Stream] == nil {
+		c.store.pendingOwners[a.Stream] = make(map[string]string)
+	}
 	for _, msg := range msgs {
 		if a.Start != "" && compareStreamID(msg.ID, a.Start) < 0 {
-			remaining = append(remaining, msg)
 			continue
 		}
 		if a.Count > 0 && len(claimed) >= int(a.Count) {
 			if next == "0-0" {
 				next = msg.ID
 			}
-			remaining = append(remaining, msg)
-			continue
+			break
 		}
 		claimed = append(claimed, msg)
+		c.store.pendingOwners[a.Stream][msg.ID] = a.Consumer
 	}
-	c.store.pending[a.Stream] = remaining
 	if c.store.claimNext != "" {
 		next = c.store.claimNext
 	}
 	cmd.SetVal(claimed, next)
+	return cmd
+}
+
+func (c *fakeCmdable) XAck(_ context.Context, stream, _ string, ids ...string) *redis.IntCmd {
+	cmd := redis.NewIntCmd(context.Background())
+	c.store.mu.Lock()
+	defer c.store.mu.Unlock()
+	if len(ids) == 0 {
+		cmd.SetVal(0)
+		return cmd
+	}
+	ackSet := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		ackSet[id] = struct{}{}
+	}
+	msgs := c.store.pending[stream]
+	remaining := make([]redis.XMessage, 0, len(msgs))
+	var acked int64
+	for _, msg := range msgs {
+		if _, ok := ackSet[msg.ID]; ok {
+			acked++
+			delete(c.store.pendingOwners[stream], msg.ID)
+			continue
+		}
+		remaining = append(remaining, msg)
+	}
+	c.store.pending[stream] = remaining
+	cmd.SetVal(acked)
 	return cmd
 }
 
