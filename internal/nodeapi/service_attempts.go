@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi/cachepresign"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
 	"github.com/redis/go-redis/v9"
@@ -143,14 +144,11 @@ func applyAttemptOptionalEvidence(fields map[string]string, attemptID string, ou
 		out.ExecutorDigest = &v
 	}
 	if v := fields["cache_telemetry"]; v != "" {
-		var ct domain.AttemptCacheTelemetry
-		if err := json.Unmarshal([]byte(v), &ct); err != nil {
-			return fmt.Errorf("nodeapi: attempt %q has invalid cache telemetry: %w", attemptID, err)
+		ct, err := cachepresign.ParseAttemptCacheTelemetry(v, attemptID)
+		if err != nil {
+			return err
 		}
-		if err := ct.Validate(domain.KindAttempt); err != nil {
-			return fmt.Errorf("nodeapi: attempt %q has invalid cache telemetry: %w", attemptID, err)
-		}
-		out.CacheTelemetry = &ct
+		out.CacheTelemetry = ct
 	}
 	if v := fields["outcome_class"]; v != "" {
 		class := domain.OutcomeClass(v)
@@ -268,11 +266,11 @@ func (s *attemptQueryService) resolveAttemptJobPolicy(ctx context.Context, poolI
 	if job.ResourcesOverride != nil {
 		pol.resources = cloneResources(*job.ResourcesOverride)
 	}
-	store, err := s.svc.resolveAttemptCacheStore(ctx, poolID, profile)
+	store, err := cachepresign.ResolveAttemptCacheStore(ctx, s.svc.deps.Entities, poolID, profile)
 	if err != nil {
 		return attemptJobPolicy{}, err
 	}
-	pol.cache = attemptCacheConfigFromStore(store)
+	pol.cache = cachepresign.ConfigFromStore(store)
 	if rawPols, _, scanErr := s.svc.deps.Entities.Scan(ctx, domain.KindPlatformPolicy, "", 1); scanErr == nil && len(rawPols) > 0 {
 		var platPol domain.PlatformPolicy
 		if json.Unmarshal(rawPols[0], &platPol) == nil && platPol.RunnerImageMaxAgeDays > 0 {

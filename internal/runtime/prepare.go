@@ -7,7 +7,6 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"log/slog"
 	"math"
-	"os"
 	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
@@ -184,55 +183,6 @@ func validateImpactForLocalExecution(impact domain.JobImpact, deps []domain.JobD
 		return fmt.Errorf("runtime: job impact platform %q does not match runner platform %q", impact.Platform, wantPlatform)
 	}
 	return nil
-}
-
-func appendModCacheRWFlag(existing string) string {
-	tokens := strings.Fields(existing)
-	for _, tok := range tokens {
-		if tok == "-modcacherw" || tok == "--modcacherw" || tok == "-modcacherw=true" || tok == "--modcacherw=true" {
-			return strings.TrimSpace(existing)
-		}
-	}
-	if len(tokens) == 0 {
-		return "-modcacherw"
-	}
-	return strings.TrimSpace(existing) + " -modcacherw"
-}
-
-func executableEnv(workspace string, allow []string) ([]string, error) {
-	home := filepath.Join(workspace, "home")
-	cache := filepath.Join(workspace, "cache")
-	tmp := filepath.Join(workspace, "tmp")
-	artifacts := filepath.Join(workspace, "artifacts")
-	for _, dir := range []string{home, cache, filepath.Join(cache, "go-build"), filepath.Join(cache, "go-mod"), tmp, artifacts} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return nil, err
-		}
-	}
-	env := make([]string, 0, len(allow)+9)
-	var goflags string
-	for _, name := range allow {
-		value, ok := os.LookupEnv(name)
-		if !ok {
-			continue
-		}
-		if name == "GOFLAGS" {
-			goflags = value
-			continue
-		}
-		env = append(env, name+"="+value)
-	}
-	env = append(env,
-		"HOME="+home,
-		"XDG_CACHE_HOME="+cache,
-		"GOCACHE="+filepath.Join(cache, "go-build"),
-		"GOMODCACHE="+filepath.Join(cache, "go-mod"),
-		"GOFLAGS="+appendModCacheRWFlag(goflags),
-		"TMPDIR="+tmp,
-		"CHEF_ARTIFACT_DIR="+artifacts,
-		"GIT_TERMINAL_PROMPT=0",
-	)
-	return env, nil
 }
 
 func impactExecutionTimeout(seconds *int64) (time.Duration, error) {

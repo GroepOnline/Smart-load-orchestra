@@ -4,12 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math"
-	"math/bits"
 	"strconv"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi/cachepresign"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
@@ -278,7 +276,7 @@ func (s *attemptLifecycleService) CompleteAttemptWithTelemetry(ctx context.Conte
 		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
 		return Attempt{}, 0, nil, err
 	}
-	cacheTelemetryJSON, err := encodeOptionalAttemptCacheTelemetry(cacheTelemetry)
+	cacheTelemetryJSON, err := cachepresign.EncodeOptionalCacheTelemetry(cacheTelemetry)
 	if err != nil {
 		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
 		return Attempt{}, 0, nil, err
@@ -334,17 +332,6 @@ func validateCompletionInputs(before Attempt, exitCode int64, outcomeClassRaw, e
 	return outcomeClass, measured, measuredDuration, nil
 }
 
-func encodeOptionalAttemptCacheTelemetry(cacheTelemetry *domain.AttemptCacheTelemetry) (string, error) {
-	if cacheTelemetry == nil {
-		return "", nil
-	}
-	encoded, err := json.Marshal(*cacheTelemetry)
-	if err != nil {
-		return "", err
-	}
-	return string(encoded), nil
-}
-
 func (s *attemptLifecycleService) publishAttemptTerminalLogSignal(ctx context.Context, poolID string, att Attempt) {
 	if s.svc.deps.Push == nil || poolID == "" || att.ID == "" {
 		return
@@ -369,49 +356,8 @@ func (s *attemptLifecycleService) recordAttemptOutcomeLearning(ctx context.Conte
 		return
 	}
 	nowMs := s.svc.deps.Store.NowMs()
-	var latencyMs int64
-	switch {
-	case att.MeasuredDurationMS != nil && *att.MeasuredDurationMS >= 0:
-		latencyMs = *att.MeasuredDurationMS
-	case att.claimedAtMs > 0 && nowMs >= att.claimedAtMs:
-		latencyMs = nowMs - att.claimedAtMs
-	}
-	var usage int64
-	if att.MeasuredUsage != nil && *att.MeasuredUsage > 0 {
-		usage = *att.MeasuredUsage
-	}
-	const microScale int64 = 1_000_000
-	costMicro := min(usage, math.MaxInt64/microScale) * microScale
-	var gammaMicro, peakGammaMicro int64
-	if s.svc.cfg.LearnEWMADecay > 0 && s.svc.cfg.LearnEWMADecay < 1 {
-		gammaMicro = ilb.Quantize(s.svc.cfg.LearnEWMADecay)
-	}
-	if s.svc.cfg.LearnPeakDecay > 0 && s.svc.cfg.LearnPeakDecay < 1 {
-		peakGammaMicro = ilb.Quantize(s.svc.cfg.LearnPeakDecay)
-	}
-	cacheHitRatioMicro, hasCacheOutcome := attemptCacheHitRatioMicro(att.CacheTelemetry, microScale)
-	if err := redisstore.RecordPoolSystemOutcomeWithCache(ctx, s.svc.deps.Slots, poolID, sysID, att.ID, latencyMs, costMicro, att.State == domain.AttemptFailed, cacheHitRatioMicro, hasCacheOutcome, gammaMicro, peakGammaMicro, nowMs); err != nil {
+	learn := cachepresign.BuildOutcomeLearning(att.MeasuredDurationMS, att.claimedAtMs, nowMs, att.MeasuredUsage, s.svc.cfg.LearnEWMADecay, s.svc.cfg.LearnPeakDecay, att.CacheTelemetry)
+	if err := redisstore.RecordPoolSystemOutcomeWithCache(ctx, s.svc.deps.Slots, poolID, sysID, att.ID, learn.LatencyMS, learn.CostMicro, att.State == domain.AttemptFailed, learn.CacheHitRatioMicro, learn.HasCacheOutcome, learn.GammaMicro, learn.PeakGammaMicro, nowMs); err != nil {
 		s.svc.cfg.Logger.WarnContext(ctx, "record system outcome learning failed", "pool_id", poolID, "system_id", sysID, "attempt_id", att.ID, "error", err)
 	}
-}
-
-func attemptCacheHitRatioMicro(ct *domain.AttemptCacheTelemetry, microScale int64) (int64, bool) {
-	if ct == nil || ct.Hits < 0 || ct.Misses < 0 || microScale <= 0 {
-		return 0, false
-	}
-	hits := uint64(ct.Hits)
-	total := hits + uint64(ct.Misses)
-	if total == 0 {
-		return 0, false
-	}
-	hi, lo := bits.Mul64(hits, uint64(microScale))
-	ratio, _ := bits.Div64(hi, lo, total)
-	return min(clampUint64ToInt64(ratio), microScale), true
-}
-
-func clampUint64ToInt64(v uint64) int64 {
-	if v > math.MaxInt64 {
-		return math.MaxInt64
-	}
-	return int64(v)
 }

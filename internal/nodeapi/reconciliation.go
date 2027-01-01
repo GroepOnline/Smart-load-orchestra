@@ -9,6 +9,7 @@ import (
 	"hash/fnv"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi/cachepresign"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
@@ -435,11 +436,7 @@ func (s *reconciliationService) emitAttemptCompleted(ctx context.Context, att At
 		data["executor_digest"] = *att.ExecutorDigest
 	}
 	if att.CacheTelemetry != nil {
-		ct := att.CacheTelemetry
-		data["cache_telemetry"] = map[string]any{
-			"hits": ct.Hits, "misses": ct.Misses, "remote_hits": ct.RemoteHits, "remote_misses": ct.RemoteMisses,
-			"remote_download_bytes": ct.RemoteDownloadBytes, "remote_upload_bytes": ct.RemoteUploadBytes, "remote_latency_ms": ct.RemoteLatencyMS,
-		}
+		data["cache_telemetry"] = cachepresign.CacheTelemetryEventMap(att.CacheTelemetry)
 	}
 	event := domain.Event{
 		ID:            id,

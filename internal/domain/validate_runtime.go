@@ -165,13 +165,11 @@ func (a *Attempt) Validate() error {
 	if !a.HandoffMode.Valid() {
 		return invalid(kind, "handoff_mode", fmt.Sprintf("invalid value %q", a.HandoffMode))
 	}
-	if err := checkNonEmpty(kind, "isolation_class", a.IsolationClass); err != nil {
-		return err
-	}
-	if err := checkPos(kind, "estimated_units", a.EstimatedUnits); err != nil {
-		return err
-	}
-	if err := validateAttemptTerminalEvidence(kind, a); err != nil {
+	if err := firstErr(
+		checkNonEmpty(kind, "isolation_class", a.IsolationClass),
+		checkPos(kind, "estimated_units", a.EstimatedUnits),
+		validateAttemptTerminalEvidence(kind, a),
+	); err != nil {
 		return err
 	}
 	if !a.State.Valid() {
@@ -195,10 +193,10 @@ func validateOptionalMeasuredEvidence(kind EntityKind, field string, value *int6
 
 func validateAttemptTerminalEvidence(kind EntityKind, a *Attempt) error {
 	terminal := terminalAttemptState(a.State)
-	if err := validateOptionalMeasuredEvidence(kind, "measured_usage", a.MeasuredUsage, false, terminal); err != nil {
-		return err
-	}
-	if err := validateOptionalMeasuredEvidence(kind, "measured_duration_ms", a.MeasuredDurationMS, true, terminal); err != nil {
+	if err := firstErr(
+		validateOptionalMeasuredEvidence(kind, "measured_usage", a.MeasuredUsage, false, terminal),
+		validateOptionalMeasuredEvidence(kind, "measured_duration_ms", a.MeasuredDurationMS, true, terminal),
+	); err != nil {
 		return err
 	}
 	if a.LogComplete != nil && !terminal {
@@ -246,16 +244,12 @@ func terminalAttemptState(state AttemptState) bool {
 
 func (t *DecisionTrace) Validate() error {
 	const kind = KindDecisionTrace
-	if err := t.validateKind(kind); err != nil {
-		return err
-	}
-	if err := checkRef(kind, "job_id", t.JobID, KindJob); err != nil {
-		return err
-	}
-	if err := checkOptRef(kind, "from_system_id", t.FromSystemID, KindSystem); err != nil {
-		return err
-	}
-	if err := checkOptRef(kind, "to_system_id", t.ToSystemID, KindSystem); err != nil {
+	if err := firstErr(
+		t.validateKind(kind),
+		checkRef(kind, "job_id", t.JobID, KindJob),
+		checkOptRef(kind, "from_system_id", t.FromSystemID, KindSystem),
+		checkOptRef(kind, "to_system_id", t.ToSystemID, KindSystem),
+	); err != nil {
 		return err
 	}
 	if t.Candidates == nil {
@@ -273,13 +267,11 @@ func (t *DecisionTrace) Validate() error {
 			return err
 		}
 	}
-	if err := validateTracePolicyMeta(kind, t.PolicyRole, t.PolicyDigest); err != nil {
-		return err
-	}
-	if err := validateTraceImpact(kind, "impact", t.Impact); err != nil {
-		return err
-	}
-	return validateTraceScheduling(kind, "scheduling", t.Scheduling)
+	return firstErr(
+		validateTracePolicyMeta(kind, t.PolicyRole, t.PolicyDigest),
+		validateTraceImpact(kind, "impact", t.Impact),
+		validateTraceScheduling(kind, "scheduling", t.Scheduling),
+	)
 }
 
 func validateTracePolicyMeta(kind EntityKind, role, digest string) error {
@@ -355,19 +347,13 @@ func (q *TenantQuota) Validate() error {
 	if err := checkNonEmpty(kind, "tenant_id", q.TenantID); err != nil {
 		return err
 	}
-	if err := checkNonNeg(kind, "max_concurrent_jobs", q.MaxConcurrentJobs); err != nil {
-		return err
-	}
-	if err := checkNonNeg(kind, "max_queued_jobs", q.MaxQueuedJobs); err != nil {
-		return err
-	}
-	if err := checkNonNegFloat(kind, "max_burst_spend_usd_24h", q.MaxBurstSpendUSD24h); err != nil {
-		return err
-	}
-	if err := checkNonNeg(kind, "max_api_rps", q.MaxAPIRPS); err != nil {
-		return err
-	}
-	return checkNonNeg(kind, "max_active_ws_streams", q.MaxActiveWSStreams)
+	return firstErr(
+		checkNonNeg(kind, "max_concurrent_jobs", q.MaxConcurrentJobs),
+		checkNonNeg(kind, "max_queued_jobs", q.MaxQueuedJobs),
+		checkNonNegFloat(kind, "max_burst_spend_usd_24h", q.MaxBurstSpendUSD24h),
+		checkNonNeg(kind, "max_api_rps", q.MaxAPIRPS),
+		checkNonNeg(kind, "max_active_ws_streams", q.MaxActiveWSStreams),
+	)
 }
 
 func (a *Approval) Validate() error {
@@ -414,10 +400,7 @@ func (l *ExclusiveLease) Validate() error {
 	if !validExclusiveLeaseKey(l.Key) {
 		return invalid(kind, "key", "must match deploy:<env>:<service> or worker:<component>:<duty>")
 	}
-	if err := checkNonEmpty(kind, "holder_id", l.HolderID); err != nil {
-		return err
-	}
-	if err := checkPos(kind, "fence_token", l.FenceToken); err != nil {
+	if err := firstErr(checkNonEmpty(kind, "holder_id", l.HolderID), checkPos(kind, "fence_token", l.FenceToken)); err != nil {
 		return err
 	}
 	if err := checkUTC(l.ExpiresAt); err != nil {
@@ -437,33 +420,20 @@ func validExclusiveLeaseKey(key string) bool {
 
 func (w *WebhookDestination) Validate() error {
 	const kind = KindWebhookDestination
-	if err := w.validateKind(kind); err != nil {
-		return err
-	}
-	if err := checkURI(kind, "endpoint", w.Endpoint); err != nil {
-		return err
-	}
-	if err := checkIDSlice(kind, "secret_refs", w.SecretRefs, KindSecretRef); err != nil {
-		return err
-	}
-	if err := checkStrings(kind, "event_types", w.EventTypes); err != nil {
-		return err
-	}
-	if err := validateWebhookAuth(kind, w.Auth); err != nil {
-		return err
-	}
-	if err := validateWebhookHeaders(kind, w.Headers, w.SecretHeaders); err != nil {
-		return err
-	}
-	return validateWebhookConnector(kind, w.Connector)
+	return firstErr(
+		w.validateKind(kind),
+		checkURI(kind, "endpoint", w.Endpoint),
+		checkIDSlice(kind, "secret_refs", w.SecretRefs, KindSecretRef),
+		checkStrings(kind, "event_types", w.EventTypes),
+		validateWebhookAuth(kind, w.Auth),
+		validateWebhookHeaders(kind, w.Headers, w.SecretHeaders),
+		validateWebhookConnector(kind, w.Connector),
+	)
 }
 
 func (e *Event) Validate() error {
 	const kind = KindEvent
-	if err := e.validateKind(kind); err != nil {
-		return err
-	}
-	if err := checkNonEmpty(kind, "type", e.Type); err != nil {
+	if err := firstErr(e.validateKind(kind), checkNonEmpty(kind, "type", e.Type)); err != nil {
 		return err
 	}
 	if e.Provenance != "" && !e.Provenance.Valid() {
@@ -472,11 +442,36 @@ func (e *Event) Validate() error {
 	if e.Shard < int64(EventShardMin) || e.Shard > int64(EventShardMax) {
 		return invalid(kind, "shard", fmt.Sprintf("must be in [%d, %d]", EventShardMin, EventShardMax))
 	}
-	if err := checkOptRef(kind, "from_system_id", e.FromSystemID, KindSystem); err != nil {
-		return err
+	return firstErr(
+		checkOptRef(kind, "from_system_id", e.FromSystemID, KindSystem),
+		checkOptRef(kind, "to_system_id", e.ToSystemID, KindSystem),
+		checkMap(kind, "data", e.Data),
+	)
+}
+
+// AttemptCacheTelemetry records per-attempt local and remote build cache outcomes.
+type AttemptCacheTelemetry struct {
+	Hits                int64 `json:"hits"`
+	Misses              int64 `json:"misses"`
+	RemoteHits          int64 `json:"remote_hits"`
+	RemoteMisses        int64 `json:"remote_misses"`
+	RemoteDownloadBytes int64 `json:"remote_download_bytes"`
+	RemoteUploadBytes   int64 `json:"remote_upload_bytes"`
+	RemoteLatencyMS     int64 `json:"remote_latency_ms"`
+}
+
+// Validate enforces non-negative bounds on every counter in AttemptCacheTelemetry.
+func (t *AttemptCacheTelemetry) Validate(kind EntityKind) error {
+	if t == nil {
+		return nil
 	}
-	if err := checkOptRef(kind, "to_system_id", e.ToSystemID, KindSystem); err != nil {
-		return err
-	}
-	return checkMap(kind, "data", e.Data)
+	return firstErr(
+		checkNonNeg(kind, "cache_telemetry.hits", t.Hits),
+		checkNonNeg(kind, "cache_telemetry.misses", t.Misses),
+		checkNonNeg(kind, "cache_telemetry.remote_hits", t.RemoteHits),
+		checkNonNeg(kind, "cache_telemetry.remote_misses", t.RemoteMisses),
+		checkNonNeg(kind, "cache_telemetry.remote_download_bytes", t.RemoteDownloadBytes),
+		checkNonNeg(kind, "cache_telemetry.remote_upload_bytes", t.RemoteUploadBytes),
+		checkNonNeg(kind, "cache_telemetry.remote_latency_ms", t.RemoteLatencyMS),
+	)
 }

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redistest/cachemirror"
 )
 
 var poolBasePattern = regexp.MustCompile(`^\{[^{}]+\}$`)
@@ -376,7 +377,10 @@ func parseCompleteMetrics(in *completeInput, measuredRaw, durationRaw string) *R
 	if in.logComplete != "" && in.logComplete != "true" && in.logComplete != "false" {
 		return ErrReply("ERR_BAD_LOG_COMPLETE")
 	}
-	return validateMirrorCacheTelemetry(in.cacheTelemetry)
+	if !cachemirror.ValidateJSON(in.cacheTelemetry) {
+		return ErrReply("ERR_BAD_CACHE_TELEMETRY")
+	}
+	return nil
 }
 
 func validateCompleteKeys(keys []string, sysID, aid string) *ReplyError {

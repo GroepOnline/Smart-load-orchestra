@@ -1,13 +1,12 @@
 package redistest
 
 import (
-	"encoding/json"
 	"slices"
 	"strconv"
 	"strings"
-)
 
-const mirrorMaxCacheTelemetryBytes = 4096
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redistest/cachemirror"
+)
 
 func mirrorReapLeases(f *Server, keys, args []string) (any, *ReplyError) {
 	n := len(keys) - 3
@@ -309,40 +308,8 @@ func mirrorCleanupCancellationPlaceholder(f *Server, keys, args []string) (any, 
 	return int64(1), nil
 }
 
-func validateMirrorCacheTelemetry(raw string) *ReplyError {
-	if raw == "" {
-		return nil
-	}
-	if len(raw) > mirrorMaxCacheTelemetryBytes {
-		return ErrReply("ERR_BAD_CACHE_TELEMETRY")
-	}
-	var obj map[string]any
-	if err := json.Unmarshal([]byte(raw), &obj); err != nil || obj == nil {
-		return ErrReply("ERR_BAD_CACHE_TELEMETRY")
-	}
-	return nil
-}
-
 func writeCompletedAttempt(att map[string]string, in completeInput) {
-	att["state"] = in.outcome
-	att["completed_ms"] = strconv.FormatInt(in.now, 10)
-	att["outcome_reason"] = in.reason
-	att["outcome_class"] = in.outcomeClass
-	att["measured_usage"] = strconv.FormatInt(in.measured, 10)
-	if in.executorDigest != "" {
-		att["executor_digest"] = in.executorDigest
-	}
-	if in.measuredDurationRaw != "" {
-		att["measured_duration_ms"] = in.measuredDurationRaw
-	}
-	if in.logComplete != "" {
-		att["log_complete"] = in.logComplete
-	}
-	if in.cacheTelemetry != "" {
-		att["cache_telemetry"] = in.cacheTelemetry
-	}
-	att["revision"] = strconv.FormatInt(atoi(att["revision"])+1, 10)
-	delete(att, "lease_exp")
+	cachemirror.WriteCompletedAttempt(att, strconv.FormatInt(in.now, 10), in.outcome, in.reason, in.outcomeClass, strconv.FormatInt(in.measured, 10), in.executorDigest, in.measuredDurationRaw, in.logComplete, in.cacheTelemetry, strconv.FormatInt(atoi(att["revision"])+1, 10))
 }
 
 func releaseCompleteCounters(f *Server, keys []string, att map[string]string, in completeInput) {

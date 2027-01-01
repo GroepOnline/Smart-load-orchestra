@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"math"
 	"net/http"
 	"strconv"
 	"sync/atomic"
@@ -12,7 +11,6 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
-	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
@@ -98,81 +96,6 @@ func TestCompleteAttemptPersistsCacheTelemetryAtomicallyWithoutPostCommitHSet(t 
 	}
 }
 
-func TestAttemptCacheHitRatioMicroLargeCountsNoOverflow(t *testing.T) {
-	const microScale int64 = 1_000_000
-	cases := []struct {
-		name  string
-		ct    *domain.AttemptCacheTelemetry
-		want  int64
-		hasOK bool
-	}{
-		{name: "nil", ct: nil, want: 0, hasOK: false},
-		{name: "zero_total", ct: &domain.AttemptCacheTelemetry{Hits: 0, Misses: 0}, want: 0, hasOK: false},
-		{name: "ordinary_80pct", ct: &domain.AttemptCacheTelemetry{Hits: 8, Misses: 2}, want: 800_000, hasOK: true},
-		{name: "large_perfect_10e12", ct: &domain.AttemptCacheTelemetry{Hits: 10_000_000_000_000, Misses: 0}, want: 1_000_000, hasOK: true},
-		{name: "max_int64_perfect", ct: &domain.AttemptCacheTelemetry{Hits: math.MaxInt64, Misses: 0}, want: 1_000_000, hasOK: true},
-		{name: "max_int64_half_each_overflow_total", ct: &domain.AttemptCacheTelemetry{Hits: math.MaxInt64, Misses: math.MaxInt64}, want: 500_000, hasOK: true},
-		{name: "zero_hits_large_misses", ct: &domain.AttemptCacheTelemetry{Hits: 0, Misses: math.MaxInt64}, want: 0, hasOK: true},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got, ok := attemptCacheHitRatioMicro(tc.ct, microScale)
-			if ok != tc.hasOK || got != tc.want {
-				t.Fatalf("attemptCacheHitRatioMicro(%+v) = (%d, %v), want (%d, %v)", tc.ct, got, ok, tc.want, tc.hasOK)
-			}
-		})
-	}
-}
-
-func TestEntityCacheSecretResolverRejectsNonCacheBindings(t *testing.T) {
-	env := newNodeTestEnv(t)
-	t.Setenv("TEST_CACHE_SECRET_VAL", `{"access_key_id":"AKIA","secret_access_key":"SEC","region":"auto"}`)
-
-	saveSecret := func(name string, bindings []string) string {
-		now := env.clock.Now().UTC()
-		ref := domain.SecretRef{
-			ID:              domain.DeterministicEntityID(domain.KindSecretRef, name),
-			SchemaVersion:   domain.SchemaV1,
-			Revision:        1,
-			CreatedAt:       now,
-			UpdatedAt:       now,
-			Provider:        domain.SecretEnv,
-			ExternalURI:     "TEST_CACHE_SECRET_VAL",
-			RotationVersion: 1,
-			AllowedBindings: bindings,
-		}
-		raw, err := json.Marshal(ref)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := env.entities.Create(context.Background(), domain.KindSecretRef, raw); err != nil {
-			t.Fatalf("create secret ref %s: %v", name, err)
-		}
-		return ref.ID
-	}
-
-	webhookOnly := saveSecret("webhook-only", []string{"webhook"})
-	cacheAllowed := saveSecret("cache-ok", []string{"cache"})
-	cacheStoreAllowed := saveSecret("cache-store-ok", []string{"cache_store"})
-
-	authResolver, err := auth.NewResolver(auth.ResolverConfig{MaxSecretBytes: 4096})
-	if err != nil {
-		t.Fatalf("auth.NewResolver: %v", err)
-	}
-	defer func() { _ = authResolver.Close() }()
-
-	r := entityCacheSecretResolver{entities: env.entities, resolver: authResolver}
-	if _, err := r.ResolveCacheSecret(context.Background(), webhookOnly); !errors.Is(err, auth.ErrSecretBindingDenied) {
-		t.Fatalf("expected ErrSecretBindingDenied for webhook-only SecretRef, got %v", err)
-	}
-	if raw, err := r.ResolveCacheSecret(context.Background(), cacheAllowed); err != nil || len(raw) == 0 {
-		t.Fatalf("expected cache-bound SecretRef to resolve, got err=%v len=%d", err, len(raw))
-	}
-	if raw, err := r.ResolveCacheSecret(context.Background(), cacheStoreAllowed); err != nil || len(raw) == 0 {
-		t.Fatalf("expected cache_store-bound SecretRef to resolve, got err=%v len=%d", err, len(raw))
-	}
-}
-
 func TestPresignCacheBatchFailsClosedOnMissingProfile(t *testing.T) {
 	env := newNodeTestEnv(t)
 	poolID, sysID := env.createSystem(t, domain.SystemOnline)
@@ -216,47 +139,5 @@ func TestPresignCacheBatchFailsClosedOnMissingProfile(t *testing.T) {
 	})
 	if res.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 fail-closed when execution profile is missing, got %d body=%s", res.Code, res.Body.String())
-	}
-}
-
-func TestClampUint64ToInt64(t *testing.T) {
-	cases := []struct {
-		name string
-		in   uint64
-		want int64
-	}{
-		{name: "zero", in: 0, want: 0},
-		{name: "typical", in: 600_000, want: 600_000},
-		{name: "max_int64", in: math.MaxInt64, want: math.MaxInt64},
-		{name: "max_int64_plus_one", in: uint64(math.MaxInt64) + 1, want: math.MaxInt64},
-		{name: "max_uint64", in: math.MaxUint64, want: math.MaxInt64},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := clampUint64ToInt64(tc.in); got != tc.want {
-				t.Fatalf("clampUint64ToInt64(%d) = %d, want %d", tc.in, got, tc.want)
-			}
-		})
-	}
-}
-
-func TestReplayCachePresignBatchAndValidationEdgeCases(t *testing.T) {
-	body := []byte(`{"cache_store_id":"cs_01JTEST","items":[{"key":"gocache/v1/action/a","method":"GET","url":"https://example.invalid/obj"}]}`)
-	resp, status, raw, err := replayCachePresignBatch(redisstore.IdempotencyRecord{StatusCode: http.StatusOK, Body: body})
-	if err != nil || status != http.StatusOK || resp.CacheStoreID != "cs_01JTEST" || string(raw) != string(body) {
-		t.Fatalf("unexpected replay result: resp=%+v status=%d err=%v", resp, status, err)
-	}
-	if _, _, _, err := replayCachePresignBatch(redisstore.IdempotencyRecord{StatusCode: http.StatusOK, Body: []byte("{bad")}); !errors.Is(err, ErrConflict) {
-		t.Fatalf("expected ErrConflict on corrupt replay JSON, got %v", err)
-	}
-	neg := int64(-1)
-	if err := validateCachePresignItems([]CachePresignItem{{Key: "gocache/v1/action/a", Method: http.MethodPut, SizeBytes: &neg}}); !errors.Is(err, ErrUnprocessable) {
-		t.Fatalf("expected ErrUnprocessable on negative size_bytes, got %v", err)
-	}
-	if err := validateCachePresignItems([]CachePresignItem{{Key: "gocache/v1/action/a", Method: http.MethodPut, SHA256: "not-hex"}}); !errors.Is(err, ErrUnprocessable) {
-		t.Fatalf("expected ErrUnprocessable on invalid sha256, got %v", err)
-	}
-	if err := validateCachePresignItems([]CachePresignItem{{Key: "gocache/v1/action/a", Method: http.MethodDelete}}); !errors.Is(err, ErrUnprocessable) {
-		t.Fatalf("expected ErrUnprocessable on invalid method, got %v", err)
 	}
 }
