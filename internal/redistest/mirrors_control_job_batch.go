@@ -252,6 +252,10 @@ func mirrorControlJobDepsPrune(f *Server, keys, args []string) (any, *ReplyError
 }
 
 func isQueuedJobEntity(f *Server, key string) bool {
+	return isJobEntityInState(f, key, "queued")
+}
+
+func isJobEntityInState(f *Server, key, state string) bool {
 	raw, ok := fakeGet(f, key, "payload")
 	if !ok {
 		return false
@@ -259,7 +263,30 @@ func isQueuedJobEntity(f *Server, key string) bool {
 	var decoded struct {
 		State string `json:"state"`
 	}
-	return json.Unmarshal([]byte(raw), &decoded) == nil && decoded.State == "queued"
+	return json.Unmarshal([]byte(raw), &decoded) == nil && decoded.State == state
+}
+
+func mirrorControlJobRetryPrune(f *Server, keys, args []string) (any, *ReplyError) {
+	if len(keys) != 3 || len(args) != 1 {
+		return nil, ErrReply("ERR_BAD_INPUT")
+	}
+	jobID := args[0]
+	base, ok := poolShapeBase(keys[0], ":idx")
+	if !ok || jobID == "" || keys[1] != base+":ent:"+jobID || keys[2] != base+":idx:retry" {
+		return nil, ErrReply("ERR_BAD_INPUT")
+	}
+	if isJobEntityInState(f, keys[1], "retry_wait") {
+		return int64(0), nil
+	}
+	z := f.ZSets[keys[2]]
+	if z == nil {
+		return int64(0), nil
+	}
+	if _, exists := z[jobID]; !exists {
+		return int64(0), nil
+	}
+	delete(z, jobID)
+	return int64(1), nil
 }
 
 func removeJobDepsWaiting(f *Server, keys []string, jobID string) int64 {

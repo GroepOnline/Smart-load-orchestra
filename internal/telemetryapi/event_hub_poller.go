@@ -5,7 +5,15 @@ import (
 	"time"
 )
 
-func (h *eventHub) currentNextSeq() uint64 {
+type eventHubPoller struct {
+	hub            *eventHub
+	pollerCancel   context.CancelFunc
+	pollerDone     chan struct{}
+	lastPollerDone chan struct{}
+}
+
+func (p *eventHubPoller) currentNextSeq() uint64 {
+	h := p.hub
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.nextSeq
@@ -30,11 +38,13 @@ func maxEventID(a, b string) string {
 	return a
 }
 
-func (h *eventHub) recordRingEvictedLocked(id string) {
+func (p *eventHubPoller) recordRingEvictedLocked(id string) {
+	h := p.hub
 	h.ringEvictedMaxID = maxEventID(h.ringEvictedMaxID, id)
 }
 
-func (h *eventHub) seedPrimedLocked(d drainTailResult, arrivalSeq int64, hasArrival bool) {
+func (p *eventHubPoller) seedPrimedLocked(d drainTailResult, arrivalSeq int64, hasArrival bool) {
+	h := p.hub
 	h.ringHistoryScanned = d.fromStart
 	h.ringCoversPrefix = d.coversPrefix
 	h.recordRingEvictedLocked(d.evictedMax)
@@ -47,7 +57,8 @@ func (h *eventHub) seedPrimedLocked(d drainTailResult, arrivalSeq int64, hasArri
 	h.primed = true
 }
 
-func (h *eventHub) mergeDrainTailLocked(d drainTailResult, arrivalSeq int64, hasArrival bool) {
+func (p *eventHubPoller) mergeDrainTailLocked(d drainTailResult, arrivalSeq int64, hasArrival bool) {
+	h := p.hub
 	if !h.primed {
 		h.seedPrimedLocked(d, arrivalSeq, hasArrival)
 		return
@@ -109,7 +120,8 @@ func appendRecentBounded(dst []rawEvent, items []rawEvent, limit int) ([]rawEven
 // drainTail scans pages starting strictly after startCursor, collects bounded
 // seen event IDs for dedupe, and retains only the newest ringCapacity events so
 // memory remains O(max(ringCapacity, maxSeenIDs)) even on large historical logs.
-func (h *eventHub) drainTail(ctx context.Context, startCursor string) (drainTailResult, error) {
+func (p *eventHubPoller) drainTail(ctx context.Context, startCursor string) (drainTailResult, error) {
+	h := p.hub
 	cur := startCursor
 	capN := h.ringCapacity()
 	maxSeen := h.maxSeenCapacity()
@@ -167,7 +179,8 @@ func waitPollerExit(ctx context.Context, done <-chan struct{}) error {
 	}
 }
 
-func (h *eventHub) runPoller(ctx context.Context, prevDone <-chan struct{}, done chan struct{}) {
+func (p *eventHubPoller) runPoller(ctx context.Context, prevDone <-chan struct{}, done chan struct{}) {
+	h := p.hub
 	defer close(done)
 	if err := waitPollerExit(ctx, prevDone); err != nil {
 		return
@@ -190,7 +203,8 @@ func (h *eventHub) runPoller(ctx context.Context, prevDone <-chan struct{}, done
 	}
 }
 
-func (h *eventHub) pollTail(ctx context.Context, startCursor string) bool {
+func (p *eventHubPoller) pollTail(ctx context.Context, startCursor string) bool {
+	h := p.hub
 	cursor := startCursor
 	for {
 		if ctx.Err() != nil {
@@ -224,7 +238,8 @@ func clampReconcileCursor(cur, floor, tail string) string {
 	return cur
 }
 
-func (h *eventHub) advanceReconcileCursorLocked(nextCur string) {
+func (p *eventHubPoller) advanceReconcileCursorLocked(nextCur string) {
+	h := p.hub
 	if h.closed {
 		return
 	}
@@ -235,7 +250,8 @@ func (h *eventHub) advanceReconcileCursorLocked(nextCur string) {
 	h.reconcileCursor = clampReconcileCursor(nextCur, h.reconcileFloor, h.tailCursor)
 }
 
-func (h *eventHub) pollReconcilePage(ctx context.Context, tailCursor, reconcileCursor, floor string) bool {
+func (p *eventHubPoller) pollReconcilePage(ctx context.Context, tailCursor, reconcileCursor, floor string) bool {
+	h := p.hub
 	if tailCursor == "" {
 		return true
 	}
@@ -260,7 +276,8 @@ func (h *eventHub) pollReconcilePage(ctx context.Context, tailCursor, reconcileC
 	return true
 }
 
-func (h *eventHub) pollArrivals(ctx context.Context, ar eventArrivalReader, startSeq int64) bool {
+func (p *eventHubPoller) pollArrivals(ctx context.Context, ar eventArrivalReader, startSeq int64) bool {
+	h := p.hub
 	seq := startSeq
 	limit := max(h.svc.cfg.PageLimit, 1)
 	for {
@@ -317,7 +334,8 @@ func (h *eventHub) pollArrivals(ctx context.Context, ar eventArrivalReader, star
 	}
 }
 
-func (h *eventHub) pollOnce(ctx context.Context) bool {
+func (p *eventHubPoller) pollOnce(ctx context.Context) bool {
+	h := p.hub
 	h.mu.Lock()
 	tailCursor := h.tailCursor
 	reconcileCursor := h.reconcileCursor
@@ -335,7 +353,8 @@ func (h *eventHub) pollOnce(ctx context.Context) bool {
 	return h.pollReconcilePage(ctx, tailCursor, reconcileCursor, floor)
 }
 
-func (h *eventHub) publishItems(items []rawEvent) {
+func (p *eventHubPoller) publishItems(items []rawEvent) {
+	h := p.hub
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed {
@@ -353,7 +372,8 @@ func (h *eventHub) publishItems(items []rawEvent) {
 	}
 }
 
-func (h *eventHub) broadcastError(err error) {
+func (p *eventHubPoller) broadcastError(err error) {
+	h := p.hub
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed {
@@ -370,7 +390,8 @@ func (h *eventHub) broadcastError(err error) {
 	h.stopPollerLocked()
 }
 
-func (h *eventHub) pruneSubscriberSkipIDsLocked(caughtUpSeq int64) {
+func (p *eventHubPoller) pruneSubscriberSkipIDsLocked(caughtUpSeq int64) {
+	h := p.hub
 	for sub := range h.subs {
 		if sub.hasSkipUntilArrival && caughtUpSeq >= sub.skipUntilArrivalSeq {
 			sub.skipIDs = nil
@@ -393,7 +414,8 @@ func (s *eventSubscriber) consumeSkipIDLocked(msg hubDelivery) bool {
 	return true
 }
 
-func (h *eventHub) deliverLocked(msg hubDelivery) {
+func (p *eventHubPoller) deliverLocked(msg hubDelivery) {
+	h := p.hub
 	for sub := range h.subs {
 		if sub.consumeSkipIDLocked(msg) {
 			continue
