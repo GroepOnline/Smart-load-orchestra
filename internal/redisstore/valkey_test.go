@@ -317,7 +317,11 @@ func testRealValkeyReapAndShapeChecks(t *testing.T, env *realValkeyEnv, actionsK
 		t.Fatal(err)
 	}
 	now := env.clock.Now().UnixMilli()
-	live, err := env.store.pin.Run(env.ctx, ReapExpiredLeases, []string{ctr, leases, mustPoolBudgetActionsKey(t, "rv"), att3}, []any{now, "a3"}, Pin{})
+	sysLeasesKey, err := PoolSystemLeasesKey("rv", "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	live, err := env.store.pin.Run(env.ctx, ReapExpiredLeases, []string{ctr, leases, mustPoolBudgetActionsKey(t, "rv"), att3, sysLeasesKey}, []any{now, 1, "a3", "s1"}, Pin{})
 	if items, ok := live.([]any); err != nil || !ok || len(items) != 0 {
 		t.Fatalf("reap of a live lease=%v err=%v, want none", live, err)
 	}
@@ -336,16 +340,20 @@ func testRealValkeyReapAndShapeChecks(t *testing.T, env *realValkeyEnv, actionsK
 	if got := env.client.HGet(env.ctx, att3, "state").Val(); got != "claimed" {
 		t.Fatalf("a3 state=%q after dropping an unaddressable member, want claimed", got)
 	}
+	offersKey, err := PoolSystemOffersKey("rv", "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for name, call := range map[string]struct {
 		script *Script
 		keys   []string
 		args   []any
 	}{
-		"reap":     {ReapExpiredLeases, []string{ctr, leases, mustPoolBudgetActionsKey(t, "rv"), att3}, []any{now, "a9"}},
-		"strays":   {ReapExpiredLeases, []string{ctr, leases, mustPoolBudgetActionsKey(t, "rv"), att3}, []any{now, "a3", "a9"}},
-		"claim":    {ClaimAttempt, []string{ctr, sys, att3, leases, actionsKey}, []any{now, 1000, "s1", "a9"}},
-		"renew":    {RenewLease, []string{sys, att3, leases, actionsKey}, []any{now, 1000, 1, "s9", "a3"}},
-		"complete": {CompleteAttempt, []string{ctr, att3, leases, sys, mustPoolBudgetActionsKey(t, "rv")}, []any{now, 1, "s1", "a9", "failed", "", 1, "failed", "", "", "", ""}},
+		"reap":     {ReapExpiredLeases, []string{ctr, leases, mustPoolBudgetActionsKey(t, "rv"), att3}, []any{now, 1, "a9"}},
+		"strays":   {ReapExpiredLeases, []string{ctr, leases, mustPoolBudgetActionsKey(t, "rv"), att3}, []any{now, 1, "a3", "a9"}},
+		"claim":    {ClaimAttempt, []string{ctr, sys, att3, leases, actionsKey, offersKey, sysLeasesKey}, []any{now, 1000, "s1", "a9"}},
+		"renew":    {RenewLease, []string{sys, att3, leases, actionsKey, sysLeasesKey}, []any{now, 1000, 1, "s9", "a3"}},
+		"complete": {CompleteAttempt, []string{ctr, att3, leases, sys, mustPoolBudgetActionsKey(t, "rv"), sysLeasesKey}, []any{now, 1, "s1", "a9", "failed", "", 1, "failed", "", "", "", ""}},
 	} {
 		if _, err := env.store.pin.Run(env.ctx, call.script, call.keys, call.args, Pin{}); !errors.Is(err, ErrBadInput) {
 			t.Fatalf("real %s shape mismatch err=%v, want ErrBadInput", name, err)

@@ -5,7 +5,7 @@
       "name": "acl_control",
       "key_patterns": "\"%RW~{cfg}:*\" \"%RW~{tenant:*\" \"%RW~{pool:*\" \"%RW~{bud:*\" \"%RW~{ev:*\"",
       "channel_patterns": "\"&{tenant:ctl-ilb-policy}:*\" \"&{tenant:ctl-pool}:ch:backlog:wake\" \"&{pool:*}:ch:*\" \"&{tenant:ctl-event}:ch:*\"",
-      "commands": "\"+ping\" \"+cluster|slots\" \"+cluster|shards\" \"+asking\" \"+command\" \"+set\" \"+get\" \"+getdel\" \"+del\" \"+exists\" \"+pexpire\" \"+evalsha\" \"+script|load\" \"+waitaof\" \"+hget\" \"+hgetall\" \"+hset\" \"+hmget\" \"+hincrby\" \"+hdel\" \"+hexists\" \"+hkeys\" \"+hlen\" \"+zadd\" \"+zrem\" \"+zscore\" \"+zrange\" \"+zrangebyscore\" \"+zcount\" \"+zcard\" \"+scan\" \"+xadd\" \"+xgroup\" \"+xreadgroup\" \"+xack\" \"+xautoclaim\" \"+xlen\" \"+xinfo\" \"+xpending\" \"+xrange\" \"+xrevrange\" \"+publish\" \"+spublish\" \"+subscribe\" \"+unsubscribe\"",
+      "commands": "\"+ping\" \"+cluster|slots\" \"+cluster|shards\" \"+asking\" \"+command\" \"+set\" \"+get\" \"+getdel\" \"+del\" \"+exists\" \"+pexpire\" \"+evalsha\" \"+script|load\" \"+waitaof\" \"+hget\" \"+hgetall\" \"+hset\" \"+hmget\" \"+hincrby\" \"+hdel\" \"+hexists\" \"+hkeys\" \"+hlen\" \"+zadd\" \"+zrem\" \"+zscore\" \"+zrange\" \"+zrangebyscore\" \"+zcount\" \"+zcard\" \"+zscan\" \"+scan\" \"+xadd\" \"+xgroup\" \"+xreadgroup\" \"+xack\" \"+xautoclaim\" \"+xlen\" \"+xinfo\" \"+xpending\" \"+xrange\" \"+xrevrange\" \"+publish\" \"+spublish\" \"+subscribe\" \"+unsubscribe\"",
       "selectors": [
         {
           "key_patterns": "\"%RW~{dpop:control:*}:*\"",

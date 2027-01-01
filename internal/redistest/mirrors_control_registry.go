@@ -41,6 +41,8 @@ var controlScriptImpls = map[string]scriptImpl{
 	"control_decision_status_index_backfill_batch":     mirrorControlDecisionStatusIndexBackfillBatch,
 	"control_pool_index_backfill_entry":                mirrorControlPoolIndexBackfillEntry,
 	"control_pool_index_prune":                         mirrorControlPoolIndexPrune,
+	"control_system_draining_index_backfill_entry":     mirrorControlSystemDrainingIndexBackfillEntry,
+	"control_system_draining_index_prune":              mirrorControlSystemDrainingIndexPrune,
 	"control_tenant_quota_create":                      mirrorControlTenantQuotaCreate,
 	"control_tenant_quota_save_journal":                mirrorControlTenantQuotaSaveJournal,
 	"control_tenant_quota_remove_journal":              mirrorControlTenantQuotaRemoveJournal,
