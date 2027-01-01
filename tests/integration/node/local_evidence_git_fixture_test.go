@@ -669,11 +669,20 @@ func localCompletionEventTimeout(t *testing.T) time.Duration {
 	}
 	timeout := min(baseTimeout*time.Duration(scale), maxTimeout)
 	if testDeadline, ok := t.Deadline(); ok {
-		if remaining := time.Until(testDeadline) - time.Second; remaining > 0 && remaining < timeout {
-			timeout = remaining
-		}
+		return clampTimeoutToRemaining(timeout, time.Until(testDeadline), true)
 	}
 	return timeout
+}
+
+func clampTimeoutToRemaining(timeout, remaining time.Duration, hasDeadline bool) time.Duration {
+	if !hasDeadline {
+		return timeout
+	}
+	if remaining <= 0 {
+		return 0
+	}
+	slack := min(time.Second, remaining/2)
+	return min(timeout, remaining-slack)
 }
 
 func waitForLocalCompletionEvent(t *testing.T, base, operator, attemptID string) domain.Event {

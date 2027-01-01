@@ -7,10 +7,109 @@ import (
 	"go/token"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 )
+
+const (
+	harnessImportPath = "github.com/GroepOnline/Smart-load-orchestra/tests/integration/harness"
+	harnessRelDir     = "tests/integration/harness"
+	harnessDeadlineGo = "tests/integration/harness/deadline.go"
+)
+
+type integrationFileContext struct {
+	rel              string
+	inHarnessPkg     bool
+	timeIdents       map[string]bool
+	timeDotImport    bool
+	harnessIdents    map[string]bool
+	harnessDotImport bool
+}
+
+func newIntegrationFileContext(file *ast.File, rel string) integrationFileContext {
+	slashRel := filepath.ToSlash(rel)
+	ctx := integrationFileContext{
+		rel:           slashRel,
+		inHarnessPkg:  path.Dir(slashRel) == harnessRelDir && file.Name != nil && file.Name.Name == "harness",
+		timeIdents:    map[string]bool{},
+		harnessIdents: map[string]bool{},
+	}
+	for _, imp := range file.Imports {
+		importPath, err := strconv.Unquote(imp.Path.Value)
+		if err != nil {
+			continue
+		}
+		var alias string
+		if imp.Name != nil {
+			alias = imp.Name.Name
+		} else {
+			alias = path.Base(importPath)
+		}
+		if alias == "_" {
+			continue
+		}
+		switch importPath {
+		case "time":
+			if alias == "." {
+				ctx.timeDotImport = true
+			} else {
+				ctx.timeIdents[alias] = true
+			}
+		case harnessImportPath:
+			if alias == "." {
+				ctx.harnessDotImport = true
+			} else {
+				ctx.harnessIdents[alias] = true
+			}
+		}
+	}
+	return ctx
+}
+
+func (ctx integrationFileContext) isTimeCall(expr ast.Expr, funcName string) bool {
+	switch fun := unwrapParens(expr).(type) {
+	case *ast.SelectorExpr:
+		if fun.Sel.Name != funcName {
+			return false
+		}
+		pkg, ok := fun.X.(*ast.Ident)
+		return ok && pkg.Obj == nil && ctx.timeIdents[pkg.Name]
+	case *ast.Ident:
+		return ctx.timeDotImport && fun.Name == funcName && fun.Obj == nil
+	}
+	return false
+}
+
+func (ctx integrationFileContext) isHarnessScaledTimeoutCall(call *ast.CallExpr) bool {
+	switch fun := unwrapParens(call.Fun).(type) {
+	case *ast.Ident:
+		if fun.Name != "ScaledTimeout" {
+			return false
+		}
+		if ctx.inHarnessPkg {
+			if fun.Obj == nil {
+				return true
+			}
+			if ctx.rel == harnessDeadlineGo && fun.Obj.Kind == ast.Fun {
+				if decl, ok := fun.Obj.Decl.(*ast.FuncDecl); ok && decl.Recv == nil {
+					return true
+				}
+			}
+			return false
+		}
+		return ctx.harnessDotImport && fun.Obj == nil
+	case *ast.SelectorExpr:
+		if fun.Sel.Name != "ScaledTimeout" {
+			return false
+		}
+		pkg, ok := fun.X.(*ast.Ident)
+		return ok && pkg.Obj == nil && ctx.harnessIdents[pkg.Name]
+	}
+	return false
+}
 
 func scanIntegrationTimeoutGuards(root string) ([]string, error) {
 	integrationRoot := filepath.Join(root, "tests", "integration")
@@ -68,6 +167,7 @@ func scanFileIntegrationTimeouts(fullPath, rel string) ([]string, error) {
 		return nil, err
 	}
 	allowed := collectAllowLines(fset, file)
+	fileCtx := newIntegrationFileContext(file, rel)
 	flaggedControl := map[int]bool{}
 	flaggedDeadline := map[int]bool{}
 	var violations []string
@@ -80,10 +180,10 @@ func scanFileIntegrationTimeouts(fullPath, rel string) ([]string, error) {
 			if allowed[line] || flaggedDeadline[line] {
 				return true
 			}
-			if isUnscaledTimeAfterCall(node) {
+			if isUnscaledTimeAfterCall(node, fileCtx) {
 				flaggedDeadline[line] = true
 				violations = append(violations, formatIntegrationDeadlineViolation(rel, line, "time.After"))
-			} else if isUnscaledTimeNowAddCall(node) {
+			} else if isUnscaledTimeNowAddCall(node, fileCtx) {
 				flaggedDeadline[line] = true
 				violations = append(violations, formatIntegrationDeadlineViolation(rel, line, "time.Now().Add"))
 			}
@@ -139,22 +239,17 @@ func formatIntegrationDeadlineViolation(rel string, line int, callName string) s
 	)
 }
 
-func isUnscaledTimeAfterCall(call *ast.CallExpr) bool {
+func isUnscaledTimeAfterCall(call *ast.CallExpr, ctx integrationFileContext) bool {
 	if len(call.Args) != 1 {
 		return false
 	}
-	sel, ok := call.Fun.(*ast.SelectorExpr)
-	if !ok || sel.Sel.Name != "After" {
+	if !ctx.isTimeCall(call.Fun, "After") {
 		return false
 	}
-	pkg, ok := sel.X.(*ast.Ident)
-	if !ok || pkg.Name != "time" {
-		return false
-	}
-	return !isScaledTimeoutExpr(call.Args[0]) && !isNonPositiveDurationExpr(call.Args[0])
+	return !isScaledTimeoutExpr(call.Args[0], ctx) && !isNonPositiveDurationExpr(call.Args[0])
 }
 
-func isUnscaledTimeNowAddCall(call *ast.CallExpr) bool {
+func isUnscaledTimeNowAddCall(call *ast.CallExpr, ctx integrationFileContext) bool {
 	if len(call.Args) != 1 {
 		return false
 	}
@@ -162,35 +257,38 @@ func isUnscaledTimeNowAddCall(call *ast.CallExpr) bool {
 	if !ok || sel.Sel.Name != "Add" {
 		return false
 	}
-	if !isTimeNowCall(sel.X) {
+	if !isTimeNowCall(sel.X, ctx) {
 		return false
 	}
-	return !isScaledTimeoutExpr(call.Args[0]) && !isNonPositiveDurationExpr(call.Args[0])
+	return !isScaledTimeoutExpr(call.Args[0], ctx) && !isNonPositiveDurationExpr(call.Args[0])
 }
 
-func isTimeNowCall(expr ast.Expr) bool {
+func isTimeNowCall(expr ast.Expr, ctx integrationFileContext) bool {
 	call, ok := unwrapParens(expr).(*ast.CallExpr)
 	if !ok || len(call.Args) != 0 {
 		return false
 	}
-	sel, ok := call.Fun.(*ast.SelectorExpr)
-	if !ok || sel.Sel.Name != "Now" {
-		return false
-	}
-	pkg, ok := sel.X.(*ast.Ident)
-	return ok && pkg.Name == "time"
+	return ctx.isTimeCall(call.Fun, "Now")
 }
 
-func isScaledTimeoutExpr(expr ast.Expr) bool {
-	call, ok := unwrapParens(expr).(*ast.CallExpr)
-	if !ok {
-		return false
-	}
-	switch fun := call.Fun.(type) {
-	case *ast.Ident:
-		return fun.Name == "ScaledTimeout"
-	case *ast.SelectorExpr:
-		return fun.Sel.Name == "ScaledTimeout"
+func isScaledTimeoutExpr(expr ast.Expr, ctx integrationFileContext) bool {
+	switch node := unwrapParens(expr).(type) {
+	case *ast.CallExpr:
+		return ctx.isHarnessScaledTimeoutCall(node)
+	case *ast.BinaryExpr:
+		switch node.Op {
+		case token.ADD, token.SUB, token.MUL, token.QUO:
+			return isScaledTimeoutExpr(node.X, ctx) || isScaledTimeoutExpr(node.Y, ctx)
+		default:
+			return false
+		}
+	case *ast.UnaryExpr:
+		switch node.Op {
+		case token.ADD, token.SUB:
+			return isScaledTimeoutExpr(node.X, ctx)
+		default:
+			return false
+		}
 	}
 	return false
 }
