@@ -99,3 +99,33 @@ func releaseDrainingCapacityReserved(f *Server, ctrKey string, att map[string]st
 	}
 	delete(att, "capacity_reserved")
 }
+
+func mirrorPoolSystemLeasesBackfillEntry(f *Server, keys, args []string) (any, *ReplyError) {
+	if len(keys) != 3 || len(args) != 2 {
+		return nil, ErrReply("ERR_BAD_INPUT")
+	}
+	aid := args[0]
+	expectedSys := args[1]
+	base, ok := poolShapeBase(keys[0], ":leases")
+	if !ok || !validID(aid) || !validID(expectedSys) || keys[1] != base+":att:"+aid || keys[2] != base+":sys:"+expectedSys+":leases" {
+		return nil, ErrReply("ERR_BAD_INPUT")
+	}
+	score, active := f.ZSets[keys[0]][aid]
+	if !active {
+		return int64(0), nil
+	}
+	att := f.DB[keys[1]]
+	holder := att["sys"]
+	if holder == "" {
+		return int64(3), nil
+	}
+	switch att["state"] {
+	case "succeeded", "failed", "cancelled", "reconciling":
+		return int64(0), nil
+	}
+	if holder != expectedSys {
+		return int64(2), nil
+	}
+	f.ZSet(keys[2])[aid] = score
+	return int64(1), nil
+}

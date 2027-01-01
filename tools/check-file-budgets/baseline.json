@@ -40,11 +40,11 @@
     },
     "internal/redisstore": {
       "files": 70,
-      "lines": 16056
+      "lines": 16159
     },
     "internal/redistest": {
       "files": 19,
-      "lines": 7111
+      "lines": 7242
     },
     "internal/runtime": {
       "files": 63,

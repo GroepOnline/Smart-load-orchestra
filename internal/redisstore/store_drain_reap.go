@@ -47,18 +47,59 @@ func (s *Store) ReapDrainingSystemLeases(ctx context.Context, poolID, sysID stri
 	if err != nil {
 		return nil, err
 	}
-	var candidates []string
 	if indexedReady {
-		candidates, err = findSystemLeaseCandidates(ctx, c, sysLeasesKey, batch)
-	} else {
-		candidates, err = findSystemLeaseCandidatesLegacy(ctx, c, poolID, leases, sysID, batch)
+		reaped, ok, err := reapDrainingSystemLeasesIndexed(ctx, s, c, poolID, sysID, batch, ctr, leases, actions, sysKey, sysLeasesKey, pin)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			return reaped, nil
+		}
 	}
+	candidates, err := findSystemLeaseCandidatesLegacy(ctx, c, poolID, leases, sysID, batch)
 	if err != nil {
 		return nil, err
 	}
 	if len(candidates) == 0 {
 		return []string{}, nil
 	}
+	return runDrainReapCandidates(ctx, s, poolID, sysID, ctr, leases, actions, sysKey, sysLeasesKey, candidates, pin)
+}
+
+func reapDrainingSystemLeasesIndexed(
+	ctx context.Context,
+	s *Store,
+	c redis.Cmdable,
+	poolID, sysID string,
+	batch int,
+	ctr, leases, actions, sysKey, sysLeasesKey string,
+	pin Pin,
+) ([]string, bool, error) {
+	candidates, err := findSystemLeaseCandidates(ctx, c, sysLeasesKey, batch)
+	if err != nil {
+		return nil, false, err
+	}
+	if len(candidates) == 0 {
+		return nil, false, nil
+	}
+	reaped, err := runDrainReapCandidates(ctx, s, poolID, sysID, ctr, leases, actions, sysKey, sysLeasesKey, candidates, pin)
+	if err != nil {
+		return nil, false, err
+	}
+	if len(reaped) == 0 {
+		return nil, false, nil
+	}
+	return reaped, true, nil
+}
+
+func runDrainReapCandidates(
+	ctx context.Context,
+	s *Store,
+	poolID, sysID string,
+	ctr, leases, actions, sysKey, sysLeasesKey string,
+	candidates []string,
+	pin Pin,
+) ([]string, error) {
 	keys, args := buildDrainReapScriptArgs(poolID, sysID, s.nowMs(), ctr, leases, actions, sysKey, sysLeasesKey, candidates)
 	if len(keys) == 5 {
 		return []string{}, nil
@@ -158,37 +199,47 @@ func findSystemLeaseCandidates(ctx context.Context, c redis.Cmdable, sysLeasesKe
 	return ids, nil
 }
 
+func uniqueZScanMembers(raw []string, seen map[string]struct{}) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(raw)/2)
+	for i := 0; i < len(raw); i += 2 {
+		aid := raw[i]
+		if _, dup := seen[aid]; dup {
+			continue
+		}
+		seen[aid] = struct{}{}
+		out = append(out, aid)
+	}
+	return out
+}
+
 func findSystemLeaseCandidatesLegacy(ctx context.Context, c redis.Cmdable, poolID, leasesKey, sysID string, batch int) ([]string, error) {
 	const scanMultiplier = 4
 	pageSize := max(batch*scanMultiplier, 64)
 	var (
-		offset     int64
+		cursor     uint64
 		candidates []string
 	)
+	seen := make(map[string]struct{})
 	for len(candidates) < batch {
-		ids, err := c.ZRangeArgs(ctx, redis.ZRangeArgs{
-			Key:     leasesKey,
-			Start:   "-inf",
-			Stop:    "+inf",
-			ByScore: true,
-			Offset:  offset,
-			Count:   int64(pageSize),
-		}).Result()
-		if err != nil {
+		raw, next, err := c.ZScan(ctx, leasesKey, cursor, "", int64(pageSize)).Result()
+		if err != nil && !errors.Is(err, redis.Nil) {
 			return nil, err
 		}
-		if len(ids) == 0 {
+		ids := uniqueZScanMembers(raw, seen)
+		if len(ids) > 0 {
+			matched, err := filterAttemptsBySystem(ctx, c, poolID, sysID, ids, batch-len(candidates))
+			if err != nil {
+				return nil, err
+			}
+			candidates = append(candidates, matched...)
+		}
+		if next == 0 {
 			break
 		}
-		matched, err := filterAttemptsBySystem(ctx, c, poolID, sysID, ids, batch-len(candidates))
-		if err != nil {
-			return nil, err
-		}
-		candidates = append(candidates, matched...)
-		if len(ids) < pageSize {
-			break
-		}
-		offset += int64(len(ids))
+		cursor = next
 	}
 	return candidates, nil
 }
@@ -267,33 +318,27 @@ func (s *systemDrainingIndexStore) BackfillPoolSystemLeases(ctx context.Context,
 		report.AlreadyCompleted = done
 		return report, err
 	}
-	var offset int64
+	var cursor uint64
+	seen := make(map[string]struct{})
 	for {
-		entries, err := c.ZRangeArgsWithScores(ctx, redis.ZRangeArgs{
-			Key:     leasesKey,
-			Start:   "-inf",
-			Stop:    "+inf",
-			ByScore: true,
-			Offset:  offset,
-			Count:   int64(scanLimit),
-		}).Result()
+		raw, next, err := c.ZScan(ctx, leasesKey, cursor, "", int64(scanLimit)).Result()
 		if err != nil && !errors.Is(err, redis.Nil) {
 			return report, fmt.Errorf("redisstore: scan pool leases %q: %w", leasesKey, err)
 		}
-		if len(entries) == 0 {
+		pageIDs := uniqueZScanMembers(raw, seen)
+		if len(pageIDs) > 0 {
+			indexed, skipped, err := s.backfillPoolLeasePage(ctx, c, poolID, leasesKey, pageIDs)
+			report.ScannedLeases += len(pageIDs)
+			report.IndexedLeases += indexed
+			report.SkippedLeases += skipped
+			if err != nil {
+				return report, err
+			}
+		}
+		if next == 0 {
 			break
 		}
-		indexed, skipped, err := backfillPoolLeasePage(ctx, c, poolID, entries)
-		report.ScannedLeases += len(entries)
-		report.IndexedLeases += indexed
-		report.SkippedLeases += skipped
-		if err != nil {
-			return report, err
-		}
-		if len(entries) < scanLimit {
-			break
-		}
-		offset += int64(len(entries))
+		cursor = next
 	}
 	if err := c.Set(ctx, completeKey, poolSystemLeasesBackfillMarkerVersion, 0).Err(); err != nil {
 		return report, fmt.Errorf("redisstore: mark pool system leases backfill complete %q: %w", completeKey, err)
@@ -301,23 +346,18 @@ func (s *systemDrainingIndexStore) BackfillPoolSystemLeases(ctx context.Context,
 	return report, nil
 }
 
-func backfillPoolLeasePage(ctx context.Context, c redis.Cmdable, poolID string, entries []redis.Z) (indexed, skipped int, err error) {
+func (s *systemDrainingIndexStore) backfillPoolLeasePage(ctx context.Context, c redis.Cmdable, poolID, leasesKey string, aids []string) (indexed, skipped int, err error) {
 	pipe := c.Pipeline()
-	cmds := make([]*redis.StringCmd, len(entries))
-	aids := make([]string, len(entries))
+	cmds := make([]*redis.StringCmd, len(aids))
+	attKeys := make([]string, len(aids))
 	queued := 0
-	for i, entry := range entries {
-		aid, ok := entry.Member.(string)
-		if !ok {
-			skipped++
-			continue
-		}
+	for i, aid := range aids {
 		attKey, keyErr := PoolAttemptKey(poolID, aid)
 		if keyErr != nil {
 			skipped++
 			continue
 		}
-		aids[i] = aid
+		attKeys[i] = attKey
 		cmds[i] = pipe.HGet(ctx, attKey, "sys")
 		queued++
 	}
@@ -327,8 +367,6 @@ func backfillPoolLeasePage(ctx context.Context, c redis.Cmdable, poolID string, 
 	if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
 		return 0, skipped, fmt.Errorf("redisstore: read pool lease holders: %w", err)
 	}
-	writePipe := c.Pipeline()
-	writes := 0
 	for i, cmd := range cmds {
 		if cmd == nil {
 			continue
@@ -338,21 +376,78 @@ func backfillPoolLeasePage(ctx context.Context, c redis.Cmdable, poolID string, 
 			skipped++
 			continue
 		}
-		sysLeasesKey, keyErr := PoolSystemLeasesKey(poolID, sysID)
-		if keyErr != nil {
-			skipped++
-			continue
+		didIndex, didSkip, entryErr := s.backfillOnePoolLeaseEntry(ctx, c, poolID, leasesKey, aids[i], attKeys[i], sysID)
+		if entryErr != nil {
+			return indexed, skipped, entryErr
 		}
-		writePipe.ZAdd(ctx, sysLeasesKey, redis.Z{Score: entries[i].Score, Member: aids[i]})
-		writes++
+		if didIndex {
+			indexed++
+		}
+		if didSkip {
+			skipped++
+		}
 	}
-	if writes == 0 {
-		return 0, skipped, nil
+	return indexed, skipped, nil
+}
+
+func validPoolSystemLeasesKey(poolID, sysID string) (string, bool) {
+	key, err := PoolSystemLeasesKey(poolID, sysID)
+	if err != nil {
+		return "", false
 	}
-	if _, err := writePipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
-		return 0, skipped, fmt.Errorf("redisstore: write pool system leases index: %w", err)
+	return key, true
+}
+
+func (s *systemDrainingIndexStore) backfillOnePoolLeaseEntry(
+	ctx context.Context,
+	c redis.Cmdable,
+	poolID, leasesKey, aid, attKey, initialSysID string,
+) (indexed, skipped bool, err error) {
+	const maxAttempts = 3
+	curSysID := initialSysID
+	for attempt := range maxAttempts {
+		sysLeasesKey, ok := validPoolSystemLeasesKey(poolID, curSysID)
+		if !ok {
+			return false, true, nil
+		}
+		reply, runErr := s.store.pin.Run(
+			ctx,
+			PoolSystemLeasesBackfillEntry,
+			[]string{leasesKey, attKey, sysLeasesKey},
+			[]any{aid, curSysID},
+			s.store.writePin,
+		)
+		if runErr != nil {
+			return false, false, translate(runErr)
+		}
+		code, ok := reply.(int64)
+		if !ok {
+			return false, false, fmt.Errorf("redisstore: malformed pool system leases backfill reply %T", reply)
+		}
+		switch code {
+		case poolIndexBackfillDeleted:
+			return false, false, nil
+		case poolIndexBackfillIndexed:
+			return true, false, nil
+		case poolIndexBackfillSkipped:
+			return false, true, nil
+		case poolIndexBackfillRetry:
+			if attempt+1 == maxAttempts {
+				return false, false, fmt.Errorf("%w: attempt %s changed holder concurrently during backfill after %d attempts", ErrRevisionMismatch, aid, maxAttempts)
+			}
+			reloaded, loadErr := c.HGet(ctx, attKey, "sys").Result()
+			if errors.Is(loadErr, redis.Nil) || reloaded == "" {
+				return false, true, nil
+			}
+			if loadErr != nil {
+				return false, false, fmt.Errorf("redisstore: reload pool lease holder %q: %w", aid, loadErr)
+			}
+			curSysID = reloaded
+		default:
+			return false, false, fmt.Errorf("redisstore: unexpected pool system leases backfill reply code %d", code)
+		}
 	}
-	return writes, skipped, nil
+	return false, false, fmt.Errorf("%w: attempt %s changed holder concurrently during backfill after %d attempts", ErrRevisionMismatch, aid, maxAttempts)
 }
 
 // BackfillAllPoolSystemLeases scans configured pools and runs the idempotent
