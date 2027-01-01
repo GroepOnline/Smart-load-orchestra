@@ -21,6 +21,7 @@ type Service struct {
 	catalogCRUDService
 	jobLifecycleService
 	jobAdmissionService
+	jobRetryService
 	jobGraphService
 	jobMatrixService
 	dispatchService
@@ -75,6 +76,7 @@ type approvalGateService struct{ svc *Service }
 type catalogCRUDService struct{ svc *Service }
 type jobLifecycleService struct{ svc *Service }
 type jobAdmissionService struct{ svc *Service }
+type jobRetryService struct{ svc *Service }
 
 type jobGraphService struct {
 	svc             *Service
@@ -119,6 +121,7 @@ func (s *Service) initCollaborators() {
 	s.catalogCRUDService = catalogCRUDService{svc: s}
 	s.jobLifecycleService = jobLifecycleService{svc: s}
 	s.jobAdmissionService = jobAdmissionService{svc: s}
+	s.jobRetryService = jobRetryService{svc: s}
 	s.jobGraphService = jobGraphService{svc: s}
 	s.jobMatrixService = jobMatrixService{svc: s}
 	s.dispatchService = dispatchService{svc: s}
