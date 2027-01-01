@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth/dpopproxy"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/authstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/mcpadapter"
@@ -157,6 +158,7 @@ func dpopVerifierFromConfig(cfg controlPlaneFile, opts ...dpopReplayOptions) (*a
 		Plane:             opt.plane,
 		PublicBaseURL:     publicBaseURL,
 		TrustProxyHeaders: trustProxy,
+		TrustedProxyCIDRs: dpopproxy.SplitTrustedProxyCIDRs(os.Getenv("CHEF_AUTH_DPOP_TRUSTED_PROXY_CIDRS"), cfg.Auth.DPoPTrustedProxyCIDRs),
 	})
 }
 

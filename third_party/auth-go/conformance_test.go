@@ -54,7 +54,20 @@ type actCase struct {
 
 func loadConformanceSuite(t *testing.T) conformanceSuite {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "internal", "auth", "testdata", "auth-dpop-delegation-conformance.v1.json"))
+	candidates := []string{
+		filepath.Join("..", "..", "internal", "auth", "testdata", "auth-dpop-delegation-conformance.v1.json"),
+		filepath.Join("..", "..", "internal", "chefauth", "testdata", "auth-dpop-delegation-conformance.v1.json"),
+	}
+	var (
+		raw []byte
+		err error
+	)
+	for _, p := range candidates {
+		raw, err = os.ReadFile(p)
+		if err == nil {
+			break
+		}
+	}
 	if err != nil {
 		t.Fatalf("read conformance vectors: %v", err)
 	}
