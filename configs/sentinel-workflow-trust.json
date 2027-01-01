@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "workflows": {
-    ".github/workflows/verify.yml": "6ba9dcf5ab9d350bf0ced2c9e6bbea248a956389c28056995d4bda6fa3545174",
+    ".github/workflows/verify.yml": "de7db638b737639e57636d76e22c3852f717cce1c32df8ab8c9ebdbcb6219d2d",
     ".github/workflows/hygiene.yml": "0e6ec532d9097a1b3e4f678a2d14d0ae49ffeca8c8fa86c73f634c3dee1096a6"
   },
   "contract_workflows": {
