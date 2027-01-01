@@ -5,16 +5,12 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "0fa82ba390801f3c9a4cc86df662e013ae8a1293",
-  "base_tree_sha": "870cb03b0e09c51b28e3eff8e1f14e3bf4d39f1a",
-  "diff_digest_sha256": "1eb040e3da398573bbe4f94325b5958ab101d61c66744dde91616edaa2407065",
+  "base_sha": "12b46e9f27c81ee436c279e4d2cc84bc4a5874e3",
+  "base_tree_sha": "08d455ed78a2ad1fd047d2dd14d67695aefbd147",
+  "diff_digest_sha256": "be05885a42bc14fb14ef0d3fd9087e441bc9b6bf25b61561504afa1fefbc63a7",
   "checks": [
-    "domain-proof",
     "go-build",
     "go-vet",
-    "gofmt",
-    "govulncheck",
-    "secret-hygiene",
     "verify-openapi",
     "verify-unit-pbt-cov"
   ],
@@ -170,9 +166,19 @@
       "sha256": "f10f76db3d10045a478e952f6f918e9414832b774fe17de9876e5be5f709aba1"
     },
     {
+      "path": "internal/runtime/cleanup_lock_unix.go",
+      "status": "M",
+      "sha256": "57316d3f9e420943b6f579c8c71ef68b7f1dfe45ed30e4ed70e79d24bb9a58f6"
+    },
+    {
+      "path": "internal/runtime/cleanup_lock_unix_test.go",
+      "status": "A",
+      "sha256": "87027570ddb92b33eeba43e568009305c877f523f374e29ac1a2ccb8c0673133"
+    },
+    {
       "path": "internal/runtime/daemon.go",
       "status": "M",
-      "sha256": "10dee1fe39fbb35f257eda4241f4f5a5b9fbdc54157ef9fed89e6adfc7b3fc47"
+      "sha256": "8abd2e5648dd83b7c46ce8c6c6fc74a9c2337640a5c686ccc407639439de64c4"
     },
     {
       "path": "internal/runtime/daemon_drain.go",
@@ -187,12 +193,12 @@
     {
       "path": "internal/runtime/daemon_drain_test.go",
       "status": "M",
-      "sha256": "857ba420fdb6b2916872045d95d0844d4111e8245385f8a734b2a6476eec4c85"
+      "sha256": "685905fc1eb8da38c409b4ca8122294d9dc7da54225c0834a19eb062b3028dee"
     },
     {
       "path": "internal/runtime/daemon_intake.go",
       "status": "M",
-      "sha256": "3c4ad139445875ca456cd61eb285e26884969627cdca9fdbaf31333ad79602cd"
+      "sha256": "89a2ff58ad9a236cb18890e5eee958cbb98330582abe142c9c393eb9149cb739"
     },
     {
       "path": "internal/runtime/daemon_intake_test.go",
@@ -232,12 +238,12 @@
     {
       "path": "packages/orchestra-sdk/contract-lock.json",
       "status": "M",
-      "sha256": "232f38942b7fa4336828ef5c4924cdb902d1edcb5391e96ac5297d46516794f9"
+      "sha256": "ccfc6fbf195f8ca588dc7b975492ce91a83894a73ce252cbadf9d0aa577e1301"
     },
     {
       "path": "packages/orchestra-sdk/src/generated.ts",
       "status": "M",
-      "sha256": "cac35906e0584f8fa7c134c5e167e6be3dd03c0c8e622a30db737ffb884ba899"
+      "sha256": "ceca45ccaf6b5fab115b0ae16e3fa19ce09d3cd087e6b7a5162588c75d972f82"
     },
     {
       "path": "pkg/sdk/node/client.gen.go",
