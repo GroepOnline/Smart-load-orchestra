@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "bca73dd03912212e712791a0e1e5f4783f926b4a",
   "base_tree_sha": "e48c597886df2ed4a2782f377a95fa627c7cf366",
-  "diff_digest_sha256": "b4122400e87a8f6375f82193a6e6cf2af77b27a3c94f9f7f168738c936fd30d1",
+  "diff_digest_sha256": "28303b62997d232b8e2c3a46f234e8632cc040b61219928a0b88e792c8d87d80",
   "checks": [
     "verify-gate"
   ],
@@ -75,7 +75,7 @@
     {
       "path": "internal/cli/cluster/discovery.go",
       "status": "A",
-      "sha256": "32f150f9deeee819824806224d2be4a912cd55419670862a680226d9ddfcd040"
+      "sha256": "d635728bc616f997bcf849ea6352b4d25fd855f23ec61f7bb97f2245f845836c"
     },
     {
       "path": "internal/cli/cluster/discovery_test.go",

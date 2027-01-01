@@ -34,7 +34,7 @@ type DiscoveryResult struct {
 
 // DiscoverProtectedResourceMetadata fetches and validates RFC 9728 metadata
 // from <endpoint>/.well-known/oauth-protected-resource.
-func DiscoverProtectedResourceMetadata(ctx context.Context, client *http.Client, endpoint string) (*DiscoveryResult, error) {
+func DiscoverProtectedResourceMetadata(ctx context.Context, client *httpclient.Client, endpoint string) (*DiscoveryResult, error) {
 	baseEP, err := ValidateURL("control", endpoint)
 	if err != nil {
 		return nil, err
