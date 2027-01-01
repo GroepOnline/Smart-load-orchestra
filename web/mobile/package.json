@@ -1,0 +1,21 @@
+{
+  "name": "@groeponline/orchestra-mobile-pwa",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "check": "tsc --noEmit",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "@groeponline/orchestra-sdk": "file:../../packages/orchestra-sdk"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^5.0.3",
+    "svelte": "^5.25.0",
+    "typescript": "5.8.3",
+    "vite": "^6.2.0"
+  }
+}
