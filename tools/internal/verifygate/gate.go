@@ -262,10 +262,12 @@ func runGoVet(root string, env []string, stdout, stderr io.Writer) error {
 	if err := runStreaming(root, env, stdout, stderr, "go", "vet", "./..."); err != nil {
 		return fmt.Errorf("go vet failed: %w", err)
 	}
-	authGoDir := filepath.Join(root, "third_party", "auth-go")
-	if isFilePath(filepath.Join(authGoDir, "go.mod")) {
-		if err := runStreaming(authGoDir, env, stdout, stderr, "go", "vet", "./..."); err != nil {
-			return fmt.Errorf("go vet (third_party/auth-go) failed: %w", err)
+	for _, rel := range []string{"third_party/auth-go", "third_party/status-go"} {
+		modDir := filepath.Join(root, filepath.FromSlash(rel))
+		if isFilePath(filepath.Join(modDir, "go.mod")) {
+			if err := runStreaming(modDir, env, stdout, stderr, "go", "vet", "./..."); err != nil {
+				return fmt.Errorf("go vet (%s) failed: %w", rel, err)
+			}
 		}
 	}
 	_, _ = fmt.Fprintln(stdout, "PASS: go-vet")
