@@ -33,6 +33,40 @@ type connectorEnvelope struct {
 	Payload   json.RawMessage   `json:"payload"`
 }
 
+// ConnectorPreviewResult captures the rendered connector payload and flattened
+// template variables produced for a dry-run webhook preview.
+type ConnectorPreviewResult struct {
+	ConnectorKind   domain.WebhookConnectorKind
+	RenderedPayload []byte
+	Variables       map[string]string
+}
+
+// PreviewConnectorPayload renders a sample event against connector using the
+// exact production renderConnectorPayload and flattenEventPayload logic without
+// performing any outbound HTTP request.
+func PreviewConnectorPayload(connector *domain.WebhookConnectorTemplate, eventID, eventType string, payload []byte) (ConnectorPreviewResult, error) {
+	kind := domain.WebhookConnectorKindGeneric
+	if connector != nil && connector.Kind != "" {
+		kind = connector.Kind
+	}
+	normalized := rawOrEmptyObject(payload)
+	vars := flattenEventPayload(eventID, eventType, normalized)
+	rendered, err := renderConnectorPayload(Delivery{
+		ID:        eventID,
+		EventType: eventType,
+		Payload:   normalized,
+		Connector: cloneWebhookConnector(connector),
+	})
+	if err != nil {
+		return ConnectorPreviewResult{}, err
+	}
+	return ConnectorPreviewResult{
+		ConnectorKind:   kind,
+		RenderedPayload: rendered,
+		Variables:       vars,
+	}, nil
+}
+
 // renderConnectorPayload transforms del.Payload into a declarative connector
 // routing envelope when del.Connector targets a non-generic connector. Generic
 // or nil connectors return del.Payload unchanged for full backward compatibility.

@@ -54,6 +54,7 @@ export const CONTROL_OPERATIONS = {
   DeleteTenantQuota: { operationId: "DeleteTenantQuota", method: "DELETE", path: "/v1/control/quotas/{id}", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: true },
   DeleteWebhookDestination: { operationId: "DeleteWebhookDestination", method: "DELETE", path: "/v1/control/webhooks/out/{id}", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: true },
   DrainSystem: { operationId: "DrainSystem", method: "POST", path: "/v1/control/systems/{id}/drain", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: true },
+  EvaluateEventTriggers: { operationId: "EvaluateEventTriggers", method: "POST", path: "/v1/control/event-triggers/evaluate", contract: "control-v1.yaml", pathParams: [] as const, isWrite: true },
   EvaluateRule: { operationId: "EvaluateRule", method: "POST", path: "/v1/control/rules/evaluate", contract: "control-v1.yaml", pathParams: [] as const, isWrite: true },
   ExportConfig: { operationId: "ExportConfig", method: "GET", path: "/v1/control/config/export", contract: "control-v1.yaml", pathParams: [] as const, isWrite: false },
   GetAdapterType: { operationId: "GetAdapterType", method: "GET", path: "/v1/control/adapter-types/{type}", contract: "control-v1.yaml", pathParams: ["type"] as const, isWrite: false },
@@ -100,6 +101,7 @@ export const CONTROL_OPERATIONS = {
   ListWebhookDestination: { operationId: "ListWebhookDestination", method: "GET", path: "/v1/control/webhooks/out", contract: "control-v1.yaml", pathParams: [] as const, isWrite: false },
   PauseSchedule: { operationId: "PauseSchedule", method: "POST", path: "/v1/control/schedules/{id}/pause", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: true },
   PauseSystem: { operationId: "PauseSystem", method: "POST", path: "/v1/control/systems/{id}/pause", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: true },
+  PreviewWebhookDestination: { operationId: "PreviewWebhookDestination", method: "POST", path: "/v1/control/webhooks/out/{id}/preview", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: true },
   PromoteShadowILBPolicy: { operationId: "PromoteShadowILBPolicy", method: "POST", path: "/v1/control/policy/ilb/promote", contract: "control-v1.yaml", pathParams: [] as const, isWrite: true },
   PutApproval: { operationId: "PutApproval", method: "PUT", path: "/v1/control/approvals/{id}", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: true },
   PutBudget: { operationId: "PutBudget", method: "PUT", path: "/v1/control/budgets/{id}", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: true },
@@ -185,6 +187,7 @@ export interface OrchestraControlOperations {
   deleteTenantQuota<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   deleteWebhookDestination<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   drainSystem<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
+  evaluateEventTriggers<T = Record<string, unknown>>(options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   evaluateRule<T = Record<string, unknown>>(options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   exportConfig<T = Record<string, unknown>>(options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<T>>;
   getAdapterType<T = Record<string, unknown>>(params: { type: string }, options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<T>>;
@@ -231,6 +234,7 @@ export interface OrchestraControlOperations {
   listWebhookDestination<T = OrchestraCollectionResponse>(options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<T>>;
   pauseSchedule<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   pauseSystem<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
+  previewWebhookDestination<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   promoteShadowILBPolicy<T = Record<string, unknown>>(options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   putApproval<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   putBudget<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
@@ -317,6 +321,7 @@ export function createControlOperations(exec: OrchestraOperationExecutor): Orche
     deleteTenantQuota: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.DeleteTenantQuota, params, options),
     deleteWebhookDestination: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.DeleteWebhookDestination, params, options),
     drainSystem: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.DrainSystem, params, options),
+    evaluateEventTriggers: <T = Record<string, unknown>>(options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.EvaluateEventTriggers, undefined, options),
     evaluateRule: <T = Record<string, unknown>>(options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.EvaluateRule, undefined, options),
     exportConfig: <T = Record<string, unknown>>(options?: OrchestraRequestOptions) => exec<T>(CONTROL_OPERATIONS.ExportConfig, undefined, options),
     getAdapterType: <T = Record<string, unknown>>(params: { type: string }, options?: OrchestraRequestOptions) => exec<T>(CONTROL_OPERATIONS.GetAdapterType, params, options),
@@ -363,6 +368,7 @@ export function createControlOperations(exec: OrchestraOperationExecutor): Orche
     listWebhookDestination: <T = OrchestraCollectionResponse>(options?: OrchestraRequestOptions) => exec<T>(CONTROL_OPERATIONS.ListWebhookDestination, undefined, options),
     pauseSchedule: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.PauseSchedule, params, options),
     pauseSystem: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.PauseSystem, params, options),
+    previewWebhookDestination: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.PreviewWebhookDestination, params, options),
     promoteShadowILBPolicy: <T = Record<string, unknown>>(options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.PromoteShadowILBPolicy, undefined, options),
     putApproval: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.PutApproval, params, options),
     putBudget: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.PutBudget, params, options),
