@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "bca73dd03912212e712791a0e1e5f4783f926b4a",
-  "base_tree_sha": "e48c597886df2ed4a2782f377a95fa627c7cf366",
-  "diff_digest_sha256": "5fb6720895adaec590d857bfe65dfb8c56c2d8918aa8920f8ee00adcd9544df9",
+  "base_sha": "ab556733388a9e1cd3a6cb04b7febe58ef5a3239",
+  "base_tree_sha": "a13cee851f838767697d79c0dcd743b00b850e9a",
+  "diff_digest_sha256": "930ce95bf68a1a98f90bd5cf11d7c9c8f5b1e338e3df2ee16074895a3bc9c576",
   "checks": [
     "verify-gate"
   ],
@@ -45,7 +45,7 @@
     {
       "path": "cmd/chef-server/plane_builders.go",
       "status": "M",
-      "sha256": "650c1e094b27a9f8681b4f5d87b51918036aeaac0d99a04f1af84200d11b0290"
+      "sha256": "70727ede45df4fb1c490d72c3bf6f20dc5ad5db311093f6cdf3938c94aa1f9af"
     },
     {
       "path": "internal/control/cache_store_binding_test.go",

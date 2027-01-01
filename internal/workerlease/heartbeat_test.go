@@ -1,0 +1,325 @@
+package workerlease_test
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/workerlease"
+)
+
+func TestCoordinatorHeartbeatRenewsLongPassAndBlocksStandby(t *testing.T) {
+	start := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
+	clk := newManualTimerClock(start)
+	store := newHookedLeaseStore(start)
+	advance := func(d time.Duration) {
+		store.clock.Advance(d)
+		clk.Advance(d)
+	}
+
+	leaseWindow := 15 * time.Second
+	metrics := workerlease.NewMetrics()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	coordA, err := workerlease.New(store, workerlease.Config{
+		Key:         workerlease.KeyControlRetention,
+		HolderID:    "replica-a",
+		LeaseWindow: leaseWindow,
+		Clock:       clk,
+		Logger:      logger,
+		Metrics:     metrics,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	coordB, err := workerlease.New(store, workerlease.Config{
+		Key:         workerlease.KeyControlRetention,
+		HolderID:    "replica-b",
+		LeaseWindow: leaseWindow,
+		Clock:       clk,
+		Logger:      logger,
+		Metrics:     metrics,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	passStarted := make(chan workerlease.Fence, 1)
+	passRelease := make(chan struct{})
+	passDone := make(chan error, 1)
+
+	go func() {
+		ran := coordA.RunIfLeader(context.Background(), func(passCtx context.Context) {
+			f, ok := workerlease.FenceFromContext(passCtx)
+			if !ok {
+				passDone <- errors.New("missing fence in pass context")
+				return
+			}
+			passStarted <- f
+			<-passRelease
+			passDone <- passCtx.Err()
+		})
+		if !ran {
+			passDone <- errors.New("coordA did not run")
+		}
+	}()
+
+	var initialFence workerlease.Fence
+	select {
+	case initialFence = <-passStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("pass never started")
+	}
+	if initialFence.Token != 1 || initialFence.Key != workerlease.KeyControlRetention || initialFence.HolderID != "replica-a" {
+		t.Fatalf("unexpected initial fence: %+v", initialFence)
+	}
+
+	// Simulate a pass lasting 3 * LeaseWindow (45s) in 5s heartbeat steps.
+	for step := range 9 {
+		advance(5 * time.Second)
+		select {
+		case <-store.renewDone:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("heartbeat renewal did not fire on step %d", step+1)
+		}
+		if coordB.RunIfLeader(context.Background(), func(context.Context) {}) {
+			t.Fatalf("replica-b acquired leadership during active pass on step %d", step+1)
+		}
+	}
+
+	close(passRelease)
+	select {
+	case err := <-passDone:
+		if err != nil {
+			t.Fatalf("long pass failed: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("long pass did not finish")
+	}
+	if coordA.FenceToken() != 1 {
+		t.Fatalf("coordA fence = %d; want 1", coordA.FenceToken())
+	}
+	if got := store.renewCalls.Load(); got < 9 {
+		t.Fatalf("renewCalls = %d; want >= 9", got)
+	}
+}
+
+func TestCoordinatorTransientRenewFailureSelfFencesBeforeExpiry(t *testing.T) {
+	start := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
+	clk := newManualTimerClock(start)
+	store := newHookedLeaseStore(start)
+	advance := func(d time.Duration) {
+		store.clock.Advance(d)
+		clk.Advance(d)
+	}
+
+	leaseWindow := 15 * time.Second // safety margin = 3s, self-fence at +12s (< 15s expiry)
+	metrics := workerlease.NewMetrics()
+	coord, err := workerlease.New(store, workerlease.Config{
+		Key:         workerlease.KeyControlBacklog,
+		HolderID:    "replica-a",
+		LeaseWindow: leaseWindow,
+		Clock:       clk,
+		Metrics:     metrics,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	passStarted := make(chan struct{})
+	passCause := make(chan error, 1)
+
+	go func() {
+		coord.RunIfLeader(context.Background(), func(passCtx context.Context) {
+			close(passStarted)
+			<-passCtx.Done()
+			passCause <- context.Cause(passCtx)
+		})
+	}()
+
+	select {
+	case <-passStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("pass never started")
+	}
+
+	// Inject transient Valkey error on all subsequent Renew calls.
+	store.mu.Lock()
+	store.renewErr = errors.New("valkey network partition")
+	store.mu.Unlock()
+
+	// Advance 5s and 10s (both Renew calls fail transiently, still before 12s deadline).
+	advance(5 * time.Second)
+	<-store.renewDone
+	advance(5 * time.Second)
+	<-store.renewDone
+
+	select {
+	case cause := <-passCause:
+		t.Fatalf("pass cancelled prematurely at +10s: %v", cause)
+	default:
+	}
+
+	// Advance 2s to +12s (= expiresAt - safetyMargin, strictly before 15s expiry).
+	advance(2 * time.Second)
+	select {
+	case cause := <-passCause:
+		if !errors.Is(cause, workerlease.ErrLeaseLost) {
+			t.Fatalf("pass cancellation cause = %v; want ErrLeaseLost", cause)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("pass was not self-fenced before expiresAt")
+	}
+	if !clk.Now().Before(start.Add(leaseWindow)) {
+		t.Fatalf("self-fence did not happen before expiresAt: now=%v expiresAt=%v", clk.Now(), start.Add(leaseWindow))
+	}
+	if coord.FenceToken() != 0 {
+		t.Fatalf("fence token after self-fence = %d; want 0", coord.FenceToken())
+	}
+}
+
+func TestCoordinatorAuthoritativeLeaseLossCancelsImmediately(t *testing.T) {
+	lossErrors := []struct {
+		name string
+		err  error
+	}{
+		{"ErrNoLease", redisstore.ErrNoLease},
+		{"ErrFenceMismatch", redisstore.ErrFenceMismatch},
+		{"ErrNotHolder", redisstore.ErrNotHolder},
+		{"ErrLeaseHeld", redisstore.ErrLeaseHeld},
+		{"ErrLeaseExpired", domain.ErrLeaseExpired},
+	}
+
+	for _, tc := range lossErrors {
+		t.Run(tc.name, func(t *testing.T) {
+			start := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
+			clk := newManualTimerClock(start)
+			store := newHookedLeaseStore(start)
+
+			coord, err := workerlease.New(store, workerlease.Config{
+				Key:         workerlease.KeyControlMaintenance,
+				HolderID:    "replica-a",
+				LeaseWindow: 15 * time.Second,
+				Clock:       clk,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			passStarted := make(chan struct{})
+			passCause := make(chan error, 1)
+
+			go func() {
+				coord.RunIfLeader(context.Background(), func(passCtx context.Context) {
+					close(passStarted)
+					<-passCtx.Done()
+					passCause <- context.Cause(passCtx)
+				})
+			}()
+
+			<-passStarted
+			store.mu.Lock()
+			store.renewErr = tc.err
+			store.mu.Unlock()
+
+			// First heartbeat at +5s sees authoritative loss and cancels immediately.
+			store.clock.Advance(5 * time.Second)
+			clk.Advance(5 * time.Second)
+
+			select {
+			case cause := <-passCause:
+				if !errors.Is(cause, workerlease.ErrLeaseLost) {
+					t.Fatalf("cause = %v; want ErrLeaseLost", cause)
+				}
+				if !errors.Is(cause, tc.err) {
+					t.Fatalf("cause = %v; want wrapped %v", cause, tc.err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("pass was not cancelled immediately on authoritative lease loss")
+			}
+			if coord.FenceToken() != 0 {
+				t.Fatalf("fence token = %d; want 0", coord.FenceToken())
+			}
+			if _, ok := coord.Fence(); ok {
+				t.Fatal("expected Fence() to return false after authoritative loss")
+			}
+		})
+	}
+}
+
+func TestCoordinatorRunEventLoopStopsHeartbeatBeforeRelease(t *testing.T) {
+	start := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
+	clk := newManualTimerClock(start)
+	store := newHookedLeaseStore(start)
+
+	var renewInFlight atomic.Int32
+	var releaseSawRenew atomic.Bool
+	store.onRenew = func() {
+		renewInFlight.Add(1)
+		defer renewInFlight.Add(-1)
+	}
+	store.onRelease = func() {
+		if renewInFlight.Load() > 0 {
+			releaseSawRenew.Store(true)
+		}
+	}
+
+	coord, err := workerlease.New(store, workerlease.Config{
+		Key:         workerlease.KeyControlRetention,
+		HolderID:    "replica-a",
+		LeaseWindow: 15 * time.Second,
+		Clock:       clk,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	firstPass := make(chan struct{})
+	loopDone := make(chan struct{})
+
+	go func() {
+		defer close(loopDone)
+		coord.RunEventLoop(ctx, 10*time.Minute, nil, func(context.Context) {
+			select {
+			case <-firstPass:
+			default:
+				close(firstPass)
+			}
+		})
+	}()
+
+	<-firstPass
+	// Between slow 10-minute ticks, background heartbeat keeps the 15s lease alive.
+	for range 4 {
+		store.clock.Advance(5 * time.Second)
+		clk.Advance(5 * time.Second)
+		select {
+		case <-store.renewDone:
+		case <-time.After(2 * time.Second):
+			t.Fatal("expected heartbeat renewal between slow ticks")
+		}
+	}
+	if coord.FenceToken() != 1 {
+		t.Fatalf("fence token = %d; want 1", coord.FenceToken())
+	}
+
+	cancel()
+	select {
+	case <-loopDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("RunEventLoop did not exit cleanly")
+	}
+	if releaseSawRenew.Load() {
+		t.Fatal("Release ran while a heartbeat Renew was still in flight")
+	}
+	if coord.FenceToken() != 0 {
+		t.Fatalf("fence token after shutdown = %d; want 0", coord.FenceToken())
+	}
+}
