@@ -34,7 +34,7 @@ func seedBootstrapEntities(t *testing.T, h *testControlHarness) {
 	}
 }
 
-func TestOnboardingStatusAndCIRepository(t *testing.T) {
+func TestOnboardingStatusBeforeAndAfterBootstrap(t *testing.T) {
 	h := newTestControlHarness(t)
 	ctx := context.Background()
 
@@ -62,6 +62,12 @@ func TestOnboardingStatusAndCIRepository(t *testing.T) {
 	if status.SourceCount != 0 || status.RuleCount != 1 {
 		t.Fatalf("unexpected counts: %+v", status)
 	}
+}
+
+func TestOnboardCIRepositoryValidationErrors(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	seedBootstrapEntities(t, h)
 
 	req := onboarding.CIRepositoryRequest{
 		Repository: "GroepOnline/smart-demo",
@@ -69,28 +75,54 @@ func TestOnboardingStatusAndCIRepository(t *testing.T) {
 		Pool:       "oci_arc_generic",
 	}
 
-	// Missing If-Match -> 428.
-	if _, _, err := h.svc.OnboardCIRepository(ctx, MutateOptions{IdempotencyKey: "k-no-ifmatch"}, req); err == nil {
-		t.Fatal("expected 428 for missing If-Match")
-	} else if ce, ok := errors.AsType[*ControlError](err); !ok || ce.StatusHint != http.StatusPreconditionRequired {
-		t.Fatalf("got err=%v, want 428", err)
+	cases := []struct {
+		name       string
+		opts       MutateOptions
+		wantStatus int
+	}{
+		{
+			name:       "missing_if_match",
+			opts:       MutateOptions{IdempotencyKey: "k-no-ifmatch"},
+			wantStatus: http.StatusPreconditionRequired,
+		},
+		{
+			name:       "missing_idempotency_key",
+			opts:       MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}},
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name: "stale_if_match",
+			opts: MutateOptions{
+				Precondition:   Precondition{IfMatch: new(`"rev-99"`)},
+				IdempotencyKey: "k-stale",
+			},
+			wantStatus: http.StatusPreconditionFailed,
+		},
 	}
 
-	// Missing Idempotency-Key -> 400.
-	if _, _, err := h.svc.OnboardCIRepository(ctx, MutateOptions{Precondition: Precondition{IfMatch: new(`"rev-1"`)}}, req); err == nil {
-		t.Fatal("expected 400 for missing Idempotency-Key")
-	} else if ce, ok := errors.AsType[*ControlError](err); !ok || ce.StatusHint != http.StatusBadRequest {
-		t.Fatalf("got err=%v, want 400", err)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, err := h.svc.OnboardCIRepository(ctx, tc.opts, req)
+			if err == nil {
+				t.Fatalf("expected status %d, got nil error", tc.wantStatus)
+			}
+			ce, ok := errors.AsType[*ControlError](err)
+			if !ok || ce.StatusHint != tc.wantStatus {
+				t.Fatalf("got err=%v, want status %d", err, tc.wantStatus)
+			}
+		})
 	}
+}
 
-	// Stale If-Match -> 412.
-	if _, _, err := h.svc.OnboardCIRepository(ctx, MutateOptions{
-		Precondition:   Precondition{IfMatch: new(`"rev-99"`)},
-		IdempotencyKey: "k-stale",
-	}, req); err == nil {
-		t.Fatal("expected 412 for stale If-Match")
-	} else if ce, ok := errors.AsType[*ControlError](err); !ok || ce.StatusHint != http.StatusPreconditionFailed {
-		t.Fatalf("got err=%v, want 412", err)
+func TestOnboardCIRepositoryDryRunLiveAndReplay(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	seedBootstrapEntities(t, h)
+
+	req := onboarding.CIRepositoryRequest{
+		Repository: "GroepOnline/smart-demo",
+		Labels:     []string{"self-hosted", "linux"},
+		Pool:       "oci_arc_generic",
 	}
 
 	// Dry-run validates without mutating store.
@@ -119,14 +151,17 @@ func TestOnboardingStatusAndCIRepository(t *testing.T) {
 	if live.DryRun || rev2 != 2 || live.ETag != `"rev-2"` || live.PoolID != "polp_01KE5Q86002G7PT7N53C4F5A0S" {
 		t.Fatalf("unexpected live result=%+v rev=%d", live, rev2)
 	}
-	if _, _, err := h.store.Load(ctx, domain.KindSecretRef, live.SecretRefID); err != nil {
-		t.Fatalf("expected persisted SecretRef %s: %v", live.SecretRefID, err)
-	}
-	if _, _, err := h.store.Load(ctx, domain.KindSource, live.SourceID); err != nil {
-		t.Fatalf("expected persisted Source %s: %v", live.SourceID, err)
-	}
-	if _, _, err := h.store.Load(ctx, domain.KindRule, live.RuleID); err != nil {
-		t.Fatalf("expected persisted Rule %s: %v", live.RuleID, err)
+	for _, check := range []struct {
+		kind domain.EntityKind
+		id   string
+	}{
+		{domain.KindSecretRef, live.SecretRefID},
+		{domain.KindSource, live.SourceID},
+		{domain.KindRule, live.RuleID},
+	} {
+		if _, _, err := h.store.Load(ctx, check.kind, check.id); err != nil {
+			t.Fatalf("expected persisted %s %s: %v", check.kind, check.id, err)
+		}
 	}
 
 	// Idempotent replay with same key returns identical result without bumping revision.

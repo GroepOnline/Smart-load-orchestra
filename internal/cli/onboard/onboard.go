@@ -14,9 +14,9 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/oklog/ulid/v2"
 	"github.com/spf13/pflag"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
@@ -107,7 +107,11 @@ func FetchStatus(ctx context.Context, endpoint string, apiDo APIDoFunc) (Status,
 
 // GenerateSourceID produces a valid src_<ULID> for smoke-test jobs when no Source is registered yet.
 func GenerateSourceID() (string, error) {
-	id, err := ulid.New(ulid.Now(), rand.Reader)
+	var entropy [10]byte
+	if _, err := rand.Read(entropy[:]); err != nil {
+		return "", fmt.Errorf("generate source id: %w", err)
+	}
+	id, err := domain.NewULID(clock.NowUTC().UnixMilli(), entropy)
 	if err != nil {
 		return "", fmt.Errorf("generate source id: %w", err)
 	}

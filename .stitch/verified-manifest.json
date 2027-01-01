@@ -7,11 +7,16 @@
   "base_ref": "origin/main",
   "base_sha": "2f963153676d77f204626511a15f90d854d73249",
   "base_tree_sha": "f95aa473f69718f806f2da9d08064e9279b994ce",
-  "diff_digest_sha256": "4ad2185f3a6c0c1988e9eac37d3db351b3352b93b21bc7c971e1c996c82c80d5",
+  "diff_digest_sha256": "96e3ac532dd85b6734cb2fd5ffea21ac17d6781b680dd24917b051c6695b3eca",
   "checks": [
     "verify-gate"
   ],
   "changed_files": [
+    {
+      "path": ".gitleaks.toml",
+      "status": "M",
+      "sha256": "af1964b8e485adc58ce2246511f5e7ae45ec52755021a01f1820670ec48abaac"
+    },
     {
       "path": "README.md",
       "status": "M",
@@ -75,7 +80,7 @@
     {
       "path": "internal/cli/onboard/onboard.go",
       "status": "A",
-      "sha256": "b736d08e7b95beb46f733e2cfc0f905c38c178601b835df68f3e85843163ef52"
+      "sha256": "78616063094f005a2bd90aa58a85e62e8b5c11d248b48d3244e8d53db4877b70"
     },
     {
       "path": "internal/cli/onboard/onboard_test.go",
@@ -135,7 +140,7 @@
     {
       "path": "internal/control/onboarding_test.go",
       "status": "A",
-      "sha256": "202ba022f2f4248ede4e2c5b7009a8bbe09a1f95803f7bd2113cc9cb52f00baf"
+      "sha256": "a69099489b336c8ee6e64ea99f2ddf593cb871a8bebbd9fd3c1907d4e03cc000"
     },
     {
       "path": "internal/control/pool_indexes.go",
