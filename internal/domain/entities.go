@@ -265,6 +265,7 @@ type Job struct {
 	State             JobState        `json:"state"`
 	RetryOfJobID      *string         `json:"retry_of_job_id,omitempty"`
 	LatestAttemptID   *string         `json:"latest_attempt_id,omitempty"`
+	ApprovalID        *string         `json:"approval_id,omitempty"`
 	DependsOn         []JobDependency `json:"depends_on,omitempty"`
 	MatrixGroupID     *string         `json:"matrix_group_id,omitempty"`
 	FailFast          *bool           `json:"fail_fast,omitempty"`

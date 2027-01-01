@@ -2864,8 +2864,10 @@ type Identity struct {
 
 // Job Queued or dispatched workload request targeting a pool and execution profile.
 type Job struct {
-	BudgetId  *string   `json:"budget_id"`
-	CreatedAt time.Time `json:"created_at"`
+	// ApprovalId Optional read-only identifier of the linked approval record for an approval_gate job once activated.
+	ApprovalId *string   `json:"approval_id,omitempty"`
+	BudgetId   *string   `json:"budget_id"`
+	CreatedAt  time.Time `json:"created_at"`
 
 	// DependsOn Optional upstream job dependencies that must reach terminal satisfaction before this job is dispatched.
 	DependsOn *[]struct {

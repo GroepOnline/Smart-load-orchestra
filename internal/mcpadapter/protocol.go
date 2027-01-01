@@ -103,6 +103,7 @@ func NewServer(cfg ServerConfig) *Server {
 	s.registerTools(systemAndLeaseTools())
 	s.registerTools(registrationTools())
 	s.registerTools(governanceTools())
+	s.registerTools(approvalGateTools())
 	s.registerTools(ilbTools())
 	s.registerTools(telemetryTools())
 	return s

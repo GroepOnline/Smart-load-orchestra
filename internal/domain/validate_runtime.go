@@ -79,6 +79,9 @@ func (j *Job) validateRefs() error {
 	if err := checkOptRef(kind, "latest_attempt_id", j.LatestAttemptID, KindAttempt); err != nil {
 		return err
 	}
+	if j.ApprovalID != nil {
+		return invalid(kind, "approval_id", "must be omitted for workload jobs")
+	}
 	return j.validateDependsOn()
 }
 

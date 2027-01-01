@@ -140,6 +140,13 @@
       "pattern": "^att_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
       "description": "Optional identifier of the latest execution attempt recorded for this job. Omitted when the job has not been dispatched yet."
     },
+    "approval_id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^apr_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+      "readOnly": true,
+      "description": "Optional read-only identifier of the linked approval record for an approval_gate job once activated."
+    },
     "depends_on": {
       "type": "array",
       "maxItems": 32,

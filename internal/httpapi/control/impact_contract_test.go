@@ -115,7 +115,7 @@ func TestJobAdmissionMatchesClientOwnedJobContract(t *testing.T) {
 	serverOwned := map[string]bool{
 		"id": true, "schema_version": true, "revision": true,
 		"created_at": true, "updated_at": true, "retry_of_job_id": true,
-		"latest_attempt_id": true, "matrix_group_id": true,
+		"latest_attempt_id": true, "approval_id": true, "matrix_group_id": true,
 		"fail_fast": true, "max_parallel": true,
 		"trigger_context": true,
 	}

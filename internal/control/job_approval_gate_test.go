@@ -123,6 +123,9 @@ func TestApprovalGateDAGApproveFlow(t *testing.T) {
 	requireDispatchTraceMissing(t, h, gateID)
 
 	aprID := approvalGateApprovalID(gateID)
+	if gateJob.ApprovalID == nil || *gateJob.ApprovalID != aprID {
+		t.Fatalf("gateJob.ApprovalID = %v, want %q", gateJob.ApprovalID, aprID)
+	}
 	apr, aprRev, err := h.svc.GetApproval(ctx, aprID)
 	if err != nil {
 		t.Fatalf("GetApproval(%s): %v", aprID, err)

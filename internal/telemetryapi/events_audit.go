@@ -299,23 +299,51 @@ func (s *Service) scanCount(ctx context.Context, kind domain.EntityKind, match f
 	}
 }
 
-func (s *Service) countQueuedJobs(ctx context.Context) (int, error) {
+func decodeOverviewJobCardinalities(counts []int64) (int, int, error) {
+	if len(counts) != 2 || counts[0] < 0 || counts[0] > math.MaxInt || counts[1] < 0 || counts[1] > math.MaxInt {
+		return 0, 0, fmt.Errorf("telemetryapi: invalid overview job cardinality response")
+	}
+	return int(counts[0]), int(counts[1]), nil
+}
+
+func (s *Service) countOverviewJobs(ctx context.Context) (int, int, error) {
 	if reader, ok := s.deps.Entities.(jobFilterIndexCardinalityReader); ok {
 		counts, err := reader.JobFilterIndexCardinalities(ctx, []redisstore.JobFilterIndex{
 			{Kind: redisstore.JobFilterState, State: domain.JobQueued},
+			{Kind: redisstore.JobFilterState, State: domain.JobAwaitingApproval},
 		})
 		if err != nil {
-			return 0, err
+			return 0, 0, err
 		}
-		if len(counts) != 1 || counts[0] < 0 || counts[0] > math.MaxInt {
-			return 0, fmt.Errorf("telemetryapi: invalid queued job cardinality response")
-		}
-		return int(counts[0]), nil
+		return decodeOverviewJobCardinalities(counts)
 	}
-	return s.scanCount(ctx, domain.KindJob, func(raw json.RawMessage) bool {
-		var job domain.Job
-		return json.Unmarshal(raw, &job) == nil && job.State == domain.JobQueued
-	})
+	queued := 0
+	awaiting := 0
+	cursor := ""
+	pageLimit := max(s.cfg.PageLimit, 256)
+	for {
+		raws, next, err := s.deps.Entities.Scan(ctx, domain.KindJob, cursor, pageLimit)
+		if err != nil {
+			return 0, 0, err
+		}
+		for _, raw := range raws {
+			var job domain.Job
+			if json.Unmarshal(raw, &job) != nil {
+				continue
+			}
+			switch job.State {
+			case domain.JobQueued:
+				queued++
+			case domain.JobAwaitingApproval:
+				awaiting++
+			default:
+			}
+		}
+		if next == "" {
+			return queued, awaiting, nil
+		}
+		cursor = next
+	}
 }
 
 func (s *Service) Overview(ctx context.Context) (telemetryhttp.Overview, error) {
@@ -326,14 +354,15 @@ func (s *Service) Overview(ctx context.Context) (telemetryhttp.Overview, error) 
 	if err != nil {
 		return telemetryhttp.Overview{}, err
 	}
-	queued, err := s.countQueuedJobs(ctx)
+	queued, awaitingApproval, err := s.countOverviewJobs(ctx)
 	if err != nil {
 		return telemetryhttp.Overview{}, err
 	}
 	return telemetryhttp.Overview{
-		QueuedJobs:     queued,
-		Systems:        systems,
-		SnapshotCursor: strconv.FormatInt(s.deps.Clock.Now().UnixMilli(), 10),
+		AwaitingApprovalJobs: awaitingApproval,
+		QueuedJobs:           queued,
+		Systems:              systems,
+		SnapshotCursor:       strconv.FormatInt(s.deps.Clock.Now().UnixMilli(), 10),
 	}, nil
 }
 

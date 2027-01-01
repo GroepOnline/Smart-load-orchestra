@@ -39,6 +39,9 @@ func (j *Job) validateApprovalGate() error {
 	if j.RetryOfJobID != nil && *j.RetryOfJobID == j.ID {
 		return invalid(kind, "retry_of_job_id", "must not reference the job itself")
 	}
+	if err := checkOptRef(kind, "approval_id", j.ApprovalID, KindApproval); err != nil {
+		return err
+	}
 	if err := j.validateDependsOn(); err != nil {
 		return err
 	}

@@ -75,6 +75,8 @@ func (s *approvalGateService) transitionApprovalGateToAwaiting(ctx context.Conte
 	if err := next.Apply(domain.JobAwaitApproval); err != nil {
 		return domain.Job{}, false, translateError(err)
 	}
+	approvalID := approvalGateApprovalID(job.ID)
+	next.ApprovalID = &approvalID
 	ifMatch := domain.ETag(job.Revision)
 	updated, _, err := s.svc.PutJob(ctx, job.ID, MutateOptions{
 		IdempotencyKey: "approval-gate-open:" + job.ID,

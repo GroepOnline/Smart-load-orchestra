@@ -845,11 +845,13 @@ type LogRecord struct {
 	Offset  int    `json:"offset"`
 }
 
-// Overview Telemetry summary snapshot with cursor, active systems, and queued job count.
+// Overview Telemetry summary snapshot with cursor, active systems, queued job count, and awaiting-approval gate count.
 type Overview struct {
-	QueuedJobs     int    `json:"queued_jobs"`
-	SnapshotCursor string `json:"snapshot_cursor"`
-	Systems        int    `json:"systems"`
+	// AwaitingApprovalJobs Count of approval_gate jobs currently paused in awaiting_approval.
+	AwaitingApprovalJobs int    `json:"awaiting_approval_jobs"`
+	QueuedJobs           int    `json:"queued_jobs"`
+	SnapshotCursor       string `json:"snapshot_cursor"`
+	Systems              int    `json:"systems"`
 }
 
 // Problem RFC 9457 Problem Details error payload.
