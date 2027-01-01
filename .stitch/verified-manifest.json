@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "0fa82ba390801f3c9a4cc86df662e013ae8a1293",
-  "base_tree_sha": "870cb03b0e09c51b28e3eff8e1f14e3bf4d39f1a",
-  "diff_digest_sha256": "f6dfef33d60214c3504e40271b619047bfc4cd817bdd44c50eefb46f62ca6749",
+  "base_sha": "ab556733388a9e1cd3a6cb04b7febe58ef5a3239",
+  "base_tree_sha": "a13cee851f838767697d79c0dcd743b00b850e9a",
+  "diff_digest_sha256": "aa4c27b7c33bf166ec4497b146e01c2126d9b34d69f337787e8947625bb022f1",
   "checks": [
     "go-build",
     "go-vet",
@@ -25,7 +25,7 @@
     {
       "path": "cmd/chef-server/background_workers.go",
       "status": "M",
-      "sha256": "ccd0a45626db078487ee2ddcc96747fb6c9edfa02629df183874b2b6298b3908"
+      "sha256": "2ba71824b7e4f954e6a5473c8268f2227a9e5f373ccb6848a7e5242043613ede"
     },
     {
       "path": "cmd/chef-server/control_plane.go",
@@ -45,7 +45,7 @@
     {
       "path": "cmd/chef-server/plane_builders.go",
       "status": "M",
-      "sha256": "d1b8f52f1fe8682dc9e683b77d024bab02b16ac5535619369d0e45d0e10083a0"
+      "sha256": "25ce515f6f77545eb52d27cb0a5439b490caa44c166ef89379d1c1aa72212cdb"
     },
     {
       "path": "cmd/chef-server/telemetry_plane.go",
@@ -240,7 +240,7 @@
     {
       "path": "internal/workerlease/coordinator.go",
       "status": "M",
-      "sha256": "198b3150fe30dd5def88f34bf7dfd485327276636954244cf540bfc61500e691"
+      "sha256": "25cc3232d5a6d0deb02d838988bc2bbe0fafe9d44188ba247b26a1f437e126ac"
     },
     {
       "path": "packages/orchestra-sdk/contract-lock.json",
