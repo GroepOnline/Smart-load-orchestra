@@ -42,6 +42,7 @@ type SandboxRequest struct {
 	HiddenHostPaths       []string
 	ReadOnlyBindPaths     []string
 	MaskedRoots           []MaskedRootBind
+	SecretDir             string
 	NetworkIsolated       bool
 }
 

@@ -219,6 +219,9 @@ type AuxStore interface {
 	ListJobDependencyLineage(ctx context.Context, upstreamJobID, cursor string, limit int) ([]string, string, error)
 	ScanDirtyDependencyUpstreamIDs(ctx context.Context, cursor string, limit int) ([]string, string, error)
 	ClearDirtyDependencyUpstreamIDs(ctx context.Context, upstreamJobIDs ...string) error
+	EnqueueJobRetry(ctx context.Context, jobID string, nextRetryAt time.Time) error
+	RemoveJobRetry(ctx context.Context, jobID string) error
+	ListDueJobRetryIDs(ctx context.Context, now time.Time, limit int) ([]string, error)
 	LoadJobMatrixGroupState(ctx context.Context, groupID string) (redisstore.JobMatrixGroupState, error)
 	ScanActiveJobMatrixGroups(ctx context.Context, cursor string, limit int) ([]string, string, error)
 	ReconcileJobMatrixGroupSlots(ctx context.Context, groupID string, terminalIDs []string, pruneGroup bool) ([]string, error)
@@ -330,6 +333,11 @@ type AttemptOfferStore interface {
 }
 
 // Dependencies bundles all ports and adapters required by Service.
+// FeatureFlagEvaluator evaluates boolean rollout flags locally and fails open.
+type FeatureFlagEvaluator interface {
+	EvaluateBoolFlag(flagKey, distinctID string, defaultValue bool) bool
+}
+
 type Dependencies struct {
 	Entities      domain.EntityStore
 	Aux           AuxStore
@@ -345,6 +353,7 @@ type Dependencies struct {
 	Attempts      AttemptOfferStore
 	AttemptPin    redisstore.Pin
 	Push          redisstore.PushPublisher
+	FeatureFlags  FeatureFlagEvaluator
 }
 
 func (d Dependencies) validate() error {
