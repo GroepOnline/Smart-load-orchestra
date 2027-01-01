@@ -246,6 +246,9 @@ func (d *LinuxSandboxDriver) Prepare(_ context.Context, req SandboxRequest) (*Sa
 	if !d.Supports(req.IsolationClass) {
 		return nil, fmt.Errorf("%w: %q", ErrUnsupportedIsolationClass, req.IsolationClass)
 	}
+	if len(req.Services) > 0 || len(req.SidecarServices) > 0 {
+		return nil, fmt.Errorf("%w: %q does not support sidecar services", ErrUnsupportedIsolationClass, req.IsolationClass)
+	}
 	if len(req.Argv) == 0 {
 		return nil, errors.New("runtime: sandbox command argv is required")
 	}

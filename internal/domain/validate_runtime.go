@@ -70,10 +70,15 @@ func (j *Job) validateExecutionFields() error {
 	if !j.HandoffMode.Valid() {
 		return invalid(kind, "handoff_mode", fmt.Sprintf("invalid value %q", j.HandoffMode))
 	}
+	var primaryCPU, primaryMem int64
 	if j.ResourcesOverride != nil {
 		if err := firstErr(checkPos(kind, "estimated_units", j.EstimatedUnits), checkResources(kind, "resources_override", *j.ResourcesOverride)); err != nil {
 			return err
 		}
+		primaryCPU, primaryMem = j.ResourcesOverride.CPUMillis, j.ResourcesOverride.MemoryBytes
+	}
+	if err := j.validateJobServices(primaryCPU, primaryMem); err != nil {
+		return err
 	}
 	if !j.State.Valid() || j.State == JobAwaitingApproval {
 		return invalid(kind, "state", fmt.Sprintf("invalid value %q", j.State))
@@ -156,17 +161,10 @@ func (a *Attempt) Validate() error {
 		a.validateKind(kind), checkRef(kind, "job_id", a.JobID, KindJob), checkRef(kind, "system_id", a.SystemID, KindSystem),
 		checkPos(kind, "fence_token", a.FenceToken), checkPos(kind, "lease_expires_at_ms", a.LeaseExpiresAtMs),
 		checkNonEmpty(kind, "isolation_class", a.IsolationClass), checkPos(kind, "estimated_units", a.EstimatedUnits),
+		checkEnum(kind, "handoff_mode", a.HandoffMode, a.HandoffMode.Valid()),
+		validateAttemptTerminalEvidence(kind, a), checkEnum(kind, "state", a.State, a.State.Valid()),
 	); err != nil {
 		return err
-	}
-	if !a.HandoffMode.Valid() {
-		return invalid(kind, "handoff_mode", fmt.Sprintf("invalid value %q", a.HandoffMode))
-	}
-	if err := validateAttemptTerminalEvidence(kind, a); err != nil {
-		return err
-	}
-	if !a.State.Valid() {
-		return invalid(kind, "state", fmt.Sprintf("invalid value %q", a.State))
 	}
 	return validateAttemptOutcome(kind, a)
 }
@@ -242,13 +240,10 @@ func (t *DecisionTrace) Validate() error {
 	}
 	for i, c := range t.Candidates {
 		field := fmt.Sprintf("candidates[%d]", i)
-		if err := checkRef(kind, field+".system_id", c.SystemID, KindSystem); err != nil {
-			return err
-		}
 		if c.Subscores == nil {
 			return invalid(kind, field+".subscores", "must be present")
 		}
-		if err := checkStrings(kind, field+".rejection_reasons", c.RejectionReasons); err != nil {
+		if err := firstErr(checkRef(kind, field+".system_id", c.SystemID, KindSystem), checkStrings(kind, field+".rejection_reasons", c.RejectionReasons)); err != nil {
 			return err
 		}
 	}
@@ -267,33 +262,20 @@ func validateTracePolicyMeta(kind EntityKind, role, digest string) error {
 
 func (b *Budget) Validate() error {
 	const kind = KindBudget
-	if err := firstErr(b.validateKind(kind), checkPos(kind, "limit", b.Limit), checkNonNeg(kind, "reserved", b.Reserved)); err != nil {
-		return err
-	}
-	if !b.Unit.Valid() {
-		return invalid(kind, "unit", fmt.Sprintf("invalid value %q", b.Unit))
-	}
-	if !b.Window.Valid() {
-		return invalid(kind, "window", fmt.Sprintf("invalid value %q", b.Window))
-	}
-	return checkNonNeg(kind, "spent", b.Spent)
+	return firstErr(
+		b.validateKind(kind), checkPos(kind, "limit", b.Limit), checkNonNeg(kind, "reserved", b.Reserved),
+		checkEnum(kind, "unit", b.Unit, b.Unit.Valid()), checkEnum(kind, "window", b.Window, b.Window.Valid()),
+		checkNonNeg(kind, "spent", b.Spent),
+	)
 }
 
 func (r *RateCard) Validate() error {
 	const kind = KindRateCard
-	if err := firstErr(r.validateKind(kind), checkNonNegFloat(kind, "unit_multiplier", r.UnitMultiplier), checkNonNeg(kind, "free_allowance", r.FreeAllowance)); err != nil {
-		return err
-	}
-	if !r.Unit.Valid() {
-		return invalid(kind, "unit", fmt.Sprintf("invalid value %q", r.Unit))
-	}
-	if !r.Source.Valid() {
-		return invalid(kind, "source", fmt.Sprintf("invalid value %q", r.Source))
-	}
-	if err := checkUTC(r.EffectiveAt); err != nil {
-		return invalid(kind, "effective_at", err.Error())
-	}
-	return nil
+	return firstErr(
+		r.validateKind(kind), checkNonNegFloat(kind, "unit_multiplier", r.UnitMultiplier),
+		checkNonNeg(kind, "free_allowance", r.FreeAllowance), checkEnum(kind, "unit", r.Unit, r.Unit.Valid()),
+		checkEnum(kind, "source", r.Source, r.Source.Valid()), checkUTCField(kind, "effective_at", r.EffectiveAt),
+	)
 }
 
 func (q *TenantQuota) Validate() error {
@@ -308,29 +290,23 @@ func (q *TenantQuota) Validate() error {
 
 func (a *Approval) Validate() error {
 	const kind = KindApproval
-	if err := firstErr(a.validateKind(kind), checkNonEmpty(kind, "resource_id", a.ResourceID)); err != nil {
+	if err := firstErr(a.validateKind(kind), checkNonEmpty(kind, "resource_id", a.ResourceID), checkEnum(kind, "action", a.Action, a.Action.Valid())); err != nil {
 		return err
-	}
-	if !a.Action.Valid() {
-		return invalid(kind, "action", fmt.Sprintf("invalid value %q", a.Action))
 	}
 	if a.Action == ApprovalJobGate {
 		if err := checkRef(kind, "resource_id", a.ResourceID, KindJob); err != nil {
 			return err
 		}
 	}
-	if !a.Status.Valid() {
-		return invalid(kind, "status", fmt.Sprintf("invalid value %q", a.Status))
+	if err := checkEnum(kind, "status", a.Status, a.Status.Valid()); err != nil {
+		return err
 	}
 	if a.Reviewer != nil && *a.Reviewer == "" {
 		return invalid(kind, "reviewer", "must not be empty when present")
 	}
 	if a.Consumption != nil {
-		if err := checkNonEmpty(kind, "consumption.token", a.Consumption.Token); err != nil {
+		if err := firstErr(checkNonEmpty(kind, "consumption.token", a.Consumption.Token), checkUTCField(kind, "consumption.consumed_at", a.Consumption.ConsumedAt)); err != nil {
 			return err
-		}
-		if err := checkUTC(a.Consumption.ConsumedAt); err != nil {
-			return invalid(kind, "consumption.consumed_at", err.Error())
 		}
 		if a.Status != ApprovalApproved {
 			return invalid(kind, "consumption", "only an approved approval can be consumed")
@@ -347,19 +323,13 @@ func (l *ExclusiveLease) Validate() error {
 	if !validExclusiveLeaseKey(l.Key) {
 		return invalid(kind, "key", "must match deploy:<env>:<service> or worker:<component>:<duty>")
 	}
-	if err := checkUTC(l.ExpiresAt); err != nil {
-		return invalid(kind, "expires_at", err.Error())
-	}
-	return nil
+	return checkUTCField(kind, "expires_at", l.ExpiresAt)
 }
 
 func validExclusiveLeaseKey(key string) bool {
 	prefix, rest, ok := strings.Cut(key, ":")
-	if !ok || (prefix != "deploy" && prefix != "worker") {
-		return false
-	}
 	first, second, found := strings.Cut(rest, ":")
-	return found && first != "" && second != "" && !strings.Contains(second, ":")
+	return ok && (prefix == "deploy" || prefix == "worker") && found && first != "" && second != "" && !strings.Contains(second, ":")
 }
 
 func (w *WebhookDestination) Validate() error {

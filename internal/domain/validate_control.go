@@ -32,13 +32,7 @@ func (p *PlatformPolicy) Validate() error {
 			return err
 		}
 	}
-	if !p.DispatchMode.Valid() {
-		return invalid(kind, "dispatch_mode", fmt.Sprintf("invalid value %q", p.DispatchMode))
-	}
-	if !p.DedupePolicy.Valid() {
-		return invalid(kind, "dedupe_policy", fmt.Sprintf("invalid value %q", p.DedupePolicy))
-	}
-	return nil
+	return firstErr(checkEnum(kind, "dispatch_mode", p.DispatchMode, p.DispatchMode.Valid()), checkEnum(kind, "dedupe_policy", p.DedupePolicy, p.DedupePolicy.Valid()))
 }
 
 func (p *PlatformPolicy) validateLeaseTiming() error {
@@ -62,13 +56,9 @@ func validatePolicyLimits(limits []Limit) error {
 		if err := firstErr(checkNonEmpty(kind, field+".name", l.Name), checkNonNeg(kind, field+".value", l.Value), checkNonEmpty(kind, field+".unit", l.Unit)); err != nil {
 			return err
 		}
-		if l.SyncProposal != nil {
-			sp := l.SyncProposal
-			if err := firstErr(checkNonNeg(kind, field+".sync_proposal.current_limit", sp.CurrentLimit), checkNonNeg(kind, field+".sync_proposal.proposed_limit", sp.ProposedLimit), checkURI(kind, field+".sync_proposal.source", sp.Source)); err != nil {
+		if sp := l.SyncProposal; sp != nil {
+			if err := firstErr(checkNonNeg(kind, field+".sync_proposal.current_limit", sp.CurrentLimit), checkNonNeg(kind, field+".sync_proposal.proposed_limit", sp.ProposedLimit), checkURI(kind, field+".sync_proposal.source", sp.Source), checkUTCField(kind, field+".sync_proposal.observed_at", sp.ObservedAt)); err != nil {
 				return err
-			}
-			if err := checkUTC(sp.ObservedAt); err != nil {
-				return invalid(kind, field+".sync_proposal.observed_at", err.Error())
 			}
 		}
 	}
@@ -77,13 +67,7 @@ func validatePolicyLimits(limits []Limit) error {
 
 func (a *AdapterType) Validate() error {
 	const kind = KindAdapterType
-	if err := a.validateKind(kind); err != nil {
-		return err
-	}
-	if !a.Name.Valid() {
-		return invalid(kind, "name", fmt.Sprintf("invalid value %q", a.Name))
-	}
-	return checkMap(kind, "config_schema", a.ConfigSchema)
+	return firstErr(a.validateKind(kind), checkEnum(kind, "name", a.Name, a.Name.Valid()), checkMap(kind, "config_schema", a.ConfigSchema))
 }
 
 func (p *Pool) Validate() error {
@@ -96,11 +80,8 @@ func (p *Pool) Validate() error {
 	}
 	for i, t := range p.Tiers {
 		field := fmt.Sprintf("tiers[%d]", i)
-		if err := checkPos(kind, field+".tier", t.Tier); err != nil {
+		if err := firstErr(checkPos(kind, field+".tier", t.Tier), checkEnum(kind, field+".placement", t.Placement, t.Placement.Valid())); err != nil {
 			return err
-		}
-		if !t.Placement.Valid() {
-			return invalid(kind, field+".placement", fmt.Sprintf("invalid value %q", t.Placement))
 		}
 	}
 	return checkOptRef(kind, "cache_store_id", p.CacheStoreID, KindCacheStore)
@@ -123,17 +104,11 @@ func (s *System) validateShape() error {
 
 func (s *System) validateGovernance() error {
 	const kind = KindSystem
-	if err := firstErr(
+	return firstErr(
 		checkNonEmpty(kind, "trust_policy", s.TrustPolicy), checkOptRef(kind, "rate_card_ref", s.RateCardRef, KindRateCard),
 		checkOptRef(kind, "budget_ref", s.BudgetRef, KindBudget), checkOptRef(kind, "secret_ref", s.SecretRef, KindSecretRef),
-		checkPos(kind, "max_concurrency", s.MaxConcurrency),
-	); err != nil {
-		return err
-	}
-	if !s.Status.Valid() {
-		return invalid(kind, "status", fmt.Sprintf("invalid value %q", s.Status))
-	}
-	return nil
+		checkPos(kind, "max_concurrency", s.MaxConcurrency), checkEnum(kind, "status", s.Status, s.Status.Valid()),
+	)
 }
 
 func (s *System) validateOverrides() error {
@@ -162,22 +137,14 @@ func (s *System) validateOverrides() error {
 		}
 	}
 	if s.DrainDeadlineAt != nil {
-		if err := checkUTC(*s.DrainDeadlineAt); err != nil {
-			return invalid(kind, "drain_deadline_at", err.Error())
-		}
+		return checkUTCField(kind, "drain_deadline_at", *s.DrainDeadlineAt)
 	}
 	return nil
 }
 
 func (r *Registration) Validate() error {
 	const kind = KindRegistration
-	if err := r.validateKind(kind); err != nil {
-		return err
-	}
-	if !r.Status.Valid() {
-		return invalid(kind, "status", fmt.Sprintf("invalid value %q", r.Status))
-	}
-	if err := firstErr(checkResources(kind, "resources", r.Resources), checkStrings(kind, "capabilities", r.Capabilities)); err != nil {
+	if err := firstErr(r.validateKind(kind), checkEnum(kind, "status", r.Status, r.Status.Valid()), checkResources(kind, "resources", r.Resources), checkStrings(kind, "capabilities", r.Capabilities)); err != nil {
 		return err
 	}
 	if r.EnrollingSubject != "" && strings.TrimSpace(r.EnrollingSubject) == "" {
@@ -235,7 +202,7 @@ func validateServiceTemplates(kind EntityKind, templates map[string]ServiceTempl
 		if !validServiceTemplateName(name) {
 			return invalid(kind, f, "name must match ^[a-z0-9][a-z0-9._-]{0,62}$")
 		}
-		if name, dig, ok := strings.Cut(tpl.Image, "@"); !ok || name == "" || strings.ContainsAny(name, " \t\r\n@") || !validSHA256Digest(dig) {
+		if imgName, dig, ok := strings.Cut(tpl.Image, "@"); !ok || imgName == "" || strings.ContainsAny(imgName, " \t\r\n@") || !validSHA256Digest(dig) {
 			return invalid(kind, f+".image", "must be a digest-pinned OCI image reference (<name>@sha256:<64 lowercase hex>)")
 		}
 		if err := checkResources(kind, f+".resources", tpl.Resources); err != nil {
@@ -291,11 +258,8 @@ func validateServiceReadiness(kind EntityKind, field string, r *ServiceReadiness
 	if r == nil {
 		return nil
 	}
-	if r.Port < 1 || r.Port > 65535 {
-		return invalid(kind, field+".port", "port must be between 1 and 65535")
-	}
-	if _, ok := ports[r.Port]; !ok {
-		return invalid(kind, field+".port", fmt.Sprintf("port %d must be declared in template ports", r.Port))
+	if _, ok := ports[r.Port]; r.Port < 1 || r.Port > 65535 || !ok {
+		return invalid(kind, field+".port", fmt.Sprintf("port %d must be between 1 and 65535 and declared in template ports", r.Port))
 	}
 	if r.InitialDelayMs < 0 || r.InitialDelayMs > 300_000 {
 		return invalid(kind, field+".initial_delay_ms", "must be between 0 and 300000")
@@ -343,10 +307,7 @@ func (c *CacheStore) Validate() error {
 
 func (s *SecretRef) Validate() error {
 	const kind = KindSecretRef
-	if !s.Provider.Valid() {
-		return firstErr(s.validateKind(kind), invalid(kind, "provider", fmt.Sprintf("invalid value %q", s.Provider)))
-	}
-	return firstErr(s.validateKind(kind), checkNonEmpty(kind, "external_uri", s.ExternalURI), checkPos(kind, "rotation_version", s.RotationVersion), checkStrings(kind, "allowed_bindings", s.AllowedBindings))
+	return firstErr(s.validateKind(kind), checkEnum(kind, "provider", s.Provider, s.Provider.Valid()), checkNonEmpty(kind, "external_uri", s.ExternalURI), checkPos(kind, "rotation_version", s.RotationVersion), checkStrings(kind, "allowed_bindings", s.AllowedBindings))
 }
 
 func (s *Source) Validate() error {
@@ -404,14 +365,9 @@ func (r *Rule) Validate() error {
 
 func (p *SyncProposal) Validate() error {
 	const kind = KindPlatformPolicy
-	if err := firstErr(checkNonEmpty(kind, "id", p.ID), checkNonNeg(kind, "current_limit", p.CurrentLimit), checkNonNeg(kind, "proposed_limit", p.ProposedLimit), checkURI(kind, "source", p.Source)); err != nil {
-		return err
-	}
-	if err := checkUTC(p.ObservedAt); err != nil {
-		return invalid(kind, "observed_at", err.Error())
-	}
-	if !p.State.Valid() {
-		return invalid(kind, "state", fmt.Sprintf("invalid value %q", p.State))
-	}
-	return nil
+	return firstErr(
+		checkNonEmpty(kind, "id", p.ID), checkNonNeg(kind, "current_limit", p.CurrentLimit),
+		checkNonNeg(kind, "proposed_limit", p.ProposedLimit), checkURI(kind, "source", p.Source),
+		checkUTCField(kind, "observed_at", p.ObservedAt), checkEnum(kind, "state", p.State, p.State.Valid()),
+	)
 }
