@@ -20,22 +20,22 @@ import (
 )
 
 type fakeSidecarAPI struct {
-	netCreateErr  error
-	createErrAt   int
-	createCount   int
-	startErrID    string
-	inspectFn     func(id string) (client.ContainerInspectResult, error)
-	logsPayload   map[string][]byte
-	waitStatus    int64
-	waitErr       error
-	netList       []network.Summary
-	netListErr    error
-	netRemoveErr  error
-	removedCtrs   []string
-	removedNets   []string
-	killedCtrs    []string
-	startedCtrs   []string
-	createdOpts   []client.ContainerCreateOptions
+	netCreateErr error
+	createErrAt  int
+	createCount  int
+	startErrID   string
+	inspectFn    func(id string) (client.ContainerInspectResult, error)
+	logsPayload  map[string][]byte
+	waitStatus   int64
+	waitErr      error
+	netList      []network.Summary
+	netListErr   error
+	netRemoveErr error
+	removedCtrs  []string
+	removedNets  []string
+	killedCtrs   []string
+	startedCtrs  []string
+	createdOpts  []client.ContainerCreateOptions
 }
 
 func (f *fakeSidecarAPI) ContainerCreate(_ context.Context, opts client.ContainerCreateOptions) (client.ContainerCreateResult, error) {

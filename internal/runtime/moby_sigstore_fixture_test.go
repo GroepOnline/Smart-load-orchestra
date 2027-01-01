@@ -42,11 +42,11 @@ type mobyTestClock struct{ now time.Time }
 func (c mobyTestClock) Now() time.Time { return c.now }
 
 type fakeMobyAPI struct {
-	mu           sync.Mutex
-	info         system.Info
-	infoErr      error
-	images       map[string]image.InspectResponse
-	imageList    []image.Summary
+	mu              sync.Mutex
+	info            system.Info
+	infoErr         error
+	images          map[string]image.InspectResponse
+	imageList       []image.Summary
 	createdOpts     []client.ContainerCreateOptions
 	startedIDs      []string
 	killedIDs       []string

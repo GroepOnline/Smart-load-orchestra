@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "2f963153676d77f204626511a15f90d854d73249",
   "base_tree_sha": "f95aa473f69718f806f2da9d08064e9279b994ce",
-  "diff_digest_sha256": "4c13fe808ba81a5287b9402d517d431a198cf329872e17519b8d520ce9e2387c",
+  "diff_digest_sha256": "eb4fb4d42befabb70c42d191bc29366c43a36ab54e08c6dde40f66d2211f6db2",
   "checks": [
     "verify-gate"
   ],
@@ -25,7 +25,7 @@
     {
       "path": "internal/bridge/control/admission.go",
       "status": "M",
-      "sha256": "cdf5a9958fcfb1c9e4c28d626d6f1caac67ffaf8e1fa319a407178fffccca62d"
+      "sha256": "9768477ca8a9d47250ff9a8287a2e7e912ca865d7a9410148ed4cd0d139b5bd1"
     },
     {
       "path": "internal/bridge/direct/direct_execution.go",
@@ -35,7 +35,7 @@
     {
       "path": "internal/bridge/workflow/services/services.go",
       "status": "A",
-      "sha256": "035221630ca83fd545ed680b3f083c33c9850925603d6bfe8c0ac07c07498a8e"
+      "sha256": "7af0c8d02b419c712004ed213d2d054523daac035489fb0783e3464ce13f2ef5"
     },
     {
       "path": "internal/bridge/workflow/services/services_test.go",
@@ -75,7 +75,12 @@
     {
       "path": "internal/domain/validate_job_gate.go",
       "status": "M",
-      "sha256": "fcc3a3ffb34b21964d7b01e3d86c172e583e86b9ca87a2fd588720868e6d1556"
+      "sha256": "741e23955250959264c6061d4d77d4ed343d2fc0ff9035284a283a0faa718343"
+    },
+    {
+      "path": "internal/domain/validate_job_services_test.go",
+      "status": "A",
+      "sha256": "2fdef5635dd6b56973f909407b5e7f755c9ea6dd5fe105c9441a82a33b14be27"
     },
     {
       "path": "internal/domain/validate_runtime.go",
@@ -100,7 +105,7 @@
     {
       "path": "internal/nodeapi/service_attempts.go",
       "status": "M",
-      "sha256": "0ce07a1576fe860f5d31651f9394fbd188c583f92d1a4e21c84fe0ffe8f53e08"
+      "sha256": "2a338c4efabd5f42185511df4b73d613cbf01b30137baafadb1c4158be8503da"
     },
     {
       "path": "internal/runtime/moby_exec_linux.go",
@@ -115,17 +120,17 @@
     {
       "path": "internal/runtime/moby_sidecar_linux_test.go",
       "status": "A",
-      "sha256": "9158e5dceb27f8e97b16b6cab3790804a27863a8ff60493ef6f256f935a5060e"
+      "sha256": "64da2f767a640256fbcb51029378c2493ef9e14cbf4cb0d7c03e6e90752e40df"
     },
     {
       "path": "internal/runtime/moby_sigstore_fixture_test.go",
       "status": "M",
-      "sha256": "3ec30cbbcc577089744ff1aab0132d97a4f13c6a0bd4ce74f837810c684ec0a0"
+      "sha256": "08fe27fc2b9f437546f6e5a9dc6843b0e7574266d942942c62bd58c56d935e3c"
     },
     {
       "path": "internal/runtime/mobysidecar/exec_linux.go",
       "status": "A",
-      "sha256": "784a5ecb7443a506088afcaa28f80b43f958fa332323af92f4bcb76f63a30fbc"
+      "sha256": "9dda6be11ff0a2c378ef7b7b92f3ffe0716de81dfc42d0a661740c346134cf54"
     },
     {
       "path": "internal/runtime/mobysidecar/sidecar_linux.go",
@@ -135,7 +140,7 @@
     {
       "path": "internal/runtime/mobysidecar/sidecar_linux_test.go",
       "status": "A",
-      "sha256": "1c4f607af7fd4ba7a3755265d42af758b67f829eda4aa10a1ace11e6c1e364bd"
+      "sha256": "716ddb7ba6fdd51efc5ff2ec9fa8a2af92bbdbaaa7ce4a2d83c2642cdae6afc3"
     },
     {
       "path": "internal/runtime/node.go",
@@ -145,7 +150,7 @@
     {
       "path": "internal/runtime/prepare_sandbox.go",
       "status": "M",
-      "sha256": "9c9c3d39b160729ef23bee5d994bbdd031d5942389e2b8bbac918bd58a1977bb"
+      "sha256": "cf7adffb3a4228e63b3b4e3aa14344670b0f9610ac51e2286f2b40d0d241de81"
     },
     {
       "path": "internal/runtime/reconcile_moby_linux.go",

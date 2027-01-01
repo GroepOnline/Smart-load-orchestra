@@ -129,18 +129,26 @@ func (p *jobImpactPreparer) checkIsolationBeforeMaterialize(attempt Attempt) err
 	return nil
 }
 
+func validateAttemptServices(attempt Attempt, job AttemptJob) error {
+	if len(job.Services) == 0 {
+		return nil
+	}
+	var primaryCPU, primaryMem int64
+	if job.Resources != nil {
+		primaryCPU, primaryMem = job.Resources.CPUMillis, job.Resources.MemoryBytes
+	}
+	if err := sidecar.ValidateServiceContainers(job.Services, primaryCPU, primaryMem); err != nil {
+		return fmt.Errorf("runtime: invalid attempt services: %w", err)
+	}
+	if isHostModeIsolationClass(attempt.IsolationClass) {
+		return fmt.Errorf("%w: %q does not support sidecar services", ErrUnsupportedIsolationClass, attempt.IsolationClass)
+	}
+	return nil
+}
+
 func (p *jobImpactPreparer) prepareSandboxSpec(ctx context.Context, attempt Attempt, job AttemptJob, checkout *ExactRepoCheckout, lease *CacheLease, argv, env []string, secretDir string) (*SandboxSpec, error) {
-	if len(job.Services) > 0 {
-		var primaryCPU, primaryMem int64
-		if job.Resources != nil {
-			primaryCPU, primaryMem = job.Resources.CPUMillis, job.Resources.MemoryBytes
-		}
-		if err := sidecar.ValidateServiceContainers(job.Services, primaryCPU, primaryMem); err != nil {
-			return nil, fmt.Errorf("runtime: invalid attempt services: %w", err)
-		}
-		if isHostModeIsolationClass(attempt.IsolationClass) {
-			return nil, fmt.Errorf("%w: %q does not support sidecar services", ErrUnsupportedIsolationClass, attempt.IsolationClass)
-		}
+	if err := validateAttemptServices(attempt, job); err != nil {
+		return nil, err
 	}
 	if p.sandbox == nil && !p.requireSandbox {
 		if !isHostModeIsolationClass(attempt.IsolationClass) {
@@ -199,24 +207,16 @@ func composePreparedCleanup(secretCleanup func() error, sandbox *SandboxSpec, le
 	return func() error {
 		var errs []error
 		if secretCleanup != nil {
-			if err := secretCleanup(); err != nil {
-				errs = append(errs, err)
-			}
+			errs = append(errs, secretCleanup())
 		}
 		if sandbox != nil && sandbox.Cleanup != nil {
-			if err := sandbox.Cleanup(); err != nil {
-				errs = append(errs, err)
-			}
+			errs = append(errs, sandbox.Cleanup())
 		}
 		if lease != nil {
-			if err := lease.Release(); err != nil {
-				errs = append(errs, err)
-			}
+			errs = append(errs, lease.Release())
 		}
 		if checkout != nil {
-			if err := checkout.Cleanup(); err != nil {
-				errs = append(errs, err)
-			}
+			errs = append(errs, checkout.Cleanup())
 		}
 		return errors.Join(errs...)
 	}

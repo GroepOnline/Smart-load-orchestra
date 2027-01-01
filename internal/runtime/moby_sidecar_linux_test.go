@@ -208,9 +208,9 @@ func TestMobySidecarBridgeNetworkHardeningReadinessAndCleanup(t *testing.T) {
 	if primaryOpts.Config.NetworkDisabled || string(primaryOpts.HostConfig.NetworkMode) != netSpec.name {
 		t.Fatalf("primary container not attached to attempt network: mode=%q disabled=%v", primaryOpts.HostConfig.NetworkMode, primaryOpts.Config.NetworkDisabled)
 	}
-	totalPids := *fake.createdOpts[0].HostConfig.Resources.PidsLimit +
-		*fake.createdOpts[1].HostConfig.Resources.PidsLimit +
-		*fake.createdOpts[2].HostConfig.Resources.PidsLimit
+	totalPids := *fake.createdOpts[0].HostConfig.PidsLimit +
+		*fake.createdOpts[1].HostConfig.PidsLimit +
+		*fake.createdOpts[2].HostConfig.PidsLimit
 	if totalPids > 256 {
 		t.Fatalf("combined pids limit = %d, want <= 256", totalPids)
 	}

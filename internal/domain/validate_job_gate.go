@@ -39,9 +39,6 @@ type ServiceResources struct {
 }
 
 func (j *Job) validateJobServices(primaryCPU, primaryMem int64) error {
-	if len(j.Services) == 0 {
-		return nil
-	}
 	if len(j.Services) > 8 {
 		return invalid(KindJob, "services", "must have at most 8 services")
 	}
@@ -55,11 +52,11 @@ func (j *Job) validateJobServices(primaryCPU, primaryMem int64) error {
 		if err := validateServiceSpec(p, svc); err != nil {
 			return err
 		}
-		if svc.Resources != nil {
-			if svc.Resources.CPUMillis > 64_000-totalCPU || svc.Resources.MemoryBytes > (128<<30)-totalMem {
+		if r := svc.Resources; r != nil {
+			if r.CPUMillis > 64_000-totalCPU || r.MemoryBytes > (128<<30)-totalMem {
 				return invalid(KindJob, "services", "combined primary and sidecar resources exceed ceiling")
 			}
-			totalCPU, totalMem = totalCPU+svc.Resources.CPUMillis, totalMem+svc.Resources.MemoryBytes
+			totalCPU, totalMem = totalCPU+r.CPUMillis, totalMem+r.MemoryBytes
 		}
 	}
 	return nil
@@ -70,7 +67,7 @@ func validServiceDNS(s string) bool {
 		return false
 	}
 	for i := 0; i < len(s); i++ {
-		if c := s[i]; !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || (c == '-' && i > 0 && i < len(s)-1)) {
+		if c := s[i]; (c < 'a' || c > 'z') && (c < '0' || c > '9') && (c != '-' || i == 0 || i == len(s)-1) {
 			return false
 		}
 	}
@@ -78,30 +75,47 @@ func validServiceDNS(s string) bool {
 }
 
 func validateServiceSpec(p string, svc ServiceContainer) error {
-	name, dg, ok := strings.Cut(svc.Image, "@")
-	if len(svc.Image) == 0 || len(svc.Image) > 512 || strings.Contains(svc.Image, "${{") || strings.ContainsAny(svc.Image, " \t\r\n\x00") || !ok || strings.TrimSpace(name) == "" || !ValidSHA256Digest(dg) {
-		return invalid(KindJob, p+".image", "must be pinned by immutable @sha256:<64 lowercase hex> digest")
-	}
 	if len(svc.Env) > 64 || len(svc.Ports) > 16 {
 		return invalid(KindJob, p, "exceeds maximum env entries (64) or ports (16)")
 	}
 	for k, v := range svc.Env {
-		if len(k) == 0 || len(k) > 128 || strings.ContainsRune(v, '\x00') || strings.Contains(v, "${{") {
-			return invalid(KindJob, p+".env", "invalid environment variable entry")
-		}
-		for i := 0; i < len(k); i++ {
-			if c := k[i] | 0x20; k[i] != '_' && (c < 'a' || c > 'z') && (i == 0 || k[i] < '0' || k[i] > '9') {
-				return invalid(KindJob, p+".env", fmt.Sprintf("invalid environment variable name %q", k))
-			}
+		if strings.ContainsRune(v, '\x00') || strings.Contains(v, "${{") || !isPOSIXEnvName(k) {
+			return invalid(KindJob, p+".env", fmt.Sprintf("invalid environment variable entry %q", k))
 		}
 	}
-	seenPort := make(map[int32]struct{}, len(svc.Ports))
-	for _, port := range svc.Ports {
-		if _, dup := seenPort[port]; dup || port < 1 || port > 65535 {
+	if err := validateServiceImageAndPorts(p, svc.Image, svc.Ports); err != nil {
+		return err
+	}
+	return validateServiceBounds(p, svc)
+}
+
+func validateServiceImageAndPorts(p, image string, ports []int32) error {
+	if name, dg, ok := strings.Cut(image, "@"); len(image) == 0 || len(image) > 512 || strings.Contains(image, "${{") || strings.ContainsAny(image, " \t\r\n\x00") || !ok || strings.TrimSpace(name) == "" || !ValidSHA256Digest(dg) {
+		return invalid(KindJob, p+".image", "must be pinned by immutable @sha256:<64 lowercase hex> digest")
+	}
+	seen := make(map[int32]struct{}, len(ports))
+	for _, port := range ports {
+		if _, dup := seen[port]; dup || port < 1 || port > 65535 {
 			return invalid(KindJob, p+".ports", "ports must be unique values between 1 and 65535")
 		}
-		seenPort[port] = struct{}{}
+		seen[port] = struct{}{}
 	}
+	return nil
+}
+
+func isPOSIXEnvName(k string) bool {
+	if k == "" || len(k) > maxOutputKeyB {
+		return false
+	}
+	for i := 0; i < len(k); i++ {
+		if c := k[i] | 0x20; k[i] != '_' && (c < 'a' || c > 'z') && (i == 0 || k[i] < '0' || k[i] > '9') {
+			return false
+		}
+	}
+	return true
+}
+
+func validateServiceBounds(p string, svc ServiceContainer) error {
 	if r := svc.Readiness; r != nil && (r.TCPPort < 0 || r.TCPPort > 65535 || r.TimeoutSec < 0 || r.TimeoutSec > 300 || (r.IntervalMs != 0 && (r.IntervalMs < 50 || r.IntervalMs > 30_000))) {
 		return invalid(KindJob, p+".readiness", "readiness settings out of bounds")
 	}
@@ -147,13 +161,8 @@ func validOutputKey(k string) bool {
 var forbiddenOutputEnv = map[string]bool{"PATH": true, "CI": true, "GIT_TERMINAL_PROMPT": true, "CHEF_OUTPUT": true, "PWD": true, "OLDPWD": true, "SHLVL": true, "_": true, "HOME": true, "TMPDIR": true, "TEMP": true, "TMP": true, "GOPATH": true, "GOMODCACHE": true, "CARGO_HOME": true, "RUSTUP_HOME": true}
 
 func validOutputEnv(name string) bool {
-	if name == "" || len(name) > maxOutputKeyB {
+	if !isPOSIXEnvName(name) {
 		return false
-	}
-	for i, r := range name {
-		if c := r | 0x20; r != '_' && (c < 'a' || c > 'z') && (i == 0 || r < '0' || r > '9') {
-			return false
-		}
 	}
 	u := strings.ToUpper(name)
 	return !forbiddenOutputEnv[u] && !strings.Contains(u, "CACHE") && !strings.HasPrefix(u, "GITHUB_") && !strings.HasPrefix(u, "RUNNER_") && !strings.HasPrefix(u, TriggerEnvPrefix)
@@ -201,11 +210,8 @@ func validateOutputInputs(kind EntityKind, field string, inputs []OutputInput) e
 }
 
 func (j *Job) validateJobOutputs() error {
-	if err := validateOutputsKV(KindJob, "outputs", j.Outputs, false); err != nil {
+	if err := validateOutputsKV(KindJob, "outputs", j.Outputs, false); err != nil || j.ResolvedOutputs == nil {
 		return err
-	}
-	if j.ResolvedOutputs == nil {
-		return nil
 	}
 	if err := validateOutputsKV(KindJob, "resolved_outputs.env", j.ResolvedOutputs.Env, true); err != nil {
 		return err
@@ -232,10 +238,8 @@ func validateJobDependencyArtifactInputs(kind EntityKind, field string, inputs [
 		if err := validateArtifactPathPattern(input.Path); err != nil {
 			return invalid(kind, itemField+".path", err.Error())
 		}
-		if input.Dest != "" {
-			if err := ValidateArtifactDestPath(input.Dest); err != nil {
-				return invalid(kind, itemField+".dest", err.Error())
-			}
+		if err := ValidateArtifactDestPath(input.Dest); input.Dest != "" && err != nil {
+			return invalid(kind, itemField+".dest", err.Error())
 		}
 	}
 	return nil
@@ -254,10 +258,8 @@ func (j Job) IsApprovalGate() bool { return j.Kind == JobKindApprovalGate }
 
 func (j *Job) validateApprovalGate() error {
 	const kind = KindJob
-	if j.SourceID != "" {
-		if err := checkRef(kind, "source_id", j.SourceID, KindSource); err != nil {
-			return err
-		}
+	if err := checkRef(kind, "source_id", j.SourceID, KindSource); j.SourceID != "" && err != nil {
+		return err
 	}
 	for _, err := range []error{
 		checkNonEmpty(kind, "tenant_id", j.TenantID), checkNonEmpty(kind, "trust_tier", j.TrustTier), checkNonEmpty(kind, "idempotency_key", j.IdempotencyKey),
@@ -271,12 +273,10 @@ func (j *Job) validateApprovalGate() error {
 	if j.RetryOfJobID != nil && *j.RetryOfJobID == j.ID {
 		return invalid(kind, "retry_of_job_id", "must not reference the job itself")
 	}
-	switch j.State {
-	case JobQueued, JobAwaitingApproval, JobSucceeded, JobCancelled:
+	if j.State == JobQueued || j.State == JobAwaitingApproval || j.State == JobSucceeded || j.State == JobCancelled {
 		return nil
-	default:
-		return invalid(kind, "state", fmt.Sprintf("invalid approval_gate state %q", j.State))
 	}
+	return invalid(kind, "state", fmt.Sprintf("invalid approval_gate state %q", j.State))
 }
 
 func (j *Job) validateApprovalGateRunnerless() error {

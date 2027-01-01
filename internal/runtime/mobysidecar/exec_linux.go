@@ -181,10 +181,7 @@ func probeOnce(ctx context.Context, api API, dialTCP func(context.Context, strin
 		if ip == "" {
 			return false, nil
 		}
-		if err := dialSidecarTCP(ctx, dialTCP, net.JoinHostPort(ip, strconv.Itoa(int(tcpPort)))); err != nil {
-			return false, nil
-		}
-		return true, nil
+		return dialSidecarTCP(ctx, dialTCP, net.JoinHostPort(ip, strconv.Itoa(int(tcpPort)))) == nil, nil
 	}
 	return true, nil
 }

@@ -145,12 +145,9 @@ func parseReadiness(node *yaml.Node, scope string) (*sidecar.ServiceReadinessChe
 	}, scope+" readiness"); err != nil {
 		return nil, err
 	}
-	tcpPort, err := parseOptionalPositiveInt64(mappingValue(node, "tcp_port"), scope+" readiness.tcp_port")
+	tcpPort, err := parseOptionalPort(mappingValue(node, "tcp_port"), scope+" readiness.tcp_port")
 	if err != nil {
 		return nil, err
-	}
-	if tcpPort > 65535 {
-		return nil, fmt.Errorf("%s readiness.tcp_port must be <= 65535", scope)
 	}
 	timeoutSec, err := parseOptionalPositiveInt64(mappingValue(node, "timeout_sec"), scope+" readiness.timeout_sec")
 	if err != nil {
@@ -161,10 +158,27 @@ func parseReadiness(node *yaml.Node, scope string) (*sidecar.ServiceReadinessChe
 		return nil, err
 	}
 	return &sidecar.ServiceReadinessCheck{
-		TCPPort:    int32(tcpPort),
+		TCPPort:    tcpPort,
 		TimeoutSec: timeoutSec,
 		IntervalMs: intervalMs,
 	}, nil
+}
+
+func parseOptionalPort(node *yaml.Node, field string) (int32, error) {
+	if node == nil {
+		return 0, nil
+	}
+	if node.Kind != yaml.ScalarNode || node.Tag != "!!int" || strings.Contains(node.Value, "${{") {
+		return 0, fmt.Errorf("%s must be an exact positive integer", field)
+	}
+	v, err := strconv.ParseInt(node.Value, 10, 32)
+	if err != nil || v <= 0 {
+		return 0, fmt.Errorf("%s must be a positive integer", field)
+	}
+	if v > 65535 {
+		return 0, fmt.Errorf("%s must be <= 65535", field)
+	}
+	return int32(v), nil
 }
 
 func parseResources(node *yaml.Node, scope string) (*sidecar.ServiceResources, error) {
