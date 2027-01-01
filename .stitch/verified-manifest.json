@@ -5,37 +5,42 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "bca73dd03912212e712791a0e1e5f4783f926b4a",
-  "base_tree_sha": "e48c597886df2ed4a2782f377a95fa627c7cf366",
-  "diff_digest_sha256": "083fb3f2a914dcae1ea065309d820db1f33baed10112e692b6bf1a81c0d6e558",
+  "base_sha": "0fa82ba390801f3c9a4cc86df662e013ae8a1293",
+  "base_tree_sha": "870cb03b0e09c51b28e3eff8e1f14e3bf4d39f1a",
+  "diff_digest_sha256": "5b130efe2e800c8726bf747d3795b76920371963d533722b58affe91b685ec89",
   "checks": [
     "verify-gate"
   ],
   "changed_files": [
     {
-      "path": "internal/ilb/backlog.go",
+      "path": "internal/domain/cron.go",
       "status": "M",
-      "sha256": "dd0aece06f3a8e5acb937f1c7d17771c2667b76e0bb65c7b16c80305eaf5d24e"
+      "sha256": "3055c57a7432b1b69a75201e4711bfb0ce6862a329372f8b677e70a37e55a748"
     },
     {
-      "path": "internal/ilb/backlog_preemption_bench_test.go",
+      "path": "internal/domain/domain_hotpath_bench_test.go",
       "status": "A",
-      "sha256": "348154261ac4d9e60d22bed9400a71e7bcfb7a2c0e7f5e3c52e1840bd5dbca46"
+      "sha256": "9c30b568daa2a38daa154c1881b3ef2e4acf6cf12c562d43df036ede2063448c"
     },
     {
-      "path": "internal/ilb/backlog_preemption_test.go",
-      "status": "M",
-      "sha256": "b4647f4b079a62aa757ae69e1fdefc6fd4f74a4330018626be9de1578a9f6c61"
+      "path": "internal/domain/domain_hotpath_test.go",
+      "status": "A",
+      "sha256": "81c64c43c44a15db1c4d58e13c52110a65e2da749994837054870a1c358ddce6"
     },
     {
-      "path": "internal/ilb/filter_prep.go",
+      "path": "internal/domain/impact.go",
       "status": "M",
-      "sha256": "ecef943411c6943256fe1bae7e733b4357afb7a389ef43ebaa8203cf2bc2021d"
+      "sha256": "bbfb78aa07a916b5dcf1d5e18c276504251ef76b512ad81772443eb0900ac66f"
     },
     {
-      "path": "internal/ilb/preemption.go",
+      "path": "internal/domain/kinds.go",
       "status": "M",
-      "sha256": "e662d230de90b6f1ea6b918e16bb38df87ad554c958c847e841d6fb7314f1a7f"
+      "sha256": "9c5a492ce1ba2eb040888ecb46d6f92998238d2550d4e8091581bf78e47325db"
+    },
+    {
+      "path": "internal/domain/ulid.go",
+      "status": "M",
+      "sha256": "d12b4eb16cb7259ec3660760bf516700107e3303f1c2fec84643d9d778846149"
     }
   ],
   "proof_artifacts": [
