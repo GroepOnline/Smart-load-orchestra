@@ -351,6 +351,7 @@ jobs:
           GOTMPDIR: ${{ runner.temp }}
           TMPDIR: ${{ runner.temp }}
           VERIFY_CLUSTER_LOG_DIR: ${{ runner.temp }}/verify-cluster-logs
+          CHEF_TEST_TIMEOUT_SCALE: ${{ runner.environment == 'self-hosted' && '2' || '1' }}
         run: VERIFY_PROFILE="$VERIFY_PROFILE" make verify-cluster
       - &cluster-logs
         name: Upload cluster failure logs
