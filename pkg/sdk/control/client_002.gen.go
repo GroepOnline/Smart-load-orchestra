@@ -7,6 +7,62 @@ import (
 	"net/http"
 )
 
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r CancelJobResponse) GetApplicationproblemJSONDefault() *UnexpectedError {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CancelJobResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CancelJobResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CancelJobResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CancelJobResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetJobGraphResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *JobGraph
+	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
+	ApplicationproblemJSON400 *BadRequest
+	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
+	ApplicationproblemJSON401 *Unauthorized
+	// ApplicationproblemJSON403 the response for an HTTP 403 `application/problem+json` response
+	ApplicationproblemJSON403 *Forbidden
+	// ApplicationproblemJSON404 the response for an HTTP 404 `application/problem+json` response
+	ApplicationproblemJSON404 *NotFound
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *UnexpectedError
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetJobGraphResponse) GetJSON200() *JobGraph {
+	return r.JSON200
+}
+
 // GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
 func (r GetJobGraphResponse) GetApplicationproblemJSON400() *BadRequest {
 	return r.ApplicationproblemJSON400
@@ -11071,49 +11127,4 @@ func (c *ClientWithResponses) PreviewWebhookDestinationWithBodyWithResponse(ctx 
 		return nil, err
 	}
 	return ParsePreviewWebhookDestinationResponse(rsp)
-}
-
-// PreviewWebhookDestinationWithResponse Preview Outbound Webhook Connector Template
-//
-// Render the declarative connector template envelope and flattened template variables for an outbound webhook destination without making an outbound HTTP request.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/control/webhooks/out/{id}/preview (the `PreviewWebhookDestination` operationId).
-func (c *ClientWithResponses) PreviewWebhookDestinationWithResponse(ctx context.Context, id string, body PreviewWebhookDestinationJSONRequestBody, reqEditors ...RequestEditorFn) (*PreviewWebhookDestinationResponse, error) {
-	rsp, err := c.PreviewWebhookDestination(ctx, id, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParsePreviewWebhookDestinationResponse(rsp)
-}
-
-// TestWebhookDestinationWithResponse Test Webhook Destination
-//
-// Send a synchronous signed webhook.ping probe to an outbound webhook destination without writing to the dead-letter queue.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/control/webhooks/out/{id}/test (the `TestWebhookDestination` operationId).
-func (c *ClientWithResponses) TestWebhookDestinationWithResponse(ctx context.Context, id string, params *TestWebhookDestinationParams, reqEditors ...RequestEditorFn) (*TestWebhookDestinationResponse, error) {
-	rsp, err := c.TestWebhookDestination(ctx, id, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseTestWebhookDestinationResponse(rsp)
-}
-
-// GetIdentityWithResponse Get Identity
-//
-// Get Identity.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/control/whoami (the `GetIdentity` operationId).
-func (c *ClientWithResponses) GetIdentityWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetIdentityResponse, error) {
-	rsp, err := c.GetIdentity(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetIdentityResponse(rsp)
 }
