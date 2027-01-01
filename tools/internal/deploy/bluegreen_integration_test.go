@@ -283,6 +283,15 @@ func TestBlueGreenRolloutEndToEndStaleIdentityRollsBackAndKeepsActiveRunning(t *
 			},
 			wantHint: "automatically rolled back upstream to blue",
 		},
+		{
+			name: "HTTP 200 with mismatched version",
+			liveID: observability.DeploymentIdentity{
+				Color:     ColorGreen,
+				Version:   "0.39.0-stale",
+				TargetSHA: m.TargetSHA,
+			},
+			wantHint: "automatically rolled back upstream to blue",
+		},
 	}
 
 	for _, tc := range cases {

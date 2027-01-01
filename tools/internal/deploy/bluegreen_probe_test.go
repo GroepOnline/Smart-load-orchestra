@@ -177,3 +177,62 @@ func TestRolloutRejectsInvalidLiveProbeURLBeforeSSH(t *testing.T) {
 		})
 	}
 }
+
+func TestParseAndVerifyReadyzIdentity(t *testing.T) {
+	t.Parallel()
+	const (
+		wantColor   = ColorGreen
+		wantVersion = "0.40.0-m4"
+		wantSHA     = "2222222222222222222222222222222222222222"
+	)
+
+	cases := []struct {
+		name    string
+		body    string
+		wantErr string
+	}{
+		{
+			name: "valid identity",
+			body: `{"status":"ok","color":"green","version":"0.40.0-m4","target_sha":"` + wantSHA + `"}`,
+		},
+		{
+			name:    "missing status rejected",
+			body:    `{"color":"green","version":"0.40.0-m4","target_sha":"` + wantSHA + `"}`,
+			wantErr: "non-ok status",
+		},
+		{
+			name:    "non-ok status rejected",
+			body:    `{"status":"degraded","color":"green","version":"0.40.0-m4","target_sha":"` + wantSHA + `"}`,
+			wantErr: "non-ok status",
+		},
+		{
+			name:    "missing version rejected",
+			body:    `{"status":"ok","color":"green","target_sha":"` + wantSHA + `"}`,
+			wantErr: "version",
+		},
+		{
+			name:    "mismatched version rejected",
+			body:    `{"status":"ok","color":"green","version":"0.39.0","target_sha":"` + wantSHA + `"}`,
+			wantErr: "version",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := parseAndVerifyReadyzIdentity([]byte(tc.body), wantColor, wantVersion, wantSHA)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err=%v, want containing %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected err: %v", err)
+			}
+			if got.Color != wantColor || got.Version != wantVersion || got.TargetSHA != wantSHA {
+				t.Fatalf("unexpected payload: %+v", got)
+			}
+		})
+	}
+}

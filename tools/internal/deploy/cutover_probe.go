@@ -51,7 +51,7 @@ type readyzIdentityPayload struct {
 	TargetSHA string `json:"target_sha"`
 }
 
-func parseAndVerifyReadyzIdentity(body []byte, wantColor, wantSHA string) (readyzIdentityPayload, error) {
+func parseAndVerifyReadyzIdentity(body []byte, wantColor, wantVersion, wantSHA string) (readyzIdentityPayload, error) {
 	if len(strings.TrimSpace(string(body))) == 0 {
 		return readyzIdentityPayload{}, errors.New("empty /readyz response body; cannot verify deployment identity")
 	}
@@ -64,12 +64,16 @@ func parseAndVerifyReadyzIdentity(body []byte, wantColor, wantSHA string) (ready
 	payload.Version = strings.TrimSpace(payload.Version)
 	payload.TargetSHA = strings.ToLower(strings.TrimSpace(payload.TargetSHA))
 
-	if payload.Status != "" && !strings.EqualFold(payload.Status, "ok") {
+	if !strings.EqualFold(payload.Status, "ok") {
 		return payload, fmt.Errorf("/readyz reported non-ok status %q", payload.Status)
 	}
 	wantColorNorm := strings.ToLower(strings.TrimSpace(wantColor))
 	if payload.Color == "" || payload.Color != wantColorNorm {
 		return payload, fmt.Errorf("/readyz color %q != expected standby color %q", payload.Color, wantColorNorm)
+	}
+	wantVersionNorm := strings.TrimSpace(wantVersion)
+	if payload.Version == "" || payload.Version != wantVersionNorm {
+		return payload, fmt.Errorf("/readyz version %q != expected %q", payload.Version, wantVersionNorm)
 	}
 	wantSHANorm := strings.ToLower(strings.TrimSpace(wantSHA))
 	if payload.TargetSHA == "" || payload.TargetSHA != wantSHANorm {
@@ -112,7 +116,7 @@ func (d *BlueGreenDeployer) probePostCutover(
 	if interval <= 0 {
 		interval = defaultProbeInterval
 	}
-	res := d.probePostCutoverWithRetry(ctx, bodyProber, liveURL, standbyColor, cfg.Manifest.TargetSHA, attempts, interval)
+	res := d.probePostCutoverWithRetry(ctx, bodyProber, liveURL, standbyColor, cfg.Manifest.Version, cfg.Manifest.TargetSHA, attempts, interval)
 	return []ProbeResult{res}, res.Passed
 }
 
@@ -121,6 +125,7 @@ func (d *BlueGreenDeployer) probePostCutoverWithRetry(
 	prober HTTPBodyProber,
 	targetURL string,
 	wantColor string,
+	wantVersion string,
 	wantSHA string,
 	attempts int,
 	interval time.Duration,
@@ -138,7 +143,7 @@ func (d *BlueGreenDeployer) probePostCutoverWithRetry(
 		} else if status != http.StatusOK {
 			last.Error = fmt.Sprintf("unexpected HTTP status %d", status)
 		} else {
-			identity, verifyErr := parseAndVerifyReadyzIdentity(body, wantColor, wantSHA)
+			identity, verifyErr := parseAndVerifyReadyzIdentity(body, wantColor, wantVersion, wantSHA)
 			if verifyErr != nil {
 				last.Error = verifyErr.Error()
 			} else {

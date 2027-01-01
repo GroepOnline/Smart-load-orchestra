@@ -271,3 +271,63 @@ func TestDeployCLIValidationAndOutputPaths(t *testing.T) {
 		t.Errorf("deploy verify-staging missing flags rc=%d, want 2", rc)
 	}
 }
+
+func TestDeployCLIHelpDoesNotLeakValkeyHashEnv(t *testing.T) {
+	serverHash := strings.Repeat("1", 64)
+	relayHash := strings.Repeat("2", 64)
+	healthHash := strings.Repeat("3", 64)
+	t.Setenv("ORCHESTRA_VALKEY_SERVER_HASH", serverHash)
+	t.Setenv("ORCHESTRA_VALKEY_RELAY_HASH", relayHash)
+	t.Setenv("ORCHESTRA_VALKEY_HEALTH_HASH", healthHash)
+
+	for _, action := range []string{"render-env", "rollout", "promote"} {
+		var stdout, stderr bytes.Buffer
+		_ = run([]string{"deploy", action, "-h"}, strings.NewReader(""), &stdout, &stderr)
+		combined := stdout.String() + stderr.String()
+		for _, secret := range []string{serverHash, relayHash, healthHash} {
+			if strings.Contains(combined, secret) {
+				t.Fatalf("deploy %s -h leaked env hash in usage output", action)
+			}
+		}
+	}
+
+	tmp := t.TempDir()
+	manifestPath := filepath.Join(tmp, "manifest.json")
+	m := deploy.ImageManifest{
+		SchemaVersion: deploy.ImageManifestSchemaVersion,
+		Kind:          deploy.ImageManifestKind,
+		Repository:    "GroepOnline/Smart-load-orchestra",
+		Tag:           "v0.40.0-m4",
+		Version:       "0.40.0-m4",
+		TargetSHA:     strings.Repeat("a", 40),
+		Images: map[string]deploy.ImageRef{
+			"chef-server": {Image: "ghcr.io/groeponline/chef-server", Digest: "sha256:" + strings.Repeat("a", 64), Built: true},
+			"chef-relay":  {Image: "ghcr.io/groeponline/chef-relay", Digest: "sha256:" + strings.Repeat("b", 64), Built: true},
+			"chef-runner": {Image: "ghcr.io/groeponline/chef-runner", Digest: "sha256:" + strings.Repeat("c", 64), Built: true},
+			"chef-bridge": {Image: "ghcr.io/groeponline/chef-bridge", Digest: "sha256:" + strings.Repeat("d", 64), Built: true},
+		},
+	}
+	if err := deploy.WriteManifest(manifestPath, m); err != nil {
+		t.Fatalf("write manifest: %v", err)
+	}
+	bundleDir := filepath.Join(tmp, "bundle")
+	var stdout, stderr bytes.Buffer
+	rc := run([]string{
+		"deploy", "render-env",
+		"--repo-root", repoRoot(t),
+		"--manifest", manifestPath,
+		"--output-dir", bundleDir,
+		"--env", "staging",
+		"--color", "green",
+	}, strings.NewReader(""), &stdout, &stderr)
+	if rc != 0 {
+		t.Fatalf("deploy render-env with env hash fallback rc=%d, stderr=%s", rc, stderr.String())
+	}
+	aclRaw, err := os.ReadFile(filepath.Join(bundleDir, "users.acl"))
+	if err != nil {
+		t.Fatalf("read rendered users.acl: %v", err)
+	}
+	if err := deploy.ValidateRenderedValkeyACL(string(aclRaw)); err != nil {
+		t.Fatalf("rendered users.acl failed validation: %v", err)
+	}
+}

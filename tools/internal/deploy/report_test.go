@@ -212,4 +212,22 @@ func TestVerifyProductionReportEnforcesFourServiceAndLiveRoutingProofs(t *testin
 	if err := VerifyProductionReport(badLivePath, m); err == nil || !strings.Contains(err.Error(), "color port") {
 		t.Fatalf("expected color port rejection, got %v", err)
 	}
+
+	emptyVersion := base
+	emptyVersion.PostCutoverProbes = []ProbeResult{{
+		Name:              probeNameLiveCutover,
+		URL:               "https://orchestra.chefgroep.online/readyz",
+		StatusCode:        http.StatusOK,
+		Passed:            true,
+		VerifiedColor:     ColorBlue,
+		VerifiedVersion:   "",
+		VerifiedTargetSHA: m.TargetSHA,
+	}}
+	emptyVersionPath := filepath.Join(tmp, "prod_empty_version.json")
+	if err := writeJSONFile(emptyVersionPath, emptyVersion); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyProductionReport(emptyVersionPath, m); err == nil || !strings.Contains(err.Error(), "verified_version") {
+		t.Fatalf("expected empty verified_version rejection, got %v", err)
+	}
 }

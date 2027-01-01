@@ -250,7 +250,7 @@ func validatePostCutoverProbeEvidence(
 	if !strings.EqualFold(strings.TrimSpace(p.VerifiedTargetSHA), strings.TrimSpace(manifest.TargetSHA)) {
 		return fmt.Errorf("post-cutover probe verified_target_sha %q != manifest target_sha %q", p.VerifiedTargetSHA, manifest.TargetSHA)
 	}
-	if v := strings.TrimSpace(p.VerifiedVersion); v != "" && v != strings.TrimSpace(manifest.Version) {
+	if v := strings.TrimSpace(p.VerifiedVersion); v != strings.TrimSpace(manifest.Version) {
 		return fmt.Errorf("post-cutover probe verified_version %q != manifest version %q", v, manifest.Version)
 	}
 	return nil
