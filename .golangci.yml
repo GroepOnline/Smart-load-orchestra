@@ -63,9 +63,17 @@ linters:
               desc: Shared internal/bootstrap must not depend on server-only internal/bootstrap/valkey.
         edge-binaries:
           files:
+            - "**/cmd/chef-cli/*.go"
             - "**/cmd/chef-cli/**/*.go"
+            - "**/cmd/chef-runner/*.go"
             - "**/cmd/chef-runner/**/*.go"
+            - "**/cmd/chef-bridge/*.go"
             - "**/cmd/chef-bridge/**/*.go"
+            - "**/internal/cliapp/*.go"
+            - "**/internal/cliapp/**/*.go"
+            - "**/internal/runnerapp/*.go"
+            - "**/internal/runnerapp/**/*.go"
+            - "!$test"
           deny:
             - pkg: github.com/GroepOnline/Smart-load-orchestra/internal/redisstore
               desc: Edge binaries must not depend on server-side Valkey stores.
@@ -77,7 +85,11 @@ linters:
               desc: Edge binaries must not depend on Valkey/Redis client libraries.
         cli-binary:
           files:
+            - "**/cmd/chef-cli/*.go"
             - "**/cmd/chef-cli/**/*.go"
+            - "**/internal/cliapp/*.go"
+            - "**/internal/cliapp/**/*.go"
+            - "!$test"
           deny:
             - pkg: github.com/GroepOnline/Smart-load-orchestra/internal/observability
               desc: CLI binary must not pull server observability/Sentry stacks.
@@ -87,6 +99,8 @@ linters:
           files:
             - "**/cmd/chef-runner/*.go"
             - "**/cmd/chef-runner/**/*.go"
+            - "**/internal/runnerapp/*.go"
+            - "**/internal/runnerapp/**/*.go"
             - "**/internal/runtime/*.go"
             - "**/internal/runtime/**/*.go"
             - "**/internal/bridge/control/*.go"
@@ -126,7 +140,11 @@ linters:
               desc: Plane 3 telemetryapi must not depend on offline simulator internal/ilbsim; use internal/replayschema.
         server-binary:
           files:
+            - "**/cmd/chef-server/*.go"
             - "**/cmd/chef-server/**/*.go"
+            - "**/internal/serverapp/*.go"
+            - "**/internal/serverapp/**/*.go"
+            - "!$test"
           deny:
             - pkg: github.com/GroepOnline/Smart-load-orchestra/internal/runtime
               desc: Server binary must not depend on Plane 2 node execution runtime.
