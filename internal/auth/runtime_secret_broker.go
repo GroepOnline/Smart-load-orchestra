@@ -9,8 +9,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	sysclock "github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 )
 
 // RuntimeSecretDelivery selects how a minted runtime secret is exposed to a
@@ -42,18 +40,7 @@ func (c RuntimeSecretBrokerConfig) validate() error {
 	if strings.TrimSpace(c.Binding) == "" {
 		return fmt.Errorf("%w: runtime secret binding is required", ErrInvalidSecretRef)
 	}
-	if c.HandleStore != nil && isEmptySecretRef(c.HandleKeyRef) {
-		return fmt.Errorf("%w: runtime secret broker requires handle_key_ref when handle store is configured", ErrInvalidSecretRef)
-	}
-	if isPartialSecretRef(c.HandleKeyRef) {
-		return fmt.Errorf("%w: runtime secret broker handle_key_ref requires provider and external_uri", ErrInvalidSecretRef)
-	}
-	for _, prev := range c.PreviousHandleKeyRefs {
-		if isEmptySecretRef(prev) || isPartialSecretRef(prev) {
-			return fmt.Errorf("%w: runtime secret broker previous handle key ref requires provider and external_uri", ErrInvalidSecretRef)
-		}
-	}
-	return nil
+	return validateHandleKeyRefs("runtime secret broker", c.HandleStore, c.HandleKeyRef, c.PreviousHandleKeyRefs)
 }
 
 // RuntimeSecretRefInput binds one requested SecretRef entity to its resolved
@@ -111,15 +98,11 @@ type sealedRuntimeSecretEntry struct {
 // binds them to the attempt LeaseTTL, seals handles in TokenHandleStore for
 // replay and revocation, and never logs plaintext secret values.
 type RuntimeSecretBroker struct {
-	resolver              *Resolver
-	binding               string
-	now                   func() time.Time
-	handleStore           TokenHandleStore
-	handleKeyRef          SecretRef
-	previousHandleKeyRefs []SecretRef
-	handleKeyBinding      string
-	ephemeralHandleKey    []byte
-	revokeLease           func(ctx context.Context, provider, leaseID string) error
+	*handleKeyManager
+	resolver    *Resolver
+	binding     string
+	now         func() time.Time
+	revokeLease func(ctx context.Context, provider, leaseID string) error
 }
 
 // NewRuntimeSecretBroker validates cfg and builds a RuntimeSecretBroker.
@@ -127,70 +110,25 @@ func NewRuntimeSecretBroker(cfg RuntimeSecretBrokerConfig) (*RuntimeSecretBroker
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
-	clock := cfg.Clock
-	if clock == nil {
-		clock = sysclock.Now
-	}
-	handleStore := cfg.HandleStore
-	var ephemeralKey []byte
-	if handleStore == nil {
-		handleStore = NewMemoryTokenHandleStoreWithClock(clock)
-		if isEmptySecretRef(cfg.HandleKeyRef) {
-			var err error
-			ephemeralKey, err = generateEphemeralHandleKey()
-			if err != nil {
-				return nil, err
-			}
-		}
-	}
-	handleKeyBinding := strings.TrimSpace(cfg.HandleKeyBinding)
-	if handleKeyBinding == "" {
-		handleKeyBinding = strings.TrimSpace(cfg.Binding)
+	km, err := newHandleKeyManager(handleKeyManagerConfig{
+		resolver:              cfg.Resolver,
+		clock:                 cfg.Clock,
+		handleStore:           cfg.HandleStore,
+		handleKeyRef:          cfg.HandleKeyRef,
+		previousHandleKeyRefs: cfg.PreviousHandleKeyRefs,
+		handleKeyBinding:      cfg.HandleKeyBinding,
+		fallbackBinding:       cfg.Binding,
+	})
+	if err != nil {
+		return nil, err
 	}
 	return &RuntimeSecretBroker{
-		resolver:              cfg.Resolver,
-		binding:               strings.TrimSpace(cfg.Binding),
-		now:                   clock,
-		handleStore:           handleStore,
-		handleKeyRef:          cfg.HandleKeyRef,
-		previousHandleKeyRefs: append([]SecretRef(nil), cfg.PreviousHandleKeyRefs...),
-		handleKeyBinding:      handleKeyBinding,
-		ephemeralHandleKey:    ephemeralKey,
-		revokeLease:           cfg.RevokeLease,
+		handleKeyManager: km,
+		resolver:         cfg.Resolver,
+		binding:          strings.TrimSpace(cfg.Binding),
+		now:              km.keyNow,
+		revokeLease:      cfg.RevokeLease,
 	}, nil
-}
-
-func (b *RuntimeSecretBroker) resolveHandleKeys(ctx context.Context) ([][]byte, error) {
-	var keys [][]byte
-	if len(b.ephemeralHandleKey) > 0 {
-		keys = appendUniqueKey(keys, b.ephemeralHandleKey)
-	} else {
-		resolved, err := b.resolver.Resolve(ctx, b.handleKeyRef, b.handleKeyBinding)
-		if err != nil {
-			return nil, fmt.Errorf("auth: resolve runtime handle key: %w", err)
-		}
-		primaryKeys, err := parseAEADKeyring(resolved.RevealBytes())
-		if err != nil {
-			return nil, err
-		}
-		for _, k := range primaryKeys {
-			keys = appendUniqueKey(keys, k)
-		}
-	}
-	for _, prevRef := range b.previousHandleKeyRefs {
-		resolved, err := b.resolver.Resolve(ctx, prevRef, b.handleKeyBinding)
-		if err != nil {
-			return nil, fmt.Errorf("auth: resolve previous runtime handle key: %w", err)
-		}
-		prevKeys, err := parseAEADKeyring(resolved.RevealBytes())
-		if err != nil {
-			return nil, err
-		}
-		for _, k := range prevKeys {
-			keys = appendUniqueKey(keys, k)
-		}
-	}
-	return keys, nil
 }
 
 type structuredRuntimeSecret struct {

@@ -1,11 +1,13 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -343,5 +345,117 @@ func TestRuntimeSecretBroker_HandleRevokeAndValidationErrors(t *testing.T) {
 	}
 	if _, err := broker.LoadRuntimeSecrets(ctx, "att_hdl", bundle.HandleID); err == nil {
 		t.Fatal("expected LoadRuntimeSecrets to fail after RevokeRuntimeSecretHandle")
+	}
+}
+
+type rotatableTestBackend struct {
+	name string
+	mu   sync.RWMutex
+	vals map[string][]byte
+}
+
+func (b *rotatableTestBackend) Provider() string { return b.name }
+
+func (b *rotatableTestBackend) Resolve(_ context.Context, uri string) ([]byte, error) {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	v, ok := b.vals[uri]
+	if !ok {
+		return nil, ErrSecretNotFound
+	}
+	return bytes.Clone(v), nil
+}
+
+func (b *rotatableTestBackend) set(uri string, val []byte) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.vals[uri] = bytes.Clone(val)
+}
+
+func TestRuntimeSecretBroker_LiveKeyRotationRetainsPriorKey(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	makeHexKey := func(fill byte) []byte {
+		return []byte(hex.EncodeToString(bytes.Repeat([]byte{fill}, 32)))
+	}
+	backend := &rotatableTestBackend{
+		name: "vault",
+		vals: map[string][]byte{
+			"ledger-key": makeHexKey(1),
+			"app-secret": []byte("rotated-runtime-secret-val"),
+		},
+	}
+	resolver, err := NewResolver(ResolverConfig{
+		MaxSecretBytes: 4096,
+		Custom:         []Backend{backend},
+	})
+	if err != nil {
+		t.Fatalf("NewResolver: %v", err)
+	}
+	defer func() { _ = resolver.Close() }()
+
+	curTime := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	handleStore := NewMemoryTokenHandleStoreWithClock(func() time.Time { return curTime })
+	broker, err := NewRuntimeSecretBroker(RuntimeSecretBrokerConfig{
+		Resolver:    resolver,
+		Binding:     "runtime:secrets",
+		Clock:       func() time.Time { return curTime },
+		HandleStore: handleStore,
+		HandleKeyRef: SecretRef{
+			Provider:        "vault",
+			ExternalURI:     "ledger-key",
+			AllowedBindings: []string{"runtime:secrets"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewRuntimeSecretBroker: %v", err)
+	}
+
+	bundle, err := broker.IssueRuntimeSecrets(ctx, RuntimeSecretRequest{
+		AttemptID: "att_rt_rot",
+		TrustTier: "trusted",
+		LeaseTTL:  30 * time.Minute,
+		Delivery:  RuntimeSecretDeliveryEnv,
+		SecretRefs: []RuntimeSecretRefInput{
+			{ID: "sec_rot", SecretRef: SecretRef{Provider: "vault", ExternalURI: "app-secret", AllowedBindings: []string{"runtime:secrets"}}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("IssueRuntimeSecrets under key 1: %v", err)
+	}
+
+	// Rotate primary handle key in place without setting PreviousHandleKeyRefs.
+	for i := byte(2); i <= 4; i++ {
+		curTime = curTime.Add(time.Minute)
+		backend.set("ledger-key", makeHexKey(i))
+		if err := broker.ValidateHandleKey(ctx); err != nil {
+			t.Fatalf("ValidateHandleKey rotation %d: %v", i, err)
+		}
+	}
+
+	replayed, err := broker.LoadRuntimeSecrets(ctx, "att_rt_rot", bundle.HandleID)
+	if err != nil {
+		t.Fatalf("LoadRuntimeSecrets after live rotation: %v", err)
+	}
+	if len(replayed.Secrets) != 1 || replayed.Secrets[0].Value != "rotated-runtime-secret-val" {
+		t.Fatalf("unexpected replayed runtime secrets: %+v", replayed.Secrets)
+	}
+
+	outcome, err := broker.RevokeRuntimeSecretsWithOutcome(ctx, "att_rt_rot")
+	if err != nil || outcome != RevocationOutcomeRevoked {
+		t.Fatalf("RevokeRuntimeSecretsWithOutcome=(%v,%v), want (revoked,nil)", outcome, err)
+	}
+
+	// Advancing past handleKeyRetentionTTL prunes expired keys on the next resolution.
+	curTime = curTime.Add(handleKeyRetentionTTL + time.Minute)
+	backend.set("ledger-key", makeHexKey(99))
+	if err := broker.ValidateHandleKey(ctx); err != nil {
+		t.Fatalf("ValidateHandleKey after TTL expiry: %v", err)
+	}
+	broker.keyMu.RLock()
+	retainedCount := len(broker.retainedHandleKeys)
+	broker.keyMu.RUnlock()
+	if retainedCount != 1 {
+		t.Fatalf("retainedHandleKeys=%d after TTL expiry, want 1", retainedCount)
 	}
 }

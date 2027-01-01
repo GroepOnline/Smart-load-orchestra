@@ -1,11 +1,14 @@
 package nodeapi
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -334,5 +337,105 @@ func TestAuthRuntimeSecretBrokerAdapterAndEnvBackends(t *testing.T) {
 	outcome, err := adapter.RevokeRuntimeSecretsWithOutcome(ctx, "att_adp")
 	if err != nil || outcome != RevocationNoneIssued {
 		t.Fatalf("adapter RevokeRuntimeSecretsWithOutcome outcome=%v err=%v", outcome, err)
+	}
+}
+
+type failingCompRuntimeSecretBroker struct {
+	onIssue   func()
+	revokeErr error
+	handleID  string
+}
+
+func (b *failingCompRuntimeSecretBroker) IssueRuntimeSecrets(_ context.Context, req RuntimeSecretRequest) (IssuedRuntimeSecretBundle, error) {
+	if b.onIssue != nil {
+		b.onIssue()
+	}
+	return IssuedRuntimeSecretBundle{
+		Secrets: []RuntimeSecret{{
+			SecretRef: req.SecretRefs[0].ID,
+			Name:      "DEPLOY_TOKEN",
+			Delivery:  "env",
+			Value:     "secret-comp-fail",
+			ExpiresAt: time.UnixMilli(1700000000000).UTC().Add(req.LeaseTTL),
+		}},
+		ExpiresAt: time.UnixMilli(1700000000000).UTC().Add(req.LeaseTTL),
+		HandleID:  b.handleID,
+	}, nil
+}
+
+func (b *failingCompRuntimeSecretBroker) RevokeRuntimeSecretsWithOutcome(_ context.Context, _ string) (RevocationOutcome, error) {
+	return RevocationFailed, b.revokeErr
+}
+
+func (b *failingCompRuntimeSecretBroker) RevokeRuntimeSecretHandle(_ context.Context, _, _ string) error {
+	return b.revokeErr
+}
+
+func TestRuntimeSecrets_CompensationFailureLogsWarning(t *testing.T) {
+	env := newNodeTestEnv(t)
+	var logBuf bytes.Buffer
+	env.svc.cfg.Logger = slog.New(slog.NewJSONHandler(&logBuf, nil))
+
+	sysID, attID, fence, secID := seedRuntimeSecretAttempt(t, env, "trusted", true, true, false, []string{"runtime:secrets"})
+	reqCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	const handleID = "rhdl_comp_fail"
+	env.svc.deps.RuntimeSecrets = &failingCompRuntimeSecretBroker{
+		onIssue:   cancel,
+		revokeErr: errors.New("handle revoke boom"),
+		handleID:  handleID,
+	}
+
+	req := &CredentialsRequest{SecretRefs: []string{secID}, Delivery: "env"}
+	rawBody, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, _, err = env.svc.IssueAttemptCredentialsWithRequest(reqCtx, sysID, attID, fence, "idem-rt-comp-fail", rawBody, req)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("IssueAttemptCredentialsWithRequest err=%v, want context.Canceled", err)
+	}
+	if got := env.svc.revoke.errors.Load(); got != 1 {
+		t.Fatalf("revoke.errors=%d, want 1", got)
+	}
+
+	var logEntry map[string]any
+	if err := json.Unmarshal(bytes.TrimSpace(logBuf.Bytes()), &logEntry); err != nil {
+		t.Fatalf("decode warning log %q: %v", logBuf.String(), err)
+	}
+	wantFields := map[string]string{
+		"level":      "WARN",
+		"msg":        "attempt runtime secret handle revocation failed",
+		"attempt_id": attID,
+		"system_id":  sysID,
+		"handle_id":  handleID,
+		"reason":     "runtime_secret_receipt_persist_failed",
+		"outcome":    string(RevocationFailed),
+		"error":      "handle revoke boom",
+	}
+	for k, want := range wantFields {
+		if got, _ := logEntry[k].(string); got != want {
+			t.Errorf("warning log field %q=%q, want %q (full log: %s)", k, got, want, logBuf.String())
+		}
+	}
+	if jobID, _ := logEntry["job_id"].(string); jobID == "" {
+		t.Errorf("warning log missing non-empty job_id (full log: %s)", logBuf.String())
+	}
+
+	foundAudit := false
+	env.fake.Mu.Lock()
+	for _, hash := range env.fake.DB {
+		for _, rawEv := range hash {
+			if strings.Contains(rawEv, "attempt.credentials.revocation_failed") &&
+				strings.Contains(rawEv, attID) &&
+				strings.Contains(rawEv, handleID) {
+				foundAudit = true
+			}
+		}
+	}
+	env.fake.Mu.Unlock()
+	if !foundAudit {
+		t.Fatalf("expected attempt.credentials.revocation_failed audit event for attempt %s handle %s", attID, handleID)
 	}
 }
