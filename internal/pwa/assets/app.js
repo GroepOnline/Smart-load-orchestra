@@ -80,22 +80,22 @@
   }
 
   function renderStatus(data, fromCache) {
-    const isOK = data && data.status === 'ok';
+    const isOK = data?.status === 'ok';
     if (els.statusBadge) {
       els.statusBadge.className = isOK
         ? 'badge badge-ok'
         : 'badge badge-degraded';
     }
     if (els.statusText) {
-      els.statusText.textContent = 'Readiness: ' + (data && data.status ? data.status : 'unknown');
+      els.statusText.textContent = 'Readiness: ' + (data?.status ? data.status : 'unknown');
     }
     if (els.versionBadge) {
-      const ver = data && data.version ? String(data.version) : '';
+      const ver = data?.version ? String(data.version) : '';
       els.versionBadge.textContent = ver;
       els.versionBadge.hidden = ver === '';
     }
     if (els.lastUpdated) {
-      const stamp = data && data.updatedAt ? new Date(data.updatedAt).toLocaleTimeString() : 'just now';
+      const stamp = data?.updatedAt ? new Date(data.updatedAt).toLocaleTimeString() : 'just now';
       els.lastUpdated.textContent = fromCache
         ? 'Last known state from ' + stamp + ' (cached)'
         : 'Updated ' + stamp;

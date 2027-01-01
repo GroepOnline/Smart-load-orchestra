@@ -6,10 +6,10 @@ import (
 	"net/http"
 )
 
-// AppPWACSP is the strict Content-Security-Policy applied to /app HTML documents.
+// AppShellCSP is the strict Content-Security-Policy applied to /app HTML documents.
 // It keeps scripts, styles, images, manifest, worker, and connect requests
 // restricted to same-origin while leaving / zero-script via rootStatusCSP.
-const AppPWACSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+const AppShellCSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 //go:embed assets/*
 var assetsFS embed.FS
@@ -29,7 +29,7 @@ var routes = []staticRoute{
 		contentType:  "text/html; charset=utf-8",
 		cacheControl: "no-cache",
 		extraHeaders: map[string]string{
-			"Content-Security-Policy": AppPWACSP,
+			"Content-Security-Policy": AppShellCSP,
 		},
 	},
 	{
@@ -38,7 +38,7 @@ var routes = []staticRoute{
 		contentType:  "text/html; charset=utf-8",
 		cacheControl: "no-cache",
 		extraHeaders: map[string]string{
-			"Content-Security-Policy": AppPWACSP,
+			"Content-Security-Policy": AppShellCSP,
 		},
 	},
 	{

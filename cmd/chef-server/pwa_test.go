@@ -26,7 +26,7 @@ func TestServePWARoutesAndSplitCSP(t *testing.T) {
 		t.Errorf("GET / HTML missing link to /app")
 	}
 
-	// Verify GET /app serves the standalone iOS PWA shell with AppPWACSP.
+	// Verify GET /app serves the standalone iOS PWA shell with AppShellCSP.
 	appRes, appBody := doRootRequest(t, http.MethodGet, base+"/app", "text/html")
 	if appRes.StatusCode != http.StatusOK {
 		t.Fatalf("GET /app status = %d, want 200", appRes.StatusCode)
@@ -34,8 +34,8 @@ func TestServePWARoutesAndSplitCSP(t *testing.T) {
 	if ct := appRes.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
 		t.Errorf("GET /app Content-Type = %q, want text/html", ct)
 	}
-	if csp := appRes.Header.Get("Content-Security-Policy"); csp != pwa.AppPWACSP {
-		t.Errorf("GET /app CSP = %q, want %q", csp, pwa.AppPWACSP)
+	if csp := appRes.Header.Get("Content-Security-Policy"); csp != pwa.AppShellCSP {
+		t.Errorf("GET /app CSP = %q, want %q", csp, pwa.AppShellCSP)
 	}
 	for _, want := range []string{
 		"viewport-fit=cover",
