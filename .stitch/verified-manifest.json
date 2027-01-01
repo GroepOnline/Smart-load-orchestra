@@ -5,107 +5,68 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "54498167735107f8df0a5f5ad84a5ebca654215d",
-  "base_tree_sha": "f3bee96163ce756e28706ca92b9099d7327f9f21",
-  "diff_digest_sha256": "d5b0e57ed3dca448fed35dbbfe3d4a019b793933653c8378c9564f8eeced6416",
+  "base_sha": "dec6aaee184214bd4232d0b9ea0785a89af875dc",
+  "base_tree_sha": "9c3b73206200f020d27e4a74ac1811d2cf9b203d",
+  "diff_digest_sha256": "1d3c01a0cf2f6aeacf63e217311a93e39e563277be761918a7f78aa8c91285c8",
   "checks": [
-    "verify-gate"
+    "domain-proof",
+    "go-build",
+    "go-vet",
+    "gofmt",
+    "govulncheck",
+    "ilb-autoresearch",
+    "secret-hygiene",
+    "verify-cluster",
+    "verify-lint",
+    "verify-openapi",
+    "verify-ts-sdk",
+    "verify-unit-pbt-cov"
   ],
   "changed_files": [
     {
-      "path": "cmd/chef-cli/auth.go",
+      "path": "AGENTS.md",
       "status": "M",
-      "sha256": "1b56d0b7a6012f8bc4a02d09781c1b772b3016492727868caf01a2d1152b0da6"
+      "sha256": "227c368e08bd99268be80c2a43b327bf14516d285df03f6338b684ec25af613e"
     },
     {
-      "path": "cmd/chef-cli/auth_status.go",
+      "path": "tools/cmd/slo-tool/verify_gate_parity_contract_test.go",
+      "status": "A",
+      "sha256": "b18085a1d29b4717c3b22c12c6c426088a856423b1c1e20804047f788bf0a973"
+    },
+    {
+      "path": "tools/internal/verifygate/checks.go",
       "status": "M",
-      "sha256": "ee07a2d901dd00725a727cf2246f4167949fcb4fa0f0cc94fd739d38670de785"
+      "sha256": "ce2beeefa43008aa027cb265b43058769169efbcef76d18a952f31e9bf754016"
     },
     {
-      "path": "cmd/chef-cli/auth_test.go",
+      "path": "tools/internal/verifygate/domain_proof.go",
+      "status": "A",
+      "sha256": "b126896be81894c339562c87b729095b21d30432b6116782495c76e6d26c9c87"
+    },
+    {
+      "path": "tools/internal/verifygate/domain_proof_test.go",
+      "status": "A",
+      "sha256": "5c384bbd9dc12532a01538b9b8c330951d4ab8cee6ffc3100393a75f966e0f97"
+    },
+    {
+      "path": "tools/internal/verifygate/exec.go",
       "status": "M",
-      "sha256": "5283cebac84055db857d7472c855d83b487421fbb81dce510c401a86390cef1a"
+      "sha256": "bd6e01dd96f45e0f0a5dd856e8ac6855ab6fd4878601e973d68cdabc15bf9a5b"
     },
     {
-      "path": "cmd/chef-cli/cluster_test.go",
-      "status": "A",
-      "sha256": "695706aa755b43344d279a65cda0308d00da5eb9e10d59cdaefee96f90636442"
-    },
-    {
-      "path": "cmd/chef-cli/main.go",
+      "path": "tools/internal/verifygate/gate.go",
       "status": "M",
-      "sha256": "7c3e912d0acdfb990440408b127027d4032669daf18f3541613dc42d57069c4e"
+      "sha256": "ccdc17bb5fb21cbfc0c1971c9f252d1222bd5bbfe91cb0aa6b290b81fad74452"
     },
     {
-      "path": "cmd/chef-cli/telemetry_endpoint.go",
+      "path": "tools/internal/verifygate/parity_review_test.go",
+      "status": "A",
+      "sha256": "6cf1ee5b5682fade6fcb03958c83c5d7405ce2026d73508d19f4569246d6da8d"
+    },
+    {
+      "path": "tools/internal/verifygate/verifygate_regression_test.go",
       "status": "M",
-      "sha256": "a143c7a53cd28781fda674afd54c1562ecd9d737a4e4a6d21c35b0c6f7e0239c"
-    },
-    {
-      "path": "docs/MCP-QUICKSTART.md",
-      "status": "M",
-      "sha256": "f07fa29122c468a8fff0137d027d0f9b12d49e8424fb1b44f719c6ba8ab7f521"
-    },
-    {
-      "path": "docs/runbooks/operator-cli.md",
-      "status": "M",
-      "sha256": "ae27bc094858e8983a350d1b0976838e39e851214306c4f8c597b8680b04ae50"
-    },
-    {
-      "path": "internal/cli/cluster/context_cmd.go",
-      "status": "A",
-      "sha256": "d88a74edd60e16776682821feb8f98cfaa7964d7f7ecf8a82652d2f3d4c6138f"
-    },
-    {
-      "path": "internal/cli/cluster/context_cmd_test.go",
-      "status": "A",
-      "sha256": "bab867fa7c761998a69d50ec9ed053e9cf1106a476142cb54f4d1f4cec4ce2d3"
-    },
-    {
-      "path": "internal/cli/cluster/contexts.go",
-      "status": "A",
-      "sha256": "205ea08644660ba8f885610a1c76fcd710b7eb13fb9adaf4d5cc8b856b520b58"
-    },
-    {
-      "path": "internal/cli/cluster/contexts_test.go",
-      "status": "A",
-      "sha256": "4a1a6fe56a363411f7f0078fb29105ff0bffe0b86f93cd1e03bc1f79b98b3626"
-    },
-    {
-      "path": "internal/cli/cluster/discovery.go",
-      "status": "A",
-      "sha256": "d635728bc616f997bcf849ea6352b4d25fd855f23ec61f7bb97f2245f845836c"
-    },
-    {
-      "path": "internal/cli/cluster/discovery_test.go",
-      "status": "A",
-      "sha256": "e088aa0d42515d0f751a51335febcab9aae70125a24fd6a5fca8e5265540d995"
-    },
-    {
-      "path": "internal/cli/cluster/doctor.go",
-      "status": "A",
-      "sha256": "03240dcf5f936d0bd3583b51f28094a68dc4fd5edb2b5d026250ea08aeb4d7f1"
-    },
-    {
-      "path": "internal/cli/cluster/doctor_test.go",
-      "status": "A",
-      "sha256": "9f9434e0cce88a8a3927f5fde8ebf5a02d8dbb6965c646555f170719bbb16dcf"
-    },
-    {
-      "path": "internal/cli/cluster/resolve.go",
-      "status": "A",
-      "sha256": "3e4021b08e5d432dbd35d5535af8fb964e8b35fb33f3062299b606f811c87d4c"
-    },
-    {
-      "path": "internal/mcpadapter/cli_helpers.go",
-      "status": "M",
-      "sha256": "4be4dbc354d5d3f87ad8ef817e008e72b4f6f7bb9b7ec7420399aba7050b6f3c"
-    },
-    {
-      "path": "internal/mcpadapter/cli_helpers_test.go",
-      "status": "M",
-      "sha256": "c536da4267e79c476f5cd7832ab2380f67252d8fa8520875e3b60649d67622cf"
+      "sha256": "bdce095d509151a50b02b06a99b1c4ae3e4d013a9790f7713ae41fde00230602"
     }
   ],
   "proof_artifacts": [
