@@ -34,6 +34,8 @@ type OptimizeResult struct {
 
 // NewControlOptimizer returns a production control.ILBPolicyOptimizer backed by
 // the pure replay-only optimizer (with zero dependency on internal/ilbsim).
+// Because there is no synthetic simulator suite to blend against in production,
+// req.ReplayWeight is not used for blending (100% replay objective).
 func NewControlOptimizer() control.ILBPolicyOptimizer {
 	return control.ILBPolicyOptimizerFunc(func(ctx context.Context, req control.ILBOptimizeRequest) (control.ILBOptimizeResult, error) {
 		res, err := OptimizeContext(ctx, OptimizeRequest{

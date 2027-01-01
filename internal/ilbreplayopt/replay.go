@@ -36,10 +36,12 @@ type ReplayEvaluation struct {
 	Violations     []string
 }
 
+const maxReplayLineBytes = 8 << 20 // 8 MiB, matches control autoresearch hard cap
+
 // LoadReplayBundle parses, validates, and deterministically sorts a JSONL replay bundle.
 func LoadReplayBundle(r io.Reader) (ReplayBundle, error) {
 	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	scanner.Buffer(make([]byte, 0, 64*1024), maxReplayLineBytes)
 	var records []replayschema.ReplayRecord
 	for lineNum := 1; scanner.Scan(); lineNum++ {
 		line := strings.TrimSpace(scanner.Text())
@@ -105,23 +107,13 @@ type systemOutcomeProfile struct {
 	failedSum  int64
 }
 
-func buildSystemOutcomeProfiles(records []replayschema.ReplayRecord) map[string]systemOutcomeProfile {
-	profiles := make(map[string]systemOutcomeProfile)
-	for _, rec := range records {
-		if rec.Kind != replayschema.ReplayKindOutcome || rec.Outcome == nil {
-			continue
-		}
-		out := rec.Outcome
-		p := profiles[out.SystemID]
-		p.count++
-		p.latencySum += max(out.LatencyMs, 0)
-		p.costSum += max(out.Cost, 0)
-		if out.Failed {
-			p.failedSum++
-		}
-		profiles[out.SystemID] = p
+func (p *systemOutcomeProfile) add(latencyMs, cost int64, failed bool) {
+	p.count++
+	p.latencySum += max(latencyMs, 0)
+	p.costSum += max(cost, 0)
+	if failed {
+		p.failedSum++
 	}
-	return profiles
 }
 
 type replayState struct {
@@ -137,19 +129,24 @@ type replayState struct {
 	outcomes    int
 }
 
-func newReplayState(records []replayschema.ReplayRecord) *replayState {
+func newReplayState() *replayState {
 	return &replayState{
 		pools:       make(map[string]ilb.PoolInput),
 		sysIdx:      make(map[string]int),
 		jobAssigned: make(map[string]string),
-		profiles:    buildSystemOutcomeProfiles(records),
+		profiles:    make(map[string]systemOutcomeProfile),
 	}
 }
 
 func (f *replayState) applySnapshot(snap *replayschema.ReplaySnapshot) {
-	for _, p := range snap.Pools {
-		f.pools[p.ID] = ilb.PoolInput{ID: p.ID, Tiers: slices.Clone(p.Tiers)}
+	if len(snap.Pools) > 0 {
+		nextPools := make(map[string]ilb.PoolInput, len(snap.Pools))
+		for _, p := range snap.Pools {
+			nextPools[p.ID] = ilb.PoolInput{ID: p.ID, Tiers: slices.Clone(p.Tiers)}
+		}
+		f.pools = nextPools
 	}
+	nextSystems := make([]ilb.SystemInput, 0, len(snap.Systems))
 	for _, s := range snap.Systems {
 		in := ilb.SystemInput{
 			ID: s.ID, PoolID: s.PoolID, Tier: s.Tier, Status: s.Status,
@@ -158,18 +155,18 @@ func (f *replayState) applySnapshot(snap *replayschema.ReplaySnapshot) {
 			Capabilities: slices.Clone(s.Capabilities), ToolchainCapabilities: slices.Clone(s.ToolchainCapabilities),
 			BudgetRef: s.BudgetRef, MaxBurstStartsPerMinute: s.MaxBurstStartsPerMinute, PSI: s.PSI,
 		}
-		if idx, ok := f.sysIdx[s.ID]; ok {
-			in.Learn = f.systems[idx].Learn
-			f.systems[idx] = in
-			continue
+		if prevIdx, ok := f.sysIdx[s.ID]; ok {
+			in.Learn = f.systems[prevIdx].Learn
 		}
-		f.sysIdx[s.ID] = len(f.systems)
-		f.systems = append(f.systems, in)
+		nextSystems = append(nextSystems, in)
 	}
-	slices.SortFunc(f.systems, func(a, b ilb.SystemInput) int { return cmp.Compare(a.ID, b.ID) })
-	for i := range f.systems {
-		f.sysIdx[f.systems[i].ID] = i
+	slices.SortFunc(nextSystems, func(a, b ilb.SystemInput) int { return cmp.Compare(a.ID, b.ID) })
+	nextIdx := make(map[string]int, len(nextSystems))
+	for i := range nextSystems {
+		nextIdx[nextSystems[i].ID] = i
 	}
+	f.systems = nextSystems
+	f.sysIdx = nextIdx
 }
 
 func (f *replayState) applyPSI(obs *replayschema.ReplayPSIObservation) {
@@ -207,6 +204,12 @@ func (f *replayState) recordOutcome(out *replayschema.ReplayOutcome, gamma, peak
 			failed = prof.failedSum*2 >= prof.count
 		}
 	}
+	// Update the empirical profile causally after counterfactual lookup so
+	// neither future outcomes nor the current outcome leak into earlier decisions.
+	obsProf := f.profiles[out.SystemID]
+	obsProf.add(out.LatencyMs, out.Cost, out.Failed)
+	f.profiles[out.SystemID] = obsProf
+
 	f.outcomes++
 	f.latencies = append(f.latencies, latMs)
 	f.latencySum += latMs
@@ -242,7 +245,7 @@ func EvaluateReplay(policy ilb.PolicyConfig, bundle ReplayBundle, obj Objective)
 	peakGamma := ilb.Quantize(pol.PeakDecay)
 	disc := ilb.Quantize(pol.DiscountGamma)
 
-	fleet := newReplayState(bundle.Records)
+	fleet := newReplayState()
 	var eval ReplayEvaluation
 	for _, rec := range bundle.Records {
 		switch rec.Kind {
@@ -269,6 +272,10 @@ func evaluateJobArrival(sched ilb.Scheduler, fleet *replayState, rec replayschem
 	arrival := rec.JobArrival
 	pool, ok := fleet.pools[arrival.Job.PoolID]
 	if !ok {
+		if len(fleet.pools) > 0 {
+			eval.DeadSelectors++
+			return nil
+		}
 		pool = ilb.PoolInput{ID: arrival.Job.PoolID, Tiers: []ilb.PoolTier{{Tier: 1, Placement: ilb.PlacementSpread}}}
 	}
 	dec, err := sched.Schedule(ilb.ScheduleInput{
@@ -277,10 +284,13 @@ func evaluateJobArrival(sched ilb.Scheduler, fleet *replayState, rec replayschem
 	if err != nil {
 		if _, ok := errors.AsType[*ilb.AdmissionError](err); ok {
 			eval.Admissions++
-		} else {
-			eval.DeadSelectors++
+			return nil
 		}
-		return nil
+		if _, ok := errors.AsType[*ilb.DeadSelectorError](err); ok {
+			eval.DeadSelectors++
+			return nil
+		}
+		return fmt.Errorf("ilbreplayopt: schedule job %q: %w", arrival.Job.ID, err)
 	}
 	eval.Decisions++
 	idx, ok := fleet.sysIdx[dec.Chosen.SystemID]
