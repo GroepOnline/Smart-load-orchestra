@@ -4,9 +4,9 @@ import "github.com/GroepOnline/Smart-load-orchestra/internal/auth/credstore"
 
 const (
 	// EnvAuthCredentialStore selects the interactive credential storage backend.
-	EnvAuthCredentialStore = credstore.EnvAuthCredentialStore //nolint:gosec // constant names an environment variable or OAuth URN, not a secret
+	EnvAuthCredentialStore = credstore.EnvAuthCredentialStore
 	// EnvAuthCredentialFile overrides the path used by the opt-in file store.
-	EnvAuthCredentialFile = credstore.EnvAuthCredentialFile //nolint:gosec // constant names an environment variable or OAuth URN, not a secret
+	EnvAuthCredentialFile = credstore.EnvAuthCredentialFile
 
 	// CredentialStoreModeAuto uses the OS keychain and does not silently fall
 	// back to plaintext disk storage.
