@@ -307,14 +307,15 @@ func (d *Daemon) pumpOfferConn(
 		receivedFrame = true
 		switch frame.Type {
 		case "drain":
-			_ = WriteNodeAck(attemptCtx, conn, frame.Sequence, frame.Type, d.initialBackoff())
 			handleDrainFrame(attemptCtx, d, cancelWait, drainCtrl, frame)
+			intake.clear()
+			_ = WriteNodeAck(attemptCtx, conn, frame.Sequence, frame.Type, d.initialBackoff())
 			if drainDoneCtx.Err() != nil {
 				return receivedFrame, nil
 			}
 		case "cancel":
-			_ = WriteNodeAck(attemptCtx, conn, frame.Sequence, frame.Type, d.initialBackoff())
 			d.cancelAttempt(intake, frame.AttemptID)
+			_ = WriteNodeAck(attemptCtx, conn, frame.Sequence, frame.Type, d.initialBackoff())
 		case "offer":
 			if waitCtx.Err() == nil && !d.draining.Load() {
 				_ = d.enqueueOfferFrame(intakeCtx, attemptCtx, intake, frame.AttemptID)
