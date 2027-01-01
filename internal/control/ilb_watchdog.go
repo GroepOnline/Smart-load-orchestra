@@ -4,7 +4,25 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/control/ilbpolicy"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
 )
+
+func validateSLOGuardrails(g ILBSLOGuardrails) error {
+	if msg := ilbpolicy.ValidateSLOGuardrails(g); msg != "" {
+		return badRequest(msg, nil)
+	}
+	return nil
+}
+
+func buildCanaryStats(counts map[string]int64, prefix string, startedAt time.Time) *ILBCanaryStats {
+	return ilbpolicy.BuildCanaryStats(counts, prefix, startedAt)
+}
+
+func evaluateSLOBreach(role string, counts map[string]int64, g ILBSLOGuardrails) string {
+	return ilbpolicy.EvaluateSLOBreach(role, counts, g)
+}
 
 // EvaluateILBSLOWatchdog inspects cluster-aggregated Valkey telemetry for an
 // active canary or a post-promotion soak window and executes a CAS-guarded
@@ -17,24 +35,22 @@ func (s *ilbPolicyService) EvaluateILBSLOWatchdog(ctx context.Context) (bool, st
 	if st == nil || !st.sloGuardrails.Enabled {
 		return false, "", nil
 	}
-
 	if st.shadow != nil && st.canaryWeightPct > 0 {
-		if rolledBack, reason, err := s.evaluateRoleWatchdog(ctx, "canary", st.shadowDigest, true, st.sloGuardrails); err != nil || rolledBack {
+		if rolledBack, reason, err := evaluateRoleWatchdog(ctx, s, "canary", st.shadowDigest, st.epochs.shadow, true, st.sloGuardrails); err != nil || rolledBack {
 			return rolledBack, reason, err
 		}
 	}
-
 	if st.previous != nil && !st.promotedAt.IsZero() && st.sloGuardrails.SoakWindowSec > 0 {
 		soakWindow := time.Duration(st.sloGuardrails.SoakWindowSec) * time.Second
 		if s.svc.nowUTC().Sub(st.promotedAt) <= soakWindow {
-			return s.evaluateRoleWatchdog(ctx, "active", st.activeDigest, false, st.sloGuardrails)
+			return evaluateRoleWatchdog(ctx, s, "active", st.activeDigest, st.epochs.active, false, st.sloGuardrails)
 		}
 	}
 	return false, "", nil
 }
 
-func (s *ilbPolicyService) evaluateRoleWatchdog(ctx context.Context, role, digest string, canaryOnly bool, g ILBSLOGuardrails) (bool, string, error) {
-	counts, err := s.loadILBCounters(ctx, digest)
+func evaluateRoleWatchdog(ctx context.Context, s *ilbPolicyService, role, digest string, epoch int64, canaryOnly bool, g ILBSLOGuardrails) (bool, string, error) {
+	counts, err := s.loadILBCounters(ctx, digest, epoch)
 	if err != nil {
 		return false, "", err
 	}
@@ -42,13 +58,13 @@ func (s *ilbPolicyService) evaluateRoleWatchdog(ctx context.Context, role, diges
 	if reason == "" {
 		return false, "", nil
 	}
-	if err := s.triggerAutoRollback(ctx, canaryOnly, reason); err != nil {
+	if err := triggerAutoRollback(ctx, s, canaryOnly, reason); err != nil {
 		return false, "", err
 	}
 	return true, reason, nil
 }
 
-func (s *ilbPolicyService) triggerAutoRollback(ctx context.Context, canaryOnly bool, reason string) error {
+func triggerAutoRollback(ctx context.Context, s *ilbPolicyService, canaryOnly bool, reason string) error {
 	_, curRev, err := s.svc.loadActivePolicy(ctx)
 	if err != nil {
 		return err
@@ -60,42 +76,70 @@ func (s *ilbPolicyService) triggerAutoRollback(ctx context.Context, canaryOnly b
 	return err
 }
 
-func evaluateSLOBreach(role string, counts map[string]int64, g ILBSLOGuardrails) string {
-	prefix := role + "_"
-	obs := counts[prefix+"observations"]
-	errs := counts[prefix+"errors"]
-	panics := counts[prefix+"panics"]
-	failovers := counts[prefix+"failovers"]
-	offline := counts[prefix+"offline_assigns"]
-	psi := counts[prefix+"psi_assigns"]
+// ILBAutoresearchEnabled reports whether the leased autoresearch worker is enabled.
+func (s *ilbPolicyService) ILBAutoresearchEnabled() bool {
+	return s.svc.cfg.ILBAutoresearch.Enabled
+}
 
-	if panics > 0 {
-		return fmt.Sprintf("auto-rollback: %s scheduler panics=%d", role, panics)
+// ILBAutoresearchInterval returns the configured or default autoresearch cadence.
+func (s *ilbPolicyService) ILBAutoresearchInterval() time.Duration {
+	return s.svc.cfg.ILBAutoresearch.Effective().Interval
+}
+
+// RunILBAutoresearchPass exports recent anonymized telemetry into a memory-capped
+// replay bundle, invokes the configured ILBPolicyOptimizer within the pass time
+// budget, verifies zero safety violations, and stages any winning candidate via
+// CAS into shadow mode (never auto-promoting directly to active).
+func (s *ilbPolicyService) RunILBAutoresearchPass(ctx context.Context, exporter ILBReplayExporter) (ILBAutoresearchPassResult, error) {
+	if exporter == nil {
+		exporter = s.svc.deps.ILBReplayExporter
 	}
-	if offline > 0 {
-		return fmt.Sprintf("auto-rollback: %s offline system assignments=%d", role, offline)
-	}
-	if g.MaxPSIBreaches > 0 && psi >= g.MaxPSIBreaches {
-		return fmt.Sprintf("auto-rollback: %s PSI breaches=%d reached threshold=%d", role, psi, g.MaxPSIBreaches)
-	}
-	if g.MaxErrors > 0 && errs >= g.MaxErrors {
-		return fmt.Sprintf("auto-rollback: %s errors=%d reached threshold=%d", role, errs, g.MaxErrors)
-	}
-	minSamples := max(g.MinSamples, int64(1))
-	if obs < minSamples {
-		return ""
-	}
-	if g.MaxErrorRatePct > 0 {
-		errRate := float64(errs+panics) * 100 / float64(obs)
-		if errRate > g.MaxErrorRatePct {
-			return fmt.Sprintf("auto-rollback: %s error rate %.2f%% exceeded threshold %.2f%% (%d/%d)", role, errRate, g.MaxErrorRatePct, errs+panics, obs)
+	if exporter == nil {
+		res := ILBAutoresearchPassResult{SkippedReason: "replay exporter not configured"}
+		if s.svc.cfg.ILBAutoresearch.Enabled {
+			return res, ErrILBReplayExporterNotConfigured
 		}
+		return res, nil
 	}
-	if g.MaxFailoverRatePct > 0 {
-		failoverRate := float64(failovers) * 100 / float64(obs)
-		if failoverRate > g.MaxFailoverRatePct {
-			return fmt.Sprintf("auto-rollback: %s failover rate %.2f%% exceeded threshold %.2f%% (%d/%d)", role, failoverRate, g.MaxFailoverRatePct, failovers, obs)
-		}
+	optimizer := s.svc.deps.ILBPolicyOptimizer
+	if optimizer == nil {
+		return ILBAutoresearchPassResult{SkippedReason: "policy optimizer not configured"}, ErrILBPolicyOptimizerNotConfigured
 	}
-	return ""
+	if err := s.ReconcileILBPolicy(ctx); err != nil {
+		return ILBAutoresearchPassResult{}, err
+	}
+	st := s.ilbState.Load()
+	if st == nil {
+		return ILBAutoresearchPassResult{SkippedReason: "ilb state unavailable"}, nil
+	}
+	if st.shadow != nil {
+		return ILBAutoresearchPassResult{SkippedReason: "shadow policy already staged"}, nil
+	}
+	_, baseRev, err := s.svc.loadActivePolicy(ctx)
+	if err != nil {
+		return ILBAutoresearchPassResult{}, err
+	}
+	return ilbpolicy.RunAutoresearchPass(ctx, ilbpolicy.AutoresearchPassInput{
+		Config:       s.svc.cfg.ILBAutoresearch,
+		Exporter:     exporter,
+		Optimizer:    optimizer,
+		Now:          s.svc.nowUTC(),
+		ActivePolicy: st.active.Policy(),
+		ActiveDigest: st.activeDigest,
+		BaseRev:      baseRev,
+		StageShadow: func(ctx context.Context, rev int64, candidate ilb.PolicyConfig, cfg ILBAutoresearchConfig) (string, error) {
+			etag := fmt.Sprintf(`"rev-%d"`, rev)
+			staged, _, stageErr := s.StageShadowILBPolicy(ctx, MutateOptions{
+				Precondition: Precondition{IfMatch: &etag},
+			}, StageShadowILBPolicyRequest{
+				Policy:                candidate,
+				MinObservations:       cfg.MinObservations,
+				MinObservationWindowS: cfg.MinObservationWindowS,
+			})
+			if stageErr != nil {
+				return "", stageErr
+			}
+			return staged.ShadowDigest, nil
+		},
+	})
 }

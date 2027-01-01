@@ -32,6 +32,8 @@ const (
 	KeyControlBacklog = "worker:control:backlog"
 	// KeyControlILBWatchdog coordinates singleton leadership for ILB SLO auto-rollback evaluation.
 	KeyControlILBWatchdog = "worker:control:ilb_watchdog"
+	// KeyControlILBAutoresearch coordinates singleton leadership for in-process Go ILB autoresearch.
+	KeyControlILBAutoresearch = "worker:control:ilb_autoresearch"
 )
 
 // LeaseStore is the minimal Valkey exclusive-lease surface needed for worker

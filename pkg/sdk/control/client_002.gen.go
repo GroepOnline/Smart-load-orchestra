@@ -7,6 +7,47 @@ import (
 	"net/http"
 )
 
+type BulkCancelJobsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *BulkJobActionReport
+	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
+	ApplicationproblemJSON400 *BadRequest
+	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
+	ApplicationproblemJSON401 *Unauthorized
+	// ApplicationproblemJSON403 the response for an HTTP 403 `application/problem+json` response
+	ApplicationproblemJSON403 *Forbidden
+	// ApplicationproblemJSON409 the response for an HTTP 409 `application/problem+json` response
+	ApplicationproblemJSON409 *Conflict
+	// ApplicationproblemJSON422 the response for an HTTP 422 `application/problem+json` response
+	ApplicationproblemJSON422 *Unprocessable
+	// ApplicationproblemJSON503 the response for an HTTP 503 `application/problem+json` response
+	ApplicationproblemJSON503 *IntrospectionUnavailable
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *UnexpectedError
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r BulkCancelJobsResponse) GetJSON200() *BulkJobActionReport {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
+func (r BulkCancelJobsResponse) GetApplicationproblemJSON400() *BadRequest {
+	return r.ApplicationproblemJSON400
+}
+
+// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
+func (r BulkCancelJobsResponse) GetApplicationproblemJSON401() *Unauthorized {
+	return r.ApplicationproblemJSON401
+}
+
+// GetApplicationproblemJSON403 returns the response for an HTTP 403 `application/problem+json` response
+func (r BulkCancelJobsResponse) GetApplicationproblemJSON403() *Forbidden {
+	return r.ApplicationproblemJSON403
+}
+
 // GetApplicationproblemJSON409 returns the response for an HTTP 409 `application/problem+json` response
 func (r BulkCancelJobsResponse) GetApplicationproblemJSON409() *Conflict {
 	return r.ApplicationproblemJSON409
@@ -11102,49 +11143,4 @@ func (c *ClientWithResponses) BackfillScheduleWithResponse(ctx context.Context, 
 		return nil, err
 	}
 	return ParseBackfillScheduleResponse(rsp)
-}
-
-// PauseScheduleWithResponse Pause Schedule
-//
-// Pause a Schedule under If-Match and Idempotency-Key and remove it from the due index.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/control/schedules/{id}/pause (the `PauseSchedule` operationId).
-func (c *ClientWithResponses) PauseScheduleWithResponse(ctx context.Context, id string, params *PauseScheduleParams, reqEditors ...RequestEditorFn) (*PauseScheduleResponse, error) {
-	rsp, err := c.PauseSchedule(ctx, id, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParsePauseScheduleResponse(rsp)
-}
-
-// ResumeScheduleWithResponse Resume Schedule
-//
-// Resume a paused Schedule under If-Match and Idempotency-Key and re-index its next fire instant.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/control/schedules/{id}/resume (the `ResumeSchedule` operationId).
-func (c *ClientWithResponses) ResumeScheduleWithResponse(ctx context.Context, id string, params *ResumeScheduleParams, reqEditors ...RequestEditorFn) (*ResumeScheduleResponse, error) {
-	rsp, err := c.ResumeSchedule(ctx, id, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseResumeScheduleResponse(rsp)
-}
-
-// TriggerScheduleWithResponse Trigger Schedule
-//
-// Immediately trigger one execution of a Schedule under If-Match and Idempotency-Key.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/control/schedules/{id}/trigger (the `TriggerSchedule` operationId).
-func (c *ClientWithResponses) TriggerScheduleWithResponse(ctx context.Context, id string, params *TriggerScheduleParams, reqEditors ...RequestEditorFn) (*TriggerScheduleResponse, error) {
-	rsp, err := c.TriggerSchedule(ctx, id, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseTriggerScheduleResponse(rsp)
 }

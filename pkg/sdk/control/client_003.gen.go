@@ -9,6 +9,51 @@ import (
 	"strings"
 )
 
+// PauseScheduleWithResponse Pause Schedule
+//
+// Pause a Schedule under If-Match and Idempotency-Key and remove it from the due index.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/schedules/{id}/pause (the `PauseSchedule` operationId).
+func (c *ClientWithResponses) PauseScheduleWithResponse(ctx context.Context, id string, params *PauseScheduleParams, reqEditors ...RequestEditorFn) (*PauseScheduleResponse, error) {
+	rsp, err := c.PauseSchedule(ctx, id, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePauseScheduleResponse(rsp)
+}
+
+// ResumeScheduleWithResponse Resume Schedule
+//
+// Resume a paused Schedule under If-Match and Idempotency-Key and re-index its next fire instant.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/schedules/{id}/resume (the `ResumeSchedule` operationId).
+func (c *ClientWithResponses) ResumeScheduleWithResponse(ctx context.Context, id string, params *ResumeScheduleParams, reqEditors ...RequestEditorFn) (*ResumeScheduleResponse, error) {
+	rsp, err := c.ResumeSchedule(ctx, id, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseResumeScheduleResponse(rsp)
+}
+
+// TriggerScheduleWithResponse Trigger Schedule
+//
+// Immediately trigger one execution of a Schedule under If-Match and Idempotency-Key.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/schedules/{id}/trigger (the `TriggerSchedule` operationId).
+func (c *ClientWithResponses) TriggerScheduleWithResponse(ctx context.Context, id string, params *TriggerScheduleParams, reqEditors ...RequestEditorFn) (*TriggerScheduleResponse, error) {
+	rsp, err := c.TriggerSchedule(ctx, id, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseTriggerScheduleResponse(rsp)
+}
+
 // DeleteSchemaWithResponse Delete Schema
 //
 // Delete Schema.

@@ -53,11 +53,15 @@ func TestCanonicalControlACLCoversILBPolicySyncChannelAndCounters(t *testing.T) 
 	}
 
 	digest := strings.Repeat("a", 64)
-	counterKey, err := redisstore.ILBPolicyCountersKey(digest)
+	counterKey, err := redisstore.ILBPolicyCountersKey(digest, 0)
 	if err != nil {
-		t.Fatalf("ILBPolicyCountersKey: %v", err)
+		t.Fatalf("ILBPolicyCountersKey(0): %v", err)
 	}
-	for _, key := range []string{redisstore.ILBPolicyStateKey(), redisstore.ILBPolicyIndexKey(), counterKey} {
+	epochKey, err := redisstore.ILBPolicyCountersKey(digest, 3)
+	if err != nil {
+		t.Fatalf("ILBPolicyCountersKey(3): %v", err)
+	}
+	for _, key := range []string{redisstore.ILBPolicyStateKey(), redisstore.ILBPolicyIndexKey(), counterKey, epochKey} {
 		matchedKey := false
 		for token := range aclTokenSet(control.KeyPatterns) {
 			pattern, ok := strings.CutPrefix(token, "%RW~")

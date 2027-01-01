@@ -8,6 +8,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi/cachepresign"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi/ilbexec"
 	domainoutputs "github.com/GroepOnline/Smart-load-orchestra/internal/outputs"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
@@ -320,7 +321,7 @@ func (s *attemptLifecycleService) CompleteAttemptWithOutputsAndTelemetry(ctx con
 		return Attempt{}, 0, nil, err
 	}
 	s.svc.publishAttemptTerminalLogSignal(ctx, m.poolID, committed)
-	s.svc.recordAttemptOutcomeLearning(ctx, m.poolID, sysID, committed)
+	s.svc.ilbExecMetric.RecordTerminal(ctx, s.svc.deps.ILBCounters, s.svc.deps.Slots, s.svc.cfg.Logger, m.poolID, sysID, ilbexec.AttemptInput{ID: committed.ID, State: committed.State, OutcomeClass: committed.OutcomeClass, MeasuredDurationMS: committed.MeasuredDurationMS, MeasuredUsage: committed.MeasuredUsage, CacheTelemetry: committed.CacheTelemetry, ClaimedAtMs: committed.claimedAtMs, PolicyMeta: committed.policyMeta}, s.svc.deps.Store.NowMs(), s.svc.cfg.ILBExecLatencyThresholdMS, s.svc.cfg.LearnEWMADecay, s.svc.cfg.LearnPeakDecay)
 	return committed, status, body, nil
 }
 
@@ -359,24 +360,9 @@ func (s *attemptLifecycleService) publishAttemptTerminalLogSignal(ctx context.Co
 	if err != nil {
 		return
 	}
-	payload, err := redisstore.EncodeAttemptLogPushSignal(redisstore.AttemptLogPushSignal{
-		Type:      "terminal",
-		AttemptID: att.ID,
-		State:     string(att.State),
-	})
+	payload, err := redisstore.EncodeAttemptLogPushSignal(redisstore.AttemptLogPushSignal{Type: "terminal", AttemptID: att.ID, State: string(att.State)})
 	if err != nil {
 		return
 	}
 	_ = s.svc.deps.Push.Publish(ctx, channel, payload)
-}
-
-func (s *attemptLifecycleService) recordAttemptOutcomeLearning(ctx context.Context, poolID, sysID string, att Attempt) {
-	if att.State != domain.AttemptSucceeded && att.State != domain.AttemptFailed {
-		return
-	}
-	nowMs := s.svc.deps.Store.NowMs()
-	learn := cachepresign.BuildOutcomeLearning(att.MeasuredDurationMS, att.claimedAtMs, nowMs, att.MeasuredUsage, s.svc.cfg.LearnEWMADecay, s.svc.cfg.LearnPeakDecay, att.CacheTelemetry)
-	if err := redisstore.RecordPoolSystemOutcomeWithCache(ctx, s.svc.deps.Slots, poolID, sysID, att.ID, learn.LatencyMS, learn.CostMicro, att.State == domain.AttemptFailed, learn.CacheHitRatioMicro, learn.HasCacheOutcome, learn.GammaMicro, learn.PeakGammaMicro, nowMs); err != nil {
-		s.svc.cfg.Logger.WarnContext(ctx, "record system outcome learning failed", "pool_id", poolID, "system_id", sysID, "attempt_id", att.ID, "error", err)
-	}
 }

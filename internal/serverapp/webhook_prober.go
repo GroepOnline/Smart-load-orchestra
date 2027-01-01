@@ -12,6 +12,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap"
 	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbreplayopt"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
 )
@@ -88,11 +89,7 @@ func applyControlPlaneRuntime(handlers *planeHandlers, runtime *controlPlaneRunt
 	handlers.controlBootstrapCheck = runtime.bootstrapCheck
 	handlers.controlMaintenanceInterval = runtime.maintenanceInterval
 	handlers.controlMaintenanceBatchSize = runtime.maintenanceBatch
-	handlers.schedule = scheduleWorkerConfig{
-		tickInterval: runtime.scheduleTickInterval,
-		tickBatch:    runtime.scheduleTickBatch,
-		leaseWindow:  runtime.scheduleLeaseWindow,
-	}
+	handlers.schedule = scheduleWorkerConfig{tickInterval: runtime.scheduleTickInterval, tickBatch: runtime.scheduleTickBatch, leaseWindow: runtime.scheduleLeaseWindow}
 	handlers.controlMaxPageLimit = runtime.maxPageLimit
 	if runtime.closer != nil {
 		handlers.closers = append(handlers.closers, runtime.closer)
@@ -115,11 +112,11 @@ func buildControlPlaneService(cfg controlPlaneFile, stores controlPlaneStores, v
 		MutationJournalTTL: time.Duration(cfg.MutationJournalTTLMS) * time.Millisecond, DefaultPageLimit: cfg.DefaultPageLimit, MaxPageLimit: cfg.MaxPageLimit,
 		EventShardCount: cfg.EventShardCount, DefaultDispatchMode: domain.DispatchMode(cfg.DefaultDispatchMode), DefaultDedupePolicy: domain.DedupePolicy(cfg.DefaultDedupePolicy),
 		ApprovalPolicy: controlsvc.ApprovalPolicy{Required: required, ReviewerScopes: cfg.ApprovalReviewerScopes, DeployKeyPrefixes: cfg.ApprovalDeployKeyPrefixes, ConsumeMaxRetries: cfg.ApprovalConsumeMaxRetries},
-		ILBPolicy:      controlILBPolicy(cfg), PullRequestCancellationBarrierTTL: time.Duration(cfg.PullRequestCancellationBarrierTTLMS) * time.Millisecond,
-		JobCancellationMaxAttempts: cfg.jobCancellationMaxAttempts(), ScheduleBackfillMaxFires: *cfg.ScheduleBackfillMaxFires,
+		ILBPolicy:      cfg.ILB.ToPolicy(), PullRequestCancellationBarrierTTL: time.Duration(cfg.PullRequestCancellationBarrierTTLMS) * time.Millisecond,
+		JobCancellationMaxAttempts: cfg.jobCancellationMaxAttempts(), ScheduleBackfillMaxFires: *cfg.ScheduleBackfillMaxFires, ILBAutoresearch: cfg.ILBAutoresearch.ToConfig(),
 	}, controlsvc.Dependencies{
 		Entities: stores.entities, Aux: stores.entities, Leases: stores.leases, Outbox: stores.outbox,
 		Idempotency: stores.idem, Validator: validator, Clock: clk, IDs: ids,
-		WebhookProber: webhookProber, Attempts: stores.attempts, AttemptPin: writePin, Push: redisstore.NewPushFabric(pin),
+		WebhookProber: webhookProber, Attempts: stores.attempts, AttemptPin: writePin, Push: redisstore.NewPushFabric(pin), ILBPolicyOptimizer: ilbreplayopt.NewControlOptimizer(),
 	})
 }
