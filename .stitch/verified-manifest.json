@@ -5,32 +5,32 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "2f963153676d77f204626511a15f90d854d73249",
-  "base_tree_sha": "f95aa473f69718f806f2da9d08064e9279b994ce",
-  "diff_digest_sha256": "a3aff9fef7d44c2c426d44caccec591af074a5d9a292a640cb008fd525d8ba3b",
+  "base_sha": "032dde257a036c62a9b27d74ba910d633a5e0f84",
+  "base_tree_sha": "c6b8554d56ed1b22e790f0dc77f78f339f07365e",
+  "diff_digest_sha256": "7d2b5aee50273081dbf6c9b8c6e5c0195dda6a33fc8512d255d88d0bbac28731",
   "checks": [
     "verify-gate"
   ],
   "changed_files": [
     {
-      "path": ".github/workflows/cache-cleanup.yml",
+      "path": "internal/nodeapi/channel_hub_test.go",
       "status": "M",
-      "sha256": "a60ffa904e96e7244573da547f30040543c7ed029e5a036f53267ac857a2f85c"
+      "sha256": "023a54b0afbcec349580b6714f2471d7140fc6f1baa6ec0f4ecc771e83d0a6d5"
     },
     {
-      "path": ".github/workflows/release-sdks.yml",
+      "path": "internal/nodeapi/reaper_drain_test.go",
       "status": "M",
-      "sha256": "1dc3263e94a1289dc4bf980a2b402dcc7fc4ee60df3e92becea3ef8baed157be"
+      "sha256": "57292d32cfcbbe44fcbe05950b55e932e9f0509482fac3b7dab5b867822ae005"
     },
     {
-      "path": "tests/ensure_gh_test.go",
-      "status": "A",
-      "sha256": "30a0e4842c425c1acc5966790b08b9f39fdd3162e4522fbbfe78dc29431a13a6"
+      "path": "internal/nodeapi/redis_test_helpers_test.go",
+      "status": "M",
+      "sha256": "10656689a4220468647def97ab577f66bcc331ce12ddea7b637b9da789e013be"
     },
     {
-      "path": "tools/ensure-gh.sh",
+      "path": "internal/nodeapi/service_test.go",
       "status": "M",
-      "sha256": "b9694ca04f2cc9dd33854a3f44f39e0d1dfe023c44be455360f7493713ea8652"
+      "sha256": "181dc80c2d51c995bcf9fd1005e16d072127eee38532d34f615061c57d9f74b2"
     }
   ],
   "proof_artifacts": [
