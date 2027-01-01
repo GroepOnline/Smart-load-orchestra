@@ -228,6 +228,20 @@ func filterAttemptsBySystem(ctx context.Context, c redis.Cmdable, poolID, sysID 
 	return out, nil
 }
 
+func checkPoolSystemLeasesBackfillComplete(ctx context.Context, c redis.Cmdable, completeKey string) (bool, error) {
+	raw, err := c.Get(ctx, completeKey).Result()
+	if errors.Is(err, redis.Nil) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("redisstore: read pool system leases backfill completion %q: %w", completeKey, err)
+	}
+	if raw == poolSystemLeasesBackfillMarkerVersion {
+		return true, nil
+	}
+	return false, fmt.Errorf("%w: malformed pool system leases backfill completion marker %q", ErrBadInput, completeKey)
+}
+
 // BackfillPoolSystemLeases performs a one-time idempotent backfill populating
 // {pool:<pid>}:sys:<sid>:leases from pre-existing active leases in
 // {pool:<pid>}:leases and records a durable completion marker in the pool slot.
@@ -248,16 +262,10 @@ func (s *systemDrainingIndexStore) BackfillPoolSystemLeases(ctx context.Context,
 	if err != nil {
 		return report, err
 	}
-	raw, err := c.Get(ctx, completeKey).Result()
-	if err != nil && !errors.Is(err, redis.Nil) {
-		return report, fmt.Errorf("redisstore: read pool system leases backfill completion %q: %w", completeKey, err)
-	}
-	if err == nil {
-		if raw == poolSystemLeasesBackfillMarkerVersion {
-			report.AlreadyCompleted = true
-			return report, nil
-		}
-		return report, fmt.Errorf("%w: malformed pool system leases backfill completion marker %q", ErrBadInput, completeKey)
+	done, err := checkPoolSystemLeasesBackfillComplete(ctx, c, completeKey)
+	if err != nil || done {
+		report.AlreadyCompleted = done
+		return report, err
 	}
 	var offset int64
 	for {

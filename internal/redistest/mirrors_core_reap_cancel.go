@@ -6,36 +6,53 @@ import (
 	"strings"
 )
 
-func mirrorReapLeases(f *Server, keys, args []string) (any, *ReplyError) {
+type reapLeasesInput struct {
+	base          string
+	now           int64
+	aids          []string
+	sids          []string
+	unaddressable []string
+}
+
+func parseReapLeasesInput(keys, args []string) (reapLeasesInput, *ReplyError) {
 	if len(keys) < 3 || len(args) < 2 {
-		return nil, ErrReply("ERR_BAD_INPUT")
+		return reapLeasesInput{}, ErrReply("ERR_BAD_INPUT")
 	}
-	n64, err := strconv.ParseInt(args[1], 10, 64)
-	if err != nil || n64 < 0 || int(n64) > len(keys)-3 {
-		return nil, ErrReply("ERR_BAD_INPUT")
+	n, err := strconv.Atoi(args[1])
+	if err != nil || n < 0 || n > len(keys)-3 {
+		return reapLeasesInput{}, ErrReply("ERR_BAD_INPUT")
 	}
-	n := int(n64)
 	m := len(keys) - 3 - n
 	base, ok := poolShapeBase(keys[1], ":leases")
 	if !ok || len(args) < 2+n+m || keys[0] != base+":ctr" || keys[2] != base+":budget_actions" {
-		return nil, ErrReply("ERR_BAD_INPUT")
+		return reapLeasesInput{}, ErrReply("ERR_BAD_INPUT")
 	}
-	now := atoi(args[0])
-	aids := args[2 : 2+n]
-	sids := args[2+n : 2+n+m]
-	unaddressable := args[2+n+m:]
-	sysLeaseKeys, rerr := validateReapLeaseIDs(base, keys, aids, sids, unaddressable)
+	return reapLeasesInput{
+		base:          base,
+		now:           atoi(args[0]),
+		aids:          args[2 : 2+n],
+		sids:          args[2+n : 2+n+m],
+		unaddressable: args[2+n+m:],
+	}, nil
+}
+
+func mirrorReapLeases(f *Server, keys, args []string) (any, *ReplyError) {
+	in, rerr := parseReapLeasesInput(keys, args)
+	if rerr != nil {
+		return nil, rerr
+	}
+	sysLeaseKeys, rerr := validateReapLeaseIDs(in.base, keys, in.aids, in.sids, in.unaddressable)
 	if rerr != nil {
 		return nil, rerr
 	}
 	reaped := []any{}
-	for i, aid := range aids {
-		if reapOneLease(f, keys, keys[i+3], sysLeaseKeys, aid, now) {
+	for i, aid := range in.aids {
+		if reapOneLease(f, keys, keys[i+3], sysLeaseKeys, aid, in.now) {
 			reaped = append(reaped, aid)
 		}
 	}
-	for _, member := range unaddressable {
-		if exp, ok := f.ZSets[keys[1]][member]; ok && exp <= now {
+	for _, member := range in.unaddressable {
+		if exp, ok := f.ZSets[keys[1]][member]; ok && exp <= in.now {
 			delete(f.ZSet(keys[1]), member)
 		}
 	}

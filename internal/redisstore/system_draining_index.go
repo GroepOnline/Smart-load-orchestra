@@ -103,33 +103,36 @@ func (s *systemDrainingIndexStore) ListDueDrainingSystemIDs(ctx context.Context,
 	return ids, nil
 }
 
-// PruneDrainingSystemIDs atomically removes stale system IDs from
-// {tenant:ctl-system}:idx:draining, skipping any system whose live record is
-// currently draining with a drain deadline.
-func (s *systemDrainingIndexStore) PruneDrainingSystemIDs(ctx context.Context, systemIDs ...string) error {
-	if len(systemIDs) == 0 {
+func pruneControlIndexIDs(ctx context.Context, store *EntityStore, kind domain.EntityKind, idxKey string, script *Script, ids []string) error {
+	if len(ids) == 0 {
 		return nil
 	}
-	idxKey := SystemDrainingIndexKey()
-	for start := 0; start < len(systemIDs); start += maxJobBatchLoadChunk {
-		end := min(start+maxJobBatchLoadChunk, len(systemIDs))
-		chunk := systemIDs[start:end]
+	for start := 0; start < len(ids); start += maxJobBatchLoadChunk {
+		end := min(start+maxJobBatchLoadChunk, len(ids))
+		chunk := ids[start:end]
 		keys := make([]string, 0, 1+len(chunk))
 		args := make([]any, 0, len(chunk))
 		keys = append(keys, idxKey)
 		for _, id := range chunk {
-			entKey, keyErr := EntitySlotKey(domain.KindSystem, id)
+			entKey, keyErr := EntitySlotKey(kind, id)
 			if keyErr != nil {
 				return fmt.Errorf("%w: %w", ErrBadInput, keyErr)
 			}
 			keys = append(keys, entKey)
 			args = append(args, id)
 		}
-		if _, err := s.store.pin.Run(ctx, ControlSystemDrainingIndexPrune, keys, args, s.store.writePin); err != nil {
+		if _, err := store.pin.Run(ctx, script, keys, args, store.writePin); err != nil {
 			return translateControl(err)
 		}
 	}
 	return nil
+}
+
+// PruneDrainingSystemIDs atomically removes stale system IDs from
+// {tenant:ctl-system}:idx:draining, skipping any system whose live record is
+// currently draining with a drain deadline.
+func (s *systemDrainingIndexStore) PruneDrainingSystemIDs(ctx context.Context, systemIDs ...string) error {
+	return pruneControlIndexIDs(ctx, s.store, domain.KindSystem, SystemDrainingIndexKey(), ControlSystemDrainingIndexPrune, systemIDs)
 }
 
 type drainingIndexBackfillTarget struct {

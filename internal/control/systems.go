@@ -195,24 +195,31 @@ func (s *systemService) executeSystemTransition(ctx context.Context, opts Mutate
 		return out, err
 	}
 	if !opts.DryRun {
-		if _, err := s.svc.deps.Entities.Save(ctx, domain.KindSystem, raw, curRev); err != nil {
-			return out, translateError(err)
-		}
-		if err := s.svc.deps.Aux.SyncPoolSystem(ctx, sys, sys.Revision); err != nil {
-			return out, translateError(err)
-		}
-		if err := s.svc.deps.Aux.SyncSystemDrainingIndex(ctx, sys.ID, sys.Status, sys.DrainDeadlineAt); err != nil {
-			return out, translateError(err)
-		}
-		s.notifySystemDraining(ctx, sys)
-		if err := s.svc.emitEventWithID(ctx, sagaEventID(opts, "system:"+string(event), id), "system."+string(event), id, &sys.ID, nil, systemTransitionEventData(event, sys, opts, requiredRev)); err != nil {
+		if err := s.commitSystemTransition(ctx, opts, id, event, requiredRev, curRev, sys, raw); err != nil {
 			return out, err
-		}
-		if sys.Status == domain.SystemOnline {
-			s.svc.NotifyPoolBacklogWake(ctx, sys.PoolID)
 		}
 	}
 	return idemOutcome[AcceptedResult]{Value: AcceptedResult{ID: id, State: string(sys.Status)}, Status: 202}, nil
+}
+
+func (s *systemService) commitSystemTransition(ctx context.Context, opts MutateOptions, id string, event domain.SystemEvent, requiredRev, curRev int64, sys domain.System, raw []byte) error {
+	if _, err := s.svc.deps.Entities.Save(ctx, domain.KindSystem, raw, curRev); err != nil {
+		return translateError(err)
+	}
+	if err := s.svc.deps.Aux.SyncPoolSystem(ctx, sys, sys.Revision); err != nil {
+		return translateError(err)
+	}
+	if err := s.svc.deps.Aux.SyncSystemDrainingIndex(ctx, sys.ID, sys.Status, sys.DrainDeadlineAt); err != nil {
+		return translateError(err)
+	}
+	s.notifySystemDraining(ctx, sys)
+	if err := s.svc.emitEventWithID(ctx, sagaEventID(opts, "system:"+string(event), id), "system."+string(event), id, &sys.ID, nil, systemTransitionEventData(event, sys, opts, requiredRev)); err != nil {
+		return err
+	}
+	if sys.Status == domain.SystemOnline {
+		s.svc.NotifyPoolBacklogWake(ctx, sys.PoolID)
+	}
+	return nil
 }
 
 func systemTransitionEventData(event domain.SystemEvent, sys domain.System, opts MutateOptions, requiredRev int64) map[string]any {

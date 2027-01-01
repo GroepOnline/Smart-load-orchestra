@@ -240,14 +240,22 @@ func commitClaim(f *Server, keys []string, att map[string]string, now, exp int64
 	return []any{fence, exp}, nil
 }
 
+func validRenewKeys(keys []string, sysID, aid string) bool {
+	base, ok := poolShapeBase(keys[2], ":leases")
+	return ok && sysID != "" && aid != "" &&
+		keys[0] == base+":sys:"+sysID &&
+		keys[1] == base+":att:"+aid &&
+		keys[3] == base+":budget_actions" &&
+		keys[4] == base+":sys:"+sysID+":leases"
+}
+
 func mirrorRenew(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) != 5 || len(args) < 5 {
 		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	now, exp := atoi(args[0]), atoi(args[1])
 	fence, sysID, aid := args[2], args[3], args[4]
-	base, ok := poolShapeBase(keys[2], ":leases")
-	if !ok || exp < 1 || sysID == "" || aid == "" || keys[0] != base+":sys:"+sysID || keys[1] != base+":att:"+aid || keys[3] != base+":budget_actions" || keys[4] != base+":sys:"+sysID+":leases" {
+	if exp < 1 || !validRenewKeys(keys, sysID, aid) {
 		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	if !fakeOnline(f, keys[0]) {

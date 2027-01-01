@@ -107,11 +107,11 @@ func mirrorControlSystemDrainingIndexBackfillEntry(f *Server, keys, args []strin
 	return int64(1), nil
 }
 
-func mirrorControlSystemDrainingIndexPrune(f *Server, keys, args []string) (any, *ReplyError) {
-	if len(keys) < 2 || len(args) != len(keys)-1 {
+func pruneControlIndex(f *Server, keys, args []string, minKeys int, suffix string, keep func(*Server, string, string) bool) (any, *ReplyError) {
+	if len(keys) < minKeys || len(args) != len(keys)-1 {
 		return nil, ErrReply("ERR_BAD_INPUT")
 	}
-	base, ok := poolShapeBase(keys[0], ":idx:draining")
+	base, ok := poolShapeBase(keys[0], suffix)
 	if !ok {
 		return nil, ErrReply("ERR_BAD_INPUT")
 	}
@@ -124,7 +124,7 @@ func mirrorControlSystemDrainingIndexPrune(f *Server, keys, args []string) (any,
 	z := f.ZSet(keys[0])
 	for i := 1; i < len(keys); i++ {
 		id := args[i-1]
-		if systemIsStillDraining(f, keys[i], id) {
+		if keep(f, keys[i], id) {
 			continue
 		}
 		if _, present := z[id]; present {
@@ -133,6 +133,10 @@ func mirrorControlSystemDrainingIndexPrune(f *Server, keys, args []string) (any,
 		}
 	}
 	return pruned, nil
+}
+
+func mirrorControlSystemDrainingIndexPrune(f *Server, keys, args []string) (any, *ReplyError) {
+	return pruneControlIndex(f, keys, args, 2, ":idx:draining", systemIsStillDraining)
 }
 
 func systemIsStillDraining(f *Server, key, id string) bool {
@@ -377,31 +381,7 @@ func mirrorAttemptRemoveCommon(f *Server, keys, args []string, baseKeyCount, bas
 }
 
 func mirrorControlAttemptActiveIndexPrune(f *Server, keys, args []string) (any, *ReplyError) {
-	if len(keys) < 1 || len(args) != len(keys)-1 {
-		return nil, ErrReply("ERR_BAD_INPUT")
-	}
-	base, ok := poolShapeBase(keys[0], ":idx:active")
-	if !ok {
-		return nil, ErrReply("ERR_BAD_INPUT")
-	}
-	for i := 1; i < len(keys); i++ {
-		if args[i-1] == "" || keys[i] != base+":ent:"+args[i-1] {
-			return nil, ErrReply("ERR_BAD_INPUT")
-		}
-	}
-	var pruned int64
-	z := f.ZSet(keys[0])
-	for i := 1; i < len(keys); i++ {
-		id := args[i-1]
-		if attemptEntityIsActive(f, keys[i], id) {
-			continue
-		}
-		if _, present := z[id]; present {
-			delete(z, id)
-			pruned++
-		}
-	}
-	return pruned, nil
+	return pruneControlIndex(f, keys, args, 1, ":idx:active", attemptEntityIsActive)
 }
 
 func attemptEntityIsActive(f *Server, key, id string) bool {
