@@ -346,8 +346,7 @@ func workflowSentinelWiringErrors(raw []byte) []string {
 
 	classifyCheckoutIdx, checkoutErrs := validateTrustedCheckout(classifySteps, "classify")
 	errors = append(errors, checkoutErrs...)
-	classifyIndex := -1
-	classifyCount := 0
+	classifyIndex, classifyCount := -1, 0
 	allowedPreSentinelSteps := map[string]bool{
 		"Checkout default branch": true,
 		"Detect preinstalled Go":  true,

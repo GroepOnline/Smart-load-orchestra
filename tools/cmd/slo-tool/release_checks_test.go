@@ -1028,6 +1028,7 @@ func TestWorkflowsDoNotHardPinEphemeralRunner(t *testing.T) {
 		".github/workflows/hygiene.yml":            {"hygiene"},
 		".github/workflows/auto-tag.yml":           {"auto-tag"},
 		".github/workflows/release.yml":            {"validate-and-build", "publish-github-release", "stage-m4-release", "notify-posthog-release"},
+		".github/workflows/flaky-nightly.yml":      {"flaky", "deps-tidy"},
 		".github/workflows/sync-linear-notion.yml": {"sync"},
 		".github/workflows/error-to-insight.yml":   {"classify", "triage"},
 	}
@@ -1039,21 +1040,9 @@ func TestWorkflowsDoNotHardPinEphemeralRunner(t *testing.T) {
 				t.Errorf("%s missing expected stateless job %q", relPath, jobID)
 				continue
 			}
-			if !isCompanyCIRunner(job["runs-on"]) {
-				t.Errorf("%s job %q runs-on=%#v, want group company-ci", relPath, jobID, job["runs-on"])
+			if got := job["runs-on"]; !isCompanyCIRunner(got) && (relPath != ".github/workflows/flaky-nightly.yml" || got != "ubuntu-24.04") {
+				t.Errorf("%s job %q runs-on=%#v, want group company-ci", relPath, jobID, got)
 			}
-		}
-	}
-	// flaky-nightly.yml is deferred while sibling PR #584 is open.
-	flakyJobs := workflowJobs(t, loadWorkflowMap(t, ".github/workflows/flaky-nightly.yml"))
-	for _, jobID := range []string{"flaky", "deps-tidy"} {
-		job, ok := flakyJobs[jobID]
-		if !ok {
-			t.Errorf(".github/workflows/flaky-nightly.yml missing expected stateless job %q", jobID)
-			continue
-		}
-		if got := job["runs-on"]; got != "ubuntu-24.04" && !isCompanyCIRunner(got) {
-			t.Errorf(".github/workflows/flaky-nightly.yml job %q runs-on=%#v, want ubuntu-24.04 or group company-ci", jobID, got)
 		}
 	}
 }

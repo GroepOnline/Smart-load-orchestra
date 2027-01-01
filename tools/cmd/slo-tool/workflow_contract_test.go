@@ -1003,13 +1003,10 @@ func TestSyncLinearNotionMissingCredentialsReportedAsSkipped(t *testing.T) {
 	}
 }
 
+// isCompanyCIRunner reports whether runsOn targets the self-hosted company-ci runner group.
 func isCompanyCIRunner(runsOn any) bool {
-	m, ok := runsOn.(map[string]any)
-	if !ok {
-		return false
-	}
-	group, _ := m["group"].(string)
-	return group == "company-ci"
+	m, _ := runsOn.(map[string]any)
+	return m["group"] == "company-ci"
 }
 
 func TestHygieneWorkflowUsesHostedRunner(t *testing.T) {
