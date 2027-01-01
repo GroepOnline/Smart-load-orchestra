@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "23d332def605bcbe60acaac377145aa240628c70",
-  "base_tree_sha": "105dbed7ee82018298f48e1144632c560b88f753",
-  "diff_digest_sha256": "2f9a941509214cc4a2287c0232d42c614a6ee9ac1e3700288a0c76eebef42a8a",
+  "base_sha": "12b46e9f27c81ee436c279e4d2cc84bc4a5874e3",
+  "base_tree_sha": "08d455ed78a2ad1fd047d2dd14d67695aefbd147",
+  "diff_digest_sha256": "b5d3b76bd1efdb7b8354bad65cb3a4ea6320dafde667c8a9d7372f23f8b0e713",
   "checks": [
     "verify-gate"
   ],
@@ -15,12 +15,12 @@
     {
       "path": ".github/workflows/verify.yml",
       "status": "M",
-      "sha256": "18649cd40b92e6abe2fad8bf07955f06d4d2e971d220f7c210aa68207fdd57ef"
+      "sha256": "761ae8f63fe8649f700c3a3ba1ddca36c008adce0ed32c15db004ce2851ac50a"
     },
     {
       "path": "configs/sentinel-workflow-trust.json",
       "status": "M",
-      "sha256": "f6d98df2e407e06f40c45486f617934c78b9a8d4866d96e7fdf86d55dbe8f5fb"
+      "sha256": "8680bd0ed263576ee5b73a9f7dc4ae250cbebd7ed2ed3508a7a4660b708c7cc4"
     },
     {
       "path": "tools/cmd/slo-tool/verify_cache_contract_test.go",
