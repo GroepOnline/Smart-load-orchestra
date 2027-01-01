@@ -152,7 +152,8 @@ func TestValidateReplayAndResolveCacheStore(t *testing.T) {
 	profID := domain.DeterministicEntityID(domain.KindExecutionProfile, "prof-unit")
 	jobID := domain.DeterministicEntityID(domain.KindJob, "job-unit")
 	cs := domain.CacheStore{
-		Envelope:        domain.Envelope{ID: csID, Revision: 1},
+		ID:              csID,
+		Revision:        1,
 		Endpoint:        "https://s3.example.test",
 		Bucket:          "cache-bucket",
 		PresignTTLSec:   300,
@@ -160,9 +161,9 @@ func TestValidateReplayAndResolveCacheStore(t *testing.T) {
 		NamespacePolicy: domain.NamespacePolicy{Trusted: "trusted/", Untrusted: "untrusted/"},
 	}
 	store.put(domain.KindCacheStore, csID, cs)
-	store.put(domain.KindPool, poolID, domain.Pool{Envelope: domain.Envelope{ID: poolID}, CacheStoreID: &csID})
-	store.put(domain.KindExecutionProfile, profID, domain.ExecutionProfile{Envelope: domain.Envelope{ID: profID}, CachePolicy: "shared"})
-	store.put(domain.KindJob, jobID, domain.Job{Envelope: domain.Envelope{ID: jobID}, TenantID: "t1", TrustTier: "trusted", ProfileID: profID})
+	store.put(domain.KindPool, poolID, domain.Pool{ID: poolID, CacheStoreID: &csID})
+	store.put(domain.KindExecutionProfile, profID, domain.ExecutionProfile{ID: profID, CachePolicy: "shared"})
+	store.put(domain.KindJob, jobID, domain.Job{ID: jobID, TenantID: "t1", TrustTier: "trusted", ProfileID: profID})
 
 	gotStore, err := ResolveAttemptCacheStore(context.Background(), store, poolID, &domain.ExecutionProfile{CachePolicy: "shared"})
 	if err != nil || gotStore == nil || gotStore.ID != csID {
@@ -261,7 +262,8 @@ func TestStorageCachePresignerAndSecretBinding(t *testing.T) {
 		TenantID:  "tenant-a",
 		TrustTier: "trusted",
 		CacheStore: domain.CacheStore{
-			Envelope:        domain.Envelope{ID: "cs_1", Revision: 1},
+			ID:              "cs_1",
+			Revision:        1,
 			Endpoint:        "https://s3.example.test",
 			Bucket:          "cache-bucket",
 			SecretRef:       cacheAllowed,
@@ -310,11 +312,12 @@ func TestExecuteBatchDecodeCompletionAndOutcomeLearning(t *testing.T) {
 	poolID := domain.DeterministicEntityID(domain.KindPool, "pool-exec")
 	jobID := domain.DeterministicEntityID(domain.KindJob, "job-exec")
 	store.put(domain.KindCacheStore, csID, domain.CacheStore{
-		Envelope:        domain.Envelope{ID: csID, Revision: 1},
+		ID:              csID,
+		Revision:        1,
 		NamespacePolicy: domain.NamespacePolicy{Trusted: "trusted/", Untrusted: "untrusted/"},
 	})
-	store.put(domain.KindPool, poolID, domain.Pool{Envelope: domain.Envelope{ID: poolID}, CacheStoreID: &csID})
-	store.put(domain.KindJob, jobID, domain.Job{Envelope: domain.Envelope{ID: jobID}, TenantID: "t1", TrustTier: "trusted"})
+	store.put(domain.KindPool, poolID, domain.Pool{ID: poolID, CacheStoreID: &csID})
+	store.put(domain.KindJob, jobID, domain.Job{ID: jobID, TenantID: "t1", TrustTier: "trusted"})
 	loadJSON := func(ctx context.Context, kind domain.EntityKind, id string, dst any) error {
 		raw, _, err := store.Load(ctx, kind, id)
 		if err != nil {

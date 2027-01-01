@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "83a7432cc331b44a8a85f6b9b577912f420eb545",
   "base_tree_sha": "9ca67154a7773d2319a5ea79f943c9de14b6bf78",
-  "diff_digest_sha256": "e05c57ee003c7f82e7778dae6bb8c3a3b18c0a2eb5ebf2e33bed6ab2a4211d82",
+  "diff_digest_sha256": "02d59c21e17bf794187fa8525504db4f46fa39103f2222b620cc2f32a29a9b4a",
   "checks": [
     "verify-gate"
   ],
@@ -170,7 +170,7 @@
     {
       "path": "internal/nodeapi/cachepresign/presign_test.go",
       "status": "A",
-      "sha256": "ba05c9bcc7bad5518251a603062e6d3cdf7abc4a0d75f64df68f89bef113638c"
+      "sha256": "16948422f2c1b8321cbce7701c69c95fc4ea03b2eb00c514b792daa94164f083"
     },
     {
       "path": "internal/nodeapi/http.go",
