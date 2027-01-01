@@ -294,6 +294,10 @@ func (p *jobImpactPreparer) acquireAttemptCache(job AttemptJob, workspace string
 	return lease, nil
 }
 
+func isHostModeIsolationClass(class string) bool {
+	return class == "process" || class == string(domain.AdapterNodeDaemon)
+}
+
 func (p *jobImpactPreparer) checkIsolationBeforeMaterialize(attempt Attempt) error {
 	if p.sandbox != nil || p.requireSandbox {
 		if !p.sandbox.Supports(attempt.IsolationClass) {
@@ -301,7 +305,7 @@ func (p *jobImpactPreparer) checkIsolationBeforeMaterialize(attempt Attempt) err
 		}
 		return nil
 	}
-	if attempt.IsolationClass == string(domain.AdapterLinuxSandbox) {
+	if !isHostModeIsolationClass(attempt.IsolationClass) {
 		return fmt.Errorf("%w: %q (runner has no sandbox drivers configured)", ErrUnsupportedIsolationClass, attempt.IsolationClass)
 	}
 	return nil
@@ -309,6 +313,9 @@ func (p *jobImpactPreparer) checkIsolationBeforeMaterialize(attempt Attempt) err
 
 func (p *jobImpactPreparer) prepareSandboxSpec(ctx context.Context, attempt Attempt, job AttemptJob, checkout *ExactRepoCheckout, lease *CacheLease, extraROPaths, argv, env []string, secretDir string) (*SandboxSpec, error) {
 	if p.sandbox == nil && !p.requireSandbox {
+		if !isHostModeIsolationClass(attempt.IsolationClass) {
+			return nil, fmt.Errorf("%w: %q (runner has no sandbox drivers configured)", ErrUnsupportedIsolationClass, attempt.IsolationClass)
+		}
 		return nil, nil
 	}
 	hidden := append([]string(nil), p.hiddenHostPaths...)
@@ -338,7 +345,7 @@ func (p *jobImpactPreparer) prepareSandboxSpec(ctx context.Context, attempt Atte
 			})
 		}
 	}
-	return p.sandbox.Prepare(ctx, SandboxRequest{
+	spec, err := p.sandbox.Prepare(ctx, SandboxRequest{
 		AttemptID:             attempt.ID,
 		IsolationClass:        attempt.IsolationClass,
 		IsolationSpec:         job.IsolationSpec,
@@ -354,6 +361,13 @@ func (p *jobImpactPreparer) prepareSandboxSpec(ctx context.Context, attempt Atte
 		SecretDir:             secretDir,
 		NetworkIsolated:       p.networkIsolated,
 	})
+	if err != nil {
+		return nil, err
+	}
+	if spec == nil && !isHostModeIsolationClass(attempt.IsolationClass) {
+		return nil, fmt.Errorf("%w: %q (sandbox driver returned nil specification)", ErrUnsupportedIsolationClass, attempt.IsolationClass)
+	}
+	return spec, nil
 }
 
 func composePreparedCleanup(secretCleanup func() error, sandbox *SandboxSpec, bridge *RemoteCacheBridge, lease *CacheLease, checkout *ExactRepoCheckout) func() error {

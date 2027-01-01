@@ -65,19 +65,19 @@ func seedClusterRuntimeEntities(t *testing.T, cluster *harness.ValkeyCluster) (p
 		{domain.KindSecretRef, domain.SecretRef{Envelope: env(secretID), Provider: domain.SecretEnv, ExternalURI: "env://S", RotationVersion: 1, AllowedBindings: []string{"src"}}},
 		{domain.KindPool, domain.Pool{Envelope: env(poolID), Name: "m4-cluster", Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}}}},
 		{domain.KindExecutionProfile, domain.ExecutionProfile{
-			Envelope: env(profileID), PreferredIsolationOrder: []string{"moby-rootless"},
-			SpecsByIsolation: map[string]map[string]any{"moby-rootless": {}}, DefaultResources: domain.Resources{CPUMillis: 100, MemoryBytes: 64 << 20, DiskBytes: &disk},
+			Envelope: env(profileID), PreferredIsolationOrder: []string{string(domain.AdapterNodeDaemon)},
+			SpecsByIsolation: map[string]map[string]any{string(domain.AdapterNodeDaemon): {}}, DefaultResources: domain.Resources{CPUMillis: 100, MemoryBytes: 64 << 20, DiskBytes: &disk},
 			TimeoutSec: 60, CachePolicy: "none", AllowedSecretRefs: []string{},
 		}},
 		{domain.KindSystem, domain.System{
 			Envelope: env(systemID), AdapterTypeID: adapterID, PoolID: poolID, Tier: 1,
 			Resources:          domain.Resources{CPUMillis: 1000, MemoryBytes: 512 << 20, DiskBytes: &disk},
-			SupportedIsolation: []string{"moby-rootless"}, HandoffModes: []domain.HandoffMode{domain.HandoffJITEphemeral},
+			SupportedIsolation: []string{string(domain.AdapterNodeDaemon)}, HandoffModes: []domain.HandoffMode{domain.HandoffJITEphemeral},
 			Capabilities: []string{"linux"}, Labels: []string{"m4"}, TrustPolicy: "trusted", RateCardRef: &rateCardID, MaxConcurrency: 1, Status: domain.SystemOnline,
 		}},
 		{domain.KindRule, domain.Rule{
 			Envelope: env(newID(domain.KindRule)), When: map[string]any{}, Then: map[string]any{}, PoolID: poolID, ApplyProfile: profileID,
-			AllowedIsolation: []string{"moby-rootless"}, Weights: map[string]float64{"fit": 1, "load": 1, "pressure": 1, "latency": 1, "health": 1, "cost": 1},
+			AllowedIsolation: []string{string(domain.AdapterNodeDaemon)}, Weights: map[string]float64{"fit": 1, "load": 1, "pressure": 1, "latency": 1, "health": 1, "cost": 1},
 			PsiThresholds: map[string]float64{"cpu_avg10_micro_pct": 0, "memory_avg10_micro_pct": 0, "io_avg10_micro_pct": 0, "max_age_ms": 0}, TierHysteresis: 0, Preemption: false,
 		}},
 		{domain.KindSource, domain.Source{Envelope: env(sourceID), TrustTier: "trusted", SecretRef: secretID, CronPriorityCap: 100, LabelMapping: map[string]string{}}},
@@ -332,7 +332,7 @@ func completeWithoutInlineSettlement(t *testing.T, client *redis.ClusterClient, 
 	}
 	if _, err := store.OfferAttempt(ctx, redisstore.OfferAttemptInput{
 		PoolID: poolID, SystemID: systemID, AttemptID: attemptID, JobID: jobID, BudgetID: budgetID,
-		HandoffMode: domain.HandoffJITEphemeral, Isolation: "moby-rootless", EstimatedUnits: 1,
+		HandoffMode: domain.HandoffJITEphemeral, Isolation: string(domain.AdapterNodeDaemon), EstimatedUnits: 1,
 		Resources: domain.Resources{CPUMillis: 100, MemoryBytes: 64 << 20}, AcceptTTL: 5 * time.Second,
 	}, pin); err != nil {
 		t.Fatal(err)
