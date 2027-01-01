@@ -179,11 +179,12 @@ func (s *systemService) executeSystemTransition(ctx context.Context, opts Mutate
 	if requiredRev != 0 && curRev != requiredRev {
 		return out, preconditionFailed(fmt.Sprintf("system revision is rev-%d, not the required rev-%d", curRev, requiredRev), nil)
 	}
+	prevStatus := sys.Status
 	if err := sys.Apply(event); err != nil {
 		return out, translateError(err)
 	}
 	now := s.svc.nowUTC()
-	applySystemActionMetadata(&sys, event, action, now)
+	applySystemActionMetadataForTransition(&sys, prevStatus, event, action, now)
 	sys.Revision = curRev + 1
 	sys.UpdatedAt = now
 	raw, err := json.Marshal(sys)

@@ -1040,8 +1040,8 @@ func TestWorkflowsDoNotHardPinEphemeralRunner(t *testing.T) {
 				t.Errorf("%s missing expected stateless job %q", relPath, jobID)
 				continue
 			}
-			if got := job["runs-on"]; got != "ubuntu-24.04" {
-				t.Errorf("%s job %q runs-on=%#v, want \"ubuntu-24.04\"", relPath, jobID, got)
+			if got, pr := job["runs-on"], relPath == ".github/workflows/verify.yml" || relPath == ".github/workflows/hygiene.yml" || relPath == ".github/workflows/sync-linear-notion.yml"; !isSLORunner(got, pr) && (relPath != ".github/workflows/flaky-nightly.yml" || got != "ubuntu-24.04") {
+				t.Errorf("%s job %q runs-on=%#v, want valid SLO runner (prHybrid=%v)", relPath, jobID, got, pr)
 			}
 		}
 	}

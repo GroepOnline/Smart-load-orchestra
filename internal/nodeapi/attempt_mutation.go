@@ -17,6 +17,7 @@ type attemptMutation struct {
 	scope, key string
 	raw        []byte
 	poolID     string
+	sysStatus  domain.SystemStatus
 	before     Attempt
 }
 
@@ -32,6 +33,7 @@ func (s *attemptLifecycleService) beginAttemptMutation(ctx context.Context, m *a
 	}
 	if err == nil {
 		m.poolID = sys.PoolID
+		m.sysStatus = sys.Status
 		m.before, err = s.svc.readAttempt(ctx, m.poolID, attemptID)
 	}
 	if err != nil {
@@ -205,7 +207,7 @@ func normalizeOutcomeClass(exitCode int64, raw string) (domain.OutcomeClass, err
 	}
 	class := domain.OutcomeClass(raw)
 	if !class.Valid() {
-		return "", fmt.Errorf("%w: outcome_class must be passed, failed, skipped, cancelled, superseded, timed_out, infra_error or missing_evidence", ErrUnprocessable)
+		return "", fmt.Errorf("%w: outcome_class must be passed, failed, skipped, cancelled, evicted, superseded, timed_out, infra_error or missing_evidence", ErrUnprocessable)
 	}
 	if class == domain.OutcomeClassPassed && exitCode != 0 {
 		return "", fmt.Errorf("%w: outcome_class passed requires exit_code 0", ErrUnprocessable)
@@ -255,6 +257,13 @@ func (s *attemptLifecycleService) CompleteAttempt(ctx context.Context, sysID, at
 	return s.svc.CompleteAttemptWithOutcomeClass(ctx, sysID, attemptID, fence, exitCode, "", "", measuredUsage, nil, nil, idemKey, rawBody)
 }
 
+func validateEvictedSystemStatus(class domain.OutcomeClass, status domain.SystemStatus) error {
+	if class == domain.OutcomeClassEvicted && status != domain.SystemDraining && status != domain.SystemDecommissioned {
+		return fmt.Errorf("%w: outcome_class evicted requires a draining system", ErrConflict)
+	}
+	return nil
+}
+
 func (s *attemptLifecycleService) CompleteAttemptWithOutcomeClass(ctx context.Context, sysID, attemptID string, fence int64, exitCode int64, outcomeClassRaw string, executorDigest string, measuredUsage *int64, measuredDurationMS *int64, logComplete *bool, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
 	m := attemptMutation{scope: "complete/" + attemptID, key: idemKey, raw: rawBody}
 	rec, err := s.svc.beginAttemptMutation(ctx, &m, sysID, attemptID, false)
@@ -270,6 +279,10 @@ func (s *attemptLifecycleService) CompleteAttemptWithOutcomeClass(ctx context.Co
 	before := m.before
 	outcomeClass, err := normalizeOutcomeClass(exitCode, outcomeClassRaw)
 	if err != nil {
+		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
+		return Attempt{}, 0, nil, err
+	}
+	if err := validateEvictedSystemStatus(outcomeClass, m.sysStatus); err != nil {
 		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
 		return Attempt{}, 0, nil, err
 	}

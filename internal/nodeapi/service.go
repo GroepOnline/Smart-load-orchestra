@@ -376,6 +376,7 @@ type Service struct {
 	attemptLifecycleService
 	attemptQueryService
 	reconciliationService
+	drainReconciliationService
 }
 
 func NewService(cfg Config, deps Dependencies) (*Service, error) {
@@ -444,6 +445,7 @@ type AttemptJob struct {
 type attemptState struct {
 	budgetAction    string
 	cancelRequested bool
+	drainReaped     bool
 	budgetID        *string // Nil denotes a legacy attempt without reservation ownership.
 	claimedAtMs     int64
 	renewedAtMs     int64
