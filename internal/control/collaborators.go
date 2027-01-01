@@ -45,6 +45,9 @@ func NewService(cfg Config, deps Dependencies) (*Service, error) {
 	if err := deps.validate(); err != nil {
 		return nil, err
 	}
+	if cfg.ILBAutoresearch.Enabled && deps.ILBPolicyOptimizer == nil {
+		return nil, ErrILBPolicyOptimizerNotConfigured
+	}
 	sched, err := ilb.NewScheduler(cfg.ILBPolicy)
 	if err != nil {
 		return nil, fmt.Errorf("control: init ILB scheduler: %w", err)

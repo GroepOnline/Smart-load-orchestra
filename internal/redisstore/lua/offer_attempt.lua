@@ -22,6 +22,9 @@
 -- ARGV[12] = capability_count
 -- ARGV[13...(12 + capability_count)] = required capabilities
 -- ARGV[13 + capability_count] = original budget ID (empty if unbudgeted)
+-- ARGV[14 + capability_count] = optional ILB policy_role (empty if unset)
+-- ARGV[15 + capability_count] = optional ILB policy_digest (empty if unset)
+-- ARGV[16 + capability_count] = optional ILB policy_epoch (non-negative integer, 0 if unset)
 -- accept_lease_exp is immutable recovery metadata; lease_exp is the mutable active lease.
 -- Returns {sys_id, fence_token, lease_exp_ms} or redis.error_reply. A replay
 -- of the same attempt/job returns the stored placement without a second mutation.
@@ -48,8 +51,20 @@ if not estimated or estimated < 1 or estimated % 1 ~= 0 or estimated > 900719925
   or not cpu_need or cpu_need < 1 or cpu_need % 1 ~= 0 or cpu_need > 9007199254740991
   or not mem_need or mem_need < 1 or mem_need % 1 ~= 0 or mem_need > 9007199254740991
   or not disk_need or disk_need < 0 or disk_need % 1 ~= 0 or disk_need > 9007199254740991
-  or not cap_count or cap_count < 0 or cap_count % 1 ~= 0 or #ARGV ~= 13 + cap_count then
+  or not cap_count or cap_count < 0 or cap_count % 1 ~= 0
+  or (#ARGV ~= 13 + cap_count and #ARGV ~= 16 + cap_count) then
   return redis.error_reply('ERR_BAD_INPUT')
+end
+local policy_role = ''
+local policy_digest = ''
+local policy_epoch = 0
+if #ARGV == 16 + cap_count then
+  policy_role = ARGV[14 + cap_count]
+  policy_digest = ARGV[15 + cap_count]
+  policy_epoch = tonumber(ARGV[16 + cap_count])
+  if not policy_epoch or policy_epoch < 0 or policy_epoch % 1 ~= 0 or policy_epoch > 9007199254740991 then
+    return redis.error_reply('ERR_BAD_INPUT')
+  end
 end
 
 local base = strip_suffix(KEYS[1], ':ctr')
@@ -83,6 +98,15 @@ if att_state ~= false then
   if att_state == 'offered' and assigned == sys_id then
     redis.call('ZADD', KEYS[5], existing_lease_exp or existing_exp, aid)
     redis.call('ZADD', KEYS[6], existing_lease_exp or existing_exp, aid)
+  end
+  if policy_role ~= '' and policy_digest ~= '' then
+    local existing_digest = redis.call('HGET', KEYS[3], 'policy_digest')
+    if existing_digest == false or existing_digest == '' then
+      redis.call('HSET', KEYS[3],
+        'policy_role', policy_role,
+        'policy_digest', policy_digest,
+        'policy_epoch', string.format('%.0f', policy_epoch))
+    end
   end
   return { assigned, existing_fence, existing_exp }
 end
@@ -148,6 +172,12 @@ redis.call('HSET', KEYS[3],
   'lease_exp', string.format('%.0f', lease_exp),
   'accept_lease_exp', string.format('%.0f', lease_exp),
   'capacity_reserved', '1')
+if policy_role ~= '' and policy_digest ~= '' then
+  redis.call('HSET', KEYS[3],
+    'policy_role', policy_role,
+    'policy_digest', policy_digest,
+    'policy_epoch', string.format('%.0f', policy_epoch))
+end
 redis.call('ZADD', KEYS[4], lease_exp, aid)
 redis.call('ZADD', KEYS[5], lease_exp, aid)
 redis.call('ZADD', KEYS[6], lease_exp, aid)

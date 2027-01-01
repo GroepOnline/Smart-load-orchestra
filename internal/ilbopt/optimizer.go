@@ -1,6 +1,7 @@
 package ilbopt
 
 import (
+	"context"
 	"encoding/binary"
 	"fmt"
 	"maps"
@@ -261,6 +262,16 @@ func decideCandidate(
 // enforcing safety, invariant, extended scenario, and optional external gates
 // before promoting any candidate.
 func Optimize(initial ilb.PolicyConfig, cfg Config) (Result, error) {
+	return OptimizeContext(context.Background(), initial, cfg)
+}
+
+// OptimizeContext executes Optimize while honoring ctx cancellation or deadline
+// between baseline and candidate iterations so background workers can enforce
+// strict wall-clock CPU budgets.
+func OptimizeContext(ctx context.Context, initial ilb.PolicyConfig, cfg Config) (Result, error) {
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
 	if err := initial.Validate(); err != nil {
 		return Result{}, fmt.Errorf("invalid initial policy: %w", err)
 	}
@@ -302,6 +313,9 @@ func Optimize(initial ilb.PolicyConfig, cfg Config) (Result, error) {
 	rng := newOptimizerRNG(cfg.Seed)
 
 	for iter := 1; iter <= cfg.Iterations; iter++ {
+		if err := ctx.Err(); err != nil {
+			return res, err
+		}
 		candPol, mutation, mutErr := Mutate(res.Best.Policy, rng, cfg.Bounds, cfg.StepScale)
 		if mutErr != nil {
 			return Result{}, fmt.Errorf("iteration %d mutation: %w", iter, mutErr)

@@ -7,20 +7,9 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/retention"
 )
 
-type controlWeights struct {
-	Fit      float64 `json:"fit"`
-	Load     float64 `json:"load"`
-	Pressure float64 `json:"pressure"`
-	Latency  float64 `json:"latency"`
-	Health   float64 `json:"health"`
-	Cost     float64 `json:"cost"`
-}
-
-type controlPSILimits struct {
-	CPUAvg10MicroPct    int64 `json:"cpu_avg10_micro_pct"`
-	MemoryAvg10MicroPct int64 `json:"memory_avg10_micro_pct"`
-	IOAvg10MicroPct     int64 `json:"io_avg10_micro_pct"`
-	MaxAgeMs            int64 `json:"max_age_ms"`
+type controlPlaneILBConfig struct {
+	ILB             controlsvc.ILBPolicyFileConfig       `json:"ilb"`
+	ILBAutoresearch controlsvc.ILBAutoresearchFileConfig `json:"ilb_autoresearch"`
 }
 
 type controlPlaneWebhookConfig struct {
@@ -147,24 +136,7 @@ type controlPlaneFile struct {
 	MCP struct {
 		CORS mcpadapter.CORSConfig `json:"cors"`
 	} `json:"mcp"`
-	ILB struct {
-		EWMADecay               float64          `json:"ewma_decay"`
-		PeakDecay               float64          `json:"peak_decay"`
-		UCB1Mu                  float64          `json:"ucb1_mu"`
-		DiscountGamma           float64          `json:"discount_gamma"`
-		Weights                 controlWeights   `json:"weights"`
-		PSILimits               controlPSILimits `json:"psi_limits"`
-		MaxErrorStreak          int64            `json:"max_error_streak"`
-		ErrorStreakCooldownMS   int64            `json:"error_streak_cooldown_ms"`
-		LatencySaturationMS     int64            `json:"latency_saturation_ms"`
-		CostSaturationUnits     float64          `json:"cost_saturation_units"`
-		FitSaturation           float64          `json:"fit_saturation"`
-		TierHysteresis          float64          `json:"tier_hysteresis"`
-		TopKPerBudget           int              `json:"top_k_per_budget"`
-		MaxBurstStartsPerMinute int64            `json:"max_burst_starts_per_minute"`
-		SourceClassCaps         map[string]int64 `json:"source_class_caps"`
-		MinEstimatedUnits       int64            `json:"min_estimated_units"`
-	} `json:"ilb"`
+	controlPlaneILBConfig
 	EventTriggerStream controlsvc.EventTriggerStreamFileConfig `json:"event_trigger_stream"`
 	Retention          retention.PolicyConfig                  `json:"retention"`
 }

@@ -3343,13 +3343,18 @@ type ILBPolicyStatus struct {
 
 // ILBSLOGuardrails Regression thresholds enforced by the leased ILB SLO watchdog.
 type ILBSLOGuardrails struct {
-	Enabled            bool     `json:"enabled"`
-	MaxErrorRatePct    *float64 `json:"max_error_rate_pct,omitempty"`
-	MaxErrors          *int64   `json:"max_errors,omitempty"`
-	MaxFailoverRatePct *float64 `json:"max_failover_rate_pct,omitempty"`
-	MaxPsiBreaches     *int64   `json:"max_psi_breaches,omitempty"`
-	MinSamples         *int64   `json:"min_samples,omitempty"`
-	SoakWindowSec      *int64   `json:"soak_window_sec,omitempty"`
+	Enabled                     bool     `json:"enabled"`
+	MaxErrorRatePct             *float64 `json:"max_error_rate_pct,omitempty"`
+	MaxErrors                   *int64   `json:"max_errors,omitempty"`
+	MaxExecFailureRatePct       *float64 `json:"max_exec_failure_rate_pct,omitempty"`
+	MaxExecInfraErrorRatePct    *float64 `json:"max_exec_infra_error_rate_pct,omitempty"`
+	MaxExecLatencyBreachRatePct *float64 `json:"max_exec_latency_breach_rate_pct,omitempty"`
+	MaxExecLatencyMs            *int64   `json:"max_exec_latency_ms,omitempty"`
+	MaxExecTimeoutRatePct       *float64 `json:"max_exec_timeout_rate_pct,omitempty"`
+	MaxFailoverRatePct          *float64 `json:"max_failover_rate_pct,omitempty"`
+	MaxPsiBreaches              *int64   `json:"max_psi_breaches,omitempty"`
+	MinSamples                  *int64   `json:"min_samples,omitempty"`
+	SoakWindowSec               *int64   `json:"soak_window_sec,omitempty"`
 }
 
 // ILBShadowStats Cluster-aggregated side-by-side shadow scheduler telemetry.
@@ -11597,53 +11602,6 @@ func NewCreateBudgetRequestWithBody(server string, params *CreateBudgetParams, c
 		}
 
 		req.Header.Set("Idempotency-Key", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewDeleteBudgetRequest constructs an http.Request for the DeleteBudget method
-func NewDeleteBudgetRequest(server string, id string, params *DeleteBudgetParams) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/budgets/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("If-Match", headerParam0)
 
 	}
 

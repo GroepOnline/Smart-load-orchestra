@@ -35,21 +35,9 @@ func (s *dispatchService) offerDispatchCandidates(ctx context.Context, job domai
 	for _, systemID := range candidates {
 		candidateSet[systemID] = true
 	}
-	var loaded []redisstore.LoadedEntity
-	if len(candidates) > 1 {
-		for _, systemID := range candidates {
-			if err := domain.ValidateEntityID(domain.KindSystem, systemID); err != nil {
-				return zero, badRequest(err.Error(), err)
-			}
-		}
-		var err error
-		loaded, err = s.svc.deps.Aux.LoadSystemsBatch(ctx, candidates)
-		if err != nil {
-			return zero, translateError(err)
-		}
-		if len(loaded) != len(candidates) {
-			return zero, fmt.Errorf("control: unexpected batch system load count %d for %d ids", len(loaded), len(candidates))
-		}
+	loaded, err := s.loadDispatchCandidateSystems(ctx, candidates)
+	if err != nil {
+		return zero, err
 	}
 	var lastErr error
 	var budgetID string
@@ -64,12 +52,22 @@ func (s *dispatchService) offerDispatchCandidates(ctx context.Context, job domai
 		if err := s.svc.deps.Aux.SyncPoolSystem(ctx, sys, sysRev); err != nil {
 			return zero, translateError(err)
 		}
+		var policyRole, policyDigest string
+		var policyEpoch int64
+		if plan.policyEpoch >= 0 {
+			policyRole = plan.trace.PolicyRole
+			policyDigest = plan.trace.PolicyDigest
+			policyEpoch = plan.policyEpoch
+		}
 		offer, err := s.svc.deps.Attempts.OfferAttempt(ctx, redisstore.OfferAttemptInput{
 			PoolID:           job.PoolID,
 			SystemID:         systemID,
 			AttemptID:        plan.attempt.ID,
 			JobID:            job.ID,
 			BudgetID:         budgetID,
+			PolicyRole:       policyRole,
+			PolicyDigest:     policyDigest,
+			PolicyEpoch:      policyEpoch,
 			HandoffMode:      job.HandoffMode,
 			Isolation:        plan.attempt.IsolationClass,
 			EstimatedUnits:   job.EstimatedUnits,
@@ -125,4 +123,23 @@ func (s *dispatchService) reserveDispatchBudget(ctx context.Context, job domain.
 		return nil
 	}
 	return translateError(err)
+}
+
+func (s *dispatchService) loadDispatchCandidateSystems(ctx context.Context, candidates []string) ([]redisstore.LoadedEntity, error) {
+	if len(candidates) <= 1 {
+		return nil, nil
+	}
+	for _, systemID := range candidates {
+		if err := domain.ValidateEntityID(domain.KindSystem, systemID); err != nil {
+			return nil, badRequest(err.Error(), err)
+		}
+	}
+	loaded, err := s.svc.deps.Aux.LoadSystemsBatch(ctx, candidates)
+	if err != nil {
+		return nil, translateError(err)
+	}
+	if len(loaded) != len(candidates) {
+		return nil, fmt.Errorf("control: unexpected batch system load count %d for %d ids", len(loaded), len(candidates))
+	}
+	return loaded, nil
 }
