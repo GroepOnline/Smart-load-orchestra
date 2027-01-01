@@ -82,15 +82,15 @@ func TestSignalEncodeDecode(t *testing.T) {
 func TestMemoryPushFabricLifecycleAndOverflow(t *testing.T) {
 	t.Parallel()
 
-	customBad := errors.New("custom bad input")
-	fabric := NewMemoryPushFabric(0, ErrorSentinels{ErrBadInput: customBad})
+	errCustomBad := errors.New("custom bad input")
+	fabric := NewMemoryPushFabric(0, ErrorSentinels{ErrBadInput: errCustomBad})
 	ctx := t.Context()
 
-	if err := fabric.Publish(ctx, "", "x"); !errors.Is(err, customBad) {
-		t.Fatalf("empty channel Publish = %v; want %v", err, customBad)
+	if err := fabric.Publish(ctx, "", "x"); !errors.Is(err, errCustomBad) {
+		t.Fatalf("empty channel Publish = %v; want %v", err, errCustomBad)
 	}
-	if _, err := fabric.Subscribe(ctx); !errors.Is(err, customBad) {
-		t.Fatalf("empty Subscribe = %v; want %v", err, customBad)
+	if _, err := fabric.Subscribe(ctx); !errors.Is(err, errCustomBad) {
+		t.Fatalf("empty Subscribe = %v; want %v", err, errCustomBad)
 	}
 
 	canceled, cancel := context.WithCancel(ctx)
@@ -167,16 +167,16 @@ func TestRedisPushFabricValidationAndFallback(t *testing.T) {
 		t.Fatalf("nil Subscribe = %v; want errDefaultPinConfig", err)
 	}
 
-	customPin := errors.New("custom pin")
-	customBad := errors.New("custom bad")
+	errCustomPin := errors.New("custom pin")
+	errCustomBad := errors.New("custom bad")
 	stub := &stubPubSubBackend{}
-	f := NewRedisPushFabric(stub, 0, ErrorSentinels{ErrPinConfig: customPin, ErrBadInput: customBad})
+	f := NewRedisPushFabric(stub, 0, ErrorSentinels{ErrPinConfig: errCustomPin, ErrBadInput: errCustomBad})
 
-	if err := f.Publish(ctx, "", "p"); !errors.Is(err, customBad) {
-		t.Fatalf("empty channel Publish = %v; want customBad", err)
+	if err := f.Publish(ctx, "", "p"); !errors.Is(err, errCustomBad) {
+		t.Fatalf("empty channel Publish = %v; want errCustomBad", err)
 	}
-	if _, err := f.Subscribe(ctx); !errors.Is(err, customBad) {
-		t.Fatalf("empty Subscribe = %v; want customBad", err)
+	if _, err := f.Subscribe(ctx); !errors.Is(err, errCustomBad) {
+		t.Fatalf("empty Subscribe = %v; want errCustomBad", err)
 	}
 	if err := f.Publish(ctx, "ch", "ok"); err != nil {
 		t.Fatalf("SPublish ok = %v", err)
