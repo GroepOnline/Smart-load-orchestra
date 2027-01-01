@@ -125,9 +125,54 @@ func canonicalImpactSelectors(selectors []ImpactWorkflowSelector) []ImpactWorkfl
 				return c
 			}
 		}
-		return cmp.Compare(strings.Join(a.Labels, "\x00"), strings.Join(b.Labels, "\x00"))
+		return compareJoinedNull(a.Labels, b.Labels)
 	})
 	return out
+}
+
+// compareJoinedNull compares two string slices as if joined by "\x00",
+// matching cmp.Compare(strings.Join(a, "\x00"), strings.Join(b, "\x00"))
+// with zero allocations.
+func compareJoinedNull(a, b []string) int {
+	ai, ao := 0, 0
+	bi, bo := 0, 0
+	for {
+		ac, aok := nextJoinedNullByte(a, &ai, &ao)
+		bc, bok := nextJoinedNullByte(b, &bi, &bo)
+		if !aok || !bok {
+			if aok == bok {
+				return 0
+			}
+			if !aok {
+				return -1
+			}
+			return 1
+		}
+		if ac != bc {
+			if ac < bc {
+				return -1
+			}
+			return 1
+		}
+	}
+}
+
+func nextJoinedNullByte(parts []string, idx, off *int) (byte, bool) {
+	if *idx >= len(parts) {
+		return 0, false
+	}
+	s := parts[*idx]
+	if *off < len(s) {
+		b := s[*off]
+		*off++
+		return b, true
+	}
+	*idx++
+	*off = 0
+	if *idx < len(parts) {
+		return 0, true
+	}
+	return 0, false
 }
 
 func canonicalImpactWorkflowConcurrency(concurrency *ImpactWorkflowConcurrency) *ImpactWorkflowConcurrency {
@@ -237,7 +282,10 @@ func (j Job) ImpactIdentitySHA256() string {
 		return ""
 	}
 	sum := sha256.Sum256(raw)
-	return "sha256:" + hex.EncodeToString(sum[:])
+	var out [7 + 64]byte
+	copy(out[:7], "sha256:")
+	hex.Encode(out[7:], sum[:])
+	return string(out[:])
 }
 
 // ValidFreshnessRef reports whether ref is a conservative exact git branch or
@@ -254,20 +302,18 @@ func ValidFreshnessRef(ref string) bool {
 // pull_request impact whose merge commit parentage was authenticated during
 // admission.
 func ValidPullMergeRef(ref string) bool {
-	parts := strings.Split(ref, "/")
-	if len(parts) != 4 || parts[0] != "refs" || parts[1] != "pull" || parts[3] != "merge" || len(ref) > 256 {
+	if len(ref) > 256 {
 		return false
 	}
-	number := parts[2]
-	if number == "" || len(number) > 19 || number[0] == '0' {
+	rest, ok := strings.CutPrefix(ref, "refs/pull/")
+	if !ok {
 		return false
 	}
-	for _, r := range number {
-		if r < '0' || r > '9' {
-			return false
-		}
+	number, ok := strings.CutSuffix(rest, "/merge")
+	if !ok {
+		return false
 	}
-	return true
+	return validPositiveDecimalToken(number, 19)
 }
 
 // ValidMergeGroupRef reports whether ref is exactly a conservative GitHub
@@ -279,35 +325,55 @@ func ValidMergeGroupRef(ref string) bool {
 	if !validMergeGroupRefShape(ref) {
 		return false
 	}
-	parts := strings.Split(ref, "/")
-	return validMergeGroupPullComponent(parts[len(parts)-1])
+	_, pullComponent, ok := strings.CutLast(ref, "/")
+	if !ok {
+		return false
+	}
+	return validMergeGroupPullComponent(pullComponent)
 }
 
 func validMergeGroupRefShape(ref string) bool {
 	const prefix = "refs/heads/gh-readonly-queue/"
-	return validFreshnessRefChars(ref) &&
-		validFreshnessRefComponents(ref) &&
-		len(ref) != 0 && len(ref) <= 256 &&
+	return len(ref) != 0 && len(ref) <= 256 &&
 		strings.HasPrefix(ref, prefix) &&
 		!strings.HasSuffix(ref, "/") &&
 		!strings.HasSuffix(ref, ".") &&
-		!strings.HasSuffix(strings.ToLower(ref), ".lock")
+		!hasLockSuffix(ref) &&
+		validFreshnessRefChars(ref) &&
+		validFreshnessRefComponents(ref)
 }
 
 func validMergeGroupPullComponent(component string) bool {
-	fields := strings.Split(strings.TrimPrefix(component, "pr-"), "-")
-	if !strings.HasPrefix(component, "pr-") || len(fields) != 2 {
+	rest, ok := strings.CutPrefix(component, "pr-")
+	if !ok {
 		return false
 	}
-	return validPositiveDecimalToken(fields[0], 19) && validLowerHexToken(fields[1], 40, 40)
+	num, sha, ok := strings.Cut(rest, "-")
+	if !ok || strings.IndexByte(sha, '-') >= 0 {
+		return false
+	}
+	return validPositiveDecimalToken(num, 19) && validLowerHexToken(sha, 40, 40)
+}
+
+func hasLockSuffix(s string) bool {
+	n := len(s)
+	if n < 5 {
+		return false
+	}
+	return s[n-5] == '.' &&
+		(s[n-4]|0x20) == 'l' &&
+		(s[n-3]|0x20) == 'o' &&
+		(s[n-2]|0x20) == 'c' &&
+		(s[n-1]|0x20) == 'k'
 }
 
 func validPositiveDecimalToken(token string, maxLength int) bool {
 	if token == "" || len(token) > maxLength || token[0] == '0' {
 		return false
 	}
-	for _, r := range token {
-		if r < '0' || r > '9' {
+	for i := range len(token) {
+		c := token[i]
+		if c < '0' || c > '9' {
 			return false
 		}
 	}
@@ -318,8 +384,9 @@ func validLowerHexToken(token string, minLength, maxLength int) bool {
 	if len(token) < minLength || len(token) > maxLength {
 		return false
 	}
-	for _, r := range token {
-		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+	for i := range len(token) {
+		c := token[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
 			return false
 		}
 	}
@@ -341,10 +408,7 @@ func validFreshnessRefShape(ref string) bool {
 	if !strings.HasPrefix(ref, "refs/heads/") && !strings.HasPrefix(ref, "refs/tags/") {
 		return false
 	}
-	if strings.HasSuffix(ref, "/") || strings.HasSuffix(ref, ".") || strings.HasSuffix(strings.ToLower(ref), ".lock") {
-		return false
-	}
-	return true
+	return !strings.HasSuffix(ref, "/") && !strings.HasSuffix(ref, ".") && !hasLockSuffix(ref)
 }
 
 func validFreshnessRefChars(ref string) bool {
@@ -361,8 +425,7 @@ func validFreshnessRefChars(ref string) bool {
 
 func validFreshnessRefComponents(ref string) bool {
 	for component := range strings.SplitSeq(ref, "/") {
-		lower := strings.ToLower(component)
-		if component == "" || component == "." || component == ".." || strings.HasPrefix(component, ".") || strings.HasSuffix(lower, ".lock") {
+		if component == "" || component == "." || component == ".." || component[0] == '.' || hasLockSuffix(component) {
 			return false
 		}
 	}
@@ -386,17 +449,12 @@ func (i JobImpact) ScanFreshAt(now time.Time) bool {
 func ValidSHA256Digest(v string) bool { return validSHA256Digest(v) }
 
 func validSHA256Digest(v string) bool {
-	if !strings.HasPrefix(v, "sha256:") || len(v) != len("sha256:")+64 {
+	if !strings.HasPrefix(v, "sha256:") {
 		return false
 	}
-	_, err := hex.DecodeString(strings.TrimPrefix(v, "sha256:"))
-	return err == nil && v == strings.ToLower(v)
+	return validLowerHexToken(v[len("sha256:"):], 64, 64)
 }
 
 func validGitSHA(v string) bool {
-	if len(v) != 40 {
-		return false
-	}
-	_, err := hex.DecodeString(v)
-	return err == nil && v == strings.ToLower(v)
+	return validLowerHexToken(v, 40, 40)
 }
