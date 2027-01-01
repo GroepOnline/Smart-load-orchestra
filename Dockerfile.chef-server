@@ -9,6 +9,7 @@ WORKDIR /src
 # $BUILDPLATFORM and shares them across linux/amd64 and linux/arm64.
 COPY go.mod go.sum ./
 COPY third_party/auth-go/ ./third_party/auth-go/
+COPY third_party/status-go/ ./third_party/status-go/
 RUN go mod download
 
 COPY . .
