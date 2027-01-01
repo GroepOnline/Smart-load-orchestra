@@ -1,0 +1,484 @@
+# Declarative control-plane MCP & CLI surface manifest.
+# Consumed by `slo-tool generate-mcp-tools` and `slo-tool check-surface-parity`.
+version: 1
+spec: api/openapi/control-v1.yaml
+
+mcp_generated_groups:
+  - name: event_triggers
+    file: tools_event_triggers.gen.go
+    func_name: generatedEventTriggerTools
+    tools:
+      - operation_id: ListEventTrigger
+        tool_name: list_event_triggers
+        description: List control-plane event triggers.
+        scope: read
+        annotations:
+          read_only: true
+          idempotent: true
+      - operation_id: GetEventTrigger
+        tool_name: get_event_trigger
+        description: Get a single control-plane event trigger by ID, including its ETag.
+        scope: read
+        id_param: trigger_id
+        annotations:
+          read_only: true
+          idempotent: true
+      - operation_id: CreateEventTrigger
+        tool_name: create_event_trigger
+        description: Create a control-plane event trigger with optional dry_run and Idempotency-Key.
+        scope: write
+        annotations:
+          read_only: false
+          destructive: false
+          idempotent: false
+      - operation_id: PutEventTrigger
+        tool_name: update_event_trigger
+        description: Update an existing control-plane event trigger by ID (requires If-Match ETag).
+        scope: write
+        id_param: trigger_id
+        annotations:
+          read_only: false
+          destructive: false
+          idempotent: true
+      - operation_id: DeleteEventTrigger
+        tool_name: delete_event_trigger
+        description: Delete a control-plane event trigger by ID (requires If-Match ETag).
+        scope: write
+        id_param: trigger_id
+        annotations:
+          read_only: false
+          destructive: true
+          idempotent: true
+
+  - name: jobs_dag
+    file: tools_jobs_dag.gen.go
+    func_name: generatedJobDAGTools
+    tools:
+      - operation_id: CreateJobBatch
+        tool_name: create_job_batch
+        description: Submit an atomic single-tenant DAG batch of jobs with symbolic intra-batch dependencies, optional matrix expansion, dry_run, expected_dispatch_mode, and Idempotency-Key.
+        scope: write
+        annotations:
+          read_only: false
+          destructive: false
+          idempotent: false
+      - operation_id: RetryJobSubgraph
+        tool_name: retry_job_subgraph
+        description: Retry a failed or canceled DAG root job and its canceled downstream subgraph atomically with optional overrides, dry_run, expected_dispatch_mode, and Idempotency-Key.
+        scope: write
+        id_param: job_id
+        annotations:
+          read_only: false
+          destructive: false
+          idempotent: false
+
+  - name: schedules_crud
+    file: tools_schedules_crud.gen.go
+    func_name: generatedScheduleCRUDTools
+    tools:
+      - operation_id: CreateSchedule
+        tool_name: create_schedule
+        description: Create a control-plane schedule with optional dry_run and Idempotency-Key.
+        scope: write
+        annotations:
+          read_only: false
+          destructive: false
+          idempotent: false
+      - operation_id: PutSchedule
+        tool_name: update_schedule
+        description: Update an existing control-plane schedule by ID (requires If-Match ETag).
+        scope: write
+        id_param: schedule_id
+        annotations:
+          read_only: false
+          destructive: false
+          idempotent: true
+      - operation_id: DeleteSchedule
+        tool_name: delete_schedule
+        description: Delete a control-plane schedule by ID (requires If-Match ETag).
+        scope: write
+        id_param: schedule_id
+        annotations:
+          read_only: false
+          destructive: true
+          idempotent: true
+
+  - name: webhooks_crud
+    file: tools_webhooks_crud.gen.go
+    func_name: generatedWebhookCRUDTools
+    tools:
+      - operation_id: CreateWebhookDestination
+        tool_name: create_webhook
+        description: Create an outbound webhook destination with optional dry_run and Idempotency-Key.
+        scope: write
+        annotations:
+          read_only: false
+          destructive: false
+          idempotent: false
+      - operation_id: PutWebhookDestination
+        tool_name: update_webhook
+        description: Update an existing outbound webhook destination by ID (requires If-Match ETag).
+        scope: write
+        id_param: webhook_id
+        annotations:
+          read_only: false
+          destructive: false
+          idempotent: true
+      - operation_id: DeleteWebhookDestination
+        tool_name: delete_webhook
+        description: Delete an outbound webhook destination by ID (requires If-Match ETag).
+        scope: write
+        id_param: webhook_id
+        annotations:
+          read_only: false
+          destructive: true
+          idempotent: true
+
+operations:
+  # Identity, capabilities & policy
+  GetIdentity:
+    mcp_tool: whoami
+    cli_command: whoami
+  GetCapabilities:
+    cli_command: meta
+  GetPlatformPolicy:
+    excluded_reason: Managed via declarative config export/import and apply.
+  PutPlatformPolicy:
+    cli_command: apply
+  GetILBPolicyStatus:
+    mcp_tool: get_ilb_policy_status
+    cli_command: ilb status
+  StageShadowILBPolicy:
+    mcp_tool: stage_ilb_shadow_policy
+    cli_command: ilb shadow
+  ConfigureILBCanary:
+    mcp_tool: configure_ilb_canary
+    cli_command: ilb canary
+  UpdateILBSLOGuardrails:
+    mcp_tool: update_ilb_slo_guardrails
+    cli_command: ilb guardrails
+  PromoteShadowILBPolicy:
+    mcp_tool: promote_ilb_policy
+    cli_command: ilb promote
+  RollbackILBPolicy:
+    mcp_tool: rollback_ilb_policy
+    cli_command: ilb rollback
+
+  # Schemas & adapter types
+  GetSchema:
+    excluded_reason: Static schema introspection; operators use chef-cli validate locally.
+  PutSchema:
+    cli_command: apply
+  DeleteSchema:
+    excluded_reason: Schema lifecycle is managed via declarative config/apply.
+  GetAdapterType:
+    excluded_reason: Static adapter metadata; not an automation mutation surface.
+
+  # Pools
+  ListPool:
+    excluded_reason: Declarative infrastructure resource managed via config export/import.
+  CreatePool:
+    excluded_reason: Declarative infrastructure resource managed via apply/import-config.
+  GetPool:
+    excluded_reason: Declarative infrastructure resource managed via config export.
+  PutPool:
+    cli_command: apply
+  DeletePool:
+    excluded_reason: Destructive infrastructure removal intentionally restricted to REST API.
+
+  # Systems & node registrations
+  ListSystem:
+    mcp_tool: list_systems
+    cli_command: system list
+  CreateSystem:
+    excluded_reason: Systems are onboarded via apply/import-config or node enrollment.
+  GetSystem:
+    mcp_tool: get_system
+    cli_command: system
+  PutSystem:
+    cli_command: apply
+  DeleteSystem:
+    mcp_tool: delete_system
+  PauseSystem:
+    mcp_tool: pause_system
+    cli_command: system pause
+  ResumeSystem:
+    mcp_tool: resume_system
+    cli_command: system resume
+  DrainSystem:
+    mcp_tool: drain_system
+    cli_command: system drain
+  TestSystem:
+    mcp_tool: test_system
+    cli_command: system test
+  ApproveSystem:
+    mcp_tool: approve_system
+    cli_command: system approve
+  RejectSystem:
+    mcp_tool: reject_system
+    cli_command: system reject
+  ListRegistrations:
+    mcp_tool: list_registrations
+    cli_command: enrollment list
+  GetRegistration:
+    mcp_tool: get_registration
+    cli_command: enrollment
+  ApproveRegistration:
+    mcp_tool: approve_registration
+    cli_command: enrollment approve
+  RejectRegistration:
+    mcp_tool: reject_registration
+    cli_command: enrollment reject
+
+  # Execution profiles, cache stores, secret refs, rules, sources
+  ListExecutionProfile:
+    excluded_reason: Declarative resource managed via config export/import.
+  CreateExecutionProfile:
+    excluded_reason: Declarative resource managed via apply/import-config.
+  GetExecutionProfile:
+    excluded_reason: Declarative resource managed via config export.
+  PutExecutionProfile:
+    cli_command: apply
+  DeleteExecutionProfile:
+    excluded_reason: Destructive infrastructure removal intentionally restricted to REST API.
+  ListCacheStore:
+    excluded_reason: Declarative resource managed via config export/import.
+  CreateCacheStore:
+    excluded_reason: Declarative resource managed via apply/import-config.
+  GetCacheStore:
+    excluded_reason: Declarative resource managed via config export.
+  PutCacheStore:
+    cli_command: apply
+  DeleteCacheStore:
+    excluded_reason: Destructive infrastructure removal intentionally restricted to REST API.
+  ListSecretRef:
+    excluded_reason: Declarative resource managed via config export/import.
+  CreateSecretRef:
+    excluded_reason: Declarative resource managed via apply/import-config.
+  GetSecretRef:
+    excluded_reason: Declarative resource managed via config export.
+  PutSecretRef:
+    cli_command: apply
+  DeleteSecretRef:
+    excluded_reason: Destructive infrastructure removal intentionally restricted to REST API.
+  ListRule:
+    excluded_reason: Declarative routing rule managed via config export/import.
+  CreateRule:
+    excluded_reason: Declarative routing rule managed via apply/import-config.
+  GetRule:
+    excluded_reason: Declarative routing rule managed via config export.
+  PutRule:
+    cli_command: apply
+  DeleteRule:
+    excluded_reason: Destructive rule removal intentionally restricted to REST API.
+  PutRuleOrder:
+    excluded_reason: Rule ordering is managed via declarative config import.
+  EvaluateRule:
+    excluded_reason: Internal routing simulator endpoint; not exposed as operator automation command.
+  ListRuleVersions:
+    excluded_reason: Internal rule audit history endpoint.
+  RollbackRule:
+    excluded_reason: Rule rollback is managed via declarative config import.
+  ListSource:
+    excluded_reason: Declarative source resource managed via config export/import.
+  CreateSource:
+    excluded_reason: Declarative source resource managed via apply/import-config.
+  GetSource:
+    excluded_reason: Declarative source resource managed via config export.
+  PutSource:
+    cli_command: apply
+  DeleteSource:
+    excluded_reason: Destructive source removal intentionally restricted to REST API.
+
+  # Jobs & DAG automation
+  CancelPullRequestJobs:
+    excluded_reason: Inbound CI bridge helper endpoint for PR cancellation.
+  ListJob:
+    mcp_tool: list_jobs
+    cli_command: job list
+  CreateJob:
+    mcp_tool: create_job
+    cli_command: job create
+  GetJob:
+    mcp_tool: get_job
+    cli_command: job
+  GetJobGraph:
+    mcp_tool: get_job_graph
+    cli_command: job deps
+  PutJob:
+    cli_command: apply
+  DeleteJob:
+    excluded_reason: Jobs are immutable once admitted; operators cancel jobs instead of deleting them.
+  BulkCancelJobs:
+    mcp_tool: bulk_cancel_jobs
+    cli_command: job cancel
+  BulkRetryJobs:
+    mcp_tool: bulk_retry_jobs
+    cli_command: job retry
+  CancelJob:
+    mcp_tool: cancel_job
+    cli_command: job cancel
+  RetryJob:
+    mcp_tool: retry_job
+    cli_command: job retry
+  CreateJobBatch:
+    mcp_tool: create_job_batch
+    cli_command: job batch
+  RetryJobSubgraph:
+    mcp_tool: retry_job_subgraph
+    cli_command: job retry-subgraph
+
+  # Event Triggers CRUD
+  ListEventTrigger:
+    mcp_tool: list_event_triggers
+    cli_command: event-trigger list
+  CreateEventTrigger:
+    mcp_tool: create_event_trigger
+    cli_command: event-trigger create
+  GetEventTrigger:
+    mcp_tool: get_event_trigger
+    cli_command: event-trigger get
+  PutEventTrigger:
+    mcp_tool: update_event_trigger
+    cli_command: event-trigger update
+  DeleteEventTrigger:
+    mcp_tool: delete_event_trigger
+    cli_command: event-trigger delete
+  EvaluateEventTriggers:
+    mcp_tool: evaluate_event_triggers
+    cli_command: event-trigger evaluate
+
+  # Schedules CRUD & lifecycle
+  ListSchedule:
+    mcp_tool: list_schedules
+    cli_command: schedule list
+  CreateSchedule:
+    mcp_tool: create_schedule
+    cli_command: schedule create
+  GetSchedule:
+    mcp_tool: get_schedule
+    cli_command: schedule get
+  PutSchedule:
+    mcp_tool: update_schedule
+    cli_command: schedule update
+  DeleteSchedule:
+    mcp_tool: delete_schedule
+    cli_command: schedule delete
+  PauseSchedule:
+    mcp_tool: pause_schedule
+    cli_command: schedule pause
+  ResumeSchedule:
+    mcp_tool: resume_schedule
+    cli_command: schedule resume
+  TriggerSchedule:
+    mcp_tool: trigger_schedule
+    cli_command: schedule trigger
+  BackfillSchedule:
+    mcp_tool: backfill_schedule
+    cli_command: schedule backfill
+
+  # Governance: budgets, quotas, leases, approvals
+  ListBudget:
+    mcp_tool: list_budgets
+  CreateBudget:
+    excluded_reason: Declarative governance resource managed via apply/import-config.
+  GetBudget:
+    mcp_tool: get_budget
+  PutBudget:
+    cli_command: apply
+  DeleteBudget:
+    excluded_reason: Destructive budget removal intentionally restricted to REST API.
+  ListTenantQuota:
+    mcp_tool: list_quotas
+  CreateTenantQuota:
+    excluded_reason: Declarative governance resource managed via apply/import-config.
+  GetTenantQuota:
+    mcp_tool: get_quota
+  PutTenantQuota:
+    cli_command: apply
+  DeleteTenantQuota:
+    excluded_reason: Destructive quota removal intentionally restricted to REST API.
+  ListExclusiveLease:
+    mcp_tool: list_exclusive_leases
+  CreateExclusiveLease:
+    mcp_tool: create_exclusive_lease
+  AcquireExclusiveLease:
+    mcp_tool: acquire_exclusive_lease
+  RenewExclusiveLease:
+    mcp_tool: renew_exclusive_lease
+  ReleaseExclusiveLease:
+    mcp_tool: release_exclusive_lease
+  GetExclusiveLease:
+    mcp_tool: get_exclusive_lease
+  PutExclusiveLease:
+    cli_command: apply
+  DeleteExclusiveLease:
+    mcp_tool: delete_exclusive_lease
+  ListApproval:
+    mcp_tool: list_approvals
+    cli_command: approval list
+  CreateApproval:
+    mcp_tool: create_approval
+    cli_command: approval create
+  GetApproval:
+    mcp_tool: get_approval
+    cli_command: approval get
+  PutApproval:
+    cli_command: apply
+  DeleteApproval:
+    excluded_reason: Approvals are immutable audit records; operators approve or reject them.
+  ApproveApproval:
+    mcp_tool: approve_approval
+    cli_command: approval approve
+  RejectApproval:
+    mcp_tool: reject_approval
+    cli_command: approval reject
+
+  # Outbound webhooks CRUD & test
+  ListWebhookDestination:
+    mcp_tool: list_webhooks
+    cli_command: webhook list
+  CreateWebhookDestination:
+    mcp_tool: create_webhook
+    cli_command: webhook create
+  GetWebhookDestination:
+    mcp_tool: get_webhook
+    cli_command: webhook get
+  PutWebhookDestination:
+    mcp_tool: update_webhook
+    cli_command: webhook update
+  DeleteWebhookDestination:
+    mcp_tool: delete_webhook
+    cli_command: webhook delete
+  PreviewWebhookDestination:
+    mcp_tool: preview_webhook
+    cli_command: webhook preview
+  TestWebhookDestination:
+    mcp_tool: test_webhook
+    cli_command: webhook test
+
+  # Pricing & sync proposals
+  GetSystemPricing:
+    excluded_reason: Internal pricing feed read endpoint.
+  SyncPricing:
+    excluded_reason: Scheduled pricing sync endpoint; not an interactive automation command.
+  GetSyncProposal:
+    excluded_reason: Internal pricing sync proposal inspection endpoint.
+  ApproveSyncProposal:
+    excluded_reason: Internal pricing sync proposal approval endpoint.
+  RejectSyncProposal:
+    excluded_reason: Internal pricing sync proposal rejection endpoint.
+
+  # Inbound webhooks & bulk config
+  ReceiveWebhook:
+    excluded_reason: Inbound webhook receiver invoked by external providers via chef-bridge, not by operators or agents.
+  ExportConfig:
+    cli_command: export-config
+  ImportConfig:
+    cli_command: import-config
+
+  # Guided onboarding
+  GetOnboardingStatus:
+    cli_command: onboard
+  OnboardCIRepository:
+    cli_command: onboard github-ci
