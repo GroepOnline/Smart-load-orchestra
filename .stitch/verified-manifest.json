@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "dec6aaee184214bd4232d0b9ea0785a89af875dc",
-  "base_tree_sha": "9c3b73206200f020d27e4a74ac1811d2cf9b203d",
-  "diff_digest_sha256": "862c54b913449ae6f7c00b994ab83b22ae4c15b5a869230a645803d754f9f7d4",
+  "base_sha": "83a7432cc331b44a8a85f6b9b577912f420eb545",
+  "base_tree_sha": "9ca67154a7773d2319a5ea79f943c9de14b6bf78",
+  "diff_digest_sha256": "9632810c7faf6178684f76144b8d2e331d9453470b1fda7d650900470249a845",
   "checks": [
     "verify-lint",
     "verify-unit-pbt-cov"
@@ -714,24 +714,14 @@
       "sha256": ""
     },
     {
-      "path": "internal/cliapp/approval.go",
-      "status": "A",
-      "sha256": "a986b1c8993172ac585ae6ab45c0f88666808743a5281d16ca308dda4ae715c8"
-    },
-    {
-      "path": "internal/cliapp/approval_test.go",
-      "status": "A",
-      "sha256": "3cbf63b6339c4666ca686f36d9b0c3c8211dda0f0a0c10d6c22e4a3f69915351"
-    },
-    {
       "path": "internal/cliapp/artifacts.go",
       "status": "A",
-      "sha256": "ac0940f3954063459d96ed20e538bdf81815396c20761b4359b547c23a063477"
+      "sha256": "5c080af56b598efce8e37a5905c7453f3572a77c79c1d05019db9556509ffe47"
     },
     {
       "path": "internal/cliapp/artifacts_batch.go",
       "status": "A",
-      "sha256": "147b2e9a6d02b71262d5e0e57aaf735d15fcaad20de0c0a8151d8e73a9d954fd"
+      "sha256": "f5eb36b80bb1aeb9a472ab03150adac519d1a7c27b228403fa782424839f6fdc"
     },
     {
       "path": "internal/cliapp/artifacts_test.go",
@@ -739,34 +729,64 @@
       "sha256": "1babe7ad6ca44c417704936c1e0a43213c0d0491a2fab2ac80783024429bf4b5"
     },
     {
-      "path": "internal/cliapp/auth.go",
+      "path": "internal/cliapp/authcmd/auth.go",
       "status": "A",
-      "sha256": "64d0722a4a47bce039bbd7c128388d190bac63ad1f599ede2be754dc80ccf758"
+      "sha256": "c17b515a84789aa47bee6853e5b87bf677a37d39e93a763d361d59444dbe317e"
     },
     {
-      "path": "internal/cliapp/auth_dpop_test.go",
+      "path": "internal/cliapp/authcmd/auth_dpop_test.go",
       "status": "A",
-      "sha256": "94305d331e0611ccdbc199b24e8e632aa54b830fd27227ff19a00bee13fca4bd"
+      "sha256": "db1efc5b59b8e697d4ffc4acd562ecab131543634011972ef929e28e5aa378b9"
     },
     {
-      "path": "internal/cliapp/auth_status.go",
+      "path": "internal/cliapp/authcmd/auth_status.go",
       "status": "A",
-      "sha256": "caff7396f9f18b94f4dbacfe248e59f2d954c1c5d3e81a55f5c4c4c01cefd124"
+      "sha256": "951aed3e6102d956ac6a7a8c1176ac60674ca73f1bf667881abeb22b8cfcb553"
     },
     {
-      "path": "internal/cliapp/auth_status_test.go",
+      "path": "internal/cliapp/authcmd/auth_status_test.go",
       "status": "A",
-      "sha256": "18eae9e9fa94d2f7746829ccb6619c13b399ef5fe0233c7f182f07e8510926bd"
+      "sha256": "d8ae4b0834ce21137524a7512db6db1a523b6cf0877f90a2b4b1363963122448"
     },
     {
-      "path": "internal/cliapp/auth_test.go",
+      "path": "internal/cliapp/authcmd/auth_test.go",
       "status": "A",
-      "sha256": "61161726b56f0aeaed7e9e0c7cb28deb52c2c65ddbf8f797b8d38791cec9c4cc"
+      "sha256": "2a93ae21d79895ec536eeec9355bd31e47d944a6dc67a6109f6ba243ca87aced"
+    },
+    {
+      "path": "internal/cliapp/authcmd/authcmd.go",
+      "status": "A",
+      "sha256": "90e5ac7842cbfbb7661de9eb187863b07365685b643350976dbea89547d83dff"
+    },
+    {
+      "path": "internal/cliapp/authcmd/helpers_test.go",
+      "status": "A",
+      "sha256": "5fd9b8e8ed1aa79d16a61a3d2b57204b6acf308c0b9f7cda1579132e1a2061e0"
+    },
+    {
+      "path": "internal/cliapp/authcmd/tokensource_test.go",
+      "status": "A",
+      "sha256": "d2370f77cfe6e604093f4cc61acef7f11926b0666a3a9f26c929902953102cca"
+    },
+    {
+      "path": "internal/cliapp/clibase/clibase_test.go",
+      "status": "A",
+      "sha256": "11ebfb233a002c68dc7a3b3ed6a9f691876b62ad53fb1eeaf631a0736a9f6153"
+    },
+    {
+      "path": "internal/cliapp/clibase/helpers.go",
+      "status": "A",
+      "sha256": "b009e4973ef6da3611be1c3da50d95bb72a51f80f4925d4389bf54f2ca1551b8"
+    },
+    {
+      "path": "internal/cliapp/clibase/http.go",
+      "status": "A",
+      "sha256": "6f62b25997c9838d21f397ff96b94888439a61afe7104ab5a2a0cfaba8689ed9"
     },
     {
       "path": "internal/cliapp/cluster_test.go",
       "status": "A",
-      "sha256": "0af30333d8d491d97645ffb64bcccc890e22284a45fbd7aa68bcf99b5c3c0fe9"
+      "sha256": "4c91345326a4997d2cbd99536dc321d9e50536e8790b4ee7e6f83caf5c47a32b"
     },
     {
       "path": "internal/cliapp/commands.go",
@@ -774,39 +794,9 @@
       "sha256": "4dacf22d3f22c439af0e8ca23efa6c9c83753892a597e504c1c68c2f4c98b533"
     },
     {
-      "path": "internal/cliapp/dlq.go",
-      "status": "A",
-      "sha256": "9ce0bf77cdc581267d17123fffd8ff760281337d7d44555402b4c63dac943c2e"
-    },
-    {
-      "path": "internal/cliapp/dlq_batch.go",
-      "status": "A",
-      "sha256": "33e58fa6ec565ad7cb201715aa0606f2128ee1fe606909ade51c94debed9f136"
-    },
-    {
-      "path": "internal/cliapp/dlq_test.go",
-      "status": "A",
-      "sha256": "cccf4648746a3bc074c270cb42a87f6b01ad546543357e2543157baf8f99b7a1"
-    },
-    {
       "path": "internal/cliapp/dpop_help_test.go",
       "status": "A",
       "sha256": "26523adad77f95a505a916c342583d959adb0639a3608e0c8cd632869b72f1e2"
-    },
-    {
-      "path": "internal/cliapp/enrollment.go",
-      "status": "A",
-      "sha256": "7bffa7b99832c556bf831c1a9e02fe05ac3bead51a4a4b3624b5e535d616cb61"
-    },
-    {
-      "path": "internal/cliapp/enrollment_preflight.go",
-      "status": "A",
-      "sha256": "18e750859841e3b49f8f361f3789576facde32ab3d05a668f759146ebe39295f"
-    },
-    {
-      "path": "internal/cliapp/enrollment_test.go",
-      "status": "A",
-      "sha256": "6b9a71106b6d1e96ccad3a86338db32ff402ccfc1e56f34566a14e54253a5c45"
     },
     {
       "path": "internal/cliapp/event_trigger_test.go",
@@ -816,7 +806,7 @@
     {
       "path": "internal/cliapp/events.go",
       "status": "A",
-      "sha256": "232d09e23dc1bc01cc88e43b2de29bd4eb7f00cb81b94859d5043bba1e30ab0a"
+      "sha256": "2a9cbc0c0937d233d3ef48278de539339f6793b31f80a6cfa9aec7685c06547c"
     },
     {
       "path": "internal/cliapp/events_filter_test.go",
@@ -836,7 +826,7 @@
     {
       "path": "internal/cliapp/events_limit.go",
       "status": "A",
-      "sha256": "c42926eb9e8facb44da7e8d717b64c34131f4083e65bbdf8adc7fce7b7415d71"
+      "sha256": "97e5046f24d93eb31a3062c1bee584b9ac4e0bdfb23e481c5574ec3063493797"
     },
     {
       "path": "internal/cliapp/events_provenance_test.go",
@@ -849,31 +839,6 @@
       "sha256": "3b0d5fed3bfbe87514fc98f7b0246db6107d7da39c2f82adea220c15d0678210"
     },
     {
-      "path": "internal/cliapp/import_ci_runners.go",
-      "status": "A",
-      "sha256": "9fec721656d3f2f0a2d8974c8e0c935eb662b12255f1fcbdf0265cb3ba0d7bcf"
-    },
-    {
-      "path": "internal/cliapp/import_ci_runners_test.go",
-      "status": "A",
-      "sha256": "62d806457a3fe9ff95d70121ee45837bc0e787a3ee9499ff6a1f47ddd9b1da35"
-    },
-    {
-      "path": "internal/cliapp/insight.go",
-      "status": "A",
-      "sha256": "10d6c351ae7b7e68bda67ab6bd067caacfaeef6a7e27b422cc8049c3fa2bcdc4"
-    },
-    {
-      "path": "internal/cliapp/insight_connector_test.go",
-      "status": "A",
-      "sha256": "4b89a0b76b9148f995c0c1740b2a8fca4a17cd00cca508c7468e84fafa466126"
-    },
-    {
-      "path": "internal/cliapp/insight_test.go",
-      "status": "A",
-      "sha256": "cf4f9693b5c7e3e2ba216f448d36c765abb0ae16d7c7fb6e4cfe3eb8e4030325"
-    },
-    {
       "path": "internal/cliapp/job_actions.go",
       "status": "A",
       "sha256": "648fce79d4c8aaa2894ac64a05bbff813be5c5708edd4f646ecf7eac86c7b972"
@@ -881,7 +846,7 @@
     {
       "path": "internal/cliapp/job_attempts.go",
       "status": "A",
-      "sha256": "8af8048ee2795b3528df858136068137c66485a940374e264e6303fc7ace8d58"
+      "sha256": "2dfc40d64d2ee085a44a52701d59d370d132d641fa891e63915fd162e7db03bf"
     },
     {
       "path": "internal/cliapp/job_attempts_test.go",
@@ -931,7 +896,7 @@
     {
       "path": "internal/cliapp/logs.go",
       "status": "A",
-      "sha256": "d1fa9258ffb0df5e23e5daef2b74d5d30f7c7ca6d41c6457430eb53c85abbe8d"
+      "sha256": "fd7aeccde9df1bbae16ea2f177740e794ea21551fed7f9e3e7610f2d0fc7eef0"
     },
     {
       "path": "internal/cliapp/logs_stream_test.go",
@@ -941,12 +906,12 @@
     {
       "path": "internal/cliapp/logs_test.go",
       "status": "A",
-      "sha256": "4ec83e22c2ce48230ff30adf5665b4834015b3d001351af392a2ca9cbc6c40e5"
+      "sha256": "aebb55283bfc7d9b48003b3772967574213953484e33278f174048571c4301e8"
     },
     {
       "path": "internal/cliapp/main.go",
       "status": "A",
-      "sha256": "25965c60fbac7fd15850cee56673f6881bca17a12b824da7ecaebb1b45f7f497"
+      "sha256": "dfd12dc47bad6c73ca392e79b318712ec4e59df00ba9388583b67348e08a672b"
     },
     {
       "path": "internal/cliapp/main_test.go",
@@ -969,14 +934,49 @@
       "sha256": "67d250d7e03b5b1c6520f997b93b937107393159e3db2dc37366478985a3d797"
     },
     {
-      "path": "internal/cliapp/migrate_config.go",
+      "path": "internal/cliapp/offline/helpers_test.go",
       "status": "A",
-      "sha256": "91e7b16256f92c89db92247ba46e5fcdc2a9b0cd355e9afb89087e17d59050ee"
+      "sha256": "5e72c02d5eb9a4ebef2ec65895bb0cd40d98e1a9212f78ce55132a36d8fc11b3"
     },
     {
-      "path": "internal/cliapp/migrate_config_test.go",
+      "path": "internal/cliapp/offline/import_ci_runners.go",
       "status": "A",
-      "sha256": "d39a87846f2ec7815a94f23889bb52948ccbadb7b554126af805c8a77a18ef70"
+      "sha256": "215d91ac020d7d8d34f85b18231916580b5493bbf3056a53039b81c6e0748b9e"
+    },
+    {
+      "path": "internal/cliapp/offline/import_ci_runners_test.go",
+      "status": "A",
+      "sha256": "4c511b449f7f2f5bd1861f270099c99716afa17fab0de7693e9ad9591564989b"
+    },
+    {
+      "path": "internal/cliapp/offline/insight.go",
+      "status": "A",
+      "sha256": "93b947783feee84a08f33fbaed8c8048c6605a2825c071ed95102b38f423222b"
+    },
+    {
+      "path": "internal/cliapp/offline/insight_connector_test.go",
+      "status": "A",
+      "sha256": "c7c959caff3fd1bdf2e1e2d4927422c68ae88b88c189f9772b1616d7aeeebb0a"
+    },
+    {
+      "path": "internal/cliapp/offline/insight_test.go",
+      "status": "A",
+      "sha256": "85b86d9a0c510d40f1df33996dcc2897e772190427415e38bf8e8a8196ce09e6"
+    },
+    {
+      "path": "internal/cliapp/offline/migrate_config.go",
+      "status": "A",
+      "sha256": "ad903e66a876a9f5dd0498c45a237dd7848ffbfe774e2f13b958b67957a51bab"
+    },
+    {
+      "path": "internal/cliapp/offline/migrate_config_test.go",
+      "status": "A",
+      "sha256": "d2ceb0eabd53536d1fbbb68eaa03d2b22a06c5d889d1acff36f54984ce1b189b"
+    },
+    {
+      "path": "internal/cliapp/offline/offline.go",
+      "status": "A",
+      "sha256": "11d835f9f9812a4ce67c9acf0ec7dd119574e7ebbf74fd6ea45f0e0c6f2bf09f"
     },
     {
       "path": "internal/cliapp/operability.go",
@@ -989,9 +989,69 @@
       "sha256": "09cc9f4ac1d9fff66195e3b8192fbabb75ec82d178a914b158d94c10937f00c7"
     },
     {
+      "path": "internal/cliapp/ops/approval.go",
+      "status": "A",
+      "sha256": "98e6cecf6924c1bf5b8712ebf2a7c9f144307bd52ae1ab9caa968b0c6fe27508"
+    },
+    {
+      "path": "internal/cliapp/ops/approval_test.go",
+      "status": "A",
+      "sha256": "ae676074a6a34a27f307cd119f49a9ddbf112e5c8448523421a661508a52b527"
+    },
+    {
+      "path": "internal/cliapp/ops/dlq.go",
+      "status": "A",
+      "sha256": "49f8a08258376ec75046a1f7647b3206740e0d711e664d2414e58c52df423fcb"
+    },
+    {
+      "path": "internal/cliapp/ops/dlq_batch.go",
+      "status": "A",
+      "sha256": "c763a9f3112daa3980435427d999d3463b3e3b04e861e4b576afa8ad22e4b2ea"
+    },
+    {
+      "path": "internal/cliapp/ops/dlq_test.go",
+      "status": "A",
+      "sha256": "2bf116531bcbd98d245f68146b057cd6fc89ede881ea78e69deeb3dcdb38c423"
+    },
+    {
+      "path": "internal/cliapp/ops/enrollment.go",
+      "status": "A",
+      "sha256": "0cacf1eb03948d18c7809aaeaa4542f0c97bc91c310dc3b77b05393d7d460809"
+    },
+    {
+      "path": "internal/cliapp/ops/enrollment_preflight.go",
+      "status": "A",
+      "sha256": "af728a9908175c1bbdb91b15dd0d2505da16aab3bc0164406e391d46ad1fa771"
+    },
+    {
+      "path": "internal/cliapp/ops/enrollment_test.go",
+      "status": "A",
+      "sha256": "e9f39d66c735bd5e6f96f0b9519245e9d5a406265938be908c06bcd369e8b9b0"
+    },
+    {
+      "path": "internal/cliapp/ops/helpers_test.go",
+      "status": "A",
+      "sha256": "0af3c43330a69473d5c02d19552d66d4d27215a2690577cb780192e780b2426f"
+    },
+    {
+      "path": "internal/cliapp/ops/ops.go",
+      "status": "A",
+      "sha256": "682ad958b63920c91af6a2f04121a36186398243ca3061cc973c013d68629016"
+    },
+    {
+      "path": "internal/cliapp/ops/toolchains.go",
+      "status": "A",
+      "sha256": "bc555d4571004b0f122b09c07ef778efd7de0c973057690593261c8c1e644cc4"
+    },
+    {
+      "path": "internal/cliapp/ops/toolchains_test.go",
+      "status": "A",
+      "sha256": "3a5931c6ca4d4fe98d5399b6056a1f765887b66fc706fc724be4dd2515c88822"
+    },
+    {
       "path": "internal/cliapp/overview.go",
       "status": "A",
-      "sha256": "1de8cda8bad438d6940523e9c8f3d43bbf7bb63c3b80c079c19b5b95694556b5"
+      "sha256": "25ae40e2e00b661b576944e48543818c5784f8ad4627c126a151540e4ddafd44"
     },
     {
       "path": "internal/cliapp/overview_events_test.go",
@@ -1011,7 +1071,7 @@
     {
       "path": "internal/cliapp/system.go",
       "status": "A",
-      "sha256": "7213560e5591c21932cd4c68dba524536a7799c72a8d9fe1a31746ad9d71f03a"
+      "sha256": "70ae74747a0de6a6e0ff1596a04a45ec218cceffb584ffe55a3e426f704dfb23"
     },
     {
       "path": "internal/cliapp/system_action_test.go",
@@ -1024,34 +1084,14 @@
       "sha256": "98e15df0a7c5e248eaeb5bc5291c4cc302ffc4c6c61e579d772fc46270b97765"
     },
     {
-      "path": "internal/cliapp/telemetry_endpoint.go",
-      "status": "A",
-      "sha256": "0e8830569c8044103483bc17706fb7d3cb941425574f1e8d7704e6163e6e3df5"
-    },
-    {
       "path": "internal/cliapp/telemetry_endpoint_test.go",
       "status": "A",
       "sha256": "0ddf478c6272f9506a3a3806f84b080e3a3a730dd8542b44457ed6f26e6c856a"
     },
     {
-      "path": "internal/cliapp/tokensource_test.go",
-      "status": "A",
-      "sha256": "c1e349f00c9ac170326b6b5fd9a9cc1ca92b8b6bdf62a0b333eb320c93eb1c99"
-    },
-    {
-      "path": "internal/cliapp/toolchains.go",
-      "status": "A",
-      "sha256": "27989676697b920c1e73906f77542a20743e32b43f5eeba59d4199c5b67c5f03"
-    },
-    {
-      "path": "internal/cliapp/toolchains_test.go",
-      "status": "A",
-      "sha256": "da5b7960d326e247e83716638eb36c9b5411cd91483dc1e8504b1390b35af499"
-    },
-    {
       "path": "internal/cliapp/webhook.go",
       "status": "A",
-      "sha256": "3b1182a52bf443bab86c156915a72d54171ee924d3c84ce104dc552dde80d0df"
+      "sha256": "a3e24203c78194273d4eb1e582dd847cdb4084ad032c6b2b473938ddfe72ad9a"
     },
     {
       "path": "internal/cliapp/webhook_test.go",
@@ -1411,7 +1451,7 @@
     {
       "path": "tests/architecture_test.go",
       "status": "M",
-      "sha256": "4eacc1a835a630673c28868a2383cdf699e5a70559fae67012ca4daf7b7ad5eb"
+      "sha256": "66c0f8a3c8f74755e250bee680334498778744d2e1d3929fa4680f115b43132d"
     },
     {
       "path": "tools/check-file-budgets/test-baseline.json",
@@ -1421,7 +1461,7 @@
     {
       "path": "tools/check-test-complexity/baseline.json",
       "status": "M",
-      "sha256": "9ec2a6592001f635f02c38460a6a6f371c108973a685d0b4746fa54e289f341b"
+      "sha256": "49db6f13f360111de19ce7020c5bbe89943b66a1f50335f69dbfa14f72e51957"
     }
   ],
   "proof_artifacts": [
