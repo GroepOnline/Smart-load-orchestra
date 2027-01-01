@@ -90,7 +90,25 @@ func writeEntryToTar(tw *tar.Writer, fullPath, relSlash string, info fs.FileInfo
 		var err error
 		linkTarget, err = os.Readlink(fullPath)
 		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return false, nil
+			}
 			return false, err
+		}
+	}
+	var f *os.File
+	if mode.IsRegular() {
+		var err error
+		f, err = os.Open(fullPath) //nolint:gosec // walking caller-specified cache directory
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return false, nil
+			}
+			return false, err
+		}
+		defer func() { _ = f.Close() }()
+		if stat, statErr := f.Stat(); statErr == nil {
+			info = stat
 		}
 	}
 	hdr, err := tar.FileInfoHeader(info, linkTarget)
@@ -101,14 +119,9 @@ func writeEntryToTar(tw *tar.Writer, fullPath, relSlash string, info fs.FileInfo
 	if err := tw.WriteHeader(hdr); err != nil {
 		return false, err
 	}
-	if !mode.IsRegular() {
+	if f == nil {
 		return true, nil
 	}
-	f, err := os.Open(fullPath) //nolint:gosec // walking caller-specified cache directory
-	if err != nil {
-		return false, err
-	}
-	defer func() { _ = f.Close() }()
 	if _, err := io.Copy(tw, f); err != nil {
 		return false, err
 	}
@@ -163,10 +176,13 @@ func unpackArchiveToDirWithLimit(r io.Reader, dstDir string, maxBytes int64) (in
 		if err != nil {
 			return count, err
 		}
-		if err := extractTarEntry(root, tr, hdr, realBase, relPath, &remaining); err != nil {
+		written, err := extractTarEntry(root, tr, hdr, realBase, relPath, &remaining)
+		if err != nil {
 			return count, err
 		}
-		count++
+		if written {
+			count++
+		}
 	}
 }
 
@@ -182,16 +198,25 @@ func safeTarRelPath(realBase, entryName string) (string, error) {
 	return cleaned, nil
 }
 
-func extractTarEntry(root *os.Root, tr *tar.Reader, hdr *tar.Header, realBase, relPath string, remaining *int64) error {
+func extractTarEntry(root *os.Root, tr *tar.Reader, hdr *tar.Header, realBase, relPath string, remaining *int64) (bool, error) {
 	switch hdr.Typeflag {
 	case tar.TypeDir:
-		return root.MkdirAll(relPath, 0o755)
+		if err := root.MkdirAll(relPath, 0o755); err != nil {
+			return false, err
+		}
+		return true, nil
 	case tar.TypeReg:
-		return extractTarFile(root, tr, hdr, relPath, remaining)
+		if err := extractTarFile(root, tr, hdr, relPath, remaining); err != nil {
+			return false, err
+		}
+		return true, nil
 	case tar.TypeSymlink:
-		return extractTarSymlink(root, hdr, realBase, relPath)
+		if err := extractTarSymlink(root, hdr, realBase, relPath); err != nil {
+			return false, err
+		}
+		return true, nil
 	default:
-		return nil
+		return false, nil
 	}
 }
 
@@ -230,6 +255,10 @@ func extractTarFile(root *os.Root, tr *tar.Reader, hdr *tar.Header, relPath stri
 	return nil
 }
 
+func isWithinBase(target, realBase, prefix string) bool {
+	return target == realBase || strings.HasPrefix(target, prefix)
+}
+
 func extractTarSymlink(root *os.Root, hdr *tar.Header, realBase, relPath string) error {
 	if hdr.Linkname == "" || filepath.IsAbs(hdr.Linkname) {
 		return fmt.Errorf("tar symlink has invalid target: %q", hdr.Linkname)
@@ -242,22 +271,22 @@ func extractTarSymlink(root *os.Root, hdr *tar.Header, realBase, relPath string)
 	}
 	prefix := realBase + string(os.PathSeparator)
 	parentAbs := filepath.Join(realBase, parentRel)
-	if parentAbs != realBase && !strings.HasPrefix(parentAbs, prefix) {
+	if !isWithinBase(parentAbs, realBase, prefix) {
 		return fmt.Errorf("tar symlink parent escapes destination: %q", relPath)
 	}
 	realParent, err := filepath.EvalSymlinks(parentAbs)
 	if err != nil {
 		return fmt.Errorf("resolve symlink parent: %w", err)
 	}
-	if realParent != realBase && !strings.HasPrefix(realParent, prefix) {
+	if !isWithinBase(realParent, realBase, prefix) {
 		return fmt.Errorf("tar symlink parent escapes destination: %q", relPath)
 	}
 	resolvedTarget := filepath.Join(realParent, filepath.FromSlash(hdr.Linkname))
-	if !strings.HasPrefix(resolvedTarget, prefix) {
+	if !isWithinBase(resolvedTarget, realBase, prefix) {
 		return fmt.Errorf("tar symlink escapes destination: %q -> %q", relPath, hdr.Linkname)
 	}
 	cleanLink, err := filepath.Rel(realParent, resolvedTarget)
-	if err != nil || filepath.IsAbs(cleanLink) || !strings.HasPrefix(filepath.Join(realParent, cleanLink), prefix) {
+	if err != nil || filepath.IsAbs(cleanLink) || !isWithinBase(filepath.Join(realParent, cleanLink), realBase, prefix) {
 		return fmt.Errorf("tar symlink escapes destination: %q -> %q", relPath, hdr.Linkname)
 	}
 	_ = root.Remove(relPath)

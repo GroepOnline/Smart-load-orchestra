@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -133,14 +134,15 @@ func runRestoreCache(args []string, stdout, stderr io.Writer) int {
 	if strings.TrimSpace(*fallbackKey) != "" {
 		keys = append(keys, joinObjectKey(*prefix, *fallbackKey))
 	}
-	if err := restoreFromCandidates(ctx, client, keys, *dir, stdout); err != nil {
+	if err := restoreFromCandidates(ctx, client, keys, *dir, stdout, stderr); err != nil {
 		return handleOutcome("restore-cache", err, *failOpen, stderr)
 	}
 	return 0
 }
 
-func restoreFromCandidates(ctx context.Context, client *r2Client, keys []string, dir string, stdout io.Writer) error {
-	for _, objectKey := range keys {
+func restoreFromCandidates(ctx context.Context, client *r2Client, keys []string, dir string, stdout, stderr io.Writer) error {
+	var lastErr error
+	for i, objectKey := range keys {
 		body, found, err := client.GetObject(ctx, objectKey)
 		if err != nil {
 			return err
@@ -151,13 +153,38 @@ func restoreFromCandidates(ctx context.Context, client *r2Client, keys []string,
 		count, unpackErr := unpackArchiveToDir(body, dir)
 		closeErr := body.Close()
 		if err := errors.Join(unpackErr, closeErr); err != nil {
-			return err
+			_ = cleanDirContents(dir)
+			lastErr = fmt.Errorf("unpack %s: %w", objectKey, err)
+			if i+1 < len(keys) {
+				_, _ = fmt.Fprintf(stderr, "r2-ci-cache: failed to unpack %s (%v); trying next candidate\n", objectKey, err)
+			}
+			continue
 		}
 		_, _ = fmt.Fprintf(stdout, "r2-ci-cache: restored %s (%d entries) into %s\n", objectKey, count, dir)
 		return nil
 	}
+	if lastErr != nil {
+		return lastErr
+	}
 	_, _ = fmt.Fprintf(stdout, "r2-ci-cache: cache miss for %s\n", keys[0])
 	return nil
+}
+
+func cleanDirContents(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	var errs []error
+	for _, entry := range entries {
+		if err := os.RemoveAll(filepath.Join(dir, entry.Name())); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func runSaveCache(args []string, stdout, stderr io.Writer) int {
@@ -165,6 +192,7 @@ func runSaveCache(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	prefix := fs.String("prefix", "", "Object key prefix inside the R2 bucket")
 	key := fs.String("key", "", "Cache object key")
+	alsoKey := fs.String("also-key", "", "Optional additional cache object key (e.g. latest fallback alias) to upload the same archive to")
 	dir := fs.String("dir", "", "Source directory to pack")
 	skipIfExists := fs.Bool("skip-if-exists", false, "Skip packing and upload if object already exists")
 	maxBytes := fs.Int64("max-bytes", defaultMaxArchiveBytes, "Maximum compressed archive size in bytes")
@@ -192,13 +220,17 @@ func runSaveCache(args []string, stdout, stderr io.Writer) int {
 	defer cancel()
 
 	objectKey := joinObjectKey(*prefix, *key)
-	if err := saveDirectoryToR2(ctx, client, objectKey, *dir, *skipIfExists, *maxBytes, stdout); err != nil {
+	aliasKey := ""
+	if strings.TrimSpace(*alsoKey) != "" {
+		aliasKey = joinObjectKey(*prefix, *alsoKey)
+	}
+	if err := saveDirectoryToR2(ctx, client, objectKey, aliasKey, *dir, *skipIfExists, *maxBytes, stdout); err != nil {
 		return handleOutcome("save-cache", err, *failOpen, stderr)
 	}
 	return 0
 }
 
-func saveDirectoryToR2(ctx context.Context, client *r2Client, objectKey, dir string, skipIfExists bool, maxBytes int64, stdout io.Writer) error {
+func saveDirectoryToR2(ctx context.Context, client *r2Client, objectKey, aliasKey, dir string, skipIfExists bool, maxBytes int64, stdout io.Writer) error {
 	if skipIfExists {
 		exists, err := client.HeadObject(ctx, objectKey)
 		if err != nil {
@@ -240,10 +272,20 @@ func saveDirectoryToR2(ctx context.Context, client *r2Client, objectKey, dir str
 	if maxBytes > 0 && size > maxBytes {
 		return fmt.Errorf("archive %s size %d exceeds max-bytes %d", objectKey, size, maxBytes)
 	}
-	if err := uploadFileToR2(ctx, client, objectKey, tmpPath, size, "application/gzip"); err != nil {
+	if err := uploadArchiveKeys(ctx, client, objectKey, aliasKey, tmpPath, size); err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintf(stdout, "r2-ci-cache: saved %s (%d entries, %d bytes)\n", objectKey, count, size)
+	return nil
+}
+
+func uploadArchiveKeys(ctx context.Context, client *r2Client, objectKey, aliasKey, tmpPath string, size int64) error {
+	if err := uploadFileToR2(ctx, client, objectKey, tmpPath, size, "application/gzip"); err != nil {
+		return err
+	}
+	if aliasKey != "" && aliasKey != objectKey {
+		return uploadFileToR2(ctx, client, aliasKey, tmpPath, size, "application/gzip")
+	}
 	return nil
 }
 

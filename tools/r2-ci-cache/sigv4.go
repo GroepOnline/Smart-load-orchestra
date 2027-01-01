@@ -174,7 +174,7 @@ func (c *r2Client) newSignedRequest(ctx context.Context, method, key string, bod
 	amzDate := now.Format(sigV4TimeFormat)
 	dateStamp := now.Format(sigV4DateFormat)
 
-	req.Host = c.host
+	req.Host = c.canonicalHost
 	req.Header.Set("User-Agent", r2UserAgent)
 	req.Header.Set("x-amz-content-sha256", sigV4UnsignedPayload)
 	req.Header.Set("x-amz-date", amzDate)

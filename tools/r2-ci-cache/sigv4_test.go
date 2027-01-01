@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -48,13 +49,16 @@ func TestNewR2ClientValidation(t *testing.T) {
 func TestR2ClientSigV4AndCRUD(t *testing.T) {
 	t.Parallel()
 
+	var mu sync.Mutex
 	store := map[string][]byte{}
 	var seenHeaders []http.Header
 	var seenPaths []string
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
 		seenHeaders = append(seenHeaders, r.Header.Clone())
 		seenPaths = append(seenPaths, r.URL.Path)
+		mu.Unlock()
 
 		auth := r.Header.Get("Authorization")
 		if !strings.HasPrefix(auth, "AWS4-HMAC-SHA256 Credential=test-ak/20261231/auto/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=") {
@@ -75,16 +79,23 @@ func TestR2ClientSigV4AndCRUD(t *testing.T) {
 				w.WriteHeader(http.StatusInternalServerError)
 				return
 			}
+			mu.Lock()
 			store[r.URL.Path] = data
+			mu.Unlock()
 			w.WriteHeader(http.StatusOK)
 		case http.MethodHead:
-			if _, ok := store[r.URL.Path]; !ok {
+			mu.Lock()
+			_, ok := store[r.URL.Path]
+			mu.Unlock()
+			if !ok {
 				w.WriteHeader(http.StatusNotFound)
 				return
 			}
 			w.WriteHeader(http.StatusOK)
 		case http.MethodGet:
+			mu.Lock()
 			data, ok := store[r.URL.Path]
+			mu.Unlock()
 			if !ok {
 				w.WriteHeader(http.StatusNotFound)
 				return
@@ -143,11 +154,49 @@ func TestR2ClientSigV4AndCRUD(t *testing.T) {
 		t.Fatalf("GetObject body=%q err=%v, want %q", got, err, payload)
 	}
 
-	if len(seenPaths) != 5 || seenPaths[0] != "/chefgroep-ci-cache/"+key {
-		t.Fatalf("unexpected paths: %v", seenPaths)
+	mu.Lock()
+	pathsCopy := append([]string(nil), seenPaths...)
+	headersCopy := append([]http.Header(nil), seenHeaders...)
+	mu.Unlock()
+
+	if len(pathsCopy) != 5 || pathsCopy[0] != "/chefgroep-ci-cache/"+key {
+		t.Fatalf("unexpected paths: %v", pathsCopy)
 	}
-	if seenHeaders[2].Get("Content-Type") != "application/gzip" {
-		t.Fatalf("PUT Content-Type=%q, want application/gzip", seenHeaders[2].Get("Content-Type"))
+	if headersCopy[2].Get("Content-Type") != "application/gzip" {
+		t.Fatalf("PUT Content-Type=%q, want application/gzip", headersCopy[2].Get("Content-Type"))
+	}
+}
+
+func TestSignedRequestUsesCanonicalHostForDefaultPorts(t *testing.T) {
+	t.Parallel()
+
+	fixedNow := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	cases := []struct {
+		endpoint string
+		wantHost string
+	}{
+		{endpoint: "https://acct.r2.cloudflarestorage.com:443", wantHost: "acct.r2.cloudflarestorage.com"},
+		{endpoint: "http://acct.r2.cloudflarestorage.com:80", wantHost: "acct.r2.cloudflarestorage.com"},
+		{endpoint: "https://acct.r2.cloudflarestorage.com:8443", wantHost: "acct.r2.cloudflarestorage.com:8443"},
+	}
+	for _, tc := range cases {
+		client, err := newR2Client(r2Config{
+			Endpoint:        tc.endpoint,
+			Bucket:          "chefgroep-ci-cache",
+			AccessKeyID:     "test-ak",
+			SecretAccessKey: "test-sk",
+			Now:             func() time.Time { return fixedNow },
+		})
+		if err != nil {
+			t.Fatalf("newR2Client(%s): %v", tc.endpoint, err)
+		}
+		req, err := client.newSignedRequest(context.Background(), http.MethodGet, "k.tar.gz", nil, 0, "")
+		if err != nil {
+			t.Fatalf("newSignedRequest(%s): %v", tc.endpoint, err)
+		}
+		if req.Host != tc.wantHost {
+			t.Errorf("endpoint %s: req.Host=%q, want %q", tc.endpoint, req.Host, tc.wantHost)
+		}
 	}
 }
 

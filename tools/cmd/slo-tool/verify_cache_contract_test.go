@@ -10,12 +10,12 @@ func TestVerifyWorkflowHostedGoCachingContract(t *testing.T) {
 	jobs := workflowJobs(t, loadWorkflowMap(t, ".github/workflows/verify.yml"))
 
 	const (
-		hostedCacheExpr = "${{ runner.environment != 'self-hosted' && (secrets.R2_CI_CACHE_ACCESS_KEY_ID == '' || secrets.R2_CI_CACHE_SECRET_ACCESS_KEY == '' || secrets.R2_CI_CACHE_ENDPOINT == '' || secrets.R2_CI_CACHE_BUCKET == '') }}"
-		verifyCacheExpr = "${{ secrets.R2_CI_CACHE_ACCESS_KEY_ID == '' || secrets.R2_CI_CACHE_SECRET_ACCESS_KEY == '' || secrets.R2_CI_CACHE_ENDPOINT == '' || secrets.R2_CI_CACHE_BUCKET == '' }}"
+		hostedCacheExpr = "${{ runner.environment != 'self-hosted' && ((github.event_name != 'merge_group' && github.ref != 'refs/heads/main') || secrets.R2_CI_CACHE_ACCESS_KEY_ID == '' || secrets.R2_CI_CACHE_SECRET_ACCESS_KEY == '' || secrets.R2_CI_CACHE_ENDPOINT == '' || secrets.R2_CI_CACHE_BUCKET == '') }}"
+		verifyCacheExpr = "${{ github.ref != 'refs/heads/main' || secrets.R2_CI_CACHE_ACCESS_KEY_ID == '' || secrets.R2_CI_CACHE_SECRET_ACCESS_KEY == '' || secrets.R2_CI_CACHE_ENDPOINT == '' || secrets.R2_CI_CACHE_BUCKET == '' }}"
 		selfHostedOnly  = "runner.environment == 'self-hosted'"
 		selfHostedClean = "always() && runner.environment == 'self-hosted'"
-		hostedOnly      = "runner.environment != 'self-hosted'"
-		hostedSuccess   = "success() && runner.environment != 'self-hosted'"
+		hostedTrusted   = "runner.environment != 'self-hosted' && (github.event_name == 'merge_group' || github.ref == 'refs/heads/main')"
+		hostedSave      = "success() && runner.environment != 'self-hosted' && (github.event_name == 'merge_group' || github.ref == 'refs/heads/main')"
 	)
 
 	for _, key := range []string{"native-amd64", "native-arm64", "verify-cluster", "verify-cluster-arm64"} {
@@ -31,8 +31,8 @@ func TestVerifyWorkflowHostedGoCachingContract(t *testing.T) {
 		}
 
 		restoreR2 := findStep(t, steps, "Restore Go caches from R2")
-		if got := restoreR2["if"]; got != hostedOnly {
-			t.Errorf("%s r2-restore-cache if=%#v, want %q", key, got, hostedOnly)
+		if got := restoreR2["if"]; got != hostedTrusted {
+			t.Errorf("%s r2-restore-cache if=%#v, want %q", key, got, hostedTrusted)
 		}
 		if got, _ := restoreR2["continue-on-error"].(bool); !got {
 			t.Errorf("%s r2-restore-cache continue-on-error=%#v, want true", key, restoreR2["continue-on-error"])
@@ -42,11 +42,14 @@ func TestVerifyWorkflowHostedGoCachingContract(t *testing.T) {
 		}
 
 		saveR2 := findStep(t, steps, "Save Go caches to R2")
-		if got := saveR2["if"]; got != hostedSuccess {
-			t.Errorf("%s r2-save-cache if=%#v, want %q", key, got, hostedSuccess)
+		if got := saveR2["if"]; got != hostedSave {
+			t.Errorf("%s r2-save-cache if=%#v, want %q", key, got, hostedSave)
 		}
 		if got, _ := saveR2["continue-on-error"].(bool); !got {
 			t.Errorf("%s r2-save-cache continue-on-error=%#v, want true", key, saveR2["continue-on-error"])
+		}
+		if runText, _ := saveR2["run"].(string); !strings.Contains(runText, `--also-key "build-${go_ver}-latest-${CACHE_LANE}.tar.gz"`) {
+			t.Errorf("%s r2-save-cache missing build latest fallback key write", key)
 		}
 
 		scopeCache := findStep(t, steps, "Scope Go caches to shared host cache")

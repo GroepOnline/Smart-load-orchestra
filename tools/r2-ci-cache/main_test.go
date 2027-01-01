@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -247,23 +248,50 @@ func TestUnpackRejectsTarSlipAndUnsafeSymlink(t *testing.T) {
 		return bytes.NewReader(buf.Bytes())
 	}
 
+	slipParent := t.TempDir()
+	slipDst := filepath.Join(slipParent, "extract")
 	slipArchive := makeTarGz(&tar.Header{
 		Name:     "../escape.txt",
 		Typeflag: tar.TypeReg,
 		Mode:     0o644,
 		Size:     4,
 	}, []byte("evil"))
-	if _, err := unpackArchiveToDir(slipArchive, t.TempDir()); err == nil {
-		t.Fatal("expected tar-slip path traversal to fail")
+	if _, err := unpackArchiveToDir(slipArchive, slipDst); err == nil || !strings.Contains(err.Error(), "escapes destination") {
+		t.Fatalf("expected tar-slip path traversal error, got: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(slipParent, "escape.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("tar-slip wrote escaped file: stat err=%v", err)
 	}
 
+	linkParent := t.TempDir()
+	linkDst := filepath.Join(linkParent, "extract")
 	badLinkArchive := makeTarGz(&tar.Header{
 		Name:     "sub/link",
 		Typeflag: tar.TypeSymlink,
 		Linkname: "../../outside",
 	}, nil)
-	if _, err := unpackArchiveToDir(badLinkArchive, t.TempDir()); err == nil {
-		t.Fatal("expected escaping symlink to fail")
+	if _, err := unpackArchiveToDir(badLinkArchive, linkDst); err == nil || !strings.Contains(err.Error(), "escapes destination") {
+		t.Fatalf("expected escaping symlink error, got: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(linkDst, "sub", "link")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("escaping symlink was created on disk: lstat err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(linkParent, "outside")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("escaping symlink target exists outside destination: stat err=%v", err)
+	}
+
+	// Valid symlink pointing to extraction root (".") must succeed.
+	rootLinkDst := t.TempDir()
+	rootLinkArchive := makeTarGz(&tar.Header{
+		Name:     "self",
+		Typeflag: tar.TypeSymlink,
+		Linkname: ".",
+	}, nil)
+	if n, err := unpackArchiveToDir(rootLinkArchive, rootLinkDst); err != nil || n != 1 {
+		t.Fatalf("expected root symlink '.' to unpack cleanly, got n=%d err=%v", n, err)
+	}
+	if gotTarget, err := os.Readlink(filepath.Join(rootLinkDst, "self")); err != nil || gotTarget != "." {
+		t.Fatalf("root symlink target=%q err=%v, want '.'", gotTarget, err)
 	}
 
 	// Chained symlink escape: a/b -> .. (resolves to dstDir), then a/b/evildir -> ..
@@ -340,5 +368,135 @@ func TestSaveCacheEmptyMissingAndMaxBytes(t *testing.T) {
 	rc = run([]string{"save-cache", "--key", "k.tar.gz", "--dir", nonEmpty, "--max-bytes", "10", "--fail-open=false"}, &out, &errBuf)
 	if rc != 1 || !strings.Contains(errBuf.String(), "exceeds max-bytes") {
 		t.Fatalf("max-bytes rc=%d err=%q", rc, errBuf.String())
+	}
+}
+
+func TestArchiveSkipsDisappearedFilesAndCountsOnlyExtractedEntries(t *testing.T) {
+	t.Parallel()
+
+	tmpDir := t.TempDir()
+	regPath := filepath.Join(tmpDir, "vanishing.txt")
+	if err := os.WriteFile(regPath, []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	regInfo, err := os.Lstat(regPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(regPath); err != nil {
+		t.Fatal(err)
+	}
+
+	linkPath := filepath.Join(tmpDir, "vanishing.link")
+	if err := os.Symlink("target", linkPath); err != nil {
+		t.Fatal(err)
+	}
+	linkInfo, err := os.Lstat(linkPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(linkPath); err != nil {
+		t.Fatal(err)
+	}
+
+	var tarBuf bytes.Buffer
+	tw := tar.NewWriter(&tarBuf)
+	if written, err := writeEntryToTar(tw, regPath, "vanishing.txt", regInfo); err != nil || written {
+		t.Fatalf("writeEntryToTar missing regular file: written=%v err=%v", written, err)
+	}
+	if written, err := writeEntryToTar(tw, linkPath, "vanishing.link", linkInfo); err != nil || written {
+		t.Fatalf("writeEntryToTar missing symlink: written=%v err=%v", written, err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatalf("tar writer close after skipped entries: %v", err)
+	}
+
+	// Unsupported tar entry types (e.g. FIFO) must not increment extracted count.
+	var gzBuf bytes.Buffer
+	gz := gzip.NewWriter(&gzBuf)
+	tw2 := tar.NewWriter(gz)
+	if err := tw2.WriteHeader(&tar.Header{Name: "ignored.fifo", Typeflag: tar.TypeFifo, Mode: 0o644}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw2.WriteHeader(&tar.Header{Name: "kept.txt", Typeflag: tar.TypeReg, Mode: 0o644, Size: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw2.Write([]byte("ok")); err != nil {
+		t.Fatal(err)
+	}
+	_ = tw2.Close()
+	_ = gz.Close()
+
+	n, err := unpackArchiveToDir(bytes.NewReader(gzBuf.Bytes()), t.TempDir())
+	if err != nil || n != 1 {
+		t.Fatalf("unpackArchiveToDir count=%d err=%v, want count=1 nil", n, err)
+	}
+}
+
+func TestRestoreCleansPartialExtractionAndFallsBackOnCorruptPrimary(t *testing.T) {
+	srv, mu, objects, _ := newMockR2Server(t)
+	setR2Env(t, srv.URL, "chefgroep-ci-cache", "ak-test", "sk-secret")
+
+	// Save a valid fallback archive via --also-key to verify alias writing too.
+	srcDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(srcDir, "good.txt"), []byte("healthy-cache"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errBuf bytes.Buffer
+	rc := run([]string{
+		"save-cache",
+		"--prefix", "smart-load-orchestra/amd64/go-cache",
+		"--key", "build-go1.27.5-old-native.tar.gz",
+		"--also-key", "build-go1.27.5-latest-native.tar.gz",
+		"--dir", srcDir,
+		"--fail-open=false",
+	}, &out, &errBuf)
+	if rc != 0 {
+		t.Fatalf("save-cache --also-key failed: rc=%d out=%q err=%q", rc, out.String(), errBuf.String())
+	}
+
+	// Plant a corrupt primary archive that writes partial.txt before failing on an escaping entry.
+	var badBuf bytes.Buffer
+	gz := gzip.NewWriter(&badBuf)
+	tw := tar.NewWriter(gz)
+	if err := tw.WriteHeader(&tar.Header{Name: "partial.txt", Typeflag: tar.TypeReg, Mode: 0o644, Size: 7}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write([]byte("partial")); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.WriteHeader(&tar.Header{Name: "../escape.txt", Typeflag: tar.TypeReg, Mode: 0o644, Size: 4}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write([]byte("evil")); err != nil {
+		t.Fatal(err)
+	}
+	_ = tw.Close()
+	_ = gz.Close()
+
+	mu.Lock()
+	objects["/chefgroep-ci-cache/smart-load-orchestra/amd64/go-cache/build-go1.27.5-corrupt-native.tar.gz"] = badBuf.Bytes()
+	mu.Unlock()
+
+	dstDir := t.TempDir()
+	out.Reset()
+	errBuf.Reset()
+	rc = run([]string{
+		"restore-cache",
+		"--prefix", "smart-load-orchestra/amd64/go-cache",
+		"--key", "build-go1.27.5-corrupt-native.tar.gz",
+		"--fallback-key", "build-go1.27.5-latest-native.tar.gz",
+		"--dir", dstDir,
+		"--fail-open=false",
+	}, &out, &errBuf)
+	if rc != 0 {
+		t.Fatalf("restore-cache fallback failed: rc=%d out=%q err=%q", rc, out.String(), errBuf.String())
+	}
+	if _, err := os.Stat(filepath.Join(dstDir, "partial.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected partial.txt to be cleaned up before fallback, stat err=%v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(dstDir, "good.txt"))
+	if err != nil || string(got) != "healthy-cache" {
+		t.Fatalf("fallback good.txt=%q err=%v", got, err)
 	}
 }
