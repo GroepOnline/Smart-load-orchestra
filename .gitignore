@@ -19,6 +19,14 @@ __pycache__/
 *.pyc
 .DS_Store
 
+# Local databases, logs, and transient runtime artifacts
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.log
+
 # Local release/test binaries
 /chef-server
 /chef-bridge
