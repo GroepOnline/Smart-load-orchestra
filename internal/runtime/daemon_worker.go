@@ -5,22 +5,23 @@ import (
 	"encoding/json"
 	"fmt"
 	"sync"
-	"time"
-
-	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
-func (d *Daemon) tryRegisterInFlight(attemptID string) (<-chan struct{}, bool) {
+func (d *Daemon) tryRegisterInFlight(attemptID string) (inFlightSignals, bool) {
 	d.inFlightMu.Lock()
 	defer d.inFlightMu.Unlock()
 	if _, exists := d.inFlight[attemptID]; exists {
-		return nil, false
+		return inFlightSignals{}, false
 	}
 	entry := &inFlightAttempt{
-		cancelCh: make(chan struct{}),
+		cancelSig: newOnceSignal(),
+		evictSig:  newOnceSignal(),
+	}
+	if d.evicted {
+		entry.evict()
 	}
 	d.inFlight[attemptID] = entry
-	return entry.cancelCh, true
+	return inFlightSignals{cancelCh: entry.cancelSig.ch, evictCh: entry.evictSig.ch}, true
 }
 
 func (d *Daemon) signalInFlightCancel(attemptID string) bool {
@@ -32,55 +33,6 @@ func (d *Daemon) signalInFlightCancel(attemptID string) bool {
 	}
 	entry.cancel()
 	return true
-}
-
-func (f *daemonInFlight) cancelAll() {
-	f.inFlightMu.Lock()
-	entries := make([]*inFlightAttempt, 0, len(f.inFlight))
-	for _, entry := range f.inFlight {
-		if entry != nil {
-			entries = append(entries, entry)
-		}
-	}
-	f.inFlightMu.Unlock()
-	for _, entry := range entries {
-		entry.cancel()
-	}
-}
-
-func enforceDrainDeadline(attemptCtx context.Context, clock domain.Clock, inFlight *daemonInFlight, frame NodeFrame) func() {
-	if frame.Type != "drain" {
-		return func() {}
-	}
-	if frame.Force {
-		inFlight.cancelAll()
-		return func() {}
-	}
-	if frame.DrainDeadlineAt == nil {
-		return func() {}
-	}
-	remaining := frame.DrainDeadlineAt.Sub(clock.Now())
-	if remaining <= 0 {
-		inFlight.cancelAll()
-		return func() {}
-	}
-	stop := make(chan struct{})
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		timer := time.NewTimer(remaining)
-		defer timer.Stop()
-		select {
-		case <-stop:
-		case <-attemptCtx.Done():
-		case <-timer.C:
-			inFlight.cancelAll()
-		}
-	}()
-	return func() {
-		close(stop)
-		<-done
-	}
 }
 
 func (d *Daemon) releaseSlot(sem chan struct{}, attemptID string) {
@@ -109,12 +61,12 @@ func (d *Daemon) fatalError() error {
 	return d.fatalErr
 }
 
-func (d *Daemon) runWorkerSlot(attemptCtx context.Context, cancelWait context.CancelFunc, sem chan struct{}, wg *sync.WaitGroup, attemptID string, cancelCh <-chan struct{}) {
+func (d *Daemon) runWorkerSlot(attemptCtx context.Context, cancelWait context.CancelFunc, sem chan struct{}, wg *sync.WaitGroup, attemptID string, sigs inFlightSignals) {
 	defer func() {
 		d.releaseSlot(sem, attemptID)
 		wg.Done()
 	}()
-	if err := d.executeAttempt(attemptCtx, attemptID, cancelCh); err != nil {
+	if err := d.executeAttempt(attemptCtx, attemptID, sigs); err != nil {
 		d.recordFatalErr(err)
 		if cancelWait != nil {
 			cancelWait()
@@ -122,7 +74,7 @@ func (d *Daemon) runWorkerSlot(attemptCtx context.Context, cancelWait context.Ca
 	}
 }
 
-func (d *Daemon) buildAttemptRunner(cancelCh <-chan struct{}) (*AttemptRunner, error) {
+func (d *Daemon) buildAttemptRunner(sigs inFlightSignals) (*AttemptRunner, error) {
 	fence, err := NewSelfFence(d.cfg.Runner.Policy, d.cfg.Clock, d.onFence)
 	if err != nil {
 		return nil, fmt.Errorf("runtime: self fence: %w", err)
@@ -134,7 +86,8 @@ func (d *Daemon) buildAttemptRunner(cancelCh <-chan struct{}) (*AttemptRunner, e
 	attemptCfg := d.cfg.Runner
 	attemptCfg.AvailableSlots = 0
 	attemptCfg.DisableHeartbeats = true
-	attemptCfg.ExternalCancel = cancelCh
+	attemptCfg.ExternalCancel = sigs.cancelCh
+	attemptCfg.ExternalEvict = sigs.evictCh
 	if attemptCfg.Clock == nil {
 		attemptCfg.Clock = d.cfg.Clock
 	}
@@ -151,8 +104,8 @@ func (d *Daemon) buildAttemptRunner(cancelCh <-chan struct{}) (*AttemptRunner, e
 	return NewAttemptRunner(d.node, attemptCfg, fence, logbuf)
 }
 
-func (d *Daemon) executeAttempt(attemptCtx context.Context, attemptID string, cancelCh <-chan struct{}) error {
-	runner, err := d.buildAttemptRunner(cancelCh)
+func (d *Daemon) executeAttempt(attemptCtx context.Context, attemptID string, sigs inFlightSignals) error {
+	runner, err := d.buildAttemptRunner(sigs)
 	if err != nil {
 		return err
 	}
