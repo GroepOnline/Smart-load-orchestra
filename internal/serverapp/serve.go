@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/mobileui"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/valkeyboot"
 	"log/slog"
@@ -17,30 +18,25 @@ import (
 )
 
 type httpTimeouts struct {
-	readHeader time.Duration
-	read       time.Duration
-	write      time.Duration
-	idle       time.Duration
+	readHeader, read, write, idle time.Duration
 }
 
 type serverConfig struct {
-	planes       []string
-	level        slog.Level
-	buckets      []float64
-	timeouts     httpTimeouts
-	shutdown     time.Duration
-	otlp         string
-	otlpTimeout  time.Duration
-	sentry       observability.ErrorTrackingConfig
-	sentryFlush  time.Duration
-	obsRuntime   *observability.Runtime
-	contract     offlineContract
-	snapshotPush snapshotPushConfig
-	valkeyCheck  observability.Check
-	handlers     planeHandlers
-	profiler     *observability.Profiler
-	pprofLn      net.Listener
-	metricsLn    net.Listener
+	planes                             []string
+	level                              slog.Level
+	buckets                            []float64
+	timeouts                           httpTimeouts
+	shutdown, otlpTimeout, sentryFlush time.Duration
+	otlp                               string
+	sentry                             observability.ErrorTrackingConfig
+	obsRuntime                         *observability.Runtime
+	contract                           offlineContract
+	snapshotPush                       snapshotPushConfig
+	valkeyCheck                        observability.Check
+	handlers                           planeHandlers
+	profiler                           *observability.Profiler
+	pprofLn, metricsLn                 net.Listener
+	mobileUI                           bool
 }
 
 func resolveServeRuntime(cfg serverConfig) (*observability.Runtime, bool, error) {
@@ -92,6 +88,7 @@ func serve(ctx context.Context, ln net.Listener, cfg serverConfig) error {
 	mux.Handle("GET /{$}", observability.NewRootStatusHandler(observability.RootStatusConfig{Health: health, Planes: cfg.planes, Version: version}))
 	mux.HandleFunc("GET /healthz", health.Live)
 	mux.HandleFunc("GET /readyz", health.Ready)
+	mobileui.Mount(mux, cfg.mobileUI)
 	mountLifecycleWebhook(mux, cfg.handlers)
 	if err := mountPlanes(mux, cfg.planes, cfg.handlers); err != nil {
 		return err

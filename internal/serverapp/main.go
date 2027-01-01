@@ -14,6 +14,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/mcpadapter"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/mobileui"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/valkeyboot"
 )
@@ -38,6 +39,7 @@ func run(ctx context.Context, args []string) (runErr error) {
 	controlConfigFlag := flags.String("control-config", "", "control plane config file (env CHEF_CONTROL_CONFIG)")
 	schemaDirFlag := flags.String("schema-dir", "", "domain schema directory (env CHEF_SCHEMA_DIR)")
 	level := flags.String("log-level", "", "log level: debug, info, warn or error (env CHEF_LOG_LEVEL)")
+	mobileUIFlag := flags.Bool("mobile-ui", false, "enable embedded mobile PWA at /app (env CHEF_MOBILE_UI_ENABLED)")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -85,10 +87,11 @@ func run(ctx context.Context, args []string) (runErr error) {
 	if err != nil {
 		return err
 	}
-	bootstrapDir := envOr(*configDirFlag, "CHEF_BOOTSTRAP_CONFIG_DIR")
-	if bootstrapDir == "" {
-		bootstrapDir = "configs/bootstrap"
+	mobileUI, err := mobileui.Enabled(*mobileUIFlag)
+	if err != nil {
+		return err
 	}
+	bootstrapDir := defaultedBootstrapConfigDir(*configDirFlag)
 	handlers, err := buildPlaneHandlersWithBootstrap(ctx, planeList, controlConfigPath, envOr(*schemaDirFlag, "CHEF_SCHEMA_DIR"), valkeyClient.DurabilityPin(), logger, controlPlaneBootstrapOptions{write: bootstrapWrite, dir: bootstrapDir, contract: contract}, contract)
 	if err != nil {
 		return err
@@ -122,7 +125,15 @@ func run(ctx context.Context, args []string) (runErr error) {
 		profiler:     listeners.profiler,
 		pprofLn:      listeners.pprof,
 		metricsLn:    listeners.metrics,
+		mobileUI:     mobileUI,
 	})
+}
+
+func defaultedBootstrapConfigDir(flagValue string) string {
+	if dir := envOr(flagValue, "CHEF_BOOTSTRAP_CONFIG_DIR"); dir != "" {
+		return dir
+	}
+	return "configs/bootstrap"
 }
 
 func bootstrapWriteEnabled(flagValue bool) (bool, error) {
@@ -275,11 +286,7 @@ func parsePlaneList(flags *flag.FlagSet, raw string) ([]string, error) {
 }
 
 func servingDependencies(configDirFlag string) (offlineContract, observability.Check, valkeyboot.Connection, error) {
-	configDir := envOr(configDirFlag, "CHEF_BOOTSTRAP_CONFIG_DIR")
-	if configDir == "" {
-		configDir = "configs/bootstrap"
-	}
-	contract, err := loadOfflineContract(configDir)
+	contract, err := loadOfflineContract(defaultedBootstrapConfigDir(configDirFlag))
 	if err != nil {
 		return offlineContract{}, observability.Check{}, nil, err
 	}
