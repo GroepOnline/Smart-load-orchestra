@@ -91,6 +91,9 @@ func (s *attemptLifecycleService) reconcileLifecycleAttempt(ctx context.Context,
 	if err != nil || !projected {
 		return err
 	}
+	if att.State == domain.AttemptReconciling && att.drainReaped {
+		return s.svc.requeueDrainReapedJob(ctx, att)
+	}
 	return s.svc.reconcileCanonicalJobLifecycle(ctx, att)
 }
 

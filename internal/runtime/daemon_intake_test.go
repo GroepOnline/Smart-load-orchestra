@@ -42,8 +42,8 @@ func TestOfferIntakeQueueDeduplicatesEvictsAndCancels(t *testing.T) {
 
 	var popped []string
 	for {
-		id, _, ok := q.popAndRegister(func(string) (<-chan struct{}, bool) {
-			return make(chan struct{}), true
+		id, _, ok := q.popAndRegister(func(string) (inFlightSignals, bool) {
+			return inFlightSignals{cancelCh: make(chan struct{}), evictCh: make(chan struct{})}, true
 		})
 		if !ok {
 			break
@@ -95,11 +95,11 @@ func TestDaemonEnqueueOfferFrameAtomicWithPopAndRegister(t *testing.T) {
 	release := make(chan struct{})
 	popDone := make(chan string, 1)
 	go func() {
-		id, _, ok := q.popAndRegister(func(attemptID string) (<-chan struct{}, bool) {
-			ch, ok := d.tryRegisterInFlight(attemptID)
+		id, _, ok := q.popAndRegister(func(attemptID string) (inFlightSignals, bool) {
+			sigs, ok := d.tryRegisterInFlight(attemptID)
 			close(registered)
 			<-release
-			return ch, ok
+			return sigs, ok
 		})
 		if !ok {
 			popDone <- ""

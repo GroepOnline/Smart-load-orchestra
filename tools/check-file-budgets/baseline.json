@@ -20,35 +20,35 @@
     },
     "internal/control": {
       "files": 69,
-      "lines": 18985
+      "lines": 18987
     },
     "internal/domain": {
       "files": 30,
-      "lines": 6997
+      "lines": 7000
     },
     "internal/httpapi/control": {
       "files": 21,
       "lines": 2105
     },
     "internal/nodeapi": {
-      "files": 23,
-      "lines": 6642
+      "files": 25,
+      "lines": 6912
     },
     "internal/observability": {
       "files": 19,
       "lines": 5054
     },
     "internal/redisstore": {
-      "files": 68,
-      "lines": 15291
+      "files": 69,
+      "lines": 15464
     },
     "internal/redistest": {
-      "files": 18,
-      "lines": 6901
+      "files": 19,
+      "lines": 6999
     },
     "internal/runtime": {
-      "files": 62,
-      "lines": 12743
+      "files": 63,
+      "lines": 12990
     },
     "internal/telemetryapi": {
       "files": 22,
