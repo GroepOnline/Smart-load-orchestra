@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "cdd423293c0eed194cdf5ca95bbf0e81663d6860",
-  "base_tree_sha": "ed77dc8f2b9126e6e5edc377d41050dd65e96b04",
-  "diff_digest_sha256": "25b9ffa80ef870a7f49c792c2dbbfb306de2eb42fa922f4bc29223139ab8b56a",
+  "base_sha": "637f94d5fec0d143afca9bd28921345c1e918ce7",
+  "base_tree_sha": "d2aff6365e795b662f8da6f3896f2b02377d6962",
+  "diff_digest_sha256": "c72b5247ec495beae179dfb03c8605440ecaea6143bfd5a638f83d545c13baaa",
   "checks": [
     "verify-gate"
   ],
@@ -20,7 +20,7 @@
     {
       "path": "GNUmakefile",
       "status": "M",
-      "sha256": "bf2ebdc7e701bb28042352b46f27fec9cc6d305b68b15f84c0304687b4d279e9"
+      "sha256": "6435bc6b24cba6f495f8089ad410fa5306cbb82fbaf96ad9839b7194c11c1bc7"
     },
     {
       "path": "cmd/chef-cli/approval.go",
@@ -579,6 +579,11 @@
     },
     {
       "path": "cmd/chef-server/mcp_test.go",
+      "status": "D",
+      "sha256": ""
+    },
+    {
+      "path": "cmd/chef-server/mobile_ui_test.go",
       "status": "D",
       "sha256": ""
     },
@@ -1315,7 +1320,7 @@
     {
       "path": "internal/serverapp/main.go",
       "status": "A",
-      "sha256": "353fc1627ea94dfa81dd5eff552794e377f9e1e32d802ec0e13404e4c47d87c6"
+      "sha256": "4eea78127ebac534aeb399897362dd8c3aa075c9a5b5bc2964f6b0c48478abb0"
     },
     {
       "path": "internal/serverapp/main_test.go",
@@ -1326,6 +1331,11 @@
       "path": "internal/serverapp/mcp_test.go",
       "status": "A",
       "sha256": "6799d3e1bb53b54664891edfda5cf046984171b1c169cef8cc0acb09984d3818"
+    },
+    {
+      "path": "internal/serverapp/mobile_ui_test.go",
+      "status": "A",
+      "sha256": "5201a0d3cb15a613fed200d7cc117a7026b374c010c58ec8fc2eed61f4e87638"
     },
     {
       "path": "internal/serverapp/node_auth_test.go",
@@ -1400,7 +1410,7 @@
     {
       "path": "internal/serverapp/serve.go",
       "status": "A",
-      "sha256": "40b6100746e2367c86074539fe73bc10c8f668489b27b45d21fae3b87cc24b8a"
+      "sha256": "05074b69f5c31f730d3ddc73be387230db611b48af33ae68e2898b4100c9c5f4"
     },
     {
       "path": "internal/serverapp/snapshot_emitter.go",
