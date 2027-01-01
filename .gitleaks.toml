@@ -77,4 +77,8 @@ regexes = [
   # internal/control/event_trigger_provenance_test.go. The test now builds it
   # at runtime, but gitleaks scans the patches of every commit in the PR range.
   '''whsec_dGVzdC1zZWNyZXQtMzItYnl0ZXMtbG9uZy0xMjM0NTY=''',
+  # Public SHA-256 digest of chefgroep-status contracts/openapi.yaml generated
+  # into third_party/status-go/routes.gen.go as OpenAPISHA256 (false positive
+  # on generic-api-key due to "API" in the constant name).
+  '''c44162f9f2f18bcb0f67f31df8d44ee24d44303c50b5eb25814e8bfbd0b0d886''',
 ]
