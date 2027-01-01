@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"strconv"
 	"strings"
 	"time"
@@ -14,18 +15,27 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
+const (
+	defaultILBPubSubReconnectInitial = 250 * time.Millisecond
+	defaultILBPubSubReconnectMax     = 15 * time.Second
+)
+
 type durableILBPolicyState struct {
 	PolicyRevision     int64             `json:"policy_revision"`
 	ActivePolicy       ilb.PolicyConfig  `json:"active_policy"`
 	ActiveRevision     int64             `json:"active_revision"`
 	ActiveDigest       string            `json:"active_digest"`
+	ActiveEpoch        int64             `json:"active_epoch,omitempty"`
 	PromotedAt         *time.Time        `json:"promoted_at,omitempty"`
 	PreviousPolicy     *ilb.PolicyConfig `json:"previous_policy,omitempty"`
 	PreviousRevision   int64             `json:"previous_revision,omitempty"`
 	PreviousDigest     string            `json:"previous_digest,omitempty"`
+	PreviousEpoch      int64             `json:"previous_epoch,omitempty"`
 	ShadowPolicy       *ilb.PolicyConfig `json:"shadow_policy,omitempty"`
 	ShadowRevision     int64             `json:"shadow_revision,omitempty"`
 	ShadowDigest       string            `json:"shadow_digest,omitempty"`
+	ShadowEpoch        int64             `json:"shadow_epoch,omitempty"`
+	NextEpoch          int64             `json:"next_epoch,omitempty"`
 	ShadowStagedAt     *time.Time        `json:"shadow_staged_at,omitempty"`
 	ShadowMinObs       int64             `json:"shadow_min_observations,omitempty"`
 	ShadowMinWinSec    int64             `json:"shadow_min_observation_window_sec,omitempty"`
@@ -158,9 +168,16 @@ func compileDurableILBState(doc durableILBPolicyState, stateRev int64) (*ilbSche
 	if err != nil {
 		return nil, err
 	}
+	nextEpoch := max(doc.NextEpoch, doc.ActiveEpoch, doc.PreviousEpoch, doc.ShadowEpoch)
 	st := &ilbSchedulerState{
-		policyRevision:     doc.PolicyRevision,
-		stateRevision:      stateRev,
+		policyRevision: doc.PolicyRevision,
+		stateRevision:  stateRev,
+		epochs: ilbRolloutEpochs{
+			active:   doc.ActiveEpoch,
+			previous: doc.PreviousEpoch,
+			shadow:   doc.ShadowEpoch,
+			next:     nextEpoch,
+		},
 		active:             activeSched,
 		activeRevision:     doc.ActiveRevision,
 		activeDigest:       activeDigest,
@@ -177,10 +194,14 @@ func compileDurableILBState(doc durableILBPolicyState, stateRev int64) (*ilbSche
 	if doc.PromotedAt != nil {
 		st.promotedAt = *doc.PromotedAt
 	}
-	if prevSched != nil {
+	if prevSched == nil {
+		st.epochs.previous = 0
+	} else {
 		st.previousRev = doc.PreviousRevision
 	}
-	if shadowSched != nil {
+	if shadowSched == nil {
+		st.epochs.shadow = 0
+	} else {
 		st.shadowRevision = doc.ShadowRevision
 		if doc.ShadowStagedAt != nil {
 			st.shadowStagedAt = *doc.ShadowStagedAt
@@ -201,8 +222,11 @@ func encodeDurableILBState(st *ilbSchedulerState, now time.Time) durableILBPolic
 		ActivePolicy:       st.active.Policy(),
 		ActiveRevision:     st.activeRevision,
 		ActiveDigest:       st.activeDigest,
+		ActiveEpoch:        st.epochs.active,
 		ShadowRevision:     st.shadowRevision,
 		ShadowDigest:       st.shadowDigest,
+		ShadowEpoch:        st.epochs.shadow,
+		NextEpoch:          max(st.epochs.next, st.epochs.active, st.epochs.previous, st.epochs.shadow),
 		ShadowMinObs:       st.shadowMinObs,
 		ShadowMinWinSec:    int64(st.shadowMinWin / time.Second),
 		CanaryWeightPct:    st.canaryWeightPct,
@@ -219,6 +243,7 @@ func encodeDurableILBState(st *ilbSchedulerState, now time.Time) durableILBPolic
 		doc.PreviousPolicy = &pol
 		doc.PreviousRevision = st.previousRev
 		doc.PreviousDigest = st.previousDigest
+		doc.PreviousEpoch = st.epochs.previous
 	}
 	if st.shadow != nil {
 		pol := st.shadow.Policy()
@@ -276,47 +301,135 @@ func (s *ilbPolicyService) publishILBUpdateBestEffort(ctx context.Context, st *i
 	}
 }
 
+func ilbPubSubReconnectBounds(cfg Config) (time.Duration, time.Duration) {
+	initial := cfg.ILBPubSubReconnectInitial
+	if initial <= 0 {
+		initial = defaultILBPubSubReconnectInitial
+	}
+	maxDelay := cfg.ILBPubSubReconnectMax
+	if maxDelay <= 0 {
+		maxDelay = defaultILBPubSubReconnectMax
+	}
+	if maxDelay < initial {
+		maxDelay = initial
+	}
+	return initial, maxDelay
+}
+
+func jitteredReconnectDelay(base, maxDelay time.Duration) time.Duration {
+	if base <= 0 {
+		return time.Millisecond
+	}
+	quarter := max(base/4, time.Duration(1))
+	jitter := time.Duration(rand.Int64N(int64(quarter))) //nolint:gosec // non-cryptographic reconnect backoff jitter
+	return min(base+jitter, maxDelay)
+}
+
+func stopTimer(t *time.Timer) {
+	if t == nil {
+		return
+	}
+	if !t.Stop() {
+		select {
+		case <-t.C:
+		default:
+		}
+	}
+}
+
+func subscribeILBPubSub(ctx context.Context, s *ilbPolicyService) (<-chan string, func() error, bool) {
+	msgCh, closeSub, err := s.svc.deps.Aux.SubscribeILBPolicyUpdates(ctx)
+	if err != nil {
+		s.ilbSync.pubsubConnected.Store(false)
+		if ctx.Err() == nil {
+			slog.WarnContext(ctx, "control: ILB policy Pub/Sub unavailable; scheduling reconnect with backoff", "error", err)
+		}
+		return nil, nil, false
+	}
+	s.ilbSync.pubsubConnected.Store(true)
+	return msgCh, closeSub, true
+}
+
 // RunILBPolicySync keeps this replica's ILB scheduler synchronized with Valkey
-// using Pub/Sub notifications paired with bounded periodic reconciliation.
+// using self-healing Pub/Sub notifications paired with bounded periodic
+// reconciliation. Disconnects trigger bounded exponential backoff with jitter
+// and an immediate ReconcileILBPolicy on every reconnect.
 func (s *ilbPolicyService) RunILBPolicySync(ctx context.Context) {
 	_ = s.ReconcileILBPolicy(ctx)
 	interval := ilbSyncInterval(s.svc.cfg)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
-	msgCh, closeSub, err := s.svc.deps.Aux.SubscribeILBPolicyUpdates(ctx)
-	if err == nil {
-		s.ilbSync.pubsubConnected.Store(true)
-		defer func() {
-			s.ilbSync.pubsubConnected.Store(false)
-			if closeSub != nil {
-				_ = closeSub()
-			}
-		}()
-	} else {
-		slog.WarnContext(ctx, "control: ILB policy Pub/Sub unavailable; relying on periodic reconciliation", "error", err)
+	initialBackoff, maxBackoff := ilbPubSubReconnectBounds(s.svc.cfg)
+	stableWindow := min(initialBackoff*4, maxBackoff)
+	backoff := initialBackoff
+	var (
+		msgCh          <-chan string
+		closeSub       func() error
+		reconnectTimer *time.Timer
+		reconnectCh    <-chan time.Time
+		stableTimer    *time.Timer
+		stableCh       <-chan time.Time
+	)
+	scheduleReconnect := func() {
+		delay := jitteredReconnectDelay(backoff, maxBackoff)
+		backoff = min(backoff*2, maxBackoff)
+		reconnectTimer = resetOrCreateTimer(reconnectTimer, delay)
+		reconnectCh = reconnectTimer.C
+	}
+	armStableReset := func() {
+		stableTimer = resetOrCreateTimer(stableTimer, stableWindow)
+		stableCh = stableTimer.C
+	}
+	cleanupSub := func() {
+		stopTimer(stableTimer)
+		stableCh = nil
+		s.ilbSync.pubsubConnected.Store(false)
+		if closeSub != nil {
+			_ = closeSub()
+			closeSub = nil
+		}
+		msgCh = nil
+	}
+	defer func() {
+		stopTimer(reconnectTimer)
+		cleanupSub()
+	}()
+
+	var ok bool
+	if msgCh, closeSub, ok = subscribeILBPubSub(ctx, s); !ok {
+		scheduleReconnect()
 	}
 
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case msg, ok := <-msgCh:
-			if !ok {
-				s.ilbSync.pubsubConnected.Store(false)
-				msgCh = nil
+		case msg, open := <-msgCh:
+			if !open {
+				cleanupSub()
+				scheduleReconnect()
 				continue
 			}
-			s.handleILBPubSubMessage(ctx, msg)
-		case <-ticker.C:
-			if err := s.ReconcileILBPolicy(ctx); err != nil && ctx.Err() == nil {
-				slog.WarnContext(ctx, "control: periodic ILB policy reconciliation failed", "error", err)
+			handleILBPubSubMessage(ctx, s, msg)
+		case <-stableCh:
+			stableCh = nil
+			backoff = initialBackoff
+		case <-reconnectCh:
+			reconnectCh = nil
+			if msgCh, closeSub, ok = subscribeILBPubSub(ctx, s); !ok {
+				scheduleReconnect()
+				continue
 			}
+			armStableReset()
+			s.reconcileILBPolicyOrWarn(ctx, "control: post-reconnect ILB policy reconciliation failed")
+		case <-ticker.C:
+			s.reconcileILBPolicyOrWarn(ctx, "control: periodic ILB policy reconciliation failed")
 		}
 	}
 }
 
-func (s *ilbPolicyService) handleILBPubSubMessage(ctx context.Context, payload string) {
+func handleILBPubSubMessage(ctx context.Context, s *ilbPolicyService, payload string) {
 	var notifiedRev int64
 	if rev, err := strconv.ParseInt(strings.TrimSpace(payload), 10, 64); err == nil && rev > 0 {
 		notifiedRev = rev
@@ -336,5 +449,20 @@ func (s *ilbPolicyService) handleILBPubSubMessage(ctx context.Context, payload s
 	defer s.ilbMu.Unlock()
 	if err := s.syncILBStateLocked(ctx, "pubsub"); err != nil && ctx.Err() == nil {
 		slog.WarnContext(ctx, "control: ILB policy Pub/Sub sync failed", "error", err)
+	}
+}
+
+func resetOrCreateTimer(t *time.Timer, d time.Duration) *time.Timer {
+	if t == nil {
+		return time.NewTimer(d)
+	}
+	stopTimer(t)
+	t.Reset(d)
+	return t
+}
+
+func (s *ilbPolicyService) reconcileILBPolicyOrWarn(ctx context.Context, msg string) {
+	if err := s.ReconcileILBPolicy(ctx); err != nil && ctx.Err() == nil {
+		slog.WarnContext(ctx, msg, "error", err)
 	}
 }

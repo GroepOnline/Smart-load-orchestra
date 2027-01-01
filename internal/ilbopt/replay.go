@@ -2,11 +2,30 @@ package ilbopt
 
 import (
 	"fmt"
+	"io"
 	"math"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbsim"
 )
+
+// LoadReplayBundle parses and validates an anonymized JSONL replay bundle from r.
+func LoadReplayBundle(r io.Reader) (*ilbsim.ReplayBundle, error) {
+	bundle, err := ilbsim.LoadReplayBundle(r)
+	if err != nil {
+		return nil, err
+	}
+	return &bundle, nil
+}
+
+// HasSafetyViolations reports whether an optimization iteration recorded any
+// suite safety violation, invariant/scenario violation, or replay violation.
+func HasSafetyViolations(item IterationResult) bool {
+	if len(item.Violations) > 0 || suiteSafetyViolations(item.Suite) > 0 {
+		return true
+	}
+	return item.Replay != nil && len(item.Replay.Violations) > 0
+}
 
 const defaultReplayWeight = 0.5
 

@@ -19,6 +19,7 @@ type dispatchPlan struct {
 	trace          domain.DecisionTrace
 	traceRaw       json.RawMessage
 	traceUpdateRev int64
+	policyEpoch    int64
 	attempt        domain.Attempt
 	resources      domain.Resources
 	acceptTTL      time.Duration
@@ -158,11 +159,11 @@ func (s *dispatchService) prepareDispatchForAttemptAndGeneration(ctx context.Con
 		return plan, unprocessable(ErrCodeUnprocessable, "execution profile resource shape is empty", nil)
 	}
 	traceID := dispatchTraceIDForAttemptAndGeneration(job.ID, attemptNumber, generation)
-	trace, raw, updateRev, systemID, err := s.svc.prepareDispatchTraceByID(ctx, job, profile, impact, traceID, schedMeta)
+	trace, raw, updateRev, systemID, policyEpoch, err := s.svc.prepareDispatchTraceByID(ctx, job, profile, impact, traceID, schedMeta)
 	if err != nil {
 		return plan, err
 	}
-	plan.trace, plan.traceRaw, plan.traceUpdateRev = trace, raw, updateRev
+	plan.trace, plan.traceRaw, plan.traceUpdateRev, plan.policyEpoch = trace, raw, updateRev, policyEpoch
 	plan.acceptTTL = time.Duration(policy.AcceptTTLMs) * time.Millisecond
 	attemptID, err := dispatchAttemptIDForAttemptAndGeneration(job.ID, attemptNumber, generation)
 	if err != nil {
@@ -209,19 +210,19 @@ func (s *dispatchService) loadDispatchTraceByID(ctx context.Context, jobID, id s
 	return trace, nil
 }
 
-func (s *dispatchService) prepareDispatchTraceByID(ctx context.Context, job domain.Job, profile domain.ExecutionProfile, impactDecision *impactDedupeDecision, traceID string, schedMeta *domain.TraceScheduling) (domain.DecisionTrace, json.RawMessage, int64, string, error) {
+func (s *dispatchService) prepareDispatchTraceByID(ctx context.Context, job domain.Job, profile domain.ExecutionProfile, impactDecision *impactDedupeDecision, traceID string, schedMeta *domain.TraceScheduling) (domain.DecisionTrace, json.RawMessage, int64, string, int64, error) {
 	var updateRev int64
 	if existing, err := s.svc.loadDispatchTraceByID(ctx, job.ID, traceID); err == nil {
 		if schedMeta == nil {
-			return existing, nil, 0, *existing.ToSystemID, nil
+			return existing, nil, 0, *existing.ToSystemID, s.svc.currentPolicyEpochForTrace(existing), nil
 		}
 		updateRev = existing.Revision
 	} else if ce, ok := AsControlError(err); !ok || ce.Code != ErrCodeNotFound {
-		return domain.DecisionTrace{}, nil, 0, "", err
+		return domain.DecisionTrace{}, nil, 0, "", 0, err
 	}
 	placed, err := s.svc.placeJob(ctx, job, profile)
 	if err != nil {
-		return domain.DecisionTrace{}, nil, 0, "", err
+		return domain.DecisionTrace{}, nil, 0, "", 0, err
 	}
 	trace := toDomainTrace(traceID, job.ID, placed.decision.Trace, s.svc.nowUTC())
 	trace.PolicyRole = placed.policyRole
@@ -238,12 +239,35 @@ func (s *dispatchService) prepareDispatchTraceByID(ctx context.Context, job doma
 	}
 	traceRaw, err := json.Marshal(trace)
 	if err != nil {
-		return domain.DecisionTrace{}, nil, 0, "", err
+		return domain.DecisionTrace{}, nil, 0, "", 0, err
 	}
 	if err := s.svc.validateRawAndDomain(ctx, domain.KindDecisionTrace, traceRaw, trace.Validate); err != nil {
-		return domain.DecisionTrace{}, nil, 0, "", err
+		return domain.DecisionTrace{}, nil, 0, "", 0, err
 	}
-	return trace, traceRaw, updateRev, placed.decision.Chosen.SystemID, nil
+	return trace, traceRaw, updateRev, placed.decision.Chosen.SystemID, placed.policyEpoch, nil
+}
+
+func (s *dispatchService) currentPolicyEpochForTrace(trace domain.DecisionTrace) int64 {
+	if trace.PolicyDigest == "" {
+		return 0
+	}
+	st := s.svc.ilbState.Load()
+	if st == nil {
+		return -1
+	}
+	if trace.PolicyRole == ilbPolicyRoleCanary && st.shadowDigest == trace.PolicyDigest {
+		if !st.shadowStagedAt.IsZero() && trace.CreatedAt.Before(st.shadowStagedAt) {
+			return -1
+		}
+		return st.epochs.shadow
+	}
+	if trace.PolicyRole == ilbPolicyRoleActive && st.activeDigest == trace.PolicyDigest {
+		if !st.promotedAt.IsZero() && trace.CreatedAt.Before(st.promotedAt) {
+			return -1
+		}
+		return st.epochs.active
+	}
+	return -1
 }
 
 func (s *dispatchService) prepareDispatchAttemptForGeneration(ctx context.Context, job domain.Job, attemptID, systemID, isolation string, deadline int64, traceparent, tracestate string) (domain.Attempt, error) {
@@ -307,6 +331,7 @@ func (s *dispatchService) persistDispatchTrace(ctx context.Context, plan *dispat
 		return err
 	}
 	plan.trace = trace
+	plan.policyEpoch = s.svc.currentPolicyEpochForTrace(trace)
 	plan.attempt.SystemID = *trace.ToSystemID
 	plan.attempt.LeaseExpiresAtMs = trace.CreatedAt.Add(plan.acceptTTL).UnixMilli()
 	return nil
@@ -328,8 +353,8 @@ func (s *dispatchService) persistDispatch(ctx context.Context, job domain.Job, p
 		}
 		return err
 	}
-	if plan.trace.ToSystemID != nil && *plan.trace.ToSystemID != offer.SystemID {
-		s.svc.recordDispatchFailoverMetric(ctx, plan.trace.PolicyRole, plan.trace.PolicyDigest)
+	if plan.trace.ToSystemID != nil && *plan.trace.ToSystemID != offer.SystemID && plan.policyEpoch >= 0 {
+		s.svc.recordDispatchFailoverMetric(ctx, plan.trace.PolicyRole, plan.trace.PolicyDigest, plan.policyEpoch)
 	}
 
 	if err := s.svc.retargetDispatchTrace(ctx, &plan, offer.SystemID); err != nil {

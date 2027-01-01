@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi/ilbexec"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/redis/go-redis/v9"
 )
@@ -22,6 +23,7 @@ func decodeAttemptFields(poolID, attemptID string, fields map[string]string) (At
 		claimedAtMs:        parseInt(fields["claimed_ms"]),
 		renewedAtMs:        parseInt(fields["renewed_ms"]),
 		reconciledAtMs:     parseInt(fields["reconciled_ms"]),
+		policyMeta:         ilbexec.DecodePolicyMeta(fields),
 		PoolID:             poolID,
 		JobID:              fields["job"],
 		SystemID:           fields["sys"],

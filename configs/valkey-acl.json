@@ -39,6 +39,10 @@
           "key_patterns": "\"%RW~{tenant:ctl-pool}:idx:backlog:wake\"",
           "channel_patterns": "\"&{tenant:ctl-pool}:ch:backlog:wake\"",
           "commands": "\"+zadd\" \"+publish\""
+        },
+        {
+          "key_patterns": "\"%RW~{tenant:ctl-ilb-policy}:shadow:*\"",
+          "commands": "\"+hincrby\" \"+pexpire\""
         }
       ]
     },

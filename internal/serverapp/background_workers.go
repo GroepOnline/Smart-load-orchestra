@@ -4,15 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/retention"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetryapi"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/workerlease"
 )
@@ -243,6 +246,19 @@ func runPeriodicWorker(ctx context.Context, interval time.Duration, pass func(co
 	workerlease.RunEventLoop(ctx, interval, nil, pass)
 }
 
+func deferForControlMigration(migration *legacyWorkflowConcurrencyMigration, logger *slog.Logger, worker string) bool {
+	if migration == nil {
+		return false
+	}
+	if err := migration.incompleteErr(); err != nil {
+		if logger != nil {
+			logger.Warn(worker+" deferred until legacy workflow concurrency migration completes", "error", err)
+		}
+		return true
+	}
+	return false
+}
+
 type guardedMaintenanceStep struct {
 	failMsg string
 	run     func(context.Context) error
@@ -280,11 +296,8 @@ func startMutationJournalMaintenance(workers *backgroundWorkerGroup, logger *slo
 		{failMsg: "job retry sweep pass failed", run: func(ctx context.Context) error { _, err := svc.SweepDueRetries(ctx, batch); return err }},
 	}
 	runOnce := func(ctx context.Context) {
-		if handlers.controlMigration != nil {
-			if err := handlers.controlMigration.incompleteErr(); err != nil {
-				logger.Warn("control maintenance deferred until legacy workflow concurrency migration completes", "error", err)
-				return
-			}
+		if deferForControlMigration(handlers.controlMigration, logger, "control maintenance") {
+			return
 		}
 		runGuardedMaintenanceSteps(ctx, validateFence, logger, steps)
 	}
@@ -304,11 +317,8 @@ func startNodeReaperMaintenance(workers *backgroundWorkerGroup, logger *slog.Log
 	}
 	validateFence := workerlease.NewFenceGuard(handlers.workerLeaseStore, handlers.workerLeaseMetrics, logger, "node_reaper_maintenance")
 	runOnce := func(ctx context.Context) {
-		if handlers.controlMigration != nil {
-			if err := handlers.controlMigration.incompleteErr(); err != nil {
-				logger.Warn("node maintenance deferred until legacy workflow concurrency migration completes", "error", err)
-				return
-			}
+		if deferForControlMigration(handlers.controlMigration, logger, "node maintenance") {
+			return
 		}
 		if !workerlease.CheckGuard(ctx, validateFence) {
 			return
@@ -388,11 +398,8 @@ func startILBPolicyWorkers(workers *backgroundWorkerGroup, logger *slog.Logger, 
 	})
 	validateFence := workerlease.NewFenceGuard(handlers.workerLeaseStore, handlers.workerLeaseMetrics, logger, "ilb_slo_watchdog")
 	runWatchdog := func(ctx context.Context) {
-		if handlers.controlMigration != nil {
-			if err := handlers.controlMigration.incompleteErr(); err != nil {
-				logger.Warn("ilb slo watchdog deferred until legacy workflow concurrency migration completes", "error", err)
-				return
-			}
+		if deferForControlMigration(handlers.controlMigration, logger, "ilb slo watchdog") {
+			return
 		}
 		if !workerlease.CheckGuard(ctx, validateFence) {
 			return
@@ -406,15 +413,42 @@ func startILBPolicyWorkers(workers *backgroundWorkerGroup, logger *slog.Logger, 
 			logger.Warn("ilb slo watchdog executed automatic rollback", "reason", reason)
 		}
 	}
-	runLeasedPeriodicWorker(
-		workers,
-		"ilb_slo_watchdog",
-		workerlease.KeyControlILBWatchdog,
-		svc.ILBWatchdogInterval(),
-		handlers.workerLeaseWindow,
-		handlers.workerLeaseStore,
-		logger,
-		runWatchdog,
-		handlers.workerLeaseMetrics,
-	)
+	runLeasedPeriodicWorker(workers, "ilb_slo_watchdog", workerlease.KeyControlILBWatchdog, svc.ILBWatchdogInterval(), handlers.workerLeaseWindow, handlers.workerLeaseStore, logger, runWatchdog, handlers.workerLeaseMetrics)
+	startILBAutoresearchWorker(workers, logger, handlers)
+}
+
+func startILBAutoresearchWorker(workers *backgroundWorkerGroup, logger *slog.Logger, handlers planeHandlers) {
+	svc := handlers.controlService
+	if svc == nil || workers == nil || !svc.ILBAutoresearchEnabled() {
+		return
+	}
+	var exporter controlsvc.ILBReplayExporter
+	if telemetrySvc := handlers.telemetryService; telemetrySvc != nil {
+		exporter = controlsvc.ILBReplayExporterFunc(func(ctx context.Context, w io.Writer, params controlsvc.ILBReplayExportParams) (int, error) {
+			summary, err := telemetrySvc.ExportReplayBundle(ctx, w, telemetryapi.ReplayExportFilter{
+				SinceMs: params.SinceMs, UntilMs: params.UntilMs, MaxEvents: params.MaxEvents,
+			})
+			return summary.Total, err
+		})
+	}
+	validateFence := workerlease.NewFenceGuard(handlers.workerLeaseStore, handlers.workerLeaseMetrics, logger, "ilb_autoresearch")
+	runAutoresearch := func(ctx context.Context) {
+		if deferForControlMigration(handlers.controlMigration, logger, "ilb autoresearch") {
+			return
+		}
+		if !workerlease.CheckGuard(ctx, validateFence) {
+			return
+		}
+		res, err := svc.RunILBAutoresearchPass(ctx, exporter)
+		if err != nil {
+			logger.Warn("ilb autoresearch pass failed", "error", err)
+			return
+		}
+		if res.Staged {
+			logger.Info("ilb autoresearch staged verified shadow policy",
+				"shadow_digest", res.ShadowDigest, "exported_records", res.ExportedRecords,
+				"iterations", res.IterationsRun, "baseline_score", res.BaselineScore, "best_score", res.BestScore)
+		}
+	}
+	runLeasedPeriodicWorker(workers, "ilb_autoresearch", workerlease.KeyControlILBAutoresearch, svc.ILBAutoresearchInterval(), handlers.workerLeaseWindow, handlers.workerLeaseStore, logger, runAutoresearch, handlers.workerLeaseMetrics)
 }
