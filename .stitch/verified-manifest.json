@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "183fc3eeed86102aecd178a37e347f5eaa70d9ec",
-  "base_tree_sha": "1f60ac0163a19a5fe6045d13b4fda8034994cbac",
-  "diff_digest_sha256": "66a129f30cc188f4f1d22aa2d9bd8303947f6c343df8ca0d02a61f3315b7fdb8",
+  "base_sha": "f76ce6a45a42d8ee81e83f8e3db49bb27415932b",
+  "base_tree_sha": "b752e35ff4c968156d8fb75f833e7b880501131a",
+  "diff_digest_sha256": "605655a1a02c0c0dd1679dc894c78ea63c1d93fc8edba111332b5257ea2b3af3",
   "checks": [
     "verify-gate"
   ],
@@ -30,7 +30,7 @@
     {
       "path": "internal/domain/impact.go",
       "status": "M",
-      "sha256": "bbfb78aa07a916b5dcf1d5e18c276504251ef76b512ad81772443eb0900ac66f"
+      "sha256": "be293324001300de9f765b6ae48b7d894a70412d4c10a2ccb3e4bed236993c84"
     },
     {
       "path": "internal/domain/kinds.go",

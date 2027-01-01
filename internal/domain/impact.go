@@ -408,10 +408,7 @@ func validFreshnessRefShape(ref string) bool {
 	if !strings.HasPrefix(ref, "refs/heads/") && !strings.HasPrefix(ref, "refs/tags/") {
 		return false
 	}
-	if strings.HasSuffix(ref, "/") || strings.HasSuffix(ref, ".") || hasLockSuffix(ref) {
-		return false
-	}
-	return true
+	return !strings.HasSuffix(ref, "/") && !strings.HasSuffix(ref, ".") && !hasLockSuffix(ref)
 }
 
 func validFreshnessRefChars(ref string) bool {
