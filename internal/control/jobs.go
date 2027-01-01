@@ -94,7 +94,7 @@ func (s *jobLifecycleService) DeleteJob(ctx context.Context, id string, opts Mut
 
 func jobCancellableActive(state domain.JobState) bool {
 	switch state {
-	case domain.JobQueued, domain.JobAwaitingApproval, domain.JobDispatching, domain.JobRunning, domain.JobReconciling:
+	case domain.JobQueued, domain.JobAwaitingApproval, domain.JobDispatching, domain.JobRunning, domain.JobReconciling, domain.JobRetryWait:
 		return true
 	default:
 		return false
@@ -165,6 +165,7 @@ func (s *jobLifecycleService) cancelJobWithCASAttempts(ctx context.Context, init
 		}
 		next := current
 		next.State = domain.JobCancelled
+		next.NextRetryAt = nil
 		ifMatch := domain.ETag(current.Revision)
 		updated, newRev, err := s.svc.PutJob(ctx, current.ID, MutateOptions{
 			Precondition: Precondition{IfMatch: &ifMatch},

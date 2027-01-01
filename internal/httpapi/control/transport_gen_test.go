@@ -6484,6 +6484,21 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !ExclusiveLeaseSchemaVersionN10.Valid() {
 		t.Errorf("ExclusiveLeaseSchemaVersionN10 should be valid")
 	}
+	if ExecutionProfileRetryPolicyRetryableOutcomeClasses("m0-invalid").Valid() {
+		t.Errorf("invalid ExecutionProfileRetryPolicyRetryableOutcomeClasses should be rejected")
+	}
+	if !ExecutionProfileRetryPolicyRetryableOutcomeClassesFailed.Valid() {
+		t.Errorf("ExecutionProfileRetryPolicyRetryableOutcomeClassesFailed should be valid")
+	}
+	if !ExecutionProfileRetryPolicyRetryableOutcomeClassesInfraError.Valid() {
+		t.Errorf("ExecutionProfileRetryPolicyRetryableOutcomeClassesInfraError should be valid")
+	}
+	if !ExecutionProfileRetryPolicyRetryableOutcomeClassesMissingEvidence.Valid() {
+		t.Errorf("ExecutionProfileRetryPolicyRetryableOutcomeClassesMissingEvidence should be valid")
+	}
+	if !ExecutionProfileRetryPolicyRetryableOutcomeClassesTimedOut.Valid() {
+		t.Errorf("ExecutionProfileRetryPolicyRetryableOutcomeClassesTimedOut should be valid")
+	}
 	if ExecutionProfileSchemaVersion("m0-invalid").Valid() {
 		t.Errorf("invalid ExecutionProfileSchemaVersion should be rejected")
 	}
@@ -6637,6 +6652,21 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !JobKindWorkload.Valid() {
 		t.Errorf("JobKindWorkload should be valid")
 	}
+	if JobRetryPolicyRetryableOutcomeClasses("m0-invalid").Valid() {
+		t.Errorf("invalid JobRetryPolicyRetryableOutcomeClasses should be rejected")
+	}
+	if !JobRetryPolicyRetryableOutcomeClassesFailed.Valid() {
+		t.Errorf("JobRetryPolicyRetryableOutcomeClassesFailed should be valid")
+	}
+	if !JobRetryPolicyRetryableOutcomeClassesInfraError.Valid() {
+		t.Errorf("JobRetryPolicyRetryableOutcomeClassesInfraError should be valid")
+	}
+	if !JobRetryPolicyRetryableOutcomeClassesMissingEvidence.Valid() {
+		t.Errorf("JobRetryPolicyRetryableOutcomeClassesMissingEvidence should be valid")
+	}
+	if !JobRetryPolicyRetryableOutcomeClassesTimedOut.Valid() {
+		t.Errorf("JobRetryPolicyRetryableOutcomeClassesTimedOut should be valid")
+	}
 	if JobSchemaVersion("m0-invalid").Valid() {
 		t.Errorf("invalid JobSchemaVersion should be rejected")
 	}
@@ -6663,6 +6693,9 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if !JobStateReconciling.Valid() {
 		t.Errorf("JobStateReconciling should be valid")
+	}
+	if !JobStateRetryWait.Valid() {
+		t.Errorf("JobStateRetryWait should be valid")
 	}
 	if !JobStateRunning.Valid() {
 		t.Errorf("JobStateRunning should be valid")
@@ -6828,6 +6861,21 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if !JobAdmissionKindWorkload.Valid() {
 		t.Errorf("JobAdmissionKindWorkload should be valid")
+	}
+	if JobAdmissionRetryPolicyRetryableOutcomeClasses("m0-invalid").Valid() {
+		t.Errorf("invalid JobAdmissionRetryPolicyRetryableOutcomeClasses should be rejected")
+	}
+	if !JobAdmissionRetryPolicyRetryableOutcomeClassesFailed.Valid() {
+		t.Errorf("JobAdmissionRetryPolicyRetryableOutcomeClassesFailed should be valid")
+	}
+	if !JobAdmissionRetryPolicyRetryableOutcomeClassesInfraError.Valid() {
+		t.Errorf("JobAdmissionRetryPolicyRetryableOutcomeClassesInfraError should be valid")
+	}
+	if !JobAdmissionRetryPolicyRetryableOutcomeClassesMissingEvidence.Valid() {
+		t.Errorf("JobAdmissionRetryPolicyRetryableOutcomeClassesMissingEvidence should be valid")
+	}
+	if !JobAdmissionRetryPolicyRetryableOutcomeClassesTimedOut.Valid() {
+		t.Errorf("JobAdmissionRetryPolicyRetryableOutcomeClassesTimedOut should be valid")
 	}
 	if JobAdmissionState("m0-invalid").Valid() {
 		t.Errorf("invalid JobAdmissionState should be rejected")
@@ -7380,6 +7428,9 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if !ListJobStateReconciling.Valid() {
 		t.Errorf("ListJobStateReconciling should be valid")
+	}
+	if !ListJobStateRetryWait.Valid() {
+		t.Errorf("ListJobStateRetryWait should be valid")
 	}
 	if !ListJobStateRunning.Valid() {
 		t.Errorf("ListJobStateRunning should be valid")
