@@ -810,10 +810,9 @@ func TestSyncLinearNotionPRIsolationContract(t *testing.T) {
 		t.Errorf("merged pull_request events must not duplicate the push writes, got %q", jobIf)
 	}
 
-	// 2. Runs on GitHub-hosted ubuntu-24.04 runner (never self-hosted OCI runners).
-	runsOn, _ := syncJob["runs-on"].(string)
-	if runsOn != "ubuntu-24.04" {
-		t.Errorf("sync job runs-on must be ubuntu-24.04, got %#v", syncJob["runs-on"])
+	// 2. Runs on self-hosted company-ci runner group (no GitHub-hosted ubuntu-24.04).
+	if !isCompanyCIRunner(syncJob["runs-on"]) {
+		t.Errorf("sync job runs-on must use group company-ci, got %#v", syncJob["runs-on"])
 	}
 
 	// 3. No secrets at job-level env.
@@ -1004,6 +1003,15 @@ func TestSyncLinearNotionMissingCredentialsReportedAsSkipped(t *testing.T) {
 	}
 }
 
+func isCompanyCIRunner(runsOn any) bool {
+	m, ok := runsOn.(map[string]any)
+	if !ok {
+		return false
+	}
+	group, _ := m["group"].(string)
+	return group == "company-ci"
+}
+
 func TestHygieneWorkflowUsesHostedRunner(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
@@ -1014,12 +1022,8 @@ func TestHygieneWorkflowUsesHostedRunner(t *testing.T) {
 		t.Fatal("hygiene.yml missing hygiene job")
 	}
 
-	runsOn, ok := hygieneJob["runs-on"].(string)
-	if !ok {
-		t.Fatalf("hygiene job runs-on must be a string, got %T (%#v)", hygieneJob["runs-on"], hygieneJob["runs-on"])
-	}
-	if runsOn != "ubuntu-24.04" {
-		t.Errorf("hygiene job runs-on = %q, want hosted ubuntu-24.04 for every event (fork and same-repo PRs)", runsOn)
+	if !isCompanyCIRunner(hygieneJob["runs-on"]) {
+		t.Errorf("hygiene job runs-on = %#v, want self-hosted group company-ci", hygieneJob["runs-on"])
 	}
 }
 
@@ -1088,9 +1092,8 @@ func TestErrorToInsightIsolationContract(t *testing.T) {
 			t.Errorf("%s job if: must not reference secrets.*, got %q", spec.name, jobIf)
 		}
 
-		runsOn, _ := spec.job["runs-on"].(string)
-		if runsOn != "ubuntu-24.04" {
-			t.Errorf("%s job runs-on must be ubuntu-24.04, got %#v", spec.name, spec.job["runs-on"])
+		if !isCompanyCIRunner(spec.job["runs-on"]) {
+			t.Errorf("%s job runs-on must use group company-ci, got %#v", spec.name, spec.job["runs-on"])
 		}
 
 		if jobEnv, ok := spec.job["env"].(map[string]any); ok {

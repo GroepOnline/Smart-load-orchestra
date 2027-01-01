@@ -10,8 +10,6 @@ func TestVerifyWorkflowHostedGoCachingContract(t *testing.T) {
 	jobs := workflowJobs(t, loadWorkflowMap(t, ".github/workflows/verify.yml"))
 
 	const (
-		hostedCacheExpr = "${{ runner.environment != 'self-hosted' && ((github.event_name != 'merge_group' && github.ref != 'refs/heads/main') || secrets.R2_CI_CACHE_ACCESS_KEY_ID == '' || secrets.R2_CI_CACHE_SECRET_ACCESS_KEY == '' || secrets.R2_CI_CACHE_ENDPOINT == '' || secrets.R2_CI_CACHE_BUCKET == '') }}"
-		verifyCacheExpr = "${{ github.ref != 'refs/heads/main' || secrets.R2_CI_CACHE_ACCESS_KEY_ID == '' || secrets.R2_CI_CACHE_SECRET_ACCESS_KEY == '' || secrets.R2_CI_CACHE_ENDPOINT == '' || secrets.R2_CI_CACHE_BUCKET == '' }}"
 		selfHostedOnly  = "runner.environment == 'self-hosted'"
 		selfHostedClean = "always() && runner.environment == 'self-hosted'"
 		hostedTrusted   = "runner.environment != 'self-hosted' && (github.event_name == 'merge_group' || github.ref == 'refs/heads/main')"
@@ -23,11 +21,8 @@ func TestVerifyWorkflowHostedGoCachingContract(t *testing.T) {
 
 		setupGo := findStepByUsesPrefix(t, steps, "actions/setup-go@")
 		withMap, _ := setupGo["with"].(map[string]any)
-		if got := withMap["cache"]; got != hostedCacheExpr {
-			t.Errorf("%s actions/setup-go cache=%#v, want %q", key, got, hostedCacheExpr)
-		}
-		if got := withMap["cache-dependency-path"]; got != "go.sum" {
-			t.Errorf("%s actions/setup-go cache-dependency-path=%#v, want %q", key, got, "go.sum")
+		if got, ok := withMap["cache"].(bool); !ok || got {
+			t.Errorf("%s actions/setup-go cache=%#v, want false (self-hosted ARC runners use host/R2 cache)", key, withMap["cache"])
 		}
 
 		restoreR2 := findStep(t, steps, "Restore Go caches from R2")
@@ -78,17 +73,14 @@ func TestVerifyWorkflowHostedGoCachingContract(t *testing.T) {
 	}
 
 	verifyJob := jobs["verify"]
-	if got := verifyJob["runs-on"]; got != "ubuntu-24.04" {
-		t.Errorf("verify runs-on=%#v, want %q", got, "ubuntu-24.04")
+	if !isCompanyCIRunner(verifyJob["runs-on"]) {
+		t.Errorf("verify runs-on=%#v, want group company-ci", verifyJob["runs-on"])
 	}
 	verifySteps := jobSteps(t, verifyJob)
 	verifySetupGo := findStepByUsesPrefix(t, verifySteps, "actions/setup-go@")
 	verifyWith, _ := verifySetupGo["with"].(map[string]any)
-	if got := verifyWith["cache"]; got != verifyCacheExpr {
-		t.Errorf("verify actions/setup-go cache=%#v, want %q", got, verifyCacheExpr)
-	}
-	if got := verifyWith["cache-dependency-path"]; got != "go.sum" {
-		t.Errorf("verify actions/setup-go cache-dependency-path=%#v, want %q", got, "go.sum")
+	if got, ok := verifyWith["cache"].(bool); !ok || got {
+		t.Errorf("verify actions/setup-go cache=%#v, want false", verifyWith["cache"])
 	}
 
 	// Best-effort milestone-evidence.json R2 mirror in verify.

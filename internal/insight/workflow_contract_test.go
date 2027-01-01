@@ -350,6 +350,7 @@ func workflowSentinelWiringErrors(raw []byte) []string {
 	classifyCount := 0
 	allowedPreSentinelSteps := map[string]bool{
 		"Checkout default branch": true,
+		"Detect preinstalled Go":  true,
 		"Set up Go":               true,
 		"Build slo-tool":          true,
 	}
@@ -649,7 +650,7 @@ func TestErrorToInsightWorkflowSentinelWiringRejectsDrift(t *testing.T) {
 		{
 			name: "classify pre-job requests issues permission",
 			mutate: func(value string) string {
-				return strings.Replace(value, "      actions: read\n    runs-on: ubuntu-24.04\n    timeout-minutes: 10", "      actions: read\n      issues: write\n    runs-on: ubuntu-24.04\n    timeout-minutes: 10", 1)
+				return strings.Replace(value, "      actions: read\n    runs-on:\n      group: company-ci\n    timeout-minutes: 10", "      actions: read\n      issues: write\n    runs-on:\n      group: company-ci\n    timeout-minutes: 10", 1)
 			},
 		},
 		{

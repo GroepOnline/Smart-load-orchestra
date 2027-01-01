@@ -33,8 +33,8 @@ func TestVerifyWorkflowIntegratesTypeScriptSDK(t *testing.T) {
 	if !ok {
 		t.Fatal("verify.yml missing verify-ts-sdk job")
 	}
-	if tsJob["runs-on"] != "ubuntu-24.04" {
-		t.Errorf("verify-ts-sdk runs-on=%#v, want ubuntu-24.04", tsJob["runs-on"])
+	if !isCompanyCIRunner(tsJob["runs-on"]) {
+		t.Errorf("verify-ts-sdk runs-on=%#v, want group company-ci", tsJob["runs-on"])
 	}
 	setupNode := findStepByUsesPrefix(t, jobSteps(t, tsJob), "actions/setup-node@")
 	withMap, _ := setupNode["with"].(map[string]any)

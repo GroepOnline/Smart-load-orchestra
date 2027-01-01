@@ -46,17 +46,32 @@ jobs:
     steps:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        env:
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: http.version
+          GIT_CONFIG_VALUE_0: HTTP/1.1
         with:
           persist-credentials: false
+      - &detect-go
+        name: Detect preinstalled Go
+        id: go_check
+        run: |
+          want="$(awk '/^go / {print $2; exit}' go.mod)"
+          if command -v go >/dev/null 2>&1 && [ "$(go version | awk '{print $3}' | sed 's/^go//')" = "$want" ]; then
+            echo "has_go=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_go=false" >> "$GITHUB_OUTPUT"
+          fi
       # Keep Go/cgo/compiler temp files in the per-job temp dir instead of shared host /tmp.
       - &setup-go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        if: steps.go_check.outputs.has_go != 'true'
         env:
           GOTMPDIR: ${{ runner.temp }}
           TMPDIR: ${{ runner.temp }}
         with:
           go-version-file: go.mod
-          cache: ${{ runner.environment != 'self-hosted' && ((github.event_name != 'merge_group' && github.ref != 'refs/heads/main') || secrets.R2_CI_CACHE_ACCESS_KEY_ID == '' || secrets.R2_CI_CACHE_SECRET_ACCESS_KEY == '' || secrets.R2_CI_CACHE_ENDPOINT == '' || secrets.R2_CI_CACHE_BUCKET == '') }}
+          cache: false
           cache-dependency-path: go.sum
       - &r2-restore-cache
         name: Restore Go caches from R2
@@ -309,6 +324,7 @@ jobs:
       VERIFY_RACE: "0"
     steps:
       - *checkout
+      - *detect-go
       - *setup-go
       - *r2-restore-cache
       - *resolve-profile
@@ -335,6 +351,7 @@ jobs:
       VERIFY_RACE: "0"
     steps:
       - *checkout
+      - *detect-go
       - *setup-go
       - *r2-restore-cache
       - *resolve-profile
@@ -412,6 +429,7 @@ jobs:
       VERIFY_RACE: "0"
     steps:
       - *checkout
+      - *detect-go
       - *setup-go
       - *r2-restore-cache
       - *resolve-profile
@@ -433,7 +451,8 @@ jobs:
     # run for the target SHA. The coverage threshold is still enforced,
     # hard, inside verify-unit-pbt-cov (native-amd64/native-arm64).
     continue-on-error: true
-    runs-on: ubuntu-24.04
+    runs-on:
+      group: company-ci
     timeout-minutes: 5
     permissions:
       contents: read
@@ -452,11 +471,21 @@ jobs:
   verify-ts-sdk:
     name: verify-ts-sdk
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
-    runs-on: ubuntu-24.04
+    runs-on:
+      group: company-ci
     timeout-minutes: 10
     steps:
       - *checkout
+      - name: Detect preinstalled Node
+        id: node_check
+        run: |
+          if command -v node >/dev/null 2>&1 && [[ "$(node -v)" == v22.* ]]; then
+            echo "has_node=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_node=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0
+        if: steps.node_check.outputs.has_node != 'true'
         with:
           node-version: "22"
           cache: npm
@@ -466,7 +495,8 @@ jobs:
 
   verify:
     name: verify
-    runs-on: ubuntu-24.04
+    runs-on:
+      group: company-ci
     timeout-minutes: 15
     # Failed and draft dependencies must still produce a terminal red aggregate:
     # a skipped required check is never exact-head evidence. Do not re-enter the
@@ -494,6 +524,10 @@ jobs:
           test "$TS_SDK_RESULT" = success
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        env:
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: http.version
+          GIT_CONFIG_VALUE_0: HTTP/1.1
         with:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
@@ -503,7 +537,7 @@ jobs:
           TMPDIR: ${{ runner.temp }}
         with:
           go-version-file: go.mod
-          cache: ${{ github.ref != 'refs/heads/main' || secrets.R2_CI_CACHE_ACCESS_KEY_ID == '' || secrets.R2_CI_CACHE_SECRET_ACCESS_KEY == '' || secrets.R2_CI_CACHE_ENDPOINT == '' || secrets.R2_CI_CACHE_BUCKET == '' }}
+          cache: false
           cache-dependency-path: go.sum
       - name: Write milestone evidence
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'

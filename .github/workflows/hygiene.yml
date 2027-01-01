@@ -17,7 +17,8 @@ concurrency:
 jobs:
   hygiene:
     name: Structural hygiene
-    runs-on: ubuntu-24.04
+    runs-on:
+      group: company-ci
     timeout-minutes: 10
     steps:
       - name: Reject draft pull request
@@ -28,6 +29,10 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: http.version
+          GIT_CONFIG_VALUE_0: HTTP/1.1
         with:
           fetch-depth: 0
           persist-credentials: false

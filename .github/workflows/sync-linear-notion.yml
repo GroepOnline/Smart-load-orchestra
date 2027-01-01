@@ -36,11 +36,16 @@ jobs:
     # Skip fork pull requests so untrusted external PRs never trigger internal sync jobs.
     # A merge fires both push and pull_request/closed; only push performs the non-idempotent writes.
     if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.merged != true)
-    runs-on: ubuntu-24.04
+    runs-on:
+      group: company-ci
     timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: http.version
+          GIT_CONFIG_VALUE_0: HTTP/1.1
         with:
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
           persist-credentials: false
