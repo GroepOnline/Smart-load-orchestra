@@ -22,6 +22,7 @@ func startScheduleTickerMaintenance(workers *backgroundWorkerGroup, logger *slog
 		}
 		return
 	}
+	validateFence := workerlease.NewFenceGuard(handlers.workerLeaseStore, handlers.workerLeaseMetrics, logger, "schedule_ticker_maintenance")
 	runOnce := func(ctx context.Context) {
 		if handlers.controlMigration != nil {
 			if err := handlers.controlMigration.incompleteErr(); err != nil {
@@ -30,6 +31,9 @@ func startScheduleTickerMaintenance(workers *backgroundWorkerGroup, logger *slog
 				}
 				return
 			}
+		}
+		if !workerlease.CheckGuard(ctx, validateFence) {
+			return
 		}
 		if _, err := svc.RunScheduleTick(ctx, batch); err != nil && logger != nil {
 			logger.Warn("schedule ticker pass failed", "error", err)
@@ -44,5 +48,6 @@ func startScheduleTickerMaintenance(workers *backgroundWorkerGroup, logger *slog
 		handlers.workerLeaseStore,
 		logger,
 		runOnce,
+		handlers.workerLeaseMetrics,
 	)
 }

@@ -96,6 +96,16 @@ func (q *offerIntakeQueue) remove(attemptID string) bool {
 	return true
 }
 
+func (q *offerIntakeQueue) clear() {
+	if q == nil {
+		return
+	}
+	q.mu.Lock()
+	clear(q.pending)
+	q.queue = q.queue[:0]
+	q.mu.Unlock()
+}
+
 func (q *offerIntakeQueue) waitReady(ctx context.Context) bool {
 	q.mu.Lock()
 	ready := len(q.queue) > 0
@@ -179,7 +189,12 @@ func (d *Daemon) runOfferDispatcher(
 			<-sem
 			return
 		}
-		attemptID, cancelCh, ok := intake.popAndRegister(d.tryRegisterInFlight)
+		attemptID, cancelCh, ok := intake.popAndRegister(func(id string) (<-chan struct{}, bool) {
+			if waitCtx.Err() != nil || !d.canDispatchOffer(intakeCtx, attemptCtx) {
+				return nil, false
+			}
+			return d.tryRegisterInFlight(id)
+		})
 		if !ok {
 			<-sem
 			continue
