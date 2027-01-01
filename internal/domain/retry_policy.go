@@ -18,6 +18,15 @@ const (
 	defaultRetryBackoffMultiplier float64 = 2.0
 )
 
+// JobRetryState groups retry policy and in-place retry tracking fields embedded
+// on Job so wire JSON remains flat while keeping Job within struct-field budgets.
+type JobRetryState struct {
+	RetryPolicy  *RetryPolicy `json:"retry_policy,omitempty"`
+	AttemptCount int64        `json:"attempt_count,omitempty"`
+	NextRetryAt  *time.Time   `json:"next_retry_at,omitempty"`
+	RetryOfJobID *string      `json:"retry_of_job_id,omitempty"`
+}
+
 // RetryPolicy configures bounded in-place automatic retries with exponential
 // backoff and optional jitter for transient attempt failures.
 type RetryPolicy struct {

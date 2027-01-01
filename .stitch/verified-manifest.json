@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "1f3aff2f52ec53920610d6257168447ac6545f66",
   "base_tree_sha": "4b16d5e46cca01318ffea3502e4bf92797833e20",
-  "diff_digest_sha256": "6ae8d4a8cd20aaf1b18722a8e04aa549e43ce3b1ce88051785f45ceda72e4447",
+  "diff_digest_sha256": "37d728745eef9adbce09accb855d80e84e173a6140d95d1ce562ab6ce589dcc3",
   "checks": [
     "verify-gate"
   ],
@@ -70,12 +70,17 @@
     {
       "path": "internal/domain/entities.go",
       "status": "M",
-      "sha256": "46741108b980fe7300a9dd1d53177816d0db48a1a78cb442011d9d148830d846"
+      "sha256": "95f1f0c14376ce5ad0aef1dc12db6c5e8de3e47ad6571eb4e6612e9ed472ae44"
     },
     {
       "path": "internal/domain/job_approval_gate_test.go",
       "status": "M",
       "sha256": "97e2e360df342f4800ca82a4fe8ede20c25dc962409ebf52ec87243c565c761c"
+    },
+    {
+      "path": "internal/domain/retry_policy.go",
+      "status": "M",
+      "sha256": "e70f162b545a9eb8f450d1cd388986a3ca102c81d98eb44c350471513dd8952f"
     },
     {
       "path": "internal/domain/validate_job_gate.go",
