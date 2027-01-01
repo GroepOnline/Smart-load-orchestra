@@ -41,12 +41,43 @@ func removeStalePendingLock(root *os.Root, pending string) bool {
 	return root.Remove(pending) == nil
 }
 
+func lockDirExclusive(root *os.Root, blocking bool) (*os.File, error) {
+	dirFile, err := root.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	how := syscall.LOCK_EX | syscall.LOCK_NB
+	if blocking {
+		how = syscall.LOCK_EX
+	}
+	for {
+		errLock := syscall.Flock(int(dirFile.Fd()), how)
+		if errLock == nil {
+			return dirFile, nil
+		}
+		if blocking && errors.Is(errLock, syscall.EINTR) {
+			continue
+		}
+		_ = dirFile.Close()
+		return nil, errLock
+	}
+}
+
 func acquireDirLock(dir, lockFileName string) (*workspaceLock, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = root.Close() }()
+
+	// Serialize .pending creation + flock acquisition against concurrent orphan
+	// sweepers so a sweeper cannot claim and delete the workspace in the window
+	// between OpenFile(pending) and Flock(pending).
+	dirFile, err := lockDirExclusive(root, true)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = dirFile.Close() }()
 
 	// Sweepers act on the marker name (or unlocked stale .pending), so acquire
 	// the flock before publishing lockFileName without replacing an existing lock.
@@ -118,13 +149,20 @@ func tryLockOrphanDir(dir, lockFileName string) (*workspaceLock, bool) {
 	}
 	defer func() { _ = root.Close() }()
 
+	dirFile, err := lockDirExclusive(root, false)
+	if err != nil {
+		return nil, false
+	}
+	defer func() { _ = dirFile.Close() }()
+
 	if lock, locked, notExist := tryLockOrphanMarker(dir, lockFileName, root, rootDirInfo); locked {
 		return lock, true
 	} else if !notExist {
 		return nil, false
 	}
 	// Recover directories whose creator crashed after creating .pending but
-	// before publishing lockFileName; live creators hold flock on .pending.
+	// before publishing lockFileName; live creators hold flock on the directory
+	// and on .pending.
 	lock, locked, _ := tryLockOrphanMarker(dir, lockFileName+".pending", root, rootDirInfo)
 	return lock, locked
 }
