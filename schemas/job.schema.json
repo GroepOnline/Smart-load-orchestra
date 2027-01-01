@@ -921,6 +921,18 @@
         "source"
       ],
       "additionalProperties": false
+    },
+    "service_refs": {
+      "type": "array",
+      "description": "Optional list of approved service template names from the bound execution profile to attach as loopback sidecars.",
+      "maxItems": 16,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 63,
+        "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$"
+      }
     }
   },
   "required": [
