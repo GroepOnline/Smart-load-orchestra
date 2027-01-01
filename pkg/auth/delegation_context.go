@@ -13,12 +13,12 @@ type subjectTokenContextKey struct{}
 // oauthRoundTripper) can perform RFC 8693 token exchange without exposing raw
 // tokens in logs, metrics, or storage.
 type SubjectTokenContext struct {
-	Token      string
-	ExpiresAt  time.Time
-	Resource   string
-	Audience   string
-	Scope      string
-	ActorToken string
+	Token      string    `json:"-"`
+	ExpiresAt  time.Time `json:"expires_at,omitzero"`
+	Resource   string    `json:"resource,omitempty"`
+	Audience   string    `json:"audience,omitempty"`
+	Scope      string    `json:"scope,omitempty"`
+	ActorToken string    `json:"-"`
 }
 
 // String redacts raw token material when formatted with %s or %v.
@@ -26,6 +26,9 @@ func (SubjectTokenContext) String() string { return "[REDACTED]" }
 
 // GoString redacts raw token material when formatted with %#v.
 func (SubjectTokenContext) GoString() string { return "SubjectTokenContext{[REDACTED]}" }
+
+// MarshalJSON redacts raw token material when encoded with encoding/json.
+func (SubjectTokenContext) MarshalJSON() ([]byte, error) { return []byte(`"[REDACTED]"`), nil }
 
 // WithSubjectToken attaches a verified inbound access token and its optional
 // expiry to ctx. Blank tokens are ignored so background contexts remain clean.

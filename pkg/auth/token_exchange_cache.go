@@ -44,24 +44,23 @@ func sha256HexString(raw string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func delegatedTokenCacheKey(req TokenExchangeRequest, defaultResource, defaultScope string) string {
-	resource := strings.TrimSpace(req.Resource)
-	if resource == "" {
-		resource = strings.TrimSpace(defaultResource)
-	}
-	scope := strings.TrimSpace(req.Scope)
-	if scope == "" {
-		scope = strings.TrimSpace(defaultScope)
-	}
+func delegatedTokenCacheKey(req TokenExchangeRequest, defaultResource string) string {
+	resource := firstNonEmpty(strings.TrimSpace(req.Resource), strings.TrimSpace(defaultResource))
+	subjectType := firstNonEmpty(strings.TrimSpace(req.SubjectTokenType), AccessTokenType)
+	actorToken := strings.TrimSpace(req.ActorToken)
 	actorDigest := ""
-	if strings.TrimSpace(req.ActorToken) != "" {
-		actorDigest = sha256HexString(strings.TrimSpace(req.ActorToken))
+	actorType := ""
+	if actorToken != "" {
+		actorDigest = sha256HexString(actorToken)
+		actorType = firstNonEmpty(strings.TrimSpace(req.ActorTokenType), AccessTokenType)
 	}
 	return sha256HexString(strings.TrimSpace(req.SubjectToken)) + "\x00" +
+		subjectType + "\x00" +
 		resource + "\x00" +
 		strings.TrimSpace(req.Audience) + "\x00" +
-		scope + "\x00" +
-		actorDigest
+		strings.TrimSpace(req.Scope) + "\x00" +
+		actorDigest + "\x00" +
+		actorType
 }
 
 func (c *delegatedTokenCache) get(key string, now time.Time) (TokenExchangeResult, bool) {
@@ -92,19 +91,21 @@ func (c *delegatedTokenCache) set(key string, res TokenExchangeResult, refreshAt
 			delete(c.entries, k)
 		}
 	}
-	for len(c.entries) >= c.maxEntries {
-		var oldestKey string
-		var oldestTime time.Time
-		for k, e := range c.entries {
-			if oldestKey == "" || e.inserted.Before(oldestTime) {
-				oldestKey = k
-				oldestTime = e.inserted
+	if _, exists := c.entries[key]; !exists {
+		for len(c.entries) >= c.maxEntries {
+			var oldestKey string
+			var oldestTime time.Time
+			for k, e := range c.entries {
+				if oldestKey == "" || e.inserted.Before(oldestTime) {
+					oldestKey = k
+					oldestTime = e.inserted
+				}
 			}
+			if oldestKey == "" {
+				break
+			}
+			delete(c.entries, oldestKey)
 		}
-		if oldestKey == "" {
-			break
-		}
-		delete(c.entries, oldestKey)
 	}
 	c.entries[key] = delegatedCacheEntry{
 		result:    res,
@@ -170,7 +171,7 @@ func (s *OAuthTokenSource) ExchangeTokenCached(
 	if !subjectExpiresAt.IsZero() && !subjectExpiresAt.After(now) {
 		return TokenExchangeResult{}, errors.New("auth: delegated subject token expired")
 	}
-	cacheKey := delegatedTokenCacheKey(req, s.resource, s.scope)
+	cacheKey := delegatedTokenCacheKey(req, s.resource)
 	if cached, ok := s.delegated.get(cacheKey, now); ok {
 		return cached, nil
 	}
@@ -200,7 +201,7 @@ func (s *OAuthTokenSource) InvalidateExchangedToken(req TokenExchangeRequest, re
 		return false
 	}
 	req = normalizeTokenExchangeRequest(req)
-	return s.delegated.invalidate(delegatedTokenCacheKey(req, s.resource, s.scope), rejectedToken)
+	return s.delegated.invalidate(delegatedTokenCacheKey(req, s.resource), rejectedToken)
 }
 
 // DelegatedTokenSource returns a request-scoped TokenSource adapter that
