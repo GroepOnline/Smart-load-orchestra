@@ -1,7 +1,11 @@
 package ilb
 
 import (
+	"cmp"
 	"errors"
+	"fmt"
+	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -276,5 +280,132 @@ func TestEligiblePreemptionSystemIDsStaticFit(t *testing.T) {
 	})
 	if len(eligible) != 1 || !eligible["sys_compat_full"] {
 		t.Fatalf("EligiblePreemptionSystemIDs = %v, want only sys_compat_full", eligible)
+	}
+}
+
+func referenceOrderBacklogCandidates(candidates []BacklogCandidate, cfg BacklogOrderConfig, nowMs int64) []RankedBacklogCandidate {
+	if len(candidates) == 0 {
+		return nil
+	}
+	ranked := make([]RankedBacklogCandidate, len(candidates))
+	for i, c := range candidates {
+		eff, waitMs := EffectivePriority(c.Priority, c.EnqueuedAtMs, nowMs, cfg)
+		ranked[i] = RankedBacklogCandidate{
+			BacklogCandidate:  c,
+			WaitMs:            waitMs,
+			EffectivePriority: eff,
+			FairShareScore:    fairShareScoreMicro(eff, max(int64(0), c.TenantInFlight)),
+		}
+	}
+	slices.SortStableFunc(ranked, func(a, b RankedBacklogCandidate) int {
+		if c := cmp.Compare(b.FairShareScore, a.FairShareScore); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(b.EffectivePriority, a.EffectivePriority); c != 0 {
+			return c
+		}
+		if a.FrontOfTier != b.FrontOfTier {
+			if a.FrontOfTier {
+				return -1
+			}
+			return 1
+		}
+		if c := cmp.Compare(a.TenantInFlight, b.TenantInFlight); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(a.EnqueuedAtMs, b.EnqueuedAtMs); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.JobID, b.JobID)
+	})
+	for i := range ranked {
+		ranked[i].Rank = i + 1
+	}
+	return ranked
+}
+
+func TestOrderBacklogCandidatesMatchesReference(t *testing.T) {
+	cfg := BacklogOrderConfig{AgeStepMs: 30_000, MaxAgeBoost: 100}
+	nowMs := int64(250_000)
+
+	for _, n := range []int{0, 1, 2, 16, 64, 256, 320} {
+		cands := make([]BacklogCandidate, n)
+		for i := range n {
+			prio := int64(((i * 19) % 40) - 5) // includes negative priorities and ties
+			jobID := fmt.Sprintf("job_%04d", i%max(1, n-3))
+			cands[i] = BacklogCandidate{
+				JobID:          jobID,
+				TenantID:       fmt.Sprintf("tenant_%02d", i%9),
+				Priority:       prio,
+				EnqueuedAtMs:   int64(100_000 + (i%17)*5_000),
+				TenantInFlight: int64((i % 6) - 1),
+				FrontOfTier:    i%5 == 0,
+			}
+		}
+		got := OrderBacklogCandidates(cands, cfg, nowMs)
+		want := referenceOrderBacklogCandidates(cands, cfg, nowMs)
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("n=%d: OrderBacklogCandidates diverged from reference", n)
+		}
+	}
+
+	// Explicitly exercise heapSortBacklogKeys fallback (maxDepth=0).
+	cands := buildBenchBacklogCandidates(40)
+	ranked := OrderBacklogCandidates(cands, cfg, nowMs)
+	keys := make([]backlogRankKey, len(ranked))
+	for i := range ranked {
+		keys[i] = backlogRankKey{score: ranked[i].FairShareScore, index: len(ranked) - 1 - i}
+	}
+	introSortBacklogKeys(keys, ranked, 0)
+	for i := 1; i < len(keys); i++ {
+		if backlogRankKeyLess(keys[i], keys[i-1], ranked) {
+			t.Fatalf("heapSortBacklogKeys out of order at %d", i)
+		}
+	}
+}
+
+func TestSelectPreemptionVictimMatchesReference(t *testing.T) {
+	in := buildBenchPreemptionInput(500)
+	// Add duplicate-priority and tie-break entries at the end to verify stability.
+	in.ActiveAttempts = append(in.ActiveAttempts,
+		ActiveAttemptCandidate{AttemptID: "att_tie_a", JobID: "job_tie_a", SystemID: "sys_001", Priority: 1, HandoffMode: HandoffJITEphemeral, StartedAtMs: 25_000, PreemptionCount: 0},
+		ActiveAttemptCandidate{AttemptID: "att_tie_a", JobID: "job_tie_b", SystemID: "sys_002", Priority: 1, HandoffMode: HandoffJITEphemeral, StartedAtMs: 25_000, PreemptionCount: 0},
+	)
+	got, ok := SelectPreemptionVictim(in)
+	if !ok {
+		t.Fatal("expected preemption victim")
+	}
+	if got.AttemptID != "att_tie_a" || got.JobID != "job_tie_a" {
+		t.Fatalf("got %+v, want stable first tie job_tie_a", got)
+	}
+
+	// Isolation not allowed by rule returns false.
+	blocked := in
+	blocked.Rule.AllowedIsolation = []string{"microvm"}
+	if _, ok := SelectPreemptionVictim(blocked); ok {
+		t.Fatal("expected no victim when incoming isolation is not allowed by rule")
+	}
+}
+
+func TestEligiblePreemptionSystemIDsMatchesStaticFitReasons(t *testing.T) {
+	job, systems := buildBenchPreemptionSystems(128)
+	got := EligiblePreemptionSystemIDs(job, systems)
+	var prep preparedJobFilter
+	prep.init(&job)
+	var slab reasonSlab
+	for i := range systems {
+		sys := &systems[i]
+		slab.buf = slab.buf[:0]
+		appendStaticFitReasonsWithPrep(&slab, sys, &job, &prep)
+		wantEligible := sys.ID != "" && (job.PoolID == "" || sys.PoolID == job.PoolID) && len(slab.buf) == 0
+		if got[sys.ID] != wantEligible {
+			t.Fatalf("system %s: got eligible=%v, want %v (reasons=%v)", sys.ID, got[sys.ID], wantEligible, slab.buf)
+		}
+	}
+	if empty := EligiblePreemptionSystemIDs(job, nil); len(empty) != 0 {
+		t.Fatalf("nil systems: got %v, want empty map", empty)
+	}
+	if none := EligiblePreemptionSystemIDs(job, []SystemInput{{ID: "sys_off", PoolID: job.PoolID, Status: "offline"}}); len(none) != 0 {
+		t.Fatalf("no eligible systems: got %v, want empty map", none)
 	}
 }
