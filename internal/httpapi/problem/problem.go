@@ -82,3 +82,16 @@ func WriteJSONFallback(w http.ResponseWriter, status int, v any, fallbackStatus 
 	w.WriteHeader(status)
 	_, _ = w.Write(raw)
 }
+
+// UnavailableHandler returns a 503 ERR_SERVICE_UNAVAILABLE RFC 9457 handler with
+// the given detail message.
+func UnavailableHandler(detail string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		WriteForRequest(w, r, Problem{
+			Status: http.StatusServiceUnavailable,
+			Title:  http.StatusText(http.StatusServiceUnavailable),
+			Detail: detail,
+			Code:   "ERR_SERVICE_UNAVAILABLE",
+		})
+	})
+}
