@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/control/centralconfig"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
@@ -64,7 +65,7 @@ func (s *indexService) replayRulePutJournal(ctx context.Context, journal entityM
 	if !current {
 		return nil
 	}
-	return s.svc.syncRulePoolProjection(ctx, next.ID, bundleExistingPoolID(journal.PreviousPayload), next.PoolID)
+	return s.svc.syncRulePoolProjection(ctx, next.ID, centralconfig.ExistingPoolID(journal.PreviousPayload), next.PoolID)
 }
 
 func (s *indexService) replayRuleDeleteJournal(ctx context.Context, journal entityMutationJournal) error {
@@ -73,19 +74,6 @@ func (s *indexService) replayRuleDeleteJournal(ctx context.Context, journal enti
 		return fmt.Errorf("control: decode journaled deleted rule %q: %w", journal.EntityID, err)
 	}
 	return s.svc.syncDeletedRuleProjection(ctx, prev)
-}
-
-func bundleExistingPoolID(existing json.RawMessage) string {
-	if len(existing) == 0 {
-		return ""
-	}
-	var rec struct {
-		PoolID string `json:"pool_id"`
-	}
-	if json.Unmarshal(existing, &rec) != nil {
-		return ""
-	}
-	return rec.PoolID
 }
 
 func (s *indexService) syncBundleItemProjections(ctx context.Context, it validatedBundleItem, prevPoolID, prevTenantID string, entityRev int64) error {

@@ -5,10 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/control/centralconfig"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
-	"reflect"
-	"time"
 )
 
 func (s *configPolicyService) validateBundleItems(ctx context.Context, resources []json.RawMessage) ([]validatedBundleItem, error) {
@@ -71,39 +70,18 @@ func (s *configPolicyService) validateBudgetImportApproval(ctx context.Context, 
 	return nil
 }
 
-func normalizeBundleEnvelope(raw, existing json.RawMessage, revision int64, now time.Time) (json.RawMessage, error) {
-	var obj map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &obj); err != nil {
-		return nil, fmt.Errorf("control: decode bundle envelope: %w", err)
-	}
-	created := now.UTC()
-	if existing != nil {
-		var env domain.Envelope
-		if err := json.Unmarshal(existing, &env); err != nil {
-			return nil, fmt.Errorf("control: decode existing bundle envelope: %w", err)
+func validateTypedBundleItem(kind domain.EntityKind, id string, raw json.RawMessage) (validatedBundleItem, error) {
+	item, err := centralconfig.ValidateTypedBundleItem(kind, id, raw)
+	if err != nil {
+		if errors.Is(err, centralconfig.ErrUnprocessableBundleItem) {
+			return validatedBundleItem{}, unprocessable(ErrCodeUnprocessable, err.Error(), err)
 		}
-		created = env.CreatedAt.UTC()
+		return validatedBundleItem{}, err
 	}
-	revisionRaw, err := json.Marshal(revision)
-	if err != nil {
-		return nil, err
-	}
-	createdRaw, err := json.Marshal(created.Format(time.RFC3339Nano))
-	if err != nil {
-		return nil, err
-	}
-	updatedRaw, err := json.Marshal(now.UTC().Format(time.RFC3339Nano))
-	if err != nil {
-		return nil, err
-	}
-	obj["revision"] = revisionRaw
-	obj["created_at"] = createdRaw
-	obj["updated_at"] = updatedRaw
-	normalized, err := json.Marshal(obj)
-	if err != nil {
-		return nil, err
-	}
-	return normalized, nil
+	return validatedBundleItem{
+		kind: item.Kind, id: item.ID, raw: item.Raw,
+		poolSys: item.PoolSys, rule: item.Rule, budget: item.Budget, tenantQuota: item.TenantQuota,
+	}, nil
 }
 
 func (s *configPolicyService) validateNormalizedBundleItem(ctx context.Context, kind domain.EntityKind, id string, raw json.RawMessage) error {
@@ -112,28 +90,6 @@ func (s *configPolicyService) validateNormalizedBundleItem(ctx context.Context, 
 	}
 	_, err := validateTypedBundleItem(kind, id, raw)
 	return translateError(err)
-}
-
-func bundleItemAlreadyApplied(existing, desired json.RawMessage) (bool, error) {
-	decode := func(raw json.RawMessage) (map[string]any, error) {
-		var obj map[string]any
-		if err := json.Unmarshal(raw, &obj); err != nil {
-			return nil, err
-		}
-		delete(obj, "revision")
-		delete(obj, "created_at")
-		delete(obj, "updated_at")
-		return obj, nil
-	}
-	existingObj, err := decode(existing)
-	if err != nil {
-		return false, fmt.Errorf("control: decode existing bundle item: %w", err)
-	}
-	desiredObj, err := decode(desired)
-	if err != nil {
-		return false, fmt.Errorf("control: decode desired bundle item: %w", err)
-	}
-	return reflect.DeepEqual(existingObj, desiredObj), nil
 }
 
 func (s *configPolicyService) persistBundleItems(ctx context.Context, items []validatedBundleItem, recovering bool) error {
@@ -150,10 +106,10 @@ func (s *configPolicyService) persistBundleItem(ctx context.Context, it validate
 	prevPoolID := ""
 	prevTenantID := ""
 	if err == nil {
-		prevPoolID = bundleExistingPoolID(existing)
-		prevTenantID = bundleExistingTenantID(existing)
+		prevPoolID = centralconfig.ExistingPoolID(existing)
+		prevTenantID = centralconfig.ExistingTenantID(existing)
 		if recovering {
-			applied, appliedErr := bundleItemAlreadyApplied(existing, it.raw)
+			applied, appliedErr := centralconfig.BundleItemAlreadyApplied(existing, it.raw)
 			if appliedErr != nil {
 				return appliedErr
 			}
@@ -166,7 +122,7 @@ func (s *configPolicyService) persistBundleItem(ctx context.Context, it validate
 	switch {
 	case err == nil:
 		projectionRev = curRev + 1
-		normalized, err := normalizeBundleEnvelope(it.raw, existing, projectionRev, s.svc.nowUTC())
+		normalized, err := centralconfig.NormalizeBundleEnvelope(it.raw, existing, projectionRev, s.svc.nowUTC())
 		if err != nil {
 			return err
 		}
@@ -178,7 +134,7 @@ func (s *configPolicyService) persistBundleItem(ctx context.Context, it validate
 		}
 	case errors.Is(err, redisstore.ErrNotFound):
 		projectionRev = 1
-		normalized, err := normalizeBundleEnvelope(it.raw, nil, projectionRev, s.svc.nowUTC())
+		normalized, err := centralconfig.NormalizeBundleEnvelope(it.raw, nil, projectionRev, s.svc.nowUTC())
 		if err != nil {
 			return err
 		}

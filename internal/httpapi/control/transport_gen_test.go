@@ -405,6 +405,12 @@ func (f strictFixture) ExportConfig(_ context.Context, _ ExportConfigRequestObje
 func (f strictFixture) ImportConfig(_ context.Context, _ ImportConfigRequestObject) (ImportConfigResponseObject, error) {
 	return nil, f.err
 }
+func (f strictFixture) GetOnboardingStatus(_ context.Context, _ GetOnboardingStatusRequestObject) (GetOnboardingStatusResponseObject, error) {
+	return nil, f.err
+}
+func (f strictFixture) OnboardCIRepository(_ context.Context, _ OnboardCIRepositoryRequestObject) (OnboardCIRepositoryResponseObject, error) {
+	return nil, f.err
+}
 
 func TestStrictTransportResponses(t *testing.T) {
 	cases := []struct {
@@ -2300,6 +2306,91 @@ func TestStrictTransportResponses(t *testing.T) {
 		{"GET", "/v1/control/meta/capabilities", "GetCapabilities", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return GetCapabilitiesdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"POST", "/v1/control/onboarding/ci-repository", "OnboardCIRepository", 201, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return OnboardCIRepository201JSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/onboarding/ci-repository", "OnboardCIRepository", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return OnboardCIRepository400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/onboarding/ci-repository", "OnboardCIRepository", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return OnboardCIRepository401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/onboarding/ci-repository", "OnboardCIRepository", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return OnboardCIRepository403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/onboarding/ci-repository", "OnboardCIRepository", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return OnboardCIRepository404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/onboarding/ci-repository", "OnboardCIRepository", 409, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return OnboardCIRepository409ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/onboarding/ci-repository", "OnboardCIRepository", 412, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return OnboardCIRepository412ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/onboarding/ci-repository", "OnboardCIRepository", 422, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return OnboardCIRepository422ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/onboarding/ci-repository", "OnboardCIRepository", 428, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return OnboardCIRepository428ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/onboarding/ci-repository", "OnboardCIRepository", 503, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return OnboardCIRepository503ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/onboarding/ci-repository", "OnboardCIRepository", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return OnboardCIRepositorydefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"GET", "/v1/control/onboarding/status", "GetOnboardingStatus", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetOnboardingStatus200JSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/onboarding/status", "GetOnboardingStatus", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetOnboardingStatus400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/onboarding/status", "GetOnboardingStatus", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetOnboardingStatus401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/onboarding/status", "GetOnboardingStatus", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetOnboardingStatus403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/onboarding/status", "GetOnboardingStatus", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetOnboardingStatus404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/onboarding/status", "GetOnboardingStatus", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetOnboardingStatusdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
 			}
 		}},
 		{"GET", "/v1/control/policy", "GetPlatformPolicy", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
@@ -6067,6 +6158,11 @@ func TestStrictTransportRejectsInvalidRequests(t *testing.T) {
 		{"ImportConfig/malformed_json", "PUT", "/v1/control/config/import", "{", "", ""},
 		{"ImportConfig/duplicate_If-Match", "PUT", "/v1/control/config/import", "{}", "If-Match", ""},
 		{"ImportConfig/missing_If-Match", "PUT", "/v1/control/config/import", "{}", "", "If-Match"},
+		{"OnboardCIRepository/malformed_json", "POST", "/v1/control/onboarding/ci-repository", "{", "", ""},
+		{"OnboardCIRepository/duplicate_If-Match", "POST", "/v1/control/onboarding/ci-repository", "{}", "If-Match", ""},
+		{"OnboardCIRepository/missing_If-Match", "POST", "/v1/control/onboarding/ci-repository", "{}", "", "If-Match"},
+		{"OnboardCIRepository/duplicate_Idempotency-Key", "POST", "/v1/control/onboarding/ci-repository", "{}", "Idempotency-Key", ""},
+		{"OnboardCIRepository/missing_Idempotency-Key", "POST", "/v1/control/onboarding/ci-repository", "{}", "", "Idempotency-Key"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -7014,6 +7110,42 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if !JobGraphTriggerSourceWebhook.Valid() {
 		t.Errorf("JobGraphTriggerSourceWebhook should be valid")
+	}
+	if OnboardCIRepositoryRequestDispatchMode("m0-invalid").Valid() {
+		t.Errorf("invalid OnboardCIRepositoryRequestDispatchMode should be rejected")
+	}
+	if !OnboardCIRepositoryRequestDispatchModeCanary.Valid() {
+		t.Errorf("OnboardCIRepositoryRequestDispatchModeCanary should be valid")
+	}
+	if !OnboardCIRepositoryRequestDispatchModeLive.Valid() {
+		t.Errorf("OnboardCIRepositoryRequestDispatchModeLive should be valid")
+	}
+	if !OnboardCIRepositoryRequestDispatchModeShadow.Valid() {
+		t.Errorf("OnboardCIRepositoryRequestDispatchModeShadow should be valid")
+	}
+	if OnboardCIRepositoryResultDispatchMode("m0-invalid").Valid() {
+		t.Errorf("invalid OnboardCIRepositoryResultDispatchMode should be rejected")
+	}
+	if !OnboardCIRepositoryResultDispatchModeCanary.Valid() {
+		t.Errorf("OnboardCIRepositoryResultDispatchModeCanary should be valid")
+	}
+	if !OnboardCIRepositoryResultDispatchModeLive.Valid() {
+		t.Errorf("OnboardCIRepositoryResultDispatchModeLive should be valid")
+	}
+	if !OnboardCIRepositoryResultDispatchModeShadow.Valid() {
+		t.Errorf("OnboardCIRepositoryResultDispatchModeShadow should be valid")
+	}
+	if OnboardingStatusDispatchMode("m0-invalid").Valid() {
+		t.Errorf("invalid OnboardingStatusDispatchMode should be rejected")
+	}
+	if !OnboardingStatusDispatchModeCanary.Valid() {
+		t.Errorf("OnboardingStatusDispatchModeCanary should be valid")
+	}
+	if !OnboardingStatusDispatchModeLive.Valid() {
+		t.Errorf("OnboardingStatusDispatchModeLive should be valid")
+	}
+	if !OnboardingStatusDispatchModeShadow.Valid() {
+		t.Errorf("OnboardingStatusDispatchModeShadow should be valid")
 	}
 	if PlatformPolicyDedupePolicy("m0-invalid").Valid() {
 		t.Errorf("invalid PlatformPolicyDedupePolicy should be rejected")

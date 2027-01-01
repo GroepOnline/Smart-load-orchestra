@@ -19,16 +19,12 @@
       "lines": 5116
     },
     "internal/control": {
-      "files": 69,
-      "lines": 18987
+      "files": 68,
+      "lines": 18964
     },
     "internal/domain": {
       "files": 30,
       "lines": 7000
-    },
-    "internal/httpapi/control": {
-      "files": 21,
-      "lines": 2105
     },
     "internal/nodeapi": {
       "files": 25,

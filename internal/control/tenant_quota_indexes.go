@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/control/centralconfig"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
@@ -280,7 +281,7 @@ func (s *indexService) replayTenantQuotaPutJournal(ctx context.Context, journal 
 	if err := json.Unmarshal(journal.ResponsePayload, &next); err != nil {
 		return fmt.Errorf("control: decode journaled tenant quota %q: %w", journal.EntityID, err)
 	}
-	return s.svc.syncTenantQuotaProjection(ctx, next.ID, bundleExistingTenantID(journal.PreviousPayload), next.TenantID)
+	return s.svc.syncTenantQuotaProjection(ctx, next.ID, centralconfig.ExistingTenantID(journal.PreviousPayload), next.TenantID)
 }
 
 func (s *indexService) replayTenantQuotaDeleteJournal(ctx context.Context, journal entityMutationJournal) error {
@@ -289,19 +290,6 @@ func (s *indexService) replayTenantQuotaDeleteJournal(ctx context.Context, journ
 		return fmt.Errorf("control: decode journaled deleted tenant quota %q: %w", journal.EntityID, err)
 	}
 	return s.svc.syncDeletedTenantQuotaProjection(ctx, prev)
-}
-
-func bundleExistingTenantID(existing json.RawMessage) string {
-	if len(existing) == 0 {
-		return ""
-	}
-	var rec struct {
-		TenantID string `json:"tenant_id"`
-	}
-	if json.Unmarshal(existing, &rec) != nil {
-		return ""
-	}
-	return rec.TenantID
 }
 
 func (s *indexService) findTenantQuota(ctx context.Context, tenantID string) (domain.TenantQuota, bool, error) {

@@ -20,6 +20,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/cli/cluster"
 	cliilb "github.com/GroepOnline/Smart-load-orchestra/internal/cli/ilb"
+	clionboard "github.com/GroepOnline/Smart-load-orchestra/internal/cli/onboard"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/mcpadapter"
 	pkgauth "github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/pkg/httpclient"
@@ -51,6 +52,7 @@ var commands = map[string]commandFunc{
 	"auth":                authCmd,
 	"context":             cluster.Command(),
 	"doctor":              doctorCmd,
+	"onboard":             clionboard.Command(resolveEndpoint, apiDo),
 	"whoami":              whoamiCmd,
 	"apply":               applyCmd,
 	"validate":            validateCmd,
@@ -153,6 +155,7 @@ Commands:
   auth       Inspect active authentication status (auth status)
   context    Manage named cluster contexts (list, current, use, set, delete)
   doctor     Verify active context, RFC 9728 metadata, credentials, whoami, and telemetry reachability
+  onboard    Guided post-bootstrap onboarding wizard (first-job, github-ci)
   whoami     Call GET `+whoamiPath+` on the control plane
   apply      PUT a JSON document with ETag preconditions
   validate   Validate a JSON document against a JSON schema
@@ -163,7 +166,7 @@ Commands:
   register-toolchains  Probe node/python/rust/go exactly and update one System with ETag CAS
   health       Read GET /healthz
   ready        Read GET /readyz
-  job          List, inspect, list attempts for, cancel, or retry control-plane jobs
+  job          List, inspect, create, list attempts for, cancel, or retry control-plane jobs
   schedule     List, inspect, create, pause, resume, trigger, backfill, or delete schedules
   event-trigger  List, inspect, create, update, delete, or dry-run evaluate event triggers
   attempt      Inspect one live runtime attempt

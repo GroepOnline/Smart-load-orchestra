@@ -79,6 +79,19 @@ from `CHEF_BOOTSTRAP_CONFIG_DIR` (default `configs/bootstrap`) and initializes
 `ConfigRevision` `rev-1`. Leave it `false` for normal restarts and existing
 clusters.
 
+After bootstrapping, run the unified onboarding wizard to verify cluster
+defaults, submit a first smoke-test job, and register a GitHub repository with
+ready-to-run `chef-bridge` Class-C config:
+
+```bash
+./chef-cli onboard first-job --dry-run
+./chef-cli onboard github-ci --repo owner/repo --labels self-hosted,linux --output-dir ./onboard-out
+./chef-bridge serve-webhook --config ./onboard-out/bridge-webhook.json
+```
+
+See [`docs/FIRST-WORKLOAD-QUICKSTART.md`](docs/FIRST-WORKLOAD-QUICKSTART.md) for the
+complete `--bootstrap-write` to live webhook ingress walkthrough.
+
 ## Verification — `make verify`
 
 Run `tools/verify-candidate.sh` from a clean commit before publishing a PR.

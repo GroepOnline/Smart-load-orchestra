@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/cli/jobgraph"
+	clionboard "github.com/GroepOnline/Smart-load-orchestra/internal/cli/onboard"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
@@ -85,6 +86,7 @@ func jobCreateCmd(ctx context.Context, args []string, stdin io.Reader, stdout, s
 	dependsOn := fs.StringArray("depends-on", nil, "upstream dependency <job_id>[:allow_failure] (repeatable)")
 	idemKey := fs.String("idempotency-key", "", "Idempotency-Key header value (default: generated)")
 	expectedMode := fs.String("expected-dispatch-mode", "", "optional rollout-mode guard (shadow|canary|live)")
+	useDefaults := fs.Bool("use-defaults", false, "resolve missing pool/profile/source/tenant defaults from /v1/control/onboarding/status")
 	dryRun := fs.Bool("dry-run", false, "validate without persisting the job")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
@@ -99,11 +101,7 @@ func jobCreateCmd(ctx context.Context, args []string, stdin io.Reader, stdout, s
 	if err != nil {
 		return err
 	}
-	key, err := resolveIdempotencyKey("create", "", *dryRun, *idemKey, fs.Changed("idempotency-key"))
-	if err != nil {
-		return err
-	}
-	payload, effectiveKey, generatedKey, err := buildJobCreatePayload(fs, stdin, *file, jobCreateFlags{
+	flags := jobCreateFlags{
 		tenantID:       *tenantID,
 		poolID:         *poolID,
 		sourceID:       *sourceID,
@@ -113,9 +111,19 @@ func jobCreateCmd(ctx context.Context, args []string, stdin io.Reader, stdout, s
 		handoffMode:    *handoffMode,
 		estimatedUnits: *estimatedUnits,
 		budgetID:       *budgetID,
-		idempotencyKey: key,
 		dependsOn:      *dependsOn,
-	})
+	}
+	if *useDefaults {
+		if err := applyOnboardingDefaults(ctx, ep, *file, &flags); err != nil {
+			return err
+		}
+	}
+	key, err := resolveIdempotencyKey("create", "", *dryRun, *idemKey, fs.Changed("idempotency-key"))
+	if err != nil {
+		return err
+	}
+	flags.idempotencyKey = key
+	payload, effectiveKey, generatedKey, err := buildJobCreatePayload(fs, stdin, *file, flags)
 	if err != nil {
 		return err
 	}
@@ -143,6 +151,37 @@ func jobCreateCmd(ctx context.Context, args []string, stdin io.Reader, stdout, s
 		return withGeneratedKeyHint(responseError(http.MethodPost, "/v1/control/jobs", res, body), effectiveKey, generatedKey, *dryRun)
 	}
 	return withCommittedWriteKeyHint(writeBody(stdout, body), effectiveKey, generatedKey, *dryRun)
+}
+
+func applyOnboardingDefaults(ctx context.Context, endpoint, file string, f *jobCreateFlags) error {
+	if file != "" {
+		return errors.New("cannot combine --use-defaults with --file")
+	}
+	st, err := clionboard.FetchStatus(ctx, endpoint, apiDo)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(f.tenantID) == "" {
+		f.tenantID = "default"
+	}
+	if strings.TrimSpace(f.poolID) == "" {
+		f.poolID = st.DefaultPoolID
+	}
+	if strings.TrimSpace(f.profileID) == "" {
+		f.profileID = st.DefaultProfileID
+	}
+	if strings.TrimSpace(f.sourceID) == "" {
+		if st.DefaultSourceID != "" {
+			f.sourceID = st.DefaultSourceID
+		} else {
+			srcID, genErr := clionboard.GenerateSourceID()
+			if genErr != nil {
+				return genErr
+			}
+			f.sourceID = srcID
+		}
+	}
+	return nil
 }
 
 type jobCreateFlags struct {
