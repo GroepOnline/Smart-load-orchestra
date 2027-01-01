@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "7b99aca82ebddd27da1166c2f5791eb21638fa43",
   "base_tree_sha": "3b1cde0024fb6aa06a9cbeb03916e64fa0bd0967",
-  "diff_digest_sha256": "c75bcc01b740696605c2f13d9c322d87deda208f216f5fade9325be1c859bd3d",
+  "diff_digest_sha256": "906c9cac54b70f338cc0a47bcc21023fc2cfe10beea69d05c5a1188108cdcc82",
   "checks": [
     "verify-gate"
   ],
@@ -86,6 +86,11 @@
       "path": "internal/redisstore/lexbatch/lexbatch_test.go",
       "status": "A",
       "sha256": "0ebd49a55370f25950a938381d88af2a1d8c203e1faed6a1072f26f4e1050576"
+    },
+    {
+      "path": "internal/runtime/secrets_test.go",
+      "status": "M",
+      "sha256": "5983db88706334ded0a3d791fc095c659215cac0528e856fe0a84f0600e709f0"
     },
     {
       "path": "tools/check-file-budgets/baseline.json",
