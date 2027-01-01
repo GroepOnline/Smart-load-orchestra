@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "12b46e9f27c81ee436c279e4d2cc84bc4a5874e3",
-  "base_tree_sha": "08d455ed78a2ad1fd047d2dd14d67695aefbd147",
-  "diff_digest_sha256": "0cdf05e0171589f46642cb905385ba69bcf0c918862b4f9b553421f3c29b0f35",
+  "base_sha": "5042adf3332e61f712f88e126a6666586303e6e6",
+  "base_tree_sha": "c22c18857362ecc621907a0dc856b165b55b1aec",
+  "diff_digest_sha256": "a8a93be0025bf4c99efb045b0013e35885a7932621bb3c00df52bdad45ff1e30",
   "checks": [
     "verify-gate"
   ],
@@ -45,7 +45,7 @@
     {
       "path": "cmd/chef-cli/overview_events_test.go",
       "status": "M",
-      "sha256": "677038a3da3437912457b7a88675c487f1ffd4b327f848b8148b216edefd5569"
+      "sha256": "d073178454b9a43fa73f439743ff7060b249535e1441a9302c3e0ef7dce209c5"
     },
     {
       "path": "internal/cli/approvalgate/approval_gate.go",
