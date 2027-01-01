@@ -154,7 +154,7 @@ func newServeMetrics(cfg serverConfig, health *observability.Health, exporters .
 	if cfg.handlers.nodeService != nil {
 		metricsConfig.BudgetSettlementCounts = cfg.handlers.nodeService.BudgetSettlementCounts
 	}
-	if cfg.handlers.dpopMetrics != nil || cfg.handlers.revocationMetrics != nil || cfg.handlers.retentionMetrics != nil || cfg.handlers.eventTriggerConsumer != nil || exporter != nil {
+	if cfg.handlers.dpopMetrics != nil || cfg.handlers.revocationMetrics != nil || cfg.handlers.retentionMetrics != nil || cfg.handlers.workerLeaseMetrics != nil || cfg.handlers.eventTriggerConsumer != nil || exporter != nil {
 		metricsConfig.ExtraExposition = func(ctx context.Context, out *strings.Builder) {
 			if cfg.handlers.dpopMetrics != nil {
 				cfg.handlers.dpopMetrics.WritePrometheus(ctx, out)
@@ -163,6 +163,7 @@ func newServeMetrics(cfg serverConfig, health *observability.Health, exporters .
 				cfg.handlers.revocationMetrics.WritePrometheus(ctx, out)
 			}
 			cfg.handlers.retentionMetrics.WritePrometheus(ctx, out)
+			cfg.handlers.workerLeaseMetrics.WritePrometheus(ctx, out)
 			cfg.handlers.eventTriggerConsumer.WriteMetrics(ctx, out)
 			exporter.WriteMetrics(ctx, out)
 		}

@@ -94,6 +94,23 @@ func (s *ExclusiveLeaseStore) Renew(ctx context.Context, key, holderID string, f
 	return translateControl(err)
 }
 
+// Verify checks atomically that key is still held by holderID under fenceToken
+// and has not expired. It is read-only and does not require a WAITAOF write pin.
+func (s *ExclusiveLeaseStore) Verify(ctx context.Context, key, holderID string, fenceToken int64) error {
+	if holderID == "" || fenceToken < 1 {
+		return ErrBadInput
+	}
+	leaseKey, err := ExclusiveLeaseKey(key)
+	if err != nil {
+		return err
+	}
+	_, err = s.pin.Run(ctx, ControlExlVerify,
+		[]string{leaseKey},
+		[]any{s.nowMs(), key, holderID, fenceToken},
+		Pin{})
+	return translateControl(err)
+}
+
 // Release releases a held lease under matching holderID and fenceToken.
 func (s *ExclusiveLeaseStore) Release(ctx context.Context, key, holderID string, fenceToken int64) error {
 	if holderID == "" || fenceToken < 1 {

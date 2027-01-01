@@ -209,8 +209,10 @@ func TestSinglePlaneServeStartsCleanlyWithSnapshotPushEnabled(t *testing.T) {
 					handlers: planeHandlers{
 						snapshotEntityStore: &stubSnapshotEntityReader{},
 						controlMaxPageLimit: 100,
-						workerLeaseStore:    newMemLeaseStore(),
-						workerLeaseWindow:   time.Second,
+						workerLeaseConfig: workerLeaseConfig{
+							workerLeaseStore:  newMemLeaseStore(),
+							workerLeaseWindow: time.Second,
+						},
 					},
 				})
 			}()
@@ -317,8 +319,10 @@ func TestSnapshotPushFailoverEmitsStrictlyIncreasingSequenceWithLaggingClock(t *
 		snapshotEmitter:      emitterA,
 		snapshotCollector:    collect,
 		snapshotPushInterval: 5 * time.Millisecond,
-		workerLeaseStore:     store,
-		workerLeaseWindow:    500 * time.Millisecond,
+		workerLeaseConfig: workerLeaseConfig{
+			workerLeaseStore:  store,
+			workerLeaseWindow: 500 * time.Millisecond,
+		},
 	})
 
 	select {
@@ -336,8 +340,10 @@ func TestSnapshotPushFailoverEmitsStrictlyIncreasingSequenceWithLaggingClock(t *
 		snapshotEmitter:      emitterB,
 		snapshotCollector:    collect,
 		snapshotPushInterval: 5 * time.Millisecond,
-		workerLeaseStore:     store,
-		workerLeaseWindow:    500 * time.Millisecond,
+		workerLeaseConfig: workerLeaseConfig{
+			workerLeaseStore:  store,
+			workerLeaseWindow: 500 * time.Millisecond,
+		},
 	})
 	select {
 	case <-secondDone:

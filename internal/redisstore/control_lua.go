@@ -415,6 +415,7 @@ var ControlScripts = []*Script{
 	ControlExlAcquire,
 	ControlExlAcquireNext,
 	ControlExlRenew,
+	ControlExlVerify,
 	ControlExlRelease,
 	ControlExlReap,
 	ControlIdemBegin,

@@ -45,6 +45,12 @@ type telemetryPlaneHandlers struct {
 	telemetryService      *telemetryapi.Service
 }
 
+type workerLeaseConfig struct {
+	workerLeaseStore   workerlease.LeaseStore
+	workerLeaseWindow  time.Duration
+	workerLeaseMetrics *workerlease.Metrics
+}
+
 type planeHandlers struct {
 	control         http.Handler
 	controlScoped   http.Handler
@@ -55,16 +61,15 @@ type planeHandlers struct {
 	mcp             http.Handler
 	node            http.Handler
 	telemetryPlaneHandlers
-	protectedResource     *mcpadapter.ProtectedResourceMetadataHandler
-	lifecycleWebhook      http.Handler
-	denylist              *auth.RevocationDenylist
-	revocationSyncer      *auth.RevocationSyncer
-	revocationMetrics     *auth.RevocationMetrics
-	dpopMetrics           *auth.DPoPReplayMetrics
-	retentionMetrics      *observability.RetentionMetrics
-	retentionSweeper      *retention.Sweeper
-	workerLeaseStore      workerlease.LeaseStore
-	workerLeaseWindow     time.Duration
+	protectedResource *mcpadapter.ProtectedResourceMetadataHandler
+	lifecycleWebhook  http.Handler
+	denylist          *auth.RevocationDenylist
+	revocationSyncer  *auth.RevocationSyncer
+	revocationMetrics *auth.RevocationMetrics
+	dpopMetrics       *auth.DPoPReplayMetrics
+	retentionMetrics  *observability.RetentionMetrics
+	retentionSweeper  *retention.Sweeper
+	workerLeaseConfig
 	controlService        *controlsvc.Service
 	eventTriggerConsumer  *controlsvc.EventTriggerStreamConsumer
 	controlBootstrapCheck observability.CheckFunc

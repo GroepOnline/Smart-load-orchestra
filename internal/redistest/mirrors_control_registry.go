@@ -52,6 +52,7 @@ var controlScriptImpls = map[string]scriptImpl{
 	"control_exl_acquire":                              mirrorControlExlAcquire,
 	"control_exl_acquire_next":                         mirrorControlExlAcquireNext,
 	"control_exl_renew":                                mirrorControlExlRenew,
+	"control_exl_verify":                               mirrorControlExlVerify,
 	"control_exl_release":                              mirrorControlExlRelease,
 	"control_exl_reap":                                 mirrorControlExlReap,
 	"control_idem_begin":                               mirrorControlIdemBegin,
