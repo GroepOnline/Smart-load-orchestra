@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "ff806e598fceacfe4b4367ea13174c30c0972a3b",
-  "base_tree_sha": "992145ca9c87264f265dfdd579b87b252fb579a8",
-  "diff_digest_sha256": "2376c6d3ed44c6a6277ef7626abcf8d4f476df21984d449be730962da8023092",
+  "base_sha": "539be0791e28fcd86fd2f344a55d231293682c27",
+  "base_tree_sha": "4c389d2cd99bdd70684204159bb5e278621d6dbd",
+  "diff_digest_sha256": "94b10f01d4be89d011c96a9bf9fa0954fc4cb674c109156fb3454ddc7ad775be",
   "checks": [
     "verify-gate"
   ],
@@ -15,7 +15,7 @@
     {
       "path": "api/openapi/control-v1.yaml",
       "status": "M",
-      "sha256": "e00f4b0c58bf202f3822f85567bcb3a719ce477f52be3406ac629263f610df72"
+      "sha256": "fad78a1d6a7b75132b06426f6a961f9fe8763b36f9804e60440328c4208d4084"
     },
     {
       "path": "api/openapi/telemetry-v1.yaml",
@@ -35,7 +35,7 @@
     {
       "path": "cmd/chef-cli/job_attempts.go",
       "status": "M",
-      "sha256": "fadb057d5193b74e6c5716d941aa96e7a09dcfae2297dcef32dbe73461da9f97"
+      "sha256": "2a892d1a3cf03f8d3dac7b9f3151b1e1ee18543a6ff700a6602b00caf218fa59"
     },
     {
       "path": "cmd/chef-cli/overview.go",
@@ -100,7 +100,7 @@
     {
       "path": "internal/httpapi/control/server.gen.go",
       "status": "M",
-      "sha256": "7fdef1c89c61cb2ba13cfd0bf15114669917519ca5f40f50c8f5143baf721ccc"
+      "sha256": "b16f6e3707b45abe00f630ff6c305a3ee148cad4a40edc0578d5a3df721ba5e1"
     },
     {
       "path": "internal/httpapi/telemetry/server.gen.go",
@@ -115,7 +115,7 @@
     {
       "path": "internal/mcpadapter/tools_approval_gate.go",
       "status": "A",
-      "sha256": "88ec303cc906bb5edcad475e1f9a83b3bd7e2b7c8a5cb0ccf7a3e7b1dc8b4db9"
+      "sha256": "a0743ac9f44e0464c21f5bbbfc9a90c02e12539b571ca4913bbe22b3e7c9d9e7"
     },
     {
       "path": "internal/mcpadapter/tools_approval_gate_test.go",
@@ -145,17 +145,32 @@
     {
       "path": "packages/orchestra-sdk/contract-lock.json",
       "status": "M",
-      "sha256": "47423ce8a68ec7824b2961a3d4f02965c0c4cedf164a1b86826ca25871b33711"
+      "sha256": "d240c037ef4fbeee750264f3000563810e13db24e7bf54d1a9860b8343aa509c"
     },
     {
       "path": "packages/orchestra-sdk/src/generated.ts",
       "status": "M",
-      "sha256": "7f2d5169e15a8ff8125a9f2eece6f33b42b1fdc013f498ca43c43652821bd67f"
+      "sha256": "955d28ab812e26d1779adb389fd83ff77772dd08993141db031307cd01cd62c7"
     },
     {
       "path": "pkg/sdk/control/client.gen.go",
       "status": "M",
-      "sha256": "5295391bab80e661dfc06dfd882c0619e852975b4430cc8c8b7d076729b6b8a2"
+      "sha256": "4f8e7ddd510bce51a7409aaa3528db969a4b4effa438b0ab4970c553aa3566af"
+    },
+    {
+      "path": "pkg/sdk/control/client_001.gen.go",
+      "status": "M",
+      "sha256": "f5a31e76c6d00c74d79c1129b431d3a2356848764705a3456d599a7efd05e435"
+    },
+    {
+      "path": "pkg/sdk/control/client_002.gen.go",
+      "status": "M",
+      "sha256": "6655d6d8c6ce8baf0021c870460e955531b7d8991e11f9b86c50f55a42e5dcde"
+    },
+    {
+      "path": "pkg/sdk/control/client_003.gen.go",
+      "status": "M",
+      "sha256": "51671d9898b356cb016d8eabec0012b1a003104f7943d20361304d3f6bb078f5"
     },
     {
       "path": "pkg/sdk/telemetry/client.gen.go",
@@ -171,7 +186,7 @@
   "proof_artifacts": [
     {
       "path": "api/openapi/control-v1.yaml",
-      "sha256": "e00f4b0c58bf202f3822f85567bcb3a719ce477f52be3406ac629263f610df72"
+      "sha256": "fad78a1d6a7b75132b06426f6a961f9fe8763b36f9804e60440328c4208d4084"
     },
     {
       "path": "api/openapi/telemetry-v1.yaml",
@@ -195,7 +210,7 @@
     },
     {
       "path": "internal/httpapi/control/server.gen.go",
-      "sha256": "7fdef1c89c61cb2ba13cfd0bf15114669917519ca5f40f50c8f5143baf721ccc"
+      "sha256": "b16f6e3707b45abe00f630ff6c305a3ee148cad4a40edc0578d5a3df721ba5e1"
     },
     {
       "path": "internal/httpapi/telemetry/server.gen.go",
@@ -203,7 +218,19 @@
     },
     {
       "path": "pkg/sdk/control/client.gen.go",
-      "sha256": "5295391bab80e661dfc06dfd882c0619e852975b4430cc8c8b7d076729b6b8a2"
+      "sha256": "4f8e7ddd510bce51a7409aaa3528db969a4b4effa438b0ab4970c553aa3566af"
+    },
+    {
+      "path": "pkg/sdk/control/client_001.gen.go",
+      "sha256": "f5a31e76c6d00c74d79c1129b431d3a2356848764705a3456d599a7efd05e435"
+    },
+    {
+      "path": "pkg/sdk/control/client_002.gen.go",
+      "sha256": "6655d6d8c6ce8baf0021c870460e955531b7d8991e11f9b86c50f55a42e5dcde"
+    },
+    {
+      "path": "pkg/sdk/control/client_003.gen.go",
+      "sha256": "51671d9898b356cb016d8eabec0012b1a003104f7943d20361304d3f6bb078f5"
     },
     {
       "path": "pkg/sdk/telemetry/client.gen.go",

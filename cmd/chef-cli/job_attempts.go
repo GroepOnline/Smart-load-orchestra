@@ -43,7 +43,7 @@ func jobUsage(w io.Writer) {
   chef-cli job <jobId> [--endpoint <url>]
   chef-cli job create [--file <path|->] [--depends-on <job_id>[:allow_failure]] [--tenant-id <id>] [--pool-id <id>] [--source-id <id>] [--profile-id <id>] [--idempotency-key <key>] [--dry-run] [--endpoint <url>]
   chef-cli job batch --file <path|-> [--idempotency-key <key>] [--dry-run] [--expected-dispatch-mode <shadow|canary|live>] [--endpoint <url>]
-  chef-cli job deps <jobId> [--json] [--endpoint <url>]
+  chef-cli job deps <jobId> [--format table|tree|mermaid|json] [--depth <n>] [--direction both|upstream|downstream] [--json] [--endpoint <url>]
   chef-cli job approve <jobId> [--if-match <rev>] [--idempotency-key <key>] [--yes] [--dry-run] [--endpoint <url>]
   chef-cli job reject <jobId> [--if-match <rev>] [--idempotency-key <key>] [--yes] [--dry-run] [--endpoint <url>]
   chef-cli job list [--state <state>] [--tenant-id <id>] [--repository-id <id>] [--pool-id <id>] [--cursor <cursor>] [--limit <n>] [--endpoint <url>]

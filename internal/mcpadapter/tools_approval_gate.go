@@ -76,6 +76,18 @@ type approvalListPageLite struct {
 	NextCursor string               `json:"next_cursor,omitempty"`
 }
 
+type jobRecordLite struct {
+	ID        string       `json:"id"`
+	TenantID  string       `json:"tenant_id"`
+	State     string       `json:"state"`
+	DependsOn []jobDepEdge `json:"depends_on"`
+}
+
+type jobListPageLite struct {
+	Items      []jobRecordLite `json:"items"`
+	NextCursor string          `json:"next_cursor"`
+}
+
 func fetchApprovalGateJob(ctx context.Context, do RequestFunc, escapedJobID string) (approvalGateJobRecord, error) {
 	resp, err := do(ctx, APIRequest{
 		Plane:  PlaneControl,
