@@ -5,95 +5,249 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "05d764f72b6a00fee79c29c38fa37728ba328388",
-  "base_tree_sha": "98979e23a7fc9db9eaa86b8a30aeb47396b75ba7",
-  "diff_digest_sha256": "42efc76e4d94afe93cfc9129133efb7c2ca3398082b82c517fc8e3d7aba729e5",
+  "base_sha": "2f963153676d77f204626511a15f90d854d73249",
+  "base_tree_sha": "f95aa473f69718f806f2da9d08064e9279b994ce",
+  "diff_digest_sha256": "4ad2185f3a6c0c1988e9eac37d3db351b3352b93b21bc7c971e1c996c82c80d5",
   "checks": [
     "verify-gate"
   ],
   "changed_files": [
     {
-      "path": "cmd/chef-server/control_plane.go",
+      "path": "README.md",
       "status": "M",
-      "sha256": "e303a74dc8d231300617ec15b590f684916de1f42cacd9f6cb6b7b9cdbf50f53"
+      "sha256": "28e91645d9d4beb585da86e91db85b44c48492d7807fbd27ad1c98563115ef4b"
     },
     {
-      "path": "cmd/chef-server/node_auth_test.go",
+      "path": "api/openapi/control-v1.yaml",
       "status": "M",
-      "sha256": "dbe4f8a568967259854a8e8d72a6f409360966fbbd31feb8dde4366ed4527d54"
+      "sha256": "eb5b86361b5651037870acbfa09dfe791f81d32fb77ad9db4a493bb27462512f"
     },
     {
-      "path": "cmd/chef-server/plane_builders.go",
+      "path": "cmd/chef-bridge/main.go",
       "status": "M",
-      "sha256": "6a82ceb20c0bd4d93b276b7719faec1a4118c5223038cb69fae0cf596fa41e90"
+      "sha256": "b5b2737610a7280203bb4647ecc2bc5910f4536b1e2eae59b833b2dddd3cd7ec"
     },
     {
-      "path": "internal/auth/dpop_verify.go",
+      "path": "cmd/chef-cli/job_deps.go",
       "status": "M",
-      "sha256": "d0f2bae86f5a92c8aefc782160293e9d418ed753adc34838d8c978cb1c2fe68a"
+      "sha256": "2ed3b45deeab05c6b58a5a49f304991dbdf6f79c3844034d4c8d5a2162539e47"
     },
     {
-      "path": "internal/auth/dpop_verify_test.go",
+      "path": "cmd/chef-cli/main.go",
       "status": "M",
-      "sha256": "66f6ded9cace4be600efc40dbb74b60587d8584010baf61431ace97532ab7cb0"
+      "sha256": "dde0d792a78ea3955d3e2033b10191966077d47da4ecf547e1b1903eacff32d7"
     },
     {
-      "path": "internal/auth/dpopproxy/doc.go",
+      "path": "cmd/chef-cli/onboard_test.go",
       "status": "A",
-      "sha256": "5456aa15c3181a8ba86c74e8f6f7b95f9d75b8319636b305da73101f1edad9e3"
+      "sha256": "99af67e81ba10a0fc53235b73769aca6577f655df37da9692d3aac30dca86ba4"
     },
     {
-      "path": "internal/auth/dpopproxy/dpop_proxy.go",
+      "path": "configs/bridge-webhook.example.json",
       "status": "A",
-      "sha256": "9b7f3122402ea7aa97dda2ae962c1576cab97c3bfb1b4326ad6661ff3145a517"
+      "sha256": "055e00296575d639e2fec6f7002ce34b1e32fb18e68cc50b058ad59f73ef2d47"
     },
     {
-      "path": "internal/auth/dpopproxy/dpop_proxy_test.go",
+      "path": "docs/FIRST-WORKLOAD-QUICKSTART.md",
       "status": "A",
-      "sha256": "74ed68bdad28330759eaf785544f2826e9cee20c05c6cfdb0354f0beb4747aac"
+      "sha256": "f7901db9fcc1ebdb9d87b47559a3befd8111a001b671c491154b70b8d2f20203"
     },
     {
-      "path": "third_party/auth-go/authgo_contract_test.go",
-      "status": "M",
-      "sha256": "f2c36b27ac467f81beb3536648b50360c3701c90d2cec1060c14def281be5092"
-    },
-    {
-      "path": "third_party/auth-go/conformance_test.go",
-      "status": "M",
-      "sha256": "ce7b3d0fdd12ffda4a8f3bc17e86c1e16bfb657e2ef5581d1beedd82cac617a2"
-    },
-    {
-      "path": "third_party/auth-go/dpop_proxy.go",
+      "path": "internal/bridge/direct/ingress_config.go",
       "status": "A",
-      "sha256": "d7e00c1d79d7bde48047d633aac010432d4acfce996377bf2147bc5175a50b60"
+      "sha256": "62f972054040d67c32e3e932118bcda6e258ab79e3d1043bb58d323b0212c431"
     },
     {
-      "path": "third_party/auth-go/dpop_verify.go",
-      "status": "M",
-      "sha256": "cc3990e6a18b0423f58b6e00c0fb4d6986f8325a6e77cffdbc987f983f2c3e3a"
-    },
-    {
-      "path": "third_party/auth-go/dpop_verify_test.go",
+      "path": "internal/bridge/direct/ingress_config_test.go",
       "status": "A",
-      "sha256": "b210b8c53a0e65e3dbdbb0ada0899ab5d5395ee9798ba4b694c7754db896560b"
+      "sha256": "903f55d6809ac9f3ce02df3d16d63a4cccf20145e1ad18c02068de0eaa3692f2"
     },
     {
-      "path": "third_party/auth-go/go.mod",
+      "path": "internal/bridge/direct/ingress_server.go",
       "status": "M",
-      "sha256": "a0babdfe1abedf4427deedc836657cf2d662f282b96258685c4c14e5ceb97759"
+      "sha256": "d7d20e28caec2c1db40407bfa62b4a06febd2a7ba92acc73d73625fc38ace135"
     },
     {
-      "path": "third_party/auth-go/replay.go",
+      "path": "internal/cli/onboard/github_ci.go",
+      "status": "A",
+      "sha256": "27150a439e36f40dc96938a72a813cec60f303150656ba617225064cb2415aa8"
+    },
+    {
+      "path": "internal/cli/onboard/onboard.go",
+      "status": "A",
+      "sha256": "b736d08e7b95beb46f733e2cfc0f905c38c178601b835df68f3e85843163ef52"
+    },
+    {
+      "path": "internal/cli/onboard/onboard_test.go",
+      "status": "A",
+      "sha256": "6bd5896057437fd330aa44cab7651f060be83eb1663ad78db171e3c8208a531d"
+    },
+    {
+      "path": "internal/control/centralconfig/bundle.go",
+      "status": "A",
+      "sha256": "f3f03afee86ae73c70177fe1c2efec0f7cdab0bbe56b9c99763759a34cda306f"
+    },
+    {
+      "path": "internal/control/centralconfig/bundle_test.go",
+      "status": "A",
+      "sha256": "7ef17f208c8829a1f9241731df7b59209c2a41b5ea5c258f8c377e9432b2a329"
+    },
+    {
+      "path": "internal/control/centralconfig/validators.go",
+      "status": "A",
+      "sha256": "a3aef5ad900b4c98b8217df8454decccd7e5fdf36f871f719fc8874c7dbf1cdd"
+    },
+    {
+      "path": "internal/control/config.go",
       "status": "M",
-      "sha256": "6c7583d4c1c2ea00db3322ea88a2c58174087aa2d6e8cffec7360b60eefdf8fd"
+      "sha256": "facd70914d1da96d1eac59f3b29e57be97a03a2910318d2a389c9527564ac63a"
+    },
+    {
+      "path": "internal/control/config_bundle.go",
+      "status": "M",
+      "sha256": "bd02c602f0b6e6cf3bd012a401fef6b47c28791ed45b0fd167a9caa02df66904"
+    },
+    {
+      "path": "internal/control/config_validators.go",
+      "status": "D",
+      "sha256": ""
+    },
+    {
+      "path": "internal/control/control_ordering_regression_test.go",
+      "status": "M",
+      "sha256": "ef093369fd3d596f77cca665bee708e6afa11f9c4a74030ddf2cdb17a1d21e5c"
+    },
+    {
+      "path": "internal/control/onboarding/helpers.go",
+      "status": "A",
+      "sha256": "2f3640dc1a47c5659531ea45f181be02e9bceaa9337387986df65bcbb290b50c"
+    },
+    {
+      "path": "internal/control/onboarding/onboarding.go",
+      "status": "A",
+      "sha256": "44bcf493f4acc232d0b1ed3dce32b4483b89ebc5926262ba3c9a51186b0998f2"
+    },
+    {
+      "path": "internal/control/onboarding/onboarding_test.go",
+      "status": "A",
+      "sha256": "6c87ae6558b8c68dcba0baa21cc5487f7e94a79408a95135c544bf02f820322f"
+    },
+    {
+      "path": "internal/control/onboarding_test.go",
+      "status": "A",
+      "sha256": "202ba022f2f4248ede4e2c5b7009a8bbe09a1f95803f7bd2113cc9cb52f00baf"
+    },
+    {
+      "path": "internal/control/pool_indexes.go",
+      "status": "M",
+      "sha256": "a0d6c4dc7a81e909a21e1cc6440698c677d4de4abcbe8d8deced4a21131c07dd"
+    },
+    {
+      "path": "internal/control/tenant_quota_indexes.go",
+      "status": "M",
+      "sha256": "de2f4446857c91ca547317735bfefb4499035b088bf46cb19528705a88e1373a"
+    },
+    {
+      "path": "internal/httpapi/control/adapter_custom.go",
+      "status": "M",
+      "sha256": "539b92576dcedecbae56a07a0b16a10bc2144d3a25ed7861b708327486715709"
+    },
+    {
+      "path": "internal/httpapi/control/adapter_custom_test.go",
+      "status": "M",
+      "sha256": "3a8e37f94390f3b6c078edb729d712b77a5702e69e326ced40bc13b884e5fde9"
+    },
+    {
+      "path": "internal/httpapi/control/adapter_shared.go",
+      "status": "D",
+      "sha256": ""
+    },
+    {
+      "path": "internal/httpapi/control/convert.go",
+      "status": "M",
+      "sha256": "f915c9bdb5816d2f6e5860139590286a90d240fa4940f38bbe67ed71fc1b0270"
+    },
+    {
+      "path": "internal/httpapi/control/onboarding_test.go",
+      "status": "A",
+      "sha256": "8da98ed1dde60871e70ca0ef70dbf6ea03e5484e8f66e4a956049d8d4a441ede"
+    },
+    {
+      "path": "internal/httpapi/control/server.gen.go",
+      "status": "M",
+      "sha256": "f2bd5ab743f779aa84389d3190f092a1789ab507ba7193d5ab59835594497084"
+    },
+    {
+      "path": "internal/httpapi/control/server.go",
+      "status": "M",
+      "sha256": "f7013ce279609471640dec185538ad17d7f278f88b4c0eb5a01d1093b7bd1357"
+    },
+    {
+      "path": "internal/httpapi/control/transport_gen_test.go",
+      "status": "M",
+      "sha256": "63f8894ea9b03726cd5b812f5c9396fef1155f0656150a128680e76fa1e13e63"
+    },
+    {
+      "path": "packages/orchestra-sdk/contract-lock.json",
+      "status": "M",
+      "sha256": "43f56e2327f1f72e5f449de476f1eb82deb07cb4a75ce7bd7d04a365fbd41104"
+    },
+    {
+      "path": "packages/orchestra-sdk/src/generated-control.ts",
+      "status": "M",
+      "sha256": "45455a8cdcbd9eb35c6f89ae15365f7cbedf3748fd4ab256625a168777a478d2"
+    },
+    {
+      "path": "packages/orchestra-sdk/src/generated.ts",
+      "status": "M",
+      "sha256": "9c065198def591304a904ec918c21dc2e3242da46c22f7905ade4d2ec346553c"
+    },
+    {
+      "path": "pkg/sdk/control/client.gen.go",
+      "status": "M",
+      "sha256": "ccf2bac7e1e34482bf0cbf327c5eee3e94172cf2e8b6deaf7536c4148ff00485"
+    },
+    {
+      "path": "pkg/sdk/control/client_001.gen.go",
+      "status": "M",
+      "sha256": "2203a13dbc0b8db37c7fef8f6acd81778020f51c20a2d3e7c06d571ec80aa0d0"
+    },
+    {
+      "path": "pkg/sdk/control/client_002.gen.go",
+      "status": "M",
+      "sha256": "d2d1392e9fcf9c0f167a49bc170d486710c75303a2a08bc1179aac52e6e40b38"
+    },
+    {
+      "path": "pkg/sdk/control/client_003.gen.go",
+      "status": "M",
+      "sha256": "1b5942ee4bd1c662baf0f3badd8f726047701d418ff87e3b6effa06eae0cdc03"
+    },
+    {
+      "path": "tests/contract_invariants_test.go",
+      "status": "M",
+      "sha256": "03c5838a47730f6d46bb0c51b80a7c367583d37bef85ae30572a80abe0747d44"
+    },
+    {
+      "path": "tests/integration/control/onboarding_test.go",
+      "status": "A",
+      "sha256": "de179d3cb66ff7e852469cc9c82792bb6b67400d2a1daafe71432361d3282bb7"
     },
     {
       "path": "tools/check-file-budgets/baseline.json",
       "status": "M",
-      "sha256": "ec4240c80828e53ce00558534df59e682be8680aa68be3e7ce6698f1d7e82e1a"
+      "sha256": "8af8bc799ccc98591e4c162ef5851664650394eaa1829389bfe4f80cb4746484"
+    },
+    {
+      "path": "tools/check-file-budgets/test-baseline.json",
+      "status": "M",
+      "sha256": "e7887cb7330d607966f2a5c3ec746b843537f61f17e176cf340e3cf7c179c891"
     }
   ],
   "proof_artifacts": [
+    {
+      "path": "api/openapi/control-v1.yaml",
+      "sha256": "eb5b86361b5651037870acbfa09dfe791f81d32fb77ad9db4a493bb27462512f"
+    },
     {
       "path": "internal/bootstrap/testdata/bootstrap-mapping.json",
       "sha256": "9316913d534aa0ca0928b5f7da3cc428c6d22cee8c08debf22ab26fb73828f8b"
@@ -109,6 +263,26 @@
     {
       "path": "internal/bootstrap/testdata/workflow-routing.json",
       "sha256": "c13c1f2789306ee1f2bfec3ee126b68d749c69e75cf0e00e698299735b51b040"
+    },
+    {
+      "path": "internal/httpapi/control/server.gen.go",
+      "sha256": "f2bd5ab743f779aa84389d3190f092a1789ab507ba7193d5ab59835594497084"
+    },
+    {
+      "path": "pkg/sdk/control/client.gen.go",
+      "sha256": "ccf2bac7e1e34482bf0cbf327c5eee3e94172cf2e8b6deaf7536c4148ff00485"
+    },
+    {
+      "path": "pkg/sdk/control/client_001.gen.go",
+      "sha256": "2203a13dbc0b8db37c7fef8f6acd81778020f51c20a2d3e7c06d571ec80aa0d0"
+    },
+    {
+      "path": "pkg/sdk/control/client_002.gen.go",
+      "sha256": "d2d1392e9fcf9c0f167a49bc170d486710c75303a2a08bc1179aac52e6e40b38"
+    },
+    {
+      "path": "pkg/sdk/control/client_003.gen.go",
+      "sha256": "1b5942ee4bd1c662baf0f3badd8f726047701d418ff87e3b6effa06eae0cdc03"
     }
   ]
 }

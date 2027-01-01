@@ -23,6 +23,7 @@ type JobBatchDependency struct {
 	JobID          string                 `json:"job_id,omitempty"`
 	AllowFailure   bool                   `json:"allow_failure,omitempty"`
 	ArtifactInputs []domain.ArtifactInput `json:"artifact_inputs,omitempty"`
+	OutputInputs   []domain.OutputInput   `json:"output_inputs,omitempty"`
 }
 
 // JobBatchItem describes a single job node in a CreateJobBatch request.
@@ -240,6 +241,7 @@ func resolveBatchItemDependencies(item JobBatchItem, idByKey map[string]string) 
 			JobID:          resolvedID,
 			AllowFailure:   dep.AllowFailure,
 			ArtifactInputs: slices.Clone(dep.ArtifactInputs),
+			OutputInputs:   slices.Clone(dep.OutputInputs),
 		})
 	}
 	return deps

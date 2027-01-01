@@ -7,6 +7,112 @@ import (
 	"net/http"
 )
 
+// StatusCode returns HTTPResponse.StatusCode
+func (r BulkCancelJobsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r BulkCancelJobsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type BulkRetryJobsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *BulkJobActionReport
+	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
+	ApplicationproblemJSON400 *BadRequest
+	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
+	ApplicationproblemJSON401 *Unauthorized
+	// ApplicationproblemJSON403 the response for an HTTP 403 `application/problem+json` response
+	ApplicationproblemJSON403 *Forbidden
+	// ApplicationproblemJSON409 the response for an HTTP 409 `application/problem+json` response
+	ApplicationproblemJSON409 *Conflict
+	// ApplicationproblemJSON422 the response for an HTTP 422 `application/problem+json` response
+	ApplicationproblemJSON422 *Unprocessable
+	// ApplicationproblemJSON503 the response for an HTTP 503 `application/problem+json` response
+	ApplicationproblemJSON503 *IntrospectionUnavailable
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *UnexpectedError
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r BulkRetryJobsResponse) GetJSON200() *BulkJobActionReport {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
+func (r BulkRetryJobsResponse) GetApplicationproblemJSON400() *BadRequest {
+	return r.ApplicationproblemJSON400
+}
+
+// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
+func (r BulkRetryJobsResponse) GetApplicationproblemJSON401() *Unauthorized {
+	return r.ApplicationproblemJSON401
+}
+
+// GetApplicationproblemJSON403 returns the response for an HTTP 403 `application/problem+json` response
+func (r BulkRetryJobsResponse) GetApplicationproblemJSON403() *Forbidden {
+	return r.ApplicationproblemJSON403
+}
+
+// GetApplicationproblemJSON409 returns the response for an HTTP 409 `application/problem+json` response
+func (r BulkRetryJobsResponse) GetApplicationproblemJSON409() *Conflict {
+	return r.ApplicationproblemJSON409
+}
+
+// GetApplicationproblemJSON422 returns the response for an HTTP 422 `application/problem+json` response
+func (r BulkRetryJobsResponse) GetApplicationproblemJSON422() *Unprocessable {
+	return r.ApplicationproblemJSON422
+}
+
+// GetApplicationproblemJSON503 returns the response for an HTTP 503 `application/problem+json` response
+func (r BulkRetryJobsResponse) GetApplicationproblemJSON503() *IntrospectionUnavailable {
+	return r.ApplicationproblemJSON503
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r BulkRetryJobsResponse) GetApplicationproblemJSONDefault() *UnexpectedError {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r BulkRetryJobsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r BulkRetryJobsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r BulkRetryJobsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r BulkRetryJobsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type DeleteJobResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -11038,94 +11144,4 @@ func (c *ClientWithResponses) GetSchemaWithResponse(ctx context.Context, kind st
 		return nil, err
 	}
 	return ParseGetSchemaResponse(rsp)
-}
-
-// PutSchemaWithBodyWithResponse Put Schema
-//
-// Register a new schema with If-None-Match set to '*' (201), or replace a schema using its current revision in If-Match (200). Supply exactly one precondition header. Neither header returns 428; both headers return 400. A supplied precondition that is not met returns 412.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /v1/control/schemas/{kind} (the `PutSchema` operationId).
-func (c *ClientWithResponses) PutSchemaWithBodyWithResponse(ctx context.Context, kind string, params *PutSchemaParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutSchemaResponse, error) {
-	rsp, err := c.PutSchemaWithBody(ctx, kind, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParsePutSchemaResponse(rsp)
-}
-
-// PutSchemaWithResponse Put Schema
-//
-// Register a new schema with If-None-Match set to '*' (201), or replace a schema using its current revision in If-Match (200). Supply exactly one precondition header. Neither header returns 428; both headers return 400. A supplied precondition that is not met returns 412.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /v1/control/schemas/{kind} (the `PutSchema` operationId).
-func (c *ClientWithResponses) PutSchemaWithResponse(ctx context.Context, kind string, params *PutSchemaParams, body PutSchemaJSONRequestBody, reqEditors ...RequestEditorFn) (*PutSchemaResponse, error) {
-	rsp, err := c.PutSchema(ctx, kind, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParsePutSchemaResponse(rsp)
-}
-
-// ListSecretRefWithResponse List Secret Ref
-//
-// List Secret Ref.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/control/secret-refs (the `ListSecretRef` operationId).
-func (c *ClientWithResponses) ListSecretRefWithResponse(ctx context.Context, params *ListSecretRefParams, reqEditors ...RequestEditorFn) (*ListSecretRefResponse, error) {
-	rsp, err := c.ListSecretRef(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseListSecretRefResponse(rsp)
-}
-
-// CreateSecretRefWithBodyWithResponse Create Secret Ref
-//
-// Create Secret Ref.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/control/secret-refs (the `CreateSecretRef` operationId).
-func (c *ClientWithResponses) CreateSecretRefWithBodyWithResponse(ctx context.Context, params *CreateSecretRefParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateSecretRefResponse, error) {
-	rsp, err := c.CreateSecretRefWithBody(ctx, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCreateSecretRefResponse(rsp)
-}
-
-// CreateSecretRefWithResponse Create Secret Ref
-//
-// Create Secret Ref.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/control/secret-refs (the `CreateSecretRef` operationId).
-func (c *ClientWithResponses) CreateSecretRefWithResponse(ctx context.Context, params *CreateSecretRefParams, body CreateSecretRefJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateSecretRefResponse, error) {
-	rsp, err := c.CreateSecretRef(ctx, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCreateSecretRefResponse(rsp)
-}
-
-// DeleteSecretRefWithResponse Delete Secret Ref
-//
-// Delete Secret Ref.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with DELETE /v1/control/secret-refs/{id} (the `DeleteSecretRef` operationId).
-func (c *ClientWithResponses) DeleteSecretRefWithResponse(ctx context.Context, id string, params *DeleteSecretRefParams, reqEditors ...RequestEditorFn) (*DeleteSecretRefResponse, error) {
-	rsp, err := c.DeleteSecretRef(ctx, id, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseDeleteSecretRefResponse(rsp)
 }

@@ -9,6 +9,96 @@ import (
 	"strings"
 )
 
+// PutSchemaWithBodyWithResponse Put Schema
+//
+// Register a new schema with If-None-Match set to '*' (201), or replace a schema using its current revision in If-Match (200). Supply exactly one precondition header. Neither header returns 428; both headers return 400. A supplied precondition that is not met returns 412.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/control/schemas/{kind} (the `PutSchema` operationId).
+func (c *ClientWithResponses) PutSchemaWithBodyWithResponse(ctx context.Context, kind string, params *PutSchemaParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutSchemaResponse, error) {
+	rsp, err := c.PutSchemaWithBody(ctx, kind, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutSchemaResponse(rsp)
+}
+
+// PutSchemaWithResponse Put Schema
+//
+// Register a new schema with If-None-Match set to '*' (201), or replace a schema using its current revision in If-Match (200). Supply exactly one precondition header. Neither header returns 428; both headers return 400. A supplied precondition that is not met returns 412.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/control/schemas/{kind} (the `PutSchema` operationId).
+func (c *ClientWithResponses) PutSchemaWithResponse(ctx context.Context, kind string, params *PutSchemaParams, body PutSchemaJSONRequestBody, reqEditors ...RequestEditorFn) (*PutSchemaResponse, error) {
+	rsp, err := c.PutSchema(ctx, kind, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutSchemaResponse(rsp)
+}
+
+// ListSecretRefWithResponse List Secret Ref
+//
+// List Secret Ref.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/control/secret-refs (the `ListSecretRef` operationId).
+func (c *ClientWithResponses) ListSecretRefWithResponse(ctx context.Context, params *ListSecretRefParams, reqEditors ...RequestEditorFn) (*ListSecretRefResponse, error) {
+	rsp, err := c.ListSecretRef(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListSecretRefResponse(rsp)
+}
+
+// CreateSecretRefWithBodyWithResponse Create Secret Ref
+//
+// Create Secret Ref.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/secret-refs (the `CreateSecretRef` operationId).
+func (c *ClientWithResponses) CreateSecretRefWithBodyWithResponse(ctx context.Context, params *CreateSecretRefParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateSecretRefResponse, error) {
+	rsp, err := c.CreateSecretRefWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateSecretRefResponse(rsp)
+}
+
+// CreateSecretRefWithResponse Create Secret Ref
+//
+// Create Secret Ref.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/secret-refs (the `CreateSecretRef` operationId).
+func (c *ClientWithResponses) CreateSecretRefWithResponse(ctx context.Context, params *CreateSecretRefParams, body CreateSecretRefJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateSecretRefResponse, error) {
+	rsp, err := c.CreateSecretRef(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateSecretRefResponse(rsp)
+}
+
+// DeleteSecretRefWithResponse Delete Secret Ref
+//
+// Delete Secret Ref.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /v1/control/secret-refs/{id} (the `DeleteSecretRef` operationId).
+func (c *ClientWithResponses) DeleteSecretRefWithResponse(ctx context.Context, id string, params *DeleteSecretRefParams, reqEditors ...RequestEditorFn) (*DeleteSecretRefResponse, error) {
+	rsp, err := c.DeleteSecretRef(ctx, id, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteSecretRefResponse(rsp)
+}
+
 // GetSecretRefWithResponse Get Secret Ref
 //
 // Get Secret Ref.
