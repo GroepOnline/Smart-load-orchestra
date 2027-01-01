@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "17e3f403d5312055e39150b63f6d91d0c61b99bb",
-  "base_tree_sha": "0630103e4395e49bc9953bae8385318082af3074",
-  "diff_digest_sha256": "82cc0e09536ed163f8a6aa9a023e22f84a4b9f0ae664dd68387d60d968985638",
+  "base_sha": "2f963153676d77f204626511a15f90d854d73249",
+  "base_tree_sha": "f95aa473f69718f806f2da9d08064e9279b994ce",
+  "diff_digest_sha256": "b3cf361e7811ff94e186477dcf71a98425d35345a6a1df5fbf66fc97e61e5226",
   "checks": [
     "domain-proof",
     "go-build",
@@ -23,7 +23,7 @@
     {
       "path": "api/openapi/control-v1.yaml",
       "status": "M",
-      "sha256": "694f5ae6cd6cd8c6e20944761f459925eb66246e6fe9db1ccd4d5f2007012239"
+      "sha256": "b0e7776e32193440b4dd7eb6513c42737ad06bf5287646bc8214e6e01409bc7b"
     },
     {
       "path": "cmd/chef-server/background_workers.go",
@@ -178,7 +178,7 @@
     {
       "path": "internal/httpapi/control/server.gen.go",
       "status": "M",
-      "sha256": "fbdfb6cfcb92b362f9990facde88be83992a30f5d6bbf77cf1687231463603a5"
+      "sha256": "0031ea37510e2333dadff15c22e4a1cab033b12e7d4d8a8312ee97fa9257f86f"
     },
     {
       "path": "internal/ilbopt/optimizer.go",
@@ -213,7 +213,7 @@
     {
       "path": "internal/nodeapi/attempt_mutation.go",
       "status": "M",
-      "sha256": "293636e8746d1af6f2145d1e94980731afede2424bec255919efa475834fd92f"
+      "sha256": "0a820fe050deda25ede8df4592eafe369fa72167f930e21e80bc18f37d03f472"
     },
     {
       "path": "internal/nodeapi/ilb_execution_counters_test.go",
@@ -243,7 +243,7 @@
     {
       "path": "internal/nodeapi/service.go",
       "status": "M",
-      "sha256": "59fdfd7129942d7fbd6f1ed835d006f2ea5722355eae02225dc71b9e065d8b06"
+      "sha256": "62b22fabe125a7db6d978854cc1e475f3830bbf84ef1d574f54ce0def6eca8a9"
     },
     {
       "path": "internal/redisstore/dispatch_offer_test.go",
@@ -308,7 +308,7 @@
     {
       "path": "internal/redistest/mirrors_core_attempt.go",
       "status": "M",
-      "sha256": "6785596914c88cc11722328508f78cbc47071c0641dd3de035942f4819b0f35f"
+      "sha256": "33c414d1db5eaddf0f428cd6b0e0748d0ffa4041db08704ac9b86e2aab3eb182"
     },
     {
       "path": "internal/workerlease/coordinator.go",
@@ -318,28 +318,28 @@
     {
       "path": "packages/orchestra-sdk/contract-lock.json",
       "status": "M",
-      "sha256": "629016e7ef45802a3f638759d0c367923916a5f3a595a984e3cab252a8bec2a9"
+      "sha256": "75d2a3e9a36e28918627df67d42f1074e3b26594da7eacaa078e224dceb5c8e7"
     },
     {
       "path": "packages/orchestra-sdk/src/generated.ts",
       "status": "M",
-      "sha256": "0b2a4da8af92e6f4733b8181ae93ec79d15e656c8843a2d6801bcf978ccd124c"
+      "sha256": "dd8cef70b75bf34f65715da7e5980c0da4c9b2f85947ca6bd19efb531ec42127"
     },
     {
       "path": "pkg/sdk/control/client.gen.go",
       "status": "M",
-      "sha256": "06390ee38c53a486a487ac1fae469cb8b2c73faff1f0649ecc37eb2a3036cfc7"
+      "sha256": "645f037a028aef51549e8f907c90c1a346937d78295afa8572e01c7505201246"
     },
     {
       "path": "tools/check-file-budgets/baseline.json",
       "status": "M",
-      "sha256": "702aa14a464236e77bd792f6b2b76b337d31c505c3d7200735e1b2fb8324ca06"
+      "sha256": "5ee99a9719c0d0b5cf439265714ec5d5b2dddfa69a43ffe8783ebf0ed6f8b500"
     }
   ],
   "proof_artifacts": [
     {
       "path": "api/openapi/control-v1.yaml",
-      "sha256": "694f5ae6cd6cd8c6e20944761f459925eb66246e6fe9db1ccd4d5f2007012239"
+      "sha256": "b0e7776e32193440b4dd7eb6513c42737ad06bf5287646bc8214e6e01409bc7b"
     },
     {
       "path": "internal/bootstrap/testdata/bootstrap-mapping.json",
@@ -359,11 +359,11 @@
     },
     {
       "path": "internal/httpapi/control/server.gen.go",
-      "sha256": "fbdfb6cfcb92b362f9990facde88be83992a30f5d6bbf77cf1687231463603a5"
+      "sha256": "0031ea37510e2333dadff15c22e4a1cab033b12e7d4d8a8312ee97fa9257f86f"
     },
     {
       "path": "pkg/sdk/control/client.gen.go",
-      "sha256": "06390ee38c53a486a487ac1fae469cb8b2c73faff1f0649ecc37eb2a3036cfc7"
+      "sha256": "645f037a028aef51549e8f907c90c1a346937d78295afa8572e01c7505201246"
     }
   ]
 }
