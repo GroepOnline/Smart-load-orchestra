@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "17e3f403d5312055e39150b63f6d91d0c61b99bb",
   "base_tree_sha": "0630103e4395e49bc9953bae8385318082af3074",
-  "diff_digest_sha256": "5afaea82383cc4da6f1755e701628904a2f9ddef7d02abfbbb7357b1e6fb0b01",
+  "diff_digest_sha256": "82cc0e09536ed163f8a6aa9a023e22f84a4b9f0ae664dd68387d60d968985638",
   "checks": [
     "domain-proof",
     "go-build",
@@ -153,7 +153,7 @@
     {
       "path": "internal/control/ilbpolicy/coverage_test.go",
       "status": "A",
-      "sha256": "8bfac6062ab77255114977053427b0222f7b78078c8da8e2cff18e32d3ee5507"
+      "sha256": "0c1fca6228f1635680534b71bff3c6506b73588fbd410fce9da1b08f0bdc8d1e"
     },
     {
       "path": "internal/control/ilbpolicy/doc.go",
@@ -278,7 +278,7 @@
     {
       "path": "internal/redisstore/ilbpolicy/store_test.go",
       "status": "A",
-      "sha256": "b7df8f0298848bce7a3f282f8bc2dad9d37226df3d4e84a72081382d7d6734dc"
+      "sha256": "edde501b4f7dd6a40617bab53cadd7de0bdeb6080b7cd04a059e26ef0bf0eadc"
     },
     {
       "path": "internal/redisstore/lua/offer_attempt.lua",

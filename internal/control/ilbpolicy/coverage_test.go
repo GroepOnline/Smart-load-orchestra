@@ -222,7 +222,7 @@ func TestAutoresearchPassExportOptimizationAndStage(t *testing.T) {
 	candidate := active
 	candidate.EWMADecay = 0.8
 	now := time.Unix(180, 0)
-	transportErr := errors.New("fixture error")
+	errTransport := errors.New("fixture error")
 	base := AutoresearchPassInput{Config: AutoresearchConfig{Seed: 42}, Now: now, ActivePolicy: active, ActiveDigest: Digest(active), BaseRev: 7}
 	exporter := ReplayExporterFunc(func(_ context.Context, w io.Writer, params ReplayExportParams) (int, error) {
 		if params.SinceMs != now.Add(-defaultAutoresearchReplayWindow).UnixMilli() || params.UntilMs != now.UnixMilli() || params.MaxEvents != defaultAutoresearchMaxEvents {
@@ -259,8 +259,8 @@ func TestAutoresearchPassExportOptimizationAndStage(t *testing.T) {
 		t.Fatalf("oversized replay = %v", err)
 	}
 	empty = base
-	empty.Optimizer = PolicyOptimizerFunc(func(context.Context, OptimizeRequest) (OptimizeResult, error) { return OptimizeResult{}, transportErr })
-	if _, err := RunAutoresearchPass(ctx, empty); !errors.Is(err, transportErr) {
+	empty.Optimizer = PolicyOptimizerFunc(func(context.Context, OptimizeRequest) (OptimizeResult, error) { return OptimizeResult{}, errTransport })
+	if _, err := RunAutoresearchPass(ctx, empty); !errors.Is(err, errTransport) {
 		t.Fatalf("optimizer failure = %v", err)
 	}
 	empty.Config.Seed = 0
