@@ -14,9 +14,10 @@ import (
 const telemetryOverviewPath = "/v1/telemetry/overview"
 
 type overviewDoc struct {
-	SnapshotCursor string `json:"snapshot_cursor"`
-	Systems        int    `json:"systems"`
-	QueuedJobs     int    `json:"queued_jobs"`
+	SnapshotCursor       string `json:"snapshot_cursor"`
+	Systems              int    `json:"systems"`
+	QueuedJobs           int    `json:"queued_jobs"`
+	AwaitingApprovalJobs int    `json:"awaiting_approval_jobs"`
 }
 
 type overviewRequest struct {
@@ -75,14 +76,14 @@ func parseOverviewRequest(args []string, stderr io.Writer) (overviewRequest, err
 
 func writeOverviewTable(w io.Writer, doc overviewDoc) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "SYSTEMS\tQUEUED_JOBS\tSNAPSHOT_CURSOR"); err != nil {
+	if _, err := fmt.Fprintln(tw, "SYSTEMS\tQUEUED_JOBS\tAWAITING_APPROVAL\tSNAPSHOT_CURSOR"); err != nil {
 		return err
 	}
 	cursor := doc.SnapshotCursor
 	if cursor == "" {
 		cursor = "-"
 	}
-	if _, err := fmt.Fprintf(tw, "%d\t%d\t%s\n", doc.Systems, doc.QueuedJobs, cursor); err != nil {
+	if _, err := fmt.Fprintf(tw, "%d\t%d\t%d\t%s\n", doc.Systems, doc.QueuedJobs, doc.AwaitingApprovalJobs, cursor); err != nil {
 		return err
 	}
 	return tw.Flush()

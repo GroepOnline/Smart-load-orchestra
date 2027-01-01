@@ -110,6 +110,7 @@ func TestOverviewQueuedJobsIndexParityAndFallback(t *testing.T) {
 		domain.JobQueued,
 		domain.JobSucceeded,
 		domain.JobQueued,
+		domain.JobAwaitingApproval,
 		domain.JobRunning,
 		domain.JobFailed,
 	} {
@@ -137,8 +138,8 @@ func TestOverviewQueuedJobsIndexParityAndFallback(t *testing.T) {
 	if got != want {
 		t.Fatalf("indexed Overview = %+v, want parity with fallback %+v", got, want)
 	}
-	if got.Systems != 2 || got.QueuedJobs != 2 {
-		t.Fatalf("Overview = %+v, want Systems=2 QueuedJobs=2", got)
+	if got.Systems != 2 || got.QueuedJobs != 2 || got.AwaitingApprovalJobs != 1 {
+		t.Fatalf("Overview = %+v, want Systems=2 QueuedJobs=2 AwaitingApprovalJobs=1", got)
 	}
 	if indexedEntities.scanCalls[domain.KindJob] != 0 {
 		t.Fatalf("indexed Overview scanned KindJob %d times, want 0", indexedEntities.scanCalls[domain.KindJob])
@@ -158,8 +159,10 @@ func TestOverviewQueuedJobsIndexParityAndFallback(t *testing.T) {
 	}{
 		{name: "store error", err: errBoom},
 		{name: "empty slice", result: []int64{}},
-		{name: "too many elements", result: []int64{1, 2}},
-		{name: "negative count", result: []int64{-1}},
+		{name: "too few elements", result: []int64{1}},
+		{name: "too many elements", result: []int64{1, 2, 3}},
+		{name: "negative queued count", result: []int64{-1, 0}},
+		{name: "negative awaiting count", result: []int64{0, -1}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

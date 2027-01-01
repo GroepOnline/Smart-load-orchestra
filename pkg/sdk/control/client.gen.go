@@ -3315,6 +3315,9 @@ type Identity struct {
 
 // Job Queued or dispatched workload request targeting a pool and execution profile.
 type Job struct {
+	// ApprovalId Optional read-only identifier of the linked approval record for an approval_gate job once activated.
+	ApprovalId *string `json:"approval_id,omitempty"`
+
 	// AttemptCount Number of execution attempts completed for this canonical job.
 	AttemptCount *int      `json:"attempt_count,omitempty"`
 	BudgetId     *string   `json:"budget_id"`
