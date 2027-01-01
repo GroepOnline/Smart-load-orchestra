@@ -1,0 +1,115 @@
+export type TabId = "overview" | "runners" | "queue" | "approvals";
+export type RunnerFilter = "all" | "online" | "draining" | "paused";
+export type JobFilter = "all" | "queued" | "running" | "failed" | "awaiting_approval";
+export type StreamMode = "sse" | "ws" | "offline" | "reconnecting";
+
+export interface TelemetryOverview {
+  snapshot_cursor: string;
+  systems: number;
+  queued_jobs: number;
+  awaiting_approval_jobs: number;
+}
+
+export interface SystemResources {
+  cpu_millis: number;
+  memory_bytes: number;
+  disk_bytes?: number;
+}
+
+export interface SystemRecord {
+  id: string;
+  revision: number;
+  created_at: string;
+  updated_at: string;
+  adapter_type_id: string;
+  pool_id: string;
+  tier: number;
+  resources: SystemResources;
+  max_concurrency: number;
+  status: "pending" | "online" | "rejected" | "paused" | "unhealthy" | "draining" | "decommissioned";
+  labels: string[];
+  capabilities: string[];
+  maintenance_reason?: string | null;
+  drain_deadline_at?: string | null;
+  drain_force?: boolean | null;
+  active_slots?: number;
+  cpu_percent?: number;
+  last_heartbeat_at?: string;
+}
+
+export interface JobRecord {
+  id: string;
+  revision: number;
+  created_at: string;
+  updated_at: string;
+  tenant_id: string;
+  kind?: "workload" | "approval_gate";
+  pool_id: string;
+  source_id: string;
+  profile_id: string;
+  priority: number;
+  state:
+    | "queued"
+    | "awaiting_approval"
+    | "dispatching"
+    | "running"
+    | "reconciling"
+    | "retry_wait"
+    | "succeeded"
+    | "failed"
+    | "cancelled";
+  handoff_mode?: string;
+  system_id?: string;
+  display_name?: string;
+}
+
+export interface ApprovalRecord {
+  id: string;
+  revision: number;
+  created_at: string;
+  updated_at: string;
+  action: "systems:delete" | "budgets:increase" | "deploy:prod" | "dlq:replay" | "job:approval_gate";
+  resource_id: string;
+  status: "pending" | "approved" | "rejected";
+  reviewer?: string;
+}
+
+export interface ExclusiveLeaseRecord {
+  id: string;
+  revision: number;
+  created_at: string;
+  updated_at: string;
+  key: string;
+  holder_id: string;
+  fence_token: number;
+  expires_at: string;
+}
+
+export interface TelemetryEvent {
+  id?: string;
+  type?: string;
+  occurred_at?: string;
+  data?: Record<string, unknown>;
+}
+
+export interface CachedSnapshot {
+  updatedAt: string;
+  overview: TelemetryOverview | null;
+  systems: SystemRecord[];
+  jobs: JobRecord[];
+  approvals: ApprovalRecord[];
+  leases: ExclusiveLeaseRecord[];
+}
+
+export type SheetTarget =
+  | { kind: "runner"; id: string }
+  | { kind: "job"; id: string }
+  | { kind: "approval"; id: string }
+  | { kind: "auth" }
+  | null;
+
+export interface ToastMessage {
+  id: number;
+  tone: "info" | "success" | "warning" | "error";
+  text: string;
+}
