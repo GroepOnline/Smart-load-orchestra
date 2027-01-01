@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "17e3f403d5312055e39150b63f6d91d0c61b99bb",
   "base_tree_sha": "0630103e4395e49bc9953bae8385318082af3074",
-  "diff_digest_sha256": "8f7666aca6f7546e76dcd058007b6b685080397d9986cc26b129f954bdc5dc13",
+  "diff_digest_sha256": "b9d78a3da490e5778708f9863126eed7edcb56f0240379d4c85be675c74a5871",
   "checks": [
     "verify-gate"
   ],
@@ -25,7 +25,7 @@
     {
       "path": "tests/ensure_gh_test.go",
       "status": "A",
-      "sha256": "0749f1815b3fd05e4c000a805d7b3aefca2a1155a670e47bb91db9cadede4aa3"
+      "sha256": "30a0e4842c425c1acc5966790b08b9f39fdd3162e4522fbbfe78dc29431a13a6"
     },
     {
       "path": "tools/ensure-gh.sh",

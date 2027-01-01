@@ -274,13 +274,24 @@ func TestEnsureScriptsMultiArchPolicy(t *testing.T) {
 }
 
 type ensureGHWorkflowDoc struct {
-	Jobs map[string]ensureGHWorkflowJob `yaml:"jobs"`
+	Jobs     map[string]ensureGHWorkflowJob `yaml:"jobs"`
+	Defaults ensureGHWorkflowDefaults       `yaml:"defaults"`
+}
+
+type ensureGHWorkflowDefaults struct {
+	Run ensureGHWorkflowRunContext `yaml:"run"`
+}
+
+type ensureGHWorkflowRunContext struct {
+	Shell            string `yaml:"shell"`
+	WorkingDirectory string `yaml:"working-directory"`
 }
 
 type ensureGHWorkflowJob struct {
-	RunsOn   any                    `yaml:"runs-on"`
-	Strategy *ensureGHWorkflowStrat `yaml:"strategy"`
-	Steps    []ensureGHWorkflowStep `yaml:"steps"`
+	RunsOn   any                      `yaml:"runs-on"`
+	Strategy *ensureGHWorkflowStrat   `yaml:"strategy"`
+	Steps    []ensureGHWorkflowStep   `yaml:"steps"`
+	Defaults ensureGHWorkflowDefaults `yaml:"defaults"`
 }
 
 type ensureGHWorkflowStrat struct {
@@ -288,9 +299,14 @@ type ensureGHWorkflowStrat struct {
 }
 
 type ensureGHWorkflowStep struct {
-	Name string `yaml:"name"`
-	Uses string `yaml:"uses"`
-	Run  string `yaml:"run"`
+	Name             string         `yaml:"name"`
+	Uses             string         `yaml:"uses"`
+	Run              string         `yaml:"run"`
+	If               string         `yaml:"if"`
+	ContinueOnError  any            `yaml:"continue-on-error"`
+	WorkingDirectory string         `yaml:"working-directory"`
+	Shell            string         `yaml:"shell"`
+	With             map[string]any `yaml:"with"`
 }
 
 var (
@@ -311,9 +327,6 @@ func jobCanRunSelfHosted(job ensureGHWorkflowJob) bool {
 }
 
 func stepInvokesGHCLI(run string) bool {
-	if strings.Contains(run, "tools/ensure-gh.sh") {
-		return false
-	}
 	for line := range strings.SplitSeq(run, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
@@ -324,6 +337,78 @@ func stepInvokesGHCLI(run string) bool {
 		}
 	}
 	return false
+}
+
+func ensureGHUnconditional(step ensureGHWorkflowStep) bool {
+	return strings.TrimSpace(step.If) == ""
+}
+
+func ensureGHCanMaskFailure(step ensureGHWorkflowStep) bool {
+	if v, ok := step.ContinueOnError.(bool); ok {
+		return v
+	}
+	return step.ContinueOnError != nil
+}
+
+func ensureGHExplicitlyOptional(step ensureGHWorkflowStep) bool {
+	v, ok := step.ContinueOnError.(bool)
+	return ok && v
+}
+
+func ensureGHIsRootPath(value string) bool {
+	switch strings.TrimSpace(value) {
+	case "", ".", "./", "${{ github.workspace }}":
+		return true
+	default:
+		return false
+	}
+}
+
+func ensureGHIsCheckout(step ensureGHWorkflowStep) bool {
+	if !strings.HasPrefix(step.Uses, "actions/checkout@") || !ensureGHUnconditional(step) || ensureGHCanMaskFailure(step) {
+		return false
+	}
+	raw, exists := step.With["path"]
+	if !exists {
+		return true
+	}
+	path, ok := raw.(string)
+	return ok && ensureGHIsRootPath(path)
+}
+
+func ensureGHEffectiveContext(step ensureGHWorkflowStep, job ensureGHWorkflowJob, doc ensureGHWorkflowDoc) ensureGHWorkflowRunContext {
+	ctx := ensureGHWorkflowRunContext{Shell: step.Shell, WorkingDirectory: step.WorkingDirectory}
+	if ctx.Shell == "" {
+		ctx.Shell = job.Defaults.Run.Shell
+	}
+	if ctx.Shell == "" {
+		ctx.Shell = doc.Defaults.Run.Shell
+	}
+	if ctx.WorkingDirectory == "" {
+		ctx.WorkingDirectory = job.Defaults.Run.WorkingDirectory
+	}
+	if ctx.WorkingDirectory == "" {
+		ctx.WorkingDirectory = doc.Defaults.Run.WorkingDirectory
+	}
+	return ctx
+}
+
+func ensureGHIsInstaller(step ensureGHWorkflowStep, job ensureGHWorkflowJob, doc ensureGHWorkflowDoc) bool {
+	if !ensureGHUnconditional(step) {
+		return false
+	}
+	switch strings.TrimSpace(step.Run) {
+	case "bash tools/ensure-gh.sh", "bash ./tools/ensure-gh.sh":
+	default:
+		return false
+	}
+	ctx := ensureGHEffectiveContext(step, job, doc)
+	switch strings.TrimSpace(ctx.Shell) {
+	case "", "bash", "sh":
+		return ensureGHIsRootPath(ctx.WorkingDirectory)
+	default:
+		return false
+	}
 }
 
 func validateSelfHostedWorkflowEnsureGH(rel string, raw []byte) []string {
@@ -343,27 +428,19 @@ func validateSelfHostedWorkflowEnsureGH(rel string, raw []byte) []string {
 		if !jobCanRunSelfHosted(job) {
 			continue
 		}
-		checkoutIdx, ensureIdx, firstGHIdx := -1, -1, -1
-		for i, step := range job.Steps {
-			if checkoutIdx == -1 && strings.HasPrefix(step.Uses, "actions/checkout@") {
-				checkoutIdx = i
+		var checkedOut, installed, requiredInstall bool
+		for _, step := range job.Steps {
+			if ensureGHIsCheckout(step) {
+				checkedOut = true
 			}
-			if ensureIdx == -1 && strings.Contains(step.Run, "tools/ensure-gh.sh") {
-				ensureIdx = i
+			if checkedOut && ensureGHIsInstaller(step, job, doc) {
+				installed = true
+				requiredInstall = requiredInstall || !ensureGHCanMaskFailure(step)
 			}
-			if firstGHIdx == -1 && stepInvokesGHCLI(step.Run) {
-				firstGHIdx = i
+			if stepInvokesGHCLI(step.Run) && (!installed || (!requiredInstall && !ensureGHExplicitlyOptional(step))) {
+				errs = append(errs, fmt.Sprintf("%s job %q invokes gh without a prior unconditional root checkout and standalone tools/ensure-gh.sh (non-masked for mandatory consumers)", rel, name))
+				break
 			}
-		}
-		if firstGHIdx == -1 {
-			continue
-		}
-		if ensureIdx == -1 || ensureIdx > firstGHIdx {
-			errs = append(errs, fmt.Sprintf("%s job %q invokes gh on a self-hosted runner without running tools/ensure-gh.sh beforehand", rel, name))
-			continue
-		}
-		if checkoutIdx == -1 || checkoutIdx > ensureIdx {
-			errs = append(errs, fmt.Sprintf("%s job %q runs tools/ensure-gh.sh without checking out the repository beforehand", rel, name))
 		}
 	}
 	return errs
@@ -477,5 +554,41 @@ func TestEnsureGHUsesPreinstalledWithoutDownloading(t *testing.T) {
 	}
 	if got, err := os.ReadFile(h.githubPath); err != nil || len(got) != 0 {
 		t.Fatalf("existing gh changed GITHUB_PATH: %q, err=%v", got, err)
+	}
+}
+
+func TestEnsureGHWorkflowGuardRejectsNonInstallers(t *testing.T) {
+	t.Parallel()
+	const checkout = "      - uses: actions/checkout@pin\n"
+	const ensure = "      - run: bash tools/ensure-gh.sh\n"
+	const consume = "      - run: gh api repos/org/repo/actions/caches\n"
+	const base = "jobs:\n  probe:\n    runs-on: [self-hosted, Linux, ARM64]\n"
+	for _, tc := range []struct {
+		name, defaults, steps string
+		want                  int
+	}{
+		{name: "standalone", steps: checkout + ensure + consume},
+		{name: "echo only", steps: checkout + "      - run: echo tools/ensure-gh.sh\n" + consume, want: 1},
+		{name: "comment only", steps: checkout + "      - run: |\n          # bash tools/ensure-gh.sh\n          true\n" + consume, want: 1},
+		{name: "conditional", steps: checkout + "      - if: false\n        run: bash tools/ensure-gh.sh\n" + consume, want: 1},
+		{name: "shell masking", steps: checkout + "      - run: bash tools/ensure-gh.sh || true\n" + consume, want: 1},
+		{name: "earlier gh same step", steps: checkout + "      - run: gh api repos/org/repo; bash tools/ensure-gh.sh\n", want: 1},
+		{name: "conditional checkout", steps: "      - if: false\n        uses: actions/checkout@pin\n" + ensure + consume, want: 1},
+		{name: "nested checkout", steps: checkout + "        with:\n          path: nested\n" + ensure + consume, want: 1},
+		{name: "masked checkout", steps: checkout + "        continue-on-error: true\n" + ensure + consume, want: 1},
+		{name: "step cwd", steps: checkout + ensure + "        working-directory: nested\n" + consume, want: 1},
+		{name: "inherited workflow cwd", defaults: "defaults:\n  run:\n    working-directory: nested\n", steps: checkout + ensure + consume, want: 1},
+		{name: "inherited workflow shell", steps: checkout + ensure + consume, want: 1, defaults: "defaults:\n  run:\n    shell: python\n"},
+		{name: "explicit root override", defaults: "defaults:\n  run:\n    working-directory: nested\n", steps: checkout + ensure + "        working-directory: .\n" + consume},
+		{name: "masked installer mandatory consumer", steps: checkout + ensure + "        continue-on-error: true\n" + consume, want: 1},
+		{name: "masked installer optional consumer", steps: checkout + ensure + "        continue-on-error: true\n" + consume + "        continue-on-error: true\n"},
+		{name: "later mandatory consumer", steps: checkout + ensure + "        continue-on-error: true\n" + consume + "        continue-on-error: true\n" + consume, want: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := []byte(tc.defaults + base + "    steps:\n" + tc.steps)
+			if errs := validateSelfHostedWorkflowEnsureGH("fixture.yml", raw); len(errs) != tc.want {
+				t.Fatalf("got %d violations, want %d: %v", len(errs), tc.want, errs)
+			}
+		})
 	}
 }
