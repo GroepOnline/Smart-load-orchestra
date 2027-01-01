@@ -108,6 +108,9 @@ func TestValidateSecretFileNameRejectsLockFile(t *testing.T) {
 	if err := validateSecretFileName(secretLockFileName + ".pending"); err == nil {
 		t.Fatal("expected pending lock file name to be rejected")
 	}
+	if err := validateSecretFileName(secretLockFileName + ".pending.1234.1.deadbeef"); err == nil {
+		t.Fatal("expected unique pending lock file name to be rejected")
+	}
 }
 
 func TestAcquireDirLockDoesNotOverwriteExistingLiveLock(t *testing.T) {
