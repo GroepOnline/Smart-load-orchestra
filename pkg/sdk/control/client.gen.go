@@ -3334,6 +3334,21 @@ type Job struct {
 			Required *bool   `json:"required,omitempty"`
 		} `json:"artifact_inputs,omitempty"`
 		JobId string `json:"job_id"`
+
+		// OutputInputs Optional upstream output key bindings to inject as environment variables or needs expressions before execution.
+		OutputInputs *[]struct {
+			// Env Optional downstream environment variable name.
+			Env *string `json:"env,omitempty"`
+
+			// Key Upstream output key name.
+			Key string `json:"key"`
+
+			// NeedsJobId Optional workflow job identifier for needs expression resolution.
+			NeedsJobId *string `json:"needs_job_id,omitempty"`
+
+			// Required Whether missing upstream output fails promotion.
+			Required *bool `json:"required,omitempty"`
+		} `json:"output_inputs,omitempty"`
 	} `json:"depends_on,omitempty"`
 	EstimatedUnits *int `json:"estimated_units,omitempty"`
 
@@ -3443,10 +3458,22 @@ type Job struct {
 	MaxParallel *int `json:"max_parallel,omitempty"`
 
 	// NextRetryAt UTC timestamp when a job in retry_wait becomes eligible for its next retry attempt.
-	NextRetryAt       *time.Time `json:"next_retry_at,omitempty"`
-	PoolId            *string    `json:"pool_id,omitempty"`
-	Priority          int        `json:"priority"`
-	ProfileId         *string    `json:"profile_id,omitempty"`
+	NextRetryAt *time.Time `json:"next_retry_at,omitempty"`
+
+	// Outputs Latest succeeded attempt outputs projected onto the canonical Job.
+	Outputs   *map[string]string `json:"outputs,omitempty"`
+	PoolId    *string            `json:"pool_id,omitempty"`
+	Priority  int                `json:"priority"`
+	ProfileId *string            `json:"profile_id,omitempty"`
+
+	// ResolvedOutputs Upstream output bindings resolved by the control plane when promoting this dependent job.
+	ResolvedOutputs *struct {
+		// Env Resolved environment variable bindings.
+		Env *map[string]string `json:"env,omitempty"`
+
+		// Needs Resolved needs.<job_id>.outputs.<key> bindings.
+		Needs *map[string]string `json:"needs,omitempty"`
+	} `json:"resolved_outputs,omitempty"`
 	ResourcesOverride *struct {
 		CpuMillis   int  `json:"cpu_millis"`
 		DiskBytes   *int `json:"disk_bytes,omitempty"`
@@ -3552,6 +3579,21 @@ type JobAdmission struct {
 			Required *bool   `json:"required,omitempty"`
 		} `json:"artifact_inputs,omitempty"`
 		JobId string `json:"job_id"`
+
+		// OutputInputs Optional upstream output key bindings to inject as environment variables or needs expressions before execution.
+		OutputInputs *[]struct {
+			// Env Optional downstream environment variable name.
+			Env *string `json:"env,omitempty"`
+
+			// Key Upstream output key name.
+			Key string `json:"key"`
+
+			// NeedsJobId Optional workflow job identifier for needs expression resolution.
+			NeedsJobId *string `json:"needs_job_id,omitempty"`
+
+			// Required Whether missing upstream output fails promotion.
+			Required *bool `json:"required,omitempty"`
+		} `json:"output_inputs,omitempty"`
 	} `json:"depends_on,omitempty"`
 	EstimatedUnits *int                     `json:"estimated_units,omitempty"`
 	HandoffMode    *JobAdmissionHandoffMode `json:"handoff_mode,omitempty"`
@@ -3724,6 +3766,21 @@ type JobBatchDependency struct {
 
 	// JobId Existing admitted upstream job identifier.
 	JobId *string `json:"job_id,omitempty"`
+
+	// OutputInputs Optional upstream output key bindings to inject into the downstream job before launch.
+	OutputInputs *[]struct {
+		// Env Optional downstream environment variable name.
+		Env *string `json:"env,omitempty"`
+
+		// Key Upstream output key name.
+		Key string `json:"key"`
+
+		// NeedsJobId Optional workflow job identifier for needs expression resolution.
+		NeedsJobId *string `json:"needs_job_id,omitempty"`
+
+		// Required Whether missing upstream output fails promotion.
+		Required *bool `json:"required,omitempty"`
+	} `json:"output_inputs,omitempty"`
 }
 
 // JobBatchItem One symbolic job node in a CreateJobBatch request.
@@ -3832,6 +3889,21 @@ type JobGraphEdge struct {
 
 	// FromJobId Upstream dependency job identifier.
 	FromJobId string `json:"from_job_id"`
+
+	// OutputInputs Optional upstream output bindings propagated along this edge.
+	OutputInputs *[]struct {
+		// Env Optional downstream environment variable name.
+		Env *string `json:"env,omitempty"`
+
+		// Key Upstream output key name.
+		Key string `json:"key"`
+
+		// NeedsJobId Optional workflow job identifier for needs expression resolution.
+		NeedsJobId *string `json:"needs_job_id,omitempty"`
+
+		// Required Whether missing upstream output fails promotion.
+		Required *bool `json:"required,omitempty"`
+	} `json:"output_inputs,omitempty"`
 
 	// Status Computed satisfaction status of this dependency edge.
 	Status JobGraphEdgeStatus `json:"status"`
@@ -11746,73 +11818,4 @@ func NewImportConfigRequest(server string, params *ImportConfigParams, body Impo
 	}
 	bodyReader = bytes.NewReader(buf)
 	return NewImportConfigRequestWithBody(server, params, "application/json", bodyReader)
-}
-
-// NewImportConfigRequestWithBody constructs an http.Request for the ImportConfig method, with any body, and a specified content type
-func NewImportConfigRequestWithBody(server string, params *ImportConfigParams, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/config/import"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.DryRun != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "dry_run", *params.DryRun, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("If-Match", headerParam0)
-
-	}
-
-	return req, nil
 }

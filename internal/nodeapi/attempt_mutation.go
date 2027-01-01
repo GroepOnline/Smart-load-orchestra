@@ -8,6 +8,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi/ilbexec"
+	domainoutputs "github.com/GroepOnline/Smart-load-orchestra/internal/outputs"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
@@ -265,6 +266,10 @@ func validateEvictedSystemStatus(class domain.OutcomeClass, status domain.System
 }
 
 func (s *attemptLifecycleService) CompleteAttemptWithOutcomeClass(ctx context.Context, sysID, attemptID string, fence int64, exitCode int64, outcomeClassRaw string, executorDigest string, measuredUsage *int64, measuredDurationMS *int64, logComplete *bool, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
+	return s.svc.CompleteAttemptWithOutputs(ctx, sysID, attemptID, fence, exitCode, outcomeClassRaw, executorDigest, measuredUsage, measuredDurationMS, logComplete, nil, idemKey, rawBody)
+}
+
+func (s *attemptLifecycleService) CompleteAttemptWithOutputs(ctx context.Context, sysID, attemptID string, fence int64, exitCode int64, outcomeClassRaw string, executorDigest string, measuredUsage *int64, measuredDurationMS *int64, logComplete *bool, outputs map[string]string, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
 	m := attemptMutation{scope: "complete/" + attemptID, key: idemKey, raw: rawBody}
 	rec, err := s.svc.beginAttemptMutation(ctx, &m, sysID, attemptID, false)
 	if err != nil {
@@ -276,46 +281,43 @@ func (s *attemptLifecycleService) CompleteAttemptWithOutcomeClass(ctx context.Co
 		}
 		return Attempt{}, rec.StatusCode, rec.Body, nil
 	}
-	before := m.before
+	abort := func(err error) (Attempt, int, []byte, error) {
+		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
+		return Attempt{}, 0, nil, err
+	}
 	outcomeClass, err := normalizeOutcomeClass(exitCode, outcomeClassRaw)
 	if err != nil {
-		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
-		return Attempt{}, 0, nil, err
+		return abort(err)
 	}
 	if err := validateEvictedSystemStatus(outcomeClass, m.sysStatus); err != nil {
-		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
-		return Attempt{}, 0, nil, err
+		return abort(err)
 	}
 	if executorDigest != "" && !domain.ValidSHA256Digest(executorDigest) {
-		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
-		return Attempt{}, 0, nil, fmt.Errorf("%w: executor_digest must use sha256:<64 lowercase hex>", ErrUnprocessable)
+		return abort(fmt.Errorf("%w: executor_digest must use sha256:<64 lowercase hex>", ErrUnprocessable))
 	}
-	measured, err := completionMeasuredUsage(before, measuredUsage)
+	measured, err := completionMeasuredUsage(m.before, measuredUsage)
 	if err != nil {
-		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
-		return Attempt{}, 0, nil, err
+		return abort(err)
 	}
 	measuredDuration, err := completionMeasuredDurationMS(measuredDurationMS)
 	if err != nil {
-		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
-		return Attempt{}, 0, nil, err
+		return abort(err)
 	}
-	// Legacy ownership lives in a different slot. Resolve it before the
-	// fenced completion records both the snapshot and the settlement intent.
-	legacyBudgetID, err := s.svc.legacyCompletionBudget(ctx, before, sysID, fence)
+	outputsJSON, err := domainoutputs.EncodeSanitizedJSON(outputs)
 	if err != nil {
-		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
-		return Attempt{}, 0, nil, err
+		return abort(fmt.Errorf("%w: %w", ErrUnprocessable, err))
 	}
-	if err := s.svc.deps.Store.CompleteAttemptWithLegacyBudgetEvidence(ctx, m.poolID, sysID, attemptID, fence, redisstore.Outcome(outcomeClass.TerminalAttemptState()), outcomeClass, strconv.FormatInt(exitCode, 10), executorDigest, measured, measuredDuration, logComplete, legacyBudgetID, s.svc.cfg.WritePin); err != nil {
+	legacyBudgetID, err := s.svc.legacyCompletionBudget(ctx, m.before, sysID, fence)
+	if err != nil {
+		return abort(err)
+	}
+	if err := s.svc.deps.Store.CompleteAttemptWithOutputs(ctx, m.poolID, sysID, attemptID, fence, redisstore.Outcome(outcomeClass.TerminalAttemptState()), outcomeClass, strconv.FormatInt(exitCode, 10), executorDigest, measured, measuredDuration, logComplete, outputsJSON, legacyBudgetID, s.svc.cfg.WritePin); err != nil {
 		return Attempt{}, 0, nil, s.svc.translateLeaseFailure(ctx, m.scope, m.key, m.raw, err)
 	}
 	att, err := s.svc.readAttempt(ctx, m.poolID, attemptID)
 	if err != nil {
-		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
-		return Attempt{}, 0, nil, err
+		return abort(err)
 	}
-	// Terminal replays must settle the amount stored by the first completion.
 	s.svc.logDeferredSettlement(ctx, att, s.svc.settleAttemptBudget(ctx, att))
 	s.svc.revokeAttemptCredentials(ctx, att, "attempt_completed")
 	committed, status, body, err := s.svc.commitAttemptMutation(ctx, m, att)
