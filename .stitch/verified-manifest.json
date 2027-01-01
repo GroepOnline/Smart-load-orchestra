@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "f76ce6a45a42d8ee81e83f8e3db49bb27415932b",
   "base_tree_sha": "b752e35ff4c968156d8fb75f833e7b880501131a",
-  "diff_digest_sha256": "0ccb277ac736c9d62f2cf9e2afea139c699f05a520e6edb802ec5a295d7a6732",
+  "diff_digest_sha256": "a5b75c7c8b10141fc063a8122f831daccbb30c5c3630a24fdc531c64cc4fe6c2",
   "checks": [
     "verify-lint",
     "verify-unit-pbt-cov"
@@ -1162,6 +1162,11 @@
       "path": "internal/runnerapp/validate.go",
       "status": "A",
       "sha256": "43c153807c8cf8aa50bf92cc7320f329a8b6da75bfbe42f0e31c22b146d4c661"
+    },
+    {
+      "path": "internal/runtime/cleanup_lock_unix.go",
+      "status": "M",
+      "sha256": "6ca1d557f423fc436037a0a5a95167c1928b4c472ac91607ebd2c535d0f013ae"
     },
     {
       "path": "internal/serverapp/admin_servers.go",
