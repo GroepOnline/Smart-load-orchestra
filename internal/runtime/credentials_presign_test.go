@@ -152,3 +152,134 @@ func TestJobImpactPreparerFetchesDynamicCredentialsForHTTPS(t *testing.T) {
 		t.Fatalf("tok=%q calls=%d err=%v", tok, plane.credCalls, err)
 	}
 }
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) {
+	return 0, errors.New("write failed")
+}
+
+func TestNodeClientIssueAttemptRuntimeSecrets(t *testing.T) {
+	nodeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/node/attempts/att_sec/credentials" || r.Header.Get("X-Fence-Token") != "9" {
+			w.WriteHeader(http.StatusConflict)
+			return
+		}
+		var req CredentialsRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(runtimeSecretsResponse{
+			RuntimeSecrets: []RuntimeSecret{
+				{SecretRef: req.SecretRefs[0], Name: "API_TOKEN", Value: "s3cr3t", Delivery: req.Delivery},
+			},
+		})
+	}))
+	defer nodeSrv.Close()
+
+	client, err := NewNodeClient(NodeClientConfig{
+		Endpoints:        []string{nodeSrv.URL},
+		SystemID:         "sys_01",
+		Token:            "node-jwt",
+		Version:          "test",
+		MaxResponseBytes: 4096,
+		RequestTimeout:   time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := client.IssueAttemptRuntimeSecrets(context.Background(), "att_sec", 9, []string{"sec_api"}, " file ")
+	if err != nil || len(got) != 1 || got[0].Name != "API_TOKEN" || got[0].Delivery != "file" {
+		t.Fatalf("IssueAttemptRuntimeSecrets got=%+v err=%v", got, err)
+	}
+	if _, err := client.IssueAttemptRuntimeSecrets(context.Background(), "", 9, []string{"sec_api"}, "env"); err == nil {
+		t.Fatal("expected error for empty attempt ID")
+	}
+	if _, err := client.IssueAttemptRuntimeSecrets(context.Background(), "att_sec", 0, []string{"sec_api"}, "env"); err == nil {
+		t.Fatal("expected error for invalid fence token")
+	}
+	if _, err := client.IssueAttemptRuntimeSecrets(context.Background(), "att_sec", 9, nil, "env"); err == nil {
+		t.Fatal("expected error for empty secret refs")
+	}
+	if _, err := client.IssueAttemptRuntimeSecrets(context.Background(), "att_sec", 8, []string{"sec_api"}, "env"); err == nil {
+		t.Fatal("expected fence conflict error")
+	}
+}
+
+func TestNodeClientPresignAndFetchUpstreamArtifacts(t *testing.T) {
+	var gotAuth string
+	s3Srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		if r.URL.Path == "/missing" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write([]byte("upstream-bytes"))
+	}))
+	defer s3Srv.Close()
+
+	nodeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/node/attempts/att_up/artifacts/upstream" || r.Header.Get("X-Fence-Token") != "5" {
+			w.WriteHeader(http.StatusConflict)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(UpstreamArtifactDownloadsResponse{
+			Items: []UpstreamArtifactDownload{
+				{ArtifactPath: "dist/out.bin", URL: s3Srv.URL + "/ok", SHA256: "abc"},
+			},
+		})
+	}))
+	defer nodeSrv.Close()
+
+	client, err := NewNodeClient(NodeClientConfig{
+		Endpoints:        []string{nodeSrv.URL},
+		SystemID:         "sys_01",
+		Token:            "node-jwt",
+		Version:          "test",
+		MaxResponseBytes: 4096,
+		RequestTimeout:   time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	items, err := client.PresignUpstreamArtifacts(context.Background(), "att_up", 5, UpstreamArtifactRequest{
+		UpstreamJobID: "job_prev",
+		ArtifactPath:  "dist/out.bin",
+	})
+	if err != nil || len(items) != 1 || items[0].ArtifactPath != "dist/out.bin" {
+		t.Fatalf("PresignUpstreamArtifacts items=%+v err=%v", items, err)
+	}
+	if _, err := client.PresignUpstreamArtifacts(context.Background(), "", 5, UpstreamArtifactRequest{UpstreamJobID: "j", ArtifactPath: "a"}); err == nil {
+		t.Fatal("expected error for empty attempt ID")
+	}
+	if _, err := client.PresignUpstreamArtifacts(context.Background(), "att_up", 0, UpstreamArtifactRequest{UpstreamJobID: "j", ArtifactPath: "a"}); err == nil {
+		t.Fatal("expected error for invalid fence token")
+	}
+	if _, err := client.PresignUpstreamArtifacts(context.Background(), "att_up", 5, UpstreamArtifactRequest{UpstreamJobID: "", ArtifactPath: "a"}); err == nil {
+		t.Fatal("expected error for missing upstream_job_id")
+	}
+	if _, err := client.PresignUpstreamArtifacts(context.Background(), "att_up", 4, UpstreamArtifactRequest{UpstreamJobID: "j", ArtifactPath: "a"}); err == nil {
+		t.Fatal("expected fence conflict error")
+	}
+
+	var buf bytes.Buffer
+	n, err := client.FetchPresignedArtifact(context.Background(), items[0].URL, &buf)
+	if err != nil || n != int64(len("upstream-bytes")) || buf.String() != "upstream-bytes" {
+		t.Fatalf("FetchPresignedArtifact n=%d body=%q err=%v", n, buf.String(), err)
+	}
+	if gotAuth != "" {
+		t.Fatalf("node bearer token leaked to upstream presigned URL: %q", gotAuth)
+	}
+	if _, err := client.FetchPresignedArtifact(context.Background(), "://bad-url", &buf); err == nil {
+		t.Fatal("expected error for malformed URL")
+	}
+	if _, err := client.FetchPresignedArtifact(context.Background(), s3Srv.URL+"/missing", &buf); err == nil {
+		t.Fatal("expected error for HTTP 404")
+	}
+	if _, err := client.FetchPresignedArtifact(context.Background(), items[0].URL, failingWriter{}); err == nil {
+		t.Fatal("expected error for failing destination writer")
+	}
+}

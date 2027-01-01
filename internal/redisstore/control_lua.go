@@ -402,6 +402,8 @@ var ControlScripts = []*Script{
 	ControlDecisionStatusIndexBackfillBatch,
 	ControlPoolIndexBackfillEntry,
 	ControlPoolIndexPrune,
+	ControlSystemDrainingIndexBackfillEntry,
+	ControlSystemDrainingIndexPrune,
 	ControlTenantQuotaCreate,
 	ControlTenantQuotaSaveJournal,
 	ControlTenantQuotaRemoveJournal,

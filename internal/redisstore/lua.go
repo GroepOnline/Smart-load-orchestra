@@ -103,6 +103,9 @@ var reapExpiredLeasesLua string
 //go:embed lua/reap_draining_system_leases.lua
 var reapDrainingSystemLeasesLua string
 
+//go:embed lua/pool_system_leases_backfill_entry.lua
+var poolSystemLeasesBackfillEntryLua string
+
 //go:embed lua/budget_reserve.lua
 var budgetReserveLua string
 
@@ -156,6 +159,10 @@ var ReapExpiredLeases = newScript("reap_expired_leases", composeLua(reapExpiredL
 
 // ReapDrainingSystemLeases fences off active leases held by a draining system past its drain deadline.
 var ReapDrainingSystemLeases = newScript("reap_draining_system_leases", composeLua(reapDrainingSystemLeasesLua, luaLibStripSuffix))
+
+// PoolSystemLeasesBackfillEntry atomically revalidates an active lease's live
+// membership, score, and holder before indexing it into {pool:<pid>}:sys:<sid>:leases.
+var PoolSystemLeasesBackfillEntry = newScript("pool_system_leases_backfill_entry", composeLua(poolSystemLeasesBackfillEntryLua, luaLibStripSuffix))
 
 // BudgetReserve atomically reserves budget units.
 var BudgetReserve = newScript("budget_reserve", budgetReserveLua)
@@ -225,6 +232,7 @@ var Scripts = []*Script{
 	PoolSystemOutcomeCAS,
 	ReapExpiredLeases,
 	ReapDrainingSystemLeases,
+	PoolSystemLeasesBackfillEntry,
 	BudgetReserve,
 	BudgetExtendReservation,
 	BudgetProtectReservation,

@@ -206,9 +206,15 @@ func TestCanonicalControlACLCoversWorkflowConcurrencyMigrationScan(t *testing.T)
 	if !commands["+scan"] {
 		t.Fatal("acl_control lacks +scan required by workflow-concurrency migration")
 	}
+	if !commands["+zscan"] {
+		t.Fatal("acl_control lacks +zscan required by pool system-leases backfill and drain fallback")
+	}
 	keys := aclTokenSet(control.KeyPatterns)
 	if !keys["%RW~{tenant:*"] {
 		t.Fatal("acl_control lacks tenant keyspace required by workflow-concurrency migration")
+	}
+	if !keys["%RW~{pool:*"] {
+		t.Fatal("acl_control lacks pool keyspace required by pool system-leases backfill")
 	}
 }
 
