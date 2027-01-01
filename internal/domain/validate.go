@@ -14,16 +14,7 @@ func (e *Envelope) validateKind(kind EntityKind) error {
 	if e.SchemaVersion != SchemaV1 {
 		return invalid(kind, "schema_version", fmt.Sprintf("must be %q", SchemaV1))
 	}
-	if e.Revision < 1 {
-		return invalid(kind, "revision", "must be >= 1")
-	}
-	if err := checkUTC(e.CreatedAt); err != nil {
-		return invalid(kind, "created_at", err.Error())
-	}
-	if err := checkUTC(e.UpdatedAt); err != nil {
-		return invalid(kind, "updated_at", err.Error())
-	}
-	return nil
+	return firstErr(checkPos(kind, "revision", e.Revision), checkUTCField(kind, "created_at", e.CreatedAt), checkUTCField(kind, "updated_at", e.UpdatedAt))
 }
 
 func checkUTC(t time.Time) error {
@@ -32,6 +23,20 @@ func checkUTC(t time.Time) error {
 	}
 	if _, offset := t.Zone(); offset != 0 {
 		return fmt.Errorf("must be UTC (Z suffix)")
+	}
+	return nil
+}
+
+func checkUTCField(kind EntityKind, field string, t time.Time) error {
+	if err := checkUTC(t); err != nil {
+		return invalid(kind, field, err.Error())
+	}
+	return nil
+}
+
+func checkEnum[T ~string](kind EntityKind, field string, v T, ok bool) error {
+	if !ok {
+		return invalid(kind, field, fmt.Sprintf("invalid value %q", v))
 	}
 	return nil
 }
@@ -122,17 +127,21 @@ func checkEnums[T ~string](kind EntityKind, field string, items []T, ok func(T) 
 	return nil
 }
 
-func checkResources(kind EntityKind, field string, r Resources) error {
-	if err := checkPos(kind, field+".cpu_millis", r.CPUMillis); err != nil {
-		return err
+func firstErr(errs ...error) error {
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
 	}
-	if err := checkPos(kind, field+".memory_bytes", r.MemoryBytes); err != nil {
+	return nil
+}
+
+func checkResources(kind EntityKind, field string, r Resources) error {
+	if err := firstErr(checkPos(kind, field+".cpu_millis", r.CPUMillis), checkPos(kind, field+".memory_bytes", r.MemoryBytes)); err != nil {
 		return err
 	}
 	if r.DiskBytes != nil {
-		if err := checkNonNeg(kind, field+".disk_bytes", *r.DiskBytes); err != nil {
-			return err
-		}
+		return checkNonNeg(kind, field+".disk_bytes", *r.DiskBytes)
 	}
 	return nil
 }

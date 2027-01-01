@@ -45,7 +45,7 @@ jobs:
 `
 	content := []byte(yamlDoc)
 	blobSHA := gitBlobSHA1(content)
-	binding, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(content, blobSHA, "integration", "go test ./...", nil, nil)
+	binding, err := derivePortableWorkflowExecutionBinding(content, blobSHA, "integration", "go test ./...", nil, nil, nil, true)
 	if err != nil {
 		t.Fatalf("derive binding with valid services: %v", err)
 	}
@@ -133,7 +133,7 @@ func TestPortableWorkflowBindingRejectsUnsafeServices(t *testing.T) {
 			t.Parallel()
 			yamlDoc := "name: CI\non: [push]\njobs:\n  integration:\n    runs-on: ubuntu-latest\n    services:\n" + tc.services + "\n    steps:\n      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683\n      - run: go test ./...\n"
 			content := []byte(yamlDoc)
-			_, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(content, gitBlobSHA1(content), "integration", "go test ./...", nil, nil)
+			_, err := derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "integration", "go test ./...", nil, nil, nil, true)
 			if err == nil || !strings.Contains(err.Error(), tc.wantSub) {
 				t.Fatalf("err=%v, want substring %q", err, tc.wantSub)
 			}

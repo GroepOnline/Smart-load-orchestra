@@ -10,19 +10,37 @@ import (
 	"sync"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime/mobypod"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime/mobysidecar"
-	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/client"
 )
 
-func (d *MobyRootlessDriver) attemptLabels(attemptID string) map[string]string {
-	ownerPID := d.ownerPID()
-	labels := map[string]string{
-		mobyLabelAttemptID: attemptID,
-		mobyLabelIsolation: string(domain.AdapterMobyRootless),
-		mobyLabelRunnerPID: strconv.Itoa(ownerPID),
+func (d *MobyRootlessDriver) buildContainerCreateOptions(req SandboxRequest, imageRef string, mounts []mount.Mount) client.ContainerCreateOptions {
+	return d.buildPrimaryContainerCreateOptions(req, imageRef, mounts, "")
+}
+
+func (d *MobyRootlessDriver) buildPrimaryContainerCreateOptions(req SandboxRequest, imageRef string, mounts []mount.Mount, sharedNetContainerID string) client.ContainerCreateOptions {
+	return mobypod.BuildPrimaryOptions(mobypod.PrimaryOptionsConfig{
+		ImageRef: imageRef, Argv: req.Argv, Dir: req.Dir, Env: req.Env,
+		Mounts: mounts, Resources: req.Resources, NetworkIsolated: d.networkIsolated || req.NetworkIsolated,
+		PidsMax: d.pidsMax, NanoCPUsPerMilli: mobyNanoCPUsPerMilli, SeccompProfileJSON: d.seccompProfileJSON,
+		TmpfsOptions: mobyTmpfsOptions, SharedNetContainerID: sharedNetContainerID,
+		Labels: d.baseContainerLabels(req.AttemptID),
+	})
+}
+
+func (d *MobyRootlessDriver) buildSidecarPrimaryContainerCreateOptions(req SandboxRequest, imageRef string, mounts []mount.Mount, attemptNet *mobysidecar.AttemptNetwork, pidsLimit int64) client.ContainerCreateOptions {
+	opts := d.buildPrimaryContainerCreateOptions(req, imageRef, mounts, "")
+	if pidsLimit > 0 {
+		opts.HostConfig.PidsLimit = &pidsLimit
 	}
+	return mobysidecar.ApplyPrimaryNetwork(opts, attemptNet, d.networkIsolated || req.NetworkIsolated)
+}
+
+func (d *MobyRootlessDriver) baseContainerLabels(attemptID string) map[string]string {
+	ownerPID := d.ownerPID()
+	labels := map[string]string{mobyLabelAttemptID: attemptID, mobyLabelIsolation: string(domain.AdapterMobyRootless), mobyLabelRunnerPID: strconv.Itoa(ownerPID)}
 	if startID, ok := d.processStartID(ownerPID); ok && startID != "" {
 		labels[mobyLabelRunnerStartID] = startID
 	}
@@ -32,74 +50,33 @@ func (d *MobyRootlessDriver) attemptLabels(attemptID string) map[string]string {
 	return labels
 }
 
-func (d *MobyRootlessDriver) buildContainerCreateOptions(req SandboxRequest, imageRef string, mounts []mount.Mount, attemptNet *mobysidecar.AttemptNetwork, pidsLimit int64) client.ContainerCreateOptions {
-	netIsolated := d.networkIsolated || req.NetworkIsolated
-	if pidsLimit <= 0 {
-		pidsLimit = d.pidsMax
-	}
-	resources := container.Resources{PidsLimit: &pidsLimit}
-	if req.Resources != nil {
-		if req.Resources.CPUMillis > 0 {
-			resources.NanoCPUs = req.Resources.CPUMillis * mobyNanoCPUsPerMilli
-		}
-		if req.Resources.MemoryBytes > 0 {
-			resources.Memory = req.Resources.MemoryBytes
-			resources.MemorySwap = req.Resources.MemoryBytes
-		}
-	}
-	hostCfg := &container.HostConfig{
-		ReadonlyRootfs: true,
-		Privileged:     false,
-		CapDrop:        []string{"ALL"},
-		SecurityOpt:    []string{"no-new-privileges:true", "seccomp=" + d.seccompProfileJSON},
-		Resources:      resources,
-		Mounts:         mounts,
-		Tmpfs:          map[string]string{"/tmp": mobyTmpfsOptions},
-	}
-	networkDisabled, netCfg := mobysidecar.ConfigurePrimaryNetwork(hostCfg, attemptNet, netIsolated)
-	cfg := &container.Config{
-		Image:           imageRef,
-		Cmd:             append([]string(nil), req.Argv...),
-		WorkingDir:      req.Dir,
-		Env:             append([]string(nil), req.Env...),
-		AttachStdout:    true,
-		AttachStderr:    true,
-		Tty:             false,
-		OpenStdin:       false,
-		NetworkDisabled: networkDisabled,
-		Labels:          d.attemptLabels(req.AttemptID),
-	}
-	return client.ContainerCreateOptions{Config: cfg, HostConfig: hostCfg, NetworkingConfig: netCfg}
-}
-
 func (d *MobyRootlessDriver) newContainerSandboxSpec(containerID, imageDigest string, req SandboxRequest, attemptNet *mobysidecar.AttemptNetwork, sidecars []mobysidecar.PreparedSidecar) *SandboxSpec {
 	digestCopy := imageDigest
 	var cleanupOnce sync.Once
 	var cleanupErr error
-	cleanup := func() error {
-		cleanupOnce.Do(func() {
-			cleanupErr = mobysidecar.Cleanup(d.api, mobyCleanupTimeout, containerID, sidecars, attemptNet)
-		})
-		return cleanupErr
-	}
-	execute := func(ctx context.Context, stdout, stderr io.Writer) (int, error) {
-		if len(sidecars) == 0 {
-			return d.executeContainer(ctx, containerID, stdout, stderr)
-		}
-		return mobysidecar.Execute(ctx, d.api, d.dialTCP, mobyKillTimeout, containerID, sidecars, attemptNet, stdout, stderr)
-	}
 	return &SandboxSpec{
-		Argv:           append([]string(nil), req.Argv...),
-		Dir:            req.Dir,
-		Env:            append([]string(nil), req.Env...),
-		Execute:        execute,
-		ExecutorDigest: &digestCopy,
-		Cleanup:        cleanup,
+		Argv: append([]string(nil), req.Argv...), Dir: req.Dir, Env: append([]string(nil), req.Env...), ExecutorDigest: &digestCopy,
+		Execute: func(ctx context.Context, stdout, stderr io.Writer) (int, error) {
+			if len(sidecars) == 0 {
+				return d.executeContainer(ctx, containerID, stdout, stderr)
+			}
+			return mobysidecar.Execute(ctx, d.api, d.dialTCP, mobyKillTimeout, containerID, sidecars, attemptNet, stdout, stderr)
+		},
+		Cleanup: func() error {
+			cleanupOnce.Do(func() {
+				if len(sidecars) == 0 && attemptNet == nil {
+					cleanupErr = mobypod.RemoveContainersReverse(d.api, mobyCleanupTimeout, []string{containerID})
+					return
+				}
+				cleanupErr = mobysidecar.Cleanup(d.api, mobyCleanupTimeout, containerID, sidecars, attemptNet)
+			})
+			return cleanupErr
+		},
 	}
 }
 
 func (d *MobyRootlessDriver) executeContainer(ctx context.Context, containerID string, stdout, stderr io.Writer) (int, error) {
-	return mobysidecar.ExecuteContainer(ctx, d.api, containerID, mobyKillTimeout, stdout, stderr)
+	return mobypod.ExecuteContainer(ctx, d.api, mobyKillTimeout, containerID, stdout, stderr)
 }
 
 func (d *MobyRootlessDriver) ownerPID() int {

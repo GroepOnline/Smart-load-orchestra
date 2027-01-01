@@ -7,17 +7,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime/mobypod"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime/mobysidecar"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/sigstoreverify"
 	"github.com/containerd/errdefs"
+	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/client"
 	"github.com/sigstore/sigstore-go/pkg/root"
 )
@@ -45,21 +46,12 @@ const (
 )
 
 type mobyAPI interface {
+	mobysidecar.API
 	Info(ctx context.Context, options client.InfoOptions) (client.SystemInfoResult, error)
 	ImageInspect(ctx context.Context, imageID string, inspectOpts ...client.ImageInspectOption) (client.ImageInspectResult, error)
 	ImageList(ctx context.Context, options client.ImageListOptions) (client.ImageListResult, error)
 	ImagePull(ctx context.Context, refStr string, options client.ImagePullOptions) (client.ImagePullResponse, error)
-	ContainerCreate(ctx context.Context, options client.ContainerCreateOptions) (client.ContainerCreateResult, error)
-	ContainerInspect(ctx context.Context, containerID string, options client.ContainerInspectOptions) (client.ContainerInspectResult, error)
 	ContainerList(ctx context.Context, options client.ContainerListOptions) (client.ContainerListResult, error)
-	ContainerStart(ctx context.Context, containerID string, options client.ContainerStartOptions) (client.ContainerStartResult, error)
-	ContainerWait(ctx context.Context, containerID string, options client.ContainerWaitOptions) client.ContainerWaitResult
-	ContainerLogs(ctx context.Context, containerID string, options client.ContainerLogsOptions) (client.ContainerLogsResult, error)
-	ContainerKill(ctx context.Context, containerID string, options client.ContainerKillOptions) (client.ContainerKillResult, error)
-	ContainerRemove(ctx context.Context, containerID string, options client.ContainerRemoveOptions) (client.ContainerRemoveResult, error)
-	NetworkCreate(ctx context.Context, name string, options client.NetworkCreateOptions) (client.NetworkCreateResult, error)
-	NetworkRemove(ctx context.Context, networkID string, options client.NetworkRemoveOptions) (client.NetworkRemoveResult, error)
-	NetworkList(ctx context.Context, options client.NetworkListOptions) (client.NetworkListResult, error)
 	Close() error
 }
 
@@ -74,6 +66,7 @@ type MobyRootlessConfig struct {
 	ExpectedRepo                 string
 	ExpectedSignerWorkflow       string
 	AllowInlineAttestationBundle bool
+	PauseImage                   string
 	PidsMax                      int64
 	NetworkIsolated              bool
 	HiddenHostPaths              []string
@@ -95,6 +88,7 @@ type MobyRootlessDriver struct {
 	host               string
 	api                mobyAPI
 	sigstore           mobySigstorePolicy
+	pauseImage         string
 	seccompProfileJSON string
 	pidsMax            int64
 	networkIsolated    bool
@@ -106,6 +100,7 @@ type MobyRootlessDriver struct {
 	pidAlive           func(int) bool
 	pidStartID         func(int) (string, bool)
 	dialTCP            func(ctx context.Context, addr string) error
+	readinessProbe     func(ctx context.Context, containerID string, port int) error
 	clock              domain.Clock
 }
 
@@ -165,6 +160,7 @@ func NewMobyRootlessDriver(cfg MobyRootlessConfig) (*MobyRootlessDriver, error) 
 		host:               host,
 		api:                api,
 		sigstore:           sigstorePolicy,
+		pauseImage:         strings.TrimSpace(cfg.PauseImage),
 		seccompProfileJSON: seccompJSON,
 		pidsMax:            pidsMax,
 		networkIsolated:    cfg.NetworkIsolated,
@@ -234,9 +230,7 @@ func (d *MobyRootlessDriver) Probe(ctx context.Context) error {
 	return ValidateRootlessDaemonInfo(res.Info.OSType, res.Info.CgroupVersion, res.Info.SecurityOptions)
 }
 
-// CachedImageDigests queries the local rootless Moby daemon for cached OCI
-// image digests, returning a deduplicated, sorted slice bounded by
-// maxCachedImages.
+// CachedImageDigests queries the local rootless Moby daemon for cached OCI image digests.
 func (d *MobyRootlessDriver) CachedImageDigests(ctx context.Context) ([]string, error) {
 	if d == nil || d.api == nil {
 		return nil, nil
@@ -245,30 +239,7 @@ func (d *MobyRootlessDriver) CachedImageDigests(ctx context.Context) ([]string, 
 	if err != nil {
 		return nil, fmt.Errorf("runtime: list cached moby images: %w", err)
 	}
-	seen := make(map[string]struct{}, len(res.Items))
-	out := make([]string, 0, min(len(res.Items), d.maxCachedImages))
-	for _, img := range res.Items {
-		for _, rd := range img.RepoDigests {
-			_, dg, ok := strings.Cut(rd, "@")
-			if !ok {
-				continue
-			}
-			dg = strings.ToLower(strings.TrimSpace(dg))
-			if !sigstoreverify.IsValidSHA256Digest(dg) {
-				continue
-			}
-			if _, dup := seen[dg]; dup {
-				continue
-			}
-			seen[dg] = struct{}{}
-			out = append(out, dg)
-		}
-	}
-	slices.Sort(out)
-	if len(out) > d.maxCachedImages {
-		out = out[:d.maxCachedImages]
-	}
-	return out, nil
+	return mobysidecar.CollectCachedImageDigests(res.Items, d.maxCachedImages), nil
 }
 
 func (d *MobyRootlessDriver) now() time.Time {
@@ -276,29 +247,6 @@ func (d *MobyRootlessDriver) now() time.Time {
 		return d.clock.Now().UTC()
 	}
 	return clock.NowUTC()
-}
-
-func (d *MobyRootlessDriver) verifyPinnedImage(ctx context.Context, imageRaw string, spec map[string]any, maxAgeDays int64) (string, string, error) {
-	imageRef, imageDigest, err := ParsePinnedImageRef(imageRaw)
-	if err != nil {
-		return "", "", err
-	}
-	verified, err := d.sigstore.verifyImageAttestationOffline(spec, imageDigest)
-	if err != nil {
-		return "", "", err
-	}
-	inspectRes, err := d.ensureImageAvailable(ctx, imageRef)
-	if err != nil {
-		return "", "", err
-	}
-	buildTime, err := resolveVerifiedBuildTime(inspectRes.Created, verified.VerifiedTime)
-	if err != nil {
-		return "", "", err
-	}
-	if err := ValidateImageAge(buildTime, maxAgeDays, d.now()); err != nil {
-		return "", "", err
-	}
-	return imageRef, imageDigest, nil
 }
 
 // Prepare verifies the pinned image reference, offline Sigstore attestation,
@@ -311,8 +259,11 @@ func (d *MobyRootlessDriver) Prepare(ctx context.Context, req SandboxRequest) (*
 	if len(req.Argv) == 0 {
 		return nil, errors.New("runtime: sandbox command argv is required")
 	}
+	if len(req.Services) > 0 && len(req.SidecarServices) > 0 {
+		return nil, errors.New("runtime: cannot combine profile service_refs and inline services in the same attempt")
+	}
 	imageRaw, _ := req.IsolationSpec["image"].(string)
-	imageRef, imageDigest, err := d.verifyPinnedImage(ctx, imageRaw, req.IsolationSpec, req.RunnerImageMaxAgeDays)
+	imageRef, imageDigest, err := d.verifyAndEnsureImage(ctx, req.IsolationSpec, imageRaw, req.RunnerImageMaxAgeDays)
 	if err != nil {
 		return nil, err
 	}
@@ -329,40 +280,101 @@ func (d *MobyRootlessDriver) Prepare(ctx context.Context, req SandboxRequest) (*
 		return nil, err
 	}
 	if len(req.Services) > 0 {
-		var primaryCPU, primaryMem int64
-		if req.Resources != nil {
-			primaryCPU, primaryMem = req.Resources.CPUMillis, req.Resources.MemoryBytes
-		}
-		primaryID, attemptNet, sidecars, err := mobysidecar.Prepare(ctx, d.api, mobysidecar.PrepareConfig{
-			AttemptID:          req.AttemptID,
-			NetIsolated:        d.networkIsolated || req.NetworkIsolated,
-			PidsMax:            d.pidsMax,
-			SeccompProfileJSON: d.seccompProfileJSON,
-			TmpfsOptions:       mobyTmpfsOptions,
-			CleanupTimeout:     mobyCleanupTimeout,
-			Labels:             d.attemptLabels(req.AttemptID),
-			Services:           req.Services,
-			PrimaryCPU:         primaryCPU,
-			PrimaryMem:         primaryMem,
-			VerifyImage: func(c context.Context, rawRef string) (string, error) {
-				ref, _, vErr := d.verifyPinnedImage(c, rawRef, nil, req.RunnerImageMaxAgeDays)
-				return ref, vErr
-			},
-			CreatePrimary: func(c context.Context, net *mobysidecar.AttemptNetwork, pids int64) (string, error) {
-				res, cErr := d.api.ContainerCreate(c, d.buildContainerCreateOptions(req, imageRef, mounts, net, pids))
-				return res.ID, cErr
-			},
-		})
-		if err != nil {
-			return nil, err
-		}
-		return d.newContainerSandboxSpec(primaryID, imageDigest, req, attemptNet, sidecars), nil
+		return d.preparePod(ctx, req, imageRef, imageDigest, mounts)
 	}
-	created, err := d.api.ContainerCreate(ctx, d.buildContainerCreateOptions(req, imageRef, mounts, nil, d.pidsMax))
+	if len(req.SidecarServices) > 0 {
+		return d.prepareSidecars(ctx, req, imageRef, imageDigest, mounts)
+	}
+	createOpts := d.buildContainerCreateOptions(req, imageRef, mounts)
+	created, err := d.api.ContainerCreate(ctx, createOpts)
 	if err != nil {
 		return nil, fmt.Errorf("runtime: create moby-rootless container: %w", err)
 	}
 	return d.newContainerSandboxSpec(created.ID, imageDigest, req, nil, nil), nil
+}
+
+func (d *MobyRootlessDriver) prepareSidecars(ctx context.Context, req SandboxRequest, imageRef, imageDigest string, mounts []mount.Mount) (*SandboxSpec, error) {
+	var primaryCPU, primaryMem int64
+	if req.Resources != nil {
+		primaryCPU, primaryMem = req.Resources.CPUMillis, req.Resources.MemoryBytes
+	}
+	primaryID, attemptNet, sidecars, err := mobysidecar.Prepare(ctx, d.api, mobysidecar.PrepareConfig{
+		AttemptID: req.AttemptID, NetIsolated: d.networkIsolated || req.NetworkIsolated,
+		PidsMax: d.pidsMax, SeccompProfileJSON: d.seccompProfileJSON, TmpfsOptions: mobyTmpfsOptions,
+		CleanupTimeout: mobyCleanupTimeout, Labels: d.baseContainerLabels(req.AttemptID), Services: req.SidecarServices,
+		PrimaryCPU: primaryCPU, PrimaryMem: primaryMem,
+		VerifyImage: func(c context.Context, raw string) (string, error) {
+			ref, _, vErr := d.verifyAndEnsureImage(c, nil, raw, req.RunnerImageMaxAgeDays)
+			return ref, vErr
+		},
+		CreatePrimary: func(c context.Context, net *mobysidecar.AttemptNetwork, pids int64) (string, error) {
+			res, cErr := d.api.ContainerCreate(c, d.buildSidecarPrimaryContainerCreateOptions(req, imageRef, mounts, net, pids))
+			return res.ID, cErr
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	return d.newContainerSandboxSpec(primaryID, imageDigest, req, attemptNet, sidecars), nil
+}
+
+func (d *MobyRootlessDriver) preparePod(ctx context.Context, req SandboxRequest, primaryImageRef, primaryImageDigest string, primaryMounts []mount.Mount) (*SandboxSpec, error) {
+	pauseImg := d.pauseImage
+	if raw, ok := req.IsolationSpec["pause_image"].(string); ok && strings.TrimSpace(raw) != "" {
+		pauseImg = strings.TrimSpace(raw)
+	}
+	svcs := make([]mobypod.Service, len(req.Services))
+	for i, svc := range req.Services {
+		svcs[i] = mobypod.Service{Name: svc.Name, Template: svc.Template}
+	}
+	pod, err := mobypod.Prepare(ctx, mobypod.PrepareConfig{
+		API: d.api, PauseImageRaw: pauseImg,
+		VerifyImage: func(c context.Context, raw string) (string, error) {
+			ref, _, verifyErr := d.verifyAndEnsureImage(c, nil, raw, req.RunnerImageMaxAgeDays)
+			return ref, verifyErr
+		},
+		NetworkIsolated: d.networkIsolated || req.NetworkIsolated, PidsMax: d.pidsMax, NanoCPUsPerMilli: mobyNanoCPUsPerMilli,
+		SeccompProfileJSON: d.seccompProfileJSON, TmpfsOptions: mobyTmpfsOptions, CleanupTimeout: mobyCleanupTimeout, KillTimeout: mobyKillTimeout,
+		BaseLabels: func() map[string]string { return d.baseContainerLabels(req.AttemptID) },
+		PrimaryOptions: func(pauseID string) client.ContainerCreateOptions {
+			return d.buildPrimaryContainerCreateOptions(req, primaryImageRef, primaryMounts, pauseID)
+		},
+		Services: svcs, ReadinessProbe: d.readinessProbe,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &SandboxSpec{
+		Argv: append([]string(nil), req.Argv...), Dir: req.Dir, Env: append([]string(nil), req.Env...), ExecutorDigest: &primaryImageDigest, Cleanup: pod.Cleanup,
+		Execute: func(runCtx context.Context, stdout, stderr io.Writer) (int, error) {
+			return pod.Execute(runCtx, func(primaryCtx context.Context, primaryID string) (int, error) {
+				return mobypod.ExecuteContainer(primaryCtx, d.api, mobyKillTimeout, primaryID, stdout, stderr)
+			})
+		},
+	}, nil
+}
+
+func (d *MobyRootlessDriver) verifyAndEnsureImage(ctx context.Context, spec map[string]any, imageRaw string, maxAgeDays int64) (string, string, error) {
+	imageRef, imageDigest, err := ParsePinnedImageRef(imageRaw)
+	if err != nil {
+		return "", "", err
+	}
+	verified, err := d.sigstore.verifyImageAttestationOffline(spec, imageDigest)
+	if err != nil {
+		return "", "", err
+	}
+	inspectRes, err := d.ensureImageAvailable(ctx, imageRef)
+	if err != nil {
+		return "", "", err
+	}
+	buildTime, err := mobysidecar.ResolveVerifiedBuildTime(inspectRes.Created, verified.VerifiedTime, ErrImageExpired)
+	if err != nil {
+		return "", "", err
+	}
+	if err := ValidateImageAge(buildTime, maxAgeDays, d.now()); err != nil {
+		return "", "", err
+	}
+	return imageRef, imageDigest, nil
 }
 
 func (d *MobyRootlessDriver) ensureImageAvailable(ctx context.Context, imageRef string) (client.ImageInspectResult, error) {
@@ -377,9 +389,7 @@ func (d *MobyRootlessDriver) ensureImageAvailable(ctx context.Context, imageRef 
 	if err != nil {
 		return client.ImageInspectResult{}, fmt.Errorf("runtime: pull moby image %q: %w", imageRef, err)
 	}
-	waitErr := pullRes.Wait(ctx)
-	closeErr := pullRes.Close()
-	if err := errors.Join(waitErr, closeErr); err != nil {
+	if err := errors.Join(pullRes.Wait(ctx), pullRes.Close()); err != nil {
 		return client.ImageInspectResult{}, fmt.Errorf("runtime: pull moby image %q: %w", imageRef, err)
 	}
 	res, err = d.api.ImageInspect(ctx, imageRef)
@@ -387,28 +397,4 @@ func (d *MobyRootlessDriver) ensureImageAvailable(ctx context.Context, imageRef 
 		return client.ImageInspectResult{}, fmt.Errorf("runtime: inspect pulled moby image %q: %w", imageRef, err)
 	}
 	return res, nil
-}
-
-func resolveVerifiedBuildTime(imageCreated string, attestedTime time.Time) (time.Time, error) {
-	var createdTime time.Time
-	if trimmed := strings.TrimSpace(imageCreated); trimmed != "" {
-		parsed, err := time.Parse(time.RFC3339Nano, trimmed)
-		if err != nil {
-			return time.Time{}, fmt.Errorf("%w: invalid image created timestamp %q", ErrImageExpired, trimmed)
-		}
-		createdTime = parsed.UTC()
-	}
-	if createdTime.IsZero() && attestedTime.IsZero() {
-		return time.Time{}, fmt.Errorf("%w: image build timestamp is unavailable", ErrImageExpired)
-	}
-	if createdTime.IsZero() {
-		return attestedTime.UTC(), nil
-	}
-	if attestedTime.IsZero() {
-		return createdTime, nil
-	}
-	if createdTime.Before(attestedTime) {
-		return createdTime, nil
-	}
-	return attestedTime.UTC(), nil
 }

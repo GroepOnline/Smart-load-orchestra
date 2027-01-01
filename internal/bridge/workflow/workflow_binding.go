@@ -14,7 +14,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/bridge/policy"
 	wfoutputs "github.com/GroepOnline/Smart-load-orchestra/internal/bridge/workflow/outputs"
-	workflowservices "github.com/GroepOnline/Smart-load-orchestra/internal/bridge/workflow/services"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/bridge/workflow/services"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
@@ -30,10 +30,8 @@ var (
 	ErrRepositoryIdentityResolverMissing = errors.New("immutable repository identity resolver is missing")
 )
 
-// ValidateDirectWorkflowCommandBinding binds the selector command and portable
-// run steps to the exact workflow file at the admitted commit, failing closed
-// on unsupported workflow semantics.
-func ValidateDirectWorkflowCommandBinding(ctx context.Context, resolver policy.CommitTreeResolver, event policy.DirectTriggerEvent, trigger *policy.DirectTrigger, workflow *WorkflowClassificationWorkflow) (*PortableWorkflowExecutionBinding, error) {
+// ValidateDirectWorkflowCommandBinding binds selector command and portable run steps.
+func ValidateDirectWorkflowCommandBinding(ctx context.Context, resolver policy.CommitTreeResolver, event policy.DirectTriggerEvent, trigger *policy.DirectTrigger, workflow *WorkflowClassificationWorkflow, approvedServices ...map[string]domain.ServiceTemplate) (*PortableWorkflowExecutionBinding, error) {
 	if resolver == nil {
 		return nil, policy.ErrTreeResolverMissing
 	}
@@ -61,21 +59,23 @@ func ValidateDirectWorkflowCommandBinding(ctx context.Context, resolver policy.C
 	if err := ValidateDirectWorkflowJobIf(root, trigger.JobID, event); err != nil {
 		return nil, err
 	}
-	fileResolver := func(path string) ([]byte, string, error) {
+	fileRes := func(path string) ([]byte, string, error) {
 		return resolver.GetFileContent(ctx, owner, repo, path, event.ExecutionHeadSHA())
 	}
-	binding, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(content, blobSHA, trigger.JobID, trigger.Command, fileResolver, PortableWorkflowSecondaryResolverForGitHub(ctx, resolver))
+	secRes := PortableWorkflowSecondaryResolverForGitHub(ctx, resolver)
+	var binding *PortableWorkflowExecutionBinding
+	if len(approvedServices) > 0 {
+		binding, err = derivePortableWorkflowExecutionBindingWithServices(content, blobSHA, trigger.JobID, trigger.Command, fileRes, secRes, approvedServices[0])
+	} else {
+		binding, err = derivePortableWorkflowExecutionBinding(content, blobSHA, trigger.JobID, trigger.Command, fileRes, secRes, nil, true)
+	}
 	if err != nil {
 		return nil, err
-	}
-	if err := validateDirectWorkflowEventFilters(ctx, resolver, event, root, workflow); err != nil {
+	} else if err := validateDirectWorkflowEventFilters(ctx, resolver, event, root, workflow); err != nil {
+		return nil, err
+	} else if binding.Concurrency, err = evaluatePortableWorkflowConcurrency(root, trigger.WorkflowPath, event); err != nil {
 		return nil, err
 	}
-	concurrency, err := evaluatePortableWorkflowConcurrency(root, trigger.WorkflowPath, event)
-	if err != nil {
-		return nil, err
-	}
-	binding.Concurrency = concurrency
 	return binding, nil
 }
 
@@ -88,6 +88,7 @@ type PortableWorkflowExecutionBinding struct {
 	Concurrency             *domain.ImpactWorkflowConcurrency
 	Strategy                *PortableWorkflowStrategy
 	Needs                   []string
+	ServiceRefs             []string
 	Outputs                 map[string]string
 	OutputInputsByNeed      map[string][]domain.OutputInput
 	ArtifactPaths           []string
@@ -124,11 +125,14 @@ func PortableWorkflowSecondaryResolverForGitHub(ctx context.Context, resolver po
 
 type portableWorkflowFileResolver func(path string) ([]byte, string, error)
 
-// BuildWorkflowDependsOn translates workflow job needs and extracted output
-// bindings into canonical domain.JobDependency entries.
+// BuildWorkflowDependsOn translates workflow job needs and output bindings.
 var BuildWorkflowDependsOn = wfoutputs.BuildDependsOn
 
-func derivePortableWorkflowExecutionBindingWithSecondaryResolver(content []byte, blobSHA, jobID, command string, fileResolver portableWorkflowFileResolver, secondaryResolver PortableWorkflowSecondaryResolver) (*PortableWorkflowExecutionBinding, error) {
+func derivePortableWorkflowExecutionBindingWithServices(content []byte, blobSHA, jobID, command string, fileResolver portableWorkflowFileResolver, secondaryResolver PortableWorkflowSecondaryResolver, approvedServices map[string]domain.ServiceTemplate) (*PortableWorkflowExecutionBinding, error) {
+	return derivePortableWorkflowExecutionBinding(content, blobSHA, jobID, command, fileResolver, secondaryResolver, approvedServices, false)
+}
+
+func derivePortableWorkflowExecutionBinding(content []byte, blobSHA, jobID, command string, fileResolver portableWorkflowFileResolver, secondaryResolver PortableWorkflowSecondaryResolver, approvedServices map[string]domain.ServiceTemplate, allowInline bool) (*PortableWorkflowExecutionBinding, error) {
 	if err := validateWorkflowBindingInputs(content, blobSHA, command); err != nil {
 		return nil, err
 	}
@@ -136,7 +140,7 @@ func derivePortableWorkflowExecutionBindingWithSecondaryResolver(content []byte,
 	if err != nil {
 		return nil, err
 	}
-	services, err := workflowservices.ParseJobServices(root, jobID, portableWorkflowEnvMapping)
+	serviceRefs, inlineServices, err := services.ParseWorkflowServices(root, jobID, approvedServices, allowInline, portableWorkflowEnvMapping)
 	if err != nil {
 		return nil, err
 	}
@@ -144,16 +148,14 @@ func derivePortableWorkflowExecutionBindingWithSecondaryResolver(content []byte,
 	if err != nil {
 		return nil, err
 	}
-	outputInputsByNeed := wfoutputs.MergeByNeed(jobOutputInputs, derivation.outputInputsByNeed)
 	return &PortableWorkflowExecutionBinding{
 		Command: PortableWorkflowShellSequence(derivation.scripts), ExecutionTimeoutSec: timeoutSec,
 		ToolchainRequirements: derivation.requirements, CheckoutFetchDepth: derivation.checkoutFetchDepth,
-		SecondaryCheckouts: derivation.secondaryCheckouts, Strategy: strategy, Needs: needs,
-		Outputs: jobOutputs, OutputInputsByNeed: outputInputsByNeed,
+		SecondaryCheckouts: derivation.secondaryCheckouts, Strategy: strategy, Needs: needs, ServiceRefs: serviceRefs,
+		Outputs: jobOutputs, OutputInputsByNeed: wfoutputs.MergeByNeed(jobOutputInputs, derivation.outputInputsByNeed),
 		ArtifactPaths: derivation.artifactPaths, ArtifactUploads: derivation.artifactUploads,
 		ArtifactInputs: derivation.artifactInputs, ArtifactDownloads: derivation.artifactDownloads,
-		MappedArtifactStepCount: derivation.mappedArtifactSteps,
-		Services:                services,
+		MappedArtifactStepCount: derivation.mappedArtifactSteps, Services: inlineServices,
 	}, nil
 }
 
@@ -290,14 +292,10 @@ type portableWorkflowDerivation struct {
 
 func newPortableWorkflowDerivation(stepCount int) *portableWorkflowDerivation {
 	return &portableWorkflowDerivation{
-		checkoutFetchDepth:  1,
-		scripts:             make([]PortableWorkflowRunScript, 0, stepCount),
-		requirements:        make([]domain.ImpactToolchainRequirement, 0, 2),
-		requirementSeen:     map[string]bool{},
-		pendingVersionFiles: map[int]string{},
-		pendingSecondary:    make([]portableWorkflowPendingSecondaryCheckout, 0, 1),
-		secondaryPaths:      map[string]bool{},
-		artifactPathSeen:    map[string]bool{},
+		checkoutFetchDepth: 1, scripts: make([]PortableWorkflowRunScript, 0, stepCount),
+		requirements: make([]domain.ImpactToolchainRequirement, 0, 2), requirementSeen: map[string]bool{},
+		pendingVersionFiles: map[int]string{}, pendingSecondary: make([]portableWorkflowPendingSecondaryCheckout, 0, 1),
+		secondaryPaths: map[string]bool{}, artifactPathSeen: map[string]bool{},
 	}
 }
 

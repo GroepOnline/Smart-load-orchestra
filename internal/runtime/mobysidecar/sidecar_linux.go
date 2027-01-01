@@ -12,11 +12,74 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/sidecar"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/sigstoreverify"
 	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/image"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
 )
+
+// CollectCachedImageDigests extracts, deduplicates, sorts, and bounds valid
+// sha256 image digests from Moby ImageList results.
+func CollectCachedImageDigests(items []image.Summary, maxCached int) []string {
+	seen := make(map[string]struct{}, len(items))
+	out := make([]string, 0, min(len(items), maxCached))
+	for _, img := range items {
+		for _, rd := range img.RepoDigests {
+			_, dg, ok := strings.Cut(rd, "@")
+			if !ok {
+				continue
+			}
+			dg = strings.ToLower(strings.TrimSpace(dg))
+			if !sigstoreverify.IsValidSHA256Digest(dg) {
+				continue
+			}
+			if _, dup := seen[dg]; dup {
+				continue
+			}
+			seen[dg] = struct{}{}
+			out = append(out, dg)
+		}
+	}
+	slices.Sort(out)
+	if len(out) > maxCached {
+		out = out[:maxCached]
+	}
+	return out
+}
+
+// ResolveVerifiedBuildTime chooses the earliest verified build timestamp from
+// the inspected image Created header and the offline Sigstore attestation time.
+func ResolveVerifiedBuildTime(imageCreated string, attestedTime time.Time, errExpired error) (time.Time, error) {
+	var createdTime time.Time
+	if trimmed := strings.TrimSpace(imageCreated); trimmed != "" {
+		parsed, err := time.Parse(time.RFC3339Nano, trimmed)
+		if err != nil {
+			return time.Time{}, fmt.Errorf("%w: invalid image created timestamp %q", errExpired, trimmed)
+		}
+		createdTime = parsed.UTC()
+	}
+	if createdTime.IsZero() && attestedTime.IsZero() {
+		return time.Time{}, fmt.Errorf("%w: image build timestamp is unavailable", errExpired)
+	}
+	if createdTime.IsZero() {
+		return attestedTime.UTC(), nil
+	}
+	if attestedTime.IsZero() || createdTime.Before(attestedTime) {
+		return createdTime, nil
+	}
+	return attestedTime.UTC(), nil
+}
+
+// ApplyPrimaryNetwork attaches a primary container create options struct to
+// attemptNet (or keeps isolated none mode when attemptNet is nil).
+func ApplyPrimaryNetwork(opts client.ContainerCreateOptions, attemptNet *AttemptNetwork, netIsolated bool) client.ContainerCreateOptions {
+	networkDisabled, netCfg := ConfigurePrimaryNetwork(opts.HostConfig, attemptNet, netIsolated)
+	opts.Config.NetworkDisabled = networkDisabled
+	opts.NetworkingConfig = netCfg
+	return opts
+}
 
 const (
 	// Class A default sidecar readiness timeout when not specified on the service definition.

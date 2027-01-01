@@ -14,8 +14,7 @@ const (
 	maxOutputTotB = 64 * 1024
 )
 
-// ServiceContainer declares an ephemeral OCI sidecar container attached to the
-// attempt's isolated per-attempt bridge network under Name as its DNS alias.
+// ServiceContainer declares an ephemeral OCI sidecar container on the attempt bridge network.
 type ServiceContainer struct {
 	Name      string                 `json:"name"`
 	Image     string                 `json:"image"`
@@ -63,33 +62,19 @@ func (j *Job) validateJobServices(primaryCPU, primaryMem int64) error {
 }
 
 func validServiceDNS(s string) bool {
-	if len(s) == 0 || len(s) > 63 || s == "localhost" {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		if c := s[i]; (c < 'a' || c > 'z') && (c < '0' || c > '9') && (c != '-' || i == 0 || i == len(s)-1) {
-			return false
-		}
-	}
-	return true
+	alnum := func(c byte) bool { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') }
+	return s != "localhost" && validServiceIdent(s, 63, alnum, func(c byte) bool { return alnum(c) || c == '-' }) && s[len(s)-1] != '-'
 }
 
 func validateServiceSpec(p string, svc ServiceContainer) error {
 	if name, dg, ok := strings.Cut(svc.Image, "@"); len(svc.Image) == 0 || len(svc.Image) > 512 || strings.Contains(svc.Image, "${{") || strings.ContainsAny(svc.Image, " \t\r\n\x00") || !ok || strings.TrimSpace(name) == "" || !ValidSHA256Digest(dg) {
 		return invalid(KindJob, p+".image", "must be pinned by immutable @sha256:<64 lowercase hex> digest")
 	}
-	if err := validateServiceEnvAndPorts(p, svc); err != nil {
-		return err
-	}
-	return validateServiceBounds(p, svc)
-}
-
-func validateServiceEnvAndPorts(p string, svc ServiceContainer) error {
 	if len(svc.Env) > 64 || len(svc.Ports) > 16 {
 		return invalid(KindJob, p, "exceeds maximum env entries (64) or ports (16)")
 	}
 	for k, v := range svc.Env {
-		if strings.ContainsRune(v, '\x00') || strings.Contains(v, "${{") || !isPOSIXEnvName(k) {
+		if strings.ContainsRune(v, '\x00') || strings.Contains(v, "${{") || !validServiceEnvKey(k) {
 			return invalid(KindJob, p+".env", fmt.Sprintf("invalid environment variable entry %q", k))
 		}
 	}
@@ -100,22 +85,6 @@ func validateServiceEnvAndPorts(p string, svc ServiceContainer) error {
 		}
 		seen[port] = struct{}{}
 	}
-	return nil
-}
-
-func isPOSIXEnvName(k string) bool {
-	if k == "" || len(k) > maxOutputKeyB {
-		return false
-	}
-	for i := 0; i < len(k); i++ {
-		if c := k[i] | 0x20; k[i] != '_' && (c < 'a' || c > 'z') && (i == 0 || k[i] < '0' || k[i] > '9') {
-			return false
-		}
-	}
-	return true
-}
-
-func validateServiceBounds(p string, svc ServiceContainer) error {
 	if r := svc.Readiness; r != nil && (r.TCPPort < 0 || r.TCPPort > 65535 || r.TimeoutSec < 0 || r.TimeoutSec > 300 || (r.IntervalMs != 0 && (r.IntervalMs < 50 || r.IntervalMs > 30_000))) {
 		return invalid(KindJob, p+".readiness", "readiness settings out of bounds")
 	}
@@ -161,7 +130,7 @@ func validOutputKey(k string) bool {
 var forbiddenOutputEnv = map[string]bool{"PATH": true, "CI": true, "GIT_TERMINAL_PROMPT": true, "CHEF_OUTPUT": true, "PWD": true, "OLDPWD": true, "SHLVL": true, "_": true, "HOME": true, "TMPDIR": true, "TEMP": true, "TMP": true, "GOPATH": true, "GOMODCACHE": true, "CARGO_HOME": true, "RUSTUP_HOME": true}
 
 func validOutputEnv(name string) bool {
-	if !isPOSIXEnvName(name) {
+	if !validServiceEnvKey(name) {
 		return false
 	}
 	u := strings.ToUpper(name)
@@ -258,17 +227,17 @@ func (j Job) IsApprovalGate() bool { return j.Kind == JobKindApprovalGate }
 
 func (j *Job) validateApprovalGate() error {
 	const kind = KindJob
-	if err := checkRef(kind, "source_id", j.SourceID, KindSource); j.SourceID != "" && err != nil {
-		return err
+	if j.SourceID != "" {
+		if err := checkRef(kind, "source_id", j.SourceID, KindSource); err != nil {
+			return err
+		}
 	}
-	for _, err := range []error{
+	if err := firstErr(
 		checkNonEmpty(kind, "tenant_id", j.TenantID), checkNonEmpty(kind, "trust_tier", j.TrustTier), checkNonEmpty(kind, "idempotency_key", j.IdempotencyKey),
 		j.validateApprovalGateRunnerless(), checkOptRef(kind, "retry_of_job_id", j.RetryOfJobID, KindJob),
 		checkOptRef(kind, "approval_id", j.ApprovalID, KindApproval), j.validateDependsOn(), j.TriggerContext.Validate(kind, "trigger_context"),
-	} {
-		if err != nil {
-			return err
-		}
+	); err != nil {
+		return err
 	}
 	if j.RetryOfJobID != nil && *j.RetryOfJobID == j.ID {
 		return invalid(kind, "retry_of_job_id", "must not reference the job itself")
@@ -285,9 +254,9 @@ func (j *Job) validateApprovalGateRunnerless() error {
 		bad        bool
 		field, msg string
 	}{
-		{j.PoolID != "", "pool_id", msg}, {j.ProfileID != "", "profile_id", msg},
-		{j.HandoffMode != "", "handoff_mode", msg}, {j.EstimatedUnits != 0, "estimated_units", "must be 0 or omitted for approval_gate jobs"},
-		{j.BudgetID != nil, "budget_id", msg}, {j.ResourcesOverride != nil, "resources_override", msg},
+		{j.PoolID != "", "pool_id", msg}, {j.ProfileID != "", "profile_id", msg}, {j.HandoffMode != "", "handoff_mode", msg},
+		{j.EstimatedUnits != 0, "estimated_units", "must be 0 or omitted for approval_gate jobs"}, {j.BudgetID != nil, "budget_id", msg},
+		{j.ResourcesOverride != nil, "resources_override", msg}, {len(j.ServiceRefs) > 0, "service_refs", msg},
 		{j.LatestAttemptID != nil, "latest_attempt_id", msg}, {j.Impact != nil, "impact", msg},
 	} {
 		if c.bad {

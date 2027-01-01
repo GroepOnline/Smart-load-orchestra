@@ -36,9 +36,9 @@ func stubEnvParser(node *yaml.Node, _ string) (map[string]string, error) {
 
 func TestParseJobServicesValidAndOmitted(t *testing.T) {
 	rootNoServices := parseYAMLDoc(t, "jobs:\n  test:\n    runs-on: ubuntu-latest\n")
-	got, err := ParseJobServices(rootNoServices, "test", stubEnvParser)
+	got, err := ParseInlineJobServices(rootNoServices, "test", stubEnvParser)
 	if err != nil || got != nil {
-		t.Fatalf("ParseJobServices(omitted) = (%v, %v), want (nil, nil)", got, err)
+		t.Fatalf("ParseInlineJobServices(omitted) = (%v, %v), want (nil, nil)", got, err)
 	}
 
 	root := parseYAMLDoc(t, `
@@ -60,9 +60,9 @@ jobs:
           cpu_millis: 500
           memory_bytes: 268435456
 `)
-	got, err = ParseJobServices(root, "test", stubEnvParser)
+	got, err = ParseInlineJobServices(root, "test", stubEnvParser)
 	if err != nil {
-		t.Fatalf("ParseJobServices(valid): %v", err)
+		t.Fatalf("ParseInlineJobServices(valid): %v", err)
 	}
 	if len(got) != 1 || got[0].Name != "db" || len(got[0].Ports) != 2 || got[0].Env["POSTGRES_DB"] != "app" {
 		t.Fatalf("unexpected parsed services: %+v", got)
@@ -181,9 +181,9 @@ func TestParseJobServicesRejections(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			root := parseYAMLDoc(t, tc.yaml)
-			_, err := ParseJobServices(root, "test", stubEnvParser)
+			_, err := ParseInlineJobServices(root, "test", stubEnvParser)
 			if err == nil || !strings.Contains(strings.ToLower(err.Error()), strings.ToLower(tc.wantErr)) {
-				t.Fatalf("ParseJobServices(%s) err=%v, want substring %q", tc.name, err, tc.wantErr)
+				t.Fatalf("ParseInlineJobServices(%s) err=%v, want substring %q", tc.name, err, tc.wantErr)
 			}
 		})
 	}

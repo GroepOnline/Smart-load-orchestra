@@ -31,6 +31,7 @@ type ControlJobBody struct {
 	ResourcesOverride *domain.Resources         `json:"resources_override,omitempty"`
 	BudgetID          *string                   `json:"budget_id,omitempty"`
 	IdempotencyKey    string                    `json:"idempotency_key"`
+	ServiceRefs       []string                  `json:"service_refs,omitempty"`
 	Impact            *domain.JobImpact         `json:"impact,omitempty"`
 	Services          []domain.ServiceContainer `json:"services,omitempty"`
 }

@@ -339,6 +339,7 @@ func executeDirectAdmissionSelector(execution directAdmissionExecution, route *b
 	key := directAdmissionIdempotencyKey(event, trigger)
 	report.IdempotencyKey = key
 	body := bridgecontrol.AdmissionJobBody(selector.Admission, key)
+	body.ServiceRefs = executionBinding.ServiceRefs
 	body.Impact = directJobImpact(event, trigger, selector.Admission, execution.classification, classifiedJob, classifiedWorkflow, executionBinding)
 	if len(executionBinding.Services) > 0 {
 		body.Services = sidecar.CloneServiceContainers(executionBinding.Services)

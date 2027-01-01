@@ -187,7 +187,7 @@ func TestMobyBuildContainerCreateOptionsIncludesOwnershipLabels(t *testing.T) {
 	opts := drv.buildContainerCreateOptions(SandboxRequest{
 		AttemptID: "att_label_check",
 		Argv:      []string{"true"},
-	}, "ghcr.io/groeponline/runner@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", nil, nil, 0)
+	}, "ghcr.io/groeponline/runner@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", nil)
 
 	labels := opts.Config.Labels
 	if labels[mobyLabelAttemptID] != "att_label_check" {

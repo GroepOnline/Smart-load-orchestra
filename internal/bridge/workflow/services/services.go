@@ -2,17 +2,30 @@ package services
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/sidecar"
 	"go.yaml.in/yaml/v3"
 )
 
-// ParseJobServices parses and validates the portable services mapping of a
-// workflow job node, failing closed on unsupported keys, dynamic expressions,
+// ParseWorkflowServices dispatches workflow job services parsing to either
+// inline sidecar containers or operator-approved profile service templates.
+func ParseWorkflowServices(root *yaml.Node, jobID string, approved map[string]domain.ServiceTemplate, allowInline bool, parseEnv func(*yaml.Node, string) (map[string]string, error)) ([]string, []sidecar.ServiceContainer, error) {
+	if allowInline {
+		svcs, err := ParseInlineJobServices(root, jobID, parseEnv)
+		return nil, svcs, err
+	}
+	refs, err := ParseJobServices(root, jobID, approved)
+	return refs, nil, err
+}
+
+// ParseInlineJobServices parses and validates the portable inline services mapping
+// of a workflow job node, failing closed on unsupported keys, dynamic expressions,
 // unpinned images, host port publishing, or invalid resource/readiness bounds.
-func ParseJobServices(root *yaml.Node, jobID string, parseEnv func(*yaml.Node, string) (map[string]string, error)) ([]sidecar.ServiceContainer, error) {
+func ParseInlineJobServices(root *yaml.Node, jobID string, parseEnv func(*yaml.Node, string) (map[string]string, error)) ([]sidecar.ServiceContainer, error) {
 	jobs := mappingValue(root, "jobs")
 	job := mappingValue(jobs, jobID)
 	servicesNode := mappingValue(job, "services")
@@ -227,6 +240,63 @@ func validateAllowedKeys(mapping *yaml.Node, allowed map[string]bool, scope stri
 		if !allowed[key] {
 			return fmt.Errorf("%s key %q is unsupported for portable command binding", scope, key)
 		}
+	}
+	return nil
+}
+
+// ParseJobServices parses and validates a workflow job's services mapping
+// against operator-approved ExecutionProfile service templates, failing closed
+// on unapproved names, mismatched digests, custom options, or port collisions.
+func ParseJobServices(root *yaml.Node, jobID string, approved map[string]domain.ServiceTemplate) ([]string, error) {
+	jobs := mappingValue(root, "jobs")
+	job := mappingValue(jobs, jobID)
+	services := mappingValue(job, "services")
+	if services == nil {
+		return nil, nil
+	}
+	if services.Kind != yaml.MappingNode || len(services.Content) == 0 {
+		return nil, fmt.Errorf("workflow job %q services must be a non-empty mapping", jobID)
+	}
+	if len(approved) == 0 {
+		return nil, fmt.Errorf("workflow job %q declares services but the bound execution profile has no approved service_templates", jobID)
+	}
+	refs := make([]string, 0, len(services.Content)/2)
+	for i := 0; i+1 < len(services.Content); i += 2 {
+		name := services.Content[i].Value
+		spec := services.Content[i+1]
+		tpl, ok := approved[name]
+		if !ok {
+			return nil, fmt.Errorf("workflow job %q service %q is not an approved template in the bound execution profile", jobID, name)
+		}
+		if err := validateEntry(jobID, name, spec, tpl); err != nil {
+			return nil, err
+		}
+		refs = append(refs, name)
+	}
+	slices.Sort(refs)
+	if err := domain.ValidateJobServiceRefs(refs, approved); err != nil {
+		return nil, fmt.Errorf("workflow job %q services are invalid for the bound execution profile: %w", jobID, err)
+	}
+	return refs, nil
+}
+
+func validateEntry(jobID, name string, spec *yaml.Node, approved domain.ServiceTemplate) error {
+	if spec == nil || spec.Kind != yaml.MappingNode || len(spec.Content) == 0 {
+		return fmt.Errorf("workflow job %q service %q must be a mapping with an exact pinned image", jobID, name)
+	}
+	var imageNode *yaml.Node
+	for i := 0; i+1 < len(spec.Content); i += 2 {
+		key := spec.Content[i].Value
+		if key != "image" {
+			return fmt.Errorf("workflow job %q service %q option %q is unsupported; custom service options are not allowed", jobID, name, key)
+		}
+		imageNode = spec.Content[i+1]
+	}
+	if imageNode == nil || imageNode.Kind != yaml.ScalarNode || imageNode.Tag != "!!str" || strings.Contains(imageNode.Value, "${{") {
+		return fmt.Errorf("workflow job %q service %q image must be an exact literal string", jobID, name)
+	}
+	if imageNode.Value != approved.Image {
+		return fmt.Errorf("workflow job %q service %q image %q does not match approved template image %q", jobID, name, imageNode.Value, approved.Image)
 	}
 	return nil
 }

@@ -91,7 +91,7 @@ func baseSidecarSandboxRequest(services []domain.ServiceContainer) SandboxReques
 		SecretDir:             "/dev/shm/chef-secrets/att_sidecar_1",
 		Env:                   []string{"PATH=/usr/bin:/bin"},
 		Resources:             &domain.Resources{CPUMillis: 2000, MemoryBytes: 2 << 30},
-		Services:              services,
+		SidecarServices:       services,
 	}
 }
 
@@ -341,10 +341,10 @@ func TestNonMobyIsolationClassesRejectSidecarServicesFailClosed(t *testing.T) {
 
 	linuxDrv := &LinuxSandboxDriver{}
 	_, err := linuxDrv.Prepare(context.Background(), SandboxRequest{
-		AttemptID:      "att_2",
-		IsolationClass: string(domain.AdapterLinuxSandbox),
-		Argv:           []string{"true"},
-		Services:       services,
+		AttemptID:       "att_2",
+		IsolationClass:  string(domain.AdapterLinuxSandbox),
+		Argv:            []string{"true"},
+		SidecarServices: services,
 	})
 	if !errors.Is(err, ErrUnsupportedIsolationClass) {
 		t.Fatalf("linux-sandbox err=%v, want ErrUnsupportedIsolationClass", err)

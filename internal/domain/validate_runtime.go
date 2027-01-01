@@ -5,6 +5,44 @@ import (
 	"strings"
 )
 
+// ValidateJobServiceRefs cross-validates service_refs against profile templates.
+func ValidateJobServiceRefs(serviceRefs []string, templates map[string]ServiceTemplate) error {
+	if err := validateServiceRefs(KindJob, serviceRefs); err != nil {
+		return err
+	}
+	portOwner := make(map[int]string)
+	for i, ref := range serviceRefs {
+		tpl, ok := templates[ref]
+		if !ok {
+			return invalid(KindJob, fmt.Sprintf("service_refs[%d]", i), fmt.Sprintf("unknown service template %q", ref))
+		}
+		for _, port := range tpl.Ports {
+			if prev, exists := portOwner[port]; exists {
+				return invalid(KindJob, fmt.Sprintf("service_refs[%d]", i), fmt.Sprintf("loopback port %d collides with service %q", port, prev))
+			}
+			portOwner[port] = ref
+		}
+	}
+	return nil
+}
+
+func validateServiceRefs(kind EntityKind, refs []string) error {
+	if len(refs) > 16 {
+		return invalid(kind, "service_refs", "must select at most 16 services")
+	}
+	seen := make(map[string]struct{}, len(refs))
+	for i, ref := range refs {
+		if !validServiceTemplateName(ref) {
+			return invalid(kind, fmt.Sprintf("service_refs[%d]", i), "must match ^[a-z0-9][a-z0-9._-]{0,62}$")
+		}
+		if _, dup := seen[ref]; dup {
+			return invalid(kind, fmt.Sprintf("service_refs[%d]", i), fmt.Sprintf("duplicate service reference %q", ref))
+		}
+		seen[ref] = struct{}{}
+	}
+	return nil
+}
+
 func (j *Job) Validate() error {
 	const kind = KindJob
 	if err := j.validateKind(kind); err != nil {
@@ -16,17 +54,14 @@ func (j *Job) Validate() error {
 	if j.IsApprovalGate() {
 		return j.validateApprovalGate()
 	}
-	if err := j.validateRefs(); err != nil {
-		return err
-	}
-	return j.validateExecutionFields()
+	return firstErr(j.validateRefs(), j.validateExecutionFields())
 }
 
 func (j *Job) validateExecutionFields() error {
 	const kind = KindJob
 	if err := firstErr(
 		checkNonEmpty(kind, "trust_tier", j.TrustTier), checkPos(kind, "estimated_units", j.EstimatedUnits),
-		checkNonEmpty(kind, "idempotency_key", j.IdempotencyKey),
+		checkNonEmpty(kind, "idempotency_key", j.IdempotencyKey), validateServiceRefs(kind, j.ServiceRefs),
 		validateJobImpactWithDependencies(kind, "impact", j.Impact, j.DependsOn, IsTrustedTier(j.TrustTier)),
 		j.TriggerContext.Validate(kind, "trigger_context"), j.validateJobOutputs(),
 	); err != nil {
@@ -37,7 +72,7 @@ func (j *Job) validateExecutionFields() error {
 	}
 	var primaryCPU, primaryMem int64
 	if j.ResourcesOverride != nil {
-		if err := checkResources(kind, "resources_override", *j.ResourcesOverride); err != nil {
+		if err := firstErr(checkPos(kind, "estimated_units", j.EstimatedUnits), checkResources(kind, "resources_override", *j.ResourcesOverride)); err != nil {
 			return err
 		}
 		primaryCPU, primaryMem = j.ResourcesOverride.CPUMillis, j.ResourcesOverride.MemoryBytes
@@ -126,17 +161,10 @@ func (a *Attempt) Validate() error {
 		a.validateKind(kind), checkRef(kind, "job_id", a.JobID, KindJob), checkRef(kind, "system_id", a.SystemID, KindSystem),
 		checkPos(kind, "fence_token", a.FenceToken), checkPos(kind, "lease_expires_at_ms", a.LeaseExpiresAtMs),
 		checkNonEmpty(kind, "isolation_class", a.IsolationClass), checkPos(kind, "estimated_units", a.EstimatedUnits),
+		checkEnum(kind, "handoff_mode", a.HandoffMode, a.HandoffMode.Valid()),
+		validateAttemptTerminalEvidence(kind, a), checkEnum(kind, "state", a.State, a.State.Valid()),
 	); err != nil {
 		return err
-	}
-	if !a.HandoffMode.Valid() {
-		return invalid(kind, "handoff_mode", fmt.Sprintf("invalid value %q", a.HandoffMode))
-	}
-	if err := validateAttemptTerminalEvidence(kind, a); err != nil {
-		return err
-	}
-	if !a.State.Valid() {
-		return invalid(kind, "state", fmt.Sprintf("invalid value %q", a.State))
 	}
 	return validateAttemptOutcome(kind, a)
 }
@@ -156,11 +184,7 @@ func validateOptionalMeasuredEvidence(kind EntityKind, field string, value *int6
 
 func validateAttemptTerminalEvidence(kind EntityKind, a *Attempt) error {
 	terminal := terminalAttemptState(a.State)
-	if err := firstErr(
-		validateOptionalMeasuredEvidence(kind, "measured_usage", a.MeasuredUsage, false, terminal),
-		validateOptionalMeasuredEvidence(kind, "measured_duration_ms", a.MeasuredDurationMS, true, terminal),
-		validateAttemptOutputs(kind, a, terminal),
-	); err != nil {
+	if err := firstErr(validateOptionalMeasuredEvidence(kind, "measured_usage", a.MeasuredUsage, false, terminal), validateOptionalMeasuredEvidence(kind, "measured_duration_ms", a.MeasuredDurationMS, true, terminal), validateAttemptOutputs(kind, a, terminal)); err != nil {
 		return err
 	}
 	if a.LogComplete != nil && !terminal {
@@ -208,10 +232,7 @@ func terminalAttemptState(state AttemptState) bool {
 
 func (t *DecisionTrace) Validate() error {
 	const kind = KindDecisionTrace
-	if err := firstErr(
-		t.validateKind(kind), checkRef(kind, "job_id", t.JobID, KindJob),
-		checkOptRef(kind, "from_system_id", t.FromSystemID, KindSystem), checkOptRef(kind, "to_system_id", t.ToSystemID, KindSystem),
-	); err != nil {
+	if err := firstErr(t.validateKind(kind), checkRef(kind, "job_id", t.JobID, KindJob), checkOptRef(kind, "from_system_id", t.FromSystemID, KindSystem), checkOptRef(kind, "to_system_id", t.ToSystemID, KindSystem)); err != nil {
 		return err
 	}
 	if t.Candidates == nil {
@@ -241,33 +262,20 @@ func validateTracePolicyMeta(kind EntityKind, role, digest string) error {
 
 func (b *Budget) Validate() error {
 	const kind = KindBudget
-	if err := firstErr(b.validateKind(kind), checkPos(kind, "limit", b.Limit), checkNonNeg(kind, "reserved", b.Reserved)); err != nil {
-		return err
-	}
-	if !b.Unit.Valid() {
-		return invalid(kind, "unit", fmt.Sprintf("invalid value %q", b.Unit))
-	}
-	if !b.Window.Valid() {
-		return invalid(kind, "window", fmt.Sprintf("invalid value %q", b.Window))
-	}
-	return checkNonNeg(kind, "spent", b.Spent)
+	return firstErr(
+		b.validateKind(kind), checkPos(kind, "limit", b.Limit), checkNonNeg(kind, "reserved", b.Reserved),
+		checkEnum(kind, "unit", b.Unit, b.Unit.Valid()), checkEnum(kind, "window", b.Window, b.Window.Valid()),
+		checkNonNeg(kind, "spent", b.Spent),
+	)
 }
 
 func (r *RateCard) Validate() error {
 	const kind = KindRateCard
-	if err := firstErr(r.validateKind(kind), checkNonNegFloat(kind, "unit_multiplier", r.UnitMultiplier), checkNonNeg(kind, "free_allowance", r.FreeAllowance)); err != nil {
-		return err
-	}
-	if !r.Unit.Valid() {
-		return invalid(kind, "unit", fmt.Sprintf("invalid value %q", r.Unit))
-	}
-	if !r.Source.Valid() {
-		return invalid(kind, "source", fmt.Sprintf("invalid value %q", r.Source))
-	}
-	if err := checkUTC(r.EffectiveAt); err != nil {
-		return invalid(kind, "effective_at", err.Error())
-	}
-	return nil
+	return firstErr(
+		r.validateKind(kind), checkNonNegFloat(kind, "unit_multiplier", r.UnitMultiplier),
+		checkNonNeg(kind, "free_allowance", r.FreeAllowance), checkEnum(kind, "unit", r.Unit, r.Unit.Valid()),
+		checkEnum(kind, "source", r.Source, r.Source.Valid()), checkUTCField(kind, "effective_at", r.EffectiveAt),
+	)
 }
 
 func (q *TenantQuota) Validate() error {
@@ -282,13 +290,7 @@ func (q *TenantQuota) Validate() error {
 
 func (a *Approval) Validate() error {
 	const kind = KindApproval
-	if err := a.validateKind(kind); err != nil {
-		return err
-	}
-	if !a.Action.Valid() {
-		return invalid(kind, "action", fmt.Sprintf("invalid value %q", a.Action))
-	}
-	if err := checkNonEmpty(kind, "resource_id", a.ResourceID); err != nil {
+	if err := firstErr(a.validateKind(kind), checkNonEmpty(kind, "resource_id", a.ResourceID), checkEnum(kind, "action", a.Action, a.Action.Valid())); err != nil {
 		return err
 	}
 	if a.Action == ApprovalJobGate {
@@ -296,18 +298,15 @@ func (a *Approval) Validate() error {
 			return err
 		}
 	}
-	if !a.Status.Valid() {
-		return invalid(kind, "status", fmt.Sprintf("invalid value %q", a.Status))
+	if err := checkEnum(kind, "status", a.Status, a.Status.Valid()); err != nil {
+		return err
 	}
 	if a.Reviewer != nil && *a.Reviewer == "" {
 		return invalid(kind, "reviewer", "must not be empty when present")
 	}
 	if a.Consumption != nil {
-		if err := checkNonEmpty(kind, "consumption.token", a.Consumption.Token); err != nil {
+		if err := firstErr(checkNonEmpty(kind, "consumption.token", a.Consumption.Token), checkUTCField(kind, "consumption.consumed_at", a.Consumption.ConsumedAt)); err != nil {
 			return err
-		}
-		if err := checkUTC(a.Consumption.ConsumedAt); err != nil {
-			return invalid(kind, "consumption.consumed_at", err.Error())
 		}
 		if a.Status != ApprovalApproved {
 			return invalid(kind, "consumption", "only an approved approval can be consumed")
@@ -324,10 +323,7 @@ func (l *ExclusiveLease) Validate() error {
 	if !validExclusiveLeaseKey(l.Key) {
 		return invalid(kind, "key", "must match deploy:<env>:<service> or worker:<component>:<duty>")
 	}
-	if err := checkUTC(l.ExpiresAt); err != nil {
-		return invalid(kind, "expires_at", err.Error())
-	}
-	return nil
+	return checkUTCField(kind, "expires_at", l.ExpiresAt)
 }
 
 func validExclusiveLeaseKey(key string) bool {
