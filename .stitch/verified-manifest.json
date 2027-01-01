@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "009246dc0d0a4bb94b4651395b87ea260b242a77",
-  "base_tree_sha": "577b70ed29c859e2adae71d6904a8d933b612a06",
-  "diff_digest_sha256": "ba55b3dc6a6215e3425fd3eb5c19c14d84a2f2ee059d167df8c2686eb162e952",
+  "base_sha": "b034ceedb8ec55888ec498f3de4181eb05615eea",
+  "base_tree_sha": "ab28e296beb794fd4abad54c2a3ee17e77b24eea",
+  "diff_digest_sha256": "ad292cd977fe830245c75ea37c4050c9039ddc9d6c1bf7798969b9c8b7250b28",
   "checks": [
     "verify-gate"
   ],
@@ -170,7 +170,7 @@
     {
       "path": "internal/nodeapi/service.go",
       "status": "M",
-      "sha256": "7895d9bd13f7fc1847d0e01218bb43a143b480f96ac484b404bb74ca00e9fa75"
+      "sha256": "d546886c740e292482b017b15a9db279373a247acc920c26d210e28fbf2d4abb"
     },
     {
       "path": "internal/nodeapi/service_attempts.go",
@@ -230,7 +230,7 @@
     {
       "path": "internal/runtime/artifacts.go",
       "status": "M",
-      "sha256": "6599269a2dac104c807e68931b6cf671c39f13f39359bc2e5c6408c5941e55f6"
+      "sha256": "a4faa157210cd885dd266deb2486287a8c215f227d3b4f06511cf3f52e34852b"
     },
     {
       "path": "internal/runtime/cacheprog_bridge.go",
@@ -361,11 +361,6 @@
       "path": "tests/contract_invariants_test.go",
       "status": "M",
       "sha256": "3984c2cc4d2ee7c73cdae25b079499a6b38fe3bd70e67bc3665a6c632f33d171"
-    },
-    {
-      "path": "tools/check-file-budgets/baseline.json",
-      "status": "M",
-      "sha256": "8c268b2b74d86033041a1ff54a66ee7497a9e4448360b18f88ed3dc8a2529135"
     }
   ],
   "proof_artifacts": [

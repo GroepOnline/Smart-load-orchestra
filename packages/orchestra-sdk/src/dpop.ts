@@ -30,8 +30,8 @@ const textEncoder = new TextEncoder();
 
 export function base64UrlEncode(bytes: Uint8Array): string {
   let binary = "";
-  for (let i = 0; i < bytes.length; i += 1) {
-    binary += String.fromCharCode(bytes[i]!);
+  for (const b of bytes) {
+    binary += String.fromCharCode(b);
   }
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 }
@@ -48,11 +48,7 @@ function base64Decode(raw: string): Uint8Array {
 function randomJtiHex(): string {
   const bytes = new Uint8Array(16);
   globalThis.crypto.getRandomValues(bytes);
-  let out = "";
-  for (let i = 0; i < bytes.length; i += 1) {
-    out += bytes[i]!.toString(16).padStart(2, "0");
-  }
-  return out;
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 function toPublicJwk(jwk: JsonWebKey, algorithm: DPoPAlgorithm): JsonWebKey {
@@ -85,7 +81,7 @@ export async function generateDPoPKeyPair(algorithm: DPoPAlgorithm = "ES256"): P
 
 function parsePkcs8Pem(pem: string): Uint8Array {
   const match = pem.match(/-----BEGIN PRIVATE KEY-----([\s\S]+?)-----END PRIVATE KEY-----/);
-  if (!match || !match[1]) {
+  if (!match?.[1]) {
     throw new Error("dpop: private key must be PKCS#8 PEM (BEGIN PRIVATE KEY)");
   }
   const b64 = match[1].replace(/\s+/g, "");
@@ -107,10 +103,7 @@ async function importWithAlgorithm(pkcs8: Uint8Array, algorithm: DPoPAlgorithm):
   };
 }
 
-export async function importDPoPPrivateKeyPem(
-  pem: string,
-  algorithm?: DPoPAlgorithm,
-): Promise<DPoPKeyPair> {
+export async function importDPoPPrivateKeyPem(pem: string, algorithm?: DPoPAlgorithm): Promise<DPoPKeyPair> {
   const pkcs8 = parsePkcs8Pem(pem);
   if (algorithm) {
     return importWithAlgorithm(pkcs8, algorithm);
@@ -169,11 +162,7 @@ export async function signJwtWithKeyPair(
     keyPair.algorithm === "ES256"
       ? ({ name: "ECDSA", hash: "SHA-256" } as EcdsaParams)
       : ({ name: "Ed25519" } as AlgorithmIdentifier);
-  const sig = await globalThis.crypto.subtle.sign(
-    signParams,
-    keyPair.privateKey,
-    textEncoder.encode(signingInput),
-  );
+  const sig = await globalThis.crypto.subtle.sign(signParams, keyPair.privateKey, textEncoder.encode(signingInput));
   return `${signingInput}.${base64UrlEncode(new Uint8Array(sig))}`;
 }
 

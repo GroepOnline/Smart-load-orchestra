@@ -436,7 +436,7 @@ type AttemptJob struct {
 	TriggerContext        *domain.TriggerContext    `json:"trigger_context,omitempty"`
 }
 
-type attemptRuntimeMeta struct {
+type attemptState struct {
 	budgetAction    string
 	cancelRequested bool
 	budgetID        *string // Nil denotes a legacy attempt without reservation ownership.
@@ -446,7 +446,7 @@ type attemptRuntimeMeta struct {
 }
 
 type Attempt struct {
-	attemptRuntimeMeta
+	attemptState
 	ID                 string                        `json:"id"`
 	JobID              string                        `json:"job_id"`
 	SystemID           string                        `json:"system_id"`
