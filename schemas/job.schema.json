@@ -922,6 +922,90 @@
       ],
       "additionalProperties": false
     },
+    "services": {
+      "type": "array",
+      "description": "Optional ephemeral OCI sidecar service containers attached to an isolated per-attempt bridge network.",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 63,
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+          },
+          "image": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512,
+            "pattern": "^[^\\s@]+@sha256:[0-9a-f]{64}$"
+          },
+          "env": {
+            "type": "object",
+            "maxProperties": 64,
+            "propertyNames": {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+            },
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "ports": {
+            "type": "array",
+            "maxItems": 16,
+            "uniqueItems": true,
+            "items": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            }
+          },
+          "readiness": {
+            "type": "object",
+            "properties": {
+              "tcp_port": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535
+              },
+              "timeout_sec": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 300
+              },
+              "interval_ms": {
+                "type": "integer",
+                "minimum": 50,
+                "maximum": 30000
+              }
+            },
+            "additionalProperties": false
+          },
+          "resources": {
+            "type": "object",
+            "properties": {
+              "cpu_millis": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 16000
+              },
+              "memory_bytes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 34359738368
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "name",
+          "image"
+        ],
+        "additionalProperties": false
+      }
+    },
     "service_refs": {
       "type": "array",
       "description": "Optional list of approved service template names from the bound execution profile to attach as loopback sidecars.",

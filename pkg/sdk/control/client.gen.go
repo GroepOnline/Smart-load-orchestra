@@ -3578,9 +3578,26 @@ type Job struct {
 
 	// ServiceRefs Optional list of approved service template names from the bound execution profile to attach as loopback sidecars.
 	ServiceRefs *[]string `json:"service_refs,omitempty"`
-	SourceId    *string   `json:"source_id,omitempty"`
-	State       JobState  `json:"state"`
-	TenantId    string    `json:"tenant_id"`
+
+	// Services Optional ephemeral OCI sidecar service containers attached to an isolated per-attempt bridge network.
+	Services *[]struct {
+		Env       *map[string]string `json:"env,omitempty"`
+		Image     string             `json:"image"`
+		Name      string             `json:"name"`
+		Ports     *[]int             `json:"ports,omitempty"`
+		Readiness *struct {
+			IntervalMs *int `json:"interval_ms,omitempty"`
+			TcpPort    *int `json:"tcp_port,omitempty"`
+			TimeoutSec *int `json:"timeout_sec,omitempty"`
+		} `json:"readiness,omitempty"`
+		Resources *struct {
+			CpuMillis   *int `json:"cpu_millis,omitempty"`
+			MemoryBytes *int `json:"memory_bytes,omitempty"`
+		} `json:"resources,omitempty"`
+	} `json:"services,omitempty"`
+	SourceId *string  `json:"source_id,omitempty"`
+	State    JobState `json:"state"`
+	TenantId string   `json:"tenant_id"`
 
 	// TriggerContext Optional immutable trigger provenance metadata recorded when this job was admitted by an EventTrigger or Schedule.
 	TriggerContext *struct {
@@ -3793,7 +3810,24 @@ type JobAdmission struct {
 
 	// ServiceRefs Optional list of approved service template names from the bound execution profile to attach as loopback sidecars.
 	ServiceRefs *[]string `json:"service_refs,omitempty"`
-	SourceId    *string   `json:"source_id,omitempty"`
+
+	// Services Optional ephemeral OCI sidecar service containers attached to an isolated per-attempt bridge network.
+	Services *[]struct {
+		Env       *map[string]string `json:"env,omitempty"`
+		Image     string             `json:"image"`
+		Name      string             `json:"name"`
+		Ports     *[]int             `json:"ports,omitempty"`
+		Readiness *struct {
+			IntervalMs *int `json:"interval_ms,omitempty"`
+			TcpPort    *int `json:"tcp_port,omitempty"`
+			TimeoutSec *int `json:"timeout_sec,omitempty"`
+		} `json:"readiness,omitempty"`
+		Resources *struct {
+			CpuMillis   *int `json:"cpu_millis,omitempty"`
+			MemoryBytes *int `json:"memory_bytes,omitempty"`
+		} `json:"resources,omitempty"`
+	} `json:"services,omitempty"`
+	SourceId *string `json:"source_id,omitempty"`
 
 	// State Optional redundant initial lifecycle input. Create accepts only queued or omission; all lifecycle transitions remain control-plane owned.
 	State     *JobAdmissionState `json:"state,omitempty"`
@@ -11614,49 +11648,4 @@ func NewDeleteBudgetRequest(server string, id string, params *DeleteBudgetParams
 	}
 
 	return req, nil
-}
-
-// NewGetBudgetRequest constructs an http.Request for the GetBudget method
-func NewGetBudgetRequest(server string, id string) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/budgets/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewPutBudgetRequest calls the generic PutBudget builder with application/json body
-func NewPutBudgetRequest(server string, id string, params *PutBudgetParams, body PutBudgetJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewPutBudgetRequestWithBody(server, id, params, "application/json", bodyReader)
 }

@@ -7,6 +7,39 @@ import (
 	"net/http"
 )
 
+// GetApplicationproblemJSON409 returns the response for an HTTP 409 `application/problem+json` response
+func (r BulkCancelJobsResponse) GetApplicationproblemJSON409() *Conflict {
+	return r.ApplicationproblemJSON409
+}
+
+// GetApplicationproblemJSON422 returns the response for an HTTP 422 `application/problem+json` response
+func (r BulkCancelJobsResponse) GetApplicationproblemJSON422() *Unprocessable {
+	return r.ApplicationproblemJSON422
+}
+
+// GetApplicationproblemJSON503 returns the response for an HTTP 503 `application/problem+json` response
+func (r BulkCancelJobsResponse) GetApplicationproblemJSON503() *IntrospectionUnavailable {
+	return r.ApplicationproblemJSON503
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r BulkCancelJobsResponse) GetApplicationproblemJSONDefault() *UnexpectedError {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r BulkCancelJobsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r BulkCancelJobsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
 // StatusCode returns HTTPResponse.StatusCode
 func (r BulkCancelJobsResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
@@ -11114,34 +11147,4 @@ func (c *ClientWithResponses) TriggerScheduleWithResponse(ctx context.Context, i
 		return nil, err
 	}
 	return ParseTriggerScheduleResponse(rsp)
-}
-
-// DeleteSchemaWithResponse Delete Schema
-//
-// Delete Schema.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with DELETE /v1/control/schemas/{kind} (the `DeleteSchema` operationId).
-func (c *ClientWithResponses) DeleteSchemaWithResponse(ctx context.Context, kind string, params *DeleteSchemaParams, reqEditors ...RequestEditorFn) (*DeleteSchemaResponse, error) {
-	rsp, err := c.DeleteSchema(ctx, kind, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseDeleteSchemaResponse(rsp)
-}
-
-// GetSchemaWithResponse Get Schema
-//
-// Get Schema.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/control/schemas/{kind} (the `GetSchema` operationId).
-func (c *ClientWithResponses) GetSchemaWithResponse(ctx context.Context, kind string, reqEditors ...RequestEditorFn) (*GetSchemaResponse, error) {
-	rsp, err := c.GetSchema(ctx, kind, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetSchemaResponse(rsp)
 }

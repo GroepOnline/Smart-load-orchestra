@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/sidecar"
 )
 
 // RetryJobResourcesOverride holds optional resource overrides for RetryJob.
@@ -27,12 +28,7 @@ type RetryJobOverrides struct {
 }
 
 func (o RetryJobOverrides) isEmpty() bool {
-	return o.PoolID == nil &&
-		o.ProfileID == nil &&
-		o.Priority == nil &&
-		o.ResourcesOverride == nil &&
-		o.BudgetID == nil &&
-		len(o.DependsOnRemap) == 0
+	return o.PoolID == nil && o.ProfileID == nil && o.Priority == nil && o.ResourcesOverride == nil && o.BudgetID == nil && len(o.DependsOnRemap) == 0
 }
 
 func nonEmptyRetryJobOverrides(o RetryJobOverrides) *RetryJobOverrides {
@@ -126,6 +122,7 @@ func cloneJobForRetry(source domain.Job, idempotencyKey string) domain.Job {
 		RetryOfJobID:   &sourceID,
 		Impact:         source.Impact,
 		TriggerContext: source.TriggerContext.Clone(),
+		Services:       sidecar.CloneServiceContainers(source.Services),
 	}
 	if len(source.DependsOn) > 0 {
 		cloned.DependsOn = cloneJobDependencies(source.DependsOn)

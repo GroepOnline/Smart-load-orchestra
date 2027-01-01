@@ -9,6 +9,36 @@ import (
 	"strings"
 )
 
+// DeleteSchemaWithResponse Delete Schema
+//
+// Delete Schema.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /v1/control/schemas/{kind} (the `DeleteSchema` operationId).
+func (c *ClientWithResponses) DeleteSchemaWithResponse(ctx context.Context, kind string, params *DeleteSchemaParams, reqEditors ...RequestEditorFn) (*DeleteSchemaResponse, error) {
+	rsp, err := c.DeleteSchema(ctx, kind, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteSchemaResponse(rsp)
+}
+
+// GetSchemaWithResponse Get Schema
+//
+// Get Schema.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/control/schemas/{kind} (the `GetSchema` operationId).
+func (c *ClientWithResponses) GetSchemaWithResponse(ctx context.Context, kind string, reqEditors ...RequestEditorFn) (*GetSchemaResponse, error) {
+	rsp, err := c.GetSchema(ctx, kind, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetSchemaResponse(rsp)
+}
+
 // PutSchemaWithBodyWithResponse Put Schema
 //
 // Register a new schema with If-None-Match set to '*' (201), or replace a schema using its current revision in If-Match (200). Supply exactly one precondition header. Neither header returns 428; both headers return 400. A supplied precondition that is not met returns 412.

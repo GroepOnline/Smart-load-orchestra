@@ -16,6 +16,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime/mobypod"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime/mobysidecar"
 	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
@@ -156,6 +157,11 @@ func (d *MobyRootlessDriver) SweepOrphanContainers(ctx context.Context) (Boundar
 		}
 		report.Reaped++
 	}
+	netReaped, netSkipped, netFailed, netErrs := mobysidecar.SweepOrphanNetworks(ctx, d.api, filters, isMobyAttemptContainer, d.isOrphanContainerOwnerDead)
+	report.Reaped += netReaped
+	report.Skipped += netSkipped
+	report.Failed += netFailed
+	errs = append(errs, netErrs...)
 	report.Err = errors.Join(errs...)
 	return report, report.Err
 }
