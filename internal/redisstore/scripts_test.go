@@ -446,8 +446,9 @@ func TestReapDeclaresAttemptKeys(t *testing.T) {
 	leases, _ := PoolLeasesKey("p1")
 	att1, _ := PoolAttemptKey("p1", "a1")
 	att2, _ := PoolAttemptKey("p1", "a2")
-	want := []string{ReapExpiredLeases.SHA, "5", ctr, leases, strings.TrimSuffix(ctr, ":ctr") + ":budget_actions", att1, att2,
-		itoa(env.clock.Now().UnixMilli()), "a1", "a2"}
+	sysLeases, _ := PoolSystemLeasesKey("p1", "s1")
+	want := []string{ReapExpiredLeases.SHA, "6", ctr, leases, strings.TrimSuffix(ctr, ":ctr") + ":budget_actions", att1, att2, sysLeases,
+		itoa(env.clock.Now().UnixMilli()), "2", "a1", "a2", "s1"}
 	env.fake.Mu.Lock()
 	defer env.fake.Mu.Unlock()
 	if strings.Join(evalArgs, " ") != strings.Join(want, " ") {
@@ -546,7 +547,7 @@ func TestReapDropsUnaddressableLeaseMembers(t *testing.T) {
 
 	t.Run("unexpired member is re-checked and kept", func(t *testing.T) {
 		now := env.clock.Now().UnixMilli()
-		reply, err := env.store.pin.Run(ctx, ReapExpiredLeases, []string{ctr, leases, strings.TrimSuffix(ctr, ":ctr") + ":budget_actions"}, []any{now, "late}"}, Pin{})
+		reply, err := env.store.pin.Run(ctx, ReapExpiredLeases, []string{ctr, leases, strings.TrimSuffix(ctr, ":ctr") + ":budget_actions"}, []any{now, 0, "late}"}, Pin{})
 		if items, ok := reply.([]any); err != nil || !ok || len(items) != 0 {
 			t.Fatalf("reply=%v err=%v, want none", reply, err)
 		}
@@ -574,10 +575,8 @@ func TestPoolScriptsRejectMismatchedShape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	offers, err := PoolSystemOffersKey("p1", "s1")
-	if err != nil {
-		t.Fatal(err)
-	}
+	offers, _ := PoolSystemOffersKey("p1", "s1")
+	sysLeases, _ := PoolSystemLeasesKey("p1", "s1")
 	now := env.clock.Now().UnixMilli()
 	for _, tc := range []struct {
 		name   string
@@ -585,26 +584,27 @@ func TestPoolScriptsRejectMismatchedShape(t *testing.T) {
 		keys   []string
 		args   []any
 	}{
-		{"claim aid", ClaimAttempt, []string{ctr, sys, att, leases, actions, offers}, []any{now, 1000, "s1", "a2"}},
-		{"claim sys", ClaimAttempt, []string{ctr, sys, att, leases, actions, offers}, []any{now, 1000, "s2", "a1"}},
-		{"claim leases key", ClaimAttempt, []string{ctr, sys, att, ctr, actions, offers}, []any{now, 1000, "s1", "a1"}},
-		{"claim offers key", ClaimAttempt, []string{ctr, sys, att, leases, actions, ctr}, []any{now, 1000, "s1", "a1"}},
-		{"renew aid", RenewLease, []string{sys, att, leases, actions}, []any{now, 1000, 1, "s1", "a2"}},
-		{"renew sys", RenewLease, []string{sys, att, leases, actions}, []any{now, 1000, 1, "s2", "a1"}},
-		{"claim actions key", ClaimAttempt, []string{ctr, sys, att, leases, ctr, offers}, []any{now, 1000, "s1", "a1"}},
-		{"renew actions key", RenewLease, []string{sys, att, leases, ctr}, []any{now, 1000, 1, "s1", "a1"}},
+		{"claim aid", ClaimAttempt, []string{ctr, sys, att, leases, actions, offers, sysLeases}, []any{now, 1000, "s1", "a2"}},
+		{"claim sys", ClaimAttempt, []string{ctr, sys, att, leases, actions, offers, sysLeases}, []any{now, 1000, "s2", "a1"}},
+		{"claim leases key", ClaimAttempt, []string{ctr, sys, att, ctr, actions, offers, sysLeases}, []any{now, 1000, "s1", "a1"}},
+		{"claim offers key", ClaimAttempt, []string{ctr, sys, att, leases, actions, ctr, sysLeases}, []any{now, 1000, "s1", "a1"}},
+		{"claim sys leases key", ClaimAttempt, []string{ctr, sys, att, leases, actions, offers, ctr}, []any{now, 1000, "s1", "a1"}},
+		{"renew aid", RenewLease, []string{sys, att, leases, actions, sysLeases}, []any{now, 1000, 1, "s1", "a2"}},
+		{"renew sys", RenewLease, []string{sys, att, leases, actions, sysLeases}, []any{now, 1000, 1, "s2", "a1"}},
+		{"claim actions key", ClaimAttempt, []string{ctr, sys, att, leases, ctr, offers, sysLeases}, []any{now, 1000, "s1", "a1"}},
+		{"renew actions key", RenewLease, []string{sys, att, leases, ctr, sysLeases}, []any{now, 1000, 1, "s1", "a1"}},
 		{"lifecycle ack aid", ackLifecycleAction, []string{actions, att}, []any{"a2", "claimed"}},
 		{"lifecycle ack state", ackLifecycleAction, []string{actions, att}, []any{"a1", "succeeded"}},
 		{"lifecycle ack attempt key", ackLifecycleAction, []string{actions, actions}, []any{"a1", "claimed"}},
-		{"complete aid", CompleteAttempt, []string{ctr, att, leases, sys, actions}, []any{now, 1, "s1", "a2", "succeeded", "", 1, "passed", "", "", "", ""}},
-		{"complete sys", CompleteAttempt, []string{ctr, att, leases, sys, actions}, []any{now, 1, "s2", "a1", "succeeded", "", 1, "passed", "", "", "", ""}},
-		{"reap aid", ReapExpiredLeases, []string{ctr, leases, actions, att}, []any{now, "a2"}},
+		{"complete aid", CompleteAttempt, []string{ctr, att, leases, sys, actions, sysLeases}, []any{now, 1, "s1", "a2", "succeeded", "", 1, "passed", "", "", "", ""}},
+		{"complete sys", CompleteAttempt, []string{ctr, att, leases, sys, actions, sysLeases}, []any{now, 1, "s2", "a1", "succeeded", "", 1, "passed", "", "", "", ""}},
+		{"reap aid", ReapExpiredLeases, []string{ctr, leases, actions, att}, []any{now, 1, "a2"}},
 		{"reap arity", ReapExpiredLeases, []string{ctr, leases, actions, att}, []any{now}},
-		{"reap ctr key", ReapExpiredLeases, []string{leases, leases, att}, []any{now, "a1"}},
-		{"reap stray valid member", ReapExpiredLeases, []string{ctr, leases, actions, att}, []any{now, "a1", "a2"}},
-		{"reap undeclared valid member", ReapExpiredLeases, []string{ctr, leases, actions}, []any{now, "a1"}},
-		{"reap braced aid", ReapExpiredLeases, []string{ctr, leases, actions, "{pool:p1}:att:a{1}"}, []any{now, "a{1}"}},
-		{"reap empty aid", ReapExpiredLeases, []string{ctr, leases, actions, "{pool:p1}:att:"}, []any{now, ""}},
+		{"reap ctr key", ReapExpiredLeases, []string{leases, leases, actions, att}, []any{now, 1, "a1"}},
+		{"reap stray valid member", ReapExpiredLeases, []string{ctr, leases, actions, att}, []any{now, 1, "a1", "a2"}},
+		{"reap undeclared valid member", ReapExpiredLeases, []string{ctr, leases, actions}, []any{now, 0, "a1"}},
+		{"reap braced aid", ReapExpiredLeases, []string{ctr, leases, actions, "{pool:p1}:att:a{1}"}, []any{now, 1, "a{1}"}},
+		{"reap empty aid", ReapExpiredLeases, []string{ctr, leases, actions, "{pool:p1}:att:"}, []any{now, 1, ""}},
 	} {
 		if _, err := env.store.pin.Run(ctx, tc.script, tc.keys, tc.args, Pin{}); !errors.Is(err, ErrBadInput) {
 			t.Errorf("%s: err=%v, want ErrBadInput", tc.name, err)

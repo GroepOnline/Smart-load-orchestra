@@ -29,7 +29,7 @@ type offerInput struct {
 }
 
 func parseOfferInput(keys, args []string) (offerInput, *ReplyError) {
-	if len(keys) != 5 || len(args) < 13 {
+	if len(keys) != 6 || len(args) < 13 {
 		return offerInput{}, ErrReply("ERR_BAD_INPUT")
 	}
 	capCount := int(atoi(args[11]))
@@ -57,7 +57,8 @@ func validOfferShape(keys, args []string, in offerInput, capCount int) bool {
 		return false
 	}
 	return keys[1] == base+":sys:"+in.sysID && keys[2] == base+":att:"+in.aid &&
-		keys[3] == base+":leases" && keys[4] == base+":sys:"+in.sysID+":offers"
+		keys[3] == base+":leases" && keys[4] == base+":sys:"+in.sysID+":offers" &&
+		keys[5] == base+":sys:"+in.sysID+":leases"
 }
 
 func replayExistingOffer(f *Server, att map[string]string, keys []string, in offerInput) (any, *ReplyError) {
@@ -78,6 +79,7 @@ func replayExistingOffer(f *Server, att map[string]string, keys []string, in off
 			repairExp = exp
 		}
 		f.ZSet(keys[4])[in.aid] = repairExp
+		f.ZSet(keys[5])[in.aid] = repairExp
 	}
 	return []any{att["sys"], atoi(att["fence"]), exp}, nil
 }
@@ -141,6 +143,7 @@ func mirrorOffer(f *Server, keys, args []string) (any, *ReplyError) {
 	writeOfferedAttempt(att, in, fence)
 	f.ZSet(keys[3])[in.aid] = in.leaseExp
 	f.ZSet(keys[4])[in.aid] = in.leaseExp
+	f.ZSet(keys[5])[in.aid] = in.leaseExp
 	reservedField := "reserved:" + in.sysID
 	ctr[reservedField] = strconv.FormatInt(atoi(ctr[reservedField])+1, 10)
 	return []any{in.sysID, fence, in.leaseExp}, nil
@@ -170,11 +173,12 @@ func validClaimKeys(keys []string, sysID, aid string) bool {
 		keys[2] == base+":att:"+aid &&
 		keys[3] == base+":leases" &&
 		keys[4] == base+":budget_actions" &&
-		keys[5] == base+":sys:"+sysID+":offers"
+		keys[5] == base+":sys:"+sysID+":offers" &&
+		keys[6] == base+":sys:"+sysID+":leases"
 }
 
 func mirrorClaim(f *Server, keys, args []string) (any, *ReplyError) {
-	if len(keys) != 6 || len(args) < 4 {
+	if len(keys) != 7 || len(args) < 4 {
 		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	now, exp := atoi(args[0]), atoi(args[1])
@@ -229,6 +233,7 @@ func commitClaim(f *Server, keys []string, att map[string]string, now, exp int64
 	att["claim_request"] = claimRequest
 	att["revision"] = strconv.FormatInt(atoi(att["revision"])+1, 10)
 	f.ZSet(keys[3])[aid] = exp
+	f.ZSet(keys[6])[aid] = exp
 	f.ZSet(keys[4])[aid] = now
 	delete(f.ZSets[keys[5]], aid)
 	ctr["inflight"] = strconv.FormatInt(atoi(ctr["inflight"])+1, 10)
@@ -236,13 +241,13 @@ func commitClaim(f *Server, keys []string, att map[string]string, now, exp int64
 }
 
 func mirrorRenew(f *Server, keys, args []string) (any, *ReplyError) {
-	if len(keys) < 4 || len(args) < 5 {
+	if len(keys) != 5 || len(args) < 5 {
 		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	now, exp := atoi(args[0]), atoi(args[1])
 	fence, sysID, aid := args[2], args[3], args[4]
 	base, ok := poolShapeBase(keys[2], ":leases")
-	if !ok || exp < 1 || sysID == "" || aid == "" || keys[0] != base+":sys:"+sysID || keys[1] != base+":att:"+aid || keys[3] != base+":budget_actions" {
+	if !ok || exp < 1 || sysID == "" || aid == "" || keys[0] != base+":sys:"+sysID || keys[1] != base+":att:"+aid || keys[3] != base+":budget_actions" || keys[4] != base+":sys:"+sysID+":leases" {
 		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	if !fakeOnline(f, keys[0]) {
@@ -260,6 +265,7 @@ func mirrorRenew(f *Server, keys, args []string) (any, *ReplyError) {
 	att["renewed_ms"] = strconv.FormatInt(now, 10)
 	att["revision"] = strconv.FormatInt(atoi(att["revision"])+1, 10)
 	f.ZSet(keys[2])[aid] = exp
+	f.ZSet(keys[4])[aid] = exp
 	if state == "claimed" {
 		f.ZSet(keys[3])[aid] = now
 	}
@@ -335,7 +341,7 @@ type completeInput struct {
 }
 
 func parseCompleteInput(keys, args []string) (completeInput, *ReplyError) {
-	if len(keys) != 6 || (len(args) != 12 && len(args) != 13) {
+	if len(keys) != 7 || (len(args) != 12 && len(args) != 13) {
 		return completeInput{}, ErrReply("ERR_BAD_INPUT")
 	}
 	in := completeInput{
@@ -378,7 +384,7 @@ func parseCompleteMetrics(in *completeInput, measuredRaw, durationRaw string) *R
 }
 
 func validateCompleteKeys(keys []string, sysID, aid string) *ReplyError {
-	if base, ok := poolShapeBase(keys[0], ":ctr"); !ok || sysID == "" || aid == "" || keys[1] != base+":att:"+aid || keys[2] != base+":leases" || keys[3] != base+":sys:"+sysID || keys[4] != base+":budget_actions" || keys[5] != base+":cancel_actions" {
+	if base, ok := poolShapeBase(keys[0], ":ctr"); !ok || sysID == "" || aid == "" || keys[1] != base+":att:"+aid || keys[2] != base+":leases" || keys[3] != base+":sys:"+sysID || keys[4] != base+":budget_actions" || keys[5] != base+":cancel_actions" || keys[6] != base+":sys:"+sysID+":leases" {
 		return ErrReply("ERR_BAD_INPUT")
 	}
 	return nil
@@ -466,6 +472,7 @@ func applyCompleteTransition(f *Server, keys []string, att map[string]string, st
 	}
 	writeCompletedAttempt(att, in)
 	delete(f.ZSet(keys[2]), in.aid)
+	delete(f.ZSet(keys[6]), in.aid)
 	finalizeCompleteActions(f, keys, att, in)
 	releaseCompleteCounters(f, keys, att, in)
 	return in.outcome, nil

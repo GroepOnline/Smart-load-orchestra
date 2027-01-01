@@ -201,6 +201,9 @@ func (s *systemService) executeSystemTransition(ctx context.Context, opts Mutate
 		if err := s.svc.deps.Aux.SyncPoolSystem(ctx, sys, sys.Revision); err != nil {
 			return out, translateError(err)
 		}
+		if err := s.svc.deps.Aux.SyncSystemDrainingIndex(ctx, sys.ID, sys.Status, sys.DrainDeadlineAt); err != nil {
+			return out, translateError(err)
+		}
 		s.notifySystemDraining(ctx, sys)
 		if err := s.svc.emitEventWithID(ctx, sagaEventID(opts, "system:"+string(event), id), "system."+string(event), id, &sys.ID, nil, systemTransitionEventData(event, sys, opts, requiredRev)); err != nil {
 			return out, err
@@ -283,6 +286,9 @@ func (s *systemService) recoverSystemTransition(ctx context.Context, opts Mutate
 	}
 	if !opts.DryRun {
 		if err := s.svc.deps.Aux.SyncPoolSystem(ctx, sys, sys.Revision); err != nil {
+			return out, false, translateError(err)
+		}
+		if err := s.svc.deps.Aux.SyncSystemDrainingIndex(ctx, sys.ID, sys.Status, sys.DrainDeadlineAt); err != nil {
 			return out, false, translateError(err)
 		}
 		s.notifySystemDraining(ctx, sys)

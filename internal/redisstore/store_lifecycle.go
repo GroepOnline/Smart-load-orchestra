@@ -2,9 +2,13 @@ package redisstore
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"strconv"
+
+	"github.com/redis/go-redis/v9"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
 // CancelOfferedAttempt atomically cancels a never-claimed offer owned by the
@@ -36,10 +40,14 @@ func (s *Store) CancelOfferedAttempt(ctx context.Context, poolID, sysID, attempt
 	if err != nil {
 		return "", err
 	}
+	sysLeases, err := PoolSystemLeasesKey(poolID, sysID)
+	if err != nil {
+		return "", err
+	}
 	if err := checkID("job", jobID); err != nil {
 		return "", err
 	}
-	reply, err := s.pin.Run(ctx, CancelOfferedAttempt, []string{ctr, att, leases, actions, cancelActions, offers}, []any{s.nowMs(), attemptID, jobID, sysID}, pin)
+	reply, err := s.pin.Run(ctx, CancelOfferedAttempt, []string{ctr, att, leases, actions, cancelActions, offers, sysLeases}, []any{s.nowMs(), attemptID, jobID, sysID}, pin)
 	if err != nil {
 		return "", translate(err)
 	}
@@ -152,6 +160,10 @@ func (s *Store) completeAttempt(ctx context.Context, poolID, sysID, attemptID st
 	if err != nil {
 		return err
 	}
+	sysLeases, err := PoolSystemLeasesKey(poolID, sysID)
+	if err != nil {
+		return err
+	}
 	legacyBudget, measuredDuration, logCompleteRaw := "", "", ""
 	if legacyBudgetID != nil {
 		legacyBudget = *legacyBudgetID
@@ -163,7 +175,7 @@ func (s *Store) completeAttempt(ctx context.Context, poolID, sysID, attemptID st
 		logCompleteRaw = strconv.FormatBool(*logComplete)
 	}
 	_, err = s.pin.Run(ctx, CompleteAttempt,
-		[]string{ctr, att, leases, sys, actions, cancelActions},
+		[]string{ctr, att, leases, sys, actions, cancelActions, sysLeases},
 		[]any{s.nowMs(), fence, sysID, attemptID, string(outcome), reason, measuredUsage, string(outcomeClass), legacyBudget, executorDigest, measuredDuration, logCompleteRaw, outputsJSON},
 		pin)
 	return translate(err)
@@ -202,8 +214,8 @@ func (s *Store) ReapExpiredLeases(ctx context.Context, poolID string, batch int,
 	}
 	keys := make([]string, 0, len(expired)+3)
 	keys = append(keys, ctr, leases, actions)
-	args := make([]any, 0, len(expired)+1)
-	args = append(args, now)
+	validAttemptKeys := make([]string, 0, len(expired))
+	validAttemptIDs := make([]any, 0, len(expired))
 	var unaddressable []any
 	for _, aid := range expired {
 		// poolID is already validated, so only the member's id can fail here.
@@ -212,9 +224,24 @@ func (s *Store) ReapExpiredLeases(ctx context.Context, poolID string, batch int,
 			unaddressable = append(unaddressable, aid)
 			continue
 		}
-		keys = append(keys, att)
-		args = append(args, aid)
+		validAttemptKeys = append(validAttemptKeys, att)
+		validAttemptIDs = append(validAttemptIDs, aid)
 	}
+	keys = append(keys, validAttemptKeys...)
+	sysIDs := s.lookupExpiredAttemptSystems(ctx, leases, validAttemptKeys)
+	sysArgs := make([]any, 0, len(sysIDs))
+	for _, sid := range sysIDs {
+		sysLeasesKey, keyErr := PoolSystemLeasesKey(poolID, sid)
+		if keyErr != nil {
+			continue
+		}
+		keys = append(keys, sysLeasesKey)
+		sysArgs = append(sysArgs, sid)
+	}
+	args := make([]any, 0, 2+len(validAttemptIDs)+len(sysArgs)+len(unaddressable))
+	args = append(args, now, len(validAttemptIDs))
+	args = append(args, validAttemptIDs...)
+	args = append(args, sysArgs...)
 	args = append(args, unaddressable...)
 	reply, err := s.pin.Run(ctx, ReapExpiredLeases, keys, args, pin)
 	if err != nil {
@@ -315,6 +342,42 @@ func (s *Store) ReapExpiredReservations(ctx context.Context, budgetID string, ba
 		return 0, err
 	}
 	return int64Reply(reply)
+}
+
+func (s *Store) lookupExpiredAttemptSystems(ctx context.Context, leasesKey string, attemptKeys []string) []string {
+	if len(attemptKeys) == 0 {
+		return nil
+	}
+	slots, ok := s.pin.(SlotClientProvider)
+	if !ok || slots == nil {
+		return nil
+	}
+	c, err := slots.Cmdable(ctx, leasesKey)
+	if err != nil {
+		return nil
+	}
+	pipe := c.Pipeline()
+	cmds := make([]*redis.StringCmd, len(attemptKeys))
+	for i, attKey := range attemptKeys {
+		cmds[i] = pipe.HGet(ctx, attKey, "sys")
+	}
+	if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(attemptKeys))
+	out := make([]string, 0, len(attemptKeys))
+	for _, cmd := range cmds {
+		sid, cmdErr := cmd.Result()
+		if cmdErr != nil || sid == "" {
+			continue
+		}
+		if _, dup := seen[sid]; dup {
+			continue
+		}
+		seen[sid] = struct{}{}
+		out = append(out, sid)
+	}
+	return out
 }
 
 func poolKeys(poolID, sysID, attemptID string) (ctr, sys, att, leases string, err error) {

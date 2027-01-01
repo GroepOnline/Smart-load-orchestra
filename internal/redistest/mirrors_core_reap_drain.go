@@ -3,19 +3,19 @@ package redistest
 import "strconv"
 
 func mirrorReapDrainingSystemLeases(f *Server, keys, args []string) (any, *ReplyError) {
-	n := len(keys) - 4
+	n := len(keys) - 5
 	if n < 0 || len(args) != n+2 {
 		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	now := atoi(args[0])
 	sysID := args[1]
 	base, ok := poolShapeBase(keys[1], ":leases")
-	if !ok || !validID(sysID) || keys[0] != base+":ctr" || keys[2] != base+":budget_actions" || keys[3] != base+":sys:"+sysID {
+	if !ok || !validID(sysID) || keys[0] != base+":ctr" || keys[2] != base+":budget_actions" || keys[3] != base+":sys:"+sysID || keys[4] != base+":sys:"+sysID+":leases" {
 		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	aids := args[2:]
 	for i, aid := range aids {
-		if !validID(aid) || keys[i+4] != base+":att:"+aid {
+		if !validID(aid) || keys[i+5] != base+":att:"+aid {
 			return nil, ErrReply("ERR_BAD_INPUT")
 		}
 	}
@@ -24,7 +24,7 @@ func mirrorReapDrainingSystemLeases(f *Server, keys, args []string) (any, *Reply
 	}
 	reaped := []any{}
 	for i, aid := range aids {
-		if reapOneDrainingLease(f, keys, keys[i+4], sysID, aid, now) {
+		if reapOneDrainingLease(f, keys, keys[i+5], sysID, aid, now) {
 			reaped = append(reaped, aid)
 		}
 	}
@@ -33,10 +33,12 @@ func mirrorReapDrainingSystemLeases(f *Server, keys, args []string) (any, *Reply
 
 func reapOneDrainingLease(f *Server, keys []string, attKey, sysID, aid string, now int64) bool {
 	if _, ok := f.ZSets[keys[1]][aid]; !ok {
+		delete(f.ZSet(keys[4]), aid)
 		return false
 	}
 	att := f.Hash(attKey)
 	if att["sys"] != sysID {
+		delete(f.ZSet(keys[4]), aid)
 		return false
 	}
 	oldState := att["state"]
@@ -58,6 +60,7 @@ func reapOneDrainingLease(f *Server, keys []string, attKey, sysID, aid string, n
 		releaseDrainingCapacityReserved(f, keys[0], att, sysID)
 		f.ZSet(keys[2])[aid] = now
 		delete(f.ZSet(keys[1]), aid)
+		delete(f.ZSet(keys[4]), aid)
 		return true
 	case "claimed", "running":
 		ctr := f.Hash(keys[0])
@@ -77,8 +80,10 @@ func reapOneDrainingLease(f *Server, keys []string, attKey, sysID, aid string, n
 		}
 		f.ZSet(keys[2])[aid] = now
 		delete(f.ZSet(keys[1]), aid)
+		delete(f.ZSet(keys[4]), aid)
 		return true
 	default:
+		delete(f.ZSet(keys[4]), aid)
 		return false
 	}
 }

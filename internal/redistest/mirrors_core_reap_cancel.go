@@ -7,21 +7,30 @@ import (
 )
 
 func mirrorReapLeases(f *Server, keys, args []string) (any, *ReplyError) {
-	n := len(keys) - 3
-	if n < 0 {
+	if len(keys) < 3 || len(args) < 2 {
 		return nil, ErrReply("ERR_BAD_INPUT")
 	}
+	n64, err := strconv.ParseInt(args[1], 10, 64)
+	if err != nil || n64 < 0 || int(n64) > len(keys)-3 {
+		return nil, ErrReply("ERR_BAD_INPUT")
+	}
+	n := int(n64)
+	m := len(keys) - 3 - n
 	base, ok := poolShapeBase(keys[1], ":leases")
-	if !ok || len(args) < n+1 || keys[0] != base+":ctr" || keys[2] != base+":budget_actions" {
+	if !ok || len(args) < 2+n+m || keys[0] != base+":ctr" || keys[2] != base+":budget_actions" {
 		return nil, ErrReply("ERR_BAD_INPUT")
 	}
-	now, aids, unaddressable := atoi(args[0]), args[1:n+1], args[n+1:]
-	if rerr := validateReapLeaseIDs(base, keys, aids, unaddressable); rerr != nil {
+	now := atoi(args[0])
+	aids := args[2 : 2+n]
+	sids := args[2+n : 2+n+m]
+	unaddressable := args[2+n+m:]
+	sysLeaseKeys, rerr := validateReapLeaseIDs(base, keys, aids, sids, unaddressable)
+	if rerr != nil {
 		return nil, rerr
 	}
 	reaped := []any{}
 	for i, aid := range aids {
-		if reapOneLease(f, keys, keys[i+3], aid, now) {
+		if reapOneLease(f, keys, keys[i+3], sysLeaseKeys, aid, now) {
 			reaped = append(reaped, aid)
 		}
 	}
@@ -33,25 +42,34 @@ func mirrorReapLeases(f *Server, keys, args []string) (any, *ReplyError) {
 	return reaped, nil
 }
 
-func validateReapLeaseIDs(base string, keys, aids, unaddressable []string) *ReplyError {
+func validateReapLeaseIDs(base string, keys, aids, sids, unaddressable []string) (map[string]string, *ReplyError) {
 	for i, aid := range aids {
 		if !validID(aid) || keys[i+3] != base+":att:"+aid {
-			return ErrReply("ERR_BAD_INPUT")
+			return nil, ErrReply("ERR_BAD_INPUT")
 		}
 	}
-	if slices.ContainsFunc(unaddressable, validID) {
-		return ErrReply("ERR_BAD_INPUT")
+	sysLeaseKeys := make(map[string]string, len(sids))
+	for k, sid := range sids {
+		kIdx := 3 + len(aids) + k
+		if !validID(sid) || keys[kIdx] != base+":sys:"+sid+":leases" {
+			return nil, ErrReply("ERR_BAD_INPUT")
+		}
+		sysLeaseKeys[sid] = keys[kIdx]
 	}
-	return nil
+	if slices.ContainsFunc(unaddressable, validID) {
+		return nil, ErrReply("ERR_BAD_INPUT")
+	}
+	return sysLeaseKeys, nil
 }
 
-func reapOneLease(f *Server, keys []string, attKey, aid string, now int64) bool {
+func reapOneLease(f *Server, keys []string, attKey string, sysLeaseKeys map[string]string, aid string, now int64) bool {
 	exp, ok := f.ZSets[keys[1]][aid]
 	if !ok || exp > now {
 		return false
 	}
 	att := f.Hash(attKey)
 	oldState := att["state"]
+	holder := att["sys"]
 	reaped := false
 	switch oldState {
 	case "offered":
@@ -68,6 +86,9 @@ func reapOneLease(f *Server, keys []string, attKey, aid string, now int64) bool 
 		f.ZSet(keys[2])[aid] = now
 	}
 	delete(f.ZSet(keys[1]), aid)
+	if sysKey, ok := sysLeaseKeys[holder]; ok && holder != "" {
+		delete(f.ZSet(sysKey), aid)
+	}
 	return reaped
 }
 
@@ -175,7 +196,7 @@ func markCancellationFlags(att map[string]string, mode string) bool {
 }
 
 func mirrorCancelOfferedAttempt(f *Server, keys, args []string) (any, *ReplyError) {
-	if len(keys) != 6 || len(args) != 4 {
+	if len(keys) != 7 || len(args) != 4 {
 		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	now, aid, jobID, sysID := atoi(args[0]), args[1], args[2], args[3]
@@ -205,7 +226,8 @@ func validCancelOfferedKeys(keys []string, aid, jobID, sysID string) bool {
 	return ok && aid != "" && jobID != "" && sysID != "" &&
 		keys[1] == base+":att:"+aid && keys[2] == base+":leases" &&
 		keys[3] == base+":budget_actions" && keys[4] == base+":cancel_actions" &&
-		keys[5] == base+":sys:"+sysID+":offers"
+		keys[5] == base+":sys:"+sysID+":offers" &&
+		keys[6] == base+":sys:"+sysID+":leases"
 }
 
 func commitCancelOfferedAttempt(f *Server, keys []string, att map[string]string, now int64, aid string) {
@@ -231,6 +253,7 @@ func commitCancelOfferedAttempt(f *Server, keys []string, att map[string]string,
 	f.ZSet(keys[3])[aid] = now
 	delete(f.ZSet(keys[4]), aid)
 	delete(f.ZSets[keys[5]], aid)
+	delete(f.ZSets[keys[6]], aid)
 }
 
 func mirrorAckLifecycleAction(f *Server, keys, args []string) (any, *ReplyError) {

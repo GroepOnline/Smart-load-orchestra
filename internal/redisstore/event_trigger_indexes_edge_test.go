@@ -228,6 +228,7 @@ func TestBackfillControlPlaneSecondaryIndexesErrors(t *testing.T) {
 		{name: "job", key: JobSecondaryIndexBackfillCompleteKey()},
 		{name: "registration", key: RegistrationStatusBackfillCompleteKey()},
 		{name: "pool", key: SystemPoolIndexBackfillCompleteKey()},
+		{name: "system_draining", key: SystemDrainingIndexBackfillCompleteKey()},
 		{name: "approval", key: ApprovalSecondaryIndexBackfillCompleteKey()},
 		{name: "tenant_quota", key: TenantQuotaTenantIndexBackfillCompleteKey()},
 		{name: "event", key: EventSecondaryIndexBackfillCompleteKey()},
