@@ -52,6 +52,23 @@ func (f *mobyExecOverrideAPI) ContainerLogs(ctx context.Context, containerID str
 	return f.fakeMobyAPI.ContainerLogs(ctx, containerID, opts)
 }
 
+func newExecTestMobyDriver(t *testing.T, api mobyAPI) *MobyRootlessDriver {
+	t.Helper()
+	ca := newMobyTestSigstoreCA(t, time.Now().UTC())
+	drv, err := NewMobyRootlessDriver(MobyRootlessConfig{
+		Host:            "/run/user/1000/docker.sock",
+		TrustedMaterial: ca.trusted,
+		AttestationDir:  t.TempDir(),
+		ExpectedIssuer:  "https://token.actions.githubusercontent.example",
+		ExpectedRepo:    "GroepOnline/Smart-load-orchestra",
+		api:             api,
+	})
+	if err != nil {
+		t.Fatalf("NewMobyRootlessDriver: %v", err)
+	}
+	return drv
+}
+
 func TestExecuteContainerPropagatesLogStreamErrors(t *testing.T) {
 	t.Parallel()
 
@@ -62,13 +79,7 @@ func TestExecuteContainerPropagatesLogStreamErrors(t *testing.T) {
 			fakeMobyAPI: newHealthyRootlessFakeMoby(),
 			logsErr:     errBoom,
 		}
-		drv, err := NewMobyRootlessDriver(MobyRootlessConfig{
-			Host: "/run/user/1000/docker.sock",
-			api:  fake,
-		})
-		if err != nil {
-			t.Fatalf("NewMobyRootlessDriver: %v", err)
-		}
+		drv := newExecTestMobyDriver(t, fake)
 
 		code, err := drv.executeContainer(context.Background(), "ctr_logs_err", io.Discard, io.Discard)
 		if code != 0 {
@@ -89,13 +100,7 @@ func TestExecuteContainerPropagatesLogStreamErrors(t *testing.T) {
 			fakeMobyAPI: newHealthyRootlessFakeMoby(),
 			logsReader:  failingLogReader{err: errReadBoom},
 		}
-		drv, err := NewMobyRootlessDriver(MobyRootlessConfig{
-			Host: "/run/user/1000/docker.sock",
-			api:  fake,
-		})
-		if err != nil {
-			t.Fatalf("NewMobyRootlessDriver: %v", err)
-		}
+		drv := newExecTestMobyDriver(t, fake)
 
 		code, err := drv.executeContainer(context.Background(), "ctr_copy_err", io.Discard, io.Discard)
 		if code != 0 {
@@ -118,13 +123,7 @@ func TestExecuteContainerStartFailureCancelsContainerWait(t *testing.T) {
 		startErr:    errStartBoom,
 		waitCtxCh:   make(chan context.Context, 1),
 	}
-	drv, err := NewMobyRootlessDriver(MobyRootlessConfig{
-		Host: "/run/user/1000/docker.sock",
-		api:  fake,
-	})
-	if err != nil {
-		t.Fatalf("NewMobyRootlessDriver: %v", err)
-	}
+	drv := newExecTestMobyDriver(t, fake)
 
 	code, err := drv.executeContainer(context.Background(), "ctr_start_fail", io.Discard, io.Discard)
 	if code != 126 {

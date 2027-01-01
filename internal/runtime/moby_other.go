@@ -13,21 +13,22 @@ import (
 
 // MobyRootlessConfig configures the native rootless Moby OCI container driver.
 type MobyRootlessConfig struct {
-	Host                   string
-	TrustedRootFile        string
-	TrustedMaterial        root.TrustedMaterial
-	AttestationDir         string
-	SeccompProfileFile     string
-	ExpectedIssuer         string
-	ExpectedRepo           string
-	ExpectedSignerWorkflow string
-	PidsMax                int64
-	NetworkIsolated        bool
-	HiddenHostPaths        []string
-	ReadOnlyBindPaths      []string
-	MaxCachedImages        int
-	SystemID               string
-	Clock                  domain.Clock
+	Host                         string
+	TrustedRootFile              string
+	TrustedMaterial              root.TrustedMaterial
+	AttestationDir               string
+	SeccompProfileFile           string
+	ExpectedIssuer               string
+	ExpectedRepo                 string
+	ExpectedSignerWorkflow       string
+	AllowInlineAttestationBundle bool
+	PidsMax                      int64
+	NetworkIsolated              bool
+	HiddenHostPaths              []string
+	ReadOnlyBindPaths            []string
+	MaxCachedImages              int
+	SystemID                     string
+	Clock                        domain.Clock
 }
 
 // MobyRootlessDriver is unavailable on non-Linux hosts and fails closed.

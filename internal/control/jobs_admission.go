@@ -42,6 +42,11 @@ func (s *jobAdmissionService) executeCreateJob(ctx context.Context, opts MutateO
 	if err := prepareJobCreateState(&job); err != nil {
 		return out, beforeSideEffects(err)
 	}
+	resolvedProfile, err := s.svc.resolveEffectiveJobRetryPolicy(ctx, &job)
+	if err != nil {
+		return out, beforeSideEffects(err)
+	}
+	ctx = withResolvedExecutionProfile(ctx, resolvedProfile)
 	raw, err := json.Marshal(job)
 	if err != nil {
 		return out, err
@@ -129,6 +134,12 @@ func (s *jobAdmissionService) completeCreateJobAdmission(ctx context.Context, op
 func prepareJobCreateState(job *domain.Job) error {
 	if job.State != "" && job.State != domain.JobQueued {
 		return unprocessable(ErrCodeUnprocessable, "job state on create must be queued or omitted", nil)
+	}
+	if job.AttemptCount != 0 {
+		return unprocessable(ErrCodeUnprocessable, "job attempt_count on create must be 0 or omitted", nil)
+	}
+	if job.NextRetryAt != nil {
+		return unprocessable(ErrCodeUnprocessable, "job next_retry_at on create must be omitted", nil)
 	}
 	job.State = domain.JobQueued
 	return nil
@@ -378,7 +389,7 @@ func (s *jobAdmissionService) recoverPoolJob(ctx context.Context, poolID, jobID 
 
 func jobAdmissionClass(state domain.JobState) string {
 	switch state {
-	case domain.JobQueued:
+	case domain.JobQueued, domain.JobRetryWait:
 		return "queued"
 	case domain.JobDispatching, domain.JobRunning, domain.JobReconciling:
 		return "active"

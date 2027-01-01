@@ -5,188 +5,75 @@ package runtime
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
-	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/image"
-	"github.com/moby/moby/api/types/system"
-	"github.com/moby/moby/client"
 )
-
-type mobyTestClock struct{ now time.Time }
-
-func (c mobyTestClock) Now() time.Time { return c.now }
-
-type fakeMobyAPI struct {
-	mu           sync.Mutex
-	info         system.Info
-	infoErr      error
-	images       map[string]image.InspectResponse
-	imageList    []image.Summary
-	createdOpts  []client.ContainerCreateOptions
-	startedIDs   []string
-	killedIDs    []string
-	removedIDs   []string
-	stdoutData   string
-	stderrData   string
-	exitCode     int64
-	waitBlockCh  chan struct{}
-	waitErr      error
-	containerSeq int
-}
-
-func newHealthyRootlessFakeMoby() *fakeMobyAPI {
-	return &fakeMobyAPI{
-		info: system.Info{
-			OSType:          "linux",
-			CgroupVersion:   "2",
-			SecurityOptions: []string{"name=seccomp,profile=builtin", "name=rootless"},
-		},
-		images: make(map[string]image.InspectResponse),
-	}
-}
-
-func (f *fakeMobyAPI) Info(_ context.Context, _ client.InfoOptions) (client.SystemInfoResult, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.infoErr != nil {
-		return client.SystemInfoResult{}, f.infoErr
-	}
-	return client.SystemInfoResult{Info: f.info}, nil
-}
-
-func (f *fakeMobyAPI) ImageInspect(_ context.Context, imageID string, _ ...client.ImageInspectOption) (client.ImageInspectResult, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	resp, ok := f.images[imageID]
-	if !ok {
-		return client.ImageInspectResult{}, errors.New("image not found")
-	}
-	return client.ImageInspectResult{InspectResponse: resp}, nil
-}
-
-func (f *fakeMobyAPI) ImageList(_ context.Context, _ client.ImageListOptions) (client.ImageListResult, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return client.ImageListResult{Items: append([]image.Summary(nil), f.imageList...)}, nil
-}
-
-func (f *fakeMobyAPI) ImagePull(_ context.Context, _ string, _ client.ImagePullOptions) (client.ImagePullResponse, error) {
-	return nil, errors.New("unexpected image pull in offline test")
-}
-
-func (f *fakeMobyAPI) ContainerCreate(_ context.Context, opts client.ContainerCreateOptions) (client.ContainerCreateResult, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.containerSeq++
-	f.createdOpts = append(f.createdOpts, opts)
-	return client.ContainerCreateResult{ID: "ctr_" + string(rune('a'+f.containerSeq-1))}, nil
-}
-
-func (f *fakeMobyAPI) ContainerList(_ context.Context, _ client.ContainerListOptions) (client.ContainerListResult, error) {
-	return client.ContainerListResult{}, nil
-}
-
-func (f *fakeMobyAPI) ContainerStart(_ context.Context, containerID string, _ client.ContainerStartOptions) (client.ContainerStartResult, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.startedIDs = append(f.startedIDs, containerID)
-	return client.ContainerStartResult{}, nil
-}
-
-func (f *fakeMobyAPI) ContainerWait(ctx context.Context, _ string, _ client.ContainerWaitOptions) client.ContainerWaitResult {
-	resCh := make(chan container.WaitResponse, 1)
-	errCh := make(chan error, 1)
-	f.mu.Lock()
-	blockCh := f.waitBlockCh
-	code := f.exitCode
-	waitErr := f.waitErr
-	f.mu.Unlock()
-	go func() {
-		if blockCh != nil {
-			select {
-			case <-blockCh:
-			case <-ctx.Done():
-				errCh <- ctx.Err()
-				return
-			}
-		}
-		if waitErr != nil {
-			errCh <- waitErr
-			return
-		}
-		resCh <- container.WaitResponse{StatusCode: code}
-	}()
-	return client.ContainerWaitResult{Result: resCh, Error: errCh}
-}
-
-func writeDockerLogFrame(buf *bytes.Buffer, streamType byte, data string) {
-	if data == "" {
-		return
-	}
-	var hdr [8]byte
-	hdr[0] = streamType
-	binary.BigEndian.PutUint32(hdr[4:], uint32(len(data)))
-	buf.Write(hdr[:])
-	buf.WriteString(data)
-}
-
-func (f *fakeMobyAPI) ContainerLogs(_ context.Context, _ string, _ client.ContainerLogsOptions) (client.ContainerLogsResult, error) {
-	f.mu.Lock()
-	outText := f.stdoutData
-	errText := f.stderrData
-	f.mu.Unlock()
-	var buf bytes.Buffer
-	writeDockerLogFrame(&buf, 1, outText)
-	writeDockerLogFrame(&buf, 2, errText)
-	return io.NopCloser(&buf), nil
-}
-
-func (f *fakeMobyAPI) ContainerKill(_ context.Context, containerID string, _ client.ContainerKillOptions) (client.ContainerKillResult, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.killedIDs = append(f.killedIDs, containerID)
-	return client.ContainerKillResult{}, nil
-}
-
-func (f *fakeMobyAPI) ContainerRemove(_ context.Context, containerID string, _ client.ContainerRemoveOptions) (client.ContainerRemoveResult, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.removedIDs = append(f.removedIDs, containerID)
-	return client.ContainerRemoveResult{}, nil
-}
-
-func (f *fakeMobyAPI) Close() error { return nil }
 
 func TestMobyRootlessDriverProbeAndRejections(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
+	ca := newMobyTestSigstoreCA(t, time.Now().UTC())
+	attDir := t.TempDir()
 
 	// Rootful socket path rejected at construction.
 	if _, err := NewMobyRootlessDriver(MobyRootlessConfig{Host: "/var/run/docker.sock"}); !errors.Is(err, ErrRootfulDaemonRejected) {
 		t.Fatalf("rootful socket err=%v, want ErrRootfulDaemonRejected", err)
 	}
 
+	validCfg := MobyRootlessConfig{
+		Host:            "/run/user/1000/docker.sock",
+		TrustedMaterial: ca.trusted,
+		AttestationDir:  attDir,
+		ExpectedIssuer:  "https://token.actions.githubusercontent.example",
+		ExpectedRepo:    "GroepOnline/Smart-load-orchestra",
+		api:             newHealthyRootlessFakeMoby(),
+	}
+	// Missing any required Sigstore policy field fails fast at construction.
+	for name, mutate := range map[string]func(*MobyRootlessConfig){
+		"missing TrustedMaterial": func(c *MobyRootlessConfig) { c.TrustedMaterial = nil },
+		"missing ExpectedIssuer":  func(c *MobyRootlessConfig) { c.ExpectedIssuer = "" },
+		"missing ExpectedRepo":    func(c *MobyRootlessConfig) { c.ExpectedRepo = "" },
+		"missing AttestationDir":  func(c *MobyRootlessConfig) { c.AttestationDir = "" },
+		"relative AttestationDir": func(c *MobyRootlessConfig) { c.AttestationDir = "relative/dir" },
+	} {
+		bad := validCfg
+		mutate(&bad)
+		if _, err := NewMobyRootlessDriver(bad); err == nil {
+			t.Fatalf("%s: expected NewMobyRootlessDriver to fail fast", name)
+		}
+	}
+
 	fake := newHealthyRootlessFakeMoby()
-	drv, err := NewMobyRootlessDriver(MobyRootlessConfig{
-		Host: "/run/user/1000/docker.sock",
-		api:  fake,
-	})
+	validCfg.api = fake
+	drv, err := NewMobyRootlessDriver(validCfg)
 	if err != nil {
 		t.Fatalf("NewMobyRootlessDriver: %v", err)
 	}
 	if err := drv.Probe(ctx); err != nil {
 		t.Fatalf("healthy rootless Probe failed: %v", err)
+	}
+
+	// Probe also fails fast if any required Sigstore policy field is missing.
+	for name, mutate := range map[string]func(*mobySigstorePolicy){
+		"missing TrustedMaterial": func(p *mobySigstorePolicy) { p.trustedMaterial = nil },
+		"missing ExpectedIssuer":  func(p *mobySigstorePolicy) { p.expectedIssuer = "" },
+		"missing ExpectedRepo":    func(p *mobySigstorePolicy) { p.expectedRepo = "" },
+		"missing AttestationDir":  func(p *mobySigstorePolicy) { p.attestationDir = "" },
+	} {
+		badDrv := *drv
+		mutate(&badDrv.sigstore)
+		if err := badDrv.Probe(ctx); err == nil {
+			t.Fatalf("%s: expected Probe to fail fast", name)
+		}
 	}
 
 	// Non-rootless daemon rejected by Probe.
@@ -493,5 +380,106 @@ func TestPrepareSandboxFailsClosedOnMobyRootlessWithoutDriver(t *testing.T) {
 	})
 	if !errors.Is(err, ErrUnsupportedIsolationClass) {
 		t.Fatalf("moby-rootless without driver err=%v, want ErrUnsupportedIsolationClass", err)
+	}
+}
+
+func TestMobyRootlessDriverRejectsSigstoreOverridesAndInlineBundle(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	builtAt := now.Add(-1 * time.Hour)
+
+	const (
+		digest    = "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+		imageRef  = "ghcr.io/groeponline/runner@" + digest
+		issuer    = "https://token.actions.githubusercontent.example"
+		repo      = "GroepOnline/Smart-load-orchestra"
+		workflow  = "GroepOnline/Smart-load-orchestra/.github/workflows/build.yml"
+		sourceSHA = "0123456789abcdef0123456789abcdef01234567"
+		sourceRef = "refs/heads/main"
+	)
+
+	ca := newMobyTestSigstoreCA(t, builtAt)
+	attDir := t.TempDir()
+	validBundle := ca.signBundleWithSource(t, digest, issuer, repo, workflow, sourceSHA, sourceRef, builtAt)
+	bundlePath := filepath.Join(attDir, strings.TrimPrefix(digest, "sha256:")+".sigstore.json")
+	if err := os.WriteFile(bundlePath, validBundle, 0o600); err != nil {
+		t.Fatalf("write bundle: %v", err)
+	}
+
+	fake := newHealthyRootlessFakeMoby()
+	fake.images[imageRef] = image.InspectResponse{
+		ID:          digest,
+		Created:     builtAt.Format(time.RFC3339),
+		RepoDigests: []string{imageRef},
+	}
+
+	baseCfg := MobyRootlessConfig{
+		Host:                   "/run/user/1000/docker.sock",
+		TrustedMaterial:        ca.trusted,
+		AttestationDir:         attDir,
+		ExpectedIssuer:         issuer,
+		ExpectedRepo:           repo,
+		ExpectedSignerWorkflow: workflow,
+		Clock:                  mobyTestClock{now: now},
+		api:                    fake,
+	}
+	drv, err := NewMobyRootlessDriver(baseCfg)
+	if err != nil {
+		t.Fatalf("NewMobyRootlessDriver: %v", err)
+	}
+
+	makeReq := func(spec map[string]any) SandboxRequest {
+		spec["image"] = imageRef
+		return SandboxRequest{
+			AttemptID:             "att_sig_policy",
+			IsolationClass:        string(domain.AdapterMobyRootless),
+			IsolationSpec:         spec,
+			RunnerImageMaxAgeDays: 7,
+			Argv:                  []string{"/bin/true"},
+			Dir:                   "/tmp/ws/att_sig_policy",
+			Workspace:             "/tmp/ws/att_sig_policy",
+		}
+	}
+
+	// Remote overrides of pinned anchors or inline bundles must fail closed before container creation.
+	attackerBundle := ca.signBundleWithSource(t, digest, issuer, "attacker/evil", "attacker/evil/.github/workflows/pwn.yml", sourceSHA, sourceRef, builtAt)
+	for name, spec := range map[string]map[string]any{
+		"override oidc_issuer":              {"oidc_issuer": "https://evil.issuer.example"},
+		"override expected_repo":            {"expected_repo": "attacker/evil"},
+		"override expected_signer_workflow": {"expected_signer_workflow": "attacker/evil/.github/workflows/pwn.yml"},
+		"inline attestation_bundle":         {"attestation_bundle": string(attackerBundle)},
+		"inline bundle with pinned match":   {"attestation_bundle": string(validBundle)},
+		"mismatched expected_source_sha":    {"expected_source_sha": "ffffffffffffffffffffffffffffffffffffffff"},
+		"mismatched expected_source_ref":    {"expected_source_ref": "refs/heads/release"},
+	} {
+		if _, err := drv.Prepare(ctx, makeReq(spec)); !errors.Is(err, ErrImageUnverified) {
+			t.Fatalf("%s: Prepare err=%v, want ErrImageUnverified", name, err)
+		}
+	}
+	if len(fake.createdOpts) != 0 {
+		t.Fatalf("expected zero containers created after rejected Prepare calls, got %d", len(fake.createdOpts))
+	}
+
+	// Tightening-only expected_source_sha and expected_source_ref matching the bundle succeed.
+	if _, err := drv.Prepare(ctx, makeReq(map[string]any{
+		"expected_source_sha": sourceSHA,
+		"expected_source_ref": sourceRef,
+	})); err != nil {
+		t.Fatalf("Prepare with matching tightening-only fields failed: %v", err)
+	}
+
+	// Inline attestation_bundle succeeds only when explicitly opted in by the operator.
+	optInCfg := baseCfg
+	optInCfg.AttestationDir = t.TempDir() // empty local dir to prove inline bundle is read
+	optInCfg.AllowInlineAttestationBundle = true
+	optInDrv, err := NewMobyRootlessDriver(optInCfg)
+	if err != nil {
+		t.Fatalf("NewMobyRootlessDriver opt-in: %v", err)
+	}
+	if _, err := optInDrv.Prepare(ctx, makeReq(map[string]any{
+		"attestation_bundle": string(validBundle),
+	})); err != nil {
+		t.Fatalf("Prepare with explicit AllowInlineAttestationBundle failed: %v", err)
 	}
 }

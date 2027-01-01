@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/containerd/errdefs"
@@ -57,6 +58,19 @@ func (f *reconcileFakeMobyAPI) ContainerRemove(_ context.Context, containerID st
 	}
 	f.removed = append(f.removed, containerID)
 	return client.ContainerRemoveResult{}, nil
+}
+
+func newReconcileMobyConfig(t *testing.T, api mobyAPI) MobyRootlessConfig {
+	t.Helper()
+	ca := newMobyTestSigstoreCA(t, time.Now().UTC())
+	return MobyRootlessConfig{
+		Host:            "unix:///run/user/1000/docker.sock",
+		TrustedMaterial: ca.trusted,
+		AttestationDir:  t.TempDir(),
+		ExpectedIssuer:  "https://token.actions.githubusercontent.example",
+		ExpectedRepo:    "GroepOnline/Smart-load-orchestra",
+		api:             api,
+	}
 }
 
 func TestMobySweepOrphanContainersReapsDeadAndSkipsLiveSiblings(t *testing.T) {
@@ -125,12 +139,10 @@ func TestMobySweepOrphanContainersReapsDeadAndSkipsLiveSiblings(t *testing.T) {
 	api.removeErr["ctr_orphan_already_gone"] = errdefs.ErrNotFound
 	api.removeErr["ctr_remove_error"] = errors.New("daemon busy")
 
-	drv, err := NewMobyRootlessDriver(MobyRootlessConfig{
-		Host:     "unix:///run/user/1000/docker.sock",
-		SystemID: "sys_runner_a",
-		api:      api,
-		pidAlive: func(pid int) bool { return pid == 42000 },
-	})
+	cfg := newReconcileMobyConfig(t, api)
+	cfg.SystemID = "sys_runner_a"
+	cfg.pidAlive = func(pid int) bool { return pid == 42000 }
+	drv, err := NewMobyRootlessDriver(cfg)
 	if err != nil {
 		t.Fatalf("NewMobyRootlessDriver: %v", err)
 	}
@@ -157,18 +169,16 @@ func TestMobySweepOrphanContainersReapsDeadAndSkipsLiveSiblings(t *testing.T) {
 }
 
 func TestMobyBuildContainerCreateOptionsIncludesOwnershipLabels(t *testing.T) {
-	drv, err := NewMobyRootlessDriver(MobyRootlessConfig{
-		Host:      "unix:///run/user/1000/docker.sock",
-		SystemID:  "sys_node_42",
-		runnerPID: 7777,
-		pidStartID: func(pid int) (string, bool) {
-			if pid == 7777 {
-				return "boot-uuid-1:98765", true
-			}
-			return "", false
-		},
-		api: newReconcileFakeMobyAPI(),
-	})
+	cfg := newReconcileMobyConfig(t, newReconcileFakeMobyAPI())
+	cfg.SystemID = "sys_node_42"
+	cfg.runnerPID = 7777
+	cfg.pidStartID = func(pid int) (string, bool) {
+		if pid == 7777 {
+			return "boot-uuid-1:98765", true
+		}
+		return "", false
+	}
+	drv, err := NewMobyRootlessDriver(cfg)
 	if err != nil {
 		t.Fatalf("NewMobyRootlessDriver: %v", err)
 	}
@@ -208,12 +218,10 @@ func TestMobySweepOrphanContainersSkipsOtherSystemWhenDriverSystemIDEmpty(t *tes
 			},
 		},
 	}
-	drv, err := NewMobyRootlessDriver(MobyRootlessConfig{
-		Host:     "unix:///run/user/1000/docker.sock",
-		SystemID: "",
-		api:      api,
-		pidAlive: func(int) bool { return false },
-	})
+	cfg := newReconcileMobyConfig(t, api)
+	cfg.SystemID = ""
+	cfg.pidAlive = func(int) bool { return false }
+	drv, err := NewMobyRootlessDriver(cfg)
 	if err != nil {
 		t.Fatalf("NewMobyRootlessDriver: %v", err)
 	}
@@ -251,22 +259,20 @@ func TestMobySweepOrphanContainersReapsReusedPIDWithMismatchedStartID(t *testing
 			},
 		},
 	}
-	drv, err := NewMobyRootlessDriver(MobyRootlessConfig{
-		Host:     "unix:///run/user/1000/docker.sock",
-		SystemID: "sys_runner_a",
-		api:      api,
-		pidAlive: func(int) bool { return true },
-		pidStartID: func(pid int) (string, bool) {
-			switch pid {
-			case 50001:
-				return "boot-new:9999", true
-			case 50002:
-				return "boot-new:2222", true
-			default:
-				return "", false
-			}
-		},
-	})
+	cfg := newReconcileMobyConfig(t, api)
+	cfg.SystemID = "sys_runner_a"
+	cfg.pidAlive = func(int) bool { return true }
+	cfg.pidStartID = func(pid int) (string, bool) {
+		switch pid {
+		case 50001:
+			return "boot-new:9999", true
+		case 50002:
+			return "boot-new:2222", true
+		default:
+			return "", false
+		}
+	}
+	drv, err := NewMobyRootlessDriver(cfg)
 	if err != nil {
 		t.Fatalf("NewMobyRootlessDriver: %v", err)
 	}

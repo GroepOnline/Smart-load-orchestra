@@ -180,10 +180,9 @@ func executeGateChecks(root string, env []string, opts runOptions, stdout, stder
 	if err := checkGofmt(root, env, stdout); err != nil {
 		return "", err
 	}
-	if err := runStreaming(root, env, stdout, stderr, "go", "vet", "./..."); err != nil {
-		return "", fmt.Errorf("go vet failed: %w", err)
+	if err := runGoVet(root, env, stdout, stderr); err != nil {
+		return "", err
 	}
-	_, _ = fmt.Fprintln(stdout, "PASS: go-vet")
 	if err := runGoBuilds(root, env, stdout, stderr); err != nil {
 		return "", err
 	}
@@ -225,6 +224,20 @@ func executeGateChecks(root string, env []string, opts runOptions, stdout, stder
 		checks = append(checks, extra...)
 	}
 	return strings.Join(checks, ","), nil
+}
+
+func runGoVet(root string, env []string, stdout, stderr io.Writer) error {
+	if err := runStreaming(root, env, stdout, stderr, "go", "vet", "./..."); err != nil {
+		return fmt.Errorf("go vet failed: %w", err)
+	}
+	authGoDir := filepath.Join(root, "third_party", "auth-go")
+	if isFilePath(filepath.Join(authGoDir, "go.mod")) {
+		if err := runStreaming(authGoDir, env, stdout, stderr, "go", "vet", "./..."); err != nil {
+			return fmt.Errorf("go vet (third_party/auth-go) failed: %w", err)
+		}
+	}
+	_, _ = fmt.Fprintln(stdout, "PASS: go-vet")
+	return nil
 }
 
 func runGoBuilds(root string, env []string, stdout, stderr io.Writer) error {

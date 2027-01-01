@@ -3,6 +3,14 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/base64"
+	"encoding/json"
+	"math/big"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -236,6 +244,53 @@ func shortUnixSocketPath(t *testing.T, name string) string {
 	return filepath.Join(sockDir, name)
 }
 
+func writeTestSigstoreTrustedRoot(t *testing.T, dir string) string {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate root key: %v", err)
+	}
+	now := time.Now().UTC()
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "Test Fulcio Root", Organization: []string{"sigstore.dev"}},
+		NotBefore:             now.Add(-time.Hour),
+		NotAfter:              now.Add(24 * time.Hour),
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatalf("create root cert: %v", err)
+	}
+	raw, err := json.Marshal(map[string]any{
+		"mediaType": "application/vnd.dev.sigstore.trustedroot+json;version=0.1",
+		"tlogs":     []map[string]any{},
+		"certificateAuthorities": []map[string]any{{
+			"subject":   map[string]any{"organization": "sigstore.dev", "commonName": "sigstore"},
+			"uri":       "https://fulcio.sigstore.dev",
+			"certChain": map[string]any{"certificates": []map[string]any{{"rawBytes": base64.StdEncoding.EncodeToString(der)}}},
+			"validFor":  map[string]any{"start": now.Add(-time.Hour).Format(time.RFC3339)},
+		}},
+		"ctlogs": []map[string]any{},
+		"timestampAuthorities": []map[string]any{{
+			"subject":   map[string]any{"organization": "sigstore.dev", "commonName": "sigstore-tsa"},
+			"uri":       "https://timestamp.example.test",
+			"certChain": map[string]any{"certificates": []map[string]any{{"rawBytes": base64.StdEncoding.EncodeToString(der)}}},
+			"validFor":  map[string]any{"start": now.Add(-time.Hour).Format(time.RFC3339)},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("marshal trusted root: %v", err)
+	}
+	path := filepath.Join(dir, "trusted_root.json")
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatalf("write trusted_root.json: %v", err)
+	}
+	return path
+}
+
 func TestShortUnixSocketPathIgnoresLongTMPDIR(t *testing.T) {
 	if goruntime.GOOS != "linux" {
 		t.Skip("AF_UNIX sun_path regression test requires Linux")
@@ -252,7 +307,14 @@ func TestShortUnixSocketPathIgnoresLongTMPDIR(t *testing.T) {
 	if len(sockPath) > maxLinuxUnixSocketPathBytes {
 		t.Fatalf("shortUnixSocketPath length = %d > %d: %q", len(sockPath), maxLinuxUnixSocketPathBytes, sockPath)
 	}
-	if _, err := runtime.NewMobyRootlessDriver(runtime.MobyRootlessConfig{Host: sockPath}); err != nil {
+	dir := t.TempDir()
+	if _, err := runtime.NewMobyRootlessDriver(runtime.MobyRootlessConfig{
+		Host:            sockPath,
+		TrustedRootFile: writeTestSigstoreTrustedRoot(t, dir),
+		AttestationDir:  filepath.Join(dir, "attestations"),
+		ExpectedIssuer:  "https://token.actions.githubusercontent.example",
+		ExpectedRepo:    "GroepOnline/Smart-load-orchestra",
+	}); err != nil {
 		t.Fatalf("NewMobyRootlessDriver(%q) failed under long TMPDIR: %v", sockPath, err)
 	}
 }
@@ -263,6 +325,8 @@ func TestMobyRootlessCLIRegistrationAndStartupProbe(t *testing.T) {
 	}
 	dir := t.TempDir()
 	sockPath := shortUnixSocketPath(t, "rootless-docker.sock")
+	trustedRoot := writeTestSigstoreTrustedRoot(t, dir)
+	attDir := filepath.Join(dir, "attestations")
 
 	// 1. --moby-socket without --derive-job-command must fail validation.
 	if err := validateDerivationMode(derivationCLIInput{mobySocket: sockPath}); err == nil {
@@ -281,19 +345,37 @@ func TestMobyRootlessCLIRegistrationAndStartupProbe(t *testing.T) {
 		t.Fatal("expected rootful docker socket to be rejected")
 	}
 
-	// 3. Valid rootless socket registers moby-rootless driver.
+	// 3. Valid rootless socket and pinned Sigstore policy register moby-rootless driver.
 	validIn := attemptCLIInput{
 		derivation: derivationCLIInput{
-			enabled:           true,
-			workspaceRoot:     filepath.Join(dir, "ws"),
-			gitBaseURL:        filepath.Join(dir, "git"),
-			execEnvAllow:      "PATH",
-			repoMaterializeMS: 5000,
-			toolchainProbeMS:  1000,
-			sandboxIsolation:  "moby-rootless",
-			mobySocket:        sockPath,
+			enabled:             true,
+			workspaceRoot:       filepath.Join(dir, "ws"),
+			gitBaseURL:          filepath.Join(dir, "git"),
+			execEnvAllow:        "PATH",
+			repoMaterializeMS:   5000,
+			toolchainProbeMS:    1000,
+			sandboxIsolation:    "moby-rootless",
+			mobySocket:          sockPath,
+			mobyTrustedRootFile: trustedRoot,
+			mobyAttestationDir:  attDir,
+			mobyExpectedIssuer:  "https://token.actions.githubusercontent.example",
+			mobyExpectedRepo:    "GroepOnline/Smart-load-orchestra",
 		},
 	}
+	// Missing any required Sigstore policy flag must fail fast before accepting attempts.
+	for name, mutate := range map[string]func(*derivationCLIInput){
+		"missing trusted root":    func(d *derivationCLIInput) { d.mobyTrustedRootFile = "" },
+		"missing attestation dir": func(d *derivationCLIInput) { d.mobyAttestationDir = "" },
+		"missing expected issuer": func(d *derivationCLIInput) { d.mobyExpectedIssuer = "" },
+		"missing expected repo":   func(d *derivationCLIInput) { d.mobyExpectedRepo = "" },
+	} {
+		badIn := validIn
+		mutate(&badIn.derivation)
+		if _, _, err := buildSandboxRegistryFromCLI(badIn); err == nil {
+			t.Fatalf("%s: expected buildSandboxRegistryFromCLI to fail fast", name)
+		}
+	}
+
 	reg, reqSandbox, err := buildSandboxRegistryFromCLI(validIn)
 	if err != nil {
 		t.Fatalf("buildSandboxRegistryFromCLI moby-rootless: %v", err)

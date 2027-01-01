@@ -60,49 +60,46 @@ type mobyAPI interface {
 
 // MobyRootlessConfig configures the native rootless Moby OCI container driver.
 type MobyRootlessConfig struct {
-	Host                   string
-	TrustedRootFile        string
-	TrustedMaterial        root.TrustedMaterial
-	AttestationDir         string
-	SeccompProfileFile     string
-	ExpectedIssuer         string
-	ExpectedRepo           string
-	ExpectedSignerWorkflow string
-	PidsMax                int64
-	NetworkIsolated        bool
-	HiddenHostPaths        []string
-	ReadOnlyBindPaths      []string
-	MaxCachedImages        int
-	SystemID               string
-	Clock                  domain.Clock
-	api                    mobyAPI
-	runnerPID              int
-	pidAlive               func(int) bool
-	pidStartID             func(int) (string, bool)
+	Host                         string
+	TrustedRootFile              string
+	TrustedMaterial              root.TrustedMaterial
+	AttestationDir               string
+	SeccompProfileFile           string
+	ExpectedIssuer               string
+	ExpectedRepo                 string
+	ExpectedSignerWorkflow       string
+	AllowInlineAttestationBundle bool
+	PidsMax                      int64
+	NetworkIsolated              bool
+	HiddenHostPaths              []string
+	ReadOnlyBindPaths            []string
+	MaxCachedImages              int
+	SystemID                     string
+	Clock                        domain.Clock
+	api                          mobyAPI
+	runnerPID                    int
+	pidAlive                     func(int) bool
+	pidStartID                   func(int) (string, bool)
 }
 
 // MobyRootlessDriver implements SandboxDriver for the "moby-rootless" adapter
 // using a rootless Moby daemon over a local Unix socket with offline Sigstore
 // verification, image age enforcement, and cgroup v2 / seccomp hardening.
 type MobyRootlessDriver struct {
-	host                   string
-	api                    mobyAPI
-	trustedMaterial        root.TrustedMaterial
-	attestationDir         string
-	seccompProfileJSON     string
-	expectedIssuer         string
-	expectedRepo           string
-	expectedSignerWorkflow string
-	pidsMax                int64
-	networkIsolated        bool
-	hiddenHostPaths        []string
-	readOnlyBindPaths      []string
-	maxCachedImages        int
-	systemID               string
-	runnerPID              int
-	pidAlive               func(int) bool
-	pidStartID             func(int) (string, bool)
-	clock                  domain.Clock
+	host               string
+	api                mobyAPI
+	sigstore           mobySigstorePolicy
+	seccompProfileJSON string
+	pidsMax            int64
+	networkIsolated    bool
+	hiddenHostPaths    []string
+	readOnlyBindPaths  []string
+	maxCachedImages    int
+	systemID           string
+	runnerPID          int
+	pidAlive           func(int) bool
+	pidStartID         func(int) (string, bool)
+	clock              domain.Clock
 }
 
 // NewMobyRootlessDriver validates cfg and initializes a MobyRootlessDriver.
@@ -126,6 +123,17 @@ func NewMobyRootlessDriver(cfg MobyRootlessConfig) (*MobyRootlessDriver, error) 
 	if err != nil {
 		return nil, err
 	}
+	sigstorePolicy := mobySigstorePolicy{
+		trustedMaterial:              trusted,
+		attestationDir:               strings.TrimSpace(cfg.AttestationDir),
+		expectedIssuer:               strings.TrimSpace(cfg.ExpectedIssuer),
+		expectedRepo:                 strings.TrimSpace(cfg.ExpectedRepo),
+		expectedSignerWorkflow:       strings.TrimSpace(cfg.ExpectedSignerWorkflow),
+		allowInlineAttestationBundle: cfg.AllowInlineAttestationBundle,
+	}
+	if err := sigstorePolicy.validate(); err != nil {
+		return nil, err
+	}
 	seccompJSON, err := resolveSeccompProfile(cfg.SeccompProfileFile)
 	if err != nil {
 		return nil, err
@@ -147,35 +155,21 @@ func NewMobyRootlessDriver(cfg MobyRootlessConfig) (*MobyRootlessDriver, error) 
 		pidsMax = mobyDefaultPidsLimit
 	}
 	return &MobyRootlessDriver{
-		host:                   host,
-		api:                    api,
-		trustedMaterial:        trusted,
-		attestationDir:         strings.TrimSpace(cfg.AttestationDir),
-		seccompProfileJSON:     seccompJSON,
-		expectedIssuer:         strings.TrimSpace(cfg.ExpectedIssuer),
-		expectedRepo:           strings.TrimSpace(cfg.ExpectedRepo),
-		expectedSignerWorkflow: strings.TrimSpace(cfg.ExpectedSignerWorkflow),
-		pidsMax:                pidsMax,
-		networkIsolated:        cfg.NetworkIsolated,
-		hiddenHostPaths:        hidden,
-		readOnlyBindPaths:      roBinds,
-		maxCachedImages:        maxCached,
-		systemID:               strings.TrimSpace(cfg.SystemID),
-		runnerPID:              cfg.runnerPID,
-		pidAlive:               cfg.pidAlive,
-		pidStartID:             cfg.pidStartID,
-		clock:                  cfg.Clock,
+		host:               host,
+		api:                api,
+		sigstore:           sigstorePolicy,
+		seccompProfileJSON: seccompJSON,
+		pidsMax:            pidsMax,
+		networkIsolated:    cfg.NetworkIsolated,
+		hiddenHostPaths:    hidden,
+		readOnlyBindPaths:  roBinds,
+		maxCachedImages:    maxCached,
+		systemID:           strings.TrimSpace(cfg.SystemID),
+		runnerPID:          cfg.runnerPID,
+		pidAlive:           cfg.pidAlive,
+		pidStartID:         cfg.pidStartID,
+		clock:              cfg.Clock,
 	}, nil
-}
-
-func resolveMobyTrustedMaterial(cfg MobyRootlessConfig) (root.TrustedMaterial, error) {
-	if cfg.TrustedMaterial != nil {
-		return cfg.TrustedMaterial, nil
-	}
-	if strings.TrimSpace(cfg.TrustedRootFile) != "" {
-		return sigstoreverify.LoadTrustedRootFile(strings.TrimSpace(cfg.TrustedRootFile))
-	}
-	return nil, nil
 }
 
 func resolveSeccompProfile(path string) (string, error) {
@@ -213,12 +207,16 @@ func (d *MobyRootlessDriver) Close() error {
 }
 
 // Probe verifies that the configured rootless Moby daemon is reachable, runs
-// on Linux with cgroup v2, and advertises rootless security options.
+// on Linux with cgroup v2, advertises rootless security options, and has a
+// valid operator-pinned offline Sigstore verification policy.
 func (d *MobyRootlessDriver) Probe(ctx context.Context) error {
 	if d == nil || d.api == nil {
 		return errors.New("runtime: nil moby-rootless driver")
 	}
 	if _, err := NormalizeRootlessHost(d.host); err != nil {
+		return err
+	}
+	if err := d.sigstore.validate(); err != nil {
 		return err
 	}
 	res, err := d.api.Info(ctx, client.InfoOptions{})
@@ -287,7 +285,7 @@ func (d *MobyRootlessDriver) Prepare(ctx context.Context, req SandboxRequest) (*
 	if err != nil {
 		return nil, err
 	}
-	verified, err := d.verifyImageAttestationOffline(req.IsolationSpec, imageDigest)
+	verified, err := d.sigstore.verifyImageAttestationOffline(req.IsolationSpec, imageDigest)
 	if err != nil {
 		return nil, err
 	}
@@ -320,68 +318,6 @@ func (d *MobyRootlessDriver) Prepare(ctx context.Context, req SandboxRequest) (*
 		return nil, fmt.Errorf("runtime: create moby-rootless container: %w", err)
 	}
 	return d.newContainerSandboxSpec(created.ID, imageDigest, req), nil
-}
-
-func (d *MobyRootlessDriver) verifyImageAttestationOffline(spec map[string]any, imageDigest string) (sigstoreverify.VerifiedBundle, error) {
-	if d.trustedMaterial == nil {
-		return sigstoreverify.VerifiedBundle{}, fmt.Errorf("%w: local Sigstore trusted root material is required", ErrImageUnverified)
-	}
-	rawBundle, err := d.loadAttestationBundle(spec, imageDigest)
-	if err != nil {
-		return sigstoreverify.VerifiedBundle{}, fmt.Errorf("%w: %w", ErrImageUnverified, err)
-	}
-	opts := sigstoreverify.BundleOptions{
-		ExpectedDigest:         imageDigest,
-		ExpectedIssuer:         specStringOrDefault(spec, "oidc_issuer", d.expectedIssuer),
-		ExpectedRepo:           specStringOrDefault(spec, "expected_repo", d.expectedRepo),
-		ExpectedSignerWorkflow: specStringOrDefault(spec, "expected_signer_workflow", d.expectedSignerWorkflow),
-		ExpectedSourceSHA:      specStringOrDefault(spec, "expected_source_sha", ""),
-		ExpectedSourceRef:      specStringOrDefault(spec, "expected_source_ref", ""),
-		TrustedMaterial:        d.trustedMaterial,
-	}
-	verified, err := sigstoreverify.VerifyOfflineBundle(rawBundle, opts)
-	if err != nil {
-		return sigstoreverify.VerifiedBundle{}, fmt.Errorf("%w: %w", ErrImageUnverified, err)
-	}
-	return verified, nil
-}
-
-func specStringOrDefault(spec map[string]any, key, fallback string) string {
-	if spec != nil {
-		if raw, ok := spec[key].(string); ok && strings.TrimSpace(raw) != "" {
-			return strings.TrimSpace(raw)
-		}
-	}
-	return fallback
-}
-
-func (d *MobyRootlessDriver) loadAttestationBundle(spec map[string]any, imageDigest string) (json.RawMessage, error) {
-	if spec != nil {
-		if raw, ok := spec["attestation_bundle"]; ok && raw != nil {
-			switch v := raw.(type) {
-			case string:
-				if strings.TrimSpace(v) != "" {
-					return json.RawMessage(v), nil
-				}
-			default:
-				encoded, err := json.Marshal(v)
-				if err != nil {
-					return nil, fmt.Errorf("encode inline attestation bundle: %w", err)
-				}
-				return encoded, nil
-			}
-		}
-	}
-	if d.attestationDir == "" {
-		return nil, errors.New("no inline attestation_bundle or local attestation directory configured")
-	}
-	hexDigest := strings.TrimPrefix(imageDigest, "sha256:")
-	bundlePath := filepath.Join(d.attestationDir, hexDigest+".sigstore.json")
-	raw, err := os.ReadFile(bundlePath) //nolint:gosec // digest-derived path under operator-configured attestation directory
-	if err != nil {
-		return nil, fmt.Errorf("read local attestation bundle %q: %w", bundlePath, err)
-	}
-	return raw, nil
 }
 
 func (d *MobyRootlessDriver) ensureImageAvailable(ctx context.Context, imageRef string) (client.ImageInspectResult, error) {
