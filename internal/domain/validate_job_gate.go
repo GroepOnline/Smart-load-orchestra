@@ -7,12 +7,7 @@ import (
 	"unicode/utf8"
 )
 
-const (
-	maxOutputKeys = 64
-	maxOutputKeyB = 128
-	maxOutputValB = 8 * 1024
-	maxOutputTotB = 64 * 1024
-)
+const maxOutputKeys, maxOutputKeyB, maxOutputValB, maxOutputTotB = 64, 128, 8 * 1024, 64 * 1024
 
 // ServiceContainer declares an ephemeral OCI sidecar container on the attempt bridge network.
 type ServiceContainer struct {
@@ -70,6 +65,10 @@ func validateServiceSpec(p string, svc ServiceContainer) error {
 	if name, dg, ok := strings.Cut(svc.Image, "@"); len(svc.Image) == 0 || len(svc.Image) > 512 || strings.Contains(svc.Image, "${{") || strings.ContainsAny(svc.Image, " \t\r\n\x00") || !ok || strings.TrimSpace(name) == "" || !ValidSHA256Digest(dg) {
 		return invalid(KindJob, p+".image", "must be pinned by immutable @sha256:<64 lowercase hex> digest")
 	}
+	return firstErr(validateServiceEnvAndPorts(p, svc), validateServiceBounds(p, svc))
+}
+
+func validateServiceEnvAndPorts(p string, svc ServiceContainer) error {
 	if len(svc.Env) > 64 || len(svc.Ports) > 16 {
 		return invalid(KindJob, p, "exceeds maximum env entries (64) or ports (16)")
 	}
@@ -85,6 +84,10 @@ func validateServiceSpec(p string, svc ServiceContainer) error {
 		}
 		seen[port] = struct{}{}
 	}
+	return nil
+}
+
+func validateServiceBounds(p string, svc ServiceContainer) error {
 	if r := svc.Readiness; r != nil && (r.TCPPort < 0 || r.TCPPort > 65535 || r.TimeoutSec < 0 || r.TimeoutSec > 300 || (r.IntervalMs != 0 && (r.IntervalMs < 50 || r.IntervalMs > 30_000))) {
 		return invalid(KindJob, p+".readiness", "readiness settings out of bounds")
 	}
@@ -130,11 +133,8 @@ func validOutputKey(k string) bool {
 var forbiddenOutputEnv = map[string]bool{"PATH": true, "CI": true, "GIT_TERMINAL_PROMPT": true, "CHEF_OUTPUT": true, "PWD": true, "OLDPWD": true, "SHLVL": true, "_": true, "HOME": true, "TMPDIR": true, "TEMP": true, "TMP": true, "GOPATH": true, "GOMODCACHE": true, "CARGO_HOME": true, "RUSTUP_HOME": true}
 
 func validOutputEnv(name string) bool {
-	if !validServiceEnvKey(name) {
-		return false
-	}
 	u := strings.ToUpper(name)
-	return !forbiddenOutputEnv[u] && !strings.Contains(u, "CACHE") && !strings.HasPrefix(u, "GITHUB_") && !strings.HasPrefix(u, "RUNNER_") && !strings.HasPrefix(u, TriggerEnvPrefix)
+	return validServiceEnvKey(name) && !forbiddenOutputEnv[u] && !strings.Contains(u, "CACHE") && !strings.HasPrefix(u, "GITHUB_") && !strings.HasPrefix(u, "RUNNER_") && !strings.HasPrefix(u, TriggerEnvPrefix)
 }
 
 func validateOutputsKV(kind EntityKind, field string, m map[string]string, checkEnv bool) error {
@@ -182,10 +182,7 @@ func (j *Job) validateJobOutputs() error {
 	if err := validateOutputsKV(KindJob, "outputs", j.Outputs, false); err != nil || j.ResolvedOutputs == nil {
 		return err
 	}
-	if err := validateOutputsKV(KindJob, "resolved_outputs.env", j.ResolvedOutputs.Env, true); err != nil {
-		return err
-	}
-	return validateOutputsKV(KindJob, "resolved_outputs.needs", j.ResolvedOutputs.Needs, false)
+	return firstErr(validateOutputsKV(KindJob, "resolved_outputs.env", j.ResolvedOutputs.Env, true), validateOutputsKV(KindJob, "resolved_outputs.needs", j.ResolvedOutputs.Needs, false))
 }
 
 func validateAttemptOutputs(kind EntityKind, a *Attempt, terminal bool) error {

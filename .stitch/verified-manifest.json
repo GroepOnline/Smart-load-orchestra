@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "70859592bba910c1789838a4acf080d96f6ad9d4",
   "base_tree_sha": "ad76a6f6be912a7d29c33b7cb78c11017360add5",
-  "diff_digest_sha256": "800507a6378a04418103af854d01d5c300a1b22cf5fdb490f752505a40e3f32c",
+  "diff_digest_sha256": "2a8224b583f73850b698b2a01f3acdd81d7dc27bc0eb0fb305643d0d8b8be94e",
   "checks": [
     "verify-gate"
   ],
@@ -80,7 +80,7 @@
     {
       "path": "internal/domain/validate_job_gate.go",
       "status": "M",
-      "sha256": "a03e5e835f493c3b3a421f18faf03573af547fde9637379db5c13c669dc0cef9"
+      "sha256": "afa22e609158ad6d8f5006cc6e2e158d3dfbf1a3a15414d354f0f3f53bbfdbfc"
     },
     {
       "path": "internal/domain/validate_job_services_test.go",
@@ -230,7 +230,7 @@
     {
       "path": "tools/check-file-budgets/baseline.json",
       "status": "M",
-      "sha256": "679b02ce772c92386487b26fc8fede11a60b4a870c1d209cc2fd1b84606ea9c7"
+      "sha256": "2c255a5f61159104c2e4e9bd821a59473083087aadd1cea70915032110376aba"
     }
   ],
   "proof_artifacts": [
