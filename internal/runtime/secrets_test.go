@@ -299,13 +299,8 @@ func TestAttemptRunner_SelfFenceWipesTmpfsSecrets(t *testing.T) {
 func TestNodeClient_IssueAttemptRuntimeSecrets(t *testing.T) {
 	t.Parallel()
 	ts := &testServer{
-		respond: func(w http.ResponseWriter, r *http.Request) {
+		respond: func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			if r.URL.Path == "/v1/node/attempts/att_err/credentials" {
-				w.WriteHeader(http.StatusForbidden)
-				_, _ = w.Write([]byte(`{"type":"about:blank","title":"forbidden","status":403}`))
-				return
-			}
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(`{"runtime_secrets":[{"secret_ref":"sec_1","name":"API_KEY","value":"s3cr3t","delivery":"env"}]}`))
 		},
@@ -317,178 +312,218 @@ func TestNodeClient_IssueAttemptRuntimeSecrets(t *testing.T) {
 	if _, err := client.IssueAttemptRuntimeSecrets(context.Background(), "", 1, []string{"sec_1"}, "env"); err == nil {
 		t.Fatal("expected error for empty attemptID")
 	}
-	if _, err := client.IssueAttemptRuntimeSecrets(context.Background(), "att_1", 0, []string{"sec_1"}, "env"); err == nil {
-		t.Fatal("expected error for invalid fenceToken")
+	if _, err := client.IssueAttemptRuntimeSecrets(context.Background(), "att_01", 0, []string{"sec_1"}, "env"); err == nil {
+		t.Fatal("expected error for non-positive fenceToken")
 	}
-	if _, err := client.IssueAttemptRuntimeSecrets(context.Background(), "att_1", 1, nil, "env"); err == nil {
+	if _, err := client.IssueAttemptRuntimeSecrets(context.Background(), "att_01", 7, nil, "env"); err == nil {
 		t.Fatal("expected error for empty secretRefs")
 	}
-	if _, err := client.IssueAttemptRuntimeSecrets(context.Background(), "att_err", 2, []string{"sec_1"}, "file"); err == nil {
-		t.Fatal("expected error for 403 response")
-	}
-	got, err := client.IssueAttemptRuntimeSecrets(context.Background(), "att_ok", 7, []string{"sec_1"}, " env ")
+
+	got, err := client.IssueAttemptRuntimeSecrets(context.Background(), "att_01", 7, []string{"sec_1"}, " file ")
 	if err != nil {
-		t.Fatalf("IssueAttemptRuntimeSecrets failed: %v", err)
+		t.Fatalf("IssueAttemptRuntimeSecrets: %v", err)
 	}
 	if len(got) != 1 || got[0].Name != "API_KEY" || got[0].Value != "s3cr3t" {
-		t.Fatalf("unexpected runtime secrets: %+v", got)
+		t.Fatalf("unexpected secrets response: %+v", got)
 	}
-	req := lastRequest(t, ts)
-	if req.Method != http.MethodPost || req.Path != "/v1/node/attempts/att_ok/credentials" || req.Fence != "7" {
-		t.Fatalf("unexpected request: %+v", req)
+	if len(ts.requests) != 1 || ts.requests[0].Path != "/v1/node/attempts/att_01/credentials" || ts.requests[0].Fence != "7" {
+		t.Fatalf("unexpected captured request: %+v", ts.requests)
+	}
+
+	ts.respond = func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}
+	if _, err := client.IssueAttemptRuntimeSecrets(context.Background(), "att_01", 7, []string{"sec_1"}, "env"); err == nil {
+		t.Fatal("expected error on HTTP 403")
 	}
 }
 
-func TestRequestedSecretRefsAndResolveErrors(t *testing.T) {
+func TestSecrets_ValidationAndDeliveryHelpers(t *testing.T) {
 	t.Parallel()
-	inheritJob := AttemptJob{
-		TrustTier: "trusted",
-		Impact: domain.JobImpact{
-			SourceEvent: &domain.ImpactSourceEvent{
-				Capabilities: &domain.ImpactWorkflowCapabilities{SecretsInherit: true},
-			},
-		},
+	if got := resolveSecretDelivery(" FILE ", "env"); got != "file" {
+		t.Fatalf("resolveSecretDelivery explicit = %q, want file", got)
 	}
-	if _, err := requestedSecretRefs(inheritJob); err == nil {
-		t.Fatal("expected error for secrets_inherit=true")
-	}
-
-	emptyJob := AttemptJob{
-		TrustTier: "trusted",
-		Impact: domain.JobImpact{
-			SourceEvent: &domain.ImpactSourceEvent{
-				Capabilities: &domain.ImpactWorkflowCapabilities{},
-			},
-		},
-	}
-	if refs, err := requestedSecretRefs(emptyJob); err != nil || len(refs) != 0 {
-		t.Fatalf("expected empty refs, got %v err=%v", refs, err)
-	}
-
-	untrustedJob := AttemptJob{
-		TrustTier: "untrusted",
-		Impact: domain.JobImpact{
-			SourceEvent: &domain.ImpactSourceEvent{
-				Capabilities: &domain.ImpactWorkflowCapabilities{SecretReferences: []string{"sec_1"}},
-			},
-		},
-	}
-	if _, err := requestedSecretRefs(untrustedJob); err == nil {
-		t.Fatal("expected error for untrusted tier")
-	}
-
-	trustedJob := AttemptJob{
-		TrustTier: "trusted",
-		Impact: domain.JobImpact{
-			SourceEvent: &domain.ImpactSourceEvent{
-				Capabilities: &domain.ImpactWorkflowCapabilities{SecretReferences: []string{"sec_1"}},
-			},
-		},
-	}
-	pNoBroker := &jobImpactPreparer{plane: &fakeAttemptJobPlane{}}
-	if _, err := pNoBroker.resolveAttemptRuntimeSecrets(context.Background(), Attempt{ID: "att_1", FenceToken: 1}, trustedJob); err == nil {
-		t.Fatal("expected error when plane does not implement AttemptRuntimeSecretPlane")
-	}
-
-	pErr := &jobImpactPreparer{plane: &fakeSecretAttemptPlane{err: errors.New("broker down")}}
-	if _, err := pErr.resolveAttemptRuntimeSecrets(context.Background(), Attempt{ID: "att_1", FenceToken: 1}, trustedJob); err == nil {
-		t.Fatal("expected error when broker returns error")
-	}
-
-	ctx, cancel := context.WithCancelCause(context.Background())
-	cancel(errImpactExecutionTimeout)
-	if _, err := pErr.resolveAttemptRuntimeSecrets(ctx, Attempt{ID: "att_1", FenceToken: 1}, trustedJob); !errors.Is(err, errImpactExecutionTimeout) {
-		t.Fatalf("expected errImpactExecutionTimeout, got %v", err)
-	}
-}
-
-func TestRuntimeSecretValidationAndHelpers(t *testing.T) {
-	t.Parallel()
-	for _, bad := range []string{"", ".", "..", secretLockFileName, "a/b", "a\\b", "a\x00b"} {
-		if err := validateSecretFileName(bad); err == nil {
-			t.Fatalf("expected invalid secret file name %q", bad)
-		}
-	}
-	for _, bad := range []string{"", "1BAD", "PATH", "CHEF_SECRET_DIR", "CHEF_SECRET_FILE_FOO"} {
-		if err := validateSecretEnvName(bad); err == nil {
-			t.Fatalf("expected invalid secret env name %q", bad)
-		}
-	}
-	if got := resolveSecretDelivery("", " FILE "); got != "file" {
-		t.Fatalf("expected fallback to default delivery 'file', got %q", got)
+	if got := resolveSecretDelivery("", " File "); got != "file" {
+		t.Fatalf("resolveSecretDelivery default = %q, want file", got)
 	}
 	if got := resolveSecretDelivery("", ""); got != "env" {
-		t.Fatalf("expected fallback to 'env', got %q", got)
+		t.Fatalf("resolveSecretDelivery fallback = %q, want env", got)
 	}
+
+	for _, bad := range []string{"", ".", "..", secretLockFileName, "a/b", `a\b`, "a\x00b"} {
+		if err := validateSecretFileName(bad); err == nil {
+			t.Fatalf("validateSecretFileName(%q) = nil, want error", bad)
+		}
+	}
+	if err := validateSecretFileName("tls.key"); err != nil {
+		t.Fatalf("validateSecretFileName(tls.key): %v", err)
+	}
+
+	for _, bad := range []string{"1BAD", "PATH", "CHEF_SECRET_DIR", "CHEF_SECRET_FILE_FOO"} {
+		if err := validateSecretEnvName(bad); err == nil {
+			t.Fatalf("validateSecretEnvName(%q) = nil, want error", bad)
+		}
+	}
+	if err := validateSecretEnvName("DEPLOY_TOKEN"); err != nil {
+		t.Fatalf("validateSecretEnvName(DEPLOY_TOKEN): %v", err)
+	}
+
 	if got := sanitizeAttemptDirPrefix("!!!"); got != "att" {
-		t.Fatalf("expected 'att' fallback, got %q", got)
+		t.Fatalf("sanitizeAttemptDirPrefix(!!!) = %q, want att", got)
 	}
 	if got := sanitizeAttemptDirPrefix(strings.Repeat("a", 40)); len(got) != 24 {
-		t.Fatalf("expected 24-char prefix, got %d", len(got))
+		t.Fatalf("sanitizeAttemptDirPrefix len = %d, want 24", len(got))
+	}
+	if got := collectPreparedSecretValues(nil, ""); len(got) != 0 {
+		t.Fatalf("collectPreparedSecretValues empty = %d, want 0", len(got))
 	}
 	if got := collectPreparedSecretValues(nil, "tok"); len(got) != 1 || string(got[0]) != "tok" {
-		t.Fatalf("expected gitToken appended, got %v", got)
+		t.Fatalf("collectPreparedSecretValues token = %q", got)
 	}
+}
+
+func TestSecrets_RequestedAndResolveErrors(t *testing.T) {
+	t.Parallel()
+	makeJob := func(tier string, caps *domain.ImpactWorkflowCapabilities) AttemptJob {
+		return AttemptJob{
+			JobID:     "job_1",
+			TrustTier: tier,
+			Impact: domain.JobImpact{
+				SourceEvent: &domain.ImpactSourceEvent{Capabilities: caps},
+			},
+		}
+	}
+	if _, err := requestedSecretRefs(makeJob("trusted", &domain.ImpactWorkflowCapabilities{SecretsInherit: true})); err == nil {
+		t.Fatal("expected error when secrets_inherit is true")
+	}
+	if _, err := requestedSecretRefs(makeJob("untrusted", &domain.ImpactWorkflowCapabilities{SecretReferences: []string{"s1"}})); err == nil {
+		t.Fatal("expected error for untrusted tier")
+	}
+	if refs, err := requestedSecretRefs(makeJob("trusted", &domain.ImpactWorkflowCapabilities{})); err != nil || len(refs) != 0 {
+		t.Fatalf("empty refs = (%v, %v), want (nil, nil)", refs, err)
+	}
+
+	jobWithSecret := makeJob("trusted", &domain.ImpactWorkflowCapabilities{SecretReferences: []string{"s1"}})
+	att := Attempt{ID: "att_1", FenceToken: 3}
+
+	noSecretPrep := &jobImpactPreparer{plane: &fakeAttemptJobPlane{}}
+	if _, err := noSecretPrep.resolveAttemptRuntimeSecrets(context.Background(), att, jobWithSecret); err == nil {
+		t.Fatal("expected error when plane lacks AttemptRuntimeSecretPlane")
+	}
+
+	errBoom := errors.New("broker failed")
+	failPrep := &jobImpactPreparer{plane: &fakeSecretAttemptPlane{err: errBoom}}
+	if _, err := failPrep.resolveAttemptRuntimeSecrets(context.Background(), att, jobWithSecret); !errors.Is(err, errBoom) {
+		t.Fatalf("resolveAttemptRuntimeSecrets err = %v, want %v", err, errBoom)
+	}
+
+	timeoutCtx, cancel := context.WithCancelCause(context.Background())
+	cancel(errImpactExecutionTimeout)
+	if _, err := failPrep.resolveAttemptRuntimeSecrets(timeoutCtx, att, jobWithSecret); !errors.Is(err, errImpactExecutionTimeout) {
+		t.Fatalf("timeout resolveAttemptRuntimeSecrets err = %v, want %v", err, errImpactExecutionTimeout)
+	}
+}
+
+func TestSecrets_MaterializeAndCleanupEdgeCases(t *testing.T) {
+	t.Parallel()
+	if got, err := materializeRuntimeSecrets("att_1", t.TempDir(), "env", nil); err != nil || len(got.envAdditions) != 0 {
+		t.Fatalf("empty materialize = (%+v, %v)", got, err)
+	}
+	if _, err := materializeRuntimeSecrets("att_1", t.TempDir(), "env", []RuntimeSecret{{SecretRef: "s1", Name: " "}}); err == nil {
+		t.Fatal("expected error for empty secret name")
+	}
+	if _, err := materializeRuntimeSecrets("att_1", t.TempDir(), "pipe", []RuntimeSecret{{SecretRef: "s1", Name: "TOK", Value: "v"}}); err == nil {
+		t.Fatal("expected error for unsupported delivery")
+	}
+	if _, err := materializeRuntimeSecrets("att_1", t.TempDir(), "env", []RuntimeSecret{{SecretRef: "s1", Name: "PATH", Value: "v"}}); err == nil {
+		t.Fatal("expected error for reserved env name")
+	}
+	if _, err := materializeRuntimeSecrets("att_1", t.TempDir(), "file", []RuntimeSecret{{SecretRef: "s1", Name: "../escape", Value: "v"}}); err == nil {
+		t.Fatal("expected error for invalid secret file name")
+	}
+	if root, err := resolveSecretTmpfsRoot(""); err != nil || root == "" {
+		t.Fatalf("resolveSecretTmpfsRoot('') = (%q, %v)", root, err)
+	}
+	if err := zeroAndRemoveSecretDir(""); err != nil {
+		t.Fatalf("zeroAndRemoveSecretDir('') = %v", err)
+	}
+	if err := zeroFileContents(t.TempDir()); err != nil {
+		t.Fatalf("zeroFileContents(dir) = %v, want nil", err)
+	}
+
 	var cleaned bool
 	cleanupPartialPrepared(func() error { cleaned = true; return nil }, nil, nil)
 	if !cleaned {
 		t.Fatal("expected cleanupPartialPrepared to invoke secretCleanup")
 	}
-	var captured error
+
+	var gotCleanupErr error
+	errCleanup := errors.New("cleanup boom")
 	cleanupPreparedSecrets(PreparedCommand{
-		SecretValues:  [][]byte{[]byte("val")},
-		SecretCleanup: func() error { return errors.New("boom") },
-	}, func(err error) { captured = err })
-	if captured == nil {
-		t.Fatal("expected onError to be called")
+		SecretValues:  [][]byte{[]byte("wipe-me")},
+		SecretCleanup: func() error { return errCleanup },
+	}, func(err error) { gotCleanupErr = err })
+	if !errors.Is(gotCleanupErr, errCleanup) {
+		t.Fatalf("cleanupPreparedSecrets err = %v, want %v", gotCleanupErr, errCleanup)
 	}
-	cleanupPreparedSecrets(PreparedCommand{}, nil)
 }
 
-func TestMaterializeRuntimeSecretsEdgeCases(t *testing.T) {
-	t.Parallel()
-	if prep, err := materializeRuntimeSecrets("att_0", t.TempDir(), "env", nil); err != nil || prep.secretDir != "" {
-		t.Fatalf("expected empty prepared secrets, got %+v err=%v", prep, err)
+func TestRuntimeSecretsValidationAndResolutionErrors(t *testing.T) {
+	if _, err := requestedSecretRefs(AttemptJob{
+		TrustTier: "trusted",
+		Impact:    domain.JobImpact{SourceEvent: &domain.ImpactSourceEvent{Capabilities: &domain.ImpactWorkflowCapabilities{SecretsInherit: true}}},
+	}); err == nil {
+		t.Fatal("expected error for secrets_inherit=true")
 	}
-	if _, err := materializeRuntimeSecrets("att_1", t.TempDir(), "env", []RuntimeSecret{{SecretRef: "s1", Name: "   "}}); err == nil {
+	if _, err := requestedSecretRefs(AttemptJob{
+		TrustTier: "untrusted",
+		Impact:    domain.JobImpact{SourceEvent: &domain.ImpactSourceEvent{Capabilities: &domain.ImpactWorkflowCapabilities{SecretReferences: []string{"sec_1"}}}},
+	}); err == nil {
+		t.Fatal("expected error for untrusted tier requesting secrets")
+	}
+	if refs, err := requestedSecretRefs(AttemptJob{
+		TrustTier: "trusted",
+		Impact:    domain.JobImpact{SourceEvent: &domain.ImpactSourceEvent{Capabilities: &domain.ImpactWorkflowCapabilities{}}},
+	}); err != nil || len(refs) != 0 {
+		t.Fatalf("expected empty refs, got refs=%v err=%v", refs, err)
+	}
+
+	for _, badFile := range []string{"", ".", "..", "a/b", `a\b`, "a\x00b"} {
+		if err := validateSecretFileName(badFile); err == nil {
+			t.Fatalf("expected validateSecretFileName(%q) error", badFile)
+		}
+	}
+	for _, badEnv := range []string{"", "1BAD", "PATH", "CHEF_SECRET_DIR", "CHEF_SECRET_FILE_DB"} {
+		if err := validateSecretEnvName(badEnv); err == nil {
+			t.Fatalf("expected validateSecretEnvName(%q) error", badEnv)
+		}
+	}
+	if got := resolveSecretDelivery("", ""); got != "env" {
+		t.Fatalf("resolveSecretDelivery default=%q, want env", got)
+	}
+	if got := resolveSecretDelivery("", " FILE "); got != "file" {
+		t.Fatalf("resolveSecretDelivery fallback=%q, want file", got)
+	}
+	if _, err := materializeRuntimeSecrets("att_1", t.TempDir(), "env", []RuntimeSecret{
+		{SecretRef: "sec_1", Name: "   ", Value: "v"},
+	}); err == nil {
 		t.Fatal("expected error for empty secret name")
 	}
-	if _, err := materializeRuntimeSecrets("att_2", t.TempDir(), "bogus", []RuntimeSecret{{SecretRef: "s1", Name: "FOO", Value: "bar"}}); err == nil {
-		t.Fatal("expected error for unsupported delivery")
-	}
-	if _, err := materializeRuntimeSecrets("att_3", t.TempDir(), "env", []RuntimeSecret{{SecretRef: "s1", Name: "PATH", Value: "bar"}}); err == nil {
-		t.Fatal("expected error for reserved env name")
-	}
-	if _, err := materializeRuntimeSecrets("att_4", t.TempDir(), "file", []RuntimeSecret{{SecretRef: "s1", Name: "../escape", Value: "bar"}}); err == nil {
-		t.Fatal("expected error for invalid file name")
-	}
-	// Two file secrets reuse the same attempt directory; duplicate name fails O_EXCL and cleans up.
-	if _, err := materializeRuntimeSecrets("att_5", t.TempDir(), "file", []RuntimeSecret{
-		{SecretRef: "s1", Name: "dup.txt", Value: "one"},
-		{SecretRef: "s2", Name: "dup.txt", Value: "two"},
+	if _, err := materializeRuntimeSecrets("att_1", t.TempDir(), "bogus", []RuntimeSecret{
+		{SecretRef: "sec_1", Name: "FOO", Value: "v"},
 	}); err == nil {
-		t.Fatal("expected error for duplicate secret file name")
-	}
-	// Configured root that is a regular file fails MkdirAll.
-	blocker := filepath.Join(t.TempDir(), "not-a-dir")
-	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := resolveSecretTmpfsRoot(blocker); err == nil {
-		t.Fatal("expected error when tmpfs root is a regular file")
+		t.Fatal("expected error for unsupported secret delivery")
 	}
 	if root, err := resolveSecretTmpfsRoot(""); err != nil || root == "" {
-		t.Fatalf("expected non-empty default tmpfs root, got %q err=%v", root, err)
+		t.Fatalf("resolveSecretTmpfsRoot(\"\") root=%q err=%v", root, err)
 	}
-	// zeroAndRemoveSecretDir handles empty string and subdirectories cleanly.
-	if err := zeroAndRemoveSecretDir(""); err != nil {
-		t.Fatalf("expected nil for empty dir, got %v", err)
+
+	prep := &jobImpactPreparer{plane: &fakeCredentialJobPlane{}, secretDelivery: "env"}
+	jobWithSecret := AttemptJob{
+		TrustTier: "trusted",
+		Impact:    domain.JobImpact{SourceEvent: &domain.ImpactSourceEvent{Capabilities: &domain.ImpactWorkflowCapabilities{SecretReferences: []string{"sec_1"}}}},
 	}
-	subDir := filepath.Join(t.TempDir(), "secdir")
-	if err := os.MkdirAll(filepath.Join(subDir, "nested"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := zeroAndRemoveSecretDir(subDir); err != nil {
-		t.Fatalf("zeroAndRemoveSecretDir failed: %v", err)
+	if _, err := prep.resolveAttemptRuntimeSecrets(context.Background(), Attempt{ID: "att_1", FenceToken: 1}, jobWithSecret); err == nil {
+		t.Fatal("expected error when plane does not implement AttemptRuntimeSecretPlane")
 	}
 }

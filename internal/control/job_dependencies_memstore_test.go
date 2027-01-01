@@ -235,6 +235,38 @@ func (m *memStore) ListJobDependencyLineage(_ context.Context, upstreamJobID, cu
 	return memSortedSetPage(set, cursor, limit), memSortedSetNextCursor(set, cursor, limit), nil
 }
 
+func (m *memStore) ListJobDependencyIndexBatch(_ context.Context, reqs []redisstore.JobDependencyScanRequest) ([]redisstore.JobDependencyScanPage, error) {
+	if len(reqs) == 0 {
+		return nil, nil
+	}
+	for _, req := range reqs {
+		if req.Limit < 1 {
+			return nil, redisstore.ErrBadInput
+		}
+		switch req.Kind {
+		case redisstore.JobDependencyIndexLineage, redisstore.JobDependencyIndexDownstream:
+		default:
+			return nil, redisstore.ErrBadInput
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	pages := make([]redisstore.JobDependencyScanPage, len(reqs))
+	for i, req := range reqs {
+		var set map[string]struct{}
+		if req.Kind == redisstore.JobDependencyIndexLineage {
+			set = m.jobDepsLineage[req.UpstreamJobID]
+		} else {
+			set = m.jobDepsDownstream[req.UpstreamJobID]
+		}
+		pages[i] = redisstore.JobDependencyScanPage{
+			Members:    memSortedSetPage(set, req.Cursor, req.Limit),
+			NextCursor: memSortedSetNextCursor(set, req.Cursor, req.Limit),
+		}
+	}
+	return pages, nil
+}
+
 func (m *memStore) markDirtyJobUpstreamLocked(upstreamJobID string) {
 	if len(m.jobDepsDownstream[upstreamJobID]) == 0 {
 		return

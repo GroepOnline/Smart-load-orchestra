@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "053e90f346147aff8e54703717c85335ea5ccbf9",
-  "base_tree_sha": "598dc6b0d8ca050063789b0e4ab976efc0791778",
-  "diff_digest_sha256": "3a0ed4c35270150c3157dae4df6913acbbb91b9ba6ad77aa226503563a40aa20",
+  "base_sha": "b7551fc89586f4b7cd06d0450201a4021d1606c1",
+  "base_tree_sha": "7d36d85f7df6690d06d1b2f16ec5bdb3f2e0b1da",
+  "diff_digest_sha256": "8e3f8658593d959ab834107a79ebdb41755ad8b68a06f3e3d927c8319d177e71",
   "checks": [
     "verify-gate"
   ],
@@ -183,11 +183,6 @@
       "sha256": "63f8894ea9b03726cd5b812f5c9396fef1155f0656150a128680e76fa1e13e63"
     },
     {
-      "path": "internal/runtime/secrets_test.go",
-      "status": "M",
-      "sha256": "ffa908065f30b7a94b6b4a7a164411c24f5f5e304fd82098fe365783b7201a80"
-    },
-    {
       "path": "packages/orchestra-sdk/contract-lock.json",
       "status": "M",
       "sha256": "6fc003b5008c0fad962aaf0f873c674ff48c2135275ac31bc85f91ab5e63f48c"
@@ -235,7 +230,7 @@
     {
       "path": "tools/check-file-budgets/baseline.json",
       "status": "M",
-      "sha256": "5aa0a41578653402e9cc650e1abdc80fa3c0f1bdf2b595a95a58521efc4e85c1"
+      "sha256": "9835744c3e320af4109ebccfe74bbc77f108159ceab2263397cd40a0f198bb52"
     },
     {
       "path": "tools/check-file-budgets/test-baseline.json",
