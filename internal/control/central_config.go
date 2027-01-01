@@ -187,14 +187,28 @@ func (s *CentralConfigSync) HandleWebhook(
 		return ev, false, nil
 	}
 	s.cache.Invalidate()
-	if _, err := s.cache.Refresh(ctx); err != nil {
+	snap, err := s.cache.Refresh(ctx)
+	if err != nil {
 		return ev, false, err
+	}
+	if snap == nil || snap.Revision < ev.Revision {
+		s.cache.Invalidate()
+		gotRev := 0
+		if snap != nil {
+			gotRev = snap.Revision
+		}
+		return ev, false, fmt.Errorf(
+			"control: central-config webhook refresh kept stale revision %d (expected >= %d)",
+			gotRev,
+			ev.Revision,
+		)
 	}
 	return ev, true, nil
 }
 
 // ExtractCentralConfigPolicyPatch maps resolved central-config keys to typed
-// Orchestra policy overrides.
+// Orchestra policy overrides. Present numeric policy keys that are zero,
+// negative, or non-integer fail closed instead of being silently dropped.
 func ExtractCentralConfigPolicyPatch(snap *statussdk.CentralConfigResolved) (CentralConfigPolicyPatch, error) {
 	if snap == nil {
 		return CentralConfigPolicyPatch{}, errors.New("control: nil central-config snapshot")
@@ -202,36 +216,57 @@ func ExtractCentralConfigPolicyPatch(snap *statussdk.CentralConfigResolved) (Cen
 	patch := CentralConfigPolicyPatch{
 		Revision: snap.Revision,
 	}
-	assignPositiveInt64(snap.Values, "policy.heartbeat_interval_ms", &patch.HeartbeatIntervalMS)
-	assignPositiveInt64(snap.Values, "policy.accept_ttl_ms", &patch.AcceptTTLMS)
-	assignPositiveInt64(snap.Values, "policy.running_lease_ttl_ms", &patch.RunningLeaseTTLMS)
-	assignPositiveInt64(snap.Values, "policy.reaper_interval_ms", &patch.ReaperIntervalMS)
-	assignPositiveInt64(snap.Values, "policy.failover_budget_ms", &patch.FailoverBudgetMS)
-	assignPositiveInt64(snap.Values, "policy.self_fence_margin_ms", &patch.SelfFenceMarginMS)
-	assignPositiveInt64(snap.Values, "policy.node_jwt_max_ttl_sec", &patch.NodeJWTMaxTTLSec)
+	fields := []struct {
+		key string
+		dst *int64
+	}{
+		{"policy.heartbeat_interval_ms", &patch.HeartbeatIntervalMS},
+		{"policy.accept_ttl_ms", &patch.AcceptTTLMS},
+		{"policy.running_lease_ttl_ms", &patch.RunningLeaseTTLMS},
+		{"policy.reaper_interval_ms", &patch.ReaperIntervalMS},
+		{"policy.failover_budget_ms", &patch.FailoverBudgetMS},
+		{"policy.self_fence_margin_ms", &patch.SelfFenceMarginMS},
+		{"policy.node_jwt_max_ttl_sec", &patch.NodeJWTMaxTTLSec},
+	}
+	for _, field := range fields {
+		if err := parsePositiveInt64(snap.Values, field.key, field.dst); err != nil {
+			return CentralConfigPolicyPatch{}, err
+		}
+	}
 	assignString(snap.Values, "runtime.log_level", &patch.LogLevel)
 	assignString(snap.Values, "runtime.control_origin", &patch.ControlOrigin)
 	return patch, nil
 }
 
-func assignPositiveInt64(values map[string]any, key string, dst *int64) {
+func parsePositiveInt64(values map[string]any, key string, dst *int64) error {
 	raw, ok := values[key]
 	if !ok {
-		return
+		return nil
 	}
+	v, ok := toExactInt64(raw)
+	if !ok || v <= 0 {
+		return fmt.Errorf("control: central-config %s must be a positive integer", key)
+	}
+	*dst = v
+	return nil
+}
+
+func toExactInt64(raw any) (int64, bool) {
 	switch v := raw.(type) {
 	case float64:
-		if v > 0 && v == math.Trunc(v) && v <= float64(math.MaxInt64) {
-			*dst = int64(v)
+		if math.IsNaN(v) || math.IsInf(v, 0) || v != math.Trunc(v) {
+			return 0, false
 		}
+		if v < float64(math.MinInt64) || v >= float64(math.MaxInt64) {
+			return 0, false
+		}
+		return int64(v), true
 	case int64:
-		if v > 0 {
-			*dst = v
-		}
+		return v, true
 	case int:
-		if v > 0 {
-			*dst = int64(v)
-		}
+		return int64(v), true
+	default:
+		return 0, false
 	}
 }
 

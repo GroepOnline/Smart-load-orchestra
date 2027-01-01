@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	statussdk "github.com/GroepOnline/chefgroep-status/sdk/go"
 )
 
 func signCentralWebhook(secret, msgID, ts string, body []byte) string {
@@ -173,5 +174,127 @@ func TestNewCentralConfigSyncDefaultHTTPClientAndDisabled(t *testing.T) {
 	}
 	if _, _, err := syncer.HandleWebhook(context.Background(), "m1", "1700000000", "v1,AAAA", []byte(`{}`), time.Unix(1700000000, 0)); err == nil {
 		t.Fatal("expected error when webhook secret is not configured")
+	}
+}
+
+func TestExtractCentralConfigPolicyPatchRejectsInvalidNumericValues(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		val  any
+	}{
+		{"zero float64", float64(0)},
+		{"negative float64", float64(-500)},
+		{"fractional float64", float64(12.5)},
+		{"zero int", 0},
+		{"negative int64", int64(-1)},
+		{"non-numeric string", "5000"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := ExtractCentralConfigPolicyPatch(&statussdk.CentralConfigResolved{
+				App:         "smart-load-orchestra",
+				DisplayName: "Smart Load Orchestra",
+				Environment: "production",
+				Revision:    2,
+				UpdatedAt:   "2026-12-31T16:30:00Z",
+				Values: map[string]any{
+					"policy.heartbeat_interval_ms": tc.val,
+				},
+			})
+			if err == nil {
+				t.Fatalf("expected error for %s (%v), got nil", tc.name, tc.val)
+			}
+			if !strings.Contains(err.Error(), "policy.heartbeat_interval_ms") {
+				t.Fatalf("expected error to name key, got %v", err)
+			}
+		})
+	}
+}
+
+func TestCentralConfigSyncHandleWebhookFailsWhenRefreshStaysStale(t *testing.T) {
+	t.Parallel()
+
+	var revision atomic.Int32
+	revision.Store(1)
+	var failServer atomic.Bool
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if failServer.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		rev := int(revision.Load())
+		hb := 5000
+		if rev == 2 {
+			hb = 6000
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("ETag", fmt.Sprintf(`"smart-load-orchestra:production:%d"`, rev))
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"app":         "smart-load-orchestra",
+			"displayName": "Smart Load Orchestra",
+			"environment": "production",
+			"revision":    rev,
+			"updatedAt":   "2026-12-31T16:30:00Z",
+			"values": map[string]any{
+				"policy.heartbeat_interval_ms": hb,
+			},
+		})
+	}))
+	defer srv.Close()
+
+	webhookSecret := "whsec_" + base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef"))
+	syncer, err := NewCentralConfigSync(CentralConfigBindings{
+		Enabled:       true,
+		BaseURL:       srv.URL,
+		App:           "smart-load-orchestra",
+		Environment:   "production",
+		BearerToken:   "orch-test-token",
+		WebhookSecret: webhookSecret,
+		TTL:           time.Minute,
+	}, srv.Client())
+	if err != nil {
+		t.Fatalf("NewCentralConfigSync: %v", err)
+	}
+
+	// Prime cache with revision 1.
+	patch1, err := syncer.ResolvePatch(context.Background())
+	if err != nil || patch1.Revision != 1 {
+		t.Fatalf("initial ResolvePatch failed: patch=%+v err=%v", patch1, err)
+	}
+
+	// API outage during webhook for revision 2: cache retains LKG rev 1, so
+	// HandleWebhook must report refreshed=false and return an error.
+	failServer.Store(true)
+	now := time.Unix(1776000000, 0)
+	ts := strconv.FormatInt(now.Unix(), 10)
+	body := []byte(`{"type":"central_config.updated","app":"smart-load-orchestra","environment":"production","revision":2}`)
+	sig := signCentralWebhook(webhookSecret, "msg_orch_outage", ts, body)
+	ev, refreshed, err := syncer.HandleWebhook(context.Background(), "msg_orch_outage", ts, sig, body, now)
+	if err == nil {
+		t.Fatal("expected error when webhook refresh keeps stale LKG revision during outage")
+	}
+	if refreshed {
+		t.Fatal("expected refreshed=false when webhook refresh keeps stale revision")
+	}
+	if ev == nil || ev.Revision != 2 {
+		t.Fatalf("expected verified event rev 2, got %+v", ev)
+	}
+
+	// LKG revision 1 remains available for ResolvePatch during outage.
+	lkg, err := syncer.ResolvePatch(context.Background())
+	if err != nil || lkg.Revision != 1 || lkg.HeartbeatIntervalMS != 5000 {
+		t.Fatalf("expected LKG rev 1 during outage, got patch=%+v err=%v", lkg, err)
+	}
+
+	// Once API recovers with revision 2, retry webhook succeeds.
+	failServer.Store(false)
+	revision.Store(2)
+	sig2 := signCentralWebhook(webhookSecret, "msg_orch_recover", ts, body)
+	_, refreshed, err = syncer.HandleWebhook(context.Background(), "msg_orch_recover", ts, sig2, body, now)
+	if err != nil || !refreshed {
+		t.Fatalf("expected webhook refresh to succeed after recovery, got refreshed=%v err=%v", refreshed, err)
 	}
 }

@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/control"
 )
 
 func TestLoadOfflineContractCentralConfigOverlayAndFailClosed(t *testing.T) {
@@ -68,4 +70,74 @@ func TestLoadOfflineContractCentralConfigOverlayAndFailClosed(t *testing.T) {
 			t.Fatalf("unexpected overlaid offline contract: %+v", policy)
 		}
 	})
+}
+
+func TestLoadOfflineContractRejectsNonPositiveCentralConfigValues(t *testing.T) {
+	dir := filepath.Join("..", "..", "configs", "bootstrap")
+
+	cases := []struct {
+		name   string
+		key    string
+		values map[string]any
+	}{
+		{
+			name: "zero heartbeat interval fails startup",
+			key:  "policy.heartbeat_interval_ms",
+			values: map[string]any{
+				"policy.heartbeat_interval_ms": 0,
+			},
+		},
+		{
+			name: "negative running lease ttl fails startup",
+			key:  "policy.running_lease_ttl_ms",
+			values: map[string]any{
+				"policy.running_lease_ttl_ms": -1000,
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("ETag", `"smart-load-orchestra:production:4"`)
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"app":         "smart-load-orchestra",
+					"displayName": "Smart Load Orchestra",
+					"environment": "production",
+					"revision":    4,
+					"updatedAt":   "2026-12-31T16:30:00Z",
+					"values":      tc.values,
+				})
+			}))
+			defer srv.Close()
+
+			t.Setenv("CHEF_CENTRAL_CONFIG_URL", srv.URL)
+			t.Setenv("CHEF_CENTRAL_CONFIG_APP", "smart-load-orchestra")
+			t.Setenv("CHEF_CENTRAL_CONFIG_ENVIRONMENT", "production")
+			t.Setenv("CHEF_CENTRAL_CONFIG_TOKEN", "chef-test-token")
+
+			_, err := loadOfflineContractWithContext(context.Background(), dir)
+			if err == nil {
+				t.Fatalf("expected error for invalid %s, got nil", tc.key)
+			}
+			if !strings.Contains(err.Error(), tc.key) {
+				t.Fatalf("expected error to mention %q, got %v", tc.key, err)
+			}
+		})
+	}
+}
+
+func TestApplyCentralConfigPatchRejectsNegativeValue(t *testing.T) {
+	t.Parallel()
+	policy := &offlineContract{HeartbeatIntervalMS: 5000}
+	err := applyCentralConfigPatch(policy, control.CentralConfigPolicyPatch{
+		HeartbeatIntervalMS: -10,
+	})
+	if err == nil {
+		t.Fatal("expected error for negative central-config patch value")
+	}
+	if policy.HeartbeatIntervalMS != 5000 {
+		t.Fatalf("policy should remain unchanged on error, got %d", policy.HeartbeatIntervalMS)
+	}
 }

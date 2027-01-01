@@ -203,26 +203,29 @@ func applyOfflineContractCentralConfig(ctx context.Context, policy *offlineContr
 	if err != nil {
 		return err
 	}
-	if patch.HeartbeatIntervalMS > 0 {
-		policy.HeartbeatIntervalMS = patch.HeartbeatIntervalMS
-	}
-	if patch.AcceptTTLMS > 0 {
-		policy.AcceptTTLMS = patch.AcceptTTLMS
-	}
-	if patch.RunningLeaseTTLMS > 0 {
-		policy.RunningLeaseTTLMS = patch.RunningLeaseTTLMS
-	}
-	if patch.ReaperIntervalMS > 0 {
-		policy.ReaperIntervalMS = patch.ReaperIntervalMS
-	}
-	if patch.FailoverBudgetMS > 0 {
-		policy.FailoverBudgetMS = patch.FailoverBudgetMS
-	}
-	if patch.SelfFenceMarginMS > 0 {
-		policy.SelfFenceMarginMS = patch.SelfFenceMarginMS
-	}
-	if patch.NodeJWTMaxTTLSec > 0 {
-		policy.NodeJWTMaxTTLSec = patch.NodeJWTMaxTTLSec
+	return applyCentralConfigPatch(policy, patch)
+}
+
+func applyCentralConfigPatch(policy *offlineContract, patch control.CentralConfigPolicyPatch) error {
+	for _, field := range []struct {
+		name  string
+		value int64
+		dst   *int64
+	}{
+		{"heartbeat_interval_ms", patch.HeartbeatIntervalMS, &policy.HeartbeatIntervalMS},
+		{"accept_ttl_ms", patch.AcceptTTLMS, &policy.AcceptTTLMS},
+		{"running_lease_ttl_ms", patch.RunningLeaseTTLMS, &policy.RunningLeaseTTLMS},
+		{"reaper_interval_ms", patch.ReaperIntervalMS, &policy.ReaperIntervalMS},
+		{"failover_budget_ms", patch.FailoverBudgetMS, &policy.FailoverBudgetMS},
+		{"self_fence_margin_ms", patch.SelfFenceMarginMS, &policy.SelfFenceMarginMS},
+		{"node_jwt_max_ttl_sec", patch.NodeJWTMaxTTLSec, &policy.NodeJWTMaxTTLSec},
+	} {
+		if field.value < 0 {
+			return fmt.Errorf("central config %s must be positive, got %d", field.name, field.value)
+		}
+		if field.value > 0 {
+			*field.dst = field.value
+		}
 	}
 	return nil
 }
