@@ -66,8 +66,8 @@ func TestVersionAndEndpointHelpers(t *testing.T) {
 	}
 }
 
-func TestHTTPAndTelemetryHelpers(t *testing.T) {
-	isolateEnv(t)
+func newTestHelperServer(t *testing.T) *httptest.Server {
+	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/ok":
@@ -89,7 +89,13 @@ func TestHTTPAndTelemetryHelpers(t *testing.T) {
 			_, _ = w.Write([]byte("missing"))
 		}
 	}))
-	defer srv.Close()
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestHTTPClientHelpers(t *testing.T) {
+	isolateEnv(t)
+	srv := newTestHelperServer(t)
 
 	ctx := context.Background()
 	var out bytes.Buffer
@@ -124,7 +130,28 @@ func TestHTTPAndTelemetryHelpers(t *testing.T) {
 		t.Fatal("ReadBody(errReader) succeeded; want error")
 	}
 
+	// Transport error + SanitizedTransportCause
+	cancelCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	_, err := APIDo(cancelCtx, http.MethodGet, srv.URL+"/ok", nil, nil, false)
+	if err == nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("APIDo canceled = %v; want context.Canceled", err)
+	}
+	if got := SanitizedTransportCause(context.DeadlineExceeded); !errors.Is(got, context.DeadlineExceeded) {
+		t.Fatalf("SanitizedTransportCause(DeadlineExceeded) = %v", got)
+	}
+	if got := SanitizedTransportCause(errors.New("other")); got != nil {
+		t.Fatalf("SanitizedTransportCause(other) = %v; want nil", got)
+	}
+}
+
+func TestTelemetryAndIDGetCmdHelpers(t *testing.T) {
+	isolateEnv(t)
+	srv := newTestHelperServer(t)
+	ctx := context.Background()
+
 	// Telemetry 404 annotation
+	var out bytes.Buffer
 	t.Setenv(EnvControlEndpoint, srv.URL)
 	tep, err := ResolveTelemetryEndpoint("")
 	if err != nil || !tep.ControlFallback || tep.BaseURL != srv.URL {
@@ -154,23 +181,9 @@ func TestHTTPAndTelemetryHelpers(t *testing.T) {
 	if err := TelemetryIDGetCmd("attempt", "/v1/telemetry/attempts/{id}")(ctx, []string{"-h"}, nil, &idOut, &idErr); err != nil {
 		t.Fatalf("TelemetryIDGetCmd -h: %v", err)
 	}
-
-	// Transport error + SanitizedTransportCause
-	cancelCtx, cancel := context.WithCancel(ctx)
-	cancel()
-	_, err = APIDo(cancelCtx, http.MethodGet, srv.URL+"/ok", nil, nil, false)
-	if err == nil || !errors.Is(err, context.Canceled) {
-		t.Fatalf("APIDo canceled = %v; want context.Canceled", err)
-	}
-	if got := SanitizedTransportCause(context.DeadlineExceeded); !errors.Is(got, context.DeadlineExceeded) {
-		t.Fatalf("SanitizedTransportCause(DeadlineExceeded) = %v", got)
-	}
-	if got := SanitizedTransportCause(errors.New("other")); got != nil {
-		t.Fatalf("SanitizedTransportCause(other) = %v; want nil", got)
-	}
 }
 
-func TestArgIOAndIdempotencyHelpers(t *testing.T) {
+func TestArgAndResourceHelpers(t *testing.T) {
 	takesVal := func(f string) bool { return f == "--endpoint" }
 	if !HasCommandHelpArg([]string{"--endpoint", "http://x", "--help"}, takesVal) {
 		t.Fatal("HasCommandHelpArg missed --help")
@@ -208,7 +221,9 @@ func TestArgIOAndIdempotencyHelpers(t *testing.T) {
 	if _, err := NormalizeIfMatch("bad"); err == nil {
 		t.Fatal("NormalizeIfMatch(bad) succeeded; want error")
 	}
+}
 
+func TestIOAndIdempotencyHelpers(t *testing.T) {
 	// ReadInput, WriteBody, WriteJSONLine
 	got, err := ReadInput("-", strings.NewReader("hello"))
 	if err != nil || string(got) != "hello" {
