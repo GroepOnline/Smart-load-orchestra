@@ -5,78 +5,37 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "d34d1db91a32b4e77da75d7e4e8298be6cd8f4de",
-  "base_tree_sha": "64c535ae48d92e0a043539572f667684ea7218c6",
-  "diff_digest_sha256": "2bf6b4d99c4443bc05e3a0ab091fef2c1fccec9b45947df82ef86d8e571a4377",
+  "base_sha": "bca73dd03912212e712791a0e1e5f4783f926b4a",
+  "base_tree_sha": "e48c597886df2ed4a2782f377a95fa627c7cf366",
+  "diff_digest_sha256": "083fb3f2a914dcae1ea065309d820db1f33baed10112e692b6bf1a81c0d6e558",
   "checks": [
-    "domain-proof",
-    "go-build",
-    "go-vet",
-    "gofmt",
-    "govulncheck",
-    "secret-hygiene",
-    "verify-unit-pbt-cov"
+    "verify-gate"
   ],
   "changed_files": [
     {
-      "path": "internal/auth/broker.go",
+      "path": "internal/ilb/backlog.go",
       "status": "M",
-      "sha256": "f1e13e6977cf214ef352e5197a2e886c088b8534cd4a24cf1439dbcbe89f52e6"
+      "sha256": "dd0aece06f3a8e5acb937f1c7d17771c2667b76e0bb65c7b16c80305eaf5d24e"
     },
     {
-      "path": "internal/auth/broker_test.go",
-      "status": "M",
-      "sha256": "178e87506956e79c414ff87f7bd24eb811fca67e6c61e29d7473dcb9d2e032a9"
-    },
-    {
-      "path": "internal/auth/broker_tokens.go",
-      "status": "M",
-      "sha256": "b250ee08148252a8ebe4f67ba5cd2e47a9c334ed40b6c7ff6d75968300268b8c"
-    },
-    {
-      "path": "internal/auth/handle_ledger.go",
+      "path": "internal/ilb/backlog_preemption_bench_test.go",
       "status": "A",
-      "sha256": "a8463f2e65f23d5b9ab0b3809152ea887c7c19fca695602e004067fbe7b25f38"
+      "sha256": "348154261ac4d9e60d22bed9400a71e7bcfb7a2c0e7f5e3c52e1840bd5dbca46"
     },
     {
-      "path": "internal/auth/handle_ledger_test.go",
-      "status": "A",
-      "sha256": "dc8346ffdc24207eccb120d4d51bfd74297e2eaebd4ee935a5b90533367eec12"
-    },
-    {
-      "path": "internal/auth/handle_store.go",
+      "path": "internal/ilb/backlog_preemption_test.go",
       "status": "M",
-      "sha256": "f3c060f2dc8607d8f00fe6b9aea8bc6bfadfe52c93d4aacc47bb826c7c1f31b6"
+      "sha256": "b4647f4b079a62aa757ae69e1fdefc6fd4f74a4330018626be9de1578a9f6c61"
     },
     {
-      "path": "internal/auth/runtime_secret_broker.go",
+      "path": "internal/ilb/filter_prep.go",
       "status": "M",
-      "sha256": "1907f688d4a8a5e00b9fac17f0167deb353207dd5816148a9d33bbcad9b82fdc"
+      "sha256": "ecef943411c6943256fe1bae7e733b4357afb7a389ef43ebaa8203cf2bc2021d"
     },
     {
-      "path": "internal/auth/runtime_secret_seal.go",
-      "status": "D",
-      "sha256": ""
-    },
-    {
-      "path": "internal/nodeapi/credentials.go",
+      "path": "internal/ilb/preemption.go",
       "status": "M",
-      "sha256": "bcbb971b649c35bac81affc750b0eea74af6093df9cd027fb57546075e9b601d"
-    },
-    {
-      "path": "internal/nodeapi/runtime_secrets.go",
-      "status": "M",
-      "sha256": "d76a393b32607bfbca809cb307764d4fc783841bda05a4157b5a371d8652a0dc"
-    },
-    {
-      "path": "internal/nodeapi/secret_issuance.go",
-      "status": "A",
-      "sha256": "8609dfe9ade75306abfc816079c9969e9755e08c02d2e6f1087e918479da0f5a"
-    },
-    {
-      "path": "internal/nodeapi/secret_issuance_test.go",
-      "status": "A",
-      "sha256": "9b63c35b8a13220f426d748903b0621033c8097e33676925cdfe80e5a8303f70"
+      "sha256": "e662d230de90b6f1ea6b918e16bb38df87ad554c958c847e841d6fb7314f1a7f"
     }
   ],
   "proof_artifacts": [
