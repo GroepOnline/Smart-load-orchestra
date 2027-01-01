@@ -288,6 +288,32 @@ func TestControlCmdSuccessBodyRedactsTokensAndJSONHeaders(t *testing.T) {
 	}
 }
 
+func TestRedactSensitiveTokensWithCommasQuotesAndBraces(t *testing.T) {
+	t.Parallel()
+
+	jsonBody := `{"x-api-key":"k1,k2,\"q\",{b}","cookie":"session=abc123,def456","detail":"preserve-me"}`
+	redactedJSON := redactSensitiveTokens(jsonBody)
+	for _, leaked := range []string{"k1", "k2", "abc123", "def456"} {
+		if strings.Contains(redactedJSON, leaked) {
+			t.Errorf("JSON redaction leaked %q: %s", leaked, redactedJSON)
+		}
+	}
+	if !strings.Contains(redactedJSON, `"detail":"preserve-me"`) {
+		t.Errorf("JSON redaction clobbered adjacent field: %s", redactedJSON)
+	}
+
+	plainHeaders := "Cookie: session=abc123,def456; path=/\nX-Api-Key: part1,part2\nSafe: keep"
+	redactedPlain := redactSensitiveTokens(plainHeaders)
+	for _, leaked := range []string{"abc123", "def456", "part1", "part2"} {
+		if strings.Contains(redactedPlain, leaked) {
+			t.Errorf("plain header redaction leaked %q: %s", leaked, redactedPlain)
+		}
+	}
+	if !strings.Contains(redactedPlain, "Safe: keep") {
+		t.Errorf("plain header redaction clobbered next line: %s", redactedPlain)
+	}
+}
+
 func TestControlCmdResponseErrorTruncatesAtValidUTF8Boundary(t *testing.T) {
 	// 511 ASCII bytes + a 4-byte emoji straddling the 512-byte cutoff.
 	payload := strings.Repeat("a", 511) + "😀" + strings.Repeat("b", 20)

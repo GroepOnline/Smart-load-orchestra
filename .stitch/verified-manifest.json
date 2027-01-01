@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "bca73dd03912212e712791a0e1e5f4783f926b4a",
-  "base_tree_sha": "e48c597886df2ed4a2782f377a95fa627c7cf366",
-  "diff_digest_sha256": "4745a2df93eebc5f1c629a6aa30a2f68bc444a63beab413a321d91cf2828dbea",
+  "base_sha": "23d332def605bcbe60acaac377145aa240628c70",
+  "base_tree_sha": "105dbed7ee82018298f48e1144632c560b88f753",
+  "diff_digest_sha256": "6549c8dc690eefb4ab223d3b6157f8da2fcb54a4035d91e1401b9d38227f4962",
   "checks": [
     "verify-gate"
   ],
@@ -55,12 +55,12 @@
     {
       "path": "internal/cli/controlcmd/client.go",
       "status": "A",
-      "sha256": "80caca8850359e568382769fd6c393611d87286a4e3d52c10c1ffdd4d01b73af"
+      "sha256": "df5fe7dc8457ee4fa7ce5f6b57e00e0f5ee2a54729b0a83b585af690f7fa7d35"
     },
     {
       "path": "internal/cli/controlcmd/controlcmd_errors_test.go",
       "status": "A",
-      "sha256": "d85973458443aab36e22a3dc05c3ad6baf8433bb268c8908f2543491d130f6be"
+      "sha256": "aef7b5be8bfb3cc6a10f47c1bde53c3939ad7ae828bf9ee578674ac3f88ea0b1"
     },
     {
       "path": "internal/cli/controlcmd/controlcmd_test.go",

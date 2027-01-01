@@ -188,8 +188,10 @@ func withCommittedWriteKeyHint(err error, key string, generated, dryRun bool) er
 }
 
 var (
-	bearerTokenPattern     = regexp.MustCompile(`(?i)\b(bearer|dpop)\s+[A-Za-z0-9._~+/=-]+`)
-	sensitiveHeaderPattern = regexp.MustCompile(`(?i)(\b(?:authorization|proxy-authorization|x-api-key|cookie|set-cookie)\s*["']?\s*[:=]\s*["']?)([^\r\n"',}\]]+)`)
+	bearerTokenPattern                 = regexp.MustCompile(`(?i)\b(bearer|dpop)\s+[A-Za-z0-9._~+/=-]+`)
+	sensitiveJSONHeaderPattern         = regexp.MustCompile(`(?i)("(?:authorization|proxy-authorization|x-api-key|cookie|set-cookie)"\s*[:=]\s*")((?:\\.|[^"\r\n])*)(")`)
+	sensitiveSingleQuotedHeaderPattern = regexp.MustCompile(`(?i)('(?:authorization|proxy-authorization|x-api-key|cookie|set-cookie)'\s*[:=]\s*')((?:\\.|[^'\r\n])*)(')`)
+	sensitiveHeaderPattern             = regexp.MustCompile(`(?i)(\b(?:authorization|proxy-authorization|x-api-key|cookie|set-cookie)\s*[:=]\s*)([^\r\n]+)`)
 )
 
 func (r *Runner) redactCredential(value string) string {
@@ -207,6 +209,8 @@ func (r *Runner) redactCredential(value string) string {
 
 func redactSensitiveTokens(value string) string {
 	out := bearerTokenPattern.ReplaceAllString(value, "$1 [REDACTED]")
+	out = sensitiveJSONHeaderPattern.ReplaceAllString(out, "${1}[REDACTED]${3}")
+	out = sensitiveSingleQuotedHeaderPattern.ReplaceAllString(out, "${1}[REDACTED]${3}")
 	out = sensitiveHeaderPattern.ReplaceAllString(out, "${1}[REDACTED]")
 	return out
 }
