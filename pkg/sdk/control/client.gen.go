@@ -3186,11 +3186,31 @@ type ExecutionProfile struct {
 		MaxDelayMs              *int                                                  `json:"max_delay_ms,omitempty"`
 		RetryableOutcomeClasses *[]ExecutionProfileRetryPolicyRetryableOutcomeClasses `json:"retryable_outcome_classes,omitempty"`
 	} `json:"retry_policy,omitempty"`
-	Revision         int                           `json:"revision"`
-	SchemaVersion    ExecutionProfileSchemaVersion `json:"schema_version"`
-	SpecsByIsolation map[string]map[string]any     `json:"specs_by_isolation"`
-	TimeoutSec       int                           `json:"timeout_sec"`
-	UpdatedAt        time.Time                     `json:"updated_at"`
+	Revision      int                           `json:"revision"`
+	SchemaVersion ExecutionProfileSchemaVersion `json:"schema_version"`
+
+	// ServiceTemplates Optional map of operator-approved, digest-pinned sidecar service templates selectable by jobs targeting this execution profile.
+	ServiceTemplates *map[string]struct {
+		Cmd       *[]string          `json:"cmd,omitempty"`
+		Env       *map[string]string `json:"env,omitempty"`
+		Image     string             `json:"image"`
+		PidsLimit *int               `json:"pids_limit,omitempty"`
+		Ports     []int              `json:"ports"`
+		Readiness *struct {
+			InitialDelayMs *int `json:"initial_delay_ms,omitempty"`
+			IntervalMs     *int `json:"interval_ms,omitempty"`
+			Port           int  `json:"port"`
+			TimeoutMs      *int `json:"timeout_ms,omitempty"`
+		} `json:"readiness,omitempty"`
+		Resources struct {
+			CpuMillis   int  `json:"cpu_millis"`
+			DiskBytes   *int `json:"disk_bytes,omitempty"`
+			MemoryBytes int  `json:"memory_bytes"`
+		} `json:"resources"`
+	} `json:"service_templates,omitempty"`
+	SpecsByIsolation map[string]map[string]any `json:"specs_by_isolation"`
+	TimeoutSec       int                       `json:"timeout_sec"`
+	UpdatedAt        time.Time                 `json:"updated_at"`
 }
 
 // ExecutionProfileRetryPolicyRetryableOutcomeClasses defines model for ExecutionProfile.RetryPolicy.RetryableOutcomeClasses.
@@ -3497,9 +3517,12 @@ type Job struct {
 	} `json:"retry_policy,omitempty"`
 	Revision      int              `json:"revision"`
 	SchemaVersion JobSchemaVersion `json:"schema_version"`
-	SourceId      *string          `json:"source_id,omitempty"`
-	State         JobState         `json:"state"`
-	TenantId      string           `json:"tenant_id"`
+
+	// ServiceRefs Optional list of approved service template names from the bound execution profile to attach as loopback sidecars.
+	ServiceRefs *[]string `json:"service_refs,omitempty"`
+	SourceId    *string   `json:"source_id,omitempty"`
+	State       JobState  `json:"state"`
+	TenantId    string    `json:"tenant_id"`
 
 	// TriggerContext Optional immutable trigger provenance metadata recorded when this job was admitted by an EventTrigger or Schedule.
 	TriggerContext *struct {
@@ -3709,7 +3732,10 @@ type JobAdmission struct {
 		MaxDelayMs              *int                                              `json:"max_delay_ms,omitempty"`
 		RetryableOutcomeClasses *[]JobAdmissionRetryPolicyRetryableOutcomeClasses `json:"retryable_outcome_classes,omitempty"`
 	} `json:"retry_policy,omitempty"`
-	SourceId *string `json:"source_id,omitempty"`
+
+	// ServiceRefs Optional list of approved service template names from the bound execution profile to attach as loopback sidecars.
+	ServiceRefs *[]string `json:"service_refs,omitempty"`
+	SourceId    *string   `json:"source_id,omitempty"`
 
 	// State Optional redundant initial lifecycle input. Create accepts only queued or omission; all lifecycle transitions remain control-plane owned.
 	State     *JobAdmissionState `json:"state,omitempty"`
@@ -11709,118 +11735,4 @@ func NewPutCacheStoreRequest(server string, id string, params *PutCacheStorePara
 	}
 	bodyReader = bytes.NewReader(buf)
 	return NewPutCacheStoreRequestWithBody(server, id, params, "application/json", bodyReader)
-}
-
-// NewPutCacheStoreRequestWithBody constructs an http.Request for the PutCacheStore method, with any body, and a specified content type
-func NewPutCacheStoreRequestWithBody(server string, id string, params *PutCacheStoreParams, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/cache-stores/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.DryRun != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "dry_run", *params.DryRun, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("If-Match", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewExportConfigRequest constructs an http.Request for the ExportConfig method
-func NewExportConfigRequest(server string) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/config/export"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewImportConfigRequest calls the generic ImportConfig builder with application/json body
-func NewImportConfigRequest(server string, params *ImportConfigParams, body ImportConfigJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewImportConfigRequestWithBody(server, params, "application/json", bodyReader)
 }

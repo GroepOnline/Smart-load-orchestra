@@ -191,6 +191,7 @@ func (j *Job) validateApprovalGateRunnerless() error {
 		{j.PoolID != "", "pool_id", msg}, {j.ProfileID != "", "profile_id", msg},
 		{j.HandoffMode != "", "handoff_mode", msg}, {j.EstimatedUnits != 0, "estimated_units", "must be 0 or omitted for approval_gate jobs"},
 		{j.BudgetID != nil, "budget_id", msg}, {j.ResourcesOverride != nil, "resources_override", msg},
+		{len(j.ServiceRefs) > 0, "service_refs", msg},
 		{j.LatestAttemptID != nil, "latest_attempt_id", msg}, {j.Impact != nil, "impact", msg},
 	} {
 		if c.bad {
