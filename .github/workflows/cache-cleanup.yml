@@ -26,9 +26,25 @@ jobs:
     runs-on: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["ubuntu-24.04"]' || '["self-hosted","Linux","ARM64","slo-arm64","lanes-arm64"]') }}
     timeout-minutes: 10
     permissions:
+      # Required to sparse-checkout tools/ensure-gh.sh on self-hosted runners.
+      contents: read
       # Required to list and delete Actions caches for the closed pull request.
       actions: write
     steps:
+      - name: Checkout tools/ensure-gh.sh
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: http.version
+          GIT_CONFIG_VALUE_0: HTTP/1.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: |
+            tools/ensure-gh.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Ensure GitHub CLI
+        run: bash tools/ensure-gh.sh
       - name: Delete caches for closed PR
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -60,9 +76,24 @@ jobs:
     runs-on: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["ubuntu-24.04"]' || '["self-hosted","Linux","ARM64","slo-arm64","lanes-arm64"]') }}
     timeout-minutes: 10
     permissions:
+      # Required to sparse-checkout tools/ensure-gh.sh on self-hosted runners.
+      contents: read
       # Required to list and delete stale or over-ceiling Actions caches.
       actions: write
     steps:
+      - name: Checkout tools/ensure-gh.sh
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: http.version
+          GIT_CONFIG_VALUE_0: HTTP/1.1
+        with:
+          sparse-checkout: |
+            tools/ensure-gh.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Ensure GitHub CLI
+        run: bash tools/ensure-gh.sh
       - name: Prune stale PR caches and enforce cache ceiling
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
