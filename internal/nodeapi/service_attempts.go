@@ -120,19 +120,8 @@ func applyAttemptOptionalEvidence(fields map[string]string, attemptID string, ou
 	if err := applyAttemptCancellationMarker(fields, attemptID, out); err != nil {
 		return err
 	}
-	if fields["drain_reaped"] == "1" {
-		out.drainReaped = true
-	}
 	if value, ok := fields["budget_id"]; ok {
 		out.budgetID = &value
-	}
-	if v := fields["measured_usage"]; v != "" {
-		n := parseInt(v)
-		out.MeasuredUsage = &n
-	}
-	if v := fields["measured_duration_ms"]; v != "" {
-		n := parseInt(v)
-		out.MeasuredDurationMS = &n
 	}
 	if v := fields["log_complete"]; v != "" {
 		if v != "true" && v != "false" {

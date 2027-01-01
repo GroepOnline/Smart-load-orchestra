@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "2f963153676d77f204626511a15f90d854d73249",
   "base_tree_sha": "f95aa473f69718f806f2da9d08064e9279b994ce",
-  "diff_digest_sha256": "d8b306c3eade86ca6e9b31bef61d20d7b054807137671e2011173464df6a1073",
+  "diff_digest_sha256": "aba38f5440bde1863728a4b4b9c5249751d5e5fb1119578373c0a60bdedf3dca",
   "checks": [
     "verify-gate"
   ],
@@ -183,6 +183,11 @@
       "sha256": "5a8072fc01a6bc6a61d6e291a58dbe361303e1fdd95918cee510a235790724e0"
     },
     {
+      "path": "internal/nodeapi/offers.go",
+      "status": "M",
+      "sha256": "6c255c7ef0817ffc6c7dec529b6d4eb0b9f8e6487af79845dfa83a773045e1ef"
+    },
+    {
       "path": "internal/nodeapi/reconciliation.go",
       "status": "M",
       "sha256": "57723b75b01a00b7a0b22536af1bafa630aab5aff56ca5532f3c95fab7a61a9c"
@@ -200,7 +205,7 @@
     {
       "path": "internal/nodeapi/service_attempts.go",
       "status": "M",
-      "sha256": "aac01387e9da216025ff350e21a359031df3af8c54252f025982af470b1c7a7b"
+      "sha256": "0b56c371233de51bbe38ac69aec183f5d3ea618816bbfcdcb27767e19aad0cbe"
     },
     {
       "path": "internal/redisstore/cachetelemetry/cachetelemetry.go",
