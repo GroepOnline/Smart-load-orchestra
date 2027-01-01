@@ -207,11 +207,13 @@ func TestSinglePlaneServeStartsCleanlyWithSnapshotPushEnabled(t *testing.T) {
 					contract:     validTestContract(),
 					snapshotPush: pushCfg,
 					handlers: planeHandlers{
-						snapshotEntityStore: &stubSnapshotEntityReader{},
-						controlMaxPageLimit: 100,
-						workerLeaseConfig: workerLeaseConfig{
-							workerLeaseStore:  newMemLeaseStore(),
-							workerLeaseWindow: time.Second,
+						snapshotPlaneHandlers: snapshotPlaneHandlers{
+							snapshotEntityStore: &stubSnapshotEntityReader{},
+						},
+						controlMaintenanceHandlers: controlMaintenanceHandlers{
+							controlMaxPageLimit: 100,
+							workerLeaseStore:    newMemLeaseStore(),
+							workerLeaseWindow:   time.Second,
 						},
 					},
 				})
@@ -316,10 +318,12 @@ func TestSnapshotPushFailoverEmitsStrictlyIncreasingSequenceWithLaggingClock(t *
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	workersA := newBackgroundWorkerGroup(context.Background())
 	startSnapshotPushMaintenance(workersA, logger, planeHandlers{
-		snapshotEmitter:      emitterA,
-		snapshotCollector:    collect,
-		snapshotPushInterval: 5 * time.Millisecond,
-		workerLeaseConfig: workerLeaseConfig{
+		snapshotPlaneHandlers: snapshotPlaneHandlers{
+			snapshotEmitter:      emitterA,
+			snapshotCollector:    collect,
+			snapshotPushInterval: 5 * time.Millisecond,
+		},
+		controlMaintenanceHandlers: controlMaintenanceHandlers{
 			workerLeaseStore:  store,
 			workerLeaseWindow: 500 * time.Millisecond,
 		},
@@ -337,10 +341,12 @@ func TestSnapshotPushFailoverEmitsStrictlyIncreasingSequenceWithLaggingClock(t *
 
 	workersB := newBackgroundWorkerGroup(context.Background())
 	startSnapshotPushMaintenance(workersB, logger, planeHandlers{
-		snapshotEmitter:      emitterB,
-		snapshotCollector:    collect,
-		snapshotPushInterval: 5 * time.Millisecond,
-		workerLeaseConfig: workerLeaseConfig{
+		snapshotPlaneHandlers: snapshotPlaneHandlers{
+			snapshotEmitter:      emitterB,
+			snapshotCollector:    collect,
+			snapshotPushInterval: 5 * time.Millisecond,
+		},
+		controlMaintenanceHandlers: controlMaintenanceHandlers{
 			workerLeaseStore:  store,
 			workerLeaseWindow: 500 * time.Millisecond,
 		},

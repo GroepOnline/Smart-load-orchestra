@@ -23,9 +23,8 @@ import (
 )
 
 type scheduleWorkerConfig struct {
-	tickInterval time.Duration
-	tickBatch    int
-	leaseWindow  time.Duration
+	tickInterval, leaseWindow time.Duration
+	tickBatch                 int
 }
 
 type nodeReaperConfig struct {
@@ -33,58 +32,57 @@ type nodeReaperConfig struct {
 	nodeReaperBatchSize int
 }
 
-type controlMaintenanceConfig struct {
-	controlMaintenanceInterval  time.Duration
-	controlMaintenanceBatchSize int
-}
-
 type telemetryPlaneHandlers struct {
-	telemetry             http.Handler
-	telemetryScoped       http.Handler
-	telemetryMCPForwarder mcpadapter.RequestFunc
-	telemetryService      *telemetryapi.Service
+	telemetry, telemetryScoped http.Handler
+	telemetryMCPForwarder      mcpadapter.RequestFunc
+	telemetryService           *telemetryapi.Service
 }
 
-type workerLeaseConfig struct {
-	workerLeaseStore   workerlease.LeaseStore
-	workerLeaseWindow  time.Duration
-	workerLeaseMetrics *workerlease.Metrics
-}
-
-type planeHandlers struct {
-	control         http.Handler
-	controlScoped   http.Handler
-	controlMCPAuth  auth.Authenticator
-	controlMCPCORS  mcpadapter.CORSConfig
-	controlScopes   authz.ScopePolicy
-	controlAudience string
-	mcp             http.Handler
-	node            http.Handler
-	telemetryPlaneHandlers
-	protectedResource *mcpadapter.ProtectedResourceMetadataHandler
-	lifecycleWebhook  http.Handler
+type authPlaneHandlers struct {
 	denylist          *auth.RevocationDenylist
 	revocationSyncer  *auth.RevocationSyncer
 	revocationMetrics *auth.RevocationMetrics
 	dpopMetrics       *auth.DPoPReplayMetrics
-	retentionMetrics  *observability.RetentionMetrics
-	retentionSweeper  *retention.Sweeper
-	workerLeaseConfig
-	controlService        *controlsvc.Service
-	eventTriggerConsumer  *controlsvc.EventTriggerStreamConsumer
-	controlBootstrapCheck observability.CheckFunc
-	controlMigration      *legacyWorkflowConcurrencyMigration
-	controlMaintenanceConfig
-	schedule            scheduleWorkerConfig
-	controlMaxPageLimit int
-	nodeService         *nodeapi.Service
-	nodeReaperConfig
+}
+
+type controlMaintenanceHandlers struct {
+	workerLeaseStore            workerlease.LeaseStore
+	workerLeaseWindow           time.Duration
+	workerLeaseMetrics          *workerlease.Metrics
+	controlMigration            *legacyWorkflowConcurrencyMigration
+	controlMaintenanceInterval  time.Duration
+	controlMaintenanceBatchSize int
+	controlMaxPageLimit         int
+}
+
+type snapshotPlaneHandlers struct {
 	snapshotEntityStore  snapshot.EntityReader
 	snapshotSeqAllocator webhook.SequenceAllocator
 	snapshotEmitter      *webhook.SnapshotEmitter
 	snapshotCollector    func(context.Context) (any, error)
 	snapshotPushInterval time.Duration
-	closers              []io.Closer
+}
+
+type planeHandlers struct {
+	control, controlScoped, mcp, node, lifecycleWebhook http.Handler
+	controlMCPAuth                                      auth.Authenticator
+	controlMCPCORS                                      mcpadapter.CORSConfig
+	controlScopes                                       authz.ScopePolicy
+	controlAudience                                     string
+	telemetryPlaneHandlers
+	protectedResource *mcpadapter.ProtectedResourceMetadataHandler
+	authPlaneHandlers
+	retentionMetrics      *observability.RetentionMetrics
+	retentionSweeper      *retention.Sweeper
+	controlService        *controlsvc.Service
+	eventTriggerConsumer  *controlsvc.EventTriggerStreamConsumer
+	controlBootstrapCheck observability.CheckFunc
+	controlMaintenanceHandlers
+	schedule    scheduleWorkerConfig
+	nodeService *nodeapi.Service
+	nodeReaperConfig
+	snapshotPlaneHandlers
+	closers []io.Closer
 }
 
 func (h planeHandlers) Close() {

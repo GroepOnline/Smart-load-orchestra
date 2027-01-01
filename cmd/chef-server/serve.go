@@ -111,7 +111,11 @@ func serve(ctx context.Context, ln net.Listener, cfg serverConfig) error {
 		IdleTimeout:       cfg.timeouts.idle,
 	}
 
-	logger.LogAttrs(ctx, slog.LevelInfo, "chef-server listening", listeningAttrs(ln, cfg, exporter != nil, tracker != nil)...)
+	logger.LogAttrs(ctx, slog.LevelInfo, "chef-server listening", appendSinkAttrs(listeningAttrs(ln, cfg, exporter != nil, tracker != nil), obsRuntime)...)
+	obsRuntime.PostHog.Capture(observability.EventOrchestraStarted, map[string]any{
+		"planes":  strings.Join(cfg.planes, ","),
+		"version": version,
+	})
 
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ln) }()
@@ -195,6 +199,14 @@ func newServeHealth(cfg serverConfig) (*observability.Health, error) {
 		})
 	}
 	return observability.NewHealth(cfg.planes, checks)
+}
+
+func appendSinkAttrs(attrs []slog.Attr, rt *observability.Runtime) []slog.Attr {
+	return append(attrs,
+		slog.Bool("otlp_logs", rt != nil && rt.OTLPLogs != nil),
+		slog.Bool("datadog_logs", rt != nil && rt.DatadogLogs != nil),
+		slog.Bool("posthog", rt != nil && rt.PostHog != nil),
+	)
 }
 
 func listeningAttrs(ln net.Listener, cfg serverConfig, otlp bool, sentry bool) []slog.Attr {

@@ -235,36 +235,8 @@ func resolveWorkerLeaseWindow(_ time.Duration, configured time.Duration) time.Du
 	return time.Duration(defaultScheduleLeaseWindowMS) * time.Millisecond
 }
 
-func runLeasedPeriodicWorker(
-	workers *backgroundWorkerGroup,
-	name string,
-	leaseKey string,
-	interval time.Duration,
-	leaseWindow time.Duration,
-	leaseStore workerlease.LeaseStore,
-	logger *slog.Logger,
-	pass func(context.Context),
-	metrics ...*workerlease.Metrics,
-) {
-	if workers == nil || pass == nil || interval < time.Millisecond {
-		return
-	}
-	if leaseStore == nil {
-		workers.Go(name, func(ctx context.Context) { runPeriodicWorker(ctx, interval, pass) })
-		return
-	}
-	coord, err := workerlease.New(leaseStore, workerlease.Config{
-		Key: leaseKey, HolderID: workerlease.NewHolderID("chef-server"),
-		LeaseWindow: resolveWorkerLeaseWindow(interval, leaseWindow), Clock: systemClock{}, Logger: logger,
-		Metrics: workerlease.FirstMetrics(metrics...),
-	})
-	if err != nil {
-		if logger != nil {
-			logger.Error("worker lease initialization failed", "worker", name, "lease_key", leaseKey, "error", err)
-		}
-		return
-	}
-	workers.Go(name, func(ctx context.Context) { coord.RunEventLoop(ctx, interval, nil, pass) })
+func runLeasedPeriodicWorker(workers *backgroundWorkerGroup, name, leaseKey string, interval, leaseWindow time.Duration, leaseStore workerlease.LeaseStore, logger *slog.Logger, pass func(context.Context), metrics ...*workerlease.Metrics) {
+	runLeasedEventWorker(workers, name, leaseKey, interval, nil, leaseWindow, leaseStore, logger, pass, metrics...)
 }
 
 func runPeriodicWorker(ctx context.Context, interval time.Duration, pass func(context.Context)) {
@@ -321,6 +293,13 @@ func startMutationJournalMaintenance(workers *backgroundWorkerGroup, logger *slo
 		if workerlease.CheckGuard(ctx, validateFence) {
 			if _, err := svc.ReconcileJobDependencies(ctx, batch); err != nil {
 				logger.Warn("job dependency reconciliation pass failed", "error", err)
+			}
+		} else {
+			return
+		}
+		if workerlease.CheckGuard(ctx, validateFence) {
+			if _, err := svc.SweepDueRetries(ctx, batch); err != nil {
+				logger.Warn("job retry sweep pass failed", "error", err)
 			}
 		}
 	}
@@ -391,7 +370,13 @@ func runLeasedEventWorker(workers *backgroundWorkerGroup, name, leaseKey string,
 		return
 	}
 	if leaseStore == nil {
-		workers.Go(name, func(ctx context.Context) { workerlease.RunEventLoop(ctx, fallbackInterval, wakeCh, pass) })
+		workers.Go(name, func(ctx context.Context) {
+			if wakeCh == nil {
+				runPeriodicWorker(ctx, fallbackInterval, pass)
+				return
+			}
+			workerlease.RunEventLoop(ctx, fallbackInterval, wakeCh, pass)
+		})
 		return
 	}
 	coord, err := workerlease.New(leaseStore, workerlease.Config{

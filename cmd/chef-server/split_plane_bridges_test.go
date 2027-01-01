@@ -115,8 +115,8 @@ func TestSplitPlaneRetentionGatedToControlPlaneOnly(t *testing.T) {
 	leaseSpy := &retentionLeaseSpyStore{attempts: &retentionLeaseAttempts}
 	reaper := &fakeRetentionReaper{}
 	nonControl := planeHandlers{
-		node:              http.NewServeMux(),
-		workerLeaseConfig: workerLeaseConfig{workerLeaseStore: leaseSpy},
+		node:                       http.NewServeMux(),
+		controlMaintenanceHandlers: controlMaintenanceHandlers{workerLeaseStore: leaseSpy},
 		retentionSweeper: retention.NewSweeper(
 			reaper,
 			nil,

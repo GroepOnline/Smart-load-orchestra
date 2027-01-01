@@ -78,7 +78,8 @@ func (r redisReadModel) AttemptArtifact(ctx context.Context, poolID, attemptID, 
 	return raw, true, nil
 }
 
-func (s *Service) artifactReader() (ArtifactReader, error) {
+func (r *replayArtifactService) artifactReader() (ArtifactReader, error) {
+	s := r.svc
 	if s.deps.Artifacts != nil {
 		return s.deps.Artifacts, nil
 	}
@@ -88,7 +89,8 @@ func (s *Service) artifactReader() (ArtifactReader, error) {
 	return nil, ErrNotImplemented
 }
 
-func (s *Service) loadJob(ctx context.Context, jobID string) (domain.Job, error) {
+func (r *replayArtifactService) loadJob(ctx context.Context, jobID string) (domain.Job, error) {
+	s := r.svc
 	raw, _, err := s.deps.Entities.Load(ctx, domain.KindJob, jobID)
 	if err != nil {
 		if errors.Is(err, redisstore.ErrNotFound) {
@@ -103,7 +105,8 @@ func (s *Service) loadJob(ctx context.Context, jobID string) (domain.Job, error)
 	return job, nil
 }
 
-func (s *Service) loadJobPool(ctx context.Context, jobID string) (domain.Job, string, error) {
+func (r *replayArtifactService) loadJobPool(ctx context.Context, jobID string) (domain.Job, string, error) {
+	s := r.svc
 	job, err := s.loadJob(ctx, jobID)
 	if err != nil {
 		return domain.Job{}, "", err
@@ -171,7 +174,8 @@ func paginateAttemptArtifacts(fields map[string]string, cursor *string, limit in
 
 // ListAttemptArtifacts returns a deterministic, cursor-paginated list of
 // artifacts indexed for a running or completed attempt.
-func (s *Service) ListAttemptArtifacts(ctx context.Context, attemptID string, cursor *string) (Page[telemetryhttp.AttemptArtifact], error) {
+func (r *replayArtifactService) ListAttemptArtifacts(ctx context.Context, attemptID string, cursor *string) (Page[telemetryhttp.AttemptArtifact], error) {
+	s := r.svc
 	reader, err := s.artifactReader()
 	if err != nil {
 		return Page[telemetryhttp.AttemptArtifact]{}, err
@@ -194,7 +198,8 @@ func (s *Service) ListAttemptArtifacts(ctx context.Context, attemptID string, cu
 // DownloadAttemptArtifact verifies that artifactPath is indexed for attemptID,
 // derives TenantID and TrustTier from the parent domain.Job, and returns a
 // short-lived read-only s3:GetObject presigned URL.
-func (s *Service) DownloadAttemptArtifact(ctx context.Context, attemptID, artifactPath string) (telemetryhttp.ArtifactDownload, error) {
+func (r *replayArtifactService) DownloadAttemptArtifact(ctx context.Context, attemptID, artifactPath string) (telemetryhttp.ArtifactDownload, error) {
+	s := r.svc
 	if s.deps.ArtifactPresigner == nil {
 		return telemetryhttp.ArtifactDownload{}, ErrNotImplemented
 	}
