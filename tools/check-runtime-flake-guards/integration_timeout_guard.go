@@ -277,7 +277,15 @@ func isScaledTimeoutExpr(expr ast.Expr, ctx integrationFileContext) bool {
 		return ctx.isHarnessScaledTimeoutCall(node)
 	case *ast.BinaryExpr:
 		switch node.Op {
-		case token.ADD, token.SUB, token.MUL, token.QUO:
+		case token.ADD, token.SUB, token.QUO:
+			return isScaledTimeoutExpr(node.X, ctx) || isScaledTimeoutExpr(node.Y, ctx)
+		case token.MUL:
+			if dur, ok := evalDurationExpr(node.X); ok && dur == 0 {
+				return false
+			}
+			if dur, ok := evalDurationExpr(node.Y); ok && dur == 0 {
+				return false
+			}
 			return isScaledTimeoutExpr(node.X, ctx) || isScaledTimeoutExpr(node.Y, ctx)
 		default:
 			return false

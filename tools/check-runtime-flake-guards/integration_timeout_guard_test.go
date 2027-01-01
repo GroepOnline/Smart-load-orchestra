@@ -192,3 +192,35 @@ func arithmeticHelper() {
 		t.Fatalf("expected arithmetic wrapping harness.ScaledTimeout to pass, got %v:\n%s", err, out.String())
 	}
 }
+
+func TestIntegrationTimeoutGuardRejectsZeroMultipliedScaledTimeout(t *testing.T) {
+	root := t.TempDir()
+	writeTempTestFile(t, root, "tools/check-runtime-flake-guards/baseline.json", `{"files":{}}`)
+	writeTempTestFile(t, root, "tests/integration/node/zero_mul_test.go", `package node
+
+import (
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/tests/integration/harness"
+)
+
+func zeroMulHelper() {
+	<-time.After(0*harness.ScaledTimeout(10*time.Second) + 10*time.Second)
+	_ = time.Now().Add(harness.ScaledTimeout(15*time.Second)*0 + 15*time.Second)
+	<-time.After((0*time.Second)*harness.ScaledTimeout(5*time.Second) + 5*time.Second)
+}
+`)
+
+	var out bytes.Buffer
+	err := run([]string{"--root", root}, &out)
+	if err == nil {
+		t.Fatalf("expected failure for zero-multiplied ScaledTimeout expressions, got nil")
+	}
+	got := out.String()
+	if count := strings.Count(got, "unscaled time.After wait deadline"); count != 2 {
+		t.Fatalf("expected 2 time.After violations, got %d:\n%s", count, got)
+	}
+	if count := strings.Count(got, "unscaled time.Now().Add wait deadline"); count != 1 {
+		t.Fatalf("expected 1 time.Now().Add violation, got %d:\n%s", count, got)
+	}
+}
