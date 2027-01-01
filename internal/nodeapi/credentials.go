@@ -169,6 +169,10 @@ func (s *credentialService) remainingLeaseTTL(att Attempt) time.Duration {
 }
 
 func (s *credentialService) commitCredentialIdemReceipt(ctx context.Context, m attemptMutation, receipt credentialIdemReceipt, leaseTTL time.Duration) error {
+	if receipt.ExpiresAt.IsZero() {
+		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
+		return errors.New("nodeapi: issued credential missing expires_at")
+	}
 	receiptBody, err := json.Marshal(receipt)
 	if err != nil {
 		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
