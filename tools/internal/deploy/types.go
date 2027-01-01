@@ -44,6 +44,9 @@ const (
 	EnvStaging = "staging"
 	// EnvProduction identifies the production deployment environment.
 	EnvProduction = "production"
+
+	// DefaultCanaryPolicy is the default checked-in canary selector policy filename under configs/canary/.
+	DefaultCanaryPolicy = "chefgroep-status.json"
 )
 
 // AllServices lists all four Smart Load Orchestra OCI service components in canonical order.

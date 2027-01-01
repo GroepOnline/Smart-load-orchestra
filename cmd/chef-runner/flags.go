@@ -6,9 +6,8 @@ import (
 )
 
 type oauthFlags struct {
-	tokenURL, clientID, clientSecretFile, privateKeyFile *string
-	privateKeyID, dpopKeyFile, authMethod, resource      *string
-	scope                                                *string
+	tokenURL, clientID, clientSecretFile, privateKeyFile, privateKeyID *string
+	dpopKeyFile, authMethod, resource, scope                           *string
 }
 
 func registerOAuthFlags(fs *flag.FlagSet) oauthFlags {
@@ -33,6 +32,7 @@ type sandboxFlags struct {
 	mobySeccompProfile, mobyExpectedIssuer                *string
 	mobyExpectedRepo, mobyExpectedWorkflow                *string
 	mobyMaxCachedImages                                   *int
+	secretDelivery, secretTmpfsRoot                       *string
 }
 
 func registerSandboxFlags(fs *flag.FlagSet) sandboxFlags {
@@ -52,21 +52,44 @@ func registerSandboxFlags(fs *flag.FlagSet) sandboxFlags {
 		mobyExpectedRepo:     fs.String("moby-expected-repo", "", "expected source repository owner/repo for offline Sigstore image verification (env: CHEF_RUNNER_MOBY_EXPECTED_REPO)"),
 		mobyExpectedWorkflow: fs.String("moby-expected-signer-workflow", "", "optional expected signer workflow ref for offline Sigstore image verification (env: CHEF_RUNNER_MOBY_EXPECTED_SIGNER_WORKFLOW)"),
 		mobyMaxCachedImages:  fs.Int("moby-max-cached-images", 0, "max cached image digests reported per heartbeat, capped at 64 (env: CHEF_RUNNER_MOBY_MAX_CACHED_IMAGES)"),
+		secretDelivery:       fs.String("secret-delivery", "", "runtime secret delivery mode: file (default) or env (env: CHEF_RUNNER_SECRET_DELIVERY)"),
+		secretTmpfsRoot:      fs.String("secret-tmpfs-root", "", "optional absolute root directory for per-attempt tmpfs secret files (env: CHEF_RUNNER_SECRET_TMPFS_ROOT)"),
 	}
 }
 
+type derivationFlags struct {
+	deriveJobCommand                                    *bool
+	workspaceRoot, gitBaseURL, gitMirrorRoot, gitCAFile *string
+	execEnvAllow                                        *string
+	repoMaterializeMS, toolchainProbeMS                 *int64
+}
+
+type timerFlags struct {
+	timersJSON, timersFile                                    *string
+	hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS *int64
+	outputDrainMS, bufferBytes, nodeResponseBytes             *int64
+}
+
+type nodeFlags struct {
+	nodeEndpoints, systemID, tokenFile                *string
+	cpuMillis, memoryBytes, diskBytes, availableSlots *int64
+}
+
 type runnerFlags struct {
-	showVersion, checkPSI, validateTimers, runNext, daemonMode, deriveJobCommand *bool
-	enroll                                                                       enrollFlags
-	artifacts                                                                    artifactFlags
-	oauth                                                                        oauthFlags
-	sandbox                                                                      sandboxFlags
-	runAttempt, workspaceRoot, gitBaseURL, gitMirrorRoot, gitCAFile              *string
-	execEnvAllow, psiRoot, timersJSON, timersFile                                *string
-	nodeEndpoints, systemID, tokenFile                                           *string
-	repoMaterializeMS, toolchainProbeMS, hbMS, acceptMS, runningMS               *int64
-	reaperMS, failoverMS, marginMS, outputDrainMS, bufferBytes                   *int64
-	nodeResponseBytes, cpuMillis, memoryBytes, diskBytes, availableSlots         *int64
+	showVersion    *bool
+	checkPSI       *bool
+	validateTimers *bool
+	runAttempt     *string
+	runNext        *bool
+	daemonMode     *bool
+	psiRoot        *string
+	enroll         enrollFlags
+	artifacts      artifactFlags
+	oauth          oauthFlags
+	sandbox        sandboxFlags
+	derivationFlags
+	timerFlags
+	nodeFlags
 }
 
 func (f runnerFlags) oauthInput() oauthCLIInput {
@@ -108,6 +131,8 @@ func (f runnerFlags) derivationInput() derivationCLIInput {
 		mobyExpectedRepo:       *f.sandbox.mobyExpectedRepo,
 		mobyExpectedWorkflow:   *f.sandbox.mobyExpectedWorkflow,
 		mobyMaxCachedImages:    *f.sandbox.mobyMaxCachedImages,
+		secretDelivery:         *f.sandbox.secretDelivery,
+		secretTmpfsRoot:        *f.sandbox.secretTmpfsRoot,
 	}
 }
 
@@ -122,6 +147,7 @@ func newRunnerFlagSet(stderr io.Writer) (*flag.FlagSet, runnerFlags) {
 		runAttempt:        fs.String("run-attempt", "", "execute one explicitly assigned attempt and exit"),
 		runNext:           fs.Bool("run-next", false, "discover the next offered attempt through the node channel, execute it and exit"),
 		daemonMode:        fs.Bool("daemon", false, "run continuously, sending idle heartbeats and executing offered attempts until signaled"),
+		psiRoot:           fs.String("psi-root", "", "pressure file root, default /proc/pressure (env: CHEF_RUNNER_PSI_ROOT)"),
 		enroll:            registerEnrollFlags(fs),
 		artifacts:         registerArtifactFlags(fs),
 		oauth:             registerOAuthFlags(fs),
@@ -134,7 +160,6 @@ func newRunnerFlagSet(stderr io.Writer) (*flag.FlagSet, runnerFlags) {
 		repoMaterializeMS: fs.Int64("repo-materialize-timeout-ms", 0, "exact repository materialization timeout in milliseconds (env: CHEF_RUNNER_REPO_MATERIALIZE_TIMEOUT_MS)"),
 		toolchainProbeMS:  fs.Int64("toolchain-probe-timeout-ms", 0, "exact toolchain version probe timeout in milliseconds (env: CHEF_RUNNER_TOOLCHAIN_PROBE_TIMEOUT_MS)"),
 		execEnvAllow:      fs.String("exec-env-allow", "", "comma-separated environment variable allowlist for artifact/cache-free execution (env: CHEF_RUNNER_EXEC_ENV_ALLOW)"),
-		psiRoot:           fs.String("psi-root", "", "pressure file root, default /proc/pressure (env: CHEF_RUNNER_PSI_ROOT)"),
 		timersJSON:        fs.String("timers-json", "", "Class-C timer policy as a JSON object (env: CHEF_RUNNER_TIMERS_JSON)"),
 		timersFile:        fs.String("timers-file", "", "Class-C timer policy JSON file, '-' for stdin (env: CHEF_RUNNER_TIMERS_FILE)"),
 		hbMS:              fs.Int64("heartbeat-interval-ms", 0, "heartbeat_interval_ms (env: CHEF_RUNNER_HEARTBEAT_INTERVAL_MS)"),

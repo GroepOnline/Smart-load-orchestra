@@ -116,6 +116,12 @@ services:
     cpus: 2.0
     pids_limit: 512
     stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD-SHELL", "kill -0 1 && wget -q -O /dev/null http://chef-server:8080/readyz"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 5s
 
   chef-bridge:
     <<: *hardening
@@ -124,7 +130,7 @@ services:
       - "serve-webhook"
       - "--listen=:8082"
       - "--path=/github/workflow_job"
-      - "--policy=/opt/orchestra/configs/canary/ci03-selector-policy.json"
+      - "--policy=/opt/orchestra/configs/canary/${ORCHESTRA_CANARY_POLICY:-chefgroep-status.json}"
       - "--webhook-secret-file=/run/secrets/bridge-webhook-secret"
       - "--read-timeout=5s"
       - "--write-timeout=5s"
@@ -145,6 +151,12 @@ services:
     cpus: 1.0
     pids_limit: 256
     stop_grace_period: 15s
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8082/readyz"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 5s
 
 networks:
   store: { internal: true }

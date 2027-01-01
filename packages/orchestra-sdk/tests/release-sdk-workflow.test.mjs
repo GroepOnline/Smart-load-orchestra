@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -157,7 +156,15 @@ const gateScript = extractStepRun(workflowText, "Verify immutable release tag an
 const stageScript = extractStepRun(workflowText, "Stage and pack @groeponline/orchestra-sdk");
 const publishScript = extractStepRun(workflowText, "Publish @groeponline/orchestra-sdk tarball");
 
-function runReleaseGate({ tag, sourceSha, headSha = sourceSha, tagSha = sourceSha, draft = false, prerelease, releaseTagName = tag }) {
+function runReleaseGate({
+  tag,
+  sourceSha,
+  headSha = sourceSha,
+  tagSha = sourceSha,
+  draft = false,
+  prerelease,
+  releaseTagName = tag,
+}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "slo-gate-"));
   try {
     const binDir = path.join(tmp, "bin");
@@ -302,7 +309,10 @@ test("release-sdks.yml publishes distinct consecutive milestones, stable after m
     assert.equal(r1.stageOutputs.orchestra_sdk_version, "0.51.2-m4");
     assert.equal(r1.pubRes.status, 0, r1.pubRes.stderr);
     // Checked-in manifest in workOld must remain untouched at 0.1.0 (isolated staging).
-    assert.equal(JSON.parse(fs.readFileSync(path.join(workOld, "packages/orchestra-sdk/package.json"), "utf8")).version, "0.1.0");
+    assert.equal(
+      JSON.parse(fs.readFileSync(path.join(workOld, "packages/orchestra-sdk/package.json"), "utf8")).version,
+      "0.1.0",
+    );
 
     // 2. Consecutive milestone release v0.51.3-m4 + changed SDK src -> distinct version @0.51.3-m4 published to milestone
     const r2 = runStageAndPublish({

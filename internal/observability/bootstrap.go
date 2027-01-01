@@ -29,12 +29,15 @@ type RuntimeConfig struct {
 	LogWriter            io.Writer
 	OTLPEndpoint         string
 	OTLPTracesEndpoint   string
+	OTLPLogsEndpoint     string
 	OTLPHeaders          string
 	OTLPTimeout          time.Duration
 	OTLPBatchSize        int
 	OTLPFlushInterval    time.Duration
 	OTLPBuffer           int
 	OTLPErrorLogInterval time.Duration
+	Datadog              RuntimeDatadogConfig
+	PostHog              RuntimePostHogConfig
 	Sentry               ErrorTrackingConfig
 	SentryFlushTimeout   time.Duration
 }
@@ -45,6 +48,9 @@ type Runtime struct {
 	Logger             *slog.Logger
 	Tracker            *ErrorTracker
 	Exporter           *Exporter
+	DatadogLogs        *LogExporter
+	OTLPLogs           *LogExporter
+	PostHog            *PostHogExporter
 	SentryFlushTimeout time.Duration
 }
 
@@ -85,6 +91,12 @@ func RuntimeConfigFromEnv(component, version, logLevelOverride string, logWriter
 	if err := loadOTLPConfigFromEnv(&cfg); err != nil {
 		return cfg, err
 	}
+	if err := loadDatadogConfigFromEnv(&cfg); err != nil {
+		return cfg, err
+	}
+	if err := loadPostHogConfigFromEnv(&cfg); err != nil {
+		return cfg, err
+	}
 	if err := loadSentryConfigFromEnv(&cfg); err != nil {
 		return cfg, err
 	}
@@ -122,8 +134,34 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 		return nil, err
 	}
 
-	exporter, err := newRuntimeExporter(cfg, logger)
+	var httpClient Doer
+	if needsHTTPClient(cfg) {
+		component := strings.TrimSpace(cfg.Component)
+		if component == "" {
+			component = "server"
+		}
+		var clientErr error
+		httpClient, clientErr = httpclient.New(component, cfg.Version)
+		if clientErr != nil {
+			tracker.Close()
+			return nil, clientErr
+		}
+	}
+
+	ddLogs, otlpLogs, postHog, err := newRuntimeSinks(cfg, httpClient)
 	if err != nil {
+		tracker.Close()
+		return nil, err
+	}
+	logger = slog.New(NewTeeHandler(logger.Handler(), ddLogs, otlpLogs))
+
+	exporter, err := newRuntimeExporter(cfg, logger, httpClient)
+	if err != nil {
+		shutCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+		_ = ddLogs.Shutdown(shutCtx)
+		_ = otlpLogs.Shutdown(shutCtx)
+		_ = postHog.Shutdown(shutCtx)
+		cancel()
 		tracker.Close()
 		return nil, err
 	}
@@ -132,21 +170,35 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 		Logger:             logger,
 		Tracker:            tracker,
 		Exporter:           exporter,
+		DatadogLogs:        ddLogs,
+		OTLPLogs:           otlpLogs,
+		PostHog:            postHog,
 		SentryFlushTimeout: cfg.SentryFlushTimeout,
 	}, nil
 }
 
-func newRuntimeExporter(cfg RuntimeConfig, logger *slog.Logger) (*Exporter, error) {
+func needsHTTPClient(cfg RuntimeConfig) bool {
+	return strings.TrimSpace(cfg.OTLPEndpoint) != "" ||
+		strings.TrimSpace(cfg.OTLPTracesEndpoint) != "" ||
+		strings.TrimSpace(cfg.OTLPLogsEndpoint) != "" ||
+		strings.TrimSpace(cfg.Datadog.APIKey) != "" ||
+		strings.TrimSpace(cfg.PostHog.APIKey) != ""
+}
+
+func newRuntimeExporter(cfg RuntimeConfig, logger *slog.Logger, client Doer) (*Exporter, error) {
 	if strings.TrimSpace(cfg.OTLPEndpoint) == "" && strings.TrimSpace(cfg.OTLPTracesEndpoint) == "" {
 		return nil, nil
 	}
-	component := strings.TrimSpace(cfg.Component)
-	if component == "" {
-		component = "server"
-	}
-	client, err := httpclient.New(component, cfg.Version)
-	if err != nil {
-		return nil, err
+	if client == nil {
+		component := strings.TrimSpace(cfg.Component)
+		if component == "" {
+			component = "server"
+		}
+		var err error
+		client, err = httpclient.New(component, cfg.Version)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return NewExporter(ExporterConfig{
 		Endpoint:         cfg.OTLPEndpoint,
@@ -204,6 +256,21 @@ func (r *Runtime) Shutdown(ctx context.Context) error {
 		ctx = context.Background()
 	}
 	var errs []error
+	if r.DatadogLogs != nil {
+		if err := r.DatadogLogs.Shutdown(ctx); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if r.OTLPLogs != nil {
+		if err := r.OTLPLogs.Shutdown(ctx); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if r.PostHog != nil {
+		if err := r.PostHog.Shutdown(ctx); err != nil {
+			errs = append(errs, err)
+		}
+	}
 	if r.Exporter != nil {
 		if err := r.Exporter.Shutdown(ctx); err != nil {
 			errs = append(errs, err)
@@ -236,6 +303,7 @@ func resolveDeploymentEnvironment() string {
 func loadOTLPConfigFromEnv(cfg *RuntimeConfig) error {
 	cfg.OTLPEndpoint = strings.TrimSpace(os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"))
 	cfg.OTLPTracesEndpoint = strings.TrimSpace(os.Getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"))
+	cfg.OTLPLogsEndpoint = strings.TrimSpace(os.Getenv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"))
 	cfg.OTLPHeaders = os.Getenv("OTEL_EXPORTER_OTLP_HEADERS")
 
 	var err error

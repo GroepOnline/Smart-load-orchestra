@@ -37,7 +37,8 @@ type eventRetentionFloorReader interface {
 	EventRetentionFloor(ctx context.Context) (redisstore.EventRetentionFloor, error)
 }
 
-func (s *Service) readEventRetentionFloor(ctx context.Context) (redisstore.EventRetentionFloor, error) {
+func (q *eventQueryService) readEventRetentionFloor(ctx context.Context) (redisstore.EventRetentionFloor, error) {
+	s := q.svc
 	reader, ok := s.deps.Entities.(eventRetentionFloorReader)
 	if !ok {
 		return redisstore.EventRetentionFloor{}, nil
@@ -49,7 +50,8 @@ func (s *Service) readEventRetentionFloor(ctx context.Context) (redisstore.Event
 	return floor, nil
 }
 
-func (s *Service) resolveLexEventCursor(ctx context.Context, start string) (string, error) {
+func (q *eventQueryService) resolveLexEventCursor(ctx context.Context, start string) (string, error) {
+	s := q.svc
 	if start == "" {
 		return "", nil
 	}
@@ -82,7 +84,8 @@ func badRequestDetail(format string, args ...any) error {
 	return badRequestDetailError{detail: fmt.Sprintf(format, args...)}
 }
 
-func (s *Service) validateEventFilter(filter EventFilter) (validatedEventFilter, error) {
+func (q *eventQueryService) validateEventFilter(filter EventFilter) (validatedEventFilter, error) {
+	s := q.svc
 	out := validatedEventFilter{limit: s.cfg.PageLimit, order: eventOrderLex}
 	if filter.Type != nil {
 		trimmed := strings.TrimSpace(*filter.Type)
@@ -124,7 +127,8 @@ func (s *Service) validateEventFilter(filter EventFilter) (validatedEventFilter,
 }
 
 // ValidateEventFilter validates an EventFilter before starting a stream response.
-func (s *Service) ValidateEventFilter(filter EventFilter) error {
+func (q *eventQueryService) ValidateEventFilter(filter EventFilter) error {
+	s := q.svc
 	_, err := s.validateEventFilter(filter)
 	return err
 }
@@ -179,12 +183,14 @@ func matchesPrimaryEventIndex(ev telemetryhttp.Event, primary redisstore.EventFi
 	}
 }
 
-func (s *Service) ListEvents(ctx context.Context, cursor *string, filter EventFilter) (Page[telemetryhttp.Event], error) {
+func (q *eventQueryService) ListEvents(ctx context.Context, cursor *string, filter EventFilter) (Page[telemetryhttp.Event], error) {
+	s := q.svc
 	p, _, err := s.listEventsWithWatermark(ctx, cursor, filter)
 	return p, err
 }
 
-func (s *Service) listEventsWithWatermark(ctx context.Context, cursor *string, filter EventFilter) (Page[telemetryhttp.Event], string, error) {
+func (q *eventQueryService) listEventsWithWatermark(ctx context.Context, cursor *string, filter EventFilter) (Page[telemetryhttp.Event], string, error) {
+	s := q.svc
 	f, err := s.validateEventFilter(filter)
 	if err != nil {
 		return Page[telemetryhttp.Event]{}, "", err
@@ -215,7 +221,8 @@ func (s *Service) listEventsWithWatermark(ctx context.Context, cursor *string, f
 	return s.listFilteredEvents(ctx, start, f)
 }
 
-func (s *Service) listUnfilteredEvents(ctx context.Context, start string, limit int) (Page[telemetryhttp.Event], string, error) {
+func (q *eventQueryService) listUnfilteredEvents(ctx context.Context, start string, limit int) (Page[telemetryhttp.Event], string, error) {
+	s := q.svc
 	raws, next, err := s.deps.Entities.Scan(ctx, domain.KindEvent, start, limit)
 	if err != nil {
 		return Page[telemetryhttp.Event]{}, "", translateError(err)
@@ -285,7 +292,8 @@ func collectIndexedEventBatch(
 	return items, staleIDs, watermark, false, nil
 }
 
-func (s *Service) listEventsIndexed(ctx context.Context, reader eventIndexReader, start string, f validatedEventFilter) (Page[telemetryhttp.Event], string, error) {
+func (q *eventQueryService) listEventsIndexed(ctx context.Context, reader eventIndexReader, start string, f validatedEventFilter) (Page[telemetryhttp.Event], string, error) {
+	s := q.svc
 	primary := primaryEventIndex(f)
 	batchSize := max(f.limit+1, 32)
 	maxBatches := max(s.cfg.MaxFilteredEventScanBatches, 1)
@@ -361,7 +369,8 @@ func appendMatchingEvents(items []telemetryhttp.Event, raws []json.RawMessage, f
 	return items, watermark, false, false, nil
 }
 
-func (s *Service) listFilteredEvents(ctx context.Context, start string, f validatedEventFilter) (Page[telemetryhttp.Event], string, error) {
+func (q *eventQueryService) listFilteredEvents(ctx context.Context, start string, f validatedEventFilter) (Page[telemetryhttp.Event], string, error) {
+	s := q.svc
 	items := make([]telemetryhttp.Event, 0, f.limit)
 	scanCursor := start
 	watermark := start

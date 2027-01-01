@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/tools/internal/deploy"
 	"github.com/GroepOnline/Smart-load-orchestra/tools/internal/release"
@@ -163,6 +164,8 @@ func runDeployRenderEnv(args []string, stdout, stderr io.Writer) int {
 	dispatchMode := fs.String("dispatch-mode", "", "Dispatch mode override (shadow or active)")
 	audience := fs.String("audience", "", "Optional auth audience override")
 	oidcIssuer := fs.String("oidc-issuer", "", "Optional OIDC issuer override")
+	redisAddr := fs.String("redis-addr", "", "External Valkey/Redis address emitted as ORCHESTRA_REDIS_ADDR (required for production)")
+	canaryPolicy := fs.String("canary-policy", deploy.DefaultCanaryPolicy, "Canary policy filename under configs/canary/")
 	if rc, ok := parseFlags(fs, args); !ok {
 		return rc
 	}
@@ -183,6 +186,8 @@ func runDeployRenderEnv(args []string, stdout, stderr io.Writer) int {
 		DispatchMode: *dispatchMode,
 		Audience:     *audience,
 		OIDCIssuer:   *oidcIssuer,
+		RedisAddr:    *redisAddr,
+		CanaryPolicy: *canaryPolicy,
 		Manifest:     manifest,
 	})
 	if err != nil {
@@ -207,9 +212,14 @@ func runDeployRollout(args []string, promote bool, stdout, stderr io.Writer) int
 	manifestPath := fs.String("manifest", "", "Path to canonical oci-images-manifest.json")
 	envName := fs.String("env", defaultEnv, "Target environment (dev, staging, production)")
 	dispatchMode := fs.String("dispatch-mode", defaultDispatch, "Dispatch mode (shadow or active)")
+	redisAddr := fs.String("redis-addr", "", "External Valkey/Redis address emitted as ORCHESTRA_REDIS_ADDR (required for production)")
+	canaryPolicy := fs.String("canary-policy", deploy.DefaultCanaryPolicy, "Canary policy filename under configs/canary/")
 	sshTarget := fs.String("ssh-target", "", "Remote SSH target (e.g. ubuntu@host)")
 	probeHost := fs.String("probe-host", "http://127.0.0.1", "Base URL host for standby readiness probes")
-	liveProbeURL := fs.String("live-probe-url", "", "Optional explicit URL for post-cutover live readiness probe")
+	liveProbeURL := fs.String("live-probe-url", "", "Explicit URL for post-cutover live readiness probe (required for production)")
+	proxyReloadCmd := fs.String("proxy-reload-cmd", "", "Remote SSH command executed to reload the ingress proxy on cutover and rollback")
+	proxyReloadTimeout := fs.Duration("proxy-reload-timeout", 15*time.Second, "Timeout for the ingress proxy reload command")
+	drainDelay := fs.Duration("drain-delay", 5*time.Second, "Graceful drain delay after post-cutover verification before stopping the previous stack")
 	stagingReport := fs.String("staging-report", "", "Path to verified staging rollout report (required for production promotion)")
 	outputReport := fs.String("output", "", "Optional output JSON path for rollout verification report")
 	summaryPath := fs.String("summary-file", os.Getenv("GITHUB_STEP_SUMMARY"), "Optional Markdown workflow summary file")
@@ -239,9 +249,14 @@ func runDeployRollout(args []string, promote bool, stdout, stderr io.Writer) int
 		RepoRoot:            *repoRoot,
 		Environment:         *envName,
 		DispatchMode:        *dispatchMode,
+		RedisAddr:           *redisAddr,
+		CanaryPolicy:        *canaryPolicy,
 		SSHTarget:           *sshTarget,
 		ProbeHost:           *probeHost,
 		LiveProbeURL:        *liveProbeURL,
+		ProxyReloadCommand:  *proxyReloadCmd,
+		ProxyReloadTimeout:  *proxyReloadTimeout,
+		DrainDelay:          *drainDelay,
 		Manifest:            manifest,
 		Attestation:         buildDeployAttestationConfig(manifest, *signerWorkflow, *allowLegacy, *trustedRoot, *apiURL),
 		StagingReportPath:   *stagingReport,

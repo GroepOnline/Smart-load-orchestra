@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "4eaa2b59ec8f8e2adf3b82fb8ab70bb60e940714",
-  "base_tree_sha": "8485882130138cb2ad832d5e678ed9839721405a",
-  "diff_digest_sha256": "f99125ffd8ff3e07d1dc11239db62f9773972e4b81b37bd53353d26728080983",
+  "base_sha": "86ea16dc624498e7cff9cc937546f9fe4dedd964",
+  "base_tree_sha": "a15b5b73fa3af3d877bacc7ab51dc7f5adf49280",
+  "diff_digest_sha256": "20de0bb825dcab612b065a0c2e52820e0ab758576a1208bc44cdb23bb7b80dcc",
   "checks": [
     "verify-gate"
   ],
@@ -120,7 +120,7 @@
     {
       "path": "internal/mcpadapter/tools_jobs_dag.gen.go",
       "status": "A",
-      "sha256": "c3da251c8fc004a22dee1fe3077c4d23afdfbf9960b77995a44baf05df29050f"
+      "sha256": "f59b5ea08661881757dc7c333742b9e3c8a411b42f4c88e31215e8a1a6ea9dee"
     },
     {
       "path": "internal/mcpadapter/tools_schedules_crud.gen.go",
@@ -195,7 +195,7 @@
     },
     {
       "path": "internal/mcpadapter/tools_jobs_dag.gen.go",
-      "sha256": "c3da251c8fc004a22dee1fe3077c4d23afdfbf9960b77995a44baf05df29050f"
+      "sha256": "f59b5ea08661881757dc7c333742b9e3c8a411b42f4c88e31215e8a1a6ea9dee"
     },
     {
       "path": "internal/mcpadapter/tools_schedules_crud.gen.go",
