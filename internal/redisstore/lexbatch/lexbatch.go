@@ -125,6 +125,11 @@ func Scan(ctx context.Context, c redis.Cmdable, reqs []Request, chunkSize int) (
 	if len(reqs) == 0 {
 		return nil, nil
 	}
+	for _, req := range reqs {
+		if req.Limit < 1 {
+			return nil, fmt.Errorf("redisstore: scan secondary index %q: limit must be positive", req.Key)
+		}
+	}
 	if chunkSize < 1 {
 		chunkSize = len(reqs)
 	}

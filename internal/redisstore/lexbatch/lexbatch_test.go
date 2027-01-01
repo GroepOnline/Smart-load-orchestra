@@ -167,3 +167,13 @@ func TestBuildDependencyKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestScanRejectsNonPositiveLimitBeforePipeline(t *testing.T) {
+	for _, limit := range []int{0, -1} {
+		stub := &stubCmdable{results: map[string][]string{"k": {"a", "b"}}}
+		got, err := Scan(t.Context(), stub, []Request{{Key: "k", Start: "-", Limit: 1, Batch: 2}, {Key: "k", Start: "-", Limit: limit, Batch: 2}}, 1)
+		if err == nil || got != nil || stub.execCalls != 0 {
+			t.Fatalf("limit=%d pages=%v error=%v execCalls=%d, want reject before any pipeline", limit, got, err, stub.execCalls)
+		}
+	}
+}
