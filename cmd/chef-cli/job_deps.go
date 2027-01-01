@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/pflag"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/cli/jobgraph"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
@@ -266,4 +267,74 @@ func buildJobCreatePayload(fs *pflag.FlagSet, stdin io.Reader, filePath string, 
 		return nil, "", false, err
 	}
 	return encoded, effectiveKey, generatedKey, nil
+}
+
+func fetchJobGraph(ctx context.Context, ep, jobID, direction string, depth int) (jobgraph.Graph, bool, error) {
+	path := jobgraph.BuildPath(jobID, direction, depth)
+	res, err := apiDo(ctx, http.MethodGet, ep+path, nil, nil, false)
+	if err != nil {
+		return jobgraph.Graph{}, false, err
+	}
+	body, err := readBody(res)
+	_ = res.Body.Close()
+	if err != nil {
+		return jobgraph.Graph{}, false, err
+	}
+	if res.StatusCode == http.StatusNotFound {
+		return jobgraph.Graph{}, false, nil
+	}
+	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
+		return jobgraph.Graph{}, false, responseError(http.MethodGet, "/v1/control/jobs/"+jobID+"/graph", res, body)
+	}
+	var graph jobgraph.Graph
+	if err := json.Unmarshal(body, &graph); err != nil {
+		return jobgraph.Graph{}, false, fmt.Errorf("decode job graph %s: %w", jobID, err)
+	}
+	return graph, true, nil
+}
+
+func jobDepsCmd(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	fs := pflag.NewFlagSet("job deps", pflag.ContinueOnError)
+	fs.SetOutput(stderr)
+	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
+	format := fs.String("format", "table", "output format (table|tree|mermaid|json)")
+	depth := fs.Int("depth", 0, "maximum hop depth in each direction (default: server default)")
+	direction := fs.String("direction", "both", "traversal direction (both|upstream|downstream)")
+	asJSON := fs.Bool("json", false, "emit dependency report as JSON (alias for --format json)")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, pflag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if fs.NArg() != 1 {
+		return fmt.Errorf("job deps requires exactly one job id")
+	}
+	effectiveFormat, err := jobgraph.ResolveFormat(*format, fs.Changed("format"), *asJSON)
+	if err != nil {
+		return err
+	}
+	if *depth < 0 {
+		return fmt.Errorf("invalid --depth %d: must be >= 0", *depth)
+	}
+	dir, err := jobgraph.ValidateDirection(*direction)
+	if err != nil {
+		return err
+	}
+	jobID, err := resourceID(fs.Arg(0), "job id")
+	if err != nil {
+		return err
+	}
+	ep, err := resolveEndpoint(*endpoint)
+	if err != nil {
+		return err
+	}
+	graph, found, err := fetchJobGraph(ctx, ep, jobID, dir, *depth)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return fmt.Errorf("job %s not found", jobID)
+	}
+	return jobgraph.Render(stdout, graph, effectiveFormat)
 }

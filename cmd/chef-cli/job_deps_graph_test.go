@@ -8,17 +8,18 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/cli/jobgraph"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
-func sampleCLIGraph() cliJobGraph {
-	return cliJobGraph{
+func sampleCLIGraph() jobgraph.Graph {
+	return jobgraph.Graph{
 		RootJobID:       "job_01J00000000000000000000003",
 		Direction:       "both",
 		MaxDepth:        2,
 		MaxNodes:        100,
 		IncludeTerminal: true,
-		Nodes: []cliJobGraphNode{
+		Nodes: []jobgraph.Node{
 			{
 				ID:       "job_01J00000000000000000000001",
 				TenantID: "t1",
@@ -39,7 +40,7 @@ func sampleCLIGraph() cliJobGraph {
 				Kind:     "workload",
 				State:    "queued",
 				Depth:    0,
-				TriggerContext: &cliGraphTriggerSummary{
+				TriggerContext: &jobgraph.TriggerSummary{
 					Source:    "webhook",
 					EventType: "push",
 					Subject:   "refs/heads/main",
@@ -53,7 +54,7 @@ func sampleCLIGraph() cliJobGraph {
 				Depth:    1,
 			},
 		},
-		Edges: []cliJobGraphEdge{
+		Edges: []jobgraph.Edge{
 			{
 				FromJobID: "job_01J00000000000000000000001",
 				ToJobID:   "job_01J00000000000000000000002",
@@ -172,7 +173,7 @@ func TestJobDepsFormatsAndQueryFlags(t *testing.T) {
 		if err != nil {
 			t.Fatalf("json err=%v", err)
 		}
-		var report jobDepsReport
+		var report jobgraph.DepsReport
 		if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
 			t.Fatalf("unmarshal: %v", err)
 		}

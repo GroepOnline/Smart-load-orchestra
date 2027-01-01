@@ -206,10 +206,7 @@ func (w *jobGraphWalker) eligibleNeighbor(job *domain.Job) bool {
 	if job == nil || job.TenantID != w.root.TenantID {
 		return false
 	}
-	if !w.opts.includeTerminal && isTerminalJobState(job.State) {
-		return false
-	}
-	return true
+	return w.opts.includeTerminal || !isTerminalJobState(job.State)
 }
 
 func (w *jobGraphWalker) walkUpstream(ctx context.Context) error {

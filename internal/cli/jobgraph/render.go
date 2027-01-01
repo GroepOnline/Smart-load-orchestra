@@ -1,4 +1,4 @@
-package main
+package jobgraph
 
 import (
 	"fmt"
@@ -8,8 +8,8 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
-func writeJobDepsTree(w io.Writer, graph cliJobGraph) error {
-	byID := indexGraphNodes(graph.Nodes)
+func writeTree(w io.Writer, graph Graph) error {
+	byID := indexNodes(graph.Nodes)
 	root := byID[graph.RootJobID]
 	if _, err := fmt.Fprintln(w, formatTreeNodeLabel(root)); err != nil {
 		return err
@@ -19,8 +19,8 @@ func writeJobDepsTree(w io.Writer, graph cliJobGraph) error {
 			return err
 		}
 	}
-	upByTo := make(map[string][]cliJobGraphEdge)
-	downByFrom := make(map[string][]cliJobGraphEdge)
+	upByTo := make(map[string][]Edge)
+	downByFrom := make(map[string][]Edge)
 	for _, e := range graph.Edges {
 		upByTo[e.ToJobID] = append(upByTo[e.ToJobID], e)
 		downByFrom[e.FromJobID] = append(downByFrom[e.FromJobID], e)
@@ -39,7 +39,7 @@ func writeJobDepsTree(w io.Writer, graph cliJobGraph) error {
 	return nil
 }
 
-func writeTreeBranchSection(w io.Writer, header, rootID string, adj map[string][]cliJobGraphEdge, byID map[string]cliJobGraphNode, upstream bool) error {
+func writeTreeBranchSection(w io.Writer, header, rootID string, adj map[string][]Edge, byID map[string]Node, upstream bool) error {
 	edges := adj[rootID]
 	if len(edges) == 0 {
 		return nil
@@ -50,7 +50,7 @@ func writeTreeBranchSection(w io.Writer, header, rootID string, adj map[string][
 	return renderTreeChildren(w, edges, adj, byID, upstream, "", map[string]bool{rootID: true})
 }
 
-func renderTreeChildren(w io.Writer, edges []cliJobGraphEdge, adj map[string][]cliJobGraphEdge, byID map[string]cliJobGraphNode, upstream bool, prefix string, pathSeen map[string]bool) error {
+func renderTreeChildren(w io.Writer, edges []Edge, adj map[string][]Edge, byID map[string]Node, upstream bool, prefix string, expanded map[string]bool) error {
 	for i, edge := range edges {
 		isLast := i == len(edges)-1
 		connector := "├── "
@@ -68,21 +68,20 @@ func renderTreeChildren(w io.Writer, edges []cliJobGraphEdge, adj map[string][]c
 		if _, err := fmt.Fprintln(w, line); err != nil {
 			return err
 		}
-		if pathSeen[targetID] {
+		if expanded[targetID] {
 			continue
 		}
 		if children := adj[targetID]; len(children) > 0 {
-			pathSeen[targetID] = true
-			if err := renderTreeChildren(w, children, adj, byID, upstream, nextPrefix, pathSeen); err != nil {
+			expanded[targetID] = true
+			if err := renderTreeChildren(w, children, adj, byID, upstream, nextPrefix, expanded); err != nil {
 				return err
 			}
-			delete(pathSeen, targetID)
 		}
 	}
 	return nil
 }
 
-func formatTreeNodeLabel(n cliJobGraphNode) string {
+func formatTreeNodeLabel(n Node) string {
 	label := fmt.Sprintf("%s (%s)", n.ID, n.State)
 	if n.Kind == string(domain.JobKindApprovalGate) {
 		label = "[approval_gate] " + label
@@ -90,7 +89,7 @@ func formatTreeNodeLabel(n cliJobGraphNode) string {
 	return label
 }
 
-func formatTreeEdgeMeta(e cliJobGraphEdge) string {
+func formatTreeEdgeMeta(e Edge) string {
 	var tags []string
 	if e.Status != "" {
 		tags = append(tags, displayEdgeStatus(e.Status))
@@ -107,7 +106,7 @@ func formatTreeEdgeMeta(e cliJobGraphEdge) string {
 	return " [" + strings.Join(tags, ", ") + "]"
 }
 
-func writeJobDepsMermaid(w io.Writer, graph cliJobGraph) error {
+func writeMermaid(w io.Writer, graph Graph) error {
 	if _, err := fmt.Fprintln(w, "flowchart TD"); err != nil {
 		return err
 	}
@@ -134,7 +133,7 @@ func writeJobDepsMermaid(w io.Writer, graph cliJobGraph) error {
 	return nil
 }
 
-func writeMermaidNode(w io.Writer, n cliJobGraphNode) error {
+func writeMermaidNode(w io.Writer, n Node) error {
 	if n.Kind == string(domain.JobKindApprovalGate) {
 		label := fmt.Sprintf("%s\\napproval_gate (%s)", n.ID, n.State)
 		_, err := fmt.Fprintf(w, "  %s{\"%s\"}\n", n.ID, label)
@@ -145,7 +144,7 @@ func writeMermaidNode(w io.Writer, n cliJobGraphNode) error {
 	return err
 }
 
-func writeMermaidEdge(w io.Writer, e cliJobGraphEdge) error {
+func writeMermaidEdge(w io.Writer, e Edge) error {
 	arrow := "-->"
 	if e.AllowFailure {
 		arrow = "-.->"
