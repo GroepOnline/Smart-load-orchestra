@@ -2790,6 +2790,77 @@ paths:
           $ref: '#/components/responses/IntrospectionUnavailable'
         default:
           $ref: '#/components/responses/UnexpectedError'
+  /v1/control/jobs/{id}/graph:
+    get:
+      operationId: GetJobGraph
+      summary: Get Job Dependency Graph
+      description: Returns a bounded multi-hop upstream and/or downstream DAG topology for a job using Valkey reverse dependency indexes, with strict tenant isolation and explicit truncation metadata.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Root job identifier.
+          required: true
+          schema:
+            type: string
+        - name: direction
+          in: query
+          description: Traversal direction relative to the root job.
+          required: false
+          schema:
+            type: string
+            default: both
+            enum:
+              - both
+              - upstream
+              - downstream
+            x-enum-varnames:
+              - GetJobGraphDirectionBoth
+              - GetJobGraphDirectionUpstream
+              - GetJobGraphDirectionDownstream
+        - name: max_depth
+          in: query
+          description: Maximum hop distance from the root job in each requested direction.
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 16
+            default: 4
+        - name: max_nodes
+          in: query
+          description: Maximum total nodes returned in the graph including the root job.
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 100
+        - name: include_terminal
+          in: query
+          description: Whether to include non-root terminal jobs (succeeded, failed, cancelled) in traversal results.
+          required: false
+          schema:
+            type: boolean
+            default: true
+      responses:
+        '200':
+          description: Bounded multi-hop DAG graph centered on the requested job.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobGraph'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
   /v1/control/sources:
     get:
       operationId: ListSource
@@ -9917,6 +9988,224 @@ components:
         - root_source_job_id
         - root_job_id
         - items
+      additionalProperties: false
+    JobGraphTriggerContextSummary:
+      description: Concise trigger provenance summary for a job node in a DAG graph.
+      type: object
+      properties:
+        source:
+          description: Origin class that admitted the job.
+          type: string
+          enum:
+            - webhook
+            - internal_event
+            - schedule
+          x-enum-varnames:
+            - JobGraphTriggerSourceWebhook
+            - JobGraphTriggerSourceInternalEvent
+            - JobGraphTriggerSourceSchedule
+        trigger_id:
+          description: EventTrigger identifier when admitted by a trigger.
+          type: string
+          minLength: 1
+          pattern: ^trg_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        schedule_id:
+          description: Schedule identifier when admitted by a schedule.
+          type: string
+          minLength: 1
+          pattern: ^sch_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        event_id:
+          description: Originating event identifier.
+          type: string
+          maxLength: 512
+        event_type:
+          description: Originating event type.
+          type: string
+          maxLength: 512
+        raw_source:
+          description: Originating source system name.
+          type: string
+          maxLength: 512
+        subject:
+          description: Trigger subject summary.
+          type: string
+          maxLength: 512
+        label:
+          description: Trigger label summary.
+          type: string
+          maxLength: 512
+        hop_depth:
+          description: Event trigger chaining hop depth.
+          type: integer
+          minimum: 0
+          maximum: 8
+      required:
+        - source
+      additionalProperties: false
+    JobGraphNode:
+      description: One job vertex in a multi-hop DAG graph.
+      type: object
+      properties:
+        id:
+          description: Job identifier.
+          type: string
+          minLength: 1
+          pattern: ^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        tenant_id:
+          description: Owning tenant identifier.
+          type: string
+          minLength: 1
+        kind:
+          description: Job execution kind.
+          type: string
+          enum:
+            - workload
+            - approval_gate
+          x-enum-varnames:
+            - JobGraphNodeKindWorkload
+            - JobGraphNodeKindApprovalGate
+        state:
+          description: Current job lifecycle state.
+          type: string
+          enum:
+            - queued
+            - awaiting_approval
+            - dispatching
+            - running
+            - reconciling
+            - succeeded
+            - failed
+            - cancelled
+          x-enum-varnames:
+            - JobGraphNodeStateQueued
+            - JobGraphNodeStateAwaitingApproval
+            - JobGraphNodeStateDispatching
+            - JobGraphNodeStateRunning
+            - JobGraphNodeStateReconciling
+            - JobGraphNodeStateSucceeded
+            - JobGraphNodeStateFailed
+            - JobGraphNodeStateCancelled
+        depth:
+          description: Signed hop distance from the root job (negative for upstream ancestors, 0 for root, positive for downstream descendants).
+          type: integer
+        trigger_context:
+          $ref: '#/components/schemas/JobGraphTriggerContextSummary'
+      required:
+        - id
+        - tenant_id
+        - kind
+        - state
+        - depth
+      additionalProperties: false
+    JobGraphEdge:
+      description: Directed dependency edge from an upstream job to a downstream dependent job.
+      type: object
+      properties:
+        from_job_id:
+          description: Upstream dependency job identifier.
+          type: string
+          minLength: 1
+          pattern: ^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        to_job_id:
+          description: Downstream dependent job identifier.
+          type: string
+          minLength: 1
+          pattern: ^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        allow_failure:
+          description: Whether failure or cancellation of from_job_id still satisfies this dependency edge.
+          type: boolean
+        artifact_inputs:
+          description: Optional upstream artifact inputs staged along this edge.
+          type: array
+          items:
+            $ref: '#/components/schemas/ArtifactInput'
+        status:
+          description: Computed satisfaction status of this dependency edge.
+          type: string
+          enum:
+            - satisfied
+            - satisfied_allow_failure
+            - waiting
+            - blocking
+          x-enum-varnames:
+            - JobGraphEdgeStatusSatisfied
+            - JobGraphEdgeStatusSatisfiedAllowFailure
+            - JobGraphEdgeStatusWaiting
+            - JobGraphEdgeStatusBlocking
+      required:
+        - from_job_id
+        - to_job_id
+        - allow_failure
+        - status
+      additionalProperties: false
+    JobGraph:
+      description: Bounded multi-hop DAG graph centered on a root job.
+      type: object
+      properties:
+        root_job_id:
+          description: Focal root job identifier.
+          type: string
+          minLength: 1
+          pattern: ^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        direction:
+          description: Effective traversal direction.
+          type: string
+          enum:
+            - both
+            - upstream
+            - downstream
+          x-enum-varnames:
+            - JobGraphDirectionBoth
+            - JobGraphDirectionUpstream
+            - JobGraphDirectionDownstream
+        max_depth:
+          description: Effective maximum hop depth applied during traversal.
+          type: integer
+          minimum: 1
+          maximum: 16
+        max_nodes:
+          description: Effective maximum node count applied during traversal.
+          type: integer
+          minimum: 1
+          maximum: 200
+        include_terminal:
+          description: Whether non-root terminal jobs were included in traversal.
+          type: boolean
+        nodes:
+          description: Same-tenant job vertices sorted by depth then ID.
+          type: array
+          items:
+            $ref: '#/components/schemas/JobGraphNode'
+        edges:
+          description: Directed dependency edges between included nodes sorted by from_job_id then to_job_id.
+          type: array
+          items:
+            $ref: '#/components/schemas/JobGraphEdge'
+        truncated:
+          description: True when traversal stopped early due to depth, node, or lineage scan caps.
+          type: boolean
+        truncation_reason:
+          description: Reason traversal was truncated when truncated is true.
+          type: string
+          enum:
+            - max_depth
+            - max_nodes
+            - max_lineage_pages
+            - max_scanned_lineage_ids
+          x-enum-varnames:
+            - JobGraphTruncationMaxDepth
+            - JobGraphTruncationMaxNodes
+            - JobGraphTruncationMaxLineagePages
+            - JobGraphTruncationMaxScannedLineageIDs
+      required:
+        - root_job_id
+        - direction
+        - max_depth
+        - max_nodes
+        - include_terminal
+        - nodes
+        - edges
+        - truncated
       additionalProperties: false
     WebhookTestResult:
       description: Outcome of a synchronous outbound webhook test ping delivery.

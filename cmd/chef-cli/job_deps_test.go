@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -88,69 +87,44 @@ func TestJobDepsInspectionCommand(t *testing.T) {
 	mid := "job_01J00000000000000000000003"
 	down := "job_01J00000000000000000000004"
 
-	jobs := map[string]cliJobRecord{
-		up1: {ID: up1, TenantID: "t1", State: "succeeded"},
-		up2: {ID: up2, TenantID: "t1", State: "failed"},
-		mid: {
-			ID:       mid,
-			TenantID: "t1",
-			State:    "queued",
-			DependsOn: []domain.JobDependency{
-				{JobID: up1, AllowFailure: false},
-				{JobID: up2, AllowFailure: true},
-			},
+	graph := cliJobGraph{
+		RootJobID:       mid,
+		Direction:       "both",
+		MaxDepth:        4,
+		MaxNodes:        100,
+		IncludeTerminal: true,
+		Nodes: []cliJobGraphNode{
+			{ID: up1, TenantID: "t1", Kind: "workload", State: "succeeded", Depth: -1},
+			{ID: up2, TenantID: "t1", Kind: "workload", State: "failed", Depth: -1},
+			{ID: mid, TenantID: "t1", Kind: "workload", State: "queued", Depth: 0},
+			{ID: down, TenantID: "t1", Kind: "workload", State: "queued", Depth: 1},
 		},
-		down: {
-			ID:        down,
-			TenantID:  "t1",
-			State:     "queued",
-			DependsOn: []domain.JobDependency{{JobID: mid, AllowFailure: false}},
+		Edges: []cliJobGraphEdge{
+			{FromJobID: up1, ToJobID: mid, AllowFailure: false, Status: "satisfied"},
+			{FromJobID: up2, ToJobID: mid, AllowFailure: true, Status: "satisfied_allow_failure"},
+			{FromJobID: mid, ToJobID: down, AllowFailure: false, Status: "waiting"},
 		},
 	}
 
-	listCalls := 0
+	var calls int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/control/jobs" {
-			listCalls++
-			if rawLimit := r.URL.Query().Get("limit"); rawLimit != "" {
-				n, err := strconv.Atoi(rawLimit)
-				if err != nil || n < 1 || n > 100 {
-					w.WriteHeader(http.StatusBadRequest)
-					_, _ = w.Write([]byte(`{"error":{"code":"ERR_BAD_REQUEST","message":"limit must be between 1 and 100"}}`))
-					return
-				}
-			}
-			var page cliJobListPage
-			if r.URL.Query().Get("cursor") == "" {
-				page = cliJobListPage{
-					Items:      []cliJobRecord{jobs[up1], jobs[up2]},
-					NextCursor: up2,
-				}
-			} else {
-				page = cliJobListPage{
-					Items: []cliJobRecord{jobs[mid], jobs[down]},
-				}
-			}
-			_ = json.NewEncoder(w).Encode(page)
-			return
-		}
-		id := strings.TrimPrefix(r.URL.Path, "/v1/control/jobs/")
-		rec, ok := jobs[id]
-		if !ok {
+		calls++
+		if r.URL.Path != "/v1/control/jobs/"+mid+"/graph" {
+			t.Errorf("unexpected path %s", r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(rec)
+		_ = json.NewEncoder(w).Encode(graph)
 	}))
 	defer srv.Close()
 
-	// Text output.
+	// Text output (default table).
 	var stdout, stderr bytes.Buffer
 	if err := run([]string{"job", "deps", mid, "--endpoint", srv.URL}, strings.NewReader(""), &stdout, &stderr); err != nil {
 		t.Fatalf("job deps text err=%v stderr=%s", err, stderr.String())
 	}
-	if listCalls != 2 {
-		t.Fatalf("expected 2 paginated list calls, got %d", listCalls)
+	if calls != 1 {
+		t.Fatalf("expected 1 graph HTTP request, got %d", calls)
 	}
 	out := stdout.String()
 	for _, want := range []string{mid, up1, "status=satisfied", up2, "status=satisfied (allow_failure)", down} {
@@ -159,10 +133,14 @@ func TestJobDepsInspectionCommand(t *testing.T) {
 		}
 	}
 
-	// JSON output.
+	// Backward-compatible --json output.
+	calls = 0
 	stdout.Reset()
 	if err := run([]string{"job", "deps", mid, "--json", "--endpoint", srv.URL}, strings.NewReader(""), &stdout, &stderr); err != nil {
 		t.Fatalf("job deps json err=%v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("expected 1 graph HTTP request for --json, got %d", calls)
 	}
 	var report jobDepsReport
 	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {

@@ -180,6 +180,9 @@ func (f strictFixture) CreateJobBatch(_ context.Context, _ CreateJobBatchRequest
 func (f strictFixture) RetryJobSubgraph(_ context.Context, _ RetryJobSubgraphRequestObject) (RetryJobSubgraphResponseObject, error) {
 	return nil, f.err
 }
+func (f strictFixture) GetJobGraph(_ context.Context, _ GetJobGraphRequestObject) (GetJobGraphResponseObject, error) {
+	return nil, f.err
+}
 func (f strictFixture) ListSource(_ context.Context, _ ListSourceRequestObject) (ListSourceResponseObject, error) {
 	return nil, f.err
 }
@@ -2111,6 +2114,36 @@ func TestStrictTransportResponses(t *testing.T) {
 		{"POST", "/v1/control/jobs/m0/cancel", "CancelJob", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return CancelJobdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"GET", "/v1/control/jobs/m0/graph", "GetJobGraph", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetJobGraph200JSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/jobs/m0/graph", "GetJobGraph", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetJobGraph400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/jobs/m0/graph", "GetJobGraph", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetJobGraph401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/jobs/m0/graph", "GetJobGraph", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetJobGraph403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/jobs/m0/graph", "GetJobGraph", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetJobGraph404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/control/jobs/m0/graph", "GetJobGraph", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetJobGraphdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
 			}
 		}},
 		{"POST", "/v1/control/jobs/m0/retry", "RetryJob", 201, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
@@ -6711,6 +6744,96 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !JobBatchItemKindWorkload.Valid() {
 		t.Errorf("JobBatchItemKindWorkload should be valid")
 	}
+	if JobGraphDirection("m0-invalid").Valid() {
+		t.Errorf("invalid JobGraphDirection should be rejected")
+	}
+	if !JobGraphDirectionBoth.Valid() {
+		t.Errorf("JobGraphDirectionBoth should be valid")
+	}
+	if !JobGraphDirectionDownstream.Valid() {
+		t.Errorf("JobGraphDirectionDownstream should be valid")
+	}
+	if !JobGraphDirectionUpstream.Valid() {
+		t.Errorf("JobGraphDirectionUpstream should be valid")
+	}
+	if JobGraphTruncationReason("m0-invalid").Valid() {
+		t.Errorf("invalid JobGraphTruncationReason should be rejected")
+	}
+	if !JobGraphTruncationMaxDepth.Valid() {
+		t.Errorf("JobGraphTruncationMaxDepth should be valid")
+	}
+	if !JobGraphTruncationMaxLineagePages.Valid() {
+		t.Errorf("JobGraphTruncationMaxLineagePages should be valid")
+	}
+	if !JobGraphTruncationMaxNodes.Valid() {
+		t.Errorf("JobGraphTruncationMaxNodes should be valid")
+	}
+	if !JobGraphTruncationMaxScannedLineageIDs.Valid() {
+		t.Errorf("JobGraphTruncationMaxScannedLineageIDs should be valid")
+	}
+	if JobGraphEdgeStatus("m0-invalid").Valid() {
+		t.Errorf("invalid JobGraphEdgeStatus should be rejected")
+	}
+	if !JobGraphEdgeStatusBlocking.Valid() {
+		t.Errorf("JobGraphEdgeStatusBlocking should be valid")
+	}
+	if !JobGraphEdgeStatusSatisfied.Valid() {
+		t.Errorf("JobGraphEdgeStatusSatisfied should be valid")
+	}
+	if !JobGraphEdgeStatusSatisfiedAllowFailure.Valid() {
+		t.Errorf("JobGraphEdgeStatusSatisfiedAllowFailure should be valid")
+	}
+	if !JobGraphEdgeStatusWaiting.Valid() {
+		t.Errorf("JobGraphEdgeStatusWaiting should be valid")
+	}
+	if JobGraphNodeKind("m0-invalid").Valid() {
+		t.Errorf("invalid JobGraphNodeKind should be rejected")
+	}
+	if !JobGraphNodeKindApprovalGate.Valid() {
+		t.Errorf("JobGraphNodeKindApprovalGate should be valid")
+	}
+	if !JobGraphNodeKindWorkload.Valid() {
+		t.Errorf("JobGraphNodeKindWorkload should be valid")
+	}
+	if JobGraphNodeState("m0-invalid").Valid() {
+		t.Errorf("invalid JobGraphNodeState should be rejected")
+	}
+	if !JobGraphNodeStateAwaitingApproval.Valid() {
+		t.Errorf("JobGraphNodeStateAwaitingApproval should be valid")
+	}
+	if !JobGraphNodeStateCancelled.Valid() {
+		t.Errorf("JobGraphNodeStateCancelled should be valid")
+	}
+	if !JobGraphNodeStateDispatching.Valid() {
+		t.Errorf("JobGraphNodeStateDispatching should be valid")
+	}
+	if !JobGraphNodeStateFailed.Valid() {
+		t.Errorf("JobGraphNodeStateFailed should be valid")
+	}
+	if !JobGraphNodeStateQueued.Valid() {
+		t.Errorf("JobGraphNodeStateQueued should be valid")
+	}
+	if !JobGraphNodeStateReconciling.Valid() {
+		t.Errorf("JobGraphNodeStateReconciling should be valid")
+	}
+	if !JobGraphNodeStateRunning.Valid() {
+		t.Errorf("JobGraphNodeStateRunning should be valid")
+	}
+	if !JobGraphNodeStateSucceeded.Valid() {
+		t.Errorf("JobGraphNodeStateSucceeded should be valid")
+	}
+	if JobGraphTriggerContextSummarySource("m0-invalid").Valid() {
+		t.Errorf("invalid JobGraphTriggerContextSummarySource should be rejected")
+	}
+	if !JobGraphTriggerSourceInternalEvent.Valid() {
+		t.Errorf("JobGraphTriggerSourceInternalEvent should be valid")
+	}
+	if !JobGraphTriggerSourceSchedule.Valid() {
+		t.Errorf("JobGraphTriggerSourceSchedule should be valid")
+	}
+	if !JobGraphTriggerSourceWebhook.Valid() {
+		t.Errorf("JobGraphTriggerSourceWebhook should be valid")
+	}
 	if PlatformPolicyDedupePolicy("m0-invalid").Valid() {
 		t.Errorf("invalid PlatformPolicyDedupePolicy should be rejected")
 	}
@@ -7277,6 +7400,18 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if !BulkRetryJobsExpectedDispatchModeShadow.Valid() {
 		t.Errorf("BulkRetryJobsExpectedDispatchModeShadow should be valid")
+	}
+	if GetJobGraphParamsDirection("m0-invalid").Valid() {
+		t.Errorf("invalid GetJobGraphParamsDirection should be rejected")
+	}
+	if !GetJobGraphDirectionBoth.Valid() {
+		t.Errorf("GetJobGraphDirectionBoth should be valid")
+	}
+	if !GetJobGraphDirectionDownstream.Valid() {
+		t.Errorf("GetJobGraphDirectionDownstream should be valid")
+	}
+	if !GetJobGraphDirectionUpstream.Valid() {
+		t.Errorf("GetJobGraphDirectionUpstream should be valid")
 	}
 	if RetryJobParamsExpectedDispatchMode("m0-invalid").Valid() {
 		t.Errorf("invalid RetryJobParamsExpectedDispatchMode should be rejected")

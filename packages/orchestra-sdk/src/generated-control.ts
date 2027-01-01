@@ -67,6 +67,7 @@ export const CONTROL_OPERATIONS = {
   GetILBPolicyStatus: { operationId: "GetILBPolicyStatus", method: "GET", path: "/v1/control/policy/ilb", contract: "control-v1.yaml", pathParams: [] as const, isWrite: false },
   GetIdentity: { operationId: "GetIdentity", method: "GET", path: "/v1/control/whoami", contract: "control-v1.yaml", pathParams: [] as const, isWrite: false },
   GetJob: { operationId: "GetJob", method: "GET", path: "/v1/control/jobs/{id}", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: false },
+  GetJobGraph: { operationId: "GetJobGraph", method: "GET", path: "/v1/control/jobs/{id}/graph", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: false },
   GetPlatformPolicy: { operationId: "GetPlatformPolicy", method: "GET", path: "/v1/control/policy", contract: "control-v1.yaml", pathParams: [] as const, isWrite: false },
   GetPool: { operationId: "GetPool", method: "GET", path: "/v1/control/pools/{id}", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: false },
   GetRegistration: { operationId: "GetRegistration", method: "GET", path: "/v1/control/registrations/{id}", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: false },
@@ -198,6 +199,7 @@ export interface OrchestraControlOperations {
   getILBPolicyStatus<T = Record<string, unknown>>(options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<T>>;
   getIdentity<T = Record<string, unknown>>(options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<T>>;
   getJob<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<T>>;
+  getJobGraph<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<T>>;
   getPlatformPolicy<T = Record<string, unknown>>(options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<T>>;
   getPool<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<T>>;
   getRegistration<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<T>>;
@@ -330,6 +332,7 @@ export function createControlOperations(exec: OrchestraOperationExecutor): Orche
     getILBPolicyStatus: <T = Record<string, unknown>>(options?: OrchestraRequestOptions) => exec<T>(CONTROL_OPERATIONS.GetILBPolicyStatus, undefined, options),
     getIdentity: <T = Record<string, unknown>>(options?: OrchestraRequestOptions) => exec<T>(CONTROL_OPERATIONS.GetIdentity, undefined, options),
     getJob: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraRequestOptions) => exec<T>(CONTROL_OPERATIONS.GetJob, params, options),
+    getJobGraph: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraRequestOptions) => exec<T>(CONTROL_OPERATIONS.GetJobGraph, params, options),
     getPlatformPolicy: <T = Record<string, unknown>>(options?: OrchestraRequestOptions) => exec<T>(CONTROL_OPERATIONS.GetPlatformPolicy, undefined, options),
     getPool: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraRequestOptions) => exec<T>(CONTROL_OPERATIONS.GetPool, params, options),
     getRegistration: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraRequestOptions) => exec<T>(CONTROL_OPERATIONS.GetRegistration, params, options),
