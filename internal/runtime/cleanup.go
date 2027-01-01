@@ -1,10 +1,13 @@
 package runtime
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
 )
 
 // Runtime-owned attempt workspace directory prefix and flock(2) ownership marker.
@@ -68,17 +71,34 @@ func (m *ExactRepoMaterializer) untrackWorkspace(workspace string) {
 // in-process active workspaces, and workspaces locked by another running process
 // are skipped.
 func (m *ExactRepoMaterializer) SweepOrphanWorkspaces() int {
+	report, _ := m.SweepOrphanWorkspacesReport()
+	return report.Reaped
+}
+
+// SweepOrphanWorkspacesReport sweeps inactive, runtime-owned attempt workspaces
+// and returns structured reaped, skipped, and failed counts for startup
+// reconciliation telemetry.
+func (m *ExactRepoMaterializer) SweepOrphanWorkspacesReport() (BoundaryReport, error) {
+	if m == nil {
+		return BoundaryReport{Boundary: observability.OrphanBoundaryWorkspaces}, nil
+	}
 	m.activeMu.Lock()
 	defer m.activeMu.Unlock()
 	return m.sweepOrphanWorkspacesLocked()
 }
 
-func (m *ExactRepoMaterializer) sweepOrphanWorkspacesLocked() int {
+func (m *ExactRepoMaterializer) sweepOrphanWorkspacesLocked() (BoundaryReport, error) {
+	report := BoundaryReport{Boundary: observability.OrphanBoundaryWorkspaces}
 	entries, err := os.ReadDir(m.workspaceRoot)
 	if err != nil {
-		return 0
+		if os.IsNotExist(err) {
+			return report, nil
+		}
+		report.Failed = 1
+		report.Err = fmt.Errorf("runtime: read workspace root %q: %w", m.workspaceRoot, err)
+		return report, report.Err
 	}
-	removed := 0
+	var errs []error
 	for _, entry := range entries {
 		if entry.Type()&os.ModeSymlink != 0 || !entry.IsDir() {
 			continue
@@ -88,20 +108,26 @@ func (m *ExactRepoMaterializer) sweepOrphanWorkspacesLocked() int {
 		}
 		candidate := filepath.Clean(filepath.Join(m.workspaceRoot, entry.Name()))
 		if _, active := m.active[candidate]; active {
+			report.Skipped++
 			continue
 		}
 		lock, ok := tryLockOrphanWorkspace(candidate)
 		if !ok {
+			report.Skipped++
 			continue
 		}
 		lock.releaseBeforeRemove()
 		errRemove := removeAllWritable(candidate)
 		_ = lock.Close()
-		if errRemove == nil {
-			removed++
+		if errRemove != nil {
+			report.Failed++
+			errs = append(errs, fmt.Errorf("runtime: remove orphan workspace %q: %w", candidate, errRemove))
+			continue
 		}
+		report.Reaped++
 	}
-	return removed
+	report.Err = errors.Join(errs...)
+	return report, report.Err
 }
 
 func (r *AttemptRunner) reportCleanupError(err error) {

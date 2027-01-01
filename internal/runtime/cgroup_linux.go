@@ -58,6 +58,7 @@ type CgroupV2Manager struct {
 	mountRoot      string
 	defaultPidsMax int64
 	seq            atomic.Uint64
+	pidAlive       func(int) bool
 }
 
 // NewCgroupV2Manager validates cfg and returns a cgroup v2 manager rooted under

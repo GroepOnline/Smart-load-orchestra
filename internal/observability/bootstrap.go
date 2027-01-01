@@ -48,6 +48,7 @@ type Runtime struct {
 	Logger             *slog.Logger
 	Tracker            *ErrorTracker
 	Exporter           *Exporter
+	OrphanReconcile    *OrphanReconcileMetrics
 	DatadogLogs        *LogExporter
 	OTLPLogs           *LogExporter
 	PostHog            *PostHogExporter
@@ -170,6 +171,7 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 		Logger:             logger,
 		Tracker:            tracker,
 		Exporter:           exporter,
+		OrphanReconcile:    NewOrphanReconcileMetrics(),
 		DatadogLogs:        ddLogs,
 		OTLPLogs:           otlpLogs,
 		PostHog:            postHog,
