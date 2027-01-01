@@ -163,7 +163,7 @@ test("PKCE S256 login, /app/auth/callback exchange, REST DPoP proofs, and sign-o
 
     const cfg = await api.initAuthConfig();
     assert.equal(cfg.oauth_enabled, true);
-    assert.equal(api.getAuthState().oauthEnabled, true);
+    assert.equal(api.getAuthState().isOAuthEnabled, true);
     assert.equal(api.hasAuth(), false);
 
     // Initiate PKCE S256 login.
@@ -186,7 +186,7 @@ test("PKCE S256 login, /app/auth/callback exchange, REST DPoP proofs, and sign-o
     assert.equal(session.tokenType, "DPoP");
     assert.ok(session.dpopThumbprint);
     assert.equal(api.hasAuth(), true);
-    assert.equal(api.getAuthState().dpopBound, true);
+    assert.equal(api.getAuthState().isDpopBound, true);
 
     // REST calls use DPoP proofs via createOrchestraClient.
     const snapshot = await api.fetchClusterSnapshot();
@@ -301,7 +301,7 @@ test("SSE connectSse signs DPoP proofs, retries DPoP-Nonce 401, and refreshes ex
       dpopKeyStore,
       pkceStorage,
       sessionStorage,
-      navigate: () => {},
+      navigate: () => {/* empty */},
       authConfig: {
         oauth_enabled: true,
         issuer: "https://auth.example.test",

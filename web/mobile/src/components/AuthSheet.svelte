@@ -23,7 +23,7 @@
     if (store.authState.mode === "manual") {
       return "Connected with a manual access token for this tab";
     }
-    if (store.authState.oauthEnabled) {
+    if (store.authState.isOAuthEnabled) {
       return "Sign in to view live status and manage this cluster";
     }
     return "Single sign-on is not configured on this server";
@@ -60,14 +60,14 @@
       <div class="status-row">
         <span class="status-label">Device protection</span>
         <span class="status-value">
-          {store.authState.dpopBound ? "Active on this device" : "Standard session"}
+          {store.authState.isDpopBound ? "Active on this device" : "Standard session"}
           {#if shortKeyId}
             <span class="mono key-badge">({shortKeyId}…)</span>
           {/if}
         </span>
       </div>
     </div>
-  {:else if store.authState.oauthEnabled}
+  {:else if store.authState.isOAuthEnabled}
     <div class="oauth-intro">
       <p class="plain-copy">
         Continue to your organization's sign-in page. Your session stays bound to this device and refreshes automatically.

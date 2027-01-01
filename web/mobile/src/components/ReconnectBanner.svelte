@@ -35,14 +35,14 @@
     <div class="banner-text">
       <Icon name="key" size={18} />
       <span>
-        {#if store.authState.oauthEnabled}
+        {#if store.authState.isOAuthEnabled}
           Sign in to view live cluster status and manage runners.
         {:else}
           Sign in or connect with a local token to view live status.
         {/if}
       </span>
     </div>
-    {#if store.authState.oauthEnabled}
+    {#if store.authState.isOAuthEnabled}
       <button
         type="button"
         class="banner-btn"

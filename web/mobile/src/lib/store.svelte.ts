@@ -88,7 +88,7 @@ export function createOrchestraStore() {
 
   function syncAuthState() {
     authState = api.getAuthState();
-    authRequired = !authState.authenticated;
+    authRequired = !authState.isAuthenticated;
   }
 
   function showToast(tone: ToastMessage["tone"], text: string) {
@@ -224,7 +224,7 @@ export function createOrchestraStore() {
     get authBusy() { return authBusy; },
     get authReady() { return authReady; },
     get authState() { return authState; },
-    get hasToken() { return authState.authenticated; },
+    get hasToken() { return authState.isAuthenticated; },
     get token() { return api.getToken(); },
     get sheet() { return sheet; },
     set sheet(v: SheetTarget) { sheet = v; },

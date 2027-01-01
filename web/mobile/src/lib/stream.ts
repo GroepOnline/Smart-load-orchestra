@@ -118,7 +118,7 @@ export function createTelemetryStream(
     const qs = lastCursor ? `?cursor=${encodeURIComponent(lastCursor)}` : "";
     const fullUrl = `${api.getOrigin()}${TELEMETRY_OPERATIONS.StreamEvents.path}${qs}`;
     const res = await openSseResponse(fullUrl, controller.signal);
-    if (!res || !res.ok || !res.body) {
+    if (!res?.ok || !res.body) {
       return false;
     }
     backoffMs = MIN_BACKOFF_MS;

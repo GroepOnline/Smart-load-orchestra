@@ -125,11 +125,11 @@ export interface MobileAuthConfig {
 
 export interface MobileAuthState {
   mode: "oauth" | "manual" | "none";
-  oauthEnabled: boolean;
-  authenticated: boolean;
+  isOAuthEnabled: boolean;
+  isAuthenticated: boolean;
   issuer: string;
   issuerHost: string;
-  dpopBound: boolean;
+  isDpopBound: boolean;
   dpopThumbprint: string;
   expiresAtMs: number;
   scope: string;

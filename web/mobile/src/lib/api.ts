@@ -290,11 +290,11 @@ export function createMobileApiClient(
       const issuer = authConfig.issuer ?? "";
       return {
         mode,
-        oauthEnabled: Boolean(oauthProvider && authConfig.oauth_enabled),
-        authenticated: mode !== "none",
+        isOAuthEnabled: Boolean(oauthProvider && authConfig.oauth_enabled),
+        isAuthenticated: mode !== "none",
         issuer,
         issuerHost: parseIssuerHost(issuer),
-        dpopBound: mode === "oauth" && Boolean(session?.dpopThumbprint),
+        isDpopBound: mode === "oauth" && Boolean(session?.dpopThumbprint),
         dpopThumbprint: mode === "oauth" ? (session?.dpopThumbprint ?? "") : "",
         expiresAtMs: mode === "oauth" ? (session?.expiresAtMs ?? 0) : 0,
         scope: mode === "oauth" ? (session?.scope ?? "") : "",
