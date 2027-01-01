@@ -9,19 +9,37 @@
 Human operators can authenticate interactively via OAuth 2.1 PKCE (browser) or RFC 8628 device authorization (`--device`), inspect active credentials with `auth status`, and revoke/clear cached sessions with `logout`. By default, `chef-cli login` generates a per-session ES256 (P-256) RFC 9449 DPoP key pair automatically, binds the authorization code (`dpop_jkt`) and `/oauth/token` exchange (with transparent `use_dpop_nonce` retry), and stores the bound key atomically alongside the session so CLI commands and `chef-cli mcp` work on DPoP-enforcing clusters with zero extra configuration:
 
 ```bash
-export CHEF_CONTROL_ENDPOINT=https://orchestra.chefgroep.online
+# Browser OAuth 2.1 PKCE login with RFC 9728 endpoint discovery (saves active cluster context in contexts.json)
+chef-cli login --endpoint https://orchestra.chefgroep.online
 
-# Browser OAuth 2.1 PKCE login (auto-generates per-session ES256 DPoP key; stores in OS keychain by default)
-chef-cli login
+# Split-plane login with separate telemetry endpoint and explicit context name
+chef-cli login --endpoint https://orchestra.example.internal \
+  --telemetry-endpoint https://telemetry.example.internal \
+  --context staging
 
 # Headless / SSH device-code flow (prints verification URI + user code)
-chef-cli login --device --allow-file-store
+chef-cli login --endpoint https://orchestra.chefgroep.online --device --allow-file-store
 
 # Reuse an existing PEM DPoP key file (or set CHEF_AUTH_DPOP_KEY_FILE)
-chef-cli login --dpop-key-file /path/to/dpop-signing.pem
+chef-cli login --endpoint https://orchestra.chefgroep.online --dpop-key-file /path/to/dpop-signing.pem
 
 # Connect to a legacy Bearer-only issuer without DPoP proofs
-chef-cli login --no-dpop
+chef-cli login --endpoint https://orchestra.chefgroep.online --no-dpop
+
+# Manage named cluster contexts (stored atomically with 0600 permissions; never stores secrets)
+chef-cli context list
+chef-cli context current
+chef-cli context use staging
+chef-cli context set prod --endpoint https://orchestra.chefgroep.online --use
+chef-cli context delete staging
+
+# Override context for a single command without mutating current_context on disk
+chef-cli --context staging whoami
+CHEF_CONTEXT=staging chef-cli overview
+
+# Verify active context, RFC 9728 metadata, credentials, /v1/control/whoami, and telemetry reachability
+chef-cli doctor
+chef-cli doctor --json
 
 # Inspect active authentication source, DPoP binding state, and JWK thumbprint (never prints tokens or keys)
 chef-cli auth status
@@ -32,6 +50,13 @@ chef-cli logout
 ```
 
 Interactive login flags and environment variables:
+
+- `--endpoint <url>`: Control Plane base URL for RFC 9728 `/.well-known/oauth-protected-resource` discovery; saves/updates a named context profile on login success.
+- `--telemetry-endpoint <url>`: optional Telemetry Plane base URL saved in the context profile for split-plane deployments.
+- `--context <name>`: named cluster context to create/update and activate (defaults to a sanitized hostname derived from `--endpoint`).
+- `CHEF_CONFIG_FILE`: override path to `contexts.json` (defaults to `<UserConfigDir>/chef-cli/contexts.json`).
+- `CHEF_CONTEXT` (or leading `--context <name>`): per-command context override without mutating `current_context` on disk.
+- Resolution precedence is strict: **explicit CLI flag > environment variable > active context profile > fallback default (issuer only)**, so automated CI scripts setting `CHEF_CONTROL_ENDPOINT`, `CHEF_TELEMETRY_ENDPOINT`, or `CHEF_AUTH_ISSUER` remain deterministic.
 
 - `--dpop-key-file <path>` (env `CHEF_AUTH_DPOP_KEY_FILE`): bind the interactive session to an existing ES256 (P-256) or Ed25519 PEM private key file instead of generating an embedded per-session key. Keep `CHEF_AUTH_DPOP_KEY_FILE` set when running subsequent commands against a file-bound session.
 - `--no-dpop`: disable RFC 9449 DPoP proof-of-possession binding and fall back to legacy Bearer tokens.
