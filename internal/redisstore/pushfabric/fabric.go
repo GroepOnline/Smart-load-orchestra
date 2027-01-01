@@ -18,8 +18,8 @@ import (
 const defaultPushSubscriptionBuffer = 64
 
 var (
-	defaultErrPinConfig = errors.New("redisstore: invalid durability pin configuration")
-	defaultErrBadInput  = errors.New("redisstore: bad input")
+	errDefaultPinConfig = errors.New("redisstore: invalid durability pin configuration")
+	errDefaultBadInput  = errors.New("redisstore: bad input")
 )
 
 // ErrorSentinels lets callers supply package-level sentinel errors so
@@ -33,14 +33,14 @@ func (e ErrorSentinels) pinConfig() error {
 	if e.ErrPinConfig != nil {
 		return e.ErrPinConfig
 	}
-	return defaultErrPinConfig
+	return errDefaultPinConfig
 }
 
 func (e ErrorSentinels) badInput() error {
 	if e.ErrBadInput != nil {
 		return e.ErrBadInput
 	}
-	return defaultErrBadInput
+	return errDefaultBadInput
 }
 
 // PushMessage is one best-effort wakeup or live-delivery notification received
@@ -232,7 +232,7 @@ func (f *RedisPushFabric) Subscribe(ctx context.Context, channels ...string) (Pu
 
 func (f *RedisPushFabric) pinConfigErr() error {
 	if f == nil {
-		return defaultErrPinConfig
+		return errDefaultPinConfig
 	}
 	return f.errs.pinConfig()
 }

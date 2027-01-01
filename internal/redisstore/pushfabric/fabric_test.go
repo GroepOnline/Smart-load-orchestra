@@ -160,11 +160,11 @@ func TestRedisPushFabricValidationAndFallback(t *testing.T) {
 	}
 
 	var nilFabric *RedisPushFabric
-	if err := nilFabric.Publish(ctx, "ch", "p"); !errors.Is(err, defaultErrPinConfig) {
-		t.Fatalf("nil Publish = %v; want defaultErrPinConfig", err)
+	if err := nilFabric.Publish(ctx, "ch", "p"); !errors.Is(err, errDefaultPinConfig) {
+		t.Fatalf("nil Publish = %v; want errDefaultPinConfig", err)
 	}
-	if _, err := nilFabric.Subscribe(ctx, "ch"); !errors.Is(err, defaultErrPinConfig) {
-		t.Fatalf("nil Subscribe = %v; want defaultErrPinConfig", err)
+	if _, err := nilFabric.Subscribe(ctx, "ch"); !errors.Is(err, errDefaultPinConfig) {
+		t.Fatalf("nil Subscribe = %v; want errDefaultPinConfig", err)
 	}
 
 	customPin := errors.New("custom pin")
