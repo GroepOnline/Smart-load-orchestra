@@ -4,7 +4,7 @@
     {
       "name": "control-v1.yaml",
       "version": "1.0.0",
-      "sha256": "1f187379bf50d3abfd001e46d4f231db4fa29fe2ea11b3956e157c18a5d3263b",
+      "sha256": "a2f04a6593165e9511bb8fbee4b2bc28aef504338b8bc211617ffbbd7c428bec",
       "operations": 131
     },
     {
@@ -16,7 +16,7 @@
     {
       "name": "telemetry-v1.yaml",
       "version": "1.0.0",
-      "sha256": "ac3a2dc16e081209d7556f1ae0fcb5ba58bd7bfddcf417d320cf2cefa1da10b7",
+      "sha256": "e5043ceb86d7aee904b5b20e352684a87122fa44373a1406642f920bc1d4de14",
       "operations": 17
     }
   ],

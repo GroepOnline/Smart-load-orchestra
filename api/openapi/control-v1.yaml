@@ -7925,6 +7925,12 @@ components:
           type: string
           minLength: 1
           pattern: ^att_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        approval_id:
+          description: Optional read-only identifier of the linked approval record for an approval_gate job once activated.
+          type: string
+          minLength: 1
+          pattern: ^apr_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+          readOnly: true
         depends_on:
           description: Optional upstream job dependencies that must reach terminal satisfaction before this job is dispatched.
           type: array
