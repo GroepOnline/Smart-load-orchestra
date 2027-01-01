@@ -27,21 +27,6 @@ type TriggerEventInput struct {
 	HopDepth        int
 }
 
-// TriggerEvalResult summarizes the outcome of evaluating EventTrigger rules
-// for one event.
-type TriggerEvalResult struct {
-	MatchedTriggers int      `json:"matched_triggers"`
-	AdmittedJobIDs  []string `json:"admitted_job_ids,omitempty"`
-	SkippedLoop     int      `json:"skipped_loop,omitempty"`
-}
-
-// InternalEventEvalOutcome captures the evaluation result for one event in a batch.
-type InternalEventEvalOutcome struct {
-	EventID string
-	Result  TriggerEvalResult
-	Err     error
-}
-
 func eventTriggerIdempotencyKey(triggerID, eventID string) string {
 	return fmt.Sprintf("trg:%s:%s", triggerID, eventID)
 }
