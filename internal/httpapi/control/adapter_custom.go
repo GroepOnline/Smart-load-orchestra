@@ -47,14 +47,27 @@ type customControlService interface {
 
 var _ customControlService = (*controlsvc.Service)(nil)
 
-// CustomTransport adapts the non-CRUD control-plane operations to the StrictServer boundary.
-type CustomTransport struct {
+type customSystemsTransport struct {
 	svc          customControlService
 	defaultLimit int
 }
 
+// CustomTransport adapts the non-CRUD control-plane operations to the StrictServer boundary.
+type CustomTransport struct {
+	svc          customControlService
+	defaultLimit int
+	customSystemsTransport
+}
+
 func NewCustomTransport(svc customControlService, defaultLimit int) *CustomTransport {
-	return &CustomTransport{svc: svc, defaultLimit: defaultLimit}
+	return &CustomTransport{
+		svc:          svc,
+		defaultLimit: defaultLimit,
+		customSystemsTransport: customSystemsTransport{
+			svc:          svc,
+			defaultLimit: defaultLimit,
+		},
+	}
 }
 
 func schemaKind(value string) domain.EntityKind { return domain.EntityKind(value) }

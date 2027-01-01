@@ -6,6 +6,7 @@ type decisionTraceIndexStore struct{ store *EntityStore }
 type eventIndexStore struct{ store *EntityStore }
 type eventTriggerIndexStore struct{ store *EntityStore }
 type jobIndexStore struct{ store *EntityStore }
+type jobRetryIndexStore struct{ store *EntityStore }
 type jobAdmissionStore struct{ store *EntityStore }
 type controlAuxStore struct{ store *EntityStore }
 type journalProjectionStore struct{ store *EntityStore }
@@ -20,6 +21,7 @@ func (s *EntityStore) initCollaborators() {
 	s.eventIndexStore = eventIndexStore{store: s}
 	s.eventTriggerIndexStore = eventTriggerIndexStore{store: s}
 	s.jobIndexStore = jobIndexStore{store: s}
+	s.jobRetryIndexStore = jobRetryIndexStore{store: s}
 	s.jobAdmissionStore = jobAdmissionStore{store: s}
 	s.controlAuxStore = controlAuxStore{store: s}
 	s.journalProjectionStore = journalProjectionStore{store: s}
