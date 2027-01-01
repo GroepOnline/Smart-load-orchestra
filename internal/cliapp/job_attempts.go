@@ -20,7 +20,7 @@ type jobAttemptSummary struct {
 
 func isJobSubcommand(arg string) bool {
 	switch arg {
-	case "list", "cancel", "retry", "attempts", "create", "template", "batch", "deps", "approve", "reject":
+	case "list", "cancel", "retry", "retry-subgraph", "attempts", "create", "template", "batch", "deps", "approve", "reject":
 		return true
 	default:
 		return false
@@ -46,6 +46,7 @@ func jobUsage(w io.Writer) {
   chef-cli job create [--file <path|->] [--resolve-defaults] [--depends-on <job_id>[:allow_failure]] [--tenant-id <id>] [--pool-id <id>] [--source-id <id>] [--profile-id <id>] [--idempotency-key <key>] [--dry-run] [--endpoint <url>]
   chef-cli job template [--tenant-id <id>] [--pool-id <id>] [--source-id <id>] [--profile-id <id>] [--priority <n>] [--trust-tier <tier>] [--handoff-mode <mode>] [--estimated-units <n>] [--budget-id <id>] [--endpoint <url>]
   chef-cli job batch --file <path|-> [--idempotency-key <key>] [--dry-run] [--expected-dispatch-mode <shadow|canary|live>] [--endpoint <url>]
+  chef-cli job retry-subgraph <jobId> [--file <path|->] [--idempotency-key <key>] [--dry-run] [--expected-dispatch-mode <shadow|canary|live>] [--endpoint <url>]
   chef-cli job deps <jobId> [--format table|tree|mermaid|json] [--depth <n>] [--direction both|upstream|downstream] [--json] [--endpoint <url>]
   chef-cli job approve <jobId> [--if-match <rev>] [--idempotency-key <key>] [--yes] [--dry-run] [--endpoint <url>]
   chef-cli job reject <jobId> [--if-match <rev>] [--idempotency-key <key>] [--yes] [--dry-run] [--endpoint <url>]
@@ -70,7 +71,9 @@ func jobCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 		case "template":
 			return jobTemplateCmd(ctx, remaining, stdout, stderr)
 		case "batch":
-			return jobBatchCmd(ctx, remaining, stdin, stdout, stderr)
+			return controlRunner.JobBatch(ctx, remaining, stdin, stdout, stderr)
+		case "retry-subgraph":
+			return controlRunner.JobRetrySubgraph(ctx, remaining, stdin, stdout, stderr)
 		case "deps":
 			return jobDepsCmd(ctx, remaining, stdout, stderr)
 		case "approve", "reject":
