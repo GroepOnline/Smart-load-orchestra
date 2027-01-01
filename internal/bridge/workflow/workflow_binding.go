@@ -59,13 +59,16 @@ func ValidateDirectWorkflowCommandBinding(ctx context.Context, resolver policy.C
 	if err := ValidateDirectWorkflowJobIf(root, trigger.JobID, event); err != nil {
 		return nil, err
 	}
-	approved := map[string]domain.ServiceTemplate(nil)
-	if len(approvedServices) > 0 {
-		approved = approvedServices[0]
-	}
-	binding, err := derivePortableWorkflowExecutionBindingWithServices(content, blobSHA, trigger.JobID, trigger.Command, func(path string) ([]byte, string, error) {
+	fileRes := func(path string) ([]byte, string, error) {
 		return resolver.GetFileContent(ctx, owner, repo, path, event.ExecutionHeadSHA())
-	}, PortableWorkflowSecondaryResolverForGitHub(ctx, resolver), approved)
+	}
+	secRes := PortableWorkflowSecondaryResolverForGitHub(ctx, resolver)
+	var binding *PortableWorkflowExecutionBinding
+	if len(approvedServices) > 0 {
+		binding, err = derivePortableWorkflowExecutionBindingWithServices(content, blobSHA, trigger.JobID, trigger.Command, fileRes, secRes, approvedServices[0])
+	} else {
+		binding, err = derivePortableWorkflowExecutionBinding(content, blobSHA, trigger.JobID, trigger.Command, fileRes, secRes, nil, true)
+	}
 	if err != nil {
 		return nil, err
 	} else if err := validateDirectWorkflowEventFilters(ctx, resolver, event, root, workflow); err != nil {
@@ -93,6 +96,7 @@ type PortableWorkflowExecutionBinding struct {
 	ArtifactInputs          []domain.ArtifactInput
 	ArtifactDownloads       []PortableWorkflowArtifactDownload
 	MappedArtifactStepCount int64
+	Services                []domain.ServiceContainer
 }
 
 type PortableWorkflowSecondaryResolver func(owner, repo, headSHA string) (repositoryID int64, visibility, treeSHA string, err error)
@@ -125,6 +129,10 @@ type portableWorkflowFileResolver func(path string) ([]byte, string, error)
 var BuildWorkflowDependsOn = wfoutputs.BuildDependsOn
 
 func derivePortableWorkflowExecutionBindingWithServices(content []byte, blobSHA, jobID, command string, fileResolver portableWorkflowFileResolver, secondaryResolver PortableWorkflowSecondaryResolver, approvedServices map[string]domain.ServiceTemplate) (*PortableWorkflowExecutionBinding, error) {
+	return derivePortableWorkflowExecutionBinding(content, blobSHA, jobID, command, fileResolver, secondaryResolver, approvedServices, false)
+}
+
+func derivePortableWorkflowExecutionBinding(content []byte, blobSHA, jobID, command string, fileResolver portableWorkflowFileResolver, secondaryResolver PortableWorkflowSecondaryResolver, approvedServices map[string]domain.ServiceTemplate, allowInline bool) (*PortableWorkflowExecutionBinding, error) {
 	if err := validateWorkflowBindingInputs(content, blobSHA, command); err != nil {
 		return nil, err
 	}
@@ -132,7 +140,7 @@ func derivePortableWorkflowExecutionBindingWithServices(content []byte, blobSHA,
 	if err != nil {
 		return nil, err
 	}
-	serviceRefs, err := services.ParseJobServices(root, jobID, approvedServices)
+	serviceRefs, inlineServices, err := services.ParseWorkflowServices(root, jobID, approvedServices, allowInline, portableWorkflowEnvMapping)
 	if err != nil {
 		return nil, err
 	}
@@ -140,15 +148,14 @@ func derivePortableWorkflowExecutionBindingWithServices(content []byte, blobSHA,
 	if err != nil {
 		return nil, err
 	}
-	outputInputsByNeed := wfoutputs.MergeByNeed(jobOutputInputs, derivation.outputInputsByNeed)
 	return &PortableWorkflowExecutionBinding{
 		Command: PortableWorkflowShellSequence(derivation.scripts), ExecutionTimeoutSec: timeoutSec,
 		ToolchainRequirements: derivation.requirements, CheckoutFetchDepth: derivation.checkoutFetchDepth,
 		SecondaryCheckouts: derivation.secondaryCheckouts, Strategy: strategy, Needs: needs, ServiceRefs: serviceRefs,
-		Outputs: jobOutputs, OutputInputsByNeed: outputInputsByNeed,
+		Outputs: jobOutputs, OutputInputsByNeed: wfoutputs.MergeByNeed(jobOutputInputs, derivation.outputInputsByNeed),
 		ArtifactPaths: derivation.artifactPaths, ArtifactUploads: derivation.artifactUploads,
 		ArtifactInputs: derivation.artifactInputs, ArtifactDownloads: derivation.artifactDownloads,
-		MappedArtifactStepCount: derivation.mappedArtifactSteps,
+		MappedArtifactStepCount: derivation.mappedArtifactSteps, Services: inlineServices,
 	}, nil
 }
 
@@ -231,11 +238,8 @@ func portableWorkflowJobTimeoutSeconds(job *yaml.Node, jobID string) (*int64, er
 		return nil, fmt.Errorf("workflow job %q timeout-minutes is not an exact integer", jobID)
 	}
 	minutes, err := strconv.ParseInt(timeout.Value, 10, 64)
-	if err != nil || minutes <= 0 {
-		return nil, fmt.Errorf("workflow job %q timeout-minutes is not a positive integer", jobID)
-	}
-	if minutes > math.MaxInt64/(60*int64(time.Second)) {
-		return nil, fmt.Errorf("workflow job %q timeout-minutes exceeds the supported exact duration range", jobID)
+	if err != nil || minutes <= 0 || minutes > math.MaxInt64/(60*int64(time.Second)) {
+		return nil, fmt.Errorf("workflow job %q timeout-minutes is invalid or out of supported range", jobID)
 	}
 	seconds := minutes * 60
 	return &seconds, nil
@@ -288,14 +292,10 @@ type portableWorkflowDerivation struct {
 
 func newPortableWorkflowDerivation(stepCount int) *portableWorkflowDerivation {
 	return &portableWorkflowDerivation{
-		checkoutFetchDepth:  1,
-		scripts:             make([]PortableWorkflowRunScript, 0, stepCount),
-		requirements:        make([]domain.ImpactToolchainRequirement, 0, 2),
-		requirementSeen:     map[string]bool{},
-		pendingVersionFiles: map[int]string{},
-		pendingSecondary:    make([]portableWorkflowPendingSecondaryCheckout, 0, 1),
-		secondaryPaths:      map[string]bool{},
-		artifactPathSeen:    map[string]bool{},
+		checkoutFetchDepth: 1, scripts: make([]PortableWorkflowRunScript, 0, stepCount),
+		requirements: make([]domain.ImpactToolchainRequirement, 0, 2), requirementSeen: map[string]bool{},
+		pendingVersionFiles: map[int]string{}, pendingSecondary: make([]portableWorkflowPendingSecondaryCheckout, 0, 1),
+		secondaryPaths: map[string]bool{}, artifactPathSeen: map[string]bool{},
 	}
 }
 

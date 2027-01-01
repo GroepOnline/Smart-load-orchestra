@@ -11,6 +11,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime/cache"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime/cacheprog"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/sidecar"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/svctpl"
 )
 
@@ -67,15 +68,14 @@ func NewJobImpactPrepareCommandWithOptions(opts JobImpactPrepareOptions) (Prepar
 	if secretDelivery != "" && secretDelivery != "file" && secretDelivery != "env" {
 		return nil, fmt.Errorf("runtime: unsupported secret delivery %q (must be \"file\" or \"env\")", opts.SecretDelivery)
 	}
-	p := &jobImpactPreparer{
+	return (&jobImpactPreparer{
 		plane: opts.Plane, materializer: opts.Materializer, envAllow: append([]string(nil), opts.EnvAllow...),
 		probeTimeout: opts.ProbeTimeout, sandbox: opts.Sandbox, requireSandbox: opts.RequireSandbox,
 		cache: opts.Cache, hiddenHostPaths: hidden, toolchainRoots: toolchainRoots, networkIsolated: opts.NetworkIsolated,
 		cacheProgBinary: strings.TrimSpace(opts.CacheProgBinary), cacheRequestTimeout: opts.CacheRequestTimeout,
 		cacheUploadConcurrency: opts.CacheUploadConcurrency, cacheLogger: opts.CacheLogger,
 		secretTmpfsRoot: strings.TrimSpace(opts.SecretTmpfsRoot), secretDelivery: secretDelivery,
-	}
-	return p.prepare, nil
+	}).prepare, nil
 }
 
 func (p *jobImpactPreparer) prepareAttemptEnvAndCache(attempt Attempt, job AttemptJob, workspace string, lease *CacheLease) ([]string, *RemoteCacheBridge, []string, func() *domain.AttemptCacheTelemetry, error) {
@@ -102,10 +102,11 @@ func (p *jobImpactPreparer) prepareAttemptEnvAndCache(attempt Attempt, job Attem
 	if goCacheProg != "" {
 		env = append(env, cacheprog.GoCacheProgEnvVarName+"="+goCacheProg)
 	}
+	var extraRO []string
 	if cacheProgBin != "" {
-		return env, bridge, []string{cacheProgBin}, finalize, nil
+		extraRO = []string{cacheProgBin}
 	}
-	return env, bridge, nil, finalize, nil
+	return env, bridge, extraRO, finalize, nil
 }
 
 func executableEnvWithCacheAndTrigger(workspace string, allow []string, lease *CacheLease, triggerCtx *domain.TriggerContext) ([]string, error) {
@@ -130,6 +131,7 @@ func (p *jobImpactPreparer) acquireAttemptCache(job AttemptJob, workspace string
 	}
 	return lease, nil
 }
+
 func isHostModeIsolationClass(class string) bool {
 	return class == "process" || class == string(domain.AdapterNodeDaemon)
 }
@@ -147,22 +149,40 @@ func (p *jobImpactPreparer) checkIsolationBeforeMaterialize(attempt Attempt) err
 	return nil
 }
 
-func (p *jobImpactPreparer) prepareSandboxSpec(ctx context.Context, attempt Attempt, job AttemptJob, checkout *ExactRepoCheckout, lease *CacheLease, extraROPaths, argv, env []string, secretDir string) (*SandboxSpec, error) {
-	if p.sandbox == nil && !p.requireSandbox {
-		if !isHostModeIsolationClass(attempt.IsolationClass) {
-			return nil, fmt.Errorf("%w: %q (runner has no sandbox drivers configured)", ErrUnsupportedIsolationClass, attempt.IsolationClass)
-		}
-		return nil, nil
+func validateAttemptServices(attempt Attempt, job AttemptJob) error {
+	if len(job.Services) == 0 {
+		return nil
 	}
-	hidden := append([]string(nil), p.hiddenHostPaths...)
-	roPaths := append([]string(nil), p.toolchainRoots...)
+	if len(job.ServiceRefs) > 0 {
+		return errors.New("runtime: cannot combine profile service_refs and inline services in the same attempt")
+	}
+	var primaryCPU, primaryMem int64
+	if job.Resources != nil {
+		primaryCPU, primaryMem = job.Resources.CPUMillis, job.Resources.MemoryBytes
+	}
+	if err := sidecar.ValidateServiceContainers(job.Services, primaryCPU, primaryMem); err != nil {
+		return fmt.Errorf("runtime: invalid attempt services: %w", err)
+	}
+	if isHostModeIsolationClass(attempt.IsolationClass) {
+		return fmt.Errorf("%w: %q does not support sidecar services", ErrUnsupportedIsolationClass, attempt.IsolationClass)
+	}
+	return nil
+}
+
+func (p *jobImpactPreparer) prepareSandboxSpec(ctx context.Context, attempt Attempt, job AttemptJob, checkout *ExactRepoCheckout, lease *CacheLease, extraROPaths, argv, env []string, secretDir string) (*SandboxSpec, error) {
+	if err := validateAttemptServices(attempt, job); err != nil {
+		return nil, err
+	}
+	if p.sandbox == nil && !p.requireSandbox {
+		return nil, p.checkIsolationBeforeMaterialize(attempt)
+	}
+	hidden, roPaths := append([]string(nil), p.hiddenHostPaths...), append([]string(nil), p.toolchainRoots...)
 	for _, extra := range extraROPaths {
 		if extra != "" {
 			roPaths = append(roPaths, extra)
 		}
 	}
 	extraHidden, maskedRoot, allowed := cache.SandboxMountPaths(lease)
-	hidden = append(hidden, extraHidden...)
 	var maskedRoots []MaskedRootBind
 	if maskedRoot != "" {
 		maskedRoots = []MaskedRootBind{{Root: maskedRoot, AllowedPaths: allowed}}
@@ -174,16 +194,14 @@ func (p *jobImpactPreparer) prepareSandboxSpec(ctx context.Context, attempt Atte
 	spec, err := p.sandbox.Prepare(ctx, SandboxRequest{
 		AttemptID: attempt.ID, IsolationClass: attempt.IsolationClass, IsolationSpec: job.IsolationSpec,
 		RunnerImageMaxAgeDays: job.RunnerImageMaxAgeDays, Argv: argv, Dir: checkout.Dir, Workspace: checkout.Workspace,
-		Env: env, Resources: job.Resources, Services: services, HiddenHostPaths: hidden, ReadOnlyBindPaths: roPaths,
-		MaskedRoots: maskedRoots, SecretDir: secretDir, NetworkIsolated: p.networkIsolated,
+		Env: env, Resources: job.Resources, Services: services, HiddenHostPaths: append(hidden, extraHidden...),
+		ReadOnlyBindPaths: roPaths, MaskedRoots: maskedRoots, SecretDir: secretDir, NetworkIsolated: p.networkIsolated,
+		SidecarServices: sidecar.CloneServiceContainers(job.Services),
 	})
-	if err != nil {
-		return nil, err
-	}
-	if spec == nil && !isHostModeIsolationClass(attempt.IsolationClass) {
+	if err == nil && spec == nil && !isHostModeIsolationClass(attempt.IsolationClass) {
 		return nil, fmt.Errorf("%w: %q (sandbox driver returned nil specification)", ErrUnsupportedIsolationClass, attempt.IsolationClass)
 	}
-	return spec, nil
+	return spec, err
 }
 
 func resolveSandboxServices(refs []string, templates map[string]domain.ServiceTemplate) ([]SandboxService, error) {
