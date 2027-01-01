@@ -1,21 +1,31 @@
 # First Workload Quickstart
 
-This walkthrough takes a freshly bootstrapped Smart-load-orchestra cluster from
-`chef-server --bootstrap-write` to a verified control plane, a first submitted
-job, an imported CI runner inventory, and a running `chef-bridge` GitHub
+This guide takes you from a freshly bootstrapped `chef-server` (`--bootstrap-write`)
+to a verified control plane, your first smoke-test job, an imported CI runner
+inventory or atomically onboarded GitHub repository, and live `chef-bridge`
 webhook ingress.
 
-Prerequisites:
-- Binaries built (`CGO_ENABLED=0 go build ./cmd/...`) or installed on `PATH`
-- Valkey running (`docker compose up -d valkey`)
-- `chef-server` booted once with `--bootstrap-write` against `configs/bootstrap`
-- Control-plane endpoint and auth configured (for example `CHEF_CONTROL_ENDPOINT=http://127.0.0.1:8080` and `CHEF_AUTH_TOKEN` or `chef-cli login`)
+## Prerequisites
+
+- Valkey 9.1 running (`docker compose up -d valkey`)
+- Release binaries built (`CGO_ENABLED=0 go build ./cmd/...`) or installed on `PATH`
+- Class B trust roots loaded (`set -a; . ./.env; set +a`)
+- Authenticated CLI session (`chef-cli login` or `CHEF_AUTH_TOKEN` / OAuth M2M env vars)
 
 ---
 
-## 1. Verify the cluster
+## 1. Boot, bootstrap, and verify `chef-server`
 
-Confirm the control plane is live, ready, and accepting authenticated requests:
+On first boot against an empty Valkey store, pass `--bootstrap-write` once to seed
+the Class-C bootstrap entities (`configs/bootstrap/`) and initialize `ConfigRevision`
+`rev-1`:
+
+```bash
+./chef-server --planes control,node,telemetry --listen 127.0.0.1:8080 --bootstrap-write
+```
+
+For subsequent restarts, omit `--bootstrap-write`. Confirm the control plane is
+live, ready, and accepting authenticated requests:
 
 ```bash
 export CHEF_CONTROL_ENDPOINT="http://127.0.0.1:8080"
@@ -31,23 +41,33 @@ chef-cli doctor
 ## 2. Submit your first job (without looking up raw ULIDs)
 
 Instead of copying opaque `polp_*`, `prf_*`, and `src_*` IDs from
-`configs/bootstrap/`, resolve live defaults directly from the control plane.
+`configs/bootstrap/`, use the onboarding wizard or live default resolution.
 
-### Option A: Preview and submit inline with `--resolve-defaults`
+### Option A: Unified `chef-cli onboard first-job` wizard
+
+Inspect `GET /v1/control/onboarding/status`, display resolved pool/profile
+defaults and readiness hints, and validate or submit a smoke-test job:
 
 ```bash
 # Dry-run validation first (does not persist a job)
-chef-cli job create --resolve-defaults --dry-run
+chef-cli onboard first-job --dry-run
 
-# Submit the job
+# Submit a live smoke-test job (or emit JSON for CI/automation)
+chef-cli onboard first-job --non-interactive
+```
+
+### Option B: Inline `job create` with `--use-defaults` or `--resolve-defaults`
+
+```bash
+# Resolve defaults from /v1/control/onboarding/status
+chef-cli job create --use-defaults --dry-run
+
+# Or fail-closed live resolution across /v1/control/{pools,profiles,sources,whoami}
+chef-cli job create --resolve-defaults --dry-run
 chef-cli job create --resolve-defaults
 ```
 
-If the cluster has zero or multiple pools, execution profiles, or sources,
-`--resolve-defaults` fails closed and prints the candidate IDs so you can pass
-`--pool-id`, `--profile-id`, or `--source-id` explicitly.
-
-### Option B: Generate a reusable `JobAdmission` template
+### Option C: Generate a reusable `JobAdmission` template
 
 ```bash
 chef-cli job template > first-job.json
@@ -64,10 +84,35 @@ chef-cli job <job_id>
 
 ---
 
-## 3. Onboard an existing CI runner inventory
+## 3. Onboard a GitHub CI repository or runner inventory
+
+### Option A: Atomic repository onboarding (`chef-cli onboard github-ci`)
+
+Register a repository (`SecretRef`, `Source`, and routing `Rule`) in a single atomic
+Control Plane transaction (`POST /v1/control/onboarding/ci-repository` with `If-Match`
+and `Idempotency-Key`) and generate ready-to-run Class-C `chef-bridge` configuration:
+
+```bash
+chef-cli onboard github-ci \
+  --repo owner/repo \
+  --labels self-hosted,linux \
+  --webhook-secret-file /etc/chef-bridge/github-webhook.secret \
+  --output-dir ./onboard-out
+```
+
+This writes two Class-C JSON files:
+
+- `./onboard-out/canary-policy.json` — Canary selector policy bound to the newly created `source_id`, `pool_id`, and `profile_id`
+- `./onboard-out/bridge-webhook.json` — `chef-bridge serve-webhook` ingress config referencing the canary policy and timeouts
+
+Pass `--non-interactive` for structured JSON output or `--dry-run` to validate without
+persisting entities or writing files.
+
+### Option B: Import an existing CI runner inventory (`import-ci-runners --apply`)
 
 Preview the entities generated from your workflow routing, capacity policy, and
-bootstrap mapping JSON files using deterministic offline `--dry-run` mode:
+bootstrap mapping JSON files using deterministic offline `--dry-run` mode, then
+apply directly to the control plane:
 
 ```bash
 chef-cli import-ci-runners \
@@ -76,15 +121,7 @@ chef-cli import-ci-runners \
   workflow-routing.json \
   dynamic-ci-capacity-policy.json \
   bootstrap-mapping.json
-```
 
-When the preview looks right, apply the generated `ConfigBundle` directly to
-the control plane. In `--apply` mode, `--at` defaults to the current UTC time
-when omitted, the CLI fetches the active revision ETag from
-`/v1/control/config/export`, and submits `PUT /v1/control/config/import` with
-`If-Match`:
-
-```bash
 chef-cli import-ci-runners \
   --apply \
   workflow-routing.json \
@@ -92,43 +129,35 @@ chef-cli import-ci-runners \
   bootstrap-mapping.json
 ```
 
-Pass `--if-match rev-<n>` if you want to pin a specific revision precondition
-explicitly, or `--config-bundle-output bundle.json` to archive the exact
-`ConfigBundle` written.
-
 ---
 
-## 4. Connect a GitHub repository with `chef-bridge`
+## 4. Start live GitHub webhook ingress with `chef-bridge`
 
-Generate a starter Class-C canary policy (`canary-policy.json`) and webhook
-bridge config (`bridge-webhook.json`) for your repository:
+If you did not already generate bridge files via `chef-cli onboard github-ci`,
+you can also scaffold them offline with `chef-bridge init`:
 
 ```bash
 chef-bridge init \
   --repo owner/repo \
   --labels self-hosted,linux,x64 \
-  --out-dir ./bridge-config
+  --out-dir ./onboard-out
 ```
 
-Validate the generated canary policy:
+Validate the canary policy and launch `chef-bridge serve-webhook` directly from
+the Class-C config file (or set `CHEF_BRIDGE_CONFIG`):
 
 ```bash
-chef-bridge validate-canary --policy ./bridge-config/canary-policy.json
-```
+chef-bridge validate-canary --policy ./onboard-out/canary-policy.json
 
-Start the webhook ingress using the single `--config` flag (or
-`CHEF_BRIDGE_CONFIG`) instead of passing all ten listen, path, policy, and
-timeout flags by hand:
-
-```bash
 chef-bridge serve-webhook \
-  --config ./bridge-config/bridge-webhook.json \
-  --webhook-secret-file /path/to/github-webhook-secret \
+  --config ./onboard-out/bridge-webhook.json \
+  --webhook-secret-file /etc/chef-bridge/github-webhook.secret \
   --endpoint "$CHEF_CONTROL_ENDPOINT"
 ```
 
 Any explicit CLI flag (such as `--listen`, `--path`, or `--read-timeout`)
-overrides the corresponding value from `--config`.
+overrides the corresponding value from `--config`. See `configs/bridge-webhook.json`
+for the starter Class-C schema.
 
 ---
 

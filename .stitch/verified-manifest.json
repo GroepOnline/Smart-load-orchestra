@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "ee7d20f8e175f3b570803cc496667c609502edf3",
-  "base_tree_sha": "fddfe1d411402fc873ce77db2cda8a5ef64e033e",
-  "diff_digest_sha256": "bdb660880ff35302e460fafe1fdda8cc3a6393e9b1c52bdb02f0e102df247fc2",
+  "base_sha": "39f63e2ad495ea88fd7b2844b636f5bf563b3b38",
+  "base_tree_sha": "af5cc6326f4d5e62bcb2503e03930b9cad3d664b",
+  "diff_digest_sha256": "14b379bc9040449fe4e3daad1f1455f13d6a7a289a808898de5281a870de6dd5",
   "checks": [
     "verify-gate"
   ],
@@ -20,7 +20,7 @@
     {
       "path": "api/openapi/control-surface-manifest.yaml",
       "status": "A",
-      "sha256": "40cd0f5e95a17470fb155dbc3431ed082664bf92e4278cdb29ee846c330d7523"
+      "sha256": "43dbb34c211ee641f4ac843d37c67639d84935b9274fb85dd95da284ef808790"
     },
     {
       "path": "internal/cli/controlcmd/client.go",
@@ -85,7 +85,7 @@
     {
       "path": "internal/cliapp/main.go",
       "status": "M",
-      "sha256": "88ec6bbf7e8a84a58d8a57ed0164217c40015455bfa1b42397c885c0c92999c1"
+      "sha256": "a1dda1a00ce0ce7dcc8b3e31cc653ffd0216443c841ed9dc1f3f4462828a507c"
     },
     {
       "path": "internal/cliapp/schedule.go",
@@ -185,13 +185,13 @@
     {
       "path": "tools/internal/codegen/surface_parity.go",
       "status": "A",
-      "sha256": "1086bf0f67b51c32009312821bb6e3bdb2c9a27d02f940759d1a1be23983a0a8"
+      "sha256": "fb69e89bcf72c3f3d30cae5f072bf4345c569fcdca70384ec68ae27df1af8e60"
     }
   ],
   "proof_artifacts": [
     {
       "path": "api/openapi/control-surface-manifest.yaml",
-      "sha256": "40cd0f5e95a17470fb155dbc3431ed082664bf92e4278cdb29ee846c330d7523"
+      "sha256": "43dbb34c211ee641f4ac843d37c67639d84935b9274fb85dd95da284ef808790"
     },
     {
       "path": "internal/bootstrap/testdata/bootstrap-mapping.json",

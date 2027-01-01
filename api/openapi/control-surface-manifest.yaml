@@ -476,3 +476,9 @@ operations:
     cli_command: export-config
   ImportConfig:
     cli_command: import-config
+
+  # Guided onboarding
+  GetOnboardingStatus:
+    cli_command: onboard
+  OnboardCIRepository:
+    cli_command: onboard github-ci

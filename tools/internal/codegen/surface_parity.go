@@ -237,6 +237,7 @@ func discoverCLICommands(repoRoot string) (map[string]bool, error) {
 		{"ilb", "internal/cli/ilb/ilb.go", "isILBSubcommand"},
 		{"event-trigger", "internal/cli/eventtrigger/event_trigger.go", "isEventTriggerSubcommand"},
 		{"webhook", "internal/cliapp/webhook.go", "isWebhookSubcommand"},
+		{"onboard", "internal/cli/onboard/onboard.go", "run"},
 	}
 	for _, src := range subcommandSources {
 		if !cmds[src.prefix] {

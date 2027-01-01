@@ -69,6 +69,7 @@ export const CONTROL_OPERATIONS = {
   GetIdentity: { operationId: "GetIdentity", method: "GET", path: "/v1/control/whoami", contract: "control-v1.yaml", pathParams: [] as const, isWrite: false },
   GetJob: { operationId: "GetJob", method: "GET", path: "/v1/control/jobs/{id}", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: false },
   GetJobGraph: { operationId: "GetJobGraph", method: "GET", path: "/v1/control/jobs/{id}/graph", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: false },
+  GetOnboardingStatus: { operationId: "GetOnboardingStatus", method: "GET", path: "/v1/control/onboarding/status", contract: "control-v1.yaml", pathParams: [] as const, isWrite: false },
   GetPlatformPolicy: { operationId: "GetPlatformPolicy", method: "GET", path: "/v1/control/policy", contract: "control-v1.yaml", pathParams: [] as const, isWrite: false },
   GetPool: { operationId: "GetPool", method: "GET", path: "/v1/control/pools/{id}", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: false },
   GetRegistration: { operationId: "GetRegistration", method: "GET", path: "/v1/control/registrations/{id}", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: false },
@@ -100,6 +101,7 @@ export const CONTROL_OPERATIONS = {
   ListSystem: { operationId: "ListSystem", method: "GET", path: "/v1/control/systems", contract: "control-v1.yaml", pathParams: [] as const, isWrite: false },
   ListTenantQuota: { operationId: "ListTenantQuota", method: "GET", path: "/v1/control/quotas", contract: "control-v1.yaml", pathParams: [] as const, isWrite: false },
   ListWebhookDestination: { operationId: "ListWebhookDestination", method: "GET", path: "/v1/control/webhooks/out", contract: "control-v1.yaml", pathParams: [] as const, isWrite: false },
+  OnboardCIRepository: { operationId: "OnboardCIRepository", method: "POST", path: "/v1/control/onboarding/ci-repository", contract: "control-v1.yaml", pathParams: [] as const, isWrite: true },
   PauseSchedule: { operationId: "PauseSchedule", method: "POST", path: "/v1/control/schedules/{id}/pause", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: true },
   PauseSystem: { operationId: "PauseSystem", method: "POST", path: "/v1/control/systems/{id}/pause", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: true },
   PreviewWebhookDestination: { operationId: "PreviewWebhookDestination", method: "POST", path: "/v1/control/webhooks/out/{id}/preview", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: true },
@@ -203,6 +205,7 @@ export interface OrchestraControlOperations {
   getIdentity<T = Record<string, unknown>>(options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<T>>;
   getJob<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<T>>;
   getJobGraph<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<T>>;
+  getOnboardingStatus<T = Record<string, unknown>>(options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<T>>;
   getPlatformPolicy<T = Record<string, unknown>>(options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<T>>;
   getPool<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<T>>;
   getRegistration<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<T>>;
@@ -234,6 +237,7 @@ export interface OrchestraControlOperations {
   listSystem<T = OrchestraCollectionResponse>(options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<T>>;
   listTenantQuota<T = OrchestraCollectionResponse>(options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<T>>;
   listWebhookDestination<T = OrchestraCollectionResponse>(options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<T>>;
+  onboardCIRepository<T = Record<string, unknown>>(options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   pauseSchedule<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   pauseSystem<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   previewWebhookDestination<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
@@ -338,6 +342,7 @@ export function createControlOperations(exec: OrchestraOperationExecutor): Orche
     getIdentity: <T = Record<string, unknown>>(options?: OrchestraRequestOptions) => exec<T>(CONTROL_OPERATIONS.GetIdentity, undefined, options),
     getJob: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraRequestOptions) => exec<T>(CONTROL_OPERATIONS.GetJob, params, options),
     getJobGraph: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraRequestOptions) => exec<T>(CONTROL_OPERATIONS.GetJobGraph, params, options),
+    getOnboardingStatus: <T = Record<string, unknown>>(options?: OrchestraRequestOptions) => exec<T>(CONTROL_OPERATIONS.GetOnboardingStatus, undefined, options),
     getPlatformPolicy: <T = Record<string, unknown>>(options?: OrchestraRequestOptions) => exec<T>(CONTROL_OPERATIONS.GetPlatformPolicy, undefined, options),
     getPool: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraRequestOptions) => exec<T>(CONTROL_OPERATIONS.GetPool, params, options),
     getRegistration: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraRequestOptions) => exec<T>(CONTROL_OPERATIONS.GetRegistration, params, options),
@@ -369,6 +374,7 @@ export function createControlOperations(exec: OrchestraOperationExecutor): Orche
     listSystem: <T = OrchestraCollectionResponse>(options?: OrchestraRequestOptions) => exec<T>(CONTROL_OPERATIONS.ListSystem, undefined, options),
     listTenantQuota: <T = OrchestraCollectionResponse>(options?: OrchestraRequestOptions) => exec<T>(CONTROL_OPERATIONS.ListTenantQuota, undefined, options),
     listWebhookDestination: <T = OrchestraCollectionResponse>(options?: OrchestraRequestOptions) => exec<T>(CONTROL_OPERATIONS.ListWebhookDestination, undefined, options),
+    onboardCIRepository: <T = Record<string, unknown>>(options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.OnboardCIRepository, undefined, options),
     pauseSchedule: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.PauseSchedule, params, options),
     pauseSystem: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.PauseSystem, params, options),
     previewWebhookDestination: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.PreviewWebhookDestination, params, options),

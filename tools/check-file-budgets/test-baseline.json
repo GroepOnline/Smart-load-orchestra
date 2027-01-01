@@ -11,7 +11,6 @@
     "internal/cliapp/main_test.go": 1035,
     "internal/cliapp/overview_events_test.go": 909,
     "internal/control/control_edge_test.go": 1442,
-    "internal/control/control_ordering_regression_test.go": 807,
     "internal/control/job_cancel_retry_test.go": 873,
     "internal/control/pull_request_cancellation_test.go": 885,
     "internal/domain/entities_test.go": 1157,
