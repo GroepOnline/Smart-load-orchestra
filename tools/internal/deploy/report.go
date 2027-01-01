@@ -93,7 +93,7 @@ func validateLiveReportCore(report RolloutReport, wantEnv string, manifest Image
 	if err != nil {
 		return err
 	}
-	if err := validateRolloutProbeEvidence(report, profile); err != nil {
+	if err := validateRolloutProbeEvidence(report, profile, manifest); err != nil {
 		return err
 	}
 	return validateReportReleaseIdentity(report, manifest)

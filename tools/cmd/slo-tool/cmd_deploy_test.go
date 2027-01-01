@@ -24,7 +24,18 @@ func TestDeployCLIHelpAndRenderACL(t *testing.T) {
 	stdout.Reset()
 	stderr.Reset()
 	aclPath := filepath.Join(repoRoot(t), "configs", "valkey-acl.json")
-	if rc := run([]string{"deploy", "render-acl", "--acl-config", aclPath}, strings.NewReader(""), &stdout, &stderr); rc != 0 {
+	if rc := run([]string{"deploy", "render-acl", "--acl-config", aclPath}, strings.NewReader(""), &stdout, &stderr); rc == 0 {
+		t.Fatalf("deploy render-acl without hashes or --allow-placeholders must fail closed, stdout=%s", stdout.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if rc := run([]string{
+		"deploy", "render-acl",
+		"--acl-config", aclPath,
+		"--server-hash", strings.Repeat("a", 64),
+		"--relay-hash", strings.Repeat("b", 64),
+		"--health-hash", strings.Repeat("c", 64),
+	}, strings.NewReader(""), &stdout, &stderr); rc != 0 {
 		t.Fatalf("deploy render-acl rc=%d, stderr=%s", rc, stderr.String())
 	}
 	if !strings.Contains(stdout.String(), "{tenant:exl}:lease:worker:node:*") {
@@ -92,6 +103,9 @@ func TestDeployCLIAssembleManifestAndRenderEnv(t *testing.T) {
 		"--dispatch-mode", "shadow",
 		"--redis-addr", "valkey.staging.internal:6379",
 		"--canary-policy", "chefgroep-status.json",
+		"--server-hash", strings.Repeat("a", 64),
+		"--relay-hash", strings.Repeat("b", 64),
+		"--health-hash", strings.Repeat("c", 64),
 	}, strings.NewReader(""), &stdout, &stderr)
 	if rc != 0 {
 		t.Fatalf("deploy render-env rc=%d, stderr=%s", rc, stderr.String())
@@ -168,7 +182,15 @@ func TestDeployCLIAssembleManifestAndRenderEnv(t *testing.T) {
 			{Name: "chef-bridge-readyz", URL: "http://127.0.0.1:19001/readyz", StatusCode: 200, Passed: true},
 			{Name: "chef-runner-health", URL: "compose://orchestra-staging-green/chef-runner", StatusCode: 200, Passed: true},
 		},
-		PostCutoverProbes: []deploy.ProbeResult{{Name: "live-cutover-readyz", URL: "http://127.0.0.1:18799/readyz", StatusCode: 200, Passed: true}},
+		PostCutoverProbes: []deploy.ProbeResult{{
+			Name:              "live-cutover-readyz",
+			URL:               "http://127.0.0.1:18799/readyz",
+			StatusCode:        200,
+			Passed:            true,
+			VerifiedColor:     deploy.ColorGreen,
+			VerifiedVersion:   manifest.Version,
+			VerifiedTargetSHA: manifest.TargetSHA,
+		}},
 	})
 	stdout.Reset()
 	stderr.Reset()
@@ -229,7 +251,7 @@ func TestDeployCLIValidationAndOutputPaths(t *testing.T) {
 	aclPath := filepath.Join(repoRoot(t), "configs", "valkey-acl.json")
 	stdout.Reset()
 	stderr.Reset()
-	if rc := run([]string{"deploy", "render-acl", "--acl-config", aclPath, "--output", aclOut}, strings.NewReader(""), &stdout, &stderr); rc != 0 {
+	if rc := run([]string{"deploy", "render-acl", "--acl-config", aclPath, "--allow-placeholders", "--output", aclOut}, strings.NewReader(""), &stdout, &stderr); rc != 0 {
 		t.Fatalf("deploy render-acl --output rc=%d, stderr=%s", rc, stderr.String())
 	}
 	if _, err := os.Stat(aclOut); err != nil {
@@ -247,5 +269,90 @@ func TestDeployCLIValidationAndOutputPaths(t *testing.T) {
 	}
 	if rc := run([]string{"deploy", "verify-staging"}, strings.NewReader(""), &stdout, &stderr); rc != 2 {
 		t.Errorf("deploy verify-staging missing flags rc=%d, want 2", rc)
+	}
+}
+
+func TestDeployCLIHelpDoesNotLeakValkeyHashEnv(t *testing.T) {
+	serverHash := strings.Repeat("1", 64)
+	relayHash := strings.Repeat("2", 64)
+	healthHash := strings.Repeat("3", 64)
+	t.Setenv("ORCHESTRA_VALKEY_SERVER_HASH", serverHash)
+	t.Setenv("ORCHESTRA_VALKEY_RELAY_HASH", relayHash)
+	t.Setenv("ORCHESTRA_VALKEY_HEALTH_HASH", healthHash)
+
+	for _, action := range []string{"render-env", "rollout", "promote"} {
+		var stdout, stderr bytes.Buffer
+		_ = run([]string{"deploy", action, "-h"}, strings.NewReader(""), &stdout, &stderr)
+		combined := stdout.String() + stderr.String()
+		for _, secret := range []string{serverHash, relayHash, healthHash} {
+			if strings.Contains(combined, secret) {
+				t.Fatalf("deploy %s -h leaked env hash in usage output", action)
+			}
+		}
+	}
+
+	tmp := t.TempDir()
+	manifestPath := filepath.Join(tmp, "manifest.json")
+	m := deploy.ImageManifest{
+		SchemaVersion: deploy.ImageManifestSchemaVersion,
+		Kind:          deploy.ImageManifestKind,
+		Repository:    "GroepOnline/Smart-load-orchestra",
+		Tag:           "v0.40.0-m4",
+		Version:       "0.40.0-m4",
+		TargetSHA:     strings.Repeat("a", 40),
+		Images: map[string]deploy.ImageRef{
+			"chef-server": {Image: "ghcr.io/groeponline/chef-server", Digest: "sha256:" + strings.Repeat("a", 64), Built: true},
+			"chef-relay":  {Image: "ghcr.io/groeponline/chef-relay", Digest: "sha256:" + strings.Repeat("b", 64), Built: true},
+			"chef-runner": {Image: "ghcr.io/groeponline/chef-runner", Digest: "sha256:" + strings.Repeat("c", 64), Built: true},
+			"chef-bridge": {Image: "ghcr.io/groeponline/chef-bridge", Digest: "sha256:" + strings.Repeat("d", 64), Built: true},
+		},
+	}
+	if err := deploy.WriteManifest(manifestPath, m); err != nil {
+		t.Fatalf("write manifest: %v", err)
+	}
+	bundleDir := filepath.Join(tmp, "bundle")
+	var stdout, stderr bytes.Buffer
+	rc := run([]string{
+		"deploy", "render-env",
+		"--repo-root", repoRoot(t),
+		"--manifest", manifestPath,
+		"--output-dir", bundleDir,
+		"--env", "staging",
+		"--color", "green",
+	}, strings.NewReader(""), &stdout, &stderr)
+	if rc != 0 {
+		t.Fatalf("deploy render-env with env hash fallback rc=%d, stderr=%s", rc, stderr.String())
+	}
+	aclRaw, err := os.ReadFile(filepath.Join(bundleDir, "users.acl"))
+	if err != nil {
+		t.Fatalf("read rendered users.acl: %v", err)
+	}
+	if err := deploy.ValidateRenderedValkeyACL(string(aclRaw)); err != nil {
+		t.Fatalf("rendered users.acl failed validation: %v", err)
+	}
+}
+
+func TestDeployRolloutRejectsValkeyHashCLIFlags(t *testing.T) {
+	t.Parallel()
+	hash := strings.Repeat("a", 64)
+	for _, action := range []string{"rollout", "promote"} {
+		var helpOut, helpErr bytes.Buffer
+		_ = run([]string{"deploy", action, "-h"}, strings.NewReader(""), &helpOut, &helpErr)
+		helpText := helpOut.String() + helpErr.String()
+		for _, flagName := range []string{"--valkey-server-hash", "--valkey-relay-hash", "--valkey-health-hash"} {
+			if strings.Contains(helpText, flagName) {
+				t.Errorf("deploy %s -h must not expose %s", action, flagName)
+			}
+			var stdout, stderr bytes.Buffer
+			rc := run([]string{
+				"deploy", action,
+				"--manifest", filepath.Join(t.TempDir(), "missing.json"),
+				"--staging-report", filepath.Join(t.TempDir(), "missing-report.json"),
+				flagName, hash,
+			}, strings.NewReader(""), &stdout, &stderr)
+			if rc != 2 {
+				t.Errorf("deploy %s %s rc=%d, want 2 (flag must not be accepted on argv; stderr=%q)", action, flagName, rc, stderr.String())
+			}
+		}
 	}
 }
