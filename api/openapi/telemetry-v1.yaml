@@ -1644,8 +1644,52 @@ components:
         - candidates
         - tier_escalation
       additionalProperties: false
+    OverviewRunnerStatusCounts:
+      description: Breakdown of registered systems by operational health bucket.
+      type: object
+      properties:
+        online:
+          type: integer
+          minimum: 0
+        draining:
+          type: integer
+          minimum: 0
+        paused:
+          type: integer
+          minimum: 0
+        offline:
+          type: integer
+          minimum: 0
+        degraded:
+          type: integer
+          minimum: 0
+      required:
+        - online
+        - draining
+        - paused
+        - offline
+        - degraded
+      additionalProperties: false
+    OverviewJobStateCounts:
+      description: Breakdown of workload job states for dashboard summary cards.
+      type: object
+      properties:
+        queued:
+          type: integer
+          minimum: 0
+        running:
+          type: integer
+          minimum: 0
+        failed_recent:
+          type: integer
+          minimum: 0
+      required:
+        - queued
+        - running
+        - failed_recent
+      additionalProperties: false
     Overview:
-      description: Telemetry summary snapshot with cursor, active systems, queued job count, and awaiting-approval gate count.
+      description: Telemetry summary snapshot with cursor, active systems, runner status counts, job state counts, active leases, and pending approvals.
       type: object
       properties:
         snapshot_cursor:
@@ -1658,6 +1702,18 @@ components:
           minimum: 0
         awaiting_approval_jobs:
           description: Count of approval_gate jobs currently paused in awaiting_approval.
+          type: integer
+          minimum: 0
+        runner_status_counts:
+          $ref: '#/components/schemas/OverviewRunnerStatusCounts'
+        job_state_counts:
+          $ref: '#/components/schemas/OverviewJobStateCounts'
+        active_leases:
+          description: Count of active exclusive leases expiring after the snapshot timestamp.
+          type: integer
+          minimum: 0
+        pending_approvals:
+          description: Count of approval records currently in pending status.
           type: integer
           minimum: 0
       required:

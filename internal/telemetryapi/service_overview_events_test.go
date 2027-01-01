@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	telemetryhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/telemetry"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
@@ -96,10 +98,43 @@ func newOverviewTestService(tb testing.TB, entities domain.EntityStore, pageLimi
 	return svc
 }
 
+func assertOverviewExtendedCounts(t *testing.T, got telemetryhttp.Overview) {
+	t.Helper()
+	if got.RunnerStatusCounts == nil ||
+		got.RunnerStatusCounts.Online != 2 ||
+		got.RunnerStatusCounts.Draining != 1 ||
+		got.RunnerStatusCounts.Paused != 1 ||
+		got.RunnerStatusCounts.Offline != 3 ||
+		got.RunnerStatusCounts.Degraded != 1 {
+		t.Fatalf("RunnerStatusCounts = %+v, want online=2 draining=1 paused=1 offline=3 degraded=1", got.RunnerStatusCounts)
+	}
+	if got.JobStateCounts == nil ||
+		got.JobStateCounts.Queued != 2 ||
+		got.JobStateCounts.Running != 1 ||
+		got.JobStateCounts.FailedRecent != 1 {
+		t.Fatalf("JobStateCounts = %+v, want queued=2 running=1 failed_recent=1", got.JobStateCounts)
+	}
+	if got.ActiveLeases == nil || *got.ActiveLeases != 1 {
+		t.Fatalf("ActiveLeases = %v, want 1", got.ActiveLeases)
+	}
+	if got.PendingApprovals == nil || *got.PendingApprovals != 1 {
+		t.Fatalf("PendingApprovals = %v, want 1", got.PendingApprovals)
+	}
+}
+
 func TestOverviewQueuedJobsIndexParityAndFallback(t *testing.T) {
 	ctx := context.Background()
 	fallbackEntities := newMemEntities()
-	for i, status := range []domain.SystemStatus{domain.SystemOnline, domain.SystemPaused, domain.SystemOnline} {
+	for i, status := range []domain.SystemStatus{
+		domain.SystemOnline,
+		domain.SystemPaused,
+		domain.SystemOnline,
+		domain.SystemDraining,
+		domain.SystemUnhealthy,
+		domain.SystemPending,
+		domain.SystemRejected,
+		domain.SystemDecommissioned,
+	} {
 		fallbackEntities.put(t, domain.KindSystem, domain.System{
 			Envelope: envelope("sys_" + strconv.Itoa(i+1)),
 			PoolID:   "pool_1",
@@ -119,6 +154,33 @@ func TestOverviewQueuedJobsIndexParityAndFallback(t *testing.T) {
 			State:    state,
 		})
 	}
+	now := fixedClock{}.Now()
+	fallbackEntities.put(t, domain.KindExclusiveLease, domain.ExclusiveLease{
+		Envelope:   envelope("exl_active"),
+		Key:        "deploy:prod:api",
+		HolderID:   "worker_1",
+		FenceToken: 1,
+		ExpiresAt:  now.Add(time.Minute),
+	})
+	fallbackEntities.put(t, domain.KindExclusiveLease, domain.ExclusiveLease{
+		Envelope:   envelope("exl_expired"),
+		Key:        "deploy:prod:web",
+		HolderID:   "worker_2",
+		FenceToken: 1,
+		ExpiresAt:  now.Add(-time.Minute),
+	})
+	fallbackEntities.put(t, domain.KindApproval, domain.Approval{
+		Envelope:   envelope("apr_pending"),
+		Action:     domain.ApprovalDeployProd,
+		ResourceID: "job_1",
+		Status:     domain.ApprovalPending,
+	})
+	fallbackEntities.put(t, domain.KindApproval, domain.Approval{
+		Envelope:   envelope("apr_approved"),
+		Action:     domain.ApprovalDeployProd,
+		ResourceID: "job_2",
+		Status:     domain.ApprovalApproved,
+	})
 
 	indexedEntities := newIndexedMemEntities(fallbackEntities)
 	indexedEntities.failJobScan = true
@@ -135,12 +197,13 @@ func TestOverviewQueuedJobsIndexParityAndFallback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("indexed Overview: %v", err)
 	}
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("indexed Overview = %+v, want parity with fallback %+v", got, want)
 	}
 	if got.Systems != 2 || got.QueuedJobs != 2 || got.AwaitingApprovalJobs != 1 {
 		t.Fatalf("Overview = %+v, want Systems=2 QueuedJobs=2 AwaitingApprovalJobs=1", got)
 	}
+	assertOverviewExtendedCounts(t, got)
 	if indexedEntities.scanCalls[domain.KindJob] != 0 {
 		t.Fatalf("indexed Overview scanned KindJob %d times, want 0", indexedEntities.scanCalls[domain.KindJob])
 	}
@@ -159,10 +222,12 @@ func TestOverviewQueuedJobsIndexParityAndFallback(t *testing.T) {
 	}{
 		{name: "store error", err: errBoom},
 		{name: "empty slice", result: []int64{}},
-		{name: "too few elements", result: []int64{1}},
-		{name: "too many elements", result: []int64{1, 2, 3}},
-		{name: "negative queued count", result: []int64{-1, 0}},
-		{name: "negative awaiting count", result: []int64{0, -1}},
+		{name: "too few elements", result: []int64{1, 2, 3}},
+		{name: "too many elements", result: []int64{1, 2, 3, 4, 5}},
+		{name: "negative queued count", result: []int64{-1, 0, 0, 0}},
+		{name: "negative awaiting count", result: []int64{0, -1, 0, 0}},
+		{name: "negative running count", result: []int64{0, 0, -1, 0}},
+		{name: "negative failed count", result: []int64{0, 0, 0, -1}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -231,7 +296,7 @@ func BenchmarkOverview_1000HistoricalJobs(b *testing.B) {
 	b.Run("IndexedZCard", func(b *testing.B) {
 		indexed := newIndexedMemEntities(base)
 		indexed.failJobScan = true
-		indexed.cardinalityResult = []int64{queuedJobs}
+		indexed.cardinalityResult = []int64{queuedJobs, 0, 0, 0}
 		svc := newOverviewTestService(b, indexed, 20)
 		b.ReportAllocs()
 		b.ResetTimer()

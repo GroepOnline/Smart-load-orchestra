@@ -86,6 +86,7 @@ func jobCreateCmd(ctx context.Context, args []string, stdin io.Reader, stdout, s
 	dependsOn := fs.StringArray("depends-on", nil, "upstream dependency <job_id>[:allow_failure] (repeatable)")
 	idemKey := fs.String("idempotency-key", "", "Idempotency-Key header value (default: generated)")
 	expectedMode := fs.String("expected-dispatch-mode", "", "optional rollout-mode guard (shadow|canary|live)")
+	useDefaults := fs.Bool("use-defaults", false, "resolve missing pool/profile/source/tenant defaults from /v1/control/onboarding/status")
 	resolveDefaults := fs.Bool("resolve-defaults", false, "resolve omitted pool, profile, source, and tenant IDs from /v1/control/*")
 	dryRun := fs.Bool("dry-run", false, "validate without persisting the job")
 	if err := fs.Parse(args); err != nil {
@@ -97,14 +98,11 @@ func jobCreateCmd(ctx context.Context, args []string, stdin io.Reader, stdout, s
 	if fs.NArg() != 0 {
 		return fmt.Errorf("job create takes no positional arguments, got %v", fs.Args())
 	}
-	if *resolveDefaults && *file != "" {
-		return fmt.Errorf("cannot combine --file with --resolve-defaults")
-	}
 	ep, err := resolveEndpoint(*endpoint)
 	if err != nil {
 		return err
 	}
-	flags, err := resolveJobCreateDefaults(ctx, fs, ep, *resolveDefaults, jobCreateFlags{
+	flags, err := resolveJobCreateDefaults(ctx, fs, ep, *file, *resolveDefaults, *useDefaults, jobCreateFlags{
 		tenantID:       *tenantID,
 		poolID:         *poolID,
 		sourceID:       *sourceID,
@@ -139,7 +137,19 @@ func jobCreateCmd(ctx context.Context, args []string, stdin io.Reader, stdout, s
 	return submitJobCreateRequest(ctx, rawurl, payload, effectiveKey, generatedKey, *dryRun, stdout)
 }
 
-func resolveJobCreateDefaults(ctx context.Context, fs *pflag.FlagSet, ep string, resolveDefaults bool, flags jobCreateFlags) (jobCreateFlags, error) {
+func resolveJobCreateDefaults(ctx context.Context, fs *pflag.FlagSet, ep, file string, resolveDefaults, useDefaults bool, flags jobCreateFlags) (jobCreateFlags, error) {
+	if resolveDefaults && file != "" {
+		return jobCreateFlags{}, fmt.Errorf("cannot combine --file with --resolve-defaults")
+	}
+	if useDefaults && resolveDefaults {
+		return jobCreateFlags{}, fmt.Errorf("cannot combine --use-defaults with --resolve-defaults")
+	}
+	if useDefaults {
+		if err := applyOnboardingDefaults(ctx, ep, file, &flags); err != nil {
+			return jobCreateFlags{}, err
+		}
+		return flags, nil
+	}
 	if !resolveDefaults {
 		return flags, nil
 	}
@@ -172,6 +182,37 @@ func submitJobCreateRequest(ctx context.Context, rawurl string, payload []byte, 
 		return withGeneratedKeyHint(responseError(http.MethodPost, "/v1/control/jobs", res, body), effectiveKey, generatedKey, dryRun)
 	}
 	return withCommittedWriteKeyHint(writeBody(stdout, body), effectiveKey, generatedKey, dryRun)
+}
+
+func applyOnboardingDefaults(ctx context.Context, endpoint, file string, f *jobCreateFlags) error {
+	if file != "" {
+		return errors.New("cannot combine --use-defaults with --file")
+	}
+	st, err := onboard.FetchStatus(ctx, endpoint, apiDo)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(f.tenantID) == "" {
+		f.tenantID = "default"
+	}
+	if strings.TrimSpace(f.poolID) == "" {
+		f.poolID = st.DefaultPoolID
+	}
+	if strings.TrimSpace(f.profileID) == "" {
+		f.profileID = st.DefaultProfileID
+	}
+	if strings.TrimSpace(f.sourceID) == "" {
+		if st.DefaultSourceID != "" {
+			f.sourceID = st.DefaultSourceID
+		} else {
+			srcID, genErr := onboard.GenerateSourceID()
+			if genErr != nil {
+				return genErr
+			}
+			f.sourceID = srcID
+		}
+	}
+	return nil
 }
 
 type jobCreateFlags struct {

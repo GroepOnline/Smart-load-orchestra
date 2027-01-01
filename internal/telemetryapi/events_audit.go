@@ -7,13 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"strconv"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	telemetryhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/telemetry"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetryapi/overview"
 )
 
 func (q *eventQueryService) ListILBInsights(ctx context.Context, cursor *string) (Page[telemetryhttp.DecisionTrace], error) {
@@ -272,82 +272,8 @@ func (q *eventQueryService) GetAttemptLogs(ctx context.Context, attemptID string
 	return Page[telemetryhttp.LogRecord]{Items: items}, nil
 }
 
-type jobFilterIndexCardinalityReader interface {
-	JobFilterIndexCardinalities(ctx context.Context, indexes []redisstore.JobFilterIndex) ([]int64, error)
-}
-
-func (q *eventQueryService) scanCount(ctx context.Context, kind domain.EntityKind, match func(json.RawMessage) bool) (int, error) {
-	count, cursor, pageLimit := 0, "", max(q.svc.cfg.PageLimit, 256)
-	for {
-		raws, next, err := q.svc.deps.Entities.Scan(ctx, kind, cursor, pageLimit)
-		if err != nil {
-			return 0, err
-		}
-		for _, raw := range raws {
-			if match == nil || match(raw) {
-				count++
-			}
-		}
-		if next == "" {
-			return count, nil
-		}
-		cursor = next
-	}
-}
-
-func decodeOverviewJobCardinalities(counts []int64) (int, int, error) {
-	if len(counts) != 2 || counts[0] < 0 || counts[0] > math.MaxInt || counts[1] < 0 || counts[1] > math.MaxInt {
-		return 0, 0, fmt.Errorf("telemetryapi: invalid overview job cardinality response")
-	}
-	return int(counts[0]), int(counts[1]), nil
-}
-
-func (q *eventQueryService) countOverviewJobs(ctx context.Context) (int, int, error) {
-	if reader, ok := q.svc.deps.Entities.(jobFilterIndexCardinalityReader); ok {
-		counts, err := reader.JobFilterIndexCardinalities(ctx, []redisstore.JobFilterIndex{
-			{Kind: redisstore.JobFilterState, State: domain.JobQueued},
-			{Kind: redisstore.JobFilterState, State: domain.JobAwaitingApproval},
-		})
-		if err != nil {
-			return 0, 0, err
-		}
-		return decodeOverviewJobCardinalities(counts)
-	}
-	queued, awaiting := 0, 0
-	_, err := q.svc.scanCount(ctx, domain.KindJob, func(raw json.RawMessage) bool {
-		var job domain.Job
-		if json.Unmarshal(raw, &job) == nil {
-			switch job.State {
-			case domain.JobQueued:
-				queued++
-			case domain.JobAwaitingApproval:
-				awaiting++
-			default:
-			}
-		}
-		return false
-	})
-	return queued, awaiting, err
-}
-
 func (q *eventQueryService) Overview(ctx context.Context) (telemetryhttp.Overview, error) {
-	systems, err := q.svc.scanCount(ctx, domain.KindSystem, func(raw json.RawMessage) bool {
-		var sys domain.System
-		return json.Unmarshal(raw, &sys) == nil && sys.Status == domain.SystemOnline
-	})
-	if err != nil {
-		return telemetryhttp.Overview{}, err
-	}
-	queued, awaitingApproval, err := q.svc.countOverviewJobs(ctx)
-	if err != nil {
-		return telemetryhttp.Overview{}, err
-	}
-	return telemetryhttp.Overview{
-		AwaitingApprovalJobs: awaitingApproval,
-		QueuedJobs:           queued,
-		Systems:              systems,
-		SnapshotCursor:       strconv.FormatInt(q.svc.deps.Clock.Now().UnixMilli(), 10),
-	}, nil
+	return overview.Build(ctx, q.svc.deps.Entities, q.svc.cfg.PageLimit, q.svc.deps.Clock.Now())
 }
 
 func (q *eventQueryService) ListLedger(ctx context.Context, cursor *string) (Page[telemetryhttp.LedgerRecord], error) {
