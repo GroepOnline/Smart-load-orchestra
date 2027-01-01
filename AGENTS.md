@@ -55,6 +55,8 @@ Activeer bij een verse clone of worktree eerst de repository-hooks met `make hoo
 
 Geneste lokale `replace`-modules (zoals `third_party/auth-go`) worden expliciet meegetest door `make verify-lint verify-security`, `scripts/verify-gate.sh run`, `.githooks/pre-commit` en `go test ./tools/cmd/slo-tool/...` (module-discovery contracttest); PR CI (`verify.yml`) houdt `VERIFY_RACE=0` en draait `-race` alleen lokaal en in `flaky-nightly.yml`.
 
+Voor lokale pre-push CI-pariteit draait `make verify-gate` (`slo-tool verify-gate run`) naast deze fasen ook deterministische `ilb-autoresearch` (`go run ./tools/ilb-autoresearch --deterministic-only --baseline configs/ilb-autoresearch-baseline.jsonl`), `make verify-ts-sdk` en alle vijf hygiënescripts fail-closed (ontbrekende uitvoeringsrechten blokkeren met `chmod +x`) voordat `verify.receipt` wordt geschreven.
+
 `tools/verify-cluster-profile.sh` bouwt `./cmd/{chef-server,chef-runner,chef-cli,chef-bridge}` eenmalig met `CGO_ENABLED=0` onder `${TMPDIR:-/tmp}` en exporteert `SLO_INTEGRATION_BIN_DIR` (hergebruikt bestaande uitvoerbare binaries wanneer gezet; faalt direct bij ontbrekende of niet-uitvoerbare binaries). Voor directe `go test -tags=integration`-runs gebruikt de harness-fallback standaard `SLO_INTEGRATION_BUILD_TIMEOUT=8m` (`time.ParseDuration`, strikt positief).
 
 Controleer voor oplevering de huidige PR-commit, geteste Git-tree en vereiste GitHub-checks op beide architecturen. Een lokale test is geen vrijgave voor merge of deploy. Volg [REVIEW.md](REVIEW.md) voor onafhankelijke beoordeling.
