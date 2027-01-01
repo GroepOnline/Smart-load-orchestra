@@ -74,7 +74,7 @@ func telemetryTools() []ToolDef {
 		},
 		listTool("list_ilb_insights", "List ILB placement decision traces with cursor pagination.", PlaneTelemetry, "/v1/telemetry/ilb/insights", nil),
 		listTool("list_audit_logs", "List telemetry audit log records with cursor pagination.", PlaneTelemetry, "/v1/telemetry/audit", nil),
-		listTool("list_events", "List telemetry events with optional cursor, limit, type, or entity_id filter.", PlaneTelemetry, "/v1/telemetry/events", []string{"type", "entity_id"}),
+		listTool("list_events", "List telemetry events with optional cursor, limit, type, entity_id, or provenance filter.", PlaneTelemetry, "/v1/telemetry/events", []string{"type", "entity_id", "provenance"}),
 		{
 			Name:        "list_dlq",
 			Description: "List dead-lettered webhook deliveries for a subscription ID.",
