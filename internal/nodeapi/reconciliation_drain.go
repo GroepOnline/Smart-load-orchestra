@@ -89,13 +89,15 @@ func (s *drainReconciliationService) requeueDrainJob(ctx context.Context, job do
 		return true, fmt.Errorf("nodeapi: re-enqueue drain-evicted job %q: %w", job.ID, err)
 	}
 	s.svc.wakePoolCapacity(ctx, poolID)
-	s.svc.emitDrainRequeued(ctx, job, att, poolID, reason)
+	if err := s.svc.emitDrainRequeued(ctx, job, att, poolID, reason); err != nil {
+		return true, err
+	}
 	return true, nil
 }
 
-func (s *drainReconciliationService) emitDrainRequeued(ctx context.Context, job domain.Job, att Attempt, poolID, reason string) {
+func (s *drainReconciliationService) emitDrainRequeued(ctx context.Context, job domain.Job, att Attempt, poolID, reason string) error {
 	if s.svc.deps.Outbox == nil {
-		return
+		return nil
 	}
 	now := s.svc.deps.Clock.Now().UTC()
 	eventID := domain.DeterministicEntityID(domain.KindEvent, "nodeapi-drain-requeued-v1", att.ID)
@@ -117,5 +119,8 @@ func (s *drainReconciliationService) emitDrainRequeued(ctx context.Context, job 
 			"front_of_tier": true,
 		},
 	}
-	_ = s.svc.deps.Outbox.Append(ctx, ev)
+	if err := s.svc.deps.Outbox.Append(ctx, ev); err != nil {
+		return fmt.Errorf("nodeapi: append drain_requeued event for attempt %q: %w", att.ID, err)
+	}
+	return nil
 }

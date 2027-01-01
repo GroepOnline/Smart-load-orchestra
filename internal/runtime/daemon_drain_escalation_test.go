@@ -397,3 +397,29 @@ dropSocket:
 		t.Fatal("timed out waiting for daemon exit")
 	}
 }
+
+func TestDrainControllerNilDeadlineInvalidatesStaleTimerGeneration(t *testing.T) {
+	t.Parallel()
+	entry := &inFlightAttempt{cancelSig: newOnceSignal(), evictSig: newOnceSignal()}
+	inFlight := &daemonInFlight{
+		inFlight: map[string]*inFlightAttempt{"att_stale_gen": entry},
+	}
+	ctrl := newDrainController(t.Context(), daemonTestClock{}, inFlight) // flake-guard:allow (deterministic direct fire invocation)
+	defer ctrl.Stop()
+
+	future := time.Now().Add(time.Hour).UTC()
+	ctrl.Apply(NodeFrame{Type: "drain", DrainDeadlineAt: &future})
+	ctrl.mu.Lock()
+	staleGen := ctrl.gen
+	ctrl.mu.Unlock()
+
+	// Applying a nil-deadline drain frame must invalidate any already-fired timer callback.
+	ctrl.Apply(NodeFrame{Type: "drain"})
+	ctrl.fire(staleGen)
+
+	select {
+	case <-entry.evictSig.ch:
+		t.Fatal("stale timer callback must not evict after nil-deadline drain frame")
+	default:
+	}
+}

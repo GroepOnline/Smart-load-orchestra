@@ -88,6 +88,7 @@ func (c *drainController) Apply(frame NodeFrame) {
 		return
 	}
 	if frame.DrainDeadlineAt == nil {
+		c.gen++
 		c.mu.Unlock()
 		return
 	}

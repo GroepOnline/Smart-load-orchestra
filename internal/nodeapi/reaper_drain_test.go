@@ -3,6 +3,7 @@ package nodeapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -204,5 +205,63 @@ func TestReapExpiredLeasesEnforcesDrainingSystemDeadline(t *testing.T) {
 	}
 	if !slices.Contains(wokenPools, poolID) {
 		t.Fatalf("wokenPools=%v; want %s", wokenPools, poolID)
+	}
+}
+
+func TestCompleteAttemptEvictedRequiresDrainingSystem(t *testing.T) {
+	env := newNodeTestEnv(t)
+	ctx := t.Context()
+
+	poolID, sysOnline := env.createSystem(t, domain.SystemOnline)
+	sysKey, err := redisstore.PoolSystemKey(poolID, sysOnline)
+	if err != nil {
+		t.Fatalf("PoolSystemKey: %v", err)
+	}
+	env.fake.Mu.Lock()
+	env.fake.Hash(sysKey)["status"] = string(domain.SystemOnline)
+	env.fake.Mu.Unlock()
+
+	jobID := env.id(t, domain.KindJob)
+	attID := env.id(t, domain.KindAttempt)
+	if _, err := env.store.OfferAttempt(ctx, redisstore.OfferAttemptInput{
+		PoolID: poolID, SystemID: sysOnline, AttemptID: attID, JobID: jobID,
+		HandoffMode: domain.HandoffJITEphemeral, Isolation: "moby-rootless", EstimatedUnits: 1,
+		Resources: domain.Resources{CPUMillis: 100, MemoryBytes: 100}, AcceptTTL: time.Minute,
+	}, redisstore.Pin{}); err != nil {
+		t.Fatalf("OfferAttempt: %v", err)
+	}
+	fence, _, err := env.store.ClaimAttemptWithRecoveryAt(ctx, poolID, sysOnline, attID, env.clock.Now().Add(5*time.Minute).UnixMilli(), "claim-"+attID, redisstore.Pin{})
+	if err != nil {
+		t.Fatalf("ClaimAttemptWithRecoveryAt: %v", err)
+	}
+	zero := int64(0)
+	_, _, _, err = env.svc.CompleteAttemptWithOutcomeClass(ctx, sysOnline, attID, fence, 143, string(domain.OutcomeClassEvicted), "", &zero, nil, nil, "idem-online-evict", []byte(`{"outcome_class":"evicted"}`))
+	if !errors.Is(err, ErrConflict) {
+		t.Fatalf("online system evicted completion err=%v; want ErrConflict", err)
+	}
+
+	// Transition the system to draining; evicted completion must now succeed.
+	rawSys, rev, err := env.entities.Load(ctx, domain.KindSystem, sysOnline)
+	if err != nil {
+		t.Fatalf("Load system: %v", err)
+	}
+	var sys domain.System
+	if err := json.Unmarshal(rawSys, &sys); err != nil {
+		t.Fatalf("unmarshal system: %v", err)
+	}
+	sys.Status = domain.SystemDraining
+	sys.Revision = rev + 1
+	sys.UpdatedAt = env.clock.Now()
+	updatedRaw, _ := json.Marshal(sys)
+	if _, err := env.entities.Save(ctx, domain.KindSystem, updatedRaw, rev); err != nil {
+		t.Fatalf("Save system: %v", err)
+	}
+
+	att, status, _, err := env.svc.CompleteAttemptWithOutcomeClass(ctx, sysOnline, attID, fence, 143, string(domain.OutcomeClassEvicted), "", &zero, nil, nil, "idem-draining-evict", []byte(`{"outcome_class":"evicted"}`))
+	if err != nil {
+		t.Fatalf("draining system evicted completion err=%v; want nil", err)
+	}
+	if status != 200 || att.OutcomeClass == nil || *att.OutcomeClass != domain.OutcomeClassEvicted {
+		t.Fatalf("status=%d outcome_class=%v; want 200/evicted", status, att.OutcomeClass)
 	}
 }

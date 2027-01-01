@@ -3,6 +3,7 @@ package nodeapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -236,4 +237,60 @@ func TestReconcileDrainEvictedPreservesUserCancellationPrecedence(t *testing.T) 
 			t.Fatalf("legacy cancelled job must not be requeued: enqueued=%v", store.enqueued)
 		}
 	})
+}
+
+type flakyDrainOutbox struct {
+	noopOutbox
+	failEventType string
+	failedOnce    bool
+}
+
+func (f *flakyDrainOutbox) Append(ctx context.Context, ev domain.Event) error {
+	if ev.Type == f.failEventType && !f.failedOnce {
+		f.failedOnce = true
+		return errors.New("injected outbox failure")
+	}
+	return f.noopOutbox.Append(ctx, ev)
+}
+
+func TestReconcileDrainEvictedPropagatesOutboxErrorAndRecovers(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(1_700_000_000, 0).UTC()
+	ctx := t.Context()
+	svc, base, _, _, _ := newDrainReconcileHarness(now)
+	flaky := &flakyDrainOutbox{failEventType: "job.drain.requeued"}
+	svc.deps.Outbox = flaky
+
+	poolID := domain.DeterministicEntityID(domain.KindPool, "pool-drain-outbox")
+	sysID := domain.DeterministicEntityID(domain.KindSystem, "sys-drain-outbox")
+	jobID := domain.DeterministicEntityID(domain.KindJob, "job-drain-outbox")
+	attID := domain.DeterministicEntityID(domain.KindAttempt, "att-drain-outbox")
+	seedCanonicalDrainJob(t, base, now, poolID, jobID, domain.JobRunning)
+
+	outcome := domain.OutcomeClassEvicted
+	measured := int64(0)
+	att := Attempt{
+		ID:            attID,
+		PoolID:        poolID,
+		JobID:         jobID,
+		SystemID:      sysID,
+		State:         domain.AttemptCancelled,
+		OutcomeClass:  &outcome,
+		MeasuredUsage: &measured,
+	}
+	if err := svc.reconcileTerminalAttempt(ctx, att); err == nil {
+		t.Fatal("expected error when Outbox.Append fails for job.drain.requeued")
+	}
+	if err := svc.reconcileTerminalAttempt(ctx, att); err != nil {
+		t.Fatalf("retry reconcileTerminalAttempt: %v", err)
+	}
+	found := false
+	for _, ev := range flaky.events {
+		if ev.Type == "job.drain.requeued" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected job.drain.requeued after retry, got %+v", flaky.events)
+	}
 }
