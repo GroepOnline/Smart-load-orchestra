@@ -21,9 +21,8 @@ const (
 )
 
 type (
-	transportError   = clibase.TransportError
-	httpStatusError  = clibase.HTTPStatusError
-	resolvedEndpoint = clibase.ResolvedEndpoint
+	transportError  = clibase.TransportError
+	httpStatusError = clibase.HTTPStatusError
 )
 
 var (

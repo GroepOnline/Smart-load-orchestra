@@ -13,7 +13,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/cliapp/clibase"
 )
 
-const envAuthToken = "CHEF_AUTH_TOKEN" //nolint:gosec // env var name, not a secret
+const envAuthToken = "CHEF_AUTH_TOKEN"
 
 type failingWriter struct{ err error }
 

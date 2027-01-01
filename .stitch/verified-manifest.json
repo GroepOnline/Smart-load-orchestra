@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "83a7432cc331b44a8a85f6b9b577912f420eb545",
   "base_tree_sha": "9ca67154a7773d2319a5ea79f943c9de14b6bf78",
-  "diff_digest_sha256": "94e31f799cbbacd6badda9793bf0097615adae75965e76f89bca01c450a5f23a",
+  "diff_digest_sha256": "29d4abddd0a251303820471c52512648a98bc88eaafca969fbcb946f573ae5a0",
   "checks": [
     "verify-lint",
     "verify-unit-pbt-cov"
@@ -761,7 +761,7 @@
     {
       "path": "internal/cliapp/authcmd/helpers_test.go",
       "status": "A",
-      "sha256": "5fd9b8e8ed1aa79d16a61a3d2b57204b6acf308c0b9f7cda1579132e1a2061e0"
+      "sha256": "1364298c640e16bec7de3c810e01298c1f23fd7049ea333c4e418166a6fda9bd"
     },
     {
       "path": "internal/cliapp/authcmd/tokensource_test.go",
@@ -1031,7 +1031,7 @@
     {
       "path": "internal/cliapp/ops/helpers_test.go",
       "status": "A",
-      "sha256": "0af3c43330a69473d5c02d19552d66d4d27215a2690577cb780192e780b2426f"
+      "sha256": "4ce8c6505e8ac3fc982317d17053362b1cae3ff3fd173ca71a4db78ebef7369a"
     },
     {
       "path": "internal/cliapp/ops/ops.go",
@@ -1091,7 +1091,7 @@
     {
       "path": "internal/cliapp/webhook.go",
       "status": "A",
-      "sha256": "a3e24203c78194273d4eb1e582dd847cdb4084ad032c6b2b473938ddfe72ad9a"
+      "sha256": "472aca72d66c9e7dffdee83f1cfb038b9fbeed51fb91a3d08f3c8fefc9f12733"
     },
     {
       "path": "internal/cliapp/webhook_test.go",

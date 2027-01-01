@@ -14,18 +14,6 @@ import (
 	"github.com/spf13/pflag"
 )
 
-func isolateEnv(t *testing.T) {
-	t.Helper()
-	t.Setenv("CHEF_CONTROL_ENDPOINT", "")
-	t.Setenv("CHEF_TELEMETRY_ENDPOINT", "")
-	t.Setenv("CHEF_AUTH_TOKEN", "")
-	t.Setenv("CHEF_CREDENTIAL_STORE", "file")
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("XDG_DATA_HOME", t.TempDir())
-	t.Setenv("HOME", t.TempDir())
-	resetCLITokenCache()
-}
-
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
 		return fmt.Errorf("missing command")
