@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "bb9d2bcddcd0e104b4f72ca85598a88175ccacb8",
-  "base_tree_sha": "b4b1765e8036862b162da367838a1ebb3c357298",
-  "diff_digest_sha256": "e2b8e06ef1067a8b6166cabf3ffd7805eebbe72d978a23bae60af0fd08819ab1",
+  "base_sha": "507e47ff1279e4395ad53ece860929f42df2ac68",
+  "base_tree_sha": "0fe2236a390335c10f4464f2db2d068713fc3983",
+  "diff_digest_sha256": "8e91fc2614ec6c15f5b2d4cab25daf5b866d4efed634b546821d860741318969",
   "checks": [
     "verify-gate"
   ],
@@ -133,19 +133,19 @@
       "sha256": "1858a06833b6d6ea60410f51edfa21e67427e539ceb822b3393c135d4918be6c"
     },
     {
-      "path": "internal/mobileui/dist/assets/index-Q2DsOrEM.js",
+      "path": "internal/mobileui/dist/assets/index-DMg0EwX6.js",
       "status": "D",
       "sha256": ""
     },
     {
-      "path": "internal/mobileui/dist/assets/index-W_yZldKw.js",
+      "path": "internal/mobileui/dist/assets/index-Dpk0cK15.js",
       "status": "A",
-      "sha256": "89b60f7ef1b48fa08acf2ed903045f04a087afdf834f73a41ddd0b2626963481"
+      "sha256": "476cfb7367f966c8a39c090af02a3f3cf53b1f1a5ac757128406653bcaaa0500"
     },
     {
       "path": "internal/mobileui/dist/index.html",
       "status": "M",
-      "sha256": "ef29ecb2d7ac1b6b9168ecdce99c10590e379ce2841822db68d51ca71f0e874c"
+      "sha256": "53dffd25f93aaa506ffa4fa3b50390165f0e82a79afc2345e2185850511f2f7f"
     },
     {
       "path": "internal/serverapp/background_workers.go",
