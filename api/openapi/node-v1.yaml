@@ -2354,6 +2354,7 @@ components:
         mode:
           type: string
           enum:
+            - read_only
             - read_write
       required:
         - cache_store_id

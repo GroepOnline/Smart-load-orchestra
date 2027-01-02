@@ -23,6 +23,7 @@ type MobyRootlessConfig struct {
 	ExpectedSignerWorkflow       string
 	AllowInlineAttestationBundle bool
 	PauseImage                   string
+	ProbeImage                   string
 	PidsMax                      int64
 	NetworkIsolated              bool
 	HiddenHostPaths              []string

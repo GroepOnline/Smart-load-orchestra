@@ -862,6 +862,9 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if AttemptCacheConfigMode("m0-invalid").Valid() {
 		t.Errorf("invalid AttemptCacheConfigMode should be rejected")
 	}
+	if !ReadOnly.Valid() {
+		t.Errorf("ReadOnly should be valid")
+	}
 	if !ReadWrite.Valid() {
 		t.Errorf("ReadWrite should be valid")
 	}

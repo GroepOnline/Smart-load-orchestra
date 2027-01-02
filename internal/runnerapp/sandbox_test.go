@@ -329,7 +329,7 @@ func TestMobyRootlessCLIRegistrationAndStartupProbe(t *testing.T) {
 	attDir := filepath.Join(dir, "attestations")
 
 	// 1. --moby-socket without --derive-job-command must fail validation.
-	if err := validateDerivationMode(derivationCLIInput{mobySocket: sockPath}); err == nil {
+	if err := validateDerivationMode(derivationCLIInput{moby: mobyCLIInput{socket: sockPath}}); err == nil {
 		t.Fatal("expected --moby-socket without --derive-job-command to fail")
 	}
 
@@ -338,7 +338,7 @@ func TestMobyRootlessCLIRegistrationAndStartupProbe(t *testing.T) {
 		derivation: derivationCLIInput{
 			enabled:          true,
 			sandboxIsolation: "moby-rootless",
-			mobySocket:       "/var/run/docker.sock",
+			moby:             mobyCLIInput{socket: "/var/run/docker.sock"},
 		},
 	}
 	if _, _, err := buildSandboxRegistryFromCLI(rootfulIn); err == nil {
@@ -348,26 +348,28 @@ func TestMobyRootlessCLIRegistrationAndStartupProbe(t *testing.T) {
 	// 3. Valid rootless socket and pinned Sigstore policy register moby-rootless driver.
 	validIn := attemptCLIInput{
 		derivation: derivationCLIInput{
-			enabled:             true,
-			workspaceRoot:       filepath.Join(dir, "ws"),
-			gitBaseURL:          filepath.Join(dir, "git"),
-			execEnvAllow:        "PATH",
-			repoMaterializeMS:   5000,
-			toolchainProbeMS:    1000,
-			sandboxIsolation:    "moby-rootless",
-			mobySocket:          sockPath,
-			mobyTrustedRootFile: trustedRoot,
-			mobyAttestationDir:  attDir,
-			mobyExpectedIssuer:  "https://token.actions.githubusercontent.example",
-			mobyExpectedRepo:    "GroepOnline/Smart-load-orchestra",
+			enabled:           true,
+			workspaceRoot:     filepath.Join(dir, "ws"),
+			gitBaseURL:        filepath.Join(dir, "git"),
+			execEnvAllow:      "PATH",
+			repoMaterializeMS: 5000,
+			toolchainProbeMS:  1000,
+			sandboxIsolation:  "moby-rootless",
+			moby: mobyCLIInput{
+				socket:          sockPath,
+				trustedRootFile: trustedRoot,
+				attestationDir:  attDir,
+				expectedIssuer:  "https://token.actions.githubusercontent.example",
+				expectedRepo:    "GroepOnline/Smart-load-orchestra",
+			},
 		},
 	}
 	// Missing any required Sigstore policy flag must fail fast before accepting attempts.
 	for name, mutate := range map[string]func(*derivationCLIInput){
-		"missing trusted root":    func(d *derivationCLIInput) { d.mobyTrustedRootFile = "" },
-		"missing attestation dir": func(d *derivationCLIInput) { d.mobyAttestationDir = "" },
-		"missing expected issuer": func(d *derivationCLIInput) { d.mobyExpectedIssuer = "" },
-		"missing expected repo":   func(d *derivationCLIInput) { d.mobyExpectedRepo = "" },
+		"missing trusted root":    func(d *derivationCLIInput) { d.moby.trustedRootFile = "" },
+		"missing attestation dir": func(d *derivationCLIInput) { d.moby.attestationDir = "" },
+		"missing expected issuer": func(d *derivationCLIInput) { d.moby.expectedIssuer = "" },
+		"missing expected repo":   func(d *derivationCLIInput) { d.moby.expectedRepo = "" },
 	} {
 		badIn := validIn
 		mutate(&badIn.derivation)

@@ -169,10 +169,13 @@ func TestValidateReplayAndResolveCacheStore(t *testing.T) {
 	if err != nil || gotStore == nil || gotStore.ID != csID {
 		t.Fatalf("ResolveAttemptCacheStore: %+v err=%v", gotStore, err)
 	}
-	if cfg := ConfigFromStore(gotStore); cfg == nil || cfg.CacheStoreID != csID {
-		t.Fatalf("ConfigFromStore: %+v", cfg)
+	if cfg := ConfigFromStore(gotStore, "trusted"); cfg == nil || cfg.CacheStoreID != csID || cfg.Mode != "read_write" {
+		t.Fatalf("ConfigFromStore trusted: %+v", cfg)
 	}
-	if ConfigFromStore(nil) != nil {
+	if cfg := ConfigFromStore(gotStore, "untrusted"); cfg == nil || cfg.CacheStoreID != csID || cfg.Mode != "read_only" {
+		t.Fatalf("ConfigFromStore untrusted: %+v", cfg)
+	}
+	if ConfigFromStore(nil, "trusted") != nil {
 		t.Fatal("expected nil ConfigFromStore for nil store")
 	}
 	if disabled, err := ResolveAttemptCacheStore(context.Background(), store, poolID, &domain.ExecutionProfile{CachePolicy: "disabled"}); err != nil || disabled != nil {
@@ -191,7 +194,14 @@ func TestValidateReplayAndResolveCacheStore(t *testing.T) {
 		t.Fatalf("PrepareInput: %+v err=%v", in, err)
 	}
 	if err := AuthorizeBatch(cs, storage.ScopeTrusted, "t1", items, testErrs); err != nil {
-		t.Fatalf("AuthorizeBatch: %v", err)
+		t.Fatalf("AuthorizeBatch trusted: %v", err)
+	}
+	if err := AuthorizeBatch(cs, storage.ScopeUntrusted, "t1", items, testErrs); !errors.Is(err, testErrs.Forbidden) {
+		t.Fatalf("expected Forbidden for untrusted PUT, got %v", err)
+	}
+	getItems := []CachePresignItem{{Key: "gocache/v1/action/a", Method: http.MethodGet}}
+	if err := AuthorizeBatch(cs, storage.ScopeUntrusted, "t1", getItems, testErrs); err != nil {
+		t.Fatalf("expected untrusted GET to succeed, got %v", err)
 	}
 }
 
