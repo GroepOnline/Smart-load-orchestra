@@ -532,10 +532,10 @@ func TestReleaseWorkflowContract(t *testing.T) {
 		t.Fatalf("release.yml top-level permissions must be empty, got %#v", wf["permissions"])
 	}
 	jobs := workflowJobs(t, wf)
-	if len(jobs) != 7 {
-		t.Fatalf("expected 7 release jobs, got %d", len(jobs))
+	if len(jobs) != 8 {
+		t.Fatalf("expected 8 release jobs, got %d", len(jobs))
 	}
-	for _, jobID := range []string{"validate-and-build", "publish-github-release", "publish-oci-image", "stage-m4-release", "promote-production", "notify-posthog-release"} {
+	for _, jobID := range []string{"validate-and-build", "publish-github-release", "publish-oci-image", "stage-m4-release", "promote-production", "notify-posthog-release", "sync-release-linear-notion"} {
 		job, ok := jobs[jobID]
 		if !ok {
 			t.Fatalf("missing release job %s", jobID)
@@ -1027,7 +1027,7 @@ func TestWorkflowsDoNotHardPinEphemeralRunner(t *testing.T) {
 		".github/workflows/verify.yml":             {"upload-coverage-go", "verify-ts-sdk", "verify-mobile-ui", "verify"},
 		".github/workflows/hygiene.yml":            {"hygiene"},
 		".github/workflows/auto-tag.yml":           {"auto-tag"},
-		".github/workflows/release.yml":            {"validate-and-build", "publish-github-release", "stage-m4-release", "notify-posthog-release"},
+		".github/workflows/release.yml":            {"validate-and-build", "publish-github-release", "stage-m4-release", "notify-posthog-release", "sync-release-linear-notion"},
 		".github/workflows/flaky-nightly.yml":      {"deps-tidy"},
 		".github/workflows/sync-linear-notion.yml": {"sync"},
 		".github/workflows/error-to-insight.yml":   {"classify", "triage"},

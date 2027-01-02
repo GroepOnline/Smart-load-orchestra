@@ -1240,3 +1240,139 @@ jobs:
               -d "$payload" "$POSTHOG_RELEASE_WEBHOOK_URL" >/dev/null
           fi
           echo "Emitted ci_release_published telemetry for ${TAG} (${TARGET_SHA}) to PostHog"
+
+  sync-release-linear-notion:
+    name: Sync promoted release to Linear & Notion
+    needs:
+      - validate-and-build
+      - publish-github-release
+      - publish-oci-image
+      - promote-production
+    runs-on: ["self-hosted", "Linux", "ARM64", "slo-arm64", "lanes-arm64"]
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout release commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: http.version
+          GIT_CONFIG_VALUE_0: HTTP/1.1
+        with:
+          ref: ${{ needs.validate-and-build.outputs.target }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Detect preinstalled Go
+        id: go_check
+        run: |
+          want="$(awk '/^go / {print $2; exit}' go.mod)"
+          if command -v go >/dev/null 2>&1 && [ "$(go version | awk '{print $3}' | sed 's/^go//')" = "$want" ]; then
+            echo "has_go=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_go=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Go
+        if: steps.go_check.outputs.has_go != 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Build slo-tool
+        run: CGO_ENABLED=0 go build -o "${RUNNER_TEMP}/bin/slo-tool" ./tools/cmd/slo-tool
+
+      - name: Extract release metadata & Linear issue IDs
+        id: meta
+        timeout-minutes: 1
+        env:
+          RELEASE_TAG: ${{ needs.validate-and-build.outputs.tag }}
+          TARGET_SHA: ${{ needs.validate-and-build.outputs.target }}
+          OCI_IMAGE: ${{ needs.publish-oci-image.outputs.image_name }}
+          OCI_DIGEST: ${{ needs.publish-oci-image.outputs.image_digest }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          prev_tag="$(git describe --tags --abbrev=0 --match 'v*' "${TARGET_SHA}^" 2>/dev/null || true)"
+          if [ -n "$prev_tag" ]; then
+            commit_msgs="$(git log --format='%B' "${prev_tag}..${TARGET_SHA}")"
+          else
+            commit_msgs="$(git log -n 50 --format='%B' "${TARGET_SHA}")"
+          fi
+          printf '%s\n' "$commit_msgs" | "${RUNNER_TEMP}/bin/slo-tool" sync-meta \
+            --release-tag "$RELEASE_TAG" \
+            --commit-sha "$TARGET_SHA" \
+            --release-url "https://github.com/${REPOSITORY}/releases/tag/${RELEASE_TAG}" \
+            --oci-image "$OCI_IMAGE" \
+            --oci-digest "$OCI_DIGEST" \
+            --commits-stdin
+
+      - name: Sync release comment and Done state to Linear
+        id: linear
+        continue-on-error: true
+        timeout-minutes: 2
+        if: steps.meta.outputs.issue_ids != ''
+        env:
+          LINEAR_API_KEY: ${{ secrets.LINEAR_ACCESS_KEY || secrets.LINEAR_API_KEY }}
+          SUMMARY: ${{ steps.meta.outputs.summary }}
+          EVENT_URL: ${{ steps.meta.outputs.url }}
+          ISSUE_IDS: ${{ steps.meta.outputs.issue_ids }}
+          EVENT_TYPE: ${{ steps.meta.outputs.event_type }}
+          COMMIT_SHA: ${{ steps.meta.outputs.commit_sha }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          OCI_DIGEST: ${{ needs.publish-oci-image.outputs.image_digest }}
+          IDEMPOTENCY_KEY: ${{ steps.meta.outputs.idempotency_key }}
+          RELEASE_PROMOTED: "true"
+          LINEAR_STATE_DONE: ${{ vars.LINEAR_STATE_DONE }}
+        run: |
+          if [ -z "${LINEAR_API_KEY:-}" ]; then
+            echo "LINEAR_API_KEY is not configured; skipping Linear release sync"
+            echo "skipped=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          "${RUNNER_TEMP}/bin/slo-tool" sync-linear
+
+      - name: Append deduplicated release entry to Notion
+        id: notion
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          NOTION_SPEC_PAGE_ID: ${{ vars.NOTION_SPEC_PAGE_ID }}
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+          SUMMARY: ${{ steps.meta.outputs.summary }}
+          EVENT_URL: ${{ steps.meta.outputs.url }}
+          ISSUE_IDS: ${{ steps.meta.outputs.issue_ids }}
+          IDEMPOTENCY_KEY: ${{ steps.meta.outputs.idempotency_key }}
+        run: |
+          if [ -z "${NOTION_TOKEN:-}" ]; then
+            echo "NOTION_TOKEN is not configured; skipping Notion release sync"
+            echo "skipped=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -z "${NOTION_SPEC_PAGE_ID:-}" ]; then
+            echo "NOTION_SPEC_PAGE_ID is not configured; skipping Notion release sync"
+            echo "skipped=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          "${RUNNER_TEMP}/bin/slo-tool" sync-notion
+
+      - name: Report release sync outcome
+        id: report
+        if: always()
+        timeout-minutes: 1
+        env:
+          META_OUTCOME: ${{ steps.meta.outcome }}
+          META_CONCLUSION: ${{ steps.meta.conclusion }}
+          LINEAR_OUTCOME: ${{ steps.linear.outputs.skipped == 'true' && 'skipped' || steps.linear.outcome }}
+          LINEAR_CONCLUSION: ${{ steps.linear.outputs.skipped == 'true' && 'skipped' || steps.linear.conclusion }}
+          LINEAR_POSTED: ${{ steps.linear.outputs.linear_posted }}
+          LINEAR_SKIPPED: ${{ steps.linear.outputs.linear_skipped }}
+          LINEAR_TRANSITIONED: ${{ steps.linear.outputs.linear_transitioned }}
+          LINEAR_FAILED: ${{ steps.linear.outputs.linear_failed }}
+          NOTION_OUTCOME: ${{ steps.notion.outputs.skipped == 'true' && 'skipped' || steps.notion.outcome }}
+          NOTION_CONCLUSION: ${{ steps.notion.outputs.skipped == 'true' && 'skipped' || steps.notion.conclusion }}
+          NOTION_SKIPPED: ${{ steps.notion.outputs.notion_skipped }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: '"${RUNNER_TEMP}/bin/slo-tool" sync-report'

@@ -32,7 +32,7 @@ func jobFlagTakesValue(flag string) bool {
 		"--state", "--tenant-id", "--repository-id", "--pool-id", "--cursor", "--limit",
 		"--profile-id", "--priority", "--cpu-millis", "--memory-bytes", "--disk-bytes", "--budget-id",
 		"--ids", "--reason", "--depends-on", "--service-ref", "--service", "--output-input",
-		"--file", "-f", "--source-id", "--trust-tier", "--handoff-mode", "--estimated-units", "--log-tail-lines":
+		"--format", "--file", "-f", "--source-id", "--trust-tier", "--handoff-mode", "--estimated-units", "--log-tail-lines":
 		return true
 	default:
 		return false
@@ -50,7 +50,7 @@ func jobUsage(w io.Writer) {
   chef-cli job approve <jobId> [--if-match <rev>] [--idempotency-key <key>] [--yes] [--dry-run] [--endpoint <url>]
   chef-cli job reject <jobId> [--if-match <rev>] [--idempotency-key <key>] [--yes] [--dry-run] [--endpoint <url>]
   chef-cli job list [--state <state>] [--tenant-id <id>] [--repository-id <id>] [--pool-id <id>] [--cursor <cursor>] [--limit <n>] [--endpoint <url>]
-  chef-cli job attempts <jobId> [--cursor <cursor>] [--json] [--endpoint <url>]
+  chef-cli job attempts <jobId> [--cursor <cursor>] [--format table|json] [--table] [--json] [--endpoint <url>]
   chef-cli job inspect <jobId> [--log-tail-lines <n>] [--json] [--endpoint <url>]
   chef-cli job cancel <jobId> [--idempotency-key <key>] [--dry-run] [--endpoint <url>]
   chef-cli job cancel (--ids <id[,id...]> | [--state <state>] [--tenant-id <id>] [--repository-id <id>] [--pool-id <id>] [--cursor <cursor>] [--yes]) [--limit <n>] [--reason <text>] [--idempotency-key <key>] [--dry-run] [--endpoint <url>]
@@ -110,7 +110,9 @@ func jobAttemptsCmd(ctx context.Context, args []string, stdout, stderr io.Writer
 	fs.SetOutput(stderr)
 	endpoint := fs.String("endpoint", "", telemetryEndpointFlagHelp)
 	cursor := fs.String("cursor", "", "exclusive pagination cursor from the previous page")
-	asJSON := fs.Bool("json", false, "emit raw JSON response")
+	format := fs.String("format", "table", "output format (table|json)")
+	asTable := fs.Bool("table", false, "emit formatted attempt telemetry table (alias for --format table)")
+	asJSON := fs.Bool("json", false, "emit raw JSON response (alias for --format json)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
 			return nil
@@ -119,6 +121,10 @@ func jobAttemptsCmd(ctx context.Context, args []string, stdout, stderr io.Writer
 	}
 	if fs.NArg() != 1 {
 		return fmt.Errorf("job attempts requires exactly one job id")
+	}
+	effectiveFormat, err := resolveAttemptsFormat(*format, fs.Changed("format"), *asTable, *asJSON)
+	if err != nil {
+		return err
 	}
 	jobID, err := resourceID(fs.Arg(0), "job id")
 	if err != nil {
@@ -129,7 +135,7 @@ func jobAttemptsCmd(ctx context.Context, args []string, stdout, stderr io.Writer
 		return err
 	}
 	path := jobAttemptsPath(jobID, strings.TrimSpace(*cursor))
-	if *asJSON {
+	if effectiveFormat == "json" {
 		return telemetryGetPath(ctx, ep.BaseURL, ep.ControlFallback, path, stdout)
 	}
 	page, err := fetchJobAttemptsPage(ctx, ep.BaseURL, ep.ControlFallback, jobID, strings.TrimSpace(*cursor))
@@ -137,6 +143,33 @@ func jobAttemptsCmd(ctx context.Context, args []string, stdout, stderr io.Writer
 		return err
 	}
 	return execcmd.WriteJobAttemptsTable(stdout, page)
+}
+
+func resolveAttemptsFormat(raw string, formatChanged, asTable, asJSON bool) (string, error) {
+	if asTable && asJSON {
+		return "", fmt.Errorf("cannot combine --table and --json")
+	}
+	f := strings.TrimSpace(raw)
+	if asTable {
+		if formatChanged && f != "table" {
+			return "", fmt.Errorf("cannot combine --table with --format %q", f)
+		}
+		return "table", nil
+	}
+	if asJSON {
+		if formatChanged && f != "json" {
+			return "", fmt.Errorf("cannot combine --json with --format %q", f)
+		}
+		return "json", nil
+	}
+	switch f {
+	case "", "table":
+		return "table", nil
+	case "json":
+		return "json", nil
+	default:
+		return "", fmt.Errorf("invalid --format %q (want table or json)", raw)
+	}
 }
 
 func parseAttemptOrJobTarget(fs *pflag.FlagSet, jobFlag, commandName, argLabel string) (string, string, error) {

@@ -2,9 +2,17 @@
   import { describeApiError } from "../lib/api";
   import { capitalize, formatBytes, formatDurationMs, formatRelativeTime, statusTone } from "../lib/format";
   import type { OrchestraStore } from "../lib/store.svelte";
-  import type { JobDiagnostics, JobDiagnosticsCacheTelemetry, JobRecord } from "../lib/types";
+  import type {
+    JobDiagnostics,
+    JobDiagnosticsCacheTelemetry,
+    JobInspectorTab,
+    JobRecord,
+  } from "../lib/types";
   import BottomSheet from "./BottomSheet.svelte";
   import Icon from "./Icon.svelte";
+  import JobAttemptsPanel from "./JobAttemptsPanel.svelte";
+  import JobCachePanel from "./JobCachePanel.svelte";
+  import JobSidecarsPanel from "./JobSidecarsPanel.svelte";
 
   interface Props {
     store: OrchestraStore;
@@ -14,6 +22,14 @@
 
   let { store, job, onclose }: Props = $props();
 
+  const TABS: { id: JobInspectorTab; label: string }[] = [
+    { id: "summary", label: "Summary" },
+    { id: "attempts", label: "Attempts & Logs" },
+    { id: "sidecars", label: "Sidecars & Outputs" },
+    { id: "cache", label: "Cache" },
+  ];
+
+  let activeTab = $state<JobInspectorTab>("summary");
   let diagnostics = $state<JobDiagnostics | null>(null);
   let loadingDiag = $state(false);
   let diagError = $state("");
@@ -28,6 +44,10 @@
   let canRetry = $derived(
     job.state === "failed" || job.state === "cancelled" || job.state === "succeeded",
   );
+  let sidecarCount = $derived(
+    (diagnostics?.service_refs?.length ?? job.service_refs?.length ?? 0) +
+      (diagnostics?.services?.length ?? job.services?.length ?? 0),
+  );
 
   $effect(() => {
     const targetJobId = job.id;
@@ -39,19 +59,13 @@
     store
       .getJobDiagnostics(targetJobId, 100)
       .then((res) => {
-        if (!cancelled) {
-          diagnostics = res;
-        }
+        if (!cancelled) diagnostics = res;
       })
       .catch((err) => {
-        if (!cancelled) {
-          diagError = describeApiError(err);
-        }
+        if (!cancelled) diagError = describeApiError(err);
       })
       .finally(() => {
-        if (!cancelled) {
-          loadingDiag = false;
-        }
+        if (!cancelled) loadingDiag = false;
       });
     return () => {
       cancelled = true;
@@ -114,141 +128,194 @@
   closeLabel="Close job inspector"
   {onclose}
 >
-  <div class="diag-stack">
-    <div class="card detail-grid">
-      <div class="kv">
-        <span class="k">Pool</span>
-        <span class="v mono truncate">{diagnostics?.pool_id || job.pool_id}</span>
-      </div>
-      <div class="kv">
-        <span class="k">Profile</span>
-        <span class="v mono truncate">{diagnostics?.profile_id || job.profile_id}</span>
-      </div>
-      {#if diagnostics?.cache_store_id}
-        <div class="kv">
-          <span class="k">Cache Store</span>
-          <span class="v mono truncate">{diagnostics.cache_store_id}</span>
-        </div>
-      {/if}
-      <div class="kv">
-        <span class="k">Priority</span>
-        <span class="v mono tabular-nums">{job.priority}</span>
-      </div>
-      <div class="kv">
-        <span class="k">Updated</span>
-        <span class="v mono">{formatRelativeTime(job.updated_at)}</span>
-      </div>
-    </div>
+  <div class="tab-bar" role="tablist" aria-label="Job inspector sections">
+    {#each TABS as tab (tab.id)}
+      <button
+        type="button"
+        role="tab"
+        id={`job-tab-${tab.id}`}
+        aria-selected={activeTab === tab.id}
+        aria-controls={`job-panel-${tab.id}`}
+        class="tab-pill"
+        class:tab-active={activeTab === tab.id}
+        onclick={() => (activeTab = tab.id)}
+      >
+        {tab.label}
+      </button>
+    {/each}
+  </div>
 
-    {#if loadingDiag}
-      <div class="card status-box" role="status" aria-live="polite">Loading execution diagnostics…</div>
-    {:else if diagError}
-      <div class="card error-box" role="alert">
-        <p class="error-text">{diagError}</p>
-        <button type="button" class="retry-diag-btn" onclick={() => (reloadTick += 1)}>
-          Retry diagnostics
-        </button>
+  {#if activeTab === "summary"}
+    <div id="job-panel-summary" role="tabpanel" aria-labelledby="job-tab-summary" class="diag-stack">
+      <div class="card detail-grid">
+        <div class="kv">
+          <span class="k">Pool</span>
+          <span class="v mono truncate">{diagnostics?.pool_id || job.pool_id}</span>
+        </div>
+        <div class="kv">
+          <span class="k">Profile</span>
+          <span class="v mono truncate">{diagnostics?.profile_id || job.profile_id}</span>
+        </div>
+        {#if diagnostics?.cache_store_id}
+          <div class="kv">
+            <span class="k">Cache Store</span>
+            <span class="v mono truncate">{diagnostics.cache_store_id}</span>
+          </div>
+        {/if}
+        <div class="kv">
+          <span class="k">Priority</span>
+          <span class="v mono tabular-nums">{job.priority}</span>
+        </div>
+        {#if job.system_id}
+          <div class="kv">
+            <span class="k">Runner</span>
+            <span class="v mono truncate">{job.system_id}</span>
+          </div>
+        {/if}
+        {#if job.handoff_mode}
+          <div class="kv">
+            <span class="k">Handoff</span>
+            <span class="v mono">{job.handoff_mode}</span>
+          </div>
+        {/if}
+        <div class="kv">
+          <span class="k">Sidecars</span>
+          <span class="v mono tabular-nums">{sidecarCount}</span>
+        </div>
+        {#if job.attempt_count !== undefined}
+          <div class="kv">
+            <span class="k">Attempts</span>
+            <span class="v mono tabular-nums">{job.attempt_count}</span>
+          </div>
+        {/if}
+        <div class="kv">
+          <span class="k">Updated</span>
+          <span class="v mono">{formatRelativeTime(job.updated_at)}</span>
+        </div>
       </div>
-    {:else if diagnostics}
-      {#if (diagnostics.services?.length ?? 0) > 0 || (diagnostics.service_refs?.length ?? 0) > 0}
-        <section class="card section-card" aria-label="Sidecars">
-          <h3 class="section-title">Sidecars</h3>
-          {#if diagnostics.service_refs?.length}
-            <div class="chip-row">
-              {#each diagnostics.service_refs as ref (ref)}
-                <span class="chip mono">{ref}</span>
-              {/each}
-            </div>
-          {/if}
-          {#each diagnostics.services ?? [] as svc (svc.name)}
-            <div class="item-row">
-              <div class="item-head">
-                <span class="item-name mono">{svc.name}</span>
-                {#if svc.ports?.length}
-                  <span class="item-meta mono">ports {svc.ports.join(", ")}</span>
+
+      {#if loadingDiag}
+        <div class="card status-box" role="status" aria-live="polite">Loading execution diagnostics…</div>
+      {:else if diagError}
+        <div class="card error-box" role="alert">
+          <p class="error-text">{diagError}</p>
+          <button type="button" class="retry-diag-btn" onclick={() => (reloadTick += 1)}>
+            Retry diagnostics
+          </button>
+        </div>
+      {:else if diagnostics}
+        {#if (diagnostics.services?.length ?? 0) > 0 || (diagnostics.service_refs?.length ?? 0) > 0}
+          <section class="card section-card" aria-label="Sidecars">
+            <h3 class="section-title">Sidecars</h3>
+            {#if diagnostics.service_refs?.length}
+              <div class="chip-row">
+                {#each diagnostics.service_refs as ref (ref)}
+                  <span class="chip mono">{ref}</span>
+                {/each}
+              </div>
+            {/if}
+            {#each diagnostics.services ?? [] as svc (svc.name)}
+              <div class="item-row">
+                <div class="item-head">
+                  <span class="item-name mono">{svc.name}</span>
+                  {#if svc.ports?.length}
+                    <span class="item-meta mono">ports {svc.ports.join(", ")}</span>
+                  {/if}
+                </div>
+                <p class="item-sub mono truncate" title={svc.image}>{shortImage(svc.image)}</p>
+                {#if svc.resources}
+                  <p class="item-sub mono tabular-nums">
+                    {svc.resources.cpu_millis ?? 0}m CPU · {formatBytes(svc.resources.memory_bytes)}
+                  </p>
                 {/if}
               </div>
-              <p class="item-sub mono truncate" title={svc.image}>{shortImage(svc.image)}</p>
-              {#if svc.resources}
-                <p class="item-sub mono tabular-nums">
-                  {svc.resources.cpu_millis ?? 0}m CPU · {formatBytes(svc.resources.memory_bytes)}
-                </p>
+            {/each}
+          </section>
+        {/if}
+
+        {#if depBindings.length > 0 || outputEntries.length > 0}
+          <section class="card section-card" aria-label="DAG Outputs">
+            <div class="section-head">
+              <h3 class="section-title">DAG Outputs</h3>
+              {#if diagnostics.outputs_truncated}
+                <span class="pill-warn">Truncated</span>
               {/if}
             </div>
-          {/each}
-        </section>
-      {/if}
+            {#each depBindings as b}
+              <div class="kv-col">
+                <span class="k mono">{b.jobId}.{b.key} → {b.target}{b.required ? " *" : ""}</span>
+              </div>
+            {/each}
+            {#each outputEntries as entry}
+              <div class="kv">
+                <span class="k mono">{entry.scope}:{entry.key}</span>
+                <span class="v mono truncate" title={entry.value}>{entry.value}</span>
+              </div>
+            {/each}
+          </section>
+        {/if}
 
-      {#if depBindings.length > 0 || outputEntries.length > 0}
-        <section class="card section-card" aria-label="DAG Outputs">
+        <section class="card section-card" aria-label="Attempts and Cache Telemetry">
+          <h3 class="section-title">Attempts &amp; Cache Telemetry ({diagnostics.attempts.length})</h3>
+          {#if diagnostics.attempts.length === 0}
+            <p class="muted">No execution attempts recorded yet.</p>
+          {:else}
+            {#each diagnostics.attempts as att (att.id)}
+              <div class="item-row">
+                <div class="item-head">
+                  <span class="item-name mono truncate">{att.id}</span>
+                  <span class="badge badge-{statusTone(att.state)}">{capitalize(att.state)}</span>
+                </div>
+                <p class="item-sub mono">
+                  {att.system_id || "unassigned"}{att.outcome_class ? ` · ${att.outcome_class}` : ""}{att.measured_duration_ms != null ? ` · ${formatDurationMs(att.measured_duration_ms)}` : ""}
+                </p>
+                <p class="item-sub">{formatCacheRatio(att.cache_telemetry)}</p>
+                {#if att.cache_telemetry && ((att.cache_telemetry.remote_download_bytes ?? 0) > 0 || (att.cache_telemetry.remote_upload_bytes ?? 0) > 0 || (att.cache_telemetry.remote_latency_ms ?? 0) > 0)}
+                  <p class="item-sub mono">
+                    ↓ {formatBytes(att.cache_telemetry.remote_download_bytes)} · ↑ {formatBytes(att.cache_telemetry.remote_upload_bytes)}{att.cache_telemetry.remote_latency_ms ? ` · ${att.cache_telemetry.remote_latency_ms}ms` : ""}
+                  </p>
+                {/if}
+                {#if att.outputs && Object.keys(att.outputs).length > 0}
+                  {#each Object.entries(att.outputs) as [ok, ov] (ok)}
+                    <div class="kv">
+                      <span class="k mono">out:{ok}</span>
+                      <span class="v mono truncate" title={ov}>{ov}</span>
+                    </div>
+                  {/each}
+                {/if}
+              </div>
+            {/each}
+          {/if}
+        </section>
+
+        <section class="card section-card" aria-label="Latest Attempt Logs">
           <div class="section-head">
-            <h3 class="section-title">DAG Outputs</h3>
-            {#if diagnostics.outputs_truncated}
-              <span class="pill-warn">Truncated</span>
+            <h3 class="section-title">Latest Attempt Logs ({diagnostics.latest_attempt_logs.length})</h3>
+            {#if diagnostics.log_tail_truncated}
+              <span class="pill-warn">Tail capped</span>
             {/if}
           </div>
-          {#each depBindings as b}
-            <div class="kv-col">
-              <span class="k mono">{b.jobId}.{b.key} → {b.target}{b.required ? " *" : ""}</span>
-            </div>
-          {/each}
-          {#each outputEntries as entry}
-            <div class="kv">
-              <span class="k mono">{entry.scope}:{entry.key}</span>
-              <span class="v mono truncate" title={entry.value}>{entry.value}</span>
-            </div>
-          {/each}
+          {#if diagnostics.latest_attempt_logs.length === 0}
+            <p class="muted">No log lines available for the latest attempt.</p>
+          {:else}
+            <pre class="log-tail mono">{diagnostics.latest_attempt_logs.map((l) => `[${l.offset}] ${l.message}`).join("\n")}</pre>
+          {/if}
         </section>
       {/if}
-
-      <section class="card section-card" aria-label="Attempts and Cache Telemetry">
-        <h3 class="section-title">Attempts &amp; Cache Telemetry ({diagnostics.attempts.length})</h3>
-        {#if diagnostics.attempts.length === 0}
-          <p class="muted">No execution attempts recorded yet.</p>
-        {:else}
-          {#each diagnostics.attempts as att (att.id)}
-            <div class="item-row">
-              <div class="item-head">
-                <span class="item-name mono truncate">{att.id}</span>
-                <span class="badge badge-{statusTone(att.state)}">{capitalize(att.state)}</span>
-              </div>
-              <p class="item-sub mono">
-                {att.system_id || "unassigned"}{att.outcome_class ? ` · ${att.outcome_class}` : ""}{att.measured_duration_ms != null ? ` · ${formatDurationMs(att.measured_duration_ms)}` : ""}
-              </p>
-              <p class="item-sub">{formatCacheRatio(att.cache_telemetry)}</p>
-              {#if att.cache_telemetry && ((att.cache_telemetry.remote_download_bytes ?? 0) > 0 || (att.cache_telemetry.remote_upload_bytes ?? 0) > 0 || (att.cache_telemetry.remote_latency_ms ?? 0) > 0)}
-                <p class="item-sub mono">
-                  ↓ {formatBytes(att.cache_telemetry.remote_download_bytes)} · ↑ {formatBytes(att.cache_telemetry.remote_upload_bytes)}{att.cache_telemetry.remote_latency_ms ? ` · ${att.cache_telemetry.remote_latency_ms}ms` : ""}
-                </p>
-              {/if}
-              {#if att.outputs && Object.keys(att.outputs).length > 0}
-                {#each Object.entries(att.outputs) as [ok, ov] (ok)}
-                  <div class="kv">
-                    <span class="k mono">out:{ok}</span>
-                    <span class="v mono truncate" title={ov}>{ov}</span>
-                  </div>
-                {/each}
-              {/if}
-            </div>
-          {/each}
-        {/if}
-      </section>
-
-      <section class="card section-card" aria-label="Latest Attempt Logs">
-        <div class="section-head">
-          <h3 class="section-title">Latest Attempt Logs ({diagnostics.latest_attempt_logs.length})</h3>
-          {#if diagnostics.log_tail_truncated}
-            <span class="pill-warn">Tail capped</span>
-          {/if}
-        </div>
-        {#if diagnostics.latest_attempt_logs.length === 0}
-          <p class="muted">No log lines available for the latest attempt.</p>
-        {:else}
-          <pre class="log-tail mono">{diagnostics.latest_attempt_logs.map((l) => `[${l.offset}] ${l.message}`).join("\n")}</pre>
-        {/if}
-      </section>
-    {/if}
-  </div>
+    </div>
+  {:else if activeTab === "attempts"}
+    <div id="job-panel-attempts" role="tabpanel" aria-labelledby="job-tab-attempts">
+      <JobAttemptsPanel {store} jobId={job.id} />
+    </div>
+  {:else if activeTab === "sidecars"}
+    <div id="job-panel-sidecars" role="tabpanel" aria-labelledby="job-tab-sidecars">
+      <JobSidecarsPanel {store} {job} />
+    </div>
+  {:else}
+    <div id="job-panel-cache" role="tabpanel" aria-labelledby="job-tab-cache">
+      <JobCachePanel {store} jobId={job.id} />
+    </div>
+  {/if}
 
   {#snippet footer()}
     <div class="btn-grid">
@@ -275,163 +342,56 @@
 </BottomSheet>
 
 <style>
-  .diag-stack {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
+  .tab-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+  .tab-pill {
+    flex: 0 0 auto; min-height: 34px; padding: 5px 10px; border-radius: 999px;
+    border: 1px solid var(--outline-variant); background: var(--surface-lowest);
+    color: var(--on-surface-variant); font-size: 12px; font-weight: 600; white-space: nowrap;
   }
-  .detail-grid,
-  .section-card {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-  .section-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-  }
-  .section-title {
-    margin: 0;
-    font-size: 13px;
-    font-weight: 700;
-    color: var(--on-surface);
-  }
-  .kv {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 12px;
-    font-size: 13px;
-  }
-  .kv-col {
-    font-size: 12px;
-  }
-  .k {
-    color: var(--on-surface-variant);
-    flex-shrink: 0;
-  }
-  .v {
-    color: var(--on-surface);
-    font-weight: 500;
-  }
-  .status-box,
-  .muted {
-    font-size: 13px;
-    color: var(--on-surface-variant);
-    margin: 0;
-  }
+  .tab-active { background: var(--primary); border-color: var(--primary); color: var(--on-primary, #ffffff); }
+  .diag-stack { display: flex; flex-direction: column; gap: 12px; }
+  .detail-grid, .section-card { display: flex; flex-direction: column; gap: 10px; }
+  .section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .section-title { margin: 0; font-size: 13px; font-weight: 700; color: var(--on-surface); }
+  .kv { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 13px; }
+  .kv-col { font-size: 12px; }
+  .k { color: var(--on-surface-variant); flex-shrink: 0; }
+  .v { color: var(--on-surface); font-weight: 500; }
+  .status-box, .muted { font-size: 13px; color: var(--on-surface-variant); margin: 0; }
   .error-box {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    border: 1px solid rgba(186, 26, 26, 0.35);
-    background: var(--error-container);
+    display: flex; flex-direction: column; gap: 8px;
+    border: 1px solid rgba(186, 26, 26, 0.35); background: var(--error-container);
   }
-  .error-text {
-    margin: 0;
-    font-size: 13px;
-    color: var(--error);
-  }
+  .error-text { margin: 0; font-size: 13px; color: var(--error); }
   .retry-diag-btn {
-    align-self: flex-start;
-    padding: 6px 12px;
-    border-radius: 8px;
-    font-size: 12px;
-    font-weight: 600;
-    background: var(--surface-lowest);
-    color: var(--primary);
-    border: 1px solid var(--primary);
+    align-self: flex-start; padding: 6px 12px; border-radius: 8px; font-size: 12px; font-weight: 600;
+    background: var(--surface-lowest); color: var(--primary); border: 1px solid var(--primary);
   }
-  .chip-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
+  .chip-row { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip, .pill-warn {
+    font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--surface-container);
   }
-  .chip {
-    font-size: 11px;
-    padding: 2px 8px;
-    border-radius: 999px;
-    background: var(--surface-container);
-    color: var(--on-surface);
-  }
-  .pill-warn {
-    font-size: 11px;
-    font-weight: 600;
-    padding: 2px 8px;
-    border-radius: 999px;
-    background: var(--surface-container);
-    color: var(--on-surface-variant);
-  }
+  .chip { color: var(--on-surface); }
+  .pill-warn { font-weight: 600; color: var(--on-surface-variant); }
   .item-row {
-    padding-top: 8px;
-    border-top: 1px solid rgba(191, 199, 210, 0.35);
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
+    padding-top: 8px; border-top: 1px solid rgba(191, 199, 210, 0.35);
+    display: flex; flex-direction: column; gap: 4px;
   }
-  .item-row:first-of-type {
-    padding-top: 0;
-    border-top: none;
-  }
-  .item-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-  }
-  .item-name {
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--on-surface);
-  }
-  .item-meta,
-  .item-sub {
-    margin: 0;
-    font-size: 12px;
-    color: var(--on-surface-variant);
-  }
+  .item-row:first-of-type { padding-top: 0; border-top: none; }
+  .item-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .item-name { font-size: 12px; font-weight: 600; color: var(--on-surface); }
+  .item-meta, .item-sub { margin: 0; font-size: 12px; color: var(--on-surface-variant); }
   .log-tail {
-    margin: 0;
-    padding: 10px;
-    border-radius: 8px;
-    background: var(--surface-container);
-    color: var(--on-surface);
-    font-size: 11px;
-    line-height: 1.45;
-    max-height: 220px;
-    overflow: auto;
-    white-space: pre-wrap;
-    word-break: break-word;
+    margin: 0; padding: 10px; border-radius: 8px; background: var(--surface-container);
+    color: var(--on-surface); font-size: 11px; line-height: 1.45; max-height: 220px;
+    overflow: auto; white-space: pre-wrap; word-break: break-word;
   }
-  .btn-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px;
-  }
+  .btn-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
   .action-btn {
-    min-height: 48px;
-    border-radius: 10px;
-    font-size: 14px;
-    font-weight: 600;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
+    min-height: 48px; border-radius: 10px; font-size: 14px; font-weight: 600;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   }
-  .action-btn:disabled {
-    opacity: 0.45;
-    cursor: not-allowed;
-  }
-  .btn-cancel {
-    background: var(--error-container);
-    color: var(--error);
-    border: 1px solid rgba(186, 26, 26, 0.3);
-  }
-  .btn-retry {
-    background: var(--surface-lowest);
-    color: var(--primary);
-    border: 1px solid var(--primary);
-  }
+  .action-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn-cancel { background: var(--error-container); color: var(--error); border: 1px solid rgba(186, 26, 26, 0.3); }
+  .btn-retry { background: var(--surface-lowest); color: var(--primary); border: 1px solid var(--primary); }
 </style>
