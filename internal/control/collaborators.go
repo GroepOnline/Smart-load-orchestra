@@ -60,12 +60,17 @@ func NewService(cfg Config, deps Dependencies) (*Service, error) {
 	return s, nil
 }
 
+type ilbReplayExporterHolder struct {
+	exporter ILBReplayExporter
+}
+
 type ilbPolicyService struct {
-	svc       *Service
-	ilbState  atomic.Pointer[ilbSchedulerState]
-	ilbMu     sync.Mutex
-	ilbSync   ilbSyncTracker
-	ilbMetric ilbTelemetryLimiter
+	svc            *Service
+	ilbState       atomic.Pointer[ilbSchedulerState]
+	ilbMu          sync.Mutex
+	ilbSync        ilbSyncTracker
+	ilbMetric      ilbTelemetryLimiter
+	replayExporter atomic.Pointer[ilbReplayExporterHolder]
 }
 
 type approvalService struct {

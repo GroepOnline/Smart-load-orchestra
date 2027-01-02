@@ -209,6 +209,9 @@ operations:
   RollbackILBPolicy:
     mcp_tool: rollback_ilb_policy
     cli_command: ilb rollback
+  RunILBAutoresearch:
+    mcp_tool: run_ilb_autoresearch
+    cli_command: ilb autoresearch
 
   # Schemas & adapter types
   GetSchema:
