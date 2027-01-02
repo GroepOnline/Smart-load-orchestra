@@ -2,11 +2,15 @@ package serverapp
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
 )
 
 func startMobileUITestServer(t *testing.T, mobileUI bool) (string, func()) {
@@ -47,12 +51,23 @@ func TestServeMobileUIDisabledReturns404AndKeepsRootUnchanged(t *testing.T) {
 		t.Fatalf("GET /app with mobileUI=false status = %d, want 404", res.StatusCode)
 	}
 
-	rootRes, _ := doRootRequest(t, http.MethodGet, base+"/", "text/html")
+	rootRes, rootHTML := doRootRequest(t, http.MethodGet, base+"/", "text/html")
 	if rootRes.StatusCode != http.StatusOK {
 		t.Fatalf("GET / status = %d, want 200", rootRes.StatusCode)
 	}
 	if csp := rootRes.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'none'") {
 		t.Errorf("GET / CSP = %q, want script-src 'none'", csp)
+	}
+	if strings.Contains(rootHTML, `href="/app"`) {
+		t.Errorf("GET / HTML unexpectedly advertised /app when mobileUI=false")
+	}
+	_, rootJSON := doRootRequest(t, http.MethodGet, base+"/", "application/json")
+	var payload observability.RootStatusPayload
+	if err := json.Unmarshal([]byte(rootJSON), &payload); err != nil {
+		t.Fatalf("decode GET / JSON: %v", err)
+	}
+	if slices.Contains(payload.Endpoints, "/app") {
+		t.Errorf("GET / JSON unexpectedly included /app when mobileUI=false: %v", payload.Endpoints)
 	}
 }
 
@@ -87,11 +102,22 @@ func TestServeMobileUIEnabledMountsAppManifestAndSW(t *testing.T) {
 		t.Errorf("GET /app/sw.js Service-Worker-Allowed = %q, want /app/", scope)
 	}
 
-	rootRes, _ := doRootRequest(t, http.MethodGet, base+"/", "text/html")
+	rootRes, rootHTML := doRootRequest(t, http.MethodGet, base+"/", "text/html")
 	if rootRes.StatusCode != http.StatusOK {
 		t.Fatalf("GET / status = %d, want 200", rootRes.StatusCode)
 	}
 	if csp := rootRes.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'none'") {
 		t.Errorf("GET / CSP = %q, want script-src 'none' unchanged", csp)
+	}
+	if !strings.Contains(rootHTML, `<a href="/app"><code>/app</code></a>`) {
+		t.Errorf("GET / HTML missing clickable /app link when mobileUI=true")
+	}
+	_, rootJSON := doRootRequest(t, http.MethodGet, base+"/", "application/json")
+	var payload observability.RootStatusPayload
+	if err := json.Unmarshal([]byte(rootJSON), &payload); err != nil {
+		t.Fatalf("decode GET / JSON: %v", err)
+	}
+	if !slices.Contains(payload.Endpoints, "/app") {
+		t.Errorf("GET / JSON missing /app when mobileUI=true: %v", payload.Endpoints)
 	}
 }

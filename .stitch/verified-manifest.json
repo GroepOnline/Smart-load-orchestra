@@ -5,25 +5,11 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "82c8513a4600ef2846ee7f2c92f32c37dd5b856a",
-  "base_tree_sha": "48e3ea91801911deaaa702feb3d0d80c1ecb81e4",
-  "diff_digest_sha256": "cc1ba66236fa42e1cb59c4b4346b8298d05a5e83160cf8267561ffaac036606d",
+  "base_sha": "9aa0754bab4cce36b0f20a2ea7a2415473cffb30",
+  "base_tree_sha": "14312754f23c0eb4fe29c9e328d8eb353eaa8a42",
+  "diff_digest_sha256": "e425959ea0844d50da481455e2f260931218a9d7e128b8a9c047bd03e8406a86",
   "checks": [
-    "check-agents-md",
-    "check-domain-exports",
-    "check-file-budgets",
-    "check-hygiene",
-    "check-large-files",
-    "check-runtime-flake-guards",
-    "check-test-complexity",
-    "check-test-only-prod-funcs",
-    "check-todo-debt",
-    "check-tooling-hygiene",
-    "go-fix",
-    "go-test-tools",
-    "golangci-lint",
-    "revive",
-    "verify-hygiene"
+    "verify-gate"
   ],
   "changed_files": [
     {
@@ -147,19 +133,19 @@
       "sha256": "1858a06833b6d6ea60410f51edfa21e67427e539ceb822b3393c135d4918be6c"
     },
     {
-      "path": "internal/mobileui/dist/assets/index-D-rMxGDa.js",
+      "path": "internal/mobileui/dist/assets/index-BrUv9Ttk.js",
+      "status": "A",
+      "sha256": "527b0c38650db30f9d75ad99ad9599531c968bf4a9fe877901459af19aa4ea81"
+    },
+    {
+      "path": "internal/mobileui/dist/assets/index-DSZfkD3A.js",
       "status": "D",
       "sha256": ""
     },
     {
-      "path": "internal/mobileui/dist/assets/index-QAI2iMwt.js",
-      "status": "A",
-      "sha256": "bb2e5f189225b01fb80096ca7c4d0e9aa2c5c4e73b2d36a937ca3ec275cd6286"
-    },
-    {
       "path": "internal/mobileui/dist/index.html",
       "status": "M",
-      "sha256": "b246c16dd9e0a69098f2274d31906e61e597250eae3c4b527943ab308c7186a6"
+      "sha256": "7513a89af2f1a22f8f57cff98d306b1091ec6e4ccebcf643184d0101e62ad44f"
     },
     {
       "path": "internal/serverapp/background_workers.go",
