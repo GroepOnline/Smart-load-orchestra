@@ -13,42 +13,46 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbsim"
 )
 
-func makeOptimizerReplayBundle(t *testing.T) ilbsim.ReplayBundle {
-	t.Helper()
-	recs := []ilbsim.ReplayRecord{
-		{
-			SchemaVersion: ilbsim.ReplaySchemaVersion,
-			Kind:          ilbsim.ReplayKindSnapshot,
-			Sequence:      1,
-			TimestampMs:   1_000,
-			Snapshot: &ilbsim.ReplaySnapshot{
-				Pools: []ilbsim.ReplayPool{{ID: "pool_opt", Tiers: []ilb.PoolTier{{Tier: 1, Placement: ilb.PlacementSpread}}}},
-				Systems: []ilbsim.ReplaySystem{
-					{
-						ID:                 "sys_1",
-						PoolID:             "pool_opt",
-						Tier:               1,
-						Status:             ilb.StatusOnline,
-						Resources:          ilb.Resources{CPUMillis: 8000, MemoryBytes: 16 << 30},
-						MaxConcurrency:     4,
-						SupportedIsolation: []string{"container"},
-						HandoffModes:       []string{ilb.HandoffJITEphemeral},
-						PSI:                ilb.PSI{CPUAvg10: 15_000_000, MemoryAvg10: 20_000_000, IOAvg10: 5_000_000, AsOfMs: 1_000},
-					},
-					{
-						ID:                 "sys_2",
-						PoolID:             "pool_opt",
-						Tier:               1,
-						Status:             ilb.StatusOnline,
-						Resources:          ilb.Resources{CPUMillis: 8000, MemoryBytes: 16 << 30},
-						MaxConcurrency:     4,
-						SupportedIsolation: []string{"container"},
-						HandoffModes:       []string{ilb.HandoffJITEphemeral},
-						PSI:                ilb.PSI{CPUAvg10: 35_000_000, MemoryAvg10: 40_000_000, IOAvg10: 10_000_000, AsOfMs: 1_000},
-					},
+func makeOptimizerReplaySnapshot() ilbsim.ReplayRecord {
+	return ilbsim.ReplayRecord{
+		SchemaVersion: ilbsim.ReplaySchemaVersion,
+		Kind:          ilbsim.ReplayKindSnapshot,
+		Sequence:      1,
+		TimestampMs:   1_000,
+		Snapshot: &ilbsim.ReplaySnapshot{
+			Pools: []ilbsim.ReplayPool{{ID: "pool_opt", Tiers: []ilb.PoolTier{{Tier: 1, Placement: ilb.PlacementSpread}}}},
+			Systems: []ilbsim.ReplaySystem{
+				{
+					ID:                 "sys_1",
+					PoolID:             "pool_opt",
+					Tier:               1,
+					Status:             ilb.StatusOnline,
+					Resources:          ilb.Resources{CPUMillis: 8000, MemoryBytes: 16 << 30},
+					MaxConcurrency:     4,
+					SupportedIsolation: []string{"container"},
+					HandoffModes:       []string{ilb.HandoffJITEphemeral},
+					PSI:                ilb.PSI{CPUAvg10: 15_000_000, MemoryAvg10: 20_000_000, IOAvg10: 5_000_000, AsOfMs: 1_000},
+				},
+				{
+					ID:                 "sys_2",
+					PoolID:             "pool_opt",
+					Tier:               1,
+					Status:             ilb.StatusOnline,
+					Resources:          ilb.Resources{CPUMillis: 8000, MemoryBytes: 16 << 30},
+					MaxConcurrency:     4,
+					SupportedIsolation: []string{"container"},
+					HandoffModes:       []string{ilb.HandoffJITEphemeral},
+					PSI:                ilb.PSI{CPUAvg10: 35_000_000, MemoryAvg10: 40_000_000, IOAvg10: 10_000_000, AsOfMs: 1_000},
 				},
 			},
 		},
+	}
+}
+
+func makeOptimizerReplayBundle(t *testing.T) ilbsim.ReplayBundle {
+	t.Helper()
+	recs := []ilbsim.ReplayRecord{
+		makeOptimizerReplaySnapshot(),
 		{
 			SchemaVersion: ilbsim.ReplaySchemaVersion,
 			Kind:          ilbsim.ReplayKindJobArrival,
@@ -139,29 +143,7 @@ func TestCrossStackReplayParity(t *testing.T) {
 	// Build a bundle exercising causal counterfactual outcomes, snapshot
 	// replacement, missing-pool dead selector, and non-zero DegradedRatio.
 	recs := []ilbsim.ReplayRecord{
-		{
-			SchemaVersion: ilbsim.ReplaySchemaVersion,
-			Kind:          ilbsim.ReplayKindSnapshot,
-			Sequence:      1,
-			TimestampMs:   1_000,
-			Snapshot: &ilbsim.ReplaySnapshot{
-				Pools: []ilbsim.ReplayPool{{ID: "pool_opt", Tiers: []ilb.PoolTier{{Tier: 1, Placement: ilb.PlacementSpread}}}},
-				Systems: []ilbsim.ReplaySystem{
-					{
-						ID: "sys_1", PoolID: "pool_opt", Tier: 1, Status: ilb.StatusOnline,
-						Resources: ilb.Resources{CPUMillis: 8000, MemoryBytes: 16 << 30}, MaxConcurrency: 4,
-						SupportedIsolation: []string{"container"}, HandoffModes: []string{ilb.HandoffJITEphemeral},
-						PSI: ilb.PSI{CPUAvg10: 15_000_000, MemoryAvg10: 20_000_000, IOAvg10: 5_000_000, AsOfMs: 1_000},
-					},
-					{
-						ID: "sys_2", PoolID: "pool_opt", Tier: 1, Status: ilb.StatusOnline,
-						Resources: ilb.Resources{CPUMillis: 8000, MemoryBytes: 16 << 30}, MaxConcurrency: 4,
-						SupportedIsolation: []string{"container"}, HandoffModes: []string{ilb.HandoffJITEphemeral},
-						PSI: ilb.PSI{CPUAvg10: 35_000_000, MemoryAvg10: 40_000_000, IOAvg10: 10_000_000, AsOfMs: 1_000},
-					},
-				},
-			},
-		},
+		makeOptimizerReplaySnapshot(),
 		{
 			SchemaVersion: ilbsim.ReplaySchemaVersion, Kind: ilbsim.ReplayKindOutcome, Sequence: 2, TimestampMs: 1_050,
 			Outcome: &ilbsim.ReplayOutcome{SystemID: "sys_1", LatencyMs: 40, Cost: 400_000, Failed: false},

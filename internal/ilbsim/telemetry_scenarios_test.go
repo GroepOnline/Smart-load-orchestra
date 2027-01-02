@@ -41,7 +41,7 @@ func TestOutcomeTelemetryPopulatedWithoutDigestDrift(t *testing.T) {
 
 func TestOutcomeTelemetryEdgeCases(t *testing.T) {
 	var empty OutcomeTelemetry
-	empty.finalize()
+	_ = empty.finalizeWithSamples()
 	if empty.MeanLatencyMs != 0 || empty.P95LatencyMs != 0 || empty.FailureRate != 0 {
 		t.Fatalf("unexpected non-zero empty telemetry: %+v", empty)
 	}
@@ -53,7 +53,7 @@ func TestOutcomeTelemetryEdgeCases(t *testing.T) {
 	for i := int64(1); i <= 20; i++ {
 		tel.record(i*10, i*100, i%5 == 0)
 	}
-	tel.finalize()
+	_ = tel.finalizeWithSamples()
 	if tel.Count != 20 || tel.Failures != 4 {
 		t.Fatalf("got count=%d failures=%d, want 20/4", tel.Count, tel.Failures)
 	}
