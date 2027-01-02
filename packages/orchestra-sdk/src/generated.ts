@@ -44,9 +44,9 @@ export {
 };
 
 export const ORCHESTRA_CONTRACT_DIGESTS = {
-  "control-v1.yaml": "0b2f6cfbe988d31b18b499e5a6ffe43f7df7271728b602aa32616c220b494705",
+  "control-v1.yaml": "b8acdb4c9b9b514121b6a7117ce041ebb2bdedecb2560081fb94d22b360c8afa",
   "node-v1.yaml": "0d8267f4ffde52fb02004520b202750537a05746d57ba682b94384aaf6c9f020",
-  "telemetry-v1.yaml": "ca19bde118772db984655652c2879346866080eb4911f72b0d45c3e46a09591d",
+  "telemetry-v1.yaml": "e2e8280f4e4b67359021e9643afb15e25b26cab48b295fbc45e372522b5cfd7b",
 } as const;
 
 export const ORCHESTRA_OPERATIONS = {
@@ -142,6 +142,7 @@ export const ORCHESTRA_PATHS = {
   GetWebhookDestination: "/v1/control/webhooks/out/{id}",
   Heartbeat: "/v1/node/{sysId}/heartbeat",
   ImportConfig: "/v1/control/config/import",
+  IngestTelemetryEvent: "/v1/telemetry/events/ingest",
   IssueAttemptCredentials: "/v1/node/attempts/{attId}/credentials",
   IssueNodeTicket: "/v1/node/{sysId}/ws-ticket",
   IssueTelemetryTicket: "/v1/telemetry/ws-tickets",
@@ -178,6 +179,7 @@ export const ORCHESTRA_PATHS = {
   PresignArtifact: "/v1/node/attempts/{attId}/artifacts/presign",
   PresignCacheBatch: "/v1/node/attempts/{attId}/cache/presign",
   PresignUpstreamArtifacts: "/v1/node/attempts/{attId}/artifacts/upstream",
+  PreviewSourceIngest: "/v1/control/sources/{id}/preview",
   PreviewWebhookDestination: "/v1/control/webhooks/out/{id}/preview",
   PromoteShadowILBPolicy: "/v1/control/policy/ilb/promote",
   PutApproval: "/v1/control/approvals/{id}",

@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
+	"net/http"
+	"strings"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/control/webhookin"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
@@ -357,25 +359,16 @@ func (s *jobLifecycleService) ReceiveWebhook(ctx context.Context, opts MutateOpt
 				return out, err
 			}
 			if prio, ok := payload["priority"].(float64); ok {
-				if math.Trunc(prio) != prio || prio >= 9223372036854775808.0 || prio < -9223372036854775808.0 {
-					return out, unprocessable(ErrCodeUnprocessable, fmt.Sprintf("priority %.0f is outside the signed integer range", prio), nil)
-				}
-				if int64(prio) > src.CronPriorityCap && src.CronPriorityCap > 0 {
-					return out, unprocessable(ErrCodeUnprocessable, fmt.Sprintf("priority %.0f exceeds source cron_priority_cap %d", prio, src.CronPriorityCap), nil)
+				if msg := webhookin.CheckPriorityCap(src.CronPriorityCap, prio); msg != "" {
+					return out, unprocessable(ErrCodeUnprocessable, msg, nil)
 				}
 			}
 			if !opts.DryRun {
 				now := s.svc.nowUTC()
 				ev := domain.Event{
-					ID:            eventID,
-					SchemaVersion: domain.SchemaV1,
-					Revision:      1,
-					CreatedAt:     now,
-					UpdatedAt:     now,
-					Type:          "webhook.received",
-					Provenance:    domain.EventProvenanceWebhook,
-					Shard:         s.svc.shardFor(sourceID),
-					Data:          map[string]any{"source_id": sourceID, "payload": payload},
+					ID: eventID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now,
+					Type: "webhook.received", Provenance: domain.EventProvenanceWebhook, Shard: s.svc.shardFor(sourceID),
+					Data: map[string]any{"source_id": sourceID, "payload": payload},
 				}
 				if err := s.svc.deps.Outbox.Append(ctx, ev); err != nil {
 					return out, translateError(err)
@@ -387,4 +380,66 @@ func (s *jobLifecycleService) ReceiveWebhook(ctx context.Context, opts MutateOpt
 		return zero, err
 	}
 	return res.Value, nil
+}
+
+// ReceiveSignedWebhook verifies inbound signatures fail-closed on raw bytes,
+// normalizes vendor payloads, binds _chef_webhook_trigger to Source.TenantID, and appends to outbox.
+func (s *registrationLeaseService) ReceiveSignedWebhook(ctx context.Context, opts MutateOptions, sourceID string, rawBody []byte, header http.Header) (AcceptedResult, error) {
+	if err := domain.ValidateEntityID(domain.KindSource, sourceID); err != nil {
+		return AcceptedResult{}, badRequest(err.Error(), err)
+	}
+	src, _, err := getEntity[domain.Source](ctx, s.svc, domain.KindSource, sourceID)
+	if err != nil {
+		return AcceptedResult{}, err
+	}
+	prep, kind, msg, cause := webhookin.PrepareSignedDelivery(ctx, s.svc.deps.SecretResolver, src, rawBody, header, s.svc.nowUTC())
+	if kind != webhookin.ErrNone {
+		return AcceptedResult{}, mapWebhookInErr(kind, msg, cause)
+	}
+	if strings.TrimSpace(opts.IdempotencyKey) == "" {
+		opts.IdempotencyKey = prep.RawDeliveryID
+	}
+	if prep.TenantID != "" {
+		opts.TenantID = prep.TenantID
+	}
+	cid := domain.DeterministicEntityID(domain.KindEvent, "webhook-in:"+sourceID, opts.IdempotencyKey)
+	res, err := runIdempotent(ctx, s.svc, opts, "webhook:in", sourceID, prep.RequestFingerprint, cid, "",
+		func(ctx context.Context, eventID string, _ bool) (idemOutcome[AcceptedResult], error) {
+			if !opts.DryRun {
+				if err := s.svc.deps.Outbox.Append(ctx, webhookin.BuildOutboxEvent(prep, eventID, s.svc.nowUTC(), s.svc.shardFor)); err != nil {
+					return idemOutcome[AcceptedResult]{}, translateError(err)
+				}
+			}
+			return idemOutcome[AcceptedResult]{Value: AcceptedResult{ID: eventID, State: "accepted"}, Status: 202}, nil
+		})
+	return res.Value, err
+}
+
+// PreviewSourceIngest performs dry-run inbound normalization without writing to the outbox.
+func (s *registrationLeaseService) PreviewSourceIngest(ctx context.Context, id string, input SourceIngestPreviewInput) (SourceIngestPreviewResult, error) {
+	if err := domain.ValidateEntityID(domain.KindSource, id); err != nil {
+		return SourceIngestPreviewResult{}, badRequest(err.Error(), err)
+	}
+	src, _, err := getEntity[domain.Source](ctx, s.svc, domain.KindSource, id)
+	if err != nil {
+		return SourceIngestPreviewResult{}, err
+	}
+	res, kind, msg, cause := webhookin.PreviewSource(src, input)
+	if kind != webhookin.ErrNone {
+		return SourceIngestPreviewResult{}, mapWebhookInErr(kind, msg, cause)
+	}
+	return res, nil
+}
+
+func mapWebhookInErr(kind webhookin.ErrKind, msg string, cause error) error {
+	switch kind {
+	case webhookin.ErrUnauthorized:
+		return unauthorized(msg)
+	case webhookin.ErrForbidden:
+		return forbidden(msg)
+	case webhookin.ErrUnprocessable:
+		return unprocessable(ErrCodeUnprocessable, msg, cause)
+	default:
+		return badRequest(msg, cause)
+	}
 }

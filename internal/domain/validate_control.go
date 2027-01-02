@@ -12,16 +12,7 @@ import (
 // accept_ttl_ms >= failover + heartbeat (overflow-safe comparisons).
 func (p *PlatformPolicy) Validate() error {
 	const kind = KindPlatformPolicy
-	if err := firstErr(
-		p.validateKind(kind),
-		checkPos(kind, "heartbeat_interval_ms", p.HeartbeatIntervalMs), checkPos(kind, "accept_ttl_ms", p.AcceptTTLMs),
-		checkPos(kind, "running_lease_ttl_ms", p.RunningLeaseTTLMs), checkPos(kind, "reaper_interval_ms", p.ReaperIntervalMs),
-		checkPos(kind, "self_fence_margin_ms", p.SelfFenceMarginMs), checkPos(kind, "offline_log_buffer_bytes", p.OfflineLogBufferBytes),
-		checkPos(kind, "node_jwt_max_ttl_sec", p.NodeJWTMaxTTLSec), checkPos(kind, "runner_image_max_age_days", p.RunnerImageMaxAgeDays),
-		checkNonNeg(kind, "failover_budget_ms", p.FailoverBudgetMs), checkNonNeg(kind, "max_burst_starts_per_minute", p.MaxBurstStartsPerMinute),
-		checkNonNeg(kind, "burst_hold_sec", p.BurstHoldSec), checkNonNeg(kind, "burst_cooldown_sec", p.BurstCooldownSec),
-		p.validateLeaseTiming(), validatePolicyLimits(p.Limits),
-	); err != nil {
+	if err := firstErr(p.validateKind(kind), checkPos(kind, "heartbeat_interval_ms", p.HeartbeatIntervalMs), checkPos(kind, "accept_ttl_ms", p.AcceptTTLMs), checkPos(kind, "running_lease_ttl_ms", p.RunningLeaseTTLMs), checkPos(kind, "reaper_interval_ms", p.ReaperIntervalMs), checkPos(kind, "self_fence_margin_ms", p.SelfFenceMarginMs), checkPos(kind, "offline_log_buffer_bytes", p.OfflineLogBufferBytes), checkPos(kind, "node_jwt_max_ttl_sec", p.NodeJWTMaxTTLSec), checkPos(kind, "runner_image_max_age_days", p.RunnerImageMaxAgeDays), checkNonNeg(kind, "failover_budget_ms", p.FailoverBudgetMs), checkNonNeg(kind, "max_burst_starts_per_minute", p.MaxBurstStartsPerMinute), checkNonNeg(kind, "burst_hold_sec", p.BurstHoldSec), checkNonNeg(kind, "burst_cooldown_sec", p.BurstCooldownSec), p.validateLeaseTiming(), validatePolicyLimits(p.Limits)); err != nil {
 		return err
 	}
 	if p.ControlEndpoints == nil {
@@ -93,22 +84,12 @@ func (s *System) Validate() error {
 
 func (s *System) validateShape() error {
 	const kind = KindSystem
-	return firstErr(
-		checkRef(kind, "adapter_type_id", s.AdapterTypeID, KindAdapterType), checkRef(kind, "pool_id", s.PoolID, KindPool),
-		checkPos(kind, "tier", s.Tier), checkResources(kind, "resources", s.Resources),
-		checkStrings(kind, "supported_isolation", s.SupportedIsolation), checkStrings(kind, "capabilities", s.Capabilities), checkStrings(kind, "labels", s.Labels),
-		checkEnums(kind, "handoff_modes", s.HandoffModes, HandoffMode.Valid),
-		validateToolchainCapabilities(kind, "toolchain_capabilities", s.ToolchainCapabilities),
-	)
+	return firstErr(checkRef(kind, "adapter_type_id", s.AdapterTypeID, KindAdapterType), checkRef(kind, "pool_id", s.PoolID, KindPool), checkPos(kind, "tier", s.Tier), checkResources(kind, "resources", s.Resources), checkStrings(kind, "supported_isolation", s.SupportedIsolation), checkStrings(kind, "capabilities", s.Capabilities), checkStrings(kind, "labels", s.Labels), checkEnums(kind, "handoff_modes", s.HandoffModes, HandoffMode.Valid), validateToolchainCapabilities(kind, "toolchain_capabilities", s.ToolchainCapabilities))
 }
 
 func (s *System) validateGovernance() error {
 	const kind = KindSystem
-	return firstErr(
-		checkNonEmpty(kind, "trust_policy", s.TrustPolicy), checkOptRef(kind, "rate_card_ref", s.RateCardRef, KindRateCard),
-		checkOptRef(kind, "budget_ref", s.BudgetRef, KindBudget), checkOptRef(kind, "secret_ref", s.SecretRef, KindSecretRef),
-		checkPos(kind, "max_concurrency", s.MaxConcurrency), checkEnum(kind, "status", s.Status, s.Status.Valid()),
-	)
+	return firstErr(checkNonEmpty(kind, "trust_policy", s.TrustPolicy), checkOptRef(kind, "rate_card_ref", s.RateCardRef, KindRateCard), checkOptRef(kind, "budget_ref", s.BudgetRef, KindBudget), checkOptRef(kind, "secret_ref", s.SecretRef, KindSecretRef), checkPos(kind, "max_concurrency", s.MaxConcurrency), checkEnum(kind, "status", s.Status, s.Status.Valid()))
 }
 
 func (s *System) validateOverrides() error {
@@ -118,12 +99,9 @@ func (s *System) validateOverrides() error {
 			return err
 		}
 	}
-	for _, opt := range []struct {
-		name string
-		v    *int64
-	}{{"max_burst_starts_per_minute", s.MaxBurstStartsPerMinute}, {"burst_hold_sec", s.BurstHoldSec}, {"burst_cooldown_sec", s.BurstCooldownSec}} {
-		if opt.v != nil {
-			if err := checkNonNeg(kind, opt.name, *opt.v); err != nil {
+	for name, v := range map[string]*int64{"max_burst_starts_per_minute": s.MaxBurstStartsPerMinute, "burst_hold_sec": s.BurstHoldSec, "burst_cooldown_sec": s.BurstCooldownSec} {
+		if v != nil {
+			if err := checkNonNeg(kind, name, *v); err != nil {
 				return err
 			}
 		}
@@ -185,12 +163,7 @@ func (p *ExecutionProfile) Validate() error {
 			return invalid(kind, "specs_by_isolation."+k, "must be an object")
 		}
 	}
-	return firstErr(
-		checkResources(kind, "default_resources", p.DefaultResources), checkPos(kind, "timeout_sec", p.TimeoutSec),
-		checkNonEmpty(kind, "cache_policy", p.CachePolicy), checkOptRef(kind, "cache_store_id", p.CacheStoreID, KindCacheStore),
-		checkIDSlice(kind, "allowed_secret_refs", p.AllowedSecretRefs, KindSecretRef),
-		p.RetryPolicy.Validate(kind, "retry_policy"), validateServiceTemplates(kind, p.ServiceTemplates),
-	)
+	return firstErr(checkResources(kind, "default_resources", p.DefaultResources), checkPos(kind, "timeout_sec", p.TimeoutSec), checkNonEmpty(kind, "cache_policy", p.CachePolicy), checkOptRef(kind, "cache_store_id", p.CacheStoreID, KindCacheStore), checkIDSlice(kind, "allowed_secret_refs", p.AllowedSecretRefs, KindSecretRef), p.RetryPolicy.Validate(kind, "retry_policy"), validateServiceTemplates(kind, p.ServiceTemplates))
 }
 
 func validateServiceTemplates(kind EntityKind, templates map[string]ServiceTemplate) error {
@@ -284,35 +257,25 @@ func validServiceIdent(s string, maxLen int, first, rest func(byte) bool) bool {
 	}
 	return true
 }
-
 func validServiceTemplateName(name string) bool {
 	alnum := func(c byte) bool { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') }
 	return validServiceIdent(name, 63, alnum, func(c byte) bool { return alnum(c) || c == '.' || c == '_' || c == '-' })
 }
-
 func validServiceEnvKey(key string) bool {
 	alpha := func(c byte) bool { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_' }
 	return validServiceIdent(key, 128, alpha, func(c byte) bool { return alpha(c) || (c >= '0' && c <= '9') })
 }
-
 func (c *CacheStore) Validate() error {
 	const kind = KindCacheStore
-	return firstErr(
-		c.validateKind(kind), checkURI(kind, "endpoint", c.Endpoint), checkNonEmpty(kind, "bucket", c.Bucket),
-		checkRef(kind, "secret_ref", c.SecretRef, KindSecretRef), checkPos(kind, "presign_ttl_sec", c.PresignTTLSec),
-		checkPos(kind, "part_size_bytes", c.PartSizeBytes), checkNonEmpty(kind, "namespace_policy.trusted", c.NamespacePolicy.Trusted),
-		checkNonEmpty(kind, "namespace_policy.untrusted", c.NamespacePolicy.Untrusted),
-	)
+	return firstErr(c.validateKind(kind), checkURI(kind, "endpoint", c.Endpoint), checkNonEmpty(kind, "bucket", c.Bucket), checkRef(kind, "secret_ref", c.SecretRef, KindSecretRef), checkPos(kind, "presign_ttl_sec", c.PresignTTLSec), checkPos(kind, "part_size_bytes", c.PartSizeBytes), checkNonEmpty(kind, "namespace_policy.trusted", c.NamespacePolicy.Trusted), checkNonEmpty(kind, "namespace_policy.untrusted", c.NamespacePolicy.Untrusted))
 }
-
 func (s *SecretRef) Validate() error {
 	const kind = KindSecretRef
 	return firstErr(s.validateKind(kind), checkEnum(kind, "provider", s.Provider, s.Provider.Valid()), checkNonEmpty(kind, "external_uri", s.ExternalURI), checkPos(kind, "rotation_version", s.RotationVersion), checkStrings(kind, "allowed_bindings", s.AllowedBindings))
 }
-
 func (s *Source) Validate() error {
 	const kind = KindSource
-	if err := firstErr(s.validateKind(kind), checkNonEmpty(kind, "trust_tier", s.TrustTier), checkRef(kind, "secret_ref", s.SecretRef, KindSecretRef), checkNonNeg(kind, "cron_priority_cap", s.CronPriorityCap)); err != nil {
+	if err := firstErr(s.validateKind(kind), checkNonEmpty(kind, "trust_tier", s.TrustTier), checkNonNeg(kind, "cron_priority_cap", s.CronPriorityCap), validateSourceSecrets(kind, s.SecretRef, s.SecretRefs), validateSourceInbound(kind, s)); err != nil {
 		return err
 	}
 	if s.LabelMapping == nil {
@@ -325,15 +288,67 @@ func (s *Source) Validate() error {
 	}
 	return nil
 }
-
+func validateSourceSecrets(kind EntityKind, ref string, refs []string) error {
+	if ref == "" && len(refs) == 0 {
+		return invalid(kind, "secret_ref", "must be non-empty when secret_refs is empty")
+	}
+	if ref != "" && checkRef(kind, "secret_ref", ref, KindSecretRef) != nil {
+		return checkRef(kind, "secret_ref", ref, KindSecretRef)
+	}
+	if len(refs) == 0 {
+		return nil
+	}
+	if len(refs) > 8 {
+		return invalid(kind, "secret_refs", "must have at most 8 entries")
+	}
+	seen := make(map[string]struct{}, len(refs))
+	for i, r := range refs {
+		if _, dup := seen[r]; dup {
+			return invalid(kind, fmt.Sprintf("secret_refs[%d]", i), "duplicate secret_ref")
+		}
+		seen[r] = struct{}{}
+	}
+	return checkIDSlice(kind, "secret_refs", refs, KindSecretRef)
+}
+func validateSourceInbound(kind EntityKind, s *Source) error {
+	if s.TenantID != "" && (strings.TrimSpace(s.TenantID) == "" || strings.ContainsAny(s.TenantID, "\r\n") || len(s.TenantID) > 128) {
+		return invalid(kind, "tenant_id", "must be a valid non-empty identifier without CR/LF")
+	}
+	if s.SignatureScheme != "" && !s.SignatureScheme.Valid() {
+		return invalid(kind, "signature_scheme", fmt.Sprintf("invalid value %q", s.SignatureScheme))
+	}
+	if s.ReplayToleranceSec < 0 || s.ReplayToleranceSec > 86400 {
+		return invalid(kind, "replay_tolerance_sec", "must be between 0 and 86400")
+	}
+	m := s.IngestMapping
+	if m == nil {
+		return nil
+	}
+	if m.Vendor != "" && !m.Vendor.Valid() {
+		return invalid(kind, "ingest_mapping.vendor", fmt.Sprintf("invalid value %q", m.Vendor))
+	}
+	if name := strings.ToLower(strings.TrimSpace(m.SourceName)); name != "" {
+		for _, ns := range []string{"job", "attempt", "system", "approval", "ilb", "dlq", "platform_policy", "registration", "event_trigger", "internal"} {
+			if name == ns || strings.HasPrefix(name, ns+".") {
+				return invalid(kind, "ingest_mapping.source_name", "reserved internal event namespace is not allowed")
+			}
+		}
+	}
+	for _, entries := range []map[string]string{m.DetailFields, m.StaticLabels} {
+		for k := range entries {
+			if strings.EqualFold(strings.TrimSpace(k), "tenant_id") || strings.EqualFold(strings.TrimSpace(k), "_chef_webhook_trigger") {
+				return invalid(kind, "ingest_mapping."+k, "reserved key is not allowed")
+			}
+		}
+	}
+	return nil
+}
 func validateRuleWeights(kind EntityKind, weights map[string]float64) error {
 	return validateCanonicalFloatMap(kind, "weights", weights, map[string]bool{"fit": true, "load": true, "pressure": true, "latency": true, "health": true, "cost": true, "warm_image": true}, false)
 }
-
 func validateRulePsiThresholds(kind EntityKind, thresholds map[string]float64) error {
 	return validateCanonicalFloatMap(kind, "psi_thresholds", thresholds, map[string]bool{"cpu_avg10_micro_pct": true, "memory_avg10_micro_pct": true, "io_avg10_micro_pct": true, "max_age_ms": true}, true)
 }
-
 func validateCanonicalFloatMap(kind EntityKind, field string, values map[string]float64, canonical map[string]bool, integer bool) error {
 	if values == nil {
 		return invalid(kind, field, "must be present")
@@ -351,23 +366,11 @@ func validateCanonicalFloatMap(kind EntityKind, field string, values map[string]
 	}
 	return nil
 }
-
 func (r *Rule) Validate() error {
 	const kind = KindRule
-	return firstErr(
-		r.validateKind(kind), checkMap(kind, "when", r.When), checkMap(kind, "then", r.Then),
-		checkRef(kind, "pool_id", r.PoolID, KindPool), checkRef(kind, "apply_profile", r.ApplyProfile, KindExecutionProfile),
-		checkStrings(kind, "allowed_isolation", r.AllowedIsolation), validateRuleWeights(kind, r.Weights),
-		validateRulePsiThresholds(kind, r.PsiThresholds), checkNonNegFloat(kind, "tier_hysteresis", r.TierHysteresis),
-		checkOptRef(kind, "burst_budget_ref", r.BurstBudgetRef, KindBudget),
-	)
+	return firstErr(r.validateKind(kind), checkMap(kind, "when", r.When), checkMap(kind, "then", r.Then), checkRef(kind, "pool_id", r.PoolID, KindPool), checkRef(kind, "apply_profile", r.ApplyProfile, KindExecutionProfile), checkStrings(kind, "allowed_isolation", r.AllowedIsolation), validateRuleWeights(kind, r.Weights), validateRulePsiThresholds(kind, r.PsiThresholds), checkNonNegFloat(kind, "tier_hysteresis", r.TierHysteresis), checkOptRef(kind, "burst_budget_ref", r.BurstBudgetRef, KindBudget))
 }
-
 func (p *SyncProposal) Validate() error {
 	const kind = KindPlatformPolicy
-	return firstErr(
-		checkNonEmpty(kind, "id", p.ID), checkNonNeg(kind, "current_limit", p.CurrentLimit),
-		checkNonNeg(kind, "proposed_limit", p.ProposedLimit), checkURI(kind, "source", p.Source),
-		checkUTCField(kind, "observed_at", p.ObservedAt), checkEnum(kind, "state", p.State, p.State.Valid()),
-	)
+	return firstErr(checkNonEmpty(kind, "id", p.ID), checkNonNeg(kind, "current_limit", p.CurrentLimit), checkNonNeg(kind, "proposed_limit", p.ProposedLimit), checkURI(kind, "source", p.Source), checkUTCField(kind, "observed_at", p.ObservedAt), checkEnum(kind, "state", p.State, p.State.Valid()))
 }

@@ -134,6 +134,52 @@ mcp_generated_groups:
           destructive: true
           idempotent: true
 
+  - name: sources_crud
+    file: tools_sources_crud.gen.go
+    func_name: generatedSourceCRUDTools
+    tools:
+      - operation_id: ListSource
+        tool_name: list_sources
+        description: List inbound webhook and event sources.
+        scope: read
+        annotations:
+          read_only: true
+          idempotent: true
+      - operation_id: GetSource
+        tool_name: get_source
+        description: Get a single inbound webhook source by ID, including its ETag.
+        scope: read
+        id_param: source_id
+        annotations:
+          read_only: true
+          idempotent: true
+      - operation_id: CreateSource
+        tool_name: create_source
+        description: Create an inbound webhook source with tenant binding, signature verification scheme, secret_refs, and payload ingest_mapping.
+        scope: write
+        annotations:
+          read_only: false
+          destructive: false
+          idempotent: false
+      - operation_id: PutSource
+        tool_name: update_source
+        description: Update an existing inbound webhook source by ID (requires If-Match ETag, supports zero-downtime secret_refs rotation).
+        scope: write
+        id_param: source_id
+        annotations:
+          read_only: false
+          destructive: false
+          idempotent: true
+      - operation_id: DeleteSource
+        tool_name: delete_source
+        description: Delete an inbound webhook source by ID (requires If-Match ETag).
+        scope: write
+        id_param: source_id
+        annotations:
+          read_only: false
+          destructive: true
+          idempotent: true
+
 operations:
   # Identity, capabilities & policy
   GetIdentity:
@@ -280,15 +326,18 @@ operations:
   RollbackRule:
     excluded_reason: Rule rollback is managed via declarative config import.
   ListSource:
-    excluded_reason: Declarative source resource managed via config export/import.
+    mcp_tool: list_sources
   CreateSource:
-    excluded_reason: Declarative source resource managed via apply/import-config.
+    mcp_tool: create_source
   GetSource:
-    excluded_reason: Declarative source resource managed via config export.
+    mcp_tool: get_source
   PutSource:
+    mcp_tool: update_source
     cli_command: apply
   DeleteSource:
-    excluded_reason: Destructive source removal intentionally restricted to REST API.
+    mcp_tool: delete_source
+  PreviewSourceIngest:
+    mcp_tool: preview_source
 
   # Jobs & DAG automation
   CancelPullRequestJobs:
