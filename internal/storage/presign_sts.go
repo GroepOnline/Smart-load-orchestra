@@ -94,7 +94,7 @@ func (p *Presigner) HeadObject(ctx context.Context, scope Scope, tenant, artifac
 		return ObjectMetadata{}, fmt.Errorf("storage: build head object request: %w", err)
 	}
 	req.Header.Set("x-amz-checksum-mode", "ENABLED")
-	if err := p.v4Signer.SignHTTP(reqCtx, session.creds, req, emptyPayloadSHA256Hex, sigV4ServiceS3, p.presignCfg.region, now); err != nil {
+	if err := v4.NewSigner().SignHTTP(reqCtx, session.creds, req, emptyPayloadSHA256Hex, sigV4ServiceS3, p.presignCfg.region, now); err != nil {
 		return ObjectMetadata{}, fmt.Errorf("storage: sign head object request: %w", err)
 	}
 	resp, err := p.httpClient.Do(req)

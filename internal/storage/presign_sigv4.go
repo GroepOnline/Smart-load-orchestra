@@ -72,13 +72,14 @@ var dailySigningKeys = sigV4SigningKeyCache{
 	entries: make(map[sigV4SigningKeyCacheKey][sha256.Size]byte, 16),
 }
 
-func sha256String(s string) [sha256.Size]byte {
-	var buf [128]byte
-	if len(s) <= len(buf) {
-		n := copy(buf[:], s)
-		return sha256.Sum256(buf[:n])
-	}
-	return sha256.Sum256([]byte(s))
+var signingKeyCacheDomain = []byte("slo-sigv4-signing-key-cache-v1")
+
+func signingKeyCacheFingerprint(secretKey string) [sha256.Size]byte {
+	mac := hmac.New(sha256.New, signingKeyCacheDomain)
+	_, _ = io.WriteString(mac, secretKey)
+	var out [sha256.Size]byte
+	mac.Sum(out[:0])
+	return out
 }
 
 func deriveOrCacheS3SigningKey(secretKey string, dateStamp []byte, region string) [sha256.Size]byte {
@@ -90,7 +91,7 @@ func deriveOrCacheS3SigningKey(secretKey string, dateStamp []byte, region string
 	cacheKey := sigV4SigningKeyCacheKey{
 		dateStamp:  dateKey,
 		region:     region,
-		secretHash: sha256String(secretKey),
+		secretHash: signingKeyCacheFingerprint(secretKey),
 	}
 	dailySigningKeys.mu.RLock()
 	if key, ok := dailySigningKeys.entries[cacheKey]; ok {
@@ -172,7 +173,7 @@ func deriveS3SigningKeyBytes(secretKey string, dateStamp []byte, region string) 
 }
 
 func hmacSHA256Bytes(key, data []byte) [sha256.Size]byte {
-	if len(data) > 256 {
+	if len(data) > 256 || len(key) > sha256.BlockSize {
 		keyCopy := append([]byte(nil), key...)
 		dataCopy := append([]byte(nil), data...)
 		mac := hmac.New(sha256.New, keyCopy)
@@ -182,12 +183,7 @@ func hmacSHA256Bytes(key, data []byte) [sha256.Size]byte {
 		return out
 	}
 	var keyBlock [sha256.BlockSize]byte
-	if len(key) > sha256.BlockSize {
-		sum := sha256.Sum256(key)
-		copy(keyBlock[:], sum[:])
-	} else {
-		copy(keyBlock[:], key)
-	}
+	copy(keyBlock[:], key)
 	var innerBuf [sha256.BlockSize + 256]byte
 	var outerBuf [sha256.BlockSize + sha256.Size]byte
 	for i := range sha256.BlockSize {
@@ -201,7 +197,7 @@ func hmacSHA256Bytes(key, data []byte) [sha256.Size]byte {
 }
 
 func hmacSHA256String(key []byte, data string) [sha256.Size]byte {
-	if len(data) > 256 {
+	if len(data) > 256 || len(key) > sha256.BlockSize {
 		keyCopy := append([]byte(nil), key...)
 		mac := hmac.New(sha256.New, keyCopy)
 		_, _ = io.WriteString(mac, data)
@@ -210,12 +206,7 @@ func hmacSHA256String(key []byte, data string) [sha256.Size]byte {
 		return out
 	}
 	var keyBlock [sha256.BlockSize]byte
-	if len(key) > sha256.BlockSize {
-		sum := sha256.Sum256(key)
-		copy(keyBlock[:], sum[:])
-	} else {
-		copy(keyBlock[:], key)
-	}
+	copy(keyBlock[:], key)
 	var innerBuf [sha256.BlockSize + 256]byte
 	var outerBuf [sha256.BlockSize + sha256.Size]byte
 	for i := range sha256.BlockSize {

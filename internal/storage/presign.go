@@ -15,7 +15,6 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/pkg/httpclient"
 	"github.com/aws/aws-sdk-go-v2/aws"
-	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 )
 
 // Class A: minimum AWS STS AssumeRole session duration in seconds (15 minutes).
@@ -203,7 +202,6 @@ type Presigner struct {
 	guard            *Guard
 	assumer          STSAssumer
 	httpClient       httpDoer
-	v4Signer         *v4.Signer
 	maxResponseBytes int64
 	presignCfg       s3PresignConfig
 	bucket           string
@@ -262,7 +260,6 @@ func NewPresigner(cfg PresignerConfig) (*Presigner, error) {
 		guard:            guard,
 		assumer:          assumer,
 		httpClient:       client,
-		v4Signer:         v4.NewSigner(),
 		maxResponseBytes: cfg.MaxResponseBytes,
 		presignCfg:       presignCfg,
 		bucket:           cfg.Bucket,

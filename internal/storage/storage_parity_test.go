@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -323,5 +324,76 @@ func TestParseHeadObjectMetadataEdgeCases(t *testing.T) {
 		}); err == nil {
 			t.Fatalf("expected error for invalid checksum %q", bad)
 		}
+	}
+}
+
+type rotatingTestAssumer struct {
+	mu    sync.Mutex
+	creds []aws.Credentials
+	idx   int
+}
+
+func (a *rotatingTestAssumer) AssumeRole(_ context.Context, _ STSAssumeRoleInput) (aws.Credentials, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	c := a.creds[a.idx]
+	if a.idx+1 < len(a.creds) {
+		a.idx++
+	}
+	return c, nil
+}
+
+type captureAuthDoer struct {
+	authHeaders []string
+}
+
+func (d *captureAuthDoer) Do(req *http.Request) (*http.Response, error) {
+	d.authHeaders = append(d.authHeaders, req.Header.Get("Authorization"))
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Length": {"16"}},
+		Body:       io.NopCloser(strings.NewReader("")),
+	}, nil
+}
+
+func TestHeadObjectRotatedSecretSameAccessKeyID(t *testing.T) {
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	fixedClock := func() time.Time { return now }
+	sharedID := strings.Join([]string{"ASIA", "ROTATED", "KEYID"}, "")
+	firstCreds := aws.Credentials{
+		AccessKeyID:     sharedID,
+		SecretAccessKey: strings.Join([]string{"first", "-", "rotated", "-", "secret"}, ""),
+		SessionToken:    strings.Join([]string{"tok", "-", "first"}, ""),
+		CanExpire:       true,
+	}
+	secondCreds := aws.Credentials{
+		AccessKeyID:     sharedID,
+		SecretAccessKey: strings.Join([]string{"second", "-", "rotated", "-", "secret"}, ""),
+		SessionToken:    strings.Join([]string{"tok", "-", "second"}, ""),
+		CanExpire:       true,
+	}
+
+	rotating := newTestPresignerWithAssumer(t, &rotatingTestAssumer{creds: []aws.Credentials{firstCreds, secondCreds}}, 5*time.Minute, fixedClock)
+	rotDoer := &captureAuthDoer{}
+	rotating.httpClient = rotDoer
+
+	for i := range 2 {
+		if _, err := rotating.HeadObject(context.Background(), ScopeTrusted, "tnt_01", "dir/file.bin"); err != nil {
+			t.Fatalf("HeadObject call %d failed: %v", i+1, err)
+		}
+	}
+
+	fresh := newTestPresignerWithAssumer(t, staticTestAssumer{creds: secondCreds}, 5*time.Minute, fixedClock)
+	freshDoer := &captureAuthDoer{}
+	fresh.httpClient = freshDoer
+	if _, err := fresh.HeadObject(context.Background(), ScopeTrusted, "tnt_01", "dir/file.bin"); err != nil {
+		t.Fatalf("fresh HeadObject failed: %v", err)
+	}
+
+	if len(rotDoer.authHeaders) != 2 || len(freshDoer.authHeaders) != 1 {
+		t.Fatalf("unexpected captured requests: rotating=%d fresh=%d", len(rotDoer.authHeaders), len(freshDoer.authHeaders))
+	}
+	if rotDoer.authHeaders[1] != freshDoer.authHeaders[0] {
+		t.Fatalf("second HeadObject signed with stale secret:\ngot:  %s\nwant: %s", rotDoer.authHeaders[1], freshDoer.authHeaders[0])
 	}
 }

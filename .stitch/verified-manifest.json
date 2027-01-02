@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "e781f9081ae1318ee6610a0623d3c2cc8f80dc99",
   "base_tree_sha": "b29e6a562b299a272f30c8ff34171cf58cf90e05",
-  "diff_digest_sha256": "c2caedec6610df8975c76308a8a2bc755468c1a39dc708ef3b870388d282ccf7",
+  "diff_digest_sha256": "691aea9d032abcd348119e64eaec2ed57058d72a23c4813a1e26696d254481af",
   "checks": [
     "verify-gate"
   ],
@@ -25,17 +25,17 @@
     {
       "path": "internal/storage/presign.go",
       "status": "M",
-      "sha256": "94e640b8d36b6ba2808bc41a3a7f412b3f00f624282fdd585574542458074a08"
+      "sha256": "56b760665164123a793908d39b59f59bd009b337a352d0324faf4d9f22f87592"
     },
     {
       "path": "internal/storage/presign_sigv4.go",
       "status": "M",
-      "sha256": "88fc51850471dad460a989f6713283fce40057de8d233687fcf229c53b9bf586"
+      "sha256": "561a81a617f627ecc8909f0785b1a12c4f32edc19ffc0a3e1dd99063b3d44ee9"
     },
     {
       "path": "internal/storage/presign_sts.go",
       "status": "M",
-      "sha256": "b8215ec985265c6414a1a542cb0b4b4399ec1b7ac94c7604463be95f066adc93"
+      "sha256": "abaa1d726620bbccd410ade925ed9460dcece7f45feab253c4ccbc8befc34a69"
     },
     {
       "path": "internal/storage/storage_bench_test.go",
@@ -50,7 +50,7 @@
     {
       "path": "internal/storage/storage_parity_test.go",
       "status": "A",
-      "sha256": "cea66ffdab608e1b9453e0737ecb7f64f64fa3162ec26cb87bb2a22419afa5d5"
+      "sha256": "141912e0d380e7c5707103e73dae0df34a48536b14449716508dec0ffb97b083"
     }
   ],
   "proof_artifacts": [
