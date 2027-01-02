@@ -5,67 +5,89 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "eedb32a60431adad4ebffb7aa8946e53ed820d1c",
-  "base_tree_sha": "df2e6fe0af7fb8e596bd1ac10e9af9ff48661c70",
-  "diff_digest_sha256": "28a40cd304afaec1c20840f2f5de6b214f68850db8f867b3e1c18311c84549ee",
+  "base_sha": "bb9d2bcddcd0e104b4f72ca85598a88175ccacb8",
+  "base_tree_sha": "b4b1765e8036862b162da367838a1ebb3c357298",
+  "diff_digest_sha256": "e0fc824b0fe459c3769acb5367cd63c128ea948ba6238fe8efd5e49bc13a22b6",
   "checks": [
-    "verify-gate"
+    "check-file-budgets",
+    "go-build",
+    "go-fix",
+    "go-vet",
+    "golangci-lint",
+    "revive",
+    "targeted-race-tests",
+    "tests-architecture"
   ],
   "changed_files": [
     {
-      "path": "internal/auth/auth_bench_test.go",
-      "status": "A",
-      "sha256": "959235ea28fbc010e143391a0269a6c2c60c52f4bf0db5a65f9d69a2d659593a"
-    },
-    {
-      "path": "internal/auth/auth_hotpath_test.go",
-      "status": "A",
-      "sha256": "d39b0eddfffa754b7c3e30d92979a8e7789f9fcfa86a892aa9dcd6f0b09dcd64"
-    },
-    {
-      "path": "internal/auth/dpop_replay.go",
+      "path": "internal/bridge/workflow/outputs/outputs.go",
       "status": "M",
-      "sha256": "ad3bc48f32a23189905a8ebdbd82b6b360915b970d948e63f8c38539ee65c92c"
+      "sha256": "26639daf4f7c2fe5b4515d0a3cc43bcab4c3a29fd61006baff39c6c642cfdb0a"
     },
     {
-      "path": "internal/auth/dpop_verify.go",
+      "path": "internal/bridge/workflow/workflow_binding.go",
       "status": "M",
-      "sha256": "77a8c9ff05eb1942445e47a18699da109cc6559e3d1519d5d1a013376e17ae51"
+      "sha256": "0584e17f86ef8cd8af137053cdb7bb9ec88041e36eb883608b773e04a8008839"
     },
     {
-      "path": "internal/auth/dpopfast/doc.go",
-      "status": "A",
-      "sha256": "38d7d28d05f83c1401c92d087545139018c414bcc2f8fc3bdfa1c712db30c410"
-    },
-    {
-      "path": "internal/auth/dpopfast/dpop_fast.go",
-      "status": "A",
-      "sha256": "e269ac7e2a018a1bb625629435bb0860ce35c2eb71c0cbc435a461258e68c982"
-    },
-    {
-      "path": "internal/auth/dpopfast/dpop_fast_test.go",
-      "status": "A",
-      "sha256": "5e2a3da36272b06e88454d1469ae1b292258456beb7f01dfbbda8117a1b55cee"
-    },
-    {
-      "path": "internal/auth/jwt_verify.go",
+      "path": "internal/bridge/workflow/workflow_binding_helpers.go",
       "status": "M",
-      "sha256": "3837073bc6819587867a5a7de40db765ef3cfcddf03b9d67bfe56ad981865fcd"
+      "sha256": "5d5e2467f461b10c0e35e9728600d91a08c23b0037ff62a29c2b65e9d587d874"
     },
     {
-      "path": "internal/auth/middleware.go",
+      "path": "internal/bridge/workflow/workflow_binding_outputs_test.go",
       "status": "M",
-      "sha256": "e4a243f087feb6849fc9e075e3fed6369f4495e20262c9f684d5fbbf935c6dac"
+      "sha256": "0ef0d16ffac078d02816a6c486a8035a6fe83c1d938297f8ede584b9924fbf13"
     },
     {
-      "path": "internal/auth/oauth_dpop_test.go",
+      "path": "internal/domain/validate_job_gate.go",
       "status": "M",
-      "sha256": "7ef5cccf80616255986b63066305006ee821e7b81b79ea72f62c3cba796fdb52"
+      "sha256": "c077e1720452703ecde9a4150423942ce4424b71d3c1d4be3af6b104de4b5ed1"
+    },
+    {
+      "path": "internal/nodeapi/outputs_test.go",
+      "status": "M",
+      "sha256": "54013c4c18f9154265f7245aa26532b09d2f8ee99b3370130536e3ec77a77dcd"
+    },
+    {
+      "path": "internal/nodeapi/reconciliation.go",
+      "status": "M",
+      "sha256": "70d73e5f335a25cc0c23f23e732e175454fff3fd0a8ccabaa80acbdbfb7d45fc"
+    },
+    {
+      "path": "internal/outputs/outputs.go",
+      "status": "M",
+      "sha256": "ced4719cb6639996d977c9990d08eb45322fd952c3e87e0420f6fb765c6a7bde"
+    },
+    {
+      "path": "internal/outputs/outputs_test.go",
+      "status": "M",
+      "sha256": "6a9ba4ea193a9aa6fbad5e3ef658c93a4ca197938912e0501584f3ae6228cd96"
+    },
+    {
+      "path": "internal/runtime/outputs/outputs.go",
+      "status": "M",
+      "sha256": "ff2261c5bbc6d55570af290451b2cd336e879837d68208653fc2efa4aff9759f"
+    },
+    {
+      "path": "internal/runtime/outputs/outputs_test.go",
+      "status": "M",
+      "sha256": "e5820c50b693e0632111fe3fc38cd09aa19eaed586ead2c0fd3bfe6d01abf0fb"
+    },
+    {
+      "path": "internal/runtime/outputs_test.go",
+      "status": "M",
+      "sha256": "e3a782f900c5a455fb638bdda5fdd925532df171188c18c785b136bff85b7deb"
+    },
+    {
+      "path": "internal/runtime/prepare.go",
+      "status": "M",
+      "sha256": "a9f26985cd13b263ca5bdbb1f34dd080f845ed844944e94eeabdf77735dcc0ae"
     },
     {
       "path": "tools/check-file-budgets/baseline.json",
       "status": "M",
-      "sha256": "7f95427dfe75871b5e46fc7377a367aef1e9af2138482b84d54f5647ca6aa134"
+      "sha256": "cde20f0bb2b637321cea5bf564917ab8ca175d11c7aafacfb3e3ad382e37f907"
     }
   ],
   "proof_artifacts": [

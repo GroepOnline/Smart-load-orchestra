@@ -13,8 +13,8 @@ import (
 const (
 	// MaxKeys bounds the number of structured key-value outputs per attempt.
 	MaxKeys = 64
-	// MaxKeyBytes bounds the UTF-8 byte length of a single output key.
-	MaxKeyBytes = 128
+	// MaxKeyBytes bounds the ASCII byte length of a single output key (^[A-Za-z_][A-Za-z0-9_.-]{0,63}$).
+	MaxKeyBytes = 64
 	// MaxValueBytes bounds the UTF-8 byte length of a single output value (8 KiB).
 	MaxValueBytes = 8 * 1024
 	// MaxTotalBytes bounds the combined UTF-8 byte length of all output keys and values (64 KiB).
@@ -29,23 +29,32 @@ type (
 	Resolved = domain.ResolvedJobOutputs
 )
 
-// ValidateKey checks that key is a valid bounded UTF-8 output key.
+// ValidateKey checks that key is a bounded ASCII identifier matching
+// ^[A-Za-z_][A-Za-z0-9_.-]{0,63}$.
 func ValidateKey(key string) error {
 	if key == "" {
 		return fmt.Errorf("output key must not be empty")
 	}
 	if len(key) > MaxKeyBytes {
-		return fmt.Errorf("output key %q exceeds %d bytes", key, MaxKeyBytes)
+		return fmt.Errorf("output key exceeds %d bytes", MaxKeyBytes)
 	}
-	if !utf8.ValidString(key) {
-		return fmt.Errorf("output key must be valid UTF-8")
+	if !isOutputKeyStart(key[0]) {
+		return fmt.Errorf("output key must match ^[A-Za-z_][A-Za-z0-9_.-]{0,63}$")
 	}
-	for _, r := range key {
-		if r < 0x20 || r == 0x7f || r == '=' {
-			return fmt.Errorf("output key %q contains forbidden character", key)
+	for i := 1; i < len(key); i++ {
+		if !isOutputKeyChar(key[i]) {
+			return fmt.Errorf("output key must match ^[A-Za-z_][A-Za-z0-9_.-]{0,63}$")
 		}
 	}
 	return nil
+}
+
+func isOutputKeyStart(b byte) bool {
+	return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || b == '_'
+}
+
+func isOutputKeyChar(b byte) bool {
+	return isOutputKeyStart(b) || (b >= '0' && b <= '9') || b == '.' || b == '-'
 }
 
 // ValidateEnvName checks that name is a safe POSIX environment variable name
@@ -115,11 +124,18 @@ func ValidateMap(m map[string]string) error {
 	return nil
 }
 
-// SanitizeMap validates raw outputs, redacts sensitive keys and secret-like
-// values via internal/redact, and re-validates the redacted map against bounds.
+// SanitizeMap validates raw outputs, rejects keys containing credential
+// patterns, redacts sensitive keys and secret-like values via internal/redact,
+// and re-validates the redacted map against bounds.
 func SanitizeMap(raw map[string]string) (map[string]string, error) {
 	if len(raw) == 0 {
 		return nil, nil
+	}
+	patternRedactor := redact.DefaultPatternRedactor()
+	for k := range raw {
+		if _, changed := redact.ScrubStringValue(k); changed || patternRedactor.Scrub(k) != k {
+			return nil, fmt.Errorf("output key rejected: contains credential pattern")
+		}
 	}
 	if err := ValidateMap(raw); err != nil {
 		return nil, err
@@ -130,11 +146,8 @@ func SanitizeMap(raw map[string]string) (map[string]string, error) {
 			out[k] = redact.RedactedValue
 			continue
 		}
-		if scrubbed, changed := redact.ScrubStringValue(v); changed {
-			out[k] = scrubbed
-		} else {
-			out[k] = v
-		}
+		scrubbed, _ := redact.ScrubStringValue(v)
+		out[k] = patternRedactor.Scrub(scrubbed)
 	}
 	if err := ValidateMap(out); err != nil {
 		return nil, err
