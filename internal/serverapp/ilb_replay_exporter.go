@@ -248,3 +248,9 @@ func runPerPassLeasedWorker(workers *backgroundWorkerGroup, name, leaseKey strin
 		})
 	})
 }
+
+func attachInProcessILBReplayExporter(handlers *planeHandlers) {
+	if handlers.controlService != nil && handlers.telemetryService != nil {
+		handlers.controlService.SetILBReplayExporter(inProcessILBReplayExporter(handlers.telemetryService))
+	}
+}

@@ -14,10 +14,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
-type (
-	durableILBPolicyState       = ilbpolicy.DurableState
-	ilbPolicyUpdateNotification = ilbpolicy.PolicyUpdateNotification
-)
+type durableILBPolicyState = ilbpolicy.DurableState
 
 func (s *ilbPolicyService) hydrateILBStateOnStartup(ctx context.Context) {
 	hydrateCtx, cancel := context.WithTimeout(ctx, ilbStartupHydrateTimeout)

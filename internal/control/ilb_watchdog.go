@@ -233,32 +233,40 @@ func acquireAutoresearchLease(ctx context.Context, s *ilbPolicyService, ttl time
 	}, nil
 }
 
-// TriggerILBAutoresearch executes one synchronous, bounded ILB autoresearch
-// pass coordinated via workerlease.KeyControlILBAutoresearch.
-func (s *ilbPolicyService) TriggerILBAutoresearch(ctx context.Context, opts MutateOptions, req RunILBAutoresearchRequest) (RunILBAutoresearchResponse, int64, error) {
+func prepareAutoresearchTrigger(ctx context.Context, s *ilbPolicyService, opts MutateOptions, req RunILBAutoresearchRequest) (bool, int64, ILBReplayExporter, ILBPolicyOptimizer, error) {
 	dryRun := opts.DryRun || req.DryRun
 	var wantRev int64
 	if !dryRun {
 		pre, err := parsePrecondition(opts.Precondition, false)
 		if err != nil {
-			return RunILBAutoresearchResponse{}, 0, err
+			return false, 0, nil, nil, err
 		}
 		wantRev = pre.revision
 	}
 	exporter := resolveILBReplayExporter(s, nil)
 	if exporter == nil {
-		return RunILBAutoresearchResponse{}, 0, newControlError(503, ErrCodeServiceUnavailable, "Service Unavailable", "ILB replay exporter is not configured", ErrILBReplayExporterNotConfigured)
+		return false, 0, nil, nil, newControlError(503, ErrCodeServiceUnavailable, "Service Unavailable", "ILB replay exporter is not configured", ErrILBReplayExporterNotConfigured)
 	}
 	optimizer := s.svc.deps.ILBPolicyOptimizer
 	if optimizer == nil {
-		return RunILBAutoresearchResponse{}, 0, newControlError(503, ErrCodeServiceUnavailable, "Service Unavailable", "ILB policy optimizer is not configured", ErrILBPolicyOptimizerNotConfigured)
+		return false, 0, nil, nil, newControlError(503, ErrCodeServiceUnavailable, "Service Unavailable", "ILB policy optimizer is not configured", ErrILBPolicyOptimizerNotConfigured)
 	}
 	_, baseRev, err := s.svc.loadActivePolicy(ctx)
 	if err != nil {
-		return RunILBAutoresearchResponse{}, 0, err
+		return false, 0, nil, nil, err
 	}
 	if !dryRun && baseRev != wantRev {
-		return RunILBAutoresearchResponse{}, 0, preconditionFailed(fmt.Sprintf("policy revision %d != %d", baseRev, wantRev), nil)
+		return false, 0, nil, nil, preconditionFailed(fmt.Sprintf("policy revision %d != %d", baseRev, wantRev), nil)
+	}
+	return dryRun, baseRev, exporter, optimizer, nil
+}
+
+// TriggerILBAutoresearch executes one synchronous, bounded ILB autoresearch
+// pass coordinated via workerlease.KeyControlILBAutoresearch.
+func (s *ilbPolicyService) TriggerILBAutoresearch(ctx context.Context, opts MutateOptions, req RunILBAutoresearchRequest) (RunILBAutoresearchResponse, int64, error) {
+	dryRun, baseRev, exporter, optimizer, err := prepareAutoresearchTrigger(ctx, s, opts, req)
+	if err != nil {
+		return RunILBAutoresearchResponse{}, 0, err
 	}
 	releaseLease, err := acquireAutoresearchLease(ctx, s, s.svc.cfg.ILBAutoresearch.Effective().TimeBudget+autoresearchLeaseSafetyMargin)
 	if err != nil {
@@ -272,26 +280,19 @@ func (s *ilbPolicyService) TriggerILBAutoresearch(ctx context.Context, opts Muta
 	if st == nil {
 		return RunILBAutoresearchResponse{}, 0, newControlError(503, ErrCodeServiceUnavailable, "Service Unavailable", "ILB policy state unavailable", nil)
 	}
-	var res ILBAutoresearchPassResult
+	res := ILBAutoresearchPassResult{SkippedReason: "shadow policy already staged"}
 	var passErr error
-	if !dryRun && st.shadow != nil {
-		res = ILBAutoresearchPassResult{SkippedReason: "shadow policy already staged"}
-	} else {
+	if dryRun || st.shadow == nil {
+		stageShadow := func(stageCtx context.Context, rev int64, candidate ilb.PolicyConfig, effCfg ILBAutoresearchConfig) (string, error) {
+			etag := fmt.Sprintf(`"rev-%d"`, rev)
+			stageOpts := MutateOptions{Precondition: Precondition{IfMatch: &etag}, Reviewer: opts.Reviewer, Actor: opts.Actor, Scopes: opts.Scopes}
+			stageReq := StageShadowILBPolicyRequest{Policy: candidate, MinObservations: effCfg.MinObservations, MinObservationWindowS: effCfg.MinObservationWindowS}
+			staged, _, stageErr := s.StageShadowILBPolicy(stageCtx, stageOpts, stageReq)
+			return staged.ShadowDigest, stageErr
+		}
 		res, passErr = ilbpolicy.RunAutoresearchPass(ctx, ilbpolicy.AutoresearchPassInput{
 			Config: s.svc.cfg.ILBAutoresearch, Exporter: exporter, Optimizer: optimizer,
-			Now: s.svc.nowUTC(), ActivePolicy: st.active.Policy(), ActiveDigest: st.activeDigest, BaseRev: baseRev, DryRun: dryRun,
-			StageShadow: func(stageCtx context.Context, rev int64, candidate ilb.PolicyConfig, effCfg ILBAutoresearchConfig) (string, error) {
-				etag := fmt.Sprintf(`"rev-%d"`, rev)
-				staged, _, stageErr := s.StageShadowILBPolicy(stageCtx, MutateOptions{
-					Precondition: Precondition{IfMatch: &etag}, Reviewer: opts.Reviewer, Actor: opts.Actor, Scopes: opts.Scopes,
-				}, StageShadowILBPolicyRequest{
-					Policy: candidate, MinObservations: effCfg.MinObservations, MinObservationWindowS: effCfg.MinObservationWindowS,
-				})
-				if stageErr != nil {
-					return "", stageErr
-				}
-				return staged.ShadowDigest, nil
-			},
+			Now: s.svc.nowUTC(), ActivePolicy: st.active.Policy(), ActiveDigest: st.activeDigest, BaseRev: baseRev, DryRun: dryRun, StageShadow: stageShadow,
 		})
 	}
 	completedAt := s.svc.nowUTC()

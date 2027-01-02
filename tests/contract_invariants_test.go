@@ -148,9 +148,12 @@ func TestOpenAPIPlaneInvariants(t *testing.T) {
 					// ETags as their replay key.
 					// Side-effect-free dry-run evaluation and webhook template preview are
 					// read-only POST queries that perform zero mutations.
+					// ILB autoresearch enforces strong If-Match for live staging and performs
+					// zero mutations when dry_run=true.
 					if path == "/v1/control/exclusive-leases/acquire" ||
 						path == "/v1/control/event-triggers/evaluate" ||
 						path == "/v1/control/webhooks/out/{id}/preview" ||
+						path == "/v1/control/policy/ilb/autoresearch" ||
 						(postUsesETagInsteadOfIdempotency(op) &&
 							(strings.HasPrefix(path, "/v1/control/exclusive-leases/") ||
 								strings.HasPrefix(path, "/v1/control/policy/ilb/"))) {
@@ -175,8 +178,8 @@ func TestOpenAPIPostCoverage(t *testing.T) {
 			}
 		}
 	}
-	if posts != 65 {
-		t.Errorf("mutating POST count = %d, want 65 (the contract hardening covers every current POST)", posts)
+	if posts != 66 {
+		t.Errorf("mutating POST count = %d, want 66 (the contract hardening covers every current POST)", posts)
 	}
 }
 
