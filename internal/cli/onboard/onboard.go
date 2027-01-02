@@ -1,6 +1,7 @@
-// Package onboard implements the `chef-cli onboard` wizard (`first-job` and
-// `github-ci`), live control-plane default resolution, job template rendering,
-// and config-export ETag extraction for guided chef-cli onboarding.
+// Package onboard implements the `chef-cli onboard` wizard (`status`,
+// `first-job`, and `github-ci`), live control-plane default resolution, job
+// template rendering, and config-export ETag extraction for guided chef-cli
+// onboarding.
 package onboard
 
 import (
@@ -150,27 +151,30 @@ func readBody(res *http.Response) ([]byte, error) {
 
 func onboardUsage(w io.Writer) {
 	_, _ = fmt.Fprint(w, `Usage:
+  chef-cli onboard status [--non-interactive] [--endpoint <url>]
   chef-cli onboard first-job [--dry-run] [--non-interactive] [--tenant-id <id>] [--pool-id <id>] [--profile-id <id>] [--source-id <id>] [--idempotency-key <key>] [--endpoint <url>]
-  chef-cli onboard github-ci --repo <owner/repo> --labels <csv> [--tenant-id <id>] [--pool <id|name>] [--profile <id>] [--trust-tier <tier>] [--secret-ref-id <id>] [--webhook-secret-file <path>] [--dispatch-mode <shadow|canary|live>] [--canary-percent <0..100>] [--output-dir <dir>] [--bridge-config <path>] [--policy-file <path>] [--if-match <etag>] [--idempotency-key <key>] [--dry-run] [--non-interactive] [--endpoint <url>]
+  chef-cli onboard github-ci [--repo <owner/repo>] [--labels <csv>] [--tenant-id <id>] [--pool <id|name>] [--profile <id>] [--trust-tier <tier>] [--secret-ref-id <id>] [--webhook-secret-file <path>] [--generate-webhook-secret] [--dispatch-mode <shadow|canary|live>] [--canary-percent <0..100>] [--output-dir <dir>] [--bridge-config <path>] [--policy-file <path>] [--if-match <etag>] [--idempotency-key <key>] [--dry-run] [--non-interactive] [--endpoint <url>]
 `)
 }
 
-func (r runner) run(ctx context.Context, args []string, _ io.Reader, stdout, stderr io.Writer) error {
+func (r runner) run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
 		onboardUsage(stderr)
-		return errors.New("onboard requires a subcommand: first-job or github-ci")
+		return errors.New("onboard requires a subcommand: status, first-job, or github-ci")
 	}
 	switch args[0] {
 	case "help", "-h", "--help":
 		onboardUsage(stdout)
 		return nil
+	case "status":
+		return r.statusCmd(ctx, args[1:], stdout, stderr)
 	case "first-job":
-		return r.firstJobCmd(ctx, args[1:], stdout, stderr)
+		return r.firstJobCmd(ctx, args[1:], stdin, stdout, stderr)
 	case "github-ci":
-		return r.githubCICmd(ctx, args[1:], stdout, stderr)
+		return r.githubCICmd(ctx, args[1:], stdin, stdout, stderr)
 	default:
 		onboardUsage(stderr)
-		return fmt.Errorf("unknown onboard subcommand %q (want first-job or github-ci)", args[0])
+		return fmt.Errorf("unknown onboard subcommand %q (want status, first-job, or github-ci)", args[0])
 	}
 }
 
@@ -209,7 +213,7 @@ func parseFirstJobFlags(args []string, stderr io.Writer) (firstJobOptions, bool,
 	return o, false, nil
 }
 
-func (r runner) firstJobCmd(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+func (r runner) firstJobCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	o, helpShown, err := parseFirstJobFlags(args, stderr)
 	if err != nil || helpShown {
 		return err
@@ -222,7 +226,7 @@ func (r runner) firstJobCmd(ctx context.Context, args []string, stdout, stderr i
 	if err != nil {
 		return err
 	}
-	resolvedPool, resolvedProfile, resolvedSource, err := resolveFirstJobDefaults(o, status)
+	resolvedPool, resolvedProfile, resolvedSource, err := resolveFirstJobDefaults(o, status, stdin, stderr)
 	if err != nil {
 		return err
 	}
@@ -233,7 +237,7 @@ func (r runner) firstJobCmd(ctx context.Context, args []string, stdout, stderr i
 	return writeFirstJobOutput(stdout, o, status, resolvedPool, resolvedProfile, resolvedSource, jobResp)
 }
 
-func resolveFirstJobDefaults(o firstJobOptions, status Status) (string, string, string, error) {
+func resolveFirstJobDefaults(o firstJobOptions, status Status, stdin io.Reader, stderr io.Writer) (string, string, string, error) {
 	resolvedPool := strings.TrimSpace(o.poolID)
 	if resolvedPool == "" {
 		resolvedPool = status.DefaultPoolID
@@ -241,6 +245,13 @@ func resolveFirstJobDefaults(o firstJobOptions, status Status) (string, string, 
 	resolvedProfile := strings.TrimSpace(o.profileID)
 	if resolvedProfile == "" {
 		resolvedProfile = status.DefaultProfileID
+	}
+	if resolvedPool == "" || resolvedProfile == "" {
+		var err error
+		resolvedPool, resolvedProfile, err = promptFirstJobDefaults(stdin, stderr, o, status, resolvedPool, resolvedProfile)
+		if err != nil {
+			return "", "", "", err
+		}
 	}
 	if resolvedPool == "" || resolvedProfile == "" {
 		return "", "", "", errors.New("cluster has no bootstrapped pool or execution profile; start chef-server with --bootstrap-write first")

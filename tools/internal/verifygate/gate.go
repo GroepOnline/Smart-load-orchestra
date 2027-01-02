@@ -218,10 +218,12 @@ func executeGateChecks(root string, env []string, opts runOptions, stdout, stder
 			return "", err
 		}
 		checks = append(checks, extra...)
-	} else if ran, err := runTSSDKDirect(root, env, stdout, stderr); err != nil {
-		return "", err
-	} else if ran {
-		checks = append(checks, "verify-ts-sdk")
+	} else {
+		extra, err := runDirectNodePhases(root, env, stdout, stderr)
+		if err != nil {
+			return "", err
+		}
+		checks = append(checks, extra...)
 	}
 	return strings.Join(checks, ","), nil
 }
