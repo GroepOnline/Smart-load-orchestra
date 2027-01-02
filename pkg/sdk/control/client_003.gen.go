@@ -9,6 +9,21 @@ import (
 	"strings"
 )
 
+// PromoteShadowILBPolicyWithResponse Promote Shadow ILB Policy
+//
+// Promotes the staged shadow ILB policy to active after server-side observation, window, and zero-safety-violation gates pass.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/policy/ilb/promote (the `PromoteShadowILBPolicy` operationId).
+func (c *ClientWithResponses) PromoteShadowILBPolicyWithResponse(ctx context.Context, params *PromoteShadowILBPolicyParams, body PromoteShadowILBPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*PromoteShadowILBPolicyResponse, error) {
+	rsp, err := c.PromoteShadowILBPolicy(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePromoteShadowILBPolicyResponse(rsp)
+}
+
 // RollbackILBPolicyWithResponse Rollback ILB Policy
 //
 // Reverts the active ILB policy to the previous active policy revision and clears any active canary split.
@@ -5643,6 +5658,9 @@ func ParseGetOnboardingStatusResponse(rsp *http.Response) (*GetOnboardingStatusR
 		}
 		response.JSON200 = &dest
 
+	case rsp.StatusCode == 304:
+		break // No content-type
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
 		var dest BadRequest
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
@@ -5691,6 +5709,16 @@ func ParseGetOnboardingStatusResponse(rsp *http.Response) (*GetOnboardingStatusR
 			headers.ETag = &value
 		}
 		response.Headers200 = &headers
+	case rsp.StatusCode == 304:
+		var headers GetOnboardingStatusResponse304Headers
+		if values := rsp.Header.Values("ETag"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "ETag", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.ETag = &value
+		}
+		response.Headers304 = &headers
 	}
 
 	return response, nil

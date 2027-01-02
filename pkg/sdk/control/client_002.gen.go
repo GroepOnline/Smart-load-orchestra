@@ -7,6 +7,21 @@ import (
 	"net/http"
 )
 
+// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
+func (r GetExclusiveLeaseResponse) GetApplicationproblemJSON404() *NotFound {
+	return r.ApplicationproblemJSON404
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetExclusiveLeaseResponse) GetApplicationproblemJSONDefault() *UnexpectedError {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetExclusiveLeaseResponse) GetBody() []byte {
+	return r.Body
+}
+
 // Status returns HTTPResponse.Status
 func (r GetExclusiveLeaseResponse) Status() string {
 	if r.HTTPResponse != nil {
@@ -1670,6 +1685,11 @@ type GetOnboardingStatusResponse200Headers struct {
 	ETag *string
 }
 
+// GetOnboardingStatusResponse304Headers the declared response headers of an HTTP 304 response for GetOnboardingStatus
+type GetOnboardingStatusResponse304Headers struct {
+	ETag *string
+}
+
 type GetOnboardingStatusResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -1687,6 +1707,8 @@ type GetOnboardingStatusResponse struct {
 	ApplicationproblemJSONDefault *UnexpectedError
 	// Headers200 the parsed response headers for an HTTP 200 response
 	Headers200 *GetOnboardingStatusResponse200Headers
+	// Headers304 the parsed response headers for an HTTP 304 response
+	Headers304 *GetOnboardingStatusResponse304Headers
 }
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
@@ -10989,8 +11011,8 @@ func (c *ClientWithResponses) OnboardCIRepositoryWithResponse(ctx context.Contex
 // Returns a wrapper object for the known response body format(s).
 //
 // Corresponds with GET /v1/control/onboarding/status (the `GetOnboardingStatus` operationId).
-func (c *ClientWithResponses) GetOnboardingStatusWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetOnboardingStatusResponse, error) {
-	rsp, err := c.GetOnboardingStatus(ctx, reqEditors...)
+func (c *ClientWithResponses) GetOnboardingStatusWithResponse(ctx context.Context, params *GetOnboardingStatusParams, reqEditors ...RequestEditorFn) (*GetOnboardingStatusResponse, error) {
+	rsp, err := c.GetOnboardingStatus(ctx, params, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -11156,21 +11178,6 @@ func (c *ClientWithResponses) UpdateILBSLOGuardrailsWithResponse(ctx context.Con
 // Corresponds with POST /v1/control/policy/ilb/promote (the `PromoteShadowILBPolicy` operationId).
 func (c *ClientWithResponses) PromoteShadowILBPolicyWithBodyWithResponse(ctx context.Context, params *PromoteShadowILBPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PromoteShadowILBPolicyResponse, error) {
 	rsp, err := c.PromoteShadowILBPolicyWithBody(ctx, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParsePromoteShadowILBPolicyResponse(rsp)
-}
-
-// PromoteShadowILBPolicyWithResponse Promote Shadow ILB Policy
-//
-// Promotes the staged shadow ILB policy to active after server-side observation, window, and zero-safety-violation gates pass.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/control/policy/ilb/promote (the `PromoteShadowILBPolicy` operationId).
-func (c *ClientWithResponses) PromoteShadowILBPolicyWithResponse(ctx context.Context, params *PromoteShadowILBPolicyParams, body PromoteShadowILBPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*PromoteShadowILBPolicyResponse, error) {
-	rsp, err := c.PromoteShadowILBPolicy(ctx, params, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}

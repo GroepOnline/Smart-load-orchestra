@@ -3163,7 +3163,7 @@ func NewOnboardCIRepositoryRequestWithBody(server string, params *OnboardCIRepos
 }
 
 // NewGetOnboardingStatusRequest constructs an http.Request for the GetOnboardingStatus method
-func NewGetOnboardingStatusRequest(server string) (*http.Request, error) {
+func NewGetOnboardingStatusRequest(server string, params *GetOnboardingStatusParams) (*http.Request, error) {
 	var err error
 
 	serverURL, err := url.Parse(server)
@@ -3184,6 +3184,21 @@ func NewGetOnboardingStatusRequest(server string) (*http.Request, error) {
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IfNoneMatch != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-None-Match", *params.IfNoneMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("If-None-Match", headerParam0)
+		}
+
 	}
 
 	return req, nil
@@ -8992,7 +9007,7 @@ type ClientWithResponsesInterface interface {
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /v1/control/onboarding/status (the `GetOnboardingStatus` operationId).
-	GetOnboardingStatusWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetOnboardingStatusResponse, error)
+	GetOnboardingStatusWithResponse(ctx context.Context, params *GetOnboardingStatusParams, reqEditors ...RequestEditorFn) (*GetOnboardingStatusResponse, error)
 
 	// GetPlatformPolicyWithResponse Get Platform Policy
 	//
@@ -12942,19 +12957,4 @@ func (r GetExclusiveLeaseResponse) GetApplicationproblemJSON401() *Unauthorized 
 // GetApplicationproblemJSON403 returns the response for an HTTP 403 `application/problem+json` response
 func (r GetExclusiveLeaseResponse) GetApplicationproblemJSON403() *Forbidden {
 	return r.ApplicationproblemJSON403
-}
-
-// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
-func (r GetExclusiveLeaseResponse) GetApplicationproblemJSON404() *NotFound {
-	return r.ApplicationproblemJSON404
-}
-
-// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
-func (r GetExclusiveLeaseResponse) GetApplicationproblemJSONDefault() *UnexpectedError {
-	return r.ApplicationproblemJSONDefault
-}
-
-// GetBody returns the raw response body bytes
-func (r GetExclusiveLeaseResponse) GetBody() []byte {
-	return r.Body
 }

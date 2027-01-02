@@ -6573,6 +6573,14 @@ paths:
       description: Return active ConfigRevision ETag, bootstrapped pool and execution profile IDs, registered source count, and operator readiness hints.
       tags:
         - control
+      parameters:
+        - name: If-None-Match
+          in: header
+          description: Optional ConfigRevision ETag for conditional caching.
+          required: false
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
       responses:
         '200':
           description: Current cluster onboarding status and resolved defaults.
@@ -6586,6 +6594,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/OnboardingStatus'
+        '304':
+          description: Onboarding status has not changed since the provided ConfigRevision ETag.
+          headers:
+            ETag:
+              description: Active ConfigRevision strong ETag.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
