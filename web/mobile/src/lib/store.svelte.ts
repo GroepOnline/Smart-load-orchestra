@@ -2,6 +2,7 @@ import { DEFAULT_BROWSER_CALLBACK_PATH } from "@groeponline/orchestra-sdk";
 import { createMobileApiClient, describeApiError, isAuthError, isConflictError } from "./api";
 import { createAttemptTelemetryStore } from "./store-telemetry.svelte";
 import { createTelemetryStream, type TelemetryStreamController } from "./stream";
+import { createMobileTelemetry, type MobileTelemetryController } from "./telemetry";
 import type {
   ApprovalRecord,
   CachedSnapshot,
@@ -86,6 +87,8 @@ export function createOrchestraStore() {
   let toastCounter = 0;
   let streamCtrl: TelemetryStreamController | null = null;
   let refreshDebounce: ReturnType<typeof setTimeout> | null = null;
+  let telemetry: MobileTelemetryController = createMobileTelemetry();
+  let detachTelemetryListeners: (() => void) | null = null;
 
   function syncAuthState() {
     authState = api.getAuthState();
@@ -134,6 +137,7 @@ export function createOrchestraStore() {
         streamMode = "offline";
       } else {
         streamMode = "reconnecting";
+        telemetry.captureException(err, { action: "refresh_snapshot" });
       }
       showToast("error", describeApiError(err));
     } finally {
@@ -167,6 +171,10 @@ export function createOrchestraStore() {
     authBusy = true;
     try {
       const cfg = await api.initAuthConfig();
+      detachTelemetryListeners?.();
+      telemetry = createMobileTelemetry(cfg.telemetry);
+      detachTelemetryListeners = telemetry.attachWindowListeners();
+      telemetry.captureEvent("pwa_session_started");
       const callbackPath = cfg.redirect_path || DEFAULT_BROWSER_CALLBACK_PATH;
       if (isAuthCallbackLocation(callbackPath)) {
         try {
@@ -208,6 +216,7 @@ export function createOrchestraStore() {
         sheet = { kind: "auth" };
         showToast("error", describeApiError(err));
       } else {
+        telemetry.captureException(err, { action: label });
         showToast("error", describeApiError(err));
       }
     } finally {
@@ -320,6 +329,8 @@ export function createOrchestraStore() {
     init() {
       void bootstrapAuth();
       return () => {
+        detachTelemetryListeners?.();
+        detachTelemetryListeners = null;
         streamCtrl?.stop();
         if (refreshDebounce) clearTimeout(refreshDebounce);
       };
@@ -381,6 +392,7 @@ export function createOrchestraStore() {
     async mutateRunner(id: string, action: "pause" | "resume" | "drain") {
       const prev = systems.find((s) => s.id === id);
       if (!prev) return;
+      telemetry.captureEvent("mobile_quick_action", { action: `runner_${action}` });
       const nextStatus: SystemRecord["status"] =
         action === "pause" ? "paused" : action === "drain" ? "draining" : "online";
       const snapshot = [...systems];
@@ -400,6 +412,7 @@ export function createOrchestraStore() {
     },
 
     async mutateJob(id: string, action: "cancel" | "retry") {
+      telemetry.captureEvent("mobile_quick_action", { action: `job_${action}` });
       const snapshot = [...jobs];
       if (action === "cancel") {
         jobs = jobs.map((j) => (j.id === id ? { ...j, state: "cancelled" } : j));
@@ -420,6 +433,7 @@ export function createOrchestraStore() {
     async mutateApproval(id: string, action: "approve" | "reject") {
       const item = approvals.find((a) => a.id === id);
       if (!item) return;
+      telemetry.captureEvent("mobile_quick_action", { action: `approval_${action}` });
       const snapshot = [...approvals];
       const nextStatus: ApprovalRecord["status"] = action === "approve" ? "approved" : "rejected";
       approvals = approvals.map((a) => (a.id === id ? { ...a, status: nextStatus } : a));
@@ -443,6 +457,7 @@ export function createOrchestraStore() {
     async renewLease(id: string) {
       const lease = leases.find((l) => l.id === id);
       if (!lease) return;
+      telemetry.captureEvent("mobile_quick_action", { action: "lease_renew" });
       const snapshot = [...leases];
       const optimisticExpiry = new Date(Date.now() + RENEW_TTL_MS).toISOString();
       leases = leases.map((l) => (l.id === id ? { ...l, expires_at: optimisticExpiry } : l));
@@ -465,6 +480,7 @@ export function createOrchestraStore() {
     async releaseLease(id: string) {
       const lease = leases.find((l) => l.id === id);
       if (!lease) return;
+      telemetry.captureEvent("mobile_quick_action", { action: "lease_release" });
       const snapshot = [...leases];
       leases = leases.filter((l) => l.id !== id);
       await runMutation(
