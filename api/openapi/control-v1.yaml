@@ -465,6 +465,65 @@ paths:
           $ref: '#/components/responses/IntrospectionUnavailable'
         default:
           $ref: '#/components/responses/UnexpectedError'
+  /v1/control/policy/ilb/autoresearch:
+    post:
+      operationId: RunILBAutoresearch
+      summary: Run ILB Autoresearch Pass
+      description: Executes one bounded synchronous Go ILB autoresearch pass against recent anonymized telemetry, staging any verified winning candidate into shadow mode unless dry_run is requested.
+      tags:
+        - control
+      parameters:
+        - name: dry_run
+          in: query
+          description: Evaluate candidates without staging a shadow policy or modifying durable Valkey state.
+          required: false
+          schema:
+            type: boolean
+        - name: If-Match
+          in: header
+          description: Strong revision ETag required for non-dry-run passes.
+          required: false
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+      requestBody:
+        description: Optional on-demand ILB autoresearch pass parameters.
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RunILBAutoresearchRequest'
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ILBAutoresearchPassResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
   /v1/control/schemas/{kind}:
     get:
       operationId: GetSchema
@@ -12430,6 +12489,8 @@ components:
           pattern: 'Z$'
         sync_status:
           $ref: '#/components/schemas/ILBSyncStatus'
+        autoresearch_status:
+          $ref: '#/components/schemas/ILBAutoresearchStatus'
       required:
         - policy_revision
         - active_revision
@@ -12440,6 +12501,125 @@ components:
         - canary_weight_pct
         - slo_guardrails
         - sync_status
+      additionalProperties: false
+    ILBAutoresearchStatus:
+      description: Durable Valkey metadata describing the latest ILB autoresearch pass outcome.
+      type: object
+      properties:
+        last_run_at:
+          type: string
+          format: date-time
+          pattern: 'Z$'
+        trigger_source:
+          type: string
+          enum:
+            - scheduled
+            - manual
+        outcome:
+          type: string
+          enum:
+            - staged
+            - skipped
+            - failed
+            - dry_run
+        exported_records:
+          type: integer
+          minimum: 0
+        iterations_run:
+          type: integer
+          minimum: 0
+        baseline_score:
+          type: number
+          format: double
+        best_score:
+          type: number
+          format: double
+        shadow_digest:
+          type: string
+        skipped_reason:
+          type: string
+        error:
+          type: string
+      required:
+        - exported_records
+        - iterations_run
+        - baseline_score
+        - best_score
+      additionalProperties: false
+    RunILBAutoresearchRequest:
+      description: Optional request payload for triggering an on-demand ILB autoresearch pass.
+      type: object
+      properties:
+        dry_run:
+          type: boolean
+          description: Evaluate candidates without staging a shadow policy or modifying durable Valkey state.
+      additionalProperties: false
+    ILBAutoresearchPassResponse:
+      description: Synchronous outcome of one bounded on-demand ILB autoresearch pass.
+      type: object
+      properties:
+        dry_run:
+          type: boolean
+        trigger_source:
+          type: string
+          enum:
+            - scheduled
+            - manual
+        outcome:
+          type: string
+          enum:
+            - staged
+            - skipped
+            - failed
+            - dry_run
+        exported_records:
+          type: integer
+          minimum: 0
+        iterations_run:
+          type: integer
+          minimum: 0
+        kept_count:
+          type: integer
+          minimum: 0
+        baseline_score:
+          type: number
+          format: double
+        best_score:
+          type: number
+          format: double
+        score_delta:
+          type: number
+          format: double
+        staged:
+          type: boolean
+        shadow_digest:
+          type: string
+        candidate_digest:
+          type: string
+        skipped_reason:
+          type: string
+        error:
+          type: string
+        completed_at:
+          type: string
+          format: date-time
+          pattern: 'Z$'
+        policy_revision:
+          type: integer
+          format: int64
+      required:
+        - dry_run
+        - trigger_source
+        - outcome
+        - exported_records
+        - iterations_run
+        - kept_count
+        - baseline_score
+        - best_score
+        - score_delta
+        - staged
+        - completed_at
+        - policy_revision
       additionalProperties: false
     StageShadowILBPolicyRequest:
       description: Request payload for staging a candidate shadow ILB policy.

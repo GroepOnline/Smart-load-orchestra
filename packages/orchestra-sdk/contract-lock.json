@@ -4,8 +4,8 @@
     {
       "name": "control-v1.yaml",
       "version": "1.0.0",
-      "sha256": "b8acdb4c9b9b514121b6a7117ce041ebb2bdedecb2560081fb94d22b360c8afa",
-      "operations": 134
+      "sha256": "490d6ff1852340df7c4f77afbcca2ae2a628f227d4d1a197eaa21c813bd93ea6",
+      "operations": 135
     },
     {
       "name": "node-v1.yaml",
@@ -20,7 +20,7 @@
       "operations": 18
     }
   ],
-  "uniqueDocumentedOperations": 167,
+  "uniqueDocumentedOperations": 168,
   "sdkOperations": [
     {
       "operationId": "AcquireExclusiveLease",
@@ -815,6 +815,11 @@
     {
       "operationId": "RollbackRule",
       "route": "POST /v1/control/rules/{id}/rollback",
+      "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "RunILBAutoresearch",
+      "route": "POST /v1/control/policy/ilb/autoresearch",
       "contract": "control-v1.yaml"
     },
     {
