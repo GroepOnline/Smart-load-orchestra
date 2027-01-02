@@ -329,6 +329,7 @@ func (d *BlueGreenDeployer) probeStandby(ctx context.Context, cfg RolloutConfig,
 		}}, false
 	}
 	serverPort, relayPort, bridgePort := profile.PortsForColor(color)
+	otlpGatewayPort := profile.OTLPGatewayPortForColor(color)
 	targets := []struct {
 		name string
 		url  string
@@ -336,6 +337,7 @@ func (d *BlueGreenDeployer) probeStandby(ctx context.Context, cfg RolloutConfig,
 		{name: probeNameServerReadyz, url: buildHostPortURL(host, serverPort, probePathReadyz)},
 		{name: probeNameRelayReadyz, url: buildHostPortURL(host, relayPort, probePathReadyz)},
 		{name: probeNameBridgeReadyz, url: buildHostPortURL(host, bridgePort, probePathReadyz)},
+		{name: probeNameOTLPGatewayReadyz, url: buildHostPortURL(host, otlpGatewayPort, probePathReadyz)},
 	}
 	results, httpOK := d.runProbes(ctx, cfg, targets)
 	runnerRes := d.probeRunnerHealth(ctx, cfg, profile, color)
