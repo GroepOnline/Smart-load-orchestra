@@ -5,6 +5,7 @@
 -- KEYS[1] = {tenant:ctl-attempt}:ent:<id>
 -- KEYS[2] = {tenant:ctl-attempt}:idx
 -- KEYS[3] = {tenant:ctl-attempt}:idx:active
+-- KEYS[4] = {tenant:ctl-attempt}:rollup:cache_telemetry
 -- ARGV[1] = now_ms
 -- ARGV[2] = id
 -- ARGV[3] = if_match (integer >= 1)
@@ -12,7 +13,7 @@
 -- ARGV[5] = is_active ('0' or '1')
 -- Returns next_rev or redis.error_reply.
 
-if #KEYS ~= 3 or #ARGV ~= 5 then
+if #KEYS ~= 4 or #ARGV ~= 5 then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
@@ -35,11 +36,14 @@ end
 local base = strip_suffix(KEYS[2], ':idx')
 if not base or not base:match('^%{[^{}]+%}$') or
   KEYS[1] ~= base .. ':ent:' .. id or
-  KEYS[3] ~= base .. ':idx:active' then
+  KEYS[3] ~= base .. ':idx:active' or
+  KEYS[4] ~= base .. ':rollup:cache_telemetry' then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
-local cur = redis.call('HGET', KEYS[1], 'rev')
+local existing = redis.call('HMGET', KEYS[1], 'rev', 'payload')
+local cur = existing[1]
+local prev_payload = existing[2]
 if cur == false then
   return redis.error_reply('ERR_NOT_FOUND')
 end
@@ -58,4 +62,5 @@ if is_active == '1' then
 else
   redis.call('ZREM', KEYS[3], id)
 end
+apply_cache_telemetry_delta(4, prev_payload, payload)
 return next_rev
