@@ -2,50 +2,58 @@ package ilbopt
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbreplay"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbreplayopt"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbsim"
 )
+
+func makeOptimizerReplaySnapshot() ilbsim.ReplayRecord {
+	return ilbsim.ReplayRecord{
+		SchemaVersion: ilbsim.ReplaySchemaVersion,
+		Kind:          ilbsim.ReplayKindSnapshot,
+		Sequence:      1,
+		TimestampMs:   1_000,
+		Snapshot: &ilbsim.ReplaySnapshot{
+			Pools: []ilbsim.ReplayPool{{ID: "pool_opt", Tiers: []ilb.PoolTier{{Tier: 1, Placement: ilb.PlacementSpread}}}},
+			Systems: []ilbsim.ReplaySystem{
+				{
+					ID:                 "sys_1",
+					PoolID:             "pool_opt",
+					Tier:               1,
+					Status:             ilb.StatusOnline,
+					Resources:          ilb.Resources{CPUMillis: 8000, MemoryBytes: 16 << 30},
+					MaxConcurrency:     4,
+					SupportedIsolation: []string{"container"},
+					HandoffModes:       []string{ilb.HandoffJITEphemeral},
+					PSI:                ilb.PSI{CPUAvg10: 15_000_000, MemoryAvg10: 20_000_000, IOAvg10: 5_000_000, AsOfMs: 1_000},
+				},
+				{
+					ID:                 "sys_2",
+					PoolID:             "pool_opt",
+					Tier:               1,
+					Status:             ilb.StatusOnline,
+					Resources:          ilb.Resources{CPUMillis: 8000, MemoryBytes: 16 << 30},
+					MaxConcurrency:     4,
+					SupportedIsolation: []string{"container"},
+					HandoffModes:       []string{ilb.HandoffJITEphemeral},
+					PSI:                ilb.PSI{CPUAvg10: 35_000_000, MemoryAvg10: 40_000_000, IOAvg10: 10_000_000, AsOfMs: 1_000},
+				},
+			},
+		},
+	}
+}
 
 func makeOptimizerReplayBundle(t *testing.T) ilbsim.ReplayBundle {
 	t.Helper()
 	recs := []ilbsim.ReplayRecord{
-		{
-			SchemaVersion: ilbsim.ReplaySchemaVersion,
-			Kind:          ilbsim.ReplayKindSnapshot,
-			Sequence:      1,
-			TimestampMs:   1_000,
-			Snapshot: &ilbsim.ReplaySnapshot{
-				Pools: []ilbsim.ReplayPool{{ID: "pool_opt", Tiers: []ilb.PoolTier{{Tier: 1, Placement: ilb.PlacementSpread}}}},
-				Systems: []ilbsim.ReplaySystem{
-					{
-						ID:                 "sys_1",
-						PoolID:             "pool_opt",
-						Tier:               1,
-						Status:             ilb.StatusOnline,
-						Resources:          ilb.Resources{CPUMillis: 8000, MemoryBytes: 16 << 30},
-						MaxConcurrency:     4,
-						SupportedIsolation: []string{"container"},
-						HandoffModes:       []string{ilb.HandoffJITEphemeral},
-						PSI:                ilb.PSI{CPUAvg10: 15_000_000, MemoryAvg10: 20_000_000, IOAvg10: 5_000_000, AsOfMs: 1_000},
-					},
-					{
-						ID:                 "sys_2",
-						PoolID:             "pool_opt",
-						Tier:               1,
-						Status:             ilb.StatusOnline,
-						Resources:          ilb.Resources{CPUMillis: 8000, MemoryBytes: 16 << 30},
-						MaxConcurrency:     4,
-						SupportedIsolation: []string{"container"},
-						HandoffModes:       []string{ilb.HandoffJITEphemeral},
-						PSI:                ilb.PSI{CPUAvg10: 35_000_000, MemoryAvg10: 40_000_000, IOAvg10: 10_000_000, AsOfMs: 1_000},
-					},
-				},
-			},
-		},
+		makeOptimizerReplaySnapshot(),
 		{
 			SchemaVersion: ilbsim.ReplaySchemaVersion,
 			Kind:          ilbsim.ReplayKindJobArrival,
@@ -87,9 +95,9 @@ func makeOptimizerReplayBundle(t *testing.T) ilbsim.ReplayBundle {
 		buf.Write(raw)
 		buf.WriteByte('\n')
 	}
-	bundle, err := ilbsim.LoadReplayBundle(strings.NewReader(buf.String()))
+	bundle, err := ilbreplay.LoadBundle(strings.NewReader(buf.String()))
 	if err != nil {
-		t.Fatalf("LoadReplayBundle: %v", err)
+		t.Fatalf("ilbreplay.LoadBundle: %v", err)
 	}
 	return bundle
 }
@@ -129,5 +137,117 @@ func TestEvaluateWithReplayInvalidWeightRejected(t *testing.T) {
 	}
 	if _, err := EvaluateWithReplay(ilbsim.DefaultPolicy(), DefaultObjectiveConfig(), &bundle, -0.1); err == nil {
 		t.Fatal("expected error for replay_weight < 0")
+	}
+}
+
+func TestCrossStackReplayParity(t *testing.T) {
+	// Build a bundle exercising causal counterfactual outcomes, snapshot
+	// replacement, missing-pool dead selector, and non-zero DegradedRatio.
+	recs := []ilbsim.ReplayRecord{
+		makeOptimizerReplaySnapshot(),
+		{
+			SchemaVersion: ilbsim.ReplaySchemaVersion, Kind: ilbsim.ReplayKindOutcome, Sequence: 2, TimestampMs: 1_050,
+			Outcome: &ilbsim.ReplayOutcome{SystemID: "sys_1", LatencyMs: 40, Cost: 400_000, Failed: false},
+		},
+		{
+			SchemaVersion: ilbsim.ReplaySchemaVersion, Kind: ilbsim.ReplayKindJobArrival, Sequence: 3, TimestampMs: 1_100,
+			JobArrival: &ilbsim.ReplayJobArrival{
+				Job: ilb.JobInput{
+					ID: "job_ok", PoolID: "pool_opt", SourceClass: "webhook", HandoffMode: ilb.HandoffJITEphemeral,
+					RequiredIsolation: "container", Resources: ilb.Resources{CPUMillis: 1000, MemoryBytes: 1 << 30}, EstimatedUnits: 100,
+				},
+				Rule: ilb.RuleInput{AllowedIsolation: []string{"container"}},
+			},
+		},
+		{
+			SchemaVersion: ilbsim.ReplaySchemaVersion, Kind: ilbsim.ReplayKindOutcome, Sequence: 4, TimestampMs: 1_150,
+			Outcome: &ilbsim.ReplayOutcome{JobID: "job_ok", SystemID: "sys_2", LatencyMs: 250, Cost: 900_000, Failed: true},
+		},
+		{
+			SchemaVersion: ilbsim.ReplaySchemaVersion, Kind: ilbsim.ReplayKindJobArrival, Sequence: 5, TimestampMs: 1_200,
+			JobArrival: &ilbsim.ReplayJobArrival{
+				Job: ilb.JobInput{
+					ID: "job_dead_pool", PoolID: "pool_missing", SourceClass: "webhook", HandoffMode: ilb.HandoffJITEphemeral,
+					RequiredIsolation: "container", Resources: ilb.Resources{CPUMillis: 1000, MemoryBytes: 1 << 30}, EstimatedUnits: 100,
+				},
+				Rule: ilb.RuleInput{AllowedIsolation: []string{"container"}},
+			},
+		},
+	}
+	var buf bytes.Buffer
+	for _, r := range recs {
+		raw, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		buf.Write(raw)
+		buf.WriteByte('\n')
+	}
+	rawJSONL := buf.Bytes()
+
+	pol := ilbsim.DefaultPolicy()
+	obj := DefaultObjectiveConfig()
+
+	optBundle, err := LoadReplayBundle(bytes.NewReader(rawJSONL))
+	if err != nil {
+		t.Fatalf("ilbopt.LoadReplayBundle: %v", err)
+	}
+	optEval, err := EvaluateWithReplay(pol, obj, optBundle, 1.0)
+	if err != nil {
+		t.Fatalf("ilbopt.EvaluateWithReplay(weight=1.0): %v", err)
+	}
+	if optEval.Replay == nil {
+		t.Fatal("expected Replay result to be populated")
+	}
+
+	ctrlBundle, err := ilbreplayopt.LoadReplayBundle(bytes.NewReader(rawJSONL))
+	if err != nil {
+		t.Fatalf("ilbreplayopt.LoadReplayBundle: %v", err)
+	}
+	ctrlEval, err := ilbreplayopt.EvaluateReplay(pol, ctrlBundle, obj)
+	if err != nil {
+		t.Fatalf("ilbreplayopt.EvaluateReplay: %v", err)
+	}
+
+	optMetrics := MetricsFromReplay(*optEval.Replay)
+	if optEval.ObjectiveScore != ctrlEval.ObjectiveScore {
+		t.Fatalf("ObjectiveScore diverged: ilbopt=%.12f vs ilbreplayopt=%.12f", optEval.ObjectiveScore, ctrlEval.ObjectiveScore)
+	}
+	if optMetrics.DegradedRatio != ctrlEval.DegradedRatio || optMetrics.DegradedRatio <= 0 {
+		t.Fatalf("DegradedRatio diverged or zero: ilbopt=%v vs ilbreplayopt=%v", optMetrics.DegradedRatio, ctrlEval.DegradedRatio)
+	}
+	if len(optEval.Replay.Violations) != len(ctrlEval.Violations) {
+		t.Fatalf("safety violations diverged: ilbopt=%v vs ilbreplayopt=%v", optEval.Replay.Violations, ctrlEval.Violations)
+	}
+
+	// Verify production control adapter baseline score matches ilbopt at replayWeight=1.0.
+	adapter := ilbreplayopt.NewControlOptimizer()
+	ctrlRes, err := adapter.OptimizeILBPolicy(context.Background(), control.ILBOptimizeRequest{
+		BasePolicy:    pol,
+		ReplayJSONL:   rawJSONL,
+		MaxIterations: 1,
+		Seed:          42,
+		ReplayWeight:  1.0,
+	})
+	if err != nil {
+		t.Fatalf("ControlOptimizer.OptimizeILBPolicy: %v", err)
+	}
+	if ctrlRes.BaselineScore != optEval.ObjectiveScore {
+		t.Fatalf("control adapter baseline score %.12f != ilbopt replayWeight=1.0 score %.12f",
+			ctrlRes.BaselineScore, optEval.ObjectiveScore)
+	}
+
+	// Cover HasSafetyViolations, DefaultObjectiveWeights/Scaling, and MetricsFromStats.
+	if HasSafetyViolations(IterationResult{Replay: optEval.Replay}) {
+		t.Fatal("expected clean iteration to have no safety violations")
+	}
+	if !HasSafetyViolations(IterationResult{Replay: &ilbsim.ReplayResult{Violations: []string{"psi breach"}}}) {
+		t.Fatal("expected replay violation to be detected")
+	}
+	if DefaultObjectiveWeights() != obj.Weights || DefaultObjectiveScaling() != obj.Scaling {
+		t.Fatal("default objective accessors mismatch")
+	}
+	if m := MetricsFromStats(optEval.Suite.Seeds[0].Stats); m.Decisions <= 0 {
+		t.Fatalf("expected positive Decisions from MetricsFromStats, got %+v", m)
 	}
 }
