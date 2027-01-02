@@ -215,14 +215,13 @@ func ContainsUnsupportedGitHubRef(script string) bool {
 func consumeAllowedGitHubRef(after string, braced bool) (string, bool) {
 	for _, allowed := range []string{"OUTPUT", "STEP_SUMMARY"} {
 		if braced {
-			suffix := allowed + "}"
-			if strings.HasPrefix(after, suffix) {
-				return after[len(suffix):], true
+			if trimmed, ok := strings.CutPrefix(after, allowed+"}"); ok {
+				return trimmed, true
 			}
 			continue
 		}
-		if strings.HasPrefix(after, allowed) && (len(after) == len(allowed) || !isShellIdentChar(after[len(allowed)])) {
-			return after[len(allowed):], true
+		if trimmed, ok := strings.CutPrefix(after, allowed); ok && (trimmed == "" || !isShellIdentChar(trimmed[0])) {
+			return trimmed, true
 		}
 	}
 	return "", false
