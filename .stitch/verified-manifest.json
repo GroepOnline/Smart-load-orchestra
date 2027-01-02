@@ -5,354 +5,40 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "3e7a726cce140da86b95a6c37c2ea806ce6e1024",
-  "base_tree_sha": "d72a9afc03d8c49784694d22b0f9b2e6e81696a9",
-  "diff_digest_sha256": "e804df1e0cae85ddf2f727d34a5a738e9533a5c07086dea6ae4212eedb5a9255",
+  "base_sha": "be219661b1bf90310141a8f3a01f88d67e8b538d",
+  "base_tree_sha": "127caa99cbabd7d50597689f6115022549865f09",
+  "diff_digest_sha256": "5ee08b8c09b45d864ef3352367ecc894b46f7178ff2d04a87fd07c37555f3466",
   "checks": [
     "verify-gate"
   ],
   "changed_files": [
     {
-      "path": "api/openapi/control-v1.yaml",
-      "status": "M",
-      "sha256": "0b2f6cfbe988d31b18b499e5a6ffe43f7df7271728b602aa32616c220b494705"
-    },
-    {
-      "path": "configs/control-plane.json",
-      "status": "M",
-      "sha256": "fe5f00b5b85ec2e0b2ec0d23aa6a0aeb63fb4d3b82050304f8b200fe15000186"
-    },
-    {
-      "path": "configs/valkey-acl.json",
-      "status": "M",
-      "sha256": "6206ce4dfd9c9bea1dea7cb6973603b1fb543868fccc99627d7e2ef5b7addafd"
-    },
-    {
-      "path": "internal/bootstrap/valkey/acl_ilb_test.go",
-      "status": "M",
-      "sha256": "2ee9f44788f2b426f0907276e68a7dcf5b470db89ef8323b76bbd3de7c56582e"
-    },
-    {
-      "path": "internal/control/collaborators.go",
-      "status": "M",
-      "sha256": "0aad737b7d1c6b22d8b25d9cf25c65abf8c272fb70de482645dfd80d69389fae"
-    },
-    {
-      "path": "internal/control/control_test_memstore_ilb_test.go",
-      "status": "M",
-      "sha256": "91f12829cfbff337aae77d472705f5e28b5968e74da89f55ffb5870b3e0870a0"
-    },
-    {
-      "path": "internal/control/dispatch.go",
-      "status": "M",
-      "sha256": "1d9c455fefd7a123ec9922d9b3262baf943b90eae0b5a20d31939776eb36fe1c"
-    },
-    {
-      "path": "internal/control/dispatch_offer.go",
-      "status": "M",
-      "sha256": "0f1b57e905cb53cb4f46a9e2ffebd86c0cea7e67321687b85160db3b2fab7dfa"
-    },
-    {
-      "path": "internal/control/ilb_autoresearch_test.go",
+      "path": "internal/redact/matcher.go",
       "status": "A",
-      "sha256": "36ce2af93afd895e4b77bae6609a2002779ec84c81a84c409048de217017d284"
+      "sha256": "7f9ff60140db36cfd1c8a7ef03970fcc9789c2cbafb4e805966645f39d03af34"
     },
     {
-      "path": "internal/control/ilb_canary.go",
+      "path": "internal/redact/redact.go",
       "status": "M",
-      "sha256": "e42aefab33cbaee4ff54ad1a22cf2b445f90967eb1a1f1c2a73ffe2e2243e657"
+      "sha256": "e89a2754e887f2bece460fe84c7180480518574a482d2bb70bc907bea3a7f93b"
     },
     {
-      "path": "internal/control/ilb_rollout.go",
-      "status": "M",
-      "sha256": "d8c68b19a46aa874e0a98a8165dd2ee3fb258226c1764d57f611e3c92e562085"
-    },
-    {
-      "path": "internal/control/ilb_rollout_test.go",
-      "status": "M",
-      "sha256": "3a8e4a4ce3240536da743a813b8cba8118ae1b3a0e8402e9a90a93384264ee11"
-    },
-    {
-      "path": "internal/control/ilb_shadow.go",
-      "status": "M",
-      "sha256": "26381b4b8125f4590e5f71d3500f842142d20c234f719f3628049be1699f582c"
-    },
-    {
-      "path": "internal/control/ilb_sync.go",
-      "status": "M",
-      "sha256": "585e4116601d2be7a46b172ebd73691072b548bec6a3264e69dd75a3ef922a40"
-    },
-    {
-      "path": "internal/control/ilb_sync_regression_test.go",
-      "status": "M",
-      "sha256": "b4f7392b1b567ede936a6def8d79f23c13893bbe0d482f8db4b67ef7ad61824b"
-    },
-    {
-      "path": "internal/control/ilb_watchdog.go",
-      "status": "M",
-      "sha256": "4cc61acda37f098eb4543f7d137c40cae50abd95fe31914177a6da4ac01dff71"
-    },
-    {
-      "path": "internal/control/ilb_watchdog_exec_test.go",
+      "path": "internal/redact/redact_bench_test.go",
       "status": "A",
-      "sha256": "d406b273e2f4a5e76b8e22632c658a4b1e3cb0c09e90b04a5f9c424ea0be526c"
+      "sha256": "13b21157b04dd6d2dfd62bc6e11fbd9c0f3553206ad009c52e0e12065551dd2c"
     },
     {
-      "path": "internal/control/ilbpolicy/autoresearch.go",
+      "path": "internal/redact/redact_hotpath_test.go",
       "status": "A",
-      "sha256": "64d1643d37f7af9611ed3fa2b66c01fe2c48fcc86ee4f7a1618247e062fac84b"
+      "sha256": "26ab8169b34070d84e2c8cceb706ad0f2afe869366b963d042cfbdec46fe13cd"
     },
     {
-      "path": "internal/control/ilbpolicy/canary.go",
-      "status": "A",
-      "sha256": "a10b1e6b736b5abf04224900bb5ea9e0f7b310859cfaba373baa1d869a559b26"
-    },
-    {
-      "path": "internal/control/ilbpolicy/coverage_test.go",
-      "status": "A",
-      "sha256": "0c1fca6228f1635680534b71bff3c6506b73588fbd410fce9da1b08f0bdc8d1e"
-    },
-    {
-      "path": "internal/control/ilbpolicy/doc.go",
-      "status": "A",
-      "sha256": "a16fab5f1a7ca4f7a245802351a6400b2517f9322c6233d8efc067c01046dbef"
-    },
-    {
-      "path": "internal/control/ilbpolicy/types.go",
-      "status": "A",
-      "sha256": "b5856c79e0e4153f3a24e3e3a1b0552b8e0f36cf6fceeaf2692c5a4f9c49cf2d"
-    },
-    {
-      "path": "internal/control/ilbpolicy/watchdog.go",
-      "status": "A",
-      "sha256": "6ae4e840e690ee5371419a80ddeac3532479a15da6b538fe54d7ea829d1e7089"
-    },
-    {
-      "path": "internal/control/types.go",
+      "path": "internal/redact/stream.go",
       "status": "M",
-      "sha256": "bbc63d9b3360bd5b545d9819ee48fb0e51076c2b90b554f68d24451e6634c97c"
-    },
-    {
-      "path": "internal/httpapi/control/server.gen.go",
-      "status": "M",
-      "sha256": "099f612b6553640e437dc3f9290cf8bcaed63ab69f05230720d2625018f0ebca"
-    },
-    {
-      "path": "internal/ilbopt/optimizer.go",
-      "status": "M",
-      "sha256": "cb8577fdda2069edf973203fb71daf6a286ba881811ce517906ef93d47de0bcf"
-    },
-    {
-      "path": "internal/ilbopt/replay.go",
-      "status": "M",
-      "sha256": "705596f43f70b4fe8306d016f8628bced9c84b8b2781ee4e70f0e801df3ff3e1"
-    },
-    {
-      "path": "internal/ilbreplayopt/config.go",
-      "status": "A",
-      "sha256": "2fe356d3b4e7e112c8436be24cffb1beea14cc6983f8114a377744366ffe2794"
-    },
-    {
-      "path": "internal/ilbreplayopt/optimizer.go",
-      "status": "A",
-      "sha256": "dc5e2516e074b322bfe927dab36704e9a132e2d36cea26e49b13fd60fb75783e"
-    },
-    {
-      "path": "internal/ilbreplayopt/optimizer_test.go",
-      "status": "A",
-      "sha256": "6f4f9229472154265135375072ead5f88329aa5de9bad908a4496a85e9783e5e"
-    },
-    {
-      "path": "internal/ilbreplayopt/replay.go",
-      "status": "A",
-      "sha256": "881debfd7973b82ed99868ee31fd63c40cb78718427fd8167ae8d0e0eb43afce"
-    },
-    {
-      "path": "internal/nodeapi/attempt_mutation.go",
-      "status": "M",
-      "sha256": "cb00ab23bfbdc0f8d1cef86bcb84663aecc65336af7b1ab726edc046b3ec23b9"
-    },
-    {
-      "path": "internal/nodeapi/ilb_execution_counters_test.go",
-      "status": "A",
-      "sha256": "1cf66439236fe0aad34172d8fbe512af115612f6afad4c4d6d26cc9eca689d12"
-    },
-    {
-      "path": "internal/nodeapi/ilbexec/counters.go",
-      "status": "A",
-      "sha256": "da939b823fbaf8232b328dea8d3595b31952e173bb177b41aec21b9a14c4ea95"
-    },
-    {
-      "path": "internal/nodeapi/ilbexec/counters_test.go",
-      "status": "A",
-      "sha256": "cb1be528a6f40b68543ab9cdd468bb89c0dcf7092f56e653d56f0ead10daef41"
-    },
-    {
-      "path": "internal/nodeapi/ilbexec/doc.go",
-      "status": "A",
-      "sha256": "17b164b7b6e0e74fb1f7b6b3ea610067688fafc7cbfadef35f5a4858bbd46583"
-    },
-    {
-      "path": "internal/nodeapi/offers.go",
-      "status": "M",
-      "sha256": "be53cb0e7299a1c61166797bda99ebb24e23515a0db98fef57676da41fe84348"
-    },
-    {
-      "path": "internal/nodeapi/service.go",
-      "status": "M",
-      "sha256": "a2be8249920bd646b8a5ef9fc033425ef4ee0a779db17a9f129d8c7a262862f2"
-    },
-    {
-      "path": "internal/redisstore/dispatch_offer_test.go",
-      "status": "M",
-      "sha256": "2dbc1585e94edaf1e1223e7aa9943d4ffad69b8bb6c67ebf0caacc608f589e3c"
-    },
-    {
-      "path": "internal/redisstore/ilb_policy_store.go",
-      "status": "M",
-      "sha256": "6e57148c756c296cbfb5c944507099e41437d97570ba146fba7038c4a0119c90"
-    },
-    {
-      "path": "internal/redisstore/ilb_policy_store_test.go",
-      "status": "M",
-      "sha256": "e2d27cd1d24a6825a8618606582396045bd0aabfa624b797451b06a1628bb3fd"
-    },
-    {
-      "path": "internal/redisstore/ilbpolicy/doc.go",
-      "status": "A",
-      "sha256": "37e79ae3c4d466c9461e5c7684bab996eaf17aab193aaa3aa22ed46fcc94de23"
-    },
-    {
-      "path": "internal/redisstore/ilbpolicy/pubsub_test.go",
-      "status": "A",
-      "sha256": "453218b027d810285843dc3f6d78bfe038508f7437bebbbe8af81700b6f6143d"
-    },
-    {
-      "path": "internal/redisstore/ilbpolicy/store.go",
-      "status": "A",
-      "sha256": "1b8068fd12180e926758175da3fb25c8f31cf1871c5358bbb9a98eedcdce93d8"
-    },
-    {
-      "path": "internal/redisstore/ilbpolicy/store_test.go",
-      "status": "A",
-      "sha256": "edde501b4f7dd6a40617bab53cadd7de0bdeb6080b7cd04a059e26ef0bf0eadc"
-    },
-    {
-      "path": "internal/redisstore/lua/offer_attempt.lua",
-      "status": "M",
-      "sha256": "f3b281d7486bc0008b7cb2bac2276381c8d5b8cb481569accff0606c9a54eaa4"
-    },
-    {
-      "path": "internal/redisstore/store.go",
-      "status": "M",
-      "sha256": "666af5dc1f04d7421427b02159435adb9e408be499398303f2e9ec7116f3568f"
-    },
-    {
-      "path": "internal/redistest/attemptoffer/doc.go",
-      "status": "A",
-      "sha256": "3afb26c2d0c3c50cb78f7bf3a369e6364abbb87a7978a7cbcc6667ecc23f67f0"
-    },
-    {
-      "path": "internal/redistest/attemptoffer/offer.go",
-      "status": "A",
-      "sha256": "fc19fc3614887b7a2d436696063222ba5337deb33f3380cd8bca2c8527246cc2"
-    },
-    {
-      "path": "internal/redistest/attemptoffer/offer_test.go",
-      "status": "A",
-      "sha256": "019e1071732f184614d64376150faed3ff1455580a14fcf2fbd9ae819a862356"
-    },
-    {
-      "path": "internal/redistest/mirrors_core_attempt.go",
-      "status": "M",
-      "sha256": "0e3e7bf4292e54e819e6d8c07a99c8ac2efa32001336fd89393e4a8b0c10732a"
-    },
-    {
-      "path": "internal/serverapp/background_workers.go",
-      "status": "M",
-      "sha256": "6eb8aea5e4159a7c222bee626ec97a70dff4cc8f08fc82baa854686a6e39974e"
-    },
-    {
-      "path": "internal/serverapp/control_plane.go",
-      "status": "M",
-      "sha256": "8ee54ae5425677dbbbd2368b9c62c1faa260124fe82fe732b110781b1368cb70"
-    },
-    {
-      "path": "internal/serverapp/control_plane_test.go",
-      "status": "M",
-      "sha256": "54b812fa7c346d979ea68a845e98d017424a7f02ea3438801733cac06aa95a98"
-    },
-    {
-      "path": "internal/serverapp/control_plane_types.go",
-      "status": "M",
-      "sha256": "5a03c7ee35661bbe2ecd3351f1b5f6ff857af8b1c962687671d16086b80bdfa5"
-    },
-    {
-      "path": "internal/serverapp/ilb_autoresearch_test.go",
-      "status": "A",
-      "sha256": "4a172cb27b01836873f9622ba0996cb81f01436f9e84b5dfd4fd7daae5ac35ae"
-    },
-    {
-      "path": "internal/serverapp/plane_builders.go",
-      "status": "M",
-      "sha256": "e40203ba8ca8940ee211eb14defcc36e49bf51f138e863140ac59b6d194c7621"
-    },
-    {
-      "path": "internal/serverapp/telemetry_plane.go",
-      "status": "M",
-      "sha256": "100b7ab5d75231995e27066b105179f9ee0b10d890f74ff3d4343cfd1102146f"
-    },
-    {
-      "path": "internal/serverapp/webhook_prober.go",
-      "status": "M",
-      "sha256": "3859eab6cb5733b2ebae0575f080cec8e09c6b45fe9dd10178d83de85a9cc308"
-    },
-    {
-      "path": "internal/workerlease/coordinator.go",
-      "status": "M",
-      "sha256": "25cc3232d5a6d0deb02d838988bc2bbe0fafe9d44188ba247b26a1f437e126ac"
-    },
-    {
-      "path": "packages/orchestra-sdk/contract-lock.json",
-      "status": "M",
-      "sha256": "05425e689b1cae5af2f1417e82683a4dc0bf8cdd3a3c9fcb6f72fbee81af1133"
-    },
-    {
-      "path": "packages/orchestra-sdk/src/generated.ts",
-      "status": "M",
-      "sha256": "ae7d849f53cd346ad108eef7522899614eab14fc1e9e7922cf240bd57cb44e1a"
-    },
-    {
-      "path": "pkg/sdk/control/client.gen.go",
-      "status": "M",
-      "sha256": "0f7b9e24c36e5b056701a329b6f1e6a0e557a0f01d7776c216d580bf000aa832"
-    },
-    {
-      "path": "pkg/sdk/control/client_001.gen.go",
-      "status": "M",
-      "sha256": "3db8a01154b4435cc8291cbaad9c8aa8a4b7f88e601c3d8f3135e66304041789"
-    },
-    {
-      "path": "pkg/sdk/control/client_002.gen.go",
-      "status": "M",
-      "sha256": "4c89bd6e3164def2f3ae7bf613fe77f52b27e00b79700ebc9d60aec8f4a0bc99"
-    },
-    {
-      "path": "pkg/sdk/control/client_003.gen.go",
-      "status": "M",
-      "sha256": "5511bb6c4c9bc5f080e2b180bed23f605c6f6294e2dcf750132fced5b7727561"
-    },
-    {
-      "path": "tools/check-file-budgets/baseline.json",
-      "status": "M",
-      "sha256": "2bac7a3a9758a94beac28cc6dd7e61c8daf1c54d3fbd587eea06fa03ec41431f"
+      "sha256": "d0123e18ccc95da6336218b1aa230112d717449f92e3cc10b59de85cc5732076"
     }
   ],
   "proof_artifacts": [
-    {
-      "path": "api/openapi/control-v1.yaml",
-      "sha256": "0b2f6cfbe988d31b18b499e5a6ffe43f7df7271728b602aa32616c220b494705"
-    },
     {
       "path": "internal/bootstrap/testdata/bootstrap-mapping.json",
       "sha256": "9316913d534aa0ca0928b5f7da3cc428c6d22cee8c08debf22ab26fb73828f8b"
@@ -368,26 +54,6 @@
     {
       "path": "internal/bootstrap/testdata/workflow-routing.json",
       "sha256": "c13c1f2789306ee1f2bfec3ee126b68d749c69e75cf0e00e698299735b51b040"
-    },
-    {
-      "path": "internal/httpapi/control/server.gen.go",
-      "sha256": "099f612b6553640e437dc3f9290cf8bcaed63ab69f05230720d2625018f0ebca"
-    },
-    {
-      "path": "pkg/sdk/control/client.gen.go",
-      "sha256": "0f7b9e24c36e5b056701a329b6f1e6a0e557a0f01d7776c216d580bf000aa832"
-    },
-    {
-      "path": "pkg/sdk/control/client_001.gen.go",
-      "sha256": "3db8a01154b4435cc8291cbaad9c8aa8a4b7f88e601c3d8f3135e66304041789"
-    },
-    {
-      "path": "pkg/sdk/control/client_002.gen.go",
-      "sha256": "4c89bd6e3164def2f3ae7bf613fe77f52b27e00b79700ebc9d60aec8f4a0bc99"
-    },
-    {
-      "path": "pkg/sdk/control/client_003.gen.go",
-      "sha256": "5511bb6c4c9bc5f080e2b180bed23f605c6f6294e2dcf750132fced5b7727561"
     }
   ]
 }
