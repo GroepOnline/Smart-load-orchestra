@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "fbb224656a1f0c3a7ce57bcbc2533f8d60e21cd0",
   "base_tree_sha": "1c6eac07f4cf30c3728f617694ee9f64fd900f47",
-  "diff_digest_sha256": "d80f2b94d15692e105bd12b22080e5aae6a428437ebd569840bc262e1b1cac1a",
+  "diff_digest_sha256": "e522665a6eacafe394225465cc7b15da7d35baca5e948aa35c670808c6440ee7",
   "checks": [
     "verify-gate"
   ],
@@ -21,6 +21,11 @@
       "path": ".github/workflows/verify.yml",
       "status": "M",
       "sha256": "6a21892da41b2e5ce47fdac249a88c7c7000e3f10590e8dd3e3242e8258a081b"
+    },
+    {
+      "path": "configs/sentinel-workflow-trust.json",
+      "status": "M",
+      "sha256": "d89f39f05fe91c419c4a9b553cdbc60bd9f8f4acb2595ac0caf37bc89fe94b9b"
     },
     {
       "path": "tools/cmd/slo-tool/sdk_workflow_contract_test.go",
