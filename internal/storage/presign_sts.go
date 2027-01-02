@@ -50,12 +50,24 @@ func (p *Presigner) PresignWithConditions(ctx context.Context, scope Scope, tena
 	if err != nil {
 		return PresignedURL{}, fmt.Errorf("%w: %w", ErrInvalidPresignInput, err)
 	}
-	key := stsCacheKey{scope: scope, tenant: tenant, action: action}
-	session, err := p.getOrAssumeSession(ctx, key)
+	return p.presignResolvedWithAction(ctx, scope, tenant, resolvedKey, method, action, cond)
+}
+
+func (p *Presigner) presignResolvedWithConditions(ctx context.Context, scope Scope, tenant, resolvedKey, method string, cond PutConditions) (PresignedURL, error) {
+	action, err := iamActionForMethod(method)
 	if err != nil {
 		return PresignedURL{}, err
 	}
-	return p.signWithCredentials(session, resolvedKey, method, cond)
+	return p.presignResolvedWithAction(ctx, scope, tenant, resolvedKey, method, action, cond)
+}
+
+func (p *Presigner) presignResolvedWithAction(ctx context.Context, scope Scope, tenant, resolvedKey, method, action string, cond PutConditions) (PresignedURL, error) {
+	key := stsCacheKey{scope: scope, tenant: tenant, action: action}
+	session, now, err := p.getOrAssumeSession(ctx, key)
+	if err != nil {
+		return PresignedURL{}, err
+	}
+	return p.signWithCredentialsAt(session, resolvedKey, method, now, cond)
 }
 
 // HeadObject performs a SigV4-signed HEAD request against object storage using
@@ -66,7 +78,7 @@ func (p *Presigner) HeadObject(ctx context.Context, scope Scope, tenant, artifac
 	if err != nil {
 		return ObjectMetadata{}, fmt.Errorf("%w: %w", ErrInvalidPresignInput, err)
 	}
-	session, err := p.getOrAssumeSession(ctx, stsCacheKey{
+	session, now, err := p.getOrAssumeSession(ctx, stsCacheKey{
 		scope:  scope,
 		tenant: tenant,
 		action: "s3:GetObject",
@@ -82,8 +94,7 @@ func (p *Presigner) HeadObject(ctx context.Context, scope Scope, tenant, artifac
 		return ObjectMetadata{}, fmt.Errorf("storage: build head object request: %w", err)
 	}
 	req.Header.Set("x-amz-checksum-mode", "ENABLED")
-	signer := v4.NewSigner()
-	if err := signer.SignHTTP(reqCtx, session.creds, req, emptyPayloadSHA256Hex, sigV4ServiceS3, p.presignCfg.region, p.now().UTC()); err != nil {
+	if err := p.v4Signer.SignHTTP(reqCtx, session.creds, req, emptyPayloadSHA256Hex, sigV4ServiceS3, p.presignCfg.region, now); err != nil {
 		return ObjectMetadata{}, fmt.Errorf("storage: sign head object request: %w", err)
 	}
 	resp, err := p.httpClient.Do(req)
@@ -116,29 +127,32 @@ func parseHeadObjectMetadata(resp *http.Response) (ObjectMetadata, error) {
 		meta.ContentLength = resp.ContentLength
 		meta.HasContentLength = true
 	}
-	if rawSum := strings.TrimSpace(resp.Header.Get("x-amz-checksum-sha256")); rawSum != "" {
-		decoded, decErr := base64.StdEncoding.DecodeString(rawSum)
-		if decErr != nil || len(decoded) != sha256.Size {
+	if rawSum := strings.TrimSpace(resp.Header.Get("X-Amz-Checksum-Sha256")); rawSum != "" {
+		if base64.StdEncoding.DecodedLen(len(rawSum)) > 36 {
 			return ObjectMetadata{}, fmt.Errorf("storage: head object invalid x-amz-checksum-sha256")
 		}
-		meta.SHA256Hex = hex.EncodeToString(decoded)
+		var b64In [48]byte
+		if len(rawSum) > len(b64In) {
+			return ObjectMetadata{}, fmt.Errorf("storage: head object invalid x-amz-checksum-sha256")
+		}
+		copy(b64In[:], rawSum)
+		var decoded [36]byte
+		n, decErr := base64.StdEncoding.Decode(decoded[:], b64In[:len(rawSum)])
+		if decErr != nil || n != sha256.Size {
+			return ObjectMetadata{}, fmt.Errorf("storage: head object invalid x-amz-checksum-sha256")
+		}
+		var hexOut [sha256.Size * 2]byte
+		hex.Encode(hexOut[:], decoded[:sha256.Size])
+		meta.SHA256Hex = string(hexOut[:])
 	}
 	return meta, nil
-}
-
-func (p *Presigner) refreshSafetyMargin() time.Duration {
-	margin := min(p.presignTTL/10, 30*time.Second)
-	if margin <= 0 {
-		margin = time.Nanosecond
-	}
-	return margin
 }
 
 func (p *Presigner) isSessionReusable(creds aws.Credentials, now time.Time) bool {
 	if creds.Expires.IsZero() {
 		return false
 	}
-	minValidUntil := now.UTC().Add(p.presignTTL + p.refreshSafetyMargin())
+	minValidUntil := now.UTC().Add(p.minValidWindow)
 	return creds.Expires.UTC().After(minValidUntil)
 }
 
@@ -150,12 +164,12 @@ func (p *Presigner) pruneExpiredSessionsLocked(now time.Time) {
 	}
 }
 
-func (p *Presigner) getOrAssumeSession(ctx context.Context, key stsCacheKey) (cachedSTSSession, error) {
+func (p *Presigner) getOrAssumeSession(ctx context.Context, key stsCacheKey) (cachedSTSSession, time.Time, error) {
 	now := p.now().UTC()
 	p.cacheMu.RLock()
 	if session, ok := p.sessions[key]; ok && p.isSessionReusable(session.creds, now) {
 		p.cacheMu.RUnlock()
-		return session, nil
+		return session, now, nil
 	}
 	p.cacheMu.RUnlock()
 
@@ -163,33 +177,35 @@ func (p *Presigner) getOrAssumeSession(ctx context.Context, key stsCacheKey) (ca
 	now = p.now().UTC()
 	if session, ok := p.sessions[key]; ok && p.isSessionReusable(session.creds, now) {
 		p.cacheMu.Unlock()
-		return session, nil
+		return session, now, nil
 	}
 	if call, ok := p.inFlight[key]; ok {
 		call.waiters.Add(1)
 		p.cacheMu.Unlock()
-		return waitForInFlight(ctx, call)
+		session, err := waitForInFlight(ctx, call)
+		return session, p.now().UTC(), err
 	}
 	if err := ctx.Err(); err != nil {
 		p.cacheMu.Unlock()
-		return cachedSTSSession{}, fmt.Errorf("storage: assume scoped STS session: %w", err)
+		return cachedSTSSession{}, time.Time{}, fmt.Errorf("storage: assume scoped STS session: %w", err)
 	}
 	prefix, err := p.guard.Prefix(key.scope, key.tenant)
 	if err != nil {
 		p.cacheMu.Unlock()
-		return cachedSTSSession{}, fmt.Errorf("%w: %w", ErrInvalidPresignInput, err)
+		return cachedSTSSession{}, time.Time{}, fmt.Errorf("%w: %w", ErrInvalidPresignInput, err)
 	}
 	policy, err := BuildPrefixSessionPolicy(p.bucket, prefix, key.action)
 	if err != nil {
 		p.cacheMu.Unlock()
-		return cachedSTSSession{}, err
+		return cachedSTSSession{}, time.Time{}, err
 	}
 	call := &stsInFlight{done: make(chan struct{})}
 	p.inFlight[key] = call
 	p.cacheMu.Unlock()
 
 	go p.assumeAndStoreSession(context.WithoutCancel(ctx), key, policy, call)
-	return waitForInFlight(ctx, call)
+	session, err := waitForInFlight(ctx, call)
+	return session, p.now().UTC(), err
 }
 
 func waitForInFlight(ctx context.Context, call *stsInFlight) (cachedSTSSession, error) {
@@ -223,7 +239,7 @@ func (p *Presigner) assumeAndStoreSession(
 		RoleARN:         p.roleARN,
 		RoleSessionName: sanitizeSessionName(key),
 		Policy:          policy,
-		DurationSeconds: stsDurationSeconds(p.presignTTL, p.refreshSafetyMargin()),
+		DurationSeconds: stsDurationSeconds(p.presignTTL, p.refreshMargin),
 	})
 	if assumeErr != nil {
 		err = fmt.Errorf("storage: assume scoped STS session: %w", assumeErr)
@@ -231,10 +247,16 @@ func (p *Presigner) assumeAndStoreSession(
 		return
 	}
 	signDate := p.now().UTC().Format(sigV4DateFormat)
+	var escSessionToken string
+	if creds.SessionToken != "" {
+		escSessionToken = string(appendEscapedS3URI(nil, creds.SessionToken, true))
+	}
 	session = cachedSTSSession{
-		creds:       creds,
-		signingDate: signDate,
-		signingKey:  deriveS3SigningKey(creds.SecretAccessKey, signDate, p.presignCfg.region),
+		creds:               creds,
+		signingDate:         signDate,
+		signingKey:          deriveS3SigningKey(creds.SecretAccessKey, signDate, p.presignCfg.region),
+		escapedAccessKeyID:  string(appendEscapedS3URI(nil, creds.AccessKeyID, true)),
+		escapedSessionToken: escSessionToken,
 	}
 	completed = true
 }
@@ -268,13 +290,23 @@ func (p *Presigner) finishInFlight(
 	close(call.done)
 }
 
-func (p *Presigner) signWithCredentials(session cachedSTSSession, resolvedKey, method string, cond PutConditions) (PresignedURL, error) {
-	now := p.now().UTC()
+func (p *Presigner) signWithCredentialsAt(session cachedSTSSession, resolvedKey, method string, now time.Time, cond PutConditions) (PresignedURL, error) {
 	expiresAt := now.Add(p.presignTTL)
 	if !session.creds.Expires.IsZero() && session.creds.Expires.UTC().Before(expiresAt) {
 		expiresAt = session.creds.Expires.UTC()
 	}
-	signedURL, headers, err := presignS3URLWithConditions(p.presignCfg, session.creds, session.signingDate, session.signingKey, resolvedKey, method, now, cond)
+	signedURL, headers, err := presignS3URLWithConditions(
+		p.presignCfg,
+		session.creds,
+		session.escapedAccessKeyID,
+		session.escapedSessionToken,
+		session.signingDate,
+		session.signingKey,
+		resolvedKey,
+		method,
+		now,
+		cond,
+	)
 	if err != nil {
 		return PresignedURL{}, fmt.Errorf("storage: presign %s: %w", method, err)
 	}

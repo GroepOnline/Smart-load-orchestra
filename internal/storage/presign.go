@@ -15,6 +15,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/pkg/httpclient"
 	"github.com/aws/aws-sdk-go-v2/aws"
+	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 )
 
 // Class A: minimum AWS STS AssumeRole session duration in seconds (15 minutes).
@@ -147,9 +148,11 @@ type stsCacheKey struct {
 }
 
 type cachedSTSSession struct {
-	creds       aws.Credentials
-	signingDate string
-	signingKey  [32]byte
+	creds               aws.Credentials
+	signingDate         string
+	signingKey          [32]byte
+	escapedAccessKeyID  string
+	escapedSessionToken string
 }
 
 type stsInFlight struct {
@@ -162,12 +165,15 @@ type stsInFlight struct {
 // s3PresignConfig holds pre-parsed endpoint and TTL metadata used by the
 // direct S3 SigV4 query presigner on every presign call.
 type s3PresignConfig struct {
-	scheme        string
-	host          string
-	canonicalHost string
-	pathPrefix    string
-	region        string
-	expiresSecStr string
+	scheme          string
+	host            string
+	urlPrefix       string
+	canonicalHost   string
+	pathPrefix      string
+	region          string
+	expiresSecStr   string
+	credScopeSuffix string
+	stsScopeSuffix  string
 }
 
 // sanitizeSigV4Host strips default HTTP/HTTPS ports for the canonical host header.
@@ -197,11 +203,14 @@ type Presigner struct {
 	guard            *Guard
 	assumer          STSAssumer
 	httpClient       httpDoer
+	v4Signer         *v4.Signer
 	maxResponseBytes int64
 	presignCfg       s3PresignConfig
 	bucket           string
 	roleARN          string
 	presignTTL       time.Duration
+	refreshMargin    time.Duration
+	minValidWindow   time.Duration
 	stsTimeout       time.Duration
 	now              func() time.Time
 
@@ -245,15 +254,22 @@ func NewPresigner(cfg PresignerConfig) (*Presigner, error) {
 	if clock == nil {
 		clock = sysclock.Now
 	}
+	refreshMargin := min(cfg.PresignTTL/10, 30*time.Second)
+	if refreshMargin <= 0 {
+		refreshMargin = time.Nanosecond
+	}
 	return &Presigner{
 		guard:            guard,
 		assumer:          assumer,
 		httpClient:       client,
+		v4Signer:         v4.NewSigner(),
 		maxResponseBytes: cfg.MaxResponseBytes,
 		presignCfg:       presignCfg,
 		bucket:           cfg.Bucket,
 		roleARN:          strings.TrimSpace(cfg.STSRoleARN),
 		presignTTL:       cfg.PresignTTL,
+		refreshMargin:    refreshMargin,
+		minValidWindow:   cfg.PresignTTL + refreshMargin,
 		stsTimeout:       cfg.STSTimeout,
 		now:              clock,
 		sessions:         make(map[stsCacheKey]cachedSTSSession),
@@ -285,9 +301,38 @@ func iamActionForMethod(method string) (string, error) {
 	}
 }
 
+func isPlainJSONASCII(s string) bool {
+	for i := range len(s) {
+		c := s[i]
+		if c < 0x20 || c >= 0x7f || c == '"' || c == '\\' || c == '<' || c == '>' || c == '&' {
+			return false
+		}
+	}
+	return true
+}
+
 // BuildPrefixSessionPolicy renders a least-privilege IAM session policy
 // restricted to one action and one Guard-resolved tenant/tier prefix.
 func BuildPrefixSessionPolicy(bucket, prefix, action string) (string, error) {
+	if isPlainJSONASCII(bucket) && isPlainJSONASCII(prefix) && isPlainJSONASCII(action) {
+		constPrefix := `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["`
+		constMid := `"],"Resource":"arn:aws:s3:::`
+		constSuffix := `*"}]}`
+		total := len(constPrefix) + len(action) + len(constMid) + len(bucket) + 1 + len(prefix) + len(constSuffix)
+		if total > MaxSTSSessionPolicyBytes {
+			return "", fmt.Errorf("storage: session policy exceeds %d bytes", MaxSTSSessionPolicyBytes)
+		}
+		var b strings.Builder
+		b.Grow(total)
+		b.WriteString(constPrefix)
+		b.WriteString(action)
+		b.WriteString(constMid)
+		b.WriteString(bucket)
+		b.WriteByte('/')
+		b.WriteString(prefix)
+		b.WriteString(constSuffix)
+		return b.String(), nil
+	}
 	doc := struct {
 		Version   string `json:"Version"`
 		Statement []struct {
@@ -317,32 +362,62 @@ func BuildPrefixSessionPolicy(bucket, prefix, action string) (string, error) {
 	return string(raw), nil
 }
 
-func isSafeSessionRune(r rune) bool {
-	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || strings.ContainsRune("_-.,=@", r)
+var safeSessionByte = buildSafeSessionTable()
+
+func buildSafeSessionTable() [256]bool {
+	var tbl [256]bool
+	for c := byte('a'); c <= 'z'; c++ {
+		tbl[c] = true
+	}
+	for c := byte('A'); c <= 'Z'; c++ {
+		tbl[c] = true
+	}
+	for c := byte('0'); c <= '9'; c++ {
+		tbl[c] = true
+	}
+	for _, c := range []byte("_-.,=@") {
+		tbl[c] = true
+	}
+	return tbl
+}
+
+func appendSafeSessionBytes(dst []byte, s string) []byte {
+	for i := range len(s) {
+		if len(dst) >= 64 {
+			return dst
+		}
+		if c := s[i]; safeSessionByte[c] {
+			dst = append(dst, c)
+		}
+	}
+	return dst
 }
 
 func sanitizeSessionName(key stsCacheKey) string {
-	actionLabel := strings.ToLower(strings.TrimPrefix(key.action, "s3:"))
+	var actionLabel string
 	switch key.action {
 	case "s3:GetObject":
 		actionLabel = "get"
 	case "s3:PutObject":
 		actionLabel = "put"
+	default:
+		actionLabel = strings.ToLower(strings.TrimPrefix(key.action, "s3:"))
 	}
-	raw := "chef-" + string(key.scope) + "-" + actionLabel + "-" + key.tenant
-	var b strings.Builder
-	for _, r := range raw {
-		if isSafeSessionRune(r) {
-			b.WriteRune(r)
-		}
-		if b.Len() >= 64 {
-			break
-		}
+	var buf [64]byte
+	out := append(buf[:0], "chef-"...)
+	out = appendSafeSessionBytes(out, string(key.scope))
+	if len(out) < 64 {
+		out = append(out, '-')
 	}
-	if b.Len() < 2 {
+	out = appendSafeSessionBytes(out, actionLabel)
+	if len(out) < 64 {
+		out = append(out, '-')
+	}
+	out = appendSafeSessionBytes(out, key.tenant)
+	if len(out) < 2 {
 		return "chef-storage"
 	}
-	return b.String()
+	return string(out)
 }
 
 func stsDurationSeconds(presignTTL, safetyMargin time.Duration) int32 {

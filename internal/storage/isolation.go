@@ -51,6 +51,25 @@ func NewGuard(policy NamespacePolicy) (*Guard, error) {
 	return &Guard{trusted: trusted, untrusted: untrusted}, nil
 }
 
+var tenantValidByte = buildTenantValidTable()
+
+func buildTenantValidTable() [256]bool {
+	var tbl [256]bool
+	for c := byte('a'); c <= 'z'; c++ {
+		tbl[c] = true
+	}
+	for c := byte('A'); c <= 'Z'; c++ {
+		tbl[c] = true
+	}
+	for c := byte('0'); c <= '9'; c++ {
+		tbl[c] = true
+	}
+	tbl['-'] = true
+	tbl['_'] = true
+	tbl['.'] = true
+	return tbl
+}
+
 // Resolve maps (scope, tenant, key) to a fully qualified object key inside the
 // scope namespace, rejecting traversal and oversized results.
 func (g *Guard) Resolve(scope Scope, tenant, key string) (string, error) {
@@ -64,11 +83,10 @@ func (g *Guard) Resolve(scope Scope, tenant, key string) (string, error) {
 	if err := ValidateObjectPath(key); err != nil {
 		return "", fmt.Errorf("cache key: %w", err)
 	}
-	resolved := prefix + "/" + tenant + "/" + key
-	if len(resolved) > MaxObjectKeyBytes {
+	if len(prefix)+1+len(tenant)+1+len(key) > MaxObjectKeyBytes {
 		return "", fmt.Errorf("resolved object key exceeds %d bytes", MaxObjectKeyBytes)
 	}
-	return resolved, nil
+	return prefix + "/" + tenant + "/" + key, nil
 }
 
 // Authorize verifies that a fully qualified object key lives inside the
@@ -81,11 +99,15 @@ func (g *Guard) Authorize(scope Scope, tenant, objectKey string) error {
 	if err := validateTenant(tenant); err != nil {
 		return err
 	}
-	expected := prefix + "/" + tenant + "/"
-	if !strings.HasPrefix(objectKey, expected) {
+	expectedLen := len(prefix) + 1 + len(tenant) + 1
+	if len(objectKey) < expectedLen ||
+		objectKey[:len(prefix)] != prefix ||
+		objectKey[len(prefix)] != '/' ||
+		objectKey[len(prefix)+1:expectedLen-1] != tenant ||
+		objectKey[expectedLen-1] != '/' {
 		return fmt.Errorf("object key is outside the %s cache namespace", scope)
 	}
-	if err := ValidateObjectPath(strings.TrimPrefix(objectKey, expected)); err != nil {
+	if err := ValidateObjectPath(objectKey[expectedLen:]); err != nil {
 		return fmt.Errorf("object key suffix: %w", err)
 	}
 	return nil
@@ -125,8 +147,12 @@ func normalizeNamespace(name, raw string) (string, error) {
 	return trimmed, nil
 }
 
+func hasSlashPrefix(s, p string) bool {
+	return len(s) > len(p) && s[len(p)] == '/' && s[:len(p)] == p
+}
+
 func namespacesOverlap(a, b string) bool {
-	return a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
+	return a == b || hasSlashPrefix(a, b) || hasSlashPrefix(b, a)
 }
 
 func validateTenant(tenant string) error {
@@ -137,15 +163,15 @@ func validateTenant(tenant string) error {
 		return fmt.Errorf("cache tenant %q is a traversal segment", tenant)
 	}
 	for i := range len(tenant) {
-		c := tenant[i]
-		switch {
-		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9',
-			c == '-', c == '_', c == '.':
-		default:
+		if c := tenant[i]; !tenantValidByte[c] {
 			return fmt.Errorf("cache tenant contains invalid byte 0x%02x", c)
 		}
 	}
 	return nil
+}
+
+func isInvalidPathSegment(seg string) bool {
+	return len(seg) == 0 || (seg[0] == '.' && (len(seg) == 1 || (len(seg) == 2 && seg[1] == '.')))
 }
 
 // ValidateObjectPath validates a slash-normalized relative object path for
@@ -158,6 +184,28 @@ func ValidateObjectPath(path string) error {
 	if len(path) > MaxObjectKeyBytes {
 		return fmt.Errorf("object path exceeds %d bytes", MaxObjectKeyBytes)
 	}
+	segStart := 0
+	for i := range len(path) {
+		c := path[i]
+		if c < 0x20 || c == 0x7f {
+			return validateObjectPathError(path)
+		}
+		if c == '/' {
+			if isInvalidPathSegment(path[segStart:i]) {
+				return validateObjectPathError(path)
+			}
+			segStart = i + 1
+		}
+	}
+	if isInvalidPathSegment(path[segStart:]) {
+		return validateObjectPathError(path)
+	}
+	return nil
+}
+
+// validateObjectPathError preserves exact error precedence (NUL byte, then
+// control character, then empty/traversal segment) on the cold error path.
+func validateObjectPathError(path string) error {
 	if strings.IndexByte(path, 0) >= 0 {
 		return errors.New("object path contains a NUL byte")
 	}
