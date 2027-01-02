@@ -29,6 +29,8 @@ const (
 	PolicyPromotePath = "/v1/control/policy/ilb/promote"
 	// PolicyRollbackPath is the POST route for rolling back the active ILB policy.
 	PolicyRollbackPath = "/v1/control/policy/ilb/rollback"
+	// PolicyAutoresearchPath is the POST route for running an on-demand ILB autoresearch pass.
+	PolicyAutoresearchPath = "/v1/control/policy/ilb/autoresearch"
 )
 
 // ResolveEndpointFunc resolves the control-plane base URL from flag or environment.
@@ -50,7 +52,7 @@ func Command(resolveEndpoint ResolveEndpointFunc, apiDo APIDoFunc) func(ctx cont
 
 func isILBSubcommand(arg string) bool {
 	switch arg {
-	case "status", "shadow", "canary", "guardrails", "promote", "rollback":
+	case "status", "shadow", "canary", "guardrails", "promote", "rollback", "autoresearch":
 		return true
 	default:
 		return false
@@ -76,13 +78,14 @@ func ilbUsage(w io.Writer) {
   chef-cli ilb guardrails [--file <path|->] [--enabled] [--max-error-rate-pct <pct>] [--max-failover-rate-pct <pct>] [--max-errors <n>] [--max-psi-breaches <n>] [--min-samples <n>] [--soak-window-sec <n>] [--if-match <rev>] [--dry-run] [--yes] [--table|--json] [--endpoint <url>]
   chef-cli ilb promote [--min-observations <n>] [--min-window-sec <n>] [--if-match <rev>] [--dry-run] [--yes] [--table|--json] [--endpoint <url>]
   chef-cli ilb rollback [--if-match <rev>] [--dry-run] [--yes] [--table|--json] [--endpoint <url>]
+  chef-cli ilb autoresearch [--if-match <rev>] [--dry-run] [--yes] [--table|--json] [--endpoint <url>]
 `)
 }
 
 func (r runner) run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
 		ilbUsage(stderr)
-		return fmt.Errorf("ilb requires a subcommand: status, shadow, canary, guardrails, promote, or rollback")
+		return fmt.Errorf("ilb requires a subcommand: status, shadow, canary, guardrails, promote, rollback, or autoresearch")
 	}
 	if action, remaining, ok := extractCommandAction(args, ilbFlagTakesValue, isILBSubcommand); ok {
 		switch action {
@@ -98,6 +101,8 @@ func (r runner) run(ctx context.Context, args []string, stdin io.Reader, stdout,
 			return r.promoteCmd(ctx, remaining, stdin, stdout, stderr)
 		case "rollback":
 			return r.rollbackCmd(ctx, remaining, stdin, stdout, stderr)
+		case "autoresearch":
+			return r.autoresearchCmd(ctx, remaining, stdin, stdout, stderr)
 		}
 	}
 	if hasCommandHelpArg(args, ilbFlagTakesValue) {

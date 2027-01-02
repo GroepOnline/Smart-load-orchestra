@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/control/ilbpolicy"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
 )
@@ -32,6 +33,7 @@ func (s *ilbPolicyService) snapshotILBStatus(ctx context.Context, policyRev int6
 		SLOGuardrails:      st.sloGuardrails,
 		LastRollbackReason: st.lastRollbackReason,
 		SyncStatus:         s.ilbSync.snapshot(st.stateRevision),
+		AutoresearchStatus: ilbpolicy.CloneAutoresearchStatus(st.autoresearchStatus),
 	}
 	if !st.promotedAt.IsZero() {
 		t := st.promotedAt
@@ -333,6 +335,7 @@ func (s *ilbPolicyService) PromoteShadowILBPolicy(ctx context.Context, opts Muta
 		sloGuardrails:      cur.sloGuardrails,
 		lastRollbackReason: cur.lastRollbackReason,
 		lastRollbackAt:     cur.lastRollbackAt,
+		autoresearchStatus: ilbpolicy.CloneAutoresearchStatus(cur.autoresearchStatus),
 	}
 	if opts.DryRun {
 		return s.snapshotILBStatus(ctx, newRev, &next), newRev, nil

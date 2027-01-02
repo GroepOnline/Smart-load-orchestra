@@ -41,6 +41,7 @@ func TestILBToolsListScopeFilteringAndCalls(t *testing.T) {
 		"update_ilb_slo_guardrails",
 		"promote_ilb_policy",
 		"rollback_ilb_policy",
+		"run_ilb_autoresearch",
 	}
 	for _, want := range expectedILB {
 		if !slices.Contains(allNames, want) {
@@ -150,6 +151,23 @@ func TestILBToolsListScopeFilteringAndCalls(t *testing.T) {
 			},
 			wantMeth:  http.MethodPost,
 			wantPath:  ilbRollbackPath + "?dry_run=true",
+			wantMatch: `"rev-8"`,
+		},
+		{
+			name: "run_ilb_autoresearch",
+			args: map[string]any{
+				"dry_run": true,
+			},
+			wantMeth: http.MethodPost,
+			wantPath: ilbAutoresearchPath + "?dry_run=true",
+		},
+		{
+			name: "run_ilb_autoresearch",
+			args: map[string]any{
+				"if_match": "rev-8",
+			},
+			wantMeth:  http.MethodPost,
+			wantPath:  ilbAutoresearchPath,
 			wantMatch: `"rev-8"`,
 		},
 	}

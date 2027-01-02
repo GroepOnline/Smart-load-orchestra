@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "7e1785a9f2a44dc479005cfd32152c79a720d3e4",
-  "base_tree_sha": "e4a1357201b91389cd17658e3a05a087196d0dcf",
-  "diff_digest_sha256": "70842d54cf5311688d782e93a4cf3350ae74b8bfe544750816e56266232e7e2b",
+  "base_sha": "d8822f67fbce4bf1ba1a2a5a7b1b15f88826d19d",
+  "base_tree_sha": "737642b0eaefbd3a8c7ce3025b7570435f1a82ef",
+  "diff_digest_sha256": "513bc78a74fe813c9a57e1a193f82e6a1dda13d4dcd6748e8db665c8f8b2125b",
   "checks": [
     "verify-gate"
   ],
@@ -53,9 +53,9 @@
       "sha256": "01a7c4420b71dea08b210132163a64d8950a3eda661ece39cc2e94983060b6c1"
     },
     {
-      "path": "internal/mobileui/dist/assets/index-4shF3eEA.js",
-      "status": "A",
-      "sha256": "b3818fd8835bd36669f6f59f118a65707e05ea1e861ffde85effcb90c5bb35df"
+      "path": "internal/mobileui/dist/assets/index-BrUv9Ttk.js",
+      "status": "D",
+      "sha256": ""
     },
     {
       "path": "internal/mobileui/dist/assets/index-DJYXVrgC.css",
@@ -63,19 +63,19 @@
       "sha256": "fc0a0d590791c785fb95fd9a23c90ccf6cb6badaf10d2f21215ce4e90d21b3e1"
     },
     {
-      "path": "internal/mobileui/dist/assets/index-DSZfkD3A.js",
-      "status": "D",
-      "sha256": ""
-    },
-    {
       "path": "internal/mobileui/dist/assets/index-Df4YqcZt.css",
       "status": "D",
       "sha256": ""
     },
     {
+      "path": "internal/mobileui/dist/assets/index-DnZ3BOV4.js",
+      "status": "A",
+      "sha256": "7d6e28c5a88a12625d2d146f476f3ed4c26d70bdbe59859787250dcf719451f9"
+    },
+    {
       "path": "internal/mobileui/dist/index.html",
       "status": "M",
-      "sha256": "ef79b98a493469afe79a5b286bbe0cf3bf22c0f304aab8d3f94b1690575d7e49"
+      "sha256": "dfa1a137beea83fa6874b1b4250cbbb0c1b64dd5373f8c7c16425f9312e2bdb1"
     },
     {
       "path": "internal/nodeapi/outputs_test.go",
@@ -120,7 +120,7 @@
     {
       "path": "packages/orchestra-sdk/contract-lock.json",
       "status": "M",
-      "sha256": "9303e6e5108f32d903f9c7597c8e17f1746958d1df30810af79816e4d03355d8"
+      "sha256": "560f5ad538d768daa2325378808e663a172361fbbc9759f7a57cca6383909dea"
     },
     {
       "path": "packages/orchestra-sdk/src/generated-telemetry.ts",
@@ -130,7 +130,7 @@
     {
       "path": "packages/orchestra-sdk/src/generated.ts",
       "status": "M",
-      "sha256": "74126695ec5167a73c2910491264153b3fa00e85b8294ba5d3cc999bfae71e4f"
+      "sha256": "ef5ddeb9d2efaae93ed76893326cc9b5a370a375dc372b83f7f7e39e2791284e"
     },
     {
       "path": "pkg/sdk/telemetry/client.gen.go",
@@ -140,7 +140,7 @@
     {
       "path": "tools/check-file-budgets/baseline.json",
       "status": "M",
-      "sha256": "c02ea3183435240bd72f7e587bbf53ec9fd54b030038f874329a48d45e9f3577"
+      "sha256": "c5d2e60367c7e1599b6f497b84462f00fbf5ffb7219faae9a569b415b7e1303d"
     },
     {
       "path": "web/mobile/src/components/JobSheet.svelte",
