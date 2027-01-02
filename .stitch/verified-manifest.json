@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "7e1785a9f2a44dc479005cfd32152c79a720d3e4",
   "base_tree_sha": "e4a1357201b91389cd17658e3a05a087196d0dcf",
-  "diff_digest_sha256": "9762f03840e89ee2f20d376f2dbdd008a12d079ed40cab521b51dc6e44bbe584",
+  "diff_digest_sha256": "464fe6d127881e4c70b055ed803cec41e98dadf3daf5d5bbb58d11ed4149ea01",
   "checks": [
     "hygiene",
     "slo-tool-contract-tests",
@@ -17,12 +17,12 @@
     {
       "path": ".github/workflows/release-sdks.yml",
       "status": "M",
-      "sha256": "c1b02b5ef40e56d86e500c3f5c11b7dedad8d2c2d9ab32a865a9054e9e0a5d42"
+      "sha256": "9b43bc57c1d7c8323864c29d0b1c0ae05eb1ffc942157987eec1d4fcc680120b"
     },
     {
       "path": "packages/orchestra-sdk/tests/release-sdk-workflow.test.mjs",
       "status": "M",
-      "sha256": "2c48d2ac03ff7c763db92cec880f6a04a5dd8b716d47209389c0d2d9293ee94e"
+      "sha256": "3448cec51d06a5e552bc56273727e7c72c8be253de0570f7f8a0b3a0c8fb0c58"
     }
   ],
   "proof_artifacts": [
