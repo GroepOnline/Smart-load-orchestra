@@ -7,10 +7,20 @@ WORKDIR /src
 # Download Go modules and copy sources before declaring target-platform or
 # release-metadata ARGs so BuildKit executes these layers once on
 # $BUILDPLATFORM and shares them across linux/amd64 and linux/arm64.
+ENV GOPRIVATE=github.com/GroepOnline/*
+RUN apk add --no-cache git
 COPY go.mod go.sum ./
-COPY third_party/auth-go/ ./third_party/auth-go/
-COPY third_party/status-go/ ./third_party/status-go/
-RUN go mod download
+RUN --mount=type=secret,id=github_token \
+    set -eu; \
+    if [ -s /run/secrets/github_token ]; then \
+      token="$(tr -d '\r\n' < /run/secrets/github_token)"; \
+      export GIT_CONFIG_COUNT=2 \
+             GIT_CONFIG_KEY_0="http.version" \
+             GIT_CONFIG_VALUE_0="HTTP/1.1" \
+             GIT_CONFIG_KEY_1="http.https://github.com/.extraheader" \
+             GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$token" | base64 | tr -d '\n')"; \
+    fi; \
+    go mod download
 
 COPY . .
 

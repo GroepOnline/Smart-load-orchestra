@@ -21,6 +21,7 @@ permissions:
   contents: read
 
 env:
+  GOPRIVATE: github.com/GroepOnline/*
   INPUT_VERIFY_PROFILE: ${{ github.event.inputs.verify_profile }}
   # Normal PR/push/merge_group CI never runs Go -race (isolated in flaky-nightly.yml).
   VERIFY_RACE: "0"

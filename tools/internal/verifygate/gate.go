@@ -176,7 +176,10 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 }
 
 func executeGateChecks(root string, env []string, opts runOptions, stdout, stderr io.Writer) (string, error) {
-	checks := []string{"gofmt", "go-vet", "go-build"}
+	checks := []string{"no-local-sdk-replace", "gofmt", "go-vet", "go-build"}
+	if err := checkNoLocalGroepOnlineSDKReplaces(root, stdout); err != nil {
+		return "", err
+	}
 	if err := checkGofmt(root, env, stdout); err != nil {
 		return "", err
 	}
@@ -261,14 +264,6 @@ func runILBAutoresearch(root string, env []string, stdout, stderr io.Writer) (bo
 func runGoVet(root string, env []string, stdout, stderr io.Writer) error {
 	if err := runStreaming(root, env, stdout, stderr, "go", "vet", "./..."); err != nil {
 		return fmt.Errorf("go vet failed: %w", err)
-	}
-	for _, rel := range []string{"third_party/auth-go", "third_party/status-go"} {
-		modDir := filepath.Join(root, filepath.FromSlash(rel))
-		if isFilePath(filepath.Join(modDir, "go.mod")) {
-			if err := runStreaming(modDir, env, stdout, stderr, "go", "vet", "./..."); err != nil {
-				return fmt.Errorf("go vet (%s) failed: %w", rel, err)
-			}
-		}
 	}
 	_, _ = fmt.Fprintln(stdout, "PASS: go-vet")
 	return nil

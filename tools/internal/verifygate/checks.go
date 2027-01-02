@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"go.yaml.in/yaml/v3"
+	"golang.org/x/mod/modfile"
 )
 
 var (
@@ -332,19 +333,33 @@ func validateRepoYAML(root string, stdout io.Writer) error {
 	return nil
 }
 
+func checkNoLocalGroepOnlineSDKReplaces(root string, stdout io.Writer) error {
+	goModPath := filepath.Join(root, "go.mod")
+	raw, err := os.ReadFile(goModPath) //nolint:gosec // internal tool reads workspace go.mod
+	if err != nil {
+		return fmt.Errorf("read go.mod: %w", err)
+	}
+	parsed, err := modfile.Parse(goModPath, raw, nil)
+	if err != nil {
+		return fmt.Errorf("parse go.mod: %w", err)
+	}
+	for _, rep := range parsed.Replace {
+		if !strings.HasPrefix(rep.Old.Path, "github.com/GroepOnline/") {
+			continue
+		}
+		if rep.New.Version == "" {
+			return fmt.Errorf("forbidden local replace directive in go.mod: %s => %s", rep.Old.Path, rep.New.Path)
+		}
+	}
+	_, _ = fmt.Fprintln(stdout, "PASS: no-local-sdk-replace")
+	return nil
+}
+
 func checkGovulncheck(root string, env []string, stdout, stderr io.Writer) error {
 	goModPath := filepath.Join(root, "go.mod")
-	nestedMods := []string{"third_party/auth-go", "third_party/status-go"}
 	if raw, err := os.ReadFile(goModPath); err == nil && strings.Contains(string(raw), "golang.org/x/vuln/cmd/govulncheck") { //nolint:gosec // internal tool reads workspace file path
 		if err := runStreaming(root, env, stdout, stderr, "go", "tool", "govulncheck", "./..."); err != nil {
 			return fmt.Errorf("govulncheck (go tool) failed: %w", err)
-		}
-		for _, rel := range nestedMods {
-			if isFilePath(filepath.Join(root, filepath.FromSlash(rel), "go.mod")) {
-				if err := runStreaming(root, env, stdout, stderr, "go", "tool", "govulncheck", "-C", rel, "./..."); err != nil {
-					return fmt.Errorf("govulncheck (go tool, %s) failed: %w", rel, err)
-				}
-			}
 		}
 		_, _ = fmt.Fprintln(stdout, "PASS: govulncheck (go tool)")
 		return nil
@@ -352,13 +367,6 @@ func checkGovulncheck(root string, env []string, stdout, stderr io.Writer) error
 	if _, err := exec.LookPath("govulncheck"); err == nil {
 		if err := runStreaming(root, env, stdout, stderr, "govulncheck", "./..."); err != nil {
 			return fmt.Errorf("govulncheck failed: %w", err)
-		}
-		for _, rel := range nestedMods {
-			if isFilePath(filepath.Join(root, filepath.FromSlash(rel), "go.mod")) {
-				if err := runStreaming(root, env, stdout, stderr, "govulncheck", "-C", rel, "./..."); err != nil {
-					return fmt.Errorf("govulncheck (%s) failed: %w", rel, err)
-				}
-			}
 		}
 		_, _ = fmt.Fprintln(stdout, "PASS: govulncheck")
 		return nil

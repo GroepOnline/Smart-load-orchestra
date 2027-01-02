@@ -8,6 +8,9 @@ on:
 permissions:
   contents: read
 
+env:
+  GOPRIVATE: github.com/GroepOnline/*
+
 # Nightly runs must never be cancelled mid-flight: concurrency groups per ref
 # queue instead of cancelling so every nightly produces a verdict.
 concurrency:
@@ -32,8 +35,6 @@ jobs:
         id: sweep
         run: |
           CGO_ENABLED=1 go test -race -count=5 -shuffle=on ./...
-          (cd third_party/auth-go && CGO_ENABLED=1 go test -race -count=5 -shuffle=on ./...)
-          (cd third_party/status-go && CGO_ENABLED=1 go test -race -count=5 -shuffle=on ./...)
       - name: Runtime coverage stress sweep (GOMAXPROCS=4, atomic coverage)
         id: runtime_cov_stress
         if: ${{ !cancelled() && (steps.sweep.outcome == 'success' || steps.sweep.outcome == 'failure') }}

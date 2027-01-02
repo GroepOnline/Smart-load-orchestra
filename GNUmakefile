@@ -84,15 +84,9 @@ verify-lint: $(GOLANGCI_BIN)
 	go run ./tools/check-runtime-flake-guards
 	CGO_ENABLED=1 TMPDIR=$(GOLANGCI_TMP) GOLANGCI_LINT_CACHE=$(GOLANGCI_CACHE) $(GOLANGCI_BIN) run ./...
 	CGO_ENABLED=1 TMPDIR=$(GOLANGCI_TMP) GOLANGCI_LINT_CACHE=$(GOLANGCI_CACHE) $(GOLANGCI_BIN) run --build-tags integration ./tests/integration/...
-	(cd third_party/auth-go && CGO_ENABLED=1 TMPDIR=$(GOLANGCI_TMP) GOLANGCI_LINT_CACHE=$(GOLANGCI_CACHE) $(CURDIR)/$(GOLANGCI_BIN) run --config $(CURDIR)/.golangci.yml ./...)
-	(cd third_party/status-go && CGO_ENABLED=1 TMPDIR=$(GOLANGCI_TMP) GOLANGCI_LINT_CACHE=$(GOLANGCI_CACHE) $(CURDIR)/$(GOLANGCI_BIN) run --config $(CURDIR)/.golangci.yml ./...)
 	go fix -diff ./...
 	go fix -tags integration -diff ./tests/integration/...
-	(cd third_party/auth-go && go fix -diff ./...)
-	(cd third_party/status-go && go fix -diff ./...)
 	go tool revive -config revive.toml -set_exit_status ./...
-	go tool revive -config revive.toml -set_exit_status ./third_party/auth-go/...
-	go tool revive -config revive.toml -set_exit_status ./third_party/status-go/...
 
 verify-unit-pbt-cov: coverage-profile
 	go run ./tools/check-coverage --profile=coverage.out --core-min=85 --pkg-min=80 --skip-empty
@@ -104,14 +98,10 @@ coverage-profile:
 	  mapfile -t local_pkgs < <(comm -23 <(go list ./... | sort) <(printf '%s\n' "$${scoped_pkgs[@]}" $(SCOPED_COVERAGE_EXTRA_COVER_PKGS) | xargs go list | sort)); \
 	  CGO_ENABLED=1 go test $(GO_RACE_FLAG) -p $(COVERAGE_JOBS) -count=1 -covermode=atomic -coverprofile="$$tmp/local.out" "$${local_pkgs[@]}"; \
 	  CGO_ENABLED=1 go test $(GO_RACE_FLAG) -p $(COVERAGE_JOBS) -count=1 -covermode=atomic -coverpkg="$(SCOPED_COVERAGE_COVERPKG)" -coverprofile="$$tmp/scoped.out" "$${scoped_pkgs[@]}"; \
-	  (cd third_party/auth-go && CGO_ENABLED=1 go test $(GO_RACE_FLAG) -p $(COVERAGE_JOBS) -count=1 -covermode=atomic -coverprofile="$$tmp/auth-go.out" ./...); \
-	  (cd third_party/status-go && CGO_ENABLED=1 go test $(GO_RACE_FLAG) -p $(COVERAGE_JOBS) -count=1 -covermode=atomic -coverprofile="$$tmp/status-go.out" ./...); \
-	  go run ./tools/check-coverage --merge=coverage.out "$$tmp/local.out" "$$tmp/scoped.out" "$$tmp/auth-go.out" "$$tmp/status-go.out"
+	  go run ./tools/check-coverage --merge=coverage.out "$$tmp/local.out" "$$tmp/scoped.out"
 
 test-race:
 	CGO_ENABLED=1 go test -race -count=1 ./...
-	(cd third_party/auth-go && CGO_ENABLED=1 go test -race -count=1 ./...)
-	(cd third_party/status-go && CGO_ENABLED=1 go test -race -count=1 ./...)
 
 coverage-report:
 	@test -f coverage.out || $(MAKE) coverage-profile
@@ -126,8 +116,6 @@ verify-cluster:
 
 verify-security:
 	go tool govulncheck ./...
-	go tool govulncheck -C third_party/auth-go ./...
-	go tool govulncheck -C third_party/status-go ./...
 
 verify-deps:
 	tools/check-unused-deps.sh
