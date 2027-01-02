@@ -347,6 +347,9 @@ func executeDirectAdmissionSelector(execution directAdmissionExecution, route *b
 	if len(executionBinding.ArtifactPaths) > 0 {
 		body.Impact.ArtifactPaths = append(body.Impact.ArtifactPaths, executionBinding.ArtifactPaths...)
 	}
+	if len(executionBinding.CacheEntries) > 0 {
+		body.Impact.CacheEntries = append(body.Impact.CacheEntries, executionBinding.CacheEntries...)
+	}
 	if err := domain.ValidateJobImpact(body.Impact); err != nil {
 		report.AdmissionReason = "workflow_manifest_invalid"
 		bridgecontrol.Warn(execution.stderr, "chef-bridge %s: canonical workflow manifest invalid for %q: %v\n", execution.component, trigger.JobID, err)
