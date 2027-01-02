@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "012433cb8527c96583852d47ce60a06dc8231d69",
-  "base_tree_sha": "246d805613bbf9dac0e3e6006f938d8fc00f8e29",
-  "diff_digest_sha256": "9370f76b9f515b8f8ac1b4e4f4296be176899dfd45cf567f1bafa714219ea225",
+  "base_sha": "5fe0ce51553d09d0d4cc509c4af5e04a9a9e0e7d",
+  "base_tree_sha": "515bb537b0e51b0f55156a6cdab91091b01f9a14",
+  "diff_digest_sha256": "a4d4df7bed7879b8ddfa3c3a6b4b02b9439bee678d34b19d3b298133ae5645a2",
   "checks": [
     "go-build",
     "go-fix",
