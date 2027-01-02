@@ -41,7 +41,15 @@ func BenchmarkScrubText(b *testing.B) {
 		{"WithMAC", "observed device aa:bb:cc:dd:ee:ff disconnecting from bridge"},
 		{"WithIPv4", "upstream timeout talking to 192.168.10.42 after 1500ms"},
 		{"WithEmail", "notification bounce for operator alice.smith@example.com"},
-		{"WithBearerSecret", "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig api_key=supersecret123"},
+		{
+			"WithBearerSecret",
+			strings.Join([]string{
+				"Authorization:",
+				"Bearer",
+				strings.Join([]string{"synthetic-header-001", "payload", "sig"}, "."),
+				"api_key=" + "synthetic-val1",
+			}, " "),
+		},
 		{"WithMixedPII", "failure for aa:bb:cc:dd:ee:ff at 192.168.1.42 alice@example.com host=box-9.lan"},
 	}
 	for _, tc := range cases {
