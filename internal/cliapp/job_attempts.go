@@ -20,7 +20,7 @@ type jobAttemptSummary struct {
 
 func isJobSubcommand(arg string) bool {
 	switch arg {
-	case "list", "cancel", "retry", "retry-subgraph", "attempts", "create", "template", "batch", "deps", "approve", "reject":
+	case "list", "cancel", "retry", "retry-subgraph", "attempts", "inspect", "create", "template", "batch", "deps", "approve", "reject":
 		return true
 	default:
 		return false
@@ -33,7 +33,7 @@ func jobFlagTakesValue(flag string) bool {
 		"--state", "--tenant-id", "--repository-id", "--pool-id", "--cursor", "--limit",
 		"--profile-id", "--priority", "--cpu-millis", "--memory-bytes", "--disk-bytes", "--budget-id",
 		"--ids", "--reason", "--depends-on", "--file", "-f", "--source-id", "--trust-tier",
-		"--handoff-mode", "--estimated-units":
+		"--handoff-mode", "--estimated-units", "--log-tail-lines":
 		return true
 	default:
 		return false
@@ -52,6 +52,7 @@ func jobUsage(w io.Writer) {
   chef-cli job reject <jobId> [--if-match <rev>] [--idempotency-key <key>] [--yes] [--dry-run] [--endpoint <url>]
   chef-cli job list [--state <state>] [--tenant-id <id>] [--repository-id <id>] [--pool-id <id>] [--cursor <cursor>] [--limit <n>] [--endpoint <url>]
   chef-cli job attempts <jobId> [--cursor <cursor>] [--endpoint <url>]
+  chef-cli job inspect <jobId> [--log-tail-lines <n>] [--json] [--endpoint <url>]
   chef-cli job cancel <jobId> [--idempotency-key <key>] [--dry-run] [--endpoint <url>]
   chef-cli job cancel (--ids <id[,id...]> | [--state <state>] [--tenant-id <id>] [--repository-id <id>] [--pool-id <id>] [--cursor <cursor>] [--yes]) [--limit <n>] [--reason <text>] [--idempotency-key <key>] [--dry-run] [--endpoint <url>]
   chef-cli job retry <jobId> [--pool-id <id>] [--profile-id <id>] [--priority <n>] [--cpu-millis <n>] [--memory-bytes <n>] [--disk-bytes <n>] [--budget-id <id>] [--idempotency-key <key>] [--dry-run] [--expected-dispatch-mode <shadow|canary|live>] [--endpoint <url>]
@@ -82,6 +83,8 @@ func jobCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 			return jobListCmd(ctx, remaining, stdout, stderr)
 		case "attempts":
 			return jobAttemptsCmd(ctx, remaining, stdout, stderr)
+		case "inspect":
+			return jobInspectCmd(ctx, remaining, stdout, stderr)
 		default:
 			return jobActionCmd(ctx, action, remaining, stdout, stderr)
 		}

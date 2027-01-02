@@ -5,6 +5,7 @@ import type {
   ApprovalRecord,
   CachedSnapshot,
   ExclusiveLeaseRecord,
+  JobDiagnostics,
   JobFilter,
   JobRecord,
   MobileAuthState,
@@ -249,6 +250,19 @@ export function createOrchestraStore() {
     },
 
     refresh,
+
+    async getJobDiagnostics(id: string, logTailLines = 100): Promise<JobDiagnostics> {
+      try {
+        return await api.getJobDiagnostics(id, logTailLines);
+      } catch (err) {
+        if (isAuthError(err)) {
+          syncAuthState();
+          authRequired = true;
+          streamMode = "offline";
+        }
+        throw err;
+      }
+    },
 
     async signInWithOAuth() {
       authBusy = true;

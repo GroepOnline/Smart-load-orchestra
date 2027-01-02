@@ -332,6 +332,63 @@ func (e EventSchemaVersion) Valid() bool {
 	}
 }
 
+// Defines values for JobDiagnosticsAttemptHandoffMode.
+const (
+	JobDiagnosticsAttemptHandoffModeCd           JobDiagnosticsAttemptHandoffMode = "cd"
+	JobDiagnosticsAttemptHandoffModeExternalCi   JobDiagnosticsAttemptHandoffMode = "external-ci"
+	JobDiagnosticsAttemptHandoffModeHttpBurst    JobDiagnosticsAttemptHandoffMode = "http-burst"
+	JobDiagnosticsAttemptHandoffModeJitEphemeral JobDiagnosticsAttemptHandoffMode = "jit_ephemeral"
+)
+
+// Valid indicates whether the value is a known member of the JobDiagnosticsAttemptHandoffMode enum.
+func (e JobDiagnosticsAttemptHandoffMode) Valid() bool {
+	switch e {
+	case JobDiagnosticsAttemptHandoffModeCd:
+		return true
+	case JobDiagnosticsAttemptHandoffModeExternalCi:
+		return true
+	case JobDiagnosticsAttemptHandoffModeHttpBurst:
+		return true
+	case JobDiagnosticsAttemptHandoffModeJitEphemeral:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobDiagnosticsAttemptState.
+const (
+	JobDiagnosticsAttemptStateCancelled   JobDiagnosticsAttemptState = "cancelled"
+	JobDiagnosticsAttemptStateClaimed     JobDiagnosticsAttemptState = "claimed"
+	JobDiagnosticsAttemptStateFailed      JobDiagnosticsAttemptState = "failed"
+	JobDiagnosticsAttemptStateOffered     JobDiagnosticsAttemptState = "offered"
+	JobDiagnosticsAttemptStateReconciling JobDiagnosticsAttemptState = "reconciling"
+	JobDiagnosticsAttemptStateRunning     JobDiagnosticsAttemptState = "running"
+	JobDiagnosticsAttemptStateSucceeded   JobDiagnosticsAttemptState = "succeeded"
+)
+
+// Valid indicates whether the value is a known member of the JobDiagnosticsAttemptState enum.
+func (e JobDiagnosticsAttemptState) Valid() bool {
+	switch e {
+	case JobDiagnosticsAttemptStateCancelled:
+		return true
+	case JobDiagnosticsAttemptStateClaimed:
+		return true
+	case JobDiagnosticsAttemptStateFailed:
+		return true
+	case JobDiagnosticsAttemptStateOffered:
+		return true
+	case JobDiagnosticsAttemptStateReconciling:
+		return true
+	case JobDiagnosticsAttemptStateRunning:
+		return true
+	case JobDiagnosticsAttemptStateSucceeded:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ProblemCode.
 const (
 	ProblemCodeERRATTEMPTNOTCLAIMABLE   ProblemCode = "ERR_ATTEMPT_NOT_CLAIMABLE"
@@ -493,22 +550,22 @@ func (e ProblemCode) Valid() bool {
 
 // Defines values for RuntimeAttemptHandoffMode.
 const (
-	Cd           RuntimeAttemptHandoffMode = "cd"
-	ExternalCi   RuntimeAttemptHandoffMode = "external-ci"
-	HttpBurst    RuntimeAttemptHandoffMode = "http-burst"
-	JitEphemeral RuntimeAttemptHandoffMode = "jit_ephemeral"
+	RuntimeAttemptHandoffModeCd           RuntimeAttemptHandoffMode = "cd"
+	RuntimeAttemptHandoffModeExternalCi   RuntimeAttemptHandoffMode = "external-ci"
+	RuntimeAttemptHandoffModeHttpBurst    RuntimeAttemptHandoffMode = "http-burst"
+	RuntimeAttemptHandoffModeJitEphemeral RuntimeAttemptHandoffMode = "jit_ephemeral"
 )
 
 // Valid indicates whether the value is a known member of the RuntimeAttemptHandoffMode enum.
 func (e RuntimeAttemptHandoffMode) Valid() bool {
 	switch e {
-	case Cd:
+	case RuntimeAttemptHandoffModeCd:
 		return true
-	case ExternalCi:
+	case RuntimeAttemptHandoffModeExternalCi:
 		return true
-	case HttpBurst:
+	case RuntimeAttemptHandoffModeHttpBurst:
 		return true
-	case JitEphemeral:
+	case RuntimeAttemptHandoffModeJitEphemeral:
 		return true
 	default:
 		return false
@@ -869,6 +926,114 @@ type EventProvenance string
 // EventSchemaVersion defines model for Event.SchemaVersion.
 type EventSchemaVersion string
 
+// JobDiagnostics Single-round-trip bounded execution diagnostics snapshot for a job.
+type JobDiagnostics struct {
+	Attempts          []JobDiagnosticsAttempt     `json:"attempts"`
+	CacheStoreId      *string                     `json:"cache_store_id,omitempty"`
+	CreatedAt         time.Time                   `json:"created_at"`
+	DependsOn         *[]JobDiagnosticsDependency `json:"depends_on,omitempty"`
+	JobId             string                      `json:"job_id"`
+	LatestAttemptId   *string                     `json:"latest_attempt_id,omitempty"`
+	LatestAttemptLogs []LogRecord                 `json:"latest_attempt_logs"`
+	LogTailTruncated  bool                        `json:"log_tail_truncated"`
+	Outputs           *map[string]string          `json:"outputs,omitempty"`
+	OutputsTruncated  bool                        `json:"outputs_truncated"`
+	PoolId            *string                     `json:"pool_id,omitempty"`
+	Priority          int64                       `json:"priority"`
+	ProfileId         *string                     `json:"profile_id,omitempty"`
+
+	// ResolvedOutputs Bounded upstream output bindings resolved for a dependent job.
+	ResolvedOutputs *JobDiagnosticsResolvedOutputs `json:"resolved_outputs,omitempty"`
+	Revision        int64                          `json:"revision"`
+	ServiceRefs     *[]string                      `json:"service_refs,omitempty"`
+	Services        *[]JobDiagnosticsService       `json:"services,omitempty"`
+	State           string                         `json:"state"`
+	UpdatedAt       time.Time                      `json:"updated_at"`
+}
+
+// JobDiagnosticsAttempt Bounded execution attempt summary enriched with live runtime state, cache telemetry, and outputs.
+type JobDiagnosticsAttempt struct {
+	// CacheTelemetry Per-attempt local and remote build cache hit, miss, and transfer metrics.
+	CacheTelemetry     *JobDiagnosticsCacheTelemetry    `json:"cache_telemetry,omitempty"`
+	CreatedAt          time.Time                        `json:"created_at"`
+	HandoffMode        JobDiagnosticsAttemptHandoffMode `json:"handoff_mode"`
+	Id                 string                           `json:"id"`
+	IsolationClass     string                           `json:"isolation_class"`
+	LogComplete        *bool                            `json:"log_complete,omitempty"`
+	MeasuredDurationMs *int64                           `json:"measured_duration_ms,omitempty"`
+	MeasuredUsage      *int64                           `json:"measured_usage,omitempty"`
+	OutcomeClass       *string                          `json:"outcome_class,omitempty"`
+	Outputs            *map[string]string               `json:"outputs,omitempty"`
+	Revision           int64                            `json:"revision"`
+	State              JobDiagnosticsAttemptState       `json:"state"`
+	SystemId           string                           `json:"system_id"`
+	UpdatedAt          time.Time                        `json:"updated_at"`
+}
+
+// JobDiagnosticsAttemptHandoffMode defines model for JobDiagnosticsAttempt.HandoffMode.
+type JobDiagnosticsAttemptHandoffMode string
+
+// JobDiagnosticsAttemptState defines model for JobDiagnosticsAttempt.State.
+type JobDiagnosticsAttemptState string
+
+// JobDiagnosticsCacheTelemetry Per-attempt local and remote build cache hit, miss, and transfer metrics.
+type JobDiagnosticsCacheTelemetry struct {
+	Hits                *int64 `json:"hits,omitempty"`
+	Misses              *int64 `json:"misses,omitempty"`
+	RemoteDownloadBytes *int64 `json:"remote_download_bytes,omitempty"`
+	RemoteHits          *int64 `json:"remote_hits,omitempty"`
+	RemoteLatencyMs     *int64 `json:"remote_latency_ms,omitempty"`
+	RemoteMisses        *int64 `json:"remote_misses,omitempty"`
+	RemoteUploadBytes   *int64 `json:"remote_upload_bytes,omitempty"`
+}
+
+// JobDiagnosticsDependency Upstream job dependency edge with optional output input bindings.
+type JobDiagnosticsDependency struct {
+	AllowFailure *bool                        `json:"allow_failure,omitempty"`
+	JobId        string                       `json:"job_id"`
+	OutputInputs *[]JobDiagnosticsOutputInput `json:"output_inputs,omitempty"`
+}
+
+// JobDiagnosticsOutputInput Upstream output key binding declared on a job dependency edge.
+type JobDiagnosticsOutputInput struct {
+	Env        *string `json:"env,omitempty"`
+	Key        string  `json:"key"`
+	NeedsJobId *string `json:"needs_job_id,omitempty"`
+	Required   *bool   `json:"required,omitempty"`
+}
+
+// JobDiagnosticsResolvedOutputs Bounded upstream output bindings resolved for a dependent job.
+type JobDiagnosticsResolvedOutputs struct {
+	Env   *map[string]string `json:"env,omitempty"`
+	Needs *map[string]string `json:"needs,omitempty"`
+}
+
+// JobDiagnosticsService Ephemeral OCI sidecar service container definition attached to a job.
+type JobDiagnosticsService struct {
+	Image string   `json:"image"`
+	Name  string   `json:"name"`
+	Ports *[]int32 `json:"ports,omitempty"`
+
+	// Readiness Bounded TCP readiness probe configuration for a sidecar service container.
+	Readiness *JobDiagnosticsServiceReadiness `json:"readiness,omitempty"`
+
+	// Resources Per-sidecar CPU and memory resource ceilings.
+	Resources *JobDiagnosticsServiceResources `json:"resources,omitempty"`
+}
+
+// JobDiagnosticsServiceReadiness Bounded TCP readiness probe configuration for a sidecar service container.
+type JobDiagnosticsServiceReadiness struct {
+	IntervalMs *int64 `json:"interval_ms,omitempty"`
+	TcpPort    *int32 `json:"tcp_port,omitempty"`
+	TimeoutSec *int64 `json:"timeout_sec,omitempty"`
+}
+
+// JobDiagnosticsServiceResources Per-sidecar CPU and memory resource ceilings.
+type JobDiagnosticsServiceResources struct {
+	CpuMillis   *int64 `json:"cpu_millis,omitempty"`
+	MemoryBytes *int64 `json:"memory_bytes,omitempty"`
+}
+
 // LedgerRecord Immutable budget settlement ledger entry.
 type LedgerRecord struct {
 	BudgetId   string    `json:"budget_id"`
@@ -1131,6 +1296,12 @@ type ListJobAttemptsParams struct {
 	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
 }
 
+// GetJobDiagnosticsParams defines parameters for GetJobDiagnostics.
+type GetJobDiagnosticsParams struct {
+	// LogTailLines Maximum number of trailing log lines to include from the latest attempt (default 100, maximum 200).
+	LogTailLines *int `form:"log_tail_lines,omitempty" json:"log_tail_lines,omitempty"`
+}
+
 // ListLedgerParams defines parameters for ListLedger.
 type ListLedgerParams struct {
 	// Cursor Exclusive cursor from the previous page.
@@ -1193,6 +1364,9 @@ type ServerInterface interface {
 	// ListJobAttempts List Job Attempts
 	// (GET /v1/telemetry/jobs/{job_id}/attempts)
 	ListJobAttempts(w http.ResponseWriter, r *http.Request, jobId string, params ListJobAttemptsParams)
+	// GetJobDiagnostics Get Job Diagnostics
+	// (GET /v1/telemetry/jobs/{job_id}/diagnostics)
+	GetJobDiagnostics(w http.ResponseWriter, r *http.Request, jobId string, params GetJobDiagnosticsParams)
 	// ListLedger List Ledger
 	// (GET /v1/telemetry/ledger)
 	ListLedger(w http.ResponseWriter, r *http.Request, params ListLedgerParams)
@@ -1864,6 +2038,48 @@ func (siw *ServerInterfaceWrapper) ListJobAttempts(w http.ResponseWriter, r *htt
 	handler.ServeHTTP(w, r)
 }
 
+// GetJobDiagnostics operation middleware
+func (siw *ServerInterfaceWrapper) GetJobDiagnostics(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "job_id" -------------
+	var jobId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "job_id", r.PathValue("job_id"), &jobId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "job_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetJobDiagnosticsParams
+
+	// ------------- Optional query parameter "log_tail_lines" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "log_tail_lines", r.URL.Query(), &params.LogTailLines, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "log_tail_lines"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "log_tail_lines", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetJobDiagnostics(w, r, jobId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListLedger operation middleware
 func (siw *ServerInterfaceWrapper) ListLedger(w http.ResponseWriter, r *http.Request) {
 
@@ -2116,6 +2332,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/telemetry/ws", wrapper.OpenTelemetryChannel)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/telemetry/ilb/insights", wrapper.ListILBInsights)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/telemetry/jobs/{job_id}/attempts", wrapper.ListJobAttempts)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/telemetry/jobs/{job_id}/diagnostics", wrapper.GetJobDiagnostics)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/telemetry/attempts", wrapper.ListAttempts)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/telemetry/attempts/{attId}", wrapper.GetAttempt)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/telemetry/attempts/{attId}/logs", wrapper.GetAttemptLogs)
@@ -3643,6 +3860,110 @@ func (response ListJobAttemptsdefaultApplicationProblemPlusJSONResponse) VisitLi
 	return err
 }
 
+type GetJobDiagnosticsRequestObject struct {
+	JobId  string `json:"job_id"`
+	Params GetJobDiagnosticsParams
+}
+
+type GetJobDiagnosticsResponseObject interface {
+	VisitGetJobDiagnosticsResponse(w http.ResponseWriter) error
+}
+
+type GetJobDiagnostics200JSONResponse JobDiagnostics
+
+func (response GetJobDiagnostics200JSONResponse) VisitGetJobDiagnosticsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetJobDiagnostics400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response GetJobDiagnostics400ApplicationProblemPlusJSONResponse) VisitGetJobDiagnosticsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetJobDiagnostics401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response GetJobDiagnostics401ApplicationProblemPlusJSONResponse) VisitGetJobDiagnosticsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetJobDiagnostics403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response GetJobDiagnostics403ApplicationProblemPlusJSONResponse) VisitGetJobDiagnosticsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetJobDiagnostics404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response GetJobDiagnostics404ApplicationProblemPlusJSONResponse) VisitGetJobDiagnosticsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetJobDiagnosticsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetJobDiagnosticsdefaultApplicationProblemPlusJSONResponse) VisitGetJobDiagnosticsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListLedgerRequestObject struct {
 	Params ListLedgerParams
 }
@@ -4140,6 +4461,9 @@ type StrictServerInterface interface {
 	// ListJobAttempts List Job Attempts
 	// (GET /v1/telemetry/jobs/{job_id}/attempts)
 	ListJobAttempts(ctx context.Context, request ListJobAttemptsRequestObject) (ListJobAttemptsResponseObject, error)
+	// GetJobDiagnostics Get Job Diagnostics
+	// (GET /v1/telemetry/jobs/{job_id}/diagnostics)
+	GetJobDiagnostics(ctx context.Context, request GetJobDiagnosticsRequestObject) (GetJobDiagnosticsResponseObject, error)
 	// ListLedger List Ledger
 	// (GET /v1/telemetry/ledger)
 	ListLedger(ctx context.Context, request ListLedgerRequestObject) (ListLedgerResponseObject, error)
@@ -4541,6 +4865,33 @@ func (sh *strictHandler) ListJobAttempts(w http.ResponseWriter, r *http.Request,
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListJobAttemptsResponseObject); ok {
 		if err := validResponse.VisitListJobAttemptsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetJobDiagnostics operation middleware
+func (sh *strictHandler) GetJobDiagnostics(w http.ResponseWriter, r *http.Request, jobId string, params GetJobDiagnosticsParams) {
+	var request GetJobDiagnosticsRequestObject
+
+	request.JobId = jobId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetJobDiagnostics(ctx, request.(GetJobDiagnosticsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetJobDiagnostics")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetJobDiagnosticsResponseObject); ok {
+		if err := validResponse.VisitGetJobDiagnosticsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

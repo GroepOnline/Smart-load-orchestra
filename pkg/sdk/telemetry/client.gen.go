@@ -330,6 +330,63 @@ func (e EventSchemaVersion) Valid() bool {
 	}
 }
 
+// Defines values for JobDiagnosticsAttemptHandoffMode.
+const (
+	JobDiagnosticsAttemptHandoffModeCd           JobDiagnosticsAttemptHandoffMode = "cd"
+	JobDiagnosticsAttemptHandoffModeExternalCi   JobDiagnosticsAttemptHandoffMode = "external-ci"
+	JobDiagnosticsAttemptHandoffModeHttpBurst    JobDiagnosticsAttemptHandoffMode = "http-burst"
+	JobDiagnosticsAttemptHandoffModeJitEphemeral JobDiagnosticsAttemptHandoffMode = "jit_ephemeral"
+)
+
+// Valid indicates whether the value is a known member of the JobDiagnosticsAttemptHandoffMode enum.
+func (e JobDiagnosticsAttemptHandoffMode) Valid() bool {
+	switch e {
+	case JobDiagnosticsAttemptHandoffModeCd:
+		return true
+	case JobDiagnosticsAttemptHandoffModeExternalCi:
+		return true
+	case JobDiagnosticsAttemptHandoffModeHttpBurst:
+		return true
+	case JobDiagnosticsAttemptHandoffModeJitEphemeral:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobDiagnosticsAttemptState.
+const (
+	JobDiagnosticsAttemptStateCancelled   JobDiagnosticsAttemptState = "cancelled"
+	JobDiagnosticsAttemptStateClaimed     JobDiagnosticsAttemptState = "claimed"
+	JobDiagnosticsAttemptStateFailed      JobDiagnosticsAttemptState = "failed"
+	JobDiagnosticsAttemptStateOffered     JobDiagnosticsAttemptState = "offered"
+	JobDiagnosticsAttemptStateReconciling JobDiagnosticsAttemptState = "reconciling"
+	JobDiagnosticsAttemptStateRunning     JobDiagnosticsAttemptState = "running"
+	JobDiagnosticsAttemptStateSucceeded   JobDiagnosticsAttemptState = "succeeded"
+)
+
+// Valid indicates whether the value is a known member of the JobDiagnosticsAttemptState enum.
+func (e JobDiagnosticsAttemptState) Valid() bool {
+	switch e {
+	case JobDiagnosticsAttemptStateCancelled:
+		return true
+	case JobDiagnosticsAttemptStateClaimed:
+		return true
+	case JobDiagnosticsAttemptStateFailed:
+		return true
+	case JobDiagnosticsAttemptStateOffered:
+		return true
+	case JobDiagnosticsAttemptStateReconciling:
+		return true
+	case JobDiagnosticsAttemptStateRunning:
+		return true
+	case JobDiagnosticsAttemptStateSucceeded:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ProblemCode.
 const (
 	ProblemCodeERRATTEMPTNOTCLAIMABLE   ProblemCode = "ERR_ATTEMPT_NOT_CLAIMABLE"
@@ -491,22 +548,22 @@ func (e ProblemCode) Valid() bool {
 
 // Defines values for RuntimeAttemptHandoffMode.
 const (
-	Cd           RuntimeAttemptHandoffMode = "cd"
-	ExternalCi   RuntimeAttemptHandoffMode = "external-ci"
-	HttpBurst    RuntimeAttemptHandoffMode = "http-burst"
-	JitEphemeral RuntimeAttemptHandoffMode = "jit_ephemeral"
+	RuntimeAttemptHandoffModeCd           RuntimeAttemptHandoffMode = "cd"
+	RuntimeAttemptHandoffModeExternalCi   RuntimeAttemptHandoffMode = "external-ci"
+	RuntimeAttemptHandoffModeHttpBurst    RuntimeAttemptHandoffMode = "http-burst"
+	RuntimeAttemptHandoffModeJitEphemeral RuntimeAttemptHandoffMode = "jit_ephemeral"
 )
 
 // Valid indicates whether the value is a known member of the RuntimeAttemptHandoffMode enum.
 func (e RuntimeAttemptHandoffMode) Valid() bool {
 	switch e {
-	case Cd:
+	case RuntimeAttemptHandoffModeCd:
 		return true
-	case ExternalCi:
+	case RuntimeAttemptHandoffModeExternalCi:
 		return true
-	case HttpBurst:
+	case RuntimeAttemptHandoffModeHttpBurst:
 		return true
-	case JitEphemeral:
+	case RuntimeAttemptHandoffModeJitEphemeral:
 		return true
 	default:
 		return false
@@ -867,6 +924,114 @@ type EventProvenance string
 // EventSchemaVersion defines model for Event.SchemaVersion.
 type EventSchemaVersion string
 
+// JobDiagnostics Single-round-trip bounded execution diagnostics snapshot for a job.
+type JobDiagnostics struct {
+	Attempts          []JobDiagnosticsAttempt     `json:"attempts"`
+	CacheStoreId      *string                     `json:"cache_store_id,omitempty"`
+	CreatedAt         time.Time                   `json:"created_at"`
+	DependsOn         *[]JobDiagnosticsDependency `json:"depends_on,omitempty"`
+	JobId             string                      `json:"job_id"`
+	LatestAttemptId   *string                     `json:"latest_attempt_id,omitempty"`
+	LatestAttemptLogs []LogRecord                 `json:"latest_attempt_logs"`
+	LogTailTruncated  bool                        `json:"log_tail_truncated"`
+	Outputs           *map[string]string          `json:"outputs,omitempty"`
+	OutputsTruncated  bool                        `json:"outputs_truncated"`
+	PoolId            *string                     `json:"pool_id,omitempty"`
+	Priority          int64                       `json:"priority"`
+	ProfileId         *string                     `json:"profile_id,omitempty"`
+
+	// ResolvedOutputs Bounded upstream output bindings resolved for a dependent job.
+	ResolvedOutputs *JobDiagnosticsResolvedOutputs `json:"resolved_outputs,omitempty"`
+	Revision        int64                          `json:"revision"`
+	ServiceRefs     *[]string                      `json:"service_refs,omitempty"`
+	Services        *[]JobDiagnosticsService       `json:"services,omitempty"`
+	State           string                         `json:"state"`
+	UpdatedAt       time.Time                      `json:"updated_at"`
+}
+
+// JobDiagnosticsAttempt Bounded execution attempt summary enriched with live runtime state, cache telemetry, and outputs.
+type JobDiagnosticsAttempt struct {
+	// CacheTelemetry Per-attempt local and remote build cache hit, miss, and transfer metrics.
+	CacheTelemetry     *JobDiagnosticsCacheTelemetry    `json:"cache_telemetry,omitempty"`
+	CreatedAt          time.Time                        `json:"created_at"`
+	HandoffMode        JobDiagnosticsAttemptHandoffMode `json:"handoff_mode"`
+	Id                 string                           `json:"id"`
+	IsolationClass     string                           `json:"isolation_class"`
+	LogComplete        *bool                            `json:"log_complete,omitempty"`
+	MeasuredDurationMs *int64                           `json:"measured_duration_ms,omitempty"`
+	MeasuredUsage      *int64                           `json:"measured_usage,omitempty"`
+	OutcomeClass       *string                          `json:"outcome_class,omitempty"`
+	Outputs            *map[string]string               `json:"outputs,omitempty"`
+	Revision           int64                            `json:"revision"`
+	State              JobDiagnosticsAttemptState       `json:"state"`
+	SystemId           string                           `json:"system_id"`
+	UpdatedAt          time.Time                        `json:"updated_at"`
+}
+
+// JobDiagnosticsAttemptHandoffMode defines model for JobDiagnosticsAttempt.HandoffMode.
+type JobDiagnosticsAttemptHandoffMode string
+
+// JobDiagnosticsAttemptState defines model for JobDiagnosticsAttempt.State.
+type JobDiagnosticsAttemptState string
+
+// JobDiagnosticsCacheTelemetry Per-attempt local and remote build cache hit, miss, and transfer metrics.
+type JobDiagnosticsCacheTelemetry struct {
+	Hits                *int64 `json:"hits,omitempty"`
+	Misses              *int64 `json:"misses,omitempty"`
+	RemoteDownloadBytes *int64 `json:"remote_download_bytes,omitempty"`
+	RemoteHits          *int64 `json:"remote_hits,omitempty"`
+	RemoteLatencyMs     *int64 `json:"remote_latency_ms,omitempty"`
+	RemoteMisses        *int64 `json:"remote_misses,omitempty"`
+	RemoteUploadBytes   *int64 `json:"remote_upload_bytes,omitempty"`
+}
+
+// JobDiagnosticsDependency Upstream job dependency edge with optional output input bindings.
+type JobDiagnosticsDependency struct {
+	AllowFailure *bool                        `json:"allow_failure,omitempty"`
+	JobId        string                       `json:"job_id"`
+	OutputInputs *[]JobDiagnosticsOutputInput `json:"output_inputs,omitempty"`
+}
+
+// JobDiagnosticsOutputInput Upstream output key binding declared on a job dependency edge.
+type JobDiagnosticsOutputInput struct {
+	Env        *string `json:"env,omitempty"`
+	Key        string  `json:"key"`
+	NeedsJobId *string `json:"needs_job_id,omitempty"`
+	Required   *bool   `json:"required,omitempty"`
+}
+
+// JobDiagnosticsResolvedOutputs Bounded upstream output bindings resolved for a dependent job.
+type JobDiagnosticsResolvedOutputs struct {
+	Env   *map[string]string `json:"env,omitempty"`
+	Needs *map[string]string `json:"needs,omitempty"`
+}
+
+// JobDiagnosticsService Ephemeral OCI sidecar service container definition attached to a job.
+type JobDiagnosticsService struct {
+	Image string   `json:"image"`
+	Name  string   `json:"name"`
+	Ports *[]int32 `json:"ports,omitempty"`
+
+	// Readiness Bounded TCP readiness probe configuration for a sidecar service container.
+	Readiness *JobDiagnosticsServiceReadiness `json:"readiness,omitempty"`
+
+	// Resources Per-sidecar CPU and memory resource ceilings.
+	Resources *JobDiagnosticsServiceResources `json:"resources,omitempty"`
+}
+
+// JobDiagnosticsServiceReadiness Bounded TCP readiness probe configuration for a sidecar service container.
+type JobDiagnosticsServiceReadiness struct {
+	IntervalMs *int64 `json:"interval_ms,omitempty"`
+	TcpPort    *int32 `json:"tcp_port,omitempty"`
+	TimeoutSec *int64 `json:"timeout_sec,omitempty"`
+}
+
+// JobDiagnosticsServiceResources Per-sidecar CPU and memory resource ceilings.
+type JobDiagnosticsServiceResources struct {
+	CpuMillis   *int64 `json:"cpu_millis,omitempty"`
+	MemoryBytes *int64 `json:"memory_bytes,omitempty"`
+}
+
 // LedgerRecord Immutable budget settlement ledger entry.
 type LedgerRecord struct {
 	BudgetId   string    `json:"budget_id"`
@@ -1129,6 +1294,12 @@ type ListJobAttemptsParams struct {
 	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
 }
 
+// GetJobDiagnosticsParams defines parameters for GetJobDiagnostics.
+type GetJobDiagnosticsParams struct {
+	// LogTailLines Maximum number of trailing log lines to include from the latest attempt (default 100, maximum 200).
+	LogTailLines *int `form:"log_tail_lines,omitempty" json:"log_tail_lines,omitempty"`
+}
+
 // ListLedgerParams defines parameters for ListLedger.
 type ListLedgerParams struct {
 	// Cursor Exclusive cursor from the previous page.
@@ -1325,6 +1496,13 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /v1/telemetry/jobs/{job_id}/attempts (the `ListJobAttempts` operationId).
 	ListJobAttempts(ctx context.Context, jobId string, params *ListJobAttemptsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetJobDiagnostics Get Job Diagnostics
+	//
+	// Return a bounded composite diagnostic snapshot for a job including sidecar definitions, DAG output bindings, resolved outputs, profile cache store binding, recent attempt summaries with cache telemetry and outputs, and a bounded tail of the latest attempt logs.
+	//
+	// Corresponds with GET /v1/telemetry/jobs/{job_id}/diagnostics (the `GetJobDiagnostics` operationId).
+	GetJobDiagnostics(ctx context.Context, jobId string, params *GetJobDiagnosticsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListLedger List Ledger
 	//
@@ -1587,6 +1765,23 @@ func (c *Client) ListILBInsights(ctx context.Context, params *ListILBInsightsPar
 // Corresponds with GET /v1/telemetry/jobs/{job_id}/attempts (the `ListJobAttempts` operationId).
 func (c *Client) ListJobAttempts(ctx context.Context, jobId string, params *ListJobAttemptsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListJobAttemptsRequest(c.Server, jobId, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetJobDiagnostics Get Job Diagnostics
+//
+// Return a bounded composite diagnostic snapshot for a job including sidecar definitions, DAG output bindings, resolved outputs, profile cache store binding, recent attempt summaries with cache telemetry and outputs, and a bounded tail of the latest attempt logs.
+//
+// Corresponds with GET /v1/telemetry/jobs/{job_id}/diagnostics (the `GetJobDiagnostics` operationId).
+func (c *Client) GetJobDiagnostics(ctx context.Context, jobId string, params *GetJobDiagnosticsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetJobDiagnosticsRequest(c.Server, jobId, params)
 	if err != nil {
 		return nil, err
 	}
@@ -2526,6 +2721,67 @@ func NewListJobAttemptsRequest(server string, jobId string, params *ListJobAttem
 	return req, nil
 }
 
+// NewGetJobDiagnosticsRequest constructs an http.Request for the GetJobDiagnostics method
+func NewGetJobDiagnosticsRequest(server string, jobId string, params *GetJobDiagnosticsParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "job_id", jobId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/telemetry/jobs/" + pathParam0 + "/diagnostics"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.LogTailLines != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "log_tail_lines", *params.LogTailLines, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewListLedgerRequest constructs an http.Request for the ListLedger method
 func NewListLedgerRequest(server string, params *ListLedgerParams) (*http.Request, error) {
 	var err error
@@ -2870,6 +3126,15 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /v1/telemetry/jobs/{job_id}/attempts (the `ListJobAttempts` operationId).
 	ListJobAttemptsWithResponse(ctx context.Context, jobId string, params *ListJobAttemptsParams, reqEditors ...RequestEditorFn) (*ListJobAttemptsResponse, error)
+
+	// GetJobDiagnosticsWithResponse Get Job Diagnostics
+	//
+	// Return a bounded composite diagnostic snapshot for a job including sidecar definitions, DAG output bindings, resolved outputs, profile cache store binding, recent attempt summaries with cache telemetry and outputs, and a bounded tail of the latest attempt logs.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/telemetry/jobs/{job_id}/diagnostics (the `GetJobDiagnostics` operationId).
+	GetJobDiagnosticsWithResponse(ctx context.Context, jobId string, params *GetJobDiagnosticsParams, reqEditors ...RequestEditorFn) (*GetJobDiagnosticsResponse, error)
 
 	// ListLedgerWithResponse List Ledger
 	//
@@ -3962,6 +4227,82 @@ func (r ListJobAttemptsResponse) ContentType() string {
 	return ""
 }
 
+type GetJobDiagnosticsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *JobDiagnostics
+	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
+	ApplicationproblemJSON400 *BadRequest
+	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
+	ApplicationproblemJSON401 *Unauthorized
+	// ApplicationproblemJSON403 the response for an HTTP 403 `application/problem+json` response
+	ApplicationproblemJSON403 *Forbidden
+	// ApplicationproblemJSON404 the response for an HTTP 404 `application/problem+json` response
+	ApplicationproblemJSON404 *NotFound
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *UnexpectedError
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetJobDiagnosticsResponse) GetJSON200() *JobDiagnostics {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
+func (r GetJobDiagnosticsResponse) GetApplicationproblemJSON400() *BadRequest {
+	return r.ApplicationproblemJSON400
+}
+
+// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
+func (r GetJobDiagnosticsResponse) GetApplicationproblemJSON401() *Unauthorized {
+	return r.ApplicationproblemJSON401
+}
+
+// GetApplicationproblemJSON403 returns the response for an HTTP 403 `application/problem+json` response
+func (r GetJobDiagnosticsResponse) GetApplicationproblemJSON403() *Forbidden {
+	return r.ApplicationproblemJSON403
+}
+
+// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
+func (r GetJobDiagnosticsResponse) GetApplicationproblemJSON404() *NotFound {
+	return r.ApplicationproblemJSON404
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetJobDiagnosticsResponse) GetApplicationproblemJSONDefault() *UnexpectedError {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetJobDiagnosticsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetJobDiagnosticsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetJobDiagnosticsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetJobDiagnosticsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListLedgerResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -4494,6 +4835,21 @@ func (c *ClientWithResponses) ListJobAttemptsWithResponse(ctx context.Context, j
 		return nil, err
 	}
 	return ParseListJobAttemptsResponse(rsp)
+}
+
+// GetJobDiagnosticsWithResponse Get Job Diagnostics
+//
+// Return a bounded composite diagnostic snapshot for a job including sidecar definitions, DAG output bindings, resolved outputs, profile cache store binding, recent attempt summaries with cache telemetry and outputs, and a bounded tail of the latest attempt logs.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/telemetry/jobs/{job_id}/diagnostics (the `GetJobDiagnostics` operationId).
+func (c *ClientWithResponses) GetJobDiagnosticsWithResponse(ctx context.Context, jobId string, params *GetJobDiagnosticsParams, reqEditors ...RequestEditorFn) (*GetJobDiagnosticsResponse, error) {
+	rsp, err := c.GetJobDiagnostics(ctx, jobId, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetJobDiagnosticsResponse(rsp)
 }
 
 // ListLedgerWithResponse List Ledger
@@ -5344,6 +5700,67 @@ func ParseListJobAttemptsResponse(rsp *http.Response) (*ListJobAttemptsResponse,
 			Items      []RuntimeAttempt `json:"items"`
 			NextCursor *string          `json:"next_cursor,omitempty"`
 		}
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest UnexpectedError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetJobDiagnosticsResponse parses an HTTP response from a GetJobDiagnosticsWithResponse call
+func ParseGetJobDiagnosticsResponse(rsp *http.Response) (*GetJobDiagnosticsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetJobDiagnosticsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest JobDiagnostics
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

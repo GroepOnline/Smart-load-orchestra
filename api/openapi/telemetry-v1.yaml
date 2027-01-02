@@ -339,6 +339,45 @@ paths:
           $ref: '#/components/responses/NotFound'
         default:
           $ref: '#/components/responses/UnexpectedError'
+  /v1/telemetry/jobs/{job_id}/diagnostics:
+    get:
+      operationId: GetJobDiagnostics
+      summary: Get Job Diagnostics
+      description: Return a bounded composite diagnostic snapshot for a job including sidecar definitions, DAG output bindings, resolved outputs, profile cache store binding, recent attempt summaries with cache telemetry and outputs, and a bounded tail of the latest attempt logs.
+      tags:
+        - telemetry
+      parameters:
+        - name: job_id
+          in: path
+          description: Identifier of the job whose execution diagnostics are requested.
+          required: true
+          schema:
+            type: string
+        - name: log_tail_lines
+          in: query
+          description: Maximum number of trailing log lines to include from the latest attempt (default 100, maximum 200).
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 200
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobDiagnostics'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
   /v1/telemetry/attempts:
     get:
       operationId: ListAttempts
@@ -1876,6 +1915,283 @@ components:
         - artifact_path
         - url
         - expires_at
+      additionalProperties: false
+    JobDiagnosticsServiceReadiness:
+      description: Bounded TCP readiness probe configuration for a sidecar service container.
+      type: object
+      properties:
+        tcp_port:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 65535
+        timeout_sec:
+          type: integer
+          format: int64
+          minimum: 0
+        interval_ms:
+          type: integer
+          format: int64
+          minimum: 0
+      additionalProperties: false
+    JobDiagnosticsServiceResources:
+      description: Per-sidecar CPU and memory resource ceilings.
+      type: object
+      properties:
+        cpu_millis:
+          type: integer
+          format: int64
+          minimum: 0
+        memory_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+      additionalProperties: false
+    JobDiagnosticsService:
+      description: Ephemeral OCI sidecar service container definition attached to a job.
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+        image:
+          type: string
+          minLength: 1
+        ports:
+          type: array
+          items:
+            type: integer
+            format: int32
+        readiness:
+          $ref: '#/components/schemas/JobDiagnosticsServiceReadiness'
+        resources:
+          $ref: '#/components/schemas/JobDiagnosticsServiceResources'
+      required:
+        - name
+        - image
+      additionalProperties: false
+    JobDiagnosticsOutputInput:
+      description: Upstream output key binding declared on a job dependency edge.
+      type: object
+      properties:
+        key:
+          type: string
+          minLength: 1
+        env:
+          type: string
+        needs_job_id:
+          type: string
+        required:
+          type: boolean
+      required:
+        - key
+      additionalProperties: false
+    JobDiagnosticsDependency:
+      description: Upstream job dependency edge with optional output input bindings.
+      type: object
+      properties:
+        job_id:
+          type: string
+          minLength: 1
+        allow_failure:
+          type: boolean
+        output_inputs:
+          type: array
+          items:
+            $ref: '#/components/schemas/JobDiagnosticsOutputInput'
+      required:
+        - job_id
+      additionalProperties: false
+    JobDiagnosticsResolvedOutputs:
+      description: Bounded upstream output bindings resolved for a dependent job.
+      type: object
+      properties:
+        env:
+          type: object
+          additionalProperties:
+            type: string
+        needs:
+          type: object
+          additionalProperties:
+            type: string
+      additionalProperties: false
+    JobDiagnosticsCacheTelemetry:
+      description: Per-attempt local and remote build cache hit, miss, and transfer metrics.
+      type: object
+      properties:
+        hits:
+          type: integer
+          format: int64
+          minimum: 0
+        misses:
+          type: integer
+          format: int64
+          minimum: 0
+        remote_hits:
+          type: integer
+          format: int64
+          minimum: 0
+        remote_misses:
+          type: integer
+          format: int64
+          minimum: 0
+        remote_download_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+        remote_upload_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+        remote_latency_ms:
+          type: integer
+          format: int64
+          minimum: 0
+      additionalProperties: false
+    JobDiagnosticsAttempt:
+      description: Bounded execution attempt summary enriched with live runtime state, cache telemetry, and outputs.
+      type: object
+      properties:
+        id:
+          type: string
+          minLength: 1
+        revision:
+          type: integer
+          format: int64
+          minimum: 0
+        system_id:
+          type: string
+          minLength: 1
+        state:
+          type: string
+          enum:
+            - offered
+            - claimed
+            - running
+            - reconciling
+            - succeeded
+            - failed
+            - cancelled
+        handoff_mode:
+          type: string
+          enum:
+            - jit_ephemeral
+            - external-ci
+            - http-burst
+            - cd
+        isolation_class:
+          type: string
+          minLength: 1
+        created_at:
+          type: string
+          format: date-time
+          pattern: Z$
+        updated_at:
+          type: string
+          format: date-time
+          pattern: Z$
+        measured_usage:
+          type: integer
+          format: int64
+          minimum: 0
+        measured_duration_ms:
+          type: integer
+          format: int64
+          minimum: 0
+        log_complete:
+          type: boolean
+        outcome_class:
+          type: string
+        cache_telemetry:
+          $ref: '#/components/schemas/JobDiagnosticsCacheTelemetry'
+        outputs:
+          type: object
+          additionalProperties:
+            type: string
+      required:
+        - id
+        - revision
+        - system_id
+        - state
+        - handoff_mode
+        - isolation_class
+        - created_at
+        - updated_at
+      additionalProperties: false
+    JobDiagnostics:
+      description: Single-round-trip bounded execution diagnostics snapshot for a job.
+      type: object
+      properties:
+        job_id:
+          type: string
+          minLength: 1
+        revision:
+          type: integer
+          format: int64
+          minimum: 0
+        state:
+          type: string
+          minLength: 1
+        pool_id:
+          type: string
+        profile_id:
+          type: string
+        priority:
+          type: integer
+          format: int64
+        created_at:
+          type: string
+          format: date-time
+          pattern: Z$
+        updated_at:
+          type: string
+          format: date-time
+          pattern: Z$
+        latest_attempt_id:
+          type: string
+        cache_store_id:
+          type: string
+        service_refs:
+          type: array
+          items:
+            type: string
+        services:
+          type: array
+          items:
+            $ref: '#/components/schemas/JobDiagnosticsService'
+        depends_on:
+          type: array
+          items:
+            $ref: '#/components/schemas/JobDiagnosticsDependency'
+        outputs:
+          type: object
+          additionalProperties:
+            type: string
+        resolved_outputs:
+          $ref: '#/components/schemas/JobDiagnosticsResolvedOutputs'
+        attempts:
+          type: array
+          items:
+            $ref: '#/components/schemas/JobDiagnosticsAttempt'
+        latest_attempt_logs:
+          type: array
+          items:
+            $ref: '#/components/schemas/LogRecord'
+        log_tail_truncated:
+          type: boolean
+        outputs_truncated:
+          type: boolean
+      required:
+        - job_id
+        - revision
+        - state
+        - priority
+        - created_at
+        - updated_at
+        - attempts
+        - latest_attempt_logs
+        - log_tail_truncated
+        - outputs_truncated
       additionalProperties: false
   responses:
     BadRequest:

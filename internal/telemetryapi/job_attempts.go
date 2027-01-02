@@ -2,8 +2,6 @@ package telemetryapi
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -12,11 +10,8 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/problem"
 	telemetryhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/telemetry"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetryapi/diagnostics"
 )
-
-type jobAttemptIndexReader interface {
-	ListJobAttempts(ctx context.Context, jobID, cursor string, limit int) ([]json.RawMessage, string, error)
-}
 
 type attemptRuntimeBatchReader interface {
 	AttemptRuntimeBatch(ctx context.Context, poolID string, attemptIDs []string) ([]map[string]string, error)
@@ -29,6 +24,32 @@ func (t *transport) ListJobAttempts(w http.ResponseWriter, r *http.Request, jobI
 		return
 	}
 	problem.WriteJSON(w, http.StatusOK, telemetryhttp.ListJobAttempts200JSONResponse{Items: page.Items, NextCursor: page.Next})
+}
+
+func (t *transport) GetJobDiagnostics(w http.ResponseWriter, r *http.Request, jobId string, params telemetryhttp.GetJobDiagnosticsParams) {
+	diag, err := t.svc.GetJobDiagnostics(r.Context(), jobId, params.LogTailLines)
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	problem.WriteJSON(w, http.StatusOK, diag)
+}
+
+// GetJobDiagnostics returns a bounded single-round-trip diagnostic snapshot for jobID.
+func (r *replayArtifactService) GetJobDiagnostics(ctx context.Context, jobID string, logTailLines *int) (telemetryhttp.JobDiagnostics, error) {
+	s := r.svc
+	return diagnostics.Build(ctx, diagnostics.Params{
+		Entities:     s.deps.Entities,
+		Logs:         s.deps.Logs,
+		PageLimit:    s.cfg.PageLimit,
+		MaxBodyBytes: s.cfg.MaxBodyBytes,
+		ProjectAttempts: func(ctx context.Context, poolID string, attempts []domain.Attempt) []telemetryhttp.RuntimeAttempt {
+			return projectRuntimeAttempts(ctx, s, poolID, attempts)
+		},
+		LoadJob:       r.loadJob,
+		TranslateErr:  translateError,
+		ErrBadRequest: ErrBadRequest,
+	}, jobID, logTailLines)
 }
 
 // ListJobAttempts returns ordered attempt summaries for jobID using cursor pagination.
@@ -64,60 +85,7 @@ func (r *replayArtifactService) ListJobAttempts(ctx context.Context, jobID strin
 }
 
 func (r *replayArtifactService) loadJobAttemptsPage(ctx context.Context, jobID, cursor string) ([]domain.Attempt, string, error) {
-	s := r.svc
-	if reader, ok := s.deps.Entities.(jobAttemptIndexReader); ok {
-		raws, next, err := reader.ListJobAttempts(ctx, jobID, cursor, s.cfg.PageLimit)
-		if err != nil {
-			if errors.Is(err, redisstore.ErrBadInput) {
-				return nil, "", fmt.Errorf("%w: %w", ErrBadRequest, err)
-			}
-			return nil, "", fmt.Errorf("telemetryapi: list job attempts: %w", err)
-		}
-		attempts := make([]domain.Attempt, 0, len(raws))
-		for _, raw := range raws {
-			var att domain.Attempt
-			if err := convert(raw, &att); err != nil {
-				return nil, "", err
-			}
-			attempts = append(attempts, att)
-		}
-		return attempts, next, nil
-	}
-	return s.scanJobAttemptsFallback(ctx, jobID, cursor)
-}
-
-func (r *replayArtifactService) scanJobAttemptsFallback(ctx context.Context, jobID, cursor string) ([]domain.Attempt, string, error) {
-	s := r.svc
-	var matched []domain.Attempt
-	scanCursor := cursor
-	batchLimit := max(s.cfg.PageLimit, 256)
-	for len(matched) <= s.cfg.PageLimit {
-		raws, next, err := s.deps.Entities.Scan(ctx, domain.KindAttempt, scanCursor, batchLimit)
-		if err != nil {
-			return nil, "", fmt.Errorf("telemetryapi: scan attempts: %w", err)
-		}
-		for _, raw := range raws {
-			var att domain.Attempt
-			if err := convert(raw, &att); err != nil {
-				return nil, "", err
-			}
-			if att.JobID == jobID && (cursor == "" || att.ID > cursor) {
-				matched = append(matched, att)
-				if len(matched) > s.cfg.PageLimit {
-					break
-				}
-			}
-		}
-		if next == "" {
-			break
-		}
-		scanCursor = next
-	}
-	if len(matched) <= s.cfg.PageLimit {
-		return matched, "", nil
-	}
-	pageItems := matched[:s.cfg.PageLimit]
-	return pageItems, pageItems[len(pageItems)-1].ID, nil
+	return diagnostics.LoadJobAttemptsPage(ctx, r.svc.deps.Entities, jobID, cursor, r.svc.cfg.PageLimit, ErrBadRequest)
 }
 
 func projectRuntimeAttempts(ctx context.Context, s *Service, poolID string, attempts []domain.Attempt) []telemetryhttp.RuntimeAttempt {

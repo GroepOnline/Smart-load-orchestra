@@ -34,6 +34,9 @@ func (f strictFixture) ListILBInsights(_ context.Context, _ ListILBInsightsReque
 func (f strictFixture) ListJobAttempts(_ context.Context, _ ListJobAttemptsRequestObject) (ListJobAttemptsResponseObject, error) {
 	return nil, f.err
 }
+func (f strictFixture) GetJobDiagnostics(_ context.Context, _ GetJobDiagnosticsRequestObject) (GetJobDiagnosticsResponseObject, error) {
+	return nil, f.err
+}
 func (f strictFixture) ListAttempts(_ context.Context, _ ListAttemptsRequestObject) (ListAttemptsResponseObject, error) {
 	return nil, f.err
 }
@@ -481,6 +484,36 @@ func TestStrictTransportResponses(t *testing.T) {
 				return ListJobAttemptsdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
 			}
 		}},
+		{"GET", "/v1/telemetry/jobs/m0/diagnostics", "GetJobDiagnostics", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetJobDiagnostics200JSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/telemetry/jobs/m0/diagnostics", "GetJobDiagnostics", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetJobDiagnostics400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/telemetry/jobs/m0/diagnostics", "GetJobDiagnostics", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetJobDiagnostics401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/telemetry/jobs/m0/diagnostics", "GetJobDiagnostics", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetJobDiagnostics403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/telemetry/jobs/m0/diagnostics", "GetJobDiagnostics", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetJobDiagnostics404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/telemetry/jobs/m0/diagnostics", "GetJobDiagnostics", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetJobDiagnosticsdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
 		{"GET", "/v1/telemetry/ledger", "ListLedger", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return ListLedger200JSONResponse{}, nil
@@ -892,6 +925,45 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !EventSchemaVersionN10.Valid() {
 		t.Errorf("EventSchemaVersionN10 should be valid")
 	}
+	if JobDiagnosticsAttemptHandoffMode("m0-invalid").Valid() {
+		t.Errorf("invalid JobDiagnosticsAttemptHandoffMode should be rejected")
+	}
+	if !JobDiagnosticsAttemptHandoffModeCd.Valid() {
+		t.Errorf("JobDiagnosticsAttemptHandoffModeCd should be valid")
+	}
+	if !JobDiagnosticsAttemptHandoffModeExternalCi.Valid() {
+		t.Errorf("JobDiagnosticsAttemptHandoffModeExternalCi should be valid")
+	}
+	if !JobDiagnosticsAttemptHandoffModeHttpBurst.Valid() {
+		t.Errorf("JobDiagnosticsAttemptHandoffModeHttpBurst should be valid")
+	}
+	if !JobDiagnosticsAttemptHandoffModeJitEphemeral.Valid() {
+		t.Errorf("JobDiagnosticsAttemptHandoffModeJitEphemeral should be valid")
+	}
+	if JobDiagnosticsAttemptState("m0-invalid").Valid() {
+		t.Errorf("invalid JobDiagnosticsAttemptState should be rejected")
+	}
+	if !JobDiagnosticsAttemptStateCancelled.Valid() {
+		t.Errorf("JobDiagnosticsAttemptStateCancelled should be valid")
+	}
+	if !JobDiagnosticsAttemptStateClaimed.Valid() {
+		t.Errorf("JobDiagnosticsAttemptStateClaimed should be valid")
+	}
+	if !JobDiagnosticsAttemptStateFailed.Valid() {
+		t.Errorf("JobDiagnosticsAttemptStateFailed should be valid")
+	}
+	if !JobDiagnosticsAttemptStateOffered.Valid() {
+		t.Errorf("JobDiagnosticsAttemptStateOffered should be valid")
+	}
+	if !JobDiagnosticsAttemptStateReconciling.Valid() {
+		t.Errorf("JobDiagnosticsAttemptStateReconciling should be valid")
+	}
+	if !JobDiagnosticsAttemptStateRunning.Valid() {
+		t.Errorf("JobDiagnosticsAttemptStateRunning should be valid")
+	}
+	if !JobDiagnosticsAttemptStateSucceeded.Valid() {
+		t.Errorf("JobDiagnosticsAttemptStateSucceeded should be valid")
+	}
 	if ProblemCode("m0-invalid").Valid() {
 		t.Errorf("invalid ProblemCode should be rejected")
 	}
@@ -1045,17 +1117,17 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if RuntimeAttemptHandoffMode("m0-invalid").Valid() {
 		t.Errorf("invalid RuntimeAttemptHandoffMode should be rejected")
 	}
-	if !Cd.Valid() {
-		t.Errorf("Cd should be valid")
+	if !RuntimeAttemptHandoffModeCd.Valid() {
+		t.Errorf("RuntimeAttemptHandoffModeCd should be valid")
 	}
-	if !ExternalCi.Valid() {
-		t.Errorf("ExternalCi should be valid")
+	if !RuntimeAttemptHandoffModeExternalCi.Valid() {
+		t.Errorf("RuntimeAttemptHandoffModeExternalCi should be valid")
 	}
-	if !HttpBurst.Valid() {
-		t.Errorf("HttpBurst should be valid")
+	if !RuntimeAttemptHandoffModeHttpBurst.Valid() {
+		t.Errorf("RuntimeAttemptHandoffModeHttpBurst should be valid")
 	}
-	if !JitEphemeral.Valid() {
-		t.Errorf("JitEphemeral should be valid")
+	if !RuntimeAttemptHandoffModeJitEphemeral.Valid() {
+		t.Errorf("RuntimeAttemptHandoffModeJitEphemeral should be valid")
 	}
 	if RuntimeAttemptSchemaVersion("m0-invalid").Valid() {
 		t.Errorf("invalid RuntimeAttemptSchemaVersion should be rejected")

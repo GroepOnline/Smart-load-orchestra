@@ -16,6 +16,7 @@ import { formatEtag } from "./format";
 import type {
   ApprovalRecord,
   ExclusiveLeaseRecord,
+  JobDiagnostics,
   JobRecord,
   MobileAuthConfig,
   MobileAuthState,
@@ -171,6 +172,7 @@ export interface MobileApiClient {
   drainSystem(id: string, reason?: string): Promise<void>;
   cancelJob(id: string): Promise<JobRecord>;
   retryJob(id: string): Promise<JobRecord>;
+  getJobDiagnostics(id: string, logTailLines?: number): Promise<JobDiagnostics>;
   approveApproval(id: string, revision: number): Promise<ApprovalRecord>;
   rejectApproval(id: string, revision: number): Promise<ApprovalRecord>;
   renewExclusiveLease(id: string, revision: number, ttlMs: number): Promise<ExclusiveLeaseRecord>;
@@ -433,6 +435,13 @@ export function createMobileApiClient(
     async retryJob(id: string) {
       const sdk = buildSdk();
       const res = await sdk.retryJob<JobRecord>({ id }, { idempotencyKey: makeIdempotencyKey(), body: {} });
+      return res.data;
+    },
+
+    async getJobDiagnostics(id: string, logTailLines?: number) {
+      const sdk = buildSdk();
+      const query = logTailLines !== undefined ? { log_tail_lines: logTailLines } : undefined;
+      const res = await sdk.getJobDiagnostics<JobDiagnostics>({ job_id: id }, query ? { query } : undefined);
       return res.data;
     },
 
