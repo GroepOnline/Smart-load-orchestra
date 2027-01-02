@@ -7,6 +7,8 @@ import (
 	"errors"
 	bridgecontrol "github.com/GroepOnline/Smart-load-orchestra/internal/bridge/control"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -164,12 +166,29 @@ func writeDiscoveryCommandFixture(t *testing.T, body string) string {
 	return path
 }
 
+func writeDiscoveryReportCommandFixture(t *testing.T, reportPath string) string {
+	t.Helper()
+	quoted := "'" + strings.ReplaceAll(reportPath, "'", "'\"'\"'") + "'"
+	return writeDiscoveryCommandFixture(t, "#!/bin/sh\nexec cat "+quoted+"\n")
+}
+
+func setPollDiscoveryFlag(args []string, flagName, value string) []string {
+	out := append([]string(nil), args...)
+	for i := range out {
+		if out[i] == flagName && i+1 < len(out) {
+			out[i+1] = value
+			return out
+		}
+	}
+	return append(out, flagName, value)
+}
+
 func TestExecuteDiscoveryCommandContract(t *testing.T) {
 	reportPath := filepath.Join(t.TempDir(), "discovery.json")
 	if err := os.WriteFile(reportPath, []byte(discoveryReportJSON()), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	command := writeDiscoveryCommandFixture(t, "#!/bin/sh\ncat "+reportPath+"\n")
+	command := writeDiscoveryReportCommandFixture(t, reportPath)
 	report, err := executeDiscoveryCommand(context.Background(), command)
 	if err != nil {
 		t.Fatal(err)
@@ -217,11 +236,20 @@ func TestExecuteDiscoveryCommandFailClosedBoundaries(t *testing.T) {
 		}
 	})
 	t.Run("timeout rejected", func(t *testing.T) {
-		command := writeDiscoveryCommandFixture(t, "#!/bin/sh\nsleep 2\n")
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+		command := writeDiscoveryCommandFixture(t, "#!/bin/sh\nexec sleep 60\n")
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 		defer cancel()
 		_, err := executeDiscoveryCommand(ctx, command)
 		if err == nil || !strings.Contains(err.Error(), "bounded timeout") {
+			t.Fatalf("err=%v", err)
+		}
+	})
+	t.Run("expired deadline fails closed before start", func(t *testing.T) {
+		command := writeDiscoveryCommandFixture(t, "#!/bin/sh\nexit 0\n")
+		ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+		defer cancel()
+		_, err := executeDiscoveryCommand(ctx, command)
+		if err == nil || !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "bounded timeout") {
 			t.Fatalf("err=%v", err)
 		}
 	})
@@ -304,18 +332,17 @@ func TestCmdPollDiscoveryReconcilesAbsentExactPullRequestJob(t *testing.T) {
 	if err := os.WriteFile(reportPath, reportJSON, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	command := writeDiscoveryCommandFixture(t, "#!/bin/sh\ncat "+reportPath+"\n")
+	command := writeDiscoveryReportCommandFixture(t, reportPath)
 	active := reconciliationTestJob(t, "KA", "queued", 7)
 	server, control := newCancellationControlServer(t, active)
 	defer server.Close()
 	inventory := strings.Replace(validRouteInventoryFixture(), "GroepOnline/example", "org/repo", 1)
 	tokenFile := writeFile(t, "github-token", "github-read-token\n")
-	args := append(pollDiscoveryRequiredArgs(command, directPolicyPath(t), writeRouteInventoryFixture(t, inventory), tokenFile), "--control-timeout", "2s", "--max-cycles", "1")
-	for i := range args {
-		if args[i] == "--endpoint" && i+1 < len(args) {
-			args[i+1] = server.URL
-		}
-	}
+	args := pollDiscoveryRequiredArgs(command, directPolicyPath(t), writeRouteInventoryFixture(t, inventory), tokenFile)
+	args = setPollDiscoveryFlag(args, "--discovery-timeout", "10s")
+	args = setPollDiscoveryFlag(args, "--control-timeout", "10s")
+	args = setPollDiscoveryFlag(args, "--max-cycles", "1")
+	args = setPollDiscoveryFlag(args, "--endpoint", server.URL)
 	var stdout, stderr bytes.Buffer
 	code := CmdPollDiscovery(args, &stdout, &stderr)
 	if code != 0 {
@@ -342,10 +369,18 @@ func TestCmdPollDiscoveryEmitsMachineReadableAdmissionFailure(t *testing.T) {
 	if err := os.WriteFile(reportPath, []byte(discoveryReportJSON()), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	command := writeDiscoveryCommandFixture(t, "#!/bin/sh\ncat "+reportPath+"\n")
+	command := writeDiscoveryReportCommandFixture(t, reportPath)
+	failingControl := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, `{"error":{"code":"ERR_UNAVAILABLE"}}`, http.StatusServiceUnavailable)
+	}))
+	defer failingControl.Close()
 	inventory := strings.Replace(validRouteInventoryFixture(), "GroepOnline/example", "org/repo", 1)
 	tokenFile := writeFile(t, "github-token", "github-read-token\n")
-	args := append(pollDiscoveryRequiredArgs(command, directPolicyPath(t), writeRouteInventoryFixture(t, inventory), tokenFile), "--control-timeout", "50ms", "--max-cycles", "1")
+	args := pollDiscoveryRequiredArgs(command, directPolicyPath(t), writeRouteInventoryFixture(t, inventory), tokenFile)
+	args = setPollDiscoveryFlag(args, "--discovery-timeout", "10s")
+	args = setPollDiscoveryFlag(args, "--control-timeout", "10s")
+	args = setPollDiscoveryFlag(args, "--max-cycles", "1")
+	args = setPollDiscoveryFlag(args, "--endpoint", failingControl.URL)
 	var stdout, stderr bytes.Buffer
 	code := CmdPollDiscovery(args, &stdout, &stderr)
 	if code == 0 {
@@ -364,6 +399,31 @@ func TestCmdPollDiscoveryEmitsMachineReadableAdmissionFailure(t *testing.T) {
 	}
 	if report.Admission.Reconciliation == nil || report.Admission.Reconciliation.Error == "" {
 		t.Fatalf("reconciliation=%+v stdout=%s", report.Admission.Reconciliation, stdout.String())
+	}
+}
+
+func TestCmdPollDiscoveryEnforcesBoundedDiscoveryTimeout(t *testing.T) {
+	command := writeDiscoveryCommandFixture(t, "#!/bin/sh\nexec sleep 60\n")
+	inventory := strings.Replace(validRouteInventoryFixture(), "GroepOnline/example", "org/repo", 1)
+	tokenFile := writeFile(t, "github-token", "github-read-token\n")
+	args := pollDiscoveryRequiredArgs(command, directPolicyPath(t), writeRouteInventoryFixture(t, inventory), tokenFile)
+	args = setPollDiscoveryFlag(args, "--discovery-timeout", "50ms")
+	args = setPollDiscoveryFlag(args, "--control-timeout", "10s")
+	args = setPollDiscoveryFlag(args, "--max-cycles", "1")
+	var stdout, stderr bytes.Buffer
+	code := CmdPollDiscovery(args, &stdout, &stderr)
+	if code == 0 {
+		t.Fatalf("unexpected success stdout=%s stderr=%s", stdout.String(), stderr.String())
+	}
+	var report discoveryPollCycleReport
+	if err := json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), &report); err != nil {
+		t.Fatalf("decode cycle report: %v stdout=%s", err, stdout.String())
+	}
+	if report.Result != discoveryPollResultDiscoveryError || report.ConsecutiveFailures != 1 || report.Admission != nil {
+		t.Fatalf("report=%+v stdout=%s", report, stdout.String())
+	}
+	if !strings.Contains(report.Error, "discovery command exceeded its bounded timeout") {
+		t.Fatalf("report.Error=%q, want bounded timeout", report.Error)
 	}
 }
 
