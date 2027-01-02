@@ -6,11 +6,12 @@
 -- KEYS[2] = {tenant:ctl-attempt}:idx
 -- KEYS[3] = {tenant:ctl-attempt}:idx:job:<jobID> (or :idx:job:none)
 -- KEYS[4] = {tenant:ctl-attempt}:idx:active
+-- KEYS[5] = {tenant:ctl-attempt}:rollup:cache_telemetry
 -- ARGV[1] = id
 -- ARGV[2] = if_match (integer >= 1)
 -- Returns 1 or redis.error_reply.
 
-if #KEYS ~= 4 or #ARGV ~= 2 then
+if #KEYS ~= 5 or #ARGV ~= 2 then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
@@ -25,11 +26,14 @@ local job_prefix = (base or '') .. ':idx:job:'
 if not base or not base:match('^%{[^{}]+%}$') or
   KEYS[1] ~= base .. ':ent:' .. id or
   type(KEYS[3]) ~= 'string' or #KEYS[3] <= #job_prefix or string.sub(KEYS[3], 1, #job_prefix) ~= job_prefix or
-  KEYS[4] ~= base .. ':idx:active' then
+  KEYS[4] ~= base .. ':idx:active' or
+  KEYS[5] ~= base .. ':rollup:cache_telemetry' then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
-local cur = redis.call('HGET', KEYS[1], 'rev')
+local existing = redis.call('HMGET', KEYS[1], 'rev', 'payload')
+local cur = existing[1]
+local prev_payload = existing[2]
 if cur == false then
   return redis.error_reply('ERR_NOT_FOUND')
 end
@@ -43,4 +47,5 @@ if KEYS[3] ~= job_prefix .. 'none' then
   redis.call('ZREM', KEYS[3], id)
 end
 redis.call('ZREM', KEYS[4], id)
+apply_cache_telemetry_delta(5, prev_payload, '')
 return 1
