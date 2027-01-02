@@ -4,12 +4,9 @@
 package control
 
 import (
-	"bytes"
 	"context"
-	"github.com/oapi-codegen/runtime"
 	"io"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 )
@@ -2279,6 +2276,36 @@ func (e SecretRefSchemaVersion) Valid() bool {
 	}
 }
 
+// Defines values for SourceIngestMappingVendor.
+const (
+	SourceIngestMappingVendorCanonical       SourceIngestMappingVendor = "canonical"
+	SourceIngestMappingVendorChefgroepStatus SourceIngestMappingVendor = "chefgroep_status"
+	SourceIngestMappingVendorComposio        SourceIngestMappingVendor = "composio"
+	SourceIngestMappingVendorGeneric         SourceIngestMappingVendor = "generic"
+	SourceIngestMappingVendorGithub          SourceIngestMappingVendor = "github"
+	SourceIngestMappingVendorLinear          SourceIngestMappingVendor = "linear"
+)
+
+// Valid indicates whether the value is a known member of the SourceIngestMappingVendor enum.
+func (e SourceIngestMappingVendor) Valid() bool {
+	switch e {
+	case SourceIngestMappingVendorCanonical:
+		return true
+	case SourceIngestMappingVendorChefgroepStatus:
+		return true
+	case SourceIngestMappingVendorComposio:
+		return true
+	case SourceIngestMappingVendorGeneric:
+		return true
+	case SourceIngestMappingVendorGithub:
+		return true
+	case SourceIngestMappingVendorLinear:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SourceSchemaVersion.
 const (
 	SourceSchemaVersionN10 SourceSchemaVersion = "1.0"
@@ -2288,6 +2315,63 @@ const (
 func (e SourceSchemaVersion) Valid() bool {
 	switch e {
 	case SourceSchemaVersionN10:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SourceSignatureScheme.
+const (
+	SourceSignatureSchemeBearer           SourceSignatureScheme = "bearer"
+	SourceSignatureSchemeComposio         SourceSignatureScheme = "composio"
+	SourceSignatureSchemeGithub           SourceSignatureScheme = "github"
+	SourceSignatureSchemeLinear           SourceSignatureScheme = "linear"
+	SourceSignatureSchemeStandardWebhooks SourceSignatureScheme = "standard_webhooks"
+)
+
+// Valid indicates whether the value is a known member of the SourceSignatureScheme enum.
+func (e SourceSignatureScheme) Valid() bool {
+	switch e {
+	case SourceSignatureSchemeBearer:
+		return true
+	case SourceSignatureSchemeComposio:
+		return true
+	case SourceSignatureSchemeGithub:
+		return true
+	case SourceSignatureSchemeLinear:
+		return true
+	case SourceSignatureSchemeStandardWebhooks:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SourceIngestPreviewResponseVendor.
+const (
+	SourceIngestPreviewResponseVendorCanonical       SourceIngestPreviewResponseVendor = "canonical"
+	SourceIngestPreviewResponseVendorChefgroepStatus SourceIngestPreviewResponseVendor = "chefgroep_status"
+	SourceIngestPreviewResponseVendorComposio        SourceIngestPreviewResponseVendor = "composio"
+	SourceIngestPreviewResponseVendorGeneric         SourceIngestPreviewResponseVendor = "generic"
+	SourceIngestPreviewResponseVendorGithub          SourceIngestPreviewResponseVendor = "github"
+	SourceIngestPreviewResponseVendorLinear          SourceIngestPreviewResponseVendor = "linear"
+)
+
+// Valid indicates whether the value is a known member of the SourceIngestPreviewResponseVendor enum.
+func (e SourceIngestPreviewResponseVendor) Valid() bool {
+	switch e {
+	case SourceIngestPreviewResponseVendorCanonical:
+		return true
+	case SourceIngestPreviewResponseVendorChefgroepStatus:
+		return true
+	case SourceIngestPreviewResponseVendorComposio:
+		return true
+	case SourceIngestPreviewResponseVendorGeneric:
+		return true
+	case SourceIngestPreviewResponseVendorGithub:
+		return true
+	case SourceIngestPreviewResponseVendorLinear:
 		return true
 	default:
 		return false
@@ -3532,6 +3616,27 @@ type Identity struct {
 	Subject string   `json:"subject"`
 }
 
+// InboundIngestEvent Normalized canonical inbound event produced from a vendor webhook payload.
+type InboundIngestEvent struct {
+	Detail        *map[string]any `json:"detail,omitempty"`
+	Label         *string         `json:"label,omitempty"`
+	Message       *string         `json:"message,omitempty"`
+	SchemaVersion *string         `json:"schema_version,omitempty"`
+	Source        string          `json:"source"`
+	Subject       *string         `json:"subject,omitempty"`
+	Ts            *string         `json:"ts,omitempty"`
+	Type          string          `json:"type"`
+}
+
+// InboundTriggerMetadata Verified tenant-bound trigger metadata attached to accepted inbound webhook outbox events.
+type InboundTriggerMetadata struct {
+	AuthorizedTenantId string  `json:"authorized_tenant_id"`
+	Label              *string `json:"label,omitempty"`
+	RawSource          *string `json:"raw_source,omitempty"`
+	RawType            *string `json:"raw_type,omitempty"`
+	Subject            *string `json:"subject,omitempty"`
+}
+
 // Job Queued or dispatched workload request targeting a pool and execution profile.
 type Job struct {
 	// ApprovalId Optional read-only identifier of the linked approval record for an approval_gate job once activated.
@@ -4706,19 +4811,65 @@ type SecretRefSchemaVersion string
 
 // Source Inbound event or webhook source with trust tier and label mapping.
 type Source struct {
-	CreatedAt       time.Time           `json:"created_at"`
-	CronPriorityCap int                 `json:"cron_priority_cap"`
-	Id              string              `json:"id"`
-	LabelMapping    map[string]string   `json:"label_mapping"`
-	Revision        int                 `json:"revision"`
-	SchemaVersion   SourceSchemaVersion `json:"schema_version"`
-	SecretRef       string              `json:"secret_ref"`
-	TrustTier       string              `json:"trust_tier"`
-	UpdatedAt       time.Time           `json:"updated_at"`
+	CreatedAt       time.Time `json:"created_at"`
+	CronPriorityCap int       `json:"cron_priority_cap"`
+	Id              string    `json:"id"`
+	IngestMapping   *struct {
+		DetailFields    *map[string]string         `json:"detail_fields,omitempty"`
+		EventTypeHeader *string                    `json:"event_type_header,omitempty"`
+		EventTypePath   *string                    `json:"event_type_path,omitempty"`
+		LabelPath       *string                    `json:"label_path,omitempty"`
+		MessagePath     *string                    `json:"message_path,omitempty"`
+		SourceName      *string                    `json:"source_name,omitempty"`
+		StaticLabels    *map[string]string         `json:"static_labels,omitempty"`
+		SubjectPath     *string                    `json:"subject_path,omitempty"`
+		TimestampPath   *string                    `json:"timestamp_path,omitempty"`
+		Vendor          *SourceIngestMappingVendor `json:"vendor,omitempty"`
+	} `json:"ingest_mapping,omitempty"`
+	LabelMapping       map[string]string      `json:"label_mapping"`
+	ReplayToleranceSec *int                   `json:"replay_tolerance_sec,omitempty"`
+	Revision           int                    `json:"revision"`
+	SchemaVersion      SourceSchemaVersion    `json:"schema_version"`
+	SecretRef          *string                `json:"secret_ref,omitempty"`
+	SecretRefs         *[]string              `json:"secret_refs,omitempty"`
+	SignatureScheme    *SourceSignatureScheme `json:"signature_scheme,omitempty"`
+	TenantId           *string                `json:"tenant_id,omitempty"`
+	TrustTier          string                 `json:"trust_tier"`
+	UpdatedAt          time.Time              `json:"updated_at"`
 }
+
+// SourceIngestMappingVendor defines model for Source.IngestMapping.Vendor.
+type SourceIngestMappingVendor string
 
 // SourceSchemaVersion defines model for Source.SchemaVersion.
 type SourceSchemaVersion string
+
+// SourceSignatureScheme defines model for Source.SignatureScheme.
+type SourceSignatureScheme string
+
+// SourceIngestPreviewRequest Optional sample vendor HTTP headers and JSON payload for dry-run inbound webhook normalization.
+type SourceIngestPreviewRequest struct {
+	Headers *map[string]string `json:"headers,omitempty"`
+	Payload *map[string]any    `json:"payload,omitempty"`
+}
+
+// SourceIngestPreviewResponse Dry-run inbound webhook normalization preview output without outbox persistence or trigger dispatch.
+type SourceIngestPreviewResponse struct {
+	CanonicalEventType string `json:"canonical_event_type"`
+
+	// NormalizedEvent Normalized canonical inbound event produced from a vendor webhook payload.
+	NormalizedEvent InboundIngestEvent `json:"normalized_event"`
+	SignatureScheme *string            `json:"signature_scheme,omitempty"`
+	SourceId        string             `json:"source_id"`
+	TenantId        *string            `json:"tenant_id,omitempty"`
+
+	// TriggerMetadata Verified tenant-bound trigger metadata attached to accepted inbound webhook outbox events.
+	TriggerMetadata *InboundTriggerMetadata           `json:"trigger_metadata,omitempty"`
+	Vendor          SourceIngestPreviewResponseVendor `json:"vendor"`
+}
+
+// SourceIngestPreviewResponseVendor defines model for SourceIngestPreviewResponse.Vendor.
+type SourceIngestPreviewResponseVendor string
 
 // StageShadowILBPolicyRequest Request payload for staging a candidate shadow ILB policy.
 type StageShadowILBPolicyRequest struct {
@@ -5829,8 +5980,8 @@ type ReceiveWebhookJSONBody map[string]any
 
 // ReceiveWebhookParams defines parameters for ReceiveWebhook.
 type ReceiveWebhookParams struct {
-	// IdempotencyKey Replay-safe mutation key.
-	IdempotencyKey string `json:"Idempotency-Key"`
+	// IdempotencyKey Optional replay-safe mutation key. When omitted, the server derives a deterministic delivery key from vendor delivery headers (X-GitHub-Delivery, webhook-id, Linear-Delivery) or a SHA-256 payload digest.
+	IdempotencyKey *string `json:"Idempotency-Key,omitempty"`
 }
 
 // ListWebhookDestinationParams defines parameters for ListWebhookDestination.
@@ -6015,6 +6166,9 @@ type CreateSourceJSONRequestBody = Source
 
 // PutSourceJSONRequestBody defines body for PutSource for application/json ContentType.
 type PutSourceJSONRequestBody = Source
+
+// PreviewSourceIngestJSONRequestBody defines body for PreviewSourceIngest for application/json ContentType.
+type PreviewSourceIngestJSONRequestBody = SourceIngestPreviewRequest
 
 // CreateSystemJSONRequestBody defines body for CreateSystem for application/json ContentType.
 type CreateSystemJSONRequestBody = System
@@ -7422,6 +7576,24 @@ type ClientInterface interface {
 	//
 	// Corresponds with PUT /v1/control/sources/{id} (the `PutSource` operationId).
 	PutSource(ctx context.Context, id string, params *PutSourceParams, body PutSourceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PreviewSourceIngestWithBody Preview Inbound Webhook Source Normalization
+	//
+	// Perform a dry-run normalization of a sample vendor webhook payload and headers against a persisted Source without writing to the outbox or dispatching EventTrigger rules.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/control/sources/{id}/preview (the `PreviewSourceIngest` operationId).
+	PreviewSourceIngestWithBody(ctx context.Context, id string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PreviewSourceIngest Preview Inbound Webhook Source Normalization
+	//
+	// Perform a dry-run normalization of a sample vendor webhook payload and headers against a persisted Source without writing to the outbox or dispatching EventTrigger rules.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/control/sources/{id}/preview (the `PreviewSourceIngest` operationId).
+	PreviewSourceIngest(ctx context.Context, id string, body PreviewSourceIngestJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetSyncProposal Get Sync Proposal
 	//
@@ -10579,6 +10751,44 @@ func (c *Client) PutSource(ctx context.Context, id string, params *PutSourcePara
 	return c.Client.Do(req)
 }
 
+// PreviewSourceIngestWithBody Preview Inbound Webhook Source Normalization
+//
+// Perform a dry-run normalization of a sample vendor webhook payload and headers against a persisted Source without writing to the outbox or dispatching EventTrigger rules.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/control/sources/{id}/preview (the `PreviewSourceIngest` operationId).
+func (c *Client) PreviewSourceIngestWithBody(ctx context.Context, id string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPreviewSourceIngestRequestWithBody(c.Server, id, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PreviewSourceIngest Preview Inbound Webhook Source Normalization
+//
+// Perform a dry-run normalization of a sample vendor webhook payload and headers against a persisted Source without writing to the outbox or dispatching EventTrigger rules.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/control/sources/{id}/preview (the `PreviewSourceIngest` operationId).
+func (c *Client) PreviewSourceIngest(ctx context.Context, id string, body PreviewSourceIngestJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPreviewSourceIngestRequest(c.Server, id, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetSyncProposal Get Sync Proposal
 //
 // Get Sync Proposal.
@@ -11153,364 +11363,4 @@ func (c *Client) GetIdentity(ctx context.Context, reqEditors ...RequestEditorFn)
 		return nil, err
 	}
 	return c.Client.Do(req)
-}
-
-// NewGetAdapterTypeRequest constructs an http.Request for the GetAdapterType method
-func NewGetAdapterTypeRequest(server string, pType string) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "type", pType, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/adapter-types/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewListApprovalRequest constructs an http.Request for the ListApproval method
-func NewListApprovalRequest(server string, params *ListApprovalParams) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/approvals"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.Status != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "status", *params.Status, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if params.Cursor != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if params.Limit != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewCreateApprovalRequest calls the generic CreateApproval builder with application/json body
-func NewCreateApprovalRequest(server string, params *CreateApprovalParams, body CreateApprovalJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewCreateApprovalRequestWithBody(server, params, "application/json", bodyReader)
-}
-
-// NewCreateApprovalRequestWithBody constructs an http.Request for the CreateApproval method, with any body, and a specified content type
-func NewCreateApprovalRequestWithBody(server string, params *CreateApprovalParams, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/approvals"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.DryRun != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "dry_run", *params.DryRun, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("Idempotency-Key", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewDeleteApprovalRequest constructs an http.Request for the DeleteApproval method
-func NewDeleteApprovalRequest(server string, id string, params *DeleteApprovalParams) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/approvals/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("If-Match", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewGetApprovalRequest constructs an http.Request for the GetApproval method
-func NewGetApprovalRequest(server string, id string) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/approvals/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewPutApprovalRequest calls the generic PutApproval builder with application/json body
-func NewPutApprovalRequest(server string, id string, params *PutApprovalParams, body PutApprovalJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewPutApprovalRequestWithBody(server, id, params, "application/json", bodyReader)
-}
-
-// NewPutApprovalRequestWithBody constructs an http.Request for the PutApproval method, with any body, and a specified content type
-func NewPutApprovalRequestWithBody(server string, id string, params *PutApprovalParams, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/approvals/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.DryRun != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "dry_run", *params.DryRun, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("If-Match", headerParam0)
-
-	}
-
-	return req, nil
 }

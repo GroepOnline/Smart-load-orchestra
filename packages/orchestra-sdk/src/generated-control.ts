@@ -104,6 +104,7 @@ export const CONTROL_OPERATIONS = {
   OnboardCIRepository: { operationId: "OnboardCIRepository", method: "POST", path: "/v1/control/onboarding/ci-repository", contract: "control-v1.yaml", pathParams: [] as const, isWrite: true },
   PauseSchedule: { operationId: "PauseSchedule", method: "POST", path: "/v1/control/schedules/{id}/pause", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: true },
   PauseSystem: { operationId: "PauseSystem", method: "POST", path: "/v1/control/systems/{id}/pause", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: true },
+  PreviewSourceIngest: { operationId: "PreviewSourceIngest", method: "POST", path: "/v1/control/sources/{id}/preview", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: true },
   PreviewWebhookDestination: { operationId: "PreviewWebhookDestination", method: "POST", path: "/v1/control/webhooks/out/{id}/preview", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: true },
   PromoteShadowILBPolicy: { operationId: "PromoteShadowILBPolicy", method: "POST", path: "/v1/control/policy/ilb/promote", contract: "control-v1.yaml", pathParams: [] as const, isWrite: true },
   PutApproval: { operationId: "PutApproval", method: "PUT", path: "/v1/control/approvals/{id}", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: true },
@@ -241,6 +242,7 @@ export interface OrchestraControlOperations {
   onboardCIRepository<T = Record<string, unknown>>(options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   pauseSchedule<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   pauseSystem<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
+  previewSourceIngest<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   previewWebhookDestination<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   promoteShadowILBPolicy<T = Record<string, unknown>>(options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   putApproval<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
@@ -379,6 +381,7 @@ export function createControlOperations(exec: OrchestraOperationExecutor): Orche
     onboardCIRepository: <T = Record<string, unknown>>(options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.OnboardCIRepository, undefined, options),
     pauseSchedule: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.PauseSchedule, params, options),
     pauseSystem: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.PauseSystem, params, options),
+    previewSourceIngest: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.PreviewSourceIngest, params, options),
     previewWebhookDestination: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.PreviewWebhookDestination, params, options),
     promoteShadowILBPolicy: <T = Record<string, unknown>>(options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.PromoteShadowILBPolicy, undefined, options),
     putApproval: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.PutApproval, params, options),

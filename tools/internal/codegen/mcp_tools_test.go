@@ -44,8 +44,8 @@ func TestGenerateMCPToolsDeterministicAndFresh(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GenerateMCPTools(2): %v", err)
 	}
-	if len(first) != 4 {
-		t.Fatalf("generated file count = %d, want 4", len(first))
+	if len(first) != 5 {
+		t.Fatalf("generated file count = %d, want 5", len(first))
 	}
 	for name, content := range first {
 		if !bytes.Equal(content, second[name]) {
@@ -88,8 +88,8 @@ func TestWriteMCPToolsToTempRoot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("WriteMCPTools: %v", err)
 	}
-	if len(written) != 4 {
-		t.Fatalf("written = %d, want 4", len(written))
+	if len(written) != 5 {
+		t.Fatalf("written = %d, want 5", len(written))
 	}
 }
 

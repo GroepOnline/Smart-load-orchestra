@@ -154,6 +154,8 @@ func TestOpenAPIPlaneInvariants(t *testing.T) {
 						path == "/v1/control/event-triggers/evaluate" ||
 						path == "/v1/control/webhooks/out/{id}/preview" ||
 						path == "/v1/control/policy/ilb/autoresearch" ||
+						path == "/v1/control/sources/{id}/preview" ||
+						path == "/v1/control/webhooks/in/{sourceId}" ||
 						(postUsesETagInsteadOfIdempotency(op) &&
 							(strings.HasPrefix(path, "/v1/control/exclusive-leases/") ||
 								strings.HasPrefix(path, "/v1/control/policy/ilb/"))) {
@@ -178,8 +180,8 @@ func TestOpenAPIPostCoverage(t *testing.T) {
 			}
 		}
 	}
-	if posts != 66 {
-		t.Errorf("mutating POST count = %d, want 66 (the contract hardening covers every current POST)", posts)
+	if posts != 68 {
+		t.Errorf("mutating POST count = %d, want 68 (the contract hardening covers every current POST)", posts)
 	}
 }
 

@@ -131,6 +131,28 @@ func reqStrongILBIfMatchHeaders(args map[string]any) (http.Header, error) {
 	}, nil
 }
 
+func dispatchILBMutation(ctx context.Context, do RequestFunc, method, path string, args map[string]any, hdr http.Header, payload map[string]any) (any, error) {
+	var raw []byte
+	if len(payload) > 0 {
+		var err error
+		raw, err = json.Marshal(payload)
+		if err != nil {
+			return nil, err
+		}
+	}
+	query := url.Values{}
+	if err := addDryRunQuery(query, args); err != nil {
+		return nil, err
+	}
+	return dispatchJSON(ctx, do, APIRequest{
+		Plane:   PlaneControl,
+		Method:  method,
+		Path:    buildPathWithQuery(path, query),
+		Body:    raw,
+		Headers: hdr,
+	})
+}
+
 func handleStageILBShadowPolicy(ctx context.Context, do RequestFunc, args map[string]any) (any, error) {
 	policy, err := optObjectArg(args, "policy")
 	if err != nil {
@@ -160,21 +182,7 @@ func handleStageILBShadowPolicy(ctx context.Context, do RequestFunc, args map[st
 		}
 		payload["min_observation_window_sec"] = minWin
 	}
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return nil, err
-	}
-	query := url.Values{}
-	if err := addDryRunQuery(query, args); err != nil {
-		return nil, err
-	}
-	return dispatchJSON(ctx, do, APIRequest{
-		Plane:   PlaneControl,
-		Method:  http.MethodPut,
-		Path:    buildPathWithQuery(ilbShadowPath, query),
-		Body:    raw,
-		Headers: hdr,
-	})
+	return dispatchILBMutation(ctx, do, http.MethodPut, ilbShadowPath, args, hdr, payload)
 }
 
 func handleConfigureILBCanary(ctx context.Context, do RequestFunc, args map[string]any) (any, error) {
@@ -195,21 +203,7 @@ func handleConfigureILBCanary(ctx context.Context, do RequestFunc, args map[stri
 	} else if guardrails != nil {
 		payload["slo_guardrails"] = guardrails
 	}
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return nil, err
-	}
-	query := url.Values{}
-	if err := addDryRunQuery(query, args); err != nil {
-		return nil, err
-	}
-	return dispatchJSON(ctx, do, APIRequest{
-		Plane:   PlaneControl,
-		Method:  http.MethodPut,
-		Path:    buildPathWithQuery(ilbCanaryPath, query),
-		Body:    raw,
-		Headers: hdr,
-	})
+	return dispatchILBMutation(ctx, do, http.MethodPut, ilbCanaryPath, args, hdr, payload)
 }
 
 func handleUpdateILBSLOGuardrails(ctx context.Context, do RequestFunc, args map[string]any) (any, error) {
@@ -224,21 +218,7 @@ func handleUpdateILBSLOGuardrails(ctx context.Context, do RequestFunc, args map[
 	if err != nil {
 		return nil, err
 	}
-	raw, err := json.Marshal(map[string]any{"slo_guardrails": guardrails})
-	if err != nil {
-		return nil, err
-	}
-	query := url.Values{}
-	if err := addDryRunQuery(query, args); err != nil {
-		return nil, err
-	}
-	return dispatchJSON(ctx, do, APIRequest{
-		Plane:   PlaneControl,
-		Method:  http.MethodPut,
-		Path:    buildPathWithQuery(ilbGuardrailsPath, query),
-		Body:    raw,
-		Headers: hdr,
-	})
+	return dispatchILBMutation(ctx, do, http.MethodPut, ilbGuardrailsPath, args, hdr, map[string]any{"slo_guardrails": guardrails})
 }
 
 func handlePromoteILBPolicy(ctx context.Context, do RequestFunc, args map[string]any) (any, error) {
@@ -263,24 +243,7 @@ func handlePromoteILBPolicy(ctx context.Context, do RequestFunc, args map[string
 		}
 		payload["min_observation_window_sec"] = minWin
 	}
-	var raw []byte
-	if len(payload) > 0 {
-		raw, err = json.Marshal(payload)
-		if err != nil {
-			return nil, err
-		}
-	}
-	query := url.Values{}
-	if err := addDryRunQuery(query, args); err != nil {
-		return nil, err
-	}
-	return dispatchJSON(ctx, do, APIRequest{
-		Plane:   PlaneControl,
-		Method:  http.MethodPost,
-		Path:    buildPathWithQuery(ilbPromotePath, query),
-		Body:    raw,
-		Headers: hdr,
-	})
+	return dispatchILBMutation(ctx, do, http.MethodPost, ilbPromotePath, args, hdr, payload)
 }
 
 func handleRollbackILBPolicy(ctx context.Context, do RequestFunc, args map[string]any) (any, error) {
@@ -288,16 +251,7 @@ func handleRollbackILBPolicy(ctx context.Context, do RequestFunc, args map[strin
 	if err != nil {
 		return nil, err
 	}
-	query := url.Values{}
-	if err := addDryRunQuery(query, args); err != nil {
-		return nil, err
-	}
-	return dispatchJSON(ctx, do, APIRequest{
-		Plane:   PlaneControl,
-		Method:  http.MethodPost,
-		Path:    buildPathWithQuery(ilbRollbackPath, query),
-		Headers: hdr,
-	})
+	return dispatchILBMutation(ctx, do, http.MethodPost, ilbRollbackPath, args, hdr, nil)
 }
 
 func handleRunILBAutoresearch(ctx context.Context, do RequestFunc, args map[string]any) (any, error) {
@@ -312,14 +266,5 @@ func handleRunILBAutoresearch(ctx context.Context, do RequestFunc, args map[stri
 			return nil, err
 		}
 	}
-	query := url.Values{}
-	if err := addDryRunQuery(query, args); err != nil {
-		return nil, err
-	}
-	return dispatchJSON(ctx, do, APIRequest{
-		Plane:   PlaneControl,
-		Method:  http.MethodPost,
-		Path:    buildPathWithQuery(ilbAutoresearchPath, query),
-		Headers: hdr,
-	})
+	return dispatchILBMutation(ctx, do, http.MethodPost, ilbAutoresearchPath, args, hdr, nil)
 }

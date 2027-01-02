@@ -75,10 +75,14 @@ func (s *Signer) ApplyHeaders(h http.Header, msgID string, ts time.Time, payload
 }
 
 // Verify checks payload against the Standard Webhooks v1 headers in h using
-// any active secret, enforcing the replay window around now. It mirrors the
-// verification contract of the reference library while allowing the caller to
-// supply the clock and to try every rotation secret.
+// any active secret, enforcing the default replay window around now.
 func (s *Signer) Verify(payload []byte, h http.Header, now time.Time) error {
+	return s.VerifyWithTolerance(payload, h, now, time.Duration(StandardWebhookToleranceSec)*time.Second)
+}
+
+// VerifyWithTolerance checks payload against Standard Webhooks v1 headers in h
+// using any active secret and a caller-specified replay tolerance around now.
+func (s *Signer) VerifyWithTolerance(payload []byte, h http.Header, now time.Time, tolerance time.Duration) error {
 	msgID := h.Get(standardwebhooks.HeaderWebhookID)
 	msgSignature := h.Get(standardwebhooks.HeaderWebhookSignature)
 	msgTimestamp := h.Get(standardwebhooks.HeaderWebhookTimestamp)
@@ -90,7 +94,9 @@ func (s *Signer) Verify(payload []byte, h http.Header, now time.Time) error {
 		return fmt.Errorf("webhook: parse webhook-timestamp: %w", err)
 	}
 	ts := time.Unix(tsUnix, 0)
-	tolerance := time.Duration(StandardWebhookToleranceSec) * time.Second
+	if tolerance <= 0 {
+		tolerance = time.Duration(StandardWebhookToleranceSec) * time.Second
+	}
 	switch delta := now.Sub(ts); {
 	case delta > tolerance:
 		return fmt.Errorf("webhook: %w", errTimestampTooOld)
