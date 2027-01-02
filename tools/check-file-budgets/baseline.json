@@ -36,11 +36,11 @@
     },
     "internal/redisstore": {
       "files": 70,
-      "lines": 16037
+      "lines": 16028
     },
     "internal/redistest": {
       "files": 19,
-      "lines": 7149
+      "lines": 7148
     },
     "internal/runtime": {
       "files": 63,

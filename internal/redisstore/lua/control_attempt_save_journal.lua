@@ -9,6 +9,7 @@
 -- KEYS[5] = {tenant:ctl-attempt}:outbox:expires
 -- KEYS[6] = {tenant:ctl-attempt}:outbox:meta
 -- KEYS[7] = {tenant:ctl-attempt}:idx:active
+-- KEYS[8] = {tenant:ctl-attempt}:rollup:cache_telemetry
 -- ARGV[1] = now_ms
 -- ARGV[2] = id
 -- ARGV[3] = if_match (integer >= 1)
@@ -20,7 +21,7 @@
 -- ARGV[9] = is_active ('0' or '1')
 -- Returns next_rev or redis.error_reply.
 
-if #KEYS ~= 7 or #ARGV ~= 9 then
+if #KEYS ~= 8 or #ARGV ~= 9 then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
@@ -53,11 +54,14 @@ if not base or not base:match('^%{[^{}]+%}$') or
   KEYS[4] ~= base .. ':outbox:pending' or
   KEYS[5] ~= base .. ':outbox:expires' or
   KEYS[6] ~= base .. ':outbox:meta' or
-  KEYS[7] ~= base .. ':idx:active' then
+  KEYS[7] ~= base .. ':idx:active' or
+  KEYS[8] ~= base .. ':rollup:cache_telemetry' then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
-local cur = redis.call('HGET', KEYS[1], 'rev')
+local existing = redis.call('HMGET', KEYS[1], 'rev', 'payload', 'generation')
+local cur = existing[1]
+local prev_payload = existing[2]
 if cur == false then
   return redis.error_reply('ERR_NOT_FOUND')
 end
@@ -66,7 +70,7 @@ if tonumber(cur) ~= if_match then
 end
 
 if expected_generation and expected_generation ~= '' then
-  local generation = redis.call('HGET', KEYS[1], 'generation')
+  local generation = existing[3]
   if generation == false or generation ~= expected_generation then
     return redis.error_reply('ERR_REVISION_MISMATCH')
   end
@@ -83,6 +87,7 @@ if is_active == '1' then
 else
   redis.call('ZREM', KEYS[7], id)
 end
+apply_cache_telemetry_delta(8, prev_payload, payload)
 
 local seq = redis.call('HINCRBY', KEYS[6], 'seq', 1)
 redis.call('HSET', KEYS[3], mutation_id, journal)
