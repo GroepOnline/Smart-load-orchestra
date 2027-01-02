@@ -8,7 +8,7 @@
       "real_clocks": 2
     },
     "internal/runtime/daemon_multislot_test.go": {
-      "real_clocks": 4
+      "real_clocks": 2
     },
     "internal/runtime/daemon_push_test.go": {
       "subsecond_sleeps": 1,

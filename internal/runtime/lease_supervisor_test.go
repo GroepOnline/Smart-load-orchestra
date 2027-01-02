@@ -383,9 +383,11 @@ func TestCompleteStartFailureRetriesTransientAndIdempotencyConflictUntilSuccess(
 		OfflineLogBufferBytes: 4096,
 		NodeMaxResponseBytes:  65536,
 	}
+	clk := newFakeTimerClock(time.Time{})
 	node := &scriptedCompleteNodePlane{
 		attempt:  Attempt{FenceToken: 21},
 		leaseTTL: time.Duration(policy.RunningLeaseTTLMs) * time.Millisecond,
+		clock:    clk,
 		completeErrs: []error{
 			errors.New("temporary transport failure"),
 			&APIError{Status: http.StatusConflict, Problem: Problem{Code: "ERR_IDEMPOTENCY_CONFLICT"}},
@@ -396,13 +398,23 @@ func TestCompleteStartFailureRetriesTransientAndIdempotencyConflictUntilSuccess(
 		return PreparedCommand{}, prepareErr
 	}
 
-	runner := newPrepareTestRunner(t, node, policy, prepare, nil)
-	code, err := runner.Run(context.Background(), "att-start-retry")
-	if code != 126 {
-		t.Fatalf("exit code=%d, want 126", code)
+	runner := newPrepareTestRunnerWithClock(t, node, policy, clk, prepare, nil)
+	done := startAttemptRunnerAsync(runner, "att-start-retry")
+
+	// SelfFence.Arm registers AfterFunc #1; each retryable failure registers one
+	// retry timer (#2 and #3). Stepping virtual time by HeartbeatIntervalMs
+	// completes all 3 attempts at 30ms virtual time, well below the 480ms fence.
+	clk.WaitForAfterFuncCount(t, 2, "first start-failure retry timer")
+	clk.Advance(15 * time.Millisecond)
+	clk.WaitForAfterFuncCount(t, 3, "second start-failure retry timer")
+	clk.Advance(15 * time.Millisecond)
+
+	res := <-done
+	if res.code != 126 {
+		t.Fatalf("exit code=%d, want 126", res.code)
 	}
-	if !errors.Is(err, prepareErr) || strings.Contains(err.Error(), "complete attempt") {
-		t.Fatalf("Run err=%v, want original prepareErr without complete attempt failure", err)
+	if !errors.Is(res.err, prepareErr) || strings.Contains(res.err.Error(), "complete attempt") {
+		t.Fatalf("Run err=%v, want original prepareErr without complete attempt failure", res.err)
 	}
 	if calls := node.completeCalls.Load(); calls != 3 {
 		t.Fatalf("CompleteAttempt calls=%d, want 3 (transport err + idempotency conflict + success)", calls)
