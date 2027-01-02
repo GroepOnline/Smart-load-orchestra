@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
-	"sort"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -38,7 +38,7 @@ func discoverWorkflowFiles(t *testing.T, root string) []string {
 		}
 		files = append(files, matches...)
 	}
-	sort.Strings(files)
+	slices.Sort(files)
 	if len(files) == 0 {
 		t.Fatal("no workflow files found under .github/workflows/")
 	}
@@ -65,7 +65,7 @@ func workflowTriggerNames(doc map[string]any) []string {
 			names = append(names, k)
 		}
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 	return names
 }
 
