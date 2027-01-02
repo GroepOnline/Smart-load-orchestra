@@ -43,6 +43,7 @@
     "(*github.com/GroepOnline/Smart-load-orchestra/internal/observability.PostHogExporter).CaptureAIEvent",
     "(*github.com/GroepOnline/Smart-load-orchestra/internal/observability.PostHogExporter).Dropped",
     "(*github.com/GroepOnline/Smart-load-orchestra/internal/otlpgateway.Gateway).Metrics",
+    "(*github.com/GroepOnline/Smart-load-orchestra/internal/otlpgateway.spilloverBuffer).CorruptCount",
     "(*github.com/GroepOnline/Smart-load-orchestra/internal/redact.LogRedactor).MaxPatternLen",
     "(*github.com/GroepOnline/Smart-load-orchestra/internal/redact.StreamRedactor).PeekRedacted",
     "(*github.com/GroepOnline/Smart-load-orchestra/internal/redisstore.EntityStore).EventIndexCard",
