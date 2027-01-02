@@ -5,15 +5,11 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "e6e78834325ede6a7014032b50516e8b201ec4ae",
-  "base_tree_sha": "95e9cc491266f6fbae54dd8fa22c14430d7753a1",
-  "diff_digest_sha256": "eebb4ed63c54c1d48950a017db767c524def180d7b76420b907a1c146013bebb",
+  "base_sha": "092bd3640d840d4fcf8469d980f47c74ce6a1515",
+  "base_tree_sha": "436a79d8f01948730b885d3995e88095c3514e39",
+  "diff_digest_sha256": "9be56a4dbe2139e1c2c9d2b608777aad8514249d6b1cdfd05c7d9aae6f46f303",
   "checks": [
-    "actionlint",
-    "check-file-budgets",
-    "check-test-complexity",
-    "check-tooling-hygiene",
-    "go-test-workflow-contracts"
+    "verify-gate"
   ],
   "changed_files": [
     {
