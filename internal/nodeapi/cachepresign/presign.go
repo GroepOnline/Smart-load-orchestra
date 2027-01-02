@@ -227,16 +227,22 @@ func resolveAttemptCacheStoreID(ctx context.Context, entities domain.EntityStore
 	return strings.TrimSpace(*pool.CacheStoreID), nil
 }
 
-// ConfigFromStore converts a resolved CacheStore into non-secret attempt cache metadata.
-func ConfigFromStore(store *domain.CacheStore) *AttemptCacheConfig {
+// ConfigFromStore converts a resolved CacheStore into non-secret attempt cache
+// metadata, granting read_write mode only to trusted jobs and read_only mode
+// to untrusted jobs.
+func ConfigFromStore(store *domain.CacheStore, trustTier string) *AttemptCacheConfig {
 	if store == nil {
 		return nil
+	}
+	mode := "read_only"
+	if scope, err := storage.ScopeForTrustTier(trustTier); err == nil && scope == storage.ScopeTrusted {
+		mode = "read_write"
 	}
 	return &AttemptCacheConfig{
 		CacheStoreID:  store.ID,
 		PresignTTLSec: store.PresignTTLSec,
 		PartSizeBytes: store.PartSizeBytes,
-		Mode:          "read_write",
+		Mode:          mode,
 	}
 }
 
@@ -285,6 +291,9 @@ func AuthorizeBatch(store domain.CacheStore, scope storage.Scope, tenant string,
 		return fmt.Errorf("%w: cache store namespace policy: %w", errs.Unprocessable, err)
 	}
 	for i, item := range items {
+		if scope == storage.ScopeUntrusted && item.Method != http.MethodGet {
+			return fmt.Errorf("%w: items[%d]: untrusted jobs are read-only for remote cache", errs.Forbidden, i)
+		}
 		resolved, err := guard.Resolve(scope, tenant, item.Key)
 		if err != nil {
 			return fmt.Errorf("%w: items[%d]: %w", errs.Forbidden, i, err)

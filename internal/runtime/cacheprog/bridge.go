@@ -1,7 +1,9 @@
 package cacheprog
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -35,15 +37,19 @@ const (
 // bridge for one active attempt.
 type RemoteCacheBridgeConfig struct {
 	SocketPath           string
+	RemoveSocketDir      bool
 	LocalDir             string
 	AttemptID            string
 	FenceToken           int64
 	Plane                AttemptCachePresignPlane
+	ReadOnly             bool
 	HTTPClient           Doer
 	Version              string
 	RequestTimeout       time.Duration
 	TransferTimeout      time.Duration
+	FrameReadTimeout     time.Duration
 	MaxObjectBytes       int64
+	MaxConcurrentConns   int
 	MaxConcurrentUploads int
 	UploadQueueSize      int
 	Logger               *slog.Logger
@@ -116,7 +122,7 @@ func StartRemoteCacheBridge(parent context.Context, cfg RemoteCacheBridgeConfig)
 		cancel:     cancel,
 		connCtx:    connCtx,
 		connCancel: connCancel,
-		conns:      newCacheConnTracker(),
+		conns:      newCacheConnTracker(resolveMaxConcurrentConns(cfg.MaxConcurrentConns)),
 	}
 	b.uploads = newCacheUploadPool(cfg.MaxConcurrentUploads, cfg.UploadQueueSize, b.uploadRemote)
 	b.connWG.Add(1)
@@ -202,8 +208,25 @@ func (b *RemoteCacheBridge) Close(drainTimeout time.Duration) domain.AttemptCach
 		b.uploads.closeAndDrain(drainTimeout, b.cancel)
 		b.cancel()
 		_ = os.Remove(b.cfg.SocketPath)
+		if b.cfg.RemoveSocketDir {
+			_ = os.RemoveAll(filepath.Dir(b.cfg.SocketPath))
+		}
 	})
 	return b.Telemetry()
+}
+
+func resolveMaxConcurrentConns(limit int) int {
+	if limit > 0 {
+		return limit
+	}
+	return defaultCacheMaxConcurrentConns
+}
+
+func (b *RemoteCacheBridge) frameReadTimeout() time.Duration {
+	if b.cfg.FrameReadTimeout > 0 {
+		return b.cfg.FrameReadTimeout
+	}
+	return defaultCacheFrameReadTimeout
 }
 
 func (b *RemoteCacheBridge) acceptLoop() {
@@ -213,9 +236,15 @@ func (b *RemoteCacheBridge) acceptLoop() {
 		if err != nil {
 			return
 		}
-		if !b.conns.add(conn) {
+		added, closed := b.conns.add(conn)
+		if closed {
 			_ = conn.Close()
 			return
+		}
+		if !added {
+			b.logger.Warn("cache bridge max concurrent connections reached; rejecting connection", "limit", resolveMaxConcurrentConns(b.cfg.MaxConcurrentConns))
+			_ = conn.Close()
+			continue
 		}
 		b.connWG.Add(1)
 		go func(c net.Conn) {
@@ -230,7 +259,7 @@ func (b *RemoteCacheBridge) acceptLoop() {
 }
 
 func (b *RemoteCacheBridge) serveConn(conn net.Conn) {
-	dec := json.NewDecoder(conn)
+	fr := newBoundedFrameReader(conn)
 	enc := json.NewEncoder(conn)
 	if err := enc.Encode(cacheProgResponse{
 		ID:            0,
@@ -239,34 +268,65 @@ func (b *RemoteCacheBridge) serveConn(conn net.Conn) {
 		return
 	}
 	for {
+		if err := conn.SetReadDeadline(time.Now().Add(b.frameReadTimeout())); err != nil {
+			return
+		}
 		var req cacheProgRequest
-		if err := dec.Decode(&req); err != nil {
+		if err := fr.decode(&req, defaultCacheHeaderMaxBytes); err != nil {
+			if errors.Is(err, errFrameTooLarge) {
+				_ = enc.Encode(cacheProgResponse{ID: 0, Err: err.Error()})
+			}
 			return
 		}
 		var resp cacheProgResponse
 		switch req.Command {
 		case cacheProgCmdGet:
+			_ = conn.SetReadDeadline(time.Time{})
 			resp = b.handleGet(req)
 		case cacheProgCmdPut:
-			var body []byte
-			if req.BodySize > 0 {
-				if err := dec.Decode(&body); err != nil {
-					resp = cacheProgResponse{ID: req.ID, Err: err.Error()}
-					_ = enc.Encode(resp)
-					return
-				}
+			body, errResp, ok := b.readPutBody(conn, fr, req)
+			if !ok {
+				_ = enc.Encode(errResp)
+				return
 			}
+			_ = conn.SetReadDeadline(time.Time{})
 			resp = b.handlePut(req, body)
 		case cacheProgCmdClose:
 			_ = enc.Encode(cacheProgResponse{ID: req.ID})
 			return
 		default:
+			_ = conn.SetReadDeadline(time.Time{})
 			resp = cacheProgResponse{ID: req.ID, Err: fmt.Sprintf("unknown command %q", req.Command)}
 		}
 		if err := enc.Encode(resp); err != nil {
 			return
 		}
 	}
+}
+
+func (b *RemoteCacheBridge) readPutBody(conn net.Conn, fr *boundedFrameReader, req cacheProgRequest) ([]byte, cacheProgResponse, bool) {
+	if req.BodySize < 0 {
+		return nil, cacheProgResponse{ID: req.ID, Err: "body_size must be non-negative"}, false
+	}
+	maxObj := b.maxObjectBytes()
+	if req.BodySize > maxObj {
+		return nil, cacheProgResponse{ID: req.ID, Err: fmt.Sprintf("body_size %d exceeds limit %d", req.BodySize, maxObj)}, false
+	}
+	if req.BodySize == 0 {
+		return nil, cacheProgResponse{}, true
+	}
+	if err := conn.SetReadDeadline(time.Now().Add(b.frameReadTimeout())); err != nil {
+		return nil, cacheProgResponse{ID: req.ID, Err: "read deadline error"}, false
+	}
+	var body []byte
+	bodyLimit := min(base64BodyFrameLimit(req.BodySize), base64BodyFrameLimit(maxObj))
+	if err := fr.decode(&body, bodyLimit); err != nil {
+		return nil, cacheProgResponse{ID: req.ID, Err: err.Error()}, false
+	}
+	if int64(len(body)) != req.BodySize {
+		return nil, cacheProgResponse{ID: req.ID, Err: fmt.Sprintf("body size mismatch: got %d, want %d", len(body), req.BodySize)}, false
+	}
+	return body, cacheProgResponse{}, true
 }
 
 func (b *RemoteCacheBridge) handleGet(req cacheProgRequest) cacheProgResponse {
@@ -327,6 +387,13 @@ func (b *RemoteCacheBridge) handlePut(req cacheProgRequest, body []byte) cachePr
 	if actionHex == "" || outputHex == "" {
 		return cacheProgResponse{ID: req.ID, Err: "action_id and output_id are required"}
 	}
+	if len(req.OutputID) != sha256.Size {
+		return cacheProgResponse{ID: req.ID, Err: "output_id must be a 32-byte SHA-256 digest"}
+	}
+	sum := sha256.Sum256(body)
+	if !bytes.Equal(sum[:], req.OutputID) {
+		return cacheProgResponse{ID: req.ID, Err: "output_id does not match sha256 digest of body"}
+	}
 	objPath := filepath.Join(b.objDir, outputHex)
 	if info, err := os.Stat(objPath); err != nil || info.Size() != int64(len(body)) {
 		if err := writeFileAtomic(objPath, body); err != nil {
@@ -348,7 +415,7 @@ func (b *RemoteCacheBridge) handlePut(req cacheProgRequest, body []byte) cachePr
 		b.logger.Warn("local cache metadata write failed", "action_id", actionHex, "output_id", outputHex, "error", err)
 		return cacheProgResponse{ID: req.ID, Err: "cache metadata write failed"}
 	}
-	if b.cfg.Plane != nil {
+	if b.cfg.Plane != nil && !b.cfg.ReadOnly {
 		b.uploads.enqueue(cacheUploadTask{
 			actionHex: actionHex,
 			outputHex: outputHex,

@@ -102,10 +102,10 @@ func (p *jobImpactPreparer) prepareAttemptEnvAndCache(attempt Attempt, job Attem
 	if goCacheProg != "" {
 		env = append(env, cacheprog.GoCacheProgEnvVarName+"="+goCacheProg)
 	}
-	var extraRO []string
-	if cacheProgBin != "" {
-		extraRO = []string{cacheProgBin}
-	}
+	// Bind-mount only the cacheprog binary and host-managed per-attempt socket
+	// file read-only into the sandbox so jobs cannot unlink or replace the
+	// socket inside the writable workspace.
+	extraRO := cacheprog.SandboxReadOnlyPaths(cacheProgBin, bridge)
 	return env, bridge, extraRO, finalize, nil
 }
 
