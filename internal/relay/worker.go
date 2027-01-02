@@ -153,6 +153,27 @@ func (w *Worker) processStreamBatch(
 	return w.processBatch(pollCtx, drainCtx, c, streamKey, msgs)
 }
 
+type optionalJSONString string
+
+func (s *optionalJSONString) UnmarshalJSON(b []byte) error {
+	if len(b) >= 2 && b[0] == '"' {
+		var v string
+		if err := json.Unmarshal(b, &v); err != nil {
+			return err
+		}
+		*s = optionalJSONString(v)
+	}
+	return nil
+}
+
+type relayEventHeader struct {
+	ID   string `json:"id"`
+	Type string `json:"type"`
+	Data *struct {
+		Type optionalJSONString `json:"type"`
+	} `json:"data"`
+}
+
 func (w *Worker) processMessage(ctx context.Context, c redis.Cmdable, streamKey string, msg redis.XMessage) error {
 	rawPayload, ok := msg.Values["payload"].(string)
 	if !ok || rawPayload == "" {
@@ -160,17 +181,40 @@ func (w *Worker) processMessage(ctx context.Context, c redis.Cmdable, streamKey 
 			slog.String("stream", streamKey), slog.String("message_id", msg.ID))
 		return c.XAck(ctx, streamKey, w.cfg.StreamGroup, msg.ID).Err()
 	}
-	var ev domain.Event
-	if err := json.Unmarshal([]byte(rawPayload), &ev); err != nil {
-		w.logger.LogAttrs(ctx, slog.LevelWarn, "relay dropping undecodable event payload",
-			slog.String("stream", streamKey), slog.String("message_id", msg.ID), slog.String("error", err.Error()))
-		return c.XAck(ctx, streamKey, w.cfg.StreamGroup, msg.ID).Err()
+	payloadBytes := []byte(rawPayload)
+	var (
+		ev        domain.Event
+		evID      string
+		evType    string
+		evRawType string
+	)
+	if w.deps.EventTriggerHook != nil {
+		if err := json.Unmarshal(payloadBytes, &ev); err != nil {
+			w.logger.LogAttrs(ctx, slog.LevelWarn, "relay dropping undecodable event payload",
+				slog.String("stream", streamKey), slog.String("message_id", msg.ID), slog.String("error", err.Error()))
+			return c.XAck(ctx, streamKey, w.cfg.StreamGroup, msg.ID).Err()
+		}
+		evID = ev.ID
+		evType = ev.Type
+		_, evRawType = eventMatchMetadata(strings.TrimSpace(ev.Type), ev.Data)
+	} else {
+		var hdr relayEventHeader
+		if err := json.Unmarshal(payloadBytes, &hdr); err != nil {
+			w.logger.LogAttrs(ctx, slog.LevelWarn, "relay dropping undecodable event payload",
+				slog.String("stream", streamKey), slog.String("message_id", msg.ID), slog.String("error", err.Error()))
+			return c.XAck(ctx, streamKey, w.cfg.StreamGroup, msg.ID).Err()
+		}
+		evID = hdr.ID
+		evType = hdr.Type
+		if hdr.Data != nil {
+			evRawType = string(hdr.Data.Type)
+		}
 	}
-	destinations, err := w.loadDestinations(ctx)
+	snap, err := w.destCache.getSnapshot(ctx)
 	if err != nil {
 		return err
 	}
-	if err := w.deliverFanOut(ctx, ev, rawPayload, destinations); err != nil {
+	if err := w.deliverFanOutSnapshot(ctx, evID, evType, evRawType, payloadBytes, snap); err != nil {
 		return err
 	}
 	if w.deps.EventTriggerHook != nil {
