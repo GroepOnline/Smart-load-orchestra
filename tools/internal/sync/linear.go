@@ -337,6 +337,19 @@ func findTeamState(states []linearWorkflowState, targetName, fallbackType string
 	return nil
 }
 
+func canTransitionLinearState(issue *linearIssueDetails, resolved *linearWorkflowState, targetName, fallbackType string, isVerifiedRelease bool) bool {
+	if !isVerifiedRelease && isCompletedOrDoneState(*resolved) {
+		return false
+	}
+	if strings.EqualFold(resolved.Type, "canceled") || issue.State.ID == resolved.ID {
+		return false
+	}
+	if !isVerifiedRelease && (strings.EqualFold(issue.State.Type, "completed") || strings.EqualFold(issue.State.Type, "canceled")) {
+		return false
+	}
+	return !(targetName == "" && strings.EqualFold(fallbackType, "started") && strings.EqualFold(issue.State.Type, "started"))
+}
+
 func resolveTargetLinearState(cfg LinearConfig, issue *linearIssueDetails) *linearWorkflowState {
 	if issue == nil || len(issue.TeamStates) == 0 {
 		return nil
@@ -350,19 +363,7 @@ func resolveTargetLinearState(cfg LinearConfig, issue *linearIssueDetails) *line
 		return nil
 	}
 	isVerifiedRelease := strings.EqualFold(strings.TrimSpace(cfg.EventType), "release") && cfg.ReleasePromoted
-	if isCompletedOrDoneState(*resolved) && !isVerifiedRelease {
-		return nil
-	}
-	if strings.EqualFold(resolved.Type, "canceled") {
-		return nil
-	}
-	if issue.State.ID == resolved.ID {
-		return nil
-	}
-	if !isVerifiedRelease && (strings.EqualFold(issue.State.Type, "completed") || strings.EqualFold(issue.State.Type, "canceled")) {
-		return nil
-	}
-	if targetName == "" && strings.EqualFold(fallbackType, "started") && strings.EqualFold(issue.State.Type, "started") {
+	if !canTransitionLinearState(issue, resolved, targetName, fallbackType, isVerifiedRelease) {
 		return nil
 	}
 	return resolved
