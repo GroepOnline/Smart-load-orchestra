@@ -55,8 +55,10 @@ type NodeClient struct {
 	timeout           time.Duration
 	version           string
 	client            doer
-	idem              func() (string, error)
-	idemNamespace     string
+	// dial defaults to httpclient.Dial; tests may wrap it to inspect dialCtx.
+	dial          func(ctx context.Context, wsURL, component, version string, subprotocols ...string) (*websocket.Conn, *http.Response, error)
+	idem          func() (string, error)
+	idemNamespace string
 }
 
 // NewNodeClient validates cfg and builds the client.
@@ -91,9 +93,7 @@ func NewNodeClient(cfg NodeClientConfig) (*NodeClient, error) {
 	if err != nil {
 		return nil, err
 	}
-	hc.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
-		return http.ErrUseLastResponse
-	}
+	hc.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
 	idemNamespace, err := randomIdemKey()
 	if err != nil {
 		return nil, fmt.Errorf("runtime: idempotency namespace: %w", err)
@@ -107,6 +107,7 @@ func NewNodeClient(cfg NodeClientConfig) (*NodeClient, error) {
 		timeout:           cfg.RequestTimeout,
 		version:           cfg.Version,
 		client:            hc,
+		dial:              httpclient.Dial,
 		idem:              randomIdemKey,
 		idemNamespace:     idemNamespace,
 	}, nil
@@ -402,7 +403,7 @@ func (c *NodeClient) OpenOfferChannel(ctx context.Context) (*websocket.Conn, err
 			return nil, err
 		}
 		dialCtx, cancelDial := endpointAttemptContext(callCtx, c.timeout, len(c.endpoints)-i)
-		conn, res, err := httpclient.Dial(dialCtx, wsURL, "runner", c.version, "ticket."+ticket.Ticket)
+		conn, res, err := c.dial(dialCtx, wsURL, "runner", c.version, "ticket."+ticket.Ticket)
 		cancelDial()
 		if res != nil && res.Body != nil {
 			_ = res.Body.Close()
