@@ -1,6 +1,6 @@
 <script lang="ts">
   import { describeApiError } from "../lib/api";
-  import { capitalize, formatRelativeTime, statusTone } from "../lib/format";
+  import { capitalize, formatBytes, formatDurationMs, formatRelativeTime, statusTone } from "../lib/format";
   import type { OrchestraStore } from "../lib/store.svelte";
   import type { JobDiagnostics, JobDiagnosticsCacheTelemetry, JobRecord } from "../lib/types";
   import BottomSheet from "./BottomSheet.svelte";
@@ -67,13 +67,6 @@
     const rHits = ct.remote_hits ?? 0;
     const rTotal = rHits + (ct.remote_misses ?? 0);
     return `${pct}% hit (${hits}/${total} local · ${rHits}/${rTotal} remote)`;
-  }
-
-  function formatBytes(n?: number): string {
-    if (!n || n <= 0) return "0 B";
-    if (n < 1024) return `${n} B`;
-    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KiB`;
-    return `${(n / (1024 * 1024)).toFixed(1)} MiB`;
   }
 
   function shortImage(image: string): string {
@@ -162,7 +155,7 @@
           <h3 class="section-title">Sidecars</h3>
           {#if diagnostics.service_refs?.length}
             <div class="chip-row">
-              {#each diagnostics.service_refs as ref}
+              {#each diagnostics.service_refs as ref (ref)}
                 <span class="chip mono">{ref}</span>
               {/each}
             </div>
@@ -175,7 +168,12 @@
                   <span class="item-meta mono">ports {svc.ports.join(", ")}</span>
                 {/if}
               </div>
-              <p class="item-sub mono truncate">{shortImage(svc.image)}</p>
+              <p class="item-sub mono truncate" title={svc.image}>{shortImage(svc.image)}</p>
+              {#if svc.resources}
+                <p class="item-sub mono tabular-nums">
+                  {svc.resources.cpu_millis ?? 0}m CPU · {formatBytes(svc.resources.memory_bytes)}
+                </p>
+              {/if}
             </div>
           {/each}
         </section>
@@ -197,7 +195,7 @@
           {#each outputEntries as entry}
             <div class="kv">
               <span class="k mono">{entry.scope}:{entry.key}</span>
-              <span class="v mono truncate">{entry.value}</span>
+              <span class="v mono truncate" title={entry.value}>{entry.value}</span>
             </div>
           {/each}
         </section>
@@ -215,13 +213,21 @@
                 <span class="badge badge-{statusTone(att.state)}">{capitalize(att.state)}</span>
               </div>
               <p class="item-sub mono">
-                {att.system_id}{att.measured_duration_ms != null ? ` · ${att.measured_duration_ms}ms` : ""}
+                {att.system_id || "unassigned"}{att.outcome_class ? ` · ${att.outcome_class}` : ""}{att.measured_duration_ms != null ? ` · ${formatDurationMs(att.measured_duration_ms)}` : ""}
               </p>
               <p class="item-sub">{formatCacheRatio(att.cache_telemetry)}</p>
-              {#if att.cache_telemetry && ((att.cache_telemetry.remote_download_bytes ?? 0) > 0 || (att.cache_telemetry.remote_upload_bytes ?? 0) > 0)}
+              {#if att.cache_telemetry && ((att.cache_telemetry.remote_download_bytes ?? 0) > 0 || (att.cache_telemetry.remote_upload_bytes ?? 0) > 0 || (att.cache_telemetry.remote_latency_ms ?? 0) > 0)}
                 <p class="item-sub mono">
-                  ↓ {formatBytes(att.cache_telemetry.remote_download_bytes)} · ↑ {formatBytes(att.cache_telemetry.remote_upload_bytes)}
+                  ↓ {formatBytes(att.cache_telemetry.remote_download_bytes)} · ↑ {formatBytes(att.cache_telemetry.remote_upload_bytes)}{att.cache_telemetry.remote_latency_ms ? ` · ${att.cache_telemetry.remote_latency_ms}ms` : ""}
                 </p>
+              {/if}
+              {#if att.outputs && Object.keys(att.outputs).length > 0}
+                {#each Object.entries(att.outputs) as [ok, ov] (ok)}
+                  <div class="kv">
+                    <span class="k mono">out:{ok}</span>
+                    <span class="v mono truncate" title={ov}>{ov}</span>
+                  </div>
+                {/each}
               {/if}
             </div>
           {/each}
@@ -295,6 +301,7 @@
   .kv {
     display: flex;
     justify-content: space-between;
+    align-items: center;
     gap: 12px;
     font-size: 13px;
   }

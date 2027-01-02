@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "bb9d2bcddcd0e104b4f72ca85598a88175ccacb8",
-  "base_tree_sha": "b4b1765e8036862b162da367838a1ebb3c357298",
-  "diff_digest_sha256": "cd96e1e7f8ef80a4519f100962edb12029c850532380088aad4cb650a26158c7",
+  "base_sha": "fbb224656a1f0c3a7ce57bcbc2533f8d60e21cd0",
+  "base_tree_sha": "1c6eac07f4cf30c3728f617694ee9f64fd900f47",
+  "diff_digest_sha256": "94e6545d3a4f2922d97b206ab18d754eb02794d5f2677a7f5fc05d9867b835cf",
   "checks": [
     "verify-gate"
   ],
@@ -18,14 +18,24 @@
       "sha256": "e8275a1b2310b47c54ca30238350fb1f1995e4dab10c30c665b64aebff04d6e2"
     },
     {
+      "path": "internal/cliapp/execcmd/job_inspect.go",
+      "status": "A",
+      "sha256": "4b34418135b30394ca50232890a677d653d6a06113db99c415a0720767c6c81c"
+    },
+    {
+      "path": "internal/cliapp/execcmd/job_inspect_test.go",
+      "status": "A",
+      "sha256": "fb46854cfdbba7d8b97a872bc6905911959694b9f0aaed710cfc90b6c7d5f53a"
+    },
+    {
       "path": "internal/cliapp/job_attempts.go",
       "status": "M",
-      "sha256": "e6e9961b02f6f780d2b59e41217c7dc22af8c8322d6d71c0aaac012645ffd767"
+      "sha256": "149dda9326d2b81c0d21d691b950da7eebb8597a5790bcd3e5d32d68c3ec209e"
     },
     {
       "path": "internal/cliapp/job_inspect.go",
       "status": "A",
-      "sha256": "df8084059233fdd6fd71e1a9aebc3197c9d39e42d65de320bae83152dee56f01"
+      "sha256": "3af8955c46668bb17b8f86b6dd49c0bd9b9029c64c77fdf10f98202692880678"
     },
     {
       "path": "internal/cliapp/job_inspect_test.go",
@@ -43,29 +53,39 @@
       "sha256": "e1f638e968fee80c4e7a71d51f72801e942eb33d8891bd6124ec76c2c25ff4d3"
     },
     {
-      "path": "internal/mobileui/dist/assets/index-B_h_PQiu.css",
+      "path": "internal/mobileui/dist/assets/index-DMg0EwX6.js",
       "status": "D",
       "sha256": ""
     },
     {
-      "path": "internal/mobileui/dist/assets/index-Bal0IsUV.css",
+      "path": "internal/mobileui/dist/assets/index-D_Yrp6Nn.css",
       "status": "A",
-      "sha256": "9dad7e081f36eb798e7f7caa371b4e85190fa88ac9362c0c6e145a0cc43185d7"
+      "sha256": "ceca176d01eeecd809a42942d9ccd79ebf04121f0ca575aa627c3e5972a90358"
     },
     {
-      "path": "internal/mobileui/dist/assets/index-Bebip9Gk.js",
+      "path": "internal/mobileui/dist/assets/index-O8xLNaVQ.js",
       "status": "A",
-      "sha256": "563b5ebb6dc81000d697501eee6e456c838d7c38a87ee607897216aa0cf1b488"
+      "sha256": "536809c1fad57b8eadb56aa42f6e2935fe8e4e55c4c9a76d590734fdf4fc069f"
     },
     {
-      "path": "internal/mobileui/dist/assets/index-Q2DsOrEM.js",
+      "path": "internal/mobileui/dist/assets/index-Y3QYVUOb.css",
       "status": "D",
       "sha256": ""
     },
     {
       "path": "internal/mobileui/dist/index.html",
       "status": "M",
-      "sha256": "b8487c76e0517fd585f6bbf00f47cab1e860e0cd1d00d18c66b899a81575ec8c"
+      "sha256": "c4aacd0e37f753924361d267f25bd33729ef297d49f4ea394fb555f8f1dd9b10"
+    },
+    {
+      "path": "internal/nodeapi/outputs_test.go",
+      "status": "M",
+      "sha256": "484fefd686131fc2474197175754da3dd1d17e10b14cca955b675d34e97dbc39"
+    },
+    {
+      "path": "internal/outputs/outputs_test.go",
+      "status": "M",
+      "sha256": "a55c844d7d061aeb2e49e1490a7173caecc81f6617b502ebab508579df2a97b2"
     },
     {
       "path": "internal/telemetryapi/diagnostics/bounds.go",
@@ -120,32 +140,37 @@
     {
       "path": "tools/check-file-budgets/baseline.json",
       "status": "M",
-      "sha256": "f9e440b0cee2a8d30db393235b869a24614078995f88d31f16ec1ae9e5843c20"
+      "sha256": "812192abda8ce2864cb39777d0ab240ae354645655985236f2eb2dd485e7fd8a"
     },
     {
       "path": "web/mobile/src/components/JobSheet.svelte",
       "status": "M",
-      "sha256": "f6468e2c655e437ae3b6e88ab0150aae1d1cd0ccca774fe20038c48bbbbb405b"
+      "sha256": "7bf898f58398ae3fd8cbe8a8143c142b6aa5f3a0e6fc1d79de84a430ca9401b7"
     },
     {
       "path": "web/mobile/src/lib/api.ts",
       "status": "M",
-      "sha256": "ac7906200817bea666bd27430e28fe50a29d9263ba9beb0eb84cae049268157d"
+      "sha256": "70ec2f8232ba9948dd5714b4ae4c411b8601bb1f45057012d64bcc3c752e30ae"
     },
     {
       "path": "web/mobile/src/lib/store.svelte.ts",
       "status": "M",
-      "sha256": "2b3abcf119e0aebd56dac5eaa7066f0a9e578fcc1e70c429236e29ac3511eba9"
+      "sha256": "dd1ca3cb6f78236578b6c24d19881fd218c19ce6501d12ca6e87453d0ea9a5a1"
     },
     {
       "path": "web/mobile/src/lib/types.ts",
       "status": "M",
-      "sha256": "21c3ee4bea2c5047098f6dd97e0a44879c99e320ff88daae88123f59878737e7"
+      "sha256": "81e999a7c4c4e73dda6ac5d2423562f03ec44742588f77030b3ce004461c84fb"
     },
     {
       "path": "web/mobile/tests/job-diagnostics.test.mjs",
       "status": "A",
       "sha256": "0c07afd4eeec5512a5c0f63a9fc18d56440b3fe931ddc29cd7ddc5cd0d8335ed"
+    },
+    {
+      "path": "web/mobile/tests/job-inspector.test.mjs",
+      "status": "M",
+      "sha256": "cbd65758570375588b31d8aefe17b873f9e109d864d5c16a61d1e4495baf791e"
     }
   ],
   "proof_artifacts": [

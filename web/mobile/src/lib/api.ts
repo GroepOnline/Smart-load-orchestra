@@ -12,9 +12,12 @@ import {
   OrchestraClientError,
   type OrchestraCollectionResponse,
 } from "@groeponline/orchestra-sdk";
+import { AUTH_CONFIG_PATH, DEFAULT_AUTH_CONFIG, fetchMobileAuthConfig, parseIssuerHost } from "./auth-config";
 import { formatEtag } from "./format";
 import type {
   ApprovalRecord,
+  AttemptLogsPage,
+  AttemptRecord,
   ExclusiveLeaseRecord,
   JobDiagnostics,
   JobRecord,
@@ -24,15 +27,10 @@ import type {
   TelemetryOverview,
 } from "./types";
 
+export { AUTH_CONFIG_PATH, fetchMobileAuthConfig };
+
 const TOKEN_STORAGE_KEY = "orchestra_mobile_bearer_token";
 const MOBILE_USER_AGENT = "chefgroep-exec-mobile-pwa/0.1.0";
-export const AUTH_CONFIG_PATH = "/app/auth-config.json";
-
-const DEFAULT_AUTH_CONFIG: MobileAuthConfig = {
-  oauth_enabled: false,
-  scopes: [],
-  redirect_path: DEFAULT_BROWSER_CALLBACK_PATH,
-};
 
 export type MobileTelemetrySdkClient = Pick<
   OrchestraClient,
@@ -101,48 +99,6 @@ export function describeApiError(err: unknown): string {
   return err instanceof Error ? err.message : "Network request failed";
 }
 
-function parseIssuerHost(issuer: string): string {
-  if (!issuer) return "";
-  try {
-    return new URL(issuer).host;
-  } catch {
-    return issuer;
-  }
-}
-
-export async function fetchMobileAuthConfig(
-  origin = globalThis.location?.origin ?? "http://127.0.0.1:8080",
-  fetchImpl: typeof globalThis.fetch = globalThis.fetch,
-): Promise<MobileAuthConfig> {
-  if (typeof fetchImpl !== "function") {
-    return { ...DEFAULT_AUTH_CONFIG };
-  }
-  try {
-    const res = await fetchImpl(`${origin}${AUTH_CONFIG_PATH}`, {
-      method: "GET",
-      cache: "no-store",
-      headers: { Accept: "application/json" },
-    });
-    if (!res.ok) {
-      return { ...DEFAULT_AUTH_CONFIG };
-    }
-    const raw = (await res.json()) as Partial<MobileAuthConfig>;
-    return {
-      oauth_enabled: Boolean(raw.oauth_enabled && raw.issuer && raw.client_id),
-      issuer: typeof raw.issuer === "string" ? raw.issuer.trim() : undefined,
-      client_id: typeof raw.client_id === "string" ? raw.client_id.trim() : undefined,
-      resource: typeof raw.resource === "string" ? raw.resource.trim() : undefined,
-      scopes: Array.isArray(raw.scopes) ? raw.scopes.filter((s): s is string => typeof s === "string") : [],
-      redirect_path:
-        typeof raw.redirect_path === "string" && raw.redirect_path.startsWith("/")
-          ? raw.redirect_path
-          : DEFAULT_BROWSER_CALLBACK_PATH,
-    };
-  } catch {
-    return { ...DEFAULT_AUTH_CONFIG };
-  }
-}
-
 export interface MobileApiClient {
   getOrigin(): string;
   getTelemetryClient(): MobileTelemetrySdkClient;
@@ -169,6 +125,8 @@ export interface MobileApiClient {
   cancelJob(id: string): Promise<JobRecord>;
   retryJob(id: string): Promise<JobRecord>;
   getJobDiagnostics(id: string, logTailLines?: number): Promise<JobDiagnostics>;
+  listJobAttempts(jobId: string, cursor?: string): Promise<{ items: AttemptRecord[]; next_cursor?: string }>;
+  getAttemptLogs(attId: string, cursor?: string): Promise<AttemptLogsPage>;
   approveApproval(id: string, revision: number): Promise<ApprovalRecord>;
   rejectApproval(id: string, revision: number): Promise<ApprovalRecord>;
   renewExclusiveLease(id: string, revision: number, ttlMs: number): Promise<ExclusiveLeaseRecord>;
@@ -404,6 +362,27 @@ export function createMobileApiClient(
       const query = logTailLines !== undefined ? { log_tail_lines: logTailLines } : undefined;
       const res = await sdk.getJobDiagnostics<JobDiagnostics>({ job_id: id }, query ? { query } : undefined);
       return res.data;
+    },
+
+    async listJobAttempts(jobId: string, cursor?: string) {
+      const sdk = buildSdk();
+      const res = await sdk.listJobAttempts<OrchestraCollectionResponse<AttemptRecord>>(
+        { job_id: jobId },
+        cursor ? { query: { cursor } } : undefined,
+      );
+      return {
+        items: (res.data.items ?? []) as AttemptRecord[],
+        next_cursor: typeof res.data.next_cursor === "string" ? res.data.next_cursor : undefined,
+      };
+    },
+
+    async getAttemptLogs(attId: string, cursor?: string) {
+      const sdk = buildSdk();
+      const res = await sdk.getAttemptLogs<AttemptLogsPage>({ attId }, cursor ? { query: { cursor } } : undefined);
+      return {
+        items: Array.isArray(res.data.items) ? res.data.items : [],
+        next_cursor: typeof res.data.next_cursor === "string" ? res.data.next_cursor : undefined,
+      };
     },
 
     async approveApproval(id: string, revision: number) {

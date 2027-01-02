@@ -1,7 +1,9 @@
 package runtime
 
 import (
+	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -149,17 +151,29 @@ func TestCollectAttemptOutputsRejectsSymlinkAndEscape(t *testing.T) {
 	}
 }
 
-func TestInjectResolvedOutputEnvAndNeedsExpressions(t *testing.T) {
+func TestInjectResolvedOutputEnvAndShellMetacharacterSafety(t *testing.T) {
+	payload := "$(id); `uname`; 'single' \"double\"\nsecond-line"
 	resolved := &domain.ResolvedJobOutputs{
-		Env:   map[string]string{"PREVIEW_URL": "https://pr19.example"},
-		Needs: map[string]string{"deploy.preview_url": "https://pr19.example"},
+		Env:   map[string]string{"PREVIEW_URL": payload},
+		Needs: map[string]string{"deploy.preview_url": payload},
 	}
-	env, err := runtimeoutputs.InjectEnv([]string{"PATH=/usr/bin"}, resolved, forbiddenEnvOverride, setEnvVar)
+	env, err := runtimeoutputs.InjectEnv([]string{"PATH=" + os.Getenv("PATH")}, resolved, forbiddenEnvOverride, setEnvVar)
 	if err != nil {
 		t.Fatalf("InjectEnv: %v", err)
 	}
-	if m := envMapFromSlice(env); m["PREVIEW_URL"] != "https://pr19.example" {
-		t.Fatalf("PREVIEW_URL=%q", m["PREVIEW_URL"])
+	if m := envMapFromSlice(env); m["PREVIEW_URL"] != payload {
+		t.Fatalf("PREVIEW_URL=%q, want %q", m["PREVIEW_URL"], payload)
+	}
+
+	// Execute via sh -c reading "$PREVIEW_URL": metacharacters must pass verbatim without executing.
+	cmd := exec.Command("sh", "-c", `printf '%s' "$PREVIEW_URL"`)
+	cmd.Env = env
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("sh -c failed: %v (%s)", err, string(out))
+	}
+	if string(out) != payload {
+		t.Fatalf("sh -c output=%q, want verbatim payload %q", string(out), payload)
 	}
 
 	// Reserved env override fails closed.
@@ -169,10 +183,54 @@ func TestInjectResolvedOutputEnvAndNeedsExpressions(t *testing.T) {
 		t.Fatal("expected reserved env override to fail")
 	}
 
-	cmd := "curl -fsS ${{ needs.deploy.outputs.preview_url }}/health && echo ${{ needs.other.outputs.unknown }}"
-	got := runtimeoutputs.ResolveNeedsExpr(cmd, resolved)
-	want := "curl -fsS https://pr19.example/health && echo ${{ needs.other.outputs.unknown }}"
-	if got != want {
-		t.Fatalf("resolveNeedsOutputExpressions=%q, want %q", got, want)
+	// Inline needs expression in command fails closed with env: guidance.
+	badCmd := "curl -fsS ${{ needs.deploy.outputs.preview_url }}/health"
+	if err := runtimeoutputs.RejectNeedsExpr(badCmd); err == nil || !strings.Contains(err.Error(), "env:") {
+		t.Fatalf("RejectNeedsExpr(%q) = %v, want env: migration error", badCmd, err)
+	}
+}
+
+func TestJobImpactPrepareRejectsInlineNeedsAndInjectsEnvSafely(t *testing.T) {
+	remoteBase, sha, tree := createExactGitRemote(t)
+	payload := "$(id); `uname`; 'quoted' \"double\"\nline2"
+
+	// Inline needs expression in job command fails closed during prepare.
+	badJob := AttemptJob{
+		JobID: "job_bad_needs",
+		Impact: validPrepareImpact(
+			sha, tree, `curl -fsS "${{ needs.deploy.outputs.preview_url }}/health"`,
+		),
+		ResolvedOutputs: &domain.ResolvedJobOutputs{
+			Env:   map[string]string{"PREVIEW_URL": payload},
+			Needs: map[string]string{"deploy.preview_url": payload},
+		},
+	}
+	badPrepare, _ := newTestJobImpactPrepare(t, remoteBase, badJob)
+	if _, err := badPrepare(context.Background(), Attempt{ID: "att_bad", JobID: "job_bad_needs", IsolationClass: "process"}); err == nil {
+		t.Fatal("expected prepare to fail closed on inline needs expression")
+	} else if !strings.Contains(err.Error(), "env:") {
+		t.Fatalf("expected env: migration guidance in error, got %v", err)
+	}
+
+	// Literal command reading $PREVIEW_URL succeeds with payload passed exclusively via Env.
+	okJob := AttemptJob{
+		JobID:  "job_ok_env",
+		Impact: validPrepareImpact(sha, tree, `printf '%s' "$PREVIEW_URL"`),
+		ResolvedOutputs: &domain.ResolvedJobOutputs{
+			Env:   map[string]string{"PREVIEW_URL": payload},
+			Needs: map[string]string{"deploy.preview_url": payload},
+		},
+	}
+	okPrepare, _ := newTestJobImpactPrepare(t, remoteBase, okJob)
+	prepared, err := okPrepare(context.Background(), Attempt{ID: "att_ok", JobID: "job_ok_env", IsolationClass: "process"})
+	if err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	defer func() { _ = prepared.Cleanup() }()
+	if len(prepared.Argv) != 3 || prepared.Argv[0] != "sh" || prepared.Argv[1] != "-c" || prepared.Argv[2] != `printf '%s' "$PREVIEW_URL"` {
+		t.Fatalf("unexpected argv=%v", prepared.Argv)
+	}
+	if m := envMapFromSlice(prepared.Env); m["PREVIEW_URL"] != payload {
+		t.Fatalf("PREVIEW_URL=%q, want %q", m["PREVIEW_URL"], payload)
 	}
 }
