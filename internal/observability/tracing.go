@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clientctx"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"net/http"
 	"slices"
@@ -434,6 +435,9 @@ func Trace(exporter *Exporter) func(http.Handler) http.Handler {
 			reqID := ResolveRequestID(r.Header.Get("X-Request-Id"))
 			ctx := context.WithValue(r.Context(), spanContextKey{}, span)
 			ctx = WithRequestID(ctx, reqID)
+			if cc := clientctx.Parse(r.Header.Get(clientctx.HeaderName)); !cc.IsZero() {
+				ctx = clientctx.With(ctx, cc)
+			}
 			w.Header().Set("traceparent", spanCtx.Traceparent())
 			w.Header().Set("X-Request-Id", reqID)
 			recorder := &statusRecorder{ResponseWriter: w, status: http.StatusOK}

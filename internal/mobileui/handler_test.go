@@ -213,16 +213,16 @@ func TestDynamicCSPAndAuthConfig(t *testing.T) {
 	})
 
 	t.Run("loopback http allowed and unsafe issuers rejected", func(t *testing.T) {
-		loopbackCSP := BuildContentSecurityPolicy("http://127.0.0.1:9000/oidc")
+		loopbackCSP := BuildContentSecurityPolicyWithTelemetry("http://127.0.0.1:9000/oidc", TelemetryConfig{})
 		if !strings.Contains(loopbackCSP, "connect-src 'self' ws: wss: http://127.0.0.1:9000;") {
 			t.Errorf("loopback http issuer not allowed: %q", loopbackCSP)
 		}
-		localhostCSP := BuildContentSecurityPolicy("http://localhost:8081")
+		localhostCSP := BuildContentSecurityPolicyWithTelemetry("http://localhost:8081", TelemetryConfig{})
 		if !strings.Contains(localhostCSP, "form-action 'self' http://localhost:8081;") {
 			t.Errorf("localhost http issuer not allowed: %q", localhostCSP)
 		}
 
-		baseCSP := BuildContentSecurityPolicy("")
+		baseCSP := BuildContentSecurityPolicyWithTelemetry("", TelemetryConfig{})
 		for _, bad := range []string{
 			"http://auth.example.com",
 			"https://*.example.com",
@@ -231,8 +231,8 @@ func TestDynamicCSPAndAuthConfig(t *testing.T) {
 			"javascript:alert(1)",
 			"ftp://auth.example.com",
 		} {
-			if got := BuildContentSecurityPolicy(bad); got != baseCSP {
-				t.Errorf("BuildContentSecurityPolicy(%q) = %q, want base CSP", bad, got)
+			if got := BuildContentSecurityPolicyWithTelemetry(bad, TelemetryConfig{}); got != baseCSP {
+				t.Errorf("BuildContentSecurityPolicyWithTelemetry(%q) = %q, want base CSP", bad, got)
 			}
 		}
 	})
