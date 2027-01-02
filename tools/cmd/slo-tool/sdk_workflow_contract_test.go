@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -36,12 +37,34 @@ func TestVerifyWorkflowIntegratesTypeScriptSDK(t *testing.T) {
 	if !isSLORunner(tsJob["runs-on"], true) {
 		t.Errorf("verify-ts-sdk runs-on=%#v, want PR/self-hosted ARM64 routing", tsJob["runs-on"])
 	}
-	setupNode := findStepByUsesPrefix(t, jobSteps(t, tsJob), "actions/setup-node@")
-	withMap, _ := setupNode["with"].(map[string]any)
-	if withMap["cache"] != "npm" || withMap["cache-dependency-path"] != "packages/orchestra-sdk/package-lock.json" {
-		t.Errorf("verify-ts-sdk setup-node cache config=%#v, want cache=npm and cache-dependency-path=packages/orchestra-sdk/package-lock.json", withMap)
+	tsSteps := jobSteps(t, tsJob)
+	detectNode := findStep(t, tsSteps, "Detect preinstalled Node")
+	if detectIf, _ := detectNode["if"].(string); normalizeWorkflowExpr(detectIf) != "runner.environment == 'self-hosted'" {
+		t.Errorf("verify-ts-sdk detect-node if=%q, want runner.environment == 'self-hosted'", detectIf)
 	}
-	testStep := findStep(t, jobSteps(t, tsJob), "Build and test @groeponline/orchestra-sdk")
+	hostedNode := findStep(t, tsSteps, "Set up Node (hosted)")
+	hostedIf, _ := hostedNode["if"].(string)
+	if normalizeWorkflowExpr(hostedIf) != "runner.environment != 'self-hosted'" {
+		t.Errorf("verify-ts-sdk hosted setup-node if=%q, want runner.environment != 'self-hosted' alone so hosted npm cache runs even when Node 22 is in toolcache", hostedIf)
+	}
+	withMap, _ := hostedNode["with"].(map[string]any)
+	if withMap["cache"] != "npm" || withMap["cache-dependency-path"] != "packages/orchestra-sdk/package-lock.json" {
+		t.Errorf("verify-ts-sdk hosted setup-node cache config=%#v, want cache=npm and cache-dependency-path=packages/orchestra-sdk/package-lock.json", withMap)
+	}
+	selfHostedNode := findStep(t, tsSteps, "Set up Node (self-hosted)")
+	selfHostedIf, _ := selfHostedNode["if"].(string)
+	if !strings.Contains(selfHostedIf, "runner.environment == 'self-hosted'") {
+		t.Errorf("verify-ts-sdk self-hosted setup-node if=%q, must target self-hosted runners", selfHostedIf)
+	}
+	selfHostedWith, _ := selfHostedNode["with"].(map[string]any)
+	if selfHostedWith["package-manager-cache"] != false || selfHostedWith["cache"] != nil {
+		t.Errorf("verify-ts-sdk self-hosted setup-node with=%#v, want package-manager-cache=false and no remote cache", selfHostedWith)
+	}
+	npmCacheStep := findStep(t, tsSteps, "Scope npm cache to shared host cache")
+	if run, _ := npmCacheStep["run"].(string); !strings.Contains(run, "NPM_CONFIG_CACHE=") {
+		t.Errorf("verify-ts-sdk scope npm cache step must export NPM_CONFIG_CACHE, got %q", run)
+	}
+	testStep := findStep(t, tsSteps, "Build and test @groeponline/orchestra-sdk")
 	if run, _ := testStep["run"].(string); strings.TrimSpace(run) != "make verify-ts-sdk" {
 		t.Errorf("verify-ts-sdk run=%q, want make verify-ts-sdk", run)
 	}
@@ -91,13 +114,31 @@ func TestVerifyWorkflowIntegratesMobileUI(t *testing.T) {
 	if !isSLORunner(mobileJob["runs-on"], true) {
 		t.Errorf("verify-mobile-ui runs-on=%#v, want PR/self-hosted ARM64 routing", mobileJob["runs-on"])
 	}
-	setupNode := findStepByUsesPrefix(t, jobSteps(t, mobileJob), "actions/setup-node@")
-	withMap, _ := setupNode["with"].(map[string]any)
+	mobileSteps := jobSteps(t, mobileJob)
+	detectNode := findStep(t, mobileSteps, "Detect preinstalled Node")
+	if detectIf, _ := detectNode["if"].(string); normalizeWorkflowExpr(detectIf) != "runner.environment == 'self-hosted'" {
+		t.Errorf("verify-mobile-ui detect-node if=%q, want runner.environment == 'self-hosted'", detectIf)
+	}
+	hostedNode := findStep(t, mobileSteps, "Set up Node (hosted)")
+	hostedIf, _ := hostedNode["if"].(string)
+	if normalizeWorkflowExpr(hostedIf) != "runner.environment != 'self-hosted'" {
+		t.Errorf("verify-mobile-ui hosted setup-node if=%q, want runner.environment != 'self-hosted' alone so hosted npm cache runs even when Node 22 is in toolcache", hostedIf)
+	}
+	withMap, _ := hostedNode["with"].(map[string]any)
 	cacheDepPath, _ := withMap["cache-dependency-path"].(string)
 	if withMap["cache"] != "npm" || !strings.Contains(cacheDepPath, "web/mobile/package-lock.json") {
-		t.Errorf("verify-mobile-ui setup-node cache config=%#v, want cache=npm and cache-dependency-path including web/mobile/package-lock.json", withMap)
+		t.Errorf("verify-mobile-ui hosted setup-node cache config=%#v, want cache=npm and cache-dependency-path including web/mobile/package-lock.json", withMap)
 	}
-	testStep := findStep(t, jobSteps(t, mobileJob), "Build, typecheck, and test Orchestra mobile PWA")
+	selfHostedNode := findStep(t, mobileSteps, "Set up Node (self-hosted)")
+	selfHostedWith, _ := selfHostedNode["with"].(map[string]any)
+	if selfHostedWith["package-manager-cache"] != false || selfHostedWith["cache"] != nil {
+		t.Errorf("verify-mobile-ui self-hosted setup-node with=%#v, want package-manager-cache=false and no remote cache", selfHostedWith)
+	}
+	npmCacheStep := findStep(t, mobileSteps, "Scope npm cache to shared host cache")
+	if run, _ := npmCacheStep["run"].(string); !strings.Contains(run, "NPM_CONFIG_CACHE=") {
+		t.Errorf("verify-mobile-ui scope npm cache step must export NPM_CONFIG_CACHE, got %q", run)
+	}
+	testStep := findStep(t, mobileSteps, "Build, typecheck, and test Orchestra mobile PWA")
 	if run, _ := testStep["run"].(string); strings.TrimSpace(run) != "make verify-mobile-ui" {
 		t.Errorf("verify-mobile-ui run=%q, want make verify-mobile-ui", run)
 	}
@@ -178,12 +219,14 @@ func TestReleaseSDKsWorkflowSupportsTagsCachingAndNpmCI(t *testing.T) {
 		}
 		setupNode := findStepByUsesPrefix(t, steps, "actions/setup-node@")
 		nodeWith, _ := setupNode["with"].(map[string]any)
-		if jobID == "release-gate" {
-			if nodeWith["package-manager-cache"] != false {
-				t.Errorf("release-sdks.yml %s setup-node with=%#v, want package-manager-cache=false", jobID, nodeWith)
+		if nodeWith["package-manager-cache"] != false || nodeWith["cache"] != nil {
+			t.Errorf("release-sdks.yml %s setup-node with=%#v, want package-manager-cache=false and no remote cache on self-hosted runners", jobID, nodeWith)
+		}
+		if jobID != "release-gate" {
+			npmCacheStep := findStep(t, steps, "Scope npm cache to shared host cache")
+			if run, _ := npmCacheStep["run"].(string); !strings.Contains(run, "NPM_CONFIG_CACHE=") {
+				t.Errorf("release-sdks.yml %s scope npm cache step must export NPM_CONFIG_CACHE, got %q", jobID, run)
 			}
-		} else if nodeWith["cache"] != "npm" || nodeWith["cache-dependency-path"] != "packages/orchestra-sdk/package-lock.json" {
-			t.Errorf("release-sdks.yml %s setup-node with=%#v, want npm cache", jobID, nodeWith)
 		}
 		for _, step := range steps {
 			if run, ok := step["run"].(string); ok && strings.Contains(run, "npm install") {
@@ -255,6 +298,72 @@ func TestReleaseSDKsWorkflowSupportsTagsCachingAndNpmCI(t *testing.T) {
 	} {
 		if !strings.Contains(pubRun, want) {
 			t.Errorf("release-sdks.yml publish-npm-sdk must contain %q", want)
+		}
+	}
+}
+
+func TestReleaseSDKsPreinstalledAuthPreservesUserNpmrc(t *testing.T) {
+	t.Parallel()
+	jobs := workflowJobs(t, loadWorkflowMap(t, ".github/workflows/release-sdks.yml"))
+	authStep := findStep(t, jobSteps(t, jobs["publish-npm-sdk"]), "Configure GitHub Packages auth when using preinstalled Node")
+	authRun, _ := authStep["run"].(string)
+	if strings.Contains(authRun, ".npmrc\"") && strings.Contains(authRun, "HOME") {
+		t.Fatalf("publish-npm-sdk auth step must not overwrite $HOME/.npmrc, got:\n%s", authRun)
+	}
+	if !strings.Contains(authRun, "NPM_CONFIG_USERCONFIG=") {
+		t.Fatalf("publish-npm-sdk auth step must export NPM_CONFIG_USERCONFIG via GITHUB_ENV, got:\n%s", authRun)
+	}
+
+	tmpHome := t.TempDir()
+	tmpRunner := t.TempDir()
+	githubEnv := filepath.Join(t.TempDir(), "github_env")
+	if err := os.WriteFile(githubEnv, nil, 0o600); err != nil {
+		t.Fatalf("create github_env: %v", err)
+	}
+	existingNpmrc := filepath.Join(tmpHome, ".npmrc")
+	wantExisting := "registry=https://registry.npmjs.org/\n//registry.npmjs.org/:_authToken=keep-me\n"
+	if err := os.WriteFile(existingNpmrc, []byte(wantExisting), 0o600); err != nil {
+		t.Fatalf("write existing .npmrc: %v", err)
+	}
+
+	cmd := exec.Command("bash", "-c", authRun)
+	cmd.Env = []string{
+		"PATH=" + os.Getenv("PATH"),
+		"HOME=" + tmpHome,
+		"RUNNER_TEMP=" + tmpRunner,
+		"GITHUB_ENV=" + githubEnv,
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("run publish auth step: %v\n%s", err, out)
+	}
+
+	gotExisting, err := os.ReadFile(existingNpmrc)
+	if err != nil {
+		t.Fatalf("read existing .npmrc: %v", err)
+	}
+	if string(gotExisting) != wantExisting {
+		t.Fatalf("existing $HOME/.npmrc was modified: got %q, want %q", string(gotExisting), wantExisting)
+	}
+
+	envBytes, err := os.ReadFile(githubEnv)
+	if err != nil {
+		t.Fatalf("read GITHUB_ENV: %v", err)
+	}
+	wantNpmrcPath := filepath.Join(tmpRunner, "orchestra-publish.npmrc")
+	wantEnvLine := "NPM_CONFIG_USERCONFIG=" + wantNpmrcPath
+	if !strings.Contains(string(envBytes), wantEnvLine) {
+		t.Fatalf("GITHUB_ENV=%q, want line %q", string(envBytes), wantEnvLine)
+	}
+	scopedBytes, err := os.ReadFile(wantNpmrcPath)
+	if err != nil {
+		t.Fatalf("read scoped npmrc %s: %v", wantNpmrcPath, err)
+	}
+	for _, want := range []string{
+		"@groeponline:registry=https://npm.pkg.github.com",
+		"//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}",
+	} {
+		if !strings.Contains(string(scopedBytes), want) {
+			t.Errorf("scoped npmrc missing %q; got:\n%s", want, string(scopedBytes))
 		}
 	}
 }
