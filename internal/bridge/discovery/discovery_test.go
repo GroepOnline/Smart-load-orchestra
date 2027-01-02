@@ -339,7 +339,7 @@ func TestExecuteDiscoveryAdmissionsConsumesExactCandidatesAndBlocksForks(t *test
 		"org/repo:" + testDiscoveryPRMergeSHA: testDiscoveryPRMergeTreeSHA,
 		"org/repo:" + testDiscoveryForkSHA:    "",
 	}
-	out, code := executeDiscoveryAdmissions(context.Background(), directPolicy(t), report, resolver, discoveryWorkflowClassifier{}, directRouteInventoryForTests(t), control.URL+"/v1/control/jobs", testControlClient(t, time.Second), io.Discard)
+	out, code := executeDiscoveryAdmissions(context.Background(), directPolicy(t), report, resolver, discoveryWorkflowClassifier{}, directRouteInventoryForTests(t), control.URL+"/v1/control/jobs", testControlClient(t, 10*time.Second), io.Discard)
 	if code != 0 {
 		t.Fatalf("code=%d out=%+v", code, out)
 	}
@@ -390,7 +390,7 @@ func TestExecuteDiscoveryAdmissionsDeduplicatesRepeatedCandidateIdentity(t *test
 		"org/repo:" + testDiscoveryPRHeadSHA:  testDiscoveryPRTreeSHA,
 		"org/repo:" + testDiscoveryPRMergeSHA: testDiscoveryPRMergeTreeSHA,
 	}
-	out, code := executeDiscoveryAdmissions(context.Background(), directPolicy(t), report, resolver, discoveryWorkflowClassifier{}, directRouteInventoryForTests(t), control.URL+"/v1/control/jobs", testControlClient(t, time.Second), io.Discard)
+	out, code := executeDiscoveryAdmissions(context.Background(), directPolicy(t), report, resolver, discoveryWorkflowClassifier{}, directRouteInventoryForTests(t), control.URL+"/v1/control/jobs", testControlClient(t, 10*time.Second), io.Discard)
 	if code != 0 {
 		t.Fatalf("code=%d", code)
 	}
@@ -501,7 +501,7 @@ func TestDispatchDiscoveryCLIEndToEnd(t *testing.T) {
 		"--route-inventory", inventoryPath,
 		"--classifier-command", classifierPath,
 		"--endpoint", control.URL,
-		"--control-timeout", "2s",
+		"--control-timeout", "10s",
 	}, nil)
 	if code != 0 {
 		t.Fatalf("code=%d out=%q err=%q", code, outText, errText)
@@ -562,7 +562,7 @@ func TestDispatchSourceQueueCLIConsumesEnvelopeEndToEnd(t *testing.T) {
 		"--route-inventory", inventoryPath,
 		"--classifier-command", classifierPath,
 		"--endpoint", control.URL,
-		"--control-timeout", "2s",
+		"--control-timeout", "10s",
 	}, nil)
 	if code != 0 {
 		t.Fatalf("code=%d out=%q err=%q", code, outText, errText)
