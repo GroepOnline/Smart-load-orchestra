@@ -254,7 +254,7 @@ func TestRetentionWorkerDLQRetryOnErrorAndShutdownCancellation(t *testing.T) {
 			metrics:   observability.NewRetentionMetrics(),
 			dlqCursor: "sub_start",
 		}
-		if _, hadErr := state.runWebhookDLQPass(context.Background()); !hadErr {
+		if _, hadErr := state.runWebhookDLQPass(context.Background(), state.fenceGuard); !hadErr {
 			t.Fatal("expected hadErr=true when destination reap fails")
 		}
 		if state.dlqCursor != "sub_page2" {
@@ -264,7 +264,7 @@ func TestRetentionWorkerDLQRetryOnErrorAndShutdownCancellation(t *testing.T) {
 			t.Fatalf("dlqRetryIDs = %v, want [sub_fail]", state.dlqRetryIDs)
 		}
 		// Second pass must retry sub_fail AND reap sub_ok from the next page.
-		evicted, hadErr := state.runWebhookDLQPass(context.Background())
+		evicted, hadErr := state.runWebhookDLQPass(context.Background(), state.fenceGuard)
 		if !hadErr || evicted != 2 {
 			t.Fatalf("second pass = (evicted=%d, hadErr=%v), want (2, true)", evicted, hadErr)
 		}
@@ -299,7 +299,7 @@ func TestRetentionWorkerDLQRetryOnErrorAndShutdownCancellation(t *testing.T) {
 			},
 			metrics: metrics,
 		}
-		evicted, hadErr := state.runWebhookDLQPass(ctx)
+		evicted, hadErr := state.runWebhookDLQPass(ctx, state.fenceGuard)
 		if hadErr {
 			t.Fatal("expected hadErr=false on graceful context cancellation")
 		}

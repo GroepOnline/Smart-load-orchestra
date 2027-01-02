@@ -191,7 +191,7 @@ func TestSweeperDLQRetryOverflowHoldsCursorUntilCapacityOpens(t *testing.T) {
 
 	// Pass 1: r1 and r2 fill BatchSize=2; scanned s1/s2 also fail and overflow nextRetry.
 	// Cursor must stay on "page1" so s1/s2 are not silently dropped.
-	if _, hadErr := state.runWebhookDLQPass(context.Background()); !hadErr {
+	if _, hadErr := state.runWebhookDLQPass(context.Background(), state.fenceGuard); !hadErr {
 		t.Fatal("expected hadErr=true on overflow pass")
 	}
 	if state.dlqCursor != "page1" {
@@ -203,7 +203,7 @@ func TestSweeperDLQRetryOverflowHoldsCursorUntilCapacityOpens(t *testing.T) {
 
 	// Pass 2: r1/r2 recover and only s1 fails -> s1 fits in nextRetry and cursor advances to "page2".
 	failAll = false
-	if _, hadErr := state.runWebhookDLQPass(context.Background()); !hadErr {
+	if _, hadErr := state.runWebhookDLQPass(context.Background(), state.fenceGuard); !hadErr {
 		t.Fatal("expected hadErr=true when sub_s1 fails")
 	}
 	if state.dlqCursor != "page2" {
@@ -235,7 +235,7 @@ func TestSweeperDLQCancellationPreservedRetryCappedAtBatchSize(t *testing.T) {
 		dlqRetryIDs: []string{"sub_r1", "sub_r2", "sub_r3"},
 	}
 
-	if _, hadErr := state.runWebhookDLQPass(ctx); hadErr {
+	if _, hadErr := state.runWebhookDLQPass(ctx, state.fenceGuard); hadErr {
 		t.Fatal("expected hadErr=false on graceful cancellation")
 	}
 	if len(state.dlqRetryIDs) != 2 || state.dlqRetryIDs[0] != "sub_r1" || state.dlqRetryIDs[1] != "sub_r2" {

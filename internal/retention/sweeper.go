@@ -122,7 +122,7 @@ func (s *Sweeper) RunPassWithGuard(ctx context.Context, guard func(context.Conte
 	start := clock.Now()
 	eventRes, eventErr := s.runEventsPass(ctx, guard)
 	tracesPruned, traceErr := s.runDecisionTracesPass(ctx, guard)
-	dlqEvicted, dlqErr := s.runWebhookDLQPassWithGuard(ctx, guard)
+	dlqEvicted, dlqErr := s.runWebhookDLQPass(ctx, guard)
 	hadErr := eventErr || traceErr || dlqErr
 
 	dur := time.Since(start)
@@ -176,11 +176,7 @@ func (s *Sweeper) runDecisionTracesPass(ctx context.Context, guard func(context.
 	return pruned, false
 }
 
-func (s *Sweeper) runWebhookDLQPass(ctx context.Context) (int64, bool) {
-	return s.runWebhookDLQPassWithGuard(ctx, s.fenceGuard)
-}
-
-func (s *Sweeper) runWebhookDLQPassWithGuard(ctx context.Context, guard func(context.Context) error) (int64, bool) {
+func (s *Sweeper) runWebhookDLQPass(ctx context.Context, guard func(context.Context) error) (int64, bool) {
 	if ctx.Err() != nil || s.slots == nil || !s.writePin.Required() || !s.checkFence(ctx, guard) {
 		return 0, false
 	}
