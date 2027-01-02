@@ -181,10 +181,10 @@ func executeDiscoveryCommand(ctx context.Context, commandPath string) (*sourceDi
 	if stdout.Overflow {
 		return nil, errors.New("discovery command stdout exceeded the bounded report size")
 	}
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return nil, fmt.Errorf("discovery command exceeded its bounded timeout: %w", ctx.Err())
-	}
 	if runErr != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, fmt.Errorf("discovery command exceeded its bounded timeout: %w", ctx.Err())
+		}
 		return nil, fmt.Errorf("discovery command failed: %w", runErr)
 	}
 	report, err := parseSourceDiscoveryReport(stdout.Buf.Bytes())
