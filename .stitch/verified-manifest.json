@@ -5,37 +5,52 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "58b26dd4570baac3bbb5b2261e679d8cb73d9143",
-  "base_tree_sha": "e59363bd88efb8d8536bbc9a324cafb385978591",
-  "diff_digest_sha256": "e3202b8636518079ea4fc550e5498876b49319e659a85f08d54c45fe727c80ab",
+  "base_sha": "bed7df587d0f5ee2735b54a6fd15b16036f038a9",
+  "base_tree_sha": "202107fe3e3389cd7fc7dac1e53bb01b4c400527",
+  "diff_digest_sha256": "c077da2aa4ed4161f76b7def548999abb344e30445df4cf5332505a6d1a166a8",
   "checks": [
     "verify-gate"
   ],
   "changed_files": [
     {
-      "path": ".github/workflows/release-sdks.yml",
+      "path": "internal/relay/batch.go",
       "status": "M",
-      "sha256": "384791ce2a19ea2c16b529e348fcfa575998e8aed7365b15da321d22133fab7f"
+      "sha256": "e87e8ec603388e57714a9f611a4b9554d1971ebdfaed076b8946ce0a343dc348"
     },
     {
-      "path": ".github/workflows/verify.yml",
+      "path": "internal/relay/destination_cache.go",
       "status": "M",
-      "sha256": "a359303eee090aaabc9ddb238b32ea6ee555e04fd471889e375b86faceb85440"
+      "sha256": "77bae9b31c5adea24867058c5d680257d818d9a068c0855006cd642f3314b32e"
     },
     {
-      "path": "configs/sentinel-workflow-trust.json",
-      "status": "M",
-      "sha256": "d56687b817bc97684ba96ebd4a265b1f7460a18679b9986446dd2fdb026963f6"
+      "path": "internal/relay/destination_index.go",
+      "status": "A",
+      "sha256": "578bd38d1a913bb3d37cccebf636ed68a5812c09a230f7fdc031ea788bf1af5f"
     },
     {
-      "path": "tools/cmd/slo-tool/sdk_workflow_contract_test.go",
+      "path": "internal/relay/fanout.go",
       "status": "M",
-      "sha256": "1d1afe426a1777a83711e8653a83899c73b4ac9eb39c1cdf5b04e4e4c7e0c432"
+      "sha256": "05120b210f4ea1093dcc8e4d88943500914a8018a7a5b48ac4d40c80801711fe"
     },
     {
-      "path": "tools/cmd/slo-tool/workflow_guardrails_contract_test.go",
+      "path": "internal/relay/hotpath_bench_test.go",
+      "status": "A",
+      "sha256": "3b2d51eddcfd67c2a38b66c99b306623764f81ebbd33118b33e8cc59264a6f3a"
+    },
+    {
+      "path": "internal/relay/hotpath_parity_test.go",
+      "status": "A",
+      "sha256": "4a426c277030a3c636b625b56922ac5eff7ac63c43473bd9212a5488fc831223"
+    },
+    {
+      "path": "internal/relay/metrics.go",
       "status": "M",
-      "sha256": "a1c6a0ffa573969a2e49fa7ece543185feee1812f9f662fe10559d9f8bfe77c3"
+      "sha256": "62f0ed8105208bf439ec1b1c9618d6f6e1c1512734163f95330e1d9d73e1dd64"
+    },
+    {
+      "path": "internal/relay/worker.go",
+      "status": "M",
+      "sha256": "ccb01dbaa3bf802acf1955d1b7605fb567488d6c4d482c07d87f7740c6485c9e"
     }
   ],
   "proof_artifacts": [
