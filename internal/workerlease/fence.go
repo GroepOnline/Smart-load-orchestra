@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
@@ -40,6 +41,48 @@ func (f Fence) Expired(now time.Time) bool {
 
 type fenceContextKey struct{}
 
+type liveFence struct {
+	current atomic.Pointer[Fence]
+}
+
+func newLiveFence(initial Fence) *liveFence {
+	cell := &liveFence{}
+	f := initial
+	cell.current.Store(&f)
+	return cell
+}
+
+func (l *liveFence) load() (Fence, bool) {
+	if l == nil {
+		return Fence{}, false
+	}
+	f := l.current.Load()
+	if f == nil {
+		return Fence{}, false
+	}
+	return *f, f.Valid()
+}
+
+func (l *liveFence) updateExpiry(token int64, expiresAt time.Time) {
+	if l == nil {
+		return
+	}
+	cur := l.current.Load()
+	if cur == nil || cur.Token != token {
+		return
+	}
+	updated := *cur
+	updated.ExpiresAt = expiresAt
+	l.current.Store(&updated)
+}
+
+func withLiveFence(ctx context.Context, cell *liveFence) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, fenceContextKey{}, cell)
+}
+
 // WithFence returns a derived context carrying the active worker lease Fence.
 func WithFence(ctx context.Context, fence Fence) context.Context {
 	if ctx == nil {
@@ -53,8 +96,14 @@ func FenceFromContext(ctx context.Context) (Fence, bool) {
 	if ctx == nil {
 		return Fence{}, false
 	}
-	f, ok := ctx.Value(fenceContextKey{}).(Fence)
-	return f, ok && f.Valid()
+	switch v := ctx.Value(fenceContextKey{}).(type) {
+	case *liveFence:
+		return v.load()
+	case Fence:
+		return v, v.Valid()
+	default:
+		return Fence{}, false
+	}
 }
 
 // FenceVerifier authoritatively validates that a lease key is still held by

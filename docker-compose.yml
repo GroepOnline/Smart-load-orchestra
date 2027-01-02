@@ -41,5 +41,30 @@ services:
       start_period: 5s
     restart: unless-stopped
 
+  chef-otlp-gateway:
+    image: ghcr.io/groeponline/chef-otlp-gateway:${CHEF_OTLP_GATEWAY_IMAGE_TAG:-dev}
+    pull_policy: build
+    build:
+      context: .
+      dockerfile: Dockerfile.chef-otlp-gateway
+    environment:
+      CHEF_OTLP_GATEWAY_LISTEN_ADDR: ":4318"
+      CHEF_OTLP_GATEWAY_BEARER_TOKEN: "${CHEF_OTLP_GATEWAY_BEARER_TOKEN:-dev-local-otlp-token}"
+      CHEF_OTLP_GATEWAY_WORKERS: "${CHEF_OTLP_GATEWAY_WORKERS:-4}"
+      CHEF_OTLP_GATEWAY_SPILLOVER_DIR: "/var/lib/chef-otlp-gateway/spillover"
+    ports:
+      - "127.0.0.1:4318:4318"
+    volumes:
+      - otlp-gateway-spillover:/var/lib/chef-otlp-gateway/spillover
+    stop_grace_period: 15s
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:4318/readyz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+
 volumes:
   valkey-data:
+  otlp-gateway-spillover:

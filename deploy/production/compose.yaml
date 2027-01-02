@@ -167,6 +167,29 @@ services:
       retries: 6
       start_period: 5s
 
+  chef-otlp-gateway:
+    <<: *hardening
+    image: ${CHEF_OTLP_GATEWAY_IMAGE:?set by slo-tool deploy}
+    env_file: [/opt/chefgroep/orchestra-production/secrets/otlp-gateway.env]
+    environment:
+      CHEF_OTLP_GATEWAY_LISTEN_ADDR: ":4318"
+      CHEF_OTLP_GATEWAY_WORKERS: "8"
+      CHEF_OTLP_GATEWAY_SPILLOVER_DIR: /var/lib/chef-otlp-gateway/spillover
+    volumes:
+      - otlp-gateway-spillover:/var/lib/chef-otlp-gateway/spillover
+    networks: [egress]
+    ports: ["127.0.0.1:${ORCHESTRA_OTLP_GATEWAY_PORT:-19110}:4318"]
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 256
+    stop_grace_period: 15s
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:4318/readyz"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 5s
+
 networks:
   store: { internal: true }
   egress: {}
@@ -178,3 +201,5 @@ volumes:
     name: orchestra-production-valkey-data
   runner-workspaces:
     name: orchestra-production-${ORCHESTRA_COLOR:-blue}-runner-workspaces
+  otlp-gateway-spillover:
+    name: orchestra-production-${ORCHESTRA_COLOR:-blue}-otlp-gateway-spillover

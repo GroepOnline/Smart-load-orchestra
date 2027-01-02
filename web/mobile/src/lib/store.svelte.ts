@@ -149,6 +149,11 @@ export function createOrchestraStore() {
           void refresh();
         }, 500);
       },
+      onOverviewResync: (nextOverview) => {
+        overview = nextOverview;
+        persistSnapshot();
+        void refresh();
+      },
     });
     streamCtrl.start();
   }

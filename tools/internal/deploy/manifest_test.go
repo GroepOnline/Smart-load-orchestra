@@ -22,10 +22,11 @@ func sampleManifest() ImageManifest {
 		Version:       "0.40.0-m4",
 		TargetSHA:     "1111111111111111111111111111111111111111",
 		Images: map[string]ImageRef{
-			ServiceServer: {Image: "ghcr.io/groeponline/chef-server", Digest: "sha256:" + strings.Repeat("a", 64), Built: true},
-			ServiceRelay:  {Image: "ghcr.io/groeponline/chef-relay", Digest: "sha256:" + strings.Repeat("b", 64), Built: true},
-			ServiceRunner: {Image: "ghcr.io/groeponline/chef-runner", Digest: "sha256:" + strings.Repeat("c", 64), Built: true},
-			ServiceBridge: {Image: "ghcr.io/groeponline/chef-bridge", Digest: "sha256:" + strings.Repeat("d", 64), Built: true},
+			ServiceServer:      {Image: "ghcr.io/groeponline/chef-server", Digest: "sha256:" + strings.Repeat("a", 64), Built: true},
+			ServiceRelay:       {Image: "ghcr.io/groeponline/chef-relay", Digest: "sha256:" + strings.Repeat("b", 64), Built: true},
+			ServiceRunner:      {Image: "ghcr.io/groeponline/chef-runner", Digest: "sha256:" + strings.Repeat("c", 64), Built: true},
+			ServiceBridge:      {Image: "ghcr.io/groeponline/chef-bridge", Digest: "sha256:" + strings.Repeat("d", 64), Built: true},
+			ServiceOTLPGateway: {Image: "ghcr.io/groeponline/chef-otlp-gateway", Digest: "sha256:" + strings.Repeat("e", 64), Built: true},
 		},
 	}
 }
@@ -101,7 +102,7 @@ func TestAssembleManifestRejectsIncompleteOrInvalidRecords(t *testing.T) {
 	}
 }
 
-func TestVerifyManifestAttestationsChecksAllFourDigests(t *testing.T) {
+func TestVerifyManifestAttestationsChecksAllFiveDigests(t *testing.T) {
 	t.Parallel()
 	m := sampleManifest()
 	var gotDigests []string

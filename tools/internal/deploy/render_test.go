@@ -63,6 +63,7 @@ func TestRenderBundleForStagingAndProduction(t *testing.T) {
 			"CHEF_RELAY_IMAGE=" + m.Images[ServiceRelay].PinnedRef(),
 			"CHEF_RUNNER_IMAGE=" + m.Images[ServiceRunner].PinnedRef(),
 			"CHEF_BRIDGE_IMAGE=" + m.Images[ServiceBridge].PinnedRef(),
+			"CHEF_OTLP_GATEWAY_IMAGE=" + m.Images[ServiceOTLPGateway].PinnedRef(),
 		}
 		if tc.redisAddr != "" {
 			wantLines = append(wantLines, "ORCHESTRA_REDIS_ADDR="+tc.redisAddr)

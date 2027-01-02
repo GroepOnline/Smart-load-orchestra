@@ -34,12 +34,10 @@ const DEFAULT_AUTH_CONFIG: MobileAuthConfig = {
   redirect_path: DEFAULT_BROWSER_CALLBACK_PATH,
 };
 
-export interface MobileApiAuthHeaders {
-  authorization: string;
-  dpopProof?: string;
-  token: string;
-  tokenType: "DPoP" | "Bearer";
-}
+export type MobileTelemetrySdkClient = Pick<
+  OrchestraClient,
+  "origin" | "requestResponse" | "issueTelemetryTicket" | "getOverview" | "listEvents"
+>;
 
 export interface MobileApiClientOptions {
   origin?: string;
@@ -147,7 +145,7 @@ export async function fetchMobileAuthConfig(
 
 export interface MobileApiClient {
   getOrigin(): string;
-  getFetchImpl(): typeof globalThis.fetch;
+  getTelemetryClient(): MobileTelemetrySdkClient;
   initAuthConfig(): Promise<MobileAuthConfig>;
   getAuthConfig(): MobileAuthConfig;
   getAuthState(): MobileAuthState;
@@ -158,8 +156,6 @@ export interface MobileApiClient {
   login(): Promise<AuthorizeRequest>;
   handleAuthCallback(callbackUrl?: string): Promise<BrowserOAuthSession>;
   signOut(): Promise<void>;
-  getAuthHeaders(method: string, fullUrl: string, nonce?: string): Promise<MobileApiAuthHeaders | null>;
-  invalidateAccessToken(rejectedToken?: string): void;
   fetchClusterSnapshot(): Promise<{
     overview: TelemetryOverview;
     systems: SystemRecord[];
@@ -177,7 +173,6 @@ export interface MobileApiClient {
   rejectApproval(id: string, revision: number): Promise<ApprovalRecord>;
   renewExclusiveLease(id: string, revision: number, ttlMs: number): Promise<ExclusiveLeaseRecord>;
   releaseExclusiveLease(id: string, revision: number): Promise<void>;
-  issueWsTicket(): Promise<{ ticket: string; expires_at: string }>;
 }
 
 function makeIdempotencyKey(): string {
@@ -272,7 +267,7 @@ export function createMobileApiClient(
 
   return {
     getOrigin: () => origin,
-    getFetchImpl: () => fetchImpl,
+    getTelemetryClient: () => buildSdk(),
 
     async initAuthConfig(): Promise<MobileAuthConfig> {
       if (opts.authConfig) {
@@ -345,40 +340,6 @@ export function createMobileApiClient(
       if (oauthProvider) {
         await oauthProvider.signOut({ clearDPoPKey: true });
       }
-    },
-
-    async getAuthHeaders(method: string, fullUrl: string, nonce?: string): Promise<MobileApiAuthHeaders | null> {
-      if (oauthProvider && isOAuthAuthenticated()) {
-        const token = await oauthProvider();
-        const tokenType = oauthProvider.getTokenType?.() ?? "DPoP";
-        if (tokenType.toLowerCase() === "dpop" && oauthProvider.signDPoPProof) {
-          const dpopProof = await oauthProvider.signDPoPProof(method.toUpperCase(), fullUrl, token, nonce);
-          return {
-            authorization: `DPoP ${token}`,
-            dpopProof,
-            token,
-            tokenType: "DPoP",
-          };
-        }
-        return {
-          authorization: `Bearer ${token}`,
-          token,
-          tokenType: "Bearer",
-        };
-      }
-      const trimmed = manualToken.trim();
-      if (!trimmed) {
-        return null;
-      }
-      return {
-        authorization: `Bearer ${trimmed}`,
-        token: trimmed,
-        tokenType: "Bearer",
-      };
-    },
-
-    invalidateAccessToken(rejectedToken?: string): void {
-      oauthProvider?.invalidate?.(undefined, rejectedToken);
     },
 
     async fetchClusterSnapshot() {
@@ -484,14 +445,6 @@ export function createMobileApiClient(
     async releaseExclusiveLease(id: string, revision: number) {
       const sdk = buildSdk();
       await sdk.releaseExclusiveLease({ id }, { ifMatch: formatEtag(revision) });
-    },
-
-    async issueWsTicket() {
-      const sdk = buildSdk();
-      const res = await sdk.issueTelemetryTicket<{ ticket: string; expires_at: string }>({
-        idempotencyKey: makeIdempotencyKey(),
-      });
-      return res.data;
     },
   };
 }
