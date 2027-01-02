@@ -15,7 +15,6 @@ import (
 )
 
 type resourceOps interface {
-	List(ctx context.Context, client *controlsdk.Client, cursor *string) (*http.Response, error)
 	Get(ctx context.Context, client *controlsdk.Client, id string) (*http.Response, error)
 	Create(ctx context.Context, client *controlsdk.Client, key string, dryRun bool, body io.Reader) (*http.Response, error)
 	Update(ctx context.Context, client *controlsdk.Client, id, ifMatch string, dryRun bool, body io.Reader) (*http.Response, error)
@@ -39,69 +38,6 @@ func (c resourceCRUD) doUpdate(ctx context.Context, client *controlsdk.Client, i
 		return c.ops.Update(ctx, client, id, ifMatch, dryRun, body)
 	}
 	return c.upd.Update(ctx, client, id, ifMatch, dryRun, body)
-}
-
-func (r *Runner) runList(ctx context.Context, cfg resourceCRUD, args []string, stdout, stderr io.Writer) error {
-	fs := pflag.NewFlagSet(cfg.name+" list", pflag.ContinueOnError)
-	fs.SetOutput(stderr)
-	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
-	cursor := fs.String("cursor", "", "exclusive cursor from the previous page")
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, pflag.ErrHelp) {
-			return nil
-		}
-		return err
-	}
-	if fs.NArg() != 0 {
-		return fmt.Errorf("%s list does not accept positional arguments: %v", cfg.name, fs.Args())
-	}
-	var cursorPtr *string
-	if fs.Changed("cursor") {
-		c := strings.TrimSpace(*cursor)
-		if c == "" {
-			return fmt.Errorf("--cursor must not be empty")
-		}
-		cursorPtr = &c
-	}
-	client, err := r.dialClient(*endpoint, false)
-	if err != nil {
-		return err
-	}
-	res, err := cfg.ops.List(ctx, client, cursorPtr)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = res.Body.Close() }()
-	return r.handleResponse(http.MethodGet, cfg.basePath, res, stdout)
-}
-
-func (r *Runner) runGet(ctx context.Context, cfg resourceCRUD, args []string, stdout, stderr io.Writer) error {
-	fs := pflag.NewFlagSet(cfg.name+" get", pflag.ContinueOnError)
-	fs.SetOutput(stderr)
-	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, pflag.ErrHelp) {
-			return nil
-		}
-		return err
-	}
-	if fs.NArg() != 1 {
-		return fmt.Errorf("%s get requires exactly one %s id", cfg.name, cfg.name)
-	}
-	id, err := resourceID(fs.Arg(0), cfg.name+" id")
-	if err != nil {
-		return err
-	}
-	client, err := r.dialClient(*endpoint, false)
-	if err != nil {
-		return err
-	}
-	res, err := cfg.ops.Get(ctx, client, id)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = res.Body.Close() }()
-	return r.handleResponse(http.MethodGet, cfg.basePath+"/"+id, res, stdout)
 }
 
 func (r *Runner) runCreate(ctx context.Context, cfg resourceCRUD, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
