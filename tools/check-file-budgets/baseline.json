@@ -24,7 +24,7 @@
     },
     "internal/domain": {
       "files": 30,
-      "lines": 6953
+      "lines": 6962
     },
     "internal/nodeapi": {
       "files": 25,
@@ -40,7 +40,7 @@
     },
     "internal/redistest": {
       "files": 19,
-      "lines": 7148
+      "lines": 7149
     },
     "internal/runtime": {
       "files": 63,

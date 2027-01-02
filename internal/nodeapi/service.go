@@ -481,10 +481,10 @@ type Attempt struct {
 	OutcomeClass       *domain.OutcomeClass          `json:"outcome_class,omitempty"`
 	Outputs            map[string]string             `json:"outputs,omitempty"`
 	cachepresign.AttemptEvidence
-	Revision           int64                         `json:"revision"`
-	CreatedAt          time.Time                     `json:"created_at"`
-	UpdatedAt          time.Time                     `json:"updated_at"`
-	SchemaVersion      string                        `json:"schema_version"`
+	Revision      int64     `json:"revision"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
+	SchemaVersion string    `json:"schema_version"`
 }
 
 func (s *Service) ChannelPollInterval() time.Duration { return s.cfg.ChannelPollInterval }

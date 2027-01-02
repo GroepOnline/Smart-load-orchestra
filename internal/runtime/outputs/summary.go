@@ -30,33 +30,7 @@ func SummaryFilePath(workspace string) string {
 
 // PrepareSummaryFile creates a fresh, symlink-free, mode-0600 step summary file inside workspace.
 func PrepareSummaryFile(workspace string) (string, error) {
-	outputsDir := filepath.Join(workspace, "outputs")
-	if err := os.MkdirAll(outputsDir, 0o700); err != nil {
-		return "", err
-	}
-	dirInfo, err := os.Lstat(outputsDir)
-	if err != nil {
-		return "", err
-	}
-	if dirInfo.Mode()&os.ModeSymlink != 0 || !dirInfo.IsDir() {
-		return "", errors.New("runtime: attempt outputs directory is not a regular directory")
-	}
-	summaryPath := filepath.Join(outputsDir, "chef_step_summary")
-	if info, err := os.Lstat(summaryPath); err == nil {
-		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-			return "", errors.New("runtime: attempt step summary file is not a regular file")
-		}
-	} else if !os.IsNotExist(err) {
-		return "", err
-	}
-	f, err := os.OpenFile(summaryPath, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600) //nolint:gosec // path is inside runner-controlled attempt workspace
-	if err != nil {
-		return "", err
-	}
-	if err := f.Close(); err != nil {
-		return "", err
-	}
-	return summaryPath, nil
+	return prepareRegularOutputFile(workspace, "chef_step_summary", "attempt step summary file")
 }
 
 func readRegularFileBounded(workspace, filePath string, maxReadBytes int64) ([]byte, bool, error) {

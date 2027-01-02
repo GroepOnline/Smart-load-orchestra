@@ -430,8 +430,7 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 	return PreparedCommand{
 		Argv: argv, Dir: checkout.Dir, Env: env, Timeout: remaining, TimeoutDeadline: deadline,
 		WallClockUsageStartedAt: prepareStarted, ArtifactDir: filepath.Join(checkout.Workspace, "artifacts"),
-		Workspace: checkout.Workspace, OutputFile: runtimeoutputs.FilePath(checkout.Workspace),
-		SummaryFile: runtimeoutputs.SummaryFilePath(checkout.Workspace),
+		Workspace: checkout.Workspace, OutputFile: runtimeoutputs.FilePath(checkout.Workspace), SummaryFile: runtimeoutputs.SummaryFilePath(checkout.Workspace),
 		ArtifactPaths: append([]string(nil), job.Impact.ArtifactPaths...), ArtifactFailurePolicy: job.Impact.ArtifactFailurePolicy,
 		StagedArtifacts: stagedArtifacts, Sandbox: sandboxSpec, FinalizeCache: finalizeCache,
 		SecretValues: collectPreparedSecretValues(secrets.values, gitToken), SecretCleanup: secrets.cleanup,

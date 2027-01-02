@@ -256,8 +256,7 @@ func validateOptionalMeasuredEvidence(kind EntityKind, field string, value *int6
 	return nil
 }
 
-func validateAttemptTerminalEvidence(kind EntityKind, a *Attempt) error {
-	terminal := terminalAttemptState(a.State)
+func validateAttemptSummaryAndAnnotations(kind EntityKind, a *Attempt, terminal bool) error {
 	if a.Summary != "" {
 		if !terminal {
 			return invalid(kind, "summary", "must be absent before a terminal outcome")
@@ -274,7 +273,17 @@ func validateAttemptTerminalEvidence(kind EntityKind, a *Attempt) error {
 			return invalid(kind, "annotations", err.Error())
 		}
 	}
-	if err := firstErr(validateOptionalMeasuredEvidence(kind, "measured_usage", a.MeasuredUsage, false, terminal), validateOptionalMeasuredEvidence(kind, "measured_duration_ms", a.MeasuredDurationMS, true, terminal), validateAttemptOutputs(kind, a, terminal)); err != nil {
+	return nil
+}
+
+func validateAttemptTerminalEvidence(kind EntityKind, a *Attempt) error {
+	terminal := terminalAttemptState(a.State)
+	if err := firstErr(
+		validateAttemptSummaryAndAnnotations(kind, a, terminal),
+		validateOptionalMeasuredEvidence(kind, "measured_usage", a.MeasuredUsage, false, terminal),
+		validateOptionalMeasuredEvidence(kind, "measured_duration_ms", a.MeasuredDurationMS, true, terminal),
+		validateAttemptOutputs(kind, a, terminal),
+	); err != nil {
 		return err
 	}
 	if a.LogComplete != nil && !terminal {

@@ -78,6 +78,7 @@ func (c ArtifactConfig) validateForMode(allowLimitsWithoutDir bool) error {
 }
 
 type attemptArtifactCoordinator struct{ runner *AttemptRunner }
+
 func (c *attemptArtifactCoordinator) prepareAttemptArtifacts(prepared *PreparedCommand) error {
 	r := c.runner
 	if !r.cfg.Artifacts.enabled() {

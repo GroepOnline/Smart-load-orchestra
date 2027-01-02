@@ -331,13 +331,14 @@ func validateCompleteOutcome(outcome, outcomeClass string) *ReplyError {
 	return nil
 }
 
+func matchesOptionalField(actual, want string) bool { return want == "" || actual == want }
+
 func isIdempotentComplete(att map[string]string, state string, in completeInput) bool {
 	return (state == "succeeded" || state == "failed" || state == "cancelled") &&
-		state == in.outcome && att["outcome_reason"] == in.reason &&
+		state == in.outcome && att["outcome_reason"] == in.reason && att["outputs_json"] == in.outputsJSON &&
 		att["measured_usage"] == strconv.FormatInt(in.measured, 10) && att["outcome_class"] == in.outcomeClass &&
-		att["measured_duration_ms"] == in.measuredDurationRaw && (in.logComplete == "" || att["log_complete"] == in.logComplete) &&
-		(in.executorDigest == "" || att["executor_digest"] == in.executorDigest) && att["outputs_json"] == in.outputsJSON &&
-		(in.cacheTelemetry == "" || att["cache_telemetry"] == in.cacheTelemetry) &&
+		att["measured_duration_ms"] == in.measuredDurationRaw && matchesOptionalField(att["log_complete"], in.logComplete) &&
+		matchesOptionalField(att["executor_digest"], in.executorDigest) && matchesOptionalField(att["cache_telemetry"], in.cacheTelemetry) &&
 		att["summary"] == in.summary && att["annotations_json"] == in.annotationsJSON
 }
 

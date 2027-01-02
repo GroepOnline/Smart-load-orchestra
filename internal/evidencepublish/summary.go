@@ -42,45 +42,51 @@ func checkRunAnnotations(raw []domain.AttemptAnnotation, fallbackPath string) []
 	}
 	out := make([]githubbridge.CheckRunAnnotation, 0, limit)
 	for _, ann := range raw[:limit] {
-		msg := strings.TrimSpace(redactEvidenceText(ann.Message))
-		if msg == "" {
-			continue
+		if item, ok := buildCheckRunAnnotation(ann, defaultPath); ok {
+			out = append(out, item)
 		}
-		path := strings.TrimSpace(redactEvidenceText(ann.File))
-		if path == "" {
-			path = defaultPath
-		}
-		startLine := 1
-		if ann.Line != nil && *ann.Line > 0 {
-			startLine = *ann.Line
-		}
-		endLine := startLine
-		if ann.EndLine != nil && *ann.EndLine >= startLine {
-			endLine = *ann.EndLine
-		}
-		item := githubbridge.CheckRunAnnotation{
-			Path:            path,
-			StartLine:       startLine,
-			EndLine:         endLine,
-			AnnotationLevel: githubAnnotationLevel(ann.Level),
-			Message:         msg,
-			Title:           strings.TrimSpace(redactEvidenceText(ann.Title)),
-		}
-		if startLine == endLine && ann.Col != nil && *ann.Col > 0 {
-			startCol := *ann.Col
-			endCol := startCol
-			if ann.EndColumn != nil && *ann.EndColumn >= startCol {
-				endCol = *ann.EndColumn
-			}
-			item.StartColumn = &startCol
-			item.EndColumn = &endCol
-		}
-		out = append(out, item)
 	}
 	if len(out) == 0 {
 		return nil
 	}
 	return out
+}
+
+func buildCheckRunAnnotation(ann domain.AttemptAnnotation, defaultPath string) (githubbridge.CheckRunAnnotation, bool) {
+	msg := strings.TrimSpace(redactEvidenceText(ann.Message))
+	if msg == "" {
+		return githubbridge.CheckRunAnnotation{}, false
+	}
+	path := strings.TrimSpace(redactEvidenceText(ann.File))
+	if path == "" {
+		path = defaultPath
+	}
+	startLine := 1
+	if ann.Line != nil && *ann.Line > 0 {
+		startLine = *ann.Line
+	}
+	endLine := startLine
+	if ann.EndLine != nil && *ann.EndLine >= startLine {
+		endLine = *ann.EndLine
+	}
+	item := githubbridge.CheckRunAnnotation{
+		Path:            path,
+		StartLine:       startLine,
+		EndLine:         endLine,
+		AnnotationLevel: githubAnnotationLevel(ann.Level),
+		Message:         msg,
+		Title:           strings.TrimSpace(redactEvidenceText(ann.Title)),
+	}
+	if startLine == endLine && ann.Col != nil && *ann.Col > 0 {
+		startCol := *ann.Col
+		endCol := startCol
+		if ann.EndColumn != nil && *ann.EndColumn >= startCol {
+			endCol = *ann.EndColumn
+		}
+		item.StartColumn = &startCol
+		item.EndColumn = &endCol
+	}
+	return item, true
 }
 
 func githubAnnotationLevel(level domain.AnnotationLevel) string {
