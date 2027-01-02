@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "507e47ff1279e4395ad53ece860929f42df2ac68",
-  "base_tree_sha": "0fe2236a390335c10f4464f2db2d068713fc3983",
-  "diff_digest_sha256": "0cfcd01a9e0486c8fa54761ed1c290bc8b328d36a63110bb5441227f46901d60",
+  "base_sha": "fbb224656a1f0c3a7ce57bcbc2533f8d60e21cd0",
+  "base_tree_sha": "1c6eac07f4cf30c3728f617694ee9f64fd900f47",
+  "diff_digest_sha256": "f2840ad88415baf6837d4a4719076fccce01b5dc62bb1bff6e8c7d0afbf5c0fb",
   "checks": [
     "verify-gate"
   ],
@@ -285,7 +285,7 @@
     {
       "path": "tools/check-file-budgets/baseline.json",
       "status": "M",
-      "sha256": "99186c34e2dc80d76dee230c99bbeee49665f962e8b2f6e9ea52170faa34efdd"
+      "sha256": "81551cd81a03ba06050157a37a9270cf65f48e6429e4293983fa214cf842b1e4"
     },
     {
       "path": "tools/internal/codegen/mcp_tools_test.go",

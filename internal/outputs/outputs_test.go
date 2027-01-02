@@ -28,9 +28,13 @@ func TestValidateOutputsBounds(t *testing.T) {
 		t.Fatal("expected error for >64 keys")
 	}
 
-	// Exceeding key length.
+	// Exceeding key length (>64B).
 	if err := ValidateMap(map[string]string{strings.Repeat("k", MaxKeyBytes+1): "v"}); err == nil {
-		t.Fatal("expected error for >128B key")
+		t.Fatal("expected error for >64B key")
+	}
+	// Exactly 64B key with allowed identifier chars succeeds.
+	if err := ValidateMap(map[string]string{"A" + strings.Repeat("a0_.-", 12) + "xyz": "v"}); err != nil {
+		t.Fatalf("expected valid 64B identifier key, got %v", err)
 	}
 
 	// Exceeding single value length.
@@ -52,6 +56,13 @@ func TestValidateOutputsBounds(t *testing.T) {
 		{"": "v"},
 		{"a=b": "v"},
 		{"bad\nkey": "v"},
+		{"has space": "v"},
+		{"has/slash": "v"},
+		{"has:colon": "v"},
+		{"non_ascii_é": "v"},
+		{"0starts_with_digit": "v"},
+		{"-starts_with_dash": "v"},
+		{".starts_with_dot": "v"},
 		{"ok": "bad\x00val"},
 		{"ok": string([]byte{0xff, 0xfe})},
 	} {
@@ -79,6 +90,22 @@ func TestSanitizeOutputsRedactsSecrets(t *testing.T) {
 	}
 	if strings.Contains(got["note"], "ghp_1111") {
 		t.Fatalf("note leaked secret: %q", got["note"])
+	}
+
+	// Keys containing credential patterns must be rejected fail-closed without echoing the secret.
+	for _, secretKey := range []string{
+		"ghp_" + strings.Repeat("1", 36),
+		"AKIAIOSFODNN7EXAMPLE",
+		"Bearer " + "ghp_" + strings.Repeat("2", 36),
+		"https://user:pass@example.com",
+	} {
+		_, err := SanitizeMap(map[string]string{secretKey: "ok"})
+		if err == nil {
+			t.Fatalf("expected SanitizeMap to reject credential-pattern key %q", secretKey)
+		}
+		if strings.Contains(err.Error(), secretKey) {
+			t.Fatalf("SanitizeMap error leaked secret key: %v", err)
+		}
 	}
 }
 

@@ -170,27 +170,16 @@ func ParseEnvWithNeeds(
 	return values, byNeed, nil
 }
 
-// ExtractRunNeeds extracts needs.<id>.outputs.<key> bindings from a run script.
-func ExtractRunNeeds(script string, allowedNeeds map[string]bool) (map[string][]domain.OutputInput, error) {
+// ExtractRunNeeds rejects inline ${{ ... }} expressions in run scripts.
+// Upstream outputs must be bound explicitly through step or job env: mappings.
+func ExtractRunNeeds(script string, _ map[string]bool) (map[string][]domain.OutputInput, error) {
 	if !strings.Contains(script, "${{") {
 		return nil, nil
 	}
-	refs, ok := ExtractNeedsRefs(script)
-	if !ok {
-		return nil, errors.New("unsupported expression in run script")
+	if refs, ok := ExtractNeedsRefs(script); ok && len(refs) > 0 {
+		return nil, errors.New("inline ${{ needs.<id>.outputs.<key> }} expressions in run scripts are not allowed; bind upstream outputs via env: instead")
 	}
-	byNeed := make(map[string][]domain.OutputInput)
-	for _, ref := range refs {
-		if !allowedNeeds[ref.NeedID] {
-			return nil, fmt.Errorf("run script references undeclared need %q", ref.NeedID)
-		}
-		byNeed[ref.NeedID] = appendUnique(byNeed[ref.NeedID], domain.OutputInput{
-			Key:        ref.Key,
-			NeedsJobID: ref.NeedID,
-			Required:   true,
-		})
-	}
-	return byNeed, nil
+	return nil, errors.New("unsupported expression in run script")
 }
 
 // ContainsUnsupportedGitHubRef reports whether script references any $GITHUB_*

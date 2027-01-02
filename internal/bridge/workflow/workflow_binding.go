@@ -190,6 +190,9 @@ func validateWorkflowBindingInputs(content []byte, blobSHA, command string) erro
 	if !validSHA1Hex(blobSHA) || gitBlobSHA1(content) != blobSHA {
 		return errors.New("workflow blob content does not match its exact blob identity")
 	}
+	if _, err := wfoutputs.ExtractRunNeeds(command, nil); err != nil {
+		return fmt.Errorf("%w: %w", errWorkflowCommandNotPortable, err)
+	}
 	if !exactPortableCommandString(command) {
 		return errWorkflowCommandNotPortable
 	}
