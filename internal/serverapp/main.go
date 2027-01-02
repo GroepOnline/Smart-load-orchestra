@@ -133,10 +133,11 @@ func run(ctx context.Context, args []string) (runErr error) {
 
 func mobileUIAuthConfig(clientIDFlag string, controlCfg controlPlaneFile) mobileui.AuthConfig {
 	return mobileui.AuthConfig{
-		Issuer:   os.Getenv("CHEF_BOOTSTRAP_OIDC_ISSUER"),
-		ClientID: mobileui.ResolveClientID(clientIDFlag),
-		Resource: controlCfg.Auth.Audience,
-		Scopes:   mobileui.ScopesFromPolicy(controlCfg.Scopes),
+		Issuer:    os.Getenv("CHEF_BOOTSTRAP_OIDC_ISSUER"),
+		ClientID:  mobileui.ResolveClientID(clientIDFlag),
+		Resource:  controlCfg.Auth.Audience,
+		Scopes:    mobileui.ScopesFromPolicy(controlCfg.Scopes),
+		Telemetry: mobileui.ResolveTelemetryConfig(os.Getenv("SENTRY_ENVIRONMENT"), version),
 	}
 }
 

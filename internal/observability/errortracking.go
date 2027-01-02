@@ -12,6 +12,7 @@ import (
 
 	"github.com/getsentry/sentry-go"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clientctx"
 	"github.com/GroepOnline/Smart-load-orchestra/pkg/httpclient"
 )
 
@@ -110,7 +111,7 @@ func NewErrorTracker(cfg ErrorTrackingConfig) (*ErrorTracker, error) {
 			HTTPHeaders: &sentry.HeaderCollectionConfig{
 				Request: &sentry.KeyValueCollectionBehavior{
 					Mode:  sentry.CollectionAllowList,
-					Terms: []string{"accept", "content-type", "traceparent", "user-agent"},
+					Terms: []string{"accept", "content-type", "traceparent", "user-agent", "x-chef-client-context"},
 				},
 				Response: &sentry.KeyValueCollectionBehavior{Mode: sentry.CollectionOff},
 			},
@@ -151,6 +152,14 @@ func (t *ErrorTracker) Middleware() func(http.Handler) http.Handler {
 						"span_id":        span.Context().SpanIDHex(),
 						"parent_span_id": hexOrEmpty(parentSpanID[:]),
 					})
+				}
+				if cc := clientctx.FromRequest(r); !cc.IsZero() {
+					ctxData := sentry.Context{}
+					cc.ForEachField(func(k, v string) {
+						scope.SetTag(k, v)
+						ctxData[k] = v
+					})
+					scope.SetContext("client", ctxData)
 				}
 			})
 			hub.AddBreadcrumb(&sentry.Breadcrumb{

@@ -1,3 +1,4 @@
+import { applyClientTelemetryHeaders, type OrchestraClientContextProvider } from "./client-context.js";
 import {
   type DPoPKeyPair,
   normalizeDPoPHTU,
@@ -51,6 +52,7 @@ export {
   type OrchestraBrowserOAuthTokenProvider,
   type PKCEPair,
 } from "./browser-oauth.js";
+export * from "./client-context.js";
 export {
   computeAccessTokenHash,
   computeJwkThumbprint,
@@ -144,6 +146,7 @@ export interface OrchestraClientOptions {
   maxBytes?: number;
   allowLoopbackHttp?: boolean;
   userAgent?: string;
+  clientContext?: OrchestraClientContextProvider;
 }
 
 export interface OrchestraClient extends OrchestraGeneratedOperations {
@@ -182,6 +185,7 @@ export function createOrchestraClient(options: OrchestraClientOptions = {}): Orc
     maxBytes = DEFAULT_ORCHESTRA_MAX_BYTES,
     allowLoopbackHttp = true,
     userAgent = "chefgroep-exec-sdk/0.1.0",
+    clientContext,
   } = options;
 
   const base = parseBaseOrigin(baseUrl, allowLoopbackHttp);
@@ -288,6 +292,7 @@ export function createOrchestraClient(options: OrchestraClientOptions = {}): Orc
         const acceptValue = reqOptions?.accept ?? defaultAccept;
         if (acceptValue) headers.accept = acceptValue;
       }
+      applyClientTelemetryHeaders(headers, clientContext);
       if (dpopProof) headers.dpop = dpopProof;
       if (reqOptions?.idempotencyKey && !hasHeader(headers, "idempotency-key")) {
         headers["idempotency-key"] = reqOptions.idempotencyKey;
