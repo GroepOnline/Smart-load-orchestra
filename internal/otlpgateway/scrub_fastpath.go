@@ -77,12 +77,19 @@ func (h scrubHints) mayNeedEmail(s string) bool {
 	return len(s) >= 6 && h.hasAt && h.dotCount >= 1
 }
 
+func toLowerASCIIByte(b byte) byte {
+	if b >= 'A' && b <= 'Z' {
+		return b + ('a' - 'A')
+	}
+	return b
+}
+
 func hasFoldPrefixASCII(s string, i int, lower string) bool {
 	if i+len(lower) > len(s) {
 		return false
 	}
 	for j := range len(lower) {
-		if s[i+j]|0x20 != lower[j] {
+		if toLowerASCIIByte(s[i+j]) != lower[j] {
 			return false
 		}
 	}
@@ -97,7 +104,7 @@ func mayContainLanIdent(s string) bool {
 		if c >= utf8.RuneSelf {
 			return true
 		}
-		switch c | 0x20 {
+		switch toLowerASCIIByte(c) {
 		case 'h':
 			if hasFoldPrefixASCII(s, i, "host") {
 				return true

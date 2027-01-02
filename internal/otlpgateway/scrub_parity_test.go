@@ -1,6 +1,7 @@
 package otlpgateway
 
 import (
+	"encoding/json"
 	"maps"
 	"reflect"
 	"strings"
@@ -98,6 +99,9 @@ func TestScrubTextParity(t *testing.T) {
 		"host=node-1.lan",
 		"HOST : edge-2.lan",
 		"hostname=box.local, room: 4b; pod_id=pod-9",
+		"pod_id=pod-9",
+		"POD_ID: pod-9",
+		"Pod_Id = pod-9",
 		"ho\u017ft=unicode-long-s.lan",
 		"Authorization: Bearer tok_1234567890",
 		"bearer   abc.def.ghi",
@@ -237,6 +241,74 @@ func TestScrubMapDoesNotMutateCallerInput(t *testing.T) {
 	}
 }
 
+func TestExtractNormalizedLogsIntValueScrubbingAndMetadata(t *testing.T) {
+	raw := `{
+		"resourceLogs": [{
+			"resource": {
+				"attributes": [
+					{"key": "service.name", "value": {"stringValue": "spoor"}},
+					{"key": "service.version", "value": {"intValue": "42"}}
+				]
+			},
+			"scopeLogs": [{
+				"logRecords": [
+					{
+						"timeUnixNano": "1735680000000000000",
+						"severityNumber": 9,
+						"severityText": "INFO",
+						"body": {"stringValue": "malformed intValue test"},
+						"attributes": [
+							{"key": "dd.trace_id", "value": {"intValue": "12345"}},
+							{"key": "note", "value": {"intValue": "test@example.org"}},
+							{"key": "payload", "value": {"intValue": {"email": "example"}}},
+							{"key": "event.name", "value": {"stringValue": "1GR-2931"}},
+							{"key": "event.name", "value": {"boolValue": true}}
+						]
+					}
+				]
+			}]
+		}]
+	}`
+	var req otlpLogsRequest
+	if err := json.Unmarshal([]byte(raw), &req); err != nil {
+		t.Fatalf("unmarshal otlpLogsRequest: %v", err)
+	}
+	logs := extractNormalizedLogs(req)
+	if len(logs) != 1 {
+		t.Fatalf("len(logs) = %d; want 1", len(logs))
+	}
+	got := logs[0]
+	if got.Version != "42" {
+		t.Fatalf("Version = %q; want 42", got.Version)
+	}
+	if got.TraceID != "12345" {
+		t.Fatalf("TraceID = %q; want 12345", got.TraceID)
+	}
+	if got.EventName != "" {
+		t.Fatalf("EventName = %q; want empty after boolValue overwrite", got.EventName)
+	}
+	if got.Synthetic {
+		t.Fatalf("Synthetic = true; want false after boolValue overwrite of event.name")
+	}
+	serialized, err := json.Marshal(got.Attributes)
+	if err != nil {
+		t.Fatalf("marshal attributes: %v", err)
+	}
+	if strings.Contains(string(serialized), "test@example.org") {
+		t.Fatalf("exported attributes leaked string intValue email: %s", serialized)
+	}
+	if strings.Contains(string(serialized), `"example"`) {
+		t.Fatalf("exported attributes leaked nested intValue email: %s", serialized)
+	}
+	if got.Attributes["note"] != "[REDACTED_EMAIL]" {
+		t.Fatalf("note = %v; want [REDACTED_EMAIL]", got.Attributes["note"])
+	}
+	nested, ok := got.Attributes["payload"].(map[string]any)
+	if !ok || nested["email"] != redactedToken {
+		t.Fatalf("payload = %#v; want map with redacted email", got.Attributes["payload"])
+	}
+}
+
 func FuzzScrubTextParity(f *testing.F) {
 	seeds := []string{
 		"",
@@ -245,6 +317,8 @@ func FuzzScrubTextParity(f *testing.F) {
 		"192.168.1.42",
 		"alice@example.com",
 		"hostname=edge.lan",
+		"pod_id=pod-9",
+		"POD_ID: pod-9",
 		"Authorization: Bearer tok123",
 		"https://u:p@host/path",
 		"ho\u017ft=foo",

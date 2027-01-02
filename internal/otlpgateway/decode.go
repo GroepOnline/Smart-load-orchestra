@@ -174,20 +174,29 @@ func (m *logAttrMeta) record(key, val string) {
 	}
 }
 
-func assignNonStringKV(dst map[string]any, kv otlpKeyValue) {
-	if IsForbiddenKey(kv.Key) {
-		if kv.Value.BoolValue != nil || kv.Value.IntValue != nil || kv.Value.DoubleValue != 0 {
-			dst[kv.Key] = redactedToken
-		}
-		return
-	}
+type kvKind uint8
+
+const (
+	kvNone kvKind = iota
+	kvString
+	kvOther
+)
+
+func selectKVValue(kv otlpKeyValue) (string, any, kvKind) {
 	switch {
+	case kv.Value.StringValue != "":
+		return kv.Value.StringValue, nil, kvString
 	case kv.Value.BoolValue != nil:
-		dst[kv.Key] = *kv.Value.BoolValue
+		return "", *kv.Value.BoolValue, kvOther
 	case kv.Value.IntValue != nil:
-		dst[kv.Key] = kv.Value.IntValue
+		if s, ok := kv.Value.IntValue.(string); ok {
+			return s, nil, kvString
+		}
+		return "", kv.Value.IntValue, kvOther
 	case kv.Value.DoubleValue != 0:
-		dst[kv.Key] = kv.Value.DoubleValue
+		return "", kv.Value.DoubleValue, kvOther
+	default:
+		return "", nil, kvNone
 	}
 }
 
@@ -198,16 +207,25 @@ func scrubAndStampLogAttrs(kvs []otlpKeyValue, svc, env, rawTraceID, rawSpanID s
 		if kv.Key == "" {
 			continue
 		}
-		if kv.Value.StringValue != "" {
-			meta.record(kv.Key, kv.Value.StringValue)
+		s, val, kind := selectKVValue(kv)
+		switch kind {
+		case kvNone:
+			continue
+		case kvString:
+			meta.record(kv.Key, s)
 			if IsForbiddenKey(kv.Key) {
 				scrubbed[kv.Key] = redactedToken
 			} else {
-				scrubbed[kv.Key] = ScrubText(kv.Value.StringValue)
+				scrubbed[kv.Key] = ScrubText(s)
 			}
-			continue
+		case kvOther:
+			meta.record(kv.Key, "")
+			if IsForbiddenKey(kv.Key) {
+				scrubbed[kv.Key] = redactedToken
+			} else {
+				scrubbed[kv.Key] = scrubAnyValue(val)
+			}
 		}
-		assignNonStringKV(scrubbed, kv)
 	}
 	if svc == "unknown" {
 		svc = NormalizeServiceName(firstNonEmpty(meta.svcName, meta.svc))
@@ -223,8 +241,16 @@ func firstKVString(kvs []otlpKeyValue, keys ...string) string {
 	for _, key := range keys {
 		found := ""
 		for _, kv := range kvs {
-			if kv.Key == key && kv.Value.StringValue != "" {
-				found = kv.Value.StringValue
+			if kv.Key != key {
+				continue
+			}
+			s, _, kind := selectKVValue(kv)
+			switch kind {
+			case kvNone:
+			case kvString:
+				found = s
+			case kvOther:
+				found = ""
 			}
 		}
 		if trimmed := trimSpaceFast(found); trimmed != "" {
