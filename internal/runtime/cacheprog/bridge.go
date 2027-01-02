@@ -268,11 +268,18 @@ func (b *RemoteCacheBridge) serveConn(conn net.Conn) {
 		return
 	}
 	for {
+		remBudget, err := fr.waitForNextFrame(conn, defaultCacheHeaderMaxBytes)
+		if err != nil {
+			if errors.Is(err, errFrameTooLarge) {
+				_ = enc.Encode(cacheProgResponse{ID: 0, Err: err.Error()})
+			}
+			return
+		}
 		if err := conn.SetReadDeadline(clock.Now().Add(b.frameReadTimeout())); err != nil {
 			return
 		}
 		var req cacheProgRequest
-		if err := fr.decode(&req, defaultCacheHeaderMaxBytes); err != nil {
+		if err := fr.decode(&req, remBudget); err != nil {
 			if errors.Is(err, errFrameTooLarge) {
 				_ = enc.Encode(cacheProgResponse{ID: 0, Err: err.Error()})
 			}
