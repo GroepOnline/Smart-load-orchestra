@@ -93,19 +93,19 @@ func PrepareSignedDelivery(
 	}
 	secrets, err := resolver(ctx, secretRefs)
 	if err != nil || len(secrets) == 0 {
-		return zero, ErrUnauthorized, "failed to resolve inbound webhook signing secret", nil
+		return zero, ErrUnauthorized, "failed to resolve inbound webhook signing secret", err
 	}
 	var tolerance time.Duration
 	if src.ReplayToleranceSec > 0 {
 		tolerance = time.Duration(src.ReplayToleranceSec) * time.Second
 	}
 	if err := inbound.VerifyRequestSignature(src.SignatureScheme, secrets, rawBody, header, now, tolerance); err != nil {
-		return zero, ErrUnauthorized, "invalid webhook signature", nil
+		return zero, ErrUnauthorized, "invalid webhook signature", err
 	}
 	ev, canonicalType, err := inbound.NormalizeInboundWebhook(src, header, rawBody)
 	if err != nil {
 		if errors.Is(err, inbound.ErrPayloadTenantMismatch) {
-			return zero, ErrForbidden, err.Error(), nil
+			return zero, ErrForbidden, err.Error(), err
 		}
 		return zero, ErrBadRequest, err.Error(), err
 	}

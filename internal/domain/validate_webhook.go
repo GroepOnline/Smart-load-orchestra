@@ -43,7 +43,6 @@ func validateWebhookAuth(kind EntityKind, a *WebhookAuth) error {
 		return invalid(kind, "auth.mode", fmt.Sprintf("invalid value %q", a.Mode))
 	}
 }
-
 func validateClientCredentialsAuth(kind EntityKind, a *WebhookAuth) error {
 	if err := firstErr(checkHTTPSURL(kind, "auth.token_url", a.TokenURL), checkNonEmpty(kind, "auth.client_id", a.ClientID), checkRef(kind, "auth.client_secret_ref", a.ClientSecretRef, KindSecretRef)); err != nil {
 		return err
@@ -56,7 +55,6 @@ func validateClientCredentialsAuth(kind EntityKind, a *WebhookAuth) error {
 	}
 	return nil
 }
-
 func validatePrivateKeyJWTAuth(kind EntityKind, a *WebhookAuth) error {
 	if err := firstErr(checkHTTPSURL(kind, "auth.token_url", a.TokenURL), checkNonEmpty(kind, "auth.client_id", a.ClientID), checkRef(kind, "auth.private_key_ref", a.PrivateKeyRef, KindSecretRef)); err != nil {
 		return err
@@ -66,7 +64,6 @@ func validatePrivateKeyJWTAuth(kind EntityKind, a *WebhookAuth) error {
 	}
 	return nil
 }
-
 func validateStaticBearerAuth(kind EntityKind, a *WebhookAuth) error {
 	if err := checkRef(kind, "auth.token_ref", a.TokenRef, KindSecretRef); err != nil {
 		return err
@@ -77,7 +74,6 @@ func validateStaticBearerAuth(kind EntityKind, a *WebhookAuth) error {
 	}
 	return nil
 }
-
 func checkHTTPSURL(kind EntityKind, field, raw string) error {
 	if strings.TrimSpace(raw) == "" {
 		return invalid(kind, field, "must be non-empty")
@@ -88,7 +84,6 @@ func checkHTTPSURL(kind EntityKind, field, raw string) error {
 	}
 	return nil
 }
-
 func validateWebhookHeaders(kind EntityKind, headers, secretHeaders map[string]string) error {
 	if len(headers)+len(secretHeaders) > MaxWebhookHeaders {
 		return invalid(kind, "headers", fmt.Sprintf("total custom headers must not exceed %d", MaxWebhookHeaders))
@@ -148,13 +143,12 @@ func validateHeaderName(kind EntityKind, field, name string, seen map[string]str
 func isHTTPHeaderToken(s string) bool {
 	for i := 0; i < len(s); i++ {
 		c := s[i]
-		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || strings.IndexByte("!#$%&'*+-.^_`|~", c) >= 0) {
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && strings.IndexByte("!#$%&'*+-.^_`|~", c) < 0 {
 			return false
 		}
 	}
 	return true
 }
-
 func validateWebhookConnector(kind EntityKind, c *WebhookConnectorTemplate) error {
 	if c == nil {
 		return nil
@@ -175,7 +169,6 @@ func validateWebhookConnector(kind EntityKind, c *WebhookConnectorTemplate) erro
 	}
 	return firstErr(validateConnectorMap(kind, "connector.target", c.Target, MaxWebhookConnectorTargetEntries), validateConnectorMap(kind, "connector.field_map", c.FieldMap, MaxWebhookConnectorFieldMapEntries))
 }
-
 func validateConnectorMap(kind EntityKind, field string, m map[string]string, maxEntries int) error {
 	if len(m) > maxEntries {
 		return invalid(kind, field, fmt.Sprintf("must not exceed %d entries", maxEntries))
@@ -195,11 +188,10 @@ func validateConnectorMap(kind EntityKind, field string, m map[string]string, ma
 	}
 	return nil
 }
-
 func isConnectorActionSlug(s string) bool {
 	for i := 0; i < len(s); i++ {
 		c := s[i]
-		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.' || c == ':' || c == '/') {
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '_' && c != '-' && c != '.' && c != ':' && c != '/' {
 			return false
 		}
 	}

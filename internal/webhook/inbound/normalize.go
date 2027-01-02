@@ -190,6 +190,11 @@ func applyDeclarativeMapping(ev *webhook.IngestEvent, src domain.Source, doc map
 	if m == nil {
 		return
 	}
+	applyMappingFields(ev, m, doc, header)
+	applyMappingDetails(ev.Detail, m, doc)
+}
+
+func applyMappingFields(ev *webhook.IngestEvent, m *domain.SourceIngestMapping, doc map[string]any, header http.Header) {
 	if m.SourceName != "" {
 		ev.Source = m.SourceName
 	}
@@ -203,33 +208,29 @@ func applyDeclarativeMapping(ev *webhook.IngestEvent, src domain.Source, doc map
 			ev.Type = val
 		}
 	}
-	if m.SubjectPath != "" {
-		if val, ok := lookupJSONPathScalar(doc, m.SubjectPath); ok {
-			ev.Subject = val
-		}
+	assignPathField(doc, m.SubjectPath, &ev.Subject)
+	assignPathField(doc, m.LabelPath, &ev.Label)
+	assignPathField(doc, m.MessagePath, &ev.Message)
+	assignPathField(doc, m.TimestampPath, &ev.TS)
+}
+
+func assignPathField(doc map[string]any, path string, dst *string) {
+	if path == "" {
+		return
 	}
-	if m.LabelPath != "" {
-		if val, ok := lookupJSONPathScalar(doc, m.LabelPath); ok {
-			ev.Label = val
-		}
+	if val, ok := lookupJSONPathScalar(doc, path); ok {
+		*dst = val
 	}
-	if m.MessagePath != "" {
-		if val, ok := lookupJSONPathScalar(doc, m.MessagePath); ok {
-			ev.Message = val
-		}
-	}
-	if m.TimestampPath != "" {
-		if val, ok := lookupJSONPathScalar(doc, m.TimestampPath); ok {
-			ev.TS = val
-		}
-	}
+}
+
+func applyMappingDetails(detail map[string]any, m *domain.SourceIngestMapping, doc map[string]any) {
 	for targetKey, path := range m.DetailFields {
 		if val, ok := lookupJSONPathScalar(doc, path); ok && val != "" {
-			ev.Detail[targetKey] = val
+			detail[targetKey] = val
 		}
 	}
 	for k, v := range m.StaticLabels {
-		ev.Detail[k] = v
+		detail[k] = v
 	}
 }
 
@@ -423,16 +424,12 @@ func isReservedInternalEventNamespace(name string) bool {
 
 // ExtractNumericPriority returns a top-level numeric priority from rawBody if present.
 func ExtractNumericPriority(rawBody []byte) (float64, bool, error) {
-	var raw map[string]json.RawMessage
+	var raw map[string]any
 	if err := json.Unmarshal(rawBody, &raw); err != nil {
 		return 0, false, fmt.Errorf("invalid json payload: %w", err)
 	}
-	prioRaw, ok := raw["priority"]
+	prio, ok := raw["priority"].(float64)
 	if !ok {
-		return 0, false, nil
-	}
-	var prio float64
-	if err := json.Unmarshal(prioRaw, &prio); err != nil {
 		return 0, false, nil
 	}
 	return prio, true, nil

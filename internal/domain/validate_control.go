@@ -320,7 +320,9 @@ func validateSourceInbound(kind EntityKind, s *Source) error {
 	if s.ReplayToleranceSec < 0 || s.ReplayToleranceSec > 86400 {
 		return invalid(kind, "replay_tolerance_sec", "must be between 0 and 86400")
 	}
-	m := s.IngestMapping
+	return validateSourceIngestMapping(kind, s.IngestMapping)
+}
+func validateSourceIngestMapping(kind EntityKind, m *SourceIngestMapping) error {
 	if m == nil {
 		return nil
 	}

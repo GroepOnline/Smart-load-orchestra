@@ -148,13 +148,10 @@ func verifyLinearSignature(secrets []string, rawBody []byte, header http.Header,
 }
 
 func checkOptionalLinearTimestamp(rawBody []byte, now time.Time, tolerance time.Duration) error {
-	var envelope struct {
-		WebhookTimestamp *int64 `json:"webhookTimestamp"`
-	}
-	if err := json.Unmarshal(rawBody, &envelope); err != nil || envelope.WebhookTimestamp == nil {
+	rawTS, ok := parseOptionalLinearTimestamp(rawBody)
+	if !ok {
 		return nil
 	}
-	rawTS := *envelope.WebhookTimestamp
 	var ts time.Time
 	// Linear emits Unix milliseconds (>= 1e12); accept Unix seconds too.
 	if rawTS >= 1_000_000_000_000 {
@@ -163,6 +160,16 @@ func checkOptionalLinearTimestamp(rawBody []byte, now time.Time, tolerance time.
 		ts = time.Unix(rawTS, 0)
 	}
 	return checkReplayTolerance(ts, now, tolerance)
+}
+
+func parseOptionalLinearTimestamp(rawBody []byte) (int64, bool) {
+	var envelope struct {
+		WebhookTimestamp *int64 `json:"webhookTimestamp"`
+	}
+	if json.Unmarshal(rawBody, &envelope) != nil || envelope.WebhookTimestamp == nil {
+		return 0, false
+	}
+	return *envelope.WebhookTimestamp, true
 }
 
 func verifyGitHubSignature(secrets []string, rawBody []byte, header http.Header) error {

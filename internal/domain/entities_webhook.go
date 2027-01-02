@@ -64,7 +64,10 @@ const (
 	WebhookSignatureComposio         WebhookSignatureScheme = "composio"
 	WebhookSignatureBearer           WebhookSignatureScheme = "bearer"
 )
-func (s WebhookSignatureScheme) Valid() bool { return s == WebhookSignatureStandardWebhooks || s == WebhookSignatureLinear || s == WebhookSignatureGitHub || s == WebhookSignatureComposio || s == WebhookSignatureBearer }
+
+func (s WebhookSignatureScheme) Valid() bool {
+	return s == WebhookSignatureStandardWebhooks || s == WebhookSignatureLinear || s == WebhookSignatureGitHub || s == WebhookSignatureComposio || s == WebhookSignatureBearer
+}
 
 // WebhookVendor selects a built-in inbound payload normalizer for a Source.
 type WebhookVendor string
@@ -77,7 +80,10 @@ const (
 	WebhookVendorComposio        WebhookVendor = "composio"
 	WebhookVendorChefGroepStatus WebhookVendor = "chefgroep_status"
 )
-func (v WebhookVendor) Valid() bool { return v == WebhookVendorCanonical || v == WebhookVendorGeneric || v == WebhookVendorLinear || v == WebhookVendorGitHub || v == WebhookVendorComposio || v == WebhookVendorChefGroepStatus }
+
+func (v WebhookVendor) Valid() bool {
+	return v == WebhookVendorCanonical || v == WebhookVendorGeneric || v == WebhookVendorLinear || v == WebhookVendorGitHub || v == WebhookVendorComposio || v == WebhookVendorChefGroepStatus
+}
 
 // SourceIngestMapping declaratively maps vendor webhook payloads into canonical IngestEvent fields.
 type SourceIngestMapping struct {
