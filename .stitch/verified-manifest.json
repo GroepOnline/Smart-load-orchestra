@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "b5d111767e26dafb6a389f9ad35c16560caee832",
   "base_tree_sha": "86360e1d12ea7056f432aa1480cc980a2e634e38",
-  "diff_digest_sha256": "e54536ea64a4ef9d58b212efc676ea0c6374eb9f9056591073bd5eff64c3bed6",
+  "diff_digest_sha256": "c26767e499af50cdf8af0b297a63d0d8508aacd6a46b7278c80f3ca61a1f2718",
   "checks": [
     "verify-gate"
   ],
@@ -170,12 +170,12 @@
     {
       "path": "internal/runtime/keyedcache/archive.go",
       "status": "A",
-      "sha256": "a1a8221dce081f06b54c80457758dedea6712ddd5e497dc816ba8f451ba857b8"
+      "sha256": "4d96213e26bf74350e51e5bb541d3c822d2326cfa54d9d0e05639e481eae85b7"
     },
     {
       "path": "internal/runtime/keyedcache/keyedcache_test.go",
       "status": "A",
-      "sha256": "a8703b9cb5ff6f805e72d426160c4be73386ff18d1a28896da7ff0406c3a9820"
+      "sha256": "3032a234a3bdff11db3d2c6dde772dff11444810a8123b1181e18173067dd6d4"
     },
     {
       "path": "internal/runtime/keyedcache/session.go",
