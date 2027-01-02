@@ -7,8 +7,6 @@ import (
 	"log/slog"
 	"sync/atomic"
 	"time"
-
-	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 )
 
 // ErrLeaseLost is the typed cancellation cause and guard error reported when a
@@ -113,9 +111,10 @@ type FenceVerifier interface {
 	Verify(ctx context.Context, key, holderID string, fenceToken int64) error
 }
 
-// VerifyContextFence validates the active Fence in ctx against local expiration
-// and, when verifier is non-nil, against the authoritative lease store. If ctx
-// carries no Fence, VerifyContextFence returns ctx's cancellation cause (or nil).
+// VerifyContextFence validates the active Fence in ctx against now (when
+// non-zero) and, when verifier is non-nil, authoritatively against the backing
+// lease store. If ctx carries no Fence, VerifyContextFence returns ctx's
+// cancellation cause (or nil).
 func VerifyContextFence(ctx context.Context, verifier FenceVerifier, now time.Time) error {
 	if ctx == nil {
 		return nil
@@ -130,43 +129,79 @@ func VerifyContextFence(ctx context.Context, verifier FenceVerifier, now time.Ti
 	if !now.IsZero() && fence.Expired(now) {
 		return fmt.Errorf("%w: fence expired for %s token %d", ErrLeaseLost, fence.Key, fence.Token)
 	}
-	if verifier == nil {
-		return nil
-	}
-	if err := verifier.Verify(ctx, fence.Key, fence.HolderID, fence.Token); err != nil {
-		if isLeaseLost(err) {
-			return fmt.Errorf("%w: %w", ErrLeaseLost, err)
+	if verifier != nil {
+		if err := verifier.Verify(ctx, fence.Key, fence.HolderID, fence.Token); err != nil {
+			if isLeaseLost(err) {
+				return fmt.Errorf("%w: %w", ErrLeaseLost, err)
+			}
+			return err
 		}
-		return err
 	}
 	return nil
 }
 
-// NewFenceGuard returns a boundary guard function that validates the active
-// context Fence against store (when store implements FenceVerifier), records
-// fencing rejection metrics, and emits a structured warning on rejection.
-func NewFenceGuard(store LeaseStore, metrics *Metrics, logger *slog.Logger, boundary string) func(context.Context) error {
-	verifier, _ := store.(FenceVerifier)
-	return func(ctx context.Context) error {
-		err := VerifyContextFence(ctx, verifier, clock.NowUTC())
-		if err == nil {
-			return nil
-		}
+func recordFenceRejection(metrics *Metrics, logger *slog.Logger, boundary string, fence Fence, err error) {
+	metrics.RecordFenceRejection(fence.Key, boundary)
+	if logger != nil {
+		logger.Warn("worker lease fence rejected",
+			"lease_key", fence.Key,
+			"holder_id", fence.HolderID,
+			"fence_token", fence.Token,
+			"boundary", boundary,
+			"error", err,
+		)
+	}
+}
+
+func (c *Coordinator) checkCoordinatorFence(ctx context.Context, verifier FenceVerifier, logger *slog.Logger, boundary string) error {
+	if ctx == nil {
+		return nil
+	}
+	if ctx.Err() != nil {
+		err := context.Cause(ctx)
 		if errors.Is(err, ErrLeaseLost) {
 			fence, _ := FenceFromContext(ctx)
-			metrics.RecordFenceRejection(fence.Key, boundary)
-			if logger != nil {
-				logger.Warn("worker lease fence rejected",
-					"lease_key", fence.Key,
-					"holder_id", fence.HolderID,
-					"fence_token", fence.Token,
-					"boundary", boundary,
-					"error", err,
-				)
+			if fence.Key == "" {
+				fence.Key = c.cfg.Key
 			}
+			recordFenceRejection(c.cfg.Metrics, logger, boundary, fence, err)
 		}
 		return err
 	}
+	fence, ok := FenceFromContext(ctx)
+	if !ok {
+		return nil
+	}
+	if err := c.verifyLocalFence(fence); err != nil {
+		recordFenceRejection(c.cfg.Metrics, logger, boundary, fence, err)
+		return err
+	}
+	err := VerifyContextFence(ctx, verifier, time.Time{})
+	if err != nil && errors.Is(err, ErrLeaseLost) {
+		c.mu.Lock()
+		if c.held && c.fence == fence.Token {
+			c.selfFenceLocked("authoritative_loss", err)
+		}
+		c.mu.Unlock()
+		recordFenceRejection(c.cfg.Metrics, logger, boundary, fence, err)
+	}
+	return err
+}
+
+func (c *Coordinator) verifyLocalFence(fence Fence) error {
+	if fence.Key != c.cfg.Key || fence.HolderID != c.cfg.HolderID {
+		return fmt.Errorf("%w: fence identity mismatch for %s token %d", ErrLeaseLost, fence.Key, fence.Token)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.held || c.fence < 1 || c.fence != fence.Token {
+		return fmt.Errorf("%w: coordinator lost leadership for %s token %d", ErrLeaseLost, fence.Key, fence.Token)
+	}
+	if c.remainingUntilDeadlineLocked() <= 0 {
+		c.selfFenceLocked("deadline_margin", nil)
+		return fmt.Errorf("%w: coordinator deadline reached for %s token %d", ErrLeaseLost, fence.Key, fence.Token)
+	}
+	return nil
 }
 
 // CheckGuard reports whether ctx is still active and passes guard (when non-nil).

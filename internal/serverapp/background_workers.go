@@ -196,7 +196,6 @@ func startServeMaintenanceWorkers(ctx context.Context, logger *slog.Logger, trac
 	startSnapshotPushMaintenance(workers, logger, handlers)
 	if s := handlers.retentionSweeper; s != nil && (handlers.control != nil || handlers.controlService != nil || (handlers.node == nil && handlers.telemetry == nil)) && s.Ready(logger) {
 		s.Configure(logger, migCheck)
-		s.SetFenceGuard(workerlease.NewFenceGuard(handlers.workerLeaseStore, handlers.workerLeaseMetrics, logger, "retention_maintenance"))
 		runLeasedPeriodicWorker(workers, "retention_maintenance", workerlease.KeyControlRetention, s.Interval(), handlers.workerLeaseWindow, handlers.workerLeaseStore, logger, s.RunPass, handlers.workerLeaseMetrics)
 	}
 	return workers
@@ -238,7 +237,7 @@ func resolveWorkerLeaseWindow(_ time.Duration, configured time.Duration) time.Du
 	return time.Duration(defaultScheduleLeaseWindowMS) * time.Millisecond
 }
 
-func runLeasedPeriodicWorker(workers *backgroundWorkerGroup, name, leaseKey string, interval, leaseWindow time.Duration, leaseStore workerlease.LeaseStore, logger *slog.Logger, pass func(context.Context), metrics ...*workerlease.Metrics) {
+func runLeasedPeriodicWorker(workers *backgroundWorkerGroup, name, leaseKey string, interval, leaseWindow time.Duration, leaseStore workerlease.LeaseStore, logger *slog.Logger, pass func(context.Context, func(context.Context) error), metrics ...*workerlease.Metrics) {
 	runLeasedEventWorker(workers, name, leaseKey, interval, nil, leaseWindow, leaseStore, logger, pass, metrics...)
 }
 
@@ -286,7 +285,6 @@ func startMutationJournalMaintenance(workers *backgroundWorkerGroup, logger *slo
 		logger.Error("mutation journal maintenance disabled by invalid runtime config", "interval", interval, "batch_size", batch)
 		return
 	}
-	validateFence := workerlease.NewFenceGuard(handlers.workerLeaseStore, handlers.workerLeaseMetrics, logger, "mutation_journal_maintenance")
 	steps := []guardedMaintenanceStep{
 		{failMsg: "mutation journal publish pass failed", run: func(ctx context.Context) error { _, err := svc.PublishMutationJournals(ctx, batch); return err }},
 		{failMsg: "mutation journal reap pass failed", run: func(ctx context.Context) error { _, err := svc.ReapMutationJournals(ctx, batch); return err }},
@@ -295,7 +293,7 @@ func startMutationJournalMaintenance(workers *backgroundWorkerGroup, logger *slo
 		{failMsg: "job dependency reconciliation pass failed", run: func(ctx context.Context) error { _, err := svc.ReconcileJobDependencies(ctx, batch); return err }},
 		{failMsg: "job retry sweep pass failed", run: func(ctx context.Context) error { _, err := svc.SweepDueRetries(ctx, batch); return err }},
 	}
-	runOnce := func(ctx context.Context) {
+	runOnce := func(ctx context.Context, validateFence func(context.Context) error) {
 		if deferForControlMigration(handlers.controlMigration, logger, "control maintenance") {
 			return
 		}
@@ -315,8 +313,7 @@ func startNodeReaperMaintenance(workers *backgroundWorkerGroup, logger *slog.Log
 		logger.Error("node reaper disabled by invalid runtime config", "interval", interval, "batch_size", batch)
 		return
 	}
-	validateFence := workerlease.NewFenceGuard(handlers.workerLeaseStore, handlers.workerLeaseMetrics, logger, "node_reaper_maintenance")
-	runOnce := func(ctx context.Context) {
+	runOnce := func(ctx context.Context, validateFence func(context.Context) error) {
 		if deferForControlMigration(handlers.controlMigration, logger, "node maintenance") {
 			return
 		}
@@ -345,9 +342,8 @@ func startControlBacklogDispatcher(workers *backgroundWorkerGroup, logger *slog.
 	if handlers.controlMaintenanceInterval >= time.Millisecond {
 		interval = handlers.controlMaintenanceInterval
 	}
-	validateFence := workerlease.NewFenceGuard(handlers.workerLeaseStore, handlers.workerLeaseMetrics, logger, "control_backlog_dispatcher")
 	workers.Go("control_backlog_wake_sync", svc.RunBacklogWakeSync)
-	runLeasedEventWorker(workers, "control_backlog_dispatcher", workerlease.KeyControlBacklog, interval, svc.BacklogWakeChan(), handlers.workerLeaseWindow, handlers.workerLeaseStore, logger, func(ctx context.Context) {
+	runLeasedEventWorker(workers, "control_backlog_dispatcher", workerlease.KeyControlBacklog, interval, svc.BacklogWakeChan(), handlers.workerLeaseWindow, handlers.workerLeaseStore, logger, func(ctx context.Context, validateFence func(context.Context) error) {
 		if handlers.controlMigration != nil && handlers.controlMigration.incompleteErr() != nil {
 			return
 		}
@@ -360,17 +356,18 @@ func startControlBacklogDispatcher(workers *backgroundWorkerGroup, logger *slog.
 	}, handlers.workerLeaseMetrics)
 }
 
-func runLeasedEventWorker(workers *backgroundWorkerGroup, name, leaseKey string, fallbackInterval time.Duration, wakeCh <-chan struct{}, leaseWindow time.Duration, leaseStore workerlease.LeaseStore, logger *slog.Logger, pass func(context.Context), metrics ...*workerlease.Metrics) {
+func runLeasedEventWorker(workers *backgroundWorkerGroup, name, leaseKey string, fallbackInterval time.Duration, wakeCh <-chan struct{}, leaseWindow time.Duration, leaseStore workerlease.LeaseStore, logger *slog.Logger, pass func(context.Context, func(context.Context) error), metrics ...*workerlease.Metrics) {
 	if workers == nil || pass == nil || fallbackInterval < time.Millisecond {
 		return
 	}
 	if leaseStore == nil {
+		unguarded := func(ctx context.Context) { pass(ctx, nil) }
 		workers.Go(name, func(ctx context.Context) {
 			if wakeCh == nil {
-				runPeriodicWorker(ctx, fallbackInterval, pass)
+				runPeriodicWorker(ctx, fallbackInterval, unguarded)
 				return
 			}
-			workerlease.RunEventLoop(ctx, fallbackInterval, wakeCh, pass)
+			workerlease.RunEventLoop(ctx, fallbackInterval, wakeCh, unguarded)
 		})
 		return
 	}
@@ -385,7 +382,12 @@ func runLeasedEventWorker(workers *backgroundWorkerGroup, name, leaseKey string,
 		}
 		return
 	}
-	workers.Go(name, func(ctx context.Context) { coord.RunEventLoop(ctx, fallbackInterval, wakeCh, pass) })
+	validateFence := coord.NewFenceGuard(logger, name)
+	workers.Go(name, func(ctx context.Context) {
+		coord.RunEventLoop(ctx, fallbackInterval, wakeCh, func(passCtx context.Context) {
+			pass(passCtx, validateFence)
+		})
+	})
 }
 
 func startILBPolicyWorkers(workers *backgroundWorkerGroup, logger *slog.Logger, handlers planeHandlers) {
@@ -396,8 +398,7 @@ func startILBPolicyWorkers(workers *backgroundWorkerGroup, logger *slog.Logger, 
 	workers.Go("ilb_policy_sync", func(ctx context.Context) {
 		svc.RunILBPolicySync(ctx)
 	})
-	validateFence := workerlease.NewFenceGuard(handlers.workerLeaseStore, handlers.workerLeaseMetrics, logger, "ilb_slo_watchdog")
-	runWatchdog := func(ctx context.Context) {
+	runWatchdog := func(ctx context.Context, validateFence func(context.Context) error) {
 		if deferForControlMigration(handlers.controlMigration, logger, "ilb slo watchdog") {
 			return
 		}
@@ -431,8 +432,7 @@ func startILBAutoresearchWorker(workers *backgroundWorkerGroup, logger *slog.Log
 			return summary.Total, err
 		})
 	}
-	validateFence := workerlease.NewFenceGuard(handlers.workerLeaseStore, handlers.workerLeaseMetrics, logger, "ilb_autoresearch")
-	runAutoresearch := func(ctx context.Context) {
+	runAutoresearch := func(ctx context.Context, validateFence func(context.Context) error) {
 		if deferForControlMigration(handlers.controlMigration, logger, "ilb autoresearch") {
 			return
 		}
