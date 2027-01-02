@@ -1,10 +1,23 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"strings"
 	"testing"
 	"time"
 )
+
+func TestRunVersionFlag(t *testing.T) {
+	var out bytes.Buffer
+	if err := runWithOutput(context.Background(), []string{"--version"}, &out); err != nil {
+		t.Fatalf("runWithOutput(--version): %v", err)
+	}
+	got := out.String()
+	if !strings.HasPrefix(got, "chef-otlp-gateway ") || !strings.Contains(got, "commit=") || !strings.Contains(got, "built=") {
+		t.Fatalf("unexpected --version output: %q", got)
+	}
+}
 
 func TestRunRequiresListenAddress(t *testing.T) {
 	t.Setenv("CHEF_OTLP_GATEWAY_LISTEN_ADDR", "")
