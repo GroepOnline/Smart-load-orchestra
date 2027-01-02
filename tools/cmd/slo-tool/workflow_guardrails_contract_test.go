@@ -1,0 +1,317 @@
+package main
+
+import (
+	"fmt"
+	"path/filepath"
+	"reflect"
+	"sort"
+	"strings"
+	"testing"
+)
+
+var (
+	approvedSelfHostedRunners = [][]any{
+		{"self-hosted", "Linux", "X64", "slo-cluster"},
+		{"self-hosted", "Linux", "ARM64", "slo-arm64", "lanes-arm64"},
+	}
+
+	approvedPRHybridRunners = map[string]bool{
+		`${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["ubuntu-24.04"]' || '["self-hosted","Linux","ARM64","slo-arm64","lanes-arm64"]') }}`:     true,
+		`${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["ubuntu-24.04"]' || '["self-hosted","Linux","X64","slo-cluster"]') }}`:                   true,
+		`${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["ubuntu-24.04-arm"]' || '["self-hosted","Linux","ARM64","slo-arm64","lanes-arm64"]') }}`: true,
+	}
+
+	// Audited workflows that intentionally enforce job-level concurrency instead
+	// of top-level workflow concurrency (see insight_queue_contract_test.go).
+	auditedJobLevelConcurrencyWorkflows = map[string]string{
+		"error-to-insight.yml": "triage",
+	}
+)
+
+func discoverWorkflowFiles(t *testing.T, root string) []string {
+	t.Helper()
+	var files []string
+	for _, pattern := range []string{"*.yml", "*.yaml"} {
+		matches, err := filepath.Glob(filepath.Join(root, ".github", "workflows", pattern))
+		if err != nil {
+			t.Fatalf("glob workflows %s: %v", pattern, err)
+		}
+		files = append(files, matches...)
+	}
+	sort.Strings(files)
+	if len(files) == 0 {
+		t.Fatal("no workflow files found under .github/workflows/")
+	}
+	return files
+}
+
+func workflowTriggerNames(doc map[string]any) []string {
+	onVal, exists := doc["on"]
+	if !exists {
+		return nil
+	}
+	var names []string
+	switch v := onVal.(type) {
+	case string:
+		names = append(names, v)
+	case []any:
+		for _, item := range v {
+			if s, ok := item.(string); ok {
+				names = append(names, s)
+			}
+		}
+	case map[string]any:
+		for k := range v {
+			names = append(names, k)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+func isPRCapableWorkflow(triggers []string) bool {
+	for _, tr := range triggers {
+		if tr == "pull_request" || tr == "pull_request_target" || tr == "merge_group" {
+			return true
+		}
+	}
+	return false
+}
+
+func isApprovedSelfHostedRunner(runsOn any) bool {
+	for _, allowed := range approvedSelfHostedRunners {
+		if reflect.DeepEqual(runsOn, allowed) {
+			return true
+		}
+	}
+	return false
+}
+
+func isApprovedMatrixSelfHostedRunner(job map[string]any) bool {
+	if runsOn, _ := job["runs-on"].(string); runsOn != "${{ matrix.runs_on }}" {
+		return false
+	}
+	strategy, _ := job["strategy"].(map[string]any)
+	matrix, _ := strategy["matrix"].(map[string]any)
+	includes, _ := matrix["include"].([]any)
+	if len(includes) == 0 {
+		return false
+	}
+	for _, raw := range includes {
+		entry, ok := raw.(map[string]any)
+		if !ok || !isApprovedSelfHostedRunner(entry["runs_on"]) {
+			return false
+		}
+	}
+	return true
+}
+
+func validateJobRunner(workflowName, jobID string, job map[string]any, prCapable bool) error {
+	if uses, _ := job["uses"].(string); uses != "" {
+		// Reusable workflow call jobs delegate runner selection to the callee.
+		return nil
+	}
+	runsOn := job["runs-on"]
+	if isApprovedSelfHostedRunner(runsOn) || isApprovedMatrixSelfHostedRunner(job) {
+		return nil
+	}
+	if prCapable {
+		if expr, ok := runsOn.(string); ok && approvedPRHybridRunners[expr] {
+			return nil
+		}
+		return fmt.Errorf("%s job %q uses unapproved PR-capable runner %#v", workflowName, jobID, runsOn)
+	}
+	return fmt.Errorf("%s non-PR job %q must use approved self-hosted runner labels, got %#v", workflowName, jobID, runsOn)
+}
+
+func validateCheckoutSteps(workflowName, jobID string, job map[string]any) error {
+	steps, _ := job["steps"].([]any)
+	for idx, raw := range steps {
+		step, _ := raw.(map[string]any)
+		uses, _ := step["uses"].(string)
+		if uses != "actions/checkout" && !strings.HasPrefix(uses, "actions/checkout@") {
+			continue
+		}
+		env, _ := step["env"].(map[string]any)
+		if env["GIT_CONFIG_COUNT"] != "1" ||
+			env["GIT_CONFIG_KEY_0"] != "http.version" ||
+			env["GIT_CONFIG_VALUE_0"] != "HTTP/1.1" {
+			return fmt.Errorf(
+				"%s job %q step %d (%s) missing HTTP/1.1 checkout env vars (GIT_CONFIG_COUNT=1, GIT_CONFIG_KEY_0=http.version, GIT_CONFIG_VALUE_0=HTTP/1.1)",
+				workflowName, jobID, idx, uses,
+			)
+		}
+		withMap, _ := step["with"].(map[string]any)
+		if persist, ok := withMap["persist-credentials"].(bool); !ok || persist {
+			return fmt.Errorf("%s job %q step %d (%s) must set persist-credentials: false", workflowName, jobID, idx, uses)
+		}
+	}
+	return nil
+}
+
+func hasNonEmptyConcurrency(val any) bool {
+	switch c := val.(type) {
+	case string:
+		return strings.TrimSpace(c) != ""
+	case map[string]any:
+		return len(c) > 0
+	default:
+		return false
+	}
+}
+
+func validateWorkflowConcurrency(workflowName string, doc, jobs map[string]any) error {
+	if auditedJob, isAudited := auditedJobLevelConcurrencyWorkflows[workflowName]; isAudited {
+		if _, hasTop := doc["concurrency"]; hasTop {
+			return fmt.Errorf("%s must keep job-level concurrency on %q (no top-level concurrency)", workflowName, auditedJob)
+		}
+		job, _ := jobs[auditedJob].(map[string]any)
+		if job == nil || !hasNonEmptyConcurrency(job["concurrency"]) {
+			return fmt.Errorf("%s audited job %q missing job-level concurrency", workflowName, auditedJob)
+		}
+		return nil
+	}
+	if !hasNonEmptyConcurrency(doc["concurrency"]) {
+		return fmt.Errorf("%s must declare top-level concurrency", workflowName)
+	}
+	return nil
+}
+
+func validateNightlyWorkflowSpecifics(triggers []string, jobs map[string]any) error {
+	wantTriggers := []string{"schedule", "workflow_dispatch"}
+	if !reflect.DeepEqual(triggers, wantTriggers) {
+		return fmt.Errorf("flaky-nightly.yml triggers = %v, want %v", triggers, wantTriggers)
+	}
+	flakyJob, _ := jobs["flaky"].(map[string]any)
+	wantFlaky := []any{"self-hosted", "Linux", "X64", "slo-cluster"}
+	if flakyJob == nil || !reflect.DeepEqual(flakyJob["runs-on"], wantFlaky) {
+		return fmt.Errorf("flaky-nightly.yml jobs.flaky runs-on must be %v", wantFlaky)
+	}
+	depsJob, _ := jobs["deps-tidy"].(map[string]any)
+	wantDeps := []any{"self-hosted", "Linux", "ARM64", "slo-arm64", "lanes-arm64"}
+	if depsJob == nil || !reflect.DeepEqual(depsJob["runs-on"], wantDeps) {
+		return fmt.Errorf("flaky-nightly.yml jobs.deps-tidy runs-on must be %v", wantDeps)
+	}
+	return nil
+}
+
+func validateWorkflowGuardrails(workflowName string, doc map[string]any) error {
+	jobs, _ := doc["jobs"].(map[string]any)
+	if len(jobs) == 0 {
+		return fmt.Errorf("%s missing jobs map", workflowName)
+	}
+	if err := validateWorkflowConcurrency(workflowName, doc, jobs); err != nil {
+		return err
+	}
+	triggers := workflowTriggerNames(doc)
+	prCapable := isPRCapableWorkflow(triggers)
+	if workflowName == "flaky-nightly.yml" {
+		if err := validateNightlyWorkflowSpecifics(triggers, jobs); err != nil {
+			return err
+		}
+	}
+	for jobID, rawJob := range jobs {
+		job, ok := rawJob.(map[string]any)
+		if !ok {
+			return fmt.Errorf("%s job %q is not a map", workflowName, jobID)
+		}
+		if err := validateJobRunner(workflowName, jobID, job, prCapable); err != nil {
+			return err
+		}
+		if err := validateCheckoutSteps(workflowName, jobID, job); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func TestRepoWideWorkflowGuardrails(t *testing.T) {
+	t.Parallel()
+	root := repoRoot(t)
+	for _, path := range discoverWorkflowFiles(t, root) {
+		name := filepath.Base(path)
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			doc := loadYAMLMap(t, path)
+			if err := validateWorkflowGuardrails(name, doc); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestRepoWideWorkflowGuardrailsRejectsMutations(t *testing.T) {
+	t.Parallel()
+	root := repoRoot(t)
+	flakyPath := filepath.Join(root, ".github", "workflows", "flaky-nightly.yml")
+	hygienePath := filepath.Join(root, ".github", "workflows", "hygiene.yml")
+	insightPath := filepath.Join(root, ".github", "workflows", "error-to-insight.yml")
+
+	cases := []struct {
+		name         string
+		workflowPath string
+		mutate       func(doc map[string]any)
+	}{
+		{
+			name:         "drop HTTP/1.1 checkout env var",
+			workflowPath: flakyPath,
+			mutate: func(doc map[string]any) {
+				jobs := doc["jobs"].(map[string]any)
+				flaky := jobs["flaky"].(map[string]any)
+				step := flaky["steps"].([]any)[0].(map[string]any)
+				delete(step["env"].(map[string]any), "GIT_CONFIG_VALUE_0")
+			},
+		},
+		{
+			name:         "bare ubuntu-24.04 on non-PR workflow",
+			workflowPath: flakyPath,
+			mutate: func(doc map[string]any) {
+				jobs := doc["jobs"].(map[string]any)
+				deps := jobs["deps-tidy"].(map[string]any)
+				deps["runs-on"] = "ubuntu-24.04"
+			},
+		},
+		{
+			name:         "bare ubuntu-24.04 on PR workflow",
+			workflowPath: hygienePath,
+			mutate: func(doc map[string]any) {
+				jobs := doc["jobs"].(map[string]any)
+				hygiene := jobs["hygiene"].(map[string]any)
+				hygiene["runs-on"] = "ubuntu-24.04"
+			},
+		},
+		{
+			name:         "remove top-level concurrency",
+			workflowPath: flakyPath,
+			mutate: func(doc map[string]any) {
+				delete(doc, "concurrency")
+			},
+		},
+		{
+			name:         "add pull_request trigger to flaky-nightly",
+			workflowPath: flakyPath,
+			mutate: func(doc map[string]any) {
+				doc["on"].(map[string]any)["pull_request"] = nil
+			},
+		},
+		{
+			name:         "remove audited job-level concurrency from error-to-insight",
+			workflowPath: insightPath,
+			mutate: func(doc map[string]any) {
+				jobs := doc["jobs"].(map[string]any)
+				delete(jobs["triage"].(map[string]any), "concurrency")
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			doc := loadYAMLMap(t, tc.workflowPath)
+			tc.mutate(doc)
+			if err := validateWorkflowGuardrails(filepath.Base(tc.workflowPath), doc); err == nil {
+				t.Fatalf("expected guardrail validation to fail for mutation %q", tc.name)
+			}
+		})
+	}
+}
