@@ -66,13 +66,13 @@ func TestSnapshotEmitterFenceValidatorBlocksStaleSequenceAndRetry(t *testing.T) 
 
 	// Case 2: Fence valid on attempt 1 (returns 503), then lost before retry attempt 2.
 	var checks atomic.Int32
-	emitter.fenceValidator = func(_ context.Context) error {
+	emitter.SetFenceValidator(func(_ context.Context) error {
 		// Check 1 = pre-sequence, Check 2 = pre-attempt-1, Check 3 = pre-attempt-2 (stale).
 		if checks.Add(1) >= 3 {
 			return errStaleFence
 		}
 		return nil
-	}
+	})
 	res, err = emitter.Push(context.Background(), map[string]any{"healthy": true})
 	if !errors.Is(err, errStaleFence) {
 		t.Fatalf("mid-retry stale Push err = %v; want %v", err, errStaleFence)

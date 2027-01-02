@@ -106,7 +106,7 @@ type SnapshotEmitter struct {
 	client           httpDoer
 	now              func() time.Time
 	seqAllocator     SequenceAllocator
-	fenceValidator   func(ctx context.Context) error
+	fenceGuard       snapshotFenceGuard
 	pushGate         chan struct{}
 	lastSeq          atomic.Int64
 }
@@ -155,7 +155,7 @@ func NewSnapshotEmitter(cfg SnapshotEmitterConfig) (*SnapshotEmitter, error) {
 		client:           client,
 		now:              nowFn,
 		seqAllocator:     cfg.SequenceAllocator,
-		fenceValidator:   cfg.FenceValidator,
+		fenceGuard:       snapshotFenceGuard{fn: cfg.FenceValidator},
 		pushGate:         make(chan struct{}, 1),
 	}, nil
 }
@@ -378,11 +378,17 @@ func (e *SnapshotEmitter) allocateSequenceID(ctx context.Context, now time.Time)
 	return e.nextSequenceID(now), nil
 }
 
-func (e *SnapshotEmitter) validateFence(ctx context.Context) error {
-	if e.fenceValidator == nil {
-		return nil
+// SetFenceValidator updates the fence guard invoked before sequence allocation
+// and each delivery attempt.
+func (e *SnapshotEmitter) SetFenceValidator(fn func(ctx context.Context) error) {
+	if e == nil {
+		return
 	}
-	return e.fenceValidator(ctx)
+	e.fenceGuard.set(fn)
+}
+
+func (e *SnapshotEmitter) validateFence(ctx context.Context) error {
+	return e.fenceGuard.validate(ctx)
 }
 
 func (e *SnapshotEmitter) nextSequenceID(now time.Time) int64 {

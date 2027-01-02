@@ -209,37 +209,39 @@ func (w *ndjsonCountingWriter) count() int {
 	return w.records
 }
 
-func runPerPassLeasedWorker(workers *backgroundWorkerGroup, name, leaseKey string, interval, leaseWindow time.Duration, leaseStore workerlease.LeaseStore, logger *slog.Logger, pass func(context.Context), metrics ...*workerlease.Metrics) {
+func runPerPassLeasedWorker(workers *backgroundWorkerGroup, name, leaseKey string, interval, leaseWindow time.Duration, leaseStore workerlease.LeaseStore, logger *slog.Logger, pass func(context.Context, func(context.Context) error), metrics ...*workerlease.Metrics) {
 	if workers == nil || pass == nil || interval <= 0 {
 		return
 	}
 	if leaseStore == nil {
+		unguarded := func(ctx context.Context) { pass(ctx, nil) }
 		workers.Go(name, func(ctx context.Context) {
-			workerlease.RunEventLoop(ctx, interval, nil, pass)
+			workerlease.RunEventLoop(ctx, interval, nil, unguarded)
 		})
 		return
-	}
-	var leaseMetrics *workerlease.Metrics
-	if len(metrics) > 0 {
-		leaseMetrics = metrics[0]
 	}
 	coord, err := workerlease.New(leaseStore, workerlease.Config{
 		Key:         leaseKey,
 		HolderID:    workerlease.NewHolderID(name),
 		LeaseWindow: resolveWorkerLeaseWindow(interval, leaseWindow),
+		Clock:       systemClock{},
 		Logger:      logger,
-		Metrics:     leaseMetrics,
+		Metrics:     workerlease.FirstMetrics(metrics...),
 	})
 	if err != nil {
 		logger.Warn("worker lease coordinator disabled; falling back to unleased loop", "worker", name, "lease_key", leaseKey, "error", err)
+		unguarded := func(ctx context.Context) { pass(ctx, nil) }
 		workers.Go(name, func(ctx context.Context) {
-			workerlease.RunEventLoop(ctx, interval, nil, pass)
+			workerlease.RunEventLoop(ctx, interval, nil, unguarded)
 		})
 		return
 	}
+	validateFence := coord.NewFenceGuard(logger, name)
 	workers.Go(name, func(ctx context.Context) {
 		workerlease.RunEventLoop(ctx, interval, nil, func(callCtx context.Context) {
-			coord.RunIfLeader(callCtx, pass)
+			coord.RunIfLeader(callCtx, func(passCtx context.Context) {
+				pass(passCtx, validateFence)
+			})
 			releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(callCtx), 2*time.Second)
 			defer cancel()
 			if relErr := coord.Release(releaseCtx); relErr != nil && logger != nil {

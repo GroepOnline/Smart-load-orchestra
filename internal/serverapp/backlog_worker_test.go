@@ -29,7 +29,7 @@ func TestControlBacklogLeaseKeyAndEventDrivenWake(t *testing.T) {
 		time.Second,
 		nil,
 		nil,
-		func(context.Context) {
+		func(context.Context, func(context.Context) error) {
 			runs.Add(1)
 			select {
 			case notified <- struct{}{}:

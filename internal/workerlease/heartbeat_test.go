@@ -324,6 +324,139 @@ func TestCoordinatorRunEventLoopStopsHeartbeatBeforeRelease(t *testing.T) {
 	}
 }
 
+func TestCoordinatorNewFenceGuardLongRenewedPassAndFailover(t *testing.T) {
+	start := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
+	clk := newManualTimerClock(start)
+	store := newHookedLeaseStore(start)
+	advance := func(d time.Duration) {
+		store.clock.Advance(d)
+		clk.Advance(d)
+	}
+
+	leaseWindow := 15 * time.Second
+	metrics := workerlease.NewMetrics()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	coordA, err := workerlease.New(store, workerlease.Config{
+		Key:         workerlease.KeyControlMaintenance,
+		HolderID:    "replica-a",
+		LeaseWindow: leaseWindow,
+		Clock:       clk,
+		Logger:      logger,
+		Metrics:     metrics,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	guard := coordA.NewFenceGuard(logger, "mutation_journal_maintenance")
+
+	stepReq := make(chan struct{})
+	stepRes := make(chan error, 1)
+	passDone := make(chan struct{})
+	var initialFence workerlease.Fence
+
+	go func() {
+		defer close(passDone)
+		coordA.RunIfLeader(context.Background(), func(passCtx context.Context) {
+			f, ok := workerlease.FenceFromContext(passCtx)
+			if !ok {
+				stepRes <- errors.New("missing fence in pass context")
+				return
+			}
+			initialFence = f
+			stepRes <- guard(passCtx)
+			for range stepReq {
+				// Verify passCtx fence identity stays stable across renewals.
+				cur, _ := workerlease.FenceFromContext(passCtx)
+				if cur.Key != initialFence.Key || cur.HolderID != initialFence.HolderID || cur.Token != initialFence.Token {
+					stepRes <- errors.New("passCtx fence identity changed during pass")
+					return
+				}
+				stepRes <- guard(passCtx)
+			}
+		})
+	}()
+
+	if err := <-stepRes; err != nil {
+		t.Fatalf("initial guard check failed: %v", err)
+	}
+
+	// Run 6 steps across 30s (> 15s initial LeaseWindow) with background renewals.
+	for step := range 6 {
+		advance(5 * time.Second)
+		select {
+		case <-store.renewDone:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("heartbeat renewal did not fire on step %d", step+1)
+		}
+		stepReq <- struct{}{}
+		if err := <-stepRes; err != nil {
+			t.Fatalf("guard rejected valid renewed pass at +%ds: %v", (step+1)*5, err)
+		}
+	}
+	if got := store.verifyCalls.Load(); got < 7 {
+		t.Fatalf("verifyCalls = %d; want >= 7", got)
+	}
+
+	// Simulate failover in Valkey: standby replica overwrites the lease with fence 2.
+	store.mu.Lock()
+	rec := store.records[workerlease.KeyControlMaintenance]
+	rec.holder = "replica-b"
+	rec.fence = 2
+	rec.lastFence = 2
+	store.mu.Unlock()
+
+	stepReq <- struct{}{}
+	err = <-stepRes
+	if !errors.Is(err, workerlease.ErrLeaseLost) || !errors.Is(err, redisstore.ErrFenceMismatch) {
+		t.Fatalf("post-failover guard err = %v; want ErrLeaseLost + ErrFenceMismatch", err)
+	}
+	close(stepReq)
+	<-passDone
+	if coordA.FenceToken() != 0 {
+		t.Fatalf("coordA fence after authoritative loss = %d; want 0", coordA.FenceToken())
+	}
+}
+
+func TestCoordinatorNewFenceGuardRejectsBeforeValkeyOnSelfFence(t *testing.T) {
+	start := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
+	clk := newManualTimerClock(start)
+	store := newHookedLeaseStore(start)
+
+	coord, err := workerlease.New(store, workerlease.Config{
+		Key:         workerlease.KeyNodeReaper,
+		HolderID:    "replica-a",
+		LeaseWindow: 15 * time.Second,
+		Clock:       clk,
+		Metrics:     workerlease.NewMetrics(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !coord.EnsureLeadership(context.Background()) {
+		t.Fatal("failed to acquire initial leadership")
+	}
+	fence, ok := coord.Fence()
+	if !ok {
+		t.Fatal("expected active fence")
+	}
+	guard := coord.NewFenceGuard(nil, "node_reaper_maintenance")
+
+	// Advance past the 12s local safety deadline without renewing so coordinator
+	// self-fences locally on guard evaluation without making a Valkey Verify call.
+	clk.Advance(12 * time.Second)
+	staleCtx := workerlease.WithFence(context.Background(), fence)
+	if err := guard(staleCtx); !errors.Is(err, workerlease.ErrLeaseLost) {
+		t.Fatalf("guard after local deadline err = %v; want ErrLeaseLost", err)
+	}
+	if got := store.verifyCalls.Load(); got != 0 {
+		t.Fatalf("verifyCalls = %d; want 0 (coordinator must reject locally before Valkey)", got)
+	}
+	if coord.FenceToken() != 0 {
+		t.Fatalf("fence token after local self-fence = %d; want 0", coord.FenceToken())
+	}
+}
+
 func TestCoordinatorLiveContextFencePropagatesRenewals(t *testing.T) {
 	start := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
 	clk := newManualTimerClock(start)

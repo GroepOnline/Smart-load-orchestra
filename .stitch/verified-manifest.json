@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "7b9e5367eac6369c3475aaba4d5a8c9ad894d21a",
-  "base_tree_sha": "755d3ac4f22ea8e4196ae344e492ddccb76b6785",
-  "diff_digest_sha256": "6af278940ff8e55fc177130946caaf5ac09404846c857b9423beca41c723a2aa",
+  "base_sha": "7e1785a9f2a44dc479005cfd32152c79a720d3e4",
+  "base_tree_sha": "e4a1357201b91389cd17658e3a05a087196d0dcf",
+  "diff_digest_sha256": "5855d0ebf89360752a1dbe28be3f1821aa3a6d7278ddd0113e3680cc10eeaa88",
   "checks": [
     "verify-gate"
   ],
@@ -150,7 +150,7 @@
     {
       "path": "internal/serverapp/background_workers.go",
       "status": "M",
-      "sha256": "19ab846a8a9d346c5f241586aeac6cecbee723789e7703d1ac8e0ef7122a2613"
+      "sha256": "be715e91fc1522480423c78ae6e0cdb5f8f415e64a87d110e39847eb34e24a72"
     },
     {
       "path": "internal/serverapp/ilb_autoresearch_split_test.go",
@@ -160,7 +160,7 @@
     {
       "path": "internal/serverapp/ilb_replay_exporter.go",
       "status": "A",
-      "sha256": "d6f3778cd05eb554c27357e9fbe5412aa90f6f3cd00719ae247a89f3882008e6"
+      "sha256": "961d26215e8f9e164dede3931aed5ce1aa838ffd3e4330dc86f725ba067a0826"
     },
     {
       "path": "internal/serverapp/plane_builders.go",

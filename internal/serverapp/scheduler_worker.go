@@ -22,8 +22,7 @@ func startScheduleTickerMaintenance(workers *backgroundWorkerGroup, logger *slog
 		}
 		return
 	}
-	validateFence := workerlease.NewFenceGuard(handlers.workerLeaseStore, handlers.workerLeaseMetrics, logger, "schedule_ticker_maintenance")
-	runOnce := func(ctx context.Context) {
+	runOnce := func(ctx context.Context, validateFence func(context.Context) error) {
 		if handlers.controlMigration != nil {
 			if err := handlers.controlMigration.incompleteErr(); err != nil {
 				if logger != nil {
