@@ -17,10 +17,6 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
-func parseDependsOnFlag(raw string) (domain.JobDependency, error) {
-	return jobflags.ParseDependsOnFlag(raw)
-}
-
 func mergeDependsOnFlags(existing []domain.JobDependency, rawFlags []string) ([]domain.JobDependency, error) {
 	return jobflags.MergeDependsOnFlags(existing, rawFlags)
 }

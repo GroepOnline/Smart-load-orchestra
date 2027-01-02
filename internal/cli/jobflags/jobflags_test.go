@@ -39,6 +39,14 @@ func TestParseAndMergeServiceFlags(t *testing.T) {
 	if _, err := ParseService("pg=" + img + ",port=99999"); err == nil {
 		t.Fatal("expected invalid port error")
 	}
+
+	mergedSvcs, err := MergeServices([]domain.ServiceContainer{svc}, []string{`{"name":"cache","image":"` + img + `","ports":[6379]}`})
+	if err != nil || len(mergedSvcs) != 2 || mergedSvcs[0].Name != "pg" || mergedSvcs[1].Name != "cache" {
+		t.Fatalf("MergeServices = (%+v, %v)", mergedSvcs, err)
+	}
+	if _, err := MergeServices([]domain.ServiceContainer{svc}, []string{"pg=" + img}); err == nil {
+		t.Fatal("expected duplicate --service error")
+	}
 }
 
 func TestParseAndApplyOutputInputs(t *testing.T) {
@@ -106,5 +114,60 @@ func TestWriteAttemptsTable(t *testing.T) {
 		if !strings.Contains(text, want) {
 			t.Fatalf("attempts table missing %q:\n%s", want, text)
 		}
+	}
+}
+
+func TestParseAndMergeDependsOnFlags(t *testing.T) {
+	up1 := "job_01J00000000000000000000001"
+	up2 := "job_01J00000000000000000000002"
+
+	dep, err := ParseDependsOnFlag(up1 + ":allow_failure")
+	if err != nil || dep.JobID != up1 || !dep.AllowFailure {
+		t.Fatalf("ParseDependsOnFlag(allow_failure) = (%+v, %v)", dep, err)
+	}
+	dep, err = ParseDependsOnFlag(up2 + ":false")
+	if err != nil || dep.JobID != up2 || dep.AllowFailure {
+		t.Fatalf("ParseDependsOnFlag(false) = (%+v, %v)", dep, err)
+	}
+	for _, bad := range []string{"", "bad-id", up1 + ":unknown"} {
+		if _, err := ParseDependsOnFlag(bad); err == nil {
+			t.Fatalf("ParseDependsOnFlag(%q) succeeded, want error", bad)
+		}
+	}
+
+	merged, err := MergeDependsOnFlags([]domain.JobDependency{{JobID: up1}}, []string{up2 + ":true"})
+	if err != nil || len(merged) != 2 || !merged[1].AllowFailure {
+		t.Fatalf("MergeDependsOnFlags = (%+v, %v)", merged, err)
+	}
+	if _, err := MergeDependsOnFlags([]domain.JobDependency{{JobID: up1}}, []string{up1}); err == nil {
+		t.Fatal("expected duplicate --depends-on error")
+	}
+	if _, err := MergeDependsOnFlags([]domain.JobDependency{{JobID: "bad"}}, nil); err == nil {
+		t.Fatal("expected invalid existing depends_on error")
+	}
+}
+
+func TestApplyServiceFlagsToDoc(t *testing.T) {
+	img := "postgres@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	doc := map[string]any{
+		"service_refs": []string{"redis"},
+		"services":     []map[string]any{{"name": "db", "image": img}},
+	}
+	if err := ApplyServiceFlagsToDoc(doc, []string{"postgres"}, []string{"cache=" + img + ",port=6379"}); err != nil {
+		t.Fatalf("ApplyServiceFlagsToDoc: %v", err)
+	}
+	refs, ok := doc["service_refs"].([]string)
+	if !ok || len(refs) != 2 || refs[0] != "redis" || refs[1] != "postgres" {
+		t.Fatalf("service_refs = %#v", doc["service_refs"])
+	}
+	svcs, ok := doc["services"].([]domain.ServiceContainer)
+	if !ok || len(svcs) != 2 || svcs[0].Name != "db" || svcs[1].Name != "cache" {
+		t.Fatalf("services = %#v", doc["services"])
+	}
+	if err := ApplyServiceFlagsToDoc(doc, []string{"redis"}, nil); err == nil {
+		t.Fatal("expected duplicate service_ref error")
+	}
+	if err := ApplyServiceFlagsToDoc(doc, nil, []string{"db=" + img}); err == nil {
+		t.Fatal("expected duplicate service error")
 	}
 }

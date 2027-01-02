@@ -144,7 +144,7 @@ func TestBuildAggregatesCacheTelemetryAndActiveSidecars(t *testing.T) {
 		items: map[domain.EntityKind][]json.RawMessage{
 			domain.KindJob: {
 				mustRaw(t, domain.Job{
-					Envelope:    domain.Envelope{ID: "job_1"},
+					ID:          "job_1",
 					State:       domain.JobRunning,
 					ServiceRefs: []string{"postgres"},
 					Services: []domain.ServiceContainer{
@@ -153,12 +153,12 @@ func TestBuildAggregatesCacheTelemetryAndActiveSidecars(t *testing.T) {
 					},
 				}),
 				mustRaw(t, domain.Job{
-					Envelope:    domain.Envelope{ID: "job_2"},
+					ID:          "job_2",
 					State:       domain.JobDispatching,
 					ServiceRefs: []string{"valkey"},
 				}),
 				mustRaw(t, domain.Job{
-					Envelope:    domain.Envelope{ID: "job_3"},
+					ID:          "job_3",
 					State:       domain.JobSucceeded,
 					ServiceRefs: []string{"ignored-completed"},
 				}),

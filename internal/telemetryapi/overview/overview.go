@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"strconv"
 	"time"
@@ -332,9 +333,7 @@ func ApplyAttemptTelemetry(att domain.Attempt, out *telemetryhttp.RuntimeAttempt
 	}
 	if out.Outputs == nil && len(att.Outputs) > 0 {
 		copied := make(map[string]string, len(att.Outputs))
-		for k, v := range att.Outputs {
-			copied[k] = v
-		}
+		maps.Copy(copied, att.Outputs)
 		out.Outputs = &copied
 	}
 }

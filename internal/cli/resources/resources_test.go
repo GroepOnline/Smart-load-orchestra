@@ -118,3 +118,89 @@ func TestCacheStoreListAndGetTableAndJSON(t *testing.T) {
 		t.Fatal("expected error for missing subcommand")
 	}
 }
+
+func TestResourceCommandsHelpShorthandAndErrors(t *testing.T) {
+	profCmd := ProfileCommand(testDeps(t, func(path string) ([]byte, error) {
+		if strings.HasPrefix(path, "/v1/control/profiles/prf_empty") {
+			return []byte(`{"id":"prf_empty","revision":1}`), nil
+		}
+		if strings.HasPrefix(path, "/v1/control/profiles/prf_bad") {
+			return []byte(`not-json`), nil
+		}
+		return []byte(`{"items":[]}`), nil
+	}))
+
+	var out, errBuf bytes.Buffer
+	if err := profCmd(context.Background(), []string{"--help"}, nil, &out, &errBuf); err != nil {
+		t.Fatalf("profile --help: %v", err)
+	}
+	if !strings.Contains(out.String(), "chef-cli profile") {
+		t.Fatalf("profile help missing usage: %s", out.String())
+	}
+
+	out.Reset()
+	if err := profCmd(context.Background(), []string{"prf_empty"}, nil, &out, &errBuf); err != nil {
+		t.Fatalf("profile shorthand get: %v", err)
+	}
+	if !strings.Contains(out.String(), "prf_empty") || !strings.Contains(out.String(), "SERVICE_TEMPLATES") {
+		t.Fatalf("profile shorthand get unexpected: %s", out.String())
+	}
+
+	out.Reset()
+	if err := profCmd(context.Background(), []string{"list", "--json"}, nil, &out, &errBuf); err != nil {
+		t.Fatalf("profile list --json: %v", err)
+	}
+	if !strings.Contains(out.String(), `"items":[]`) {
+		t.Fatalf("profile list --json unexpected: %s", out.String())
+	}
+
+	if err := profCmd(context.Background(), []string{"get", "prf_bad"}, nil, &out, &errBuf); err == nil {
+		t.Fatal("expected JSON decode error for profile get")
+	}
+	if err := profCmd(context.Background(), []string{"get"}, nil, &out, &errBuf); err == nil {
+		t.Fatal("expected error for profile get without id")
+	}
+	if err := profCmd(context.Background(), []string{"list", "extra"}, nil, &out, &errBuf); err == nil {
+		t.Fatal("expected error for profile list with positional arg")
+	}
+}
+
+func TestCacheStoreEmptyAndErrorPaths(t *testing.T) {
+	storeCmd := CacheStoreCommand(testDeps(t, func(path string) ([]byte, error) {
+		if strings.HasPrefix(path, "/v1/control/cache-stores/csh_err") {
+			return nil, errors.New("backend unavailable")
+		}
+		if strings.HasPrefix(path, "/v1/control/cache-stores/csh_min") {
+			return []byte(`{"id":"csh_min","revision":1}`), nil
+		}
+		return []byte(`{"items":[{"id":"csh_min","revision":1}],"next_cursor":"csh_min"}`), nil
+	}))
+
+	var out, errBuf bytes.Buffer
+	if err := storeCmd(context.Background(), []string{"help"}, nil, &out, &errBuf); err != nil {
+		t.Fatalf("cache-store help: %v", err)
+	}
+	if !strings.Contains(out.String(), "chef-cli cache-store") {
+		t.Fatalf("cache-store help missing usage: %s", out.String())
+	}
+
+	out.Reset()
+	if err := storeCmd(context.Background(), []string{"list"}, nil, &out, &errBuf); err != nil {
+		t.Fatalf("cache-store minimal list: %v", err)
+	}
+	if !strings.Contains(out.String(), "next_cursor: csh_min") {
+		t.Fatalf("cache-store list missing next_cursor: %s", out.String())
+	}
+
+	out.Reset()
+	if err := storeCmd(context.Background(), []string{"csh_min"}, nil, &out, &errBuf); err != nil {
+		t.Fatalf("cache-store shorthand get: %v", err)
+	}
+	if !strings.Contains(out.String(), "csh_min") {
+		t.Fatalf("cache-store shorthand get unexpected: %s", out.String())
+	}
+
+	if err := storeCmd(context.Background(), []string{"get", "csh_err"}, nil, &out, &errBuf); err == nil {
+		t.Fatal("expected read error for cache-store get")
+	}
+}

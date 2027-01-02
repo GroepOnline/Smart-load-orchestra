@@ -89,8 +89,8 @@ func ParseServiceRef(raw string) (string, error) {
 
 // MergeServiceRefs merges existing and CLI-provided service_refs without duplicates.
 func MergeServiceRefs(existing, rawFlags []string) ([]string, error) {
-	out := make([]string, 0, len(existing)+len(rawFlags))
-	seen := make(map[string]struct{}, len(existing)+len(rawFlags))
+	var out []string
+	seen := make(map[string]struct{})
 	for _, ref := range existing {
 		name, err := ParseServiceRef(ref)
 		if err != nil {
@@ -124,14 +124,7 @@ func ParseService(raw string) (domain.ServiceContainer, error) {
 		return domain.ServiceContainer{}, fmt.Errorf("invalid --service %q: empty value", raw)
 	}
 	if strings.HasPrefix(trimmed, "{") {
-		var svc domain.ServiceContainer
-		if err := json.Unmarshal([]byte(trimmed), &svc); err != nil {
-			return domain.ServiceContainer{}, fmt.Errorf("invalid --service JSON: %w", err)
-		}
-		if strings.TrimSpace(svc.Name) == "" || strings.TrimSpace(svc.Image) == "" {
-			return domain.ServiceContainer{}, fmt.Errorf("invalid --service JSON: name and image are required")
-		}
-		return svc, nil
+		return parseServiceJSON(trimmed)
 	}
 	parts := strings.Split(trimmed, ",")
 	name, image, ok := strings.Cut(parts[0], "=")
@@ -142,41 +135,60 @@ func ParseService(raw string) (domain.ServiceContainer, error) {
 	}
 	svc := domain.ServiceContainer{Name: name, Image: image}
 	for _, opt := range parts[1:] {
-		opt = strings.TrimSpace(opt)
-		if opt == "" {
-			continue
-		}
-		k, v, hasEq := strings.Cut(opt, "=")
-		if !hasEq {
-			return domain.ServiceContainer{}, fmt.Errorf("invalid --service option %q: want key=value", opt)
-		}
-		switch strings.TrimSpace(k) {
-		case "port":
-			p, err := strconv.Atoi(strings.TrimSpace(v))
-			if err != nil || p < 1 || p > 65535 {
-				return domain.ServiceContainer{}, fmt.Errorf("invalid --service port %q: want 1..65535", v)
-			}
-			svc.Ports = append(svc.Ports, int32(p))
-		case "env":
-			ek, ev, ok := strings.Cut(v, "=")
-			if !ok || strings.TrimSpace(ek) == "" {
-				return domain.ServiceContainer{}, fmt.Errorf("invalid --service env %q: want KEY=VALUE", v)
-			}
-			if svc.Env == nil {
-				svc.Env = make(map[string]string)
-			}
-			svc.Env[strings.TrimSpace(ek)] = ev
-		default:
-			return domain.ServiceContainer{}, fmt.Errorf("invalid --service option %q: supported options are port and env", k)
+		if err := parseServiceOption(&svc, opt); err != nil {
+			return domain.ServiceContainer{}, err
 		}
 	}
 	return svc, nil
 }
 
+func parseServiceJSON(trimmed string) (domain.ServiceContainer, error) {
+	var svc domain.ServiceContainer
+	if err := json.Unmarshal([]byte(trimmed), &svc); err != nil {
+		return domain.ServiceContainer{}, fmt.Errorf("invalid --service JSON: %w", err)
+	}
+	if strings.TrimSpace(svc.Name) == "" || strings.TrimSpace(svc.Image) == "" {
+		return domain.ServiceContainer{}, fmt.Errorf("invalid --service JSON: name and image are required")
+	}
+	return svc, nil
+}
+
+func parseServiceOption(svc *domain.ServiceContainer, rawOpt string) error {
+	opt := strings.TrimSpace(rawOpt)
+	if opt == "" {
+		return nil
+	}
+	k, v, hasEq := strings.Cut(opt, "=")
+	if !hasEq {
+		return fmt.Errorf("invalid --service option %q: want key=value", opt)
+	}
+	switch strings.TrimSpace(k) {
+	case "port":
+		p, err := strconv.ParseInt(strings.TrimSpace(v), 10, 32)
+		if err != nil || p < 1 || p > 65535 {
+			return fmt.Errorf("invalid --service port %q: want 1..65535", v)
+		}
+		svc.Ports = append(svc.Ports, int32(p))
+		return nil
+	case "env":
+		ek, ev, ok := strings.Cut(v, "=")
+		if !ok || strings.TrimSpace(ek) == "" {
+			return fmt.Errorf("invalid --service env %q: want KEY=VALUE", v)
+		}
+		if svc.Env == nil {
+			svc.Env = make(map[string]string)
+		}
+		svc.Env[strings.TrimSpace(ek)] = ev
+		return nil
+	default:
+		return fmt.Errorf("invalid --service option %q: supported options are port and env", k)
+	}
+}
+
 // MergeServices merges existing and CLI-provided ServiceContainer specs without duplicate names.
 func MergeServices(existing []domain.ServiceContainer, rawFlags []string) ([]domain.ServiceContainer, error) {
-	out := make([]domain.ServiceContainer, 0, len(existing)+len(rawFlags))
-	seen := make(map[string]struct{}, len(existing)+len(rawFlags))
+	var out []domain.ServiceContainer
+	seen := make(map[string]struct{})
 	for _, svc := range existing {
 		if _, dup := seen[svc.Name]; dup {
 			return nil, fmt.Errorf("duplicate service %q", svc.Name)
