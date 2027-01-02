@@ -16,11 +16,11 @@
     {
       "name": "telemetry-v1.yaml",
       "version": "1.0.0",
-      "sha256": "815f0a2aa732137106fbb97ddff1c07f6cf30da0495d004064fb49dbb0760ccd",
-      "operations": 18
+      "sha256": "19bc6e02ed07261ee9c3fd4658722858f7b50b9006090048367597fb2e17fa0f",
+      "operations": 19
     }
   ],
-  "uniqueDocumentedOperations": 171,
+  "uniqueDocumentedOperations": 172,
   "sdkOperations": [
     {
       "operationId": "AcquireExclusiveLease",
@@ -366,6 +366,11 @@
       "operationId": "GetJob",
       "route": "GET /v1/control/jobs/{id}",
       "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "GetJobDiagnostics",
+      "route": "GET /v1/telemetry/jobs/{job_id}/diagnostics",
+      "contract": "telemetry-v1.yaml"
     },
     {
       "operationId": "GetJobGraph",
