@@ -28,6 +28,9 @@ func TestVerifyGateMatchesRequiredWorkflowChecks(t *testing.T) {
 		`"make", "verify-ts-sdk"`,
 		`"verify-ts-sdk"`,
 		"packages/orchestra-sdk",
+		`"make", "verify-mobile-ui"`,
+		`"verify-mobile-ui"`,
+		"web/mobile",
 		"package.json",
 	} {
 		if !strings.Contains(gateSrc, token) {
@@ -112,6 +115,15 @@ func assertVerifyWorkflowRequiresLocalGateChecks(t *testing.T) {
 	tsStep := findStep(t, jobSteps(t, tsJob), "Build and test @groeponline/orchestra-sdk")
 	if got, _ := tsStep["run"].(string); strings.TrimSpace(got) != "make verify-ts-sdk" {
 		t.Errorf("verify.yml verify-ts-sdk run=%q, want %q", got, "make verify-ts-sdk")
+	}
+
+	mobileJob, ok := vJobs["verify-mobile-ui"]
+	if !ok {
+		t.Fatal("verify.yml missing verify-mobile-ui job")
+	}
+	mobileStep := findStep(t, jobSteps(t, mobileJob), "Build, typecheck, and test Orchestra mobile PWA")
+	if got, _ := mobileStep["run"].(string); strings.TrimSpace(got) != "make verify-mobile-ui" {
+		t.Errorf("verify.yml verify-mobile-ui run=%q, want %q", got, "make verify-mobile-ui")
 	}
 }
 
