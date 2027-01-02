@@ -1024,7 +1024,7 @@ func TestWorkflowsDoNotHardPinEphemeralRunner(t *testing.T) {
 	}
 
 	statelessJobs := map[string][]string{
-		".github/workflows/verify.yml":             {"upload-coverage-go", "verify-ts-sdk", "verify"},
+		".github/workflows/verify.yml":             {"upload-coverage-go", "verify-ts-sdk", "verify-mobile-ui", "verify"},
 		".github/workflows/hygiene.yml":            {"hygiene"},
 		".github/workflows/auto-tag.yml":           {"auto-tag"},
 		".github/workflows/release.yml":            {"validate-and-build", "publish-github-release", "stage-m4-release", "notify-posthog-release"},
