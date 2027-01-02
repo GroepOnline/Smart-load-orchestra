@@ -2198,6 +2198,36 @@ func (e SecretRefSchemaVersion) Valid() bool {
 	}
 }
 
+// Defines values for SourceIngestMappingVendor.
+const (
+	SourceIngestMappingVendorCanonical       SourceIngestMappingVendor = "canonical"
+	SourceIngestMappingVendorChefgroepStatus SourceIngestMappingVendor = "chefgroep_status"
+	SourceIngestMappingVendorComposio        SourceIngestMappingVendor = "composio"
+	SourceIngestMappingVendorGeneric         SourceIngestMappingVendor = "generic"
+	SourceIngestMappingVendorGithub          SourceIngestMappingVendor = "github"
+	SourceIngestMappingVendorLinear          SourceIngestMappingVendor = "linear"
+)
+
+// Valid indicates whether the value is a known member of the SourceIngestMappingVendor enum.
+func (e SourceIngestMappingVendor) Valid() bool {
+	switch e {
+	case SourceIngestMappingVendorCanonical:
+		return true
+	case SourceIngestMappingVendorChefgroepStatus:
+		return true
+	case SourceIngestMappingVendorComposio:
+		return true
+	case SourceIngestMappingVendorGeneric:
+		return true
+	case SourceIngestMappingVendorGithub:
+		return true
+	case SourceIngestMappingVendorLinear:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SourceSchemaVersion.
 const (
 	SourceSchemaVersionN10 SourceSchemaVersion = "1.0"
@@ -2207,6 +2237,63 @@ const (
 func (e SourceSchemaVersion) Valid() bool {
 	switch e {
 	case SourceSchemaVersionN10:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SourceSignatureScheme.
+const (
+	SourceSignatureSchemeBearer           SourceSignatureScheme = "bearer"
+	SourceSignatureSchemeComposio         SourceSignatureScheme = "composio"
+	SourceSignatureSchemeGithub           SourceSignatureScheme = "github"
+	SourceSignatureSchemeLinear           SourceSignatureScheme = "linear"
+	SourceSignatureSchemeStandardWebhooks SourceSignatureScheme = "standard_webhooks"
+)
+
+// Valid indicates whether the value is a known member of the SourceSignatureScheme enum.
+func (e SourceSignatureScheme) Valid() bool {
+	switch e {
+	case SourceSignatureSchemeBearer:
+		return true
+	case SourceSignatureSchemeComposio:
+		return true
+	case SourceSignatureSchemeGithub:
+		return true
+	case SourceSignatureSchemeLinear:
+		return true
+	case SourceSignatureSchemeStandardWebhooks:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SourceIngestPreviewResponseVendor.
+const (
+	SourceIngestPreviewResponseVendorCanonical       SourceIngestPreviewResponseVendor = "canonical"
+	SourceIngestPreviewResponseVendorChefgroepStatus SourceIngestPreviewResponseVendor = "chefgroep_status"
+	SourceIngestPreviewResponseVendorComposio        SourceIngestPreviewResponseVendor = "composio"
+	SourceIngestPreviewResponseVendorGeneric         SourceIngestPreviewResponseVendor = "generic"
+	SourceIngestPreviewResponseVendorGithub          SourceIngestPreviewResponseVendor = "github"
+	SourceIngestPreviewResponseVendorLinear          SourceIngestPreviewResponseVendor = "linear"
+)
+
+// Valid indicates whether the value is a known member of the SourceIngestPreviewResponseVendor enum.
+func (e SourceIngestPreviewResponseVendor) Valid() bool {
+	switch e {
+	case SourceIngestPreviewResponseVendorCanonical:
+		return true
+	case SourceIngestPreviewResponseVendorChefgroepStatus:
+		return true
+	case SourceIngestPreviewResponseVendorComposio:
+		return true
+	case SourceIngestPreviewResponseVendorGeneric:
+		return true
+	case SourceIngestPreviewResponseVendorGithub:
+		return true
+	case SourceIngestPreviewResponseVendorLinear:
 		return true
 	default:
 		return false
@@ -3402,6 +3489,27 @@ type Identity struct {
 	Subject string   `json:"subject"`
 }
 
+// InboundIngestEvent Normalized canonical inbound event produced from a vendor webhook payload.
+type InboundIngestEvent struct {
+	Detail        *map[string]any `json:"detail,omitempty"`
+	Label         *string         `json:"label,omitempty"`
+	Message       *string         `json:"message,omitempty"`
+	SchemaVersion *string         `json:"schema_version,omitempty"`
+	Source        string          `json:"source"`
+	Subject       *string         `json:"subject,omitempty"`
+	Ts            *string         `json:"ts,omitempty"`
+	Type          string          `json:"type"`
+}
+
+// InboundTriggerMetadata Verified tenant-bound trigger metadata attached to accepted inbound webhook outbox events.
+type InboundTriggerMetadata struct {
+	AuthorizedTenantId string  `json:"authorized_tenant_id"`
+	Label              *string `json:"label,omitempty"`
+	RawSource          *string `json:"raw_source,omitempty"`
+	RawType            *string `json:"raw_type,omitempty"`
+	Subject            *string `json:"subject,omitempty"`
+}
+
 // Job Queued or dispatched workload request targeting a pool and execution profile.
 type Job struct {
 	// ApprovalId Optional read-only identifier of the linked approval record for an approval_gate job once activated.
@@ -4570,19 +4678,65 @@ type SecretRefSchemaVersion string
 
 // Source Inbound event or webhook source with trust tier and label mapping.
 type Source struct {
-	CreatedAt       time.Time           `json:"created_at"`
-	CronPriorityCap int                 `json:"cron_priority_cap"`
-	Id              string              `json:"id"`
-	LabelMapping    map[string]string   `json:"label_mapping"`
-	Revision        int                 `json:"revision"`
-	SchemaVersion   SourceSchemaVersion `json:"schema_version"`
-	SecretRef       string              `json:"secret_ref"`
-	TrustTier       string              `json:"trust_tier"`
-	UpdatedAt       time.Time           `json:"updated_at"`
+	CreatedAt       time.Time `json:"created_at"`
+	CronPriorityCap int       `json:"cron_priority_cap"`
+	Id              string    `json:"id"`
+	IngestMapping   *struct {
+		DetailFields    *map[string]string         `json:"detail_fields,omitempty"`
+		EventTypeHeader *string                    `json:"event_type_header,omitempty"`
+		EventTypePath   *string                    `json:"event_type_path,omitempty"`
+		LabelPath       *string                    `json:"label_path,omitempty"`
+		MessagePath     *string                    `json:"message_path,omitempty"`
+		SourceName      *string                    `json:"source_name,omitempty"`
+		StaticLabels    *map[string]string         `json:"static_labels,omitempty"`
+		SubjectPath     *string                    `json:"subject_path,omitempty"`
+		TimestampPath   *string                    `json:"timestamp_path,omitempty"`
+		Vendor          *SourceIngestMappingVendor `json:"vendor,omitempty"`
+	} `json:"ingest_mapping,omitempty"`
+	LabelMapping       map[string]string      `json:"label_mapping"`
+	ReplayToleranceSec *int                   `json:"replay_tolerance_sec,omitempty"`
+	Revision           int                    `json:"revision"`
+	SchemaVersion      SourceSchemaVersion    `json:"schema_version"`
+	SecretRef          *string                `json:"secret_ref,omitempty"`
+	SecretRefs         *[]string              `json:"secret_refs,omitempty"`
+	SignatureScheme    *SourceSignatureScheme `json:"signature_scheme,omitempty"`
+	TenantId           *string                `json:"tenant_id,omitempty"`
+	TrustTier          string                 `json:"trust_tier"`
+	UpdatedAt          time.Time              `json:"updated_at"`
 }
+
+// SourceIngestMappingVendor defines model for Source.IngestMapping.Vendor.
+type SourceIngestMappingVendor string
 
 // SourceSchemaVersion defines model for Source.SchemaVersion.
 type SourceSchemaVersion string
+
+// SourceSignatureScheme defines model for Source.SignatureScheme.
+type SourceSignatureScheme string
+
+// SourceIngestPreviewRequest Optional sample vendor HTTP headers and JSON payload for dry-run inbound webhook normalization.
+type SourceIngestPreviewRequest struct {
+	Headers *map[string]string `json:"headers,omitempty"`
+	Payload *map[string]any    `json:"payload,omitempty"`
+}
+
+// SourceIngestPreviewResponse Dry-run inbound webhook normalization preview output without outbox persistence or trigger dispatch.
+type SourceIngestPreviewResponse struct {
+	CanonicalEventType string `json:"canonical_event_type"`
+
+	// NormalizedEvent Normalized canonical inbound event produced from a vendor webhook payload.
+	NormalizedEvent InboundIngestEvent `json:"normalized_event"`
+	SignatureScheme *string            `json:"signature_scheme,omitempty"`
+	SourceId        string             `json:"source_id"`
+	TenantId        *string            `json:"tenant_id,omitempty"`
+
+	// TriggerMetadata Verified tenant-bound trigger metadata attached to accepted inbound webhook outbox events.
+	TriggerMetadata *InboundTriggerMetadata           `json:"trigger_metadata,omitempty"`
+	Vendor          SourceIngestPreviewResponseVendor `json:"vendor"`
+}
+
+// SourceIngestPreviewResponseVendor defines model for SourceIngestPreviewResponse.Vendor.
+type SourceIngestPreviewResponseVendor string
 
 // StageShadowILBPolicyRequest Request payload for staging a candidate shadow ILB policy.
 type StageShadowILBPolicyRequest struct {
@@ -5684,8 +5838,8 @@ type ReceiveWebhookJSONBody map[string]any
 
 // ReceiveWebhookParams defines parameters for ReceiveWebhook.
 type ReceiveWebhookParams struct {
-	// IdempotencyKey Replay-safe mutation key.
-	IdempotencyKey string `json:"Idempotency-Key"`
+	// IdempotencyKey Optional replay-safe mutation key. When omitted, the server derives a deterministic delivery key from vendor delivery headers (X-GitHub-Delivery, webhook-id, Linear-Delivery) or a SHA-256 payload digest.
+	IdempotencyKey *string `json:"Idempotency-Key,omitempty"`
 }
 
 // ListWebhookDestinationParams defines parameters for ListWebhookDestination.
@@ -5867,6 +6021,9 @@ type CreateSourceJSONRequestBody = Source
 
 // PutSourceJSONRequestBody defines body for PutSource for application/json ContentType.
 type PutSourceJSONRequestBody = Source
+
+// PreviewSourceIngestJSONRequestBody defines body for PreviewSourceIngest for application/json ContentType.
+type PreviewSourceIngestJSONRequestBody = SourceIngestPreviewRequest
 
 // CreateSystemJSONRequestBody defines body for CreateSystem for application/json ContentType.
 type CreateSystemJSONRequestBody = System
@@ -6221,6 +6378,9 @@ type ServerInterface interface {
 	// PutSource Put Source
 	// (PUT /v1/control/sources/{id})
 	PutSource(w http.ResponseWriter, r *http.Request, id string, params PutSourceParams)
+	// PreviewSourceIngest Preview Inbound Webhook Source Normalization
+	// (POST /v1/control/sources/{id}/preview)
+	PreviewSourceIngest(w http.ResponseWriter, r *http.Request, id string)
 	// GetSyncProposal Get Sync Proposal
 	// (GET /v1/control/sync-proposals/{id})
 	GetSyncProposal(w http.ResponseWriter, r *http.Request, id string)
@@ -11946,6 +12106,32 @@ func (siw *ServerInterfaceWrapper) PutSource(w http.ResponseWriter, r *http.Requ
 	handler.ServeHTTP(w, r)
 }
 
+// PreviewSourceIngest operation middleware
+func (siw *ServerInterfaceWrapper) PreviewSourceIngest(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewSourceIngest(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetSyncProposal operation middleware
 func (siw *ServerInterfaceWrapper) GetSyncProposal(w http.ResponseWriter, r *http.Request) {
 
@@ -12734,7 +12920,7 @@ func (siw *ServerInterfaceWrapper) ReceiveWebhook(w http.ResponseWriter, r *http
 
 	headers := r.Header
 
-	// ------------- Required header parameter "Idempotency-Key" -------------
+	// ------------- Optional header parameter "Idempotency-Key" -------------
 	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
 		var IdempotencyKey string
 		n := len(valueList)
@@ -12743,18 +12929,14 @@ func (siw *ServerInterfaceWrapper) ReceiveWebhook(w http.ResponseWriter, r *http
 			return
 		}
 
-		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
 		if err != nil {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
 			return
 		}
 
-		params.IdempotencyKey = IdempotencyKey
+		params.IdempotencyKey = &IdempotencyKey
 
-	} else {
-		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
-		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
-		return
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -13282,6 +13464,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/control/sources/{id}", wrapper.DeleteSource)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/control/sources/{id}", wrapper.GetSource)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/control/sources/{id}", wrapper.PutSource)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/sources/{id}/preview", wrapper.PreviewSourceIngest)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/control/event-triggers", wrapper.ListEventTrigger)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/event-triggers", wrapper.CreateEventTrigger)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/event-triggers/evaluate", wrapper.EvaluateEventTriggers)
@@ -29426,6 +29609,126 @@ func (response PutSourcedefaultApplicationProblemPlusJSONResponse) VisitPutSourc
 	return err
 }
 
+type PreviewSourceIngestRequestObject struct {
+	Id   string `json:"id"`
+	Body *PreviewSourceIngestJSONRequestBody
+}
+
+type PreviewSourceIngestResponseObject interface {
+	VisitPreviewSourceIngestResponse(w http.ResponseWriter) error
+}
+
+type PreviewSourceIngest200JSONResponse SourceIngestPreviewResponse
+
+func (response PreviewSourceIngest200JSONResponse) VisitPreviewSourceIngestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewSourceIngest400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response PreviewSourceIngest400ApplicationProblemPlusJSONResponse) VisitPreviewSourceIngestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewSourceIngest401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response PreviewSourceIngest401ApplicationProblemPlusJSONResponse) VisitPreviewSourceIngestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewSourceIngest403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response PreviewSourceIngest403ApplicationProblemPlusJSONResponse) VisitPreviewSourceIngestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewSourceIngest404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response PreviewSourceIngest404ApplicationProblemPlusJSONResponse) VisitPreviewSourceIngestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewSourceIngest422ApplicationProblemPlusJSONResponse struct {
+	UnprocessableApplicationProblemPlusJSONResponse
+}
+
+func (response PreviewSourceIngest422ApplicationProblemPlusJSONResponse) VisitPreviewSourceIngestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewSourceIngestdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response PreviewSourceIngestdefaultApplicationProblemPlusJSONResponse) VisitPreviewSourceIngestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetSyncProposalRequestObject struct {
 	Id string `json:"id"`
 }
@@ -33186,6 +33489,9 @@ type StrictServerInterface interface {
 	// PutSource Put Source
 	// (PUT /v1/control/sources/{id})
 	PutSource(ctx context.Context, request PutSourceRequestObject) (PutSourceResponseObject, error)
+	// PreviewSourceIngest Preview Inbound Webhook Source Normalization
+	// (POST /v1/control/sources/{id}/preview)
+	PreviewSourceIngest(ctx context.Context, request PreviewSourceIngestRequestObject) (PreviewSourceIngestResponseObject, error)
 	// GetSyncProposal Get Sync Proposal
 	// (GET /v1/control/sync-proposals/{id})
 	GetSyncProposal(ctx context.Context, request GetSyncProposalRequestObject) (GetSyncProposalResponseObject, error)
@@ -36504,6 +36810,42 @@ func (sh *strictHandler) PutSource(w http.ResponseWriter, r *http.Request, id st
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PutSourceResponseObject); ok {
 		if err := validResponse.VisitPutSourceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewSourceIngest operation middleware
+func (sh *strictHandler) PreviewSourceIngest(w http.ResponseWriter, r *http.Request, id string) {
+	var request PreviewSourceIngestRequestObject
+
+	request.Id = id
+
+	var body PreviewSourceIngestJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+			return
+		}
+	} else {
+		request.Body = &body
+	}
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewSourceIngest(ctx, request.(PreviewSourceIngestRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewSourceIngest")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewSourceIngestResponseObject); ok {
+		if err := validResponse.VisitPreviewSourceIngestResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

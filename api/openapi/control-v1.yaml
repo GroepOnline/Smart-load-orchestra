@@ -3098,6 +3098,46 @@ paths:
           $ref: '#/components/responses/IntrospectionUnavailable'
         default:
           $ref: '#/components/responses/UnexpectedError'
+  /v1/control/sources/{id}/preview:
+    post:
+      operationId: PreviewSourceIngest
+      summary: Preview Inbound Webhook Source Normalization
+      description: Perform a dry-run normalization of a sample vendor webhook payload and headers against a persisted Source without writing to the outbox or dispatching EventTrigger rules.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+      requestBody:
+        description: Optional sample vendor headers and JSON payload to normalize against the Source configuration.
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SourceIngestPreviewRequest'
+      responses:
+        '200':
+          description: Successful inbound webhook normalization preview response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SourceIngestPreviewResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
   /v1/control/event-triggers:
     get:
       operationId: ListEventTrigger
@@ -6350,8 +6390,8 @@ paths:
             type: string
         - name: Idempotency-Key
           in: header
-          description: Replay-safe mutation key.
-          required: true
+          description: Optional replay-safe mutation key. When omitted, the server derives a deterministic delivery key from vendor delivery headers (X-GitHub-Delivery, webhook-id, Linear-Delivery) or a SHA-256 payload digest.
+          required: false
           schema:
             type: string
             minLength: 1
@@ -7843,6 +7883,85 @@ components:
           type: string
           minLength: 1
           pattern: ^sec_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        secret_refs:
+          type: array
+          minItems: 1
+          maxItems: 8
+          items:
+            type: string
+            minLength: 1
+            pattern: ^sec_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        tenant_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        signature_scheme:
+          type: string
+          enum:
+            - standard_webhooks
+            - linear
+            - github
+            - composio
+            - bearer
+        replay_tolerance_sec:
+          type: integer
+          minimum: 0
+          maximum: 86400
+        ingest_mapping:
+          type: object
+          properties:
+            vendor:
+              type: string
+              enum:
+                - canonical
+                - generic
+                - linear
+                - github
+                - composio
+                - chefgroep_status
+            source_name:
+              type: string
+              minLength: 1
+              maxLength: 64
+            event_type_header:
+              type: string
+              minLength: 1
+              maxLength: 128
+            event_type_path:
+              type: string
+              minLength: 1
+              maxLength: 128
+            subject_path:
+              type: string
+              minLength: 1
+              maxLength: 128
+            label_path:
+              type: string
+              minLength: 1
+              maxLength: 128
+            message_path:
+              type: string
+              minLength: 1
+              maxLength: 128
+            timestamp_path:
+              type: string
+              minLength: 1
+              maxLength: 128
+            detail_fields:
+              type: object
+              maxProperties: 32
+              additionalProperties:
+                type: string
+                minLength: 1
+                maxLength: 256
+            static_labels:
+              type: object
+              maxProperties: 16
+              additionalProperties:
+                type: string
+                minLength: 1
+                maxLength: 256
+          additionalProperties: false
         cron_priority_cap:
           type: integer
           minimum: 0
@@ -7858,7 +7977,6 @@ components:
         - created_at
         - updated_at
         - trust_tier
-        - secret_ref
         - cron_priority_cap
         - label_mapping
       additionalProperties: false
@@ -10906,6 +11024,96 @@ components:
         - nodes
         - edges
         - truncated
+      additionalProperties: false
+    SourceIngestPreviewRequest:
+      description: Optional sample vendor HTTP headers and JSON payload for dry-run inbound webhook normalization.
+      type: object
+      properties:
+        headers:
+          type: object
+          additionalProperties:
+            type: string
+        payload:
+          type: object
+          additionalProperties: true
+      additionalProperties: false
+    InboundIngestEvent:
+      description: Normalized canonical inbound event produced from a vendor webhook payload.
+      type: object
+      properties:
+        schema_version:
+          type: string
+        source:
+          type: string
+          minLength: 1
+        type:
+          type: string
+          minLength: 1
+        subject:
+          type: string
+        label:
+          type: string
+        ts:
+          type: string
+        message:
+          type: string
+        detail:
+          type: object
+          additionalProperties: true
+      required:
+        - source
+        - type
+      additionalProperties: false
+    InboundTriggerMetadata:
+      description: Verified tenant-bound trigger metadata attached to accepted inbound webhook outbox events.
+      type: object
+      properties:
+        authorized_tenant_id:
+          type: string
+          minLength: 1
+        raw_source:
+          type: string
+        raw_type:
+          type: string
+        subject:
+          type: string
+        label:
+          type: string
+      required:
+        - authorized_tenant_id
+      additionalProperties: false
+    SourceIngestPreviewResponse:
+      description: Dry-run inbound webhook normalization preview output without outbox persistence or trigger dispatch.
+      type: object
+      properties:
+        source_id:
+          type: string
+          minLength: 1
+        tenant_id:
+          type: string
+        signature_scheme:
+          type: string
+        vendor:
+          type: string
+          enum:
+            - canonical
+            - generic
+            - linear
+            - github
+            - composio
+            - chefgroep_status
+        canonical_event_type:
+          type: string
+          minLength: 1
+        normalized_event:
+          $ref: '#/components/schemas/InboundIngestEvent'
+        trigger_metadata:
+          $ref: '#/components/schemas/InboundTriggerMetadata'
+      required:
+        - source_id
+        - vendor
+        - canonical_event_type
+        - normalized_event
       additionalProperties: false
     WebhookPreviewRequest:
       description: Optional sample event payload for rendering an outbound webhook connector template without sending an HTTP request.
