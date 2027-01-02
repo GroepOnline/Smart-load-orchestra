@@ -159,20 +159,7 @@ func TestPublishLocalEvidenceCLIProjectsExactTerminalEvent(t *testing.T) {
 	}))
 	defer control.Close()
 
-	telemetry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/telemetry/events" {
-			t.Errorf("telemetry path=%q", r.URL.Path)
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		if gotOrder := r.URL.Query().Get("order"); gotOrder != "seq" {
-			t.Errorf("telemetry order=%q, want seq", gotOrder)
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"items":           []domain.Event{event},
-			"sequence_cursor": "seq:1",
-		})
-	}))
+	telemetry := newMockPublishEvidenceTelemetryServer(t, event)
 	defer telemetry.Close()
 
 	var createBody map[string]any
@@ -235,4 +222,29 @@ func TestPublishLocalEvidenceCLIProjectsExactTerminalEvent(t *testing.T) {
 	if err != nil || strings.TrimSpace(string(cursor)) != report.LastCursor {
 		t.Fatalf("cursor=%q err=%v report=%q", string(cursor), err, report.LastCursor)
 	}
+}
+
+func newMockPublishEvidenceTelemetryServer(t *testing.T, event domain.Event) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/telemetry/events":
+			if gotOrder := r.URL.Query().Get("order"); gotOrder != "seq" {
+				t.Errorf("telemetry order=%q, want seq", gotOrder)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items":           []domain.Event{event},
+				"sequence_cursor": "seq:1",
+			})
+		case "/v1/telemetry/attempts/att_01ARZ3NDEKTSV4RRFFQ69G5FAV":
+			_ = json.NewEncoder(w).Encode(domain.Attempt{
+				ID:    "att_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+				JobID: "job_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+				State: domain.AttemptSucceeded,
+			})
+		default:
+			t.Errorf("telemetry path=%q", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
 }

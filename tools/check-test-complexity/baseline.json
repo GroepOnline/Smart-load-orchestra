@@ -6,7 +6,7 @@
     "internal/auth/revocation_test.go:TestLifecycleWebhookGoldenFixturesAllEightEvents": 39,
     "internal/bootstrap/valkey/acl_test.go:TestCanonicalTelemetryACLCoversWSTickets": 31,
     "internal/bootstrap/import_test.go:TestImportLosslessMapping": 47,
-    "internal/bridge/control/publish_evidence_test.go:TestPublishLocalEvidenceCLIProjectsExactTerminalEvent": 34,
+    "internal/bridge/control/publish_evidence_test.go:TestPublishLocalEvidenceCLIProjectsExactTerminalEvent": 32,
     "internal/bridge/direct/direct_cancel_test.go:newCancellationControlServer": 35,
     "internal/bridge/direct/direct_webhook_ingress_test.go:TestWebhookIngressDirectPullRequestPostsCanonicalImpactJob": 61,
     "internal/bridge/discovery/test_helpers_test.go:newCancellationControlServer": 35,

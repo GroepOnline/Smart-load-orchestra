@@ -183,7 +183,7 @@ func ExtractRunNeeds(script string, _ map[string]bool) (map[string][]domain.Outp
 }
 
 // ContainsUnsupportedGitHubRef reports whether script references any $GITHUB_*
-// or ${GITHUB_*} variable other than $GITHUB_OUTPUT or ${GITHUB_OUTPUT}.
+// or ${GITHUB_*} variable other than GITHUB_OUTPUT or GITHUB_STEP_SUMMARY.
 func ContainsUnsupportedGitHubRef(script string) bool {
 	for rest := script; ; {
 		idx := strings.Index(rest, "$GITHUB_")
@@ -191,10 +191,11 @@ func ContainsUnsupportedGitHubRef(script string) bool {
 			break
 		}
 		after := rest[idx+len("$GITHUB_"):]
-		if !strings.HasPrefix(after, "OUTPUT") || (len(after) > len("OUTPUT") && isShellIdentChar(after[len("OUTPUT")])) {
+		next, ok := consumeAllowedGitHubRef(after, false)
+		if !ok {
 			return true
 		}
-		rest = after[len("OUTPUT"):]
+		rest = next
 	}
 	for rest := script; ; {
 		idx := strings.Index(rest, "${GITHUB_")
@@ -202,12 +203,29 @@ func ContainsUnsupportedGitHubRef(script string) bool {
 			break
 		}
 		after := rest[idx+len("${GITHUB_"):]
-		if !strings.HasPrefix(after, "OUTPUT}") {
+		next, ok := consumeAllowedGitHubRef(after, true)
+		if !ok {
 			return true
 		}
-		rest = after[len("OUTPUT}"):]
+		rest = next
 	}
 	return false
+}
+
+func consumeAllowedGitHubRef(after string, braced bool) (string, bool) {
+	for _, allowed := range []string{"OUTPUT", "STEP_SUMMARY"} {
+		if braced {
+			suffix := allowed + "}"
+			if strings.HasPrefix(after, suffix) {
+				return after[len(suffix):], true
+			}
+			continue
+		}
+		if strings.HasPrefix(after, allowed) && (len(after) == len(allowed) || !isShellIdentChar(after[len(allowed)])) {
+			return after[len(allowed):], true
+		}
+	}
+	return "", false
 }
 
 func isShellIdentChar(b byte) bool {

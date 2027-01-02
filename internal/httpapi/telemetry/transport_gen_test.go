@@ -763,6 +763,18 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !ActiveAttemptStateRunning.Valid() {
 		t.Errorf("ActiveAttemptStateRunning should be valid")
 	}
+	if AttemptAnnotationLevel("m0-invalid").Valid() {
+		t.Errorf("invalid AttemptAnnotationLevel should be rejected")
+	}
+	if !Error.Valid() {
+		t.Errorf("Error should be valid")
+	}
+	if !Notice.Valid() {
+		t.Errorf("Notice should be valid")
+	}
+	if !Warning.Valid() {
+		t.Errorf("Warning should be valid")
+	}
 	if DecisionTraceImpactInputsArtifactFailurePolicy("m0-invalid").Valid() {
 		t.Errorf("invalid DecisionTraceImpactInputsArtifactFailurePolicy should be rejected")
 	}

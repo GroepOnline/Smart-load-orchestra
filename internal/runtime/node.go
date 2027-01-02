@@ -328,6 +328,8 @@ type Completion struct {
 	OutcomeClass       *string                       `json:"outcome_class,omitempty"`
 	CacheTelemetry     *domain.AttemptCacheTelemetry `json:"cache_telemetry,omitempty"`
 	Outputs            map[string]string             `json:"outputs,omitempty"`
+	Summary            string                        `json:"summary,omitempty"`
+	Annotations        []domain.AttemptAnnotation    `json:"annotations,omitempty"`
 }
 
 type claimRequest struct {

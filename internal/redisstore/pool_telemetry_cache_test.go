@@ -116,14 +116,14 @@ func TestCompleteAttemptCacheTelemetryIsAtomicAndImmutable(t *testing.T) {
 		t.Fatal(err)
 	}
 	telJSON := `{"hits":8,"misses":2,"remote_hits":5}`
-	if err := env.store.CompleteAttemptWithOutputsAndTelemetry(ctx, "p1", "s1", "a_cache_tel", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, nil, nil, "", telJSON, "", Pin{}); err != nil {
-		t.Fatalf("CompleteAttemptWithOutputsAndTelemetry: %v", err)
+	if err := CompleteAttemptWithEvidence(ctx, env.store, "p1", "s1", "a_cache_tel", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, nil, nil, "", telJSON, "", "", "", Pin{}); err != nil {
+		t.Fatalf("CompleteAttemptWithEvidence: %v", err)
 	}
 	if got, _ := env.attemptField(t, "p1", "a_cache_tel", "cache_telemetry"); got != telJSON {
 		t.Fatalf("cache_telemetry=%q, want %q", got, telJSON)
 	}
 	// Exact replay succeeds.
-	if err := env.store.CompleteAttemptWithOutputsAndTelemetry(ctx, "p1", "s1", "a_cache_tel", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, nil, nil, "", telJSON, "", Pin{}); err != nil {
+	if err := CompleteAttemptWithEvidence(ctx, env.store, "p1", "s1", "a_cache_tel", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, nil, nil, "", telJSON, "", "", "", Pin{}); err != nil {
 		t.Fatalf("exact replay err=%v, want nil", err)
 	}
 	// Empty compatibility replay preserves existing telemetry.
@@ -131,7 +131,7 @@ func TestCompleteAttemptCacheTelemetryIsAtomicAndImmutable(t *testing.T) {
 		t.Fatalf("empty replay err=%v, want nil", err)
 	}
 	// Conflicting cache telemetry on replay is rejected.
-	if err := env.store.CompleteAttemptWithOutputsAndTelemetry(ctx, "p1", "s1", "a_cache_tel", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, nil, nil, "", `{"hits":1,"misses":9}`, "", Pin{}); !errors.Is(err, ErrAttemptState) {
+	if err := CompleteAttemptWithEvidence(ctx, env.store, "p1", "s1", "a_cache_tel", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, nil, nil, "", `{"hits":1,"misses":9}`, "", "", "", Pin{}); !errors.Is(err, ErrAttemptState) {
 		t.Fatalf("conflicting replay err=%v, want ErrAttemptState", err)
 	}
 }
@@ -178,7 +178,7 @@ func TestCompleteAttemptRejectsInvalidOrOversizedCacheTelemetry(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run("store_"+tc.name, func(t *testing.T) {
-			err := env.store.CompleteAttemptWithOutputsAndTelemetry(ctx, "p1", "s1", "a_bad_tel", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, nil, nil, "", tc.raw, "", Pin{})
+			err := CompleteAttemptWithEvidence(ctx, env.store, "p1", "s1", "a_bad_tel", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, nil, nil, "", tc.raw, "", "", "", Pin{})
 			if !errors.Is(err, ErrBadInput) {
 				t.Fatalf("store err=%v, want ErrBadInput", err)
 			}

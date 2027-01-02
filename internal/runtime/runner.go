@@ -18,6 +18,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redact"
+	runtimeoutputs "github.com/GroepOnline/Smart-load-orchestra/internal/runtime/outputs"
 )
 
 // NodePlane is the node-plane surface the execution loop needs. It is narrow
@@ -225,6 +226,7 @@ type preparedProcess struct {
 	pipes          *commandOutputPipes
 	stdout         *lineWriter
 	stderr         *lineWriter
+	annotations    *runtimeoutputs.AnnotationCollector
 	executorDigest *string
 	attach         func(int) error
 }
@@ -294,13 +296,18 @@ func (r *AttemptRunner) newPreparedProcess(ctx context.Context, prepared Prepare
 		pipes.closeFiles()
 		return nil, fmt.Errorf("runtime: digest executor: %w", err)
 	}
-	appendLine := func(line string) { r.logbuf.Append([]byte(line)) }
+	annotations := &runtimeoutputs.AnnotationCollector{}
+	appendLine := func(line string) {
+		annotations.ObserveLine(line)
+		r.logbuf.Append([]byte(line))
+	}
 	pendingLimit := byteCountForInt64(r.cfg.Policy.OfflineLogBufferBytes)
 	return &preparedProcess{
 		cmd:            cmd,
 		pipes:          pipes,
 		stdout:         &lineWriter{append: appendLine, maxPending: pendingLimit},
 		stderr:         &lineWriter{append: appendLine, maxPending: pendingLimit},
+		annotations:    annotations,
 		executorDigest: digest,
 		attach:         attach,
 	}, nil

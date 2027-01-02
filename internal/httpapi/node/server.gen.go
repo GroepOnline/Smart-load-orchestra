@@ -17,6 +17,27 @@ import (
 	"github.com/oapi-codegen/runtime"
 )
 
+// Defines values for AttemptAnnotationsLevel.
+const (
+	AttemptAnnotationsLevelError   AttemptAnnotationsLevel = "error"
+	AttemptAnnotationsLevelNotice  AttemptAnnotationsLevel = "notice"
+	AttemptAnnotationsLevelWarning AttemptAnnotationsLevel = "warning"
+)
+
+// Valid indicates whether the value is a known member of the AttemptAnnotationsLevel enum.
+func (e AttemptAnnotationsLevel) Valid() bool {
+	switch e {
+	case AttemptAnnotationsLevelError:
+		return true
+	case AttemptAnnotationsLevelNotice:
+		return true
+	case AttemptAnnotationsLevelWarning:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AttemptHandoffMode.
 const (
 	AttemptHandoffModeCd           AttemptHandoffMode = "cd"
@@ -122,6 +143,27 @@ func (e AttemptState) Valid() bool {
 	case AttemptStateRunning:
 		return true
 	case AttemptStateSucceeded:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AttemptAnnotationLevel.
+const (
+	AttemptAnnotationLevelError   AttemptAnnotationLevel = "error"
+	AttemptAnnotationLevelNotice  AttemptAnnotationLevel = "notice"
+	AttemptAnnotationLevelWarning AttemptAnnotationLevel = "warning"
+)
+
+// Valid indicates whether the value is a known member of the AttemptAnnotationLevel enum.
+func (e AttemptAnnotationLevel) Valid() bool {
+	switch e {
+	case AttemptAnnotationLevelError:
+		return true
+	case AttemptAnnotationLevelNotice:
+		return true
+	case AttemptAnnotationLevelWarning:
 		return true
 	default:
 		return false
@@ -784,6 +826,18 @@ type ArtifactInput struct {
 
 // Attempt Single execution attempt of a job on an assigned runner system.
 type Attempt struct {
+	// Annotations Bounded, secret-redacted structured annotations extracted from ::error::, ::warning::, and ::notice:: workflow commands.
+	Annotations *[]struct {
+		Col       *int                    `json:"col,omitempty"`
+		EndColumn *int                    `json:"end_column,omitempty"`
+		EndLine   *int                    `json:"end_line,omitempty"`
+		File      *string                 `json:"file,omitempty"`
+		Level     AttemptAnnotationsLevel `json:"level"`
+		Line      *int                    `json:"line,omitempty"`
+		Message   string                  `json:"message"`
+		Title     *string                 `json:"title,omitempty"`
+	} `json:"annotations,omitempty"`
+
 	// CacheTelemetry Per-attempt local and remote build cache hit/miss and transfer metrics reported at terminal completion.
 	CacheTelemetry *struct {
 		Hits                *int `json:"hits,omitempty"`
@@ -824,7 +878,10 @@ type Attempt struct {
 	Revision      int                  `json:"revision"`
 	SchemaVersion AttemptSchemaVersion `json:"schema_version"`
 	State         AttemptState         `json:"state"`
-	SystemId      string               `json:"system_id"`
+
+	// Summary Bounded, secret-redacted Markdown step summary emitted by the attempt via CHEF_STEP_SUMMARY or GITHUB_STEP_SUMMARY.
+	Summary  *string `json:"summary,omitempty"`
+	SystemId string  `json:"system_id"`
 
 	// Traceparent Originating W3C Trace Context traceparent header for async distributed trace continuity.
 	Traceparent *string `json:"traceparent,omitempty"`
@@ -833,6 +890,9 @@ type Attempt struct {
 	Tracestate *string   `json:"tracestate,omitempty"`
 	UpdatedAt  time.Time `json:"updated_at"`
 }
+
+// AttemptAnnotationsLevel defines model for Attempt.Annotations.Level.
+type AttemptAnnotationsLevel string
 
 // AttemptHandoffMode defines model for Attempt.HandoffMode.
 type AttemptHandoffMode string
@@ -845,6 +905,36 @@ type AttemptSchemaVersion string
 
 // AttemptState defines model for Attempt.State.
 type AttemptState string
+
+// AttemptAnnotation Structured log annotation extracted from ::error::, ::warning::, or ::notice:: workflow commands.
+type AttemptAnnotation struct {
+	// Col Optional 1-based start column number.
+	Col *int `json:"col,omitempty"`
+
+	// EndColumn Optional 1-based end column number.
+	EndColumn *int `json:"end_column,omitempty"`
+
+	// EndLine Optional 1-based end line number.
+	EndLine *int `json:"end_line,omitempty"`
+
+	// File Optional workspace-relative file path associated with the annotation.
+	File *string `json:"file,omitempty"`
+
+	// Level Severity level of the annotation.
+	Level AttemptAnnotationLevel `json:"level"`
+
+	// Line Optional 1-based start line number.
+	Line *int `json:"line,omitempty"`
+
+	// Message Secret-redacted annotation message text.
+	Message string `json:"message"`
+
+	// Title Optional short title for the annotation.
+	Title *string `json:"title,omitempty"`
+}
+
+// AttemptAnnotationLevel Severity level of the annotation.
+type AttemptAnnotationLevel string
 
 // AttemptCacheConfig Non-secret resolved remote build cache metadata for an active attempt.
 type AttemptCacheConfig struct {
@@ -1120,6 +1210,9 @@ type CommittedArtifact struct {
 
 // Completion Attempt completion payload reporting process exit code, idempotency completion ID, measured consumed units, and optional exact wall-clock duration evidence. Omitted measured_usage settles estimated_units.
 type Completion struct {
+	// Annotations Optional bounded, secret-redacted structured log annotations extracted from ::error::, ::warning::, and ::notice:: workflow commands (max 50 items).
+	Annotations *[]AttemptAnnotation `json:"annotations,omitempty"`
+
 	// CacheTelemetry Per-attempt local and remote build cache hit/miss and transfer metrics reported by the runner.
 	CacheTelemetry *AttemptCacheTelemetry `json:"cache_telemetry,omitempty"`
 	CompletionId   string                 `json:"completion_id"`
@@ -1140,6 +1233,9 @@ type Completion struct {
 
 	// Outputs Optional bounded structured key-value outputs collected from CHEF_OUTPUT or GITHUB_OUTPUT (max 64 keys, 128 bytes per key, 8 KiB per value, 64 KiB total UTF-8). Sensitive keys and inline secrets are redacted before persistence.
 	Outputs *map[string]string `json:"outputs,omitempty"`
+
+	// Summary Optional bounded, secret-redacted Markdown step summary collected from CHEF_STEP_SUMMARY or GITHUB_STEP_SUMMARY (max 64 KiB UTF-8).
+	Summary *string `json:"summary,omitempty"`
 }
 
 // CompletionOutcomeClass Semantic terminal outcome classification. Omitted values derive passed from exit_code 0 and failed otherwise; non-passed classes never map to a succeeded attempt state.
