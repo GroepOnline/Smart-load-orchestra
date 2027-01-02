@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -51,36 +50,30 @@ func PreviewConnectorPayload(connector *domain.WebhookConnectorTemplate, eventID
 	}
 	normalized := rawOrEmptyObject(payload)
 	vars := flattenEventPayload(eventID, eventType, normalized)
-	rendered, err := renderConnectorPayload(Delivery{
-		ID:        eventID,
-		EventType: eventType,
-		Payload:   normalized,
-		Connector: cloneWebhookConnector(connector),
-	})
+	del := Delivery{ID: eventID, EventType: eventType, Payload: normalized, Connector: cloneWebhookConnector(connector)}
+	rendered, err := renderConnectorPayloadWithFields(del, vars, normalized)
 	if err != nil {
 		return ConnectorPreviewResult{}, err
 	}
-	return ConnectorPreviewResult{
-		ConnectorKind:   kind,
-		RenderedPayload: rendered,
-		Variables:       vars,
-	}, nil
+	return ConnectorPreviewResult{ConnectorKind: kind, RenderedPayload: rendered, Variables: vars}, nil
 }
 
 // renderConnectorPayload transforms del.Payload into a declarative connector
-// routing envelope when del.Connector targets a non-generic connector. Generic
-// or nil connectors return del.Payload unchanged for full backward compatibility.
+// routing envelope for non-generic connectors; generic/nil return del.Payload unchanged.
 func renderConnectorPayload(del Delivery) ([]byte, error) {
 	if del.Connector == nil || del.Connector.Kind == "" || del.Connector.Kind == domain.WebhookConnectorKindGeneric {
 		return del.Payload, nil
 	}
-	eventFields := flattenEventPayload(del.ID, del.EventType, del.Payload)
+	return renderConnectorPayloadWithFields(del, flattenEventPayload(del.ID, del.EventType, del.Payload), rawOrEmptyObject(del.Payload))
+}
+
+func renderConnectorPayloadWithFields(del Delivery, eventFields map[string]string, rawPayload json.RawMessage) ([]byte, error) {
+	if del.Connector == nil || del.Connector.Kind == "" || del.Connector.Kind == domain.WebhookConnectorKindGeneric {
+		return del.Payload, nil
+	}
 	env := connectorEnvelope{
-		Connector: string(del.Connector.Kind),
-		Action:    del.Connector.Action,
-		EventID:   del.ID,
-		EventType: del.EventType,
-		Payload:   rawOrEmptyObject(del.Payload),
+		Connector: string(del.Connector.Kind), Action: del.Connector.Action,
+		EventID: del.ID, EventType: del.EventType, Payload: rawPayload,
 	}
 	if del.Connector.DedupeKey != "" {
 		env.DedupeKey = renderTemplateString(del.Connector.DedupeKey, eventFields)
@@ -91,13 +84,8 @@ func renderConnectorPayload(del Delivery) ([]byte, error) {
 	}
 	if len(del.Connector.FieldMap) > 0 {
 		env.Fields = make(map[string]string, len(del.Connector.FieldMap))
-		keys := make([]string, 0, len(del.Connector.FieldMap))
-		for k := range del.Connector.FieldMap {
-			keys = append(keys, k)
-		}
-		slices.Sort(keys)
-		for _, k := range keys {
-			env.Fields[k] = renderTemplateString(del.Connector.FieldMap[k], eventFields)
+		for k, tmpl := range del.Connector.FieldMap {
+			env.Fields[k] = renderTemplateString(tmpl, eventFields)
 		}
 	}
 	encoded, err := json.Marshal(env)
@@ -108,41 +96,50 @@ func renderConnectorPayload(del Delivery) ([]byte, error) {
 }
 
 func flattenEventPayload(eventID, eventType string, raw []byte) map[string]string {
-	out := map[string]string{
-		"event.id":   eventID,
-		"event.type": eventType,
-	}
 	var doc map[string]any
-	if len(raw) == 0 {
-		return out
+	if len(raw) > 0 {
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.UseNumber()
+		if err := dec.Decode(&doc); err != nil {
+			doc = nil
+		}
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	if err := dec.Decode(&doc); err != nil {
-		return out
+	if len(doc) == 0 {
+		return map[string]string{"event.id": eventID, "event.type": eventType}
 	}
+	maxCapHint := 256
+	data, hasData := doc["data"].(map[string]any)
+	capHint := maxCapHint
+	if len(doc) <= maxCapHint && (!hasData || len(data) <= maxCapHint) {
+		capHint = len(doc)
+		if hasData {
+			capHint += len(data) - 1
+		}
+	}
+	out := make(map[string]string, max(capHint, 2))
+	out["event.id"], out["event.type"] = eventID, eventType
 	if id, ok := doc["id"].(string); ok && id != "" {
 		out["event.id"] = id
 	}
 	if typ, ok := doc["type"].(string); ok && typ != "" {
 		out["event.type"] = typ
 	}
-	if data, ok := doc["data"].(map[string]any); ok {
-		for k, v := range data {
-			if s, ok := stringifyScalar(v); ok {
-				out["data."+k] = s
-			}
-		}
+	if hasData {
+		flattenScalars(out, "data.", data, false)
 	}
-	for k, v := range doc {
-		if k == "data" || k == "id" || k == "type" {
+	flattenScalars(out, "event.", doc, true)
+	return out
+}
+
+func flattenScalars(out map[string]string, prefix string, src map[string]any, skipReserved bool) {
+	for k, v := range src {
+		if skipReserved && (k == "data" || k == "id" || k == "type") {
 			continue
 		}
 		if s, ok := stringifyScalar(v); ok {
-			out["event."+k] = s
+			out[prefix+k] = s
 		}
 	}
-	return out
 }
 
 func stringifyScalar(v any) (string, bool) {
@@ -164,14 +161,13 @@ func stringifyScalar(v any) (string, bool) {
 }
 
 func renderTemplateString(tmpl string, values map[string]string) string {
+	start := strings.Index(tmpl, "{{")
+	if start < 0 {
+		return tmpl
+	}
 	var b strings.Builder
-	rest := tmpl
-	for {
-		start := strings.Index(rest, "{{")
-		if start < 0 {
-			b.WriteString(rest)
-			return b.String()
-		}
+	b.Grow(len(tmpl))
+	for rest := tmpl; ; {
 		b.WriteString(rest[:start])
 		rest = rest[start+2:]
 		end := strings.Index(rest, "}}")
@@ -180,11 +176,14 @@ func renderTemplateString(tmpl string, values map[string]string) string {
 			b.WriteString(rest)
 			return b.String()
 		}
-		key := strings.TrimSpace(rest[:end])
-		if val, ok := values[key]; ok {
+		if val, ok := values[strings.TrimSpace(rest[:end])]; ok {
 			b.WriteString(val)
 		}
 		rest = rest[end+2:]
+		if start = strings.Index(rest, "{{"); start < 0 {
+			b.WriteString(rest)
+			return b.String()
+		}
 	}
 }
 
