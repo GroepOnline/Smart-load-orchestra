@@ -8,10 +8,12 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"strings"
 	"syscall"
 	"time"
@@ -20,7 +22,32 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/pkg/httpclient"
 )
 
-var version = "dev"
+// Release builds inject these via -ldflags "-X main.version=..."; commit and
+// buildDate fall back to Go VCS build info when available.
+var (
+	version   = "dev"
+	commit    = "unknown"
+	buildDate = "unknown"
+)
+
+func buildVersionLine() string {
+	v, c, d := version, commit, buildDate
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		for _, setting := range bi.Settings {
+			switch setting.Key {
+			case "vcs.revision":
+				if c == "unknown" {
+					c = setting.Value
+				}
+			case "vcs.time":
+				if d == "unknown" {
+					d = setting.Value
+				}
+			}
+		}
+	}
+	return fmt.Sprintf("chef-otlp-gateway %s commit=%s built=%s\n", v, c, d)
+}
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -32,9 +59,18 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) error {
+	return runWithOutput(ctx, args, os.Stdout)
+}
+
+func runWithOutput(ctx context.Context, args []string, stdout io.Writer) error {
 	flags := flag.NewFlagSet("chef-otlp-gateway", flag.ContinueOnError)
 	listen := flags.String("listen", "", "listen address (env CHEF_OTLP_GATEWAY_LISTEN_ADDR)")
+	showVersion := flags.Bool("version", false, "print version and exit")
 	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if *showVersion {
+		_, err := io.WriteString(stdout, buildVersionLine())
 		return err
 	}
 	addr := strings.TrimSpace(*listen)

@@ -340,9 +340,9 @@ func TestSynthetic1GR2931ExcludedFromParity(t *testing.T) {
 
 func TestSpilloverBufferPersistsAndDrains(t *testing.T) {
 	dir := t.TempDir()
-	buf, err := newSpilloverBuffer(dir, 64*1024)
+	buf, err := newSegmentedSpilloverBuffer(dir, 64*1024, defaultSpilloverSegmentBytes, nil)
 	if err != nil {
-		t.Fatalf("newSpilloverBuffer: %v", err)
+		t.Fatalf("newSegmentedSpilloverBuffer: %v", err)
 	}
 	for i := range 3 {
 		ok := buf.Append(workItem{
