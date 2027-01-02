@@ -299,6 +299,7 @@ func TestKeyedCacheArchiveSecurityGuardrails(t *testing.T) {
 		hdr  tar.Header
 	}{
 		{"dotdot", tar.Header{Name: "../escape.txt", Mode: 0o644, Typeflag: tar.TypeReg}},
+		{"nested_dotdot", tar.Header{Name: "a/../../escape.txt", Mode: 0o644, Typeflag: tar.TypeReg}},
 		{"abs", tar.Header{Name: "/etc/evil", Mode: 0o644, Typeflag: tar.TypeReg}},
 		{"symlink", tar.Header{Name: "node_modules/link", Linkname: "/etc/passwd", Mode: 0o777, Typeflag: tar.TypeSymlink}},
 		{"hardlink", tar.Header{Name: "node_modules/hard", Linkname: "other", Mode: 0o644, Typeflag: tar.TypeLink}},
@@ -315,6 +316,51 @@ func TestKeyedCacheArchiveSecurityGuardrails(t *testing.T) {
 			}
 		})
 	}
+
+	// 2b. Pre-existing symlink parent, symlink destination, and file-as-parent in workspace are rejected.
+	goodArchive := filepath.Join(t.TempDir(), "extract_target.tar.gz")
+	goodSHA := writeCustomTarGz(t, goodArchive, []struct {
+		hdr  tar.Header
+		body []byte
+	}{{
+		hdr:  tar.Header{Name: "node_modules/a.txt", Mode: 0o644, Typeflag: tar.TypeReg},
+		body: []byte("payload"),
+	}})
+	t.Run("symlink_parent", func(t *testing.T) {
+		wsParent := t.TempDir()
+		outsideDir := t.TempDir()
+		if err := os.Symlink(outsideDir, filepath.Join(wsParent, "node_modules")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ExtractArchive(ctx, wsParent, goodArchive, goodSHA, 100, 1024); !errors.Is(err, ErrUnsafeEntry) {
+			t.Fatalf("expected unsafe entry error for symlink parent, got %v", err)
+		}
+	})
+	t.Run("symlink_destination", func(t *testing.T) {
+		wsDest := t.TempDir()
+		outsideFile := filepath.Join(t.TempDir(), "outside.txt")
+		if err := os.WriteFile(outsideFile, []byte("keep"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(wsDest, "node_modules"), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outsideFile, filepath.Join(wsDest, "node_modules", "a.txt")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ExtractArchive(ctx, wsDest, goodArchive, goodSHA, 100, 1024); !errors.Is(err, ErrUnsafeEntry) {
+			t.Fatalf("expected unsafe entry error for symlink destination, got %v", err)
+		}
+	})
+	t.Run("non_dir_parent", func(t *testing.T) {
+		wsFileParent := t.TempDir()
+		if err := os.WriteFile(filepath.Join(wsFileParent, "node_modules"), []byte("file"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ExtractArchive(ctx, wsFileParent, goodArchive, goodSHA, 100, 1024); !errors.Is(err, ErrUnsafeEntry) {
+			t.Fatalf("expected unsafe entry error for non-dir parent, got %v", err)
+		}
+	})
 
 	// 3. Zip-bomb / decompressed size cap blocks extraction.
 	bombPath := filepath.Join(t.TempDir(), "bomb.tar.gz")

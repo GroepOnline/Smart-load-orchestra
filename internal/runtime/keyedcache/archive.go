@@ -274,6 +274,11 @@ func ExtractArchive(ctx context.Context, workspaceDir, archivePath, expectedSHA2
 	if err != nil {
 		return 0, err
 	}
+	root, err := os.OpenRoot(rootDir)
+	if err != nil {
+		return 0, fmt.Errorf("keyedcache: open workspace root: %w", err)
+	}
+	defer func() { _ = root.Close() }()
 	f, err := os.Open(archivePath) //nolint:gosec // runner-owned downloaded temp file
 	if err != nil {
 		return 0, fmt.Errorf("keyedcache: open archive: %w", err)
@@ -306,7 +311,7 @@ func ExtractArchive(ctx context.Context, workspaceDir, archivePath, expectedSHA2
 		if extracted > maxEntries {
 			return extracted, fmt.Errorf("%w: entry count exceeds %d", ErrArchiveLimit, maxEntries)
 		}
-		n, err := extractOneTarEntry(rootDir, hdr, tr, maxBytes-totalBytes)
+		n, err := extractOneTarEntry(root, rootDir, hdr, tr, maxBytes-totalBytes)
 		if err != nil {
 			return extracted, err
 		}
@@ -338,68 +343,73 @@ func verifyArchiveFileSHA256(archivePath, expectedSHA256 string) error {
 	return nil
 }
 
-func extractOneTarEntry(rootDir string, hdr *tar.Header, r io.Reader, remainingBytes int64) (int64, error) {
+func extractOneTarEntry(root *os.Root, rootDir string, hdr *tar.Header, r io.Reader, remainingBytes int64) (int64, error) {
 	if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeDir {
 		return 0, fmt.Errorf("%w: unsupported tar entry type %q for %q", ErrUnsafeEntry, string(hdr.Typeflag), hdr.Name)
 	}
 	cleanName := strings.TrimSuffix(hdr.Name, "/")
-	if err := validateTarEntryPath(cleanName); err != nil {
+	relPath, err := safeTarRelPath(rootDir, cleanName)
+	if err != nil {
 		return 0, err
 	}
-	target := filepath.Join(rootDir, filepath.FromSlash(cleanName))
 	if hdr.Typeflag == tar.TypeDir {
-		return 0, extractTarDir(rootDir, cleanName, target)
+		return 0, extractTarDir(root, cleanName, relPath)
 	}
-	return extractTarFile(rootDir, cleanName, target, hdr, r, remainingBytes)
+	return extractTarFile(root, cleanName, relPath, hdr, r, remainingBytes)
 }
 
-func extractTarDir(rootDir, cleanName, target string) error {
-	if err := ensureSafeParentDirs(rootDir, cleanName); err != nil {
-		return err
+func safeTarRelPath(rootDir, name string) (string, error) {
+	if err := validateTarEntryPath(name); err != nil {
+		return "", err
 	}
-	if err := os.MkdirAll(target, 0o750); err != nil {
-		return err
+	relPath := filepath.Clean(filepath.FromSlash(name))
+	if relPath == "." || relPath == "" || !filepath.IsLocal(relPath) {
+		return "", fmt.Errorf("%w: invalid tar entry path %q", ErrUnsafeEntry, name)
 	}
-	return verifyNoSymlinkEscape(rootDir, cleanName, target)
+	absTarget := filepath.Join(rootDir, relPath)
+	if !strings.HasPrefix(absTarget, rootDir+string(os.PathSeparator)) {
+		return "", fmt.Errorf("%w: path %q escapes workspace root", ErrUnsafeEntry, name)
+	}
+	return relPath, nil
 }
 
-func extractTarFile(rootDir, cleanName, target string, hdr *tar.Header, r io.Reader, remainingBytes int64) (int64, error) {
+func extractTarDir(root *os.Root, cleanName, relPath string) error {
+	if err := ensureSafeParentDirs(root, cleanName); err != nil {
+		return err
+	}
+	return root.MkdirAll(relPath, 0o750)
+}
+
+func extractTarFile(root *os.Root, cleanName, relPath string, hdr *tar.Header, r io.Reader, remainingBytes int64) (int64, error) {
 	if hdr.Size < 0 || hdr.Size > remainingBytes {
 		return 0, fmt.Errorf("%w: entry %q size %d exceeds remaining budget %d", ErrArchiveLimit, cleanName, hdr.Size, remainingBytes)
 	}
-	if err := prepareTarFileParent(rootDir, cleanName, target); err != nil {
+	if err := prepareTarFileParent(root, relPath); err != nil {
 		return 0, err
 	}
-	if linfo, err := os.Lstat(target); err == nil && linfo.Mode()&os.ModeSymlink != 0 {
+	if linfo, err := root.Lstat(relPath); err == nil && linfo.Mode()&os.ModeSymlink != 0 {
 		return 0, fmt.Errorf("%w: existing destination %q is a symlink", ErrUnsafeEntry, cleanName)
 	}
 	perm := fs.FileMode(hdr.Mode).Perm() & 0o755 //nolint:gosec // mode masked to 0o755
 	if perm == 0 {
 		perm = 0o644
 	}
-	n, err := writeTarFile(target, cleanName, perm, r, remainingBytes)
-	if err != nil {
-		return n, err
-	}
-	if err := verifyNoSymlinkEscape(rootDir, cleanName, target); err != nil {
-		return n, fmt.Errorf("%w: %q: %w", ErrUnsafeEntry, cleanName, err)
-	}
-	return n, nil
+	return writeTarFile(root, relPath, cleanName, perm, r, remainingBytes)
 }
 
-func prepareTarFileParent(rootDir, cleanName, target string) error {
-	parentRel := strings.TrimSuffix(filepath.ToSlash(filepath.Dir(filepath.FromSlash(cleanName))), "/")
+func prepareTarFileParent(root *os.Root, relPath string) error {
+	parentRel := filepath.Dir(relPath)
 	if parentRel == "." || parentRel == "" {
 		return nil
 	}
-	if err := ensureSafeParentDirs(rootDir, parentRel); err != nil {
+	if err := ensureSafeParentDirs(root, filepath.ToSlash(parentRel)); err != nil {
 		return err
 	}
-	return os.MkdirAll(filepath.Dir(target), 0o750)
+	return root.MkdirAll(parentRel, 0o750)
 }
 
-func writeTarFile(target, cleanName string, perm fs.FileMode, r io.Reader, remainingBytes int64) (int64, error) {
-	dst, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm) //nolint:gosec // target validated against traversal and symlink escape
+func writeTarFile(root *os.Root, relPath, cleanName string, perm fs.FileMode, r io.Reader, remainingBytes int64) (int64, error) {
+	dst, err := root.OpenFile(relPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm)
 	if err != nil {
 		return 0, err
 	}
@@ -427,11 +437,15 @@ func validateTarEntryPath(name string) error {
 	return nil
 }
 
-func ensureSafeParentDirs(rootDir, relSlash string) error {
-	cur := rootDir
+func ensureSafeParentDirs(root *os.Root, relSlash string) error {
+	cur := ""
 	for seg := range strings.SplitSeq(relSlash, "/") {
-		cur = filepath.Join(cur, seg)
-		linfo, err := os.Lstat(cur)
+		if cur == "" {
+			cur = seg
+		} else {
+			cur = filepath.Join(cur, seg)
+		}
+		linfo, err := root.Lstat(cur)
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
