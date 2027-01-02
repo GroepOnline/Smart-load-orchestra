@@ -50,9 +50,6 @@ func TestGoDockerfilesCopyLocalReplaceModules(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse go.mod local replaces: %v", err)
 	}
-	if len(targets) == 0 {
-		t.Fatalf("expected at least one local replace target in go.mod (e.g. ./third_party/auth-go)")
-	}
 
 	dockerfiles, err := findRepoDockerfiles(root)
 	if err != nil {
@@ -88,6 +85,53 @@ func TestGoDockerfilesCopyLocalReplaceModules(t *testing.T) {
 		}
 	}
 	if checkedGoDockerfiles == 0 {
+		t.Fatalf("expected at least one Go Dockerfile running `go mod download`")
+	}
+}
+
+func TestGoModForbidsLocalGroepOnlineSDKReplaces(t *testing.T) {
+	t.Parallel()
+	root := filepath.Clean("..")
+	targets, err := parseLocalGoModReplaces(root)
+	if err != nil {
+		t.Fatalf("parse go.mod local replaces: %v", err)
+	}
+	for _, target := range targets {
+		if strings.HasPrefix(target.modPath, "github.com/GroepOnline/") {
+			t.Errorf("go.mod contains forbidden local replace directive for internal SDK %s => %s", target.modPath, target.rawPath)
+		}
+	}
+}
+
+func TestGoDockerfilesConfigureGoPrivateAndBuildKitSecret(t *testing.T) {
+	t.Parallel()
+	root := filepath.Clean("..")
+	dockerfiles, err := findRepoDockerfiles(root)
+	if err != nil {
+		t.Fatalf("discover Dockerfiles: %v", err)
+	}
+	checked := 0
+	for _, relDockerfile := range dockerfiles {
+		raw, err := os.ReadFile(filepath.Join(root, relDockerfile))
+		if err != nil {
+			t.Fatalf("read %s: %v", relDockerfile, err)
+		}
+		content := string(raw)
+		if !dockerfileGoModDownloadRe.MatchString(content) {
+			continue
+		}
+		checked++
+		if !strings.Contains(content, "GOPRIVATE=github.com/GroepOnline/*") {
+			t.Errorf("%s: missing ENV GOPRIVATE=github.com/GroepOnline/*", relDockerfile)
+		}
+		if !strings.Contains(content, "--mount=type=secret,id=github_token") {
+			t.Errorf("%s: missing BuildKit secret mount (--mount=type=secret,id=github_token) for go mod download", relDockerfile)
+		}
+		if strings.Contains(content, "ARG GITHUB_TOKEN") || strings.Contains(content, "ARG GH_TOKEN") {
+			t.Errorf("%s: must not pass GitHub tokens via build ARG", relDockerfile)
+		}
+	}
+	if checked == 0 {
 		t.Fatalf("expected at least one Go Dockerfile running `go mod download`")
 	}
 }

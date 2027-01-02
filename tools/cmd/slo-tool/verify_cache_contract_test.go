@@ -136,7 +136,7 @@ func TestMakefileGolangciLintCacheOverridesAndCGOContract(t *testing.T) {
 			"GOLANGCI_LINT_CACHE=" + customCache,
 			"TMPDIR=" + customTmp,
 			customBin + " run ./...",
-			customBin + " run --config",
+			customBin + " run --build-tags integration ./tests/integration/...",
 		} {
 			if !strings.Contains(plan, want) {
 				t.Errorf("make -n %s missing expected token %q", target, want)

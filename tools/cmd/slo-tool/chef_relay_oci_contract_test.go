@@ -39,7 +39,7 @@ func TestAllServiceDockerfilesUseNativeCrossCompile(t *testing.T) {
 				t.Errorf("%s builder stage must use FROM --platform=$BUILDPLATFORM <image>@sha256:<digest> AS builder", filename)
 			}
 
-			modDownloadIdx := strings.Index(builderStage, "RUN go mod download")
+			modDownloadIdx := strings.Index(builderStage, "go mod download")
 			targetOSIdx := strings.Index(builderStage, "ARG TARGETOS")
 			targetArchIdx := strings.Index(builderStage, "ARG TARGETARCH")
 			if modDownloadIdx < 0 || targetOSIdx < 0 || targetArchIdx < 0 {

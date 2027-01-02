@@ -21,6 +21,9 @@ permissions:
   contents: read
 
 env:
+  GOWORK: "off"
+  GONOPROXY: ""
+  GONOSUMDB: github.com/GroepOnline/*
   INPUT_VERIFY_PROFILE: ${{ github.event.inputs.verify_profile }}
   # Normal PR/push/merge_group CI never runs Go -race (isolated in flaky-nightly.yml).
   VERIFY_RACE: "0"
@@ -30,14 +33,174 @@ env:
   VERIFY_RUNNER_MIN_FREE_MIB: "8192"
 
 jobs:
+  private-modules:
+    name: Prepare private Go modules
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
+    runs-on: &amd64 ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["ubuntu-24.04"]' || '["self-hosted","Linux","X64","slo-cluster"]') }}
+    timeout-minutes: 5
+    steps:
+      - name: Checkout go.mod and go.sum only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: http.version
+          GIT_CONFIG_VALUE_0: HTTP/1.1
+        with:
+          sparse-checkout: |
+            go.mod
+            go.sum
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        env:
+          GOTMPDIR: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Download and verify private Go modules
+        env:
+          GROEPONLINE_GO_MODULES_TOKEN: ${{ secrets.GROEPONLINE_GO_MODULES_TOKEN }}
+          GROEPONLINE_GOPROXY: ${{ vars.GROEPONLINE_GOPROXY }}
+          GROEPONLINE_GOPROXY_TOKEN: ${{ secrets.GROEPONLINE_GOPROXY_TOKEN }}
+        run: |
+          set -euo pipefail
+          proxy_dir="${RUNNER_TEMP}/private-mod-proxy"
+          mod_cache="${RUNNER_TEMP}/private-gomodcache"
+          netrc_file=""
+          cleanup() {
+            if [ -n "$netrc_file" ]; then
+              rm -f "$netrc_file"
+            fi
+            chmod -R u+w "$mod_cache" 2>/dev/null || true
+            rm -rf "$mod_cache"
+          }
+          trap cleanup EXIT
+          rm -rf "$proxy_dir" "$mod_cache"
+          mkdir -p "$proxy_dir" "$mod_cache"
+
+          mod_json="$(go mod edit -json)"
+          has_private_replace="$(jq -r '(.Replace // []) | any(.Old.Path | startswith("github.com/GroepOnline/"))' <<<"$mod_json")"
+          if [ "$has_private_replace" = true ]; then
+            echo "::error::go.mod contains a forbidden replace directive targeting github.com/GroepOnline/*"
+            exit 1
+          fi
+
+          private_entries="$(jq -r '(.Require // [])[] | select(.Path | startswith("github.com/GroepOnline/")) | "\(.Path) \(.Version)"' <<<"$mod_json")"
+          private_mods=()
+          if [ -n "$private_entries" ]; then
+            mapfile -t private_mods <<<"$private_entries"
+          fi
+          if [ "${#private_mods[@]}" -eq 0 ]; then
+            : > "${proxy_dir}/EMPTY_PROXY"
+            echo "No github.com/GroepOnline/* module requirements in go.mod; skipping private module staging"
+            exit 0
+          fi
+
+          missing_sums=0
+          download_specs=()
+          for entry in "${private_mods[@]}"; do
+            read -r mod_path mod_ver <<<"$entry"
+            if [[ ! "$mod_path" =~ ^github\.com/GroepOnline/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ ]] || \
+               [[ ! "$mod_ver" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::invalid private Go module pin in go.mod: ${entry}"
+              exit 1
+            fi
+            if ! grep -Fq "${mod_path} ${mod_ver} h1:" go.sum; then
+              echo "::error::go.sum is missing module zip hash for ${mod_path} ${mod_ver}"
+              missing_sums=1
+            fi
+            if ! grep -Fq "${mod_path} ${mod_ver}/go.mod h1:" go.sum; then
+              echo "::error::go.sum is missing go.mod hash for ${mod_path} ${mod_ver}"
+              missing_sums=1
+            fi
+            download_specs+=("${mod_path}@${mod_ver}")
+          done
+          if [ "$missing_sums" -ne 0 ]; then
+            exit 1
+          fi
+
+          dl_json="${RUNNER_TEMP}/private-mod-download.json"
+          export GOWORK=off
+          export GOMODCACHE="$mod_cache"
+          export GOTOOLCHAIN=local
+          export GIT_TERMINAL_PROMPT=0
+          if [ -n "${GROEPONLINE_GOPROXY:-}" ]; then
+            if [ -n "${GROEPONLINE_GOPROXY_TOKEN:-}" ]; then
+              proxy_host="$(printf '%s' "$GROEPONLINE_GOPROXY" | sed -E 's#^[a-zA-Z0-9+.-]+://([^/@]+@)?([^/:]+).*#\2#')"
+              netrc_file="$(mktemp "${RUNNER_TEMP}/goproxy-netrc.XXXXXX")"
+              chmod 0600 "$netrc_file"
+              printf 'machine %s login x-access-token password %s\n' "$proxy_host" "$GROEPONLINE_GOPROXY_TOKEN" > "$netrc_file"
+              export NETRC="$netrc_file"
+            fi
+            GOPROXY="${GROEPONLINE_GOPROXY},https://proxy.golang.org,direct" GONOPROXY="" GONOSUMDB="github.com/GroepOnline/*" GOPRIVATE="" \
+              go mod download -json -- "${download_specs[@]}" > "$dl_json"
+          elif [ -n "${GROEPONLINE_GO_MODULES_TOKEN:-}" ]; then
+            token="$(printf '%s' "$GROEPONLINE_GO_MODULES_TOKEN" | tr -d '\r\n')"
+            basic_auth="$(printf 'x-access-token:%s' "$token" | base64 | tr -d '\r\n')"
+            GIT_CONFIG_COUNT=2 \
+            GIT_CONFIG_KEY_0="http.version" \
+            GIT_CONFIG_VALUE_0="HTTP/1.1" \
+            GIT_CONFIG_KEY_1="http.https://github.com/.extraheader" \
+            GIT_CONFIG_VALUE_1="AUTHORIZATION: basic ${basic_auth}" \
+            GOPRIVATE="github.com/GroepOnline/*" \
+            GONOPROXY="github.com/GroepOnline/*" \
+            GONOSUMDB="github.com/GroepOnline/*" \
+              go mod download -json -- "${download_specs[@]}" > "$dl_json"
+          else
+            echo "::error::private github.com/GroepOnline/* Go modules require either vars.GROEPONLINE_GOPROXY (scoped module proxy) or secrets.GROEPONLINE_GO_MODULES_TOKEN (read-only contents token for private SDK repos) in the trusted dependency stage"
+            exit 1
+          fi
+
+          go mod verify
+
+          jq -c '.' "$dl_json" | while IFS= read -r item; do
+            mod_path="$(jq -r '.Path' <<<"$item")"
+            mod_ver="$(jq -r '.Version' <<<"$item")"
+            info_file="$(jq -r '.Info' <<<"$item")"
+            gomod_file="$(jq -r '.GoMod' <<<"$item")"
+            zip_file="$(jq -r '.Zip' <<<"$item")"
+            mod_sum="$(jq -r '.Sum' <<<"$item")"
+            gomod_sum="$(jq -r '.GoModSum' <<<"$item")"
+            if ! grep -Fq "${mod_path} ${mod_ver} ${mod_sum}" go.sum; then
+              echo "::error::downloaded zip hash mismatch for ${mod_path}@${mod_ver}"
+              exit 1
+            fi
+            if ! grep -Fq "${mod_path} ${mod_ver}/go.mod ${gomod_sum}" go.sum; then
+              echo "::error::downloaded go.mod hash mismatch for ${mod_path}@${mod_ver}"
+              exit 1
+            fi
+            esc_path="$(printf '%s' "$mod_path" | sed 's/\([A-Z]\)/!\L\1/g')"
+            esc_ver="$(printf '%s' "$mod_ver" | sed 's/\([A-Z]\)/!\L\1/g')"
+            vdir="${proxy_dir}/${esc_path}/@v"
+            mkdir -p "$vdir"
+            cp "$info_file" "${vdir}/${esc_ver}.info"
+            cp "$gomod_file" "${vdir}/${esc_ver}.mod"
+            cp "$zip_file" "${vdir}/${esc_ver}.zip"
+            printf '%s\n' "$mod_sum" > "${vdir}/${esc_ver}.ziphash"
+            printf '%s\n' "$mod_ver" >> "${vdir}/list"
+          done
+          while IFS= read -r -d '' list_file; do
+            LC_ALL=C sort -u -o "$list_file" "$list_file"
+          done < <(find "$proxy_dir" -type f -name 'list' -print0)
+      - name: Upload preverified private Go modules
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: private-go-modules
+          path: ${{ runner.temp }}/private-mod-proxy
+          retention-days: 1
+          if-no-files-found: error
+
   native-amd64:
     name: verify (amd64)
+    needs: [private-modules]
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     outputs:
       coverage-artifact-id: ${{ steps.coverage_artifact.outputs.artifact-id }}
       verify-profile: ${{ steps.verify_profile.outputs.profile }}
     # Keep PRs and merge groups off the single persistent x64 runner.
-    runs-on: &amd64 ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["ubuntu-24.04"]' || '["self-hosted","Linux","X64","slo-cluster"]') }}
+    runs-on: *amd64
     timeout-minutes: 25
     env:
       EXPECTED_ARCH: amd64
@@ -73,6 +236,21 @@ jobs:
           go-version-file: go.mod
           cache: false
           cache-dependency-path: go.sum
+      - &download-private-modules
+        name: Download preverified private Go modules
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: private-go-modules
+          path: ${{ runner.temp }}/private-mod-proxy
+      - &configure-private-proxy
+        name: Configure preverified Go module proxy
+        run: |
+          {
+            echo "GOWORK=off"
+            echo "GOPROXY=file://${RUNNER_TEMP}/private-mod-proxy,https://proxy.golang.org,direct"
+            echo "GONOPROXY="
+            echo "GONOSUMDB=github.com/GroepOnline/*"
+          } >> "$GITHUB_ENV"
       - &r2-restore-cache
         name: Restore Go caches from R2
         if: runner.environment != 'self-hosted' && (github.event_name == 'merge_group' || github.ref == 'refs/heads/main')
@@ -227,6 +405,14 @@ jobs:
         run: |
           test "$(go env GOHOSTARCH)" = "$EXPECTED_ARCH"
           cc --version
+      - &verify-go-modules
+        name: Verify pinned Go modules
+        env:
+          GOTMPDIR: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          go mod download
+          go mod verify
       # Keep Go's multi-GiB build staging in the per-job temp dir, which the
       # runner clears after each job, instead of the shared host /tmp.
       - &build
@@ -331,6 +517,7 @@ jobs:
 
   native-arm64:
     name: verify (arm64)
+    needs: [private-modules]
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: &arm64 ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["ubuntu-24.04-arm"]' || '["self-hosted","Linux","ARM64","slo-arm64","lanes-arm64"]') }}
     timeout-minutes: 35
@@ -343,11 +530,14 @@ jobs:
       - *checkout
       - *detect-go
       - *setup-go
+      - *download-private-modules
+      - *configure-private-proxy
       - *r2-restore-cache
       - *resolve-profile
       - *scope-cache
       - *disk-budget
       - *compiler
+      - *verify-go-modules
       - *build
       # Architecture-independent OpenAPI and repository-wide hygiene checks stay
       # on native-amd64, while ARM64 target-specific Go lint and govulncheck run
@@ -374,6 +564,7 @@ jobs:
 
   analysis-arm64:
     name: verify-analysis (arm64)
+    needs: [private-modules]
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: *arm64
     timeout-minutes: 35
@@ -386,6 +577,8 @@ jobs:
       - *checkout
       - *detect-go
       - *setup-go
+      - *download-private-modules
+      - *configure-private-proxy
       - *r2-restore-cache
       - *scope-cache
       - *disk-budget
@@ -409,6 +602,7 @@ jobs:
 
   verify-cluster:
     name: verify-cluster
+    needs: [private-modules]
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: *amd64
     # Cold amd64 cluster lanes run serial testcontainers integration packages
@@ -422,6 +616,8 @@ jobs:
       - *checkout
       - *detect-go
       - *setup-go
+      - *download-private-modules
+      - *configure-private-proxy
       - *r2-restore-cache
       - *resolve-profile
       - *scope-cache
@@ -431,6 +627,7 @@ jobs:
         run: |
           test "$(go env GOHOSTARCH)" = "$EXPECTED_ARCH"
           docker info --format '{{.ServerVersion}}'
+      - *verify-go-modules
       - &cluster
         name: Run cumulative cluster integration (testcontainers)
         env:
@@ -484,7 +681,7 @@ jobs:
 
   verify-cluster-arm64:
     name: verify-cluster (arm64)
-    needs: native-arm64
+    needs: [private-modules, native-arm64]
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     # Serialize arm64 testcontainers after native-arm64 so both ARM64 jobs do
     # not contend on chef-af-lanes-1 at the same time, and match amd64's
@@ -500,11 +697,14 @@ jobs:
       - *checkout
       - *detect-go
       - *setup-go
+      - *download-private-modules
+      - *configure-private-proxy
       - *r2-restore-cache
       - *resolve-profile
       - *scope-cache
       - *disk-budget
       - *docker
+      - *verify-go-modules
       - *cluster
       - *cluster-logs
       - *cluster-cleanup
@@ -680,6 +880,21 @@ jobs:
           go-version-file: go.mod
           cache: false
           cache-dependency-path: go.sum
+      - name: Download preverified private Go modules
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: private-go-modules
+          path: ${{ runner.temp }}/private-mod-proxy
+      - name: Configure preverified Go module proxy
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        run: |
+          {
+            echo "GOWORK=off"
+            echo "GOPROXY=file://${RUNNER_TEMP}/private-mod-proxy,https://proxy.golang.org,direct"
+            echo "GONOPROXY="
+            echo "GONOSUMDB=github.com/GroepOnline/*"
+          } >> "$GITHUB_ENV"
       - name: Write milestone evidence
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         env:
