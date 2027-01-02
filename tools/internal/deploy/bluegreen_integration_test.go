@@ -144,6 +144,7 @@ func TestBlueGreenRolloutEndToEndCutoverWithRealHTTPProberAndHealth(t *testing.T
 			"127.0.0.1:18801": mustParseURL(t, standbyServer.URL),
 			"127.0.0.1:18901": mustParseURL(t, standbyRelay.URL),
 			"127.0.0.1:19001": mustParseURL(t, standbyBridge.URL),
+			"127.0.0.1:19101": mustParseURL(t, standbyBridge.URL),
 			"127.0.0.1:18799": mustParseURL(t, liveSrv.URL),
 		},
 		base: http.DefaultTransport,
@@ -315,6 +316,7 @@ func TestBlueGreenRolloutEndToEndStaleIdentityRollsBackAndKeepsActiveRunning(t *
 					"127.0.0.1:18801": mustParseURL(t, standbyServer.URL),
 					"127.0.0.1:18901": mustParseURL(t, standbyRelay.URL),
 					"127.0.0.1:19001": mustParseURL(t, standbyBridge.URL),
+					"127.0.0.1:19101": mustParseURL(t, standbyBridge.URL),
 					"127.0.0.1:18799": mustParseURL(t, staleLive.URL),
 				},
 				base: http.DefaultTransport,
@@ -411,6 +413,14 @@ func TestComposeManifestHardeningAndAuthInvariants(t *testing.T) {
 			bridge, _ := services["chef-bridge"].(map[string]any)
 			if !yamlListContains(bridge["env_file"], env.secretDir+"/bridge.env") {
 				t.Errorf("%s chef-bridge missing env_file %s/bridge.env: %v", env.rel, env.secretDir, bridge["env_file"])
+			}
+
+			otlpGw, _ := services["chef-otlp-gateway"].(map[string]any)
+			if !yamlListContains(otlpGw["env_file"], env.secretDir+"/otlp-gateway.env") {
+				t.Errorf("%s chef-otlp-gateway missing env_file %s/otlp-gateway.env: %v", env.rel, env.secretDir, otlpGw["env_file"])
+			}
+			if !yamlListContains(otlpGw["volumes"], "otlp-gateway-spillover:/var/lib/chef-otlp-gateway/spillover") {
+				t.Errorf("%s chef-otlp-gateway missing spillover volume mount: %v", env.rel, otlpGw["volumes"])
 			}
 
 			text := string(raw)

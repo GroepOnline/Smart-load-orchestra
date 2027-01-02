@@ -38,9 +38,9 @@ for arch in amd64 arm64; do
   bundle="chef-orchestrator_${version}_linux_${arch}"
   pkgdir="$stage/$bundle"
   mkdir -p "$pkgdir"
-  for bin in chef-server chef-runner chef-bridge chef-cli chef-relay; do
+  for bin in chef-server chef-runner chef-bridge chef-cli chef-relay chef-otlp-gateway; do
     ldflags="-s -w -X main.version=$version"
-    if [[ "$bin" == chef-bridge || "$bin" == chef-relay ]]; then
+    if [[ "$bin" == chef-bridge || "$bin" == chef-relay || "$bin" == chef-otlp-gateway ]]; then
       ldflags="$ldflags -X main.commit=$commit -X main.buildDate=$build_date"
     fi
     CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags "$ldflags" -o "$pkgdir/$bin" "./cmd/$bin"
@@ -56,6 +56,7 @@ for arch in amd64 arm64; do
     "$pkgdir/chef-runner" --version | grep -F "chef-runner $version" >/dev/null
     "$pkgdir/chef-bridge" version | grep -F "chef-bridge $version commit=$commit" >/dev/null
     "$pkgdir/chef-relay" --version | grep -F "chef-relay $version commit=$commit built=$build_date" >/dev/null
+    "$pkgdir/chef-otlp-gateway" --version | grep -F "chef-otlp-gateway $version commit=$commit built=$build_date" >/dev/null
     (cd "$pkgdir" && env -u CHEF_LISTEN_ADDR -u CHEF_RELAY_CONFIG ./chef-relay --config configs/relay.json)
     env -u CHEF_LISTEN_ADDR "$pkgdir/chef-server" --planes=control >/dev/null
   fi
