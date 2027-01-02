@@ -5,60 +5,22 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "092bd3640d840d4fcf8469d980f47c74ce6a1515",
-  "base_tree_sha": "436a79d8f01948730b885d3995e88095c3514e39",
-  "diff_digest_sha256": "aa1f50070f8c382a35640ac6eb57fb0fb9d2d1e6637425ed4f32e88bc9d59d6f",
+  "base_sha": "245b58ea2fefc9b3d0fe60dc4325d982a5f34537",
+  "base_tree_sha": "c1e04d763fdf930f8c34e821845c46bf78523b69",
+  "diff_digest_sha256": "ffb61222429d1eb28743490ee82607bfe03cf36d01da08ada9819f6b1fa43fb8",
   "checks": [
-    "fuzz",
-    "go-build",
-    "go-fix",
-    "go-test-race",
-    "go-vet",
-    "gofmt",
-    "golangci-lint",
-    "govulncheck",
-    "revive"
+    "verify-gate"
   ],
   "changed_files": [
     {
-      "path": "internal/sigstoreverify/cached_entity.go",
+      "path": "packages/orchestra-sdk/tests/bounded-command.mjs",
       "status": "A",
-      "sha256": "59ffd7050b95f90851b130fd6e7f805701afd7ea13fcc1f1504bbcc92d77d877"
+      "sha256": "b777b70f8c7a33a0c57cbfcd707860c526c4e8e3d5603a3fb6f55ac653b01f76"
     },
     {
-      "path": "internal/sigstoreverify/fulcio_ext.go",
-      "status": "A",
-      "sha256": "6633e000b8de6ca63700c692b67f6b72030ce47b64ca58b12b8cd6d2592ff3f5"
-    },
-    {
-      "path": "internal/sigstoreverify/sigstoreverify_bench_test.go",
-      "status": "A",
-      "sha256": "c7fa2ae9b5d800b0508fbef5c336097215253298e9d9c9c7b07d69e62002aa76"
-    },
-    {
-      "path": "internal/sigstoreverify/sigstoreverify_fixture_test.go",
-      "status": "A",
-      "sha256": "cd472383d1e4432c1f1fb571fb3aedc9e8ecd2958c1063ae016dcfcb8b6520b1"
-    },
-    {
-      "path": "internal/sigstoreverify/sigstoreverify_fuzz_test.go",
-      "status": "A",
-      "sha256": "ea33c3b93a85e38623c76b65a80e92c4f326041f099fdcf658e54029ce8776c4"
-    },
-    {
-      "path": "internal/sigstoreverify/sigstoreverify_parity_test.go",
-      "status": "A",
-      "sha256": "27c0a53641a65ae4536ef1ad5ce5a614889d9985a363b91fefc5f64bc4c72448"
-    },
-    {
-      "path": "internal/sigstoreverify/trusted_root.go",
+      "path": "packages/orchestra-sdk/tests/release-sdk-workflow.test.mjs",
       "status": "M",
-      "sha256": "827ff6436710f9c5cd3c8aff27a9befb5091976c4409a36a554d5f99876df5f5"
-    },
-    {
-      "path": "internal/sigstoreverify/verify.go",
-      "status": "M",
-      "sha256": "cbd5d500c3b5955ee857e6cc2ca8c20111be55cd9df0e04ccc0056d24080d006"
+      "sha256": "1798b3c25776de7fc089ec8367b46c6f506b198af47578aed78a376c077edbed"
     }
   ],
   "proof_artifacts": [
