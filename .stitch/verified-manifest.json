@@ -5,73 +5,122 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "b5d111767e26dafb6a389f9ad35c16560caee832",
-  "base_tree_sha": "86360e1d12ea7056f432aa1480cc980a2e634e38",
-  "diff_digest_sha256": "ccc2f22510ce7c217426e872435cba4db498f225a4d7c9f9bfe43f3a3b2adc84",
+  "base_sha": "aa0e2fa2344f3cae90aa96613b93f2e0a512d186",
+  "base_tree_sha": "e9a801879ba61697670f1b57c18ce213c9c35257",
+  "diff_digest_sha256": "7a4d9a93bdfbc85572732946066c2a331cbec12c27afae055d0e55fcc111710c",
   "checks": [
-    "build",
-    "check-domain-exports",
-    "check-file-budgets",
-    "check-hygiene",
-    "check-runtime-flake-guards",
-    "check-test-complexity",
-    "check-test-only-prod-funcs",
-    "go-fix",
-    "go-test-race-runtime",
-    "go-test-slo-tool",
-    "golangci-lint",
-    "revive"
+    "verify-gate"
   ],
   "changed_files": [
     {
-      "path": "internal/runtime/artifacts_test.go",
+      "path": "internal/nodeapi/outputs_test.go",
       "status": "M",
-      "sha256": "e12aac0e010a8f72eb489ad31619e84c3b8dc93c5c2366b442fe8959fa0950a8"
+      "sha256": "484fefd686131fc2474197175754da3dd1d17e10b14cca955b675d34e97dbc39"
     },
     {
-      "path": "internal/runtime/clock_harness_test.go",
+      "path": "internal/outputs/outputs_test.go",
       "status": "M",
-      "sha256": "517945386517a6741450577a73e7b342b7298477a08464b1e5ecea47f986ff53"
+      "sha256": "a55c844d7d061aeb2e49e1490a7173caecc81f6617b502ebab508579df2a97b2"
     },
     {
-      "path": "internal/runtime/daemon_multislot_test.go",
+      "path": "internal/webhook/auth_delivery.go",
       "status": "M",
-      "sha256": "2cae097935e603948abc4dac68dc9d2a293d20134437e5d1e7cabba3a6040cd9"
+      "sha256": "e5a9fc2fde48d193a4a7aa5de65c9cccb45c438d87cb2c160e20f184998b009d"
     },
     {
-      "path": "internal/runtime/daemon_test.go",
+      "path": "internal/webhook/connector_template.go",
       "status": "M",
-      "sha256": "3ef5b3286b9975e9e07afd80ef35966759de2c161f7ec60c67778926008fb3da"
+      "sha256": "6520e619e39bee1e983b4eb84b3bf9bf0fc0a7303c0b9b3ecfa277e5dbaf20d9"
     },
     {
-      "path": "internal/runtime/lease_supervisor.go",
+      "path": "internal/webhook/dlq.go",
       "status": "M",
-      "sha256": "a12cd962d97a55200771394ddc1bac32b3dec4539241bc649d953feafe751d1f"
+      "sha256": "d84f8c70298e69386d38fb1abba550a89e91342ee0ccb3f46688b6b2b61f8fe8"
     },
     {
-      "path": "internal/runtime/lease_supervisor_test.go",
-      "status": "M",
-      "sha256": "c017d00e641154cf2c1d951bafa734a8115c09b5d018dd6ababb67b04f665290"
+      "path": "internal/webhook/inbound/inbound_bench_test.go",
+      "status": "A",
+      "sha256": "f48e45c823459309b05dd3d7b53f20c94b97fd5add26ef940c17927fed4e26b7"
     },
     {
-      "path": "internal/runtime/node.go",
-      "status": "M",
-      "sha256": "21c86caa22ac55c850f3ceb55260626052dd0976f0d099ec306f23c1f86a8736"
+      "path": "internal/webhook/inbound/inbound_fuzz_test.go",
+      "status": "A",
+      "sha256": "9aff772b328594eec304a7db5b3b5e9d71c204239a9cdcf7e09d2e544199c24e"
     },
     {
-      "path": "internal/runtime/node_channel_reject_test.go",
-      "status": "M",
-      "sha256": "aca3e056df0f7ff2acbd98a0ed8f4989f86d5d8c2440e8ebd57ed767b4273c08"
+      "path": "internal/webhook/inbound/inbound_parity_test.go",
+      "status": "A",
+      "sha256": "212cab1326d042d1f7a43b3611df4ccfd07a1606a7f2c9bfe96cce4e0839fec5"
     },
     {
-      "path": "internal/runtime/node_test.go",
+      "path": "internal/webhook/inbound/normalize.go",
       "status": "M",
-      "sha256": "cba95c5fff531558803a33be729152ba9cb4d4016024419b2d930e14d7a12742"
+      "sha256": "5292e5f7fb0aba7f6a9d37e559b5ee7bec8b1b805b3d31ce9a5f3ae72e4a9972"
     },
     {
-      "path": "tools/check-runtime-flake-guards/baseline.json",
+      "path": "internal/webhook/inbound/verify_scheme.go",
       "status": "M",
-      "sha256": "02ddd748bdcf012839837a015faad219895fd5d1a52ebbc663c515786562dd68"
+      "sha256": "77d06546534676b8a766c32e8af4def1734de43ade4f6e8fa99b7db3a728b668"
+    },
+    {
+      "path": "internal/webhook/ingest.go",
+      "status": "M",
+      "sha256": "fb01486901c231ffbd96c9eca3dce2d6e0ccb7ea4b68307eba774e55c567e3cb"
+    },
+    {
+      "path": "internal/webhook/ingest_parse.go",
+      "status": "M",
+      "sha256": "86a0b3c09d9d28bdbff4b0535ae39dc0b7107f71294ced5acbcc0417fd5d167a"
+    },
+    {
+      "path": "internal/webhook/ingest_provenance_test.go",
+      "status": "M",
+      "sha256": "54eb37fa0a65ce967a11c0d93d3613fbd6e6881f0baa0ef67a34ab0b6168e517"
+    },
+    {
+      "path": "internal/webhook/retry_backoff.go",
+      "status": "M",
+      "sha256": "bcea9b3afa2be683820b1f1771d08d25a0c74f84526205772648b7d00662c5ec"
+    },
+    {
+      "path": "internal/webhook/signer.go",
+      "status": "M",
+      "sha256": "31406eabfa4f2d76171399b9d0fa8779245a764595aa3c30ca5c42416d5c4d72"
+    },
+    {
+      "path": "internal/webhook/signer_test.go",
+      "status": "M",
+      "sha256": "8b9c7ae88f2df434ae93ee536df97966d7b820a5d73390237d8776baa45254ea"
+    },
+    {
+      "path": "internal/webhook/snapshot_auth.go",
+      "status": "M",
+      "sha256": "a59844ef697b7601b3345a32dadc6fbf7c28423fd3d5fbeda9ece2cab4fe4a8e"
+    },
+    {
+      "path": "internal/webhook/snapshot_emitter.go",
+      "status": "M",
+      "sha256": "2ebc07e23729fb6d2f3da18af9a6a456c450dd3f16f8f815c895e648a280eb95"
+    },
+    {
+      "path": "internal/webhook/ssrf.go",
+      "status": "M",
+      "sha256": "65425fe90b53a705573037ae80a41e305ed3de2979e7d83703065e899610eaab"
+    },
+    {
+      "path": "internal/webhook/webhook_bench_test.go",
+      "status": "A",
+      "sha256": "fccc8ce451d14a22f829171f41c0cacac733b76ca605e106c791182e902dd19b"
+    },
+    {
+      "path": "internal/webhook/webhook_fuzz_test.go",
+      "status": "A",
+      "sha256": "361830c082f296a020cdfae397077114b20c71a7712d5bee1ebfa0df4435bd0d"
+    },
+    {
+      "path": "internal/webhook/webhook_parity_test.go",
+      "status": "A",
+      "sha256": "acf0b69e3cca410e90dbee22406c81c3c448aad513d637a014aec6d39e8ccd38"
     }
   ],
   "proof_artifacts": [
