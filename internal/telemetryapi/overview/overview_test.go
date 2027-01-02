@@ -26,6 +26,18 @@ func (s *stubEntities) Scan(_ context.Context, kind domain.EntityKind, _ string,
 	return s.items[kind], "", nil
 }
 
+func (s *stubEntities) Load(_ context.Context, kind domain.EntityKind, id string) (json.RawMessage, int64, error) {
+	for _, raw := range s.items[kind] {
+		var env struct {
+			ID string `json:"id"`
+		}
+		if json.Unmarshal(raw, &env) == nil && env.ID == id {
+			return raw, 1, nil
+		}
+	}
+	return nil, 0, redisstore.ErrNotFound
+}
+
 type indexedStubEntities struct {
 	*stubEntities
 }
@@ -118,10 +130,91 @@ func TestBuildFallbackAndIndexed(t *testing.T) {
 
 func TestBuildPropagatesScanErrors(t *testing.T) {
 	now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
-	for _, kind := range []domain.EntityKind{domain.KindSystem, domain.KindJob, domain.KindExclusiveLease, domain.KindApproval} {
+	for _, kind := range []domain.EntityKind{domain.KindSystem, domain.KindJob, domain.KindExclusiveLease, domain.KindApproval, domain.KindAttempt} {
 		store := &stubEntities{scanErr: map[domain.EntityKind]error{kind: errors.New("scan failed")}}
 		if _, err := Build(context.Background(), store, 10, now); err == nil {
 			t.Fatalf("expected error when scanning %s fails", kind)
 		}
+	}
+}
+
+func TestBuildAggregatesCacheTelemetryAndActiveSidecars(t *testing.T) {
+	now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	store := &stubEntities{
+		items: map[domain.EntityKind][]json.RawMessage{
+			domain.KindJob: {
+				mustRaw(t, domain.Job{
+					ID:          "job_1",
+					State:       domain.JobRunning,
+					ServiceRefs: []string{"postgres"},
+					Services: []domain.ServiceContainer{
+						{Name: "postgres", Image: "postgres@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},
+						{Name: "redis", Image: "redis@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},
+					},
+				}),
+				mustRaw(t, domain.Job{
+					ID:          "job_2",
+					State:       domain.JobDispatching,
+					ServiceRefs: []string{"valkey"},
+				}),
+				mustRaw(t, domain.Job{
+					ID:          "job_3",
+					State:       domain.JobSucceeded,
+					ServiceRefs: []string{"ignored-completed"},
+				}),
+			},
+			domain.KindAttempt: {
+				mustRaw(t, domain.Attempt{
+					JobID: "job_1",
+					State: domain.AttemptRunning,
+					CacheTelemetry: &domain.AttemptCacheTelemetry{
+						Hits:                6,
+						Misses:              2,
+						RemoteHits:          2,
+						RemoteMisses:        0,
+						RemoteDownloadBytes: 4096,
+						RemoteUploadBytes:   1024,
+						RemoteLatencyMS:     45,
+					},
+				}),
+				mustRaw(t, domain.Attempt{
+					JobID: "job_2",
+					State: domain.AttemptOffered,
+					CacheTelemetry: &domain.AttemptCacheTelemetry{
+						Hits:                0,
+						Misses:              0,
+						RemoteHits:          0,
+						RemoteMisses:        0,
+						RemoteDownloadBytes: 512,
+						RemoteUploadBytes:   256,
+					},
+				}),
+				mustRaw(t, domain.Attempt{
+					JobID: "job_3",
+					State: domain.AttemptSucceeded,
+				}),
+			},
+		},
+	}
+
+	ov, err := Build(context.Background(), store, 10, now)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if ov.ActiveSidecars == nil || *ov.ActiveSidecars != 3 {
+		t.Fatalf("ActiveSidecars = %v, want 3", ov.ActiveSidecars)
+	}
+	if ov.CacheTelemetry == nil {
+		t.Fatal("expected CacheTelemetry to be populated")
+	}
+	ct := ov.CacheTelemetry
+	if ct.SampleAttempts != 2 || ct.Hits != 6 || ct.Misses != 2 || ct.RemoteHits != 2 || ct.RemoteMisses != 0 {
+		t.Fatalf("unexpected CacheTelemetry counters: %+v", ct)
+	}
+	if ct.RemoteDownloadBytes != 4608 || ct.RemoteUploadBytes != 1280 {
+		t.Fatalf("unexpected CacheTelemetry transfer bytes: %+v", ct)
+	}
+	if ct.HitRate < 0.79 || ct.HitRate > 0.81 {
+		t.Fatalf("HitRate = %v, want 0.8", ct.HitRate)
 	}
 }

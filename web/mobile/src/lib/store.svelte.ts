@@ -1,5 +1,6 @@
 import { DEFAULT_BROWSER_CALLBACK_PATH } from "@groeponline/orchestra-sdk";
 import { createMobileApiClient, describeApiError, isAuthError, isConflictError } from "./api";
+import { createAttemptTelemetryStore } from "./store-telemetry.svelte";
 import { createTelemetryStream, type TelemetryStreamController } from "./stream";
 import type {
   ApprovalRecord,
@@ -90,6 +91,11 @@ export function createOrchestraStore() {
     authState = api.getAuthState();
     authRequired = !authState.isAuthenticated;
   }
+
+  const attemptTelemetry = createAttemptTelemetryStore(api, () => {
+    syncAuthState();
+    authRequired = true;
+  });
 
   function showToast(tone: ToastMessage["tone"], text: string) {
     const id = ++toastCounter;
@@ -282,6 +288,24 @@ export function createOrchestraStore() {
     get toast() {
       return toast;
     },
+    get attemptsByJob() {
+      return attemptTelemetry.attemptsByJob;
+    },
+    get attemptsLoading() {
+      return attemptTelemetry.attemptsLoading;
+    },
+    get attemptsError() {
+      return attemptTelemetry.attemptsError;
+    },
+    get logsByAttempt() {
+      return attemptTelemetry.logsByAttempt;
+    },
+    get logsLoading() {
+      return attemptTelemetry.logsLoading;
+    },
+    get logsError() {
+      return attemptTelemetry.logsError;
+    },
 
     get pendingApprovalsCount() {
       return approvals.filter((a) => a.status === "pending").length;
@@ -329,6 +353,7 @@ export function createOrchestraStore() {
         jobs = [];
         approvals = [];
         leases = [];
+        attemptTelemetry.reset();
         lastUpdatedAt = "";
         syncAuthState();
         sheet = null;
@@ -432,6 +457,10 @@ export function createOrchestraStore() {
         },
       );
     },
+
+    loadJobAttempts: attemptTelemetry.loadJobAttempts,
+
+    loadAttemptLogs: attemptTelemetry.loadAttemptLogs,
 
     async releaseLease(id: string) {
       const lease = leases.find((l) => l.id === id);

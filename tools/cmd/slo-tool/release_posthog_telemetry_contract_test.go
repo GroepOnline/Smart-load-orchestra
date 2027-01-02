@@ -23,10 +23,35 @@ func TestReleaseWorkflowPostHogTelemetryContract(t *testing.T) {
 		"publish-oci-image",
 		"publish-sdks",
 		"stage-m4-release",
+		"sync-release-linear-notion",
 		"validate-and-build",
 	}
 	if !slices.Equal(gotJobIDs, wantJobIDs) {
 		t.Fatalf("release.yml jobs=%v, want exact set %v", gotJobIDs, wantJobIDs)
+	}
+
+	syncJob := jobs["sync-release-linear-notion"]
+	if !isSLORunner(syncJob["runs-on"], false) {
+		t.Errorf("sync-release-linear-notion runs-on=%#v, want self-hosted ARM64 labels", syncJob["runs-on"])
+	}
+	syncNeedsRaw, _ := syncJob["needs"].([]any)
+	syncNeeds := make([]string, 0, len(syncNeedsRaw))
+	for _, n := range syncNeedsRaw {
+		if s, ok := n.(string); ok {
+			syncNeeds = append(syncNeeds, s)
+		}
+	}
+	wantSyncNeeds := []string{"validate-and-build", "publish-github-release", "publish-oci-image", "promote-production"}
+	if !slices.Equal(syncNeeds, wantSyncNeeds) {
+		t.Errorf("sync-release-linear-notion needs=%v, want %v", syncNeeds, wantSyncNeeds)
+	}
+	syncLinearStep := findStep(t, jobSteps(t, syncJob), "Sync release comment and Done state to Linear")
+	syncLinearEnv, _ := syncLinearStep["env"].(map[string]any)
+	if syncLinearEnv["RELEASE_PROMOTED"] != "true" {
+		t.Errorf("sync-release-linear-notion linear step must set RELEASE_PROMOTED=true, got %#v", syncLinearEnv["RELEASE_PROMOTED"])
+	}
+	if got, _ := syncLinearEnv["LINEAR_STATE_DONE"].(string); !strings.Contains(got, "vars.LINEAR_STATE_DONE") {
+		t.Errorf("sync-release-linear-notion linear step must bind LINEAR_STATE_DONE dynamically, got %#v", syncLinearEnv["LINEAR_STATE_DONE"])
 	}
 
 	job := jobs["notify-posthog-release"]

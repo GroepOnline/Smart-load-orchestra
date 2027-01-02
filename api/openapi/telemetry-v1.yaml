@@ -1010,6 +1010,11 @@ components:
               format: int64
               minimum: 0
           additionalProperties: false
+        outputs:
+          description: Optional key/value outputs emitted by the attempt for downstream DAG jobs.
+          type: object
+          additionalProperties:
+            type: string
         state:
           type: string
           enum:
@@ -1716,11 +1721,70 @@ components:
           description: Count of approval records currently in pending status.
           type: integer
           minimum: 0
+        cache_telemetry:
+          $ref: '#/components/schemas/OverviewCacheTelemetry'
+        active_sidecars:
+          description: Count of sidecar containers attached to currently running, dispatching, or reconciling jobs.
+          type: integer
+          minimum: 0
       required:
         - snapshot_cursor
         - systems
         - queued_jobs
         - awaiting_approval_jobs
+      additionalProperties: false
+    OverviewCacheTelemetry:
+      description: Aggregate cluster-wide CAS build cache warmth metrics across observed attempts.
+      type: object
+      properties:
+        hit_rate:
+          description: Aggregate cache hit ratio across local and remote lookups in [0, 1].
+          type: number
+          minimum: 0
+          maximum: 1
+        hits:
+          description: Total local cache hits across observed attempts.
+          type: integer
+          format: int64
+          minimum: 0
+        misses:
+          description: Total local cache misses across observed attempts.
+          type: integer
+          format: int64
+          minimum: 0
+        remote_hits:
+          description: Total remote CAS cache hits across observed attempts.
+          type: integer
+          format: int64
+          minimum: 0
+        remote_misses:
+          description: Total remote CAS cache misses across observed attempts.
+          type: integer
+          format: int64
+          minimum: 0
+        remote_download_bytes:
+          description: Total bytes downloaded from remote CAS cache stores.
+          type: integer
+          format: int64
+          minimum: 0
+        remote_upload_bytes:
+          description: Total bytes uploaded to remote CAS cache stores.
+          type: integer
+          format: int64
+          minimum: 0
+        sample_attempts:
+          description: Number of attempts that reported cache telemetry.
+          type: integer
+          minimum: 0
+      required:
+        - hit_rate
+        - hits
+        - misses
+        - remote_hits
+        - remote_misses
+        - remote_download_bytes
+        - remote_upload_bytes
+        - sample_attempts
       additionalProperties: false
     Ticket:
       description: Short-lived WebSocket authentication ticket.
