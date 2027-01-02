@@ -186,9 +186,7 @@ func (s *attemptLeaseSupervisor) markEvictRequested(fenceEpoch <-chan struct{}) 
 // Stop cancels the supervisor loop, waits for its goroutine to exit, and
 // returns the final observed lease state and flushed log offset.
 func (s *attemptLeaseSupervisor) Stop() leaseSupervisorState {
-	s.stopOnce.Do(func() {
-		s.loopCancel()
-	})
+	s.stopOnce.Do(func() { s.loopCancel() })
 	<-s.done
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -314,18 +312,19 @@ func (r *AttemptRunner) completeBeforeStartWithRetry(ctx context.Context, attemp
 		if leaseConflict(errComplete) || !retryableNodeErr(errComplete) {
 			return false, errComplete
 		}
-		timer := time.NewTimer(interval)
+		retryCtx, stopRetry := withTimeout(context.Background(), runnerClock(r), interval)
 		select {
 		case <-ctx.Done():
-			timer.Stop()
+			stopRetry()
 			if fenceFired(fenceEpoch) {
 				return true, nil
 			}
 			return false, ctx.Err()
 		case <-fenceEpoch:
-			timer.Stop()
+			stopRetry()
 			return true, nil
-		case <-timer.C:
+		case <-retryCtx.Done():
+			stopRetry()
 		}
 	}
 }
