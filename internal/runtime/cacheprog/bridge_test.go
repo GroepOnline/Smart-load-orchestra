@@ -108,25 +108,53 @@ func (m *mockRemoteCAS) PresignCacheBatch(_ context.Context, _ string, _ int64, 
 	return CachePresignBatchResponse{CacheStoreID: "csh_01JTESTSTORE00000000000001", Items: out}, nil
 }
 
+var (
+	helperBinOnce sync.Once
+	helperBinDir  string
+	helperBinPath string
+	helperBinErr  error
+)
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if helperBinDir != "" {
+		_ = os.RemoveAll(helperBinDir)
+	}
+	os.Exit(code)
+}
+
 func buildCacheProgHelperBinary(t *testing.T) string {
 	t.Helper()
-	bin := filepath.Join(t.TempDir(), "chef-runner-test")
-	cmd := exec.Command("go", "build", "-o", bin, "../../../cmd/chef-runner")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("build chef-runner binary: %v\n%s", err, string(out))
+	helperBinOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "slo-cacheprog-bin-*")
+		if err != nil {
+			helperBinErr = err
+			return
+		}
+		helperBinDir = dir
+		bin := filepath.Join(dir, "chef-runner-test")
+		cmd := exec.Command("go", "build", "-o", bin, "../../../cmd/chef-runner")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			helperBinErr = errors.New(err.Error() + "\n" + string(out))
+			return
+		}
+		helperBinPath = bin
+	})
+	if helperBinErr != nil {
+		t.Fatalf("build chef-runner binary: %v", helperBinErr)
 	}
-	return bin
+	return helperBinPath
 }
 
 func writeSampleGoModule(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	goMod := "module example.test/cacheprobe\n\ngo 1.24\n"
-	mainGo := "package main\n\nimport \"fmt\"\n\nfunc main() { fmt.Println(\"ok\") }\n"
+	probeGo := "package cacheprobe\n\nfunc Value() int { return 42 }\n"
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(mainGo), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "probe.go"), []byte(probeGo), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return dir
@@ -135,6 +163,7 @@ func writeSampleGoModule(t *testing.T) string {
 func runGoBuildWithBridge(t *testing.T, modDir, runnerBin string, bridge *RemoteCacheBridge, goCacheDir string) {
 	t.Helper()
 	outBin := filepath.Join(goCacheDir, "sample-bin")
+	_ = os.Remove(outBin)
 	cmd := exec.Command("go", "build", "-o", outBin, ".")
 	cmd.Dir = modDir
 	cmd.Env = append(os.Environ(),
