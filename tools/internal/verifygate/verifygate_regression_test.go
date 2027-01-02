@@ -2,6 +2,7 @@ package verifygate
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -340,13 +341,14 @@ func main() {
 	}
 }
 
-func TestRunMakefilePhasesRunsVerifyTSSDK(t *testing.T) {
+func assertRunMakefilePhasesRunsPackageTarget(t *testing.T, target, stubToken string, relPkgPath ...string) {
+	t.Helper()
 	dir, _ := initTempGitRepo(t)
-	makefile := ".PHONY: verify-ts-sdk\nverify-ts-sdk:\n\t@echo STUB_TS_SDK_OK\n"
+	makefile := fmt.Sprintf(".PHONY: %s\n%s:\n\t@echo %s\n", target, target, stubToken)
 	if err := os.WriteFile(filepath.Join(dir, "GNUmakefile"), []byte(makefile), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	pkgPath := filepath.Join(dir, "packages", "orchestra-sdk", "package.json")
+	pkgPath := filepath.Join(append([]string{dir}, relPkgPath...)...)
 	if err := os.MkdirAll(filepath.Dir(pkgPath), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -359,20 +361,54 @@ func TestRunMakefilePhasesRunsVerifyTSSDK(t *testing.T) {
 	if err != nil {
 		t.Fatalf("runMakefilePhases: %v\nstdout=%s\nstderr=%s", err, stdout.String(), stderr.String())
 	}
-	if len(extra) != 1 || extra[0] != "verify-ts-sdk" {
-		t.Fatalf("expected extra=[verify-ts-sdk], got %v", extra)
+	if len(extra) != 1 || extra[0] != target {
+		t.Fatalf("expected extra=[%s], got %v", target, extra)
 	}
-	if !strings.Contains(stdout.String(), "STUB_TS_SDK_OK") || !strings.Contains(stdout.String(), "PASS: verify-ts-sdk") {
-		t.Fatalf("expected verify-ts-sdk output in stdout, got:\n%s", stdout.String())
+	if !strings.Contains(stdout.String(), stubToken) || !strings.Contains(stdout.String(), "PASS: "+target) {
+		t.Fatalf("expected %s output in stdout, got:\n%s", target, stdout.String())
 	}
 
-	failMakefile := ".PHONY: verify-ts-sdk\nverify-ts-sdk:\n\t@exit 1\n"
+	failMakefile := fmt.Sprintf(".PHONY: %s\n%s:\n\t@exit 1\n", target, target)
 	if err := os.WriteFile(filepath.Join(dir, "GNUmakefile"), []byte(failMakefile), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runMakefilePhases(dir, os.Environ(), runOptions{skipOpenAPI: true, skipLint: true, skipCluster: true}, &stdout, &stderr); err == nil || !strings.Contains(err.Error(), "make verify-ts-sdk failed") {
-		t.Fatalf("expected make verify-ts-sdk failure, got %v", err)
+	if _, err := runMakefilePhases(dir, os.Environ(), runOptions{skipOpenAPI: true, skipLint: true, skipCluster: true}, &stdout, &stderr); err == nil || !strings.Contains(err.Error(), "make "+target+" failed") {
+		t.Fatalf("expected make %s failure, got %v", target, err)
 	}
+}
+
+func assertRunMakefilePhasesFailsClosedWhenManifestMissing(t *testing.T, target, dirSubtestName, wantErr string, relPkgDir ...string) {
+	t.Helper()
+	t.Run("makefile_target_without_manifest", func(t *testing.T) {
+		dir, _ := initTempGitRepo(t)
+		makefile := fmt.Sprintf(".PHONY: %s\n%s:\n\t@echo ok\n", target, target)
+		if err := os.WriteFile(filepath.Join(dir, "GNUmakefile"), []byte(makefile), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var stdout, stderr bytes.Buffer
+		if _, err := runMakefilePhases(dir, os.Environ(), runOptions{skipOpenAPI: true, skipLint: true, skipCluster: true}, &stdout, &stderr); err == nil || !strings.Contains(err.Error(), wantErr) {
+			t.Fatalf("expected fail-closed error when manifest is missing, got %v", err)
+		}
+	})
+
+	t.Run(dirSubtestName, func(t *testing.T) {
+		dir, _ := initTempGitRepo(t)
+		makefile := ".PHONY: verify-lint\nverify-lint:\n\t@echo ok\n"
+		if err := os.WriteFile(filepath.Join(dir, "GNUmakefile"), []byte(makefile), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(append([]string{dir}, relPkgDir...)...), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		var stdout, stderr bytes.Buffer
+		if _, err := runMakefilePhases(dir, os.Environ(), runOptions{skipOpenAPI: true, skipLint: true, skipCluster: true}, &stdout, &stderr); err == nil || !strings.Contains(err.Error(), wantErr) {
+			t.Fatalf("expected fail-closed error when package dir exists without manifest, got %v", err)
+		}
+	})
+}
+
+func TestRunMakefilePhasesRunsVerifyTSSDK(t *testing.T) {
+	assertRunMakefilePhasesRunsPackageTarget(t, "verify-ts-sdk", "STUB_TS_SDK_OK", "packages", "orchestra-sdk", "package.json")
 }
 
 func TestRunILBAutoresearchFailsClosedWhenPartiallyMissing(t *testing.T) {
@@ -404,98 +440,15 @@ func TestRunILBAutoresearchFailsClosedWhenPartiallyMissing(t *testing.T) {
 }
 
 func TestRunMakefilePhasesFailsClosedWhenSDKManifestMissing(t *testing.T) {
-	t.Run("makefile_target_without_manifest", func(t *testing.T) {
-		dir, _ := initTempGitRepo(t)
-		makefile := ".PHONY: verify-ts-sdk\nverify-ts-sdk:\n\t@echo ok\n"
-		if err := os.WriteFile(filepath.Join(dir, "GNUmakefile"), []byte(makefile), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		var stdout, stderr bytes.Buffer
-		if _, err := runMakefilePhases(dir, os.Environ(), runOptions{skipOpenAPI: true, skipLint: true, skipCluster: true}, &stdout, &stderr); err == nil || !strings.Contains(err.Error(), "packages/orchestra-sdk/package.json is required") {
-			t.Fatalf("expected fail-closed error when manifest is missing, got %v", err)
-		}
-	})
-
-	t.Run("sdk_dir_without_manifest", func(t *testing.T) {
-		dir, _ := initTempGitRepo(t)
-		makefile := ".PHONY: verify-lint\nverify-lint:\n\t@echo ok\n"
-		if err := os.WriteFile(filepath.Join(dir, "GNUmakefile"), []byte(makefile), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.MkdirAll(filepath.Join(dir, "packages", "orchestra-sdk"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		var stdout, stderr bytes.Buffer
-		if _, err := runMakefilePhases(dir, os.Environ(), runOptions{skipOpenAPI: true, skipLint: true, skipCluster: true}, &stdout, &stderr); err == nil || !strings.Contains(err.Error(), "packages/orchestra-sdk/package.json is required") {
-			t.Fatalf("expected fail-closed error when sdk dir exists without manifest, got %v", err)
-		}
-	})
+	assertRunMakefilePhasesFailsClosedWhenManifestMissing(t, "verify-ts-sdk", "sdk_dir_without_manifest", "packages/orchestra-sdk/package.json is required", "packages", "orchestra-sdk")
 }
 
-func TestRunMakefilePhasesVerifyMobileUI(t *testing.T) {
-	opts := runOptions{skipOpenAPI: true, skipLint: true, skipCluster: true}
-	cases := []struct {
-		name           string
-		makefile       string
-		createManifest bool
-		wantExtra      string
-		wantOut        string
-		wantErr        string
-	}{
-		{
-			name:           "passes_when_manifest_and_target_succeed",
-			makefile:       ".PHONY: verify-mobile-ui\nverify-mobile-ui:\n\t@echo STUB_MOBILE_UI_OK\n",
-			createManifest: true,
-			wantExtra:      "verify-mobile-ui",
-			wantOut:        "PASS: verify-mobile-ui",
-		},
-		{
-			name:           "fails_when_target_exits_nonzero",
-			makefile:       ".PHONY: verify-mobile-ui\nverify-mobile-ui:\n\t@exit 1\n",
-			createManifest: true,
-			wantErr:        "make verify-mobile-ui failed",
-		},
-		{
-			name:           "fails_closed_when_manifest_missing",
-			makefile:       ".PHONY: verify-mobile-ui\nverify-mobile-ui:\n\t@echo ok\n",
-			createManifest: false,
-			wantErr:        "web/mobile/package.json is required",
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			dir, _ := initTempGitRepo(t)
-			if err := os.WriteFile(filepath.Join(dir, "GNUmakefile"), []byte(tc.makefile), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			if tc.createManifest {
-				pkgPath := filepath.Join(dir, "web", "mobile", "package.json")
-				if err := os.MkdirAll(filepath.Dir(pkgPath), 0o755); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(pkgPath, []byte("{}\n"), 0o644); err != nil {
-					t.Fatal(err)
-				}
-			}
-			var stdout, stderr bytes.Buffer
-			extra, err := runMakefilePhases(dir, os.Environ(), opts, &stdout, &stderr)
-			if tc.wantErr != "" {
-				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
-					t.Fatalf("expected error containing %q, got %v", tc.wantErr, err)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("runMakefilePhases: %v\nstdout=%s\nstderr=%s", err, stdout.String(), stderr.String())
-			}
-			if len(extra) != 1 || extra[0] != tc.wantExtra {
-				t.Fatalf("expected extra=[%s], got %v", tc.wantExtra, extra)
-			}
-			if !strings.Contains(stdout.String(), tc.wantOut) {
-				t.Fatalf("expected %q in stdout, got:\n%s", tc.wantOut, stdout.String())
-			}
-		})
-	}
+func TestRunMakefilePhasesRunsVerifyMobileUI(t *testing.T) {
+	assertRunMakefilePhasesRunsPackageTarget(t, "verify-mobile-ui", "STUB_MOBILE_UI_OK", "web", "mobile", "package.json")
+}
+
+func TestRunMakefilePhasesFailsClosedWhenMobileUIManifestMissing(t *testing.T) {
+	assertRunMakefilePhasesFailsClosedWhenManifestMissing(t, "verify-mobile-ui", "mobile_dir_without_manifest", "web/mobile/package.json is required", "web", "mobile")
 }
 
 func commitTempRepoChanges(t *testing.T, dir, msg string) {

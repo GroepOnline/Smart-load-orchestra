@@ -4,6 +4,7 @@ package redistest
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -153,16 +154,19 @@ func (f *Server) handle(conn net.Conn) {
 	connID := f.nextConnID
 	f.Mu.Unlock()
 	r := bufio.NewReader(conn)
+	var scratch, encBuf []byte
+	var argsBuf []string
 	for {
-		args, err := readCommand(r)
-		if err != nil {
+		var err error
+		if argsBuf, scratch, err = readCommand(r, argsBuf[:0], scratch); err != nil {
 			return
 		}
-		reply, drop := f.execConn(connID, args)
+		reply, drop := f.execConn(connID, argsBuf)
 		if drop {
 			return
 		}
-		if err := writeReply(conn, reply); err != nil {
+		encBuf = encode(encBuf[:0], reply)
+		if _, err := conn.Write(encBuf); err != nil {
 			return
 		}
 	}
@@ -173,89 +177,85 @@ const (
 	maxRESPBulkLen  = 64 << 20 // 64 MiB bulk string
 )
 
-func readCommand(r *bufio.Reader) ([]string, error) {
-	line, err := r.ReadString('\n')
+// readRESPHeader parses a single RESP2 length line (array '*' or bulk '$')
+// without allocating a per-line string on the hot benchmark path.
+func readRESPHeader(r *bufio.Reader, prefix byte, maxLen int) (int, error) {
+	line, err := r.ReadSlice('\n')
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
-	line = strings.TrimRight(line, "\r\n")
-	if !strings.HasPrefix(line, "*") {
-		return nil, fmt.Errorf("fake: inline command %q", line)
+	line = bytes.TrimRight(line, "\r\n")
+	if len(line) < 2 || line[0] != prefix {
+		return 0, fmt.Errorf("fake: invalid resp header %q", string(line))
 	}
-	n, err := strconv.Atoi(line[1:])
-	if err != nil || n < 0 || n > maxRESPArrayLen {
-		return nil, fmt.Errorf("fake: invalid array length %q", line)
-	}
-	args := make([]string, 0, n)
-	for range n {
-		arg, err := readBulkString(r)
-		if err != nil {
-			return nil, err
+	n := 0
+	for _, c := range line[1:] {
+		if c < '0' || c > '9' {
+			return 0, fmt.Errorf("fake: invalid resp length %q", string(line))
 		}
-		args = append(args, arg)
+		n = n*10 + int(c-'0')
+		if n > maxLen {
+			return 0, fmt.Errorf("fake: resp length overflow %q", string(line))
+		}
 	}
-	return args, nil
+	return n, nil
 }
 
-func readBulkString(r *bufio.Reader) (string, error) {
-	head, err := r.ReadString('\n')
+func readCommand(r *bufio.Reader, args []string, scratch []byte) ([]string, []byte, error) {
+	n, err := readRESPHeader(r, '*', maxRESPArrayLen)
 	if err != nil {
-		return "", err
+		return nil, scratch, err
 	}
-	head = strings.TrimRight(head, "\r\n")
-	if !strings.HasPrefix(head, "$") {
-		return "", fmt.Errorf("fake: expected bulk head %q", head)
+	if cap(args) < n {
+		args = make([]string, 0, n)
 	}
-	size, err := strconv.Atoi(head[1:])
-	if err != nil || size < 0 || size > maxRESPBulkLen {
-		return "", fmt.Errorf("fake: invalid bulk length %q", head)
+	for range n {
+		size, err := readRESPHeader(r, '$', maxRESPBulkLen)
+		if err != nil {
+			return nil, scratch, err
+		}
+		need := size + 2
+		if cap(scratch) < need {
+			scratch = make([]byte, need)
+		}
+		buf := scratch[:need]
+		if _, err := io.ReadFull(r, buf); err != nil {
+			return nil, scratch, err
+		}
+		args = append(args, string(buf[:size]))
 	}
-	buf := make([]byte, size+2)
-	if _, err := io.ReadFull(r, buf); err != nil {
-		return "", err
-	}
-	return string(buf[:size]), nil
+	return args, scratch, nil
 }
 
-func writeReply(w io.Writer, v any) error {
-	var b strings.Builder
-	encode(&b, v)
-	_, err := io.WriteString(w, b.String())
-	return err
-}
-
-func encode(b *strings.Builder, v any) {
+func encode(b []byte, v any) []byte {
 	switch v := v.(type) {
 	case nil:
-		b.WriteString("$-1\r\n")
+		return append(b, "$-1\r\n"...)
 	case simpleString:
-		b.WriteString("+" + string(v) + "\r\n")
+		return append(append(append(b, '+'), v...), "\r\n"...)
 	case *ReplyError:
-		b.WriteString("-" + v.msg + "\r\n")
+		return append(append(append(b, '-'), v.msg...), "\r\n"...)
 	case int:
-		fmt.Fprintf(b, ":%d\r\n", v)
+		return append(strconv.AppendInt(append(b, ':'), int64(v), 10), "\r\n"...)
 	case int64:
-		fmt.Fprintf(b, ":%d\r\n", v)
+		return append(strconv.AppendInt(append(b, ':'), v, 10), "\r\n"...)
 	case bool:
-		encodeBool(b, v)
-	case string:
-		fmt.Fprintf(b, "$%d\r\n%s\r\n", len(v), v)
-	case []any:
-		fmt.Fprintf(b, "*%d\r\n", len(v))
-		for _, item := range v {
-			encode(b, item)
+		if v {
+			return append(b, ":1\r\n"...)
 		}
+		return append(b, ":0\r\n"...)
+	case string:
+		b = append(strconv.AppendInt(append(b, '$'), int64(len(v)), 10), "\r\n"...)
+		return append(append(b, v...), "\r\n"...)
+	case []any:
+		b = append(strconv.AppendInt(append(b, '*'), int64(len(v)), 10), "\r\n"...)
+		for _, item := range v {
+			b = encode(b, item)
+		}
+		return b
 	default:
-		b.WriteString("-ERR fake: cannot encode " + fmt.Sprintf("%T", v) + "\r\n")
+		return fmt.Appendf(b, "-ERR fake: cannot encode %T\r\n", v)
 	}
-}
-
-func encodeBool(b *strings.Builder, v bool) {
-	if v {
-		b.WriteString(":1\r\n")
-		return
-	}
-	b.WriteString(":0\r\n")
 }
 
 func atoi(s string) int64 {

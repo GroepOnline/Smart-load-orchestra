@@ -514,7 +514,7 @@ jobs:
           cache-dependency-path: |
             packages/orchestra-sdk/package-lock.json
             web/mobile/package-lock.json
-      - name: Lint, type-check, build, test, and verify mobile UI dist parity
+      - name: Build, typecheck, and test Orchestra mobile PWA
         run: make verify-mobile-ui
 
   verify:

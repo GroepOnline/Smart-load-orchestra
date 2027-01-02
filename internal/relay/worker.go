@@ -185,7 +185,7 @@ func (w *Worker) processMessage(ctx context.Context, c redis.Cmdable, streamKey 
 }
 
 func (w *Worker) loadDestinations(ctx context.Context) ([]domain.WebhookDestination, error) {
-	return w.destCache.Get(ctx)
+	return w.destCache.getReadOnly(ctx)
 }
 
 func (w *Worker) scanDestinations(ctx context.Context) ([]domain.WebhookDestination, error) {
@@ -195,6 +195,9 @@ func (w *Worker) scanDestinations(ctx context.Context) ([]domain.WebhookDestinat
 		raws, next, err := w.deps.Destinations.Scan(ctx, domain.KindWebhookDestination, cursor, w.cfg.DestinationScanPageLimit)
 		if err != nil {
 			return nil, fmt.Errorf("relay: scan webhook destinations: %w", err)
+		}
+		if all == nil && len(raws) > 0 {
+			all = make([]domain.WebhookDestination, 0, len(raws))
 		}
 		for _, raw := range raws {
 			var dest domain.WebhookDestination

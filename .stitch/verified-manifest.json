@@ -5,112 +5,72 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "54f2a28706281e645161b178265fb21daa80951b",
-  "base_tree_sha": "248a58a66b8cc158fc419a6640cc44d93e2e3da8",
-  "diff_digest_sha256": "0b399c33e96c236f4e2bd9ff63159668e99a9f6259ae3f464b8f9a86e5cb2e3b",
+  "base_sha": "c0f5842e4dbeb92ca184489774dbf107724f01a8",
+  "base_tree_sha": "244a90b0d68d9a59a62026626682b3e75c1c62c9",
+  "diff_digest_sha256": "e2de01663db484b7b3d3d82ee00e80ac5544240eddea4350ee4c2553f9757860",
   "checks": [
     "verify-gate"
   ],
   "changed_files": [
     {
-      "path": "internal/mobileui/auth_config.go",
-      "status": "A",
-      "sha256": "e0830ec988b29da928381b2279e8349b69d5994137483e972e588ae3725b3ffc"
-    },
-    {
-      "path": "internal/mobileui/dist/assets/index-B_h_PQiu.css",
-      "status": "A",
-      "sha256": "2b69c927dcd3bbff574aa1ee8f2ede43e5d1da6d9b5b409c566d0c28983f0ea3"
-    },
-    {
-      "path": "internal/mobileui/dist/assets/index-BmwOox_z.js",
-      "status": "A",
-      "sha256": "78fb99bd088c750c00483657f4e340a8706eb05f934efe464b6b970c295ec27a"
-    },
-    {
-      "path": "internal/mobileui/dist/assets/index-BnFht9Ou.js",
-      "status": "D",
-      "sha256": ""
-    },
-    {
-      "path": "internal/mobileui/dist/assets/index-BynsSDGO.css",
-      "status": "D",
-      "sha256": ""
-    },
-    {
-      "path": "internal/mobileui/dist/index.html",
+      "path": "configs/ilb-autoresearch-baseline.jsonl",
       "status": "M",
-      "sha256": "d04515904f91079cd8731d2eae7aeb4e2e4f23a4f78b91fc215de5836b8a023e"
+      "sha256": "7e2788c5b84ed2b9c997e3c84169cd81af6d0f79f80fc5ed5f89cb646022168a"
     },
     {
-      "path": "internal/mobileui/dist/sw.js",
+      "path": "internal/control/jobs_dedupe.go",
       "status": "M",
-      "sha256": "816276e22776fc79c5c1443eb6ab3412c0d4f8e455706a8d934d48f61c5e7786"
+      "sha256": "92a3d818d4ad6f35745a58455719934365ab5f7db64c8704f7f2ec9590f4d016"
     },
     {
-      "path": "internal/mobileui/handler.go",
+      "path": "internal/control/workflow_concurrency.go",
       "status": "M",
-      "sha256": "89822cf994325620506813caaf394ccc3b34d58b346a086a8d17a4ff446d5c50"
+      "sha256": "10063275a4b82c7e9d2e53bd447c8f27e87df86fa055de47d6baf2b75953f238"
     },
     {
-      "path": "internal/mobileui/handler_test.go",
+      "path": "internal/redistest/server.go",
       "status": "M",
-      "sha256": "e0608954d9ceb2c67bb3ac078a9ec5ce3aee17b5245c787918b73cb6852a7a1b"
+      "sha256": "502fccef65295213d604f87981ad1ebb5a855685f48fc8632d35ea3f28e917b9"
     },
     {
-      "path": "internal/serverapp/main.go",
+      "path": "internal/relay/destination_cache.go",
       "status": "M",
-      "sha256": "2062cec53622cfbbc950ebb546d0ed56faf856c016f2d637ea04d748fcebd3af"
+      "sha256": "c0a969eceeb4ba06ba99bf9bab9ad11c6a1c2b95f12b4c881b65b942e412a7fe"
     },
     {
-      "path": "internal/serverapp/serve.go",
+      "path": "internal/relay/worker.go",
       "status": "M",
-      "sha256": "62eb6270f47799f078b89e79643c731c74724b916ba051989a14c0034bc21b2e"
+      "sha256": "193367bcacd9d45b8950b079fd3ded98fcb0ed1ed188b10799d9107f6d4010ac"
     },
     {
-      "path": "web/mobile/public/sw.js",
+      "path": "internal/telemetryapi/event_hub_arrival_test.go",
       "status": "M",
-      "sha256": "816276e22776fc79c5c1443eb6ab3412c0d4f8e455706a8d934d48f61c5e7786"
+      "sha256": "6ecb6b9f008c14b6d7a2409e647d489530d12772507453f9f42f64e4c7453be2"
     },
     {
-      "path": "web/mobile/src/components/AuthSheet.svelte",
+      "path": "internal/telemetryapi/overview/overview.go",
       "status": "M",
-      "sha256": "b2f9303cb400f7241fe6685a3254f12b44af6beaf909f89e69ffcc247ac1e019"
+      "sha256": "572b757ac8c6d858e639aaec27749fd9333c5f194a29d455149547e70d54c8bf"
     },
     {
-      "path": "web/mobile/src/components/ReconnectBanner.svelte",
+      "path": "internal/telemetryapi/stream.go",
       "status": "M",
-      "sha256": "9bb3b1a182e41d1f71d05de9b3c19a39a0dc880a759c8b39ad0f525732d27e2b"
+      "sha256": "a0dc69380d0b821a814fb7d41dae87e7f9cd6819936747ac1484167e52e5fd6c"
     },
     {
-      "path": "web/mobile/src/components/TopBar.svelte",
+      "path": "internal/tokenlifecycle/lifecycle.go",
       "status": "M",
-      "sha256": "6d4a39885dd9f1350d11964e11fa46489cae0e3865aa05eb323905734c4afd93"
+      "sha256": "9fd1708d32cc7d647c9ddf5b2a8687f014a410a3935d225bc2458af9eba38bf8"
     },
     {
-      "path": "web/mobile/src/lib/api.ts",
+      "path": "tools/ilb-autoresearch/main.go",
       "status": "M",
-      "sha256": "fc454f6974b93bddcbf8a682fb9d8b4d67a71dbf8a1a0d817ab3d06d208fe6bd"
+      "sha256": "ec0ce5647391ffafc7d9cf3460ecccf3380c63f0ae0879389e9fd5ca34812cc5"
     },
     {
-      "path": "web/mobile/src/lib/store.svelte.ts",
+      "path": "tools/ilb-autoresearch/main_test.go",
       "status": "M",
-      "sha256": "8dc0a3211f5ab3b41e79388068da4205aedf2042ecffa6d994334bc063245c3d"
-    },
-    {
-      "path": "web/mobile/src/lib/stream.ts",
-      "status": "M",
-      "sha256": "4f0a1556b76a2fb0b6429b6343fc912017660518f3b33a155af23347122c9d4d"
-    },
-    {
-      "path": "web/mobile/src/lib/types.ts",
-      "status": "M",
-      "sha256": "e671bf7129ac795fc2b9169d1266dc64c2e7afdecaf31c9573e7ce0b835efdae"
-    },
-    {
-      "path": "web/mobile/tests/auth-dpop.test.mjs",
-      "status": "A",
-      "sha256": "daa0c504bbb99adac4b854cf0a6eaba2d4f79c32248290b4ed18e9b2e0c6be3a"
+      "sha256": "6eaf0aa1bd264bc9ded1be0d6fb38dbd123d6b483467648bd30f5c342a814c4d"
     }
   ],
   "proof_artifacts": [
