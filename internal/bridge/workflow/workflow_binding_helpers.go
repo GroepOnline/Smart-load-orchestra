@@ -114,11 +114,7 @@ func portableWorkflowRuntimeReference(script string) bool {
 }
 
 func exactPortableCommandString(command string) bool {
-	if command == "" || strings.TrimSpace(command) != command || strings.ContainsAny(command, "\r\n\x00") || portableWorkflowRuntimeReference(command) {
-		return false
-	}
-	_, ok := wfoutputs.ExtractNeedsRefs(command)
-	return ok
+	return command != "" && strings.TrimSpace(command) == command && !strings.ContainsAny(command, "\r\n\x00") && !strings.Contains(command, "${{") && !portableWorkflowRuntimeReference(command)
 }
 
 func gitBlobSHA1(content []byte) string {

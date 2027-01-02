@@ -139,3 +139,58 @@ func TestCompleteAttemptWithOutputsRedactsProjectsAndReplayFences(t *testing.T) 
 		t.Fatalf("canonical job outputs=%#v, want %#v", gotJob.Outputs, wantOutputs)
 	}
 }
+
+func TestCompleteAttemptAndReconciliationRejectInvalidAndSecretKeys(t *testing.T) {
+	env := newNodeTestEnv(t)
+	ctx := context.Background()
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+	attemptID, jobID := env.id(t, domain.KindAttempt), env.id(t, domain.KindJob)
+	seedOutputTestJobAndAttempt(t, env, poolID, sysID, jobID, attemptID, nil)
+
+	offerTestAttempt(t, env.store, poolID, sysID, attemptID, jobID)
+	claimed, _, _, err := env.svc.ClaimLease(ctx, sysID, "claim-key-guard", []byte(`{"attempt_id":"`+attemptID+`"}`), attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Invalid characters and credential patterns in key names must fail closed with 422.
+	badKeys := []string{
+		"bad key",
+		"bad/key",
+		"bad:key",
+		"café",
+		"ghp_" + strings.Repeat("1", 36),
+		"AKIAIOSFODNN7EXAMPLE",
+	}
+	for i, badKey := range badKeys {
+		idem := "complete-bad-key-" + strings.Repeat("x", i+1)
+		_, _, _, err := env.svc.CompleteAttemptWithOutputs(ctx, sysID, attemptID, claimed.FenceToken, 0, "passed", "", nil, nil, nil, map[string]string{badKey: "ok"}, idem, []byte(`{"exit_code":0}`))
+		if !errors.Is(err, ErrUnprocessable) {
+			t.Fatalf("CompleteAttemptWithOutputs(%q) err=%v, want ErrUnprocessable", badKey, err)
+		}
+	}
+
+	// Reconciliation must also fail closed if an attempt carries invalid or credential-pattern output keys.
+	outcome := domain.OutcomeClassPassed
+	measured := int64(1)
+	for _, badKey := range []string{"bad key", "ghp_" + strings.Repeat("2", 36)} {
+		badAtt := Attempt{
+			ID:            attemptID,
+			JobID:         jobID,
+			PoolID:        poolID,
+			SystemID:      sysID,
+			FenceToken:    claimed.FenceToken,
+			State:         domain.AttemptSucceeded,
+			OutcomeClass:  &outcome,
+			MeasuredUsage: &measured,
+			Outputs:       map[string]string{badKey: "ok"},
+			claimedAtMs:   env.clock.Now().UnixMilli(),
+		}
+		if err := env.svc.reconcileCanonicalJob(ctx, badAtt); err == nil {
+			t.Fatalf("expected reconcileCanonicalJob to reject output key %q", badKey)
+		}
+		if err := env.svc.reconcileCanonicalAttempt(ctx, badAtt); err == nil {
+			t.Fatalf("expected reconcileCanonicalAttempt to reject output key %q", badKey)
+		}
+	}
+}
