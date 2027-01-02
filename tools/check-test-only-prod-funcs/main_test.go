@@ -343,3 +343,122 @@ func PublicLegacy() int { return 1 }
 		t.Fatalf("expected pass for referenced deprecated internal symbol and pkg/ deprecated symbol, got error: %v\noutput:\n%s", err, out.String())
 	}
 }
+
+func TestRunRejectsUnreferencedExportedInternalFuncAndMethod(t *testing.T) {
+	dir := t.TempDir()
+	seedPassingModule(t, dir)
+
+	writeModuleFile(t, dir, "internal/pkg/unwired.go", `package pkg
+
+type Runner struct{}
+
+func NewRunner() *Runner { return &Runner{} }
+
+func (r *Runner) LiveMethod() int { return 1 }
+
+func (r *Runner) DeadExportedMethod() int {
+	return onlyCalledByDeadExported()
+}
+
+func onlyCalledByDeadExported() int { return 2 }
+
+func DeadExportedFunc() int { return 3 }
+`)
+	writeModuleFile(t, dir, "cmd/app/use_runner.go", `package main
+
+import "example.com/testmod/internal/pkg"
+
+var _ = pkg.NewRunner().LiveMethod()
+`)
+
+	var out bytes.Buffer
+	err := run([]string{"--root", dir}, &out)
+	if err == nil {
+		t.Fatalf("expected failure for unreferenced exported internal symbols, got nil\noutput:\n%s", out.String())
+	}
+	for _, want := range []string{
+		"internal/pkg/unwired.go:9: (*example.com/testmod/internal/pkg.Runner).DeadExportedMethod has zero production references",
+		"internal/pkg/unwired.go:13: example.com/testmod/internal/pkg.onlyCalledByDeadExported has zero production references",
+		"internal/pkg/unwired.go:15: example.com/testmod/internal/pkg.DeadExportedFunc has zero production references",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing expected diagnostic %q in output:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "LiveMethod") || strings.Contains(out.String(), "NewRunner") {
+		t.Errorf("live exported internal symbols should not be flagged:\n%s", out.String())
+	}
+}
+
+func TestRunAllowsInternalInterfaceImplementationsAndTestSupportPackages(t *testing.T) {
+	dir := t.TempDir()
+	seedPassingModule(t, dir)
+
+	writeModuleFile(t, dir, "internal/pkg/iface_impl.go", `package pkg
+
+import "fmt"
+
+type Greeter interface {
+	Greet() string
+}
+
+type CustomErr struct{}
+
+func (CustomErr) Error() string      { return "boom" }
+func (CustomErr) Is(err error) bool  { return false }
+func (CustomErr) String() string     { return "custom" }
+func (CustomErr) Greet() string      { return "hi" }
+
+var (
+	_ fmt.Stringer = CustomErr{}
+	_ Greeter      = CustomErr{}
+)
+`)
+	writeModuleFile(t, dir, "internal/testutil/helpers.go", `package testutil
+
+func NewFixture() int { return 42 }
+`)
+
+	var out bytes.Buffer
+	if err := run([]string{"--root", dir}, &out); err != nil {
+		t.Fatalf("expected pass for interface implementations and test-support package, got error: %v\noutput:\n%s", err, out.String())
+	}
+}
+
+func TestRunBaselineRatchetAndStaleEntryDetection(t *testing.T) {
+	dir := t.TempDir()
+	seedPassingModule(t, dir)
+
+	writeModuleFile(t, dir, "internal/pkg/legacy.go", `package pkg
+
+func LegacyUnwired() int { return legacyHelper() }
+func legacyHelper() int  { return 1 }
+`)
+	writeModuleFile(t, dir, "tools/check-test-only-prod-funcs/baseline.json", `{
+  "symbols": [
+    "example.com/testmod/internal/pkg.LegacyUnwired"
+  ]
+}
+`)
+
+	var out bytes.Buffer
+	if err := run([]string{"--root", dir}, &out); err != nil {
+		t.Fatalf("expected pass when unwired exported internal symbol is baselined, got error: %v\noutput:\n%s", err, out.String())
+	}
+
+	writeModuleFile(t, dir, "tools/check-test-only-prod-funcs/baseline.json", `{
+  "symbols": [
+    "example.com/testmod/internal/pkg.LegacyUnwired",
+    "example.com/testmod/internal/pkg.Run"
+  ]
+}
+`)
+	out.Reset()
+	if err := run([]string{"--root", dir}, &out); err == nil || !strings.Contains(out.String(), "stale baseline entry") {
+		t.Fatalf("expected stale baseline failure, got err=%v output:\n%s", err, out.String())
+	}
+
+	if err := run([]string{"--root", dir, "--baseline", "missing.json"}, io.Discard); err == nil {
+		t.Fatal("expected error for missing explicit --baseline file")
+	}
+}
