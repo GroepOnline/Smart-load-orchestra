@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"slices"
 	"strconv"
 	"time"
 
@@ -19,6 +20,22 @@ import (
 
 type jobFilterIndexCardinalityReader interface {
 	JobFilterIndexCardinalities(ctx context.Context, indexes []redisstore.JobFilterIndex) ([]int64, error)
+}
+
+type approvalStatusCardinalityReader interface {
+	ApprovalStatusIndexCardinality(ctx context.Context, status domain.ApprovalStatus) (int64, error)
+}
+
+type activeAttemptLister interface {
+	ListActiveAttempts(ctx context.Context, cursor string, limit int) ([]json.RawMessage, string, error)
+}
+
+type jobBatchLoader interface {
+	LoadJobsBatch(ctx context.Context, ids []string) ([]redisstore.LoadedEntity, error)
+}
+
+type attemptCacheTelemetryRollupReader interface {
+	LoadAttemptCacheTelemetryRollup(ctx context.Context) (redisstore.AttemptCacheTelemetryRollup, error)
 }
 
 func scanCount(ctx context.Context, entities domain.EntityStore, pageLimit int, kind domain.EntityKind, match func(json.RawMessage) bool) (int, error) {
@@ -133,48 +150,139 @@ func countJobs(ctx context.Context, entities domain.EntityStore, pageLimit int) 
 	return jobs, awaiting, err
 }
 
-func aggregateAttemptTelemetry(ctx context.Context, entities domain.EntityStore, pageLimit int) (telemetryhttp.OverviewCacheTelemetry, bool, int, error) {
-	var agg telemetryhttp.OverviewCacheTelemetry
+func collectActiveJobIDsIndexed(ctx context.Context, lister activeAttemptLister, pageLimit int) (map[string]struct{}, error) {
 	activeJobIDs := make(map[string]struct{})
-	_, err := scanCount(ctx, entities, pageLimit, domain.KindAttempt, func(raw json.RawMessage) bool {
-		var att attemptOverviewView
-		if json.Unmarshal(raw, &att) != nil {
-			return false
+	cursor, limit := "", max(pageLimit, 256)
+	for {
+		raws, next, err := lister.ListActiveAttempts(ctx, cursor, limit)
+		if err != nil {
+			return nil, err
 		}
-		if att.State.IsActive() && att.JobID != "" {
-			activeJobIDs[att.JobID] = struct{}{}
+		for _, raw := range raws {
+			var att attemptOverviewView
+			if json.Unmarshal(raw, &att) == nil && att.State.IsActive() && att.JobID != "" {
+				activeJobIDs[att.JobID] = struct{}{}
+			}
 		}
-		if att.CacheTelemetry != nil {
-			ct := att.CacheTelemetry
-			agg.SampleAttempts++
-			agg.Hits += max(ct.Hits, 0)
-			agg.Misses += max(ct.Misses, 0)
-			agg.RemoteHits += max(ct.RemoteHits, 0)
-			agg.RemoteMisses += max(ct.RemoteMisses, 0)
-			agg.RemoteDownloadBytes += max(ct.RemoteDownloadBytes, 0)
-			agg.RemoteUploadBytes += max(ct.RemoteUploadBytes, 0)
+		if next == "" {
+			return activeJobIDs, nil
 		}
-		return false
-	})
-	if err != nil {
-		return telemetryhttp.OverviewCacheTelemetry{}, false, 0, err
+		cursor = next
 	}
-	activeSidecars, err := countSidecarsForJobs(ctx, entities, activeJobIDs)
+}
+
+func loadRollupCacheTelemetry(ctx context.Context, reader attemptCacheTelemetryRollupReader) (telemetryhttp.OverviewCacheTelemetry, error) {
+	rollup, err := reader.LoadAttemptCacheTelemetryRollup(ctx)
 	if err != nil {
-		return telemetryhttp.OverviewCacheTelemetry{}, false, 0, err
+		return telemetryhttp.OverviewCacheTelemetry{}, err
 	}
+	if rollup.SampleAttempts < 0 || rollup.SampleAttempts > math.MaxInt {
+		return telemetryhttp.OverviewCacheTelemetry{}, fmt.Errorf("telemetryapi: invalid overview cache telemetry rollup response")
+	}
+	return telemetryhttp.OverviewCacheTelemetry{
+		SampleAttempts:      int(rollup.SampleAttempts),
+		Hits:                max(rollup.Hits, 0),
+		Misses:              max(rollup.Misses, 0),
+		RemoteHits:          max(rollup.RemoteHits, 0),
+		RemoteMisses:        max(rollup.RemoteMisses, 0),
+		RemoteDownloadBytes: max(rollup.RemoteDownloadBytes, 0),
+		RemoteUploadBytes:   max(rollup.RemoteUploadBytes, 0),
+	}, nil
+}
+
+func finalizeCacheTelemetry(agg telemetryhttp.OverviewCacheTelemetry) (telemetryhttp.OverviewCacheTelemetry, bool) {
 	if agg.SampleAttempts == 0 {
-		return telemetryhttp.OverviewCacheTelemetry{}, false, activeSidecars, nil
+		return telemetryhttp.OverviewCacheTelemetry{}, false
 	}
 	totalHits := agg.Hits + agg.RemoteHits
 	totalLookups := totalHits + agg.Misses + agg.RemoteMisses
 	if totalLookups > 0 {
 		agg.HitRate = float32(float64(totalHits) / float64(totalLookups))
 	}
-	return agg, true, activeSidecars, nil
+	return agg, true
+}
+
+func aggregateAttemptTelemetry(ctx context.Context, entities domain.EntityStore, pageLimit int) (telemetryhttp.OverviewCacheTelemetry, bool, int, error) {
+	rollupReader, hasRollup := entities.(attemptCacheTelemetryRollupReader)
+	activeLister, hasActiveIndex := entities.(activeAttemptLister)
+	var agg telemetryhttp.OverviewCacheTelemetry
+	var activeJobIDs map[string]struct{}
+	var err error
+
+	if hasRollup {
+		agg, err = loadRollupCacheTelemetry(ctx, rollupReader)
+		if err != nil {
+			return telemetryhttp.OverviewCacheTelemetry{}, false, 0, err
+		}
+	}
+	if hasActiveIndex {
+		activeJobIDs, err = collectActiveJobIDsIndexed(ctx, activeLister, pageLimit)
+		if err != nil {
+			return telemetryhttp.OverviewCacheTelemetry{}, false, 0, err
+		}
+	}
+	if !hasRollup || !hasActiveIndex {
+		if activeJobIDs == nil {
+			activeJobIDs = make(map[string]struct{})
+		}
+		_, err = scanCount(ctx, entities, pageLimit, domain.KindAttempt, func(raw json.RawMessage) bool {
+			var att attemptOverviewView
+			if json.Unmarshal(raw, &att) != nil {
+				return false
+			}
+			if !hasActiveIndex && att.State.IsActive() && att.JobID != "" {
+				activeJobIDs[att.JobID] = struct{}{}
+			}
+			if !hasRollup && att.CacheTelemetry != nil {
+				ct := att.CacheTelemetry
+				agg.SampleAttempts++
+				agg.Hits += max(ct.Hits, 0)
+				agg.Misses += max(ct.Misses, 0)
+				agg.RemoteHits += max(ct.RemoteHits, 0)
+				agg.RemoteMisses += max(ct.RemoteMisses, 0)
+				agg.RemoteDownloadBytes += max(ct.RemoteDownloadBytes, 0)
+				agg.RemoteUploadBytes += max(ct.RemoteUploadBytes, 0)
+			}
+			return false
+		})
+		if err != nil {
+			return telemetryhttp.OverviewCacheTelemetry{}, false, 0, err
+		}
+	}
+	activeSidecars, err := countSidecarsForJobs(ctx, entities, activeJobIDs)
+	if err != nil {
+		return telemetryhttp.OverviewCacheTelemetry{}, false, 0, err
+	}
+	finalAgg, hasCache := finalizeCacheTelemetry(agg)
+	return finalAgg, hasCache, activeSidecars, nil
 }
 
 func countSidecarsForJobs(ctx context.Context, entities domain.EntityStore, jobIDs map[string]struct{}) (int, error) {
+	if len(jobIDs) == 0 {
+		return 0, nil
+	}
+	if batchLoader, ok := entities.(jobBatchLoader); ok {
+		ids := make([]string, 0, len(jobIDs))
+		for jobID := range jobIDs {
+			ids = append(ids, jobID)
+		}
+		slices.Sort(ids)
+		loaded, err := batchLoader.LoadJobsBatch(ctx, ids)
+		if err != nil {
+			return 0, err
+		}
+		total := 0
+		for _, item := range loaded {
+			if !item.Found {
+				continue
+			}
+			var job jobSidecarView
+			if json.Unmarshal(item.Payload, &job) == nil {
+				total += jobSidecarCount(job)
+			}
+		}
+		return total, nil
+	}
 	total := 0
 	for jobID := range jobIDs {
 		raw, _, err := entities.Load(ctx, domain.KindJob, jobID)
@@ -225,6 +333,16 @@ func countActiveLeases(ctx context.Context, entities domain.EntityStore, pageLim
 }
 
 func countPendingApprovals(ctx context.Context, entities domain.EntityStore, pageLimit int) (int, error) {
+	if reader, ok := entities.(approvalStatusCardinalityReader); ok {
+		n, err := reader.ApprovalStatusIndexCardinality(ctx, domain.ApprovalPending)
+		if err != nil {
+			return 0, err
+		}
+		if n < 0 || n > math.MaxInt {
+			return 0, fmt.Errorf("telemetryapi: invalid overview approval cardinality response")
+		}
+		return int(n), nil
+	}
 	return scanCount(ctx, entities, pageLimit, domain.KindApproval, func(raw json.RawMessage) bool {
 		var approval approvalStatusView
 		return json.Unmarshal(raw, &approval) == nil && approval.Status == domain.ApprovalPending

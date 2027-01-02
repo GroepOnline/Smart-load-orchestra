@@ -235,6 +235,7 @@ func TestBackfillControlPlaneSecondaryIndexesErrors(t *testing.T) {
 		{name: "event_trigger", key: EventTriggerEnabledIndexBackfillCompleteKey()},
 		{name: "attempt_job", key: AttemptJobIndexBackfillCompleteKey()},
 		{name: "attempt_active", key: AttemptActiveIndexBackfillCompleteKey()},
+		{name: "attempt_cache_telemetry_rollup", key: AttemptCacheTelemetryBackfillCompleteKey()},
 	}
 	ctx := context.Background()
 	for _, tc := range markers {

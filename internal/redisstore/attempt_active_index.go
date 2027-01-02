@@ -11,7 +11,37 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore/cachetelemetry"
 )
+
+// AttemptCacheTelemetryRollup aliases the same-slot cache-telemetry rollup totals.
+type AttemptCacheTelemetryRollup = cachetelemetry.Rollup
+
+// AttemptCacheTelemetryRollupMigrationReport aliases the rollup backfill report.
+type AttemptCacheTelemetryRollupMigrationReport = cachetelemetry.MigrationReport
+
+// AttemptCacheTelemetryRollupKey returns "{tenant:ctl-attempt}:rollup:cache_telemetry".
+func AttemptCacheTelemetryRollupKey() string { return cachetelemetry.RollupKey() }
+
+// AttemptCacheTelemetryBackfillCompleteKey returns the rollup backfill completion marker.
+func AttemptCacheTelemetryBackfillCompleteKey() string { return cachetelemetry.BackfillCompleteKey() }
+
+// LoadAttemptCacheTelemetryRollup reads the cache-telemetry rollup hash in one O(1) HGETALL.
+func (s *attemptIndexStore) LoadAttemptCacheTelemetryRollup(ctx context.Context) (AttemptCacheTelemetryRollup, error) {
+	c, err := s.store.pin.Cmdable(ctx, AttemptCacheTelemetryRollupKey())
+	if err != nil {
+		return AttemptCacheTelemetryRollup{}, err
+	}
+	return cachetelemetry.LoadRollup(ctx, c)
+}
+
+// BackfillAttemptCacheTelemetryRollup seeds the cache-telemetry rollup once from existing attempts.
+func (s *attemptIndexStore) BackfillAttemptCacheTelemetryRollup(ctx context.Context, scanLimit int) (AttemptCacheTelemetryRollupMigrationReport, error) {
+	scan := func(ctx context.Context, cursor string, limit int) ([]json.RawMessage, string, error) {
+		return s.store.Scan(ctx, domain.KindAttempt, cursor, limit)
+	}
+	return cachetelemetry.BackfillRollup(ctx, s.store.pin.Cmdable, scan, scanLimit, ErrBadInput)
+}
 
 const attemptActiveIndexBackfillMarkerVersion = "1"
 
@@ -76,7 +106,7 @@ func (s *attemptIndexStore) createAttemptDoc(ctx context.Context, entKey, idxKey
 		return err
 	}
 	_, err = s.store.pin.Run(ctx, ControlAttemptCreateLifecycle,
-		[]string{entKey, idxKey, lifeKey, jobIdxKey, AttemptActiveIndexKey()},
+		[]string{entKey, idxKey, lifeKey, jobIdxKey, AttemptActiveIndexKey(), AttemptCacheTelemetryRollupKey()},
 		[]any{s.store.nowMs(), id, string(payload), isActive},
 		s.store.writePin)
 	return translateControl(err)
@@ -88,7 +118,7 @@ func (s *attemptIndexStore) saveAttemptDoc(ctx context.Context, entKey, idxKey, 
 		return 0, err
 	}
 	reply, err := s.store.pin.Run(ctx, ControlAttemptSave,
-		[]string{entKey, idxKey, AttemptActiveIndexKey()},
+		[]string{entKey, idxKey, AttemptActiveIndexKey(), AttemptCacheTelemetryRollupKey()},
 		[]any{s.store.nowMs(), id, ifMatch, string(payload), isActive},
 		s.store.writePin)
 	if err != nil {
@@ -107,28 +137,19 @@ func (s *attemptIndexStore) removeAttemptDoc(ctx context.Context, entKey, idxKey
 		return err
 	}
 	_, err = s.store.pin.Run(ctx, ControlAttemptRemove,
-		[]string{entKey, idxKey, jobIdxKey, AttemptActiveIndexKey()},
+		[]string{entKey, idxKey, jobIdxKey, AttemptActiveIndexKey(), AttemptCacheTelemetryRollupKey()},
 		[]any{id, ifMatch},
 		s.store.writePin)
 	return translateControl(err)
 }
 
-func (s *attemptIndexStore) saveAttemptDocWithJournal(
-	ctx context.Context,
-	entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, id string,
-	ifMatch int64,
-	payload json.RawMessage,
-	mutationID string,
-	journal json.RawMessage,
-	journalTTL time.Duration,
-	lifecycle string,
-) (int64, error) {
+func (s *attemptIndexStore) saveAttemptDocWithJournal(ctx context.Context, entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, id string, ifMatch int64, payload json.RawMessage, mutationID string, journal json.RawMessage, journalTTL time.Duration, lifecycle string) (int64, error) {
 	isActive, err := attemptActiveFlagFromPayload(payload)
 	if err != nil {
 		return 0, err
 	}
 	reply, err := s.store.pin.Run(ctx, ControlAttemptSaveJournal,
-		[]string{entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, AttemptActiveIndexKey()},
+		[]string{entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, AttemptActiveIndexKey(), AttemptCacheTelemetryRollupKey()},
 		[]any{s.store.nowMs(), id, ifMatch, string(payload), mutationID, string(journal), journalTTL.Milliseconds(), lifecycle, isActive},
 		s.store.writePin)
 	if err != nil {
@@ -137,15 +158,7 @@ func (s *attemptIndexStore) saveAttemptDocWithJournal(
 	return int64Reply(reply)
 }
 
-func (s *attemptIndexStore) removeAttemptDocWithJournal(
-	ctx context.Context,
-	entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, id string,
-	ifMatch int64,
-	mutationID string,
-	journal json.RawMessage,
-	journalTTL time.Duration,
-	lifecycle string,
-) error {
+func (s *attemptIndexStore) removeAttemptDocWithJournal(ctx context.Context, entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, id string, ifMatch int64, mutationID string, journal json.RawMessage, journalTTL time.Duration, lifecycle string) error {
 	raw, _, err := s.store.loadDoc(ctx, entKey)
 	if err != nil {
 		return err
@@ -155,17 +168,13 @@ func (s *attemptIndexStore) removeAttemptDocWithJournal(
 		return err
 	}
 	_, err = s.store.pin.Run(ctx, ControlAttemptRemoveJournal,
-		[]string{entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, jobIdxKey, AttemptActiveIndexKey()},
+		[]string{entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, jobIdxKey, AttemptActiveIndexKey(), AttemptCacheTelemetryRollupKey()},
 		[]any{id, ifMatch, s.store.nowMs(), mutationID, string(journal), journalTTL.Milliseconds(), lifecycle},
 		s.store.writePin)
 	return translateControl(err)
 }
 
-func filterActiveAttemptBatch(
-	raws []json.RawMessage,
-	items []json.RawMessage,
-	limit int,
-) (out []json.RawMessage, stale []string, lastActiveID string, hasMore bool, err error) {
+func filterActiveAttemptBatch(raws, items []json.RawMessage, limit int) (out []json.RawMessage, stale []string, lastActiveID string, hasMore bool, err error) {
 	out = items
 	for _, raw := range raws {
 		var att struct {
