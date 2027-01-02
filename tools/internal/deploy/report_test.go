@@ -184,8 +184,8 @@ func TestVerifyProductionReportEnforcesFourServiceAndLiveRoutingProofs(t *testin
 		t.Fatalf("VerifyProductionReport rejected valid HTTPS report: %v", err)
 	}
 
-	validLocal := base
-	validLocal.PostCutoverProbes = []ProbeResult{{
+	localOnly := base
+	localOnly.PostCutoverProbes = []ProbeResult{{
 		Name:              probeNameLiveCutover,
 		URL:               "http://127.0.0.1:18809/readyz",
 		StatusCode:        http.StatusOK,
@@ -194,12 +194,12 @@ func TestVerifyProductionReportEnforcesFourServiceAndLiveRoutingProofs(t *testin
 		VerifiedVersion:   m.Version,
 		VerifiedTargetSHA: m.TargetSHA,
 	}}
-	validLocalPath := filepath.Join(tmp, "prod_local.json")
-	if err := writeJSONFile(validLocalPath, validLocal); err != nil {
+	localOnlyPath := filepath.Join(tmp, "prod_local.json")
+	if err := writeJSONFile(localOnlyPath, localOnly); err != nil {
 		t.Fatal(err)
 	}
-	if err := VerifyProductionReport(validLocalPath, m); err != nil {
-		t.Fatalf("VerifyProductionReport rejected valid same-host live port report: %v", err)
+	if err := VerifyProductionReport(localOnlyPath, m); err == nil || !strings.Contains(err.Error(), "canonical HTTPS authority") {
+		t.Fatalf("expected same-host local-only production proof rejection, got %v", err)
 	}
 
 	badLive := base
