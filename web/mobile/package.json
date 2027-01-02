@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "check": "tsc --noEmit",
+    "lint": "oxlint --deny-warnings src tests",
+    "check": "svelte-check --tsconfig ./tsconfig.json && tsc --noEmit",
     "test": "node --test tests/*.test.mjs"
   },
   "dependencies": {
@@ -14,7 +15,9 @@
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^5.0.3",
+    "oxlint": "^1.100.0",
     "svelte": "^5.25.0",
+    "svelte-check": "^4.8.2",
     "typescript": "5.8.3",
     "vite": "^6.2.0"
   }

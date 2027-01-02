@@ -491,6 +491,32 @@ jobs:
       - name: Build and test @groeponline/orchestra-sdk
         run: make verify-ts-sdk
 
+  verify-mobile-ui:
+    name: verify-mobile-ui
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
+    runs-on: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["ubuntu-24.04"]' || '["self-hosted","Linux","ARM64","slo-arm64","lanes-arm64"]') }}
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - name: Detect preinstalled Node
+        id: node_check
+        run: |
+          if command -v node >/dev/null 2>&1 && [[ "$(node -v)" == v22.* ]]; then
+            echo "has_node=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_node=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0
+        if: steps.node_check.outputs.has_node != 'true'
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            packages/orchestra-sdk/package-lock.json
+            web/mobile/package-lock.json
+      - name: Lint, type-check, build, test, and verify mobile UI dist parity
+        run: make verify-mobile-ui
+
   verify:
     name: verify
     runs-on: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["ubuntu-24.04"]' || '["self-hosted","Linux","ARM64","slo-arm64","lanes-arm64"]') }}
@@ -499,7 +525,7 @@ jobs:
     # a skipped required check is never exact-head evidence. Do not re-enter the
     # runner pool after the workflow itself was cancelled for a superseded head.
     if: ${{ !cancelled() }}
-    needs: [native-amd64, native-arm64, verify-cluster, verify-cluster-arm64, verify-ts-sdk]
+    needs: [native-amd64, native-arm64, verify-cluster, verify-cluster-arm64, verify-ts-sdk, verify-mobile-ui]
     steps:
       - name: Reject draft pull request
         if: github.event_name == 'pull_request' && github.event.pull_request.draft == true
@@ -513,12 +539,14 @@ jobs:
           CLUSTER_RESULT: ${{ needs.verify-cluster.result }}
           CLUSTER_ARM64_RESULT: ${{ needs['verify-cluster-arm64'].result }}
           TS_SDK_RESULT: ${{ needs['verify-ts-sdk'].result }}
+          MOBILE_UI_RESULT: ${{ needs['verify-mobile-ui'].result }}
         run: |
           test "$AMD64_RESULT" = success
           test "$ARM64_RESULT" = success
           test "$CLUSTER_RESULT" = success
           test "$CLUSTER_ARM64_RESULT" = success
           test "$TS_SDK_RESULT" = success
+          test "$MOBILE_UI_RESULT" = success
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         env:

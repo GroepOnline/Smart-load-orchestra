@@ -17,21 +17,21 @@
 
   onMount(() => store.init());
 
-  let selectedRunner = $derived(
-    store.sheet?.kind === "runner"
-      ? store.systems.find((s) => s.id === store.sheet?.id) ?? null
-      : null,
-  );
-  let selectedJob = $derived(
-    store.sheet?.kind === "job"
-      ? store.jobs.find((j) => j.id === store.sheet?.id) ?? null
-      : null,
-  );
-  let selectedApproval = $derived(
-    store.sheet?.kind === "approval"
-      ? store.approvals.find((a) => a.id === store.sheet?.id) ?? null
-      : null,
-  );
+  let selectedRunner = $derived.by(() => {
+    const sheet = store.sheet;
+    if (sheet?.kind !== "runner") return null;
+    return store.systems.find((s) => s.id === sheet.id) ?? null;
+  });
+  let selectedJob = $derived.by(() => {
+    const sheet = store.sheet;
+    if (sheet?.kind !== "job") return null;
+    return store.jobs.find((j) => j.id === sheet.id) ?? null;
+  });
+  let selectedApproval = $derived.by(() => {
+    const sheet = store.sheet;
+    if (sheet?.kind !== "approval") return null;
+    return store.approvals.find((a) => a.id === sheet.id) ?? null;
+  });
 </script>
 
 <div class="shell">

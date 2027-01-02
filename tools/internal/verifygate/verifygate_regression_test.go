@@ -432,6 +432,72 @@ func TestRunMakefilePhasesFailsClosedWhenSDKManifestMissing(t *testing.T) {
 	})
 }
 
+func TestRunMakefilePhasesVerifyMobileUI(t *testing.T) {
+	opts := runOptions{skipOpenAPI: true, skipLint: true, skipCluster: true}
+	cases := []struct {
+		name           string
+		makefile       string
+		createManifest bool
+		wantExtra      string
+		wantOut        string
+		wantErr        string
+	}{
+		{
+			name:           "passes_when_manifest_and_target_succeed",
+			makefile:       ".PHONY: verify-mobile-ui\nverify-mobile-ui:\n\t@echo STUB_MOBILE_UI_OK\n",
+			createManifest: true,
+			wantExtra:      "verify-mobile-ui",
+			wantOut:        "PASS: verify-mobile-ui",
+		},
+		{
+			name:           "fails_when_target_exits_nonzero",
+			makefile:       ".PHONY: verify-mobile-ui\nverify-mobile-ui:\n\t@exit 1\n",
+			createManifest: true,
+			wantErr:        "make verify-mobile-ui failed",
+		},
+		{
+			name:           "fails_closed_when_manifest_missing",
+			makefile:       ".PHONY: verify-mobile-ui\nverify-mobile-ui:\n\t@echo ok\n",
+			createManifest: false,
+			wantErr:        "web/mobile/package.json is required",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, _ := initTempGitRepo(t)
+			if err := os.WriteFile(filepath.Join(dir, "GNUmakefile"), []byte(tc.makefile), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if tc.createManifest {
+				pkgPath := filepath.Join(dir, "web", "mobile", "package.json")
+				if err := os.MkdirAll(filepath.Dir(pkgPath), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(pkgPath, []byte("{}\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var stdout, stderr bytes.Buffer
+			extra, err := runMakefilePhases(dir, os.Environ(), opts, &stdout, &stderr)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("expected error containing %q, got %v", tc.wantErr, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("runMakefilePhases: %v\nstdout=%s\nstderr=%s", err, stdout.String(), stderr.String())
+			}
+			if len(extra) != 1 || extra[0] != tc.wantExtra {
+				t.Fatalf("expected extra=[%s], got %v", tc.wantExtra, extra)
+			}
+			if !strings.Contains(stdout.String(), tc.wantOut) {
+				t.Fatalf("expected %q in stdout, got:\n%s", tc.wantOut, stdout.String())
+			}
+		})
+	}
+}
+
 func commitTempRepoChanges(t *testing.T, dir, msg string) {
 	t.Helper()
 	for _, args := range [][]string{{"add", "."}, {"commit", "-m", msg}} {

@@ -309,17 +309,15 @@ func runMakefilePhases(root string, env []string, opts runOptions, stdout, stder
 		extra = append(extra, "verify-lint")
 	}
 	makefilePath := filepath.Join(root, "GNUmakefile")
-	sdkDir := filepath.Join(root, "packages/orchestra-sdk")
-	sdkManifest := filepath.Join(sdkDir, "package.json")
-	if isFilePath(makefilePath) && (isDirPath(sdkDir) || makefileHasTarget(makefilePath, "verify-ts-sdk")) {
-		if !isFilePath(sdkManifest) {
-			return nil, errors.New("packages/orchestra-sdk/package.json is required for verify-ts-sdk")
-		}
-		if err := runStreaming(root, env, stdout, stderr, "make", "verify-ts-sdk"); err != nil {
-			return nil, fmt.Errorf("make verify-ts-sdk failed: %w", err)
-		}
+	if ran, err := runVerifyTSSDKPhase(root, makefilePath, env, stdout, stderr); err != nil {
+		return nil, err
+	} else if ran {
 		extra = append(extra, "verify-ts-sdk")
-		_, _ = fmt.Fprintln(stdout, "PASS: verify-ts-sdk")
+	}
+	if ran, err := runVerifyMobileUIPhase(root, makefilePath, env, stdout, stderr); err != nil {
+		return nil, err
+	} else if ran {
+		extra = append(extra, "verify-mobile-ui")
 	}
 	if !opts.skipCluster {
 		if dockerReachable(env) {
@@ -334,6 +332,38 @@ func runMakefilePhases(root string, env []string, opts runOptions, stdout, stder
 		}
 	}
 	return extra, nil
+}
+
+func runVerifyTSSDKPhase(root, makefilePath string, env []string, stdout, stderr io.Writer) (bool, error) {
+	sdkDir := filepath.Join(root, "packages/orchestra-sdk")
+	sdkManifest := filepath.Join(sdkDir, "package.json")
+	if !isFilePath(makefilePath) || (!isDirPath(sdkDir) && !makefileHasTarget(makefilePath, "verify-ts-sdk")) {
+		return false, nil
+	}
+	if !isFilePath(sdkManifest) {
+		return false, errors.New("packages/orchestra-sdk/package.json is required for verify-ts-sdk")
+	}
+	if err := runStreaming(root, env, stdout, stderr, "make", "verify-ts-sdk"); err != nil {
+		return false, fmt.Errorf("make verify-ts-sdk failed: %w", err)
+	}
+	_, _ = fmt.Fprintln(stdout, "PASS: verify-ts-sdk")
+	return true, nil
+}
+
+func runVerifyMobileUIPhase(root, makefilePath string, env []string, stdout, stderr io.Writer) (bool, error) {
+	mobileDir := filepath.Join(root, "web/mobile")
+	mobileManifest := filepath.Join(mobileDir, "package.json")
+	if !isFilePath(makefilePath) || (!isDirPath(mobileDir) && !makefileHasTarget(makefilePath, "verify-mobile-ui")) {
+		return false, nil
+	}
+	if !isFilePath(mobileManifest) {
+		return false, errors.New("web/mobile/package.json is required for verify-mobile-ui")
+	}
+	if err := runStreaming(root, env, stdout, stderr, "make", "verify-mobile-ui"); err != nil {
+		return false, fmt.Errorf("make verify-mobile-ui failed: %w", err)
+	}
+	_, _ = fmt.Fprintln(stdout, "PASS: verify-mobile-ui")
+	return true, nil
 }
 
 func cmdWriteReview(args []string, stdout io.Writer) error {
