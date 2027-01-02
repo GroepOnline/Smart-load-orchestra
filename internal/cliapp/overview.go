@@ -13,11 +13,24 @@ import (
 
 const telemetryOverviewPath = "/v1/telemetry/overview"
 
+type overviewCacheTelemetryDoc struct {
+	HitRate             float64 `json:"hit_rate"`
+	Hits                int64   `json:"hits"`
+	Misses              int64   `json:"misses"`
+	RemoteHits          int64   `json:"remote_hits"`
+	RemoteMisses        int64   `json:"remote_misses"`
+	RemoteDownloadBytes int64   `json:"remote_download_bytes"`
+	RemoteUploadBytes   int64   `json:"remote_upload_bytes"`
+	SampleAttempts      int     `json:"sample_attempts"`
+}
+
 type overviewDoc struct {
-	SnapshotCursor       string `json:"snapshot_cursor"`
-	Systems              int    `json:"systems"`
-	QueuedJobs           int    `json:"queued_jobs"`
-	AwaitingApprovalJobs int    `json:"awaiting_approval_jobs"`
+	SnapshotCursor       string                     `json:"snapshot_cursor"`
+	Systems              int                        `json:"systems"`
+	QueuedJobs           int                        `json:"queued_jobs"`
+	AwaitingApprovalJobs int                        `json:"awaiting_approval_jobs"`
+	ActiveSidecars       *int                       `json:"active_sidecars,omitempty"`
+	CacheTelemetry       *overviewCacheTelemetryDoc `json:"cache_telemetry,omitempty"`
 }
 
 type overviewRequest struct {
@@ -76,15 +89,38 @@ func parseOverviewRequest(args []string, stderr io.Writer) (overviewRequest, err
 
 func writeOverviewTable(w io.Writer, doc overviewDoc) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "SYSTEMS\tQUEUED_JOBS\tAWAITING_APPROVAL\tSNAPSHOT_CURSOR"); err != nil {
+	if _, err := fmt.Fprintln(tw, "SYSTEMS\tQUEUED_JOBS\tAWAITING_APPROVAL\tACTIVE_SIDECARS\tCACHE_HIT_RATE\tCACHE_DL\tCACHE_UL\tSNAPSHOT_CURSOR"); err != nil {
 		return err
 	}
 	cursor := doc.SnapshotCursor
 	if cursor == "" {
 		cursor = "-"
 	}
-	if _, err := fmt.Fprintf(tw, "%d\t%d\t%d\t%s\n", doc.Systems, doc.QueuedJobs, doc.AwaitingApprovalJobs, cursor); err != nil {
+	sidecars := "-"
+	if doc.ActiveSidecars != nil {
+		sidecars = fmt.Sprintf("%d", *doc.ActiveSidecars)
+	}
+	hitRate, dl, ul := "-", "-", "-"
+	if doc.CacheTelemetry != nil && doc.CacheTelemetry.SampleAttempts > 0 {
+		hitRate = fmt.Sprintf("%.1f%%", doc.CacheTelemetry.HitRate*100.0)
+		dl = formatBytesCompact(doc.CacheTelemetry.RemoteDownloadBytes)
+		ul = formatBytesCompact(doc.CacheTelemetry.RemoteUploadBytes)
+	}
+	if _, err := fmt.Fprintf(tw, "%d\t%d\t%d\t%s\t%s\t%s\t%s\t%s\n", doc.Systems, doc.QueuedJobs, doc.AwaitingApprovalJobs, sidecars, hitRate, dl, ul, cursor); err != nil {
 		return err
 	}
 	return tw.Flush()
+}
+
+func formatBytesCompact(b int64) string {
+	switch {
+	case b >= 1<<30:
+		return fmt.Sprintf("%.1fGiB", float64(b)/float64(1<<30))
+	case b >= 1<<20:
+		return fmt.Sprintf("%.1fMiB", float64(b)/float64(1<<20))
+	case b >= 1<<10:
+		return fmt.Sprintf("%.1fKiB", float64(b)/float64(1<<10))
+	default:
+		return fmt.Sprintf("%dB", b)
+	}
 }
