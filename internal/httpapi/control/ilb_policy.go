@@ -13,6 +13,7 @@ type ilbPolicyControlService interface {
 	UpdateILBSLOGuardrails(ctx context.Context, opts controlsvc.MutateOptions, req controlsvc.UpdateILBSLOGuardrailsRequest) (controlsvc.ILBPolicyStatus, int64, error)
 	PromoteShadowILBPolicy(ctx context.Context, opts controlsvc.MutateOptions, req controlsvc.PromoteShadowILBPolicyRequest) (controlsvc.ILBPolicyStatus, int64, error)
 	RollbackILBPolicy(ctx context.Context, opts controlsvc.MutateOptions) (controlsvc.ILBPolicyStatus, int64, error)
+	TriggerILBAutoresearch(ctx context.Context, opts controlsvc.MutateOptions, req controlsvc.RunILBAutoresearchRequest) (controlsvc.RunILBAutoresearchResponse, int64, error)
 }
 
 var _ ilbPolicyControlService = (*controlsvc.Service)(nil)
@@ -149,5 +150,33 @@ func (a *ILBPolicyTransport) RollbackILBPolicy(ctx context.Context, request Roll
 	return RollbackILBPolicy200JSONResponse{
 		Body:    body,
 		Headers: RollbackILBPolicy200ResponseHeaders{ETag: revisionETag(rev)},
+	}, nil
+}
+
+// RunILBAutoresearch executes one bounded synchronous Go ILB autoresearch pass.
+func (a *ILBPolicyTransport) RunILBAutoresearch(ctx context.Context, request RunILBAutoresearchRequestObject) (RunILBAutoresearchResponseObject, error) {
+	var req controlsvc.RunILBAutoresearchRequest
+	if request.Body != nil {
+		var err error
+		req, err = convertJSON[RunILBAutoresearchRequest, controlsvc.RunILBAutoresearchRequest](RunILBAutoresearchRequest(*request.Body))
+		if err != nil {
+			return nil, err
+		}
+	}
+	ifMatch := ""
+	if request.Params.IfMatch != nil {
+		ifMatch = *request.Params.IfMatch
+	}
+	res, rev, err := a.svc.TriggerILBAutoresearch(ctx, conditionalMutationOptions(ctx, ifMatch, request.Params.DryRun), req)
+	if err != nil {
+		return nil, err
+	}
+	body, err := convertJSON[controlsvc.RunILBAutoresearchResponse, ILBAutoresearchPassResponse](res)
+	if err != nil {
+		return nil, err
+	}
+	return RunILBAutoresearch200JSONResponse{
+		Body:    body,
+		Headers: RunILBAutoresearch200ResponseHeaders{ETag: revisionETag(rev)},
 	}, nil
 }
