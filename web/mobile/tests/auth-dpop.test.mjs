@@ -342,6 +342,176 @@ test("SSE connectSse signs DPoP proofs, retries DPoP-Nonce 401, and refreshes ex
   }
 });
 
+test("WebSocket fallback uses Sec-WebSocket-Protocol ticket auth and resyncs overview on HTTP 410 ERR_CURSOR_EXPIRED", async () => {
+  const { mod, cleanup } = await loadMobileModules();
+  try {
+    let ticketSeq = 0;
+    let overviewCalls = 0;
+    const dialCalls = [];
+    const sockets = [];
+
+    function createFakeSocket() {
+      const listeners = new Map();
+      let closed = false;
+      return {
+        addEventListener(type, fn) {
+          if (!listeners.has(type)) listeners.set(type, new Set());
+          listeners.get(type).add(fn);
+        },
+        removeEventListener(type, fn) {
+          listeners.get(type)?.delete(fn);
+        },
+        close() {
+          closed = true;
+        },
+        emit(type, event) {
+          for (const fn of [...(listeners.get(type) ?? [])]) {
+            fn(event);
+          }
+        },
+        get isClosed() {
+          return closed;
+        },
+      };
+    }
+
+    const fetchImpl = async (input, init = {}) => {
+      const url = typeof input === "string" ? input : input.url;
+      const headers = new Headers(init.headers);
+      const accept = headers.get("accept") ?? "";
+
+      // SSE fails so stream falls back to WebSocket.
+      if (url.includes("/v1/telemetry/events") && accept.includes("text/event-stream")) {
+        return new Response("sse unavailable", { status: 503 });
+      }
+
+      if (url.includes("/v1/telemetry/ws-tickets")) {
+        ticketSeq += 1;
+        return new Response(JSON.stringify({ ticket: `ws-tok-${ticketSeq}`, expires_at: "2027-01-01T00:05:00Z" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+
+      // Cursor-expired probe returns HTTP 410 ERR_CURSOR_EXPIRED.
+      if (url.includes("/v1/telemetry/events") && url.includes("cursor=expired-cursor-1")) {
+        return new Response(
+          JSON.stringify({
+            type: "about:blank",
+            title: "Gone",
+            status: 410,
+            code: "ERR_CURSOR_EXPIRED",
+            detail: "cursor expired",
+          }),
+          { status: 410, headers: { "Content-Type": "application/problem+json" } },
+        );
+      }
+
+      if (url.includes("/v1/telemetry/overview")) {
+        overviewCalls += 1;
+        return new Response(
+          JSON.stringify({
+            snapshot_cursor: "cur-resynced-2",
+            systems: 4,
+            queued_jobs: 2,
+            awaiting_approval_jobs: 1,
+            runner_status_counts: { online: 3, draining: 1, paused: 0, offline: 0, degraded: 0 },
+            job_state_counts: { queued: 2, running: 1, failed_recent: 0 },
+            active_leases: 2,
+            pending_approvals: 1,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+
+      return new Response("not found", { status: 404 });
+    };
+
+    const api = mod.createMobileApiClient({
+      origin: "https://cluster.example.test",
+      fetchImpl,
+    });
+    api.setToken("manual-token-123");
+
+    // Verify auth escape hatches are no longer exposed on MobileApiClient.
+    assert.equal("getFetchImpl" in api, false);
+    assert.equal("getAuthHeaders" in api, false);
+    assert.equal("invalidateAccessToken" in api, false);
+    assert.equal("issueWsTicket" in api, false);
+
+    const modes = [];
+    const events = [];
+    const resyncedOverviews = [];
+
+    const ctrl = mod.createTelemetryStream(
+      api,
+      {
+        onModeChange: (m) => modes.push(m),
+        onEvent: (e) => events.push(e),
+        onOverviewResync: (o) => resyncedOverviews.push(o),
+      },
+      {
+        initialCursor: "expired-cursor-1",
+        visibilityTarget: null,
+        initialBackoffMs: 10,
+        maxBackoffMs: 50,
+        webSocketFactory: (url, protocols) => {
+          dialCalls.push({ url, protocols });
+          const sock = createFakeSocket();
+          sockets.push(sock);
+          return sock;
+        },
+      },
+    );
+
+    ctrl.start();
+
+    // Wait for first WS dial attempt.
+    for (let i = 0; i < 50 && sockets.length < 1; i += 1) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    assert.equal(dialCalls.length, 1);
+    assert.equal(dialCalls[0].url, "wss://cluster.example.test/v1/telemetry/ws?cursor=expired-cursor-1");
+    assert.equal(
+      new URL(dialCalls[0].url).searchParams.get("ticket"),
+      null,
+      "ticket must never appear in query string",
+    );
+    assert.deepEqual(dialCalls[0].protocols, ["ticket.ws-tok-1"]);
+
+    // Simulate handshake failure before open (e.g. HTTP 410 cursor expired), triggering probe + overview resync + reconnect.
+    sockets[0].emit("close", {});
+
+    for (let i = 0; i < 50 && sockets.length < 2; i += 1) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    assert.equal(overviewCalls, 1, "expected overview resync after HTTP 410");
+    assert.equal(resyncedOverviews.length, 1);
+    assert.equal(resyncedOverviews[0].snapshot_cursor, "cur-resynced-2");
+    assert.equal(resyncedOverviews[0].active_leases, 2);
+    assert.equal(resyncedOverviews[0].pending_approvals, 1);
+    assert.equal(resyncedOverviews[0].runner_status_counts?.online, 3);
+
+    assert.equal(dialCalls.length, 2);
+    assert.equal(dialCalls[1].url, "wss://cluster.example.test/v1/telemetry/ws");
+    assert.deepEqual(dialCalls[1].protocols, ["ticket.ws-tok-2"]);
+
+    sockets[1].emit("open", {});
+    sockets[1].emit("message", {
+      data: JSON.stringify({ id: "evt-ws-9", type: "job.updated", created_at: "2027-01-01T00:01:00Z" }),
+    });
+
+    assert.ok(modes.includes("ws"), `expected ws mode, got ${modes.join(",")}`);
+    assert.equal(events.length, 1);
+    assert.equal(events[0].id, "evt-ws-9");
+    assert.equal(events[0].created_at, "2027-01-01T00:01:00Z");
+
+    ctrl.stop();
+  } finally {
+    cleanup();
+  }
+});
+
 test("Auth UI components use plain operator copy and strip callback query params", () => {
   const authSheet = fs.readFileSync(path.join(mobileRoot, "src/components/AuthSheet.svelte"), "utf8");
   const topBar = fs.readFileSync(path.join(mobileRoot, "src/components/TopBar.svelte"), "utf8");
