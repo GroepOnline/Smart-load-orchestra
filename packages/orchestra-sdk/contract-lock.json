@@ -4,23 +4,23 @@
     {
       "name": "control-v1.yaml",
       "version": "1.0.0",
-      "sha256": "490d6ff1852340df7c4f77afbcca2ae2a628f227d4d1a197eaa21c813bd93ea6",
+      "sha256": "530cacf2a2b62c61e30cdd0683f93899b24c7e9ccd9f38d99f28612a24b9d291",
       "operations": 135
     },
     {
       "name": "node-v1.yaml",
       "version": "1.0.0",
-      "sha256": "1af0983cc445e82d9aa10c32488346b53ab1f29683ea04a716d07b262758136e",
-      "operations": 15
+      "sha256": "210bfa92024ecd1b384c812f1f13e296883bd4157a24c4fb7cf8858ee1822439",
+      "operations": 18
     },
     {
       "name": "telemetry-v1.yaml",
       "version": "1.0.0",
-      "sha256": "30e70ecd7f360172cb8373ade850297ea7c0fc3e9a88fa4276d86f1d755065c5",
+      "sha256": "1e220ce61925b1f8b4cca5baba96159bf4719b7610e56fe2f6f412208efc41d7",
       "operations": 18
     }
   ],
-  "uniqueDocumentedOperations": 168,
+  "uniqueDocumentedOperations": 171,
   "sdkOperations": [
     {
       "operationId": "AcquireExclusiveLease",
@@ -85,6 +85,11 @@
     {
       "operationId": "CommitArtifact",
       "route": "POST /v1/node/attempts/{attId}/artifacts/commit",
+      "contract": "node-v1.yaml"
+    },
+    {
+      "operationId": "CommitKeyedCache",
+      "route": "POST /v1/node/attempts/{attId}/cache/keyed/commit",
       "contract": "node-v1.yaml"
     },
     {
@@ -788,6 +793,11 @@
       "contract": "telemetry-v1.yaml"
     },
     {
+      "operationId": "ResolveKeyedCache",
+      "route": "POST /v1/node/attempts/{attId}/cache/keyed/resolve",
+      "contract": "node-v1.yaml"
+    },
+    {
       "operationId": "ResumeSchedule",
       "route": "POST /v1/control/schedules/{id}/resume",
       "contract": "control-v1.yaml"
@@ -821,6 +831,11 @@
       "operationId": "RunILBAutoresearch",
       "route": "POST /v1/control/policy/ilb/autoresearch",
       "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "SaveKeyedCache",
+      "route": "POST /v1/node/attempts/{attId}/cache/keyed/save",
+      "contract": "node-v1.yaml"
     },
     {
       "operationId": "StageShadowILBPolicy",

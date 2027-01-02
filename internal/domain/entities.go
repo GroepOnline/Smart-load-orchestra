@@ -363,6 +363,7 @@ type JobImpact struct {
 	UnknownChanges        bool                         `json:"unknown_changes"`
 	ArtifactPaths         []string                     `json:"artifact_paths,omitempty"`
 	ArtifactFailurePolicy ArtifactFailurePolicy        `json:"artifact_failure_policy,omitempty"`
+	CacheEntries          []ImpactCacheEntry           `json:"cache_entries,omitempty"`
 	SourceEvent           *ImpactSourceEvent           `json:"source_event,omitempty"`
 }
 

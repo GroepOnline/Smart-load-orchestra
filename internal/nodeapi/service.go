@@ -281,6 +281,7 @@ type Dependencies struct {
 	Tickets            wsticket.Store
 	Presigner          ArtifactPresigner
 	CachePresigner     CachePresigner
+	KeyedCacheIndex    KeyedCacheIndex
 	ArtifactVerifier   ArtifactVerifier
 	DownloadPresigner  telemetryapi.ArtifactDownloadPresigner
 	Credentials        DynamicCredentialBroker

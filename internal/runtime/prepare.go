@@ -14,53 +14,43 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime/keyedcache"
 	runtimeoutputs "github.com/GroepOnline/Smart-load-orchestra/internal/runtime/outputs"
 )
 
 // PreparedCommand is the exact local execution context for one attempt.
-// Cleanup releases the fresh per-attempt workspace after the process has
-// finished; it must be idempotent enough for a single deferred call.
 type PreparedCommand struct {
-	Argv            []string
-	Dir             string
-	Env             []string
-	Timeout         time.Duration
-	TimeoutDeadline time.Time
-	// WallClockUsageStartedAt is nonzero only for CI-03 impact-derived
-	// execution, whose budget unit is wall-clock seconds. The runner measures
-	// from runner-side job preparation through direct workload process exit.
-	WallClockUsageStartedAt time.Time
-	ArtifactDir             string
-	Workspace               string
-	OutputFile              string
-	SummaryFile             string
-	ArtifactPaths           []string
-	ArtifactFailurePolicy   domain.ArtifactFailurePolicy
-	StagedArtifacts         []StagedUpstreamArtifact
-	Sandbox                 *SandboxSpec
-	FinalizeCache           func() *domain.AttemptCacheTelemetry
-	SecretValues            [][]byte
-	SecretCleanup           func() error
-	Cleanup                 func() error
+	Argv, Env                                       []string
+	Dir                                             string
+	Timeout                                         time.Duration
+	TimeoutDeadline                                 time.Time
+	WallClockUsageStartedAt                         time.Time
+	ArtifactDir, Workspace, OutputFile, SummaryFile string
+	ArtifactPaths                                   []string
+	ArtifactFailurePolicy                           domain.ArtifactFailurePolicy
+	StagedArtifacts                                 []StagedUpstreamArtifact
+	Sandbox                                         *SandboxSpec
+	FinalizeCache                                   func() *domain.AttemptCacheTelemetry
+	SecretValues                                    [][]byte
+	SecretCleanup                                   func() error
+	Cleanup                                         func() error
 }
 
 func cleanupPreparedCommand(cleanup func() error, completed *bool, onError func(error), errRun *error) {
 	if cleanup == nil {
 		return
 	}
-	err := cleanup()
-	if err == nil {
-		return
-	}
-	errCleanup := fmt.Errorf("runtime: cleanup execution workspace: %w", err)
-	if onError != nil {
-		onError(errCleanup)
-	}
-	if completed != nil && *completed {
-		return
-	}
-	if errRun != nil && *errRun == nil {
-		*errRun = errCleanup
+	if err := cleanup(); err != nil {
+		errCleanup := fmt.Errorf("runtime: cleanup execution workspace: %w", err)
+		if onError != nil {
+			onError(errCleanup)
+		}
+		if completed != nil && *completed {
+			return
+		}
+		if errRun != nil && *errRun == nil {
+			*errRun = errCleanup
+		}
 	}
 }
 
@@ -154,10 +144,7 @@ func forbiddenEnvOverride(name string) bool {
 		upper == "CARGO_HOME" || upper == "RUSTUP_HOME"
 }
 
-// NewJobImpactPrepareCommand derives execution from the canonical Job impact
-// exposed for the claimed attempt. The fixed shell shape is part of the
-// evidence-scope contract: the opaque policy command is interpreted by POSIX
-// sh, never split or expanded by the runner itself.
+// NewJobImpactPrepareCommand derives execution from the canonical Job impact.
 func NewJobImpactPrepareCommand(plane AttemptJobPlane, materializer *ExactRepoMaterializer, envAllow []string, probeTimeout time.Duration) (PrepareCommand, error) {
 	if plane == nil {
 		return nil, errors.New("runtime: nil attempt job plane")
@@ -417,6 +404,13 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 		return PreparedCommand{}, err
 	}
 	env, secrets, stagedArtifacts, remaining, err := p.prepareRuntimeInputs(executionCtx, attempt, job, checkout.Dir, baseEnv, timeout, deadline)
+	if err == nil {
+		var cacheMode string
+		if job.Cache != nil {
+			cacheMode = job.Cache.Mode
+		}
+		finalizeCache, err = keyedcache.RestoreAndCompose(executionCtx, keyedcache.Config{Plane: p.plane, AttemptID: attempt.ID, FenceToken: attempt.FenceToken, WorkspaceDir: checkout.Dir, CachePolicy: job.CachePolicy, CacheMode: cacheMode, TrustTier: job.TrustTier, HasCache: job.Cache != nil, Entries: job.Impact.CacheEntries, Timeout: max(p.cacheRequestTimeout, p.probeTimeout), Logger: p.cacheLogger}, finalizeCache)
+	}
 	if err != nil {
 		_ = composePreparedCleanup(secrets.cleanup, nil, cacheBridge, lease, checkout)()
 		return PreparedCommand{}, err

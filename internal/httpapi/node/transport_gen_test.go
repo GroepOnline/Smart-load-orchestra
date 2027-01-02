@@ -45,6 +45,15 @@ func (f strictFixture) PresignArtifact(_ context.Context, _ PresignArtifactReque
 func (f strictFixture) PresignCacheBatch(_ context.Context, _ PresignCacheBatchRequestObject) (PresignCacheBatchResponseObject, error) {
 	return nil, f.err
 }
+func (f strictFixture) ResolveKeyedCache(_ context.Context, _ ResolveKeyedCacheRequestObject) (ResolveKeyedCacheResponseObject, error) {
+	return nil, f.err
+}
+func (f strictFixture) SaveKeyedCache(_ context.Context, _ SaveKeyedCacheRequestObject) (SaveKeyedCacheResponseObject, error) {
+	return nil, f.err
+}
+func (f strictFixture) CommitKeyedCache(_ context.Context, _ CommitKeyedCacheRequestObject) (CommitKeyedCacheResponseObject, error) {
+	return nil, f.err
+}
 func (f strictFixture) CommitArtifact(_ context.Context, _ CommitArtifactRequestObject) (CommitArtifactResponseObject, error) {
 	return nil, f.err
 }
@@ -182,6 +191,126 @@ func TestStrictTransportResponses(t *testing.T) {
 		{"POST", "/v1/node/attempts/m0/artifacts/upstream", "PresignUpstreamArtifacts", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return PresignUpstreamArtifactsdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/cache/keyed/commit", "CommitKeyedCache", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CommitKeyedCache200JSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/cache/keyed/commit", "CommitKeyedCache", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CommitKeyedCache400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/cache/keyed/commit", "CommitKeyedCache", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CommitKeyedCache401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/cache/keyed/commit", "CommitKeyedCache", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CommitKeyedCache403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/cache/keyed/commit", "CommitKeyedCache", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CommitKeyedCache404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/cache/keyed/commit", "CommitKeyedCache", 409, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CommitKeyedCache409ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/cache/keyed/commit", "CommitKeyedCache", 422, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CommitKeyedCache422ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/cache/keyed/commit", "CommitKeyedCache", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CommitKeyedCachedefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/cache/keyed/resolve", "ResolveKeyedCache", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ResolveKeyedCache200JSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/cache/keyed/resolve", "ResolveKeyedCache", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ResolveKeyedCache400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/cache/keyed/resolve", "ResolveKeyedCache", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ResolveKeyedCache401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/cache/keyed/resolve", "ResolveKeyedCache", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ResolveKeyedCache403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/cache/keyed/resolve", "ResolveKeyedCache", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ResolveKeyedCache404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/cache/keyed/resolve", "ResolveKeyedCache", 409, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ResolveKeyedCache409ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/cache/keyed/resolve", "ResolveKeyedCache", 422, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ResolveKeyedCache422ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/cache/keyed/resolve", "ResolveKeyedCache", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ResolveKeyedCachedefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/cache/keyed/save", "SaveKeyedCache", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return SaveKeyedCache200JSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/cache/keyed/save", "SaveKeyedCache", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return SaveKeyedCache400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/cache/keyed/save", "SaveKeyedCache", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return SaveKeyedCache401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/cache/keyed/save", "SaveKeyedCache", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return SaveKeyedCache403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/cache/keyed/save", "SaveKeyedCache", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return SaveKeyedCache404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/cache/keyed/save", "SaveKeyedCache", 409, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return SaveKeyedCache409ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/cache/keyed/save", "SaveKeyedCache", 422, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return SaveKeyedCache422ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/node/attempts/m0/cache/keyed/save", "SaveKeyedCache", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return SaveKeyedCachedefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
 			}
 		}},
 		{"POST", "/v1/node/attempts/m0/cache/presign", "PresignCacheBatch", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
@@ -734,6 +863,21 @@ func TestStrictTransportRejectsInvalidRequests(t *testing.T) {
 		{"PresignCacheBatch/missing_Idempotency-Key", "POST", "/v1/node/attempts/m0/cache/presign", "{}", "", "Idempotency-Key"},
 		{"PresignCacheBatch/duplicate_X-Fence-Token", "POST", "/v1/node/attempts/m0/cache/presign", "{}", "X-Fence-Token", ""},
 		{"PresignCacheBatch/missing_X-Fence-Token", "POST", "/v1/node/attempts/m0/cache/presign", "{}", "", "X-Fence-Token"},
+		{"ResolveKeyedCache/malformed_json", "POST", "/v1/node/attempts/m0/cache/keyed/resolve", "{", "", ""},
+		{"ResolveKeyedCache/duplicate_Idempotency-Key", "POST", "/v1/node/attempts/m0/cache/keyed/resolve", "{}", "Idempotency-Key", ""},
+		{"ResolveKeyedCache/missing_Idempotency-Key", "POST", "/v1/node/attempts/m0/cache/keyed/resolve", "{}", "", "Idempotency-Key"},
+		{"ResolveKeyedCache/duplicate_X-Fence-Token", "POST", "/v1/node/attempts/m0/cache/keyed/resolve", "{}", "X-Fence-Token", ""},
+		{"ResolveKeyedCache/missing_X-Fence-Token", "POST", "/v1/node/attempts/m0/cache/keyed/resolve", "{}", "", "X-Fence-Token"},
+		{"SaveKeyedCache/malformed_json", "POST", "/v1/node/attempts/m0/cache/keyed/save", "{", "", ""},
+		{"SaveKeyedCache/duplicate_Idempotency-Key", "POST", "/v1/node/attempts/m0/cache/keyed/save", "{}", "Idempotency-Key", ""},
+		{"SaveKeyedCache/missing_Idempotency-Key", "POST", "/v1/node/attempts/m0/cache/keyed/save", "{}", "", "Idempotency-Key"},
+		{"SaveKeyedCache/duplicate_X-Fence-Token", "POST", "/v1/node/attempts/m0/cache/keyed/save", "{}", "X-Fence-Token", ""},
+		{"SaveKeyedCache/missing_X-Fence-Token", "POST", "/v1/node/attempts/m0/cache/keyed/save", "{}", "", "X-Fence-Token"},
+		{"CommitKeyedCache/malformed_json", "POST", "/v1/node/attempts/m0/cache/keyed/commit", "{", "", ""},
+		{"CommitKeyedCache/duplicate_Idempotency-Key", "POST", "/v1/node/attempts/m0/cache/keyed/commit", "{}", "Idempotency-Key", ""},
+		{"CommitKeyedCache/missing_Idempotency-Key", "POST", "/v1/node/attempts/m0/cache/keyed/commit", "{}", "", "Idempotency-Key"},
+		{"CommitKeyedCache/duplicate_X-Fence-Token", "POST", "/v1/node/attempts/m0/cache/keyed/commit", "{}", "X-Fence-Token", ""},
+		{"CommitKeyedCache/missing_X-Fence-Token", "POST", "/v1/node/attempts/m0/cache/keyed/commit", "{}", "", "X-Fence-Token"},
 		{"CommitArtifact/malformed_json", "POST", "/v1/node/attempts/m0/artifacts/commit", "{", "", ""},
 		{"CommitArtifact/duplicate_Idempotency-Key", "POST", "/v1/node/attempts/m0/artifacts/commit", "{}", "Idempotency-Key", ""},
 		{"CommitArtifact/missing_Idempotency-Key", "POST", "/v1/node/attempts/m0/artifacts/commit", "{}", "", "Idempotency-Key"},
@@ -910,11 +1054,20 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if AttemptJobImpactArtifactFailurePolicy("m0-invalid").Valid() {
 		t.Errorf("invalid AttemptJobImpactArtifactFailurePolicy should be rejected")
 	}
-	if !Fail.Valid() {
-		t.Errorf("Fail should be valid")
+	if !AttemptJobImpactArtifactFailurePolicyFail.Valid() {
+		t.Errorf("AttemptJobImpactArtifactFailurePolicyFail should be valid")
 	}
-	if !Warn.Valid() {
-		t.Errorf("Warn should be valid")
+	if !AttemptJobImpactArtifactFailurePolicyWarn.Valid() {
+		t.Errorf("AttemptJobImpactArtifactFailurePolicyWarn should be valid")
+	}
+	if AttemptJobImpactCacheEntriesFailurePolicy("m0-invalid").Valid() {
+		t.Errorf("invalid AttemptJobImpactCacheEntriesFailurePolicy should be rejected")
+	}
+	if !AttemptJobImpactCacheEntriesFailurePolicyFail.Valid() {
+		t.Errorf("AttemptJobImpactCacheEntriesFailurePolicyFail should be valid")
+	}
+	if !AttemptJobImpactCacheEntriesFailurePolicyWarn.Valid() {
+		t.Errorf("AttemptJobImpactCacheEntriesFailurePolicyWarn should be valid")
 	}
 	if AttemptJobImpactSourceEventCapabilitiesPermissionResolution("m0-invalid").Valid() {
 		t.Errorf("invalid AttemptJobImpactSourceEventCapabilitiesPermissionResolution should be rejected")
@@ -1104,6 +1257,18 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if !CredentialsRequestDeliveryFile.Valid() {
 		t.Errorf("CredentialsRequestDeliveryFile should be valid")
+	}
+	if KeyedCacheResolveResponseMatchType("m0-invalid").Valid() {
+		t.Errorf("invalid KeyedCacheResolveResponseMatchType should be rejected")
+	}
+	if !Exact.Valid() {
+		t.Errorf("Exact should be valid")
+	}
+	if !Miss.Valid() {
+		t.Errorf("Miss should be valid")
+	}
+	if !Prefix.Valid() {
+		t.Errorf("Prefix should be valid")
 	}
 	if PresignRequestMethod("m0-invalid").Valid() {
 		t.Errorf("invalid PresignRequestMethod should be rejected")

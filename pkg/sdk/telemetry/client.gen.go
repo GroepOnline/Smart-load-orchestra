@@ -62,16 +62,34 @@ func (e AttemptAnnotationLevel) Valid() bool {
 
 // Defines values for DecisionTraceImpactInputsArtifactFailurePolicy.
 const (
-	Fail DecisionTraceImpactInputsArtifactFailurePolicy = "fail"
-	Warn DecisionTraceImpactInputsArtifactFailurePolicy = "warn"
+	DecisionTraceImpactInputsArtifactFailurePolicyFail DecisionTraceImpactInputsArtifactFailurePolicy = "fail"
+	DecisionTraceImpactInputsArtifactFailurePolicyWarn DecisionTraceImpactInputsArtifactFailurePolicy = "warn"
 )
 
 // Valid indicates whether the value is a known member of the DecisionTraceImpactInputsArtifactFailurePolicy enum.
 func (e DecisionTraceImpactInputsArtifactFailurePolicy) Valid() bool {
 	switch e {
-	case Fail:
+	case DecisionTraceImpactInputsArtifactFailurePolicyFail:
 		return true
-	case Warn:
+	case DecisionTraceImpactInputsArtifactFailurePolicyWarn:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionTraceImpactInputsCacheEntriesFailurePolicy.
+const (
+	DecisionTraceImpactInputsCacheEntriesFailurePolicyFail DecisionTraceImpactInputsCacheEntriesFailurePolicy = "fail"
+	DecisionTraceImpactInputsCacheEntriesFailurePolicyWarn DecisionTraceImpactInputsCacheEntriesFailurePolicy = "warn"
+)
+
+// Valid indicates whether the value is a known member of the DecisionTraceImpactInputsCacheEntriesFailurePolicy enum.
+func (e DecisionTraceImpactInputsCacheEntriesFailurePolicy) Valid() bool {
+	switch e {
+	case DecisionTraceImpactInputsCacheEntriesFailurePolicyFail:
+		return true
+	case DecisionTraceImpactInputsCacheEntriesFailurePolicyWarn:
 		return true
 	default:
 		return false
@@ -742,6 +760,21 @@ type DecisionTrace struct {
 			// ArtifactPaths Optional workspace-relative artifact paths or globs collected and uploaded after command exit.
 			ArtifactPaths *[]string `json:"artifact_paths,omitempty"`
 
+			// CacheEntries Optional remote keyed dependency cache entries restored before workload launch and saved on exact-key miss for trusted jobs.
+			CacheEntries *[]struct {
+				// FailurePolicy Policy applied when cache restore or save fails (defaults to warn).
+				FailurePolicy *DecisionTraceImpactInputsCacheEntriesFailurePolicy `json:"failure_policy,omitempty"`
+
+				// Key Exact remote cache key.
+				Key string `json:"key"`
+
+				// Paths Required workspace-relative paths archived and restored for this cache entry.
+				Paths []string `json:"paths"`
+
+				// RestoreKeys Optional ordered prefix fallback keys resolved newest-first on exact-key miss.
+				RestoreKeys *[]string `json:"restore_keys,omitempty"`
+			} `json:"cache_entries,omitempty"`
+
 			// CheckoutFetchDepth Exact portable checkout fetch depth. Zero means full branch/tag history; absent legacy impact means the runner depth-one default.
 			CheckoutFetchDepth *int    `json:"checkout_fetch_depth,omitempty"`
 			Command            string  `json:"command"`
@@ -863,6 +896,9 @@ type DecisionTrace struct {
 
 // DecisionTraceImpactInputsArtifactFailurePolicy Policy applied when artifact collection or upload fails (defaults to warn).
 type DecisionTraceImpactInputsArtifactFailurePolicy string
+
+// DecisionTraceImpactInputsCacheEntriesFailurePolicy Policy applied when cache restore or save fails (defaults to warn).
+type DecisionTraceImpactInputsCacheEntriesFailurePolicy string
 
 // DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution defines model for DecisionTrace.Impact.Inputs.SourceEvent.Capabilities.PermissionResolution.
 type DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution string
