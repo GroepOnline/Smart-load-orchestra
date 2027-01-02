@@ -139,9 +139,41 @@ func TestCollectValidationAndContainmentErrors(t *testing.T) {
 	if _, err := Collect(ws, path, nil); err == nil {
 		t.Fatal("expected size limit rejection")
 	}
+	// Runtime secret written as key name is rejected fail-closed without leaking the secret.
+	const runtimeSecret = "MY_RUNTIME_SECRET_KEY_VALUE"
+	if err := os.WriteFile(path, []byte(runtimeSecret+"=ok\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Collect(ws, path, [][]byte{[]byte(runtimeSecret)}); err == nil {
+		t.Fatal("expected runtime secret in output key to be rejected")
+	} else if strings.Contains(err.Error(), runtimeSecret) {
+		t.Fatalf("Collect error leaked runtime secret: %v", err)
+	}
+	// Credential pattern written as key name is rejected even without extraSecrets.
+	ghTokenKey := "ghp_" + strings.Repeat("9", 36)
+	if err := os.WriteFile(path, []byte(ghTokenKey+"=ok\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Collect(ws, path, nil); err == nil {
+		t.Fatal("expected credential pattern in output key to be rejected")
+	}
+	// Invalid key characters (spaces, slashes, colons, non-ASCII) are rejected.
+	for _, badLine := range []string{
+		"bad key=v\n",
+		"bad/key=v\n",
+		"bad:key=v\n",
+		"café=v\n",
+	} {
+		if err := os.WriteFile(path, []byte(badLine), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Collect(ws, path, nil); err == nil {
+			t.Fatalf("expected invalid key line %q to be rejected", badLine)
+		}
+	}
 }
 
-func TestInjectEnvAndResolveNeedsExpr(t *testing.T) {
+func TestInjectEnvAndRejectNeedsExpr(t *testing.T) {
 	base := []string{"EXISTING=1"}
 	setVar := func(env []string, k, v string) []string { return append(env, k+"="+v) }
 
@@ -164,15 +196,26 @@ func TestInjectEnvAndResolveNeedsExpr(t *testing.T) {
 		t.Fatal("expected forbidden override rejection")
 	}
 
-	cmd := "curl ${{ needs.build.outputs.url }} ${{ needs.other.outputs.x }} ${{ github.sha }} ${{ unclosed"
-	want := "curl https://example.com ${{ needs.other.outputs.x }} ${{ github.sha }} ${{ unclosed"
-	if out := ResolveNeedsExpr(cmd, resolved); out != want {
-		t.Fatalf("ResolveNeedsExpr=%q, want %q", out, want)
+	for _, badCmd := range []string{
+		"curl ${{ needs.build.outputs.url }}",
+		"echo ${{  needs.deploy.outputs.sha  }}",
+		"echo ${{ needs.deploy.outputs.unclosed",
+	} {
+		err := RejectNeedsExpr(badCmd)
+		if err == nil {
+			t.Fatalf("expected RejectNeedsExpr to reject %q", badCmd)
+		}
+		if !strings.Contains(err.Error(), "env:") {
+			t.Fatalf("expected migration guidance mentioning env:, got %v", err)
+		}
 	}
-	if out := ResolveNeedsExpr("echo hi", resolved); out != "echo hi" {
-		t.Fatalf("unchanged command got %q", out)
-	}
-	if out := ResolveNeedsExpr(cmd, nil); out != cmd {
-		t.Fatalf("nil resolved command got %q", out)
+	for _, okCmd := range []string{
+		`curl "$PREVIEW_URL"`,
+		"echo hi",
+		`echo "${{ not_needs }}"`,
+	} {
+		if err := RejectNeedsExpr(okCmd); err != nil {
+			t.Fatalf("expected RejectNeedsExpr to allow %q, got %v", okCmd, err)
+		}
 	}
 }
