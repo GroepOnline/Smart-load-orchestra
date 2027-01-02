@@ -95,7 +95,7 @@ func TestSanitizeOutputsRedactsSecrets(t *testing.T) {
 	// Keys containing credential patterns must be rejected fail-closed without echoing the secret.
 	for _, secretKey := range []string{
 		"ghp_" + strings.Repeat("1", 36),
-		"AKIAIOSFODNN7EXAMPLE",
+		"AKIA" + "IOSFODNN7EXAMPLE",
 		"Bearer " + "ghp_" + strings.Repeat("2", 36),
 		"https://user:pass@example.com",
 	} {

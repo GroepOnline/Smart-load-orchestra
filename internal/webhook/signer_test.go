@@ -43,6 +43,38 @@ func TestNewSignerValidation(t *testing.T) {
 	}
 }
 
+func TestZeroValueSignerFailsClosed(t *testing.T) {
+	var s Signer
+	ts := time.Unix(0, 0)
+	const wantErr = "webhook: at least one signing secret is required"
+	sig, err := s.Sign("event", ts, nil)
+	if err == nil || err.Error() != wantErr || sig != "" {
+		t.Fatalf("Sign = (%q, %v); want empty signature and %q", sig, err, wantErr)
+	}
+	h := http.Header{}
+	if err := s.ApplyHeaders(h, "event", ts, nil); err == nil || err.Error() != wantErr {
+		t.Fatalf("ApplyHeaders error = %v; want %q", err, wantErr)
+	}
+	if len(h) != 0 {
+		t.Fatalf("ApplyHeaders wrote headers on error: %v", h)
+	}
+}
+
+func TestNewSignerErrorDiagnosticParity(t *testing.T) {
+	_, refErr := standardwebhooks.NewWebhook("!")
+	if refErr == nil {
+		t.Fatal("reference NewWebhook accepted malformed base64")
+	}
+	_, gotErr := NewSigner([]string{"!"})
+	if gotErr == nil {
+		t.Fatal("NewSigner accepted malformed base64")
+	}
+	want := "webhook: invalid signing secret at index 0: " + refErr.Error()
+	if gotErr.Error() != want {
+		t.Fatalf("NewSigner error = %q; want %q", gotErr.Error(), want)
+	}
+}
+
 func TestSignVerifyRoundTrip(t *testing.T) {
 	s := mustSigner(t, testSecret)
 	payload := []byte(`{"event":"job.finished"}`)

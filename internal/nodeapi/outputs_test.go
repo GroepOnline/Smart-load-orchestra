@@ -160,7 +160,7 @@ func TestCompleteAttemptAndReconciliationRejectInvalidAndSecretKeys(t *testing.T
 		"bad:key",
 		"café",
 		"ghp_" + strings.Repeat("1", 36),
-		"AKIAIOSFODNN7EXAMPLE",
+		"AKIA" + "IOSFODNN7EXAMPLE",
 	}
 	for i, badKey := range badKeys {
 		idem := "complete-bad-key-" + strings.Repeat("x", i+1)

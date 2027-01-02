@@ -482,5 +482,8 @@ func newSnapshotMessageID(now time.Time) string {
 	if _, err := rand.Read(b[:]); err != nil {
 		return "msg_" + strconv.FormatInt(now.UnixNano(), 16)
 	}
-	return "msg_" + hex.EncodeToString(b[:])
+	var out [4 + 32]byte
+	out[0], out[1], out[2], out[3] = 'm', 's', 'g', '_'
+	hex.Encode(out[4:], b[:])
+	return string(out[:])
 }
