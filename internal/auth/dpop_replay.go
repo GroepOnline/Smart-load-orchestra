@@ -1,13 +1,13 @@
 package auth
 
 import (
-	"container/heap"
 	"context"
 	"fmt"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 )
 
 // DPoPReplayOutcome classifies the result of an atomic DPoP replay check.
@@ -45,31 +45,73 @@ type dpopReplayItem struct {
 
 type dpopReplayHeap []*dpopReplayItem
 
-func (h dpopReplayHeap) Len() int           { return len(h) }
-func (h dpopReplayHeap) Less(i, j int) bool { return h[i].exp.Before(h[j].exp) }
-func (h dpopReplayHeap) Swap(i, j int) {
-	h[i], h[j] = h[j], h[i]
-	h[i].idx = i
-	h[j].idx = j
-}
-
-func (h *dpopReplayHeap) Push(x any) {
-	item, ok := x.(*dpopReplayItem)
-	if !ok {
-		return
-	}
+func (h *dpopReplayHeap) push(item *dpopReplayItem) {
 	item.idx = len(*h)
 	*h = append(*h, item)
+	h.siftUp(item.idx)
 }
 
-func (h *dpopReplayHeap) Pop() any {
-	old := *h
-	n := len(old)
-	item := old[n-1]
-	old[n-1] = nil
-	item.idx = -1
-	*h = old[:n-1]
-	return item
+func (h *dpopReplayHeap) popMin() *dpopReplayItem {
+	s := *h
+	n := len(s) - 1
+	minItem := s[0]
+	last := s[n]
+	s[n] = nil
+	s = s[:n]
+	*h = s
+	minItem.idx = -1
+	if n > 0 {
+		s[0] = last
+		last.idx = 0
+		h.siftDown(0)
+	}
+	return minItem
+}
+
+func (h *dpopReplayHeap) fix(i int) {
+	if !h.siftDown(i) {
+		h.siftUp(i)
+	}
+}
+
+func (h dpopReplayHeap) siftUp(i int) {
+	item := h[i]
+	for i > 0 {
+		parent := (i - 1) / 2
+		if !item.exp.Before(h[parent].exp) {
+			break
+		}
+		h[i] = h[parent]
+		h[i].idx = i
+		i = parent
+	}
+	h[i] = item
+	item.idx = i
+}
+
+func (h dpopReplayHeap) siftDown(i int) bool {
+	start := i
+	n := len(h)
+	item := h[i]
+	for {
+		left := 2*i + 1
+		if left >= n {
+			break
+		}
+		smallest := left
+		if right := left + 1; right < n && h[right].exp.Before(h[left].exp) {
+			smallest = right
+		}
+		if !h[smallest].exp.Before(item.exp) {
+			break
+		}
+		h[i] = h[smallest]
+		h[i].idx = i
+		i = smallest
+	}
+	h[i] = item
+	item.idx = i
+	return i > start
 }
 
 // DPoPReplayCache tracks seen DPoP proof (jti, thumbprint) tuples in bounded
@@ -81,6 +123,7 @@ type DPoPReplayCache struct {
 	now        func() time.Time
 	entries    map[dpopReplayKey]*dpopReplayItem
 	order      dpopReplayHeap
+	free       []*dpopReplayItem
 }
 
 // NewDPoPReplayCache constructs a bounded in-memory DPoP JTI replay cache.
@@ -130,7 +173,7 @@ func (c *DPoPReplayCache) CheckAndRecord(_ context.Context, jti, thumbprint stri
 			return DPoPReplayDuplicate, nil
 		}
 		item.exp = exp
-		heap.Fix(&c.order, item.idx)
+		c.order.fix(item.idx)
 		return DPoPReplayFresh, nil
 	}
 	if len(c.entries) >= c.maxEntries {
@@ -139,8 +182,8 @@ func (c *DPoPReplayCache) CheckAndRecord(_ context.Context, jti, thumbprint stri
 	if len(c.entries) >= c.maxEntries {
 		return DPoPReplayCapacityExceeded, nil
 	}
-	item := &dpopReplayItem{key: key, exp: exp}
-	heap.Push(&c.order, item)
+	item := c.allocItemLocked(key, exp)
+	c.order.push(item)
 	c.entries[key] = item
 	return DPoPReplayFresh, nil
 }
@@ -155,10 +198,25 @@ func (c *DPoPReplayCache) Len() int {
 	return len(c.entries)
 }
 
+func (c *DPoPReplayCache) allocItemLocked(key dpopReplayKey, exp time.Time) *dpopReplayItem {
+	if n := len(c.free); n > 0 {
+		item := c.free[n-1]
+		c.free[n-1] = nil
+		c.free = c.free[:n-1]
+		item.key = key
+		item.exp = exp
+		return item
+	}
+	return &dpopReplayItem{key: key, exp: exp}
+}
+
 func (c *DPoPReplayCache) pruneLocked(now time.Time) {
 	for len(c.order) > 0 && !now.Before(c.order[0].exp) {
-		if item, ok := heap.Pop(&c.order).(*dpopReplayItem); ok {
-			delete(c.entries, item.key)
+		item := c.order.popMin()
+		delete(c.entries, item.key)
+		item.key = dpopReplayKey{}
+		if len(c.free) < c.maxEntries {
+			c.free = append(c.free, item)
 		}
 	}
 }

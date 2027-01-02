@@ -164,6 +164,10 @@ func (a *NodeAuthenticator) Authenticate(ctx context.Context, r *http.Request, t
 const (
 	authSchemeBearer = "Bearer"
 	authSchemeDPoP   = "DPoP"
+	// Canonical MIME header keys for direct http.Header map lookups without
+	// per-request textproto.CanonicalMIMEHeaderKey allocations/scans.
+	headerKeyAuthorization = "Authorization"
+	headerKeyDPoP          = "Dpop"
 )
 
 type authCredential struct {
@@ -175,7 +179,7 @@ type authCredential struct {
 // extractAuthCredential parses RFC 6750 Bearer or RFC 9449 DPoP credentials
 // from Authorization and validates the optional/required single DPoP header.
 func extractAuthCredential(r *http.Request) (authCredential, error) {
-	authValues := r.Header.Values("Authorization")
+	authValues := r.Header[headerKeyAuthorization]
 	if len(authValues) == 0 || (len(authValues) == 1 && authValues[0] == "") {
 		return authCredential{}, ErrMissingToken
 	}
@@ -186,7 +190,7 @@ func extractAuthCredential(r *http.Request) (authCredential, error) {
 	if !found || token == "" || strings.ContainsAny(token, " \t") {
 		return authCredential{}, ErrMalformedToken
 	}
-	dpopValues := r.Header.Values("DPoP")
+	dpopValues := r.Header[headerKeyDPoP]
 	if len(dpopValues) > 1 {
 		return authCredential{}, ErrDuplicateDPoPProof
 	}
@@ -219,7 +223,7 @@ func verifyRequestDPoP(r *http.Request, token string, principal *Principal, veri
 		}
 		return nil
 	}
-	if len(r.Header.Values("Authorization")) == 0 {
+	if len(r.Header[headerKeyAuthorization]) == 0 {
 		if principal != nil && principal.ConfirmationJKT != "" {
 			return ErrDPoPRequired
 		}
@@ -252,21 +256,23 @@ func enforceSchemeParity(scheme string, principal *Principal) error {
 	return nil
 }
 
+var safeProblemSentinels = []error{
+	ErrMissingToken, ErrMalformedToken, ErrTokenExpired,
+	ErrTokenTTLExceeded, ErrSubjectMismatch, ErrTokenInactive,
+	ErrTokenRevoked, ErrMissingDPoPProof, ErrDuplicateDPoPProof,
+	ErrInvalidDPoPProof, ErrDPoPProofReplayed, ErrDPoPReplayUnavailable,
+	ErrDPoPReplayCapacityExceeded, ErrDPoPBindingMismatch,
+	ErrDPoPRequired, ErrDPoPUnboundToken,
+	ErrJWKSUnavailable, ErrIntrospectionUnavailable, ErrToken,
+}
+
 // writeProblem renders a problem+json rejection without leaking wrapped
 // internals; the detail field carries only the sentinel's safe message.
 func writeProblem(w http.ResponseWriter, err error) {
 	status := StatusCode(err)
 	code := ProblemCode(err)
 	detail := ""
-	for _, sentinel := range []error{
-		ErrMissingToken, ErrMalformedToken, ErrTokenExpired,
-		ErrTokenTTLExceeded, ErrSubjectMismatch, ErrTokenInactive,
-		ErrTokenRevoked, ErrMissingDPoPProof, ErrDuplicateDPoPProof,
-		ErrInvalidDPoPProof, ErrDPoPProofReplayed, ErrDPoPReplayUnavailable,
-		ErrDPoPReplayCapacityExceeded, ErrDPoPBindingMismatch,
-		ErrDPoPRequired, ErrDPoPUnboundToken,
-		ErrJWKSUnavailable, ErrIntrospectionUnavailable, ErrToken,
-	} {
+	for _, sentinel := range safeProblemSentinels {
 		if errors.Is(err, sentinel) {
 			detail = sentinel.Error()
 			break

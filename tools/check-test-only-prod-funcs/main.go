@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"golang.org/x/tools/go/packages"
@@ -52,78 +53,132 @@ func loadPackages(root string) ([]*packages.Package, error) {
 	return pkgs, nil
 }
 
-func addUnexportedIface(t types.Type, out map[*types.Package][]*types.Interface) {
+type ifaceIndex struct {
+	byFirstMethod map[string][]*types.Interface
+	seen          map[*types.Interface]bool
+}
+
+func newIfaceIndex() *ifaceIndex {
+	return &ifaceIndex{
+		byFirstMethod: map[string][]*types.Interface{},
+		seen:          map[*types.Interface]bool{},
+	}
+}
+
+func (idx *ifaceIndex) add(t types.Type) {
 	if t == nil {
 		return
 	}
 	iface, ok := t.Underlying().(*types.Interface)
-	if !ok || iface.NumMethods() == 0 {
+	if !ok || iface.NumMethods() == 0 || !iface.IsMethodSet() || idx.seen[iface] {
 		return
 	}
-	seenPkg := map[*types.Package]bool{}
-	for m := range iface.Methods() {
-		if !m.Exported() && m.Pkg() != nil && !seenPkg[m.Pkg()] {
-			seenPkg[m.Pkg()] = true
-			out[m.Pkg()] = append(out[m.Pkg()], iface)
+	idx.seen[iface] = true
+	first := iface.Method(0).Name()
+	idx.byFirstMethod[first] = append(idx.byFirstMethod[first], iface)
+}
+
+func collectInterfacesFromPackage(p *packages.Package, visited map[*packages.Package]bool, idx *ifaceIndex) {
+	if p == nil || visited[p] {
+		return
+	}
+	visited[p] = true
+	if p.Types != nil {
+		scope := p.Types.Scope()
+		for _, name := range scope.Names() {
+			if tn, ok := scope.Lookup(name).(*types.TypeName); ok {
+				idx.add(tn.Type())
+			}
 		}
+	}
+	for _, imp := range p.Imports {
+		collectInterfacesFromPackage(imp, visited, idx)
 	}
 }
 
-func collectUnexportedInterfaces(pkgs []*packages.Package) map[*types.Package][]*types.Interface {
-	out := map[*types.Package][]*types.Interface{}
+func collectInterfaces(pkgs []*packages.Package) *ifaceIndex {
+	idx := newIfaceIndex()
+	if errObj := types.Universe.Lookup("error"); errObj != nil {
+		idx.add(errObj.Type())
+	}
+	addImplicitErrorInterfaces(idx)
+	visited := map[*packages.Package]bool{}
 	for _, p := range pkgs {
+		collectInterfacesFromPackage(p, visited, idx)
 		if p.TypesInfo == nil {
 			continue
 		}
 		for _, tv := range p.TypesInfo.Types {
-			addUnexportedIface(tv.Type, out)
+			idx.add(tv.Type)
 		}
 		for _, obj := range p.TypesInfo.Defs {
 			if tn, ok := obj.(*types.TypeName); ok {
-				addUnexportedIface(tn.Type(), out)
+				idx.add(tn.Type())
+			}
+		}
+		for _, obj := range p.TypesInfo.Uses {
+			if tn, ok := obj.(*types.TypeName); ok {
+				idx.add(tn.Type())
 			}
 		}
 	}
-	return out
+	return idx
 }
 
-func markInterfaceRoots(p *packages.Package, ifaces []*types.Interface, roots map[*types.Func]bool) {
-	if len(ifaces) == 0 || p.Types == nil {
+func markInterfaceRoots(p *packages.Package, idx *ifaceIndex, roots map[*types.Func]bool) {
+	if idx == nil || p.Types == nil {
 		return
 	}
 	scope := p.Types.Scope()
 	for _, name := range scope.Names() {
 		tn, ok := scope.Lookup(name).(*types.TypeName)
-		if !ok || tn.Type() == nil {
+		if !ok || tn.IsAlias() || tn.Type() == nil {
 			continue
 		}
 		named := tn.Type()
 		if _, isIface := named.Underlying().(*types.Interface); isIface {
 			continue
 		}
-		markTypeInterfaceRoots(p.Types, named, ifaces, roots)
+		markTypeInterfaceRoots(named, idx, roots)
 	}
 }
 
-func markTypeInterfaceRoots(pkg *types.Package, named types.Type, ifaces []*types.Interface, roots map[*types.Func]bool) {
+func markTypeInterfaceRoots(named types.Type, idx *ifaceIndex, roots map[*types.Func]bool) {
 	ptr := types.NewPointer(named)
-	for _, iface := range ifaces {
-		if !types.Implements(named, iface) && !types.Implements(ptr, iface) {
-			continue
-		}
-		for m := range iface.Methods() {
-			if m.Exported() || m.Pkg() != pkg {
+	mset := types.NewMethodSet(ptr)
+	if mset.Len() == 0 {
+		return
+	}
+	for method := range mset.Methods() {
+		for _, iface := range idx.byFirstMethod[method.Obj().Name()] {
+			if !types.Implements(named, iface) && !types.Implements(ptr, iface) {
 				continue
 			}
-			obj, _, _ := types.LookupFieldOrMethod(named, true, pkg, m.Name())
-			if fn, ok := obj.(*types.Func); ok {
-				roots[fn.Origin()] = true
-			}
+			markImplementedMethods(named, iface, roots)
 		}
 	}
 }
 
-func collectLinknameTargets(f *ast.File, out map[string]bool) {
+func markImplementedMethods(named types.Type, iface *types.Interface, roots map[*types.Func]bool) {
+	for m := range iface.Methods() {
+		obj, _, _ := types.LookupFieldOrMethod(named, true, m.Pkg(), m.Name())
+		if fn, ok := obj.(*types.Func); ok {
+			roots[fn.Origin()] = true
+		}
+	}
+}
+
+func addPkgRef(out map[string]map[string]bool, pkgPath, sym string) {
+	if pkgPath == "" || sym == "" {
+		return
+	}
+	if out[pkgPath] == nil {
+		out[pkgPath] = map[string]bool{}
+	}
+	out[pkgPath][sym] = true
+}
+
+func collectLinknameTargets(f *ast.File, pkgPath string, out map[string]map[string]bool) {
 	for _, cg := range f.Comments {
 		for _, c := range cg.List {
 			if !strings.HasPrefix(c.Text, "//go:linkname ") {
@@ -131,14 +186,18 @@ func collectLinknameTargets(f *ast.File, out map[string]bool) {
 			}
 			fields := strings.Fields(c.Text)
 			if len(fields) >= 2 {
-				out[fields[1]] = true
+				addPkgRef(out, pkgPath, fields[1])
+			}
+			if len(fields) >= 3 {
+				if dot := strings.LastIndex(fields[2], "."); dot > 0 {
+					addPkgRef(out, fields[2][:dot], fields[2][dot+1:])
+				}
 			}
 		}
 	}
 }
 
-func collectIgnoredFileRefs(p *packages.Package) map[string]bool {
-	refs := map[string]bool{}
+func collectIgnoredFileRefsInto(p *packages.Package, out map[string]map[string]bool) {
 	fset := token.NewFileSet()
 	for _, file := range p.IgnoredFiles {
 		if !strings.HasSuffix(file, ".go") || strings.HasSuffix(file, "_test.go") {
@@ -148,14 +207,29 @@ func collectIgnoredFileRefs(p *packages.Package) map[string]bool {
 		if err != nil || ast.IsGenerated(parsed) {
 			continue
 		}
+		targets := []string{p.PkgPath}
+		for _, imp := range parsed.Imports {
+			if path, err := strconv.Unquote(imp.Path.Value); err == nil && path != "" {
+				targets = append(targets, path)
+			}
+		}
 		ast.Inspect(parsed, func(n ast.Node) bool {
 			if id, ok := n.(*ast.Ident); ok {
-				refs[id.Name] = true
+				for _, pkgPath := range targets {
+					addPkgRef(out, pkgPath, id.Name)
+				}
 			}
 			return true
 		})
 	}
-	return refs
+}
+
+func collectAllIgnoredFileRefs(pkgs []*packages.Package) map[string]map[string]bool {
+	out := map[string]map[string]bool{}
+	for _, p := range pkgs {
+		collectIgnoredFileRefsInto(p, out)
+	}
+	return out
 }
 
 func isEntryPoint(p *packages.Package, fd *ast.FuncDecl) bool {
@@ -166,13 +240,13 @@ func isEntryPoint(p *packages.Package, fd *ast.FuncDecl) bool {
 	return name == "init" || (name == "main" && p.Name == "main")
 }
 
-func collectDeclEdges(info *types.Info, pkg *types.Package, node ast.Node, visit func(*types.Func)) {
+func collectDeclEdges(info *types.Info, node ast.Node, visit func(*types.Func)) {
 	ast.Inspect(node, func(n ast.Node) bool {
 		id, ok := n.(*ast.Ident)
 		if !ok {
 			return true
 		}
-		if fn, ok := info.Uses[id].(*types.Func); ok && fn.Pkg() == pkg {
+		if fn, ok := info.Uses[id].(*types.Func); ok {
 			visit(fn.Origin())
 		}
 		return true
@@ -207,41 +281,41 @@ func relativePath(absRoot, filename string) string {
 	return filepath.ToSlash(rel)
 }
 
-func analyzePackage(absRoot string, p *packages.Package, ifaces []*types.Interface) []funcCandidate {
-	if p.TypesInfo == nil || p.Types == nil {
-		return nil
-	}
+func analyzePackages(absRoot string, pkgs []*packages.Package, baseline map[string]bool) ([]funcCandidate, []string, int) {
 	roots := map[*types.Func]bool{}
 	edges := map[*types.Func]map[*types.Func]bool{}
-	linknames := map[string]bool{}
-	ignoredRefs := collectIgnoredFileRefs(p)
+	linknames := map[string]map[string]bool{}
+	ignoredRefs := collectAllIgnoredFileRefs(pkgs)
+	ifaces := collectInterfaces(pkgs)
 	var candidates []funcCandidate
 
-	for _, f := range p.Syntax {
-		generated := ast.IsGenerated(f)
-		if !generated {
-			collectLinknameTargets(f, linknames)
+	for _, p := range pkgs {
+		if p.TypesInfo == nil || p.Types == nil {
+			continue
 		}
-		for _, decl := range f.Decls {
-			inspectTopDecl(absRoot, p, decl, generated, roots, edges, &candidates)
+		for _, f := range p.Syntax {
+			generated := ast.IsGenerated(f)
+			if !generated {
+				collectLinknameTargets(f, p.PkgPath, linknames)
+			}
+			for _, decl := range f.Decls {
+				inspectTopDecl(absRoot, p, decl, generated, roots, edges, &candidates)
+			}
 		}
+		markInterfaceRoots(p, ifaces, roots)
 	}
 
-	markInterfaceRoots(p, ifaces, roots)
 	for _, cand := range candidates {
-		if linknames[cand.obj.Name()] || ignoredRefs[cand.obj.Name()] {
+		pkgPath := ""
+		if cand.obj.Pkg() != nil {
+			pkgPath = cand.obj.Pkg().Path()
+		}
+		if linknames[pkgPath][cand.obj.Name()] || ignoredRefs[pkgPath][cand.obj.Name()] {
 			roots[cand.obj] = true
 		}
 	}
 
-	reachable := propagateReachable(roots, edges)
-	var dead []funcCandidate
-	for _, cand := range candidates {
-		if !reachable[cand.obj] {
-			dead = append(dead, cand)
-		}
-	}
-	return dead
+	return applyExportedBaseline(candidates, roots, edges, baseline)
 }
 
 func inspectTopDecl(
@@ -255,7 +329,7 @@ func inspectTopDecl(
 ) {
 	fd, isFunc := decl.(*ast.FuncDecl)
 	if !isFunc {
-		collectDeclEdges(p.TypesInfo, p.Types, decl, func(fn *types.Func) {
+		collectDeclEdges(p.TypesInfo, decl, func(fn *types.Func) {
 			roots[fn] = true
 		})
 		return
@@ -268,7 +342,7 @@ func inspectTopDecl(
 		return
 	}
 	origin := obj.Origin()
-	if generated || token.IsExported(fd.Name.Name) || isEntryPoint(p, fd) {
+	if isRootProdFunc(p, fd, generated) {
 		roots[origin] = true
 	} else {
 		pos := p.Fset.Position(fd.Name.Pos())
@@ -279,7 +353,7 @@ func inspectTopDecl(
 			name:    origin.FullName(),
 		})
 	}
-	collectDeclEdges(p.TypesInfo, p.Types, fd, func(dep *types.Func) {
+	collectDeclEdges(p.TypesInfo, fd, func(dep *types.Func) {
 		if edges[origin] == nil {
 			edges[origin] = map[*types.Func]bool{}
 		}
@@ -291,6 +365,7 @@ func run(args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("check-test-only-prod-funcs", flag.ContinueOnError)
 	flags.SetOutput(out)
 	root := flags.String("root", ".", "repository root directory")
+	baselinePath := flags.String("baseline", defaultBaselinePath, "path to JSON ratchet baseline for legacy unreferenced exported internal symbols (empty to disable)")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -298,22 +373,32 @@ func run(args []string, out io.Writer) error {
 		return fmt.Errorf("expected no positional arguments")
 	}
 
+	explicitBaseline := false
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "baseline" {
+			explicitBaseline = true
+		}
+	})
+
 	absRoot, err := filepath.Abs(*root)
 	if err != nil {
 		return fmt.Errorf("resolve root %s: %w", *root, err)
+	}
+	baseline, err := loadBaseline(absRoot, *baselinePath, explicitBaseline)
+	if err != nil {
+		return err
 	}
 	pkgs, err := loadPackages(absRoot)
 	if err != nil {
 		return err
 	}
-	ifacesByPkg := collectUnexportedInterfaces(pkgs)
 
 	var violations []string
-	for _, p := range pkgs {
-		for _, dead := range analyzePackage(absRoot, p, ifacesByPkg[p.Types]) {
-			violations = append(violations, fmt.Sprintf("%s:%d: %s has zero production references", dead.relPath, dead.line, dead.name))
-		}
+	dead, stale, ratcheted := analyzePackages(absRoot, pkgs, baseline)
+	for _, d := range dead {
+		violations = append(violations, fmt.Sprintf("%s:%d: %s has zero production references", d.relPath, d.line, d.name))
 	}
+	violations = append(violations, stale...)
 	violations = append(violations, findOrphanedInternalPackages(absRoot, pkgs)...)
 	violations = append(violations, findUnreferencedDeprecatedInternalSymbols(absRoot, pkgs)...)
 	slices.Sort(violations)
@@ -326,7 +411,7 @@ func run(args []string, out io.Writer) error {
 		}
 		return fmt.Errorf("test-only production function check failed with %d violation(s)", len(violations))
 	}
-	_, err = fmt.Fprintf(out, "OK: %d packages verified with zero dead production functions, orphaned internal packages, or unreferenced deprecated internal symbols\n", len(pkgs))
+	_, err = fmt.Fprintf(out, "OK: %d packages verified with zero dead production functions, orphaned internal packages, or unreferenced deprecated internal symbols (%d ratcheted)\n", len(pkgs), ratcheted)
 	return err
 }
 
