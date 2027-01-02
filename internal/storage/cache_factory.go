@@ -160,7 +160,7 @@ func (f *CachePresignerFactory) PresignCacheObject(
 	if err := presigner.guard.Authorize(scope, tenant, resolved); err != nil {
 		return PresignedURL{}, fmt.Errorf("%w: %w", ErrInvalidPresignInput, err)
 	}
-	return presigner.PresignWithConditions(ctx, scope, tenant, attemptID, key, method, cond)
+	return presigner.presignResolvedWithConditions(ctx, scope, tenant, resolved, method, cond)
 }
 
 func (f *CachePresignerFactory) presignerFor(ctx context.Context, spec CacheStoreSpec) (*Presigner, error) {
