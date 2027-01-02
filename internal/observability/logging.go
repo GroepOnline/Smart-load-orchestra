@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clientctx"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redact"
 	"github.com/getsentry/sentry-go"
 )
@@ -325,6 +326,7 @@ func LogRequests(logger *slog.Logger) func(http.Handler) http.Handler {
 				if reqID := RequestIDFromContext(r.Context()); reqID != "" {
 					attrs = append(attrs, slog.String("request_id", reqID))
 				}
+				attrs = clientctx.FromRequest(r).AppendLogAttrs(attrs)
 				logger.LogAttrs(r.Context(), levelForStatus(recorder.status), "http request", attrs...)
 				if recovered != nil {
 					panic(recovered)
