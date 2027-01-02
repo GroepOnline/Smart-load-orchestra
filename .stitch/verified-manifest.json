@@ -5,122 +5,60 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "ef7492441cc0a84f58d8f5d2f231de6fdcedfea9",
-  "base_tree_sha": "696b2ee65ba06a076ac2675658be8fab8f8779bb",
-  "diff_digest_sha256": "293a7d9628aad933051c757b0fb476346462037ec3fc3c306643dad131306624",
+  "base_sha": "4cf862bf15a1e81e26fdfcd613e1a713a5a78af0",
+  "base_tree_sha": "8fe4ce6d4e1c14b572b7114c0fbe949f8d3ddf7d",
+  "diff_digest_sha256": "2cc6be234b0bb73777c49752dacfd97cd88ff90912dd952abbdc413a04a38266",
   "checks": [
-    "verify-gate"
+    "fuzz",
+    "go-build",
+    "go-fix",
+    "go-test-race",
+    "go-vet",
+    "gofmt",
+    "golangci-lint",
+    "govulncheck",
+    "revive"
   ],
   "changed_files": [
     {
-      "path": "internal/nodeapi/outputs_test.go",
-      "status": "M",
-      "sha256": "484fefd686131fc2474197175754da3dd1d17e10b14cca955b675d34e97dbc39"
-    },
-    {
-      "path": "internal/outputs/outputs_test.go",
-      "status": "M",
-      "sha256": "a55c844d7d061aeb2e49e1490a7173caecc81f6617b502ebab508579df2a97b2"
-    },
-    {
-      "path": "internal/webhook/auth_delivery.go",
-      "status": "M",
-      "sha256": "e5a9fc2fde48d193a4a7aa5de65c9cccb45c438d87cb2c160e20f184998b009d"
-    },
-    {
-      "path": "internal/webhook/connector_template.go",
-      "status": "M",
-      "sha256": "6520e619e39bee1e983b4eb84b3bf9bf0fc0a7303c0b9b3ecfa277e5dbaf20d9"
-    },
-    {
-      "path": "internal/webhook/dlq.go",
-      "status": "M",
-      "sha256": "d84f8c70298e69386d38fb1abba550a89e91342ee0ccb3f46688b6b2b61f8fe8"
-    },
-    {
-      "path": "internal/webhook/inbound/inbound_bench_test.go",
+      "path": "internal/sigstoreverify/cached_entity.go",
       "status": "A",
-      "sha256": "f48e45c823459309b05dd3d7b53f20c94b97fd5add26ef940c17927fed4e26b7"
+      "sha256": "59ffd7050b95f90851b130fd6e7f805701afd7ea13fcc1f1504bbcc92d77d877"
     },
     {
-      "path": "internal/webhook/inbound/inbound_fuzz_test.go",
+      "path": "internal/sigstoreverify/fulcio_ext.go",
       "status": "A",
-      "sha256": "9aff772b328594eec304a7db5b3b5e9d71c204239a9cdcf7e09d2e544199c24e"
+      "sha256": "6633e000b8de6ca63700c692b67f6b72030ce47b64ca58b12b8cd6d2592ff3f5"
     },
     {
-      "path": "internal/webhook/inbound/inbound_parity_test.go",
+      "path": "internal/sigstoreverify/sigstoreverify_bench_test.go",
       "status": "A",
-      "sha256": "212cab1326d042d1f7a43b3611df4ccfd07a1606a7f2c9bfe96cce4e0839fec5"
+      "sha256": "c7fa2ae9b5d800b0508fbef5c336097215253298e9d9c9c7b07d69e62002aa76"
     },
     {
-      "path": "internal/webhook/inbound/normalize.go",
-      "status": "M",
-      "sha256": "5292e5f7fb0aba7f6a9d37e559b5ee7bec8b1b805b3d31ce9a5f3ae72e4a9972"
-    },
-    {
-      "path": "internal/webhook/inbound/verify_scheme.go",
-      "status": "M",
-      "sha256": "77d06546534676b8a766c32e8af4def1734de43ade4f6e8fa99b7db3a728b668"
-    },
-    {
-      "path": "internal/webhook/ingest.go",
-      "status": "M",
-      "sha256": "fb01486901c231ffbd96c9eca3dce2d6e0ccb7ea4b68307eba774e55c567e3cb"
-    },
-    {
-      "path": "internal/webhook/ingest_parse.go",
-      "status": "M",
-      "sha256": "86a0b3c09d9d28bdbff4b0535ae39dc0b7107f71294ced5acbcc0417fd5d167a"
-    },
-    {
-      "path": "internal/webhook/ingest_provenance_test.go",
-      "status": "M",
-      "sha256": "54eb37fa0a65ce967a11c0d93d3613fbd6e6881f0baa0ef67a34ab0b6168e517"
-    },
-    {
-      "path": "internal/webhook/retry_backoff.go",
-      "status": "M",
-      "sha256": "bcea9b3afa2be683820b1f1771d08d25a0c74f84526205772648b7d00662c5ec"
-    },
-    {
-      "path": "internal/webhook/signer.go",
-      "status": "M",
-      "sha256": "31406eabfa4f2d76171399b9d0fa8779245a764595aa3c30ca5c42416d5c4d72"
-    },
-    {
-      "path": "internal/webhook/signer_test.go",
-      "status": "M",
-      "sha256": "8b9c7ae88f2df434ae93ee536df97966d7b820a5d73390237d8776baa45254ea"
-    },
-    {
-      "path": "internal/webhook/snapshot_auth.go",
-      "status": "M",
-      "sha256": "a59844ef697b7601b3345a32dadc6fbf7c28423fd3d5fbeda9ece2cab4fe4a8e"
-    },
-    {
-      "path": "internal/webhook/snapshot_emitter.go",
-      "status": "M",
-      "sha256": "2ebc07e23729fb6d2f3da18af9a6a456c450dd3f16f8f815c895e648a280eb95"
-    },
-    {
-      "path": "internal/webhook/ssrf.go",
-      "status": "M",
-      "sha256": "65425fe90b53a705573037ae80a41e305ed3de2979e7d83703065e899610eaab"
-    },
-    {
-      "path": "internal/webhook/webhook_bench_test.go",
+      "path": "internal/sigstoreverify/sigstoreverify_fixture_test.go",
       "status": "A",
-      "sha256": "fccc8ce451d14a22f829171f41c0cacac733b76ca605e106c791182e902dd19b"
+      "sha256": "cd472383d1e4432c1f1fb571fb3aedc9e8ecd2958c1063ae016dcfcb8b6520b1"
     },
     {
-      "path": "internal/webhook/webhook_fuzz_test.go",
+      "path": "internal/sigstoreverify/sigstoreverify_fuzz_test.go",
       "status": "A",
-      "sha256": "361830c082f296a020cdfae397077114b20c71a7712d5bee1ebfa0df4435bd0d"
+      "sha256": "ea33c3b93a85e38623c76b65a80e92c4f326041f099fdcf658e54029ce8776c4"
     },
     {
-      "path": "internal/webhook/webhook_parity_test.go",
+      "path": "internal/sigstoreverify/sigstoreverify_parity_test.go",
       "status": "A",
-      "sha256": "acf0b69e3cca410e90dbee22406c81c3c448aad513d637a014aec6d39e8ccd38"
+      "sha256": "27c0a53641a65ae4536ef1ad5ce5a614889d9985a363b91fefc5f64bc4c72448"
+    },
+    {
+      "path": "internal/sigstoreverify/trusted_root.go",
+      "status": "M",
+      "sha256": "827ff6436710f9c5cd3c8aff27a9befb5091976c4409a36a554d5f99876df5f5"
+    },
+    {
+      "path": "internal/sigstoreverify/verify.go",
+      "status": "M",
+      "sha256": "cbd5d500c3b5955ee857e6cc2ca8c20111be55cd9df0e04ccc0056d24080d006"
     }
   ],
   "proof_artifacts": [
