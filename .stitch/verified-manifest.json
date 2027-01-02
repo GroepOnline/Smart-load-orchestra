@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "b821e604ee64e88ffe5199a3263b66a99773eeac",
   "base_tree_sha": "9e99af33131feeb733c98ab5883cceb99342741b",
-  "diff_digest_sha256": "0cfc1b47d8593272dadb59ec90a885ec5561c9fe964e25bad80a98d0462c7cf1",
+  "diff_digest_sha256": "0133c788e142cff59674473a84ce22c031e0cc32a9db0db5cc5eefb861b6c612",
   "checks": [
     "verify-gate"
   ],
@@ -85,7 +85,7 @@
     {
       "path": "internal/control/ilbpolicy/status_sync_test.go",
       "status": "A",
-      "sha256": "702a03fa230d2ae0887c92d86fcb8bf836c142a183bfb4b140e678075673c4fa"
+      "sha256": "38ee153c5119f38a395756e18544fcda6ecdcc83dbef90236c9474b59d780354"
     },
     {
       "path": "internal/control/ilbpolicy/sync.go",

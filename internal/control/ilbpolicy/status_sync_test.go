@@ -38,8 +38,8 @@ func TestSanitizeAutoresearchError(t *testing.T) {
 	if got := SanitizeAutoresearchError(nil); got != "" {
 		t.Fatalf("SanitizeAutoresearchError(nil) = %q, want empty", got)
 	}
-	raw := errors.New("upstream 401\nAuthorization: Bearer secret-tok\tDPoP eyJ.abc.def\x00\x7f trailing")
-	got := SanitizeAutoresearchError(raw)
+	errRaw := errors.New("upstream 401\nAuthorization: Bearer secret-tok\tDPoP eyJ.abc.def\x00\x7f trailing")
+	got := SanitizeAutoresearchError(errRaw)
 	if strings.Contains(got, "secret-tok") || strings.Contains(got, "eyJ.abc.def") {
 		t.Fatalf("SanitizeAutoresearchError leaked credentials: %q", got)
 	}
@@ -50,8 +50,8 @@ func TestSanitizeAutoresearchError(t *testing.T) {
 		t.Fatalf("expected [REDACTED] marker in %q", got)
 	}
 
-	longErr := errors.New(strings.Repeat("x", maxAutoresearchErrorLen+100))
-	if trunc := SanitizeAutoresearchError(longErr); len(trunc) != maxAutoresearchErrorLen {
+	errLong := errors.New(strings.Repeat("x", maxAutoresearchErrorLen+100))
+	if trunc := SanitizeAutoresearchError(errLong); len(trunc) != maxAutoresearchErrorLen {
 		t.Fatalf("len(truncated) = %d, want %d", len(trunc), maxAutoresearchErrorLen)
 	}
 }
