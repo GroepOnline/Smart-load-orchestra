@@ -9,8 +9,10 @@ VERIFY_RACE ?= 1
 endif
 ifeq ($(VERIFY_RACE),1)
 GO_RACE_FLAG ?= -race
+COVERAGE_CGO_ENABLED ?= 1
 else
 GO_RACE_FLAG ?=
+COVERAGE_CGO_ENABLED ?= 0
 endif
 COVERAGE_JOBS ?= 4
 SCOPED_COVERAGE_TEST_PKGS := ./cmd/chef-bridge ./internal/auth ./internal/bridge/... ./internal/control ./internal/domain ./internal/httpapi/control ./internal/nodeapi ./internal/redisstore ./internal/redistest ./internal/serverapp ./internal/telemetryapi ./internal/workerlease ./internal/wsticket ./pkg/sdk
@@ -20,9 +22,9 @@ SCOPED_COVERAGE_EMPTY :=
 SCOPED_COVERAGE_SPACE := $(SCOPED_COVERAGE_EMPTY) $(SCOPED_COVERAGE_EMPTY)
 SCOPED_COVERAGE_COVERPKG := $(subst $(SCOPED_COVERAGE_SPACE),$(SCOPED_COVERAGE_COMMA),$(strip $(SCOPED_COVERAGE_TEST_PKGS) $(SCOPED_COVERAGE_EXTRA_COVER_PKGS)))
 GOLANGCI_VERSION := 2.15.0
-GOLANGCI_BIN := .bin/golangci-lint-$(GOLANGCI_VERSION)
-GOLANGCI_CACHE := $(CURDIR)/.bin/golangci-lint-cache
-GOLANGCI_TMP := $(CURDIR)/.bin/golangci-tmp
+GOLANGCI_BIN ?= .bin/golangci-lint-$(GOLANGCI_VERSION)
+GOLANGCI_CACHE ?= $(CURDIR)/.bin/golangci-lint-cache
+GOLANGCI_TMP ?= $(CURDIR)/.bin/golangci-tmp
 GOLANGCI_ARCH = $(shell go env GOARCH)
 GOLANGCI_SHA_amd64 := 9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea
 GOLANGCI_SHA_arm64 := b4d8f17068b35ee6060cc2f69a16fb48740d706fbba81661c318649c114a6998
@@ -70,7 +72,7 @@ $(GOLANGCI_BIN):
 	@test -n "$(GOLANGCI_SHA_$(GOLANGCI_ARCH))" || { echo 'golangci-lint requires Linux amd64 or arm64' >&2; exit 1; }
 	@mkdir -p "$(@D)"
 	@set -eu -o pipefail; \
-	  tmp="$$(mktemp -d)"; trap 'rm -rf "$$tmp"' EXIT; \
+	  tmp="$$(mktemp -d)"; staged=""; trap 'rm -rf "$$tmp" "$$staged"' EXIT; \
 	  asset='golangci-lint-$(GOLANGCI_VERSION)-linux-$(GOLANGCI_ARCH)'; \
 	  if curl --help all 2>/dev/null | grep -q -- '--retry-all-errors'; then \
 	    curl -fsSL --retry 5 --retry-delay 2 --connect-timeout 15 --max-time 120 --retry-all-errors "https://github.com/golangci/golangci-lint/releases/download/v$(GOLANGCI_VERSION)/$$asset.tar.gz" -o "$$tmp/lint.tar.gz"; \
@@ -79,7 +81,10 @@ $(GOLANGCI_BIN):
 	  fi; \
 	  printf '%s  %s\n' "$(GOLANGCI_SHA_$(GOLANGCI_ARCH))" "$$tmp/lint.tar.gz" | sha256sum -c -; \
 	  tar -xzf "$$tmp/lint.tar.gz" -C "$$tmp" -- "$$asset/golangci-lint"; \
-	  mv "$$tmp/$$asset/golangci-lint" "$@"
+	  staged="$$(mktemp "$@.tmp.XXXXXX")"; \
+	  install -m 0755 "$$tmp/$$asset/golangci-lint" "$$staged"; \
+	  mv -f "$$staged" "$@"; \
+	  staged=""
 
 verify-lint: $(GOLANGCI_BIN)
 	@mkdir -p $(GOLANGCI_TMP)
@@ -93,8 +98,8 @@ verify-lint: $(GOLANGCI_BIN)
 	go run ./tools/check-runtime-flake-guards
 	CGO_ENABLED=1 TMPDIR=$(GOLANGCI_TMP) GOLANGCI_LINT_CACHE=$(GOLANGCI_CACHE) $(GOLANGCI_BIN) run ./...
 	CGO_ENABLED=1 TMPDIR=$(GOLANGCI_TMP) GOLANGCI_LINT_CACHE=$(GOLANGCI_CACHE) $(GOLANGCI_BIN) run --build-tags integration ./tests/integration/...
-	(cd third_party/auth-go && CGO_ENABLED=1 TMPDIR=$(GOLANGCI_TMP) GOLANGCI_LINT_CACHE=$(GOLANGCI_CACHE) $(CURDIR)/$(GOLANGCI_BIN) run --config $(CURDIR)/.golangci.yml ./...)
-	(cd third_party/status-go && CGO_ENABLED=1 TMPDIR=$(GOLANGCI_TMP) GOLANGCI_LINT_CACHE=$(GOLANGCI_CACHE) $(CURDIR)/$(GOLANGCI_BIN) run --config $(CURDIR)/.golangci.yml ./...)
+	(cd third_party/auth-go && CGO_ENABLED=1 TMPDIR=$(GOLANGCI_TMP) GOLANGCI_LINT_CACHE=$(GOLANGCI_CACHE) $(abspath $(GOLANGCI_BIN)) run --config $(CURDIR)/.golangci.yml ./...)
+	(cd third_party/status-go && CGO_ENABLED=1 TMPDIR=$(GOLANGCI_TMP) GOLANGCI_LINT_CACHE=$(GOLANGCI_CACHE) $(abspath $(GOLANGCI_BIN)) run --config $(CURDIR)/.golangci.yml ./...)
 	go fix -diff ./...
 	go fix -tags integration -diff ./tests/integration/...
 	(cd third_party/auth-go && go fix -diff ./...)
@@ -111,10 +116,10 @@ coverage-profile:
 	  tmp="$$(mktemp -d)"; trap 'rm -rf "$$tmp"' EXIT; \
 	  mapfile -t scoped_pkgs < <(go list $(SCOPED_COVERAGE_TEST_PKGS)); \
 	  mapfile -t local_pkgs < <(comm -23 <(go list ./... | sort) <(printf '%s\n' "$${scoped_pkgs[@]}" $(SCOPED_COVERAGE_EXTRA_COVER_PKGS) | xargs go list | sort)); \
-	  CGO_ENABLED=1 go test $(GO_RACE_FLAG) -p $(COVERAGE_JOBS) -count=1 -covermode=atomic -coverprofile="$$tmp/local.out" "$${local_pkgs[@]}"; \
-	  CGO_ENABLED=1 go test $(GO_RACE_FLAG) -p $(COVERAGE_JOBS) -count=1 -covermode=atomic -coverpkg="$(SCOPED_COVERAGE_COVERPKG)" -coverprofile="$$tmp/scoped.out" "$${scoped_pkgs[@]}"; \
-	  (cd third_party/auth-go && CGO_ENABLED=1 go test $(GO_RACE_FLAG) -p $(COVERAGE_JOBS) -count=1 -covermode=atomic -coverprofile="$$tmp/auth-go.out" ./...); \
-	  (cd third_party/status-go && CGO_ENABLED=1 go test $(GO_RACE_FLAG) -p $(COVERAGE_JOBS) -count=1 -covermode=atomic -coverprofile="$$tmp/status-go.out" ./...); \
+	  CGO_ENABLED=$(COVERAGE_CGO_ENABLED) go test $(GO_RACE_FLAG) -p $(COVERAGE_JOBS) -count=1 -covermode=atomic -coverprofile="$$tmp/local.out" "$${local_pkgs[@]}"; \
+	  CGO_ENABLED=$(COVERAGE_CGO_ENABLED) go test $(GO_RACE_FLAG) -p $(COVERAGE_JOBS) -count=1 -covermode=atomic -coverpkg="$(SCOPED_COVERAGE_COVERPKG)" -coverprofile="$$tmp/scoped.out" "$${scoped_pkgs[@]}"; \
+	  (cd third_party/auth-go && CGO_ENABLED=$(COVERAGE_CGO_ENABLED) go test $(GO_RACE_FLAG) -p $(COVERAGE_JOBS) -count=1 -covermode=atomic -coverprofile="$$tmp/auth-go.out" ./...); \
+	  (cd third_party/status-go && CGO_ENABLED=$(COVERAGE_CGO_ENABLED) go test $(GO_RACE_FLAG) -p $(COVERAGE_JOBS) -count=1 -covermode=atomic -coverprofile="$$tmp/status-go.out" ./...); \
 	  go run ./tools/check-coverage --merge=coverage.out "$$tmp/local.out" "$$tmp/scoped.out" "$$tmp/auth-go.out" "$$tmp/status-go.out"
 
 test-race:

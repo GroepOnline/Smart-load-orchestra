@@ -114,7 +114,9 @@ jobs:
         if: runner.environment == 'self-hosted'
         run: |
           cache_root="${SLO_CI_CACHE_ROOT:-${XDG_CACHE_HOME:-${HOME}/.cache}/slo-ci}/${EXPECTED_ARCH}"
-          mkdir -p "$cache_root/go-build" "$cache_root/go-mod" "$cache_root/.active-jobs" "$RUNNER_TEMP"
+          golangci_ver="$(awk -F':=' '/^GOLANGCI_VERSION[[:space:]]*:=/ {gsub(/[[:space:]]/, "", $2); print $2; exit}' GNUmakefile)"
+          test -n "$golangci_ver"
+          mkdir -p "$cache_root/go-build" "$cache_root/go-mod" "$cache_root/golangci-lint/cache" "$cache_root/.active-jobs" "$RUNNER_TEMP"
           job_lease="$cache_root/.active-jobs/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GITHUB_JOB}.lease"
           date +%s > "$job_lease"
           {
@@ -122,6 +124,9 @@ jobs:
             echo "SLO_CACHE_LEASE_FILE=$job_lease"
             echo "GOCACHE=$cache_root/go-build"
             echo "GOMODCACHE=$cache_root/go-mod"
+            echo "GOLANGCI_BIN=$cache_root/golangci-lint/golangci-lint-${golangci_ver}"
+            echo "GOLANGCI_CACHE=$cache_root/golangci-lint/cache"
+            echo "GOLANGCI_TMP=$RUNNER_TEMP/golangci-tmp"
             echo "GOTMPDIR=$RUNNER_TEMP"
             echo "TMPDIR=$RUNNER_TEMP"
           } >> "$GITHUB_ENV"
@@ -142,15 +147,19 @@ jobs:
             if [ "$avail_mib" -lt "$VERIFY_RUNNER_CACHE_BUDGET_MIB" ]; then
               if [ -n "$other_leases" ]; then
                 echo "available disk ${avail_mib} MiB on ${cache_fs} is below budget, but sibling jobs hold active cache leases; pruning stale (>60m) cache files only"
-                for stale_dir in "$cache_fs/go-build" "$cache_fs/uv-cache"; do
+                for stale_dir in "$cache_fs/go-build" "$cache_fs/golangci-lint/cache" "$cache_fs/uv-cache"; do
                   if [ -d "$stale_dir" ]; then
                     find "$stale_dir" -type f -mmin +60 -delete 2>/dev/null || true
                   fi
                 done
                 avail_mib="$(df -Pm "$cache_fs" | awk 'NR == 2 { print $4 }')"
               else
-                echo "available disk ${avail_mib} MiB on ${cache_fs} is below the ${VERIFY_RUNNER_CACHE_BUDGET_MIB} MiB verification budget; cleaning shared Go build cache"
+                echo "available disk ${avail_mib} MiB on ${cache_fs} is below the ${VERIFY_RUNNER_CACHE_BUDGET_MIB} MiB verification budget; cleaning shared Go build and golangci-lint caches"
                 go clean -cache
+                if [ -d "$cache_fs/golangci-lint/cache" ]; then
+                  rm -rf "$cache_fs/golangci-lint/cache"
+                  mkdir -p "$cache_fs/golangci-lint/cache"
+                fi
                 avail_mib="$(df -Pm "$cache_fs" | awk 'NR == 2 { print $4 }')"
               fi
             fi
@@ -211,8 +220,7 @@ jobs:
           else
             prune_caches
           fi
-      - &install-linters
-        uses: ./.github/actions/install-tooling-linters
+      - uses: ./.github/actions/install-tooling-linters
       - &compiler
         name: Confirm native toolchain
         run: |
@@ -227,12 +235,20 @@ jobs:
           TMPDIR: ${{ runner.temp }}
         run: make build
       # The testcontainers phase runs once, in verify-cluster.
-      - &non-cluster
-        name: Run non-cluster verification phases
+      - name: Run non-cluster verification phases
         env:
           GOTMPDIR: ${{ runner.temp }}
           TMPDIR: ${{ runner.temp }}
-        run: VERIFY_PROFILE="$VERIFY_PROFILE" make verify-openapi verify-lint verify-unit-pbt-cov verify-security
+        run: |
+          set -euo pipefail
+          for phase in verify-openapi verify-lint verify-unit-pbt-cov verify-security; do
+            start_ts="$(date +%s)"
+            echo "::group::${phase}"
+            VERIFY_PROFILE="$VERIFY_PROFILE" make "$phase"
+            end_ts="$(date +%s)"
+            echo "::endgroup::"
+            echo "TIMING: ${phase} completed in $((end_ts - start_ts))s"
+          done
       - &ilb-autoresearch
         name: Run deterministic ILB autoresearch gate
         env:
@@ -330,10 +346,26 @@ jobs:
       - *resolve-profile
       - *scope-cache
       - *disk-budget
-      - *install-linters
       - *compiler
       - *build
-      - *non-cluster
+      # Architecture-independent static analysis (verify-openapi, verify-lint,
+      # verify-security) is enforced on native-amd64 in this workflow; keep
+      # native-arm64 focused on native ARM64 build, unit/PBT/coverage, and ILB
+      # determinism so 4-core ARM64 lanes stay well within budget.
+      - name: Run non-cluster verification phases
+        env:
+          GOTMPDIR: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          for phase in verify-unit-pbt-cov; do
+            start_ts="$(date +%s)"
+            echo "::group::${phase}"
+            VERIFY_PROFILE="$VERIFY_PROFILE" make "$phase"
+            end_ts="$(date +%s)"
+            echo "::endgroup::"
+            echo "TIMING: ${phase} completed in $((end_ts - start_ts))s"
+          done
       - *ilb-autoresearch
       - *r2-save-cache
       - *release-cache-lease
