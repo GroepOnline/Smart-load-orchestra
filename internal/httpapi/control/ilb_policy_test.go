@@ -19,14 +19,16 @@ import (
 )
 
 type stubILBPolicyService struct {
-	lastOpts      controlsvc.MutateOptions
-	lastStageReq  controlsvc.StageShadowILBPolicyRequest
-	lastCanaryReq controlsvc.ConfigureILBCanaryRequest
-	lastGuardReq  controlsvc.UpdateILBSLOGuardrailsRequest
-	lastPromote   controlsvc.PromoteShadowILBPolicyRequest
-	status        controlsvc.ILBPolicyStatus
-	rev           int64
-	err           error
+	lastOpts         controlsvc.MutateOptions
+	lastStageReq     controlsvc.StageShadowILBPolicyRequest
+	lastCanaryReq    controlsvc.ConfigureILBCanaryRequest
+	lastGuardReq     controlsvc.UpdateILBSLOGuardrailsRequest
+	lastPromote      controlsvc.PromoteShadowILBPolicyRequest
+	lastAutoresearch controlsvc.RunILBAutoresearchRequest
+	autoresearchResp controlsvc.RunILBAutoresearchResponse
+	status           controlsvc.ILBPolicyStatus
+	rev              int64
+	err              error
 }
 
 func (s *stubILBPolicyService) GetILBPolicyStatus(context.Context) (controlsvc.ILBPolicyStatus, int64, error) {
@@ -60,6 +62,12 @@ func (s *stubILBPolicyService) PromoteShadowILBPolicy(_ context.Context, opts co
 func (s *stubILBPolicyService) RollbackILBPolicy(_ context.Context, opts controlsvc.MutateOptions) (controlsvc.ILBPolicyStatus, int64, error) {
 	s.lastOpts = opts
 	return s.status, s.rev, s.err
+}
+
+func (s *stubILBPolicyService) TriggerILBAutoresearch(_ context.Context, opts controlsvc.MutateOptions, req controlsvc.RunILBAutoresearchRequest) (controlsvc.RunILBAutoresearchResponse, int64, error) {
+	s.lastOpts = opts
+	s.lastAutoresearch = req
+	return s.autoresearchResp, s.rev, s.err
 }
 
 func newTestStrictILBHandler(stub *stubILBPolicyService) http.Handler {
@@ -257,6 +265,7 @@ func TestILBPolicyMutationsRejectTrailingJSON(t *testing.T) {
 		{name: "guardrails", method: http.MethodPut, path: "/v1/control/policy/ilb/guardrails", body: `{"slo_guardrails":{"enabled":true}}{"extra":1}`},
 		{name: "promote", method: http.MethodPost, path: "/v1/control/policy/ilb/promote", body: `{"min_observations":10}{"extra":1}`},
 		{name: "rollback", method: http.MethodPost, path: "/v1/control/policy/ilb/rollback", body: `{}{"extra":1}`},
+		{name: "autoresearch", method: http.MethodPost, path: "/v1/control/policy/ilb/autoresearch", body: `{"dry_run":true}{"extra":1}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := httptest.NewRecorder()
@@ -268,5 +277,66 @@ func TestILBPolicyMutationsRejectTrailingJSON(t *testing.T) {
 				t.Fatalf("%s: expected 400 for trailing JSON, got %d body=%s", tc.name, rec.Code, rec.Body.String())
 			}
 		})
+	}
+}
+
+func TestRunILBAutoresearchEndpointAndScopes(t *testing.T) {
+	completedAt := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	stub := &stubILBPolicyService{
+		rev: 9,
+		autoresearchResp: controlsvc.RunILBAutoresearchResponse{
+			DryRun:          true,
+			TriggerSource:   "manual",
+			Outcome:         "dry_run",
+			ExportedRecords: 14,
+			IterationsRun:   8,
+			KeptCount:       2,
+			BaselineScore:   3.2,
+			BestScore:       2.4,
+			ScoreDelta:      -0.8,
+			Staged:          false,
+			CandidateDigest: "deadbeef1234",
+			CompletedAt:     completedAt,
+			PolicyRevision:  9,
+		},
+	}
+	scoped := authz.RequireScopeAuthorization(authz.ScopePolicy{
+		Read:  []string{"control:read"},
+		Write: []string{"control:write"},
+	}, newTestStrictILBHandler(stub))
+
+	// Read-only scope must be forbidden (403).
+	roRec := httptest.NewRecorder()
+	roReq := httptest.NewRequest(http.MethodPost, "/v1/control/policy/ilb/autoresearch?dry_run=true", nil)
+	roReq = roReq.WithContext(auth.WithPrincipal(roReq.Context(), &auth.Principal{Subject: "reader", Scopes: []string{"control:read"}}))
+	scoped.ServeHTTP(roRec, roReq)
+	if roRec.Code != http.StatusForbidden {
+		t.Fatalf("read-only POST autoresearch status = %d, want 403", roRec.Code)
+	}
+
+	// Write scope with body dry_run=true succeeds without If-Match.
+	dryRec := httptest.NewRecorder()
+	dryReq := httptest.NewRequest(http.MethodPost, "/v1/control/policy/ilb/autoresearch", bytes.NewBufferString(`{"dry_run":true}`))
+	dryReq.Header.Set("Content-Type", "application/json")
+	dryReq = dryReq.WithContext(auth.WithPrincipal(dryReq.Context(), &auth.Principal{Subject: "writer", Scopes: []string{"control:write"}}))
+	scoped.ServeHTTP(dryRec, dryReq)
+	if dryRec.Code != http.StatusOK {
+		t.Fatalf("dry-run POST autoresearch status = %d body=%s", dryRec.Code, dryRec.Body.String())
+	}
+	if !stub.lastAutoresearch.DryRun || dryRec.Header().Get("ETag") != `"rev-9"` {
+		t.Fatalf("unexpected dry-run result: req=%+v etag=%q", stub.lastAutoresearch, dryRec.Header().Get("ETag"))
+	}
+
+	// Write scope live request forwards If-Match header.
+	liveRec := httptest.NewRecorder()
+	liveReq := httptest.NewRequest(http.MethodPost, "/v1/control/policy/ilb/autoresearch", nil)
+	liveReq.Header.Set("If-Match", `"rev-9"`)
+	liveReq = liveReq.WithContext(auth.WithPrincipal(liveReq.Context(), &auth.Principal{Subject: "writer", Scopes: []string{"control:write"}}))
+	scoped.ServeHTTP(liveRec, liveReq)
+	if liveRec.Code != http.StatusOK {
+		t.Fatalf("live POST autoresearch status = %d body=%s", liveRec.Code, liveRec.Body.String())
+	}
+	if stub.lastOpts.Precondition.IfMatch == nil || *stub.lastOpts.Precondition.IfMatch != `"rev-9"` {
+		t.Fatalf("expected If-Match forwarded, got %+v", stub.lastOpts.Precondition)
 	}
 }
