@@ -268,7 +268,7 @@ func (b *RemoteCacheBridge) serveConn(conn net.Conn) {
 		return
 	}
 	for {
-		if err := conn.SetReadDeadline(time.Now().Add(b.frameReadTimeout())); err != nil {
+		if err := conn.SetReadDeadline(clock.Now().Add(b.frameReadTimeout())); err != nil {
 			return
 		}
 		var req cacheProgRequest
@@ -315,7 +315,7 @@ func (b *RemoteCacheBridge) readPutBody(conn net.Conn, fr *boundedFrameReader, r
 	if req.BodySize == 0 {
 		return nil, cacheProgResponse{}, true
 	}
-	if err := conn.SetReadDeadline(time.Now().Add(b.frameReadTimeout())); err != nil {
+	if err := conn.SetReadDeadline(clock.Now().Add(b.frameReadTimeout())); err != nil {
 		return nil, cacheProgResponse{ID: req.ID, Err: "read deadline error"}, false
 	}
 	var body []byte
