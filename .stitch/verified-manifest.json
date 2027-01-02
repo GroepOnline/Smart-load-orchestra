@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "82c8513a4600ef2846ee7f2c92f32c37dd5b856a",
   "base_tree_sha": "48e3ea91801911deaaa702feb3d0d80c1ecb81e4",
-  "diff_digest_sha256": "d4572f9b1b69e7cbda35e751204940a07a107994bca0ae942fe79380fb5cdeb6",
+  "diff_digest_sha256": "e3575db071f76ff49ab964c08168cec6684b208cfc44ed977be69470b2261682",
   "checks": [
     "verify-gate"
   ],
@@ -15,12 +15,12 @@
     {
       "path": "internal/evidencepublish/batch.go",
       "status": "M",
-      "sha256": "2e3b5d164c5b5dbdf0727a74b614857313997f07bd4777d080e2b4c5ee30f0d9"
+      "sha256": "e885ff27e456c5cf0dd159515b1f8fb18e10b07c438a579376ed0d1d968a6f22"
     },
     {
       "path": "internal/evidencepublish/events.go",
       "status": "M",
-      "sha256": "8e7a01f00923cac59391329a5ec60a314805ec4bf1f90aef4a93da8af807ca2b"
+      "sha256": "c9ef80587910e7f17e0dbfd5056a5e7e84575dd066c2bef4388dbba92bc9484b"
     },
     {
       "path": "internal/evidencepublish/evidencepublish_bench_test.go",
@@ -40,12 +40,12 @@
     {
       "path": "internal/evidencepublish/httpapi.go",
       "status": "M",
-      "sha256": "238ce16d66cb6b706bc36043e736a4aee6d65e2857637a73f7130d829c0437aa"
+      "sha256": "8cb53049cc15a09e5b9d8cf6a61febb6d66b8ffb708513e107f1f9f931558675"
     },
     {
       "path": "internal/evidencepublish/lease.go",
       "status": "M",
-      "sha256": "26108845d86e1bcbfaaa47b6ce98ab3b63772b5baffe2c0c2be9e2d2117b698b"
+      "sha256": "024dba584b51f4b528da2595727d88eec11bc9b29f9f2410bb0f1c7e6db0b8a3"
     },
     {
       "path": "internal/evidencepublish/publisher.go",

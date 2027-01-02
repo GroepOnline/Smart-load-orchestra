@@ -88,6 +88,10 @@ func validHTTPBaseURL(trimmed string) bool {
 	return true
 }
 
+func isSimpleHostByte(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-'
+}
+
 func isSimpleHostPort(authority string) bool {
 	if authority == "" {
 		return false
@@ -108,14 +112,11 @@ func isSimpleHostPort(authority string) bool {
 			}
 			continue
 		}
-		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-') {
+		if !isSimpleHostByte(c) {
 			return false
 		}
 	}
-	if colon == 0 {
-		return false
-	}
-	return true
+	return colon != 0
 }
 
 func validAPIBase(raw string) bool {

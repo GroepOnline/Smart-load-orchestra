@@ -61,6 +61,10 @@ func decodeEvidenceCursor(raw string) (evidenceCursorState, error) {
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
 		return evidenceCursorState{}, errors.New("evidence cursor has trailing data")
 	}
+	return validateDecodedEvidenceCursor(state)
+}
+
+func validateDecodedEvidenceCursor(state evidenceCursorState) (evidenceCursorState, error) {
 	switch state.Version {
 	case 2:
 		if len(state.EventIDs) > 0 {
@@ -281,9 +285,10 @@ func isRepositoryPart(s string) bool {
 	}
 	for i := range len(s) {
 		c := s[i]
-		if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-') {
-			return false
+		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-' {
+			continue
 		}
+		return false
 	}
 	return true
 }
@@ -294,9 +299,10 @@ func isLowerHexSHA1(s string) bool {
 	}
 	for i := range 40 {
 		c := s[i]
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
-			return false
+		if (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') {
+			continue
 		}
+		return false
 	}
 	return true
 }

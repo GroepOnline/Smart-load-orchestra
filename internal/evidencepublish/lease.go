@@ -149,12 +149,15 @@ func (g *SingletonLeaseGuard) renewDeadline() time.Time {
 }
 
 func (g *SingletonLeaseGuard) renewAttempt(parentCtx context.Context) error {
-	target := time.Now().Add(g.cfg.TTL)
-	if leaseDeadline := g.renewDeadline(); !leaseDeadline.IsZero() && leaseDeadline.Before(target) {
-		target = leaseDeadline
-	}
-	renewCtx, cancel := context.WithDeadline(parentCtx, target)
+	renewCtx, cancel := context.WithTimeout(parentCtx, g.cfg.TTL)
 	defer cancel()
+	if leaseDeadline := g.renewDeadline(); !leaseDeadline.IsZero() {
+		if existing, ok := renewCtx.Deadline(); !ok || leaseDeadline.Before(existing) {
+			var cancelDeadline context.CancelFunc
+			renewCtx, cancelDeadline = context.WithDeadline(renewCtx, leaseDeadline)
+			defer cancelDeadline()
+		}
+	}
 	return g.renew(renewCtx)
 }
 

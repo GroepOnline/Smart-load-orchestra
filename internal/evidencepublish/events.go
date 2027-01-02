@@ -165,6 +165,31 @@ func advanceCheckedEventCursor(page EventPage, cursor string, seenCursors map[st
 	return nextCursor, true, nil
 }
 
+func advanceHistoryCursor(page EventPage, cursor string, seenCursors *map[string]struct{}) (string, bool, error) {
+	if *seenCursors == nil && page.NextCursor != nil && *page.NextCursor != "" {
+		*seenCursors = make(map[string]struct{}, 4)
+	}
+	return advanceCheckedEventCursor(page, cursor, *seenCursors)
+}
+
+func appendUniqueHistoryPage(events, items []domain.Event, maxEvents int, seenIDs *map[string]struct{}) ([]domain.Event, error) {
+	if len(events)+len(items) > maxEvents {
+		return nil, fmt.Errorf("telemetry history exceeds bounded scan of %d events", maxEvents)
+	}
+	if *seenIDs == nil {
+		*seenIDs = make(map[string]struct{}, len(items))
+	}
+	seen := *seenIDs
+	for i := range items {
+		id := items[i].ID
+		if _, dup := seen[id]; dup {
+			return nil, fmt.Errorf("telemetry event %s is duplicated", id)
+		}
+		seen[id] = struct{}{}
+	}
+	return append(events, items...), nil
+}
+
 // ListCompleteEventHistoryFiltered scans a bounded complete telemetry history
 // narrowed by eventType and pageLimit when source implements FilteredEventSource,
 // falling back to source.ListEvents otherwise.
@@ -180,19 +205,13 @@ func ListCompleteEventHistoryFiltered(ctx context.Context, source EventSource, e
 	effectiveLimit := pageLimit
 	emptyPages := 0
 	for {
-		var (
-			page EventPage
-			err  error
-		)
-		page, effectiveLimit, err = fetchEventHistoryPage(ctx, source, filtered, canFilter, cursor, eventType, effectiveLimit)
+		page, nextLimit, err := fetchEventHistoryPage(ctx, source, filtered, canFilter, cursor, eventType, effectiveLimit)
 		if err != nil {
 			return nil, err
 		}
+		effectiveLimit = nextLimit
 		if len(page.Items) == 0 {
-			if seenCursors == nil && page.NextCursor != nil && *page.NextCursor != "" {
-				seenCursors = make(map[string]struct{}, 4)
-			}
-			nextCursor, ok, err := advanceCheckedEventCursor(page, cursor, seenCursors)
+			nextCursor, ok, err := advanceHistoryCursor(page, cursor, &seenCursors)
 			if err != nil {
 				return nil, err
 			}
@@ -206,24 +225,11 @@ func ListCompleteEventHistoryFiltered(ctx context.Context, source EventSource, e
 			cursor = nextCursor
 			continue
 		}
-		if len(events)+len(page.Items) > maxEvents {
-			return nil, fmt.Errorf("telemetry history exceeds bounded scan of %d events", maxEvents)
+		events, err = appendUniqueHistoryPage(events, page.Items, maxEvents, &seenIDs)
+		if err != nil {
+			return nil, err
 		}
-		if seenIDs == nil {
-			seenIDs = make(map[string]struct{}, len(page.Items))
-		}
-		for i := range page.Items {
-			id := page.Items[i].ID
-			if _, dup := seenIDs[id]; dup {
-				return nil, fmt.Errorf("telemetry event %s is duplicated", id)
-			}
-			seenIDs[id] = struct{}{}
-		}
-		events = append(events, page.Items...)
-		if seenCursors == nil && page.NextCursor != nil && *page.NextCursor != "" {
-			seenCursors = make(map[string]struct{}, 4)
-		}
-		nextCursor, ok, err := advanceCheckedEventCursor(page, cursor, seenCursors)
+		nextCursor, ok, err := advanceHistoryCursor(page, cursor, &seenCursors)
 		if err != nil {
 			return nil, err
 		}
@@ -287,6 +293,27 @@ func fetchSequenceEventPage(
 	}
 }
 
+func validateSequenceNextCursor(page EventPage, currentSeq, pageSeq int64) (bool, error) {
+	if page.NextCursor == nil || *page.NextCursor == "" {
+		return false, nil
+	}
+	nextSeq := pageSeq
+	if *page.NextCursor != *page.SequenceCursor {
+		parsed, err := parseSequenceCursor(*page.NextCursor)
+		if err != nil {
+			return false, fmt.Errorf("telemetry sequence page has invalid next_cursor: %w", err)
+		}
+		nextSeq = parsed
+	}
+	if nextSeq <= currentSeq {
+		return false, errors.New("telemetry sequence cursor did not advance")
+	}
+	if nextSeq != pageSeq {
+		return false, fmt.Errorf("telemetry sequence next_cursor %q disagrees with sequence_cursor %q", *page.NextCursor, *page.SequenceCursor)
+	}
+	return true, nil
+}
+
 func validateSequencePage(page EventPage, currentSeq int64, remaining int, seenIDs *map[string]struct{}) (int64, string, bool, error) {
 	if page.SequenceCursor == nil || *page.SequenceCursor == "" {
 		return 0, "", false, errors.New("telemetry sequence page is missing sequence_cursor")
@@ -317,23 +344,9 @@ func validateSequencePage(page EventPage, currentSeq int64, remaining int, seenI
 			seen[id] = struct{}{}
 		}
 	}
-	hasNext := page.NextCursor != nil && *page.NextCursor != ""
-	if hasNext {
-		var nextSeq int64
-		if *page.NextCursor == *page.SequenceCursor {
-			nextSeq = pageSeq
-		} else {
-			nextSeq, err = parseSequenceCursor(*page.NextCursor)
-			if err != nil {
-				return 0, "", false, fmt.Errorf("telemetry sequence page has invalid next_cursor: %w", err)
-			}
-		}
-		if nextSeq <= currentSeq {
-			return 0, "", false, errors.New("telemetry sequence cursor did not advance")
-		}
-		if nextSeq != pageSeq {
-			return 0, "", false, fmt.Errorf("telemetry sequence next_cursor %q disagrees with sequence_cursor %q", *page.NextCursor, *page.SequenceCursor)
-		}
+	hasNext, err := validateSequenceNextCursor(page, currentSeq, pageSeq)
+	if err != nil {
+		return 0, "", false, err
 	}
 	return pageSeq, *page.SequenceCursor, hasNext, nil
 }
