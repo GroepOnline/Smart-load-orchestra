@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "7e1785a9f2a44dc479005cfd32152c79a720d3e4",
   "base_tree_sha": "e4a1357201b91389cd17658e3a05a087196d0dcf",
-  "diff_digest_sha256": "62dd6aab3597db713d017d530d11d3050e7a3a74176a0ef77944a9c0c7408db8",
+  "diff_digest_sha256": "d604f10b49f5de52c1cb266cec89c209facea0b08be9336d2fb7144a2b82bf29",
   "checks": [
     "verify-gate"
   ],
@@ -40,12 +40,12 @@
     {
       "path": "internal/webhook/inbound/inbound_parity_test.go",
       "status": "A",
-      "sha256": "151c058b1297385c8df934f34581a5b99f804e020f547d20348589e073c2a402"
+      "sha256": "212cab1326d042d1f7a43b3611df4ccfd07a1606a7f2c9bfe96cce4e0839fec5"
     },
     {
       "path": "internal/webhook/inbound/normalize.go",
       "status": "M",
-      "sha256": "7df8ee755dc4efd97a57be0e3dce8d1eef19df50829407e06e9938119200bff2"
+      "sha256": "5292e5f7fb0aba7f6a9d37e559b5ee7bec8b1b805b3d31ce9a5f3ae72e4a9972"
     },
     {
       "path": "internal/webhook/inbound/verify_scheme.go",
@@ -60,7 +60,12 @@
     {
       "path": "internal/webhook/ingest_parse.go",
       "status": "M",
-      "sha256": "5c4da10eaae66febfcd23d9e9a1d389e2846db508e06bc8c68d55f609b4454f0"
+      "sha256": "86a0b3c09d9d28bdbff4b0535ae39dc0b7107f71294ced5acbcc0417fd5d167a"
+    },
+    {
+      "path": "internal/webhook/ingest_provenance_test.go",
+      "status": "M",
+      "sha256": "54eb37fa0a65ce967a11c0d93d3613fbd6e6881f0baa0ef67a34ab0b6168e517"
     },
     {
       "path": "internal/webhook/retry_backoff.go",
@@ -70,7 +75,12 @@
     {
       "path": "internal/webhook/signer.go",
       "status": "M",
-      "sha256": "20d4e6edf17db708c62ea8c174b724b52608352267d2c7efcb44a63a5e490b4a"
+      "sha256": "31406eabfa4f2d76171399b9d0fa8779245a764595aa3c30ca5c42416d5c4d72"
+    },
+    {
+      "path": "internal/webhook/signer_test.go",
+      "status": "M",
+      "sha256": "8b9c7ae88f2df434ae93ee536df97966d7b820a5d73390237d8776baa45254ea"
     },
     {
       "path": "internal/webhook/snapshot_auth.go",
@@ -100,7 +110,7 @@
     {
       "path": "internal/webhook/webhook_parity_test.go",
       "status": "A",
-      "sha256": "424e0e05db866cd9ef83d8655efa0558f629ba3f7b25fbb795d7d362d3268919"
+      "sha256": "acf0b69e3cca410e90dbee22406c81c3c448aad513d637a014aec6d39e8ccd38"
     }
   ],
   "proof_artifacts": [
