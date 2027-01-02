@@ -1,7 +1,9 @@
 import { DEFAULT_BROWSER_CALLBACK_PATH, OrchestraClientError } from "@groeponline/orchestra-sdk";
-import type { MobileAuthConfig } from "./types";
+import { parseMobileTelemetryConfig } from "./telemetry";
+import type { CachedSnapshot, MobileAuthConfig } from "./types";
 
 const TOKEN_STORAGE_KEY = "orchestra_mobile_bearer_token";
+const SNAPSHOT_CACHE_KEY = "orchestra_mobile_snapshot_v1";
 export const AUTH_CONFIG_PATH = "/app/auth-config.json";
 
 export const DEFAULT_AUTH_CONFIG: MobileAuthConfig = {
@@ -101,8 +103,35 @@ export async function fetchMobileAuthConfig(
         typeof raw.redirect_path === "string" && raw.redirect_path.startsWith("/")
           ? raw.redirect_path
           : DEFAULT_BROWSER_CALLBACK_PATH,
+      telemetry: parseMobileTelemetryConfig(raw.telemetry),
     };
   } catch {
     return { ...DEFAULT_AUTH_CONFIG };
+  }
+}
+
+export function readCachedSnapshot(): CachedSnapshot | null {
+  try {
+    const raw = globalThis.localStorage?.getItem(SNAPSHOT_CACHE_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as CachedSnapshot;
+  } catch {
+    return null;
+  }
+}
+
+export function writeCachedSnapshot(snapshot: CachedSnapshot): void {
+  try {
+    globalThis.localStorage?.setItem(SNAPSHOT_CACHE_KEY, JSON.stringify(snapshot));
+  } catch {
+    // Ignore storage quota errors in private mode.
+  }
+}
+
+export function clearCachedSnapshot(): void {
+  try {
+    globalThis.localStorage?.removeItem(SNAPSHOT_CACHE_KEY);
+  } catch {
+    // Ignore restricted storage contexts.
   }
 }

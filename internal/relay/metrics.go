@@ -2,12 +2,12 @@ package relay
 
 import (
 	"context"
-	"fmt"
 	"maps"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 const (
@@ -24,23 +24,76 @@ type deliveryMetricKey struct {
 	outcome      string
 }
 
+type deliveryMetricSnapshot struct {
+	counters map[deliveryMetricKey]*atomic.Uint64
+	sorted   []deliveryMetricKey
+}
+
 // Metrics tracks relay delivery outcomes and formats Prometheus exposition
 // lines for stream lag, delivery outcomes, and per-subscription DLQ depth.
 type Metrics struct {
-	mu         sync.Mutex
-	deliveries map[deliveryMetricKey]uint64
+	fast atomic.Pointer[deliveryMetricSnapshot]
+	mu   sync.Mutex
 }
 
 // NewMetrics returns an empty relay metrics tracker.
 func NewMetrics() *Metrics {
-	return &Metrics{deliveries: make(map[deliveryMetricKey]uint64)}
+	m := &Metrics{}
+	m.fast.Store(&deliveryMetricSnapshot{
+		counters: make(map[deliveryMetricKey]*atomic.Uint64),
+	})
+	return m
 }
 
 // RecordDelivery increments the delivery outcome counter for one subscription.
 func (m *Metrics) RecordDelivery(subscriptionID, outcome string) {
+	key := deliveryMetricKey{subscription: subscriptionID, outcome: outcome}
+	if snap := m.fast.Load(); snap != nil {
+		if ctr, ok := snap.counters[key]; ok {
+			ctr.Add(1)
+			return
+		}
+	}
+	m.recordDeliverySlow(key)
+}
+
+func (m *Metrics) recordDeliverySlow(key deliveryMetricKey) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.deliveries[deliveryMetricKey{subscription: subscriptionID, outcome: outcome}]++
+	cur := m.fast.Load()
+	if cur != nil {
+		if ctr, ok := cur.counters[key]; ok {
+			ctr.Add(1)
+			return
+		}
+	}
+	var nextMap map[deliveryMetricKey]*atomic.Uint64
+	var nextSorted []deliveryMetricKey
+	if cur != nil {
+		nextMap = make(map[deliveryMetricKey]*atomic.Uint64, len(cur.counters)+1)
+		maps.Copy(nextMap, cur.counters)
+		nextSorted = make([]deliveryMetricKey, len(cur.sorted)+1)
+		copy(nextSorted, cur.sorted)
+		nextSorted[len(cur.sorted)] = key
+	} else {
+		nextMap = make(map[deliveryMetricKey]*atomic.Uint64, 1)
+		nextSorted = []deliveryMetricKey{key}
+	}
+	ctr := &atomic.Uint64{}
+	ctr.Store(1)
+	nextMap[key] = ctr
+	slices.SortFunc(nextSorted, compareDeliveryMetricKey)
+	m.fast.Store(&deliveryMetricSnapshot{
+		counters: nextMap,
+		sorted:   nextSorted,
+	})
+}
+
+func compareDeliveryMetricKey(a, b deliveryMetricKey) int {
+	if c := strings.Compare(a.subscription, b.subscription); c != 0 {
+		return c
+	}
+	return strings.Compare(a.outcome, b.outcome)
 }
 
 // WritePrometheus appends relay stream lag, delivery outcome counters, and
@@ -54,10 +107,22 @@ func (m *Metrics) WritePrometheus(
 	dlqFn func(context.Context) (map[string]int64, error),
 ) {
 	snap := collectScrapes(ctx, lagFn, dlqFn)
+	deliverySnap := m.fast.Load()
+	deliveryCount := 0
+	if deliverySnap != nil {
+		deliveryCount = len(deliverySnap.sorted)
+	}
+	out.Grow(512 + len(snap.lags)*48 + deliveryCount*96 + len(snap.depths)*64)
+
+	var scratch [64]byte
 	writeScrapeErrors(out, lagFn != nil, snap.lagErr, dlqFn != nil, snap.dlqErr)
 
 	if lagFn != nil {
-		shards := make([]int, 0, len(snap.lags))
+		var shardBuf [32]int
+		shards := shardBuf[:0]
+		if len(snap.lags) > len(shardBuf) {
+			shards = make([]int, 0, len(snap.lags))
+		}
 		for shard := range snap.lags {
 			shards = append(shards, shard)
 		}
@@ -65,33 +130,34 @@ func (m *Metrics) WritePrometheus(
 		out.WriteString("# HELP chef_relay_stream_lag Pending and unacknowledged Valkey Stream entries per event shard.\n")
 		out.WriteString("# TYPE chef_relay_stream_lag gauge\n")
 		for _, shard := range shards {
-			fmt.Fprintf(out, "chef_relay_stream_lag{shard=%q} %d\n", strconv.Itoa(shard), snap.lags[shard])
+			out.WriteString("chef_relay_stream_lag{shard=\"")
+			out.Write(strconv.AppendInt(scratch[:0], int64(shard), 10))
+			out.WriteString("\"} ")
+			out.Write(strconv.AppendInt(scratch[:0], snap.lags[shard], 10))
+			out.WriteByte('\n')
 		}
 	}
 
-	m.mu.Lock()
-	snapshot := make(map[deliveryMetricKey]uint64, len(m.deliveries))
-	maps.Copy(snapshot, m.deliveries)
-	m.mu.Unlock()
-
-	keys := make([]deliveryMetricKey, 0, len(snapshot))
-	for k := range snapshot {
-		keys = append(keys, k)
-	}
-	slices.SortFunc(keys, func(a, b deliveryMetricKey) int {
-		if c := strings.Compare(a.subscription, b.subscription); c != 0 {
-			return c
-		}
-		return strings.Compare(a.outcome, b.outcome)
-	})
 	out.WriteString("# HELP chef_relay_deliveries_total Outbound webhook deliveries partitioned by subscription and outcome.\n")
 	out.WriteString("# TYPE chef_relay_deliveries_total counter\n")
-	for _, k := range keys {
-		fmt.Fprintf(out, "chef_relay_deliveries_total{outcome=%q,subscription=%q} %d\n", k.outcome, k.subscription, snapshot[k])
+	if deliverySnap != nil {
+		for _, k := range deliverySnap.sorted {
+			out.WriteString("chef_relay_deliveries_total{outcome=")
+			out.Write(strconv.AppendQuote(scratch[:0], k.outcome))
+			out.WriteString(",subscription=")
+			out.Write(strconv.AppendQuote(scratch[:0], k.subscription))
+			out.WriteString("} ")
+			out.Write(strconv.AppendUint(scratch[:0], deliverySnap.counters[k].Load(), 10))
+			out.WriteByte('\n')
+		}
 	}
 
 	if dlqFn != nil {
-		subs := make([]string, 0, len(snap.depths))
+		var subBuf [32]string
+		subs := subBuf[:0]
+		if len(snap.depths) > len(subBuf) {
+			subs = make([]string, 0, len(snap.depths))
+		}
 		for sub := range snap.depths {
 			subs = append(subs, sub)
 		}
@@ -99,7 +165,11 @@ func (m *Metrics) WritePrometheus(
 		out.WriteString("# HELP chef_relay_dlq_depth Current dead-letter queue entries per webhook subscription.\n")
 		out.WriteString("# TYPE chef_relay_dlq_depth gauge\n")
 		for _, sub := range subs {
-			fmt.Fprintf(out, "chef_relay_dlq_depth{subscription=%q} %d\n", sub, snap.depths[sub])
+			out.WriteString("chef_relay_dlq_depth{subscription=")
+			out.Write(strconv.AppendQuote(scratch[:0], sub))
+			out.WriteString("} ")
+			out.Write(strconv.AppendInt(scratch[:0], snap.depths[sub], 10))
+			out.WriteByte('\n')
 		}
 	}
 }
@@ -141,9 +211,12 @@ func writeScrapeErrors(out *strings.Builder, includeLag bool, lagErr error, incl
 }
 
 func writeScrapeError(out *strings.Builder, scope string, scrapeErr error) {
-	value := 0
+	var scratch [64]byte
+	out.WriteString("chef_relay_scrape_error{scope=")
+	out.Write(strconv.AppendQuote(scratch[:0], scope))
 	if scrapeErr != nil {
-		value = 1
+		out.WriteString("} 1\n")
+	} else {
+		out.WriteString("} 0\n")
 	}
-	fmt.Fprintf(out, "chef_relay_scrape_error{scope=%q} %d\n", scope, value)
 }

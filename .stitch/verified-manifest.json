@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "bed7df587d0f5ee2735b54a6fd15b16036f038a9",
-  "base_tree_sha": "202107fe3e3389cd7fc7dac1e53bb01b4c400527",
-  "diff_digest_sha256": "61dff35cfd0b82de18ec67eef387de90b90e2abb4c4f1a394a14f3d13eaf6b91",
+  "base_sha": "8468313456c9b294a4db5c7e91bbe10e959cbee5",
+  "base_tree_sha": "55aaaef065140fd038b78a479db4ef713bae89fe",
+  "diff_digest_sha256": "f834ae3c4fbba67b329c006b2ca440a5e0fa5fcf5b4733327df465211a9586a1",
   "checks": [
     "verify-gate"
   ],
@@ -53,12 +53,7 @@
       "sha256": "e1f638e968fee80c4e7a71d51f72801e942eb33d8891bd6124ec76c2c25ff4d3"
     },
     {
-      "path": "internal/mobileui/dist/assets/index-6p_rCaNt.js",
-      "status": "A",
-      "sha256": "ef2960d8ada5233f3022ea7dd1554ab95c4275f59f44447a5d975f480628e025"
-    },
-    {
-      "path": "internal/mobileui/dist/assets/index-CQezZr65.js",
+      "path": "internal/mobileui/dist/assets/index-6vtbeghE.js",
       "status": "D",
       "sha256": ""
     },
@@ -73,9 +68,14 @@
       "sha256": ""
     },
     {
+      "path": "internal/mobileui/dist/assets/index-ljKwgqZv.js",
+      "status": "A",
+      "sha256": "67b68685308d32cefff8fd6d6c26dec1c2588857c490c606003342cb5b51870a"
+    },
+    {
       "path": "internal/mobileui/dist/index.html",
       "status": "M",
-      "sha256": "bc4e2656321a0d4b53bc17f8d8edaacb6396f5e86ee00086e43b6e23afcc2a3f"
+      "sha256": "1ada3ebfda2672a04a77588d247214e7fa6ddabf21dadd0b049487430ce0eccb"
     },
     {
       "path": "internal/nodeapi/outputs_test.go",
@@ -148,19 +148,24 @@
       "sha256": "0f7a8c23bade2f26f8217b30b607656d73ad5689d2606becd3e60449a10ed01f"
     },
     {
+      "path": "web/mobile/src/lib/api-helpers.ts",
+      "status": "M",
+      "sha256": "3c034a81c7cb2828b3c82f9eb3d5fca184972243b09e23c1e6c09b94fce83ddd"
+    },
+    {
       "path": "web/mobile/src/lib/api.ts",
       "status": "M",
-      "sha256": "d8c61620c80722f696e3cecc6abc2895b4b9be772f75098c616e7948ba2f2de1"
+      "sha256": "c50d697b967c440edae7df58604ae6d246b2940054b21648ded072e249a6c124"
     },
     {
       "path": "web/mobile/src/lib/store.svelte.ts",
       "status": "M",
-      "sha256": "0d5832b88df1284c7b8142f690ab91ebe16449ffde5561bd364688f00727b8d4"
+      "sha256": "e4b1de95131e4f8e2a27bb2c39c0044e7a3431c72fe5a7aae9225fa8808f8f0c"
     },
     {
       "path": "web/mobile/src/lib/types.ts",
       "status": "M",
-      "sha256": "5dbea27232918fe53f4ade924fb175b02d7433e7a3b98c090ebee5db76cd74d3"
+      "sha256": "c9a4b5e11ff36796ec18d779277936dc6f31da3e6564c42ac24018e1bbffa68c"
     },
     {
       "path": "web/mobile/tests/job-diagnostics.test.mjs",
