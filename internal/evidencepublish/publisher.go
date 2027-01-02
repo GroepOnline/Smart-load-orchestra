@@ -5,10 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html"
-	"net/url"
-	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -21,11 +17,6 @@ import (
 const CheckName = "local/smart-ci"
 
 const externalIDPrefix = "smart-local-ci:v1:"
-
-var (
-	repositoryPart = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
-	gitSHA         = regexp.MustCompile(`^[0-9a-f]{40}$`)
-)
 
 // ControlPlane is the narrow control-plane read surface needed to project one
 // terminal attempt into exact local evidence.
@@ -132,34 +123,6 @@ func requiredBool(data map[string]any, key string) (bool, error) {
 	return value, nil
 }
 
-func requiredStrings(data map[string]any, keys ...string) (map[string]string, error) {
-	values := make(map[string]string, len(keys))
-	for _, key := range keys {
-		value, err := requiredString(data, key)
-		if err != nil {
-			return nil, err
-		}
-		values[key] = value
-	}
-	return values, nil
-}
-
-func validateCompletionEntityIDs(values map[string]string) error {
-	for _, item := range []struct {
-		kind  domain.EntityKind
-		value string
-	}{
-		{domain.KindAttempt, values["attempt_id"]},
-		{domain.KindJob, values["job_id"]},
-		{domain.KindSystem, values["system_id"]},
-	} {
-		if err := domain.ValidateEntityID(item.kind, item.value); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func validateCompletionOutcome(state domain.AttemptState, outcome domain.OutcomeClass) error {
 	if !state.Valid() || !outcome.Valid() {
 		return errors.New("completion event terminal state or outcome class is invalid")
@@ -176,58 +139,81 @@ func DecodeCompletionEvidence(event domain.Event) (CompletionEvidence, error) {
 	if event.Type != "attempt.completed" {
 		return CompletionEvidence{}, errors.New("event is not attempt.completed")
 	}
-	values, err := requiredStrings(event.Data, "attempt_id", "job_id", "system_id", "state", "outcome_class", "executor_digest")
-	if err != nil {
+	var (
+		attemptID, jobID, systemID, stateRaw, outcomeRaw, executorDigest string
+		measured, measuredDuration                                       int64
+		logComplete                                                      bool
+		err                                                              error
+	)
+	if attemptID, err = requiredString(event.Data, "attempt_id"); err != nil {
 		return CompletionEvidence{}, err
 	}
-	measured, err := requiredInt(event.Data, "measured_usage")
-	if err != nil {
+	if jobID, err = requiredString(event.Data, "job_id"); err != nil {
 		return CompletionEvidence{}, err
 	}
-	measuredDuration, err := requiredInt(event.Data, "measured_duration_ms")
-	if err != nil {
+	if systemID, err = requiredString(event.Data, "system_id"); err != nil {
 		return CompletionEvidence{}, err
 	}
-	logComplete, err := requiredBool(event.Data, "log_complete")
-	if err != nil {
+	if stateRaw, err = requiredString(event.Data, "state"); err != nil {
 		return CompletionEvidence{}, err
 	}
-	if err := validateCompletionEntityIDs(values); err != nil {
+	if outcomeRaw, err = requiredString(event.Data, "outcome_class"); err != nil {
 		return CompletionEvidence{}, err
 	}
-	state := domain.AttemptState(values["state"])
-	outcome := domain.OutcomeClass(values["outcome_class"])
-	if err := validateCompletionOutcome(state, outcome); err != nil {
+	if executorDigest, err = requiredString(event.Data, "executor_digest"); err != nil {
 		return CompletionEvidence{}, err
 	}
-	if measured < 0 || measured > 1<<53-1 {
-		return CompletionEvidence{}, errors.New("completion event measured usage is outside the exact evidence range")
+	if measured, err = requiredInt(event.Data, "measured_usage"); err != nil {
+		return CompletionEvidence{}, err
 	}
-	if measuredDuration < 0 || measuredDuration > 1<<53-1 {
-		return CompletionEvidence{}, errors.New("completion event measured duration is outside the exact evidence range")
+	if measuredDuration, err = requiredInt(event.Data, "measured_duration_ms"); err != nil {
+		return CompletionEvidence{}, err
 	}
-	if !domain.ValidSHA256Digest(values["executor_digest"]) {
-		return CompletionEvidence{}, errors.New("completion event executor digest is malformed")
+	if logComplete, err = requiredBool(event.Data, "log_complete"); err != nil {
+		return CompletionEvidence{}, err
+	}
+	if err = validateCompletionFields(attemptID, jobID, systemID, domain.AttemptState(stateRaw), domain.OutcomeClass(outcomeRaw), measured, measuredDuration, executorDigest); err != nil {
+		return CompletionEvidence{}, err
 	}
 	return CompletionEvidence{
-		AttemptID:          values["attempt_id"],
-		JobID:              values["job_id"],
-		SystemID:           values["system_id"],
-		State:              state,
-		OutcomeClass:       outcome,
-		MeasuredUsage:      measured,
-		MeasuredDurationMS: measuredDuration,
-		LogComplete:        logComplete,
-		ExecutorDigest:     values["executor_digest"],
+		AttemptID: attemptID, JobID: jobID, SystemID: systemID,
+		State: domain.AttemptState(stateRaw), OutcomeClass: domain.OutcomeClass(outcomeRaw),
+		MeasuredUsage: measured, MeasuredDurationMS: measuredDuration,
+		LogComplete: logComplete, ExecutorDigest: executorDigest,
 	}, nil
 }
 
+func validateCompletionFields(attemptID, jobID, systemID string, state domain.AttemptState, outcome domain.OutcomeClass, measured, measuredDuration int64, executorDigest string) error {
+	if err := domain.ValidateEntityID(domain.KindAttempt, attemptID); err != nil {
+		return err
+	}
+	if err := domain.ValidateEntityID(domain.KindJob, jobID); err != nil {
+		return err
+	}
+	if err := domain.ValidateEntityID(domain.KindSystem, systemID); err != nil {
+		return err
+	}
+	if err := validateCompletionOutcome(state, outcome); err != nil {
+		return err
+	}
+	if measured < 0 || measured > 1<<53-1 {
+		return errors.New("completion event measured usage is outside the exact evidence range")
+	}
+	if measuredDuration < 0 || measuredDuration > 1<<53-1 {
+		return errors.New("completion event measured duration is outside the exact evidence range")
+	}
+	if !domain.ValidSHA256Digest(executorDigest) {
+		return errors.New("completion event executor digest is malformed")
+	}
+	return nil
+}
+
 func splitRepository(repo string) (string, string, error) {
-	parts := strings.Split(repo, "/")
-	if len(parts) != 2 || !repositoryPart.MatchString(parts[0]) || !repositoryPart.MatchString(parts[1]) {
+	owner, name, ok := strings.Cut(repo, "/")
+	if !ok || !isRepositoryPart(owner) || !isRepositoryPart(name) {
 		return "", "", errors.New("job impact repo is not exact OWNER/REPO evidence")
 	}
-	return parts[0], parts[1], nil
+	return owner, name, nil
 }
 
 func conclusionFor(outcome domain.OutcomeClass) (string, error) {
@@ -247,45 +233,51 @@ func conclusionFor(outcome domain.OutcomeClass) (string, error) {
 	}
 }
 
-func markdownCode(value string) string {
-	quoted := strconv.Quote(value)
-	return "<code>" + html.EscapeString(quoted) + "</code>"
-}
-
 func checkOutput(ev CompletionEvidence, job domain.Job, conclusion string) *githubbridge.CheckRunOutput {
 	impact := job.Impact
 	command := impact.Command
 	if len(command) > 2048 {
 		command = command[:2048] + "…"
 	}
-	summary := fmt.Sprintf("terminal Smart execution evidence for %s on %s is %s", markdownCode(impact.WorkloadID), markdownCode(job.PoolID), markdownCode(conclusion))
-	lines := []string{
-		"Exact local execution receipt metadata (raw logs are not embedded):",
-		"",
-		"- repository: " + markdownCode(impact.Repo),
-		"- head_sha: " + markdownCode(impact.HeadSHA),
-		"- tree_sha: " + markdownCode(impact.TreeSHA),
-		"- job_id: " + markdownCode(job.ID),
-		"- attempt_id: " + markdownCode(ev.AttemptID),
-		"- system_id: " + markdownCode(ev.SystemID),
-		"- pool_id: " + markdownCode(job.PoolID),
-		"- profile_id: " + markdownCode(job.ProfileID),
-		"- executor_digest: " + markdownCode(ev.ExecutorDigest),
-		"- command: " + markdownCode(command),
-		"- platform: " + markdownCode(impact.Platform),
-		"- outcome_class: " + markdownCode(string(ev.OutcomeClass)),
-		"- measured_usage: " + markdownCode(fmt.Sprintf("%d", ev.MeasuredUsage)),
-		"- measured_duration_ms: " + markdownCode(fmt.Sprintf("%d", ev.MeasuredDurationMS)),
-		"- log_complete: " + markdownCode(strconv.FormatBool(ev.LogComplete)),
+	var sb strings.Builder
+	sb.Grow(128 + len(impact.WorkloadID) + len(job.PoolID) + len(conclusion))
+	sb.WriteString("terminal Smart execution evidence for ")
+	writeMarkdownCode(&sb, impact.WorkloadID)
+	sb.WriteString(" on ")
+	writeMarkdownCode(&sb, job.PoolID)
+	sb.WriteString(" is ")
+	writeMarkdownCode(&sb, conclusion)
+	summary := sb.String()
+
+	var tb strings.Builder
+	tb.Grow(1280 + len(command))
+	tb.WriteString("Exact local execution receipt metadata (raw logs are not embedded):\n")
+	writeMarkdownField(&tb, "repository", impact.Repo)
+	writeMarkdownField(&tb, "head_sha", impact.HeadSHA)
+	writeMarkdownField(&tb, "tree_sha", impact.TreeSHA)
+	writeMarkdownField(&tb, "job_id", job.ID)
+	writeMarkdownField(&tb, "attempt_id", ev.AttemptID)
+	writeMarkdownField(&tb, "system_id", ev.SystemID)
+	writeMarkdownField(&tb, "pool_id", job.PoolID)
+	writeMarkdownField(&tb, "profile_id", job.ProfileID)
+	writeMarkdownField(&tb, "executor_digest", ev.ExecutorDigest)
+	writeMarkdownField(&tb, "command", command)
+	writeMarkdownField(&tb, "platform", impact.Platform)
+	writeMarkdownField(&tb, "outcome_class", string(ev.OutcomeClass))
+	writeMarkdownIntField(&tb, "measured_usage", ev.MeasuredUsage)
+	writeMarkdownIntField(&tb, "measured_duration_ms", ev.MeasuredDurationMS)
+	if ev.LogComplete {
+		tb.WriteString("\n- log_complete: <code>&#34;true&#34;</code>")
+	} else {
+		tb.WriteString("\n- log_complete: <code>&#34;false&#34;</code>")
 	}
 	if impact.ExecutionTimeoutSec != nil {
-		lines = append(lines, "- execution_timeout_sec: "+markdownCode(fmt.Sprintf("%d", *impact.ExecutionTimeoutSec)))
+		writeMarkdownIntField(&tb, "execution_timeout_sec", *impact.ExecutionTimeoutSec)
 	}
-	text := strings.Join(lines, "\n")
 	return &githubbridge.CheckRunOutput{
 		Title:   CheckName + " exact terminal evidence",
 		Summary: summary,
-		Text:    text,
+		Text:    tb.String(),
 	}
 }
 
@@ -296,21 +288,16 @@ func validateJobEvidenceIdentity(ev CompletionEvidence, job domain.Job) error {
 	if err := domain.ValidateEntityID(domain.KindJob, job.ID); err != nil {
 		return err
 	}
-	for _, item := range []struct {
-		kind  domain.EntityKind
-		value string
-	}{
-		{domain.KindPool, job.PoolID},
-		{domain.KindExecutionProfile, job.ProfileID},
-	} {
-		if item.value == "" {
-			return errors.New("local evidence requires exact pool and profile identity")
-		}
-		if err := domain.ValidateEntityID(item.kind, item.value); err != nil {
-			return err
-		}
+	if job.PoolID == "" {
+		return errors.New("local evidence requires exact pool and profile identity")
 	}
-	return nil
+	if err := domain.ValidateEntityID(domain.KindPool, job.PoolID); err != nil {
+		return err
+	}
+	if job.ProfileID == "" {
+		return errors.New("local evidence requires exact pool and profile identity")
+	}
+	return domain.ValidateEntityID(domain.KindExecutionProfile, job.ProfileID)
 }
 
 func validateJobImpactEvidence(impact *domain.JobImpact) error {
@@ -326,7 +313,7 @@ func validateJobImpactEvidence(impact *domain.JobImpact) error {
 	if impact.Repo == "" || impact.HeadSHA == "" || impact.TreeSHA == "" || impact.Command == "" || impact.Platform == "" {
 		return errors.New("local evidence requires exact repo/head/tree/command/platform impact")
 	}
-	if !gitSHA.MatchString(impact.HeadSHA) || !gitSHA.MatchString(impact.TreeSHA) {
+	if !isLowerHexSHA1(impact.HeadSHA) || !isLowerHexSHA1(impact.TreeSHA) {
 		return errors.New("local evidence requires exact lowercase git head/tree SHA evidence")
 	}
 	_, _, err := splitRepository(impact.Repo)
@@ -347,8 +334,7 @@ func (p *Publisher) validate() error {
 	if p.Control == nil || p.Checks == nil {
 		return errors.New("evidence publisher requires control-plane and checks clients")
 	}
-	parsed, err := url.Parse(strings.TrimRight(p.DetailsBaseURL, "/"))
-	if err != nil || parsed.Hostname() == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+	if !validHTTPBaseURL(strings.TrimRight(p.DetailsBaseURL, "/")) {
 		return errors.New("evidence publisher requires a valid HTTP(S) telemetry details base URL without userinfo or query")
 	}
 	return nil
@@ -423,19 +409,20 @@ func (p *Publisher) existingRemoteEvidence(ctx context.Context, publication prep
 	if err != nil {
 		return nil, fmt.Errorf("list existing exact-head check evidence: %w", err)
 	}
-	matches := make([]githubbridge.CheckRun, 0, 1)
-	for _, run := range runs {
-		if run.ExternalID == publication.externalID {
-			matches = append(matches, run)
+	matchIdx := -1
+	for i := range runs {
+		if runs[i].ExternalID == publication.externalID {
+			if matchIdx >= 0 {
+				return nil, fmt.Errorf("duplicate remote evidence for external_id %s", publication.externalID)
+			}
+			matchIdx = i
 		}
 	}
-	if len(matches) > 1 {
-		return nil, fmt.Errorf("duplicate remote evidence for external_id %s", publication.externalID)
-	}
-	if len(matches) == 0 {
+	if matchIdx < 0 {
 		return nil, nil
 	}
-	return &matches[0], nil
+	match := runs[matchIdx]
+	return &match, nil
 }
 
 func (p *Publisher) createRemoteEvidence(ctx context.Context, publication preparedPublication, completedAt time.Time) error {
