@@ -385,6 +385,8 @@ type Attempt struct {
 	State              AttemptState           `json:"state"`
 	OutcomeClass       *OutcomeClass          `json:"outcome_class,omitempty"`
 	Outputs            map[string]string      `json:"outputs,omitempty"`
+	Summary            string                 `json:"summary,omitempty"`
+	Annotations        []AttemptAnnotation    `json:"annotations,omitempty"`
 	Traceparent        string                 `json:"traceparent,omitempty"`
 	Tracestate         string                 `json:"tracestate,omitempty"`
 }

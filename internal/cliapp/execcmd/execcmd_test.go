@@ -225,4 +225,38 @@ func TestWriteJobAttemptsTable(t *testing.T) {
 			t.Fatalf("missing %q in:\n%s", want, out)
 		}
 	}
+
+	buf.Reset()
+	line := 42
+	col := 7
+	err = WriteJobAttemptsTable(&buf, AttemptsPage{
+		Items: []AttemptSummary{{
+			ID:      "att_03",
+			State:   "failed",
+			Summary: "## Failure Summary\n- TestFoo failed",
+			Annotations: []domain.AttemptAnnotation{{
+				Level:   domain.AnnotationLevelError,
+				File:    "pkg/foo.go",
+				Line:    &line,
+				Col:     &col,
+				Title:   "Assertion",
+				Message: "expected 1 got 2",
+			}},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("WriteJobAttemptsTable with summary/annotations: %v", err)
+	}
+	detailsOut := buf.String()
+	for _, want := range []string{
+		"Attempt att_03:",
+		"Summary:",
+		"## Failure Summary",
+		"Annotations (1):",
+		"[ERROR] pkg/foo.go:42:7 Assertion: expected 1 got 2",
+	} {
+		if !strings.Contains(detailsOut, want) {
+			t.Fatalf("missing %q in:\n%s", want, detailsOut)
+		}
+	}
 }

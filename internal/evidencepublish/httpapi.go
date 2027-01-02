@@ -302,6 +302,18 @@ func (c *APIClient) GetJob(ctx context.Context, jobID string) (domain.Job, error
 	return job, nil
 }
 
+// GetAttempt implements AttemptReader against GET /v1/telemetry/attempts/{id}.
+func (c *APIClient) GetAttempt(ctx context.Context, attemptID string) (domain.Attempt, error) {
+	var att domain.Attempt
+	if strings.TrimSpace(attemptID) == "" {
+		return att, errors.New("attempt id is required")
+	}
+	if err := c.getJSON(ctx, "/v1/telemetry/attempts/"+url.PathEscape(attemptID), &att); err != nil {
+		return att, err
+	}
+	return att, nil
+}
+
 // EventPage is one telemetry event page. Cursor semantics are either the
 // canonical exclusive event id cursor (lex order) or the opaque monotonic
 // sequence cursor (seq order) exposed by telemetry.

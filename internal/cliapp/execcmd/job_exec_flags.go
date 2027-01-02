@@ -22,6 +22,8 @@ type AttemptSummary struct {
 	MeasuredDurationMS *int64                        `json:"measured_duration_ms,omitempty"`
 	CacheTelemetry     *domain.AttemptCacheTelemetry `json:"cache_telemetry,omitempty"`
 	Outputs            map[string]string             `json:"outputs,omitempty"`
+	Summary            string                        `json:"summary,omitempty"`
+	Annotations        []domain.AttemptAnnotation    `json:"annotations,omitempty"`
 }
 
 // AttemptsPage represents a paginated response of job attempts.
@@ -357,11 +359,76 @@ func WriteJobAttemptsTable(w io.Writer, page AttemptsPage) error {
 	if err := tw.Flush(); err != nil {
 		return err
 	}
+	if err := writeAttemptDetails(w, page.Items); err != nil {
+		return err
+	}
 	if page.NextCursor != "" {
 		_, err := fmt.Fprintf(w, "Next cursor: %s\n", page.NextCursor)
 		return err
 	}
 	return nil
+}
+
+func writeAttemptDetails(w io.Writer, items []AttemptSummary) error {
+	for _, item := range items {
+		summary := strings.TrimSpace(item.Summary)
+		if summary == "" && len(item.Annotations) == 0 {
+			continue
+		}
+		if _, err := fmt.Fprintf(w, "\nAttempt %s:\n", item.ID); err != nil {
+			return err
+		}
+		if summary != "" {
+			if _, err := fmt.Fprintf(w, "  Summary:\n"); err != nil {
+				return err
+			}
+			for line := range strings.SplitSeq(summary, "\n") {
+				if _, err := fmt.Fprintf(w, "    %s\n", line); err != nil {
+					return err
+				}
+			}
+		}
+		if len(item.Annotations) > 0 {
+			if _, err := fmt.Fprintf(w, "  Annotations (%d):\n", len(item.Annotations)); err != nil {
+				return err
+			}
+			for _, ann := range item.Annotations {
+				if _, err := fmt.Fprintf(w, "    [%s] %s\n", strings.ToUpper(string(ann.Level)), formatAttemptAnnotation(ann)); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func formatAttemptAnnotation(ann domain.AttemptAnnotation) string {
+	var parts []string
+	if loc := formatAnnotationLocation(ann); loc != "" {
+		parts = append(parts, loc)
+	}
+	if ann.Title != "" {
+		parts = append(parts, ann.Title+":")
+	}
+	parts = append(parts, ann.Message)
+	return strings.Join(parts, " ")
+}
+
+func formatAnnotationLocation(ann domain.AttemptAnnotation) string {
+	if ann.File == "" {
+		return ""
+	}
+	var sb strings.Builder
+	sb.WriteString(ann.File)
+	if ann.Line != nil {
+		sb.WriteByte(':')
+		sb.WriteString(strconv.Itoa(*ann.Line))
+		if ann.Col != nil {
+			sb.WriteByte(':')
+			sb.WriteString(strconv.Itoa(*ann.Col))
+		}
+	}
+	return sb.String()
 }
 
 func formatAttemptCacheTelemetry(ct *domain.AttemptCacheTelemetry) string {

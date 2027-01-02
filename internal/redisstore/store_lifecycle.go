@@ -1,6 +1,7 @@
 package redisstore
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -124,13 +125,13 @@ func (s *Store) attemptCancellationMode(ctx context.Context, poolID, attemptID, 
 // CompleteAttemptWithLegacyBudgetEvidence additionally records exact terminal
 // log-completeness evidence when the caller can attest it.
 func (s *Store) CompleteAttemptWithLegacyBudgetEvidence(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, outcomeClass domain.OutcomeClass, reason string, executorDigest string, measuredUsage int64, measuredDurationMS *int64, logComplete *bool, budgetID string, pin Pin) error {
-	return s.completeAttempt(ctx, poolID, sysID, attemptID, fence, outcome, outcomeClass, reason, executorDigest, measuredUsage, measuredDurationMS, logComplete, "", "", &budgetID, pin)
+	return s.completeAttempt(ctx, poolID, sysID, attemptID, fence, outcome, outcomeClass, reason, executorDigest, measuredUsage, measuredDurationMS, logComplete, "", "", "", "", &budgetID, pin)
 }
 
-// CompleteAttemptWithOutputsAndTelemetry atomically settles an attempt and persists
-// optional JSON-encoded outputs and AttemptCacheTelemetry in the same Lua transition.
-func (s *Store) CompleteAttemptWithOutputsAndTelemetry(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, outcomeClass domain.OutcomeClass, reason string, executorDigest string, measuredUsage int64, measuredDurationMS *int64, logComplete *bool, outputsJSON, cacheTelemetryJSON string, budgetID string, pin Pin) error {
-	return s.completeAttempt(ctx, poolID, sysID, attemptID, fence, outcome, outcomeClass, reason, executorDigest, measuredUsage, measuredDurationMS, logComplete, outputsJSON, cacheTelemetryJSON, &budgetID, pin)
+// CompleteAttemptWithEvidence atomically settles an attempt and persists optional
+// outputs, cache telemetry, step summary, and annotations in the same Lua transition.
+func CompleteAttemptWithEvidence(ctx context.Context, s *Store, poolID, sysID, attemptID string, fence int64, outcome Outcome, outcomeClass domain.OutcomeClass, reason, executorDigest string, measuredUsage int64, measuredDurationMS *int64, logComplete *bool, outputsJSON, cacheTelemetryJSON, summary, annotationsJSON, budgetID string, pin Pin) error {
+	return s.completeAttempt(ctx, poolID, sysID, attemptID, fence, outcome, outcomeClass, reason, executorDigest, measuredUsage, measuredDurationMS, logComplete, outputsJSON, cacheTelemetryJSON, summary, annotationsJSON, &budgetID, pin)
 }
 
 func validateCompletionEvidence(measuredUsage int64, measuredDurationMS *int64, outcome Outcome, outcomeClass domain.OutcomeClass, executorDigest string, legacyBudgetID *string) error {
@@ -148,7 +149,7 @@ func validateCompletionEvidence(measuredUsage int64, measuredDurationMS *int64, 
 	return nil
 }
 
-func (s *Store) completeAttempt(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, outcomeClass domain.OutcomeClass, reason string, executorDigest string, measuredUsage int64, measuredDurationMS *int64, logComplete *bool, outputsJSON, cacheTelemetryJSON string, legacyBudgetID *string, pin Pin) error {
+func (s *Store) completeAttempt(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, outcomeClass domain.OutcomeClass, reason string, executorDigest string, measuredUsage int64, measuredDurationMS *int64, logComplete *bool, outputsJSON, cacheTelemetryJSON, summary, annotationsJSON string, legacyBudgetID *string, pin Pin) error {
 	if err := validateCompletionEvidence(measuredUsage, measuredDurationMS, outcome, outcomeClass, executorDigest, legacyBudgetID); err != nil {
 		return err
 	}
@@ -156,19 +157,10 @@ func (s *Store) completeAttempt(ctx context.Context, poolID, sysID, attemptID st
 		return err
 	}
 	ctr, sys, att, leases, err := poolKeys(poolID, sysID, attemptID)
-	if err != nil {
-		return err
-	}
-	actions, err := PoolBudgetActionsKey(poolID)
-	if err != nil {
-		return err
-	}
-	cancelActions, err := PoolCancelActionsKey(poolID)
-	if err != nil {
-		return err
-	}
-	sysLeases, err := PoolSystemLeasesKey(poolID, sysID)
-	if err != nil {
+	actions, errA := PoolBudgetActionsKey(poolID)
+	cancelActions, errC := PoolCancelActionsKey(poolID)
+	sysLeases, errS := PoolSystemLeasesKey(poolID, sysID)
+	if err = cmp.Or(err, errA, errC, errS); err != nil {
 		return err
 	}
 	legacyBudget, measuredDuration, logCompleteRaw := "", "", ""
@@ -183,7 +175,7 @@ func (s *Store) completeAttempt(ctx context.Context, poolID, sysID, attemptID st
 	}
 	_, err = s.pin.Run(ctx, CompleteAttempt,
 		[]string{ctr, att, leases, sys, actions, cancelActions, sysLeases},
-		[]any{s.nowMs(), fence, sysID, attemptID, string(outcome), reason, measuredUsage, string(outcomeClass), legacyBudget, executorDigest, measuredDuration, logCompleteRaw, outputsJSON, cacheTelemetryJSON},
+		[]any{s.nowMs(), fence, sysID, attemptID, string(outcome), reason, measuredUsage, string(outcomeClass), legacyBudget, executorDigest, measuredDuration, logCompleteRaw, outputsJSON, cacheTelemetryJSON, summary, annotationsJSON},
 		pin)
 	return translate(err)
 }
