@@ -4,23 +4,23 @@
     {
       "name": "control-v1.yaml",
       "version": "1.0.0",
-      "sha256": "490d6ff1852340df7c4f77afbcca2ae2a628f227d4d1a197eaa21c813bd93ea6",
+      "sha256": "530cacf2a2b62c61e30cdd0683f93899b24c7e9ccd9f38d99f28612a24b9d291",
       "operations": 135
     },
     {
       "name": "node-v1.yaml",
       "version": "1.0.0",
-      "sha256": "31a9f17f189ad696ef82739f77caed042e6eccb529cce2086a71d687827bee11",
-      "operations": 15
+      "sha256": "0fbd1734ed77917236b7507a191c77623bee344e66fdeb4924d8c4214678fe56",
+      "operations": 18
     },
     {
       "name": "telemetry-v1.yaml",
       "version": "1.0.0",
-      "sha256": "07f74e962cd3b609160f8eda0ac3fda14795ce3ba1f252ef9939b7edd525077f",
-      "operations": 19
+      "sha256": "815f0a2aa732137106fbb97ddff1c07f6cf30da0495d004064fb49dbb0760ccd",
+      "operations": 18
     }
   ],
-  "uniqueDocumentedOperations": 169,
+  "uniqueDocumentedOperations": 171,
   "sdkOperations": [
     {
       "operationId": "AcquireExclusiveLease",
@@ -85,6 +85,11 @@
     {
       "operationId": "CommitArtifact",
       "route": "POST /v1/node/attempts/{attId}/artifacts/commit",
+      "contract": "node-v1.yaml"
+    },
+    {
+      "operationId": "CommitKeyedCache",
+      "route": "POST /v1/node/attempts/{attId}/cache/keyed/commit",
       "contract": "node-v1.yaml"
     },
     {
@@ -361,11 +366,6 @@
       "operationId": "GetJob",
       "route": "GET /v1/control/jobs/{id}",
       "contract": "control-v1.yaml"
-    },
-    {
-      "operationId": "GetJobDiagnostics",
-      "route": "GET /v1/telemetry/jobs/{job_id}/diagnostics",
-      "contract": "telemetry-v1.yaml"
     },
     {
       "operationId": "GetJobGraph",
@@ -793,6 +793,11 @@
       "contract": "telemetry-v1.yaml"
     },
     {
+      "operationId": "ResolveKeyedCache",
+      "route": "POST /v1/node/attempts/{attId}/cache/keyed/resolve",
+      "contract": "node-v1.yaml"
+    },
+    {
       "operationId": "ResumeSchedule",
       "route": "POST /v1/control/schedules/{id}/resume",
       "contract": "control-v1.yaml"
@@ -826,6 +831,11 @@
       "operationId": "RunILBAutoresearch",
       "route": "POST /v1/control/policy/ilb/autoresearch",
       "contract": "control-v1.yaml"
+    },
+    {
+      "operationId": "SaveKeyedCache",
+      "route": "POST /v1/node/attempts/{attId}/cache/keyed/save",
+      "contract": "node-v1.yaml"
     },
     {
       "operationId": "StageShadowILBPolicy",

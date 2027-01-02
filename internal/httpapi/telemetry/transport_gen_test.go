@@ -799,11 +799,20 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if DecisionTraceImpactInputsArtifactFailurePolicy("m0-invalid").Valid() {
 		t.Errorf("invalid DecisionTraceImpactInputsArtifactFailurePolicy should be rejected")
 	}
-	if !Fail.Valid() {
-		t.Errorf("Fail should be valid")
+	if !DecisionTraceImpactInputsArtifactFailurePolicyFail.Valid() {
+		t.Errorf("DecisionTraceImpactInputsArtifactFailurePolicyFail should be valid")
 	}
-	if !Warn.Valid() {
-		t.Errorf("Warn should be valid")
+	if !DecisionTraceImpactInputsArtifactFailurePolicyWarn.Valid() {
+		t.Errorf("DecisionTraceImpactInputsArtifactFailurePolicyWarn should be valid")
+	}
+	if DecisionTraceImpactInputsCacheEntriesFailurePolicy("m0-invalid").Valid() {
+		t.Errorf("invalid DecisionTraceImpactInputsCacheEntriesFailurePolicy should be rejected")
+	}
+	if !DecisionTraceImpactInputsCacheEntriesFailurePolicyFail.Valid() {
+		t.Errorf("DecisionTraceImpactInputsCacheEntriesFailurePolicyFail should be valid")
+	}
+	if !DecisionTraceImpactInputsCacheEntriesFailurePolicyWarn.Valid() {
+		t.Errorf("DecisionTraceImpactInputsCacheEntriesFailurePolicyWarn should be valid")
 	}
 	if DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution("m0-invalid").Valid() {
 		t.Errorf("invalid DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution should be rejected")
