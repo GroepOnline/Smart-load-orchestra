@@ -108,7 +108,8 @@ func sameTerminalAttemptEvidence(canonical domain.Attempt, att Attempt) bool {
 	return canonical.State == att.State && samePtr(canonical.OutcomeClass, att.OutcomeClass) &&
 		samePtr(canonical.MeasuredUsage, att.MeasuredUsage) && samePtr(canonical.MeasuredDurationMS, att.MeasuredDurationMS) &&
 		samePtr(canonical.LogComplete, att.LogComplete) && samePtr(canonical.ExecutorDigest, att.ExecutorDigest) &&
-		maps.Equal(canonical.Outputs, att.Outputs) && sameCache
+		maps.Equal(canonical.Outputs, att.Outputs) && sameCache &&
+		canonical.Summary == att.Summary && cachepresign.SameAttemptAnnotations(canonical.Annotations, att.Annotations)
 }
 
 func clonePtr[T any](p *T) *T {
@@ -128,6 +129,12 @@ func copyTerminalAttemptEvidence(canonical *domain.Attempt, att Attempt, sanitiz
 	if att.CacheTelemetry != nil {
 		ct := *att.CacheTelemetry
 		canonical.CacheTelemetry = &ct
+	}
+	if att.Summary != "" {
+		canonical.Summary = att.Summary
+	}
+	if len(att.Annotations) > 0 {
+		canonical.Annotations = cachepresign.CloneAttemptAnnotations(att.Annotations)
 	}
 }
 

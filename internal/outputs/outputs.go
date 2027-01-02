@@ -82,7 +82,7 @@ func isForbiddenEnvName(name, triggerPrefix string) bool {
 	upper := strings.ToUpper(name)
 	switch upper {
 	case "PATH", "HOME", "TMPDIR", "TEMP", "TMP", "CI", "GIT_TERMINAL_PROMPT",
-		"CHEF_ARTIFACT_DIR", "CHEF_OUTPUT", "GITHUB_OUTPUT",
+		"CHEF_ARTIFACT_DIR", "CHEF_OUTPUT", "GITHUB_OUTPUT", "CHEF_STEP_SUMMARY", "GITHUB_STEP_SUMMARY",
 		"GOPATH", "GOMODCACHE", "GOFLAGS", "CARGO_HOME", "RUSTUP_HOME",
 		"PWD", "OLDPWD", "SHLVL", "_":
 		return true

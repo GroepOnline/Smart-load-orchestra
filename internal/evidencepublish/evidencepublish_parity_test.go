@@ -188,7 +188,7 @@ func TestWriteMarkdownCodeAndCheckOutputParity(t *testing.T) {
 			job.Impact.ExecutionTimeoutSec = tc.timeout
 			curEv := ev
 			curEv.LogComplete = tc.logComplete
-			got := checkOutput(curEv, job, "success")
+			got := checkOutput(curEv, job, domain.Attempt{}, "success")
 			want := refCheckOutput(curEv, job, "success")
 			if got.Title != want.Title || got.Summary != want.Summary || got.Text != want.Text {
 				t.Fatalf("checkOutput mismatch:\n got=%#v\nwant=%#v", got, want)

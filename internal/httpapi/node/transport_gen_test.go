@@ -928,6 +928,18 @@ func TestStrictTransportRejectsInvalidRequests(t *testing.T) {
 }
 
 func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
+	if AttemptAnnotationsLevel("m0-invalid").Valid() {
+		t.Errorf("invalid AttemptAnnotationsLevel should be rejected")
+	}
+	if !AttemptAnnotationsLevelError.Valid() {
+		t.Errorf("AttemptAnnotationsLevelError should be valid")
+	}
+	if !AttemptAnnotationsLevelNotice.Valid() {
+		t.Errorf("AttemptAnnotationsLevelNotice should be valid")
+	}
+	if !AttemptAnnotationsLevelWarning.Valid() {
+		t.Errorf("AttemptAnnotationsLevelWarning should be valid")
+	}
 	if AttemptHandoffMode("m0-invalid").Valid() {
 		t.Errorf("invalid AttemptHandoffMode should be rejected")
 	}
@@ -1002,6 +1014,18 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if !AttemptStateSucceeded.Valid() {
 		t.Errorf("AttemptStateSucceeded should be valid")
+	}
+	if AttemptAnnotationLevel("m0-invalid").Valid() {
+		t.Errorf("invalid AttemptAnnotationLevel should be rejected")
+	}
+	if !AttemptAnnotationLevelError.Valid() {
+		t.Errorf("AttemptAnnotationLevelError should be valid")
+	}
+	if !AttemptAnnotationLevelNotice.Valid() {
+		t.Errorf("AttemptAnnotationLevelNotice should be valid")
+	}
+	if !AttemptAnnotationLevelWarning.Valid() {
+		t.Errorf("AttemptAnnotationLevelWarning should be valid")
 	}
 	if AttemptCacheConfigMode("m0-invalid").Valid() {
 		t.Errorf("invalid AttemptCacheConfigMode should be rejected")

@@ -3,11 +3,13 @@
   import { capitalize, formatBytes, formatDurationMs, formatRelativeTime, statusTone } from "../lib/format";
   import type { OrchestraStore } from "../lib/store.svelte";
   import type {
+    AttemptRecord,
     JobDiagnostics,
     JobDiagnosticsCacheTelemetry,
     JobInspectorTab,
     JobRecord,
   } from "../lib/types";
+  import AttemptEvidenceCard from "./AttemptEvidenceCard.svelte";
   import BottomSheet from "./BottomSheet.svelte";
   import Icon from "./Icon.svelte";
   import JobAttemptsPanel from "./JobAttemptsPanel.svelte";
@@ -48,6 +50,14 @@
     (diagnostics?.service_refs?.length ?? job.service_refs?.length ?? 0) +
       (diagnostics?.services?.length ?? job.services?.length ?? 0),
   );
+  let attempts = $derived<AttemptRecord[]>(store.attemptsByJob[job.id] ?? []);
+  let latestAttempt = $derived<AttemptRecord | undefined>(
+    attempts.length > 0 ? attempts[attempts.length - 1] : undefined,
+  );
+
+  $effect(() => {
+    void store.loadJobAttempts(job.id);
+  });
 
   $effect(() => {
     const targetJobId = job.id;
@@ -146,7 +156,7 @@
   </div>
 
   {#if activeTab === "summary"}
-    <div id="job-panel-summary" role="tabpanel" aria-labelledby="job-tab-summary" class="diag-stack">
+    <div id="job-panel-summary" role="tabpanel" aria-labelledby="job-tab-summary" class="summary-stack">
       <div class="card detail-grid">
         <div class="kv">
           <span class="k">Pool</span>
@@ -193,6 +203,9 @@
           <span class="v mono">{formatRelativeTime(job.updated_at)}</span>
         </div>
       </div>
+      {#if latestAttempt && (latestAttempt.summary || (latestAttempt.annotations && latestAttempt.annotations.length > 0))}
+        <AttemptEvidenceCard summary={latestAttempt.summary} annotations={latestAttempt.annotations} />
+      {/if}
 
       {#if loadingDiag}
         <div class="card status-box" role="status" aria-live="polite">Loading execution diagnostics…</div>
@@ -367,6 +380,7 @@
     align-self: flex-start; padding: 6px 12px; border-radius: 8px; font-size: 12px; font-weight: 600;
     background: var(--surface-lowest); color: var(--primary); border: 1px solid var(--primary);
   }
+  .summary-stack { display: flex; flex-direction: column; gap: 10px; }
   .chip-row { display: flex; flex-wrap: wrap; gap: 6px; }
   .chip, .pill-warn {
     font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--surface-container);

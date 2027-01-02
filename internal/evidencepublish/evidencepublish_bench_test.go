@@ -109,7 +109,7 @@ func BenchmarkCheckOutput(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		out := checkOutput(ev, job, "success")
+		out := checkOutput(ev, job, domain.Attempt{}, "success")
 		if out == nil || out.Text == "" {
 			b.Fatal("empty check output")
 		}

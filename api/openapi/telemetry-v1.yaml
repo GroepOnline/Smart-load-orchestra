@@ -1147,6 +1147,16 @@ components:
           type: object
           additionalProperties:
             type: string
+        summary:
+          description: Optional bounded, secret-redacted Markdown step summary emitted by the attempt.
+          type: string
+          maxLength: 65536
+        annotations:
+          description: Optional bounded, secret-redacted structured log annotations emitted by the attempt.
+          type: array
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/AttemptAnnotation'
         state:
           type: string
           enum:
@@ -1170,6 +1180,50 @@ components:
         - isolation_class
         - estimated_units
         - state
+      additionalProperties: false
+    AttemptAnnotation:
+      description: "Structured log annotation extracted from ::error::, ::warning::, or ::notice:: workflow commands."
+      type: object
+      properties:
+        level:
+          description: Severity level of the annotation.
+          type: string
+          enum:
+            - notice
+            - warning
+            - error
+        message:
+          description: Secret-redacted annotation message text.
+          type: string
+          minLength: 1
+          maxLength: 4096
+        file:
+          description: Optional workspace-relative file path associated with the annotation.
+          type: string
+          maxLength: 1024
+        line:
+          description: Optional 1-based start line number.
+          type: integer
+          minimum: 1
+        end_line:
+          description: Optional 1-based end line number.
+          type: integer
+          minimum: 1
+        col:
+          description: Optional 1-based start column number.
+          type: integer
+          minimum: 1
+        end_column:
+          description: Optional 1-based end column number.
+          type: integer
+          minimum: 1
+        title:
+          description: Optional short title for the annotation.
+          type: string
+          maxLength: 256
+      required:
+        - level
+        - message
       additionalProperties: false
     Event:
       description: Shard-routed telemetry and lifecycle outbox event record.
