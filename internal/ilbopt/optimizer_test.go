@@ -11,6 +11,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbopt"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/ilboptcore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbsim"
 )
 
@@ -91,13 +92,13 @@ func TestLoadAndParseConfig(t *testing.T) {
 	if _, err := ilbopt.LoadConfig(filepath.Join(t.TempDir(), "missing.json")); err == nil {
 		t.Fatal("expected error for missing config file")
 	}
-	if _, err := ilbopt.ParseConfig([]byte(`{"schema_version": 2}`)); err == nil {
+	if _, err := ilboptcore.ParseSettings([]byte(`{"schema_version": 2}`)); err == nil {
 		t.Fatal("expected error for unsupported schema_version")
 	}
-	if _, err := ilbopt.ParseConfig([]byte(`{"schema_version": 1, "unknown_field": true}`)); err == nil {
+	if _, err := ilboptcore.ParseSettings([]byte(`{"schema_version": 1, "unknown_field": true}`)); err == nil {
 		t.Fatal("expected error for unknown field")
 	}
-	if _, err := ilbopt.ParseConfig([]byte(`{"schema_version": 1}{}`)); err == nil {
+	if _, err := ilboptcore.ParseSettings([]byte(`{"schema_version": 1}{}`)); err == nil {
 		t.Fatal("expected error for trailing data")
 	}
 
@@ -116,8 +117,8 @@ func TestLoadAndParseConfig(t *testing.T) {
 		if mErr != nil {
 			t.Fatalf("marshal config failed: %v", mErr)
 		}
-		if _, pErr := ilbopt.ParseConfig(encoded); pErr == nil {
-			t.Fatalf("expected ParseConfig to reject step_scale=%v", badScale)
+		if _, pErr := ilboptcore.ParseSettings(encoded); pErr == nil {
+			t.Fatalf("expected ParseSettings to reject step_scale=%v", badScale)
 		}
 	}
 }
@@ -137,7 +138,7 @@ func TestMutateRespectsBoundsAndPreservesSafetyLimits(t *testing.T) {
 	rng := rand.New(rand.NewChaCha8(key))
 
 	for range 100 {
-		cand, desc, err := ilbopt.Mutate(base, rng, bounds, 0.5)
+		cand, desc, err := ilboptcore.Mutate(base, rng, bounds, 0.5)
 		if err != nil {
 			t.Fatalf("Mutate failed: %v", err)
 		}
@@ -160,7 +161,7 @@ func TestMutateRespectsBoundsAndPreservesSafetyLimits(t *testing.T) {
 	equalDecay := base
 	equalDecay.PeakDecay = equalDecay.EWMADecay
 	for range 50 {
-		cand, _, err := ilbopt.Mutate(equalDecay, rng, bounds, 1.0)
+		cand, _, err := ilboptcore.Mutate(equalDecay, rng, bounds, 1.0)
 		if err != nil {
 			t.Fatalf("Mutate with equal decays failed: %v", err)
 		}
@@ -171,7 +172,7 @@ func TestMutateRespectsBoundsAndPreservesSafetyLimits(t *testing.T) {
 
 	// Mutate must reject invalid stepScale values rather than silently falling back.
 	for _, badScale := range []float64{0, -0.1, 1.5, math.NaN(), math.Inf(1)} {
-		if _, _, err := ilbopt.Mutate(base, rng, bounds, badScale); err == nil {
+		if _, _, err := ilboptcore.Mutate(base, rng, bounds, badScale); err == nil {
 			t.Fatalf("expected Mutate to reject invalid stepScale=%v", badScale)
 		}
 	}
@@ -195,7 +196,7 @@ func TestMutateAndOptimizeNon1e4BoundsStayWithinBounds(t *testing.T) {
 	rng := rand.New(rand.NewChaCha8(key))
 
 	for i := range 200 {
-		cand, _, err := ilbopt.Mutate(base, rng, bounds, 1.0)
+		cand, _, err := ilboptcore.Mutate(base, rng, bounds, 1.0)
 		if err != nil {
 			t.Fatalf("iteration %d Mutate failed: %v", i, err)
 		}

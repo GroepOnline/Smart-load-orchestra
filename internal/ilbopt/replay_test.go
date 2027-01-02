@@ -9,6 +9,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbreplay"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbreplayopt"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbsim"
 )
@@ -94,9 +95,9 @@ func makeOptimizerReplayBundle(t *testing.T) ilbsim.ReplayBundle {
 		buf.Write(raw)
 		buf.WriteByte('\n')
 	}
-	bundle, err := ilbsim.LoadReplayBundle(strings.NewReader(buf.String()))
+	bundle, err := ilbreplay.LoadBundle(strings.NewReader(buf.String()))
 	if err != nil {
-		t.Fatalf("LoadReplayBundle: %v", err)
+		t.Fatalf("ilbreplay.LoadBundle: %v", err)
 	}
 	return bundle
 }

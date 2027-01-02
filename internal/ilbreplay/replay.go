@@ -52,9 +52,6 @@ type Result struct {
 	Violations                                                                             []string
 }
 
-// SafetyViolations returns the total number of offline and PSI safety breaches.
-func (r Result) SafetyViolations() int { return r.OfflineAssigns + r.PSIAssigns }
-
 // ExceedsPSILimits reports whether psi breaches any positive threshold in limits.
 func ExceedsPSILimits(psi ilb.PSI, limits ilb.PSILimits) bool {
 	return (limits.CPUAvg10 > 0 && psi.CPUAvg10 > limits.CPUAvg10) ||

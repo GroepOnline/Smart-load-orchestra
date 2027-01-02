@@ -168,7 +168,7 @@ func TestRunUnifiedReplaySemanticsAndFloorPSI(t *testing.T) {
 	if withDigest.Decisions != 1 || withDigest.DeadSelectors != 1 || withDigest.DegradedRatio != 0.5 {
 		t.Fatalf("unexpected counts/degraded ratio: %+v", withDigest)
 	}
-	if withDigest.Outcomes.MeanLatencyMs != 500 || withDigest.SafetyViolations() != 0 {
+	if withDigest.Outcomes.MeanLatencyMs != 500 || withDigest.OfflineAssigns != 0 || withDigest.PSIAssigns != 0 {
 		t.Fatalf("unexpected outcomes/safety: %+v", withDigest)
 	}
 
@@ -179,7 +179,7 @@ func TestRunUnifiedReplaySemanticsAndFloorPSI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run with floor PSI: %v", err)
 	}
-	if floorRes.PSIAssigns != 1 || floorRes.SafetyViolations() != 1 || len(floorRes.Violations) != 1 {
+	if floorRes.PSIAssigns != 1 || floorRes.OfflineAssigns != 0 || len(floorRes.Violations) != 1 {
 		t.Fatalf("expected 1 floor PSI violation, got %+v", floorRes)
 	}
 }

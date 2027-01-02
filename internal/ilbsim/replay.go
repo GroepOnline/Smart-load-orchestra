@@ -1,8 +1,6 @@
 package ilbsim
 
 import (
-	"io"
-
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbreplay"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/replayschema"
@@ -47,9 +45,6 @@ type ReplayResult struct {
 
 // SafetyViolations returns the total number of offline and PSI safety breaches.
 func (r ReplayResult) SafetyViolations() int { return r.OfflineAssigns + r.PSIAssigns }
-
-// LoadReplayBundle parses, validates, and sorts a JSONL replay bundle from r.
-func LoadReplayBundle(r io.Reader) (ReplayBundle, error) { return ilbreplay.LoadBundle(r) }
 
 // LoadReplayBundleFile opens and parses a JSONL replay bundle from path.
 func LoadReplayBundleFile(path string) (ReplayBundle, error) { return ilbreplay.LoadBundleFile(path) }

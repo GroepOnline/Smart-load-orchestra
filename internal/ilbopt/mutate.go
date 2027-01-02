@@ -1,8 +1,6 @@
 package ilbopt
 
 import (
-	"math/rand/v2"
-
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilboptcore"
 )
@@ -22,9 +20,3 @@ func DefaultSearchBounds() SearchBounds { return ilboptcore.DefaultSearchBounds(
 
 // ClonePolicy returns a deep copy of pol so mutations never alias maps.
 func ClonePolicy(pol ilb.PolicyConfig) ilb.PolicyConfig { return ilboptcore.ClonePolicy(pol) }
-
-// Mutate perturbs 1 to 3 tunable policy parameters deterministically within
-// bounds using rng and returns the mutated policy and a summary of changes.
-func Mutate(base ilb.PolicyConfig, rng *rand.Rand, bounds SearchBounds, stepScale float64) (ilb.PolicyConfig, string, error) {
-	return ilboptcore.Mutate(base, rng, bounds, stepScale)
-}

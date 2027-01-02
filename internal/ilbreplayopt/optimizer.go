@@ -29,9 +29,6 @@ type (
 // DefaultSettings returns the validated Class-C settings from configs/ilb-optimizer.json.
 func DefaultSettings() Settings { return ilboptcore.DefaultSettings() }
 
-// ParseSettings decodes and validates a JSON optimizer configuration document.
-func ParseSettings(raw []byte) (Settings, error) { return ilboptcore.ParseSettings(raw) }
-
 // LoadReplayBundle parses, validates, and deterministically sorts a JSONL replay bundle.
 func LoadReplayBundle(r io.Reader) (ReplayBundle, error) { return ilbreplay.LoadBundle(r) }
 
