@@ -57,6 +57,16 @@ func isTestSupportPackage(p *packages.Package) bool {
 	return strings.HasSuffix(p.Name, "test") || p.Name == "testutil"
 }
 
+func isRootProdFunc(p *packages.Package, fd *ast.FuncDecl, generated bool) bool {
+	if generated || isEntryPoint(p, fd) {
+		return true
+	}
+	if !token.IsExported(fd.Name.Name) {
+		return false
+	}
+	return !isInternalPackage(p) || isTestSupportPackage(p)
+}
+
 func findOrphanedInternalPackages(absRoot string, pkgs []*packages.Package) []string {
 	imported := make(map[string]bool, len(pkgs))
 	for _, p := range pkgs {
@@ -233,7 +243,9 @@ func markPackageDeprecatedUses(
 		return
 	}
 	if isInternalPackage(p) && p.Types != nil {
-		ignoredRefs := collectIgnoredFileRefs(p)
+		ignoredByPkg := map[string]map[string]bool{}
+		collectIgnoredFileRefsInto(p, ignoredByPkg)
+		ignoredRefs := ignoredByPkg[p.PkgPath]
 		for obj := range deprecated {
 			if obj.Pkg() == p.Types && ignoredRefs[obj.Name()] {
 				referenced[obj] = true
