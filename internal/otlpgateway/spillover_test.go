@@ -107,24 +107,20 @@ func TestSpilloverConcurrentAppendDoesNotStallDuringDrain(t *testing.T) {
 	var drained atomic.Int64
 	var wg sync.WaitGroup
 
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for range concurrentAppends {
 			if buf.Append(sampleEventWorkItem("concurrent")) {
 				appended.Add(1)
 			}
 		}
-	}()
+	})
 
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for range 40 {
 			batch := buf.Drain(8)
 			drained.Add(int64(len(batch)))
 		}
-	}()
+	})
 
 	wg.Wait()
 

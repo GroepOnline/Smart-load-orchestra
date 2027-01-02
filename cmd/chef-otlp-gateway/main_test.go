@@ -3,10 +3,32 @@ package main
 import (
 	"bytes"
 	"context"
+	"net"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/otlpgateway"
 )
+
+func TestServeReturnsListenerError(t *testing.T) {
+	gw, err := otlpgateway.New(otlpgateway.Config{
+		Auth:   otlpgateway.AuthConfig{BearerTokens: []string{"test-gateway-token"}},
+		Client: &http.Client{Timeout: time.Second},
+	})
+	if err != nil {
+		t.Fatalf("otlpgateway.New: %v", err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("net.Listen: %v", err)
+	}
+	_ = ln.Close()
+	if err := serve(context.Background(), ln, gw); err == nil {
+		t.Fatal("expected serve to return error on closed listener")
+	}
+}
 
 func TestRunVersionFlag(t *testing.T) {
 	var out bytes.Buffer

@@ -105,6 +105,22 @@ func (c *Config) Validate() error {
 	if c.MaxBodyBytes <= 0 {
 		c.MaxBodyBytes = defaultMaxBodyBytes
 	}
+	if err := c.validateSpillover(); err != nil {
+		return err
+	}
+	if err := c.validateDatadog(); err != nil {
+		return err
+	}
+	if err := c.validatePostHog(); err != nil {
+		return err
+	}
+	if err := c.validateOTLPForward(); err != nil {
+		return err
+	}
+	return c.validateSentry()
+}
+
+func (c *Config) validateSpillover() error {
 	if c.SpilloverMaxBytes <= 0 {
 		c.SpilloverMaxBytes = defaultSpilloverBytes
 	}
@@ -117,16 +133,7 @@ func (c *Config) Validate() error {
 	if c.SpilloverSegmentMaxBytes > c.SpilloverMaxBytes {
 		c.SpilloverSegmentMaxBytes = c.SpilloverMaxBytes
 	}
-	if err := c.validateDatadog(); err != nil {
-		return err
-	}
-	if err := c.validatePostHog(); err != nil {
-		return err
-	}
-	if err := c.validateOTLPForward(); err != nil {
-		return err
-	}
-	return c.validateSentry()
+	return nil
 }
 
 func (c *Config) validateDatadog() error {

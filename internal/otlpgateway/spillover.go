@@ -60,10 +60,6 @@ type spilloverBuffer struct {
 	corruptLines atomic.Int64
 }
 
-func newSpilloverBuffer(dir string, maxBytes int64) (*spilloverBuffer, error) {
-	return newSegmentedSpilloverBuffer(dir, maxBytes, defaultSpilloverSegmentBytes, nil)
-}
-
 func newSegmentedSpilloverBuffer(dir string, maxBytes, segmentMaxBytes int64, onCorrupt func()) (*spilloverBuffer, error) {
 	cleanDir := filepath.Clean(dir)
 	if err := os.MkdirAll(cleanDir, 0o700); err != nil {
@@ -143,7 +139,7 @@ func (s *spilloverBuffer) migrateLegacyFile() {
 }
 
 func (s *spilloverBuffer) loadCheckpoint(segments map[string]struct{}) {
-	raw, err := os.ReadFile(filepath.Join(s.dir, drainOffsetFileName)) //nolint:gosec // bounded spillover directory
+	raw, err := os.ReadFile(filepath.Join(s.dir, drainOffsetFileName))
 	if err != nil {
 		return
 	}
@@ -411,10 +407,7 @@ func (s *spilloverBuffer) finishSegment(segName, segPath string, segSize int64) 
 	}
 	for {
 		cur := s.totalBytes.Load()
-		next := cur - segSize
-		if next < 0 {
-			next = 0
-		}
+		next := max(cur-segSize, 0)
 		if s.totalBytes.CompareAndSwap(cur, next) {
 			break
 		}
