@@ -44,7 +44,7 @@
     },
     "internal/runtime": {
       "files": 63,
-      "lines": 12963
+      "lines": 12957
     },
     "internal/telemetryapi": {
       "files": 22,

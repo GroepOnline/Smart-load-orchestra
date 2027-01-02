@@ -167,3 +167,56 @@ func TestRenderValkeyACLPerPlaneUsersAndErrors(t *testing.T) {
 		t.Error("expected error for missing ACL file")
 	}
 }
+
+func TestRenderValkeyACLPerPlaneNodeSelectors(t *testing.T) {
+	t.Parallel()
+	aclPath := filepath.Join(repoRootForTest(t), "configs", "valkey-acl.json")
+	rendered, err := RenderValkeyACLFromFile(aclPath, ValkeyACLOptions{
+		ServerPasswordHash:    strings.Repeat("a", 64),
+		RelayPasswordHash:     strings.Repeat("b", 64),
+		HealthPasswordHash:    strings.Repeat("c", 64),
+		PerPlaneUsers:         true,
+		ControlPasswordHash:   strings.Repeat("d", 64),
+		NodePasswordHash:      strings.Repeat("e", 64),
+		TelemetryPasswordHash: strings.Repeat("f", 64),
+	})
+	if err != nil {
+		t.Fatalf("RenderValkeyACLFromFile(PerPlaneUsers): %v", err)
+	}
+	if err := ValidateRenderedValkeyACL(rendered); err != nil {
+		t.Fatalf("ValidateRenderedValkeyACL(PerPlaneUsers): %v", err)
+	}
+
+	users := map[string]string{}
+	for line := range strings.SplitSeq(strings.TrimSpace(rendered), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && fields[0] == "user" {
+			users[fields[1]] = line
+		}
+	}
+	nodeLine := users["orchestra_node"]
+	relayLine := users["orchestra_relay"]
+	telemetryLine := users["orchestra_telemetry"]
+	if nodeLine == "" || relayLine == "" || telemetryLine == "" {
+		t.Fatalf("missing per-plane user lines in rendered ACL:\n%s", rendered)
+	}
+
+	wantDrainingSel := "(%R~{tenant:ctl-system}:idx-draining-backfill-complete %RW~{tenant:ctl-system}:idx:draining %RW~{tenant:ctl-system}:ent:* +evalsha +script|load +waitaof +get +hget +hmget +zrange +zrangebyscore +zrem)"
+	wantCacheSel := "(%R~{tenant:ctl-cache-store}:ent:* %R~{tenant:ctl-pool}:ent:* %R~{tenant:ctl-secret-ref}:ent:* +hget +hmget)"
+	for _, want := range []string{"+get", "+zscan", wantDrainingSel, wantCacheSel} {
+		if !strings.Contains(nodeLine, want) {
+			t.Errorf("orchestra_node ACL missing %q\nline: %s", want, nodeLine)
+		}
+	}
+	for _, forbidden := range []string{"%RW~{tenant:*", "{dpop:control:", "{dpop:telemetry:", "{tenant:exl}:lease:worker:control:"} {
+		if strings.Contains(nodeLine, forbidden) {
+			t.Errorf("orchestra_node ACL must not contain %q\nline: %s", forbidden, nodeLine)
+		}
+	}
+	if strings.Contains(relayLine, wantDrainingSel) || strings.Contains(relayLine, wantCacheSel) {
+		t.Errorf("orchestra_relay ACL must not be broadened with acl_exec selectors:\n%s", relayLine)
+	}
+	if strings.Contains(telemetryLine, wantDrainingSel) || strings.Contains(telemetryLine, wantCacheSel) {
+		t.Errorf("orchestra_telemetry ACL must not be broadened with acl_exec selectors:\n%s", telemetryLine)
+	}
+}

@@ -18,7 +18,7 @@ import (
 type AttestationVerifier func(ctx context.Context, cfg release.AttestationConfig, stderr io.Writer) int
 
 // AssembleManifestFromDir reads per-service ServiceDigestRecord JSON files from inputDir,
-// verifies all four required services are present and consistent, and returns an ImageManifest.
+// verifies all five required services are present and consistent, and returns an ImageManifest.
 func AssembleManifestFromDir(inputDir, repo, expectedTag, expectedVersion, expectedSHA string) (ImageManifest, error) {
 	entries, err := os.ReadDir(inputDir)
 	if err != nil {
@@ -43,7 +43,7 @@ func AssembleManifestFromDir(inputDir, repo, expectedTag, expectedVersion, expec
 	return AssembleManifest(records, repo, expectedTag, expectedVersion, expectedSHA)
 }
 
-// AssembleManifest validates and builds a canonical four-service ImageManifest.
+// AssembleManifest validates and builds a canonical five-service ImageManifest.
 func AssembleManifest(records []ServiceDigestRecord, repo, expectedTag, expectedVersion, expectedSHA string) (ImageManifest, error) {
 	if strings.TrimSpace(repo) == "" {
 		return ImageManifest{}, errors.New("repository is required")
@@ -100,7 +100,7 @@ func AssembleManifest(records []ServiceDigestRecord, repo, expectedTag, expected
 	}, nil
 }
 
-// ValidateManifest validates a loaded ImageManifest has all four services and valid immutable digests.
+// ValidateManifest validates a loaded ImageManifest has all five services and valid immutable digests.
 func ValidateManifest(m ImageManifest) error {
 	if m.SchemaVersion != ImageManifestSchemaVersion {
 		return fmt.Errorf("unsupported manifest schema_version %d (want %d)", m.SchemaVersion, ImageManifestSchemaVersion)
@@ -153,7 +153,7 @@ func WriteManifest(path string, m ImageManifest) error {
 	return writeJSONFile(path, m)
 }
 
-// VerifyManifestAttestations verifies SLSA provenance and immutable sha256 digests for all four
+// VerifyManifestAttestations verifies SLSA provenance and immutable sha256 digests for all five
 // OCI images in the manifest before any container pull or start.
 func VerifyManifestAttestations(
 	ctx context.Context,

@@ -16,10 +16,6 @@ import (
 	"github.com/moby/moby/client"
 )
 
-func (d *MobyRootlessDriver) buildContainerCreateOptions(req SandboxRequest, imageRef string, mounts []mount.Mount) client.ContainerCreateOptions {
-	return d.buildPrimaryContainerCreateOptions(req, imageRef, mounts, "")
-}
-
 func (d *MobyRootlessDriver) buildPrimaryContainerCreateOptions(req SandboxRequest, imageRef string, mounts []mount.Mount, sharedNetContainerID string) client.ContainerCreateOptions {
 	return mobypod.BuildPrimaryOptions(mobypod.PrimaryOptionsConfig{
 		ImageRef: imageRef, Argv: req.Argv, Dir: req.Dir, Env: req.Env,
@@ -60,7 +56,12 @@ func (d *MobyRootlessDriver) newContainerSandboxSpec(containerID, imageDigest st
 			if len(sidecars) == 0 {
 				return d.executeContainer(ctx, containerID, stdout, stderr)
 			}
-			return mobysidecar.Execute(ctx, d.api, d.dialTCP, mobyKillTimeout, containerID, sidecars, attemptNet, stdout, stderr)
+			probeMeta := mobysidecar.ProbeMeta{
+				PidsMax:            d.pidsMax,
+				SeccompProfileJSON: d.seccompProfileJSON,
+				Labels:             d.baseContainerLabels(req.AttemptID),
+			}
+			return mobysidecar.Execute(ctx, d.api, d.sidecarProbe, probeMeta, mobyKillTimeout, containerID, sidecars, attemptNet, stdout, stderr)
 		},
 		Cleanup: func() error {
 			cleanupOnce.Do(func() {
@@ -77,6 +78,24 @@ func (d *MobyRootlessDriver) newContainerSandboxSpec(containerID, imageDigest st
 
 func (d *MobyRootlessDriver) executeContainer(ctx context.Context, containerID string, stdout, stderr io.Writer) (int, error) {
 	return mobypod.ExecuteContainer(ctx, d.api, mobyKillTimeout, containerID, stdout, stderr)
+}
+
+func (d *MobyRootlessDriver) runPodReadinessProbe(ctx context.Context, req mobypod.ReadinessProbeRequest) error {
+	return mobypod.RunPodReadinessProbe(ctx, d.api, mobyKillTimeout, mobyCleanupTimeout, req)
+}
+
+func (d *MobyRootlessDriver) runSidecarTCPProbe(ctx context.Context, req mobysidecar.TCPProbeRequest) error {
+	var netID, netName string
+	if req.AttemptNet != nil {
+		netID, netName = req.AttemptNet.ID, req.AttemptNet.Name
+	}
+	return mobypod.RunBridgeReadinessProbe(ctx, d.api, mobyKillTimeout, mobyCleanupTimeout, mobypod.BridgeProbeRequest{
+		NetworkID: netID, NetworkName: netName, SidecarID: req.SidecarID, ServiceName: req.ServiceName,
+		TargetAddr: req.TargetAddr, Interval: req.Interval, DialTimeout: req.DialTimeout, Timeout: req.Timeout,
+		ProbeImageRef: req.ProbeImageRef, PidsMax: req.PidsMax, SeccompProfileJSON: req.SeccompProfileJSON,
+		Labels: req.Labels, RoleLabelKey: mobysidecar.LabelRole, RoleLabelValue: mobysidecar.RoleProbe, ServiceLabelKey: mobysidecar.LabelServiceName,
+		CheckSidecar: func(c context.Context) error { return mobysidecar.CheckSidecarRunning(c, d.api, req.SidecarID) },
+	})
 }
 
 func (d *MobyRootlessDriver) ownerPID() int {

@@ -68,9 +68,10 @@ func (d *BlueGreenDeployer) syncAndStartStandby(ctx context.Context, target stri
 
 func buildUpstreamPointerCmd(profile EnvironmentProfile, color, releaseDir string) string {
 	serverPort, relayPort, bridgePort := profile.PortsForColor(color)
+	otlpGatewayPort := profile.OTLPGatewayPortForColor(color)
 	cmd := fmt.Sprintf(
-		"set -euo pipefail && printf 'ACTIVE_COLOR=%s\\nACTIVE_SERVER_PORT=%d\\nACTIVE_RELAY_PORT=%d\\nACTIVE_BRIDGE_PORT=%d\\n' > %s/%s.new && mv %s/%s.new %s/%s && printf '%s\\n' > %s/%s",
-		color, serverPort, relayPort, bridgePort,
+		"set -euo pipefail && printf 'ACTIVE_COLOR=%s\\nACTIVE_SERVER_PORT=%d\\nACTIVE_RELAY_PORT=%d\\nACTIVE_BRIDGE_PORT=%d\\nACTIVE_OTLP_GATEWAY_PORT=%d\\n' > %s/%s.new && mv %s/%s.new %s/%s && printf '%s\\n' > %s/%s",
+		color, serverPort, relayPort, bridgePort, otlpGatewayPort,
 		profile.BaseDir, upstreamTargetFile,
 		profile.BaseDir, upstreamTargetFile,
 		profile.BaseDir, upstreamTargetFile,

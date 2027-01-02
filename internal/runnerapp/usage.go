@@ -68,7 +68,7 @@ func runnerWorkloadFlagGroups() []flagGroup {
 				"local-cache-root", "local-cache-quota-bytes",
 				"moby-socket", "moby-trusted-root-file", "moby-attestation-dir",
 				"moby-seccomp-profile", "moby-expected-issuer", "moby-expected-repo",
-				"moby-expected-signer-workflow", "moby-max-cached-images",
+				"moby-expected-signer-workflow", "moby-pause-image", "moby-probe-image", "moby-max-cached-images",
 				"secret-delivery", "secret-tmpfs-root",
 			},
 		},
