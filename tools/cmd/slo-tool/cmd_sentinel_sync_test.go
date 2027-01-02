@@ -61,4 +61,35 @@ func TestWaveBSentinelAndSyncCommands(t *testing.T) {
 	if rc := run([]string{"sync-report"}, strings.NewReader(""), &stdout, &stderr); rc != 0 {
 		t.Fatalf("sync-report rc=%d stderr=%s", rc, stderr.String())
 	}
+
+	t.Setenv("LINEAR_OUTCOME", "success")
+	t.Setenv("LINEAR_CONCLUSION", "success")
+	t.Setenv("NOTION_OUTCOME", "success")
+	t.Setenv("NOTION_CONCLUSION", "success")
+	t.Setenv("RUN_ATTEMPT", "2")
+	if rc := run([]string{"sync-report"}, strings.NewReader(""), &stdout, &stderr); rc != 0 {
+		t.Fatalf("sync-report RUN_ATTEMPT=2 rc=%d stderr=%s", rc, stderr.String())
+	}
+
+	relOut := filepath.Join(dir, "rel_out")
+	t.Setenv("GITHUB_OUTPUT", relOut)
+	if rc := run([]string{
+		"sync-meta",
+		"--release-tag", "v2.0.0",
+		"--commit-sha", "0123456789abcdef",
+		"--release-url", "https://github.com/org/repo/releases/tag/v2.0.0",
+		"--oci-digest", "sha256:cafe",
+		"--commits-stdin",
+	}, strings.NewReader("feat: ship 1GR-900\n"), &stdout, &stderr); rc != 0 {
+		t.Fatalf("sync-meta release rc=%d stderr=%s", rc, stderr.String())
+	}
+	relRaw, err := os.ReadFile(relOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"event_type=release", "release_tag=v2.0.0", "issue_ids=1GR-900", "idempotency_key=slo-sync:release:v2.0.0"} {
+		if !strings.Contains(string(relRaw), want) {
+			t.Errorf("sync-meta release output missing %q:\n%s", want, string(relRaw))
+		}
+	}
 }
