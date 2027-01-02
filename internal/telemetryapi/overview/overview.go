@@ -5,7 +5,9 @@ package overview
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"strconv"
 	"time"
@@ -61,8 +63,16 @@ var overviewJobFilterIndexes = []redisstore.JobFilterIndex{
 	{Kind: redisstore.JobFilterState, State: domain.JobFailed},
 }
 
-type jobStateView struct {
-	State domain.JobState `json:"state"`
+type jobSidecarView struct {
+	State       domain.JobState           `json:"state"`
+	ServiceRefs []string                  `json:"service_refs,omitempty"`
+	Services    []domain.ServiceContainer `json:"services,omitempty"`
+}
+
+type attemptOverviewView struct {
+	JobID          string                        `json:"job_id"`
+	State          domain.AttemptState           `json:"state"`
+	CacheTelemetry *domain.AttemptCacheTelemetry `json:"cache_telemetry,omitempty"`
 }
 
 type systemStatusView struct {
@@ -79,9 +89,18 @@ type approvalStatusView struct {
 
 type overviewBoxedFields struct {
 	activeLeases     int
+	activeSidecars   int
 	pendingApprovals int
 	jobCounts        telemetryhttp.OverviewJobStateCounts
 	runnerCounts     telemetryhttp.OverviewRunnerStatusCounts
+	cacheTelemetry   telemetryhttp.OverviewCacheTelemetry
+}
+
+func jobSidecarCount(job jobSidecarView) int {
+	if len(job.Services) > 0 {
+		return len(job.Services)
+	}
+	return len(job.ServiceRefs)
 }
 
 func countJobs(ctx context.Context, entities domain.EntityStore, pageLimit int) (telemetryhttp.OverviewJobStateCounts, int, error) {
@@ -95,7 +114,7 @@ func countJobs(ctx context.Context, entities domain.EntityStore, pageLimit int) 
 	var jobs telemetryhttp.OverviewJobStateCounts
 	awaiting := 0
 	_, err := scanCount(ctx, entities, pageLimit, domain.KindJob, func(raw json.RawMessage) bool {
-		var job jobStateView
+		var job jobSidecarView
 		if json.Unmarshal(raw, &job) == nil {
 			switch job.State {
 			case domain.JobQueued:
@@ -112,6 +131,65 @@ func countJobs(ctx context.Context, entities domain.EntityStore, pageLimit int) 
 		return false
 	})
 	return jobs, awaiting, err
+}
+
+func aggregateAttemptTelemetry(ctx context.Context, entities domain.EntityStore, pageLimit int) (telemetryhttp.OverviewCacheTelemetry, bool, int, error) {
+	var agg telemetryhttp.OverviewCacheTelemetry
+	activeJobIDs := make(map[string]struct{})
+	_, err := scanCount(ctx, entities, pageLimit, domain.KindAttempt, func(raw json.RawMessage) bool {
+		var att attemptOverviewView
+		if json.Unmarshal(raw, &att) != nil {
+			return false
+		}
+		if att.State.IsActive() && att.JobID != "" {
+			activeJobIDs[att.JobID] = struct{}{}
+		}
+		if att.CacheTelemetry != nil {
+			ct := att.CacheTelemetry
+			agg.SampleAttempts++
+			agg.Hits += max(ct.Hits, 0)
+			agg.Misses += max(ct.Misses, 0)
+			agg.RemoteHits += max(ct.RemoteHits, 0)
+			agg.RemoteMisses += max(ct.RemoteMisses, 0)
+			agg.RemoteDownloadBytes += max(ct.RemoteDownloadBytes, 0)
+			agg.RemoteUploadBytes += max(ct.RemoteUploadBytes, 0)
+		}
+		return false
+	})
+	if err != nil {
+		return telemetryhttp.OverviewCacheTelemetry{}, false, 0, err
+	}
+	activeSidecars, err := countSidecarsForJobs(ctx, entities, activeJobIDs)
+	if err != nil {
+		return telemetryhttp.OverviewCacheTelemetry{}, false, 0, err
+	}
+	if agg.SampleAttempts == 0 {
+		return telemetryhttp.OverviewCacheTelemetry{}, false, activeSidecars, nil
+	}
+	totalHits := agg.Hits + agg.RemoteHits
+	totalLookups := totalHits + agg.Misses + agg.RemoteMisses
+	if totalLookups > 0 {
+		agg.HitRate = float32(float64(totalHits) / float64(totalLookups))
+	}
+	return agg, true, activeSidecars, nil
+}
+
+func countSidecarsForJobs(ctx context.Context, entities domain.EntityStore, jobIDs map[string]struct{}) (int, error) {
+	total := 0
+	for jobID := range jobIDs {
+		raw, _, err := entities.Load(ctx, domain.KindJob, jobID)
+		if errors.Is(err, redisstore.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return 0, err
+		}
+		var job jobSidecarView
+		if json.Unmarshal(raw, &job) == nil {
+			total += jobSidecarCount(job)
+		}
+	}
+	return total, nil
 }
 
 func countSystems(ctx context.Context, entities domain.EntityStore, pageLimit int) (telemetryhttp.OverviewRunnerStatusCounts, error) {
@@ -154,7 +232,8 @@ func countPendingApprovals(ctx context.Context, entities domain.EntityStore, pag
 }
 
 // Build aggregates system health buckets, job state counts, active exclusive
-// leases, and pending approvals into a single telemetry Overview snapshot.
+// leases, pending approvals, active sidecars, and CAS cache telemetry into a
+// single telemetry Overview snapshot.
 func Build(ctx context.Context, entities domain.EntityStore, pageLimit int, now time.Time) (telemetryhttp.Overview, error) {
 	runnerCounts, err := countSystems(ctx, entities, pageLimit)
 	if err != nil {
@@ -172,14 +251,21 @@ func Build(ctx context.Context, entities domain.EntityStore, pageLimit int, now 
 	if err != nil {
 		return telemetryhttp.Overview{}, err
 	}
+	cacheTelemetry, hasCacheTelemetry, activeSidecars, err := aggregateAttemptTelemetry(ctx, entities, pageLimit)
+	if err != nil {
+		return telemetryhttp.Overview{}, err
+	}
 	boxed := &overviewBoxedFields{
 		activeLeases:     activeLeases,
+		activeSidecars:   activeSidecars,
 		pendingApprovals: pendingApprovals,
 		jobCounts:        jobCounts,
 		runnerCounts:     runnerCounts,
+		cacheTelemetry:   cacheTelemetry,
 	}
-	return telemetryhttp.Overview{
+	out := telemetryhttp.Overview{
 		ActiveLeases:         &boxed.activeLeases,
+		ActiveSidecars:       &boxed.activeSidecars,
 		AwaitingApprovalJobs: awaitingApproval,
 		JobStateCounts:       &boxed.jobCounts,
 		PendingApprovals:     &boxed.pendingApprovals,
@@ -187,5 +273,67 @@ func Build(ctx context.Context, entities domain.EntityStore, pageLimit int, now 
 		RunnerStatusCounts:   &boxed.runnerCounts,
 		SnapshotCursor:       strconv.FormatInt(now.UnixMilli(), 10),
 		Systems:              runnerCounts.Online,
-	}, nil
+	}
+	if hasCacheTelemetry {
+		out.CacheTelemetry = &boxed.cacheTelemetry
+	}
+	return out, nil
+}
+
+// RuntimeAttemptFromDomain converts a persisted domain.Attempt into a telemetry RuntimeAttempt.
+func RuntimeAttemptFromDomain(att domain.Attempt) telemetryhttp.RuntimeAttempt {
+	out := telemetryhttp.RuntimeAttempt{
+		Id:                 att.ID,
+		SchemaVersion:      telemetryhttp.RuntimeAttemptSchemaVersionN10,
+		Revision:           att.Revision,
+		CreatedAt:          att.CreatedAt,
+		UpdatedAt:          att.UpdatedAt,
+		JobId:              att.JobID,
+		SystemId:           att.SystemID,
+		FenceToken:         att.FenceToken,
+		HandoffMode:        telemetryhttp.RuntimeAttemptHandoffMode(att.HandoffMode),
+		IsolationClass:     att.IsolationClass,
+		EstimatedUnits:     att.EstimatedUnits,
+		State:              telemetryhttp.RuntimeAttemptState(att.State),
+		MeasuredUsage:      att.MeasuredUsage,
+		MeasuredDurationMs: att.MeasuredDurationMS,
+		LogComplete:        att.LogComplete,
+		ExecutorDigest:     att.ExecutorDigest,
+	}
+	if att.LeaseExpiresAtMs > 0 {
+		lease := att.LeaseExpiresAtMs
+		out.LeaseExpiresAtMs = &lease
+	}
+	ApplyAttemptTelemetry(att, &out)
+	return out
+}
+
+// ApplyAttemptTelemetry copies optional cache telemetry and emitted outputs from
+// a domain.Attempt onto a projected telemetryhttp.RuntimeAttempt when not already set.
+func ApplyAttemptTelemetry(att domain.Attempt, out *telemetryhttp.RuntimeAttempt) {
+	if out.CacheTelemetry == nil && att.CacheTelemetry != nil {
+		ct := *att.CacheTelemetry
+		out.CacheTelemetry = &struct {
+			Hits                *int64 `json:"hits,omitempty"`
+			Misses              *int64 `json:"misses,omitempty"`
+			RemoteDownloadBytes *int64 `json:"remote_download_bytes,omitempty"`
+			RemoteHits          *int64 `json:"remote_hits,omitempty"`
+			RemoteLatencyMs     *int64 `json:"remote_latency_ms,omitempty"`
+			RemoteMisses        *int64 `json:"remote_misses,omitempty"`
+			RemoteUploadBytes   *int64 `json:"remote_upload_bytes,omitempty"`
+		}{
+			Hits:                &ct.Hits,
+			Misses:              &ct.Misses,
+			RemoteHits:          &ct.RemoteHits,
+			RemoteMisses:        &ct.RemoteMisses,
+			RemoteDownloadBytes: &ct.RemoteDownloadBytes,
+			RemoteUploadBytes:   &ct.RemoteUploadBytes,
+			RemoteLatencyMs:     &ct.RemoteLatencyMS,
+		}
+	}
+	if out.Outputs == nil && len(att.Outputs) > 0 {
+		copied := make(map[string]string, len(att.Outputs))
+		maps.Copy(copied, att.Outputs)
+		out.Outputs = &copied
+	}
 }

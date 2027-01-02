@@ -116,13 +116,19 @@ export function parseEUSentryDSN(raw?: string): ParsedEUSentryDSN | null {
 export function parseMobileTelemetryConfig(raw: unknown): MobileTelemetryConfig | undefined {
   if (!raw || typeof raw !== "object") return undefined;
   const rec = raw as Record<string, unknown>;
-  const sentry_dsn = typeof rec.sentry_dsn === "string" ? rec.sentry_dsn.trim() : undefined;
-  const posthog_key = typeof rec.posthog_key === "string" ? rec.posthog_key.trim() : undefined;
-  const posthog_host = typeof rec.posthog_host === "string" ? rec.posthog_host.trim() : undefined;
+  const sentryDsn = typeof rec.sentry_dsn === "string" ? rec.sentry_dsn.trim() : undefined;
+  const posthogKey = typeof rec.posthog_key === "string" ? rec.posthog_key.trim() : undefined;
+  const posthogHost = typeof rec.posthog_host === "string" ? rec.posthog_host.trim() : undefined;
   const environment = typeof rec.environment === "string" ? rec.environment.trim() : undefined;
   const release = typeof rec.release === "string" ? rec.release.trim() : undefined;
-  if (!sentry_dsn && !posthog_key) return undefined;
-  return { sentry_dsn, posthog_key, posthog_host, environment, release };
+  if (!sentryDsn && !posthogKey) return undefined;
+  return {
+    sentry_dsn: sentryDsn,
+    posthog_key: posthogKey,
+    posthog_host: posthogHost,
+    environment,
+    release,
+  };
 }
 
 function scrubText(value: string): string {

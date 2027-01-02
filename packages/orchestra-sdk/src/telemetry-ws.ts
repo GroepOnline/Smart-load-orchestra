@@ -16,6 +16,17 @@ export interface TelemetryJobStateCounts {
   failed_recent: number;
 }
 
+export interface OverviewCacheTelemetry {
+  hits: number;
+  misses: number;
+  remote_hits: number;
+  remote_misses: number;
+  remote_download_bytes: number;
+  remote_upload_bytes: number;
+  hit_rate?: number;
+  sample_attempts?: number;
+}
+
 export interface TelemetryOverview {
   snapshot_cursor: string;
   systems: number;
@@ -25,6 +36,8 @@ export interface TelemetryOverview {
   job_state_counts?: TelemetryJobStateCounts;
   active_leases?: number;
   pending_approvals?: number;
+  cache_telemetry?: OverviewCacheTelemetry;
+  active_sidecars?: number;
 }
 
 export interface TelemetryTicket {

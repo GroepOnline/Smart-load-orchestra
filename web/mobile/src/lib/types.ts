@@ -1,12 +1,13 @@
-import type { TelemetryOverview, TelemetryStreamEvent } from "@groeponline/orchestra-sdk";
+import type { OverviewCacheTelemetry, TelemetryOverview, TelemetryStreamEvent } from "@groeponline/orchestra-sdk";
 
-export type { TelemetryOverview, TelemetryStreamEvent };
+export type { OverviewCacheTelemetry, TelemetryOverview, TelemetryStreamEvent };
 export type TelemetryEvent = TelemetryStreamEvent;
 
 export type TabId = "overview" | "runners" | "queue" | "approvals";
 export type RunnerFilter = "all" | "online" | "draining" | "paused";
 export type JobFilter = "all" | "queued" | "running" | "failed" | "awaiting_approval";
 export type StreamMode = "sse" | "ws" | "offline" | "reconnecting";
+export type JobInspectorTab = "summary" | "attempts" | "sidecars" | "cache";
 
 export interface SystemResources {
   cpu_millis: number;
@@ -60,15 +61,19 @@ export interface ResolvedJobOutputs {
   needs?: Record<string, string>;
 }
 
+export type ResolvedJobOutputsRecord = ResolvedJobOutputs;
+
 export interface AttemptCacheTelemetry {
-  hits: number;
-  misses: number;
-  remote_hits: number;
-  remote_misses: number;
-  remote_download_bytes: number;
-  remote_upload_bytes: number;
-  remote_latency_ms: number;
+  hits?: number;
+  misses?: number;
+  remote_hits?: number;
+  remote_misses?: number;
+  remote_download_bytes?: number;
+  remote_upload_bytes?: number;
+  remote_latency_ms?: number;
 }
+
+export type AttemptCacheTelemetryRecord = AttemptCacheTelemetry;
 
 export interface AttemptRecord {
   id: string;
@@ -77,11 +82,14 @@ export interface AttemptRecord {
   updated_at?: string;
   job_id: string;
   system_id: string;
-  state: string;
+  state: "offered" | "claimed" | "running" | "reconciling" | "succeeded" | "failed" | "cancelled" | string;
   outcome_class?: string | null;
+  handoff_mode?: string;
   isolation_class?: string;
   measured_duration_ms?: number | null;
+  measured_usage?: number;
   log_complete?: boolean | null;
+  executor_digest?: string;
   cache_telemetry?: AttemptCacheTelemetry | null;
   outputs?: Record<string, string>;
 }
@@ -91,11 +99,12 @@ export interface AttemptLogEntry {
   message: string;
 }
 
+export type LogRecordItem = AttemptLogEntry;
+
 export interface AttemptLogsPage {
   items: AttemptLogEntry[];
   next_cursor?: string;
 }
-
 export interface JobRecord {
   id: string;
   revision: number;
@@ -121,6 +130,7 @@ export interface JobRecord {
   system_id?: string;
   display_name?: string;
   latest_attempt_id?: string | null;
+  attempt_count?: number;
   service_refs?: string[];
   services?: ServiceContainerRecord[];
   outputs?: Record<string, string>;
