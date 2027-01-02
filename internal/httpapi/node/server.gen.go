@@ -172,16 +172,34 @@ func (e AttemptJobHandoffMode) Valid() bool {
 
 // Defines values for AttemptJobImpactArtifactFailurePolicy.
 const (
-	Fail AttemptJobImpactArtifactFailurePolicy = "fail"
-	Warn AttemptJobImpactArtifactFailurePolicy = "warn"
+	AttemptJobImpactArtifactFailurePolicyFail AttemptJobImpactArtifactFailurePolicy = "fail"
+	AttemptJobImpactArtifactFailurePolicyWarn AttemptJobImpactArtifactFailurePolicy = "warn"
 )
 
 // Valid indicates whether the value is a known member of the AttemptJobImpactArtifactFailurePolicy enum.
 func (e AttemptJobImpactArtifactFailurePolicy) Valid() bool {
 	switch e {
-	case Fail:
+	case AttemptJobImpactArtifactFailurePolicyFail:
 		return true
-	case Warn:
+	case AttemptJobImpactArtifactFailurePolicyWarn:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AttemptJobImpactCacheEntriesFailurePolicy.
+const (
+	AttemptJobImpactCacheEntriesFailurePolicyFail AttemptJobImpactCacheEntriesFailurePolicy = "fail"
+	AttemptJobImpactCacheEntriesFailurePolicyWarn AttemptJobImpactCacheEntriesFailurePolicy = "warn"
+)
+
+// Valid indicates whether the value is a known member of the AttemptJobImpactCacheEntriesFailurePolicy enum.
+func (e AttemptJobImpactCacheEntriesFailurePolicy) Valid() bool {
+	switch e {
+	case AttemptJobImpactCacheEntriesFailurePolicyFail:
+		return true
+	case AttemptJobImpactCacheEntriesFailurePolicyWarn:
 		return true
 	default:
 		return false
@@ -488,6 +506,27 @@ func (e CredentialsRequestDelivery) Valid() bool {
 	case CredentialsRequestDeliveryEnv:
 		return true
 	case CredentialsRequestDeliveryFile:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for KeyedCacheResolveResponseMatchType.
+const (
+	Exact  KeyedCacheResolveResponseMatchType = "exact"
+	Miss   KeyedCacheResolveResponseMatchType = "miss"
+	Prefix KeyedCacheResolveResponseMatchType = "prefix"
+)
+
+// Valid indicates whether the value is a known member of the KeyedCacheResolveResponseMatchType enum.
+func (e KeyedCacheResolveResponseMatchType) Valid() bool {
+	switch e {
+	case Exact:
+		return true
+	case Miss:
+		return true
+	case Prefix:
 		return true
 	default:
 		return false
@@ -898,6 +937,21 @@ type AttemptJob struct {
 		// ArtifactPaths Optional workspace-relative artifact paths or globs collected and uploaded after command exit.
 		ArtifactPaths *[]string `json:"artifact_paths,omitempty"`
 
+		// CacheEntries Optional remote keyed dependency cache entries restored before workload launch and saved on exact-key miss for trusted jobs.
+		CacheEntries *[]struct {
+			// FailurePolicy Policy applied when cache restore or save fails (defaults to warn).
+			FailurePolicy *AttemptJobImpactCacheEntriesFailurePolicy `json:"failure_policy,omitempty"`
+
+			// Key Exact remote cache key.
+			Key string `json:"key"`
+
+			// Paths Required workspace-relative paths archived and restored for this cache entry.
+			Paths []string `json:"paths"`
+
+			// RestoreKeys Optional ordered prefix fallback keys resolved newest-first on exact-key miss.
+			RestoreKeys *[]string `json:"restore_keys,omitempty"`
+		} `json:"cache_entries,omitempty"`
+
 		// CheckoutFetchDepth Exact portable checkout fetch depth. Zero means full branch/tag history; absent legacy impact means the runner depth-one default.
 		CheckoutFetchDepth *int    `json:"checkout_fetch_depth,omitempty"`
 		Command            string  `json:"command"`
@@ -1052,6 +1106,9 @@ type AttemptJobHandoffMode string
 // AttemptJobImpactArtifactFailurePolicy Policy applied when artifact collection or upload fails (defaults to warn).
 type AttemptJobImpactArtifactFailurePolicy string
 
+// AttemptJobImpactCacheEntriesFailurePolicy Policy applied when cache restore or save fails (defaults to warn).
+type AttemptJobImpactCacheEntriesFailurePolicy string
+
 // AttemptJobImpactSourceEventCapabilitiesPermissionResolution defines model for AttemptJob.Impact.SourceEvent.Capabilities.PermissionResolution.
 type AttemptJobImpactSourceEventCapabilitiesPermissionResolution string
 
@@ -1198,6 +1255,63 @@ type Heartbeat struct {
 
 	// MemoryAvg10Micro Optional Linux memory PSI avg10 in micro-percent (0-100000000).
 	MemoryAvg10Micro *int64 `json:"memory_avg10_micro,omitempty"`
+}
+
+// KeyedCacheCommitRequest Request to commit an uploaded keyed dependency cache archive into the cache index.
+type KeyedCacheCommitRequest struct {
+	Key       string `json:"key"`
+	Sha256    string `json:"sha256"`
+	SizeBytes int64  `json:"size_bytes"`
+}
+
+// KeyedCacheCommitResponse Committed metadata record for a keyed dependency cache archive.
+type KeyedCacheCommitResponse struct {
+	CacheStoreId string    `json:"cache_store_id"`
+	Key          string    `json:"key"`
+	ObjectKey    string    `json:"object_key"`
+	RecordedAt   time.Time `json:"recorded_at"`
+	Sha256       string    `json:"sha256"`
+	SizeBytes    int64     `json:"size_bytes"`
+}
+
+// KeyedCacheResolveRequest Request to resolve an exact keyed cache entry or ordered restore_keys prefix.
+type KeyedCacheResolveRequest struct {
+	Key         string    `json:"key"`
+	RestoreKeys *[]string `json:"restore_keys,omitempty"`
+}
+
+// KeyedCacheResolveResponse Result of resolving a remote keyed cache entry with an optional presigned GET URL.
+type KeyedCacheResolveResponse struct {
+	CacheStoreId string                             `json:"cache_store_id"`
+	ExpiresAt    *time.Time                         `json:"expires_at,omitempty"`
+	Headers      *map[string]string                 `json:"headers,omitempty"`
+	Hit          bool                               `json:"hit"`
+	MatchType    KeyedCacheResolveResponseMatchType `json:"match_type"`
+	MatchedKey   *string                            `json:"matched_key,omitempty"`
+	ObjectKey    *string                            `json:"object_key,omitempty"`
+	Sha256       *string                            `json:"sha256,omitempty"`
+	SizeBytes    *int64                             `json:"size_bytes,omitempty"`
+	Url          *string                            `json:"url,omitempty"`
+}
+
+// KeyedCacheResolveResponseMatchType defines model for KeyedCacheResolveResponse.MatchType.
+type KeyedCacheResolveResponseMatchType string
+
+// KeyedCacheSaveRequest Request to mint a presigned PUT URL for a keyed dependency cache archive.
+type KeyedCacheSaveRequest struct {
+	Key       string `json:"key"`
+	Sha256    string `json:"sha256"`
+	SizeBytes int64  `json:"size_bytes"`
+}
+
+// KeyedCacheSaveResponse Presigned PUT URL minted for uploading a keyed dependency cache archive.
+type KeyedCacheSaveResponse struct {
+	CacheStoreId string             `json:"cache_store_id"`
+	ExpiresAt    time.Time          `json:"expires_at"`
+	Headers      *map[string]string `json:"headers,omitempty"`
+	Key          string             `json:"key"`
+	ObjectKey    string             `json:"object_key"`
+	Url          string             `json:"url"`
 }
 
 // LogBatch Ordered batch of runner log lines starting at a byte or line offset.
@@ -1472,6 +1586,33 @@ type PresignUpstreamArtifactsParams struct {
 	XFenceToken int64 `json:"X-Fence-Token"`
 }
 
+// CommitKeyedCacheParams defines parameters for CommitKeyedCache.
+type CommitKeyedCacheParams struct {
+	// IdempotencyKey Replay-safe mutation key.
+	IdempotencyKey string `json:"Idempotency-Key"`
+
+	// XFenceToken Must equal the current attempt fence.
+	XFenceToken int64 `json:"X-Fence-Token"`
+}
+
+// ResolveKeyedCacheParams defines parameters for ResolveKeyedCache.
+type ResolveKeyedCacheParams struct {
+	// IdempotencyKey Replay-safe mutation key.
+	IdempotencyKey string `json:"Idempotency-Key"`
+
+	// XFenceToken Must equal the current attempt fence.
+	XFenceToken int64 `json:"X-Fence-Token"`
+}
+
+// SaveKeyedCacheParams defines parameters for SaveKeyedCache.
+type SaveKeyedCacheParams struct {
+	// IdempotencyKey Replay-safe mutation key.
+	IdempotencyKey string `json:"Idempotency-Key"`
+
+	// XFenceToken Must equal the current attempt fence.
+	XFenceToken int64 `json:"X-Fence-Token"`
+}
+
 // PresignCacheBatchParams defines parameters for PresignCacheBatch.
 type PresignCacheBatchParams struct {
 	// IdempotencyKey Replay-safe mutation key.
@@ -1555,6 +1696,15 @@ type PresignArtifactJSONRequestBody = PresignRequest
 // PresignUpstreamArtifactsJSONRequestBody defines body for PresignUpstreamArtifacts for application/json ContentType.
 type PresignUpstreamArtifactsJSONRequestBody = UpstreamArtifactRequest
 
+// CommitKeyedCacheJSONRequestBody defines body for CommitKeyedCache for application/json ContentType.
+type CommitKeyedCacheJSONRequestBody = KeyedCacheCommitRequest
+
+// ResolveKeyedCacheJSONRequestBody defines body for ResolveKeyedCache for application/json ContentType.
+type ResolveKeyedCacheJSONRequestBody = KeyedCacheResolveRequest
+
+// SaveKeyedCacheJSONRequestBody defines body for SaveKeyedCache for application/json ContentType.
+type SaveKeyedCacheJSONRequestBody = KeyedCacheSaveRequest
+
 // PresignCacheBatchJSONRequestBody defines body for PresignCacheBatch for application/json ContentType.
 type PresignCacheBatchJSONRequestBody = CachePresignBatchRequest
 
@@ -1587,6 +1737,15 @@ type ServerInterface interface {
 	// PresignUpstreamArtifacts Presign Upstream Artifacts
 	// (POST /v1/node/attempts/{attId}/artifacts/upstream)
 	PresignUpstreamArtifacts(w http.ResponseWriter, r *http.Request, attId string, params PresignUpstreamArtifactsParams)
+	// CommitKeyedCache Commit Remote Keyed Cache Upload
+	// (POST /v1/node/attempts/{attId}/cache/keyed/commit)
+	CommitKeyedCache(w http.ResponseWriter, r *http.Request, attId string, params CommitKeyedCacheParams)
+	// ResolveKeyedCache Resolve Remote Keyed Cache
+	// (POST /v1/node/attempts/{attId}/cache/keyed/resolve)
+	ResolveKeyedCache(w http.ResponseWriter, r *http.Request, attId string, params ResolveKeyedCacheParams)
+	// SaveKeyedCache Presign Remote Keyed Cache Upload
+	// (POST /v1/node/attempts/{attId}/cache/keyed/save)
+	SaveKeyedCache(w http.ResponseWriter, r *http.Request, attId string, params SaveKeyedCacheParams)
 	// PresignCacheBatch Presign Remote Cache Batch
 	// (POST /v1/node/attempts/{attId}/cache/presign)
 	PresignCacheBatch(w http.ResponseWriter, r *http.Request, attId string, params PresignCacheBatchParams)
@@ -1856,6 +2015,237 @@ func (siw *ServerInterfaceWrapper) PresignUpstreamArtifacts(w http.ResponseWrite
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PresignUpstreamArtifacts(w, r, attId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CommitKeyedCache operation middleware
+func (siw *ServerInterfaceWrapper) CommitKeyedCache(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "attId" -------------
+	var attId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "attId", r.PathValue("attId"), &attId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "attId", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CommitKeyedCacheParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-Fence-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Fence-Token")]; found {
+		var XFenceToken int64
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Fence-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Fence-Token", valueList[0], &XFenceToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "integer", Format: "int64"})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Fence-Token", Err: err})
+			return
+		}
+
+		params.XFenceToken = XFenceToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-Fence-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Fence-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CommitKeyedCache(w, r, attId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ResolveKeyedCache operation middleware
+func (siw *ServerInterfaceWrapper) ResolveKeyedCache(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "attId" -------------
+	var attId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "attId", r.PathValue("attId"), &attId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "attId", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ResolveKeyedCacheParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-Fence-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Fence-Token")]; found {
+		var XFenceToken int64
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Fence-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Fence-Token", valueList[0], &XFenceToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "integer", Format: "int64"})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Fence-Token", Err: err})
+			return
+		}
+
+		params.XFenceToken = XFenceToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-Fence-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Fence-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ResolveKeyedCache(w, r, attId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SaveKeyedCache operation middleware
+func (siw *ServerInterfaceWrapper) SaveKeyedCache(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "attId" -------------
+	var attId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "attId", r.PathValue("attId"), &attId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "attId", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SaveKeyedCacheParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-Fence-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Fence-Token")]; found {
+		var XFenceToken int64
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Fence-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Fence-Token", valueList[0], &XFenceToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "integer", Format: "int64"})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Fence-Token", Err: err})
+			return
+		}
+
+		params.XFenceToken = XFenceToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-Fence-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Fence-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SaveKeyedCache(w, r, attId, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2666,6 +3056,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/attempts/{attId}/credentials", wrapper.IssueAttemptCredentials)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/attempts/{attId}/artifacts/presign", wrapper.PresignArtifact)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/attempts/{attId}/cache/presign", wrapper.PresignCacheBatch)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/attempts/{attId}/cache/keyed/resolve", wrapper.ResolveKeyedCache)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/attempts/{attId}/cache/keyed/save", wrapper.SaveKeyedCache)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/attempts/{attId}/cache/keyed/commit", wrapper.CommitKeyedCache)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/attempts/{attId}/artifacts/commit", wrapper.CommitArtifact)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/attempts/{attId}/artifacts/upstream", wrapper.PresignUpstreamArtifacts)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/attempts/{attId}/logs", wrapper.AppendAttemptLogs)
@@ -3088,6 +3481,417 @@ type PresignUpstreamArtifactsdefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response PresignUpstreamArtifactsdefaultApplicationProblemPlusJSONResponse) VisitPresignUpstreamArtifactsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CommitKeyedCacheRequestObject struct {
+	AttId  string `json:"attId"`
+	Params CommitKeyedCacheParams
+	Body   *CommitKeyedCacheJSONRequestBody
+}
+
+type CommitKeyedCacheResponseObject interface {
+	VisitCommitKeyedCacheResponse(w http.ResponseWriter) error
+}
+
+type CommitKeyedCache200JSONResponse KeyedCacheCommitResponse
+
+func (response CommitKeyedCache200JSONResponse) VisitCommitKeyedCacheResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CommitKeyedCache400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response CommitKeyedCache400ApplicationProblemPlusJSONResponse) VisitCommitKeyedCacheResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CommitKeyedCache401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response CommitKeyedCache401ApplicationProblemPlusJSONResponse) VisitCommitKeyedCacheResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CommitKeyedCache403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response CommitKeyedCache403ApplicationProblemPlusJSONResponse) VisitCommitKeyedCacheResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CommitKeyedCache404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response CommitKeyedCache404ApplicationProblemPlusJSONResponse) VisitCommitKeyedCacheResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CommitKeyedCache409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response CommitKeyedCache409ApplicationProblemPlusJSONResponse) VisitCommitKeyedCacheResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CommitKeyedCache422ApplicationProblemPlusJSONResponse struct {
+	UnprocessableApplicationProblemPlusJSONResponse
+}
+
+func (response CommitKeyedCache422ApplicationProblemPlusJSONResponse) VisitCommitKeyedCacheResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CommitKeyedCachedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response CommitKeyedCachedefaultApplicationProblemPlusJSONResponse) VisitCommitKeyedCacheResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResolveKeyedCacheRequestObject struct {
+	AttId  string `json:"attId"`
+	Params ResolveKeyedCacheParams
+	Body   *ResolveKeyedCacheJSONRequestBody
+}
+
+type ResolveKeyedCacheResponseObject interface {
+	VisitResolveKeyedCacheResponse(w http.ResponseWriter) error
+}
+
+type ResolveKeyedCache200JSONResponse KeyedCacheResolveResponse
+
+func (response ResolveKeyedCache200JSONResponse) VisitResolveKeyedCacheResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResolveKeyedCache400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response ResolveKeyedCache400ApplicationProblemPlusJSONResponse) VisitResolveKeyedCacheResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResolveKeyedCache401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response ResolveKeyedCache401ApplicationProblemPlusJSONResponse) VisitResolveKeyedCacheResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResolveKeyedCache403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response ResolveKeyedCache403ApplicationProblemPlusJSONResponse) VisitResolveKeyedCacheResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResolveKeyedCache404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response ResolveKeyedCache404ApplicationProblemPlusJSONResponse) VisitResolveKeyedCacheResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResolveKeyedCache409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response ResolveKeyedCache409ApplicationProblemPlusJSONResponse) VisitResolveKeyedCacheResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResolveKeyedCache422ApplicationProblemPlusJSONResponse struct {
+	UnprocessableApplicationProblemPlusJSONResponse
+}
+
+func (response ResolveKeyedCache422ApplicationProblemPlusJSONResponse) VisitResolveKeyedCacheResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResolveKeyedCachedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ResolveKeyedCachedefaultApplicationProblemPlusJSONResponse) VisitResolveKeyedCacheResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SaveKeyedCacheRequestObject struct {
+	AttId  string `json:"attId"`
+	Params SaveKeyedCacheParams
+	Body   *SaveKeyedCacheJSONRequestBody
+}
+
+type SaveKeyedCacheResponseObject interface {
+	VisitSaveKeyedCacheResponse(w http.ResponseWriter) error
+}
+
+type SaveKeyedCache200JSONResponse KeyedCacheSaveResponse
+
+func (response SaveKeyedCache200JSONResponse) VisitSaveKeyedCacheResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SaveKeyedCache400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response SaveKeyedCache400ApplicationProblemPlusJSONResponse) VisitSaveKeyedCacheResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SaveKeyedCache401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response SaveKeyedCache401ApplicationProblemPlusJSONResponse) VisitSaveKeyedCacheResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SaveKeyedCache403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response SaveKeyedCache403ApplicationProblemPlusJSONResponse) VisitSaveKeyedCacheResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SaveKeyedCache404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response SaveKeyedCache404ApplicationProblemPlusJSONResponse) VisitSaveKeyedCacheResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SaveKeyedCache409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response SaveKeyedCache409ApplicationProblemPlusJSONResponse) VisitSaveKeyedCacheResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SaveKeyedCache422ApplicationProblemPlusJSONResponse struct {
+	UnprocessableApplicationProblemPlusJSONResponse
+}
+
+func (response SaveKeyedCache422ApplicationProblemPlusJSONResponse) VisitSaveKeyedCacheResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SaveKeyedCachedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response SaveKeyedCachedefaultApplicationProblemPlusJSONResponse) VisitSaveKeyedCacheResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -4675,6 +5479,15 @@ type StrictServerInterface interface {
 	// PresignUpstreamArtifacts Presign Upstream Artifacts
 	// (POST /v1/node/attempts/{attId}/artifacts/upstream)
 	PresignUpstreamArtifacts(ctx context.Context, request PresignUpstreamArtifactsRequestObject) (PresignUpstreamArtifactsResponseObject, error)
+	// CommitKeyedCache Commit Remote Keyed Cache Upload
+	// (POST /v1/node/attempts/{attId}/cache/keyed/commit)
+	CommitKeyedCache(ctx context.Context, request CommitKeyedCacheRequestObject) (CommitKeyedCacheResponseObject, error)
+	// ResolveKeyedCache Resolve Remote Keyed Cache
+	// (POST /v1/node/attempts/{attId}/cache/keyed/resolve)
+	ResolveKeyedCache(ctx context.Context, request ResolveKeyedCacheRequestObject) (ResolveKeyedCacheResponseObject, error)
+	// SaveKeyedCache Presign Remote Keyed Cache Upload
+	// (POST /v1/node/attempts/{attId}/cache/keyed/save)
+	SaveKeyedCache(ctx context.Context, request SaveKeyedCacheRequestObject) (SaveKeyedCacheResponseObject, error)
 	// PresignCacheBatch Presign Remote Cache Batch
 	// (POST /v1/node/attempts/{attId}/cache/presign)
 	PresignCacheBatch(ctx context.Context, request PresignCacheBatchRequestObject) (PresignCacheBatchResponseObject, error)
@@ -4850,6 +5663,108 @@ func (sh *strictHandler) PresignUpstreamArtifacts(w http.ResponseWriter, r *http
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PresignUpstreamArtifactsResponseObject); ok {
 		if err := validResponse.VisitPresignUpstreamArtifactsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CommitKeyedCache operation middleware
+func (sh *strictHandler) CommitKeyedCache(w http.ResponseWriter, r *http.Request, attId string, params CommitKeyedCacheParams) {
+	var request CommitKeyedCacheRequestObject
+
+	request.AttId = attId
+	request.Params = params
+
+	var body CommitKeyedCacheJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CommitKeyedCache(ctx, request.(CommitKeyedCacheRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CommitKeyedCache")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CommitKeyedCacheResponseObject); ok {
+		if err := validResponse.VisitCommitKeyedCacheResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ResolveKeyedCache operation middleware
+func (sh *strictHandler) ResolveKeyedCache(w http.ResponseWriter, r *http.Request, attId string, params ResolveKeyedCacheParams) {
+	var request ResolveKeyedCacheRequestObject
+
+	request.AttId = attId
+	request.Params = params
+
+	var body ResolveKeyedCacheJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ResolveKeyedCache(ctx, request.(ResolveKeyedCacheRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ResolveKeyedCache")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ResolveKeyedCacheResponseObject); ok {
+		if err := validResponse.VisitResolveKeyedCacheResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SaveKeyedCache operation middleware
+func (sh *strictHandler) SaveKeyedCache(w http.ResponseWriter, r *http.Request, attId string, params SaveKeyedCacheParams) {
+	var request SaveKeyedCacheRequestObject
+
+	request.AttId = attId
+	request.Params = params
+
+	var body SaveKeyedCacheJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SaveKeyedCache(ctx, request.(SaveKeyedCacheRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SaveKeyedCache")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SaveKeyedCacheResponseObject); ok {
+		if err := validResponse.VisitSaveKeyedCacheResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
