@@ -221,3 +221,19 @@ func (s *hookedLeaseStore) Release(_ context.Context, key, holderID string, fenc
 	rec.holder = ""
 	return nil
 }
+
+func waitForContextFenceExpiry(t interface {
+	Helper()
+	Fatalf(format string, args ...any)
+}, ctx context.Context, want time.Time) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if got, ok := workerlease.FenceFromContext(ctx); ok && got.ExpiresAt.Equal(want) {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	got, ok := workerlease.FenceFromContext(ctx)
+	t.Fatalf("FenceFromContext = (%+v, %v); want ExpiresAt=%v", got, ok, want)
+}

@@ -323,3 +323,136 @@ func TestCoordinatorRunEventLoopStopsHeartbeatBeforeRelease(t *testing.T) {
 		t.Fatalf("fence token after shutdown = %d; want 0", coord.FenceToken())
 	}
 }
+
+func TestCoordinatorLiveContextFencePropagatesRenewals(t *testing.T) {
+	start := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
+	clk := newManualTimerClock(start)
+	store := newHookedLeaseStore(start)
+	advance := func(d time.Duration) {
+		store.clock.Advance(d)
+		clk.Advance(d)
+	}
+
+	leaseWindow := 15 * time.Second
+	coord, err := workerlease.New(store, workerlease.Config{
+		Key:         workerlease.KeyControlMaintenance,
+		HolderID:    "replica-a",
+		LeaseWindow: leaseWindow,
+		Clock:       clk,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	passCtxCh := make(chan context.Context, 1)
+	passRelease := make(chan struct{})
+	passDone := make(chan struct{})
+	go func() {
+		defer close(passDone)
+		coord.RunIfLeader(context.Background(), func(passCtx context.Context) {
+			passCtxCh <- passCtx
+			<-passRelease
+		})
+	}()
+
+	passCtx := <-passCtxCh
+	initial, ok := workerlease.FenceFromContext(passCtx)
+	if !ok || !initial.ExpiresAt.Equal(start.Add(leaseWindow)) {
+		t.Fatalf("initial FenceFromContext = (%+v, %v); want ExpiresAt=%v", initial, ok, start.Add(leaseWindow))
+	}
+
+	// Advance through 7 heartbeat steps (35s > 2 * 15s lease windows).
+	for step := range 7 {
+		advance(5 * time.Second)
+		select {
+		case <-store.renewDone:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("heartbeat renewal did not fire on step %d", step+1)
+		}
+		wantExpiry := clk.Now().Add(leaseWindow)
+		waitForContextFenceExpiry(t, passCtx, wantExpiry)
+		if err := workerlease.VerifyContextFence(passCtx, store, clk.Now()); err != nil {
+			t.Fatalf("step %d: VerifyContextFence failed after renewal: %v", step+1, err)
+		}
+	}
+
+	// Explicit EnsureLeadership renewal (tryRenewExisting) also updates active passCtx.
+	advance(2 * time.Second)
+	if !coord.EnsureLeadership(context.Background()) {
+		t.Fatal("EnsureLeadership renewal failed during active pass")
+	}
+	wantManualExpiry := clk.Now().Add(leaseWindow)
+	if got, ok := workerlease.FenceFromContext(passCtx); !ok || !got.ExpiresAt.Equal(wantManualExpiry) {
+		t.Fatalf("after EnsureLeadership: FenceFromContext = (%+v, %v); want ExpiresAt=%v", got, ok, wantManualExpiry)
+	}
+
+	close(passRelease)
+	<-passDone
+
+	// Renewals after pass completion must not mutate the finished pass carrier.
+	advance(3 * time.Second)
+	if !coord.EnsureLeadership(context.Background()) {
+		t.Fatal("EnsureLeadership renewal failed after pass finished")
+	}
+	if got, ok := workerlease.FenceFromContext(passCtx); !ok || !got.ExpiresAt.Equal(wantManualExpiry) {
+		t.Fatalf("finished pass carrier mutated: got=%v want=%v", got.ExpiresAt, wantManualExpiry)
+	}
+}
+
+func TestCoordinatorLiveContextFenceStopsOnLossAndRejectsUnrenewed(t *testing.T) {
+	start := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
+	clk := newManualTimerClock(start)
+	store := newHookedLeaseStore(start)
+	leaseWindow := 15 * time.Second
+
+	coord, err := workerlease.New(store, workerlease.Config{
+		Key:         workerlease.KeyNodeReaper,
+		HolderID:    "replica-a",
+		LeaseWindow: leaseWindow,
+		Clock:       clk,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	passCtxCh := make(chan context.Context, 1)
+	passDone := make(chan struct{})
+	go func() {
+		defer close(passDone)
+		coord.RunIfLeader(context.Background(), func(passCtx context.Context) {
+			passCtxCh <- passCtx
+			<-passCtx.Done()
+		})
+	}()
+
+	passCtx := <-passCtxCh
+	initial, ok := workerlease.FenceFromContext(passCtx)
+	if !ok {
+		t.Fatal("expected active fence in passCtx")
+	}
+
+	// Unrenewed check past ExpiresAt fails closed with ErrLeaseLost.
+	if err := workerlease.VerifyContextFence(passCtx, store, initial.ExpiresAt.Add(time.Second)); !errors.Is(err, workerlease.ErrLeaseLost) {
+		t.Fatalf("unrenewed expired check err = %v; want ErrLeaseLost", err)
+	}
+
+	// Release cancels passCtx with ErrLeaseLost and detaches the finished pass carrier.
+	if err := coord.Release(context.Background()); err != nil {
+		t.Fatalf("Release: %v", err)
+	}
+	<-passDone
+
+	if err := workerlease.VerifyContextFence(passCtx, store, clk.Now()); !errors.Is(err, workerlease.ErrLeaseLost) {
+		t.Fatalf("VerifyContextFence after Release = %v; want ErrLeaseLost", err)
+	}
+
+	// Re-acquiring later must not mutate the released pass carrier.
+	store.clock.Advance(5 * time.Second)
+	clk.Advance(5 * time.Second)
+	if !coord.EnsureLeadership(context.Background()) {
+		t.Fatal("expected re-acquire after Release")
+	}
+	if got, _ := workerlease.FenceFromContext(passCtx); !got.ExpiresAt.Equal(initial.ExpiresAt) {
+		t.Fatalf("released pass carrier mutated: got=%v want=%v", got.ExpiresAt, initial.ExpiresAt)
+	}
+}
