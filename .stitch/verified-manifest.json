@@ -7,20 +7,30 @@
   "base_ref": "origin/main",
   "base_sha": "245b58ea2fefc9b3d0fe60dc4325d982a5f34537",
   "base_tree_sha": "c1e04d763fdf930f8c34e821845c46bf78523b69",
-  "diff_digest_sha256": "ffb61222429d1eb28743490ee82607bfe03cf36d01da08ada9819f6b1fa43fb8",
+  "diff_digest_sha256": "2a01f4ec5a2216078d7546dc425b8eafa6be22aa340d867990720fe130c55a18",
   "checks": [
     "verify-gate"
   ],
   "changed_files": [
     {
-      "path": "packages/orchestra-sdk/tests/bounded-command.mjs",
-      "status": "A",
-      "sha256": "b777b70f8c7a33a0c57cbfcd707860c526c4e8e3d5603a3fb6f55ac653b01f76"
+      "path": ".github/workflows/codeql.yml",
+      "status": "M",
+      "sha256": "70c1c40eb280364d6f33dd0ff43b193306aec04892ed260458adaffe73e1e963"
     },
     {
-      "path": "packages/orchestra-sdk/tests/release-sdk-workflow.test.mjs",
+      "path": ".github/workflows/hygiene.yml",
       "status": "M",
-      "sha256": "1798b3c25776de7fc089ec8367b46c6f506b198af47578aed78a376c077edbed"
+      "sha256": "9d80c93b7e8323bb36cd66e35c7a89d3adac884aa0d258677e6f0aaab8564863"
+    },
+    {
+      "path": "configs/sentinel-workflow-trust.json",
+      "status": "M",
+      "sha256": "4370a3cde41cbc301ef54d606b65981967a47233d35e726fbb06483442594649"
+    },
+    {
+      "path": "tools/cmd/slo-tool/workflow_guardrails_contract_test.go",
+      "status": "M",
+      "sha256": "b7da516e41b59d03ad728ff9f726bad0ea88d3b08de807fa898f3ef420b73e0a"
     }
   ],
   "proof_artifacts": [
