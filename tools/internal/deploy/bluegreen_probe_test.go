@@ -132,6 +132,7 @@ func TestRolloutRejectsInvalidLiveProbeURLBeforeSSH(t *testing.T) {
 		{"prod wrong path", EnvProduction, "", "https://orchestra.chefgroep.online/login", "exact /readyz path"},
 		{"prod query string", EnvProduction, "", "https://orchestra.chefgroep.online/readyz?a=1", "query or fragment"},
 		{"prod different host live port", EnvProduction, "http://127.0.0.1", "http://10.0.0.9:18809/readyz", "canonical HTTPS authority"},
+		{"prod same host live port", EnvProduction, "http://127.0.0.1", "http://127.0.0.1:18809/readyz", "canonical HTTPS authority"},
 		{"staging blue color port", EnvStaging, "", "http://127.0.0.1:18800/readyz", "color port"},
 		{"staging green color port", EnvStaging, "", "http://127.0.0.1:18801/readyz", "color port"},
 		{"staging prod audience", EnvStaging, "", "https://orchestra.chefgroep.online/readyz", "canonical HTTPS authority"},
