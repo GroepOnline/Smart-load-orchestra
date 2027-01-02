@@ -270,20 +270,16 @@ func (s *configPolicyService) loadOptionalPolicy(ctx context.Context) (*domain.P
 }
 
 // GetOnboardingStatus returns active ConfigRevision ETag, bootstrapped pool/profile defaults, and readiness hints.
-func (s *configPolicyService) GetOnboardingStatus(ctx context.Context) (onboarding.Status, int64, error) {
+func (s *configPolicyService) GetOnboardingStatus(ctx context.Context, ifNoneMatch string) (onboarding.Status, int64, bool, error) {
 	rev, _, _, err := s.svc.currentConfigRevision(ctx)
 	if err != nil && !isNotFoundControlError(err) {
-		return onboarding.Status{}, 0, err
+		return onboarding.Status{}, 0, false, err
 	}
-	pol, err := s.loadOptionalPolicy(ctx)
+	status, notModified, err := onboarding.LoadConditionalStatus(ctx, rev, ifNoneMatch, s.loadOptionalPolicy, s.svc.deps.Entities, s.svc.cfg.MaxPageLimit)
 	if err != nil {
-		return onboarding.Status{}, 0, err
+		return onboarding.Status{}, 0, false, translateError(err)
 	}
-	snap, err := onboarding.LoadSnapshot(ctx, s.svc.deps.Entities, s.svc.cfg.MaxPageLimit)
-	if err != nil {
-		return onboarding.Status{}, 0, translateError(err)
-	}
-	return onboarding.BuildStatus(rev, pol, snap), rev, nil
+	return status, rev, notModified, nil
 }
 
 // OnboardCIRepository validates and atomically persists CI repository entities with If-Match and Idempotency-Key.

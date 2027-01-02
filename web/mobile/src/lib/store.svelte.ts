@@ -1,6 +1,8 @@
 import { DEFAULT_BROWSER_CALLBACK_PATH } from "@groeponline/orchestra-sdk";
 import { createMobileApiClient, describeApiError, isAuthError, isConflictError } from "./api";
 import { clearCachedSnapshot, readCachedSnapshot, writeCachedSnapshot } from "./api-helpers";
+import { isAuthCallbackLocation, stripCallbackQueryFromUrl } from "./auth-callback";
+import { createApiSliceFetcher, createRefreshCoordinator } from "./store-invalidation";
 import { createAttemptTelemetryStore } from "./store-telemetry.svelte";
 import { createTelemetryStream, type TelemetryStreamController } from "./stream";
 import { createMobileTelemetry, type MobileTelemetryController } from "./telemetry";
@@ -22,20 +24,6 @@ import type {
 } from "./types";
 
 const RENEW_TTL_MS = 15 * 60 * 1000;
-
-function isAuthCallbackLocation(callbackPath: string): boolean {
-  const loc = globalThis.location;
-  if (!loc) return false;
-  return loc.pathname === callbackPath || loc.pathname === `${callbackPath}/`;
-}
-
-function stripCallbackQueryFromUrl(): void {
-  try {
-    globalThis.history?.replaceState({}, "", "/app");
-  } catch {
-    // Ignore restricted history APIs.
-  }
-}
 
 export function createOrchestraStore() {
   const api = createMobileApiClient();
@@ -63,7 +51,6 @@ export function createOrchestraStore() {
   let toast = $state<ToastMessage | null>(null);
   let toastCounter = 0;
   let streamCtrl: TelemetryStreamController | null = null;
-  let refreshDebounce: ReturnType<typeof setTimeout> | null = null;
   let telemetry: MobileTelemetryController = createMobileTelemetry();
   let detachTelemetryListeners: (() => void) | null = null;
 
@@ -91,26 +78,38 @@ export function createOrchestraStore() {
     writeCachedSnapshot({ updatedAt, overview, systems, jobs, approvals, leases, onboardingStatus });
   }
 
-  async function refresh(): Promise<void> {
-    if (!api.hasAuth()) {
+  const fetchAndApplySlice = createApiSliceFetcher(api, {
+    setOverview: (v) => (overview = v),
+    setSystems: (v) => (systems = v),
+    setJobs: (v) => (jobs = v),
+    setApprovals: (v) => (approvals = v),
+    setLeases: (v) => (leases = v),
+    getOnboardingStatus: () => onboardingStatus,
+    setOnboarding: (status, error) => {
+      onboardingStatus = status;
+      onboardingError = error;
+    },
+  });
+
+  const refreshCoordinator = createRefreshCoordinator({
+    hasAuth: () => api.hasAuth(),
+    getActiveTab: () => activeTab,
+    fetchSlice: fetchAndApplySlice,
+    applyOverview: (nextOverview) => {
+      overview = nextOverview;
+    },
+    setLoading: (next) => {
+      loading = next;
+    },
+    syncAuthState,
+    persistSnapshot,
+    onUnauthenticated: () => {
       syncAuthState();
       streamMode = "offline";
-      return;
-    }
-    loading = true;
-    try {
-      const snap = await api.fetchClusterSnapshot();
-      overview = snap.overview;
-      systems = snap.systems;
-      jobs = snap.jobs;
-      approvals = snap.approvals;
-      leases = snap.leases;
-      onboardingStatus = snap.onboardingStatus;
-      onboardingError = snap.onboardingError;
-      syncAuthState();
-      persistSnapshot();
-    } catch (err) {
+    },
+    onError: (err) => {
       if (isAuthError(err)) {
+        refreshCoordinator.clearPending();
         syncAuthState();
         authRequired = true;
         streamMode = "offline";
@@ -119,9 +118,11 @@ export function createOrchestraStore() {
         telemetry.captureException(err, { action: "refresh_snapshot" });
       }
       showToast("error", describeApiError(err));
-    } finally {
-      loading = false;
-    }
+    },
+  });
+
+  function refresh(): Promise<void> {
+    return refreshCoordinator.refreshAll();
   }
 
   function startStream() {
@@ -130,17 +131,11 @@ export function createOrchestraStore() {
       onModeChange: (mode) => {
         streamMode = mode;
       },
-      onEvent: () => {
-        if (refreshDebounce) return;
-        refreshDebounce = setTimeout(() => {
-          refreshDebounce = null;
-          void refresh();
-        }, 500);
+      onEvent: (event) => {
+        refreshCoordinator.handleEvent(event);
       },
       onOverviewResync: (nextOverview) => {
-        overview = nextOverview;
-        persistSnapshot();
-        void refresh();
+        void refreshCoordinator.handleOverviewResync(nextOverview);
       },
     });
     streamCtrl.start();
@@ -317,25 +312,22 @@ export function createOrchestraStore() {
         detachTelemetryListeners?.();
         detachTelemetryListeners = null;
         streamCtrl?.stop();
-        if (refreshDebounce) clearTimeout(refreshDebounce);
+        refreshCoordinator.clearPending();
       };
     },
 
     refresh,
 
     async getJobDiagnostics(id: string, logTailLines = 100): Promise<JobDiagnostics> {
-      try {
-        return await api.getJobDiagnostics(id, logTailLines);
-      } catch (err) {
+      return api.getJobDiagnostics(id, logTailLines).catch((err) => {
         if (isAuthError(err)) {
           syncAuthState();
           authRequired = true;
           streamMode = "offline";
         }
         throw err;
-      }
+      });
     },
-
     async signInWithOAuth() {
       authBusy = true;
       try {
@@ -348,6 +340,7 @@ export function createOrchestraStore() {
 
     async signOut() {
       authBusy = true;
+      refreshCoordinator.clearPending();
       streamCtrl?.stop();
       streamMode = "offline";
       let revokeWarning = false;

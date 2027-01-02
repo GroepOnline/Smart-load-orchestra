@@ -14,7 +14,7 @@ type customControlService interface {
 	GetAdapterType(ctx context.Context, idOrName string) (domain.AdapterType, int64, error)
 	ExportConfig(ctx context.Context) (controlsvc.ConfigBundle, error)
 	ImportConfig(ctx context.Context, opts controlsvc.MutateOptions, bundle controlsvc.ConfigBundle) (controlsvc.AcceptedResult, int64, error)
-	GetOnboardingStatus(ctx context.Context) (onboarding.Status, int64, error)
+	GetOnboardingStatus(ctx context.Context, ifNoneMatch string) (onboarding.Status, int64, bool, error)
 	OnboardCIRepository(ctx context.Context, opts controlsvc.MutateOptions, req onboarding.CIRepositoryRequest) (onboarding.CIRepositoryResult, int64, error)
 	GetCapabilities(ctx context.Context) controlsvc.CapabilitiesInfo
 	GetIdentity(ctx context.Context, principal *auth.Principal) (controlsvc.IdentityInfo, error)
@@ -126,10 +126,19 @@ func (a *CustomTransport) ImportConfig(ctx context.Context, request ImportConfig
 	return ImportConfig202JSONResponse{Body: acceptedBody(result), Headers: ImportConfig202ResponseHeaders{ETag: revisionETag(rev)}}, nil
 }
 
-func (a *CustomTransport) GetOnboardingStatus(ctx context.Context, _ GetOnboardingStatusRequestObject) (GetOnboardingStatusResponseObject, error) {
-	status, rev, err := a.svc.GetOnboardingStatus(ctx)
+func (a *CustomTransport) GetOnboardingStatus(ctx context.Context, request GetOnboardingStatusRequestObject) (GetOnboardingStatusResponseObject, error) {
+	var ifNoneMatch string
+	if request.Params.IfNoneMatch != nil {
+		ifNoneMatch = *request.Params.IfNoneMatch
+	}
+	status, rev, notModified, err := a.svc.GetOnboardingStatus(ctx, ifNoneMatch)
 	if err != nil {
 		return nil, err
+	}
+	if notModified {
+		return GetOnboardingStatus304Response{
+			Headers: GetOnboardingStatus304ResponseHeaders{ETag: revisionETag(rev)},
+		}, nil
 	}
 	body, err := convertJSON[onboarding.Status, OnboardingStatus](status)
 	if err != nil {

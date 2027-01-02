@@ -516,7 +516,9 @@ test("Auth UI components use plain operator copy and strip callback query params
   const authSheet = fs.readFileSync(path.join(mobileRoot, "src/components/AuthSheet.svelte"), "utf8");
   const topBar = fs.readFileSync(path.join(mobileRoot, "src/components/TopBar.svelte"), "utf8");
   const banner = fs.readFileSync(path.join(mobileRoot, "src/components/ReconnectBanner.svelte"), "utf8");
-  const storeSrc = fs.readFileSync(path.join(mobileRoot, "src/lib/store.svelte.ts"), "utf8");
+  const storeSrc = ["src/lib/store.svelte.ts", "src/lib/auth-callback.ts"]
+    .map((file) => fs.readFileSync(path.join(mobileRoot, file), "utf8"))
+    .join("\n");
 
   for (const [name, src] of [
     ["AuthSheet.svelte", authSheet],

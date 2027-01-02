@@ -85,3 +85,47 @@ func TestOnboardingTransportEndpoints(t *testing.T) {
 		}
 	})
 }
+
+func TestOnboardingStatusConditionalTransport(t *testing.T) {
+	t.Parallel()
+	transport := NewCustomTransport(&customStubService{}, 50)
+
+	t.Run("returns 304 Not Modified with ETag on matching If-None-Match", func(t *testing.T) {
+		resp, err := transport.GetOnboardingStatus(t.Context(), GetOnboardingStatusRequestObject{
+			Params: GetOnboardingStatusParams{IfNoneMatch: new(`"rev-1"`)},
+		})
+		if err != nil {
+			t.Fatalf("GetOnboardingStatus 304: %v", err)
+		}
+		notMod, ok := resp.(GetOnboardingStatus304Response)
+		if !ok {
+			t.Fatalf("unexpected response type %T, want GetOnboardingStatus304Response", resp)
+		}
+		if notMod.Headers.ETag == nil || *notMod.Headers.ETag != `"rev-1"` {
+			t.Fatalf("unexpected 304 ETag header: %v", notMod.Headers.ETag)
+		}
+		rec := httptest.NewRecorder()
+		if err := notMod.VisitGetOnboardingStatusResponse(rec); err != nil {
+			t.Fatalf("VisitGetOnboardingStatusResponse: %v", err)
+		}
+		if rec.Code != http.StatusNotModified || rec.Header().Get("ETag") != `"rev-1"` || rec.Body.Len() != 0 {
+			t.Fatalf("unexpected 304 HTTP response: code=%d etag=%q body=%q", rec.Code, rec.Header().Get("ETag"), rec.Body.String())
+		}
+	})
+
+	t.Run("returns 200 OK on mismatched If-None-Match", func(t *testing.T) {
+		resp, err := transport.GetOnboardingStatus(t.Context(), GetOnboardingStatusRequestObject{
+			Params: GetOnboardingStatusParams{IfNoneMatch: new(`"rev-0"`)},
+		})
+		if err != nil {
+			t.Fatalf("GetOnboardingStatus stale ETag: %v", err)
+		}
+		okResp, ok := resp.(GetOnboardingStatus200JSONResponse)
+		if !ok {
+			t.Fatalf("unexpected response type %T, want GetOnboardingStatus200JSONResponse", resp)
+		}
+		if okResp.Headers.ETag == nil || *okResp.Headers.ETag != `"rev-1"` {
+			t.Fatalf("unexpected ETag header: %v", okResp.Headers.ETag)
+		}
+	})
+}

@@ -5580,6 +5580,12 @@ type OnboardCIRepositoryParams struct {
 	IdempotencyKey string `json:"Idempotency-Key"`
 }
 
+// GetOnboardingStatusParams defines parameters for GetOnboardingStatus.
+type GetOnboardingStatusParams struct {
+	// IfNoneMatch Optional ConfigRevision ETag for conditional caching.
+	IfNoneMatch *string `json:"If-None-Match,omitempty"`
+}
+
 // PutPlatformPolicyParams defines parameters for PutPlatformPolicy.
 type PutPlatformPolicyParams struct {
 	// DryRun Validate without persisting the operation.
@@ -6959,7 +6965,7 @@ type ClientInterface interface {
 	// Return active ConfigRevision ETag, bootstrapped pool and execution profile IDs, registered source count, and operator readiness hints.
 	//
 	// Corresponds with GET /v1/control/onboarding/status (the `GetOnboardingStatus` operationId).
-	GetOnboardingStatus(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+	GetOnboardingStatus(ctx context.Context, params *GetOnboardingStatusParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetPlatformPolicy Get Platform Policy
 	//
@@ -9243,8 +9249,8 @@ func (c *Client) OnboardCIRepository(ctx context.Context, params *OnboardCIRepos
 // Return active ConfigRevision ETag, bootstrapped pool and execution profile IDs, registered source count, and operator readiness hints.
 //
 // Corresponds with GET /v1/control/onboarding/status (the `GetOnboardingStatus` operationId).
-func (c *Client) GetOnboardingStatus(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGetOnboardingStatusRequest(c.Server)
+func (c *Client) GetOnboardingStatus(ctx context.Context, params *GetOnboardingStatusParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetOnboardingStatusRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
