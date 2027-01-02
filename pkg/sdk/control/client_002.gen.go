@@ -7,6 +7,16 @@ import (
 	"net/http"
 )
 
+// GetApplicationproblemJSON403 returns the response for an HTTP 403 `application/problem+json` response
+func (r DeleteExclusiveLeaseResponse) GetApplicationproblemJSON403() *Forbidden {
+	return r.ApplicationproblemJSON403
+}
+
+// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
+func (r DeleteExclusiveLeaseResponse) GetApplicationproblemJSON404() *NotFound {
+	return r.ApplicationproblemJSON404
+}
+
 // GetApplicationproblemJSON412 returns the response for an HTTP 412 `application/problem+json` response
 func (r DeleteExclusiveLeaseResponse) GetApplicationproblemJSON412() *PreconditionFailed {
 	return r.ApplicationproblemJSON412
@@ -1778,6 +1788,11 @@ type GetOnboardingStatusResponse200Headers struct {
 	ETag *string
 }
 
+// GetOnboardingStatusResponse304Headers the declared response headers of an HTTP 304 response for GetOnboardingStatus
+type GetOnboardingStatusResponse304Headers struct {
+	ETag *string
+}
+
 type GetOnboardingStatusResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -1795,6 +1810,8 @@ type GetOnboardingStatusResponse struct {
 	ApplicationproblemJSONDefault *UnexpectedError
 	// Headers200 the parsed response headers for an HTTP 200 response
 	Headers200 *GetOnboardingStatusResponse200Headers
+	// Headers304 the parsed response headers for an HTTP 304 response
+	Headers304 *GetOnboardingStatusResponse304Headers
 }
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
@@ -11097,8 +11114,8 @@ func (c *ClientWithResponses) OnboardCIRepositoryWithResponse(ctx context.Contex
 // Returns a wrapper object for the known response body format(s).
 //
 // Corresponds with GET /v1/control/onboarding/status (the `GetOnboardingStatus` operationId).
-func (c *ClientWithResponses) GetOnboardingStatusWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetOnboardingStatusResponse, error) {
-	rsp, err := c.GetOnboardingStatus(ctx, reqEditors...)
+func (c *ClientWithResponses) GetOnboardingStatusWithResponse(ctx context.Context, params *GetOnboardingStatusParams, reqEditors ...RequestEditorFn) (*GetOnboardingStatusResponse, error) {
+	rsp, err := c.GetOnboardingStatus(ctx, params, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -11193,19 +11210,4 @@ func (c *ClientWithResponses) RunILBAutoresearchWithResponse(ctx context.Context
 		return nil, err
 	}
 	return ParseRunILBAutoresearchResponse(rsp)
-}
-
-// ConfigureILBCanaryWithBodyWithResponse Configure ILB Canary
-//
-// Updates the deterministic weighted canary split and optional SLO guardrails for a staged shadow ILB policy.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /v1/control/policy/ilb/canary (the `ConfigureILBCanary` operationId).
-func (c *ClientWithResponses) ConfigureILBCanaryWithBodyWithResponse(ctx context.Context, params *ConfigureILBCanaryParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ConfigureILBCanaryResponse, error) {
-	rsp, err := c.ConfigureILBCanaryWithBody(ctx, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseConfigureILBCanaryResponse(rsp)
 }
