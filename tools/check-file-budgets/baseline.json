@@ -36,7 +36,7 @@
     },
     "internal/redisstore": {
       "files": 70,
-      "lines": 16039
+      "lines": 16036
     },
     "internal/redistest": {
       "files": 19,

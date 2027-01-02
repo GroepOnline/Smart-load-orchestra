@@ -11,6 +11,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore/cachetelemetry"
 )
 
 type faultSlotProvider struct {
@@ -235,7 +236,7 @@ func TestBackfillControlPlaneSecondaryIndexesErrors(t *testing.T) {
 		{name: "event_trigger", key: EventTriggerEnabledIndexBackfillCompleteKey()},
 		{name: "attempt_job", key: AttemptJobIndexBackfillCompleteKey()},
 		{name: "attempt_active", key: AttemptActiveIndexBackfillCompleteKey()},
-		{name: "attempt_cache_telemetry_rollup", key: AttemptCacheTelemetryBackfillCompleteKey()},
+		{name: "attempt_cache_telemetry_rollup", key: cachetelemetry.BackfillCompleteKey()},
 	}
 	ctx := context.Background()
 	for _, tc := range markers {

@@ -23,9 +23,6 @@ type AttemptCacheTelemetryRollupMigrationReport = cachetelemetry.MigrationReport
 // AttemptCacheTelemetryRollupKey returns "{tenant:ctl-attempt}:rollup:cache_telemetry".
 func AttemptCacheTelemetryRollupKey() string { return cachetelemetry.RollupKey() }
 
-// AttemptCacheTelemetryBackfillCompleteKey returns the rollup backfill completion marker.
-func AttemptCacheTelemetryBackfillCompleteKey() string { return cachetelemetry.BackfillCompleteKey() }
-
 // LoadAttemptCacheTelemetryRollup reads the cache-telemetry rollup hash in one O(1) HGETALL.
 func (s *attemptIndexStore) LoadAttemptCacheTelemetryRollup(ctx context.Context) (AttemptCacheTelemetryRollup, error) {
 	c, err := s.store.pin.Cmdable(ctx, AttemptCacheTelemetryRollupKey())

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore/cachetelemetry"
 )
 
 func attemptWithCacheJSON(id, jobID string, state domain.AttemptState, ct *domain.AttemptCacheTelemetry) json.RawMessage {
@@ -52,7 +53,7 @@ func TestAttemptCacheTelemetryRollupParity(t *testing.T) {
 		t.Fatalf("EntitySlotKey: %v", err)
 	}
 	rollupKey := AttemptCacheTelemetryRollupKey()
-	completeKey := AttemptCacheTelemetryBackfillCompleteKey()
+	completeKey := cachetelemetry.BackfillCompleteKey()
 	if HashTag(rollupKey) != HashTag(entKey) || HashTag(completeKey) != HashTag(entKey) {
 		t.Fatalf("rollup key %q and marker %q must share hash tag with %q", rollupKey, completeKey, entKey)
 	}
@@ -284,7 +285,7 @@ func TestBackfillAttemptCacheTelemetryRollup(t *testing.T) {
 
 	// Malformed completion marker returns ErrBadInput.
 	env.fake.Mu.Lock()
-	env.fake.Hash(AttemptCacheTelemetryBackfillCompleteKey())["__str__"] = "corrupt"
+	env.fake.Hash(cachetelemetry.BackfillCompleteKey())["__str__"] = "corrupt"
 	env.fake.Mu.Unlock()
 	if _, err := env.entities.BackfillAttemptCacheTelemetryRollup(ctx, 10); !errors.Is(err, ErrBadInput) {
 		t.Fatalf("corrupt marker err=%v, want ErrBadInput", err)
