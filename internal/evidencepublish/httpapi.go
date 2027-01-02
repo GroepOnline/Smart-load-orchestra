@@ -10,7 +10,9 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -18,7 +20,20 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/pkg/httpclient"
 )
 
-const maxAPIResponseBytes = 4 << 20
+const (
+	maxAPIResponseBytes     = 4 << 20
+	maxPooledResponseBufCap = 256 << 10
+	upperHexDigits          = "0123456789ABCDEF"
+)
+
+var (
+	responseBufPool = sync.Pool{
+		New: func() any {
+			return bytes.NewBuffer(make([]byte, 0, 4096))
+		},
+	}
+	jsonHeaderValue = []string{"application/json"}
+)
 
 type apiDoer interface {
 	Do(req *http.Request) (*http.Response, error)
@@ -33,12 +48,102 @@ type APIClient struct {
 	client apiDoer
 }
 
-func validAPIBase(raw string) bool {
-	parsed, err := url.Parse(strings.TrimSuffix(raw, "/"))
+func validHTTPBaseURLSlow(trimmed string) bool {
+	parsed, err := url.Parse(trimmed)
 	if err != nil {
 		return false
 	}
 	return parsed.Hostname() != "" && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.User == nil && parsed.RawQuery == "" && parsed.Fragment == ""
+}
+
+func validHTTPBaseURL(trimmed string) bool {
+	var rest string
+	switch {
+	case strings.HasPrefix(trimmed, "https://"):
+		rest = trimmed[len("https://"):]
+	case strings.HasPrefix(trimmed, "http://"):
+		rest = trimmed[len("http://"):]
+	default:
+		return validHTTPBaseURLSlow(trimmed)
+	}
+	if rest == "" {
+		return false
+	}
+	slash := strings.IndexByte(rest, '/')
+	authority := rest
+	path := ""
+	if slash >= 0 {
+		authority = rest[:slash]
+		path = rest[slash:]
+	}
+	if !isSimpleHostPort(authority) {
+		return validHTTPBaseURLSlow(trimmed)
+	}
+	for i := range len(path) {
+		c := path[i]
+		if c == '?' || c == '#' || c == '%' || c <= 0x20 || c >= 0x7f {
+			return validHTTPBaseURLSlow(trimmed)
+		}
+	}
+	return true
+}
+
+func isSimpleHostByte(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-'
+}
+
+func isSimpleHostPort(authority string) bool {
+	if authority == "" {
+		return false
+	}
+	colon := -1
+	for i := range len(authority) {
+		c := authority[i]
+		if c == ':' {
+			if colon >= 0 {
+				return false
+			}
+			colon = i
+			continue
+		}
+		if colon >= 0 {
+			if c < '0' || c > '9' {
+				return false
+			}
+			continue
+		}
+		if !isSimpleHostByte(c) {
+			return false
+		}
+	}
+	return colon != 0
+}
+
+func validAPIBase(raw string) bool {
+	return validHTTPBaseURL(strings.TrimSuffix(raw, "/"))
+}
+
+func appendQueryEscaped(dst []byte, s string) []byte {
+	start := 0
+	for i := range len(s) {
+		c := s[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~' {
+			continue
+		}
+		if i > start {
+			dst = append(dst, s[start:i]...)
+		}
+		if c == ' ' {
+			dst = append(dst, '+')
+		} else {
+			dst = append(dst, '%', upperHexDigits[c>>4], upperHexDigits[c&0x0f])
+		}
+		start = i + 1
+	}
+	if start < len(s) {
+		dst = append(dst, s[start:]...)
+	}
+	return dst
 }
 
 // NewAPIClient constructs a bounded read-only API client. Token may be empty
@@ -92,6 +197,13 @@ func encodeJSONRequestBody(body any) ([]byte, error) {
 	if body == nil {
 		return nil, nil
 	}
+	if renew, ok := body.(exclusiveLeaseRenewBody); ok {
+		buf := make([]byte, 0, 32)
+		buf = append(buf, `{"ttl_ms":`...)
+		buf = strconv.AppendInt(buf, renew.TTLMS, 10)
+		buf = append(buf, '}')
+		return buf, nil
+	}
 	return json.Marshal(body)
 }
 
@@ -103,18 +215,22 @@ func statusAllowed(status int, expected ...int) bool {
 }
 
 func unexpectedStatusError(method, path string, status int, raw []byte, redact func(string) string) error {
-	snippet := string(raw)
-	if len(snippet) > 1024 {
-		snippet = snippet[:1024]
+	snippetLen := min(len(raw), 1024)
+	snippet := string(raw[:snippetLen])
+	var code string
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) > 0 && trimmed[0] == '{' {
+		var problem struct {
+			Code string `json:"code"`
+		}
+		if json.Unmarshal(raw, &problem) == nil {
+			code = problem.Code
+		}
 	}
-	problem := struct {
-		Code string `json:"code"`
-	}{}
-	_ = json.Unmarshal(raw, &problem)
-	return &StatusError{Method: method, Path: path, Status: status, Code: problem.Code, Body: redact(snippet)}
+	return &StatusError{Method: method, Path: path, Status: status, Code: code, Body: redact(snippet)}
 }
 
-func (c *APIClient) requestJSON(ctx context.Context, method, path string, body any, out any, headers map[string]string, expected ...int) (http.Header, error) {
+func (c *APIClient) requestJSON(ctx context.Context, method, path string, body any, out any, ifMatch string, expected ...int) (http.Header, error) {
 	payload, err := encodeJSONRequestBody(body)
 	if err != nil {
 		return nil, fmt.Errorf("encode %s %s request: %w", method, path, err)
@@ -128,15 +244,15 @@ func (c *APIClient) requestJSON(ctx context.Context, method, path string, body a
 		if reqErr != nil {
 			return nil, fmt.Errorf("build %s %s request: %w", method, path, reqErr)
 		}
-		req.Header.Set("Accept", "application/json")
+		req.Header["Accept"] = jsonHeaderValue
 		if payload != nil {
-			req.Header.Set("Content-Type", "application/json")
+			req.Header["Content-Type"] = jsonHeaderValue
 		}
-		for key, value := range headers {
-			req.Header.Set(key, value)
+		if ifMatch != "" {
+			req.Header["If-Match"] = []string{ifMatch}
 		}
 		if tok != "" {
-			req.Header.Set("Authorization", "Bearer "+tok)
+			req.Header["Authorization"] = []string{"Bearer " + tok}
 		}
 		return req, nil
 	}, c.client.Do)
@@ -144,10 +260,18 @@ func (c *APIClient) requestJSON(ctx context.Context, method, path string, body a
 		return nil, fmt.Errorf("%s %s: %s", method, path, c.redactSecretMaterial(err.Error(), usedToken))
 	}
 	defer func() { _ = resp.Body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxAPIResponseBytes))
-	if err != nil {
+	buf := responseBufPool.Get().(*bytes.Buffer)
+	buf.Reset()
+	defer func() {
+		if buf.Cap() <= maxPooledResponseBufCap {
+			buf.Reset()
+			responseBufPool.Put(buf)
+		}
+	}()
+	if _, err := buf.ReadFrom(io.LimitReader(resp.Body, maxAPIResponseBytes)); err != nil {
 		return nil, fmt.Errorf("read %s %s response: %s", method, path, c.redactSecretMaterial(err.Error(), usedToken))
 	}
+	raw := buf.Bytes()
 	if !statusAllowed(resp.StatusCode, expected...) {
 		return nil, unexpectedStatusError(method, path, resp.StatusCode, raw, func(s string) string {
 			return c.redactSecretMaterial(s, usedToken)
@@ -162,7 +286,7 @@ func (c *APIClient) requestJSON(ctx context.Context, method, path string, body a
 }
 
 func (c *APIClient) getJSON(ctx context.Context, path string, out any) error {
-	_, err := c.requestJSON(ctx, http.MethodGet, path, nil, out, nil, http.StatusOK)
+	_, err := c.requestJSON(ctx, http.MethodGet, path, nil, out, "", http.StatusOK)
 	return err
 }
 
@@ -192,7 +316,10 @@ type EventPage struct {
 func (c *APIClient) ListEvents(ctx context.Context, cursor string) (EventPage, error) {
 	path := "/v1/telemetry/events"
 	if cursor != "" {
-		path += "?cursor=" + url.QueryEscape(cursor)
+		var buf [128]byte
+		b := append(buf[:0], "/v1/telemetry/events?cursor="...)
+		b = appendQueryEscaped(b, cursor)
+		path = string(b)
 	}
 	var page EventPage
 	if err := c.getJSON(ctx, path, &page); err != nil {
@@ -227,7 +354,7 @@ func (c *APIClient) AcquireExclusiveLease(ctx context.Context, key, holderID str
 		return domain.ExclusiveLease{}, "", errors.New("exclusive lease key, holder id and positive ttl are required")
 	}
 	var created domain.ExclusiveLease
-	headers, err := c.requestJSON(ctx, http.MethodPost, "/v1/control/exclusive-leases/acquire", exclusiveLeaseAcquireBody{Key: key, HolderID: holderID, TTLMS: ttlMS}, &created, nil, http.StatusCreated)
+	headers, err := c.requestJSON(ctx, http.MethodPost, "/v1/control/exclusive-leases/acquire", exclusiveLeaseAcquireBody{Key: key, HolderID: holderID, TTLMS: ttlMS}, &created, "", http.StatusCreated)
 	if err != nil {
 		return domain.ExclusiveLease{}, "", err
 	}
@@ -251,7 +378,7 @@ func (c *APIClient) RenewExclusiveLease(ctx context.Context, id string, ttlMS in
 		return domain.ExclusiveLease{}, "", errors.New("exclusive lease ETag is required")
 	}
 	var updated domain.ExclusiveLease
-	headers, err := c.requestJSON(ctx, http.MethodPost, "/v1/control/exclusive-leases/"+url.PathEscape(id)+"/renew", exclusiveLeaseRenewBody{TTLMS: ttlMS}, &updated, map[string]string{"If-Match": etag}, http.StatusOK)
+	headers, err := c.requestJSON(ctx, http.MethodPost, "/v1/control/exclusive-leases/"+url.PathEscape(id)+"/renew", exclusiveLeaseRenewBody{TTLMS: ttlMS}, &updated, etag, http.StatusOK)
 	if err != nil {
 		return domain.ExclusiveLease{}, "", err
 	}
@@ -274,7 +401,7 @@ func (c *APIClient) ReleaseExclusiveLease(ctx context.Context, id string, etag s
 	if strings.TrimSpace(etag) == "" {
 		return errors.New("exclusive lease ETag is required")
 	}
-	_, err := c.requestJSON(ctx, http.MethodPost, "/v1/control/exclusive-leases/"+url.PathEscape(id)+"/release", nil, nil, map[string]string{"If-Match": etag}, http.StatusNoContent)
+	_, err := c.requestJSON(ctx, http.MethodPost, "/v1/control/exclusive-leases/"+url.PathEscape(id)+"/release", nil, nil, etag, http.StatusNoContent)
 	var statusErr *StatusError
 	if errors.As(err, &statusErr) && statusErr.Status == http.StatusNotFound {
 		return nil
