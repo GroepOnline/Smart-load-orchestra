@@ -144,32 +144,42 @@ func validateEUSentryDSN(raw string) (string, string, bool) {
 		return "", "", false
 	}
 	parsed, err := url.Parse(trimmed)
-	if err != nil || parsed.User == nil || parsed.Host == "" || parsed.RawQuery != "" || parsed.Fragment != "" {
+	if err != nil || parsed.Host == "" || parsed.RawQuery != "" || parsed.Fragment != "" {
 		return "", "", false
 	}
-	if parsed.User.Username() == "" {
-		return "", "", false
-	}
-	if _, hasPassword := parsed.User.Password(); hasPassword {
-		return "", "", false
-	}
-	projectID := strings.Trim(parsed.Path, "/")
-	if projectID == "" || strings.Contains(projectID, "/") {
-		return "", "", false
-	}
-	if _, err := strconv.ParseUint(projectID, 10, 64); err != nil {
+	if !hasValidSentryDSNUser(parsed.User) || !isValidSentryProjectPath(parsed.Path) {
 		return "", "", false
 	}
 	scheme := strings.ToLower(parsed.Scheme)
 	hostname := strings.ToLower(parsed.Hostname())
-	origin := scheme + "://" + parsed.Host
-	if scheme == "http" && isLoopbackHost(hostname) {
-		return trimmed, origin, true
-	}
-	if scheme != "https" || !isEUSentryHost(hostname) {
+	if !isAllowedSentrySchemeHost(scheme, hostname) {
 		return "", "", false
 	}
-	return trimmed, origin, true
+	return trimmed, scheme + "://" + parsed.Host, true
+}
+
+func hasValidSentryDSNUser(user *url.Userinfo) bool {
+	if user == nil || user.Username() == "" {
+		return false
+	}
+	_, hasPassword := user.Password()
+	return !hasPassword
+}
+
+func isValidSentryProjectPath(path string) bool {
+	projectID := strings.Trim(path, "/")
+	if projectID == "" || strings.Contains(projectID, "/") {
+		return false
+	}
+	_, err := strconv.ParseUint(projectID, 10, 64)
+	return err == nil
+}
+
+func isAllowedSentrySchemeHost(scheme, hostname string) bool {
+	if scheme == "http" && isLoopbackHost(hostname) {
+		return true
+	}
+	return scheme == "https" && isEUSentryHost(hostname)
 }
 
 func isEUSentryHost(hostname string) bool {

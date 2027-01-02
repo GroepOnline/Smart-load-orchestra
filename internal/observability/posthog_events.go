@@ -29,7 +29,7 @@ const (
 	EventAISpan             = "$ai_span"
 	EventAITrace            = "$ai_trace"
 	EventPWASessionStarted  = "pwa_session_started"
-	EventPWAInstallPrompted = "pwa_install_prompted"
+	EventPWAInstallPrompted = "pwa_install_prompted" //nolint:gosec // constant names a PostHog operational event, not a credential
 	EventPWAInstalled       = "pwa_installed"
 	EventMobileQuickAction  = "mobile_quick_action"
 )
