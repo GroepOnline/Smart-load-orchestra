@@ -7,23 +7,12 @@ import (
 	"time"
 )
 
-// ValidateJobImpact validates impact as execution input when it is read back
-// across a service boundary. The entity validators keep their field context;
-// this wrapper uses the canonical Job impact context.
-func ValidateJobImpact(impact *JobImpact) error {
-	return validateJobImpact(KindJob, "impact", impact)
-}
+// ValidateJobImpact validates impact as execution input across a service boundary.
+func ValidateJobImpact(impact *JobImpact) error { return validateJobImpact(KindJob, "impact", impact) }
 
-// ValidateJobImpactWithDependencies validates impact alongside the job's
-// upstream dependency bindings so declared artifact inputs count toward
-// workflow artifact step coverage. When an optional trustTier is provided and
-// trusted, explicit secret_references are permitted while untrusted jobs,
-// target_untrusted_ephemeral, and secrets_inherit still fail closed.
+// ValidateJobImpactWithDependencies validates impact alongside upstream dependencies and optional trust tier.
 func ValidateJobImpactWithDependencies(impact *JobImpact, deps []JobDependency, trustTier ...string) error {
-	allowExplicitSecrets := false
-	if len(trustTier) > 0 {
-		allowExplicitSecrets = IsTrustedTier(trustTier[0])
-	}
+	allowExplicitSecrets := len(trustTier) > 0 && IsTrustedTier(trustTier[0])
 	return validateJobImpactWithDependencies(KindJob, "impact", impact, deps, allowExplicitSecrets)
 }
 
@@ -52,6 +41,9 @@ func validateJobImpactWithDependencies(kind EntityKind, field string, impact *Jo
 		return err
 	}
 	if err := validateJobImpactArtifacts(kind, field, impact); err != nil {
+		return err
+	}
+	if err := validateJobImpactCacheEntries(kind, field, impact.CacheEntries); err != nil {
 		return err
 	}
 	return validateImpactDependencyClosure(kind, field+".dependency_closure", impact.DependencyClosure)
@@ -247,6 +239,70 @@ func validateTraceImpactConsistency(kind EntityKind, field string, impact *Trace
 	case ImpactReuseNone:
 		if impact.ReusedJobID != nil || len(impact.SupersededJobIDs) != 0 {
 			return invalid(kind, field, "none requires no reused or superseded job ids")
+		}
+	}
+	return nil
+}
+
+// ValidateCacheKey validates a remote keyed cache key or restore-key prefix.
+func ValidateCacheKey(key string) error { return validateCacheString(key, 512, true, false) }
+
+// ValidateCachePath validates a workspace-relative cache path.
+func ValidateCachePath(p string) error { return validateCacheString(p, 1024, false, true) }
+
+func validateCacheString(s string, maxBytes int, isKey, forbidGlob bool) error {
+	if s == "" || len(s) > maxBytes {
+		return fmt.Errorf("must be 1..%d bytes", maxBytes)
+	}
+	if strings.HasPrefix(s, "/") || strings.ContainsRune(s, '\\') || (isKey && strings.HasSuffix(s, "/")) || (!isKey && strings.HasPrefix(s, "~")) {
+		return fmt.Errorf("must not use leading/trailing slashes, tilde, or backslashes")
+	}
+	if forbidGlob && strings.ContainsAny(s, "*?[]") {
+		return fmt.Errorf("must not contain glob metacharacters")
+	}
+	return validateCacheContent(s, isKey)
+}
+func validateCacheContent(s string, isKey bool) error {
+	for i := range len(s) {
+		if c := s[i]; c == 0x7f || c < 0x20 || (isKey && c == 0x20) {
+			return fmt.Errorf("contains disallowed control or whitespace character 0x%02x", c)
+		}
+	}
+	for seg := range strings.SplitSeq(s, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return fmt.Errorf("contains empty or traversal segment %q", seg)
+		}
+	}
+	return nil
+}
+
+func validateJobImpactCacheEntries(kind EntityKind, field string, entries []ImpactCacheEntry) error {
+	if len(entries) > 32 {
+		return invalid(kind, field+".cache_entries", "exceeds 32 entries")
+	}
+	for i, e := range entries {
+		p := fmt.Sprintf("%s.cache_entries[%d]", field, i)
+		if err := ValidateCacheKey(e.Key); err != nil {
+			return invalid(kind, p+".key", err.Error())
+		}
+		if len(e.RestoreKeys) > 16 {
+			return invalid(kind, p+".restore_keys", "exceeds 16 entries")
+		}
+		for j, rk := range e.RestoreKeys {
+			if err := ValidateCacheKey(rk); err != nil {
+				return invalid(kind, fmt.Sprintf("%s.restore_keys[%d]", p, j), err.Error())
+			}
+		}
+		if len(e.Paths) == 0 || len(e.Paths) > 64 {
+			return invalid(kind, p+".paths", "must declare between 1 and 64 paths")
+		}
+		for j, cp := range e.Paths {
+			if err := ValidateCachePath(cp); err != nil {
+				return invalid(kind, fmt.Sprintf("%s.paths[%d]", p, j), err.Error())
+			}
+		}
+		if !e.FailurePolicy.Valid() {
+			return invalid(kind, p+".failure_policy", fmt.Sprintf("invalid value %q", e.FailurePolicy))
 		}
 	}
 	return nil

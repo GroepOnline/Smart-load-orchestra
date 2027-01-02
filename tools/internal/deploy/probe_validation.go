@@ -114,6 +114,10 @@ func validateLiveProbeURL(rawURL string, profile EnvironmentProfile, probeHost p
 		(u.Port() == "" || u.Port() == "443") {
 		return nil
 	}
+	// Production admission must prove the user-facing edge, not just a local proxy.
+	if profile.Name == EnvProduction {
+		return fmt.Errorf("live probe URL %q must target canonical HTTPS authority %s%s for production", rawURL, profile.Audience, probePathReadyz)
+	}
 	if probeHost.hostname != "" &&
 		u.Scheme == probeHost.scheme &&
 		strings.EqualFold(u.Hostname(), probeHost.hostname) &&
