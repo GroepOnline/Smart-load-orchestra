@@ -169,7 +169,7 @@ func runDeployRenderEnv(args []string, stdout, stderr io.Writer) int {
 	outputDir := fs.String("output-dir", "", "Destination bundle directory")
 	envName := fs.String("env", deploy.EnvStaging, "Target environment (dev, staging, production)")
 	color := fs.String("color", deploy.ColorBlue, "Target blue-green color (blue or green)")
-	dispatchMode := fs.String("dispatch-mode", "", "Dispatch mode override (shadow or active)")
+	dispatchMode := fs.String("dispatch-mode", "", "Dispatch mode override (shadow, canary, or live)")
 	audience := fs.String("audience", "", "Optional auth audience override")
 	oidcIssuer := fs.String("oidc-issuer", "", "Optional OIDC issuer override")
 	redisAddr := fs.String("redis-addr", "", "External Valkey/Redis address emitted as ORCHESTRA_REDIS_ADDR (required for production)")
@@ -223,13 +223,13 @@ func runDeployRollout(args []string, promote bool, stdout, stderr io.Writer) int
 	if promote {
 		cmdName = "deploy promote"
 		defaultEnv = deploy.EnvProduction
-		defaultDispatch = deploy.DispatchActive
+		defaultDispatch = deploy.DispatchLive
 	}
 	fs := newFlagSet(cmdName, stderr)
 	repoRoot := fs.String("repo-root", ".", "Repository root directory")
 	manifestPath := fs.String("manifest", "", "Path to canonical oci-images-manifest.json")
 	envName := fs.String("env", defaultEnv, "Target environment (dev, staging, production)")
-	dispatchMode := fs.String("dispatch-mode", defaultDispatch, "Dispatch mode (shadow or active)")
+	dispatchMode := fs.String("dispatch-mode", defaultDispatch, "Dispatch mode (shadow, canary, or live)")
 	redisAddr := fs.String("redis-addr", "", "External Valkey/Redis address emitted as ORCHESTRA_REDIS_ADDR (required for production)")
 	canaryPolicy := fs.String("canary-policy", deploy.DefaultCanaryPolicy, "Canary policy filename under configs/canary/")
 	sshTarget := fs.String("ssh-target", "", "Remote SSH target (e.g. ubuntu@host)")

@@ -210,30 +210,78 @@ export function createOrchestraStore() {
   }
 
   return {
-    get activeTab() { return activeTab; },
-    set activeTab(v: TabId) { activeTab = v; },
-    get runnerFilter() { return runnerFilter; },
-    set runnerFilter(v: RunnerFilter) { runnerFilter = v; },
-    get jobFilter() { return jobFilter; },
-    set jobFilter(v: JobFilter) { jobFilter = v; },
-    get streamMode() { return streamMode; },
-    get overview() { return overview; },
-    get systems() { return systems; },
-    get jobs() { return jobs; },
-    get approvals() { return approvals; },
-    get leases() { return leases; },
-    get lastUpdatedAt() { return lastUpdatedAt; },
-    get loading() { return loading; },
-    get mutating() { return mutating; },
-    get authRequired() { return authRequired; },
-    get authBusy() { return authBusy; },
-    get authReady() { return authReady; },
-    get authState() { return authState; },
-    get hasToken() { return authState.isAuthenticated; },
-    get token() { return api.getToken(); },
-    get sheet() { return sheet; },
-    set sheet(v: SheetTarget) { sheet = v; },
-    get toast() { return toast; },
+    get activeTab() {
+      return activeTab;
+    },
+    set activeTab(v: TabId) {
+      activeTab = v;
+    },
+    get runnerFilter() {
+      return runnerFilter;
+    },
+    set runnerFilter(v: RunnerFilter) {
+      runnerFilter = v;
+    },
+    get jobFilter() {
+      return jobFilter;
+    },
+    set jobFilter(v: JobFilter) {
+      jobFilter = v;
+    },
+    get streamMode() {
+      return streamMode;
+    },
+    get overview() {
+      return overview;
+    },
+    get systems() {
+      return systems;
+    },
+    get jobs() {
+      return jobs;
+    },
+    get approvals() {
+      return approvals;
+    },
+    get leases() {
+      return leases;
+    },
+    get lastUpdatedAt() {
+      return lastUpdatedAt;
+    },
+    get loading() {
+      return loading;
+    },
+    get mutating() {
+      return mutating;
+    },
+    get authRequired() {
+      return authRequired;
+    },
+    get authBusy() {
+      return authBusy;
+    },
+    get authReady() {
+      return authReady;
+    },
+    get authState() {
+      return authState;
+    },
+    get hasToken() {
+      return authState.isAuthenticated;
+    },
+    get token() {
+      return api.getToken();
+    },
+    get sheet() {
+      return sheet;
+    },
+    set sheet(v: SheetTarget) {
+      sheet = v;
+    },
+    get toast() {
+      return toast;
+    },
 
     get pendingApprovalsCount() {
       return approvals.filter((a) => a.status === "pending").length;
@@ -320,7 +368,9 @@ export function createOrchestraStore() {
           if (action === "drain") await api.drainSystem(id, "Drained via mobile PWA");
           await refresh();
         },
-        () => { systems = snapshot; },
+        () => {
+          systems = snapshot;
+        },
       );
     },
 
@@ -333,12 +383,12 @@ export function createOrchestraStore() {
         action === "cancel" ? "Job cancelled" : "Job retried",
         async () => {
           const updated = action === "cancel" ? await api.cancelJob(id) : await api.retryJob(id);
-          jobs = action === "cancel"
-            ? jobs.map((j) => (j.id === id ? updated : j))
-            : [updated, ...jobs];
+          jobs = action === "cancel" ? jobs.map((j) => (j.id === id ? updated : j)) : [updated, ...jobs];
           await refresh();
         },
-        () => { jobs = snapshot; },
+        () => {
+          jobs = snapshot;
+        },
       );
     },
 
@@ -359,7 +409,9 @@ export function createOrchestraStore() {
           sheet = null;
           await refresh();
         },
-        () => { approvals = snapshot; },
+        () => {
+          approvals = snapshot;
+        },
       );
     },
 
@@ -375,7 +427,9 @@ export function createOrchestraStore() {
           const updated = await api.renewExclusiveLease(id, lease.revision, RENEW_TTL_MS);
           leases = leases.map((l) => (l.id === id ? updated : l));
         },
-        () => { leases = snapshot; },
+        () => {
+          leases = snapshot;
+        },
       );
     },
 
@@ -389,7 +443,9 @@ export function createOrchestraStore() {
         async () => {
           await api.releaseExclusiveLease(id, lease.revision);
         },
-        () => { leases = snapshot; },
+        () => {
+          leases = snapshot;
+        },
       );
     },
   };
