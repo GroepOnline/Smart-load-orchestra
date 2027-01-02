@@ -477,6 +477,7 @@ jobs:
       - &detect-node
         name: Detect preinstalled Node
         id: node_check
+        if: runner.environment == 'self-hosted'
         run: |
           find_node22() {
             if command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1 && [[ "$(node -v 2>/dev/null || true)" == v22.* ]]; then
@@ -510,7 +511,7 @@ jobs:
           fi
       - name: Set up Node (hosted)
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0
-        if: steps.node_check.outputs.has_node != 'true' && runner.environment != 'self-hosted'
+        if: runner.environment != 'self-hosted'
         with:
           node-version: "22"
           cache: npm
@@ -549,7 +550,7 @@ jobs:
       - *detect-node
       - name: Set up Node (hosted)
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0
-        if: steps.node_check.outputs.has_node != 'true' && runner.environment != 'self-hosted'
+        if: runner.environment != 'self-hosted'
         with:
           node-version: "22"
           cache: npm

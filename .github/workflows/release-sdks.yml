@@ -254,10 +254,15 @@ jobs:
       - name: Configure GitHub Packages auth when using preinstalled Node
         if: steps.node_check.outputs.has_node == 'true'
         run: |
-          cat <<'EOF' > "${HOME}/.npmrc"
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP"
+          npmrc_path="${RUNNER_TEMP}/orchestra-publish.npmrc"
+          umask 077
+          cat <<'EOF' > "$npmrc_path"
           @groeponline:registry=https://npm.pkg.github.com
           //npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}
           EOF
+          echo "NPM_CONFIG_USERCONFIG=$npmrc_path" >> "$GITHUB_ENV"
       - name: Stage and pack @groeponline/orchestra-sdk
         id: stage_npm
         env:

@@ -170,14 +170,17 @@ func jobCanRunOnSelfHosted(job map[string]any) bool {
 	return false
 }
 
-func stepExcludesSelfHosted(step map[string]any) bool {
-	ifExpr, _ := step["if"].(string)
-	return strings.Contains(ifExpr, "runner.environment != 'self-hosted'")
+func normalizeWorkflowExpr(expr string) string {
+	s := strings.TrimSpace(expr)
+	if strings.HasPrefix(s, "${{") && strings.HasSuffix(s, "}}") {
+		s = strings.TrimSpace(s[3 : len(s)-2])
+	}
+	return strings.Join(strings.Fields(s), " ")
 }
 
-func isSelfHostedGuardedExpr(val any) bool {
-	expr, ok := val.(string)
-	return ok && strings.Contains(expr, "runner.environment != 'self-hosted'")
+func stepExcludesSelfHosted(step map[string]any) bool {
+	ifExpr, _ := step["if"].(string)
+	return normalizeWorkflowExpr(ifExpr) == "runner.environment != 'self-hosted'"
 }
 
 func validateSetupNodeStepForSelfHosted(workflowName, jobID string, idx int, uses string, step map[string]any) error {
@@ -187,9 +190,9 @@ func validateSetupNodeStepForSelfHosted(workflowName, jobID string, idx int, use
 	withMap, _ := step["with"].(map[string]any)
 	if rawCache, hasCache := withMap["cache"]; hasCache {
 		cacheStr, isStr := rawCache.(string)
-		if !isStr || (strings.TrimSpace(cacheStr) != "" && !isSelfHostedGuardedExpr(cacheStr)) {
+		if !isStr || strings.TrimSpace(cacheStr) != "" {
 			return fmt.Errorf(
-				"%s job %q step %d (%s) enables setup-node cache=%#v on a self-hosted-capable job; gate on runner.environment != 'self-hosted' or disable cache",
+				"%s job %q step %d (%s) enables setup-node cache=%#v on a self-hosted-capable job; gate the step on runner.environment != 'self-hosted' or omit cache",
 				workflowName, jobID, idx, uses, rawCache,
 			)
 		}
@@ -204,11 +207,8 @@ func validateSetupNodeStepForSelfHosted(workflowName, jobID string, idx int, use
 	if b, ok := pmCache.(bool); ok && !b {
 		return nil
 	}
-	if isSelfHostedGuardedExpr(pmCache) {
-		return nil
-	}
 	return fmt.Errorf(
-		"%s job %q step %d (%s) reachable on self-hosted has package-manager-cache=%#v, want false",
+		"%s job %q step %d (%s) reachable on self-hosted has package-manager-cache=%#v, want literal false",
 		workflowName, jobID, idx, uses, pmCache,
 	)
 }
@@ -228,11 +228,8 @@ func validateSetupGoStepForSelfHosted(workflowName, jobID string, idx int, uses 
 	if b, ok := rawCache.(bool); ok && !b {
 		return nil
 	}
-	if isSelfHostedGuardedExpr(rawCache) {
-		return nil
-	}
 	return fmt.Errorf(
-		"%s job %q step %d (%s) reachable on self-hosted has cache=%#v, want false",
+		"%s job %q step %d (%s) reachable on self-hosted has cache=%#v, want literal false",
 		workflowName, jobID, idx, uses, rawCache,
 	)
 }
@@ -481,6 +478,34 @@ func TestRepoWideWorkflowGuardrailsRejectsMutations(t *testing.T) {
 			},
 		},
 		{
+			name:         "hosted setup-node if uses || allowing self-hosted",
+			workflowPath: verifyPath,
+			mutate: func(doc map[string]any) {
+				jobs := doc["jobs"].(map[string]any)
+				tsJob := jobs["verify-ts-sdk"].(map[string]any)
+				for _, raw := range tsJob["steps"].([]any) {
+					step := raw.(map[string]any)
+					if step["name"] == "Set up Node (hosted)" {
+						step["if"] = "steps.node_check.outputs.has_node != 'true' || runner.environment != 'self-hosted'"
+					}
+				}
+			},
+		},
+		{
+			name:         "setup-node cache expression returning truthy on self-hosted",
+			workflowPath: verifyPath,
+			mutate: func(doc map[string]any) {
+				jobs := doc["jobs"].(map[string]any)
+				tsJob := jobs["verify-ts-sdk"].(map[string]any)
+				for _, raw := range tsJob["steps"].([]any) {
+					step := raw.(map[string]any)
+					if step["name"] == "Set up Node (self-hosted)" {
+						step["with"].(map[string]any)["cache"] = "${{ runner.environment != 'self-hosted' && 'npm' || 'npm' }}"
+					}
+				}
+			},
+		},
+		{
 			name:         "enable setup-go cache true on self-hosted-capable job",
 			workflowPath: verifyPath,
 			mutate: func(doc map[string]any) {
@@ -490,6 +515,20 @@ func TestRepoWideWorkflowGuardrailsRejectsMutations(t *testing.T) {
 					step := raw.(map[string]any)
 					if uses, _ := step["uses"].(string); strings.HasPrefix(uses, "actions/setup-go@") {
 						step["with"].(map[string]any)["cache"] = true
+					}
+				}
+			},
+		},
+		{
+			name:         "setup-go cache expression returning truthy on self-hosted",
+			workflowPath: verifyPath,
+			mutate: func(doc map[string]any) {
+				jobs := doc["jobs"].(map[string]any)
+				amd64 := jobs["native-amd64"].(map[string]any)
+				for _, raw := range amd64["steps"].([]any) {
+					step := raw.(map[string]any)
+					if uses, _ := step["uses"].(string); strings.HasPrefix(uses, "actions/setup-go@") {
+						step["with"].(map[string]any)["cache"] = "${{ runner.environment != 'self-hosted' || true }}"
 					}
 				}
 			},
