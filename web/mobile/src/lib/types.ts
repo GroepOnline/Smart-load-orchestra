@@ -114,6 +114,14 @@ export interface ToastMessage {
   text: string;
 }
 
+export interface MobileTelemetryConfig {
+  sentry_dsn?: string;
+  posthog_key?: string;
+  posthog_host?: string;
+  environment?: string;
+  release?: string;
+}
+
 export interface MobileAuthConfig {
   oauth_enabled: boolean;
   issuer?: string;
@@ -121,6 +129,7 @@ export interface MobileAuthConfig {
   resource?: string;
   scopes: string[];
   redirect_path: string;
+  telemetry?: MobileTelemetryConfig;
 }
 
 export interface MobileAuthState {

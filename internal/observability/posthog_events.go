@@ -17,17 +17,21 @@ const (
 	defaultPostHogDistinctID = "smart-load-orchestra"
 
 	// Allowlisted operational lifecycle events for PostHog EU capture.
-	EventOrchestraStarted  = "orchestra_started"
-	EventJobAdmitted       = "job_admitted"
-	EventJobCompleted      = "job_completed"
-	EventJobFailed         = "job_failed"
-	EventScheduleTriggered = "schedule_triggered"
-	EventApprovalDecided   = "approval_decided"
-	EventLeaseExpired      = "lease_expired"
-	EventFeatureFlagCalled = "$feature_flag_called"
-	EventAIGeneration      = "$ai_generation"
-	EventAISpan            = "$ai_span"
-	EventAITrace           = "$ai_trace"
+	EventOrchestraStarted   = "orchestra_started"
+	EventJobAdmitted        = "job_admitted"
+	EventJobCompleted       = "job_completed"
+	EventJobFailed          = "job_failed"
+	EventScheduleTriggered  = "schedule_triggered"
+	EventApprovalDecided    = "approval_decided"
+	EventLeaseExpired       = "lease_expired"
+	EventFeatureFlagCalled  = "$feature_flag_called"
+	EventAIGeneration       = "$ai_generation"
+	EventAISpan             = "$ai_span"
+	EventAITrace            = "$ai_trace"
+	EventPWASessionStarted  = "pwa_session_started"
+	EventPWAInstallPrompted = "pwa_install_prompted"
+	EventPWAInstalled       = "pwa_installed"
+	EventMobileQuickAction  = "mobile_quick_action"
 )
 
 var allowedOperationalEvents = map[string]struct{}{
@@ -39,35 +43,16 @@ var allowedOperationalEvents = map[string]struct{}{
 	EventApprovalDecided:   {},
 	EventLeaseExpired:      {},
 	EventFeatureFlagCalled: {},
-	EventAIGeneration:      {},
-	EventAISpan:            {},
-	EventAITrace:           {},
+	EventAIGeneration:      {}, EventAISpan: {}, EventAITrace: {},
+	EventPWASessionStarted: {}, EventPWAInstallPrompted: {}, EventPWAInstalled: {}, EventMobileQuickAction: {},
 }
 
 var (
-	piiExactKeys = map[string]struct{}{
-		"ip":   {},
-		"name": {},
-		"sub":  {},
-	}
+	piiExactKeys = map[string]struct{}{"ip": {}, "name": {}, "sub": {}}
 	piiFragments = []string{
-		"email",
-		"ipaddress",
-		"remoteaddr",
-		"clientip",
-		"xforwardedfor",
-		"phone",
-		"fullname",
-		"firstname",
-		"lastname",
-		"username",
-		"useragent",
-		"address",
-		"postalcode",
-		"ssn",
-		"person",
-		"userid",
-		"subject",
+		"email", "ipaddress", "remoteaddr", "clientip", "xforwardedfor", "phone",
+		"fullname", "firstname", "lastname", "username", "useragent", "address",
+		"postalcode", "ssn", "person", "userid", "subject",
 	}
 	inlineEmailRe = regexp.MustCompile(`[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}`)
 )

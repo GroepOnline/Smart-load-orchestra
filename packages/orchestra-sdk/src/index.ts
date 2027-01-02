@@ -1,4 +1,9 @@
 import {
+  appendQueryParams,
+  applyClientTelemetryHeaders,
+  type OrchestraClientContextProvider,
+} from "./client-context.js";
+import {
   type DPoPKeyPair,
   normalizeDPoPHTU,
   type OrchestraDPoPConfig,
@@ -41,6 +46,7 @@ export {
   type OrchestraBrowserOAuthTokenProvider,
   type PKCEPair,
 } from "./browser-oauth.js";
+export * from "./client-context.js";
 export {
   computeAccessTokenHash,
   computeJwkThumbprint,
@@ -124,6 +130,7 @@ export interface OrchestraClientOptions {
   maxBytes?: number;
   allowLoopbackHttp?: boolean;
   userAgent?: string;
+  clientContext?: OrchestraClientContextProvider;
 }
 
 export interface OrchestraClient extends OrchestraGeneratedOperations {
@@ -182,17 +189,6 @@ function isValidTimeout(value: unknown, maxTimeoutMs: number): value is number {
   return Number.isInteger(value) && (value as number) >= 1 && (value as number) <= maxTimeoutMs;
 }
 
-function appendQueryParams(path: string, query?: Record<string, string | number | boolean | undefined>): string {
-  if (!query) return path;
-  const search = new URLSearchParams();
-  for (const [k, v] of Object.entries(query)) {
-    if (v !== undefined) search.set(k, String(v));
-  }
-  const qs = search.toString();
-  if (!qs) return path;
-  return path.includes("?") ? `${path}&${qs}` : `${path}?${qs}`;
-}
-
 async function resolveToken(provider: OrchestraAccessTokenProvider): Promise<string> {
   let token: unknown;
   try {
@@ -219,6 +215,7 @@ export function createOrchestraClient(options: OrchestraClientOptions = {}): Orc
     maxBytes = DEFAULT_ORCHESTRA_MAX_BYTES,
     allowLoopbackHttp = true,
     userAgent = "chefgroep-exec-sdk/0.1.0",
+    clientContext,
   } = options;
 
   const base = parseBaseOrigin(baseUrl, allowLoopbackHttp);
@@ -320,6 +317,7 @@ export function createOrchestraClient(options: OrchestraClientOptions = {}): Orc
         "user-agent": userAgent,
         ...(reqOptions?.headers ?? {}),
       };
+      applyClientTelemetryHeaders(headers, clientContext);
       if (dpopProof) headers.dpop = dpopProof;
       if (reqOptions?.idempotencyKey && !headers["idempotency-key"] && !headers["Idempotency-Key"]) {
         headers["idempotency-key"] = reqOptions.idempotencyKey;

@@ -20,21 +20,23 @@ const (
 	authConfigFile = "auth-config.json"
 )
 
-// AuthConfig configures runtime OAuth 2.1 PKCE + DPoP discovery and dynamic CSP for the mobile PWA.
+// AuthConfig configures runtime OAuth 2.1 PKCE + DPoP discovery, EU telemetry, and dynamic CSP for the mobile PWA.
 type AuthConfig struct {
-	Issuer   string
-	ClientID string
-	Resource string
-	Scopes   []string
+	Issuer    string
+	ClientID  string
+	Resource  string
+	Scopes    []string
+	Telemetry TelemetryConfig
 }
 
 type authConfigDocument struct {
-	OAuthEnabled bool     `json:"oauth_enabled"`
-	Issuer       string   `json:"issuer,omitempty"`
-	ClientID     string   `json:"client_id,omitempty"`
-	Resource     string   `json:"resource,omitempty"`
-	Scopes       []string `json:"scopes"`
-	RedirectPath string   `json:"redirect_path"`
+	OAuthEnabled bool                     `json:"oauth_enabled"`
+	Issuer       string                   `json:"issuer,omitempty"`
+	ClientID     string                   `json:"client_id,omitempty"`
+	Resource     string                   `json:"resource,omitempty"`
+	Scopes       []string                 `json:"scopes"`
+	RedirectPath string                   `json:"redirect_path"`
+	Telemetry    *telemetryConfigDocument `json:"telemetry,omitempty"`
 }
 
 // ResolveClientID returns the mobile PWA OAuth client_id from the CLI flag or CHEF_MOBILE_UI_CLIENT_ID.
@@ -76,15 +78,7 @@ func ScopesFromPolicy(policy authz.ScopePolicy) []string {
 // When issuer is a valid HTTPS (or loopback HTTP) origin, only that origin is appended to
 // connect-src and form-action. Invalid or non-HTTPS remote issuers are ignored.
 func BuildContentSecurityPolicy(issuer string) string {
-	connectSrc := "'self' ws: wss:"
-	formAction := "'self'"
-	if origin, ok := validateIssuerOrigin(issuer); ok {
-		connectSrc += " " + origin
-		formAction += " " + origin
-	}
-	return "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
-		"connect-src " + connectSrc + "; manifest-src 'self'; worker-src 'self'; base-uri 'self'; " +
-		"form-action " + formAction + "; frame-ancestors 'none'"
+	return BuildContentSecurityPolicyWithTelemetry(issuer, TelemetryConfig{})
 }
 
 func validateIssuerOrigin(raw string) (string, bool) {
@@ -123,7 +117,7 @@ func isLoopbackHost(host string) bool {
 }
 
 func buildAuthConfigPayload(cfg AuthConfig) ([]byte, string) {
-	csp := BuildContentSecurityPolicy(cfg.Issuer)
+	csp := BuildContentSecurityPolicyWithTelemetry(cfg.Issuer, cfg.Telemetry)
 	normalizedIssuer := ""
 	if _, ok := validateIssuerOrigin(cfg.Issuer); ok {
 		normalizedIssuer = strings.TrimRight(strings.TrimSpace(cfg.Issuer), "/")
@@ -143,6 +137,7 @@ func buildAuthConfigPayload(cfg AuthConfig) ([]byte, string) {
 		Resource:     resource,
 		Scopes:       scopes,
 		RedirectPath: CallbackPath,
+		Telemetry:    buildTelemetryConfigDocument(cfg.Telemetry),
 	}
 	payload, err := json.Marshal(doc)
 	if err != nil {

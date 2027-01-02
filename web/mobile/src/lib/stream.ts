@@ -1,4 +1,9 @@
-import { parseDPoPNonceChallenge, TELEMETRY_OPERATIONS } from "@groeponline/orchestra-sdk";
+import {
+  CLIENT_CONTEXT_HEADER,
+  generateTraceparent,
+  parseDPoPNonceChallenge,
+  TELEMETRY_OPERATIONS,
+} from "@groeponline/orchestra-sdk";
 import type { MobileApiClient } from "./api";
 import type { StreamMode, TelemetryEvent } from "./types";
 
@@ -69,7 +74,12 @@ export function createTelemetryStream(
       const headers: Record<string, string> = {
         Accept: "text/event-stream",
         Authorization: auth.authorization,
+        traceparent: generateTraceparent(true),
       };
+      const clientCtx = api.getClientContextHeader();
+      if (clientCtx) {
+        headers[CLIENT_CONTEXT_HEADER] = clientCtx;
+      }
       if (auth.dpopProof) {
         headers.DPoP = auth.dpopProof;
       }

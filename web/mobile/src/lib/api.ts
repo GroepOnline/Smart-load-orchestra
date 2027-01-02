@@ -6,13 +6,16 @@ import {
   createOrchestraClient,
   DEFAULT_BROWSER_CALLBACK_PATH,
   type DPoPKeyStore,
+  formatClientContextHeader,
   type KeyValueStorage,
   type OrchestraBrowserOAuthTokenProvider,
   type OrchestraClient,
   OrchestraClientError,
   type OrchestraCollectionResponse,
 } from "@groeponline/orchestra-sdk";
+import { getMobileClientContext } from "./client-context";
 import { formatEtag } from "./format";
+import { parseMobileTelemetryConfig } from "./telemetry";
 import type {
   ApprovalRecord,
   ExclusiveLeaseRecord,
@@ -138,6 +141,7 @@ export async function fetchMobileAuthConfig(
         typeof raw.redirect_path === "string" && raw.redirect_path.startsWith("/")
           ? raw.redirect_path
           : DEFAULT_BROWSER_CALLBACK_PATH,
+      telemetry: parseMobileTelemetryConfig(raw.telemetry),
     };
   } catch {
     return { ...DEFAULT_AUTH_CONFIG };
@@ -147,6 +151,7 @@ export async function fetchMobileAuthConfig(
 export interface MobileApiClient {
   getOrigin(): string;
   getFetchImpl(): typeof globalThis.fetch;
+  getClientContextHeader(): string | undefined;
   initAuthConfig(): Promise<MobileAuthConfig>;
   getAuthConfig(): MobileAuthConfig;
   getAuthState(): MobileAuthState;
@@ -241,12 +246,14 @@ export function createMobileApiClient(
     if (cachedSdk && cachedSdkMode === mode) {
       return cachedSdk;
     }
+    const clientContext = () => getMobileClientContext(authConfig.telemetry?.release);
     if (mode === "oauth" && oauthProvider) {
       cachedSdk = createOrchestraClient({
         baseUrl: origin,
         allowLoopbackHttp: true,
         userAgent: MOBILE_USER_AGENT,
         fetchImpl,
+        clientContext,
         getAccessToken: oauthProvider,
       });
       cachedSdkMode = "oauth";
@@ -257,6 +264,7 @@ export function createMobileApiClient(
       allowLoopbackHttp: true,
       userAgent: MOBILE_USER_AGENT,
       fetchImpl,
+      clientContext,
       getAccessToken: () => {
         if (!manualToken.trim()) {
           throw new OrchestraClientError("orchestra_credential_unavailable", 401, "Missing operator credentials");
@@ -271,6 +279,7 @@ export function createMobileApiClient(
   return {
     getOrigin: () => origin,
     getFetchImpl: () => fetchImpl,
+    getClientContextHeader: () => formatClientContextHeader(getMobileClientContext(authConfig.telemetry?.release)),
 
     async initAuthConfig(): Promise<MobileAuthConfig> {
       if (opts.authConfig) {
