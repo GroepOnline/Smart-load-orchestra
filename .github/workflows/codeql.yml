@@ -17,8 +17,163 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  private-modules:
+    name: Prepare private Go modules
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["ubuntu-24.04"]' || '["self-hosted","Linux","X64","slo-cluster"]') }}
+    timeout-minutes: 5
+    steps:
+      - name: Checkout go.mod and go.sum only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: http.version
+          GIT_CONFIG_VALUE_0: HTTP/1.1
+        with:
+          sparse-checkout: |
+            go.mod
+            go.sum
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Download and verify private Go modules
+        env:
+          GROEPONLINE_GO_MODULES_TOKEN: ${{ secrets.GROEPONLINE_GO_MODULES_TOKEN }}
+          GROEPONLINE_GOPROXY: ${{ vars.GROEPONLINE_GOPROXY }}
+          GROEPONLINE_GOPROXY_TOKEN: ${{ secrets.GROEPONLINE_GOPROXY_TOKEN }}
+        run: |
+          set -euo pipefail
+          proxy_dir="${RUNNER_TEMP}/private-mod-proxy"
+          mod_cache="${RUNNER_TEMP}/private-gomodcache"
+          netrc_file=""
+          cleanup() {
+            if [ -n "$netrc_file" ]; then
+              rm -f "$netrc_file"
+            fi
+            chmod -R u+w "$mod_cache" 2>/dev/null || true
+            rm -rf "$mod_cache"
+          }
+          trap cleanup EXIT
+          rm -rf "$proxy_dir" "$mod_cache"
+          mkdir -p "$proxy_dir" "$mod_cache"
+
+          if go mod edit -json | jq -e '(.Replace // []) | any(.Old.Path | startswith("github.com/GroepOnline/"))' >/dev/null; then
+            echo "::error::go.mod contains a forbidden replace directive targeting github.com/GroepOnline/*"
+            exit 1
+          fi
+
+          mapfile -t private_mods < <(
+            go mod edit -json | jq -r '(.Require // [])[] | select(.Path | startswith("github.com/GroepOnline/")) | "\(.Path) \(.Version)"'
+          )
+          if [ "${#private_mods[@]}" -eq 0 ]; then
+            : > "${proxy_dir}/.keep"
+            echo "No github.com/GroepOnline/* module requirements in go.mod; skipping private module staging"
+            exit 0
+          fi
+
+          missing_sums=0
+          download_specs=()
+          for entry in "${private_mods[@]}"; do
+            read -r mod_path mod_ver <<<"$entry"
+            if [[ ! "$mod_path" =~ ^github\.com/GroepOnline/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ ]] || \
+               [[ ! "$mod_ver" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::invalid private Go module pin in go.mod: ${entry}"
+              exit 1
+            fi
+            if ! grep -Fq "${mod_path} ${mod_ver} h1:" go.sum; then
+              echo "::error::go.sum is missing module zip hash for ${mod_path} ${mod_ver}"
+              missing_sums=1
+            fi
+            if ! grep -Fq "${mod_path} ${mod_ver}/go.mod h1:" go.sum; then
+              echo "::error::go.sum is missing go.mod hash for ${mod_path} ${mod_ver}"
+              missing_sums=1
+            fi
+            download_specs+=("${mod_path}@${mod_ver}")
+          done
+          if [ "$missing_sums" -ne 0 ]; then
+            exit 1
+          fi
+
+          dl_json="${RUNNER_TEMP}/private-mod-download.json"
+          export GOWORK=off
+          export GOMODCACHE="$mod_cache"
+          export GOTOOLCHAIN=local
+          export GIT_TERMINAL_PROMPT=0
+          if [ -n "${GROEPONLINE_GOPROXY:-}" ]; then
+            if [ -n "${GROEPONLINE_GOPROXY_TOKEN:-}" ]; then
+              proxy_host="$(printf '%s' "$GROEPONLINE_GOPROXY" | sed -E 's#^[a-zA-Z0-9+.-]+://([^/@]+@)?([^/:]+).*#\2#')"
+              netrc_file="$(mktemp "${RUNNER_TEMP}/goproxy-netrc.XXXXXX")"
+              chmod 0600 "$netrc_file"
+              printf 'machine %s login x-access-token password %s\n' "$proxy_host" "$GROEPONLINE_GOPROXY_TOKEN" > "$netrc_file"
+              export NETRC="$netrc_file"
+            fi
+            GOPROXY="${GROEPONLINE_GOPROXY},https://proxy.golang.org,direct" GONOPROXY="" GONOSUMDB="github.com/GroepOnline/*" GOPRIVATE="" \
+              go mod download -json -- "${download_specs[@]}" > "$dl_json"
+          elif [ -n "${GROEPONLINE_GO_MODULES_TOKEN:-}" ]; then
+            token="$(printf '%s' "$GROEPONLINE_GO_MODULES_TOKEN" | tr -d '\r\n')"
+            basic_auth="$(printf 'x-access-token:%s' "$token" | base64 | tr -d '\r\n')"
+            GIT_CONFIG_COUNT=2 \
+            GIT_CONFIG_KEY_0="http.version" \
+            GIT_CONFIG_VALUE_0="HTTP/1.1" \
+            GIT_CONFIG_KEY_1="http.https://github.com/.extraheader" \
+            GIT_CONFIG_VALUE_1="AUTHORIZATION: basic ${basic_auth}" \
+            GOPRIVATE="github.com/GroepOnline/*" \
+            GONOPROXY="github.com/GroepOnline/*" \
+            GONOSUMDB="github.com/GroepOnline/*" \
+              go mod download -json -- "${download_specs[@]}" > "$dl_json"
+          else
+            echo "::error::private github.com/GroepOnline/* Go modules require either vars.GROEPONLINE_GOPROXY (scoped module proxy) or secrets.GROEPONLINE_GO_MODULES_TOKEN (read-only contents token for private SDK repos) in the trusted dependency stage"
+            exit 1
+          fi
+
+          go mod verify
+
+          jq -c '.' "$dl_json" | while IFS= read -r item; do
+            mod_path="$(jq -r '.Path' <<<"$item")"
+            mod_ver="$(jq -r '.Version' <<<"$item")"
+            info_file="$(jq -r '.Info' <<<"$item")"
+            gomod_file="$(jq -r '.GoMod' <<<"$item")"
+            zip_file="$(jq -r '.Zip' <<<"$item")"
+            mod_sum="$(jq -r '.Sum' <<<"$item")"
+            gomod_sum="$(jq -r '.GoModSum' <<<"$item")"
+            if ! grep -Fq "${mod_path} ${mod_ver} ${mod_sum}" go.sum; then
+              echo "::error::downloaded zip hash mismatch for ${mod_path}@${mod_ver}"
+              exit 1
+            fi
+            if ! grep -Fq "${mod_path} ${mod_ver}/go.mod ${gomod_sum}" go.sum; then
+              echo "::error::downloaded go.mod hash mismatch for ${mod_path}@${mod_ver}"
+              exit 1
+            fi
+            esc_path="$(printf '%s' "$mod_path" | sed 's/\([A-Z]\)/!\L\1/g')"
+            vdir="${proxy_dir}/${esc_path}/@v"
+            mkdir -p "$vdir"
+            cp "$info_file" "${vdir}/${mod_ver}.info"
+            cp "$gomod_file" "${vdir}/${mod_ver}.mod"
+            cp "$zip_file" "${vdir}/${mod_ver}.zip"
+            printf '%s\n' "$mod_sum" > "${vdir}/${mod_ver}.ziphash"
+            printf '%s\n' "$mod_ver" >> "${vdir}/list"
+          done
+          while IFS= read -r -d '' list_file; do
+            LC_ALL=C sort -u -o "$list_file" "$list_file"
+          done < <(find "$proxy_dir" -type f -name 'list' -print0)
+
+      - name: Upload preverified private Go modules
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: private-go-modules
+          path: ${{ runner.temp }}/private-mod-proxy
+          retention-days: 1
+          if-no-files-found: error
+
   analyze:
     name: CodeQL (${{ matrix.language }})
+    needs: [private-modules]
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["ubuntu-24.04"]' || '["self-hosted","Linux","X64","slo-cluster"]') }}
     timeout-minutes: 30
@@ -50,6 +205,23 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+
+      - name: Download preverified private Go modules
+        if: matrix.language == 'go'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: private-go-modules
+          path: ${{ runner.temp }}/private-mod-proxy
+
+      - name: Configure preverified Go module proxy
+        if: matrix.language == 'go'
+        run: |
+          {
+            echo "GOWORK=off"
+            echo "GOPROXY=file://${RUNNER_TEMP}/private-mod-proxy,https://proxy.golang.org,direct"
+            echo "GONOPROXY="
+            echo "GONOSUMDB=github.com/GroepOnline/*"
+          } >> "$GITHUB_ENV"
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
