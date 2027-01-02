@@ -83,12 +83,15 @@ func isSystemActionPath(path string) bool {
 }
 
 func isWebhookPreviewPath(path string) bool {
-	rest, ok := strings.CutPrefix(path, "/v1/control/webhooks/out/")
-	if !ok {
-		return false
+	if rest, ok := strings.CutPrefix(path, "/v1/control/webhooks/out/"); ok {
+		id, ok := strings.CutSuffix(rest, "/preview")
+		return ok && id != "" && !strings.Contains(id, "/")
 	}
-	id, ok := strings.CutSuffix(rest, "/preview")
-	return ok && id != "" && !strings.Contains(id, "/")
+	if rest, ok := strings.CutPrefix(path, "/v1/control/sources/"); ok {
+		id, ok := strings.CutSuffix(rest, "/preview")
+		return ok && id != "" && !strings.Contains(id, "/")
+	}
+	return false
 }
 
 func matchSingleJSONBodyRoute(method, path string) (matched, optionalBody bool) {
@@ -185,7 +188,10 @@ func NewScopedHandler(cfg HandlerConfig) (http.Handler, error) {
 }
 
 // NewHandler composes the production Plane 1 chain: WAF outside, bearer
-// authentication inside, then the generated strict-server router.
+// authentication inside, then the generated strict-server router. Inbound
+// signed webhooks on POST /v1/control/webhooks/in/{sourceId} are mounted
+// inside WAF but outside OAuth bearer authentication so external SaaS senders
+// authenticate via per-Source cryptographic signatures or bearer secrets.
 func NewHandler(cfg HandlerConfig) (http.Handler, error) {
 	if cfg.Authenticator == nil {
 		return nil, errors.New("httpapi control: authenticator is required")
@@ -198,5 +204,8 @@ func NewHandler(cfg HandlerConfig) (http.Handler, error) {
 		return nil, err
 	}
 	authed := auth.RequireAuthentication(cfg.Authenticator, scoped)
-	return NewWAFMiddleware(cfg.WAF, authed)
+	root := http.NewServeMux()
+	root.Handle("POST /v1/control/webhooks/in/{sourceId}", newInboundWebhookHandler(cfg.Service))
+	root.Handle("/", authed)
+	return NewWAFMiddleware(cfg.WAF, root)
 }

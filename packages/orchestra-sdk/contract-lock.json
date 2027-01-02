@@ -4,8 +4,8 @@
     {
       "name": "control-v1.yaml",
       "version": "1.0.0",
-      "sha256": "0b2f6cfbe988d31b18b499e5a6ffe43f7df7271728b602aa32616c220b494705",
-      "operations": 133
+      "sha256": "b8acdb4c9b9b514121b6a7117ce041ebb2bdedecb2560081fb94d22b360c8afa",
+      "operations": 134
     },
     {
       "name": "node-v1.yaml",
@@ -16,11 +16,11 @@
     {
       "name": "telemetry-v1.yaml",
       "version": "1.0.0",
-      "sha256": "f2277e96ab7876ad419063c3bd883e09a7271899f9de049b734c9a9ea673b3a9",
-      "operations": 18
+      "sha256": "07f74e962cd3b609160f8eda0ac3fda14795ce3ba1f252ef9939b7edd525077f",
+      "operations": 19
     }
   ],
-  "uniqueDocumentedOperations": 166,
+  "uniqueDocumentedOperations": 168,
   "sdkOperations": [
     {
       "operationId": "AcquireExclusiveLease",
@@ -458,6 +458,11 @@
       "contract": "control-v1.yaml"
     },
     {
+      "operationId": "IngestTelemetryEvent",
+      "route": "POST /v1/telemetry/events/ingest",
+      "contract": "telemetry-v1.yaml"
+    },
+    {
       "operationId": "IssueAttemptCredentials",
       "route": "POST /v1/node/attempts/{attId}/credentials",
       "contract": "node-v1.yaml"
@@ -636,6 +641,11 @@
       "operationId": "PresignUpstreamArtifacts",
       "route": "POST /v1/node/attempts/{attId}/artifacts/upstream",
       "contract": "node-v1.yaml"
+    },
+    {
+      "operationId": "PreviewSourceIngest",
+      "route": "POST /v1/control/sources/{id}/preview",
+      "contract": "control-v1.yaml"
     },
     {
       "operationId": "PreviewWebhookDestination",

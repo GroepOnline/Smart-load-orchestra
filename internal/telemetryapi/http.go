@@ -207,6 +207,10 @@ func (t *transport) ListAudit(w http.ResponseWriter, r *http.Request, params tel
 	problem.WriteJSON(w, http.StatusOK, telemetryhttp.ListAudit200JSONResponse{Items: page.Items, NextCursor: page.Next})
 }
 
+func (t *transport) IngestTelemetryEvent(w http.ResponseWriter, _ *http.Request, _ telemetryhttp.IngestTelemetryEventParams) {
+	writeProblem(w, ErrNotImplemented)
+}
+
 func (t *transport) ListEvents(w http.ResponseWriter, r *http.Request, params telemetryhttp.ListEventsParams) {
 	var order *string
 	if params.Order != nil {
@@ -230,11 +234,7 @@ func (t *transport) ListEvents(w http.ResponseWriter, r *http.Request, params te
 		writeProblem(w, err)
 		return
 	}
-	problem.WriteJSON(w, http.StatusOK, telemetryhttp.ListEvents200JSONResponse{
-		Items:          page.Items,
-		NextCursor:     page.Next,
-		SequenceCursor: page.SequenceCursor,
-	})
+	problem.WriteJSON(w, http.StatusOK, telemetryhttp.ListEvents200JSONResponse{Items: page.Items, NextCursor: page.Next, SequenceCursor: page.SequenceCursor})
 }
 
 func (t *transport) ListILBInsights(w http.ResponseWriter, r *http.Request, params telemetryhttp.ListILBInsightsParams) {

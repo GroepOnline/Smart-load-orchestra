@@ -282,11 +282,11 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 	if err != nil {
 		return nil, err
 	}
-	webhookProber, proberCloser, err := buildControlWebhookProber(cfg, stores.entities, pin, writePin)
+	webhookProber, secretResolver, proberCloser, err := buildControlWebhookProber(cfg, stores.entities, pin, writePin)
 	if err != nil {
 		return nil, err
 	}
-	svc, err := buildControlPlaneService(cfg, stores, validator, clock, ids, webhookProber, writePin, pin)
+	svc, err := buildControlPlaneService(cfg, stores, validator, clock, ids, webhookProber, secretResolver, writePin, pin)
 	if err != nil {
 		closeQuietly(proberCloser)
 		return nil, err
