@@ -113,3 +113,24 @@ export interface ToastMessage {
   tone: "info" | "success" | "warning" | "error";
   text: string;
 }
+
+export interface MobileAuthConfig {
+  oauth_enabled: boolean;
+  issuer?: string;
+  client_id?: string;
+  resource?: string;
+  scopes: string[];
+  redirect_path: string;
+}
+
+export interface MobileAuthState {
+  mode: "oauth" | "manual" | "none";
+  isOAuthEnabled: boolean;
+  isAuthenticated: boolean;
+  issuer: string;
+  issuerHost: string;
+  isDpopBound: boolean;
+  dpopThumbprint: string;
+  expiresAtMs: number;
+  scope: string;
+}

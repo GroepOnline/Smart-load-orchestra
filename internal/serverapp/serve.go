@@ -37,6 +37,7 @@ type serverConfig struct {
 	profiler                           *observability.Profiler
 	pprofLn, metricsLn                 net.Listener
 	mobileUI                           bool
+	mobileUIAuth                       mobileui.AuthConfig
 }
 
 func resolveServeRuntime(cfg serverConfig) (*observability.Runtime, bool, error) {
@@ -88,7 +89,7 @@ func serve(ctx context.Context, ln net.Listener, cfg serverConfig) error {
 	mux.Handle("GET /{$}", observability.NewRootStatusHandler(observability.RootStatusConfig{Health: health, Planes: cfg.planes, Version: version}))
 	mux.HandleFunc("GET /healthz", health.Live)
 	mux.HandleFunc("GET /readyz", health.Ready)
-	mobileui.Mount(mux, cfg.mobileUI)
+	mobileui.Mount(mux, cfg.mobileUI, cfg.mobileUIAuth)
 	mountLifecycleWebhook(mux, cfg.handlers)
 	if err := mountPlanes(mux, cfg.planes, cfg.handlers); err != nil {
 		return err

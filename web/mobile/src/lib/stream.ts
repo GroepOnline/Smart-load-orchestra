@@ -1,4 +1,4 @@
-import { TELEMETRY_OPERATIONS } from "@groeponline/orchestra-sdk";
+import { parseDPoPNonceChallenge, TELEMETRY_OPERATIONS } from "@groeponline/orchestra-sdk";
 import type { MobileApiClient } from "./api";
 import type { StreamMode, TelemetryEvent } from "./types";
 
@@ -25,6 +25,7 @@ export function createTelemetryStream(
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let backoffMs = MIN_BACKOFF_MS;
   let lastCursor = "";
+  let dpopNonce: string | undefined;
 
   function clearHandles() {
     if (retryTimer) {
@@ -56,21 +57,68 @@ export function createTelemetryStream(
     }, delay);
   }
 
+  async function openSseResponse(fullUrl: string, signal: AbortSignal): Promise<Response | null> {
+    const fetchImpl = api.getFetchImpl();
+    let refreshedOnce = false;
+    let nonceRetried = false;
+
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const auth = await api.getAuthHeaders("GET", fullUrl, dpopNonce);
+      if (!auth) return null;
+
+      const headers: Record<string, string> = {
+        Accept: "text/event-stream",
+        Authorization: auth.authorization,
+      };
+      if (auth.dpopProof) {
+        headers.DPoP = auth.dpopProof;
+      }
+
+      const res = await fetchImpl(fullUrl, {
+        method: "GET",
+        headers,
+        signal,
+      });
+
+      const serverNonce = res.headers?.get("dpop-nonce")?.trim();
+      if (serverNonce) {
+        dpopNonce = serverNonce;
+      }
+
+      if (res.status !== 401) {
+        return res;
+      }
+
+      const challengeNonce = parseDPoPNonceChallenge(
+        res.headers?.get("www-authenticate") ?? null,
+        res.headers?.get("dpop-nonce") ?? null,
+      );
+      if (challengeNonce && !nonceRetried) {
+        dpopNonce = challengeNonce;
+        nonceRetried = true;
+        continue;
+      }
+
+      if (auth.tokenType === "DPoP" && !refreshedOnce) {
+        api.invalidateAccessToken(auth.token);
+        refreshedOnce = true;
+        nonceRetried = false;
+        continue;
+      }
+
+      return res;
+    }
+
+    return null;
+  }
+
   async function connectSse(): Promise<boolean> {
-    const token = api.getToken();
-    if (!token) return false;
+    if (!api.hasAuth()) return false;
     controller = new AbortController();
     const qs = lastCursor ? `?cursor=${encodeURIComponent(lastCursor)}` : "";
-    const url = `${TELEMETRY_OPERATIONS.StreamEvents.path}${qs}`;
-    const res = await fetch(url, {
-      method: "GET",
-      headers: {
-        Accept: "text/event-stream",
-        Authorization: `Bearer ${token}`,
-      },
-      signal: controller.signal,
-    });
-    if (!res.ok || !res.body) {
+    const fullUrl = `${api.getOrigin()}${TELEMETRY_OPERATIONS.StreamEvents.path}${qs}`;
+    const res = await openSseResponse(fullUrl, controller.signal);
+    if (!res?.ok || !res.body) {
       return false;
     }
     backoffMs = MIN_BACKOFF_MS;
@@ -107,7 +155,7 @@ export function createTelemetryStream(
   }
 
   async function connectWsFallback(): Promise<boolean> {
-    if (typeof WebSocket === "undefined" || !api.hasToken()) return false;
+    if (typeof WebSocket === "undefined" || !api.hasAuth()) return false;
     try {
       const issued = await api.issueWsTicket();
       const proto = globalThis.location?.protocol === "https:" ? "wss:" : "ws:";
@@ -147,7 +195,7 @@ export function createTelemetryStream(
 
   async function connectSseOrWs() {
     if (stopped) return;
-    if (!api.hasToken()) {
+    if (!api.hasAuth()) {
       callbacks.onModeChange("offline");
       return;
     }
