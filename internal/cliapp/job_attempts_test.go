@@ -31,8 +31,18 @@ func TestJobAttemptsCommand(t *testing.T) {
 	if gotPath != "/v1/telemetry/jobs/job_01/attempts" || gotQuery != "cursor=att_00" {
 		t.Fatalf("unexpected request path=%q query=%q", gotPath, gotQuery)
 	}
-	if !strings.Contains(out, `"att_02"`) {
-		t.Fatalf("unexpected output: %s", out)
+	if !strings.Contains(out, "att_02") || !strings.Contains(out, "Next cursor: att_02") {
+		t.Fatalf("unexpected table output: %s", out)
+	}
+
+	jsonOut, _, err := runCLI(t, []string{
+		"job", "--endpoint", server.URL, "attempts", "job_01", "--cursor", "att_00", "--json",
+	}, "")
+	if err != nil {
+		t.Fatalf("job attempts --json: %v", err)
+	}
+	if !strings.Contains(jsonOut, `"att_02"`) {
+		t.Fatalf("unexpected json output: %s", jsonOut)
 	}
 
 	if _, _, err := runCLI(t, []string{"job", "attempts", "--endpoint", server.URL}, ""); err == nil || !strings.Contains(err.Error(), "requires exactly one job id") {
