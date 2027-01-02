@@ -1,10 +1,14 @@
 package mobileui
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/authz"
 )
 
 func TestEnabled(t *testing.T) {
@@ -121,4 +125,143 @@ func TestMountEnabledServesPWAAssetsAndStrictCSP(t *testing.T) {
 			t.Errorf("GET missing asset = %d, want 404", missRec.Code)
 		}
 	})
+}
+
+func TestDynamicCSPAndAuthConfig(t *testing.T) {
+	t.Run("no issuer stays self-only and oauth disabled", func(t *testing.T) {
+		mux := http.NewServeMux()
+		Mount(mux, true)
+
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/app/auth-config.json", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /app/auth-config.json = %d, want 200", rec.Code)
+		}
+		csp := rec.Header().Get("Content-Security-Policy")
+		if !strings.Contains(csp, "connect-src 'self' ws: wss:;") {
+			t.Errorf("CSP connect-src = %q, want self-only", csp)
+		}
+		if !strings.Contains(csp, "form-action 'self';") {
+			t.Errorf("CSP form-action = %q, want self-only", csp)
+		}
+		if strings.Contains(csp, "*") {
+			t.Errorf("CSP must never contain wildcard: %q", csp)
+		}
+		if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+			t.Errorf("Cache-Control = %q, want no-store", cc)
+		}
+		var doc authConfigDocument
+		if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+			t.Fatalf("decode auth-config.json: %v", err)
+		}
+		if doc.OAuthEnabled || doc.RedirectPath != CallbackPath {
+			t.Errorf("auth-config = %+v, want oauth_enabled=false redirect_path=%s", doc, CallbackPath)
+		}
+	})
+
+	t.Run("https issuer appends only origin to connect-src and form-action", func(t *testing.T) {
+		mux := http.NewServeMux()
+		Mount(mux, true, AuthConfig{
+			Issuer:   "https://auth.chefgroep.online/realms/prod/",
+			ClientID: "orchestra-mobile-pwa",
+			Resource: "https://api.chefgroep.online",
+			Scopes:   []string{"orchestra:read", "orchestra:write"},
+		})
+
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/app/auth-config.json", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /app/auth-config.json = %d, want 200", rec.Code)
+		}
+		csp := rec.Header().Get("Content-Security-Policy")
+		if !strings.Contains(csp, "connect-src 'self' ws: wss: https://auth.chefgroep.online;") {
+			t.Errorf("CSP connect-src missing issuer origin: %q", csp)
+		}
+		if !strings.Contains(csp, "form-action 'self' https://auth.chefgroep.online;") {
+			t.Errorf("CSP form-action missing issuer origin: %q", csp)
+		}
+		if strings.Contains(csp, "/realms/prod") {
+			t.Errorf("CSP must only include origin, not path: %q", csp)
+		}
+		var doc authConfigDocument
+		if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+			t.Fatalf("decode auth-config.json: %v", err)
+		}
+		if !doc.OAuthEnabled || doc.Issuer != "https://auth.chefgroep.online/realms/prod" || doc.ClientID != "orchestra-mobile-pwa" {
+			t.Errorf("unexpected auth-config: %+v", doc)
+		}
+		if doc.Resource != "https://api.chefgroep.online" || !reflect.DeepEqual(doc.Scopes, []string{"orchestra:read", "orchestra:write"}) {
+			t.Errorf("unexpected resource/scopes: %+v", doc)
+		}
+
+		// /app/auth/callback serves SPA index.html with the same dynamic CSP.
+		cbRec := httptest.NewRecorder()
+		mux.ServeHTTP(cbRec, httptest.NewRequest(http.MethodGet, "/app/auth/callback?code=abc&state=xyz", nil))
+		if cbRec.Code != http.StatusOK {
+			t.Fatalf("GET /app/auth/callback = %d, want 200", cbRec.Code)
+		}
+		if !strings.Contains(cbRec.Header().Get("Content-Security-Policy"), "https://auth.chefgroep.online") {
+			t.Errorf("callback CSP missing issuer origin: %q", cbRec.Header().Get("Content-Security-Policy"))
+		}
+
+		// HEAD /app/auth-config.json returns empty body.
+		headRec := httptest.NewRecorder()
+		mux.ServeHTTP(headRec, httptest.NewRequest(http.MethodHead, "/app/auth-config.json", nil))
+		if headRec.Code != http.StatusOK || headRec.Body.Len() != 0 {
+			t.Errorf("HEAD /app/auth-config.json = %d len %d", headRec.Code, headRec.Body.Len())
+		}
+	})
+
+	t.Run("loopback http allowed and unsafe issuers rejected", func(t *testing.T) {
+		loopbackCSP := BuildContentSecurityPolicy("http://127.0.0.1:9000/oidc")
+		if !strings.Contains(loopbackCSP, "connect-src 'self' ws: wss: http://127.0.0.1:9000;") {
+			t.Errorf("loopback http issuer not allowed: %q", loopbackCSP)
+		}
+		localhostCSP := BuildContentSecurityPolicy("http://localhost:8081")
+		if !strings.Contains(localhostCSP, "form-action 'self' http://localhost:8081;") {
+			t.Errorf("localhost http issuer not allowed: %q", localhostCSP)
+		}
+
+		baseCSP := BuildContentSecurityPolicy("")
+		for _, bad := range []string{
+			"http://auth.example.com",
+			"https://*.example.com",
+			"https://user:pass@auth.example.com",
+			"https://auth.example.com; script-src *",
+			"javascript:alert(1)",
+			"ftp://auth.example.com",
+		} {
+			if got := BuildContentSecurityPolicy(bad); got != baseCSP {
+				t.Errorf("BuildContentSecurityPolicy(%q) = %q, want base CSP", bad, got)
+			}
+		}
+	})
+}
+
+func TestResolveClientIDAndScopesFromPolicy(t *testing.T) {
+	t.Setenv(EnvClientID, "env-client")
+	if got := ResolveClientID(""); got != "env-client" {
+		t.Errorf("ResolveClientID('') = %q, want env-client", got)
+	}
+	if got := ResolveClientID("  flag-client  "); got != "flag-client" {
+		t.Errorf("ResolveClientID('flag-client') = %q, want flag-client", got)
+	}
+
+	gotScopes := ScopesFromPolicy(authz.ScopePolicy{
+		Read:        []string{"orchestra:read", " "},
+		Write:       []string{"orchestra:write", "orchestra:read"},
+		Approve:     []string{"orchestra:approve"},
+		LeaseWrite:  []string{"orchestra:lease:write"},
+		WorkerLease: []string{"orchestra:worker:lease"},
+	})
+	wantScopes := []string{
+		"orchestra:read",
+		"orchestra:write",
+		"orchestra:approve",
+		"orchestra:lease:write",
+		"orchestra:worker:lease",
+	}
+	if !reflect.DeepEqual(gotScopes, wantScopes) {
+		t.Errorf("ScopesFromPolicy = %v, want %v", gotScopes, wantScopes)
+	}
 }
