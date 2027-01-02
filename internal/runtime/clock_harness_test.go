@@ -522,3 +522,17 @@ func TestFakeTimerClockWithTimeoutDeadlineMatchesTimerUnderConcurrentAdvance(t *
 	close(stopAdvance)
 	<-advDone
 }
+
+type runnerResult struct {
+	code int
+	err  error
+}
+
+func startAttemptRunnerAsync(runner *AttemptRunner, attemptID string) <-chan runnerResult {
+	done := make(chan runnerResult, 1)
+	go func() {
+		code, err := runner.Run(context.Background(), attemptID)
+		done <- runnerResult{code: code, err: err}
+	}()
+	return done
+}
