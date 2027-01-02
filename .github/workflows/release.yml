@@ -538,6 +538,7 @@ jobs:
           - chef-relay
           - chef-runner
           - chef-bridge
+          - chef-otlp-gateway
     outputs:
       image_name: ${{ steps.oci_publish.outputs.image_name }}
       image_digest: ${{ steps.oci_publish.outputs.image_digest }}

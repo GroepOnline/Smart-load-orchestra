@@ -48,14 +48,14 @@ $milestone_line
 - Target commit: \`$commit\`
 - Binary version stamp: \`$version\`
 - Build: Linux static binaries, \`CGO_ENABLED=0\`
-- Packages: \`chef-server\`, \`chef-runner\`, \`chef-bridge\`, \`chef-cli\`, \`chef-relay\`
-- OCI images: \`ghcr.io/groeponline/chef-server:${version/+/_}\`, \`ghcr.io/groeponline/chef-relay:${version/+/_}\`, \`ghcr.io/groeponline/chef-runner:${version/+/_}\`, \`ghcr.io/groeponline/chef-bridge:${version/+/_}\` (\`linux/amd64\`, \`linux/arm64\`)
+- Packages: \`chef-server\`, \`chef-runner\`, \`chef-bridge\`, \`chef-cli\`, \`chef-relay\`, \`chef-otlp-gateway\`
+- OCI images: \`ghcr.io/groeponline/chef-server:${version/+/_}\`, \`ghcr.io/groeponline/chef-relay:${version/+/_}\`, \`ghcr.io/groeponline/chef-runner:${version/+/_}\`, \`ghcr.io/groeponline/chef-bridge:${version/+/_}\`, \`ghcr.io/groeponline/chef-otlp-gateway:${version/+/_}\` (\`linux/amd64\`, \`linux/arm64\`)
 - Architectures: \`linux/amd64\`, \`linux/arm64\`
 
 ### Verification
 
 The release workflow built these artifacts from the tagged checkout and smoke-tested the native linux/amd64 binaries:
-\`chef-cli version\`, \`chef-runner --version\`, \`chef-bridge version\`, \`chef-relay --version\` and non-listening \`chef-server --planes=control\`.
+\`chef-cli version\`, \`chef-runner --version\`, \`chef-bridge version\`, \`chef-relay --version\`, \`chef-otlp-gateway --version\` and non-listening \`chef-server --planes=control\`.
 
 ### Scope boundary
 

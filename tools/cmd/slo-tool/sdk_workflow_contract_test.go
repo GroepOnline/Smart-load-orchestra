@@ -61,6 +61,62 @@ func TestVerifyWorkflowIntegratesTypeScriptSDK(t *testing.T) {
 	}
 }
 
+func TestVerifyWorkflowIntegratesMobileUI(t *testing.T) {
+	t.Parallel()
+	root := repoRoot(t)
+
+	makefileBytes, err := os.ReadFile(filepath.Join(root, "GNUmakefile"))
+	if err != nil {
+		t.Fatalf("read GNUmakefile: %v", err)
+	}
+	makefile := string(makefileBytes)
+	for _, want := range []string{
+		"verify-mobile-ui: build-mobile-ui\n\tcd web/mobile && npm run check\n\tcd web/mobile && npm test\n\t$(MAKE) verify-mobile-ui-clean",
+		"verify-mobile-ui-clean:\n\tgit diff --exit-code -- internal/mobileui/dist/",
+	} {
+		if !strings.Contains(makefile, want) {
+			t.Errorf("GNUmakefile missing expected mobile UI target fragment %q", want)
+		}
+	}
+
+	if _, err := os.Stat(filepath.Join(root, "web/mobile/package-lock.json")); err != nil {
+		t.Fatalf("web/mobile/package-lock.json must exist: %v", err)
+	}
+
+	vJobs := workflowJobs(t, loadWorkflowMap(t, ".github/workflows/verify.yml"))
+	mobileJob, ok := vJobs["verify-mobile-ui"]
+	if !ok {
+		t.Fatal("verify.yml missing verify-mobile-ui job")
+	}
+	if !isSLORunner(mobileJob["runs-on"], true) {
+		t.Errorf("verify-mobile-ui runs-on=%#v, want PR/self-hosted ARM64 routing", mobileJob["runs-on"])
+	}
+	setupNode := findStepByUsesPrefix(t, jobSteps(t, mobileJob), "actions/setup-node@")
+	withMap, _ := setupNode["with"].(map[string]any)
+	cacheDepPath, _ := withMap["cache-dependency-path"].(string)
+	if withMap["cache"] != "npm" || !strings.Contains(cacheDepPath, "web/mobile/package-lock.json") {
+		t.Errorf("verify-mobile-ui setup-node cache config=%#v, want cache=npm and cache-dependency-path including web/mobile/package-lock.json", withMap)
+	}
+	testStep := findStep(t, jobSteps(t, mobileJob), "Build, typecheck, and test Orchestra mobile PWA")
+	if run, _ := testStep["run"].(string); strings.TrimSpace(run) != "make verify-mobile-ui" {
+		t.Errorf("verify-mobile-ui run=%q, want make verify-mobile-ui", run)
+	}
+
+	verifyJob := vJobs["verify"]
+	needs := anyStrings(verifyJob["needs"])
+	if !slices.Contains(needs, "verify-mobile-ui") {
+		t.Errorf("verify.needs=%v, must include verify-mobile-ui", needs)
+	}
+	requireStep := findStep(t, jobSteps(t, verifyJob), "Require both architectures and both cluster lanes")
+	requireEnv, _ := requireStep["env"].(map[string]any)
+	if requireEnv["MOBILE_UI_RESULT"] != "${{ needs['verify-mobile-ui'].result }}" {
+		t.Errorf("verify require step MOBILE_UI_RESULT=%#v", requireEnv["MOBILE_UI_RESULT"])
+	}
+	if run, _ := requireStep["run"].(string); !strings.Contains(run, `test "$MOBILE_UI_RESULT" = success`) {
+		t.Errorf("verify require step must assert MOBILE_UI_RESULT == success, got %q", run)
+	}
+}
+
 func TestReleaseWorkflowChainsReleaseSDKs(t *testing.T) {
 	t.Parallel()
 	rJobs := workflowJobs(t, loadWorkflowMap(t, ".github/workflows/release.yml"))
