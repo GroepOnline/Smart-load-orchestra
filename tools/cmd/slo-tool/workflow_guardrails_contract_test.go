@@ -106,20 +106,24 @@ func isApprovedMatrixSelfHostedRunner(job map[string]any) bool {
 	return true
 }
 
-func validateJobRunner(workflowName, jobID string, job map[string]any, prCapable bool) error {
+func validateJobRunner(workflowName, jobID string, job map[string]any, prCapable, hasPRTarget bool) error {
 	if uses, _ := job["uses"].(string); uses != "" {
 		// Reusable workflow call jobs delegate runner selection to the callee.
 		return nil
 	}
 	runsOn := job["runs-on"]
-	if isApprovedSelfHostedRunner(runsOn) || isApprovedMatrixSelfHostedRunner(job) {
+	if prCapable {
+		expr, ok := runsOn.(string)
+		if !ok || !approvedPRHybridRunners[expr] {
+			return fmt.Errorf("%s PR-capable job %q must use an approved hybrid runner expression, got %#v", workflowName, jobID, runsOn)
+		}
+		if hasPRTarget && !strings.Contains(expr, "github.event_name == 'pull_request_target'") {
+			return fmt.Errorf("%s job %q triggers on pull_request_target without routing it to a hosted runner", workflowName, jobID)
+		}
 		return nil
 	}
-	if prCapable {
-		if expr, ok := runsOn.(string); ok && approvedPRHybridRunners[expr] {
-			return nil
-		}
-		return fmt.Errorf("%s job %q uses unapproved PR-capable runner %#v", workflowName, jobID, runsOn)
+	if isApprovedSelfHostedRunner(runsOn) || isApprovedMatrixSelfHostedRunner(job) {
+		return nil
 	}
 	return fmt.Errorf("%s non-PR job %q must use approved self-hosted runner labels, got %#v", workflowName, jobID, runsOn)
 }
@@ -205,6 +209,7 @@ func validateWorkflowGuardrails(workflowName string, doc map[string]any) error {
 	}
 	triggers := workflowTriggerNames(doc)
 	prCapable := isPRCapableWorkflow(triggers)
+	hasPRTarget := slices.Contains(triggers, "pull_request_target")
 	if workflowName == "flaky-nightly.yml" {
 		if err := validateNightlyWorkflowSpecifics(triggers, jobs); err != nil {
 			return err
@@ -215,7 +220,7 @@ func validateWorkflowGuardrails(workflowName string, doc map[string]any) error {
 		if !ok {
 			return fmt.Errorf("%s job %q is not a map", workflowName, jobID)
 		}
-		if err := validateJobRunner(workflowName, jobID, job, prCapable); err != nil {
+		if err := validateJobRunner(workflowName, jobID, job, prCapable, hasPRTarget); err != nil {
 			return err
 		}
 		if err := validateCheckoutSteps(workflowName, jobID, job); err != nil {
@@ -245,6 +250,7 @@ func TestRepoWideWorkflowGuardrailsRejectsMutations(t *testing.T) {
 	root := repoRoot(t)
 	flakyPath := filepath.Join(root, ".github", "workflows", "flaky-nightly.yml")
 	hygienePath := filepath.Join(root, ".github", "workflows", "hygiene.yml")
+	codeqlPath := filepath.Join(root, ".github", "workflows", "codeql.yml")
 	insightPath := filepath.Join(root, ".github", "workflows", "error-to-insight.yml")
 
 	cases := []struct {
@@ -278,6 +284,39 @@ func TestRepoWideWorkflowGuardrailsRejectsMutations(t *testing.T) {
 				jobs := doc["jobs"].(map[string]any)
 				hygiene := jobs["hygiene"].(map[string]any)
 				hygiene["runs-on"] = "ubuntu-24.04"
+			},
+		},
+		{
+			name:         "direct self-hosted runner on PR workflow",
+			workflowPath: codeqlPath,
+			mutate: func(doc map[string]any) {
+				jobs := doc["jobs"].(map[string]any)
+				analyze := jobs["analyze"].(map[string]any)
+				analyze["runs-on"] = []any{"self-hosted", "Linux", "X64", "slo-cluster"}
+			},
+		},
+		{
+			name:         "matrix self-hosted runner on PR workflow",
+			workflowPath: codeqlPath,
+			mutate: func(doc map[string]any) {
+				jobs := doc["jobs"].(map[string]any)
+				analyze := jobs["analyze"].(map[string]any)
+				analyze["runs-on"] = "${{ matrix.runs_on }}"
+				analyze["strategy"] = map[string]any{
+					"matrix": map[string]any{
+						"include": []any{
+							map[string]any{"runs_on": []any{"self-hosted", "Linux", "X64", "slo-cluster"}},
+							map[string]any{"runs_on": []any{"self-hosted", "Linux", "ARM64", "slo-arm64", "lanes-arm64"}},
+						},
+					},
+				}
+			},
+		},
+		{
+			name:         "pull_request_target without hosted routing in PR hybrid expression",
+			workflowPath: codeqlPath,
+			mutate: func(doc map[string]any) {
+				doc["on"].(map[string]any)["pull_request_target"] = nil
 			},
 		},
 		{
