@@ -31,14 +31,31 @@
     </button>
   </div>
 {:else if store.authRequired}
-  <div class="banner banner-auth" role="status" aria-live="polite">
+  <div class="banner banner-auth" role="status" aria-live="polite" data-testid="auth-banner">
     <div class="banner-text">
       <Icon name="key" size={18} />
-      <span>Configure an operator bearer token to connect live APIs.</span>
+      <span>
+        {#if store.authState.isOAuthEnabled}
+          Sign in to view live cluster status and manage runners.
+        {:else}
+          Sign in or connect with a local token to view live status.
+        {/if}
+      </span>
     </div>
-    <button type="button" class="banner-btn" onclick={() => (store.sheet = { kind: "auth" })}>
-      Connect
-    </button>
+    {#if store.authState.isOAuthEnabled}
+      <button
+        type="button"
+        class="banner-btn"
+        disabled={store.authBusy}
+        onclick={() => void store.signInWithOAuth()}
+      >
+        {store.authBusy ? "Signing in…" : "Sign in with OAuth"}
+      </button>
+    {:else}
+      <button type="button" class="banner-btn" onclick={() => (store.sheet = { kind: "auth" })}>
+        Sign in
+      </button>
+    {/if}
   </div>
 {/if}
 
