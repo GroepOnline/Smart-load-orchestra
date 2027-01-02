@@ -1,8 +1,9 @@
 import { DEFAULT_BROWSER_CALLBACK_PATH, OrchestraClientError } from "@groeponline/orchestra-sdk";
 import { parseMobileTelemetryConfig } from "./telemetry";
-import type { MobileAuthConfig } from "./types";
+import type { CachedSnapshot, MobileAuthConfig, OnboardingStatus } from "./types";
 
 const TOKEN_STORAGE_KEY = "orchestra_mobile_bearer_token";
+const SNAPSHOT_CACHE_KEY = "orchestra_mobile_snapshot_v1";
 export const AUTH_CONFIG_PATH = "/app/auth-config.json";
 
 export const DEFAULT_AUTH_CONFIG: MobileAuthConfig = {
@@ -46,6 +47,34 @@ export function isAuthError(err: unknown): boolean {
   return false;
 }
 
+const OAUTH_ERROR_GUIDANCE: Record<string, string> = {
+  invalid_scope:
+    "Sign-in rejected (invalid_scope): verify that your identity provider permits the operator scopes for CHEF_MOBILE_UI_CLIENT_ID.",
+  unauthorized_client:
+    "Sign-in rejected (unauthorized_client): verify that CHEF_MOBILE_UI_CLIENT_ID is registered as a public browser client on your identity provider.",
+  redirect_uri_mismatch:
+    "Sign-in rejected (redirect_uri_mismatch): register this server's exact /app/auth/callback URL as an allowed redirect URI on your identity provider.",
+  access_denied:
+    "Sign-in was cancelled or denied (access_denied): confirm your account has operator access and try again.",
+};
+
+function describeOAuthError(message: string): string {
+  const match = message.match(/authorization server returned\s+([a-z0-9_.-]+)/i);
+  const code = match?.[1]?.toLowerCase() ?? "";
+  if (code && code in OAUTH_ERROR_GUIDANCE) {
+    return OAUTH_ERROR_GUIDANCE[code];
+  }
+  for (const [knownCode, guidance] of Object.entries(OAUTH_ERROR_GUIDANCE)) {
+    if (message.toLowerCase().includes(knownCode)) {
+      return guidance;
+    }
+  }
+  if (code) {
+    return `Sign-in failed (${code}). Check your identity provider configuration and try again.`;
+  }
+  return "Sign-in could not be completed. Please try signing in again.";
+}
+
 export function describeApiError(err: unknown): string {
   if (err instanceof OrchestraClientError) {
     if (err.status === 412 || err.status === 409 || err.status === 428) {
@@ -57,9 +86,40 @@ export function describeApiError(err: unknown): string {
     return err.problem?.detail ?? err.message ?? `Request failed (${err.status})`;
   }
   if (err instanceof Error && err.message.startsWith("oauth:")) {
-    return "Sign-in could not be completed. Please try signing in again.";
+    return describeOAuthError(err.message);
   }
   return err instanceof Error ? err.message : "Network request failed";
+}
+
+export function needsOnboarding(status: OnboardingStatus | null | undefined): boolean {
+  if (!status) return false;
+  return !status.bootstrapped || status.online_system_count === 0 || status.source_count === 0;
+}
+
+export function readCachedSnapshot(): CachedSnapshot | null {
+  try {
+    const raw = globalThis.localStorage?.getItem(SNAPSHOT_CACHE_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as CachedSnapshot;
+  } catch {
+    return null;
+  }
+}
+
+export function writeCachedSnapshot(snapshot: CachedSnapshot): void {
+  try {
+    globalThis.localStorage?.setItem(SNAPSHOT_CACHE_KEY, JSON.stringify(snapshot));
+  } catch {
+    // Ignore storage quota errors in private mode.
+  }
+}
+
+export function clearCachedSnapshot(): void {
+  try {
+    globalThis.localStorage?.removeItem(SNAPSHOT_CACHE_KEY);
+  } catch {
+    // Ignore restricted storage contexts.
+  }
 }
 
 export function parseIssuerHost(issuer: string): string {

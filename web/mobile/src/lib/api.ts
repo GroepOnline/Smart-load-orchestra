@@ -21,6 +21,7 @@ import {
   isConflictError,
   loadStoredToken,
   makeIdempotencyKey,
+  needsOnboarding,
   parseIssuerHost,
   saveStoredToken,
 } from "./api-helpers";
@@ -34,6 +35,7 @@ import type {
   JobRecord,
   MobileAuthConfig,
   MobileAuthState,
+  OnboardingStatus,
   SystemRecord,
   TelemetryOverview,
 } from "./types";
@@ -45,6 +47,7 @@ export {
   isAuthError,
   isConflictError,
   loadStoredToken,
+  needsOnboarding,
   saveStoredToken,
 };
 
@@ -85,6 +88,7 @@ export interface MobileApiClient {
     jobs: JobRecord[];
     approvals: ApprovalRecord[];
     leases: ExclusiveLeaseRecord[];
+    onboardingStatus: OnboardingStatus | null;
   }>;
   pauseSystem(id: string, reason?: string): Promise<void>;
   resumeSystem(id: string): Promise<void>;
@@ -267,12 +271,22 @@ export function createMobileApiClient(
 
     async fetchClusterSnapshot() {
       const sdk = buildSdk();
-      const [overviewRes, systemsRes, jobsRes, approvalsRes, leasesRes] = await Promise.all([
+      const onboardingPromise = sdk
+        .getOnboardingStatus<OnboardingStatus>()
+        .then((res) => res.data)
+        .catch((err: unknown) => {
+          if (err instanceof OrchestraClientError && (err.status === 403 || err.status === 404)) {
+            return null;
+          }
+          throw err;
+        });
+      const [overviewRes, systemsRes, jobsRes, approvalsRes, leasesRes, onboardingStatus] = await Promise.all([
         sdk.getOverview<TelemetryOverview>(),
         sdk.listSystems(),
         sdk.listJobs(),
         sdk.listApproval<OrchestraCollectionResponse>(),
         sdk.listExclusiveLease<OrchestraCollectionResponse>(),
+        onboardingPromise,
       ]);
       return {
         overview: overviewRes.data,
@@ -280,6 +294,7 @@ export function createMobileApiClient(
         jobs: (jobsRes.data.items ?? []) as unknown as JobRecord[],
         approvals: (approvalsRes.data.items ?? []) as unknown as ApprovalRecord[],
         leases: (leasesRes.data.items ?? []) as unknown as ExclusiveLeaseRecord[],
+        onboardingStatus,
       };
     },
 

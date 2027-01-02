@@ -18,9 +18,10 @@ const (
 
 // RootStatusConfig configures the public GET / status and overview handler.
 type RootStatusConfig struct {
-	Health  *Health
-	Planes  []string
-	Version string
+	Health   *Health
+	Planes   []string
+	Version  string
+	MobileUI bool
 }
 
 // RootStatusPayload is the structured JSON representation returned by GET /
@@ -127,7 +128,7 @@ footer{margin-top:1.5rem;color:var(--muted);font-size:.82rem;display:flex;flex-w
 func NewRootStatusHandler(cfg RootStatusConfig) http.Handler {
 	planes := normalizeRootPlanes(cfg)
 	version := strings.TrimSpace(cfg.Version)
-	endpoints := buildRootEndpoints(planes)
+	endpoints := buildRootEndpoints(planes, cfg.MobileUI)
 	endpointPaths := make([]string, len(endpoints))
 	for i, ep := range endpoints {
 		endpointPaths[i] = ep.Path
@@ -211,11 +212,14 @@ func rootPlaneDescription(plane string) string {
 	}
 }
 
-func buildRootEndpoints(planes []string) []rootStatusEndpointView {
+func buildRootEndpoints(planes []string, mobileUI bool) []rootStatusEndpointView {
 	endpoints := []rootStatusEndpointView{
 		{Path: "/healthz", Label: "Liveness probe", Clickable: true},
 		{Path: "/readyz", Label: "Readiness probe", Clickable: true},
 		{Path: "/.well-known/oauth-protected-resource", Label: "OAuth 2.0 Protected Resource Metadata", Clickable: true},
+	}
+	if mobileUI {
+		endpoints = append(endpoints, rootStatusEndpointView{Path: "/app", Label: "Mobile operator PWA", Clickable: true})
 	}
 	hasControl := false
 	for _, plane := range planes {

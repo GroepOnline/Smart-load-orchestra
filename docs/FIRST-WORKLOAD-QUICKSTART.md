@@ -183,6 +183,36 @@ for the starter Class-C schema.
 
 ---
 
+## 5. Optional: Enable the Mobile Operator PWA (`/app`)
+
+`/app` is disabled by default (`CHEF_MOBILE_UI_ENABLED=false`) to preserve
+headless API-first operation. Enable it with `--mobile-ui` or
+`CHEF_MOBILE_UI_ENABLED=true` so `chef-server` serves the embedded PWA at `/app`
+and advertises a clickable `/app` link on `GET /`:
+
+```bash
+export CHEF_MOBILE_UI_ENABLED=true
+export CHEF_BOOTSTRAP_OIDC_ISSUER="https://auth.example.com"
+export CHEF_MOBILE_UI_CLIENT_ID="orchestra-mobile-pwa"
+
+./chef-server --planes control,node,telemetry --listen 127.0.0.1:8080 --mobile-ui
+```
+
+Register `<server-origin>/app/auth/callback` (for example,
+`http://127.0.0.1:8080/app/auth/callback` or
+`https://orchestra.example.com/app/auth/callback`) as an allowed redirect URI
+on your OAuth 2.1 identity provider for the public client
+`CHEF_MOBILE_UI_CLIENT_ID`, and permit the operator scopes (`control:read`,
+`control:write`, `control:approve`, `control:lease:deploy`).
+
+If `CHEF_MOBILE_UI_CLIENT_ID` is not set yet, `/app` still opens and guides you
+through the required server variables while offering a collapsible manual
+access-token drawer for local testing. Once signed in on a new cluster, the
+Overview and Runners tabs display live cluster readiness status and
+`readiness_hints` from `GET /v1/control/onboarding/status`.
+
+---
+
 ## Further reading
 
 - Full operator CLI reference: [`docs/runbooks/operator-cli.md`](runbooks/operator-cli.md)

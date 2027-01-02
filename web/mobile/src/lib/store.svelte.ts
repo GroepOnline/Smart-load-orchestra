@@ -1,15 +1,16 @@
 import { DEFAULT_BROWSER_CALLBACK_PATH } from "@groeponline/orchestra-sdk";
 import { createMobileApiClient, describeApiError, isAuthError, isConflictError } from "./api";
+import { clearCachedSnapshot, readCachedSnapshot, writeCachedSnapshot } from "./api-helpers";
 import { createAttemptTelemetryStore } from "./store-telemetry.svelte";
 import { createTelemetryStream, type TelemetryStreamController } from "./stream";
 import { createMobileTelemetry, type MobileTelemetryController } from "./telemetry";
 import type {
   ApprovalRecord,
-  CachedSnapshot,
   ExclusiveLeaseRecord,
   JobFilter,
   JobRecord,
   MobileAuthState,
+  OnboardingStatus,
   RunnerFilter,
   SheetTarget,
   StreamMode,
@@ -19,34 +20,7 @@ import type {
   ToastMessage,
 } from "./types";
 
-const SNAPSHOT_CACHE_KEY = "orchestra_mobile_snapshot_v1";
 const RENEW_TTL_MS = 15 * 60 * 1000;
-
-function readCachedSnapshot(): CachedSnapshot | null {
-  try {
-    const raw = globalThis.localStorage?.getItem(SNAPSHOT_CACHE_KEY);
-    if (!raw) return null;
-    return JSON.parse(raw) as CachedSnapshot;
-  } catch {
-    return null;
-  }
-}
-
-function writeCachedSnapshot(snapshot: CachedSnapshot): void {
-  try {
-    globalThis.localStorage?.setItem(SNAPSHOT_CACHE_KEY, JSON.stringify(snapshot));
-  } catch {
-    // Ignore storage quota errors in private mode.
-  }
-}
-
-function clearCachedSnapshot(): void {
-  try {
-    globalThis.localStorage?.removeItem(SNAPSHOT_CACHE_KEY);
-  } catch {
-    // Ignore restricted storage contexts.
-  }
-}
 
 function isAuthCallbackLocation(callbackPath: string): boolean {
   const loc = globalThis.location;
@@ -75,6 +49,7 @@ export function createOrchestraStore() {
   let jobs = $state<JobRecord[]>(cached?.jobs ?? []);
   let approvals = $state<ApprovalRecord[]>(cached?.approvals ?? []);
   let leases = $state<ExclusiveLeaseRecord[]>(cached?.leases ?? []);
+  let onboardingStatus = $state<OnboardingStatus | null>(cached?.onboardingStatus ?? null);
   let lastUpdatedAt = $state<string>(cached?.updatedAt ?? "");
   let loading = $state(false);
   let mutating = $state(false);
@@ -111,7 +86,7 @@ export function createOrchestraStore() {
   function persistSnapshot() {
     const updatedAt = new Date().toISOString();
     lastUpdatedAt = updatedAt;
-    writeCachedSnapshot({ updatedAt, overview, systems, jobs, approvals, leases });
+    writeCachedSnapshot({ updatedAt, overview, systems, jobs, approvals, leases, onboardingStatus });
   }
 
   async function refresh(): Promise<void> {
@@ -128,6 +103,7 @@ export function createOrchestraStore() {
       jobs = snap.jobs;
       approvals = snap.approvals;
       leases = snap.leases;
+      onboardingStatus = snap.onboardingStatus;
       syncAuthState();
       persistSnapshot();
     } catch (err) {
@@ -261,6 +237,9 @@ export function createOrchestraStore() {
     get leases() {
       return leases;
     },
+    get onboardingStatus() {
+      return onboardingStatus;
+    },
     get lastUpdatedAt() {
       return lastUpdatedAt;
     },
@@ -364,6 +343,7 @@ export function createOrchestraStore() {
         jobs = [];
         approvals = [];
         leases = [];
+        onboardingStatus = null;
         attemptTelemetry.reset();
         lastUpdatedAt = "";
         syncAuthState();
