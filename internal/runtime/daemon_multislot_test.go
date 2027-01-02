@@ -155,7 +155,10 @@ func (ms *multislotTestServer) serveHTTP(w http.ResponseWriter, r *http.Request)
 }
 
 func TestDaemonMultislotConcurrentExecutionAndPSIHeartbeat(t *testing.T) {
-	ms, srv := newMultislotTestServer(t, 8, 5*time.Second)
+	clk := newFakeTimerClock(time.Time{})
+	ms, srv := newMultislotTestServer(t, 8, 5*time.Second, func(s *multislotTestServer) {
+		s.clock = clk
+	})
 	psiRoot := t.TempDir()
 	writeHeartbeatPSIFixture(t, psiRoot, "14.50", "3.25", "1.00")
 
@@ -178,9 +181,9 @@ func TestDaemonMultislotConcurrentExecutionAndPSIHeartbeat(t *testing.T) {
 			AvailableSlots: 2,
 			Command:        []string{"/bin/sh", "-c", script, "worker", startedDir, gateFile},
 			PSI:            NewPSIReader(psiRoot),
-			Clock:          daemonTestClock{},
+			Clock:          clk,
 		},
-		Clock:  daemonTestClock{},
+		Clock:  clk,
 		Stdout: stdout,
 		Stderr: stderr,
 	})
@@ -198,18 +201,21 @@ func TestDaemonMultislotConcurrentExecutionAndPSIHeartbeat(t *testing.T) {
 	ms.offers <- "att_multi_2"
 
 	// Wait until both worker processes are concurrently alive.
-	waitForCondition(t, 3*time.Second, func() bool {
+	waitForCondition(t, harnessWaitTimeout, func() bool {
 		entries, err := os.ReadDir(startedDir)
 		return err == nil && len(entries) >= 2
 	}, "two concurrent worker processes")
+	clk.WaitForTickers(t, 3)
 
 	if connects := ms.wsConnects.Load(); connects != 1 {
 		t.Fatalf("wsConnects=%d, want 1 persistent WebSocket", connects)
 	}
 
-	// Wait for a daemon heartbeat reporting 0 available slots and live PSI.
+	// Advance one heartbeat interval so the daemon deterministically emits a
+	// 0-slot heartbeat with live PSI while both slots remain occupied.
+	clk.Advance(20 * time.Millisecond)
 	sawZeroSlotsWithPSI := false
-	deadline := time.After(2 * time.Second)
+	deadline := time.After(harnessWaitTimeout)
 	for !sawZeroSlotsWithPSI {
 		select {
 		case hb := <-ms.heartbeatNotify:
@@ -234,7 +240,7 @@ func TestDaemonMultislotConcurrentExecutionAndPSIHeartbeat(t *testing.T) {
 	for range 2 {
 		select {
 		case <-ms.completeNotify:
-		case <-time.After(3 * time.Second):
+		case <-time.After(harnessWaitTimeout):
 			t.Fatal("timed out waiting for concurrent attempt completions")
 		}
 	}

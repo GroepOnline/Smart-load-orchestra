@@ -573,7 +573,11 @@ func newArtifactPolicyRunner(t *testing.T, node NodePlane, cfg RunnerConfig, onF
 	if onFence == nil {
 		onFence = func(FenceEvent) {}
 	}
-	fence, err := NewSelfFence(cfg.Policy, realClock{}, onFence)
+	clk := cfg.Clock
+	if clk == nil {
+		clk = realClock{}
+	}
+	fence, err := NewSelfFence(cfg.Policy, clk, onFence)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -836,49 +840,45 @@ printf '2' > "$CHEF_ARTIFACT_DIR/b.txt"
 
 func TestAttemptRunnerArtifactUploadBoundedTimeoutCompletes(t *testing.T) {
 	policy := RuntimePolicy{
-		HeartbeatIntervalMs:   25,
-		AcceptTTLMs:           100,
-		RunningLeaseTTLMs:     500,
-		ReaperIntervalMs:      15,
-		FailoverBudgetMs:      15,
-		SelfFenceMarginMs:     25,
-		OutputDrainTimeoutMs:  100,
-		OfflineLogBufferBytes: 8192,
-		NodeMaxResponseBytes:  65536,
+		HeartbeatIntervalMs: 25, AcceptTTLMs: 100, RunningLeaseTTLMs: 500,
+		ReaperIntervalMs: 15, FailoverBudgetMs: 15, SelfFenceMarginMs: 25,
+		OutputDrainTimeoutMs: 5000, OfflineLogBufferBytes: 8192, NodeMaxResponseBytes: 65536,
 	}
-	node := newLeaseTTLArtifactNodePlane(Attempt{
-		ID:         "att-upload-timeout",
-		FenceToken: 14,
-	}, time.Duration(policy.RunningLeaseTTLMs)*time.Millisecond)
+	clk := newFakeTimerClock(time.Time{})
+	node := newLeaseTTLArtifactNodePlane(Attempt{ID: "att-upload-timeout", FenceToken: 14}, time.Duration(policy.RunningLeaseTTLMs)*time.Millisecond)
+	node.clock = clk
 
+	bStarted := newStageBarrier()
 	node.uploadHook = func(ctx context.Context, _ string, _ int64, path string, _ []byte) error {
 		if path == "a.txt" {
 			return nil
 		}
+		bStarted.Signal()
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(2 * time.Second):
+		case <-time.After(harnessWaitTimeout):
 			return errors.New("upload timeout did not fire")
 		}
 	}
 
 	runner := newArtifactPolicyRunner(t, node, RunnerConfig{
-		Policy: policy,
-		Command: []string{"sh", "-c", `
-printf '1' > "$CHEF_ARTIFACT_DIR/a.txt"
-printf '2' > "$CHEF_ARTIFACT_DIR/b.txt"
-printf '3' > "$CHEF_ARTIFACT_DIR/c.txt"
-`},
+		Policy:  policy,
+		Clock:   clk,
+		Command: []string{"sh", "-c", `printf '1' > "$CHEF_ARTIFACT_DIR/a.txt"; printf '2' > "$CHEF_ARTIFACT_DIR/b.txt"; printf '3' > "$CHEF_ARTIFACT_DIR/c.txt"`},
 		Artifacts: ArtifactConfig{
 			Dir:           t.TempDir(),
 			UploadTimeout: 80 * time.Millisecond,
 		},
 	}, nil)
 
-	code, err := runner.Run(context.Background(), "att-upload-timeout")
-	if err != nil || code != 0 {
-		t.Fatalf("Run = (%d, %v), want (0, nil)", code, err)
+	done := startAttemptRunnerAsync(runner, "att-upload-timeout")
+	bStarted.Wait(t, "b.txt upload started")
+	clk.Advance(80 * time.Millisecond)
+
+	res := <-done
+	if res.err != nil || res.code != 0 {
+		t.Fatalf("Run = (%d, %v), want (0, nil)", res.code, res.err)
 	}
 	if len(node.uploadOrder) != 2 || node.uploadOrder[0] != "a.txt" || node.uploadOrder[1] != "b.txt" {
 		t.Fatalf("uploadOrder = %v, want [a.txt b.txt] (c.txt must not start after timeout)", node.uploadOrder)

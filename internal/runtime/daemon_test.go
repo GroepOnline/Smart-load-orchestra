@@ -201,7 +201,7 @@ func daemonTestPolicy(logBufBytes int64) RuntimePolicy {
 		ReaperIntervalMs:      10,
 		FailoverBudgetMs:      10,
 		SelfFenceMarginMs:     5,
-		OutputDrainTimeoutMs:  100,
+		OutputDrainTimeoutMs:  5000,
 		OfflineLogBufferBytes: logBufBytes,
 		NodeMaxResponseBytes:  65536,
 	}
