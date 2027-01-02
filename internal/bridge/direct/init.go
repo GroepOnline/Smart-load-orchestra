@@ -186,7 +186,7 @@ func renderInitConfigs(opts initOptions) ([]byte, []byte, error) {
 	if opts.endpoint != "" {
 		cfg.Endpoint = opts.endpoint
 	}
-	if err := cfg.validate(); err != nil {
+	if err := cfg.Validate(); err != nil {
 		return nil, nil, err
 	}
 	polBytes, err := json.MarshalIndent(pol, "", "  ")

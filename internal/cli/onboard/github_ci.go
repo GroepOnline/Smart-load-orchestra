@@ -36,20 +36,6 @@ type ciRepositoryResult struct {
 	DryRun         bool     `json:"dry_run"`
 }
 
-type bridgeWebhookFileConfig struct {
-	SchemaVersion     int    `json:"schema_version"`
-	Listen            string `json:"listen"`
-	Path              string `json:"path"`
-	PolicyPath        string `json:"policy_path"`
-	WebhookSecretFile string `json:"webhook_secret_file"`
-	Endpoint          string `json:"endpoint"`
-	ReadTimeoutMs     int64  `json:"read_timeout_ms"`
-	WriteTimeoutMs    int64  `json:"write_timeout_ms"`
-	IdleTimeoutMs     int64  `json:"idle_timeout_ms"`
-	ControlTimeoutMs  int64  `json:"control_timeout_ms"`
-	ShutdownTimeoutMs int64  `json:"shutdown_timeout_ms"`
-}
-
 type bridgeOutputOptions struct {
 	outputDir        string
 	bridgeConfigPath string
@@ -64,22 +50,24 @@ type bridgeOutputOptions struct {
 }
 
 type githubCIOptions struct {
-	endpoint          string
-	repo              string
-	labelsCSV         string
-	tenantID          string
-	pool              string
-	profile           string
-	trustTier         string
-	secretRefID       string
-	webhookSecretFile string
-	dispatchMode      string
-	canaryPercent     int64
-	hasCanaryPercent  bool
-	ifMatch           string
-	idemKey           string
-	dryRun            bool
-	nonInteractive    bool
+	endpoint              string
+	repo                  string
+	labelsCSV             string
+	tenantID              string
+	pool                  string
+	profile               string
+	trustTier             string
+	secretRefID           string
+	webhookSecretFile     string
+	hasWebhookSecretFile  bool
+	generateWebhookSecret bool
+	dispatchMode          string
+	canaryPercent         int64
+	hasCanaryPercent      bool
+	ifMatch               string
+	idemKey               string
+	dryRun                bool
+	nonInteractive        bool
 	bridgeOutputOptions
 }
 
@@ -96,6 +84,7 @@ func parseGithubCIFlags(args []string, stderr io.Writer) (githubCIOptions, bool,
 	fs.StringVar(&o.trustTier, "trust-tier", "standard", "source trust tier")
 	fs.StringVar(&o.secretRefID, "secret-ref-id", "", "existing SecretRef id (sec_...) instead of creating a new one")
 	fs.StringVar(&o.webhookSecretFile, "webhook-secret-file", "/etc/chef-bridge/github-webhook.secret", "path to GitHub webhook HMAC secret file")
+	fs.BoolVar(&o.generateWebhookSecret, "generate-webhook-secret", false, "generate a random 0600 webhook HMAC secret file if absent (refuses to overwrite)")
 	fs.StringVar(&o.dispatchMode, "dispatch-mode", "", "rollout mode (shadow|canary|live; default: cluster policy)")
 	fs.Int64Var(&o.canaryPercent, "canary-percent", 0, "canary routing percentage (0-100)")
 	fs.StringVar(&o.ifMatch, "if-match", "", `ConfigRevision ETag precondition (default: fetched from onboarding/status)`)
@@ -122,6 +111,7 @@ func parseGithubCIFlags(args []string, stderr io.Writer) (githubCIOptions, bool,
 		return o, false, fmt.Errorf("onboard github-ci takes no positional arguments, got %v", fs.Args())
 	}
 	o.hasCanaryPercent = fs.Changed("canary-percent")
+	o.hasWebhookSecretFile = fs.Changed("webhook-secret-file")
 	return o, false, nil
 }
 
@@ -135,11 +125,12 @@ func splitLabelsCSV(raw string) []string {
 	return out
 }
 
-func (r runner) githubCICmd(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+func (r runner) githubCICmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	o, helpShown, err := parseGithubCIFlags(args, stderr)
 	if err != nil || helpShown {
 		return err
 	}
+	promptGithubCIInputs(stdin, stderr, &o)
 	repo := strings.TrimSpace(o.repo)
 	if repo == "" {
 		return errors.New("onboard github-ci requires --repo <owner/repo>")
@@ -147,6 +138,11 @@ func (r runner) githubCICmd(ctx context.Context, args []string, stdout, stderr i
 	labels := splitLabelsCSV(o.labelsCSV)
 	if len(labels) == 0 {
 		return errors.New("onboard github-ci requires --labels <csv> with at least one label")
+	}
+	if o.generateWebhookSecret {
+		if err := preflightWebhookSecretGeneration(o.webhookSecretFile); err != nil {
+			return err
+		}
 	}
 	ep, err := r.resolveEndpoint(o.endpoint)
 	if err != nil {
@@ -157,12 +153,20 @@ func (r runner) githubCICmd(ctx context.Context, args []string, stdout, stderr i
 		return err
 	}
 	bridgeCfgPath, policyPath := resolveOutputPaths(o)
+	secretGenerated := false
 	if !o.dryRun {
+		if o.generateWebhookSecret {
+			if err := generateWebhookSecretFile(o.webhookSecretFile); err != nil {
+				return err
+			}
+			secretGenerated = true
+		}
 		if err := writeBridgeArtifacts(bridgeCfgPath, policyPath, ep, o, result); err != nil {
 			return err
 		}
 	}
-	return writeCIRepositoryOutput(stdout, o, result, bridgeCfgPath, policyPath)
+	secretStatus := inspectWebhookSecretFile(o.webhookSecretFile, secretGenerated)
+	return writeCIRepositoryOutput(stdout, o, result, bridgeCfgPath, policyPath, secretStatus)
 }
 
 func (r runner) submitCIRepository(ctx context.Context, ep string, o githubCIOptions, repo string, labels []string) (ciRepositoryResult, error) {
@@ -214,25 +218,48 @@ func (r runner) submitCIRepository(ctx context.Context, ep string, o githubCIOpt
 	return result, nil
 }
 
-func writeCIRepositoryOutput(stdout io.Writer, o githubCIOptions, result ciRepositoryResult, bridgeCfgPath, policyPath string) error {
+func writeCIRepositoryOutput(stdout io.Writer, o githubCIOptions, result ciRepositoryResult, bridgeCfgPath, policyPath string, secretStatus webhookSecretStatus) error {
+	serveCmd := fmt.Sprintf("chef-bridge serve-webhook --config %s", bridgeCfgPath)
 	if o.nonInteractive {
 		return writeJSON(stdout, map[string]any{
 			"result":             result,
 			"bridge_config_path": bridgeCfgPath,
 			"canary_policy_path": policyPath,
 			"files_written":      !o.dryRun,
+			"webhook_secret":     secretStatus,
+			"bridge_handoff": map[string]any{
+				"serve_command":      serveCmd,
+				"auth_env_vars":      []string{"CHEF_AUTH_TOKEN"},
+				"oauth_m2m_env_vars": []string{"CHEF_AUTH_TOKEN_URL", "CHEF_AUTH_CLIENT_ID", "CHEF_AUTH_CLIENT_SECRET", "CHEF_AUTH_CLIENT_SECRET_FILE", "CHEF_AUTH_PRIVATE_KEY_FILE"},
+				"ready_to_start":     !o.dryRun && secretStatus.Exists && secretStatus.NonEmpty,
+			},
 		})
 	}
 	_, _ = fmt.Fprintf(stdout, "Onboarded %s (revision %s, source=%s, rule=%s, pool=%s, profile=%s)\n",
 		result.Repository, result.ETag, result.SourceID, result.RuleID, result.PoolID, result.ProfileID)
 	if o.dryRun {
 		_, _ = fmt.Fprintf(stdout, "Dry-run only; no files written (planned: %s, %s)\n", bridgeCfgPath, policyPath)
+		writeWebhookSecretSummary(stdout, secretStatus)
 		return nil
 	}
 	_, _ = fmt.Fprintf(stdout, "Wrote Class-C canary policy: %s\n", policyPath)
 	_, _ = fmt.Fprintf(stdout, "Wrote Class-C bridge config: %s\n", bridgeCfgPath)
-	_, _ = fmt.Fprintf(stdout, "Start bridge ingress: chef-bridge serve-webhook --config %s\n", bridgeCfgPath)
+	writeWebhookSecretSummary(stdout, secretStatus)
+	_, _ = fmt.Fprintln(stdout, "Bridge daemon auth (chef-bridge does not reuse chef-cli login sessions):")
+	_, _ = fmt.Fprintln(stdout, "  Export CHEF_AUTH_TOKEN=<token> OR configure OAuth M2M with CHEF_AUTH_TOKEN_URL, CHEF_AUTH_CLIENT_ID, and CHEF_AUTH_CLIENT_SECRET (or CHEF_AUTH_CLIENT_SECRET_FILE / CHEF_AUTH_PRIVATE_KEY_FILE)")
+	_, _ = fmt.Fprintf(stdout, "Start bridge ingress: %s\n", serveCmd)
 	return nil
+}
+
+func writeWebhookSecretSummary(stdout io.Writer, secretStatus webhookSecretStatus) {
+	switch {
+	case secretStatus.Generated:
+		_, _ = fmt.Fprintf(stdout, "Generated webhook secret (0600): %s (configure the same HMAC secret on the GitHub repository webhook)\n", secretStatus.Path)
+	case secretStatus.Exists && secretStatus.NonEmpty:
+		_, _ = fmt.Fprintf(stdout, "Webhook secret: %s (present, non-empty)\n", secretStatus.Path)
+	default:
+		_, _ = fmt.Fprintf(stdout, "Warning: %s\n", secretStatus.Warning)
+	}
 }
 
 func buildCIRepoRequestMap(o githubCIOptions, repo string, labels []string) map[string]any {
@@ -307,21 +334,28 @@ func writeBridgeArtifacts(bridgeCfgPath, policyPath, endpoint string, o githubCI
 	if err := writeJSONFile(policyPath, pol); err != nil {
 		return fmt.Errorf("write canary policy %s: %w", policyPath, err)
 	}
-	bridgeCfg := bridgeWebhookFileConfig{
+	bridgeCfg := bridgepolicy.WebhookFileConfig{
 		SchemaVersion:     1,
 		Listen:            strings.TrimSpace(o.listen),
 		Path:              strings.TrimSpace(o.webhookPath),
-		PolicyPath:        policyPath,
-		WebhookSecretFile: strings.TrimSpace(o.webhookSecretFile),
+		PolicyPath:        relativizeConfigPath(bridgeCfgPath, policyPath),
+		WebhookSecretFile: relativizeConfigPath(bridgeCfgPath, o.webhookSecretFile),
 		Endpoint:          strings.TrimRight(endpoint, "/"),
-		ReadTimeoutMs:     o.readTimeout.Milliseconds(),
-		WriteTimeoutMs:    o.writeTimeout.Milliseconds(),
-		IdleTimeoutMs:     o.idleTimeout.Milliseconds(),
-		ControlTimeoutMs:  o.controlTimeout.Milliseconds(),
-		ShutdownTimeoutMs: o.shutdownTimeout.Milliseconds(),
+		ReadTimeoutMS:     o.readTimeout.Milliseconds(),
+		WriteTimeoutMS:    o.writeTimeout.Milliseconds(),
+		IdleTimeoutMS:     o.idleTimeout.Milliseconds(),
+		ControlTimeoutMS:  o.controlTimeout.Milliseconds(),
+		ShutdownTimeoutMS: o.shutdownTimeout.Milliseconds(),
 	}
 	if err := writeJSONFile(bridgeCfgPath, bridgeCfg); err != nil {
 		return fmt.Errorf("write bridge config %s: %w", bridgeCfgPath, err)
+	}
+	loadedCfg, err := bridgepolicy.LoadWebhookFileConfig(bridgeCfgPath)
+	if err != nil {
+		return fmt.Errorf("validate bridge config %s: %w", bridgeCfgPath, err)
+	}
+	if _, err := bridgepolicy.LoadCanaryPolicy(loadedCfg.PolicyPath); err != nil {
+		return fmt.Errorf("validate canary policy %s: %w", loadedCfg.PolicyPath, err)
 	}
 	return nil
 }
