@@ -53,7 +53,7 @@ var subcommands = map[string]subcommandFunc{
 	"sentinel-classify":                  func(a []string, _ io.Reader, o, e io.Writer) int { return runSentinelClassify(a, o, e) },
 	"sentinel-collect":                   func(a []string, _ io.Reader, o, e io.Writer) int { return runSentinelCollect(a, o, e) },
 	"sentinel-summary":                   func(a []string, _ io.Reader, _, e io.Writer) int { return runSentinelSummary(a, e) },
-	"sync-meta":                          func(a []string, _ io.Reader, _, e io.Writer) int { return runSyncMeta(a, e) },
+	"sync-meta":                          func(a []string, i io.Reader, _, e io.Writer) int { return runSyncMeta(a, i, e) },
 	"sync-linear":                        func(a []string, _ io.Reader, o, e io.Writer) int { return runSyncLinear(a, o, e) },
 	"sync-notion":                        func(a []string, _ io.Reader, o, e io.Writer) int { return runSyncNotion(a, o, e) },
 	"sync-report":                        func(a []string, _ io.Reader, _, e io.Writer) int { return runSyncReport(a, e) },

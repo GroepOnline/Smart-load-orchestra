@@ -403,7 +403,6 @@ func workflowSentinelWiringErrors(raw []byte) []string {
 		"Build slo-tool",
 		"Ensure GitHub CLI",
 		"Build chef-cli",
-		"Ensure insight label exists",
 		"Collect error events",
 		"Triage and sync issues",
 		"Publish job summary",
@@ -444,8 +443,8 @@ func workflowSentinelWiringErrors(raw []byte) []string {
 	}
 	triageRun, _ := triageSteps[triageIndex]["run"].(string)
 	activeTriageRun := stripShellComments(triageRun)
-	if !strings.Contains(activeTriageRun, "--token-env GH_TOKEN") {
-		errors = append(errors, "triage step must actively pass the token through --token-env GH_TOKEN")
+	if !strings.Contains(activeTriageRun, "--tracker=linear --token-env LINEAR_API_KEY") {
+		errors = append(errors, "triage step must actively pass --tracker=linear --token-env LINEAR_API_KEY")
 	}
 	return errors
 }
@@ -692,7 +691,7 @@ func TestErrorToInsightWorkflowSentinelWiringRejectsDrift(t *testing.T) {
 		{
 			name: "missing triage token forwarding",
 			mutate: func(value string) string {
-				return strings.Replace(value, "--token-env GH_TOKEN", "--token-env OTHER_TOKEN", 1)
+				return strings.Replace(value, "--token-env LINEAR_API_KEY", "--token-env OTHER_TOKEN", 1)
 			},
 		},
 	} {
