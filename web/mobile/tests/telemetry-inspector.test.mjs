@@ -49,13 +49,30 @@ test("telemetry-format helpers format bytes, hit rates, durations, redaction, an
     assert.equal(mod.formatDurationMs(2350), "2.4s");
     assert.equal(mod.formatDurationMs(135000), "2m 15s");
 
-    assert.equal(
-      mod.computeAttemptHitRate({ hits: 3, misses: 1, remote_hits: 1, remote_misses: 0 }),
-      0.8,
-    );
+    assert.equal(mod.computeAttemptHitRate({ hits: 3, misses: 1, remote_hits: 1, remote_misses: 0 }), 0.8);
     assert.equal(mod.computeAttemptHitRate({ hits: 0, misses: 0 }), undefined);
-    assert.equal(mod.hasOverviewCacheTelemetry({ hits: 0, misses: 0, remote_hits: 0, remote_misses: 0, remote_download_bytes: 0, remote_upload_bytes: 0 }), false);
-    assert.equal(mod.hasOverviewCacheTelemetry({ hits: 2, misses: 0, remote_hits: 0, remote_misses: 0, remote_download_bytes: 0, remote_upload_bytes: 0 }), true);
+    assert.equal(
+      mod.hasOverviewCacheTelemetry({
+        hits: 0,
+        misses: 0,
+        remote_hits: 0,
+        remote_misses: 0,
+        remote_download_bytes: 0,
+        remote_upload_bytes: 0,
+      }),
+      false,
+    );
+    assert.equal(
+      mod.hasOverviewCacheTelemetry({
+        hits: 2,
+        misses: 0,
+        remote_hits: 0,
+        remote_misses: 0,
+        remote_download_bytes: 0,
+        remote_upload_bytes: 0,
+      }),
+      true,
+    );
 
     const secret = mod.redactAndTruncateValue("API_TOKEN", "super-secret-value");
     assert.equal(secret.redacted, true);
@@ -100,7 +117,15 @@ test("MobileApiClient listJobAttempts and getAttemptLogs invoke telemetry SDK en
               system_id: "sys_01J00000000000000000000001",
               state: "succeeded",
               measured_duration_ms: 4200,
-              cache_telemetry: { hits: 4, misses: 1, remote_hits: 2, remote_misses: 0, remote_download_bytes: 2048, remote_upload_bytes: 512, remote_latency_ms: 19 },
+              cache_telemetry: {
+                hits: 4,
+                misses: 1,
+                remote_hits: 2,
+                remote_misses: 0,
+                remote_download_bytes: 2048,
+                remote_upload_bytes: 512,
+                remote_latency_ms: 19,
+              },
               outputs: { image_digest: "sha256:abc", deploy_token: "secret" },
             },
           ],
@@ -138,7 +163,9 @@ test("MobileApiClient listJobAttempts and getAttemptLogs invoke telemetry SDK en
     const logRes = await client.getAttemptLogs("att_01J00000000000000000000001", "0");
     assert.equal(logRes.items.length, 2);
     assert.equal(logRes.next_cursor, "2");
-    assert.ok(requests.some((r) => r.url.includes("/v1/telemetry/attempts/att_01J00000000000000000000001/logs?cursor=0")));
+    assert.ok(
+      requests.some((r) => r.url.includes("/v1/telemetry/attempts/att_01J00000000000000000000001/logs?cursor=0")),
+    );
   } finally {
     cleanup();
   }

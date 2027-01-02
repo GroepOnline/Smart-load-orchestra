@@ -1,8 +1,4 @@
-import type {
-  OverviewCacheTelemetry,
-  TelemetryOverview,
-  TelemetryStreamEvent,
-} from "@groeponline/orchestra-sdk";
+import type { OverviewCacheTelemetry, TelemetryOverview, TelemetryStreamEvent } from "@groeponline/orchestra-sdk";
 
 export type { OverviewCacheTelemetry, TelemetryOverview, TelemetryStreamEvent };
 export type TelemetryEvent = TelemetryStreamEvent;

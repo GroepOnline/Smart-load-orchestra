@@ -12,7 +12,6 @@ import {
   OrchestraClientError,
   type OrchestraCollectionResponse,
 } from "@groeponline/orchestra-sdk";
-import { formatEtag } from "./format";
 import {
   AUTH_CONFIG_PATH,
   DEFAULT_AUTH_CONFIG,
@@ -25,6 +24,7 @@ import {
   parseIssuerHost,
   saveStoredToken,
 } from "./api-helpers";
+import { formatEtag } from "./format";
 import type {
   ApprovalRecord,
   AttemptRecord,

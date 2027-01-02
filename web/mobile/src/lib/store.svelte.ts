@@ -1,14 +1,13 @@
 import { DEFAULT_BROWSER_CALLBACK_PATH } from "@groeponline/orchestra-sdk";
 import { createMobileApiClient, describeApiError, isAuthError, isConflictError } from "./api";
+import { createAttemptTelemetryStore } from "./store-telemetry.svelte";
 import { createTelemetryStream, type TelemetryStreamController } from "./stream";
 import type {
   ApprovalRecord,
-  AttemptRecord,
   CachedSnapshot,
   ExclusiveLeaseRecord,
   JobFilter,
   JobRecord,
-  LogRecordItem,
   MobileAuthState,
   RunnerFilter,
   SheetTarget,
@@ -84,12 +83,6 @@ export function createOrchestraStore() {
   let authState = $state<MobileAuthState>(api.getAuthState());
   let sheet = $state<SheetTarget>(null);
   let toast = $state<ToastMessage | null>(null);
-  let attemptsByJob = $state<Record<string, AttemptRecord[]>>({});
-  let attemptsLoading = $state<Record<string, boolean>>({});
-  let attemptsError = $state<Record<string, string>>({});
-  let logsByAttempt = $state<Record<string, LogRecordItem[]>>({});
-  let logsLoading = $state<Record<string, boolean>>({});
-  let logsError = $state<Record<string, string>>({});
   let toastCounter = 0;
   let streamCtrl: TelemetryStreamController | null = null;
   let refreshDebounce: ReturnType<typeof setTimeout> | null = null;
@@ -98,6 +91,11 @@ export function createOrchestraStore() {
     authState = api.getAuthState();
     authRequired = !authState.isAuthenticated;
   }
+
+  const attemptTelemetry = createAttemptTelemetryStore(api, () => {
+    syncAuthState();
+    authRequired = true;
+  });
 
   function showToast(tone: ToastMessage["tone"], text: string) {
     const id = ++toastCounter;
@@ -218,36 +216,96 @@ export function createOrchestraStore() {
   }
 
   return {
-    get activeTab() { return activeTab; },
-    set activeTab(v: TabId) { activeTab = v; },
-    get runnerFilter() { return runnerFilter; },
-    set runnerFilter(v: RunnerFilter) { runnerFilter = v; },
-    get jobFilter() { return jobFilter; },
-    set jobFilter(v: JobFilter) { jobFilter = v; },
-    get streamMode() { return streamMode; },
-    get overview() { return overview; },
-    get systems() { return systems; },
-    get jobs() { return jobs; },
-    get approvals() { return approvals; },
-    get leases() { return leases; },
-    get lastUpdatedAt() { return lastUpdatedAt; },
-    get loading() { return loading; },
-    get mutating() { return mutating; },
-    get authRequired() { return authRequired; },
-    get authBusy() { return authBusy; },
-    get authReady() { return authReady; },
-    get authState() { return authState; },
-    get hasToken() { return authState.isAuthenticated; },
-    get token() { return api.getToken(); },
-    get sheet() { return sheet; },
-    set sheet(v: SheetTarget) { sheet = v; },
-    get toast() { return toast; },
-    get attemptsByJob() { return attemptsByJob; },
-    get attemptsLoading() { return attemptsLoading; },
-    get attemptsError() { return attemptsError; },
-    get logsByAttempt() { return logsByAttempt; },
-    get logsLoading() { return logsLoading; },
-    get logsError() { return logsError; },
+    get activeTab() {
+      return activeTab;
+    },
+    set activeTab(v: TabId) {
+      activeTab = v;
+    },
+    get runnerFilter() {
+      return runnerFilter;
+    },
+    set runnerFilter(v: RunnerFilter) {
+      runnerFilter = v;
+    },
+    get jobFilter() {
+      return jobFilter;
+    },
+    set jobFilter(v: JobFilter) {
+      jobFilter = v;
+    },
+    get streamMode() {
+      return streamMode;
+    },
+    get overview() {
+      return overview;
+    },
+    get systems() {
+      return systems;
+    },
+    get jobs() {
+      return jobs;
+    },
+    get approvals() {
+      return approvals;
+    },
+    get leases() {
+      return leases;
+    },
+    get lastUpdatedAt() {
+      return lastUpdatedAt;
+    },
+    get loading() {
+      return loading;
+    },
+    get mutating() {
+      return mutating;
+    },
+    get authRequired() {
+      return authRequired;
+    },
+    get authBusy() {
+      return authBusy;
+    },
+    get authReady() {
+      return authReady;
+    },
+    get authState() {
+      return authState;
+    },
+    get hasToken() {
+      return authState.isAuthenticated;
+    },
+    get token() {
+      return api.getToken();
+    },
+    get sheet() {
+      return sheet;
+    },
+    set sheet(v: SheetTarget) {
+      sheet = v;
+    },
+    get toast() {
+      return toast;
+    },
+    get attemptsByJob() {
+      return attemptTelemetry.attemptsByJob;
+    },
+    get attemptsLoading() {
+      return attemptTelemetry.attemptsLoading;
+    },
+    get attemptsError() {
+      return attemptTelemetry.attemptsError;
+    },
+    get logsByAttempt() {
+      return attemptTelemetry.logsByAttempt;
+    },
+    get logsLoading() {
+      return attemptTelemetry.logsLoading;
+    },
+    get logsError() {
+      return attemptTelemetry.logsError;
+    },
 
     get pendingApprovalsCount() {
       return approvals.filter((a) => a.status === "pending").length;
@@ -295,12 +353,7 @@ export function createOrchestraStore() {
         jobs = [];
         approvals = [];
         leases = [];
-        attemptsByJob = {};
-        attemptsLoading = {};
-        attemptsError = {};
-        logsByAttempt = {};
-        logsLoading = {};
-        logsError = {};
+        attemptTelemetry.reset();
         lastUpdatedAt = "";
         syncAuthState();
         sheet = null;
@@ -340,7 +393,9 @@ export function createOrchestraStore() {
           if (action === "drain") await api.drainSystem(id, "Drained via mobile PWA");
           await refresh();
         },
-        () => { systems = snapshot; },
+        () => {
+          systems = snapshot;
+        },
       );
     },
 
@@ -353,12 +408,12 @@ export function createOrchestraStore() {
         action === "cancel" ? "Job cancelled" : "Job retried",
         async () => {
           const updated = action === "cancel" ? await api.cancelJob(id) : await api.retryJob(id);
-          jobs = action === "cancel"
-            ? jobs.map((j) => (j.id === id ? updated : j))
-            : [updated, ...jobs];
+          jobs = action === "cancel" ? jobs.map((j) => (j.id === id ? updated : j)) : [updated, ...jobs];
           await refresh();
         },
-        () => { jobs = snapshot; },
+        () => {
+          jobs = snapshot;
+        },
       );
     },
 
@@ -379,7 +434,9 @@ export function createOrchestraStore() {
           sheet = null;
           await refresh();
         },
-        () => { approvals = snapshot; },
+        () => {
+          approvals = snapshot;
+        },
       );
     },
 
@@ -395,63 +452,15 @@ export function createOrchestraStore() {
           const updated = await api.renewExclusiveLease(id, lease.revision, RENEW_TTL_MS);
           leases = leases.map((l) => (l.id === id ? updated : l));
         },
-        () => { leases = snapshot; },
+        () => {
+          leases = snapshot;
+        },
       );
     },
 
-    async loadJobAttempts(jobId: string, force = false): Promise<AttemptRecord[]> {
-      if (!api.hasAuth() || !jobId) return [];
-      if (!force && attemptsByJob[jobId] !== undefined) {
-        return attemptsByJob[jobId];
-      }
-      if (attemptsLoading[jobId]) {
-        return attemptsByJob[jobId] ?? [];
-      }
-      attemptsLoading = { ...attemptsLoading, [jobId]: true };
-      attemptsError = { ...attemptsError, [jobId]: "" };
-      try {
-        const res = await api.listJobAttempts(jobId);
-        attemptsByJob = { ...attemptsByJob, [jobId]: res.items };
-        return res.items;
-      } catch (err) {
-        const msg = describeApiError(err);
-        attemptsError = { ...attemptsError, [jobId]: msg };
-        if (isAuthError(err)) {
-          syncAuthState();
-          authRequired = true;
-        }
-        return attemptsByJob[jobId] ?? [];
-      } finally {
-        attemptsLoading = { ...attemptsLoading, [jobId]: false };
-      }
-    },
+    loadJobAttempts: attemptTelemetry.loadJobAttempts,
 
-    async loadAttemptLogs(attemptId: string, force = false): Promise<LogRecordItem[]> {
-      if (!api.hasAuth() || !attemptId) return [];
-      if (!force && logsByAttempt[attemptId] !== undefined) {
-        return logsByAttempt[attemptId];
-      }
-      if (logsLoading[attemptId]) {
-        return logsByAttempt[attemptId] ?? [];
-      }
-      logsLoading = { ...logsLoading, [attemptId]: true };
-      logsError = { ...logsError, [attemptId]: "" };
-      try {
-        const res = await api.getAttemptLogs(attemptId);
-        logsByAttempt = { ...logsByAttempt, [attemptId]: res.items };
-        return res.items;
-      } catch (err) {
-        const msg = describeApiError(err);
-        logsError = { ...logsError, [attemptId]: msg };
-        if (isAuthError(err)) {
-          syncAuthState();
-          authRequired = true;
-        }
-        return logsByAttempt[attemptId] ?? [];
-      } finally {
-        logsLoading = { ...logsLoading, [attemptId]: false };
-      }
-    },
+    loadAttemptLogs: attemptTelemetry.loadAttemptLogs,
 
     async releaseLease(id: string) {
       const lease = leases.find((l) => l.id === id);
@@ -463,7 +472,9 @@ export function createOrchestraStore() {
         async () => {
           await api.releaseExclusiveLease(id, lease.revision);
         },
-        () => { leases = snapshot; },
+        () => {
+          leases = snapshot;
+        },
       );
     },
   };

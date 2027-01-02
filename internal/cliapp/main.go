@@ -155,7 +155,7 @@ Commands:
   auth       Inspect active authentication status (auth status)
   context    Manage named cluster contexts (list, current, use, set, delete)
   doctor     Verify active context, RFC 9728 metadata, credentials, whoami, and telemetry reachability
-  onboard    Guided post-bootstrap onboarding wizard (first-job, github-ci)
+  onboard    Guided post-bootstrap onboarding wizard (status, first-job, github-ci)
   whoami     Call GET `+whoamiPath+` on the control plane
   apply      PUT a JSON document with ETag preconditions
   validate   Validate a JSON document against a JSON schema
