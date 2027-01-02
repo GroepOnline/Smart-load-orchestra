@@ -46,7 +46,12 @@ func BenchmarkEventHub50Clients(b *testing.B) {
 		}
 	}()
 
+	type wsReadResult struct {
+		err error
+	}
 	wsConns := make([]*websocket.Conn, numWS)
+	wsEvents := make([]chan wsReadResult, numWS)
+	var wsReadersWG sync.WaitGroup
 	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/v1/telemetry/ws"
 	for i := range numWS {
 		ticket := issueWSTicketTB(b, h, fmt.Sprintf("bench-ws-%d", i))
@@ -55,11 +60,34 @@ func BenchmarkEventHub50Clients(b *testing.B) {
 			b.Fatal(err)
 		}
 		wsConns[i] = conn
+		ch := make(chan wsReadResult, 16)
+		wsEvents[i] = ch
+		// Keep a reader active immediately after Dial so coder/websocket
+		// continuously services server Ping frames across setup and b.N barriers.
+		wsReadersWG.Add(1)
+		go func(c *websocket.Conn, out chan<- wsReadResult) {
+			defer wsReadersWG.Done()
+			for {
+				if _, _, err := c.Read(ctx); err != nil {
+					select {
+					case out <- wsReadResult{err: err}:
+					case <-ctx.Done():
+					}
+					return
+				}
+				select {
+				case out <- wsReadResult{}:
+				case <-ctx.Done():
+					return
+				}
+			}
+		}(conn, ch)
 	}
 	defer func() {
 		for _, conn := range wsConns {
 			_ = conn.CloseNow()
 		}
+		wsReadersWG.Wait()
 	}()
 
 	time.Sleep(2 * pollInterval)
@@ -79,14 +107,19 @@ func BenchmarkEventHub50Clients(b *testing.B) {
 				}
 			}(r)
 		}
-		for _, c := range wsConns {
+		for _, ch := range wsEvents {
 			wg.Add(1)
-			go func(conn *websocket.Conn) {
+			go func(evCh <-chan wsReadResult) {
 				defer wg.Done()
-				if _, _, err := conn.Read(ctx); err != nil {
-					errCh <- err
+				select {
+				case res := <-evCh:
+					if res.err != nil {
+						errCh <- res.err
+					}
+				case <-ctx.Done():
+					errCh <- ctx.Err()
 				}
-			}(c)
+			}(ch)
 		}
 		wg.Wait()
 		close(errCh)
@@ -97,6 +130,82 @@ func BenchmarkEventHub50Clients(b *testing.B) {
 	b.StopTimer()
 	scansTotal := entities.scans.Load() - scansStart
 	b.ReportMetric(float64(scansTotal)/float64(max(b.N, 1)), "scans/event")
+}
+
+func TestEventHubLiveWSStaysAliveAcrossIdlePingWindowAndBurst(t *testing.T) {
+	const (
+		pollInterval = 10 * time.Millisecond
+		numWS        = 8
+	)
+	srv, entities, h := newHubTestServer(t, 20, pollInterval, 128)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	type wsFrame struct {
+		payload string
+		err     error
+	}
+	wsConns := make([]*websocket.Conn, numWS)
+	wsFrames := make([]chan wsFrame, numWS)
+	var readersWG sync.WaitGroup
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/v1/telemetry/ws"
+	for i := range numWS {
+		ticket := issueWSTicketTB(t, h, fmt.Sprintf("ping-alive-ws-%d", i))
+		conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{Subprotocols: []string{"ticket." + ticket}})
+		if err != nil {
+			t.Fatalf("dial ws %d: %v", i, err)
+		}
+		wsConns[i] = conn
+		ch := make(chan wsFrame, 8)
+		wsFrames[i] = ch
+		readersWG.Add(1)
+		go func(c *websocket.Conn, out chan<- wsFrame) {
+			defer readersWG.Done()
+			for {
+				_, raw, err := c.Read(ctx)
+				if err != nil {
+					select {
+					case out <- wsFrame{err: err}:
+					case <-ctx.Done():
+					}
+					return
+				}
+				select {
+				case out <- wsFrame{payload: string(raw)}:
+				case <-ctx.Done():
+					return
+				}
+			}
+		}(conn, ch)
+	}
+	defer func() {
+		for _, conn := range wsConns {
+			_ = conn.CloseNow()
+		}
+		readersWG.Wait()
+	}()
+
+	// Wait longer than telemetryWSIOTimeout(pollInterval) (50ms) so multiple
+	// server-side Ping/Pong cycles must succeed before any event is published.
+	time.Sleep(2 * telemetryWSIOTimeout(pollInterval))
+
+	for i := 1; i <= 5; i++ {
+		wantID := fmt.Sprintf("evt_ping_%04d", i)
+		putTestEvent(t, entities, wantID, "ping.alive")
+		for idx, ch := range wsFrames {
+			select {
+			case frame := <-ch:
+				if frame.err != nil {
+					t.Fatalf("ws %d failed on %s: %v", idx, wantID, frame.err)
+				}
+				if !strings.Contains(frame.payload, wantID) {
+					t.Fatalf("ws %d payload = %s, want %s", idx, frame.payload, wantID)
+				}
+			case <-ctx.Done():
+				t.Fatalf("ws %d timed out waiting for %s: %v", idx, wantID, ctx.Err())
+			}
+		}
+	}
 }
 
 func TestEventHubFilteredFirstDoesNotPoisonUnfilteredReplay(t *testing.T) {

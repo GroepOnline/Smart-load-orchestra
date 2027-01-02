@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -74,20 +75,23 @@ func waitFlight(ctx context.Context, f *flight) (string, error) {
 	}
 }
 
-// Cache holds a cached bearer token and its proactive refresh instant with
-// concurrency-safe compare-and-invalidate clearing.
-type Cache struct {
-	mu        sync.Mutex
+type cacheEntry struct {
 	token     string
 	refreshAt time.Time
 }
 
+// Cache holds a cached bearer token and its proactive refresh instant with
+// lock-free reads and concurrency-safe compare-and-invalidate clearing.
+type Cache struct {
+	mu    sync.Mutex
+	entry atomic.Pointer[cacheEntry]
+}
+
 // Get returns the cached token if present and now is before refreshAt.
 func (c *Cache) Get(now time.Time) (string, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.token != "" && now.Before(c.refreshAt) {
-		return c.token, true
+	e := c.entry.Load()
+	if e != nil && e.token != "" && now.Before(e.refreshAt) {
+		return e.token, true
 	}
 	return "", false
 }
@@ -95,8 +99,11 @@ func (c *Cache) Get(now time.Time) (string, bool) {
 // Store records token and its proactive refresh instant.
 func (c *Cache) Store(token string, refreshAt time.Time) {
 	c.mu.Lock()
-	c.token = token
-	c.refreshAt = refreshAt
+	if token == "" {
+		c.entry.Store(nil)
+	} else {
+		c.entry.Store(&cacheEntry{token: token, refreshAt: refreshAt})
+	}
 	c.mu.Unlock()
 }
 
@@ -108,9 +115,8 @@ func (c *Cache) Invalidate(staleToken string) bool {
 		return false
 	}
 	c.mu.Lock()
-	if c.token == staleToken {
-		c.token = ""
-		c.refreshAt = time.Time{}
+	if e := c.entry.Load(); e != nil && e.token == staleToken {
+		c.entry.Store(nil)
 	}
 	c.mu.Unlock()
 	return true
