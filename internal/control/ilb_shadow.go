@@ -31,6 +31,24 @@ type ilbSyncTracker struct {
 	pubsubConnected atomic.Bool
 }
 
+func (t *ilbSyncTracker) record(now time.Time, source string) {
+	t.mu.Lock()
+	t.lastSyncedAt = now
+	t.syncSource = source
+	t.mu.Unlock()
+}
+
+func (t *ilbSyncTracker) snapshot(stateRev int64) ILBSyncStatus {
+	t.mu.Lock()
+	syncedAt, source := t.lastSyncedAt, t.syncSource
+	t.mu.Unlock()
+	out := ILBSyncStatus{StateRevision: stateRev, SyncSource: source, PubSubConnected: t.pubsubConnected.Load()}
+	if !syncedAt.IsZero() {
+		out.LastSyncedAt = &syncedAt
+	}
+	return out
+}
+
 type ilbRolloutEpochs struct {
 	active, previous, shadow, next int64
 }
@@ -56,6 +74,7 @@ type ilbSchedulerState struct {
 	sloGuardrails                 ILBSLOGuardrails
 	lastRollbackReason            string
 	lastRollbackAt                time.Time
+	autoresearchStatus            *ILBAutoresearchStatus
 }
 
 // Type aliases re-exported from internal/control/ilbpolicy to preserve the
@@ -65,7 +84,10 @@ type (
 	ILBShadowStats                = ilbpolicy.ShadowStats
 	ILBCanaryStats                = ilbpolicy.CanaryStats
 	ILBSyncStatus                 = ilbpolicy.SyncStatus
+	ILBAutoresearchStatus         = ilbpolicy.AutoresearchStatus
 	ILBPolicyStatus               = ilbpolicy.PolicyStatus
+	RunILBAutoresearchRequest     = ilbpolicy.RunAutoresearchRequest
+	RunILBAutoresearchResponse    = ilbpolicy.RunAutoresearchResponse
 	StageShadowILBPolicyRequest   = ilbpolicy.StageShadowRequest
 	ConfigureILBCanaryRequest     = ilbpolicy.ConfigureCanaryRequest
 	UpdateILBSLOGuardrailsRequest = ilbpolicy.UpdateSLOGuardrailsRequest

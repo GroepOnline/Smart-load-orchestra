@@ -7,6 +7,348 @@ import (
 	"net/http"
 )
 
+// Status returns HTTPResponse.Status
+func (r GetExclusiveLeaseResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetExclusiveLeaseResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetExclusiveLeaseResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// PutExclusiveLeaseResponse200Headers the declared response headers of an HTTP 200 response for PutExclusiveLease
+type PutExclusiveLeaseResponse200Headers struct {
+	ETag *string
+}
+
+type PutExclusiveLeaseResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ExclusiveLease
+	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
+	ApplicationproblemJSON400 *BadRequest
+	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
+	ApplicationproblemJSON401 *Unauthorized
+	// ApplicationproblemJSON403 the response for an HTTP 403 `application/problem+json` response
+	ApplicationproblemJSON403 *Forbidden
+	// ApplicationproblemJSON404 the response for an HTTP 404 `application/problem+json` response
+	ApplicationproblemJSON404 *NotFound
+	// ApplicationproblemJSON412 the response for an HTTP 412 `application/problem+json` response
+	ApplicationproblemJSON412 *PreconditionFailed
+	// ApplicationproblemJSON428 the response for an HTTP 428 `application/problem+json` response
+	ApplicationproblemJSON428 *PreconditionRequired
+	// ApplicationproblemJSON503 the response for an HTTP 503 `application/problem+json` response
+	ApplicationproblemJSON503 *IntrospectionUnavailable
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *UnexpectedError
+	// Headers200 the parsed response headers for an HTTP 200 response
+	Headers200 *PutExclusiveLeaseResponse200Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r PutExclusiveLeaseResponse) GetJSON200() *ExclusiveLease {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
+func (r PutExclusiveLeaseResponse) GetApplicationproblemJSON400() *BadRequest {
+	return r.ApplicationproblemJSON400
+}
+
+// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
+func (r PutExclusiveLeaseResponse) GetApplicationproblemJSON401() *Unauthorized {
+	return r.ApplicationproblemJSON401
+}
+
+// GetApplicationproblemJSON403 returns the response for an HTTP 403 `application/problem+json` response
+func (r PutExclusiveLeaseResponse) GetApplicationproblemJSON403() *Forbidden {
+	return r.ApplicationproblemJSON403
+}
+
+// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
+func (r PutExclusiveLeaseResponse) GetApplicationproblemJSON404() *NotFound {
+	return r.ApplicationproblemJSON404
+}
+
+// GetApplicationproblemJSON412 returns the response for an HTTP 412 `application/problem+json` response
+func (r PutExclusiveLeaseResponse) GetApplicationproblemJSON412() *PreconditionFailed {
+	return r.ApplicationproblemJSON412
+}
+
+// GetApplicationproblemJSON428 returns the response for an HTTP 428 `application/problem+json` response
+func (r PutExclusiveLeaseResponse) GetApplicationproblemJSON428() *PreconditionRequired {
+	return r.ApplicationproblemJSON428
+}
+
+// GetApplicationproblemJSON503 returns the response for an HTTP 503 `application/problem+json` response
+func (r PutExclusiveLeaseResponse) GetApplicationproblemJSON503() *IntrospectionUnavailable {
+	return r.ApplicationproblemJSON503
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r PutExclusiveLeaseResponse) GetApplicationproblemJSONDefault() *UnexpectedError {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r PutExclusiveLeaseResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r PutExclusiveLeaseResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PutExclusiveLeaseResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PutExclusiveLeaseResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ReleaseExclusiveLeaseResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
+	ApplicationproblemJSON400 *BadRequest
+	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
+	ApplicationproblemJSON401 *Unauthorized
+	// ApplicationproblemJSON403 the response for an HTTP 403 `application/problem+json` response
+	ApplicationproblemJSON403 *Forbidden
+	// ApplicationproblemJSON404 the response for an HTTP 404 `application/problem+json` response
+	ApplicationproblemJSON404 *NotFound
+	// ApplicationproblemJSON409 the response for an HTTP 409 `application/problem+json` response
+	ApplicationproblemJSON409 *Conflict
+	// ApplicationproblemJSON412 the response for an HTTP 412 `application/problem+json` response
+	ApplicationproblemJSON412 *PreconditionFailed
+	// ApplicationproblemJSON422 the response for an HTTP 422 `application/problem+json` response
+	ApplicationproblemJSON422 *Unprocessable
+	// ApplicationproblemJSON428 the response for an HTTP 428 `application/problem+json` response
+	ApplicationproblemJSON428 *PreconditionRequired
+	// ApplicationproblemJSON503 the response for an HTTP 503 `application/problem+json` response
+	ApplicationproblemJSON503 *IntrospectionUnavailable
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *UnexpectedError
+}
+
+// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
+func (r ReleaseExclusiveLeaseResponse) GetApplicationproblemJSON400() *BadRequest {
+	return r.ApplicationproblemJSON400
+}
+
+// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
+func (r ReleaseExclusiveLeaseResponse) GetApplicationproblemJSON401() *Unauthorized {
+	return r.ApplicationproblemJSON401
+}
+
+// GetApplicationproblemJSON403 returns the response for an HTTP 403 `application/problem+json` response
+func (r ReleaseExclusiveLeaseResponse) GetApplicationproblemJSON403() *Forbidden {
+	return r.ApplicationproblemJSON403
+}
+
+// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
+func (r ReleaseExclusiveLeaseResponse) GetApplicationproblemJSON404() *NotFound {
+	return r.ApplicationproblemJSON404
+}
+
+// GetApplicationproblemJSON409 returns the response for an HTTP 409 `application/problem+json` response
+func (r ReleaseExclusiveLeaseResponse) GetApplicationproblemJSON409() *Conflict {
+	return r.ApplicationproblemJSON409
+}
+
+// GetApplicationproblemJSON412 returns the response for an HTTP 412 `application/problem+json` response
+func (r ReleaseExclusiveLeaseResponse) GetApplicationproblemJSON412() *PreconditionFailed {
+	return r.ApplicationproblemJSON412
+}
+
+// GetApplicationproblemJSON422 returns the response for an HTTP 422 `application/problem+json` response
+func (r ReleaseExclusiveLeaseResponse) GetApplicationproblemJSON422() *Unprocessable {
+	return r.ApplicationproblemJSON422
+}
+
+// GetApplicationproblemJSON428 returns the response for an HTTP 428 `application/problem+json` response
+func (r ReleaseExclusiveLeaseResponse) GetApplicationproblemJSON428() *PreconditionRequired {
+	return r.ApplicationproblemJSON428
+}
+
+// GetApplicationproblemJSON503 returns the response for an HTTP 503 `application/problem+json` response
+func (r ReleaseExclusiveLeaseResponse) GetApplicationproblemJSON503() *IntrospectionUnavailable {
+	return r.ApplicationproblemJSON503
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ReleaseExclusiveLeaseResponse) GetApplicationproblemJSONDefault() *UnexpectedError {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ReleaseExclusiveLeaseResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ReleaseExclusiveLeaseResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ReleaseExclusiveLeaseResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ReleaseExclusiveLeaseResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// RenewExclusiveLeaseResponse200Headers the declared response headers of an HTTP 200 response for RenewExclusiveLease
+type RenewExclusiveLeaseResponse200Headers struct {
+	ETag *string
+}
+
+type RenewExclusiveLeaseResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ExclusiveLease
+	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
+	ApplicationproblemJSON400 *BadRequest
+	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
+	ApplicationproblemJSON401 *Unauthorized
+	// ApplicationproblemJSON403 the response for an HTTP 403 `application/problem+json` response
+	ApplicationproblemJSON403 *Forbidden
+	// ApplicationproblemJSON404 the response for an HTTP 404 `application/problem+json` response
+	ApplicationproblemJSON404 *NotFound
+	// ApplicationproblemJSON409 the response for an HTTP 409 `application/problem+json` response
+	ApplicationproblemJSON409 *Conflict
+	// ApplicationproblemJSON412 the response for an HTTP 412 `application/problem+json` response
+	ApplicationproblemJSON412 *PreconditionFailed
+	// ApplicationproblemJSON422 the response for an HTTP 422 `application/problem+json` response
+	ApplicationproblemJSON422 *Unprocessable
+	// ApplicationproblemJSON428 the response for an HTTP 428 `application/problem+json` response
+	ApplicationproblemJSON428 *PreconditionRequired
+	// ApplicationproblemJSON503 the response for an HTTP 503 `application/problem+json` response
+	ApplicationproblemJSON503 *IntrospectionUnavailable
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *UnexpectedError
+	// Headers200 the parsed response headers for an HTTP 200 response
+	Headers200 *RenewExclusiveLeaseResponse200Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RenewExclusiveLeaseResponse) GetJSON200() *ExclusiveLease {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
+func (r RenewExclusiveLeaseResponse) GetApplicationproblemJSON400() *BadRequest {
+	return r.ApplicationproblemJSON400
+}
+
+// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
+func (r RenewExclusiveLeaseResponse) GetApplicationproblemJSON401() *Unauthorized {
+	return r.ApplicationproblemJSON401
+}
+
+// GetApplicationproblemJSON403 returns the response for an HTTP 403 `application/problem+json` response
+func (r RenewExclusiveLeaseResponse) GetApplicationproblemJSON403() *Forbidden {
+	return r.ApplicationproblemJSON403
+}
+
+// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
+func (r RenewExclusiveLeaseResponse) GetApplicationproblemJSON404() *NotFound {
+	return r.ApplicationproblemJSON404
+}
+
+// GetApplicationproblemJSON409 returns the response for an HTTP 409 `application/problem+json` response
+func (r RenewExclusiveLeaseResponse) GetApplicationproblemJSON409() *Conflict {
+	return r.ApplicationproblemJSON409
+}
+
+// GetApplicationproblemJSON412 returns the response for an HTTP 412 `application/problem+json` response
+func (r RenewExclusiveLeaseResponse) GetApplicationproblemJSON412() *PreconditionFailed {
+	return r.ApplicationproblemJSON412
+}
+
+// GetApplicationproblemJSON422 returns the response for an HTTP 422 `application/problem+json` response
+func (r RenewExclusiveLeaseResponse) GetApplicationproblemJSON422() *Unprocessable {
+	return r.ApplicationproblemJSON422
+}
+
+// GetApplicationproblemJSON428 returns the response for an HTTP 428 `application/problem+json` response
+func (r RenewExclusiveLeaseResponse) GetApplicationproblemJSON428() *PreconditionRequired {
+	return r.ApplicationproblemJSON428
+}
+
+// GetApplicationproblemJSON503 returns the response for an HTTP 503 `application/problem+json` response
+func (r RenewExclusiveLeaseResponse) GetApplicationproblemJSON503() *IntrospectionUnavailable {
+	return r.ApplicationproblemJSON503
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r RenewExclusiveLeaseResponse) GetApplicationproblemJSONDefault() *UnexpectedError {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RenewExclusiveLeaseResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RenewExclusiveLeaseResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RenewExclusiveLeaseResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r RenewExclusiveLeaseResponse) ContentType() string {
 	if r.HTTPResponse != nil {
@@ -1670,6 +2012,117 @@ func (r GetILBPolicyStatusResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetILBPolicyStatusResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// RunILBAutoresearchResponse200Headers the declared response headers of an HTTP 200 response for RunILBAutoresearch
+type RunILBAutoresearchResponse200Headers struct {
+	ETag *string
+}
+
+type RunILBAutoresearchResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ILBAutoresearchPassResponse
+	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
+	ApplicationproblemJSON400 *BadRequest
+	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
+	ApplicationproblemJSON401 *Unauthorized
+	// ApplicationproblemJSON403 the response for an HTTP 403 `application/problem+json` response
+	ApplicationproblemJSON403 *Forbidden
+	// ApplicationproblemJSON404 the response for an HTTP 404 `application/problem+json` response
+	ApplicationproblemJSON404 *NotFound
+	// ApplicationproblemJSON409 the response for an HTTP 409 `application/problem+json` response
+	ApplicationproblemJSON409 *Conflict
+	// ApplicationproblemJSON412 the response for an HTTP 412 `application/problem+json` response
+	ApplicationproblemJSON412 *PreconditionFailed
+	// ApplicationproblemJSON428 the response for an HTTP 428 `application/problem+json` response
+	ApplicationproblemJSON428 *PreconditionRequired
+	// ApplicationproblemJSON503 the response for an HTTP 503 `application/problem+json` response
+	ApplicationproblemJSON503 *IntrospectionUnavailable
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *UnexpectedError
+	// Headers200 the parsed response headers for an HTTP 200 response
+	Headers200 *RunILBAutoresearchResponse200Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RunILBAutoresearchResponse) GetJSON200() *ILBAutoresearchPassResponse {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
+func (r RunILBAutoresearchResponse) GetApplicationproblemJSON400() *BadRequest {
+	return r.ApplicationproblemJSON400
+}
+
+// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
+func (r RunILBAutoresearchResponse) GetApplicationproblemJSON401() *Unauthorized {
+	return r.ApplicationproblemJSON401
+}
+
+// GetApplicationproblemJSON403 returns the response for an HTTP 403 `application/problem+json` response
+func (r RunILBAutoresearchResponse) GetApplicationproblemJSON403() *Forbidden {
+	return r.ApplicationproblemJSON403
+}
+
+// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
+func (r RunILBAutoresearchResponse) GetApplicationproblemJSON404() *NotFound {
+	return r.ApplicationproblemJSON404
+}
+
+// GetApplicationproblemJSON409 returns the response for an HTTP 409 `application/problem+json` response
+func (r RunILBAutoresearchResponse) GetApplicationproblemJSON409() *Conflict {
+	return r.ApplicationproblemJSON409
+}
+
+// GetApplicationproblemJSON412 returns the response for an HTTP 412 `application/problem+json` response
+func (r RunILBAutoresearchResponse) GetApplicationproblemJSON412() *PreconditionFailed {
+	return r.ApplicationproblemJSON412
+}
+
+// GetApplicationproblemJSON428 returns the response for an HTTP 428 `application/problem+json` response
+func (r RunILBAutoresearchResponse) GetApplicationproblemJSON428() *PreconditionRequired {
+	return r.ApplicationproblemJSON428
+}
+
+// GetApplicationproblemJSON503 returns the response for an HTTP 503 `application/problem+json` response
+func (r RunILBAutoresearchResponse) GetApplicationproblemJSON503() *IntrospectionUnavailable {
+	return r.ApplicationproblemJSON503
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r RunILBAutoresearchResponse) GetApplicationproblemJSONDefault() *UnexpectedError {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RunILBAutoresearchResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RunILBAutoresearchResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RunILBAutoresearchResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RunILBAutoresearchResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -10604,6 +11057,36 @@ func (c *ClientWithResponses) GetILBPolicyStatusWithResponse(ctx context.Context
 	return ParseGetILBPolicyStatusResponse(rsp)
 }
 
+// RunILBAutoresearchWithBodyWithResponse Run ILB Autoresearch Pass
+//
+// Executes one bounded synchronous Go ILB autoresearch pass against recent anonymized telemetry, staging any verified winning candidate into shadow mode unless dry_run is requested.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/policy/ilb/autoresearch (the `RunILBAutoresearch` operationId).
+func (c *ClientWithResponses) RunILBAutoresearchWithBodyWithResponse(ctx context.Context, params *RunILBAutoresearchParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RunILBAutoresearchResponse, error) {
+	rsp, err := c.RunILBAutoresearchWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRunILBAutoresearchResponse(rsp)
+}
+
+// RunILBAutoresearchWithResponse Run ILB Autoresearch Pass
+//
+// Executes one bounded synchronous Go ILB autoresearch pass against recent anonymized telemetry, staging any verified winning candidate into shadow mode unless dry_run is requested.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/policy/ilb/autoresearch (the `RunILBAutoresearch` operationId).
+func (c *ClientWithResponses) RunILBAutoresearchWithResponse(ctx context.Context, params *RunILBAutoresearchParams, body RunILBAutoresearchJSONRequestBody, reqEditors ...RequestEditorFn) (*RunILBAutoresearchResponse, error) {
+	rsp, err := c.RunILBAutoresearch(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRunILBAutoresearchResponse(rsp)
+}
+
 // ConfigureILBCanaryWithBodyWithResponse Configure ILB Canary
 //
 // Updates the deterministic weighted canary split and optional SLO guardrails for a staged shadow ILB policy.
@@ -10692,469 +11175,4 @@ func (c *ClientWithResponses) PromoteShadowILBPolicyWithResponse(ctx context.Con
 		return nil, err
 	}
 	return ParsePromoteShadowILBPolicyResponse(rsp)
-}
-
-// RollbackILBPolicyWithResponse Rollback ILB Policy
-//
-// Reverts the active ILB policy to the previous active policy revision and clears any active canary split.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/control/policy/ilb/rollback (the `RollbackILBPolicy` operationId).
-func (c *ClientWithResponses) RollbackILBPolicyWithResponse(ctx context.Context, params *RollbackILBPolicyParams, reqEditors ...RequestEditorFn) (*RollbackILBPolicyResponse, error) {
-	rsp, err := c.RollbackILBPolicy(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseRollbackILBPolicyResponse(rsp)
-}
-
-// StageShadowILBPolicyWithBodyWithResponse Stage Shadow ILB Policy
-//
-// Validates and stages a candidate ILB PolicyConfig for live shadow evaluation, persisted in Valkey and synchronized cluster-wide.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /v1/control/policy/ilb/shadow (the `StageShadowILBPolicy` operationId).
-func (c *ClientWithResponses) StageShadowILBPolicyWithBodyWithResponse(ctx context.Context, params *StageShadowILBPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*StageShadowILBPolicyResponse, error) {
-	rsp, err := c.StageShadowILBPolicyWithBody(ctx, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseStageShadowILBPolicyResponse(rsp)
-}
-
-// StageShadowILBPolicyWithResponse Stage Shadow ILB Policy
-//
-// Validates and stages a candidate ILB PolicyConfig for live shadow evaluation, persisted in Valkey and synchronized cluster-wide.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /v1/control/policy/ilb/shadow (the `StageShadowILBPolicy` operationId).
-func (c *ClientWithResponses) StageShadowILBPolicyWithResponse(ctx context.Context, params *StageShadowILBPolicyParams, body StageShadowILBPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*StageShadowILBPolicyResponse, error) {
-	rsp, err := c.StageShadowILBPolicy(ctx, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseStageShadowILBPolicyResponse(rsp)
-}
-
-// ListPoolWithResponse List Pool
-//
-// List Pool.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/control/pools (the `ListPool` operationId).
-func (c *ClientWithResponses) ListPoolWithResponse(ctx context.Context, params *ListPoolParams, reqEditors ...RequestEditorFn) (*ListPoolResponse, error) {
-	rsp, err := c.ListPool(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseListPoolResponse(rsp)
-}
-
-// CreatePoolWithBodyWithResponse Create Pool
-//
-// Create Pool.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/control/pools (the `CreatePool` operationId).
-func (c *ClientWithResponses) CreatePoolWithBodyWithResponse(ctx context.Context, params *CreatePoolParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreatePoolResponse, error) {
-	rsp, err := c.CreatePoolWithBody(ctx, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCreatePoolResponse(rsp)
-}
-
-// CreatePoolWithResponse Create Pool
-//
-// Create Pool.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/control/pools (the `CreatePool` operationId).
-func (c *ClientWithResponses) CreatePoolWithResponse(ctx context.Context, params *CreatePoolParams, body CreatePoolJSONRequestBody, reqEditors ...RequestEditorFn) (*CreatePoolResponse, error) {
-	rsp, err := c.CreatePool(ctx, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCreatePoolResponse(rsp)
-}
-
-// DeletePoolWithResponse Delete Pool
-//
-// Delete Pool.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with DELETE /v1/control/pools/{id} (the `DeletePool` operationId).
-func (c *ClientWithResponses) DeletePoolWithResponse(ctx context.Context, id string, params *DeletePoolParams, reqEditors ...RequestEditorFn) (*DeletePoolResponse, error) {
-	rsp, err := c.DeletePool(ctx, id, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseDeletePoolResponse(rsp)
-}
-
-// GetPoolWithResponse Get Pool
-//
-// Get Pool.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/control/pools/{id} (the `GetPool` operationId).
-func (c *ClientWithResponses) GetPoolWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*GetPoolResponse, error) {
-	rsp, err := c.GetPool(ctx, id, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetPoolResponse(rsp)
-}
-
-// PutPoolWithBodyWithResponse Put Pool
-//
-// Put Pool.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /v1/control/pools/{id} (the `PutPool` operationId).
-func (c *ClientWithResponses) PutPoolWithBodyWithResponse(ctx context.Context, id string, params *PutPoolParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutPoolResponse, error) {
-	rsp, err := c.PutPoolWithBody(ctx, id, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParsePutPoolResponse(rsp)
-}
-
-// PutPoolWithResponse Put Pool
-//
-// Put Pool.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /v1/control/pools/{id} (the `PutPool` operationId).
-func (c *ClientWithResponses) PutPoolWithResponse(ctx context.Context, id string, params *PutPoolParams, body PutPoolJSONRequestBody, reqEditors ...RequestEditorFn) (*PutPoolResponse, error) {
-	rsp, err := c.PutPool(ctx, id, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParsePutPoolResponse(rsp)
-}
-
-// SyncPricingWithResponse Sync Pricing
-//
-// Sync Pricing.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/control/pricing/sync (the `SyncPricing` operationId).
-func (c *ClientWithResponses) SyncPricingWithResponse(ctx context.Context, params *SyncPricingParams, reqEditors ...RequestEditorFn) (*SyncPricingResponse, error) {
-	rsp, err := c.SyncPricing(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseSyncPricingResponse(rsp)
-}
-
-// ListExecutionProfileWithResponse List Execution Profile
-//
-// List Execution Profile.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/control/profiles (the `ListExecutionProfile` operationId).
-func (c *ClientWithResponses) ListExecutionProfileWithResponse(ctx context.Context, params *ListExecutionProfileParams, reqEditors ...RequestEditorFn) (*ListExecutionProfileResponse, error) {
-	rsp, err := c.ListExecutionProfile(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseListExecutionProfileResponse(rsp)
-}
-
-// CreateExecutionProfileWithBodyWithResponse Create Execution Profile
-//
-// Create Execution Profile.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/control/profiles (the `CreateExecutionProfile` operationId).
-func (c *ClientWithResponses) CreateExecutionProfileWithBodyWithResponse(ctx context.Context, params *CreateExecutionProfileParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateExecutionProfileResponse, error) {
-	rsp, err := c.CreateExecutionProfileWithBody(ctx, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCreateExecutionProfileResponse(rsp)
-}
-
-// CreateExecutionProfileWithResponse Create Execution Profile
-//
-// Create Execution Profile.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/control/profiles (the `CreateExecutionProfile` operationId).
-func (c *ClientWithResponses) CreateExecutionProfileWithResponse(ctx context.Context, params *CreateExecutionProfileParams, body CreateExecutionProfileJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateExecutionProfileResponse, error) {
-	rsp, err := c.CreateExecutionProfile(ctx, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCreateExecutionProfileResponse(rsp)
-}
-
-// DeleteExecutionProfileWithResponse Delete Execution Profile
-//
-// Delete Execution Profile.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with DELETE /v1/control/profiles/{id} (the `DeleteExecutionProfile` operationId).
-func (c *ClientWithResponses) DeleteExecutionProfileWithResponse(ctx context.Context, id string, params *DeleteExecutionProfileParams, reqEditors ...RequestEditorFn) (*DeleteExecutionProfileResponse, error) {
-	rsp, err := c.DeleteExecutionProfile(ctx, id, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseDeleteExecutionProfileResponse(rsp)
-}
-
-// GetExecutionProfileWithResponse Get Execution Profile
-//
-// Get Execution Profile.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/control/profiles/{id} (the `GetExecutionProfile` operationId).
-func (c *ClientWithResponses) GetExecutionProfileWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*GetExecutionProfileResponse, error) {
-	rsp, err := c.GetExecutionProfile(ctx, id, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetExecutionProfileResponse(rsp)
-}
-
-// PutExecutionProfileWithBodyWithResponse Put Execution Profile
-//
-// Put Execution Profile.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /v1/control/profiles/{id} (the `PutExecutionProfile` operationId).
-func (c *ClientWithResponses) PutExecutionProfileWithBodyWithResponse(ctx context.Context, id string, params *PutExecutionProfileParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutExecutionProfileResponse, error) {
-	rsp, err := c.PutExecutionProfileWithBody(ctx, id, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParsePutExecutionProfileResponse(rsp)
-}
-
-// PutExecutionProfileWithResponse Put Execution Profile
-//
-// Put Execution Profile.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /v1/control/profiles/{id} (the `PutExecutionProfile` operationId).
-func (c *ClientWithResponses) PutExecutionProfileWithResponse(ctx context.Context, id string, params *PutExecutionProfileParams, body PutExecutionProfileJSONRequestBody, reqEditors ...RequestEditorFn) (*PutExecutionProfileResponse, error) {
-	rsp, err := c.PutExecutionProfile(ctx, id, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParsePutExecutionProfileResponse(rsp)
-}
-
-// CancelPullRequestJobsWithBodyWithResponse Cancel Pull Request Jobs
-//
-// Atomically orders one exact pull_request cancellation pass against new admissions. The control plane holds a temporary same-job-slot admission barrier while scanning and cancelling exact active matches; interrupted passes fail closed until the barrier expires. Repeating the operation is safe, while concurrent passes for the same repository and pull number conflict.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/control/pull-request-cancellations (the `CancelPullRequestJobs` operationId).
-func (c *ClientWithResponses) CancelPullRequestJobsWithBodyWithResponse(ctx context.Context, params *CancelPullRequestJobsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CancelPullRequestJobsResponse, error) {
-	rsp, err := c.CancelPullRequestJobsWithBody(ctx, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCancelPullRequestJobsResponse(rsp)
-}
-
-// CancelPullRequestJobsWithResponse Cancel Pull Request Jobs
-//
-// Atomically orders one exact pull_request cancellation pass against new admissions. The control plane holds a temporary same-job-slot admission barrier while scanning and cancelling exact active matches; interrupted passes fail closed until the barrier expires. Repeating the operation is safe, while concurrent passes for the same repository and pull number conflict.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/control/pull-request-cancellations (the `CancelPullRequestJobs` operationId).
-func (c *ClientWithResponses) CancelPullRequestJobsWithResponse(ctx context.Context, params *CancelPullRequestJobsParams, body CancelPullRequestJobsJSONRequestBody, reqEditors ...RequestEditorFn) (*CancelPullRequestJobsResponse, error) {
-	rsp, err := c.CancelPullRequestJobs(ctx, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCancelPullRequestJobsResponse(rsp)
-}
-
-// ListTenantQuotaWithResponse List Tenant Quota
-//
-// List Tenant Quota.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/control/quotas (the `ListTenantQuota` operationId).
-func (c *ClientWithResponses) ListTenantQuotaWithResponse(ctx context.Context, params *ListTenantQuotaParams, reqEditors ...RequestEditorFn) (*ListTenantQuotaResponse, error) {
-	rsp, err := c.ListTenantQuota(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseListTenantQuotaResponse(rsp)
-}
-
-// CreateTenantQuotaWithBodyWithResponse Create Tenant Quota
-//
-// Create Tenant Quota.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/control/quotas (the `CreateTenantQuota` operationId).
-func (c *ClientWithResponses) CreateTenantQuotaWithBodyWithResponse(ctx context.Context, params *CreateTenantQuotaParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateTenantQuotaResponse, error) {
-	rsp, err := c.CreateTenantQuotaWithBody(ctx, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCreateTenantQuotaResponse(rsp)
-}
-
-// CreateTenantQuotaWithResponse Create Tenant Quota
-//
-// Create Tenant Quota.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/control/quotas (the `CreateTenantQuota` operationId).
-func (c *ClientWithResponses) CreateTenantQuotaWithResponse(ctx context.Context, params *CreateTenantQuotaParams, body CreateTenantQuotaJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateTenantQuotaResponse, error) {
-	rsp, err := c.CreateTenantQuota(ctx, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCreateTenantQuotaResponse(rsp)
-}
-
-// DeleteTenantQuotaWithResponse Delete Tenant Quota
-//
-// Delete Tenant Quota.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with DELETE /v1/control/quotas/{id} (the `DeleteTenantQuota` operationId).
-func (c *ClientWithResponses) DeleteTenantQuotaWithResponse(ctx context.Context, id string, params *DeleteTenantQuotaParams, reqEditors ...RequestEditorFn) (*DeleteTenantQuotaResponse, error) {
-	rsp, err := c.DeleteTenantQuota(ctx, id, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseDeleteTenantQuotaResponse(rsp)
-}
-
-// GetTenantQuotaWithResponse Get Tenant Quota
-//
-// Get Tenant Quota.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/control/quotas/{id} (the `GetTenantQuota` operationId).
-func (c *ClientWithResponses) GetTenantQuotaWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*GetTenantQuotaResponse, error) {
-	rsp, err := c.GetTenantQuota(ctx, id, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetTenantQuotaResponse(rsp)
-}
-
-// PutTenantQuotaWithBodyWithResponse Put Tenant Quota
-//
-// Put Tenant Quota.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /v1/control/quotas/{id} (the `PutTenantQuota` operationId).
-func (c *ClientWithResponses) PutTenantQuotaWithBodyWithResponse(ctx context.Context, id string, params *PutTenantQuotaParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutTenantQuotaResponse, error) {
-	rsp, err := c.PutTenantQuotaWithBody(ctx, id, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParsePutTenantQuotaResponse(rsp)
-}
-
-// PutTenantQuotaWithResponse Put Tenant Quota
-//
-// Put Tenant Quota.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /v1/control/quotas/{id} (the `PutTenantQuota` operationId).
-func (c *ClientWithResponses) PutTenantQuotaWithResponse(ctx context.Context, id string, params *PutTenantQuotaParams, body PutTenantQuotaJSONRequestBody, reqEditors ...RequestEditorFn) (*PutTenantQuotaResponse, error) {
-	rsp, err := c.PutTenantQuota(ctx, id, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParsePutTenantQuotaResponse(rsp)
-}
-
-// ListRegistrationsWithResponse List Registrations
-//
-// List node enrollment registrations, optionally filtered by status using the status secondary index.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/control/registrations (the `ListRegistrations` operationId).
-func (c *ClientWithResponses) ListRegistrationsWithResponse(ctx context.Context, params *ListRegistrationsParams, reqEditors ...RequestEditorFn) (*ListRegistrationsResponse, error) {
-	rsp, err := c.ListRegistrations(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseListRegistrationsResponse(rsp)
-}
-
-// GetRegistrationWithResponse Get Registration
-//
-// Get one node enrollment registration with its strong revision ETag.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/control/registrations/{id} (the `GetRegistration` operationId).
-func (c *ClientWithResponses) GetRegistrationWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*GetRegistrationResponse, error) {
-	rsp, err := c.GetRegistration(ctx, id, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetRegistrationResponse(rsp)
-}
-
-// ApproveRegistrationWithBodyWithResponse Approve Registration
-//
-// Approve a pending node Registration and bind it to a pending node-daemon System, bound to the exact reviewed Registration and System revisions.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/control/registrations/{id}/approve (the `ApproveRegistration` operationId).
-func (c *ClientWithResponses) ApproveRegistrationWithBodyWithResponse(ctx context.Context, id string, params *ApproveRegistrationParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ApproveRegistrationResponse, error) {
-	rsp, err := c.ApproveRegistrationWithBody(ctx, id, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseApproveRegistrationResponse(rsp)
-}
-
-// ApproveRegistrationWithResponse Approve Registration
-//
-// Approve a pending node Registration and bind it to a pending node-daemon System, bound to the exact reviewed Registration and System revisions.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/control/registrations/{id}/approve (the `ApproveRegistration` operationId).
-func (c *ClientWithResponses) ApproveRegistrationWithResponse(ctx context.Context, id string, params *ApproveRegistrationParams, body ApproveRegistrationJSONRequestBody, reqEditors ...RequestEditorFn) (*ApproveRegistrationResponse, error) {
-	rsp, err := c.ApproveRegistration(ctx, id, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseApproveRegistrationResponse(rsp)
 }
