@@ -26,6 +26,14 @@ var (
 	auditedJobLevelConcurrencyWorkflows = map[string]string{
 		"error-to-insight.yml": "triage",
 	}
+
+	// Workflows whose push-to-main runs are required release checks and must
+	// scope push concurrency per github.sha so GitHub Actions' 1-pending limit
+	// cannot cancel older pending main runs during rapid merges.
+	pushSHAScopedConcurrencyWorkflows = map[string]bool{
+		"hygiene.yml": true,
+		"codeql.yml":  true,
+	}
 )
 
 func discoverWorkflowFiles(t *testing.T, root string) []string {
@@ -267,6 +275,30 @@ func hasNonEmptyConcurrency(val any) bool {
 	}
 }
 
+func validatePushSHAScopedConcurrency(workflowName string, raw any) error {
+	cMap, ok := raw.(map[string]any)
+	if !ok {
+		return fmt.Errorf("%s concurrency must be a mapping with group and cancel-in-progress", workflowName)
+	}
+	group, ok := cMap["group"].(string)
+	if !ok || strings.TrimSpace(group) == "" {
+		return fmt.Errorf("%s concurrency.group must be a non-empty string", workflowName)
+	}
+	normalizedGroup := strings.Join(strings.Fields(group), " ")
+	if !strings.Contains(normalizedGroup, "github.event_name == 'push' && github.sha") {
+		return fmt.Errorf("%s concurrency.group=%q must scope push events by github.sha to prevent 1-pending cancellation on rapid main merges", workflowName, group)
+	}
+	cancelRaw, exists := cMap["cancel-in-progress"]
+	if !exists {
+		return fmt.Errorf("%s concurrency.cancel-in-progress must be declared", workflowName)
+	}
+	cancelStr, ok := cancelRaw.(string)
+	if !ok || normalizeWorkflowExpr(cancelStr) != "github.event_name == 'pull_request'" {
+		return fmt.Errorf("%s concurrency.cancel-in-progress=%#v must be \"${{ github.event_name == 'pull_request' }}\"", workflowName, cancelRaw)
+	}
+	return nil
+}
+
 func validateWorkflowConcurrency(workflowName string, doc, jobs map[string]any) error {
 	if auditedJob, isAudited := auditedJobLevelConcurrencyWorkflows[workflowName]; isAudited {
 		if _, hasTop := doc["concurrency"]; hasTop {
@@ -280,6 +312,9 @@ func validateWorkflowConcurrency(workflowName string, doc, jobs map[string]any) 
 	}
 	if !hasNonEmptyConcurrency(doc["concurrency"]) {
 		return fmt.Errorf("%s must declare top-level concurrency", workflowName)
+	}
+	if pushSHAScopedConcurrencyWorkflows[workflowName] {
+		return validatePushSHAScopedConcurrency(workflowName, doc["concurrency"])
 	}
 	return nil
 }
@@ -531,6 +566,27 @@ func TestRepoWideWorkflowGuardrailsRejectsMutations(t *testing.T) {
 						step["with"].(map[string]any)["cache"] = "${{ runner.environment != 'self-hosted' || true }}"
 					}
 				}
+			},
+		},
+		{
+			name:         "hygiene branch-wide concurrency cancels pending main pushes",
+			workflowPath: hygienePath,
+			mutate: func(doc map[string]any) {
+				doc["concurrency"].(map[string]any)["group"] = "${{ github.workflow }}-${{ github.ref }}"
+			},
+		},
+		{
+			name:         "codeql branch-wide concurrency cancels pending main pushes",
+			workflowPath: codeqlPath,
+			mutate: func(doc map[string]any) {
+				doc["concurrency"].(map[string]any)["group"] = "${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}"
+			},
+		},
+		{
+			name:         "hygiene unconditional cancel-in-progress true",
+			workflowPath: hygienePath,
+			mutate: func(doc map[string]any) {
+				doc["concurrency"].(map[string]any)["cancel-in-progress"] = true
 			},
 		},
 	}
