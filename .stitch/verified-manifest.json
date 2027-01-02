@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "eedb32a60431adad4ebffb7aa8946e53ed820d1c",
-  "base_tree_sha": "df2e6fe0af7fb8e596bd1ac10e9af9ff48661c70",
-  "diff_digest_sha256": "826d7353bd75c6c2f47e1b6eab9c176659bac65fc0d541ad81ee93f21b6cfc95",
+  "base_sha": "674bcaa3e29aa5ddea52f764c5555d1a609f01ad",
+  "base_tree_sha": "5dc424bad507e07007985f6f09c7601fbd307b42",
+  "diff_digest_sha256": "25b1ef328597f3eb24e03de0d44066da1e1a3a937a5c3789a114ba3f52c67f87",
   "checks": [
     "check-domain-exports",
     "check-file-budgets",
@@ -17,24 +17,31 @@
     "go-fix",
     "go-test-race-cover",
     "go-vet",
+    "gofmt",
     "golangci-lint",
+    "ilb-autoresearch",
     "revive"
   ],
   "changed_files": [
     {
       "path": "internal/ilbopt/config.go",
       "status": "M",
-      "sha256": "554ea2f6032fb9db8ec892754a36352855596bdab175a8b0ab7aec8db20d9af4"
+      "sha256": "3e1050154f2f1ed4086957007cf571c0c6f15138933a590f6249fd7a492b5f14"
     },
     {
       "path": "internal/ilbopt/mutate.go",
       "status": "M",
-      "sha256": "96c38279755cffa05129933e3dd189418c4f0935dee09f018422bfea4c3dab32"
+      "sha256": "9e59bbe02a24ec5c26b5c73e4acd2c65024d3e0141a665acb535d4d3c9e07f6e"
     },
     {
       "path": "internal/ilbopt/optimizer.go",
       "status": "M",
       "sha256": "5e784278f25709ae4c187a4462d61c81d64fb245741c471f522653fc204ba548"
+    },
+    {
+      "path": "internal/ilbopt/optimizer_test.go",
+      "status": "M",
+      "sha256": "efaad39fa5042571a07c53f04d42ff9231761d14e23e8dbad9edb7b353f47159"
     },
     {
       "path": "internal/ilbopt/replay.go",
@@ -44,7 +51,7 @@
     {
       "path": "internal/ilbopt/replay_test.go",
       "status": "M",
-      "sha256": "001eac237485a43cf54d10159597d9204b79b481336dd4608a17a409fda93888"
+      "sha256": "ac3b1dcce2438edddf189a4830477430121a41dfa1382fc7c97811cb67f66b0b"
     },
     {
       "path": "internal/ilbopt/score.go",
@@ -79,12 +86,12 @@
     {
       "path": "internal/ilbreplay/replay.go",
       "status": "A",
-      "sha256": "b5dca7772dd9692e090f608e5a877e40ff2fe689046888596bc2282afa270e4d"
+      "sha256": "6457b258778fdd428b63e6576210f1673f6d0143797245691e2b039c46fe78e5"
     },
     {
       "path": "internal/ilbreplay/replay_test.go",
       "status": "A",
-      "sha256": "058ea0dbd3e9e220544e4ab04971dd85a336a8ac1d0b6cc6140f7d82dd4581eb"
+      "sha256": "1e2732f1a7d801ee86d7f12d07d525021fc256fc7b2cb27168d661a5d1c664ba"
     },
     {
       "path": "internal/ilbreplayopt/config.go",
@@ -94,7 +101,12 @@
     {
       "path": "internal/ilbreplayopt/optimizer.go",
       "status": "M",
-      "sha256": "8461923d4b7d625ceda52ad5066aa36d90d2fb362e4940e1017019f2bfab007c"
+      "sha256": "a2273722c19b5751f6f5db550902d286e1916e8aad9334a696e946a4633ae6a2"
+    },
+    {
+      "path": "internal/ilbreplayopt/optimizer_test.go",
+      "status": "M",
+      "sha256": "ba16f92a5e104a1f7be4639948a21af2bbe4ac76fa10991adf35f1ae970ee0d1"
     },
     {
       "path": "internal/ilbreplayopt/replay.go",
@@ -104,7 +116,12 @@
     {
       "path": "internal/ilbsim/replay.go",
       "status": "M",
-      "sha256": "19267b0932705f7ffa27cfd12b5867e8c7938a95eb35caecb7073f24bf276994"
+      "sha256": "58a398c970c12ef93e6f78b010f3292763cdb8abe7c957c8a79a600a626ae765"
+    },
+    {
+      "path": "internal/ilbsim/replay_test.go",
+      "status": "M",
+      "sha256": "4ab3e8a770d966ffe3bd34fd89745079199aeb1ef0c4bcf41ccbbf3fe1d8c404"
     },
     {
       "path": "internal/ilbsim/telemetry.go",
@@ -115,6 +132,11 @@
       "path": "internal/ilbsim/telemetry_scenarios_test.go",
       "status": "M",
       "sha256": "c1b51d44798aaf12a087b115edce00cb1b697406539576518c5e2ce34cc6dbd2"
+    },
+    {
+      "path": "internal/telemetryapi/replay_export_test.go",
+      "status": "M",
+      "sha256": "1d5ca4568e1bf584f697dc36b69a0fc0d6493bd713a82649a1c1b122cb4e45d1"
     }
   ],
   "proof_artifacts": [
