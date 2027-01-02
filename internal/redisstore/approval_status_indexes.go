@@ -45,13 +45,7 @@ func ApprovalStatusBackfillCompleteKey() string {
 	return "{tenant:ctl-approval}:idx-status-backfill-complete"
 }
 
-func (s *approvalIndexStore) syncDecisionStatusIndex(
-	ctx context.Context,
-	label string,
-	id string,
-	status domain.DecisionStatus,
-	keyFn func(domain.DecisionStatus) (string, error),
-) error {
+func (s *approvalIndexStore) syncDecisionStatusIndex(ctx context.Context, label, id string, status domain.DecisionStatus, keyFn func(domain.DecisionStatus) (string, error)) error {
 	if err := checkID(label, id); err != nil {
 		return fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
@@ -111,13 +105,7 @@ func decisionStatusIndexKeys(keyFn func(domain.DecisionStatus) (string, error)) 
 	return keys, nil
 }
 
-func (s *approvalIndexStore) backfillDecisionStatusIndexBatch(
-	ctx context.Context,
-	kind domain.EntityKind,
-	label string,
-	statusKeys [3]string,
-	ids []string,
-) (int, error) {
+func (s *approvalIndexStore) backfillDecisionStatusIndexBatch(ctx context.Context, kind domain.EntityKind, label string, statusKeys [3]string, ids []string) (int, error) {
 	keys := make([]string, 0, len(statusKeys)+len(ids))
 	keys = append(keys, statusKeys[:]...)
 	args := make([]any, 0, len(ids))
@@ -140,15 +128,7 @@ func (s *approvalIndexStore) backfillDecisionStatusIndexBatch(
 	return int(n), nil
 }
 
-func (s *approvalIndexStore) backfillDecisionStatusIndexes(
-	ctx context.Context,
-	kind domain.EntityKind,
-	label string,
-	completeKey string,
-	markerVersion string,
-	scanLimit int,
-	keyFn func(domain.DecisionStatus) (string, error),
-) (scanned int, indexed int, alreadyCompleted bool, err error) {
+func (s *approvalIndexStore) backfillDecisionStatusIndexes(ctx context.Context, kind domain.EntityKind, label, completeKey, markerVersion string, scanLimit int, keyFn func(domain.DecisionStatus) (string, error)) (scanned int, indexed int, alreadyCompleted bool, err error) {
 	if scanLimit < 1 {
 		return 0, 0, false, ErrBadInput
 	}
@@ -230,6 +210,24 @@ func (s *approvalIndexStore) RemoveApprovalStatusIndex(ctx context.Context, id s
 		return fmt.Errorf("redisstore: remove approval status index %q: %w", id, err)
 	}
 	return nil
+}
+
+// ApprovalStatusIndexCardinality returns the O(1) cardinality (ZCARD) of the
+// same-slot approval status secondary index for status.
+func (s *approvalIndexStore) ApprovalStatusIndexCardinality(ctx context.Context, status domain.ApprovalStatus) (int64, error) {
+	idxKey, err := ApprovalStatusIndexKey(status)
+	if err != nil {
+		return 0, fmt.Errorf("%w: %w", ErrBadInput, err)
+	}
+	c, err := s.store.pin.Cmdable(ctx, idxKey)
+	if err != nil {
+		return 0, err
+	}
+	n, err := c.ZCard(ctx, idxKey).Result()
+	if err != nil {
+		return 0, fmt.Errorf("redisstore: approval status cardinality %q: %w", idxKey, err)
+	}
+	return n, nil
 }
 
 // ListApprovalStatusIDs returns up to limit approval IDs from the same-slot
