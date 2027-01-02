@@ -184,10 +184,10 @@ func TestMobyBuildContainerCreateOptionsIncludesOwnershipLabels(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewMobyRootlessDriver: %v", err)
 	}
-	opts := drv.buildContainerCreateOptions(SandboxRequest{
+	opts := drv.buildPrimaryContainerCreateOptions(SandboxRequest{
 		AttemptID: "att_label_check",
 		Argv:      []string{"true"},
-	}, "ghcr.io/groeponline/runner@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", nil)
+	}, "ghcr.io/groeponline/runner@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", nil, "")
 
 	labels := opts.Config.Labels
 	if labels[mobyLabelAttemptID] != "att_label_check" {

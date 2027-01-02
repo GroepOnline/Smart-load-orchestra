@@ -24,7 +24,7 @@ func (m *memNodeTickets) Issue(ctx context.Context, subject string, ttl time.Dur
 		m.items = map[string]wsticket.Record{}
 	}
 	m.next++
-	rec := wsticket.Record{Token: "node-ticket-" + string(rune('a'+m.next)), Subject: subject, ExpiresAt: time.UnixMilli(1700000000000).Add(ttl)}
+	rec := wsticket.Record{Token: "node-ticket-" + string(rune('a'+m.next)), Subject: subject, ExpiresAt: time.UnixMilli(1700000000000).UTC().Add(ttl)}
 	m.items[rec.Token] = rec
 	return rec, nil
 }

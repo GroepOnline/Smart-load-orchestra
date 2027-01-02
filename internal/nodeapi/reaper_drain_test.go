@@ -25,13 +25,15 @@ func seedDrainingSystemWithJobAndAttempt(t *testing.T, env *nodeTestEnv, poolID,
 	env.fake.Hash(sysKey)["status"] = string(domain.SystemOnline)
 	env.fake.Mu.Unlock()
 
+	now := env.clock.Now().UTC()
+	deadlineUTC := deadline.UTC()
 	jobID := env.id(t, domain.KindJob)
 	job := domain.Job{
 		ID:             jobID,
 		SchemaVersion:  domain.SchemaV1,
 		Revision:       1,
-		CreatedAt:      env.clock.Now(),
-		UpdatedAt:      env.clock.Now(),
+		CreatedAt:      now,
+		UpdatedAt:      now,
 		TenantID:       "tenant-reap",
 		PoolID:         poolID,
 		SourceID:       env.id(t, domain.KindSource),
@@ -69,8 +71,8 @@ func seedDrainingSystemWithJobAndAttempt(t *testing.T, env *nodeTestEnv, poolID,
 		ID:               attemptID,
 		SchemaVersion:    domain.SchemaV1,
 		Revision:         1,
-		CreatedAt:        env.clock.Now(),
-		UpdatedAt:        env.clock.Now(),
+		CreatedAt:        now,
+		UpdatedAt:        now,
 		JobID:            jobID,
 		SystemID:         sysID,
 		FenceToken:       fence,
@@ -100,9 +102,9 @@ func seedDrainingSystemWithJobAndAttempt(t *testing.T, env *nodeTestEnv, poolID,
 		t.Fatalf("unmarshal system: %v", err)
 	}
 	sys.Status = domain.SystemDraining
-	sys.DrainDeadlineAt = &deadline
+	sys.DrainDeadlineAt = &deadlineUTC
 	sys.Revision = rev + 1
-	sys.UpdatedAt = env.clock.Now()
+	sys.UpdatedAt = now
 	updatedRaw, _ := json.Marshal(sys)
 	if _, err := env.entities.Save(ctx, domain.KindSystem, updatedRaw, rev); err != nil {
 		t.Fatalf("Save system: %v", err)
@@ -251,7 +253,7 @@ func TestCompleteAttemptEvictedRequiresDrainingSystem(t *testing.T) {
 	}
 	sys.Status = domain.SystemDraining
 	sys.Revision = rev + 1
-	sys.UpdatedAt = env.clock.Now()
+	sys.UpdatedAt = env.clock.Now().UTC()
 	updatedRaw, _ := json.Marshal(sys)
 	if _, err := env.entities.Save(ctx, domain.KindSystem, updatedRaw, rev); err != nil {
 		t.Fatalf("Save system: %v", err)
@@ -263,5 +265,79 @@ func TestCompleteAttemptEvictedRequiresDrainingSystem(t *testing.T) {
 	}
 	if status != 200 || att.OutcomeClass == nil || *att.OutcomeClass != domain.OutcomeClassEvicted {
 		t.Fatalf("status=%d outcome_class=%v; want 200/evicted", status, att.OutcomeClass)
+	}
+}
+
+type fixedZoneClock struct {
+	base *testClock
+	loc  *time.Location
+}
+
+func (c fixedZoneClock) Now() time.Time {
+	return c.base.Now().In(c.loc)
+}
+
+func TestReapExpiredLeasesNormalizesNonUTCClock(t *testing.T) {
+	cet := time.FixedZone("CET", 3600)
+
+	// Verify testClock always normalizes to UTC even when initialized with a non-UTC location.
+	nonUTCClock := &testClock{now: time.UnixMilli(1_700_000_000_000).In(cet)}
+	if got := nonUTCClock.Now(); got.Location() != time.UTC {
+		t.Fatalf("testClock.Now() location = %v; want UTC", got.Location())
+	}
+	nonUTCClock.Advance(time.Minute)
+	if got := nonUTCClock.Now(); got.Location() != time.UTC {
+		t.Fatalf("testClock.Now() after Advance location = %v; want UTC", got.Location())
+	}
+
+	env := newNodeTestEnv(t)
+	if got := env.clock.Now(); got.Location() != time.UTC {
+		t.Fatalf("newNodeTestEnv clock.Now() location = %v; want UTC", got.Location())
+	}
+	// Inject a non-UTC CET clock into the production service to verify ReapExpiredLeases
+	// and canonical lifecycle reconciliation normalize timestamps to UTC.
+	env.svc.deps.Clock = fixedZoneClock{base: env.clock, loc: cet}
+
+	ctx := t.Context()
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+	pastDeadline := env.clock.Now().In(cet).Add(-time.Second)
+	jobID, attID, _ := seedDrainingSystemWithJobAndAttempt(t, env, poolID, sysID, "", pastDeadline, domain.JobRunning, false)
+
+	total, err := env.svc.ReapExpiredLeases(ctx)
+	if err != nil {
+		t.Fatalf("ReapExpiredLeases with non-UTC clock: %v", err)
+	}
+	if total != 1 {
+		t.Fatalf("ReapExpiredLeases total=%d; want 1", total)
+	}
+
+	rawAtt, _, err := env.entities.Load(ctx, domain.KindAttempt, attID)
+	if err != nil {
+		t.Fatalf("Load attempt: %v", err)
+	}
+	var canonAtt domain.Attempt
+	if err := json.Unmarshal(rawAtt, &canonAtt); err != nil {
+		t.Fatalf("unmarshal attempt: %v", err)
+	}
+	if err := canonAtt.Validate(); err != nil {
+		t.Fatalf("reconciled canonical attempt invalid: %v", err)
+	}
+	if canonAtt.CreatedAt.Location() != time.UTC || canonAtt.UpdatedAt.Location() != time.UTC {
+		t.Fatalf("canonical attempt timestamps not UTC: created=%v updated=%v", canonAtt.CreatedAt, canonAtt.UpdatedAt)
+	}
+
+	rawJob, _, err := env.entities.Load(ctx, domain.KindJob, jobID)
+	if err != nil {
+		t.Fatalf("Load job: %v", err)
+	}
+	var canonJob domain.Job
+	if err := json.Unmarshal(rawJob, &canonJob); err != nil {
+		t.Fatalf("unmarshal job: %v", err)
+	}
+	if err := canonJob.Validate(); err != nil {
+		t.Fatalf("reconciled canonical job invalid: %v", err)
+	}
+	if canonJob.UpdatedAt.Location() != time.UTC {
+		t.Fatalf("canonical job updated_at not UTC: %v", canonJob.UpdatedAt)
 	}
 }

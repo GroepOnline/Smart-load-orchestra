@@ -7,9 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"slices"
-	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -52,6 +51,7 @@ const (
 	RolePrimary      = "primary"
 	RoleSidecar      = "sidecar"
 	RolePause        = "pause"
+	RoleProbe        = "probe"
 )
 
 // API is the minimal Moby client surface required to manage a pod's containers.
@@ -76,6 +76,7 @@ type Service struct {
 type PrepareConfig struct {
 	API                API
 	PauseImageRaw      string
+	ProbeImageRaw      string
 	VerifyImage        func(ctx context.Context, imageRaw string) (string, error)
 	NetworkIsolated    bool
 	PidsMax            int64
@@ -87,7 +88,7 @@ type PrepareConfig struct {
 	BaseLabels         func() map[string]string
 	PrimaryOptions     func(pauseID string) client.ContainerCreateOptions
 	Services           []Service
-	ReadinessProbe     func(ctx context.Context, containerID string, port int) error
+	ReadinessProbe     func(ctx context.Context, req ReadinessProbeRequest) error
 }
 
 // PreparedSidecar records a created sidecar container and its template.
@@ -99,15 +100,19 @@ type PreparedSidecar struct {
 
 // Pod represents a prepared rootless pause + sidecars + primary container group.
 type Pod struct {
-	api            API
-	cleanupTimeout time.Duration
-	killTimeout    time.Duration
-	readinessProbe func(ctx context.Context, containerID string, port int) error
-	PauseID        string
-	Sidecars       []PreparedSidecar
-	PrimaryID      string
-	cleanupOnce    sync.Once
-	cleanupErr     error
+	api                API
+	cleanupTimeout     time.Duration
+	killTimeout        time.Duration
+	probeImageRef      string
+	pidsMax            int64
+	seccompProfileJSON string
+	baseLabels         func() map[string]string
+	readinessProbe     func(ctx context.Context, req ReadinessProbeRequest) error
+	PauseID            string
+	Sidecars           []PreparedSidecar
+	PrimaryID          string
+	cleanupOnce        sync.Once
+	cleanupErr         error
 }
 
 // RoleRemovalRank orders orphan container removal so primary containers are
@@ -148,6 +153,13 @@ func Prepare(ctx context.Context, cfg PrepareConfig) (*Pod, error) {
 	pauseRef, err := cfg.VerifyImage(ctx, cfg.PauseImageRaw)
 	if err != nil {
 		return nil, fmt.Errorf("runtime: verify pause image: %w", err)
+	}
+	probeRef := pauseRef
+	if rawProbe := strings.TrimSpace(cfg.ProbeImageRaw); rawProbe != "" && rawProbe != strings.TrimSpace(cfg.PauseImageRaw) {
+		probeRef, err = cfg.VerifyImage(ctx, rawProbe)
+		if err != nil {
+			return nil, fmt.Errorf("runtime: verify probe image: %w", err)
+		}
 	}
 	verified := make([]Service, len(cfg.Services))
 	for i, svc := range cfg.Services {
@@ -190,13 +202,17 @@ func Prepare(ctx context.Context, cfg PrepareConfig) (*Pod, error) {
 	}
 
 	return &Pod{
-		api:            cfg.API,
-		cleanupTimeout: cfg.CleanupTimeout,
-		killTimeout:    cfg.KillTimeout,
-		readinessProbe: cfg.ReadinessProbe,
-		PauseID:        pauseCreated.ID,
-		Sidecars:       sidecars,
-		PrimaryID:      primaryCreated.ID,
+		api:                cfg.API,
+		cleanupTimeout:     cfg.CleanupTimeout,
+		killTimeout:        cfg.KillTimeout,
+		probeImageRef:      probeRef,
+		pidsMax:            cfg.PidsMax,
+		seccompProfileJSON: cfg.SeccompProfileJSON,
+		baseLabels:         cfg.BaseLabels,
+		readinessProbe:     cfg.ReadinessProbe,
+		PauseID:            pauseCreated.ID,
+		Sidecars:           sidecars,
+		PrimaryID:          primaryCreated.ID,
 	}, nil
 }
 
@@ -247,44 +263,35 @@ func (p *Pod) Cleanup() error {
 	return p.cleanupErr
 }
 
-// ProbeLoopbackPort attempts a bounded TCP dial to 127.0.0.1:<port>.
-func ProbeLoopbackPort(ctx context.Context, port int) error {
-	dialCtx, cancel := context.WithTimeout(ctx, DefaultReadinessDialTimeout)
-	defer cancel()
-	var dialer net.Dialer
-	conn, err := dialer.DialContext(dialCtx, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
-	if err != nil {
-		return err
-	}
-	_ = conn.Close()
-	return nil
-}
-
 func (p *Pod) waitForSidecarReady(ctx context.Context, sc PreparedSidecar) error {
 	port, initialDelay, interval, timeout := resolveReadinessTiming(sc.Template)
 	if port <= 0 {
 		return nil
 	}
-	probeCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
-	if initialDelay > 0 {
-		if err := sleepContext(probeCtx, initialDelay); err != nil {
-			return err
-		}
+	if p.readinessProbe == nil {
+		return errors.New("runtime: moby pod readiness prober is not configured")
 	}
-
-	for {
-		if err := p.checkSidecarRunning(probeCtx, sc.ID); err != nil {
-			return err
-		}
-		if err := p.probeSidecarPort(probeCtx, sc.ID, port); err == nil {
-			return nil
-		}
-		if err := sleepContext(probeCtx, interval); err != nil {
-			return fmt.Errorf("port %d not ready before timeout: %w", port, err)
-		}
+	if err := checkContainerRunning(ctx, p.api, sc.ID); err != nil {
+		return err
 	}
+	var labels map[string]string
+	if p.baseLabels != nil {
+		labels = p.baseLabels()
+	}
+	return p.readinessProbe(ctx, ReadinessProbeRequest{
+		PauseID:            p.PauseID,
+		SidecarID:          sc.ID,
+		ServiceName:        sc.Name,
+		Port:               port,
+		InitialDelay:       initialDelay,
+		Interval:           interval,
+		DialTimeout:        DefaultReadinessDialTimeout,
+		Timeout:            timeout,
+		ProbeImageRef:      p.probeImageRef,
+		PidsMax:            p.pidsMax,
+		SeccompProfileJSON: p.seccompProfileJSON,
+		Labels:             labels,
+	})
 }
 
 func resolveReadinessTiming(tpl domain.ServiceTemplate) (port int, initialDelay, interval, timeout time.Duration) {
@@ -307,35 +314,6 @@ func resolveReadinessTiming(tpl domain.ServiceTemplate) (port int, initialDelay,
 		port = tpl.Ports[0]
 	}
 	return port, initialDelay, interval, timeout
-}
-
-func (p *Pod) checkSidecarRunning(ctx context.Context, containerID string) error {
-	res, err := p.api.ContainerInspect(ctx, containerID, client.ContainerInspectOptions{})
-	if err != nil {
-		return fmt.Errorf("inspect sidecar %q: %w", containerID, err)
-	}
-	if res.Container.State != nil && !res.Container.State.Running {
-		return fmt.Errorf("sidecar %q exited before becoming ready (status=%q exit_code=%d)", containerID, res.Container.State.Status, res.Container.State.ExitCode)
-	}
-	return nil
-}
-
-func (p *Pod) probeSidecarPort(ctx context.Context, containerID string, port int) error {
-	if p.readinessProbe != nil {
-		return p.readinessProbe(ctx, containerID, port)
-	}
-	return ProbeLoopbackPort(ctx, port)
-}
-
-func sleepContext(ctx context.Context, d time.Duration) error {
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-timer.C:
-		return nil
-	}
 }
 
 // ExecuteContainer starts containerID, streams stdout/stderr, and waits for
