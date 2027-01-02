@@ -137,6 +137,47 @@ func ScanAll[T any](ctx context.Context, scanner EntityScanner, kind domain.Enti
 	return out, nil
 }
 
+// IfNoneMatchMatches reports whether a client If-None-Match header matches currentETag.
+func IfNoneMatchMatches(header, currentETag string) bool {
+	if currentETag == "" {
+		return false
+	}
+	trimmed := strings.TrimSpace(header)
+	if trimmed == "" {
+		return false
+	}
+	for part := range strings.SplitSeq(trimmed, ",") {
+		tag := strings.TrimPrefix(strings.TrimSpace(part), "W/")
+		if tag == currentETag {
+			return true
+		}
+	}
+	return false
+}
+
+// LoadConditionalStatus checks ifNoneMatch against the active ConfigRevision ETag before loading policy and scanning entities.
+func LoadConditionalStatus(
+	ctx context.Context,
+	rev int64,
+	ifNoneMatch string,
+	loadPolicy func(context.Context) (*domain.PlatformPolicy, error),
+	scanner EntityScanner,
+	pageLimit int,
+) (Status, bool, error) {
+	if rev >= 1 && IfNoneMatchMatches(ifNoneMatch, domain.ETag(rev)) {
+		return Status{}, true, nil
+	}
+	pol, err := loadPolicy(ctx)
+	if err != nil {
+		return Status{}, false, err
+	}
+	snap, err := LoadSnapshot(ctx, scanner, pageLimit)
+	if err != nil {
+		return Status{}, false, err
+	}
+	return BuildStatus(rev, pol, snap), false, nil
+}
+
 // LoadSnapshot scans pools, profiles, sources, systems, and rules deterministically.
 func LoadSnapshot(ctx context.Context, scanner EntityScanner, pageLimit int) (Snapshot, error) {
 	pools, err := ScanAll(ctx, scanner, domain.KindPool, pageLimit, func(v domain.Pool) string { return v.ID })

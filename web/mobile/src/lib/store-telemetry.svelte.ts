@@ -1,5 +1,5 @@
 import { describeApiError, isAuthError, type MobileApiClient } from "./api";
-import type { AttemptRecord, LogRecordItem } from "./types";
+import type { AttemptRecord, JobDiagnostics, LogRecordItem } from "./types";
 
 export function createAttemptTelemetryStore(api: MobileApiClient, onAuthError: () => void) {
   let attemptsByJob = $state<Record<string, AttemptRecord[]>>({});
@@ -36,6 +36,17 @@ export function createAttemptTelemetryStore(api: MobileApiClient, onAuthError: (
       logsByAttempt = {};
       logsLoading = {};
       logsError = {};
+    },
+
+    async getJobDiagnostics(id: string, logTailLines = 100): Promise<JobDiagnostics> {
+      try {
+        return await api.getJobDiagnostics(id, logTailLines);
+      } catch (err) {
+        if (isAuthError(err)) {
+          onAuthError();
+        }
+        throw err;
+      }
     },
 
     async loadJobAttempts(jobId: string, force = false): Promise<AttemptRecord[]> {

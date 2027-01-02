@@ -39,22 +39,22 @@ func TestOnboardingStatusBeforeAndAfterBootstrap(t *testing.T) {
 	ctx := context.Background()
 
 	// Before bootstrap: returns bootstrapped=false with readiness hints.
-	emptyStatus, rev0, err := h.svc.GetOnboardingStatus(ctx)
+	emptyStatus, rev0, notMod0, err := h.svc.GetOnboardingStatus(ctx, "")
 	if err != nil {
 		t.Fatalf("GetOnboardingStatus before bootstrap: %v", err)
 	}
-	if emptyStatus.Bootstrapped || rev0 != 0 || emptyStatus.ETag != `"rev-0"` || len(emptyStatus.ReadinessHints) == 0 {
-		t.Fatalf("unexpected pre-bootstrap status: %+v rev=%d", emptyStatus, rev0)
+	if notMod0 || emptyStatus.Bootstrapped || rev0 != 0 || emptyStatus.ETag != `"rev-0"` || len(emptyStatus.ReadinessHints) == 0 {
+		t.Fatalf("unexpected pre-bootstrap status: %+v rev=%d notMod=%v", emptyStatus, rev0, notMod0)
 	}
 
 	seedBootstrapEntities(t, h)
 
-	status, rev1, err := h.svc.GetOnboardingStatus(ctx)
+	status, rev1, notMod1, err := h.svc.GetOnboardingStatus(ctx, "")
 	if err != nil {
 		t.Fatalf("GetOnboardingStatus after bootstrap: %v", err)
 	}
-	if !status.Bootstrapped || rev1 != 1 || status.ETag != `"rev-1"` {
-		t.Fatalf("unexpected bootstrapped status: %+v rev=%d", status, rev1)
+	if notMod1 || !status.Bootstrapped || rev1 != 1 || status.ETag != `"rev-1"` {
+		t.Fatalf("unexpected bootstrapped status: %+v rev=%d notMod=%v", status, rev1, notMod1)
 	}
 	if status.DefaultPoolID != "polp_01KE5Q86002G7PT7N53C4F5A0S" || status.DefaultProfileID != "prf_01KE5Q8600YP1F1M7WM20HANKA" {
 		t.Fatalf("unexpected defaults: %+v", status)
@@ -174,11 +174,113 @@ func TestOnboardCIRepositoryDryRunLiveAndReplay(t *testing.T) {
 	}
 
 	// Status now reflects source_count=1, rule_count=2, config_revision=2.
-	after, revAfter, err := h.svc.GetOnboardingStatus(ctx)
+	after, revAfter, notModAfter, err := h.svc.GetOnboardingStatus(ctx, "")
 	if err != nil {
 		t.Fatalf("GetOnboardingStatus after onboard: %v", err)
 	}
-	if revAfter != 2 || after.SourceCount != 1 || after.RuleCount != 2 || after.DefaultSourceID != live.SourceID {
-		t.Fatalf("unexpected post-onboard status: %+v rev=%d", after, revAfter)
+	if notModAfter || revAfter != 2 || after.SourceCount != 1 || after.RuleCount != 2 || after.DefaultSourceID != live.SourceID {
+		t.Fatalf("unexpected post-onboard status: %+v rev=%d notMod=%v", after, revAfter, notModAfter)
+	}
+}
+
+type scanCountingEntityStore struct {
+	domain.EntityStore
+	scans       int
+	scansByKind map[domain.EntityKind]int
+}
+
+func (s *scanCountingEntityStore) Scan(ctx context.Context, kind domain.EntityKind, cursor string, limit int) ([]json.RawMessage, string, error) {
+	s.scans++
+	if s.scansByKind == nil {
+		s.scansByKind = make(map[domain.EntityKind]int)
+	}
+	s.scansByKind[kind]++
+	return s.EntityStore.Scan(ctx, kind, cursor, limit)
+}
+
+func (s *scanCountingEntityStore) reset() {
+	s.scans = 0
+	s.scansByKind = nil
+}
+
+func TestOnboardingStatusConditionalCachingSkipsEntityScans(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	seedBootstrapEntities(t, h)
+	if err := h.store.InitConfigRevision(ctx); err != nil {
+		t.Fatalf("InitConfigRevision: %v", err)
+	}
+
+	counter := &scanCountingEntityStore{EntityStore: h.svc.deps.Entities}
+	h.svc.deps.Entities = counter
+
+	onboardingKinds := []domain.EntityKind{
+		domain.KindPool,
+		domain.KindExecutionProfile,
+		domain.KindSource,
+		domain.KindSystem,
+		domain.KindRule,
+	}
+
+	// Unconditional read scans all 5 onboarding entity collections and returns rev 1.
+	status, rev, notMod, err := h.svc.GetOnboardingStatus(ctx, "")
+	if err != nil {
+		t.Fatalf("unconditional GetOnboardingStatus: %v", err)
+	}
+	if notMod || rev != 1 || status.ETag != `"rev-1"` {
+		t.Fatalf("unexpected unconditional result: status=%+v rev=%d notMod=%v", status, rev, notMod)
+	}
+	for _, kind := range onboardingKinds {
+		if counter.scansByKind[kind] == 0 {
+			t.Fatalf("unconditional GetOnboardingStatus did not scan %s (scans=%d)", kind, counter.scans)
+		}
+	}
+
+	// Matching If-None-Match returns notModified=true with 0 entity scans.
+	counter.reset()
+	_, rev304, notMod304, err := h.svc.GetOnboardingStatus(ctx, `"rev-1"`)
+	if err != nil {
+		t.Fatalf("conditional GetOnboardingStatus: %v", err)
+	}
+	if !notMod304 || rev304 != 1 {
+		t.Fatalf("got notMod=%v rev=%d, want true and rev=1", notMod304, rev304)
+	}
+	if counter.scans != 0 {
+		t.Fatalf("conditional 304 GetOnboardingStatus performed %d scans, want 0", counter.scans)
+	}
+
+	// Weak/multi-value If-None-Match also short-circuits with 0 scans.
+	_, revWeak, notModWeak, err := h.svc.GetOnboardingStatus(ctx, `"rev-0", W/"rev-1"`)
+	if err != nil {
+		t.Fatalf("weak conditional GetOnboardingStatus: %v", err)
+	}
+	if !notModWeak || revWeak != 1 || counter.scans != 0 {
+		t.Fatalf("got notMod=%v rev=%d scans=%d, want true/1/0", notModWeak, revWeak, counter.scans)
+	}
+
+	// After ConfigRevision advances, stale If-None-Match returns full 200 payload with new rev.
+	req := onboarding.CIRepositoryRequest{
+		Repository: "GroepOnline/cache-demo",
+		Labels:     []string{"self-hosted", "linux"},
+		Pool:       "oci_arc_generic",
+	}
+	if _, _, err := h.svc.OnboardCIRepository(ctx, MutateOptions{
+		Precondition:   Precondition{IfMatch: new(`"rev-1"`)},
+		IdempotencyKey: "k-cache-bump",
+	}, req); err != nil {
+		t.Fatalf("OnboardCIRepository: %v", err)
+	}
+	counter.reset()
+	fresh, rev2, notMod2, err := h.svc.GetOnboardingStatus(ctx, `"rev-1"`)
+	if err != nil {
+		t.Fatalf("stale If-None-Match GetOnboardingStatus: %v", err)
+	}
+	if notMod2 || rev2 != 2 || fresh.ETag != `"rev-2"` || fresh.SourceCount != 1 {
+		t.Fatalf("unexpected refreshed status: status=%+v rev=%d notMod=%v", fresh, rev2, notMod2)
+	}
+	for _, kind := range onboardingKinds {
+		if counter.scansByKind[kind] == 0 {
+			t.Fatalf("stale If-None-Match did not scan %s (scans=%d)", kind, counter.scans)
+		}
 	}
 }

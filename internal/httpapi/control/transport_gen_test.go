@@ -2374,6 +2374,11 @@ func TestStrictTransportResponses(t *testing.T) {
 				return GetOnboardingStatus200JSONResponse{}, nil
 			}
 		}},
+		{"GET", "/v1/control/onboarding/status", "GetOnboardingStatus", 304, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetOnboardingStatus304Response{}, nil
+			}
+		}},
 		{"GET", "/v1/control/onboarding/status", "GetOnboardingStatus", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return GetOnboardingStatus400ApplicationProblemPlusJSONResponse{}, nil
@@ -6251,6 +6256,7 @@ func TestStrictTransportRejectsInvalidRequests(t *testing.T) {
 		{"ImportConfig/malformed_json", "PUT", "/v1/control/config/import", "{", "", ""},
 		{"ImportConfig/duplicate_If-Match", "PUT", "/v1/control/config/import", "{}", "If-Match", ""},
 		{"ImportConfig/missing_If-Match", "PUT", "/v1/control/config/import", "{}", "", "If-Match"},
+		{"GetOnboardingStatus/duplicate_If-None-Match", "GET", "/v1/control/onboarding/status", "{}", "If-None-Match", ""},
 		{"OnboardCIRepository/malformed_json", "POST", "/v1/control/onboarding/ci-repository", "{", "", ""},
 		{"OnboardCIRepository/duplicate_If-Match", "POST", "/v1/control/onboarding/ci-repository", "{}", "If-Match", ""},
 		{"OnboardCIRepository/missing_If-Match", "POST", "/v1/control/onboarding/ci-repository", "{}", "", "If-Match"},

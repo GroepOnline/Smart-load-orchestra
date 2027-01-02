@@ -32,7 +32,10 @@ func (s *customStubService) ImportConfig(_ context.Context, opts controlsvc.Muta
 	s.lastOpts = opts
 	return controlsvc.AcceptedResult{ID: "config-import", State: "accepted"}, 2, nil
 }
-func (s *customStubService) GetOnboardingStatus(context.Context) (onboarding.Status, int64, error) {
+func (s *customStubService) GetOnboardingStatus(_ context.Context, ifNoneMatch string) (onboarding.Status, int64, bool, error) {
+	if ifNoneMatch == `"rev-1"` {
+		return onboarding.Status{}, 1, true, nil
+	}
 	return onboarding.Status{
 		Bootstrapped:     true,
 		ConfigRevision:   1,
@@ -43,7 +46,7 @@ func (s *customStubService) GetOnboardingStatus(context.Context) (onboarding.Sta
 		Pools:            []onboarding.PoolSummary{{ID: "polp_01KE5Q86002G7PT7N53C4F5A0S", Name: "oci_arc_generic"}},
 		Profiles:         []onboarding.ProfileSummary{{ID: "prf_01KE5Q8600YP1F1M7WM20HANKA", TimeoutSec: 3600, CachePolicy: "none"}},
 		ReadinessHints:   []string{"ready"},
-	}, 1, nil
+	}, 1, false, nil
 }
 func (s *customStubService) OnboardCIRepository(_ context.Context, opts controlsvc.MutateOptions, req onboarding.CIRepositoryRequest) (onboarding.CIRepositoryResult, int64, error) {
 	s.lastOpts = opts
