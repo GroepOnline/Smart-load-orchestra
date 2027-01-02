@@ -34,6 +34,8 @@ type attemptWaitResult struct {
 	cacheTelemetry    *domain.AttemptCacheTelemetry
 	outputFailed      bool
 	outputs           map[string]string
+	summary           string
+	annotations       []domain.AttemptAnnotation
 }
 
 type commandOutputPipes struct {

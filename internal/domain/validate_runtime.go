@@ -3,7 +3,83 @@ package domain
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 )
+
+type AnnotationLevel string
+
+const (
+	MaxAttemptSummaryBytes, MaxAttemptAnnotations                              = 1024 * 1024, 50
+	MaxAnnotationPathBytes, MaxAnnotationTitleBytes, MaxAnnotationMessageBytes = 512, 256, 4096
+	AnnotationLevelNotice, AnnotationLevelWarning, AnnotationLevelError        = AnnotationLevel("notice"), AnnotationLevel("warning"), AnnotationLevel("error")
+)
+
+type AttemptAnnotation struct {
+	Level     AnnotationLevel `json:"level"`
+	Message   string          `json:"message"`
+	File      string          `json:"file,omitempty"`
+	Line      *int            `json:"line,omitempty"`
+	EndLine   *int            `json:"end_line,omitempty"`
+	Col       *int            `json:"col,omitempty"`
+	EndColumn *int            `json:"end_column,omitempty"`
+	Title     string          `json:"title,omitempty"`
+}
+
+func (l AnnotationLevel) Valid() bool {
+	return l == AnnotationLevelNotice || l == AnnotationLevelWarning || l == AnnotationLevelError
+}
+
+func ValidateAttemptSummary(summary string) error {
+	return validateAnnText("summary", summary, MaxAttemptSummaryBytes, false)
+}
+
+func ValidateAttemptAnnotations(items []AttemptAnnotation) error {
+	if len(items) > MaxAttemptAnnotations {
+		return fmt.Errorf("must contain at most %d annotations", MaxAttemptAnnotations)
+	}
+	for i, a := range items {
+		if !a.Level.Valid() {
+			return fmt.Errorf("annotations[%d].level: invalid value %q", i, a.Level)
+		}
+		if err := firstErr(
+			validateAnnText(fmt.Sprintf("annotations[%d].message", i), a.Message, MaxAnnotationMessageBytes, true),
+			validateAnnText(fmt.Sprintf("annotations[%d].file", i), a.File, MaxAnnotationPathBytes, false),
+			validateAnnText(fmt.Sprintf("annotations[%d].title", i), a.Title, MaxAnnotationTitleBytes, false),
+			validateAnnPos(i, a),
+		); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateAnnText(field, v string, maxBytes int, required bool) error {
+	if required && strings.TrimSpace(v) == "" {
+		return fmt.Errorf("%s: must be non-empty", field)
+	}
+	if len(v) > maxBytes {
+		return fmt.Errorf("%s: exceeds %d bytes", field, maxBytes)
+	}
+	if !utf8.ValidString(v) || strings.ContainsRune(v, 0) {
+		return fmt.Errorf("%s: must be valid UTF-8 without NUL bytes", field)
+	}
+	return nil
+}
+
+func validateAnnPos(i int, a AttemptAnnotation) error {
+	for idx, v := range []*int{a.Line, a.EndLine, a.Col, a.EndColumn} {
+		if v != nil && *v < 1 {
+			return fmt.Errorf("annotations[%d].%s: must be >= 1", i, [4]string{"line", "end_line", "col", "end_column"}[idx])
+		}
+	}
+	if a.EndLine != nil && a.Line != nil && *a.EndLine < *a.Line {
+		return fmt.Errorf("annotations[%d].end_line: must be >= line", i)
+	}
+	if a.EndColumn != nil && a.Col != nil && (a.EndLine == nil || a.Line == nil || *a.EndLine == *a.Line) && *a.EndColumn < *a.Col {
+		return fmt.Errorf("annotations[%d].end_column: must be >= col", i)
+	}
+	return nil
+}
 
 // ValidateJobServiceRefs cross-validates service_refs against profile templates.
 func ValidateJobServiceRefs(serviceRefs []string, templates map[string]ServiceTemplate) error {
@@ -135,7 +211,11 @@ func (j *Job) validateDependsOn() error {
 	seen := make(map[string]struct{}, len(j.DependsOn))
 	for i, dep := range j.DependsOn {
 		field := fmt.Sprintf("depends_on[%d].job_id", i)
-		if err := checkRef(kind, field, dep.JobID, KindJob); err != nil {
+		if err := firstErr(
+			checkRef(kind, field, dep.JobID, KindJob),
+			validateJobDependencyArtifactInputs(kind, fmt.Sprintf("depends_on[%d].artifact_inputs", i), dep.ArtifactInputs),
+			validateOutputInputs(kind, fmt.Sprintf("depends_on[%d].output_inputs", i), dep.OutputInputs),
+		); err != nil {
 			return err
 		}
 		if dep.JobID == j.ID {
@@ -145,12 +225,6 @@ func (j *Job) validateDependsOn() error {
 			return invalid(kind, field, fmt.Sprintf("duplicate dependency %q", dep.JobID))
 		}
 		seen[dep.JobID] = struct{}{}
-		if err := validateJobDependencyArtifactInputs(kind, fmt.Sprintf("depends_on[%d].artifact_inputs", i), dep.ArtifactInputs); err != nil {
-			return err
-		}
-		if err := validateOutputInputs(kind, fmt.Sprintf("depends_on[%d].output_inputs", i), dep.OutputInputs); err != nil {
-			return err
-		}
 	}
 	return nil
 }
@@ -182,9 +256,34 @@ func validateOptionalMeasuredEvidence(kind EntityKind, field string, value *int6
 	return nil
 }
 
+func validateAttemptSummaryAndAnnotations(kind EntityKind, a *Attempt, terminal bool) error {
+	if a.Summary != "" {
+		if !terminal {
+			return invalid(kind, "summary", "must be absent before a terminal outcome")
+		}
+		if err := ValidateAttemptSummary(a.Summary); err != nil {
+			return invalid(kind, "summary", err.Error())
+		}
+	}
+	if len(a.Annotations) > 0 {
+		if !terminal {
+			return invalid(kind, "annotations", "must be absent before a terminal outcome")
+		}
+		if err := ValidateAttemptAnnotations(a.Annotations); err != nil {
+			return invalid(kind, "annotations", err.Error())
+		}
+	}
+	return nil
+}
+
 func validateAttemptTerminalEvidence(kind EntityKind, a *Attempt) error {
 	terminal := terminalAttemptState(a.State)
-	if err := firstErr(validateOptionalMeasuredEvidence(kind, "measured_usage", a.MeasuredUsage, false, terminal), validateOptionalMeasuredEvidence(kind, "measured_duration_ms", a.MeasuredDurationMS, true, terminal), validateAttemptOutputs(kind, a, terminal)); err != nil {
+	if err := firstErr(
+		validateAttemptSummaryAndAnnotations(kind, a, terminal),
+		validateOptionalMeasuredEvidence(kind, "measured_usage", a.MeasuredUsage, false, terminal),
+		validateOptionalMeasuredEvidence(kind, "measured_duration_ms", a.MeasuredDurationMS, true, terminal),
+		validateAttemptOutputs(kind, a, terminal),
+	); err != nil {
 		return err
 	}
 	if a.LogComplete != nil && !terminal {
@@ -198,14 +297,13 @@ func validateAttemptTerminalEvidence(kind EntityKind, a *Attempt) error {
 			return invalid(kind, "cache_telemetry", "must be absent before a terminal outcome")
 		}
 	}
-	if a.ExecutorDigest == nil {
-		return nil
-	}
-	if !validSHA256Digest(*a.ExecutorDigest) {
-		return invalid(kind, "executor_digest", "must use sha256:<64 lowercase hex>")
-	}
-	if !terminal {
-		return invalid(kind, "executor_digest", "must be absent before a terminal outcome")
+	if a.ExecutorDigest != nil {
+		if !validSHA256Digest(*a.ExecutorDigest) {
+			return invalid(kind, "executor_digest", "must use sha256:<64 lowercase hex>")
+		}
+		if !terminal {
+			return invalid(kind, "executor_digest", "must be absent before a terminal outcome")
+		}
 	}
 	return nil
 }
@@ -214,13 +312,12 @@ func validateAttemptOutcome(kind EntityKind, a *Attempt) error {
 	if a.OutcomeClass == nil {
 		return nil
 	}
-	if !a.OutcomeClass.Valid() {
+	switch {
+	case !a.OutcomeClass.Valid():
 		return invalid(kind, "outcome_class", fmt.Sprintf("invalid value %q", *a.OutcomeClass))
-	}
-	if !terminalAttemptState(a.State) {
+	case !terminalAttemptState(a.State):
 		return invalid(kind, "outcome_class", "must be absent before a terminal outcome")
-	}
-	if a.OutcomeClass.TerminalAttemptState() != a.State {
+	case a.OutcomeClass.TerminalAttemptState() != a.State:
 		return invalid(kind, "outcome_class", "does not match terminal state")
 	}
 	return nil
@@ -262,20 +359,11 @@ func validateTracePolicyMeta(kind EntityKind, role, digest string) error {
 
 func (b *Budget) Validate() error {
 	const kind = KindBudget
-	return firstErr(
-		b.validateKind(kind), checkPos(kind, "limit", b.Limit), checkNonNeg(kind, "reserved", b.Reserved),
-		checkEnum(kind, "unit", b.Unit, b.Unit.Valid()), checkEnum(kind, "window", b.Window, b.Window.Valid()),
-		checkNonNeg(kind, "spent", b.Spent),
-	)
+	return firstErr(b.validateKind(kind), checkPos(kind, "limit", b.Limit), checkNonNeg(kind, "reserved", b.Reserved), checkEnum(kind, "unit", b.Unit, b.Unit.Valid()), checkEnum(kind, "window", b.Window, b.Window.Valid()), checkNonNeg(kind, "spent", b.Spent))
 }
-
 func (r *RateCard) Validate() error {
 	const kind = KindRateCard
-	return firstErr(
-		r.validateKind(kind), checkNonNegFloat(kind, "unit_multiplier", r.UnitMultiplier),
-		checkNonNeg(kind, "free_allowance", r.FreeAllowance), checkEnum(kind, "unit", r.Unit, r.Unit.Valid()),
-		checkEnum(kind, "source", r.Source, r.Source.Valid()), checkUTCField(kind, "effective_at", r.EffectiveAt),
-	)
+	return firstErr(r.validateKind(kind), checkNonNegFloat(kind, "unit_multiplier", r.UnitMultiplier), checkNonNeg(kind, "free_allowance", r.FreeAllowance), checkEnum(kind, "unit", r.Unit, r.Unit.Valid()), checkEnum(kind, "source", r.Source, r.Source.Valid()), checkUTCField(kind, "effective_at", r.EffectiveAt))
 }
 
 func (q *TenantQuota) Validate() error {
@@ -317,33 +405,26 @@ func (a *Approval) Validate() error {
 
 func (l *ExclusiveLease) Validate() error {
 	const kind = KindExclusiveLease
-	if err := firstErr(l.validateKind(kind), checkNonEmpty(kind, "holder_id", l.HolderID), checkPos(kind, "fence_token", l.FenceToken)); err != nil {
+	if err := firstErr(l.validateKind(kind), checkNonEmpty(kind, "holder_id", l.HolderID), checkPos(kind, "fence_token", l.FenceToken), checkUTCField(kind, "expires_at", l.ExpiresAt)); err != nil {
 		return err
 	}
 	if !validExclusiveLeaseKey(l.Key) {
 		return invalid(kind, "key", "must match deploy:<env>:<service> or worker:<component>:<duty>")
 	}
-	return checkUTCField(kind, "expires_at", l.ExpiresAt)
+	return nil
 }
-
 func validExclusiveLeaseKey(key string) bool {
 	prefix, rest, ok := strings.Cut(key, ":")
 	first, second, found := strings.Cut(rest, ":")
 	return ok && (prefix == "deploy" || prefix == "worker") && found && first != "" && second != "" && !strings.Contains(second, ":")
 }
-
 func (w *WebhookDestination) Validate() error {
 	const kind = KindWebhookDestination
-	return firstErr(
-		w.validateKind(kind), checkURI(kind, "endpoint", w.Endpoint),
-		checkIDSlice(kind, "secret_refs", w.SecretRefs, KindSecretRef), checkStrings(kind, "event_types", w.EventTypes),
-		validateWebhookAuth(kind, w.Auth), validateWebhookHeaders(kind, w.Headers, w.SecretHeaders), validateWebhookConnector(kind, w.Connector),
-	)
+	return firstErr(w.validateKind(kind), checkURI(kind, "endpoint", w.Endpoint), checkIDSlice(kind, "secret_refs", w.SecretRefs, KindSecretRef), checkStrings(kind, "event_types", w.EventTypes), validateWebhookAuth(kind, w.Auth), validateWebhookHeaders(kind, w.Headers, w.SecretHeaders), validateWebhookConnector(kind, w.Connector))
 }
-
 func (e *Event) Validate() error {
 	const kind = KindEvent
-	if err := firstErr(e.validateKind(kind), checkNonEmpty(kind, "type", e.Type)); err != nil {
+	if err := firstErr(e.validateKind(kind), checkNonEmpty(kind, "type", e.Type), checkOptRef(kind, "from_system_id", e.FromSystemID, KindSystem), checkOptRef(kind, "to_system_id", e.ToSystemID, KindSystem), checkMap(kind, "data", e.Data)); err != nil {
 		return err
 	}
 	if e.Provenance != "" && !e.Provenance.Valid() {
@@ -352,7 +433,7 @@ func (e *Event) Validate() error {
 	if e.Shard < int64(EventShardMin) || e.Shard > int64(EventShardMax) {
 		return invalid(kind, "shard", fmt.Sprintf("must be in [%d, %d]", EventShardMin, EventShardMax))
 	}
-	return firstErr(checkOptRef(kind, "from_system_id", e.FromSystemID, KindSystem), checkOptRef(kind, "to_system_id", e.ToSystemID, KindSystem), checkMap(kind, "data", e.Data))
+	return nil
 }
 
 // AttemptCacheTelemetry records per-attempt local and remote build cache outcomes.

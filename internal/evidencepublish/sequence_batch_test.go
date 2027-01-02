@@ -130,6 +130,10 @@ func (p perJobControl) GetJob(_ context.Context, jobID string) (domain.Job, erro
 	return job, nil
 }
 
+func (p perJobControl) GetAttempt(_ context.Context, _ string) (domain.Attempt, error) {
+	return domain.Attempt{}, nil
+}
+
 func hashString(s string) uint64 {
 	var h uint64 = 14695981039346656037
 	for i := range len(s) {

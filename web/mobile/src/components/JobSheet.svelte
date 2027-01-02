@@ -1,7 +1,8 @@
 <script lang="ts">
   import { capitalize, formatRelativeTime, statusTone } from "../lib/format";
   import type { OrchestraStore } from "../lib/store.svelte";
-  import type { JobInspectorTab, JobRecord } from "../lib/types";
+  import type { AttemptRecord, JobInspectorTab, JobRecord } from "../lib/types";
+  import AttemptEvidenceCard from "./AttemptEvidenceCard.svelte";
   import BottomSheet from "./BottomSheet.svelte";
   import Icon from "./Icon.svelte";
   import JobAttemptsPanel from "./JobAttemptsPanel.svelte";
@@ -35,6 +36,14 @@
     job.state === "failed" || job.state === "cancelled" || job.state === "succeeded",
   );
   let sidecarCount = $derived((job.service_refs?.length ?? 0) + (job.services?.length ?? 0));
+  let attempts = $derived<AttemptRecord[]>(store.attemptsByJob[job.id] ?? []);
+  let latestAttempt = $derived<AttemptRecord | undefined>(
+    attempts.length > 0 ? attempts[attempts.length - 1] : undefined,
+  );
+
+  $effect(() => {
+    void store.loadJobAttempts(job.id);
+  });
 </script>
 
 <BottomSheet
@@ -63,45 +72,50 @@
   </div>
 
   {#if activeTab === "summary"}
-    <div id="job-panel-summary" role="tabpanel" aria-labelledby="job-tab-summary" class="card detail-grid">
-      <div class="kv">
-        <span class="k">Pool</span>
-        <span class="v mono truncate">{job.pool_id}</span>
-      </div>
-      <div class="kv">
-        <span class="k">Profile</span>
-        <span class="v mono truncate">{job.profile_id}</span>
-      </div>
-      <div class="kv">
-        <span class="k">Priority</span>
-        <span class="v mono tabular-nums">{job.priority}</span>
-      </div>
-      {#if job.system_id}
+    <div id="job-panel-summary" role="tabpanel" aria-labelledby="job-tab-summary" class="summary-stack">
+      <div class="card detail-grid">
         <div class="kv">
-          <span class="k">Runner</span>
-          <span class="v mono truncate">{job.system_id}</span>
+          <span class="k">Pool</span>
+          <span class="v mono truncate">{job.pool_id}</span>
         </div>
-      {/if}
-      {#if job.handoff_mode}
         <div class="kv">
-          <span class="k">Handoff</span>
-          <span class="v mono">{job.handoff_mode}</span>
+          <span class="k">Profile</span>
+          <span class="v mono truncate">{job.profile_id}</span>
         </div>
-      {/if}
-      <div class="kv">
-        <span class="k">Sidecars</span>
-        <span class="v mono tabular-nums">{sidecarCount}</span>
-      </div>
-      {#if job.attempt_count !== undefined}
         <div class="kv">
-          <span class="k">Attempts</span>
-          <span class="v mono tabular-nums">{job.attempt_count}</span>
+          <span class="k">Priority</span>
+          <span class="v mono tabular-nums">{job.priority}</span>
         </div>
-      {/if}
-      <div class="kv">
-        <span class="k">Updated</span>
-        <span class="v mono">{formatRelativeTime(job.updated_at)}</span>
+        {#if job.system_id}
+          <div class="kv">
+            <span class="k">Runner</span>
+            <span class="v mono truncate">{job.system_id}</span>
+          </div>
+        {/if}
+        {#if job.handoff_mode}
+          <div class="kv">
+            <span class="k">Handoff</span>
+            <span class="v mono">{job.handoff_mode}</span>
+          </div>
+        {/if}
+        <div class="kv">
+          <span class="k">Sidecars</span>
+          <span class="v mono tabular-nums">{sidecarCount}</span>
+        </div>
+        {#if job.attempt_count !== undefined}
+          <div class="kv">
+            <span class="k">Attempts</span>
+            <span class="v mono tabular-nums">{job.attempt_count}</span>
+          </div>
+        {/if}
+        <div class="kv">
+          <span class="k">Updated</span>
+          <span class="v mono">{formatRelativeTime(job.updated_at)}</span>
+        </div>
       </div>
+      {#if latestAttempt && (latestAttempt.summary || (latestAttempt.annotations && latestAttempt.annotations.length > 0))}
+        <AttemptEvidenceCard summary={latestAttempt.summary} annotations={latestAttempt.annotations} />
+      {/if}
     </div>
   {:else if activeTab === "attempts"}
     <div id="job-panel-attempts" role="tabpanel" aria-labelledby="job-tab-attempts">
@@ -164,6 +178,11 @@
     background: var(--primary);
     border-color: var(--primary);
     color: var(--on-primary, #ffffff);
+  }
+  .summary-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
   }
   .detail-grid {
     display: flex;

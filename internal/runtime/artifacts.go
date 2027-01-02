@@ -33,22 +33,16 @@ type ArtifactUploader interface {
 // derived jobs can still collect from workspace CHEF_ARTIFACT_DIR and
 // declarative job.artifact_paths.
 type ArtifactConfig struct {
-	Dir            string
-	MaxFiles       int
-	MaxFileBytes   int64
-	MaxBytes       int64
-	MaxWalkEntries int
-	UploadTimeout  time.Duration
+	Dir                      string
+	MaxFiles, MaxWalkEntries int
+	MaxFileBytes, MaxBytes   int64
+	UploadTimeout            time.Duration
 }
 
-func (c ArtifactConfig) enabled() bool {
-	return c.Dir != ""
-}
-
+func (c ArtifactConfig) enabled() bool { return c.Dir != "" }
 func (c ArtifactConfig) hasLimits() bool {
 	return c.MaxFiles > 0 || c.MaxFileBytes > 0 || c.MaxBytes > 0 || c.MaxWalkEntries > 0 || c.UploadTimeout > 0
 }
-
 func validateArtifactDirPath(dir string) error {
 	for _, r := range dir {
 		if r < 0x20 || r == 0x7f {
@@ -62,20 +56,17 @@ func validateArtifactDirPath(dir string) error {
 }
 
 func (c ArtifactConfig) validateForMode(allowLimitsWithoutDir bool) error {
-	if c.MaxFiles < 0 {
-		return fmt.Errorf("runtime: artifact max files must be >= 0 (got %d)", c.MaxFiles)
-	}
-	if c.MaxFileBytes < 0 {
-		return fmt.Errorf("runtime: artifact max file bytes must be >= 0 (got %d)", c.MaxFileBytes)
-	}
-	if c.MaxBytes < 0 {
-		return fmt.Errorf("runtime: artifact max bytes must be >= 0 (got %d)", c.MaxBytes)
-	}
-	if c.MaxWalkEntries < 0 {
-		return fmt.Errorf("runtime: artifact max walk entries must be >= 0 (got %d)", c.MaxWalkEntries)
-	}
-	if c.UploadTimeout < 0 {
-		return fmt.Errorf("runtime: artifact upload timeout must be >= 0 (got %s)", c.UploadTimeout)
+	for _, lim := range []struct {
+		name string
+		val  int64
+	}{
+		{"max files", int64(c.MaxFiles)}, {"max file bytes", c.MaxFileBytes},
+		{"max bytes", c.MaxBytes}, {"max walk entries", int64(c.MaxWalkEntries)},
+		{"upload timeout", int64(c.UploadTimeout)},
+	} {
+		if lim.val < 0 {
+			return fmt.Errorf("runtime: artifact %s must be >= 0 (got %d)", lim.name, lim.val)
+		}
 	}
 	if !c.enabled() {
 		if !allowLimitsWithoutDir && c.hasLimits() {
@@ -86,9 +77,7 @@ func (c ArtifactConfig) validateForMode(allowLimitsWithoutDir bool) error {
 	return validateArtifactDirPath(c.Dir)
 }
 
-type attemptArtifactCoordinator struct {
-	runner *AttemptRunner
-}
+type attemptArtifactCoordinator struct{ runner *AttemptRunner }
 
 func (c *attemptArtifactCoordinator) prepareAttemptArtifacts(prepared *PreparedCommand) error {
 	r := c.runner
@@ -125,16 +114,12 @@ func callCleanup(fn func() error) error {
 	}
 	return fn()
 }
-
 func setEnvVar(env []string, key, value string) []string {
-	base := env
-	if base == nil {
-		base = os.Environ()
-	} else {
-		base = append([]string(nil), base...)
+	base := os.Environ()
+	if env != nil {
+		base = append([]string(nil), env...)
 	}
-	prefix := key + "="
-	entry := prefix + value
+	prefix, entry := key+"=", key+"="+value
 	for i, existing := range base {
 		if strings.HasPrefix(existing, prefix) {
 			base[i] = entry
@@ -145,14 +130,9 @@ func setEnvVar(env []string, key, value string) []string {
 }
 
 type artifactUploadOutcome struct {
-	uploaded    int
-	skipped     int
-	failed      int
-	totalBytes  int64
-	fenced      bool
-	timedOut    bool
-	cancelled   bool
-	failAttempt bool
+	uploaded, skipped, failed                int
+	totalBytes                               int64
+	fenced, timedOut, cancelled, failAttempt bool
 }
 
 var errArtifactLimitExceeded = errors.New("runtime: artifact limit exceeded")
@@ -161,11 +141,9 @@ func isArtifactNotImplemented(err error) bool {
 	var apiErr *APIError
 	return errors.As(err, &apiErr) && apiErr.Status == http.StatusNotImplemented
 }
-
 func (c *attemptArtifactCoordinator) logArtifactLine(format string, args ...any) {
 	c.runner.logbuf.Append([]byte(fmt.Sprintf(format, args...)))
 }
-
 func (c *attemptArtifactCoordinator) appendArtifactLogs(lines []string) {
 	for _, line := range lines {
 		c.runner.logbuf.Append([]byte(line))
@@ -210,15 +188,16 @@ func (c *attemptArtifactCoordinator) finishSupervisedExecution(ctx context.Conte
 	if prepared.FinalizeCache != nil {
 		result.cacheTelemetry = prepared.FinalizeCache()
 	}
-	if prepared.OutputFile != "" {
-		outputs, err := runtimeoutputs.Collect(prepared.Workspace, prepared.OutputFile, prepared.SecretValues)
-		if err != nil {
-			r.logArtifactLine("outputs: collection failed: %v", err)
-			result.outputFailed = true
-		} else if len(outputs) > 0 {
-			result.outputs = outputs
-		}
+	var collector *runtimeoutputs.AnnotationCollector
+	if process != nil {
+		collector = process.annotations
 	}
+	outs, summary, anns, errs := runtimeoutputs.CollectAttemptEvidence(prepared.Workspace, prepared.OutputFile, prepared.SummaryFile, prepared.SecretValues, collector)
+	for _, msg := range errs {
+		r.logArtifactLine("%s", msg)
+		result.outputFailed = true
+	}
+	result.outputs, result.summary, result.annotations = outs, summary, anns
 	return r.completeCommandResult(ctx, attemptID, fenceToken, result, process.executorDigest, prepared.WallClockUsageStartedAt)
 }
 
@@ -403,35 +382,30 @@ func (c *attemptArtifactCoordinator) uploadArtifactCandidates(ctx context.Contex
 
 func (c *attemptArtifactCoordinator) handleCandidateUploadError(ctx context.Context, relPath string, remaining int, err error, supervisor *attemptLeaseSupervisor, outcome *artifactUploadOutcome) bool {
 	r := c.runner
-	if supervisor.LeaseLost() || leaseConflict(err) {
+	switch {
+	case supervisor.LeaseLost() || leaseConflict(err):
 		outcome.fenced = true
 		return true
-	}
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
-		outcome.failed++
-		outcome.timedOut = true
+	case errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded):
+		outcome.failed, outcome.timedOut = outcome.failed+1, true
 		r.logArtifactLine("artifacts: upload timed out for %s: %v", relPath, err)
 		return true
-	}
-	if ctx.Err() != nil {
+	case ctx.Err() != nil:
 		outcome.failed++
 		r.logArtifactLine("artifacts: upload aborted for %s: %v", relPath, err)
 		return true
-	}
-	if errors.Is(err, errArtifactLimitExceeded) {
+	case errors.Is(err, errArtifactLimitExceeded):
 		outcome.skipped++
 		r.logArtifactLine("artifacts: skipped %q: %v", relPath, err)
 		return false
-	}
-	if isArtifactNotImplemented(err) {
+	case isArtifactNotImplemented(err):
 		outcome.failed++
-		if remaining > 0 {
-			outcome.skipped += remaining
-		}
+		outcome.skipped += max(remaining, 0)
 		r.logArtifactLine("artifacts: presign disabled on server (HTTP 501); skipping remaining uploads")
 		return true
+	default:
+		outcome.failed++
+		r.logArtifactLine("artifacts: upload failed for %s: %v", relPath, err)
+		return false
 	}
-	outcome.failed++
-	r.logArtifactLine("artifacts: upload failed for %s: %v", relPath, err)
-	return false
 }
