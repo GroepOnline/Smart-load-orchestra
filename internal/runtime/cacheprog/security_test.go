@@ -3,6 +3,7 @@ package cacheprog
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -292,10 +293,11 @@ func (d delayedBodyDoer) Do(req *http.Request) (*http.Response, error) {
 func TestRemoteCacheBridgeObjectDownloadGetsDedicatedTimeout(t *testing.T) {
 	cas := newMockRemoteCAS(t)
 	actionID := []byte("0123456789abcdef")
-	outputID := []byte("fedcba9876543210")
+	payload := []byte("compiled-object-payload")
+	outputSum := sha256.Sum256(payload)
+	outputID := outputSum[:]
 	actionHex := hex.EncodeToString(actionID)
 	outputHex := hex.EncodeToString(outputID)
-	payload := []byte("compiled-object-payload")
 	meta, err := json.Marshal(cacheActionEntry{
 		OutputIDHex:  outputHex,
 		Size:         int64(len(payload)),
@@ -411,7 +413,9 @@ func TestRemoteCacheBridgePutWriteFailureDoesNotLeakHostPath(t *testing.T) {
 	defer func() { _ = bridge.Close(time.Second) }()
 
 	actionID := []byte("0123456789abcdef")
-	outputID := []byte("fedcba9876543210")
+	payload := []byte("object-payload")
+	outputSum := sha256.Sum256(payload)
+	outputID := outputSum[:]
 	actionHex := hex.EncodeToString(actionID)
 	outputHex := hex.EncodeToString(outputID)
 
@@ -509,7 +513,9 @@ func TestRemoteCacheBridgeRedactsPresignedURLsInLogs(t *testing.T) {
 	}
 
 	actionID := []byte("0123456789abcdef")
-	outputID := []byte("fedcba9876543210")
+	payload := []byte("payload")
+	outputSum := sha256.Sum256(payload)
+	outputID := outputSum[:]
 
 	// Trigger remote GET failure (fetchRemote).
 	resp := bridge.handleGet(cacheProgRequest{ID: 1, Command: cacheProgCmdGet, ActionID: actionID})
@@ -635,5 +641,152 @@ func TestRunCacheProgClientSucceedsAfterCloseExchangeWhenStdinStaysOpen(t *testi
 	}
 	if !strings.Contains(stdout.String(), `"ID":2`) {
 		t.Fatalf("expected close response in stdout, got %q", stdout.String())
+	}
+}
+
+func TestRemoteCacheBridgeRejectsOversizedHeaderAndBodyFrames(t *testing.T) {
+	bridge, err := StartRemoteCacheBridge(context.Background(), RemoteCacheBridgeConfig{
+		SocketPath:           filepath.Join(shortSocketDir(t), "bounded.sock"),
+		LocalDir:             t.TempDir(),
+		AttemptID:            "att_bounded",
+		FenceToken:           1,
+		RequestTimeout:       time.Second,
+		MaxObjectBytes:       64,
+		MaxConcurrentUploads: 1,
+		UploadQueueSize:      4,
+	})
+	if err != nil {
+		t.Fatalf("StartRemoteCacheBridge: %v", err)
+	}
+	defer func() { _ = bridge.Close(time.Second) }()
+
+	dial := func() (net.Conn, *json.Decoder, *json.Encoder) {
+		conn, dialErr := net.Dial("unix", bridge.SocketPath())
+		if dialErr != nil {
+			t.Fatalf("dial unix: %v", dialErr)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		dec := json.NewDecoder(conn)
+		var greeting cacheProgResponse
+		if decErr := dec.Decode(&greeting); decErr != nil {
+			t.Fatalf("decode greeting: %v", decErr)
+		}
+		return conn, dec, json.NewEncoder(conn)
+	}
+
+	// 1. Oversized JSON header (> 64 KiB) receives error and disconnects.
+	c1, d1, _ := dial()
+	prefix := `{"ID":1,"Command":"`
+	padLen := int(defaultCacheHeaderMaxBytes) + 1 - len(prefix)
+	bigHeader := prefix + strings.Repeat("a", padLen)
+	_, _ = c1.Write([]byte(bigHeader))
+	var r1 cacheProgResponse
+	if err := d1.Decode(&r1); err != nil || !strings.Contains(r1.Err, "exceeds byte limit") {
+		t.Fatalf("expected oversized header error response, got resp=%+v err=%v", r1, err)
+	}
+	if err := d1.Decode(&cacheProgResponse{}); err == nil {
+		t.Fatal("expected connection to be closed after oversized header")
+	}
+
+	// 1b. Adversarial client streaming far more than header limit is disconnected without unbounded reads.
+	c1b, d1b, _ := dial()
+	_, _ = c1b.Write([]byte(prefix + strings.Repeat("b", int(defaultCacheHeaderMaxBytes)*4) + `"}`))
+	var r1b cacheProgResponse
+	if err := d1b.Decode(&r1b); err == nil && r1b.Err == "" {
+		t.Fatalf("expected error or disconnect on multi-chunk oversized header, got %+v", r1b)
+	}
+
+	// 2. Negative BodySize rejected.
+	_, d2, e2 := dial()
+	_ = e2.Encode(cacheProgRequest{ID: 2, Command: cacheProgCmdPut, ActionID: []byte{1}, OutputID: make([]byte, sha256.Size), BodySize: -1})
+	var r2 cacheProgResponse
+	if err := d2.Decode(&r2); err != nil || !strings.Contains(r2.Err, "non-negative") {
+		t.Fatalf("expected negative body_size error, got resp=%+v err=%v", r2, err)
+	}
+
+	// 3. BodySize > MaxObjectBytes rejected before reading body.
+	_, d3, e3 := dial()
+	_ = e3.Encode(cacheProgRequest{ID: 3, Command: cacheProgCmdPut, ActionID: []byte{1}, OutputID: make([]byte, sha256.Size), BodySize: 65})
+	var r3 cacheProgResponse
+	if err := d3.Decode(&r3); err != nil || !strings.Contains(r3.Err, "exceeds limit") {
+		t.Fatalf("expected body_size limit error, got resp=%+v err=%v", r3, err)
+	}
+
+	// 4. Decoded body length != req.BodySize rejected without writing to disk.
+	_, d4, e4 := dial()
+	actID := []byte("0123456789abcdef")
+	shortBody := []byte("abc")
+	sum := sha256.Sum256(shortBody)
+	_ = e4.Encode(cacheProgRequest{ID: 4, Command: cacheProgCmdPut, ActionID: actID, OutputID: sum[:], BodySize: 10})
+	_ = e4.Encode(shortBody)
+	var r4 cacheProgResponse
+	if err := d4.Decode(&r4); err != nil || !strings.Contains(r4.Err, "mismatch") {
+		t.Fatalf("expected body size mismatch error, got resp=%+v err=%v", r4, err)
+	}
+	if _, err := os.Stat(filepath.Join(bridge.objDir, hex.EncodeToString(sum[:]))); !os.IsNotExist(err) {
+		t.Fatalf("mismatched body must not be written to objDir, stat err=%v", err)
+	}
+}
+
+func TestRemoteCacheBridgeEnforcesSHA256OnPutFetchAndUpload(t *testing.T) {
+	cas := newMockRemoteCAS(t)
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	bridge, err := StartRemoteCacheBridge(context.Background(), RemoteCacheBridgeConfig{
+		SocketPath:           filepath.Join(shortSocketDir(t), "cas-sha.sock"),
+		LocalDir:             t.TempDir(),
+		AttemptID:            "att_cas_sha",
+		FenceToken:           1,
+		Plane:                cas,
+		RequestTimeout:       2 * time.Second,
+		MaxConcurrentUploads: 1,
+		UploadQueueSize:      4,
+		Logger:               logger,
+	})
+	if err != nil {
+		t.Fatalf("StartRemoteCacheBridge: %v", err)
+	}
+	defer func() { _ = bridge.Close(time.Second) }()
+
+	actionID := []byte("0123456789abcdef")
+	actionHex := hex.EncodeToString(actionID)
+	goodBody := []byte("verified-artifact")
+	goodSum := sha256.Sum256(goodBody)
+	goodHex := hex.EncodeToString(goodSum[:])
+
+	// 1. handlePut rejects non-32-byte OutputID and digest mismatch without writing to disk.
+	if resp := bridge.handlePut(cacheProgRequest{ID: 1, Command: cacheProgCmdPut, ActionID: actionID, OutputID: []byte("short")}, goodBody); resp.Err == "" {
+		t.Fatalf("expected error for short OutputID, got %+v", resp)
+	}
+	if resp := bridge.handlePut(cacheProgRequest{ID: 2, Command: cacheProgCmdPut, ActionID: actionID, OutputID: goodSum[:]}, []byte("tampered-artifact")); resp.Err == "" {
+		t.Fatalf("expected error for digest mismatch on put, got %+v", resp)
+	}
+	if _, err := os.Stat(filepath.Join(bridge.objDir, goodHex)); !os.IsNotExist(err) {
+		t.Fatalf("tampered put must not write to objDir, stat err=%v", err)
+	}
+
+	// 2. fetchRemoteObject discards tampered remote bytes matching size but failing SHA-256.
+	tamperedSameLen := bytes.Repeat([]byte("X"), len(goodBody))
+	meta, _ := json.Marshal(cacheActionEntry{OutputIDHex: goodHex, Size: int64(len(tamperedSameLen)), TimeUnixNano: 1})
+	cas.mu.Lock()
+	cas.objects[cacheCASActionPrefix+actionHex] = meta
+	cas.objects[cacheCASOutputPrefix+goodHex] = tamperedSameLen
+	cas.mu.Unlock()
+	if resp := bridge.handleGet(cacheProgRequest{ID: 3, Command: cacheProgCmdGet, ActionID: actionID}); !resp.Miss {
+		t.Fatalf("expected cache miss on remote digest mismatch, got %+v", resp)
+	}
+	if _, err := os.Stat(filepath.Join(bridge.objDir, goodHex)); !os.IsNotExist(err) {
+		t.Fatalf("tampered remote object must not be written to objDir, stat err=%v", err)
+	}
+
+	// 3. uploadRemote aborts before presigning when local object digest does not match task.outputHex.
+	tamperedPath := filepath.Join(bridge.objDir, "local-tampered")
+	if err := os.WriteFile(tamperedPath, tamperedSameLen, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	putsBefore := cas.putCount.Load()
+	bridge.uploadRemote(cacheUploadTask{actionHex: actionHex, outputHex: goodHex, objPath: tamperedPath, metaBytes: meta})
+	if cas.putCount.Load() != putsBefore {
+		t.Fatalf("expected uploadRemote to abort on digest mismatch, puts before=%d after=%d", putsBefore, cas.putCount.Load())
 	}
 }

@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "68ef965badb61732c7bc375e379223599c82b889",
-  "base_tree_sha": "69f2012ca69e84dfde9a03c8498ae9649e53f8a9",
-  "diff_digest_sha256": "54f140d5632e57ad94b85548d38613b84ef47a99a2e7611db36707e3c88800f3",
+  "base_sha": "40fd5e1a61cf26b43cb75ed2fd76a897fc32d11b",
+  "base_tree_sha": "bd809833e7db8990be6617bfc493fdad6a04530b",
+  "diff_digest_sha256": "009fbd4ae6c8d4efe9e670e456a6ce778c1079b4f31b8bc507346aaefd45110f",
   "checks": [
     "verify-gate"
   ],
@@ -100,7 +100,7 @@
     {
       "path": "packages/orchestra-sdk/contract-lock.json",
       "status": "M",
-      "sha256": "9233dff2bdfc9e49c75cafa47c593b99106c94da0ab0db90f7330756be75ab6e"
+      "sha256": "f48717a3389d896c518563c5edcab188ac8cea1fe14a8336ab838e986076c504"
     },
     {
       "path": "packages/orchestra-sdk/src/generated-telemetry.ts",
@@ -110,7 +110,7 @@
     {
       "path": "packages/orchestra-sdk/src/generated.ts",
       "status": "M",
-      "sha256": "39f3519d436ce0c4856be948c799df5fe4618ab3e9ff778063b5e0b94bfe5b8c"
+      "sha256": "1402c069f31f9ba98fba40356b92f65e0438ab57a0147aeeba237e66ba8c28d2"
     },
     {
       "path": "pkg/sdk/telemetry/client.gen.go",

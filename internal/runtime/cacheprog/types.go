@@ -127,19 +127,27 @@ func StartAttemptBridge(p AttemptBridgeStartParams) (*RemoteCacheBridge, string,
 	if workers < 1 {
 		workers = min(max(goruntime.GOMAXPROCS(0), 1), BridgeWorkerCap)
 	}
-	sockPath := filepath.Join(p.Workspace, cacheBridgeSockName)
+	sockDir, err := createAttemptSocketDir()
+	if err != nil {
+		return nil, "", "", fmt.Errorf("runtime: create cache bridge socket dir: %w", err)
+	}
+	sockPath := filepath.Join(sockDir, cacheBridgeSockName)
+	readOnly := strings.EqualFold(strings.TrimSpace(p.CacheConfig.Mode), "read_only")
 	bridge, err := StartRemoteCacheBridge(context.Background(), RemoteCacheBridgeConfig{
 		SocketPath:           sockPath,
+		RemoveSocketDir:      true,
 		LocalDir:             localDir,
 		AttemptID:            p.AttemptID,
 		FenceToken:           p.FenceToken,
 		Plane:                p.Plane,
+		ReadOnly:             readOnly,
 		RequestTimeout:       reqTimeout,
 		MaxConcurrentUploads: workers,
 		UploadQueueSize:      BridgeQueueCap,
 		Logger:               p.Logger,
 	})
 	if err != nil {
+		_ = os.RemoveAll(sockDir)
 		return nil, "", "", err
 	}
 	goCacheProg, err := FormatGoCacheProg(binPath, bridge.SocketPath())
@@ -148,6 +156,13 @@ func StartAttemptBridge(p AttemptBridgeStartParams) (*RemoteCacheBridge, string,
 		return nil, "", "", err
 	}
 	return bridge, goCacheProg, binPath, nil
+}
+
+func createAttemptSocketDir() (string, error) {
+	if dir, err := os.MkdirTemp("/tmp", "slo-cp-*"); err == nil {
+		return dir, nil
+	}
+	return os.MkdirTemp("", "slo-cp-*")
 }
 
 // ValidatePresignBatch validates the items in a cache presign batch request.
@@ -180,6 +195,19 @@ func PrepareAttemptBridge(p AttemptBridgeStartParams) (*RemoteCacheBridge, strin
 		return &stats
 	}
 	return bridge, goCacheProg, binPath, finalize, nil
+}
+
+// SandboxReadOnlyPaths returns the host paths (cacheprog binary and per-attempt
+// socket file) that must be bind-mounted read-only into the attempt sandbox.
+func SandboxReadOnlyPaths(binPath string, bridge *RemoteCacheBridge) []string {
+	var paths []string
+	if binPath != "" {
+		paths = append(paths, binPath)
+	}
+	if bridge != nil && bridge.SocketPath() != "" {
+		paths = append(paths, bridge.SocketPath())
+	}
+	return paths
 }
 
 // JoinCleanup returns a cleanup function that runs every non-nil callback in

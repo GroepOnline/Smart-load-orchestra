@@ -151,8 +151,15 @@ func TestPrepareAttemptCacheBridgeBranches(t *testing.T) {
 
 	pFull := &jobImpactPreparer{plane: stubJobAndCachePlane{}, probeTimeout: 2 * time.Second}
 	env, bridge, extraRO, finalize, err := pFull.prepareAttemptEnvAndCache(att, AttemptJob{CachePolicy: "shared", Cache: cacheCfg}, ws, nil)
-	if err != nil || bridge == nil || finalize == nil || len(extraRO) != 1 {
+	if err != nil || bridge == nil || finalize == nil || len(extraRO) != 2 {
 		t.Fatalf("prepareAttemptEnvAndCache failed: bridge=%v extraRO=%v err=%v", bridge, extraRO, err)
+	}
+	sockPath := bridge.SocketPath()
+	if strings.HasPrefix(sockPath, ws+string(filepath.Separator)) || sockPath == ws {
+		t.Fatalf("expected cacheprog socket outside workspace %q, got %q", ws, sockPath)
+	}
+	if extraRO[1] != sockPath {
+		t.Fatalf("expected extraRO to bind-mount socket file %q, got %v", sockPath, extraRO)
 	}
 	foundProg := false
 	for _, kv := range env {
@@ -165,6 +172,9 @@ func TestPrepareAttemptCacheBridgeBranches(t *testing.T) {
 	}
 	if tel := finalize(); tel == nil {
 		t.Fatalf("expected non-nil telemetry from finalize")
+	}
+	if _, statErr := os.Stat(filepath.Dir(sockPath)); !os.IsNotExist(statErr) {
+		t.Fatalf("expected host-managed socket dir %q to be removed on finalize, stat err=%v", filepath.Dir(sockPath), statErr)
 	}
 
 	pBadBin := &jobImpactPreparer{
