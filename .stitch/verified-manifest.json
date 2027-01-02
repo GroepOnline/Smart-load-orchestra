@@ -5,46 +5,132 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "b821e604ee64e88ffe5199a3263b66a99773eeac",
-  "base_tree_sha": "9e99af33131feeb733c98ab5883cceb99342741b",
-  "diff_digest_sha256": "083fe3f9cbb882e308210734680b4c0c75b3ec167c2dbd7746ef35c1794f6517",
+  "base_sha": "82c8513a4600ef2846ee7f2c92f32c37dd5b856a",
+  "base_tree_sha": "48e3ea91801911deaaa702feb3d0d80c1ecb81e4",
+  "diff_digest_sha256": "9431bd27eee58f2cad3fcd6fc1aee2eec8375a00c074bfdfddf04290b7e3d74a",
   "checks": [
-    "check-agents-md",
-    "check-domain-exports",
-    "check-file-budgets",
-    "check-hygiene",
-    "check-large-files",
-    "check-runtime-flake-guards",
-    "check-test-complexity",
-    "check-test-only-prod-funcs",
-    "check-todo-debt",
-    "check-tooling-hygiene",
-    "go-fix",
-    "go-test-tools",
-    "golangci-lint",
-    "revive",
-    "verify-hygiene"
+    "verify-gate"
   ],
   "changed_files": [
     {
-      "path": ".github/workflows/verify.yml",
+      "path": ".env.example",
       "status": "M",
-      "sha256": "86409710019074a5781baf1fc77b5809eb5c7f0857a328fdf3509f1527309c80"
+      "sha256": "951a0aff2832bec9298ef5969abd4a49dde9668ba4d40fd0e4e7b62a301c4c30"
     },
     {
-      "path": "GNUmakefile",
+      "path": "README.md",
       "status": "M",
-      "sha256": "51caa514aeda1bc84184924e385e46887003ba0097435083182118280b3df008"
+      "sha256": "e12552fe672d849442b95999b37bedb27d73b629c8b57da3b5092493e0ab0d66"
     },
     {
-      "path": "configs/sentinel-workflow-trust.json",
+      "path": "docs/FIRST-WORKLOAD-QUICKSTART.md",
       "status": "M",
-      "sha256": "3a8905fd2195a525037f78bb2a6b20995c124d17c18e80c404035cfd4a8b434c"
+      "sha256": "f845e05c3147446d310ff6ab5cf78bc6bd447d677d011e80ddce0d34e178e791"
     },
     {
-      "path": "tools/cmd/slo-tool/verify_cache_contract_test.go",
+      "path": "internal/mobileui/auth_config.go",
       "status": "M",
-      "sha256": "30b0c0c508042dd3d1a2756e92a1640e96925b45768ba139185f3b0073110eb4"
+      "sha256": "b6c01f20bb98de14c07457ce0e33f563d9e1348f99ee80a55a3836dc2587c4b2"
+    },
+    {
+      "path": "internal/mobileui/dist/assets/index-D-rMxGDa.js",
+      "status": "D",
+      "sha256": ""
+    },
+    {
+      "path": "internal/mobileui/dist/assets/index-DSZfkD3A.js",
+      "status": "A",
+      "sha256": "a0eaac04e34e2bfe8d42fa2711fb562794c2cc4158a4c8bc14cc687c0da1b550"
+    },
+    {
+      "path": "internal/mobileui/dist/assets/index-Df4YqcZt.css",
+      "status": "A",
+      "sha256": "bf5468aa841149687591027ec6307f09211043eea813f89858142af88a972158"
+    },
+    {
+      "path": "internal/mobileui/dist/assets/index-DqVD0PM2.css",
+      "status": "D",
+      "sha256": ""
+    },
+    {
+      "path": "internal/mobileui/dist/index.html",
+      "status": "M",
+      "sha256": "7735ce1e62e0c06d13ecc2959307cf5e7a8eb046d97605d4978f07b3caf7f2b2"
+    },
+    {
+      "path": "internal/mobileui/handler_test.go",
+      "status": "M",
+      "sha256": "31990ec1b57ab10ca02e5ef40f0ca5bbaa92ad2216af10ed1fd26566c198e74a"
+    },
+    {
+      "path": "internal/observability/root_status.go",
+      "status": "M",
+      "sha256": "e8479fe20d359840a3bd55fc2d7b4737c8839a009ba63ba3c90310d62a7a4ce9"
+    },
+    {
+      "path": "internal/observability/root_status_test.go",
+      "status": "M",
+      "sha256": "b3eb59b35991a23490fa9e8dd6593034843537eb5703d2956446581256ddc160"
+    },
+    {
+      "path": "internal/serverapp/mobile_ui_test.go",
+      "status": "M",
+      "sha256": "d781275cb9cc7dfd91108dee331eea78bfa06703a2662b5012c8bedd17fd1c38"
+    },
+    {
+      "path": "internal/serverapp/serve.go",
+      "status": "M",
+      "sha256": "5ac2c040c0afd644bc35c3f9a25cfa9c18bdb2b20c63091f3fa232632151b1a3"
+    },
+    {
+      "path": "web/mobile/src/components/AuthSheet.svelte",
+      "status": "M",
+      "sha256": "96df4de759489982feae204f39f4a1232f25ed13713067fcb0307a410cf29d8d"
+    },
+    {
+      "path": "web/mobile/src/components/OnboardingCard.svelte",
+      "status": "A",
+      "sha256": "6aab751ad54957f5c5c1fdf7a3e18325c314841f540fd5a1dd0cef1c877ded5c"
+    },
+    {
+      "path": "web/mobile/src/components/OverviewTab.svelte",
+      "status": "M",
+      "sha256": "621c0cba3a1a00a141dc678d56deaff51911d8ae5b5855ff10cbd07abd68bea8"
+    },
+    {
+      "path": "web/mobile/src/components/RunnerSheet.svelte",
+      "status": "M",
+      "sha256": "373ffd9121e7b26f9cc94f3a00cf02e3cb195bce137c420be13b0a2b4071ab57"
+    },
+    {
+      "path": "web/mobile/src/components/RunnersTab.svelte",
+      "status": "M",
+      "sha256": "681eeec19b968a604353afa1c40619edf7cba90516e8302b42a1315060951b18"
+    },
+    {
+      "path": "web/mobile/src/lib/api-helpers.ts",
+      "status": "M",
+      "sha256": "69a9c2be57c0a45d2368053531d73f88c5563fe8dea2ef56e67d4597f8ef4359"
+    },
+    {
+      "path": "web/mobile/src/lib/api.ts",
+      "status": "M",
+      "sha256": "fa63c6cd28f4ef4097d1420c14d88ae20df3ee5dc018f5d3d08aa4f9113de9b6"
+    },
+    {
+      "path": "web/mobile/src/lib/store.svelte.ts",
+      "status": "M",
+      "sha256": "ea497ea137e972cb6fc55f01bc3fc80cd06dfbc0bb53506f11193ae0ff971dc9"
+    },
+    {
+      "path": "web/mobile/src/lib/types.ts",
+      "status": "M",
+      "sha256": "0e8d61a8ba1cb5e6bb6a20e273bda5f03f3a3bf1d825cd1b928b8c59a5973df5"
+    },
+    {
+      "path": "web/mobile/tests/onboarding.test.mjs",
+      "status": "A",
+      "sha256": "e63724397500bc94cb35b4f0bcc27037cc8b5c6929de2bf77fbe2091ec61e278"
     }
   ],
   "proof_artifacts": [
