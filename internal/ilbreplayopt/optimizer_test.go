@@ -9,6 +9,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/ilboptcore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbreplayopt"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/replayschema"
 )
@@ -153,10 +154,10 @@ func TestOptimizeContextDeterministicAndImprovesCounterfactualReplay(t *testing.
 }
 
 func TestOptimizeContextValidationAndCancellation(t *testing.T) {
-	if _, err := ilbreplayopt.ParseSettings([]byte(`{"schema_version": 2}`)); err == nil {
+	if _, err := ilboptcore.ParseSettings([]byte(`{"schema_version": 2}`)); err == nil {
 		t.Fatal("expected error for unsupported schema_version")
 	}
-	if _, err := ilbreplayopt.ParseSettings([]byte(`{"schema_version": 1, "unknown": true}`)); err == nil {
+	if _, err := ilboptcore.ParseSettings([]byte(`{"schema_version": 1, "unknown": true}`)); err == nil {
 		t.Fatal("expected error for unknown settings field")
 	}
 	if _, err := ilbreplayopt.LoadReplayBundle(strings.NewReader("")); err == nil {
@@ -188,7 +189,7 @@ func TestOptimizeContextValidationAndCancellation(t *testing.T) {
 	}
 
 	// Cover ParseSettings trailing data & validation error branches.
-	if _, err := ilbreplayopt.ParseSettings([]byte(`{"schema_version":1}{}`)); err == nil {
+	if _, err := ilboptcore.ParseSettings([]byte(`{"schema_version":1}{}`)); err == nil {
 		t.Fatal("expected error for trailing JSON data")
 	}
 	for _, mutate := range []func(*ilbreplayopt.Settings){
