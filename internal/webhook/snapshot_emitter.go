@@ -15,6 +15,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -106,6 +107,7 @@ type SnapshotEmitter struct {
 	client           httpDoer
 	now              func() time.Time
 	seqAllocator     SequenceAllocator
+	fenceMu          sync.RWMutex
 	fenceValidator   func(ctx context.Context) error
 	pushGate         chan struct{}
 	lastSeq          atomic.Int64
@@ -378,11 +380,25 @@ func (e *SnapshotEmitter) allocateSequenceID(ctx context.Context, now time.Time)
 	return e.nextSequenceID(now), nil
 }
 
+// SetFenceValidator updates the fence guard invoked before sequence allocation
+// and each delivery attempt.
+func (e *SnapshotEmitter) SetFenceValidator(fn func(ctx context.Context) error) {
+	if e == nil {
+		return
+	}
+	e.fenceMu.Lock()
+	e.fenceValidator = fn
+	e.fenceMu.Unlock()
+}
+
 func (e *SnapshotEmitter) validateFence(ctx context.Context) error {
-	if e.fenceValidator == nil {
+	e.fenceMu.RLock()
+	fn := e.fenceValidator
+	e.fenceMu.RUnlock()
+	if fn == nil {
 		return nil
 	}
-	return e.fenceValidator(ctx)
+	return fn(ctx)
 }
 
 func (e *SnapshotEmitter) nextSequenceID(now time.Time) int64 {

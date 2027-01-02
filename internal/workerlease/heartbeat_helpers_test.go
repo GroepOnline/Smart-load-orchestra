@@ -123,6 +123,8 @@ func (c *manualTimerClock) Advance(d time.Duration) {
 type hookedLeaseStore struct {
 	*fakeLeaseStore
 	renewCalls  atomic.Int32
+	verifyCalls atomic.Int32
+	verifyErr   error
 	renewDone   chan struct{}
 	onRenew     func()
 	onRelease   func()
@@ -219,5 +221,28 @@ func (s *hookedLeaseStore) Release(_ context.Context, key, holderID string, fenc
 	}
 	rec.held = false
 	rec.holder = ""
+	return nil
+}
+
+func (s *hookedLeaseStore) Verify(_ context.Context, key, holderID string, fenceToken int64) error {
+	s.verifyCalls.Add(1)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.verifyErr != nil {
+		return s.verifyErr
+	}
+	rec := s.records[key]
+	if rec == nil || !rec.held {
+		return redisstore.ErrNoLease
+	}
+	if rec.fence != fenceToken {
+		return redisstore.ErrFenceMismatch
+	}
+	if rec.holder != holderID {
+		return redisstore.ErrNotHolder
+	}
+	if !rec.expiresAt.After(s.clock.Now()) {
+		return domain.ErrLeaseExpired
+	}
 	return nil
 }

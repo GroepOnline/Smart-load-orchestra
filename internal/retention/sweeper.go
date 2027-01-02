@@ -89,18 +89,27 @@ func (s *Sweeper) SetFenceGuard(guard func(context.Context) error) {
 	s.fenceGuard = guard
 }
 
-func (s *Sweeper) checkFence(ctx context.Context) bool {
-	if s.fenceGuard == nil {
+func (s *Sweeper) checkFence(ctx context.Context, guard func(context.Context) error) bool {
+	if guard == nil {
 		return true
 	}
-	return s.fenceGuard(ctx) == nil
+	return guard(ctx) == nil
 }
 
 // RunPass executes one bounded retention pass across events, decision traces,
-// and idle webhook DLQs.
+// and idle webhook DLQs using the sweeper's configured fence guard.
 func (s *Sweeper) RunPass(ctx context.Context) {
+	s.RunPassWithGuard(ctx, s.fenceGuard)
+}
+
+// RunPassWithGuard executes one bounded retention pass across events, decision
+// traces, and idle webhook DLQs using guard before each sub-pass.
+func (s *Sweeper) RunPassWithGuard(ctx context.Context, guard func(context.Context) error) {
 	if ctx.Err() != nil {
 		return
+	}
+	if guard == nil {
+		guard = s.fenceGuard
 	}
 	if s.migrationCheck != nil {
 		if err := s.migrationCheck(); err != nil {
@@ -111,9 +120,9 @@ func (s *Sweeper) RunPass(ctx context.Context) {
 		}
 	}
 	start := clock.Now()
-	eventRes, eventErr := s.runEventsPass(ctx)
-	tracesPruned, traceErr := s.runDecisionTracesPass(ctx)
-	dlqEvicted, dlqErr := s.runWebhookDLQPass(ctx)
+	eventRes, eventErr := s.runEventsPass(ctx, guard)
+	tracesPruned, traceErr := s.runDecisionTracesPass(ctx, guard)
+	dlqEvicted, dlqErr := s.runWebhookDLQPassWithGuard(ctx, guard)
 	hadErr := eventErr || traceErr || dlqErr
 
 	dur := time.Since(start)
@@ -130,8 +139,8 @@ func (s *Sweeper) RunPass(ctx context.Context) {
 	}
 }
 
-func (s *Sweeper) runEventsPass(ctx context.Context) (redisstore.EventReapResult, bool) {
-	if !s.checkFence(ctx) {
+func (s *Sweeper) runEventsPass(ctx context.Context, guard func(context.Context) error) (redisstore.EventReapResult, bool) {
+	if !s.checkFence(ctx, guard) {
 		return redisstore.EventReapResult{}, false
 	}
 	eventRes, err := s.reaper.ReapEvents(ctx, s.cfg.Events, s.cfg.BatchSize)
@@ -148,8 +157,8 @@ func (s *Sweeper) runEventsPass(ctx context.Context) (redisstore.EventReapResult
 	return eventRes, false
 }
 
-func (s *Sweeper) runDecisionTracesPass(ctx context.Context) (int64, bool) {
-	if ctx.Err() != nil || !s.checkFence(ctx) {
+func (s *Sweeper) runDecisionTracesPass(ctx context.Context, guard func(context.Context) error) (int64, bool) {
+	if ctx.Err() != nil || !s.checkFence(ctx, guard) {
 		return 0, false
 	}
 	pruned, nextTrace, err := s.reaper.ReapDecisionTraces(ctx, s.cfg.DecisionTrace, s.traceCursor, s.cfg.BatchSize)
@@ -168,7 +177,11 @@ func (s *Sweeper) runDecisionTracesPass(ctx context.Context) (int64, bool) {
 }
 
 func (s *Sweeper) runWebhookDLQPass(ctx context.Context) (int64, bool) {
-	if ctx.Err() != nil || s.slots == nil || !s.writePin.Required() || !s.checkFence(ctx) {
+	return s.runWebhookDLQPassWithGuard(ctx, s.fenceGuard)
+}
+
+func (s *Sweeper) runWebhookDLQPassWithGuard(ctx context.Context, guard func(context.Context) error) (int64, bool) {
+	if ctx.Err() != nil || s.slots == nil || !s.writePin.Required() || !s.checkFence(ctx, guard) {
 		return 0, false
 	}
 	evicted, err := s.reapIdleWebhookDLQs(ctx)

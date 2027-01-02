@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -62,7 +63,7 @@ func TestSlowIntervalLeaderCrashFailsOverWithinOneTTL(t *testing.T) {
 	var standbyRan atomic.Bool
 	standbyGroup := newBackgroundWorkerGroup(context.Background())
 	start := time.Now()
-	runLeasedPeriodicWorker(standbyGroup, "retention_maintenance", workerlease.KeyControlRetention, 15*time.Millisecond, leaseWindow, store, logger, func(context.Context) {
+	runLeasedPeriodicWorker(standbyGroup, "retention_maintenance", workerlease.KeyControlRetention, 15*time.Millisecond, leaseWindow, store, logger, func(context.Context, func(context.Context) error) {
 		standbyRan.Store(true)
 	})
 	defer func() { _ = standbyGroup.Shutdown(context.Background()) }()
@@ -211,5 +212,139 @@ func TestStaleWorkerFenceRejectedInMaintenanceAndSnapshotPush(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Fatalf("missing metric %q in:\n%s", want, body)
 		}
+	}
+}
+
+type syncedClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *syncedClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *syncedClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	c.now = c.now.Add(d)
+	c.mu.Unlock()
+}
+
+func TestCoordinatorBoundGuardLongRenewedPassAndFailover(t *testing.T) {
+	specs := make([]redistest.ScriptSpec, 0, len(redisstore.Scripts)+len(redisstore.ControlScripts))
+	for _, s := range redisstore.Scripts {
+		specs = append(specs, redistest.ScriptSpec{Name: s.Name, SHA: s.SHA})
+	}
+	for _, s := range redisstore.ControlScripts {
+		specs = append(specs, redistest.ScriptSpec{Name: s.Name, SHA: s.SHA})
+	}
+	srv := redistest.NewServer(t, specs...)
+	client := redis.NewClient(&redis.Options{Addr: srv.Addr})
+	t.Cleanup(func() { _ = client.Close() })
+
+	clk := &syncedClock{now: time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)}
+	pin := redisstore.NewStandalonePin(client)
+	leaseStore, err := redisstore.NewExclusiveLeaseStore(pin, clk, redisstore.Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	metrics := workerlease.NewMetrics()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	leaseWindow := 15 * time.Second
+
+	coordA, err := workerlease.New(leaseStore, workerlease.Config{
+		Key:         workerlease.KeyControlMaintenance,
+		HolderID:    "leader-a",
+		LeaseWindow: leaseWindow,
+		Clock:       clk,
+		Logger:      logger,
+		Metrics:     metrics,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	guard := coordA.NewFenceGuard(logger, "mutation_journal_maintenance")
+
+	// Simulate a 6-step maintenance pass spanning 24s (> 15s initial LeaseWindow)
+	// with explicit renewals keeping the lease alive in Valkey.
+	var executedSteps atomic.Int32
+	steps := make([]guardedMaintenanceStep, 6)
+	for i := range steps {
+		steps[i] = guardedMaintenanceStep{
+			failMsg: "step failed",
+			run: func(ctx context.Context) error {
+				executedSteps.Add(1)
+				clk.Advance(4 * time.Second)
+				if !coordA.EnsureLeadership(ctx) {
+					return errors.New("renewal failed")
+				}
+				return nil
+			},
+		}
+	}
+
+	if !coordA.RunIfLeader(context.Background(), func(passCtx context.Context) {
+		runGuardedMaintenanceSteps(passCtx, guard, logger, steps)
+	}) {
+		t.Fatal("leader-a failed to run pass")
+	}
+	if got := executedSteps.Load(); got != 6 {
+		t.Fatalf("executedSteps = %d; want 6 across 24s renewed pass", got)
+	}
+
+	// Verify retention Sweeper.RunPassWithGuard succeeds past initial 15s expiry
+	// and rejects trailing sub-pass after failover to leader-b.
+	retCoord, err := workerlease.New(leaseStore, workerlease.Config{
+		Key:         workerlease.KeyControlRetention,
+		HolderID:    "leader-a",
+		LeaseWindow: leaseWindow,
+		Clock:       clk,
+		Logger:      logger,
+		Metrics:     metrics,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	retGuard := retCoord.NewFenceGuard(logger, "retention_maintenance")
+	reaper := &countingReaper{}
+	sweeper := retention.NewSweeper(reaper, nil, redisstore.Pin{}, retention.WorkerConfig{
+		Interval:  time.Second,
+		BatchSize: 10,
+	}, observability.NewRetentionMetrics(), clk)
+	sweeper.Configure(logger, nil)
+
+	if !retCoord.RunIfLeader(context.Background(), func(passCtx context.Context) {
+		clk.Advance(10 * time.Second)
+		if !retCoord.EnsureLeadership(passCtx) {
+			t.Error("retention renewal failed")
+			return
+		}
+		clk.Advance(10 * time.Second)
+		if !retCoord.EnsureLeadership(passCtx) {
+			t.Error("second retention renewal failed")
+			return
+		}
+		// Now 20s past initial Fence.ExpiresAt (15s), but lease is renewed in Valkey.
+		sweeper.RunPassWithGuard(passCtx, retGuard)
+	}) {
+		t.Fatal("retention leader-a failed to run")
+	}
+	if reaper.eventCalls.Load() != 1 || reaper.traceCalls.Load() != 1 {
+		t.Fatalf("renewed retention pass counts = (%d, %d); want (1, 1)", reaper.eventCalls.Load(), reaper.traceCalls.Load())
+	}
+
+	// Expire and fail over to leader-b; leader-a's coordinator guard must reject.
+	staleFence, _ := retCoord.Fence()
+	clk.Advance(20 * time.Second)
+	if _, err := leaseStore.AcquireNext(context.Background(), workerlease.KeyControlRetention, "leader-b", clk.Now().Add(leaseWindow)); err != nil {
+		t.Fatalf("leader-b AcquireNext: %v", err)
+	}
+	staleCtx := workerlease.WithFence(context.Background(), staleFence)
+	sweeper.RunPassWithGuard(staleCtx, retGuard)
+	if reaper.eventCalls.Load() != 1 || reaper.traceCalls.Load() != 1 {
+		t.Fatalf("stale leader-a executed after failover: counts = (%d, %d); want (1, 1)", reaper.eventCalls.Load(), reaper.traceCalls.Load())
 	}
 }

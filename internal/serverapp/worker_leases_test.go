@@ -123,7 +123,7 @@ func TestRunLeasedPeriodicWorkerSingleLeaderAndGracefulRelease(t *testing.T) {
 			groupA := newBackgroundWorkerGroup(context.Background())
 			groupB := newBackgroundWorkerGroup(context.Background())
 
-			runLeasedPeriodicWorker(groupA, "replica-a", leaseKey, 5*time.Millisecond, 500*time.Millisecond, store, logger, func(context.Context) {
+			runLeasedPeriodicWorker(groupA, "replica-a", leaseKey, 5*time.Millisecond, 500*time.Millisecond, store, logger, func(context.Context, func(context.Context) error) {
 				if runsA.Add(1) >= 2 {
 					aOnce.Do(func() { close(aRan) })
 				}
@@ -137,7 +137,7 @@ func TestRunLeasedPeriodicWorkerSingleLeaderAndGracefulRelease(t *testing.T) {
 			}
 
 			// Start replica-b while replica-a holds the lease.
-			runLeasedPeriodicWorker(groupB, "replica-b", leaseKey, 5*time.Millisecond, 500*time.Millisecond, store, logger, func(context.Context) {
+			runLeasedPeriodicWorker(groupB, "replica-b", leaseKey, 5*time.Millisecond, 500*time.Millisecond, store, logger, func(context.Context, func(context.Context) error) {
 				runsB.Add(1)
 			})
 			time.Sleep(30 * time.Millisecond)
