@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -29,12 +30,13 @@ jobs:
     needs: deploy
     env:
       PREVIEW_URL: ${{ needs.deploy.outputs.preview_url }}
+      RELEASE_SHA: ${{ needs.deploy.outputs.release_sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Verify deployment
-        run: curl -fsS "${{ needs.deploy.outputs.preview_url }}/health" && echo "${{ needs.deploy.outputs.release_sha }}"
+        run: curl -fsS "$PREVIEW_URL/health" && echo "$RELEASE_SHA"
 `)
 	blobSHA := gitBlobSHA1(content)
 
@@ -48,7 +50,7 @@ jobs:
 		t.Fatalf("deploy outputs=%#v", deployBinding.Outputs)
 	}
 
-	verifyCmd := `curl -fsS "${{ needs.deploy.outputs.preview_url }}/health" && echo "${{ needs.deploy.outputs.release_sha }}"`
+	verifyCmd := `curl -fsS "$PREVIEW_URL/health" && echo "$RELEASE_SHA"`
 	verifyBinding, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(
 		content, blobSHA, "verify", verifyCmd, nil, nil,
 	)
@@ -125,6 +127,24 @@ func TestPortableWorkflowOutputsFailClosedOnUnsupportedRefs(t *testing.T) {
 `,
 			jobID: "build", command: `echo "$GITHUB_OUTPUT_EXTRA"`,
 		},
+		"inline needs expression in run rejected": {
+			yaml: `jobs:
+  deploy:
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: echo "preview_url=https://pr19.workers.dev" >> "$GITHUB_OUTPUT"
+  verify:
+    needs: deploy
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: curl -fsS "${{ needs.deploy.outputs.preview_url }}/health"
+`,
+			jobID: "verify", command: `curl -fsS "${{ needs.deploy.outputs.preview_url }}/health"`,
+		},
 		"secrets expression in run still rejected": {
 			yaml: `jobs:
   build:
@@ -140,8 +160,12 @@ func TestPortableWorkflowOutputsFailClosedOnUnsupportedRefs(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			content := []byte(tc.yaml)
-			if _, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(content, gitBlobSHA1(content), tc.jobID, tc.command, nil, nil); err == nil {
+			_, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(content, gitBlobSHA1(content), tc.jobID, tc.command, nil, nil)
+			if err == nil {
 				t.Fatalf("expected %s to fail closed", name)
+			}
+			if name == "inline needs expression in run rejected" && !strings.Contains(err.Error(), "env:") {
+				t.Fatalf("expected actionable env: migration guidance, got %v", err)
 			}
 		})
 	}
