@@ -5,32 +5,37 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "245b58ea2fefc9b3d0fe60dc4325d982a5f34537",
-  "base_tree_sha": "c1e04d763fdf930f8c34e821845c46bf78523b69",
-  "diff_digest_sha256": "2a01f4ec5a2216078d7546dc425b8eafa6be22aa340d867990720fe130c55a18",
+  "base_sha": "0d60b77e2439456ef0095a576166c2483be1532d",
+  "base_tree_sha": "566b3186bcbb056a2aceea4e020da5cbed5fb536",
+  "diff_digest_sha256": "50fe6621e110d704caba2247241719b3aacd19eb5c1c2708fc251f9a79a9dca1",
   "checks": [
     "verify-gate"
   ],
   "changed_files": [
     {
-      "path": ".github/workflows/codeql.yml",
-      "status": "M",
-      "sha256": "70c1c40eb280364d6f33dd0ff43b193306aec04892ed260458adaffe73e1e963"
+      "path": "internal/outputs/json.go",
+      "status": "A",
+      "sha256": "2552310d2a07b104102b0c1ed45e681bad993adb2cae93b6b948b25131fd0310"
     },
     {
-      "path": ".github/workflows/hygiene.yml",
+      "path": "internal/outputs/outputs.go",
       "status": "M",
-      "sha256": "9d80c93b7e8323bb36cd66e35c7a89d3adac884aa0d258677e6f0aaab8564863"
+      "sha256": "2c1e1ee524a60056d3a659589dbb50691062182eaaabf796acc40b85c977417d"
     },
     {
-      "path": "configs/sentinel-workflow-trust.json",
-      "status": "M",
-      "sha256": "4370a3cde41cbc301ef54d606b65981967a47233d35e726fbb06483442594649"
+      "path": "internal/outputs/outputs_bench_test.go",
+      "status": "A",
+      "sha256": "5c6ff940a7f2a268b31b6fec7efc0403bdfdf2fc11747837b6129b1579173263"
     },
     {
-      "path": "tools/cmd/slo-tool/workflow_guardrails_contract_test.go",
-      "status": "M",
-      "sha256": "b7da516e41b59d03ad728ff9f726bad0ea88d3b08de807fa898f3ef420b73e0a"
+      "path": "internal/outputs/outputs_fuzz_test.go",
+      "status": "A",
+      "sha256": "fa63680657a469a6c483442e5489baf91ce1ddfef88a1bdfc3d21a1740637897"
+    },
+    {
+      "path": "internal/outputs/outputs_parity_test.go",
+      "status": "A",
+      "sha256": "d257e591b24feb02342f6c563ff0f84e2d4aba209887e717540857f564073e08"
     }
   ],
   "proof_artifacts": [
