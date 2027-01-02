@@ -125,21 +125,28 @@ func (p *cacheUploadPool) closeAndDrain(drainTimeout time.Duration, cancel conte
 type cacheConnTracker struct {
 	mu     sync.Mutex
 	closed bool
+	max    int
 	conns  map[net.Conn]struct{}
 }
 
-func newCacheConnTracker() *cacheConnTracker {
-	return &cacheConnTracker{conns: make(map[net.Conn]struct{})}
+func newCacheConnTracker(maxConns int) *cacheConnTracker {
+	return &cacheConnTracker{
+		max:   maxConns,
+		conns: make(map[net.Conn]struct{}),
+	}
 }
 
-func (t *cacheConnTracker) add(c net.Conn) bool {
+func (t *cacheConnTracker) add(c net.Conn) (added, closed bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.closed {
-		return false
+		return false, true
+	}
+	if t.max > 0 && len(t.conns) >= t.max {
+		return false, false
 	}
 	t.conns[c] = struct{}{}
-	return true
+	return true, false
 }
 
 func (t *cacheConnTracker) remove(c net.Conn) {
@@ -270,6 +277,12 @@ func (b *RemoteCacheBridge) fetchRemoteObject(outputHex string, expectedSize int
 		b.logger.Warn("remote cache object size mismatch; failing open", "output_id", outputHex, "got", len(objBytes), "want", expectedSize)
 		return nil, false
 	}
+	objSum := sha256.Sum256(objBytes)
+	objSumHex := hex.EncodeToString(objSum[:])
+	if !strings.EqualFold(objSumHex, outputHex) {
+		b.logger.Warn("remote cache object digest mismatch; failing open", "output_id", outputHex, "got_sha256", objSumHex)
+		return nil, false
+	}
 	if err := writeFileAtomic(objPath, objBytes); err != nil {
 		b.logger.Warn("write fetched remote cache object failed; failing open", "output_id", outputHex, "error", err)
 		return nil, false
@@ -288,11 +301,16 @@ func (b *RemoteCacheBridge) uploadRemote(task cacheUploadTask) {
 	objSize := int64(len(objBytes))
 	metaSize := int64(len(task.metaBytes))
 	objSum := sha256.Sum256(objBytes)
+	objSumHex := hex.EncodeToString(objSum[:])
+	if !strings.EqualFold(objSumHex, task.outputHex) {
+		b.logger.Warn("local cache object digest mismatch; aborting remote upload", "output_id", task.outputHex, "got_sha256", objSumHex)
+		return
+	}
 	metaSum := sha256.Sum256(task.metaBytes)
 
 	presignCtx, presignCancel := context.WithTimeout(b.ctx, b.cfg.RequestTimeout)
 	batch, err := b.cfg.Plane.PresignCacheBatch(presignCtx, b.cfg.AttemptID, b.cfg.FenceToken, []CachePresignItem{
-		{Key: cacheCASOutputPrefix + task.outputHex, Method: http.MethodPut, SHA256: hex.EncodeToString(objSum[:]), SizeBytes: &objSize},
+		{Key: cacheCASOutputPrefix + task.outputHex, Method: http.MethodPut, SHA256: objSumHex, SizeBytes: &objSize},
 		{Key: cacheCASActionPrefix + task.actionHex, Method: http.MethodPut, SHA256: hex.EncodeToString(metaSum[:]), SizeBytes: &metaSize},
 	})
 	presignCancel()
