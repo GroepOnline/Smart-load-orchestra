@@ -83,6 +83,14 @@ test("JobSheet.svelte fetches attempts and logs lazily without N+1 calls in Queu
   assert.match(jobSheet, /Resolved Outputs/, "JobSheet must render Resolved Outputs section");
   assert.match(jobSheet, /Cache Telemetry/, "JobSheet must render Attempts & Cache Telemetry section");
   assert.match(jobSheet, /Latest Attempt Logs/, "JobSheet must render Latest Attempt Logs section");
-  assert.doesNotMatch(queueTab, /listJobAttempts|loadJobAttempts/, "QueueTab must not issue N+1 listJobAttempts requests");
-  assert.doesNotMatch(overviewTab, /listJobAttempts|loadJobAttempts/, "OverviewTab must not issue N+1 listJobAttempts requests");
+  assert.doesNotMatch(
+    queueTab,
+    /listJobAttempts|loadJobAttempts/,
+    "QueueTab must not issue N+1 listJobAttempts requests",
+  );
+  assert.doesNotMatch(
+    overviewTab,
+    /listJobAttempts|loadJobAttempts/,
+    "OverviewTab must not issue N+1 listJobAttempts requests",
+  );
 });

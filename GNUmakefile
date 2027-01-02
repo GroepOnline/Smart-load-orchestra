@@ -37,6 +37,7 @@ build-mobile-ui:
 	cd web/mobile && npm ci --ignore-scripts --no-audit --no-fund && npm run build
 
 verify-mobile-ui: build-mobile-ui
+	cd web/mobile && npm run lint
 	cd web/mobile && npm run check
 	cd web/mobile && npm test
 	$(MAKE) verify-mobile-ui-clean

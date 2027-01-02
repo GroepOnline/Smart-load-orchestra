@@ -369,10 +369,7 @@ export function createMobileApiClient(
 
     async getAttemptLogs(attId: string, cursor?: string) {
       const sdk = buildSdk();
-      const res = await sdk.getAttemptLogs<AttemptLogsPage>(
-        { attId },
-        cursor ? { query: { cursor } } : undefined,
-      );
+      const res = await sdk.getAttemptLogs<AttemptLogsPage>({ attId }, cursor ? { query: { cursor } } : undefined);
       return {
         items: Array.isArray(res.data.items) ? res.data.items : [],
         next_cursor: typeof res.data.next_cursor === "string" ? res.data.next_cursor : undefined,
