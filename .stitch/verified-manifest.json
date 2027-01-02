@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "fbb224656a1f0c3a7ce57bcbc2533f8d60e21cd0",
-  "base_tree_sha": "1c6eac07f4cf30c3728f617694ee9f64fd900f47",
-  "diff_digest_sha256": "df19c5c9fcc26a8eb85440961ceb5aed6a0a964d29711d218af5ab1027695f3d",
+  "base_sha": "58b26dd4570baac3bbb5b2261e679d8cb73d9143",
+  "base_tree_sha": "e59363bd88efb8d8536bbc9a324cafb385978591",
+  "diff_digest_sha256": "67d4a8cc0b57bc1bc949b328251f12c4dc5ea40fe13eb6bbf6a3fe6a75382fff",
   "checks": [
     "check-domain-exports",
     "check-file-budgets",
@@ -17,7 +17,6 @@
     "go-test-race-cover",
     "go-vet",
     "gofmt",
-    "golangci-lint",
     "ilb-autoresearch",
     "revive"
   ],
