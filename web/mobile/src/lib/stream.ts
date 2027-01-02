@@ -96,12 +96,14 @@ export function createTelemetryStream(
   async function connectSse(): Promise<boolean> {
     if (!api.hasAuth()) return false;
     controller = new AbortController();
-    const { response: res } = await api.getTelemetryClient().requestResponse("GET", TELEMETRY_OPERATIONS.StreamEvents.path, {
-      query: lastCursor ? { cursor: lastCursor } : undefined,
-      headers: { Accept: "text/event-stream" },
-      signal: controller.signal,
-      timeoutMs: null,
-    });
+    const { response: res } = await api
+      .getTelemetryClient()
+      .requestResponse("GET", TELEMETRY_OPERATIONS.StreamEvents.path, {
+        query: lastCursor ? { cursor: lastCursor } : undefined,
+        headers: { Accept: "text/event-stream" },
+        signal: controller.signal,
+        timeoutMs: null,
+      });
     if (!res.ok || !res.body) {
       return false;
     }

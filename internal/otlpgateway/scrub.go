@@ -1,7 +1,6 @@
 package otlpgateway
 
 import (
-	"maps"
 	"regexp"
 	"strings"
 
@@ -252,16 +251,6 @@ func scrubAnyValueInPlace(v any) any {
 	default:
 		return val
 	}
-}
-
-// StampCanonicalFields ensures canonical service.name, deployment.environment.name,
-// trace_id, and span_id attributes are present on attrs.
-func StampCanonicalFields(attrs map[string]any, service, env, traceID, spanID string) map[string]any {
-	out := maps.Clone(attrs)
-	if out == nil {
-		out = make(map[string]any, 6)
-	}
-	return stampCanonicalFieldsInPlace(out, NormalizeServiceName(service), NormalizeEnvironment(env), traceID, spanID)
 }
 
 func stampCanonicalFieldsInPlace(out map[string]any, canonicalSvc, canonicalEnv, traceID, spanID string) map[string]any {

@@ -50,7 +50,25 @@ func isUnderTrackedGoRoot(p string) bool {
 const (
 	orchestraSDKSrcPrefix   = "packages/orchestra-sdk/src/"
 	orchestraSDKTestsPrefix = "packages/orchestra-sdk/tests/"
+	mobileUISrcPrefix       = "web/mobile/src/"
+	mobileUITestsPrefix     = "web/mobile/tests/"
 )
+
+var mobileUIRootFiles = map[string]struct{}{
+	"web/mobile/public/sw.js":     {},
+	"web/mobile/vite.config.ts":   {},
+	"web/mobile/svelte.config.js": {},
+}
+
+func isCheckedMobileUIFile(p string) bool {
+	if _, ok := mobileUIRootFiles[p]; ok {
+		return true
+	}
+	if !strings.HasPrefix(p, mobileUISrcPrefix) {
+		return false
+	}
+	return strings.HasSuffix(p, ".svelte") || strings.HasSuffix(p, ".ts") || strings.HasSuffix(p, ".css")
+}
 
 var orchestraSDKGeneratedFiles = map[string]struct{}{
 	"packages/orchestra-sdk/src/generated.ts":           {},
@@ -79,6 +97,9 @@ func isCheckedBudgetFile(relPath string) bool {
 	if strings.HasPrefix(p, orchestraSDKSrcPrefix) && strings.HasSuffix(p, ".ts") {
 		return !isGeneratedOrchestraSDKFile(p)
 	}
+	if isCheckedMobileUIFile(p) {
+		return true
+	}
 	if !strings.HasSuffix(p, ".go") {
 		return false
 	}
@@ -91,6 +112,9 @@ func isCheckedBudgetFile(relPath string) bool {
 func isCheckedTestBudgetFile(relPath string) bool {
 	p := filepath.ToSlash(strings.TrimPrefix(relPath, "./"))
 	if strings.HasPrefix(p, orchestraSDKTestsPrefix) && strings.HasSuffix(p, ".mjs") {
+		return true
+	}
+	if strings.HasPrefix(p, mobileUITestsPrefix) && strings.HasSuffix(p, ".mjs") {
 		return true
 	}
 	if !strings.HasSuffix(p, "_test.go") {
@@ -143,7 +167,12 @@ func loadBaselineFile(path string) (baselineFile, error) {
 
 func listTrackedFiles(root string) ([]string, []string, error) {
 	args := append([]string{"-C", root, "ls-files", "-z", "--"}, trackedGoRoots...)
-	args = append(args, "*.sh", "*.lua", "packages/orchestra-sdk/src", "packages/orchestra-sdk/tests")
+	args = append(args,
+		"*.sh", "*.lua",
+		"packages/orchestra-sdk/src", "packages/orchestra-sdk/tests",
+		"web/mobile/src", "web/mobile/tests",
+		"web/mobile/public/sw.js", "web/mobile/vite.config.ts", "web/mobile/svelte.config.js",
+	)
 	cmd := exec.CommandContext(context.Background(), "git", args...) //nolint:gosec // internal developer tool invokes controlled subprocess
 	out, err := cmd.Output()
 	if err != nil {
@@ -257,10 +286,13 @@ func writeViolations(out io.Writer, violations []string, label string) error {
 }
 
 type fileKindCounts struct {
-	goCount  int
-	shCount  int
-	luaCount int
-	tsCount  int
+	goCount     int
+	shCount     int
+	luaCount    int
+	tsCount     int
+	svelteCount int
+	cssCount    int
+	jsCount     int
 }
 
 func countByKind(names []string) fileKindCounts {
@@ -273,6 +305,12 @@ func countByKind(names []string) fileKindCounts {
 			c.luaCount++
 		case strings.HasSuffix(rel, ".ts"):
 			c.tsCount++
+		case strings.HasSuffix(rel, ".svelte"):
+			c.svelteCount++
+		case strings.HasSuffix(rel, ".css"):
+			c.cssCount++
+		case strings.HasSuffix(rel, ".js"):
+			c.jsCount++
 		default:
 			c.goCount++
 		}
@@ -288,8 +326,8 @@ func validateAll(out io.Writer, counts map[string]int, astScanned astScanResult,
 		return writeViolations(out, violations, "budget")
 	}
 	kinds := countByKind(names)
-	_, err := fmt.Fprintf(out, "OK: %d tracked files (%d Go, %d shell, %d Lua, %d TS) within %d-line budget (%d ratcheted); %d funcs (%d ratcheted), %d types (%d ratcheted), %d internal pkgs (%d ratcheted)\n",
-		len(counts), kinds.goCount, kinds.shCount, kinds.luaCount, kinds.tsCount, maxLines, len(b.Files),
+	_, err := fmt.Fprintf(out, "OK: %d tracked files (%d Go, %d shell, %d Lua, %d TS, %d Svelte, %d CSS, %d JS) within %d-line budget (%d ratcheted); %d funcs (%d ratcheted), %d types (%d ratcheted), %d internal pkgs (%d ratcheted)\n",
+		len(counts), kinds.goCount, kinds.shCount, kinds.luaCount, kinds.tsCount, kinds.svelteCount, kinds.cssCount, kinds.jsCount, maxLines, len(b.Files),
 		len(astScanned.Funcs), len(b.Functions), len(astScanned.Structs), len(b.Structs),
 		len(internalPkgs), len(b.InternalPackages))
 	return err

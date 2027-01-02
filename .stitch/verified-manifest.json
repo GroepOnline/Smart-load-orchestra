@@ -5,16 +5,18 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "4794cc120cdd862deebca2718fe8a7f7553b56fb",
-  "base_tree_sha": "7ad040b49dd6eeec764f61797b7a619eb9467b98",
-  "diff_digest_sha256": "bbc9c3bda0ce018ddaab31061201baa266b2ff75682df0e1afffd3c5fd96a299",
+  "base_sha": "bb9d2bcddcd0e104b4f72ca85598a88175ccacb8",
+  "base_tree_sha": "b4b1765e8036862b162da367838a1ebb3c357298",
+  "diff_digest_sha256": "40db4ed9338a0730f24c033375869f4dff7f87913b8f574eb92da520c52af499",
   "checks": [
     "build",
+    "domain-proof",
+    "govulncheck",
+    "ilb-autoresearch",
     "verify-file-budgets",
-    "verify-fuzz-parity",
     "verify-lint-go",
-    "verify-security",
-    "verify-unit-race"
+    "verify-test-only-prod-funcs",
+    "verify-unit-pbt-cov"
   ],
   "changed_files": [
     {
@@ -35,7 +37,7 @@
     {
       "path": "internal/otlpgateway/scrub.go",
       "status": "M",
-      "sha256": "a21e89df6651d493b289e593efd6867ec63fe8f05ff1a3ccab4b510f3260eb9b"
+      "sha256": "0dddfac9360e7bc93a1eae075207bce84c3f1eccaed59f6eb23fc7bea182f0de"
     },
     {
       "path": "internal/otlpgateway/scrub_fastpath.go",
