@@ -112,6 +112,10 @@ if (cmd === "ci") {
   process.exit(0);
 }
 if (cmd === "run" || cmd === "pack") {
+  if (cmd === "run" && args[1] === "build" && process.env.FAKE_NPM_BUILD_EXIT) {
+    console.error("simulated npm run build failure");
+    process.exit(Number(process.env.FAKE_NPM_BUILD_EXIT));
+  }
   execFileSync(realNpm, args, {
     stdio: "inherit",
     env: {
@@ -446,6 +450,41 @@ test("release-sdks.yml publishes distinct consecutive milestones, stable after m
       6,
       "expected exactly 1 npm run build per pack run (prepack must not trigger a second build)",
     );
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("release-sdks.yml stage step aborts before pack or publish when npm run build fails", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "slo-sdk-build-fail-"));
+  try {
+    const binDir = path.join(tmp, "bin");
+    const runnerTemp = path.join(tmp, "runner-temp");
+    const registryFile = path.join(tmp, "registry.json");
+    const invocationsFile = path.join(tmp, "npm-invocations.jsonl");
+    fs.mkdirSync(binDir, { recursive: true });
+    fs.mkdirSync(runnerTemp, { recursive: true });
+    createFakeNpmShim(binDir, registryFile, invocationsFile);
+    const workDir = createFakeWorkspace(path.join(tmp, "w-fail"), "failing-build-src");
+
+    const res = runStageAndPublish({
+      workDir,
+      binDir,
+      runnerTemp,
+      releaseTag: "v0.51.5",
+      releaseVersion: "0.51.5",
+      npmDistTag: "latest",
+      extraEnv: { FAKE_NPM_BUILD_EXIT: "42" },
+    });
+
+    assert.equal(res.stageRes.status, 42, "stage step must propagate npm run build exit status");
+    assert.equal(res.stageOutputs.orchestra_sdk_pending, undefined, "failed build must not emit pending output");
+    assert.equal(res.pubRes, null, "publish step must not run after a failed build");
+
+    const invocations = readNpmInvocations(invocationsFile);
+    assert.equal(invocations.filter((e) => e.cmd === "run" && e.args[1] === "build").length, 1);
+    assert.equal(invocations.filter((e) => e.cmd === "pack").length, 0, "npm pack must not run after build failure");
+    assert.equal(invocations.filter((e) => e.cmd === "publish").length, 0, "npm publish must not run");
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

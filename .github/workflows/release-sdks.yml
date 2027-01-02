@@ -322,6 +322,7 @@ jobs:
           ' "$stage_dir" "$RELEASE_VERSION")"
 
           tarball="$(
+            set -euo pipefail
             cd "$stage_dir"
             npm ci --ignore-scripts --no-audit --no-fund >&2
             npm run build >&2
