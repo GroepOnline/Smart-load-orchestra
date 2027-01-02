@@ -4,16 +4,12 @@ package domain
 type WebhookAuthMode string
 
 const (
-	// WebhookAuthModeClientCredentials exchanges a client secret at an OAuth 2.1 token endpoint.
 	WebhookAuthModeClientCredentials WebhookAuthMode = "client_credentials"
-	// WebhookAuthModePrivateKeyJWT authenticates at an OAuth 2.1 token endpoint using a signed JWT assertion.
-	WebhookAuthModePrivateKeyJWT WebhookAuthMode = "private_key_jwt"
-	// WebhookAuthModeStaticBearer attaches a static bearer token resolved from a SecretRef.
-	WebhookAuthModeStaticBearer WebhookAuthMode = "static_bearer"
+	WebhookAuthModePrivateKeyJWT     WebhookAuthMode = "private_key_jwt"
+	WebhookAuthModeStaticBearer      WebhookAuthMode = "static_bearer"
 )
 
-// WebhookAuth configures optional OAuth 2.1 or static Bearer authentication
-// for outbound webhook deliveries using SecretRef identifiers.
+// WebhookAuth configures optional OAuth 2.1 or static Bearer authentication for outbound webhooks.
 type WebhookAuth struct {
 	Mode                   WebhookAuthMode `json:"mode"`
 	TokenURL               string          `json:"token_url,omitempty"`
@@ -28,22 +24,16 @@ type WebhookAuth struct {
 	TokenRef               string          `json:"token_ref,omitempty"`
 }
 
-// WebhookConnectorKind selects an optional outbound connector routing template
-// for a WebhookDestination.
+// WebhookConnectorKind selects an optional outbound connector routing template.
 type WebhookConnectorKind string
 
 const (
-	// WebhookConnectorKindGeneric sends the raw Orchestra event payload unchanged.
-	WebhookConnectorKindGeneric WebhookConnectorKind = "generic"
-	// WebhookConnectorKindLinear renders a Linear workflow routing envelope.
-	WebhookConnectorKindLinear WebhookConnectorKind = "linear"
-	// WebhookConnectorKindComposio renders a Composio action routing envelope.
+	WebhookConnectorKindGeneric  WebhookConnectorKind = "generic"
+	WebhookConnectorKindLinear   WebhookConnectorKind = "linear"
 	WebhookConnectorKindComposio WebhookConnectorKind = "composio"
 )
 
-// WebhookConnectorTemplate declaratively routes outbound webhook events to an
-// external connector target (such as Linear or Composio) without hardcoding
-// upstream team IDs, app slugs, or credentials.
+// WebhookConnectorTemplate declaratively routes outbound webhook events to external targets.
 type WebhookConnectorTemplate struct {
 	Kind      WebhookConnectorKind `json:"kind"`
 	Action    string               `json:"action,omitempty"`
@@ -62,4 +52,49 @@ type WebhookDestination struct {
 	Headers       map[string]string         `json:"headers,omitempty"`
 	SecretHeaders map[string]string         `json:"secret_headers,omitempty"`
 	Connector     *WebhookConnectorTemplate `json:"connector,omitempty"`
+}
+
+// WebhookSignatureScheme selects the verification scheme enforced on inbound webhooks.
+type WebhookSignatureScheme string
+
+const (
+	WebhookSignatureStandardWebhooks WebhookSignatureScheme = "standard_webhooks"
+	WebhookSignatureLinear           WebhookSignatureScheme = "linear"
+	WebhookSignatureGitHub           WebhookSignatureScheme = "github"
+	WebhookSignatureComposio         WebhookSignatureScheme = "composio"
+	WebhookSignatureBearer           WebhookSignatureScheme = "bearer"
+)
+
+func (s WebhookSignatureScheme) Valid() bool {
+	return s == WebhookSignatureStandardWebhooks || s == WebhookSignatureLinear || s == WebhookSignatureGitHub || s == WebhookSignatureComposio || s == WebhookSignatureBearer
+}
+
+// WebhookVendor selects a built-in inbound payload normalizer for a Source.
+type WebhookVendor string
+
+const (
+	WebhookVendorCanonical       WebhookVendor = "canonical"
+	WebhookVendorGeneric         WebhookVendor = "generic"
+	WebhookVendorLinear          WebhookVendor = "linear"
+	WebhookVendorGitHub          WebhookVendor = "github"
+	WebhookVendorComposio        WebhookVendor = "composio"
+	WebhookVendorChefGroepStatus WebhookVendor = "chefgroep_status"
+)
+
+func (v WebhookVendor) Valid() bool {
+	return v == WebhookVendorCanonical || v == WebhookVendorGeneric || v == WebhookVendorLinear || v == WebhookVendorGitHub || v == WebhookVendorComposio || v == WebhookVendorChefGroepStatus
+}
+
+// SourceIngestMapping declaratively maps vendor webhook payloads into canonical IngestEvent fields.
+type SourceIngestMapping struct {
+	Vendor          WebhookVendor     `json:"vendor,omitempty"`
+	SourceName      string            `json:"source_name,omitempty"`
+	EventTypeHeader string            `json:"event_type_header,omitempty"`
+	EventTypePath   string            `json:"event_type_path,omitempty"`
+	SubjectPath     string            `json:"subject_path,omitempty"`
+	LabelPath       string            `json:"label_path,omitempty"`
+	MessagePath     string            `json:"message_path,omitempty"`
+	TimestampPath   string            `json:"timestamp_path,omitempty"`
+	DetailFields    map[string]string `json:"detail_fields,omitempty"`
+	StaticLabels    map[string]string `json:"static_labels,omitempty"`
 }

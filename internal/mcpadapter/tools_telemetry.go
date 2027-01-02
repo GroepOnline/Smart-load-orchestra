@@ -3,6 +3,7 @@ package mcpadapter
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 )
@@ -75,6 +76,7 @@ func telemetryTools() []ToolDef {
 		listTool("list_ilb_insights", "List ILB placement decision traces with cursor pagination.", PlaneTelemetry, "/v1/telemetry/ilb/insights", nil),
 		listTool("list_audit_logs", "List telemetry audit log records with cursor pagination.", PlaneTelemetry, "/v1/telemetry/audit", nil),
 		listTool("list_events", "List telemetry events with optional cursor, limit, type, entity_id, or provenance filter.", PlaneTelemetry, "/v1/telemetry/events", []string{"type", "entity_id", "provenance"}),
+		ingestTelemetryEventTool(),
 		{
 			Name:        "list_dlq",
 			Description: "List dead-lettered webhook deliveries for a subscription ID.",
@@ -209,6 +211,45 @@ func handleReplayDLQ(ctx context.Context, do RequestFunc, args map[string]any) (
 		Plane:   PlaneTelemetry,
 		Method:  http.MethodPost,
 		Path:    "/v1/telemetry/dlq/" + id + "/replay",
+		Body:    raw,
+		Headers: hdr,
+	})
+}
+
+func ingestTelemetryEventTool() ToolDef {
+	return ToolDef{
+		Name:        "ingest_telemetry_event",
+		Description: "Ingest an external telemetry event into the telemetry plane for audit, metrics, and EventTrigger evaluation.",
+		Scope:       ScopeWrite,
+		Annotations: writeAnnotations(false, false, false),
+		InputSchema: objectSchema(map[string]any{
+			"event":           map[string]any{"type": "object", "description": "Telemetry event payload (type, entity_id, source, provenance, optional id, priority, metadata)."},
+			"idempotency_key": map[string]any{"type": "string", "description": "Optional Idempotency-Key header."},
+		}, "event"),
+		Handler: handleIngestTelemetryEvent,
+	}
+}
+
+func handleIngestTelemetryEvent(ctx context.Context, do RequestFunc, args map[string]any) (any, error) {
+	eventObj, err := optObjectArg(args, "event")
+	if err != nil {
+		return nil, err
+	}
+	if eventObj == nil {
+		return nil, fmt.Errorf("event is required and must be a JSON object")
+	}
+	raw, err := json.Marshal(eventObj)
+	if err != nil {
+		return nil, err
+	}
+	hdr, err := buildMutationHeaders(args)
+	if err != nil {
+		return nil, err
+	}
+	return dispatchJSON(ctx, do, APIRequest{
+		Plane:   PlaneTelemetry,
+		Method:  http.MethodPost,
+		Path:    "/v1/telemetry/events/ingest",
 		Body:    raw,
 		Headers: hdr,
 	})

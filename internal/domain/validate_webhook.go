@@ -7,31 +7,16 @@ import (
 )
 
 const (
-	// MaxWebhookHeaders bounds the combined number of static and secret custom
-	// headers permitted on a WebhookDestination.
-	MaxWebhookHeaders = 16
-	// MaxWebhookHeadersBytes bounds the combined header name and value bytes
-	// permitted on a WebhookDestination.
-	MaxWebhookHeadersBytes = 8192
-	// MaxWebhookConnectorTargetEntries bounds connector target map entries.
-	MaxWebhookConnectorTargetEntries = 16
-	// MaxWebhookConnectorFieldMapEntries bounds connector field_map entries.
+	MaxWebhookHeaders                  = 16
+	MaxWebhookHeadersBytes             = 8192
+	MaxWebhookConnectorTargetEntries   = 16
 	MaxWebhookConnectorFieldMapEntries = 32
-	// MaxWebhookConnectorTemplateBytes bounds serialized connector target/field_map bytes.
-	MaxWebhookConnectorTemplateBytes = 4096
+	MaxWebhookConnectorTemplateBytes   = 4096
 )
 
 var reservedWebhookHeaders = map[string]struct{}{
-	"host":              {},
-	"content-length":    {},
-	"content-type":      {},
-	"transfer-encoding": {},
-	"trailer":           {},
-	"authorization":     {},
-	"user-agent":        {},
-	"webhook-id":        {},
-	"webhook-timestamp": {},
-	"webhook-signature": {},
+	"host": {}, "content-length": {}, "content-type": {}, "transfer-encoding": {}, "trailer": {},
+	"authorization": {}, "user-agent": {}, "webhook-id": {}, "webhook-timestamp": {}, "webhook-signature": {},
 }
 
 func validateWebhookAuth(kind EntityKind, a *WebhookAuth) error {
@@ -39,16 +24,9 @@ func validateWebhookAuth(kind EntityKind, a *WebhookAuth) error {
 		return nil
 	}
 	for field, val := range map[string]string{
-		"auth.token_url":                 a.TokenURL,
-		"auth.client_id":                 a.ClientID,
-		"auth.client_secret_ref":         a.ClientSecretRef,
-		"auth.client_secret_auth_method": a.ClientSecretAuthMethod,
-		"auth.private_key_ref":           a.PrivateKeyRef,
-		"auth.key_id":                    a.KeyID,
-		"auth.audience":                  a.Audience,
-		"auth.resource":                  a.Resource,
-		"auth.scope":                     a.Scope,
-		"auth.token_ref":                 a.TokenRef,
+		"auth.token_url": a.TokenURL, "auth.client_id": a.ClientID, "auth.client_secret_ref": a.ClientSecretRef,
+		"auth.client_secret_auth_method": a.ClientSecretAuthMethod, "auth.private_key_ref": a.PrivateKeyRef,
+		"auth.key_id": a.KeyID, "auth.audience": a.Audience, "auth.resource": a.Resource, "auth.scope": a.Scope, "auth.token_ref": a.TokenRef,
 	} {
 		if strings.ContainsAny(val, "\r\n") {
 			return invalid(kind, field, "must not contain CR or LF characters")
@@ -65,15 +43,8 @@ func validateWebhookAuth(kind EntityKind, a *WebhookAuth) error {
 		return invalid(kind, "auth.mode", fmt.Sprintf("invalid value %q", a.Mode))
 	}
 }
-
 func validateClientCredentialsAuth(kind EntityKind, a *WebhookAuth) error {
-	if err := checkHTTPSURL(kind, "auth.token_url", a.TokenURL); err != nil {
-		return err
-	}
-	if err := checkNonEmpty(kind, "auth.client_id", a.ClientID); err != nil {
-		return err
-	}
-	if err := checkRef(kind, "auth.client_secret_ref", a.ClientSecretRef, KindSecretRef); err != nil {
+	if err := firstErr(checkHTTPSURL(kind, "auth.token_url", a.TokenURL), checkNonEmpty(kind, "auth.client_id", a.ClientID), checkRef(kind, "auth.client_secret_ref", a.ClientSecretRef, KindSecretRef)); err != nil {
 		return err
 	}
 	if a.ClientSecretAuthMethod != "" && a.ClientSecretAuthMethod != "client_secret_basic" && a.ClientSecretAuthMethod != "client_secret_post" {
@@ -84,15 +55,8 @@ func validateClientCredentialsAuth(kind EntityKind, a *WebhookAuth) error {
 	}
 	return nil
 }
-
 func validatePrivateKeyJWTAuth(kind EntityKind, a *WebhookAuth) error {
-	if err := checkHTTPSURL(kind, "auth.token_url", a.TokenURL); err != nil {
-		return err
-	}
-	if err := checkNonEmpty(kind, "auth.client_id", a.ClientID); err != nil {
-		return err
-	}
-	if err := checkRef(kind, "auth.private_key_ref", a.PrivateKeyRef, KindSecretRef); err != nil {
+	if err := firstErr(checkHTTPSURL(kind, "auth.token_url", a.TokenURL), checkNonEmpty(kind, "auth.client_id", a.ClientID), checkRef(kind, "auth.private_key_ref", a.PrivateKeyRef, KindSecretRef)); err != nil {
 		return err
 	}
 	if a.ClientSecretRef != "" || a.ClientSecretAuthMethod != "" || a.TokenRef != "" {
@@ -100,7 +64,6 @@ func validatePrivateKeyJWTAuth(kind EntityKind, a *WebhookAuth) error {
 	}
 	return nil
 }
-
 func validateStaticBearerAuth(kind EntityKind, a *WebhookAuth) error {
 	if err := checkRef(kind, "auth.token_ref", a.TokenRef, KindSecretRef); err != nil {
 		return err
@@ -111,7 +74,6 @@ func validateStaticBearerAuth(kind EntityKind, a *WebhookAuth) error {
 	}
 	return nil
 }
-
 func checkHTTPSURL(kind EntityKind, field, raw string) error {
 	if strings.TrimSpace(raw) == "" {
 		return invalid(kind, field, "must be non-empty")
@@ -122,7 +84,6 @@ func checkHTTPSURL(kind EntityKind, field, raw string) error {
 	}
 	return nil
 }
-
 func validateWebhookHeaders(kind EntityKind, headers, secretHeaders map[string]string) error {
 	if len(headers)+len(secretHeaders) > MaxWebhookHeaders {
 		return invalid(kind, "headers", fmt.Sprintf("total custom headers must not exceed %d", MaxWebhookHeaders))
@@ -139,10 +100,7 @@ func validateWebhookHeaders(kind EntityKind, headers, secretHeaders map[string]s
 		totalBytes += len(k) + len(v)
 	}
 	for k, ref := range secretHeaders {
-		if err := validateHeaderName(kind, "secret_headers", k, seen); err != nil {
-			return err
-		}
-		if err := checkRef(kind, "secret_headers", ref, KindSecretRef); err != nil {
+		if err := firstErr(validateHeaderName(kind, "secret_headers", k, seen), checkRef(kind, "secret_headers", ref, KindSecretRef)); err != nil {
 			return err
 		}
 		totalBytes += len(k) + len(ref)
@@ -153,15 +111,13 @@ func validateWebhookHeaders(kind EntityKind, headers, secretHeaders map[string]s
 	return nil
 }
 
-// ValidateResolvedWebhookHeadersSize enforces MaxWebhookHeadersBytes against
-// static custom headers and resolved secret header values at delivery time.
+// ValidateResolvedWebhookHeadersSize enforces MaxWebhookHeadersBytes at delivery time.
 func ValidateResolvedWebhookHeadersSize(headers, resolvedSecretHeaders map[string]string) error {
 	totalBytes := 0
-	for k, v := range headers {
-		totalBytes += len(k) + len(v)
-	}
-	for k, v := range resolvedSecretHeaders {
-		totalBytes += len(k) + len(v)
+	for _, m := range []map[string]string{headers, resolvedSecretHeaders} {
+		for k, v := range m {
+			totalBytes += len(k) + len(v)
+		}
 	}
 	if totalBytes > MaxWebhookHeadersBytes {
 		return invalid(KindWebhookDestination, "headers", fmt.Sprintf("total resolved custom header size must not exceed %d bytes", MaxWebhookHeadersBytes))
@@ -187,15 +143,12 @@ func validateHeaderName(kind EntityKind, field, name string, seen map[string]str
 func isHTTPHeaderToken(s string) bool {
 	for i := 0; i < len(s); i++ {
 		c := s[i]
-		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-		isSymbol := strings.IndexByte("!#$%&'*+-.^_`|~", c) >= 0
-		if !isAlphaNum && !isSymbol {
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && strings.IndexByte("!#$%&'*+-.^_`|~", c) < 0 {
 			return false
 		}
 	}
 	return true
 }
-
 func validateWebhookConnector(kind EntityKind, c *WebhookConnectorTemplate) error {
 	if c == nil {
 		return nil
@@ -208,22 +161,14 @@ func validateWebhookConnector(kind EntityKind, c *WebhookConnectorTemplate) erro
 	if c.Kind != WebhookConnectorKindGeneric && strings.TrimSpace(c.Action) == "" {
 		return invalid(kind, "connector.action", "must be non-empty for linear and composio connectors")
 	}
-	if c.Action != "" {
-		if len(c.Action) > 128 || !isConnectorActionSlug(c.Action) {
-			return invalid(kind, "connector.action", fmt.Sprintf("invalid action identifier %q", c.Action))
-		}
+	if c.Action != "" && (len(c.Action) > 128 || !isConnectorActionSlug(c.Action)) {
+		return invalid(kind, "connector.action", fmt.Sprintf("invalid action identifier %q", c.Action))
 	}
-	if c.DedupeKey != "" {
-		if len(c.DedupeKey) > 256 || strings.ContainsAny(c.DedupeKey, "\r\n\x00") {
-			return invalid(kind, "connector.dedupe_key", "must be at most 256 bytes without CR, LF, or NUL")
-		}
+	if c.DedupeKey != "" && (len(c.DedupeKey) > 256 || strings.ContainsAny(c.DedupeKey, "\r\n\x00")) {
+		return invalid(kind, "connector.dedupe_key", "must be at most 256 bytes without CR, LF, or NUL")
 	}
-	if err := validateConnectorMap(kind, "connector.target", c.Target, MaxWebhookConnectorTargetEntries); err != nil {
-		return err
-	}
-	return validateConnectorMap(kind, "connector.field_map", c.FieldMap, MaxWebhookConnectorFieldMapEntries)
+	return firstErr(validateConnectorMap(kind, "connector.target", c.Target, MaxWebhookConnectorTargetEntries), validateConnectorMap(kind, "connector.field_map", c.FieldMap, MaxWebhookConnectorFieldMapEntries))
 }
-
 func validateConnectorMap(kind EntityKind, field string, m map[string]string, maxEntries int) error {
 	if len(m) > maxEntries {
 		return invalid(kind, field, fmt.Sprintf("must not exceed %d entries", maxEntries))
@@ -243,13 +188,10 @@ func validateConnectorMap(kind EntityKind, field string, m map[string]string, ma
 	}
 	return nil
 }
-
 func isConnectorActionSlug(s string) bool {
 	for i := 0; i < len(s); i++ {
 		c := s[i]
-		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-		isAllowed := c == '_' || c == '-' || c == '.' || c == ':' || c == '/'
-		if !isAlphaNum && !isAllowed {
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '_' && c != '-' && c != '.' && c != ':' && c != '/' {
 			return false
 		}
 	}
