@@ -1,6 +1,11 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -71,6 +76,190 @@ func TestPrivateModulesStagingScriptManifestRegression(t *testing.T) {
 			script := extractPrivateModulesStageScript(t, filepath.Join(root, wf.relPath))
 			runPrivateModulesManifestCases(t, script)
 		})
+	}
+}
+
+func TestPrivateModulesStagingScriptEscapesVersionFilenames(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Fatalf("jq is required to run private-modules version escaping regression: %v", err)
+	}
+	root := repoRoot(t)
+	fixture := buildSyntheticUppercaseModuleProxy(t)
+
+	for _, wf := range privateModulesWorkflows {
+		t.Run(wf.relPath, func(t *testing.T) {
+			t.Parallel()
+			script := extractPrivateModulesStageScript(t, filepath.Join(root, wf.relPath))
+			assertUppercaseVersionStaging(t, script, fixture)
+		})
+	}
+}
+
+type syntheticProxyFixture struct {
+	proxyDir string
+	modPath  string
+	escPath  string
+	modVer   string
+	escVer   string
+	goMod    string
+	goSum    string
+}
+
+func buildSyntheticUppercaseModuleProxy(t *testing.T) syntheticProxyFixture {
+	t.Helper()
+	const (
+		modPath = "github.com/GroepOnline/TestMod"
+		escPath = "github.com/!groep!online/!test!mod"
+		modVer  = "v0.1.0-RC.1"
+		escVer  = "v0.1.0-!r!c.1"
+	)
+	proxyDir := t.TempDir()
+	vdir := filepath.Join(proxyDir, filepath.FromSlash(escPath), "@v")
+	if err := os.MkdirAll(vdir, 0o755); err != nil {
+		t.Fatalf("mkdir upstream proxy: %v", err)
+	}
+
+	modBytes := []byte("module " + modPath + "\n\ngo 1.26.7\n")
+	docBytes := []byte("package testmod\n")
+	infoBytes := []byte(`{"Version":"` + modVer + `","Time":"2026-01-01T00:00:00Z"}` + "\n")
+
+	zipBytes, zipHash := buildSyntheticModuleZip(t, modPath+"@"+modVer, map[string][]byte{
+		"go.mod": modBytes,
+		"doc.go": docBytes,
+	})
+	modHash := computeDirHash1([]hashedEntry{{name: "go.mod", data: modBytes}})
+
+	writeFixtureFile(t, filepath.Join(vdir, escVer+".info"), infoBytes)
+	writeFixtureFile(t, filepath.Join(vdir, escVer+".mod"), modBytes)
+	writeFixtureFile(t, filepath.Join(vdir, escVer+".zip"), zipBytes)
+	writeFixtureFile(t, filepath.Join(vdir, escVer+".ziphash"), []byte(zipHash+"\n"))
+	writeFixtureFile(t, filepath.Join(vdir, "list"), []byte(modVer+"\n"))
+
+	return syntheticProxyFixture{
+		proxyDir: proxyDir,
+		modPath:  modPath,
+		escPath:  escPath,
+		modVer:   modVer,
+		escVer:   escVer,
+		goMod:    "module example.com/consumer\n\ngo 1.27.5\n\nrequire " + modPath + " " + modVer + "\n",
+		goSum:    fmt.Sprintf("%s %s %s\n%s %s/go.mod %s\n", modPath, modVer, zipHash, modPath, modVer, modHash),
+	}
+}
+
+type hashedEntry struct {
+	name string
+	data []byte
+}
+
+func buildSyntheticModuleZip(t *testing.T, prefix string, files map[string][]byte) ([]byte, string) {
+	t.Helper()
+	names := make([]string, 0, len(files))
+	for name := range files {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	entries := make([]hashedEntry, 0, len(names))
+	for _, name := range names {
+		fullName := prefix + "/" + name
+		w, err := zw.Create(fullName)
+		if err != nil {
+			t.Fatalf("create zip entry %s: %v", fullName, err)
+		}
+		if _, err := w.Write(files[name]); err != nil {
+			t.Fatalf("write zip entry %s: %v", fullName, err)
+		}
+		entries = append(entries, hashedEntry{name: fullName, data: files[name]})
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("close synthetic module zip: %v", err)
+	}
+	return buf.Bytes(), computeDirHash1(entries)
+}
+
+func computeDirHash1(entries []hashedEntry) string {
+	sorted := slices.Clone(entries)
+	slices.SortFunc(sorted, func(a, b hashedEntry) int {
+		return strings.Compare(a.name, b.name)
+	})
+	var summary bytes.Buffer
+	for _, entry := range sorted {
+		sum := sha256.Sum256(entry.data)
+		fmt.Fprintf(&summary, "%x  %s\n", sum, entry.name)
+	}
+	total := sha256.Sum256(summary.Bytes())
+	return "h1:" + base64.StdEncoding.EncodeToString(total[:])
+}
+
+func writeFixtureFile(t *testing.T, path string, data []byte) {
+	t.Helper()
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatalf("write %s: %v", path, err)
+	}
+}
+
+func assertUppercaseVersionStaging(t *testing.T, script string, fx syntheticProxyFixture) {
+	t.Helper()
+	workDir := t.TempDir()
+	runnerTemp := t.TempDir()
+	writeFixtureFile(t, filepath.Join(workDir, "go.mod"), []byte(fx.goMod))
+	writeFixtureFile(t, filepath.Join(workDir, "go.sum"), []byte(fx.goSum))
+
+	cmd := exec.Command("bash", "-c", script)
+	cmd.Dir = workDir
+	cmd.Env = append(cleanPrivateModulesTestEnv(runnerTemp), "GROEPONLINE_GOPROXY=file://"+fx.proxyDir)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("staging script failed for uppercase version: %v\noutput:\n%s", err, out)
+	}
+
+	stagedVDir := filepath.Join(runnerTemp, "private-mod-proxy", filepath.FromSlash(fx.escPath), "@v")
+	for _, ext := range []string{".info", ".mod", ".zip", ".ziphash"} {
+		if _, err := os.Stat(filepath.Join(stagedVDir, fx.escVer+ext)); err != nil {
+			t.Errorf("missing escaped proxy file %s: %v", fx.escVer+ext, err)
+		}
+		if _, err := os.Stat(filepath.Join(stagedVDir, fx.modVer+ext)); !os.IsNotExist(err) {
+			t.Errorf("unexpected unescaped proxy file %s (err=%v)", fx.modVer+ext, err)
+		}
+	}
+
+	listBytes, err := os.ReadFile(filepath.Join(stagedVDir, "list"))
+	if err != nil {
+		t.Fatalf("read staged list: %v", err)
+	}
+	if string(listBytes) != fx.modVer+"\n" {
+		t.Errorf("staged list = %q, want canonical %q", string(listBytes), fx.modVer+"\n")
+	}
+
+	infoBytes, err := os.ReadFile(filepath.Join(stagedVDir, fx.escVer+".info"))
+	if err != nil {
+		t.Fatalf("read staged info: %v", err)
+	}
+	if !strings.Contains(string(infoBytes), `"`+fx.modVer+`"`) {
+		t.Errorf("staged .info = %q, want canonical version %q", string(infoBytes), fx.modVer)
+	}
+
+	dlModCache := t.TempDir()
+	t.Cleanup(func() {
+		_ = filepath.WalkDir(dlModCache, func(p string, d os.DirEntry, err error) error {
+			if err == nil && d.IsDir() {
+				_ = os.Chmod(p, 0o700)
+			}
+			return nil
+		})
+	})
+	dlCmd := exec.Command("go", "mod", "download", "-json", "--", fx.modPath+"@"+fx.modVer)
+	dlCmd.Dir = workDir
+	dlCmd.Env = append(cleanPrivateModulesTestEnv(runnerTemp),
+		"GOMODCACHE="+dlModCache,
+		"GOPROXY=file://"+filepath.Join(runnerTemp, "private-mod-proxy")+",off",
+		"GONOPROXY=",
+		"GONOSUMDB=github.com/GroepOnline/*",
+	)
+	if out, err := dlCmd.CombinedOutput(); err != nil {
+		t.Fatalf("downstream go mod download from staged file proxy failed: %v\noutput:\n%s", err, out)
 	}
 }
 
@@ -275,6 +464,12 @@ func verifyPrivateModulesStageJob(t *testing.T, relPath string, job map[string]a
 		"GROEPONLINE_GOPROXY",
 		"GROEPONLINE_GO_MODULES_TOKEN",
 		"EMPTY_PROXY",
+		`esc_ver="$(printf '%s' "$mod_ver" | sed 's/\([A-Z]\)/!\L\1/g')"`,
+		`"${vdir}/${esc_ver}.info"`,
+		`"${vdir}/${esc_ver}.mod"`,
+		`"${vdir}/${esc_ver}.zip"`,
+		`"${vdir}/${esc_ver}.ziphash"`,
+		`printf '%s\n' "$mod_ver" >> "${vdir}/list"`,
 	} {
 		if !strings.Contains(runScript, want) {
 			t.Errorf("%s private-modules script missing %q", relPath, want)

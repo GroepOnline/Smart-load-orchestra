@@ -172,12 +172,13 @@ jobs:
               exit 1
             fi
             esc_path="$(printf '%s' "$mod_path" | sed 's/\([A-Z]\)/!\L\1/g')"
+            esc_ver="$(printf '%s' "$mod_ver" | sed 's/\([A-Z]\)/!\L\1/g')"
             vdir="${proxy_dir}/${esc_path}/@v"
             mkdir -p "$vdir"
-            cp "$info_file" "${vdir}/${mod_ver}.info"
-            cp "$gomod_file" "${vdir}/${mod_ver}.mod"
-            cp "$zip_file" "${vdir}/${mod_ver}.zip"
-            printf '%s\n' "$mod_sum" > "${vdir}/${mod_ver}.ziphash"
+            cp "$info_file" "${vdir}/${esc_ver}.info"
+            cp "$gomod_file" "${vdir}/${esc_ver}.mod"
+            cp "$zip_file" "${vdir}/${esc_ver}.zip"
+            printf '%s\n' "$mod_sum" > "${vdir}/${esc_ver}.ziphash"
             printf '%s\n' "$mod_ver" >> "${vdir}/list"
           done
           while IFS= read -r -d '' list_file; do
