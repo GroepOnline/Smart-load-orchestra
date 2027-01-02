@@ -324,8 +324,7 @@ func canonicalEventType(source, eventType string) string {
 
 func buildCanonicalIngestData(ev IngestEvent, rawWebhookID, eventID string) map[string]any {
 	data := make(map[string]any, 10)
-	data["source"] = ev.Source
-	data["type"] = ev.Type
+	data["source"], data["type"] = ev.Source, ev.Type
 	if ev.SchemaVersion != "" {
 		data["schema_version"] = ev.SchemaVersion
 	}

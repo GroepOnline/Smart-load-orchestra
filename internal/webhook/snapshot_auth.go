@@ -77,8 +77,7 @@ func validateSnapshotHeaderName(field, name string, seen map[string]struct{}) er
 	return nil
 }
 
-var snapshotHeaderTokenTable = func() [256]bool {
-	var t [256]bool
+var snapshotHeaderTokenTable = func() (t [256]bool) {
 	for _, b := range []byte("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!#$%&'*+-.^_`|~") {
 		t[b] = true
 	}

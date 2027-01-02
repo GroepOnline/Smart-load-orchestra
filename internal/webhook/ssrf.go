@@ -58,10 +58,7 @@ func isBlockedIPv4(b [4]byte) bool {
 }
 
 func isBlockedIPv4192(b [4]byte) bool {
-	return b[1] == 168 ||
-		(b[1] == 0 && (b[2] == 0 || b[2] == 2)) ||
-		(b[1] == 31 && b[2] == 196) || (b[1] == 52 && b[2] == 193) ||
-		(b[1] == 88 && b[2] == 99) || (b[1] == 175 && b[2] == 48)
+	return b[1] == 168 || (b[1] == 0 && (b[2] == 0 || b[2] == 2)) || (b[1] == 31 && b[2] == 196) || (b[1] == 52 && b[2] == 193) || (b[1] == 88 && b[2] == 99) || (b[1] == 175 && b[2] == 48)
 }
 
 func isBlockedIPv6(b [16]byte) bool {
@@ -85,8 +82,7 @@ func isBlockedIPv6Zero(b [16]byte) bool {
 	if b[1] == 0 {
 		return b[2]|b[3]|b[4]|b[5]|b[6]|b[7]|b[8]|b[9]|b[10]|b[11] == 0
 	}
-	return b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b &&
-		((b[4] == 0 && b[5] == 1) || (b[4]|b[5]|b[6]|b[7]|b[8]|b[9]|b[10]|b[11] == 0))
+	return b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b && ((b[4] == 0 && b[5] == 1) || b[4]|b[5]|b[6]|b[7]|b[8]|b[9]|b[10]|b[11] == 0)
 }
 
 // publicAddrs validates every resolved address. If any answer is non-public the
@@ -312,8 +308,7 @@ func (h *headerBoundReader) scanHeaderTerminator(chunk []byte) {
 	var overlap [6]byte
 	if h.tailLen > 0 {
 		m := copy(overlap[:], h.tail[:h.tailLen])
-		m += copy(overlap[m:], chunk[:min(len(chunk), 3)])
-		if bytes.Contains(overlap[:m], httpHeaderTerminator) {
+		if bytes.Contains(overlap[:m+copy(overlap[m:], chunk[:min(len(chunk), 3)])], httpHeaderTerminator) {
 			h.unbounded = true
 			return
 		}

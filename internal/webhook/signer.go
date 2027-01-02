@@ -104,9 +104,7 @@ func (s *Signer) ApplyHeaders(h http.Header, msgID string, ts time.Time, payload
 	if err != nil {
 		return err
 	}
-	h[canonicalHeaderWebhookID] = []string{msgID}
-	h[canonicalHeaderWebhookTimestamp] = []string{strconv.FormatInt(ts.Unix(), 10)}
-	h[canonicalHeaderWebhookSignature] = []string{signature}
+	h[canonicalHeaderWebhookID], h[canonicalHeaderWebhookTimestamp], h[canonicalHeaderWebhookSignature] = []string{msgID}, []string{strconv.FormatInt(ts.Unix(), 10)}, []string{signature}
 	return nil
 }
 
@@ -115,18 +113,16 @@ func (s *Signer) Verify(payload []byte, h http.Header, now time.Time) error {
 	return s.VerifyWithTolerance(payload, h, now, time.Duration(StandardWebhookToleranceSec)*time.Second)
 }
 
+func firstHeader(h http.Header, k string) string {
+	if vals := h[k]; len(vals) > 0 {
+		return vals[0]
+	}
+	return ""
+}
+
 // VerifyWithTolerance checks payload against Standard Webhooks v1 headers within tolerance.
 func (s *Signer) VerifyWithTolerance(payload []byte, h http.Header, now time.Time, tolerance time.Duration) error {
-	var msgID, msgSignature, msgTimestamp string
-	if vals := h[canonicalHeaderWebhookID]; len(vals) > 0 {
-		msgID = vals[0]
-	}
-	if vals := h[canonicalHeaderWebhookSignature]; len(vals) > 0 {
-		msgSignature = vals[0]
-	}
-	if vals := h[canonicalHeaderWebhookTimestamp]; len(vals) > 0 {
-		msgTimestamp = vals[0]
-	}
+	msgID, msgSignature, msgTimestamp := firstHeader(h, canonicalHeaderWebhookID), firstHeader(h, canonicalHeaderWebhookSignature), firstHeader(h, canonicalHeaderWebhookTimestamp)
 	if msgID == "" || msgSignature == "" || msgTimestamp == "" {
 		return fmt.Errorf("webhook: %w", errMissingSignatureHeaders)
 	}

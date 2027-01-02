@@ -75,10 +75,7 @@ func sortDeadLetters(items []DeadLetter) {
 
 func formatDeadLetterIndexMember(firstFailedAt time.Time, id string) string {
 	var buf [64]byte
-	b := firstFailedAt.UTC().AppendFormat(buf[:0], "2006-01-02T15:04:05.000000000Z")
-	b = append(b, '|')
-	b = append(b, id...)
-	return string(b)
+	return string(append(append(firstFailedAt.UTC().AppendFormat(buf[:0], "2006-01-02T15:04:05.000000000Z"), '|'), id...))
 }
 
 type redisDeadLetterQueue struct {

@@ -18,17 +18,12 @@ import (
 const maxIngestJSONDepth = 32
 
 func isReservedInternalEventNamespace(value string) bool {
-	seg := strings.TrimSpace(value)
-	if dot := strings.IndexByte(seg, '.'); dot >= 0 {
-		seg = seg[:dot]
-	}
+	seg, _, _ := strings.Cut(strings.TrimSpace(value), ".")
 	switch len(seg) {
 	case 3:
 		return strings.EqualFold(seg, "job") || strings.EqualFold(seg, "ilb") || strings.EqualFold(seg, "dlq")
-	case 6:
-		return strings.EqualFold(seg, "system")
-	case 7:
-		return strings.EqualFold(seg, "attempt")
+	case 6, 7:
+		return strings.EqualFold(seg, "system") || strings.EqualFold(seg, "attempt")
 	case 8:
 		return strings.EqualFold(seg, "approval") || strings.EqualFold(seg, "internal")
 	case 12, 13, 15:
@@ -39,8 +34,7 @@ func isReservedInternalEventNamespace(value string) bool {
 
 func toLowerASCIIFast(s string) string {
 	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c >= 0x80 || (c >= 'A' && c <= 'Z') {
+		if s[i] >= 0x80 || (s[i] >= 'A' && s[i] <= 'Z') {
 			return strings.ToLower(s)
 		}
 	}

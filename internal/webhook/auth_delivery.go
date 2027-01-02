@@ -445,15 +445,10 @@ func authFingerprint(cfg *domain.WebhookAuth) string {
 	if cfg == nil {
 		return "null"
 	}
-	fields := [11]string{
-		string(cfg.Mode), cfg.TokenURL, cfg.ClientID, cfg.ClientSecretRef,
-		cfg.ClientSecretAuthMethod, cfg.PrivateKeyRef, cfg.KeyID,
-		cfg.Audience, cfg.Resource, cfg.Scope, cfg.TokenRef,
-	}
 	var b strings.Builder
 	b.Grow(256)
 	var numBuf [20]byte
-	for _, f := range fields {
+	for _, f := range [11]string{string(cfg.Mode), cfg.TokenURL, cfg.ClientID, cfg.ClientSecretRef, cfg.ClientSecretAuthMethod, cfg.PrivateKeyRef, cfg.KeyID, cfg.Audience, cfg.Resource, cfg.Scope, cfg.TokenRef} {
 		b.Write(strconv.AppendInt(numBuf[:0], int64(len(f)), 10))
 		b.WriteByte(':')
 		b.WriteString(f)

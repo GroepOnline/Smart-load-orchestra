@@ -107,14 +107,17 @@ func flattenEventPayload(eventID, eventType string, raw []byte) map[string]strin
 	if len(doc) == 0 {
 		return map[string]string{"event.id": eventID, "event.type": eventType}
 	}
+	maxCapHint := 256
 	data, hasData := doc["data"].(map[string]any)
-	capHint := max(len(doc), 2)
-	if hasData {
-		capHint = max(len(doc)+len(data)-1, 2)
+	capHint := maxCapHint
+	if len(doc) <= maxCapHint && (!hasData || len(data) <= maxCapHint) {
+		capHint = len(doc)
+		if hasData {
+			capHint += len(data) - 1
+		}
 	}
-	out := make(map[string]string, capHint)
-	out["event.id"] = eventID
-	out["event.type"] = eventType
+	out := make(map[string]string, max(capHint, 2))
+	out["event.id"], out["event.type"] = eventID, eventType
 	if id, ok := doc["id"].(string); ok && id != "" {
 		out["event.id"] = id
 	}
@@ -164,8 +167,7 @@ func renderTemplateString(tmpl string, values map[string]string) string {
 	}
 	var b strings.Builder
 	b.Grow(len(tmpl))
-	rest := tmpl
-	for {
+	for rest := tmpl; ; {
 		b.WriteString(rest[:start])
 		rest = rest[start+2:]
 		end := strings.Index(rest, "}}")
@@ -174,13 +176,11 @@ func renderTemplateString(tmpl string, values map[string]string) string {
 			b.WriteString(rest)
 			return b.String()
 		}
-		key := strings.TrimSpace(rest[:end])
-		if val, ok := values[key]; ok {
+		if val, ok := values[strings.TrimSpace(rest[:end])]; ok {
 			b.WriteString(val)
 		}
 		rest = rest[end+2:]
-		start = strings.Index(rest, "{{")
-		if start < 0 {
+		if start = strings.Index(rest, "{{"); start < 0 {
 			b.WriteString(rest)
 			return b.String()
 		}

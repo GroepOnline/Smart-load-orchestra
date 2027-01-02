@@ -154,19 +154,16 @@ func parseNonNegativeInt64(s string) (int64, bool) {
 	if s[0] == '-' {
 		return 0, len(s) > 1 && strings.TrimLeft(s[1:], "0") == ""
 	}
-	if s[0] == '+' {
-		s = s[1:]
-	}
-	if s == "" || s[0] < '0' || s[0] > '9' {
+	s = strings.TrimPrefix(s, "+")
+	if s == "" {
 		return 0, false
 	}
 	var val uint64
 	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c < '0' || c > '9' {
+		if s[i] < '0' || s[i] > '9' {
 			return 0, false
 		}
-		d := uint64(c - '0')
+		d := uint64(s[i] - '0')
 		if val > (math.MaxInt64-d)/10 {
 			return 0, false
 		}
