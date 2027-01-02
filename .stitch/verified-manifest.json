@@ -7,30 +7,58 @@
   "base_ref": "origin/main",
   "base_sha": "092bd3640d840d4fcf8469d980f47c74ce6a1515",
   "base_tree_sha": "436a79d8f01948730b885d3995e88095c3514e39",
-  "diff_digest_sha256": "8b858ecccfc1395898192b02568e1bdf80bd532f95ec3dc7088defe8db3bf305",
+  "diff_digest_sha256": "aa1f50070f8c382a35640ac6eb57fb0fb9d2d1e6637425ed4f32e88bc9d59d6f",
   "checks": [
-    "verify-gate"
+    "fuzz",
+    "go-build",
+    "go-fix",
+    "go-test-race",
+    "go-vet",
+    "gofmt",
+    "golangci-lint",
+    "govulncheck",
+    "revive"
   ],
   "changed_files": [
     {
-      "path": ".github/workflows/codeql.yml",
-      "status": "M",
-      "sha256": "70c1c40eb280364d6f33dd0ff43b193306aec04892ed260458adaffe73e1e963"
+      "path": "internal/sigstoreverify/cached_entity.go",
+      "status": "A",
+      "sha256": "59ffd7050b95f90851b130fd6e7f805701afd7ea13fcc1f1504bbcc92d77d877"
     },
     {
-      "path": ".github/workflows/hygiene.yml",
-      "status": "M",
-      "sha256": "9d80c93b7e8323bb36cd66e35c7a89d3adac884aa0d258677e6f0aaab8564863"
+      "path": "internal/sigstoreverify/fulcio_ext.go",
+      "status": "A",
+      "sha256": "6633e000b8de6ca63700c692b67f6b72030ce47b64ca58b12b8cd6d2592ff3f5"
     },
     {
-      "path": "configs/sentinel-workflow-trust.json",
-      "status": "M",
-      "sha256": "4370a3cde41cbc301ef54d606b65981967a47233d35e726fbb06483442594649"
+      "path": "internal/sigstoreverify/sigstoreverify_bench_test.go",
+      "status": "A",
+      "sha256": "c7fa2ae9b5d800b0508fbef5c336097215253298e9d9c9c7b07d69e62002aa76"
     },
     {
-      "path": "tools/cmd/slo-tool/workflow_guardrails_contract_test.go",
+      "path": "internal/sigstoreverify/sigstoreverify_fixture_test.go",
+      "status": "A",
+      "sha256": "cd472383d1e4432c1f1fb571fb3aedc9e8ecd2958c1063ae016dcfcb8b6520b1"
+    },
+    {
+      "path": "internal/sigstoreverify/sigstoreverify_fuzz_test.go",
+      "status": "A",
+      "sha256": "ea33c3b93a85e38623c76b65a80e92c4f326041f099fdcf658e54029ce8776c4"
+    },
+    {
+      "path": "internal/sigstoreverify/sigstoreverify_parity_test.go",
+      "status": "A",
+      "sha256": "27c0a53641a65ae4536ef1ad5ce5a614889d9985a363b91fefc5f64bc4c72448"
+    },
+    {
+      "path": "internal/sigstoreverify/trusted_root.go",
       "status": "M",
-      "sha256": "b7da516e41b59d03ad728ff9f726bad0ea88d3b08de807fa898f3ef420b73e0a"
+      "sha256": "827ff6436710f9c5cd3c8aff27a9befb5091976c4409a36a554d5f99876df5f5"
+    },
+    {
+      "path": "internal/sigstoreverify/verify.go",
+      "status": "M",
+      "sha256": "cbd5d500c3b5955ee857e6cc2ca8c20111be55cd9df0e04ccc0056d24080d006"
     }
   ],
   "proof_artifacts": [
