@@ -160,17 +160,19 @@ func (w *Worker) processMessage(ctx context.Context, c redis.Cmdable, streamKey 
 			slog.String("stream", streamKey), slog.String("message_id", msg.ID))
 		return c.XAck(ctx, streamKey, w.cfg.StreamGroup, msg.ID).Err()
 	}
+	payloadBytes := []byte(rawPayload)
 	var ev domain.Event
-	if err := json.Unmarshal([]byte(rawPayload), &ev); err != nil {
+	if err := json.Unmarshal(payloadBytes, &ev); err != nil {
 		w.logger.LogAttrs(ctx, slog.LevelWarn, "relay dropping undecodable event payload",
 			slog.String("stream", streamKey), slog.String("message_id", msg.ID), slog.String("error", err.Error()))
 		return c.XAck(ctx, streamKey, w.cfg.StreamGroup, msg.ID).Err()
 	}
-	destinations, err := w.loadDestinations(ctx)
+	_, evRawType := eventMatchMetadata(strings.TrimSpace(ev.Type), ev.Data)
+	snap, err := w.destCache.getSnapshot(ctx)
 	if err != nil {
 		return err
 	}
-	if err := w.deliverFanOut(ctx, ev, rawPayload, destinations); err != nil {
+	if err := w.deliverFanOutSnapshot(ctx, ev.ID, ev.Type, evRawType, payloadBytes, snap); err != nil {
 		return err
 	}
 	if w.deps.EventTriggerHook != nil {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	telemetryhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/telemetry"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbreplay"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbsim"
 )
 
@@ -109,9 +110,9 @@ func TestExportReplayBundleRoundTripAndAnonymization(t *testing.T) {
 		}
 	}
 
-	bundle, err := ilbsim.LoadReplayBundle(strings.NewReader(exported))
+	bundle, err := ilbreplay.LoadBundle(strings.NewReader(exported))
 	if err != nil {
-		t.Fatalf("LoadReplayBundle: %v", err)
+		t.Fatalf("ilbreplay.LoadBundle: %v", err)
 	}
 	res, err := ilbsim.RunReplay(ilbsim.DefaultPolicy(), bundle)
 	if err != nil {

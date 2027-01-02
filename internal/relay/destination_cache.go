@@ -3,21 +3,28 @@ package relay
 import (
 	"context"
 	"errors"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"maps"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
 var errDestinationRefreshPanicked = errors.New("relay: destination cache refresh panicked")
 
+type destinationSnapshot struct {
+	entries   []domain.WebhookDestination
+	index     destinationIndex
+	expiresAt time.Time
+}
+
 type cacheRefresh struct {
-	done    chan struct{}
-	entries []domain.WebhookDestination
-	err     error
+	done     chan struct{}
+	snapshot *destinationSnapshot
+	err      error
 }
 
 // destinationCache deduplicates concurrent destination refreshes while in
@@ -31,11 +38,10 @@ type destinationCache struct {
 	now              func() time.Time
 	onWaiterAttached func()
 
-	mu        sync.Mutex
-	entries   []domain.WebhookDestination
-	expiresAt time.Time
-	valid     bool
-	inflight  *cacheRefresh
+	snapshot atomic.Pointer[destinationSnapshot]
+
+	mu       sync.Mutex
+	inflight *cacheRefresh
 }
 
 func newDestinationCache(ttl, refreshTimeout time.Duration, load func(context.Context) ([]domain.WebhookDestination, error), now func() time.Time) *destinationCache {
@@ -59,11 +65,22 @@ func (c *destinationCache) Get(ctx context.Context) ([]domain.WebhookDestination
 }
 
 func (c *destinationCache) getReadOnly(ctx context.Context) ([]domain.WebhookDestination, error) {
+	snap, err := c.getSnapshot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return snap.entries, nil
+}
+
+func (c *destinationCache) getSnapshot(ctx context.Context) (*destinationSnapshot, error) {
+	if snap := c.snapshot.Load(); snap != nil && c.now().Before(snap.expiresAt) {
+		return snap, nil
+	}
+
 	c.mu.Lock()
-	if c.valid && c.now().Before(c.expiresAt) {
-		entries := c.entries
+	if snap := c.snapshot.Load(); snap != nil && c.now().Before(snap.expiresAt) {
 		c.mu.Unlock()
-		return entries, nil
+		return snap, nil
 	}
 	call := c.inflight
 	var onWaiter func()
@@ -89,7 +106,7 @@ func (c *destinationCache) getReadOnly(ctx context.Context) ([]domain.WebhookDes
 		if call.err != nil {
 			return nil, call.err
 		}
-		return call.entries, nil
+		return call.snapshot, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
@@ -113,10 +130,13 @@ func (c *destinationCache) runRefresh(parentCtx context.Context, call *cacheRefr
 			call.err = errDestinationRefreshPanicked
 		case err == nil:
 			cloned := cloneDestinations(entries)
-			c.entries = cloned
-			c.expiresAt = c.now().Add(c.ttl)
-			c.valid = true
-			call.entries = cloned
+			snap := &destinationSnapshot{
+				entries:   cloned,
+				index:     buildDestinationIndex(cloned),
+				expiresAt: c.now().Add(c.ttl),
+			}
+			c.snapshot.Store(snap)
+			call.snapshot = snap
 		default:
 			call.err = err
 		}

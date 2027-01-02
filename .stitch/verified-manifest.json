@@ -5,64 +5,46 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "fbb224656a1f0c3a7ce57bcbc2533f8d60e21cd0",
-  "base_tree_sha": "1c6eac07f4cf30c3728f617694ee9f64fd900f47",
-  "diff_digest_sha256": "f7abd9f08837b2741e17d5dfb18120cb2f853da0b4f80e5855b3d22832479bda",
+  "base_sha": "b821e604ee64e88ffe5199a3263b66a99773eeac",
+  "base_tree_sha": "9e99af33131feeb733c98ab5883cceb99342741b",
+  "diff_digest_sha256": "083fe3f9cbb882e308210734680b4c0c75b3ec167c2dbd7746ef35c1794f6517",
   "checks": [
-    "build",
-    "domain-proof",
-    "govulncheck",
-    "ilb-autoresearch",
-    "verify-file-budgets",
-    "verify-lint-go",
-    "verify-test-only-prod-funcs",
-    "verify-unit-pbt-cov"
+    "check-agents-md",
+    "check-domain-exports",
+    "check-file-budgets",
+    "check-hygiene",
+    "check-large-files",
+    "check-runtime-flake-guards",
+    "check-test-complexity",
+    "check-test-only-prod-funcs",
+    "check-todo-debt",
+    "check-tooling-hygiene",
+    "go-fix",
+    "go-test-tools",
+    "golangci-lint",
+    "revive",
+    "verify-hygiene"
   ],
   "changed_files": [
     {
-      "path": "internal/otlpgateway/decode.go",
+      "path": ".github/workflows/verify.yml",
       "status": "M",
-      "sha256": "04891ea54e687db95d8abd5f0c2b12ab4cda5e1069e4b4f04e47224d7c5a8cc0"
+      "sha256": "86409710019074a5781baf1fc77b5809eb5c7f0857a328fdf3509f1527309c80"
     },
     {
-      "path": "internal/otlpgateway/exporters.go",
+      "path": "GNUmakefile",
       "status": "M",
-      "sha256": "81c5f6d0a1787cb8b0ec049701926aba7925d73f43797871eb090ac4aabe07df"
+      "sha256": "51caa514aeda1bc84184924e385e46887003ba0097435083182118280b3df008"
     },
     {
-      "path": "internal/otlpgateway/otlpgateway_bench_test.go",
-      "status": "A",
-      "sha256": "685ce0cc4ae3893e13f94344fd0019b4740a719c84e0abc5ae838f5adaa4779a"
-    },
-    {
-      "path": "internal/otlpgateway/scrub.go",
+      "path": "configs/sentinel-workflow-trust.json",
       "status": "M",
-      "sha256": "0dddfac9360e7bc93a1eae075207bce84c3f1eccaed59f6eb23fc7bea182f0de"
+      "sha256": "3a8905fd2195a525037f78bb2a6b20995c124d17c18e80c404035cfd4a8b434c"
     },
     {
-      "path": "internal/otlpgateway/scrub_fastpath.go",
-      "status": "A",
-      "sha256": "acd19daa0bd86788363dfd53275aa45dddd9eaf59267cc876922350de02c81a0"
-    },
-    {
-      "path": "internal/otlpgateway/scrub_parity_test.go",
-      "status": "A",
-      "sha256": "d9f9a0f674ab32023f4e5d85d5a7e0718cf536d88c1e7efcaf1d358c83918324"
-    },
-    {
-      "path": "internal/otlpgateway/sentry_exporter.go",
+      "path": "tools/cmd/slo-tool/verify_cache_contract_test.go",
       "status": "M",
-      "sha256": "1423a1ae1651cf23c4aa0afc2830c3ac6629d7489e9bc86e9400d35e5e046b30"
-    },
-    {
-      "path": "internal/otlpgateway/spillover.go",
-      "status": "M",
-      "sha256": "29c1f343d8323ef37c8d02524f2fce09432798ba1cfb190cb7ac9d578603f6b0"
-    },
-    {
-      "path": "internal/otlpgateway/spillover_framing.go",
-      "status": "A",
-      "sha256": "7c83d235f15d4a34ab899fe27b4b0bc88cf0e0ad645333f2c47032d86fa463f7"
+      "sha256": "30b0c0c508042dd3d1a2756e92a1640e96925b45768ba139185f3b0073110eb4"
     }
   ],
   "proof_artifacts": [

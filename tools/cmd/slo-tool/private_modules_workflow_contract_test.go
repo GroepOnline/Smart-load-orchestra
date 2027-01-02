@@ -24,7 +24,7 @@ var privateModulesWorkflows = []struct {
 	},
 	{
 		relPath:        ".github/workflows/verify.yml",
-		downstreamJobs: []string{"native-amd64", "native-arm64", "verify-cluster", "verify-cluster-arm64"},
+		downstreamJobs: []string{"native-amd64", "native-arm64", "analysis-arm64", "verify-cluster", "verify-cluster-arm64"},
 	},
 	{
 		relPath:        ".github/workflows/flaky-nightly.yml",

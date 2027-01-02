@@ -1,6 +1,9 @@
 package domain
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // Envelope carries the five fields every schema-bound entity shares. Timestamps
 // are RFC 3339 UTC ("Z" suffix), revision renders as ETag "rev-<n>".
@@ -198,13 +201,28 @@ type SecretRef struct {
 	AllowedBindings []string       `json:"allowed_bindings"`
 }
 
-// Source is a trusted job producer (src_).
+// Source is a trusted job producer or inbound webhook source (src_).
 type Source struct {
 	Envelope
-	TrustTier       string            `json:"trust_tier"`
-	SecretRef       string            `json:"secret_ref"`
-	CronPriorityCap int64             `json:"cron_priority_cap"`
-	LabelMapping    map[string]string `json:"label_mapping"`
+	TrustTier          string                 `json:"trust_tier"`
+	SecretRef          string                 `json:"secret_ref,omitempty"`
+	SecretRefs         []string               `json:"secret_refs,omitempty"`
+	TenantID           string                 `json:"tenant_id,omitempty"`
+	SignatureScheme    WebhookSignatureScheme `json:"signature_scheme,omitempty"`
+	ReplayToleranceSec int64                  `json:"replay_tolerance_sec,omitempty"`
+	IngestMapping      *SourceIngestMapping   `json:"ingest_mapping,omitempty"`
+	CronPriorityCap    int64                  `json:"cron_priority_cap"`
+	LabelMapping       map[string]string      `json:"label_mapping"`
+}
+
+func (s Source) EffectiveSecretRefs() []string {
+	if len(s.SecretRefs) > 0 {
+		return slices.Clone(s.SecretRefs)
+	}
+	if s.SecretRef != "" {
+		return []string{s.SecretRef}
+	}
+	return nil
 }
 
 // Rule binds matching jobs to a pool/profile with scoring weights (rul_).

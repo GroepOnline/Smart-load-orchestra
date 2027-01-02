@@ -141,7 +141,11 @@ func (a *customSystemsTransport) ReceiveWebhook(ctx context.Context, request Rec
 	if request.Body == nil {
 		return nil, transportBadRequest("webhook body is required")
 	}
-	result, err := a.svc.ReceiveWebhook(ctx, mutationOptions(ctx, request.Params.IdempotencyKey, nil), request.SourceId, map[string]any(*request.Body))
+	var idemKey string
+	if request.Params.IdempotencyKey != nil {
+		idemKey = *request.Params.IdempotencyKey
+	}
+	result, err := a.svc.ReceiveWebhook(ctx, mutationOptions(ctx, idemKey, nil), request.SourceId, map[string]any(*request.Body))
 	if err != nil {
 		return nil, err
 	}

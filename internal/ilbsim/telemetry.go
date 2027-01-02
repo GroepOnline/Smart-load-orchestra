@@ -28,10 +28,6 @@ func (o *OutcomeTelemetry) record(latMs, cost int64, failed bool) {
 	o.latencies = append(o.latencies, latMs)
 }
 
-func (o *OutcomeTelemetry) finalize() {
-	_ = o.finalizeWithSamples()
-}
-
 func (o *OutcomeTelemetry) finalizeWithSamples() []int64 {
 	if o.Count == 0 {
 		o.MeanLatencyMs = 0

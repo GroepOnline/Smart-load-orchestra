@@ -24,6 +24,7 @@ import {
   parseIssuerHost,
   saveStoredToken,
 } from "./api-helpers";
+import { getMobileClientContext } from "./client-context";
 import { formatEtag } from "./format";
 import type {
   ApprovalRecord,
@@ -157,12 +158,14 @@ export function createMobileApiClient(
     if (cachedSdk && cachedSdkMode === mode) {
       return cachedSdk;
     }
+    const clientContext = () => getMobileClientContext(authConfig.telemetry?.release);
     if (mode === "oauth" && oauthProvider) {
       cachedSdk = createOrchestraClient({
         baseUrl: origin,
         allowLoopbackHttp: true,
         userAgent: MOBILE_USER_AGENT,
         fetchImpl,
+        clientContext,
         getAccessToken: oauthProvider,
       });
       cachedSdkMode = "oauth";
@@ -173,6 +176,7 @@ export function createMobileApiClient(
       allowLoopbackHttp: true,
       userAgent: MOBILE_USER_AGENT,
       fetchImpl,
+      clientContext,
       getAccessToken: () => {
         if (!manualToken.trim()) {
           throw new OrchestraClientError("orchestra_credential_unavailable", 401, "Missing operator credentials");

@@ -33,6 +33,11 @@ func (s *stubWebhookTestService) PreviewWebhookDestination(_ context.Context, id
 	return s.previewResult, s.err
 }
 
+func (s *stubWebhookTestService) PreviewSourceIngest(_ context.Context, id string, _ controlsvc.SourceIngestPreviewInput) (controlsvc.SourceIngestPreviewResult, error) {
+	s.lastID = id
+	return controlsvc.SourceIngestPreviewResult{}, s.err
+}
+
 func TestWebhookTestTransportAdapter(t *testing.T) {
 	t.Parallel()
 	svc := &stubWebhookTestService{
