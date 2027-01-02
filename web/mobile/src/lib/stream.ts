@@ -1,15 +1,26 @@
 import {
-  CLIENT_CONTEXT_HEADER,
-  generateTraceparent,
-  parseDPoPNonceChallenge,
+  createTelemetryWebSocketClient,
   TELEMETRY_OPERATIONS,
+  type TelemetryReconnectState,
+  type TelemetryWebSocketClient,
+  type VisibilityTarget,
+  type WebSocketFactory,
 } from "@groeponline/orchestra-sdk";
 import type { MobileApiClient } from "./api";
-import type { StreamMode, TelemetryEvent } from "./types";
+import type { StreamMode, TelemetryEvent, TelemetryOverview } from "./types";
 
 export interface TelemetryStreamCallbacks {
   onModeChange: (mode: StreamMode) => void;
   onEvent: (event: TelemetryEvent) => void;
+  onOverviewResync?: (overview: TelemetryOverview) => void;
+}
+
+export interface TelemetryStreamOptions {
+  initialCursor?: string;
+  webSocketFactory?: WebSocketFactory;
+  visibilityTarget?: VisibilityTarget | null;
+  initialBackoffMs?: number;
+  maxBackoffMs?: number;
 }
 
 export interface TelemetryStreamController {
@@ -20,17 +31,35 @@ export interface TelemetryStreamController {
 const MIN_BACKOFF_MS = 1500;
 const MAX_BACKOFF_MS = 15000;
 
+function isNavigatorOffline(): boolean {
+  return typeof navigator !== "undefined" && navigator.onLine === false;
+}
+
+function mapWsStateToStreamMode(state: TelemetryReconnectState): StreamMode {
+  switch (state) {
+    case "open":
+      return "ws";
+    case "connecting":
+    case "reconnecting":
+    case "resyncing":
+      return isNavigatorOffline() ? "offline" : "reconnecting";
+    case "idle":
+    case "closed":
+      return "offline";
+  }
+}
+
 export function createTelemetryStream(
   api: MobileApiClient,
   callbacks: TelemetryStreamCallbacks,
+  options?: TelemetryStreamOptions,
 ): TelemetryStreamController {
   let stopped = true;
   let controller: AbortController | null = null;
-  let socket: WebSocket | null = null;
+  let wsClient: TelemetryWebSocketClient | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
-  let backoffMs = MIN_BACKOFF_MS;
-  let lastCursor = "";
-  let dpopNonce: string | undefined;
+  let backoffMs = options?.initialBackoffMs ?? MIN_BACKOFF_MS;
+  let lastCursor = options?.initialCursor?.trim() ?? "";
 
   function clearHandles() {
     if (retryTimer) {
@@ -41,97 +70,42 @@ export function createTelemetryStream(
       controller.abort();
       controller = null;
     }
-    if (socket) {
-      socket.close();
-      socket = null;
+    if (wsClient) {
+      const active = wsClient;
+      wsClient = null;
+      active.stop();
     }
   }
 
   function scheduleReconnect() {
     if (stopped) return;
-    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    if (isNavigatorOffline()) {
       callbacks.onModeChange("offline");
       return;
     }
     callbacks.onModeChange("reconnecting");
     const delay = backoffMs;
-    backoffMs = Math.min(MAX_BACKOFF_MS, Math.round(backoffMs * 1.8));
+    const maxBackoff = options?.maxBackoffMs ?? MAX_BACKOFF_MS;
+    backoffMs = Math.min(maxBackoff, Math.round(backoffMs * 1.8));
     retryTimer = setTimeout(() => {
       retryTimer = null;
       void connectSseOrWs();
     }, delay);
   }
 
-  async function openSseResponse(fullUrl: string, signal: AbortSignal): Promise<Response | null> {
-    const fetchImpl = api.getFetchImpl();
-    let refreshedOnce = false;
-    let nonceRetried = false;
-
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      const auth = await api.getAuthHeaders("GET", fullUrl, dpopNonce);
-      if (!auth) return null;
-
-      const headers: Record<string, string> = {
-        Accept: "text/event-stream",
-        Authorization: auth.authorization,
-        traceparent: generateTraceparent(true),
-      };
-      const clientCtx = api.getClientContextHeader();
-      if (clientCtx) {
-        headers[CLIENT_CONTEXT_HEADER] = clientCtx;
-      }
-      if (auth.dpopProof) {
-        headers.DPoP = auth.dpopProof;
-      }
-
-      const res = await fetchImpl(fullUrl, {
-        method: "GET",
-        headers,
-        signal,
-      });
-
-      const serverNonce = res.headers?.get("dpop-nonce")?.trim();
-      if (serverNonce) {
-        dpopNonce = serverNonce;
-      }
-
-      if (res.status !== 401) {
-        return res;
-      }
-
-      const challengeNonce = parseDPoPNonceChallenge(
-        res.headers?.get("www-authenticate") ?? null,
-        res.headers?.get("dpop-nonce") ?? null,
-      );
-      if (challengeNonce && !nonceRetried) {
-        dpopNonce = challengeNonce;
-        nonceRetried = true;
-        continue;
-      }
-
-      if (auth.tokenType === "DPoP" && !refreshedOnce) {
-        api.invalidateAccessToken(auth.token);
-        refreshedOnce = true;
-        nonceRetried = false;
-        continue;
-      }
-
-      return res;
-    }
-
-    return null;
-  }
-
   async function connectSse(): Promise<boolean> {
     if (!api.hasAuth()) return false;
     controller = new AbortController();
-    const qs = lastCursor ? `?cursor=${encodeURIComponent(lastCursor)}` : "";
-    const fullUrl = `${api.getOrigin()}${TELEMETRY_OPERATIONS.StreamEvents.path}${qs}`;
-    const res = await openSseResponse(fullUrl, controller.signal);
-    if (!res?.ok || !res.body) {
+    const { response: res } = await api.getTelemetryClient().requestResponse("GET", TELEMETRY_OPERATIONS.StreamEvents.path, {
+      query: lastCursor ? { cursor: lastCursor } : undefined,
+      headers: { Accept: "text/event-stream" },
+      signal: controller.signal,
+      timeoutMs: null,
+    });
+    if (!res.ok || !res.body) {
       return false;
     }
-    backoffMs = MIN_BACKOFF_MS;
+    backoffMs = options?.initialBackoffMs ?? MIN_BACKOFF_MS;
     callbacks.onModeChange("sse");
 
     const reader = res.body.getReader();
@@ -164,43 +138,36 @@ export function createTelemetryStream(
     return true;
   }
 
-  async function connectWsFallback(): Promise<boolean> {
-    if (typeof WebSocket === "undefined" || !api.hasAuth()) return false;
-    try {
-      const issued = await api.issueWsTicket();
-      const proto = globalThis.location?.protocol === "https:" ? "wss:" : "ws:";
-      const host = globalThis.location?.host ?? "127.0.0.1:8080";
-      const params = new URLSearchParams({ ticket: issued.ticket });
-      if (lastCursor) params.set("cursor", lastCursor);
-      const wsUrl = `${proto}//${host}${TELEMETRY_OPERATIONS.OpenTelemetryChannel.path}?${params.toString()}`;
-      return await new Promise<boolean>((resolve) => {
-        let opened = false;
-        socket = new WebSocket(wsUrl);
-        socket.addEventListener("open", () => {
-          opened = true;
-          backoffMs = MIN_BACKOFF_MS;
-          callbacks.onModeChange("ws");
-        });
-        socket.addEventListener("message", (msg) => {
-          try {
-            const parsed = JSON.parse(String(msg.data)) as TelemetryEvent;
-            if (parsed.id) lastCursor = parsed.id;
-            callbacks.onEvent(parsed);
-          } catch {
-            callbacks.onEvent({ type: "telemetry.ws" });
-          }
-        });
-        socket.addEventListener("close", () => {
-          socket = null;
-          resolve(opened);
-        });
-        socket.addEventListener("error", () => {
-          socket?.close();
-        });
-      });
-    } catch {
+  function startWsFallback(): boolean {
+    if (stopped || !api.hasAuth()) return false;
+    if (!options?.webSocketFactory && typeof WebSocket === "undefined") {
       return false;
     }
+    const clientInstance = createTelemetryWebSocketClient({
+      client: api.getTelemetryClient(),
+      initialCursor: lastCursor || undefined,
+      initialBackoffMs: options?.initialBackoffMs ?? MIN_BACKOFF_MS,
+      maxBackoffMs: options?.maxBackoffMs ?? MAX_BACKOFF_MS,
+      webSocketFactory: options?.webSocketFactory,
+      visibilityTarget: options?.visibilityTarget,
+      onEvent: (event) => {
+        if (stopped || wsClient !== clientInstance) return;
+        if (event.id) lastCursor = event.id;
+        callbacks.onEvent(event);
+      },
+      onOverviewResync: (overview) => {
+        if (stopped || wsClient !== clientInstance) return;
+        lastCursor = overview.snapshot_cursor || "";
+        callbacks.onOverviewResync?.(overview);
+      },
+      onStateChange: (state) => {
+        if (stopped || wsClient !== clientInstance) return;
+        callbacks.onModeChange(mapWsStateToStreamMode(state));
+      },
+    });
+    wsClient = clientInstance;
+    clientInstance.start();
+    return true;
   }
 
   async function connectSseOrWs() {
@@ -211,12 +178,12 @@ export function createTelemetryStream(
     }
     try {
       const sseOk = await connectSse();
-      if (!sseOk && !stopped) {
-        await connectWsFallback();
+      if (!sseOk && !stopped && startWsFallback()) {
+        return;
       }
     } catch {
-      if (!stopped) {
-        await connectWsFallback();
+      if (!stopped && startWsFallback()) {
+        return;
       }
     }
     if (!stopped) scheduleReconnect();
@@ -224,7 +191,7 @@ export function createTelemetryStream(
 
   const handleOnline = () => {
     if (stopped) return;
-    backoffMs = MIN_BACKOFF_MS;
+    backoffMs = options?.initialBackoffMs ?? MIN_BACKOFF_MS;
     clearHandles();
     void connectSseOrWs();
   };

@@ -1,8 +1,4 @@
-import {
-  appendQueryParams,
-  applyClientTelemetryHeaders,
-  type OrchestraClientContextProvider,
-} from "./client-context.js";
+import { applyClientTelemetryHeaders, type OrchestraClientContextProvider } from "./client-context.js";
 import {
   type DPoPKeyPair,
   normalizeDPoPHTU,
@@ -10,7 +6,7 @@ import {
   parseDPoPNonceChallenge,
   signDPoPProof,
 } from "./dpop.js";
-import { OrchestraClientError, parseErrorResponse, readBoundedBytes, redactAllValues } from "./errors.js";
+import { OrchestraClientError, parseErrorResponse, redactAllValues } from "./errors.js";
 import {
   createGeneratedOperations,
   interpolatePath,
@@ -30,6 +26,16 @@ import {
   resolveMutationIdempotencyKey,
   resolveMutationPath,
 } from "./mutate.js";
+import {
+  appendQueryParams,
+  createAttemptSignal,
+  hasHeader,
+  isValidTimeout,
+  isValidTokenValue,
+  parseBaseOrigin,
+  readJsonBody,
+  resolveToken,
+} from "./transport-helpers.js";
 
 export {
   type AuthorizeRequest,
@@ -110,7 +116,17 @@ export * from "./telemetry-ws.js";
 
 export const DEFAULT_ORCHESTRA_TIMEOUT_MS = 8000;
 export const DEFAULT_ORCHESTRA_MAX_BYTES = 1024 * 1024;
-const TOKEN_PATTERN = /^[\x21-\x7e]{1,8192}$/;
+
+export interface OrchestraResponseOptions extends Omit<OrchestraWriteOptions, "timeoutMs"> {
+  timeoutMs?: number | null;
+  signal?: AbortSignal;
+  accept?: string;
+}
+
+export interface OrchestraResponseResult {
+  response: Response;
+  token: string;
+}
 
 export type OrchestraAccessTokenProvider = ((params?: Record<string, unknown>) => Promise<unknown> | unknown) & {
   invalidate?: (params?: Record<string, unknown>, rejectedToken?: string) => Promise<unknown> | unknown;
@@ -140,6 +156,7 @@ export interface OrchestraClient extends OrchestraGeneratedOperations {
     path: string,
     options?: OrchestraWriteOptions,
   ): Promise<OrchestraJsonResult<T>>;
+  requestResponse(method: string, path: string, options?: OrchestraResponseOptions): Promise<OrchestraResponseResult>;
   mutateJson<T = unknown>(
     method: OrchestraMutationMethod,
     path: string,
@@ -154,53 +171,6 @@ export interface OrchestraClient extends OrchestraGeneratedOperations {
   listSystems(options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<OrchestraCollectionResponse>>;
   listJobs(options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<OrchestraCollectionResponse>>;
   listSchedules(options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<OrchestraCollectionResponse>>;
-}
-
-function isLoopbackHost(hostname: string): boolean {
-  const normalized = hostname.replace(/^\[|\]$/g, "").toLowerCase();
-  return normalized === "localhost" || normalized === "127.0.0.1" || normalized === "::1";
-}
-
-function parseBaseOrigin(baseUrl: unknown, allowLoopbackHttp: boolean): URL {
-  if (typeof baseUrl !== "string" || baseUrl.trim().length === 0) {
-    throw new OrchestraClientError("orchestra_invalid_endpoint", 503);
-  }
-  let parsed: URL;
-  try {
-    parsed = new URL(baseUrl);
-  } catch {
-    throw new OrchestraClientError("orchestra_invalid_endpoint", 503);
-  }
-  if (parsed.username || parsed.password || parsed.search || parsed.hash) {
-    throw new OrchestraClientError("orchestra_invalid_endpoint", 503);
-  }
-  if (parsed.pathname !== "/" && parsed.pathname !== "") {
-    throw new OrchestraClientError("orchestra_invalid_endpoint", 503);
-  }
-  const isHttps = parsed.protocol === "https:";
-  const isAllowedHttp = allowLoopbackHttp && parsed.protocol === "http:" && isLoopbackHost(parsed.hostname);
-  if (!isHttps && !isAllowedHttp) {
-    throw new OrchestraClientError("orchestra_invalid_endpoint", 503);
-  }
-  return parsed;
-}
-
-function isValidTimeout(value: unknown, maxTimeoutMs: number): value is number {
-  return Number.isInteger(value) && (value as number) >= 1 && (value as number) <= maxTimeoutMs;
-}
-
-async function resolveToken(provider: OrchestraAccessTokenProvider): Promise<string> {
-  let token: unknown;
-  try {
-    token = await provider({});
-  } catch (error) {
-    if (error instanceof OrchestraClientError) throw error;
-    throw new OrchestraClientError("orchestra_credential_unavailable", 503);
-  }
-  if (typeof token !== "string" || !TOKEN_PATTERN.test(token)) {
-    throw new OrchestraClientError("orchestra_credential_unavailable", 503);
-  }
-  return token;
 }
 
 export function createOrchestraClient(options: OrchestraClientOptions = {}): OrchestraClient {
@@ -265,7 +235,7 @@ export function createOrchestraClient(options: OrchestraClientOptions = {}): Orc
             : "orchestra_credential_unavailable";
         throw new OrchestraClientError("orchestra_credential_unavailable", 503, msg);
       }
-      if (typeof proof !== "string" || !TOKEN_PATTERN.test(proof)) {
+      if (!isValidTokenValue(proof)) {
         throw new OrchestraClientError("orchestra_credential_unavailable", 503);
       }
       return { authorization: `DPoP ${token}`, dpopProof: proof };
@@ -286,7 +256,7 @@ export function createOrchestraClient(options: OrchestraClientOptions = {}): Orc
             : "orchestra_credential_unavailable";
         throw new OrchestraClientError("orchestra_credential_unavailable", 503, msg);
       }
-      if (typeof proof !== "string" || !TOKEN_PATTERN.test(proof)) {
+      if (!isValidTokenValue(proof)) {
         throw new OrchestraClientError("orchestra_credential_unavailable", 503);
       }
       return { authorization: `DPoP ${token}`, dpopProof: proof };
@@ -298,40 +268,47 @@ export function createOrchestraClient(options: OrchestraClientOptions = {}): Orc
     method: string;
     path: string;
     token: string;
-    effectiveTimeout: number;
+    effectiveTimeout: number | null;
+    defaultAccept?: string;
     nonce?: string;
-    reqOptions?: OrchestraWriteOptions;
+    reqOptions?: OrchestraResponseOptions;
+    parseBody: (response: Response) => Promise<T>;
   }): Promise<{ data: T } | { nextNonce: string }> {
-    const { method, path, token, effectiveTimeout, nonce, reqOptions } = params;
+    const { method, path, token, effectiveTimeout, defaultAccept, nonce, reqOptions, parseBody } = params;
     const finalPath = appendQueryParams(path, reqOptions?.query);
     const fullUrl = `${base.origin}${finalPath}`;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), effectiveTimeout);
+    const attemptSignal = createAttemptSignal(effectiveTimeout, reqOptions?.signal);
     let dpopProof: string | undefined;
     try {
       const authHeaders = await buildAuthHeaders(method, fullUrl, token, nonce);
       dpopProof = authHeaders.dpopProof;
+      const customHeaders = reqOptions?.headers ?? {};
       const headers: Record<string, string> = {
-        accept: "application/json",
         authorization: authHeaders.authorization,
         "user-agent": userAgent,
-        ...(reqOptions?.headers ?? {}),
+        ...customHeaders,
       };
+      if (!hasHeader(customHeaders, "accept")) {
+        const acceptValue = reqOptions?.accept ?? defaultAccept;
+        if (acceptValue) headers.accept = acceptValue;
+      }
       applyClientTelemetryHeaders(headers, clientContext);
       if (dpopProof) headers.dpop = dpopProof;
-      if (reqOptions?.idempotencyKey && !headers["idempotency-key"] && !headers["Idempotency-Key"]) {
+      if (reqOptions?.idempotencyKey && !hasHeader(headers, "idempotency-key")) {
         headers["idempotency-key"] = reqOptions.idempotencyKey;
       }
-      if (reqOptions?.ifMatch && !headers["if-match"] && !headers["If-Match"]) {
+      if (reqOptions?.ifMatch && !hasHeader(headers, "if-match")) {
         headers["if-match"] = reqOptions.ifMatch;
       }
-      if (reqOptions?.ifNoneMatch && !headers["if-none-match"] && !headers["If-None-Match"]) {
+      if (reqOptions?.ifNoneMatch && !hasHeader(headers, "if-none-match")) {
         headers["if-none-match"] = reqOptions.ifNoneMatch;
       }
 
       let serializedBody: string | undefined;
       if (reqOptions?.body !== undefined) {
-        headers["content-type"] = "application/json";
+        if (!hasHeader(headers, "content-type")) {
+          headers["content-type"] = "application/json";
+        }
         serializedBody = JSON.stringify(reqOptions.body);
       }
 
@@ -340,7 +317,7 @@ export function createOrchestraClient(options: OrchestraClientOptions = {}): Orc
         headers,
         body: serializedBody,
         redirect: "error",
-        signal: controller.signal,
+        signal: attemptSignal.signal,
       });
 
       const hdrNonce = response.headers.get("dpop-nonce")?.trim();
@@ -360,23 +337,14 @@ export function createOrchestraClient(options: OrchestraClientOptions = {}): Orc
       if (!response.ok) {
         throw await parseErrorResponse(response, maxBytes, tokenProvider.redact, token, dpopProof);
       }
-      if (response.status === 204) {
-        return { data: undefined as T };
-      }
-
-      const text = await readBoundedBytes(response, maxBytes);
-      if (text.trim().length === 0) {
-        throw new OrchestraClientError("orchestra_empty_response", 503);
-      }
-      try {
-        return { data: JSON.parse(text) as T };
-      } catch {
-        throw new OrchestraClientError("orchestra_malformed_response", 503);
-      }
+      return { data: await parseBody(response) };
     } catch (error) {
       if (error instanceof OrchestraClientError) throw error;
-      if (controller.signal.aborted) {
+      if (attemptSignal.isTimedOut()) {
         throw new OrchestraClientError("orchestra_timeout", 503);
+      }
+      if (reqOptions?.signal?.aborted) {
+        throw error;
       }
       const msg =
         error instanceof Error
@@ -384,33 +352,51 @@ export function createOrchestraClient(options: OrchestraClientOptions = {}): Orc
           : "orchestra_network_error";
       throw new OrchestraClientError("orchestra_network_error", 503, msg);
     } finally {
-      clearTimeout(timer);
+      attemptSignal.cleanup();
     }
   }
 
-  async function requestWithNonceRetry<T>(
-    method: string,
-    path: string,
-    token: string,
-    effectiveTimeout: number,
-    reqOptions?: OrchestraWriteOptions,
-  ): Promise<T> {
-    const first = await fetchOnce<T>({ method, path, token, effectiveTimeout, reqOptions });
+  async function requestWithNonceRetry<T>(params: {
+    method: string;
+    path: string;
+    token: string;
+    effectiveTimeout: number | null;
+    defaultAccept?: string;
+    reqOptions?: OrchestraResponseOptions;
+    parseBody: (response: Response) => Promise<T>;
+  }): Promise<T> {
+    const first = await fetchOnce<T>(params);
     if ("nextNonce" in first) {
-      const retried = await fetchOnce<T>({
-        method,
-        path,
-        token,
-        effectiveTimeout,
-        nonce: first.nextNonce,
-        reqOptions,
-      });
+      const retried = await fetchOnce<T>({ ...params, nonce: first.nextNonce });
       if ("nextNonce" in retried) {
         throw new OrchestraClientError("orchestra_auth_failed", 401, "DPoP nonce challenge repeated");
       }
       return retried.data;
     }
     return first.data;
+  }
+
+  async function executeWithAuthRetry<T>(params: {
+    method: string;
+    path: string;
+    effectiveTimeout: number | null;
+    defaultAccept?: string;
+    reqOptions?: OrchestraResponseOptions;
+    parseBody: (response: Response) => Promise<T>;
+  }): Promise<{ data: T; token: string }> {
+    let token = await resolveToken(tokenProvider);
+    try {
+      const data = await requestWithNonceRetry<T>({ ...params, token });
+      return { data, token };
+    } catch (error) {
+      if (error instanceof OrchestraClientError && error.code === "orchestra_auth_failed") {
+        await tokenProvider.invalidate?.({}, token);
+        token = await resolveToken(tokenProvider);
+        const data = await requestWithNonceRetry<T>({ ...params, token });
+        return { data, token };
+      }
+      throw error;
+    }
   }
 
   async function requestJson<T = unknown>(
@@ -422,19 +408,34 @@ export function createOrchestraClient(options: OrchestraClientOptions = {}): Orc
     if (!isValidTimeout(effectiveTimeout, maxTimeoutMs)) {
       throw new OrchestraClientError("orchestra_invalid_endpoint", 503);
     }
-    let token = await resolveToken(tokenProvider);
-    try {
-      const data = await requestWithNonceRetry<T>(method, path, token, effectiveTimeout, reqOptions);
-      return { data, token };
-    } catch (error) {
-      if (error instanceof OrchestraClientError && error.code === "orchestra_auth_failed") {
-        await tokenProvider.invalidate?.({}, token);
-        token = await resolveToken(tokenProvider);
-        const data = await requestWithNonceRetry<T>(method, path, token, effectiveTimeout, reqOptions);
-        return { data, token };
-      }
-      throw error;
+    return executeWithAuthRetry<T>({
+      method,
+      path,
+      effectiveTimeout,
+      defaultAccept: "application/json",
+      reqOptions,
+      parseBody: (response) => readJsonBody<T>(response, maxBytes),
+    });
+  }
+
+  async function requestResponse(
+    method: string,
+    path: string,
+    reqOptions?: OrchestraResponseOptions,
+  ): Promise<OrchestraResponseResult> {
+    const disableTimeout = reqOptions?.timeoutMs === null || reqOptions?.timeoutMs === 0;
+    const effectiveTimeout = disableTimeout ? null : (reqOptions?.timeoutMs ?? timeoutMs);
+    if (effectiveTimeout !== null && !isValidTimeout(effectiveTimeout, maxTimeoutMs)) {
+      throw new OrchestraClientError("orchestra_invalid_endpoint", 503);
     }
+    const { data: response, token } = await executeWithAuthRetry<Response>({
+      method,
+      path,
+      effectiveTimeout,
+      reqOptions,
+      parseBody: (res) => Promise.resolve(res),
+    });
+    return { response, token };
   }
 
   function executeOperation<T = unknown>(
@@ -471,6 +472,7 @@ export function createOrchestraClient(options: OrchestraClientOptions = {}): Orc
   return Object.freeze({
     origin: base.origin,
     requestJson,
+    requestResponse,
     mutateJson,
     callOperation<T = unknown>(
       operationId: OrchestraOperationId,

@@ -180,6 +180,7 @@ func TestDeployCLIAssembleManifestAndRenderEnv(t *testing.T) {
 			{Name: "chef-server-readyz", URL: "http://127.0.0.1:18801/readyz", StatusCode: 200, Passed: true},
 			{Name: "chef-relay-readyz", URL: "http://127.0.0.1:18901/readyz", StatusCode: 200, Passed: true},
 			{Name: "chef-bridge-readyz", URL: "http://127.0.0.1:19001/readyz", StatusCode: 200, Passed: true},
+			{Name: "chef-otlp-gateway-readyz", URL: "http://127.0.0.1:19101/readyz", StatusCode: 200, Passed: true},
 			{Name: "chef-runner-health", URL: "compose://orchestra-staging-green/chef-runner", StatusCode: 200, Passed: true},
 		},
 		PostCutoverProbes: []deploy.ProbeResult{{
@@ -301,10 +302,11 @@ func TestDeployCLIHelpDoesNotLeakValkeyHashEnv(t *testing.T) {
 		Version:       "0.40.0-m4",
 		TargetSHA:     strings.Repeat("a", 40),
 		Images: map[string]deploy.ImageRef{
-			"chef-server": {Image: "ghcr.io/groeponline/chef-server", Digest: "sha256:" + strings.Repeat("a", 64), Built: true},
-			"chef-relay":  {Image: "ghcr.io/groeponline/chef-relay", Digest: "sha256:" + strings.Repeat("b", 64), Built: true},
-			"chef-runner": {Image: "ghcr.io/groeponline/chef-runner", Digest: "sha256:" + strings.Repeat("c", 64), Built: true},
-			"chef-bridge": {Image: "ghcr.io/groeponline/chef-bridge", Digest: "sha256:" + strings.Repeat("d", 64), Built: true},
+			"chef-server":       {Image: "ghcr.io/groeponline/chef-server", Digest: "sha256:" + strings.Repeat("a", 64), Built: true},
+			"chef-relay":        {Image: "ghcr.io/groeponline/chef-relay", Digest: "sha256:" + strings.Repeat("b", 64), Built: true},
+			"chef-runner":       {Image: "ghcr.io/groeponline/chef-runner", Digest: "sha256:" + strings.Repeat("c", 64), Built: true},
+			"chef-bridge":       {Image: "ghcr.io/groeponline/chef-bridge", Digest: "sha256:" + strings.Repeat("d", 64), Built: true},
+			"chef-otlp-gateway": {Image: "ghcr.io/groeponline/chef-otlp-gateway", Digest: "sha256:" + strings.Repeat("e", 64), Built: true},
 		},
 	}
 	if err := deploy.WriteManifest(manifestPath, m); err != nil {

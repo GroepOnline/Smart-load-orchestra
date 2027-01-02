@@ -152,6 +152,11 @@ export function createOrchestraStore() {
           void refresh();
         }, 500);
       },
+      onOverviewResync: (nextOverview) => {
+        overview = nextOverview;
+        persistSnapshot();
+        void refresh();
+      },
     });
     streamCtrl.start();
   }
@@ -161,7 +166,7 @@ export function createOrchestraStore() {
     try {
       const cfg = await api.initAuthConfig();
       detachTelemetryListeners?.();
-      telemetry = createMobileTelemetry(cfg.telemetry, { fetchImpl: api.getFetchImpl() });
+      telemetry = createMobileTelemetry(cfg.telemetry);
       detachTelemetryListeners = telemetry.attachWindowListeners();
       telemetry.captureEvent("pwa_session_started");
       const callbackPath = cfg.redirect_path || DEFAULT_BROWSER_CALLBACK_PATH;

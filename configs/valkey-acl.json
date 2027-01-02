@@ -21,7 +21,7 @@
       "name": "acl_exec",
       "key_patterns": "\"%R~{cfg}:*\" \"%RW~{pool:*\"",
       "channel_patterns": "\"&{pool:*}:ch:*\" \"&{tenant:ctl-event}:ch:*\"",
-      "commands": "\"+ping\" \"+cluster|slots\" \"+cluster|shards\" \"+asking\" \"+command\" \"+evalsha\" \"+script|load\" \"+waitaof\" \"+hget\" \"+hset\" \"+hmget\" \"+hincrby\" \"+hdel\" \"+hexists\" \"+zadd\" \"+zrem\" \"+zscore\" \"+zrange\" \"+zrangebyscore\" \"+pexpire\" \"+xadd\" \"+publish\" \"+subscribe\" \"+unsubscribe\" \"+spublish\" \"+ssubscribe\" \"+sunsubscribe\"",
+      "commands": "\"+ping\" \"+cluster|slots\" \"+cluster|shards\" \"+asking\" \"+command\" \"+get\" \"+evalsha\" \"+script|load\" \"+waitaof\" \"+hget\" \"+hset\" \"+hmget\" \"+hincrby\" \"+hdel\" \"+hexists\" \"+zadd\" \"+zrem\" \"+zscore\" \"+zrange\" \"+zrangebyscore\" \"+zscan\" \"+pexpire\" \"+xadd\" \"+publish\" \"+subscribe\" \"+unsubscribe\" \"+spublish\" \"+ssubscribe\" \"+sunsubscribe\"",
       "selectors": [
         {
           "key_patterns": "\"%RW~{dpop:node:*}:*\"",
@@ -43,6 +43,14 @@
         {
           "key_patterns": "\"%RW~{tenant:ctl-ilb-policy}:shadow:*\"",
           "commands": "\"+hincrby\" \"+pexpire\""
+        },
+        {
+          "key_patterns": "\"%R~{tenant:ctl-system}:idx-draining-backfill-complete\" \"%RW~{tenant:ctl-system}:idx:draining\" \"%RW~{tenant:ctl-system}:ent:*\"",
+          "commands": "\"+evalsha\" \"+script|load\" \"+waitaof\" \"+get\" \"+hget\" \"+hmget\" \"+zrange\" \"+zrangebyscore\" \"+zrem\""
+        },
+        {
+          "key_patterns": "\"%R~{tenant:ctl-cache-store}:ent:*\" \"%R~{tenant:ctl-pool}:ent:*\" \"%R~{tenant:ctl-secret-ref}:ent:*\"",
+          "commands": "\"+hget\" \"+hmget\""
         }
       ]
     },

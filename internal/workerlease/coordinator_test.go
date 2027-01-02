@@ -127,6 +127,25 @@ func (s *fakeLeaseStore) Release(_ context.Context, key, holderID string, fenceT
 	return nil
 }
 
+func (s *fakeLeaseStore) Verify(_ context.Context, key, holderID string, fenceToken int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec := s.records[key]
+	if rec == nil || !rec.held {
+		return redisstore.ErrNoLease
+	}
+	if rec.fence != fenceToken {
+		return redisstore.ErrFenceMismatch
+	}
+	if rec.holder != holderID {
+		return redisstore.ErrNotHolder
+	}
+	if !rec.expiresAt.After(s.clock.Now()) {
+		return domain.ErrLeaseExpired
+	}
+	return nil
+}
+
 func TestCoordinatorValidationAndHolderID(t *testing.T) {
 	clock := &fakeClock{now: time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)}
 	store := newFakeLeaseStore(clock)

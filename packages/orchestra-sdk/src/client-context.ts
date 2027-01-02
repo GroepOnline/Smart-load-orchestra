@@ -107,17 +107,6 @@ function hasHeaderCaseInsensitive(headers: Record<string, string>, name: string)
   return Object.keys(headers).some((k) => k.toLowerCase() === target);
 }
 
-export function appendQueryParams(path: string, query?: Record<string, string | number | boolean | undefined>): string {
-  if (!query) return path;
-  const search = new URLSearchParams();
-  for (const [k, v] of Object.entries(query)) {
-    if (v !== undefined) search.set(k, String(v));
-  }
-  const qs = search.toString();
-  if (!qs) return path;
-  return path.includes("?") ? `${path}&${qs}` : `${path}?${qs}`;
-}
-
 export function applyClientTelemetryHeaders(
   headers: Record<string, string>,
   clientContext?: OrchestraClientContextProvider,
