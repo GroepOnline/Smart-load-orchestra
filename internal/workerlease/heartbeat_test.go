@@ -370,7 +370,7 @@ func TestCoordinatorLiveContextFencePropagatesRenewals(t *testing.T) {
 			t.Fatalf("heartbeat renewal did not fire on step %d", step+1)
 		}
 		wantExpiry := clk.Now().Add(leaseWindow)
-		waitForContextFenceExpiry(t, passCtx, wantExpiry)
+		waitForContextFenceExpiry(passCtx, t, wantExpiry)
 		if err := workerlease.VerifyContextFence(passCtx, store, clk.Now()); err != nil {
 			t.Fatalf("step %d: VerifyContextFence failed after renewal: %v", step+1, err)
 		}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 	"sync/atomic"
+	"testing"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -222,10 +223,7 @@ func (s *hookedLeaseStore) Release(_ context.Context, key, holderID string, fenc
 	return nil
 }
 
-func waitForContextFenceExpiry(t interface {
-	Helper()
-	Fatalf(format string, args ...any)
-}, ctx context.Context, want time.Time) {
+func waitForContextFenceExpiry(ctx context.Context, t testing.TB, want time.Time) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
