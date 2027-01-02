@@ -198,6 +198,9 @@ func (f strictFixture) GetSource(_ context.Context, _ GetSourceRequestObject) (G
 func (f strictFixture) PutSource(_ context.Context, _ PutSourceRequestObject) (PutSourceResponseObject, error) {
 	return nil, f.err
 }
+func (f strictFixture) PreviewSourceIngest(_ context.Context, _ PreviewSourceIngestRequestObject) (PreviewSourceIngestResponseObject, error) {
+	return nil, f.err
+}
 func (f strictFixture) ListEventTrigger(_ context.Context, _ ListEventTriggerRequestObject) (ListEventTriggerResponseObject, error) {
 	return nil, f.err
 }
@@ -4868,6 +4871,41 @@ func TestStrictTransportResponses(t *testing.T) {
 				return PutSourcedefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
 			}
 		}},
+		{"POST", "/v1/control/sources/m0/preview", "PreviewSourceIngest", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PreviewSourceIngest200JSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/sources/m0/preview", "PreviewSourceIngest", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PreviewSourceIngest400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/sources/m0/preview", "PreviewSourceIngest", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PreviewSourceIngest401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/sources/m0/preview", "PreviewSourceIngest", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PreviewSourceIngest403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/sources/m0/preview", "PreviewSourceIngest", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PreviewSourceIngest404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/sources/m0/preview", "PreviewSourceIngest", 422, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PreviewSourceIngest422ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/sources/m0/preview", "PreviewSourceIngest", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PreviewSourceIngestdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
 		{"GET", "/v1/control/sync-proposals/m0", "GetSyncProposal", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return GetSyncProposal200JSONResponse{}, nil
@@ -6019,6 +6057,7 @@ func TestStrictTransportRejectsInvalidRequests(t *testing.T) {
 		{"PutSource/malformed_json", "PUT", "/v1/control/sources/m0", "{", "", ""},
 		{"PutSource/duplicate_If-Match", "PUT", "/v1/control/sources/m0", "{}", "If-Match", ""},
 		{"PutSource/missing_If-Match", "PUT", "/v1/control/sources/m0", "{}", "", "If-Match"},
+		{"PreviewSourceIngest/malformed_json", "POST", "/v1/control/sources/m0/preview", "{", "", ""},
 		{"CreateEventTrigger/malformed_json", "POST", "/v1/control/event-triggers", "{", "", ""},
 		{"CreateEventTrigger/duplicate_Idempotency-Key", "POST", "/v1/control/event-triggers", "{}", "Idempotency-Key", ""},
 		{"CreateEventTrigger/missing_Idempotency-Key", "POST", "/v1/control/event-triggers", "{}", "", "Idempotency-Key"},
@@ -6154,7 +6193,6 @@ func TestStrictTransportRejectsInvalidRequests(t *testing.T) {
 		{"RollbackRule/missing_Idempotency-Key", "POST", "/v1/control/rules/m0/rollback", "{}", "", "Idempotency-Key"},
 		{"ReceiveWebhook/malformed_json", "POST", "/v1/control/webhooks/in/m0", "{", "", ""},
 		{"ReceiveWebhook/duplicate_Idempotency-Key", "POST", "/v1/control/webhooks/in/m0", "{}", "Idempotency-Key", ""},
-		{"ReceiveWebhook/missing_Idempotency-Key", "POST", "/v1/control/webhooks/in/m0", "{}", "", "Idempotency-Key"},
 		{"ImportConfig/malformed_json", "PUT", "/v1/control/config/import", "{", "", ""},
 		{"ImportConfig/duplicate_If-Match", "PUT", "/v1/control/config/import", "{}", "If-Match", ""},
 		{"ImportConfig/missing_If-Match", "PUT", "/v1/control/config/import", "{}", "", "If-Match"},
@@ -7510,11 +7548,74 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !SecretRefSchemaVersionN10.Valid() {
 		t.Errorf("SecretRefSchemaVersionN10 should be valid")
 	}
+	if SourceIngestMappingProvider("m0-invalid").Valid() {
+		t.Errorf("invalid SourceIngestMappingProvider should be rejected")
+	}
+	if !SourceIngestMappingProviderCanonical.Valid() {
+		t.Errorf("SourceIngestMappingProviderCanonical should be valid")
+	}
+	if !SourceIngestMappingProviderChefgroepStatus.Valid() {
+		t.Errorf("SourceIngestMappingProviderChefgroepStatus should be valid")
+	}
+	if !SourceIngestMappingProviderComposio.Valid() {
+		t.Errorf("SourceIngestMappingProviderComposio should be valid")
+	}
+	if !SourceIngestMappingProviderCustom.Valid() {
+		t.Errorf("SourceIngestMappingProviderCustom should be valid")
+	}
+	if !SourceIngestMappingProviderGithub.Valid() {
+		t.Errorf("SourceIngestMappingProviderGithub should be valid")
+	}
+	if !SourceIngestMappingProviderLinear.Valid() {
+		t.Errorf("SourceIngestMappingProviderLinear should be valid")
+	}
 	if SourceSchemaVersion("m0-invalid").Valid() {
 		t.Errorf("invalid SourceSchemaVersion should be rejected")
 	}
 	if !SourceSchemaVersionN10.Valid() {
 		t.Errorf("SourceSchemaVersionN10 should be valid")
+	}
+	if SourceSignatureScheme("m0-invalid").Valid() {
+		t.Errorf("invalid SourceSignatureScheme should be rejected")
+	}
+	if !SourceSignatureSchemeBearer.Valid() {
+		t.Errorf("SourceSignatureSchemeBearer should be valid")
+	}
+	if !SourceSignatureSchemeChefgroepStatus.Valid() {
+		t.Errorf("SourceSignatureSchemeChefgroepStatus should be valid")
+	}
+	if !SourceSignatureSchemeComposio.Valid() {
+		t.Errorf("SourceSignatureSchemeComposio should be valid")
+	}
+	if !SourceSignatureSchemeGithub.Valid() {
+		t.Errorf("SourceSignatureSchemeGithub should be valid")
+	}
+	if !SourceSignatureSchemeLinear.Valid() {
+		t.Errorf("SourceSignatureSchemeLinear should be valid")
+	}
+	if !SourceSignatureSchemeStandardWebhooks.Valid() {
+		t.Errorf("SourceSignatureSchemeStandardWebhooks should be valid")
+	}
+	if SourceIngestPreviewResponseProvider("m0-invalid").Valid() {
+		t.Errorf("invalid SourceIngestPreviewResponseProvider should be rejected")
+	}
+	if !SourceIngestPreviewResponseProviderCanonical.Valid() {
+		t.Errorf("SourceIngestPreviewResponseProviderCanonical should be valid")
+	}
+	if !SourceIngestPreviewResponseProviderChefgroepStatus.Valid() {
+		t.Errorf("SourceIngestPreviewResponseProviderChefgroepStatus should be valid")
+	}
+	if !SourceIngestPreviewResponseProviderComposio.Valid() {
+		t.Errorf("SourceIngestPreviewResponseProviderComposio should be valid")
+	}
+	if !SourceIngestPreviewResponseProviderCustom.Valid() {
+		t.Errorf("SourceIngestPreviewResponseProviderCustom should be valid")
+	}
+	if !SourceIngestPreviewResponseProviderGithub.Valid() {
+		t.Errorf("SourceIngestPreviewResponseProviderGithub should be valid")
+	}
+	if !SourceIngestPreviewResponseProviderLinear.Valid() {
+		t.Errorf("SourceIngestPreviewResponseProviderLinear should be valid")
 	}
 	if SystemHandoffModes("m0-invalid").Valid() {
 		t.Errorf("invalid SystemHandoffModes should be rejected")

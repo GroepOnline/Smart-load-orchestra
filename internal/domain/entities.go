@@ -201,10 +201,15 @@ type SecretRef struct {
 // Source is a trusted job producer (src_).
 type Source struct {
 	Envelope
-	TrustTier       string            `json:"trust_tier"`
-	SecretRef       string            `json:"secret_ref"`
-	CronPriorityCap int64             `json:"cron_priority_cap"`
-	LabelMapping    map[string]string `json:"label_mapping"`
+	TrustTier          string                       `json:"trust_tier"`
+	SecretRef          string                 `json:"secret_ref"`
+	SecretRefs         []string               `json:"secret_refs,omitempty"`
+	TenantID           string                 `json:"tenant_id,omitempty"`
+	SignatureScheme    WebhookSignatureScheme `json:"signature_scheme,omitempty"`
+	ReplayToleranceSec int64                  `json:"replay_tolerance_sec,omitempty"`
+	IngestMapping      *SourceIngestMapping   `json:"ingest_mapping,omitempty"`
+	CronPriorityCap    int64                        `json:"cron_priority_cap"`
+	LabelMapping       map[string]string            `json:"label_mapping"`
 }
 
 // Rule binds matching jobs to a pool/profile with scoring weights (rul_).

@@ -60,6 +60,18 @@ func governanceTools() []ToolDef {
 			Handler: handlePreviewWebhook,
 		},
 		{
+			Name:        "preview_source_ingest",
+			Description: "Normalize a sample vendor webhook payload and optional HTTP headers against an inbound Source's ingest_mapping without persisting events or triggering jobs.",
+			Scope:       ScopeRead,
+			Annotations: readOnlyAnnotations(),
+			InputSchema: objectSchema(map[string]any{
+				"source_id": map[string]any{"type": "string", "description": "Inbound source identifier (src_...)."},
+				"headers":   map[string]any{"type": "object", "description": "Optional sample HTTP headers (e.g. X-GitHub-Event)."},
+				"payload":   map[string]any{"type": "object", "description": "Optional sample vendor webhook JSON payload object."},
+			}, "source_id"),
+			Handler: handlePreviewSourceIngest,
+		},
+		{
 			Name:        "test_webhook",
 			Description: "Send a signed webhook.ping test delivery to an outbound webhook destination.",
 			Scope:       ScopeWrite,
@@ -173,6 +185,37 @@ func handlePreviewWebhook(ctx context.Context, do RequestFunc, args map[string]a
 		Plane:  PlaneControl,
 		Method: http.MethodPost,
 		Path:   "/v1/control/webhooks/out/" + id + "/preview",
+		Body:   raw,
+	})
+}
+
+func handlePreviewSourceIngest(ctx context.Context, do RequestFunc, args map[string]any) (any, error) {
+	id, err := reqIDArg(args, "source_id")
+	if err != nil {
+		return nil, err
+	}
+	reqBody := map[string]any{}
+	if headers, err := optObjectArg(args, "headers"); err != nil {
+		return nil, err
+	} else if headers != nil {
+		reqBody["headers"] = headers
+	}
+	if payload, err := optObjectArg(args, "payload"); err != nil {
+		return nil, err
+	} else if payload != nil {
+		reqBody["payload"] = payload
+	}
+	var raw []byte
+	if len(reqBody) > 0 {
+		raw, err = json.Marshal(reqBody)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return dispatchJSON(ctx, do, APIRequest{
+		Plane:  PlaneControl,
+		Method: http.MethodPost,
+		Path:   "/v1/control/sources/" + id + "/preview",
 		Body:   raw,
 	})
 }

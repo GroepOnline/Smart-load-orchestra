@@ -83,12 +83,13 @@ func isSystemActionPath(path string) bool {
 }
 
 func isWebhookPreviewPath(path string) bool {
-	rest, ok := strings.CutPrefix(path, "/v1/control/webhooks/out/")
-	if !ok {
-		return false
+	for _, prefix := range []string{"/v1/control/webhooks/out/", "/v1/control/sources/"} {
+		if rest, ok := strings.CutPrefix(path, prefix); ok {
+			id, ok := strings.CutSuffix(rest, "/preview")
+			return ok && id != "" && !strings.Contains(id, "/")
+		}
 	}
-	id, ok := strings.CutSuffix(rest, "/preview")
-	return ok && id != "" && !strings.Contains(id, "/")
+	return false
 }
 
 func matchSingleJSONBodyRoute(method, path string) (matched, optionalBody bool) {
@@ -184,8 +185,9 @@ func NewScopedHandler(cfg HandlerConfig) (http.Handler, error) {
 	return authz.RequireScopeAuthorization(cfg.Scopes, core), nil
 }
 
-// NewHandler composes the production Plane 1 chain: WAF outside, bearer
-// authentication inside, then the generated strict-server router.
+// NewHandler composes the production Plane 1 chain: WAF outside, signed
+// inbound webhook ingress routed directly to ReceiveSignedWebhook, bearer
+// authentication + scope authorization for all other routes.
 func NewHandler(cfg HandlerConfig) (http.Handler, error) {
 	if cfg.Authenticator == nil {
 		return nil, errors.New("httpapi control: authenticator is required")
@@ -198,5 +200,41 @@ func NewHandler(cfg HandlerConfig) (http.Handler, error) {
 		return nil, err
 	}
 	authed := auth.RequireAuthentication(cfg.Authenticator, scoped)
-	return NewWAFMiddleware(cfg.WAF, authed)
+	root := http.NewServeMux()
+	root.Handle("POST /v1/control/webhooks/in/{sourceId}", newInboundWebhookHandler(cfg.Service))
+	root.Handle("/", authed)
+	return NewWAFMiddleware(cfg.WAF, root)
+}
+
+func newInboundWebhookHandler(svc *controlsvc.Service) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Body == nil {
+			requestProblemErrorHandler(w, r, &controlsvc.ControlError{
+				Code:       controlsvc.ErrCodeBadRequest,
+				StatusHint: http.StatusBadRequest,
+				Title:      "Bad Request",
+				Detail:     "webhook body is required",
+			})
+			return
+		}
+		rawBody, err := io.ReadAll(r.Body)
+		_ = r.Body.Close()
+		if err != nil {
+			requestProblemErrorHandler(w, r, err)
+			return
+		}
+		result, err := svc.ReceiveSignedWebhook(r.Context(), controlsvc.InboundWebhookRequest{
+			SourceID:       r.PathValue("sourceId"),
+			RawBody:        rawBody,
+			Headers:        r.Header,
+			IdempotencyKey: r.Header.Get("Idempotency-Key"),
+		})
+		if err != nil {
+			ProblemErrorHandler(w, r, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(acceptedBody(result))
+	})
 }

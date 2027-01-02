@@ -9,6 +9,366 @@ import (
 	"strings"
 )
 
+// RejectRegistrationWithResponse Reject Registration
+//
+// Reject a pending node Registration, bound to the exact reviewed revision.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/registrations/{id}/reject (the `RejectRegistration` operationId).
+func (c *ClientWithResponses) RejectRegistrationWithResponse(ctx context.Context, id string, params *RejectRegistrationParams, reqEditors ...RequestEditorFn) (*RejectRegistrationResponse, error) {
+	rsp, err := c.RejectRegistration(ctx, id, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRejectRegistrationResponse(rsp)
+}
+
+// ListRuleWithResponse List Rule
+//
+// List Rule.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/control/rules (the `ListRule` operationId).
+func (c *ClientWithResponses) ListRuleWithResponse(ctx context.Context, params *ListRuleParams, reqEditors ...RequestEditorFn) (*ListRuleResponse, error) {
+	rsp, err := c.ListRule(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListRuleResponse(rsp)
+}
+
+// CreateRuleWithBodyWithResponse Create Rule
+//
+// Create Rule.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/rules (the `CreateRule` operationId).
+func (c *ClientWithResponses) CreateRuleWithBodyWithResponse(ctx context.Context, params *CreateRuleParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateRuleResponse, error) {
+	rsp, err := c.CreateRuleWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateRuleResponse(rsp)
+}
+
+// CreateRuleWithResponse Create Rule
+//
+// Create Rule.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/rules (the `CreateRule` operationId).
+func (c *ClientWithResponses) CreateRuleWithResponse(ctx context.Context, params *CreateRuleParams, body CreateRuleJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateRuleResponse, error) {
+	rsp, err := c.CreateRule(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateRuleResponse(rsp)
+}
+
+// EvaluateRuleWithBodyWithResponse Evaluate Rule
+//
+// Evaluate Rule.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/rules/evaluate (the `EvaluateRule` operationId).
+func (c *ClientWithResponses) EvaluateRuleWithBodyWithResponse(ctx context.Context, params *EvaluateRuleParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*EvaluateRuleResponse, error) {
+	rsp, err := c.EvaluateRuleWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseEvaluateRuleResponse(rsp)
+}
+
+// EvaluateRuleWithResponse Evaluate Rule
+//
+// Evaluate Rule.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/rules/evaluate (the `EvaluateRule` operationId).
+func (c *ClientWithResponses) EvaluateRuleWithResponse(ctx context.Context, params *EvaluateRuleParams, body EvaluateRuleJSONRequestBody, reqEditors ...RequestEditorFn) (*EvaluateRuleResponse, error) {
+	rsp, err := c.EvaluateRule(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseEvaluateRuleResponse(rsp)
+}
+
+// PutRuleOrderWithBodyWithResponse Put Rule Order
+//
+// Put Rule Order.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/control/rules/order (the `PutRuleOrder` operationId).
+func (c *ClientWithResponses) PutRuleOrderWithBodyWithResponse(ctx context.Context, params *PutRuleOrderParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutRuleOrderResponse, error) {
+	rsp, err := c.PutRuleOrderWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutRuleOrderResponse(rsp)
+}
+
+// PutRuleOrderWithResponse Put Rule Order
+//
+// Put Rule Order.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/control/rules/order (the `PutRuleOrder` operationId).
+func (c *ClientWithResponses) PutRuleOrderWithResponse(ctx context.Context, params *PutRuleOrderParams, body PutRuleOrderJSONRequestBody, reqEditors ...RequestEditorFn) (*PutRuleOrderResponse, error) {
+	rsp, err := c.PutRuleOrder(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutRuleOrderResponse(rsp)
+}
+
+// DeleteRuleWithResponse Delete Rule
+//
+// Delete Rule.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /v1/control/rules/{id} (the `DeleteRule` operationId).
+func (c *ClientWithResponses) DeleteRuleWithResponse(ctx context.Context, id string, params *DeleteRuleParams, reqEditors ...RequestEditorFn) (*DeleteRuleResponse, error) {
+	rsp, err := c.DeleteRule(ctx, id, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteRuleResponse(rsp)
+}
+
+// GetRuleWithResponse Get Rule
+//
+// Get Rule.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/control/rules/{id} (the `GetRule` operationId).
+func (c *ClientWithResponses) GetRuleWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*GetRuleResponse, error) {
+	rsp, err := c.GetRule(ctx, id, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetRuleResponse(rsp)
+}
+
+// PutRuleWithBodyWithResponse Put Rule
+//
+// Put Rule.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/control/rules/{id} (the `PutRule` operationId).
+func (c *ClientWithResponses) PutRuleWithBodyWithResponse(ctx context.Context, id string, params *PutRuleParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutRuleResponse, error) {
+	rsp, err := c.PutRuleWithBody(ctx, id, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutRuleResponse(rsp)
+}
+
+// PutRuleWithResponse Put Rule
+//
+// Put Rule.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/control/rules/{id} (the `PutRule` operationId).
+func (c *ClientWithResponses) PutRuleWithResponse(ctx context.Context, id string, params *PutRuleParams, body PutRuleJSONRequestBody, reqEditors ...RequestEditorFn) (*PutRuleResponse, error) {
+	rsp, err := c.PutRule(ctx, id, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutRuleResponse(rsp)
+}
+
+// RollbackRuleWithBodyWithResponse Rollback Rule
+//
+// Rollback Rule.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/rules/{id}/rollback (the `RollbackRule` operationId).
+func (c *ClientWithResponses) RollbackRuleWithBodyWithResponse(ctx context.Context, id string, params *RollbackRuleParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RollbackRuleResponse, error) {
+	rsp, err := c.RollbackRuleWithBody(ctx, id, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRollbackRuleResponse(rsp)
+}
+
+// RollbackRuleWithResponse Rollback Rule
+//
+// Rollback Rule.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/rules/{id}/rollback (the `RollbackRule` operationId).
+func (c *ClientWithResponses) RollbackRuleWithResponse(ctx context.Context, id string, params *RollbackRuleParams, body RollbackRuleJSONRequestBody, reqEditors ...RequestEditorFn) (*RollbackRuleResponse, error) {
+	rsp, err := c.RollbackRule(ctx, id, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRollbackRuleResponse(rsp)
+}
+
+// ListRuleVersionsWithResponse List Rule Versions
+//
+// List Rule Versions.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/control/rules/{id}/versions (the `ListRuleVersions` operationId).
+func (c *ClientWithResponses) ListRuleVersionsWithResponse(ctx context.Context, id string, params *ListRuleVersionsParams, reqEditors ...RequestEditorFn) (*ListRuleVersionsResponse, error) {
+	rsp, err := c.ListRuleVersions(ctx, id, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListRuleVersionsResponse(rsp)
+}
+
+// ListScheduleWithResponse List Schedule
+//
+// List Schedule.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/control/schedules (the `ListSchedule` operationId).
+func (c *ClientWithResponses) ListScheduleWithResponse(ctx context.Context, params *ListScheduleParams, reqEditors ...RequestEditorFn) (*ListScheduleResponse, error) {
+	rsp, err := c.ListSchedule(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListScheduleResponse(rsp)
+}
+
+// CreateScheduleWithBodyWithResponse Create Schedule
+//
+// Create Schedule.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/schedules (the `CreateSchedule` operationId).
+func (c *ClientWithResponses) CreateScheduleWithBodyWithResponse(ctx context.Context, params *CreateScheduleParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateScheduleResponse, error) {
+	rsp, err := c.CreateScheduleWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateScheduleResponse(rsp)
+}
+
+// CreateScheduleWithResponse Create Schedule
+//
+// Create Schedule.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/schedules (the `CreateSchedule` operationId).
+func (c *ClientWithResponses) CreateScheduleWithResponse(ctx context.Context, params *CreateScheduleParams, body CreateScheduleJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateScheduleResponse, error) {
+	rsp, err := c.CreateSchedule(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateScheduleResponse(rsp)
+}
+
+// DeleteScheduleWithResponse Delete Schedule
+//
+// Delete Schedule.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /v1/control/schedules/{id} (the `DeleteSchedule` operationId).
+func (c *ClientWithResponses) DeleteScheduleWithResponse(ctx context.Context, id string, params *DeleteScheduleParams, reqEditors ...RequestEditorFn) (*DeleteScheduleResponse, error) {
+	rsp, err := c.DeleteSchedule(ctx, id, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteScheduleResponse(rsp)
+}
+
+// GetScheduleWithResponse Get Schedule
+//
+// Get Schedule.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/control/schedules/{id} (the `GetSchedule` operationId).
+func (c *ClientWithResponses) GetScheduleWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*GetScheduleResponse, error) {
+	rsp, err := c.GetSchedule(ctx, id, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetScheduleResponse(rsp)
+}
+
+// PutScheduleWithBodyWithResponse Put Schedule
+//
+// Put Schedule.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/control/schedules/{id} (the `PutSchedule` operationId).
+func (c *ClientWithResponses) PutScheduleWithBodyWithResponse(ctx context.Context, id string, params *PutScheduleParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutScheduleResponse, error) {
+	rsp, err := c.PutScheduleWithBody(ctx, id, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutScheduleResponse(rsp)
+}
+
+// PutScheduleWithResponse Put Schedule
+//
+// Put Schedule.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/control/schedules/{id} (the `PutSchedule` operationId).
+func (c *ClientWithResponses) PutScheduleWithResponse(ctx context.Context, id string, params *PutScheduleParams, body PutScheduleJSONRequestBody, reqEditors ...RequestEditorFn) (*PutScheduleResponse, error) {
+	rsp, err := c.PutSchedule(ctx, id, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutScheduleResponse(rsp)
+}
+
+// BackfillScheduleWithBodyWithResponse Backfill Schedule
+//
+// Replay a bounded historical time window for a Schedule under If-Match and Idempotency-Key.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/schedules/{id}/backfill (the `BackfillSchedule` operationId).
+func (c *ClientWithResponses) BackfillScheduleWithBodyWithResponse(ctx context.Context, id string, params *BackfillScheduleParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BackfillScheduleResponse, error) {
+	rsp, err := c.BackfillScheduleWithBody(ctx, id, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseBackfillScheduleResponse(rsp)
+}
+
+// BackfillScheduleWithResponse Backfill Schedule
+//
+// Replay a bounded historical time window for a Schedule under If-Match and Idempotency-Key.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/schedules/{id}/backfill (the `BackfillSchedule` operationId).
+func (c *ClientWithResponses) BackfillScheduleWithResponse(ctx context.Context, id string, params *BackfillScheduleParams, body BackfillScheduleJSONRequestBody, reqEditors ...RequestEditorFn) (*BackfillScheduleResponse, error) {
+	rsp, err := c.BackfillSchedule(ctx, id, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseBackfillScheduleResponse(rsp)
+}
+
 // PauseScheduleWithResponse Pause Schedule
 //
 // Pause a Schedule under If-Match and Idempotency-Key and remove it from the due index.
@@ -322,6 +682,36 @@ func (c *ClientWithResponses) PutSourceWithResponse(ctx context.Context, id stri
 		return nil, err
 	}
 	return ParsePutSourceResponse(rsp)
+}
+
+// PreviewSourceIngestWithBodyWithResponse Preview Inbound Webhook Source Normalization
+//
+// Normalize a sample vendor webhook payload and optional HTTP headers against a Source's ingest_mapping and label_mapping without persisting events or evaluating triggers.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/sources/{id}/preview (the `PreviewSourceIngest` operationId).
+func (c *ClientWithResponses) PreviewSourceIngestWithBodyWithResponse(ctx context.Context, id string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PreviewSourceIngestResponse, error) {
+	rsp, err := c.PreviewSourceIngestWithBody(ctx, id, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePreviewSourceIngestResponse(rsp)
+}
+
+// PreviewSourceIngestWithResponse Preview Inbound Webhook Source Normalization
+//
+// Normalize a sample vendor webhook payload and optional HTTP headers against a Source's ingest_mapping and label_mapping without persisting events or evaluating triggers.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/sources/{id}/preview (the `PreviewSourceIngest` operationId).
+func (c *ClientWithResponses) PreviewSourceIngestWithResponse(ctx context.Context, id string, body PreviewSourceIngestJSONRequestBody, reqEditors ...RequestEditorFn) (*PreviewSourceIngestResponse, error) {
+	rsp, err := c.PreviewSourceIngest(ctx, id, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePreviewSourceIngestResponse(rsp)
 }
 
 // GetSyncProposalWithResponse Get Sync Proposal
@@ -9901,6 +10291,74 @@ func ParsePutSourceResponse(rsp *http.Response) (*PutSourceResponse, error) {
 			headers.ETag = &value
 		}
 		response.Headers200 = &headers
+	}
+
+	return response, nil
+}
+
+// ParsePreviewSourceIngestResponse parses an HTTP response from a PreviewSourceIngestWithResponse call
+func ParsePreviewSourceIngestResponse(rsp *http.Response) (*PreviewSourceIngestResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PreviewSourceIngestResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SourceIngestPreviewResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest Unprocessable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest UnexpectedError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
 	}
 
 	return response, nil

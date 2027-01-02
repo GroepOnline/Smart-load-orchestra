@@ -10,6 +10,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
 	authgo "github.com/GroepOnline/chefgroep-auth/packages/auth-go"
 )
 
@@ -364,9 +365,10 @@ type Dependencies struct {
 	Clock              domain.Clock
 	IDs                *domain.ULIDGenerator
 	Pricing            PricingSource
-	Prober             SystemProber
-	WebhookProber      WebhookProber
-	Attempts           AttemptOfferStore
+	Prober                SystemProber
+	WebhookProber         WebhookProber
+	WebhookSecretResolver webhook.SecretResolver
+	Attempts              AttemptOfferStore
 	AttemptPin         redisstore.Pin
 	Push               redisstore.PushPublisher
 	FeatureFlags       FeatureFlagEvaluator

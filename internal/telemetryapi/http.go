@@ -61,12 +61,10 @@ func NewHandler(service *Service, authenticator auth.Authenticator, streamCfg te
 	tr := &transport{svc: service, sse: formatter, hub: hub}
 	core := telemetryhttp.HandlerFromMux(tr, mux)
 	scoped := http.NewServeMux()
-	// Replay can redeliver to external systems. Use the configured operator
-	// approval scope instead of granting replay to ordinary control writers.
+	// Replay can redeliver to external systems; require approval scope.
 	scoped.Handle("POST /v1/telemetry/dlq/{subId}/replay", authz.RequireScopeAuthorization(authz.ScopePolicy{Write: scopes.Approve}, core))
 	authorized := authz.RequireScopeAuthorization(scopes, core)
-	// A ticket grants read-only access to the telemetry WebSocket stream, so
-	// issuing one requires scopes.Read without widening write permissions.
+	// WebSocket ticket grants read-only access to the telemetry stream.
 	scoped.Handle("POST /v1/telemetry/ws-tickets", authz.RequireScopeAuthorization(authz.ScopePolicy{Write: scopes.Read}, core))
 	if hOpts.eventIngest != nil {
 		scoped.Handle("POST /v1/telemetry/events/ingest", authz.RequireScopeAuthorization(authz.ScopePolicy{Write: scopes.Write}, hOpts.eventIngest))
@@ -75,8 +73,6 @@ func NewHandler(service *Service, authenticator auth.Authenticator, streamCfg te
 	scoped.Handle("/", authorized)
 	authed := auth.RequireAuthentication(authenticator, scoped)
 	root := http.NewServeMux()
-	// Browser WebSocket clients authenticate with the single-use ticket
-	// issued by the scoped endpoint above.
 	root.HandleFunc("GET /v1/telemetry/ws", func(w http.ResponseWriter, r *http.Request) {
 		var params telemetryhttp.OpenTelemetryChannelParams
 		if q := r.URL.Query(); q.Has("cursor") {
@@ -314,4 +310,8 @@ func (t *transport) IssueTelemetryTicket(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	writeJSONStatus(w, status, body)
+}
+
+func (t *transport) IngestTelemetryEvent(w http.ResponseWriter, _ *http.Request, _ telemetryhttp.IngestTelemetryEventParams) {
+	writeProblem(w, ErrNotImplemented)
 }

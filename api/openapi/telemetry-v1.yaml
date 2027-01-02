@@ -122,6 +122,68 @@ paths:
           $ref: '#/components/responses/NotFound'
         default:
           $ref: '#/components/responses/UnexpectedError'
+  /v1/telemetry/events/ingest:
+    post:
+      operationId: IngestTelemetryEvent
+      summary: Ingest Telemetry Event
+      description: Ingest a canonical signed alert event (such as Spoor alerts) into the telemetry outbox for asynchronous relay fan-out and EventTrigger evaluation.
+      tags:
+        - telemetry
+      parameters:
+        - name: webhook-id
+          in: header
+          description: Standard Webhooks v1 message identifier used for deterministic event ID derivation.
+          required: false
+          schema:
+            type: string
+            minLength: 1
+        - name: webhook-timestamp
+          in: header
+          description: Standard Webhooks v1 Unix epoch seconds timestamp.
+          required: false
+          schema:
+            type: string
+            minLength: 1
+        - name: webhook-signature
+          in: header
+          description: Standard Webhooks v1 HMAC-SHA256 signature header.
+          required: false
+          schema:
+            type: string
+            minLength: 1
+        - name: X-Spoor-Event-Version
+          in: header
+          description: Optional wire schema version header sent by Spoor alert webhook producers.
+          required: false
+          schema:
+            type: string
+            minLength: 1
+      requestBody:
+        description: Canonical external alert event payload.
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TelemetryIngestEventRequest'
+      responses:
+        '202':
+          description: Event accepted and persisted to the telemetry outbox.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TelemetryIngestEventResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
   /v1/telemetry/events/stream:
     get:
       operationId: StreamEvents
@@ -1876,6 +1938,59 @@ components:
         - artifact_path
         - url
         - expires_at
+      additionalProperties: false
+    TelemetryIngestEventRequest:
+      description: Canonical external alert event payload accepted by POST /v1/telemetry/events/ingest.
+      type: object
+      properties:
+        schema_version:
+          type: string
+        tenant_id:
+          type: string
+        source:
+          type: string
+          minLength: 1
+        type:
+          type: string
+          minLength: 1
+        subject:
+          type: string
+        label:
+          type: string
+        ts:
+          type: string
+        message:
+          type: string
+        detail:
+          type: object
+          additionalProperties: true
+      required:
+        - source
+        - type
+      additionalProperties: false
+    TelemetryIngestEventResponse:
+      description: Result summarizing an accepted event enqueued into the telemetry outbox.
+      type: object
+      properties:
+        accepted:
+          type: boolean
+        event_id:
+          type: string
+          minLength: 1
+        event_type:
+          type: string
+          minLength: 1
+        shard:
+          type: integer
+          minimum: 0
+        triggered_jobs:
+          type: integer
+          minimum: 0
+      required:
+        - accepted
+        - event_id
+        - event_type
+        - shard
       additionalProperties: false
   responses:
     BadRequest:

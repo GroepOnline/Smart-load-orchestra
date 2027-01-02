@@ -59,12 +59,7 @@ func (j *Job) Validate() error {
 
 func (j *Job) validateExecutionFields() error {
 	const kind = KindJob
-	if err := firstErr(
-		checkNonEmpty(kind, "trust_tier", j.TrustTier), checkPos(kind, "estimated_units", j.EstimatedUnits),
-		checkNonEmpty(kind, "idempotency_key", j.IdempotencyKey), validateServiceRefs(kind, j.ServiceRefs),
-		validateJobImpactWithDependencies(kind, "impact", j.Impact, j.DependsOn, IsTrustedTier(j.TrustTier)),
-		j.TriggerContext.Validate(kind, "trigger_context"), j.validateJobOutputs(),
-	); err != nil {
+	if err := firstErr(checkNonEmpty(kind, "trust_tier", j.TrustTier), checkPos(kind, "estimated_units", j.EstimatedUnits), checkNonEmpty(kind, "idempotency_key", j.IdempotencyKey), validateServiceRefs(kind, j.ServiceRefs), validateJobImpactWithDependencies(kind, "impact", j.Impact, j.DependsOn, IsTrustedTier(j.TrustTier)), j.TriggerContext.Validate(kind, "trigger_context"), j.validateJobOutputs()); err != nil {
 		return err
 	}
 	if !j.HandoffMode.Valid() {
@@ -110,12 +105,7 @@ func (j *Job) validateRetryFields(kind EntityKind) error {
 
 func (j *Job) validateRefs() error {
 	const kind = KindJob
-	if err := firstErr(
-		checkNonEmpty(kind, "tenant_id", j.TenantID), checkRef(kind, "pool_id", j.PoolID, KindPool),
-		checkRef(kind, "source_id", j.SourceID, KindSource), checkRef(kind, "profile_id", j.ProfileID, KindExecutionProfile),
-		checkOptRef(kind, "budget_id", j.BudgetID, KindBudget), checkOptRef(kind, "retry_of_job_id", j.RetryOfJobID, KindJob),
-		checkOptRef(kind, "latest_attempt_id", j.LatestAttemptID, KindAttempt),
-	); err != nil {
+	if err := firstErr(checkNonEmpty(kind, "tenant_id", j.TenantID), checkRef(kind, "pool_id", j.PoolID, KindPool), checkRef(kind, "source_id", j.SourceID, KindSource), checkRef(kind, "profile_id", j.ProfileID, KindExecutionProfile), checkOptRef(kind, "budget_id", j.BudgetID, KindBudget), checkOptRef(kind, "retry_of_job_id", j.RetryOfJobID, KindJob), checkOptRef(kind, "latest_attempt_id", j.LatestAttemptID, KindAttempt)); err != nil {
 		return err
 	}
 	if j.RetryOfJobID != nil && *j.RetryOfJobID == j.ID {
@@ -157,16 +147,7 @@ func (j *Job) validateDependsOn() error {
 
 func (a *Attempt) Validate() error {
 	const kind = KindAttempt
-	if err := firstErr(
-		a.validateKind(kind), checkRef(kind, "job_id", a.JobID, KindJob), checkRef(kind, "system_id", a.SystemID, KindSystem),
-		checkPos(kind, "fence_token", a.FenceToken), checkPos(kind, "lease_expires_at_ms", a.LeaseExpiresAtMs),
-		checkNonEmpty(kind, "isolation_class", a.IsolationClass), checkPos(kind, "estimated_units", a.EstimatedUnits),
-		checkEnum(kind, "handoff_mode", a.HandoffMode, a.HandoffMode.Valid()),
-		validateAttemptTerminalEvidence(kind, a), checkEnum(kind, "state", a.State, a.State.Valid()),
-	); err != nil {
-		return err
-	}
-	return validateAttemptOutcome(kind, a)
+	return firstErr(a.validateKind(kind), checkRef(kind, "job_id", a.JobID, KindJob), checkRef(kind, "system_id", a.SystemID, KindSystem), checkPos(kind, "fence_token", a.FenceToken), checkPos(kind, "lease_expires_at_ms", a.LeaseExpiresAtMs), checkNonEmpty(kind, "isolation_class", a.IsolationClass), checkPos(kind, "estimated_units", a.EstimatedUnits), checkEnum(kind, "handoff_mode", a.HandoffMode, a.HandoffMode.Valid()), validateAttemptTerminalEvidence(kind, a), checkEnum(kind, "state", a.State, a.State.Valid()), validateAttemptOutcome(kind, a))
 }
 
 func validateOptionalMeasuredEvidence(kind EntityKind, field string, value *int64, terminalRequired, terminal bool) error {
@@ -262,30 +243,17 @@ func validateTracePolicyMeta(kind EntityKind, role, digest string) error {
 
 func (b *Budget) Validate() error {
 	const kind = KindBudget
-	return firstErr(
-		b.validateKind(kind), checkPos(kind, "limit", b.Limit), checkNonNeg(kind, "reserved", b.Reserved),
-		checkEnum(kind, "unit", b.Unit, b.Unit.Valid()), checkEnum(kind, "window", b.Window, b.Window.Valid()),
-		checkNonNeg(kind, "spent", b.Spent),
-	)
+	return firstErr(b.validateKind(kind), checkPos(kind, "limit", b.Limit), checkNonNeg(kind, "reserved", b.Reserved), checkEnum(kind, "unit", b.Unit, b.Unit.Valid()), checkEnum(kind, "window", b.Window, b.Window.Valid()), checkNonNeg(kind, "spent", b.Spent))
 }
 
 func (r *RateCard) Validate() error {
 	const kind = KindRateCard
-	return firstErr(
-		r.validateKind(kind), checkNonNegFloat(kind, "unit_multiplier", r.UnitMultiplier),
-		checkNonNeg(kind, "free_allowance", r.FreeAllowance), checkEnum(kind, "unit", r.Unit, r.Unit.Valid()),
-		checkEnum(kind, "source", r.Source, r.Source.Valid()), checkUTCField(kind, "effective_at", r.EffectiveAt),
-	)
+	return firstErr(r.validateKind(kind), checkNonNegFloat(kind, "unit_multiplier", r.UnitMultiplier), checkNonNeg(kind, "free_allowance", r.FreeAllowance), checkEnum(kind, "unit", r.Unit, r.Unit.Valid()), checkEnum(kind, "source", r.Source, r.Source.Valid()), checkUTCField(kind, "effective_at", r.EffectiveAt))
 }
 
 func (q *TenantQuota) Validate() error {
 	const kind = KindTenantQuota
-	return firstErr(
-		q.validateKind(kind), checkNonEmpty(kind, "tenant_id", q.TenantID),
-		checkNonNeg(kind, "max_concurrent_jobs", q.MaxConcurrentJobs), checkNonNeg(kind, "max_queued_jobs", q.MaxQueuedJobs),
-		checkNonNegFloat(kind, "max_burst_spend_usd_24h", q.MaxBurstSpendUSD24h), checkNonNeg(kind, "max_api_rps", q.MaxAPIRPS),
-		checkNonNeg(kind, "max_active_ws_streams", q.MaxActiveWSStreams),
-	)
+	return firstErr(q.validateKind(kind), checkNonEmpty(kind, "tenant_id", q.TenantID), checkNonNeg(kind, "max_concurrent_jobs", q.MaxConcurrentJobs), checkNonNeg(kind, "max_queued_jobs", q.MaxQueuedJobs), checkNonNegFloat(kind, "max_burst_spend_usd_24h", q.MaxBurstSpendUSD24h), checkNonNeg(kind, "max_api_rps", q.MaxAPIRPS), checkNonNeg(kind, "max_active_ws_streams", q.MaxActiveWSStreams))
 }
 
 func (a *Approval) Validate() error {
@@ -334,11 +302,7 @@ func validExclusiveLeaseKey(key string) bool {
 
 func (w *WebhookDestination) Validate() error {
 	const kind = KindWebhookDestination
-	return firstErr(
-		w.validateKind(kind), checkURI(kind, "endpoint", w.Endpoint),
-		checkIDSlice(kind, "secret_refs", w.SecretRefs, KindSecretRef), checkStrings(kind, "event_types", w.EventTypes),
-		validateWebhookAuth(kind, w.Auth), validateWebhookHeaders(kind, w.Headers, w.SecretHeaders), validateWebhookConnector(kind, w.Connector),
-	)
+	return firstErr(w.validateKind(kind), checkURI(kind, "endpoint", w.Endpoint), checkIDSlice(kind, "secret_refs", w.SecretRefs, KindSecretRef), checkStrings(kind, "event_types", w.EventTypes), validateWebhookAuth(kind, w.Auth), validateWebhookHeaders(kind, w.Headers, w.SecretHeaders), validateWebhookConnector(kind, w.Connector))
 }
 
 func (e *Event) Validate() error {
@@ -371,10 +335,5 @@ func (t *AttemptCacheTelemetry) Validate(kind EntityKind) error {
 	if t == nil {
 		return nil
 	}
-	return firstErr(
-		checkNonNeg(kind, "cache_telemetry.hits", t.Hits), checkNonNeg(kind, "cache_telemetry.misses", t.Misses),
-		checkNonNeg(kind, "cache_telemetry.remote_hits", t.RemoteHits), checkNonNeg(kind, "cache_telemetry.remote_misses", t.RemoteMisses),
-		checkNonNeg(kind, "cache_telemetry.remote_download_bytes", t.RemoteDownloadBytes), checkNonNeg(kind, "cache_telemetry.remote_upload_bytes", t.RemoteUploadBytes),
-		checkNonNeg(kind, "cache_telemetry.remote_latency_ms", t.RemoteLatencyMS),
-	)
+	return firstErr(checkNonNeg(kind, "cache_telemetry.hits", t.Hits), checkNonNeg(kind, "cache_telemetry.misses", t.Misses), checkNonNeg(kind, "cache_telemetry.remote_hits", t.RemoteHits), checkNonNeg(kind, "cache_telemetry.remote_misses", t.RemoteMisses), checkNonNeg(kind, "cache_telemetry.remote_download_bytes", t.RemoteDownloadBytes), checkNonNeg(kind, "cache_telemetry.remote_upload_bytes", t.RemoteUploadBytes), checkNonNeg(kind, "cache_telemetry.remote_latency_ms", t.RemoteLatencyMS))
 }

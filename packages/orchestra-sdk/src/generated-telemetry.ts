@@ -14,6 +14,7 @@ export const TELEMETRY_OPERATIONS = {
   GetAttempt: { operationId: "GetAttempt", method: "GET", path: "/v1/telemetry/attempts/{attId}", contract: "telemetry-v1.yaml", pathParams: ["attId"] as const, isWrite: false },
   GetAttemptLogs: { operationId: "GetAttemptLogs", method: "GET", path: "/v1/telemetry/attempts/{attId}/logs", contract: "telemetry-v1.yaml", pathParams: ["attId"] as const, isWrite: false },
   GetOverview: { operationId: "GetOverview", method: "GET", path: "/v1/telemetry/overview", contract: "telemetry-v1.yaml", pathParams: [] as const, isWrite: false },
+  IngestTelemetryEvent: { operationId: "IngestTelemetryEvent", method: "POST", path: "/v1/telemetry/events/ingest", contract: "telemetry-v1.yaml", pathParams: [] as const, isWrite: true },
   IssueTelemetryTicket: { operationId: "IssueTelemetryTicket", method: "POST", path: "/v1/telemetry/ws-tickets", contract: "telemetry-v1.yaml", pathParams: [] as const, isWrite: true },
   ListAttemptArtifacts: { operationId: "ListAttemptArtifacts", method: "GET", path: "/v1/telemetry/attempts/{attId}/artifacts", contract: "telemetry-v1.yaml", pathParams: ["attId"] as const, isWrite: false },
   ListAttempts: { operationId: "ListAttempts", method: "GET", path: "/v1/telemetry/attempts", contract: "telemetry-v1.yaml", pathParams: [] as const, isWrite: false },
@@ -34,6 +35,7 @@ export interface OrchestraTelemetryOperations {
   getAttempt<T = Record<string, unknown>>(params: { attId: string }, options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<T>>;
   getAttemptLogs<T = Record<string, unknown>>(params: { attId: string }, options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<T>>;
   getOverview<T = Record<string, unknown>>(options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<T>>;
+  ingestTelemetryEvent<T = Record<string, unknown>>(options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   issueTelemetryTicket<T = Record<string, unknown>>(options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   listAttemptArtifacts<T = OrchestraCollectionResponse>(params: { attId: string }, options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<T>>;
   listAttempts<T = OrchestraCollectionResponse>(options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<T>>;
@@ -55,6 +57,7 @@ export function createTelemetryOperations(exec: OrchestraOperationExecutor): Orc
     getAttempt: <T = Record<string, unknown>>(params: { attId: string }, options?: OrchestraRequestOptions) => exec<T>(TELEMETRY_OPERATIONS.GetAttempt, params, options),
     getAttemptLogs: <T = Record<string, unknown>>(params: { attId: string }, options?: OrchestraRequestOptions) => exec<T>(TELEMETRY_OPERATIONS.GetAttemptLogs, params, options),
     getOverview: <T = Record<string, unknown>>(options?: OrchestraRequestOptions) => exec<T>(TELEMETRY_OPERATIONS.GetOverview, undefined, options),
+    ingestTelemetryEvent: <T = Record<string, unknown>>(options?: OrchestraWriteOptions) => exec<T>(TELEMETRY_OPERATIONS.IngestTelemetryEvent, undefined, options),
     issueTelemetryTicket: <T = Record<string, unknown>>(options?: OrchestraWriteOptions) => exec<T>(TELEMETRY_OPERATIONS.IssueTelemetryTicket, undefined, options),
     listAttemptArtifacts: <T = OrchestraCollectionResponse>(params: { attId: string }, options?: OrchestraRequestOptions) => exec<T>(TELEMETRY_OPERATIONS.ListAttemptArtifacts, params, options),
     listAttempts: <T = OrchestraCollectionResponse>(options?: OrchestraRequestOptions) => exec<T>(TELEMETRY_OPERATIONS.ListAttempts, undefined, options),

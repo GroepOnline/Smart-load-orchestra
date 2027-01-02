@@ -3,55 +3,34 @@ package control
 import (
 	"context"
 	"encoding/json"
-	"slices"
-	"strings"
+	"errors"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/control/webhookin"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
+)
+
+// InboundWebhookRequest, SourceIngestPreviewInput, SourceIngestPreviewResult,
+// WebhookPreviewInput, and WebhookPreviewResult alias webhookin types.
+type (
+	InboundWebhookRequest     = webhookin.Request
+	SourceIngestPreviewInput  = webhookin.PreviewInput
+	SourceIngestPreviewResult = webhookin.PreviewResult
+	WebhookPreviewInput       = webhookin.OutboundPreviewInput
+	WebhookPreviewResult      = webhookin.OutboundPreviewResult
 )
 
 const (
 	webhookPingEventType      = "webhook.ping"
-	defaultPreviewEventID     = "evt_preview"
 	webhookProbeMaxErrorBytes = 512
 	webhookProbeMaxSnipBytes  = 512
 )
-
-// WebhookPreviewInput carries optional sample event fields for rendering an
-// outbound webhook connector template without making an HTTP request.
-type WebhookPreviewInput struct {
-	EventID   string
-	EventType string
-	Payload   map[string]any
-}
-
-// WebhookPreviewResult contains the rendered connector envelope and flattened
-// template variables produced for a WebhookDestination.
-type WebhookPreviewResult struct {
-	WebhookID        string
-	Endpoint         string
-	ConnectorKind    domain.WebhookConnectorKind
-	EventID          string
-	EventType        string
-	EventTypeMatched bool
-	Variables        map[string]string
-	RenderedPayload  map[string]any
-}
 
 type webhookPingPayload struct {
 	EventType      string `json:"event_type"`
 	DeliveryID     string `json:"delivery_id"`
 	SubscriptionID string `json:"subscription_id"`
 	SentAt         string `json:"sent_at"`
-}
-
-func boundProbeDiagnostic(value string, limit int) string {
-	trimmed := strings.TrimSpace(value)
-	if len(trimmed) <= limit {
-		return trimmed
-	}
-	return trimmed[:limit] + "..."
 }
 
 // TestWebhookDestination sends one synchronous, signed webhook.ping delivery to
@@ -89,14 +68,10 @@ func (s *registrationLeaseService) TestWebhookDestination(ctx context.Context, o
 			probeRes.DeliveryID = deliveryID
 			probeRes.EventType = webhookPingEventType
 			if probeRes.LatencyMS <= 0 {
-				if elapsed := s.svc.nowUTC().Sub(start).Milliseconds(); elapsed > 0 {
-					probeRes.LatencyMS = elapsed
-				} else {
-					probeRes.LatencyMS = 0
-				}
+				probeRes.LatencyMS = max(s.svc.nowUTC().Sub(start).Milliseconds(), 0)
 			}
-			probeRes.Error = boundProbeDiagnostic(probeRes.Error, webhookProbeMaxErrorBytes)
-			probeRes.ResponseSnippet = boundProbeDiagnostic(probeRes.ResponseSnippet, webhookProbeMaxSnipBytes)
+			probeRes.Error = webhookin.BoundProbeDiagnostic(probeRes.Error, webhookProbeMaxErrorBytes)
+			probeRes.ResponseSnippet = webhookin.BoundProbeDiagnostic(probeRes.ResponseSnippet, webhookProbeMaxSnipBytes)
 			return idemOutcome[WebhookProbeResult]{Value: probeRes, Status: 200}, nil
 		})
 	if err != nil {
@@ -106,81 +81,93 @@ func (s *registrationLeaseService) TestWebhookDestination(ctx context.Context, o
 }
 
 // PreviewWebhookDestination renders the destination's declarative connector
-// template envelope and flattened template variables for a sample event without
-// performing any outbound HTTP call or exposing signing secrets.
+// template envelope and flattened template variables without outbound HTTP.
 func (s *registrationLeaseService) PreviewWebhookDestination(ctx context.Context, id string, input WebhookPreviewInput) (WebhookPreviewResult, error) {
-	var zero WebhookPreviewResult
 	if err := domain.ValidateEntityID(domain.KindWebhookDestination, id); err != nil {
-		return zero, badRequest(err.Error(), err)
+		return WebhookPreviewResult{}, badRequest(err.Error(), err)
 	}
 	sub, _, err := getEntity[domain.WebhookDestination](ctx, s.svc, domain.KindWebhookDestination, id)
 	if err != nil {
-		return zero, err
+		return WebhookPreviewResult{}, err
 	}
-	eventID := strings.TrimSpace(input.EventID)
-	if eventID == "" {
-		eventID = defaultPreviewEventID
-	}
-	eventType := strings.TrimSpace(input.EventType)
-	if eventType == "" {
-		eventType = defaultPreviewEventType(sub.EventTypes)
-	}
-	payloadDoc := input.Payload
-	if payloadDoc == nil {
-		payloadDoc = map[string]any{
-			"id":   eventID,
-			"type": eventType,
-			"data": map[string]any{},
-		}
-	}
-	rawPayload, err := json.Marshal(payloadDoc)
+	res, err := webhookin.RenderOutboundPreview(sub, input)
 	if err != nil {
-		return zero, badRequest("invalid preview payload", err)
+		return WebhookPreviewResult{}, mapWebhookInError(err)
 	}
-	preview, err := webhook.PreviewConnectorPayload(sub.Connector, eventID, eventType, rawPayload)
+	return res, nil
+}
+
+// ReceiveSignedWebhook verifies and ingests a signed inbound webhook delivery.
+func (s *registrationLeaseService) ReceiveSignedWebhook(ctx context.Context, req InboundWebhookRequest) (AcceptedResult, error) {
+	var zero AcceptedResult
+	if err := domain.ValidateEntityID(domain.KindSource, req.SourceID); err != nil {
+		return zero, badRequest(err.Error(), err)
+	}
+	src, _, err := getEntity[domain.Source](ctx, s.svc, domain.KindSource, req.SourceID)
 	if err != nil {
 		return zero, err
 	}
-	var rendered map[string]any
-	if err := json.Unmarshal(preview.RenderedPayload, &rendered); err != nil {
+	prepared, err := webhookin.VerifyAndNormalize(ctx, src, s.svc.deps.WebhookSecretResolver, s.svc.nowUTC(), req)
+	if err != nil {
+		return zero, mapWebhookInError(err)
+	}
+	candidateEventID, err := s.svc.deps.IDs.NewEntityID(domain.KindEvent)
+	if err != nil {
 		return zero, err
 	}
-	if rendered == nil {
-		rendered = map[string]any{}
-	}
-	return WebhookPreviewResult{
-		WebhookID:        sub.ID,
-		Endpoint:         sub.Endpoint,
-		ConnectorKind:    preview.ConnectorKind,
-		EventID:          eventID,
-		EventType:        eventType,
-		EventTypeMatched: webhookDestinationMatchesEventType(sub.EventTypes, eventType),
-		Variables:        preview.Variables,
-		RenderedPayload:  rendered,
-	}, nil
-}
-
-func defaultPreviewEventType(patterns []string) string {
-	for _, p := range patterns {
-		trimmed := strings.TrimSpace(p)
-		if trimmed == "" || trimmed == "*" || strings.HasSuffix(trimmed, ".*") {
-			continue
-		}
-		return trimmed
-	}
-	return webhookPingEventType
-}
-
-func webhookDestinationMatchesEventType(patterns []string, eventType string) bool {
-	if slices.Contains(patterns, "*") || slices.Contains(patterns, eventType) {
-		return true
-	}
-	for _, p := range patterns {
-		if prefix, ok := strings.CutSuffix(p, ".*"); ok && prefix != "" {
-			if strings.HasPrefix(eventType, prefix+".") {
-				return true
+	opts := MutateOptions{IdempotencyKey: prepared.IdempotencyKey, TenantID: prepared.TenantID}
+	res, err := runIdempotent(ctx, s.svc, opts, "webhook:in", req.SourceID, prepared.OutboxData, candidateEventID, "",
+		func(ctx context.Context, eventID string, _ bool) (idemOutcome[AcceptedResult], error) {
+			var out idemOutcome[AcceptedResult]
+			now := s.svc.nowUTC()
+			ev := domain.Event{
+				ID: eventID, SchemaVersion: domain.SchemaV1, Revision: 1,
+				CreatedAt: now, UpdatedAt: now, Type: prepared.CanonicalType,
+				Provenance: domain.EventProvenanceWebhook, Shard: s.svc.shardFor(req.SourceID),
+				Data: webhookin.AttachTriggerMetadata(src, prepared),
 			}
-		}
+			if err := s.svc.deps.Outbox.Append(ctx, ev); err != nil {
+				return out, translateError(err)
+			}
+			return idemOutcome[AcceptedResult]{Value: AcceptedResult{ID: eventID, State: "accepted"}, Status: 202}, nil
+		})
+	if err != nil {
+		return zero, err
 	}
-	return false
+	return res.Value, nil
+}
+
+// PreviewSourceIngest previews inbound webhook normalization for a persisted Source.
+func (s *registrationLeaseService) PreviewSourceIngest(ctx context.Context, id string, input SourceIngestPreviewInput) (SourceIngestPreviewResult, error) {
+	if err := domain.ValidateEntityID(domain.KindSource, id); err != nil {
+		return SourceIngestPreviewResult{}, badRequest(err.Error(), err)
+	}
+	src, _, err := getEntity[domain.Source](ctx, s.svc, domain.KindSource, id)
+	if err != nil {
+		return SourceIngestPreviewResult{}, err
+	}
+	res, err := webhookin.Preview(src, input)
+	if err != nil {
+		return SourceIngestPreviewResult{}, mapWebhookInError(err)
+	}
+	return res, nil
+}
+
+func mapWebhookInError(err error) error {
+	var we *webhookin.Error
+	if !errors.As(err, &we) {
+		return err
+	}
+	switch we.Kind {
+	case webhookin.ErrUnauthorized:
+		return unauthorized(we.Detail)
+	case webhookin.ErrForbidden:
+		return forbidden(we.Detail)
+	case webhookin.ErrUnprocessable:
+		return unprocessable(ErrCodeUnprocessable, we.Detail, we.Err)
+	case webhookin.ErrServiceUnavailable:
+		return serviceUnavailable(we.Detail, we.Err)
+	default:
+		return badRequest(we.Detail, we.Err)
+	}
 }

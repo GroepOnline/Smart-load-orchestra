@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
 )
 
 // ListJobs lists Job records with optional indexed filters and cursor pagination.
@@ -366,6 +368,14 @@ func (s *jobLifecycleService) ReceiveWebhook(ctx context.Context, opts MutateOpt
 			}
 			if !opts.DryRun {
 				now := s.svc.nowUTC()
+				data := map[string]any{"source_id": sourceID, "payload": payload}
+				if tenantID := strings.TrimSpace(src.TenantID); tenantID != "" {
+					data[webhook.OutboxTriggerMetaKey] = webhook.OutboxTriggerMetadata{
+						AuthorizedTenantID: tenantID,
+						RawSource:          sourceID,
+						RawType:            "webhook.received",
+					}
+				}
 				ev := domain.Event{
 					ID:            eventID,
 					SchemaVersion: domain.SchemaV1,
@@ -375,7 +385,7 @@ func (s *jobLifecycleService) ReceiveWebhook(ctx context.Context, opts MutateOpt
 					Type:          "webhook.received",
 					Provenance:    domain.EventProvenanceWebhook,
 					Shard:         s.svc.shardFor(sourceID),
-					Data:          map[string]any{"source_id": sourceID, "payload": payload},
+					Data:          data,
 				}
 				if err := s.svc.deps.Outbox.Append(ctx, ev); err != nil {
 					return out, translateError(err)

@@ -50,25 +50,25 @@ func (p *dispatcherWebhookProber) ProbeWebhook(ctx context.Context, sub domain.W
 	return out, nil
 }
 
-func buildControlWebhookProber(cfg controlPlaneFile, entities *redisstore.EntityStore, pin redisstore.SlotClientProvider, writePin redisstore.Pin) (controlsvc.WebhookProber, io.Closer, error) {
+func buildControlWebhookProber(cfg controlPlaneFile, entities *redisstore.EntityStore, pin redisstore.SlotClientProvider, writePin redisstore.Pin) (controlsvc.WebhookProber, webhook.SecretResolver, io.Closer, error) {
 	authResolver, err := auth.NewResolver(auth.ResolverConfig{
 		FileRoot:       os.Getenv("CHEF_SECRET_FILE_ROOT"),
 		MaxSecretBytes: cfg.SecretMaxBytes,
 	})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	resolver, err := webhook.NewEntitySecretResolver(entities, authResolver, cfg.WebhookSecretBinding)
 	if err != nil {
 		_ = authResolver.Close()
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	dispatcher, err := webhook.NewSubscriptionDispatcher(version, resolver, pin, writePin, time.Duration(cfg.WebhookDeliveryTimeoutMS)*time.Millisecond)
 	if err != nil {
 		_ = authResolver.Close()
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return &dispatcherWebhookProber{dispatcher: dispatcher}, authResolver, nil
+	return &dispatcherWebhookProber{dispatcher: dispatcher}, resolver, authResolver, nil
 }
 
 func closeQuietly(c io.Closer) {
@@ -104,7 +104,7 @@ func buildControlPlaneApprovalRequired(actions []string) map[domain.ApprovalActi
 	return required
 }
 
-func buildControlPlaneService(cfg controlPlaneFile, stores controlPlaneStores, validator *bootstrap.Validator, clk systemClock, ids *domain.ULIDGenerator, webhookProber controlsvc.WebhookProber, writePin redisstore.Pin, pin redisstore.SlotClientProvider) (*controlsvc.Service, error) {
+func buildControlPlaneService(cfg controlPlaneFile, stores controlPlaneStores, validator *bootstrap.Validator, clk systemClock, ids *domain.ULIDGenerator, webhookProber controlsvc.WebhookProber, secretResolver webhook.SecretResolver, writePin redisstore.Pin, pin redisstore.SlotClientProvider) (*controlsvc.Service, error) {
 	required := buildControlPlaneApprovalRequired(cfg.ApprovalRequiredActions)
 	return controlsvc.NewService(controlsvc.Config{
 		Planes: []string{domain.Control}, SchemaCount: len(domain.EntityKinds()),
@@ -117,6 +117,6 @@ func buildControlPlaneService(cfg controlPlaneFile, stores controlPlaneStores, v
 	}, controlsvc.Dependencies{
 		Entities: stores.entities, Aux: stores.entities, Leases: stores.leases, Outbox: stores.outbox,
 		Idempotency: stores.idem, Validator: validator, Clock: clk, IDs: ids,
-		WebhookProber: webhookProber, Attempts: stores.attempts, AttemptPin: writePin, Push: redisstore.NewPushFabric(pin), ILBPolicyOptimizer: ilbreplayopt.NewControlOptimizer(),
+		WebhookProber: webhookProber, WebhookSecretResolver: secretResolver, Attempts: stores.attempts, AttemptPin: writePin, Push: redisstore.NewPushFabric(pin), ILBPolicyOptimizer: ilbreplayopt.NewControlOptimizer(),
 	})
 }

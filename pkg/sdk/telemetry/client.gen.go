@@ -977,6 +977,28 @@ type RuntimeAttemptSchemaVersion string
 // RuntimeAttemptState defines model for RuntimeAttempt.State.
 type RuntimeAttemptState string
 
+// TelemetryIngestEventRequest Canonical external alert event payload accepted by POST /v1/telemetry/events/ingest.
+type TelemetryIngestEventRequest struct {
+	Detail        *map[string]any `json:"detail,omitempty"`
+	Label         *string         `json:"label,omitempty"`
+	Message       *string         `json:"message,omitempty"`
+	SchemaVersion *string         `json:"schema_version,omitempty"`
+	Source        string          `json:"source"`
+	Subject       *string         `json:"subject,omitempty"`
+	TenantId      *string         `json:"tenant_id,omitempty"`
+	Ts            *string         `json:"ts,omitempty"`
+	Type          string          `json:"type"`
+}
+
+// TelemetryIngestEventResponse Result summarizing an accepted event enqueued into the telemetry outbox.
+type TelemetryIngestEventResponse struct {
+	Accepted      bool   `json:"accepted"`
+	EventId       string `json:"event_id"`
+	EventType     string `json:"event_type"`
+	Shard         int    `json:"shard"`
+	TriggeredJobs *int   `json:"triggered_jobs,omitempty"`
+}
+
 // Ticket Short-lived WebSocket authentication ticket.
 type Ticket struct {
 	ExpiresAt time.Time `json:"expires_at"`
@@ -1096,6 +1118,21 @@ type ListEventsParamsProvenance string
 // ListEventsParamsOrder defines parameters for ListEvents.
 type ListEventsParamsOrder string
 
+// IngestTelemetryEventParams defines parameters for IngestTelemetryEvent.
+type IngestTelemetryEventParams struct {
+	// WebhookId Standard Webhooks v1 message identifier used for deterministic event ID derivation.
+	WebhookId *string `json:"webhook-id,omitempty"`
+
+	// WebhookTimestamp Standard Webhooks v1 Unix epoch seconds timestamp.
+	WebhookTimestamp *string `json:"webhook-timestamp,omitempty"`
+
+	// WebhookSignature Standard Webhooks v1 HMAC-SHA256 signature header.
+	WebhookSignature *string `json:"webhook-signature,omitempty"`
+
+	// XSpoorEventVersion Optional wire schema version header sent by Spoor alert webhook producers.
+	XSpoorEventVersion *string `json:"X-Spoor-Event-Version,omitempty"`
+}
+
 // StreamEventsParams defines parameters for StreamEvents.
 type StreamEventsParams struct {
 	// Cursor Exclusive cursor from the previous page.
@@ -1149,6 +1186,9 @@ type IssueTelemetryTicketParams struct {
 
 // ReplayDeadLetterJSONRequestBody defines body for ReplayDeadLetter for application/json ContentType.
 type ReplayDeadLetterJSONRequestBody ReplayDeadLetterJSONBody
+
+// IngestTelemetryEventJSONRequestBody defines body for IngestTelemetryEvent for application/json ContentType.
+type IngestTelemetryEventJSONRequestBody = TelemetryIngestEventRequest
 
 // RequestEditorFn is the function signature for the RequestEditor callback function
 type RequestEditorFn func(ctx context.Context, req *http.Request) error
@@ -1304,6 +1344,24 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /v1/telemetry/events (the `ListEvents` operationId).
 	ListEvents(ctx context.Context, params *ListEventsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// IngestTelemetryEventWithBody Ingest Telemetry Event
+	//
+	// Ingest a canonical signed alert event (such as Spoor alerts) into the telemetry outbox for asynchronous relay fan-out and EventTrigger evaluation.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/telemetry/events/ingest (the `IngestTelemetryEvent` operationId).
+	IngestTelemetryEventWithBody(ctx context.Context, params *IngestTelemetryEventParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// IngestTelemetryEvent Ingest Telemetry Event
+	//
+	// Ingest a canonical signed alert event (such as Spoor alerts) into the telemetry outbox for asynchronous relay fan-out and EventTrigger evaluation.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/telemetry/events/ingest (the `IngestTelemetryEvent` operationId).
+	IngestTelemetryEvent(ctx context.Context, params *IngestTelemetryEventParams, body IngestTelemetryEventJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// StreamEvents Stream Events
 	//
@@ -1536,6 +1594,44 @@ func (c *Client) ReplayDeadLetter(ctx context.Context, subId string, params *Rep
 // Corresponds with GET /v1/telemetry/events (the `ListEvents` operationId).
 func (c *Client) ListEvents(ctx context.Context, params *ListEventsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListEventsRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// IngestTelemetryEventWithBody Ingest Telemetry Event
+//
+// Ingest a canonical signed alert event (such as Spoor alerts) into the telemetry outbox for asynchronous relay fan-out and EventTrigger evaluation.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/telemetry/events/ingest (the `IngestTelemetryEvent` operationId).
+func (c *Client) IngestTelemetryEventWithBody(ctx context.Context, params *IngestTelemetryEventParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewIngestTelemetryEventRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// IngestTelemetryEvent Ingest Telemetry Event
+//
+// Ingest a canonical signed alert event (such as Spoor alerts) into the telemetry outbox for asynchronous relay fan-out and EventTrigger evaluation.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/telemetry/events/ingest (the `IngestTelemetryEvent` operationId).
+func (c *Client) IngestTelemetryEvent(ctx context.Context, params *IngestTelemetryEventParams, body IngestTelemetryEventJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewIngestTelemetryEventRequest(c.Server, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -2309,6 +2405,94 @@ func NewListEventsRequest(server string, params *ListEventsParams) (*http.Reques
 	return req, nil
 }
 
+// NewIngestTelemetryEventRequest calls the generic IngestTelemetryEvent builder with application/json body
+func NewIngestTelemetryEventRequest(server string, params *IngestTelemetryEventParams, body IngestTelemetryEventJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewIngestTelemetryEventRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewIngestTelemetryEventRequestWithBody constructs an http.Request for the IngestTelemetryEvent method, with any body, and a specified content type
+func NewIngestTelemetryEventRequestWithBody(server string, params *IngestTelemetryEventParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/telemetry/events/ingest"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.WebhookId != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "webhook-id", *params.WebhookId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("webhook-id", headerParam0)
+		}
+
+		if params.WebhookTimestamp != nil {
+			var headerParam1 string
+
+			headerParam1, err = runtime.StyleParamWithOptions("simple", false, "webhook-timestamp", *params.WebhookTimestamp, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("webhook-timestamp", headerParam1)
+		}
+
+		if params.WebhookSignature != nil {
+			var headerParam2 string
+
+			headerParam2, err = runtime.StyleParamWithOptions("simple", false, "webhook-signature", *params.WebhookSignature, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("webhook-signature", headerParam2)
+		}
+
+		if params.XSpoorEventVersion != nil {
+			var headerParam3 string
+
+			headerParam3, err = runtime.StyleParamWithOptions("simple", false, "X-Spoor-Event-Version", *params.XSpoorEventVersion, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("X-Spoor-Event-Version", headerParam3)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewStreamEventsRequest constructs an http.Request for the StreamEvents method
 func NewStreamEventsRequest(server string, params *StreamEventsParams) (*http.Request, error) {
 	var err error
@@ -2843,6 +3027,24 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /v1/telemetry/events (the `ListEvents` operationId).
 	ListEventsWithResponse(ctx context.Context, params *ListEventsParams, reqEditors ...RequestEditorFn) (*ListEventsResponse, error)
+
+	// IngestTelemetryEventWithBodyWithResponse Ingest Telemetry Event
+	//
+	// Ingest a canonical signed alert event (such as Spoor alerts) into the telemetry outbox for asynchronous relay fan-out and EventTrigger evaluation.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/telemetry/events/ingest (the `IngestTelemetryEvent` operationId).
+	IngestTelemetryEventWithBodyWithResponse(ctx context.Context, params *IngestTelemetryEventParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*IngestTelemetryEventResponse, error)
+
+	// IngestTelemetryEventWithResponse Ingest Telemetry Event
+	//
+	// Ingest a canonical signed alert event (such as Spoor alerts) into the telemetry outbox for asynchronous relay fan-out and EventTrigger evaluation.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/telemetry/events/ingest (the `IngestTelemetryEvent` operationId).
+	IngestTelemetryEventWithResponse(ctx context.Context, params *IngestTelemetryEventParams, body IngestTelemetryEventJSONRequestBody, reqEditors ...RequestEditorFn) (*IngestTelemetryEventResponse, error)
 
 	// StreamEventsWithResponse Stream Events
 	//
@@ -3729,6 +3931,89 @@ func (r ListEventsResponse) ContentType() string {
 	return ""
 }
 
+type IngestTelemetryEventResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON202 the response for an HTTP 202 `application/json` response
+	JSON202 *TelemetryIngestEventResponse
+	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
+	ApplicationproblemJSON400 *BadRequest
+	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
+	ApplicationproblemJSON401 *Unauthorized
+	// ApplicationproblemJSON403 the response for an HTTP 403 `application/problem+json` response
+	ApplicationproblemJSON403 *Forbidden
+	// ApplicationproblemJSON501 the response for an HTTP 501 `application/problem+json` response
+	ApplicationproblemJSON501 *NotImplemented
+	// ApplicationproblemJSON503 the response for an HTTP 503 `application/problem+json` response
+	ApplicationproblemJSON503 *IntrospectionUnavailable
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *UnexpectedError
+}
+
+// GetJSON202 returns the response for an HTTP 202 `application/json` response
+func (r IngestTelemetryEventResponse) GetJSON202() *TelemetryIngestEventResponse {
+	return r.JSON202
+}
+
+// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
+func (r IngestTelemetryEventResponse) GetApplicationproblemJSON400() *BadRequest {
+	return r.ApplicationproblemJSON400
+}
+
+// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
+func (r IngestTelemetryEventResponse) GetApplicationproblemJSON401() *Unauthorized {
+	return r.ApplicationproblemJSON401
+}
+
+// GetApplicationproblemJSON403 returns the response for an HTTP 403 `application/problem+json` response
+func (r IngestTelemetryEventResponse) GetApplicationproblemJSON403() *Forbidden {
+	return r.ApplicationproblemJSON403
+}
+
+// GetApplicationproblemJSON501 returns the response for an HTTP 501 `application/problem+json` response
+func (r IngestTelemetryEventResponse) GetApplicationproblemJSON501() *NotImplemented {
+	return r.ApplicationproblemJSON501
+}
+
+// GetApplicationproblemJSON503 returns the response for an HTTP 503 `application/problem+json` response
+func (r IngestTelemetryEventResponse) GetApplicationproblemJSON503() *IntrospectionUnavailable {
+	return r.ApplicationproblemJSON503
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r IngestTelemetryEventResponse) GetApplicationproblemJSONDefault() *UnexpectedError {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r IngestTelemetryEventResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r IngestTelemetryEventResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r IngestTelemetryEventResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r IngestTelemetryEventResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type StreamEventsResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -4449,6 +4734,36 @@ func (c *ClientWithResponses) ListEventsWithResponse(ctx context.Context, params
 		return nil, err
 	}
 	return ParseListEventsResponse(rsp)
+}
+
+// IngestTelemetryEventWithBodyWithResponse Ingest Telemetry Event
+//
+// Ingest a canonical signed alert event (such as Spoor alerts) into the telemetry outbox for asynchronous relay fan-out and EventTrigger evaluation.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/telemetry/events/ingest (the `IngestTelemetryEvent` operationId).
+func (c *ClientWithResponses) IngestTelemetryEventWithBodyWithResponse(ctx context.Context, params *IngestTelemetryEventParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*IngestTelemetryEventResponse, error) {
+	rsp, err := c.IngestTelemetryEventWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseIngestTelemetryEventResponse(rsp)
+}
+
+// IngestTelemetryEventWithResponse Ingest Telemetry Event
+//
+// Ingest a canonical signed alert event (such as Spoor alerts) into the telemetry outbox for asynchronous relay fan-out and EventTrigger evaluation.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/telemetry/events/ingest (the `IngestTelemetryEvent` operationId).
+func (c *ClientWithResponses) IngestTelemetryEventWithResponse(ctx context.Context, params *IngestTelemetryEventParams, body IngestTelemetryEventJSONRequestBody, reqEditors ...RequestEditorFn) (*IngestTelemetryEventResponse, error) {
+	rsp, err := c.IngestTelemetryEvent(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseIngestTelemetryEventResponse(rsp)
 }
 
 // StreamEventsWithResponse Stream Events
@@ -5194,6 +5509,74 @@ func ParseListEventsResponse(rsp *http.Response) (*ListEventsResponse, error) {
 			return nil, err
 		}
 		response.ApplicationproblemJSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest UnexpectedError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseIngestTelemetryEventResponse parses an HTTP response from a IngestTelemetryEventWithResponse call
+func ParseIngestTelemetryEventResponse(rsp *http.Response) (*IngestTelemetryEventResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &IngestTelemetryEventResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
+		var dest TelemetryIngestEventResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON202 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 501:
+		var dest NotImplemented
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON501 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest IntrospectionUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON503 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest UnexpectedError

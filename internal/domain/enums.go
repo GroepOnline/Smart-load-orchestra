@@ -41,8 +41,7 @@ func (v ImpactReuseDecision) Valid() bool {
 	return slices.Contains([]ImpactReuseDecision{ImpactReuseNone, ImpactReuseDropQueued, ImpactReuseSupersede}, v)
 }
 
-// OutcomeClass is the semantic result classification of a terminal Attempt.
-// It refines, but never replaces, the terminal FSM state.
+// OutcomeClass refines the semantic result classification of a terminal Attempt.
 type OutcomeClass string
 
 const (
@@ -58,15 +57,10 @@ const (
 )
 
 func (v OutcomeClass) Valid() bool {
-	return slices.Contains([]OutcomeClass{
-		OutcomeClassPassed, OutcomeClassFailed, OutcomeClassSkipped, OutcomeClassCancelled,
-		OutcomeClassEvicted, OutcomeClassSuperseded, OutcomeClassTimedOut, OutcomeClassInfraError,
-		OutcomeClassMissingEvidence,
-	}, v)
+	return slices.Contains([]OutcomeClass{OutcomeClassPassed, OutcomeClassFailed, OutcomeClassSkipped, OutcomeClassCancelled, OutcomeClassEvicted, OutcomeClassSuperseded, OutcomeClassTimedOut, OutcomeClassInfraError, OutcomeClassMissingEvidence}, v)
 }
 
-// TerminalAttemptState maps the semantic outcome class onto the existing
-// terminal FSM. Non-passed outcomes never become succeeded.
+// TerminalAttemptState maps OutcomeClass onto the terminal AttemptState FSM.
 func (v OutcomeClass) TerminalAttemptState() AttemptState {
 	switch v {
 	case OutcomeClassPassed:
@@ -90,10 +84,7 @@ const (
 )
 
 func (v AdapterName) Valid() bool {
-	return slices.Contains([]AdapterName{
-		AdapterNodeDaemon, AdapterMobyRootless, AdapterLinuxSandbox,
-		AdapterHTTPBurst, AdapterHTTPTrigger,
-	}, v)
+	return slices.Contains([]AdapterName{AdapterNodeDaemon, AdapterMobyRootless, AdapterLinuxSandbox, AdapterHTTPBurst, AdapterHTTPTrigger}, v)
 }
 
 // Placement is the pool tier packing strategy.
@@ -119,9 +110,7 @@ const (
 )
 
 func (v HandoffMode) Valid() bool {
-	return slices.Contains([]HandoffMode{
-		HandoffJITEphemeral, HandoffExternalCI, HandoffHTTPBurst, HandoffCD,
-	}, v)
+	return slices.Contains([]HandoffMode{HandoffJITEphemeral, HandoffExternalCI, HandoffHTTPBurst, HandoffCD}, v)
 }
 
 // SystemStatus is the System lifecycle state; "online" is canonical.
@@ -138,10 +127,7 @@ const (
 )
 
 func (v SystemStatus) Valid() bool {
-	return slices.Contains([]SystemStatus{
-		SystemPending, SystemOnline, SystemRejected, SystemPaused,
-		SystemUnhealthy, SystemDraining, SystemDecommissioned,
-	}, v)
+	return slices.Contains([]SystemStatus{SystemPending, SystemOnline, SystemRejected, SystemPaused, SystemUnhealthy, SystemDraining, SystemDecommissioned}, v)
 }
 
 // DecisionStatus is the shared pending/approved/rejected decision lifecycle.
@@ -204,10 +190,7 @@ const (
 )
 
 func (v JobState) Valid() bool {
-	return slices.Contains([]JobState{
-		JobQueued, JobAwaitingApproval, JobDispatching, JobRunning, JobReconciling, JobRetryWait,
-		JobSucceeded, JobFailed, JobCancelled,
-	}, v)
+	return slices.Contains([]JobState{JobQueued, JobAwaitingApproval, JobDispatching, JobRunning, JobReconciling, JobRetryWait, JobSucceeded, JobFailed, JobCancelled}, v)
 }
 
 // AttemptState mirrors the Attempt schema enum.
@@ -224,21 +207,12 @@ const (
 )
 
 func (v AttemptState) Valid() bool {
-	return slices.Contains([]AttemptState{
-		AttemptOffered, AttemptClaimed, AttemptRunning, AttemptReconciling,
-		AttemptSucceeded, AttemptFailed, AttemptCancelled,
-	}, v)
+	return slices.Contains([]AttemptState{AttemptOffered, AttemptClaimed, AttemptRunning, AttemptReconciling, AttemptSucceeded, AttemptFailed, AttemptCancelled}, v)
 }
 
-// IsActive reports whether v represents a non-terminal attempt state
-// tracked by the active attempts index and runner occupancy telemetry.
+// IsActive reports whether v represents a non-terminal attempt state.
 func (v AttemptState) IsActive() bool {
-	switch v {
-	case AttemptOffered, AttemptClaimed, AttemptRunning, AttemptReconciling:
-		return true
-	default:
-		return false
-	}
+	return v == AttemptOffered || v == AttemptClaimed || v == AttemptRunning || v == AttemptReconciling
 }
 
 // Unit is the shared Budget/RateCard accounting unit.
@@ -308,9 +282,7 @@ const (
 )
 
 func (v ApprovalAction) Valid() bool {
-	return slices.Contains([]ApprovalAction{
-		ApprovalSystemsDelete, ApprovalBudgetsIncrease, ApprovalDeployProd, ApprovalDLQReplay, ApprovalJobGate,
-	}, v)
+	return slices.Contains([]ApprovalAction{ApprovalSystemsDelete, ApprovalBudgetsIncrease, ApprovalDeployProd, ApprovalDLQReplay, ApprovalJobGate}, v)
 }
 
 // LeaseState is the ExclusiveLease lifecycle position.

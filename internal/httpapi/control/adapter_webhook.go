@@ -9,6 +9,7 @@ import (
 type webhookTestControlService interface {
 	TestWebhookDestination(ctx context.Context, opts controlsvc.MutateOptions, id string) (controlsvc.WebhookProbeResult, error)
 	PreviewWebhookDestination(ctx context.Context, id string, input controlsvc.WebhookPreviewInput) (controlsvc.WebhookPreviewResult, error)
+	PreviewSourceIngest(ctx context.Context, id string, input controlsvc.SourceIngestPreviewInput) (controlsvc.SourceIngestPreviewResult, error)
 }
 
 var _ webhookTestControlService = (*controlsvc.Service)(nil)
@@ -51,6 +52,55 @@ func (a *WebhookTestTransport) PreviewWebhookDestination(ctx context.Context, re
 		Variables:        result.Variables,
 		RenderedPayload:  result.RenderedPayload,
 	}), nil
+}
+
+// PreviewSourceIngest normalizes a sample vendor webhook payload against a Source's
+// ingest_mapping without persisting any outbox event.
+func (a *WebhookTestTransport) PreviewSourceIngest(ctx context.Context, request PreviewSourceIngestRequestObject) (PreviewSourceIngestResponseObject, error) {
+	var input controlsvc.SourceIngestPreviewInput
+	if request.Body != nil {
+		if request.Body.Headers != nil {
+			input.Headers = *request.Body.Headers
+		}
+		if request.Body.Payload != nil {
+			input.Payload = *request.Body.Payload
+		}
+	}
+	result, err := a.svc.PreviewSourceIngest(ctx, request.Id, input)
+	if err != nil {
+		return nil, err
+	}
+	evBody := SourceIngestPreviewEvent{
+		Source: result.Event.Source,
+		Type:   result.Event.Type,
+	}
+	if result.Event.Subject != "" {
+		evBody.Subject = &result.Event.Subject
+	}
+	if result.Event.Label != "" {
+		evBody.Label = &result.Event.Label
+	}
+	if result.Event.TS != "" {
+		evBody.Ts = &result.Event.TS
+	}
+	if result.Event.Message != "" {
+		evBody.Message = &result.Event.Message
+	}
+	if result.Event.Detail != nil {
+		evBody.Detail = &result.Event.Detail
+	}
+	resp := SourceIngestPreviewResponse{
+		SourceId:      result.SourceID,
+		Provider:      SourceIngestPreviewResponseProvider(result.Provider),
+		CanonicalType: result.CanonicalType,
+		Event:         evBody,
+		OutboxData:    result.OutboxData,
+		TriggerReady:  result.TriggerReady,
+	}
+	if result.TenantID != "" {
+		resp.TenantId = &result.TenantID
+	}
+	return PreviewSourceIngest200JSONResponse(resp), nil
 }
 
 // TestWebhookDestination triggers a synchronous signed webhook.ping probe.

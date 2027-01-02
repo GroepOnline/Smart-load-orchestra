@@ -39,6 +39,107 @@
       "minLength": 1,
       "pattern": "^sec_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
     },
+    "secret_refs": {
+      "type": "array",
+      "maxItems": 8,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "^sec_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+      }
+    },
+    "tenant_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^\\S+$"
+    },
+    "signature_scheme": {
+      "type": "string",
+      "enum": [
+        "standard_webhooks",
+        "linear",
+        "github",
+        "composio",
+        "chefgroep_status",
+        "bearer"
+      ]
+    },
+    "replay_tolerance_sec": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 86400
+    },
+    "ingest_mapping": {
+      "type": "object",
+      "properties": {
+        "provider": {
+          "type": "string",
+          "enum": [
+            "canonical",
+            "linear",
+            "github",
+            "composio",
+            "chefgroep_status",
+            "custom"
+          ]
+        },
+        "default_source": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "event_type_path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "event_type_header": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "event_type_map": {
+          "type": "object",
+          "maxProperties": 64,
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "subject_path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "label_path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "message_path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "timestamp_path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "detail_fields": {
+          "type": "object",
+          "maxProperties": 32,
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "cron_priority_cap": {
       "type": "integer",
       "minimum": 0

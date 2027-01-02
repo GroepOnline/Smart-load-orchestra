@@ -111,6 +111,7 @@ func NewServer(cfg ServerConfig) *Server {
 	s.registerTools(registrationTools())
 	s.registerTools(governanceTools())
 	s.registerTools(generatedWebhookCRUDTools())
+	s.registerTools(generatedSourceCRUDTools())
 	s.registerTools(approvalGateTools())
 	s.registerTools(ilbTools())
 	s.registerTools(telemetryTools())

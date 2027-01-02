@@ -13,12 +13,14 @@ import (
 )
 
 type stubWebhookTestService struct {
-	lastOpts      controlsvc.MutateOptions
-	lastID        string
-	lastPreview   controlsvc.WebhookPreviewInput
-	result        controlsvc.WebhookProbeResult
-	previewResult controlsvc.WebhookPreviewResult
-	err           error
+	lastOpts            controlsvc.MutateOptions
+	lastID              string
+	lastPreview         controlsvc.WebhookPreviewInput
+	lastSourcePreview   controlsvc.SourceIngestPreviewInput
+	result              controlsvc.WebhookProbeResult
+	previewResult       controlsvc.WebhookPreviewResult
+	sourcePreviewResult controlsvc.SourceIngestPreviewResult
+	err                 error
 }
 
 func (s *stubWebhookTestService) TestWebhookDestination(_ context.Context, opts controlsvc.MutateOptions, id string) (controlsvc.WebhookProbeResult, error) {
@@ -31,6 +33,12 @@ func (s *stubWebhookTestService) PreviewWebhookDestination(_ context.Context, id
 	s.lastID = id
 	s.lastPreview = input
 	return s.previewResult, s.err
+}
+
+func (s *stubWebhookTestService) PreviewSourceIngest(_ context.Context, id string, input controlsvc.SourceIngestPreviewInput) (controlsvc.SourceIngestPreviewResult, error) {
+	s.lastID = id
+	s.lastSourcePreview = input
+	return s.sourcePreviewResult, s.err
 }
 
 func TestWebhookTestTransportAdapter(t *testing.T) {

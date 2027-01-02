@@ -100,6 +100,23 @@ func telemetryTools() []ToolDef {
 			}, "subscription_id"),
 			Handler: handleReplayDLQ,
 		},
+		ingestTelemetryEventTool(),
+	}
+}
+
+func ingestTelemetryEventTool() ToolDef {
+	return ToolDef{
+		Name:        "ingest_telemetry_event",
+		Description: "Ingest a canonical external alert event into POST /v1/telemetry/events/ingest with optional Standard Webhooks headers.",
+		Scope:       ScopeWrite,
+		Annotations: writeAnnotations(false, false, false),
+		InputSchema: objectSchema(map[string]any{
+			"body":              map[string]any{"type": "object", "description": "Canonical external alert event payload (source, type, optional subject, label, ts, message, detail)."},
+			"webhook_id":        map[string]any{"type": "string", "description": "Optional webhook-id header for deterministic event ID derivation."},
+			"webhook_timestamp": map[string]any{"type": "string", "description": "Optional webhook-timestamp header."},
+			"webhook_signature": map[string]any{"type": "string", "description": "Optional webhook-signature header."},
+		}, "body"),
+		Handler: handleIngestTelemetryEvent,
 	}
 }
 
@@ -209,6 +226,41 @@ func handleReplayDLQ(ctx context.Context, do RequestFunc, args map[string]any) (
 		Plane:   PlaneTelemetry,
 		Method:  http.MethodPost,
 		Path:    "/v1/telemetry/dlq/" + id + "/replay",
+		Body:    raw,
+		Headers: hdr,
+	})
+}
+
+func handleIngestTelemetryEvent(ctx context.Context, do RequestFunc, args map[string]any) (any, error) {
+	bodyObj, err := optObjectArg(args, "body")
+	if err != nil {
+		return nil, err
+	}
+	if bodyObj == nil {
+		return nil, &invalidParamsError{msg: "body is required"}
+	}
+	raw, err := json.Marshal(bodyObj)
+	if err != nil {
+		return nil, err
+	}
+	hdr := http.Header{}
+	for _, pair := range [][2]string{
+		{"webhook_id", "webhook-id"},
+		{"webhook_timestamp", "webhook-timestamp"},
+		{"webhook_signature", "webhook-signature"},
+	} {
+		val, err := optStringArg(args, pair[0])
+		if err != nil {
+			return nil, err
+		}
+		if val != "" {
+			hdr.Set(pair[1], val)
+		}
+	}
+	return dispatchJSON(ctx, do, APIRequest{
+		Plane:   PlaneTelemetry,
+		Method:  http.MethodPost,
+		Path:    "/v1/telemetry/events/ingest",
 		Body:    raw,
 		Headers: hdr,
 	})

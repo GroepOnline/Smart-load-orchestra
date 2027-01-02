@@ -7,21 +7,10 @@ import (
 	"unicode/utf8"
 )
 
-// Validate mirrors platform-policy.schema.json including the policy invariant
-// running_lease_ttl_ms >= 3*heartbeat + failover and
-// accept_ttl_ms >= failover + heartbeat (overflow-safe comparisons).
+// Validate mirrors platform-policy.schema.json including lease timing invariants.
 func (p *PlatformPolicy) Validate() error {
 	const kind = KindPlatformPolicy
-	if err := firstErr(
-		p.validateKind(kind),
-		checkPos(kind, "heartbeat_interval_ms", p.HeartbeatIntervalMs), checkPos(kind, "accept_ttl_ms", p.AcceptTTLMs),
-		checkPos(kind, "running_lease_ttl_ms", p.RunningLeaseTTLMs), checkPos(kind, "reaper_interval_ms", p.ReaperIntervalMs),
-		checkPos(kind, "self_fence_margin_ms", p.SelfFenceMarginMs), checkPos(kind, "offline_log_buffer_bytes", p.OfflineLogBufferBytes),
-		checkPos(kind, "node_jwt_max_ttl_sec", p.NodeJWTMaxTTLSec), checkPos(kind, "runner_image_max_age_days", p.RunnerImageMaxAgeDays),
-		checkNonNeg(kind, "failover_budget_ms", p.FailoverBudgetMs), checkNonNeg(kind, "max_burst_starts_per_minute", p.MaxBurstStartsPerMinute),
-		checkNonNeg(kind, "burst_hold_sec", p.BurstHoldSec), checkNonNeg(kind, "burst_cooldown_sec", p.BurstCooldownSec),
-		p.validateLeaseTiming(), validatePolicyLimits(p.Limits),
-	); err != nil {
+	if err := firstErr(p.validateKind(kind), checkPos(kind, "heartbeat_interval_ms", p.HeartbeatIntervalMs), checkPos(kind, "accept_ttl_ms", p.AcceptTTLMs), checkPos(kind, "running_lease_ttl_ms", p.RunningLeaseTTLMs), checkPos(kind, "reaper_interval_ms", p.ReaperIntervalMs), checkPos(kind, "self_fence_margin_ms", p.SelfFenceMarginMs), checkPos(kind, "offline_log_buffer_bytes", p.OfflineLogBufferBytes), checkPos(kind, "node_jwt_max_ttl_sec", p.NodeJWTMaxTTLSec), checkPos(kind, "runner_image_max_age_days", p.RunnerImageMaxAgeDays), checkNonNeg(kind, "failover_budget_ms", p.FailoverBudgetMs), checkNonNeg(kind, "max_burst_starts_per_minute", p.MaxBurstStartsPerMinute), checkNonNeg(kind, "burst_hold_sec", p.BurstHoldSec), checkNonNeg(kind, "burst_cooldown_sec", p.BurstCooldownSec), p.validateLeaseTiming(), validatePolicyLimits(p.Limits)); err != nil {
 		return err
 	}
 	if p.ControlEndpoints == nil {
@@ -93,22 +82,12 @@ func (s *System) Validate() error {
 
 func (s *System) validateShape() error {
 	const kind = KindSystem
-	return firstErr(
-		checkRef(kind, "adapter_type_id", s.AdapterTypeID, KindAdapterType), checkRef(kind, "pool_id", s.PoolID, KindPool),
-		checkPos(kind, "tier", s.Tier), checkResources(kind, "resources", s.Resources),
-		checkStrings(kind, "supported_isolation", s.SupportedIsolation), checkStrings(kind, "capabilities", s.Capabilities), checkStrings(kind, "labels", s.Labels),
-		checkEnums(kind, "handoff_modes", s.HandoffModes, HandoffMode.Valid),
-		validateToolchainCapabilities(kind, "toolchain_capabilities", s.ToolchainCapabilities),
-	)
+	return firstErr(checkRef(kind, "adapter_type_id", s.AdapterTypeID, KindAdapterType), checkRef(kind, "pool_id", s.PoolID, KindPool), checkPos(kind, "tier", s.Tier), checkResources(kind, "resources", s.Resources), checkStrings(kind, "supported_isolation", s.SupportedIsolation), checkStrings(kind, "capabilities", s.Capabilities), checkStrings(kind, "labels", s.Labels), checkEnums(kind, "handoff_modes", s.HandoffModes, HandoffMode.Valid), validateToolchainCapabilities(kind, "toolchain_capabilities", s.ToolchainCapabilities))
 }
 
 func (s *System) validateGovernance() error {
 	const kind = KindSystem
-	return firstErr(
-		checkNonEmpty(kind, "trust_policy", s.TrustPolicy), checkOptRef(kind, "rate_card_ref", s.RateCardRef, KindRateCard),
-		checkOptRef(kind, "budget_ref", s.BudgetRef, KindBudget), checkOptRef(kind, "secret_ref", s.SecretRef, KindSecretRef),
-		checkPos(kind, "max_concurrency", s.MaxConcurrency), checkEnum(kind, "status", s.Status, s.Status.Valid()),
-	)
+	return firstErr(checkNonEmpty(kind, "trust_policy", s.TrustPolicy), checkOptRef(kind, "rate_card_ref", s.RateCardRef, KindRateCard), checkOptRef(kind, "budget_ref", s.BudgetRef, KindBudget), checkOptRef(kind, "secret_ref", s.SecretRef, KindSecretRef), checkPos(kind, "max_concurrency", s.MaxConcurrency), checkEnum(kind, "status", s.Status, s.Status.Valid()))
 }
 
 func (s *System) validateOverrides() error {
@@ -185,12 +164,7 @@ func (p *ExecutionProfile) Validate() error {
 			return invalid(kind, "specs_by_isolation."+k, "must be an object")
 		}
 	}
-	return firstErr(
-		checkResources(kind, "default_resources", p.DefaultResources), checkPos(kind, "timeout_sec", p.TimeoutSec),
-		checkNonEmpty(kind, "cache_policy", p.CachePolicy), checkOptRef(kind, "cache_store_id", p.CacheStoreID, KindCacheStore),
-		checkIDSlice(kind, "allowed_secret_refs", p.AllowedSecretRefs, KindSecretRef),
-		p.RetryPolicy.Validate(kind, "retry_policy"), validateServiceTemplates(kind, p.ServiceTemplates),
-	)
+	return firstErr(checkResources(kind, "default_resources", p.DefaultResources), checkPos(kind, "timeout_sec", p.TimeoutSec), checkNonEmpty(kind, "cache_policy", p.CachePolicy), checkOptRef(kind, "cache_store_id", p.CacheStoreID, KindCacheStore), checkIDSlice(kind, "allowed_secret_refs", p.AllowedSecretRefs, KindSecretRef), p.RetryPolicy.Validate(kind, "retry_policy"), validateServiceTemplates(kind, p.ServiceTemplates))
 }
 
 func validateServiceTemplates(kind EntityKind, templates map[string]ServiceTemplate) error {
@@ -297,12 +271,7 @@ func validServiceEnvKey(key string) bool {
 
 func (c *CacheStore) Validate() error {
 	const kind = KindCacheStore
-	return firstErr(
-		c.validateKind(kind), checkURI(kind, "endpoint", c.Endpoint), checkNonEmpty(kind, "bucket", c.Bucket),
-		checkRef(kind, "secret_ref", c.SecretRef, KindSecretRef), checkPos(kind, "presign_ttl_sec", c.PresignTTLSec),
-		checkPos(kind, "part_size_bytes", c.PartSizeBytes), checkNonEmpty(kind, "namespace_policy.trusted", c.NamespacePolicy.Trusted),
-		checkNonEmpty(kind, "namespace_policy.untrusted", c.NamespacePolicy.Untrusted),
-	)
+	return firstErr(c.validateKind(kind), checkURI(kind, "endpoint", c.Endpoint), checkNonEmpty(kind, "bucket", c.Bucket), checkRef(kind, "secret_ref", c.SecretRef, KindSecretRef), checkPos(kind, "presign_ttl_sec", c.PresignTTLSec), checkPos(kind, "part_size_bytes", c.PartSizeBytes), checkNonEmpty(kind, "namespace_policy.trusted", c.NamespacePolicy.Trusted), checkNonEmpty(kind, "namespace_policy.untrusted", c.NamespacePolicy.Untrusted))
 }
 
 func (s *SecretRef) Validate() error {
@@ -323,7 +292,7 @@ func (s *Source) Validate() error {
 			return invalid(kind, "label_mapping."+k, "must not be empty")
 		}
 	}
-	return nil
+	return validateSourceIngest(kind, s)
 }
 
 func validateRuleWeights(kind EntityKind, weights map[string]float64) error {
@@ -354,20 +323,10 @@ func validateCanonicalFloatMap(kind EntityKind, field string, values map[string]
 
 func (r *Rule) Validate() error {
 	const kind = KindRule
-	return firstErr(
-		r.validateKind(kind), checkMap(kind, "when", r.When), checkMap(kind, "then", r.Then),
-		checkRef(kind, "pool_id", r.PoolID, KindPool), checkRef(kind, "apply_profile", r.ApplyProfile, KindExecutionProfile),
-		checkStrings(kind, "allowed_isolation", r.AllowedIsolation), validateRuleWeights(kind, r.Weights),
-		validateRulePsiThresholds(kind, r.PsiThresholds), checkNonNegFloat(kind, "tier_hysteresis", r.TierHysteresis),
-		checkOptRef(kind, "burst_budget_ref", r.BurstBudgetRef, KindBudget),
-	)
+	return firstErr(r.validateKind(kind), checkMap(kind, "when", r.When), checkMap(kind, "then", r.Then), checkRef(kind, "pool_id", r.PoolID, KindPool), checkRef(kind, "apply_profile", r.ApplyProfile, KindExecutionProfile), checkStrings(kind, "allowed_isolation", r.AllowedIsolation), validateRuleWeights(kind, r.Weights), validateRulePsiThresholds(kind, r.PsiThresholds), checkNonNegFloat(kind, "tier_hysteresis", r.TierHysteresis), checkOptRef(kind, "burst_budget_ref", r.BurstBudgetRef, KindBudget))
 }
 
 func (p *SyncProposal) Validate() error {
 	const kind = KindPlatformPolicy
-	return firstErr(
-		checkNonEmpty(kind, "id", p.ID), checkNonNeg(kind, "current_limit", p.CurrentLimit),
-		checkNonNeg(kind, "proposed_limit", p.ProposedLimit), checkURI(kind, "source", p.Source),
-		checkUTCField(kind, "observed_at", p.ObservedAt), checkEnum(kind, "state", p.State, p.State.Valid()),
-	)
+	return firstErr(checkNonEmpty(kind, "id", p.ID), checkNonNeg(kind, "current_limit", p.CurrentLimit), checkNonNeg(kind, "proposed_limit", p.ProposedLimit), checkURI(kind, "source", p.Source), checkUTCField(kind, "observed_at", p.ObservedAt), checkEnum(kind, "state", p.State, p.State.Valid()))
 }

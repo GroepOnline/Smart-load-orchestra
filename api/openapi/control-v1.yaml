@@ -3098,6 +3098,46 @@ paths:
           $ref: '#/components/responses/IntrospectionUnavailable'
         default:
           $ref: '#/components/responses/UnexpectedError'
+  /v1/control/sources/{id}/preview:
+    post:
+      operationId: PreviewSourceIngest
+      summary: Preview Inbound Webhook Source Normalization
+      description: Normalize a sample vendor webhook payload and optional HTTP headers against a Source's ingest_mapping and label_mapping without persisting events or evaluating triggers.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+      requestBody:
+        description: Optional sample vendor webhook payload and headers to normalize against the source configuration.
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SourceIngestPreviewRequest'
+      responses:
+        '200':
+          description: Successful inbound webhook normalization preview response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SourceIngestPreviewResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
   /v1/control/event-triggers:
     get:
       operationId: ListEventTrigger
@@ -6350,8 +6390,8 @@ paths:
             type: string
         - name: Idempotency-Key
           in: header
-          description: Replay-safe mutation key.
-          required: true
+          description: Optional replay-safe mutation key. When omitted, Orchestra derives a deterministic delivery key from vendor delivery headers (X-GitHub-Delivery, webhook-id, Linear-Delivery) or a payload digest.
+          required: false
           schema:
             type: string
             minLength: 1
@@ -7843,6 +7883,86 @@ components:
           type: string
           minLength: 1
           pattern: ^sec_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        secret_refs:
+          type: array
+          maxItems: 8
+          uniqueItems: true
+          items:
+            type: string
+            minLength: 1
+            pattern: ^sec_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        tenant_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: ^\S+$
+        signature_scheme:
+          type: string
+          enum:
+            - standard_webhooks
+            - linear
+            - github
+            - composio
+            - chefgroep_status
+            - bearer
+        replay_tolerance_sec:
+          type: integer
+          minimum: 0
+          maximum: 86400
+        ingest_mapping:
+          type: object
+          properties:
+            provider:
+              type: string
+              enum:
+                - canonical
+                - linear
+                - github
+                - composio
+                - chefgroep_status
+                - custom
+            default_source:
+              type: string
+              minLength: 1
+              maxLength: 128
+            event_type_path:
+              type: string
+              minLength: 1
+              maxLength: 256
+            event_type_header:
+              type: string
+              minLength: 1
+              maxLength: 128
+            event_type_map:
+              type: object
+              maxProperties: 64
+              additionalProperties:
+                type: string
+                minLength: 1
+            subject_path:
+              type: string
+              minLength: 1
+              maxLength: 256
+            label_path:
+              type: string
+              minLength: 1
+              maxLength: 256
+            message_path:
+              type: string
+              minLength: 1
+              maxLength: 256
+            timestamp_path:
+              type: string
+              minLength: 1
+              maxLength: 256
+            detail_fields:
+              type: object
+              maxProperties: 32
+              additionalProperties:
+                type: string
+                minLength: 1
+                maxLength: 256
+          additionalProperties: false
         cron_priority_cap:
           type: integer
           minimum: 0
@@ -10961,6 +11081,79 @@ components:
         - event_type_matched
         - variables
         - rendered_payload
+      additionalProperties: false
+    SourceIngestPreviewRequest:
+      description: Optional sample vendor webhook payload and HTTP headers for dry-run inbound normalization preview.
+      type: object
+      properties:
+        headers:
+          type: object
+          additionalProperties:
+            type: string
+        payload:
+          type: object
+          additionalProperties: true
+      additionalProperties: false
+    SourceIngestPreviewEvent:
+      description: Normalized canonical IngestEvent fields extracted from a sample inbound webhook payload.
+      type: object
+      properties:
+        source:
+          type: string
+          minLength: 1
+        type:
+          type: string
+          minLength: 1
+        subject:
+          type: string
+        label:
+          type: string
+        ts:
+          type: string
+        message:
+          type: string
+        detail:
+          type: object
+          additionalProperties: true
+      required:
+        - source
+        - type
+      additionalProperties: false
+    SourceIngestPreviewResponse:
+      description: Dry-run inbound webhook normalization output without outbox persistence or signing secret exposure.
+      type: object
+      properties:
+        source_id:
+          type: string
+          minLength: 1
+        tenant_id:
+          type: string
+        provider:
+          type: string
+          enum:
+            - canonical
+            - linear
+            - github
+            - composio
+            - chefgroep_status
+            - custom
+        canonical_type:
+          type: string
+          minLength: 1
+        event:
+          $ref: '#/components/schemas/SourceIngestPreviewEvent'
+        outbox_data:
+          type: object
+          additionalProperties: true
+        trigger_ready:
+          type: boolean
+      required:
+        - source_id
+        - provider
+        - canonical_type
+        - event
+        - outbox_data
+        - trigger_ready
       additionalProperties: false
     EventTriggerEvaluateRequest:
       description: Sample event input for side-effect-free EventTrigger dry-run evaluation.
