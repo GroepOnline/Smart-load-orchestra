@@ -16,6 +16,7 @@ var expectedOCIServices = []string{
 	"chef-relay",
 	"chef-runner",
 	"chef-bridge",
+	"chef-otlp-gateway",
 }
 
 func TestAllServiceDockerfilesUseNativeCrossCompile(t *testing.T) {
@@ -159,51 +160,7 @@ func TestDeployComposeDefinitionsAndRetiredDeployScript(t *testing.T) {
 		"deploy/staging/compose.yaml",
 		"deploy/production/compose.yaml",
 	} {
-		doc := loadYAMLMap(t, filepath.Join(root, filepath.FromSlash(rel)))
-		services, _ := doc["services"].(map[string]any)
-		for _, svc := range []string{"valkey", "chef-server", "chef-relay", "chef-runner", "chef-bridge"} {
-			if _, ok := services[svc]; !ok {
-				t.Errorf("%s missing service %q", rel, svc)
-			}
-		}
-		raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
-		if err != nil {
-			t.Fatalf("read %s: %v", rel, err)
-		}
-		text := string(raw)
-		if strings.Contains(text, "/opt/orchestra/bin") {
-			t.Errorf("%s must not bind-mount tarball binaries", rel)
-		}
-		if strings.Contains(text, "--pass health") || strings.Contains(text, ">health") {
-			t.Errorf("%s must not hardcode plaintext health password", rel)
-		}
-		for _, want := range []string{
-			"/run/secrets/valkey-health-password:ro",
-			"REDISCLI_AUTH=",
-		} {
-			if !strings.Contains(text, want) {
-				t.Errorf("%s missing %q", rel, want)
-			}
-		}
-		if rel == "deploy/production/compose.yaml" {
-			if strings.Contains(text, ":-valkey:6379") {
-				t.Errorf("%s must fail closed on ORCHESTRA_REDIS_ADDR instead of falling back to local valkey:6379", rel)
-			}
-			if strings.Contains(text, "orchestra-production-${ORCHESTRA_COLOR:-blue}-valkey-data") {
-				t.Errorf("%s must not mount a color-named Valkey volume", rel)
-			}
-			for _, want := range []string{
-				"profiles: [local-valkey]",
-				"${ORCHESTRA_REDIS_ADDR:?",
-				"name: orchestra-production-valkey-data",
-			} {
-				if !strings.Contains(text, want) {
-					t.Errorf("%s missing %q", rel, want)
-				}
-			}
-		} else if !strings.Contains(text, "${ORCHESTRA_REDIS_ADDR:-valkey:6379}") {
-			t.Errorf("%s missing %q", rel, "${ORCHESTRA_REDIS_ADDR:-valkey:6379}")
-		}
+		verifyComposeManifestContract(t, root, rel)
 	}
 
 	releaseDoc := loadYAMLMap(t, filepath.Join(root, ".github/workflows/release.yml"))
@@ -220,8 +177,8 @@ func TestDeployComposeDefinitionsAndRetiredDeployScript(t *testing.T) {
 	}
 	prodStep := workflowStepByName(t, prodJob, "Promote attested images to production")
 	prodRun, _ := prodStep["run"].(string)
-	if !strings.Contains(prodRun, `slo-tool deploy promote`) || !strings.Contains(prodRun, `--dispatch-mode active`) || !strings.Contains(prodRun, `slo-tool deploy verify-production`) || !strings.Contains(prodRun, `production_admission=true`) {
-		t.Errorf("promote-production must run slo-tool deploy promote, verify-production, and record production_admission=true only after verification")
+	if !strings.Contains(prodRun, `slo-tool deploy promote`) || !strings.Contains(prodRun, `--dispatch-mode live`) || strings.Contains(prodRun, `--dispatch-mode active`) || !strings.Contains(prodRun, `slo-tool deploy verify-production`) || !strings.Contains(prodRun, `production_admission=true`) {
+		t.Errorf("promote-production must run slo-tool deploy promote with --dispatch-mode live, verify-production, and record production_admission=true only after verification")
 	}
 	if strings.Contains(prodRun, `--dry-run`) || !strings.Contains(prodRun, `if [ -z "$PROD_SSH_TARGET" ]`) || !strings.Contains(prodRun, `production_admission=false`) {
 		t.Errorf("promote-production must fail closed without --dry-run when PROD_SSH_TARGET is empty")
@@ -234,5 +191,58 @@ func TestDeployComposeDefinitionsAndRetiredDeployScript(t *testing.T) {
 	stageRun, _ := stageStep["run"].(string)
 	if !strings.Contains(stageRun, `slo-tool deploy verify-staging`) || !strings.Contains(stageRun, `staging_verified=false`) {
 		t.Errorf("stage-m4-release must independently verify live staging report and emit staging_verified=false when target is missing")
+	}
+}
+
+func verifyComposeManifestContract(t *testing.T, root, rel string) {
+	t.Helper()
+	doc := loadYAMLMap(t, filepath.Join(root, filepath.FromSlash(rel)))
+	services, _ := doc["services"].(map[string]any)
+	for _, svc := range []string{"valkey", "chef-server", "chef-relay", "chef-runner", "chef-bridge", "chef-otlp-gateway"} {
+		if _, ok := services[svc]; !ok {
+			t.Errorf("%s missing service %q", rel, svc)
+		}
+	}
+	raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+	if err != nil {
+		t.Fatalf("read %s: %v", rel, err)
+	}
+	text := string(raw)
+	if strings.Contains(text, "/opt/orchestra/bin") {
+		t.Errorf("%s must not bind-mount tarball binaries", rel)
+	}
+	if strings.Contains(text, "--pass health") || strings.Contains(text, ">health") {
+		t.Errorf("%s must not hardcode plaintext health password", rel)
+	}
+	for _, want := range []string{
+		"/run/secrets/valkey-health-password:ro",
+		"REDISCLI_AUTH=",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("%s missing %q", rel, want)
+		}
+	}
+	if rel == "deploy/production/compose.yaml" {
+		if strings.Contains(text, ":-valkey:6379") {
+			t.Errorf("%s must fail closed on ORCHESTRA_REDIS_ADDR instead of falling back to local valkey:6379", rel)
+		}
+		if strings.Contains(text, "orchestra-production-${ORCHESTRA_COLOR:-blue}-valkey-data") {
+			t.Errorf("%s must not mount a color-named Valkey volume", rel)
+		}
+		if strings.Contains(text, "ORCHESTRA_DISPATCH_MODE:-active") {
+			t.Errorf("%s must not default CHEF_DISPATCH_MODE to invalid active mode", rel)
+		}
+		for _, want := range []string{
+			"profiles: [local-valkey]",
+			"${ORCHESTRA_REDIS_ADDR:?",
+			"name: orchestra-production-valkey-data",
+			"CHEF_DISPATCH_MODE: ${ORCHESTRA_DISPATCH_MODE:-live}",
+		} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s missing %q", rel, want)
+			}
+		}
+	} else if !strings.Contains(text, "${ORCHESTRA_REDIS_ADDR:-valkey:6379}") {
+		t.Errorf("%s missing %q", rel, "${ORCHESTRA_REDIS_ADDR:-valkey:6379}")
 	}
 }

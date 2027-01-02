@@ -190,16 +190,28 @@ func effectivePlatform(deps runtimeDeps) (string, string) {
 	return goos, goarch
 }
 
+func baselineSupersedesRolling(rolling, fallback LedgerRecord) bool {
+	fallTime, err := time.Parse(time.RFC3339, strings.TrimSpace(fallback.TimestampUTC))
+	if err != nil {
+		return false
+	}
+	rollTime, err := time.Parse(time.RFC3339, strings.TrimSpace(rolling.TimestampUTC))
+	if err != nil {
+		return false
+	}
+	return fallTime.After(rollTime)
+}
+
 func resolveBaseline(cfg cliConfig, goos, goarch string) (*LedgerRecord, error) {
 	rolling := strings.TrimSpace(cfg.rollingLedgerPath)
 	fallback := strings.TrimSpace(cfg.baselinePath)
+	var rollingBase *LedgerRecord
 	if rolling != "" {
 		if _, err := os.Stat(rolling); err == nil {
 			base, loadErr := loadBaselineForPlatform(rolling, goos, goarch)
 			if loadErr == nil {
-				return &base, nil
-			}
-			if fallback == "" || !errors.Is(loadErr, errNoMatchingPlatformBaseline) {
+				rollingBase = &base
+			} else if fallback == "" || !errors.Is(loadErr, errNoMatchingPlatformBaseline) {
 				return nil, loadErr
 			}
 		} else if !errors.Is(err, os.ErrNotExist) {
@@ -209,11 +221,16 @@ func resolveBaseline(cfg cliConfig, goos, goarch string) (*LedgerRecord, error) 
 	if fallback != "" {
 		base, loadErr := loadBaselineForPlatform(fallback, goos, goarch)
 		if loadErr != nil {
+			if rollingBase != nil && errors.Is(loadErr, errNoMatchingPlatformBaseline) {
+				return rollingBase, nil
+			}
 			return nil, loadErr
 		}
-		return &base, nil
+		if rollingBase == nil || baselineSupersedesRolling(*rollingBase, base) {
+			return &base, nil
+		}
 	}
-	return nil, nil
+	return rollingBase, nil
 }
 
 func collectRunBenchmarks(cfg cliConfig, policy ilb.PolicyConfig, deps runtimeDeps) ([]BenchmarkMetric, error) {

@@ -31,9 +31,10 @@ func TestRenderBundleForStagingAndProduction(t *testing.T) {
 	}{
 		{env: EnvDev, color: ColorBlue, dispatchMode: "", wantMode: DispatchShadow, wantPort: "ORCHESTRA_SERVER_PORT=18790"},
 		{env: EnvStaging, color: ColorGreen, dispatchMode: DispatchShadow, redisAddr: "valkey.staging.internal:6379", wantMode: DispatchShadow, wantPort: "ORCHESTRA_SERVER_PORT=18801"},
-		{env: EnvProduction, color: ColorBlue, dispatchMode: DispatchActive, redisAddr: "valkey.prod.internal:6379", wantMode: DispatchActive, wantPort: "ORCHESTRA_SERVER_PORT=18810"},
+		{env: EnvProduction, color: ColorBlue, dispatchMode: "", redisAddr: "valkey.prod.internal:6379", wantMode: DispatchLive, wantPort: "ORCHESTRA_SERVER_PORT=18810"},
+		{env: EnvProduction, color: ColorGreen, dispatchMode: DispatchCanary, redisAddr: "valkey.prod.internal:6379", wantMode: DispatchCanary, wantPort: "ORCHESTRA_SERVER_PORT=18811"},
 	} {
-		outDir := filepath.Join(t.TempDir(), tc.env)
+		outDir := filepath.Join(t.TempDir(), tc.env+"-"+tc.color)
 		if _, err := RenderBundle(RenderBundleOptions{
 			RepoRoot:     root,
 			OutputDir:    outDir,
@@ -63,6 +64,7 @@ func TestRenderBundleForStagingAndProduction(t *testing.T) {
 			"CHEF_RELAY_IMAGE=" + m.Images[ServiceRelay].PinnedRef(),
 			"CHEF_RUNNER_IMAGE=" + m.Images[ServiceRunner].PinnedRef(),
 			"CHEF_BRIDGE_IMAGE=" + m.Images[ServiceBridge].PinnedRef(),
+			"CHEF_OTLP_GATEWAY_IMAGE=" + m.Images[ServiceOTLPGateway].PinnedRef(),
 		}
 		if tc.redisAddr != "" {
 			wantLines = append(wantLines, "ORCHESTRA_REDIS_ADDR="+tc.redisAddr)
@@ -133,7 +135,7 @@ func TestRenderProductionComposePreservesValkeyStateAcrossColors(t *testing.T) {
 			OutputDir:    outDir,
 			Environment:  EnvProduction,
 			Color:        color,
-			DispatchMode: DispatchActive,
+			DispatchMode: DispatchLive,
 			RedisAddr:    "valkey.prod.internal:6379",
 			Manifest:     m,
 			ACLOptions:   sampleACLOptions(),
@@ -170,7 +172,7 @@ func makeSyntheticRepoFixture(t *testing.T) string {
 		"deploy/staging/compose.yaml":            "services:\n  chef-server:\n    image: example\n",
 		"deploy/staging/valkey.conf":             "appendonly yes\n",
 		"configs/control-plane.json":             `{"default_dispatch_mode":"shadow","auth":{"audience":"old"}}` + "\n",
-		"configs/bootstrap/platform-policy.json": `{"dispatch_mode":"shadow"}` + "\n",
+		"configs/bootstrap/platform-policy.json": `{"id":"pol_00000000000000000000000000","schema_version":"1.0","revision":1,"created_at":"2026-11-24T00:00:00Z","updated_at":"2026-11-24T00:00:00Z","heartbeat_interval_ms":5000,"accept_ttl_ms":20000,"running_lease_ttl_ms":45000,"reaper_interval_ms":5000,"failover_budget_ms":15000,"self_fence_margin_ms":5000,"offline_log_buffer_bytes":1048576,"node_jwt_max_ttl_sec":600,"runner_image_max_age_days":63,"limits":[],"control_endpoints":["http://127.0.0.1:8080"],"dispatch_mode":"shadow","dedupe_policy":"none"}` + "\n",
 		"configs/canary/chefgroep-status.json":   `{"schema_version":"1.1","dispatch_mode":"shadow","canary_percent":10,"selectors":[{"name":"s1","repos":["GroepOnline/chefgroep-status"],"labels":["ci"],"label_mode":"all"}]}` + "\n",
 		"configs/valkey-acl.json": `{
   "schema_version": 2,
@@ -190,6 +192,11 @@ func makeSyntheticRepoFixture(t *testing.T) string {
 		}
 		if err := os.WriteFile(full, []byte(content), 0o640); err != nil {
 			t.Fatalf("write %s: %v", rel, err)
+		}
+		// Enforce 0640 explicitly so fixture modes do not depend on process umask
+		// (e.g. hardened self-hosted runners with umask 0077).
+		if err := os.Chmod(full, 0o640); err != nil {
+			t.Fatalf("chmod %s: %v", rel, err)
 		}
 	}
 	return repo
@@ -447,7 +454,7 @@ func TestRenderBundlePreservesCompatibilityAudiences(t *testing.T) {
 			OutputDir:    outDir,
 			Environment:  EnvStaging,
 			Color:        ColorBlue,
-			DispatchMode: DispatchActive,
+			DispatchMode: DispatchLive,
 			Audience:     "https://new.example",
 			Manifest:     m,
 			ACLOptions:   sampleACLOptions(),
@@ -560,7 +567,7 @@ func TestRenderBundleValkeyACLFailureLeavesExistingBundleUntouched(t *testing.T)
 				OutputDir:    outDir,
 				Environment:  EnvStaging,
 				Color:        ColorGreen,
-				DispatchMode: DispatchActive,
+				DispatchMode: DispatchLive,
 				Manifest:     m,
 				ACLOptions:   sampleACLOptions(),
 			}); err == nil {
@@ -595,7 +602,7 @@ func TestRenderBundlePatchedConfigModesAre0644(t *testing.T) {
 		OutputDir:    outDir,
 		Environment:  EnvProduction,
 		Color:        ColorBlue,
-		DispatchMode: DispatchActive,
+		DispatchMode: DispatchLive,
 		RedisAddr:    "valkey.prod.internal:6379",
 		Manifest:     sampleManifest(),
 		ACLOptions:   sampleACLOptions(),
@@ -637,7 +644,7 @@ func TestRenderBundleValidatesCanaryPolicyAndProductionRedisAddr(t *testing.T) {
 			OutputDir:    outDir,
 			Environment:  EnvProduction,
 			Color:        ColorBlue,
-			DispatchMode: DispatchActive,
+			DispatchMode: DispatchLive,
 			Manifest:     m,
 		})
 		if err == nil || !strings.Contains(err.Error(), "ORCHESTRA_REDIS_ADDR") {

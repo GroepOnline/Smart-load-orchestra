@@ -10,13 +10,13 @@
     {
       "name": "node-v1.yaml",
       "version": "1.0.0",
-      "sha256": "0d8267f4ffde52fb02004520b202750537a05746d57ba682b94384aaf6c9f020",
+      "sha256": "31a9f17f189ad696ef82739f77caed042e6eccb529cce2086a71d687827bee11",
       "operations": 15
     },
     {
       "name": "telemetry-v1.yaml",
       "version": "1.0.0",
-      "sha256": "ca19bde118772db984655652c2879346866080eb4911f72b0d45c3e46a09591d",
+      "sha256": "4da846f97e35b26bfc81a86dc23e9a683a6376aa1b7625c01157610f79531c5c",
       "operations": 17
     }
   ],

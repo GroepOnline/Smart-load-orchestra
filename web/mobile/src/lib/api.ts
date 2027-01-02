@@ -1,69 +1,83 @@
 import {
+  type AuthorizeRequest,
+  type BrowserOAuthSession,
+  createBrowserOAuthTokenProvider,
+  createIndexedDBDPoPKeyStore,
   createOrchestraClient,
-  OrchestraClientError,
+  DEFAULT_BROWSER_CALLBACK_PATH,
+  type DPoPKeyStore,
+  type KeyValueStorage,
+  type OrchestraBrowserOAuthTokenProvider,
   type OrchestraClient,
+  OrchestraClientError,
   type OrchestraCollectionResponse,
 } from "@groeponline/orchestra-sdk";
+import {
+  AUTH_CONFIG_PATH,
+  DEFAULT_AUTH_CONFIG,
+  describeApiError,
+  fetchMobileAuthConfig,
+  isAuthError,
+  isConflictError,
+  loadStoredToken,
+  makeIdempotencyKey,
+  parseIssuerHost,
+  saveStoredToken,
+} from "./api-helpers";
 import { formatEtag } from "./format";
 import type {
   ApprovalRecord,
+  AttemptLogsPage,
+  AttemptRecord,
   ExclusiveLeaseRecord,
   JobRecord,
+  MobileAuthConfig,
+  MobileAuthState,
   SystemRecord,
   TelemetryOverview,
 } from "./types";
 
-const TOKEN_STORAGE_KEY = "orchestra_mobile_bearer_token";
+export {
+  AUTH_CONFIG_PATH,
+  describeApiError,
+  fetchMobileAuthConfig,
+  isAuthError,
+  isConflictError,
+  loadStoredToken,
+  saveStoredToken,
+};
 
-export function loadStoredToken(): string {
-  try {
-    return globalThis.sessionStorage?.getItem(TOKEN_STORAGE_KEY) ?? "";
-  } catch {
-    return "";
-  }
-}
+const MOBILE_USER_AGENT = "chefgroep-exec-mobile-pwa/0.1.0";
 
-export function saveStoredToken(token: string): void {
-  try {
-    const trimmed = token.trim();
-    if (trimmed) {
-      globalThis.sessionStorage?.setItem(TOKEN_STORAGE_KEY, trimmed);
-    } else {
-      globalThis.sessionStorage?.removeItem(TOKEN_STORAGE_KEY);
-    }
-  } catch {
-    // Ignore restricted storage contexts.
-  }
-}
+export type MobileTelemetrySdkClient = Pick<
+  OrchestraClient,
+  "origin" | "requestResponse" | "issueTelemetryTicket" | "getOverview" | "listEvents"
+>;
 
-export function isConflictError(err: unknown): boolean {
-  return err instanceof OrchestraClientError && (err.status === 409 || err.status === 412 || err.status === 428);
-}
-
-export function isAuthError(err: unknown): boolean {
-  return (
-    err instanceof OrchestraClientError &&
-    (err.status === 401 || err.status === 403 || err.code === "orchestra_credential_unavailable")
-  );
-}
-
-export function describeApiError(err: unknown): string {
-  if (err instanceof OrchestraClientError) {
-    if (err.status === 412 || err.status === 409 || err.status === 428) {
-      return `Revision conflict (${err.status}): state changed on server, refreshed latest snapshot.`;
-    }
-    if (err.status === 401) {
-      return "Authentication required (401). Set an operator bearer token.";
-    }
-    return err.problem?.detail ?? err.message ?? `Request failed (${err.status})`;
-  }
-  return err instanceof Error ? err.message : "Network request failed";
+export interface MobileApiClientOptions {
+  origin?: string;
+  fetchImpl?: typeof globalThis.fetch;
+  dpopKeyStore?: DPoPKeyStore;
+  pkceStorage?: KeyValueStorage;
+  sessionStorage?: KeyValueStorage | null;
+  navigate?: (url: string) => void;
+  now?: () => Date;
+  authConfig?: MobileAuthConfig;
 }
 
 export interface MobileApiClient {
+  getOrigin(): string;
+  getTelemetryClient(): MobileTelemetrySdkClient;
+  initAuthConfig(): Promise<MobileAuthConfig>;
+  getAuthConfig(): MobileAuthConfig;
+  getAuthState(): MobileAuthState;
   hasToken(): boolean;
+  hasAuth(): boolean;
   getToken(): string;
   setToken(token: string): void;
+  login(): Promise<AuthorizeRequest>;
+  handleAuthCallback(callbackUrl?: string): Promise<BrowserOAuthSession>;
+  signOut(): Promise<void>;
   fetchClusterSnapshot(): Promise<{
     overview: TelemetryOverview;
     systems: SystemRecord[];
@@ -76,40 +90,175 @@ export interface MobileApiClient {
   drainSystem(id: string, reason?: string): Promise<void>;
   cancelJob(id: string): Promise<JobRecord>;
   retryJob(id: string): Promise<JobRecord>;
+  listJobAttempts(jobId: string, cursor?: string): Promise<{ items: AttemptRecord[]; next_cursor?: string }>;
+  getAttemptLogs(attId: string, cursor?: string): Promise<AttemptLogsPage>;
   approveApproval(id: string, revision: number): Promise<ApprovalRecord>;
   rejectApproval(id: string, revision: number): Promise<ApprovalRecord>;
   renewExclusiveLease(id: string, revision: number, ttlMs: number): Promise<ExclusiveLeaseRecord>;
   releaseExclusiveLease(id: string, revision: number): Promise<void>;
-  issueWsTicket(): Promise<{ ticket: string; expires_at: string }>;
 }
 
-function makeIdempotencyKey(): string {
-  return globalThis.crypto?.randomUUID?.() ?? `mob-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-}
+export function createMobileApiClient(
+  originOrOptions: string | MobileApiClientOptions = globalThis.location?.origin ?? "http://127.0.0.1:8080",
+): MobileApiClient {
+  const opts: MobileApiClientOptions =
+    typeof originOrOptions === "string" ? { origin: originOrOptions } : originOrOptions;
+  const origin = (opts.origin ?? globalThis.location?.origin ?? "http://127.0.0.1:8080").replace(/\/+$/, "");
+  const fetchImpl = opts.fetchImpl ?? globalThis.fetch;
 
-export function createMobileApiClient(origin = globalThis.location?.origin ?? "http://127.0.0.1:8080"): MobileApiClient {
-  let token = loadStoredToken();
+  let manualToken = loadStoredToken();
+  let authConfig: MobileAuthConfig = opts.authConfig ? { ...opts.authConfig } : { ...DEFAULT_AUTH_CONFIG };
+  let oauthProvider: OrchestraBrowserOAuthTokenProvider | null = null;
+  let cachedSdk: OrchestraClient | null = null;
+  let cachedSdkMode: "oauth" | "manual" | null = null;
 
-  function buildSdk(): OrchestraClient {
-    return createOrchestraClient({
-      baseUrl: origin,
-      allowLoopbackHttp: true,
-      userAgent: "chefgroep-exec-mobile-pwa/0.1.0",
-      getAccessToken: () => {
-        if (!token) {
-          throw new OrchestraClientError("orchestra_credential_unavailable", 401, "Missing operator bearer token");
-        }
-        return token;
-      },
+  function configureOAuthProvider(cfg: MobileAuthConfig): void {
+    authConfig = { ...cfg };
+    oauthProvider = null;
+    cachedSdk = null;
+    cachedSdkMode = null;
+    if (!cfg.oauth_enabled || !cfg.issuer || !cfg.client_id) {
+      return;
+    }
+    const redirectPath = cfg.redirect_path || DEFAULT_BROWSER_CALLBACK_PATH;
+    const scope = cfg.scopes.length > 0 ? cfg.scopes.join(" ") : undefined;
+    oauthProvider = createBrowserOAuthTokenProvider({
+      issuer: cfg.issuer,
+      clientId: cfg.client_id,
+      redirectUri: `${origin}${redirectPath}`,
+      resource: cfg.resource || undefined,
+      scope,
+      dpopKeyStore: opts.dpopKeyStore ?? createIndexedDBDPoPKeyStore(),
+      pkceStorage: opts.pkceStorage,
+      sessionStorage: opts.sessionStorage,
+      navigate: opts.navigate,
+      now: opts.now,
+      fetchImpl,
+      userAgent: MOBILE_USER_AGENT,
     });
   }
 
+  if (opts.authConfig) {
+    configureOAuthProvider(opts.authConfig);
+  }
+
+  function isOAuthAuthenticated(): boolean {
+    return Boolean(oauthProvider?.isAuthenticated());
+  }
+
+  function activeMode(): "oauth" | "manual" | "none" {
+    if (isOAuthAuthenticated()) return "oauth";
+    if (manualToken.trim().length > 0) return "manual";
+    return "none";
+  }
+
+  function buildSdk(): OrchestraClient {
+    const mode = activeMode() === "oauth" ? "oauth" : "manual";
+    if (cachedSdk && cachedSdkMode === mode) {
+      return cachedSdk;
+    }
+    if (mode === "oauth" && oauthProvider) {
+      cachedSdk = createOrchestraClient({
+        baseUrl: origin,
+        allowLoopbackHttp: true,
+        userAgent: MOBILE_USER_AGENT,
+        fetchImpl,
+        getAccessToken: oauthProvider,
+      });
+      cachedSdkMode = "oauth";
+      return cachedSdk;
+    }
+    cachedSdk = createOrchestraClient({
+      baseUrl: origin,
+      allowLoopbackHttp: true,
+      userAgent: MOBILE_USER_AGENT,
+      fetchImpl,
+      getAccessToken: () => {
+        if (!manualToken.trim()) {
+          throw new OrchestraClientError("orchestra_credential_unavailable", 401, "Missing operator credentials");
+        }
+        return manualToken.trim();
+      },
+    });
+    cachedSdkMode = "manual";
+    return cachedSdk;
+  }
+
   return {
-    hasToken: () => token.trim().length > 0,
-    getToken: () => token,
+    getOrigin: () => origin,
+    getTelemetryClient: () => buildSdk(),
+
+    async initAuthConfig(): Promise<MobileAuthConfig> {
+      if (opts.authConfig) {
+        configureOAuthProvider(opts.authConfig);
+        return { ...authConfig };
+      }
+      const fetched = await fetchMobileAuthConfig(origin, fetchImpl);
+      configureOAuthProvider(fetched);
+      return { ...authConfig };
+    },
+
+    getAuthConfig: () => ({ ...authConfig }),
+
+    getAuthState(): MobileAuthState {
+      const mode = activeMode();
+      const session = oauthProvider?.getSession();
+      const issuer = authConfig.issuer ?? "";
+      return {
+        mode,
+        isOAuthEnabled: Boolean(oauthProvider && authConfig.oauth_enabled),
+        isAuthenticated: mode !== "none",
+        issuer,
+        issuerHost: parseIssuerHost(issuer),
+        isDpopBound: mode === "oauth" && Boolean(session?.dpopThumbprint),
+        dpopThumbprint: mode === "oauth" ? (session?.dpopThumbprint ?? "") : "",
+        expiresAtMs: mode === "oauth" ? (session?.expiresAtMs ?? 0) : 0,
+        scope: mode === "oauth" ? (session?.scope ?? "") : "",
+      };
+    },
+
+    hasAuth: () => activeMode() !== "none",
+    hasToken: () => activeMode() !== "none",
+    getToken: () => {
+      if (isOAuthAuthenticated()) {
+        return oauthProvider?.getSession()?.accessToken ?? "";
+      }
+      return manualToken;
+    },
     setToken(next: string) {
-      token = next.trim();
-      saveStoredToken(token);
+      manualToken = next.trim();
+      saveStoredToken(manualToken);
+      if (cachedSdkMode === "manual") {
+        cachedSdk = null;
+        cachedSdkMode = null;
+      }
+    },
+
+    async login(): Promise<AuthorizeRequest> {
+      if (!oauthProvider) {
+        throw new Error("oauth: sign-in is not configured on this server");
+      }
+      return oauthProvider.login();
+    },
+
+    async handleAuthCallback(callbackUrl?: string): Promise<BrowserOAuthSession> {
+      if (!oauthProvider) {
+        throw new Error("oauth: sign-in is not configured on this server");
+      }
+      const session = await oauthProvider.handleCallback(callbackUrl);
+      cachedSdk = null;
+      cachedSdkMode = null;
+      return session;
+    },
+
+    async signOut(): Promise<void> {
+      manualToken = "";
+      saveStoredToken("");
+      cachedSdk = null;
+      cachedSdkMode = null;
+      if (oauthProvider) {
+        await oauthProvider.signOut({ clearDPoPKey: true });
+      }
     },
 
     async fetchClusterSnapshot() {
@@ -123,10 +272,10 @@ export function createMobileApiClient(origin = globalThis.location?.origin ?? "h
       ]);
       return {
         overview: overviewRes.data,
-        systems: (systemsRes.data.items ?? []) as SystemRecord[],
-        jobs: (jobsRes.data.items ?? []) as JobRecord[],
-        approvals: (approvalsRes.data.items ?? []) as ApprovalRecord[],
-        leases: (leasesRes.data.items ?? []) as ExclusiveLeaseRecord[],
+        systems: (systemsRes.data.items ?? []) as unknown as SystemRecord[],
+        jobs: (jobsRes.data.items ?? []) as unknown as JobRecord[],
+        approvals: (approvalsRes.data.items ?? []) as unknown as ApprovalRecord[],
+        leases: (leasesRes.data.items ?? []) as unknown as ExclusiveLeaseRecord[],
       };
     },
 
@@ -169,6 +318,27 @@ export function createMobileApiClient(origin = globalThis.location?.origin ?? "h
       return res.data;
     },
 
+    async listJobAttempts(jobId: string, cursor?: string) {
+      const sdk = buildSdk();
+      const res = await sdk.listJobAttempts<OrchestraCollectionResponse<AttemptRecord>>(
+        { job_id: jobId },
+        cursor ? { query: { cursor } } : undefined,
+      );
+      return {
+        items: (res.data.items ?? []) as AttemptRecord[],
+        next_cursor: typeof res.data.next_cursor === "string" ? res.data.next_cursor : undefined,
+      };
+    },
+
+    async getAttemptLogs(attId: string, cursor?: string) {
+      const sdk = buildSdk();
+      const res = await sdk.getAttemptLogs<AttemptLogsPage>({ attId }, cursor ? { query: { cursor } } : undefined);
+      return {
+        items: Array.isArray(res.data.items) ? res.data.items : [],
+        next_cursor: typeof res.data.next_cursor === "string" ? res.data.next_cursor : undefined,
+      };
+    },
+
     async approveApproval(id: string, revision: number) {
       const sdk = buildSdk();
       const res = await sdk.approveApproval<ApprovalRecord>(
@@ -208,14 +378,6 @@ export function createMobileApiClient(origin = globalThis.location?.origin ?? "h
     async releaseExclusiveLease(id: string, revision: number) {
       const sdk = buildSdk();
       await sdk.releaseExclusiveLease({ id }, { ifMatch: formatEtag(revision) });
-    },
-
-    async issueWsTicket() {
-      const sdk = buildSdk();
-      const res = await sdk.issueTelemetryTicket<{ ticket: string; expires_at: string }>({
-        idempotencyKey: makeIdempotencyKey(),
-      });
-      return res.data;
     },
   };
 }

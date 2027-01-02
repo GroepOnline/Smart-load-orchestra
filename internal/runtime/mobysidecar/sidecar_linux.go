@@ -132,6 +132,16 @@ const (
 	// checked: 2027-01-01
 	LabelRole = "chefgroep.role"
 
+	// Class A Moby label value identifying an inline sidecar container role.
+	// source: https://docs.docker.com/engine/manage-resources/labels/
+	// checked: 2027-01-01
+	RoleSidecar = "sidecar"
+
+	// Class A Moby label value identifying an ephemeral readiness probe container role.
+	// source: https://docs.docker.com/engine/manage-resources/labels/
+	// checked: 2027-01-01
+	RoleProbe = "probe"
+
 	// Class A Moby label key identifying sidecar service DNS alias metadata.
 	// source: https://docs.docker.com/engine/manage-resources/labels/
 	// checked: 2027-01-01
@@ -161,9 +171,10 @@ type AttemptNetwork struct {
 
 // PreparedSidecar tracks one created sidecar container and its readiness policy.
 type PreparedSidecar struct {
-	Name        string
-	ContainerID string
-	Readiness   *sidecar.ServiceReadinessCheck
+	Name          string
+	ContainerID   string
+	Readiness     *sidecar.ServiceReadinessCheck
+	ProbeImageRef string
 }
 
 // VerifiedImage binds a validated service definition to its verified OCI ref.
@@ -185,6 +196,8 @@ type PrepareConfig struct {
 	Services           []sidecar.ServiceContainer
 	PrimaryCPU         int64
 	PrimaryMem         int64
+	ProbeImageRaw      string
+	RequireProbeImage  bool
 	VerifyImage        func(ctx context.Context, rawRef string) (string, error)
 	CreatePrimary      func(ctx context.Context, attemptNet *AttemptNetwork, primaryPids int64) (string, error)
 }
@@ -204,6 +217,32 @@ func ConfigurePrimaryNetwork(hostCfg *container.HostConfig, attemptNet *AttemptN
 	return netIsolated, nil
 }
 
+func verifyPreparedImages(ctx context.Context, cfg PrepareConfig) ([]VerifiedImage, string, error) {
+	verified := make([]VerifiedImage, 0, len(cfg.Services))
+	needsTCPProbe := false
+	for _, svc := range cfg.Services {
+		ref, err := cfg.VerifyImage(ctx, svc.Image)
+		if err != nil {
+			return nil, "", fmt.Errorf("runtime: sidecar %q: %w", svc.Name, err)
+		}
+		if svc.Readiness != nil && svc.Readiness.TCPPort > 0 {
+			needsTCPProbe = true
+		}
+		verified = append(verified, VerifiedImage{Service: svc, ImageRef: ref})
+	}
+	var probeImageRef string
+	if rawProbe := strings.TrimSpace(cfg.ProbeImageRaw); rawProbe != "" {
+		var err error
+		probeImageRef, err = cfg.VerifyImage(ctx, rawProbe)
+		if err != nil {
+			return nil, "", fmt.Errorf("runtime: verify sidecar probe image: %w", err)
+		}
+	} else if needsTCPProbe && cfg.RequireProbeImage {
+		return nil, "", errors.New("runtime: verified probe image is required for sidecar TCP readiness probe")
+	}
+	return verified, probeImageRef, nil
+}
+
 // Prepare validates sidecars, verifies every sidecar image, and creates the
 // per-attempt bridge network, hardened sidecar containers, and primary
 // container, rolling back created resources on any failure.
@@ -211,13 +250,9 @@ func Prepare(ctx context.Context, api API, cfg PrepareConfig) (string, *AttemptN
 	if err := sidecar.ValidateServiceContainers(cfg.Services, cfg.PrimaryCPU, cfg.PrimaryMem); err != nil {
 		return "", nil, nil, fmt.Errorf("runtime: invalid sidecar services: %w", err)
 	}
-	verified := make([]VerifiedImage, 0, len(cfg.Services))
-	for _, svc := range cfg.Services {
-		ref, err := cfg.VerifyImage(ctx, svc.Image)
-		if err != nil {
-			return "", nil, nil, fmt.Errorf("runtime: sidecar %q: %w", svc.Name, err)
-		}
-		verified = append(verified, VerifiedImage{Service: svc, ImageRef: ref})
+	verified, probeImageRef, err := verifyPreparedImages(ctx, cfg)
+	if err != nil {
+		return "", nil, nil, err
 	}
 	primaryPids, sidecarPids, err := computePidsLimits(cfg.PidsMax, len(verified))
 	if err != nil {
@@ -250,9 +285,10 @@ func Prepare(ctx context.Context, api API, cfg PrepareConfig) (string, *AttemptN
 			readinessCopy = &r
 		}
 		sidecars = append(sidecars, PreparedSidecar{
-			Name:        vs.Service.Name,
-			ContainerID: created.ID,
-			Readiness:   readinessCopy,
+			Name:          vs.Service.Name,
+			ContainerID:   created.ID,
+			Readiness:     readinessCopy,
+			ProbeImageRef: probeImageRef,
 		})
 	}
 	primaryID, err := cfg.CreatePrimary(ctx, attemptNet, primaryPids)
@@ -358,7 +394,7 @@ func buildSidecarCreateOptions(cfg PrepareConfig, vs VerifiedImage, attemptNet *
 		}
 	}
 	labels := maps.Clone(cfg.Labels)
-	labels[LabelRole] = "sidecar"
+	labels[LabelRole] = RoleSidecar
 	labels[LabelServiceName] = vs.Service.Name
 	return client.ContainerCreateOptions{
 		Config: &container.Config{

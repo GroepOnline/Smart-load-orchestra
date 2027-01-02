@@ -11,6 +11,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi/cachepresign"
+	domainoutputs "github.com/GroepOnline/Smart-load-orchestra/internal/outputs"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
@@ -18,28 +19,7 @@ func terminalAttemptState(state domain.AttemptState) bool {
 	return state == domain.AttemptSucceeded || state == domain.AttemptFailed || state == domain.AttemptCancelled
 }
 
-func sameInt64Ptr(a, b *int64) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return *a == *b
-}
-
-func sameOutcomeClass(a, b *domain.OutcomeClass) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return *a == *b
-}
-
-func sameStringPtr(a, b *string) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return *a == *b
-}
-
-func sameBoolPtr(a, b *bool) bool {
+func samePtr[T comparable](a, b *T) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
@@ -57,8 +37,8 @@ func sameCompletionEvent(a, b domain.Event) bool {
 		a.SchemaVersion == b.SchemaVersion &&
 		a.Type == b.Type &&
 		a.Shard == b.Shard &&
-		sameStringPtr(a.FromSystemID, b.FromSystemID) &&
-		sameStringPtr(a.ToSystemID, b.ToSystemID) &&
+		samePtr(a.FromSystemID, b.FromSystemID) &&
+		samePtr(a.ToSystemID, b.ToSystemID) &&
 		sameJSONMap(a.Data, b.Data)
 }
 
@@ -100,7 +80,14 @@ func (s *reconciliationService) reconcileCanonicalAttempt(ctx context.Context, a
 		}
 		return nil
 	}
-	copyTerminalAttemptEvidence(&canonical, att)
+	var sanitizedOutputs map[string]string
+	if len(att.Outputs) > 0 {
+		sanitizedOutputs, err = domainoutputs.SanitizeMap(att.Outputs)
+		if err != nil {
+			return fmt.Errorf("nodeapi: canonical attempt %q outputs are invalid: %w", att.ID, err)
+		}
+	}
+	copyTerminalAttemptEvidence(&canonical, att, sanitizedOutputs)
 	canonical.UpdatedAt = s.svc.deps.Clock.Now().UTC()
 	if err := canonical.Validate(); err != nil {
 		return fmt.Errorf("nodeapi: canonical attempt %q reconciliation is invalid: %w", att.ID, err)
@@ -118,9 +105,9 @@ func (s *reconciliationService) reconcileCanonicalAttempt(ctx context.Context, a
 func sameTerminalAttemptEvidence(canonical domain.Attempt, att Attempt) bool {
 	sameCache := (canonical.CacheTelemetry == nil && att.CacheTelemetry == nil) ||
 		(canonical.CacheTelemetry != nil && att.CacheTelemetry != nil && *canonical.CacheTelemetry == *att.CacheTelemetry)
-	return canonical.State == att.State && sameOutcomeClass(canonical.OutcomeClass, att.OutcomeClass) &&
-		sameInt64Ptr(canonical.MeasuredUsage, att.MeasuredUsage) && sameInt64Ptr(canonical.MeasuredDurationMS, att.MeasuredDurationMS) &&
-		sameBoolPtr(canonical.LogComplete, att.LogComplete) && sameStringPtr(canonical.ExecutorDigest, att.ExecutorDigest) &&
+	return canonical.State == att.State && samePtr(canonical.OutcomeClass, att.OutcomeClass) &&
+		samePtr(canonical.MeasuredUsage, att.MeasuredUsage) && samePtr(canonical.MeasuredDurationMS, att.MeasuredDurationMS) &&
+		samePtr(canonical.LogComplete, att.LogComplete) && samePtr(canonical.ExecutorDigest, att.ExecutorDigest) &&
 		maps.Equal(canonical.Outputs, att.Outputs) && sameCache
 }
 
@@ -132,11 +119,11 @@ func clonePtr[T any](p *T) *T {
 	return &v
 }
 
-func copyTerminalAttemptEvidence(canonical *domain.Attempt, att Attempt) {
+func copyTerminalAttemptEvidence(canonical *domain.Attempt, att Attempt, sanitizedOutputs map[string]string) {
 	canonical.State, canonical.OutcomeClass, canonical.MeasuredUsage = att.State, clonePtr(att.OutcomeClass), clonePtr(att.MeasuredUsage)
 	canonical.MeasuredDurationMS, canonical.LogComplete, canonical.ExecutorDigest = clonePtr(att.MeasuredDurationMS), clonePtr(att.LogComplete), clonePtr(att.ExecutorDigest)
-	if len(att.Outputs) > 0 {
-		canonical.Outputs = maps.Clone(att.Outputs)
+	if len(sanitizedOutputs) > 0 {
+		canonical.Outputs = sanitizedOutputs
 	}
 	if att.CacheTelemetry != nil {
 		ct := *att.CacheTelemetry
@@ -247,7 +234,11 @@ func (s *reconciliationService) persistTerminalCanonicalJob(ctx context.Context,
 		job.AttemptCount++
 	}
 	if att.State == domain.AttemptSucceeded && len(att.Outputs) > 0 {
-		job.Outputs = maps.Clone(att.Outputs)
+		sanitizedOutputs, err := domainoutputs.SanitizeMap(att.Outputs)
+		if err != nil {
+			return fmt.Errorf("nodeapi: canonical job %q reconciliation outputs are invalid: %w", job.ID, err)
+		}
+		job.Outputs = sanitizedOutputs
 	}
 	job.NextRetryAt = nil
 	job.Revision = revision + 1

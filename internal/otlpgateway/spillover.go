@@ -2,145 +2,433 @@ package otlpgateway
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"sync/atomic"
 )
 
-const spilloverFileName = "spillover.ndjson"
+const (
+	legacySpilloverFileName = "spillover.ndjson"
+	segmentFilePrefix       = "segment-"
+	segmentFileSuffix       = ".ndjson"
+	drainOffsetFileName     = "drain.offset"
+	maxSpilloverLineBytes   = 4 << 20 // 4 MiB
+	spilloverReadBufBytes   = 64 * 1024
+)
 
-// spilloverBuffer persists fan-out tasks to a bounded NDJSON file when the
-// in-memory queue is saturated so telemetry survives transient downstream stalls.
-type spilloverBuffer struct {
-	mu       sync.Mutex
-	path     string
-	maxBytes int64
-	size     int64
+type drainCheckpoint struct {
+	Segment string `json:"segment"`
+	Offset  int64  `json:"offset"`
 }
 
-func newSpilloverBuffer(dir string, maxBytes int64) (*spilloverBuffer, error) {
+type spilloverWriter struct {
+	mu         sync.Mutex
+	activeFile *os.File
+	activeName string
+	activeSize int64
+	nextSeq    uint64
+}
+
+type spilloverReader struct {
+	mu      sync.Mutex
+	segName string
+	offset  int64
+}
+
+// spilloverBuffer persists fan-out tasks to rotated append-only NDJSON segment
+// files with atomic byte-offset checkpoints so concurrent Append calls do not
+// stall while Drain replays sealed segments.
+type spilloverBuffer struct {
+	dir             string
+	maxBytes        int64
+	segmentMaxBytes int64
+	onCorrupt       func()
+
+	writer spilloverWriter
+	reader spilloverReader
+
+	totalBytes   atomic.Int64
+	corruptLines atomic.Int64
+}
+
+func newSegmentedSpilloverBuffer(dir string, maxBytes, segmentMaxBytes int64, onCorrupt func()) (*spilloverBuffer, error) {
 	cleanDir := filepath.Clean(dir)
 	if err := os.MkdirAll(cleanDir, 0o700); err != nil {
 		return nil, fmt.Errorf("otlpgateway: create spillover dir: %w", err)
 	}
-	path := filepath.Join(cleanDir, spilloverFileName)
-	var size int64
-	if info, err := os.Stat(path); err == nil {
-		size = info.Size()
+	if segmentMaxBytes <= 0 {
+		segmentMaxBytes = defaultSpilloverSegmentBytes
 	}
-	return &spilloverBuffer{
-		path:     path,
-		maxBytes: maxBytes,
-		size:     size,
-	}, nil
+	if maxBytes > 0 && segmentMaxBytes > maxBytes {
+		segmentMaxBytes = maxBytes
+	}
+	s := &spilloverBuffer{
+		dir:             cleanDir,
+		maxBytes:        maxBytes,
+		segmentMaxBytes: segmentMaxBytes,
+		onCorrupt:       onCorrupt,
+		writer:          spilloverWriter{nextSeq: 1},
+	}
+	if err := s.recoverExisting(); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *spilloverBuffer) recoverExisting() error {
+	s.migrateLegacyFile()
+	entries, err := os.ReadDir(s.dir)
+	if err != nil {
+		return fmt.Errorf("otlpgateway: read spillover dir: %w", err)
+	}
+	var total int64
+	var maxSeq uint64
+	segments := make(map[string]struct{})
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if strings.HasSuffix(name, ".tmp") {
+			_ = os.Remove(filepath.Join(s.dir, name))
+			continue
+		}
+		seq, ok := parseSegmentSeq(name)
+		if !ok {
+			continue
+		}
+		info, statErr := entry.Info()
+		if statErr != nil {
+			continue
+		}
+		total += info.Size()
+		segments[name] = struct{}{}
+		if seq > maxSeq {
+			maxSeq = seq
+		}
+	}
+	s.writer.nextSeq = maxSeq + 1
+	s.totalBytes.Store(total)
+	s.loadCheckpoint(segments)
+	return nil
+}
+
+func (s *spilloverBuffer) migrateLegacyFile() {
+	legacyPath := filepath.Join(s.dir, legacySpilloverFileName)
+	info, err := os.Stat(legacyPath)
+	if err != nil || info.IsDir() {
+		return
+	}
+	if info.Size() == 0 {
+		_ = os.Remove(legacyPath)
+		return
+	}
+	target := filepath.Join(s.dir, formatSegmentName(1))
+	if _, statErr := os.Stat(target); errors.Is(statErr, os.ErrNotExist) {
+		_ = os.Rename(legacyPath, target)
+	}
+}
+
+func (s *spilloverBuffer) loadCheckpoint(segments map[string]struct{}) {
+	raw, err := os.ReadFile(filepath.Join(s.dir, drainOffsetFileName))
+	if err != nil {
+		return
+	}
+	var cp drainCheckpoint
+	if json.Unmarshal(raw, &cp) != nil || cp.Offset < 0 {
+		_ = os.Remove(filepath.Join(s.dir, drainOffsetFileName))
+		return
+	}
+	if _, exists := segments[cp.Segment]; !exists {
+		_ = os.Remove(filepath.Join(s.dir, drainOffsetFileName))
+		return
+	}
+	s.reader.segName = cp.Segment
+	s.reader.offset = cp.Offset
 }
 
 func (s *spilloverBuffer) Append(item workItem) bool {
 	if s == nil {
 		return false
 	}
-	data, err := json.Marshal(item)
-	if err != nil {
+	buf, _ := spilloverEncodeBufPool.Get().(*bytes.Buffer)
+	buf.Reset()
+	defer func() {
+		if buf.Cap() <= spilloverReadBufBytes {
+			buf.Reset()
+			spilloverEncodeBufPool.Put(buf)
+		}
+	}()
+	if err := json.NewEncoder(buf).Encode(item); err != nil {
 		return false
 	}
-	data = append(data, '\n')
+	data := buf.Bytes()
+	need := int64(len(data))
+	if need > s.maxBytes {
+		return false
+	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.size+int64(len(data)) > s.maxBytes {
+	s.writer.mu.Lock()
+	defer s.writer.mu.Unlock()
+	if s.totalBytes.Load()+need > s.maxBytes {
 		return false
 	}
-	f, err := os.OpenFile(s.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if s.writer.activeFile != nil && s.writer.activeSize > 0 && s.writer.activeSize+need > s.segmentMaxBytes {
+		s.sealActiveLocked()
+	}
+	if err := s.ensureActiveLocked(); err != nil {
+		return false
+	}
+	n, err := s.writer.activeFile.Write(data)
 	if err != nil {
 		return false
 	}
-	n, writeErr := f.Write(data)
-	closeErr := f.Close()
-	if writeErr != nil || closeErr != nil {
-		return false
-	}
-	s.size += int64(n)
+	s.writer.activeSize += int64(n)
+	s.totalBytes.Add(int64(n))
 	return true
 }
 
+func (s *spilloverBuffer) ensureActiveLocked() error {
+	if s.writer.activeFile != nil {
+		return nil
+	}
+	name := formatSegmentName(s.writer.nextSeq)
+	s.writer.nextSeq++
+	path := filepath.Join(s.dir, name)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600) //nolint:gosec // bounded spillover directory
+	if err != nil {
+		return err
+	}
+	s.writer.activeFile = f
+	s.writer.activeName = name
+	s.writer.activeSize = 0
+	return nil
+}
+
+func (s *spilloverBuffer) sealActiveLocked() {
+	if s.writer.activeFile != nil {
+		_ = s.writer.activeFile.Close()
+		s.writer.activeFile = nil
+	}
+	s.writer.activeName = ""
+	s.writer.activeSize = 0
+}
+
+// Drain reads up to limit valid workItems from sealed spillover segments in
+// FIFO order, persisting atomic byte offsets and deleting completed segments.
+// Concurrent Append calls are never blocked during Drain disk I/O or decoding.
 func (s *spilloverBuffer) Drain(limit int) []workItem {
 	if s == nil || limit <= 0 {
 		return nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.size == 0 {
-		return nil
-	}
-	f, err := os.Open(s.path)
-	if err != nil {
-		return nil
-	}
-	var items []workItem
-	var remaining [][]byte
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-	for scanner.Scan() {
-		line := scanner.Bytes()
-		if len(line) == 0 {
-			continue
-		}
-		if len(items) < limit {
-			var item workItem
-			if json.Unmarshal(line, &item) == nil {
-				items = append(items, item)
-				continue
-			}
-		}
-		cp := make([]byte, len(line))
-		copy(cp, line)
-		remaining = append(remaining, cp)
-	}
-	_ = f.Close()
+	s.reader.mu.Lock()
+	defer s.reader.mu.Unlock()
 
-	s.rewriteLocked(remaining)
+	var items []workItem
+	for len(items) < limit {
+		segName, ok := s.nextSealedSegment()
+		if !ok {
+			break
+		}
+		batch, done := s.drainSegment(segName, limit-len(items))
+		items = append(items, batch...)
+		if !done {
+			break
+		}
+	}
 	return items
 }
 
-func (s *spilloverBuffer) rewriteLocked(lines [][]byte) {
-	if len(lines) == 0 {
-		_ = os.Remove(s.path)
-		s.size = 0
-		return
+func (s *spilloverBuffer) nextSealedSegment() (string, bool) {
+	if seg, ok := s.oldestSealedSegment(); ok {
+		return seg, true
 	}
-	f, err := os.CreateTemp(filepath.Dir(s.path), "spillover-*.tmp")
+	s.writer.mu.Lock()
+	if s.writer.activeSize > 0 {
+		s.sealActiveLocked()
+	}
+	s.writer.mu.Unlock()
+	return s.oldestSealedSegment()
+}
+
+func (s *spilloverBuffer) oldestSealedSegment() (string, bool) {
+	s.writer.mu.Lock()
+	activeName := s.writer.activeName
+	s.writer.mu.Unlock()
+
+	entries, err := os.ReadDir(s.dir)
+	if err != nil {
+		return "", false
+	}
+	var oldest string
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if name == activeName {
+			continue
+		}
+		if _, ok := parseSegmentSeq(name); ok && (oldest == "" || name < oldest) {
+			oldest = name
+		}
+	}
+	if oldest == "" {
+		return "", false
+	}
+	return oldest, true
+}
+
+func (s *spilloverBuffer) drainSegment(segName string, limit int) ([]workItem, bool) {
+	segPath := filepath.Join(s.dir, segName)
+	f, err := os.Open(segPath) //nolint:gosec // bounded spillover directory
+	if err != nil {
+		return nil, false
+	}
+	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, false
+	}
+	segSize := info.Size()
+	offset := int64(0)
+	if s.reader.segName == segName && s.reader.offset > 0 && s.reader.offset <= segSize {
+		offset = s.reader.offset
+	}
+	if offset > 0 {
+		if _, err := f.Seek(offset, io.SeekStart); err != nil {
+			_ = f.Close()
+			return nil, false
+		}
+	}
+
+	items, newOffset, eofReached, readErr := s.scanSegment(f, offset, limit)
+	_ = f.Close()
+
+	if readErr != nil {
+		if newOffset > offset {
+			s.saveCheckpoint(segName, newOffset)
+		}
+		return items, false
+	}
+	if eofReached || newOffset >= segSize {
+		s.finishSegment(segName, segPath, segSize)
+		return items, true
+	}
+	s.saveCheckpoint(segName, newOffset)
+	return items, false
+}
+
+func (s *spilloverBuffer) scanSegment(r io.Reader, startOffset int64, limit int) ([]workItem, int64, bool, error) {
+	br, _ := spilloverReaderPool.Get().(*bufio.Reader)
+	br.Reset(r)
+	defer func() {
+		br.Reset(nil)
+		spilloverReaderPool.Put(br)
+	}()
+	offset := startOffset
+	items := make([]workItem, 0, min(limit, 64))
+
+	for len(items) < limit {
+		line, n, oversized, err := readBoundedLine(br, maxSpilloverLineBytes)
+		offset += n
+		if err != nil && !errors.Is(err, io.EOF) {
+			return items, offset, false, err
+		}
+		if n == 0 && errors.Is(err, io.EOF) {
+			return items, offset, true, nil
+		}
+		if oversized {
+			s.recordCorruptLine()
+		} else if len(line) > 0 {
+			if item, ok := decodeWorkItem(line); ok {
+				items = append(items, item)
+			} else {
+				s.recordCorruptLine()
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			return items, offset, true, nil
+		}
+	}
+	return items, offset, false, nil
+}
+
+func (s *spilloverBuffer) recordCorruptLine() {
+	s.corruptLines.Add(1)
+	if s.onCorrupt != nil {
+		s.onCorrupt()
+	}
+}
+
+func (s *spilloverBuffer) finishSegment(segName, segPath string, segSize int64) {
+	_ = os.Remove(segPath)
+	if s.reader.segName == segName {
+		_ = os.Remove(filepath.Join(s.dir, drainOffsetFileName))
+		s.reader.segName = ""
+		s.reader.offset = 0
+	}
+	for {
+		cur := s.totalBytes.Load()
+		next := max(cur-segSize, 0)
+		if s.totalBytes.CompareAndSwap(cur, next) {
+			break
+		}
+	}
+}
+
+func (s *spilloverBuffer) saveCheckpoint(segName string, offset int64) {
+	s.reader.segName = segName
+	s.reader.offset = offset
+	raw, err := json.Marshal(drainCheckpoint{Segment: segName, Offset: offset})
 	if err != nil {
 		return
 	}
-	tmp := f.Name()
-	var total int64
-	for _, line := range lines {
-		n, err := f.Write(append(line, '\n'))
-		if err != nil {
-			_ = f.Close()
-			_ = os.Remove(tmp)
-			return
-		}
-		total += int64(n)
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(tmp)
+	tmp, err := os.CreateTemp(s.dir, "drain.offset.*.tmp")
+	if err != nil {
 		return
 	}
-	if err := os.Rename(tmp, s.path); err != nil {
-		_ = os.Remove(tmp)
+	tmpPath := tmp.Name()
+	if _, err := tmp.Write(raw); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
 		return
 	}
-	s.size = total
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return
+	}
+	if err := os.Rename(tmpPath, filepath.Join(s.dir, drainOffsetFileName)); err != nil {
+		_ = os.Remove(tmpPath)
+	}
 }
 
 func (s *spilloverBuffer) Bytes() int64 {
 	if s == nil {
 		return 0
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.size
+	return s.totalBytes.Load()
+}
+
+func (s *spilloverBuffer) CorruptCount() int64 {
+	if s == nil {
+		return 0
+	}
+	return s.corruptLines.Load()
+}
+
+func (s *spilloverBuffer) Close() {
+	if s == nil {
+		return
+	}
+	s.writer.mu.Lock()
+	s.sealActiveLocked()
+	s.writer.mu.Unlock()
 }

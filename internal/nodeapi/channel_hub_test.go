@@ -32,7 +32,7 @@ func (m *syncNodeTickets) Issue(_ context.Context, subject string, ttl time.Dura
 	rec := wsticket.Record{
 		Token:     tok,
 		Subject:   subject,
-		ExpiresAt: time.UnixMilli(1700000000000).Add(ttl),
+		ExpiresAt: time.UnixMilli(1700000000000).UTC().Add(ttl),
 	}
 	m.mu.Lock()
 	if m.items == nil {

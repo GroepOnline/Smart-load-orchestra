@@ -47,8 +47,8 @@ func TestBlueGreenReloadHooksSymlinkRollbackDrainAndFourServiceProbes(t *testing
 		if err != nil {
 			t.Fatalf("Rollout failed: %v", err)
 		}
-		if len(report.StandbyProbes) != 4 {
-			t.Fatalf("expected 4 standby probes, got %+v", report.StandbyProbes)
+		if len(report.StandbyProbes) != 5 {
+			t.Fatalf("expected 5 standby probes, got %+v", report.StandbyProbes)
 		}
 		reloadIdx, downIdx := -1, -1
 		for i, c := range runner.calls {
@@ -159,7 +159,7 @@ func TestBlueGreenFourServiceProbesAndProductionLiveURL(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := (&BlueGreenDeployer{Verifier: okAttestationVerifier}).Rollout(context.Background(), RolloutConfig{
-		RepoRoot: repoRootForTest(t), Environment: EnvProduction, DispatchMode: DispatchActive,
+		RepoRoot: repoRootForTest(t), Environment: EnvProduction, DispatchMode: DispatchLive,
 		RedisAddr: "valkey.prod.internal:6379", SSHTarget: "ubuntu@prod-host", ProxyReloadCommand: testProxyReloadCmd,
 		Manifest: m, ACLOptions: sampleACLOptions(), StagingReportPath: stagingPath,
 	}); err == nil || !strings.Contains(err.Error(), "live probe URL is required") {

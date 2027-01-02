@@ -13,7 +13,10 @@ export function formatRelativeTime(iso: string | undefined, nowMs = Date.now()):
   return `${Math.floor(diffHr / 24)}d ago`;
 }
 
-export function formatRemaining(iso: string | undefined, nowMs = Date.now()): {
+export function formatRemaining(
+  iso: string | undefined,
+  nowMs = Date.now(),
+): {
   label: string;
   shortLabel: string;
   percent: number;
@@ -99,4 +102,24 @@ export function capitalize(value: string): string {
 
 export function formatEtag(revision: number): string {
   return `"rev-${revision}"`;
+}
+
+export function formatBytes(bytes: number | undefined | null): string {
+  if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes < 0) return "0 B";
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  const kib = bytes / 1024;
+  if (kib < 1024) return `${kib.toFixed(1)} KiB`;
+  const mib = kib / 1024;
+  if (mib < 1024) return `${mib.toFixed(1)} MiB`;
+  return `${(mib / 1024).toFixed(2)} GiB`;
+}
+
+export function formatDurationMs(ms: number | undefined | null): string {
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return "-";
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  const sec = ms / 1000;
+  if (sec < 60) return `${sec.toFixed(1)}s`;
+  const mins = Math.floor(sec / 60);
+  const rem = Math.round(sec % 60);
+  return `${mins}m ${rem}s`;
 }

@@ -16,9 +16,6 @@ const (
 	// EnvEnabled is the environment variable that opts into serving the mobile PWA at /app.
 	EnvEnabled = "CHEF_MOBILE_UI_ENABLED"
 
-	// ContentSecurityPolicy is the strict CSP applied exclusively to /app/* responses.
-	ContentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss:; manifest-src 'self'; worker-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
-
 	prefix = "/app"
 )
 
@@ -41,21 +38,26 @@ func Enabled(flagValue bool) (bool, error) {
 
 // Mount registers the embedded mobile PWA under /app and /app/ when enabled.
 // When disabled, no routes are mounted so /app continues to return 404.
-func Mount(mux *http.ServeMux, enabled bool) {
+func Mount(mux *http.ServeMux, enabled bool, cfgs ...AuthConfig) {
 	if !enabled || mux == nil {
 		return
 	}
-	h := NewHandler()
+	h := NewHandler(cfgs...)
 	mux.Handle("/app", h)
 	mux.Handle("/app/", h)
 }
 
 // NewHandler returns an http.Handler serving the embedded mobile PWA from /app.
-func NewHandler() http.Handler {
-	return newHandlerFromFS(distFS())
+func NewHandler(cfgs ...AuthConfig) http.Handler {
+	var cfg AuthConfig
+	if len(cfgs) > 0 {
+		cfg = cfgs[0]
+	}
+	return newHandlerFromFS(distFS(), cfg)
 }
 
-func newHandlerFromFS(assets fs.FS) http.Handler {
+func newHandlerFromFS(assets fs.FS, cfg AuthConfig) http.Handler {
+	authPayload, csp := buildAuthConfigPayload(cfg)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			w.Header().Set("Allow", "GET, HEAD")
@@ -67,20 +69,35 @@ func newHandlerFromFS(assets fs.FS) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
+		if rel == authConfigFile {
+			serveAuthConfig(w, r, authPayload, csp)
+			return
+		}
 		if rel == "" {
-			serveEmbeddedFile(w, r, assets, "index.html")
+			serveEmbeddedFile(w, r, assets, "index.html", csp)
 			return
 		}
 		if _, err := fs.Stat(assets, rel); err == nil {
-			serveEmbeddedFile(w, r, assets, rel)
+			serveEmbeddedFile(w, r, assets, rel, csp)
 			return
 		}
 		if strings.Contains(path.Base(rel), ".") {
 			http.NotFound(w, r)
 			return
 		}
-		serveEmbeddedFile(w, r, assets, "index.html")
+		serveEmbeddedFile(w, r, assets, "index.html", csp)
 	})
+}
+
+func serveAuthConfig(w http.ResponseWriter, r *http.Request, payload []byte, csp string) {
+	setSecurityHeaders(w.Header(), authConfigFile, csp)
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
+	w.WriteHeader(http.StatusOK)
+	if r.Method == http.MethodHead {
+		return
+	}
+	_, _ = w.Write(payload)
 }
 
 func normalizeAssetPath(reqPath string) (string, bool) {
@@ -99,13 +116,13 @@ func normalizeAssetPath(reqPath string) (string, bool) {
 	return cleaned, true
 }
 
-func serveEmbeddedFile(w http.ResponseWriter, r *http.Request, assets fs.FS, name string) {
+func serveEmbeddedFile(w http.ResponseWriter, r *http.Request, assets fs.FS, name string, csp string) {
 	data, err := fs.ReadFile(assets, name)
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
-	setSecurityHeaders(w.Header(), name)
+	setSecurityHeaders(w.Header(), name, csp)
 	w.Header().Set("Content-Type", contentTypeFor(name))
 	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 	w.WriteHeader(http.StatusOK)
@@ -115,8 +132,8 @@ func serveEmbeddedFile(w http.ResponseWriter, r *http.Request, assets fs.FS, nam
 	_, _ = w.Write(data) //nolint:gosec // G705: serves static bytes from compiled embed.FS with explicit Content-Type and CSP
 }
 
-func setSecurityHeaders(h http.Header, name string) {
-	h.Set("Content-Security-Policy", ContentSecurityPolicy)
+func setSecurityHeaders(h http.Header, name string, csp string) {
+	h.Set("Content-Security-Policy", csp)
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "no-referrer")
 	switch {

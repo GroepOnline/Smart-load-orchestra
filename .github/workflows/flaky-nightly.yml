@@ -22,7 +22,7 @@ concurrency:
 jobs:
   private-modules:
     name: Prepare private Go modules
-    runs-on: ubuntu-24.04
+    runs-on: ["self-hosted", "Linux", "ARM64", "slo-arm64", "lanes-arm64"]
     timeout-minutes: 5
     steps:
       - name: Checkout go.mod and go.sum only
@@ -63,16 +63,20 @@ jobs:
           rm -rf "$proxy_dir" "$mod_cache"
           mkdir -p "$proxy_dir" "$mod_cache"
 
-          if go mod edit -json | jq -e '(.Replace // []) | any(.Old.Path | startswith("github.com/GroepOnline/"))' >/dev/null; then
+          mod_json="$(go mod edit -json)"
+          has_private_replace="$(jq -r '(.Replace // []) | any(.Old.Path | startswith("github.com/GroepOnline/"))' <<<"$mod_json")"
+          if [ "$has_private_replace" = true ]; then
             echo "::error::go.mod contains a forbidden replace directive targeting github.com/GroepOnline/*"
             exit 1
           fi
 
-          mapfile -t private_mods < <(
-            go mod edit -json | jq -r '(.Require // [])[] | select(.Path | startswith("github.com/GroepOnline/")) | "\(.Path) \(.Version)"'
-          )
+          private_entries="$(jq -r '(.Require // [])[] | select(.Path | startswith("github.com/GroepOnline/")) | "\(.Path) \(.Version)"' <<<"$mod_json")"
+          private_mods=()
+          if [ -n "$private_entries" ]; then
+            mapfile -t private_mods <<<"$private_entries"
+          fi
           if [ "${#private_mods[@]}" -eq 0 ]; then
-            : > "${proxy_dir}/.keep"
+            : > "${proxy_dir}/EMPTY_PROXY"
             echo "No github.com/GroepOnline/* module requirements in go.mod; skipping private module staging"
             exit 0
           fi
@@ -173,10 +177,14 @@ jobs:
   flaky:
     name: Flaky detection & test performance
     needs: [private-modules]
-    runs-on: ubuntu-24.04
+    runs-on: ["self-hosted", "Linux", "X64", "slo-cluster"]
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: http.version
+          GIT_CONFIG_VALUE_0: HTTP/1.1
         with:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -215,10 +223,14 @@ jobs:
   deps-tidy:
     name: Dependency tidy check
     needs: [private-modules]
-    runs-on: ubuntu-24.04
+    runs-on: ["self-hosted", "Linux", "ARM64", "slo-arm64", "lanes-arm64"]
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: http.version
+          GIT_CONFIG_VALUE_0: HTTP/1.1
         with:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -252,6 +264,10 @@ jobs:
       GOMAXPROCS: ${{ matrix.gomaxprocs }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: http.version
+          GIT_CONFIG_VALUE_0: HTTP/1.1
         with:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0

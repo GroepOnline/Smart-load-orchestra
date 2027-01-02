@@ -378,6 +378,21 @@ func checkGovulncheck(root string, env []string, stdout, stderr io.Writer) error
 	return errors.New("govulncheck is not installed or configured in go.mod")
 }
 
+func runDirectNodePhases(root string, env []string, stdout, stderr io.Writer) ([]string, error) {
+	var extra []string
+	if ran, err := runTSSDKDirect(root, env, stdout, stderr); err != nil {
+		return nil, err
+	} else if ran {
+		extra = append(extra, "verify-ts-sdk")
+	}
+	if ran, err := runMobileUIDirect(root, env, stdout, stderr); err != nil {
+		return nil, err
+	} else if ran {
+		extra = append(extra, "verify-mobile-ui")
+	}
+	return extra, nil
+}
+
 func runTSSDKDirect(root string, env []string, stdout, stderr io.Writer) (bool, error) {
 	sdkDir := filepath.Join(root, "packages/orchestra-sdk")
 	if !isDirPath(sdkDir) {
@@ -393,5 +408,32 @@ func runTSSDKDirect(root string, env []string, stdout, stderr io.Writer) (bool, 
 		return false, fmt.Errorf("verify-ts-sdk npm test failed: %w", err)
 	}
 	_, _ = fmt.Fprintln(stdout, "PASS: verify-ts-sdk")
+	return true, nil
+}
+
+func runMobileUIDirect(root string, env []string, stdout, stderr io.Writer) (bool, error) {
+	mobileDir := filepath.Join(root, "web/mobile")
+	if !isDirPath(mobileDir) {
+		return false, nil
+	}
+	if !isFilePath(filepath.Join(mobileDir, "package.json")) {
+		return false, errors.New("web/mobile/package.json is required for verify-mobile-ui")
+	}
+	steps := []struct {
+		label string
+		args  []string
+	}{
+		{label: "npm ci", args: []string{"ci", "--ignore-scripts", "--no-audit", "--no-fund"}},
+		{label: "npm run lint", args: []string{"run", "lint"}},
+		{label: "npm run check", args: []string{"run", "check"}},
+		{label: "npm run build", args: []string{"run", "build"}},
+		{label: "npm test", args: []string{"test"}},
+	}
+	for _, step := range steps {
+		if err := runStreaming(mobileDir, env, stdout, stderr, "npm", step.args...); err != nil {
+			return false, fmt.Errorf("verify-mobile-ui %s failed: %w", step.label, err)
+		}
+	}
+	_, _ = fmt.Fprintln(stdout, "PASS: verify-mobile-ui")
 	return true, nil
 }

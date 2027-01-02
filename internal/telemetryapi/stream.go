@@ -25,7 +25,6 @@ func setStreamWriteDeadline(rc *http.ResponseController, deadline time.Time) err
 	}
 	return nil
 }
-
 func writeSSEWithDeadline(rc *http.ResponseController, timeout time.Duration, writeFn func() error) error {
 	if err := setStreamWriteDeadline(rc, clock.Now().Add(timeout)); err != nil {
 		return err
@@ -487,6 +486,7 @@ func (t *transport) streamLiveWS(ctx context.Context, conn *websocket.Conn, sub 
 				_ = conn.CloseNow()
 				return
 			}
+			ping.Reset(pollInterval)
 		case <-ping.C:
 			if err := pingTelemetryConn(ctx, conn, ioTimeout); err != nil {
 				_ = conn.CloseNow()

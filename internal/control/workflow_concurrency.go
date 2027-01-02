@@ -46,9 +46,9 @@ func collectWorkflowConcurrencyOccupantID(toLoad []string, seen map[string]struc
 	return append(toLoad, id), nil
 }
 
-func (s *jobGraphService) loadWorkflowConcurrencyOccupants(ctx context.Context, ids []string, tenantID string) ([]domain.Job, error) {
+func (s *jobGraphService) loadWorkflowConcurrencyOccupants(ctx context.Context, out []domain.Job, ids []string, tenantID string) ([]domain.Job, error) {
 	if len(ids) == 0 {
-		return nil, nil
+		return out, nil
 	}
 	loaded, err := s.svc.deps.Aux.LoadJobsBatch(ctx, ids)
 	if err != nil {
@@ -57,27 +57,25 @@ func (s *jobGraphService) loadWorkflowConcurrencyOccupants(ctx context.Context, 
 	if len(loaded) != len(ids) {
 		return nil, fmt.Errorf("control: unexpected batch job load count %d for %d ids", len(loaded), len(ids))
 	}
-	out := make([]domain.Job, 0, len(loaded))
 	for i, entry := range loaded {
 		if !entry.Found {
 			return nil, workflowConcurrencyStateConflict("workflow concurrency occupant is missing")
 		}
-		var existing domain.Job
-		if err := json.Unmarshal(entry.Payload, &existing); err != nil {
+		out = append(out, domain.Job{})
+		existing := &out[len(out)-1]
+		if err := json.Unmarshal(entry.Payload, existing); err != nil {
 			return nil, fmt.Errorf("control: decode %s %q: %w", domain.KindJob, ids[i], err)
 		}
 		if existing.TenantID != tenantID || !workflowConcurrencyNonterminal(existing.State) {
 			return nil, workflowConcurrencyStateConflict("workflow concurrency occupant is no longer non-terminal")
 		}
-		out = append(out, existing)
 	}
 	return out, nil
 }
 
 // prepareWorkflowConcurrencySuperseded expands impact-dedupe supersession with
-// the occupancy mutations required by GitHub workflow-concurrency semantics.
-// The read is only input preparation: the Lua admission script revalidates all
-// revisions and occupancy in the same atomic write.
+// the occupancy mutations required by GitHub workflow-concurrency semantics;
+// the Lua admission script revalidates all revisions atomically.
 func (s *jobGraphService) prepareWorkflowConcurrencySuperseded(ctx context.Context, job domain.Job, dedupeSuperseded []domain.Job) ([]domain.Job, error) {
 	evidence := jobConcurrencyEvidence(job.Impact)
 	if evidence == nil {
@@ -87,29 +85,28 @@ func (s *jobGraphService) prepareWorkflowConcurrencySuperseded(ctx context.Conte
 	if err != nil {
 		return nil, translateError(err)
 	}
-	out := append([]domain.Job{}, dedupeSuperseded...)
-	seen := make(map[string]struct{}, len(out)+len(state.Pending)+1)
-	for _, existing := range out {
+	seen := make(map[string]struct{}, len(dedupeSuperseded)+len(state.Pending)+1)
+	for _, existing := range dedupeSuperseded {
 		seen[existing.ID] = struct{}{}
 	}
 	toLoad := make([]string, 0, len(state.Pending)+1)
 	for _, entry := range state.Pending {
-		toLoad, err = collectWorkflowConcurrencyOccupantID(toLoad, seen, entry.ID, job)
-		if err != nil {
+		if toLoad, err = collectWorkflowConcurrencyOccupantID(toLoad, seen, entry.ID, job); err != nil {
 			return nil, err
 		}
 	}
 	if state.Holder != "" && evidence.CancelInProgress {
-		toLoad, err = collectWorkflowConcurrencyOccupantID(toLoad, seen, state.Holder, job)
-		if err != nil {
+		if toLoad, err = collectWorkflowConcurrencyOccupantID(toLoad, seen, state.Holder, job); err != nil {
 			return nil, err
 		}
 	}
-	occupants, err := s.svc.loadWorkflowConcurrencyOccupants(ctx, toLoad, job.TenantID)
-	if err != nil {
+	var out []domain.Job
+	if total := len(dedupeSuperseded) + len(toLoad); total > 0 {
+		out = append(make([]domain.Job, 0, total), dedupeSuperseded...)
+	}
+	if out, err = s.svc.loadWorkflowConcurrencyOccupants(ctx, out, toLoad, job.TenantID); err != nil {
 		return nil, err
 	}
-	out = append(out, occupants...)
 	if state.Holder != "" && !evidence.CancelInProgress {
 		if _, collides := seen[state.Holder]; collides {
 			return nil, workflowConcurrencyStateConflict("queued dedupe supersession would cancel the active workflow concurrency holder")

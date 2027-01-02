@@ -63,16 +63,20 @@ jobs:
           rm -rf "$proxy_dir" "$mod_cache"
           mkdir -p "$proxy_dir" "$mod_cache"
 
-          if go mod edit -json | jq -e '(.Replace // []) | any(.Old.Path | startswith("github.com/GroepOnline/"))' >/dev/null; then
+          mod_json="$(go mod edit -json)"
+          has_private_replace="$(jq -r '(.Replace // []) | any(.Old.Path | startswith("github.com/GroepOnline/"))' <<<"$mod_json")"
+          if [ "$has_private_replace" = true ]; then
             echo "::error::go.mod contains a forbidden replace directive targeting github.com/GroepOnline/*"
             exit 1
           fi
 
-          mapfile -t private_mods < <(
-            go mod edit -json | jq -r '(.Require // [])[] | select(.Path | startswith("github.com/GroepOnline/")) | "\(.Path) \(.Version)"'
-          )
+          private_entries="$(jq -r '(.Require // [])[] | select(.Path | startswith("github.com/GroepOnline/")) | "\(.Path) \(.Version)"' <<<"$mod_json")"
+          private_mods=()
+          if [ -n "$private_entries" ]; then
+            mapfile -t private_mods <<<"$private_entries"
+          fi
           if [ "${#private_mods[@]}" -eq 0 ]; then
-            : > "${proxy_dir}/.keep"
+            : > "${proxy_dir}/EMPTY_PROXY"
             echo "No github.com/GroepOnline/* module requirements in go.mod; skipping private module staging"
             exit 0
           fi

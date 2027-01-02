@@ -14,7 +14,7 @@
     "internal/control/job_cancel_retry_test.go": 873,
     "internal/control/pull_request_cancellation_test.go": 885,
     "internal/domain/entities_test.go": 1157,
-    "internal/insight/workflow_contract_test.go": 1071,
+    "internal/insight/workflow_contract_test.go": 1070,
     "internal/nodeapi/credentials_test.go": 1303,
     "internal/nodeapi/http_test.go": 801,
     "internal/redisstore/durability_test.go": 921,
@@ -35,7 +35,7 @@
     "internal/webhook/subscription_dispatcher_test.go": 1462,
     "tests/integration/valkey_cluster_a14_test.go": 958,
     "tools/cmd/slo-tool/release_checks_test.go": 1482,
-    "tools/cmd/slo-tool/workflow_contract_test.go": 1221,
+    "tools/cmd/slo-tool/workflow_contract_test.go": 1216,
     "tools/internal/release/attestations_test.go": 924
   }
 }

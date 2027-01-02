@@ -16,11 +16,9 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
-	pathpkg "path"
 	"strings"
 	"syscall"
 	"time"
-	"unicode"
 )
 
 type serveWebhookOptions struct {
@@ -42,16 +40,7 @@ type serveWebhookOptions struct {
 }
 
 func validIngressPath(path string) bool {
-	if !strings.HasPrefix(path, "/") || path == "/" || strings.HasSuffix(path, "/") {
-		return false
-	}
-	if path == "/healthz" || path == "/readyz" {
-		return false
-	}
-	if strings.ContainsAny(path, "?#{}") || pathpkg.Clean(path) != path {
-		return false
-	}
-	return strings.IndexFunc(path, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) < 0
+	return bridgepolicy.ValidIngressPath(path)
 }
 
 func validateDirectTriggerOptions(opts serveWebhookOptions) error {
@@ -124,7 +113,7 @@ func parseServeWebhookOptions(args []string, stderr io.Writer) (serveWebhookOpti
 			bridgecontrol.Warn(stderr, "chef-bridge serve-webhook: %v\n", err)
 			return opts, 1
 		}
-		fileCfg.applyDefaults(&opts, &endpoint)
+		applyWebhookFileDefaults(fileCfg, &opts, &endpoint)
 	}
 	visited := visitedFlags(fs)
 	overrideString(visited, "listen", *listen, &opts.listen)

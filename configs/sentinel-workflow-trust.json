@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
   "workflows": {
-    ".github/workflows/verify.yml": "1483cb58f94e1cfd77d8151531bc75b7b0bf7d5d0df56279f47fcf71996508c6",
+    ".github/workflows/verify.yml": "0caf8bcdd9c3c788cce6939014cd3e36348734c05509a5989604cd0b62c16bbd",
     ".github/workflows/hygiene.yml": "5d627c13d26426fde288b7b570be2cdbbac9bbf06c46cabbbdca1f1fe650603f"
   },
   "contract_workflows": {
-    ".github/workflows/error-to-insight.yml": "9b49afc2d50656acebb28fe204003cee29155dfce67c9e10d590bc5e160c8908"
+    ".github/workflows/error-to-insight.yml": "5392fdbf8a1739a40f9e5c1602d148e1341371a4b784754148c363d5c6b62ab6"
   },
   "contract_scripts": {
     "tools/internal/sentinel/trust.go": "a311151f525064ad4953d00efed33cd98ec6b517f66655c6eec8c603bec53905",

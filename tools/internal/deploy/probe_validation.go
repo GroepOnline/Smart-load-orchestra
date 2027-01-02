@@ -11,13 +11,14 @@ import (
 )
 
 const (
-	probeNameServerReadyz = "chef-server-readyz"
-	probeNameRelayReadyz  = "chef-relay-readyz"
-	probeNameBridgeReadyz = "chef-bridge-readyz"
-	probeNameRunnerHealth = "chef-runner-health"
-	probeNameLiveCutover  = "live-cutover-readyz"
-	probePathReadyz       = "/readyz"
-	defaultProbeHostURL   = "http://127.0.0.1"
+	probeNameServerReadyz      = "chef-server-readyz"
+	probeNameRelayReadyz       = "chef-relay-readyz"
+	probeNameBridgeReadyz      = "chef-bridge-readyz"
+	probeNameOTLPGatewayReadyz = "chef-otlp-gateway-readyz"
+	probeNameRunnerHealth      = "chef-runner-health"
+	probeNameLiveCutover       = "live-cutover-readyz"
+	probePathReadyz            = "/readyz"
+	defaultProbeHostURL        = "http://127.0.0.1"
 )
 
 type probeAuthority struct {
@@ -88,7 +89,8 @@ func isColorPort(profile EnvironmentProfile, port string) bool {
 	switch p {
 	case profile.BlueServerPort, profile.GreenServerPort,
 		profile.BlueRelayPort, profile.GreenRelayPort,
-		profile.BlueBridgePort, profile.GreenBridgePort:
+		profile.BlueBridgePort, profile.GreenBridgePort,
+		profile.BlueOTLPGatewayPort, profile.GreenOTLPGatewayPort:
 		return true
 	default:
 		return false
@@ -154,18 +156,20 @@ func validateStandbyProbeEvidence(probes []ProbeResult, profile EnvironmentProfi
 	if len(probes) == 0 {
 		return probeAuthority{}, nil, errors.New("missing standby readiness probe evidence")
 	}
-	if len(probes) != 4 {
-		return probeAuthority{}, nil, fmt.Errorf("expected 4 standby readiness probes, got %d", len(probes))
+	if len(probes) != 5 {
+		return probeAuthority{}, nil, fmt.Errorf("expected 5 standby readiness probes, got %d", len(probes))
 	}
 	serverPort, relayPort, bridgePort := profile.PortsForColor(activeColor)
+	otlpGatewayPort := profile.OTLPGatewayPortForColor(activeColor)
 	expectedHTTPPorts := map[string]int{
-		probeNameServerReadyz: serverPort,
-		probeNameRelayReadyz:  relayPort,
-		probeNameBridgeReadyz: bridgePort,
+		probeNameServerReadyz:      serverPort,
+		probeNameRelayReadyz:       relayPort,
+		probeNameBridgeReadyz:      bridgePort,
+		probeNameOTLPGatewayReadyz: otlpGatewayPort,
 	}
 	wantRunnerURL := fmt.Sprintf("compose://orchestra-%s-%s/%s", profile.Name, activeColor, ServiceRunner)
-	seenNames := make(map[string]struct{}, 4)
-	seenURLs := make(map[string]struct{}, 4)
+	seenNames := make(map[string]struct{}, 5)
+	seenURLs := make(map[string]struct{}, 5)
 	var standbyHost probeAuthority
 
 	for _, p := range probes {

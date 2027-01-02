@@ -1,5 +1,5 @@
 # Production runtime of Smart-load-orchestra. Managed by `slo-tool deploy promote`;
-# supports zero-downtime blue-green cutovers with active dispatch mode and
+# supports zero-downtime blue-green cutovers with live dispatch mode and
 # attested multi-arch OCI images.
 #
 # Valkey state strategy:
@@ -58,7 +58,7 @@ services:
       CHEF_BOOTSTRAP_OIDC_ISSUER: ${ORCHESTRA_OIDC_ISSUER:-https://auth.chefgroep.online}
       CHEF_BOOTSTRAP_OIDC_JWKS_URL: ${ORCHESTRA_OIDC_ISSUER:-https://auth.chefgroep.online}/.well-known/jwks.json
       CHEF_AUTH_DPOP_PUBLIC_BASE_URL: ${ORCHESTRA_AUDIENCE:-https://orchestra.chefgroep.online}
-      CHEF_DISPATCH_MODE: ${ORCHESTRA_DISPATCH_MODE:-active}
+      CHEF_DISPATCH_MODE: ${ORCHESTRA_DISPATCH_MODE:-live}
       CHEF_REDIS_ADDR: ${ORCHESTRA_REDIS_ADDR:?set shared external production Valkey endpoint for stateful blue-green cutovers}
       CHEF_REDIS_READINESS_TIMEOUT_MS: "2000"
       CHEF_HTTP_READ_HEADER_TIMEOUT_MS: "5000"
@@ -113,7 +113,7 @@ services:
       chef-server: { condition: service_healthy }
     env_file: [/opt/chefgroep/orchestra-production/secrets/runner.env]
     environment:
-      CHEF_DISPATCH_MODE: ${ORCHESTRA_DISPATCH_MODE:-active}
+      CHEF_DISPATCH_MODE: ${ORCHESTRA_DISPATCH_MODE:-live}
       CHEF_RUNNER_WORKSPACE_ROOT: /var/lib/chef-runner/workspaces
     tmpfs:
       - /tmp:rw,nosuid,nodev
@@ -150,7 +150,7 @@ services:
     env_file: [/opt/chefgroep/orchestra-production/secrets/bridge.env]
     environment:
       CHEF_CONTROL_ENDPOINT: http://chef-server:8080
-      CHEF_DISPATCH_MODE: ${ORCHESTRA_DISPATCH_MODE:-active}
+      CHEF_DISPATCH_MODE: ${ORCHESTRA_DISPATCH_MODE:-live}
     volumes:
       - ./configs:/opt/orchestra/configs:ro
       - /opt/chefgroep/orchestra-production/secrets/bridge-webhook-secret:/run/secrets/bridge-webhook-secret:ro
@@ -167,6 +167,29 @@ services:
       retries: 6
       start_period: 5s
 
+  chef-otlp-gateway:
+    <<: *hardening
+    image: ${CHEF_OTLP_GATEWAY_IMAGE:?set by slo-tool deploy}
+    env_file: [/opt/chefgroep/orchestra-production/secrets/otlp-gateway.env]
+    environment:
+      CHEF_OTLP_GATEWAY_LISTEN_ADDR: ":4318"
+      CHEF_OTLP_GATEWAY_WORKERS: "8"
+      CHEF_OTLP_GATEWAY_SPILLOVER_DIR: /var/lib/chef-otlp-gateway/spillover
+    volumes:
+      - otlp-gateway-spillover:/var/lib/chef-otlp-gateway/spillover
+    networks: [egress]
+    ports: ["127.0.0.1:${ORCHESTRA_OTLP_GATEWAY_PORT:-19110}:4318"]
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 256
+    stop_grace_period: 15s
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:4318/readyz"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 5s
+
 networks:
   store: { internal: true }
   egress: {}
@@ -178,3 +201,5 @@ volumes:
     name: orchestra-production-valkey-data
   runner-workspaces:
     name: orchestra-production-${ORCHESTRA_COLOR:-blue}-runner-workspaces
+  otlp-gateway-spillover:
+    name: orchestra-production-${ORCHESTRA_COLOR:-blue}-otlp-gateway-spillover

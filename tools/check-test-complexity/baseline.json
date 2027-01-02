@@ -116,7 +116,7 @@
     "tools/cmd/slo-tool/release_checks_test.go:TestMilestoneEvidenceAPIFallbackContractsAndEndToEnd": 55,
     "tools/cmd/slo-tool/release_checks_test.go:TestReleaseWorkflowContract": 64,
     "tools/cmd/slo-tool/release_checks_test.go:TestVerifyDiskBudgetDefersPruneWhenSiblingLeaseActive": 36,
-    "tools/cmd/slo-tool/workflow_contract_test.go:TestErrorToInsightIsolationContract": 42,
+    "tools/cmd/slo-tool/workflow_contract_test.go:TestErrorToInsightIsolationContract": 37,
     "tools/cmd/slo-tool/workflow_contract_test.go:TestOCIPublishStepWithStubbedDocker": 52,
     "tools/ilb-autoresearch/optimize_test.go:TestRunOptimizeSkipsEarlyRevertedBenchmarksWritesOutputFirstAndUsesEffectivePlatform": 54,
     "tools/internal/ci03/ci03_test.go:TestWorkloadClassification": 38,

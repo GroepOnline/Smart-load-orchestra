@@ -109,6 +109,9 @@ func formatTreeEdgeMeta(e Edge) string {
 	if arts := formatArtifactInputsLabel(e.ArtifactInputs); arts != "" {
 		tags = append(tags, "artifacts="+arts)
 	}
+	if outs := formatOutputInputsLabel(e.OutputInputs); outs != "" {
+		tags = append(tags, "outputs="+outs)
+	}
 	if len(tags) == 0 {
 		return ""
 	}
@@ -177,6 +180,9 @@ func writeMermaidEdge(w io.Writer, e Edge) error {
 	}
 	if arts := formatArtifactInputsLabel(e.ArtifactInputs); arts != "" {
 		parts = append(parts, "artifacts: "+arts)
+	}
+	if outs := formatOutputInputsLabel(e.OutputInputs); outs != "" {
+		parts = append(parts, "outputs: "+outs)
 	}
 	if len(parts) > 0 {
 		label := escapeMermaidLabel(strings.Join(parts, "; "))

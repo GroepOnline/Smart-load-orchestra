@@ -3,6 +3,7 @@ package cacheprog
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -210,15 +211,18 @@ func TestCacheUploadPoolConnTrackerAndHexID(t *testing.T) {
 		t.Fatalf("unexpected isValidHexID results")
 	}
 
-	tracker := newCacheConnTracker()
+	tracker := newCacheConnTracker(1)
 	c1, c2 := net.Pipe()
 	defer func() { _ = c2.Close() }()
-	if !tracker.add(c1) {
-		t.Fatalf("expected add before closeAll to succeed")
+	if added, closed := tracker.add(c1); !added || closed {
+		t.Fatalf("expected add before closeAll to succeed, got added=%v closed=%v", added, closed)
+	}
+	if added, closed := tracker.add(c2); added || closed {
+		t.Fatalf("expected add at capacity to be rejected without closing, got added=%v closed=%v", added, closed)
 	}
 	tracker.closeAll()
-	if tracker.add(c2) {
-		t.Fatalf("expected add after closeAll to fail")
+	if added, closed := tracker.add(c2); added || !closed {
+		t.Fatalf("expected add after closeAll to report closed, got added=%v closed=%v", added, closed)
 	}
 
 	// Upload pool queue-full warning + drainTimeout expiry + zero drainTimeout branches.
@@ -354,18 +358,22 @@ func TestRemoteCacheBridgeFetchAndUploadErrorBranches(t *testing.T) {
 		t.Fatalf("expected httpPut invalid URL error")
 	}
 
-	// uploadRemote error branches: missing file, short presign batch, object PUT 500, action PUT 500.
+	// uploadRemote error branches: missing file, digest mismatch, short presign batch, object PUT 500, action PUT 500.
+	dataBytes := []byte("data")
+	dataSum := sha256.Sum256(dataBytes)
+	dataHex := hex.EncodeToString(dataSum[:])
 	presignMode.Store(0)
-	bridge.uploadRemote(cacheUploadTask{actionHex: actHex, outputHex: "aabb", objPath: filepath.Join(t.TempDir(), "missing"), metaBytes: []byte("{}")})
+	bridge.uploadRemote(cacheUploadTask{actionHex: actHex, outputHex: dataHex, objPath: filepath.Join(t.TempDir(), "missing"), metaBytes: []byte("{}")})
 	objFile := filepath.Join(t.TempDir(), "obj")
-	if err := os.WriteFile(objFile, []byte("data"), 0o600); err != nil {
+	if err := os.WriteFile(objFile, dataBytes, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	presignMode.Store(2)
 	bridge.uploadRemote(cacheUploadTask{actionHex: actHex, outputHex: "aabb", objPath: objFile, metaBytes: []byte("{}")})
+	presignMode.Store(2)
+	bridge.uploadRemote(cacheUploadTask{actionHex: actHex, outputHex: dataHex, objPath: objFile, metaBytes: []byte("{}")})
 	presignMode.Store(0)
 	mode.Store(5)
-	bridge.uploadRemote(cacheUploadTask{actionHex: actHex, outputHex: "aabb", objPath: objFile, metaBytes: []byte("{}")})
+	bridge.uploadRemote(cacheUploadTask{actionHex: actHex, outputHex: dataHex, objPath: objFile, metaBytes: []byte("{}")})
 	mode.Store(6)
-	bridge.uploadRemote(cacheUploadTask{actionHex: actHex, outputHex: "aabb", objPath: objFile, metaBytes: []byte("{}")})
+	bridge.uploadRemote(cacheUploadTask{actionHex: actHex, outputHex: dataHex, objPath: objFile, metaBytes: []byte("{}")})
 }

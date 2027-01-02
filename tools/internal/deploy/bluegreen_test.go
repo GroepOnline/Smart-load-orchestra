@@ -127,11 +127,11 @@ func TestBlueGreenRolloutZeroDowntimeCutover(t *testing.T) {
 	if !report.ZeroDowntimeCutover || report.RolledBack || !report.AttestationsChecked {
 		t.Errorf("unexpected report flags: %+v", report)
 	}
-	if len(prober.called) != 4 {
-		t.Errorf("expected 4 HTTP probes (server, relay, bridge standby + live cutover), got %v", prober.called)
+	if len(prober.called) != 5 {
+		t.Errorf("expected 5 HTTP probes (server, relay, bridge, otlp-gateway standby + live cutover), got %v", prober.called)
 	}
-	if len(report.StandbyProbes) != 4 {
-		t.Errorf("expected 4 standby probes (server, relay, bridge, runner), got %+v", report.StandbyProbes)
+	if len(report.StandbyProbes) != 5 {
+		t.Errorf("expected 5 standby probes (server, relay, bridge, otlp-gateway, runner), got %+v", report.StandbyProbes)
 	}
 	summaryRaw, err := os.ReadFile(summaryPath)
 	if err != nil {
@@ -139,6 +139,9 @@ func TestBlueGreenRolloutZeroDowntimeCutover(t *testing.T) {
 	}
 	if !strings.Contains(string(summaryRaw), "ghcr.io/groeponline/chef-bridge@") {
 		t.Errorf("summary missing pinned chef-bridge digest:\n%s", string(summaryRaw))
+	}
+	if !strings.Contains(string(summaryRaw), "ghcr.io/groeponline/chef-otlp-gateway@") {
+		t.Errorf("summary missing pinned chef-otlp-gateway digest:\n%s", string(summaryRaw))
 	}
 }
 
@@ -347,7 +350,7 @@ func TestProductionPromotionVerifiesStagingEvidenceAndSetsAdmissionTrue(t *testi
 	report, err := deployer.Rollout(context.Background(), RolloutConfig{
 		RepoRoot:            repoRootForTest(t),
 		Environment:         EnvProduction,
-		DispatchMode:        DispatchActive,
+		DispatchMode:        DispatchLive,
 		RedisAddr:           "valkey.prod.internal:6379",
 		SSHTarget:           "ubuntu@prod-host",
 		LiveProbeURL:        "https://orchestra.chefgroep.online/readyz",
@@ -363,11 +366,11 @@ func TestProductionPromotionVerifiesStagingEvidenceAndSetsAdmissionTrue(t *testi
 	if err != nil {
 		t.Fatalf("production promotion failed: %v", err)
 	}
-	if report.DryRun || !report.ZeroDowntimeCutover || !report.ProductionAdmission || report.DispatchMode != DispatchActive || report.ActiveColor != ColorBlue {
+	if report.DryRun || !report.ZeroDowntimeCutover || !report.ProductionAdmission || report.DispatchMode != DispatchLive || report.ActiveColor != ColorBlue {
 		t.Errorf("unexpected production report: %+v", report)
 	}
-	if len(prober.called) != 4 {
-		t.Errorf("expected 4 live production HTTP probes (server, relay, bridge + live), got %v", prober.called)
+	if len(prober.called) != 5 {
+		t.Errorf("expected 5 live production HTTP probes (server, relay, bridge, otlp-gateway + live), got %v", prober.called)
 	}
 	if err := VerifyProductionReport(prodReportPath, m); err != nil {
 		t.Fatalf("VerifyProductionReport failed on live production report: %v", err)
@@ -486,7 +489,7 @@ func TestPromotionFourCaseDryLiveMatrix(t *testing.T) {
 		_, err := d.Rollout(context.Background(), RolloutConfig{
 			RepoRoot:            repoRootForTest(t),
 			Environment:         EnvProduction,
-			DispatchMode:        DispatchActive,
+			DispatchMode:        DispatchLive,
 			SSHTarget:           "ubuntu@prod-host",
 			Manifest:            m,
 			StagingReportPath:   dryStagingPath,
@@ -509,7 +512,7 @@ func TestPromotionFourCaseDryLiveMatrix(t *testing.T) {
 	dryProdReport, err := dryProdDeployer.Rollout(context.Background(), RolloutConfig{
 		RepoRoot:            repoRootForTest(t),
 		Environment:         EnvProduction,
-		DispatchMode:        DispatchActive,
+		DispatchMode:        DispatchLive,
 		Manifest:            m,
 		StagingReportPath:   liveStagingPath,
 		OutputReportPath:    dryProdPath,
@@ -534,7 +537,7 @@ func TestPromotionFourCaseDryLiveMatrix(t *testing.T) {
 	if _, err := liveNoTargetDeployer.Rollout(context.Background(), RolloutConfig{
 		RepoRoot:            repoRootForTest(t),
 		Environment:         EnvProduction,
-		DispatchMode:        DispatchActive,
+		DispatchMode:        DispatchLive,
 		Manifest:            m,
 		StagingReportPath:   liveStagingPath,
 		DryRun:              false,
@@ -587,7 +590,7 @@ func TestBlueGreenRolloutNormalizesProductionEnvironmentForStagingCheck(t *testi
 		if _, err := d.Rollout(context.Background(), RolloutConfig{
 			RepoRoot:            repoRootForTest(t),
 			Environment:         envInput,
-			DispatchMode:        DispatchActive,
+			DispatchMode:        DispatchLive,
 			SSHTarget:           "ubuntu@prod-host",
 			Manifest:            m,
 			ProductionAdmission: true,
@@ -598,7 +601,7 @@ func TestBlueGreenRolloutNormalizesProductionEnvironmentForStagingCheck(t *testi
 		if _, err := d.Rollout(context.Background(), RolloutConfig{
 			RepoRoot:            repoRootForTest(t),
 			Environment:         envInput,
-			DispatchMode:        DispatchActive,
+			DispatchMode:        DispatchLive,
 			SSHTarget:           "ubuntu@prod-host",
 			Manifest:            m,
 			StagingReportPath:   dryStagingPath,
@@ -613,7 +616,7 @@ func TestBlueGreenRolloutNormalizesProductionEnvironmentForStagingCheck(t *testi
 		report, err := d.Rollout(context.Background(), RolloutConfig{
 			RepoRoot:            repoRootForTest(t),
 			Environment:         envInput,
-			DispatchMode:        DispatchActive,
+			DispatchMode:        DispatchLive,
 			RedisAddr:           "valkey.prod.internal:6379",
 			SSHTarget:           "ubuntu@prod-host",
 			LiveProbeURL:        "https://orchestra.chefgroep.online/readyz",
