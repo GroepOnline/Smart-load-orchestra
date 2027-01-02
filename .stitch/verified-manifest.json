@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "674bcaa3e29aa5ddea52f764c5555d1a609f01ad",
-  "base_tree_sha": "5dc424bad507e07007985f6f09c7601fbd307b42",
-  "diff_digest_sha256": "bc9e51169a88ba1640ad7b076f1f11f4c4792b43b401be4176b3c3a10b8e566d",
+  "base_sha": "bb9d2bcddcd0e104b4f72ca85598a88175ccacb8",
+  "base_tree_sha": "b4b1765e8036862b162da367838a1ebb3c357298",
+  "diff_digest_sha256": "cd96e1e7f8ef80a4519f100962edb12029c850532380088aad4cb650a26158c7",
   "checks": [
     "verify-gate"
   ],
@@ -120,7 +120,7 @@
     {
       "path": "tools/check-file-budgets/baseline.json",
       "status": "M",
-      "sha256": "c929d4b3b3c5b22b18ac1f90faa63171df0d5a98640523177cff0ab6bc88e4e9"
+      "sha256": "f9e440b0cee2a8d30db393235b869a24614078995f88d31f16ec1ae9e5843c20"
     },
     {
       "path": "web/mobile/src/components/JobSheet.svelte",

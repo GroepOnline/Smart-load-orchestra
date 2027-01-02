@@ -21,8 +21,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth/dpopfast"
 	"github.com/lestrrat-go/jwx/v4/jwa"
-	"github.com/lestrrat-go/jwx/v4/jwt"
 
 	pkgauth "github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 )
@@ -97,29 +97,35 @@ func TestDPoPKeyRoundTripAndResolveLoginSigner(t *testing.T) {
 }
 
 func verifyTokenEndpointDPoPProof(proof, expectedHTU, expectedJKT, expectedNonce string) error {
-	if err := inspectRawDPoPProtectedHeader(proof); err != nil {
-		return err
+	hdrB64, payloadB64, sigB64, signingInput, ok := dpopfast.SplitCompactJWS(proof)
+	if !ok {
+		return fmt.Errorf("%w: proof must be a compact JWS", ErrInvalidDPoPProof)
 	}
-	alg, pubKey, err := extractDPoPHeaderKey(proof)
+	jkt, err := dpopfast.VerifyHeaderAndSignature(hdrB64, sigB64, signingInput)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidDPoPProof, err)
+	}
+	if jkt != expectedJKT {
+		return fmt.Errorf("jkt=%q want=%q", jkt, expectedJKT)
+	}
+	var scratch [512]byte
+	payloadBytes, err := dpopfast.DecodeBase64RawURL(payloadB64, scratch[:])
 	if err != nil {
 		return err
 	}
-	tok, err := jwt.ParseString(proof, jwt.WithKey(alg, pubKey), jwt.WithValidate(false))
-	if err != nil {
+	var claims struct {
+		HTM   string `json:"htm"`
+		HTU   string `json:"htu"`
+		Nonce string `json:"nonce"`
+	}
+	if err := json.Unmarshal(payloadBytes, &claims); err != nil {
 		return err
 	}
-	jkt, err := pkgauth.JWKThumbprint(pubKey)
-	if err != nil || jkt != expectedJKT {
-		return fmt.Errorf("jkt=%q want=%q err=%v", jkt, expectedJKT, err)
+	if claims.HTM != http.MethodPost || claims.HTU != expectedHTU {
+		return fmt.Errorf("htm=%q htu=%q want POST %q", claims.HTM, claims.HTU, expectedHTU)
 	}
-	htm, _ := stringClaim(tok, "htm")
-	htu, _ := stringClaim(tok, "htu")
-	nonce, _ := stringClaim(tok, "nonce")
-	if htm != http.MethodPost || htu != expectedHTU {
-		return fmt.Errorf("htm=%q htu=%q want POST %q", htm, htu, expectedHTU)
-	}
-	if expectedNonce != "" && nonce != expectedNonce {
-		return fmt.Errorf("nonce=%q want=%q", nonce, expectedNonce)
+	if expectedNonce != "" && claims.Nonce != expectedNonce {
+		return fmt.Errorf("nonce=%q want=%q", claims.Nonce, expectedNonce)
 	}
 	return nil
 }
