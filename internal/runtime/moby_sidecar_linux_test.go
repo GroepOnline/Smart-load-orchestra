@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -16,6 +17,8 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime/mobypod"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime/mobysidecar"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/sidecar"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/image"
@@ -29,6 +32,8 @@ const (
 	sidecarTestPGImage       = "ghcr.io/groeponline/postgres@" + sidecarTestPGDigest
 	sidecarTestValkeyDigest  = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
 	sidecarTestValkeyImage   = "ghcr.io/groeponline/valkey@" + sidecarTestValkeyDigest
+	sidecarTestProbeDigest   = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+	sidecarTestProbeImage    = "ghcr.io/groeponline/probe@" + sidecarTestProbeDigest
 	sidecarTestIssuer        = "https://token.actions.githubusercontent.example"
 	sidecarTestRepo          = "GroepOnline/Smart-load-orchestra"
 	sidecarTestWorkflow      = "GroepOnline/Smart-load-orchestra/.github/workflows/build.yml"
@@ -57,6 +62,7 @@ func setupSidecarTestDriver(t *testing.T, fake *fakeMobyAPI, dialTCP func(contex
 	if signSidecars {
 		writeBundle(sidecarTestPGDigest, sidecarTestPGImage)
 		writeBundle(sidecarTestValkeyDigest, sidecarTestValkeyImage)
+		writeBundle(sidecarTestProbeDigest, sidecarTestProbeImage)
 	}
 
 	drv, err := NewMobyRootlessDriver(MobyRootlessConfig{
@@ -66,6 +72,7 @@ func setupSidecarTestDriver(t *testing.T, fake *fakeMobyAPI, dialTCP func(contex
 		ExpectedIssuer:         sidecarTestIssuer,
 		ExpectedRepo:           sidecarTestRepo,
 		ExpectedSignerWorkflow: sidecarTestWorkflow,
+		ProbeImage:             sidecarTestProbeImage,
 		PidsMax:                256,
 		NetworkIsolated:        true,
 		SystemID:               "sys_test_1",
@@ -349,4 +356,167 @@ func TestNonMobyIsolationClassesRejectSidecarServicesFailClosed(t *testing.T) {
 	if !errors.Is(err, ErrUnsupportedIsolationClass) {
 		t.Fatalf("linux-sandbox err=%v, want ErrUnsupportedIsolationClass", err)
 	}
+}
+
+func TestMobySidecarDefaultEphemeralProbeBridgeHardening(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	fake := newHealthyRootlessFakeMoby()
+	fake.inspectHook = func(containerID string) (container.InspectResponse, error) {
+		return container.InspectResponse{
+			ID:    containerID,
+			State: &container.State{Status: container.StateRunning, Running: true},
+			NetworkSettings: &container.NetworkSettings{
+				Networks: map[string]*network.EndpointSettings{
+					"chefgroep-att-att_sidecar_1": {IPAddress: netip.MustParseAddr("172.20.0.4")},
+				},
+			},
+		}, nil
+	}
+	drv, _ := setupSidecarTestDriver(t, fake, nil, true)
+
+	spec, err := drv.Prepare(ctx, baseSidecarSandboxRequest([]domain.ServiceContainer{{
+		Name:  "valkey",
+		Image: sidecarTestValkeyImage,
+		Readiness: &sidecar.ServiceReadinessCheck{
+			TCPPort:    6379,
+			TimeoutSec: 5,
+			IntervalMs: 50,
+		},
+	}}))
+	if err != nil {
+		t.Fatalf("Prepare: %v", err)
+	}
+	var stdout, stderr bytes.Buffer
+	code, err := spec.Execute(ctx, &stdout, &stderr)
+	if err != nil || code != 0 {
+		t.Fatalf("Execute = (%d, %v), want (0, nil)", code, err)
+	}
+	if len(fake.createdOpts) != 3 {
+		t.Fatalf("createdOpts = %d, want 3", len(fake.createdOpts))
+	}
+	probeOpts := fake.createdOpts[2]
+	if probeOpts.Config.Image != sidecarTestProbeImage {
+		t.Fatalf("probe image = %q, want %q", probeOpts.Config.Image, sidecarTestProbeImage)
+	}
+	if probeOpts.HostConfig.NetworkMode != "chefgroep-att-att_sidecar_1" || probeOpts.Config.NetworkDisabled {
+		t.Fatalf("probe network wrong: mode=%q disabled=%v", probeOpts.HostConfig.NetworkMode, probeOpts.Config.NetworkDisabled)
+	}
+	if probeOpts.NetworkingConfig == nil || probeOpts.NetworkingConfig.EndpointsConfig["chefgroep-att-att_sidecar_1"] == nil {
+		t.Fatalf("probe missing attempt bridge endpoint config: %+v", probeOpts.NetworkingConfig)
+	}
+	if !probeOpts.HostConfig.ReadonlyRootfs || probeOpts.HostConfig.Privileged || !slices.Equal(probeOpts.HostConfig.CapDrop, []string{"ALL"}) {
+		t.Fatalf("probe hardening wrong: %+v", probeOpts.HostConfig)
+	}
+	if probeOpts.HostConfig.PidsLimit == nil || *probeOpts.HostConfig.PidsLimit != mobypod.PausePidsLimit {
+		t.Fatalf("probe PidsLimit = %v, want %d", probeOpts.HostConfig.PidsLimit, mobypod.PausePidsLimit)
+	}
+	if probeOpts.Config.Labels[mobysidecar.LabelRole] != mobysidecar.RoleProbe || probeOpts.Config.Labels[mobysidecar.LabelServiceName] != "valkey" {
+		t.Fatalf("probe labels = %v", probeOpts.Config.Labels)
+	}
+	if !slices.Contains(probeOpts.Config.Cmd, "172.20.0.4:6379") {
+		t.Fatalf("probe cmd = %v, want target 172.20.0.4:6379", probeOpts.Config.Cmd)
+	}
+	if !slices.Equal(fake.removedIDs, []string{"ctr_c"}) {
+		t.Fatalf("ephemeral probe ctr_c not removed: removedIDs=%v", fake.removedIDs)
+	}
+}
+
+func TestMobySidecarDefaultEphemeralProbeFailClosedAndEarlyExit(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	t.Run("open host port does not cause false positive when bridge probe container fails", func(t *testing.T) {
+		t.Parallel()
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("listen: %v", err)
+		}
+		defer func() { _ = ln.Close() }()
+		hostPort := int32(ln.Addr().(*net.TCPAddr).Port)
+
+		fake := newHealthyRootlessFakeMoby()
+		fake.exitCode = 1
+		fake.inspectHook = func(containerID string) (container.InspectResponse, error) {
+			return container.InspectResponse{
+				ID:    containerID,
+				State: &container.State{Status: container.StateRunning, Running: true},
+				NetworkSettings: &container.NetworkSettings{
+					Networks: map[string]*network.EndpointSettings{
+						"chefgroep-att-att_sidecar_1": {IPAddress: netip.MustParseAddr("172.20.0.4")},
+					},
+				},
+			}, nil
+		}
+		drv, _ := setupSidecarTestDriver(t, fake, nil, true)
+
+		spec, err := drv.Prepare(ctx, baseSidecarSandboxRequest([]domain.ServiceContainer{{
+			Name:  "valkey",
+			Image: sidecarTestValkeyImage,
+			Readiness: &sidecar.ServiceReadinessCheck{
+				TCPPort:    hostPort,
+				TimeoutSec: 2,
+				IntervalMs: 50,
+			},
+		}}))
+		if err != nil {
+			t.Fatalf("Prepare: %v", err)
+		}
+		var stdout, stderr bytes.Buffer
+		code, err := spec.Execute(ctx, &stdout, &stderr)
+		if code != 126 || err == nil {
+			t.Fatalf("Execute = (%d, %v), want (126, err) despite open host port", code, err)
+		}
+		if !slices.Contains(fake.removedIDs, "ctr_c") {
+			t.Fatalf("expected failed probe container ctr_c removed, got %v", fake.removedIDs)
+		}
+	})
+
+	t.Run("early sidecar exit kills and removes active bridge probe container", func(t *testing.T) {
+		t.Parallel()
+		fake := newHealthyRootlessFakeMoby()
+		fake.waitBlockCh = make(chan struct{})
+		fake.logsByContainer = map[string]string{"ctr_a": "fatal: sidecar crashed"}
+		var inspectCalls atomic.Int32
+		fake.inspectHook = func(containerID string) (container.InspectResponse, error) {
+			if inspectCalls.Add(1) <= 2 {
+				return container.InspectResponse{
+					ID:    containerID,
+					State: &container.State{Status: container.StateRunning, Running: true},
+					NetworkSettings: &container.NetworkSettings{
+						Networks: map[string]*network.EndpointSettings{
+							"chefgroep-att-att_sidecar_1": {IPAddress: netip.MustParseAddr("172.20.0.4")},
+						},
+					},
+				}, nil
+			}
+			return container.InspectResponse{
+				ID:    containerID,
+				State: &container.State{Status: container.StateExited, Running: false, ExitCode: 137},
+			}, nil
+		}
+		drv, _ := setupSidecarTestDriver(t, fake, nil, true)
+
+		spec, err := drv.Prepare(ctx, baseSidecarSandboxRequest([]domain.ServiceContainer{{
+			Name:  "valkey",
+			Image: sidecarTestValkeyImage,
+			Readiness: &sidecar.ServiceReadinessCheck{
+				TCPPort:    6379,
+				TimeoutSec: 5,
+				IntervalMs: 50,
+			},
+		}}))
+		if err != nil {
+			t.Fatalf("Prepare: %v", err)
+		}
+		var stdout, stderr bytes.Buffer
+		code, err := spec.Execute(ctx, &stdout, &stderr)
+		if code != 126 || err == nil || !strings.Contains(err.Error(), "fatal: sidecar crashed") {
+			t.Fatalf("Execute = (%d, %v), want (126, err with logs)", code, err)
+		}
+		if !slices.Contains(fake.killedIDs, "ctr_c") || !slices.Contains(fake.removedIDs, "ctr_c") {
+			t.Fatalf("expected probe container ctr_c killed and removed, killed=%v removed=%v", fake.killedIDs, fake.removedIDs)
+		}
+	})
 }

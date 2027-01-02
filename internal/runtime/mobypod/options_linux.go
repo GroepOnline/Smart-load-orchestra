@@ -3,14 +3,71 @@
 package mobypod
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/client"
 )
+
+// ImageAPI is the minimal Moby client surface required to ensure an OCI image is cached locally.
+type ImageAPI interface {
+	ImageInspect(ctx context.Context, imageID string, inspectOpts ...client.ImageInspectOption) (client.ImageInspectResult, error)
+	ImagePull(ctx context.Context, refStr string, options client.ImagePullOptions) (client.ImagePullResponse, error)
+}
+
+// ResolveSeccompProfile loads and validates an operator-configured seccomp JSON
+// profile file, returning defaultProfile when path is empty.
+func ResolveSeccompProfile(path, defaultProfile string) (string, error) {
+	trimmed := strings.TrimSpace(path)
+	if trimmed == "" {
+		return defaultProfile, nil
+	}
+	if !filepath.IsAbs(trimmed) {
+		return "", fmt.Errorf("runtime: seccomp profile path %q must be absolute", trimmed)
+	}
+	raw, err := os.ReadFile(trimmed) //nolint:gosec // operator-configured seccomp profile file
+	if err != nil {
+		return "", fmt.Errorf("runtime: read seccomp profile %q: %w", trimmed, err)
+	}
+	if !json.Valid(raw) {
+		return "", fmt.Errorf("runtime: seccomp profile %q is not valid JSON", trimmed)
+	}
+	return string(raw), nil
+}
+
+// EnsureImageAvailable inspects imageRef in the local Moby daemon and pulls it if missing.
+func EnsureImageAvailable(ctx context.Context, api ImageAPI, imageRef string) (client.ImageInspectResult, error) {
+	res, err := api.ImageInspect(ctx, imageRef)
+	if err == nil {
+		return res, nil
+	}
+	if !errdefs.IsNotFound(err) {
+		return client.ImageInspectResult{}, fmt.Errorf("runtime: inspect moby image %q: %w", imageRef, err)
+	}
+	pullRes, err := api.ImagePull(ctx, imageRef, client.ImagePullOptions{})
+	if err != nil {
+		return client.ImageInspectResult{}, fmt.Errorf("runtime: pull moby image %q: %w", imageRef, err)
+	}
+	if err := errors.Join(pullRes.Wait(ctx), pullRes.Close()); err != nil {
+		return client.ImageInspectResult{}, fmt.Errorf("runtime: pull moby image %q: %w", imageRef, err)
+	}
+	res, err = api.ImageInspect(ctx, imageRef)
+	if err != nil {
+		return client.ImageInspectResult{}, fmt.Errorf("runtime: inspect pulled moby image %q: %w", imageRef, err)
+	}
+	return res, nil
+}
 
 // PrimaryOptionsConfig configures creation options for a primary workload container.
 type PrimaryOptionsConfig struct {
