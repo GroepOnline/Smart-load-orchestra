@@ -385,9 +385,7 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 		return PreparedCommand{}, err
 	}
 	var runtimeSecrets preparedRuntimeSecrets
-	cleanupPartial := func() {
-		cleanupPartialPrepared(runtimeSecrets.cleanup, lease, checkout)
-	}
+	cleanupPartial := func() { cleanupPartialPrepared(runtimeSecrets.cleanup, lease, checkout) }
 	env, cacheBridge, extraRO, finalizeCache, err := p.prepareAttemptEnvAndCache(attempt, job, checkout.Workspace, lease)
 	if err != nil {
 		cleanupPartial()
@@ -421,15 +419,17 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 		return PreparedCommand{}, err
 	}
 	remaining, err := remainingExecutionTime(timeout, deadline)
+	if err == nil {
+		err = p.failIfCancellationRequested(executionCtx, attempt)
+	}
+	if err == nil {
+		err = runtimeoutputs.RejectNeedsExpr(job.Impact.Command)
+	}
 	if err != nil {
 		cleanupWithBridge()
 		return PreparedCommand{}, err
 	}
-	if err := p.failIfCancellationRequested(executionCtx, attempt); err != nil {
-		cleanupWithBridge()
-		return PreparedCommand{}, err
-	}
-	argv := []string{"sh", "-c", runtimeoutputs.ResolveNeedsExpr(job.Impact.Command, job.ResolvedOutputs)}
+	argv := []string{"sh", "-c", job.Impact.Command}
 	sandboxSpec, err := p.prepareSandboxSpec(executionCtx, attempt, job, checkout, lease, extraRO, argv, env, runtimeSecrets.secretDir)
 	if err != nil {
 		cleanupWithBridge()

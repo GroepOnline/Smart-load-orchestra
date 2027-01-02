@@ -202,11 +202,15 @@ func Collect(workspace, outputPath string, extraSecrets [][]byte) (map[string]st
 	if err != nil || len(parsed) == 0 {
 		return nil, err
 	}
+	redactor := redact.DefaultPatternRedactor()
 	if len(extraSecrets) > 0 {
-		redactor := redact.NewLogRedactor(extraSecrets)
-		for k, v := range parsed {
-			parsed[k] = redactor.Scrub(v)
+		redactor = redact.NewLogRedactor(extraSecrets)
+	}
+	for k, v := range parsed {
+		if redactor.Scrub(k) != k {
+			return nil, errors.New("runtime: attempt output key rejected: contains runtime secret or credential pattern")
 		}
+		parsed[k] = redactor.Scrub(v)
 	}
 	sanitized, err := domainoutputs.SanitizeMap(parsed)
 	if err != nil {
@@ -239,46 +243,30 @@ func InjectEnv(env []string, resolved *domain.ResolvedJobOutputs, isForbidden fu
 	return out, nil
 }
 
-// ResolveNeedsExpr substitutes ${{ needs.<id>.outputs.<key> }} expressions in command.
-func ResolveNeedsExpr(command string, resolved *domain.ResolvedJobOutputs) string {
-	if resolved == nil || len(resolved.Needs) == 0 || !strings.Contains(command, "${{") {
-		return command
+// RejectNeedsExpr fails closed if command contains an inline
+// ${{ needs.<id>.outputs.<key> }} expression instead of reading upstream
+// outputs from process environment variables.
+func RejectNeedsExpr(command string) error {
+	if !strings.Contains(command, "${{") {
+		return nil
 	}
-	var b strings.Builder
-	b.Grow(len(command))
 	rest := command
 	for {
 		start := strings.Index(rest, "${{")
 		if start < 0 {
-			b.WriteString(rest)
-			break
+			return nil
 		}
-		b.WriteString(rest[:start])
 		afterOpen := rest[start+3:]
-		end := strings.Index(afterOpen, "}}")
-		if end < 0 {
-			b.WriteString(rest[start:])
-			break
+		expr, next, hasClose := strings.Cut(afterOpen, "}}")
+		if !hasClose {
+			if strings.HasPrefix(strings.TrimSpace(afterOpen), "needs.") {
+				return errors.New("runtime: inline ${{ needs.<id>.outputs.<key> }} expressions in command are not supported; bind upstream outputs via env: or output_inputs[].env instead")
+			}
+			return nil
 		}
-		expr := strings.TrimSpace(afterOpen[:end])
-		if val, ok := lookupNeedsExpr(expr, resolved.Needs); ok {
-			b.WriteString(val)
-		} else {
-			b.WriteString(rest[start : start+3+end+2])
+		if strings.HasPrefix(strings.TrimSpace(expr), "needs.") {
+			return errors.New("runtime: inline ${{ needs.<id>.outputs.<key> }} expressions in command are not supported; bind upstream outputs via env: or output_inputs[].env instead")
 		}
-		rest = afterOpen[end+2:]
+		rest = next
 	}
-	return b.String()
-}
-
-func lookupNeedsExpr(expr string, needs map[string]string) (string, bool) {
-	if !strings.HasPrefix(expr, "needs.") {
-		return "", false
-	}
-	parts := strings.Split(expr, ".")
-	if len(parts) != 4 || parts[0] != "needs" || parts[2] != "outputs" {
-		return "", false
-	}
-	val, ok := needs[parts[1]+"."+parts[3]]
-	return val, ok
 }
