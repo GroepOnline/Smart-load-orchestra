@@ -362,6 +362,29 @@ func (p *jobImpactPreparer) materializeAttemptCheckout(ctx context.Context, atte
 	return checkout, gitToken, nil
 }
 
+func (p *jobImpactPreparer) prepareRuntimeInputs(ctx context.Context, attempt Attempt, job AttemptJob, checkoutDir string, baseEnv []string, timeout time.Duration, deadline time.Time) (env []string, secrets preparedRuntimeSecrets, staged []StagedUpstreamArtifact, remaining time.Duration, err error) {
+	if env, err = runtimeoutputs.InjectEnv(baseEnv, job.ResolvedOutputs, forbiddenEnvOverride, setEnvVar); err != nil {
+		return nil, secrets, nil, 0, err
+	}
+	if err = p.probeToolchains(ctx, job.ToolchainBindings, env); err != nil {
+		return nil, secrets, nil, 0, err
+	}
+	if secrets, err = p.resolveAttemptRuntimeSecrets(ctx, attempt, job); err != nil {
+		return nil, secrets, nil, 0, err
+	}
+	env = append(env, secrets.envAdditions...)
+	if staged, err = p.stageUpstreamArtifacts(ctx, attempt, job, checkoutDir); err != nil {
+		return nil, secrets, nil, 0, err
+	}
+	if remaining, err = remainingExecutionTime(timeout, deadline); err != nil {
+		return nil, secrets, nil, 0, err
+	}
+	if err = p.failIfCancellationRequested(ctx, attempt); err != nil {
+		return nil, secrets, nil, 0, err
+	}
+	return env, secrets, staged, remaining, nil
+}
+
 func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepared PreparedCommand, err error) {
 	prepareStarted := clock.Now()
 	defer func() {
@@ -387,52 +410,20 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 		_ = checkout.Cleanup()
 		return PreparedCommand{}, err
 	}
-	var runtimeSecrets preparedRuntimeSecrets
-	cleanupPartial := func() { cleanupPartialPrepared(runtimeSecrets.cleanup, lease, checkout) }
-	env, cacheBridge, extraRO, finalizeCache, err := p.prepareAttemptEnvAndCache(attempt, job, checkout.Workspace, lease)
+	baseEnv, cacheBridge, extraRO, finalizeCache, err := p.prepareAttemptEnvAndCache(attempt, job, checkout.Workspace, lease)
 	if err != nil {
-		cleanupPartial()
+		cleanupPartialPrepared(nil, lease, checkout)
 		return PreparedCommand{}, err
 	}
-	cleanupWithBridge := func() {
-		if cacheBridge != nil {
-			_ = cacheBridge.Close(0)
-		}
-		cleanupPartial()
-	}
-	env, err = runtimeoutputs.InjectEnv(env, job.ResolvedOutputs, forbiddenEnvOverride, setEnvVar)
+	env, secrets, stagedArtifacts, remaining, err := p.prepareRuntimeInputs(executionCtx, attempt, job, checkout.Dir, baseEnv, timeout, deadline)
 	if err != nil {
-		cleanupWithBridge()
-		return PreparedCommand{}, err
-	}
-	if err := p.probeToolchains(executionCtx, job.ToolchainBindings, env); err != nil {
-		cleanupWithBridge()
-		return PreparedCommand{}, err
-	}
-	runtimeSecrets, err = p.resolveAttemptRuntimeSecrets(executionCtx, attempt, job)
-	if err != nil {
-		cleanupWithBridge()
-		return PreparedCommand{}, err
-	}
-	env = append(env, runtimeSecrets.envAdditions...)
-	secretValues := collectPreparedSecretValues(runtimeSecrets.values, gitToken)
-	stagedArtifacts, err := p.stageUpstreamArtifacts(executionCtx, attempt, job, checkout.Dir)
-	if err != nil {
-		cleanupWithBridge()
-		return PreparedCommand{}, err
-	}
-	remaining, err := remainingExecutionTime(timeout, deadline)
-	if err == nil {
-		err = p.failIfCancellationRequested(executionCtx, attempt)
-	}
-	if err != nil {
-		cleanupWithBridge()
+		_ = composePreparedCleanup(secrets.cleanup, nil, cacheBridge, lease, checkout)()
 		return PreparedCommand{}, err
 	}
 	argv := []string{"sh", "-c", job.Impact.Command}
-	sandboxSpec, err := p.prepareSandboxSpec(executionCtx, attempt, job, checkout, lease, extraRO, argv, env, runtimeSecrets.secretDir)
+	sandboxSpec, err := p.prepareSandboxSpec(executionCtx, attempt, job, checkout, lease, extraRO, argv, env, secrets.secretDir)
 	if err != nil {
-		cleanupWithBridge()
+		_ = composePreparedCleanup(secrets.cleanup, nil, cacheBridge, lease, checkout)()
 		return PreparedCommand{}, err
 	}
 	return PreparedCommand{
@@ -441,7 +432,7 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 		Workspace: checkout.Workspace, OutputFile: runtimeoutputs.FilePath(checkout.Workspace),
 		ArtifactPaths: append([]string(nil), job.Impact.ArtifactPaths...), ArtifactFailurePolicy: job.Impact.ArtifactFailurePolicy,
 		StagedArtifacts: stagedArtifacts, Sandbox: sandboxSpec, FinalizeCache: finalizeCache,
-		SecretValues: secretValues, SecretCleanup: runtimeSecrets.cleanup,
-		Cleanup: composePreparedCleanup(runtimeSecrets.cleanup, sandboxSpec, cacheBridge, lease, checkout),
+		SecretValues: collectPreparedSecretValues(secrets.values, gitToken), SecretCleanup: secrets.cleanup,
+		Cleanup: composePreparedCleanup(secrets.cleanup, sandboxSpec, cacheBridge, lease, checkout),
 	}, nil
 }
