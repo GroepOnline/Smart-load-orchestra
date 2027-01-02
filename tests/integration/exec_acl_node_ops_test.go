@@ -55,7 +55,7 @@ func requireNoPerm(t *testing.T, label string, err error) {
 	}
 }
 
-func seedExecACLDrainAttempt(t *testing.T, ctx context.Context, controlClient *redis.ClusterClient, controlStore *redisstore.Store, now time.Time, poolID, sysID, attemptID, jobID string) {
+func seedExecACLDrainAttempt(ctx context.Context, t *testing.T, controlClient *redis.ClusterClient, controlStore *redisstore.Store, now time.Time, poolID, sysID, attemptID, jobID string) {
 	t.Helper()
 	key := keyMaker(t)
 	sysKey := key(redisstore.PoolSystemKey(poolID, sysID))
@@ -130,8 +130,8 @@ func newExecNodeServiceForDrain(t *testing.T, execPin *redisstore.ClusterPin, ex
 }
 
 func verifyExecACLDrainReap(
-	t *testing.T,
 	ctx context.Context,
+	t *testing.T,
 	controlClient *redis.ClusterClient,
 	controlStore *redisstore.Store,
 	controlEntities *redisstore.EntityStore,
@@ -186,7 +186,7 @@ func verifyExecACLDrainReap(
 	// 1) Pre-backfill ReapDrainingSystemLeases (legacy ZSCAN fallback + GET completion marker).
 	attLegacy := domain.DeterministicEntityID(domain.KindAttempt, "exec-acl-att-legacy")
 	jobLegacy := domain.DeterministicEntityID(domain.KindJob, "exec-acl-job-legacy")
-	seedExecACLDrainAttempt(t, ctx, controlClient, controlStore, now, poolID, dueSysID, attLegacy, jobLegacy)
+	seedExecACLDrainAttempt(ctx, t, controlClient, controlStore, now, poolID, dueSysID, attLegacy, jobLegacy)
 
 	reapedLegacy, err := execStore.ReapDrainingSystemLeases(ctx, poolID, dueSysID, 10, a14Pin())
 	if err != nil {
@@ -202,7 +202,7 @@ func verifyExecACLDrainReap(
 	}
 	attIndexed := domain.DeterministicEntityID(domain.KindAttempt, "exec-acl-att-indexed")
 	jobIndexed := domain.DeterministicEntityID(domain.KindJob, "exec-acl-job-indexed")
-	seedExecACLDrainAttempt(t, ctx, controlClient, controlStore, now, poolID, dueSysID, attIndexed, jobIndexed)
+	seedExecACLDrainAttempt(ctx, t, controlClient, controlStore, now, poolID, dueSysID, attIndexed, jobIndexed)
 
 	reapedIndexed, err := execStore.ReapDrainingSystemLeases(ctx, poolID, dueSysID, 10, a14Pin())
 	if err != nil {
@@ -233,8 +233,8 @@ func verifyExecACLDrainReap(
 }
 
 func verifyExecACLCachePresign(
-	t *testing.T,
 	ctx context.Context,
+	t *testing.T,
 	controlEntities *redisstore.EntityStore,
 	execEntities *redisstore.EntityStore,
 	now time.Time,
@@ -339,7 +339,7 @@ func verifyExecACLCachePresign(
 	}
 }
 
-func verifyExecACLDeniedWrites(t *testing.T, ctx context.Context, execClient *redis.ClusterClient) {
+func verifyExecACLDeniedWrites(ctx context.Context, t *testing.T, execClient *redis.ClusterClient) {
 	t.Helper()
 	key := keyMaker(t)
 	readOnlyEntityKeys := []struct {
@@ -391,12 +391,12 @@ func TestValkeyClusterExecACLDrainReapCachePresignAndWriteBoundaries(t *testing.
 	}
 
 	t.Run("drain_reap", func(t *testing.T) {
-		verifyExecACLDrainReap(t, ctx, controlClient, controlStore, controlEntities, execPin, execStore, execEntities, clock)
+		verifyExecACLDrainReap(ctx, t, controlClient, controlStore, controlEntities, execPin, execStore, execEntities, clock)
 	})
 	t.Run("cache_presign", func(t *testing.T) {
-		verifyExecACLCachePresign(t, ctx, controlEntities, execEntities, now)
+		verifyExecACLCachePresign(ctx, t, controlEntities, execEntities, now)
 	})
 	t.Run("denied_writes", func(t *testing.T) {
-		verifyExecACLDeniedWrites(t, ctx, execClient)
+		verifyExecACLDeniedWrites(ctx, t, execClient)
 	})
 }
