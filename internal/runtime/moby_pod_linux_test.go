@@ -155,8 +155,8 @@ func newPodTestFixture(t *testing.T) *podTestFixture {
 	if err != nil {
 		t.Fatalf("NewMobyRootlessDriver: %v", err)
 	}
-	drv.readinessProbe = func(_ context.Context, containerID string, _ int) error {
-		f.probeHits = append(f.probeHits, containerID)
+	drv.readinessProbe = func(_ context.Context, req mobypod.ReadinessProbeRequest) error {
+		f.probeHits = append(f.probeHits, req.SidecarID)
 		return nil
 	}
 	f.drv = drv
@@ -344,18 +344,110 @@ func TestMobyPodFailuresRollbackAndCancellation(t *testing.T) {
 	})
 }
 
-func TestMobyPodRealLoopbackReadinessProbe(t *testing.T) {
+func TestMobyPodDefaultEphemeralProbeHardeningAndFailClosedHostPort(t *testing.T) {
 	t.Parallel()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
-	defer func() { _ = ln.Close() }()
-	port := ln.Addr().(*net.TCPAddr).Port
+	ctx := context.Background()
 
-	if err := mobypod.ProbeLoopbackPort(context.Background(), port); err != nil {
-		t.Fatalf("ProbeLoopbackPort on open loopback listener failed: %v", err)
-	}
+	t.Run("default driver launches one hardened ephemeral probe per sidecar and cleans it up", func(t *testing.T) {
+		t.Parallel()
+		f := newPodTestFixture(t)
+		// Restore production default prober wired by NewMobyRootlessDriver.
+		f.drv.readinessProbe = f.drv.runPodReadinessProbe
+
+		spec, err := f.drv.Prepare(ctx, f.podRequest())
+		if err != nil {
+			t.Fatalf("Prepare: %v", err)
+		}
+		var stdout, stderr bytes.Buffer
+		code, err := spec.Execute(ctx, &stdout, &stderr)
+		if err != nil || code != 0 {
+			t.Fatalf("Execute = (%d, %v), want (0, nil)", code, err)
+		}
+		// 4 pod containers (pause + 2 sidecars + primary) + 2 ephemeral probes (1 per sidecar).
+		if len(f.fake.createdOpts) != 6 {
+			t.Fatalf("createdOpts len = %d, want 6", len(f.fake.createdOpts))
+		}
+		for idx, wantSvc := range []string{"postgres-16", "valkey-8"} {
+			probeOpts := f.fake.createdOpts[4+idx]
+			if probeOpts.HostConfig.NetworkMode != "container:ctr_a" || probeOpts.Config.NetworkDisabled {
+				t.Fatalf("probe %s network mode wrong: mode=%q disabled=%v", wantSvc, probeOpts.HostConfig.NetworkMode, probeOpts.Config.NetworkDisabled)
+			}
+			if !probeOpts.HostConfig.ReadonlyRootfs || probeOpts.HostConfig.Privileged || !slices.Equal(probeOpts.HostConfig.CapDrop, []string{"ALL"}) {
+				t.Fatalf("probe %s hardening wrong: %+v", wantSvc, probeOpts.HostConfig)
+			}
+			if !slices.Contains(probeOpts.HostConfig.SecurityOpt, "no-new-privileges:true") {
+				t.Fatalf("probe %s missing no-new-privileges: %v", wantSvc, probeOpts.HostConfig.SecurityOpt)
+			}
+			if probeOpts.HostConfig.PidsLimit == nil || *probeOpts.HostConfig.PidsLimit != mobypod.PausePidsLimit {
+				t.Fatalf("probe %s PidsLimit = %v, want %d", wantSvc, probeOpts.HostConfig.PidsLimit, mobypod.PausePidsLimit)
+			}
+			if probeOpts.Config.Labels[mobypod.LabelPodRole] != mobypod.RoleProbe || probeOpts.Config.Labels[mobypod.LabelServiceName] != wantSvc {
+				t.Fatalf("probe %s labels = %v", wantSvc, probeOpts.Config.Labels)
+			}
+		}
+		if !slices.Equal(f.fake.removedIDs, []string{"ctr_e", "ctr_f"}) {
+			t.Fatalf("ephemeral probe containers not removed before primary: removed=%v", f.fake.removedIDs)
+		}
+	})
+
+	t.Run("open host loopback listener does not cause false positive when probe container fails", func(t *testing.T) {
+		t.Parallel()
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("listen: %v", err)
+		}
+		defer func() { _ = ln.Close() }()
+		hostPort := ln.Addr().(*net.TCPAddr).Port
+
+		f := newPodTestFixture(t)
+		f.drv.readinessProbe = f.drv.runPodReadinessProbe
+		f.fake.exitCode = 1
+
+		req := f.podRequest()
+		req.Services = req.Services[:1]
+		req.Services[0].Template.Ports = []int{hostPort}
+		req.Services[0].Template.Readiness = &domain.ServiceReadinessProbe{Port: hostPort, IntervalMs: 10, TimeoutMs: 100}
+
+		spec, err := f.drv.Prepare(ctx, req)
+		if err != nil {
+			t.Fatalf("Prepare: %v", err)
+		}
+		code, err := spec.Execute(ctx, io.Discard, io.Discard)
+		if err == nil || code != 126 {
+			t.Fatalf("Execute = (%d, %v), want (126, err) despite open host port", code, err)
+		}
+		if !slices.Contains(f.fake.removedIDs, "ctr_d") {
+			t.Fatalf("expected failed probe container ctr_d removed, got %v", f.fake.removedIDs)
+		}
+	})
+
+	t.Run("cancellation kills and removes active probe container", func(t *testing.T) {
+		t.Parallel()
+		f := newPodTestFixture(t)
+		f.drv.readinessProbe = f.drv.runPodReadinessProbe
+		f.fake.waitBlockCh = make(chan struct{})
+
+		req := f.podRequest()
+		req.Services = req.Services[:1]
+		spec, err := f.drv.Prepare(ctx, req)
+		if err != nil {
+			t.Fatalf("Prepare: %v", err)
+		}
+		runCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		f.fake.onStart = func(containerID string) {
+			if containerID == "ctr_d" {
+				cancel()
+			}
+		}
+		code, err := spec.Execute(runCtx, io.Discard, io.Discard)
+		if !errors.Is(err, context.Canceled) || code != 137 {
+			t.Fatalf("Execute = (%d, %v), want (137, context.Canceled)", code, err)
+		}
+		if !slices.Contains(f.fake.killedIDs, "ctr_d") || !slices.Contains(f.fake.removedIDs, "ctr_d") {
+			t.Fatalf("expected probe container ctr_d killed and removed, killed=%v removed=%v", f.fake.killedIDs, f.fake.removedIDs)
+		}
+	})
 }
 
 func TestMobySweepOrphanContainersRemovesPodInReverseOrder(t *testing.T) {

@@ -128,12 +128,15 @@ func (e AttemptState) Valid() bool {
 
 // Defines values for AttemptCacheConfigMode.
 const (
+	ReadOnly  AttemptCacheConfigMode = "read_only"
 	ReadWrite AttemptCacheConfigMode = "read_write"
 )
 
 // Valid indicates whether the value is a known member of the AttemptCacheConfigMode enum.
 func (e AttemptCacheConfigMode) Valid() bool {
 	switch e {
+	case ReadOnly:
+		return true
 	case ReadWrite:
 		return true
 	default:

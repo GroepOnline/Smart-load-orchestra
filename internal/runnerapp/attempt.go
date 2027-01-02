@@ -18,6 +18,15 @@ type runnerClock struct{}
 
 func (runnerClock) Now() time.Time { return clock.NowUTC() }
 
+type mobyCLIInput struct {
+	socket, trustedRootFile      string
+	attestationDir, seccompFile  string
+	expectedIssuer, expectedRepo string
+	expectedWorkflow             string
+	pauseImage, probeImage       string
+	maxCachedImages              int
+}
+
 type derivationCLIInput struct {
 	enabled                              bool
 	workspaceRoot, gitBaseURL, gitCAFile string
@@ -32,11 +41,7 @@ type derivationCLIInput struct {
 	sandboxToolchainRoots                string
 	localCacheRoot                       string
 	localCacheQuotaBytes                 int64
-	mobySocket, mobyTrustedRootFile      string
-	mobyAttestationDir, mobySeccompFile  string
-	mobyExpectedIssuer, mobyExpectedRepo string
-	mobyExpectedWorkflow                 string
-	mobyMaxCachedImages                  int
+	moby                                 mobyCLIInput
 	secretDelivery                       string
 	secretTmpfsRoot                      string
 }

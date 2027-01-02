@@ -12,6 +12,7 @@ import (
 	"os"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime/mobypod"
 )
 
 // version is stamped at build time via -ldflags "-X main.version=..." in cmd/chef-runner.
@@ -32,9 +33,23 @@ func report(w io.Writer, format string, args ...any) {
 	_, _ = fmt.Fprintf(w, format, args...)
 }
 
+func dispatchSubcommand(args []string, stdin io.Reader, stdout, stderr io.Writer) (int, bool) {
+	if len(args) == 0 {
+		return 0, false
+	}
+	switch args[0] {
+	case "cacheprog":
+		return runtime.RunCacheProgCommand(args[1:], stdin, stdout, stderr), true
+	case "probe":
+		return mobypod.RunTCPProbeCommand(args[1:], stderr), true
+	default:
+		return 0, false
+	}
+}
+
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	if len(args) > 0 && args[0] == "cacheprog" {
-		return runtime.RunCacheProgCommand(args[1:], stdin, stdout, stderr)
+	if code, ok := dispatchSubcommand(args, stdin, stdout, stderr); ok {
+		return code
 	}
 	fs, flags := newRunnerFlagSet(stderr)
 

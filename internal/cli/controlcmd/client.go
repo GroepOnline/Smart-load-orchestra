@@ -299,19 +299,3 @@ func extractCommandAction(args []string, takesValue func(string) bool, isAction 
 	}
 	return "", nil, false
 }
-
-func hasCommandHelpArg(args []string, takesValue func(string) bool) bool {
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "--" {
-			return false
-		}
-		if arg == "-h" || arg == "--help" || arg == "help" {
-			return true
-		}
-		if strings.HasPrefix(arg, "-") && !strings.Contains(arg, "=") && takesValue != nil && takesValue(arg) {
-			i++
-		}
-	}
-	return false
-}

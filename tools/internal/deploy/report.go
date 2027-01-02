@@ -83,6 +83,9 @@ func validateLiveReportCore(report RolloutReport, wantEnv string, manifest Image
 	if report.Environment != wantEnv {
 		return fmt.Errorf("environment %q != %q", report.Environment, wantEnv)
 	}
+	if mode, err := ValidateDispatchMode(report.DispatchMode); err != nil || mode != report.DispatchMode {
+		return fmt.Errorf("invalid dispatch_mode %q (expected shadow, canary, or live)", report.DispatchMode)
+	}
 	if !report.AttestationsChecked || !report.ZeroDowntimeCutover || report.RolledBack {
 		return errors.New("did not pass zero-downtime attested rollout")
 	}
