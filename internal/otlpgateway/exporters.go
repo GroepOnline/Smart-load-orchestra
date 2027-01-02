@@ -56,18 +56,62 @@ type workItem struct {
 	Service string           `json:"service,omitempty"`
 }
 
+type headerPair struct {
+	key   string
+	value string
+}
+
+type datadogLogEntry struct {
+	DDSource   string         `json:"ddsource"`
+	Service    string         `json:"service"`
+	DDTags     string         `json:"ddtags"`
+	Status     string         `json:"status"`
+	Message    string         `json:"message"`
+	Timestamp  int64          `json:"timestamp"`
+	Attributes map[string]any `json:"attributes"`
+	TraceID    string         `json:"trace_id,omitempty"`
+	DDTraceID  string         `json:"dd.trace_id,omitempty"`
+	SpanID     string         `json:"span_id,omitempty"`
+	DDSpanID   string         `json:"dd.span_id,omitempty"`
+}
+
+type posthogCapturePayload struct {
+	APIKey     string         `json:"api_key"`
+	Event      string         `json:"event"`
+	DistinctID string         `json:"distinct_id"`
+	Timestamp  string         `json:"timestamp"`
+	Properties map[string]any `json:"properties"`
+}
+
 type fanoutExporters struct {
 	client             observability.Doer
 	timeout            time.Duration
 	ddAPIKey           string
 	ddIntakeURL        string
+	ddHeaders          []headerPair
 	posthogProdKey     string
 	posthogDevKey      string
 	posthogCaptureURL  string
 	otlpBaseEndpoint   string
-	otlpForwardHeaders map[string]string
+	otlpForwardHeaders []headerPair
 	sentry             *sentryRouter
 	metrics            *Metrics
+}
+
+func sortHeaderPairs(headers map[string]string) []headerPair {
+	if len(headers) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(headers))
+	for k := range headers {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	pairs := make([]headerPair, len(keys))
+	for i, k := range keys {
+		pairs[i] = headerPair{key: k, value: headers[k]}
+	}
+	return pairs
 }
 
 func newFanoutExporters(cfg Config, metrics *Metrics) (*fanoutExporters, error) {
@@ -79,16 +123,21 @@ func newFanoutExporters(cfg Config, metrics *Metrics) (*fanoutExporters, error) 
 	if ddIntake == "" && cfg.Datadog.APIKey != "" {
 		ddIntake = "https://http-intake.logs." + cfg.Datadog.Site + "/api/v2/logs"
 	}
+	var ddHeaders []headerPair
+	if cfg.Datadog.APIKey != "" {
+		ddHeaders = []headerPair{{key: "DD-API-KEY", value: cfg.Datadog.APIKey}}
+	}
 	return &fanoutExporters{
 		client:             cfg.Client,
 		timeout:            cfg.ExportTimeout,
 		ddAPIKey:           cfg.Datadog.APIKey,
 		ddIntakeURL:        ddIntake,
+		ddHeaders:          ddHeaders,
 		posthogProdKey:     cfg.PostHog.ProdAPIKey,
 		posthogDevKey:      cfg.PostHog.DevAPIKey,
 		posthogCaptureURL:  cfg.PostHog.Host + "/capture/",
 		otlpBaseEndpoint:   cfg.OTLPForward.Endpoint,
-		otlpForwardHeaders: cfg.OTLPForward.Headers,
+		otlpForwardHeaders: sortHeaderPairs(cfg.OTLPForward.Headers),
 		sentry:             sentry,
 		metrics:            metrics,
 	}, nil
@@ -161,33 +210,33 @@ func (f *fanoutExporters) sendDatadogLog(ctx context.Context, rec normalizedLog)
 	if rec.Version != "" {
 		tags += ",version:" + rec.Version
 	}
-	entry := map[string]any{
-		"ddsource":   "otlp-gateway",
-		"service":    rec.Service,
-		"ddtags":     tags,
-		"status":     datadogStatus(rec),
-		"message":    rec.Message,
-		"timestamp":  rec.Timestamp.UnixMilli(),
-		"attributes": rec.Attributes,
-	}
-	if rec.TraceID != "" {
-		entry["trace_id"] = rec.TraceID
-		entry["dd.trace_id"] = rec.TraceID
-	}
-	if rec.SpanID != "" {
-		entry["span_id"] = rec.SpanID
-		entry["dd.span_id"] = rec.SpanID
-	}
-	payload, err := json.Marshal([]map[string]any{entry})
+	entry := [1]datadogLogEntry{{
+		DDSource:   "otlp-gateway",
+		Service:    rec.Service,
+		DDTags:     tags,
+		Status:     datadogStatus(rec),
+		Message:    rec.Message,
+		Timestamp:  rec.Timestamp.UnixMilli(),
+		Attributes: rec.Attributes,
+		TraceID:    rec.TraceID,
+		DDTraceID:  rec.TraceID,
+		SpanID:     rec.SpanID,
+		DDSpanID:   rec.SpanID,
+	}}
+	payload, err := json.Marshal(&entry)
 	if err != nil {
 		return false
 	}
-	headers := map[string]string{"DD-API-KEY": f.ddAPIKey}
+	headers := f.ddHeaders
+	if len(headers) == 0 && f.ddAPIKey != "" {
+		stack := [1]headerPair{{key: "DD-API-KEY", value: f.ddAPIKey}}
+		return f.postJSON(ctx, f.ddIntakeURL, stack[:], payload)
+	}
 	return f.postJSON(ctx, f.ddIntakeURL, headers, payload)
 }
 
 func (f *fanoutExporters) sendPostHogEvent(ctx context.Context, apiKey string, ev normalizedEvent) bool {
-	props := ScrubMap(ev.Properties)
+	props := scrubMapWithExtra(ev.Properties, 6)
 	props["service.name"] = ev.Service
 	props["deployment.environment.name"] = ev.Environment
 	props["$process_person_profile"] = false
@@ -198,16 +247,16 @@ func (f *fanoutExporters) sendPostHogEvent(ctx context.Context, apiKey string, e
 	if ev.SpanID != "" {
 		props["span_id"] = ev.SpanID
 	}
-	distinctID := strings.TrimSpace(ev.DistinctID)
+	distinctID := trimSpaceFast(ev.DistinctID)
 	if distinctID == "" {
-		distinctID = strings.ToLower(ev.Service)
+		distinctID = toLowerFastASCII(ev.Service)
 	}
-	payload, err := json.Marshal(map[string]any{
-		"api_key":     apiKey,
-		"event":       ev.Event,
-		"distinct_id": distinctID,
-		"timestamp":   ev.Timestamp.UTC().Format(time.RFC3339Nano),
-		"properties":  props,
+	payload, err := json.Marshal(posthogCapturePayload{ //nolint:gosec // PostHog /capture/ endpoint requires project api_key in the JSON body
+		APIKey:     apiKey,
+		Event:      ev.Event,
+		DistinctID: distinctID,
+		Timestamp:  ev.Timestamp.UTC().Format(time.RFC3339Nano),
+		Properties: props,
 	})
 	if err != nil {
 		return false
@@ -222,7 +271,7 @@ func (f *fanoutExporters) forwardOTLP(ctx context.Context, path string, payload 
 	_ = f.postJSON(ctx, f.otlpBaseEndpoint+path, f.otlpForwardHeaders, payload)
 }
 
-func (f *fanoutExporters) postJSON(ctx context.Context, endpoint string, headers map[string]string, payload []byte) bool {
+func (f *fanoutExporters) postJSON(ctx context.Context, endpoint string, headers []headerPair, payload []byte) bool {
 	reqCtx, cancel := context.WithTimeout(ctx, f.timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(payload))
@@ -230,15 +279,8 @@ func (f *fanoutExporters) postJSON(ctx context.Context, endpoint string, headers
 		return false
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if len(headers) > 0 {
-		keys := make([]string, 0, len(headers))
-		for k := range headers {
-			keys = append(keys, k)
-		}
-		slices.Sort(keys)
-		for _, k := range keys {
-			req.Header.Set(k, headers[k])
-		}
+	for _, h := range headers {
+		req.Header.Set(h.key, h.value)
 	}
 	res, err := f.client.Do(req)
 	if err != nil {
@@ -253,8 +295,8 @@ func isErrorLog(rec normalizedLog) bool {
 	if rec.SeverityNumber >= 17 {
 		return true
 	}
-	sev := strings.ToUpper(strings.TrimSpace(rec.SeverityText))
-	return sev == "ERROR" || sev == "FATAL" || sev == "CRITICAL"
+	sev := trimSpaceFast(rec.SeverityText)
+	return strings.EqualFold(sev, "ERROR") || strings.EqualFold(sev, "FATAL") || strings.EqualFold(sev, "CRITICAL")
 }
 
 func datadogStatus(rec normalizedLog) string {
