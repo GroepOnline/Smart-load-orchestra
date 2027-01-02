@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { runBoundedCommand } from "./bounded-command.mjs";
 
 const sdkRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = path.resolve(sdkRoot, "..", "..");
@@ -15,97 +16,6 @@ const GATE_TIMEOUT_MS = 15_000;
 const STAGE_REAL_TIMEOUT_MS = 120_000;
 const STAGE_FAST_TIMEOUT_MS = 30_000;
 const PUBLISH_TIMEOUT_MS = 15_000;
-const KILL_GRACE_MS = 2_000;
-
-const activeProcessGroups = new Set();
-
-function killProcessGroup(pid, signal) {
-  if (!pid) return;
-  try {
-    process.kill(-pid, signal);
-  } catch (err) {
-    if (err && err.code !== "ESRCH") throw err;
-  }
-}
-
-for (const sig of ["SIGINT", "SIGTERM"]) {
-  process.once(sig, () => {
-    for (const pid of activeProcessGroups) {
-      killProcessGroup(pid, "SIGKILL");
-    }
-    activeProcessGroups.clear();
-    process.kill(process.pid, sig);
-  });
-}
-
-function runBoundedCommand(command, args, { cwd, env, timeoutMs }) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, {
-      cwd,
-      env,
-      detached: true,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    const pgid = child.pid;
-    if (pgid) activeProcessGroups.add(pgid);
-
-    let stdout = "";
-    let stderr = "";
-    let timedOut = false;
-    let settled = false;
-    let killEscalationTimer = null;
-
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => {
-      stdout += chunk;
-    });
-    child.stderr.on("data", (chunk) => {
-      stderr += chunk;
-    });
-
-    const timeoutTimer = setTimeout(() => {
-      timedOut = true;
-      killProcessGroup(pgid, "SIGTERM");
-      killEscalationTimer = setTimeout(() => {
-        killProcessGroup(pgid, "SIGKILL");
-      }, KILL_GRACE_MS);
-      killEscalationTimer.unref();
-    }, timeoutMs);
-    timeoutTimer.unref();
-
-    const cleanup = () => {
-      clearTimeout(timeoutTimer);
-      if (killEscalationTimer) clearTimeout(killEscalationTimer);
-      if (pgid) {
-        killProcessGroup(pgid, "SIGKILL");
-        activeProcessGroups.delete(pgid);
-      }
-    };
-
-    child.on("error", (err) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      reject(err);
-    });
-
-    child.on("close", (status, signal) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      if (timedOut) {
-        reject(
-          new Error(
-            `${command} timed out after ${timeoutMs}ms (signal=${signal ?? "none"})\nstdout: ${stdout.slice(-500)}\nstderr: ${stderr.slice(-500)}`,
-          ),
-        );
-        return;
-      }
-      resolve({ status, signal, stdout, stderr });
-    });
-  });
-}
 
 function extractStepRun(workflowText, stepName) {
   const lines = workflowText.split(/\r?\n/);
@@ -753,21 +663,99 @@ test("release-sdks.yml stage step aborts before pack or publish when npm run bui
   }
 });
 
+async function waitForPidGone(pid, timeoutMs = 2_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (true) {
+    try {
+      process.kill(pid, 0);
+    } catch (err) {
+      if (err && err.code === "ESRCH") return;
+      throw err;
+    }
+    if (Date.now() >= deadline) {
+      assert.fail(`expected process ${pid} to terminate within ${timeoutMs}ms`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
 test("runBoundedCommand enforces timeout and terminates grandchild process groups", async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "slo-timeout-"));
   const pidFile = path.join(tmp, "grandchild.pid");
+  const tmpPidFile = `${pidFile}.tmp`;
+  let grandchildPid = 0;
   try {
+    const startedAt = Date.now();
     await assert.rejects(
-      runBoundedCommand("bash", ["-c", `sleep 30 & echo $! > ${JSON.stringify(pidFile)}; wait`], {
-        env: process.env,
-        timeoutMs: 150,
-      }),
-      /timed out after 150ms/,
+      runBoundedCommand(
+        "bash",
+        [
+          "-c",
+          `sleep 30 & pid=$!; printf '%s\n' "$pid" > ${JSON.stringify(tmpPidFile)} && mv ${JSON.stringify(tmpPidFile)} ${JSON.stringify(pidFile)}; wait`,
+        ],
+        {
+          env: process.env,
+          timeoutMs: 300,
+        },
+      ),
+      /timed out after 300ms/,
     );
-    const grandchildPid = Number(fs.readFileSync(pidFile, "utf8").trim());
+    grandchildPid = Number(fs.readFileSync(pidFile, "utf8").trim());
     assert.ok(Number.isInteger(grandchildPid) && grandchildPid > 0, "expected grandchild pid");
-    assert.throws(() => process.kill(grandchildPid, 0), { code: "ESRCH" });
+    await waitForPidGone(grandchildPid, 2_000);
+    assert.ok(
+      Date.now() - startedAt < 10_000,
+      "expected grandchild to be terminated promptly rather than sleeping 30s",
+    );
   } finally {
+    if (Number.isInteger(grandchildPid) && grandchildPid > 0) {
+      try {
+        process.kill(grandchildPid, "SIGKILL");
+      } catch {
+        // Already exited.
+      }
+    }
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("runBoundedCommand escalates to SIGKILL and waits for SIGTERM-ignoring grandchild reap", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "slo-timeout-sigkill-"));
+  const pidFile = path.join(tmp, "grandchild.pid");
+  const tmpPidFile = `${pidFile}.tmp`;
+  let grandchildPid = 0;
+  try {
+    const startedAt = Date.now();
+    await assert.rejects(
+      runBoundedCommand(
+        "bash",
+        [
+          "-c",
+          `(trap "" TERM; exec sleep 30) </dev/null >/dev/null 2>&1 & pid=$!; printf '%s\n' "$pid" > ${JSON.stringify(tmpPidFile)} && mv ${JSON.stringify(tmpPidFile)} ${JSON.stringify(pidFile)}; wait`,
+        ],
+        {
+          env: process.env,
+          timeoutMs: 300,
+          killGraceMs: 100,
+        },
+      ),
+      /timed out after 300ms/,
+    );
+    grandchildPid = Number(fs.readFileSync(pidFile, "utf8").trim());
+    assert.ok(Number.isInteger(grandchildPid) && grandchildPid > 0, "expected grandchild pid");
+    await waitForPidGone(grandchildPid, 2_000);
+    assert.ok(
+      Date.now() - startedAt < 10_000,
+      "expected SIGTERM-ignoring grandchild to be SIGKILLed and reaped promptly",
+    );
+  } finally {
+    if (Number.isInteger(grandchildPid) && grandchildPid > 0) {
+      try {
+        process.kill(grandchildPid, "SIGKILL");
+      } catch {
+        // Already exited.
+      }
+    }
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
