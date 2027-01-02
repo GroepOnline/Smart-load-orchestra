@@ -406,6 +406,7 @@ func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, contr
 			return planeHandlers{}, err
 		}
 	}
+	attachInProcessILBReplayExporter(&handlers)
 	if err := attachRemoteTelemetryMCPForwarder(&handlers, cfg); err != nil {
 		return planeHandlers{}, err
 	}

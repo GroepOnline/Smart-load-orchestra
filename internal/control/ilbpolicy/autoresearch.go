@@ -270,6 +270,7 @@ type AutoresearchPassResult struct {
 	BestScore       float64
 	Staged          bool
 	ShadowDigest    string
+	CandidateDigest string
 	SkippedReason   string
 }
 
@@ -294,6 +295,7 @@ type AutoresearchPassInput struct {
 	ActivePolicy ilb.PolicyConfig
 	ActiveDigest string
 	BaseRev      int64
+	DryRun       bool
 	StageShadow  func(ctx context.Context, baseRev int64, candidate ilb.PolicyConfig, cfg AutoresearchConfig) (string, error)
 }
 
@@ -361,6 +363,10 @@ func StageCandidate(ctx context.Context, in AutoresearchPassInput, cfg Autoresea
 	bestDigest := Digest(optRes.BestPolicy)
 	if bestDigest == "" || bestDigest == in.ActiveDigest {
 		out.SkippedReason = "winning candidate matches active policy"
+		return out, nil
+	}
+	out.CandidateDigest = bestDigest
+	if in.DryRun {
 		return out, nil
 	}
 	digest, err := in.StageShadow(ctx, in.BaseRev, optRes.BestPolicy, cfg)
