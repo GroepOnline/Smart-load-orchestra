@@ -3,10 +3,7 @@ import { type BrowserEnvironmentLike, getMobileClientContext, MOBILE_APP_VERSION
 import type { MobileTelemetryConfig } from "./types";
 
 export type MobileTelemetryEventName =
-  | "pwa_session_started"
-  | "pwa_install_prompted"
-  | "pwa_installed"
-  | "mobile_quick_action";
+  "pwa_session_started" | "pwa_install_prompted" | "pwa_installed" | "mobile_quick_action";
 
 const ALLOWED_MOBILE_EVENTS = new Set<string>([
   "pwa_session_started",
@@ -15,10 +12,7 @@ const ALLOWED_MOBILE_EVENTS = new Set<string>([
   "mobile_quick_action",
 ]);
 
-const ALLOWED_POSTHOG_EU_HOSTS = new Set<string>([
-  "https://eu.i.posthog.com",
-  "https://k.chefgroep.online",
-]);
+const ALLOWED_POSTHOG_EU_HOSTS = new Set<string>(["https://eu.i.posthog.com", "https://k.chefgroep.online"]);
 
 const PII_KEY_FRAGMENTS = [
   "email",

@@ -49,17 +49,17 @@ type testClock struct {
 func (c *testClock) Now() time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.now
+	return c.now.UTC()
 }
 
 func (c *testClock) Advance(d time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.now = c.now.Add(d)
+	c.now = c.now.Add(d).UTC()
 }
 
 func newTestClock() *testClock {
-	return &testClock{now: time.UnixMilli(1_700_000_000_000)}
+	return &testClock{now: time.UnixMilli(1_700_000_000_000).UTC()}
 }
 
 type controlTestEnv struct {

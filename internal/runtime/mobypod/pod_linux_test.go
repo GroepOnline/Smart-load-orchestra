@@ -158,7 +158,7 @@ func testPrepareConfig(api API) PrepareConfig {
 }
 
 func TestRoleRemovalRankAndBuildPrimaryOptions(t *testing.T) {
-	if RoleRemovalRank(RolePrimary) != 0 || RoleRemovalRank(RoleSidecar) != 1 || RoleRemovalRank(RolePause) != 2 {
+	if RoleRemovalRank(RoleProbe) != 0 || RoleRemovalRank(RolePrimary) != 0 || RoleRemovalRank(RoleSidecar) != 1 || RoleRemovalRank(RolePause) != 2 {
 		t.Fatal("unexpected RoleRemovalRank ordering")
 	}
 
@@ -219,6 +219,19 @@ func TestPrepareSuccessAndRollbackPaths(t *testing.T) {
 		t.Fatal("expected pause verify error")
 	}
 
+	// Distinct probe image verify error.
+	probeVerifyCfg := testPrepareConfig(&fakeMobyAPI{})
+	probeVerifyCfg.ProbeImageRaw = "probe@sha256:0000000000000000000000000000000000000000000000000000000000000099"
+	probeVerifyCfg.VerifyImage = func(_ context.Context, raw string) (string, error) {
+		if raw == probeVerifyCfg.ProbeImageRaw {
+			return "", errors.New("bad probe")
+		}
+		return raw, nil
+	}
+	if _, err := Prepare(context.Background(), probeVerifyCfg); err == nil {
+		t.Fatal("expected probe verify error")
+	}
+
 	// Sidecar verify error.
 	scVerifyCfg := testPrepareConfig(&fakeMobyAPI{})
 	scVerifyCfg.VerifyImage = func(_ context.Context, raw string) (string, error) {
@@ -246,12 +259,11 @@ func TestPrepareSuccessAndRollbackPaths(t *testing.T) {
 func TestExecuteAndCleanup(t *testing.T) {
 	api := &fakeMobyAPI{}
 	cfg := testPrepareConfig(api)
-	attempts := 0
-	cfg.ReadinessProbe = func(_ context.Context, _ string, _ int) error {
-		attempts++
-		if attempts < 2 {
-			return errors.New("not yet")
-		}
+	var gotReq ReadinessProbeRequest
+	probeCalls := 0
+	cfg.ReadinessProbe = func(_ context.Context, req ReadinessProbeRequest) error {
+		probeCalls++
+		gotReq = req
 		return nil
 	}
 
@@ -267,6 +279,9 @@ func TestExecuteAndCleanup(t *testing.T) {
 	})
 	if err != nil || code != 0 {
 		t.Fatalf("Execute = (%d, %v), want (0, nil)", code, err)
+	}
+	if probeCalls != 1 || gotReq.PauseID != pod.PauseID || gotReq.SidecarID != pod.Sidecars[0].ID || gotReq.Port != 5432 {
+		t.Fatalf("unexpected probe invocation: calls=%d req=%+v", probeCalls, gotReq)
 	}
 	if !slices.Equal(api.killedIDs, []string{pod.Sidecars[0].ID, pod.PauseID}) {
 		t.Fatalf("expected reverse kill order, got %v", api.killedIDs)
@@ -319,7 +334,9 @@ func TestExecuteFailureModes(t *testing.T) {
 			}, nil
 		},
 	}
-	pod, err = Prepare(context.Background(), testPrepareConfig(exitedAPI))
+	exitedCfg := testPrepareConfig(exitedAPI)
+	exitedCfg.ReadinessProbe = func(_ context.Context, _ ReadinessProbeRequest) error { return nil }
+	pod, err = Prepare(context.Background(), exitedCfg)
 	if err != nil {
 		t.Fatalf("Prepare error: %v", err)
 	}
@@ -327,10 +344,29 @@ func TestExecuteFailureModes(t *testing.T) {
 		t.Fatalf("expected sidecar exit failure (126), got (%d, %v)", code, err)
 	}
 
+	// Nil readiness prober fails closed even if host 127.0.0.1 listens on the port.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("net.Listen error: %v", err)
+	}
+	defer func() { _ = ln.Close() }()
+	hostPort := ln.Addr().(*net.TCPAddr).Port
+	nilProbeCfg := testPrepareConfig(&fakeMobyAPI{})
+	nilProbeCfg.Services[0].Template.Ports = []int{hostPort}
+	nilProbeCfg.Services[0].Template.Readiness = &domain.ServiceReadinessProbe{Port: hostPort, IntervalMs: 5, TimeoutMs: 50}
+	nilProbeCfg.ReadinessProbe = nil
+	pod, err = Prepare(context.Background(), nilProbeCfg)
+	if err != nil {
+		t.Fatalf("Prepare error: %v", err)
+	}
+	if code, err := pod.Execute(context.Background(), nil); err == nil || code != 126 {
+		t.Fatalf("expected fail-closed nil prober (126), got (%d, %v)", code, err)
+	}
+
 	// Readiness timeout.
 	timeoutCfg := testPrepareConfig(&fakeMobyAPI{})
 	timeoutCfg.Services[0].Template.Readiness = &domain.ServiceReadinessProbe{Port: 5432, IntervalMs: 5, TimeoutMs: 15}
-	timeoutCfg.ReadinessProbe = func(_ context.Context, _ string, _ int) error { return errors.New("still down") }
+	timeoutCfg.ReadinessProbe = func(_ context.Context, _ ReadinessProbeRequest) error { return errors.New("still down") }
 	pod, err = Prepare(context.Background(), timeoutCfg)
 	if err != nil {
 		t.Fatalf("Prepare error: %v", err)
@@ -341,7 +377,7 @@ func TestExecuteFailureModes(t *testing.T) {
 
 	// Cancelled context during readiness.
 	cancelCfg := testPrepareConfig(&fakeMobyAPI{})
-	cancelCfg.ReadinessProbe = func(_ context.Context, _ string, _ int) error { return errors.New("down") }
+	cancelCfg.ReadinessProbe = func(ctx context.Context, _ ReadinessProbeRequest) error { return ctx.Err() }
 	pod, err = Prepare(context.Background(), cancelCfg)
 	if err != nil {
 		t.Fatalf("Prepare error: %v", err)
@@ -397,19 +433,69 @@ func TestExecuteContainerAndProbeLoopbackPort(t *testing.T) {
 		t.Fatalf("expected canceled 137, got (%d, %v)", code, err)
 	}
 
-	// ProbeLoopbackPort success against real loopback listener and failure after close.
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("net.Listen error: %v", err)
+	// RunPodReadinessProbe creates one hardened probe container attached to container:<pauseID> and removes it.
+	probeAPI := &fakeMobyAPI{}
+	if err := RunPodReadinessProbe(context.Background(), probeAPI, time.Second, time.Second, ReadinessProbeRequest{
+		PauseID:            "pause-1",
+		SidecarID:          "sc-1",
+		ServiceName:        "db",
+		Port:               5432,
+		InitialDelay:       10 * time.Millisecond,
+		Interval:           25 * time.Millisecond,
+		DialTimeout:        50 * time.Millisecond,
+		Timeout:            time.Second,
+		ProbeImageRef:      "probe@sha256:0000000000000000000000000000000000000000000000000000000000000001",
+		PidsMax:            256,
+		SeccompProfileJSON: "{\"defaultAction\":\"SCMP_ACT_ERRNO\"}",
+		Labels:             map[string]string{"chefgroep.attempt_id": "att_1"},
+	}); err != nil {
+		t.Fatalf("RunPodReadinessProbe unexpected error: %v", err)
 	}
-	port := ln.Addr().(*net.TCPAddr).Port
-	if err := ProbeLoopbackPort(context.Background(), port); err != nil {
-		_ = ln.Close()
-		t.Fatalf("ProbeLoopbackPort unexpected error: %v", err)
+	if len(probeAPI.createdOpts) != 1 || len(probeAPI.removedIDs) != 1 {
+		t.Fatalf("expected 1 probe container created and removed, got created=%d removed=%v", len(probeAPI.createdOpts), probeAPI.removedIDs)
 	}
-	_ = ln.Close()
-	if err := ProbeLoopbackPort(context.Background(), port); err == nil {
-		t.Fatal("ProbeLoopbackPort expected error on closed port")
+	po := probeAPI.createdOpts[0]
+	if po.HostConfig.NetworkMode != "container:pause-1" || po.Config.NetworkDisabled {
+		t.Fatalf("unexpected probe network mode=%q disabled=%v", po.HostConfig.NetworkMode, po.Config.NetworkDisabled)
+	}
+	if !po.HostConfig.ReadonlyRootfs || po.HostConfig.Privileged || !slices.Equal(po.HostConfig.CapDrop, []string{"ALL"}) {
+		t.Fatalf("probe hardening wrong: %+v", po.HostConfig)
+	}
+	if po.HostConfig.PidsLimit == nil || *po.HostConfig.PidsLimit != PausePidsLimit {
+		t.Fatalf("probe PidsLimit = %v, want %d", po.HostConfig.PidsLimit, PausePidsLimit)
+	}
+	if po.Config.Labels[LabelPodRole] != RoleProbe || po.Config.Labels[LabelServiceName] != "db" {
+		t.Fatalf("probe labels = %v", po.Config.Labels)
+	}
+
+	// Early sidecar exit while probe container is waiting kills and removes the probe container.
+	var inspectCount int
+	earlyExitAPI := &fakeMobyAPI{
+		inspectFn: func(string) (client.ContainerInspectResult, error) {
+			inspectCount++
+			if inspectCount == 1 {
+				return client.ContainerInspectResult{Container: container.InspectResponse{State: &container.State{Running: true, Status: "running"}}}, nil
+			}
+			return client.ContainerInspectResult{Container: container.InspectResponse{State: &container.State{Running: false, Status: "exited", ExitCode: 1}}}, nil
+		},
+		waitFn: func(context.Context, string) client.ContainerWaitResult {
+			return client.ContainerWaitResult{Result: make(chan container.WaitResponse), Error: make(chan error)}
+		},
+	}
+	if err := RunPodReadinessProbe(context.Background(), earlyExitAPI, time.Second, time.Second, ReadinessProbeRequest{
+		PauseID:       "pause-1",
+		SidecarID:     "sc-1",
+		ServiceName:   "db",
+		Port:          5432,
+		Interval:      5 * time.Millisecond,
+		DialTimeout:   20 * time.Millisecond,
+		Timeout:       time.Second,
+		ProbeImageRef: "probe@sha256:0000000000000000000000000000000000000000000000000000000000000001",
+	}); err == nil {
+		t.Fatal("expected error when sidecar exits during probe")
+	}
+	if len(earlyExitAPI.killedIDs) != 1 || len(earlyExitAPI.removedIDs) != 1 {
+		t.Fatalf("expected probe container killed and removed on early sidecar exit, got killed=%v removed=%v", earlyExitAPI.killedIDs, earlyExitAPI.removedIDs)
 	}
 
 	// RemoveContainersReverse propagates non-NotFound errors.

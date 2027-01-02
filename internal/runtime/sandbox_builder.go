@@ -47,6 +47,8 @@ type SandboxRegistryConfig struct {
 	MobyExpectedIssuer     string
 	MobyExpectedRepo       string
 	MobyExpectedWorkflow   string
+	MobyPauseImage         string
+	MobyProbeImage         string
 	MobyMaxCachedImages    int
 	SystemID               string
 	Clock                  domain.Clock
@@ -94,6 +96,8 @@ func BuildSandboxRegistry(cfg SandboxRegistryConfig) (*SandboxRegistry, bool, er
 				ExpectedIssuer:         cfg.MobyExpectedIssuer,
 				ExpectedRepo:           cfg.MobyExpectedRepo,
 				ExpectedSignerWorkflow: cfg.MobyExpectedWorkflow,
+				PauseImage:             cfg.MobyPauseImage,
+				ProbeImage:             cfg.MobyProbeImage,
 				PidsMax:                cfg.PidsMax,
 				NetworkIsolated:        cfg.NetworkIsolated,
 				HiddenHostPaths:        cfg.HiddenHostPaths,

@@ -13,7 +13,11 @@ test("PWA index.html and manifest meet iPhone Safari 10-point contract", () => {
   assert.match(html, /rel="manifest"\s+href="\/app\/manifest\.webmanifest"/, "missing manifest link");
   assert.match(html, /rel="apple-touch-icon".*href="\/app\/apple-touch-icon\.png"/, "missing apple-touch-icon");
   assert.match(html, /apple-mobile-web-app-capable/, "missing apple-mobile-web-app-capable");
-  assert.doesNotMatch(html, /cdn\.tailwindcss\.com|fonts\.googleapis\.com/, "must not load external CDN scripts or fonts");
+  assert.doesNotMatch(
+    html,
+    /cdn\.tailwindcss\.com|fonts\.googleapis\.com/,
+    "must not load external CDN scripts or fonts",
+  );
 
   const manifest = JSON.parse(fs.readFileSync(path.join(distDir, "manifest.webmanifest"), "utf8"));
   assert.equal(manifest.start_url, "/app");
@@ -51,7 +55,11 @@ test("all web/mobile source files stay within 500-line budget and have zero HTML
     const lines = content.split("\n").length;
     assert.ok(lines <= 500, `${path.relative(mobileRoot, file)} has ${lines} lines (> 500)`);
     if (file.endsWith(".svelte")) {
-      assert.doesNotMatch(content, /<table[\s>]/i, `${path.relative(mobileRoot, file)} must not use desktop HTML tables`);
+      assert.doesNotMatch(
+        content,
+        /<table[\s>]/i,
+        `${path.relative(mobileRoot, file)} must not use desktop HTML tables`,
+      );
     }
   }
 });

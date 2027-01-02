@@ -350,7 +350,7 @@ func TestProductionPromotionVerifiesStagingEvidenceAndSetsAdmissionTrue(t *testi
 	report, err := deployer.Rollout(context.Background(), RolloutConfig{
 		RepoRoot:            repoRootForTest(t),
 		Environment:         EnvProduction,
-		DispatchMode:        DispatchActive,
+		DispatchMode:        DispatchLive,
 		RedisAddr:           "valkey.prod.internal:6379",
 		SSHTarget:           "ubuntu@prod-host",
 		LiveProbeURL:        "https://orchestra.chefgroep.online/readyz",
@@ -366,7 +366,7 @@ func TestProductionPromotionVerifiesStagingEvidenceAndSetsAdmissionTrue(t *testi
 	if err != nil {
 		t.Fatalf("production promotion failed: %v", err)
 	}
-	if report.DryRun || !report.ZeroDowntimeCutover || !report.ProductionAdmission || report.DispatchMode != DispatchActive || report.ActiveColor != ColorBlue {
+	if report.DryRun || !report.ZeroDowntimeCutover || !report.ProductionAdmission || report.DispatchMode != DispatchLive || report.ActiveColor != ColorBlue {
 		t.Errorf("unexpected production report: %+v", report)
 	}
 	if len(prober.called) != 5 {
@@ -489,7 +489,7 @@ func TestPromotionFourCaseDryLiveMatrix(t *testing.T) {
 		_, err := d.Rollout(context.Background(), RolloutConfig{
 			RepoRoot:            repoRootForTest(t),
 			Environment:         EnvProduction,
-			DispatchMode:        DispatchActive,
+			DispatchMode:        DispatchLive,
 			SSHTarget:           "ubuntu@prod-host",
 			Manifest:            m,
 			StagingReportPath:   dryStagingPath,
@@ -512,7 +512,7 @@ func TestPromotionFourCaseDryLiveMatrix(t *testing.T) {
 	dryProdReport, err := dryProdDeployer.Rollout(context.Background(), RolloutConfig{
 		RepoRoot:            repoRootForTest(t),
 		Environment:         EnvProduction,
-		DispatchMode:        DispatchActive,
+		DispatchMode:        DispatchLive,
 		Manifest:            m,
 		StagingReportPath:   liveStagingPath,
 		OutputReportPath:    dryProdPath,
@@ -537,7 +537,7 @@ func TestPromotionFourCaseDryLiveMatrix(t *testing.T) {
 	if _, err := liveNoTargetDeployer.Rollout(context.Background(), RolloutConfig{
 		RepoRoot:            repoRootForTest(t),
 		Environment:         EnvProduction,
-		DispatchMode:        DispatchActive,
+		DispatchMode:        DispatchLive,
 		Manifest:            m,
 		StagingReportPath:   liveStagingPath,
 		DryRun:              false,
@@ -590,7 +590,7 @@ func TestBlueGreenRolloutNormalizesProductionEnvironmentForStagingCheck(t *testi
 		if _, err := d.Rollout(context.Background(), RolloutConfig{
 			RepoRoot:            repoRootForTest(t),
 			Environment:         envInput,
-			DispatchMode:        DispatchActive,
+			DispatchMode:        DispatchLive,
 			SSHTarget:           "ubuntu@prod-host",
 			Manifest:            m,
 			ProductionAdmission: true,
@@ -601,7 +601,7 @@ func TestBlueGreenRolloutNormalizesProductionEnvironmentForStagingCheck(t *testi
 		if _, err := d.Rollout(context.Background(), RolloutConfig{
 			RepoRoot:            repoRootForTest(t),
 			Environment:         envInput,
-			DispatchMode:        DispatchActive,
+			DispatchMode:        DispatchLive,
 			SSHTarget:           "ubuntu@prod-host",
 			Manifest:            m,
 			StagingReportPath:   dryStagingPath,
@@ -616,7 +616,7 @@ func TestBlueGreenRolloutNormalizesProductionEnvironmentForStagingCheck(t *testi
 		report, err := d.Rollout(context.Background(), RolloutConfig{
 			RepoRoot:            repoRootForTest(t),
 			Environment:         envInput,
-			DispatchMode:        DispatchActive,
+			DispatchMode:        DispatchLive,
 			RedisAddr:           "valkey.prod.internal:6379",
 			SSHTarget:           "ubuntu@prod-host",
 			LiveProbeURL:        "https://orchestra.chefgroep.online/readyz",

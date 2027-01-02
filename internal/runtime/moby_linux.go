@@ -4,12 +4,9 @@ package runtime
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -17,7 +14,6 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime/mobypod"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime/mobysidecar"
-	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/client"
 	"github.com/sigstore/sigstore-go/pkg/root"
@@ -67,6 +63,7 @@ type MobyRootlessConfig struct {
 	ExpectedSignerWorkflow       string
 	AllowInlineAttestationBundle bool
 	PauseImage                   string
+	ProbeImage                   string
 	PidsMax                      int64
 	NetworkIsolated              bool
 	HiddenHostPaths              []string
@@ -89,6 +86,7 @@ type MobyRootlessDriver struct {
 	api                mobyAPI
 	sigstore           mobySigstorePolicy
 	pauseImage         string
+	probeImage         string
 	seccompProfileJSON string
 	pidsMax            int64
 	networkIsolated    bool
@@ -100,7 +98,8 @@ type MobyRootlessDriver struct {
 	pidAlive           func(int) bool
 	pidStartID         func(int) (string, bool)
 	dialTCP            func(ctx context.Context, addr string) error
-	readinessProbe     func(ctx context.Context, containerID string, port int) error
+	sidecarProbe       mobysidecar.TCPProber
+	readinessProbe     func(ctx context.Context, req mobypod.ReadinessProbeRequest) error
 	clock              domain.Clock
 }
 
@@ -136,7 +135,7 @@ func NewMobyRootlessDriver(cfg MobyRootlessConfig) (*MobyRootlessDriver, error) 
 	if err := sigstorePolicy.validate(); err != nil {
 		return nil, err
 	}
-	seccompJSON, err := resolveSeccompProfile(cfg.SeccompProfileFile)
+	seccompJSON, err := mobypod.ResolveSeccompProfile(cfg.SeccompProfileFile, DefaultRestrictiveSeccompProfile())
 	if err != nil {
 		return nil, err
 	}
@@ -156,11 +155,12 @@ func NewMobyRootlessDriver(cfg MobyRootlessConfig) (*MobyRootlessDriver, error) 
 	if pidsMax == 0 {
 		pidsMax = mobyDefaultPidsLimit
 	}
-	return &MobyRootlessDriver{
+	drv := &MobyRootlessDriver{
 		host:               host,
 		api:                api,
 		sigstore:           sigstorePolicy,
 		pauseImage:         strings.TrimSpace(cfg.PauseImage),
+		probeImage:         strings.TrimSpace(cfg.ProbeImage),
 		seccompProfileJSON: seccompJSON,
 		pidsMax:            pidsMax,
 		networkIsolated:    cfg.NetworkIsolated,
@@ -173,25 +173,14 @@ func NewMobyRootlessDriver(cfg MobyRootlessConfig) (*MobyRootlessDriver, error) 
 		pidStartID:         cfg.pidStartID,
 		dialTCP:            cfg.dialTCP,
 		clock:              cfg.Clock,
-	}, nil
-}
-
-func resolveSeccompProfile(path string) (string, error) {
-	trimmed := strings.TrimSpace(path)
-	if trimmed == "" {
-		return DefaultRestrictiveSeccompProfile(), nil
 	}
-	if !filepath.IsAbs(trimmed) {
-		return "", fmt.Errorf("runtime: seccomp profile path %q must be absolute", trimmed)
+	drv.readinessProbe = drv.runPodReadinessProbe
+	if cfg.dialTCP != nil {
+		drv.sidecarProbe = mobysidecar.WrapDialTCP(api, cfg.dialTCP)
+	} else {
+		drv.sidecarProbe = drv.runSidecarTCPProbe
 	}
-	raw, err := os.ReadFile(trimmed) //nolint:gosec // operator-configured seccomp profile file
-	if err != nil {
-		return "", fmt.Errorf("runtime: read seccomp profile %q: %w", trimmed, err)
-	}
-	if !json.Valid(raw) {
-		return "", fmt.Errorf("runtime: seccomp profile %q is not valid JSON", trimmed)
-	}
-	return string(raw), nil
+	return drv, nil
 }
 
 // Name returns the canonical adapter identifier ("moby-rootless").
@@ -285,7 +274,7 @@ func (d *MobyRootlessDriver) Prepare(ctx context.Context, req SandboxRequest) (*
 	if len(req.SidecarServices) > 0 {
 		return d.prepareSidecars(ctx, req, imageRef, imageDigest, mounts)
 	}
-	createOpts := d.buildContainerCreateOptions(req, imageRef, mounts)
+	createOpts := d.buildPrimaryContainerCreateOptions(req, imageRef, mounts, "")
 	created, err := d.api.ContainerCreate(ctx, createOpts)
 	if err != nil {
 		return nil, fmt.Errorf("runtime: create moby-rootless container: %w", err)
@@ -298,11 +287,13 @@ func (d *MobyRootlessDriver) prepareSidecars(ctx context.Context, req SandboxReq
 	if req.Resources != nil {
 		primaryCPU, primaryMem = req.Resources.CPUMillis, req.Resources.MemoryBytes
 	}
+	probeImg := mobypod.ResolveProbeImage(req.IsolationSpec, d.probeImage, "", d.pauseImage)
 	primaryID, attemptNet, sidecars, err := mobysidecar.Prepare(ctx, d.api, mobysidecar.PrepareConfig{
 		AttemptID: req.AttemptID, NetIsolated: d.networkIsolated || req.NetworkIsolated,
 		PidsMax: d.pidsMax, SeccompProfileJSON: d.seccompProfileJSON, TmpfsOptions: mobyTmpfsOptions,
 		CleanupTimeout: mobyCleanupTimeout, Labels: d.baseContainerLabels(req.AttemptID), Services: req.SidecarServices,
 		PrimaryCPU: primaryCPU, PrimaryMem: primaryMem,
+		ProbeImageRaw: probeImg, RequireProbeImage: d.dialTCP == nil,
 		VerifyImage: func(c context.Context, raw string) (string, error) {
 			ref, _, vErr := d.verifyAndEnsureImage(c, nil, raw, req.RunnerImageMaxAgeDays)
 			return ref, vErr
@@ -323,12 +314,13 @@ func (d *MobyRootlessDriver) preparePod(ctx context.Context, req SandboxRequest,
 	if raw, ok := req.IsolationSpec["pause_image"].(string); ok && strings.TrimSpace(raw) != "" {
 		pauseImg = strings.TrimSpace(raw)
 	}
+	probeImg := mobypod.ResolveProbeImage(req.IsolationSpec, d.probeImage, pauseImg, d.pauseImage)
 	svcs := make([]mobypod.Service, len(req.Services))
 	for i, svc := range req.Services {
 		svcs[i] = mobypod.Service{Name: svc.Name, Template: svc.Template}
 	}
 	pod, err := mobypod.Prepare(ctx, mobypod.PrepareConfig{
-		API: d.api, PauseImageRaw: pauseImg,
+		API: d.api, PauseImageRaw: pauseImg, ProbeImageRaw: probeImg,
 		VerifyImage: func(c context.Context, raw string) (string, error) {
 			ref, _, verifyErr := d.verifyAndEnsureImage(c, nil, raw, req.RunnerImageMaxAgeDays)
 			return ref, verifyErr
@@ -363,7 +355,7 @@ func (d *MobyRootlessDriver) verifyAndEnsureImage(ctx context.Context, spec map[
 	if err != nil {
 		return "", "", err
 	}
-	inspectRes, err := d.ensureImageAvailable(ctx, imageRef)
+	inspectRes, err := mobypod.EnsureImageAvailable(ctx, d.api, imageRef)
 	if err != nil {
 		return "", "", err
 	}
@@ -375,26 +367,4 @@ func (d *MobyRootlessDriver) verifyAndEnsureImage(ctx context.Context, spec map[
 		return "", "", err
 	}
 	return imageRef, imageDigest, nil
-}
-
-func (d *MobyRootlessDriver) ensureImageAvailable(ctx context.Context, imageRef string) (client.ImageInspectResult, error) {
-	res, err := d.api.ImageInspect(ctx, imageRef)
-	if err == nil {
-		return res, nil
-	}
-	if !errdefs.IsNotFound(err) {
-		return client.ImageInspectResult{}, fmt.Errorf("runtime: inspect moby image %q: %w", imageRef, err)
-	}
-	pullRes, err := d.api.ImagePull(ctx, imageRef, client.ImagePullOptions{})
-	if err != nil {
-		return client.ImageInspectResult{}, fmt.Errorf("runtime: pull moby image %q: %w", imageRef, err)
-	}
-	if err := errors.Join(pullRes.Wait(ctx), pullRes.Close()); err != nil {
-		return client.ImageInspectResult{}, fmt.Errorf("runtime: pull moby image %q: %w", imageRef, err)
-	}
-	res, err = d.api.ImageInspect(ctx, imageRef)
-	if err != nil {
-		return client.ImageInspectResult{}, fmt.Errorf("runtime: inspect pulled moby image %q: %w", imageRef, err)
-	}
-	return res, nil
 }
