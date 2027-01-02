@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -77,8 +78,7 @@ func wireSnapshotPush(handlers *planeHandlers, planes []string, cfg snapshotPush
 			return fmt.Errorf("snapshot collector requires positive control max_page_limit")
 		}
 	}
-	fenceValidator := workerlease.NewFenceGuard(handlers.workerLeaseStore, handlers.workerLeaseMetrics, nil, "snapshot_push")
-	emitter, err := newSnapshotEmitterWithFence(cfg, handlers.snapshotSeqAllocator, fenceValidator)
+	emitter, err := newSnapshotEmitterWithFence(cfg, handlers.snapshotSeqAllocator, nil)
 	if err != nil {
 		return err
 	}
@@ -118,8 +118,13 @@ func startSnapshotPushMaintenance(workers *backgroundWorkerGroup, logger *slog.L
 		}
 		return
 	}
-	validateFence := workerlease.NewFenceGuard(handlers.workerLeaseStore, handlers.workerLeaseMetrics, logger, "snapshot_push")
-	runOnce := func(ctx context.Context) {
+	var bindGuardOnce sync.Once
+	runOnce := func(ctx context.Context, validateFence func(context.Context) error) {
+		if validateFence != nil {
+			bindGuardOnce.Do(func() {
+				emitter.SetFenceValidator(validateFence)
+			})
+		}
 		if !workerlease.CheckGuard(ctx, validateFence) {
 			return
 		}

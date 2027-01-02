@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -291,4 +292,25 @@ func (e *SnapshotEmitter) sendSignedSnapshot(
 		SequenceID: seqID,
 		Err:        err,
 	}, retryable, retryAfter, false
+}
+
+type snapshotFenceGuard struct {
+	mu sync.RWMutex
+	fn func(ctx context.Context) error
+}
+
+func (g *snapshotFenceGuard) set(fn func(ctx context.Context) error) {
+	g.mu.Lock()
+	g.fn = fn
+	g.mu.Unlock()
+}
+
+func (g *snapshotFenceGuard) validate(ctx context.Context) error {
+	g.mu.RLock()
+	fn := g.fn
+	g.mu.RUnlock()
+	if fn == nil {
+		return nil
+	}
+	return fn(ctx)
 }
