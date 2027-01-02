@@ -274,6 +274,9 @@ func (p *jobImpactPreparer) validatedExecutionJob(ctx context.Context, attempt A
 	if err := validateImpactForLocalExecution(job.Impact, job.DependsOn, job.TrustTier); err != nil {
 		return AttemptJob{}, 0, err
 	}
+	if err := runtimeoutputs.RejectNeedsExpr(job.Impact.Command); err != nil {
+		return AttemptJob{}, 0, err
+	}
 	if err := domain.ToolchainBindingsMatchRequirements(job.Impact.ToolchainRequirements, job.ToolchainBindings); err != nil {
 		return AttemptJob{}, 0, fmt.Errorf("runtime: invalid attempt toolchain bindings: %w", err)
 	}
@@ -421,9 +424,6 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 	remaining, err := remainingExecutionTime(timeout, deadline)
 	if err == nil {
 		err = p.failIfCancellationRequested(executionCtx, attempt)
-	}
-	if err == nil {
-		err = runtimeoutputs.RejectNeedsExpr(job.Impact.Command)
 	}
 	if err != nil {
 		cleanupWithBridge()
