@@ -474,20 +474,69 @@ jobs:
     timeout-minutes: 10
     steps:
       - *checkout
-      - name: Detect preinstalled Node
+      - &detect-node
+        name: Detect preinstalled Node
         id: node_check
+        if: runner.environment == 'self-hosted'
         run: |
-          if command -v node >/dev/null 2>&1 && [[ "$(node -v)" == v22.* ]]; then
+          find_node22() {
+            if command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1 && [[ "$(node -v 2>/dev/null || true)" == v22.* ]]; then
+              return 0
+            fi
+            local arch_dir="x64"
+            case "$(uname -m)" in
+              aarch64|arm64) arch_dir="arm64" ;;
+            esac
+            local candidate
+            for candidate in \
+              "${RUNNER_TOOL_CACHE:-/nonexistent}"/node/22.*/"${arch_dir}"/bin \
+              /opt/nvm/versions/node/v22.*/bin \
+              "${HOME}/.nvm/versions/node"/v22.*/bin \
+              "${HOME}/.fnm/node-versions"/v22.*/installation/bin \
+              /opt/node*/bin \
+              /usr/local/bin \
+              /usr/bin \
+              "${HOME}/.local/bin"; do
+              if [ -x "${candidate}/node" ] && [ -x "${candidate}/npm" ] && [[ "$("${candidate}/node" -v 2>/dev/null || true)" == v22.* ]]; then
+                echo "${candidate}" >> "$GITHUB_PATH"
+                return 0
+              fi
+            done
+            return 1
+          }
+          if find_node22; then
             echo "has_node=true" >> "$GITHUB_OUTPUT"
           else
             echo "has_node=false" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0
-        if: steps.node_check.outputs.has_node != 'true'
+      - name: Set up Node (hosted)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0
+        if: runner.environment != 'self-hosted'
         with:
           node-version: "22"
           cache: npm
           cache-dependency-path: packages/orchestra-sdk/package-lock.json
+      - &setup-node-self-hosted
+        name: Set up Node (self-hosted)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0
+        if: steps.node_check.outputs.has_node != 'true' && runner.environment == 'self-hosted'
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - &scope-npm-cache
+        name: Scope npm cache to shared host cache
+        if: runner.environment == 'self-hosted'
+        run: |
+          arch="amd64"
+          case "$(uname -m)" in
+            aarch64|arm64) arch="arm64" ;;
+          esac
+          cache_root="${SLO_CI_CACHE_ROOT:-${XDG_CACHE_HOME:-${HOME}/.cache}/slo-ci}/${arch}"
+          mkdir -p "$cache_root/npm-cache" "$RUNNER_TEMP"
+          {
+            echo "NPM_CONFIG_CACHE=$cache_root/npm-cache"
+            echo "TMPDIR=$RUNNER_TEMP"
+          } >> "$GITHUB_ENV"
       - name: Build and test @groeponline/orchestra-sdk
         run: make verify-ts-sdk
 
@@ -498,22 +547,18 @@ jobs:
     timeout-minutes: 10
     steps:
       - *checkout
-      - name: Detect preinstalled Node
-        id: node_check
-        run: |
-          if command -v node >/dev/null 2>&1 && [[ "$(node -v)" == v22.* ]]; then
-            echo "has_node=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_node=false" >> "$GITHUB_OUTPUT"
-          fi
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0
-        if: steps.node_check.outputs.has_node != 'true'
+      - *detect-node
+      - name: Set up Node (hosted)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0
+        if: runner.environment != 'self-hosted'
         with:
           node-version: "22"
           cache: npm
           cache-dependency-path: |
             packages/orchestra-sdk/package-lock.json
             web/mobile/package-lock.json
+      - *setup-node-self-hosted
+      - *scope-npm-cache
       - name: Build, typecheck, and test Orchestra mobile PWA
         run: make verify-mobile-ui
 
