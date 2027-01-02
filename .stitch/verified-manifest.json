@@ -5,73 +5,43 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "b5d111767e26dafb6a389f9ad35c16560caee832",
-  "base_tree_sha": "86360e1d12ea7056f432aa1480cc980a2e634e38",
-  "diff_digest_sha256": "ccc2f22510ce7c217426e872435cba4db498f225a4d7c9f9bfe43f3a3b2adc84",
+  "base_sha": "ebbe50542731b38f34580b6ed0a5ce993ea608db",
+  "base_tree_sha": "76ea31c8eca92c1284bfabf50c7563f622f5b52f",
+  "diff_digest_sha256": "2ae73b40e1853ec26365806d91e0e5801f785edab57543b9c6497632a8187777",
   "checks": [
     "build",
-    "check-domain-exports",
     "check-file-budgets",
-    "check-hygiene",
     "check-runtime-flake-guards",
     "check-test-complexity",
     "check-test-only-prod-funcs",
     "go-fix",
+    "go-test-race-cacheprog",
     "go-test-race-runtime",
-    "go-test-slo-tool",
+    "go-vet",
+    "gofmt",
     "golangci-lint",
     "revive"
   ],
   "changed_files": [
     {
-      "path": "internal/runtime/artifacts_test.go",
+      "path": "internal/runtime/cacheprog/bridge.go",
       "status": "M",
-      "sha256": "e12aac0e010a8f72eb489ad31619e84c3b8dc93c5c2366b442fe8959fa0950a8"
+      "sha256": "c5eeab7bd9bd8d090c501e0c63ab309714e77336b123cb5fef338962b3fdb4f9"
     },
     {
-      "path": "internal/runtime/clock_harness_test.go",
+      "path": "internal/runtime/cacheprog/bridge_test.go",
       "status": "M",
-      "sha256": "517945386517a6741450577a73e7b342b7298477a08464b1e5ecea47f986ff53"
+      "sha256": "f87812496f2f4ad0529ea903d65880294b2fabb8c3de88b3d92730581d613708"
     },
     {
-      "path": "internal/runtime/daemon_multislot_test.go",
+      "path": "internal/runtime/cacheprog/framing.go",
       "status": "M",
-      "sha256": "2cae097935e603948abc4dac68dc9d2a293d20134437e5d1e7cabba3a6040cd9"
+      "sha256": "8b8a59fdc5de0017bd034771231bc4b916420cf1b8d6ccff713e5d407a264ef8"
     },
     {
-      "path": "internal/runtime/daemon_test.go",
+      "path": "internal/runtime/cacheprog/framing_test.go",
       "status": "M",
-      "sha256": "3ef5b3286b9975e9e07afd80ef35966759de2c161f7ec60c67778926008fb3da"
-    },
-    {
-      "path": "internal/runtime/lease_supervisor.go",
-      "status": "M",
-      "sha256": "a12cd962d97a55200771394ddc1bac32b3dec4539241bc649d953feafe751d1f"
-    },
-    {
-      "path": "internal/runtime/lease_supervisor_test.go",
-      "status": "M",
-      "sha256": "c017d00e641154cf2c1d951bafa734a8115c09b5d018dd6ababb67b04f665290"
-    },
-    {
-      "path": "internal/runtime/node.go",
-      "status": "M",
-      "sha256": "21c86caa22ac55c850f3ceb55260626052dd0976f0d099ec306f23c1f86a8736"
-    },
-    {
-      "path": "internal/runtime/node_channel_reject_test.go",
-      "status": "M",
-      "sha256": "aca3e056df0f7ff2acbd98a0ed8f4989f86d5d8c2440e8ebd57ed767b4273c08"
-    },
-    {
-      "path": "internal/runtime/node_test.go",
-      "status": "M",
-      "sha256": "cba95c5fff531558803a33be729152ba9cb4d4016024419b2d930e14d7a12742"
-    },
-    {
-      "path": "tools/check-runtime-flake-guards/baseline.json",
-      "status": "M",
-      "sha256": "02ddd748bdcf012839837a015faad219895fd5d1a52ebbc663c515786562dd68"
+      "sha256": "c0a72676e14171c19a435af14316db41c39f975e49462a082ff65930f3590963"
     }
   ],
   "proof_artifacts": [
