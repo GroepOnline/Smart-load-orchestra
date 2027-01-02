@@ -5,24 +5,32 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "d8822f67fbce4bf1ba1a2a5a7b1b15f88826d19d",
-  "base_tree_sha": "737642b0eaefbd3a8c7ce3025b7570435f1a82ef",
-  "diff_digest_sha256": "47fb552948d7503fde3fa9538fa6026c7e0c442291cea2e199aec612493ba7a1",
+  "base_sha": "caff26a4f90a9be47ed3d74de5df63af865da92f",
+  "base_tree_sha": "dd8afb56a82d0e3dcfbb3c77fc063fccf560893e",
+  "diff_digest_sha256": "29f0a52c136bd2a8933fcfaab7b4105f3f4b6f19538dc7ed14e167de91724080",
   "checks": [
-    "hygiene",
-    "slo-tool-contract-tests",
-    "verify-ts-sdk"
+    "go-fix-diff",
+    "verify-file-budgets",
+    "verify-sentinel-trust",
+    "verify-test-complexity",
+    "verify-tooling-perms",
+    "verify-workflow-contracts"
   ],
   "changed_files": [
     {
-      "path": ".github/workflows/release-sdks.yml",
+      "path": ".github/workflows/verify.yml",
       "status": "M",
-      "sha256": "9b43bc57c1d7c8323864c29d0b1c0ae05eb1ffc942157987eec1d4fcc680120b"
+      "sha256": "3d065f27d995c1a79fa0d6aaf785dc17915386caed04896cb9ae7716472f4c11"
     },
     {
-      "path": "packages/orchestra-sdk/tests/release-sdk-workflow.test.mjs",
+      "path": "configs/sentinel-workflow-trust.json",
       "status": "M",
-      "sha256": "3448cec51d06a5e552bc56273727e7c72c8be253de0570f7f8a0b3a0c8fb0c58"
+      "sha256": "4206f4e2ceb4574617d027060a13b67f4998ffe21c1e9e0228907bc2b265177f"
+    },
+    {
+      "path": "tools/cmd/slo-tool/verify_checkout_guard_contract_test.go",
+      "status": "A",
+      "sha256": "6379d750b4ed2a0cd9ff7a08c02371b4f36086d383f54c78be53153162c33712"
     }
   ],
   "proof_artifacts": [
