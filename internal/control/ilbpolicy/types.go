@@ -63,27 +63,67 @@ type SyncStatus struct {
 	PubSubConnected bool       `json:"pubsub_connected"`
 }
 
+// AutoresearchStatus records durable Valkey metadata for the latest ILB autoresearch pass.
+type AutoresearchStatus struct {
+	LastRunAt       *time.Time `json:"last_run_at,omitempty"`
+	TriggerSource   string     `json:"trigger_source,omitempty"`
+	Outcome         string     `json:"outcome,omitempty"`
+	ExportedRecords int        `json:"exported_records"`
+	IterationsRun   int        `json:"iterations_run"`
+	BaselineScore   float64    `json:"baseline_score"`
+	BestScore       float64    `json:"best_score"`
+	ShadowDigest    string     `json:"shadow_digest,omitempty"`
+	SkippedReason   string     `json:"skipped_reason,omitempty"`
+	Error           string     `json:"error,omitempty"`
+}
+
 // PolicyStatus describes the active, previous, shadow, and canary ILB schedulers.
 type PolicyStatus struct {
-	PolicyRevision     int64             `json:"policy_revision"`
-	ActiveRevision     int64             `json:"active_revision"`
-	ActiveDigest       string            `json:"active_digest"`
-	ActivePolicy       ilb.PolicyConfig  `json:"active_policy"`
-	PromotedAt         *time.Time        `json:"promoted_at,omitempty"`
-	HasPrevious        bool              `json:"has_previous"`
-	PreviousDigest     string            `json:"previous_digest,omitempty"`
-	HasShadow          bool              `json:"has_shadow"`
-	ShadowRevision     int64             `json:"shadow_revision,omitempty"`
-	ShadowDigest       string            `json:"shadow_digest,omitempty"`
-	ShadowPolicy       *ilb.PolicyConfig `json:"shadow_policy,omitempty"`
-	ShadowStats        *ShadowStats      `json:"shadow_stats,omitempty"`
-	CanaryWeightPct    int               `json:"canary_weight_pct"`
-	CanaryStats        *CanaryStats      `json:"canary_stats,omitempty"`
-	ActiveStats        *CanaryStats      `json:"active_stats,omitempty"`
-	SLOGuardrails      SLOGuardrails     `json:"slo_guardrails"`
-	LastRollbackReason string            `json:"last_rollback_reason,omitempty"`
-	LastRollbackAt     *time.Time        `json:"last_rollback_at,omitempty"`
-	SyncStatus         SyncStatus        `json:"sync_status"`
+	PolicyRevision     int64               `json:"policy_revision"`
+	ActiveRevision     int64               `json:"active_revision"`
+	ActiveDigest       string              `json:"active_digest"`
+	ActivePolicy       ilb.PolicyConfig    `json:"active_policy"`
+	PromotedAt         *time.Time          `json:"promoted_at,omitempty"`
+	HasPrevious        bool                `json:"has_previous"`
+	PreviousDigest     string              `json:"previous_digest,omitempty"`
+	HasShadow          bool                `json:"has_shadow"`
+	ShadowRevision     int64               `json:"shadow_revision,omitempty"`
+	ShadowDigest       string              `json:"shadow_digest,omitempty"`
+	ShadowPolicy       *ilb.PolicyConfig   `json:"shadow_policy,omitempty"`
+	ShadowStats        *ShadowStats        `json:"shadow_stats,omitempty"`
+	CanaryWeightPct    int                 `json:"canary_weight_pct"`
+	CanaryStats        *CanaryStats        `json:"canary_stats,omitempty"`
+	ActiveStats        *CanaryStats        `json:"active_stats,omitempty"`
+	SLOGuardrails      SLOGuardrails       `json:"slo_guardrails"`
+	LastRollbackReason string              `json:"last_rollback_reason,omitempty"`
+	LastRollbackAt     *time.Time          `json:"last_rollback_at,omitempty"`
+	SyncStatus         SyncStatus          `json:"sync_status"`
+	AutoresearchStatus *AutoresearchStatus `json:"autoresearch_status,omitempty"`
+}
+
+// RunAutoresearchRequest carries optional parameters for an on-demand ILB autoresearch pass.
+type RunAutoresearchRequest struct {
+	DryRun bool `json:"dry_run,omitempty"`
+}
+
+// RunAutoresearchResponse summarizes the synchronous result of one on-demand ILB autoresearch pass.
+type RunAutoresearchResponse struct {
+	DryRun          bool      `json:"dry_run"`
+	TriggerSource   string    `json:"trigger_source"`
+	Outcome         string    `json:"outcome"`
+	ExportedRecords int       `json:"exported_records"`
+	IterationsRun   int       `json:"iterations_run"`
+	KeptCount       int       `json:"kept_count"`
+	BaselineScore   float64   `json:"baseline_score"`
+	BestScore       float64   `json:"best_score"`
+	ScoreDelta      float64   `json:"score_delta"`
+	Staged          bool      `json:"staged"`
+	ShadowDigest    string    `json:"shadow_digest,omitempty"`
+	CandidateDigest string    `json:"candidate_digest,omitempty"`
+	SkippedReason   string    `json:"skipped_reason,omitempty"`
+	Error           string    `json:"error,omitempty"`
+	CompletedAt     time.Time `json:"completed_at"`
+	PolicyRevision  int64     `json:"policy_revision"`
 }
 
 // StageShadowRequest stages a candidate ILB PolicyConfig for live shadow evaluation.

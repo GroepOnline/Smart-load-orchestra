@@ -4,18 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/retention"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetryapi"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/workerlease"
 )
@@ -423,15 +420,7 @@ func startILBAutoresearchWorker(workers *backgroundWorkerGroup, logger *slog.Log
 	if svc == nil || workers == nil || !svc.ILBAutoresearchEnabled() {
 		return
 	}
-	var exporter controlsvc.ILBReplayExporter
-	if telemetrySvc := handlers.telemetryService; telemetrySvc != nil {
-		exporter = controlsvc.ILBReplayExporterFunc(func(ctx context.Context, w io.Writer, params controlsvc.ILBReplayExportParams) (int, error) {
-			summary, err := telemetrySvc.ExportReplayBundle(ctx, w, telemetryapi.ReplayExportFilter{
-				SinceMs: params.SinceMs, UntilMs: params.UntilMs, MaxEvents: params.MaxEvents,
-			})
-			return summary.Total, err
-		})
-	}
+	exporter := inProcessILBReplayExporter(handlers.telemetryService)
 	runAutoresearch := func(ctx context.Context, validateFence func(context.Context) error) {
 		if deferForControlMigration(handlers.controlMigration, logger, "ilb autoresearch") {
 			return
@@ -450,5 +439,5 @@ func startILBAutoresearchWorker(workers *backgroundWorkerGroup, logger *slog.Log
 				"iterations", res.IterationsRun, "baseline_score", res.BaselineScore, "best_score", res.BestScore)
 		}
 	}
-	runLeasedPeriodicWorker(workers, "ilb_autoresearch", workerlease.KeyControlILBAutoresearch, svc.ILBAutoresearchInterval(), handlers.workerLeaseWindow, handlers.workerLeaseStore, logger, runAutoresearch, handlers.workerLeaseMetrics)
+	runPerPassLeasedWorker(workers, "ilb_autoresearch", workerlease.KeyControlILBAutoresearch, svc.ILBAutoresearchInterval(), handlers.workerLeaseWindow, handlers.workerLeaseStore, logger, runAutoresearch, handlers.workerLeaseMetrics)
 }

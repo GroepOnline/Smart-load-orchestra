@@ -4,12 +4,9 @@
 package control
 
 import (
-	"bytes"
 	"context"
-	"github.com/oapi-codegen/runtime"
 	"io"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 )
@@ -800,6 +797,90 @@ const (
 func (e ExecutionProfileSchemaVersion) Valid() bool {
 	switch e {
 	case ExecutionProfileSchemaVersionN10:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ILBAutoresearchPassResponseOutcome.
+const (
+	ILBAutoresearchPassResponseOutcomeDryRun  ILBAutoresearchPassResponseOutcome = "dry_run"
+	ILBAutoresearchPassResponseOutcomeFailed  ILBAutoresearchPassResponseOutcome = "failed"
+	ILBAutoresearchPassResponseOutcomeSkipped ILBAutoresearchPassResponseOutcome = "skipped"
+	ILBAutoresearchPassResponseOutcomeStaged  ILBAutoresearchPassResponseOutcome = "staged"
+)
+
+// Valid indicates whether the value is a known member of the ILBAutoresearchPassResponseOutcome enum.
+func (e ILBAutoresearchPassResponseOutcome) Valid() bool {
+	switch e {
+	case ILBAutoresearchPassResponseOutcomeDryRun:
+		return true
+	case ILBAutoresearchPassResponseOutcomeFailed:
+		return true
+	case ILBAutoresearchPassResponseOutcomeSkipped:
+		return true
+	case ILBAutoresearchPassResponseOutcomeStaged:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ILBAutoresearchPassResponseTriggerSource.
+const (
+	ILBAutoresearchPassResponseTriggerSourceManual    ILBAutoresearchPassResponseTriggerSource = "manual"
+	ILBAutoresearchPassResponseTriggerSourceScheduled ILBAutoresearchPassResponseTriggerSource = "scheduled"
+)
+
+// Valid indicates whether the value is a known member of the ILBAutoresearchPassResponseTriggerSource enum.
+func (e ILBAutoresearchPassResponseTriggerSource) Valid() bool {
+	switch e {
+	case ILBAutoresearchPassResponseTriggerSourceManual:
+		return true
+	case ILBAutoresearchPassResponseTriggerSourceScheduled:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ILBAutoresearchStatusOutcome.
+const (
+	ILBAutoresearchStatusOutcomeDryRun  ILBAutoresearchStatusOutcome = "dry_run"
+	ILBAutoresearchStatusOutcomeFailed  ILBAutoresearchStatusOutcome = "failed"
+	ILBAutoresearchStatusOutcomeSkipped ILBAutoresearchStatusOutcome = "skipped"
+	ILBAutoresearchStatusOutcomeStaged  ILBAutoresearchStatusOutcome = "staged"
+)
+
+// Valid indicates whether the value is a known member of the ILBAutoresearchStatusOutcome enum.
+func (e ILBAutoresearchStatusOutcome) Valid() bool {
+	switch e {
+	case ILBAutoresearchStatusOutcomeDryRun:
+		return true
+	case ILBAutoresearchStatusOutcomeFailed:
+		return true
+	case ILBAutoresearchStatusOutcomeSkipped:
+		return true
+	case ILBAutoresearchStatusOutcomeStaged:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ILBAutoresearchStatusTriggerSource.
+const (
+	ILBAutoresearchStatusTriggerSourceManual    ILBAutoresearchStatusTriggerSource = "manual"
+	ILBAutoresearchStatusTriggerSourceScheduled ILBAutoresearchStatusTriggerSource = "scheduled"
+)
+
+// Valid indicates whether the value is a known member of the ILBAutoresearchStatusTriggerSource enum.
+func (e ILBAutoresearchStatusTriggerSource) Valid() bool {
+	switch e {
+	case ILBAutoresearchStatusTriggerSourceManual:
+		return true
+	case ILBAutoresearchStatusTriggerSourceScheduled:
 		return true
 	default:
 		return false
@@ -1963,22 +2044,22 @@ func (e RateCardSchemaVersion) Valid() bool {
 
 // Defines values for RateCardSource.
 const (
-	Api     RateCardSource = "api"
-	Docs    RateCardSource = "docs"
-	Headers RateCardSource = "headers"
-	Manual  RateCardSource = "manual"
+	RateCardSourceApi     RateCardSource = "api"
+	RateCardSourceDocs    RateCardSource = "docs"
+	RateCardSourceHeaders RateCardSource = "headers"
+	RateCardSourceManual  RateCardSource = "manual"
 )
 
 // Valid indicates whether the value is a known member of the RateCardSource enum.
 func (e RateCardSource) Valid() bool {
 	switch e {
-	case Api:
+	case RateCardSourceApi:
 		return true
-	case Docs:
+	case RateCardSourceDocs:
 		return true
-	case Headers:
+	case RateCardSourceHeaders:
 		return true
-	case Manual:
+	case RateCardSourceManual:
 		return true
 	default:
 		return false
@@ -2191,19 +2272,19 @@ func (e ScheduleBackfillRequestOverlapPolicy) Valid() bool {
 
 // Defines values for ScheduleTriggerResponseOutcome.
 const (
-	Admitted ScheduleTriggerResponseOutcome = "admitted"
-	Buffered ScheduleTriggerResponseOutcome = "buffered"
-	Skipped  ScheduleTriggerResponseOutcome = "skipped"
+	ScheduleTriggerResponseOutcomeAdmitted ScheduleTriggerResponseOutcome = "admitted"
+	ScheduleTriggerResponseOutcomeBuffered ScheduleTriggerResponseOutcome = "buffered"
+	ScheduleTriggerResponseOutcomeSkipped  ScheduleTriggerResponseOutcome = "skipped"
 )
 
 // Valid indicates whether the value is a known member of the ScheduleTriggerResponseOutcome enum.
 func (e ScheduleTriggerResponseOutcome) Valid() bool {
 	switch e {
-	case Admitted:
+	case ScheduleTriggerResponseOutcomeAdmitted:
 		return true
-	case Buffered:
+	case ScheduleTriggerResponseOutcomeBuffered:
 		return true
-	case Skipped:
+	case ScheduleTriggerResponseOutcomeSkipped:
 		return true
 	default:
 		return false
@@ -3441,6 +3522,52 @@ type ExecutionProfileRetryPolicyRetryableOutcomeClasses string
 // ExecutionProfileSchemaVersion defines model for ExecutionProfile.SchemaVersion.
 type ExecutionProfileSchemaVersion string
 
+// ILBAutoresearchPassResponse Synchronous outcome of one bounded on-demand ILB autoresearch pass.
+type ILBAutoresearchPassResponse struct {
+	BaselineScore   float64                                  `json:"baseline_score"`
+	BestScore       float64                                  `json:"best_score"`
+	CandidateDigest *string                                  `json:"candidate_digest,omitempty"`
+	CompletedAt     time.Time                                `json:"completed_at"`
+	DryRun          bool                                     `json:"dry_run"`
+	Error           *string                                  `json:"error,omitempty"`
+	ExportedRecords int                                      `json:"exported_records"`
+	IterationsRun   int                                      `json:"iterations_run"`
+	KeptCount       int                                      `json:"kept_count"`
+	Outcome         ILBAutoresearchPassResponseOutcome       `json:"outcome"`
+	PolicyRevision  int64                                    `json:"policy_revision"`
+	ScoreDelta      float64                                  `json:"score_delta"`
+	ShadowDigest    *string                                  `json:"shadow_digest,omitempty"`
+	SkippedReason   *string                                  `json:"skipped_reason,omitempty"`
+	Staged          bool                                     `json:"staged"`
+	TriggerSource   ILBAutoresearchPassResponseTriggerSource `json:"trigger_source"`
+}
+
+// ILBAutoresearchPassResponseOutcome defines model for ILBAutoresearchPassResponse.Outcome.
+type ILBAutoresearchPassResponseOutcome string
+
+// ILBAutoresearchPassResponseTriggerSource defines model for ILBAutoresearchPassResponse.TriggerSource.
+type ILBAutoresearchPassResponseTriggerSource string
+
+// ILBAutoresearchStatus Durable Valkey metadata describing the latest ILB autoresearch pass outcome.
+type ILBAutoresearchStatus struct {
+	BaselineScore   float64                             `json:"baseline_score"`
+	BestScore       float64                             `json:"best_score"`
+	Error           *string                             `json:"error,omitempty"`
+	ExportedRecords int                                 `json:"exported_records"`
+	IterationsRun   int                                 `json:"iterations_run"`
+	LastRunAt       *time.Time                          `json:"last_run_at,omitempty"`
+	Outcome         *ILBAutoresearchStatusOutcome       `json:"outcome,omitempty"`
+	ShadowDigest    *string                             `json:"shadow_digest,omitempty"`
+	SkippedReason   *string                             `json:"skipped_reason,omitempty"`
+	TriggerSource   *ILBAutoresearchStatusTriggerSource `json:"trigger_source,omitempty"`
+}
+
+// ILBAutoresearchStatusOutcome defines model for ILBAutoresearchStatus.Outcome.
+type ILBAutoresearchStatusOutcome string
+
+// ILBAutoresearchStatusTriggerSource defines model for ILBAutoresearchStatus.TriggerSource.
+type ILBAutoresearchStatusTriggerSource string
+
 // ILBCanaryStats Cluster-aggregated live canary or post-promotion soak telemetry from Valkey.
 type ILBCanaryStats struct {
 	ErrorRatePct     float64    `json:"error_rate_pct"`
@@ -3473,6 +3600,9 @@ type ILBPolicyStatus struct {
 
 	// ActiveStats Cluster-aggregated live canary or post-promotion soak telemetry from Valkey.
 	ActiveStats *ILBCanaryStats `json:"active_stats,omitempty"`
+
+	// AutoresearchStatus Durable Valkey metadata describing the latest ILB autoresearch pass outcome.
+	AutoresearchStatus *ILBAutoresearchStatus `json:"autoresearch_status,omitempty"`
 
 	// CanaryStats Cluster-aggregated live canary or post-promotion soak telemetry from Valkey.
 	CanaryStats        *ILBCanaryStats `json:"canary_stats,omitempty"`
@@ -4638,6 +4768,12 @@ type RuleOrder struct {
 	RuleIds []string `json:"rule_ids"`
 }
 
+// RunILBAutoresearchRequest Optional request payload for triggering an on-demand ILB autoresearch pass.
+type RunILBAutoresearchRequest struct {
+	// DryRun Evaluate candidates without staging a shadow policy or modifying durable Valkey state.
+	DryRun *bool `json:"dry_run,omitempty"`
+}
+
 // Schedule Native recurring job or multi-step DAG workflow schedule with 5-field cron expression, IANA timezone, and overlap policy.
 type Schedule struct {
 	BufferedScheduledAt *time.Time `json:"buffered_scheduled_at"`
@@ -5453,6 +5589,15 @@ type PutPlatformPolicyParams struct {
 	IfMatch string `json:"If-Match"`
 }
 
+// RunILBAutoresearchParams defines parameters for RunILBAutoresearch.
+type RunILBAutoresearchParams struct {
+	// DryRun Evaluate candidates without staging a shadow policy or modifying durable Valkey state.
+	DryRun *bool `form:"dry_run,omitempty" json:"dry_run,omitempty"`
+
+	// IfMatch Strong revision ETag required for non-dry-run passes.
+	IfMatch *string `json:"If-Match,omitempty"`
+}
+
 // ConfigureILBCanaryParams defines parameters for ConfigureILBCanary.
 type ConfigureILBCanaryParams struct {
 	// DryRun Validate without persisting the operation.
@@ -6051,6 +6196,9 @@ type OnboardCIRepositoryJSONRequestBody = OnboardCIRepositoryRequest
 
 // PutPlatformPolicyJSONRequestBody defines body for PutPlatformPolicy for application/json ContentType.
 type PutPlatformPolicyJSONRequestBody = PlatformPolicy
+
+// RunILBAutoresearchJSONRequestBody defines body for RunILBAutoresearch for application/json ContentType.
+type RunILBAutoresearchJSONRequestBody = RunILBAutoresearchRequest
 
 // ConfigureILBCanaryJSONRequestBody defines body for ConfigureILBCanary for application/json ContentType.
 type ConfigureILBCanaryJSONRequestBody = ConfigureILBCanaryRequest
@@ -6844,6 +6992,24 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /v1/control/policy/ilb (the `GetILBPolicyStatus` operationId).
 	GetILBPolicyStatus(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RunILBAutoresearchWithBody Run ILB Autoresearch Pass
+	//
+	// Executes one bounded synchronous Go ILB autoresearch pass against recent anonymized telemetry, staging any verified winning candidate into shadow mode unless dry_run is requested.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/control/policy/ilb/autoresearch (the `RunILBAutoresearch` operationId).
+	RunILBAutoresearchWithBody(ctx context.Context, params *RunILBAutoresearchParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RunILBAutoresearch Run ILB Autoresearch Pass
+	//
+	// Executes one bounded synchronous Go ILB autoresearch pass against recent anonymized telemetry, staging any verified winning candidate into shadow mode unless dry_run is requested.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/control/policy/ilb/autoresearch (the `RunILBAutoresearch` operationId).
+	RunILBAutoresearch(ctx context.Context, params *RunILBAutoresearchParams, body RunILBAutoresearchJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ConfigureILBCanaryWithBody Configure ILB Canary
 	//
@@ -9161,6 +9327,44 @@ func (c *Client) GetILBPolicyStatus(ctx context.Context, reqEditors ...RequestEd
 	return c.Client.Do(req)
 }
 
+// RunILBAutoresearchWithBody Run ILB Autoresearch Pass
+//
+// Executes one bounded synchronous Go ILB autoresearch pass against recent anonymized telemetry, staging any verified winning candidate into shadow mode unless dry_run is requested.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/control/policy/ilb/autoresearch (the `RunILBAutoresearch` operationId).
+func (c *Client) RunILBAutoresearchWithBody(ctx context.Context, params *RunILBAutoresearchParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRunILBAutoresearchRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RunILBAutoresearch Run ILB Autoresearch Pass
+//
+// Executes one bounded synchronous Go ILB autoresearch pass against recent anonymized telemetry, staging any verified winning candidate into shadow mode unless dry_run is requested.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/control/policy/ilb/autoresearch (the `RunILBAutoresearch` operationId).
+func (c *Client) RunILBAutoresearch(ctx context.Context, params *RunILBAutoresearchParams, body RunILBAutoresearchJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRunILBAutoresearchRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ConfigureILBCanaryWithBody Configure ILB Canary
 //
 // Updates the deterministic weighted canary split and optional SLO guardrails for a staged shadow ILB policy.
@@ -11157,306 +11361,4 @@ func (c *Client) GetWebhookDestination(ctx context.Context, id string, reqEditor
 		return nil, err
 	}
 	return c.Client.Do(req)
-}
-
-// PutWebhookDestinationWithBody Put Webhook Destination
-//
-// Put Webhook Destination.
-//
-// Takes any type of body and a specified content type.
-//
-// Corresponds with PUT /v1/control/webhooks/out/{id} (the `PutWebhookDestination` operationId).
-func (c *Client) PutWebhookDestinationWithBody(ctx context.Context, id string, params *PutWebhookDestinationParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewPutWebhookDestinationRequestWithBody(c.Server, id, params, contentType, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// PutWebhookDestination Put Webhook Destination
-//
-// Put Webhook Destination.
-//
-// Takes a body of the `application/json` content type.
-//
-// Corresponds with PUT /v1/control/webhooks/out/{id} (the `PutWebhookDestination` operationId).
-func (c *Client) PutWebhookDestination(ctx context.Context, id string, params *PutWebhookDestinationParams, body PutWebhookDestinationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewPutWebhookDestinationRequest(c.Server, id, params, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// PreviewWebhookDestinationWithBody Preview Outbound Webhook Connector Template
-//
-// Render the declarative connector template envelope and flattened template variables for an outbound webhook destination without making an outbound HTTP request.
-//
-// Takes any type of body and a specified content type.
-//
-// Corresponds with POST /v1/control/webhooks/out/{id}/preview (the `PreviewWebhookDestination` operationId).
-func (c *Client) PreviewWebhookDestinationWithBody(ctx context.Context, id string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewPreviewWebhookDestinationRequestWithBody(c.Server, id, contentType, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// PreviewWebhookDestination Preview Outbound Webhook Connector Template
-//
-// Render the declarative connector template envelope and flattened template variables for an outbound webhook destination without making an outbound HTTP request.
-//
-// Takes a body of the `application/json` content type.
-//
-// Corresponds with POST /v1/control/webhooks/out/{id}/preview (the `PreviewWebhookDestination` operationId).
-func (c *Client) PreviewWebhookDestination(ctx context.Context, id string, body PreviewWebhookDestinationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewPreviewWebhookDestinationRequest(c.Server, id, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// TestWebhookDestination Test Webhook Destination
-//
-// Send a synchronous signed webhook.ping probe to an outbound webhook destination without writing to the dead-letter queue.
-//
-// Corresponds with POST /v1/control/webhooks/out/{id}/test (the `TestWebhookDestination` operationId).
-func (c *Client) TestWebhookDestination(ctx context.Context, id string, params *TestWebhookDestinationParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewTestWebhookDestinationRequest(c.Server, id, params)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// GetIdentity Get Identity
-//
-// Get Identity.
-//
-// Corresponds with GET /v1/control/whoami (the `GetIdentity` operationId).
-func (c *Client) GetIdentity(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGetIdentityRequest(c.Server)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// NewGetAdapterTypeRequest constructs an http.Request for the GetAdapterType method
-func NewGetAdapterTypeRequest(server string, pType string) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "type", pType, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/adapter-types/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewListApprovalRequest constructs an http.Request for the ListApproval method
-func NewListApprovalRequest(server string, params *ListApprovalParams) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/approvals"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.Status != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "status", *params.Status, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if params.Cursor != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if params.Limit != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewCreateApprovalRequest calls the generic CreateApproval builder with application/json body
-func NewCreateApprovalRequest(server string, params *CreateApprovalParams, body CreateApprovalJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewCreateApprovalRequestWithBody(server, params, "application/json", bodyReader)
-}
-
-// NewCreateApprovalRequestWithBody constructs an http.Request for the CreateApproval method, with any body, and a specified content type
-func NewCreateApprovalRequestWithBody(server string, params *CreateApprovalParams, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/approvals"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.DryRun != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "dry_run", *params.DryRun, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("Idempotency-Key", headerParam0)
-
-	}
-
-	return req, nil
 }
