@@ -1,4 +1,5 @@
 import { DEFAULT_BROWSER_CALLBACK_PATH, OrchestraClientError } from "@groeponline/orchestra-sdk";
+import { parseMobileTelemetryConfig } from "./telemetry";
 import type { MobileAuthConfig } from "./types";
 
 const TOKEN_STORAGE_KEY = "orchestra_mobile_bearer_token";
@@ -101,6 +102,7 @@ export async function fetchMobileAuthConfig(
         typeof raw.redirect_path === "string" && raw.redirect_path.startsWith("/")
           ? raw.redirect_path
           : DEFAULT_BROWSER_CALLBACK_PATH,
+      telemetry: parseMobileTelemetryConfig(raw.telemetry),
     };
   } catch {
     return { ...DEFAULT_AUTH_CONFIG };
