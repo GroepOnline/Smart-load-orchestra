@@ -34,6 +34,7 @@ import type {
   AttemptLogsPage,
   AttemptRecord,
   ExclusiveLeaseRecord,
+  JobDiagnostics,
   JobRecord,
   MobileAuthConfig,
   MobileAuthState,
@@ -113,6 +114,7 @@ export interface MobileApiClient {
   drainSystem(id: string, reason?: string): Promise<void>;
   cancelJob(id: string): Promise<JobRecord>;
   retryJob(id: string): Promise<JobRecord>;
+  getJobDiagnostics(id: string, logTailLines?: number): Promise<JobDiagnostics>;
   listJobAttempts(jobId: string, cursor?: string): Promise<{ items: AttemptRecord[]; next_cursor?: string }>;
   getAttemptLogs(attId: string, cursor?: string): Promise<AttemptLogsPage>;
   approveApproval(id: string, revision: number): Promise<ApprovalRecord>;
@@ -395,6 +397,13 @@ export function createMobileApiClient(
     async retryJob(id: string) {
       const sdk = buildSdk();
       const res = await sdk.retryJob<JobRecord>({ id }, { idempotencyKey: makeIdempotencyKey(), body: {} });
+      return res.data;
+    },
+
+    async getJobDiagnostics(id: string, logTailLines?: number) {
+      const sdk = buildSdk();
+      const query = logTailLines !== undefined ? { log_tail_lines: logTailLines } : undefined;
+      const res = await sdk.getJobDiagnostics<JobDiagnostics>({ job_id: id }, query ? { query } : undefined);
       return res.data;
     },
 

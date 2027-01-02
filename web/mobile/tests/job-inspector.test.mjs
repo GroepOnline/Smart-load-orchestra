@@ -72,7 +72,7 @@ test("telemetry SDK listJobAttempts and getAttemptLogs decode cache_telemetry, o
   assert.equal(seen[1].url, "http://127.0.0.1:8080/v1/telemetry/attempts/att_01/logs?cursor=0");
 });
 
-test("JobSheet.svelte fetches attempts and logs lazily without N+1 calls in QueueTab or OverviewTab", () => {
+test("JobSheet.svelte fetches diagnostics lazily without N+1 calls in QueueTab or OverviewTab", () => {
   const jobSheet = fs.readFileSync(path.join(mobileRoot, "src/components/JobSheet.svelte"), "utf8");
   const attemptsPanel = fs.readFileSync(path.join(mobileRoot, "src/components/JobAttemptsPanel.svelte"), "utf8");
   const sidecarsPanel = fs.readFileSync(path.join(mobileRoot, "src/components/JobSidecarsPanel.svelte"), "utf8");
@@ -81,20 +81,24 @@ test("JobSheet.svelte fetches attempts and logs lazily without N+1 calls in Queu
   const queueTab = fs.readFileSync(path.join(mobileRoot, "src/components/QueueTab.svelte"), "utf8");
   const overviewTab = fs.readFileSync(path.join(mobileRoot, "src/components/OverviewTab.svelte"), "utf8");
 
+  assert.match(jobSheet, /getJobDiagnostics/, "JobSheet must call store.getJobDiagnostics");
   assert.match(inspectorBundle, /loadJobAttempts/, "JobSheet inspector must call store.loadJobAttempts");
   assert.match(inspectorBundle, /loadAttemptLogs/, "JobSheet inspector must call store.loadAttemptLogs");
-  assert.match(inspectorBundle, /Sidecars/, "JobSheet inspector must render Sidecars section");
+  assert.match(jobSheet, /Sidecars/, "JobSheet must render Sidecars section");
+  assert.match(jobSheet, /DAG Outputs/, "JobSheet must render DAG Outputs section");
+  assert.match(jobSheet, /Cache Telemetry/, "JobSheet must render Attempts & Cache Telemetry section");
+  assert.match(jobSheet, /Latest Attempt Logs/, "JobSheet must render Latest Attempt Logs section");
   assert.match(inspectorBundle, /Resolved .*Outputs/, "JobSheet inspector must render Resolved Outputs section");
   assert.match(inspectorBundle, /Cache/, "JobSheet inspector must render Cache section");
   assert.match(inspectorBundle, /Attempts & Logs/, "JobSheet inspector must render Attempts & Logs section");
   assert.doesNotMatch(
     queueTab,
-    /listJobAttempts|loadJobAttempts/,
-    "QueueTab must not issue N+1 listJobAttempts requests",
+    /getJobDiagnostics|listJobAttempts|loadJobAttempts/,
+    "QueueTab must not issue N+1 diagnostics or listJobAttempts requests",
   );
   assert.doesNotMatch(
     overviewTab,
-    /listJobAttempts|loadJobAttempts/,
-    "OverviewTab must not issue N+1 listJobAttempts requests",
+    /getJobDiagnostics|listJobAttempts|loadJobAttempts/,
+    "OverviewTab must not issue N+1 diagnostics or listJobAttempts requests",
   );
 });

@@ -14,6 +14,8 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redact"
 )
 
+const testRedactionToken = "ghp_" + "1234567890abcdefghijklmnopqrstuvwxyz"
+
 func TestPublishCompletionIncludesRedactedSummaryAndAnnotations(t *testing.T) {
 	line := 42
 	endLine := 42
@@ -23,7 +25,7 @@ func TestPublishCompletionIncludesRedactedSummaryAndAnnotations(t *testing.T) {
 	checks := &fakeChecks{}
 	att := domain.Attempt{
 		ID:      "att_01ARZ3NDEKTSV4RRFFQ69G5FAV",
-		Summary: "## Test Results\nToken: ghp_1234567890abcdefghijklmnopqrstuvwxyz\n",
+		Summary: "## Test Results\nToken: " + testRedactionToken + "\n",
 		Annotations: []domain.AttemptAnnotation{
 			{
 				Level:     domain.AnnotationLevelError,
@@ -33,7 +35,7 @@ func TestPublishCompletionIncludesRedactedSummaryAndAnnotations(t *testing.T) {
 				Col:       &col,
 				EndColumn: &endCol,
 				Title:     "Assertion",
-				Message:   "failed with ghp_1234567890abcdefghijklmnopqrstuvwxyz",
+				Message:   "failed with " + testRedactionToken,
 			},
 			{
 				Level:     domain.AnnotationLevelWarning,
@@ -70,7 +72,7 @@ func TestPublishCompletionIncludesRedactedSummaryAndAnnotations(t *testing.T) {
 	if !strings.Contains(in.Output.Text, "## Step Summary") || !strings.Contains(in.Output.Text, "## Test Results") {
 		t.Fatalf("missing step summary in text: %q", in.Output.Text)
 	}
-	if strings.Contains(in.Output.Text, "ghp_1234567890abcdefghijklmnopqrstuvwxyz") || !strings.Contains(in.Output.Text, redact.RedactedValue) {
+	if strings.Contains(in.Output.Text, testRedactionToken) || !strings.Contains(in.Output.Text, redact.RedactedValue) {
 		t.Fatalf("summary was not redacted: %q", in.Output.Text)
 	}
 	if len(in.Output.Annotations) != 3 {
@@ -80,7 +82,7 @@ func TestPublishCompletionIncludesRedactedSummaryAndAnnotations(t *testing.T) {
 	if first.AnnotationLevel != "failure" || first.Path != "pkg/foo.go" || first.StartLine != 42 || first.EndLine != 42 || first.StartColumn == nil || *first.StartColumn != 3 || first.EndColumn == nil || *first.EndColumn != 9 {
 		t.Fatalf("unexpected first annotation: %+v", first)
 	}
-	if strings.Contains(first.Message, "ghp_1234567890abcdefghijklmnopqrstuvwxyz") {
+	if strings.Contains(first.Message, testRedactionToken) {
 		t.Fatalf("annotation message was not redacted: %q", first.Message)
 	}
 	second := in.Output.Annotations[1]

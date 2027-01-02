@@ -1,6 +1,7 @@
 import { DEFAULT_BROWSER_CALLBACK_PATH } from "@groeponline/orchestra-sdk";
 import { createMobileApiClient, describeApiError, isAuthError, isConflictError } from "./api";
 import { clearCachedSnapshot, readCachedSnapshot, writeCachedSnapshot } from "./api-helpers";
+import { isAuthCallbackLocation, stripCallbackQueryFromUrl } from "./auth-callback";
 import { createApiSliceFetcher, createRefreshCoordinator } from "./store-invalidation";
 import { createAttemptTelemetryStore } from "./store-telemetry.svelte";
 import { createTelemetryStream, type TelemetryStreamController } from "./stream";
@@ -8,6 +9,7 @@ import { createMobileTelemetry, type MobileTelemetryController } from "./telemet
 import type {
   ApprovalRecord,
   ExclusiveLeaseRecord,
+  JobDiagnostics,
   JobFilter,
   JobRecord,
   MobileAuthState,
@@ -22,20 +24,6 @@ import type {
 } from "./types";
 
 const RENEW_TTL_MS = 15 * 60 * 1000;
-
-function isAuthCallbackLocation(callbackPath: string): boolean {
-  const loc = globalThis.location;
-  if (!loc) return false;
-  return loc.pathname === callbackPath || loc.pathname === `${callbackPath}/`;
-}
-
-function stripCallbackQueryFromUrl(): void {
-  try {
-    globalThis.history?.replaceState({}, "", "/app");
-  } catch {
-    // Ignore restricted history APIs.
-  }
-}
 
 export function createOrchestraStore() {
   const api = createMobileApiClient();
@@ -330,6 +318,16 @@ export function createOrchestraStore() {
 
     refresh,
 
+    async getJobDiagnostics(id: string, logTailLines = 100): Promise<JobDiagnostics> {
+      return api.getJobDiagnostics(id, logTailLines).catch((err) => {
+        if (isAuthError(err)) {
+          syncAuthState();
+          authRequired = true;
+          streamMode = "offline";
+        }
+        throw err;
+      });
+    },
     async signInWithOAuth() {
       authBusy = true;
       try {

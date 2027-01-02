@@ -11,6 +11,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	telemetryhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/telemetry"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetryapi/diagnostics"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
 	"github.com/redis/go-redis/v9"
 )
@@ -200,6 +201,35 @@ func (r redisReadModel) AttemptLogsPage(ctx context.Context, poolID, attemptID s
 		return page, false, err
 	}
 	return attemptLogsFallback(ctx, c, logKey, after, start, limit, items)
+}
+
+// AttemptLogsTail reads up to the last limit log records for an attempt using
+// the cached log_max_offset field to avoid scanning full log hashes.
+func (r redisReadModel) AttemptLogsTail(ctx context.Context, poolID, attemptID string, limit int) ([]telemetryhttp.LogRecord, bool, error) {
+	if limit <= 0 {
+		return []telemetryhttp.LogRecord{}, false, nil
+	}
+	key, err := redisstore.PoolAttemptKey(poolID, attemptID)
+	if err != nil {
+		return nil, false, err
+	}
+	c, err := r.slots.Cmdable(ctx, key)
+	if err != nil {
+		return nil, false, err
+	}
+	maxOff, ok, err := attemptLogMaxOffset(ctx, c, key)
+	if err != nil {
+		return nil, false, err
+	}
+	if ok {
+		after := max(maxOff-int64(limit), -1)
+		items, _, err := r.AttemptLogsPage(ctx, poolID, attemptID, after, limit)
+		if err != nil {
+			return nil, false, err
+		}
+		return items, after >= 0, nil
+	}
+	return diagnostics.ReadAttemptLogsTailPaged(ctx, r, poolID, attemptID, limit)
 }
 
 const attemptRuntimeBatchChunk = 64

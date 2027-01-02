@@ -252,3 +252,83 @@ export interface MobileAuthState {
   expiresAtMs: number;
   scope: string;
 }
+
+export interface JobDiagnosticsService {
+  name: string;
+  image: string;
+  ports?: number[];
+  readiness?: { tcp_port?: number; timeout_sec?: number; interval_ms?: number };
+  resources?: { cpu_millis?: number; memory_bytes?: number };
+}
+
+export interface JobDiagnosticsOutputInput {
+  key: string;
+  env?: string;
+  needs_job_id?: string;
+  required?: boolean;
+}
+
+export interface JobDiagnosticsDependency {
+  job_id: string;
+  allow_failure?: boolean;
+  output_inputs?: JobDiagnosticsOutputInput[];
+}
+
+export interface JobDiagnosticsResolvedOutputs {
+  env?: Record<string, string>;
+  needs?: Record<string, string>;
+}
+
+export interface JobDiagnosticsCacheTelemetry {
+  hits?: number;
+  misses?: number;
+  remote_hits?: number;
+  remote_misses?: number;
+  remote_download_bytes?: number;
+  remote_upload_bytes?: number;
+  remote_latency_ms?: number;
+}
+
+export interface JobDiagnosticsAttempt {
+  id: string;
+  revision: number;
+  system_id: string;
+  state: string;
+  handoff_mode: string;
+  isolation_class: string;
+  created_at: string;
+  updated_at: string;
+  measured_usage?: number;
+  measured_duration_ms?: number;
+  log_complete?: boolean;
+  outcome_class?: string;
+  cache_telemetry?: JobDiagnosticsCacheTelemetry;
+  outputs?: Record<string, string>;
+}
+
+export interface JobDiagnosticsLogRecord {
+  offset: number;
+  message: string;
+}
+
+export interface JobDiagnostics {
+  job_id: string;
+  revision: number;
+  state: string;
+  pool_id?: string;
+  profile_id?: string;
+  priority: number;
+  created_at: string;
+  updated_at: string;
+  latest_attempt_id?: string;
+  cache_store_id?: string;
+  service_refs?: string[];
+  services?: JobDiagnosticsService[];
+  depends_on?: JobDiagnosticsDependency[];
+  outputs?: Record<string, string>;
+  resolved_outputs?: JobDiagnosticsResolvedOutputs;
+  attempts: JobDiagnosticsAttempt[];
+  latest_attempt_logs: JobDiagnosticsLogRecord[];
+  log_tail_truncated: boolean;
+  outputs_truncated: boolean;
+}

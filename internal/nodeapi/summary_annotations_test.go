@@ -39,15 +39,16 @@ func TestCompleteAttemptWithSummaryAndAnnotations(t *testing.T) {
 		t.Fatalf("too many annotations err=%v, want ErrUnprocessable", err)
 	}
 
+	const testRedactionToken = "ghp_" + "1234567890abcdefghijklmnopqrstuvwxyz1234"
 	line := 42
 	annotations := []domain.AttemptAnnotation{{
 		Level:   domain.AnnotationLevelError,
 		File:    "pkg/foo.go",
 		Line:    &line,
 		Title:   "Build check",
-		Message: "failed with ghp_1234567890abcdefghijklmnopqrstuvwxyz1234",
+		Message: "failed with " + testRedactionToken,
 	}}
-	summary := "## Build\nToken: ghp_1234567890abcdefghijklmnopqrstuvwxyz1234\n"
+	summary := "## Build\nToken: " + testRedactionToken + "\n"
 	reqBody := []byte(`{"exit_code":0,"summary":"## Build"}`)
 
 	completed, status, body, err := env.svc.CompleteAttemptWithEvidence(ctx, sysID, attemptID, claimed.FenceToken, 0, "passed", "", nil, nil, nil, nil, nil, summary, annotations, "complete-ev-ok", reqBody)
