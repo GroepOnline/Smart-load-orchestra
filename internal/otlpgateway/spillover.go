@@ -9,8 +9,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -160,11 +158,18 @@ func (s *spilloverBuffer) Append(item workItem) bool {
 	if s == nil {
 		return false
 	}
-	data, err := json.Marshal(item)
-	if err != nil {
+	buf, _ := spilloverEncodeBufPool.Get().(*bytes.Buffer)
+	buf.Reset()
+	defer func() {
+		if buf.Cap() <= spilloverReadBufBytes {
+			buf.Reset()
+			spilloverEncodeBufPool.Put(buf)
+		}
+	}()
+	if err := json.NewEncoder(buf).Encode(item); err != nil {
 		return false
 	}
-	data = append(data, '\n')
+	data := buf.Bytes()
 	need := int64(len(data))
 	if need > s.maxBytes {
 		return false
@@ -262,7 +267,7 @@ func (s *spilloverBuffer) oldestSealedSegment() (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	var sealed []string
+	var oldest string
 	for _, entry := range entries {
 		if entry.IsDir() {
 			continue
@@ -271,15 +276,14 @@ func (s *spilloverBuffer) oldestSealedSegment() (string, bool) {
 		if name == activeName {
 			continue
 		}
-		if _, ok := parseSegmentSeq(name); ok {
-			sealed = append(sealed, name)
+		if _, ok := parseSegmentSeq(name); ok && (oldest == "" || name < oldest) {
+			oldest = name
 		}
 	}
-	if len(sealed) == 0 {
+	if oldest == "" {
 		return "", false
 	}
-	slices.Sort(sealed)
-	return sealed[0], true
+	return oldest, true
 }
 
 func (s *spilloverBuffer) drainSegment(segName string, limit int) ([]workItem, bool) {
@@ -323,9 +327,14 @@ func (s *spilloverBuffer) drainSegment(segName string, limit int) ([]workItem, b
 }
 
 func (s *spilloverBuffer) scanSegment(r io.Reader, startOffset int64, limit int) ([]workItem, int64, bool, error) {
-	br := bufio.NewReaderSize(r, spilloverReadBufBytes)
+	br, _ := spilloverReaderPool.Get().(*bufio.Reader)
+	br.Reset(r)
+	defer func() {
+		br.Reset(nil)
+		spilloverReaderPool.Put(br)
+	}()
 	offset := startOffset
-	var items []workItem
+	items := make([]workItem, 0, min(limit, 64))
 
 	for len(items) < limit {
 		line, n, oversized, err := readBoundedLine(br, maxSpilloverLineBytes)
@@ -350,45 +359,6 @@ func (s *spilloverBuffer) scanSegment(r io.Reader, startOffset int64, limit int)
 		}
 	}
 	return items, offset, false, nil
-}
-
-func readBoundedLine(r *bufio.Reader, maxBytes int) ([]byte, int64, bool, error) {
-	var buf []byte
-	var total int64
-	oversized := false
-
-	for {
-		frag, err := r.ReadSlice('\n')
-		total += int64(len(frag))
-		if !oversized {
-			if len(buf)+len(frag) > maxBytes {
-				oversized = true
-				buf = nil
-			} else if len(frag) > 0 {
-				buf = append(buf, frag...)
-			}
-		}
-		if errors.Is(err, bufio.ErrBufferFull) {
-			continue
-		}
-		if err != nil && !errors.Is(err, io.EOF) {
-			return nil, total, oversized, err
-		}
-		return bytes.TrimRight(buf, "\r\n"), total, oversized, err
-	}
-}
-
-func decodeWorkItem(line []byte) (workItem, bool) {
-	var item workItem
-	if json.Unmarshal(line, &item) != nil {
-		return workItem{}, false
-	}
-	switch item.Kind {
-	case workKindLog, workKindTrace, workKindEvent:
-		return item, true
-	default:
-		return workItem{}, false
-	}
 }
 
 func (s *spilloverBuffer) recordCorruptLine() {
@@ -461,23 +431,4 @@ func (s *spilloverBuffer) Close() {
 	s.writer.mu.Lock()
 	s.sealActiveLocked()
 	s.writer.mu.Unlock()
-}
-
-func formatSegmentName(seq uint64) string {
-	return fmt.Sprintf("%s%016d%s", segmentFilePrefix, seq, segmentFileSuffix)
-}
-
-func parseSegmentSeq(name string) (uint64, bool) {
-	if !strings.HasPrefix(name, segmentFilePrefix) || !strings.HasSuffix(name, segmentFileSuffix) {
-		return 0, false
-	}
-	raw := strings.TrimSuffix(strings.TrimPrefix(name, segmentFilePrefix), segmentFileSuffix)
-	if len(raw) == 0 {
-		return 0, false
-	}
-	seq, err := strconv.ParseUint(raw, 10, 64)
-	if err != nil || seq == 0 {
-		return 0, false
-	}
-	return seq, true
 }
