@@ -5,52 +5,102 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "9aa0754bab4cce36b0f20a2ea7a2415473cffb30",
-  "base_tree_sha": "14312754f23c0eb4fe29c9e328d8eb353eaa8a42",
-  "diff_digest_sha256": "84b8f84f63a6f2363817753c187c7995d2a18e6b63ec973bb728da197271c93f",
+  "base_sha": "7b9e5367eac6369c3475aaba4d5a8c9ad894d21a",
+  "base_tree_sha": "755d3ac4f22ea8e4196ae344e492ddccb76b6785",
+  "diff_digest_sha256": "4d8f3fe244cadc34692391df4bab292fe2e1016c5b0f86bdfbe2ce3c1a72d4fc",
   "checks": [
     "verify-gate"
   ],
   "changed_files": [
     {
-      "path": "internal/evidencepublish/batch.go",
+      "path": "internal/webhook/auth_delivery.go",
       "status": "M",
-      "sha256": "e885ff27e456c5cf0dd159515b1f8fb18e10b07c438a579376ed0d1d968a6f22"
+      "sha256": "22e871234f8eafb91d74b5a9cbd783bd68efaaa83bd5065bc6163fdb3e656278"
     },
     {
-      "path": "internal/evidencepublish/events.go",
+      "path": "internal/webhook/connector_template.go",
       "status": "M",
-      "sha256": "c9ef80587910e7f17e0dbfd5056a5e7e84575dd066c2bef4388dbba92bc9484b"
+      "sha256": "6dda94f93fb29c51bf221f1bffd4761a486bc7ff08dcd507aec3e602c0aa4338"
     },
     {
-      "path": "internal/evidencepublish/evidencepublish_bench_test.go",
+      "path": "internal/webhook/dlq.go",
+      "status": "M",
+      "sha256": "fa06d277590497f188316df7a5b2fd57a275bdfe9ab46ae98bdebed0b2343507"
+    },
+    {
+      "path": "internal/webhook/inbound/inbound_bench_test.go",
       "status": "A",
-      "sha256": "d5b7c11381927a15e604ff7ceb8f246c5f01b3e6f92a57010f7679ef0fb96bad"
+      "sha256": "f48e45c823459309b05dd3d7b53f20c94b97fd5add26ef940c17927fed4e26b7"
     },
     {
-      "path": "internal/evidencepublish/evidencepublish_fuzz_test.go",
+      "path": "internal/webhook/inbound/inbound_fuzz_test.go",
       "status": "A",
-      "sha256": "4322057a725ae82cf4bbaf3c80b898e375b1f26b6a3fe446ea119b26d7387ff4"
+      "sha256": "9aff772b328594eec304a7db5b3b5e9d71c204239a9cdcf7e09d2e544199c24e"
     },
     {
-      "path": "internal/evidencepublish/evidencepublish_parity_test.go",
+      "path": "internal/webhook/inbound/inbound_parity_test.go",
       "status": "A",
-      "sha256": "7db84fd80282419b3a03fecb3254f8c1a3859d174fd24012b5bf599eca7425b3"
+      "sha256": "151c058b1297385c8df934f34581a5b99f804e020f547d20348589e073c2a402"
     },
     {
-      "path": "internal/evidencepublish/httpapi.go",
+      "path": "internal/webhook/inbound/normalize.go",
       "status": "M",
-      "sha256": "8cb53049cc15a09e5b9d8cf6a61febb6d66b8ffb708513e107f1f9f931558675"
+      "sha256": "7df8ee755dc4efd97a57be0e3dce8d1eef19df50829407e06e9938119200bff2"
     },
     {
-      "path": "internal/evidencepublish/lease.go",
+      "path": "internal/webhook/inbound/verify_scheme.go",
       "status": "M",
-      "sha256": "024dba584b51f4b528da2595727d88eec11bc9b29f9f2410bb0f1c7e6db0b8a3"
+      "sha256": "77d06546534676b8a766c32e8af4def1734de43ade4f6e8fa99b7db3a728b668"
     },
     {
-      "path": "internal/evidencepublish/publisher.go",
+      "path": "internal/webhook/ingest.go",
       "status": "M",
-      "sha256": "af20f853a40beb4752318fe850c7139998089b02d6261d7b77cfa915edf4f865"
+      "sha256": "5248a6ebf46a6b20ce5f6dd5a5471fe86f526c6d6082b6aecdf924bf92b0d313"
+    },
+    {
+      "path": "internal/webhook/ingest_parse.go",
+      "status": "M",
+      "sha256": "8fe149a51890d522e064ef12a30b10d46e76e22735a239d86c7ece8c79e05578"
+    },
+    {
+      "path": "internal/webhook/retry_backoff.go",
+      "status": "M",
+      "sha256": "5efee9ec250674ccc3a6023efcc7691083da30bfb1eb08e5e79cc8c2882a927b"
+    },
+    {
+      "path": "internal/webhook/signer.go",
+      "status": "M",
+      "sha256": "21d197807223103ee406b1fa0a446fce436fd985a169db2ded9abb408c834186"
+    },
+    {
+      "path": "internal/webhook/snapshot_auth.go",
+      "status": "M",
+      "sha256": "4134a034dd87e609ae0eb6a5ad778e944b81589a5dfc7417843855a0d0db3e28"
+    },
+    {
+      "path": "internal/webhook/snapshot_emitter.go",
+      "status": "M",
+      "sha256": "65b63951b406ca648b5de247b6816d9eebf9494f049da9202a217e27cfdc13c3"
+    },
+    {
+      "path": "internal/webhook/ssrf.go",
+      "status": "M",
+      "sha256": "eba4d92365969b9cde711a211f5938b0cf6ea7a0abb4c6112a6f6c89e4f02f1b"
+    },
+    {
+      "path": "internal/webhook/webhook_bench_test.go",
+      "status": "A",
+      "sha256": "fccc8ce451d14a22f829171f41c0cacac733b76ca605e106c791182e902dd19b"
+    },
+    {
+      "path": "internal/webhook/webhook_fuzz_test.go",
+      "status": "A",
+      "sha256": "361830c082f296a020cdfae397077114b20c71a7712d5bee1ebfa0df4435bd0d"
+    },
+    {
+      "path": "internal/webhook/webhook_parity_test.go",
+      "status": "A",
+      "sha256": "424e0e05db866cd9ef83d8655efa0558f629ba3f7b25fbb795d7d362d3268919"
     }
   ],
   "proof_artifacts": [

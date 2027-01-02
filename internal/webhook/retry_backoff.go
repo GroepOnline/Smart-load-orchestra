@@ -5,9 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/bits"
 	"math/rand/v2"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -52,17 +52,13 @@ func (p RetryPolicy) expBackoffCap(attemptIdx int) time.Duration {
 	if !p.enabled() {
 		return 0
 	}
-	capDelay := p.InitialBackoff
-	for range attemptIdx {
-		if capDelay > p.MaxBackoff-capDelay {
-			return p.MaxBackoff
-		}
-		capDelay *= 2
+	if attemptIdx <= 0 {
+		return p.InitialBackoff
 	}
-	if capDelay > p.MaxBackoff {
+	if attemptIdx > bits.LeadingZeros64(uint64(p.InitialBackoff))-1 { //nolint:gosec // p.InitialBackoff > 0 guaranteed by p.enabled()
 		return p.MaxBackoff
 	}
-	return capDelay
+	return min(p.InitialBackoff<<uint(attemptIdx), p.MaxBackoff)
 }
 
 func (p RetryPolicy) clampRetryAfter(d time.Duration) time.Duration {
@@ -140,10 +136,7 @@ func parseRetryAfter(raw string, now time.Time) (time.Duration, bool) {
 	if v == "" {
 		return 0, false
 	}
-	if secs, err := strconv.ParseInt(v, 10, 64); err == nil {
-		if secs < 0 {
-			return 0, false
-		}
+	if secs, ok := parseNonNegativeInt64(v); ok {
 		if secs > math.MaxInt64/int64(time.Second) {
 			return time.Duration(math.MaxInt64), true
 		}
@@ -155,6 +148,31 @@ func parseRetryAfter(raw string, now time.Time) (time.Duration, bool) {
 	}
 	delay := max(parsed.Sub(now), 0)
 	return delay, true
+}
+
+func parseNonNegativeInt64(s string) (int64, bool) {
+	if s[0] == '-' {
+		return 0, len(s) > 1 && strings.TrimLeft(s[1:], "0") == ""
+	}
+	if s[0] == '+' {
+		s = s[1:]
+	}
+	if s == "" || s[0] < '0' || s[0] > '9' {
+		return 0, false
+	}
+	var val uint64
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		d := uint64(c - '0')
+		if val > (math.MaxInt64-d)/10 {
+			return 0, false
+		}
+		val = val*10 + d
+	}
+	return int64(val), true
 }
 
 func defaultRandInt64N(n int64) int64 {

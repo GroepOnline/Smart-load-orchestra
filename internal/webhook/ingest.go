@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
-	"hash/fnv"
 	"io"
 	"maps"
 	"net/http"
@@ -284,13 +283,14 @@ func (h *IngestHandler) checkBearerAuth(r *http.Request) (bool, string) {
 	if token == "" {
 		return false, ""
 	}
+	tokenBytes := []byte(token)
 	for want, tenantID := range h.cfg.BearerTokenTenants {
-		if subtle.ConstantTimeCompare([]byte(token), []byte(want)) == 1 {
+		if subtle.ConstantTimeCompare(tokenBytes, []byte(want)) == 1 {
 			return true, strings.TrimSpace(tenantID)
 		}
 	}
 	for _, want := range h.cfg.BearerTokens {
-		if subtle.ConstantTimeCompare([]byte(token), []byte(want)) == 1 {
+		if subtle.ConstantTimeCompare(tokenBytes, []byte(want)) == 1 {
 			return true, ""
 		}
 	}
@@ -316,18 +316,16 @@ func (h *IngestHandler) verifySignature(ctx context.Context, rawBody []byte, hea
 }
 
 func canonicalEventType(source, eventType string) string {
-	prefix := source + "."
-	if strings.HasPrefix(eventType, prefix) {
+	if len(eventType) > len(source) && eventType[len(source)] == '.' && eventType[:len(source)] == source {
 		return eventType
 	}
-	return prefix + eventType
+	return source + "." + eventType
 }
 
 func buildCanonicalIngestData(ev IngestEvent, rawWebhookID, eventID string) map[string]any {
-	data := map[string]any{
-		"source": ev.Source,
-		"type":   ev.Type,
-	}
+	data := make(map[string]any, 10)
+	data["source"] = ev.Source
+	data["type"] = ev.Type
 	if ev.SchemaVersion != "" {
 		data["schema_version"] = ev.SchemaVersion
 	}
@@ -391,9 +389,16 @@ func (h *IngestHandler) resolveIngestEventID(rawWebhookID string) (string, error
 }
 
 func ingestEventShard(routingKey string, shardCount int) int64 {
-	h := fnv.New32a()
-	_, _ = h.Write([]byte(routingKey))
-	return int64(h.Sum32() % uint32(shardCount)) //nolint:gosec // bounded integer conversion
+	hash := uint32(2166136261)
+	for i := 0; i < len(routingKey); i++ {
+		hash = (hash ^ uint32(routingKey[i])) * 16777619
+	}
+	return int64(hash % uint32(shardCount)) //nolint:gosec // bounded integer conversion
+}
+
+type ingestErrorResponse struct {
+	Accepted bool   `json:"accepted"`
+	Error    string `json:"error"`
 }
 
 func writeIngestJSON(w http.ResponseWriter, status int, body any) {
@@ -403,10 +408,7 @@ func writeIngestJSON(w http.ResponseWriter, status int, body any) {
 }
 
 func writeIngestError(w http.ResponseWriter, status int, msg string) {
-	writeIngestJSON(w, status, map[string]any{
-		"accepted": false,
-		"error":    msg,
-	})
+	writeIngestJSON(w, status, ingestErrorResponse{Accepted: false, Error: msg})
 }
 
 // LoadIngestSecrets parses comma-separated Spoor ingest signing secrets from

@@ -2,6 +2,7 @@ package webhook
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -24,59 +25,68 @@ var ErrBlockedAddress = errors.New("webhook: endpoint resolves to a non-public a
 // (non-https scheme, embedded userinfo, missing host). Permanent by nature.
 var ErrInvalidEndpoint = errors.New("webhook: invalid delivery endpoint")
 
-// blockedPrefixes enumerates every non-public destination an outbound webhook
-// delivery must never reach: loopback, RFC 1918 private, link-local and cloud
-// metadata ranges, ULA, CGNAT, multicast, unspecified/reserved space,
-// documentation and benchmarking ranges, NAT64/6to4/Teredo transition prefixes
-// (which can embed a private IPv4), and deprecated IPv4-compatible IPv6 space.
-// Sources are the IANA special-purpose registries and the cited RFCs.
-var blockedPrefixes = []netip.Prefix{
-	// IPv4
-	netip.MustParsePrefix("0.0.0.0/8"),       // "this network" — RFC 1122
-	netip.MustParsePrefix("10.0.0.0/8"),      // private — RFC 1918
-	netip.MustParsePrefix("100.64.0.0/10"),   // CGNAT shared space — RFC 6598
-	netip.MustParsePrefix("127.0.0.0/8"),     // loopback — RFC 1122
-	netip.MustParsePrefix("169.254.0.0/16"),  // link-local, incl. 169.254.169.254 metadata — RFC 3927
-	netip.MustParsePrefix("172.16.0.0/12"),   // private — RFC 1918
-	netip.MustParsePrefix("192.0.0.0/24"),    // IETF protocol assignments — RFC 6890
-	netip.MustParsePrefix("192.0.2.0/24"),    // TEST-NET-1 documentation — RFC 5737
-	netip.MustParsePrefix("192.31.196.0/24"), // AS112-v4 anycast — IANA special-purpose
-	netip.MustParsePrefix("192.52.193.0/24"), // direct assignment (RIPE NCC, K-root anycast node) — IANA special-purpose
-	netip.MustParsePrefix("192.88.99.0/24"),  // deprecated 6to4 relay anycast — RFC 7526
-	netip.MustParsePrefix("192.168.0.0/16"),  // private — RFC 1918
-	netip.MustParsePrefix("192.175.48.0/24"), // 6to4 relay anycast — RFC 7526
-	netip.MustParsePrefix("198.18.0.0/15"),   // benchmarking — RFC 2544
-	netip.MustParsePrefix("198.51.100.0/24"), // TEST-NET-2 documentation — RFC 5737
-	netip.MustParsePrefix("203.0.113.0/24"),  // TEST-NET-3 documentation — RFC 5737
-	netip.MustParsePrefix("224.0.0.0/4"),     // multicast — RFC 5771
-	netip.MustParsePrefix("240.0.0.0/4"),     // reserved, incl. limited broadcast — RFC 1112
-	// IPv6
-	netip.MustParsePrefix("::/128"),         // unspecified — RFC 4291
-	netip.MustParsePrefix("::1/128"),        // loopback — RFC 4291
-	netip.MustParsePrefix("::/96"),          // deprecated IPv4-compatible — RFC 4291
-	netip.MustParsePrefix("64:ff9b::/96"),   // NAT64 well-known prefix — RFC 6052
-	netip.MustParsePrefix("64:ff9b:1::/48"), // NAT64 local-use — RFC 8215
-	netip.MustParsePrefix("100::/64"),       // discard-only — RFC 6666
-	netip.MustParsePrefix("2001::/32"),      // Teredo tunneling — RFC 4380; IANA assigns only 2001::/23 from here, 2001::/32 is the narrower unallocated remainder today
-	netip.MustParsePrefix("2001:10::/28"),   // ORCHID — RFC 9060
-	netip.MustParsePrefix("2001:20::/28"),   // ORCHIDv2 — RFC 7343 (source: https://www.iana.org/assignments/iana-ipv6-special-registry/, checked: 2026-07-18)
-	netip.MustParsePrefix("2001:db8::/32"),  // documentation — RFC 3849
-	netip.MustParsePrefix("2002::/16"),      // 6to4 tunneling — RFC 3056
-	netip.MustParsePrefix("fc00::/7"),       // unique local — RFC 4193
-	netip.MustParsePrefix("fe80::/10"),      // link-local — RFC 4291
-	netip.MustParsePrefix("ff00::/8"),       // multicast — RFC 4291
-}
-
-// isBlocked reports whether addr falls inside any non-public prefix. IPv4-mapped
-// IPv6 addresses are normalized first so ::ffff:7f00:1 cannot bypass v4 rules.
+// isBlocked reports whether addr falls inside any non-public range (RFC 1918,
+// loopback, link-local, CGNAT, multicast, reserved, docs, NAT64/6to4/Teredo).
+// IPv4-mapped IPv6 addresses are normalized first so ::ffff:7f00:1 cannot bypass v4 rules.
 func isBlocked(addr netip.Addr) bool {
 	addr = addr.WithZone("").Unmap()
-	for _, prefix := range blockedPrefixes {
-		if prefix.Contains(addr) {
-			return true
-		}
+	if addr.Is4() {
+		return isBlockedIPv4(addr.As4())
 	}
-	return false
+	return addr.Is6() && isBlockedIPv6(addr.As16())
+}
+
+func isBlockedIPv4(b [4]byte) bool {
+	switch b[0] {
+	case 0, 10, 127:
+		return true
+	case 100:
+		return b[1]&0xc0 == 64
+	case 169:
+		return b[1] == 254
+	case 172:
+		return b[1]&0xf0 == 16
+	case 192:
+		return isBlockedIPv4192(b)
+	case 198:
+		return b[1] == 18 || b[1] == 19 || (b[1] == 51 && b[2] == 100)
+	case 203:
+		return b[1] == 0 && b[2] == 113
+	default:
+		return b[0] >= 224
+	}
+}
+
+func isBlockedIPv4192(b [4]byte) bool {
+	return b[1] == 168 ||
+		(b[1] == 0 && (b[2] == 0 || b[2] == 2)) ||
+		(b[1] == 31 && b[2] == 196) || (b[1] == 52 && b[2] == 193) ||
+		(b[1] == 88 && b[2] == 99) || (b[1] == 175 && b[2] == 48)
+}
+
+func isBlockedIPv6(b [16]byte) bool {
+	switch b[0] {
+	case 0x00:
+		return isBlockedIPv6Zero(b)
+	case 0x01:
+		return b[1]|b[2]|b[3]|b[4]|b[5]|b[6]|b[7] == 0
+	case 0x20:
+		return b[1] == 0x02 || (b[1] == 0x01 && ((b[2] == 0 && (b[3] == 0 || b[3]&0xf0 == 0x10 || b[3]&0xf0 == 0x20)) || (b[2] == 0x0d && b[3] == 0xb8)))
+	case 0xfc, 0xfd, 0xff:
+		return true
+	case 0xfe:
+		return b[1]&0xc0 == 0x80
+	default:
+		return false
+	}
+}
+
+func isBlockedIPv6Zero(b [16]byte) bool {
+	if b[1] == 0 {
+		return b[2]|b[3]|b[4]|b[5]|b[6]|b[7]|b[8]|b[9]|b[10]|b[11] == 0
+	}
+	return b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b &&
+		((b[4] == 0 && b[5] == 1) || (b[4]|b[5]|b[6]|b[7]|b[8]|b[9]|b[10]|b[11] == 0))
 }
 
 // publicAddrs validates every resolved address. If any answer is non-public the
@@ -223,11 +233,7 @@ func (t *ssrfTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 // checked: 2026-11-24
 const maxResponseHeaderBytes = 64 << 10
 
-// headerBoundReader passes the wire stream through while counting bytes until
-// the HTTP header terminator "\r\n\r\n" has been observed; once seen (or once
-// unlimit is called after a successful ReadResponse) it reads without limit so
-// response bodies are unaffected. If the terminator does not arrive within the
-// remaining budget, Read fails closed.
+// headerBoundReader bounds the HTTP response header block until "\r\n\r\n" is seen.
 type headerBoundReader struct {
 	r         io.Reader
 	remaining int64
@@ -280,6 +286,8 @@ func (t *ssrfTransport) dialPublic(ctx context.Context, host, port string) (net.
 	return nil, fmt.Errorf("webhook: dial %s:%s: %w", host, port, lastErr)
 }
 
+var httpHeaderTerminator = []byte("\r\n\r\n")
+
 func (h *headerBoundReader) unlimit() { h.unbounded = true }
 
 func (h *headerBoundReader) Read(p []byte) (int, error) {
@@ -293,21 +301,34 @@ func (h *headerBoundReader) Read(p []byte) (int, error) {
 		p = p[:h.remaining]
 	}
 	n, err := h.r.Read(p)
-	for _, b := range p[:n] {
-		if h.tailLen < 4 {
-			h.tail[h.tailLen] = b
-			h.tailLen++
-		} else {
-			copy(h.tail[:3], h.tail[1:])
-			h.tail[3] = b
-		}
-		if h.tailLen == 4 && h.tail == [4]byte{'\r', '\n', '\r', '\n'} {
+	if n > 0 {
+		h.scanHeaderTerminator(p[:n])
+		h.remaining -= int64(n)
+	}
+	return n, err
+}
+
+func (h *headerBoundReader) scanHeaderTerminator(chunk []byte) {
+	var overlap [6]byte
+	if h.tailLen > 0 {
+		m := copy(overlap[:], h.tail[:h.tailLen])
+		m += copy(overlap[m:], chunk[:min(len(chunk), 3)])
+		if bytes.Contains(overlap[:m], httpHeaderTerminator) {
 			h.unbounded = true
-			break
+			return
 		}
 	}
-	h.remaining -= int64(n)
-	return n, err
+	if bytes.Contains(chunk, httpHeaderTerminator) {
+		h.unbounded = true
+		return
+	}
+	if len(chunk) >= 3 {
+		h.tailLen = copy(h.tail[:3], chunk[len(chunk)-3:])
+		return
+	}
+	m := copy(overlap[:], h.tail[:h.tailLen])
+	m += copy(overlap[m:], chunk)
+	h.tailLen = copy(h.tail[:], overlap[max(m-3, 0):m])
 }
 
 // guardedBody closes the underlying connection exactly once when the response

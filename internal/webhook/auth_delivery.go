@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -140,15 +141,16 @@ func (p *preparedDeliveryAuth) redactError(err error) error {
 }
 
 func (p *preparedDeliveryAuth) redactString(text string) string {
+	if p == nil || (p.tokenSource == nil && len(p.secretValues) == 0) {
+		return text
+	}
 	out := text
-	if p != nil {
-		if redactor, ok := p.tokenSource.(pkgauth.SecretRedactor); ok {
-			out = redactor.Redact(out)
-		}
-		for _, secret := range p.secretValues {
-			if secret != "" {
-				out = strings.ReplaceAll(out, secret, "[redacted]")
-			}
+	if redactor, ok := p.tokenSource.(pkgauth.SecretRedactor); ok {
+		out = redactor.Redact(out)
+	}
+	for _, secret := range p.secretValues {
+		if secret != "" {
+			out = strings.ReplaceAll(out, secret, "[redacted]")
 		}
 	}
 	return out
@@ -440,8 +442,24 @@ func (d *SubscriptionDispatcher) effectiveTokenClient() httpDoer {
 }
 
 func authFingerprint(cfg *domain.WebhookAuth) string {
-	raw, _ := json.Marshal(cfg)
-	return string(raw)
+	if cfg == nil {
+		return "null"
+	}
+	fields := [11]string{
+		string(cfg.Mode), cfg.TokenURL, cfg.ClientID, cfg.ClientSecretRef,
+		cfg.ClientSecretAuthMethod, cfg.PrivateKeyRef, cfg.KeyID,
+		cfg.Audience, cfg.Resource, cfg.Scope, cfg.TokenRef,
+	}
+	var b strings.Builder
+	b.Grow(256)
+	var numBuf [20]byte
+	for _, f := range fields {
+		b.Write(strconv.AppendInt(numBuf[:0], int64(len(f)), 10))
+		b.WriteByte(':')
+		b.WriteString(f)
+		b.WriteByte(';')
+	}
+	return b.String()
 }
 
 func cloneWebhookAuth(a *domain.WebhookAuth) *domain.WebhookAuth {

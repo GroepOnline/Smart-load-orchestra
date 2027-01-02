@@ -74,7 +74,11 @@ func sortDeadLetters(items []DeadLetter) {
 }
 
 func formatDeadLetterIndexMember(firstFailedAt time.Time, id string) string {
-	return firstFailedAt.UTC().Format("2006-01-02T15:04:05.000000000Z") + "|" + id
+	var buf [64]byte
+	b := firstFailedAt.UTC().AppendFormat(buf[:0], "2006-01-02T15:04:05.000000000Z")
+	b = append(b, '|')
+	b = append(b, id...)
+	return string(b)
 }
 
 type redisDeadLetterQueue struct {
@@ -352,13 +356,16 @@ func listLegacyPage(entries []DeadLetter, cursor *DeadLetterCursor, limit int) D
 	start := 0
 	if cursor != nil {
 		cursorTime := cursor.FirstFailedAt.UTC()
-		for start < len(entries) {
-			cmpTime := entries[start].FirstFailedAt.UTC().Compare(cursorTime)
-			if cmpTime > 0 || (cmpTime == 0 && cmp.Compare(entries[start].ID, cursor.ID) > 0) {
-				break
+		idx, found := slices.BinarySearchFunc(entries, *cursor, func(entry DeadLetter, target DeadLetterCursor) int {
+			if c := entry.FirstFailedAt.UTC().Compare(cursorTime); c != 0 {
+				return c
 			}
-			start++
+			return cmp.Compare(entry.ID, target.ID)
+		})
+		if found {
+			idx++
 		}
+		start = idx
 	}
 	remaining := entries[start:]
 	hasMore := len(remaining) > limit

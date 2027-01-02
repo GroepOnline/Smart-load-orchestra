@@ -17,27 +17,34 @@ import (
 // checked: 2026-12-31
 const maxIngestJSONDepth = 32
 
-var reservedInternalEventNamespaces = []string{
-	"job",
-	"attempt",
-	"system",
-	"approval",
-	"ilb",
-	"dlq",
-	"platform_policy",
-	"registration",
-	"event_trigger",
-	"internal",
-}
-
 func isReservedInternalEventNamespace(value string) bool {
-	lower := strings.ToLower(strings.TrimSpace(value))
-	for _, ns := range reservedInternalEventNamespaces {
-		if lower == ns || strings.HasPrefix(lower, ns+".") {
-			return true
-		}
+	seg := strings.TrimSpace(value)
+	if dot := strings.IndexByte(seg, '.'); dot >= 0 {
+		seg = seg[:dot]
+	}
+	switch len(seg) {
+	case 3:
+		return strings.EqualFold(seg, "job") || strings.EqualFold(seg, "ilb") || strings.EqualFold(seg, "dlq")
+	case 6:
+		return strings.EqualFold(seg, "system")
+	case 7:
+		return strings.EqualFold(seg, "attempt")
+	case 8:
+		return strings.EqualFold(seg, "approval") || strings.EqualFold(seg, "internal")
+	case 12, 13, 15:
+		return strings.EqualFold(seg, "registration") || strings.EqualFold(seg, "event_trigger") || strings.EqualFold(seg, "platform_policy")
 	}
 	return false
+}
+
+func toLowerASCIIFast(s string) string {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 0x80 || (c >= 'A' && c <= 'Z') {
+			return strings.ToLower(s)
+		}
+	}
+	return s
 }
 
 func parseIngestEvent(rawBody []byte, header http.Header) (IngestEvent, string) {
@@ -82,7 +89,7 @@ func decodeCanonicalIngestEvent(rawBody []byte) (IngestEvent, string) {
 	}
 
 	var ev IngestEvent
-	seen := make(map[string]struct{})
+	seen := make(map[string]struct{}, 8)
 	for dec.More() {
 		keyTok, err := dec.Token()
 		if err != nil {
@@ -113,7 +120,7 @@ func decodeCanonicalIngestEvent(rawBody []byte) (IngestEvent, string) {
 }
 
 func checkIngestObjectKey(key string, seen map[string]struct{}) string {
-	folded := strings.ToLower(key)
+	folded := toLowerASCIIFast(key)
 	if _, dup := seen[folded]; dup {
 		return "duplicate or case-colliding json key"
 	}
@@ -217,8 +224,8 @@ func decodeCanonicalJSONObjectBody(dec *json.Decoder, depth int, insideDetail bo
 	if depth > maxIngestJSONDepth {
 		return nil, "json nesting depth exceeded"
 	}
-	seen := make(map[string]struct{})
-	out := make(map[string]any)
+	seen := make(map[string]struct{}, 4)
+	out := make(map[string]any, 4)
 	for dec.More() {
 		key, errMsg := decodeCanonicalJSONObjectKey(dec, seen, insideDetail)
 		if errMsg != "" {
@@ -258,7 +265,7 @@ func decodeCanonicalJSONObjectKey(dec *json.Decoder, seen map[string]struct{}, i
 		}
 		return key, ""
 	}
-	folded := strings.ToLower(key)
+	folded := toLowerASCIIFast(key)
 	if _, dup := seen[folded]; dup {
 		return "", "duplicate or case-colliding json key"
 	}

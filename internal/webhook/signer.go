@@ -2,11 +2,17 @@ package webhook
 
 import (
 	"crypto/hmac"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"hash"
 	"net/http"
+	"net/textproto"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	standardwebhooks "github.com/standard-webhooks/standard-webhooks/libraries/go"
@@ -17,75 +23,110 @@ var (
 	errTimestampTooOld         = errors.New("webhook timestamp outside tolerance (too old)")
 	errTimestampTooNew         = errors.New("webhook timestamp outside tolerance (too new)")
 	errNoMatchingSignature     = errors.New("no matching webhook signature found")
+
+	canonicalHeaderWebhookID        = textproto.CanonicalMIMEHeaderKey(standardwebhooks.HeaderWebhookID)
+	canonicalHeaderWebhookTimestamp = textproto.CanonicalMIMEHeaderKey(standardwebhooks.HeaderWebhookTimestamp)
+	canonicalHeaderWebhookSignature = textproto.CanonicalMIMEHeaderKey(standardwebhooks.HeaderWebhookSignature)
 )
 
-// Signer produces and verifies Standard Webhooks v1 signatures. It holds one or
-// more signing keys so that secret rotation can dual-sign every delivery: the
-// receiver accepts the message as long as any currently active secret verifies.
-type Signer struct {
-	keys []*standardwebhooks.Webhook
+// Standard Webhooks v1 protocol constants (Class A).
+// source: https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md
+// checked: 2027-01-02
+const (
+	standardWebhookV1SigLen     = 47
+	standardWebhookSecretPrefix = "whsec_"
+)
+
+type signerKey struct{ pool sync.Pool }
+
+func newSignerKey(rawKey []byte) *signerKey {
+	keyCopy := append([]byte(nil), rawKey...)
+	return &signerKey{pool: sync.Pool{New: func() any { return hmac.New(sha256.New, keyCopy) }}}
 }
 
-// NewSigner builds a Signer from resolved secret material. Each secret must be
-// a base64-encoded key, optionally carrying the "whsec_" prefix defined by the
-// specification. At least one secret is required; duplicates are kept so that
-// dual-signing during rotation is explicit rather than deduplicated.
+func (k *signerKey) signInto(prefix, payload []byte, dst *[standardWebhookV1SigLen]byte) {
+	mac, _ := k.pool.Get().(hash.Hash)
+	mac.Reset()
+	_, _ = mac.Write(prefix)
+	_, _ = mac.Write(payload)
+	var sumBuf [sha256.Size]byte
+	sum := mac.Sum(sumBuf[:0])
+	k.pool.Put(mac)
+	dst[0], dst[1], dst[2] = 'v', '1', ','
+	base64.StdEncoding.Encode(dst[3:], sum)
+}
+
+// Signer produces and verifies Standard Webhooks v1 signatures with optional dual-signing.
+type Signer struct{ keys []*signerKey }
+
+// NewSigner builds a Signer from base64-encoded secrets (optionally prefixed with "whsec_").
 func NewSigner(secrets []string) (*Signer, error) {
 	if len(secrets) == 0 {
 		return nil, fmt.Errorf("webhook: at least one signing secret is required")
 	}
-	keys := make([]*standardwebhooks.Webhook, 0, len(secrets))
+	keys := make([]*signerKey, 0, len(secrets))
 	for i, secret := range secrets {
-		wh, err := standardwebhooks.NewWebhook(secret)
+		raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(secret, standardWebhookSecretPrefix))
 		if err != nil {
 			return nil, fmt.Errorf("webhook: invalid signing secret at index %d: %w", i, err)
 		}
-		keys = append(keys, wh)
+		if len(raw) == 0 {
+			return nil, fmt.Errorf("webhook: invalid signing secret at index %d: %w", i, standardwebhooks.ErrEmptySecret)
+		}
+		keys = append(keys, newSignerKey(raw))
 	}
 	return &Signer{keys: keys}, nil
 }
 
-// Sign returns the webhook-signature header value for msgID/payload at
-// timestamp ts. With multiple active secrets the result is a space-separated
-// list of versioned signatures ("v1,<sig1> v1,<sig2>"), which is the
-// dual-signing form receivers use during key rotation.
+// Sign returns the space-separated Standard Webhooks v1 signature header value.
 func (s *Signer) Sign(msgID string, ts time.Time, payload []byte) (string, error) {
-	sigs := make([]string, 0, len(s.keys))
-	for _, key := range s.keys {
-		sig, err := key.Sign(msgID, ts, payload)
-		if err != nil {
-			return "", fmt.Errorf("webhook: sign message %q: %w", msgID, err)
-		}
-		sigs = append(sigs, sig)
+	var prefixBuf [128]byte
+	prefix := append(strconv.AppendInt(append(append(prefixBuf[:0], msgID...), '.'), ts.Unix(), 10), '.')
+	var sig [standardWebhookV1SigLen]byte
+	if len(s.keys) == 1 {
+		s.keys[0].signInto(prefix, payload, &sig)
+		return string(sig[:]), nil
 	}
-	return strings.Join(sigs, " "), nil
+	out := make([]byte, 0, len(s.keys)*(standardWebhookV1SigLen+1)-1)
+	for i, key := range s.keys {
+		if i > 0 {
+			out = append(out, ' ')
+		}
+		key.signInto(prefix, payload, &sig)
+		out = append(out, sig[:]...)
+	}
+	return string(out), nil
 }
 
-// ApplyHeaders writes the three Standard Webhooks v1 headers (webhook-id,
-// webhook-timestamp, webhook-signature) onto h for the given message.
+// ApplyHeaders writes webhook-id, webhook-timestamp, and webhook-signature onto h.
 func (s *Signer) ApplyHeaders(h http.Header, msgID string, ts time.Time, payload []byte) error {
 	signature, err := s.Sign(msgID, ts, payload)
 	if err != nil {
 		return err
 	}
-	h.Set(standardwebhooks.HeaderWebhookID, msgID)
-	h.Set(standardwebhooks.HeaderWebhookTimestamp, strconv.FormatInt(ts.Unix(), 10))
-	h.Set(standardwebhooks.HeaderWebhookSignature, signature)
+	h[canonicalHeaderWebhookID] = []string{msgID}
+	h[canonicalHeaderWebhookTimestamp] = []string{strconv.FormatInt(ts.Unix(), 10)}
+	h[canonicalHeaderWebhookSignature] = []string{signature}
 	return nil
 }
 
-// Verify checks payload against the Standard Webhooks v1 headers in h using
-// any active secret, enforcing the default replay window around now.
+// Verify checks payload against Standard Webhooks v1 headers using the default replay window.
 func (s *Signer) Verify(payload []byte, h http.Header, now time.Time) error {
 	return s.VerifyWithTolerance(payload, h, now, time.Duration(StandardWebhookToleranceSec)*time.Second)
 }
 
-// VerifyWithTolerance checks payload against Standard Webhooks v1 headers in h
-// using any active secret and a caller-specified replay tolerance around now.
+// VerifyWithTolerance checks payload against Standard Webhooks v1 headers within tolerance.
 func (s *Signer) VerifyWithTolerance(payload []byte, h http.Header, now time.Time, tolerance time.Duration) error {
-	msgID := h.Get(standardwebhooks.HeaderWebhookID)
-	msgSignature := h.Get(standardwebhooks.HeaderWebhookSignature)
-	msgTimestamp := h.Get(standardwebhooks.HeaderWebhookTimestamp)
+	var msgID, msgSignature, msgTimestamp string
+	if vals := h[canonicalHeaderWebhookID]; len(vals) > 0 {
+		msgID = vals[0]
+	}
+	if vals := h[canonicalHeaderWebhookSignature]; len(vals) > 0 {
+		msgSignature = vals[0]
+	}
+	if vals := h[canonicalHeaderWebhookTimestamp]; len(vals) > 0 {
+		msgTimestamp = vals[0]
+	}
 	if msgID == "" || msgSignature == "" || msgTimestamp == "" {
 		return fmt.Errorf("webhook: %w", errMissingSignatureHeaders)
 	}
@@ -93,24 +134,26 @@ func (s *Signer) VerifyWithTolerance(payload []byte, h http.Header, now time.Tim
 	if err != nil {
 		return fmt.Errorf("webhook: parse webhook-timestamp: %w", err)
 	}
-	ts := time.Unix(tsUnix, 0)
 	if tolerance <= 0 {
 		tolerance = time.Duration(StandardWebhookToleranceSec) * time.Second
 	}
-	switch delta := now.Sub(ts); {
+	switch delta := now.Sub(time.Unix(tsUnix, 0)); {
 	case delta > tolerance:
 		return fmt.Errorf("webhook: %w", errTimestampTooOld)
 	case delta < -tolerance:
 		return fmt.Errorf("webhook: %w", errTimestampTooNew)
 	}
+	var prefixBuf [128]byte
+	prefix := append(strconv.AppendInt(append(append(prefixBuf[:0], msgID...), '.'), tsUnix, 10), '.')
+	var expected, tokBuf [standardWebhookV1SigLen]byte
 	for _, key := range s.keys {
-		expected, err := key.Sign(msgID, ts, payload)
-		if err != nil {
-			return fmt.Errorf("webhook: verify message %q: %w", msgID, err)
-		}
+		key.signInto(prefix, payload, &expected)
 		for token := range strings.FieldsSeq(msgSignature) {
-			if hmac.Equal([]byte(token), []byte(expected)) {
-				return nil
+			if len(token) == standardWebhookV1SigLen {
+				copy(tokBuf[:], token)
+				if subtle.ConstantTimeCompare(tokBuf[:], expected[:]) == 1 {
+					return nil
+				}
 			}
 		}
 	}

@@ -8,6 +8,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -21,11 +22,6 @@ import (
 // source: https://www.rfc-editor.org/rfc/rfc8259#section-9
 // checked: 2027-01-01
 const maxIngestJSONDepth = 32
-
-var reservedInternalNamespaces = []string{
-	"job", "attempt", "system", "approval", "ilb", "dlq",
-	"platform_policy", "registration", "event_trigger", "internal",
-}
 
 // ErrPayloadTenantMismatch indicates an inbound webhook payload attempted to
 // specify a tenant_id that conflicts with the Source's bound tenant_id.
@@ -323,9 +319,10 @@ func decodeBoundedValue(dec *json.Decoder, depth int) (any, string) {
 }
 
 func lookupJSONPathScalar(doc map[string]any, path string) (string, bool) {
-	parts := strings.Split(strings.TrimSpace(path), ".")
+	rest := strings.TrimSpace(path)
 	var cur any = doc
-	for _, part := range parts {
+	for {
+		part, next, hasDot := strings.Cut(rest, ".")
 		if part == "" {
 			return "", false
 		}
@@ -337,8 +334,11 @@ func lookupJSONPathScalar(doc map[string]any, path string) (string, bool) {
 		if !ok || cur == nil {
 			return "", false
 		}
+		if !hasDot {
+			return stringifyScalar(cur)
+		}
+		rest = next
 	}
-	return stringifyScalar(cur)
 }
 
 func stringifyScalar(v any) (string, bool) {
@@ -353,7 +353,7 @@ func stringifyScalar(v any) (string, bool) {
 		}
 		return "false", true
 	case float64:
-		return fmt.Sprintf("%g", x), true
+		return strconv.FormatFloat(x, 'g', -1, 64), true
 	default:
 		return "", false
 	}
@@ -401,25 +401,50 @@ func BuildInboundOutboxData(sourceID string, ev webhook.IngestEvent, rawDelivery
 
 // CanonicalEventType returns the canonical "<source>.<type>" event type string.
 func CanonicalEventType(source, eventType string) string {
-	src := strings.ToLower(strings.TrimSpace(source))
-	typ := strings.ToLower(strings.TrimSpace(eventType))
+	src := toLowerASCIIFast(strings.TrimSpace(source))
+	typ := toLowerASCIIFast(strings.TrimSpace(eventType))
 	if src == "" {
 		return typ
 	}
-	if typ == "" || strings.HasPrefix(typ, src+".") {
+	if typ == "" || (len(typ) > len(src) && typ[len(src)] == '.' && typ[:len(src)] == src) {
 		return typ
 	}
 	return src + "." + typ
 }
 
-func isReservedInternalEventNamespace(name string) bool {
-	lower := strings.ToLower(strings.TrimSpace(name))
-	for _, ns := range reservedInternalNamespaces {
-		if lower == ns || strings.HasPrefix(lower, ns+".") {
-			return true
+func toLowerASCIIFast(s string) string {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 0x80 || (c >= 'A' && c <= 'Z') {
+			return strings.ToLower(s)
 		}
 	}
-	return false
+	return s
+}
+
+func isReservedInternalEventNamespace(name string) bool {
+	trimmed := strings.TrimSpace(name)
+	if dot := strings.IndexByte(trimmed, '.'); dot >= 0 {
+		trimmed = trimmed[:dot]
+	}
+	switch len(trimmed) {
+	case 3:
+		return strings.EqualFold(trimmed, "job") || strings.EqualFold(trimmed, "ilb") || strings.EqualFold(trimmed, "dlq")
+	case 6:
+		return strings.EqualFold(trimmed, "system")
+	case 7:
+		return strings.EqualFold(trimmed, "attempt")
+	case 8:
+		return strings.EqualFold(trimmed, "approval") || strings.EqualFold(trimmed, "internal")
+	case 12:
+		return strings.EqualFold(trimmed, "registration")
+	case 13:
+		return strings.EqualFold(trimmed, "event_trigger")
+	case 15:
+		return strings.EqualFold(trimmed, "platform_policy")
+	default:
+		return false
+	}
 }
 
 // ExtractNumericPriority returns a top-level numeric priority from rawBody if present.

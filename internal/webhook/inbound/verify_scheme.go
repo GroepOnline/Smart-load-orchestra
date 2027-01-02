@@ -109,22 +109,27 @@ func VerifyRequestSignature(
 	}
 }
 
+var inboundDeliveryIDHeaders = [4]string{
+	"Idempotency-Key",
+	HeaderGitHubDelivery,
+	standardwebhooks.HeaderWebhookID,
+	HeaderLinearDelivery,
+}
+
 // DeriveInboundDeliveryID returns a deterministic delivery identifier for an
 // inbound webhook request when Idempotency-Key is omitted, inspecting vendor
 // delivery headers before falling back to a SHA-256 digest of rawBody.
 func DeriveInboundDeliveryID(header http.Header, rawBody []byte) string {
-	for _, name := range []string{
-		"Idempotency-Key",
-		HeaderGitHubDelivery,
-		standardwebhooks.HeaderWebhookID,
-		HeaderLinearDelivery,
-	} {
+	for _, name := range inboundDeliveryIDHeaders {
 		if val := strings.TrimSpace(header.Get(name)); val != "" {
 			return val
 		}
 	}
 	sum := sha256.Sum256(rawBody)
-	return "sha256:" + hex.EncodeToString(sum[:])
+	var out [7 + sha256.Size*2]byte
+	copy(out[:7], "sha256:")
+	hex.Encode(out[7:], sum[:])
+	return string(out[:])
 }
 
 func verifyLinearSignature(secrets []string, rawBody []byte, header http.Header, now time.Time, tolerance time.Duration) error {
@@ -132,15 +137,17 @@ func verifyLinearSignature(secrets []string, rawBody []byte, header http.Header,
 	if sigHex == "" {
 		return fmt.Errorf("webhook: %w", errMissingSignatureHeaders)
 	}
-	sigBytes, err := hex.DecodeString(sigHex)
-	if err != nil || len(sigBytes) != sha256.Size {
+	var sigBuf [sha256.Size]byte
+	if !decodeSHA256Hex(sigHex, &sigBuf) {
 		return fmt.Errorf("webhook: %w", errNoMatchingSignature)
 	}
 	if err := checkOptionalLinearTimestamp(rawBody, now, tolerance); err != nil {
 		return err
 	}
+	var macBuf [sha256.Size]byte
 	for _, secret := range secrets {
-		if hmac.Equal(sigBytes, computeHMACSHA256([]byte(secret), rawBody)) {
+		computeHMACSHA256Into(secret, nil, rawBody, &macBuf)
+		if subtle.ConstantTimeCompare(sigBuf[:], macBuf[:]) == 1 {
 			return nil
 		}
 	}
@@ -178,12 +185,14 @@ func verifyGitHubSignature(secrets []string, rawBody []byte, header http.Header)
 	if !ok || sigHex == "" {
 		return fmt.Errorf("webhook: %w", errMissingSignatureHeaders)
 	}
-	sigBytes, err := hex.DecodeString(sigHex)
-	if err != nil || len(sigBytes) != sha256.Size {
+	var sigBuf [sha256.Size]byte
+	if !decodeSHA256Hex(sigHex, &sigBuf) {
 		return fmt.Errorf("webhook: %w", errNoMatchingSignature)
 	}
+	var macBuf [sha256.Size]byte
 	for _, secret := range secrets {
-		if hmac.Equal(sigBytes, computeHMACSHA256([]byte(secret), rawBody)) {
+		computeHMACSHA256Into(secret, nil, rawBody, &macBuf)
+		if subtle.ConstantTimeCompare(sigBuf[:], macBuf[:]) == 1 {
 			return nil
 		}
 	}
@@ -213,28 +222,53 @@ func verifyComposioSignature(secrets []string, rawBody []byte, header http.Heade
 				return nil
 			}
 		}
-		signedPayload := []byte(msgID + "." + msgTS + "." + string(rawBody))
-		if matchComposioTokens(secrets, signedPayload, msgSig) {
+		var prefixBuf [128]byte
+		prefix := append(prefixBuf[:0], msgID...)
+		prefix = append(prefix, '.')
+		prefix = append(prefix, msgTS...)
+		prefix = append(prefix, '.')
+		if matchComposioTokens(secrets, prefix, rawBody, msgSig) {
 			return nil
 		}
 	}
-	if matchComposioTokens(secrets, rawBody, msgSig) {
+	if matchComposioTokens(secrets, nil, rawBody, msgSig) {
 		return nil
 	}
 	return fmt.Errorf("webhook: %w", errNoMatchingSignature)
 }
 
-func matchComposioTokens(secrets []string, payload []byte, headerVal string) bool {
+func matchComposioTokens(secrets []string, prefix, payload []byte, headerVal string) bool {
+	var (
+		macBuf          [sha256.Size]byte
+		wantB64         [3 + 44]byte
+		wantHex         [sha256.Size * 2]byte
+		wantPrefixedHex [7 + sha256.Size*2]byte
+		tokBuf          [7 + sha256.Size*2]byte
+	)
+	wantB64[0], wantB64[1], wantB64[2] = 'v', '1', ','
+	copy(wantPrefixedHex[:7], "sha256=")
 	for _, secret := range secrets {
-		mac := computeHMACSHA256([]byte(secret), payload)
-		wantB64 := "v1," + base64.StdEncoding.EncodeToString(mac)
-		wantHex := hex.EncodeToString(mac)
-		wantPrefixedHex := "sha256=" + wantHex
+		computeHMACSHA256Into(secret, prefix, payload, &macBuf)
+		base64.StdEncoding.Encode(wantB64[3:], macBuf[:])
+		hex.Encode(wantHex[:], macBuf[:])
+		copy(wantPrefixedHex[7:], wantHex[:])
 		for token := range strings.FieldsSeq(headerVal) {
-			if hmac.Equal([]byte(token), []byte(wantB64)) ||
-				hmac.Equal([]byte(token), []byte(wantHex)) ||
-				hmac.Equal([]byte(token), []byte(wantPrefixedHex)) {
-				return true
+			switch len(token) {
+			case len(wantB64):
+				copy(tokBuf[:len(wantB64)], token)
+				if subtle.ConstantTimeCompare(tokBuf[:len(wantB64)], wantB64[:]) == 1 {
+					return true
+				}
+			case len(wantHex):
+				copy(tokBuf[:len(wantHex)], token)
+				if subtle.ConstantTimeCompare(tokBuf[:len(wantHex)], wantHex[:]) == 1 {
+					return true
+				}
+			case len(wantPrefixedHex):
+				copy(tokBuf[:len(wantPrefixedHex)], token)
+				if subtle.ConstantTimeCompare(tokBuf[:len(wantPrefixedHex)], wantPrefixedHex[:]) == 1 {
+					return true
+				}
 			}
 		}
 	}
@@ -251,18 +285,32 @@ func verifyBearerSecret(secrets []string, header http.Header) error {
 	if token == "" {
 		return fmt.Errorf("webhook: %w", errMissingSignatureHeaders)
 	}
+	tokenBytes := []byte(token)
 	for _, secret := range secrets {
-		if subtle.ConstantTimeCompare([]byte(token), []byte(secret)) == 1 {
+		if subtle.ConstantTimeCompare(tokenBytes, []byte(secret)) == 1 {
 			return nil
 		}
 	}
 	return fmt.Errorf("webhook: %w", errNoMatchingSignature)
 }
 
-func computeHMACSHA256(key, payload []byte) []byte {
-	mac := hmac.New(sha256.New, key)
+func decodeSHA256Hex(sigHex string, dst *[sha256.Size]byte) bool {
+	if len(sigHex) != sha256.Size*2 {
+		return false
+	}
+	var src [sha256.Size * 2]byte
+	copy(src[:], sigHex)
+	n, err := hex.Decode(dst[:], src[:])
+	return err == nil && n == sha256.Size
+}
+
+func computeHMACSHA256Into(key string, prefix, payload []byte, dst *[sha256.Size]byte) {
+	mac := hmac.New(sha256.New, []byte(key))
+	if len(prefix) > 0 {
+		_, _ = mac.Write(prefix)
+	}
 	_, _ = mac.Write(payload)
-	return mac.Sum(nil)
+	mac.Sum(dst[:0])
 }
 
 func checkReplayTolerance(ts, now time.Time, tolerance time.Duration) error {
