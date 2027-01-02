@@ -32,7 +32,6 @@ type Sweeper struct {
 	logger         *slog.Logger
 	clock          domain.Clock
 	migrationCheck func() error
-	fenceGuard     func(context.Context) error
 
 	traceCursor string
 	dlqCursor   string
@@ -83,12 +82,6 @@ func (s *Sweeper) Configure(logger *slog.Logger, migrationCheck func() error) {
 	s.migrationCheck = migrationCheck
 }
 
-// SetFenceGuard sets an optional worker lease epoch guard invoked before each
-// Valkey maintenance write pass.
-func (s *Sweeper) SetFenceGuard(guard func(context.Context) error) {
-	s.fenceGuard = guard
-}
-
 func (s *Sweeper) checkFence(ctx context.Context, guard func(context.Context) error) bool {
 	if guard == nil {
 		return true
@@ -97,19 +90,10 @@ func (s *Sweeper) checkFence(ctx context.Context, guard func(context.Context) er
 }
 
 // RunPass executes one bounded retention pass across events, decision traces,
-// and idle webhook DLQs using the sweeper's configured fence guard.
-func (s *Sweeper) RunPass(ctx context.Context) {
-	s.RunPassWithGuard(ctx, s.fenceGuard)
-}
-
-// RunPassWithGuard executes one bounded retention pass across events, decision
-// traces, and idle webhook DLQs using guard before each sub-pass.
-func (s *Sweeper) RunPassWithGuard(ctx context.Context, guard func(context.Context) error) {
+// and idle webhook DLQs using guard (when non-nil) before each sub-pass.
+func (s *Sweeper) RunPass(ctx context.Context, guard func(context.Context) error) {
 	if ctx.Err() != nil {
 		return
-	}
-	if guard == nil {
-		guard = s.fenceGuard
 	}
 	if s.migrationCheck != nil {
 		if err := s.migrationCheck(); err != nil {

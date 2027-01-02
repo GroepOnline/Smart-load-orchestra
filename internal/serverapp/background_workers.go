@@ -196,7 +196,7 @@ func startServeMaintenanceWorkers(ctx context.Context, logger *slog.Logger, trac
 	startSnapshotPushMaintenance(workers, logger, handlers)
 	if s := handlers.retentionSweeper; s != nil && (handlers.control != nil || handlers.controlService != nil || (handlers.node == nil && handlers.telemetry == nil)) && s.Ready(logger) {
 		s.Configure(logger, migCheck)
-		runLeasedPeriodicWorker(workers, "retention_maintenance", workerlease.KeyControlRetention, s.Interval(), handlers.workerLeaseWindow, handlers.workerLeaseStore, logger, s.RunPassWithGuard, handlers.workerLeaseMetrics)
+		runLeasedPeriodicWorker(workers, "retention_maintenance", workerlease.KeyControlRetention, s.Interval(), handlers.workerLeaseWindow, handlers.workerLeaseStore, logger, s.RunPass, handlers.workerLeaseMetrics)
 	}
 	return workers
 }

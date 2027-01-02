@@ -139,7 +139,7 @@ func TestSweeperRunPassSteadyStateZeroWaitAOFAndZeroEventPayloadReads(t *testing
 	counted.waitAOFCalle.Store(0)
 	counted.hmgetCalls.Store(0)
 
-	sweeper.RunPass(ctx)
+	sweeper.RunPass(ctx, nil)
 
 	if got := counted.waitAOFCalle.Load(); got != 0 {
 		t.Fatalf("steady-state WAITAOF calls = %d, want 0", got)
@@ -191,7 +191,7 @@ func TestSweeperDLQRetryOverflowHoldsCursorUntilCapacityOpens(t *testing.T) {
 
 	// Pass 1: r1 and r2 fill BatchSize=2; scanned s1/s2 also fail and overflow nextRetry.
 	// Cursor must stay on "page1" so s1/s2 are not silently dropped.
-	if _, hadErr := state.runWebhookDLQPass(context.Background(), state.fenceGuard); !hadErr {
+	if _, hadErr := state.runWebhookDLQPass(context.Background(), nil); !hadErr {
 		t.Fatal("expected hadErr=true on overflow pass")
 	}
 	if state.dlqCursor != "page1" {
@@ -203,7 +203,7 @@ func TestSweeperDLQRetryOverflowHoldsCursorUntilCapacityOpens(t *testing.T) {
 
 	// Pass 2: r1/r2 recover and only s1 fails -> s1 fits in nextRetry and cursor advances to "page2".
 	failAll = false
-	if _, hadErr := state.runWebhookDLQPass(context.Background(), state.fenceGuard); !hadErr {
+	if _, hadErr := state.runWebhookDLQPass(context.Background(), nil); !hadErr {
 		t.Fatal("expected hadErr=true when sub_s1 fails")
 	}
 	if state.dlqCursor != "page2" {
@@ -235,7 +235,7 @@ func TestSweeperDLQCancellationPreservedRetryCappedAtBatchSize(t *testing.T) {
 		dlqRetryIDs: []string{"sub_r1", "sub_r2", "sub_r3"},
 	}
 
-	if _, hadErr := state.runWebhookDLQPass(ctx, state.fenceGuard); hadErr {
+	if _, hadErr := state.runWebhookDLQPass(ctx, nil); hadErr {
 		t.Fatal("expected hadErr=false on graceful cancellation")
 	}
 	if len(state.dlqRetryIDs) != 2 || state.dlqRetryIDs[0] != "sub_r1" || state.dlqRetryIDs[1] != "sub_r2" {
@@ -272,7 +272,7 @@ func BenchmarkSweeperSteadyStateRunPass(b *testing.B) {
 	counted.hmgetCalls.Store(0)
 	b.ResetTimer()
 	for b.Loop() {
-		sweeper.RunPass(ctx)
+		sweeper.RunPass(ctx, nil)
 	}
 	b.StopTimer()
 	if counted.waitAOFCalle.Load() != 0 || counted.hmgetCalls.Load() != 0 {

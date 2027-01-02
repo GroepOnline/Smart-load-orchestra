@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "68ef965badb61732c7bc375e379223599c82b889",
-  "base_tree_sha": "69f2012ca69e84dfde9a03c8498ae9649e53f8a9",
-  "diff_digest_sha256": "5333dd60a78367365517e84231ade4548f6ed3d15fda421fe468d8b691995f7a",
+  "base_sha": "674bcaa3e29aa5ddea52f764c5555d1a609f01ad",
+  "base_tree_sha": "5dc424bad507e07007985f6f09c7601fbd307b42",
+  "diff_digest_sha256": "8ffdd307f72f4bc3d25d08d78d81c126052913158b20515432fb8cb678308263",
   "checks": [
     "verify-gate"
   ],
@@ -15,22 +15,22 @@
     {
       "path": "internal/retention/sweeper.go",
       "status": "M",
-      "sha256": "91445c685de8989b757c1b42de0d29cdc962ca9d01f738431cf4ec906f90eedd"
+      "sha256": "0f73d427890514a5866af38666eb282d53b629d3b34d57e4cded7766d8dbbefb"
     },
     {
       "path": "internal/retention/sweeper_preflight_test.go",
       "status": "M",
-      "sha256": "b4ad4ff144bd1187a9e231c0ffc6ff45c22ae8fa8374b35025f9318d6881fb44"
+      "sha256": "3d883be75ee21f33a2cb0a931296b9baa6db693c4a088285b2c15cc42447ea9d"
     },
     {
       "path": "internal/retention/sweeper_test.go",
       "status": "M",
-      "sha256": "ad037df4769ad881d3ae87b4f5b44c588b7c1c4a9cc94c1519303fb3dc703a4a"
+      "sha256": "574f30d8e994231fed66b14853fe37b3fb310030a13373efce955ea46f9b46c4"
     },
     {
       "path": "internal/serverapp/background_workers.go",
       "status": "M",
-      "sha256": "53db0279eb1382353f5bc7a7697e181c88f4703c979b1bd3b9299ae791cc4191"
+      "sha256": "310bc08b4c7f6ad6fd2d999c6cca872e5ec99a89a61bf07b6c5d81163d4d269f"
     },
     {
       "path": "internal/serverapp/backlog_worker_test.go",
@@ -50,7 +50,7 @@
     {
       "path": "internal/serverapp/worker_lease_fencing_test.go",
       "status": "M",
-      "sha256": "8d4ae27ab673bbb3b101214ccc280b3faf8ccb921d4781ffddc272693f51d33c"
+      "sha256": "b3c4aec26ec706874ac946c811659dc0c524838d93feb3484338483de6054eb3"
     },
     {
       "path": "internal/serverapp/worker_leases_test.go",
@@ -80,7 +80,7 @@
     {
       "path": "internal/workerlease/fence.go",
       "status": "M",
-      "sha256": "99ed9a965729d26b4f54d562f427bf09aab4533a9f2bc9285d71ade612024eef"
+      "sha256": "a769a47311e7b77d99c0d0ba41094fa3c1a19e06023770b3812aa75ef1f3531d"
     },
     {
       "path": "internal/workerlease/fence_test.go",

@@ -109,14 +109,14 @@ func TestSweeperLifecycleAndErrorPaths(t *testing.T) {
 
 	// Migration deferral skips reaping.
 	s.Configure(logger, func() error { return errors.New("pending") })
-	s.RunPass(context.Background())
+	s.RunPass(context.Background(), nil)
 	if reaper.eventPasses.Load() != 0 {
 		t.Fatalf("expected pass deferred during migration, got %d event passes", reaper.eventPasses.Load())
 	}
 
 	// Cleared migration runs full pass and logs completion.
 	s.Configure(logger, func() error { return nil })
-	s.RunPass(context.Background())
+	s.RunPass(context.Background(), nil)
 	if reaper.eventPasses.Load() != 1 || reaper.tracePasses.Load() != 1 {
 		t.Fatalf("expected 1 event and 1 trace pass, got %d and %d", reaper.eventPasses.Load(), reaper.tracePasses.Load())
 	}
@@ -127,7 +127,7 @@ func TestSweeperLifecycleAndErrorPaths(t *testing.T) {
 	// Canceled context returns immediately.
 	canceledCtx, cancel := context.WithCancel(context.Background())
 	cancel()
-	s.RunPass(canceledCtx)
+	s.RunPass(canceledCtx, nil)
 	if reaper.eventPasses.Load() != 1 {
 		t.Fatalf("expected canceled context to skip pass")
 	}
@@ -136,7 +136,7 @@ func TestSweeperLifecycleAndErrorPaths(t *testing.T) {
 	errReaper := &errorRetentionReaper{err: errors.New("valkey unavailable")}
 	errSweeper := NewSweeper(errReaper, nil, redisstore.Pin{}, cfg, metrics, fixedClock{now: time.Unix(1700000000, 0).UTC()})
 	errSweeper.Configure(logger, nil)
-	errSweeper.RunPass(context.Background())
+	errSweeper.RunPass(context.Background(), nil)
 	if !strings.Contains(logBuf.String(), "retention event reap pass failed") ||
 		!strings.Contains(logBuf.String(), "retention decision trace reap pass failed") {
 		t.Fatalf("expected error logs, got %q", logBuf.String())
@@ -254,7 +254,7 @@ func TestRetentionWorkerDLQRetryOnErrorAndShutdownCancellation(t *testing.T) {
 			metrics:   observability.NewRetentionMetrics(),
 			dlqCursor: "sub_start",
 		}
-		if _, hadErr := state.runWebhookDLQPass(context.Background(), state.fenceGuard); !hadErr {
+		if _, hadErr := state.runWebhookDLQPass(context.Background(), nil); !hadErr {
 			t.Fatal("expected hadErr=true when destination reap fails")
 		}
 		if state.dlqCursor != "sub_page2" {
@@ -264,7 +264,7 @@ func TestRetentionWorkerDLQRetryOnErrorAndShutdownCancellation(t *testing.T) {
 			t.Fatalf("dlqRetryIDs = %v, want [sub_fail]", state.dlqRetryIDs)
 		}
 		// Second pass must retry sub_fail AND reap sub_ok from the next page.
-		evicted, hadErr := state.runWebhookDLQPass(context.Background(), state.fenceGuard)
+		evicted, hadErr := state.runWebhookDLQPass(context.Background(), nil)
 		if !hadErr || evicted != 2 {
 			t.Fatalf("second pass = (evicted=%d, hadErr=%v), want (2, true)", evicted, hadErr)
 		}
@@ -299,7 +299,7 @@ func TestRetentionWorkerDLQRetryOnErrorAndShutdownCancellation(t *testing.T) {
 			},
 			metrics: metrics,
 		}
-		evicted, hadErr := state.runWebhookDLQPass(ctx, state.fenceGuard)
+		evicted, hadErr := state.runWebhookDLQPass(ctx, nil)
 		if hadErr {
 			t.Fatal("expected hadErr=false on graceful context cancellation")
 		}

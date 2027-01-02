@@ -7,8 +7,6 @@ import (
 	"log/slog"
 	"sync/atomic"
 	"time"
-
-	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
 )
 
 // ErrLeaseLost is the typed cancellation cause and guard error reported when a
@@ -152,24 +150,6 @@ func recordFenceRejection(metrics *Metrics, logger *slog.Logger, boundary string
 			"boundary", boundary,
 			"error", err,
 		)
-	}
-}
-
-// NewFenceGuard returns a boundary guard function that validates the active
-// context Fence against store (when store implements FenceVerifier), records
-// fencing rejection metrics, and emits a structured warning on rejection.
-func NewFenceGuard(store LeaseStore, metrics *Metrics, logger *slog.Logger, boundary string) func(context.Context) error {
-	verifier, _ := store.(FenceVerifier)
-	return func(ctx context.Context) error {
-		err := VerifyContextFence(ctx, verifier, clock.NowUTC())
-		if err == nil {
-			return nil
-		}
-		if errors.Is(err, ErrLeaseLost) {
-			fence, _ := FenceFromContext(ctx)
-			recordFenceRejection(metrics, logger, boundary, fence, err)
-		}
-		return err
 	}
 }
 

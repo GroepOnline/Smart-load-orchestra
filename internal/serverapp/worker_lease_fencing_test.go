@@ -130,16 +130,19 @@ func TestStaleWorkerFenceRejectedInMaintenanceAndSnapshotPush(t *testing.T) {
 	ctx := context.Background()
 
 	// Acquire fence N=1 for leader-a on retention, expire it, then let leader-b acquire N+1=2.
-	fence1, err := leaseStore.AcquireNext(ctx, workerlease.KeyControlRetention, "leader-a", clk.Now().Add(15*time.Second))
-	if err != nil || fence1 != 1 {
-		t.Fatalf("AcquireNext(retention, a) = (%d, %v)", fence1, err)
-	}
-	staleRetentionCtx := workerlease.WithFence(ctx, workerlease.Fence{
-		Key:       workerlease.KeyControlRetention,
-		HolderID:  "leader-a",
-		Token:     fence1,
-		ExpiresAt: clk.Now().Add(time.Minute),
+	retCoordA, err := workerlease.New(leaseStore, workerlease.Config{
+		Key:         workerlease.KeyControlRetention,
+		HolderID:    "leader-a",
+		LeaseWindow: 15 * time.Second,
+		Clock:       clk,
+		Logger:      logger,
+		Metrics:     metrics,
 	})
+	if err != nil || !retCoordA.EnsureLeadership(ctx) {
+		t.Fatalf("retCoordA EnsureLeadership failed: %v", err)
+	}
+	retFence1, _ := retCoordA.Fence()
+	staleRetentionCtx := workerlease.WithFence(ctx, retFence1)
 	clk.now = clk.now.Add(20 * time.Second)
 	fence2, err := leaseStore.AcquireNext(ctx, workerlease.KeyControlRetention, "leader-b", clk.Now().Add(15*time.Second))
 	if err != nil || fence2 != 2 {
@@ -152,24 +155,26 @@ func TestStaleWorkerFenceRejectedInMaintenanceAndSnapshotPush(t *testing.T) {
 		BatchSize: 10,
 	}, observability.NewRetentionMetrics(), clk)
 	sweeper.Configure(logger, nil)
-	sweeper.SetFenceGuard(workerlease.NewFenceGuard(leaseStore, metrics, logger, "retention_maintenance"))
-	sweeper.RunPass(staleRetentionCtx)
+	sweeper.RunPass(staleRetentionCtx, retCoordA.NewFenceGuard(logger, "retention_maintenance"))
 
 	if reaper.eventCalls.Load() != 0 || reaper.traceCalls.Load() != 0 {
 		t.Fatalf("stale retention worker executed writes: events=%d traces=%d", reaper.eventCalls.Load(), reaper.traceCalls.Load())
 	}
 
 	// Same check for snapshot_push: stale fence N=1 rejected before sequence allocation & HTTP egress.
-	snapFence1, err := leaseStore.AcquireNext(ctx, workerlease.KeySnapshotPush, "leader-a", clk.Now().Add(15*time.Second))
-	if err != nil || snapFence1 != 1 {
-		t.Fatalf("AcquireNext(snapshot, a) = (%d, %v)", snapFence1, err)
-	}
-	staleSnapCtx := workerlease.WithFence(ctx, workerlease.Fence{
-		Key:       workerlease.KeySnapshotPush,
-		HolderID:  "leader-a",
-		Token:     snapFence1,
-		ExpiresAt: clk.Now().Add(time.Minute),
+	snapCoordA, err := workerlease.New(leaseStore, workerlease.Config{
+		Key:         workerlease.KeySnapshotPush,
+		HolderID:    "leader-a",
+		LeaseWindow: 15 * time.Second,
+		Clock:       clk,
+		Logger:      logger,
+		Metrics:     metrics,
 	})
+	if err != nil || !snapCoordA.EnsureLeadership(ctx) {
+		t.Fatalf("snapCoordA EnsureLeadership failed: %v", err)
+	}
+	snapFence1, _ := snapCoordA.Fence()
+	staleSnapCtx := workerlease.WithFence(ctx, snapFence1)
 	clk.now = clk.now.Add(20 * time.Second)
 	if _, err := leaseStore.AcquireNext(ctx, workerlease.KeySnapshotPush, "leader-b", clk.Now().Add(15*time.Second)); err != nil {
 		t.Fatalf("AcquireNext(snapshot, b): %v", err)
@@ -189,7 +194,7 @@ func TestStaleWorkerFenceRejectedInMaintenanceAndSnapshotPush(t *testing.T) {
 		Secrets:               []string{testSnapshotSigningSecret("stale-fence-snapshot-secret-32b!")},
 		Timeout:               time.Second,
 		AllowInsecureLoopback: true,
-	}, &sharedMonotonicSeqAlloc{}, workerlease.NewFenceGuard(leaseStore, metrics, logger, "snapshot_push"))
+	}, &sharedMonotonicSeqAlloc{}, snapCoordA.NewFenceGuard(logger, "snapshot_push"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +300,7 @@ func TestCoordinatorBoundGuardLongRenewedPassAndFailover(t *testing.T) {
 		t.Fatalf("executedSteps = %d; want 6 across 24s renewed pass", got)
 	}
 
-	// Verify retention Sweeper.RunPassWithGuard succeeds past initial 15s expiry
+	// Verify retention Sweeper.RunPass succeeds past initial 15s expiry
 	// and rejects trailing sub-pass after failover to leader-b.
 	retCoord, err := workerlease.New(leaseStore, workerlease.Config{
 		Key:         workerlease.KeyControlRetention,
@@ -328,7 +333,7 @@ func TestCoordinatorBoundGuardLongRenewedPassAndFailover(t *testing.T) {
 			return
 		}
 		// Now 20s past initial Fence.ExpiresAt (15s), but lease is renewed in Valkey.
-		sweeper.RunPassWithGuard(passCtx, retGuard)
+		sweeper.RunPass(passCtx, retGuard)
 	}) {
 		t.Fatal("retention leader-a failed to run")
 	}
@@ -343,7 +348,7 @@ func TestCoordinatorBoundGuardLongRenewedPassAndFailover(t *testing.T) {
 		t.Fatalf("leader-b AcquireNext: %v", err)
 	}
 	staleCtx := workerlease.WithFence(context.Background(), staleFence)
-	sweeper.RunPassWithGuard(staleCtx, retGuard)
+	sweeper.RunPass(staleCtx, retGuard)
 	if reaper.eventCalls.Load() != 1 || reaper.traceCalls.Load() != 1 {
 		t.Fatalf("stale leader-a executed after failover: counts = (%d, %d); want (1, 1)", reaper.eventCalls.Load(), reaper.traceCalls.Load())
 	}
@@ -381,7 +386,7 @@ func TestRenewedWorkerPassExceedingTwoLeaseWindowsPassesFenceGuard(t *testing.T)
 	}
 	defer func() { _ = coord.Release(context.Background()) }()
 
-	guard := workerlease.NewFenceGuard(leaseStore, metrics, logger, "mutation_journal_maintenance")
+	guard := coord.NewFenceGuard(logger, "mutation_journal_maintenance")
 	var completedSteps atomic.Int32
 	var initialExpiry, finalExpiry time.Time
 
@@ -430,17 +435,24 @@ func TestRenewedWorkerPassExceedingTwoLeaseWindowsPassesFenceGuard(t *testing.T)
 		t.Fatalf("unexpected fence rejection recorded for actively renewed pass:\n%s", prom.String())
 	}
 
-	// Unrenewed static expired fence still fails CheckGuard with ErrLeaseLost and records rejection.
+	// Unrenewed static expired fence still fails VerifyContextFence with ErrLeaseLost,
+	// and releasing leadership causes the coordinator guard to reject with ErrLeaseLost.
 	expiredCtx := workerlease.WithFence(context.Background(), workerlease.Fence{
 		Key:       workerlease.KeyControlMaintenance,
 		HolderID:  "leader-a",
 		Token:     coord.FenceToken(),
 		ExpiresAt: time.Now().UTC().Add(-time.Second),
 	})
+	if err := workerlease.VerifyContextFence(expiredCtx, leaseStore, time.Now().UTC()); !errors.Is(err, workerlease.ErrLeaseLost) {
+		t.Fatalf("expired VerifyContextFence err = %v; want ErrLeaseLost", err)
+	}
+	if err := coord.Release(context.Background()); err != nil {
+		t.Fatalf("coord.Release: %v", err)
+	}
 	if workerlease.CheckGuard(expiredCtx, guard) {
-		t.Fatal("expected CheckGuard to reject expired unrenewed fence")
+		t.Fatal("expected CheckGuard to reject fence after leadership release")
 	}
 	if err := guard(expiredCtx); !errors.Is(err, workerlease.ErrLeaseLost) {
-		t.Fatalf("expired guard err = %v; want ErrLeaseLost", err)
+		t.Fatalf("released guard err = %v; want ErrLeaseLost", err)
 	}
 }
