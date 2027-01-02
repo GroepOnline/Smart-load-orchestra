@@ -193,6 +193,11 @@ func makeSyntheticRepoFixture(t *testing.T) string {
 		if err := os.WriteFile(full, []byte(content), 0o640); err != nil {
 			t.Fatalf("write %s: %v", rel, err)
 		}
+		// Enforce 0640 explicitly so fixture modes do not depend on process umask
+		// (e.g. hardened self-hosted runners with umask 0077).
+		if err := os.Chmod(full, 0o640); err != nil {
+			t.Fatalf("chmod %s: %v", rel, err)
+		}
 	}
 	return repo
 }

@@ -57,7 +57,7 @@
     <p class="muted-copy">No execution attempts recorded for this job yet.</p>
   {:else}
     {#each attempts as att (att.id)}
-      {@const hitRate = computeAttemptHitRate(att.cache_telemetry)}
+      {@const hitRate = computeAttemptHitRate(att.cache_telemetry ?? undefined)}
       {@const isExpanded = expandedAttemptId === att.id}
       {@const rawLogs = store.logsByAttempt[att.id] ?? []}
       {@const logsBusy = Boolean(store.logsLoading[att.id])}
@@ -73,7 +73,7 @@
           <div class="min-w-0">
             <div class="mono att-id truncate">{att.id}</div>
             <div class="att-meta truncate">
-              {att.system_id} · {formatDurationMs(att.measured_duration_ms)}
+              {att.system_id} · {formatDurationMs(att.measured_duration_ms ?? undefined)}
               {#if hitRate !== undefined}
                 · cache {formatHitRate(hitRate)}
               {/if}
@@ -83,7 +83,7 @@
         </button>
 
         <div class="att-foot">
-          <span class="muted-copy">{formatRelativeTime(att.updated_at)}</span>
+          <span class="muted-copy">{att.updated_at ? formatRelativeTime(att.updated_at) : "—"}</span>
           <span class="log-cue">{isExpanded ? "Hide logs" : "View logs"}</span>
         </div>
 

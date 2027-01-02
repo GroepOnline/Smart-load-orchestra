@@ -44,8 +44,18 @@ func sampleGraph() Graph {
 				ArtifactInputs: []domain.ArtifactInput{
 					{Path: "dist/**", Dest: "release/", Required: true},
 				},
+				OutputInputs: []domain.OutputInput{
+					{Key: "sha", Env: "BUILD_SHA", NeedsJobID: "build", Required: true},
+				},
 			},
-			{FromJobID: "job_01J00000000000000000000002", ToJobID: "job_01J00000000000000000000003", Status: "waiting"},
+			{
+				FromJobID: "job_01J00000000000000000000002",
+				ToJobID:   "job_01J00000000000000000000003",
+				Status:    "waiting",
+				OutputInputs: []domain.OutputInput{
+					{Key: "version", Env: "APP_VERSION", Required: true},
+				},
+			},
 			{FromJobID: "job_01J00000000000000000000003", ToJobID: "job_01J00000000000000000000004", AllowFailure: true, Status: "satisfied_allow_failure"},
 		},
 		Truncated:        true,
@@ -103,6 +113,7 @@ func TestRenderFormats(t *testing.T) {
 		"kind: workload",
 		"Trigger: source=webhook event_type=push subject=refs/heads/main label=ci trigger_id=trg_1 schedule_id=sch_1",
 		"kind=approval_gate",
+		"outputs=version=APP_VERSION*",
 		"Multi-hop nodes (1):",
 		"Warning: graph truncated (max_depth)",
 	} {
@@ -119,6 +130,8 @@ func TestRenderFormats(t *testing.T) {
 		"Upstream:",
 		"[approval_gate] job_01J00000000000000000000002 (awaiting_approval)",
 		"artifacts=dist/**->release/*",
+		"outputs=sha=BUILD_SHA@build*",
+		"outputs=version=APP_VERSION*",
 		"Downstream:",
 		"satisfied (allow_failure), allow_failure",
 		"Warning: graph truncated (max_depth)",
@@ -136,6 +149,8 @@ func TestRenderFormats(t *testing.T) {
 		"flowchart TD",
 		`job_01J00000000000000000000002{"job_01J00000000000000000000002\napproval_gate (awaiting_approval)"}`,
 		`artifacts: dist/**->release/*`,
+		`outputs: sha=BUILD_SHA@build*`,
+		`outputs: version=APP_VERSION*`,
 		`job_01J00000000000000000000003 -.->|"satisfied (allow_failure)"| job_01J00000000000000000000004`,
 		`style job_01J00000000000000000000003 stroke-width:3px`,
 		`%% Warning: graph truncated (max_depth)`,
@@ -155,6 +170,9 @@ func TestRenderFormats(t *testing.T) {
 	}
 	if report.JobID != g.RootJobID || len(report.Upstream) != 1 || len(report.Downstream) != 1 || len(report.Nodes) != 4 {
 		t.Fatalf("unexpected report: %+v", report)
+	}
+	if len(report.Upstream[0].OutputInputs) != 1 || report.Upstream[0].OutputInputs[0].Env != "APP_VERSION" {
+		t.Fatalf("expected upstream output_inputs in json report: %+v", report.Upstream[0])
 	}
 }
 
@@ -309,21 +327,21 @@ func TestRenderOutputInputsAcrossFormats(t *testing.T) {
 	if err := Render(&tableBuf, g, "table"); err != nil {
 		t.Fatalf("table render: %v", err)
 	}
-	if !strings.Contains(tableBuf.String(), "outputs=image_digest=IMG_DIGEST*,tag->needs.build") {
+	if !strings.Contains(tableBuf.String(), "outputs=image_digest=IMG_DIGEST*,tag@build") {
 		t.Fatalf("table missing outputs:\n%s", tableBuf.String())
 	}
 
 	if err := Render(&treeBuf, g, "tree"); err != nil {
 		t.Fatalf("tree render: %v", err)
 	}
-	if !strings.Contains(treeBuf.String(), "outputs=image_digest=IMG_DIGEST*,tag->needs.build") {
+	if !strings.Contains(treeBuf.String(), "outputs=image_digest=IMG_DIGEST*,tag@build") {
 		t.Fatalf("tree missing outputs:\n%s", treeBuf.String())
 	}
 
 	if err := Render(&mermaidBuf, g, "mermaid"); err != nil {
 		t.Fatalf("mermaid render: %v", err)
 	}
-	if !strings.Contains(mermaidBuf.String(), "outputs: image_digest=IMG_DIGEST*,tag->needs.build") {
+	if !strings.Contains(mermaidBuf.String(), "outputs: image_digest=IMG_DIGEST*,tag@build") {
 		t.Fatalf("mermaid missing outputs:\n%s", mermaidBuf.String())
 	}
 

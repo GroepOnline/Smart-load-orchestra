@@ -5,32 +5,67 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "e331d8ddbace32b6a2948769a2261abe43b9779d",
-  "base_tree_sha": "b052c64b3b29bd7cb04e559d326db4098dedb64d",
-  "diff_digest_sha256": "127653cc767869571606d657111928ea6a044d28359f3c88dd10959557309a69",
+  "base_sha": "eedb32a60431adad4ebffb7aa8946e53ed820d1c",
+  "base_tree_sha": "df2e6fe0af7fb8e596bd1ac10e9af9ff48661c70",
+  "diff_digest_sha256": "28a40cd304afaec1c20840f2f5de6b214f68850db8f867b3e1c18311c84549ee",
   "checks": [
     "verify-gate"
   ],
   "changed_files": [
     {
-      "path": "internal/nodeapi/channel_hub_test.go",
-      "status": "M",
-      "sha256": "023a54b0afbcec349580b6714f2471d7140fc6f1baa6ec0f4ecc771e83d0a6d5"
+      "path": "internal/auth/auth_bench_test.go",
+      "status": "A",
+      "sha256": "959235ea28fbc010e143391a0269a6c2c60c52f4bf0db5a65f9d69a2d659593a"
     },
     {
-      "path": "internal/nodeapi/reaper_drain_test.go",
-      "status": "M",
-      "sha256": "57292d32cfcbbe44fcbe05950b55e932e9f0509482fac3b7dab5b867822ae005"
+      "path": "internal/auth/auth_hotpath_test.go",
+      "status": "A",
+      "sha256": "d39b0eddfffa754b7c3e30d92979a8e7789f9fcfa86a892aa9dcd6f0b09dcd64"
     },
     {
-      "path": "internal/nodeapi/redis_test_helpers_test.go",
+      "path": "internal/auth/dpop_replay.go",
       "status": "M",
-      "sha256": "10656689a4220468647def97ab577f66bcc331ce12ddea7b637b9da789e013be"
+      "sha256": "ad3bc48f32a23189905a8ebdbd82b6b360915b970d948e63f8c38539ee65c92c"
     },
     {
-      "path": "internal/nodeapi/service_test.go",
+      "path": "internal/auth/dpop_verify.go",
       "status": "M",
-      "sha256": "181dc80c2d51c995bcf9fd1005e16d072127eee38532d34f615061c57d9f74b2"
+      "sha256": "77a8c9ff05eb1942445e47a18699da109cc6559e3d1519d5d1a013376e17ae51"
+    },
+    {
+      "path": "internal/auth/dpopfast/doc.go",
+      "status": "A",
+      "sha256": "38d7d28d05f83c1401c92d087545139018c414bcc2f8fc3bdfa1c712db30c410"
+    },
+    {
+      "path": "internal/auth/dpopfast/dpop_fast.go",
+      "status": "A",
+      "sha256": "e269ac7e2a018a1bb625629435bb0860ce35c2eb71c0cbc435a461258e68c982"
+    },
+    {
+      "path": "internal/auth/dpopfast/dpop_fast_test.go",
+      "status": "A",
+      "sha256": "5e2a3da36272b06e88454d1469ae1b292258456beb7f01dfbbda8117a1b55cee"
+    },
+    {
+      "path": "internal/auth/jwt_verify.go",
+      "status": "M",
+      "sha256": "3837073bc6819587867a5a7de40db765ef3cfcddf03b9d67bfe56ad981865fcd"
+    },
+    {
+      "path": "internal/auth/middleware.go",
+      "status": "M",
+      "sha256": "e4a243f087feb6849fc9e075e3fed6369f4495e20262c9f684d5fbbf935c6dac"
+    },
+    {
+      "path": "internal/auth/oauth_dpop_test.go",
+      "status": "M",
+      "sha256": "7ef5cccf80616255986b63066305006ee821e7b81b79ea72f62c3cba796fdb52"
+    },
+    {
+      "path": "tools/check-file-budgets/baseline.json",
+      "status": "M",
+      "sha256": "7f95427dfe75871b5e46fc7377a367aef1e9af2138482b84d54f5647ca6aa134"
     }
   ],
   "proof_artifacts": [

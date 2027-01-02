@@ -122,7 +122,7 @@ func TestJobAttemptsTableAndOverviewCacheWarmth(t *testing.T) {
 	if err != nil {
 		t.Fatalf("job attempts --format table: %v", err)
 	}
-	for _, want := range []string{"ATTEMPT_ID", "att_01", "1.20s", "90.0% (9/10)", "15ms", "tag=v1"} {
+	for _, want := range []string{"ID", "STATE", "att_01", "succeeded", "hit=9 miss=1", "lat=15ms", "tag=v1"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("job attempts table missing %q:\n%s", want, out)
 		}

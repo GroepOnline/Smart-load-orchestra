@@ -11,13 +11,11 @@ import (
 
 	"github.com/spf13/pflag"
 
-	"github.com/GroepOnline/Smart-load-orchestra/internal/cli/jobflags"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/cliapp/execcmd"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/cliapp/ops"
 )
 
-type jobAttemptSummary struct {
-	ID string `json:"id"`
-}
+type jobAttemptsPage = execcmd.AttemptsPage
 
 func isJobSubcommand(arg string) bool {
 	switch arg {
@@ -34,8 +32,7 @@ func jobFlagTakesValue(flag string) bool {
 		"--state", "--tenant-id", "--repository-id", "--pool-id", "--cursor", "--limit",
 		"--profile-id", "--priority", "--cpu-millis", "--memory-bytes", "--disk-bytes", "--budget-id",
 		"--ids", "--reason", "--depends-on", "--service-ref", "--service", "--output-input",
-		"--format", "--file", "-f", "--source-id", "--trust-tier",
-		"--handoff-mode", "--estimated-units":
+		"--format", "--file", "-f", "--source-id", "--trust-tier", "--handoff-mode", "--estimated-units":
 		return true
 	default:
 		return false
@@ -45,15 +42,15 @@ func jobFlagTakesValue(flag string) bool {
 func jobUsage(w io.Writer) {
 	_, _ = fmt.Fprint(w, `Usage:
   chef-cli job <jobId> [--endpoint <url>]
-  chef-cli job create [--file <path|->] [--resolve-defaults] [--depends-on <job_id>[:allow_failure]] [--service-ref <name>] [--service <name=image[,port=N][,env=K=V]|json>] [--output-input <job_id>:<key>=<env>[:required]] [--tenant-id <id>] [--pool-id <id>] [--source-id <id>] [--profile-id <id>] [--idempotency-key <key>] [--dry-run] [--endpoint <url>]
-  chef-cli job template [--tenant-id <id>] [--pool-id <id>] [--source-id <id>] [--profile-id <id>] [--priority <n>] [--trust-tier <tier>] [--handoff-mode <mode>] [--estimated-units <n>] [--budget-id <id>] [--depends-on <job_id>[:allow_failure]] [--service-ref <name>] [--service <spec>] [--output-input <job_id>:<key>=<env>[:required]] [--endpoint <url>]
+  chef-cli job create [--file <path|->] [--resolve-defaults] [--depends-on <job_id>[:allow_failure]] [--service-ref <name>] [--service <name=image|json>] [--output-input <job_id:key[=env][@needs][:required]>] [--tenant-id <id>] [--pool-id <id>] [--source-id <id>] [--profile-id <id>] [--idempotency-key <key>] [--dry-run] [--endpoint <url>]
+  chef-cli job template [--tenant-id <id>] [--pool-id <id>] [--source-id <id>] [--profile-id <id>] [--priority <n>] [--trust-tier <tier>] [--handoff-mode <mode>] [--estimated-units <n>] [--budget-id <id>] [--depends-on <job_id>[:allow_failure]] [--service-ref <name>] [--service <name=image|json>] [--output-input <job_id:key[=env][@needs][:required]>] [--endpoint <url>]
   chef-cli job batch --file <path|-> [--idempotency-key <key>] [--dry-run] [--expected-dispatch-mode <shadow|canary|live>] [--endpoint <url>]
   chef-cli job retry-subgraph <jobId> [--file <path|->] [--idempotency-key <key>] [--dry-run] [--expected-dispatch-mode <shadow|canary|live>] [--endpoint <url>]
   chef-cli job deps <jobId> [--format table|tree|mermaid|json] [--depth <n>] [--direction both|upstream|downstream] [--json] [--endpoint <url>]
   chef-cli job approve <jobId> [--if-match <rev>] [--idempotency-key <key>] [--yes] [--dry-run] [--endpoint <url>]
   chef-cli job reject <jobId> [--if-match <rev>] [--idempotency-key <key>] [--yes] [--dry-run] [--endpoint <url>]
   chef-cli job list [--state <state>] [--tenant-id <id>] [--repository-id <id>] [--pool-id <id>] [--cursor <cursor>] [--limit <n>] [--endpoint <url>]
-  chef-cli job attempts <jobId> [--cursor <cursor>] [--format json|table] [--table] [--json] [--endpoint <url>]
+  chef-cli job attempts <jobId> [--cursor <cursor>] [--format table|json] [--table] [--json] [--endpoint <url>]
   chef-cli job cancel <jobId> [--idempotency-key <key>] [--dry-run] [--endpoint <url>]
   chef-cli job cancel (--ids <id[,id...]> | [--state <state>] [--tenant-id <id>] [--repository-id <id>] [--pool-id <id>] [--cursor <cursor>] [--yes]) [--limit <n>] [--reason <text>] [--idempotency-key <key>] [--dry-run] [--endpoint <url>]
   chef-cli job retry <jobId> [--pool-id <id>] [--profile-id <id>] [--priority <n>] [--cpu-millis <n>] [--memory-bytes <n>] [--disk-bytes <n>] [--budget-id <id>] [--idempotency-key <key>] [--dry-run] [--expected-dispatch-mode <shadow|canary|live>] [--endpoint <url>]
@@ -95,11 +92,6 @@ func jobCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 	return idGetCmd("job", "/v1/control/jobs/{id}")(ctx, args, stdin, stdout, stderr)
 }
 
-type jobAttemptsPage struct {
-	Items      []jobAttemptSummary `json:"items"`
-	NextCursor string              `json:"next_cursor,omitempty"`
-}
-
 func jobAttemptsPath(jobID, cursor string) string {
 	path := "/v1/telemetry/jobs/" + jobID + "/attempts"
 	if cursor != "" {
@@ -115,7 +107,7 @@ func jobAttemptsCmd(ctx context.Context, args []string, stdout, stderr io.Writer
 	fs.SetOutput(stderr)
 	endpoint := fs.String("endpoint", "", telemetryEndpointFlagHelp)
 	cursor := fs.String("cursor", "", "exclusive pagination cursor from the previous page")
-	format := fs.String("format", "json", "output format (json|table)")
+	format := fs.String("format", "table", "output format (table|json)")
 	asTable := fs.Bool("table", false, "emit formatted attempt telemetry table (alias for --format table)")
 	asJSON := fs.Bool("json", false, "emit raw JSON response (alias for --format json)")
 	if err := fs.Parse(args); err != nil {
@@ -143,11 +135,11 @@ func jobAttemptsCmd(ctx context.Context, args []string, stdout, stderr io.Writer
 	if effectiveFormat == "json" {
 		return telemetryGetPath(ctx, ep.BaseURL, ep.ControlFallback, path, stdout)
 	}
-	body, err := telemetryGetJSONBody(ctx, ep.BaseURL, ep.ControlFallback, path)
+	page, err := fetchJobAttemptsPage(ctx, ep.BaseURL, ep.ControlFallback, jobID, strings.TrimSpace(*cursor))
 	if err != nil {
 		return err
 	}
-	return jobflags.WriteAttemptsTable(stdout, body)
+	return execcmd.WriteJobAttemptsTable(stdout, page)
 }
 
 func resolveAttemptsFormat(raw string, formatChanged, asTable, asJSON bool) (string, error) {
@@ -168,12 +160,12 @@ func resolveAttemptsFormat(raw string, formatChanged, asTable, asJSON bool) (str
 		return "json", nil
 	}
 	switch f {
-	case "", "json":
-		return "json", nil
-	case "table":
+	case "", "table":
 		return "table", nil
+	case "json":
+		return "json", nil
 	default:
-		return "", fmt.Errorf("invalid --format %q (want json or table)", raw)
+		return "", fmt.Errorf("invalid --format %q (want table or json)", raw)
 	}
 }
 

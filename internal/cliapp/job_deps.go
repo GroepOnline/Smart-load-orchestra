@@ -11,14 +11,63 @@ import (
 
 	"github.com/spf13/pflag"
 
-	"github.com/GroepOnline/Smart-load-orchestra/internal/cli/jobflags"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/cli/jobgraph"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/cli/onboard"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/cliapp/execcmd"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
+func parseDependsOnFlag(raw string) (domain.JobDependency, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return domain.JobDependency{}, fmt.Errorf("invalid --depends-on %q: empty value", raw)
+	}
+	id, suffix, hasSuffix := strings.Cut(trimmed, ":")
+	if err := domain.ValidateEntityID(domain.KindJob, id); err != nil {
+		return domain.JobDependency{}, fmt.Errorf("invalid --depends-on %q: %w", raw, err)
+	}
+	allowFailure := false
+	if hasSuffix {
+		switch strings.TrimSpace(suffix) {
+		case "allow_failure", "true":
+			allowFailure = true
+		case "false":
+			allowFailure = false
+		default:
+			return domain.JobDependency{}, fmt.Errorf("invalid --depends-on %q: unknown modifier %q (want allow_failure, true, or false)", raw, suffix)
+		}
+	}
+	return domain.JobDependency{JobID: id, AllowFailure: allowFailure}, nil
+}
+
 func mergeDependsOnFlags(existing []domain.JobDependency, rawFlags []string) ([]domain.JobDependency, error) {
-	return jobflags.MergeDependsOnFlags(existing, rawFlags)
+	var out []domain.JobDependency
+	seen := make(map[string]struct{})
+	for _, dep := range existing {
+		if err := domain.ValidateEntityID(domain.KindJob, dep.JobID); err != nil {
+			return nil, fmt.Errorf("invalid depends_on job %q: %w", dep.JobID, err)
+		}
+		if _, dup := seen[dep.JobID]; dup {
+			return nil, fmt.Errorf("duplicate depends_on job %q", dep.JobID)
+		}
+		seen[dep.JobID] = struct{}{}
+		out = append(out, dep)
+	}
+	for _, raw := range rawFlags {
+		dep, err := parseDependsOnFlag(raw)
+		if err != nil {
+			return nil, err
+		}
+		if _, dup := seen[dep.JobID]; dup {
+			return nil, fmt.Errorf("duplicate --depends-on job %q", dep.JobID)
+		}
+		seen[dep.JobID] = struct{}{}
+		out = append(out, dep)
+	}
+	if len(out) > domain.MaxJobDependencies {
+		return nil, fmt.Errorf("too many --depends-on entries (%d, max %d)", len(out), domain.MaxJobDependencies)
+	}
+	return out, nil
 }
 
 func jobCreateCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
@@ -36,9 +85,9 @@ func jobCreateCmd(ctx context.Context, args []string, stdin io.Reader, stdout, s
 	estimatedUnits := fs.Int64("estimated-units", 1, "estimated execution units")
 	budgetID := fs.String("budget-id", "", "optional budget id (bud_...)")
 	dependsOn := fs.StringArray("depends-on", nil, "upstream dependency <job_id>[:allow_failure] (repeatable)")
-	serviceRefs := fs.StringArray("service-ref", nil, "profile service template reference name (repeatable)")
-	services := fs.StringArray("service", nil, "inline sidecar <name>=<image>[,port=N][,env=K=V] or JSON (repeatable)")
-	outputInputs := fs.StringArray("output-input", nil, "upstream output binding <job_id>:<key>=<env>[:required] (repeatable)")
+	serviceRefs := fs.StringArray("service-ref", nil, "profile service template name to attach as sidecar (repeatable)")
+	services := fs.StringArray("service", nil, "inline sidecar <name>=<image>[,port=<n>][,tcp_port=<n>][,cpu=<m>][,memory=<b>] or JSON object (repeatable)")
+	outputInputs := fs.StringArray("output-input", nil, "upstream output binding <job_id>:<key>[=<env>][@<needs_job_id>][:required] (repeatable)")
 	idemKey := fs.String("idempotency-key", "", "Idempotency-Key header value (default: generated)")
 	expectedMode := fs.String("expected-dispatch-mode", "", "optional rollout-mode guard (shadow|canary|live)")
 	useDefaults := fs.Bool("use-defaults", false, "resolve missing pool/profile/source/tenant defaults from /v1/control/onboarding/status")
@@ -276,28 +325,7 @@ func buildJobCreatePayload(fs *pflag.FlagSet, stdin io.Reader, filePath string, 
 	if err != nil {
 		return nil, "", false, err
 	}
-	var existingDeps []domain.JobDependency
-	if rawDeps, ok := doc["depends_on"]; ok && rawDeps != nil {
-		encoded, err := json.Marshal(rawDeps)
-		if err != nil {
-			return nil, "", false, fmt.Errorf("encode existing depends_on: %w", err)
-		}
-		if err := json.Unmarshal(encoded, &existingDeps); err != nil {
-			return nil, "", false, fmt.Errorf("decode existing depends_on: %w", err)
-		}
-	}
-	if len(existingDeps) > 0 || len(f.dependsOn) > 0 || len(f.outputInputs) > 0 {
-		merged, err := mergeDependsOnFlags(existingDeps, f.dependsOn)
-		if err != nil {
-			return nil, "", false, err
-		}
-		merged, err = jobflags.ApplyOutputInputs(merged, f.outputInputs)
-		if err != nil {
-			return nil, "", false, err
-		}
-		doc["depends_on"] = merged
-	}
-	if err := jobflags.ApplyServiceFlagsToDoc(doc, f.serviceRefs, f.services); err != nil {
+	if err := execcmd.MergeJobExecFlags(doc, mergeDependsOnFlags, f.dependsOn, f.serviceRefs, f.services, f.outputInputs); err != nil {
 		return nil, "", false, err
 	}
 	encoded, err := json.Marshal(doc)
@@ -342,9 +370,9 @@ func jobTemplateCmd(ctx context.Context, args []string, stdout, stderr io.Writer
 	estimatedUnits := fs.Int64("estimated-units", 1, "estimated execution units")
 	budgetID := fs.String("budget-id", "", "optional budget id (bud_...)")
 	dependsOn := fs.StringArray("depends-on", nil, "upstream dependency <job_id>[:allow_failure] (repeatable)")
-	serviceRefs := fs.StringArray("service-ref", nil, "profile service template reference name (repeatable)")
-	services := fs.StringArray("service", nil, "inline sidecar <name>=<image>[,port=N][,env=K=V] or JSON (repeatable)")
-	outputInputs := fs.StringArray("output-input", nil, "upstream output binding <job_id>:<key>=<env>[:required] (repeatable)")
+	serviceRefs := fs.StringArray("service-ref", nil, "profile service template name to attach as sidecar (repeatable)")
+	services := fs.StringArray("service", nil, "inline sidecar <name>=<image>[,port=<n>][,tcp_port=<n>][,cpu=<m>][,memory=<b>] or JSON object (repeatable)")
+	outputInputs := fs.StringArray("output-input", nil, "upstream output binding <job_id>:<key>[=<env>][@<needs_job_id>][:required] (repeatable)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
 			return nil
@@ -354,27 +382,11 @@ func jobTemplateCmd(ctx context.Context, args []string, stdout, stderr io.Writer
 	if fs.NArg() != 0 {
 		return fmt.Errorf("job template takes no positional arguments, got %v", fs.Args())
 	}
-	deps, err := mergeDependsOnFlags(nil, *dependsOn)
-	if err != nil {
-		return err
-	}
-	deps, err = jobflags.ApplyOutputInputs(deps, *outputInputs)
-	if err != nil {
-		return err
-	}
-	refs, err := jobflags.MergeServiceRefs(nil, *serviceRefs)
-	if err != nil {
-		return err
-	}
-	svcs, err := jobflags.MergeServices(nil, *services)
-	if err != nil {
-		return err
-	}
 	ep, err := resolveEndpoint(*endpoint)
 	if err != nil {
 		return err
 	}
-	inputs := jobDefaultInputs(fs, jobCreateFlags{
+	rendered, err := onboard.BuildJobTemplate(ctx, controlReadFunc(ep), jobDefaultInputs(fs, jobCreateFlags{
 		tenantID:       *tenantID,
 		poolID:         *poolID,
 		sourceID:       *sourceID,
@@ -384,13 +396,23 @@ func jobTemplateCmd(ctx context.Context, args []string, stdout, stderr io.Writer
 		handoffMode:    *handoffMode,
 		estimatedUnits: *estimatedUnits,
 		budgetID:       *budgetID,
-	})
-	inputs.DependsOn = deps
-	inputs.ServiceRefs = refs
-	inputs.Services = svcs
-	rendered, err := onboard.BuildJobTemplate(ctx, controlReadFunc(ep), inputs)
+	}))
 	if err != nil {
 		return err
+	}
+	if len(*dependsOn) > 0 || len(*serviceRefs) > 0 || len(*services) > 0 || len(*outputInputs) > 0 {
+		var doc map[string]any
+		if err := json.Unmarshal(rendered, &doc); err != nil {
+			return fmt.Errorf("decode job template: %w", err)
+		}
+		if err := execcmd.MergeJobExecFlags(doc, mergeDependsOnFlags, *dependsOn, *serviceRefs, *services, *outputInputs); err != nil {
+			return err
+		}
+		encoded, err := json.MarshalIndent(doc, "", "  ")
+		if err != nil {
+			return fmt.Errorf("encode job template: %w", err)
+		}
+		rendered = append(encoded, '\n')
 	}
 	return writeBody(stdout, rendered)
 }

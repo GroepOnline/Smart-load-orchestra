@@ -27,10 +27,10 @@ import {
 import { formatEtag } from "./format";
 import type {
   ApprovalRecord,
+  AttemptLogsPage,
   AttemptRecord,
   ExclusiveLeaseRecord,
   JobRecord,
-  LogRecordItem,
   MobileAuthConfig,
   MobileAuthState,
   SystemRecord,
@@ -90,12 +90,12 @@ export interface MobileApiClient {
   drainSystem(id: string, reason?: string): Promise<void>;
   cancelJob(id: string): Promise<JobRecord>;
   retryJob(id: string): Promise<JobRecord>;
+  listJobAttempts(jobId: string, cursor?: string): Promise<{ items: AttemptRecord[]; next_cursor?: string }>;
+  getAttemptLogs(attId: string, cursor?: string): Promise<AttemptLogsPage>;
   approveApproval(id: string, revision: number): Promise<ApprovalRecord>;
   rejectApproval(id: string, revision: number): Promise<ApprovalRecord>;
   renewExclusiveLease(id: string, revision: number, ttlMs: number): Promise<ExclusiveLeaseRecord>;
   releaseExclusiveLease(id: string, revision: number): Promise<void>;
-  listJobAttempts(jobId: string, cursor?: string): Promise<{ items: AttemptRecord[]; next_cursor?: string }>;
-  getAttemptLogs(attemptId: string, cursor?: string): Promise<{ items: LogRecordItem[]; next_cursor?: string }>;
 }
 
 export function createMobileApiClient(
@@ -318,6 +318,27 @@ export function createMobileApiClient(
       return res.data;
     },
 
+    async listJobAttempts(jobId: string, cursor?: string) {
+      const sdk = buildSdk();
+      const res = await sdk.listJobAttempts<OrchestraCollectionResponse<AttemptRecord>>(
+        { job_id: jobId },
+        cursor ? { query: { cursor } } : undefined,
+      );
+      return {
+        items: (res.data.items ?? []) as AttemptRecord[],
+        next_cursor: typeof res.data.next_cursor === "string" ? res.data.next_cursor : undefined,
+      };
+    },
+
+    async getAttemptLogs(attId: string, cursor?: string) {
+      const sdk = buildSdk();
+      const res = await sdk.getAttemptLogs<AttemptLogsPage>({ attId }, cursor ? { query: { cursor } } : undefined);
+      return {
+        items: Array.isArray(res.data.items) ? res.data.items : [],
+        next_cursor: typeof res.data.next_cursor === "string" ? res.data.next_cursor : undefined,
+      };
+    },
+
     async approveApproval(id: string, revision: number) {
       const sdk = buildSdk();
       const res = await sdk.approveApproval<ApprovalRecord>(
@@ -357,29 +378,6 @@ export function createMobileApiClient(
     async releaseExclusiveLease(id: string, revision: number) {
       const sdk = buildSdk();
       await sdk.releaseExclusiveLease({ id }, { ifMatch: formatEtag(revision) });
-    },
-    async listJobAttempts(jobId: string, cursor?: string) {
-      const sdk = buildSdk();
-      const res = await sdk.listJobAttempts<OrchestraCollectionResponse>(
-        { job_id: jobId },
-        cursor ? { query: { cursor } } : undefined,
-      );
-      return {
-        items: (res.data.items ?? []) as unknown as AttemptRecord[],
-        next_cursor: typeof res.data.next_cursor === "string" ? res.data.next_cursor : undefined,
-      };
-    },
-
-    async getAttemptLogs(attemptId: string, cursor?: string) {
-      const sdk = buildSdk();
-      const res = await sdk.getAttemptLogs<{ items?: LogRecordItem[]; next_cursor?: string }>(
-        { attId: attemptId },
-        cursor ? { query: { cursor } } : undefined,
-      );
-      return {
-        items: Array.isArray(res.data?.items) ? res.data.items : [],
-        next_cursor: typeof res.data?.next_cursor === "string" ? res.data.next_cursor : undefined,
-      };
     },
   };
 }

@@ -21,7 +21,7 @@
 
   let attempts = $derived<AttemptRecord[]>(store.attemptsByJob[jobId] ?? []);
   let loading = $derived(Boolean(store.attemptsLoading[jobId]));
-  let withCache = $derived(attempts.filter((a) => a.cache_telemetry !== undefined));
+  let withCache = $derived(attempts.filter((a) => Boolean(a.cache_telemetry)));
 
   let aggregate = $derived.by(() => {
     let hits = 0;
@@ -100,7 +100,7 @@
     </div>
 
     {#each withCache as att (att.id)}
-      {@const ct = att.cache_telemetry}
+      {@const ct = att.cache_telemetry ?? undefined}
       {@const rate = computeAttemptHitRate(ct)}
       <div class="card section-card">
         <div class="section-head">

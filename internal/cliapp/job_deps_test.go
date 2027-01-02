@@ -13,27 +13,26 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/GroepOnline/Smart-load-orchestra/internal/cli/jobflags"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/cli/jobgraph"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
 func TestParseDependsOnFlag(t *testing.T) {
 	up1 := "job_01J00000000000000000000001"
-	dep, err := jobflags.ParseDependsOnFlag(up1)
+	dep, err := parseDependsOnFlag(up1)
 	if err != nil || dep.JobID != up1 || dep.AllowFailure {
 		t.Fatalf("parse(%q) = (%+v, %v)", up1, dep, err)
 	}
-	dep, err = jobflags.ParseDependsOnFlag(up1 + ":allow_failure")
+	dep, err = parseDependsOnFlag(up1 + ":allow_failure")
 	if err != nil || dep.JobID != up1 || !dep.AllowFailure {
 		t.Fatalf("parse(allow_failure) = (%+v, %v)", dep, err)
 	}
-	dep, err = jobflags.ParseDependsOnFlag(up1 + ":false")
+	dep, err = parseDependsOnFlag(up1 + ":false")
 	if err != nil || dep.JobID != up1 || dep.AllowFailure {
 		t.Fatalf("parse(false) = (%+v, %v)", dep, err)
 	}
 	for _, bad := range []string{"", "not-a-job", up1 + ":maybe"} {
-		if _, err := jobflags.ParseDependsOnFlag(bad); err == nil {
+		if _, err := parseDependsOnFlag(bad); err == nil {
 			t.Fatalf("parse(%q) succeeded, want error", bad)
 		}
 	}

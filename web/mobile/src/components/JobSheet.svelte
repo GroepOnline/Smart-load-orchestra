@@ -173,6 +173,7 @@
   .kv {
     display: flex;
     justify-content: space-between;
+    align-items: center;
     gap: 12px;
     font-size: 13px;
   }

@@ -255,11 +255,11 @@ func formatOutputInputsLabel(inputs []domain.OutputInput) string {
 	parts := make([]string, 0, len(inputs))
 	for _, in := range inputs {
 		item := in.Key
-		switch {
-		case in.Env != "":
+		if in.Env != "" {
 			item += "=" + in.Env
-		case in.NeedsJobID != "":
-			item += "->needs." + in.NeedsJobID
+		}
+		if in.NeedsJobID != "" {
+			item += "@" + in.NeedsJobID
 		}
 		if in.Required {
 			item += "*"
