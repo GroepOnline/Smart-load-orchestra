@@ -5,89 +5,32 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "bb9d2bcddcd0e104b4f72ca85598a88175ccacb8",
-  "base_tree_sha": "b4b1765e8036862b162da367838a1ebb3c357298",
-  "diff_digest_sha256": "e0fc824b0fe459c3769acb5367cd63c128ea948ba6238fe8efd5e49bc13a22b6",
+  "base_sha": "fbb224656a1f0c3a7ce57bcbc2533f8d60e21cd0",
+  "base_tree_sha": "1c6eac07f4cf30c3728f617694ee9f64fd900f47",
+  "diff_digest_sha256": "d80f2b94d15692e105bd12b22080e5aae6a428437ebd569840bc262e1b1cac1a",
   "checks": [
-    "check-file-budgets",
-    "go-build",
-    "go-fix",
-    "go-vet",
-    "golangci-lint",
-    "revive",
-    "targeted-race-tests",
-    "tests-architecture"
+    "verify-gate"
   ],
   "changed_files": [
     {
-      "path": "internal/bridge/workflow/outputs/outputs.go",
+      "path": ".github/workflows/release-sdks.yml",
       "status": "M",
-      "sha256": "26639daf4f7c2fe5b4515d0a3cc43bcab4c3a29fd61006baff39c6c642cfdb0a"
+      "sha256": "f808bea9f258ff3048ea041de23a62c935d0a76156fcb0cc88a2d69117441723"
     },
     {
-      "path": "internal/bridge/workflow/workflow_binding.go",
+      "path": ".github/workflows/verify.yml",
       "status": "M",
-      "sha256": "0584e17f86ef8cd8af137053cdb7bb9ec88041e36eb883608b773e04a8008839"
+      "sha256": "6a21892da41b2e5ce47fdac249a88c7c7000e3f10590e8dd3e3242e8258a081b"
     },
     {
-      "path": "internal/bridge/workflow/workflow_binding_helpers.go",
+      "path": "tools/cmd/slo-tool/sdk_workflow_contract_test.go",
       "status": "M",
-      "sha256": "5d5e2467f461b10c0e35e9728600d91a08c23b0037ff62a29c2b65e9d587d874"
+      "sha256": "38041f498a3ccc9c3adbc5af00817a9ffff55b4e7c59782deef1a354b5e0aa72"
     },
     {
-      "path": "internal/bridge/workflow/workflow_binding_outputs_test.go",
+      "path": "tools/cmd/slo-tool/workflow_guardrails_contract_test.go",
       "status": "M",
-      "sha256": "0ef0d16ffac078d02816a6c486a8035a6fe83c1d938297f8ede584b9924fbf13"
-    },
-    {
-      "path": "internal/domain/validate_job_gate.go",
-      "status": "M",
-      "sha256": "c077e1720452703ecde9a4150423942ce4424b71d3c1d4be3af6b104de4b5ed1"
-    },
-    {
-      "path": "internal/nodeapi/outputs_test.go",
-      "status": "M",
-      "sha256": "54013c4c18f9154265f7245aa26532b09d2f8ee99b3370130536e3ec77a77dcd"
-    },
-    {
-      "path": "internal/nodeapi/reconciliation.go",
-      "status": "M",
-      "sha256": "70d73e5f335a25cc0c23f23e732e175454fff3fd0a8ccabaa80acbdbfb7d45fc"
-    },
-    {
-      "path": "internal/outputs/outputs.go",
-      "status": "M",
-      "sha256": "ced4719cb6639996d977c9990d08eb45322fd952c3e87e0420f6fb765c6a7bde"
-    },
-    {
-      "path": "internal/outputs/outputs_test.go",
-      "status": "M",
-      "sha256": "6a9ba4ea193a9aa6fbad5e3ef658c93a4ca197938912e0501584f3ae6228cd96"
-    },
-    {
-      "path": "internal/runtime/outputs/outputs.go",
-      "status": "M",
-      "sha256": "ff2261c5bbc6d55570af290451b2cd336e879837d68208653fc2efa4aff9759f"
-    },
-    {
-      "path": "internal/runtime/outputs/outputs_test.go",
-      "status": "M",
-      "sha256": "e5820c50b693e0632111fe3fc38cd09aa19eaed586ead2c0fd3bfe6d01abf0fb"
-    },
-    {
-      "path": "internal/runtime/outputs_test.go",
-      "status": "M",
-      "sha256": "e3a782f900c5a455fb638bdda5fdd925532df171188c18c785b136bff85b7deb"
-    },
-    {
-      "path": "internal/runtime/prepare.go",
-      "status": "M",
-      "sha256": "a9f26985cd13b263ca5bdbb1f34dd080f845ed844944e94eeabdf77735dcc0ae"
-    },
-    {
-      "path": "tools/check-file-budgets/baseline.json",
-      "status": "M",
-      "sha256": "cde20f0bb2b637321cea5bf564917ab8ca175d11c7aafacfb3e3ad382e37f907"
+      "sha256": "5512acb86f6be8e8d4ef655fa94421256a009c286bc8dbe629336e0f7bfc761c"
     }
   ],
   "proof_artifacts": [
