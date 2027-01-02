@@ -114,7 +114,7 @@ func TestBuildAndTruncationEdges(t *testing.T) {
 		{Offset: 1, Message: strings.Repeat("z", MaxLogLineBytes+20)},
 		{Offset: 2, Message: "line-2"},
 	}}
-	badReq := errors.New("bad request")
+	errBadReq := errors.New("bad request")
 	tail := 2
 	diag, err := Build(context.Background(), Params{
 		Entities:     entities,
@@ -134,7 +134,7 @@ func TestBuildAndTruncationEdges(t *testing.T) {
 		},
 		LoadJob:       func(context.Context, string) (domain.Job, error) { return job, nil },
 		TranslateErr:  func(err error) error { return err },
-		ErrBadRequest: badReq,
+		ErrBadRequest: errBadReq,
 	}, "job_1", &tail)
 	if err != nil {
 		t.Fatalf("Build: %v", err)

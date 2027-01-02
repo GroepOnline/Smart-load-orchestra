@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "e7ecd6504eef3760677a458252be0c0a70a87669",
-  "base_tree_sha": "f91b719712c8d2b71db641309ad6edf1667f6f19",
-  "diff_digest_sha256": "b0e7317f0131ce1d6624226df19af387e1f8cb49a0a20ebeed119c34a15e4499",
+  "base_sha": "68ef965badb61732c7bc375e379223599c82b889",
+  "base_tree_sha": "69f2012ca69e84dfde9a03c8498ae9649e53f8a9",
+  "diff_digest_sha256": "54f140d5632e57ad94b85548d38613b84ef47a99a2e7611db36707e3c88800f3",
   "checks": [
     "verify-gate"
   ],
@@ -80,7 +80,7 @@
     {
       "path": "internal/telemetryapi/diagnostics/build_test.go",
       "status": "A",
-      "sha256": "e8143c32f6beb5b7f287dc163bbad7392b78624e0887e0068025543290b31919"
+      "sha256": "266b89e114ef83fbeec4f7a6459c5ebff2881db42e6ced7eb0fe5fa1acb17c5d"
     },
     {
       "path": "internal/telemetryapi/job_attempts.go",
@@ -120,7 +120,7 @@
     {
       "path": "tools/check-file-budgets/baseline.json",
       "status": "M",
-      "sha256": "541df58cf3ffbb8304267599f51db18d9e181d17f2929c4b504d5441885dde1a"
+      "sha256": "c929d4b3b3c5b22b18ac1f90faa63171df0d5a98640523177cff0ab6bc88e4e9"
     },
     {
       "path": "web/mobile/src/components/JobSheet.svelte",
