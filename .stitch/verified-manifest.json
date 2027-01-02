@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "6c66ae0237f9aa9400333a09dd3102a5a38f827c",
   "base_tree_sha": "f10352cfbb446a0bc0225a8bba3896279222a791",
-  "diff_digest_sha256": "a8187eba71a6c5d99d9f449805c0b719b820a65e713b7ff3bdaede56b56abc05",
+  "diff_digest_sha256": "82394a1fea0f988109a6146b827257be11fc0fe180c6a007842a6630e09a14b9",
   "checks": [
     "verify-gate"
   ],
@@ -40,7 +40,7 @@
     {
       "path": "internal/relay/hotpath_parity_test.go",
       "status": "A",
-      "sha256": "877df897abb1e8b7cfd6a868ebeca97e4887eef1701a33a3e9024150bc687c6e"
+      "sha256": "4a426c277030a3c636b625b56922ac5eff7ac63c43473bd9212a5488fc831223"
     },
     {
       "path": "internal/relay/metrics.go",
@@ -50,7 +50,7 @@
     {
       "path": "internal/relay/worker.go",
       "status": "M",
-      "sha256": "2abe0c74d2c57b83070bd30615d2321399f8607efc7e8f607e34300bc69125bb"
+      "sha256": "ccb01dbaa3bf802acf1955d1b7605fb567488d6c4d482c07d87f7740c6485c9e"
     }
   ],
   "proof_artifacts": [
