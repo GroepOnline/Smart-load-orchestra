@@ -423,28 +423,18 @@ func toLowerASCIIFast(s string) string {
 }
 
 func isReservedInternalEventNamespace(name string) bool {
-	trimmed := strings.TrimSpace(name)
-	if dot := strings.IndexByte(trimmed, '.'); dot >= 0 {
-		trimmed = trimmed[:dot]
-	}
-	switch len(trimmed) {
+	seg, _, _ := strings.Cut(toLowerASCIIFast(strings.TrimSpace(name)), ".")
+	switch len(seg) {
 	case 3:
-		return strings.EqualFold(trimmed, "job") || strings.EqualFold(trimmed, "ilb") || strings.EqualFold(trimmed, "dlq")
-	case 6:
-		return strings.EqualFold(trimmed, "system")
-	case 7:
-		return strings.EqualFold(trimmed, "attempt")
+		return seg == "job" || seg == "ilb" || seg == "dlq"
+	case 6, 7:
+		return seg == "system" || seg == "attempt"
 	case 8:
-		return strings.EqualFold(trimmed, "approval") || strings.EqualFold(trimmed, "internal")
-	case 12:
-		return strings.EqualFold(trimmed, "registration")
-	case 13:
-		return strings.EqualFold(trimmed, "event_trigger")
-	case 15:
-		return strings.EqualFold(trimmed, "platform_policy")
-	default:
-		return false
+		return seg == "approval" || seg == "internal"
+	case 12, 13, 15:
+		return seg == "registration" || seg == "event_trigger" || seg == "platform_policy"
 	}
+	return false
 }
 
 // ExtractNumericPriority returns a top-level numeric priority from rawBody if present.

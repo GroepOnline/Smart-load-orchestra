@@ -68,7 +68,7 @@ func NewSigner(secrets []string) (*Signer, error) {
 	for i, secret := range secrets {
 		raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(secret, standardWebhookSecretPrefix))
 		if err != nil {
-			return nil, fmt.Errorf("webhook: invalid signing secret at index %d: %w", i, err)
+			return nil, fmt.Errorf("webhook: invalid signing secret at index %d: unable to create webhook, err: %w", i, err)
 		}
 		if len(raw) == 0 {
 			return nil, fmt.Errorf("webhook: invalid signing secret at index %d: %w", i, standardwebhooks.ErrEmptySecret)
@@ -80,6 +80,9 @@ func NewSigner(secrets []string) (*Signer, error) {
 
 // Sign returns the space-separated Standard Webhooks v1 signature header value.
 func (s *Signer) Sign(msgID string, ts time.Time, payload []byte) (string, error) {
+	if len(s.keys) == 0 {
+		return "", fmt.Errorf("webhook: at least one signing secret is required")
+	}
 	var prefixBuf [128]byte
 	prefix := append(strconv.AppendInt(append(append(prefixBuf[:0], msgID...), '.'), ts.Unix(), 10), '.')
 	var sig [standardWebhookV1SigLen]byte

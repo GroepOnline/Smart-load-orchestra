@@ -94,6 +94,19 @@ func TestVerifySchemesParity(t *testing.T) {
 	}
 }
 
+func refIsReservedInternalEventNamespace(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	for _, ns := range []string{
+		"job", "attempt", "system", "approval", "ilb", "dlq",
+		"platform_policy", "registration", "event_trigger", "internal",
+	} {
+		if lower == ns || strings.HasPrefix(lower, ns+".") {
+			return true
+		}
+	}
+	return false
+}
+
 func TestNormalizeHelpersParity(t *testing.T) {
 	doc := map[string]any{
 		"a": map[string]any{
@@ -119,14 +132,19 @@ func TestNormalizeHelpersParity(t *testing.T) {
 		t.Fatal("expected empty path segment failure")
 	}
 
-	for _, ns := range []string{"job", "JOB.x", "attempt", "system.y", "approval", "ilb", "dlq", "platform_policy", "registration", "event_trigger", "internal"} {
+	for _, ns := range []string{"job", "JOB.x", "attempt", "system.y", "approval", "ilb", "dlq", "platform_policy", "registration", "event_trigger", "internal", "SyStEm", "İLB", "İnternal"} {
 		if !isReservedInternalEventNamespace(ns) {
 			t.Errorf("expected reserved namespace %q", ns)
 		}
 	}
-	for _, ns := range []string{"github", "linear.issue", "jobs.run", ""} {
+	for _, ns := range []string{"github", "linear.issue", "jobs.run", "", "ſystem", "ſystem.x"} {
 		if isReservedInternalEventNamespace(ns) {
 			t.Errorf("unexpected reserved namespace %q", ns)
+		}
+	}
+	for _, ns := range []string{"job", "JOB.x", "system.y", "ſystem", "ſystem.x", "İLB", "İnternal", "SyStEm", "github"} {
+		if got, want := isReservedInternalEventNamespace(ns), refIsReservedInternalEventNamespace(ns); got != want {
+			t.Errorf("reserved namespace parity mismatch for %q: got %v; reference %v", ns, got, want)
 		}
 	}
 

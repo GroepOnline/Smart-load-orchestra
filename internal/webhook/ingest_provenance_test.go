@@ -36,6 +36,8 @@ func TestIngestHandlerRejectsReservedInternalEventPrefixes(t *testing.T) {
 		{"job failed", `{"schema_version":"1","source":"job","type":"failed"}`},
 		{"attempt completed", `{"schema_version":"1","source":"attempt","type":"completed"}`},
 		{"uppercase job", `{"schema_version":"1","source":"JOB","type":"dependency_failed"}`},
+		{"mixed-case system", `{"schema_version":"1","source":"SyStEm","type":"heartbeat"}`},
+		{"unicode-normalized ilb", `{"schema_version":"1","source":"İLB","type":"score"}`},
 		{"prefixed source", `{"schema_version":"1","source":"job.failed","type":"alert"}`},
 		{"system prefix", `{"schema_version":"1","source":"system","type":"heartbeat"}`},
 	}

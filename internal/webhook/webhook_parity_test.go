@@ -200,6 +200,19 @@ func TestSSRFHeaderBoundReaderChunkParity(t *testing.T) {
 	}
 }
 
+func refIsReservedInternalEventNamespace(value string) bool {
+	lower := strings.ToLower(strings.TrimSpace(value))
+	for _, ns := range []string{
+		"job", "attempt", "system", "approval", "ilb", "dlq",
+		"platform_policy", "registration", "event_trigger", "internal",
+	} {
+		if lower == ns || strings.HasPrefix(lower, ns+".") {
+			return true
+		}
+	}
+	return false
+}
+
 func TestIngestParity(t *testing.T) {
 	for _, key := range []string{"", "spoor.alert", "spoor.alert:node-1", "github.push:repo/x"} {
 		h := fnv.New32a()
@@ -215,10 +228,15 @@ func TestIngestParity(t *testing.T) {
 		"ilb.score": true, "dlq.put": true, "platform_policy.upd": true,
 		"registration.new": true, "event_trigger.fire": true, "internal.op": true,
 		"jobs.started": false, "spoor.alert": false, "": false, "systemic": false,
+		"SYSTEM": true, "ſystem": false, "ſystem.x": false, "İLB": true, "İnternal": true,
 	}
 	for input, want := range nsCases {
-		if got := isReservedInternalEventNamespace(input); got != want {
+		got := isReservedInternalEventNamespace(input)
+		if got != want {
 			t.Errorf("isReservedInternalEventNamespace(%q) = %v; want %v", input, got, want)
+		}
+		if refGot := refIsReservedInternalEventNamespace(input); refGot != got {
+			t.Errorf("reserved namespace parity mismatch for %q: got %v; reference %v", input, got, refGot)
 		}
 	}
 	for _, s := range []string{"lower_key", "MixedCase", "UPPER", "ünicode_Ü", ""} {
