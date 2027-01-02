@@ -217,24 +217,18 @@ func normalizeOutcomeClass(exitCode int64, raw string) (domain.OutcomeClass, err
 	return class, nil
 }
 
-func completionMeasuredUsage(before Attempt, measuredUsage *int64) (int64, error) {
-	if measuredUsage == nil {
-		return before.EstimatedUnits, nil
+func completionMeasuredBounds(before Attempt, measuredUsage, measuredDurationMS *int64) (int64, *int64, error) {
+	measured := before.EstimatedUnits
+	if measuredUsage != nil {
+		if *measuredUsage < 0 || *measuredUsage > 1<<53-1 {
+			return 0, nil, fmt.Errorf("%w: measured_usage must be between 0 and 9007199254740991", ErrUnprocessable)
+		}
+		measured = *measuredUsage
 	}
-	if *measuredUsage < 0 || *measuredUsage > 1<<53-1 {
-		return 0, fmt.Errorf("%w: measured_usage must be between 0 and 9007199254740991", ErrUnprocessable)
+	if measuredDurationMS != nil && (*measuredDurationMS < 0 || *measuredDurationMS > 1<<53-1) {
+		return 0, nil, fmt.Errorf("%w: measured_duration_ms must be between 0 and 9007199254740991", ErrUnprocessable)
 	}
-	return *measuredUsage, nil
-}
-
-func completionMeasuredDurationMS(measuredDurationMS *int64) (*int64, error) {
-	if measuredDurationMS == nil {
-		return nil, nil
-	}
-	if *measuredDurationMS < 0 || *measuredDurationMS > 1<<53-1 {
-		return nil, fmt.Errorf("%w: measured_duration_ms must be between 0 and 9007199254740991", ErrUnprocessable)
-	}
-	return measuredDurationMS, nil
+	return measured, measuredDurationMS, nil
 }
 
 func (s *attemptLifecycleService) legacyCompletionBudget(ctx context.Context, before Attempt, sysID string, fence int64) (string, error) {
@@ -259,22 +253,17 @@ func (s *attemptLifecycleService) CompleteAttempt(ctx context.Context, sysID, at
 	return s.svc.CompleteAttemptWithOutputs(ctx, sysID, attemptID, fence, exitCode, "", "", measuredUsage, nil, nil, nil, idemKey, rawBody)
 }
 
-func validateEvictedSystemStatus(class domain.OutcomeClass, status domain.SystemStatus) error {
-	if class == domain.OutcomeClassEvicted && status != domain.SystemDraining && status != domain.SystemDecommissioned {
-		return fmt.Errorf("%w: outcome_class evicted requires a draining system", ErrConflict)
-	}
-	return nil
-}
-
 func (s *attemptLifecycleService) CompleteAttemptWithOutcomeClass(ctx context.Context, sysID, attemptID string, fence int64, exitCode int64, outcomeClassRaw string, executorDigest string, measuredUsage *int64, measuredDurationMS *int64, logComplete *bool, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
 	return s.svc.CompleteAttemptWithOutputs(ctx, sysID, attemptID, fence, exitCode, outcomeClassRaw, executorDigest, measuredUsage, measuredDurationMS, logComplete, nil, idemKey, rawBody)
 }
-
 func (s *attemptLifecycleService) CompleteAttemptWithOutputs(ctx context.Context, sysID, attemptID string, fence int64, exitCode int64, outcomeClassRaw string, executorDigest string, measuredUsage *int64, measuredDurationMS *int64, logComplete *bool, outputs map[string]string, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
 	return s.svc.CompleteAttemptWithOutputsAndTelemetry(ctx, sysID, attemptID, fence, exitCode, outcomeClassRaw, executorDigest, measuredUsage, measuredDurationMS, logComplete, outputs, nil, idemKey, rawBody)
 }
-
 func (s *attemptLifecycleService) CompleteAttemptWithOutputsAndTelemetry(ctx context.Context, sysID, attemptID string, fence int64, exitCode int64, outcomeClassRaw string, executorDigest string, measuredUsage *int64, measuredDurationMS *int64, logComplete *bool, outputs map[string]string, cacheTelemetry *domain.AttemptCacheTelemetry, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
+	return s.svc.CompleteAttemptWithEvidence(ctx, sysID, attemptID, fence, exitCode, outcomeClassRaw, executorDigest, measuredUsage, measuredDurationMS, logComplete, outputs, cacheTelemetry, "", nil, idemKey, rawBody)
+}
+
+func (s *attemptLifecycleService) CompleteAttemptWithEvidence(ctx context.Context, sysID, attemptID string, fence int64, exitCode int64, outcomeClassRaw string, executorDigest string, measuredUsage *int64, measuredDurationMS *int64, logComplete *bool, outputs map[string]string, cacheTelemetry *domain.AttemptCacheTelemetry, summary string, annotations []domain.AttemptAnnotation, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
 	m := attemptMutation{scope: "complete/" + attemptID, key: idemKey, raw: rawBody}
 	rec, err := s.svc.beginAttemptMutation(ctx, &m, sysID, attemptID, false)
 	if err != nil {
@@ -302,12 +291,16 @@ func (s *attemptLifecycleService) CompleteAttemptWithOutputsAndTelemetry(ctx con
 	if err != nil {
 		return abort(fmt.Errorf("%w: %w", ErrUnprocessable, err))
 	}
+	sanitizedSummary, annotationsJSON, err := cachepresign.PrepareAttemptEvidence(summary, annotations)
+	if err != nil {
+		return abort(fmt.Errorf("%w: %w", ErrUnprocessable, err))
+	}
 	// Resolve legacy budget ownership before fenced completion records snapshot + settlement intent.
 	legacyBudgetID, err := s.svc.legacyCompletionBudget(ctx, m.before, sysID, fence)
 	if err != nil {
 		return abort(err)
 	}
-	if err := s.svc.deps.Store.CompleteAttemptWithOutputsAndTelemetry(ctx, m.poolID, sysID, attemptID, fence, redisstore.Outcome(outcomeClass.TerminalAttemptState()), outcomeClass, strconv.FormatInt(exitCode, 10), executorDigest, measured, measuredDuration, logComplete, outputsJSON, cacheTelemetryJSON, legacyBudgetID, s.svc.cfg.WritePin); err != nil {
+	if err := redisstore.CompleteAttemptWithEvidence(ctx, s.svc.deps.Store, m.poolID, sysID, attemptID, fence, redisstore.Outcome(outcomeClass.TerminalAttemptState()), outcomeClass, strconv.FormatInt(exitCode, 10), executorDigest, measured, measuredDuration, logComplete, outputsJSON, cacheTelemetryJSON, sanitizedSummary, annotationsJSON, legacyBudgetID, s.svc.cfg.WritePin); err != nil {
 		return Attempt{}, 0, nil, s.svc.translateLeaseFailure(ctx, m.scope, m.key, m.raw, err)
 	}
 	att, err := s.svc.readAttempt(ctx, m.poolID, attemptID)
@@ -330,8 +323,8 @@ func validateCompletionInputs(before Attempt, sysStatus domain.SystemStatus, exi
 	if err != nil {
 		return "", 0, nil, err
 	}
-	if err := validateEvictedSystemStatus(outcomeClass, sysStatus); err != nil {
-		return "", 0, nil, err
+	if outcomeClass == domain.OutcomeClassEvicted && sysStatus != domain.SystemDraining && sysStatus != domain.SystemDecommissioned {
+		return "", 0, nil, fmt.Errorf("%w: outcome_class evicted requires a draining system", ErrConflict)
 	}
 	if executorDigest != "" && !domain.ValidSHA256Digest(executorDigest) {
 		return "", 0, nil, fmt.Errorf("%w: executor_digest must use sha256:<64 lowercase hex>", ErrUnprocessable)
@@ -341,11 +334,7 @@ func validateCompletionInputs(before Attempt, sysStatus domain.SystemStatus, exi
 			return "", 0, nil, fmt.Errorf("%w: %w", ErrUnprocessable, err)
 		}
 	}
-	measured, err := completionMeasuredUsage(before, measuredUsage)
-	if err != nil {
-		return "", 0, nil, err
-	}
-	measuredDuration, err := completionMeasuredDurationMS(measuredDurationMS)
+	measured, measuredDuration, err := completionMeasuredBounds(before, measuredUsage, measuredDurationMS)
 	if err != nil {
 		return "", 0, nil, err
 	}
@@ -357,11 +346,8 @@ func (s *attemptLifecycleService) publishAttemptTerminalLogSignal(ctx context.Co
 		return
 	}
 	channel, err := redisstore.PoolAttemptLogChannel(poolID, att.ID)
-	if err != nil {
-		return
-	}
-	payload, err := redisstore.EncodeAttemptLogPushSignal(redisstore.AttemptLogPushSignal{Type: "terminal", AttemptID: att.ID, State: string(att.State)})
-	if err != nil {
+	payload, errP := redisstore.EncodeAttemptLogPushSignal(redisstore.AttemptLogPushSignal{Type: "terminal", AttemptID: att.ID, State: string(att.State)})
+	if err != nil || errP != nil {
 		return
 	}
 	_ = s.svc.deps.Push.Publish(ctx, channel, payload)

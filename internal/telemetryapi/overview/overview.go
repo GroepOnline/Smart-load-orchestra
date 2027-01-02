@@ -465,4 +465,12 @@ func ApplyAttemptTelemetry(att domain.Attempt, out *telemetryhttp.RuntimeAttempt
 		maps.Copy(copied, att.Outputs)
 		out.Outputs = &copied
 	}
+	if out.Summary == nil && att.Summary != "" {
+		s := att.Summary
+		out.Summary = &s
+	}
+	if out.Annotations == nil && len(att.Annotations) > 0 {
+		converted := ConvertAnnotations(att.Annotations)
+		out.Annotations = &converted
+	}
 }

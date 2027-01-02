@@ -51,7 +51,11 @@ func ExecutableEnv(workspace string, allow []string, lease *CacheLease) ([]strin
 	if err != nil {
 		return nil, err
 	}
-	env := make([]string, 0, len(allow)+11)
+	summaryFile, err := runtimeoutputs.PrepareSummaryFile(workspace)
+	if err != nil {
+		return nil, err
+	}
+	env := make([]string, 0, len(allow)+13)
 	var goflags string
 	for _, name := range allow {
 		value, ok := os.LookupEnv(name)
@@ -74,6 +78,8 @@ func ExecutableEnv(workspace string, allow []string, lease *CacheLease) ([]strin
 		"CHEF_ARTIFACT_DIR="+artifacts,
 		runtimeoutputs.ChefOutputEnvVar+"="+outputFile,
 		runtimeoutputs.GitHubOutputEnvVar+"="+outputFile,
+		runtimeoutputs.ChefStepSummaryEnvVar+"="+summaryFile,
+		runtimeoutputs.GitHubStepSummaryEnvVar+"="+summaryFile,
 		"GIT_TERMINAL_PROMPT=0",
 	)
 	return env, nil

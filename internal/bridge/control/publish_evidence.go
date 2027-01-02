@@ -186,7 +186,7 @@ func CmdPublishLocalEvidence(args []string, stdout, stderr io.Writer) int {
 		Warn(stderr, "chef-bridge publish-local-evidence: %v\n", err)
 		return 1
 	}
-	publisher := &evidencepublish.Publisher{Control: control, Checks: checks, DetailsBaseURL: opts.telemetryURL}
+	publisher := &evidencepublish.Publisher{Control: control, Telemetry: telemetry, Checks: checks, DetailsBaseURL: opts.telemetryURL}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	guard, err := evidencepublish.AcquireSingletonLease(ctx, control, evidencepublish.SingletonLeaseConfig{

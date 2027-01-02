@@ -20,20 +20,20 @@ import (
 
 // PreparedCommand is the exact local execution context for one attempt.
 type PreparedCommand struct {
-	Argv, Env                          []string
-	Dir                                string
-	Timeout                            time.Duration
-	TimeoutDeadline                    time.Time
-	WallClockUsageStartedAt            time.Time
-	ArtifactDir, Workspace, OutputFile string
-	ArtifactPaths                      []string
-	ArtifactFailurePolicy              domain.ArtifactFailurePolicy
-	StagedArtifacts                    []StagedUpstreamArtifact
-	Sandbox                            *SandboxSpec
-	FinalizeCache                      func() *domain.AttemptCacheTelemetry
-	SecretValues                       [][]byte
-	SecretCleanup                      func() error
-	Cleanup                            func() error
+	Argv, Env                                       []string
+	Dir                                             string
+	Timeout                                         time.Duration
+	TimeoutDeadline                                 time.Time
+	WallClockUsageStartedAt                         time.Time
+	ArtifactDir, Workspace, OutputFile, SummaryFile string
+	ArtifactPaths                                   []string
+	ArtifactFailurePolicy                           domain.ArtifactFailurePolicy
+	StagedArtifacts                                 []StagedUpstreamArtifact
+	Sandbox                                         *SandboxSpec
+	FinalizeCache                                   func() *domain.AttemptCacheTelemetry
+	SecretValues                                    [][]byte
+	SecretCleanup                                   func() error
+	Cleanup                                         func() error
 }
 
 func cleanupPreparedCommand(cleanup func() error, completed *bool, onError func(error), errRun *error) {
@@ -424,7 +424,7 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 	return PreparedCommand{
 		Argv: argv, Dir: checkout.Dir, Env: env, Timeout: remaining, TimeoutDeadline: deadline,
 		WallClockUsageStartedAt: prepareStarted, ArtifactDir: filepath.Join(checkout.Workspace, "artifacts"),
-		Workspace: checkout.Workspace, OutputFile: runtimeoutputs.FilePath(checkout.Workspace),
+		Workspace: checkout.Workspace, OutputFile: runtimeoutputs.FilePath(checkout.Workspace), SummaryFile: runtimeoutputs.SummaryFilePath(checkout.Workspace),
 		ArtifactPaths: append([]string(nil), job.Impact.ArtifactPaths...), ArtifactFailurePolicy: job.Impact.ArtifactFailurePolicy,
 		StagedArtifacts: stagedArtifacts, Sandbox: sandboxSpec, FinalizeCache: finalizeCache,
 		SecretValues: collectPreparedSecretValues(secrets.values, gitToken), SecretCleanup: secrets.cleanup,

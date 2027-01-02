@@ -343,7 +343,7 @@ func (t *transport) CompleteAttempt(w http.ResponseWriter, r *http.Request, attI
 		if err != nil {
 			return 0, nil, err
 		}
-		_, status, out, err := t.svc.CompleteAttemptWithOutputsAndTelemetry(r.Context(), sub, attId, params.XFenceToken, int64(body.ExitCode), in.OutcomeClass, in.ExecutorDigest, in.MeasuredUsage, in.MeasuredDurationMS, body.LogComplete, in.Outputs, in.CacheTelemetry, params.IdempotencyKey, raw)
+		_, status, out, err := t.svc.CompleteAttemptWithEvidence(r.Context(), sub, attId, params.XFenceToken, int64(body.ExitCode), in.OutcomeClass, in.ExecutorDigest, in.MeasuredUsage, in.MeasuredDurationMS, body.LogComplete, in.Outputs, in.CacheTelemetry, in.Summary, in.Annotations, params.IdempotencyKey, raw)
 		return status, out, err
 	})
 }

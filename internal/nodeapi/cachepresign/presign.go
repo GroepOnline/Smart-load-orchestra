@@ -398,6 +398,8 @@ type CompletionInput struct {
 	ExecutorDigest     string
 	Outputs            map[string]string
 	CacheTelemetry     *domain.AttemptCacheTelemetry
+	Summary            string
+	Annotations        []domain.AttemptAnnotation
 }
 
 // DecodeCompletionBody validates and unpacks optional fields of an HTTP Completion payload.
@@ -426,6 +428,10 @@ func DecodeCompletionBody(body nodehttp.Completion, errUnprocessable error) (Com
 	if body.Outputs != nil {
 		out.Outputs = *body.Outputs
 	}
+	if body.Summary != nil {
+		out.Summary = *body.Summary
+	}
+	out.Annotations = DecodeAttemptAnnotations(body.Annotations)
 	out.CacheTelemetry = DecodeCacheTelemetry(body.CacheTelemetry)
 	return out, nil
 }

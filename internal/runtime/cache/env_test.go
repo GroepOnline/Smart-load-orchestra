@@ -1,8 +1,10 @@
 package cache
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -37,6 +39,26 @@ func TestExecutableEnvAndSandboxMountPaths(t *testing.T) {
 		if !slices.Contains(env, want) {
 			t.Fatalf("missing %q in %v", want, env)
 		}
+	}
+
+	var chefSummary, ghSummary string
+	for _, entry := range env {
+		if v, ok := strings.CutPrefix(entry, "CHEF_STEP_SUMMARY="); ok {
+			chefSummary = v
+		}
+		if v, ok := strings.CutPrefix(entry, "GITHUB_STEP_SUMMARY="); ok {
+			ghSummary = v
+		}
+	}
+	if chefSummary == "" || chefSummary != ghSummary {
+		t.Fatalf("expected matching CHEF_STEP_SUMMARY and GITHUB_STEP_SUMMARY, got %q vs %q", chefSummary, ghSummary)
+	}
+	info, err := os.Lstat(chefSummary)
+	if err != nil {
+		t.Fatalf("Lstat(%q): %v", chefSummary, err)
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
+		t.Fatalf("summary file mode = %v, want regular 0600", info.Mode())
 	}
 
 	lease := &CacheLease{

@@ -8,6 +8,7 @@
     truncateLogLines,
   } from "../lib/telemetry-format";
   import type { AttemptRecord } from "../lib/types";
+  import AttemptEvidenceCard from "./AttemptEvidenceCard.svelte";
 
   interface Props {
     store: OrchestraStore;
@@ -83,11 +84,22 @@
         </button>
 
         <div class="att-foot">
-          <span class="muted-copy">{att.updated_at ? formatRelativeTime(att.updated_at) : "—"}</span>
-          <span class="log-cue">{isExpanded ? "Hide logs" : "View logs"}</span>
+          <span class="muted-copy">
+            {att.updated_at ? formatRelativeTime(att.updated_at) : "—"}
+            {#if att.summary}
+              · summary
+            {/if}
+            {#if att.annotations && att.annotations.length > 0}
+              · {att.annotations.length} annotation{att.annotations.length === 1 ? "" : "s"}
+            {/if}
+          </span>
+          <span class="log-cue">{isExpanded ? "Hide details" : "View details"}</span>
         </div>
 
         {#if isExpanded}
+          {#if att.summary || (att.annotations && att.annotations.length > 0)}
+            <AttemptEvidenceCard summary={att.summary} annotations={att.annotations} />
+          {/if}
           <div class="log-box">
             <div class="log-bar">
               <span class="mono log-count tabular-nums">{rawLogs.length} lines</span>

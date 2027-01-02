@@ -75,6 +75,17 @@ export interface AttemptCacheTelemetry {
 
 export type AttemptCacheTelemetryRecord = AttemptCacheTelemetry;
 
+export interface AttemptAnnotationRecord {
+  level: "notice" | "warning" | "error" | string;
+  message: string;
+  file?: string;
+  line?: number;
+  end_line?: number;
+  col?: number;
+  end_column?: number;
+  title?: string;
+}
+
 export interface AttemptRecord {
   id: string;
   revision?: number;
@@ -92,6 +103,8 @@ export interface AttemptRecord {
   executor_digest?: string;
   cache_telemetry?: AttemptCacheTelemetry | null;
   outputs?: Record<string, string>;
+  summary?: string;
+  annotations?: AttemptAnnotationRecord[];
 }
 
 export interface AttemptLogEntry {

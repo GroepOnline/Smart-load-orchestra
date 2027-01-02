@@ -353,6 +353,12 @@ func writeCompletedAttempt(att map[string]string, in completeInput) {
 	if in.outputsJSON != "" {
 		att["outputs_json"] = in.outputsJSON
 	}
+	if in.summary != "" {
+		att["summary"] = in.summary
+	}
+	if in.annotationsJSON != "" {
+		att["annotations_json"] = in.annotationsJSON
+	}
 }
 
 func releaseCompleteCounters(f *Server, keys []string, att map[string]string, in completeInput) {

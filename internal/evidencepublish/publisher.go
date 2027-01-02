@@ -22,6 +22,7 @@ const externalIDPrefix = "smart-local-ci:v1:"
 // terminal attempt into exact local evidence.
 type ControlPlane interface {
 	GetJob(ctx context.Context, jobID string) (domain.Job, error)
+	GetAttempt(ctx context.Context, attemptID string) (domain.Attempt, error)
 }
 
 // CheckStore is the narrow GitHub Checks surface needed for deterministic
@@ -34,9 +35,11 @@ type CheckStore interface {
 
 // Publisher projects canonical terminal attempt evidence. It does not read or
 // publish raw logs; the details URL points at the authenticated telemetry
-// receipt surface and the check output contains only bounded metadata.
+// receipt surface and the check output contains only bounded metadata,
+// redacted step summaries, and bounded annotations.
 type Publisher struct {
 	Control        ControlPlane
+	Telemetry      AttemptReader
 	Checks         CheckStore
 	DetailsBaseURL string
 }
@@ -233,7 +236,7 @@ func conclusionFor(outcome domain.OutcomeClass) (string, error) {
 	}
 }
 
-func checkOutput(ev CompletionEvidence, job domain.Job, conclusion string) *githubbridge.CheckRunOutput {
+func checkOutput(ev CompletionEvidence, job domain.Job, attempt domain.Attempt, conclusion string) *githubbridge.CheckRunOutput {
 	impact := job.Impact
 	command := impact.Command
 	if len(command) > 2048 {
@@ -274,10 +277,16 @@ func checkOutput(ev CompletionEvidence, job domain.Job, conclusion string) *gith
 	if impact.ExecutionTimeoutSec != nil {
 		writeMarkdownIntField(&tb, "execution_timeout_sec", *impact.ExecutionTimeoutSec)
 	}
+	appendSummaryToCheckText(&tb, attempt.Summary)
+	fallbackPath := ""
+	if impact.SourceEvent != nil {
+		fallbackPath = impact.SourceEvent.WorkflowPath
+	}
 	return &githubbridge.CheckRunOutput{
-		Title:   CheckName + " exact terminal evidence",
-		Summary: summary,
-		Text:    tb.String(),
+		Title:       CheckName + " exact terminal evidence",
+		Summary:     summary,
+		Text:        tb.String(),
+		Annotations: checkRunAnnotations(attempt.Annotations, fallbackPath),
 	}
 }
 
@@ -383,6 +392,14 @@ func (p *Publisher) preparePublication(ctx context.Context, event domain.Event) 
 	if err := ValidateJobEvidence(ev, job); err != nil {
 		return preparedPublication{}, unpublishable("canonical job impact cannot support exact local evidence", err)
 	}
+	attemptReader := p.Telemetry
+	if attemptReader == nil {
+		attemptReader = p.Control
+	}
+	attempt, err := attemptReader.GetAttempt(ctx, ev.AttemptID)
+	if err != nil {
+		return preparedPublication{}, fmt.Errorf("load terminal attempt evidence: %w", err)
+	}
 	owner, repo, err := splitRepository(job.Impact.Repo)
 	if err != nil {
 		return preparedPublication{}, unpublishable("canonical job impact cannot support exact local evidence", err)
@@ -400,7 +417,7 @@ func (p *Publisher) preparePublication(ctx context.Context, event domain.Event) 
 		conclusion: conclusion,
 		externalID: externalID,
 		detailsURL: detailsURL,
-		output:     checkOutput(ev, job, conclusion),
+		output:     checkOutput(ev, job, attempt, conclusion),
 	}, nil
 }
 

@@ -1219,6 +1219,49 @@ components:
           additionalProperties:
             type: string
             maxLength: 8192
+        summary:
+          description: Bounded, secret-redacted Markdown step summary emitted by the attempt via CHEF_STEP_SUMMARY or GITHUB_STEP_SUMMARY.
+          type: string
+          maxLength: 65536
+        annotations:
+          description: "Bounded, secret-redacted structured annotations extracted from ::error::, ::warning::, and ::notice:: workflow commands."
+          type: array
+          maxItems: 50
+          items:
+            type: object
+            properties:
+              level:
+                type: string
+                enum:
+                  - notice
+                  - warning
+                  - error
+              message:
+                type: string
+                minLength: 1
+                maxLength: 4096
+              file:
+                type: string
+                maxLength: 1024
+              line:
+                type: integer
+                minimum: 1
+              end_line:
+                type: integer
+                minimum: 1
+              col:
+                type: integer
+                minimum: 1
+              end_column:
+                type: integer
+                minimum: 1
+              title:
+                type: string
+                maxLength: 256
+            required:
+              - level
+              - message
+            additionalProperties: false
         traceparent:
           description: Originating W3C Trace Context traceparent header for async distributed trace continuity.
           type: string
@@ -2268,9 +2311,63 @@ components:
           additionalProperties:
             type: string
             maxLength: 8192
+        summary:
+          description: Optional bounded, secret-redacted Markdown step summary collected from CHEF_STEP_SUMMARY or GITHUB_STEP_SUMMARY (max 64 KiB UTF-8).
+          type: string
+          maxLength: 65536
+        annotations:
+          description: "Optional bounded, secret-redacted structured log annotations extracted from ::error::, ::warning::, and ::notice:: workflow commands (max 50 items)."
+          type: array
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/AttemptAnnotation'
       required:
         - exit_code
         - completion_id
+      additionalProperties: false
+    AttemptAnnotation:
+      description: "Structured log annotation extracted from ::error::, ::warning::, or ::notice:: workflow commands."
+      type: object
+      properties:
+        level:
+          description: Severity level of the annotation.
+          type: string
+          enum:
+            - notice
+            - warning
+            - error
+        message:
+          description: Secret-redacted annotation message text.
+          type: string
+          minLength: 1
+          maxLength: 4096
+        file:
+          description: Optional workspace-relative file path associated with the annotation.
+          type: string
+          maxLength: 1024
+        line:
+          description: Optional 1-based start line number.
+          type: integer
+          minimum: 1
+        end_line:
+          description: Optional 1-based end line number.
+          type: integer
+          minimum: 1
+        col:
+          description: Optional 1-based start column number.
+          type: integer
+          minimum: 1
+        end_column:
+          description: Optional 1-based end column number.
+          type: integer
+          minimum: 1
+        title:
+          description: Optional short title for the annotation.
+          type: string
+          maxLength: 256
+      required:
+        - level
+        - message
       additionalProperties: false
     CredentialsRequest:
       description: Optional request specifying allowlisted runtime secret references for a trusted attempt.
