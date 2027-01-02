@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "bb9d2bcddcd0e104b4f72ca85598a88175ccacb8",
   "base_tree_sha": "b4b1765e8036862b162da367838a1ebb3c357298",
-  "diff_digest_sha256": "40db4ed9338a0730f24c033375869f4dff7f87913b8f574eb92da520c52af499",
+  "diff_digest_sha256": "76b2aa43c8a701ffa606c045b215d8fc1fcb7e790af55bc5ae04676328e6ef0f",
   "checks": [
     "build",
     "domain-proof",
@@ -22,7 +22,7 @@
     {
       "path": "internal/otlpgateway/decode.go",
       "status": "M",
-      "sha256": "f6861a579e1446cc6728c70511b49ec3eb29721ecf1308f95bcb8972238c22c8"
+      "sha256": "04891ea54e687db95d8abd5f0c2b12ab4cda5e1069e4b4f04e47224d7c5a8cc0"
     },
     {
       "path": "internal/otlpgateway/exporters.go",
@@ -42,12 +42,12 @@
     {
       "path": "internal/otlpgateway/scrub_fastpath.go",
       "status": "A",
-      "sha256": "62f7f9aa012fcc9769f865796bff50358a7e752125613f21057c0f116cdb94e7"
+      "sha256": "acd19daa0bd86788363dfd53275aa45dddd9eaf59267cc876922350de02c81a0"
     },
     {
       "path": "internal/otlpgateway/scrub_parity_test.go",
       "status": "A",
-      "sha256": "e72d0ad8d1b24a1760eb6dc96501a4257d5532623df4f4d028a1beac1d0af657"
+      "sha256": "d9f9a0f674ab32023f4e5d85d5a7e0718cf536d88c1e7efcaf1d358c83918324"
     },
     {
       "path": "internal/otlpgateway/sentry_exporter.go",
