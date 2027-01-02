@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "4794cc120cdd862deebca2718fe8a7f7553b56fb",
   "base_tree_sha": "7ad040b49dd6eeec764f61797b7a619eb9467b98",
-  "diff_digest_sha256": "efe6abc2f0686bdc5b336bcc316f70022d473eadc356f1cfa2c359dc9f81104d",
+  "diff_digest_sha256": "bbc9c3bda0ce018ddaab31061201baa266b2ff75682df0e1afffd3c5fd96a299",
   "checks": [
     "build",
     "verify-file-budgets",
@@ -30,7 +30,7 @@
     {
       "path": "internal/otlpgateway/otlpgateway_bench_test.go",
       "status": "A",
-      "sha256": "5dc974d52339f362be490dae9a05ba0751992075bbad130fa623ecbc03d3e980"
+      "sha256": "685ce0cc4ae3893e13f94344fd0019b4740a719c84e0abc5ae838f5adaa4779a"
     },
     {
       "path": "internal/otlpgateway/scrub.go",
