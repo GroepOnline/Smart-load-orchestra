@@ -5,32 +5,62 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "e331d8ddbace32b6a2948769a2261abe43b9779d",
-  "base_tree_sha": "b052c64b3b29bd7cb04e559d326db4098dedb64d",
-  "diff_digest_sha256": "127653cc767869571606d657111928ea6a044d28359f3c88dd10959557309a69",
+  "base_sha": "4794cc120cdd862deebca2718fe8a7f7553b56fb",
+  "base_tree_sha": "7ad040b49dd6eeec764f61797b7a619eb9467b98",
+  "diff_digest_sha256": "efe6abc2f0686bdc5b336bcc316f70022d473eadc356f1cfa2c359dc9f81104d",
   "checks": [
-    "verify-gate"
+    "build",
+    "verify-file-budgets",
+    "verify-fuzz-parity",
+    "verify-lint-go",
+    "verify-security",
+    "verify-unit-race"
   ],
   "changed_files": [
     {
-      "path": "internal/nodeapi/channel_hub_test.go",
+      "path": "internal/otlpgateway/decode.go",
       "status": "M",
-      "sha256": "023a54b0afbcec349580b6714f2471d7140fc6f1baa6ec0f4ecc771e83d0a6d5"
+      "sha256": "f6861a579e1446cc6728c70511b49ec3eb29721ecf1308f95bcb8972238c22c8"
     },
     {
-      "path": "internal/nodeapi/reaper_drain_test.go",
+      "path": "internal/otlpgateway/exporters.go",
       "status": "M",
-      "sha256": "57292d32cfcbbe44fcbe05950b55e932e9f0509482fac3b7dab5b867822ae005"
+      "sha256": "81c5f6d0a1787cb8b0ec049701926aba7925d73f43797871eb090ac4aabe07df"
     },
     {
-      "path": "internal/nodeapi/redis_test_helpers_test.go",
-      "status": "M",
-      "sha256": "10656689a4220468647def97ab577f66bcc331ce12ddea7b637b9da789e013be"
+      "path": "internal/otlpgateway/otlpgateway_bench_test.go",
+      "status": "A",
+      "sha256": "5dc974d52339f362be490dae9a05ba0751992075bbad130fa623ecbc03d3e980"
     },
     {
-      "path": "internal/nodeapi/service_test.go",
+      "path": "internal/otlpgateway/scrub.go",
       "status": "M",
-      "sha256": "181dc80c2d51c995bcf9fd1005e16d072127eee38532d34f615061c57d9f74b2"
+      "sha256": "a21e89df6651d493b289e593efd6867ec63fe8f05ff1a3ccab4b510f3260eb9b"
+    },
+    {
+      "path": "internal/otlpgateway/scrub_fastpath.go",
+      "status": "A",
+      "sha256": "62f7f9aa012fcc9769f865796bff50358a7e752125613f21057c0f116cdb94e7"
+    },
+    {
+      "path": "internal/otlpgateway/scrub_parity_test.go",
+      "status": "A",
+      "sha256": "e72d0ad8d1b24a1760eb6dc96501a4257d5532623df4f4d028a1beac1d0af657"
+    },
+    {
+      "path": "internal/otlpgateway/sentry_exporter.go",
+      "status": "M",
+      "sha256": "1423a1ae1651cf23c4aa0afc2830c3ac6629d7489e9bc86e9400d35e5e046b30"
+    },
+    {
+      "path": "internal/otlpgateway/spillover.go",
+      "status": "M",
+      "sha256": "29c1f343d8323ef37c8d02524f2fce09432798ba1cfb190cb7ac9d578603f6b0"
+    },
+    {
+      "path": "internal/otlpgateway/spillover_framing.go",
+      "status": "A",
+      "sha256": "7c83d235f15d4a34ab899fe27b4b0bc88cf0e0ad645333f2c47032d86fa463f7"
     }
   ],
   "proof_artifacts": [
