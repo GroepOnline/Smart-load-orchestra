@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "b821e604ee64e88ffe5199a3263b66a99773eeac",
   "base_tree_sha": "9e99af33131feeb733c98ab5883cceb99342741b",
-  "diff_digest_sha256": "99745ba1465f2fbc861601c332565d9f701464707de1097d863cadc24a2dd679",
+  "diff_digest_sha256": "116052d8b1d207a138813e2e12fdb588607dc6f3a77839ad8a411d6ab1fafe9f",
   "checks": [
     "verify-gate"
   ],
@@ -65,7 +65,7 @@
     {
       "path": "internal/observability/root_status.go",
       "status": "M",
-      "sha256": "f75aa292ab3cb1f5247650e94ca6e1ff8c1f035bfec7b57ce3f5de65a64e4824"
+      "sha256": "e8479fe20d359840a3bd55fc2d7b4737c8839a009ba63ba3c90310d62a7a4ce9"
     },
     {
       "path": "internal/observability/root_status_test.go",

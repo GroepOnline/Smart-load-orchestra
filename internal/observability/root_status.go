@@ -189,12 +189,9 @@ func evaluateRootReadiness(ctx context.Context, health *Health) string {
 }
 
 func buildRootPlaneViews(planes []string) []rootStatusPlaneView {
-	views := make([]rootStatusPlaneView, 0, len(planes))
-	for _, p := range planes {
-		views = append(views, rootStatusPlaneView{
-			Name:        p,
-			Description: rootPlaneDescription(p),
-		})
+	views := make([]rootStatusPlaneView, len(planes))
+	for i, p := range planes {
+		views[i] = rootStatusPlaneView{Name: p, Description: rootPlaneDescription(p)}
 	}
 	return views
 }
@@ -253,10 +250,9 @@ func writeRootStatusHTML(w http.ResponseWriter, r *http.Request, view rootStatus
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("Content-Security-Policy", rootStatusCSP)
 	w.WriteHeader(http.StatusOK)
-	if r.Method == http.MethodHead {
-		return
+	if r.Method != http.MethodHead {
+		_, _ = w.Write(buf.Bytes())
 	}
-	_, _ = w.Write(buf.Bytes())
 }
 
 func writeRootStatusJSON(w http.ResponseWriter, r *http.Request, payload RootStatusPayload) {
