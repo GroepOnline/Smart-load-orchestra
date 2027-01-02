@@ -39,7 +39,7 @@ function extractStepRun(workflowText, stepName) {
     if (leading < indent) break;
     body.push(line.slice(indent));
   }
-  return body.join("\n") + "\n";
+  return `${body.join("\n")}\n`;
 }
 
 function parseGithubOutputs(filePath) {
@@ -73,7 +73,7 @@ function createFakeWorkspace(tmpRoot, sdkVariantComment) {
   return workDir;
 }
 
-function createFakeNpmShim(binDir, registryFile) {
+function createFakeNpmShim(binDir, registryFile, invocationsFile) {
   const shimPath = path.join(binDir, "npm");
   const nodeModulesSrc = path.join(sdkRoot, "node_modules");
   const script = `#!/usr/bin/env node
@@ -85,7 +85,12 @@ const path = require("node:path");
 const args = process.argv.slice(2);
 const realNpm = ${JSON.stringify(realNpmPath)};
 const registryFile = ${JSON.stringify(registryFile)};
+const invocationsFile = ${JSON.stringify(invocationsFile)};
 const nodeModulesSrc = ${JSON.stringify(nodeModulesSrc)};
+
+if (invocationsFile) {
+  fs.appendFileSync(invocationsFile, JSON.stringify({ cmd: args[0] || "", args }) + "\\n");
+}
 
 function readRegistry() {
   if (!fs.existsSync(registryFile)) return { versions: {}, distTags: {}, publishes: [] };
@@ -107,7 +112,20 @@ if (cmd === "ci") {
   process.exit(0);
 }
 if (cmd === "run" || cmd === "pack") {
-  execFileSync(realNpm, args, { stdio: "inherit" });
+  if (cmd === "run" && args[1] === "build" && process.env.FAKE_NPM_BUILD_EXIT) {
+    console.error("simulated npm run build failure");
+    process.exit(Number(process.env.FAKE_NPM_BUILD_EXIT));
+  }
+  execFileSync(realNpm, args, {
+    stdio: "inherit",
+    env: {
+      ...process.env,
+      NPM_CONFIG_UPDATE_NOTIFIER: "false",
+      NPM_CONFIG_FUND: "false",
+      NPM_CONFIG_AUDIT: "false",
+      NPM_CONFIG_OFFLINE: "true",
+    },
+  });
   process.exit(0);
 }
 if (cmd === "view") {
@@ -218,6 +236,10 @@ function runStageAndPublish({ workDir, binDir, runnerTemp, releaseTag, releaseVe
   fs.rmSync(stageOutFile, { force: true });
   const baseEnv = {
     ...process.env,
+    NPM_CONFIG_UPDATE_NOTIFIER: "false",
+    NPM_CONFIG_FUND: "false",
+    NPM_CONFIG_AUDIT: "false",
+    NPM_CONFIG_OFFLINE: "true",
     ...extraEnv,
     PATH: `${binDir}:${process.env.PATH}`,
     RUNNER_TEMP: runnerTemp,
@@ -282,15 +304,38 @@ test("release-sdks.yml release-gate enforces tag, SHA, and prerelease invariants
   assert.notEqual(runReleaseGate({ tag: "v0.51.3-rc1", sourceSha: sha, prerelease: true }).status, 0);
 });
 
+function readNpmInvocations(filePath) {
+  if (!fs.existsSync(filePath)) return [];
+  return fs
+    .readFileSync(filePath, "utf8")
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+}
+
+test("release-sdks.yml stage step uses npm pack --ignore-scripts to avoid double prepack build", () => {
+  assert.match(
+    stageScript,
+    /\bnpm pack\b[^\n]*--ignore-scripts\b/,
+    "Stage and pack step must pass --ignore-scripts to npm pack since npm run build already executed",
+  );
+  assert.match(
+    workflowText,
+    /NPM_CONFIG_UPDATE_NOTIFIER:\s*"?false"?/,
+    "Stage and pack step must disable npm update notifier",
+  );
+});
+
 test("release-sdks.yml publishes distinct consecutive milestones, stable after milestone, idempotent retry, and rejects mutated bytes", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "slo-sdk-pub-"));
   try {
     const binDir = path.join(tmp, "bin");
     const runnerTemp = path.join(tmp, "runner-temp");
     const registryFile = path.join(tmp, "registry.json");
+    const invocationsFile = path.join(tmp, "npm-invocations.jsonl");
     fs.mkdirSync(binDir, { recursive: true });
     fs.mkdirSync(runnerTemp, { recursive: true });
-    createFakeNpmShim(binDir, registryFile);
+    createFakeNpmShim(binDir, registryFile, invocationsFile);
 
     const workOld = createFakeWorkspace(path.join(tmp, "w1"), "old-sdk-src");
     const workNew = createFakeWorkspace(path.join(tmp, "w2"), "changed-sdk-src");
@@ -390,6 +435,56 @@ test("release-sdks.yml publishes distinct consecutive milestones, stable after m
     });
     assert.notEqual(r6.stageRes.status, 0, "non-404 registry error must fail closed");
     assert.match(r6.stageRes.stderr + r6.stageRes.stdout, /Failed to query GitHub Packages/);
+
+    // Verify npm pack always passes --ignore-scripts and npm run build runs once per pack (no double prepack tsc).
+    const invocations = readNpmInvocations(invocationsFile);
+    const buildCalls = invocations.filter((entry) => entry.cmd === "run" && entry.args[1] === "build");
+    const packCalls = invocations.filter((entry) => entry.cmd === "pack");
+    assert.equal(packCalls.length, 6, "expected 6 npm pack calls across 6 stage runs");
+    assert.ok(
+      packCalls.every((entry) => entry.args.includes("--ignore-scripts")),
+      "every npm pack call must pass --ignore-scripts",
+    );
+    assert.equal(
+      buildCalls.length,
+      6,
+      "expected exactly 1 npm run build per pack run (prepack must not trigger a second build)",
+    );
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("release-sdks.yml stage step aborts before pack or publish when npm run build fails", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "slo-sdk-build-fail-"));
+  try {
+    const binDir = path.join(tmp, "bin");
+    const runnerTemp = path.join(tmp, "runner-temp");
+    const registryFile = path.join(tmp, "registry.json");
+    const invocationsFile = path.join(tmp, "npm-invocations.jsonl");
+    fs.mkdirSync(binDir, { recursive: true });
+    fs.mkdirSync(runnerTemp, { recursive: true });
+    createFakeNpmShim(binDir, registryFile, invocationsFile);
+    const workDir = createFakeWorkspace(path.join(tmp, "w-fail"), "failing-build-src");
+
+    const res = runStageAndPublish({
+      workDir,
+      binDir,
+      runnerTemp,
+      releaseTag: "v0.51.5",
+      releaseVersion: "0.51.5",
+      npmDistTag: "latest",
+      extraEnv: { FAKE_NPM_BUILD_EXIT: "42" },
+    });
+
+    assert.equal(res.stageRes.status, 42, "stage step must propagate npm run build exit status");
+    assert.equal(res.stageOutputs.orchestra_sdk_pending, undefined, "failed build must not emit pending output");
+    assert.equal(res.pubRes, null, "publish step must not run after a failed build");
+
+    const invocations = readNpmInvocations(invocationsFile);
+    assert.equal(invocations.filter((e) => e.cmd === "run" && e.args[1] === "build").length, 1);
+    assert.equal(invocations.filter((e) => e.cmd === "pack").length, 0, "npm pack must not run after build failure");
+    assert.equal(invocations.filter((e) => e.cmd === "publish").length, 0, "npm publish must not run");
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
