@@ -268,6 +268,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           NODE_AUTH_TOKEN: ${{ github.token }}
+          NPM_CONFIG_UPDATE_NOTIFIER: "false"
           RELEASE_TAG: ${{ needs.release-gate.outputs.release_tag }}
           RELEASE_VERSION: ${{ needs.release-gate.outputs.release_version }}
           NPM_DIST_TAG: ${{ needs.release-gate.outputs.npm_dist_tag }}
@@ -321,10 +322,11 @@ jobs:
           ' "$stage_dir" "$RELEASE_VERSION")"
 
           tarball="$(
+            set -euo pipefail
             cd "$stage_dir"
             npm ci --ignore-scripts --no-audit --no-fund >&2
             npm run build >&2
-            npm pack --pack-destination "$pack_dir" | tail -n 1
+            npm pack --ignore-scripts --pack-destination "$pack_dir" | tail -n 1
           )"
           tarball_path="${pack_dir}/${tarball}"
           if [[ "$tarball" != *.tgz || ! -s "$tarball_path" ]]; then
