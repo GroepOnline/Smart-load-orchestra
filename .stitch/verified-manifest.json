@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "bb9d2bcddcd0e104b4f72ca85598a88175ccacb8",
   "base_tree_sha": "b4b1765e8036862b162da367838a1ebb3c357298",
-  "diff_digest_sha256": "a94e136e3b42cb17454b90afd2b75529f8a78ad4b73c2a592f79cfe5c89feaab",
+  "diff_digest_sha256": "599f9d972a8437ea1c9f3ee93b93d38929cb42dc49a42864271d578fe47492f1",
   "checks": [
     "verify-gate"
   ],
@@ -50,7 +50,7 @@
     {
       "path": "internal/serverapp/worker_lease_fencing_test.go",
       "status": "M",
-      "sha256": "b3c4aec26ec706874ac946c811659dc0c524838d93feb3484338483de6054eb3"
+      "sha256": "cad0dd24cf479579153afb1df48d1390e3bc9f7fe0dd68672c003771a39f6ad6"
     },
     {
       "path": "internal/serverapp/worker_leases_test.go",
