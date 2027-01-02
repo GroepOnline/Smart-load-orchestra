@@ -218,7 +218,7 @@ func writeTarGz(ctx context.Context, files []archiveFile, dstPath string) (strin
 }
 
 func appendFileToTar(tw *tar.Writer, f archiveFile) error {
-	src, err := os.Open(f.fullPath) //nolint:gosec // validated via verifyNoSymlinkEscape
+	src, err := os.Open(f.fullPath)
 	if err != nil {
 		return err
 	}
@@ -348,25 +348,27 @@ func extractOneTarEntry(rootDir string, hdr *tar.Header, r io.Reader, remainingB
 	}
 	target := filepath.Join(rootDir, filepath.FromSlash(cleanName))
 	if hdr.Typeflag == tar.TypeDir {
-		if err := ensureSafeParentDirs(rootDir, cleanName); err != nil {
-			return 0, err
-		}
-		if err := os.MkdirAll(target, 0o750); err != nil {
-			return 0, err
-		}
-		return 0, verifyNoSymlinkEscape(rootDir, cleanName, target)
+		return 0, extractTarDir(rootDir, cleanName, target)
 	}
+	return extractTarFile(rootDir, cleanName, target, hdr, r, remainingBytes)
+}
+
+func extractTarDir(rootDir, cleanName, target string) error {
+	if err := ensureSafeParentDirs(rootDir, cleanName); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(target, 0o750); err != nil {
+		return err
+	}
+	return verifyNoSymlinkEscape(rootDir, cleanName, target)
+}
+
+func extractTarFile(rootDir, cleanName, target string, hdr *tar.Header, r io.Reader, remainingBytes int64) (int64, error) {
 	if hdr.Size < 0 || hdr.Size > remainingBytes {
 		return 0, fmt.Errorf("%w: entry %q size %d exceeds remaining budget %d", ErrArchiveLimit, cleanName, hdr.Size, remainingBytes)
 	}
-	parentRel := strings.TrimSuffix(filepath.ToSlash(filepath.Dir(filepath.FromSlash(cleanName))), "/")
-	if parentRel != "." && parentRel != "" {
-		if err := ensureSafeParentDirs(rootDir, parentRel); err != nil {
-			return 0, err
-		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
-			return 0, err
-		}
+	if err := prepareTarFileParent(rootDir, cleanName, target); err != nil {
+		return 0, err
 	}
 	if linfo, err := os.Lstat(target); err == nil && linfo.Mode()&os.ModeSymlink != 0 {
 		return 0, fmt.Errorf("%w: existing destination %q is a symlink", ErrUnsafeEntry, cleanName)
@@ -375,6 +377,28 @@ func extractOneTarEntry(rootDir string, hdr *tar.Header, r io.Reader, remainingB
 	if perm == 0 {
 		perm = 0o644
 	}
+	n, err := writeTarFile(target, cleanName, perm, r, remainingBytes)
+	if err != nil {
+		return n, err
+	}
+	if err := verifyNoSymlinkEscape(rootDir, cleanName, target); err != nil {
+		return n, fmt.Errorf("%w: %q: %w", ErrUnsafeEntry, cleanName, err)
+	}
+	return n, nil
+}
+
+func prepareTarFileParent(rootDir, cleanName, target string) error {
+	parentRel := strings.TrimSuffix(filepath.ToSlash(filepath.Dir(filepath.FromSlash(cleanName))), "/")
+	if parentRel == "." || parentRel == "" {
+		return nil
+	}
+	if err := ensureSafeParentDirs(rootDir, parentRel); err != nil {
+		return err
+	}
+	return os.MkdirAll(filepath.Dir(target), 0o750)
+}
+
+func writeTarFile(target, cleanName string, perm fs.FileMode, r io.Reader, remainingBytes int64) (int64, error) {
 	dst, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm) //nolint:gosec // target validated against traversal and symlink escape
 	if err != nil {
 		return 0, err
@@ -389,9 +413,6 @@ func extractOneTarEntry(rootDir string, hdr *tar.Header, r io.Reader, remainingB
 	}
 	if n > remainingBytes {
 		return n, fmt.Errorf("%w: decompressed entry %q exceeded byte cap", ErrArchiveLimit, cleanName)
-	}
-	if err := verifyNoSymlinkEscape(rootDir, cleanName, target); err != nil {
-		return n, fmt.Errorf("%w: %q: %w", ErrUnsafeEntry, cleanName, err)
 	}
 	return n, nil
 }

@@ -20,10 +20,9 @@ type (
 	KeyedCacheIndex             = cachepresign.KeyedCacheIndex
 )
 
-var (
-	NewStorageCachePresigner = cachepresign.NewStorageCachePresigner
-	cachePresignErrors       = cachepresign.ErrorSentinels{Unprocessable: ErrUnprocessable, Forbidden: ErrForbidden, NotFound: ErrNotFound, Conflict: ErrConflict}
-)
+var NewStorageCachePresigner = cachepresign.NewStorageCachePresigner
+var cachePresignErrors = cachepresign.ErrorSentinels{Unprocessable: ErrUnprocessable, Forbidden: ErrForbidden, NotFound: ErrNotFound, Conflict: ErrConflict}
+
 func serveAuthRaw(t *transport, w http.ResponseWriter, r *http.Request, fn func(sub string, raw []byte) (int, []byte, error)) {
 	sub, err := principalSubject(r)
 	if err != nil {

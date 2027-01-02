@@ -79,6 +79,16 @@ func ParseUVToolchainInputs(with *yaml.Node) (bool, bool) {
 	return cacheEnabled, versionInputs == 1 && cacheSet
 }
 
+func parseBoolScalar(node *yaml.Node) (bool, bool) {
+	if node == nil || node.Kind != yaml.ScalarNode || node.Tag != "!!bool" {
+		return false, false
+	}
+	if node.Value != "false" && node.Value != "true" {
+		return false, false
+	}
+	return node.Value == "true", true
+}
+
 // ParseGoToolchainInputs validates actions/setup-go `with` inputs, returning
 // (cacheEnabled, cacheDepPath, valid).
 func ParseGoToolchainInputs(with *yaml.Node, scalarVal func(*yaml.Node, string) string) (bool, string, bool) {
@@ -95,10 +105,11 @@ func ParseGoToolchainInputs(with *yaml.Node, scalarVal func(*yaml.Node, string) 
 		case "go-version", "go-version-file":
 			versionInputs++
 		case "cache":
-			if value.Kind != yaml.ScalarNode || value.Tag != "!!bool" || (value.Value != "false" && value.Value != "true") {
+			enabled, ok := parseBoolScalar(value)
+			if !ok {
 				return false, "", false
 			}
-			cacheSet, cacheEnabled = true, value.Value == "true"
+			cacheSet, cacheEnabled = true, enabled
 		case "cache-dependency-path":
 			dep := scalarVal(with, "cache-dependency-path")
 			if dep == "" || domain.ValidateCachePath(dep) != nil {
@@ -156,66 +167,81 @@ func extractActionWith(step *yaml.Node) (*yaml.Node, bool) {
 }
 
 func parseWith(index int, withNode *yaml.Node) (*PendingEntry, error) {
-	var (
-		keyExpr       string
-		restoreExprs  []string
-		paths         []string
-		failurePolicy domain.CacheFailurePolicy
-	)
+	entry := &PendingEntry{}
 	for i := 0; i+1 < len(withNode.Content); i += 2 {
-		k := withNode.Content[i].Value
-		v := withNode.Content[i+1]
-		switch k {
-		case "key":
-			if v == nil || v.Kind != yaml.ScalarNode || v.Tag != "!!str" || strings.TrimSpace(v.Value) == "" || strings.ContainsRune(v.Value, '\x00') {
-				return nil, fmt.Errorf("workflow cache step %d key must be a non-empty string", index)
-			}
-			keyExpr = strings.TrimSpace(v.Value)
-		case "restore-keys":
-			parsed, err := parseRestoreKeys(v)
-			if err != nil {
-				return nil, fmt.Errorf("workflow cache step %d restore-keys: %w", index, err)
-			}
-			restoreExprs = parsed
-		case "path":
-			parsed, err := parsePaths(v)
-			if err != nil {
-				return nil, fmt.Errorf("workflow cache step %d path: %w", index, err)
-			}
-			paths = parsed
-		case "fail-on-cache-miss":
-			if v == nil || v.Kind != yaml.ScalarNode || v.Tag != "!!bool" {
-				return nil, fmt.Errorf("workflow cache step %d fail-on-cache-miss must be a boolean", index)
-			}
-			if v.Value == "true" {
-				failurePolicy = domain.CacheFailurePolicyFail
-			} else {
-				failurePolicy = domain.CacheFailurePolicyWarn
-			}
-		default:
-			return nil, fmt.Errorf("workflow cache step %d has unsupported input %q", index, k)
+		if err := applyWithInput(index, withNode.Content[i].Value, withNode.Content[i+1], entry); err != nil {
+			return nil, err
 		}
 	}
-	if keyExpr == "" {
-		return nil, fmt.Errorf("workflow cache step %d requires key", index)
+	if err := validatePendingEntry(index, entry); err != nil {
+		return nil, err
 	}
-	if len(paths) == 0 {
-		return nil, fmt.Errorf("workflow cache step %d requires path", index)
+	return entry, nil
+}
+
+func applyWithInput(index int, k string, v *yaml.Node, entry *PendingEntry) error {
+	switch k {
+	case "key":
+		keyExpr, ok := parseNonEmptyKeyScalar(v)
+		if !ok {
+			return fmt.Errorf("workflow cache step %d key must be a non-empty string", index)
+		}
+		entry.KeyExpr = keyExpr
+	case "restore-keys":
+		parsed, err := parseRestoreKeys(v)
+		if err != nil {
+			return fmt.Errorf("workflow cache step %d restore-keys: %w", index, err)
+		}
+		entry.RestoreKeyExprs = parsed
+	case "path":
+		parsed, err := parsePaths(v)
+		if err != nil {
+			return fmt.Errorf("workflow cache step %d path: %w", index, err)
+		}
+		entry.Paths = parsed
+	case "fail-on-cache-miss":
+		failOnMiss, ok := parseBoolScalar(v)
+		if !ok {
+			return fmt.Errorf("workflow cache step %d fail-on-cache-miss must be a boolean", index)
+		}
+		if failOnMiss {
+			entry.FailurePolicy = domain.CacheFailurePolicyFail
+		} else {
+			entry.FailurePolicy = domain.CacheFailurePolicyWarn
+		}
+	default:
+		return fmt.Errorf("workflow cache step %d has unsupported input %q", index, k)
 	}
-	if err := validateExprSyntax(keyExpr); err != nil {
-		return nil, fmt.Errorf("workflow cache step %d key: %w", index, err)
+	return nil
+}
+
+func parseNonEmptyKeyScalar(v *yaml.Node) (string, bool) {
+	if v == nil || v.Kind != yaml.ScalarNode || v.Tag != "!!str" || strings.ContainsRune(v.Value, '\x00') {
+		return "", false
 	}
-	for _, rk := range restoreExprs {
+	trimmed := strings.TrimSpace(v.Value)
+	if trimmed == "" {
+		return "", false
+	}
+	return trimmed, true
+}
+
+func validatePendingEntry(index int, entry *PendingEntry) error {
+	if entry.KeyExpr == "" {
+		return fmt.Errorf("workflow cache step %d requires key", index)
+	}
+	if len(entry.Paths) == 0 {
+		return fmt.Errorf("workflow cache step %d requires path", index)
+	}
+	if err := validateExprSyntax(entry.KeyExpr); err != nil {
+		return fmt.Errorf("workflow cache step %d key: %w", index, err)
+	}
+	for _, rk := range entry.RestoreKeyExprs {
 		if err := validateExprSyntax(rk); err != nil {
-			return nil, fmt.Errorf("workflow cache step %d restore-keys: %w", index, err)
+			return fmt.Errorf("workflow cache step %d restore-keys: %w", index, err)
 		}
 	}
-	return &PendingEntry{
-		KeyExpr:         keyExpr,
-		RestoreKeyExprs: restoreExprs,
-		Paths:           paths,
-		FailurePolicy:   failurePolicy,
-	}, nil
+	return nil
 }
 
 func parsePaths(node *yaml.Node) ([]string, error) {
@@ -416,7 +442,7 @@ func validSHA1Hex(s string) bool {
 	}
 	for i := range len(s) {
 		c := s[i]
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
 			return false
 		}
 	}

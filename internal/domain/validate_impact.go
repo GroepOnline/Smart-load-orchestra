@@ -251,11 +251,8 @@ func ValidateCacheKey(key string) error { return validateCacheString(key, 512, t
 func ValidateCachePath(p string) error { return validateCacheString(p, 1024, false, true) }
 
 func validateCacheString(s string, maxBytes int, isKey, forbidGlob bool) error {
-	if s == "" {
-		return fmt.Errorf("must be non-empty")
-	}
-	if len(s) > maxBytes {
-		return fmt.Errorf("exceeds %d bytes", maxBytes)
+	if s == "" || len(s) > maxBytes {
+		return fmt.Errorf("must be 1..%d bytes", maxBytes)
 	}
 	if strings.HasPrefix(s, "/") || strings.ContainsRune(s, '\\') || (isKey && strings.HasSuffix(s, "/")) || (!isKey && strings.HasPrefix(s, "~")) {
 		return fmt.Errorf("must not use leading/trailing slashes, tilde, or backslashes")
@@ -263,8 +260,11 @@ func validateCacheString(s string, maxBytes int, isKey, forbidGlob bool) error {
 	if forbidGlob && strings.ContainsAny(s, "*?[]") {
 		return fmt.Errorf("must not contain glob metacharacters")
 	}
+	return validateCacheContent(s, isKey)
+}
+func validateCacheContent(s string, isKey bool) error {
 	for i := range len(s) {
-		if c := s[i]; (isKey && c <= 0x20) || (!isKey && c < 0x20) || c == 0x7f {
+		if c := s[i]; c == 0x7f || c < 0x20 || (isKey && c == 0x20) {
 			return fmt.Errorf("contains disallowed control or whitespace character 0x%02x", c)
 		}
 	}
