@@ -34,6 +34,15 @@ func assertRollupEquals(t *testing.T, got, want AttemptCacheTelemetryRollup) {
 	}
 }
 
+func assertLoadedRollup(t *testing.T, env *controlTestEnv, label string, want AttemptCacheTelemetryRollup) {
+	t.Helper()
+	got, err := env.entities.LoadAttemptCacheTelemetryRollup(t.Context())
+	if err != nil {
+		t.Fatalf("LoadAttemptCacheTelemetryRollup %s: %v", label, err)
+	}
+	assertRollupEquals(t, got, want)
+}
+
 func TestAttemptCacheTelemetryRollupParity(t *testing.T) {
 	env := newControlTestEnv(t, 16)
 	ctx := context.Background()
@@ -49,21 +58,13 @@ func TestAttemptCacheTelemetryRollupParity(t *testing.T) {
 	}
 
 	// Empty store returns zero rollup.
-	got, err := env.entities.LoadAttemptCacheTelemetryRollup(ctx)
-	if err != nil {
-		t.Fatalf("LoadAttemptCacheTelemetryRollup empty: %v", err)
-	}
-	assertRollupEquals(t, got, AttemptCacheTelemetryRollup{})
+	assertLoadedRollup(t, env, "empty", AttemptCacheTelemetryRollup{})
 
 	// 1. Create active attempt without cache telemetry -> rollup stays zero.
 	if err := env.entities.Create(ctx, domain.KindAttempt, attemptWithCacheJSON("att_01", "job_01", domain.AttemptRunning, nil)); err != nil {
 		t.Fatalf("Create att_01: %v", err)
 	}
-	got, err = env.entities.LoadAttemptCacheTelemetryRollup(ctx)
-	if err != nil {
-		t.Fatalf("LoadAttemptCacheTelemetryRollup after create without telemetry: %v", err)
-	}
-	assertRollupEquals(t, got, AttemptCacheTelemetryRollup{})
+	assertLoadedRollup(t, env, "after create without telemetry", AttemptCacheTelemetryRollup{})
 
 	// 2. Create attempt with cache telemetry (including negative values clamped to 0).
 	ctCreate := &domain.AttemptCacheTelemetry{
@@ -86,11 +87,7 @@ func TestAttemptCacheTelemetryRollupParity(t *testing.T) {
 		RemoteDownloadBytes: 1024,
 		RemoteUploadBytes:   0,
 	}
-	got, err = env.entities.LoadAttemptCacheTelemetryRollup(ctx)
-	if err != nil {
-		t.Fatalf("LoadAttemptCacheTelemetryRollup after create with telemetry: %v", err)
-	}
-	assertRollupEquals(t, got, want)
+	assertLoadedRollup(t, env, "after create with telemetry", want)
 
 	// 3. Terminal completion on att_01 via Save adds CacheTelemetry.
 	ct1 := &domain.AttemptCacheTelemetry{
@@ -114,32 +111,20 @@ func TestAttemptCacheTelemetryRollupParity(t *testing.T) {
 		RemoteDownloadBytes: 5120,
 		RemoteUploadBytes:   2048,
 	}
-	got, err = env.entities.LoadAttemptCacheTelemetryRollup(ctx)
-	if err != nil {
-		t.Fatalf("LoadAttemptCacheTelemetryRollup after terminal Save: %v", err)
-	}
-	assertRollupEquals(t, got, want)
+	assertLoadedRollup(t, env, "after terminal Save", want)
 
 	// 4. Idempotent replay (same CacheTelemetry) produces zero delta.
 	rev1, err = env.entities.Save(ctx, domain.KindAttempt, attemptWithCacheJSON("att_01", "job_01", domain.AttemptSucceeded, ct1), rev1)
 	if err != nil || rev1 != 3 {
 		t.Fatalf("Save att_01 replay: rev=%d err=%v", rev1, err)
 	}
-	got, err = env.entities.LoadAttemptCacheTelemetryRollup(ctx)
-	if err != nil {
-		t.Fatalf("LoadAttemptCacheTelemetryRollup after replay: %v", err)
-	}
-	assertRollupEquals(t, got, want)
+	assertLoadedRollup(t, env, "after replay", want)
 
 	// 5. CAS mismatch does not mutate rollup.
 	if _, err := env.entities.Save(ctx, domain.KindAttempt, attemptWithCacheJSON("att_01", "job_01", domain.AttemptSucceeded, nil), 99); !errors.Is(err, ErrRevisionMismatch) {
 		t.Fatalf("Save CAS mismatch err=%v, want ErrRevisionMismatch", err)
 	}
-	got, err = env.entities.LoadAttemptCacheTelemetryRollup(ctx)
-	if err != nil {
-		t.Fatalf("LoadAttemptCacheTelemetryRollup after CAS mismatch: %v", err)
-	}
-	assertRollupEquals(t, got, want)
+	assertLoadedRollup(t, env, "after CAS mismatch", want)
 
 	// 6. Update via SaveWithJournal changes counters (some up, some down).
 	_, _, gen1, err := env.entities.LoadWithLifecycle(ctx, domain.KindAttempt, "att_01")
@@ -167,11 +152,7 @@ func TestAttemptCacheTelemetryRollupParity(t *testing.T) {
 		RemoteDownloadBytes: 3072,
 		RemoteUploadBytes:   4096,
 	}
-	got, err = env.entities.LoadAttemptCacheTelemetryRollup(ctx)
-	if err != nil {
-		t.Fatalf("LoadAttemptCacheTelemetryRollup after SaveWithJournal update: %v", err)
-	}
-	assertRollupEquals(t, got, want)
+	assertLoadedRollup(t, env, "after SaveWithJournal update", want)
 
 	// 7. Clearing CacheTelemetry to nil decrements SampleAttempts and all counters.
 	rev1, err = env.entities.Save(ctx, domain.KindAttempt, attemptWithCacheJSON("att_01", "job_01", domain.AttemptSucceeded, nil), rev1)
@@ -187,11 +168,7 @@ func TestAttemptCacheTelemetryRollupParity(t *testing.T) {
 		RemoteDownloadBytes: 1024,
 		RemoteUploadBytes:   0,
 	}
-	got, err = env.entities.LoadAttemptCacheTelemetryRollup(ctx)
-	if err != nil {
-		t.Fatalf("LoadAttemptCacheTelemetryRollup after clear: %v", err)
-	}
-	assertRollupEquals(t, got, want)
+	assertLoadedRollup(t, env, "after clear", want)
 
 	// 8. Re-add telemetry to att_01, then delete att_01 via Remove and att_02 via RemoveWithJournal.
 	rev1, err = env.entities.Save(ctx, domain.KindAttempt, attemptWithCacheJSON("att_01", "job_01", domain.AttemptSucceeded, ct1), rev1)
@@ -201,11 +178,7 @@ func TestAttemptCacheTelemetryRollupParity(t *testing.T) {
 	if err := env.entities.Remove(ctx, domain.KindAttempt, "att_01", rev1); err != nil {
 		t.Fatalf("Remove att_01: %v", err)
 	}
-	got, err = env.entities.LoadAttemptCacheTelemetryRollup(ctx)
-	if err != nil {
-		t.Fatalf("LoadAttemptCacheTelemetryRollup after Remove att_01: %v", err)
-	}
-	assertRollupEquals(t, got, want)
+	assertLoadedRollup(t, env, "after Remove att_01", want)
 
 	_, rev2, gen2, err := env.entities.LoadWithLifecycle(ctx, domain.KindAttempt, "att_02")
 	if err != nil {
@@ -214,11 +187,7 @@ func TestAttemptCacheTelemetryRollupParity(t *testing.T) {
 	if err := env.entities.RemoveWithJournal(ctx, domain.KindAttempt, "att_02", rev2, "mut_rm", json.RawMessage(`{"ev":"rm"}`), time.Minute, gen2); err != nil {
 		t.Fatalf("RemoveWithJournal att_02: %v", err)
 	}
-	got, err = env.entities.LoadAttemptCacheTelemetryRollup(ctx)
-	if err != nil {
-		t.Fatalf("LoadAttemptCacheTelemetryRollup after RemoveWithJournal att_02: %v", err)
-	}
-	assertRollupEquals(t, got, AttemptCacheTelemetryRollup{})
+	assertLoadedRollup(t, env, "after RemoveWithJournal att_02", AttemptCacheTelemetryRollup{})
 
 	// 9. Corrupt rollup field returns parse error.
 	env.fake.Mu.Lock()

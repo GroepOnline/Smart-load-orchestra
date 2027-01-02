@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"testing"
 	"time"
 
@@ -33,9 +34,7 @@ func (f *fakeRollupCmdable) HGetAll(ctx context.Context, key string) *redis.MapS
 		return redis.NewMapStringStringResult(nil, f.hgetErr)
 	}
 	out := map[string]string{}
-	for k, v := range f.hashes[key] {
-		out[k] = v
-	}
+	maps.Copy(out, f.hashes[key])
 	return redis.NewMapStringStringResult(out, nil)
 }
 
@@ -131,15 +130,15 @@ func TestLoadRollup(t *testing.T) {
 func TestBackfillRollupErrorsAndSuccess(t *testing.T) {
 	ctx := context.Background()
 	errBad := errors.New("bad input")
-	cmdableErr := errors.New("cmdable failed")
+	errCmdable := errors.New("cmdable failed")
 
 	if _, err := BackfillRollup(ctx, nil, nil, 0, errBad); !errors.Is(err, errBad) {
 		t.Fatalf("scanLimit=0 err=%v, want errBad", err)
 	}
 	if _, err := BackfillRollup(ctx, func(context.Context, string) (redis.Cmdable, error) {
-		return nil, cmdableErr
-	}, nil, 10, errBad); !errors.Is(err, cmdableErr) {
-		t.Fatalf("cmdable err=%v, want cmdableErr", err)
+		return nil, errCmdable
+	}, nil, 10, errBad); !errors.Is(err, errCmdable) {
+		t.Fatalf("cmdable err=%v, want errCmdable", err)
 	}
 
 	fake := newFakeRollupCmdable()
@@ -168,13 +167,13 @@ func TestBackfillRollupErrorsAndSuccess(t *testing.T) {
 
 	// Scan error and malformed JSON error.
 	delete(fake.strings, BackfillCompleteKey())
-	scanErr := errors.New("scan failed")
+	errScan := errors.New("scan failed")
 	if _, err := BackfillRollup(ctx, func(context.Context, string) (redis.Cmdable, error) {
 		return fake, nil
 	}, func(context.Context, string, int) ([]json.RawMessage, string, error) {
-		return nil, "", scanErr
-	}, 10, errBad); !errors.Is(err, scanErr) {
-		t.Fatalf("scan err=%v, want scanErr", err)
+		return nil, "", errScan
+	}, 10, errBad); !errors.Is(err, errScan) {
+		t.Fatalf("scan err=%v, want errScan", err)
 	}
 	if _, err := BackfillRollup(ctx, func(context.Context, string) (redis.Cmdable, error) {
 		return fake, nil

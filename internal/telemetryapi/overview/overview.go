@@ -202,6 +202,37 @@ func finalizeCacheTelemetry(agg telemetryhttp.OverviewCacheTelemetry) (telemetry
 	return agg, true
 }
 
+func scanAttemptTelemetryFallback(
+	ctx context.Context,
+	entities domain.EntityStore,
+	pageLimit int,
+	needActive, needCache bool,
+	activeJobIDs map[string]struct{},
+	agg *telemetryhttp.OverviewCacheTelemetry,
+) error {
+	_, err := scanCount(ctx, entities, pageLimit, domain.KindAttempt, func(raw json.RawMessage) bool {
+		var att attemptOverviewView
+		if json.Unmarshal(raw, &att) != nil {
+			return false
+		}
+		if needActive && att.State.IsActive() && att.JobID != "" {
+			activeJobIDs[att.JobID] = struct{}{}
+		}
+		if needCache && att.CacheTelemetry != nil {
+			ct := att.CacheTelemetry
+			agg.SampleAttempts++
+			agg.Hits += max(ct.Hits, 0)
+			agg.Misses += max(ct.Misses, 0)
+			agg.RemoteHits += max(ct.RemoteHits, 0)
+			agg.RemoteMisses += max(ct.RemoteMisses, 0)
+			agg.RemoteDownloadBytes += max(ct.RemoteDownloadBytes, 0)
+			agg.RemoteUploadBytes += max(ct.RemoteUploadBytes, 0)
+		}
+		return false
+	})
+	return err
+}
+
 func aggregateAttemptTelemetry(ctx context.Context, entities domain.EntityStore, pageLimit int) (telemetryhttp.OverviewCacheTelemetry, bool, int, error) {
 	rollupReader, hasRollup := entities.(attemptCacheTelemetryRollupReader)
 	activeLister, hasActiveIndex := entities.(activeAttemptLister)
@@ -225,27 +256,7 @@ func aggregateAttemptTelemetry(ctx context.Context, entities domain.EntityStore,
 		if activeJobIDs == nil {
 			activeJobIDs = make(map[string]struct{})
 		}
-		_, err = scanCount(ctx, entities, pageLimit, domain.KindAttempt, func(raw json.RawMessage) bool {
-			var att attemptOverviewView
-			if json.Unmarshal(raw, &att) != nil {
-				return false
-			}
-			if !hasActiveIndex && att.State.IsActive() && att.JobID != "" {
-				activeJobIDs[att.JobID] = struct{}{}
-			}
-			if !hasRollup && att.CacheTelemetry != nil {
-				ct := att.CacheTelemetry
-				agg.SampleAttempts++
-				agg.Hits += max(ct.Hits, 0)
-				agg.Misses += max(ct.Misses, 0)
-				agg.RemoteHits += max(ct.RemoteHits, 0)
-				agg.RemoteMisses += max(ct.RemoteMisses, 0)
-				agg.RemoteDownloadBytes += max(ct.RemoteDownloadBytes, 0)
-				agg.RemoteUploadBytes += max(ct.RemoteUploadBytes, 0)
-			}
-			return false
-		})
-		if err != nil {
+		if err := scanAttemptTelemetryFallback(ctx, entities, pageLimit, !hasActiveIndex, !hasRollup, activeJobIDs, &agg); err != nil {
 			return telemetryhttp.OverviewCacheTelemetry{}, false, 0, err
 		}
 	}
