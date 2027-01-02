@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 const (
@@ -29,9 +30,10 @@ var (
 // as well as common credential and token patterns from log text. It is safe for
 // concurrent use.
 type LogRedactor struct {
-	mu            sync.RWMutex
+	mu            sync.Mutex
 	exactPatterns []string
 	maxExactLen   int
+	snap          atomic.Pointer[exactMatcher]
 }
 
 var defaultPatternRedactor = NewLogRedactor(nil)
@@ -63,6 +65,7 @@ func (r *LogRedactor) AddSecrets(secrets ...[]byte) {
 	for _, existing := range r.exactPatterns {
 		seen[existing] = struct{}{}
 	}
+	added := false
 	for _, raw := range secrets {
 		if len(raw) < minExactSecretLen {
 			continue
@@ -79,7 +82,11 @@ func (r *LogRedactor) AddSecrets(secrets ...[]byte) {
 			if len(variant) > r.maxExactLen {
 				r.maxExactLen = len(variant)
 			}
+			added = true
 		}
+	}
+	if !added {
+		return
 	}
 	slices.SortFunc(r.exactPatterns, func(a, b string) int {
 		if len(a) != len(b) {
@@ -87,6 +94,7 @@ func (r *LogRedactor) AddSecrets(secrets ...[]byte) {
 		}
 		return cmp.Compare(a, b)
 	})
+	r.snap.Store(newExactMatcher(r.exactPatterns, r.maxExactLen))
 }
 
 func expandSecretVariants(secret string) []string {
@@ -107,29 +115,35 @@ func (r *LogRedactor) MaxPatternLen() int {
 	if r == nil {
 		return 0
 	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return r.maxExactLen
+	snap := r.snap.Load()
+	if snap == nil {
+		return 0
+	}
+	return snap.maxLen
+}
+
+func (r *LogRedactor) loadSnapshot() *exactMatcher {
+	if r == nil {
+		return nil
+	}
+	return r.snap.Load()
 }
 
 // Scrub scrubs exact registered secrets and common token patterns from s.
 func (r *LogRedactor) Scrub(s string) string {
+	return scrubWithSnapshot(r.loadSnapshot(), s)
+}
+
+func scrubWithSnapshot(snap *exactMatcher, s string) string {
 	if s == "" {
 		return s
 	}
-	out := s
-	if r != nil {
-		r.mu.RLock()
-		patterns := r.exactPatterns
-		r.mu.RUnlock()
-		for _, pat := range patterns {
-			if strings.Contains(out, pat) {
-				out = strings.ReplaceAll(out, pat, RedactedValue)
-			}
-		}
-	}
-	out = scrubCommonTokens(out)
-	return out
+	out := snap.scrub(s)
+	return scrubCommonTokens(out)
+}
+
+func mayNeedScrubBytes(snap *exactMatcher, p []byte) bool {
+	return snap.hasAnyMatchBytes(p) || mayContainCommonTokenBytes(p)
 }
 
 // ScrubBytes scrubs exact registered secrets and common token patterns from p.
@@ -137,18 +151,39 @@ func (r *LogRedactor) ScrubBytes(p []byte) []byte {
 	if len(p) == 0 {
 		return p
 	}
-	return []byte(r.Scrub(string(p)))
+	snap := r.loadSnapshot()
+	if !mayNeedScrubBytes(snap, p) {
+		return bytes.Clone(p)
+	}
+	return []byte(scrubWithSnapshot(snap, string(p)))
 }
 
 func scrubCommonTokens(s string) string {
-	out := pemBlockRe.ReplaceAllString(s, RedactedValue)
-	out = pemHeaderRe.ReplaceAllString(out, RedactedValue)
-	out = githubTokenRe.ReplaceAllString(out, RedactedValue)
-	out = awsAccessKeyRe.ReplaceAllString(out, RedactedValue)
-	out = vaultTokenRe.ReplaceAllString(out, RedactedValue)
-	out = jwtTokenRe.ReplaceAllString(out, RedactedValue)
-	out = urlCredPattern.ReplaceAllString(out, "${1}"+RedactedValue+"@")
-	out = bearerPattern.ReplaceAllString(out, "${1}${2}"+RedactedValue)
+	out := s
+	if strings.Contains(out, "-----BEGIN ") {
+		out = pemBlockRe.ReplaceAllString(out, RedactedValue)
+		if strings.Contains(out, "-----BEGIN ") {
+			out = pemHeaderRe.ReplaceAllString(out, RedactedValue)
+		}
+	}
+	if mayContainGitHubToken(out) {
+		out = githubTokenRe.ReplaceAllString(out, RedactedValue)
+	}
+	if strings.Contains(out, "AKIA") || strings.Contains(out, "ASIA") {
+		out = awsAccessKeyRe.ReplaceAllString(out, RedactedValue)
+	}
+	if strings.Contains(out, "s.") {
+		out = vaultTokenRe.ReplaceAllString(out, RedactedValue)
+	}
+	if strings.Contains(out, "eyJ") {
+		out = jwtTokenRe.ReplaceAllString(out, RedactedValue)
+	}
+	if strings.IndexByte(out, '@') >= 0 && strings.Contains(out, "://") {
+		out = urlCredPattern.ReplaceAllString(out, "${1}"+RedactedValue+"@")
+	}
+	if mayContainBearer(out) {
+		out = bearerPattern.ReplaceAllString(out, "${1}${2}"+RedactedValue)
+	}
 	return out
 }
 
@@ -160,13 +195,20 @@ func (r *LogRedactor) RedactBatch(messages []string, maxMessageBytes int64) []st
 	if len(messages) == 0 {
 		return nil
 	}
+	snap := r.loadSnapshot()
+	maxPat := 0
+	if snap != nil {
+		maxPat = snap.maxLen
+	}
+	overlap := max(maxPat, defaultPatternOverlap)
 	out := make([]string, len(messages))
 	copy(out, messages)
+	var scratch []byte
 	for i := 0; i < len(out)-1; i++ {
-		out[i], out[i+1] = r.scrubAdjacentPair(out[i], out[i+1])
+		out[i], out[i+1], scratch = scrubAdjacentPairWithScratch(snap, overlap, scratch, out[i], out[i+1])
 	}
 	for i, msg := range out {
-		scrubbed := r.Scrub(msg)
+		scrubbed := scrubWithSnapshot(snap, msg)
 		if maxMessageBytes > 0 && int64(len(scrubbed)) > maxMessageBytes {
 			scrubbed = scrubbed[:maxMessageBytes]
 		}
@@ -175,27 +217,31 @@ func (r *LogRedactor) RedactBatch(messages []string, maxMessageBytes int64) []st
 	return out
 }
 
-func (r *LogRedactor) scrubAdjacentPair(left, right string) (string, string) {
+func scrubAdjacentPairWithScratch(snap *exactMatcher, overlap int, scratch []byte, left, right string) (string, string, []byte) {
 	if left == "" || right == "" {
-		return left, right
+		return left, right, scratch
 	}
-	overlap := max(r.MaxPatternLen(), defaultPatternOverlap)
 	leftTailStart := max(len(left)-overlap, 0)
 	rightHeadEnd := min(len(right), overlap)
 	leftTail := left[leftTailStart:]
 	rightHead := right[:rightHeadEnd]
-	combined := leftTail + rightHead
-	scrubbed := r.Scrub(combined)
+	scratch = append(scratch[:0], leftTail...)
+	scratch = append(scratch, rightHead...)
+	if !mayNeedScrubBytes(snap, scratch) {
+		return left, right, scratch
+	}
+	combined := string(scratch)
+	scrubbed := scrubWithSnapshot(snap, combined)
 	if scrubbed == combined {
-		return left, right
+		return left, right, scratch
 	}
 	// Check whether scrubbing only changed inside leftTail or rightHead alone.
-	if r.Scrub(leftTail)+r.Scrub(rightHead) == scrubbed {
-		return left, right
+	if scrubWithSnapshot(snap, leftTail)+scrubWithSnapshot(snap, rightHead) == scrubbed {
+		return left, right, scratch
 	}
 	// A secret crossed the boundary between left and right. Emit the scrubbed
 	// boundary window at the end of left and drop the consumed rightHead prefix.
-	return left[:leftTailStart] + scrubbed, right[rightHeadEnd:]
+	return left[:leftTailStart] + scrubbed, right[rightHeadEnd:], scratch
 }
 
 // StreamRedactor performs bounded-memory streaming redaction across arbitrary
@@ -224,13 +270,38 @@ func NewStreamRedactor(redactor *LogRedactor, maxPendingBytes int) *StreamRedact
 	}
 }
 
-func (s *StreamRedactor) overlapBytes() int {
-	overlap := max(s.redactor.MaxPatternLen()-1, defaultPatternOverlap)
+func (s *StreamRedactor) overlapBytesFor(maxPat int) int {
+	overlap := max(maxPat-1, defaultPatternOverlap)
 	maxOverlap := s.maxPendingBytes / 2
 	if maxOverlap < 1 {
 		return 0
 	}
 	return min(overlap, maxOverlap)
+}
+
+func (s *StreamRedactor) writeCleanLocked(overlap int) []byte {
+	n := len(s.pending)
+	if overlap == 0 || n <= overlap {
+		if n > s.maxPendingBytes {
+			cut := n - overlap
+			emit := bytes.Clone(s.pending[:cut])
+			copy(s.pending, s.pending[cut:])
+			s.pending = s.pending[:overlap]
+			return emit
+		}
+		return nil
+	}
+	cut := n - overlap
+	if nl := bytes.LastIndexByte(s.pending, '\n'); nl >= 0 && nl+1 >= cut {
+		if !bytes.Contains(s.pending[nl+1:], pemBeginBytes) {
+			cut = nl + 1
+		}
+	}
+	emit := bytes.Clone(s.pending[:cut])
+	rem := n - cut
+	copy(s.pending, s.pending[cut:])
+	s.pending = s.pending[:rem]
+	return emit
 }
 
 // Write ingests p and returns the scrubbed bytes that are safe to emit without
@@ -242,12 +313,21 @@ func (s *StreamRedactor) Write(p []byte) []byte {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.pending = append(s.pending, p...)
-	scrubbed := s.redactor.ScrubBytes(s.pending)
-	overlap := s.overlapBytes()
+	snap := s.redactor.loadSnapshot()
+	maxPat := 0
+	if snap != nil {
+		maxPat = snap.maxLen
+	}
+	overlap := s.overlapBytesFor(maxPat)
+	if !mayNeedScrubBytes(snap, s.pending) {
+		return s.writeCleanLocked(overlap)
+	}
+	scrubbed := scrubWithSnapshot(snap, string(s.pending))
 	if overlap == 0 || len(scrubbed) <= overlap {
 		if len(scrubbed) > s.maxPendingBytes {
-			emit := bytes.Clone(scrubbed[:len(scrubbed)-overlap])
-			s.pending = append(s.pending[:0], scrubbed[len(scrubbed)-overlap:]...)
+			cut := len(scrubbed) - overlap
+			emit := []byte(scrubbed[:cut])
+			s.pending = append(s.pending[:0], scrubbed[cut:]...)
 			return emit
 		}
 		s.pending = append(s.pending[:0], scrubbed...)
@@ -256,12 +336,12 @@ func (s *StreamRedactor) Write(p []byte) []byte {
 	// If there is a newline beyond the overlap window (and no unclosed PEM block),
 	// emit cleanly up to the newline or keep the trailing overlap bytes.
 	cut := len(scrubbed) - overlap
-	if nl := bytes.LastIndexByte(scrubbed, '\n'); nl >= 0 && nl+1 >= cut {
-		if !bytes.Contains(scrubbed[nl+1:], []byte("-----BEGIN ")) {
+	if nl := strings.LastIndexByte(scrubbed, '\n'); nl >= 0 && nl+1 >= cut {
+		if !strings.Contains(scrubbed[nl+1:], "-----BEGIN ") {
 			cut = nl + 1
 		}
 	}
-	emit := bytes.Clone(scrubbed[:cut])
+	emit := []byte(scrubbed[:cut])
 	s.pending = append(s.pending[:0], scrubbed[cut:]...)
 	return emit
 }
