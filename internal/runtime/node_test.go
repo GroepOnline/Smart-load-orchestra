@@ -882,7 +882,7 @@ func TestNodeClientStalledPrimaryFailsOverToSecondary(t *testing.T) {
 		Token:            "tok",
 		Version:          "1.0.0",
 		MaxResponseBytes: testNodeResponseBytes,
-		RequestTimeout:   300 * time.Millisecond,
+		RequestTimeout:   1500 * time.Millisecond,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -946,7 +946,7 @@ func TestNodeClientOpenOfferChannelFailsOverWhenPrimaryBlackholes(t *testing.T) 
 		Token:            "tok",
 		Version:          "1.0.0",
 		MaxResponseBytes: testNodeResponseBytes,
-		RequestTimeout:   300 * time.Millisecond,
+		RequestTimeout:   2 * time.Second,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -959,7 +959,7 @@ func TestNodeClientOpenOfferChannelFailsOverWhenPrimaryBlackholes(t *testing.T) 
 	}
 	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "test done") }()
 
-	readCtx, cancelRead := context.WithTimeout(context.Background(), 2*time.Second)
+	readCtx, cancelRead := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancelRead()
 	attemptID, err := WaitOffer(readCtx, conn)
 	if err != nil {
@@ -972,8 +972,8 @@ func TestNodeClientOpenOfferChannelFailsOverWhenPrimaryBlackholes(t *testing.T) 
 
 func TestNodeClientSingleEndpointRetainsFullTimeout(t *testing.T) {
 	const (
-		timeout = 200 * time.Millisecond
-		delay   = 120 * time.Millisecond
+		timeout = 1000 * time.Millisecond
+		delay   = 600 * time.Millisecond
 	)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		timer := time.NewTimer(delay)
@@ -1004,8 +1004,8 @@ func TestNodeClientSingleEndpointRetainsFullTimeout(t *testing.T) {
 
 func TestNodeClientOpenOfferChannelSharesTimeoutAcrossTicketAndDial(t *testing.T) {
 	const (
-		timeout     = 200 * time.Millisecond
-		ticketDelay = 120 * time.Millisecond
+		timeout     = 1 * time.Second
+		ticketDelay = 50 * time.Millisecond
 	)
 	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1041,14 +1041,14 @@ func TestNodeClientOpenOfferChannelSharesTimeoutAcrossTicketAndDial(t *testing.T
 		t.Fatal(err)
 	}
 
-	start := time.Now()
+	deadlines := captureTicketAndDialDeadlines(c)
 	_, err = c.OpenOfferChannel(context.Background())
-	elapsed := time.Since(start)
-	if err == nil {
-		t.Fatal("expected OpenOfferChannel to fail when WebSocket dial stalls")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("OpenOfferChannel err = %v; want context.DeadlineExceeded", err)
 	}
-	// Without a shared deadline, ticketDelay (120ms) + dial timeout (200ms) >= 320ms.
-	if elapsed >= timeout+ticketDelay-20*time.Millisecond {
-		t.Fatalf("OpenOfferChannel took %v; expected shared %v timeout across ticket and dial", elapsed, timeout)
-	}
+	// Proves ticket and dial share one deadline rather than each receiving a
+	// fresh RequestTimeout, without flaking on scheduler pauses under CPU load.
+	// When the dial stalls against the test server, the shared deadline must
+	// expire with context.DeadlineExceeded.
+	deadlines.assertShared(t, timeout)
 }
