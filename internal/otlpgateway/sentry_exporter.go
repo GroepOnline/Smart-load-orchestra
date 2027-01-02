@@ -111,65 +111,95 @@ func (s *sentryRouter) send(ctx context.Context, rec normalizedLog) bool {
 	return res.StatusCode >= 200 && res.StatusCode < 300
 }
 
+var sentryItemHeaderLine = []byte("{\"type\":\"event\",\"content_type\":\"application/json\"}\n")
+
+type sentryEnvelopeHeader struct {
+	EventID string `json:"event_id"`
+	SentAt  string `json:"sent_at"`
+	DSN     string `json:"dsn"`
+}
+
+type sentryMessage struct {
+	Formatted string `json:"formatted"`
+}
+
+type sentryTags struct {
+	Service     string `json:"service"`
+	Environment string `json:"environment"`
+	TraceID     string `json:"trace_id,omitempty"`
+	SpanID      string `json:"span_id,omitempty"`
+}
+
+type sentryTraceContext struct {
+	TraceID string `json:"trace_id"`
+	SpanID  string `json:"span_id"`
+}
+
+type sentryContexts struct {
+	Trace sentryTraceContext `json:"trace"`
+}
+
+type sentryEventPayload struct {
+	EventID     string          `json:"event_id"`
+	Timestamp   string          `json:"timestamp"`
+	Platform    string          `json:"platform"`
+	Level       string          `json:"level"`
+	Environment string          `json:"environment"`
+	Message     sentryMessage   `json:"message"`
+	Tags        sentryTags      `json:"tags"`
+	Extra       map[string]any  `json:"extra"`
+	Contexts    *sentryContexts `json:"contexts,omitempty"`
+}
+
 func buildSentryEnvelope(dsn string, rec normalizedLog) ([]byte, error) {
 	eventID := randomHex16()
 	now := clock.NowUTC().Format(time.RFC3339)
 
-	envHeader, err := json.Marshal(map[string]any{
-		"event_id": eventID,
-		"sent_at":  now,
-		"dsn":      dsn,
-	})
-	if err != nil {
+	var buf bytes.Buffer
+	buf.Grow(512)
+	enc := json.NewEncoder(&buf)
+	if err := enc.Encode(sentryEnvelopeHeader{
+		EventID: eventID,
+		SentAt:  now,
+		DSN:     dsn,
+	}); err != nil {
 		return nil, err
 	}
-	itemHeader := []byte(`{"type":"event","content_type":"application/json"}`)
+	buf.Write(sentryItemHeaderLine)
 
-	tags := map[string]string{
-		"service":     rec.Service,
-		"environment": rec.Environment,
+	payload := sentryEventPayload{
+		EventID:     eventID,
+		Timestamp:   rec.Timestamp.UTC().Format(time.RFC3339),
+		Platform:    "other",
+		Level:       "error",
+		Environment: rec.Environment,
+		Message:     sentryMessage{Formatted: rec.Message},
+		Tags: sentryTags{
+			Service:     rec.Service,
+			Environment: rec.Environment,
+			TraceID:     rec.TraceID,
+			SpanID:      rec.SpanID,
+		},
+		Extra: rec.Attributes,
 	}
 	if rec.TraceID != "" {
-		tags["trace_id"] = rec.TraceID
-	}
-	if rec.SpanID != "" {
-		tags["span_id"] = rec.SpanID
-	}
-	eventPayload := map[string]any{
-		"event_id":    eventID,
-		"timestamp":   rec.Timestamp.UTC().Format(time.RFC3339),
-		"platform":    "other",
-		"level":       "error",
-		"environment": rec.Environment,
-		"message":     map[string]any{"formatted": rec.Message},
-		"tags":        tags,
-		"extra":       rec.Attributes,
-	}
-	if rec.TraceID != "" {
-		eventPayload["contexts"] = map[string]any{
-			"trace": map[string]any{
-				"trace_id": rec.TraceID,
-				"span_id":  rec.SpanID,
+		payload.Contexts = &sentryContexts{
+			Trace: sentryTraceContext{
+				TraceID: rec.TraceID,
+				SpanID:  rec.SpanID,
 			},
 		}
 	}
-	body, err := json.Marshal(eventPayload)
-	if err != nil {
+	if err := enc.Encode(payload); err != nil {
 		return nil, err
 	}
-
-	var buf bytes.Buffer
-	buf.Write(envHeader)
-	buf.WriteByte('\n')
-	buf.Write(itemHeader)
-	buf.WriteByte('\n')
-	buf.Write(body)
-	buf.WriteByte('\n')
 	return buf.Bytes(), nil
 }
 
 func randomHex16() string {
 	var b [16]byte
 	_, _ = rand.Read(b[:])
-	return hex.EncodeToString(b[:])
+	var dst [32]byte
+	hex.Encode(dst[:], b[:])
+	return string(dst[:])
 }

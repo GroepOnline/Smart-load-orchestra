@@ -867,8 +867,8 @@ func TestSyncLinearNotionPRIsolationContract(t *testing.T) {
 	if got, _ := linearEnv["LINEAR_API_KEY"].(string); got != "${{ secrets.LINEAR_ACCESS_KEY || secrets.LINEAR_API_KEY }}" {
 		t.Errorf("linear step must scope LINEAR_API_KEY to secrets.LINEAR_ACCESS_KEY (with LINEAR_API_KEY fallback), got %#v", linearEnv["LINEAR_API_KEY"])
 	}
-	if linearIf, _ := linearStep["if"].(string); !strings.Contains(linearIf, "github.run_attempt == 1") {
-		t.Errorf("linear step must preserve rerun guard github.run_attempt == 1, got %q", linearIf)
+	if linearIf, _ := linearStep["if"].(string); strings.Contains(linearIf, "github.run_attempt == 1") {
+		t.Errorf("linear step must allow idempotent reruns (no github.run_attempt == 1 guard), got %q", linearIf)
 	}
 	if linearRun, _ := linearStep["run"].(string); !strings.Contains(linearRun, "LINEAR_API_KEY") {
 		t.Errorf("linear step run script must guard against empty LINEAR_API_KEY, got %q", linearRun)
@@ -879,11 +879,11 @@ func TestSyncLinearNotionPRIsolationContract(t *testing.T) {
 	if got, _ := notionEnv["NOTION_TOKEN"].(string); got != "${{ secrets.NOTION_TOKEN }}" {
 		t.Errorf("notion step must scope NOTION_TOKEN, got %#v", notionEnv["NOTION_TOKEN"])
 	}
-	if got, _ := notionEnv["NOTION_SPEC_PAGE_ID"].(string); !strings.Contains(got, "vars.NOTION_SPEC_PAGE_ID") {
-		t.Errorf("notion step must scope NOTION_SPEC_PAGE_ID, got %#v", notionEnv["NOTION_SPEC_PAGE_ID"])
+	if got, _ := notionEnv["NOTION_SPEC_PAGE_ID"].(string); got != "${{ vars.NOTION_SPEC_PAGE_ID }}" {
+		t.Errorf("notion step must bind NOTION_SPEC_PAGE_ID dynamically without hardcoded fallback, got %#v", notionEnv["NOTION_SPEC_PAGE_ID"])
 	}
-	if notionIf, _ := notionStep["if"].(string); !strings.Contains(notionIf, "github.run_attempt == 1") {
-		t.Errorf("notion step must preserve rerun guard github.run_attempt == 1, got %q", notionIf)
+	if notionIf, _ := notionStep["if"].(string); strings.Contains(notionIf, "github.run_attempt == 1") {
+		t.Errorf("notion step must allow idempotent reruns (no github.run_attempt == 1 guard), got %q", notionIf)
 	}
 	if notionRun, _ := notionStep["run"].(string); !strings.Contains(notionRun, "NOTION_TOKEN") {
 		t.Errorf("notion step run script must guard against empty NOTION_TOKEN, got %q", notionRun)
@@ -1072,9 +1072,7 @@ func TestErrorToInsightIsolationContract(t *testing.T) {
 			job:                     triageJob,
 			requireNonWorkflowEvent: true,
 			allowedGHTokenSteps: map[string]bool{
-				"Ensure insight label exists": true,
-				"Collect error events":        true,
-				"Triage and sync issues":      true,
+				"Collect error events": true,
 			},
 		},
 	} {
@@ -1129,10 +1127,7 @@ func TestErrorToInsightIsolationContract(t *testing.T) {
 				if !strings.Contains(s, "secrets.") {
 					continue
 				}
-				switch {
-				case spec.name == "triage" && name == "Collect error events" && (k == "SENTRY_AUTH_TOKEN" || k == "GH_TOKEN"):
-				case spec.allowedGHTokenSteps[name] && k == "GH_TOKEN":
-				default:
+				if !isAllowedErrorToInsightSecret(spec.name, name, k, spec.allowedGHTokenSteps) {
 					t.Errorf("%s step %q must not receive secret %q=%q", spec.name, name, k, s)
 				}
 			}

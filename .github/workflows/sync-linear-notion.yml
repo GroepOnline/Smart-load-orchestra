@@ -21,12 +21,11 @@ permissions:
 # hele jobbudget opgebruikt; de report-stap draait altijd (`if: always()`),
 # ook na een time-out van een eerdere stap, zodat deeltjesresultaat zichtbaar is.
 #
-# Reruns (run_attempt > 1, bijv. "Re-run failed jobs"): de mutatiestappen
-# (Linear commentCreate, Notion changelog-append) zijn niet idempotent en
-# worden daarom bewust overgeslagen; de report-stap faalt vervolgens expliciet
-# met een reconciliatie-melding. Een rerun herhaalt het event maar herstelt
-# géén ontbrekende of gedeeltelijk geplaatste writes uit de oorspronkelijke
-# run — reconciliatie is handmatig werk, geen replay.
+# Reruns (run_attempt > 1, bijv. "Re-run failed jobs"): beide mutatiestappen
+# zijn idempotent via lees-voor-schrijf deduplicatie op idempotency_key/event URL
+# (Linear commentCreate + workflow state transition, Notion child-block check).
+# Een rerun herhaalt veilig alleen de ontbrekende writes en slaagt zodra alle
+# actieve targets groen zijn.
 concurrency:
   group: sync-linear-notion-${{ github.ref }}
   cancel-in-progress: false
@@ -34,7 +33,7 @@ concurrency:
 jobs:
   sync:
     # Skip fork pull requests so untrusted external PRs never trigger internal sync jobs.
-    # A merge fires both push and pull_request/closed; only push performs the non-idempotent writes.
+    # A merge fires both push and pull_request/closed; only push performs the merge writes.
     if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.merged != true)
     runs-on: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["ubuntu-24.04"]' || '["self-hosted","Linux","ARM64","slo-arm64","lanes-arm64"]') }}
     timeout-minutes: 15
@@ -70,17 +69,24 @@ jobs:
         id: linear
         # continue-on-error: de Notion-stap moet nog steeds proberen, ook als
         # Linear (deeltjes) faalt; het report-stap faalt het job alsnog.
-        # run_attempt == 1: de mutatie draait alleen op de eerste poging;
-        # commentCreate is niet idempotent, dus een rerun mag hem niet
-        # herhalen (de report-stap rapporteert dan reconciliatie).
+        # Idempotent op idempotency_key: reruns slaan reeds geplaatste comments over.
         continue-on-error: true
         timeout-minutes: 2
-        if: github.run_attempt == 1 && steps.meta.outputs.issue_ids != ''
+        if: steps.meta.outputs.issue_ids != ''
         env:
           LINEAR_API_KEY: ${{ secrets.LINEAR_ACCESS_KEY || secrets.LINEAR_API_KEY }}
           SUMMARY: ${{ steps.meta.outputs.summary }}
           EVENT_URL: ${{ steps.meta.outputs.url }}
           ISSUE_IDS: ${{ steps.meta.outputs.issue_ids }}
+          EVENT_TYPE: ${{ steps.meta.outputs.event_type }}
+          PR_STATE: ${{ steps.meta.outputs.pr_state }}
+          COMMIT_SHA: ${{ steps.meta.outputs.commit_sha }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          IDEMPOTENCY_KEY: ${{ steps.meta.outputs.idempotency_key }}
+          LINEAR_STATE_IN_PROGRESS: ${{ vars.LINEAR_STATE_IN_PROGRESS }}
+          LINEAR_STATE_IN_REVIEW: ${{ vars.LINEAR_STATE_IN_REVIEW }}
+          LINEAR_STATE_MERGED: ${{ vars.LINEAR_STATE_MERGED }}
+          LINEAR_STATE_DONE: ${{ vars.LINEAR_STATE_DONE }}
         run: |
           if [ -z "${LINEAR_API_KEY:-}" ]; then
             echo "LINEAR_API_KEY is not configured; skipping Linear sync"
@@ -93,22 +99,27 @@ jobs:
         id: notion
         # continue-on-error: het report-stap draait altijd en faalt het job
         # alsnog wanneer Notion faalde; Linear-resultaat blijft zichtbaar.
-        # run_attempt == 1: de append draait alleen op de eerste poging;
-        # de append is niet idempotent (dubbele changelog-regels bij rerun).
+        # Idempotent via child-block controle op idempotency_key en EVENT_URL.
         continue-on-error: true
         timeout-minutes: 2
-        if: github.run_attempt == 1 && github.event_name == 'push'
+        if: github.event_name == 'push'
         env:
           # NOTION_TOKEN moet van een Notion-integratie zijn die met de spec-pagina gedeeld is;
           # een niet-gedeelde pagina geeft 404, een ongeldig token 401 (zie de preflight-stap).
-          NOTION_SPEC_PAGE_ID: ${{ vars.NOTION_SPEC_PAGE_ID || '4217107f-fb23-8182-b472-dd84620da490' }}
+          NOTION_SPEC_PAGE_ID: ${{ vars.NOTION_SPEC_PAGE_ID }}
           NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
           SUMMARY: ${{ steps.meta.outputs.summary }}
           EVENT_URL: ${{ steps.meta.outputs.url }}
           ISSUE_IDS: ${{ steps.meta.outputs.issue_ids }}
+          IDEMPOTENCY_KEY: ${{ steps.meta.outputs.idempotency_key }}
         run: |
           if [ -z "${NOTION_TOKEN:-}" ]; then
             echo "NOTION_TOKEN is not configured; skipping Notion sync"
+            echo "skipped=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -z "${NOTION_SPEC_PAGE_ID:-}" ]; then
+            echo "NOTION_SPEC_PAGE_ID is not configured; skipping Notion sync"
             echo "skipped=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -118,12 +129,9 @@ jobs:
         id: report
         # Draait altijd — ook na time-out/falen van eerdere stappen — zodat
         # deeltjesresultaat expliciet in de job-summary staat en het job
-        # alsnog faalt wanneer een actieve target faalde. De job-overhead-
-        # reserve (15 min job tegenover 6 min aan stapbudgets) waarborgt dat
-        # deze stap binnen het jobbudget blijft. Op reruns (run_attempt > 1)
-        # slaan de mutatiestappen bewust over en faalt deze stap expliciet:
-        # een rerun herstelt geen ontbrekende writes, dus een "groene" rerun
-        # zou een vals signaal geven.
+        # alsnog faalt wanneer een actieve target faalde. Op reruns (run_attempt > 1)
+        # zijn beide schrijfstappen idempotent en slaagt deze stap zodra alle
+        # actieve targets groen zijn.
         if: always()
         timeout-minutes: 1
         env:
@@ -132,8 +140,11 @@ jobs:
           LINEAR_OUTCOME: ${{ steps.linear.outputs.skipped == 'true' && 'skipped' || steps.linear.outcome }}
           LINEAR_CONCLUSION: ${{ steps.linear.outputs.skipped == 'true' && 'skipped' || steps.linear.conclusion }}
           LINEAR_POSTED: ${{ steps.linear.outputs.linear_posted }}
+          LINEAR_SKIPPED: ${{ steps.linear.outputs.linear_skipped }}
+          LINEAR_TRANSITIONED: ${{ steps.linear.outputs.linear_transitioned }}
           LINEAR_FAILED: ${{ steps.linear.outputs.linear_failed }}
           NOTION_OUTCOME: ${{ steps.notion.outputs.skipped == 'true' && 'skipped' || steps.notion.outcome }}
           NOTION_CONCLUSION: ${{ steps.notion.outputs.skipped == 'true' && 'skipped' || steps.notion.conclusion }}
+          NOTION_SKIPPED: ${{ steps.notion.outputs.notion_skipped }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
         run: '"${RUNNER_TEMP}/bin/slo-tool" sync-report'

@@ -12,7 +12,18 @@ import {
   OrchestraClientError,
   type OrchestraCollectionResponse,
 } from "@groeponline/orchestra-sdk";
-import { AUTH_CONFIG_PATH, DEFAULT_AUTH_CONFIG, fetchMobileAuthConfig, parseIssuerHost } from "./auth-config";
+import {
+  AUTH_CONFIG_PATH,
+  DEFAULT_AUTH_CONFIG,
+  describeApiError,
+  fetchMobileAuthConfig,
+  isAuthError,
+  isConflictError,
+  loadStoredToken,
+  makeIdempotencyKey,
+  parseIssuerHost,
+  saveStoredToken,
+} from "./api-helpers";
 import { formatEtag } from "./format";
 import type {
   ApprovalRecord,
@@ -26,9 +37,16 @@ import type {
   TelemetryOverview,
 } from "./types";
 
-export { AUTH_CONFIG_PATH, fetchMobileAuthConfig };
+export {
+  AUTH_CONFIG_PATH,
+  describeApiError,
+  fetchMobileAuthConfig,
+  isAuthError,
+  isConflictError,
+  loadStoredToken,
+  saveStoredToken,
+};
 
-const TOKEN_STORAGE_KEY = "orchestra_mobile_bearer_token";
 const MOBILE_USER_AGENT = "chefgroep-exec-mobile-pwa/0.1.0";
 
 export type MobileTelemetrySdkClient = Pick<
@@ -45,57 +63,6 @@ export interface MobileApiClientOptions {
   navigate?: (url: string) => void;
   now?: () => Date;
   authConfig?: MobileAuthConfig;
-}
-
-export function loadStoredToken(): string {
-  try {
-    return globalThis.sessionStorage?.getItem(TOKEN_STORAGE_KEY) ?? "";
-  } catch {
-    return "";
-  }
-}
-
-export function saveStoredToken(token: string): void {
-  try {
-    const trimmed = token.trim();
-    if (trimmed) {
-      globalThis.sessionStorage?.setItem(TOKEN_STORAGE_KEY, trimmed);
-    } else {
-      globalThis.sessionStorage?.removeItem(TOKEN_STORAGE_KEY);
-    }
-  } catch {
-    // Ignore restricted storage contexts.
-  }
-}
-
-export function isConflictError(err: unknown): boolean {
-  return err instanceof OrchestraClientError && (err.status === 409 || err.status === 412 || err.status === 428);
-}
-
-export function isAuthError(err: unknown): boolean {
-  if (err instanceof OrchestraClientError) {
-    return err.status === 401 || err.status === 403 || err.code === "orchestra_credential_unavailable";
-  }
-  if (err instanceof Error && err.message.startsWith("oauth:")) {
-    return true;
-  }
-  return false;
-}
-
-export function describeApiError(err: unknown): string {
-  if (err instanceof OrchestraClientError) {
-    if (err.status === 412 || err.status === 409 || err.status === 428) {
-      return "State changed on the server; refreshed latest snapshot.";
-    }
-    if (err.status === 401 || err.code === "orchestra_credential_unavailable") {
-      return "Please sign in to connect to this cluster.";
-    }
-    return err.problem?.detail ?? err.message ?? `Request failed (${err.status})`;
-  }
-  if (err instanceof Error && err.message.startsWith("oauth:")) {
-    return "Sign-in could not be completed. Please try signing in again.";
-  }
-  return err instanceof Error ? err.message : "Network request failed";
 }
 
 export interface MobileApiClient {
@@ -129,10 +96,6 @@ export interface MobileApiClient {
   rejectApproval(id: string, revision: number): Promise<ApprovalRecord>;
   renewExclusiveLease(id: string, revision: number, ttlMs: number): Promise<ExclusiveLeaseRecord>;
   releaseExclusiveLease(id: string, revision: number): Promise<void>;
-}
-
-function makeIdempotencyKey(): string {
-  return globalThis.crypto?.randomUUID?.() ?? `mob-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
 export function createMobileApiClient(
