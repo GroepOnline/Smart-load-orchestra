@@ -5,52 +5,46 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "612598197b51fd794d0a6578a6d9fe9a0572c065",
-  "base_tree_sha": "ac58c7fee1bf676bb6c3f98a860b6263f20999d9",
-  "diff_digest_sha256": "ad79042bc1c623a841a1819411317b53079065c58b0262d94f9987453ef6d4af",
+  "base_sha": "b821e604ee64e88ffe5199a3263b66a99773eeac",
+  "base_tree_sha": "9e99af33131feeb733c98ab5883cceb99342741b",
+  "diff_digest_sha256": "083fe3f9cbb882e308210734680b4c0c75b3ec167c2dbd7746ef35c1794f6517",
   "checks": [
-    "verify-gate"
+    "check-agents-md",
+    "check-domain-exports",
+    "check-file-budgets",
+    "check-hygiene",
+    "check-large-files",
+    "check-runtime-flake-guards",
+    "check-test-complexity",
+    "check-test-only-prod-funcs",
+    "check-todo-debt",
+    "check-tooling-hygiene",
+    "go-fix",
+    "go-test-tools",
+    "golangci-lint",
+    "revive",
+    "verify-hygiene"
   ],
   "changed_files": [
     {
-      "path": "internal/storage/cache_factory.go",
+      "path": ".github/workflows/verify.yml",
       "status": "M",
-      "sha256": "cdbae2ba091c4914b9f7c5ef7cceb42fc1741f8447dea770f7a5e85ec0cfd959"
+      "sha256": "86409710019074a5781baf1fc77b5809eb5c7f0857a328fdf3509f1527309c80"
     },
     {
-      "path": "internal/storage/isolation.go",
+      "path": "GNUmakefile",
       "status": "M",
-      "sha256": "d66c4805b7863a4d1de1626a6511a57a53eae7dc9d9dad7b0a418804fdbadf67"
+      "sha256": "51caa514aeda1bc84184924e385e46887003ba0097435083182118280b3df008"
     },
     {
-      "path": "internal/storage/presign.go",
+      "path": "configs/sentinel-workflow-trust.json",
       "status": "M",
-      "sha256": "56b760665164123a793908d39b59f59bd009b337a352d0324faf4d9f22f87592"
+      "sha256": "3a8905fd2195a525037f78bb2a6b20995c124d17c18e80c404035cfd4a8b434c"
     },
     {
-      "path": "internal/storage/presign_sigv4.go",
+      "path": "tools/cmd/slo-tool/verify_cache_contract_test.go",
       "status": "M",
-      "sha256": "561a81a617f627ecc8909f0785b1a12c4f32edc19ffc0a3e1dd99063b3d44ee9"
-    },
-    {
-      "path": "internal/storage/presign_sts.go",
-      "status": "M",
-      "sha256": "abaa1d726620bbccd410ade925ed9460dcece7f45feab253c4ccbc8befc34a69"
-    },
-    {
-      "path": "internal/storage/storage_bench_test.go",
-      "status": "A",
-      "sha256": "339e09fcdcc5738b25e4e49c061b75816f39072ccaf7ac85d507622d7bc22e56"
-    },
-    {
-      "path": "internal/storage/storage_fuzz_test.go",
-      "status": "A",
-      "sha256": "eb4ace546c3469bbdb58e442c6284f611cc67162b5a5319bc06847821cf951a1"
-    },
-    {
-      "path": "internal/storage/storage_parity_test.go",
-      "status": "A",
-      "sha256": "141912e0d380e7c5707103e73dae0df34a48536b14449716508dec0ffb97b083"
+      "sha256": "30b0c0c508042dd3d1a2756e92a1640e96925b45768ba139185f3b0073110eb4"
     }
   ],
   "proof_artifacts": [
