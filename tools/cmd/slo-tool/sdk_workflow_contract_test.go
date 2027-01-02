@@ -71,7 +71,7 @@ func TestVerifyWorkflowIntegratesMobileUI(t *testing.T) {
 	}
 	makefile := string(makefileBytes)
 	for _, want := range []string{
-		"verify-mobile-ui: build-mobile-ui\n\tcd web/mobile && npm run check\n\tcd web/mobile && npm test\n\t$(MAKE) verify-mobile-ui-clean",
+		"verify-mobile-ui: build-mobile-ui\n\tcd web/mobile && npm run lint\n\tcd web/mobile && npm run check\n\tcd web/mobile && npm test\n\t$(MAKE) verify-mobile-ui-clean",
 		"verify-mobile-ui-clean:\n\tgit diff --exit-code -- internal/mobileui/dist/",
 	} {
 		if !strings.Contains(makefile, want) {

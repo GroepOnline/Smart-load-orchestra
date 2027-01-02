@@ -34,7 +34,13 @@ chef-cli health
 chef-cli ready
 chef-cli whoami
 chef-cli doctor
+chef-cli onboard status
 ```
+
+`chef-cli onboard status` is read-only and displays cluster bootstrap state,
+`ConfigRevision`, dispatch mode, default pool/profile IDs, online systems, and
+readiness hints without submitting a job. Pass `--non-interactive` for
+machine-readable JSON output.
 
 ---
 
@@ -96,16 +102,25 @@ and `Idempotency-Key`) and generate ready-to-run Class-C `chef-bridge` configura
 chef-cli onboard github-ci \
   --repo owner/repo \
   --labels self-hosted,linux \
-  --webhook-secret-file /etc/chef-bridge/github-webhook.secret \
+  --webhook-secret-file ./onboard-out/github-webhook.secret \
+  --generate-webhook-secret \
   --output-dir ./onboard-out
 ```
 
-This writes two Class-C JSON files:
+When run on an interactive terminal without `--repo` or `--labels` (and without
+`--non-interactive`), `chef-cli onboard github-ci` prompts for missing required
+values and confirms the webhook secret path. Passing `--generate-webhook-secret`
+creates a new random HMAC secret with `0600` permissions if the file does not
+already exist (and refuses to overwrite an existing file).
+
+This writes and round-trip validates two Class-C JSON files with paths
+relativized to `./onboard-out`:
 
 - `./onboard-out/canary-policy.json` — Canary selector policy bound to the newly created `source_id`, `pool_id`, and `profile_id`
-- `./onboard-out/bridge-webhook.json` — `chef-bridge serve-webhook` ingress config referencing the canary policy and timeouts
+- `./onboard-out/bridge-webhook.json` — `chef-bridge serve-webhook` ingress config referencing `canary-policy.json` and the webhook secret file relative to the config directory
 
-Pass `--non-interactive` for structured JSON output or `--dry-run` to validate without
+Pass `--non-interactive` for structured JSON output (including webhook secret
+status and bridge handoff details) or `--dry-run` to validate without
 persisting entities or writing files.
 
 ### Option B: Import an existing CI runner inventory (`import-ci-runners --apply`)
@@ -143,16 +158,23 @@ chef-bridge init \
   --out-dir ./onboard-out
 ```
 
-Validate the canary policy and launch `chef-bridge serve-webhook` directly from
-the Class-C config file (or set `CHEF_BRIDGE_CONFIG`):
+Validate the canary policy, configure M2M authentication for the headless
+`chef-bridge` daemon (`chef-bridge` does not read `chef-cli login` keychain
+sessions), and launch `chef-bridge serve-webhook` directly from the Class-C
+config file (or set `CHEF_BRIDGE_CONFIG`):
 
 ```bash
 chef-bridge validate-canary --policy ./onboard-out/canary-policy.json
 
+# Authenticate chef-bridge using either a static bearer token:
+export CHEF_AUTH_TOKEN="<m2m-bearer-token>"
+# Or OAuth 2.1 M2M client credentials:
+# export CHEF_AUTH_TOKEN_URL="https://auth.example.com/oauth/token"
+# export CHEF_AUTH_CLIENT_ID="chef-bridge"
+# export CHEF_AUTH_CLIENT_SECRET_FILE="/etc/chef-bridge/oauth-client.secret"
+
 chef-bridge serve-webhook \
-  --config ./onboard-out/bridge-webhook.json \
-  --webhook-secret-file /etc/chef-bridge/github-webhook.secret \
-  --endpoint "$CHEF_CONTROL_ENDPOINT"
+  --config ./onboard-out/bridge-webhook.json
 ```
 
 Any explicit CLI flag (such as `--listen`, `--path`, or `--read-timeout`)

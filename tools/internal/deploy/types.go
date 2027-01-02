@@ -6,6 +6,8 @@ package deploy
 import (
 	"fmt"
 	"strings"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
 const (
@@ -36,9 +38,11 @@ const (
 	ColorGreen = "green"
 
 	// DispatchShadow keeps workload dispatch in shadow observation mode.
-	DispatchShadow = "shadow"
-	// DispatchActive enables active workload dispatch admission.
-	DispatchActive = "active"
+	DispatchShadow = string(domain.DispatchShadow)
+	// DispatchCanary routes selected workloads in canary rollout mode.
+	DispatchCanary = string(domain.DispatchCanary)
+	// DispatchLive enables live workload dispatch admission.
+	DispatchLive = string(domain.DispatchLive)
 
 	// EnvDev identifies the development deployment environment.
 	EnvDev = "dev"
@@ -192,7 +196,7 @@ func ProfileForEnvironment(env string) (EnvironmentProfile, error) {
 	case EnvProduction:
 		return EnvironmentProfile{
 			Name:                 EnvProduction,
-			DefaultDispatch:      DispatchActive,
+			DefaultDispatch:      DispatchLive,
 			Audience:             "https://orchestra.chefgroep.online",
 			OIDCIssuer:           "https://auth.chefgroep.online",
 			BaseDir:              "/opt/chefgroep/orchestra-production",
@@ -213,13 +217,14 @@ func ProfileForEnvironment(env string) (EnvironmentProfile, error) {
 	}
 }
 
-// ValidateDispatchMode checks that mode is either "shadow" or "active".
+// ValidateDispatchMode checks that mode is a canonical domain.DispatchMode
+// ("shadow", "canary", or "live").
 func ValidateDispatchMode(mode string) (string, error) {
-	normalized := strings.ToLower(strings.TrimSpace(mode))
-	if normalized != DispatchShadow && normalized != DispatchActive {
-		return "", fmt.Errorf("invalid dispatch mode %q (expected shadow or active)", mode)
+	normalized := domain.DispatchMode(strings.ToLower(strings.TrimSpace(mode)))
+	if !normalized.Valid() {
+		return "", fmt.Errorf("invalid dispatch mode %q (expected shadow, canary, or live)", mode)
 	}
-	return normalized, nil
+	return string(normalized), nil
 }
 
 // OppositeColor returns the standby color for the given active color.

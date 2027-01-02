@@ -47,6 +47,14 @@ func TestIsCheckedBudgetFile(t *testing.T) {
 		{"packages/orchestra-sdk/src/schema.gen.ts", false},
 		{"packages/orchestra-sdk/src/schema_gen.ts", false},
 		{"packages/orchestra-sdk/tests/orchestra-sdk.test.mjs", false},
+		{"web/mobile/src/App.svelte", true},
+		{"web/mobile/src/lib/store.svelte.ts", true},
+		{"web/mobile/src/app.css", true},
+		{"web/mobile/public/sw.js", true},
+		{"web/mobile/vite.config.ts", true},
+		{"web/mobile/svelte.config.js", true},
+		{"web/mobile/tests/pwa-contract.test.mjs", false},
+		{"internal/mobileui/dist/assets/index.js", false},
 		{"other/src/index.ts", false},
 		{"internal/domain/validate_test.go", false},
 		{"internal/httpapi/control/server.gen.go", false},
@@ -76,6 +84,8 @@ func TestIsCheckedTestBudgetFile(t *testing.T) {
 		{"./internal/redisstore/entity_store_test.go", true},
 		{"packages/orchestra-sdk/tests/orchestra-sdk.test.mjs", true},
 		{"packages/orchestra-sdk/src/index.ts", false},
+		{"web/mobile/tests/pwa-contract.test.mjs", true},
+		{"web/mobile/src/App.svelte", false},
 		{"internal/httpapi/control/adapter_crud_gen_test.go", false},
 		{"internal/httpapi/control/transport.gen_test.go", false},
 		{"internal/domain/validate.go", false},
@@ -119,9 +129,9 @@ func TestValidate(t *testing.T) {
 	}{
 		{
 			name:     "all within default budget",
-			counts:   map[string]int{"internal/a/a.go": 500, "cmd/b/b.go": 120, "scripts/ok.sh": 45, "internal/redisstore/lua/ok.lua": 80, "packages/orchestra-sdk/src/index.ts": 480},
+			counts:   map[string]int{"internal/a/a.go": 500, "cmd/b/b.go": 120, "scripts/ok.sh": 45, "internal/redisstore/lua/ok.lua": 80, "packages/orchestra-sdk/src/index.ts": 480, "web/mobile/src/App.svelte": 90, "web/mobile/src/app.css": 120, "web/mobile/public/sw.js": 60},
 			baseline: map[string]int{},
-			wantOut:  "OK: 5 tracked files (2 Go, 1 shell, 1 Lua, 1 TS) within 500-line budget (0 ratcheted)",
+			wantOut:  "OK: 8 tracked files (2 Go, 1 shell, 1 Lua, 1 TS, 1 Svelte, 1 CSS, 1 JS) within 500-line budget (0 ratcheted)",
 		},
 		{
 			name:     "unratcheted file exceeds default cap",
@@ -134,7 +144,7 @@ func TestValidate(t *testing.T) {
 			name:     "ratcheted file matches cap",
 			counts:   map[string]int{"internal/a/legacy.go": 720},
 			baseline: map[string]int{"internal/a/legacy.go": 720},
-			wantOut:  "OK: 1 tracked files (1 Go, 0 shell, 0 Lua, 0 TS) within 500-line budget (1 ratcheted)",
+			wantOut:  "OK: 1 tracked files (1 Go, 0 shell, 0 Lua, 0 TS, 0 Svelte, 0 CSS, 0 JS) within 500-line budget (1 ratcheted)",
 		},
 		{
 			name:     "ratcheted file grows past cap",
@@ -206,6 +216,13 @@ func TestRunEndToEnd(t *testing.T) {
 	writeLines(t, filepath.Join(dir, "packages/orchestra-sdk/src/generated-control.ts"), 900)
 	writeLines(t, filepath.Join(dir, "packages/orchestra-sdk/src/generated/client.ts"), 900)
 	writeLines(t, filepath.Join(dir, "packages/orchestra-sdk/tests/sdk.test.mjs"), 150)
+	writeLines(t, filepath.Join(dir, "web/mobile/src/App.svelte"), 85)
+	writeLines(t, filepath.Join(dir, "web/mobile/src/app.css"), 110)
+	writeLines(t, filepath.Join(dir, "web/mobile/public/sw.js"), 60)
+	writeLines(t, filepath.Join(dir, "web/mobile/vite.config.ts"), 20)
+	writeLines(t, filepath.Join(dir, "web/mobile/svelte.config.js"), 6)
+	writeLines(t, filepath.Join(dir, "web/mobile/tests/pwa-contract.test.mjs"), 65)
+	writeLines(t, filepath.Join(dir, "internal/mobileui/dist/assets/index.js"), 2000)
 
 	baselinePath := filepath.Join(dir, "tools/check-file-budgets/baseline.json")
 	if err := os.MkdirAll(filepath.Dir(baselinePath), 0o755); err != nil {
@@ -223,10 +240,10 @@ func TestRunEndToEnd(t *testing.T) {
 
 	var out bytes.Buffer
 	checkError(t, run([]string{"--root", dir}, &out), "")
-	if !strings.Contains(out.String(), "OK: 7 tracked files (3 Go, 2 shell, 1 Lua, 1 TS) within 500-line budget (3 ratcheted)") {
+	if !strings.Contains(out.String(), "OK: 12 tracked files (3 Go, 2 shell, 1 Lua, 2 TS, 1 Svelte, 1 CSS, 2 JS) within 500-line budget (3 ratcheted)") {
 		t.Fatalf("unexpected output: %q", out.String())
 	}
-	if !strings.Contains(out.String(), "OK: 3 tracked test files within 800-line budget (1 ratcheted)") {
+	if !strings.Contains(out.String(), "OK: 4 tracked test files within 800-line budget (1 ratcheted)") {
 		t.Fatalf("unexpected test output: %q", out.String())
 	}
 
