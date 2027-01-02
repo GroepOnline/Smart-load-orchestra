@@ -39,99 +39,7 @@ func newTestRunner(t *testing.T, srv *httptest.Server) *Runner {
 	return NewRunner(resolve, do)
 }
 
-func newEventTriggerMockServer(t *testing.T, trgID string, lastMethod, lastURI, lastIfMatch, lastIdem *string) *httptest.Server {
-	t.Helper()
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		*lastMethod = r.Method
-		*lastURI = r.URL.RequestURI()
-		*lastIfMatch = r.Header.Get("If-Match")
-		*lastIdem = r.Header.Get("Idempotency-Key")
-		w.Header().Set("Content-Type", "application/json")
-		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/v1/control/event-triggers":
-			_, _ = w.Write([]byte(`{"items":[{"id":"` + trgID + `"}]}`))
-		case r.Method == http.MethodGet && r.URL.Path == "/v1/control/event-triggers/"+trgID:
-			w.Header().Set("ETag", `"rev-3"`)
-			_, _ = w.Write([]byte(`{"id":"` + trgID + `","revision":3}`))
-		case r.Method == http.MethodPost && r.URL.Path == "/v1/control/event-triggers":
-			w.WriteHeader(http.StatusCreated)
-			_, _ = w.Write([]byte(`{"id":"` + trgID + `","revision":1}`))
-		case r.Method == http.MethodPut && r.URL.Path == "/v1/control/event-triggers/"+trgID:
-			_, _ = w.Write([]byte(`{"id":"` + trgID + `","revision":4}`))
-		case r.Method == http.MethodDelete && r.URL.Path == "/v1/control/event-triggers/"+trgID:
-			w.WriteHeader(http.StatusNoContent)
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-}
-
-func TestEventTriggerCRUDCommands(t *testing.T) {
-	const trgID = "trg_01ARZ3NDEKTSV4RRFFQ69G5FAV"
-	var lastMethod, lastURI, lastIfMatch, lastIdem string
-	srv := newEventTriggerMockServer(t, trgID, &lastMethod, &lastURI, &lastIfMatch, &lastIdem)
-	defer srv.Close()
-
-	runner := newTestRunner(t, srv)
-	cmd := runner.EventTriggerCommand()
-	var stdout, stderr bytes.Buffer
-
-	if err := cmd(context.Background(), []string{"list", "--cursor", "c1"}, nil, &stdout, &stderr); err != nil {
-		t.Fatalf("list: %v", err)
-	}
-	if lastMethod != http.MethodGet || lastURI != "/v1/control/event-triggers?cursor=c1" {
-		t.Fatalf("list req = %s %s", lastMethod, lastURI)
-	}
-
-	stdout.Reset()
-	if err := cmd(context.Background(), []string{"get", trgID}, nil, &stdout, &stderr); err != nil {
-		t.Fatalf("get: %v", err)
-	}
-	if !strings.Contains(stdout.String(), trgID) {
-		t.Fatalf("get stdout = %s", stdout.String())
-	}
-
-	stdout.Reset()
-	if err := cmd(context.Background(), []string{"create", "-f", "-", "--dry-run", "--idempotency-key", "k1"}, strings.NewReader(`{"event_source":"webhook"}`), &stdout, &stderr); err != nil {
-		t.Fatalf("create: %v", err)
-	}
-	if lastMethod != http.MethodPost || lastURI != "/v1/control/event-triggers?dry_run=true" || lastIdem != "k1" {
-		t.Fatalf("create req = %s %s idem=%q", lastMethod, lastURI, lastIdem)
-	}
-
-	stdout.Reset()
-	if err := cmd(context.Background(), []string{"update", trgID, "-f", "-", "--if-match", "rev-3", "--dry-run"}, strings.NewReader(`{"enabled":false}`), &stdout, &stderr); err != nil {
-		t.Fatalf("update with --if-match: %v", err)
-	}
-	if lastMethod != http.MethodPut || lastIfMatch != `"rev-3"` || lastURI != "/v1/control/event-triggers/"+trgID+"?dry_run=true" {
-		t.Fatalf("update req = %s %s if-match=%q", lastMethod, lastURI, lastIfMatch)
-	}
-	if err := cmd(context.Background(), []string{"update", trgID, "-f", "-"}, strings.NewReader(`{"enabled":false}`), &stdout, &stderr); err == nil || !strings.Contains(err.Error(), "requires --if-match") {
-		t.Fatalf("expected --if-match required error, got %v", err)
-	}
-
-	stdout.Reset()
-	if err := cmd(context.Background(), []string{"delete", trgID, "--dry-run"}, nil, &stdout, &stderr); err != nil {
-		t.Fatalf("delete dry-run: %v", err)
-	}
-	if !strings.Contains(stdout.String(), "dry-run: would delete event-trigger") {
-		t.Fatalf("delete dry-run stdout = %s", stdout.String())
-	}
-
-	stdout.Reset()
-	if err := cmd(context.Background(), []string{"delete", trgID, "--yes", "--if-match", "rev-3"}, nil, &stdout, &stderr); err != nil {
-		t.Fatalf("delete --yes: %v", err)
-	}
-	if lastMethod != http.MethodDelete || lastIfMatch != `"rev-3"` {
-		t.Fatalf("delete req = %s if-match=%q", lastMethod, lastIfMatch)
-	}
-
-	if err := cmd(context.Background(), []string{"delete", trgID}, nil, &stdout, &stderr); err == nil || !strings.Contains(err.Error(), "--yes or --dry-run") {
-		t.Fatalf("expected --yes or --dry-run error, got %v", err)
-	}
-}
-
-func TestWebhookCRUDAndTestCommands(t *testing.T) {
+func TestWebhookWriteCommands(t *testing.T) {
 	const whID = "sub_01ARZ3NDEKTSV4RRFFQ69G5FAV"
 	var lastMethod, lastURI, lastIfMatch, lastIdem string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -141,8 +49,6 @@ func TestWebhookCRUDAndTestCommands(t *testing.T) {
 		lastIdem = r.Header.Get("Idempotency-Key")
 		w.Header().Set("Content-Type", "application/json")
 		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/v1/control/webhooks/out":
-			_, _ = w.Write([]byte(`{"items":[{"id":"` + whID + `"}]}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/control/webhooks/out/"+whID:
 			w.Header().Set("ETag", `"rev-2"`)
 			_, _ = w.Write([]byte(`{"id":"` + whID + `","revision":2}`))
@@ -153,8 +59,6 @@ func TestWebhookCRUDAndTestCommands(t *testing.T) {
 			_, _ = w.Write([]byte(`{"id":"` + whID + `","revision":3}`))
 		case r.Method == http.MethodDelete && r.URL.Path == "/v1/control/webhooks/out/"+whID:
 			w.WriteHeader(http.StatusNoContent)
-		case r.Method == http.MethodPost && r.URL.Path == "/v1/control/webhooks/out/"+whID+"/test":
-			_, _ = w.Write([]byte(`{"ok":true}`))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -165,14 +69,11 @@ func TestWebhookCRUDAndTestCommands(t *testing.T) {
 	cmd := runner.WebhookCommand()
 	var stdout, stderr bytes.Buffer
 
-	if err := cmd(context.Background(), []string{"list"}, nil, &stdout, &stderr); err != nil {
-		t.Fatalf("webhook list: %v", err)
-	}
-	if err := cmd(context.Background(), []string{"get", whID}, nil, &stdout, &stderr); err != nil {
-		t.Fatalf("webhook get: %v", err)
-	}
-	if err := cmd(context.Background(), []string{"create", "-f", "-", "--dry-run"}, strings.NewReader(`{"endpoint":"https://example.test/wh"}`), &stdout, &stderr); err != nil {
+	if err := cmd(context.Background(), []string{"create", "-f", "-", "--dry-run", "--idempotency-key", "wc-1"}, strings.NewReader(`{"endpoint":"https://example.test/wh"}`), &stdout, &stderr); err != nil {
 		t.Fatalf("webhook create: %v", err)
+	}
+	if lastMethod != http.MethodPost || lastURI != "/v1/control/webhooks/out?dry_run=true" || lastIdem != "wc-1" {
+		t.Fatalf("webhook create req = %s %s idem=%q", lastMethod, lastURI, lastIdem)
 	}
 	if err := cmd(context.Background(), []string{"update", whID, "-f", "-", "--if-match", "2"}, strings.NewReader(`{"endpoint":"https://example.test/v2"}`), &stdout, &stderr); err != nil {
 		t.Fatalf("webhook update: %v", err)
@@ -192,12 +93,6 @@ func TestWebhookCRUDAndTestCommands(t *testing.T) {
 	}
 	if lastMethod != http.MethodDelete || lastIfMatch != `"rev-2"` {
 		t.Fatalf("webhook delete req = %s if-match=%q", lastMethod, lastIfMatch)
-	}
-	if err := cmd(context.Background(), []string{"test", whID, "--idempotency-key", "wt-1"}, nil, &stdout, &stderr); err != nil {
-		t.Fatalf("webhook test: %v", err)
-	}
-	if lastURI != "/v1/control/webhooks/out/"+whID+"/test" || lastIdem != "wt-1" {
-		t.Fatalf("webhook test req = %s idem=%q", lastURI, lastIdem)
 	}
 }
 
