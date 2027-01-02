@@ -170,16 +170,34 @@ func (e AttemptJobHandoffMode) Valid() bool {
 
 // Defines values for AttemptJobImpactArtifactFailurePolicy.
 const (
-	Fail AttemptJobImpactArtifactFailurePolicy = "fail"
-	Warn AttemptJobImpactArtifactFailurePolicy = "warn"
+	AttemptJobImpactArtifactFailurePolicyFail AttemptJobImpactArtifactFailurePolicy = "fail"
+	AttemptJobImpactArtifactFailurePolicyWarn AttemptJobImpactArtifactFailurePolicy = "warn"
 )
 
 // Valid indicates whether the value is a known member of the AttemptJobImpactArtifactFailurePolicy enum.
 func (e AttemptJobImpactArtifactFailurePolicy) Valid() bool {
 	switch e {
-	case Fail:
+	case AttemptJobImpactArtifactFailurePolicyFail:
 		return true
-	case Warn:
+	case AttemptJobImpactArtifactFailurePolicyWarn:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AttemptJobImpactCacheEntriesFailurePolicy.
+const (
+	AttemptJobImpactCacheEntriesFailurePolicyFail AttemptJobImpactCacheEntriesFailurePolicy = "fail"
+	AttemptJobImpactCacheEntriesFailurePolicyWarn AttemptJobImpactCacheEntriesFailurePolicy = "warn"
+)
+
+// Valid indicates whether the value is a known member of the AttemptJobImpactCacheEntriesFailurePolicy enum.
+func (e AttemptJobImpactCacheEntriesFailurePolicy) Valid() bool {
+	switch e {
+	case AttemptJobImpactCacheEntriesFailurePolicyFail:
+		return true
+	case AttemptJobImpactCacheEntriesFailurePolicyWarn:
 		return true
 	default:
 		return false
@@ -486,6 +504,27 @@ func (e CredentialsRequestDelivery) Valid() bool {
 	case CredentialsRequestDeliveryEnv:
 		return true
 	case CredentialsRequestDeliveryFile:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for KeyedCacheResolveResponseMatchType.
+const (
+	Exact  KeyedCacheResolveResponseMatchType = "exact"
+	Miss   KeyedCacheResolveResponseMatchType = "miss"
+	Prefix KeyedCacheResolveResponseMatchType = "prefix"
+)
+
+// Valid indicates whether the value is a known member of the KeyedCacheResolveResponseMatchType enum.
+func (e KeyedCacheResolveResponseMatchType) Valid() bool {
+	switch e {
+	case Exact:
+		return true
+	case Miss:
+		return true
+	case Prefix:
 		return true
 	default:
 		return false
@@ -896,6 +935,21 @@ type AttemptJob struct {
 		// ArtifactPaths Optional workspace-relative artifact paths or globs collected and uploaded after command exit.
 		ArtifactPaths *[]string `json:"artifact_paths,omitempty"`
 
+		// CacheEntries Optional remote keyed dependency cache entries restored before workload launch and saved on exact-key miss for trusted jobs.
+		CacheEntries *[]struct {
+			// FailurePolicy Policy applied when cache restore or save fails (defaults to warn).
+			FailurePolicy *AttemptJobImpactCacheEntriesFailurePolicy `json:"failure_policy,omitempty"`
+
+			// Key Exact remote cache key.
+			Key string `json:"key"`
+
+			// Paths Required workspace-relative paths archived and restored for this cache entry.
+			Paths []string `json:"paths"`
+
+			// RestoreKeys Optional ordered prefix fallback keys resolved newest-first on exact-key miss.
+			RestoreKeys *[]string `json:"restore_keys,omitempty"`
+		} `json:"cache_entries,omitempty"`
+
 		// CheckoutFetchDepth Exact portable checkout fetch depth. Zero means full branch/tag history; absent legacy impact means the runner depth-one default.
 		CheckoutFetchDepth *int    `json:"checkout_fetch_depth,omitempty"`
 		Command            string  `json:"command"`
@@ -1050,6 +1104,9 @@ type AttemptJobHandoffMode string
 // AttemptJobImpactArtifactFailurePolicy Policy applied when artifact collection or upload fails (defaults to warn).
 type AttemptJobImpactArtifactFailurePolicy string
 
+// AttemptJobImpactCacheEntriesFailurePolicy Policy applied when cache restore or save fails (defaults to warn).
+type AttemptJobImpactCacheEntriesFailurePolicy string
+
 // AttemptJobImpactSourceEventCapabilitiesPermissionResolution defines model for AttemptJob.Impact.SourceEvent.Capabilities.PermissionResolution.
 type AttemptJobImpactSourceEventCapabilitiesPermissionResolution string
 
@@ -1196,6 +1253,63 @@ type Heartbeat struct {
 
 	// MemoryAvg10Micro Optional Linux memory PSI avg10 in micro-percent (0-100000000).
 	MemoryAvg10Micro *int64 `json:"memory_avg10_micro,omitempty"`
+}
+
+// KeyedCacheCommitRequest Request to commit an uploaded keyed dependency cache archive into the cache index.
+type KeyedCacheCommitRequest struct {
+	Key       string `json:"key"`
+	Sha256    string `json:"sha256"`
+	SizeBytes int64  `json:"size_bytes"`
+}
+
+// KeyedCacheCommitResponse Committed metadata record for a keyed dependency cache archive.
+type KeyedCacheCommitResponse struct {
+	CacheStoreId string    `json:"cache_store_id"`
+	Key          string    `json:"key"`
+	ObjectKey    string    `json:"object_key"`
+	RecordedAt   time.Time `json:"recorded_at"`
+	Sha256       string    `json:"sha256"`
+	SizeBytes    int64     `json:"size_bytes"`
+}
+
+// KeyedCacheResolveRequest Request to resolve an exact keyed cache entry or ordered restore_keys prefix.
+type KeyedCacheResolveRequest struct {
+	Key         string    `json:"key"`
+	RestoreKeys *[]string `json:"restore_keys,omitempty"`
+}
+
+// KeyedCacheResolveResponse Result of resolving a remote keyed cache entry with an optional presigned GET URL.
+type KeyedCacheResolveResponse struct {
+	CacheStoreId string                             `json:"cache_store_id"`
+	ExpiresAt    *time.Time                         `json:"expires_at,omitempty"`
+	Headers      *map[string]string                 `json:"headers,omitempty"`
+	Hit          bool                               `json:"hit"`
+	MatchType    KeyedCacheResolveResponseMatchType `json:"match_type"`
+	MatchedKey   *string                            `json:"matched_key,omitempty"`
+	ObjectKey    *string                            `json:"object_key,omitempty"`
+	Sha256       *string                            `json:"sha256,omitempty"`
+	SizeBytes    *int64                             `json:"size_bytes,omitempty"`
+	Url          *string                            `json:"url,omitempty"`
+}
+
+// KeyedCacheResolveResponseMatchType defines model for KeyedCacheResolveResponse.MatchType.
+type KeyedCacheResolveResponseMatchType string
+
+// KeyedCacheSaveRequest Request to mint a presigned PUT URL for a keyed dependency cache archive.
+type KeyedCacheSaveRequest struct {
+	Key       string `json:"key"`
+	Sha256    string `json:"sha256"`
+	SizeBytes int64  `json:"size_bytes"`
+}
+
+// KeyedCacheSaveResponse Presigned PUT URL minted for uploading a keyed dependency cache archive.
+type KeyedCacheSaveResponse struct {
+	CacheStoreId string             `json:"cache_store_id"`
+	ExpiresAt    time.Time          `json:"expires_at"`
+	Headers      *map[string]string `json:"headers,omitempty"`
+	Key          string             `json:"key"`
+	ObjectKey    string             `json:"object_key"`
+	Url          string             `json:"url"`
 }
 
 // LogBatch Ordered batch of runner log lines starting at a byte or line offset.
@@ -1470,6 +1584,33 @@ type PresignUpstreamArtifactsParams struct {
 	XFenceToken int64 `json:"X-Fence-Token"`
 }
 
+// CommitKeyedCacheParams defines parameters for CommitKeyedCache.
+type CommitKeyedCacheParams struct {
+	// IdempotencyKey Replay-safe mutation key.
+	IdempotencyKey string `json:"Idempotency-Key"`
+
+	// XFenceToken Must equal the current attempt fence.
+	XFenceToken int64 `json:"X-Fence-Token"`
+}
+
+// ResolveKeyedCacheParams defines parameters for ResolveKeyedCache.
+type ResolveKeyedCacheParams struct {
+	// IdempotencyKey Replay-safe mutation key.
+	IdempotencyKey string `json:"Idempotency-Key"`
+
+	// XFenceToken Must equal the current attempt fence.
+	XFenceToken int64 `json:"X-Fence-Token"`
+}
+
+// SaveKeyedCacheParams defines parameters for SaveKeyedCache.
+type SaveKeyedCacheParams struct {
+	// IdempotencyKey Replay-safe mutation key.
+	IdempotencyKey string `json:"Idempotency-Key"`
+
+	// XFenceToken Must equal the current attempt fence.
+	XFenceToken int64 `json:"X-Fence-Token"`
+}
+
 // PresignCacheBatchParams defines parameters for PresignCacheBatch.
 type PresignCacheBatchParams struct {
 	// IdempotencyKey Replay-safe mutation key.
@@ -1552,6 +1693,15 @@ type PresignArtifactJSONRequestBody = PresignRequest
 
 // PresignUpstreamArtifactsJSONRequestBody defines body for PresignUpstreamArtifacts for application/json ContentType.
 type PresignUpstreamArtifactsJSONRequestBody = UpstreamArtifactRequest
+
+// CommitKeyedCacheJSONRequestBody defines body for CommitKeyedCache for application/json ContentType.
+type CommitKeyedCacheJSONRequestBody = KeyedCacheCommitRequest
+
+// ResolveKeyedCacheJSONRequestBody defines body for ResolveKeyedCache for application/json ContentType.
+type ResolveKeyedCacheJSONRequestBody = KeyedCacheResolveRequest
+
+// SaveKeyedCacheJSONRequestBody defines body for SaveKeyedCache for application/json ContentType.
+type SaveKeyedCacheJSONRequestBody = KeyedCacheSaveRequest
 
 // PresignCacheBatchJSONRequestBody defines body for PresignCacheBatch for application/json ContentType.
 type PresignCacheBatchJSONRequestBody = CachePresignBatchRequest
@@ -1701,6 +1851,60 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /v1/node/attempts/{attId}/artifacts/upstream (the `PresignUpstreamArtifacts` operationId).
 	PresignUpstreamArtifacts(ctx context.Context, attId string, params *PresignUpstreamArtifactsParams, body PresignUpstreamArtifactsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CommitKeyedCacheWithBody Commit Remote Keyed Cache Upload
+	//
+	// Commits a completed keyed dependency cache upload into the trust-tier and tenant scoped keyed cache index.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/node/attempts/{attId}/cache/keyed/commit (the `CommitKeyedCache` operationId).
+	CommitKeyedCacheWithBody(ctx context.Context, attId string, params *CommitKeyedCacheParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CommitKeyedCache Commit Remote Keyed Cache Upload
+	//
+	// Commits a completed keyed dependency cache upload into the trust-tier and tenant scoped keyed cache index.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/node/attempts/{attId}/cache/keyed/commit (the `CommitKeyedCache` operationId).
+	CommitKeyedCache(ctx context.Context, attId string, params *CommitKeyedCacheParams, body CommitKeyedCacheJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ResolveKeyedCacheWithBody Resolve Remote Keyed Cache
+	//
+	// Resolves an exact keyed cache entry or newest ordered restore_keys prefix within the attempt's trust-tier and tenant namespace, minting a read-only presigned GET URL on hit.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/node/attempts/{attId}/cache/keyed/resolve (the `ResolveKeyedCache` operationId).
+	ResolveKeyedCacheWithBody(ctx context.Context, attId string, params *ResolveKeyedCacheParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ResolveKeyedCache Resolve Remote Keyed Cache
+	//
+	// Resolves an exact keyed cache entry or newest ordered restore_keys prefix within the attempt's trust-tier and tenant namespace, minting a read-only presigned GET URL on hit.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/node/attempts/{attId}/cache/keyed/resolve (the `ResolveKeyedCache` operationId).
+	ResolveKeyedCache(ctx context.Context, attId string, params *ResolveKeyedCacheParams, body ResolveKeyedCacheJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SaveKeyedCacheWithBody Presign Remote Keyed Cache Upload
+	//
+	// Authorizes trusted write access and mints a time-bounded presigned PUT URL with SHA-256 and size conditions for a keyed dependency cache archive.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/node/attempts/{attId}/cache/keyed/save (the `SaveKeyedCache` operationId).
+	SaveKeyedCacheWithBody(ctx context.Context, attId string, params *SaveKeyedCacheParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SaveKeyedCache Presign Remote Keyed Cache Upload
+	//
+	// Authorizes trusted write access and mints a time-bounded presigned PUT URL with SHA-256 and size conditions for a keyed dependency cache archive.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/node/attempts/{attId}/cache/keyed/save (the `SaveKeyedCache` operationId).
+	SaveKeyedCache(ctx context.Context, attId string, params *SaveKeyedCacheParams, body SaveKeyedCacheJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// PresignCacheBatchWithBody Presign Remote Cache Batch
 	//
@@ -1968,6 +2172,120 @@ func (c *Client) PresignUpstreamArtifactsWithBody(ctx context.Context, attId str
 // Corresponds with POST /v1/node/attempts/{attId}/artifacts/upstream (the `PresignUpstreamArtifacts` operationId).
 func (c *Client) PresignUpstreamArtifacts(ctx context.Context, attId string, params *PresignUpstreamArtifactsParams, body PresignUpstreamArtifactsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewPresignUpstreamArtifactsRequest(c.Server, attId, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CommitKeyedCacheWithBody Commit Remote Keyed Cache Upload
+//
+// Commits a completed keyed dependency cache upload into the trust-tier and tenant scoped keyed cache index.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/node/attempts/{attId}/cache/keyed/commit (the `CommitKeyedCache` operationId).
+func (c *Client) CommitKeyedCacheWithBody(ctx context.Context, attId string, params *CommitKeyedCacheParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCommitKeyedCacheRequestWithBody(c.Server, attId, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CommitKeyedCache Commit Remote Keyed Cache Upload
+//
+// Commits a completed keyed dependency cache upload into the trust-tier and tenant scoped keyed cache index.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/node/attempts/{attId}/cache/keyed/commit (the `CommitKeyedCache` operationId).
+func (c *Client) CommitKeyedCache(ctx context.Context, attId string, params *CommitKeyedCacheParams, body CommitKeyedCacheJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCommitKeyedCacheRequest(c.Server, attId, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ResolveKeyedCacheWithBody Resolve Remote Keyed Cache
+//
+// Resolves an exact keyed cache entry or newest ordered restore_keys prefix within the attempt's trust-tier and tenant namespace, minting a read-only presigned GET URL on hit.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/node/attempts/{attId}/cache/keyed/resolve (the `ResolveKeyedCache` operationId).
+func (c *Client) ResolveKeyedCacheWithBody(ctx context.Context, attId string, params *ResolveKeyedCacheParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewResolveKeyedCacheRequestWithBody(c.Server, attId, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ResolveKeyedCache Resolve Remote Keyed Cache
+//
+// Resolves an exact keyed cache entry or newest ordered restore_keys prefix within the attempt's trust-tier and tenant namespace, minting a read-only presigned GET URL on hit.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/node/attempts/{attId}/cache/keyed/resolve (the `ResolveKeyedCache` operationId).
+func (c *Client) ResolveKeyedCache(ctx context.Context, attId string, params *ResolveKeyedCacheParams, body ResolveKeyedCacheJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewResolveKeyedCacheRequest(c.Server, attId, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SaveKeyedCacheWithBody Presign Remote Keyed Cache Upload
+//
+// Authorizes trusted write access and mints a time-bounded presigned PUT URL with SHA-256 and size conditions for a keyed dependency cache archive.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/node/attempts/{attId}/cache/keyed/save (the `SaveKeyedCache` operationId).
+func (c *Client) SaveKeyedCacheWithBody(ctx context.Context, attId string, params *SaveKeyedCacheParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSaveKeyedCacheRequestWithBody(c.Server, attId, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SaveKeyedCache Presign Remote Keyed Cache Upload
+//
+// Authorizes trusted write access and mints a time-bounded presigned PUT URL with SHA-256 and size conditions for a keyed dependency cache archive.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/node/attempts/{attId}/cache/keyed/save (the `SaveKeyedCache` operationId).
+func (c *Client) SaveKeyedCache(ctx context.Context, attId string, params *SaveKeyedCacheParams, body SaveKeyedCacheJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSaveKeyedCacheRequest(c.Server, attId, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -2495,6 +2813,213 @@ func NewPresignUpstreamArtifactsRequestWithBody(server string, attId string, par
 	}
 
 	operationPath := "/v1/node/attempts/" + pathParam0 + "/artifacts/upstream"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("Idempotency-Key", headerParam0)
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-Fence-Token", params.XFenceToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: "int64"})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-Fence-Token", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewCommitKeyedCacheRequest calls the generic CommitKeyedCache builder with application/json body
+func NewCommitKeyedCacheRequest(server string, attId string, params *CommitKeyedCacheParams, body CommitKeyedCacheJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCommitKeyedCacheRequestWithBody(server, attId, params, "application/json", bodyReader)
+}
+
+// NewCommitKeyedCacheRequestWithBody constructs an http.Request for the CommitKeyedCache method, with any body, and a specified content type
+func NewCommitKeyedCacheRequestWithBody(server string, attId string, params *CommitKeyedCacheParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "attId", attId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/node/attempts/" + pathParam0 + "/cache/keyed/commit"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("Idempotency-Key", headerParam0)
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-Fence-Token", params.XFenceToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: "int64"})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-Fence-Token", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewResolveKeyedCacheRequest calls the generic ResolveKeyedCache builder with application/json body
+func NewResolveKeyedCacheRequest(server string, attId string, params *ResolveKeyedCacheParams, body ResolveKeyedCacheJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewResolveKeyedCacheRequestWithBody(server, attId, params, "application/json", bodyReader)
+}
+
+// NewResolveKeyedCacheRequestWithBody constructs an http.Request for the ResolveKeyedCache method, with any body, and a specified content type
+func NewResolveKeyedCacheRequestWithBody(server string, attId string, params *ResolveKeyedCacheParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "attId", attId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/node/attempts/" + pathParam0 + "/cache/keyed/resolve"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("Idempotency-Key", headerParam0)
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-Fence-Token", params.XFenceToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: "int64"})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-Fence-Token", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewSaveKeyedCacheRequest calls the generic SaveKeyedCache builder with application/json body
+func NewSaveKeyedCacheRequest(server string, attId string, params *SaveKeyedCacheParams, body SaveKeyedCacheJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSaveKeyedCacheRequestWithBody(server, attId, params, "application/json", bodyReader)
+}
+
+// NewSaveKeyedCacheRequestWithBody constructs an http.Request for the SaveKeyedCache method, with any body, and a specified content type
+func NewSaveKeyedCacheRequestWithBody(server string, attId string, params *SaveKeyedCacheParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "attId", attId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/node/attempts/" + pathParam0 + "/cache/keyed/save"
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -3288,6 +3813,60 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/node/attempts/{attId}/artifacts/upstream (the `PresignUpstreamArtifacts` operationId).
 	PresignUpstreamArtifactsWithResponse(ctx context.Context, attId string, params *PresignUpstreamArtifactsParams, body PresignUpstreamArtifactsJSONRequestBody, reqEditors ...RequestEditorFn) (*PresignUpstreamArtifactsResponse, error)
 
+	// CommitKeyedCacheWithBodyWithResponse Commit Remote Keyed Cache Upload
+	//
+	// Commits a completed keyed dependency cache upload into the trust-tier and tenant scoped keyed cache index.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/node/attempts/{attId}/cache/keyed/commit (the `CommitKeyedCache` operationId).
+	CommitKeyedCacheWithBodyWithResponse(ctx context.Context, attId string, params *CommitKeyedCacheParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CommitKeyedCacheResponse, error)
+
+	// CommitKeyedCacheWithResponse Commit Remote Keyed Cache Upload
+	//
+	// Commits a completed keyed dependency cache upload into the trust-tier and tenant scoped keyed cache index.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/node/attempts/{attId}/cache/keyed/commit (the `CommitKeyedCache` operationId).
+	CommitKeyedCacheWithResponse(ctx context.Context, attId string, params *CommitKeyedCacheParams, body CommitKeyedCacheJSONRequestBody, reqEditors ...RequestEditorFn) (*CommitKeyedCacheResponse, error)
+
+	// ResolveKeyedCacheWithBodyWithResponse Resolve Remote Keyed Cache
+	//
+	// Resolves an exact keyed cache entry or newest ordered restore_keys prefix within the attempt's trust-tier and tenant namespace, minting a read-only presigned GET URL on hit.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/node/attempts/{attId}/cache/keyed/resolve (the `ResolveKeyedCache` operationId).
+	ResolveKeyedCacheWithBodyWithResponse(ctx context.Context, attId string, params *ResolveKeyedCacheParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ResolveKeyedCacheResponse, error)
+
+	// ResolveKeyedCacheWithResponse Resolve Remote Keyed Cache
+	//
+	// Resolves an exact keyed cache entry or newest ordered restore_keys prefix within the attempt's trust-tier and tenant namespace, minting a read-only presigned GET URL on hit.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/node/attempts/{attId}/cache/keyed/resolve (the `ResolveKeyedCache` operationId).
+	ResolveKeyedCacheWithResponse(ctx context.Context, attId string, params *ResolveKeyedCacheParams, body ResolveKeyedCacheJSONRequestBody, reqEditors ...RequestEditorFn) (*ResolveKeyedCacheResponse, error)
+
+	// SaveKeyedCacheWithBodyWithResponse Presign Remote Keyed Cache Upload
+	//
+	// Authorizes trusted write access and mints a time-bounded presigned PUT URL with SHA-256 and size conditions for a keyed dependency cache archive.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/node/attempts/{attId}/cache/keyed/save (the `SaveKeyedCache` operationId).
+	SaveKeyedCacheWithBodyWithResponse(ctx context.Context, attId string, params *SaveKeyedCacheParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SaveKeyedCacheResponse, error)
+
+	// SaveKeyedCacheWithResponse Presign Remote Keyed Cache Upload
+	//
+	// Authorizes trusted write access and mints a time-bounded presigned PUT URL with SHA-256 and size conditions for a keyed dependency cache archive.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/node/attempts/{attId}/cache/keyed/save (the `SaveKeyedCache` operationId).
+	SaveKeyedCacheWithResponse(ctx context.Context, attId string, params *SaveKeyedCacheParams, body SaveKeyedCacheJSONRequestBody, reqEditors ...RequestEditorFn) (*SaveKeyedCacheResponse, error)
+
 	// PresignCacheBatchWithBodyWithResponse Presign Remote Cache Batch
 	//
 	// Validates the live attempt lease and fencing token, resolves the effective trust-tier-scoped CacheStore, and mints short-lived presigned GET or PUT URLs for a batch of cache object keys.
@@ -3724,6 +4303,276 @@ func (r PresignUpstreamArtifactsResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r PresignUpstreamArtifactsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CommitKeyedCacheResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *KeyedCacheCommitResponse
+	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
+	ApplicationproblemJSON400 *BadRequest
+	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
+	ApplicationproblemJSON401 *Unauthorized
+	// ApplicationproblemJSON403 the response for an HTTP 403 `application/problem+json` response
+	ApplicationproblemJSON403 *Forbidden
+	// ApplicationproblemJSON404 the response for an HTTP 404 `application/problem+json` response
+	ApplicationproblemJSON404 *NotFound
+	// ApplicationproblemJSON409 the response for an HTTP 409 `application/problem+json` response
+	ApplicationproblemJSON409 *Conflict
+	// ApplicationproblemJSON422 the response for an HTTP 422 `application/problem+json` response
+	ApplicationproblemJSON422 *Unprocessable
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *UnexpectedError
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r CommitKeyedCacheResponse) GetJSON200() *KeyedCacheCommitResponse {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
+func (r CommitKeyedCacheResponse) GetApplicationproblemJSON400() *BadRequest {
+	return r.ApplicationproblemJSON400
+}
+
+// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
+func (r CommitKeyedCacheResponse) GetApplicationproblemJSON401() *Unauthorized {
+	return r.ApplicationproblemJSON401
+}
+
+// GetApplicationproblemJSON403 returns the response for an HTTP 403 `application/problem+json` response
+func (r CommitKeyedCacheResponse) GetApplicationproblemJSON403() *Forbidden {
+	return r.ApplicationproblemJSON403
+}
+
+// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
+func (r CommitKeyedCacheResponse) GetApplicationproblemJSON404() *NotFound {
+	return r.ApplicationproblemJSON404
+}
+
+// GetApplicationproblemJSON409 returns the response for an HTTP 409 `application/problem+json` response
+func (r CommitKeyedCacheResponse) GetApplicationproblemJSON409() *Conflict {
+	return r.ApplicationproblemJSON409
+}
+
+// GetApplicationproblemJSON422 returns the response for an HTTP 422 `application/problem+json` response
+func (r CommitKeyedCacheResponse) GetApplicationproblemJSON422() *Unprocessable {
+	return r.ApplicationproblemJSON422
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r CommitKeyedCacheResponse) GetApplicationproblemJSONDefault() *UnexpectedError {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CommitKeyedCacheResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CommitKeyedCacheResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CommitKeyedCacheResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CommitKeyedCacheResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ResolveKeyedCacheResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *KeyedCacheResolveResponse
+	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
+	ApplicationproblemJSON400 *BadRequest
+	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
+	ApplicationproblemJSON401 *Unauthorized
+	// ApplicationproblemJSON403 the response for an HTTP 403 `application/problem+json` response
+	ApplicationproblemJSON403 *Forbidden
+	// ApplicationproblemJSON404 the response for an HTTP 404 `application/problem+json` response
+	ApplicationproblemJSON404 *NotFound
+	// ApplicationproblemJSON409 the response for an HTTP 409 `application/problem+json` response
+	ApplicationproblemJSON409 *Conflict
+	// ApplicationproblemJSON422 the response for an HTTP 422 `application/problem+json` response
+	ApplicationproblemJSON422 *Unprocessable
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *UnexpectedError
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ResolveKeyedCacheResponse) GetJSON200() *KeyedCacheResolveResponse {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
+func (r ResolveKeyedCacheResponse) GetApplicationproblemJSON400() *BadRequest {
+	return r.ApplicationproblemJSON400
+}
+
+// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
+func (r ResolveKeyedCacheResponse) GetApplicationproblemJSON401() *Unauthorized {
+	return r.ApplicationproblemJSON401
+}
+
+// GetApplicationproblemJSON403 returns the response for an HTTP 403 `application/problem+json` response
+func (r ResolveKeyedCacheResponse) GetApplicationproblemJSON403() *Forbidden {
+	return r.ApplicationproblemJSON403
+}
+
+// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
+func (r ResolveKeyedCacheResponse) GetApplicationproblemJSON404() *NotFound {
+	return r.ApplicationproblemJSON404
+}
+
+// GetApplicationproblemJSON409 returns the response for an HTTP 409 `application/problem+json` response
+func (r ResolveKeyedCacheResponse) GetApplicationproblemJSON409() *Conflict {
+	return r.ApplicationproblemJSON409
+}
+
+// GetApplicationproblemJSON422 returns the response for an HTTP 422 `application/problem+json` response
+func (r ResolveKeyedCacheResponse) GetApplicationproblemJSON422() *Unprocessable {
+	return r.ApplicationproblemJSON422
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ResolveKeyedCacheResponse) GetApplicationproblemJSONDefault() *UnexpectedError {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ResolveKeyedCacheResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ResolveKeyedCacheResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ResolveKeyedCacheResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ResolveKeyedCacheResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SaveKeyedCacheResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *KeyedCacheSaveResponse
+	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
+	ApplicationproblemJSON400 *BadRequest
+	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
+	ApplicationproblemJSON401 *Unauthorized
+	// ApplicationproblemJSON403 the response for an HTTP 403 `application/problem+json` response
+	ApplicationproblemJSON403 *Forbidden
+	// ApplicationproblemJSON404 the response for an HTTP 404 `application/problem+json` response
+	ApplicationproblemJSON404 *NotFound
+	// ApplicationproblemJSON409 the response for an HTTP 409 `application/problem+json` response
+	ApplicationproblemJSON409 *Conflict
+	// ApplicationproblemJSON422 the response for an HTTP 422 `application/problem+json` response
+	ApplicationproblemJSON422 *Unprocessable
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *UnexpectedError
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SaveKeyedCacheResponse) GetJSON200() *KeyedCacheSaveResponse {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
+func (r SaveKeyedCacheResponse) GetApplicationproblemJSON400() *BadRequest {
+	return r.ApplicationproblemJSON400
+}
+
+// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
+func (r SaveKeyedCacheResponse) GetApplicationproblemJSON401() *Unauthorized {
+	return r.ApplicationproblemJSON401
+}
+
+// GetApplicationproblemJSON403 returns the response for an HTTP 403 `application/problem+json` response
+func (r SaveKeyedCacheResponse) GetApplicationproblemJSON403() *Forbidden {
+	return r.ApplicationproblemJSON403
+}
+
+// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
+func (r SaveKeyedCacheResponse) GetApplicationproblemJSON404() *NotFound {
+	return r.ApplicationproblemJSON404
+}
+
+// GetApplicationproblemJSON409 returns the response for an HTTP 409 `application/problem+json` response
+func (r SaveKeyedCacheResponse) GetApplicationproblemJSON409() *Conflict {
+	return r.ApplicationproblemJSON409
+}
+
+// GetApplicationproblemJSON422 returns the response for an HTTP 422 `application/problem+json` response
+func (r SaveKeyedCacheResponse) GetApplicationproblemJSON422() *Unprocessable {
+	return r.ApplicationproblemJSON422
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r SaveKeyedCacheResponse) GetApplicationproblemJSONDefault() *UnexpectedError {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r SaveKeyedCacheResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SaveKeyedCacheResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SaveKeyedCacheResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SaveKeyedCacheResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -4865,6 +5714,96 @@ func (c *ClientWithResponses) PresignUpstreamArtifactsWithResponse(ctx context.C
 	return ParsePresignUpstreamArtifactsResponse(rsp)
 }
 
+// CommitKeyedCacheWithBodyWithResponse Commit Remote Keyed Cache Upload
+//
+// Commits a completed keyed dependency cache upload into the trust-tier and tenant scoped keyed cache index.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/node/attempts/{attId}/cache/keyed/commit (the `CommitKeyedCache` operationId).
+func (c *ClientWithResponses) CommitKeyedCacheWithBodyWithResponse(ctx context.Context, attId string, params *CommitKeyedCacheParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CommitKeyedCacheResponse, error) {
+	rsp, err := c.CommitKeyedCacheWithBody(ctx, attId, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCommitKeyedCacheResponse(rsp)
+}
+
+// CommitKeyedCacheWithResponse Commit Remote Keyed Cache Upload
+//
+// Commits a completed keyed dependency cache upload into the trust-tier and tenant scoped keyed cache index.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/node/attempts/{attId}/cache/keyed/commit (the `CommitKeyedCache` operationId).
+func (c *ClientWithResponses) CommitKeyedCacheWithResponse(ctx context.Context, attId string, params *CommitKeyedCacheParams, body CommitKeyedCacheJSONRequestBody, reqEditors ...RequestEditorFn) (*CommitKeyedCacheResponse, error) {
+	rsp, err := c.CommitKeyedCache(ctx, attId, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCommitKeyedCacheResponse(rsp)
+}
+
+// ResolveKeyedCacheWithBodyWithResponse Resolve Remote Keyed Cache
+//
+// Resolves an exact keyed cache entry or newest ordered restore_keys prefix within the attempt's trust-tier and tenant namespace, minting a read-only presigned GET URL on hit.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/node/attempts/{attId}/cache/keyed/resolve (the `ResolveKeyedCache` operationId).
+func (c *ClientWithResponses) ResolveKeyedCacheWithBodyWithResponse(ctx context.Context, attId string, params *ResolveKeyedCacheParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ResolveKeyedCacheResponse, error) {
+	rsp, err := c.ResolveKeyedCacheWithBody(ctx, attId, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseResolveKeyedCacheResponse(rsp)
+}
+
+// ResolveKeyedCacheWithResponse Resolve Remote Keyed Cache
+//
+// Resolves an exact keyed cache entry or newest ordered restore_keys prefix within the attempt's trust-tier and tenant namespace, minting a read-only presigned GET URL on hit.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/node/attempts/{attId}/cache/keyed/resolve (the `ResolveKeyedCache` operationId).
+func (c *ClientWithResponses) ResolveKeyedCacheWithResponse(ctx context.Context, attId string, params *ResolveKeyedCacheParams, body ResolveKeyedCacheJSONRequestBody, reqEditors ...RequestEditorFn) (*ResolveKeyedCacheResponse, error) {
+	rsp, err := c.ResolveKeyedCache(ctx, attId, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseResolveKeyedCacheResponse(rsp)
+}
+
+// SaveKeyedCacheWithBodyWithResponse Presign Remote Keyed Cache Upload
+//
+// Authorizes trusted write access and mints a time-bounded presigned PUT URL with SHA-256 and size conditions for a keyed dependency cache archive.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/node/attempts/{attId}/cache/keyed/save (the `SaveKeyedCache` operationId).
+func (c *ClientWithResponses) SaveKeyedCacheWithBodyWithResponse(ctx context.Context, attId string, params *SaveKeyedCacheParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SaveKeyedCacheResponse, error) {
+	rsp, err := c.SaveKeyedCacheWithBody(ctx, attId, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSaveKeyedCacheResponse(rsp)
+}
+
+// SaveKeyedCacheWithResponse Presign Remote Keyed Cache Upload
+//
+// Authorizes trusted write access and mints a time-bounded presigned PUT URL with SHA-256 and size conditions for a keyed dependency cache archive.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/node/attempts/{attId}/cache/keyed/save (the `SaveKeyedCache` operationId).
+func (c *ClientWithResponses) SaveKeyedCacheWithResponse(ctx context.Context, attId string, params *SaveKeyedCacheParams, body SaveKeyedCacheJSONRequestBody, reqEditors ...RequestEditorFn) (*SaveKeyedCacheResponse, error) {
+	rsp, err := c.SaveKeyedCache(ctx, attId, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSaveKeyedCacheResponse(rsp)
+}
+
 // PresignCacheBatchWithBodyWithResponse Presign Remote Cache Batch
 //
 // Validates the live attempt lease and fencing token, resolves the effective trust-tier-scoped CacheStore, and mints short-lived presigned GET or PUT URLs for a batch of cache object keys.
@@ -5316,6 +6255,231 @@ func ParsePresignUpstreamArtifactsResponse(rsp *http.Response) (*PresignUpstream
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest UpstreamArtifactDownloadsResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest Unprocessable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest UnexpectedError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCommitKeyedCacheResponse parses an HTTP response from a CommitKeyedCacheWithResponse call
+func ParseCommitKeyedCacheResponse(rsp *http.Response) (*CommitKeyedCacheResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CommitKeyedCacheResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest KeyedCacheCommitResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest Unprocessable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest UnexpectedError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseResolveKeyedCacheResponse parses an HTTP response from a ResolveKeyedCacheWithResponse call
+func ParseResolveKeyedCacheResponse(rsp *http.Response) (*ResolveKeyedCacheResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ResolveKeyedCacheResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest KeyedCacheResolveResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest Unprocessable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest UnexpectedError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSaveKeyedCacheResponse parses an HTTP response from a SaveKeyedCacheWithResponse call
+func ParseSaveKeyedCacheResponse(rsp *http.Response) (*SaveKeyedCacheResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SaveKeyedCacheResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest KeyedCacheSaveResponse
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

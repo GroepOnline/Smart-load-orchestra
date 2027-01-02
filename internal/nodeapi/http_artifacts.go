@@ -2,7 +2,6 @@ package nodeapi
 
 import (
 	"context"
-	"io"
 	"net/http"
 
 	nodehttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/node"
@@ -18,20 +17,13 @@ type (
 	CachePresignBatchInput      = cachepresign.CachePresignBatchInput
 	CachePresigner              = cachepresign.CachePresigner
 	StorageCachePresignerConfig = cachepresign.StorageCachePresignerConfig
+	KeyedCacheIndex             = cachepresign.KeyedCacheIndex
 )
 
-// NewStorageCachePresigner builds a CachePresigner backed by storage.CachePresignerFactory.
-func NewStorageCachePresigner(cfg StorageCachePresignerConfig) (CachePresigner, io.Closer, error) {
-	return cachepresign.NewStorageCachePresigner(cfg)
-}
-
-var cachePresignErrors = cachepresign.ErrorSentinels{
-	Unprocessable: ErrUnprocessable,
-	Forbidden:     ErrForbidden,
-	NotFound:      ErrNotFound,
-	Conflict:      ErrConflict,
-}
-
+var (
+	NewStorageCachePresigner = cachepresign.NewStorageCachePresigner
+	cachePresignErrors       = cachepresign.ErrorSentinels{Unprocessable: ErrUnprocessable, Forbidden: ErrForbidden, NotFound: ErrNotFound, Conflict: ErrConflict}
+)
 func serveAuthRaw(t *transport, w http.ResponseWriter, r *http.Request, fn func(sub string, raw []byte) (int, []byte, error)) {
 	sub, err := principalSubject(r)
 	if err != nil {
@@ -43,14 +35,12 @@ func serveAuthRaw(t *transport, w http.ResponseWriter, r *http.Request, fn func(
 		writeProblem(w, err)
 		return
 	}
-	status, out, err := fn(sub, raw)
-	if err != nil {
+	if status, out, err := fn(sub, raw); err != nil {
 		writeProblem(w, err)
-		return
+	} else {
+		writeRaw(w, status, out)
 	}
-	writeRaw(w, status, out)
 }
-
 func serveAuthJSON[T any](t *transport, w http.ResponseWriter, r *http.Request, fn func(sub string, raw []byte, body T) (int, []byte, error)) {
 	serveAuthRaw(t, w, r, func(sub string, raw []byte) (int, []byte, error) {
 		var body T
@@ -60,70 +50,78 @@ func serveAuthJSON[T any](t *transport, w http.ResponseWriter, r *http.Request, 
 		return fn(sub, raw, body)
 	})
 }
-
-func (t *transport) PresignArtifact(w http.ResponseWriter, r *http.Request, attId string, params nodehttp.PresignArtifactParams) {
-	serveAuthJSON(t, w, r, func(sub string, raw []byte, body nodehttp.PresignRequest) (int, []byte, error) {
-		_, status, out, err := t.svc.PresignArtifact(r.Context(), sub, attId, params.XFenceToken, body.ArtifactPath, string(body.Method), params.IdempotencyKey, raw)
-		return status, out, err
+func (t *transport) PresignArtifact(w http.ResponseWriter, r *http.Request, attId string, p nodehttp.PresignArtifactParams) {
+	serveAuthJSON(t, w, r, func(sub string, raw []byte, b nodehttp.PresignRequest) (int, []byte, error) {
+		_, s, o, e := t.svc.PresignArtifact(r.Context(), sub, attId, p.XFenceToken, b.ArtifactPath, string(b.Method), p.IdempotencyKey, raw)
+		return s, o, e
+	})
+}
+func (t *transport) CommitArtifact(w http.ResponseWriter, r *http.Request, attId string, p nodehttp.CommitArtifactParams) {
+	serveAuthJSON(t, w, r, func(sub string, raw []byte, b nodehttp.CommitArtifactRequest) (int, []byte, error) {
+		_, s, o, e := t.svc.CommitArtifact(r.Context(), sub, attId, p.XFenceToken, b.ArtifactPath, b.UploadId, p.IdempotencyKey, raw)
+		return s, o, e
+	})
+}
+func (t *transport) PresignUpstreamArtifacts(w http.ResponseWriter, r *http.Request, attId string, p nodehttp.PresignUpstreamArtifactsParams) {
+	serveAuthJSON(t, w, r, func(sub string, raw []byte, b nodehttp.UpstreamArtifactRequest) (int, []byte, error) {
+		_, s, o, e := t.svc.PresignUpstreamArtifacts(r.Context(), sub, attId, p.XFenceToken, UpstreamArtifactRequest{UpstreamJobID: b.UpstreamJobId, ArtifactPath: b.ArtifactPath}, p.IdempotencyKey, raw)
+		return s, o, e
+	})
+}
+func (t *transport) PresignCacheBatch(w http.ResponseWriter, r *http.Request, attId string, p nodehttp.PresignCacheBatchParams) {
+	serveAuthJSON(t, w, r, func(sub string, raw []byte, b nodehttp.CachePresignBatchRequest) (int, []byte, error) {
+		_, s, o, e := t.svc.PresignCacheBatch(r.Context(), sub, attId, p.XFenceToken, cachepresign.ItemsFromHTTP(b.Items), p.IdempotencyKey, raw)
+		return s, o, e
+	})
+}
+func (t *transport) ResolveKeyedCache(w http.ResponseWriter, r *http.Request, attId string, p nodehttp.ResolveKeyedCacheParams) {
+	serveAuthJSON(t, w, r, func(sub string, raw []byte, b nodehttp.KeyedCacheResolveRequest) (int, []byte, error) {
+		return t.svc.cacheDispatcher().ResolveHTTP(r.Context(), sub, attId, p.XFenceToken, b, p.IdempotencyKey, raw)
+	})
+}
+func (t *transport) SaveKeyedCache(w http.ResponseWriter, r *http.Request, attId string, p nodehttp.SaveKeyedCacheParams) {
+	serveAuthJSON(t, w, r, func(sub string, raw []byte, b nodehttp.KeyedCacheSaveRequest) (int, []byte, error) {
+		return t.svc.cacheDispatcher().SaveHTTP(r.Context(), sub, attId, p.XFenceToken, b, p.IdempotencyKey, raw)
+	})
+}
+func (t *transport) CommitKeyedCache(w http.ResponseWriter, r *http.Request, attId string, p nodehttp.CommitKeyedCacheParams) {
+	serveAuthJSON(t, w, r, func(sub string, raw []byte, b nodehttp.KeyedCacheCommitRequest) (int, []byte, error) {
+		return t.svc.cacheDispatcher().CommitHTTP(r.Context(), sub, attId, p.XFenceToken, b, p.IdempotencyKey, raw)
 	})
 }
 
-func (t *transport) CommitArtifact(w http.ResponseWriter, r *http.Request, attId string, params nodehttp.CommitArtifactParams) {
-	serveAuthJSON(t, w, r, func(sub string, raw []byte, body nodehttp.CommitArtifactRequest) (int, []byte, error) {
-		_, status, out, err := t.svc.CommitArtifact(r.Context(), sub, attId, params.XFenceToken, body.ArtifactPath, body.UploadId, params.IdempotencyKey, raw)
-		return status, out, err
-	})
-}
-
-func (t *transport) PresignUpstreamArtifacts(w http.ResponseWriter, r *http.Request, attId string, params nodehttp.PresignUpstreamArtifactsParams) {
-	serveAuthJSON(t, w, r, func(sub string, raw []byte, body nodehttp.UpstreamArtifactRequest) (int, []byte, error) {
-		_, status, out, err := t.svc.PresignUpstreamArtifacts(r.Context(), sub, attId, params.XFenceToken, UpstreamArtifactRequest{
-			UpstreamJobID: body.UpstreamJobId,
-			ArtifactPath:  body.ArtifactPath,
-		}, params.IdempotencyKey, raw)
-		return status, out, err
-	})
-}
-
-func (t *transport) PresignCacheBatch(w http.ResponseWriter, r *http.Request, attId string, params nodehttp.PresignCacheBatchParams) {
-	serveAuthJSON(t, w, r, func(sub string, raw []byte, body nodehttp.CachePresignBatchRequest) (int, []byte, error) {
-		_, status, out, err := t.svc.PresignCacheBatch(r.Context(), sub, attId, params.XFenceToken, cachepresign.ItemsFromHTTP(body.Items), params.IdempotencyKey, raw)
-		return status, out, err
-	})
-}
-
-// PresignCacheBatch validates the live attempt lease and fencing token,
-// resolves the effective trust-tier-scoped CacheStore, enforces storage.Guard
-// prefix isolation on every requested key, and mints scoped presigned URLs.
-func (s *credentialService) PresignCacheBatch(ctx context.Context, sysID, attemptID string, fence int64, items []CachePresignItem, idemKey string, rawBody []byte) (CachePresignBatchResponse, int, []byte, error) {
-	if s.svc.deps.CachePresigner == nil {
-		return CachePresignBatchResponse{}, 0, nil, ErrNotImplemented
+func (s *credentialService) cacheDispatcher() cachepresign.Dispatcher {
+	idx := s.svc.deps.KeyedCacheIndex
+	if idx == nil {
+		idx = cachepresign.NewRedisKeyedCacheIndex(s.svc.deps.Slots)
 	}
-	if err := cachepresign.ValidateItems(items, cachePresignErrors); err != nil {
-		return CachePresignBatchResponse{}, 0, nil, err
-	}
-	m := attemptMutation{scope: "cache-presign/" + attemptID, key: idemKey, raw: rawBody}
+	return cachepresign.Dispatcher{Presigner: s.svc.deps.CachePresigner, Index: idx, Entities: s.svc.deps.Entities, LoadEntityJSON: s.svc.loadEntityJSON, Now: s.svc.deps.Clock.Now, TranslateErr: translatePresignErr, Errors: cachePresignErrors, NotImplemented: ErrNotImplemented, RunMutation: s.runCacheMutation}
+}
+func (s *credentialService) runCacheMutation(ctx context.Context, scope, sysID, attemptID string, fence int64, idemKey string, rawBody []byte, exec func(poolID, jobID string) ([]byte, error)) (int, []byte, error) {
+	m := attemptMutation{scope: scope + "/" + attemptID, key: idemKey, raw: rawBody}
 	rec, err := s.svc.beginAttemptMutation(ctx, &m, sysID, attemptID, false)
 	if err != nil {
-		return CachePresignBatchResponse{}, rec.StatusCode, rec.Body, err
+		return rec.StatusCode, rec.Body, err
 	}
 	if err := s.svc.validateLiveAttemptLease(m.before, sysID, fence); err != nil {
 		if rec.Outcome != redisstore.IdemReplay {
 			s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
 		}
-		return CachePresignBatchResponse{}, 0, nil, err
+		return 0, nil, err
 	}
 	if rec.Outcome == redisstore.IdemReplay {
-		return cachepresign.ReplayBatch(rec, cachePresignErrors)
+		return rec.StatusCode, rec.Body, nil
 	}
-	resp, body, err := cachepresign.ExecuteBatch(ctx, s.svc.deps.CachePresigner, s.svc.deps.Entities, s.svc.loadEntityJSON, attemptID, m.poolID, m.before.JobID, items, translatePresignErr, cachePresignErrors)
+	body, err := exec(m.poolID, m.before.JobID)
+	if err == nil {
+		err = s.svc.commitIdem(ctx, m.scope, m.key, m.raw, http.StatusOK, body)
+	}
 	if err != nil {
 		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
-		return CachePresignBatchResponse{}, 0, nil, err
+		return 0, nil, err
 	}
-	if err := s.svc.commitIdem(ctx, m.scope, m.key, m.raw, http.StatusOK, body); err != nil {
-		s.svc.abortIdem(ctx, m.scope, m.key, m.raw)
-		return CachePresignBatchResponse{}, 0, nil, err
-	}
-	return resp, http.StatusOK, body, nil
+	return http.StatusOK, body, nil
+}
+func (s *credentialService) PresignCacheBatch(ctx context.Context, sysID, attemptID string, fence int64, items []CachePresignItem, idemKey string, rawBody []byte) (CachePresignBatchResponse, int, []byte, error) {
+	return s.cacheDispatcher().Batch(ctx, sysID, attemptID, fence, items, idemKey, rawBody)
 }

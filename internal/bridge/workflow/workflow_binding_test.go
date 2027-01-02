@@ -1006,11 +1006,6 @@ func TestPortableWorkflowExecutionBindingRejectsUnsupportedUVToolchainShapes(t *
         with:
           version: '0.13.15'
 `,
-		"cache enabled": `      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
-        with:
-          version: '0.13.15'
-          enable-cache: true
-`,
 		"cache auto string": `      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
         with:
           version: '0.13.15'
@@ -1226,7 +1221,6 @@ func TestPortableWorkflowExecutionBindingRejectsUnsupportedGoToolchainShapes(t *
 		"leading zero":        {step: "      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff\n        with:\n          go-version: '1.023.0'\n          cache: false\n", resolver: resolver},
 		"both version inputs": {step: "      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff\n        with:\n          go-version: '1.23.0'\n          go-version-file: go.mod\n          cache: false\n", resolver: resolver},
 		"non-root go.mod":     {step: "      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff\n        with:\n          go-version-file: sub/go.mod\n          cache: false\n", resolver: resolver},
-		"cache enabled":       {step: "      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff\n        with:\n          go-version: '1.23.0'\n          cache: true\n", resolver: resolver},
 		"extra input":         {step: "      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff\n        with:\n          go-version: '1.23.0'\n          cache: false\n          check-latest: true\n", resolver: resolver},
 	} {
 		t.Run(name, func(t *testing.T) {

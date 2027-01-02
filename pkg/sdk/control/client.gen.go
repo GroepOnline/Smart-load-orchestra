@@ -290,6 +290,24 @@ func (e DecisionTraceImpactInputsArtifactFailurePolicy) Valid() bool {
 	}
 }
 
+// Defines values for DecisionTraceImpactInputsCacheEntriesFailurePolicy.
+const (
+	DecisionTraceImpactInputsCacheEntriesFailurePolicyFail DecisionTraceImpactInputsCacheEntriesFailurePolicy = "fail"
+	DecisionTraceImpactInputsCacheEntriesFailurePolicyWarn DecisionTraceImpactInputsCacheEntriesFailurePolicy = "warn"
+)
+
+// Valid indicates whether the value is a known member of the DecisionTraceImpactInputsCacheEntriesFailurePolicy enum.
+func (e DecisionTraceImpactInputsCacheEntriesFailurePolicy) Valid() bool {
+	switch e {
+	case DecisionTraceImpactInputsCacheEntriesFailurePolicyFail:
+		return true
+	case DecisionTraceImpactInputsCacheEntriesFailurePolicyWarn:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution.
 const (
 	DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolutionINVALIDEXPLICITPERMISSIONS DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution = "INVALID_EXPLICIT_PERMISSIONS"
@@ -830,6 +848,24 @@ func (e JobImpactArtifactFailurePolicy) Valid() bool {
 	}
 }
 
+// Defines values for JobImpactCacheEntriesFailurePolicy.
+const (
+	JobImpactCacheEntriesFailurePolicyFail JobImpactCacheEntriesFailurePolicy = "fail"
+	JobImpactCacheEntriesFailurePolicyWarn JobImpactCacheEntriesFailurePolicy = "warn"
+)
+
+// Valid indicates whether the value is a known member of the JobImpactCacheEntriesFailurePolicy enum.
+func (e JobImpactCacheEntriesFailurePolicy) Valid() bool {
+	switch e {
+	case JobImpactCacheEntriesFailurePolicyFail:
+		return true
+	case JobImpactCacheEntriesFailurePolicyWarn:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for JobImpactSourceEventCapabilitiesPermissionResolution.
 const (
 	JobImpactSourceEventCapabilitiesPermissionResolutionINVALIDEXPLICITPERMISSIONS JobImpactSourceEventCapabilitiesPermissionResolution = "INVALID_EXPLICIT_PERMISSIONS"
@@ -1169,6 +1205,24 @@ func (e JobAdmissionImpactArtifactFailurePolicy) Valid() bool {
 	case JobAdmissionImpactArtifactFailurePolicyFail:
 		return true
 	case JobAdmissionImpactArtifactFailurePolicyWarn:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobAdmissionImpactCacheEntriesFailurePolicy.
+const (
+	JobAdmissionImpactCacheEntriesFailurePolicyFail JobAdmissionImpactCacheEntriesFailurePolicy = "fail"
+	JobAdmissionImpactCacheEntriesFailurePolicyWarn JobAdmissionImpactCacheEntriesFailurePolicy = "warn"
+)
+
+// Valid indicates whether the value is a known member of the JobAdmissionImpactCacheEntriesFailurePolicy enum.
+func (e JobAdmissionImpactCacheEntriesFailurePolicy) Valid() bool {
+	switch e {
+	case JobAdmissionImpactCacheEntriesFailurePolicyFail:
+		return true
+	case JobAdmissionImpactCacheEntriesFailurePolicyWarn:
 		return true
 	default:
 		return false
@@ -2965,6 +3019,21 @@ type DecisionTrace struct {
 			// ArtifactPaths Optional workspace-relative artifact paths or globs collected and uploaded after command exit.
 			ArtifactPaths *[]string `json:"artifact_paths,omitempty"`
 
+			// CacheEntries Optional remote keyed dependency cache entries restored before workload launch and saved on exact-key miss for trusted jobs.
+			CacheEntries *[]struct {
+				// FailurePolicy Policy applied when cache restore or save fails (defaults to warn).
+				FailurePolicy *DecisionTraceImpactInputsCacheEntriesFailurePolicy `json:"failure_policy,omitempty"`
+
+				// Key Exact remote cache key.
+				Key string `json:"key"`
+
+				// Paths Required workspace-relative paths archived and restored for this cache entry.
+				Paths []string `json:"paths"`
+
+				// RestoreKeys Optional ordered prefix fallback keys resolved newest-first on exact-key miss.
+				RestoreKeys *[]string `json:"restore_keys,omitempty"`
+			} `json:"cache_entries,omitempty"`
+
 			// CheckoutFetchDepth Exact portable checkout fetch depth. Zero means full branch/tag history; absent legacy impact means the runner depth-one default.
 			CheckoutFetchDepth *int    `json:"checkout_fetch_depth,omitempty"`
 			Command            string  `json:"command"`
@@ -3086,6 +3155,9 @@ type DecisionTrace struct {
 
 // DecisionTraceImpactInputsArtifactFailurePolicy Policy applied when artifact collection or upload fails (defaults to warn).
 type DecisionTraceImpactInputsArtifactFailurePolicy string
+
+// DecisionTraceImpactInputsCacheEntriesFailurePolicy Policy applied when cache restore or save fails (defaults to warn).
+type DecisionTraceImpactInputsCacheEntriesFailurePolicy string
 
 // DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution defines model for DecisionTrace.Impact.Inputs.SourceEvent.Capabilities.PermissionResolution.
 type DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution string
@@ -3558,6 +3630,21 @@ type Job struct {
 		// ArtifactPaths Optional workspace-relative artifact paths or globs collected and uploaded after command exit.
 		ArtifactPaths *[]string `json:"artifact_paths,omitempty"`
 
+		// CacheEntries Optional remote keyed dependency cache entries restored before workload launch and saved on exact-key miss for trusted jobs.
+		CacheEntries *[]struct {
+			// FailurePolicy Policy applied when cache restore or save fails (defaults to warn).
+			FailurePolicy *JobImpactCacheEntriesFailurePolicy `json:"failure_policy,omitempty"`
+
+			// Key Exact remote cache key.
+			Key string `json:"key"`
+
+			// Paths Required workspace-relative paths archived and restored for this cache entry.
+			Paths []string `json:"paths"`
+
+			// RestoreKeys Optional ordered prefix fallback keys resolved newest-first on exact-key miss.
+			RestoreKeys *[]string `json:"restore_keys,omitempty"`
+		} `json:"cache_entries,omitempty"`
+
 		// CheckoutFetchDepth Exact portable checkout fetch depth. Zero means full branch/tag history; absent legacy impact means the runner depth-one default.
 		CheckoutFetchDepth *int    `json:"checkout_fetch_depth,omitempty"`
 		Command            string  `json:"command"`
@@ -3739,6 +3826,9 @@ type JobHandoffMode string
 // JobImpactArtifactFailurePolicy Policy applied when artifact collection or upload fails (defaults to warn).
 type JobImpactArtifactFailurePolicy string
 
+// JobImpactCacheEntriesFailurePolicy Policy applied when cache restore or save fails (defaults to warn).
+type JobImpactCacheEntriesFailurePolicy string
+
 // JobImpactSourceEventCapabilitiesPermissionResolution defines model for Job.Impact.SourceEvent.Capabilities.PermissionResolution.
 type JobImpactSourceEventCapabilitiesPermissionResolution string
 
@@ -3818,6 +3908,21 @@ type JobAdmission struct {
 
 		// ArtifactPaths Optional workspace-relative artifact paths or globs collected and uploaded after command exit.
 		ArtifactPaths *[]string `json:"artifact_paths,omitempty"`
+
+		// CacheEntries Optional remote keyed dependency cache entries restored before workload launch and saved on exact-key miss for trusted jobs.
+		CacheEntries *[]struct {
+			// FailurePolicy Policy applied when cache restore or save fails (defaults to warn).
+			FailurePolicy *JobAdmissionImpactCacheEntriesFailurePolicy `json:"failure_policy,omitempty"`
+
+			// Key Exact remote cache key.
+			Key string `json:"key"`
+
+			// Paths Required workspace-relative paths archived and restored for this cache entry.
+			Paths []string `json:"paths"`
+
+			// RestoreKeys Optional ordered prefix fallback keys resolved newest-first on exact-key miss.
+			RestoreKeys *[]string `json:"restore_keys,omitempty"`
+		} `json:"cache_entries,omitempty"`
 
 		// CheckoutFetchDepth Exact portable checkout fetch depth. Zero means full branch/tag history; absent legacy impact means the runner depth-one default.
 		CheckoutFetchDepth *int    `json:"checkout_fetch_depth,omitempty"`
@@ -3953,6 +4058,9 @@ type JobAdmissionHandoffMode string
 
 // JobAdmissionImpactArtifactFailurePolicy Policy applied when artifact collection or upload fails (defaults to warn).
 type JobAdmissionImpactArtifactFailurePolicy string
+
+// JobAdmissionImpactCacheEntriesFailurePolicy Policy applied when cache restore or save fails (defaults to warn).
+type JobAdmissionImpactCacheEntriesFailurePolicy string
 
 // JobAdmissionImpactSourceEventCapabilitiesPermissionResolution defines model for JobAdmission.Impact.SourceEvent.Capabilities.PermissionResolution.
 type JobAdmissionImpactSourceEventCapabilitiesPermissionResolution string
@@ -11347,174 +11455,6 @@ func NewCreateApprovalRequestWithBody(server string, params *CreateApprovalParam
 		}
 
 		req.Header.Set("Idempotency-Key", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewDeleteApprovalRequest constructs an http.Request for the DeleteApproval method
-func NewDeleteApprovalRequest(server string, id string, params *DeleteApprovalParams) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/approvals/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("If-Match", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewGetApprovalRequest constructs an http.Request for the GetApproval method
-func NewGetApprovalRequest(server string, id string) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/approvals/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewPutApprovalRequest calls the generic PutApproval builder with application/json body
-func NewPutApprovalRequest(server string, id string, params *PutApprovalParams, body PutApprovalJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewPutApprovalRequestWithBody(server, id, params, "application/json", bodyReader)
-}
-
-// NewPutApprovalRequestWithBody constructs an http.Request for the PutApproval method, with any body, and a specified content type
-func NewPutApprovalRequestWithBody(server string, id string, params *PutApprovalParams, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/v1/control/approvals/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.DryRun != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "dry_run", *params.DryRun, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("If-Match", headerParam0)
 
 	}
 

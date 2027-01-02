@@ -9,6 +9,96 @@ import (
 	"strings"
 )
 
+// PutTenantQuotaWithBodyWithResponse Put Tenant Quota
+//
+// Put Tenant Quota.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/control/quotas/{id} (the `PutTenantQuota` operationId).
+func (c *ClientWithResponses) PutTenantQuotaWithBodyWithResponse(ctx context.Context, id string, params *PutTenantQuotaParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutTenantQuotaResponse, error) {
+	rsp, err := c.PutTenantQuotaWithBody(ctx, id, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutTenantQuotaResponse(rsp)
+}
+
+// PutTenantQuotaWithResponse Put Tenant Quota
+//
+// Put Tenant Quota.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/control/quotas/{id} (the `PutTenantQuota` operationId).
+func (c *ClientWithResponses) PutTenantQuotaWithResponse(ctx context.Context, id string, params *PutTenantQuotaParams, body PutTenantQuotaJSONRequestBody, reqEditors ...RequestEditorFn) (*PutTenantQuotaResponse, error) {
+	rsp, err := c.PutTenantQuota(ctx, id, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutTenantQuotaResponse(rsp)
+}
+
+// ListRegistrationsWithResponse List Registrations
+//
+// List node enrollment registrations, optionally filtered by status using the status secondary index.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/control/registrations (the `ListRegistrations` operationId).
+func (c *ClientWithResponses) ListRegistrationsWithResponse(ctx context.Context, params *ListRegistrationsParams, reqEditors ...RequestEditorFn) (*ListRegistrationsResponse, error) {
+	rsp, err := c.ListRegistrations(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListRegistrationsResponse(rsp)
+}
+
+// GetRegistrationWithResponse Get Registration
+//
+// Get one node enrollment registration with its strong revision ETag.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/control/registrations/{id} (the `GetRegistration` operationId).
+func (c *ClientWithResponses) GetRegistrationWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*GetRegistrationResponse, error) {
+	rsp, err := c.GetRegistration(ctx, id, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetRegistrationResponse(rsp)
+}
+
+// ApproveRegistrationWithBodyWithResponse Approve Registration
+//
+// Approve a pending node Registration and bind it to a pending node-daemon System, bound to the exact reviewed Registration and System revisions.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/registrations/{id}/approve (the `ApproveRegistration` operationId).
+func (c *ClientWithResponses) ApproveRegistrationWithBodyWithResponse(ctx context.Context, id string, params *ApproveRegistrationParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ApproveRegistrationResponse, error) {
+	rsp, err := c.ApproveRegistrationWithBody(ctx, id, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseApproveRegistrationResponse(rsp)
+}
+
+// ApproveRegistrationWithResponse Approve Registration
+//
+// Approve a pending node Registration and bind it to a pending node-daemon System, bound to the exact reviewed Registration and System revisions.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/registrations/{id}/approve (the `ApproveRegistration` operationId).
+func (c *ClientWithResponses) ApproveRegistrationWithResponse(ctx context.Context, id string, params *ApproveRegistrationParams, body ApproveRegistrationJSONRequestBody, reqEditors ...RequestEditorFn) (*ApproveRegistrationResponse, error) {
+	rsp, err := c.ApproveRegistration(ctx, id, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseApproveRegistrationResponse(rsp)
+}
+
 // RejectRegistrationWithResponse Reject Registration
 //
 // Reject a pending node Registration, bound to the exact reviewed revision.

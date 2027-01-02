@@ -44,9 +44,9 @@ export {
 };
 
 export const ORCHESTRA_CONTRACT_DIGESTS = {
-  "control-v1.yaml": "b8acdb4c9b9b514121b6a7117ce041ebb2bdedecb2560081fb94d22b360c8afa",
-  "node-v1.yaml": "31a9f17f189ad696ef82739f77caed042e6eccb529cce2086a71d687827bee11",
-  "telemetry-v1.yaml": "9f866abcfd83cbe41ecf9cd3840623ba7aed0e8a05a55fe7b9d155f799970fac",
+  "control-v1.yaml": "082da907434cddeab8fea06795e7c7688efcdc785ce0d5dcb68eabb31cceb875",
+  "node-v1.yaml": "0fbd1734ed77917236b7507a191c77623bee344e66fdeb4924d8c4214678fe56",
+  "telemetry-v1.yaml": "815f0a2aa732137106fbb97ddff1c07f6cf30da0495d004064fb49dbb0760ccd",
 } as const;
 
 export const ORCHESTRA_OPERATIONS = {
@@ -69,6 +69,7 @@ export const ORCHESTRA_PATHS = {
   CancelPullRequestJobs: "/v1/control/pull-request-cancellations",
   ClaimLease: "/v1/node/{sysId}/leases/claim",
   CommitArtifact: "/v1/node/attempts/{attId}/artifacts/commit",
+  CommitKeyedCache: "/v1/node/attempts/{attId}/cache/keyed/commit",
   CompleteAttempt: "/v1/node/attempts/{attId}/complete",
   ConfigureILBCanary: "/v1/control/policy/ilb/canary",
   CreateApproval: "/v1/control/approvals",
@@ -209,12 +210,14 @@ export const ORCHESTRA_PATHS = {
   RenewExclusiveLease: "/v1/control/exclusive-leases/{id}/renew",
   RenewLease: "/v1/node/attempts/{attId}/lease/renew",
   ReplayDeadLetter: "/v1/telemetry/dlq/{subId}/replay",
+  ResolveKeyedCache: "/v1/node/attempts/{attId}/cache/keyed/resolve",
   ResumeSchedule: "/v1/control/schedules/{id}/resume",
   ResumeSystem: "/v1/control/systems/{id}/resume",
   RetryJob: "/v1/control/jobs/{id}/retry",
   RetryJobSubgraph: "/v1/control/jobs/{id}/retry-subgraph",
   RollbackILBPolicy: "/v1/control/policy/ilb/rollback",
   RollbackRule: "/v1/control/rules/{id}/rollback",
+  SaveKeyedCache: "/v1/node/attempts/{attId}/cache/keyed/save",
   StageShadowILBPolicy: "/v1/control/policy/ilb/shadow",
   StreamAttemptLogs: "/v1/telemetry/attempts/{attId}/logs/stream",
   StreamEvents: "/v1/telemetry/events/stream",
