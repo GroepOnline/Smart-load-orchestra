@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"time"
 )
 
@@ -36,9 +37,76 @@ func (r *boundedFrameReader) Read(p []byte) (int, error) {
 	if len(r.unread) > 0 {
 		n := copy(p, r.unread)
 		r.unread = r.unread[n:]
+		if len(r.unread) == 0 {
+			r.unread = nil
+		}
 		return n, nil
 	}
 	return r.src.Read(p)
+}
+
+func isJSONWhitespace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\r' || b == '\n'
+}
+
+func firstNonWhitespaceIndex(b []byte) int {
+	for i, c := range b {
+		if !isJSONWhitespace(c) {
+			return i
+		}
+	}
+	return -1
+}
+
+// waitForNextFrame waits without an idle read deadline for the first
+// non-whitespace byte of the next JSON frame, because GOCACHEPROG clients
+// legitimately keep a single connection open across long compile/link/test
+// steps between cache requests. It still enforces maxBytes on skipped leading
+// whitespace and returns the remaining byte budget for the frame header.
+func (r *boundedFrameReader) waitForNextFrame(conn net.Conn, maxBytes int64) (int64, error) {
+	if maxBytes <= 0 {
+		return 0, fmt.Errorf("%w: %d", errFrameTooLarge, maxBytes)
+	}
+	var skipped int64
+	if len(r.unread) > 0 {
+		if idx := firstNonWhitespaceIndex(r.unread); idx >= 0 {
+			skipped += int64(idx)
+			if skipped > maxBytes {
+				return 0, fmt.Errorf("%w (%d bytes)", errFrameTooLarge, maxBytes)
+			}
+			r.unread = r.unread[idx:]
+			return maxBytes - skipped, nil
+		}
+		skipped += int64(len(r.unread))
+		r.unread = nil
+		if skipped > maxBytes {
+			return 0, fmt.Errorf("%w (%d bytes)", errFrameTooLarge, maxBytes)
+		}
+	}
+	if err := conn.SetReadDeadline(time.Time{}); err != nil {
+		return 0, err
+	}
+	var buf [1024]byte
+	for {
+		n, err := r.src.Read(buf[:])
+		if n > 0 {
+			if idx := firstNonWhitespaceIndex(buf[:n]); idx >= 0 {
+				skipped += int64(idx)
+				if skipped > maxBytes {
+					return 0, fmt.Errorf("%w (%d bytes)", errFrameTooLarge, maxBytes)
+				}
+				r.unread = append([]byte(nil), buf[idx:n]...)
+				return maxBytes - skipped, nil
+			}
+			skipped += int64(n)
+			if skipped > maxBytes {
+				return 0, fmt.Errorf("%w (%d bytes)", errFrameTooLarge, maxBytes)
+			}
+		}
+		if err != nil {
+			return 0, err
+		}
+	}
 }
 
 func (r *boundedFrameReader) decode(dst any, maxBytes int64) error {
