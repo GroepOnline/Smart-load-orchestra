@@ -1,27 +1,17 @@
+import type {
+  OverviewCacheTelemetry,
+  TelemetryOverview,
+  TelemetryStreamEvent,
+} from "@groeponline/orchestra-sdk";
+
+export type { OverviewCacheTelemetry, TelemetryOverview, TelemetryStreamEvent };
+export type TelemetryEvent = TelemetryStreamEvent;
+
 export type TabId = "overview" | "runners" | "queue" | "approvals";
 export type RunnerFilter = "all" | "online" | "draining" | "paused";
 export type JobFilter = "all" | "queued" | "running" | "failed" | "awaiting_approval";
 export type StreamMode = "sse" | "ws" | "offline" | "reconnecting";
 export type JobInspectorTab = "summary" | "attempts" | "sidecars" | "cache";
-
-export interface OverviewCacheTelemetry {
-  hits: number;
-  misses: number;
-  remote_hits: number;
-  remote_misses: number;
-  remote_download_bytes: number;
-  remote_upload_bytes: number;
-  hit_rate?: number;
-}
-
-export interface TelemetryOverview {
-  snapshot_cursor: string;
-  systems: number;
-  queued_jobs: number;
-  awaiting_approval_jobs: number;
-  cache_telemetry?: OverviewCacheTelemetry;
-  active_sidecars?: number;
-}
 
 export interface SystemResources {
   cpu_millis: number;
@@ -150,13 +140,6 @@ export interface ExclusiveLeaseRecord {
   holder_id: string;
   fence_token: number;
   expires_at: string;
-}
-
-export interface TelemetryEvent {
-  id?: string;
-  type?: string;
-  occurred_at?: string;
-  data?: Record<string, unknown>;
 }
 
 export interface CachedSnapshot {

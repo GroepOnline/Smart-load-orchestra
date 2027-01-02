@@ -49,12 +49,10 @@ export {
 
 const MOBILE_USER_AGENT = "chefgroep-exec-mobile-pwa/0.1.0";
 
-export interface MobileApiAuthHeaders {
-  authorization: string;
-  dpopProof?: string;
-  token: string;
-  tokenType: "DPoP" | "Bearer";
-}
+export type MobileTelemetrySdkClient = Pick<
+  OrchestraClient,
+  "origin" | "requestResponse" | "issueTelemetryTicket" | "getOverview" | "listEvents"
+>;
 
 export interface MobileApiClientOptions {
   origin?: string;
@@ -69,7 +67,7 @@ export interface MobileApiClientOptions {
 
 export interface MobileApiClient {
   getOrigin(): string;
-  getFetchImpl(): typeof globalThis.fetch;
+  getTelemetryClient(): MobileTelemetrySdkClient;
   initAuthConfig(): Promise<MobileAuthConfig>;
   getAuthConfig(): MobileAuthConfig;
   getAuthState(): MobileAuthState;
@@ -80,8 +78,6 @@ export interface MobileApiClient {
   login(): Promise<AuthorizeRequest>;
   handleAuthCallback(callbackUrl?: string): Promise<BrowserOAuthSession>;
   signOut(): Promise<void>;
-  getAuthHeaders(method: string, fullUrl: string, nonce?: string): Promise<MobileApiAuthHeaders | null>;
-  invalidateAccessToken(rejectedToken?: string): void;
   fetchClusterSnapshot(): Promise<{
     overview: TelemetryOverview;
     systems: SystemRecord[];
@@ -100,7 +96,6 @@ export interface MobileApiClient {
   releaseExclusiveLease(id: string, revision: number): Promise<void>;
   listJobAttempts(jobId: string, cursor?: string): Promise<{ items: AttemptRecord[]; next_cursor?: string }>;
   getAttemptLogs(attemptId: string, cursor?: string): Promise<{ items: LogRecordItem[]; next_cursor?: string }>;
-  issueWsTicket(): Promise<{ ticket: string; expires_at: string }>;
 }
 
 export function createMobileApiClient(
@@ -191,7 +186,7 @@ export function createMobileApiClient(
 
   return {
     getOrigin: () => origin,
-    getFetchImpl: () => fetchImpl,
+    getTelemetryClient: () => buildSdk(),
 
     async initAuthConfig(): Promise<MobileAuthConfig> {
       if (opts.authConfig) {
@@ -264,40 +259,6 @@ export function createMobileApiClient(
       if (oauthProvider) {
         await oauthProvider.signOut({ clearDPoPKey: true });
       }
-    },
-
-    async getAuthHeaders(method: string, fullUrl: string, nonce?: string): Promise<MobileApiAuthHeaders | null> {
-      if (oauthProvider && isOAuthAuthenticated()) {
-        const token = await oauthProvider();
-        const tokenType = oauthProvider.getTokenType?.() ?? "DPoP";
-        if (tokenType.toLowerCase() === "dpop" && oauthProvider.signDPoPProof) {
-          const dpopProof = await oauthProvider.signDPoPProof(method.toUpperCase(), fullUrl, token, nonce);
-          return {
-            authorization: `DPoP ${token}`,
-            dpopProof,
-            token,
-            tokenType: "DPoP",
-          };
-        }
-        return {
-          authorization: `Bearer ${token}`,
-          token,
-          tokenType: "Bearer",
-        };
-      }
-      const trimmed = manualToken.trim();
-      if (!trimmed) {
-        return null;
-      }
-      return {
-        authorization: `Bearer ${trimmed}`,
-        token: trimmed,
-        tokenType: "Bearer",
-      };
-    },
-
-    invalidateAccessToken(rejectedToken?: string): void {
-      oauthProvider?.invalidate?.(undefined, rejectedToken);
     },
 
     async fetchClusterSnapshot() {
@@ -397,7 +358,6 @@ export function createMobileApiClient(
       const sdk = buildSdk();
       await sdk.releaseExclusiveLease({ id }, { ifMatch: formatEtag(revision) });
     },
-
     async listJobAttempts(jobId: string, cursor?: string) {
       const sdk = buildSdk();
       const res = await sdk.listJobAttempts<OrchestraCollectionResponse>(
@@ -420,14 +380,6 @@ export function createMobileApiClient(
         items: Array.isArray(res.data?.items) ? res.data.items : [],
         next_cursor: typeof res.data?.next_cursor === "string" ? res.data.next_cursor : undefined,
       };
-    },
-
-    async issueWsTicket() {
-      const sdk = buildSdk();
-      const res = await sdk.issueTelemetryTicket<{ ticket: string; expires_at: string }>({
-        idempotencyKey: makeIdempotencyKey(),
-      });
-      return res.data;
     },
   };
 }
