@@ -159,6 +159,34 @@ export interface ExclusiveLeaseRecord {
   expires_at: string;
 }
 
+export interface OnboardingPoolSummary {
+  id: string;
+  name: string;
+}
+
+export interface OnboardingProfileSummary {
+  id: string;
+  timeout_sec: number;
+  cache_policy: string;
+}
+
+export interface OnboardingStatus {
+  bootstrapped: boolean;
+  config_revision: number;
+  etag: string;
+  dispatch_mode: string;
+  default_pool_id?: string;
+  default_profile_id?: string;
+  default_source_id?: string;
+  pools: OnboardingPoolSummary[];
+  profiles: OnboardingProfileSummary[];
+  source_count: number;
+  system_count: number;
+  online_system_count: number;
+  rule_count: number;
+  readiness_hints: string[];
+}
+
 export interface CachedSnapshot {
   updatedAt: string;
   overview: TelemetryOverview | null;
@@ -166,6 +194,7 @@ export interface CachedSnapshot {
   jobs: JobRecord[];
   approvals: ApprovalRecord[];
   leases: ExclusiveLeaseRecord[];
+  onboardingStatus?: OnboardingStatus | null;
 }
 
 export type SheetTarget =

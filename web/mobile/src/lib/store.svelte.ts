@@ -11,6 +11,7 @@ import type {
   JobFilter,
   JobRecord,
   MobileAuthState,
+  OnboardingStatus,
   RunnerFilter,
   SheetTarget,
   StreamMode,
@@ -49,6 +50,8 @@ export function createOrchestraStore() {
   let jobs = $state<JobRecord[]>(cached?.jobs ?? []);
   let approvals = $state<ApprovalRecord[]>(cached?.approvals ?? []);
   let leases = $state<ExclusiveLeaseRecord[]>(cached?.leases ?? []);
+  let onboardingStatus = $state<OnboardingStatus | null>(cached?.onboardingStatus ?? null);
+  let onboardingError = $state<string | null>(null);
   let lastUpdatedAt = $state<string>(cached?.updatedAt ?? "");
   let loading = $state(false);
   let mutating = $state(false);
@@ -85,7 +88,7 @@ export function createOrchestraStore() {
   function persistSnapshot() {
     const updatedAt = new Date().toISOString();
     lastUpdatedAt = updatedAt;
-    writeCachedSnapshot({ updatedAt, overview, systems, jobs, approvals, leases });
+    writeCachedSnapshot({ updatedAt, overview, systems, jobs, approvals, leases, onboardingStatus });
   }
 
   async function refresh(): Promise<void> {
@@ -102,6 +105,8 @@ export function createOrchestraStore() {
       jobs = snap.jobs;
       approvals = snap.approvals;
       leases = snap.leases;
+      onboardingStatus = snap.onboardingStatus;
+      onboardingError = snap.onboardingError;
       syncAuthState();
       persistSnapshot();
     } catch (err) {
@@ -235,6 +240,12 @@ export function createOrchestraStore() {
     get leases() {
       return leases;
     },
+    get onboardingStatus() {
+      return onboardingStatus;
+    },
+    get onboardingError() {
+      return onboardingError;
+    },
     get lastUpdatedAt() {
       return lastUpdatedAt;
     },
@@ -351,6 +362,8 @@ export function createOrchestraStore() {
         jobs = [];
         approvals = [];
         leases = [];
+        onboardingStatus = null;
+        onboardingError = null;
         attemptTelemetry.reset();
         lastUpdatedAt = "";
         syncAuthState();

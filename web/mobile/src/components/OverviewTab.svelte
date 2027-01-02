@@ -1,7 +1,9 @@
 <script lang="ts">
+  import { needsOnboarding } from "../lib/api";
   import { formatRemaining, formatRelativeTime } from "../lib/format";
   import { formatBytes, formatHitRate, hasOverviewCacheTelemetry } from "../lib/telemetry-format";
   import type { OrchestraStore } from "../lib/store.svelte";
+  import OnboardingCard from "./OnboardingCard.svelte";
 
   interface Props {
     store: OrchestraStore;
@@ -18,6 +20,10 @@
 </script>
 
 <section aria-label="Cluster Readiness" class="stack">
+  {#if store.onboardingStatus && needsOnboarding(store.onboardingStatus)}
+    <OnboardingCard status={store.onboardingStatus} />
+  {/if}
+
   <div class="stat-grid">
     <button type="button" class="card-interactive stat-card" onclick={() => (store.activeTab = "runners")}>
       <div class="stat-head">

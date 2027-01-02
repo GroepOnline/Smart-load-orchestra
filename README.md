@@ -245,6 +245,25 @@ chef-cli mcp --read-only --endpoint https://orchestra.chefgroep.online
 
 See [`docs/MCP-QUICKSTART.md`](docs/MCP-QUICKSTART.md) for full remote `/mcp` OAuth 2.1/DPoP + CORS setup and copy-paste `mcpServers` JSON snippets (and [`docs/runbooks/operator-cli.md`](docs/runbooks/operator-cli.md#local-mcp-server-chef-cli-mcp) for operator runbook details).
 
+## Mobile Operator PWA (`/app`)
+
+The embedded mobile operator PWA is **opt-in** (`CHEF_MOBILE_UI_ENABLED=false` by default) so headless API-first deployments continue returning `404` on `/app` and omit `/app` from `GET /`.
+
+To enable `/app` (and advertise it on `GET /` in both HTML and JSON responses):
+
+1. Start `chef-server` with `--mobile-ui` or set `CHEF_MOBILE_UI_ENABLED=true`.
+2. For OAuth 2.1 browser sign-in, configure `CHEF_BOOTSTRAP_OIDC_ISSUER` and a public OAuth client ID via `CHEF_MOBILE_UI_CLIENT_ID` (or `--mobile-ui-client-id`). Never configure a client secret for the public browser client.
+3. Register `<server-origin>/app/auth/callback` as an allowed redirect URI on your identity provider and grant the operator scopes (`control:read`, `control:write`, `control:approve`, `control:lease:deploy`).
+
+```bash
+CHEF_MOBILE_UI_ENABLED=true \
+CHEF_BOOTSTRAP_OIDC_ISSUER=https://auth.example.com \
+CHEF_MOBILE_UI_CLIENT_ID=orchestra-mobile-pwa \
+  ./chef-server --planes control,node,telemetry --listen 127.0.0.1:8080 --mobile-ui
+```
+
+See [`docs/FIRST-WORKLOAD-QUICKSTART.md`](docs/FIRST-WORKLOAD-QUICKSTART.md#5-optional-enable-the-mobile-operator-pwa-app) for the full mobile PWA setup and first-run onboarding walkthrough.
+
 ## Governance
 
 - `AGENTS.md` — binding engineering rules: scope, zero-hardcode classes, the

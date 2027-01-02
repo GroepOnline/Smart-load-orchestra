@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { needsOnboarding } from "../lib/api";
   import {
     capitalize,
     findLeaseForRunner,
@@ -12,6 +13,7 @@
   } from "../lib/format";
   import type { OrchestraStore } from "../lib/store.svelte";
   import type { RunnerFilter } from "../lib/types";
+  import OnboardingCard from "./OnboardingCard.svelte";
 
   interface Props {
     store: OrchestraStore;
@@ -76,6 +78,9 @@
 </section>
 
 <section aria-label="Runner Status List" class="runner-list">
+  {#if store.onboardingStatus && needsOnboarding(store.onboardingStatus)}
+    <OnboardingCard status={store.onboardingStatus} />
+  {/if}
   {#if filteredSystems.length === 0}
     <div class="card empty-state">
       No runners match the <strong>{store.runnerFilter}</strong> filter.

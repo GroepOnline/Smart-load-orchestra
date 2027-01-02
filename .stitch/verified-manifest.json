@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "9f35628a7324074e30435aa7073e181d8ab37b46",
-  "base_tree_sha": "b3f491f0a870c5045d8d85bc7631c41f9c36501f",
-  "diff_digest_sha256": "f11396fe50c040ab7c69573ebf706dd30f5b7aa911d12b85e772f290d2effd8f",
+  "base_sha": "7b9e5367eac6369c3475aaba4d5a8c9ad894d21a",
+  "base_tree_sha": "755d3ac4f22ea8e4196ae344e492ddccb76b6785",
+  "diff_digest_sha256": "8b92d2fe1a391e53608c85f448cbd882e9ef98ce5c6b4b61549d6eb02dfdf35a",
   "checks": [
     "verify-gate"
   ],
@@ -53,29 +53,29 @@
       "sha256": "01a7c4420b71dea08b210132163a64d8950a3eda661ece39cc2e94983060b6c1"
     },
     {
-      "path": "internal/mobileui/dist/assets/index-D-rMxGDa.js",
+      "path": "internal/mobileui/dist/assets/index-4shF3eEA.js",
+      "status": "A",
+      "sha256": "b3818fd8835bd36669f6f59f118a65707e05ea1e861ffde85effcb90c5bb35df"
+    },
+    {
+      "path": "internal/mobileui/dist/assets/index-DJYXVrgC.css",
+      "status": "A",
+      "sha256": "fc0a0d590791c785fb95fd9a23c90ccf6cb6badaf10d2f21215ce4e90d21b3e1"
+    },
+    {
+      "path": "internal/mobileui/dist/assets/index-DSZfkD3A.js",
       "status": "D",
       "sha256": ""
     },
     {
-      "path": "internal/mobileui/dist/assets/index-D7Kp7hi3.js",
-      "status": "A",
-      "sha256": "bed1406c4459c7497d77ffde99b8e725f81de042e3282f084f4837df7f3208e6"
-    },
-    {
-      "path": "internal/mobileui/dist/assets/index-DjvIY76K.css",
-      "status": "A",
-      "sha256": "10f1ea446b543d73c2bd0a17469a6c38f54609c470821539bd5358e030d08bee"
-    },
-    {
-      "path": "internal/mobileui/dist/assets/index-DqVD0PM2.css",
+      "path": "internal/mobileui/dist/assets/index-Df4YqcZt.css",
       "status": "D",
       "sha256": ""
     },
     {
       "path": "internal/mobileui/dist/index.html",
       "status": "M",
-      "sha256": "6d642c5be781307262cb959f756e96c385e0e57c6bbaeeb0422385015817ab03"
+      "sha256": "ef79b98a493469afe79a5b286bbe0cf3bf22c0f304aab8d3f94b1690575d7e49"
     },
     {
       "path": "internal/nodeapi/outputs_test.go",
@@ -148,24 +148,19 @@
       "sha256": "0f7a8c23bade2f26f8217b30b607656d73ad5689d2606becd3e60449a10ed01f"
     },
     {
-      "path": "web/mobile/src/lib/api-helpers.ts",
-      "status": "M",
-      "sha256": "3c034a81c7cb2828b3c82f9eb3d5fca184972243b09e23c1e6c09b94fce83ddd"
-    },
-    {
       "path": "web/mobile/src/lib/api.ts",
       "status": "M",
-      "sha256": "c50d697b967c440edae7df58604ae6d246b2940054b21648ded072e249a6c124"
+      "sha256": "6c48523800549cf7073302050af5f1a5dd1e842d6a9af83692a90c7b12957143"
     },
     {
       "path": "web/mobile/src/lib/store.svelte.ts",
       "status": "M",
-      "sha256": "e4b1de95131e4f8e2a27bb2c39c0044e7a3431c72fe5a7aae9225fa8808f8f0c"
+      "sha256": "a51ca32f29d9eff622cf4bf6d5fadc0ceb712561e0000b7aa9d22fc75d06e825"
     },
     {
       "path": "web/mobile/src/lib/types.ts",
       "status": "M",
-      "sha256": "c9a4b5e11ff36796ec18d779277936dc6f31da3e6564c42ac24018e1bbffa68c"
+      "sha256": "9c84c0b532f9883bb6172770810eca1e85315855b1713267efcfbacc4719dc62"
     },
     {
       "path": "web/mobile/tests/job-diagnostics.test.mjs",
