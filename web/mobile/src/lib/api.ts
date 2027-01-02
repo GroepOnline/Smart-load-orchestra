@@ -123,10 +123,10 @@ export function createMobileApiClient(origin = globalThis.location?.origin ?? "h
       ]);
       return {
         overview: overviewRes.data,
-        systems: (systemsRes.data.items ?? []) as SystemRecord[],
-        jobs: (jobsRes.data.items ?? []) as JobRecord[],
-        approvals: (approvalsRes.data.items ?? []) as ApprovalRecord[],
-        leases: (leasesRes.data.items ?? []) as ExclusiveLeaseRecord[],
+        systems: (systemsRes.data.items ?? []) as unknown as SystemRecord[],
+        jobs: (jobsRes.data.items ?? []) as unknown as JobRecord[],
+        approvals: (approvalsRes.data.items ?? []) as unknown as ApprovalRecord[],
+        leases: (leasesRes.data.items ?? []) as unknown as ExclusiveLeaseRecord[],
       };
     },
 

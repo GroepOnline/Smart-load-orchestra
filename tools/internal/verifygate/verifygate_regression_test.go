@@ -432,6 +432,70 @@ func TestRunMakefilePhasesFailsClosedWhenSDKManifestMissing(t *testing.T) {
 	})
 }
 
+func TestRunMakefilePhasesRunsVerifyMobileUI(t *testing.T) {
+	dir, _ := initTempGitRepo(t)
+	makefile := ".PHONY: verify-mobile-ui\nverify-mobile-ui:\n\t@echo STUB_MOBILE_UI_OK\n"
+	if err := os.WriteFile(filepath.Join(dir, "GNUmakefile"), []byte(makefile), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pkgPath := filepath.Join(dir, "web", "mobile", "package.json")
+	if err := os.MkdirAll(filepath.Dir(pkgPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(pkgPath, []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	extra, err := runMakefilePhases(dir, os.Environ(), runOptions{skipOpenAPI: true, skipLint: true, skipCluster: true}, &stdout, &stderr)
+	if err != nil {
+		t.Fatalf("runMakefilePhases: %v\nstdout=%s\nstderr=%s", err, stdout.String(), stderr.String())
+	}
+	if len(extra) != 1 || extra[0] != "verify-mobile-ui" {
+		t.Fatalf("expected extra=[verify-mobile-ui], got %v", extra)
+	}
+	if !strings.Contains(stdout.String(), "STUB_MOBILE_UI_OK") || !strings.Contains(stdout.String(), "PASS: verify-mobile-ui") {
+		t.Fatalf("expected verify-mobile-ui output in stdout, got:\n%s", stdout.String())
+	}
+
+	failMakefile := ".PHONY: verify-mobile-ui\nverify-mobile-ui:\n\t@exit 1\n"
+	if err := os.WriteFile(filepath.Join(dir, "GNUmakefile"), []byte(failMakefile), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runMakefilePhases(dir, os.Environ(), runOptions{skipOpenAPI: true, skipLint: true, skipCluster: true}, &stdout, &stderr); err == nil || !strings.Contains(err.Error(), "make verify-mobile-ui failed") {
+		t.Fatalf("expected make verify-mobile-ui failure, got %v", err)
+	}
+}
+
+func TestRunMakefilePhasesFailsClosedWhenMobileUIManifestMissing(t *testing.T) {
+	t.Run("makefile_target_without_manifest", func(t *testing.T) {
+		dir, _ := initTempGitRepo(t)
+		makefile := ".PHONY: verify-mobile-ui\nverify-mobile-ui:\n\t@echo ok\n"
+		if err := os.WriteFile(filepath.Join(dir, "GNUmakefile"), []byte(makefile), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var stdout, stderr bytes.Buffer
+		if _, err := runMakefilePhases(dir, os.Environ(), runOptions{skipOpenAPI: true, skipLint: true, skipCluster: true}, &stdout, &stderr); err == nil || !strings.Contains(err.Error(), "web/mobile/package.json is required") {
+			t.Fatalf("expected fail-closed error when manifest is missing, got %v", err)
+		}
+	})
+
+	t.Run("mobile_dir_without_manifest", func(t *testing.T) {
+		dir, _ := initTempGitRepo(t)
+		makefile := ".PHONY: verify-lint\nverify-lint:\n\t@echo ok\n"
+		if err := os.WriteFile(filepath.Join(dir, "GNUmakefile"), []byte(makefile), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(dir, "web", "mobile"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		var stdout, stderr bytes.Buffer
+		if _, err := runMakefilePhases(dir, os.Environ(), runOptions{skipOpenAPI: true, skipLint: true, skipCluster: true}, &stdout, &stderr); err == nil || !strings.Contains(err.Error(), "web/mobile/package.json is required") {
+			t.Fatalf("expected fail-closed error when web/mobile dir exists without manifest, got %v", err)
+		}
+	})
+}
+
 func commitTempRepoChanges(t *testing.T, dir, msg string) {
 	t.Helper()
 	for _, args := range [][]string{{"add", "."}, {"commit", "-m", msg}} {

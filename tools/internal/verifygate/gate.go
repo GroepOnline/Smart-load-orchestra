@@ -321,6 +321,18 @@ func runMakefilePhases(root string, env []string, opts runOptions, stdout, stder
 		extra = append(extra, "verify-ts-sdk")
 		_, _ = fmt.Fprintln(stdout, "PASS: verify-ts-sdk")
 	}
+	mobileDir := filepath.Join(root, "web/mobile")
+	mobileManifest := filepath.Join(mobileDir, "package.json")
+	if isFilePath(makefilePath) && (isDirPath(mobileDir) || makefileHasTarget(makefilePath, "verify-mobile-ui")) {
+		if !isFilePath(mobileManifest) {
+			return nil, errors.New("web/mobile/package.json is required for verify-mobile-ui")
+		}
+		if err := runStreaming(root, env, stdout, stderr, "make", "verify-mobile-ui"); err != nil {
+			return nil, fmt.Errorf("make verify-mobile-ui failed: %w", err)
+		}
+		extra = append(extra, "verify-mobile-ui")
+		_, _ = fmt.Fprintln(stdout, "PASS: verify-mobile-ui")
+	}
 	if !opts.skipCluster {
 		if dockerReachable(env) {
 			if err := runStreaming(root, env, stdout, stderr, "make", "verify-cluster"); err != nil {
