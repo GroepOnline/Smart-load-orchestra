@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "092bd3640d840d4fcf8469d980f47c74ce6a1515",
   "base_tree_sha": "436a79d8f01948730b885d3995e88095c3514e39",
-  "diff_digest_sha256": "9be56a4dbe2139e1c2c9d2b608777aad8514249d6b1cdfd05c7d9aae6f46f303",
+  "diff_digest_sha256": "8b858ecccfc1395898192b02568e1bdf80bd532f95ec3dc7088defe8db3bf305",
   "checks": [
     "verify-gate"
   ],
@@ -20,12 +20,12 @@
     {
       "path": ".github/workflows/hygiene.yml",
       "status": "M",
-      "sha256": "0098da64864e5fd109a7c158e1c2c1b808294c15b5d4f59241a9bab849650d11"
+      "sha256": "9d80c93b7e8323bb36cd66e35c7a89d3adac884aa0d258677e6f0aaab8564863"
     },
     {
       "path": "configs/sentinel-workflow-trust.json",
       "status": "M",
-      "sha256": "d10897adab39d73fb99d31d4f6099814e8908bd699aef6d3fbcf6de509ed3e65"
+      "sha256": "4370a3cde41cbc301ef54d606b65981967a47233d35e726fbb06483442594649"
     },
     {
       "path": "tools/cmd/slo-tool/workflow_guardrails_contract_test.go",

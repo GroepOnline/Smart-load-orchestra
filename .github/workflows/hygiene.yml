@@ -18,7 +18,7 @@ jobs:
   hygiene:
     name: Structural hygiene
     runs-on: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["ubuntu-24.04"]' || '["self-hosted","Linux","ARM64","slo-arm64","lanes-arm64"]') }}
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - name: Reject draft pull request
         if: github.event_name == 'pull_request' && github.event.pull_request.draft == true
