@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "e781f9081ae1318ee6610a0623d3c2cc8f80dc99",
   "base_tree_sha": "b29e6a562b299a272f30c8ff34171cf58cf90e05",
-  "diff_digest_sha256": "bc3e84501a04ebfe18b54496545f69c56f915f62b5b36b2d63dfbe52660a6ad4",
+  "diff_digest_sha256": "7a0c1547631614955c85301363148fd2a0724316d1204b3ecde3b95541066faa",
   "checks": [
     "check-agents-md",
     "check-domain-exports",
@@ -20,11 +20,8 @@
     "check-todo-debt",
     "check-tooling-hygiene",
     "go-fix",
-    "go-test-insight",
-    "go-test-tests",
     "go-test-tools",
     "golangci-lint",
-    "make-build",
     "revive",
     "verify-hygiene"
   ],
@@ -32,22 +29,22 @@
     {
       "path": ".github/workflows/verify.yml",
       "status": "M",
-      "sha256": "62a28c2fbc97ae672211d57a956bd1b64a4cfd1438bca26152399e73c0093956"
+      "sha256": "86409710019074a5781baf1fc77b5809eb5c7f0857a328fdf3509f1527309c80"
     },
     {
       "path": "GNUmakefile",
       "status": "M",
-      "sha256": "a03cd56dc164a95bfcbe24ee47884d90b75abc181babcf1bc63ba302a6f508f5"
+      "sha256": "51caa514aeda1bc84184924e385e46887003ba0097435083182118280b3df008"
     },
     {
       "path": "configs/sentinel-workflow-trust.json",
       "status": "M",
-      "sha256": "2d31449af50631402f48eba125cdededed778639cf8b0a72622f9ebaee699755"
+      "sha256": "3a8905fd2195a525037f78bb2a6b20995c124d17c18e80c404035cfd4a8b434c"
     },
     {
       "path": "tools/cmd/slo-tool/verify_cache_contract_test.go",
       "status": "M",
-      "sha256": "a385470d4308933cdcbb1b509f8d2c0947be7a9b00c48d4f18e4a29a0640a14e"
+      "sha256": "30b0c0c508042dd3d1a2756e92a1640e96925b45768ba139185f3b0073110eb4"
     }
   ],
   "proof_artifacts": [

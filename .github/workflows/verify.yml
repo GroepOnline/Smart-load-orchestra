@@ -116,7 +116,7 @@ jobs:
           cache_root="${SLO_CI_CACHE_ROOT:-${XDG_CACHE_HOME:-${HOME}/.cache}/slo-ci}/${EXPECTED_ARCH}"
           golangci_ver="$(awk -F':=' '/^GOLANGCI_VERSION[[:space:]]*:=/ {gsub(/[[:space:]]/, "", $2); print $2; exit}' GNUmakefile)"
           test -n "$golangci_ver"
-          mkdir -p "$cache_root/go-build" "$cache_root/go-mod" "$cache_root/golangci-lint/cache" "$cache_root/.active-jobs" "$RUNNER_TEMP"
+          mkdir -p "$cache_root/go-build" "$cache_root/go-mod" "$cache_root/golangci-lint/archives" "$cache_root/golangci-lint/cache" "$cache_root/.active-jobs" "$RUNNER_TEMP/bin"
           job_lease="$cache_root/.active-jobs/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GITHUB_JOB}.lease"
           date +%s > "$job_lease"
           {
@@ -124,7 +124,8 @@ jobs:
             echo "SLO_CACHE_LEASE_FILE=$job_lease"
             echo "GOCACHE=$cache_root/go-build"
             echo "GOMODCACHE=$cache_root/go-mod"
-            echo "GOLANGCI_BIN=$cache_root/golangci-lint/golangci-lint-${golangci_ver}"
+            echo "GOLANGCI_BIN=$RUNNER_TEMP/bin/golangci-lint-${golangci_ver}"
+            echo "GOLANGCI_ARCHIVE_CACHE=$cache_root/golangci-lint/archives"
             echo "GOLANGCI_CACHE=$cache_root/golangci-lint/cache"
             echo "GOLANGCI_TMP=$RUNNER_TEMP/golangci-tmp"
             echo "GOTMPDIR=$RUNNER_TEMP"
@@ -348,8 +349,9 @@ jobs:
       - *disk-budget
       - *compiler
       - *build
-      # Architecture-independent static analysis (verify-openapi, verify-lint,
-      # verify-security) is enforced on native-amd64 in this workflow; keep
+      # Architecture-independent OpenAPI and repository-wide hygiene checks stay
+      # on native-amd64, while ARM64 target-specific Go lint and govulncheck run
+      # in the separately timed analysis-arm64 job (required by verify). Keep
       # native-arm64 focused on native ARM64 build, unit/PBT/coverage, and ILB
       # determinism so 4-core ARM64 lanes stay well within budget.
       - name: Run non-cluster verification phases
@@ -367,6 +369,41 @@ jobs:
             echo "TIMING: ${phase} completed in $((end_ts - start_ts))s"
           done
       - *ilb-autoresearch
+      - *r2-save-cache
+      - *release-cache-lease
+
+  analysis-arm64:
+    name: verify-analysis (arm64)
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
+    runs-on: *arm64
+    timeout-minutes: 35
+    env:
+      EXPECTED_ARCH: arm64
+      CACHE_LANE: analysis
+      GOMAXPROCS: "4"
+      VERIFY_RACE: "0"
+    steps:
+      - *checkout
+      - *detect-go
+      - *setup-go
+      - *r2-restore-cache
+      - *scope-cache
+      - *disk-budget
+      - *compiler
+      - name: Run ARM64 static analysis phases
+        env:
+          GOTMPDIR: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          for phase in verify-lint-go verify-security; do
+            start_ts="$(date +%s)"
+            echo "::group::${phase}"
+            make "$phase"
+            end_ts="$(date +%s)"
+            echo "::endgroup::"
+            echo "TIMING: ${phase} completed in $((end_ts - start_ts))s"
+          done
       - *r2-save-cache
       - *release-cache-lease
 
@@ -602,7 +639,7 @@ jobs:
     # a skipped required check is never exact-head evidence. Do not re-enter the
     # runner pool after the workflow itself was cancelled for a superseded head.
     if: ${{ !cancelled() }}
-    needs: [native-amd64, native-arm64, verify-cluster, verify-cluster-arm64, verify-ts-sdk, verify-mobile-ui]
+    needs: [native-amd64, native-arm64, analysis-arm64, verify-cluster, verify-cluster-arm64, verify-ts-sdk, verify-mobile-ui]
     steps:
       - name: Reject draft pull request
         if: github.event_name == 'pull_request' && github.event.pull_request.draft == true
@@ -613,6 +650,7 @@ jobs:
         env:
           AMD64_RESULT: ${{ needs.native-amd64.result }}
           ARM64_RESULT: ${{ needs.native-arm64.result }}
+          ARM64_ANALYSIS_RESULT: ${{ needs['analysis-arm64'].result }}
           CLUSTER_RESULT: ${{ needs.verify-cluster.result }}
           CLUSTER_ARM64_RESULT: ${{ needs['verify-cluster-arm64'].result }}
           TS_SDK_RESULT: ${{ needs['verify-ts-sdk'].result }}
@@ -620,6 +658,7 @@ jobs:
         run: |
           test "$AMD64_RESULT" = success
           test "$ARM64_RESULT" = success
+          test "$ARM64_ANALYSIS_RESULT" = success
           test "$CLUSTER_RESULT" = success
           test "$CLUSTER_ARM64_RESULT" = success
           test "$TS_SDK_RESULT" = success
