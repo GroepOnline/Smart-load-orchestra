@@ -260,7 +260,7 @@ func (s *attemptQueryService) resolveAttemptJobPolicy(ctx context.Context, poolI
 	if err != nil {
 		return attemptJobPolicy{}, err
 	}
-	pol.cache = cachepresign.ConfigFromStore(store)
+	pol.cache = cachepresign.ConfigFromStore(store, job.TrustTier)
 	if rawPols, _, scanErr := s.svc.deps.Entities.Scan(ctx, domain.KindPlatformPolicy, "", 1); scanErr == nil && len(rawPols) > 0 {
 		var platPol domain.PlatformPolicy
 		if json.Unmarshal(rawPols[0], &platPol) == nil && platPol.RunnerImageMaxAgeDays > 0 {

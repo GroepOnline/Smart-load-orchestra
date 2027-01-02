@@ -31,6 +31,7 @@ type sandboxFlags struct {
 	mobySocket, mobyTrustedRootFile, mobyAttestationDir   *string
 	mobySeccompProfile, mobyExpectedIssuer                *string
 	mobyExpectedRepo, mobyExpectedWorkflow                *string
+	mobyPauseImage, mobyProbeImage                        *string
 	mobyMaxCachedImages                                   *int
 	secretDelivery, secretTmpfsRoot                       *string
 }
@@ -51,6 +52,8 @@ func registerSandboxFlags(fs *flag.FlagSet) sandboxFlags {
 		mobyExpectedIssuer:   fs.String("moby-expected-issuer", "", "expected Fulcio OIDC issuer for offline Sigstore image verification (env: CHEF_RUNNER_MOBY_EXPECTED_ISSUER)"),
 		mobyExpectedRepo:     fs.String("moby-expected-repo", "", "expected source repository owner/repo for offline Sigstore image verification (env: CHEF_RUNNER_MOBY_EXPECTED_REPO)"),
 		mobyExpectedWorkflow: fs.String("moby-expected-signer-workflow", "", "optional expected signer workflow ref for offline Sigstore image verification (env: CHEF_RUNNER_MOBY_EXPECTED_SIGNER_WORKFLOW)"),
+		mobyPauseImage:       fs.String("moby-pause-image", "", "optional pinned pause image ref for Moby rootless pod shared network namespaces (env: CHEF_RUNNER_MOBY_PAUSE_IMAGE)"),
+		mobyProbeImage:       fs.String("moby-probe-image", "", "optional pinned probe image ref for ephemeral in-namespace Moby readiness probes (env: CHEF_RUNNER_MOBY_PROBE_IMAGE)"),
 		mobyMaxCachedImages:  fs.Int("moby-max-cached-images", 0, "max cached image digests reported per heartbeat, capped at 64 (env: CHEF_RUNNER_MOBY_MAX_CACHED_IMAGES)"),
 		secretDelivery:       fs.String("secret-delivery", "", "runtime secret delivery mode: file (default) or env (env: CHEF_RUNNER_SECRET_DELIVERY)"),
 		secretTmpfsRoot:      fs.String("secret-tmpfs-root", "", "optional absolute root directory for per-attempt tmpfs secret files (env: CHEF_RUNNER_SECRET_TMPFS_ROOT)"),
@@ -185,16 +188,20 @@ func (f runnerFlags) derivationInput() derivationCLIInput {
 		sandboxToolchainRoots:  *f.sandbox.toolchainRoots,
 		localCacheRoot:         *f.sandbox.localCacheRoot,
 		localCacheQuotaBytes:   *f.sandbox.localCacheQuotaBytes,
-		mobySocket:             *f.sandbox.mobySocket,
-		mobyTrustedRootFile:    *f.sandbox.mobyTrustedRootFile,
-		mobyAttestationDir:     *f.sandbox.mobyAttestationDir,
-		mobySeccompFile:        *f.sandbox.mobySeccompProfile,
-		mobyExpectedIssuer:     *f.sandbox.mobyExpectedIssuer,
-		mobyExpectedRepo:       *f.sandbox.mobyExpectedRepo,
-		mobyExpectedWorkflow:   *f.sandbox.mobyExpectedWorkflow,
-		mobyMaxCachedImages:    *f.sandbox.mobyMaxCachedImages,
-		secretDelivery:         *f.sandbox.secretDelivery,
-		secretTmpfsRoot:        *f.sandbox.secretTmpfsRoot,
+		moby: mobyCLIInput{
+			socket:           *f.sandbox.mobySocket,
+			trustedRootFile:  *f.sandbox.mobyTrustedRootFile,
+			attestationDir:   *f.sandbox.mobyAttestationDir,
+			seccompFile:      *f.sandbox.mobySeccompProfile,
+			expectedIssuer:   *f.sandbox.mobyExpectedIssuer,
+			expectedRepo:     *f.sandbox.mobyExpectedRepo,
+			expectedWorkflow: *f.sandbox.mobyExpectedWorkflow,
+			pauseImage:       *f.sandbox.mobyPauseImage,
+			probeImage:       *f.sandbox.mobyProbeImage,
+			maxCachedImages:  *f.sandbox.mobyMaxCachedImages,
+		},
+		secretDelivery:  *f.sandbox.secretDelivery,
+		secretTmpfsRoot: *f.sandbox.secretTmpfsRoot,
 	}
 }
 

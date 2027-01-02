@@ -180,10 +180,10 @@ func TestPrepareExecuteCleanupLifecycle(t *testing.T) {
 	}
 	var dialAddr string
 	var stdout, stderr bytes.Buffer
-	code, err := Execute(context.Background(), api, func(_ context.Context, addr string) error {
-		dialAddr = addr
+	code, err := Execute(context.Background(), api, func(_ context.Context, req TCPProbeRequest) error {
+		dialAddr = req.TargetAddr
 		return nil
-	}, time.Second, primaryID, sidecars, attemptNet, &stdout, &stderr)
+	}, ProbeMeta{}, time.Second, primaryID, sidecars, attemptNet, &stdout, &stderr)
 	if err != nil || code != 0 {
 		t.Fatalf("Execute = (%d, %v), want (0, nil)", code, err)
 	}
@@ -212,7 +212,7 @@ func TestExecuteSidecarUnhealthyCapturesLogsAndSkipsPrimary(t *testing.T) {
 		},
 	}
 	var stdout, stderr bytes.Buffer
-	code, err := Execute(context.Background(), api, nil, time.Second, "ctr_primary", []PreparedSidecar{{
+	code, err := Execute(context.Background(), api, nil, ProbeMeta{}, time.Second, "ctr_primary", []PreparedSidecar{{
 		Name:        "postgres",
 		ContainerID: "ctr_sc",
 		Readiness:   &sidecar.ServiceReadinessCheck{TimeoutSec: 2, IntervalMs: 25},
@@ -259,7 +259,7 @@ func TestExecuteContainerAndSidecarErrorPaths(t *testing.T) {
 	// Zero sidecars delegates to ExecuteContainer.
 	api := &fakeSidecarAPI{waitStatus: 0}
 	var out, errBuf bytes.Buffer
-	if code, err := Execute(context.Background(), api, nil, time.Second, "ctr_p", nil, nil, &out, &errBuf); err != nil || code != 0 {
+	if code, err := Execute(context.Background(), api, nil, ProbeMeta{}, time.Second, "ctr_p", nil, nil, &out, &errBuf); err != nil || code != 0 {
 		t.Fatalf("Execute(no sidecars) = (%d, %v)", code, err)
 	}
 	// Context cancellation kills primary container with exit code 137.
@@ -271,7 +271,7 @@ func TestExecuteContainerAndSidecarErrorPaths(t *testing.T) {
 	}
 	// Sidecar start error returns 126.
 	apiStartErr := &fakeSidecarAPI{startErrID: "ctr_sc"}
-	if code, err := Execute(context.Background(), apiStartErr, nil, time.Second, "ctr_p", []PreparedSidecar{{Name: "db", ContainerID: "ctr_sc"}}, &AttemptNetwork{ID: "n1", Name: "net"}, &out, &errBuf); code != 126 || err == nil {
+	if code, err := Execute(context.Background(), apiStartErr, nil, ProbeMeta{}, time.Second, "ctr_p", []PreparedSidecar{{Name: "db", ContainerID: "ctr_sc"}}, &AttemptNetwork{ID: "n1", Name: "net"}, &out, &errBuf); code != 126 || err == nil {
 		t.Fatalf("Execute(startErr) = (%d, %v)", code, err)
 	}
 	// Sidecar exited prematurely returns 126.
@@ -282,7 +282,7 @@ func TestExecuteContainerAndSidecarErrorPaths(t *testing.T) {
 			}}, nil
 		},
 	}
-	if code, err := Execute(context.Background(), apiExit, nil, time.Second, "ctr_p", []PreparedSidecar{{Name: "db", ContainerID: "ctr_sc"}}, &AttemptNetwork{ID: "n1", Name: "net"}, &out, &errBuf); code != 126 || err == nil || !strings.Contains(err.Error(), "exited prematurely") {
+	if code, err := Execute(context.Background(), apiExit, nil, ProbeMeta{}, time.Second, "ctr_p", []PreparedSidecar{{Name: "db", ContainerID: "ctr_sc"}}, &AttemptNetwork{ID: "n1", Name: "net"}, &out, &errBuf); code != 126 || err == nil || !strings.Contains(err.Error(), "exited prematurely") {
 		t.Fatalf("Execute(exited) = (%d, %v)", code, err)
 	}
 	// SweepOrphanNetworks handles list error and remove error.
@@ -324,6 +324,27 @@ func TestPrepareErrorPaths(t *testing.T) {
 		VerifyImage: noopVerify,
 	}); err == nil {
 		t.Fatal("expected NetworkCreate error")
+	}
+	if _, _, _, err := Prepare(context.Background(), &fakeSidecarAPI{}, PrepareConfig{
+		PidsMax:           64,
+		Services:          []sidecar.ServiceContainer{{Name: "valkey", Image: img, Readiness: &sidecar.ServiceReadinessCheck{TCPPort: 6379}}},
+		RequireProbeImage: true,
+		VerifyImage:       noopVerify,
+	}); err == nil {
+		t.Fatal("expected missing probe image error when RequireProbeImage is true")
+	}
+	if _, _, _, err := Prepare(context.Background(), &fakeSidecarAPI{}, PrepareConfig{
+		PidsMax:       64,
+		Services:      validSvc,
+		ProbeImageRaw: "ghcr.io/org/probe@sha256:9999999999999999999999999999999999999999999999999999999999999999",
+		VerifyImage: func(_ context.Context, raw string) (string, error) {
+			if strings.Contains(raw, "probe") {
+				return "", errors.New("probe sigstore failed")
+			}
+			return raw, nil
+		},
+	}); err == nil {
+		t.Fatal("expected probe image verify error")
 	}
 	apiCreateErr := &fakeSidecarAPI{createErrAt: 1}
 	if _, _, _, err := Prepare(context.Background(), apiCreateErr, PrepareConfig{
@@ -412,64 +433,87 @@ func TestNetworkIPAndDialSidecarTCP(t *testing.T) {
 	}, "att"); got != "" {
 		t.Fatalf("networkIP invalid addr = %q, want empty", got)
 	}
+	// Nil TCPProber fails closed even if host 127.0.0.1 listens on the target port.
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("net.Listen: %v", err)
 	}
-	addr := ln.Addr().String()
-	if err := dialSidecarTCP(context.Background(), nil, addr); err != nil {
-		_ = ln.Close()
-		t.Fatalf("dialSidecarTCP open port: %v", err)
+	defer func() { _ = ln.Close() }()
+	hostPort := int32(ln.Addr().(*net.TCPAddr).Port)
+	failClosedAPI := &fakeSidecarAPI{
+		inspectFn: func(string) (client.ContainerInspectResult, error) {
+			return client.ContainerInspectResult{Container: container.InspectResponse{
+				State: &container.State{Running: true, Status: container.StateRunning},
+				NetworkSettings: &container.NetworkSettings{
+					Networks: map[string]*network.EndpointSettings{
+						"net": {IPAddress: netip.MustParseAddr("127.0.0.1")},
+					},
+				},
+			}}, nil
+		},
 	}
-	_ = ln.Close()
-	if err := dialSidecarTCP(context.Background(), nil, addr); err == nil {
-		t.Fatal("expected dialSidecarTCP error on closed port")
+	var out, errBuf bytes.Buffer
+	if code, err := Execute(context.Background(), failClosedAPI, nil, ProbeMeta{}, time.Second, "ctr_p", []PreparedSidecar{{
+		Name:        "valkey",
+		ContainerID: "ctr_sc",
+		Readiness:   &sidecar.ServiceReadinessCheck{TCPPort: hostPort, TimeoutSec: 1, IntervalMs: 10},
+	}}, &AttemptNetwork{ID: "n1", Name: "net"}, &out, &errBuf); code != 126 || err == nil {
+		t.Fatalf("Execute(nil TCPProber) = (%d, %v), want fail-closed (126, err)", code, err)
 	}
 }
 
-func TestProbeOnceAndExecuteContainerEdges(t *testing.T) {
+func TestInspectReadinessAndExecuteContainerEdges(t *testing.T) {
 	sc := PreparedSidecar{Name: "db", ContainerID: "ctr_sc"}
-	if _, err := probeOnce(context.Background(), &fakeSidecarAPI{
+	if _, _, err := inspectReadiness(context.Background(), &fakeSidecarAPI{
 		inspectFn: func(string) (client.ContainerInspectResult, error) {
 			return client.ContainerInspectResult{}, errors.New("inspect fail")
 		},
-	}, nil, sc, "net", 0); err == nil {
+	}, sc, "net", 0); err == nil {
 		t.Fatal("expected inspect error")
 	}
-	if ready, err := probeOnce(context.Background(), &fakeSidecarAPI{
+	if ready, addr, err := inspectReadiness(context.Background(), &fakeSidecarAPI{
 		inspectFn: func(string) (client.ContainerInspectResult, error) { return client.ContainerInspectResult{}, nil },
-	}, nil, sc, "net", 0); err != nil || ready {
-		t.Fatalf("nil state = (%v, %v), want (false, nil)", ready, err)
+	}, sc, "net", 0); err != nil || ready || addr != "" {
+		t.Fatalf("nil state = (%v, %q, %v), want (false, '', nil)", ready, addr, err)
 	}
-	if ready, err := probeOnce(context.Background(), &fakeSidecarAPI{
+	if ready, addr, err := inspectReadiness(context.Background(), &fakeSidecarAPI{
 		inspectFn: func(string) (client.ContainerInspectResult, error) {
 			return client.ContainerInspectResult{Container: container.InspectResponse{
 				State: &container.State{Running: false, Status: container.StateCreated},
 			}}, nil
 		},
-	}, nil, sc, "net", 0); err != nil || ready {
-		t.Fatalf("not running = (%v, %v), want (false, nil)", ready, err)
+	}, sc, "net", 0); err != nil || ready || addr != "" {
+		t.Fatalf("not running = (%v, %q, %v), want (false, '', nil)", ready, addr, err)
 	}
-	if ready, err := probeOnce(context.Background(), &fakeSidecarAPI{
+	if ready, addr, err := inspectReadiness(context.Background(), &fakeSidecarAPI{
 		inspectFn: func(string) (client.ContainerInspectResult, error) {
 			return client.ContainerInspectResult{Container: container.InspectResponse{
 				State: &container.State{Running: true, Health: &container.Health{Status: container.Starting}},
 			}}, nil
 		},
-	}, nil, sc, "net", 0); err != nil || ready {
-		t.Fatalf("starting health = (%v, %v), want (false, nil)", ready, err)
+	}, sc, "net", 0); err != nil || ready || addr != "" {
+		t.Fatalf("starting health = (%v, %q, %v), want (false, '', nil)", ready, addr, err)
 	}
-	if ready, err := probeOnce(context.Background(), &fakeSidecarAPI{
+	if ready, addr, err := inspectReadiness(context.Background(), &fakeSidecarAPI{
 		inspectFn: func(string) (client.ContainerInspectResult, error) {
 			return client.ContainerInspectResult{Container: container.InspectResponse{
 				State: &container.State{Running: true, Health: &container.Health{Status: container.Healthy}},
 			}}, nil
 		},
-	}, nil, sc, "net", 0); err != nil || !ready {
-		t.Fatalf("healthy = (%v, %v), want (true, nil)", ready, err)
+	}, sc, "net", 0); err != nil || !ready || addr != "" {
+		t.Fatalf("healthy = (%v, %q, %v), want (true, '', nil)", ready, addr, err)
 	}
-	if ready, err := probeOnce(context.Background(), &fakeSidecarAPI{}, nil, sc, "net", 5432); err != nil || ready {
-		t.Fatalf("tcp port without IP = (%v, %v), want (false, nil)", ready, err)
+	if ready, addr, err := inspectReadiness(context.Background(), &fakeSidecarAPI{}, sc, "net", 5432); err != nil || ready || addr != "" {
+		t.Fatalf("tcp port without IP = (%v, %q, %v), want (false, '', nil)", ready, addr, err)
+	}
+	if err := CheckSidecarRunning(context.Background(), &fakeSidecarAPI{
+		inspectFn: func(string) (client.ContainerInspectResult, error) {
+			return client.ContainerInspectResult{Container: container.InspectResponse{
+				State: &container.State{Running: false, Status: container.StateExited, ExitCode: 1},
+			}}, nil
+		},
+	}, "ctr_sc"); err == nil {
+		t.Fatal("expected CheckSidecarRunning error for exited container")
 	}
 	var out, errBuf bytes.Buffer
 	if code, err := ExecuteContainer(context.Background(), &fakeSidecarAPI{startErrID: "ctr_p"}, "ctr_p", time.Second, &out, &errBuf); code != 126 || err == nil {
