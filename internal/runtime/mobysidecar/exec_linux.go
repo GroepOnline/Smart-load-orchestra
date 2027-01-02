@@ -79,10 +79,70 @@ func ExecuteContainer(ctx context.Context, api API, containerID string, killTime
 	return exitCode, waitErr
 }
 
+// TCPProbeRequest carries target, network, timing, and hardening inputs for a
+// single in-namespace inline sidecar TCP readiness probe.
+type TCPProbeRequest struct {
+	AttemptNet         *AttemptNetwork
+	SidecarID          string
+	ServiceName        string
+	TargetAddr         string
+	Interval           time.Duration
+	DialTimeout        time.Duration
+	Timeout            time.Duration
+	ProbeImageRef      string
+	PidsMax            int64
+	SeccompProfileJSON string
+	Labels             map[string]string
+}
+
+// TCPProber executes an in-namespace TCP readiness probe for an inline sidecar.
+type TCPProber func(ctx context.Context, req TCPProbeRequest) error
+
+// WrapDialTCP adapts a single-attempt TCP dial function into a bounded TCPProber
+// that monitors sidecar liveness while retrying until ctx expires.
+func WrapDialTCP(api API, dialTCP func(context.Context, string) error) TCPProber {
+	return func(ctx context.Context, req TCPProbeRequest) error {
+		interval := req.Interval
+		if interval <= 0 {
+			interval = defaultReadinessInterval
+		}
+		dialTimeout := req.DialTimeout
+		if dialTimeout <= 0 {
+			dialTimeout = tcpDialTimeout
+		}
+		for {
+			if err := CheckSidecarRunning(ctx, api, req.SidecarID); err != nil {
+				return err
+			}
+			dialCtx, cancel := context.WithTimeout(ctx, dialTimeout)
+			err := dialTCP(dialCtx, req.TargetAddr)
+			cancel()
+			if err == nil {
+				return nil
+			}
+			timer := time.NewTimer(interval)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return ctx.Err()
+			case <-timer.C:
+			}
+		}
+	}
+}
+
+// ProbeMeta carries driver-level hardening and labeling metadata for ephemeral
+// sidecar readiness probe containers.
+type ProbeMeta struct {
+	PidsMax            int64
+	SeccompProfileJSON string
+	Labels             map[string]string
+}
+
 // Execute starts every prepared sidecar in declaration order, waits for each
 // to become ready, runs the primary container, and stops all started sidecars
 // when the primary container completes or on failure.
-func Execute(ctx context.Context, api API, dialTCP func(context.Context, string) error, killTimeout time.Duration, primaryID string, sidecars []PreparedSidecar, attemptNet *AttemptNetwork, stdout, stderr io.Writer) (int, error) {
+func Execute(ctx context.Context, api API, probeTCP TCPProber, probeMeta ProbeMeta, killTimeout time.Duration, primaryID string, sidecars []PreparedSidecar, attemptNet *AttemptNetwork, stdout, stderr io.Writer) (int, error) {
 	if len(sidecars) == 0 {
 		return ExecuteContainer(ctx, api, primaryID, killTimeout, stdout, stderr)
 	}
@@ -102,7 +162,7 @@ func Execute(ctx context.Context, api API, dialTCP func(context.Context, string)
 			return 126, fmt.Errorf("runtime: start moby sidecar %q: %w", sc.Name, err)
 		}
 		started = append(started, sc.ContainerID)
-		if err := waitReady(ctx, api, dialTCP, sc, attemptNet.Name); err != nil {
+		if err := waitReady(ctx, api, probeTCP, probeMeta, sc, attemptNet); err != nil {
 			logs := captureLogs(api, sc.ContainerID)
 			if logs != "" && stderr != nil {
 				_, _ = fmt.Fprintf(stderr, "[sidecar:%s] %s\n", sc.Name, logs)
@@ -119,7 +179,7 @@ func Execute(ctx context.Context, api API, dialTCP func(context.Context, string)
 	return ExecuteContainer(ctx, api, primaryID, killTimeout, stdout, stderr)
 }
 
-func waitReady(ctx context.Context, api API, dialTCP func(context.Context, string) error, sc PreparedSidecar, networkName string) error {
+func waitReady(ctx context.Context, api API, probeTCP TCPProber, probeMeta ProbeMeta, sc PreparedSidecar, attemptNet *AttemptNetwork) error {
 	timeout, interval := defaultReadinessTimeout, defaultReadinessInterval
 	var tcpPort int32
 	if sc.Readiness != nil {
@@ -131,15 +191,37 @@ func waitReady(ctx context.Context, api API, dialTCP func(context.Context, strin
 		}
 		tcpPort = sc.Readiness.TCPPort
 	}
+	networkName := ""
+	if attemptNet != nil {
+		networkName = attemptNet.Name
+	}
 	readyCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	for {
-		ready, err := probeOnce(readyCtx, api, dialTCP, sc, networkName, tcpPort)
+		ready, targetAddr, err := inspectReadiness(readyCtx, api, sc, networkName, tcpPort)
 		if err != nil {
 			return err
 		}
 		if ready {
 			return nil
+		}
+		if targetAddr != "" {
+			if probeTCP == nil {
+				return errors.New("runtime: sidecar TCP readiness prober is not configured")
+			}
+			return probeTCP(readyCtx, TCPProbeRequest{
+				AttemptNet:         attemptNet,
+				SidecarID:          sc.ContainerID,
+				ServiceName:        sc.Name,
+				TargetAddr:         targetAddr,
+				Interval:           interval,
+				DialTimeout:        tcpDialTimeout,
+				Timeout:            timeout,
+				ProbeImageRef:      sc.ProbeImageRef,
+				PidsMax:            probeMeta.PidsMax,
+				SeccompProfileJSON: probeMeta.SeccompProfileJSON,
+				Labels:             probeMeta.Labels,
+			})
 		}
 		timer := time.NewTimer(interval)
 		select {
@@ -151,39 +233,59 @@ func waitReady(ctx context.Context, api API, dialTCP func(context.Context, strin
 	}
 }
 
-func probeOnce(ctx context.Context, api API, dialTCP func(context.Context, string) error, sc PreparedSidecar, networkName string, tcpPort int32) (bool, error) {
-	insp, err := api.ContainerInspect(ctx, sc.ContainerID, client.ContainerInspectOptions{})
+// CheckSidecarRunning inspects containerID and returns an error if the sidecar
+// has exited, died, been OOM-killed, or stopped running.
+func CheckSidecarRunning(ctx context.Context, api API, containerID string) error {
+	insp, err := api.ContainerInspect(ctx, containerID, client.ContainerInspectOptions{})
 	if err != nil {
-		return false, fmt.Errorf("inspect container %q: %w", sc.ContainerID, err)
+		return fmt.Errorf("inspect container %q: %w", containerID, err)
 	}
 	state := insp.Container.State
 	if state == nil {
-		return false, nil
+		return nil
 	}
 	if state.OOMKilled || state.Dead || state.Status == container.StateExited || state.Status == container.StateDead {
-		return false, fmt.Errorf("container exited prematurely (status=%q exit_code=%d oom=%v)", state.Status, state.ExitCode, state.OOMKilled)
+		return fmt.Errorf("container exited prematurely (status=%q exit_code=%d oom=%v)", state.Status, state.ExitCode, state.OOMKilled)
 	}
 	if !state.Running {
-		return false, nil
+		return fmt.Errorf("container exited prematurely (status=%q exit_code=%d oom=%v)", state.Status, state.ExitCode, state.OOMKilled)
+	}
+	return nil
+}
+
+func inspectReadiness(ctx context.Context, api API, sc PreparedSidecar, networkName string, tcpPort int32) (bool, string, error) {
+	insp, err := api.ContainerInspect(ctx, sc.ContainerID, client.ContainerInspectOptions{})
+	if err != nil {
+		return false, "", fmt.Errorf("inspect container %q: %w", sc.ContainerID, err)
+	}
+	state := insp.Container.State
+	if state == nil {
+		return false, "", nil
+	}
+	if state.OOMKilled || state.Dead || state.Status == container.StateExited || state.Status == container.StateDead {
+		return false, "", fmt.Errorf("container exited prematurely (status=%q exit_code=%d oom=%v)", state.Status, state.ExitCode, state.OOMKilled)
+	}
+	if !state.Running {
+		return false, "", nil
 	}
 	if state.Health != nil {
 		switch state.Health.Status {
 		case container.Healthy:
-			return true, nil
+			return true, "", nil
 		case container.Unhealthy:
-			return false, fmt.Errorf("container healthcheck reported unhealthy (failing_streak=%d)", state.Health.FailingStreak)
+			return false, "", fmt.Errorf("container healthcheck reported unhealthy (failing_streak=%d)", state.Health.FailingStreak)
 		default:
-			return false, nil
+			return false, "", nil
 		}
 	}
 	if tcpPort > 0 {
 		ip := networkIP(insp.Container.NetworkSettings, networkName)
 		if ip == "" {
-			return false, nil
+			return false, "", nil
 		}
-		return dialSidecarTCP(ctx, dialTCP, net.JoinHostPort(ip, strconv.Itoa(int(tcpPort)))) == nil, nil
+		return false, net.JoinHostPort(ip, strconv.Itoa(int(tcpPort))), nil
 	}
-	return true, nil
+	return true, "", nil
 }
 
 func networkIP(settings *container.NetworkSettings, networkName string) string {
@@ -199,21 +301,6 @@ func networkIP(settings *container.NetworkSettings, networkName string) string {
 		}
 	}
 	return ""
-}
-
-func dialSidecarTCP(ctx context.Context, dialTCP func(context.Context, string) error, addr string) error {
-	dialCtx, cancel := context.WithTimeout(ctx, tcpDialTimeout)
-	defer cancel()
-	if dialTCP != nil {
-		return dialTCP(dialCtx, addr)
-	}
-	var dialer net.Dialer
-	conn, err := dialer.DialContext(dialCtx, "tcp", addr)
-	if err != nil {
-		return err
-	}
-	_ = conn.Close()
-	return nil
 }
 
 func captureLogs(api API, containerID string) string {
