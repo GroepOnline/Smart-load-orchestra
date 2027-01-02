@@ -168,6 +168,24 @@ func (c *Coordinator) Fence() (Fence, bool) {
 	}, true
 }
 
+// NewFenceGuard returns a coordinator-bound boundary guard that verifies ctx,
+// checks that this Coordinator still holds the matching fence token within its
+// live deadline, and confirms leadership via FenceVerifier.Verify when supported
+// by the lease store.
+func (c *Coordinator) NewFenceGuard(logger *slog.Logger, boundary string) func(context.Context) error {
+	if c == nil {
+		return func(ctx context.Context) error { return VerifyContextFence(ctx, nil, time.Time{}) }
+	}
+	log := logger
+	if log == nil {
+		log = c.cfg.Logger
+	}
+	verifier, _ := c.store.(FenceVerifier)
+	return func(ctx context.Context) error {
+		return c.checkCoordinatorFence(ctx, verifier, log, boundary)
+	}
+}
+
 // EnsureLeadership renews an already-held lease or attempts to acquire the
 // lease when unheld, returning true only when this replica holds a valid fence.
 func (c *Coordinator) EnsureLeadership(ctx context.Context) bool {
