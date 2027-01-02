@@ -791,6 +791,90 @@ func (e ExecutionProfileSchemaVersion) Valid() bool {
 	}
 }
 
+// Defines values for ILBAutoresearchPassResponseOutcome.
+const (
+	ILBAutoresearchPassResponseOutcomeDryRun  ILBAutoresearchPassResponseOutcome = "dry_run"
+	ILBAutoresearchPassResponseOutcomeFailed  ILBAutoresearchPassResponseOutcome = "failed"
+	ILBAutoresearchPassResponseOutcomeSkipped ILBAutoresearchPassResponseOutcome = "skipped"
+	ILBAutoresearchPassResponseOutcomeStaged  ILBAutoresearchPassResponseOutcome = "staged"
+)
+
+// Valid indicates whether the value is a known member of the ILBAutoresearchPassResponseOutcome enum.
+func (e ILBAutoresearchPassResponseOutcome) Valid() bool {
+	switch e {
+	case ILBAutoresearchPassResponseOutcomeDryRun:
+		return true
+	case ILBAutoresearchPassResponseOutcomeFailed:
+		return true
+	case ILBAutoresearchPassResponseOutcomeSkipped:
+		return true
+	case ILBAutoresearchPassResponseOutcomeStaged:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ILBAutoresearchPassResponseTriggerSource.
+const (
+	ILBAutoresearchPassResponseTriggerSourceManual    ILBAutoresearchPassResponseTriggerSource = "manual"
+	ILBAutoresearchPassResponseTriggerSourceScheduled ILBAutoresearchPassResponseTriggerSource = "scheduled"
+)
+
+// Valid indicates whether the value is a known member of the ILBAutoresearchPassResponseTriggerSource enum.
+func (e ILBAutoresearchPassResponseTriggerSource) Valid() bool {
+	switch e {
+	case ILBAutoresearchPassResponseTriggerSourceManual:
+		return true
+	case ILBAutoresearchPassResponseTriggerSourceScheduled:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ILBAutoresearchStatusOutcome.
+const (
+	ILBAutoresearchStatusOutcomeDryRun  ILBAutoresearchStatusOutcome = "dry_run"
+	ILBAutoresearchStatusOutcomeFailed  ILBAutoresearchStatusOutcome = "failed"
+	ILBAutoresearchStatusOutcomeSkipped ILBAutoresearchStatusOutcome = "skipped"
+	ILBAutoresearchStatusOutcomeStaged  ILBAutoresearchStatusOutcome = "staged"
+)
+
+// Valid indicates whether the value is a known member of the ILBAutoresearchStatusOutcome enum.
+func (e ILBAutoresearchStatusOutcome) Valid() bool {
+	switch e {
+	case ILBAutoresearchStatusOutcomeDryRun:
+		return true
+	case ILBAutoresearchStatusOutcomeFailed:
+		return true
+	case ILBAutoresearchStatusOutcomeSkipped:
+		return true
+	case ILBAutoresearchStatusOutcomeStaged:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ILBAutoresearchStatusTriggerSource.
+const (
+	ILBAutoresearchStatusTriggerSourceManual    ILBAutoresearchStatusTriggerSource = "manual"
+	ILBAutoresearchStatusTriggerSourceScheduled ILBAutoresearchStatusTriggerSource = "scheduled"
+)
+
+// Valid indicates whether the value is a known member of the ILBAutoresearchStatusTriggerSource enum.
+func (e ILBAutoresearchStatusTriggerSource) Valid() bool {
+	switch e {
+	case ILBAutoresearchStatusTriggerSourceManual:
+		return true
+	case ILBAutoresearchStatusTriggerSourceScheduled:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for JobHandoffMode.
 const (
 	JobHandoffModeCd           JobHandoffMode = "cd"
@@ -1912,22 +1996,22 @@ func (e RateCardSchemaVersion) Valid() bool {
 
 // Defines values for RateCardSource.
 const (
-	Api     RateCardSource = "api"
-	Docs    RateCardSource = "docs"
-	Headers RateCardSource = "headers"
-	Manual  RateCardSource = "manual"
+	RateCardSourceApi     RateCardSource = "api"
+	RateCardSourceDocs    RateCardSource = "docs"
+	RateCardSourceHeaders RateCardSource = "headers"
+	RateCardSourceManual  RateCardSource = "manual"
 )
 
 // Valid indicates whether the value is a known member of the RateCardSource enum.
 func (e RateCardSource) Valid() bool {
 	switch e {
-	case Api:
+	case RateCardSourceApi:
 		return true
-	case Docs:
+	case RateCardSourceDocs:
 		return true
-	case Headers:
+	case RateCardSourceHeaders:
 		return true
-	case Manual:
+	case RateCardSourceManual:
 		return true
 	default:
 		return false
@@ -2140,19 +2224,19 @@ func (e ScheduleBackfillRequestOverlapPolicy) Valid() bool {
 
 // Defines values for ScheduleTriggerResponseOutcome.
 const (
-	Admitted ScheduleTriggerResponseOutcome = "admitted"
-	Buffered ScheduleTriggerResponseOutcome = "buffered"
-	Skipped  ScheduleTriggerResponseOutcome = "skipped"
+	ScheduleTriggerResponseOutcomeAdmitted ScheduleTriggerResponseOutcome = "admitted"
+	ScheduleTriggerResponseOutcomeBuffered ScheduleTriggerResponseOutcome = "buffered"
+	ScheduleTriggerResponseOutcomeSkipped  ScheduleTriggerResponseOutcome = "skipped"
 )
 
 // Valid indicates whether the value is a known member of the ScheduleTriggerResponseOutcome enum.
 func (e ScheduleTriggerResponseOutcome) Valid() bool {
 	switch e {
-	case Admitted:
+	case ScheduleTriggerResponseOutcomeAdmitted:
 		return true
-	case Buffered:
+	case ScheduleTriggerResponseOutcomeBuffered:
 		return true
-	case Skipped:
+	case ScheduleTriggerResponseOutcomeSkipped:
 		return true
 	default:
 		return false
@@ -3372,6 +3456,52 @@ type ExecutionProfileRetryPolicyRetryableOutcomeClasses string
 // ExecutionProfileSchemaVersion defines model for ExecutionProfile.SchemaVersion.
 type ExecutionProfileSchemaVersion string
 
+// ILBAutoresearchPassResponse Synchronous outcome of one bounded on-demand ILB autoresearch pass.
+type ILBAutoresearchPassResponse struct {
+	BaselineScore   float64                                  `json:"baseline_score"`
+	BestScore       float64                                  `json:"best_score"`
+	CandidateDigest *string                                  `json:"candidate_digest,omitempty"`
+	CompletedAt     time.Time                                `json:"completed_at"`
+	DryRun          bool                                     `json:"dry_run"`
+	Error           *string                                  `json:"error,omitempty"`
+	ExportedRecords int                                      `json:"exported_records"`
+	IterationsRun   int                                      `json:"iterations_run"`
+	KeptCount       int                                      `json:"kept_count"`
+	Outcome         ILBAutoresearchPassResponseOutcome       `json:"outcome"`
+	PolicyRevision  int64                                    `json:"policy_revision"`
+	ScoreDelta      float64                                  `json:"score_delta"`
+	ShadowDigest    *string                                  `json:"shadow_digest,omitempty"`
+	SkippedReason   *string                                  `json:"skipped_reason,omitempty"`
+	Staged          bool                                     `json:"staged"`
+	TriggerSource   ILBAutoresearchPassResponseTriggerSource `json:"trigger_source"`
+}
+
+// ILBAutoresearchPassResponseOutcome defines model for ILBAutoresearchPassResponse.Outcome.
+type ILBAutoresearchPassResponseOutcome string
+
+// ILBAutoresearchPassResponseTriggerSource defines model for ILBAutoresearchPassResponse.TriggerSource.
+type ILBAutoresearchPassResponseTriggerSource string
+
+// ILBAutoresearchStatus Durable Valkey metadata describing the latest ILB autoresearch pass outcome.
+type ILBAutoresearchStatus struct {
+	BaselineScore   float64                             `json:"baseline_score"`
+	BestScore       float64                             `json:"best_score"`
+	Error           *string                             `json:"error,omitempty"`
+	ExportedRecords int                                 `json:"exported_records"`
+	IterationsRun   int                                 `json:"iterations_run"`
+	LastRunAt       *time.Time                          `json:"last_run_at,omitempty"`
+	Outcome         *ILBAutoresearchStatusOutcome       `json:"outcome,omitempty"`
+	ShadowDigest    *string                             `json:"shadow_digest,omitempty"`
+	SkippedReason   *string                             `json:"skipped_reason,omitempty"`
+	TriggerSource   *ILBAutoresearchStatusTriggerSource `json:"trigger_source,omitempty"`
+}
+
+// ILBAutoresearchStatusOutcome defines model for ILBAutoresearchStatus.Outcome.
+type ILBAutoresearchStatusOutcome string
+
+// ILBAutoresearchStatusTriggerSource defines model for ILBAutoresearchStatus.TriggerSource.
+type ILBAutoresearchStatusTriggerSource string
+
 // ILBCanaryStats Cluster-aggregated live canary or post-promotion soak telemetry from Valkey.
 type ILBCanaryStats struct {
 	ErrorRatePct     float64    `json:"error_rate_pct"`
@@ -3404,6 +3534,9 @@ type ILBPolicyStatus struct {
 
 	// ActiveStats Cluster-aggregated live canary or post-promotion soak telemetry from Valkey.
 	ActiveStats *ILBCanaryStats `json:"active_stats,omitempty"`
+
+	// AutoresearchStatus Durable Valkey metadata describing the latest ILB autoresearch pass outcome.
+	AutoresearchStatus *ILBAutoresearchStatus `json:"autoresearch_status,omitempty"`
 
 	// CanaryStats Cluster-aggregated live canary or post-promotion soak telemetry from Valkey.
 	CanaryStats        *ILBCanaryStats `json:"canary_stats,omitempty"`
@@ -4533,6 +4666,12 @@ type RuleOrder struct {
 	RuleIds []string `json:"rule_ids"`
 }
 
+// RunILBAutoresearchRequest Optional request payload for triggering an on-demand ILB autoresearch pass.
+type RunILBAutoresearchRequest struct {
+	// DryRun Evaluate candidates without staging a shadow policy or modifying durable Valkey state.
+	DryRun *bool `json:"dry_run,omitempty"`
+}
+
 // Schedule Native recurring job or multi-step DAG workflow schedule with 5-field cron expression, IANA timezone, and overlap policy.
 type Schedule struct {
 	BufferedScheduledAt *time.Time `json:"buffered_scheduled_at"`
@@ -5348,6 +5487,15 @@ type PutPlatformPolicyParams struct {
 	IfMatch string `json:"If-Match"`
 }
 
+// RunILBAutoresearchParams defines parameters for RunILBAutoresearch.
+type RunILBAutoresearchParams struct {
+	// DryRun Evaluate candidates without staging a shadow policy or modifying durable Valkey state.
+	DryRun *bool `form:"dry_run,omitempty" json:"dry_run,omitempty"`
+
+	// IfMatch Strong revision ETag required for non-dry-run passes.
+	IfMatch *string `json:"If-Match,omitempty"`
+}
+
 // ConfigureILBCanaryParams defines parameters for ConfigureILBCanary.
 type ConfigureILBCanaryParams struct {
 	// DryRun Validate without persisting the operation.
@@ -5947,6 +6095,9 @@ type OnboardCIRepositoryJSONRequestBody = OnboardCIRepositoryRequest
 // PutPlatformPolicyJSONRequestBody defines body for PutPlatformPolicy for application/json ContentType.
 type PutPlatformPolicyJSONRequestBody = PlatformPolicy
 
+// RunILBAutoresearchJSONRequestBody defines body for RunILBAutoresearch for application/json ContentType.
+type RunILBAutoresearchJSONRequestBody = RunILBAutoresearchRequest
+
 // ConfigureILBCanaryJSONRequestBody defines body for ConfigureILBCanary for application/json ContentType.
 type ConfigureILBCanaryJSONRequestBody = ConfigureILBCanaryRequest
 
@@ -6207,6 +6358,9 @@ type ServerInterface interface {
 	// GetILBPolicyStatus Get ILB Policy Status
 	// (GET /v1/control/policy/ilb)
 	GetILBPolicyStatus(w http.ResponseWriter, r *http.Request)
+	// RunILBAutoresearch Run ILB Autoresearch Pass
+	// (POST /v1/control/policy/ilb/autoresearch)
+	RunILBAutoresearch(w http.ResponseWriter, r *http.Request, params RunILBAutoresearchParams)
 	// ConfigureILBCanary Configure ILB Canary
 	// (PUT /v1/control/policy/ilb/canary)
 	ConfigureILBCanary(w http.ResponseWriter, r *http.Request, params ConfigureILBCanaryParams)
@@ -9104,6 +9258,60 @@ func (siw *ServerInterfaceWrapper) GetILBPolicyStatus(w http.ResponseWriter, r *
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetILBPolicyStatus(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RunILBAutoresearch operation middleware
+func (siw *ServerInterfaceWrapper) RunILBAutoresearch(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RunILBAutoresearchParams
+
+	// ------------- Optional query parameter "dry_run" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "dry_run", r.URL.Query(), &params.DryRun, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "dry_run"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "dry_run", Err: err})
+		}
+		return
+	}
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = &IfMatch
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RunILBAutoresearch(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -13412,6 +13620,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/control/policy/ilb/guardrails", wrapper.UpdateILBSLOGuardrails)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/policy/ilb/promote", wrapper.PromoteShadowILBPolicy)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/policy/ilb/rollback", wrapper.RollbackILBPolicy)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/policy/ilb/autoresearch", wrapper.RunILBAutoresearch)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/control/schemas/{kind}", wrapper.DeleteSchema)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/control/schemas/{kind}", wrapper.GetSchema)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/control/schemas/{kind}", wrapper.PutSchema)
@@ -21061,6 +21270,190 @@ type GetILBPolicyStatusdefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response GetILBPolicyStatusdefaultApplicationProblemPlusJSONResponse) VisitGetILBPolicyStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RunILBAutoresearchRequestObject struct {
+	Params RunILBAutoresearchParams
+	Body   *RunILBAutoresearchJSONRequestBody
+}
+
+type RunILBAutoresearchResponseObject interface {
+	VisitRunILBAutoresearchResponse(w http.ResponseWriter) error
+}
+
+type RunILBAutoresearch200ResponseHeaders struct {
+	ETag *string
+}
+
+type RunILBAutoresearch200JSONResponse struct {
+	Body    ILBAutoresearchPassResponse
+	Headers RunILBAutoresearch200ResponseHeaders
+}
+
+func (response RunILBAutoresearch200JSONResponse) VisitRunILBAutoresearchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.ETag != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "ETag", *response.Headers.ETag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header ETag: %w", err)
+			}
+			w.Header().Set("ETag", v)
+		}
+	}
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RunILBAutoresearch400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response RunILBAutoresearch400ApplicationProblemPlusJSONResponse) VisitRunILBAutoresearchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RunILBAutoresearch401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response RunILBAutoresearch401ApplicationProblemPlusJSONResponse) VisitRunILBAutoresearchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RunILBAutoresearch403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response RunILBAutoresearch403ApplicationProblemPlusJSONResponse) VisitRunILBAutoresearchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RunILBAutoresearch404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response RunILBAutoresearch404ApplicationProblemPlusJSONResponse) VisitRunILBAutoresearchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RunILBAutoresearch409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response RunILBAutoresearch409ApplicationProblemPlusJSONResponse) VisitRunILBAutoresearchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RunILBAutoresearch412ApplicationProblemPlusJSONResponse struct {
+	PreconditionFailedApplicationProblemPlusJSONResponse
+}
+
+func (response RunILBAutoresearch412ApplicationProblemPlusJSONResponse) VisitRunILBAutoresearchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreconditionFailedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(412)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RunILBAutoresearch428ApplicationProblemPlusJSONResponse struct {
+	PreconditionRequiredApplicationProblemPlusJSONResponse
+}
+
+func (response RunILBAutoresearch428ApplicationProblemPlusJSONResponse) VisitRunILBAutoresearchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreconditionRequiredApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(428)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RunILBAutoresearch503ApplicationProblemPlusJSONResponse struct {
+	IntrospectionUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response RunILBAutoresearch503ApplicationProblemPlusJSONResponse) VisitRunILBAutoresearchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.IntrospectionUnavailableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RunILBAutoresearchdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response RunILBAutoresearchdefaultApplicationProblemPlusJSONResponse) VisitRunILBAutoresearchResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -33318,6 +33711,9 @@ type StrictServerInterface interface {
 	// GetILBPolicyStatus Get ILB Policy Status
 	// (GET /v1/control/policy/ilb)
 	GetILBPolicyStatus(ctx context.Context, request GetILBPolicyStatusRequestObject) (GetILBPolicyStatusResponseObject, error)
+	// RunILBAutoresearch Run ILB Autoresearch Pass
+	// (POST /v1/control/policy/ilb/autoresearch)
+	RunILBAutoresearch(ctx context.Context, request RunILBAutoresearchRequestObject) (RunILBAutoresearchResponseObject, error)
 	// ConfigureILBCanary Configure ILB Canary
 	// (PUT /v1/control/policy/ilb/canary)
 	ConfigureILBCanary(ctx context.Context, request ConfigureILBCanaryRequestObject) (ConfigureILBCanaryResponseObject, error)
@@ -35126,6 +35522,42 @@ func (sh *strictHandler) GetILBPolicyStatus(w http.ResponseWriter, r *http.Reque
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetILBPolicyStatusResponseObject); ok {
 		if err := validResponse.VisitGetILBPolicyStatusResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RunILBAutoresearch operation middleware
+func (sh *strictHandler) RunILBAutoresearch(w http.ResponseWriter, r *http.Request, params RunILBAutoresearchParams) {
+	var request RunILBAutoresearchRequestObject
+
+	request.Params = params
+
+	var body RunILBAutoresearchJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+			return
+		}
+	} else {
+		request.Body = &body
+	}
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RunILBAutoresearch(ctx, request.(RunILBAutoresearchRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RunILBAutoresearch")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RunILBAutoresearchResponseObject); ok {
+		if err := validResponse.VisitRunILBAutoresearchResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

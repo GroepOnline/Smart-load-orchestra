@@ -10,19 +10,20 @@ import (
 )
 
 const (
-	ilbStatusPath     = "/v1/control/policy/ilb"
-	ilbShadowPath     = "/v1/control/policy/ilb/shadow"
-	ilbCanaryPath     = "/v1/control/policy/ilb/canary"
-	ilbGuardrailsPath = "/v1/control/policy/ilb/guardrails"
-	ilbPromotePath    = "/v1/control/policy/ilb/promote"
-	ilbRollbackPath   = "/v1/control/policy/ilb/rollback"
+	ilbStatusPath       = "/v1/control/policy/ilb"
+	ilbShadowPath       = "/v1/control/policy/ilb/shadow"
+	ilbCanaryPath       = "/v1/control/policy/ilb/canary"
+	ilbGuardrailsPath   = "/v1/control/policy/ilb/guardrails"
+	ilbPromotePath      = "/v1/control/policy/ilb/promote"
+	ilbRollbackPath     = "/v1/control/policy/ilb/rollback"
+	ilbAutoresearchPath = "/v1/control/policy/ilb/autoresearch"
 )
 
 func ilbTools() []ToolDef {
 	return []ToolDef{
 		{
 			Name:        "get_ilb_policy_status",
-			Description: "Inspect cluster-wide ILB rollout status including active/shadow policies, ReadyToPromote gate progress, CanaryStats, ActiveStats, SLOGuardrails, SyncStatus, LastRollbackReason, and current revision ETag.",
+			Description: "Inspect cluster-wide ILB rollout status including active/shadow policies, ReadyToPromote gate progress, CanaryStats, ActiveStats, SLOGuardrails, SyncStatus, AutoresearchStatus, LastRollbackReason, and current revision ETag.",
 			Scope:       ScopeRead,
 			Annotations: readOnlyAnnotations(),
 			InputSchema: objectSchema(nil),
@@ -97,6 +98,17 @@ func ilbTools() []ToolDef {
 			}, "if_match"),
 			Handler: handleRollbackILBPolicy,
 		},
+		{
+			Name:        "run_ilb_autoresearch",
+			Description: "Run one bounded synchronous Go ILB autoresearch pass against recent anonymized telemetry, staging any verified winning candidate into shadow mode unless dry_run is true (requires control:write, and strong If-Match ETag when dry_run is false).",
+			Scope:       ScopeWrite,
+			Annotations: writeAnnotations(false, false, false),
+			InputSchema: objectSchema(map[string]any{
+				"dry_run":  map[string]any{"type": "boolean", "description": "Evaluate candidates without staging a shadow policy or modifying durable Valkey state."},
+				"if_match": map[string]any{"type": "string", "description": "Strong revision ETag (e.g. \"rev-1\"); required when dry_run is false."},
+			}),
+			Handler: handleRunILBAutoresearch,
+		},
 	}
 }
 
@@ -117,6 +129,28 @@ func reqStrongILBIfMatchHeaders(args map[string]any) (http.Header, error) {
 	return http.Header{
 		"If-Match": {`"rev-` + strconv.FormatInt(rev, 10) + `"`},
 	}, nil
+}
+
+func dispatchILBMutation(ctx context.Context, do RequestFunc, method, path string, args map[string]any, hdr http.Header, payload map[string]any) (any, error) {
+	var raw []byte
+	if len(payload) > 0 {
+		var err error
+		raw, err = json.Marshal(payload)
+		if err != nil {
+			return nil, err
+		}
+	}
+	query := url.Values{}
+	if err := addDryRunQuery(query, args); err != nil {
+		return nil, err
+	}
+	return dispatchJSON(ctx, do, APIRequest{
+		Plane:   PlaneControl,
+		Method:  method,
+		Path:    buildPathWithQuery(path, query),
+		Body:    raw,
+		Headers: hdr,
+	})
 }
 
 func handleStageILBShadowPolicy(ctx context.Context, do RequestFunc, args map[string]any) (any, error) {
@@ -148,21 +182,7 @@ func handleStageILBShadowPolicy(ctx context.Context, do RequestFunc, args map[st
 		}
 		payload["min_observation_window_sec"] = minWin
 	}
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return nil, err
-	}
-	query := url.Values{}
-	if err := addDryRunQuery(query, args); err != nil {
-		return nil, err
-	}
-	return dispatchJSON(ctx, do, APIRequest{
-		Plane:   PlaneControl,
-		Method:  http.MethodPut,
-		Path:    buildPathWithQuery(ilbShadowPath, query),
-		Body:    raw,
-		Headers: hdr,
-	})
+	return dispatchILBMutation(ctx, do, http.MethodPut, ilbShadowPath, args, hdr, payload)
 }
 
 func handleConfigureILBCanary(ctx context.Context, do RequestFunc, args map[string]any) (any, error) {
@@ -183,21 +203,7 @@ func handleConfigureILBCanary(ctx context.Context, do RequestFunc, args map[stri
 	} else if guardrails != nil {
 		payload["slo_guardrails"] = guardrails
 	}
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return nil, err
-	}
-	query := url.Values{}
-	if err := addDryRunQuery(query, args); err != nil {
-		return nil, err
-	}
-	return dispatchJSON(ctx, do, APIRequest{
-		Plane:   PlaneControl,
-		Method:  http.MethodPut,
-		Path:    buildPathWithQuery(ilbCanaryPath, query),
-		Body:    raw,
-		Headers: hdr,
-	})
+	return dispatchILBMutation(ctx, do, http.MethodPut, ilbCanaryPath, args, hdr, payload)
 }
 
 func handleUpdateILBSLOGuardrails(ctx context.Context, do RequestFunc, args map[string]any) (any, error) {
@@ -212,21 +218,7 @@ func handleUpdateILBSLOGuardrails(ctx context.Context, do RequestFunc, args map[
 	if err != nil {
 		return nil, err
 	}
-	raw, err := json.Marshal(map[string]any{"slo_guardrails": guardrails})
-	if err != nil {
-		return nil, err
-	}
-	query := url.Values{}
-	if err := addDryRunQuery(query, args); err != nil {
-		return nil, err
-	}
-	return dispatchJSON(ctx, do, APIRequest{
-		Plane:   PlaneControl,
-		Method:  http.MethodPut,
-		Path:    buildPathWithQuery(ilbGuardrailsPath, query),
-		Body:    raw,
-		Headers: hdr,
-	})
+	return dispatchILBMutation(ctx, do, http.MethodPut, ilbGuardrailsPath, args, hdr, map[string]any{"slo_guardrails": guardrails})
 }
 
 func handlePromoteILBPolicy(ctx context.Context, do RequestFunc, args map[string]any) (any, error) {
@@ -251,24 +243,7 @@ func handlePromoteILBPolicy(ctx context.Context, do RequestFunc, args map[string
 		}
 		payload["min_observation_window_sec"] = minWin
 	}
-	var raw []byte
-	if len(payload) > 0 {
-		raw, err = json.Marshal(payload)
-		if err != nil {
-			return nil, err
-		}
-	}
-	query := url.Values{}
-	if err := addDryRunQuery(query, args); err != nil {
-		return nil, err
-	}
-	return dispatchJSON(ctx, do, APIRequest{
-		Plane:   PlaneControl,
-		Method:  http.MethodPost,
-		Path:    buildPathWithQuery(ilbPromotePath, query),
-		Body:    raw,
-		Headers: hdr,
-	})
+	return dispatchILBMutation(ctx, do, http.MethodPost, ilbPromotePath, args, hdr, payload)
 }
 
 func handleRollbackILBPolicy(ctx context.Context, do RequestFunc, args map[string]any) (any, error) {
@@ -276,14 +251,20 @@ func handleRollbackILBPolicy(ctx context.Context, do RequestFunc, args map[strin
 	if err != nil {
 		return nil, err
 	}
-	query := url.Values{}
-	if err := addDryRunQuery(query, args); err != nil {
+	return dispatchILBMutation(ctx, do, http.MethodPost, ilbRollbackPath, args, hdr, nil)
+}
+
+func handleRunILBAutoresearch(ctx context.Context, do RequestFunc, args map[string]any) (any, error) {
+	dryRun, err := optBoolArg(args, "dry_run")
+	if err != nil {
 		return nil, err
 	}
-	return dispatchJSON(ctx, do, APIRequest{
-		Plane:   PlaneControl,
-		Method:  http.MethodPost,
-		Path:    buildPathWithQuery(ilbRollbackPath, query),
-		Headers: hdr,
-	})
+	var hdr http.Header
+	if _, hasIfMatch := args["if_match"]; hasIfMatch || !dryRun {
+		hdr, err = reqStrongILBIfMatchHeaders(args)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return dispatchILBMutation(ctx, do, http.MethodPost, ilbAutoresearchPath, args, hdr, nil)
 }

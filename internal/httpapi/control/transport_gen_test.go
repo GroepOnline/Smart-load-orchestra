@@ -42,6 +42,9 @@ func (f strictFixture) PromoteShadowILBPolicy(_ context.Context, _ PromoteShadow
 func (f strictFixture) RollbackILBPolicy(_ context.Context, _ RollbackILBPolicyRequestObject) (RollbackILBPolicyResponseObject, error) {
 	return nil, f.err
 }
+func (f strictFixture) RunILBAutoresearch(_ context.Context, _ RunILBAutoresearchRequestObject) (RunILBAutoresearchResponseObject, error) {
+	return nil, f.err
+}
 func (f strictFixture) DeleteSchema(_ context.Context, _ DeleteSchemaRequestObject) (DeleteSchemaResponseObject, error) {
 	return nil, f.err
 }
@@ -2499,6 +2502,56 @@ func TestStrictTransportResponses(t *testing.T) {
 		{"GET", "/v1/control/policy/ilb", "GetILBPolicyStatus", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return GetILBPolicyStatusdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"POST", "/v1/control/policy/ilb/autoresearch", "RunILBAutoresearch", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RunILBAutoresearch200JSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/policy/ilb/autoresearch", "RunILBAutoresearch", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RunILBAutoresearch400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/policy/ilb/autoresearch", "RunILBAutoresearch", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RunILBAutoresearch401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/policy/ilb/autoresearch", "RunILBAutoresearch", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RunILBAutoresearch403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/policy/ilb/autoresearch", "RunILBAutoresearch", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RunILBAutoresearch404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/policy/ilb/autoresearch", "RunILBAutoresearch", 409, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RunILBAutoresearch409ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/policy/ilb/autoresearch", "RunILBAutoresearch", 412, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RunILBAutoresearch412ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/policy/ilb/autoresearch", "RunILBAutoresearch", 428, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RunILBAutoresearch428ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/policy/ilb/autoresearch", "RunILBAutoresearch", 503, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RunILBAutoresearch503ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/policy/ilb/autoresearch", "RunILBAutoresearch", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RunILBAutoresearchdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
 			}
 		}},
 		{"PUT", "/v1/control/policy/ilb/canary", "ConfigureILBCanary", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
@@ -5968,6 +6021,8 @@ func TestStrictTransportRejectsInvalidRequests(t *testing.T) {
 		{"PromoteShadowILBPolicy/missing_If-Match", "POST", "/v1/control/policy/ilb/promote", "{}", "", "If-Match"},
 		{"RollbackILBPolicy/duplicate_If-Match", "POST", "/v1/control/policy/ilb/rollback", "{}", "If-Match", ""},
 		{"RollbackILBPolicy/missing_If-Match", "POST", "/v1/control/policy/ilb/rollback", "{}", "", "If-Match"},
+		{"RunILBAutoresearch/malformed_json", "POST", "/v1/control/policy/ilb/autoresearch", "{", "", ""},
+		{"RunILBAutoresearch/duplicate_If-Match", "POST", "/v1/control/policy/ilb/autoresearch", "{}", "If-Match", ""},
 		{"DeleteSchema/duplicate_If-Match", "DELETE", "/v1/control/schemas/m0", "{}", "If-Match", ""},
 		{"DeleteSchema/missing_If-Match", "DELETE", "/v1/control/schemas/m0", "{}", "", "If-Match"},
 		{"PutSchema/malformed_json", "PUT", "/v1/control/schemas/m0", "{", "", ""},
@@ -6671,6 +6726,54 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if !ExecutionProfileSchemaVersionN10.Valid() {
 		t.Errorf("ExecutionProfileSchemaVersionN10 should be valid")
+	}
+	if ILBAutoresearchPassResponseOutcome("m0-invalid").Valid() {
+		t.Errorf("invalid ILBAutoresearchPassResponseOutcome should be rejected")
+	}
+	if !ILBAutoresearchPassResponseOutcomeDryRun.Valid() {
+		t.Errorf("ILBAutoresearchPassResponseOutcomeDryRun should be valid")
+	}
+	if !ILBAutoresearchPassResponseOutcomeFailed.Valid() {
+		t.Errorf("ILBAutoresearchPassResponseOutcomeFailed should be valid")
+	}
+	if !ILBAutoresearchPassResponseOutcomeSkipped.Valid() {
+		t.Errorf("ILBAutoresearchPassResponseOutcomeSkipped should be valid")
+	}
+	if !ILBAutoresearchPassResponseOutcomeStaged.Valid() {
+		t.Errorf("ILBAutoresearchPassResponseOutcomeStaged should be valid")
+	}
+	if ILBAutoresearchPassResponseTriggerSource("m0-invalid").Valid() {
+		t.Errorf("invalid ILBAutoresearchPassResponseTriggerSource should be rejected")
+	}
+	if !ILBAutoresearchPassResponseTriggerSourceManual.Valid() {
+		t.Errorf("ILBAutoresearchPassResponseTriggerSourceManual should be valid")
+	}
+	if !ILBAutoresearchPassResponseTriggerSourceScheduled.Valid() {
+		t.Errorf("ILBAutoresearchPassResponseTriggerSourceScheduled should be valid")
+	}
+	if ILBAutoresearchStatusOutcome("m0-invalid").Valid() {
+		t.Errorf("invalid ILBAutoresearchStatusOutcome should be rejected")
+	}
+	if !ILBAutoresearchStatusOutcomeDryRun.Valid() {
+		t.Errorf("ILBAutoresearchStatusOutcomeDryRun should be valid")
+	}
+	if !ILBAutoresearchStatusOutcomeFailed.Valid() {
+		t.Errorf("ILBAutoresearchStatusOutcomeFailed should be valid")
+	}
+	if !ILBAutoresearchStatusOutcomeSkipped.Valid() {
+		t.Errorf("ILBAutoresearchStatusOutcomeSkipped should be valid")
+	}
+	if !ILBAutoresearchStatusOutcomeStaged.Valid() {
+		t.Errorf("ILBAutoresearchStatusOutcomeStaged should be valid")
+	}
+	if ILBAutoresearchStatusTriggerSource("m0-invalid").Valid() {
+		t.Errorf("invalid ILBAutoresearchStatusTriggerSource should be rejected")
+	}
+	if !ILBAutoresearchStatusTriggerSourceManual.Valid() {
+		t.Errorf("ILBAutoresearchStatusTriggerSourceManual should be valid")
+	}
+	if !ILBAutoresearchStatusTriggerSourceScheduled.Valid() {
+		t.Errorf("ILBAutoresearchStatusTriggerSourceScheduled should be valid")
 	}
 	if JobHandoffMode("m0-invalid").Valid() {
 		t.Errorf("invalid JobHandoffMode should be rejected")
@@ -7389,17 +7492,17 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if RateCardSource("m0-invalid").Valid() {
 		t.Errorf("invalid RateCardSource should be rejected")
 	}
-	if !Api.Valid() {
-		t.Errorf("Api should be valid")
+	if !RateCardSourceApi.Valid() {
+		t.Errorf("RateCardSourceApi should be valid")
 	}
-	if !Docs.Valid() {
-		t.Errorf("Docs should be valid")
+	if !RateCardSourceDocs.Valid() {
+		t.Errorf("RateCardSourceDocs should be valid")
 	}
-	if !Headers.Valid() {
-		t.Errorf("Headers should be valid")
+	if !RateCardSourceHeaders.Valid() {
+		t.Errorf("RateCardSourceHeaders should be valid")
 	}
-	if !Manual.Valid() {
-		t.Errorf("Manual should be valid")
+	if !RateCardSourceManual.Valid() {
+		t.Errorf("RateCardSourceManual should be valid")
 	}
 	if RateCardUnit("m0-invalid").Valid() {
 		t.Errorf("invalid RateCardUnit should be rejected")
@@ -7518,14 +7621,14 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if ScheduleTriggerResponseOutcome("m0-invalid").Valid() {
 		t.Errorf("invalid ScheduleTriggerResponseOutcome should be rejected")
 	}
-	if !Admitted.Valid() {
-		t.Errorf("Admitted should be valid")
+	if !ScheduleTriggerResponseOutcomeAdmitted.Valid() {
+		t.Errorf("ScheduleTriggerResponseOutcomeAdmitted should be valid")
 	}
-	if !Buffered.Valid() {
-		t.Errorf("Buffered should be valid")
+	if !ScheduleTriggerResponseOutcomeBuffered.Valid() {
+		t.Errorf("ScheduleTriggerResponseOutcomeBuffered should be valid")
 	}
-	if !Skipped.Valid() {
-		t.Errorf("Skipped should be valid")
+	if !ScheduleTriggerResponseOutcomeSkipped.Valid() {
+		t.Errorf("ScheduleTriggerResponseOutcomeSkipped should be valid")
 	}
 	if SecretRefProvider("m0-invalid").Valid() {
 		t.Errorf("invalid SecretRefProvider should be rejected")
