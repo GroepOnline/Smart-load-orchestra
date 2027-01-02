@@ -6,9 +6,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
 )
 
 func TestNodeClientOpenOfferChannelClosesBodyOnHTTPRejection(t *testing.T) {
@@ -50,5 +53,55 @@ func TestNodeClientOpenOfferChannelClosesBodyOnHTTPRejection(t *testing.T) {
 	}
 	if bodyServed.Load() != 1 {
 		t.Fatalf("expected 1 channel rejection response, got %d", bodyServed.Load())
+	}
+}
+
+type doerFunc func(*http.Request) (*http.Response, error)
+
+func (f doerFunc) Do(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+type capturedChannelDeadlines struct {
+	mu                sync.Mutex
+	ticketDeadline    time.Time
+	dialDeadline      time.Time
+	ticketHasDeadline bool
+	dialHasDeadline   bool
+}
+
+func captureTicketAndDialDeadlines(c *NodeClient) *capturedChannelDeadlines {
+	rec := &capturedChannelDeadlines{}
+	origClient := c.client
+	c.client = doerFunc(func(req *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(req.URL.Path, "/ws-ticket") {
+			d, ok := req.Context().Deadline()
+			rec.mu.Lock()
+			rec.ticketDeadline, rec.ticketHasDeadline = d, ok
+			rec.mu.Unlock()
+		}
+		return origClient.Do(req)
+	})
+	origDial := c.dial
+	c.dial = func(ctx context.Context, wsURL, component, version string, subprotocols ...string) (*websocket.Conn, *http.Response, error) {
+		d, ok := ctx.Deadline()
+		rec.mu.Lock()
+		rec.dialDeadline, rec.dialHasDeadline = d, ok
+		rec.mu.Unlock()
+		return origDial(ctx, wsURL, component, version, subprotocols...)
+	}
+	return rec
+}
+
+func (rec *capturedChannelDeadlines) assertShared(t *testing.T, timeout time.Duration) {
+	t.Helper()
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	if !rec.ticketHasDeadline || !rec.dialHasDeadline {
+		t.Fatalf("missing deadline: ticket=%v dial=%v", rec.ticketHasDeadline, rec.dialHasDeadline)
+	}
+	if !rec.dialDeadline.Equal(rec.ticketDeadline) {
+		t.Fatalf("dial deadline %v != ticket deadline %v; expected shared %v timeout",
+			rec.dialDeadline, rec.ticketDeadline, timeout)
 	}
 }
